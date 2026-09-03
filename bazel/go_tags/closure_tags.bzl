@@ -1148,6 +1148,7 @@ CLOSURE_TAGS = {
     "github.com/DataDog/datadog-agent/pkg/collector/corechecks/network-devices/cisco-sdwan/payload": ["test"],
     "github.com/DataDog/datadog-agent/pkg/collector/corechecks/network-devices/cisco-sdwan/report": ["cel", "clusterchecks", "docker", "ec2", "fargateprocess", "functionaltests", "goexperiment.systemcrypto", "grpcnotrace", "kubeapiserver", "kubelet", "requirefips", "serverless", "test"],
     "github.com/DataDog/datadog-agent/pkg/collector/corechecks/network-devices/gnmi": ["grpcnotrace"],
+    "github.com/DataDog/datadog-agent/pkg/collector/corechecks/network-devices/gnmi/config": ["cel", "clusterchecks", "goexperiment.systemcrypto", "grpcnotrace", "requirefips", "serverless", "test"],
     "github.com/DataDog/datadog-agent/pkg/collector/corechecks/network-devices/versa": ["cel", "clusterchecks", "docker", "ec2", "fargateprocess", "functionaltests", "goexperiment.systemcrypto", "grpcnotrace", "kubeapiserver", "kubelet", "requirefips", "serverless", "test"],
     "github.com/DataDog/datadog-agent/pkg/collector/corechecks/network-devices/versa/client": ["test"],
     "github.com/DataDog/datadog-agent/pkg/collector/corechecks/network-devices/versa/client/fixtures": ["test"],
