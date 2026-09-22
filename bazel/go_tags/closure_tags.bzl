@@ -40,7 +40,7 @@ CLOSURE_TAGS = {
     "github.com/DataDog/datadog-agent/cmd/agent/subcommands/dogstatsdstats": ["bpf", "clusterchecks", "functionaltests", "goexperiment.systemcrypto", "requirefips", "serverless", "test"],
     "github.com/DataDog/datadog-agent/cmd/agent/subcommands/experimental": ["bpf", "clusterchecks", "functionaltests", "goexperiment.systemcrypto", "requirefips", "serverless", "test"],
     "github.com/DataDog/datadog-agent/cmd/agent/subcommands/flare": None,
-    "github.com/DataDog/datadog-agent/cmd/agent/subcommands/gnmi": ["bpf", "cel", "clusterchecks", "functionaltests", "gnmi", "goexperiment.systemcrypto", "grpcnotrace", "requirefips", "serverless", "test"],
+    "github.com/DataDog/datadog-agent/cmd/agent/subcommands/gnmi": ["bpf", "cel", "clusterchecks", "docker", "ec2", "fargateprocess", "functionaltests", "gnmi", "goexperiment.systemcrypto", "grpcnotrace", "kubeapiserver", "kubelet", "requirefips", "serverless", "test"],
     "github.com/DataDog/datadog-agent/cmd/agent/subcommands/health": ["bpf", "clusterchecks", "functionaltests", "goexperiment.systemcrypto", "requirefips", "serverless", "test"],
     "github.com/DataDog/datadog-agent/cmd/agent/subcommands/hostname": ["bpf", "cel", "clusterchecks", "docker", "ec2", "fargateprocess", "functionaltests", "goexperiment.systemcrypto", "grpcnotrace", "kubeapiserver", "kubelet", "requirefips", "serverless", "test"],
     "github.com/DataDog/datadog-agent/cmd/agent/subcommands/import": None,
