@@ -59,6 +59,14 @@ var (
 	kprobeTracerLoader = kprobe.LoadTracer
 )
 
+var (
+	// tracerTypeGauge is set to 1, tagged by the tracer_type that was loaded successfully.
+	// Summing this across the fleet, grouped by tracer_type, gives a count of agents running each type.
+	tracerTypeGauge = telemetryimpl.GetCompatComponent().NewGauge(connTracerModuleName, "tracer_type", []string{"tracer_type"}, "Gauge set to 1 for the ebpf tracer type that was loaded successfully")
+	// tracerLoadFailures counts failed attempts to load a given tracer_type, whether or not that failure led to a fallback.
+	tracerLoadFailures = telemetryimpl.GetCompatComponent().NewCounter(connTracerModuleName, "tracer_load_failures", []string{"tracer_type"}, "Counter of failed attempts to load a given ebpf tracer type")
+)
+
 // EbpfTracerTelemetryData holds telemetry from the EBPF tracer
 type EbpfTracerTelemetryData struct {
 	connections       telemetryComponent.Gauge
@@ -188,10 +196,13 @@ func loadFentryOrKprobeTracer(config *config.Config, mgrOptions manager.Options,
 	m, closeTracerFn, err := fentryTracerLoader(config, mgrOptions, connCloseEventHandler)
 	if err == nil {
 		log.Info("fentry tracer loaded successfully")
+		tracerTypeGauge.Set(1, TracerTypeFentry.String())
 		return m, closeTracerFn, TracerTypeFentry, nil
 	}
 
 	if !errors.Is(err, fentry.ErrorDisabled) {
+		tracerLoadFailures.Inc(TracerTypeFentry.String())
+
 		var ve *ebpf.VerifierError
 		if errors.As(err, &ve) {
 			return nil, nil, TracerTypeFentry, fmt.Errorf("fentry tracer failed to load: %w", err)
@@ -205,9 +216,11 @@ func loadFentryOrKprobeTracer(config *config.Config, mgrOptions manager.Options,
 
 	m, closeTracerFn, kprobeTracerType, err := kprobeTracerLoader(config, mgrOptions, connCloseEventHandler)
 	if err != nil {
+		tracerLoadFailures.Inc(TracerType(kprobeTracerType).String())
 		return nil, nil, TracerType(kprobeTracerType), fmt.Errorf("kprobe tracer failed to load: %w", err)
 	}
 	log.Info("kprobe tracer loaded successfully")
+	tracerTypeGauge.Set(1, TracerType(kprobeTracerType).String())
 	return m, closeTracerFn, TracerType(kprobeTracerType), nil
 }
 
@@ -270,7 +283,9 @@ func newEbpfTracer(config *config.Config, _ telemetryComponent.Component) (Trace
 	m, closeTracerFn, err = sk.LoadTracer(config, mgrOptions, connCloseEventHandler)
 	if err == nil {
 		log.Info("sk tracer loaded successfully")
+		tracerTypeGauge.Set(1, TracerTypeSK.String())
 	} else if !errors.Is(err, sk.ErrorDisabled) {
+		tracerLoadFailures.Inc(TracerTypeSK.String())
 		return nil, fmt.Errorf("sk tracer failed to load: %w", err)
 	}
 

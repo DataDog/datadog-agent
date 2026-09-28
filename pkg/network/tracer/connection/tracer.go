@@ -36,6 +36,28 @@ const (
 	TracerTypeSK
 )
 
+// String returns a human readable name for the TracerType, suitable for use as a telemetry tag value
+func (t TracerType) String() string {
+	switch t {
+	case TracerTypeKProbePrebuilt:
+		return "kprobe_prebuilt"
+	case TracerTypeKProbeRuntimeCompiled:
+		return "kprobe_runtime_compiled"
+	case TracerTypeKProbeCORE:
+		return "kprobe_core"
+	case TracerTypeFentry:
+		return "fentry"
+	case TracerTypeEbpfless:
+		return "ebpfless"
+	case TracerTypeDarwin:
+		return "darwin"
+	case TracerTypeSK:
+		return "sk"
+	default:
+		return "unknown"
+	}
+}
+
 // Tracer is the common interface implemented by all connection tracers.
 type Tracer interface {
 	// Start begins collecting network connection data.
