@@ -253,7 +253,17 @@ func newEbpfTracer(config *config.Config, _ telemetryComponent.Component) (Trace
 		if err == nil {
 			log.Info("fentry tracer loaded successfully")
 		} else if !errors.Is(err, fentry.ErrorDisabled) {
-			return nil, fmt.Errorf("fentry tracer failed to load: %w", err)
+			// a verifier error means the tracer itself is broken, so bail
+			// always regardless of whether a fallback is enabled in config
+			var ve *ebpf.VerifierError
+			if errors.As(err, &ve) {
+				return nil, fmt.Errorf("fentry tracer failed to load: %w", err)
+			}
+
+			if !config.AllowKprobeFallback {
+				return nil, fmt.Errorf("fentry tracer failed to load: %w", err)
+			}
+			log.Warnf("error loading fentry network tracer, falling back to kprobe: %s", err)
 		}
 
 		if err != nil {
