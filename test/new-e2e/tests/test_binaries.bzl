@@ -41,6 +41,7 @@ TEST_BINARIES = {
     "//test/new-e2e/tests/installer/unix:unix_test": "tests-installer-unix.test",
     "//test/new-e2e/tests/installer/windows:windows_test": "tests-installer-windows.test",
     "//test/new-e2e/tests/language-detection:language-detection_test": "tests-language-detection.test",
+    "//test/new-e2e/tests/ndm/gnmi:gnmi_test": "tests-ndm-gnmi.test",
     "//test/new-e2e/tests/ndm/netflow:netflow_test": "tests-ndm-netflow.test",
     "//test/new-e2e/tests/ndm/snmp:snmp_test": "tests-ndm-snmp.test",
     "//test/new-e2e/tests/netpath/dynamic-tests:dynamic-tests_test": "tests-netpath-dynamic-tests.test",
