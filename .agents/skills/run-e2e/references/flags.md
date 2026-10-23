@@ -9,13 +9,13 @@ image, dev mode, config-map overrides, retries — or when a single value from
 `dda inv -- new-e2e-tests.run --help` describes every flag and is the reference. This file only groups
 them by purpose and records the judgement calls the help text cannot make for you.
 
-`--tags`, `--targets`, `--configparams`, `--run` and `--skip` are repeatable; the rest take one value.
+`--targets`, `--configparams`, `--run` and `--skip` are repeatable; the rest take one value.
 
-- Choosing what runs: `--targets`, `--run`, `--skip`, `--tags`, `--osdescriptors`, `--no-recursive`
+- Choosing what runs: `--targets`, `--run`, `--skip`, `--osdescriptors`, `--no-recursive`
 - Choosing what gets tested: `--agent-image`, `--cluster-agent-image`, `--local-package`,
   `--pipeline-id`, `--flavor`, `--configparams`
 - Infrastructure lifecycle: `--keep-stack`, `--stack-name-suffix`, `--max-retries`, `--timeout`
-- Output: `--verbose`, `--cache`, `--logs-folder`, `--result-json`, `--junit-tar`, `--extra-flags`
+- Output: `--verbose`, `--logs-folder`, `--result-json`, `--junit-tar`, `--extra-flags`
 
 ### Judgement calls
 
