@@ -1,4 +1,5 @@
 load("@rules_go//go:def.bzl", "go_binary", "go_library")
+load("//bazel/rules/go:dd_agent_go_test.bzl", "dd_agent_go_test")
 
 package(default_package_metadata = ["//pkg/dyninst/testprogs/progs:package_metadata"])
 
@@ -46,4 +47,11 @@ go_binary(
     embed = [":sample_lib"],
     tags = ["manual"],
     visibility = ["//visibility:public"],
+)
+
+dd_agent_go_test(
+    name = "sample_test",
+    srcs = ["main_linux_test.go"],
+    embed = [":sample_lib"],
+    target_compatible_with = ["@platforms//os:linux"],
 )
