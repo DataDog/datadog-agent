@@ -35,6 +35,7 @@ go_library(
         "getmetadata.go",
         "getmetric.go",
         "getmetricnames.go",
+        "getpayloadpage.go",
         "getprocessdiscoveries.go",
         "getprocesses.go",
         "getsbom.go",
