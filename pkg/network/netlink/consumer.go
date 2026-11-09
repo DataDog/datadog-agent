@@ -62,25 +62,26 @@ func init() {
 // Consumer is responsible for encapsulating all the logic of hooking into Conntrack via a Netlink socket
 // and streaming new connection events.
 type Consumer struct {
-	// connMu guards conn, samplingRate and stopped. The streaming socket is re-created on
-	// the receive goroutine when the circuit breaker trips, while Stop is called from
-	// another goroutine.
+	// connMu guards the fields below up to samplingRate. The streaming socket is re-created
+	// on the receive goroutine when the circuit breaker trips, while Stop is called from
+	// another goroutine. The streaming socket and conn are written with connMu held; the
+	// receive goroutine reads socket without it, since it is the only goroutine that
+	// replaces it while streaming.
 	connMu  sync.Mutex
 	conn    *netlink.Conn
+	socket  *Socket
 	stopped bool
+	// samplingRate must be a value between 0 and 1 (inclusive) which is adjusted dynamically.
+	// this represents the amount of sampling we apply to the netlink socket via a BPF filter
+	// to reach the targetRateLimit.
+	samplingRate float64
 
-	socket   *Socket
 	pool     *ddsync.TypedPool[[]byte]
 	procRoot string
 
 	// targetRateLimit represents the maximum number of netlink messages per second
 	// that can be read off the netlink socket. Setting it to -1 disables the limit.
 	targetRateLimit int
-
-	// samplingRate must be a value between 0 and 1 (inclusive) which is adjusted dynamically.
-	// this represents the amount of sampling we apply to the netlink socket via a BPF filter
-	// to reach the targetRateLimit.
-	samplingRate float64
 
 	// breaker is meant to ensure we never process more netlink messages than the specified targetRateLimit.
 	// when the circuit breaker trips, we close the socket and re-create a new one with the samplingRate
@@ -500,6 +501,11 @@ func (c *Consumer) Stop() {
 	// socket closed here is the current one, or throttle sees stopped and does not create
 	// a new one. Either way the receive loop exits.
 	c.connMu.Lock()
+	if c.stopped {
+		// already stopped; closing the breaker or netns handle twice is not safe
+		c.connMu.Unlock()
+		return
+	}
 	c.stopped = true
 	if c.conn != nil {
 		c.conn.Close()
@@ -667,8 +673,6 @@ func (c *Consumer) throttle(numMessages int) error {
 	if !c.breaker.IsOpen() {
 		return nil
 	}
-	consumerTelemetry.throttles.Inc()
-
 	c.connMu.Lock()
 	defer c.connMu.Unlock()
 
@@ -676,6 +680,7 @@ func (c *Consumer) throttle(numMessages int) error {
 	if c.stopped {
 		return errStopped
 	}
+	consumerTelemetry.throttles.Inc()
 
 	// Close current socket
 	c.conn.Close()

@@ -46,7 +46,13 @@ func TestConsumerKeepsRunningAfterCircuitBreakerTrip(t *testing.T) {
 	exited := make(chan struct{})
 	defer func() {
 		c.Stop()
-		<-exited
+		// the receive loop must exit (closing ev) even though the socket was re-created
+		// after the circuit breaker tripped
+		select {
+		case <-exited:
+		case <-time.After(10 * time.Second):
+			t.Error("conntrack receive loop did not exit after Stop")
+		}
 	}()
 
 	ev, err := c.Events()
@@ -55,6 +61,9 @@ func TestConsumerKeepsRunningAfterCircuitBreakerTrip(t *testing.T) {
 
 	go func() {
 		defer close(exited)
+		for e := range ev {
+			e.Done()
+		}
 	}()
 
 	isRecvLoopRunning := c.recvLoopRunning.Load
