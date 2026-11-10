@@ -531,7 +531,7 @@ func (t *Tailer) forwardMessages() {
 		copy(tags, t.tags)
 		tags = append(tags, providerTags...)
 		tags = append(tags, output.ParsingExtra.Tags...)
-		origin.SetTagsWithSnapshot(tags, t.tagSnapshots.Get(source, t.tags, providerTags), output.ParsingExtra.Tags)
+		origin.SetTagsWithSnapshot(tags, t.tagSnapshots.Get(source, t.tags, providerTags), tags[len(t.tags)+len(providerTags):])
 
 		// Enrich the decoder output with the file-tailer origin.
 		// This mutates in-place to preserve the message's content state
