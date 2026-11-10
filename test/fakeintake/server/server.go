@@ -28,6 +28,7 @@ import (
 	"os"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/benbjohnson/clock"
@@ -73,6 +74,7 @@ type Server struct {
 	shutdown           chan struct{}
 	served             chan struct{}
 	cleanupDone        chan struct{}
+	stopStarted        atomic.Bool
 	dddevForward       bool
 	forwardEndpoint    string
 	logForwardEndpoint string
@@ -360,6 +362,9 @@ func (fi *Server) Stop() error {
 func (fi *Server) stop(output io.Writer) error {
 	if !fi.IsRunning() {
 		return errors.New("server not running")
+	}
+	if !fi.stopStarted.CompareAndSwap(false, true) {
+		return errors.New("server already stopping or stopped")
 	}
 	defer fi.store.Close()
 	// Stop retention and unblock a listen routine still notifying readiness.
