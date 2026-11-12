@@ -1,0 +1,18 @@
+---
+features:
+  - |
+    The Agent now reports an Agent Health issue when it drops logs it has already
+    read instead of delivering them: the intake rejected them (for example an
+    invalid API key or an oversized payload), a destination failed for good, or a
+    log line could not be batched. The issue is reported once per host and covers
+    every affected log source, with the number of logs and bytes dropped since the
+    drops started, why and where they were dropped, and remediation steps for each
+    cause. The issue is reported as broken from the first log the main endpoint
+    refuses for good: a rejected API key, a payload or log line too large, or a
+    bad request (HTTP 400), which often comes from a proxy. Logs dropped because
+    an endpoint fell behind, a best-effort send failed or the Agent could not
+    encode a batch, and losses limited to additional endpoints, are reported as
+    warnings. The issue
+    resolves about an hour after the Agent stops dropping logs. Event platform
+    data such as Database Monitoring samples is not counted. Drops recorded
+    before an Agent restart are not carried across the restart.
