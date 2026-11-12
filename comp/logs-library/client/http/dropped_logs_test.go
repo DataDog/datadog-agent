@@ -136,6 +136,30 @@ func TestPermanentErrorRecordsDroppedLogs(t *testing.T) {
 	}
 }
 
+// With endpoint filtering on, a permanent rejection goes to the terminal-loss
+// channel instead of the output. Those logs are still lost, so they must still count.
+func TestTerminalLossStillRecordsDroppedLogs(t *testing.T) {
+	metrics.ResetDroppedLogsForTest()
+	t.Cleanup(metrics.ResetDroppedLogsForTest)
+
+	server := NewTestServer(http.StatusForbidden, configmock.New(t))
+	defer server.Stop()
+	terminalLoss := make(chan *message.Payload, 1)
+	server.Destination.SetTerminalLossOutput(terminalLoss)
+	input, output := make(chan *message.Payload), make(chan *message.Payload, 1)
+	server.Destination.Start(input, output, nil)
+
+	input <- &message.Payload{MessageMetas: []*message.MessageMetadata{logLine("nginx", "web", 100)}, Encoded: []byte("payload")}
+	<-terminalLoss
+
+	got := metrics.DroppedLogsSnapshot()
+	require.Len(t, got, 1)
+	assert.Equal(t, "nginx", got[0].Source)
+	assert.Equal(t, int64(1), got[0].Logs)
+	assert.Equal(t, metrics.DropReasonAuth, got[0].Reason)
+	assert.Empty(t, output, "a rejected payload is reported as lost, not delivered")
+}
+
 // Retryable errors on a reliable destination block and retry; nothing is lost yet.
 func TestRetriedPayloadIsNotRecorded(t *testing.T) {
 	metrics.ResetDroppedLogsForTest()
