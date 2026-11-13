@@ -4,6 +4,11 @@ go_sdk.from_file(
     go_work = "//:go.work",
 )
 go_sdk.from_file(
+    name = "boringcrypto",
+    experiments = ["boringcrypto"],
+    go_work = "//:go.work",
+)
+go_sdk.from_file(
     name = "go_civisibility_sdk",
     go_work = "//:go.work",
     patches = ["//bazel/patches:go_sdk-civisibility.patch"],
