@@ -10,7 +10,7 @@ require (
 	github.com/open-telemetry/opentelemetry-collector-contrib/connector/routingconnector v0.163.0
 	github.com/open-telemetry/opentelemetry-collector-contrib/connector/spanmetricsconnector v0.163.0
 	github.com/open-telemetry/opentelemetry-collector-contrib/exporter/loadbalancingexporter v0.163.0
-	github.com/open-telemetry/opentelemetry-collector-contrib/extension/datadogextension v0.163.0
+	github.com/open-telemetry/opentelemetry-collector-contrib/extension/datadogextension v0.163.1-0.20261014163159-9982b8e8a42e
 	github.com/open-telemetry/opentelemetry-collector-contrib/extension/healthcheckextension v0.163.0
 	github.com/open-telemetry/opentelemetry-collector-contrib/extension/k8sleaderelector v0.163.0
 	github.com/open-telemetry/opentelemetry-collector-contrib/extension/observer/dockerobserver v0.163.0
