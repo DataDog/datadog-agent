@@ -6,7 +6,6 @@
 package config
 
 import (
-	"errors"
 	"strings"
 	"time"
 
@@ -170,9 +169,6 @@ func (l *LogsConfigKeys) hasAdditionalEndpoints() bool {
 // shouldUseTCP returns true if the configuration should use TCP.
 // This happens when force_use_tcp, socks5_proxy_address, or additional_endpoints are set.
 func (l *LogsConfigKeys) shouldUseTCP() bool {
-	if l.foldspaceEnabled() {
-		return l.isForceTCPUse() || l.isSocks5ProxySet()
-	}
 	return l.isForceTCPUse() || l.isSocks5ProxySet() || l.hasAdditionalEndpoints()
 }
 
@@ -200,20 +196,28 @@ func FoldspaceTapChannelSize(coreConfig pkgconfigmodel.Reader) int {
 	return defaultLogsConfigKeys(coreConfig).foldspaceTapChannelSize()
 }
 
-// ValidateFoldspace returns a startup error when foldspace is requested with
-// an incompatible transport or a binary that was not built with the foldspace tag.
-func ValidateFoldspace(coreConfig pkgconfigmodel.Reader) error {
-	keys := defaultLogsConfigKeys(coreConfig)
-	if !keys.foldspaceEnabled() {
-		return nil
+// FoldspaceIncompatibility returns why endpoints cannot carry foldspace, or ""
+// when they can. Foldspace opens gRPC streams to the Datadog intake, so it
+// needs HTTP endpoints, none of them an Observability Pipelines Worker.
+func FoldspaceIncompatibility(endpoints *Endpoints) string {
+	if endpoints == nil {
+		return ""
 	}
-	if keys.isForceTCPUse() {
-		return errors.New("logs_config.foldspace.enabled is incompatible with logs_config.use_tcp / force_use_tcp")
+	if !endpoints.UseHTTP {
+		return "logs are sent over TCP"
 	}
-	if keys.isSocks5ProxySet() {
-		return errors.New("logs_config.foldspace.enabled is incompatible with logs_config.socks5_proxy_address")
+	for _, e := range endpoints.Endpoints {
+		if e.isObsPipelineWorker {
+			return "logs are sent to an Observability Pipelines Worker"
+		}
 	}
-	return nil
+	return ""
+}
+
+// FoldspaceActive reports whether logs_config.foldspace.enabled is set and
+// endpoints can carry foldspace.
+func FoldspaceActive(coreConfig pkgconfigmodel.Reader, endpoints *Endpoints) bool {
+	return FoldspaceEnabled(coreConfig) && FoldspaceIncompatibility(endpoints) == ""
 }
 
 // getMainAPIKey return the global API key for the current config with the path used to get it. Main api key means the

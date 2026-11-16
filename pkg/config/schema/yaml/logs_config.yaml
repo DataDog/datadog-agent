@@ -117,7 +117,10 @@ properties:
   foldspace:
     node_type: section
     type: object
-    comment: Undocumented foldspace logs transport. Incompatible with TCP and SOCKS5.
+    comment: |
+      Undocumented foldspace logs transport. It stays off, with an error log and
+      a status page warning, when logs are sent over TCP or to an Observability
+      Pipelines Worker.
     properties:
       enabled:
         node_type: setting

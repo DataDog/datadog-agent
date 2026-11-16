@@ -107,7 +107,7 @@ func NewProvider(
 	serverlessMeta := sender.NewServerlessMeta(serverless)
 	var fsDriver *foldspace.Driver
 
-	if config.FoldspaceEnabled(cfg) && !serverless {
+	if config.FoldspaceActive(cfg, endpoints) && !serverless {
 		if dest, err := foldspace.BuildDestinationConfig(cfg, endpoints); err != nil {
 			log.Errorf("foldspace configuration rejected: %v", err)
 		} else {

@@ -385,3 +385,42 @@ func TestFoldspaceFactoryPick(t *testing.T) {
 	_, ok := p.sender.(*foldspace.Driver)
 	assert.True(t, ok)
 }
+
+// TestFoldspaceOffOnTCP asserts TCP endpoints get the TCP sender and no
+// foldspace driver, even with logs_config.foldspace.enabled set.
+func TestFoldspaceOffOnTCP(t *testing.T) {
+	cfg := configmock.New(t)
+	cfg.SetInTest("logs_config.foldspace.enabled", true)
+
+	orig := newFoldspaceCore
+	newFoldspaceCore = func(*foldspace.DestinationConfig) (foldspace.Core, error) {
+		t.Fatal("no foldspace core is built for TCP endpoints")
+		return nil, nil
+	}
+	defer func() { newFoldspaceCore = orig }()
+
+	main := config.NewMockEndpointWithOptions(map[string]interface{}{"host": "localhost", "port": 10516})
+	endpoints := config.NewMockEndpointsWithOptions([]config.Endpoint{main}, map[string]interface{}{"use_http": false})
+	endpoints.Main = main
+
+	providerImpl := NewProvider(
+		1,
+		&sender.NoopSink{},
+		&diagnostic.BufferedMessageReceiver{},
+		nil,
+		nil,
+		endpoints,
+		&client.DestinationsContext{},
+		statusinterface.NewStatusProviderMock(),
+		nil,
+		cfg,
+		compressionfx.NewMockCompressor(),
+		false,
+		false,
+		secretsnoopimpl.NewComponent().Comp,
+	)
+	p := providerImpl.(*provider)
+	assert.Nil(t, p.foldspaceDriver)
+	_, isFoldspace := p.sender.(*foldspace.Driver)
+	assert.False(t, isFoldspace)
+}

@@ -14,6 +14,7 @@ import (
 
 	"github.com/spf13/afero"
 
+	log "github.com/DataDog/datadog-agent/comp/core/log/def"
 	workloadmeta "github.com/DataDog/datadog-agent/comp/core/workloadmeta/def"
 	"github.com/DataDog/datadog-agent/comp/logs-library/client"
 	"github.com/DataDog/datadog-agent/comp/logs-library/client/http"
@@ -33,6 +34,7 @@ import (
 	"github.com/DataDog/datadog-agent/pkg/logs/launchers/listener"
 	"github.com/DataDog/datadog-agent/pkg/logs/launchers/windowsevent"
 	"github.com/DataDog/datadog-agent/pkg/logs/schedulers"
+	"github.com/DataDog/datadog-agent/pkg/logs/status"
 	"github.com/DataDog/datadog-agent/pkg/logs/tailers/file"
 	"github.com/DataDog/datadog-agent/pkg/logs/types"
 	"github.com/DataDog/datadog-agent/pkg/logs/util/opener"
@@ -129,6 +131,7 @@ func buildHTTPEndpointsForRestart(coreConfig model.Reader) (*config.Endpoints, e
 
 // buildPipelineProvider builds a new pipeline provider with the given configuration
 func buildPipelineProvider(a *logAgent, processingRules []*config.ProcessingRule, tagFilters *tagfilter.Filters, diagnosticMessageReceiver *diagnostic.BufferedMessageReceiver, destinationsCtx *client.DestinationsContext) pipeline.Provider {
+	reportFoldspaceEndpoints(a.log, a.config, a.endpoints)
 	pipelineProvider := pipeline.NewProvider(
 		a.config.GetInt("logs_config.pipelines"),
 		a.auditor,
@@ -198,20 +201,32 @@ func (a *logAgent) addLauncherInstances(lnchrs *launchers.Launchers, wmeta optio
 
 }
 
-func validateFoldspace(coreConfig model.Reader) error {
-	if err := config.ValidateFoldspace(coreConfig); err != nil {
-		return err
-	}
-	if config.FoldspaceEnabled(coreConfig) && !foldspace.BuiltWithFoldspace {
-		return errors.New("logs_config.foldspace.enabled is set but this agent was not built with the foldspace tag")
-	}
-	return nil
-}
-
-func validateFoldspaceEndpoints(coreConfig model.Reader, endpoints *config.Endpoints) error {
-	if !config.FoldspaceEnabled(coreConfig) {
+// validateFoldspace returns a startup error when foldspace would run on
+// endpoints but cannot: the binary lacks the foldspace tag, or the endpoints do
+// not map onto foldspace senders. Endpoints that cannot carry foldspace at all
+// are not an error; reportFoldspaceEndpoints reports them.
+func validateFoldspace(coreConfig model.Reader, endpoints *config.Endpoints) error {
+	if !config.FoldspaceActive(coreConfig, endpoints) {
 		return nil
+	}
+	if !foldspace.BuiltWithFoldspace {
+		return errors.New("logs_config.foldspace.enabled is set but this agent was not built with the foldspace tag")
 	}
 	_, err := foldspace.BuildDestinationConfig(coreConfig, endpoints)
 	return err
+}
+
+// reportFoldspaceEndpoints logs an error and shows a status warning when
+// foldspace is enabled but endpoints cannot carry it, in which case the pipeline
+// sends logs without foldspace. It clears the warning when endpoints can carry
+// it, as after an upgrade from TCP to HTTP.
+func reportFoldspaceEndpoints(logger log.Component, coreConfig model.Reader, endpoints *config.Endpoints) {
+	reason := config.FoldspaceIncompatibility(endpoints)
+	if !config.FoldspaceEnabled(coreConfig) || reason == "" {
+		status.RemoveGlobalWarning(foldspaceDisabled)
+		return
+	}
+	message := fmt.Sprintf("logs_config.foldspace.enabled is set, but foldspace is disabled because %s. Logs are sent without foldspace.", reason)
+	logger.Error(message)
+	status.AddGlobalWarning(foldspaceDisabled, message)
 }
