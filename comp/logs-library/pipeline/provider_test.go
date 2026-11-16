@@ -421,8 +421,8 @@ func TestFoldspaceOffOnTCP(t *testing.T) {
 		secretsnoopimpl.NewComponent().Comp,
 	)
 	p := providerImpl.(*provider)
-	assert.Nil(t, p.foldspaceDriver)
-	_, isFoldspace := p.sender.(*foldspace.Driver)
+	assert.Nil(t, p.foldspaceGroup)
+	_, isFoldspace := p.sender.(*foldspace.DriverGroup)
 	assert.False(t, isFoldspace)
 }
 
