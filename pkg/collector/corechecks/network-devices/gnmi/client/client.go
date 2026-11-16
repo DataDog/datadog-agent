@@ -524,10 +524,6 @@ func (c *Client) dial(ctx context.Context) (*grpc.ClientConn, error) {
 	return conn, nil
 }
 
-func (c *Client) buildSubscribeRequest() (*gnmipb.SubscribeRequest, error) {
-	return c.buildSubscribeRequestForSpecs(buildSubscriptionSpecs(c.cfg))
-}
-
 func (c *Client) buildSubscribeRequestForSpecs(specs []SubscriptionSpec) (*gnmipb.SubscribeRequest, error) {
 	subscriptions := make([]*gnmipb.Subscription, 0, len(specs))
 	for _, spec := range specs {
