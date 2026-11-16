@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 
 	"github.com/DataDog/datadog-agent/comp/core/config"
 	"github.com/DataDog/datadog-agent/pkg/config/model"
@@ -114,30 +115,77 @@ func TestFoldspaceEnvAndYAML(t *testing.T) {
 	assert.True(t, l.foldspaceEnabled())
 }
 
-func TestValidateFoldspaceTCP(t *testing.T) {
-	mockConfig, _ := getLogsConfigKeys(t)
-	mockConfig.SetInTest("logs_config.foldspace.enabled", true)
-	mockConfig.SetInTest("logs_config.force_use_tcp", true)
-	err := ValidateFoldspace(mockConfig)
-	assert.Error(t, err)
-	assert.Contains(t, err.Error(), "force_use_tcp")
-}
-
-func TestValidateFoldspaceSOCKS5(t *testing.T) {
-	mockConfig, _ := getLogsConfigKeys(t)
-	mockConfig.SetInTest("logs_config.foldspace.enabled", true)
-	mockConfig.SetInTest("logs_config.socks5_proxy_address", "127.0.0.1:1080")
-	err := ValidateFoldspace(mockConfig)
-	assert.Error(t, err)
-	assert.Contains(t, err.Error(), "socks5")
-}
-
-func TestFoldspaceSkipsAdditionalEndpointsTCPRule(t *testing.T) {
+// TestFoldspaceKeepsTransportSelection asserts enabling foldspace leaves the
+// TCP rules as they are, so endpoints resolve as they would without it.
+func TestFoldspaceKeepsTransportSelection(t *testing.T) {
 	mockConfig, l := getLogsConfigKeys(t)
 	mockConfig.SetInTest("logs_config.additional_endpoints", []map[string]interface{}{
 		{"api_key": "k", "Host": "extra.example", "Port": 443},
 	})
-	assert.True(t, l.shouldUseTCP())
 	mockConfig.SetInTest("logs_config.foldspace.enabled", true)
-	assert.False(t, l.shouldUseTCP())
+	assert.True(t, l.shouldUseTCP())
+}
+
+func TestFoldspaceIncompatibility(t *testing.T) {
+	tests := []struct {
+		name     string
+		settings map[string]any
+		reason   string
+	}{
+		{name: "http", reason: ""},
+		{name: "force_use_tcp", settings: map[string]any{"logs_config.force_use_tcp": true}, reason: "logs are sent over TCP"},
+		{name: "socks5", settings: map[string]any{"logs_config.socks5_proxy_address": "127.0.0.1:1080"}, reason: "logs are sent over TCP"},
+		{
+			name: "additional endpoints without force_use_http",
+			settings: map[string]any{"logs_config.additional_endpoints": []map[string]interface{}{
+				{"api_key": "k", "Host": "extra.example", "Port": 443},
+			}},
+			reason: "logs are sent over TCP",
+		},
+		{
+			name: "observability pipelines worker",
+			settings: map[string]any{
+				"observability_pipelines_worker.logs.enabled": true,
+				"observability_pipelines_worker.logs.url":     "https://opw.example:8443",
+			},
+			reason: "logs are sent to an Observability Pipelines Worker",
+		},
+		{
+			name: "observability pipelines worker dual ship",
+			settings: map[string]any{
+				"observability_pipelines_worker.logs.enabled":   true,
+				"observability_pipelines_worker.logs.url":       "https://opw.example:8443",
+				"observability_pipelines_worker.logs.dual_ship": true,
+			},
+			reason: "logs are sent to an Observability Pipelines Worker",
+		},
+		{
+			name: "legacy vector",
+			settings: map[string]any{
+				"vector.logs.enabled": true,
+				"vector.logs.url":     "https://vector.example:8443",
+			},
+			reason: "logs are sent to an Observability Pipelines Worker",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			mockConfig, _ := getLogsConfigKeys(t)
+			mockConfig.SetInTest("logs_config.foldspace.enabled", true)
+			for k, v := range tt.settings {
+				mockConfig.SetInTest(k, v)
+			}
+			endpoints, err := BuildEndpointsWithVectorOverride(mockConfig, HTTPConnectivitySuccess, "logs", AgentJSONIntakeProtocol, DefaultIntakeOrigin)
+			require.NoError(t, err)
+			assert.Equal(t, tt.reason, FoldspaceIncompatibility(endpoints))
+			assert.Equal(t, tt.reason == "", FoldspaceActive(mockConfig, endpoints))
+		})
+	}
+}
+
+func TestFoldspaceActiveNeedsEnabled(t *testing.T) {
+	mockConfig, _ := getLogsConfigKeys(t)
+	endpoints, err := BuildEndpointsWithVectorOverride(mockConfig, HTTPConnectivitySuccess, "logs", AgentJSONIntakeProtocol, DefaultIntakeOrigin)
+	require.NoError(t, err)
+	assert.False(t, FoldspaceActive(mockConfig, endpoints))
 }

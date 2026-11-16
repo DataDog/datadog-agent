@@ -60,6 +60,7 @@ const (
 	invalidEndpoints         = "invalid_endpoints"
 	invalidFingerprintConfig = "invalid_fingerprint_config"
 	invalidTagFilters        = "invalid_global_tag_filters"
+	foldspaceDisabled        = "foldspace_disabled"
 	intakeTrackType          = "logs"
 
 	// Log messages
@@ -213,12 +214,6 @@ func (a *logAgent) start(ctx context.Context) error {
 
 	a.log.Info("Starting logs-agent...")
 
-	if err := validateFoldspace(a.config); err != nil {
-		message := fmt.Sprintf("Invalid foldspace configuration: %v", err)
-		status.AddGlobalError(invalidEndpoints, message)
-		return errors.New(message)
-	}
-
 	// setup the server config
 	endpoints, err := buildEndpoints(a.config)
 
@@ -228,7 +223,7 @@ func (a *logAgent) start(ctx context.Context) error {
 		return errors.New(message)
 	}
 
-	if err := validateFoldspaceEndpoints(a.config, endpoints); err != nil {
+	if err := validateFoldspace(a.config, endpoints); err != nil {
 		message := fmt.Sprintf("Invalid foldspace configuration: %v", err)
 		status.AddGlobalError(invalidEndpoints, message)
 		return errors.New(message)
