@@ -124,6 +124,8 @@
 {#- ## Header -#}
 **CI: {{ "✅ Passed" if extra.verdict.passed else "❌ Failed" }}.** {{ extra.verdict.summary }}
 
+Ask your coding agent to investigate this SMP job. See the [SMP investigation guide](https://github.com/DataDog/datadog-agent/blob/main/test/regression/README.md#investigate-with-a-coding-agent).
+
 <details><summary>Job infos</summary>
 
 **Job:** `{{ job.id }}`
