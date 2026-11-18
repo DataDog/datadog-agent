@@ -17,6 +17,38 @@ lint_most:
     - tar czf junit-${CI_JOB_NAME}.tgz junit-${CI_JOB_ID}.xml
     - !reference [.upload_junit_source]
 
+lint_changed_files:
+  extends: .lint
+  variables:
+    GIT_DEPTH: 0
+  before_script:
+    - source tools/ci/changed-files.sh
+  script:
+    - |
+      status=0
+      echo 'Checking changed shell scripts'
+      dda inv -- -e pre-commit.check-shellcheck "${CHANGED_FILES_ARGS[@]}" || status=1
+      echo 'Checking changed Go formatting'
+      dda inv -- -e pre-commit.check-go-fmt "${CHANGED_FILES_ARGS[@]}" || status=1
+      exit "$status"
+
+lint_repository:
+  extends: .lint
+  script:
+    - |
+      status=0
+      echo 'Checking prohibited command tracing'
+      dda inv -- -e pre-commit.check-set-x --all-files || status=1
+      echo 'Checking the release metadata newline'
+      dda inv -- -e pre-commit.check-release-json-newline || status=1
+      echo 'Checking GitHub Actions workflows'
+      if go install github.com/rhysd/actionlint/cmd/actionlint@v1.7.12; then
+        dda inv -- -e pre-commit.check-actionlint --all-files || status=1
+      else
+        status=1
+      fi
+      exit "$status"
+
 lint_licenses:
   extends: [.lint, .bazel:defs:cache:progressive]
   script:

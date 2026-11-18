@@ -21,8 +21,6 @@
 
 set -ue
 
-script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-repo=$(cd "${script_dir}/../../" ; /bin/pwd)
 runner_target="@better_gitlab//run_actions:run_actions"
 passthrough=()
 
@@ -39,9 +37,9 @@ bazel build --noshow_progress "$runner_target"
 # We could probably replace this with a genrule that copies the file out
 # to /tmp directly, perhap pkg_install.
 runner=$(bazel info bazel-bin)/external/+http_archive+better_gitlab/run_actions/run_actions.pyz
-tmp_runner=/tmp/$(basename $runner)
-/bin/rm -f $tmp_runner
-cp $runner $tmp_runner
+tmp_runner=/tmp/$(basename "$runner")
+/bin/rm -f "$tmp_runner"
+cp "$runner" "$tmp_runner"
 run_actions=$tmp_runner
 
 # Action names match the former gitLab job names.
@@ -56,7 +54,7 @@ run_actions=$tmp_runner
   lint_gopls_plugin='dda inv -- -e claude.set-buildtags --check' \
   lint_python='dda inv -- -e linter.python --show-versions' \
   lint_rust_licenses='dda inv -- -e lint-rust-licenses' \
-  lint_shell='shellcheck --severity=info -e SC2059 -e SC2028 --shell=bash ./cmd/**/*.sh ./omnibus/package-scripts/*/* ./packages/iot/package-scripts/*/*' \
+  lint_shell='shellcheck --severity=info -e SC2059 -e SC2028 ./cmd/**/*.sh ./omnibus/package-scripts/*/* ./packages/iot/package-scripts/*/*' \
   lint_shell_version='shellcheck --version' \
   lint_update_go='dda inv -- -e linter.update-go' \
   validate_modules='dda inv -- -e modules.validate' \
