@@ -42,6 +42,7 @@ import (
 	"go.opentelemetry.io/ebpf-profiler/reporter"
 
 	"github.com/DataDog/datadog-agent/comp/host-profiler/symboluploader/symbol"
+	"github.com/DataDog/datadog-agent/comp/host-profiler/symboluploader/symbolcopier"
 	elf "github.com/DataDog/datadog-agent/pkg/util/safeelf"
 	"github.com/DataDog/datadog-agent/pkg/zstd"
 )
@@ -706,6 +707,12 @@ func TestElfFromMemoryMapping(t *testing.T) {
 		got, err := os.ReadFile(dump)
 		require.NoError(t, err)
 		assert.Equal(t, data, got)
+		// Streaming reads it from memory instead.
+		reader, size, err := e.SymbolReader()
+		require.NoError(t, err)
+		got, err = io.ReadAll(io.NewSectionReader(reader, 0, size))
+		require.NoError(t, err)
+		assert.Equal(t, data, got)
 
 		e.Close()
 		_, err = os.Stat(dump)
@@ -718,6 +725,36 @@ func TestElfFromMemoryMapping(t *testing.T) {
 		_, err := symbol.NewElfFromMapping(m, "", "", libpf.FileID{}, pr)
 		require.Error(t, err)
 	})
+}
+
+// A separate debug file holds the Go tables as NOBITS, so the stream reads them
+// from the executable.
+func TestSymbolStreamReadsGoTablesFromExecutable(t *testing.T) {
+	exe := buildGo(t, t.TempDir(), "stream_build_id", buildOptions{dynsym: true, symtab: true, debugInfos: true})
+	debugFile := exe + ".debug"
+	out, err := exec.CommandContext(t.Context(), "objcopy", "--only-keep-debug", exe, debugFile).CombinedOutput()
+	require.NoError(t, err, "%s", out)
+	e, err := symbol.NewElfFromDisk(exe)
+	require.NoError(t, err)
+	defer e.Close()
+	goInfo, err := e.GoPCLnTab()
+	require.NoError(t, err)
+	input, err := os.Open(debugFile)
+	require.NoError(t, err)
+	defer input.Close()
+	stat, err := input.Stat()
+	require.NoError(t, err)
+
+	stream, err := symbolcopier.NewSymbolStream(t.Context(), input, stat.Size(), e, goInfo, nil)
+	require.NoError(t, err)
+	var exported bytes.Buffer
+	require.NoError(t, stream.Write(t.Context(), &exported))
+	f, err := elf.NewFile(bytes.NewReader(exported.Bytes()))
+	require.NoError(t, err)
+	checkGoPCLnTab(t, f, true)
+	data, err := f.Section(".gopclntab").Data()
+	require.NoError(t, err)
+	require.Equal(t, goInfo.Data, data)
 }
 
 // Verify that the symbol uploader transport has the same exported fields as http.DefaultTransport
