@@ -11,6 +11,7 @@ package symbol
 import (
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"os"
 	"runtime"
@@ -160,6 +161,29 @@ func (e *Elf) GoPCLnTab() (*pclntab.GoPCLnTabInfo, error) {
 		e.goPCLnTabInfo, e.goPCLnTabInfoErr = e.goPCLnTab()
 	}
 	return e.goPCLnTabInfo, e.goPCLnTabInfoErr
+}
+
+// SymbolReader borrows the selected symbol source, including an in-memory VDSO.
+// The caller must finish reading before Close. It does not reopen executable paths.
+func (e *Elf) SymbolReader() (io.ReaderAt, int64, error) {
+	wrapper := e.symbolWrapper()
+	size, err := wrapper.GetSize()
+	if err != nil {
+		return nil, 0, err
+	}
+	return wrapper.elfFile.Underlying(), size, nil
+}
+
+// ExecutableRange borrows the executable's file bytes at virtual address addr,
+// such as the Go tables from GoPCLnTab, which a separate debug file doesn't hold.
+// The caller must finish reading before Close.
+func (e *Elf) ExecutableRange(addr uint64, size int) (*io.SectionReader, error) {
+	ef := e.wrapper.elfFile
+	prog := ef.ProgByVirtualAddress(addr)
+	if prog == nil || size < 0 || addr-prog.Vaddr > prog.Filesz || uint64(size) > prog.Filesz-(addr-prog.Vaddr) {
+		return nil, fmt.Errorf("no file bytes at 0x%x, size %d", addr, size)
+	}
+	return io.NewSectionReader(ef.Underlying(), int64(prog.Off+addr-prog.Vaddr), int64(size)), nil
 }
 
 // symbolWrapper returns the wrapper of the ELF file providing the best symbols.
