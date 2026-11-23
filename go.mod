@@ -16,7 +16,7 @@ retract (
 // for more details.
 
 // Reuse encoding/json in OTTL core to avoid linking a second JSON encoder.
-// Based on upstream v1.5.0. See doc/how-to/test/log-processing-ottl.md.
+// Based on upstream v1.5.0. See doc/impl/subsystem/telemetry/log/ottl-experiment.md.
 replace github.com/open-telemetry/opentelemetry-collector-contrib/pkg/ottl => github.com/DataDog/opentelemetry-collector-contrib/pkg/ottl v0.0.0-20261208213147-27f45fdc02d1
 
 // Internal deps fix version
