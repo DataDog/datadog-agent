@@ -155,14 +155,12 @@ func (l *DBMAuroraListener) createService(entityID, clusterID string, instance a
 			return
 		}
 		log.Debugf("aurora service %v already exists but is not equal to the new service", svc)
-		// If the cached service is not equal to the new service then metadata has changed
-		// Delete the cached service first and then send the updated one to the newSvc channel.
+		l.services[entityID] = svc
 		select {
-		case l.delService <- existing:
+		case l.newService <- &ServiceUpdate{Service: svc, Old: existing}:
 		case <-l.stop:
-			return
 		}
-		delete(l.services, entityID)
+		return
 	}
 	log.Debugf("adding aurora service %v", svc)
 	l.services[entityID] = svc

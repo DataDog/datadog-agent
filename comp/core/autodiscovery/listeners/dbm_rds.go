@@ -148,14 +148,12 @@ func (l *DBMRdsListener) createService(entityID string, instance aws.Instance) {
 		if existingSvc, ok := existing.(*DBMRdsService); ok && existingSvc.Equal(svc) {
 			return
 		}
-		// If the cached service is not equal to the new service then metadata has changed
-		// Delete the cached service first and then send the updated one to the newSvc channel.
+		l.services[entityID] = svc
 		select {
-		case l.delService <- existing:
+		case l.newService <- &ServiceUpdate{Service: svc, Old: existing}:
 		case <-l.stop:
-			return
 		}
-		delete(l.services, entityID)
+		return
 	}
 	l.services[entityID] = svc
 	select {
