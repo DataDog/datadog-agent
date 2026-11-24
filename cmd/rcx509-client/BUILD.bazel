@@ -1,0 +1,34 @@
+load("@rules_go//go:def.bzl", "go_library")
+load("//bazel/rules/go:go_binary.bzl", "dd_agent_go_binary")
+load("//tasks:build_tags.bzl", "AGENT_TAGS")
+
+package(default_package_metadata = ["//:package_metadata"])
+
+go_library(
+    name = "rcx509-client_lib",
+    srcs = ["main.go"],
+    cgo = select({
+        "@platforms//os:linux": True,
+        "@platforms//os:macos": True,
+        "//conditions:default": False,
+    }),  # keep
+    importpath = "github.com/DataDog/datadog-agent/cmd/rcx509-client",
+    visibility = ["//visibility:private"],
+    deps = [
+        "//comp/core",
+        "//comp/core/config",
+        "//comp/core/log/def",
+        "//comp/remote-config/rcx509client/def",
+        "//comp/remote-config/rcx509client/fx",
+        "//pkg/util/fxutil",
+        "@org_uber_go_fx//:fx",
+    ],
+)
+
+dd_agent_go_binary(
+    name = "rcx509-client",
+    embed = [":rcx509-client_lib"],
+    # rc_x509 lives in AGENT_TAGS, not COMMON_TAGS: without it the fx module
+    # compiles to its empty no-op variant and the component is missing at runtime.
+    gotags = AGENT_TAGS,
+)
