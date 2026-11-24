@@ -9,15 +9,18 @@ import (
 	"context"
 	"crypto/tls"
 	"encoding/json"
+	stderrors "errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -34,6 +37,7 @@ import (
 	"github.com/DataDog/datadog-agent/pkg/config/model"
 	"github.com/DataDog/datadog-agent/pkg/errors"
 	"github.com/DataDog/datadog-agent/pkg/util/log"
+	"github.com/DataDog/datadog-agent/pkg/util/retry"
 )
 
 type dummyClusterAgent struct {
@@ -943,4 +947,66 @@ func (suite *clusterAgentSuite) TestInitHTTPClientConcurrent() {
 		})
 	}
 	wg.Wait()
+}
+
+// TestGetClusterAgentClientConcurrentFirstUse verifies that concurrent first callers share one client, whose retrier
+// is configured before it is published, and that its init attempts never overlap: the callers arriving during an
+// attempt wait for it and get its failure, rather than each running an attempt of their own. A caller scheduled after
+// the retry delay can run a second attempt, so the test checks the overlap, not the number of attempts.
+func TestGetClusterAgentClientConcurrentFirstUse(t *testing.T) {
+	resetGlobalClusterAgentClient()
+	t.Cleanup(resetGlobalClusterAgentClient)
+
+	const callers = 32
+	var arrived, attempts, inFlight atomic.Int32
+	overlapped := make(chan struct{})
+	var overlapOnce sync.Once
+	previous := initClusterAgentClient
+	initClusterAgentClient = func(*DCAClient) error {
+		attempts.Add(1)
+		if inFlight.Add(1) > 1 {
+			overlapOnce.Do(func() { close(overlapped) })
+		}
+		defer inFlight.Add(-1)
+		// Hold the attempt until every caller has arrived, then leave time for an overlapping attempt to start. Only the
+		// detection of a broken implementation depends on this wait: a correct one passes whatever the scheduling.
+		for arrived.Load() < callers {
+			runtime.Gosched()
+		}
+		select {
+		case <-overlapped:
+		case <-time.After(100 * time.Millisecond):
+		}
+		return stderrors.New("cluster agent unreachable")
+	}
+	t.Cleanup(func() { initClusterAgentClient = previous })
+
+	errs := make(chan error, callers)
+	var wg sync.WaitGroup
+	for range callers {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			arrived.Add(1)
+			_, err := GetClusterAgentClient()
+			errs <- err
+		}()
+	}
+	wg.Wait()
+	close(errs)
+
+	assert.Positive(t, attempts.Load())
+	select {
+	case <-overlapped:
+		assert.Fail(t, "init attempts of concurrent first callers must not overlap")
+	default:
+	}
+	for err := range errs {
+		assert.Error(t, err, "every caller must get the failure of the shared attempt")
+	}
+	globalClusterAgentClientMu.Lock()
+	client := globalClusterAgentClient
+	globalClusterAgentClientMu.Unlock()
+	require.NotNil(t, client)
+	assert.NotEqual(t, retry.NeedSetup, client.initRetry.RetryStatus(), "the published client must have its retrier configured")
 }

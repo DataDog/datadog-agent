@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 
 	"github.com/DataDog/datadog-agent/comp/core/config"
 	logmock "github.com/DataDog/datadog-agent/comp/core/log/mock"
@@ -368,6 +369,72 @@ func TestDeploymentIDNonBlockingRetriesWhenPodBecomesReady(t *testing.T) {
 	}
 }
 
+func TestClusterIDNonBlockingBackoffGrows(t *testing.T) {
+	env.SetFeatures(t, env.Kubernetes)
+	synctest.Test(t, func(t *testing.T) {
+		calls := 0
+		stubClusterIDFuncs(t, func() (string, error) {
+			calls++
+			return "", errors.New("unreachable")
+		}, func() (string, error) { return "", errors.New("unused") })
+		s := New(nil)
+		lookup := func() {
+			s.ClusterIDNonBlocking()
+			synctest.Wait()
+		}
+
+		lookup()
+		assert.Equal(t, 1, calls)
+		time.Sleep(minClusterBackoff)
+		lookup()
+		assert.Equal(t, 2, calls, "the first retry waits the minimum backoff")
+		time.Sleep(minClusterBackoff)
+		lookup()
+		assert.Equal(t, 2, calls, "the backoff doubles after another failure")
+		time.Sleep(minClusterBackoff)
+		lookup()
+		assert.Equal(t, 3, calls)
+	})
+}
+
+// TestClusterIDBlockingFailuresDoNotGrowBackoff checks that the failures of a blocking caller, which retries at its own
+// pace during the backoff, don't push the backoff of non-blocking callers further: once the Cluster Agent recovers,
+// the first non-blocking call after the backoff of their own failure gets the cluster ID.
+func TestClusterIDBlockingFailuresDoNotGrowBackoff(t *testing.T) {
+	env.SetFeatures(t, env.Kubernetes)
+	synctest.Test(t, func(t *testing.T) {
+		calls := 0
+		recovered := false
+		stubClusterIDFuncs(t, func() (string, error) {
+			calls++
+			if recovered {
+				return "identity", nil
+			}
+			return "", errors.New("unreachable")
+		}, func() (string, error) { return "", errors.New("unused") })
+		s := New(nil)
+		start := time.Now()
+
+		// A non-blocking call fails: its next attempt waits minClusterBackoff.
+		assert.Empty(t, s.ClusterIDNonBlocking())
+		synctest.Wait()
+		require.Equal(t, 1, calls)
+
+		// A blocking caller fails again and again within that backoff.
+		ctx, cancel := context.WithTimeout(context.Background(), minClusterBackoff-100*time.Millisecond)
+		defer cancel()
+		assert.Empty(t, s.ClusterIDWithContext(ctx))
+		require.Greater(t, calls, 2, "the blocking caller must have retried during the backoff")
+
+		recovered = true
+		time.Sleep(time.Until(start.Add(minClusterBackoff)))
+		assert.Empty(t, s.ClusterIDNonBlocking())
+		synctest.Wait()
+		assert.Equal(t, "identity", s.ClusterIDNonBlocking(),
+			"the blocking caller's failures must not have pushed the backoff further")
+	})
+}
+
 func TestClusterIDNonBlockingRetriesAfterFailure(t *testing.T) {
 	env.SetFeatures(t, env.Kubernetes)
 	synctest.Test(t, func(t *testing.T) {
@@ -385,6 +452,14 @@ func TestClusterIDNonBlockingRetriesAfterFailure(t *testing.T) {
 		synctest.Wait()
 		assert.Equal(t, 1, calls)
 		assert.Nil(t, s.clusterID.Load())
+
+		// Within the backoff window a call must not start another lookup.
+		assert.Empty(t, s.ClusterIDNonBlocking())
+		synctest.Wait()
+		assert.Equal(t, 1, calls, "a failed lookup must back off before retrying")
+
+		// Once the backoff expires the next call retries and caches the result.
+		time.Sleep(time.Second)
 		assert.Empty(t, s.ClusterIDNonBlocking())
 		synctest.Wait()
 		assert.Equal(t, "identity", s.ClusterIDNonBlocking())
