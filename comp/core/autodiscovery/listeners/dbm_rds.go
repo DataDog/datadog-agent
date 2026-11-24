@@ -27,6 +27,7 @@ type DBMRdsListener struct {
 	sync.RWMutex
 	newService   chan<- Service
 	delService   chan<- Service
+	updService   chan<- ServiceUpdate
 	stop         chan bool
 	done         chan struct{}
 	services     map[string]Service
@@ -79,10 +80,11 @@ func newDBMRdsListener(config aws.Config, awsClient aws.RdsClient, ticks <-chan 
 }
 
 // Listen listens for new and deleted rds endpoints
-func (l *DBMRdsListener) Listen(newSvc, delSvc chan<- Service) {
+func (l *DBMRdsListener) Listen(newSvc, delSvc chan<- Service, updSvc chan<- ServiceUpdate) {
 	l.newService = newSvc
 	l.delService = delSvc
 	l.done = make(chan struct{})
+	l.updService = updSvc
 	go l.run()
 }
 
@@ -150,7 +152,7 @@ func (l *DBMRdsListener) createService(entityID string, instance aws.Instance) {
 		}
 		l.services[entityID] = svc
 		select {
-		case l.newService <- &ServiceUpdate{Service: svc, Old: existing}:
+		case l.updService <- ServiceUpdate{Old: existing, New: svc}:
 		case <-l.stop:
 		}
 		return

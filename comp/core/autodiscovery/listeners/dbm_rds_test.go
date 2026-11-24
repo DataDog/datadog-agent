@@ -347,6 +347,7 @@ func TestDBMRdsListener(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				newSvc := make(chan Service, 10)
 				delSvc := make(chan Service, 10)
+				updSvc := make(chan ServiceUpdate, 10)
 				ctrl := gomock.NewController(t)
 				defer ctrl.Finish()
 				mockConfig := configmock.New(t)
@@ -361,7 +362,7 @@ func TestDBMRdsListener(t *testing.T) {
 				if tc.initialServices != nil {
 					l.(*DBMRdsListener).services = tc.initialServices
 				}
-				l.Listen(newSvc, delSvc)
+				l.Listen(newSvc, delSvc, updSvc)
 				// execute loop
 				for i := 0; i < tc.numDiscoveryIntervals; i++ {
 					ticks <- time.Now()
@@ -373,15 +374,16 @@ func TestDBMRdsListener(t *testing.T) {
 				l.Stop()
 				close(newSvc)
 				close(delSvc)
+				close(updSvc)
 
 				// assert that the expected new services were created
 				createdServices := make([]*DBMRdsService, 0)
 				replacedServices := make([]*DBMRdsService, 0)
+				for update := range updSvc {
+					replacedServices = append(replacedServices, update.Old.(*DBMRdsService))
+					createdServices = append(createdServices, update.New.(*DBMRdsService))
+				}
 				for newService := range newSvc {
-					if update, ok := newService.(*ServiceUpdate); ok {
-						replacedServices = append(replacedServices, update.Old.(*DBMRdsService))
-						newService = update.Service
-					}
 					dbmRdsService, ok := newService.(*DBMRdsService)
 					if !ok {
 						require.Fail(t, "received service of incorrect type on service chan")
@@ -414,7 +416,7 @@ func TestDBMRdsStopWithBlockedServiceSend(t *testing.T) {
 		client.EXPECT().GetRdsInstancesFromTags(gomock.Any(), gomock.Any()).Return(
 			[]aws.Instance{{ID: "instance", Engine: "postgres"}}, nil)
 		listener := newDBMRdsListener(aws.Config{QueryTimeout: 1}, client, make(chan time.Time))
-		listener.Listen(make(chan Service), make(chan Service))
+		listener.Listen(make(chan Service), make(chan Service), make(chan ServiceUpdate))
 		synctest.Wait()
 		// With no receiver, Stop must unblock the service send.
 		listener.Stop()
