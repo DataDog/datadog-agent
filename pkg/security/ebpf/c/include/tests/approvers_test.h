@@ -175,4 +175,73 @@ int test_connect_bind_approvers() {
     return 1;
 }
 
+SEC("test/approve_bind_connect_sample")
+int test_approve_bind_connect_sample(struct baloum_ctx *ctx) {
+    u32 pid = (u32)ctx->arg4;
+    u64 syscall_pid_tgid = pid ? (((u64)pid << 32) | pid) : 0;
+    u64 cookie = 42;
+    u64 cgroup_id = ctx->arg1;
+    u64 excluded_cgroup_id = ctx->arg2;
+    u16 port = (u16)ctx->arg3;
+
+    if (cgroup_id != 0) {
+        u32 target_pid = pid ? pid : (bpf_get_current_pid_tgid() >> 32);
+        struct pid_cache_t pid_entry = {
+            .cookie = cookie,
+        };
+        bpf_map_update_elem(&pid_cache, &target_pid, &pid_entry, BPF_ANY);
+
+        struct proc_cache_t *proc_entry = (struct proc_cache_t *)ctx->arg0;
+        proc_entry->cgroup.path_key.ino = cgroup_id;
+        bpf_map_update_elem(&proc_cache, &cookie, proc_entry, BPF_ANY);
+    }
+
+    if (excluded_cgroup_id != 0) {
+        u8 excluded = 1;
+        bpf_map_update_elem(&excluded_cgroups, &excluded_cgroup_id, &excluded, BPF_ANY);
+    }
+
+    u64 addr[2] = { 0x0100007f, 0 };
+    return approve_bind_connect_sample(
+        &connect_samples, EVENT_CONNECT, CONNECT_SAMPLE_LIMITER,
+        1, 0, 40, syscall_pid_tgid, AF_INET, port, IPPROTO_TCP, addr, NULL);
+}
+
+SEC("test/open_approvers_sample")
+int test_open_approvers_sample(struct baloum_ctx *ctx) {
+    u32 pid = bpf_get_current_pid_tgid() >> 32;
+    u64 cookie = 42;
+    u8 from_terminate_walk = (u8)ctx->arg1;
+    u64 cgroup_id = ctx->arg3;
+    u64 excluded_cgroup_id = ctx->arg4;
+
+    struct pid_cache_t pid_entry = {
+        .cookie = cookie,
+    };
+    bpf_map_update_elem(&pid_cache, &pid, &pid_entry, BPF_ANY);
+
+    struct proc_cache_t *proc_entry = (struct proc_cache_t *)ctx->arg2;
+    proc_entry->cgroup.path_key.ino = cgroup_id;
+    bpf_map_update_elem(&proc_cache, &cookie, proc_entry, BPF_ANY);
+
+    if (excluded_cgroup_id != 0) {
+        u8 excluded = 1;
+        bpf_map_update_elem(&excluded_cgroups, &excluded_cgroup_id, &excluded, BPF_ANY);
+    }
+
+    struct path_key_t proc_path = {
+        .ino = 111,
+        .mount_id = 1,
+    };
+    bpf_map_update_elem(&pid_path_keys, &pid, &proc_path, BPF_ANY);
+
+    struct syscall_cache_t *syscall = (struct syscall_cache_t *)ctx->arg0;
+    syscall->type = EVENT_OPEN;
+    syscall->open.file.path_key.ino = 222;
+    syscall->open.file.path_key.mount_id = 1;
+    syscall->open.from_terminate_walk = from_terminate_walk;
+
+    return open_approvers(syscall);
+}
+
 #endif

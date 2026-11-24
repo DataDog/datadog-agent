@@ -4,6 +4,8 @@
 #include "constants/offsets/filesystem.h"
 #include "constants/enums.h"
 #include "maps.h"
+#include "cgroup.h"
+#include "process.h"
 #include "rate_limiter.h"
 
 // size of the prefix and suffix basename keys, which share one key on the stack;
@@ -152,6 +154,18 @@ static u32 __attribute__((always_inline)) get_connect_tgid(struct syscall_cache_
     return get_net_syscall_tgid(syscall->connect.pid_tgid);
 }
 
+static __always_inline u64 get_process_cgroup_id(u32 pid) {
+    if (pid == (bpf_get_current_pid_tgid() >> 32)) {
+        u64 cgroup_id = get_current_cgroup_id();
+        if (cgroup_id != 0) {
+            return cgroup_id;
+        }
+    }
+
+    struct proc_cache_t *proc_cache_entry = get_proc_cache(pid);
+    return proc_cache_entry ? proc_cache_entry->cgroup.path_key.ino : 0;
+}
+
 // approve_bind_connect_sample dedups bind/connect endpoints via the provided LRU map:
 // first hit is sampled, later hits only emit a refresh heartbeat.
 static enum SYSCALL_STATE __attribute__((always_inline)) approve_bind_connect_sample(
@@ -178,6 +192,11 @@ static enum SYSCALL_STATE __attribute__((always_inline)) approve_bind_connect_sa
 
     u32 pid = get_net_syscall_tgid(syscall_pid_tgid);
     if (IS_KERNEL_THREAD(pid)) {
+        return DISCARDED;
+    }
+
+    u64 cgroup_id = get_process_cgroup_id(pid);
+    if (bpf_map_lookup_elem(&excluded_cgroups, &cgroup_id) != NULL) {
         return DISCARDED;
     }
 
@@ -555,6 +574,8 @@ static enum SYSCALL_STATE __attribute__((always_inline)) approve_open_sample(str
     // event_sampling_open_enabled covers v2 profiles and runtime package usage.
     u64 event_sampling_open_enabled = 0;
     LOAD_CONSTANT("event_sampling_open_enabled", event_sampling_open_enabled);
+    u64 event_sampling_open_host_enabled = 0;
+    LOAD_CONSTANT("event_sampling_open_host_enabled", event_sampling_open_host_enabled);
 
     u64 event_sampling_open_rate = 0;
     LOAD_CONSTANT("event_sampling_open_rate", event_sampling_open_rate);
@@ -580,6 +601,11 @@ static enum SYSCALL_STATE __attribute__((always_inline)) approve_open_sample(str
         return DISCARDED;
     }
 
+    u64 cgroup_id = get_process_cgroup_id(pid);
+    if (!event_sampling_open_host_enabled && bpf_map_lookup_elem(&excluded_cgroups, &cgroup_id) != NULL) {
+        return DISCARDED;
+    }
+
     struct path_key_t *process_path_key = bpf_map_lookup_elem(&pid_path_keys, &pid);
     if (process_path_key == NULL) {
         return DISCARDED;
@@ -590,6 +616,7 @@ static enum SYSCALL_STATE __attribute__((always_inline)) approve_open_sample(str
     u32 ppid = get_current_ppid();
 
     struct process_path_key_t key = {
+        .cgroup_id = cgroup_id,
         .ppid = ppid,
         .process_path_key = *process_path_key,
         .file_path_key = file->path_key,
@@ -655,7 +682,7 @@ static enum SYSCALL_STATE __attribute__((always_inline)) open_approvers(struct s
         state = approve_by_basename(syscall->open.dentry, EVENT_OPEN);
     }
 
-    if (state == DISCARDED && approve_open_sample(syscall->open.dentry, &syscall->open.file, syscall) == SAMPLED) {
+    if (state == DISCARDED && !syscall->open.from_terminate_walk && approve_open_sample(syscall->open.dentry, &syscall->open.file, syscall) == SAMPLED) {
         return SAMPLED;
     }
 

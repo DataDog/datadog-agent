@@ -35,6 +35,7 @@ static __always_inline u32 path_key_tag(struct path_key_t key) {
 }
 
 struct process_path_key_t {
+    u64 cgroup_id;
     u32 ppid;
     u32 padding;
     struct path_key_t process_path_key;

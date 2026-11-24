@@ -345,6 +345,22 @@ func TestBindSampleAfterFailure(t *testing.T) {
 	}
 	defer test.CloseTest()
 
+	if testEnvironment != DockerEnvironment && !ebpfLessEnabled {
+		const containerID = "a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f90"
+		testCGroup, err := newCGroup("docker-"+containerID+".scope", "systemd")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := testCGroup.create(); err != nil {
+			t.Fatal(err)
+		}
+		defer testCGroup.remove(t)
+		if err := testCGroup.enter(); err != nil {
+			t.Fatal(err)
+		}
+		defer testCGroup.leave(t)
+	}
+
 	// hold a port on 0.0.0.0 so the first bind fails with EADDRINUSE, sparing `sa`'s sample slot
 	holder, err := unix.Socket(unix.AF_INET, unix.SOCK_STREAM, unix.IPPROTO_TCP)
 	if err != nil {
