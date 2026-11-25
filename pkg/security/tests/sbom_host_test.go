@@ -114,6 +114,11 @@ func TestSBOMHostRefresh(t *testing.T) {
 	if !ok {
 		t.Skip("the SBOM resolver runs with the eBPF probe")
 	}
+	recorder := p.Resolvers.UsageRecorder
+	if recorder == nil {
+		t.Fatal("the usage recorder is off")
+	}
+	assert.Same(t, p.Resolvers.MountResolver, recorder.Mounts(), "the usage recorder took another mount resolver than the probe's")
 
 	// Some database backends open files read-write for a query, and the
 	// refresh rule excludes those files.
@@ -204,10 +209,6 @@ func TestSBOMHostRefresh(t *testing.T) {
 			}
 		})
 
-		recorder := p.Resolvers.UsageRecorder
-		if recorder == nil {
-			t.Fatal("the usage recorder is off")
-		}
 		resolver := p.Resolvers.SBOMResolver
 		// The host SBOM can hold the package of an earlier run until a scan
 		// after the purge drops it.
