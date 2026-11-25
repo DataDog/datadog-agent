@@ -350,8 +350,8 @@ int BPF_PROG(tcp_close_entry, struct sock *sk) {
         return 0;
     }
     // The close event is sent later, when the socket is destroyed, see send_tcp_close_event.
-    // The connection only reaches TCP_CLOSE then, so until that point it's listed as active,
-    // and not closed, by bpf_iter__sk_storage_map_tcp_orphans.
+    // Until then, bpf_iter__sk_storage_map_tcp_orphans lists the connection as active, and not
+    // closed, see clear_tcp_close_for_listing.
     return 0;
 }
 

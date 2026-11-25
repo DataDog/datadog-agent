@@ -4097,6 +4097,100 @@ func (s *TracerSuite) TestTCPFailureAfterClose() {
 	assert.Equal(t, uint64(5), totals.sentBytes, "bytes sent by the client")
 }
 
+// TestTCPResetWhileOpenClosedOnce checks that a TCP connection the peer resets while the
+// application still holds its socket is reported closed once, by the close at socket teardown,
+// and not by the checks that list the socket as active before that. The reset closes the
+// connection in the kernel (tcp_done), but the socket is only destroyed once the application
+// closes it. A check that counted the close earlier would leave the close itself with nothing to
+// report.
+func (s *TracerSuite) TestTCPResetWhileOpenClosedOnce() {
+	t := s.T()
+	if ebpftest.GetBuildMode() != ebpftest.SK {
+		t.Skip("only the SK tracer lists a socket as active until it's destroyed")
+	}
+	checkSkipFailureConnectionsTests(t)
+
+	cfg := testConfig()
+	cfg.TCPFailedConnectionsEnabled = true
+	tr := setupTracer(t, cfg)
+
+	resetClient := make(chan struct{})
+	var resetClientOnce sync.Once
+	releaseServer := func() { resetClientOnce.Do(func() { close(resetClient) }) }
+	t.Cleanup(releaseServer)
+
+	server := tracertestutil.NewTCPServer(func(c net.Conn) {
+		r := bufio.NewReader(c)
+		r.ReadBytes(byte('\n'))
+		<-resetClient
+		// with SO_LINGER and a zero timeout, close() sends a RST
+		if tcpConn, ok := c.(*net.TCPConn); ok {
+			_ = tcpConn.SetLinger(0)
+		}
+		c.Close()
+	})
+	t.Cleanup(server.Shutdown)
+	require.NoError(t, server.Run())
+
+	c, err := server.Dial()
+	require.NoError(t, err)
+	t.Cleanup(func() { c.Close() })
+	_, err = c.Write([]byte("ping\n"))
+	require.NoError(t, err)
+	clientAddr, serverAddr := c.LocalAddr(), c.RemoteAddr()
+
+	var totals tcpConnTotals
+	require.True(t, pollConnections(t, tr, 3*time.Second, func(conns *network.Connections) bool {
+		totals.add(conns, clientAddr, serverAddr)
+		return totals.sentBytes > 0
+	}), "connection not found")
+
+	releaseServer()
+	require.NoError(t, c.SetReadDeadline(time.Now().Add(5*time.Second)))
+	_, err = c.Read(make([]byte, 1))
+	require.ErrorIs(t, err, syscall.ECONNRESET, "the server should have reset the connection")
+	// the reset closed the client socket in the kernel, which unhashed it, but c still holds it
+	require.EventuallyWithT(t, func(collect *assert.CollectT) {
+		assert.Equal(collect, procNetTCPNoSocket, procNetTCPState(collect, clientAddr, serverAddr), "client socket state")
+	}, 5*time.Second, 10*time.Millisecond, "client socket not closed by the reset")
+
+	for fetch := 1; fetch <= 3; fetch++ {
+		// The connections a check reports are only those whose stats changed, so look at what the
+		// tracer lists too.
+		_, active, err := tr.getConnections(network.NewConnectionBuffer(512, 512))
+		require.NoError(t, err)
+		listed := 0
+		for _, conn := range active {
+			if conn.Type == network.TCP && network.ByTuple(clientAddr, serverAddr)(conn) {
+				listed++
+				assert.Zero(t, conn.Monotonic.TCPClosed, "fetch %d: the connection is listed as active, but closed: %s", fetch, conn)
+			}
+		}
+		require.Equal(t, 1, listed, "fetch %d: the socket c still holds should be listed once", fetch)
+
+		connections, cleanup := getConnections(t, tr)
+		totals.add(connections, clientAddr, serverAddr)
+		cleanup()
+		time.Sleep(50 * time.Millisecond)
+	}
+	require.Zero(t, totals.closed, "connection reported closed while the client still holds its socket\n%s", strings.Join(totals.reports, "\n"))
+
+	// closing c destroys the socket, which sends the close event
+	require.NoError(t, c.Close())
+	require.True(t, pollConnections(t, tr, 3*time.Second, func(conns *network.Connections) bool {
+		totals.add(conns, clientAddr, serverAddr)
+		return totals.closed > 0
+	}), "connection not reported closed once the client closed its socket\n%s", strings.Join(totals.reports, "\n"))
+	// one more check, which would report a second close
+	connections, cleanup := getConnections(t, tr)
+	totals.add(connections, clientAddr, serverAddr)
+	cleanup()
+
+	t.Logf("reports:\n%s", strings.Join(totals.reports, "\n"))
+	assert.Equal(t, uint16(1), totals.closed, "connection should be reported closed exactly once\n%s", strings.Join(totals.reports, "\n"))
+	assert.Equal(t, uint32(1), totals.closeFailures[uint16(syscall.ECONNRESET)], "expected the reset to be reported with the close\n%s", strings.Join(totals.reports, "\n"))
+}
+
 func (s *TracerSuite) TestTCPFailureConnectionTimeout() {
 	remoteAddr := &net.TCPAddr{
 		IP:   net.ParseIP("127.0.0.1"),
