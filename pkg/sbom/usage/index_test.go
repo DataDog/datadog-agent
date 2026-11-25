@@ -162,6 +162,102 @@ func TestJoin(t *testing.T) {
 	}
 }
 
+// TestJoinReplaced checks that a key of a replaced host file credits the build
+// that the index lists, as the scan started after the replacement or ended
+// before it, and both builds when the scan ran across the replacement, when no
+// earlier scan named the replaced build, or when it was of the same version.
+func TestJoinReplaced(t *testing.T) {
+	installed := Component{BOMRef: "bash", Class: ClassOS, PURL: "pkg:deb/debian/bash@5.2.21-1"}
+	indexed := func(start, end time.Time) *Index {
+		var b Builder
+		b.Add(installed, "/usr/bin/bash")
+		return b.Build("", start, end)
+	}
+	scanned := func(start, end int64) *Index {
+		return indexed(time.Unix(start, 0), time.Unix(end, 0))
+	}
+	key := Key("/usr/bin/bash")
+	report := func(replacedAt int64) *Report {
+		return &Report{
+			Keys:     []uint64{key},
+			LastSeen: []int64{200},
+			Flags:    []uint8{0},
+			KeyKind:  KeyHost,
+			Replaced: []Replaced{{Key: key, ReplacedAt: replacedAt, LastSeen: 90, Flags: FlagRoot}},
+		}
+	}
+
+	older := map[uint64][]string{key: {"pkg:deb/debian/bash@5.2.15-2"}}
+	for _, tc := range []struct {
+		name       string
+		x          *Index
+		replaced   map[uint64][]string
+		replacedAt int64
+		want       Usage
+	}{
+		{"scan after the replacement", scanned(100, 110), older, 50, Usage{LastSeen: 200}},
+		{"scan after the replacement of an unknown build", scanned(100, 110), nil, 50, Usage{LastSeen: 200, Flags: FlagRoot}},
+		{"scan after the replacement by the same version", scanned(100, 110), map[uint64][]string{key: {installed.PURL}}, 50, Usage{LastSeen: 200, Flags: FlagRoot}},
+		{"scan before the replacement", scanned(100, 110), older, 150, Usage{LastSeen: 90, Flags: FlagRoot}},
+		{"scan across the replacement", scanned(100, 110), older, 105, Usage{LastSeen: 200, Flags: FlagRoot}},
+		{"scan from the replacement on", scanned(100, 110), older, 100, Usage{LastSeen: 200, Flags: FlagRoot}},
+		{"index without scan times", indexed(time.Time{}, time.Time{}), older, 150, Usage{LastSeen: 200}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := JoinBuilds(tc.x, report(tc.replacedAt), tc.replaced); len(got) != 1 || got[0] != tc.want {
+				t.Errorf("JoinBuilds = %+v, want [%+v]", got, tc.want)
+			}
+		})
+	}
+}
+
+// TestRunningReplaced checks that the component of a host file gets the purl
+// of its replaced build while a process still runs it, once the index lists
+// the replacement, and that an index scanned before the replacement gives the
+// purls of the replaced build.
+func TestRunningReplaced(t *testing.T) {
+	old := Component{BOMRef: "bash-old", Class: ClassOS, PURL: "pkg:deb/debian/bash@5.2.15-2"}
+	installed := Component{BOMRef: "bash-new", Class: ClassOS, PURL: "pkg:deb/debian/bash@5.2.21-1"}
+	scanned := func(c Component, start int64) *Index {
+		var b Builder
+		b.Add(coreu, "/usr/bin/ls")
+		b.Add(c, "/usr/bin/bash")
+		return b.Build("", time.Unix(start, 0), time.Unix(start+10, 0))
+	}
+	key := Key("/usr/bin/bash")
+	report := func(replacedAt int64, running bool) *Report {
+		return &Report{
+			KeyKind:  KeyHost,
+			Replaced: []Replaced{{Key: key, ReplacedAt: replacedAt, LastSeen: 40, StillRunning: running}},
+		}
+	}
+
+	purls, ok := scanned(old, 10).ReplacedPurls(report(50, true).Replaced[0])
+	if !ok || !slices.Equal(purls, []string{old.PURL}) {
+		t.Errorf("ReplacedPurls of a scan before the replacement = %v, %v", purls, ok)
+	}
+	if _, ok := scanned(installed, 100).ReplacedPurls(report(50, true).Replaced[0]); ok {
+		t.Errorf("ReplacedPurls of a scan after the replacement gave the replaced build")
+	}
+
+	replaced := map[uint64][]string{key: {old.PURL}}
+	got := RunningReplaced(scanned(installed, 100), report(50, true), replaced)
+	if want := map[int][]string{1: {old.PURL}}; !maps.EqualFunc(got, want, slices.Equal) {
+		t.Errorf("RunningReplaced = %v, want %v", got, want)
+	}
+	for name, got := range map[string]map[int][]string{
+		"the replaced build exited":          RunningReplaced(scanned(installed, 100), report(50, false), replaced),
+		"the index lists the replaced build": RunningReplaced(scanned(old, 10), report(50, true), replaced),
+		"no purl of the replaced build":      RunningReplaced(scanned(installed, 100), report(50, true), nil),
+		"the same version":                   RunningReplaced(scanned(installed, 100), report(50, true), map[uint64][]string{key: {installed.PURL}}),
+		"another package":                    RunningReplaced(scanned(installed, 100), report(50, true), map[uint64][]string{key: {"pkg:deb/debian/zsh@5.9-4"}}),
+	} {
+		if len(got) != 0 {
+			t.Errorf("%s: RunningReplaced = %v, want none", name, got)
+		}
+	}
+}
+
 // sortReport sorts the keys of r, moving their times and flags with them.
 func sortReport(r *Report) {
 	order := make([]int, len(r.Keys))

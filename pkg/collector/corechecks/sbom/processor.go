@@ -111,6 +111,19 @@ type processor struct {
 	hostFileUsage    *usage.Report
 	pendingFileUsage map[sbom.UsageKey]*usage.Report
 
+	// hostIndex is the usage index of the latest host scan, and hostPrevIndex
+	// that of the scan before it. hostReplaced holds, by key, the builds of
+	// host files that a package replaced, which the host report names, with
+	// the purls that the latest of the two indexes scanned before the
+	// replacement gives them. hostScanWanted asks for the host scan that a
+	// replaced build wants, which goes at most every hostTriggerInterval, the
+	// last one at hostTriggeredAt.
+	hostIndex       *usage.Index
+	hostPrevIndex   *usage.Index
+	hostReplaced    map[uint64]hostReplacedBuild
+	hostScanWanted  bool
+	hostTriggeredAt time.Time
+
 	// While the usage of a workload was recorded for less than its window, the
 	// unseen packages go out stripped of their runtime properties, which leaves
 	// their usage unknown.
@@ -423,6 +436,11 @@ func (p *processor) reportImage(imgID string, running, reported map[string]struc
 func (p *processor) processHostScanResult(result sbom.ScanResult) {
 	log.Debugf("processing host scanresult: %v", result)
 
+	// The replaced builds that a report names take their purls from the
+	// index of the scan, held for usage or not.
+	if result.Error == nil {
+		p.keepHostIndex(sbom.UsageIndexOf(result.Report))
+	}
 	if p.hostWaitsForUsage(result, p.now()) {
 		log.Debugf("The host SBOM waits for the runtime usage of the host")
 		return
@@ -457,7 +475,7 @@ func (p *processor) sendHostScanResult(result sbom.ScanResult) {
 	// With the report of the files that ran and the index of the scan, the
 	// stamp replaces the merge of a report of packages.
 	var index *usage.Index
-	if p.hostFileUsage != nil && result.Error == nil {
+	if result.Error == nil && p.hostFileUsage != nil {
 		index = sbom.UsageIndexOf(result.Report)
 	}
 
@@ -502,7 +520,7 @@ func (p *processor) sendHostScanResult(result sbom.ScanResult) {
 		} else {
 			var report *cyclonedx_v1_4.Bom
 			if index != nil {
-				report = sbomutil.Stamp(result.Report.ToCycloneDX(), index, p.hostFileUsage)
+				report = sbomutil.Stamp(result.Report.ToCycloneDX(), index, p.hostFileUsage, p.hostReplacedPurls())
 			} else {
 				report = sbomutil.MergeRuntimeProperties(result.Report.ToCycloneDX(), p.hostUsage)
 				sbomutil.HideUnreported(report, p.hostUsage)
@@ -552,6 +570,9 @@ func (p *processor) processHostUsage(usage *cyclonedx_v1_4.Bom) {
 // runtime usage as they are, and all the SBOMs waiting once usage is
 // unavailable.
 func (p *processor) releaseExpiredHolds(now time.Time) {
+	if p.hostScanWanted {
+		p.wantHostScan(now)
+	}
 	available := p.usageAvailable(now)
 	reason := "after waiting " + usageGracePeriod.String() + " for it"
 	if !available {
@@ -719,7 +740,7 @@ func (p *processor) processImageSBOM(img *workloadmeta.ContainerImageMetadata, r
 
 	// Every repo entity shares the BOM, so stamp it once.
 	if report := p.imageFileUsageOf(img.ID); report != nil && cyclosbom.Status == workloadmeta.Success {
-		cyclosbom.CycloneDXBOM = sbomutil.Stamp(cyclosbom.CycloneDXBOM, cyclosbom.UsageIndex, report)
+		cyclosbom.CycloneDXBOM = sbomutil.Stamp(cyclosbom.CycloneDXBOM, cyclosbom.UsageIndex, report, nil)
 	}
 
 	// UncompressSBOM returns a BOM of its own, which every repo entity shares.

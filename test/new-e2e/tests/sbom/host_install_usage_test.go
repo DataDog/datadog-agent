@@ -68,6 +68,10 @@ const hostInstallUsageWindow = 3 * time.Minute
 // runs. Its binary of the same name is a copy of true.
 const installedPackage = "sbom-installed-test"
 
+// runningPackage is the dpkg package the upgraded-while-running subtest
+// installs and upgrades while a daemon runs its binary, a copy of sleep.
+const runningPackage = "sbom-running-test"
+
 // interpreterPackage is the dpkg package the shebang subtest installs. Its
 // binary of the same name, a copy of true, is the interpreter of shebangScript
 // alone.
@@ -420,9 +424,9 @@ func (s *hostInstallUsageSuite) TestHostUsage() {
 		}, 10*time.Minute, 15*time.Second, "the host SBOM never reported %s in use", installedPackage)
 	})
 
-	// The upgrade of the package carries its usage over to the new version,
-	// which the next host scan indexes, as the usage of a file holds for the
-	// files at its path.
+	// The upgrade of the package renames its new binary over the one that ran,
+	// whose usage stays with the build that ran: once the host scans list
+	// 2.0, it reads unused until it runs.
 	s.Run("upgraded", func() {
 		s.Require().Positivef(ranAt, "%s never ran", installedPackage)
 		deb := strings.TrimSpace(host.MustExecute(buildDeb(installedPackage, "2.0", "/usr/bin/true", "/usr/bin/"+installedPackage)))
@@ -435,11 +439,73 @@ func (s *hostInstallUsageSuite) TestHostUsage() {
 			comp := findComponent(newestHostSBOM(c, s.Fakeintake, time.Time{}), installedPackage)
 			require.NotNilf(c, comp, "no %s in the host SBOM", installedPackage)
 			require.Equalf(c, "2.0", comp.GetVersion(), "%s version in the host SBOM", installedPackage)
+			ts, stamped := lastSeenRunning(comp)
+			s.T().Logf("PKG-IN-USE[host] upgraded: %s %s LastSeenRunning=%d, 1.0 ran at %d", installedPackage, comp.GetVersion(), ts, ranAt)
+			require.Truef(c, stamped, "%s 2.0 carries no %s", installedPackage, propLastSeenRunning)
+			assert.Zerof(c, ts, "%s 2.0 LastSeenRunning %d, with 1.0 alone run", installedPackage, ts)
+		}, 10*time.Minute, 15*time.Second, "the host SBOM never reported %s 2.0 unused", installedPackage)
+
+		rerunAt := s.hostInt("date +%s")
+		s.EventuallyWithTf(func(c *assert.CollectT) {
+			_, err := host.Execute("sudo " + installedPackage)
+			require.NoErrorf(c, err, "sudo %s", installedPackage)
+
+			comp := findComponent(newestHostSBOM(c, s.Fakeintake, time.Time{}), installedPackage)
+			require.NotNilf(c, comp, "no %s in the host SBOM", installedPackage)
+			require.Equalf(c, "2.0", comp.GetVersion(), "%s version in the host SBOM", installedPackage)
 			ts, _ := lastSeenRunning(comp)
-			s.T().Logf("PKG-IN-USE[host] upgraded: %s %s LastSeenRunning=%d, ranAt=%d", installedPackage, comp.GetVersion(), ts, ranAt)
-			assert.GreaterOrEqualf(c, ts, ranAt, "%s %s LastSeenRunning %d predates the run at %d", installedPackage, comp.GetVersion(), ts, ranAt)
+			s.T().Logf("PKG-IN-USE[host] upgraded: %s 2.0 LastSeenRunning=%d, rerun at %d", installedPackage, ts, rerunAt)
+			assert.GreaterOrEqualf(c, ts, rerunAt, "%s 2.0 LastSeenRunning %d predates its run at %d", installedPackage, ts, rerunAt)
 			assert.Equalf(c, []string{"true"}, propertyValues(comp.GetProperties(), propRunningAsRoot), "%s %s, root ran it", installedPackage, propRunningAsRoot)
-		}, 10*time.Minute, 15*time.Second, "the host SBOM never reported %s 2.0 in use", installedPackage)
+		}, 10*time.Minute, 15*time.Second, "the host SBOM never reported %s 2.0 in use after its run", installedPackage)
+	})
+
+	// A daemon keeps running the binary that an upgrade of its package
+	// replaces. The installed build names the replaced one in RunningReplaced
+	// until the daemon stops, and reads unused, as it never ran. The host
+	// scans list 1.0 before the upgrade, which names the replaced build.
+	s.Run("upgraded-while-running", func() {
+		s.T().Cleanup(func() {
+			_, _ = host.Execute("sudo systemctl stop " + runningPackage + "; sudo dpkg --purge " + runningPackage)
+		})
+		install := func(version string) {
+			deb := strings.TrimSpace(host.MustExecute(buildDeb(runningPackage, version, "/usr/bin/sleep", "/usr/bin/"+runningPackage)))
+			s.EventuallyWithTf(func(c *assert.CollectT) {
+				_, err := host.Execute("sudo dpkg -i " + deb)
+				require.NoErrorf(c, err, "dpkg -i %s", deb)
+			}, 10*time.Minute, 10*time.Second, "dpkg never installed %s %s", runningPackage, version)
+		}
+		component := func(c require.TestingT, version string) *cyclonedx_v1_4.Component {
+			comp := findComponent(newestHostSBOM(c, s.Fakeintake, time.Time{}), runningPackage)
+			require.NotNilf(c, comp, "no %s in the host SBOM", runningPackage)
+			require.Equalf(c, version, comp.GetVersion(), "%s version in the host SBOM", runningPackage)
+			return comp
+		}
+
+		install("1.0")
+		startedAt := s.hostInt("date +%s")
+		host.MustExecute("sudo systemd-run --unit=" + runningPackage + " /usr/bin/" + runningPackage + " 3600")
+		s.EventuallyWithTf(func(c *assert.CollectT) {
+			ts, _ := lastSeenRunning(component(c, "1.0"))
+			assert.GreaterOrEqualf(c, ts, startedAt, "%s 1.0 LastSeenRunning %d predates its start at %d", runningPackage, ts, startedAt)
+		}, 10*time.Minute, 15*time.Second, "the host SBOM never reported %s 1.0 in use", runningPackage)
+
+		install("2.0")
+		s.EventuallyWithTf(func(c *assert.CollectT) {
+			comp := component(c, "2.0")
+			replaced := propertyValues(comp.GetProperties(), propRunningReplaced)
+			ts, stamped := lastSeenRunning(comp)
+			s.T().Logf("PKG-IN-USE[host] upgraded-while-running: %s 2.0 LastSeenRunning=%d RunningReplaced=%v", runningPackage, ts, replaced)
+			require.Lenf(c, replaced, 1, "%s 2.0 %s", runningPackage, propRunningReplaced)
+			assert.Truef(c, strings.HasPrefix(replaced[0], "pkg:deb/ubuntu/"+runningPackage+"@1.0"), "%s 2.0 names %s as its replaced build", runningPackage, replaced[0])
+			require.Truef(c, stamped, "%s 2.0 carries no %s", runningPackage, propLastSeenRunning)
+			assert.Zerof(c, ts, "%s 2.0 LastSeenRunning %d, a build that never ran", runningPackage, ts)
+		}, 10*time.Minute, 15*time.Second, "the host SBOM never named the running build of %s 1.0", runningPackage)
+
+		host.MustExecute("sudo systemctl stop " + runningPackage)
+		s.EventuallyWithTf(func(c *assert.CollectT) {
+			assert.Emptyf(c, propertyValues(component(c, "2.0").GetProperties(), propRunningReplaced), "%s 2.0 names a replaced build after the daemon stopped", runningPackage)
+		}, 10*time.Minute, 15*time.Second, "the host SBOM kept naming the replaced build of %s after the daemon stopped", runningPackage)
 	})
 
 	// The kernel runs a script through the interpreter its #! line names, and
