@@ -1,0 +1,326 @@
+// Unless explicitly stated otherwise all files in this repository are licensed
+// under the Apache License Version 2.0.
+// This product includes software developed at Datadog (https://www.datadoghq.com/).
+// Copyright 2016-present Datadog, Inc.
+
+//go:build trivy || windows
+
+package sbom
+
+import (
+	"testing"
+	"testing/synctest"
+	"time"
+
+	"github.com/DataDog/agent-payload/v5/cyclonedx_v1_4"
+	model "github.com/DataDog/agent-payload/v5/sbom"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	workloadmeta "github.com/DataDog/datadog-agent/comp/core/workloadmeta/def"
+	"github.com/DataDog/datadog-agent/pkg/sbom"
+	"github.com/DataDog/datadog-agent/pkg/sbom/usage"
+	"github.com/DataDog/datadog-agent/pkg/util/pointer"
+)
+
+const fileUsageSerial = "urn:uuid:5a1c3ce2-4ae5-4a4d-a7a9-1f6a1e4e9d11"
+
+// indexedImage returns the image graceImageID, with a successful SBOM that
+// lists bash and its usage index.
+func indexedImage(t *testing.T) *workloadmeta.ContainerImageMetadata {
+	var b usage.Builder
+	b.Add(usage.Component{BOMRef: "bash", Class: usage.ClassOS}, "/usr/bin/bash")
+	img := graceImage(t, workloadmeta.Success)
+	img.SBOM = mustCompressSBOM(t, &workloadmeta.SBOM{
+		CycloneDXBOM: &cyclonedx_v1_4.Bom{
+			SerialNumber: pointer.Ptr(fileUsageSerial),
+			Components: []*cyclonedx_v1_4.Component{{
+				BomRef:  pointer.Ptr("bash"),
+				Name:    "bash",
+				Version: "5.2.15-2",
+				Purl:    pointer.Ptr("pkg:deb/debian/bash@5.2.15-2?arch=amd64"),
+			}},
+		},
+		GenerationTime: time.Unix(1700000000, 0),
+		Status:         workloadmeta.Success,
+		UsageIndex:     b.Build(fileUsageSerial, time.Unix(1700000000, 0), time.Unix(1700000001, 0)),
+	})
+	return img
+}
+
+// bashRan returns the report of a workload, keyed as kind names it, in which
+// /usr/bin/bash ran as root.
+func bashRan(kind usage.KeyKind, imageID string, containerIDs ...string) *usage.Report {
+	return &usage.Report{
+		Keys:          []uint64{usage.Key("/usr/bin/bash")},
+		LastSeen:      []int64{1700000100},
+		Flags:         []uint8{usage.FlagRoot},
+		ObservedSince: 1700000050,
+		KeyKind:       kind,
+		ImageID:       imageID,
+		ContainerIDs:  containerIDs,
+	}
+}
+
+// pythonRan returns the report of a workload, keyed as kind names it, in which
+// /usr/bin/python3 ran.
+func pythonRan(kind usage.KeyKind, imageID string, containerIDs ...string) *usage.Report {
+	return &usage.Report{
+		Keys:          []uint64{usage.Key("/usr/bin/python3")},
+		LastSeen:      []int64{1700000200},
+		Flags:         []uint8{0},
+		ObservedSince: 1700000060,
+		KeyKind:       kind,
+		ImageID:       imageID,
+		ContainerIDs:  containerIDs,
+	}
+}
+
+// twoPackageImage returns the image graceImageID, as indexedImage does, with
+// python3 beside bash.
+func twoPackageImage(t *testing.T) *workloadmeta.ContainerImageMetadata {
+	var b usage.Builder
+	b.Add(usage.Component{BOMRef: "bash", Class: usage.ClassOS}, "/usr/bin/bash")
+	b.Add(usage.Component{BOMRef: "python3", Class: usage.ClassOS}, "/usr/bin/python3")
+	img := graceImage(t, workloadmeta.Success)
+	img.SBOM = mustCompressSBOM(t, &workloadmeta.SBOM{
+		CycloneDXBOM: &cyclonedx_v1_4.Bom{
+			SerialNumber: pointer.Ptr(fileUsageSerial),
+			Components: []*cyclonedx_v1_4.Component{
+				{BomRef: pointer.Ptr("bash"), Name: "bash", Version: "5.2.15-2"},
+				{BomRef: pointer.Ptr("python3"), Name: "python3", Version: "3.11.2-1"},
+			},
+		},
+		GenerationTime: time.Unix(1700000000, 0),
+		Status:         workloadmeta.Success,
+		UsageIndex:     b.Build(fileUsageSerial, time.Unix(1700000000, 0), time.Unix(1700000001, 0)),
+	})
+	return img
+}
+
+// runtimeProperty returns the value of the property name of the component bash
+// of bom, or "".
+func runtimeProperty(bom *cyclonedx_v1_4.Bom, name string) string {
+	return componentProperty(bom, "bash", name)
+}
+
+// componentProperty returns the value of the property name of the component
+// component of bom, or "".
+func componentProperty(bom *cyclonedx_v1_4.Bom, component, name string) string {
+	for _, comp := range bom.GetComponents() {
+		if comp.GetName() != component {
+			continue
+		}
+		for _, prop := range comp.GetProperties() {
+			if prop.GetName() == name {
+				return prop.GetValue()
+			}
+		}
+	}
+	return ""
+}
+
+// bubble runs f as the subtest name of t, in a synctest bubble.
+func bubble(t *testing.T, name string, f func(t *testing.T)) {
+	t.Run(name, func(t *testing.T) {
+		ensureBubbleGlobals(t)
+		synctest.Test(t, f)
+	})
+}
+
+func TestImageSBOMStampedWithFileUsage(t *testing.T) {
+	set := func(entity workloadmeta.Entity) workloadmeta.Event {
+		return workloadmeta.Event{Type: workloadmeta.EventTypeSet, Entity: entity}
+	}
+	assertStamped := func(t *testing.T, entity *model.SBOMEntity) {
+		t.Helper()
+		bom := entity.GetCyclonedx()
+		assert.Equal(t, "1700000100", runtimeProperty(bom, sbom.LastAccessProperty))
+		assert.Equal(t, "true", runtimeProperty(bom, sbom.RunningAsRootProperty))
+		assert.Equal(t, "false", runtimeProperty(bom, sbom.HasSetSuidBitProperty))
+	}
+
+	bubble(t, "the report sends the waiting SBOM", func(t *testing.T) {
+		p, store, sent := newImageGraceProcessor(t)
+		runGraceImage(store)
+
+		notify(p, store, set(indexedImage(t)))
+		assertNoSBOM(t, sent)
+
+		p.usageStream.Set(bashRan(usage.KeyImage, graceImageID, "container"))
+		p.processFileUsage()
+		assertStamped(t, receiveSBOM(t, sent))
+		assertNoSBOM(t, sent)
+	})
+
+	bubble(t, "a rescan goes out stamped with the latest report", func(t *testing.T) {
+		p, store, sent := newImageGraceProcessor(t)
+		runGraceImage(store)
+		p.usageStream.Set(bashRan(usage.KeyImage, graceImageID, "container"))
+		p.processFileUsage()
+
+		notify(p, store, set(indexedImage(t)))
+		assertStamped(t, receiveSBOM(t, sent))
+	})
+
+	bubble(t, "a report names the image by a repo digest before the image comes", func(t *testing.T) {
+		p, store, sent := newImageGraceProcessor(t)
+		runGraceImage(store)
+		img := indexedImage(t)
+
+		p.usageStream.Set(bashRan(usage.KeyImage, img.RepoDigests[0], "container"))
+		p.processFileUsage()
+		assertNoSBOM(t, sent)
+		require.Len(t, p.pendingFileUsage, 1, "the report waits for its image")
+
+		notify(p, store, set(img))
+		assertStamped(t, receiveSBOM(t, sent))
+		assert.Empty(t, p.pendingFileUsage)
+	})
+
+	bubble(t, "a container report goes to the image of the container", func(t *testing.T) {
+		p, store, sent := newImageGraceProcessor(t)
+		container := runGraceImage(store)
+		notify(p, store, set(indexedImage(t)))
+		assertNoSBOM(t, sent)
+
+		p.usageStream.Set(bashRan(usage.KeyContainer, "", container.ID))
+		p.processFileUsage()
+		assertStamped(t, receiveSBOM(t, sent))
+	})
+
+	bubble(t, "a container that goes away drops its waiting report", func(t *testing.T) {
+		p, store, _ := newImageGraceProcessor(t)
+		p.usageStream.Set(bashRan(usage.KeyContainer, "", "gone"))
+		p.processFileUsage()
+		require.Len(t, p.pendingFileUsage, 1)
+
+		gone := &workloadmeta.Container{EntityID: workloadmeta.EntityID{Kind: workloadmeta.KindContainer, ID: "gone"}}
+		store.Set(gone)
+		notify(p, store, workloadmeta.Event{Type: workloadmeta.EventTypeUnset, Entity: gone})
+		assert.Empty(t, p.pendingFileUsage)
+		assert.Nil(t, p.usageStream.Report(sbom.UsageKey{Kind: usage.KeyContainer, ID: "gone"}))
+	})
+
+	bubble(t, "an image that goes away drops its report", func(t *testing.T) {
+		p, store, sent := newImageGraceProcessor(t)
+		runGraceImage(store)
+		img := indexedImage(t)
+		notify(p, store, set(img))
+		p.usageStream.Set(bashRan(usage.KeyImage, graceImageID, "container"))
+		p.processFileUsage()
+		receiveSBOM(t, sent)
+
+		notify(p, store, workloadmeta.Event{Type: workloadmeta.EventTypeUnset, Entity: img})
+		assert.Empty(t, p.imageFileUsage)
+		assert.Empty(t, p.fileUsageImages)
+		assert.Nil(t, p.usageStream.Report(sbom.UsageKey{Kind: usage.KeyImage, ID: graceImageID}), "the stream kept the report")
+	})
+
+	bubble(t, "the reports of two workloads of an image stamp it together", func(t *testing.T) {
+		p, store, sent := newImageGraceProcessor(t)
+		container := runGraceImage(store)
+		notify(p, store, set(twoPackageImage(t)))
+		assertNoSBOM(t, sent)
+
+		p.usageStream.Set(bashRan(usage.KeyImage, graceImageID, "container"))
+		p.processFileUsage()
+		receiveSBOM(t, sent)
+		p.usageStream.Set(pythonRan(usage.KeyContainer, "", container.ID))
+		p.processFileUsage()
+		bom := receiveSBOM(t, sent).GetCyclonedx()
+		assert.Equal(t, "1700000100", componentProperty(bom, "bash", sbom.LastAccessProperty), "the report of the other workload unstamped bash")
+		assert.Equal(t, "1700000200", componentProperty(bom, "python3", sbom.LastAccessProperty))
+	})
+
+	bubble(t, "a container that goes away leaves its usage to its image", func(t *testing.T) {
+		p, store, sent := newImageGraceProcessor(t)
+		container := runGraceImage(store)
+		img := indexedImage(t)
+		notify(p, store, set(img))
+		p.usageStream.Set(bashRan(usage.KeyContainer, "", container.ID))
+		p.processFileUsage()
+		assertStamped(t, receiveSBOM(t, sent))
+
+		notify(p, store, workloadmeta.Event{Type: workloadmeta.EventTypeUnset, Entity: container})
+		notify(p, store, set(img))
+		assertStamped(t, receiveSBOM(t, sent))
+	})
+
+	bubble(t, "a waiting report goes out with its image once", func(t *testing.T) {
+		p, store, sent := newImageGraceProcessor(t)
+		img := indexedImage(t)
+		p.usageStream.Set(bashRan(usage.KeyImage, img.RepoDigests[0], "container"))
+		p.processFileUsage()
+
+		notify(p, store, set(img))
+		assertStamped(t, receiveSBOM(t, sent))
+		assertNoSBOM(t, sent)
+	})
+
+	bubble(t, "an index without anchors goes out at once", func(t *testing.T) {
+		p, store, sent := newImageGraceProcessor(t)
+		runGraceImage(store)
+		img := indexedImage(t)
+		var b usage.Builder
+		img.SBOM.UsageIndex = b.Build(fileUsageSerial, time.Time{}, time.Time{})
+
+		notify(p, store, set(img))
+		receiveSBOM(t, sent)
+	})
+}
+
+// fileUsageHostReport is a host scan report with a usage index.
+type fileUsageHostReport struct {
+	hostReport
+	index *usage.Index
+}
+
+func (r fileUsageHostReport) UsageIndex() *usage.Index { return r.index }
+
+// newIndexedHostScan returns a scan of a host holding bash, as newHostScan
+// does, with its usage index.
+func newIndexedHostScan(createdAt time.Time) sbom.ScanResult {
+	result := newHostScan(createdAt)
+	report := result.Report.(hostReport)
+	report.bom.SerialNumber = pointer.Ptr(fileUsageSerial)
+	report.bom.Components[0].BomRef = pointer.Ptr("bash")
+	var b usage.Builder
+	b.Add(usage.Component{BOMRef: "bash", Class: usage.ClassOS}, "/usr/bin/bash")
+	result.Report = fileUsageHostReport{hostReport: report, index: b.Build(fileUsageSerial, createdAt, createdAt)}
+	return result
+}
+
+func TestHostSBOMStampedWithFileUsage(t *testing.T) {
+	scanned := time.Unix(1700000000, 0)
+	p := &processor{
+		queue:                 make(chan *model.SBOMEntity, 4),
+		hostname:              "host",
+		hostHeartbeatValidity: time.Hour,
+		usageEnrichment:       true,
+		usageStream:           &sbom.UsageStream{},
+	}
+
+	// The first scan waits for the usage of the host.
+	p.processHostScanResult(newIndexedHostScan(scanned))
+	assert.Empty(t, p.queue)
+
+	p.usageStream.Set(bashRan(usage.KeyHost, ""))
+	p.processFileUsage()
+	entity := <-p.queue
+	require.NotNil(t, entity.GetCyclonedx())
+	assert.Equal(t, "1700000100", runtimeProperty(entity.GetCyclonedx(), sbom.LastAccessProperty))
+	assert.Equal(t, "true", runtimeProperty(entity.GetCyclonedx(), sbom.RunningAsRootProperty))
+
+	// A new report makes the SBOM the back end holds stale.
+	report := bashRan(usage.KeyHost, "")
+	report.LastSeen[0] = 1700000200
+	p.usageStream.Set(report)
+	p.processFileUsage()
+	assert.Empty(t, p.queue, "a report waits for the next scan")
+
+	p.processHostScanResult(newIndexedHostScan(scanned.Add(time.Minute)))
+	entity = <-p.queue
+	assert.False(t, entity.GetHeartbeat())
+	assert.Equal(t, "1700000200", runtimeProperty(entity.GetCyclonedx(), sbom.LastAccessProperty))
+}

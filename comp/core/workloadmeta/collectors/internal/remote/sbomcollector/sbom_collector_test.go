@@ -42,6 +42,7 @@ import (
 	"github.com/DataDog/datadog-agent/pkg/config/model"
 	sbompb "github.com/DataDog/datadog-agent/pkg/proto/pbgo/sbom"
 	sbompkg "github.com/DataDog/datadog-agent/pkg/sbom"
+	"github.com/DataDog/datadog-agent/pkg/sbom/usage"
 	"github.com/DataDog/datadog-agent/pkg/util/fxutil"
 	"github.com/DataDog/datadog-agent/pkg/util/pointer"
 )
@@ -836,6 +837,22 @@ func TestPendingReportsKeepTheLatest(t *testing.T) {
 	assert.Len(t, pending.list(), 1, "a merge of an older report dropped the latest one")
 }
 
+// TestUsageReportKeepsPendingReport checks that a report of the files that ran
+// leaves the pending report of packages of its container in place.
+func TestUsageReportKeepsPendingReport(t *testing.T) {
+	handler := &streamHandler{pending: newPendingReports()}
+	waiting := usedBash(t, "container")
+	handler.pending.add(waiting)
+
+	files := &sbompb.SBOMMessage{Kind: string(workloadmeta.KindContainer), ID: "container", Usage: &sbompb.SBOMUsage{Version: usage.Version}}
+	handler.handleEvents(nil, nil, []*sbompb.SBOMMessage{files}, func(workloadmeta.Component, *sbompb.SBOMMessage) (workloadmeta.Event, error) {
+		return workloadmeta.Event{}, nil
+	})
+	reports := handler.pending.list()
+	require.Len(t, reports, 1)
+	assert.Same(t, waiting, reports[0].msg)
+}
+
 // TestPendingReportsDecodeOnceReady checks that a pending report stays undecoded
 // while its image is pending, and that a merge decodes it once the image is ready.
 func TestPendingReportsDecodeOnceReady(t *testing.T) {
@@ -973,6 +990,20 @@ func (fakeSBOMCollector) GetSBOMStream(_ *sbompb.SBOMStreamParams, stream sbompb
 	return stream.Send(&sbompb.SBOMMessage{Kind: sbompkg.HostKind})
 }
 
+// newerSBOMCollector serves one usage report on each stream, in a version
+// newer than the core agent reads.
+type newerSBOMCollector struct {
+	sbompb.UnimplementedSBOMCollectorServer
+}
+
+func (newerSBOMCollector) GetSBOMStream(_ *sbompb.SBOMStreamParams, stream sbompb.SBOMCollector_GetSBOMStreamServer) error {
+	if err := stream.Send(&sbompb.SBOMMessage{Kind: sbompkg.HostKind, Usage: &sbompb.SBOMUsage{Version: usage.Version + 1}}); err != nil {
+		return err
+	}
+	<-stream.Context().Done()
+	return nil
+}
+
 // stoppingSBOMCollector ends each stream before its first report, as
 // system-probe does when it stops.
 type stoppingSBOMCollector struct {
@@ -1061,6 +1092,21 @@ func TestUsageStream(t *testing.T) {
 		assert.False(t, usage.Available(now.Add(wait), wait))
 	})
 
+	t.Run("usage in a newer version", func(t *testing.T) {
+		path := usageSocket(t)
+		serveUsage(t, path, newerSBOMCollector{})
+
+		usage := &sbompkg.UsageStream{}
+		stream, err := open(t, t.Context(), path, usage)
+		require.NoError(t, err)
+		msg, err := stream.Recv()
+		require.NoError(t, err)
+		assert.False(t, usage.Available(time.Now(), wait), "usage this Agent cannot read kept SBOMs waiting")
+
+		_, err = workloadmetaEventFromSBOMEventSet(newFakeStore(), msg.(*sbompb.SBOMMessage))
+		assert.NoError(t, err, "a report in a newer version fails its stream")
+	})
+
 	t.Run("without the usage service", func(t *testing.T) {
 		path := usageSocket(t)
 		serveUsage(t, path, nil)
@@ -1145,4 +1191,34 @@ func TestUsageStream(t *testing.T) {
 		assert.True(t, usage.Available(now, wait), "usage can come for a while")
 		assert.False(t, usage.Available(now.Add(wait), wait), "a served stream that ends puts system-probe out of reach")
 	})
+}
+
+// TestWorkloadmetaEventFromSBOMEventSet_FileUsage checks that a report of the
+// files that ran goes to the usage stream for the sbom check, and leaves
+// workloadmeta as it is.
+func TestWorkloadmetaEventFromSBOMEventSet_FileUsage(t *testing.T) {
+	report := &usage.Report{
+		Keys:         []uint64{1, 2},
+		LastSeen:     []int64{10, 20},
+		Flags:        []uint8{0, usage.FlagRoot},
+		KeyKind:      usage.KeyImage,
+		ImageID:      "sha256:file-usage",
+		ContainerIDs: []string{"container-file-usage"},
+	}
+	key := sbompkg.UsageKeyOf(report)
+	t.Cleanup(func() { sbompkg.Usage().Forget(key) })
+
+	event, err := workloadmetaEventFromSBOMEventSet(newFakeStore(), &sbompb.SBOMMessage{
+		Kind:  string(workloadmeta.KindContainer),
+		ID:    "container-file-usage",
+		Usage: sbompkg.UsageToProto(report),
+	})
+	require.NoError(t, err)
+	assert.Nil(t, event.Entity)
+	assert.Equal(t, report, sbompkg.Usage().Report(key))
+
+	invalid := sbompkg.UsageToProto(report)
+	invalid.LastSeen = invalid.LastSeen[:1]
+	_, err = workloadmetaEventFromSBOMEventSet(newFakeStore(), &sbompb.SBOMMessage{Kind: string(workloadmeta.KindContainer), ID: "container-file-usage", Usage: invalid})
+	assert.Error(t, err)
 }

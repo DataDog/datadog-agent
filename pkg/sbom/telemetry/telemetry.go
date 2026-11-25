@@ -78,6 +78,17 @@ var (
 		commonOpts,
 	)
 
+	// SBOMUsageReports counts the reports of the files that ran that the
+	// core agent receives from system-probe, by the kind of the message and
+	// whether the core agent took the report.
+	SBOMUsageReports = telemetryimpl.GetCompatComponent().NewCounterWithOpts(
+		Subsystem,
+		"usage_reports",
+		[]string{"kind", "status"},
+		"Number of usage reports received from system-probe by (kind, status)",
+		commonOpts,
+	)
+
 	// SBOMEntitiesSent tracks the SBOM entities handed over to the event
 	// platform forwarder. It counts what the agent emits, not what the intake
 	// acknowledges: entities dropped further down the logs pipeline are still

@@ -234,6 +234,9 @@ func (c *Check) Run() error {
 		usageGraceSweep = usageGraceTicker.C
 	}
 
+	// The stream may hold reports from before the check started.
+	c.processor.usageStream.ChangeAll()
+
 	defer c.processor.stop()
 	for {
 		select {
@@ -249,6 +252,8 @@ func (c *Check) Run() error {
 			c.processor.processHostScanResult(scanResult)
 		case usage := <-sbom.HostUsage():
 			c.processor.processHostUsage(usage)
+		case <-c.processor.fileUsageChanged():
+			c.processor.processFileUsage()
 		case scanResult, ok := <-procfsSbomChan:
 			if !ok {
 				return nil
