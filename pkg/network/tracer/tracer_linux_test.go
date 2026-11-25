@@ -3545,25 +3545,32 @@ func procNetTCPState(t require.TestingT, local, remote net.Addr) int {
 }
 
 // waitForTCPTeardown waits until the client socket client->server is in TIME_WAIT and the server
-// socket server->client is gone, i.e. both full sockets have been destroyed, then runs two more
-// checks, which flush the close events of that teardown, and passes their connections to add.
+// socket server->client is gone, i.e. both full sockets have been destroyed. It then runs checks,
+// passing their connections to add, until closesReported (which looks at what add accumulated
+// over all the checks) returns true, or a timeout, and then one more check, which would report a
+// close sent twice.
 //
 // The kernel destroys a full socket (tcp_done, then tcp_v4_destroy_sock) in the same call that
-// replaces it with a timewait socket or unhashes it, so every hook that can report either side has
-// run by then, or is about to finish on another CPU. The second check, 50ms later, covers that.
-func waitForTCPTeardown(t *testing.T, tr *Tracer, client, server net.Addr, add func(*network.Connections)) {
+// replaces it with a timewait socket or unhashes it, but the hook sending the close event may still
+// be running on another CPU, or be delayed on a busy machine, so the checks are retried rather than
+// run after a fixed delay. On a timeout it returns anyway: the caller's assertions on what add
+// accumulated then fail with the details.
+func waitForTCPTeardown(t *testing.T, tr *Tracer, client, server net.Addr, add func(*network.Connections), closesReported func() bool) {
 	require.EventuallyWithT(t, func(collect *assert.CollectT) {
 		assert.Equal(collect, procNetTCPTimeWait, procNetTCPState(collect, client, server), "client socket state")
 		assert.Equal(collect, procNetTCPNoSocket, procNetTCPState(collect, server, client), "server socket state")
 	}, 5*time.Second, 10*time.Millisecond, "TCP connection not torn down")
-	for i := range 2 {
-		if i > 0 {
-			time.Sleep(50 * time.Millisecond)
-		}
-		connections, cleanup := getConnections(t, tr)
-		add(connections)
-		cleanup()
+	const timeout = 5 * time.Second
+	if !pollConnections(t, tr, timeout, func(conns *network.Connections) bool {
+		add(conns)
+		return closesReported()
+	}) {
+		t.Logf("close events not all reported %s after the TCP teardown", timeout)
 	}
+	time.Sleep(50 * time.Millisecond)
+	connections, cleanup := getConnections(t, tr)
+	add(connections)
+	cleanup()
 }
 
 // TestTCPCloseReportedOnce checks that a closed TCP connection is reported closed only once, even
@@ -3618,7 +3625,7 @@ func (s *TracerSuite) TestTCPCloseReportedOnce() {
 	waitForTCPTeardown(t, tr, clientAddr, serverAddr, func(conns *network.Connections) {
 		totals.add(conns, clientAddr, serverAddr)
 		serverTotals.add(conns, serverAddr, clientAddr)
-	})
+	}, func() bool { return totals.closed > 0 && serverTotals.closed > 0 })
 	require.NotZero(t, serverTotals.closed, "server side of the connection never reported as closed\n%s", strings.Join(serverTotals.reports, "\n"))
 
 	assert.Equal(t, uint16(1), totals.closed, "client side of the connection should be reported closed exactly once\n%s", strings.Join(totals.reports, "\n"))
@@ -3688,7 +3695,7 @@ func (s *TracerSuite) TestTCPOrphanNotExpired() {
 	releaseServer()
 	waitForTCPTeardown(t, tr, clientAddr, serverAddr, func(conns *network.Connections) {
 		totals.add(conns, clientAddr, serverAddr)
-	})
+	}, func() bool { return totals.closed > 0 })
 
 	assert.Equal(t, uint16(1), totals.closed, "connection should be reported closed exactly once\n%s", strings.Join(totals.reports, "\n"))
 	assert.Equal(t, uint64(len(payload)), totals.sentBytes, "bytes sent by the client\n%s", strings.Join(totals.reports, "\n"))
@@ -3848,7 +3855,7 @@ func (s *TracerSuite) TestTCPLingerCloseStaysListed() {
 	}
 	waitForTCPTeardown(t, tr, clientAddr, serverAddr, func(conns *network.Connections) {
 		totals.add(conns, clientAddr, serverAddr)
-	})
+	}, func() bool { return totals.closed > 0 })
 
 	t.Logf("reports:\n%s", strings.Join(totals.reports, "\n"))
 	assert.Equal(t, uint16(1), totals.closed, "connection should be reported closed exactly once\n%s", strings.Join(totals.reports, "\n"))
@@ -3905,9 +3912,13 @@ func (s *TracerSuite) TestTCPCloseWithoutOrphanIterator() {
 	require.Contains(t, []int{0x04, 0x05}, procNetTCPState(t, clientAddr, serverAddr), "the client socket should still be waiting for the server's FIN")
 
 	releaseServer()
+	// the client side was reported closed already, so wait for the server side, closed during the teardown
+	var serverTotals tcpConnTotals
 	waitForTCPTeardown(t, tr, clientAddr, serverAddr, func(conns *network.Connections) {
 		totals.add(conns, clientAddr, serverAddr)
-	})
+		serverTotals.add(conns, serverAddr, clientAddr)
+	}, func() bool { return serverTotals.closed > 0 })
+	require.NotZero(t, serverTotals.closed, "server side of the connection never reported as closed\n%s", strings.Join(serverTotals.reports, "\n"))
 
 	assert.Equal(t, uint16(1), totals.closed, "connection should be reported closed exactly once\n%s", strings.Join(totals.reports, "\n"))
 	assert.Equal(t, uint64(clientMessageSize), totals.sentBytes, "bytes sent by the client\n%s", strings.Join(totals.reports, "\n"))
@@ -3990,7 +4001,7 @@ func (s *TracerSuite) TestTCPOrphanReportsClosingProcess() {
 				closedPids = append(closedPids, conn.Pid)
 			}
 		}
-	})
+	}, func() bool { return len(closedPids) > 0 })
 	assert.Equal(t, []uint32{childPid}, closedPids, "the close should be reported once, with the pid of the process that closed the connection (test pid %d)", os.Getpid())
 }
 
@@ -4040,7 +4051,7 @@ func (s *TracerSuite) TestTCPCloseReportsDataSentAfterClose() {
 	var totals tcpConnTotals
 	waitForTCPTeardown(t, tr, c.LocalAddr(), c.RemoteAddr(), func(conns *network.Connections) {
 		totals.add(conns, c.LocalAddr(), c.RemoteAddr())
-	})
+	}, func() bool { return totals.closed > 0 })
 
 	assert.Equal(t, uint16(1), totals.closed, "connection should be reported closed exactly once\n%s", strings.Join(totals.reports, "\n"))
 	t.Logf("reports:\n%s", strings.Join(totals.reports, "\n"))
