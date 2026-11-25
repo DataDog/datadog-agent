@@ -13,6 +13,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net"
+	"path"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -38,6 +41,7 @@ import (
 	"github.com/DataDog/datadog-agent/pkg/util/flavor"
 	grpcutil "github.com/DataDog/datadog-agent/pkg/util/grpc"
 	"github.com/DataDog/datadog-agent/pkg/util/log"
+	"github.com/DataDog/datadog-agent/pkg/util/system/socket"
 	"google.golang.org/protobuf/proto"
 )
 
@@ -106,6 +110,7 @@ func (s *stream) Recv() (interface{}, error) {
 type streamHandler struct {
 	agentConfig       model.Reader
 	systemProbeConfig model.Reader
+	ipc               ipc.Component
 	pending           *pendingReports
 	usage             *sbompkg.UsageStream
 }
@@ -488,7 +493,7 @@ func forgetRemovedImages(ctx context.Context, store workloadmeta.Component) {
 func NewCollector(ipc ipc.Component) (workloadmeta.CollectorProvider, error) {
 	cfg := pkgconfigsetup.Datadog() //nolint:depguard
 	// TODO(components): make sure StreamHandler uses the config component not pkg/config
-	handler := &streamHandler{agentConfig: cfg, systemProbeConfig: pkgconfigsetup.SystemProbe(), usage: sbompkg.Usage()}
+	handler := &streamHandler{agentConfig: cfg, systemProbeConfig: pkgconfigsetup.SystemProbe(), ipc: ipc, usage: sbompkg.Usage()}
 	// A report waits only for an image SBOM that the runtime collectors scan.
 	if cfg.GetBool("container_image.enabled") && cfg.GetBool("sbom.container_image.enabled") {
 		handler.pending = newPendingReports()
@@ -516,34 +521,51 @@ func init() {
 	grpclog.SetLoggerV2(grpcutil.NewLogger())
 }
 
+// Port returns the port of a vsock command socket of system-probe, which the
+// remote collector dials at the CID of vsock_addr, and 0 for other sockets.
 func (s *streamHandler) Port() int {
+	if rest, ok := strings.CutPrefix(s.Address(), "vsock:"); ok {
+		if port, err := strconv.Atoi(rest); err == nil {
+			return port
+		}
+	}
 	return 0
 }
 
+// Address returns the command socket of system-probe, where the SBOM collector
+// service runs: runtime_security_config.cmd_socket, else the one system-probe
+// derives from runtime_security_config.socket, the name prefixed with cmd- for
+// a unix socket, and the next port for a TCP or vsock one.
 func (s *streamHandler) Address() string {
-	// SBOM collector service is on the command socket, not the main runtime security socket
-	cmdSocket := s.systemProbeConfig.GetString("runtime_security_config.cmd_socket")
-	if cmdSocket != "" {
+	if cmdSocket := s.systemProbeConfig.GetString("runtime_security_config.cmd_socket"); cmdSocket != "" {
 		return cmdSocket
 	}
-
-	// If cmd_socket not explicitly set, derive it from main socket (adds "cmd-" prefix)
 	mainSocket := s.systemProbeConfig.GetString("runtime_security_config.socket")
 	if mainSocket == "" {
 		return ""
 	}
-
-	// Derive command socket path (same logic as server)
-	// For unix sockets: /path/to/runtime-security.sock -> /path/to/cmd-runtime-security.sock
-	if dir := mainSocket[:strings.LastIndex(mainSocket, "/")+1]; dir != "" {
-		filename := mainSocket[strings.LastIndex(mainSocket, "/")+1:]
-		return dir + "cmd-" + filename
+	if strings.HasPrefix(mainSocket, "/") {
+		dir, name := path.Split(mainSocket)
+		return dir + "cmd-" + name
 	}
-
-	return mainSocket
+	host, port, err := net.SplitHostPort(mainSocket)
+	if err != nil {
+		return mainSocket
+	}
+	n, err := strconv.Atoi(port)
+	if err != nil {
+		return mainSocket
+	}
+	return net.JoinHostPort(host, strconv.Itoa(n+1))
 }
 
+// Credentials returns the credentials of the command socket of system-probe,
+// which takes TLS and the IPC token on a TCP address, as
+// pkg/security/utils/grpc chooses by the family the address names.
 func (s *streamHandler) Credentials() credentials.TransportCredentials {
+	if family, _ := socket.GetSocketAddress(s.Address()); family == "tcp" && s.ipc != nil {
+		return credentials.NewTLS(s.ipc.GetTLSClientConfig())
+	}
 	return insecure.NewCredentials()
 }
 

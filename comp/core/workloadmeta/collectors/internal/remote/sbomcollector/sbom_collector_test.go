@@ -29,6 +29,7 @@ import (
 	"google.golang.org/protobuf/proto"
 
 	"github.com/DataDog/datadog-agent/comp/core/config"
+	ipcmock "github.com/DataDog/datadog-agent/comp/core/ipc/mock"
 	log "github.com/DataDog/datadog-agent/comp/core/log/def"
 	logmock "github.com/DataDog/datadog-agent/comp/core/log/mock"
 	"github.com/DataDog/datadog-agent/comp/core/workloadmeta/collectors/internal/remote"
@@ -1036,4 +1037,49 @@ func TestUsageStream(t *testing.T) {
 		require.NoError(t, err)
 		assert.True(t, usage.Available(time.Now(), wait), "a report brings usage back")
 	})
+}
+
+// TestCredentialsFollowSocketFamily checks that the collector dials the command
+// socket of system-probe with TLS on a TCP address alone, as the server takes
+// it.
+func TestCredentialsFollowSocketFamily(t *testing.T) {
+	for _, tc := range []struct {
+		socket string
+		tls    bool
+	}{
+		{socket: "/opt/datadog-agent/run/runtime-security.sock"},
+		{socket: "vsock:5678"},
+		{socket: "localhost:3335", tls: true},
+	} {
+		spCfg := configmock.NewSystemProbe(t)
+		spCfg.Set("runtime_security_config.cmd_socket", tc.socket, model.SourceFile)
+		handler := &streamHandler{systemProbeConfig: spCfg, ipc: ipcmock.New(t)}
+		assert.Equal(t, tc.tls, handler.Credentials().Info().SecurityProtocol == "tls", "socket %s", tc.socket)
+	}
+}
+
+// TestCommandSocket checks that the collector reaches the command socket of
+// system-probe where system-probe serves it, set or derived from its main
+// socket, and dials a vsock one at its port.
+func TestCommandSocket(t *testing.T) {
+	for _, tc := range []struct {
+		socket, cmdSocket string
+		address           string
+		port              int
+	}{
+		{cmdSocket: "/opt/datadog-agent/run/cmd.sock", address: "/opt/datadog-agent/run/cmd.sock"},
+		{socket: "/opt/datadog-agent/run/runtime-security.sock", address: "/opt/datadog-agent/run/cmd-runtime-security.sock"},
+		{socket: "localhost:3334", address: "localhost:3335"},
+		{socket: "[::1]:3334", address: "[::1]:3335"},
+		{socket: "vsock:5678", address: "vsock:5679", port: 5679},
+		{cmdSocket: "vsock:6000", address: "vsock:6000", port: 6000},
+		{},
+	} {
+		spCfg := configmock.NewSystemProbe(t)
+		spCfg.Set("runtime_security_config.socket", tc.socket, model.SourceFile)
+		spCfg.Set("runtime_security_config.cmd_socket", tc.cmdSocket, model.SourceFile)
+		handler := &streamHandler{systemProbeConfig: spCfg}
+		assert.Equal(t, tc.address, handler.Address(), "socket %q, cmd socket %q", tc.socket, tc.cmdSocket)
+		assert.Equal(t, tc.port, handler.Port(), "socket %q, cmd socket %q", tc.socket, tc.cmdSocket)
+	}
 }
