@@ -9,7 +9,6 @@
 package sbom
 
 import (
-	"path/filepath"
 	"slices"
 	"sort"
 	"strings"
@@ -31,12 +30,10 @@ type fileQuerier struct {
 }
 
 // newFileQuerier builds the file->package index from report. It stores murmur3
-// hashes of the installed file paths — never the paths themselves — together with
-// pointers into backing, the caller's long-lived per-package metadata slice. Using
-// backing (rather than report) for the pointers keeps LastAccess/SuidBit/
-// AccessedByRoot updates visible to the forwarding path while allowing report and
-// its plain-text InstalledFiles to be garbage-collected once this returns.
-// backing[i] must correspond to report[i].Package.
+// hashes of the installed file paths, never the paths themselves, together with
+// pointers into backing, the caller's long-lived per-package metadata slice, so
+// that report and its plain-text InstalledFiles can be garbage-collected once
+// this returns. backing[i] must correspond to report[i].Package.
 func newFileQuerier(report []sbomtypes.PackageWithInstalledFiles, backing []sbomtypes.Package, usrMerged bool) fileQuerier {
 	fileCount := 0
 	for _, pkg := range report {
@@ -51,9 +48,7 @@ func newFileQuerier(report []sbomtypes.PackageWithInstalledFiles, backing []sbom
 	}
 
 	for i := range report {
-		// IMPORTANT: Store pointer into the retained backing slice, not into report,
-		// so LastAccess updates are reflected in the stored packages and report's
-		// InstalledFiles are not kept alive.
+		// a pointer into report would keep its InstalledFiles alive
 		fq.pkgs = append(fq.pkgs, &backing[i])
 
 		for _, file := range report[i].InstalledFiles {
@@ -99,45 +94,6 @@ func (fq *fileQuerier) queryHash(hash uint64) *sbomtypes.Package {
 	return fq.pkgs[fq.owners[i]]
 }
 
-// fileKeys holds the hashes an access to a file matches in the index, those of
-// its path and usr-merge alias, preceded for Python bytecode by its source's.
-type fileKeys struct {
-	source, sourceAlias, path, alias uint64
-}
-
-// newFileKeys returns the keys of the file at path itself.
-func newFileKeys(path string) fileKeys {
-	return fileKeys{path: murmur3.StringSum64(path), alias: aliasHash(path)}
-}
-
-// newUsageKeys returns the keys of the file at path, preceded by those of the
-// source of Python bytecode, whose package a use of the module credits.
-func newUsageKeys(path string) fileKeys {
-	k := newFileKeys(path)
-	if source, ok := pycSource(path); ok {
-		k.source, k.sourceAlias = murmur3.StringSum64(source), aliasHash(source)
-	}
-	return k
-}
-
-func aliasHash(path string) uint64 {
-	if alias := pathAlias(path); alias != "" {
-		return murmur3.StringSum64(alias)
-	}
-	return 0
-}
-
-// pycSource returns the source dir/name.py of the bytecode Python caches as
-// dir/__pycache__/name.cpython-312.pyc, if path is such bytecode.
-func pycSource(path string) (string, bool) {
-	dir, name := filepath.Split(path)
-	if !strings.HasSuffix(name, ".pyc") || filepath.Base(dir) != "__pycache__" {
-		return "", false
-	}
-	module, _, _ := strings.Cut(name, ".")
-	return filepath.Join(filepath.Dir(filepath.Clean(dir)), module+".py"), true
-}
-
 func (fq *fileQuerier) queryFile(path string) *sbomtypes.Package {
 	if pkg := fq.queryHash(murmur3.StringSum64(path)); pkg != nil || !fq.usrMerged {
 		return pkg
@@ -146,37 +102,6 @@ func (fq *fileQuerier) queryFile(path string) *sbomtypes.Package {
 		return fq.queryHash(murmur3.StringSum64(alias))
 	}
 	return nil
-}
-
-// queryUsage returns the package a use of the file at path credits: the owner of
-// the source of Python bytecode, else the owner of the file.
-func (fq *fileQuerier) queryUsage(path string) *sbomtypes.Package {
-	if source, ok := pycSource(path); ok {
-		if pkg := fq.queryFile(source); pkg != nil {
-			return pkg
-		}
-	}
-	return fq.queryFile(path)
-}
-
-// queryKeys returns the package owning the source of keys, else the one owning
-// their file.
-func (fq *fileQuerier) queryKeys(k fileKeys) *sbomtypes.Package {
-	if k.source != 0 {
-		if pkg := fq.queryHashes(k.source, k.sourceAlias); pkg != nil {
-			return pkg
-		}
-	}
-	return fq.queryHashes(k.path, k.alias)
-}
-
-// queryHashes returns the package owning the file of hash, or on a usr-merged
-// layout the file of alias, the hash of its alias, when alias is set.
-func (fq *fileQuerier) queryHashes(hash, alias uint64) *sbomtypes.Package {
-	if pkg := fq.queryHash(hash); pkg != nil || !fq.usrMerged || alias == 0 {
-		return pkg
-	}
-	return fq.queryHash(alias)
 }
 
 // pathAlias returns path under the other prefix of a usr-merged layout, where /bin

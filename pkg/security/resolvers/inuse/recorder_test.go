@@ -274,6 +274,22 @@ func TestRecordPendingAtEnd(t *testing.T) {
 	assert.True(t, (*sent)[0].Truncated)
 }
 
+// TestRecordHeldUntilReplayed checks that the reports wait for the replay of
+// the processes that ran before the probe started.
+func TestRecordHeldUntilReplayed(t *testing.T) {
+	r, sent, now := testRecorder(t, knownImage)
+	r.held.Store(true)
+	pc, file := containerRun("/usr/bin/bash")
+	r.RecordRun(pc, file)
+	r.Forward(*now)
+	assert.Empty(t, *sent)
+
+	r.Replayed()
+	r.Forward(*now)
+	require.Len(t, *sent, 1)
+	assert.Equal(t, keysOf("/usr/bin/bash"), (*sent)[0].Keys)
+}
+
 func TestRecordSkipsPlaceholder(t *testing.T) {
 	r, sent, now := testRecorder(t, knownImage)
 	pc, file := containerRun("/usr/bin/bash")
@@ -354,10 +370,30 @@ func TestRecordLatches(t *testing.T) {
 	r.Forward(*now)
 	require.Len(t, *sent, 3, "a run past the gap goes out")
 	assert.Equal(t, []int64{now.Unix()}, (*sent)[2].LastSeen)
+}
 
-	r.Resend()
+// TestRecordReplay checks that a stream that opens gets the report of every
+// workload, once the probe replayed the processes that ran before it started,
+// and that the replay leaves the reports of the other streams as they were.
+func TestRecordReplay(t *testing.T) {
+	r, sent, now := testRecorder(t, knownImage)
+	r.held.Store(true)
+	pc, file := containerRun("/usr/bin/bash")
+	r.RecordRun(pc, file)
+	var replayed []*usage.Report
+	push := func(report *usage.Report) { replayed = append(replayed, report) }
+	r.Replay(push)
+	assert.Empty(t, replayed, "a replay waits for the replay of the probe")
+
+	r.Replayed()
 	r.Forward(*now)
-	assert.Len(t, *sent, 4, "a new stream gets every workload")
+	require.Len(t, *sent, 1)
+	r.Replay(push)
+	require.Len(t, replayed, 1)
+	assert.Equal(t, (*sent)[0], replayed[0])
+
+	r.Forward(*now)
+	assert.Len(t, *sent, 1, "a replay leaves nothing to forward")
 }
 
 func TestRecordHost(t *testing.T) {
