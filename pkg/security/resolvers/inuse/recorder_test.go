@@ -203,6 +203,29 @@ func TestRecordDrift(t *testing.T) {
 	assert.Equal(t, 1, r.Stats().Drifted)
 }
 
+// TestRecordDriftOfReplay checks that a run of a file of no layer, as a replay
+// gives, counts as of the upper layer when the file lies there, those that
+// wait for the image of the container included.
+func TestRecordDriftOfReplay(t *testing.T) {
+	image, known := "", false
+	r, sent, now := testRecorder(t, func(string) (string, bool) { return image, known })
+	r.upperDatabases = func(string) bool { return true }
+	upgraded := filepath.Join(r.hostRoot, "/layers/c1/fs/usr/lib/libssl.so.3")
+	require.NoError(t, os.MkdirAll(filepath.Dir(upgraded), 0o755))
+	require.NoError(t, os.WriteFile(upgraded, nil, 0o644))
+
+	for _, p := range []string{"/usr/lib/libssl.so.3", "/usr/bin/bash"} {
+		r.RecordRun(containerRun(p))
+	}
+	image, known = imageID, true
+	r.retryPending(*now)
+	r.RecordRun(containerRun("/usr/lib/libssl.so.3"))
+	r.Forward(*now)
+
+	require.Len(t, *sent, 1)
+	assert.Equal(t, keysOf("/usr/bin/bash"), (*sent)[0].Keys)
+}
+
 // TestRecordDriftAtFirstSight checks that a container whose upper layer
 // already holds package databases, as one that installed packages before
 // system-probe started, drifts from its first record, those that wait for its
@@ -272,6 +295,22 @@ func TestRecordPendingAtEnd(t *testing.T) {
 	require.Len(t, *sent, 1)
 	assert.Equal(t, keysOf("/usr/bin/a", "/usr/bin/b"), (*sent)[0].Keys)
 	assert.True(t, (*sent)[0].Truncated)
+}
+
+// TestRecordHeldUntilReplayed checks that the reports wait for the replay of
+// the processes that ran before the probe started.
+func TestRecordHeldUntilReplayed(t *testing.T) {
+	r, sent, now := testRecorder(t, knownImage)
+	r.held.Store(true)
+	pc, file := containerRun("/usr/bin/bash")
+	r.RecordRun(pc, file)
+	r.Forward(*now)
+	assert.Empty(t, *sent)
+
+	r.Replayed()
+	r.Forward(*now)
+	require.Len(t, *sent, 1)
+	assert.Equal(t, keysOf("/usr/bin/bash"), (*sent)[0].Keys)
 }
 
 func TestRecordSkipsPlaceholder(t *testing.T) {
@@ -354,10 +393,37 @@ func TestRecordLatches(t *testing.T) {
 	r.Forward(*now)
 	require.Len(t, *sent, 3, "a run past the gap goes out")
 	assert.Equal(t, []int64{now.Unix()}, (*sent)[2].LastSeen)
+}
 
-	r.Resend()
+// TestRecordReplay checks that a stream that opens gets the report of every
+// workload, once the probe replayed the processes that ran before it started,
+// and that a report changed since the last forward goes out once.
+func TestRecordReplay(t *testing.T) {
+	r, sent, now := testRecorder(t, knownImage)
+	r.held.Store(true)
+	pc, file := containerRun("/usr/bin/bash")
+	r.RecordRun(pc, file)
+	var replayed []*usage.Report
+	push := func(report *usage.Report) { replayed = append(replayed, report) }
+	r.Replay(push)
+	assert.Empty(t, replayed, "a replay waits for the replay of the probe")
+
+	r.Replayed()
 	r.Forward(*now)
-	assert.Len(t, *sent, 4, "a new stream gets every workload")
+	require.Len(t, *sent, 1)
+	r.Replay(push)
+	require.Len(t, replayed, 1)
+	assert.Equal(t, (*sent)[0], replayed[0])
+
+	r.Forward(*now)
+	assert.Len(t, *sent, 1, "a replay leaves nothing to forward")
+
+	r.RecordRun(containerRun("/usr/bin/ls"))
+	r.Replay(push)
+	assert.Len(t, replayed, 1, "a changed report goes to every stream, the new one included")
+	require.Len(t, *sent, 2)
+	r.Forward(*now)
+	assert.Len(t, *sent, 2, "a changed report goes out once")
 }
 
 func TestRecordHost(t *testing.T) {

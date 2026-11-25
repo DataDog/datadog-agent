@@ -41,12 +41,12 @@ import (
 	"k8s.io/apimachinery/pkg/fields"
 )
 
-// Runtime-usage ("package in use") properties merged onto the container-image
-// SBOM components by the core-agent SBOM collector from the system-probe SBOM
-// resolver. "Not in use" is reported as LastSeenRunning == "0"; "in use" is a
-// recent Unix timestamp (seconds). HasSetSuidBit / RunningAsRoot are "true" /
-// "false". See pkg/security/resolvers/sbom/report.go and
-// comp/core/workloadmeta/collectors/internal/remote/sbomcollector.
+// Runtime-usage ("package in use") properties the sbom check of the core agent
+// stamps on the components of the image and host SBOMs, from the usage reports
+// of the files system-probe saw run. "Not in use" is reported as
+// LastSeenRunning == "0", "in use" as a recent Unix timestamp (seconds).
+// HasSetSuidBit and RunningAsRoot are "true" or "false". See
+// pkg/security/resolvers/inuse and pkg/sbom/sbomutil/stamp.go.
 const (
 	propLastSeenRunning = "LastSeenRunning"
 	propHasSetSuidBit   = "HasSetSuidBit"
@@ -164,11 +164,13 @@ agents:
 }
 
 // cwsHelmValues turns on, with CWS:
-//   - the system-probe security module + SBOM resolver
-//     (DD_RUNTIME_SECURITY_CONFIG_SBOM_ENABLED) that tracks which packages a
-//     running process accesses, and
-//   - the core-agent enrichment collector (DD_SBOM_ENRICHMENT_USAGE_ENABLED) that
-//     merges those runtime properties onto the Trivy container-image SBOM.
+//   - the runtime usage enrichment (DD_SBOM_ENRICHMENT_USAGE_ENABLED), in
+//     system-probe, which records the files that run, and in the core agent,
+//     which stamps their usage on the Trivy SBOMs, and
+//   - the SBOM resolver of CWS, for the containers and the host
+//     (DD_RUNTIME_SECURITY_CONFIG_SBOM_ENABLED and
+//     DD_RUNTIME_SECURITY_CONFIG_SBOM_HOST_ENABLED), for the package fields of
+//     CWS and the rules that refresh the SBOMs.
 //
 // The enrichment and forward intervals are shortened so a package's in-use
 // timestamp surfaces within the test window instead of the 30m and 1m
@@ -197,6 +199,8 @@ agents:
         - name: DD_SBOM_ENRICHMENT_USAGE_ENABLED
           value: "true"
         - name: DD_RUNTIME_SECURITY_CONFIG_SBOM_ENABLED
+          value: "true"
+        - name: DD_RUNTIME_SECURITY_CONFIG_SBOM_HOST_ENABLED
           value: "true"
         - name: DD_RUNTIME_SECURITY_CONFIG_SBOM_ENRICHMENT_INTERVAL
           value: "10s"
@@ -291,7 +295,7 @@ func (s *packageInUseSuite) SetupSuite() {
 
 // Test00UpAndRunning waits (the 00 prefix runs it first) for the Agent DaemonSet
 // pods to be ready before the package-in-use assertions run, and checks the
-// premise of the usage-only suite.
+// premise of the suite.
 func (s *packageInUseSuite) Test00UpAndRunning() {
 	err := s.Env().WaitForAgentReady(
 		s.T().Context(),
@@ -302,12 +306,26 @@ func (s *packageInUseSuite) Test00UpAndRunning() {
 
 	if s.usageOnly {
 		s.assertUsageOnlyDeployment()
+	} else {
+		s.assertCWSDeployment()
 	}
+}
+
+// assertCWSDeployment checks the premise of the CWS suite: system-probe brings
+// up the usage consumer and the usage recorder next to the CWS consumer.
+func (s *packageInUseSuite) assertCWSDeployment() {
+	s.EventuallyWithTf(func(c *assert.CollectT) {
+		log := s.systemProbeLog(c, 0)
+		assert.Truef(c, strings.Contains(log, "event monitoring cws consumer initialized"), "system-probe logged no CWS consumer")
+		assert.Truef(c, strings.Contains(log, "event monitoring usage consumer initialized"), "system-probe logged no usage consumer")
+		assert.Truef(c, strings.Contains(log, "usage recorder started (host: true)"), "system-probe logged no recorder of the host usage")
+	}, 5*time.Minute, 10*time.Second, "system-probe never ran the usage enrichment next to CWS")
 }
 
 // assertUsageOnlyDeployment checks the premise of the usage-only suite: the
 // containers of the Agent pod, the environment of system-probe, the consumers
-// system-probe brings up, and the root it reads the host packages through.
+// system-probe brings up, and its recorder of the files that run on the host,
+// which takes the place of a scan of the host packages.
 func (s *packageInUseSuite) assertUsageOnlyDeployment() {
 	agent := s.nodeAgent(s.T())
 	var systemProbe *corev1.Container
@@ -326,8 +344,98 @@ func (s *packageInUseSuite) assertUsageOnlyDeployment() {
 		log := s.systemProbeLog(c, 0)
 		assert.Truef(c, strings.Contains(log, "event monitoring usage consumer initialized"), "system-probe logged no usage consumer")
 		assert.Falsef(c, strings.Contains(log, "event monitoring cws consumer initialized"), "system-probe logged the CWS consumer")
-		assert.NotEmpty(c, hostScans(c, log), "system-probe logged no scan of the host packages through the root of init")
+		assert.Truef(c, strings.Contains(log, "usage recorder started (host: true)"), "system-probe logged no recorder of the host usage")
+		assert.Falsef(c, strings.Contains(log, "Generating SBOM for "), "system-probe scanned packages")
 	}, 5*time.Minute, 10*time.Second, "system-probe never ran the usage enrichment alone")
+}
+
+// TestApplicationPackageInUse checks the runtime usage of application
+// packages, which the sbom check stamps from the files that ran, positive
+// alone: a package reads in use once a file of it runs, and carries no runtime
+// property before. A case with a command runs it in the pod of its target, and
+// the others rely on the application their target runs.
+func (s *packageInUseSuite) TestApplicationPackageInUse() {
+	for _, tc := range []struct {
+		name, workload, repo string
+		cmd                  []string
+		purl                 string // prefix of the purl of the package the run puts in use
+	}{
+		{"pip", "sbom-python", "python", []string{"python3", "-c", "import pip"}, "pkg:pypi/pip@"},
+		{"npm", "sbom-node", "node", []string{"npm", "--version"}, "pkg:npm/npm@"},
+		{"rake", "sbom-ruby", "ruby", []string{"rake", "--version"}, "pkg:gem/rake@"},
+		{"go", "sbom-golang", "golang", []string{"go", "version"}, "pkg:golang/stdlib@"},
+		{"tomcat", "sbom-tomcat", "tomcat", nil, "pkg:maven/"},
+		{"distroless python", "sbom-distroless-python", "python3-debian12", nil, "pkg:deb/debian/python3.11-minimal@"},
+	} {
+		s.Run(tc.name, func() {
+			var startedAt int64
+			if tc.cmd != nil {
+				stdout, _ := s.workloadExec(s.T(), tc.workload, "date", "+%s")
+				startedAt, _ = strconv.ParseInt(strings.TrimSpace(stdout), 10, 64)
+			}
+			s.EventuallyWithTf(func(collect *assert.CollectT) {
+				c := &myCollectT{CollectT: collect, errors: []error{}}
+				collect = nil //nolint:ineffassign
+
+				if tc.cmd != nil {
+					s.workloadExec(c, tc.workload, tc.cmd...)
+				}
+				comps := s.newestRepoComponents(c, tc.repo)
+				var used int64
+				matched := 0
+				for _, comp := range comps {
+					if strings.HasPrefix(comp.GetPurl(), tc.purl) {
+						matched++
+						ts, _ := lastSeenRunning(comp)
+						used = max(used, ts)
+					}
+				}
+				s.T().Logf("PKG-IN-USE[%s] application: %d components of %s, LastSeenRunning=%d, run at %d", tc.repo, matched, tc.purl, used, startedAt)
+				require.Positivef(c, matched, "the %s SBOM lists no %s component", tc.repo, tc.purl)
+				assert.Positivef(c, used, "no %s component of the %s SBOM reads in use", tc.purl, tc.repo)
+				assert.GreaterOrEqualf(c, used, startedAt, "%s LastSeenRunning %d predates the run at %d", tc.purl, used, startedAt)
+				for _, comp := range applicationComponents(comps) {
+					assertApplicationUsage(c, tc.repo, comp)
+				}
+			}, 10*time.Minute, 20*time.Second, "the %s SBOM never reported %s in use", tc.repo, tc.purl)
+		})
+	}
+
+	// Ruby holds its default gems in its standard library, whose files carry
+	// no key of their gemspecs, so a require of one leaves its gem bare. The
+	// run of rake shows that the SBOM carries the usage of the runs.
+	s.Run("default gem", func() {
+		s.EventuallyWithTf(func(collect *assert.CollectT) {
+			c := &myCollectT{CollectT: collect, errors: []error{}}
+			collect = nil //nolint:ineffassign
+
+			s.workloadExec(c, "sbom-ruby", "rake", "--version")
+			s.workloadExec(c, "sbom-ruby", "ruby", "-e", `require "json"; JSON.generate({})`)
+			comps := s.newestRepoComponents(c, "ruby")
+			jsonGem := lo.Filter(comps, func(comp *cyclonedx_v1_4.Component, _ int) bool {
+				return strings.HasPrefix(comp.GetPurl(), "pkg:gem/json@")
+			})
+			require.NotEmptyf(c, jsonGem, "the ruby SBOM lists no json gem")
+			rake := lo.ContainsBy(comps, func(comp *cyclonedx_v1_4.Component) bool {
+				ts, _ := lastSeenRunning(comp)
+				return strings.HasPrefix(comp.GetPurl(), "pkg:gem/rake@") && ts > 0
+			})
+			require.Truef(c, rake, "the ruby SBOM went out before the run of rake")
+			for _, comp := range jsonGem {
+				for _, name := range []string{propLastSeenRunning, propHasSetSuidBit, propRunningAsRoot} {
+					assert.Emptyf(c, propertyValues(comp.GetProperties(), name), "the default gem %s carries %s, with no file of its gemspec run", comp.GetPurl(), name)
+				}
+			}
+		}, 10*time.Minute, 20*time.Second, "the ruby SBOM never showed its json gem bare")
+	})
+}
+
+// newestRepoComponents returns the components of the newest successful image
+// SBOM of repo.
+func (s *packageInUseSuite) newestRepoComponents(c require.TestingT, repo string) []*cyclonedx_v1_4.Component {
+	sboms := s.repoUsageSBOMs(c, repo)
+	require.NotEmptyf(c, sboms, "no %s SBOM yet", repo)
+	return lo.MaxBy(sboms, func(a, b usageSBOM) bool { return a.collected.After(b.collected) }).components
 }
 
 // TestPackageInUse drives the full not-in-use -> in-use -> stale -> security ->
@@ -351,7 +459,7 @@ func (s *packageInUseSuite) TestPackageInUse() {
 func (s *packageInUseSuite) runPackageInUse(d pkgInUseDistro) {
 	repo := d.repo
 
-	// Keep the idle workload forwarding its runtime SBOM steadily, without
+	// Keep the idle workload reporting its usage steadily, without
 	// touching the in-use package, so that its payloads carry fresh usage.
 	s.keepActive(d)
 
@@ -468,111 +576,78 @@ func (s *packageInUseSuite) runPackageInUse(d pkgInUseDistro) {
 		}, 5*time.Minute, 15*time.Second, "%s SBOM never reported the expected security properties", d.name)
 	})
 
-	// Phase 5: refresh reset. Writing the package database and exiting fires the
-	// bundled need_refresh_sbom / refresh_sbom rules, re-scanning the workload and
-	// zeroing its runtime properties. This is the only path back to "0": stopping
-	// a service merely freezes the timestamp. The refresh restarts the usage
-	// window of the image, so the in-use package, stopped by then, loses its
-	// runtime properties until the window closes, and reads "0" after.
-	s.Run("refresh-reset", func() {
+	// Phase 5: refresh. Writing the package database and exiting fires the
+	// bundled need_refresh_sbom / refresh_sbom rules, which scan the workload
+	// again for the package fields of CWS. The usage comes from the files that
+	// ran, so the in-use package, stopped by then, keeps its usage, and the
+	// usage window of the image keeps its start.
+	s.Run("refresh-keeps-usage", func() {
 		if s.usageOnly {
 			s.T().Skip("the rules that refresh the SBOMs run with CWS")
 		}
 		refreshedAt := time.Unix(s.nodeEpoch(d), 0)
 		s.triggerSBOMRefresh(d)
 
-		s.EventuallyWithTf(func(collect *assert.CollectT) {
-			c := &myCollectT{CollectT: collect, errors: []error{}}
-			collect = nil //nolint:ineffassign
-
-			// Read the newest payload, not the max across payloads: the max would
-			// still see the earlier in-use payloads and never observe the reset.
-			v := s.packageProperty(c, repo, d.inUsePkg, propLastSeenRunning)
-			require.NotEmptyf(c, v, "%s carries no %s property", d.inUsePkg, propLastSeenRunning)
-			s.T().Logf("PKG-IN-USE[%s] refresh: %s LastSeenRunning=%q", d.name, d.inUsePkg, v)
-			assert.Equalf(c, "0", v, "%s LastSeenRunning should reset to 0 after a package-DB refresh, got %q", d.inUsePkg, v)
-		}, 6*time.Minute, 20*time.Second, "%s SBOM never reset %s to 0 after the package-DB refresh", d.name, d.inUsePkg)
-
-		// The keep-alive runs the control package all along, so an SBOM of the
-		// window shows it seen since the refresh.
-		inWindow, controlSeen := 0, false
-		for _, sb := range s.repoUsageSBOMs(s.T(), repo) {
-			if open, _ := usageWindowOf(sb, usageWindow); !open || sb.since.Before(refreshedAt) {
-				continue
+		// An SBOM sent a usage window past the refresh follows the rescan.
+		s.EventuallyWithTf(func(c *assert.CollectT) {
+			checked := 0
+			for _, sb := range s.repoUsageSBOMs(c, repo) {
+				if sb.collected.Before(refreshedAt.Add(usageWindow)) || sb.since.IsZero() {
+					continue
+				}
+				checked++
+				ts, _ := lastSeenRunning(findComponent(sb.components, d.inUsePkg))
+				assert.Positivef(c, ts, "%s reads %s %d in the SBOM of %s, after the package-DB refresh at %s", d.inUsePkg, propLastSeenRunning, ts, sb.collected, refreshedAt)
+				assert.Truef(c, sb.since.Before(refreshedAt), "the usage window of the SBOM of %s starts at %s, after the package-DB refresh at %s", sb.collected, sb.since, refreshedAt)
 			}
-			inWindow++
-			inUse := findComponent(sb.components, d.inUsePkg)
-			s.Require().NotNilf(inUse, "no %s in the %s SBOM", d.inUsePkg, d.name)
-			s.Emptyf(propertyValues(inUse.GetProperties(), propLastSeenRunning), "%s carries %s in the usage window the refresh opened", d.inUsePkg, propLastSeenRunning)
-			if ts, _ := lastSeenRunning(findComponent(sb.components, d.controlPkg)); ts >= sb.since.Unix() {
-				controlSeen = true
-			}
-		}
-		s.T().Logf("PKG-IN-USE[%s] refresh: %d SBOMs in the usage window the refresh opened", d.name, inWindow)
-		s.Positivef(inWindow, "no %s SBOM went out in the usage window the refresh opened", d.name)
-		s.Truef(controlSeen, "no %s SBOM of the window shows %s seen since the refresh", d.name, d.controlPkg)
+			s.T().Logf("PKG-IN-USE[%s] refresh: %d SBOMs a usage window past the refresh", d.name, checked)
+			require.Positivef(c, checked, "no %s SBOM sent a usage window past the refresh yet", d.name)
+		}, 6*time.Minute, 20*time.Second, "%s SBOMs lost the usage of %s after the package-DB refresh", d.name, d.inUsePkg)
 	})
 
 	// Phase 6: upgrade. dpkg installs a higher version of the in-use package
-	// while the service runs it, and the refresh rules rescan the workload.
+	// while the service runs it.
 	s.Run("upgrade", func() {
 		if !d.upgrade {
 			s.T().Skipf("%s: the upgrade phase rebuilds a dpkg package", d.name)
-		}
-		if s.usageOnly {
-			s.T().Skip("the rules that refresh the SBOMs run with CWS")
 		}
 		s.runUpgrade(d)
 	})
 }
 
-// upgradeScript rebuilds a dpkg package at its first version and at that version
-// plus "+e2e1", and installs the first ("restore") or the second ("upgrade").
+// upgradeScript rebuilds a dpkg package at its version plus "+e2e1", prints
+// the time, installs the build and runs its binary.
 const upgradeScript = `set -eu
-action=$1 pkg=$2 bin=$3 dir=/var/tmp/sbom-upgrade
-mkdir -p "$dir"
-[ -s "$dir/version" ] || dpkg-query -W -f='${Version}' "$pkg" >"$dir/version"
-version=$(cat "$dir/version")
-if [ ! -s "$dir/upgrade.deb" ]; then
-	rm -rf "$dir/root"
-	mkdir -p "$dir/root/DEBIAN"
-	dpkg-query -L "$pkg" | while read -r f; do
-		if [ -f "$f" ]; then printf '%s\n' "${f#/}"; fi
-	done | tar -C / -cf - -T - | tar -C "$dir/root" -xf -
-	cp "/var/lib/dpkg/info/$pkg.md5sums" "$dir/root/DEBIAN/md5sums"
-	arch=$(dpkg-query -W -f='${Architecture}' "$pkg")
-	for build in "restore:$version" "upgrade:$version+e2e1"; do
-		printf 'Package: %s\nVersion: %s\nArchitecture: %s\nMaintainer: e2e\nDescription: rebuilt by the package-in-use e2e test\n' \
-			"$pkg" "${build#*:}" "$arch" >"$dir/root/DEBIAN/control"
-		# a compressed build overflows the 64Mi memory limit of the pod
-		dpkg-deb -Znone --build --root-owner-group "$dir/root" "$dir/${build%%:*}.deb" >/dev/null
-	done
-fi
-case $action in
-restore) [ "$(dpkg-query -W -f='${Version}' "$pkg")" = "$version" ] || dpkg -i "$dir/restore.deb" >/dev/null ;;
-upgrade) date +%s; dpkg -i "$dir/upgrade.deb" >/dev/null; "$bin" --version >/dev/null ;;
-esac
+pkg=$1 bin=$2 dir=/var/tmp/sbom-upgrade
+rm -rf "$dir"
+mkdir -p "$dir/root/DEBIAN"
+dpkg-query -L "$pkg" | while read -r f; do
+	if [ -f "$f" ]; then printf '%s\n' "${f#/}"; fi
+done | tar -C / -cf - -T - | tar -C "$dir/root" -xf -
+cp "/var/lib/dpkg/info/$pkg.md5sums" "$dir/root/DEBIAN/md5sums"
+printf 'Package: %s\nVersion: %s\nArchitecture: %s\nMaintainer: e2e\nDescription: rebuilt by the package-in-use e2e test\n' \
+	"$pkg" "$(dpkg-query -W -f='${Version}' "$pkg")+e2e1" "$(dpkg-query -W -f='${Architecture}' "$pkg")" >"$dir/root/DEBIAN/control"
+# a compressed build overflows the 64Mi memory limit of the pod
+dpkg-deb -Znone --build --root-owner-group "$dir/root" "$dir/upgrade.deb" >/dev/null
+date +%s
+dpkg -i "$dir/upgrade.deb" >/dev/null
+"$bin" --version >/dev/null
 `
 
 // runUpgrade installs a higher version of the in-use package of d while its
-// service runs, and checks the usage the rescan of the workload leaves.
+// service runs it. The upgrade writes the package database of the container,
+// so the runs of the upgraded build, a file of the upper layer of the
+// container, drift from the image: the package keeps the usage of the build of
+// the image, from before the upgrade, while dpkg, which the image ships, reads
+// in use. The pod is deleted after, as its container keeps the upgrade.
 func (s *packageInUseSuite) runUpgrade(d pkgInUseDistro) {
 	repo := d.repo
-	run := func(action string) string {
-		stdout, stderr := s.podExec(d, "sh", "-c", upgradeScript, "sh", action, d.inUsePkg, d.inUseBin)
-		s.T().Logf("PKG-IN-USE[%s] %s: stdout=%q stderr=%q", d.name, action, stdout, stderr)
-		return stdout
-	}
+	defer s.deleteWorkloadPod(d)
 
-	// Restore and restart first, for a stack kept from a run killed before its cleanup.
 	startedAt := s.nodeEpoch(d)
-	run("restore")
 	s.stopInUseService(d)
 	s.startInUseService(d)
-	defer func() {
-		s.stopInUseService(d)
-		run("restore")
-	}()
+	defer s.stopInUseService(d)
 
 	s.Require().EventuallyWithTf(func(collect *assert.CollectT) {
 		c := &myCollectT{CollectT: collect, errors: []error{}}
@@ -582,73 +657,57 @@ func (s *packageInUseSuite) runUpgrade(d pkgInUseDistro) {
 		assert.GreaterOrEqualf(c, ts, startedAt, "%s LastSeenRunning %d predates the service start %d", d.inUsePkg, ts, startedAt)
 	}, 5*time.Minute, 15*time.Second, "%s SBOM never reported %s in use before the upgrade", d.name, d.inUsePkg)
 
-	// dpkg-query marks dpkg in use before the upgrade, so its reset shows after the rescan.
-	witnessedAt := s.nodeEpoch(d)
-	s.podExec(d, "dpkg-query", "-W", "dpkg")
-	s.Require().EventuallyWithTf(func(collect *assert.CollectT) {
-		c := &myCollectT{CollectT: collect, errors: []error{}}
-		collect = nil //nolint:ineffassign
-
-		ts, _, _ := s.packageUsage(c, repo, "dpkg")
-		assert.GreaterOrEqualf(c, ts, witnessedAt, "dpkg LastSeenRunning %d predates its run at %d", ts, witnessedAt)
-	}, 3*time.Minute, 15*time.Second, "%s SBOM never reported dpkg in use", d.name)
-
-	out := run("upgrade")
-	upgradedAt, err := strconv.ParseInt(strings.TrimSpace(out), 10, 64)
-	s.Require().NoErrorf(err, "the upgrade printed %q", out)
+	stdout, stderr := s.podExec(d, "sh", "-c", upgradeScript, "sh", d.inUsePkg, d.inUseBin)
+	s.T().Logf("PKG-IN-USE[%s] upgrade: stdout=%q stderr=%q", d.name, stdout, stderr)
+	upgradedAt, err := strconv.ParseInt(strings.TrimSpace(stdout), 10, 64)
+	s.Require().NoErrorf(err, "the upgrade printed %q", stdout)
 
 	s.EventuallyWithTf(func(collect *assert.CollectT) {
 		c := &myCollectT{CollectT: collect, errors: []error{}}
 		collect = nil //nolint:ineffassign
 
-		scans := s.workloadScans(c, d, upgradedAt)
-		require.NotEmptyf(c, scans, "no scan of the %s workload since the upgrade at %d", d.name, upgradedAt)
-		rescanAt := scans[len(scans)-1].Unix()
-		// The loop runs the binary every 15s, so a payload stamped 20s past the
-		// rescan follows a run of the upgraded build.
+		// The loop runs the binary every 15s, so a payload that saw the
+		// control package run 20s past the upgrade follows runs of the
+		// upgraded build.
 		control, _ := strconv.ParseInt(s.packageProperty(c, repo, d.controlPkg, propLastSeenRunning), 10, 64)
-		require.Greaterf(c, control, rescanAt+20, "%s LastSeenRunning %d in the newest payload is within 20s of the rescan at %d", d.controlPkg, control, rescanAt)
+		require.Greaterf(c, control, upgradedAt+20, "%s LastSeenRunning %d in the newest payload is within 20s of the upgrade at %d", d.controlPkg, control, upgradedAt)
 
-		dpkg := s.packageProperty(c, repo, "dpkg", propLastSeenRunning)
+		dpkg, _ := strconv.ParseInt(s.packageProperty(c, repo, "dpkg", propLastSeenRunning), 10, 64)
 		inUse, _ := strconv.ParseInt(s.packageProperty(c, repo, d.inUsePkg, propLastSeenRunning), 10, 64)
-		s.T().Logf("PKG-IN-USE[%s] upgraded at %d, rescans %v: dpkg LastSeenRunning=%q, %s LastSeenRunning=%d", d.name, upgradedAt, scans, dpkg, d.inUsePkg, inUse)
-		assert.Equalf(c, "0", dpkg, "dpkg LastSeenRunning should reset to 0 after the rescan, got %q", dpkg)
-		// Known gap: the image SBOM lacks the version the upgrade installed, so the package keeps the usage of the build it replaced.
+		s.T().Logf("PKG-IN-USE[%s] upgraded at %d: dpkg LastSeenRunning=%d, %s LastSeenRunning=%d", d.name, upgradedAt, dpkg, d.inUsePkg, inUse)
+		assert.GreaterOrEqualf(c, dpkg, upgradedAt, "dpkg LastSeenRunning %d predates the upgrade at %d", dpkg, upgradedAt)
 		assert.GreaterOrEqualf(c, inUse, startedAt, "%s LastSeenRunning %d predates the service start %d", d.inUsePkg, inUse, startedAt)
-		assert.LessOrEqualf(c, inUse, rescanAt, "%s LastSeenRunning %d follows the rescan at %d", d.inUsePkg, inUse, rescanAt)
-	}, 6*time.Minute, 20*time.Second, "%s SBOM never showed the rescan after the upgrade", d.name)
+		// dpkg replaces the binary during the second the install takes.
+		assert.LessOrEqualf(c, inUse, upgradedAt+5, "%s LastSeenRunning %d follows the upgrade at %d: a run of the upgraded build counted for the image", d.inUsePkg, inUse, upgradedAt)
+	}, 6*time.Minute, 20*time.Second, "%s SBOM never showed the usage after the upgrade", d.name)
 
 	// The loop of the service still runs.
 	s.podExec(d, "sh", "-c", `kill -0 "$(cat /tmp/inuse.pid)"`)
 }
 
-// workloadScans returns the times, in the order of the log, at which
-// system-probe logged a scan of the workload of d since since.
-func (s *packageInUseSuite) workloadScans(t require.TestingT, d pkgInUseDistro, since int64) []time.Time {
-	pods, err := s.Env().KubernetesCluster.Client().CoreV1().Pods(sbomtargets.Namespace).List(s.T().Context(), metav1.ListOptions{
-		LabelSelector: fields.OneTermEqualSelector("app", d.workload).String(),
-	})
-	require.NoErrorf(t, err, "failed to list %s workload pods", d.workload)
-	require.NotEmptyf(t, pods.Items, "no %s workload pod", d.workload)
-	var id string
-	for _, status := range pods.Items[0].Status.ContainerStatuses {
-		if status.Name == "main" {
-			_, id, _ = strings.Cut(status.ContainerID, "://")
-		}
+// deleteWorkloadPod deletes the pod of the workload of d and waits for the
+// container of the pod that replaces it to run.
+func (s *packageInUseSuite) deleteWorkloadPod(d pkgInUseDistro) {
+	client := s.Env().KubernetesCluster.Client().CoreV1().Pods(sbomtargets.Namespace)
+	selector := metav1.ListOptions{LabelSelector: fields.OneTermEqualSelector("app", d.workload).String()}
+	pods, err := client.List(s.T().Context(), selector)
+	s.Require().NoErrorf(err, "failed to list the %s pods", d.workload)
+	deleted := make(map[string]bool)
+	for _, pod := range pods.Items {
+		s.Require().NoErrorf(client.Delete(s.T().Context(), pod.Name, metav1.DeleteOptions{}), "failed to delete the %s pod %s", d.workload, pod.Name)
+		deleted[pod.Name] = true
 	}
-	require.NotEmptyf(t, id, "no container ID for the %s workload", d.workload)
 
-	var scans []time.Time
-	for _, line := range strings.Split(s.systemProbeLog(t, since), "\n") {
-		stamp, msg, _ := strings.Cut(strings.TrimSpace(line), " ")
-		if !strings.Contains(msg, "new sbom generated for '"+id+"'") {
-			continue
-		}
-		at, err := time.Parse(time.RFC3339Nano, stamp)
-		require.NoErrorf(t, err, "system-probe log line %q", line)
-		scans = append(scans, at)
-	}
-	return scans
+	s.Require().EventuallyWithTf(func(c *assert.CollectT) {
+		pods, err := client.List(s.T().Context(), selector)
+		require.NoErrorf(c, err, "failed to list the %s pods", d.workload)
+		running := lo.CountBy(pods.Items, func(pod corev1.Pod) bool {
+			return !deleted[pod.Name] && lo.SomeBy(pod.Status.ContainerStatuses, func(status corev1.ContainerStatus) bool {
+				return status.Name == "main" && status.State.Running != nil
+			})
+		})
+		assert.Positivef(c, running, "no new %s pod runs yet", d.workload)
+	}, 5*time.Minute, 5*time.Second, "the %s pod was never replaced", d.workload)
 }
 
 // hostShellNamespace and hostShellContainer name the namespace and the
@@ -827,9 +886,10 @@ func (s *packageInUseSuite) TestHostPackageInUse() {
 		}, 10*time.Minute, 15*time.Second, "the host SBOMs never gave every package its usage past the usage window")
 	})
 
-	// The running kernel runs outside of any process, and each scan of the host
-	// packages records as run by root its kernel-core and the packages of its
-	// loaded modules, found on the node with modinfo and rpm.
+	// The running kernel runs outside of any process, and the usage recorder
+	// records as run by root, at its start, the files of the running kernel and
+	// of its loaded modules, which kernel-core and the packages of the modules
+	// own, found on the node with modinfo and rpm.
 	s.Run("kernel", func() {
 		release := strings.TrimSpace(s.hostExec(s.T(), shell, "uname -r"))
 		modulePkgs := strings.Fields(s.hostExec(s.T(), shell,
@@ -861,16 +921,12 @@ func (s *packageInUseSuite) TestHostPackageInUse() {
 		}, 5*time.Minute, 15*time.Second, "the host SBOM never reported the running kernel in use")
 	})
 
-	// A write to the rpm database of the host fires the bundled
-	// need_refresh_sbom / refresh_sbom rules, which scan the host packages
-	// again. The scan keeps the usage of the packages it finds again, gzip
-	// among them. A query of the rpm database, run first, leaves the host
-	// packages as they were scanned.
+	// A write to the rpm database of the host leaves the usage of the host
+	// packages as it is, gzip among them, as the usage comes from the files
+	// that ran. With CWS on, the write fires the bundled need_refresh_sbom /
+	// refresh_sbom rules, which scan the host packages again for the package
+	// fields of CWS.
 	s.Run("refresh", func() {
-		if s.usageOnly {
-			s.T().Skip("the rules that refresh the SBOMs run with CWS")
-		}
-
 		var used int64
 		s.EventuallyWithTf(func(collect *assert.CollectT) {
 			c := &myCollectT{CollectT: collect, errors: []error{}}
@@ -882,42 +938,29 @@ func (s *packageInUseSuite) TestHostPackageInUse() {
 			require.NotNilf(c, gzip, "no gzip in the host SBOM")
 			used, _ = lastSeenRunning(gzip)
 			assert.Positivef(c, used, "gzip not reported in use yet")
-		}, 5*time.Minute, 15*time.Second, "the host SBOM never reported gzip in use before the refresh")
+		}, 5*time.Minute, 15*time.Second, "the host SBOM never reported gzip in use before the write")
 
 		// The rules match a write to an existing file of the package database,
-		// so the probe is created first and then written. The query runs 10s
-		// before the write, longer than the refresh of the host takes to fire,
-		// so a scan logged in between comes from the query.
+		// so the probe is created first and then written.
 		const probe = "/var/lib/rpm/.sbom-refresh-probe"
 		s.T().Cleanup(func() { s.hostExec(s.T(), shell, "rm -f "+probe) })
-		queried := s.hostEpoch(shell)
-		out := s.hostExec(s.T(), shell, "rpm -q gzip >/dev/null && sleep 10 && date +%s && touch "+probe+" && echo probe >> "+probe)
+		out := s.hostExec(s.T(), shell, "date +%s && touch "+probe+" && echo probe >> "+probe)
 		n, err := strconv.ParseInt(strings.TrimSpace(out), 10, 64)
 		s.Require().NoErrorf(err, "date printed %q", out)
 		written := time.Unix(n, 0)
 
-		var scanned time.Time
-		s.EventuallyWithTf(func(c *assert.CollectT) {
-			scans := hostScans(c, s.systemProbeLog(c, queried))
-			s.T().Logf("PKG-IN-USE[host] refresh: host scans %v, query at %d, write at %s", scans, queried, written)
-			require.NotEmptyf(c, scans, "no scan of the host packages yet")
-			scanned = scans[len(scans)-1]
-			require.Falsef(c, scanned.Before(written), "no scan of the host packages since the rpm database write")
-			assert.Falsef(c, scans[0].Before(written), "the rpm query scanned the host packages at %s", scans[0])
-		}, 2*time.Minute, 5*time.Second, "the rpm database write never scanned the host packages alone")
-
-		// The scan forwards the usage of the host, which rides the next host scan
-		// of the core agent: the host SBOM sent two minutes later carries it.
+		// The host is scanned every minute, so the host SBOM sent two minutes
+		// past the write follows a scan of the host packages since.
 		s.EventuallyWithTf(func(collect *assert.CollectT) {
 			c := &myCollectT{CollectT: collect, errors: []error{}}
 			collect = nil //nolint:ineffassign
 
-			gzip := findComponent(newestHostSBOM(c, s.Fakeintake, scanned.Add(2*time.Minute)), "gzip")
+			gzip := findComponent(newestHostSBOM(c, s.Fakeintake, written.Add(2*time.Minute)), "gzip")
 			require.NotNilf(c, gzip, "no gzip in the host SBOM")
 			ts, _ := lastSeenRunning(gzip)
-			s.T().Logf("PKG-IN-USE[host] refresh: gzip LastSeenRunning=%d, %d before the scan", ts, used)
-			assert.GreaterOrEqualf(c, ts, used, "gzip lost the usage recorded before the scan of the host packages")
-		}, 6*time.Minute, 20*time.Second, "the host SBOM never carried gzip after the scan of the host packages")
+			s.T().Logf("PKG-IN-USE[host] refresh: gzip LastSeenRunning=%d, %d before the write at %s", ts, used, written)
+			assert.GreaterOrEqualf(c, ts, used, "gzip lost the usage recorded before the write")
+		}, 6*time.Minute, 20*time.Second, "the host SBOM never carried gzip after the write")
 	})
 
 	// rpm opens each executable it replaces, to clear its file capabilities,
@@ -1060,22 +1103,6 @@ func containerLog(ctx context.Context, t require.TestingT, env *environments.Kub
 // systemProbeLog returns the log of system-probe since since.
 func (s *packageInUseSuite) systemProbeLog(t require.TestingT, since int64) string {
 	return containerLog(s.T().Context(), t, s.Env(), "system-probe", since)
-}
-
-// hostScans returns, in order, the times at which log, the system-probe log
-// with the timestamps of the kubelet, records a scan of the host packages.
-func hostScans(t require.TestingT, log string) []time.Time {
-	var scans []time.Time
-	for _, line := range strings.Split(log, "\n") {
-		stamp, msg, _ := strings.Cut(strings.TrimSpace(line), " ")
-		if !strings.Contains(msg, "Generating SBOM for ") || !strings.HasSuffix(msg, "/proc/1/root") {
-			continue
-		}
-		at, err := time.Parse(time.RFC3339Nano, stamp)
-		require.NoErrorf(t, err, "system-probe log line %q", line)
-		scans = append(scans, at)
-	}
-	return scans
 }
 
 // hostEpoch returns the wall clock of the node (Unix seconds), the clock that
@@ -1242,7 +1269,8 @@ func assertUsageUnknown(c assert.TestingT, sb usageSBOM) {
 
 // assertUsageDefaulted checks that sb, a host SBOM sent past the usage window,
 // gives most OS packages their usage, some of them "0". A package carries all
-// three runtime properties, or none while system-probe has yet to index it.
+// three runtime properties, or none when the index of the SBOM holds no file of
+// it.
 func assertUsageDefaulted(c assert.TestingT, sb usageSBOM) {
 	carried, unknown, unused := 0, 0, 0
 	for _, comp := range sb.components {
@@ -1296,10 +1324,11 @@ func oldestHostSBOM(c require.TestingT, intake *fakeintakeclient.Client) ([]*cyc
 	return components, bodies
 }
 
-// runOutOfScopeComponents asserts the runtime properties reach the OS packages
-// alone. The resolver reads the dpkg, rpm and apk databases, so the image's
-// operating-system component and the application packages stay out of its scope,
-// and the absence of a property marks them so.
+// runOutOfScopeComponents asserts the runtime properties the components beyond
+// the OS packages carry. The operating-system component of an image holds no
+// file, and carries none of them. An application package carries the three, with
+// a positive LastSeenRunning, once a file of it ran, and none before: its usage
+// comes from its runs alone.
 //
 // Every image SBOM holds one operating-system component, so every enriched image
 // exercises this. The phase stands alone, which suits the leaf-test retry loop in
@@ -1321,19 +1350,36 @@ func (s *packageInUseSuite) runOutOfScopeComponents() {
 				assertNoRuntimeProperties(c, img.id, osComp)
 			}
 			for _, comp := range apps {
-				assertNoRuntimeProperties(c, img.id, comp)
+				assertApplicationUsage(c, img.id, comp)
 			}
 		}
 		// 15m: run on its own, the phase waits out the first enrichment, which
 		// lands ~10-15m in, once the overlayfs Trivy SBOMs reach workloadmeta.
-	}, 15*time.Minute, 15*time.Second, "runtime properties kept landing on components the resolver cannot observe")
+	}, 15*time.Minute, 15*time.Second, "runtime properties kept landing on components the recorder cannot observe")
 }
 
 func assertNoRuntimeProperties(c assert.TestingT, id string, comp *cyclonedx_v1_4.Component) {
 	for _, name := range []string{propLastSeenRunning, propHasSetSuidBit, propRunningAsRoot} {
 		assert.Emptyf(c, propertyValues(comp.GetProperties(), name),
-			"%s %q carries %s in %s, but the resolver cannot observe it", comp.GetType(), comp.GetName(), name, id)
+			"%s %q carries %s in %s, but holds no file", comp.GetType(), comp.GetName(), name, id)
 	}
+}
+
+// assertApplicationUsage checks that comp, an application package, carries the
+// three runtime properties with a positive LastSeenRunning, or none.
+func assertApplicationUsage(c assert.TestingT, id string, comp *cyclonedx_v1_4.Component) {
+	carried := 0
+	for _, name := range []string{propLastSeenRunning, propHasSetSuidBit, propRunningAsRoot} {
+		if len(propertyValues(comp.GetProperties(), name)) > 0 {
+			carried++
+		}
+	}
+	if carried == 0 {
+		return
+	}
+	assert.Equalf(c, 3, carried, "%s %q carries %d of the 3 runtime properties in %s", comp.GetType(), comp.GetName(), carried, id)
+	ts, _ := lastSeenRunning(comp)
+	assert.Positivef(c, ts, "%s %q reads %s %d in %s, while its usage comes from its runs", comp.GetType(), comp.GetName(), propLastSeenRunning, ts, id)
 }
 
 // enrichedImage holds the components of one image's newest enriched payload.
@@ -1589,8 +1635,8 @@ func (s *packageInUseSuite) repoPayloads(c require.TestingT, repo string) (enric
 // repeatedly executes the in-use binary so the package is continuously seen
 // running. The loop's pid is recorded so stopInUseService can stop it.
 func (s *packageInUseSuite) startInUseService(d pkgInUseDistro) {
-	// Run the binary every 15s, past the 10s enrichment interval, so each run
-	// re-arms the forwarding debouncer and refreshes LastSeenRunning.
+	// Run the binary every 15s, past the 10s enrichment interval, so that the
+	// recorder reports each run and LastSeenRunning follows them.
 	script := fmt.Sprintf(`nohup sh -c 'echo $$ > /tmp/inuse.pid; while true; do %s --version >/dev/null 2>&1; sleep 15; done' </dev/null >/dev/null 2>&1 &`, d.inUseBin)
 	stdout, stderr := s.podExec(d, "sh", "-c", script)
 	s.T().Logf("PKG-IN-USE[%s] start service: stdout=%q stderr=%q", d.name, stdout, stderr)
@@ -1604,10 +1650,10 @@ func (s *packageInUseSuite) stopInUseService(d pkgInUseDistro) {
 
 // startSecurityProbes launches, inside the workload pod, a detached loop that
 // exercises the security properties the in-use phases leave uncovered:
-//   - suidCmd execs the distro's setuid-root binary as root, so the resolver
+//   - suidCmd execs the distro's setuid-root binary as root, so the recorder
 //     records HasSetSuidBit on suidPkg;
 //   - stickyCmd, when set, execs a NON-setuid binary of the SAME suidPkg, so a
-//     correct (sticky) resolver keeps HasSetSuidBit true rather than clearing it;
+//     correct (sticky) stamp keeps HasSetSuidBit true rather than clearing it;
 //   - nonRootCmd runs a nonRootPkg binary as the unprivileged nobody user, so its
 //     RunningAsRoot stays false.
 func (s *packageInUseSuite) startSecurityProbes(d pkgInUseDistro) {
@@ -1670,10 +1716,10 @@ func (s *packageInUseSuite) workloadExec(t require.TestingT, workload string, cm
 // process, and fails when no process has that name.
 const stopSystemProbe = "pkill -x system-probe"
 
-// idleWorkloads are the SBOM workloads that run tail alone, and in which the
-// suite runs nothing, with the package of their tail, and latch, a command of
-// another package, whose run makes system-probe send the SBOM of the workload
-// again.
+// idleWorkloads are the SBOM workloads whose main process is tail, with the
+// package of their tail, and latch, a command of another package, whose run
+// makes system-probe send the SBOM of the workload again. The suite runs other
+// commands in some of them, which leave the package of tail alone.
 var idleWorkloads = []struct {
 	workload, repo, pkg string
 	latch               []string
@@ -1914,9 +1960,9 @@ func (s *packageInUseSuite) TestZZDumpAgentDiagnostics() {
 
 // keepActive starts, inside the workload pod, a detached loop that continuously
 // accesses a non-in-use file. An idle container (its entrypoint is
-// `tail -f /dev/null`) forwards its runtime SBOM only a handful of times.
-// Keeping it active makes the resolver forward steadily, the way the
-// always-busy Agent containers do. The in-use binary is never touched here, so
+// `tail -f /dev/null`) reports its usage only a handful of times. Keeping it
+// active makes the recorder report steadily, the way the always-busy Agent
+// containers do. The in-use binary is never touched here, so
 // it stays not-in-use until the in-use phase. `cat` is owned by the distro's
 // controlPkg (the positive control).
 func (s *packageInUseSuite) keepActive(d pkgInUseDistro) {

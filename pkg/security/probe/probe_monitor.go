@@ -141,6 +141,12 @@ func (m *EBPFMonitors) SendStats() error {
 			}
 		}
 
+		if resolvers.UsageRecorder != nil {
+			if err := resolvers.UsageRecorder.SendStats(); err != nil {
+				return fmt.Errorf("failed to send sbom_usage stats: %w", err)
+			}
+		}
+
 		if resolvers.HashResolver != nil {
 			if err := resolvers.HashResolver.SendStats(); err != nil {
 				return fmt.Errorf("failed to send hash_resolver stats: %w", err)
