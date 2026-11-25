@@ -77,12 +77,32 @@ func (p *processor) addPendingFileUsage(key sbom.UsageKey, report *usage.Report)
 	p.pendingFileUsage[key] = report
 }
 
+// hostTriggerInterval bounds how often the replaced builds of host files
+// trigger a host scan.
+const hostTriggerInterval = 10 * time.Minute
+
+// hostReplacedBuild is what the check knows of a build of a host file that a
+// package replaced: when, the purls of the components that listed it, and
+// whether a process still runs it. purls is nil while no kept host index
+// scanned before the replacement names the build.
+type hostReplacedBuild struct {
+	replacedAt int64
+	purls      []string
+	running    bool
+}
+
 // processHostFileUsage records report, the report of the files that ran on the
 // host, for the host scans to carry, as processHostUsage does for a report of
-// packages.
+// packages. A replaced build of a package file new to the check, which the
+// host SBOMs went out without, or one that a process starts or stops running,
+// wants a host scan, for the build that replaced the file and for
+// RunningReplaced.
 func (p *processor) processHostFileUsage(report *usage.Report) {
 	log.Debugf("processing host file usage report of %d keys", len(report.Keys))
 
+	if p.captureReplaced(report) {
+		p.wantHostScan(p.now())
+	}
 	p.hostFileUsage = report
 	p.hostCache = ""
 
@@ -96,6 +116,87 @@ func (p *processor) processHostFileUsage(report *usage.Report) {
 		p.hostSentWithoutUsage = false
 		p.triggerHostScan()
 	}
+}
+
+// captureReplaced records the replaced builds of report, with the purls that
+// the latest kept host index scanned before the replacement and owning the
+// file gives each, and reports whether a host scan should follow: for a
+// replaced build of a package file new to the check, one that a process
+// started or stopped running, or one running that report leaves out. A build
+// whose replacement moved to a later build, which no kept index predates,
+// keeps its purls. The builds report leaves out go.
+func (p *processor) captureReplaced(report *usage.Report) bool {
+	changed := false
+	builds := make(map[uint64]hostReplacedBuild, len(report.Replaced))
+	for _, rb := range report.Replaced {
+		b, known := p.hostReplaced[rb.Key]
+		packaged := p.packagedHostKey(rb.Key)
+		if !known || b.replacedAt != rb.ReplacedAt {
+			purls := b.purls
+			b = hostReplacedBuild{replacedAt: rb.ReplacedAt, purls: purls}
+			for _, x := range []*usage.Index{p.hostIndex, p.hostPrevIndex} {
+				if purls, ok := x.ReplacedPurls(rb); ok && len(purls) > 0 {
+					b.purls = purls
+					break
+				}
+			}
+			changed = changed || packaged && p.hostIndex != nil
+		} else if b.running != rb.StillRunning {
+			changed = changed || packaged
+		}
+		b.running = rb.StillRunning
+		builds[rb.Key] = b
+	}
+	for key, b := range p.hostReplaced {
+		if _, ok := builds[key]; !ok && b.running && p.packagedHostKey(key) {
+			changed = true
+		}
+	}
+	p.hostReplaced = builds
+	return changed
+}
+
+// packagedHostKey reports whether a kept host index lists a package that owns
+// the file of key.
+func (p *processor) packagedHostKey(key uint64) bool {
+	return p.hostIndex.Owns(key) || p.hostPrevIndex.Owns(key)
+}
+
+// hostReplacedPurls returns the purls of the replaced builds of the host
+// files, by key, those whose purls a kept host index gave.
+func (p *processor) hostReplacedPurls() map[uint64][]string {
+	var purls map[uint64][]string
+	for key, b := range p.hostReplaced {
+		if b.purls == nil {
+			continue
+		}
+		if purls == nil {
+			purls = make(map[uint64][]string, len(p.hostReplaced))
+		}
+		purls[key] = b.purls
+	}
+	return purls
+}
+
+// wantHostScan triggers a host scan at now, or once hostTriggerInterval passed
+// since the last one it triggered.
+func (p *processor) wantHostScan(now time.Time) {
+	if !p.hostTriggeredAt.IsZero() && now.Sub(p.hostTriggeredAt) < hostTriggerInterval {
+		p.hostScanWanted = true
+		return
+	}
+	p.hostScanWanted = false
+	p.hostTriggeredAt = now
+	p.triggerHostScan()
+}
+
+// keepHostIndex records index, the usage index of the latest host scan, and
+// keeps the index of the scan before it.
+func (p *processor) keepHostIndex(index *usage.Index) {
+	if index == nil || p.hostIndex == index || p.hostIndex != nil && p.hostIndex.Serial() == index.Serial() {
+		return
+	}
+	p.hostPrevIndex, p.hostIndex = p.hostIndex, index
 }
 
 // resolvePendingFileUsage hands each waiting report whose image is known to

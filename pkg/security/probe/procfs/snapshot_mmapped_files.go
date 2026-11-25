@@ -9,6 +9,7 @@
 package procfs
 
 import (
+	"strings"
 	"time"
 
 	"golang.org/x/sys/unix"
@@ -28,21 +29,31 @@ type MmapedFile struct {
 // Uses the shared GetMappedFiles utility with procmaps.FilterExecutableRegularFiles
 func GetMmapedFiles(pid uint32) ([]MmapedFile, error) {
 	// Use shared parsing utilities to get executable regular files (not [vdso], [stack], etc.)
-	paths, err := GetMappedFiles(int32(pid), MaxMmapedFilesPerProcess, procmaps.FilterExecutableRegularFiles)
+	entries, err := GetMappedEntries(int32(pid), MaxMmapedFilesPerProcess, procmaps.FilterExecutableRegularFiles)
 	if err != nil {
 		return nil, err
 	}
 
-	mmapedFiles := make([]MmapedFile, 0, len(paths))
-	for _, path := range paths {
+	mmapedFiles := make([]MmapedFile, 0, len(entries))
+	for _, entry := range entries {
+		fields := statProcessFile(pid, entry.Pathname)
+		// A file replaced under the process is gone from its path, which
+		// procfs suffixes, and its mapping holds its inode.
+		if fields.Inode == 0 && strings.HasSuffix(entry.Pathname, deletedSuffix) {
+			fields.Inode = entry.Inode
+		}
 		mmapedFiles = append(mmapedFiles, MmapedFile{
-			Path:       path,
-			FileFields: statProcessFile(pid, path),
+			Path:       entry.Pathname,
+			FileFields: fields,
 		})
 	}
 
 	return mmapedFiles, nil
 }
+
+// deletedSuffix ends the path that procfs gives a file replaced under a
+// running process.
+const deletedSuffix = " (deleted)"
 
 // statProcessFile returns the metadata of the file at path in the root of the
 // process pid. The root goes away when the process exits, so callers read the
