@@ -24,6 +24,7 @@ type Type = elf.Type
 type Header64 = elf.Header64
 type Section64 = elf.Section64
 type Prog64 = elf.Prog64
+type Sym64 = elf.Sym64
 
 var ErrNoSymbols = elf.ErrNoSymbols
 
