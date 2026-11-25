@@ -5,6 +5,8 @@ load(":standard_licenses.bzl", "NON_SPDX_KINDS", "STANDARD_LICENSES", "license_k
 
 package(default_visibility = ["//visibility:public"])
 
+exports_files(glob(["text/**"]))
+
 # One license per text, named like the omnibus S3 object, so callers can keep the omnibus
 # `THIRD-PARTY-<name>` file naming.
 [
