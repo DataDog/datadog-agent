@@ -3,8 +3,6 @@
 // This product includes software developed at Datadog (https://www.datadoghq.com/).
 // Copyright 2016-present Datadog, Inc.
 
-//go:build e2eunit
-
 // Package infra implements utilities to interact with a Pulumi infrastructure
 package infra
 
@@ -27,6 +25,56 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
+
+// TestMain sets up, under the test's TEST_TMPDIR, what the BUILD file's env can't, as it depends on that
+// path: the home dir the runner reads its config file from, which Bazel only sets on Unix (HOME), and a
+// writable Pulumi home and local backend, with the CLI Bazel gives (PULUMI_CLI) in the bin dir where the
+// stack manager looks for it.
+func TestMain(m *testing.M) {
+	tmp, cli := os.Getenv("TEST_TMPDIR"), os.Getenv("PULUMI_CLI")
+	if tmp == "" || cli == "" {
+		fmt.Fprintln(os.Stderr, "TEST_TMPDIR or PULUMI_CLI is not set: run with `bazel test`")
+		os.Exit(1)
+	}
+	pulumiHome := filepath.Join(tmp, "pulumi")
+	backend := filepath.Join(tmp, "backend")
+	if err := os.MkdirAll(backend, 0o700); err != nil {
+		panic(err)
+	}
+	// Runfiles are enabled on every OS (.bazelrc), so the runfile is under RUNFILES_DIR.
+	if err := linkCLI(filepath.Join(os.Getenv("RUNFILES_DIR"), filepath.FromSlash(cli)), filepath.Join(pulumiHome, "bin")); err != nil {
+		panic(err)
+	}
+	for key, value := range map[string]string{
+		"USERPROFILE":        tmp, // os.UserHomeDir on Windows, where Bazel sets no home dir
+		"PULUMI_HOME":        pulumiHome,
+		"PULUMI_BACKEND_URL": "file://" + filepath.ToSlash(backend),
+	} {
+		if err := os.Setenv(key, value); err != nil {
+			panic(err)
+		}
+	}
+	os.Exit(m.Run())
+}
+
+// linkCLI links cli into bin, or copies it where symlinks need a privilege or developer mode (Windows).
+func linkCLI(cli, bin string) error {
+	if _, err := os.Stat(cli); err != nil { // rather than a dangling link
+		return err
+	}
+	if err := os.MkdirAll(bin, 0o700); err != nil {
+		return err
+	}
+	link := filepath.Join(bin, filepath.Base(cli))
+	if err := os.Symlink(cli, link); err == nil {
+		return nil
+	}
+	content, err := os.ReadFile(cli)
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(link, content, 0o755)
+}
 
 type mockWriter struct {
 	logs []string
