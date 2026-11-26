@@ -2,10 +2,11 @@ load("@py_agent_integrations_tool_requirements//:requirements.bzl", "requirement
 load("@rules_pkg//pkg:install.bzl", "pkg_install")
 load("@rules_pkg//pkg:mappings.bzl", "REMOVE_BASE_DIRECTORY", "pkg_attributes", "pkg_filegroup", "pkg_files")
 load("@rules_python//python:py_binary.bzl", "py_binary")
+load("@rules_python//python:py_test.bzl", "py_test")
 load("//bazel/rules/dd_strip:dd_strip.bzl", "dd_strip_symbols")
 load("//compliance:package_licenses.bzl", "package_licenses")
 load("//packages/rules:agent_path.bzl", "conf_dir")
-load(":defs.bzl", "dependency_wheels", "dependency_wheels_duplicates", "dependency_wheels_links", "install_wheels")
+load(":defs.bzl", "dependency_wheels", "dependency_wheels_duplicates", "dependency_wheels_links", "install_wheels", "pkg_installed_manifest")
 load(":dependency_wheels_test.bzl", "dependency_wheels_test_suite")
 load(":source_packages_test.bzl", "source_packages_test_suite")
 
@@ -26,6 +27,29 @@ py_binary(
     main = "build_wheel.py",
     deps = [
         requirement("hatchling"),
+    ],
+)
+
+py_binary(
+    name = "prefix_manifest_tool",
+    srcs = ["prefix_manifest.py"],
+    main = "prefix_manifest.py",
+)
+
+py_test(
+    name = "install_wheels_test",
+    srcs = [
+        "install_wheels.py",
+        "install_wheels_test.py",
+    ],
+    deps = [requirement("installer")],
+)
+
+py_test(
+    name = "prefix_manifest_test",
+    srcs = [
+        "prefix_manifest.py",
+        "prefix_manifest_test.py",
     ],
 )
 
@@ -115,6 +139,14 @@ pkg_files(
     tags = ["manual"],
 )
 
+pkg_installed_manifest(
+    name = "installed_by_pkg",
+    src = ":integrations",
+    out = ".installed_by_pkg.txt",
+    runtime_files = ":integrations_runtime_tree_files",
+    tags = ["manual"],
+)
+
 pkg_filegroup(
     name = "integration_configuration_files",
     srcs = ["@integration_source_packages//:integrations_configuration_files"],
@@ -135,6 +167,7 @@ pkg_files(
 pkg_filegroup(
     name = "all_files",
     srcs = [
+        ":installed_by_pkg",
         ":integration_configuration_files",
         ":integrations_bin_files",
         ":integrations_runtime_files",
