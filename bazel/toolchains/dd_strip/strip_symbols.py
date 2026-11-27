@@ -58,10 +58,10 @@ def main():
     and another tree with the files containing the debug symbols of the stripped binaries
     (in a layout mirroring that of the input and the stripped trees)."""
     )
-    parser.add_argument("--objcopy", help="path to the `objcopy` tool")
-    parser.add_argument("--input", help="path to the input")
-    parser.add_argument("--output-stripped", help="output path for the stripped tree")
-    parser.add_argument("--output-debug", help="output path for the tree with debug-only files")
+    parser.add_argument("--objcopy", help="path to the `objcopy` tool", required=True)
+    parser.add_argument("--input", help="path to the input", required=True)
+    parser.add_argument("--output-stripped", help="output path for the stripped tree", required=True)
+    parser.add_argument("--output-debug", help="output path for the tree with debug-only files", required=True)
 
     args = parser.parse_args()
 
