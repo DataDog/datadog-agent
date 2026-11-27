@@ -591,6 +591,34 @@ disable_source_public_ip_collection: true
 	}
 }
 
+func TestNewCheckConfigAgentDisablesSourcePublicIPCollection(t *testing.T) {
+	mockConfig := configmock.New(t)
+	mockConfig.SetInTest("network_path.collector.disable_source_public_ip_collection", true)
+
+	tests := []struct {
+		name          string
+		rawInstance   integration.Data
+		rawInitConfig integration.Data
+	}{
+		{
+			name:        "instance without init_config, as from Remote Configuration",
+			rawInstance: []byte(`hostname: 1.2.3.4`),
+		},
+		{
+			name:          "instance cannot re-enable it",
+			rawInstance:   []byte("hostname: 1.2.3.4\ndisable_source_public_ip_collection: false"),
+			rawInitConfig: []byte(`disable_source_public_ip_collection: false`),
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			config, err := NewCheckConfig(tt.rawInstance, tt.rawInitConfig)
+			require.NoError(t, err)
+			assert.True(t, config.DisableSourcePublicIPCollection)
+		})
+	}
+}
+
 type fakeTraceroute struct {
 	path payload.NetworkPath
 }

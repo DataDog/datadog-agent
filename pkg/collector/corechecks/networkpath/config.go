@@ -132,7 +132,9 @@ func NewCheckConfig(rawInstance integration.Data, rawInitConfig integration.Data
 	c.TCPMethod = payload.MakeTCPMethod(instance.TCPMethod)
 	c.TCPSynParisTracerouteMode = instance.TCPSynParisTracerouteMode
 	c.DisableWindowsDriver = instance.DisableWindowsDriver
-	c.DisableSourcePublicIPCollection = initConfig.DisableSourcePublicIPCollection || instance.DisableSourcePublicIPCollection
+	// The datadog.yaml setting also covers instances without init_config, such as tests from Remote Configuration.
+	c.DisableSourcePublicIPCollection = initConfig.DisableSourcePublicIPCollection || instance.DisableSourcePublicIPCollection ||
+		setup.Datadog().GetBool("network_path.collector.disable_source_public_ip_collection")
 
 	c.MinCollectionInterval = firstNonZero(
 		time.Duration(instance.MinCollectionInterval)*time.Second,

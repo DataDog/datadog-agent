@@ -1,0 +1,6 @@
+---
+fixes:
+  - |
+    Network Path: ``network_path.collector.disable_source_public_ip_collection``
+    now also turns off the source public IP lookup for scheduled tests,
+    including tests created in the Network Path UI.
