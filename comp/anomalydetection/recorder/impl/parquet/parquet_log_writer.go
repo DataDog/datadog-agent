@@ -44,6 +44,7 @@ func newLogParquetWriter(outputDir string, flushInterval, retentionDuration time
 			{Name: "Status", Type: arrow.BinaryTypes.String},
 			{Name: "Hostname", Type: arrow.BinaryTypes.String},
 			{Name: "Tags", Type: arrow.ListOf(arrow.BinaryTypes.String)},
+			{Name: "Service", Type: arrow.BinaryTypes.String},
 		},
 		nil,
 	)
@@ -98,6 +99,7 @@ type logBatchBuilder struct {
 	statuses  []string
 	hostnames []string
 	tags      [][]string
+	services  []string
 }
 
 func newLogBatchBuilder(schema *arrow.Schema) *logBatchBuilder {
@@ -111,6 +113,7 @@ func (b *logBatchBuilder) add(log recorder.LogData) {
 	b.statuses = append(b.statuses, log.Status)
 	b.hostnames = append(b.hostnames, log.Hostname)
 	b.tags = append(b.tags, log.Tags)
+	b.services = append(b.services, log.Service)
 }
 
 func (b *logBatchBuilder) build() arrow.RecordBatch {
@@ -127,6 +130,7 @@ func (b *logBatchBuilder) build() arrow.RecordBatch {
 	hostnameBuilder := recordBuilder.Field(4).(*array.StringBuilder)
 	tagsBuilder := recordBuilder.Field(5).(*array.ListBuilder)
 	tagsValueBuilder := tagsBuilder.ValueBuilder().(*array.StringBuilder)
+	serviceBuilder := recordBuilder.Field(6).(*array.StringBuilder)
 
 	for _, v := range b.runIDs {
 		runIDBuilder.Append(v)
@@ -147,6 +151,9 @@ func (b *logBatchBuilder) build() arrow.RecordBatch {
 			tagsValueBuilder.Append(tag)
 		}
 	}
+	for _, v := range b.services {
+		serviceBuilder.Append(v)
+	}
 
 	record := recordBuilder.NewRecordBatch()
 	recordBuilder.Release()
@@ -158,6 +165,7 @@ func (b *logBatchBuilder) build() arrow.RecordBatch {
 	b.statuses = nil
 	b.hostnames = nil
 	b.tags = nil
+	b.services = nil
 
 	return record
 }

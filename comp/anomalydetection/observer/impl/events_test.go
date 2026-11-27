@@ -1143,4 +1143,39 @@ func TestIngestLogSeparatesFixedNameMetricsAcrossOriginServices(t *testing.T) {
 			NamePattern: "connection.errors",
 		}), 2)
 	})
+
+	t.Run("matching_tag_and_origin_merge", func(t *testing.T) {
+		storage := newTimeSeriesStorage()
+		e := mustNewEngine(engineConfig{
+			storage: storage,
+			extractors: []observerdef.LogMetricsExtractor{
+				NewLogMetricsExtractor(DefaultLogMetricsExtractorConfig()),
+				&ConnectionErrorExtractor{},
+			},
+		})
+
+		e.IngestLog("logs", &logObs{
+			source:      "containerd",
+			service:     "api",
+			tags:        []string{"service:api"},
+			content:     `{"latency_ms":10,"msg":"connection refused"}`,
+			timestampMs: 1_000,
+		})
+		e.IngestLog("logs", &logObs{
+			source:      "containerd",
+			tags:        []string{"service:api"},
+			content:     `{"latency_ms":20,"msg":"connection refused"}`,
+			timestampMs: 2_000,
+		})
+		e.Advance(3)
+
+		require.Len(t, storage.ListSeries(observerdef.SeriesFilter{
+			Namespace:   LogMetricsExtractorName,
+			NamePattern: "log.field.latency_ms",
+		}), 1)
+		require.Len(t, storage.ListSeries(observerdef.SeriesFilter{
+			Namespace:   "connection_error_extractor",
+			NamePattern: "connection.errors",
+		}), 1)
+	})
 }

@@ -123,7 +123,7 @@ func TestRecorderForwardsOnceBeforeWriting(t *testing.T) {
 			metric := &testMetric{name: "load", host: "agent", value: 2.5, timestamp: 123, tags: metricTags, metricType: pkgmetrics.CountType, sampleRate: 0.1}
 			h.ObserveMetric(metric, 42)
 			logTags := []string{"team:core"}
-			log := &testLog{content: "hello", status: "warn", hostname: "agent", timestamp: 456000, tags: logTags}
+			log := &testLog{service: "checkout", content: "hello", status: "warn", hostname: "agent", timestamp: 456000, tags: logTags}
 			h.ObserveLog(log)
 			rec.RecordLog("check", log)
 			require.Equal(t, "check", source)
@@ -136,7 +136,7 @@ func TestRecorderForwardsOnceBeforeWriting(t *testing.T) {
 				require.Equal(t, uint64(42), base.key)
 			}
 			require.Equal(t, recorder.MetricData{Source: "check", Name: "load", MetricType: "Count", SampleRate: 0.1, Value: 2.5, Timestamp: 123, Tags: []string{"env:prod", "host:agent"}, Dropped: reporting}, metrics.data[0])
-			require.Equal(t, recorder.LogData{Source: "check", TimestampMs: 456000, Content: []byte("hello"), Status: "warn", Hostname: "agent", Tags: []string{"team:core"}}, logs.data[0])
+			require.Equal(t, recorder.LogData{Source: "check", Service: "checkout", TimestampMs: 456000, Content: []byte("hello"), Status: "warn", Hostname: "agent", Tags: []string{"team:core"}}, logs.data[0])
 			metricTags[0] = "changed"
 			logTags[0] = "changed"
 			log.content = "changed"

@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"math"
 	"sort"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -521,7 +522,7 @@ func (e *engine) IngestLog(source string, l *logObs) []advanceRequest {
 				host = l.hostname
 			}
 			contextKey := e.contextKeyForLogComposite(m.Name, host, tags)
-			if l.service != "" {
+			if l.service != "" && !hasExactServiceTag(tags, l.service) {
 				contextKey ^= fnv64aString(l.service)
 			}
 			seriesKey := storageKeyForContextKey(extractor.Name(), contextKey)
@@ -558,6 +559,14 @@ func (e *engine) IngestLog(source string, l *logObs) []advanceRequest {
 
 func (e *engine) contextKeyForLogComposite(name, host string, tags tagset.CompositeTags) uint64 {
 	return uint64(e.logKeyGenerator.GenerateComposite(name, host, tags))
+}
+
+func hasExactServiceTag(tags tagset.CompositeTags, service string) bool {
+	return tags.Find(func(tag string) bool {
+		return len(tag) == len("service:")+len(service) &&
+			strings.HasPrefix(tag, "service:") &&
+			tag[len("service:"):] == service
+	})
 }
 
 // removeEvictedMetricSeries removes all storage series for the given metric
