@@ -1,0 +1,193 @@
+import json
+import sys
+import unittest
+from pathlib import Path
+
+# The library lives in the dda extension path, which is not importable from invoke tasks by default.
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / ".dda" / "extend" / "pythonpath"))
+
+from ci_trigger.ddci import DdciAuthError, DdciClient, DdciError, DdciRequest, ManualJob, ManualJobList  # noqa: E402
+from ci_trigger.plan import ExitCode, Selector, build_plan, execute_plan  # noqa: E402
+from ci_trigger.pr import PullRequestError, parse_pr_reference  # noqa: E402
+
+
+class FakeTransport:
+    def __init__(self, responses):
+        # responses: list of (status, payload) consumed in order
+        self.responses = list(responses)
+        self.calls = []
+
+    def __call__(self, method, url, headers, timeout):
+        self.calls.append((method, url, headers))
+        status, payload = self.responses.pop(0)
+        body = payload if isinstance(payload, bytes) else json.dumps(payload).encode()
+        return status, body
+
+
+def client_with(responses):
+    transport = FakeTransport(responses)
+    return DdciClient(token_provider=lambda: "tok", transport=transport), transport
+
+
+def job(name, stage="e2e", native_id="1"):
+    return ManualJob(engine="gitlab", native_id=native_id, name=name, stage=stage, status="manual")
+
+
+REQUEST_RUNNING = DdciRequest(id="42", commit="a" * 40, status="IN_PROGRESS")
+REQUEST_DONE = DdciRequest(id="42", commit="a" * 40, status="FAILED")
+
+
+class TestParsePrReference(unittest.TestCase):
+    def test_forms(self):
+        self.assertEqual(parse_pr_reference("123"), (None, 123))
+        self.assertEqual(parse_pr_reference("#123"), (None, 123))
+        self.assertEqual(parse_pr_reference("DataDog/datadog-agent#5"), ("DataDog/datadog-agent", 5))
+        self.assertEqual(
+            parse_pr_reference("https://github.com/DataDog/datadog-agent/pull/59703/files"),
+            ("DataDog/datadog-agent", 59703),
+        )
+
+    def test_invalid(self):
+        with self.assertRaises(PullRequestError):
+            parse_pr_reference("main")
+
+
+class TestDdciClient(unittest.TestCase):
+    def test_manual_jobs(self):
+        client, transport = client_with(
+            [
+                (
+                    200,
+                    {
+                        "is_partial": False,
+                        "jobs": [
+                            {
+                                "execution_engine": "gitlab",
+                                "native_id": 2306547513,
+                                "name": "new-e2e-ssi-gke-init",
+                                "stage": "e2e_init",
+                                "allow_failure": True,
+                                "status": "manual",
+                            }
+                        ],
+                    },
+                )
+            ]
+        )
+        result = client.manual_jobs("42")
+        self.assertEqual(result.jobs[0].native_id, "2306547513")
+        self.assertFalse(result.is_partial)
+        method, url, headers = transport.calls[0]
+        self.assertEqual(method, "GET")
+        self.assertEqual(url, "https://ddci-api.us1.ddbuild.io/internal/api/v2/requests/42/executions/manual")
+        self.assertEqual(headers["Authorization"], "Bearer tok")
+
+    def test_play_url(self):
+        client, transport = client_with([(202, b"")])
+        client.play("42", job("new-e2e-process", native_id="99"))
+        self.assertEqual(
+            transport.calls[0][:2],
+            ("POST", "https://ddci-api.us1.ddbuild.io/internal/api/v2/requests/42/executions/gitlab/99/play"),
+        )
+
+    def test_auth_error(self):
+        client, _ = client_with([(403, {"title": "Forbidden"})])
+        with self.assertRaises(DdciAuthError):
+            client.manual_jobs("42")
+
+    def test_server_error(self):
+        client, _ = client_with([(500, b"boom")])
+        with self.assertRaises(DdciError):
+            client.manual_jobs("42")
+
+    def test_find_requests_filters_and_sorts(self):
+        sha = "b" * 40
+        client, transport = client_with(
+            [
+                (
+                    200,
+                    {
+                        "data": [
+                            {"id": "1", "commit": sha, "status": "SUCCESS", "started_at": "2026-11-01T00:00:00Z"},
+                            {"id": "2", "commit": sha, "status": "IN_PROGRESS", "started_at": "2026-11-02T00:00:00Z"},
+                            {"id": "3", "commit": "c" * 40, "status": "SUCCESS", "started_at": "2026-11-03T00:00:00Z"},
+                        ]
+                    },
+                )
+            ]
+        )
+        requests = client.find_requests(organization="DataDog", repository="datadog-agent", commit=sha)
+        self.assertEqual([r.id for r in requests], ["2", "1"])
+        self.assertIn(f"commit={sha}", transport.calls[0][1])
+
+
+class TestPlan(unittest.TestCase):
+    manual = ManualJobList(
+        jobs=[
+            job("new-e2e-process", native_id="1"),
+            job("new-e2e-process-ecs", native_id="2"),
+            job("new-e2e-language-detection", native_id="3"),
+            job("kmt_setup_env_sysprobe_x64", stage="kernel_matrix_testing_prepare", native_id="4"),
+        ]
+    )
+
+    def test_wildcards_and_union(self):
+        plan = build_plan(
+            REQUEST_RUNNING,
+            self.manual,
+            [Selector("job", "new-e2e-process*"), Selector("job", "new-e2e-process")],
+        )
+        self.assertEqual([j.name for j in plan.jobs], ["new-e2e-process", "new-e2e-process-ecs"])
+        self.assertEqual(plan.jobs[0].selected_by, ["--job new-e2e-process*", "--job new-e2e-process"])
+        self.assertEqual(plan.unmatched, [])
+        self.assertEqual(plan.exit_code(), ExitCode.OK)
+
+    def test_match_is_case_sensitive_and_exact(self):
+        plan = build_plan(REQUEST_DONE, self.manual, [Selector("job", "new-e2e-PROCESS"), Selector("job", "new-e2e")])
+        self.assertEqual(plan.jobs, [])
+        self.assertEqual(plan.exit_code(), ExitCode.NO_MATCH)
+
+    def test_brackets_are_literal(self):
+        manual = ManualJobList(
+            jobs=[job("kmt_run: [ubuntu_22.04, only_usm]", native_id="5"), job("kmt_run: [u]", native_id="6")]
+        )
+        plan = build_plan(REQUEST_RUNNING, manual, [Selector("job", "kmt_run: [ubuntu_22.04, *]")])
+        self.assertEqual([j.native_id for j in plan.jobs], ["5"])
+
+    def test_unmatched_on_running_pipeline_is_pending(self):
+        plan = build_plan(
+            REQUEST_RUNNING, self.manual, [Selector("job", "new-e2e-process"), Selector("job", "kmt_run_*")]
+        )
+        self.assertEqual(plan.unmatched, ["--job kmt_run_*"])
+        self.assertEqual(plan.exit_code(), ExitCode.PENDING)
+
+    def test_unmatched_on_partial_list_is_unavailable(self):
+        partial = ManualJobList(jobs=self.manual.jobs, is_partial=True)
+        plan = build_plan(REQUEST_DONE, partial, [Selector("job", "kmt_run_*")])
+        self.assertEqual(plan.exit_code(), ExitCode.UNAVAILABLE)
+
+    def test_execute_records_failures_without_retry(self):
+        client, transport = client_with([(202, b""), (409, {"title": "Conflict"})])
+        plan = build_plan(REQUEST_RUNNING, self.manual, [Selector("job", "new-e2e-process*")])
+        execute_plan(client, plan)
+        self.assertEqual([j.state for j in plan.jobs], ["played", "failed"])
+        self.assertEqual(len(transport.calls), 2)
+        self.assertEqual(plan.exit_code(), ExitCode.PLAY_FAILED)
+
+    def test_execute_stops_on_auth_error(self):
+        client, transport = client_with([(401, b"")])
+        plan = build_plan(REQUEST_RUNNING, self.manual, [Selector("job", "new-e2e-process*")])
+        with self.assertRaises(DdciAuthError):
+            execute_plan(client, plan)
+        self.assertEqual(len(transport.calls), 1)
+
+    def test_json_document(self):
+        plan = build_plan(REQUEST_RUNNING, self.manual, [Selector("job", "new-e2e-language-detection")])
+        doc = plan.to_dict()
+        json.dumps(doc)
+        self.assertEqual(doc["exit_code"], 0)
+        self.assertEqual(doc["jobs"][0]["native_id"], "3")
+
+
+if __name__ == "__main__":
+    unittest.main()
