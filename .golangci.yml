@@ -418,6 +418,9 @@ linters:
         - pattern: ^.*\.SetSensitive$
           msg: "SetSensitive must only be called by the code generated from the config schema: set `sensitive: true` on the setting in pkg/config/schema/yaml instead."
       analyze-types: true
+    usetesting:
+      context-background: true
+      context-todo: true
 
   exclusions:
     generated: lax
