@@ -633,6 +633,11 @@ func (s *packageAgentSuite) TestFleetUpgradeAndReboot() {
 	_, err := upgrade.startExperiment(datadogAgent, s.pipelineAgentVersion)
 	require.NoError(s.T(), err)
 	s.host.WaitForUnitActive(s.T(), agentUnitXP, traceUnitXP, "datadog-agent-installer-exp.service")
+	if s.host.ProcmgrEnabled() {
+		// The experiment procmgr unit is written when the experiment starts, so its stop settings can be checked here.
+		s.host.AssertUnitProperty(procmgrUnitXP, "KillMode", "mixed")
+		s.host.AssertUnitProperty(procmgrUnitXP, "TimeoutStopUSec", "6min")
+	}
 	s.EventuallyWithT(func(c *assert.CollectT) {
 		_, err := remote.Execute("sudo datadog-installer daemon rc-status")
 		require.NoError(c, err)
