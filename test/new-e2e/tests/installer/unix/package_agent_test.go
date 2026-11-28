@@ -152,8 +152,6 @@ func (s *packageBaseSuite) assertUnits(state host.State, oldUnits bool) {
 	}
 
 	if s.host.ProcmgrEnabled() {
-		// Only dd-procmgrd is signaled on stop, so it can stop its processes in dependency order,
-		// and TimeoutStopSec covers a chain of dependent processes.
 		s.host.AssertUnitProperty(procmgrUnit, "KillMode", "mixed")
 		s.host.AssertUnitProperty(procmgrUnit, "TimeoutStopUSec", "6min")
 	}
@@ -634,7 +632,7 @@ func (s *packageAgentSuite) TestFleetUpgradeAndReboot() {
 	require.NoError(s.T(), err)
 	s.host.WaitForUnitActive(s.T(), agentUnitXP, traceUnitXP, "datadog-agent-installer-exp.service")
 	if s.host.ProcmgrEnabled() {
-		// The experiment procmgr unit is written when the experiment starts, so its stop settings can be checked here.
+		// The experiment unit is only written once the experiment starts.
 		s.host.AssertUnitProperty(procmgrUnitXP, "KillMode", "mixed")
 		s.host.AssertUnitProperty(procmgrUnitXP, "TimeoutStopUSec", "6min")
 	}

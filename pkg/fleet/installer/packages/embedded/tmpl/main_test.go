@@ -39,9 +39,7 @@ func TestPrivilegedRshellUnitsUseProtectedPolicyAndConfiguredSocket(t *testing.T
 	assert.NotContains(t, experimentSocket, "rshell-privileged-exp.sock")
 }
 
-// TestProcmgrUnitsStopOnlyTheDaemonWithEnoughTimeout checks that the procmgr units signal only
-// dd-procmgrd on stop (KillMode=mixed), so it can stop its processes in dependency order, and
-// that TimeoutStopSec covers a chain of dependent processes (TimeoutStopSec=360).
+// TestProcmgrUnitsStopOnlyTheDaemonWithEnoughTimeout checks KillMode=mixed and TimeoutStopSec=360 on the procmgr units.
 func TestProcmgrUnitsStopOnlyTheDaemonWithEnoughTimeout(t *testing.T) {
 	for _, tc := range []struct {
 		name                         string
@@ -61,7 +59,7 @@ func TestProcmgrUnitsStopOnlyTheDaemonWithEnoughTimeout(t *testing.T) {
 				if !assert.NotEqual(t, -1, serviceStart, "%s has no [Service] section", unit) {
 					continue
 				}
-				// KillMode and TimeoutStopSec are only honored in [Service], so stop at the next section header.
+				// Both settings only apply in [Service], so stop at the next section header.
 				service := content[serviceStart:]
 				if end := strings.Index(service[1:], "\n["); end != -1 {
 					service = service[:end+2]
