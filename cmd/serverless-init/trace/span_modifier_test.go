@@ -491,3 +491,72 @@ func TestCloudRunJobsSpanModifier_V1_128BitTraceID(t *testing.T) {
 	assert.Equal(t, "6958127700000000", tidHigh)
 	assert.Equal(t, jobSpan.SpanID, rootSpan.ParentID(), "Root span should be reparented under job span")
 }
+
+func TestCloudRunJobsSpanModifier_UpdateJobSpan_ReturnsIndependentCopy(t *testing.T) {
+	jobSpan := InitSpan("gcp.run.job", "gcp.run.job.task", "my-job", "", time.Now().UnixNano(), map[string]string{"origin": "cloudrunjobs"})
+	jobSpan.Metrics = map[string]float64{"_dd.measured": 1}
+	modifier := NewCloudRunJobsSpanModifier(jobSpan)
+
+	submitted := modifier.UpdateJobSpan(func(s *pb.Span) {
+		s.Duration = 42
+		s.Error = 1
+		s.Meta["exit_code"] = "3"
+	})
+
+	// The update is applied to the job span the modifier keeps using.
+	assert.Equal(t, int64(42), jobSpan.Duration)
+	assert.Equal(t, "3", jobSpan.Meta["exit_code"])
+
+	// The returned span carries the update but shares no maps with the job span,
+	// so the trace agent can normalize it while workers keep reading the job span.
+	assert.NotSame(t, jobSpan, submitted)
+	assert.Equal(t, int64(42), submitted.Duration)
+	assert.Equal(t, int32(1), submitted.Error)
+	assert.Equal(t, "3", submitted.Meta["exit_code"])
+	assert.Equal(t, jobSpan.SpanID, submitted.SpanID)
+	assert.Equal(t, jobSpan.TraceID, submitted.TraceID)
+
+	submitted.Meta["added.by.agent"] = "x"
+	submitted.Metrics["added.by.agent"] = 1
+	assert.NotContains(t, jobSpan.Meta, "added.by.agent")
+	assert.NotContains(t, jobSpan.Metrics, "added.by.agent")
+}
+
+func TestCloudRunJobsSpanModifier_UpdateJobSpan_NilJobSpan(t *testing.T) {
+	modifier := NewCloudRunJobsSpanModifier(nil)
+	called := false
+	assert.Nil(t, modifier.UpdateJobSpan(func(*pb.Span) { called = true }))
+	assert.False(t, called)
+}
+
+// Run with -race: the job span is read and upgraded by ModifySpan on the trace
+// agent workers while the final update is applied.
+func TestCloudRunJobsSpanModifier_UpdateJobSpan_ConcurrentWithModifySpan(t *testing.T) {
+	jobSpan := InitSpan("gcp.run.job", "gcp.run.job.task", "my-job", "", time.Now().UnixNano(), map[string]string{})
+	modifier := NewCloudRunJobsSpanModifier(jobSpan)
+
+	// Adopt a trace ID up front so the workers below only need to read it.
+	first := InitSpan("user-service", "operation", "resource", "web", time.Now().UnixNano(), map[string]string{})
+	modifier.ModifySpan(nil, first)
+	traceID := first.TraceID
+
+	var wg sync.WaitGroup
+	for i := 0; i < 8; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for j := 0; j < 200; j++ {
+				span := InitSpan("user-service", "operation", "resource", "web", time.Now().UnixNano(), map[string]string{})
+				span.TraceID = traceID
+				traceutil.SetTraceIDHigh(span, "0123456789abcdef")
+				modifier.ModifySpan(nil, span)
+			}
+		}()
+	}
+
+	for j := 0; j < 200; j++ {
+		submitted := modifier.UpdateJobSpan(func(s *pb.Span) { s.Meta["exit_code"] = "1" })
+		submitted.Meta["added.by.agent"] = "x"
+	}
+	wg.Wait()
+}
