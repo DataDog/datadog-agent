@@ -5,4 +5,5 @@ security:
     longer logs full process command lines when parsing fails. Command-line
     arguments may contain credentials. Warnings report only parsing metadata,
     including the process ID and executable when available. Parsing behavior
-    is unchanged.
+    is unchanged. Security process resolver trace logs report process IDs and
+    argument counts instead of full process entries or argument values.

@@ -58,7 +58,7 @@ func (p *Resolver) insertEntry(entry *model.ProcessCacheEntry) {
 	if parent != nil {
 		entry.SetAncestor(parent)
 	} else {
-		log.Tracef("unable to find parent of %v\n", entry)
+		log.Tracef("unable to find parent of pid:%d\n", entry.Pid)
 	}
 }
 
@@ -235,7 +235,7 @@ func (p *Resolver) Snapshot() {
 
 		log.Tracef("PID %d  %d PPID %d\n", pid, proc.Pid, proc.Ppid)
 		log.Tracef("  executable %s\n", proc.Exe)
-		log.Tracef("  executable %v\n", proc.GetCmdline())
+		log.Tracef("  argument count %d\n", len(proc.GetCmdline()))
 		log.Tracef("  createtime %v\n", proc.Stats.CreateTime)
 		log.Tracef("  exectime %s\n", e.ExecTime)
 
