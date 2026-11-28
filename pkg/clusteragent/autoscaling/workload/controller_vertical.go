@@ -134,17 +134,6 @@ func (u *verticalController) sync(ctx context.Context, podAutoscaler *datadoghq.
 		autoscalerInternal.UpdateFromVerticalAction(nil, autoscaling.NewConditionError(autoscaling.ConditionReasonRecommendationError, err))
 		return autoscaling.NoRequeue, err
 	}
-	if len(actionableResources) == 0 && len(constrainedVertical.ContainerResources) > 0 {
-		var activePods int32
-		for _, pod := range pods {
-			if pod.DeletionTimestamp == nil {
-				activePods++
-			}
-		}
-		autoscalerInternal.SetScaledReplicas(activePods)
-		autoscalerInternal.UpdateFromVerticalAction(nil, nil)
-		return autoscaling.NoRequeue, nil
-	}
 	// The autoscaler stores constrainedVertical by pointer, so the status reports this ID too.
 	constrainedVertical.ResourcesHash = actionableID
 
@@ -196,6 +185,20 @@ func (u *verticalController) sync(ctx context.Context, podAutoscaler *datadoghq.
 	updateStrategy, reason := getVerticalPatchingStrategy(autoscalerInternal)
 	if updateStrategy == datadoghqcommon.DatadogPodAutoscalerDisabledUpdateStrategy {
 		autoscalerInternal.UpdateFromVerticalAction(nil, autoscaling.NewConditionErrorf(autoscaling.ConditionReasonPolicyRestricted, "%s", reason))
+		return autoscaling.NoRequeue, nil
+	}
+
+	// A recommendation that only covers non-sidecar init containers needs no action on running pods:
+	// the admission webhook applies it to new pods.
+	if len(actionableResources) == 0 && len(constrainedVertical.ContainerResources) > 0 {
+		var activePods int32
+		for _, pod := range pods {
+			if pod.DeletionTimestamp == nil {
+				activePods++
+			}
+		}
+		autoscalerInternal.SetScaledReplicas(activePods)
+		autoscalerInternal.UpdateFromVerticalAction(nil, nil)
 		return autoscaling.NoRequeue, nil
 	}
 

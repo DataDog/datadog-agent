@@ -1529,6 +1529,46 @@ func TestSync_NonSidecarInitContainersTakeNoAction(t *testing.T) {
 	}
 }
 
+// A recommendation that only covers non-sidecar init containers still reports that a paused
+// autoscaler is restricted: the admission webhook does not patch new pods either.
+func TestSync_NonSidecarInitContainersOnlyReportsPolicyRestriction(t *testing.T) {
+	gvk := schema.GroupVersionKind{Group: "apps", Version: "v1", Kind: kubernetes.DeploymentKind}
+	target := NamespacedPodOwner{Namespace: "default", Kind: kubernetes.DeploymentKind, Name: "d1"}
+
+	f := newVerticalControllerFixture(t, time.Now())
+	p := pod("p1", "", kubernetes.ReplicaSetKind, "rs1")
+	p.Containers = []workloadmeta.OrchestratorContainer{{Name: "app"}}
+	p.InitContainers = []workloadmeta.OrchestratorContainer{{Name: "setup"}}
+	pw := newFakePodWatcher()
+	pw.mockGetPodsForOwner(target, []*workloadmeta.KubernetesPod{p})
+	f.controller.podWatcher = pw
+
+	ai := (&model.FakePodAutoscalerInternal{
+		Namespace: "default",
+		Name:      "ai",
+		Spec: &datadoghq.DatadogPodAutoscalerSpec{
+			TargetRef:   v2.CrossVersionObjectReference{Name: "d1", Kind: kubernetes.DeploymentKind, APIVersion: "apps/v1"},
+			ApplyPolicy: &datadoghq.DatadogPodAutoscalerApplyPolicy{Mode: datadoghq.DatadogPodAutoscalerApplyModeApply},
+		},
+		ScalingValues: model.ScalingValues{Vertical: &model.VerticalScalingValues{
+			Source:        datadoghqcommon.DatadogPodAutoscalerAutoscalingValueSource,
+			ResourcesHash: "r1",
+			ContainerResources: []datadoghqcommon.DatadogPodAutoscalerContainerResources{
+				{Name: "setup", Requests: corev1.ResourceList{corev1.ResourceCPU: resource.MustParse("400m")}},
+			},
+		}},
+		Paused: true,
+	}).Build()
+
+	dpa := &datadoghq.DatadogPodAutoscaler{ObjectMeta: metav1.ObjectMeta{Name: "ai", Namespace: "default"}}
+	_, err := f.controller.sync(context.Background(), dpa, &ai, gvk, target)
+	require.NoError(t, err)
+
+	var condErr autoscaling.ConditionReason
+	require.ErrorAs(t, ai.VerticalLastActionError(), &condErr)
+	assert.Equal(t, autoscaling.ConditionReasonPolicyRestricted, condErr.Reason())
+}
+
 func TestSync_SidecarInitContainerResizesInPlace(t *testing.T) {
 	pkgconfigsetup.Datadog().SetInTest("autoscaling.workload.in_place_vertical_scaling.enabled", true)
 	t.Cleanup(func() {
