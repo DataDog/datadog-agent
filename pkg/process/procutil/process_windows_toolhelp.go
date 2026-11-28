@@ -274,10 +274,7 @@ func (cp *cachedProcess) fillFromProcEntry(pe32 *windows.ProcessEntry32, procHan
 		}
 	}
 
-	cp.parsedArgs = ParseCmdLineArgs(cp.commandLine)
-	if len(cp.commandLine) > 0 && len(cp.parsedArgs) == 0 {
-		log.Warnf("Failed to parse the cmdline:%s for pid:%d", cp.commandLine, pe32.ProcessID)
-	}
+	cp.parsedArgs = parseProcessCmdLine(int32(pe32.ProcessID), cp.executablePath, cp.commandLine)
 
 	return nil
 }

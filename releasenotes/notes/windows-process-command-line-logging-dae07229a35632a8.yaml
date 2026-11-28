@@ -1,0 +1,8 @@
+---
+security:
+  - |
+    On Windows, process collection in the Process Agent and system-probe no
+    longer logs full process command lines when parsing fails. Command-line
+    arguments may contain credentials. Warnings report only parsing metadata,
+    including the process ID and executable when available. Parsing behavior
+    is unchanged.
