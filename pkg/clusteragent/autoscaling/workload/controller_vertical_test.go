@@ -9,6 +9,7 @@ package workload
 
 import (
 	"context"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -731,7 +732,7 @@ func (f *verticalControllerFixture) runSyncInPlaceMode(t *testing.T, dpa *datado
 
 	return f.controller.syncInternal(
 		context.Background(), dpa, &ai, target, gvk, recommendationID,
-		pods, findNonSidecarInitContainers(pods), map[string]int32{}, map[string]int32{}, buildPodsByResizeStatus(pods, recommendationID),
+		pods, map[string]int32{}, map[string]int32{}, buildPodsByResizeStatus(pods, recommendationID),
 	)
 }
 
@@ -832,7 +833,7 @@ func TestSyncInternal_InPlace_Infeasible_TriggersRollout(t *testing.T) {
 
 	_, err := f.controller.syncInternal(
 		context.Background(), &datadoghq.DatadogPodAutoscaler{}, &ai, target, gvk, "r1",
-		pods, findNonSidecarInitContainers(pods), map[string]int32{}, map[string]int32{}, buildPodsByResizeStatus(pods, "r1"),
+		pods, map[string]int32{}, map[string]int32{}, buildPodsByResizeStatus(pods, "r1"),
 	)
 	assert.NoError(t, err)
 	assert.True(t, workloadPatched, "rollout must be triggered immediately on Infeasible")
@@ -880,7 +881,7 @@ func TestSyncInternal_InPlace_Infeasible_RolloutAlreadyTriggered_Skips(t *testin
 
 	result, err := f.controller.syncInternal(
 		context.Background(), &datadoghq.DatadogPodAutoscaler{}, &ai, target, gvk, "r1",
-		pods, findNonSidecarInitContainers(pods), map[string]int32{}, map[string]int32{}, buildPodsByResizeStatus(pods, "r1"),
+		pods, map[string]int32{}, map[string]int32{}, buildPodsByResizeStatus(pods, "r1"),
 	)
 	assert.NoError(t, err)
 	assert.False(t, workloadPatched, "rollout must not re-trigger when already triggered for the same recommendation")
@@ -1005,7 +1006,7 @@ func TestSyncInternal_InPlace_FallbackToRollout_WhenStuck(t *testing.T) {
 
 	result, err := f.controller.syncInternal(
 		context.Background(), dpa, &ai, target, gvk, "r1",
-		pods, findNonSidecarInitContainers(pods), map[string]int32{}, map[string]int32{}, buildPodsByResizeStatus(pods, "r1"),
+		pods, map[string]int32{}, map[string]int32{}, buildPodsByResizeStatus(pods, "r1"),
 	)
 	assert.NoError(t, err)
 	assert.True(t, workloadPatched, "rollout must be triggered when pod is stuck beyond RolloutFallbackDelay")
@@ -1077,7 +1078,7 @@ func TestSyncInternal_TriggerRolloutStrategy_UsesRolloutPath(t *testing.T) {
 
 	_, err := f.controller.syncInternal(
 		context.Background(), fakeAutoscaler, &ai, target, gvk, "r1",
-		pods, findNonSidecarInitContainers(pods), map[string]int32{"old": 1}, map[string]int32{"rs1": 1},
+		pods, map[string]int32{"old": 1}, map[string]int32{"rs1": 1},
 		buildPodsByResizeStatus(pods, "r1"),
 	)
 	assert.NoError(t, err)
@@ -1118,7 +1119,7 @@ func TestSyncInternal_ConfigDisabled_NoApplyPolicy_UsesRolloutPath(t *testing.T)
 
 	_, err := f.controller.syncInternal(
 		context.Background(), fakeAutoscaler, &ai, target, gvk, "r1",
-		pods, findNonSidecarInitContainers(pods), map[string]int32{"old": 1}, map[string]int32{"rs1": 1},
+		pods, map[string]int32{"old": 1}, map[string]int32{"rs1": 1},
 		buildPodsByResizeStatus(pods, "r1"),
 	)
 	assert.NoError(t, err)
@@ -1164,7 +1165,7 @@ func TestSyncInternal_ConfigDisabled_AutoStrategy_UsesRolloutPath(t *testing.T) 
 
 	_, err := f.controller.syncInternal(
 		context.Background(), fakeAutoscaler, &ai, target, gvk, "r1",
-		pods, findNonSidecarInitContainers(pods), map[string]int32{"old": 1}, map[string]int32{"rs1": 1},
+		pods, map[string]int32{"old": 1}, map[string]int32{"rs1": 1},
 		buildPodsByResizeStatus(pods, "r1"),
 	)
 	assert.NoError(t, err)
@@ -1203,7 +1204,7 @@ func TestSyncInternal_InPlaceEnabled_NoApplyPolicy_UsesInPlacePath(t *testing.T)
 
 	_, err := f.controller.syncInternal(
 		context.Background(), fakeAutoscaler, &ai, target, gvk, "r1",
-		pods, findNonSidecarInitContainers(pods), map[string]int32{"r1": 1}, map[string]int32{"rs1": 1},
+		pods, map[string]int32{"r1": 1}, map[string]int32{"rs1": 1},
 		buildPodsByResizeStatus(pods, "r1"),
 	)
 	assert.NoError(t, err)
@@ -1249,7 +1250,7 @@ func TestSyncInternal_InPlaceEnabled_AutoStrategy_UsesInPlacePath(t *testing.T) 
 
 	_, err := f.controller.syncInternal(
 		context.Background(), fakeAutoscaler, &ai, target, gvk, "r1",
-		pods, findNonSidecarInitContainers(pods), map[string]int32{"r1": 1}, map[string]int32{"rs1": 1},
+		pods, map[string]int32{"r1": 1}, map[string]int32{"rs1": 1},
 		buildPodsByResizeStatus(pods, "r1"),
 	)
 	assert.NoError(t, err)
@@ -1437,136 +1438,130 @@ func TestPatchInPlace_InitContainers(t *testing.T) {
 	}
 }
 
-func TestSync_NonSidecarInitContainersTakeNoAction(t *testing.T) {
-	appReco := datadoghqcommon.DatadogPodAutoscalerContainerResources{
-		Name:     "app",
-		Requests: corev1.ResourceList{corev1.ResourceCPU: resource.MustParse("500m")},
+// The recommendation ID does not depend on how pods run a container: during a rollout that turns
+// a container into a sidecar or a non-sidecar init container, or removes it, pods of both
+// revisions carry the same ID and the controller takes no action.
+func TestSync_RecommendationIDIgnoresInitContainerKinds(t *testing.T) {
+	resources := []datadoghqcommon.DatadogPodAutoscalerContainerResources{
+		{Name: "app", Requests: corev1.ResourceList{corev1.ResourceCPU: resource.MustParse("500m")}},
+		{Name: "helper", Requests: corev1.ResourceList{corev1.ResourceCPU: resource.MustParse("100m")}},
 	}
-	initRecoV2 := datadoghqcommon.DatadogPodAutoscalerContainerResources{
-		Name:     "setup",
-		Requests: corev1.ResourceList{corev1.ResourceCPU: resource.MustParse("400m")},
-	}
-	actionableHash, err := autoscaling.ObjectHash([]datadoghqcommon.DatadogPodAutoscalerContainerResources{appReco})
-	require.NoError(t, err)
-	fullHashV2, err := autoscaling.ObjectHash([]datadoghqcommon.DatadogPodAutoscalerContainerResources{appReco, initRecoV2})
-	require.NoError(t, err)
-
-	initOnlyHash, err := autoscaling.ObjectHash([]datadoghqcommon.DatadogPodAutoscalerContainerResources{initRecoV2})
+	recommendationID, err := autoscaling.ObjectHash(resources)
 	require.NoError(t, err)
 
 	gvk := schema.GroupVersionKind{Group: "apps", Version: "v1", Kind: kubernetes.DeploymentKind}
 	target := NamespacedPodOwner{Namespace: "default", Kind: kubernetes.DeploymentKind, Name: "d1"}
-
-	cases := []struct {
-		name         string
-		podRecID     string
-		inputHash    string
-		resources    []datadoghqcommon.DatadogPodAutoscalerContainerResources
-		expectedHash string
-	}{
-		{
-			name:         "changing only non-sidecar init container causes no action",
-			podRecID:     actionableHash,
-			inputHash:    fullHashV2,
-			resources:    []datadoghqcommon.DatadogPodAutoscalerContainerResources{appReco, initRecoV2},
-			expectedHash: actionableHash,
+	sidecar := workloadmeta.OrchestratorContainer{Name: "helper", RestartPolicy: string(corev1.ContainerRestartPolicyAlways)}
+	revisions := map[string]func(*workloadmeta.KubernetesPod){
+		"regular container": func(p *workloadmeta.KubernetesPod) {
+			p.Containers = append(p.Containers, workloadmeta.OrchestratorContainer{Name: "helper"})
 		},
-		{
-			name:         "non-sidecar init container only causes no action",
-			podRecID:     "",
-			inputHash:    initOnlyHash,
-			resources:    []datadoghqcommon.DatadogPodAutoscalerContainerResources{initRecoV2},
-			expectedHash: initOnlyHash,
+		"sidecar init container": func(p *workloadmeta.KubernetesPod) { p.InitContainers = []workloadmeta.OrchestratorContainer{sidecar} },
+		"non-sidecar init container": func(p *workloadmeta.KubernetesPod) {
+			p.InitContainers = []workloadmeta.OrchestratorContainer{{Name: "helper"}}
 		},
+		"removed": func(*workloadmeta.KubernetesPod) {},
 	}
 
 	for _, inPlace := range []bool{false, true} {
-		mode := "rollout"
-		if inPlace {
-			mode = "in-place"
-		}
+		for oldName, oldRevision := range revisions {
+			for newName, newRevision := range revisions {
+				if oldName == newName {
+					continue
+				}
+				t.Run(fmt.Sprintf("in-place=%t: %s to %s", inPlace, oldName, newName), func(t *testing.T) {
+					pkgconfigsetup.Datadog().SetInTest("autoscaling.workload.in_place_vertical_scaling.enabled", inPlace)
+					t.Cleanup(func() {
+						pkgconfigsetup.Datadog().SetInTest("autoscaling.workload.in_place_vertical_scaling.enabled", false)
+					})
 
-		for _, tc := range cases {
-			t.Run(mode+": "+tc.name, func(t *testing.T) {
-				pkgconfigsetup.Datadog().SetInTest("autoscaling.workload.in_place_vertical_scaling.enabled", inPlace)
-				t.Cleanup(func() {
-					pkgconfigsetup.Datadog().SetInTest("autoscaling.workload.in_place_vertical_scaling.enabled", false)
+					f := newVerticalControllerFixture(t, time.Now())
+					var anyPatch int
+					f.dynamicClient.PrependReactor("patch", "*", func(_ k8stesting.Action) (bool, runtime.Object, error) {
+						anyPatch++
+						return true, &unstructured.Unstructured{}, nil
+					})
+
+					oldPod := pod("p1", recommendationID, kubernetes.ReplicaSetKind, "rs1")
+					oldPod.Containers = []workloadmeta.OrchestratorContainer{{Name: "app"}}
+					oldRevision(oldPod)
+					newPod := pod("p2", recommendationID, kubernetes.ReplicaSetKind, "rs2")
+					newPod.Containers = []workloadmeta.OrchestratorContainer{{Name: "app"}}
+					newRevision(newPod)
+
+					pw := newFakePodWatcher()
+					pw.mockGetPodsForOwner(target, []*workloadmeta.KubernetesPod{oldPod, newPod})
+					f.controller.podWatcher = pw
+
+					ai := buildInPlacePAI("default", "ai", &model.VerticalScalingValues{
+						Source:             datadoghqcommon.DatadogPodAutoscalerAutoscalingValueSource,
+						ResourcesHash:      recommendationID,
+						ContainerResources: resources,
+					}, datadoghqcommon.DatadogPodAutoscalerAutoUpdateStrategy)
+					ai.Spec().ApplyPolicy.Mode = datadoghq.DatadogPodAutoscalerApplyModeApply
+
+					dpa := &datadoghq.DatadogPodAutoscaler{ObjectMeta: metav1.ObjectMeta{Name: "ai", Namespace: "default"}}
+					_, syncErr := f.controller.sync(context.Background(), dpa, &ai, gvk, target)
+					require.NoError(t, syncErr)
+					assert.Nil(t, ai.VerticalLastActionError())
+					assert.Equal(t, 0, anyPatch)
+					assert.Equal(t, recommendationID, ai.ScalingValues().Vertical.ResourcesHash)
+					assert.Equal(t, int32(2), *ai.ScaledReplicas())
 				})
-
-				f := newVerticalControllerFixture(t, time.Now())
-				var anyPatch int
-				f.dynamicClient.PrependReactor("patch", "*", func(_ k8stesting.Action) (bool, runtime.Object, error) {
-					anyPatch++
-					return true, &unstructured.Unstructured{}, nil
-				})
-
-				p := pod("p1", tc.podRecID, kubernetes.ReplicaSetKind, "rs1")
-				p.Containers = []workloadmeta.OrchestratorContainer{{Name: "app"}}
-				p.InitContainers = []workloadmeta.OrchestratorContainer{{Name: "setup"}}
-
-				pw := newFakePodWatcher()
-				pw.mockGetPodsForOwner(target, []*workloadmeta.KubernetesPod{p})
-				f.controller.podWatcher = pw
-
-				ai := buildInPlacePAI("default", "ai", &model.VerticalScalingValues{
-					Source:             datadoghqcommon.DatadogPodAutoscalerAutoscalingValueSource,
-					ResourcesHash:      tc.inputHash,
-					ContainerResources: tc.resources,
-				}, datadoghqcommon.DatadogPodAutoscalerAutoUpdateStrategy)
-				ai.Spec().ApplyPolicy.Mode = datadoghq.DatadogPodAutoscalerApplyModeApply
-
-				dpa := &datadoghq.DatadogPodAutoscaler{ObjectMeta: metav1.ObjectMeta{Name: "ai", Namespace: "default"}}
-				res, syncErr := f.controller.sync(context.Background(), dpa, &ai, gvk, target)
-				require.NoError(t, syncErr)
-				assert.False(t, res.Requeue)
-				assert.Nil(t, ai.VerticalLastActionError())
-				assert.Equal(t, 0, anyPatch)
-				assert.Equal(t, tc.expectedHash, ai.ScalingValues().Vertical.ResourcesHash)
-				assert.Len(t, ai.ScalingValues().Vertical.ContainerResources, len(tc.resources))
-				assert.Equal(t, int32(1), *ai.ScaledReplicas())
-			})
+			}
 		}
 	}
 }
 
-// A recommendation that only covers non-sidecar init containers still reports that a paused
-// autoscaler is restricted: the admission webhook does not patch new pods either.
-func TestSync_NonSidecarInitContainersOnlyReportsPolicyRestriction(t *testing.T) {
+// A recommendation change that only touches a non-sidecar init container updates the ID of
+// running pods without resizing them: the container has already run.
+func TestSync_NonSidecarInitContainerChangeSkipsResize(t *testing.T) {
+	pkgconfigsetup.Datadog().SetInTest("autoscaling.workload.in_place_vertical_scaling.enabled", true)
+	t.Cleanup(func() {
+		pkgconfigsetup.Datadog().SetInTest("autoscaling.workload.in_place_vertical_scaling.enabled", false)
+	})
+
+	resources := []datadoghqcommon.DatadogPodAutoscalerContainerResources{
+		{Name: "setup", Requests: corev1.ResourceList{corev1.ResourceCPU: resource.MustParse("400m")}},
+	}
+	recommendationID, err := autoscaling.ObjectHash(resources)
+	require.NoError(t, err)
+
 	gvk := schema.GroupVersionKind{Group: "apps", Version: "v1", Kind: kubernetes.DeploymentKind}
 	target := NamespacedPodOwner{Namespace: "default", Kind: kubernetes.DeploymentKind, Name: "d1"}
-
 	f := newVerticalControllerFixture(t, time.Now())
-	p := pod("p1", "", kubernetes.ReplicaSetKind, "rs1")
+	var resizePatches int
+	var metadataPatches []string
+	f.dynamicClient.PrependReactor("patch", "pods", func(a k8stesting.Action) (bool, runtime.Object, error) {
+		pa := a.(k8stesting.PatchAction)
+		if pa.GetSubresource() == "resize" {
+			resizePatches++
+		} else {
+			metadataPatches = append(metadataPatches, string(pa.GetPatch()))
+		}
+		return true, &unstructured.Unstructured{}, nil
+	})
+
+	p := pod("p1", "old", kubernetes.ReplicaSetKind, "rs1")
 	p.Containers = []workloadmeta.OrchestratorContainer{{Name: "app"}}
 	p.InitContainers = []workloadmeta.OrchestratorContainer{{Name: "setup"}}
 	pw := newFakePodWatcher()
 	pw.mockGetPodsForOwner(target, []*workloadmeta.KubernetesPod{p})
 	f.controller.podWatcher = pw
 
-	ai := (&model.FakePodAutoscalerInternal{
-		Namespace: "default",
-		Name:      "ai",
-		Spec: &datadoghq.DatadogPodAutoscalerSpec{
-			TargetRef:   v2.CrossVersionObjectReference{Name: "d1", Kind: kubernetes.DeploymentKind, APIVersion: "apps/v1"},
-			ApplyPolicy: &datadoghq.DatadogPodAutoscalerApplyPolicy{Mode: datadoghq.DatadogPodAutoscalerApplyModeApply},
-		},
-		ScalingValues: model.ScalingValues{Vertical: &model.VerticalScalingValues{
-			Source:        datadoghqcommon.DatadogPodAutoscalerAutoscalingValueSource,
-			ResourcesHash: "r1",
-			ContainerResources: []datadoghqcommon.DatadogPodAutoscalerContainerResources{
-				{Name: "setup", Requests: corev1.ResourceList{corev1.ResourceCPU: resource.MustParse("400m")}},
-			},
-		}},
-		Paused: true,
-	}).Build()
+	ai := buildInPlacePAI("default", "ai", &model.VerticalScalingValues{
+		Source:             datadoghqcommon.DatadogPodAutoscalerAutoscalingValueSource,
+		ResourcesHash:      recommendationID,
+		ContainerResources: resources,
+	}, datadoghqcommon.DatadogPodAutoscalerAutoUpdateStrategy)
+	ai.Spec().ApplyPolicy.Mode = datadoghq.DatadogPodAutoscalerApplyModeApply
 
 	dpa := &datadoghq.DatadogPodAutoscaler{ObjectMeta: metav1.ObjectMeta{Name: "ai", Namespace: "default"}}
-	_, err := f.controller.sync(context.Background(), dpa, &ai, gvk, target)
+	_, err = f.controller.sync(context.Background(), dpa, &ai, gvk, target)
 	require.NoError(t, err)
-
-	var condErr autoscaling.ConditionReason
-	require.ErrorAs(t, ai.VerticalLastActionError(), &condErr)
-	assert.Equal(t, autoscaling.ConditionReasonPolicyRestricted, condErr.Reason())
+	assert.Equal(t, 0, resizePatches)
+	require.Len(t, metadataPatches, 1)
+	assert.Contains(t, metadataPatches[0], recommendationID)
 }
 
 func TestSync_SidecarInitContainerResizesInPlace(t *testing.T) {

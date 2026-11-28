@@ -1423,18 +1423,18 @@ func TestIsRolloutRequired_RuntimeValues(t *testing.T) {
 			ContainerResources: []datadoghqcommon.DatadogPodAutoscalerContainerResources{{Name: "app"}},
 		}}
 		ai := buildAI(sv)
-		assert.False(t, isRolloutRequired(&ai, nil, nil))
+		assert.False(t, isRolloutRequired(&ai, nil))
 	})
 
 	t.Run("runtime values — no pods — rollout forced", func(t *testing.T) {
 		ai := buildAI(svWithRuntimeValues(datadoghqcommon.DatadogPodAutoscalerContainerRuntimeValues{Gomemlimit: "256MiB"}))
-		assert.True(t, isRolloutRequired(&ai, nil, nil))
+		assert.True(t, isRolloutRequired(&ai, nil))
 	})
 
 	t.Run("runtime values — pods missing annotation — rollout forced", func(t *testing.T) {
 		ai := buildAI(svWithRuntimeValues(datadoghqcommon.DatadogPodAutoscalerContainerRuntimeValues{Gomemlimit: "256MiB"}))
 		pods := []*workloadmeta.KubernetesPod{{EntityMeta: workloadmeta.EntityMeta{Annotations: map[string]string{}}}}
-		assert.True(t, isRolloutRequired(&ai, pods, findNonSidecarInitContainers(pods)))
+		assert.True(t, isRolloutRequired(&ai, pods))
 	})
 
 	t.Run("runtime values — all pods up to date — no rollout", func(t *testing.T) {
@@ -1444,7 +1444,7 @@ func TestIsRolloutRequired_RuntimeValues(t *testing.T) {
 			podWithRuntimeValuesAnnotation("app", rv),
 			podWithRuntimeValuesAnnotation("app", rv),
 		}
-		assert.False(t, isRolloutRequired(&ai, pods, findNonSidecarInitContainers(pods)))
+		assert.False(t, isRolloutRequired(&ai, pods))
 	})
 
 	t.Run("runtime values changed — stale pod — rollout forced", func(t *testing.T) {
@@ -1453,7 +1453,7 @@ func TestIsRolloutRequired_RuntimeValues(t *testing.T) {
 			podWithRuntimeValuesAnnotation("app", datadoghqcommon.DatadogPodAutoscalerContainerRuntimeValues{Gomemlimit: "512MiB"}),
 			podWithRuntimeValuesAnnotation("app", datadoghqcommon.DatadogPodAutoscalerContainerRuntimeValues{Gomemlimit: "256MiB"}), // stale
 		}
-		assert.True(t, isRolloutRequired(&ai, pods, findNonSidecarInitContainers(pods)))
+		assert.True(t, isRolloutRequired(&ai, pods))
 	})
 
 	t.Run("runtime values — terminating pods ignored — no rollout", func(t *testing.T) {
@@ -1469,7 +1469,7 @@ func TestIsRolloutRequired_RuntimeValues(t *testing.T) {
 				DeletionTimestamp: &deletionTime.Time,
 			},
 		}
-		assert.False(t, isRolloutRequired(&ai, pods, findNonSidecarInitContainers(pods)))
+		assert.False(t, isRolloutRequired(&ai, pods))
 	})
 }
 
@@ -1597,7 +1597,8 @@ func TestIsRolloutRequired_InitContainerRuntime(t *testing.T) {
 		pkgconfigsetup.Datadog().SetInTest("autoscaling.workload.in_place_vertical_scaling.enabled", false)
 	})
 
-	t.Run("GOMEMLIMIT on non-sidecar init container does not force rollout", func(t *testing.T) {
+	// A non-sidecar init container runs on new pods only, so its runtime values need a rollout too.
+	t.Run("GOMEMLIMIT on non-sidecar init container forces rollout when not applied", func(t *testing.T) {
 		ai := (&model.FakePodAutoscalerInternal{
 			Namespace: "default",
 			Name:      "ai",
@@ -1613,7 +1614,7 @@ func TestIsRolloutRequired_InitContainerRuntime(t *testing.T) {
 			Containers:     []workloadmeta.OrchestratorContainer{{Name: "app"}},
 			InitContainers: []workloadmeta.OrchestratorContainer{{Name: "setup"}},
 		}}
-		assert.False(t, isRolloutRequired(&ai, pods, findNonSidecarInitContainers(pods)))
+		assert.True(t, isRolloutRequired(&ai, pods))
 	})
 
 	t.Run("GOMEMLIMIT on sidecar init container forces rollout when not applied", func(t *testing.T) {
@@ -1634,30 +1635,6 @@ func TestIsRolloutRequired_InitContainerRuntime(t *testing.T) {
 				RestartPolicy: string(corev1.ContainerRestartPolicyAlways),
 			}},
 		}}
-		assert.True(t, isRolloutRequired(&ai, pods, findNonSidecarInitContainers(pods)))
+		assert.True(t, isRolloutRequired(&ai, pods))
 	})
-}
-
-func TestFindNonSidecarInitContainers(t *testing.T) {
-	pods := []*workloadmeta.KubernetesPod{
-		{
-			Containers: []workloadmeta.OrchestratorContainer{{Name: "app"}},
-			InitContainers: []workloadmeta.OrchestratorContainer{
-				{Name: "setup"},
-				{Name: "sidecar", RestartPolicy: string(corev1.ContainerRestartPolicyAlways)},
-				{Name: "migrated"},
-			},
-		},
-		{
-			// Newer pod promoted "migrated" to a sidecar init container.
-			Containers: []workloadmeta.OrchestratorContainer{{Name: "app"}},
-			InitContainers: []workloadmeta.OrchestratorContainer{
-				{Name: "setup"},
-				{Name: "migrated", RestartPolicy: string(corev1.ContainerRestartPolicyAlways)},
-			},
-		},
-	}
-
-	got := findNonSidecarInitContainers(pods)
-	assert.Equal(t, map[string]struct{}{"setup": {}}, got)
 }

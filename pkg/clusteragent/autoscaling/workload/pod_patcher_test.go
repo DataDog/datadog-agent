@@ -1722,8 +1722,8 @@ func TestApplyRecommendations_NonSidecarInitContainers(t *testing.T) {
 	allResources := []datadoghqcommon.DatadogPodAutoscalerContainerResources{appReco, initReco}
 	fullHash, err := autoscaling.ObjectHash(allResources)
 	require.NoError(t, err)
-	expectedActionableHash, err := autoscaling.ObjectHash([]datadoghqcommon.DatadogPodAutoscalerContainerResources{appReco})
-	require.NoError(t, err)
+	expectedRuntimeID, hasRuntime := computeRuntimeRecommendationID(allResources)
+	require.True(t, hasRuntime)
 
 	st := autoscalingstore.NewStore[model.PodAutoscalerInternal]()
 	pai := (&model.FakePodAutoscalerInternal{
@@ -1779,7 +1779,24 @@ func TestApplyRecommendations_NonSidecarInitContainers(t *testing.T) {
 	assert.Equal(t, "GOMEMLIMIT", pod.Spec.InitContainers[0].Env[0].Name)
 	assert.Equal(t, "128MiB", pod.Spec.InitContainers[0].Env[0].Value)
 
-	// rec-id hashes only actionable containers and runtime-rec-id excludes the non-sidecar init container.
-	assert.Equal(t, expectedActionableHash, pod.Annotations[model.RecommendationIDAnnotation])
-	assert.NotContains(t, pod.Annotations, model.RuntimeRecommendationIDAnnotation)
+	// The IDs cover the whole recommendation, whatever the admitted pod runs.
+	assert.Equal(t, fullHash, pod.Annotations[model.RecommendationIDAnnotation])
+	assert.Equal(t, expectedRuntimeID, pod.Annotations[model.RuntimeRecommendationIDAnnotation])
+
+	// A pod of another revision, where the container is a sidecar or is gone, gets the same IDs.
+	alwaysRestart := corev1.ContainerRestartPolicyAlways
+	for name, initContainers := range map[string][]corev1.Container{
+		"sidecar": {{Name: "setup-init", RestartPolicy: &alwaysRestart}},
+		"removed": nil,
+	} {
+		t.Run(name, func(t *testing.T) {
+			other := pod.DeepCopy()
+			other.Annotations = nil
+			other.Spec.InitContainers = initContainers
+			_, err := patcherAdapter.ApplyRecommendations(other)
+			require.NoError(t, err)
+			assert.Equal(t, fullHash, other.Annotations[model.RecommendationIDAnnotation])
+			assert.Equal(t, expectedRuntimeID, other.Annotations[model.RuntimeRecommendationIDAnnotation])
+		})
+	}
 }

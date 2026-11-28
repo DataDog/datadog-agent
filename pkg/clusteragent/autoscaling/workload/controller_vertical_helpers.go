@@ -696,17 +696,15 @@ func shouldFallbackToRollout(toEvict []classifiedPod, hasInfeasible bool, podAut
 //
 // pods is the current live pod list for the workload, used to check whether runtime values are already
 // applied so we avoid triggering unnecessary rollouts (e.g. when only CPU changed).
-// nonSidecarInit is findNonSidecarInitContainers(pods).
-func isRolloutRequired(autoscalerInternal *model.PodAutoscalerInternal, pods []*workloadmeta.KubernetesPod, nonSidecarInit map[string]struct{}) bool {
+func isRolloutRequired(autoscalerInternal *model.PodAutoscalerInternal, pods []*workloadmeta.KubernetesPod) bool {
 	if !pkgconfigsetup.Datadog().GetBool("autoscaling.workload.in_place_vertical_scaling.enabled") {
 		return true
 	}
 	// Runtime values are env vars that can only be applied to new pods via the
 	// admission webhook — they cannot be updated on a running container via pods/resize.
-	// Exclude non-sidecar init containers because they run only on new pods.
+	// Force the rollout path only when the recommended value differs from what is already on the pods.
 	if sv := autoscalerInternal.ScalingValues(); sv.Vertical != nil {
-		actionable := filterActionableContainerResources(sv.Vertical.ContainerResources, nonSidecarInit)
-		if hash, hasRuntime := computeRuntimeRecommendationID(actionable); hasRuntime {
+		if hash, hasRuntime := computeRuntimeRecommendationID(sv.Vertical.ContainerResources); hasRuntime {
 			if !runtimeRecommendationIDApplied(hash, pods) {
 				return true
 			}
@@ -947,77 +945,6 @@ func resourceListToStringMap(rl corev1.ResourceList) map[string]string {
 	return m
 }
 
-func findNonSidecarInitContainers(pods []*workloadmeta.KubernetesPod) map[string]struct{} {
-	var nonSidecarInit map[string]struct{}
-	for _, pod := range pods {
-		if pod.DeletionTimestamp != nil {
-			continue
-		}
-		for _, c := range pod.InitContainers {
-			if isSidecarInitContainer(c) {
-				continue
-			}
-			if nonSidecarInit == nil {
-				nonSidecarInit = make(map[string]struct{})
-			}
-			nonSidecarInit[c.Name] = struct{}{}
-		}
-	}
-	if len(nonSidecarInit) == 0 {
-		return nil
-	}
-	// A name that any live pod runs as a regular or sidecar container is still actionable.
-	for _, pod := range pods {
-		if pod.DeletionTimestamp != nil {
-			continue
-		}
-		for c := range resizableContainers(pod) {
-			delete(nonSidecarInit, c.Name)
-		}
-		if len(nonSidecarInit) == 0 {
-			return nil
-		}
-	}
-	return nonSidecarInit
-}
-
-// filterActionableContainerResources drops the resources of the given non-sidecar init containers.
-// It returns resources unchanged, without copying, when none of them is excluded.
-func filterActionableContainerResources(
-	resources []datadoghqcommon.DatadogPodAutoscalerContainerResources,
-	nonSidecarInit map[string]struct{},
-) []datadoghqcommon.DatadogPodAutoscalerContainerResources {
-	excluded := func(cr datadoghqcommon.DatadogPodAutoscalerContainerResources) bool {
-		_, ok := nonSidecarInit[cr.Name]
-		return ok
-	}
-	if len(nonSidecarInit) == 0 || !slices.ContainsFunc(resources, excluded) {
-		return resources
-	}
-	return slices.DeleteFunc(slices.Clone(resources), excluded)
-}
-
-// actionableRecommendation returns the container resources that apply to running pods (all but
-// the non-sidecar init containers) and the recommendation ID that covers them. The ID is
-// recommendationID unless some, but not all, containers are excluded, in which case it is the
-// hash of the actionable resources. The resources are returned even when hashing fails.
-// The controller and the admission webhook both call it so they stamp the same ID on pods.
-func actionableRecommendation(
-	resources []datadoghqcommon.DatadogPodAutoscalerContainerResources,
-	recommendationID string,
-	nonSidecarInit map[string]struct{},
-) ([]datadoghqcommon.DatadogPodAutoscalerContainerResources, string, error) {
-	actionable := filterActionableContainerResources(resources, nonSidecarInit)
-	if len(actionable) == 0 || len(actionable) == len(resources) {
-		return actionable, recommendationID, nil
-	}
-	hash, err := autoscaling.ObjectHash(actionable)
-	if err != nil {
-		return actionable, "", fmt.Errorf("failed to compute actionable resources hash: %w", err)
-	}
-	return actionable, hash, nil
-}
-
 // resizableContainers yields the pod's regular containers, then its sidecar init containers:
 // the containers that keep running after startup and can be resized in place.
 func resizableContainers(pod *workloadmeta.KubernetesPod) iter.Seq[workloadmeta.OrchestratorContainer] {
@@ -1037,9 +964,4 @@ func resizableContainers(pod *workloadmeta.KubernetesPod) iter.Seq[workloadmeta.
 
 func isSidecarInitContainer(c workloadmeta.OrchestratorContainer) bool {
 	return c.RestartPolicy == string(corev1.ContainerRestartPolicyAlways)
-}
-
-// isSidecarInitContainerSpec is isSidecarInitContainer for a pod spec init container.
-func isSidecarInitContainerSpec(c *corev1.Container) bool {
-	return c.RestartPolicy != nil && *c.RestartPolicy == corev1.ContainerRestartPolicyAlways
 }

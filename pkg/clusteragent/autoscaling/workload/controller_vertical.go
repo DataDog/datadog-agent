@@ -118,6 +118,12 @@ func (u *verticalController) sync(ctx context.Context, podAutoscaler *datadoghq.
 	}
 	autoscalerInternal.SetConstrainedVerticalScaling(constrainedVertical, limitErr)
 
+	// recommendationID is the constrained hash. It only depends on the recommendation, never on the
+	// pods, so the controller, the admission webhook of every replica and the DPA status share it.
+	// In burstable mode applyVerticalConstraints already stamped removeLimitSentinel on each
+	// container's CPU limit, so the hash naturally differs from non-burstable — no extra suffix required.
+	recommendationID := constrainedVertical.ResourcesHash
+
 	// Get the pods for the pod owner
 	pods := u.podWatcher.GetPodsForOwner(target)
 	if len(pods) == 0 {
@@ -125,22 +131,6 @@ func (u *verticalController) sync(ctx context.Context, podAutoscaler *datadoghq.
 		log.Debugf("No pods found for autoscaler: %s, gvk: %s, name: %s", autoscalerInternal.ID(), targetGVK.String(), autoscalerInternal.Spec().TargetRef.Name)
 		return autoscaling.ProcessResult{Requeue: true, RequeueAfter: rolloutCheckRequeueDelay}, nil
 	}
-
-	// Non-sidecar init containers run only on new pods, so they need no action on running pods.
-	nonSidecarInit := findNonSidecarInitContainers(pods)
-	actionableResources, actionableID, err := actionableRecommendation(constrainedVertical.ContainerResources, constrainedVertical.ResourcesHash, nonSidecarInit)
-	if err != nil {
-		autoscalerInternal.SetConstrainedVerticalScaling(nil, nil)
-		autoscalerInternal.UpdateFromVerticalAction(nil, autoscaling.NewConditionError(autoscaling.ConditionReasonRecommendationError, err))
-		return autoscaling.NoRequeue, err
-	}
-	// The autoscaler stores constrainedVertical by pointer, so the status reports this ID too.
-	constrainedVertical.ResourcesHash = actionableID
-
-	// recommendationID is the constrained actionable hash; in burstable mode applyVerticalConstraints
-	// already stamped removeLimitSentinel on each container's CPU limit, so the hash naturally
-	// differs from non-burstable — no extra suffix required.
-	recommendationID := constrainedVertical.ResourcesHash
 
 	// Compute pods per resourceHash and per owner (needed by the rollout path).
 	podsPerRecommendationID := make(map[string]int32)
@@ -188,21 +178,7 @@ func (u *verticalController) sync(ctx context.Context, podAutoscaler *datadoghq.
 		return autoscaling.NoRequeue, nil
 	}
 
-	// A recommendation that only covers non-sidecar init containers needs no action on running pods:
-	// the admission webhook applies it to new pods.
-	if len(actionableResources) == 0 && len(constrainedVertical.ContainerResources) > 0 {
-		var activePods int32
-		for _, pod := range pods {
-			if pod.DeletionTimestamp == nil {
-				activePods++
-			}
-		}
-		autoscalerInternal.SetScaledReplicas(activePods)
-		autoscalerInternal.UpdateFromVerticalAction(nil, nil)
-		return autoscaling.NoRequeue, nil
-	}
-
-	return u.syncInternal(ctx, podAutoscaler, autoscalerInternal, target, targetGVK, recommendationID, pods, nonSidecarInit, podsPerRecommendationID, podsPerDirectOwner, podsByResizeStatus)
+	return u.syncInternal(ctx, podAutoscaler, autoscalerInternal, target, targetGVK, recommendationID, pods, podsPerRecommendationID, podsPerDirectOwner, podsByResizeStatus)
 }
 
 // syncInternal is the internal implementation of the vertical controller.
@@ -214,7 +190,6 @@ func (u *verticalController) syncInternal(
 	targetGVK schema.GroupVersionKind,
 	recommendationID string,
 	pods []*workloadmeta.KubernetesPod,
-	nonSidecarInit map[string]struct{},
 	podsPerRecommendationID map[string]int32,
 	podsPerDirectOwner map[string]int32,
 	podsByResizeStatus map[PodResizeStatus][]classifiedPod,
@@ -223,7 +198,7 @@ func (u *verticalController) syncInternal(
 	// Fall back to rollout if in-place scaling is not enabled via config, if
 	// TriggerRollout mode is explicitly set, or if the API server does not
 	// support in-place resize (pods/resize subresource unavailable).
-	if isRolloutRequired(autoscalerInternal, pods, nonSidecarInit) || !u.isInPlaceResizeSupported() {
+	if isRolloutRequired(autoscalerInternal, pods) || !u.isInPlaceResizeSupported() {
 		switch targetGVK.Kind {
 		case k8sutil.DeploymentKind:
 			return u.syncDeploymentKind(ctx, podAutoscaler, autoscalerInternal, target, targetGVK, recommendationID, pods, podsPerRecommendationID, podsPerDirectOwner)
