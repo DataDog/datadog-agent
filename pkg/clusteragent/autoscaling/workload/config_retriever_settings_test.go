@@ -9,6 +9,7 @@ package workload
 
 import (
 	"encoding/json"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -16,6 +17,7 @@ import (
 	"github.com/stretchr/testify/require"
 	autoscalingv2 "k8s.io/api/autoscaling/v2"
 	corev1 "k8s.io/api/core/v1"
+	k8sclock "k8s.io/utils/clock"
 	clock "k8s.io/utils/clock/testing"
 
 	datadoghqcommon "github.com/DataDog/datadog-operator/api/datadoghq/common"
@@ -478,8 +480,32 @@ func TestConfigRetrieverAutoscalingSettingOldVersions(t *testing.T) {
 	}, podAutoscalers)
 }
 
+// tickerCountingClock is a fake clock that closes ready once the given number of tickers are registered on it.
+// The retriever creates its tickers in two goroutines, and FakeClock.HasWaiters is true as soon as one of them
+// has, so a test cannot use it to know that the other one is registered, and stepping the clock before that
+// loses its first tick.
+type tickerCountingClock struct {
+	*clock.FakeClock
+	tickers atomic.Int32
+	want    int32
+	ready   chan struct{}
+}
+
+func newTickerCountingClock(now time.Time, want int32) *tickerCountingClock {
+	return &tickerCountingClock{FakeClock: clock.NewFakeClock(now), want: want, ready: make(chan struct{})}
+}
+
+func (c *tickerCountingClock) NewTicker(d time.Duration) k8sclock.Ticker {
+	ticker := c.FakeClock.NewTicker(d)
+	if c.tickers.Add(1) == c.want { // the ticker is registered by now
+		close(c.ready)
+	}
+	return ticker
+}
+
 func TestConfigRetriverAutoscalingSettingsReconcile(t *testing.T) {
-	testClock := clock.NewFakeClock(time.Now())
+	// A ConfigRetriever creates two tickers: the settings and the values reconcile.
+	testClock := newTickerCountingClock(time.Now(), 2)
 	store := autoscalingstore.NewStore[model.PodAutoscalerInternal]()
 	isLeader := false
 	isLeaderFunc := func() bool {
@@ -534,8 +560,9 @@ func TestConfigRetriverAutoscalingSettingsReconcile(t *testing.T) {
 	// Become leader, should reconcile. Unfortunately, as it's another goroutine running the reconcile,
 	// we need to wait for the reconcile to happen.
 	isLeader = true
-	// Wait for the ticker to be registered before stepping the clock to avoid race conditions
-	require.Eventually(t, testClock.HasWaiters, 5*time.Second, 10*time.Millisecond, "ticker should be registered")
+	// Wait for all the tickers to be registered before stepping the clock to avoid race conditions:
+	// a ticker created after the step would not fire until the next one.
+	<-testClock.ready
 	testClock.Step(settingsReconcileInterval)
 	require.Eventually(t, func() bool {
 		return store.Count() == 1
