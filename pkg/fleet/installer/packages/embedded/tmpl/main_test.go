@@ -55,6 +55,11 @@ func TestProcmgrUnitsStopOnlyTheDaemonWithEnoughTimeout(t *testing.T) {
 			units := unitSetProcmgr(tc.stableData, tc.expData, tc.ambiantCapabilitiesSupported)
 			for _, unit := range []string{"datadog-agent-procmgr.service", "datadog-agent-procmgr-exp.service"} {
 				content := string(units[unit])
+				// systemd uses the last assignment, so a duplicate directive or a second [Service] section could override these.
+				assert.Equal(t, 1, strings.Count(content, "\n[Service]\n"), "%s must have one [Service] section", unit)
+				assert.Equal(t, 1, strings.Count(content, "\nKillMode="), "%s must set KillMode once", unit)
+				assert.Equal(t, 1, strings.Count(content, "\nTimeoutStopSec="), "%s must set TimeoutStopSec once", unit)
+				assert.NotContains(t, content, "\nTimeoutSec=", "%s must not override TimeoutStopSec through TimeoutSec", unit)
 				serviceStart := strings.Index(content, "\n[Service]\n")
 				if !assert.NotEqual(t, -1, serviceStart, "%s has no [Service] section", unit) {
 					continue

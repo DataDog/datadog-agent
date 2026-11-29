@@ -633,6 +633,7 @@ func (s *packageAgentSuite) TestFleetUpgradeAndReboot() {
 	s.host.WaitForUnitActive(s.T(), agentUnitXP, traceUnitXP, "datadog-agent-installer-exp.service")
 	if s.host.ProcmgrEnabled() {
 		// The experiment unit is only written once the experiment starts.
+		// Stable and experiment are both pipeline builds here, so the stable processes.d check covers the experiment too.
 		s.host.AssertUnitProperty(procmgrUnitXP, "KillMode", "mixed")
 		s.host.AssertUnitProperty(procmgrUnitXP, "TimeoutStopUSec", "6min")
 	}
