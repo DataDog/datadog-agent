@@ -127,10 +127,8 @@ dd_agent_go_test(
     target_compatible_with = ["@platforms//os:windows"],
     deps = select({
         "@rules_go//go/platform:windows": [
-            "//pkg/util/log",
             "//pkg/util/winutil",
             "@com_github_stretchr_testify//assert",
-            "@com_github_stretchr_testify//require",
         ],
         "//conditions:default": [],
     }),
@@ -201,6 +199,22 @@ dd_agent_go_test(
     embed = [":procutil"],
     deps = select({
         "@rules_go//go/platform:aix": [
+            "@com_github_stretchr_testify//require",
+        ],
+        "//conditions:default": [],
+    }),
+)
+
+dd_agent_go_test(
+    name = "process_logging_windows_test",
+    srcs = ["process_logging_windows_test.go"],
+    data = glob(["testdata/**"]),
+    embed = [":procutil"],
+    target_compatible_with = ["@platforms//os:windows"],
+    deps = select({
+        "@rules_go//go/platform:windows": [
+            "//pkg/util/log",
+            "@com_github_stretchr_testify//assert",
             "@com_github_stretchr_testify//require",
         ],
         "//conditions:default": [],
