@@ -8,13 +8,21 @@
 //
 // KAI only schedules pods that set `schedulerName: kai-scheduler` and select a leaf queue with the
 // QueueLabel label. To schedule GPU workloads on a CPU-only cluster, combine it with the mokka package.
+//
+// The chart only installs the KAI operator; the operator then creates the queue-controller and its
+// Queue admission webhook, after the Helm release is ready. The queues are therefore created after
+// a Job that waits for the webhook Service to accept connections, otherwise their creation fails
+// with `no endpoints available for service "queue-controller"`.
 package kaischeduler
 
 import (
 	"fmt"
+	"strconv"
 
 	"github.com/pulumi/pulumi-kubernetes/sdk/v4/go/kubernetes"
 	"github.com/pulumi/pulumi-kubernetes/sdk/v4/go/kubernetes/apiextensions"
+	batchv1 "github.com/pulumi/pulumi-kubernetes/sdk/v4/go/kubernetes/batch/v1"
+	corev1 "github.com/pulumi/pulumi-kubernetes/sdk/v4/go/kubernetes/core/v1"
 	"github.com/pulumi/pulumi-kubernetes/sdk/v4/go/kubernetes/helm/v3"
 	metav1 "github.com/pulumi/pulumi-kubernetes/sdk/v4/go/kubernetes/meta/v1"
 	"github.com/pulumi/pulumi/sdk/v3/go/pulumi"
@@ -44,6 +52,16 @@ const (
 	// MinDatadogChartVersion is the first Datadog Helm chart version supporting
 	// datadog.kaiScheduler. Older charts silently ignore AgentHelmValues.
 	MinDatadogChartVersion = "3.267.0"
+
+	// queueWebhookService and queueWebhookPort are the Service the KAI operator creates for the
+	// Queue validating webhook (queue-validation.kai.scheduler) and its default port.
+	queueWebhookService = "queue-controller"
+	queueWebhookPort    = 443
+	// queueWebhookWaitSeconds bounds the wait for the Queue webhook.
+	queueWebhookWaitSeconds = 600
+	// waitImage runs the wait for the Queue webhook. Like the GPU suite's test pods, it is pulled
+	// anonymously: the kind nodes route docker.io pulls through a public mirror.
+	waitImage = "busybox:1.36"
 )
 
 // Params holds the configuration of a KAI Scheduler installation.
@@ -134,12 +152,17 @@ func NewInstallation(e config.Env, params *Params, kubeProvider *kubernetes.Prov
 		return nil, fmt.Errorf("kaischeduler: release: %w", err)
 	}
 
-	// Queues are custom resources, whose CRDs come with the chart.
-	root, err := newQueue(e, params.RootQueue, "", withDependencies(opts, comp.Release)...)
+	// Queues are custom resources, whose CRDs come with the chart. Creating them goes through the
+	// Queue webhook, which the operator only starts after the release is ready.
+	webhookReady, err := newQueueWebhookWait(e, params.Namespace, withDependencies(opts, comp.Release)...)
 	if err != nil {
 		return nil, err
 	}
-	leafOpts := withDependencies(opts, comp.Release, root)
+	root, err := newQueue(e, params.RootQueue, "", withDependencies(opts, comp.Release, webhookReady)...)
+	if err != nil {
+		return nil, err
+	}
+	leafOpts := withDependencies(opts, comp.Release, webhookReady, root)
 	for _, name := range params.Queues {
 		if _, err := newQueue(e, name, params.RootQueue, leafOpts...); err != nil {
 			return nil, err
@@ -157,6 +180,42 @@ func withDependencies(opts []pulumi.ResourceOption, deps ...pulumi.Resource) []p
 	out := make([]pulumi.ResourceOption, 0, len(opts)+1)
 	out = append(out, opts...)
 	return append(out, pulumi.DependsOn(deps))
+}
+
+// newQueueWebhookWait creates a Job that completes once the Queue webhook Service accepts TCP
+// connections, that is once a ready queue-controller pod backs it. Pulumi waits for a Job to
+// complete before creating the resources that depend on it, and fails if the Job fails.
+func newQueueWebhookWait(e config.Env, namespace string, opts ...pulumi.ResourceOption) (*batchv1.Job, error) {
+	address := queueWebhookService + "." + namespace + ".svc"
+	script := "until nc -z -w 2 " + address + " " + strconv.Itoa(queueWebhookPort) + "; do " +
+		"echo waiting for the KAI Queue webhook " + address + "; sleep 2; done"
+
+	job, err := batchv1.NewJob(e.Ctx(), e.CommonNamer().ResourceName("kai-queue-webhook-wait"), &batchv1.JobArgs{
+		Metadata: metav1.ObjectMetaArgs{
+			Name:      pulumi.String("kai-queue-webhook-wait"),
+			Namespace: pulumi.String(namespace),
+		},
+		Spec: batchv1.JobSpecArgs{
+			ActiveDeadlineSeconds: pulumi.IntPtr(queueWebhookWaitSeconds),
+			BackoffLimit:          pulumi.IntPtr(0),
+			Template: corev1.PodTemplateSpecArgs{
+				Spec: corev1.PodSpecArgs{
+					RestartPolicy: pulumi.String("Never"),
+					Containers: corev1.ContainerArray{
+						corev1.ContainerArgs{
+							Name:    pulumi.String("wait"),
+							Image:   pulumi.String(waitImage),
+							Command: pulumi.StringArray{pulumi.String("sh"), pulumi.String("-c"), pulumi.String(script)},
+						},
+					},
+				},
+			},
+		},
+	}, opts...)
+	if err != nil {
+		return nil, fmt.Errorf("kaischeduler: queue webhook wait: %w", err)
+	}
+	return job, nil
 }
 
 // newQueue creates a cluster-scoped KAI queue with unlimited quotas.
