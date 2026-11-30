@@ -1,12 +1,12 @@
 ---
 name: run-e2e
 description: >-
-  Run an existing new-e2e test locally, on a dev env, workspace or host, against a pipeline, a
-  release or a locally built Agent package, and get past the setup failures that stop it before its
-  first test. Use it whenever asked to run or try an e2e test locally, or to check a change against
-  one before pushing: "run the flare e2e test", "test my Bazel-built deb on the status suite", "my
-  e2e run fails before any test starts". Not for Windows suites (run-windows-e2e), writing tests
-  (write-e2e), or retrying and diagnosing CI e2e jobs (follow-pr, triage-ci-failure).
+  Run an existing new-e2e suite locally and get past the setup failures that stop it before its
+  first test, choosing where it runs and which Agent build it installs. Use it whenever asked to run
+  or try an e2e test locally, or to check a change against one before pushing: "run the flare e2e
+  test", "run the containers e2e against pipeline 12345", "test my Bazel-built deb on the status
+  suite", "my e2e run fails before any test starts". Not for Windows suites (run-windows-e2e),
+  writing tests (write-e2e), or retrying and diagnosing CI e2e jobs (follow-pr, triage-ci-failure).
 allowed-tools: Bash, Read, Edit, AskUserQuestion
 argument-hint: "[target, e.g. ./tests/agent-subcommands/flare] [TestName] [--host] [--pipeline-id <id> | --local-package <dir>] [--keep-stack] [--stack-name-suffix <s>]"
 ---
@@ -80,9 +80,9 @@ join with spaces:
 {"run_prefix": ["dda", "env", "dev", "run", "-t", "linux-container", "--id", "e2e-run", "--", "env", "E2E_STACK_NAME_SUFFIX=alice"]}
 ```
 
-Running it again is safe and cheap: it is idempotent, so a reused env
-pays the setup cost once. Add `--no-aws-check` for a locally-provisioned target to skip the SSO
-acceptance; the host still needs AWS config, because the run task requires it whatever the target is.
+Running it again is safe and cheap: it is idempotent, so a reused env pays the setup cost once. Add
+`--no-aws-check` for a locally-provisioned target to skip the SSO acceptance; the host still needs
+AWS config, because the run task requires it whatever the target is.
 
 The AWS check needs the user present — authorizing a new container means completing an SSO flow whose
 browser tab opens on their desktop. Warn them, and if it gives up, relay the `aws-vault login` it prints
@@ -112,28 +112,24 @@ bazel run @pulumi whoami >/dev/null && echo BACKEND_OK || echo BACKEND_MISSING
 ```
 
 `BACKEND_MISSING` → `dda inv -- e2e.setup --no-interactive`. `CONFIG_MISSING` → stop; this env
-has no E2E identity, so have them recreate it with `devenv_e2e.py up` from the host. Never the
-interactive `dda inv -- e2e.setup` here — see `references/setup.md`.
+has no E2E identity, so have them recreate it with `devenv_e2e.py up` from the host. Don't run the
+interactive `dda inv -- e2e.setup` here: it names a new keypair after the container user `dd`, which
+every container shares (`references/setup.md`).
 
 This container needs its own AWS authorization, which nothing on the host provides. Have them run
-`aws-vault login` on the SSO profile the config uses (`sso-agent-sandbox-account-admin-8h` by
-default) first, rather than discovering it ten minutes in.
+`aws-vault login sso-agent-sandbox-account-admin-8h`, the profile of the default `agent-sandbox`
+account, first, rather than discovering it ten minutes in.
 
-Then step 4 with a suffix identifying them, because stack names take the container user name `dd` and
-would otherwise collide. `git config user.email` is set from the host.
-
-```bash
-E2E_STACK_NAME_SUFFIX=<you> dda inv -- new-e2e-tests.run --targets=<target> [--run <regex>] [flags]
-```
+Then go to step 4. The step 5 command for this route sets `E2E_STACK_NAME_SUFFIX`, because stack names
+take the container user name `dd` and would otherwise collide. `git config user.email` is set from
+the host.
 
 ## Step 3C — Run directly (workspace, or `--host`)
 
-Here this machine's own setup counts, so check it before step 4 (after the workspace prefix, on
-`ENV_NOT_LOADED`):
+Here this machine's own setup counts, so check it before step 4: the two checks of step 3B, plus a
+live session on the same profile (all after the workspace prefix, on `ENV_NOT_LOADED`):
 
 ```bash
-test -f ~/.test_infra_config.yaml && echo CONFIG_OK || echo CONFIG_MISSING
-bazel run @pulumi whoami >/dev/null && echo BACKEND_OK || echo BACKEND_MISSING
 aws-vault exec sso-agent-sandbox-account-admin-8h -- aws sts get-caller-identity >/dev/null && echo AWS_OK || echo AWS_MISSING
 ```
 
@@ -198,11 +194,12 @@ Start it with `run_in_background: true`; these outlast a foreground Bash call. T
 env is much the slowest — the test binary compiles from a cold cache before any infrastructure is
 touched, so several minutes of silence is normal.
 
-Post a status line about once a minute while it runs, from the background output: which phase it is in (compiling · provisioning · running tests · tearing down)
-and the last meaningful output line. Long silent stretches are inherent to the run, and the user cannot
-see your terminal, so an agent that goes quiet for 10 minutes looks exactly like a hung one. If the phase has not changed,
-say so and note the elapsed time (`still provisioning, ~6m in, no new output`) rather than skipping
-the update.
+Post a status line about once a minute while it runs, from the background output: the phase
+(compiling · provisioning · running tests · tearing down) and the last meaningful output line. Long
+silent stretches are inherent to the run, and the user cannot see your terminal, so an agent that
+goes quiet for 10 minutes looks exactly like a hung one. If the phase hasn't changed, say so with the
+elapsed time rather than skipping the update, for example
+`still provisioning, ~6m in, no new output` or `running tests, 2/5 subtests started, 9m in`.
 
 To tell the phases apart, look for Pulumi resource events (`creating`, `**failed**`) in the output.
 The test events go to `e2e_test_output.json.<attempt>.part` at the repository root: `run` lines
