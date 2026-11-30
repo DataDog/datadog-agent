@@ -19,6 +19,7 @@ import (
 	par "github.com/DataDog/datadog-agent/pkg/privateactionrunner"
 	"github.com/DataDog/datadog-agent/pkg/privateactionrunner/adapters/actions"
 	"github.com/DataDog/datadog-agent/pkg/privateactionrunner/adapters/modes"
+	"github.com/DataDog/datadog-agent/pkg/privateactionrunner/libs/httpdomain"
 	"github.com/DataDog/datadog-agent/pkg/privateactionrunner/util"
 	"github.com/DataDog/datadog-agent/pkg/util/flavor"
 	httputils "github.com/DataDog/datadog-agent/pkg/util/http"
@@ -103,8 +104,9 @@ func FromDDConfig(config config.Component, metricsClient statsd.ClientInterface)
 		Version:                            version.AgentVersion,
 		MetricsClient:                      metricsClient,
 		AgentHTTPClient:                    agentHTTPClient,
-		ActionsAllowlist:                   makeActionsAllowlist(config),
+		ActionsAllowlist:                   MakeActionsAllowlist(config),
 		Allowlist:                          config.GetStringSlice(par.HTTPAllowlist),
+		DomainAllowlist:                    domainAllowlist(config),
 		AllowIMDSEndpoint:                  config.GetBool(par.HTTPAllowIMDSEndpoint),
 		KubernetesAllowedCustomResources:   kubernetesAllowedCustomResources(config),
 		RShellAllowedPaths:                 rshellAllowedPaths(config),
@@ -137,7 +139,38 @@ func kubernetesAllowedCustomResources(config config.Component) []string {
 	return config.GetStringSlice(par.KubernetesAllowedCustomResources)
 }
 
-func makeActionsAllowlist(config config.Component) ActionsAllowlist {
+// domainAllowlist returns nil when domain_allowlist is unset: HTTP actions then use
+// http_allowlist and other actions reach every domain. An explicit list, even
+// empty, allows only matching domains and replaces http_allowlist.
+func domainAllowlist(config config.Component) []string {
+	httpAllowlistSet := config.IsConfigured(par.HTTPAllowlist)
+	if !config.IsConfigured(par.DomainAllowlist) {
+		if httpAllowlistSet {
+			log.Warnf("%s is deprecated, use %s instead", par.HTTPAllowlist, par.DomainAllowlist)
+		}
+		return nil
+	}
+	if httpAllowlistSet {
+		log.Warnf("%s is ignored because %s is set", par.HTTPAllowlist, par.DomainAllowlist)
+	}
+	// Env values are split on commas without trimming, so "a, b" yields " b".
+	patterns := []string{}
+	for _, pattern := range config.GetStringSlice(par.DomainAllowlist) {
+		pattern = strings.TrimSpace(pattern)
+		if pattern == "" {
+			continue
+		}
+		if err := httpdomain.ValidatePattern(pattern); err != nil {
+			log.Warnf("ignoring %s entry %q: expected a hostname, an IP address, or a *.domain pattern", par.DomainAllowlist, pattern)
+			continue
+		}
+		patterns = append(patterns, pattern)
+	}
+	return patterns
+}
+
+// MakeActionsAllowlist resolves configured, default, subsystem, and inherited actions.
+func MakeActionsAllowlist(config config.Component) ActionsAllowlist {
 	actionFqns := config.GetStringSlice(par.ActionsAllowlist)
 
 	if config.GetBool(par.DefaultActionsEnabled) {
@@ -148,6 +181,10 @@ func makeActionsAllowlist(config config.Component) ActionsAllowlist {
 		}
 	}
 
+	if config.GetBool(par.KubernetesRemediationsEnabled) {
+		actionFqns = append(actionFqns, KubernetesRemediationActionFQNs...)
+	}
+
 	// When the kubeactions subsystem is enabled and its Private Action Runner
 	// delivery path is on, auto-allow its bundle so the kubernetes-actions
 	// backend (dispatching via wf-actions-server) works without operators having
@@ -156,16 +193,10 @@ func makeActionsAllowlist(config config.Component) ActionsAllowlist {
 		actionFqns = append(actionFqns, KubeActionsActionFQNs...)
 	}
 
-	allowlist := NewActionsAllowlist(actionFqns)
-	bundleInheritedActions := GetBundleInheritedAllowedActions(allowlist)
-	for bundleID, actionsSet := range bundleInheritedActions {
-		allowlist[bundleID] = allowlist[bundleID].Union(actionsSet)
-	}
-
-	return allowlist
+	return NewActionsAllowlist(actionFqns)
 }
 
-// NewActionsAllowlist parses action FQNs without adding defaults or inherited actions.
+// NewActionsAllowlist parses action FQNs and adds inherited actions without adding defaults.
 func NewActionsAllowlist(actionFqns []string) ActionsAllowlist {
 	allowlist := make(ActionsAllowlist)
 	for _, fqn := range actionFqns {
@@ -175,6 +206,10 @@ func NewActionsAllowlist(actionFqns []string) ActionsAllowlist {
 			previous = sets.New[string]()
 		}
 		allowlist[bundleName] = previous.Insert(actionName)
+	}
+
+	for bundleID, actionsSet := range GetBundleInheritedAllowedActions(allowlist) {
+		allowlist[bundleID] = allowlist[bundleID].Union(actionsSet)
 	}
 
 	return allowlist
@@ -272,7 +307,7 @@ func GetBundleInheritedAllowedActions(actionsAllowlist map[string]sets.Set[strin
 
 		matched := false
 		for bundleID, actionsSet := range actionsAllowlist {
-			if actionsSet.Len() > 0 && strings.HasPrefix(bundleID, prefix) {
+			if actionsSet.Len() > 0 && (bundleID == prefix || strings.HasPrefix(bundleID, prefix+".")) {
 				matched = true
 				break
 			}
