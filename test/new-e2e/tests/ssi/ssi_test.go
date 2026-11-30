@@ -273,7 +273,7 @@ func (v *ssiSuite) TestInjectionMode() {
 				podValidator.RequireCSIDriverStatus(v.T(), testutils.CSIDriverStatusAPMEnabled)
 			}
 
-			RequireTracesForService(v.T(), intake, pod, tc.name)
+			RequireTracesForService(v.T(), intake, tc.name)
 		})
 	}
 }
@@ -347,7 +347,7 @@ func (v *ssiSuite) TestLocalSDKInjection() {
 		podValidator.RequireInjectedLibraries(v.T(), map[string]string{"injector": "injected", "python": "injected"})
 
 		// Ensure the service has traces.
-		RequireTracesForService(v.T(), intake, pod, "local-sdk-injection-app")
+		RequireTracesForService(v.T(), intake, "local-sdk-injection-app")
 	})
 
 	v.Run("ExpectNoInjection", func() {
@@ -414,7 +414,7 @@ func (v *ssiSuite) TestNamespaceSelection() {
 		podValidator.RequireInjectedLibraries(v.T(), map[string]string{"injector": "injected", "python": "injected"})
 
 		// Ensure the service has traces.
-		RequireTracesForService(v.T(), intake, pod, "namespace-selection-inject")
+		RequireTracesForService(v.T(), intake, "namespace-selection-inject")
 	})
 	v.Run("ExpectNoInjection", func() {
 		pods := GetPodsInNamespace(v.T(), v.Env().KubernetesCluster.Client(), "expect-no-injection")
@@ -481,7 +481,7 @@ func (v *ssiSuite) TestWorkloadSelection() {
 		podValidator.RequireInjectedLibraries(v.T(), map[string]string{"injector": "injected", "python": "injected"})
 
 		// Ensure the service has traces.
-		RequireTracesForService(v.T(), intake, pod, "workload-selection-inject")
+		RequireTracesForService(v.T(), intake, "workload-selection-inject")
 	})
 
 	v.Run("ExpectNoInjection", func() {
@@ -561,7 +561,7 @@ func (v *ssiSuite) TestRegistryAllowList() {
 		podValidator.RequireInjectionStatus(v.T(), testutils.InjectionStatusInjected)
 		podValidator.RequireInjectedLibraries(v.T(), map[string]string{"injector": "injected", "python": "injected"})
 
-		RequireTracesForService(v.T(), intake, pod, "registry-allow-list-allowed")
+		RequireTracesForService(v.T(), intake, "registry-allow-list-allowed")
 	})
 
 	v.Run("InjectorRegistryBlockedByAllowList", func() {
@@ -685,7 +685,7 @@ func (v *ssiSuite) testDatadogInstrumentation() {
 	validator.RequireEnvs(v.T(), map[string]string{"DD_SERVICE": ddiAPMService, "DD_TRACE_ENABLED": "true"}, []string{ddiApp})
 	validator.RequireAppliedConfigName(v.T(), "datadoginstrumentation:"+ddiNamespace+"/"+ddiAPMName)
 	validator.RequireAnnotations(v.T(), map[string]string{testutils.InjectionSourceAnnotation: "datadog-instrumentation"})
-	RequireTracesForService(v.T(), fi, pod, ddiAPMService)
+	RequireTracesForService(v.T(), fi, ddiAPMService)
 }
 
 func (v *ssiSuite) TestRemoteConfig() {

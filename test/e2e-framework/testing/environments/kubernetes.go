@@ -221,26 +221,21 @@ func (e *Kubernetes) downloadContainerLogs(ctx context.Context, pod v1.Pod, outp
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return fmt.Sprintf("Failed to create %s: %s\n", dir, err)
 	}
-	restarted := map[string]bool{}
-	for _, status := range pod.Status.ContainerStatuses {
-		restarted[status.Name] = status.RestartCount > 0
-	}
 	var output []string
-	for _, container := range pod.Spec.Containers {
-		files := map[string]bool{container.Name + ".log": false}
-		if restarted[container.Name] {
-			files[container.Name+".previous.log"] = true
-		}
-		for file, previous := range files {
-			path := filepath.Join(dir, file)
-			if err := e.writeContainerLogs(ctx, pod, container.Name, previous, path); err != nil {
-				output = append(output, fmt.Sprintf("Failed to download %s: %s", path, err))
-				continue
-			}
-			output = append(output, "Downloaded container logs: "+path)
+	for _, status := range pod.Status.ContainerStatuses {
+		output = append(output, e.saveContainerLogs(ctx, pod, status.Name, false, filepath.Join(dir, status.Name+".log")))
+		if status.RestartCount > 0 {
+			output = append(output, e.saveContainerLogs(ctx, pod, status.Name, true, filepath.Join(dir, status.Name+".previous.log")))
 		}
 	}
 	return strings.Join(output, "\n") + "\n"
+}
+
+func (e *Kubernetes) saveContainerLogs(ctx context.Context, pod v1.Pod, container string, previous bool, path string) string {
+	if err := e.writeContainerLogs(ctx, pod, container, previous, path); err != nil {
+		return fmt.Sprintf("Failed to download %s: %s", path, err)
+	}
+	return "Downloaded container logs: " + path
 }
 
 func (e *Kubernetes) writeContainerLogs(ctx context.Context, pod v1.Pod, container string, previous bool, path string) error {

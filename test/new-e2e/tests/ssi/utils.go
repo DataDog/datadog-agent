@@ -8,8 +8,8 @@ package ssi
 import (
 	"context"
 	"fmt"
+	"maps"
 	"slices"
-	"sort"
 	"strings"
 	"testing"
 	"time"
@@ -252,9 +252,8 @@ func FindTracesForService(t require.TestingT, intake *fakeintake.Client, service
 }
 
 // RequireTracesForService fails the test if no tracer payload for serviceName reaches
-// the fake intake within a minute. On failure it logs what the intake received and
-// the APM env of the app pod.
-func RequireTracesForService(t *testing.T, intake *fakeintake.Client, pod *corev1.Pod, serviceName string) {
+// the fake intake within a minute. On failure it logs what the intake received.
+func RequireTracesForService(t *testing.T, intake *fakeintake.Client, serviceName string) {
 	t.Helper()
 	if assert.EventuallyWithT(t, func(c *assert.CollectT) {
 		assert.NotZero(c, FindTracesForService(c, intake, serviceName))
@@ -262,7 +261,6 @@ func RequireTracesForService(t *testing.T, intake *fakeintake.Client, pod *corev
 		return
 	}
 	t.Log(describeIntakeTraces(intake))
-	t.Log(describeAPMEnv(pod))
 	t.FailNow()
 }
 
@@ -274,48 +272,16 @@ func describeIntakeTraces(intake *fakeintake.Client) string {
 		return fmt.Sprintf("fake intake traces: error: %v", err)
 	}
 	seen := map[string]struct{}{}
-	add := func(containerID, tags string, ok bool) {
-		if !ok {
-			tags = "<none>"
-		}
-		seen[fmt.Sprintf("container_id=%q _dd.tags.container=%q", containerID, tags)] = struct{}{}
-	}
 	for _, payload := range payloads {
 		for _, tp := range payload.TracerPayloads {
-			tags, ok := tp.Tags["_dd.tags.container"]
-			add(tp.ContainerID, tags, ok)
+			seen[fmt.Sprintf("  container_id=%q _dd.tags.container=%q", tp.ContainerID, tp.Tags["_dd.tags.container"])] = struct{}{}
 		}
 		for _, tp := range payload.IdxTracerPayloads {
-			tags, ok := idxStrAttr(tp.Strings, tp.Attributes, "_dd.tags.container")
-			add(idxStr(tp.Strings, tp.ContainerIDRef), tags, ok)
+			tags, _ := idxStrAttr(tp.Strings, tp.Attributes, "_dd.tags.container")
+			seen[fmt.Sprintf("  container_id=%q _dd.tags.container=%q", idxStr(tp.Strings, tp.ContainerIDRef), tags)] = struct{}{}
 		}
 	}
-	lines := make([]string, 0, len(seen))
-	for line := range seen {
-		lines = append(lines, "  "+line)
-	}
-	sort.Strings(lines)
-	return fmt.Sprintf("fake intake traces: %d payloads, distinct tracer payload origins:\n%s", len(payloads), strings.Join(lines, "\n"))
-}
-
-// describeAPMEnv lists the env vars that drive trace delivery in each container of the pod.
-func describeAPMEnv(pod *corev1.Pod) string {
-	var b strings.Builder
-	fmt.Fprintf(&b, "APM env of pod %s/%s:", pod.Namespace, pod.Name)
-	keys := []string{"DD_AGENT_HOST", "DD_TRACE_AGENT_URL", "DD_EXTERNAL_ENV", "DD_SERVICE"}
-	for _, c := range pod.Spec.Containers {
-		for _, e := range c.Env {
-			if !slices.Contains(keys, e.Name) {
-				continue
-			}
-			value := e.Value
-			if e.ValueFrom != nil {
-				value = e.ValueFrom.String()
-			}
-			fmt.Fprintf(&b, "\n  %s: %s=%s", c.Name, e.Name, value)
-		}
-	}
-	return b.String()
+	return fmt.Sprintf("fake intake traces: %d payloads, distinct tracer payload origins:\n%s", len(payloads), strings.Join(slices.Sorted(maps.Keys(seen)), "\n"))
 }
 
 // idxStr resolves a string-table reference to its value. Reference 0 is the
