@@ -34,8 +34,13 @@ though releases still ship from omnibus: it builds from the working tree without
 without overwriting `/opt/datadog-agent`, and its contents are close enough for functional
 tests. Only use the omnibus repackaging route when the user asks for it, or when the change
 is in packaging that only omnibus applies. The package lands in
-`bazel-bin/packages/agent/linux/`; copy it (`cp -L`, it's a symlink) into `<dir>/pkg/` and pass
-`--local-package=<dir>`. Blank the pipeline ID too: `E2E_PIPELINE_ID=""`.
+`bazel-bin/packages/agent/linux/`, where `debian.deb` links to this build's versioned file. Copy
+that file (`readlink -f`) into an empty `bin/e2e-pkg/pkg/` and pass `--local-package=bin/e2e-pkg`,
+from the repository root: earlier builds leave their own versioned files next to it, and a folder
+with two packages for the same architecture fails with `found multiple packages to install`.
+Stage it inside the checkout, not in `/tmp`: on the dev env path (step 3A) the run happens in the
+container, which mounts the checkout at `/repos/datadog-agent` and nothing else of yours, and
+`bin/` is git-ignored. Blank the pipeline ID too: `E2E_PIPELINE_ID=""`.
 
 ## Match the host to the package
 
@@ -64,26 +69,27 @@ Put the package file in the report's `Agent build` line.
    `awshost.ProvisionerNoFakeIntake` and the default Agent version, so the suite can install one.
 3. `uname -m` is `aarch64`, so the package will be `arm64`: pin `Debian12`/`ARM64Arch` in the
    suite's `e2e.Run` call and in both of its `UpdateEnv` calls, and tell the user about the edit.
-4. Build and stage it, then confirm the run with the user (step 4 of the skill):
+4. Build and stage it, then confirm the run with the user (step 4b of the skill):
 
    ```bash
    export PACKAGE_VERSION="$(dda inv -- agent.version --url-safe)"
    bazel build //packages/agent/linux:debian
-   mkdir -p /tmp/e2e-pkg/pkg && cp -L bazel-bin/packages/agent/linux/datadog-agent_*.deb /tmp/e2e-pkg/pkg/
+   rm -rf bin/e2e-pkg && mkdir -p bin/e2e-pkg/pkg && cp "$(readlink -f bazel-bin/packages/agent/linux/debian.deb)" bin/e2e-pkg/pkg/
    E2E_PIPELINE_ID="" dda inv -- new-e2e-tests.run --targets=./tests/agent-subcommands/status \
-     --run='^TestLinuxStatusSuite$' --local-package=/tmp/e2e-pkg
+     --run='^TestLinuxStatusSuite$' --local-package=bin/e2e-pkg
    ```
 
 5. Check the log before trusting the result: one `Found local package to install
-   /tmp/e2e-pkg/pkg/datadog-agent_7.87.0~devel.git.1095.9ee0578-1_arm64.deb` per provisioning, and
+   bin/e2e-pkg/pkg/datadog-agent_7.87.0~devel.git.1095.9ee0578-1_arm64.deb` per provisioning, and
    `apt-install-./datadog-agent_..._arm64.deb` commands. A run without them installed something else.
-6. Report it, then revert the OS pin:
+6. Report it, then revert the OS pin and check that nothing is left in the test tree
+   (`git diff --stat test/new-e2e` prints nothing):
 
    ```
    ### E2E run — ./tests/agent-subcommands/status --run '^TestLinuxStatusSuite$'
    - Where:       workspace
    - Agent build: local package datadog-agent_7.87.0~devel.git.1095.9ee0578-1_arm64.deb (Bazel)
-   - Command:     E2E_PIPELINE_ID="" dda inv -- new-e2e-tests.run --targets=./tests/agent-subcommands/status --run='^TestLinuxStatusSuite$' --local-package=/tmp/e2e-pkg
+   - Command:     E2E_PIPELINE_ID="" dda inv -- new-e2e-tests.run --targets=./tests/agent-subcommands/status --run='^TestLinuxStatusSuite$' --local-package=bin/e2e-pkg
    - Result:      PASS (5/5 subtests)
    - Duration:    09:11
    - Stack:       e2elocal-<you>-e2e-linuxstatussuite-<hash> — destroyed

@@ -50,10 +50,13 @@ Bazel is the recommended way: it builds a complete package from your checkout, w
 without touching `/opt/datadog-agent` on your machine.
 
 ```bash
-export PACKAGE_VERSION="$(dda inv -- agent.version --url-safe)"   # otherwise the version is <milestone>~localbuild
+export PACKAGE_VERSION="$(dda inv -- agent.version --url-safe)"   # otherwise the version is the milestone plus "localbuild"
 bazel build //packages/agent/linux:debian    # or //packages/agent/linux:rpm
-mkdir -p /tmp/e2e-pkg/pkg
-cp -L bazel-bin/packages/agent/linux/datadog-agent_*.deb /tmp/e2e-pkg/pkg/
+# Run from the repository root. bin/ is git-ignored, and it is inside the checkout, which a
+# dev env mounts. debian.deb points at this build's versioned package; start from an empty
+# folder, since a folder holding two packages for the same architecture is refused
+rm -rf bin/e2e-pkg && mkdir -p bin/e2e-pkg/pkg
+cp "$(readlink -f bazel-bin/packages/agent/linux/debian.deb)" bin/e2e-pkg/pkg/
 ```
 
 Build it on Linux (a developer environment or a workspace). With the remote cache it takes a few
@@ -91,7 +94,7 @@ a pipeline's artifacts for your commit:
 ```bash
 E2E_PIPELINE_ID="" dda inv new-e2e-tests.run \
   --targets=./tests/agent-subcommands/status --run='^TestLinuxStatusSuite$' \
-  --local-package=/tmp/e2e-pkg
+  --local-package=bin/e2e-pkg
 ```
 
 The run log shows `Found local package to install <path>` for each host it provisions.
@@ -206,9 +209,9 @@ ways to follow it and look at it afterwards.
 
 | What | Where | Notes |
 |---|---|---|
-| Live console | `--verbose` | Streams the Pulumi resource events (`creating`, `created`, `**failed**`) and the test output, prefixed `multi.go:` |
+| Live console | The task's output (`--verbose` is on by default; `--no-verbose` shortens it) | Streams the Pulumi resource events (`creating`, `created`, `**failed**`) and the test output, prefixed `multi.go:` |
 | Test events as they happen | `e2e_test_output.json.<attempt>.part` at the repository root, while the run is going | `go test -json` lines. `run` events stream live; with testify suites, the subtests' `pass`/`fail` events only arrive when the whole suite finishes |
-| Final results | `e2e_test_output.json` and `junit-out-*.xml` at the repository root | Change the paths with `--result-json` and `--junit-tar` |
+| Final results | `e2e_test_output.json` and `junit-out-*.xml` at the repository root | `--result-json` moves the JSON file; `--junit-tar` adds a tarball of the JUnit files, which stay where they are |
 | Per-test output and diagnostics | `~/e2e-output/<Suite>_<timestamp>/<Test>/`, with `~/e2e-output/latest` pointing at the last run | Change it with `E2E_OUTPUT_DIR` or `configParams.outputDir`. A failed test leaves an Agent flare here (`datadog-agent-<time>-info.zip`) |
 | Command telemetry | One `dda` span per command, sent by `dda` | Resource `inv new-e2e-tests.run`, with duration, exit code, the tail of the error output, and who ran it (`exec.actor`: `human`, `claude`, …). No per-test data. `dda self telemetry show log` shows submission errors |
 
