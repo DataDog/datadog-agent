@@ -570,7 +570,7 @@ func TestInvalidateOnServiceAdd(t *testing.T) {
 
 			provider.invalidateOnServiceAdd(test.newService)
 
-			upToDate, err := provider.IsUpToDate(context.TODO())
+			upToDate, err := provider.IsUpToDate(t.Context())
 			require.NoError(t, err)
 			assert.Equal(t, test.expectedUpToDate, upToDate)
 		})
@@ -731,7 +731,7 @@ func TestInvalidateOnServiceDelete(t *testing.T) {
 
 			provider.invalidateOnServiceDelete(test.deletedService)
 
-			upToDate, err := provider.IsUpToDate(context.TODO())
+			upToDate, err := provider.IsUpToDate(t.Context())
 			require.NoError(t, err)
 			assert.Equal(t, test.expectedUpToDate, upToDate)
 		})
@@ -1234,7 +1234,7 @@ func TestGetConfigErrors_KubeEndpoints(t *testing.T) {
 				telemetryStore:     telemetryStore,
 			}
 
-			configs, err := provider.Collect(context.TODO())
+			configs, err := provider.Collect(t.Context())
 			require.NoError(t, err)
 			require.Len(t, configs, test.expectedNumCollectedConfigs)
 			assert.Equal(t, test.expectedErrorsAfterCollect, provider.GetConfigErrors())

@@ -863,7 +863,7 @@ func TestDiscoverDebugSources(t *testing.T) {
 	require.NoError(t, err)
 
 	// Discover debug sources
-	sources := discoverDebugSources(context.TODO(), []string{"file:" + configPath})
+	sources := discoverDebugSources(t.Context(), []string{"file:" + configPath})
 
 	// Verify all three extensions are discovered
 	assert.Contains(t, sources, "health_check", "health_check should be discovered")
@@ -1090,7 +1090,7 @@ func TestDiscoverDebugSourcesOddEndpoints(t *testing.T) {
 
 	var sources map[string]extensiontypes.OTelFlareSource
 	require.NotPanics(t, func() {
-		sources = discoverDebugSources(context.TODO(), []string{"file:" + configPath})
+		sources = discoverDebugSources(t.Context(), []string{"file:" + configPath})
 	})
 
 	assert.Len(t, sources, 2)

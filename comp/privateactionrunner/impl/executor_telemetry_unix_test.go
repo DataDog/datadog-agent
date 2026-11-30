@@ -76,7 +76,7 @@ func TestExecutorTelemetryLifecycle(t *testing.T) {
 			}
 			err = runner.StartExecutor(t.Context())
 			t.Cleanup(func() {
-				ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+				ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second) //nolint:usetesting
 				defer cancel()
 				require.NoError(t, runner.StopExecutor(ctx))
 			})

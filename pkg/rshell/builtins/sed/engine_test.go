@@ -396,7 +396,7 @@ func TestWriteBackRestoreContextIsBounded(t *testing.T) {
 	callCtx := &builtins.CallContext{WriteRegularFile: write}
 	eng := &engine{}
 
-	err := eng.writeBack(context.Background(), callCtx, "file.txt", []byte("new content"), []byte("old content"), nil)
+	err := eng.writeBack(t.Context(), callCtx, "file.txt", []byte("new content"), []byte("old content"), nil)
 	require.Error(t, err)
 
 	require.Len(t, *ctxs, 2)

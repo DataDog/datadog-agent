@@ -240,14 +240,14 @@ func TestValidateTildeNestedBraceScaling(t *testing.T) {
 func TestValidateTildeBraceSplitWorkLimit(t *testing.T) {
 	prog, err := ParseScript("echo x~"+strings.Repeat("{", maxBraceTildeDepth)+strings.Repeat("$e", 20000), "")
 	require.NoError(t, err)
-	err = validateNode(context.Background(), prog, false)
+	err = validateNode(t.Context(), prog, false)
 	if assert.Error(t, err) {
 		assert.Contains(t, err.Error(), "brace expansion exceeds maximum word complexity")
 	}
 
 	prog, err = ParseScript("echo x~"+strings.Repeat("{", maxBraceTildeDepth)+strings.Repeat("$e", 100), "")
 	require.NoError(t, err)
-	assert.NoError(t, validateNode(context.Background(), prog, false))
+	assert.NoError(t, validateNode(t.Context(), prog, false))
 }
 
 // Brace analysis honours cancellation.

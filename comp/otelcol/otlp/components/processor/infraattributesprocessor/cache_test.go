@@ -10,6 +10,7 @@ import (
 	"errors"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -173,7 +174,11 @@ func newTestMetricsProcessor(t testing.TB, tc types.TaggerClient, cfg *Config, n
 	proc, err := factory.CreateMetrics(t.Context(), processortest.NewNopSettings(Type), cfg, next)
 	require.NoError(t, err)
 	require.NoError(t, proc.Start(t.Context(), nil))
-	t.Cleanup(func() { assert.NoError(t, proc.Shutdown(context.Background())) })
+	t.Cleanup(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second) //nolint:usetesting
+		defer cancel()
+		assert.NoError(t, proc.Shutdown(ctx))
+	})
 	return proc
 }
 

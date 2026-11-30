@@ -8,6 +8,7 @@
 package agentimpl
 
 import (
+	"context"
 	"fmt"
 	"maps"
 	"slices"
@@ -98,7 +99,7 @@ func newIntakeRoutingTestAgent(t *testing.T, routing intakerouting.Component, ov
 		stopped := agent.stopped
 		agent.restartMutex.Unlock()
 		if !stopped {
-			_ = agent.stop(t.Context())
+			_ = agent.stop(context.Background()) //nolint:usetesting
 		}
 		agent.auditor.Stop()
 		logsStatus.Clear()

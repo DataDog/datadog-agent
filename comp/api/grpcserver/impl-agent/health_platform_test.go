@@ -113,13 +113,13 @@ func TestReportHealthIssue_QueueFull(t *testing.T) {
 
 	for _, queueFull := range []error{healthplatformstore.ErrQueueFull, fmt.Errorf("dropped: %w", healthplatformstore.ErrQueueFull)} {
 		srv := serverWithStore(healthplatformmock.New(t, healthplatformmock.WithReportIssueError("test-issue", queueFull)))
-		_, err := srv.ReportHealthIssue(context.Background(), &pb.ReportHealthIssueRequest{Issue: issue})
+		_, err := srv.ReportHealthIssue(t.Context(), &pb.ReportHealthIssueRequest{Issue: issue})
 		require.Error(t, err)
 		assert.Equal(t, codes.ResourceExhausted, status.Code(err), "for %v", queueFull)
 	}
 
 	srv := serverWithStore(healthplatformmock.New(t, healthplatformmock.WithReportIssueError("test-issue", errors.New("store failure"))))
-	_, err := srv.ReportHealthIssue(context.Background(), &pb.ReportHealthIssueRequest{Issue: issue})
+	_, err := srv.ReportHealthIssue(t.Context(), &pb.ReportHealthIssueRequest{Issue: issue})
 	require.Error(t, err)
 	assert.Equal(t, codes.Internal, status.Code(err))
 }

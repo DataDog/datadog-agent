@@ -482,7 +482,7 @@ func TestGetConfigErrors_KubeServices(t *testing.T) {
 				upToDate:       atomic.NewBool(false),
 			}
 
-			configs, err := provider.Collect(context.TODO())
+			configs, err := provider.Collect(t.Context())
 			require.NoError(t, err)
 			require.Len(t, configs, test.expectedNumCollectedConfigs)
 			assert.Equal(t, test.expectedErrorsAfterCollect, provider.GetConfigErrors())

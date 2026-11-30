@@ -65,7 +65,7 @@ func TestPatchDeployment(t *testing.T) {
 
 	// Helpers to read back from the dynamic client
 	getDeploy := func() *unstructured.Unstructured {
-		obj, err := dynamicClient.Resource(deployGVR).Namespace(ns).Get(context.TODO(), name, metav1.GetOptions{})
+		obj, err := dynamicClient.Resource(deployGVR).Namespace(ns).Get(t.Context(), name, metav1.GetOptions{})
 		require.NoError(t, err)
 		return obj
 	}

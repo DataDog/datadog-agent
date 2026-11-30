@@ -599,7 +599,7 @@ func TestProcessEvents(t *testing.T) {
 				return imagesSent.Load() == int32(len(test.expectedImages))
 			}, 1*time.Second, 5*time.Millisecond)
 
-			hname, _ := hostname.Get(context.TODO())
+			hname, _ := hostname.Get(t.Context())
 			for _, expectedImage := range test.expectedImages {
 				encoded, err := proto.Marshal(&model.ContainerImagePayload{
 					Version: "v1",

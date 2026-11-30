@@ -90,7 +90,7 @@ func HTTPPythonServer(t *testing.T, addr string, options Options) *exec.Cmd {
 	require.NoError(t, cmd.Start())
 
 	// Waiting for the server to be ready
-	portCtx, cancelPortCtx := context.WithDeadline(context.Background(), time.Now().Add(time.Second*5))
+	portCtx, cancelPortCtx := context.WithDeadline(t.Context(), time.Now().Add(time.Second*5))
 	rawConnect(portCtx, t, host, port)
 	cancelPortCtx()
 

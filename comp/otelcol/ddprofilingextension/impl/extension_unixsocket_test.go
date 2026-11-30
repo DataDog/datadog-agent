@@ -107,7 +107,11 @@ func TestAgentExtensionUnixSocket(t *testing.T) {
 	require.True(t, e.agentMode, "a non-nil trace agent must still select agent mode")
 
 	require.NoError(t, ext.Start(t.Context(), componenttest.NewNopHost()))
-	t.Cleanup(func() { assert.NoError(t, ext.Shutdown(context.Background())) })
+	t.Cleanup(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second) //nolint:usetesting
+		defer cancel()
+		assert.NoError(t, ext.Shutdown(ctx))
+	})
 
 	assert.Nil(t, e.server, "the local forwarding server must not be started when a socket is configured")
 
@@ -143,7 +147,11 @@ func TestStandaloneExtensionUnixSocket(t *testing.T) {
 	require.NoError(t, err)
 
 	require.NoError(t, ext.Start(t.Context(), componenttest.NewNopHost()))
-	t.Cleanup(func() { assert.NoError(t, ext.Shutdown(context.Background())) })
+	t.Cleanup(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second) //nolint:usetesting
+		defer cancel()
+		assert.NoError(t, ext.Shutdown(ctx))
+	})
 
 	select {
 	case <-got:

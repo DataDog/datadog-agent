@@ -41,7 +41,7 @@ func startServer(t *testing.T, overrides map[string]interface{}) *server {
 	ctx := t.Context()
 	require.NoError(t, s.start(ctx))
 	t.Cleanup(func() {
-		stopCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		stopCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second) //nolint:usetesting
 		defer cancel()
 		require.NoError(t, s.stop(stopCtx))
 	})

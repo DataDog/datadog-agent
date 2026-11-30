@@ -43,7 +43,7 @@ func TestStart(t *testing.T) {
 
 	srv := NewKubeMetadataStreamServer(nil, wmetaMock)
 
-	ctx, cancel := context.WithCancel(context.TODO())
+	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 
 	ch := srv.subscribeToNamespaceEvents("node1")
@@ -1347,7 +1347,7 @@ func TestStartAutoscalers(t *testing.T) {
 
 	srv := NewKubeMetadataStreamServer(nil, wmetaMock)
 
-	ctx, cancel := context.WithCancel(context.TODO())
+	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 
 	ch := srv.subscribeToNamespaceEvents("node1")

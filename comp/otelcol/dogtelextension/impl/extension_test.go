@@ -81,7 +81,7 @@ func TestStart_StandaloneMode_TaggerDisabled(t *testing.T) {
 	err := ext.Start(t.Context(), nil)
 	require.NoError(t, err)
 	assert.Nil(t, ext.taggerServer)
-	t.Cleanup(func() { _ = ext.Shutdown(context.Background()) })
+	t.Cleanup(func() { _ = ext.Shutdown(context.Background()) }) //nolint:usetesting
 }
 
 // TestShutdown_NoTaggerServer verifies Shutdown does not panic when no server is running.
@@ -209,7 +209,7 @@ func TestStart_StandaloneMode_NoopSecretsWarning(t *testing.T) {
 	// Start should succeed; the warning is logged but not fatal.
 	err := ext.Start(t.Context(), nil)
 	require.NoError(t, err)
-	t.Cleanup(func() { _ = ext.Shutdown(context.Background()) })
+	t.Cleanup(func() { _ = ext.Shutdown(context.Background()) }) //nolint:usetesting
 }
 
 // TestLivenessLoop_ExitsOnStop verifies that livenessMetricLoop returns promptly

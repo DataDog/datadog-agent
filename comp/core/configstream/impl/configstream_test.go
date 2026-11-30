@@ -387,7 +387,7 @@ func buildComponent(t *testing.T) (Provides, *configInterceptor) {
 	require.NoError(t, err)
 
 	t.Cleanup(func() {
-		lc.Stop(t.Context())
+		lc.Stop(context.Background()) //nolint:usetesting
 	})
 
 	return provides, config

@@ -8,7 +8,6 @@
 package listeners
 
 import (
-	"context"
 	"fmt"
 	"strings"
 	"testing"
@@ -228,7 +227,7 @@ func newTestListenerWithWait(
 		t,
 		fx.Options(
 			core.MockBundle(),
-			fx.Supply(context.TODO()),
+			fx.Supply(t.Context()),
 			workloadmetafxmock.MockModule(workloadmeta.NewParams()),
 		),
 	)

@@ -7,6 +7,7 @@
 package remoteagentregistryimpl
 
 import (
+	"context"
 	"math"
 	"testing"
 	"time"
@@ -409,7 +410,7 @@ func TestGetTelemetryAuthoritativeEmitter(t *testing.T) {
 			provides, lc, _, telemetryComp, ipcComp := buildComponent(t)
 			require.NoError(t, lc.Start(t.Context()))
 			t.Cleanup(func() {
-				require.NoError(t, lc.Stop(t.Context()))
+				require.NoError(t, lc.Stop(context.Background())) //nolint:usetesting
 			})
 
 			promText := `# HELP authoritative_emitter_metric A remotely emitted metric

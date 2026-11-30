@@ -58,7 +58,7 @@ func testCommandNCM(t *testing.T, rollbackEnabled, lockDatabase bool) {
 		// Simulate a running Agent holding the rollback database open.
 		store, err := ncmstore.Open(dbPath)
 		require.NoError(t, err)
-		t.Cleanup(func() { require.NoError(t, store.Close(context.Background())) })
+		t.Cleanup(func() { require.NoError(t, store.Close(context.Background())) }) //nolint:usetesting
 	}
 	confFilePath := filepath.Join(tempDir, "datadog.yaml")
 	conf := fmt.Sprintf("hostname: test\npython_lazy_loading: true\nrun_path: %q\nnetwork_devices:\n  config_management:\n    rollback:\n      enabled: %t\n", tempDir, rollbackEnabled)

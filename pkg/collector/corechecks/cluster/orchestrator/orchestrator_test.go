@@ -140,7 +140,7 @@ func writeNode(t *testing.T, client *fake.Clientset, version string) {
 			Name:            "another-system-" + version,
 		},
 	}
-	_, err := client.CoreV1().Nodes().Create(context.TODO(), &kubeN, metav1.CreateOptions{})
+	_, err := client.CoreV1().Nodes().Create(t.Context(), &kubeN, metav1.CreateOptions{})
 	assert.NoError(t, err)
 }
 

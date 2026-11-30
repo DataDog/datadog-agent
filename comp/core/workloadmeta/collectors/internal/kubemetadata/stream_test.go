@@ -102,7 +102,7 @@ func TestStreamingProvider_run(t *testing.T) {
 		},
 	})
 
-	ctx, cancel := context.WithCancel(context.TODO())
+	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	go provider.run(ctx)
 
@@ -1204,7 +1204,7 @@ func TestStreamingProvider_isActive(t *testing.T) {
 
 	require.False(t, provider.isActive())
 
-	ctx, cancel := context.WithCancel(context.TODO())
+	ctx, cancel := context.WithCancel(t.Context())
 	provider.start(ctx)
 	require.True(t, provider.isActive())
 
@@ -1233,7 +1233,7 @@ func TestStreamingProvider_isActive_unimplemented(t *testing.T) {
 		wmeta:     wmetaMock,
 	}
 
-	ctx, cancel := context.WithCancel(context.TODO())
+	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	provider.start(ctx)
 

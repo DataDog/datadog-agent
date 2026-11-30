@@ -83,7 +83,7 @@ func TestMetricsWithoutUnits(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			consumer := newTestConsumer()
-			_, err := tr.MapMetrics(context.Background(), gaugeMetricsWithUnit("container.cpu.usage", "{cpu}"), &consumer, nil)
+			_, err := tr.MapMetrics(t.Context(), gaugeMetricsWithUnit("container.cpu.usage", "{cpu}"), &consumer, nil)
 			require.NoError(t, err)
 			require.Len(t, consumer.data.Metrics.TimeSeries, 1)
 			assert.Empty(t, consumer.data.Metrics.TimeSeries[0].Unit)

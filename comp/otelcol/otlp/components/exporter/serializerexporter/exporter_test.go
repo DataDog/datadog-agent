@@ -325,7 +325,11 @@ func newAgentExporter(t *testing.T, rec *metricRecorder, hostTags HostTagsFunc) 
 	exp, err := f.CreateMetrics(ctx, exportertest.NewNopSettings(component.MustNewType("serializer")), cfg)
 	require.NoError(t, err)
 	require.NoError(t, exp.Start(ctx, componenttest.NewNopHost()))
-	t.Cleanup(func() { require.NoError(t, exp.Shutdown(context.Background())) })
+	t.Cleanup(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second) //nolint:usetesting
+		defer cancel()
+		require.NoError(t, exp.Shutdown(ctx))
+	})
 	return exp
 }
 
@@ -1817,7 +1821,7 @@ func initSyncSerializerForTest(t testing.TB, logger *zap.Logger, cfg *ExporterCo
 			return zp, nil
 		}),
 		fx.Provide(func() string {
-			s, err := sourceProvider.Source(context.TODO())
+			s, err := sourceProvider.Source(t.Context())
 			if err != nil {
 				return ""
 			}

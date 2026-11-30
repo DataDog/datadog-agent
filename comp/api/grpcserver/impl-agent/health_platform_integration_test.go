@@ -73,7 +73,7 @@ func TestHealthIssueRPCsDoNotWaitForSlowStore(t *testing.T) {
 		for i := range reports {
 			id := fmt.Sprintf("remote:%d", i)
 			start := time.Now()
-			_, err := srv.ReportHealthIssue(context.Background(), &pb.ReportHealthIssueRequest{
+			_, err := srv.ReportHealthIssue(t.Context(), &pb.ReportHealthIssueRequest{
 				Issue: &healthplatformpayload.Issue{Id: id, IssueName: "remote-test", Title: "Remote issue " + id},
 			})
 			require.NoError(t, err)
@@ -87,7 +87,7 @@ func TestHealthIssueRPCsDoNotWaitForSlowStore(t *testing.T) {
 				}
 				// otherwise the resolution is queued right behind its report, as a remote reporter can send them
 				start = time.Now()
-				_, err = srv.ResolveHealthIssue(context.Background(), &pb.ResolveHealthIssueRequest{IssueId: id})
+				_, err = srv.ResolveHealthIssue(t.Context(), &pb.ResolveHealthIssueRequest{IssueId: id})
 				require.NoError(t, err)
 				require.Zero(t, time.Since(start), "ResolveHealthIssue for %s waited for the store", id)
 			}

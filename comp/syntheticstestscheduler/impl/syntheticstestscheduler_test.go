@@ -56,7 +56,7 @@ func Test_SyntheticsTestScheduler_StartAndStop(t *testing.T) {
 	assert.Nil(t, err)
 	assert.False(t, scheduler.running)
 
-	ctx := context.TODO()
+	ctx := t.Context()
 	err = scheduler.start(ctx)
 	assert.Nil(t, err)
 
@@ -263,7 +263,7 @@ func Test_SyntheticsTestScheduler_Processing(t *testing.T) {
 			defer ctrl.Finish()
 			mockEpForwarder := eventplatformimpl.NewMockEventPlatformForwarder(ctrl)
 
-			ctx := context.TODO()
+			ctx := t.Context()
 			poller := newStubPoller(t, l)
 			scheduler := newSyntheticsTestScheduler(configs, mockEpForwarder, l, &mockHostname{}, timeNowFn, &teststatsd.Client{}, &tracerouteRunner{tc.expectedRunTraceroute}, poller)
 			assert.False(t, scheduler.running)
@@ -318,7 +318,7 @@ func Test_SyntheticsTestScheduler_RunWorker_ProcessesTestCtxAndSendsResult(t *te
 	l, err := utillog.LoggerFromWriterWithMinLevelAndLvlFuncMsgFormat(w, utillog.DebugLvl)
 	assert.Nil(t, err)
 	utillog.SetupLogger(l, "debug")
-	ctx, cancel := context.WithCancel(context.TODO())
+	ctx, cancel := context.WithCancel(t.Context())
 
 	scheduler := &syntheticsTestScheduler{
 		syntheticsTestProcessingChan: make(chan SyntheticsTestCtx, 1),

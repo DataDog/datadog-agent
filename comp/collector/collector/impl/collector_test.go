@@ -182,7 +182,7 @@ func TestFinishedOneTimeChecksKeepDynamicPoolMinimum(t *testing.T) {
 		require.Equal(t, 10, expvars.GetWorkerCount())
 
 		// Workers that exit while the runner stops are not replaced.
-		c.stop(context.TODO())
+		c.stop(t.Context())
 		synctest.Wait()
 		require.Zero(t, expvars.GetWorkerCount())
 	})
@@ -208,7 +208,7 @@ func (suite *CollectorTestSuite) SetupTest() {
 // of the default test configuration.
 func newTestCollector(t *testing.T, overrides map[string]interface{}) *collectorImpl {
 	c := newUnstartedTestCollector(t, overrides)
-	c.start(context.TODO())
+	c.start(t.Context())
 	return c
 }
 

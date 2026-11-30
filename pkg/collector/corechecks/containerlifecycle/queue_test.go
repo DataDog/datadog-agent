@@ -35,7 +35,7 @@ func modelEvents(objIDs ...string) []*model.Event {
 }
 
 func TestSingleQueueAdd(t *testing.T) {
-	hname, _ := hostname.Get(context.TODO())
+	hname, _ := hostname.Get(t.Context())
 	commonChunkSize := 2
 
 	tests := []struct {

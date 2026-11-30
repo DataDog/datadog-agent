@@ -999,7 +999,7 @@ func startHostShell(t *testing.T, env *environments.Kubernetes) string {
 	require.NoError(t, err, "failed to create the host shell pod")
 	t.Cleanup(func() {
 		// t.Context() is canceled before Cleanup functions run, so it cannot be used here.
-		timedContext, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+		timedContext, cancel := context.WithTimeout(context.Background(), 2*time.Minute) //nolint:usetesting
 		defer cancel()
 		_ = client.CoreV1().Pods(hostShellNamespace).Delete(timedContext, pod.Name, metav1.DeleteOptions{})
 	})

@@ -343,7 +343,7 @@ func TestRun_withCollectEvents(t *testing.T) {
 	require.NoError(t, err)
 
 	// Create a new release and check that it creates the appropriate event.
-	_, err = k8sClient.CoreV1().Secrets("default").Create(context.TODO(), secret, metav1.CreateOptions{})
+	_, err = k8sClient.CoreV1().Secrets("default").Create(t.Context(), secret, metav1.CreateOptions{})
 	require.NoError(t, err)
 	require.Eventually(t, func() bool { // Wait until the create event has been processed
 		return len(check.store.getAll(k8sSecrets)) == 1
@@ -375,7 +375,7 @@ func TestRun_withCollectEvents(t *testing.T) {
 	upgradedRel.Version = 2
 	secretUpgradedRel, err := secretForRelease(&upgradedRel, time.Now().Add(10))
 	require.NoError(t, err)
-	_, err = k8sClient.CoreV1().Secrets("default").Create(context.TODO(), secretUpgradedRel, metav1.CreateOptions{})
+	_, err = k8sClient.CoreV1().Secrets("default").Create(t.Context(), secretUpgradedRel, metav1.CreateOptions{})
 	require.NoError(t, err)
 	require.Eventually(t, func() bool { // Wait until the create event has been processed (revision 2 created)
 		return check.store.get("default/my_datadog", 2, k8sSecrets) != nil
@@ -404,9 +404,9 @@ func TestRun_withCollectEvents(t *testing.T) {
 
 	// Delete the release (all revisions) and check that it creates the
 	// appropriate event.
-	err = k8sClient.CoreV1().Secrets("default").Delete(context.TODO(), rel.Name+".1", metav1.DeleteOptions{})
+	err = k8sClient.CoreV1().Secrets("default").Delete(t.Context(), rel.Name+".1", metav1.DeleteOptions{})
 	require.NoError(t, err)
-	err = k8sClient.CoreV1().Secrets("default").Delete(context.TODO(), rel.Name+".2", metav1.DeleteOptions{})
+	err = k8sClient.CoreV1().Secrets("default").Delete(t.Context(), rel.Name+".2", metav1.DeleteOptions{})
 	require.NoError(t, err)
 	require.Eventually(t, func() bool { // Wait until the delete events have been processed (store should be empty)
 		return len(check.store.getAll(k8sSecrets)) == 0
@@ -465,7 +465,7 @@ func TestRun_skipEventForExistingRelease(t *testing.T) {
 	mockedSender.SetupAcceptAll()
 
 	// Create a new release and check that we never send an event for it
-	_, err = k8sClient.CoreV1().Secrets("default").Create(context.TODO(), secret, metav1.CreateOptions{})
+	_, err = k8sClient.CoreV1().Secrets("default").Create(t.Context(), secret, metav1.CreateOptions{})
 	require.NoError(t, err)
 	err = check.CommonConfigure(mockedSender.GetSenderManager(), nil, nil, "", "")
 	require.NoError(t, err)

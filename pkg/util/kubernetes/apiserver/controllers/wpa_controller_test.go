@@ -276,7 +276,7 @@ func TestWPAController(t *testing.T) {
 
 	hctrl.runControllerLoop(stop)
 
-	res, err := wpaClient.Resource(gvrWPA).Namespace(namespace).Get(context.TODO(), wpaName, metav1.GetOptions{})
+	res, err := wpaClient.Resource(gvrWPA).Namespace(namespace).Get(t.Context(), wpaName, metav1.GetOptions{})
 	require.NoError(t, err)
 
 	wpaDecoded := &v1alpha1.WatermarkPodAutoscaler{}
@@ -320,7 +320,7 @@ func TestWPAController(t *testing.T) {
 	}, timeout, frequency)
 
 	retrier := retry.RetryOnConflict(retry.DefaultRetry, func() error {
-		resWPA, errWPA := wpaClient.Resource(gvrWPA).Namespace(namespace).Get(context.TODO(), wpaName, metav1.GetOptions{})
+		resWPA, errWPA := wpaClient.Resource(gvrWPA).Namespace(namespace).Get(t.Context(), wpaName, metav1.GetOptions{})
 		require.NoError(t, errWPA)
 
 		metrics, found, err := unstructured.NestedSlice(resWPA.Object, "spec", "metrics")
@@ -350,7 +350,7 @@ func TestWPAController(t *testing.T) {
 		err = unstructured.SetNestedField(resWPA.Object, annotations["kubectl.kubernetes.io/last-applied-configuration"], "metadata", "annotations", "kubectl.kubernetes.io/last-applied-configuration")
 		require.NoError(t, err)
 
-		res, updateErr := wpaClient.Resource(gvrWPA).Namespace(namespace).Update(context.TODO(), resWPA, metav1.UpdateOptions{})
+		res, updateErr := wpaClient.Resource(gvrWPA).Namespace(namespace).Update(t.Context(), resWPA, metav1.UpdateOptions{})
 		err = UnstructuredIntoWPA(res, wpaDecoded)
 		require.NoError(t, err)
 
@@ -410,7 +410,7 @@ func TestWPAController(t *testing.T) {
 	}, timeout, frequency)
 
 	// Verify that a Delete removes the Data from the Global Store
-	err = wpaClient.Resource(gvrWPA).Namespace(namespace).Delete(context.TODO(), wpaName, metav1.DeleteOptions{})
+	err = wpaClient.Resource(gvrWPA).Namespace(namespace).Delete(t.Context(), wpaName, metav1.DeleteOptions{})
 	require.NoError(t, err)
 	require.EventuallyWithT(t, func(t *assert.CollectT) {
 		storedExternal, err := store.ListAllExternalMetricValues()

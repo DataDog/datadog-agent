@@ -6,7 +6,6 @@
 package helpers
 
 import (
-	"context"
 	"errors"
 	"os"
 	"path/filepath"
@@ -103,7 +102,7 @@ func TestSave(t *testing.T) {
 
 	tmpDir := t.TempDir()
 
-	hostname, err := hostname.Get(context.TODO())
+	hostname, err := hostname.Get(t.Context())
 	if err != nil {
 		hostname = "unknown"
 	}

@@ -8,7 +8,6 @@
 package kubeapiserver
 
 import (
-	"context"
 	"testing"
 	"time"
 
@@ -53,7 +52,7 @@ func testCollectEvent(t *testing.T, createResource func(*fake.Clientset) error, 
 		fx.Provide(func() config.Component {
 			return config.NewMockWithOverrides(t, overrides)
 		}),
-		fx.Supply(context.Background()),
+		fx.Supply(t.Context()),
 		workloadmetafxmock.MockModule(workloadmeta.NewParams()),
 	))
 	reflector, store := newStore(wlm, wlm.GetConfig(), client)
@@ -77,10 +76,10 @@ func testCollectMetadataEvent(t *testing.T, createObjects func() []runtime.Objec
 
 	wlm := fxutil.Test[workloadmetamock.Mock](t, fx.Options(
 		core.MockBundle(),
-		fx.Supply(context.Background()),
+		fx.Supply(t.Context()),
 		workloadmetafxmock.MockModule(workloadmeta.NewParams()),
 	))
-	ctx := context.TODO()
+	ctx := t.Context()
 
 	// Create a fake metadata client to mock API calls.
 	_, err = metadataclient.Resource(gvr).List(ctx, v1.ListOptions{})

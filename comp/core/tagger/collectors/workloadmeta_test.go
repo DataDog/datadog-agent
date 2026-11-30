@@ -4446,7 +4446,7 @@ func TestHandleContainer_IsComplete(t *testing.T) {
 
 			wmeta.Set(&test.container)
 
-			collector := NewWorkloadMetaCollector(context.TODO(), cfg, wmeta, nil)
+			collector := NewWorkloadMetaCollector(t.Context(), cfg, wmeta, nil)
 
 			if test.container.Owner != nil && test.parentInStore {
 				switch test.container.Owner.Kind {
@@ -4631,7 +4631,7 @@ func TestHandleContainer_ImageAnnotationTags_IsComplete(t *testing.T) {
 			wmeta.Set(image)
 			wmeta.Set(&test.container)
 
-			collector := NewWorkloadMetaCollector(context.TODO(), cfg, wmeta, nil)
+			collector := NewWorkloadMetaCollector(t.Context(), cfg, wmeta, nil)
 			collector.initContainerMetaAsTags(nil, nil, imageAnnotationsAsTags)
 
 			// Register the parent's completeness in the collector.
@@ -6201,8 +6201,8 @@ func TestCollectStaticGlobalTags_SetsIsComplete(t *testing.T) {
 	mockConfig := configmock.New(t)
 	tagInfosCh := make(chan []*types.TagInfo, 10)
 
-	wmetaCollector := NewWorkloadMetaCollector(context.TODO(), mockConfig, nil, &fakeProcessor{tagInfosCh})
-	wmetaCollector.collectStaticGlobalTags(context.TODO(), mockConfig)
+	wmetaCollector := NewWorkloadMetaCollector(t.Context(), mockConfig, nil, &fakeProcessor{tagInfosCh})
+	wmetaCollector.collectStaticGlobalTags(t.Context(), mockConfig)
 
 	tagInfos := <-tagInfosCh
 

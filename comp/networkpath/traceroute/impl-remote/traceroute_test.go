@@ -7,7 +7,6 @@ package remoteimpl
 
 import (
 	"bytes"
-	"context"
 	"encoding/json"
 	"io"
 	"net/http"
@@ -374,7 +373,7 @@ func TestGetTracerouteURL(t *testing.T) {
 			hostnameComponent, _ := hostnameinterface.NewMock("test-agent-hostname")
 			rt := &remoteTraceroute{sysprobeClient: mockClient, log: logmock.New(t), hostname: hostnameComponent}
 			_, err := rt.getTracerouteFromSysProbe(
-				context.TODO(),
+				t.Context(),
 				tt.clientID,
 				tt.host,
 				tt.port,

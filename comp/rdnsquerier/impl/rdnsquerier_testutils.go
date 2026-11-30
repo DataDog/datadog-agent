@@ -100,7 +100,7 @@ func testSetup(t *testing.T, overrides map[string]interface{}, start bool, fakeI
 	assert.NoError(t, err)
 	assert.NotNil(t, provides.Comp)
 
-	ctx := context.Background()
+	ctx := t.Context()
 	telemetryMock, ok := telemetryComp.(telemetry.Mock)
 	assert.True(t, ok)
 	ts := testState{lc, provides.Comp, ctx, telemetryMock, logComp}

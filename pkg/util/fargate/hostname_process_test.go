@@ -57,7 +57,7 @@ func TestGetFargateHost(t *testing.T) {
 			true,
 		},
 	} {
-		got, err := getFargateHost(context.TODO(), tc.orch, tc.ecsFunc, tc.eksFunc, tc.ecsManagedInstancesFunc)
+		got, err := getFargateHost(t.Context(), tc.orch, tc.ecsFunc, tc.eksFunc, tc.ecsManagedInstancesFunc)
 		assert.Equal(err != nil, tc.wantErr)
 		assert.Equal(tc.expected, got)
 	}

@@ -1384,7 +1384,7 @@ func TestConcentratorInput(t *testing.T) {
 				cfg.FargateOrchestrator = config.OrchestratorECS
 			}
 			cfg.RareSamplerEnabled = true
-			agent := NewTestAgent(context.TODO(), cfg, telemetry.NewNoopCollector())
+			agent := NewTestAgent(t.Context(), cfg, telemetry.NewNoopCollector())
 			tc.in.Source = agent.Receiver.Stats.GetTagStats(info.Tags{})
 			agent.Process(tc.in)
 			mco := agent.Concentrator.(*mockConcentrator)
@@ -1557,7 +1557,7 @@ func TestConcentratorInputV1(t *testing.T) {
 				cfg.FargateOrchestrator = config.OrchestratorECS
 			}
 			cfg.RareSamplerEnabled = false
-			agent := NewTestAgent(context.TODO(), cfg, telemetry.NewNoopCollector())
+			agent := NewTestAgent(t.Context(), cfg, telemetry.NewNoopCollector())
 			tc.in.Source = agent.Receiver.Stats.GetTagStats(info.Tags{})
 			agent.ProcessV1(tc.in)
 			mco := agent.Concentrator.(*mockConcentrator)
@@ -5386,7 +5386,7 @@ func TestProcessV1ChunkEnvAppVersionOverride(t *testing.T) {
 	cfg := config.New()
 	cfg.Endpoints[0].APIKey = "test"
 	cfg.RareSamplerEnabled = false
-	agent := NewTestAgent(context.TODO(), cfg, telemetry.NewNoopCollector())
+	agent := NewTestAgent(t.Context(), cfg, telemetry.NewNoopCollector())
 
 	strs := idx.NewStringTable()
 	newChunk := func(id uint64, env, version string) *idx.InternalTraceChunk {
@@ -5438,7 +5438,7 @@ func TestProcessV1ConvertedPayloadIgnoresChunkEnvVersionTags(t *testing.T) {
 	cfg := config.New()
 	cfg.Endpoints[0].APIKey = "test"
 	cfg.RareSamplerEnabled = false
-	agent := NewTestAgent(context.TODO(), cfg, telemetry.NewNoopCollector())
+	agent := NewTestAgent(t.Context(), cfg, telemetry.NewNoopCollector())
 
 	legacy := &pb.TracerPayload{
 		Env:        "prod",
@@ -5475,7 +5475,7 @@ func TestProcessV1CanonicalizesChunkEnvVersion(t *testing.T) {
 	cfg := config.New()
 	cfg.Endpoints[0].APIKey = "test"
 	cfg.RareSamplerEnabled = false
-	agent := NewTestAgent(context.TODO(), cfg, telemetry.NewNoopCollector())
+	agent := NewTestAgent(t.Context(), cfg, telemetry.NewNoopCollector())
 
 	strs := idx.NewStringTable()
 	chunk := spansToChunkV1(idx.NewInternalSpan(strs, &idx.Span{SpanID: 1, ServiceRef: strs.Add("a"), NameRef: strs.Add("name"), ResourceRef: strs.Add("resource")}))
@@ -5526,7 +5526,7 @@ func TestProcessV1ChunkEnvNormalizedToEmpty(t *testing.T) {
 	cfg := config.New()
 	cfg.Endpoints[0].APIKey = "test"
 	cfg.RareSamplerEnabled = false
-	agent := NewTestAgent(context.TODO(), cfg, telemetry.NewNoopCollector())
+	agent := NewTestAgent(t.Context(), cfg, telemetry.NewNoopCollector())
 
 	strs := idx.NewStringTable()
 	chunk := spansToChunkV1(idx.NewInternalSpan(strs, &idx.Span{SpanID: 1, ServiceRef: strs.Add("a"), NameRef: strs.Add("name"), ResourceRef: strs.Add("resource")}))

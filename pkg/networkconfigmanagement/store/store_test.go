@@ -32,7 +32,7 @@ func newTestConfigStore(t *testing.T) *configStore {
 	dbPath := filepath.Join(t.TempDir(), "test.db")
 	cs, err := Open(dbPath)
 	require.NoError(t, err)
-	t.Cleanup(func() { cs.Close(context.Background()) })
+	t.Cleanup(func() { cs.Close(context.Background()) }) //nolint:usetesting
 	return cs.(*configStore)
 }
 

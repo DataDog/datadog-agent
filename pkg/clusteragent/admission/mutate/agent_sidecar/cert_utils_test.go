@@ -103,7 +103,7 @@ func TestEnsureCACertConfigMapInNamespace(t *testing.T) {
 			}
 
 			if tt.expectCMData != nil {
-				cm, getErr := fakeClient.CoreV1().ConfigMaps("test-ns").Get(context.TODO(), configMapCAName, metav1.GetOptions{})
+				cm, getErr := fakeClient.CoreV1().ConfigMaps("test-ns").Get(t.Context(), configMapCAName, metav1.GetOptions{})
 				require.NoError(t, getErr)
 				assert.Equal(t, tt.expectCMData, cm.Data)
 			}

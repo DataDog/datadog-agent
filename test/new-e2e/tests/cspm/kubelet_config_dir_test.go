@@ -6,6 +6,7 @@
 package cspm
 
 import (
+	"context"
 	"encoding/json"
 	"testing"
 	"time"
@@ -141,7 +142,7 @@ chmod 0600 /dropins/sub/20-e2e.conf
 	require.NoError(s.T(), err)
 	t := s.T()
 	t.Cleanup(func() {
-		if err := pods.Delete(s.T().Context(), writer.Name, metav1.DeleteOptions{}); err != nil {
+		if err := pods.Delete(context.Background(), writer.Name, metav1.DeleteOptions{}); err != nil { //nolint:usetesting
 			t.Logf("delete pod %s: %v", writer.Name, err)
 		}
 	})

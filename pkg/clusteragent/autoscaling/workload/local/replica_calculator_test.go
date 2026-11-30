@@ -1694,7 +1694,7 @@ func TestCalculateHorizontalRecommendations(t *testing.T) {
 			assert.Len(t, pods, 1)
 
 			// Setup loadstore
-			lStore := loadstore.GetWorkloadMetricStore(context.TODO())
+			lStore := loadstore.GetWorkloadMetricStore(t.Context())
 			entities := make(map[*loadstore.Entity]*loadstore.EntityValue)
 			entity := newEntity("container.cpu.usage", ns, deploymentName, "pod1", "container-name1")
 			entities[entity] = newEntityValue(testTime.Unix()-30, 2.4e8)

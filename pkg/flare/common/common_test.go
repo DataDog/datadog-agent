@@ -48,7 +48,7 @@ func TestGetExpVarFetchesTraceAgentVars(t *testing.T) {
 	})
 
 	fb := flarehelpers.NewFlareBuilderMock(t, true)
-	require.NoError(t, GetExpVar(context.Background(), fb, m.GetClient()))
+	require.NoError(t, GetExpVar(t.Context(), fb, m.GetClient()))
 
 	fb.AssertFileContentMatch("payloads: 7", filepath.Join("expvar", "trace-agent"))
 	assert.Empty(t, authHeader, "no auth token should be sent to /debug/vars")

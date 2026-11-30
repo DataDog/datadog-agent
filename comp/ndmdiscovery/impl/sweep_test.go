@@ -497,7 +497,7 @@ func TestSweepResumesARunInterruptedBeforeItsFirstChunk(t *testing.T) {
 		ConfigDigest: req.Digest,
 	}))
 
-	require.NoError(t, s.sweep(context.Background(), req))
+	require.NoError(t, s.sweep(t.Context(), req))
 
 	runs := reporter.recordedRuns()
 	for _, run := range runs {
@@ -527,7 +527,7 @@ func TestSweepStartsANewRunAfterACompletedOne(t *testing.T) {
 		ConfigDigest: req.Digest,
 	}))
 
-	require.NoError(t, s.sweep(context.Background(), req))
+	require.NoError(t, s.sweep(t.Context(), req))
 
 	runs := reporter.recordedRuns()
 	assert.Equal(t, 1, countRunStatus(runs, metadata.AutodiscoveryRunInProgress))

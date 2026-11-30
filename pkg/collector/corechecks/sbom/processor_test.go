@@ -48,7 +48,7 @@ import (
 )
 
 func TestProcessEvents(t *testing.T) {
-	hname, _ := hostname.Get(context.TODO())
+	hname, _ := hostname.Get(t.Context())
 	sbomGenerationTime := time.Now()
 
 	tests := []struct {
@@ -813,7 +813,7 @@ func TestInUseFlagAccuracy(t *testing.T) {
 	assertSBOMSent := func(t *testing.T, sender *mocksender.MockSender, entity *model.SBOMEntity) {
 		t.Helper()
 
-		hname, _ := hostname.Get(context.TODO())
+		hname, _ := hostname.Get(t.Context())
 		envVarEnv := cfg.GetString("env")
 		encoded, err := proto.Marshal(&model.SBOMPayload{
 			Version:  1,

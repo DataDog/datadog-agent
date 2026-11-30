@@ -87,7 +87,7 @@ clusters:
 			// os.UserHomeDir reads USERPROFILE on Windows.
 			t.Setenv("USERPROFILE", home)
 			action := autoscaling.NewKubernetesAutoscaling().GetAction(verb + "HorizontalPodAutoscaler")
-			output, err := action.Run(context.Background(), generatedActionTask(map[string]interface{}{"namespace": "production", "body": object}), &privateconnection.PrivateCredentials{Tokens: []privateconnection.PrivateCredentialsToken{{Name: "context", Value: "test"}}})
+			output, err := action.Run(t.Context(), generatedActionTask(map[string]interface{}{"namespace": "production", "body": object}), &privateconnection.PrivateCredentials{Tokens: []privateconnection.PrivateCredentialsToken{{Name: "context", Value: "test"}}})
 			require.NoError(t, err)
 			received := <-requests
 			expectedPath := "/apis/autoscaling/v2/namespaces/production/horizontalpodautoscalers"

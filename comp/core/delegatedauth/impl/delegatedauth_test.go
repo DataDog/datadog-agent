@@ -2075,7 +2075,11 @@ func TestAddInstanceWritesFallbackWhenInitialFetchFails(t *testing.T) {
 		AllowAsyncStartup:            true,
 	}
 	comp.clock = clock.NewMock()
-	t.Cleanup(func() { require.NoError(t, comp.stopStartupRecovery(context.Background(), apiKeyConfigKey)) })
+	t.Cleanup(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second) //nolint:usetesting
+		defer cancel()
+		require.NoError(t, comp.stopStartupRecovery(ctx, apiKeyConfigKey))
+	})
 	require.NoError(t, comp.AddInstance(t.Context(), params))
 
 	got := mockConfig.GetStringMapStringSlice("additional_endpoints")
@@ -2435,7 +2439,11 @@ func TestAddInstanceEndpointRegistration(t *testing.T) {
 					clock:             clock.NewMock(),
 				}
 				// don't use t.Context() here because it is cancelled by the test runner.
-				t.Cleanup(func() { require.NoError(t, comp.stopStartupRecovery(context.Background(), params.APIKeyConfigKey)) })
+				t.Cleanup(func() {
+					ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second) //nolint:usetesting
+					defer cancel()
+					require.NoError(t, comp.stopStartupRecovery(ctx, params.APIKeyConfigKey))
+				})
 
 				var oldInstance *authInstance
 				if state != "recovery" {
