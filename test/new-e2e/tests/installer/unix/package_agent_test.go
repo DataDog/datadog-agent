@@ -157,6 +157,87 @@ func (s *packageBaseSuite) assertUnits(state host.State, oldUnits bool) {
 	}
 }
 
+// stopOrderFixture declares a process that logs when it gets SIGTERM and, if drain is set, takes a few seconds to exit.
+// It touches a ready marker once its SIGTERM handler is installed. The handler ignores further SIGTERMs, so a
+// second signal to the process group cannot cut the drain short.
+func stopOrderFixture(name, fixtureDir string, drain bool, after ...string) string {
+	logPath := fixtureDir + "/order.log"
+	onTerm := fmt.Sprintf("trap \"\" TERM; echo %s-term >> %s; ", name, logPath)
+	if drain {
+		onTerm += fmt.Sprintf("sleep 3; echo %s-done >> %s; ", name, logPath)
+	}
+	afterYAML := ""
+	if len(after) > 0 {
+		afterYAML = "after:\n  - " + strings.Join(after, "\n  - ") + "\n"
+	}
+	return fmt.Sprintf(`description: Stop order e2e fixture
+command: /bin/sh
+args:
+  - -c
+  - trap '%sexit 0' TERM; touch %s/%s.ready; while :; do sleep 1; done
+auto_start: true
+stop_timeout: 30
+restart: never
+%s`, onTerm, fixtureDir, name, afterYAML)
+}
+
+// TestProcmgrStopsInDependencyOrder stops the procmgr unit and checks that a dependent finishes
+// draining before its dependency receives SIGTERM, which only holds if systemd signals dd-procmgrd alone.
+func (s *packageAgentSuite) TestProcmgrStopsInDependencyOrder() {
+	s.RunInstallScript("DD_REMOTE_UPDATES=true")
+	defer s.Purge()
+	if !s.host.ProcmgrEnabled() {
+		s.T().Skip("procmgr is not the active service manager")
+	}
+	s.host.WaitForUnitActive(s.T(), procmgrUnit)
+
+	const (
+		fixtureDir = "/var/tmp/procmgr-stop-e2e"
+		logPath    = fixtureDir + "/order.log"
+		baseName   = "e2e-stop-base"
+		depName    = "e2e-stop-dependent"
+		procDir    = "/opt/datadog-packages/datadog-agent/stable/processes.d"
+		procmgrBin = "/opt/datadog-packages/datadog-agent/stable/embedded/bin/dd-procmgr"
+	)
+	remote := s.Env().RemoteHost
+	s.host.Run("sudo install -d -o dd-agent -g dd-agent " + fixtureDir)
+	defer s.host.DeletePath(fixtureDir)
+	defer func() {
+		if !s.T().Failed() {
+			return
+		}
+		for _, command := range []string{
+			"sudo systemctl status " + procmgrUnit + " --no-pager",
+			"sudo journalctl -u " + procmgrUnit + " --no-pager -n 200",
+			"sudo cat " + logPath,
+		} {
+			output, err := remote.Execute(command)
+			s.T().Logf("%s (err: %v):\n%s", command, err, output)
+		}
+	}()
+	defer s.host.Run(fmt.Sprintf("sudo rm -f %[1]s/%[2]s.yaml %[1]s/%[3]s.yaml", procDir, baseName, depName))
+	// The dependent declares `after` on its dependency, so shutdown stops it first.
+	for _, fixture := range []struct{ name, content string }{
+		{baseName, stopOrderFixture(baseName, fixtureDir, false)},
+		{depName, stopOrderFixture(depName, fixtureDir, true, baseName)},
+	} {
+		tmp := path.Join("/tmp", fixture.name+".yaml")
+		s.Require().NoError(s.host.WriteFile(tmp, []byte(fixture.content)))
+		s.host.Run(fmt.Sprintf("sudo install -m 0644 -o dd-agent -g dd-agent %s %s/%s.yaml && rm -f %s", tmp, procDir, fixture.name, tmp))
+	}
+	s.host.Run("sudo -u dd-agent " + procmgrBin + " reload")
+	s.host.WaitForProcessesRunning(s.T(), baseName, depName)
+	// Running only means the shell was spawned. Wait for it to install its SIGTERM handler.
+	s.host.WaitForFileExists(false, fixtureDir+"/"+baseName+".ready", fixtureDir+"/"+depName+".ready")
+
+	s.host.Run("sudo systemctl stop " + procmgrUnit)
+
+	output, err := remote.Execute("sudo cat " + logPath)
+	s.Require().NoError(err, "expected the stop order log at %s", logPath)
+	assert.Equal(s.T(), []string{depName + "-term", depName + "-done", baseName + "-term"}, strings.Fields(output),
+		"the dependent must finish draining before its dependency receives SIGTERM")
+}
+
 func (s *packageAgentSuite) TestExperimentTimeout() {
 	s.RunInstallScript("DD_REMOTE_UPDATES=true")
 	defer s.Purge()
