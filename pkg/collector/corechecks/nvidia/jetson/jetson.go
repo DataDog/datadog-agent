@@ -11,6 +11,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"regexp"
@@ -39,6 +40,8 @@ const (
 	tegraStatsInterval = 500 * time.Millisecond
 	// The grace period for sudo to clean up after the sampling deadline.
 	tegraStatsWaitDelay = time.Second
+	// The bound for the privileged `tegrastats --stop` fallback.
+	tegraStatsStopTimeout = time.Second
 
 	kb = 1024
 	mb = kb * 1024
@@ -157,12 +160,43 @@ func sudoTegraStatsCommand(ctx context.Context, sudoPath, binary string, args []
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	// Killing sudo outright can leave tegrastats running with the output pipe open.
 	// Let sudo forward SIGTERM to the privileged command instead.
-	cmd.Cancel = func() error { return cmd.Process.Signal(syscall.SIGTERM) }
+	cmd.Cancel = func() error {
+		return stopTegraStats(
+			func() error { return cmd.Process.Signal(syscall.SIGTERM) },
+			func() error { return runSudoTegraStatsStop(sudoPath, binary) },
+		)
+	}
 	// Bound the wait on inherited output pipes if sudo exits or can be killed.
-	// If sudo execs tegrastats directly (use_pty, pam_session and pam_setcred all
-	// disabled), we cannot signal it. We rely on it dying of SIGPIPE once stdout closes.
 	cmd.WaitDelay = tegraStatsWaitDelay
 	return cmd
+}
+
+// stopTegraStats signals sudo to stop tegrastats. When sudo execs tegrastats directly
+// (use_pty, pam_session and pam_setcred all disabled), the process is root-owned and
+// the signal is not permitted, so fall back to a privileged `tegrastats --stop`.
+func stopTegraStats(signal, privilegedStop func() error) error {
+	err := signal()
+	if !errors.Is(err, os.ErrPermission) {
+		return err
+	}
+	if stopErr := privilegedStop(); stopErr != nil {
+		log.Debugf("tegrastats could not be stopped: %v, %v", err, stopErr)
+		return err
+	}
+	return nil
+}
+
+// sudoTegraStatsStopCommand stops running tegrastats instances as root. A sudoers rule
+// for the tegrastats binary without arguments allows --stop as well.
+func sudoTegraStatsStopCommand(ctx context.Context, sudoPath, binary string) *exec.Cmd {
+	return exec.CommandContext(ctx, sudoPath, "-n", binary, "--stop")
+}
+
+func runSudoTegraStatsStop(sudoPath, binary string) error {
+	// The sampling context is already done when this runs, so use a fresh bound.
+	ctx, cancel := context.WithTimeout(context.Background(), tegraStatsStopTimeout)
+	defer cancel()
+	return sudoTegraStatsStopCommand(ctx, sudoPath, binary).Run()
 }
 
 // runCommand executes the tegrastats command, optionally with sudo.

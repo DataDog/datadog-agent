@@ -126,6 +126,44 @@ func TestSudoTegraStatsCommand(t *testing.T) {
 	assert.Equal(t, tegraStatsWaitDelay, cmd.WaitDelay)
 }
 
+func TestSudoTegraStatsStopCommand(t *testing.T) {
+	cmd := sudoTegraStatsStopCommand(context.Background(), "sudo", defaultTegraStatsPath)
+	assert.Equal(t, []string{"sudo", "-n", defaultTegraStatsPath, "--stop"}, cmd.Args)
+}
+
+func TestStopTegraStats(t *testing.T) {
+	// What os.Process.Signal returns when sudo exec'd root-owned tegrastats directly.
+	notPermitted := os.NewSyscallError("pidfd_send_signal", syscall.EPERM)
+	stopFailed := errors.New("sudo: a password is required")
+
+	for _, tc := range []struct {
+		name      string
+		signalErr error
+		stopErr   error
+		wantStop  bool
+		wantErr   error
+	}{
+		{name: "sudo relays the signal", wantStop: false},
+		{name: "process already done", signalErr: os.ErrProcessDone, wantStop: false, wantErr: os.ErrProcessDone},
+		{name: "direct exec, privileged stop succeeds", signalErr: notPermitted, wantStop: true},
+		{name: "direct exec, privileged stop fails", signalErr: notPermitted, stopErr: stopFailed, wantStop: true, wantErr: notPermitted},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			stopped := false
+			err := stopTegraStats(
+				func() error { return tc.signalErr },
+				func() error { stopped = true; return tc.stopErr },
+			)
+			assert.Equal(t, tc.wantStop, stopped)
+			if tc.wantErr == nil {
+				assert.NoError(t, err)
+			} else {
+				assert.ErrorIs(t, err, tc.wantErr)
+			}
+		})
+	}
+}
+
 func TestSudoTegraStatsCancellation(t *testing.T) {
 	for _, tc := range []struct {
 		name         string
