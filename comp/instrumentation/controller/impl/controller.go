@@ -76,12 +76,18 @@ func (c *controller) Run(ctx context.Context) {
 		log.Errorf("Failed to wait for DatadogInstrumentation caches to sync")
 		return
 	}
-	go c.worker(ctx)
+	workerDone := make(chan struct{})
+	go func() {
+		defer close(workerDone)
+		c.worker(ctx)
+	}()
 
 	log.Infof("Started DatadogInstrumentation Controller (cache sync finished)")
 	<-ctx.Done()
 	log.Infof("Stopping DatadogInstrumentation Controller")
 	c.workqueue.ShutDown()
+	// Wait for the in-flight reconcile so stopping the component leaves no handler running.
+	<-workerDone
 }
 
 func (c *controller) worker(ctx context.Context) {

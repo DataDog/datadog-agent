@@ -8,26 +8,12 @@
 // Package controller defines the DatadogInstrumentation reconciliation component.
 package controller
 
-import (
-	"context"
-
-	"k8s.io/client-go/dynamic"
-	"k8s.io/client-go/dynamic/dynamicinformer"
-)
-
 // team: container-platform
 
 // Component dispatches DatadogInstrumentation events to product handlers.
-type Component interface {
-	// Start registers the informer and starts reconciliation in the background.
-	// Call it once, after the CRD is available, before starting the informer factory.
-	// The caller starts the informer factory and cancels ctx to stop reconciliation.
-	Start(ctx context.Context, params Params) error
-}
-
-// Params binds the controller to the initialized Kubernetes clients and leadership state.
-type Params struct {
-	StatusClient    dynamic.Interface
-	InformerFactory dynamicinformer.DynamicSharedInformerFactory
-	IsLeader        func() bool
-}
+//
+// It has no methods: it owns its whole lifecycle. On Fx start it waits in the
+// background for the Kubernetes API client and the DatadogInstrumentation CRD,
+// then starts its informer and reconciliation loop. On Fx stop it cancels that
+// work and waits for it to return.
+type Component interface{}

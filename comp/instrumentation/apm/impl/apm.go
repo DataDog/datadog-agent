@@ -49,11 +49,14 @@ type Requires struct {
 // Provides exposes the apm handler component.
 type Provides struct {
 	Comp apm.Component
+	// Handler registers this handler with the controller and admission webhook.
+	Handler instrumentation.Handler `group:"instrumentation_handlers"`
 }
 
 // NewComponent constructs the apm handler.
 func NewComponent(reqs Requires) Provides {
-	return Provides{Comp: &apmHandler{apmStore: reqs.APMTargetStore}}
+	h := &apmHandler{apmStore: reqs.APMTargetStore}
+	return Provides{Comp: h, Handler: h}
 }
 
 // Name returns the unique handler name.

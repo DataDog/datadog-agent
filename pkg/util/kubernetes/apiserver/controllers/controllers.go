@@ -25,7 +25,6 @@ import (
 
 	datadogclient "github.com/DataDog/datadog-agent/comp/autoscaling/datadogclient/def"
 	workloadmeta "github.com/DataDog/datadog-agent/comp/core/workloadmeta/def"
-	instrumentationcontroller "github.com/DataDog/datadog-agent/comp/instrumentation/controller/def"
 	pkgconfigsetup "github.com/DataDog/datadog-agent/pkg/config/setup"
 	"github.com/DataDog/datadog-agent/pkg/util/kubernetes/apiserver"
 	"github.com/DataDog/datadog-agent/pkg/util/log"
@@ -74,10 +73,6 @@ var controllerCatalog = map[controllerName]controllerFuncs{
 		},
 		registerCRDInformer,
 	},
-	instrumentationControllerName: {
-		func() bool { return pkgconfigsetup.Datadog().GetBool("instrumentation_crd_controller.enabled") },
-		startDatadogInstrumentationController,
-	},
 }
 
 // ControllerContext holds all the attributes needed by the controllers
@@ -91,7 +86,6 @@ type ControllerContext struct {
 	DynamicInformerFactory      dynamicinformer.DynamicSharedInformerFactory
 	Client                      kubernetes.Interface
 	IsLeaderFunc                func() bool
-	InstrumentationController   instrumentationcontroller.Component
 	EventRecorder               record.EventRecorder
 	WorkloadMeta                workloadmeta.Component
 	DatadogClient               option.Option[datadogclient.Component]

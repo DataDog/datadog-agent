@@ -6,7 +6,9 @@ go_library(
     importpath = "github.com/DataDog/datadog-agent/comp/instrumentation/controller/fx",
     visibility = ["//visibility:public"],
     deps = [
+        "//comp/instrumentation/controller/def",
         "//comp/instrumentation/controller/impl",
         "//pkg/util/fxutil",
+        "@org_uber_go_fx//:fx",
     ],
 )
