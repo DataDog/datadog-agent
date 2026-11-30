@@ -1,42 +1,56 @@
 # SPDX-FileCopyrightText: 2026-present Datadog, Inc. <dev@datadoghq.com>
 #
 # SPDX-License-Identifier: MIT
-"""Select manual jobs, play them, and report the result in a form scripts and agents can read."""
+"""Select jobs, start them and the manual jobs they need, and wait until all are started.
+
+ddci-api only lists a manual job once the jobs it `needs` are done, and does not list jobs that have
+not started yet at all. So each selected job is tracked by its configuration name, and its `needs`
+come from the local GitLab configuration (see `gitlab_config`).
+"""
 
 from __future__ import annotations
 
 import fnmatch
+import time
+from collections import defaultdict
 from collections.abc import Callable, Iterable
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass
 from enum import IntEnum
 from typing import Protocol
 
-from ci_trigger.ddci import DdciRequest, ManualJob, ManualJobList
+from ci_trigger.ddci import DdciClient, DdciRequest, ExecutedTask, ManualJob, ManualJobList
+from ci_trigger.gitlab_config import GitlabConfig, base_job_name
 from ci_trigger.http import CiApiError, CiAuthError
 
 FINISHED_REQUEST_STATUSES = frozenset({"SUCCESS", "FAILED", "FAILURE", "CANCELED", "CANCELLED", "SKIPPED", "ERROR"})
+ACTIVE_TASK_STATUSES = frozenset({"RUNNING", "PENDING", "CREATED", "SCHEDULED", "QUEUED", "WAITING", "PREPARING"})
+FAILED_TASK_STATUSES = frozenset({"FAILED", "FAILURE", "CANCELED", "CANCELLED", "ERROR"})
+# Consecutive polls with nothing left to wait on before a selected job is declared absent from the pipeline.
+ABSENT_AFTER_IDLE_ROUNDS = 2
 
 
 class ExitCode(IntEnum):
     OK = 0
     USAGE = 1
-    # Some selected jobs are not playable yet (their pipeline is still running); re-run later.
+    # Some selected jobs are not started yet (--no-wait, or the timeout was hit); re-run later.
     PENDING = 2
     # ddtool/ddci-api failure, or ddci-api returned a partial job list.
     UNAVAILABLE = 3
-    # Some selection matched no manual job on a pipeline that has finished.
+    # A selection matches no job of the configuration, or a selected job is not on this pipeline.
     NO_MATCH = 4
-    # ddci-api refused or failed to play at least one job.
+    # ddci-api refused or failed to start at least one job.
     PLAY_FAILED = 5
+    # A job needed by a selected job failed, so the selected job cannot run.
+    BLOCKED = 6
+
+
+class Starter(Protocol):
+    def play(self, request_id: str, job: ManualJob) -> None: ...
 
 
 def glob_match(name: str, pattern: str) -> bool:
     """`*` and `?` are wildcards; brackets are literal, since job names contain them (`job: [ubuntu_22.04, *]`)."""
     return fnmatch.fnmatchcase(name, pattern.replace("[", "[[]"))
-
-
-class Starter(Protocol):
-    def play(self, request_id: str, job: ManualJob) -> None: ...
 
 
 @dataclass(frozen=True)
@@ -46,9 +60,10 @@ class Selector:
     mode: str
     value: str
 
-    def matches(self, job: ManualJob) -> bool:
+    def matches_name(self, name: str) -> bool:
+        """Match a pipeline job name (`job: [matrix values]`) or a configuration job name."""
         if self.mode == "job":
-            return glob_match(job.name, self.value)
+            return glob_match(name, self.value)
         raise ValueError(f"unsupported selection mode {self.mode!r}")
 
     def __str__(self) -> str:
@@ -56,109 +71,275 @@ class Selector:
 
 
 @dataclass
-class PlannedJob:
+class StartedJob:
     name: str
     stage: str
     native_id: str
-    engine: str
-    selected_by: list[str]
-    project_path: str = ""
-    # planned -> played | failed | not_attempted (stays planned on --dry-run)
-    state: str = "planned"
+    # "selected" or "dependency" (a manual job a selected job needs)
+    role: str
+    # played | failed | would_play (dry run)
+    state: str
     error: str = ""
 
 
 @dataclass
-class Plan:
+class Target:
+    """A configuration job selected by at least one selector."""
+
+    name: str
+    selectors: list[Selector]
+    # waiting | started | would_start (dry run) | already_started | blocked | absent | failed
+    state: str = "waiting"
+    reason: str = ""
+    idle_rounds: int = 0
+
+    @property
+    def done(self) -> bool:
+        return self.state != "waiting"
+
+    def matches(self, pipeline_job_name: str) -> bool:
+        return base_job_name(pipeline_job_name) == self.name and any(
+            s.matches_name(pipeline_job_name) or s.matches_name(self.name) for s in self.selectors
+        )
+
+
+@dataclass
+class Snapshot:
     request: DdciRequest
-    jobs: list[PlannedJob] = field(default_factory=list)
-    unmatched: list[str] = field(default_factory=list)
-    is_partial: bool = False
-    # Set when starting jobs stopped on an authorization error; later jobs were not attempted.
-    auth_error: str = ""
+    manual: ManualJobList
+    executed: dict[str, ExecutedTask]
 
     @property
     def request_finished(self) -> bool:
         return self.request.status.upper() in FINISHED_REQUEST_STATUSES
 
+
+class Trigger:
+    def __init__(
+        self,
+        client: DdciClient,
+        config: GitlabConfig,
+        selectors: Iterable[Selector],
+        *,
+        dry_run: bool = False,
+        starter: Starter | None = None,
+        on_event: Callable[[str, str], None] | None = None,
+    ):
+        self.client = client
+        # Starts jobs; the command passes a `gitlab.JobStarter`. Defaults to the ddci-api client.
+        self.starter = starter or client
+        self.config = config
+        self.selectors = list(selectors)
+        self.dry_run = dry_run
+        self._on_event = on_event or (lambda kind, text: None)
+        self.started: list[StartedJob] = []
+        self._played_ids: set[str] = set()
+        # Configuration names of the jobs started (or that would be, on a dry run), until ddci-api reports them.
+        self._played_bases: set[str] = set()
+        self.is_partial = False
+        # Set when a job start fails on authorization: nothing else is started, results are kept.
+        self.auth_error = ""
+        self.submission_pending = False
+        self.request: DdciRequest | None = None
+
+        by_job: dict[str, list[Selector]] = defaultdict(list)
+        self.unmatched: list[str] = []
+        for selector in self.selectors:
+            jobs = [name for name in config.job_names if selector.matches_name(name)]
+            # A pattern on a matrix instance (`job: [ubuntu_22.04*`) matches no configuration name.
+            if not jobs and selector.mode == "job":
+                prefix = base_job_name(selector.value)
+                jobs = [name for name in config.job_names if glob_match(name, prefix)]
+            if not jobs:
+                self.unmatched.append(str(selector))
+            for name in jobs:
+                by_job[name].append(selector)
+        self.targets = [Target(name, sels) for name, sels in sorted(by_job.items())]
+
+    # -- one poll ---------------------------------------------------------------
+
+    def step(self, snapshot: Snapshot) -> None:
+        self.request = snapshot.request
+        self.submission_pending = snapshot.manual.submission_pending
+        if self.submission_pending:
+            # The pipeline is still being created: its jobs are not listed yet, nothing to decide.
+            for target in self.targets:
+                if not target.done:
+                    target.reason = "the pipeline is still being created"
+            return
+        # Sticky: a job marked started from a partial list may have had other matching instances missing.
+        self.is_partial = self.is_partial or snapshot.manual.is_partial
+        manual_by_base: dict[str, list[ManualJob]] = defaultdict(list)
+        for job in snapshot.manual.jobs:
+            if job.native_id not in self._played_ids:
+                manual_by_base[base_job_name(job.name)].append(job)
+        executed_by_base: dict[str, list[ExecutedTask]] = defaultdict(list)
+        for task in snapshot.executed.values():
+            executed_by_base[base_job_name(task.name)].append(task)
+
+        memo: dict[str, str] = {}
+        for target in self.targets:
+            if target.done:
+                continue
+            instances = [j for j in manual_by_base.get(target.name, []) if target.matches(j.name)]
+            if instances:
+                failed = [self._play(j, "selected") for j in instances]
+                target.state = "failed" if any(failed) else ("would_start" if self.dry_run else "started")
+                if any(failed):
+                    target.reason = "ddci-api did not start it"
+                continue
+            if any(target.matches(t.name) for t in executed_by_base.get(target.name, [])):
+                target.state = "already_started"
+                continue
+            status, reason = self._unblock(target.name, manual_by_base, executed_by_base, snapshot, memo, ())
+            if status == "blocked":
+                target.state, target.reason = "blocked", reason
+            elif status == "idle":
+                target.idle_rounds += 1
+                if target.idle_rounds >= ABSENT_AFTER_IDLE_ROUNDS:
+                    target.state, target.reason = "absent", "not on this pipeline (excluded by its rules)"
+            else:
+                target.idle_rounds = 0
+                target.reason = reason
+
+    def _unblock(self, name, manual_by_base, executed_by_base, snapshot, memo, stack) -> tuple[str, str]:
+        """Start the manual jobs `name` needs. Returns (waiting | blocked | idle, reason)."""
+        if name in memo:
+            return memo[name], ""
+        if name in stack or name not in self.config.raw:
+            return "idle", ""
+        needs = self.config.needs(name)
+        if needs is None:
+            # No `needs:`: the job waits for every earlier stage.
+            result = ("idle", "") if snapshot.request_finished else ("waiting", "waiting for earlier stages")
+            memo[name] = result[0]
+            return result
+        waiting_on: list[str] = []
+        for need in needs:
+            manual = manual_by_base.get(need.job, [])
+            executed = executed_by_base.get(need.job, [])
+            if manual:
+                for job in manual:
+                    self._play(job, "dependency")
+                waiting_on.append(need.job)
+            elif executed:
+                if any(t.status.upper() in ACTIVE_TASK_STATUSES for t in executed):
+                    waiting_on.append(need.job)
+                elif any(t.status.upper() in FAILED_TASK_STATUSES and not t.allow_failure for t in executed):
+                    memo[name] = "blocked"
+                    return "blocked", f"needs {need.job}, which failed"
+            elif need.job in self._played_bases:
+                # Started by us, not reported as running yet.
+                waiting_on.append(need.job)
+            else:
+                status, reason = self._unblock(
+                    need.job, manual_by_base, executed_by_base, snapshot, memo, (*stack, name)
+                )
+                if status == "blocked":
+                    memo[name] = "blocked"
+                    return "blocked", reason
+                if status == "waiting":
+                    waiting_on.append(need.job)
+        status = "waiting" if waiting_on else "idle"
+        memo[name] = status
+        return status, f"waiting for {', '.join(sorted(set(waiting_on)))}" if waiting_on else ""
+
+    def _play(self, job: ManualJob, role: str) -> bool:
+        """Start one job; returns True when it failed. Never retried: a lost response must not start it twice."""
+        if self.auth_error:
+            # The next plays would fail the same way.
+            return True
+        self._played_ids.add(job.native_id)
+        self._played_bases.add(base_job_name(job.name))
+        started = StartedJob(name=job.name, stage=job.stage, native_id=job.native_id, role=role, state="would_play")
+        self.started.append(started)
+        if self.dry_run:
+            self._on_event("would_play", f"{job.name} ({role})")
+            return False
+        try:
+            self.starter.play(self.request.id, job)
+            started.state = "played"
+            self._on_event("played", f"{job.name} ({role})")
+            return False
+        except CiAuthError as e:
+            started.state, started.error = "failed", str(e)
+            self.auth_error = str(e)
+            self._on_event("failed", f"{job.name}: {e}")
+            return True
+        except CiApiError as e:
+            started.state, started.error = "failed", str(e)
+            self._on_event("failed", f"{job.name}: {e}")
+            return True
+
+    # -- loop -------------------------------------------------------------------
+
+    @property
+    def done(self) -> bool:
+        return all(t.done for t in self.targets)
+
+    def snapshot(self, request: DdciRequest) -> Snapshot:
+        return Snapshot(
+            request=request,
+            manual=self.client.get_manual_jobs(request.id),
+            executed=self.client.get_executed_tasks(request.id),
+        )
+
+    def run(
+        self,
+        refresh_request: Callable[[], DdciRequest],
+        *,
+        wait: bool,
+        timeout: float,
+        interval: float,
+        sleep: Callable[[float], None] = time.sleep,
+        clock: Callable[[], float] = time.monotonic,
+    ) -> None:
+        deadline = clock() + timeout
+        request = refresh_request()
+        while True:
+            self.step(self.snapshot(request))
+            if self.done or self.auth_error or not wait or self.dry_run or clock() + interval > deadline:
+                return
+            waiting = [t for t in self.targets if not t.done]
+            self._on_event("waiting", f"{len(waiting)} job(s) not started yet; next check in {int(interval)}s")
+            sleep(interval)
+            request = refresh_request()
+
+    # -- result -----------------------------------------------------------------
+
     def exit_code(self) -> ExitCode:
         if self.auth_error:
             return ExitCode.UNAVAILABLE
-        if any(job.state == "failed" for job in self.jobs):
+        states = {t.state for t in self.targets}
+        if "failed" in states or any(j.state == "failed" for j in self.started):
             return ExitCode.PLAY_FAILED
-        # A partial list can miss jobs a selector would match, even when it matched others.
         if self.is_partial:
             return ExitCode.UNAVAILABLE
-        if self.unmatched:
-            return ExitCode.NO_MATCH if self.request_finished else ExitCode.PENDING
-        if not self.jobs:
+        if self.submission_pending:
+            return ExitCode.PENDING
+        if "blocked" in states:
+            return ExitCode.BLOCKED
+        if self.unmatched or "absent" in states or not self.targets:
             return ExitCode.NO_MATCH
+        if "waiting" in states:
+            return ExitCode.PENDING
         return ExitCode.OK
 
     def to_dict(self) -> dict:
         return {
-            "request": asdict(self.request),
+            "request": asdict(self.request) if self.request else None,
             "is_partial": self.is_partial,
-            "jobs": [asdict(job) for job in self.jobs],
+            "submission_pending": self.submission_pending,
+            "dry_run": self.dry_run,
+            "selected": [
+                {"job": t.name, "state": t.state, "reason": t.reason, "selected_by": [str(s) for s in t.selectors]}
+                for t in self.targets
+            ],
+            "started": [asdict(j) for j in self.started],
             "unmatched": self.unmatched,
             "error": self.auth_error,
             "exit_code": int(self.exit_code()),
         }
-
-
-def build_plan(request: DdciRequest, manual: ManualJobList, selectors: Iterable[Selector]) -> Plan:
-    selectors = list(selectors)
-    plan = Plan(request=request, is_partial=manual.is_partial)
-    matched_selectors: set[Selector] = set()
-    for job in sorted(manual.jobs, key=lambda j: (j.stage, j.name)):
-        selected_by = [s for s in selectors if s.matches(job)]
-        if not selected_by:
-            continue
-        matched_selectors.update(selected_by)
-        plan.jobs.append(
-            PlannedJob(
-                name=job.name,
-                stage=job.stage,
-                native_id=job.native_id,
-                engine=job.engine,
-                selected_by=[str(s) for s in selected_by],
-                project_path=job.project_path,
-            )
-        )
-    plan.unmatched = [str(s) for s in selectors if s not in matched_selectors]
-    return plan
-
-
-def execute_plan(starter: Starter, plan: Plan, on_progress: Callable[[PlannedJob], None] | None = None) -> Plan:
-    """Play each planned job once. A failed play is recorded, never retried.
-
-    An authorization error stops the run, since the next plays would fail the same way: the remaining jobs
-    are marked `not_attempted`, and every job keeps its result so the caller can still report them.
-    """
-    for planned in plan.jobs:
-        if plan.auth_error:
-            planned.state = "not_attempted"
-            continue
-        job = ManualJob(
-            engine=planned.engine,
-            native_id=planned.native_id,
-            name=planned.name,
-            stage=planned.stage,
-            status="manual",
-            project_path=planned.project_path,
-        )
-        try:
-            starter.play(plan.request.id, job)
-            planned.state = "played"
-        except CiAuthError as e:
-            planned.state, planned.error = "failed", str(e)
-            plan.auth_error = str(e)
-        except CiApiError as e:
-            planned.state = "failed"
-            planned.error = str(e)
-        if on_progress:
-            on_progress(planned)
-    return plan
 
 
 def select_request(requests: list[DdciRequest]) -> DdciRequest | None:
