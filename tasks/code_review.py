@@ -12,7 +12,7 @@ from tasks.libs.common.utils import get_repo_root
 @task(
     help={
         "base": "Base branch or ref to review against. Defaults to the repository default branch.",
-        "provider": "Review provider to run: codex, claude, gemini, all, or auto (the first available one other than the AI agent running this). Default: codex.",
+        "provider": "Review provider to run: codex, claude, gemini, all, or auto (the first available one other than the AI agent running this). Default: auto.",
         "extra-prompt": "Additional instructions appended to the generated code review prompt.",
         "override-prompt": "Full prompt override. Cannot be combined with --extra-prompt.",
     }
@@ -20,7 +20,7 @@ from tasks.libs.common.utils import get_repo_root
 def run(
     ctx,
     base: str | None = None,
-    provider: str = "codex",
+    provider: str = "auto",
     extra_prompt: str | None = None,
     override_prompt: str | None = None,
 ) -> None:

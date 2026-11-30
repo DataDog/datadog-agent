@@ -27,7 +27,7 @@ Create a pull request for the current branch following the Datadog Agent contrib
 4. **Read the PR template** from `.github/PULL_REQUEST_TEMPLATE.md`
 5. **Local code review**: run this in the background (e.g. `run_in_background: true` in Claude Code), and do step 6 meanwhile:
    ```bash
-   dda review --provider auto
+   dda review
    ```
    It detects which agent you are and reviews with the first available other provider, with the same prompt as the PR `Code review` workflow. If it detects you wrongly, name the reviewer instead, e.g. `dda review --provider codex` when you are Claude Code.
    - **Exit 0**: show the findings and the reviewer with the draft in step 8. Fix findings before opening the PR only if the user asks.

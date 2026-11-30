@@ -2,7 +2,7 @@
 
 ## Reviewers
 
-`dda review --provider auto` skips the agent it detects from the environment (`CLAUDECODE` for Claude Code, `CODEX_*` for Codex, `GEMINI_CLI` for Gemini CLI) and tries, in order, until a review succeeds:
+`dda review` (by default `--provider auto`) skips the agent it detects from the environment (`CLAUDECODE` for Claude Code, `CODEX_*` for Codex, `GEMINI_CLI` for Gemini CLI) and tries, in order, until a review succeeds:
 
 1. `codex` on the host, the same provider as CI
 2. `claude` on the host
