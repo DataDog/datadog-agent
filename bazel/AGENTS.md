@@ -1279,7 +1279,9 @@ The eBPF target arch (x86_64 or aarch64) always comes from the target platform, 
 or the host. To stage objects for another arch, run `//pkg/ebpf:install_object_files_{arm64,x86_64}`
 (also `_baloum` and `install_debug_object_files`) instead of passing `--platforms` to the plain
 install: `--platforms` would build the installer for that arch too, which cannot run on this host.
-`ebpf_pkg_install` generates these variants.
+`ebpf_pkg_install` generates these variants. On an arm64 host, `install_object_files_x86_64` and
+`install_object_files_baloum_x86_64` fail at analysis: they include the native
+`detect-seccomp-bug` helper, which needs an x86_64 C toolchain.
 
 Key Bazel macros:
 - `ebpf_prog` / `ebpf_program_suite` (`bazel/rules/ebpf/ebpf.bzl`) — compile `.c` → `.o`
