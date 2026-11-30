@@ -49,14 +49,17 @@ type Requires struct {
 // Provides exposes the checks handler component.
 type Provides struct {
 	Comp checks.Component
+	// Handler registers this handler with the controller and admission webhook.
+	Handler instrumentation.Handler `group:"instrumentation_handlers"`
 }
 
 // NewComponent constructs the checks handler.
 func NewComponent(reqs Requires) Provides {
-	return Provides{Comp: &checksHandler{
+	h := &checksHandler{
 		checkStore:    reqs.CheckStore,
 		templateStore: reqs.ServiceCheckTemplateStore,
-	}}
+	}
+	return Provides{Comp: h, Handler: h}
 }
 
 // SetServiceTargetEnabled configures Service target support before the handler is used.

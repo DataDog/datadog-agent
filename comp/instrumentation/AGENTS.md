@@ -79,18 +79,26 @@ The core imports nothing product-specific: only the CRD type, client-go, and
 ### `comp/instrumentation/` components
 
 `controller/`, `checks/`, `logs/`, and `apm/` each follow the `def`/`fx`/`impl`
-pattern. `bundle.go` provides the shared stores and the ordered handler slice
-(checks, logs, APM). Both reconciliation and admission use these same instances.
+pattern. Each handler module registers itself in the `instrumentation_handlers` Fx
+value group; the controller consumes the group directly, and `bundle.go` exposes it
+as `common.Handlers` for the admission webhook. Both consumers sort handlers by
+`Name()` because Fx does not guarantee group order. `bundle.go` also provides the
+shared stores and `common.LeaderChecker`. Both reconciliation and admission use these
+same instances.
 `common/` contains the shared check, service-template, and APM stores, plus workload
 targeting helpers. Checks and logs receive `ConfigWriter`; checks also receives
 `ServiceTemplateWriter`. The bundle exposes these interfaces using the same store
 instances supplied to readers. Keep store construction independent of handlers and
 Autodiscovery to avoid dependency cycles.
 
-The controller component's `Start(ctx, Params)` binds Kubernetes clients and
-leadership only after the CRD is available. The caller starts the informer factory
-after registration and cancels the context on shutdown. Component construction
-must not contact the API server. DCA startup resolves EndpointSlice support once,
+The controller component owns its whole lifecycle and has no methods; its Fx
+module invokes it so including the bundle is enough to run it. Its `OnStart` hook
+checks the config gates and returns immediately, then a background goroutine waits
+for the Kubernetes API client (`apiserver.WaitForAPIClient`), then for the CRD,
+registers the informer, starts it, and runs reconciliation. Its `OnStop` hook cancels
+that goroutine and waits for it, including any in-flight reconcile, within the Fx stop
+deadline. Component construction must not contact the API server: Fx starts
+components before the start command creates the API client and leader engine. DCA startup resolves EndpointSlice support once,
 after API initialization, and supplies the result to both the checks handler and
 the EndpointSlice CR provider setup before starting reconciliation or admission.
 
@@ -123,8 +131,10 @@ the EndpointSlice CR provider setup before starting reconciliation or admission.
 **Handlers run on every replica** (leader and followers), because some handlers must
 act regardless of leadership. **Only the leader writes CR status.**
 
-- Guard cluster-wide side effects (creating k8s objects, calling external APIs) with
-  the leadership callback yourself; the platform will not.
+- Guard cluster-wide side effects (creating k8s objects, calling external APIs)
+  yourself: declare `common.LeaderChecker` in your component's `Requires` and check
+  `IsLeader()`. The platform will not gate `Handle` for you. `IsLeader()` returns
+  false until leader election is initialized.
 - Do **not** gate purely local per-replica work on leadership.
 - Known gap: a handler error on a follower is not reflected in status if the leader
   succeeded (status is leader-only).
@@ -179,7 +189,7 @@ Contract:
   `HandlerStatus` with a stable `Type` that becomes the CR status condition. Return
   an `error` only for transient failures worth a rate-limited requeue; prefer a
   false status for product-level failures you do not want retried.
-- Guard leader-only side effects with the leadership callback.
+- Guard leader-only side effects with `common.LeaderChecker` (see Leadership semantics).
 - `Validate` returns `ValidationError`s keyed to the offending field for good
   `kubectl` feedback.
 
@@ -188,26 +198,33 @@ entirely handler-specific. The platform only dispatches events and records statu
 
 ### 3. Register the handler
 
-Add the component's Fx module to `bundle.go` and its interface to the ordered
-handler-slice provider. Add shared dependencies to the component's `Requires`
-struct. Registering once covers both reconcile and admission; keep the controller
+Add the component's Fx module to `bundle.go`, and register the handler in the value
+group from its `Provides`:
+
+```go
+type Provides struct {
+    Comp    yours.Component
+    Handler instrumentation.Handler `group:"instrumentation_handlers"`
+}
+```
+
+Add shared dependencies to the component's `Requires` struct. Registering once covers both reconcile and admission; keep the controller
 implementation independent of product components.
 
 ## Wiring / entry points
 
 | Concern | Location |
 |---------|----------|
-| Controller start (waits for CRD, then the controller component's `Start`) | `pkg/util/kubernetes/apiserver/controllers/instrumentation_controller.go` |
-| Controller component on `ControllerContext` | `pkg/util/kubernetes/apiserver/controllers/controllers.go` |
-| Handler construction and registration | `comp/instrumentation/bundle.go` |
+| Controller lifecycle (config gates, API client and CRD wait, start/stop) | `comp/instrumentation/controller/impl/constructor.go`, `crd.go` |
+| Handler registration (value group) and shared stores | `comp/instrumentation/bundle.go` |
 | Validating webhook | `pkg/clusteragent/admission/validate/datadoginstrumentation/webhook.go` |
 
 ## Configuration & gating
 
 - `admission_controller.enabled` **and** `admission_controller.validation.enabled`
-  must be true; the controller start path bails otherwise.
+  must be true; the controller component does not start otherwise.
 - `instrumentation_crd_controller.enabled` (default `false`, declared in
-  `pkg/config/schema/yaml/core_schema.yaml`) gates the webhook and related
+  `pkg/config/schema/yaml/core_schema.yaml`) gates the controller, the webhook, and related
   node-agent wiring.
 - The controller starts only after the DDI CRD exists in the cluster
   (`waitForInstrumentationCRD` retries with backoff; a missing CRD is not fatal).

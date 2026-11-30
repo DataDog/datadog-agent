@@ -3,21 +3,22 @@ load("//bazel/rules/go:dd_agent_go_test.bzl", "dd_agent_go_test")
 
 go_library(
     name = "instrumentation",
-    srcs = ["bundle.go"],
+    srcs = [
+        "bundle.go",
+        "leadership.go",
+    ],
     importpath = "github.com/DataDog/datadog-agent/comp/instrumentation",
     visibility = ["//visibility:public"],
     deps = [
         "//comp/core/autodiscovery/common/types",
-        "//comp/instrumentation/apm/def",
         "//comp/instrumentation/apm/fx",
-        "//comp/instrumentation/checks/def",
         "//comp/instrumentation/checks/fx",
         "//comp/instrumentation/common",
         "//comp/instrumentation/controller/fx",
-        "//comp/instrumentation/logs/def",
         "//comp/instrumentation/logs/fx",
         "//pkg/clusteragent/instrumentation",
         "//pkg/util/fxutil",
+        "//pkg/util/kubernetes/apiserver/leaderelection",
         "@org_uber_go_fx//:fx",
     ],
 )
@@ -34,7 +35,11 @@ dd_agent_go_test(
     ]],
     include_default = False,
     deps = [
+        "//comp/core/config",
         "//comp/core/telemetry/mock",
+        "//comp/instrumentation/common",
         "//pkg/util/fxutil",
+        "@com_github_stretchr_testify//assert",
+        "@org_uber_go_fx//:fx",
     ],
 )

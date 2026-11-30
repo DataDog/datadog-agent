@@ -46,11 +46,14 @@ type Requires struct {
 // Provides exposes the logs handler component.
 type Provides struct {
 	Comp logs.Component
+	// Handler registers this handler with the controller and admission webhook.
+	Handler instrumentation.Handler `group:"instrumentation_handlers"`
 }
 
 // NewComponent constructs the logs handler.
 func NewComponent(reqs Requires) Provides {
-	return Provides{Comp: &logsHandler{checkStore: reqs.CheckStore}}
+	h := &logsHandler{checkStore: reqs.CheckStore}
+	return Provides{Comp: h, Handler: h}
 }
 
 // Name returns the unique handler name.

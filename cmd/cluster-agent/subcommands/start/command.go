@@ -79,13 +79,11 @@ import (
 	traceroute "github.com/DataDog/datadog-agent/comp/networkpath/traceroute/def"
 	remotetraceroutefx "github.com/DataDog/datadog-agent/comp/networkpath/traceroute/fx-remote"
 	"github.com/DataDog/datadog-agent/pkg/clusteragent/appsec"
-	"github.com/DataDog/datadog-agent/pkg/clusteragent/instrumentation"
 
 	adproviders "github.com/DataDog/datadog-agent/comp/core/autodiscovery/providers"
 	instrumentationbundle "github.com/DataDog/datadog-agent/comp/instrumentation"
 	instrumentationchecks "github.com/DataDog/datadog-agent/comp/instrumentation/checks/def"
 	instrumentationstore "github.com/DataDog/datadog-agent/comp/instrumentation/common"
-	instrumentationcontroller "github.com/DataDog/datadog-agent/comp/instrumentation/controller/def"
 	integrations "github.com/DataDog/datadog-agent/comp/logs/integrations/def"
 	metadatarunner "github.com/DataDog/datadog-agent/comp/metadata/runner/def"
 	metadatarunnerfx "github.com/DataDog/datadog-agent/comp/metadata/runner/fx"
@@ -329,9 +327,8 @@ func start(log log.Component,
 	serviceTemplateStore *instrumentationstore.ServiceCheckTemplateStore,
 	checkStore *instrumentationstore.CheckStore,
 	apmTargetStore *instrumentationstore.APMTargetStore,
-	instrumentationController instrumentationcontroller.Component,
 	instrumentationChecks instrumentationchecks.Component,
-	instrHandlers []instrumentation.Handler,
+	instrHandlers instrumentationstore.Handlers,
 	refreshTaggerGlobalTags option.Option[func(context.Context)],
 	helmactions helmactions.Component,
 	kubeActions kubeactionscomp.Component,
@@ -468,7 +465,6 @@ func start(log log.Component,
 		WorkloadMeta:                wmeta,
 		StopCh:                      stopCh,
 		DatadogClient:               dc,
-		InstrumentationController:   instrumentationController,
 	}
 
 	if aggErr := controllers.StartControllers(&ctx); aggErr != nil {
