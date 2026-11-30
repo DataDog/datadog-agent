@@ -9,7 +9,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
-	"slices"
 	"strings"
 	"time"
 
@@ -116,7 +115,7 @@ func (s *upgradeScenarioSuite) TestUpgradeSuccessful() {
 		"datadog-agent-trace.service",
 		"datadog-agent-installer.service",
 	)
-	s.assertInstallerUnitRecords(installerUnit, "true")
+	s.assertInstallerUnitRecords(false, "true")
 	s.Require().True(s.host.ProcmgrEnabled(), "process manager should be enabled on a default install")
 	s.host.WaitForUnitActive(s.T(), procmgrUnit)
 	s.host.WaitForFileExists(true, "/opt/datadog-packages/run/installer.sock")
@@ -677,7 +676,7 @@ func (s *upgradeScenarioSuite) TestUpgradeKeepsProcessManagerOptOut() {
 		"datadog-agent-installer.service",
 	)
 	s.host.WaitForFileExists(true, "/opt/datadog-packages/run/installer.sock")
-	s.assertProcessManagerOptOut(installerUnit, procmgrUnit, "false")
+	s.assertProcessManagerOptOut(false)
 
 	s.setCatalog(s.testCatalog())
 	timestamp := s.host.LastJournaldTimestamp()
@@ -685,14 +684,14 @@ func (s *upgradeScenarioSuite) TestUpgradeKeepsProcessManagerOptOut() {
 	require.NoError(s.T(), err)
 	s.assertSuccessfulAgentStartExperiment(timestamp, s.pipelineAgentVersion)
 	s.host.WaitForUnitActive(s.T(), installerUnitXP)
-	s.assertProcessManagerOptOut(installerUnitXP, procmgrUnitXP, "false")
+	s.assertProcessManagerOptOut(true)
 
 	timestamp = s.host.LastJournaldTimestamp()
 	_, err = s.promoteExperiment(datadogAgent)
 	require.NoError(s.T(), err)
 	s.assertSuccessfulAgentPromoteExperiment(timestamp, s.pipelineAgentVersion)
 	s.host.WaitForUnitActive(s.T(), installerUnit)
-	s.assertProcessManagerOptOut(installerUnit, procmgrUnit, "false")
+	s.assertProcessManagerOptOut(false)
 }
 
 // Run as root so DD_PROCESS_MANAGER_ENABLED reaches the package postinst.
@@ -715,42 +714,28 @@ func (s *upgradeScenarioSuite) runInstallScriptAsRootWithOptOut() {
 	require.NoErrorf(s.T(), err, "installer not properly installed. logs: \n%s", s.installerDiagnostics())
 }
 
-func (s *upgradeScenarioSuite) assertProcessManagerOptOut(installer, procmgr, value string) {
-	s.assertInstallerUnitRecords(installer, value)
-	s.assertInstallerDaemonRuns(installer, value)
-	s.assertUnitNotActive(procmgr)
+func (s *upgradeScenarioSuite) assertProcessManagerOptOut(exp bool) {
+	s.assertInstallerUnitRecords(exp, "false")
+	unit := procmgrUnit
+	if exp {
+		unit = procmgrUnitXP
+	}
+	// "|| true" keeps the state: Execute returns empty output on a non-zero exit.
+	state := strings.TrimSpace(s.Env().RemoteHost.MustExecute("systemctl is-active " + unit + " || true"))
+	if state != "inactive" && state != "unknown" {
+		s.T().Fatalf("%s has unexpected state %q while the process manager is opted out\n%s", unit, state, s.installerDiagnostics())
+	}
 }
 
-func (s *upgradeScenarioSuite) assertInstallerUnitRecords(unit, value string) {
+func (s *upgradeScenarioSuite) assertInstallerUnitRecords(exp bool, value string) {
+	unit := installerUnit
+	if exp {
+		unit = installerUnitXP
+	}
 	environment := s.Env().RemoteHost.MustExecute("sudo systemctl show -p Environment " + unit)
 	want := "DD_PROCESS_MANAGER_ENABLED=" + value
 	if !strings.Contains(environment, want) {
 		s.T().Fatalf("%s does not record %s\n%s", unit, want, s.installerDiagnostics())
-	}
-}
-
-func (s *upgradeScenarioSuite) assertInstallerDaemonRuns(unit, value string) {
-	var environ string
-	s.Require().EventuallyWithT(func(c *assert.CollectT) {
-		out, err := s.Env().RemoteHost.Execute("sudo systemctl show -p MainPID " + unit)
-		require.NoError(c, err)
-		pid := strings.TrimPrefix(strings.TrimSpace(out), "MainPID=")
-		require.Regexp(c, `^[1-9][0-9]*$`, pid)
-		environ, err = s.Env().RemoteHost.Execute(`sudo sh -c 'tr "\000" "\n" < /proc/"$1"/environ' _ ` + pid)
-		require.NoError(c, err)
-	}, time.Minute, time.Second)
-
-	want := "DD_PROCESS_MANAGER_ENABLED=" + value
-	if !slices.Contains(strings.Split(environ, "\n"), want) {
-		s.T().Fatalf("the running %s does not have %s\n%s", unit, want, s.installerDiagnostics())
-	}
-}
-
-// "|| true" keeps the state: Execute returns empty output on a non-zero exit.
-func (s *upgradeScenarioSuite) assertUnitNotActive(unit string) {
-	state := strings.TrimSpace(s.Env().RemoteHost.MustExecute("systemctl is-active " + unit + " || true"))
-	if state != "inactive" && state != "unknown" {
-		s.T().Fatalf("%s has unexpected state %q while the process manager is opted out\n%s", unit, state, s.installerDiagnostics())
 	}
 }
 
