@@ -21,7 +21,7 @@ datadog:
   hostProfiler:
     enabled: true
     runAsRoot: false
-    image: "registry.datadoghq.com/ddot-ebpf:7.86"
+    image: "registry.datadoghq.com/ddot-ebpf:7.86.0"
 agents:
   containers:
     hostProfiler:
