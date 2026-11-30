@@ -740,15 +740,29 @@ _EBPF_DEBUG_GROUPS = (("//pkg/ebpf:prebuilt_debug_objects", ""), ("//pkg/ebpf:co
 
 # Test-only eBPF objects and runtime sources, installed only on request.
 _EBPF_TEST_INSTALL_TARGET = "//pkg/ebpf:install_test_object_files"
+# The object filegroups it installs, with their directory under get_ebpf_build_dir().
+_EBPF_TEST_GROUPS = (
+    ("//pkg/ebpf:prebuilt_test_objects", ""),
+    ("//pkg/ebpf:co_re_test_objects", "co-re"),
+    ("//pkg/ebpf:dyninst_debug_objects", "co-re"),
+)
+# The runtime sources it installs into get_ebpf_runtime_dir().
+_EBPF_TEST_RUNTIME_GROUP = "//pkg/ebpf:runtime_test_sources"
 
 
-def _staged_debug_objects() -> list[str]:
-    """Return the staging paths of the debug variants, relative to the build dir."""
+def _staged_objects(groups: tuple[tuple[str, str], ...]) -> list[str]:
+    """Return the staging paths of the objects in groups, relative to the build dir."""
     paths = []
-    for group, subdir in _EBPF_DEBUG_GROUPS:
+    for group, subdir in groups:
         labels = bazel("query", f"labels(srcs, {group})", capture_output=True).split()
         paths += [os.path.join(subdir, label.rsplit(":", 1)[1].removesuffix(".stripped") + ".o") for label in labels]
     return paths
+
+
+def _staged_runtime_sources(group: str) -> list[str]:
+    """Return the staging paths of the runtime sources in group, relative to the runtime dir."""
+    outs = bazel("query", f"labels(outs, labels(srcs, {group}))", capture_output=True).split()
+    return [os.path.basename(label.rsplit(":", 1)[1]) for label in outs]
 
 
 # Targets installed into their own source directory, not build_dir/co-re/
@@ -906,7 +920,11 @@ def build_object_files(
     build_dir = get_ebpf_build_dir(arch_obj)
     runtime_dir = get_ebpf_runtime_dir()
 
-    stale_debug = [] if debug or is_windows else _staged_debug_objects()
+    stale_objects = [] if debug or is_windows else _staged_objects(_EBPF_DEBUG_GROUPS)
+    stale_sources = []
+    if not tests and not is_windows:
+        stale_objects += _staged_objects(_EBPF_TEST_GROUPS)
+        stale_sources = _staged_runtime_sources(_EBPF_TEST_RUNTIME_GROUP)
 
     if not is_windows:
         check_for_inline(ctx)
@@ -926,8 +944,9 @@ def build_object_files(
             extra_targets=extra_targets,
             fips_backend=fips_backend,
         )
-        for rel in stale_debug:
-            stale = os.path.join(build_dir, rel)
+        stale_paths = [os.path.join(build_dir, rel) for rel in stale_objects]
+        stale_paths += [os.path.join(runtime_dir, name) for name in stale_sources]
+        for stale in stale_paths:
             if os.path.exists(stale):
                 os.remove(stale)
 
@@ -954,9 +973,10 @@ def build_object_files(
     if not is_windows:
         sudo = "" if is_root() else "sudo"
         ctx.run(f"{sudo} mkdir -p {EMBEDDED_SHARE_DIR}")
-        if stale_debug:
-            stale = " ".join(os.path.join(EMBEDDED_SHARE_DIR, rel) for rel in stale_debug)
-            ctx.run(f"{sudo} rm -f {stale}")
+        if stale_objects or stale_sources:
+            stale_paths = [os.path.join(EMBEDDED_SHARE_DIR, rel) for rel in stale_objects]
+            stale_paths += [os.path.join(EMBEDDED_SHARE_DIR, "runtime", name) for name in stale_sources]
+            ctx.run(f"{sudo} rm -f {' '.join(stale_paths)}")
 
         if ctx.run("command -v rsync >/dev/null 2>&1", warn=True, hide=True).ok:
             rsync_filter = "--filter='+ */' --filter='+ *.o' --filter='+ *.c' --filter='- *'"
