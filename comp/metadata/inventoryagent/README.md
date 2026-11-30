@@ -25,6 +25,24 @@ section goes into more default about what configuration is sent.
 
 Sending Agent configuration can be disabled using `inventories_configuration_enabled`.
 
+### Dropping `full_configuration`
+
+The `full_configuration` field can be omitted on its own by setting
+`inventories_full_configuration_enabled` to `false` (default `true`). `provided_configuration` and the per-source
+layers are unchanged. It only applies when `inventories_configuration_enabled` is true. The setting is shared with the
+serverless inventory payloads.
+
+The core Agent also subscribes to the `inventory_drop_full_configuration` remote flag (Remote Config product
+`AGENT_REMOTE_FLAGS`), so Datadog can drop `full_configuration` per organization. A flag value of `true` means "drop".
+The flag writes `inventories_full_configuration_enabled` under the `agent-runtime` source, so the configuration (and the
+`agent_runtime_configuration` layer of the payload) shows its effect:
+
+- The flag only applies while the setting comes from its default. A setting from any other source (configuration
+  file, environment variable, Fleet policies, infrastructure mode, ...) wins over the flag.
+- When the flag is removed from the remote configuration, or after a recovery, the `agent-runtime` value is unset and the
+  setting goes back to its local value.
+- As for any configuration change, the payload is refreshed, still respecting `inventories_min_interval`.
+
 # Format
 
 The payload is a JSON dict with the following fields
@@ -99,6 +117,8 @@ The payload is a JSON dict with the following fields
   - `feature_networks_https_enabled` - **bool**: True if HTTPS monitoring is enabled for Universal Service Monitoring (see: `service_monitoring_config.tls.native.enabled` config option in `system-probe.yaml`).
   - `feature_remote_configuration_enabled` - **bool**: True if Remote Configuration is enabled (see: `remote_configuration.enabled` config option).
   - `feature_remote_updates_enabled` - **bool**: True if Remote Updates is enabled (see: `remote_updates` config option).
+  - `feature_infra_enabled` - **bool**: True if infrastructure metrics (series) payloads are enabled (see: `enable_payloads.series` config option).
+  - `feature_autoscaling_cluster_enabled` - **bool**: True if Kubernetes cluster autoscaling is enabled (see: `autoscaling.cluster.enabled` config option).
   - `feature_usm_enabled` - **bool**: True if Universal Service Monitoring is enabled (see: `service_monitoring_config.enabled` config option in `system-probe.yaml`)
   - `feature_usm_http2_enabled` - **bool**: True if HTTP2 monitoring is enabled for Universal Service Monitoring (see: `service_monitoring_config.http2.enabled` config option in `system-probe.yaml`).
   - `feature_usm_kafka_enabled` - **bool**: True if Kafka monitoring is enabled for Universal Service Monitoring (see: `service_monitoring_config.enable_kafka_monitoring` config option in `system-probe.yaml`)
@@ -108,6 +128,7 @@ The payload is a JSON dict with the following fields
   - `feature_discovery_enabled` - **bool**: True if discovery module is enabled (see: `discovery.enabled` config option).
   - `feature_dynamic_instrumentation_enabled` - **bool**: True if dynamic instrumentation module is enabled (see: `dynamic_instrumentation.enabled` config option).
   - `feature_logs_enabled` - **bool**: True if the logs collection is enabled (see: `logs_enabled` config option).
+  - `feature_private_action_runner_enabled` - **bool**: True if the Private Action Runner is enabled in split deployment mode (see: `private_action_runner.enabled` and `private_action_runner.split_enabled` config options).
   - `feature_cspm_enabled` - **bool**: True if the Cloud Security Posture Management is enabled (see:
     `compliance_config.enabled` config option).
   - `feature_cspm_host_benchmarks_enabled` - **bool**: True if host benchmarks are enabled (see:
@@ -190,6 +211,8 @@ Here an example of an inventory payload:
         "feature_synthetics_collector_enabled": false,
         "feature_process_enabled": false,
         "feature_remote_configuration_enabled": false,
+        "feature_infra_enabled": true,
+        "feature_autoscaling_cluster_enabled": false,
         "flavor": "agent",
         "hostname_source": "os",
         "install_method_installer_version": "",

@@ -153,6 +153,7 @@ type ContainerRuntimeFlavor string
 const (
 	ContainerRuntimeFlavorDefault ContainerRuntimeFlavor = ""
 	ContainerRuntimeFlavorKata    ContainerRuntimeFlavor = "kata"
+	ContainerRuntimeFlavorGVisor  ContainerRuntimeFlavor = "gvisor"
 )
 
 // ContainerStatus is the status of the container
@@ -573,11 +574,12 @@ func (c ContainerAllocatedResource) String() string {
 // OrchestratorContainer is a reference to a Container with
 // orchestrator-specific data attached to it.
 type OrchestratorContainer struct {
-	ID           string
-	Name         string
-	Image        ContainerImage
-	Resources    ContainerResources    `proto:"ignore"`
-	ResizePolicy ContainerResizePolicy `proto:"ignore"`
+	ID            string
+	Name          string
+	Image         ContainerImage
+	Resources     ContainerResources    `proto:"ignore"`
+	ResizePolicy  ContainerResizePolicy `proto:"ignore"`
+	RestartPolicy string                `proto:"ignore"`
 }
 
 // String returns a string representation of OrchestratorContainer.
@@ -587,6 +589,9 @@ func (o OrchestratorContainer) String(verbose bool) string {
 	_, _ = fmt.Fprintln(&sb, "ID:", o.ID)
 	if verbose {
 		_, _ = fmt.Fprintln(&sb, "Image:", o.Image.Name)
+		if o.RestartPolicy != "" {
+			_, _ = fmt.Fprintln(&sb, "RestartPolicy:", o.RestartPolicy)
+		}
 		_, _ = fmt.Fprintln(&sb, "----------- Resources -----------")
 		_, _ = fmt.Fprint(&sb, o.Resources.String(true))
 		_, _ = fmt.Fprint(&sb, o.ResizePolicy.String())
@@ -1721,6 +1726,11 @@ type KubernetesKueueWorkload struct {
 	PodSetAssignments      []KueuePodSetAssignment
 	PodTemplateLabels      map[string]string
 	PodTemplateAnnotations map[string]string
+
+	// SchedulerEvents holds what the Cluster Agent needs to emit Workload
+	// events, and is nil for any other consumer. It is an interface so that the
+	// type that carries the data stays out of the Agents that never emit them.
+	SchedulerEvents any
 }
 
 // GetID implements Entity#GetID.
@@ -1772,6 +1782,11 @@ type KubernetesKAIPodGroup struct {
 	EntityID
 	EntityMeta
 	QueueName string
+
+	// SchedulerEvents holds what the Cluster Agent needs to emit PodGroup
+	// events, and is nil for any other consumer. It is an interface so that the
+	// type that carries the data stays out of the Agents that never emit them.
+	SchedulerEvents any
 }
 
 // GetID implements Entity#GetID.
@@ -2530,7 +2545,7 @@ const (
 	GPUSharingModeNone GPUSharingMode = "none"
 	// GPUSharingModeKAIFraction means that KAI Scheduler shares the GPU
 	// between workloads that each request a fraction of it.
-	GPUSharingModeKAIFraction GPUSharingMode = "kai_fraction"
+	GPUSharingModeKAIFraction GPUSharingMode = "kai-fraction"
 	// GPUSharingModeTimeSlicing means that the NVIDIA device plugin shares the
 	// GPU between workloads as time-sliced replicas of it.
 	GPUSharingModeTimeSlicing GPUSharingMode = "time-slicing"
@@ -2595,7 +2610,7 @@ type GPU struct {
 	// Index is the index of the GPU in the host system. This is useful as sometimes
 	// GPUs will be identified by their index instead of their UUID. Note that the index
 	// is not guaranteed to be stable across reboots, nor is necessarily the same inside
-	// of containers.
+	// of containers. It is the index nvidia-smi or amd-smi reports, -1 when unknown.
 	Index int
 
 	// Architecture contains the architecture of the GPU (e.g., Pascal, Volta, etc.). Optional, can be empty.
