@@ -325,7 +325,7 @@ func TestHostAliasesLifecycle(t *testing.T) {
 			return []string{"i-0123456789abcdef0"}
 		}
 
-		synctest.Test(t, func(t *testing.T) {
+		synctest.Test(t, func(_ *testing.T) {
 			sender.start()
 			synctest.Wait() // until the cloud providers' lookup blocks
 			sender.stop()
