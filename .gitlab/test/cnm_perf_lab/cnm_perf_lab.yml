@@ -2,11 +2,12 @@
 # CNM agent performance lab
 # Owned by: cloud-network-monitoring
 #
-# Runs the CNM agent perf lab (ddoghq/system-probe-test-environments, k8s/cnm-perf-lab) on its driver instance in
-# agent-sandbox: an EKS cluster with fixed-rate network load, system-probe CPU and eBPF cost per agent variant, then
-# teardown. CI runners can't reach the cluster's private API endpoint, so the job only starts the driver, hands it the
-# run over SSM through the role ddbuild-cnm-perf-lab-ci, follows it, and sends the aggregated means to Datadog. The
-# driver destroys the cluster and powers itself off when the run ends. Manual for now; see `dda inv cnm-perf-lab.run`.
+# Runs the CNM agent perf lab (ddoghq/system-probe-test-environments, k8s/cnm-perf) on the shared load-test platform in
+# agent-sandbox: fixed-rate network load on a dedicated set of nodes in a shared EKS cluster, system-probe CPU and eBPF
+# cost per agent variant, then teardown. Through the role ddbuild-cnm-perf-lab-ci, the job puts the staging key in the
+# lab's secret, sends a cnm_perf message to the platform's queue, follows the env's row in its tracker table, downloads
+# the results from S3, and sends the aggregated means to Datadog. The platform's runner tears the env down when the run
+# ends, and its cleanup Lambda reaps anything a dead runner left. Manual for now; see `dda inv cnm-perf-lab.run`.
 
 cnm-perf-lab:
   stage: e2e
@@ -16,11 +17,10 @@ cnm-perf-lab:
     - !reference [.on_dev_branches]
     - !reference [.manual]
   needs: []
-  # A full run (both tracer modes, Latin square) takes about 3 h; the driver's own limits stop it by 6 h
+  # A full run (both tracer modes, Latin square) takes about 3 h; the runner's own limits stop it by 6 h
   timeout: 6h 30m
   interruptible: false
-  # One driver: runs queue rather than overlap, and a retry would start a second multi-hour run
-  resource_group: cnm-perf-lab
+  # A retry would start a second multi-hour run
   retry: 0
   id_tokens:
     # A job's own id_tokens replace the default ones: keep the CI identities token.
@@ -40,7 +40,7 @@ cnm-perf-lab:
   before_script:
     - dda self dep sync -f legacy-tasks
     - DD_API_KEY=$($CI_PROJECT_DIR/tools/ci/fetch_secret.sh $AGENT_API_KEY_ORG2 token) || exit $?; export DD_API_KEY
-    # dd-sts's shared org 2 staging API key, for the lab's agents; the run task puts it in the driver's secret for the
+    # dd-sts's shared org 2 staging API key, for the lab's agents; the run task puts it in the lab's secret for the
     # length of the run
     - >-
       CNM_PERF_LAB_STAGING_API_KEY=$(curl -sSf --max-time 30 -H "Authorization: Bearer $DD_STS_OIDC_TOKEN"
@@ -50,7 +50,7 @@ cnm-perf-lab:
   script:
     - dda inv -- -e cnm-perf-lab.run --mode "$CNM_PERF_LAB_MODE" --variants "$CNM_PERF_LAB_VARIANTS"
   after_script:
-    # Only acts if the run is still going (job cancelled or timed out): the driver then cleans up on its own
+    # Only acts if the run is still going (job cancelled or timed out): it asks the runner to stop and tear down
     - dda inv -- -e cnm-perf-lab.cancel || true
   artifacts:
     when: always
