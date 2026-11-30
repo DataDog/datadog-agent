@@ -173,18 +173,18 @@ func unmarshalStringTable(bts []byte, strings *StringTable) (o []byte, err error
 		err = msgp.WrapError(err, "Failed to read string list header")
 		return
 	}
-	for numStrings > 0 {
-		numStrings--
+	for i := uint32(0); i < numStrings; i++ {
 		var str string
 		str, o, err = msgp.ReadStringBytes(o)
 		if err != nil {
 			err = msgp.WrapError(err, "Failed to read string")
 			return
 		}
-		if str == "" {
-			continue // Skip empty strings, we already have an empty string at index 0
+		if i == 0 && str == "" {
+			continue // The table already holds "" at index 0
 		}
-		strings.addUnchecked(str) //We don't need to check for duplicates because the string table should arrive with only unique strings
+		// Indices are positional, so every entry takes the next index, even a duplicate.
+		strings.addStreaming(str)
 	}
 	return
 }

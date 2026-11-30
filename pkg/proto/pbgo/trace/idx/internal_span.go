@@ -84,6 +84,21 @@ func (s *StringTable) addUnchecked(str string) uint32 {
 	return uint32(len(s.strings) - 1)
 }
 
+// addStreaming appends a string read from a v1 payload to the end of the string table, even if an
+// equal string is already present. Streaming-string indices are positional: every string a producer
+// writes inline takes the next index, so skipping a re-sent string would shift every later reference.
+// It returns the index of the first occurrence of str, and lookup keeps that index, so equal strings
+// share one reference and "" stays at 0.
+func (s *StringTable) addStreaming(str string) uint32 {
+	s.strings = append(s.strings, str)
+	if idx, ok := s.lookup[str]; ok {
+		return idx
+	}
+	idx := uint32(len(s.strings) - 1)
+	s.lookup[str] = idx
+	return idx
+}
+
 // Add adds a string to the string table if it doesn't already exist and returns the index of the string
 func (s *StringTable) Add(str string) uint32 {
 	if idx, ok := s.lookup[str]; ok {

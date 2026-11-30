@@ -58,6 +58,87 @@ func TestUnmarshalStreamingString(t *testing.T) {
 		assert.Empty(t, o)
 		assert.Equal(t, "existing-string", strings.Get(1))
 	})
+	t.Run("duplicate inline string takes the next index", func(t *testing.T) {
+		strings := NewStringTable()
+		var bts []byte
+		bts = msgp.AppendString(bts, "a") // index 1
+		bts = msgp.AppendString(bts, "b") // index 2
+		bts = msgp.AppendString(bts, "a") // index 3, a re-sent duplicate
+		bts = msgp.AppendString(bts, "c") // index 4
+		bts = msgp.AppendUint32(bts, 4)   // ref to "c"
+		bts = msgp.AppendUint32(bts, 3)   // ref to the duplicate "a"
+		for _, want := range []string{"a", "b", "a", "c", "c", "a"} {
+			var index uint32
+			var err error
+			index, bts, err = UnmarshalStreamingString(bts, strings)
+			require.NoError(t, err)
+			assert.Equal(t, want, strings.Get(index))
+		}
+		assert.Empty(t, bts)
+		assert.Equal(t, 5, strings.Len())
+		assert.Equal(t, uint32(1), strings.Lookup("a"), "lookup must keep the first index of a duplicate")
+	})
+	t.Run("empty string sent inline", func(t *testing.T) {
+		strings := NewStringTable()
+		var bts []byte
+		bts = msgp.AppendString(bts, "")  // index 1
+		bts = msgp.AppendString(bts, "x") // index 2
+		bts = msgp.AppendUint32(bts, 2)   // ref to "x"
+		index, bts, err := UnmarshalStreamingString(bts, strings)
+		require.NoError(t, err)
+		assert.Equal(t, uint32(0), index, "an inline empty string must resolve to the reserved index 0")
+		index, bts, err = UnmarshalStreamingString(bts, strings)
+		require.NoError(t, err)
+		assert.Equal(t, uint32(2), index)
+		index, bts, err = UnmarshalStreamingString(bts, strings)
+		require.NoError(t, err)
+		assert.Equal(t, "x", strings.Get(index))
+		assert.Empty(t, bts)
+		assert.Equal(t, uint32(0), strings.Lookup(""))
+	})
+}
+
+// TestUnmarshalSpanDuplicateInlineString verifies that a string a producer writes
+// inline twice still takes its own index, so later references are not shifted.
+// Layout:
+//
+//	field 1  (service):   inline "svc" -> string index 1
+//	field 2  (name):      inline "svc" -> string index 2 (duplicate)
+//	field 3  (resource):  inline "res" -> string index 3
+//	field 10 (type):      inline "web" -> string index 4
+//	field 13 (env):       ref index 3  -> "res"
+//	field 14 (version):   ref index 4  -> "web"
+//	field 15 (component): ref index 2  -> "svc"
+func TestUnmarshalSpanDuplicateInlineString(t *testing.T) {
+	strings := NewStringTable()
+	var bts []byte
+	bts = msgp.AppendMapHeader(bts, 7)
+	bts = msgp.AppendUint32(bts, 1)
+	bts = msgp.AppendString(bts, "svc")
+	bts = msgp.AppendUint32(bts, 2)
+	bts = msgp.AppendString(bts, "svc")
+	bts = msgp.AppendUint32(bts, 3)
+	bts = msgp.AppendString(bts, "res")
+	bts = msgp.AppendUint32(bts, 10)
+	bts = msgp.AppendString(bts, "web")
+	bts = msgp.AppendUint32(bts, 13)
+	bts = msgp.AppendUint32(bts, 3)
+	bts = msgp.AppendUint32(bts, 14)
+	bts = msgp.AppendUint32(bts, 4)
+	bts = msgp.AppendUint32(bts, 15)
+	bts = msgp.AppendUint32(bts, 2)
+	span := &InternalSpan{Strings: strings}
+	o, err := span.UnmarshalMsg(bts)
+	require.NoError(t, err)
+	require.Empty(t, o)
+	assert.Equal(t, "svc", strings.Get(span.span.ServiceRef))
+	assert.Equal(t, "svc", strings.Get(span.span.NameRef))
+	assert.Equal(t, span.span.ServiceRef, span.span.NameRef, "equal inline strings must share one reference")
+	assert.Equal(t, "res", strings.Get(span.span.ResourceRef))
+	assert.Equal(t, "web", strings.Get(span.span.TypeRef))
+	assert.Equal(t, "res", strings.Get(span.span.EnvRef))
+	assert.Equal(t, "web", strings.Get(span.span.VersionRef))
+	assert.Equal(t, "svc", strings.Get(span.span.ComponentRef))
 }
 
 func TestUnmarshalAnyValue(t *testing.T) {
@@ -469,6 +550,37 @@ func TestUnmarshalSpanUnknownFieldMapStrings(t *testing.T) {
 	assert.Equal(t, "mk3", strings.Get(6))
 	assert.Equal(t, 7, strings.Len(), "table holds \"\", svc and the 5 harvested strings; the bin scalar is not added")
 	assert.Equal(t, "av1", strings.Get(span.span.NameRef))
+}
+
+// TestUnmarshalSpanUnknownFieldDuplicateStrings verifies that harvesting gives
+// every inline string in an unknown field its own index, including strings
+// already in the table. Layout:
+//
+//	field 1  (service): inline "svc"             -> string index 1
+//	field 99 (unknown): array ["", "svc", "new"] -> string indexes 2, 3, 4
+//	field 2  (name):    ref index 4              -> "new"
+func TestUnmarshalSpanUnknownFieldDuplicateStrings(t *testing.T) {
+	strings := NewStringTable()
+	var bts []byte
+	bts = msgp.AppendMapHeader(bts, 3)
+	bts = msgp.AppendUint32(bts, 1)
+	bts = msgp.AppendString(bts, "svc")
+	bts = msgp.AppendUint32(bts, 99)
+	bts = msgp.AppendArrayHeader(bts, 3)
+	bts = msgp.AppendString(bts, "")
+	bts = msgp.AppendString(bts, "svc")
+	bts = msgp.AppendString(bts, "new")
+	bts = msgp.AppendUint32(bts, 2)
+	bts = msgp.AppendUint32(bts, 4) // name: streaming-string ref to index 4
+	span := &InternalSpan{Strings: strings}
+	o, err := span.UnmarshalMsg(bts)
+	require.NoError(t, err)
+	require.Empty(t, o)
+	assert.Equal(t, 5, strings.Len())
+	assert.Equal(t, "svc", strings.Get(span.span.ServiceRef))
+	assert.Equal(t, "new", strings.Get(span.span.NameRef))
+	assert.Equal(t, uint32(0), strings.Lookup(""))
+	assert.Equal(t, uint32(1), strings.Lookup("svc"))
 }
 
 // TestUnmarshalSpanListUnknownFieldSharedTable verifies harvesting keeps the
