@@ -84,23 +84,23 @@ DD_BETA_COMMANDS_ENABLED=1 datadog-ci elf-symbols upload /path/to/build/symbols/
 
 ## What security privileges does the Host Profiler require?
 
-The Host Profiler needs access to processes on the node. It runs in a non-privileged container with a read-only root filesystem.
+To profile processes across a node, the Host Profiler runs with `hostPID: true` and a minimal set of Linux capabilities. It never runs as a privileged container and does not require `CAP_SYS_ADMIN`. Instead, it drops all default capabilities and adds back only what is needed to:
 
-Kubernetes gives the profiler visibility into node processes through `hostPID: true`.
-The container drops all default Linux capabilities and adds back only those it needs for eBPF profiling:
-- reading process memory and mapped files
-- reading the kernel log
-- managing profiling resource limits
+- load eBPF programs and attach perf events (`BPF`, `PERFMON`)
+- read process memory and mapped files (`SYS_PTRACE`, `DAC_READ_SEARCH`, `CHECKPOINT_RESTORE`)
+- read the kernel log (`SYSLOG`)
+- lock memory for eBPF maps and manage profiling resource limits (`IPC_LOCK`, `SYS_RESOURCE`)
 
-It does not use `SYS_ADMIN`.
+On SELinux-enabled nodes, the manifests use the `spc_t` type so SELinux does not block cross-process access. This is for compatibility and does not add SELinux confinement.
 
-The deployment guides describe the following safeguards:
+### Built-in hardening
 
-- **System calls:** The documented deployment paths install a seccomp profile on each node and apply it by default. The profile allows only the system calls the profiler and its symbol extraction tool need. For example, the profiler can check whether a process is running without sending it a signal. A logging variant records denied calls for troubleshooting.
-- **Non-root user:** Running the Host Profiler as UID `100` removes the write access it would get as the owner of root-owned host files. It can still read process memory and host files it can reach using its Linux capabilities.
-- **SELinux compatibility:** The deployment configurations use the `spc_t` type to permit the required host and process access. This setting does not provide additional SELinux confinement.
-- **Network access:** By default, the profiler's listening endpoints are reachable only from within the pod. When network policies are configured and enforced, the profiler's egress is also restricted.
+Building on the upstream OpenTelemetry eBPF Profiler, the Datadog Host Profiler distribution and deployment guides ship additional defense-in-depth safeguards out of the box:
 
-The [provided optional AppArmor profile](apparmor-profile) allows to further restrict capabilities like child process execution.
+- **System calls (seccomp):** Every deployment path installs and applies a deny-by-default seccomp profile that allows only the system calls the profiler needs.
+- **Non-root user:** The recommended configuration runs the container as a non-root user (UID `100`), removing write access to root-owned host files while keeping the Linux capabilities required for profiling.
+- **Read-only filesystem and no privilege escalation:** The container runs with `readOnlyRootFilesystem: true` and `allowPrivilegeEscalation: false`.
+- **Network access:** Listening endpoints are only reachable from within the pod, and ready-to-use `NetworkPolicy` and `CiliumNetworkPolicy` configurations are provided to restrict outbound traffic.
+- **Binary execution (optional AppArmor):** On nodes with AppArmor, the [provided AppArmor profile](apparmor-profile) restricts which binaries the container can execute.
 
 For deployment-specific settings, see the [Datadog Helm](bundled/helm.md), [Datadog Operator](bundled/operator.md), [OpenTelemetry Helm](standalone/helm.md), or [OpenTelemetry Operator](standalone/operator.md) guide.
