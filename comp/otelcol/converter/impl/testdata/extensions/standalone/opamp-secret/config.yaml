@@ -1,0 +1,34 @@
+receivers:
+    otlp:
+
+exporters:
+    nop:
+
+extensions:
+    # Only a DD-API-KEY header holding an ENC[] handle is replaced, whatever its
+    # case; other headers, even ENC[] ones, are left alone.
+    opamp:
+        server:
+            http:
+                endpoint: https://opamp.datadoghq.com/v1/opamp
+                headers:
+                    DD-API-KEY: "ENC[vault://dd-api-key]"
+                    X-Other-Secret: "ENC[vault://other]"
+    opamp/ws:
+        server:
+            ws:
+                endpoint: wss://opamp.example.internal/v1/opamp
+                headers:
+                    dd-api-key: "ENC[vault://dd-api-key]"
+
+service:
+    pipelines:
+        traces:
+            receivers: [nop]
+            exporters: [nop]
+        metrics:
+            receivers: [nop]
+            exporters: [nop]
+        logs:
+            receivers: [nop]
+            exporters: [nop]

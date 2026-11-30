@@ -8,10 +8,14 @@ package converterimpl
 
 import (
 	"regexp"
+	"strings"
 
 	"github.com/DataDog/datadog-agent/comp/core/config"
 	"go.opentelemetry.io/collector/confmap"
 )
+
+// secretPattern matches an unresolved secret handle such as ENC[my-secret].
+var secretPattern = regexp.MustCompile(secretRegex)
 
 // addCoreAgentConfig enhances the configuration with information about the core agent.
 // For example, if api key is not found in otel config, it can be retrieved from core
@@ -21,7 +25,53 @@ func addCoreAgentConfig(conf *confmap.Conf, coreCfg config.Component) {
 		return
 	}
 	addAPIKeySite(conf, coreCfg, "exporters", "datadog")
+	// The datadog extension takes the same api section as the exporter, and a
+	// ${env:DD_API_KEY} there is just as much an unresolved ENC[] handle.
+	addAPIKeySite(conf, coreCfg, "extensions", "datadog")
+	resolveOpAMPAPIKeyHeaders(conf, coreCfg)
 	addEnv(conf, coreCfg)
+}
+
+// resolveOpAMPAPIKeyHeaders replaces a DD-API-KEY header holding an ENC[] handle,
+// in any opamp extension, with the core agent API key, which the core agent (or
+// the standalone secret resolver) has already resolved. Other headers and plain
+// values are left alone: unlike the datadog components, an opamp extension may
+// target a non-Datadog server, so the key is never added where there is none.
+func resolveOpAMPAPIKeyHeaders(conf *confmap.Conf, coreCfg config.Component) {
+	if !coreCfg.IsConfigured("api_key") {
+		return
+	}
+	apiKey := coreCfg.GetString("api_key")
+	stringMapConf := conf.ToStringMap()
+	changed := false
+	for _, cfg := range findComps(stringMapConf, opampName, "extensions") {
+		server, ok := cfg["server"].(map[string]any)
+		if !ok {
+			continue
+		}
+		for _, transport := range []string{"http", "ws"} {
+			transportMap, ok := server[transport].(map[string]any)
+			if !ok {
+				continue
+			}
+			headers, ok := transportMap["headers"].(map[string]any)
+			if !ok {
+				continue
+			}
+			for name, value := range headers {
+				if !strings.EqualFold(name, "DD-API-KEY") {
+					continue
+				}
+				if s, ok := value.(string); ok && secretPattern.MatchString(s) {
+					headers[name] = apiKey
+					changed = true
+				}
+			}
+		}
+	}
+	if changed {
+		*conf = *confmap.NewFromStringMap(stringMapConf)
+	}
 }
 
 // addEnv adds the env from core agent config to the profiler_options env setting,
@@ -68,7 +118,10 @@ func addEnv(conf *confmap.Conf, coreCfg config.Component) {
 	*conf = *confmap.NewFromStringMap(stringMapConf)
 }
 
-// addAPIKeySite adds the API key and site from core config to github.com/DataDog/datadog-agent/comp/otelcol/otlp/components/datadogconfig.APIConfig.
+// addAPIKeySite adds the API key and site from core config to the
+// datadogconfig.APIConfig (api section) of every compType component of type
+// compName: the key when it is unset, empty or an unresolved ENC[] handle, the
+// site when it is unset or empty.
 func addAPIKeySite(conf *confmap.Conf, coreCfg config.Component, compType string, compName string) {
 	stringMapConf := conf.ToStringMap()
 	components, ok := stringMapConf[compType]
@@ -77,10 +130,6 @@ func addAPIKeySite(conf *confmap.Conf, coreCfg config.Component, compType string
 	}
 	componentMap, ok := components.(map[string]any)
 	if !ok {
-		return
-	}
-	reg, err := regexp.Compile(secretRegex)
-	if err != nil {
 		return
 	}
 	for component := range componentMap {
@@ -130,7 +179,7 @@ func addAPIKeySite(conf *confmap.Conf, coreCfg config.Component, compType string
 					key = keyString
 				}
 				if key != "" {
-					match = reg.Match([]byte(key))
+					match = secretPattern.MatchString(key)
 					if !match {
 						continue
 					}

@@ -477,6 +477,18 @@ func TestConvert(t *testing.T) {
 			agentConfig:    "extensions/standalone/opamp-present/acfg.yaml",
 		},
 		{
+			name:           "extensions/standalone/opamp-secret",
+			provided:       "extensions/standalone/opamp-secret/config.yaml",
+			expectedResult: "extensions/standalone/opamp-secret/config-result.yaml",
+			agentConfig:    "extensions/standalone/opamp-secret/acfg.yaml",
+		},
+		{
+			name:           "extensions/standalone/dd-secret",
+			provided:       "extensions/standalone/dd-secret/config.yaml",
+			expectedResult: "extensions/standalone/dd-secret/config-result.yaml",
+			agentConfig:    "extensions/standalone/dd-secret/acfg.yaml",
+		},
+		{
 			name:           "extensions/no-extensions/opamp-connected",
 			provided:       "extensions/no-extensions/opamp-connected/config.yaml",
 			expectedResult: "extensions/no-extensions/opamp-connected/config-result.yaml",
