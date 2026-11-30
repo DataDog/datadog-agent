@@ -46,10 +46,10 @@ release_json(name = "dd_release_json")
 
 # Do not update any of these individually. They are essentially a hand matched set as of Q3 2026.
 # That will improve over the next year.
-bazel_dep(name = "package_metadata", version = "0.0.13")
+bazel_dep(name = "package_metadata", version = "0.0.15")
 bazel_dep(name = "rules_license", version = "1.0.0")
 bazel_dep(name = "supply_chain_tools", version = "0.0.3")
-bazel_dep(name = "supply-chain-go", version = "0.0.7")
+bazel_dep(name = "supply-chain-go", version = "0.0.11")
 
 # We are temporarily using a development fork which is ahead of the release.
 archive_override(
@@ -150,6 +150,8 @@ single_version_override(
         "//bazel/patches:rules_go-windows-symlink-workaround.patch",
         # https://github.com/bazel-contrib/rules_go/pull/4727
         "//bazel/patches:rules_go-link-resource-set.patch",
+        # https://github.com/bazel-contrib/rules_go/pull/4795
+        "//bazel/patches:rules_go-test2json-output.patch",
         # Local only: loads //bazel/go_tags:transition.bzl from the main repository.
         "//bazel/patches:rules_go-project-library-tags.patch",
     ],
@@ -304,9 +306,9 @@ llvm_bpf_ext.configure(
         "llvm-strip.arm64": "8a0497a6a951f0d049f80ff318ffd09039b24075f3f5562c078b269ef9c0fc32",
     },
 )
-use_repo(llvm_bpf_ext, "llvm_bpf", "llvm_bpf_amd64", "llvm_bpf_arm64")
+use_repo(llvm_bpf_ext, "llvm_bpf_amd64", "llvm_bpf_arm64")
 
-register_toolchains("@llvm_bpf//:llvm_bpf_toolchain")
+register_toolchains("//bazel/toolchains/llvm_bpf:all")
 
 ## Linux kernel headers for eBPF prebuilt compilation
 ## Registers three repos: host auto-detect + explicit x86_64 + explicit aarch64
@@ -364,6 +366,8 @@ archive_override(
         "//bazel/patches:gcc-toolchain/0003-add-nostdinc-to-asmflags.patch",
         "//bazel/patches:gcc-toolchain/0006-independent-exec-target-arch.patch",
         "//bazel/patches:gcc-toolchain/0007-link-cxx-against-libstdcxx-by-default.patch",  # f0rmiga/gcc-toolchain#221
+        "//bazel/patches:gcc-toolchain/0008-link-default-libs-as-needed.patch",
+        "//bazel/patches:gcc-toolchain/0009-keep-sandbox-paths-out-of-debug-info.patch",
     ],
     sha256 = "9602cf9a7f854a9a70758e6eac241e269996d2a1eb941479e8886f4ccf127412",
     strip_prefix = "gcc-toolchain-0.12.1",
@@ -552,6 +556,10 @@ use_repo(toolchains, "default_rust_toolchains")
 register_toolchains("@default_rust_toolchains//...")
 
 rules_rust_shim = use_extension("@rules_rs//rs:rules_rust.bzl", "rules_rust")
+rules_rust_shim.patch(
+    patches = ["//bazel/patches:rules_rust-cdylib-lib-name.patch"],
+    strip = 1,
+)
 use_repo(rules_rust_shim, "rules_rust")
 
 rules_rust_prost_shim = use_extension("@rules_rs//rs:rules_rust_prost.bzl", "rules_rust_prost")
@@ -601,6 +609,9 @@ include("//deps/freetds:freetds.MODULE.bazel")
 include("//deps/gstatus:gstatus.MODULE.bazel")
 
 # buildifier: leave-alone
+include("//deps/krb5:krb5.MODULE.bazel")
+
+# buildifier: leave-alone
 include("//deps/maven:maven.MODULE.bazel")
 
 # buildifier: leave-alone
@@ -610,7 +621,7 @@ include("//deps/nfsiostat:nfsiostat.MODULE.bazel")
 include("//deps/openscap:openscap.MODULE.bazel")
 
 # buildifier: leave-alone
-include("//deps/pulumi_plugins:pulumi_plugins.MODULE.bazel")
+include("//deps/pulumi:pulumi.MODULE.bazel")
 
 # buildifier: leave-alone
 include("//deps/libpcap:libpcap.MODULE.bazel")
