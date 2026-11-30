@@ -6,6 +6,7 @@ import platform
 import shutil
 import subprocess
 import sys
+from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 from time import sleep
@@ -135,6 +136,7 @@ def go_build(
     coverage: bool = False,
     trimpath: bool = True,
     fips_backend: FipsBackend = FipsBackend.none,
+    post_link: Callable[[str | Path], None] | None = None,
 ) -> None:
     env = env or {}
     with_bazel = fips_backend == FipsBackend.msgo or shutil.which("bazelisk") is not None
@@ -209,6 +211,9 @@ def go_build(
     else:  # AIX and the Docker images building the OTel agent
         ctx.run(join_command(["go", *args]), env=env)
 
+    if bin_path is not None and post_link is not None:
+        post_link(bin_path)
+
     # whydeadcode --ignore-unrecognized-input prints dead code call stack on stdout
     # it returns 0, even if dead code elimination is disabled
     # so we check whether stdout is empty to know if dead code elimination is disabled
@@ -228,10 +233,7 @@ def go_build(
             f"dead code elimination is disabled for {os.path.basename(entrypoint)} on {sys.platform} {platform.machine()} by the following call stack (only the first one is guaranteed to be a true positive):\n{whydeadcode_out}"
         )
 
-    if sys.platform == "win32" or bin_path is None:
-        return
-
-    if os.path.exists(bin_path):
+    if bin_path is not None and sys.platform != "win32" and os.path.exists(bin_path):
         uid = os.environ.get("HOST_UID", "-1")
         gid = os.environ.get("HOST_GID", "-1")
         if uid != "-1" and gid != "-1":

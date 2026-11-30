@@ -31,6 +31,8 @@ dda inv system-probe.build
 dda inv trace-agent.build
 ```
 
+Building `system-probe` for Linux via Invoke requires `readelf` and an `objcopy` that supports the target architecture. For cross-builds, set `OBJCOPY` to a suitable executable if the tool is not discovered on `PATH`.
+
 You can find the full list of buildable agent-related binaries [here](../../reference/builds/components.md#agent-binaries).
 ///
 

@@ -1,4 +1,5 @@
 load("@rules_go//go:def.bzl", "go_library")
+load("//bazel/rules/dd_mbuckets:dd_mbuckets.bzl", "STRIP_AFTER_EMBEDDING", "dd_embed_mbuckets")
 load("//bazel/rules/go:go_binary.bzl", "dd_agent_go_binary")
 load("//tasks:build_tags.bzl", "SYSTEM_PROBE_TAGS")
 
@@ -91,11 +92,12 @@ go_library(
 )
 
 dd_agent_go_binary(
-    name = "system-probe",
+    name = "system-probe_bin",
     srcs = select({
         "@platforms//os:windows": ["//cmd/system-probe/windows_resources:rsrc"],
         "//conditions:default": [],
     }),
+    basename = "system-probe",
     cdeps = select({
         "@platforms//os:linux": ["//:datadog_agent_map"],
         "//conditions:default": [],
@@ -116,5 +118,24 @@ dd_agent_go_binary(
         "//conditions:default": [],
     }),
     gotags = SYSTEM_PROBE_TAGS,
+    tags = ["manual"],
+    visibility = ["//visibility:private"],
+)
+
+dd_embed_mbuckets(
+    name = "system-probe_mbuckets",
+    src = ":system-probe_bin",
+    strip = STRIP_AFTER_EMBEDDING,
+    tags = ["manual"],
+    target_compatible_with = ["@platforms//os:linux"],
+    visibility = ["//visibility:private"],
+)
+
+alias(
+    name = "system-probe",
+    actual = select({
+        "@platforms//os:linux": ":system-probe_mbuckets",
+        "//conditions:default": ":system-probe_bin",
+    }),
     visibility = ["//visibility:public"],
 )

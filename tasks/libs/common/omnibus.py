@@ -95,6 +95,7 @@ OS_SPECIFIC_ENV_PASSTHROUGH = {
         'DEB_GPG_KEY_NAME': 'Used to sign packages',
         'DEB_SIGNING_PASSPHRASE': 'Used to sign packages',
         'LD_PRELOAD': 'Needed to fake armv7l architecture (via libfakearmv7l.so, see Dockerfile for rpm_armhf buildimage)',
+        'OBJCOPY': 'Optional override for embedding system-probe ELF metadata',
         'RPM_GPG_KEY': 'Used to sign packages',
         'RPM_GPG_KEY_NAME': 'Used to sign packages',
         'RPM_SIGNING_PASSPHRASE': 'Used to sign packages',

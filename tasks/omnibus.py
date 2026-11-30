@@ -193,7 +193,7 @@ def get_omnibus_env(
 def _passthrough_env_for_os(starting_env: dict[str, str], platform: str) -> dict[str, str]:
     expected_env = set(ENV_PASSHTROUGH) | set(OS_SPECIFIC_ENV_PASSTHROUGH[platform])
 
-    missing_env = expected_env - set(starting_env)
+    missing_env = expected_env - starting_env.keys() - {'OBJCOPY'}  # Optional Linux tool override.
     if missing_env:
         warnings.warn(
             f'Missing expected environment variables for Omnibus build: {missing_env}',

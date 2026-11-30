@@ -266,6 +266,14 @@ class TestOmnibusEnvPassthrough(unittest.TestCase):
 
         self.assertNotIn('OMNIBUS_BASE_DIR', env)
 
+    def test_objcopy_override_is_optional_and_linux_only(self):
+        override = {'OBJCOPY': '/tools/objcopy'}
+        with mock.patch('tasks.omnibus.warnings.warn') as warn:
+            self.assertEqual(omnibus._passthrough_env_for_os(override, 'linux'), override)
+            self.assertNotIn('OBJCOPY', omnibus._passthrough_env_for_os(override, 'win32'))
+            self.assertEqual(omnibus._passthrough_env_for_os({}, 'linux'), {})
+            self.assertNotIn('OBJCOPY', warn.call_args.args[0])
+
 
 class TestInstallDirForProject(unittest.TestCase):
     def test_install_dir_for_project(self):

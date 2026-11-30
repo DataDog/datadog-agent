@@ -1,0 +1,178 @@
+load("@rules_go//go:def.bzl", "go_binary", "go_library")
+load("//bazel/rules/dd_strip:dd_strip.bzl", "dd_strip_symbols")
+load("//bazel/rules/go:dd_agent_go_test.bzl", "dd_agent_go_test")
+load("//bazel/rules/go:go_binary.bzl", "unstripped_go_binary")
+load(":dd_mbuckets.bzl", "STRIP_AFTER_EMBEDDING", "dd_embed_mbuckets")
+load(":dd_mbuckets_test.bzl", "always_strip_filegroup", "dd_mbuckets_test_suite", "seed_stale_mbuckets")
+
+config_setting(
+    name = "strip_always",
+    values = {"strip": "always"},
+    visibility = ["//cmd/system-probe:__pkg__"],
+)
+
+config_setting(
+    name = "strip_sometimes_fastbuild",
+    values = {
+        "compilation_mode": "fastbuild",
+        "strip": "sometimes",
+    },
+    visibility = ["//cmd/system-probe:__pkg__"],
+)
+
+go_library(
+    name = "testdata_lib",
+    srcs = ["testdata/main.go"],
+    importpath = "github.com/DataDog/datadog-agent/bazel/rules/dd_mbuckets/testdata",
+    tags = ["manual"],
+    visibility = ["//visibility:private"],
+)
+
+unstripped_go_binary(
+    name = "test_exe",
+    embed = [":testdata_lib"],
+    linkmode = "normal",
+    tags = ["manual"],
+    target_compatible_with = ["@platforms//os:linux"],
+)
+
+dd_embed_mbuckets(
+    name = "test_exe_embedded",
+    src = ":test_exe",
+    tags = ["manual"],
+    target_compatible_with = ["@platforms//os:linux"],
+)
+
+seed_stale_mbuckets(
+    name = "test_exe_stale",
+    testonly = True,
+    src = ":test_exe",
+    tags = ["manual"],
+    target_compatible_with = ["@platforms//os:linux"],
+)
+
+dd_embed_mbuckets(
+    name = "test_exe_reembedded",
+    testonly = True,
+    src = ":test_exe_stale",
+    tags = ["manual"],
+    target_compatible_with = ["@platforms//os:linux"],
+)
+
+# keep: fixture reuses :testdata_lib but must respect Bazel's link-time strip flag.
+go_binary(
+    name = "test_strip_policy_bin",
+    testonly = True,
+    embed = [":testdata_lib"],
+    tags = ["manual"],
+    target_compatible_with = ["@platforms//os:linux"],
+)
+
+dd_embed_mbuckets(
+    name = "test_strip_policy_embedded",
+    testonly = True,
+    src = ":test_strip_policy_bin",
+    strip = STRIP_AFTER_EMBEDDING,
+    tags = ["manual"],
+    target_compatible_with = ["@platforms//os:linux"],
+)
+
+always_strip_filegroup(
+    name = "test_strip_policy",
+    testonly = True,
+    srcs = [":test_strip_policy_embedded"],
+    tags = ["manual"],
+    target_compatible_with = ["@platforms//os:linux"],
+)
+
+dd_strip_symbols(
+    name = "test_exe_strip_split",
+    src = ":test_exe_embedded",
+    tags = ["manual"],
+    target_compatible_with = ["@platforms//os:linux"],
+)
+
+filegroup(
+    name = "test_exe_stripped",
+    srcs = [":test_exe_strip_split"],
+    output_group = "stripped",
+    tags = ["manual"],
+    target_compatible_with = ["@platforms//os:linux"],
+)
+
+unstripped_go_binary(
+    name = "test_pie",
+    embed = [":testdata_lib"],
+    linkmode = "pie",
+    tags = ["manual"],
+    target_compatible_with = ["@platforms//os:linux"],
+)
+
+dd_embed_mbuckets(
+    name = "test_pie_embedded",
+    src = ":test_pie",
+    tags = ["manual"],
+    target_compatible_with = ["@platforms//os:linux"],
+)
+
+seed_stale_mbuckets(
+    name = "test_pie_stale",
+    testonly = True,
+    src = ":test_pie",
+    tags = ["manual"],
+    target_compatible_with = ["@platforms//os:linux"],
+)
+
+dd_embed_mbuckets(
+    name = "test_pie_reembedded",
+    testonly = True,
+    src = ":test_pie_stale",
+    tags = ["manual"],
+    target_compatible_with = ["@platforms//os:linux"],
+)
+
+dd_strip_symbols(
+    name = "test_pie_strip_split",
+    src = ":test_pie_embedded",
+    tags = ["manual"],
+    target_compatible_with = ["@platforms//os:linux"],
+)
+
+filegroup(
+    name = "test_pie_stripped",
+    srcs = [":test_pie_strip_split"],
+    output_group = "stripped",
+    tags = ["manual"],
+    target_compatible_with = ["@platforms//os:linux"],
+)
+
+dd_mbuckets_test_suite(name = "_dd_mbuckets_tests")
+
+dd_agent_go_test(
+    name = "dd_mbuckets_test",
+    srcs = ["verify_test.go"],
+    args = [
+        "--exe-raw=$(rlocationpath :test_exe)",
+        "--exe-embedded=$(rlocationpath :test_exe_embedded)",
+        "--exe-reembedded=$(rlocationpath :test_exe_reembedded)",
+        "--exe-stripped=$(rlocationpath :test_exe_stripped)",
+        "--pie-raw=$(rlocationpath :test_pie)",
+        "--pie-embedded=$(rlocationpath :test_pie_embedded)",
+        "--pie-reembedded=$(rlocationpath :test_pie_reembedded)",
+        "--pie-stripped=$(rlocationpath :test_pie_stripped)",
+        "--strip-policy=$(rlocationpath :test_strip_policy)",
+    ],
+    data = [
+        ":test_exe",
+        ":test_exe_embedded",
+        ":test_exe_reembedded",
+        ":test_exe_stripped",
+        ":test_pie",
+        ":test_pie_embedded",
+        ":test_pie_reembedded",
+        ":test_pie_stripped",
+        ":test_strip_policy",
+    ],
+    target_compatible_with = ["@platforms//os:linux"],
+    deps = ["@rules_go//go/runfiles"],
+)

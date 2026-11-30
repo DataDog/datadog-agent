@@ -14,6 +14,7 @@ load(
 )
 load("//bazel/rules/dd_packaging:agent_binary.bzl", "agent_binary_for_package")
 load("//packages/rules:agent_path.bzl", "ETC_DIR_SELECTOR", "etc_dir")
+load(":system_probe_package_test.bzl", "system_probe_package_test")
 
 _USE_RELATIVE_RPATHS = select({
     "@platforms//os:macos": True,
@@ -293,6 +294,8 @@ pkg_files(
     attributes = pkg_attributes(mode = "755"),
     prefix = "embedded/bin",
 )
+
+system_probe_package_test(name = "system_probe_package_test")
 
 pkg_files(
     name = "system_probe_ebpf_objects",

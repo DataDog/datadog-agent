@@ -10,6 +10,8 @@ import shutil
 import string
 import sys
 import tempfile
+from contextlib import ExitStack
+from functools import partial
 from pathlib import Path
 from subprocess import check_output
 
@@ -23,6 +25,7 @@ from tasks.bazel import bazel_build_with_bindir
 from tasks.build_tags import UNIT_TEST_TAGS, get_default_build_tags
 from tasks.flavor import FipsBackend
 from tasks.libs.build.bazel import bazel
+from tasks.libs.build.elf import embed_mbuckets_section
 from tasks.libs.build.ninja import NinjaWriter
 from tasks.libs.ciproviders.gitlab_api import ReferenceTag
 from tasks.libs.common.color import color_message
@@ -237,18 +240,21 @@ def build_sysprobe_binary(
     glibc=True,
 ) -> None:
     arch_obj = Arch.from_str(arch)
+    linux_target = (os.getenv("GOOS") or sys.platform) == "linux"
 
     ldflags, gcflags, env = get_build_flags(
         ctx,
         install_path=install_path,
         arch=arch_obj,
         static=static,
+        # Keep .symtab until the Linux post-link step has read runtime.mbuckets.
+        strip_static=not linux_target,
     )
 
     build_tags = get_default_build_tags(build="system-probe", flavor=fips_backend.agent_flavor())
     if bundle_ebpf:
         build_tags.append(BUNDLE_TAG)
-    if strip_binary:
+    if strip_binary and not linux_target:
         ldflags += ' -s -w'
 
     if static:
@@ -271,21 +277,32 @@ def build_sysprobe_binary(
     if os.path.exists(binary):
         os.remove(binary)
 
-    go_build(
-        ctx,
-        f"{REPO_PATH}/cmd/system-probe",
-        mod=go_mod,
-        race=race,
-        rebuild=rebuild,
-        build_tags=build_tags,
-        bin_path=binary,
-        gcflags=gcflags,
-        ldflags=ldflags,
-        check_deadcode=os.getenv("DEPLOY_AGENT") == "true",
-        coverage=os.getenv("E2E_COVERAGE_PIPELINE") == "true",
-        env=env,
-        fips_backend=fips_backend,
-    )
+    output = Path(binary)
+    with ExitStack() as stack:
+        bin_path = binary
+        if linux_target:
+            # Stage on the same filesystem so other build tasks only see the finished ELF.
+            output.parent.mkdir(parents=True, exist_ok=True)
+            stage = stack.enter_context(tempfile.TemporaryDirectory(prefix=f".{output.name}.", dir=output.parent))
+            bin_path = Path(stage) / output.name
+        go_build(
+            ctx,
+            f"{REPO_PATH}/cmd/system-probe",
+            mod=go_mod,
+            race=race,
+            rebuild=rebuild,
+            build_tags=build_tags,
+            bin_path=bin_path,
+            gcflags=gcflags,
+            ldflags=ldflags,
+            check_deadcode=os.getenv("DEPLOY_AGENT") == "true",
+            coverage=os.getenv("E2E_COVERAGE_PIPELINE") == "true",
+            env=env,
+            fips_backend=fips_backend,
+            post_link=partial(embed_mbuckets_section, strip=strip_binary or static) if linux_target else None,
+        )
+        if linux_target:
+            os.replace(bin_path, output)
 
 
 def get_sysprobe_test_buildtags(is_windows, bundle_ebpf):

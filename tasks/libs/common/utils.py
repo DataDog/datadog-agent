@@ -294,10 +294,13 @@ def get_build_flags(
     arch: Arch | None = None,
     include_python: bool = False,
     target_platform: str | None = None,
+    *,
+    strip_static: bool = True,
 ):
     """
     Build the common value for both ldflags and gcflags, and return an env accordingly.
 
+    Set strip_static=False to keep symbols for post-link processing of static binaries.
     We need to invoke external processes here so this function need the
     Context object.
     """
@@ -380,7 +383,9 @@ def get_build_flags(
 
     # if `static` was passed ignore setting rpath, even if `embedded_path` was passed as well
     if static:
-        ldflags += "-s -w -linkmode=external "
+        if strip_static:
+            ldflags += "-s -w "
+        ldflags += "-linkmode=external "
         extldflags += "-static "
     elif include_python and rtloader_lib:
         if target_platform == "darwin":

@@ -119,13 +119,19 @@ class TestGoBuild(unittest.TestCase):
     @patch("os.path.exists")
     @patch("os.chown")
     @patch.dict("os.environ", {"HOST_UID": "1000", "HOST_GID": "1001"})
-    def test_owner_correction(self, mock_chown, mock_exists):
+    def test_owner_correction_after_post_link(self, mock_chown, mock_exists):
         mock_exists.return_value = True
+        call_order = []
+        self.bazel_mock.side_effect = lambda *_args, **_kwargs: call_order.append("build")
+        post_link = MagicMock(side_effect=lambda _path: call_order.append("post_link"))
+        mock_chown.side_effect = lambda *_args: call_order.append("chown")
 
-        go_build(self.ctx_mock, "main.go", bin_path="/tmp/test_binary")
+        go_build(self.ctx_mock, "main.go", bin_path="/tmp/test_binary", post_link=post_link)
 
         mock_exists.assert_called_once_with("/tmp/test_binary")
+        post_link.assert_called_once_with("/tmp/test_binary")
         mock_chown.assert_called_once_with("/tmp/test_binary", 1000, 1001)
+        self.assertEqual(call_order, ["build", "post_link", "chown"])
 
     @unittest.skipIf(sys.platform == "win32", "os.chown not available on Windows")
     @patch("os.path.exists")
@@ -170,6 +176,19 @@ class TestGoBuild(unittest.TestCase):
 
         mock_exists.assert_not_called()
         mock_chown.assert_not_called()
+
+    @patch.dict("os.environ", {"GOOS": "linux"})
+    def test_post_link_runs_even_if_deadcode_check_fails(self):
+        failure = SystemExit(1)
+        self.bazel_mock.side_effect = ["linker output", failure]
+        post_link = MagicMock()
+
+        with self.assertRaises(SystemExit) as result:
+            go_build(self.ctx_mock, "main.go", bin_path="/tmp/test_binary", check_deadcode=True, post_link=post_link)
+
+        self.assertIs(result.exception, failure)
+        self.assertEqual(self.bazel_mock.call_args.kwargs["input"], "linker output")
+        post_link.assert_called_once_with("/tmp/test_binary")
 
 
 class TestWithPDBExtldflag(unittest.TestCase):

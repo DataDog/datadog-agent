@@ -1,0 +1,22 @@
+load("@rules_go//go:def.bzl", "go_binary", "go_library")
+load("//bazel/rules/go:dd_agent_go_test.bzl", "dd_agent_go_test")
+
+go_library(
+    name = "embedder_lib",
+    srcs = ["main.go"],
+    importpath = "github.com/DataDog/datadog-agent/bazel/rules/dd_mbuckets/embedder",
+    visibility = ["//visibility:private"],
+)
+
+go_binary(
+    name = "embedder",
+    embed = [":embedder_lib"],
+    visibility = ["//bazel/rules/dd_mbuckets:__pkg__"],
+)
+
+dd_agent_go_test(
+    name = "embedder_test",
+    srcs = ["main_test.go"],
+    embed = [":embedder_lib"],
+    target_compatible_with = ["@platforms//os:linux"],
+)
