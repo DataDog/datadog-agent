@@ -17,9 +17,7 @@ pub struct ResolvedOrder {
     pub skipped: Vec<String>,
     /// Human-readable warnings (e.g. missing dependencies).
     pub warnings: Vec<String>,
-    /// For each index, its direct dependents, sorted. This includes edges to processes that a
-    /// cycle kept out of startup. Shutdown stops a process only after its dependents (see
-    /// `shutdown_ordered`).
+    /// Direct dependents of each index, including processes a cycle kept out of startup.
     pub dependents: Vec<Vec<usize>>,
 }
 

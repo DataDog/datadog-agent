@@ -170,12 +170,10 @@ impl ProcessKiller {
 pub(crate) struct StopWait {
     name: String,
     handle: JoinHandle<()>,
-    /// The grace counts from here.
     started: Instant,
     /// How long to let the child exit on its own. `None` means it was never
     /// asked to, so there is nothing for a full `stop_timeout` to wait for.
     timeout: Option<Duration>,
-    /// Caps the undelivered allowance.
     stop_timeout: Duration,
     killer: ProcessKiller,
     #[cfg(windows)]
@@ -183,8 +181,7 @@ pub(crate) struct StopWait {
     clock: Clock,
 }
 
-/// Waits until `handle` finishes or `duration` passes on `clock`. Returns true if the
-/// handle finished.
+/// True when `handle` finishes before `duration` passes on `clock`.
 async fn finished_within(clock: &Clock, duration: Duration, handle: &mut JoinHandle<()>) -> bool {
     tokio::select! {
         biased;
@@ -211,8 +208,7 @@ impl StopWait {
         // On Linux, request_stop() already knows whether SIGTERM was sent.
         // On Windows, creating the helper does not establish that CTRL_BREAK
         // was generated; we must read the helper's report to find out.
-        // `delivered` is false only for a known-failed stop. It picks the log message
-        // and gates the zero-allowance yield below.
+        // `delivered` is false only for a known-failed stop.
         let (grace, delivered) = match timeout {
             Some(stop) => (stop, true),
             None => (
@@ -248,9 +244,7 @@ impl StopWait {
             return;
         }
 
-        // A zero allowance on an undelivered stop can follow a child that was already
-        // reaped. Give the exit watcher one scheduler turn to observe it before the
-        // pid is signaled.
+        // One turn for a watcher that already reaped the child, before signaling the pid.
         if !delivered && remaining.is_zero() {
             tokio::task::yield_now().await;
             if handle.is_finished() {
@@ -307,15 +301,8 @@ pub struct ManagedProcess {
 impl ManagedProcess {
     pub(crate) const FORCE_KILL_TIMEOUT: Duration = Duration::from_secs(10);
 
-    /// How long to give the exit watcher when the graceful stop never reached
-    /// the child. Capped by `stop_timeout`.
-    ///
-    /// Sending it fails both when the child cannot hear us and when it has
-    /// already exited, and the two are indistinguishable from here: on Unix a
-    /// child that is gone answers the signal with ESRCH. Waiting briefly settles
-    /// that case without force-killing a pid that has already been reaped, and
-    /// which by then may belong to something else, while still costing a child
-    /// that genuinely cannot hear us almost nothing against a 90s stop_timeout.
+    /// Allowance when the graceful stop never reached the child, capped by `stop_timeout`.
+    /// A missing child and a deaf one both fail the send, so wait briefly before killing.
     pub(crate) const UNDELIVERED_STOP_GRACE: Duration = Duration::from_secs(2);
 
     pub fn new_config(name: String, uuid: String, config: ProcessConfig) -> Self {
@@ -776,11 +763,9 @@ impl ManagedProcess {
         if !self.mark_stop_requested() {
             return;
         }
-        // The watcher has already reaped the child, so the stored pid may be stale.
-        // Signaling it could reach an unrelated process group, so skip the signal.
-        // `finish_stop` still records the stop. On Unix, members of the child's
-        // process group that outlived it are left unsignaled. Cleaning up those
-        // descendants would need a cgroup or a pidfd. On Windows, closing the job
+        // The child is reaped, so the stored pid may name another group. Skip the
+        // signal. `finish_stop` still records the stop. On Unix, group survivors stay
+        // unsignaled (cleanup needs a cgroup or a pidfd). On Windows, closing the job
         // kills them.
         if self
             .watcher_handle
@@ -1273,8 +1258,7 @@ pub mod tests {
         let stop = injected_stop(job, platform::SignalOutcome::Generated, grace, &clock);
         // The 2 s grace has already run out.
         manual.advance(Duration::from_millis(2500)).await;
-        // Nothing advances the manual clock here, so a regression that waits on it again
-        // would never finish. The real-time bound turns that hang into a failure.
+        // No further clock advance: waiting on it again would hang. The timeout catches that.
         tokio::time::timeout(Duration::from_secs(5), stop.run())
             .await
             .expect("expired grace should force-kill without waiting on the clock");
@@ -2249,9 +2233,7 @@ runtime_success_sec: 5
         );
     }
 
-    /// An undelivered stop takes its allowance from the configured `stop_timeout` and waits at
-    /// least that long. The exact cap is checked on the manual clock in
-    /// `test_undelivered_stop_cap_is_exact_on_manual_clock`.
+    /// An undelivered stop waits at least its `stop_timeout`. The exact cap is on the manual clock.
     #[tokio::test]
     async fn test_undelivered_graceful_stop_is_capped_by_stop_timeout() {
         let mut cfg = test_helpers::sleep_test_config(60);
@@ -2262,10 +2244,7 @@ runtime_success_sec: 5
         assert!(proc.mark_stop_requested());
         proc.graceful_stop_failed = true;
 
-        // Taken before the wait exists, so it never lands after the wait's own start.
         let started = std::time::Instant::now();
-
-        // Check the wiring from the manager's stop_timeout into the wait itself.
         let wait = proc
             .take_stop_wait()
             .expect("a running child has a stop wait");
@@ -2287,10 +2266,7 @@ runtime_success_sec: 5
         );
     }
 
-    /// A stop requested after the watcher has reaped the child must not signal the stored pid,
-    /// because that pid may now belong to an unrelated process group. The unrelated child
-    /// below stands in for a process that reused that pid (the test stores its pid in
-    /// `proc.pid`) and must survive the stop.
+    /// A stop after the child is reaped must not signal the stored pid.
     #[cfg(unix)]
     #[tokio::test]
     async fn test_request_stop_skips_signal_after_child_is_reaped() {
@@ -2301,7 +2277,6 @@ runtime_success_sec: 5
             test_helpers::test_uuid(),
             test_helpers::make_config(cmd, args),
         );
-        // Nothing reads the exit event, so the process stays Running with its old pid.
         let _exit_rx = spawn_ok(&mut proc);
         tokio::time::timeout(Duration::from_secs(5), async {
             while !proc.watcher_handle.as_ref().unwrap().is_finished() {
@@ -2334,8 +2309,7 @@ runtime_success_sec: 5
         assert_eq!(proc.state(), ProcessState::Stopped);
     }
 
-    /// The undelivered allowance is capped at `stop_timeout`, checked exactly on the manual
-    /// clock. A stop that never reached the child waits `stop_timeout`, then force-kills.
+    /// An undelivered stop waits `stop_timeout`, then the force-kill timeout.
     #[tokio::test]
     async fn test_undelivered_stop_cap_is_exact_on_manual_clock() {
         let manual = ManualClock::new();
@@ -2367,18 +2341,13 @@ runtime_success_sec: 5
         );
     }
 
-    /// An undelivered stop with no allowance left (`stop_timeout = 0`) reaches the
-    /// `yield_now` guard. The watcher is still pending at the zero-length check, so it
-    /// can only finish during the yield, and then nothing may be signaled. The killer
-    /// gets a live target so a regression shows up as a kill.
+    /// A zero undelivered allowance yields once, so a finishing watcher is not killed.
     #[tokio::test]
     async fn test_undelivered_zero_allowance_yields_before_killing() {
         let manual = ManualClock::new();
         let clock = manual.clock();
-        // Spawned but not polled: the watcher is still pending at the first check.
         let handle = tokio::spawn(async {});
-        // Force kill signals the process group `-pid`, so the child leads its own group
-        // and the kill cannot reach the test runner.
+        // The child leads its own group, so a group kill cannot reach the test runner.
         #[cfg(not(windows))]
         let mut child = {
             use std::os::unix::process::CommandExt;

@@ -11,16 +11,14 @@ use std::future::Future;
 use std::pin::Pin;
 use tokio::task::{Id, JoinSet};
 
-/// A stop still in progress, as returned by [`ShutdownTarget::stop_wait`].
 pub(crate) type StopFuture = Pin<Box<dyn Future<Output = ()> + Send>>;
 
-/// A process that `shutdown_ordered` can stop. `ManagedProcess` implements it, and tests
-/// use fakes whose stop waits run on a controlled clock.
+/// A process `shutdown_ordered` can stop. Tests use fakes with a controlled clock.
 pub(crate) trait ShutdownTarget: Send {
     fn name(&self) -> &str;
     fn is_running(&self) -> bool;
     fn request_stop(&mut self);
-    /// The part of the stop that only waits, or `None` when there is nothing to wait for.
+    /// The wait, or `None` when there is nothing to wait for.
     fn stop_wait(&mut self) -> Option<StopFuture>;
     fn finish_stop(&mut self);
 }
@@ -47,25 +45,13 @@ impl ShutdownTarget for ManagedProcess {
     }
 }
 
-/// Stops every process in `order`. A process is signaled only after its dependents
-/// (`dependents[idx]`, limited to `order`) have finished stopping. Ready processes stop
-/// concurrently, each force-killed at its own deadline.
+/// Stops every process in `order` once its dependents have stopped. Ready processes stop
+/// concurrently, each force-killed at its own deadline. A cycle drops only its closing edge.
+/// A stop that gives up, or whose wait fails, still releases its dependencies.
 ///
-/// When some processes wait only on each other (a dependency cycle), it drops only the edge
-/// that closes the cycle, even while unrelated stops are still in progress.
-///
-/// A stop that gives up after the force kill, or whose wait task fails, counts as done for the
-/// order, so its dependencies are still stopped. Holding them back would skip stopping them,
-/// because the daemon exits either way. The order is best effort when a process survives the
-/// force kill or its wait task fails.
-///
-/// Under systemd the order holds only if `dd-procmgrd` alone is signaled. systemd's default
-/// `KillMode=control-group` sends SIGTERM to every process in the cgroup at once, and
-/// `TimeoutStopSec` (default 90s) then SIGKILLs whatever is left. With `KillMode=mixed`, only
-/// the daemon receives the initial SIGTERM. After it exits, or when `TimeoutStopSec` expires,
-/// systemd SIGKILLs whatever remains in the unit cgroup. `TimeoutStopSec` must then cover the
-/// whole chain. Shutdown
-/// itself stays self-contained: each stop has its own timeouts.
+/// Under systemd the order holds only if `dd-procmgrd` alone is signaled. The default
+/// `KillMode=control-group` signals the whole cgroup at once. `KillMode=mixed` SIGTERMs only
+/// the daemon, then SIGKILLs cgroup leftovers when it exits or `TimeoutStopSec` expires.
 pub(crate) async fn shutdown_ordered<P: ShutdownTarget>(
     processes: &mut [P],
     order: &[usize],
@@ -174,12 +160,8 @@ pub(crate) async fn shutdown_ordered<P: ShutdownTarget>(
     }
 }
 
-/// Unsignaled processes that wait only on each other, directly or through other such
-/// processes. Each one waits on a member of the set, so the set holds every cycle that
-/// blocks shutdown. A process waiting on a stop in progress is excluded, even if it also
-/// waits on a stuck process, and so is every process waiting on it. They are reconsidered
-/// once that stop finishes. One depth-first walk over reverse edges visits each node and
-/// edge once.
+/// Unsignaled processes waiting only on each other. Anything waiting on a stop in
+/// progress is excluded until that stop finishes.
 fn stuck_set(
     order: &[usize],
     signaled: &HashSet<usize>,
@@ -212,8 +194,7 @@ fn stuck_set(
         .collect()
 }
 
-/// Follows dependents within `stuck` from `start` until a process repeats, and returns the
-/// edge `(from, to)` that closes the walk (so it lies on a cycle). `None` if the walk dead-ends.
+/// The edge `(from, to)` that closes a walk through `stuck`, or `None` if it dead-ends.
 fn cycle_edge(
     start: usize,
     order: &[usize],
@@ -346,8 +327,7 @@ mod tests {
         assert_eq!(procs[0].state(), ProcessState::Stopped);
     }
 
-    /// Two SIGTERM-ignoring children both stop. Timing is checked on a manual clock in
-    /// `test_shutdown_stubborn_children_share_one_grace_on_manual_clock`.
+    /// Two SIGTERM-ignoring children both stop. Timing is on the manual clock.
     #[cfg(unix)]
     #[tokio::test]
     async fn test_shutdown_stubborn_children_stop() {
@@ -372,8 +352,7 @@ mod tests {
         }
     }
 
-    /// Stop waits run on the manual clock, so timing is exact. Each event (signal, start,
-    /// end, finish) is logged with its process name and instant.
+    /// Logs each stop event with its process name and instant.
     struct FakeTarget {
         name: String,
         grace: Duration,
@@ -402,8 +381,7 @@ mod tests {
         log.lock().unwrap().push((name.to_owned(), event, at));
     }
 
-    /// Index of the first `event` for `name`. Ordering is checked by index, since two
-    /// events can share a virtual instant.
+    /// Index of the first `event` for `name`. Two events can share an instant.
     fn event_index(log: &StopLog, name: &str, event: &str) -> usize {
         log.lock()
             .unwrap()
@@ -449,8 +427,7 @@ mod tests {
         }
     }
 
-    /// Two stubborn children share one grace period: both waits start before either ends,
-    /// and shutdown takes one grace, not two.
+    /// Both waits start before either ends, and shutdown takes one grace.
     #[tokio::test]
     async fn test_shutdown_stubborn_children_share_one_grace_on_manual_clock() {
         let grace = Duration::from_secs(2);
@@ -491,8 +468,7 @@ mod tests {
         );
     }
 
-    /// Children with different graces share one shutdown. The 1 s child finishes on its own
-    /// deadline, before the 3 s child, and shutdown takes 3 s, not 4 s.
+    /// The 1 s child finishes before the 3 s child. Shutdown takes 3 s.
     #[tokio::test]
     async fn test_shutdown_mixed_deadlines_finish_in_deadline_order_on_manual_clock() {
         let manual = ManualClock::new();
@@ -518,9 +494,7 @@ mod tests {
         );
     }
 
-    /// `s` is a dependent of `a`, and it is still stopping when the cycle of `a` and `b` is first blocked.
-    /// The cycle must not be broken while `s` is stopping, so `a` and `b` are signaled only after
-    /// `s` has finished.
+    /// The cycle of `a` and `b` waits until their dependent `s` has stopped.
     #[tokio::test]
     async fn test_shutdown_ordered_defers_cycle_while_its_dependent_stops() {
         let manual = ManualClock::new();
@@ -531,7 +505,6 @@ mod tests {
             fake("a", Duration::ZERO, &log, &clock),
             fake("b", Duration::ZERO, &log, &clock),
         ];
-        // a waits for s and b, and b waits for a. s has no dependents.
         let dependents = vec![vec![], vec![0, 2], vec![1]];
         manual
             .drive(shutdown_ordered(&mut targets, &[0, 1, 2], &dependents))
@@ -548,8 +521,7 @@ mod tests {
         );
     }
 
-    /// A stop wait that panics ends its process without a finish, but its dependency must
-    /// still be stopped.
+    /// A panicking stop wait still releases its dependency.
     #[tokio::test]
     async fn test_shutdown_ordered_panicking_wait_releases_dependency() {
         let manual = ManualClock::new();
@@ -558,7 +530,6 @@ mod tests {
         let mut panicking = fake("p", Duration::from_secs(1), &log, &clock);
         panicking.panics = true;
         let mut targets = vec![fake("d", Duration::ZERO, &log, &clock), panicking];
-        // d waits for p.
         manual
             .drive(shutdown_ordered(&mut targets, &[0, 1], &[vec![1], vec![]]))
             .await;
@@ -573,8 +544,7 @@ mod tests {
         );
     }
 
-    /// A process with no stop wait finishes at once, and the process it stops first is then
-    /// signaled.
+    /// A process with no stop wait finishes at once and releases its dependency.
     #[tokio::test]
     async fn test_shutdown_ordered_immediate_finish_releases_dependency() {
         let manual = ManualClock::new();
@@ -583,7 +553,6 @@ mod tests {
         let mut quick = fake("q", Duration::ZERO, &log, &clock);
         quick.immediate = true;
         let mut targets = vec![fake("d", Duration::from_secs(1), &log, &clock), quick];
-        // d waits for q.
         manual
             .drive(shutdown_ordered(&mut targets, &[0, 1], &[vec![1], vec![]]))
             .await;
@@ -594,8 +563,7 @@ mod tests {
         );
     }
 
-    /// A dependency is signaled only after every dependent has stopped, including the one
-    /// with the longer stop.
+    /// A dependency waits for every dependent, including the slower one.
     #[tokio::test]
     async fn test_shutdown_ordered_fan_in_waits_for_all_dependents() {
         let manual = ManualClock::new();
@@ -606,7 +574,6 @@ mod tests {
             fake("x", Duration::from_secs(1), &log, &clock),
             fake("y", Duration::from_secs(3), &log, &clock),
         ];
-        // d waits for x and y.
         let dependents = vec![vec![1, 2], vec![], vec![]];
         manual
             .drive(shutdown_ordered(&mut targets, &[0, 1, 2], &dependents))
@@ -623,8 +590,7 @@ mod tests {
         );
     }
 
-    /// Real children that ignore SIGTERM are SIGKILLed, and not before their own deadlines.
-    /// Which deadline fires first is checked on the manual clock.
+    /// Real children that ignore SIGTERM are SIGKILLed, and not before their deadlines.
     #[cfg(unix)]
     #[tokio::test]
     async fn test_shutdown_short_timeout_killed_on_its_own_deadline() {
@@ -672,10 +638,7 @@ mod tests {
         let (slow_exit, slow_status) = &results[0];
         let (fast_exit, fast_status) = &results[1];
 
-        // Lower bounds only: a kill never comes before its deadline. Upper bounds and the
-        // order of the two exits depend on when the receiver tasks run, so deadline ordering
-        // is checked on the manual clock in
-        // `test_shutdown_mixed_deadlines_finish_in_deadline_order_on_manual_clock`.
+        // Lower bounds only. Deadline order is checked on the manual clock.
         assert!(
             *fast_exit >= Duration::from_millis(1000),
             "fast-stop was killed before its 1 s deadline: exited at {fast_exit:?}"
@@ -778,8 +741,7 @@ mod tests {
         }
     }
 
-    /// A cycle must not wait for an unrelated stop in progress. `c` ignores TERM with a
-    /// 5 s grace. `a` and `b` form a cycle and must exit well before `c` is killed.
+    /// A cycle is not delayed by an unrelated stop still in progress.
     #[cfg(unix)]
     #[tokio::test]
     async fn test_shutdown_ordered_cycle_not_delayed_by_unrelated_stop() {
@@ -820,7 +782,6 @@ mod tests {
         });
 
         let mut procs = vec![c, a, b];
-        // dependents[1] == [2] and dependents[2] == [1]: a and b form a cycle.
         let dependents = vec![vec![], vec![2], vec![1]];
         shutdown_ordered(&mut procs, &[0, 1, 2], &dependents).await;
 
@@ -858,8 +819,7 @@ mod tests {
         assert_eq!(procs[1].state(), ProcessState::Stopped);
     }
 
-    /// `a` and `b` form a cycle, and `a` is a dependent of `db`. Breaking the cycle must keep
-    /// `db` waiting for `a`.
+    /// Breaking a cycle keeps the upstream dependency.
     #[cfg(unix)]
     #[tokio::test]
     async fn test_shutdown_ordered_breaks_cycle_not_upstream_dependency() {
@@ -914,8 +874,7 @@ mod tests {
         }
     }
 
-    /// Cycles 0 <-> 1 and 2 <-> 3 are joined by the edge "2 is a dependent of 0". Breaking the
-    /// cycles must keep 0 waiting for 2.
+    /// Breaking two joined cycles keeps the edge between them.
     #[cfg(unix)]
     #[tokio::test]
     async fn test_shutdown_ordered_breaks_two_connected_cycles() {

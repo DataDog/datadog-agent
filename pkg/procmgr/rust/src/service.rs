@@ -42,13 +42,8 @@ use crate::platform;
 use crate::uuid_gen::V4UuidGenerator;
 
 const SERVICE_NAME: &str = "dd-procmgr-service";
-/// SCM wait-hint: advisory value telling SCM how long to wait before
-/// considering the stop stalled. Each link of a dependency chain costs its
-/// `stop_timeout` (default 90s) + `FORCE_KILL_TIMEOUT` (10s), so this covers
-/// one link at default timeouts. Longer chains can exceed it.
-/// Do not rely on it for correctness: shutdown must be self-contained with its own timeouts.
-///
-/// Some Windows tools ignore this hint entirely (see WINA-180).
+/// SCM wait hint for one link (`stop_timeout` default 90s plus 10s). Longer chains
+/// can exceed it. Advisory only (WINA-180). Shutdown has its own timeouts.
 const SCM_STOP_WAIT_HINT: Duration = Duration::from_secs(180);
 const EXIT_GATE: Duration = Duration::from_secs(5);
 

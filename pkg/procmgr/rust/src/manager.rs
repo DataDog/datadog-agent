@@ -2680,7 +2680,7 @@ mod tests {
         Ok(())
     }
 
-    /// `svc-db` must stop only after its dependent `svc-app`, through `ProcessManager::shutdown`.
+    /// `svc-db` stops only after its dependent `svc-app`.
     #[cfg(unix)]
     #[tokio::test]
     async fn test_shutdown_stops_dependency_after_dependent() -> anyhow::Result<()> {

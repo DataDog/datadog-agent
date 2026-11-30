@@ -2,11 +2,8 @@
 // under the Apache License Version 2.0.
 // This product includes software developed at Datadog (https://www.datadoghq.com/).
 // Copyright 2026-present Datadog, Inc.
-//! The time source for the stop path.
-//!
-//! Production reads tokio's clock. Tests drive a [`ManualClock`] instead, so they
-//! do not need a paused tokio runtime, which would require tokio's `test-util`
-//! feature in every Rust target built against tokio.
+//! Time source for stops. Production uses tokio. Tests use [`ManualClock`]
+//! instead of tokio's paused clock.
 
 use std::future::Future;
 use std::pin::Pin;
@@ -53,15 +50,11 @@ mod manual {
     use tokio::sync::oneshot;
     use tokio::time::Instant;
 
-    /// Upper bound on idle steps in [`ManualClock::drive`]. A future still pending
-    /// with no timer left would otherwise spin forever.
     const MAX_IDLE_STEPS: usize = 10_000;
 
     pub(crate) struct State {
         base: Instant,
-        /// Time elapsed since `base`.
         offset: Duration,
-        /// Pending timers, each with the offset at which it completes.
         waiters: Vec<(Duration, oneshot::Sender<()>)>,
     }
 
@@ -82,19 +75,15 @@ mod manual {
             })
         }
 
-        /// Drops timers whose `Sleep` was dropped before it fired, so they do not
-        /// count as pending work.
         fn prune_cancelled(&mut self) {
             self.waiters.retain(|(_, tx)| !tx.is_closed());
         }
 
-        /// The earliest pending deadline, if any.
         fn next_deadline(&mut self) -> Option<Duration> {
             self.prune_cancelled();
             self.waiters.iter().map(|(deadline, _)| *deadline).min()
         }
 
-        /// Moves to `deadline` and completes every timer due at or before it.
         fn fire(&mut self, deadline: Duration) {
             self.prune_cancelled();
             self.offset = self.offset.max(deadline);
@@ -128,9 +117,7 @@ mod manual {
             Clock::Manual(Arc::clone(&self.state))
         }
 
-        /// Moves time forward by `duration`, completing each timer that falls due on
-        /// the way, in order. The executor runs between timers, so tasks woken by one
-        /// timer can start the next.
+        /// Advances `duration`, firing due timers in order and settling between them.
         #[cfg_attr(not(windows), allow(dead_code, reason = "used by the Windows tests"))]
         pub(crate) async fn advance(&self, duration: Duration) {
             settle().await;
@@ -148,9 +135,7 @@ mod manual {
             settle().await;
         }
 
-        /// Runs `future` to completion. Whenever it is idle, time moves to the next
-        /// pending timer, as tokio's paused clock does. The future must not wait on
-        /// anything but timers.
+        /// Runs `future`, moving time to the next timer whenever it is idle.
         pub(crate) async fn drive<F: Future>(&self, future: F) -> F::Output {
             tokio::pin!(future);
             let mut idle = 0;
@@ -178,11 +163,7 @@ mod manual {
         }
     }
 
-    /// Yields long enough for tasks that are ready to run and register their timers.
-    ///
-    /// This assumes a task that is woken registers its next timer within 32 polls.
-    /// If a task needs more turns, time can move past its timer before it exists,
-    /// and timing assertions drift. Keep woken tasks to a few polls per step.
+    /// Yields so a woken task can register its next timer within these polls.
     async fn settle() {
         for _ in 0..32 {
             tokio::task::yield_now().await;
