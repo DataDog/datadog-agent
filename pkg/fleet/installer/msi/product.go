@@ -24,49 +24,25 @@ var errProductNotFound = errors.New("no products found")
 
 const uninstallRegistryPath = `SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall`
 
-// CheckAgentFlavor rejects an installer that targets the opposite installed Agent flavor.
+// CheckAgentFlavor rejects an installer when the opposite Agent flavor is installed.
 func CheckAgentFlavor(fipsMode bool) error {
-	findUninstallProducts := func(name string) ([]*Product, error) {
-		return findUninstallRegistryProductCodes(registry.LOCAL_MACHINE, uninstallRegistryPath, name, registry.WOW64_64KEY, registry.WOW64_32KEY)
-	}
-	return checkAgentFlavor(fipsMode, findUninstallProducts, FindMsiProductCodesByName, isMsiProductInstalled)
+	return checkAgentFlavor(fipsMode, findAgentUninstallProducts, FindMsiProductCodesByName, isMsiProductInstalled)
 }
 
-func checkAgentFlavor(fipsMode bool, findUninstallRegistryProducts func(string) ([]*Product, error), findMsiProducts func(string) ([]Product, error), isInstalled func(string) (bool, error)) error {
-	installedProduct := AgentProductName(!fipsMode)
-	registryProducts, err := findUninstallRegistryProducts(installedProduct)
-	if err != nil && !errors.Is(err, errProductNotFound) {
+func checkAgentFlavor(fipsMode bool, findUninstall func(string) ([]*Product, error), findMSI func(string) ([]Product, error), isInstalled func(string) (bool, error)) error {
+	oppositeName := AgentProductName(!fipsMode)
+	codes, err := findInstalledAgentCodes(oppositeName, 1, findUninstall, findMSI, isInstalled)
+	if err != nil {
 		return fmt.Errorf("could not check installed Agent flavor: %w", err)
 	}
-	msiProducts, _ := findMsiProducts(installedProduct) // An unrelated MSI enumeration failure must not block setup.
-
-	seen := make(map[string]bool)
-	checkProduct := func(code string) (bool, error) {
-		if seen[code] {
-			return false, nil
-		}
-		seen[code] = true
-		return isInstalled(code)
-	}
-	for _, product := range registryProducts {
-		installed, err := checkProduct(product.Code)
-		if err != nil {
-			return fmt.Errorf("could not check installed Agent flavor: %w", err)
-		}
-		if installed {
-			return agentFlavorMismatchError(fipsMode, installedProduct)
-		}
-	}
-	for _, product := range msiProducts {
-		installed, err := checkProduct(product.Code)
-		if err != nil {
-			return fmt.Errorf("could not check installed Agent flavor: %w", err)
-		}
-		if installed {
-			return agentFlavorMismatchError(fipsMode, installedProduct)
-		}
+	if len(codes) != 0 {
+		return agentFlavorMismatchError(fipsMode, oppositeName)
 	}
 	return nil
+}
+
+func findAgentUninstallProducts(name string) ([]*Product, error) {
+	return findUninstallRegistryProductCodes(registry.LOCAL_MACHINE, uninstallRegistryPath, name, registry.WOW64_64KEY, registry.WOW64_32KEY)
 }
 
 func agentFlavorMismatchError(fipsMode bool, installedProduct string) error {
@@ -93,15 +69,89 @@ func isMsiProductInstalled(code string) (bool, error) {
 	switch int32(state) {
 	case 5: // INSTALLSTATE_DEFAULT: installed
 		return true, nil
-	case -1, 1: // INSTALLSTATE_UNKNOWN or INSTALLSTATE_ADVERTISED: not installed
+	case -1, 1, 2: // UNKNOWN, ADVERTISED or ABSENT: not installed
 		return false, nil
 	default:
 		return false, fmt.Errorf("query MSI product %s: unexpected state %d", code, int32(state))
 	}
 }
 
+// InstalledAgentProductCodes returns all installed ProductCodes of the requested
+// Agent flavor. It does not choose which code to uninstall if several are installed.
+func InstalledAgentProductCodes(fipsMode bool) ([]string, error) {
+	return findInstalledAgentCodes(AgentProductName(fipsMode), 0, findAgentUninstallProducts, FindMsiProductCodesByName, isMsiProductInstalled)
+}
+
+// findInstalledAgentCodes checks exact-name Uninstall entries first, then MSI
+// products. A missing Uninstall entry is fine; other Uninstall errors are fatal.
+// MSI enumeration errors do not discard matches found before the error.
+// limit=1 lets the flavor guard stop as soon as it finds an installed product;
+// limit=0 returns all installed codes for removal.
+func findInstalledAgentCodes(name string, limit int, findUninstall func(string) ([]*Product, error), findMSI func(string) ([]Product, error), isInstalled func(string) (bool, error)) ([]string, error) {
+	uninstall, err := findUninstall(name)
+	if err != nil && !errors.Is(err, errProductNotFound) {
+		return nil, fmt.Errorf("enumerate %s Uninstall entries: %w", name, err)
+	}
+	msiProducts, _ := findMSI(name)
+
+	codes := make([]string, 0, len(uninstall)+len(msiProducts))
+	for _, product := range uninstall {
+		codes = append(codes, product.Code)
+	}
+	for _, product := range msiProducts {
+		codes = append(codes, product.Code)
+	}
+
+	seen := make(map[string]bool)
+	var installedCodes []string
+	for _, code := range codes {
+		guid, err := windows.GUIDFromString(code)
+		if err != nil {
+			continue // An Uninstall key need not be an MSI ProductCode.
+		}
+		code = guid.String()
+		if seen[code] {
+			continue
+		}
+		seen[code] = true
+		installed, err := isInstalled(code)
+		if err != nil {
+			return nil, fmt.Errorf("query MSI product %s: %w", code, err)
+		}
+		if installed {
+			installedCodes = append(installedCodes, code)
+			if limit > 0 && len(installedCodes) >= limit {
+				break
+			}
+		}
+	}
+	return installedCodes, nil
+}
+
+// ReadMSIProductCode reads the identity of a validated Agent MSI without installing it.
+func ReadMSIProductCode(filename string) (string, error) {
+	code, err := readMSIProperty(filename, "ProductCode")
+	if err != nil {
+		return "", err
+	}
+	guid, err := windows.GUIDFromString(code)
+	if err != nil {
+		return "", fmt.Errorf("invalid MSI ProductCode %q: %w", code, err)
+	}
+	return guid.String(), nil
+}
+
+// AgentMSIProductVersion returns the installed product's MSI version, not its ARP version.
+func AgentMSIProductVersion(code string) (string, error) {
+	return winutil.GetMsiProductInfo("VersionString", windows.StringToUTF16(code))
+}
+
 // readMSIProductName reads ProductName without installing the package.
 func readMSIProductName(filename string) (string, error) {
+	return readMSIProperty(filename, "ProductName")
+}
+
+func readMSIProperty(filename, property string) (string, error) {
 	filenamePtr, err := windows.UTF16PtrFromString(filename)
 	if err != nil {
 		return "", err
@@ -121,7 +171,9 @@ func readMSIProductName(filename string) (string, error) {
 	}
 	defer func() { _, _, _ = closeHandle.Call(uintptr(database)) }()
 
-	query := windows.StringToUTF16Ptr("SELECT `Value` FROM `Property` WHERE `Property` = 'ProductName'")
+	// Only fixed, internal property names reach
+	// this query; do not accept untrusted SQL fragments here.
+	query := windows.StringToUTF16Ptr(fmt.Sprintf("SELECT `Value` FROM `Property` WHERE `Property` = '%s'", property))
 	ret, _, _ = dll.NewProc("MsiDatabaseOpenViewW").Call(uintptr(database), uintptr(unsafe.Pointer(query)), uintptr(unsafe.Pointer(&view)))
 	if ret != 0 {
 		return "", fmt.Errorf("open MSI product query: %w", windows.Errno(ret))
@@ -141,7 +193,7 @@ func readMSIProductName(filename string) (string, error) {
 	size := uint32(len(product))
 	ret, _, _ = dll.NewProc("MsiRecordGetStringW").Call(uintptr(record), 1, uintptr(unsafe.Pointer(&product[0])), uintptr(unsafe.Pointer(&size)))
 	if ret != 0 {
-		return "", fmt.Errorf("read MSI ProductName: %w", windows.Errno(ret))
+		return "", fmt.Errorf("read MSI %s: %w", property, windows.Errno(ret))
 	}
 	return windows.UTF16ToString(product[:]), nil
 }
@@ -150,6 +202,8 @@ func readMSIProductName(filename string) (string, error) {
 type Product struct {
 	// Code is the software product code
 	Code string
+	// Version is the registry DisplayVersion when discovered through Uninstall.
+	Version string
 	// UninstallString is the string that can be executed to uninstall the software. May be empty.
 	UninstallString string
 	// Features is a list of features installed by the product.
@@ -209,18 +263,19 @@ func IsProductInstalled(productName string) bool {
 	return product != nil
 }
 
-// RemoveProduct uses the registry to try and find a product and use msiexec to remove it.
-// It is different from msiexec in that it uses the registry and not the stable/experiment path on disk to
-// uninstall the product.
-// This is needed because in certain circumstances the installer database stored in the stable/experiment paths does not
-// reflect the installed version, and using those installers can lead to undefined behavior (either failure to uninstall,
-// or weird bugs from uninstalling a product with an installer from a different version).
-func RemoveProduct(ctx context.Context, productName string, opts ...MsiexecOption) error {
-	options := []MsiexecOption{
-		Uninstall(),
-		WithProduct(productName),
-	}
-	options = append(options, opts...)
+// RemoveProduct runs one msiexec /x against the caller-selected product.
+//
+// It avoids using an MSI from the stable/experiment package path: that file
+// may not match the installed version, which can cause uninstall failures
+// or unexpected behavior.
+//
+// Pass WithProductCode(code) when the installed ProductCode is known.
+// WithProductName(name) selects the first exact-name Uninstall entry.
+//
+// TODO: WithProductName may select a ghost Uninstall entry rather than the
+// installed product. Resolve the installed ProductCode before removal.
+func RemoveProduct(ctx context.Context, target MsiexecOption, opts ...MsiexecOption) error {
+	options := append([]MsiexecOption{Uninstall(), target}, opts...)
 	cmd, err := Cmd(options...)
 	if err != nil {
 		return fmt.Errorf("failed to remove product: %w", err)
@@ -248,6 +303,7 @@ func processKey(root registry.Key, rootPath, key, name string, view uint32) (*Pr
 	if err == nil && displayName == name {
 		product := &Product{}
 		product.UninstallString, _, _ = subkey.GetStringValue("UninstallString")
+		product.Version, _, _ = subkey.GetStringValue("DisplayVersion")
 		product.Code = key
 		return product, nil
 	}
