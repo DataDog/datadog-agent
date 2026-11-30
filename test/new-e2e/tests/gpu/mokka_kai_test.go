@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/resource"
@@ -113,9 +114,8 @@ func (s *gpuMokkaKAISuite) TestKAIJobTags() {
 		pods, err := kubeClient.CoreV1().Pods(kaiWorkloadNamespace).List(ctx, metav1.ListOptions{
 			LabelSelector: fields.OneTermEqualSelector("job-name", jobName).String(),
 		})
-		if !assert.NoError(c, err) || !assert.Len(c, pods.Items, 1, "KAI job pod not created yet") {
-			return
-		}
+		require.NoError(c, err)
+		require.Len(c, pods.Items, 1, "KAI job pod not created yet")
 		pod := pods.Items[0]
 		assert.Equal(c, corev1.PodRunning, pod.Status.Phase, "KAI job pod is not running: %s", podStartDiagnostics(ctx, kubeClient, &pod))
 		podName = pod.Name
@@ -132,9 +132,8 @@ func (s *gpuMokkaKAISuite) TestKAIJobTags() {
 	s.Run("container metrics", func() {
 		s.EventuallyWithT(func(c *assert.CollectT) {
 			metrics, err := s.Env().FakeIntake.Client().FilterMetrics("container.memory.usage", client.WithTags[*aggregator.MetricSeries](expectedTags))
-			if !assert.NoError(c, err) || !assert.NotEmpty(c, metrics, "no container.memory.usage with tags %v", expectedTags) {
-				return
-			}
+			require.NoError(c, err)
+			require.NotEmpty(c, metrics, "no container.memory.usage with tags %v", expectedTags)
 			// The PodGroup reaches the node Agent after the pod starts, so the first series of the
 			// pod only have the queue tags. fakeintake keeps them all: look for one with the PodGroup.
 			assertSchedulerWorkloadTags(c, metrics)
@@ -144,9 +143,8 @@ func (s *gpuMokkaKAISuite) TestKAIJobTags() {
 	s.Run("allocated GPU metrics", func() {
 		s.EventuallyWithT(func(c *assert.CollectT) {
 			metrics, err := s.Env().FakeIntake.Client().FilterMetrics("gpu.core.limit", client.WithTags[*aggregator.MetricSeries](expectedTags))
-			if !assert.NoError(c, err) || !assert.NotEmpty(c, metrics, "no gpu.core.limit with tags %v", expectedTags) {
-				return
-			}
+			require.NoError(c, err)
+			require.NotEmpty(c, metrics, "no gpu.core.limit with tags %v", expectedTags)
 			uuids := make(map[string]struct{})
 			for _, metric := range metrics {
 				for _, tag := range metric.GetTags() {
