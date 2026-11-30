@@ -33,3 +33,8 @@ func LastIgnoredEnvVarReport() []string {
 	defer ignoredEnvVarsMu.Unlock()
 	return lastIgnoredEnvVarReport
 }
+
+// LoadProxyFromEnv runs the proxy loader on the global config, as the config component does at startup.
+func LoadProxyFromEnv() {
+	pkgconfigsetup.LoadProxyFromEnv(pkgconfigsetup.Datadog())
+}

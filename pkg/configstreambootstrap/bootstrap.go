@@ -80,7 +80,8 @@ var BootstrapKeys = map[string]struct{}{
 	"cmd_port":                      {},
 	"vsock_addr":                    {},
 	"remote_agent.registry.enabled": {},
-	"remote_agent.configstream.consumer.enabled": {},
+	"remote_agent.configstream.consumer.enabled":        {},
+	"remote_agent.configstream.consumer.shadow.enabled": {},
 }
 
 var (

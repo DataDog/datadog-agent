@@ -124,7 +124,7 @@ func (c *consumer) trackRestartRequired(before map[string]any) {
 		if _, pending := c.restartPending[key]; pending {
 			if hot || reflect.DeepEqual(startup, current) {
 				delete(c.restartPending, key)
-				c.restartRequired.Delete(key)
+				c.restartRequired.Delete(key, c.installMethod())
 				c.log.Infof("configstreamconsumer[%s]: %s no longer needs a restart of %s", c.params.ClientName, key, c.params.ClientName)
 			}
 			continue
@@ -136,7 +136,7 @@ func (c *consumer) trackRestartRequired(before map[string]any) {
 			c.restartPending = make(map[string]any)
 		}
 		c.restartPending[key] = startup
-		c.restartRequired.Set(1, key)
+		c.restartRequired.Set(1, key, c.installMethod())
 		newlyPending = append(newlyPending, key)
 	}
 	if len(newlyPending) == 0 {
