@@ -126,6 +126,8 @@ type ntmConfig struct {
 	// configEnvVars is the set of env vars that are consulted for
 	// any given configuration key. Multiple env vars can be associated with one key
 	configEnvVars map[string][]string
+	// envVarSources maps each setting the env layer provides to the env var that supplied its value.
+	envVarSources map[string]string
 
 	// when true, buildEnvVars produces an empty env layer instead of reading os.LookupEnv
 	envVarsCleared atomic.Bool
@@ -816,10 +818,12 @@ func (c *ntmConfig) isReady() bool {
 func (c *ntmConfig) buildEnvVars() {
 	if c.envVarsCleared.Load() {
 		c.envs = newInnerNode(nil)
+		c.envVarSources = nil
 		return
 	}
 
 	root := newInnerNode(nil)
+	sources := map[string]string{}
 	envWarnings := []string{}
 
 	for configKey, listEnvVars := range c.configEnvVars {
@@ -828,6 +832,7 @@ func (c *ntmConfig) buildEnvVars() {
 				if err := c.insertNodeFromString(root, configKey, value); err != nil {
 					envWarnings = append(envWarnings, err.Error())
 				} else {
+					sources[configKey] = envVar
 					// Stop looping since we set the config key with the value of the highest precedence env var
 					if slices.Contains(c.deprecations[configKey].oldEnvVars, envVar) {
 						c.warnings = append(c.warnings,
@@ -840,6 +845,7 @@ func (c *ntmConfig) buildEnvVars() {
 		}
 	}
 	c.envs = root
+	c.envVarSources = sources
 	c.warnings = append(c.warnings, envWarnings...)
 }
 
@@ -850,6 +856,7 @@ func (c *ntmConfig) ClearEnvVars() {
 	defer c.Unlock()
 	c.envVarsCleared.Store(true)
 	c.envs = newInnerNode(nil)
+	c.envVarSources = nil
 	if c.isReady() {
 		if err := c.mergeAllLayers(); err != nil {
 			c.warnings = append(c.warnings, err.Error())

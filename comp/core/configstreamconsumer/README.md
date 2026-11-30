@@ -66,6 +66,8 @@ When the consumer is active, `config.Component` skips loading `datadog.yaml` fro
 | `configstream_consumer.dropped_stale_updates` | Counter | Stale updates dropped |
 | `configstream_consumer.session_registrations` | Counter | RAR registrations, including re-registrations after a lost session |
 | `configstream_consumer.session_refresh_failures` | Counter | Failed RAR session refreshes |
+| `configstream_consumer.ignored_env_vars` | Gauge | Per `setting`: set by a `DD_*` env var on this process, which config streaming ignores |
+| `configstream_consumer.restart_required_settings` | Gauge | Per `setting`: changed on the core Agent after this process started; it only takes effect on restart |
 
 
 ## Testing

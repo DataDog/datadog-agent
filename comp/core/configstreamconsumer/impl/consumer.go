@@ -109,6 +109,12 @@ type consumer struct {
 	streamedLayers map[string]map[pkgconfigmodel.Source]struct{}
 	// Keys that applyOverrides has overridden. Only used by the stream goroutine.
 	appliedOverrides map[string]struct{}
+	// Settings changed after startup, with the value this process started on. Only used by the stream goroutine.
+	restartPending map[string]any
+	// The value each setting a post-startup change touched had at startup. Only used by the stream goroutine.
+	startupValues map[string]any
+	// started is set once every component has been constructed and has read its startup settings.
+	started atomic.Bool
 
 	ready     atomic.Bool
 	readyCh   chan struct{}
@@ -125,6 +131,8 @@ type consumer struct {
 	droppedStaleUpdates   telemetry.Counter
 	sessionRegistrations  telemetry.Counter
 	sessionRefreshFailure telemetry.Counter
+	ignoredEnvVars        telemetry.Gauge
+	restartRequired       telemetry.Gauge
 }
 
 func (c *consumer) IsActive() bool { return c.ready.Load() }
@@ -213,7 +221,10 @@ func NewComponent(reqs Requires) (Provides, error) {
 		return Provides{}, err
 	}
 
-	reqs.Lifecycle.Append(compdef.Hook{OnStop: c.stop})
+	reqs.Lifecycle.Append(compdef.Hook{
+		OnStart: func(context.Context) error { c.started.Store(true); return nil },
+		OnStop:  c.stop,
+	})
 	return Provides{Comp: c}, nil
 }
 
@@ -567,6 +578,15 @@ func (c *consumer) connectAndStream() error {
 func (c *consumer) handleConfigEvent(event *pb.ConfigEvent) error {
 	switch e := event.Event.(type) {
 	case *pb.ConfigEvent_Snapshot:
+		// Only a snapshot replacing a config the process already runs on can move a setting it read at startup.
+		var before map[string]any
+		if c.ready.Load() {
+			keys := make([]string, 0, len(e.Snapshot.Settings))
+			for _, setting := range e.Snapshot.Settings {
+				keys = append(keys, setting.Key)
+			}
+			before = captureValues(configstreambootstrap.Config(), c.keysTouchedBy(keys))
+		}
 		applied, err := c.applySnapshot(e.Snapshot)
 		if err != nil {
 			return err
@@ -577,13 +597,33 @@ func (c *consumer) handleConfigEvent(event *pb.ConfigEvent) error {
 			// Finally mark the config as ready, after all other mutations are completed.
 			c.markReady()
 			// Warn once the first snapshot has landed, so the message follows the streaming logs.
-			configstreambootstrap.ReportIgnoredEnvVars(c.params.ClientName)
+			for _, key := range configstreambootstrap.ReportIgnoredEnvVars(c.params.ClientName) {
+				c.ignoredEnvVars.Set(1, key)
+			}
+			if before != nil {
+				c.trackRestartRequired(before)
+			}
 		}
 	case *pb.ConfigEvent_Update:
+		// Updates only follow the first snapshot, which components may already have read from.
+		var before map[string]any
+		if c.ready.Load() {
+			var keys []string
+			if setting := e.Update.GetSetting(); setting != nil {
+				keys = append(keys, setting.GetKey())
+			}
+			for _, o := range overridesByClient[c.params.ClientName] {
+				keys = append(keys, o.baseKey)
+			}
+			before = captureValues(configstreambootstrap.Config(), keys)
+		}
 		if err := c.applyUpdate(e.Update); err != nil {
 			return err
 		}
 		c.applyOverrides()
+		if before != nil {
+			c.trackRestartRequired(before)
+		}
 	default:
 		return fmt.Errorf("unknown event type: %T", event.Event)
 	}
@@ -688,6 +728,10 @@ func (c *consumer) applyUpdate(update *pb.ConfigUpdate) error {
 	if update.SequenceId != c.lastSeqID.Load()+1 {
 		return fmt.Errorf("seq_id discontinuity: expected %d, got %d", c.lastSeqID.Load()+1, update.SequenceId)
 	}
+	// A malformed update forces a resync rather than being half applied.
+	if update.GetSetting() == nil {
+		return fmt.Errorf("config update (seq_id: %d) carries no setting", update.SequenceId)
+	}
 
 	cfg := configstreambootstrap.Config()
 
@@ -760,5 +804,17 @@ func (c *consumer) initMetrics() {
 		"session_refresh_failures",
 		[]string{},
 		"Number of failed Remote Agent Registry session refreshes",
+	)
+	c.ignoredEnvVars = c.telemetry.NewGauge(
+		"configstream_consumer",
+		"ignored_env_vars",
+		[]string{"setting"},
+		"Settings set by a DD_* env var on this process, which config streaming ignores",
+	)
+	c.restartRequired = c.telemetry.NewGauge(
+		"configstream_consumer",
+		"restart_required_settings",
+		[]string{"setting"},
+		"Settings changed on the core Agent after this process started, which only take effect on restart",
 	)
 }

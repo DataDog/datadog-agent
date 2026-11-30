@@ -911,9 +911,9 @@ func TestLocalEnvVarsAreReportedOnceStreamingStarts(t *testing.T) {
 	testRun := func(_ configstreamconsumer.Component) error {
 		// The report trails readiness, so it may land just after OneShot hands control back.
 		require.Eventually(t, func() bool {
-			return slices.Contains(configstreambootstrap.LastIgnoredEnvVarReport(), "site (DD_SITE)")
-		}, 10*time.Second, 20*time.Millisecond, "a setting set by a local env var must be reported")
-		require.Contains(t, configstreambootstrap.LastIgnoredEnvVarReport(), "log_level (DD_LOG_LEVEL)",
+			return slices.Contains(configstreambootstrap.LastIgnoredEnvVarReport(), "DD_SITE (security_agent.internal_profiling.site, site)")
+		}, 10*time.Second, 20*time.Millisecond, "a setting set by a local env var must be reported, grouped by the var")
+		require.Contains(t, configstreambootstrap.LastIgnoredEnvVarReport(), "DD_LOG_LEVEL (log_level)",
 			"setting a consumer's config from its own env is reported even where the stream happens to agree")
 		return nil
 	}

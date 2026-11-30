@@ -10,6 +10,7 @@ package configstreambootstrap
 
 import (
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"sync"
@@ -71,10 +72,21 @@ func SeedGlobalBuilder(s Settings, configFile string) {
 	cert.PersistCertFilepath(b)
 }
 
+// BootstrapKeys are read locally before streaming starts, so streaming never replaces their local value.
+var BootstrapKeys = map[string]struct{}{
+	"auth_token_file_path":          {},
+	"ipc_cert_file_path":            {},
+	"cmd_host":                      {},
+	"cmd_port":                      {},
+	"vsock_addr":                    {},
+	"remote_agent.registry.enabled": {},
+	"remote_agent.configstream.consumer.enabled": {},
+}
+
 var (
 	// Captured on the startup goroutine, read on the consumer's stream goroutine.
 	ignoredEnvVarsMu        sync.Mutex
-	capturedEnvVars         []string
+	capturedEnvVars         map[string]string
 	lastIgnoredEnvVarReport []string
 )
 
@@ -86,38 +98,61 @@ func DisableLocalEnvLayer(clientName string) {
 		pkglog.Errorf("configstreamconsumer[%s]: config does not implement EnvVarControl, so local DD_* env vars will keep overriding streamed values", clientName)
 		return
 	}
+	captured := SuppliedEnvVars(control.EnvVarSettings())
+	for key := range BootstrapKeys {
+		delete(captured, key)
+	}
 	ignoredEnvVarsMu.Lock()
-	capturedEnvVars = describeEnvSettings(control.EnvVarSettings())
+	capturedEnvVars = captured
 	ignoredEnvVarsMu.Unlock()
 	control.ClearEnvVars()
 	pkglog.Infof("configstreamconsumer[%s]: local env-var layer disabled", clientName)
 }
 
-// describeEnvSettings renders each setting as "key (DD_VAR)", sorted. Names only, never values:
-// several of these settings are credentials.
-func describeEnvSettings(envSettings map[string][]string) []string {
-	described := make([]string, 0, len(envSettings))
-	for key, envVars := range envSettings {
-		described = append(described, fmt.Sprintf("%s (%s)", key, strings.Join(envVars, " or ")))
+// SuppliedEnvVars returns, by setting, the env var that supplied its value, or all bound ones if unknown.
+func SuppliedEnvVars(envVarSettings map[string][]string) map[string]string {
+	supplied := make(map[string]string, len(envVarSettings))
+	for key, envVars := range envVarSettings {
+		supplied[key] = strings.Join(envVars, " or ")
+	}
+	return supplied
+}
+
+// DescribeByEnvVar renders each env var once as "DD_VAR (key, ...)", sorted. Names only, never values.
+func DescribeByEnvVar(keys []string, envVarByKey map[string]string) []string {
+	keysByEnvVar := make(map[string][]string)
+	for _, key := range keys {
+		envVar := envVarByKey[key]
+		if envVar == "" {
+			envVar = "unknown env var"
+		}
+		keysByEnvVar[envVar] = append(keysByEnvVar[envVar], key)
+	}
+	described := make([]string, 0, len(keysByEnvVar))
+	for envVar, keys := range keysByEnvVar {
+		slices.Sort(keys)
+		described = append(described, fmt.Sprintf("%s (%s)", envVar, strings.Join(keys, ", ")))
 	}
 	slices.Sort(described)
 	return described
 }
 
-// ReportIgnoredEnvVars warns about the settings a local DD_* var tried to set, consuming the
-// captured state so it reports at most once.
-func ReportIgnoredEnvVars(clientName string) {
+// ReportIgnoredEnvVars warns once about the settings local DD_* vars set, and returns their keys, sorted.
+func ReportIgnoredEnvVars(clientName string) []string {
 	ignoredEnvVarsMu.Lock()
-	ignored := capturedEnvVars
+	captured := capturedEnvVars
 	capturedEnvVars = nil
-	lastIgnoredEnvVarReport = ignored
+	keys := slices.Sorted(maps.Keys(captured))
+	described := DescribeByEnvVar(keys, captured)
+	lastIgnoredEnvVarReport = described
 	ignoredEnvVarsMu.Unlock()
 
-	if len(ignored) == 0 {
-		return
+	if len(captured) == 0 {
+		return nil
 	}
-	pkglog.Warnf("configstreamconsumer[%s]: these settings were set by DD_* env vars on this process, which config streaming ignores; set them on the core Agent instead: %s",
-		clientName, strings.Join(ignored, ", "))
+	pkglog.Warnf("configstreamconsumer[%s]: these DD_* env vars on this process are ignored by config streaming; set them on the core Agent instead: %s",
+		clientName, strings.Join(described, ", "))
+	return keys
 }
 
 // IPCCertFilepath returns the configured ipc_cert_file_path.
