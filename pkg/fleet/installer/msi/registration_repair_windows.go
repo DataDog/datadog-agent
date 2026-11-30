@@ -98,10 +98,16 @@ func CleanAgentRegistration(ctx context.Context, fipsMode bool) (result Registra
 		return result, err
 	}
 	result.Detected = len(targets)
+	byCode := make(map[string][]agentRegistryTarget)
+	for _, entry := range targets {
+		byCode[entry.code] = append(byCode[entry.code], entry.target)
+	}
 
 	// Step 3: For each Agent-attributed product, discover exact component
-	// references, persist and read back its complete targeted backup, then
-	// delete only what that persisted artifact names. Stop on any error.
+	// references. Remove those first so a failed or interrupted cleanup still
+	// leaves a name-bearing product registration or upgrade mapping that a retry
+	// can use to rediscover the remaining components. Back up the whole product
+	// (components and registration) before deleting any of its entries.
 	for _, code := range sortedAgentCodes(namedCodes) {
 		packed, packErr := packMSIGUID(code)
 		if packErr != nil {
@@ -113,14 +119,8 @@ func CleanAgentRegistration(ctx context.Context, fipsMode bool) (result Registra
 			refusedCode = code
 			return result, scanErr
 		}
-		for _, target := range components {
-			targets = append(targets, agentCleanupEntry{code: code, target: target})
-		}
-	}
-	result.Detected = len(targets)
-	byCode := make(map[string][]agentRegistryTarget)
-	for _, entry := range targets {
-		byCode[entry.code] = append(byCode[entry.code], entry.target)
+		byCode[code] = append(components, byCode[code]...)
+		result.Detected += len(components)
 	}
 	codes := make(map[string]bool, len(byCode))
 	for code := range byCode {
