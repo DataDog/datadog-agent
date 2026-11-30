@@ -55,8 +55,6 @@ const (
 	SNMP = "snmp"
 	// Zookeeper discovers check configurations stored in a Zookeeper ZNode tree.
 	Zookeeper = "zookeeper"
-	// GPU discovers GPU devices and generates check configurations for GPU monitoring.
-	GPU = "gpu"
 	// DataStreamsKafkaActions provides one-off Kafka action configurations for Data Streams Monitoring.
 	DataStreamsKafkaActions = "dsm-kafka-actions"
 	// DataSecurity provides one-off Data Security check configurations triggered via Remote Configuration.
