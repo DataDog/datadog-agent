@@ -1,5 +1,6 @@
 import os
 import pathlib
+import re
 import subprocess
 import unittest
 
@@ -16,6 +17,23 @@ class TestTreeStripping(unittest.TestCase):
     def _readelf(self, *args):
         return subprocess.run([self.readelf_path, *args], capture_output=True, text=True, check=True)
 
+    def _assert_has_debug_info(self, path):
+        self.assertRegex(self._readelf("-S", path).stdout, r"\s\.debug_info\s")
+
+    def _assert_has_no_debug_info(self, path):
+        self.assertNotRegex(self._readelf("-S", path).stdout, r"\s\.debug_info\s")
+
+    def _assert_debuglink(self, path, filename):
+        output = self._readelf("-p", ".gnu_debuglink", path).stdout
+        self.assertRegex(output, rf"\s{re.escape(filename)}\s")
+
+    def _assert_split_elf(self, relpath):
+        relpath = pathlib.Path(relpath)
+        self._assert_has_debug_info(self.original_root / relpath)
+        self._assert_has_debug_info(self.debug_root / relpath.with_name(relpath.name + ".dbg"))
+        self._assert_has_no_debug_info(self.stripped_root / relpath)
+        self._assert_debuglink(self.stripped_root / relpath, relpath.name + ".dbg")
+
     def test_non_elf_file_is_copied_unchanged(self):
         relpath = pathlib.Path("lib/python/notelf.py")
         self.assertEqual(
@@ -28,19 +46,24 @@ class TestTreeStripping(unittest.TestCase):
         self.assertFalse(path.exists(), f"expected '{path}' (dbg twin) to not exist, but it does")
 
     def test_elf_file_has_dbg_twin(self):
-        path = self.debug_root / "test_binary.dbg"
-        output = self._readelf("-S", path).stdout
-        self.assertRegex(output, r"\s\.debug_info\s")
+        self._assert_has_debug_info(self.debug_root / "test_binary.dbg")
 
     def test_stripped_elf_file_has_no_debug_info(self):
-        path = self.stripped_root / "test_binary"
-        output = self._readelf("-S", path).stdout
-        self.assertNotRegex(output, r"\s\.debug_info\s")
+        self._assert_has_no_debug_info(self.stripped_root / "test_binary")
 
     def test_stripped_elf_file_has_debuglink_to_its_dbg_twin(self):
-        path = self.stripped_root / "test_binary"
-        output = self._readelf("-p", ".gnu_debuglink", path).stdout
-        self.assertRegex(output, r"\stest_binary.dbg\s")
+        self._assert_debuglink(self.stripped_root / "test_binary", "test_binary.dbg")
+
+    def test_nested_elf_files(self):
+        for relpath in ("lib/package_a/native.so", "lib/package_b/native.so"):
+            with self.subTest(relpath=relpath):
+                self._assert_split_elf(relpath)
+
+    def test_stale_debuglink_is_replaced(self):
+        relpath = pathlib.Path("test_stale_debuglink")
+        # Verify the fixture really has an obsolete link before checking its replacement.
+        self._assert_debuglink(self.original_root / relpath, relpath.name + ".old.dbg")
+        self._assert_split_elf(relpath)
 
     def test_debug_tree_contains_only_dbg_files(self):
         non_dbg_paths = []

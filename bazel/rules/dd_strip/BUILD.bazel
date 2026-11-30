@@ -1,12 +1,12 @@
+load("@bazel_lib//lib:copy_file.bzl", "copy_file")
 load("@bazel_lib//lib:copy_to_directory.bzl", "copy_to_directory")
 load("@bazel_skylib//rules:write_file.bzl", "write_file")
 load("@rules_cc//cc:defs.bzl", "cc_binary")
 load("@rules_python//python:defs.bzl", "py_test")
-load("@rules_shell//shell:sh_test.bzl", "sh_test")
 load(":dd_strip.bzl", "dd_strip_symbols")
-load(":dd_strip_test.bzl", "dd_strip_test_suite")
+load(":dd_strip_test.bzl", "binary_with_stale_debuglink", "dd_strip_test_suite")
 
-# This is used by the analysis tests and nothingelse.
+# This is used by the analysis tests and nothing else.
 cc_binary(
     name = "test_binary",
     srcs = ["testdata/main.c"],
@@ -24,12 +24,38 @@ write_file(
     tags = ["manual"],
 )
 
-# A tree input standing with ELF and non-ELF files.
+# Reuse the binary at two nested paths with the same basename to catch flattening
+# of either the stripped tree or its debug twin.
+copy_file(
+    name = "test_nested_a",
+    src = ":test_binary",
+    out = "lib/package_a/native.so",
+    tags = ["manual"],
+)
+
+copy_file(
+    name = "test_nested_b",
+    src = ":test_binary",
+    out = "lib/package_b/native.so",
+    tags = ["manual"],
+)
+
+binary_with_stale_debuglink(
+    name = "test_stale_debuglink",
+    src = ":test_binary",
+    tags = ["manual"],
+    target_compatible_with = ["@platforms//os:linux"],
+)
+
+# A tree input containing ELF and non-ELF files.
 copy_to_directory(
     name = "test_tree",
     srcs = [
         ":test_binary",
+        ":test_nested_a",
+        ":test_nested_b",
         ":test_not_elf",
+        ":test_stale_debuglink",
     ],
     root_paths = ["bazel/rules/dd_strip"],
     tags = ["manual"],
