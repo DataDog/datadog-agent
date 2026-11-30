@@ -52,7 +52,9 @@ def cmd(
 
     No new pipeline is created: only jobs already on the newest DDCI request for the PR head commit
     are started. The manual jobs they need (KMT environment setup, E2E init, ...) are started first;
-    by default the command then waits until the selected jobs can be started.
+    by default the command then waits until the selected jobs can be started. With --no-wait, jobs
+    that provision infrastructure are not started; on a timeout, the KMT environments started for
+    jobs that never started are cleaned up.
     Tokens are minted on demand by ddtool, so nothing has to be configured.
 
     Exit codes: 0 all started; 1 usage error; 2 some jobs are not started yet (--no-wait or timeout,
@@ -124,11 +126,19 @@ def cmd(
             app.display_info(f"would start {text}")
         elif kind == "failed":
             app.display_error(f"failed to start {text}")
+        elif kind == "warning":
+            app.display_warning(text)
         else:
             app.display_waiting(text)
 
     trigger = Trigger(
-        client, config, selectors, dry_run=dry_run, starter=JobStarter(client, GitlabClient()), on_event=on_event
+        client,
+        config,
+        selectors,
+        dry_run=dry_run,
+        start_provisioning=wait,
+        starter=JobStarter(client, GitlabClient()),
+        on_event=on_event,
     )
     for selection in trigger.unmatched:
         app.display_warning(f"{selection}: matches no job of the GitLab CI configuration.")

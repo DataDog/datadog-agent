@@ -25,6 +25,8 @@ from ci_trigger.http import CiApiError, CiAuthError
 FINISHED_REQUEST_STATUSES = frozenset({"SUCCESS", "FAILED", "FAILURE", "CANCELED", "CANCELLED", "SKIPPED", "ERROR"})
 ACTIVE_TASK_STATUSES = frozenset({"RUNNING", "PENDING", "CREATED", "SCHEDULED", "QUEUED", "WAITING", "PREPARING"})
 FAILED_TASK_STATUSES = frozenset({"FAILED", "FAILURE", "CANCELED", "CANCELLED", "ERROR"})
+# KMT jobs that create the metal instances and VMs that a `kmt_*_cleanup_*` job removes.
+KMT_SETUP_PREFIX = "kmt_setup_env_"
 # Consecutive polls with nothing left to wait on before a selected job is declared absent from the pipeline.
 ABSENT_AFTER_IDLE_ROUNDS = 2
 
@@ -75,7 +77,7 @@ class StartedJob:
     name: str
     stage: str
     native_id: str
-    # "selected" or "dependency" (a manual job a selected job needs)
+    # "selected", "dependency" (a manual job a selected job needs) or "cleanup"
     role: str
     # played | failed | would_play (dry run)
     state: str
@@ -122,6 +124,7 @@ class Trigger:
         selectors: Iterable[Selector],
         *,
         dry_run: bool = False,
+        start_provisioning: bool = True,
         starter: Starter | None = None,
         on_event: Callable[[str, str], None] | None = None,
     ):
@@ -131,6 +134,11 @@ class Trigger:
         self.config = config
         self.selectors = list(selectors)
         self.dry_run = dry_run
+        # False with --no-wait: a provisioning job started without the job that uses it would leave
+        # its infrastructure running, since its cleanup job waits for the job that uses it.
+        self.start_provisioning = start_provisioning
+        self._cleanups = _cleanup_jobs(config)
+        self._ancestors: dict[str, frozenset[str]] = {}
         self._on_event = on_event or (lambda kind, text: None)
         self.started: list[StartedJob] = []
         self._played_ids: set[str] = set()
@@ -219,9 +227,12 @@ class Trigger:
             manual = manual_by_base.get(need.job, [])
             executed = executed_by_base.get(need.job, [])
             if manual:
-                for job in manual:
-                    self._play(job, "dependency")
-                waiting_on.append(need.job)
+                if self.start_provisioning or not self.provisions(need.job):
+                    for job in manual:
+                        self._play(job, "dependency")
+                    waiting_on.append(need.job)
+                else:
+                    waiting_on.append(f"{need.job} (not started with --no-wait: it provisions infrastructure)")
             elif executed:
                 if any(t.status.upper() in ACTIVE_TASK_STATUSES for t in executed):
                     waiting_on.append(need.job)
@@ -271,6 +282,49 @@ class Trigger:
             self._on_event("failed", f"{job.name}: {e}")
             return True
 
+    # -- provisioning jobs --------------------------------------------------------
+
+    def provisions(self, name: str) -> bool:
+        """Whether `name` creates infrastructure: KMT environments (it has a manual cleanup job) or E2E stacks."""
+        if name in self._cleanups:
+            return True
+        if name not in self.config.raw:
+            return False
+        variables = self.config.job(name).get("variables") or {}
+        return str(variables.get("E2E_INIT_ONLY", "")).lower() == "true"
+
+    def ancestors(self, name: str) -> frozenset[str]:
+        if name not in self._ancestors:
+            self._ancestors[name] = frozenset()  # cycle guard
+            needs = self.config.needs(name) if name in self.config.raw else None
+            found: set[str] = set()
+            for need in needs or []:
+                found.add(need.job)
+                found |= self.ancestors(need.job)
+            self._ancestors[name] = frozenset(found)
+        return self._ancestors[name]
+
+    def clean_up_abandoned(self, snapshot: Snapshot) -> None:
+        """Start the cleanup of the infrastructure provisioned for selected jobs that were never started."""
+        in_use = set()
+        abandoned = set()
+        for target in self.targets:
+            (abandoned if target.state == "waiting" else in_use).update(self.ancestors(target.name))
+        started = {base_job_name(j.name) for j in self.started if j.role == "dependency" and j.state == "played"}
+        manual = {j.name: j for j in snapshot.manual.jobs if j.native_id not in self._played_ids}
+        for name in sorted(started & abandoned - in_use):
+            if not self.provisions(name):
+                continue
+            cleanups = [manual[c] for c in self._cleanups.get(name, []) if c in manual]
+            for job in cleanups:
+                self._play(job, "cleanup")
+            if not cleanups:
+                self._on_event(
+                    "warning",
+                    f"{name} provisioned infrastructure for jobs that were not started; "
+                    "it is removed by its cleanup job or the stack cleaner.",
+                )
+
     # -- loop -------------------------------------------------------------------
 
     @property
@@ -297,8 +351,14 @@ class Trigger:
         deadline = clock() + timeout
         request = refresh_request()
         while True:
-            self.step(self.snapshot(request))
-            if self.done or self.auth_error or not wait or self.dry_run or clock() + interval > deadline:
+            snapshot = self.snapshot(request)
+            self.step(snapshot)
+            # After an authorization error, starting a cleanup job would fail the same way.
+            if self.done or self.auth_error or not wait or self.dry_run:
+                return
+            if clock() + interval > deadline:
+                self._on_event("warning", "timed out waiting for the selected jobs")
+                self.clean_up_abandoned(self.snapshot(request))
                 return
             waiting = [t for t in self.targets if not t.done]
             self._on_event("waiting", f"{len(waiting)} job(s) not started yet; next check in {int(interval)}s")
@@ -340,6 +400,23 @@ class Trigger:
             "error": self.auth_error,
             "exit_code": int(self.exit_code()),
         }
+
+
+def _cleanup_jobs(config: GitlabConfig) -> dict[str, list[str]]:
+    """Map each provisioning job to its manual cleanup jobs.
+
+    A KMT cleanup job `X` (`when: always`) needs the setup job and the test jobs, so it never runs when the
+    test jobs are never started; its `X_manual` twin needs nothing and is what can be started instead.
+    """
+    cleanups: dict[str, list[str]] = defaultdict(list)
+    for name in config.job_names:
+        if not name.endswith("_manual") or name[: -len("_manual")] not in config.raw:
+            continue
+        for need in config.needs(name[: -len("_manual")]) or []:
+            # The cleanup also needs upload jobs; only the setup job creates instances.
+            if need.job.startswith(KMT_SETUP_PREFIX):
+                cleanups[need.job].append(name)
+    return dict(cleanups)
 
 
 def select_request(requests: list[DdciRequest]) -> DdciRequest | None:
