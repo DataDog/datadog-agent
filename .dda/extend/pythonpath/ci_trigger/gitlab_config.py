@@ -1,0 +1,250 @@
+# SPDX-FileCopyrightText: 2026-present Datadog, Inc. <dev@datadoghq.com>
+#
+# SPDX-License-Identifier: MIT
+"""Load the GitLab CI configuration locally: `include: local`, `extends` and `!reference`.
+
+The GitLab lint API would need a GitLab token, which the command must not require. Only what the
+command needs is resolved: job definitions (`needs`, `stage`, `rules`, `variables`, `parallel`).
+"""
+
+from __future__ import annotations
+
+import copy
+import re
+import subprocess
+from collections.abc import Callable
+from dataclasses import dataclass
+from pathlib import Path, PurePosixPath
+
+import yaml
+
+RESERVED_KEYS = frozenset(
+    {
+        "default",
+        "include",
+        "stages",
+        "variables",
+        "workflow",
+        "image",
+        "services",
+        "cache",
+        "before_script",
+        "after_script",
+        "spec",
+    }
+)
+
+# "name: [a, b]" (parallel matrix) or "name 1/3" (parallel N)
+_MATRIX_SUFFIX = re.compile(r": \[.*\]$")
+_PARALLEL_SUFFIX = re.compile(r" \d+/\d+$")
+
+
+class GitlabConfigError(Exception):
+    pass
+
+
+class Reference(list):
+    """A `!reference [job, key, ...]` node, resolved after loading."""
+
+
+class _Loader(yaml.SafeLoader):
+    pass
+
+
+_Loader.add_constructor("!reference", lambda loader, node: Reference(loader.construct_sequence(node)))
+
+
+def base_job_name(pipeline_job_name: str) -> str:
+    """Name of the configuration job a pipeline job comes from."""
+    return _PARALLEL_SUFFIX.sub("", _MATRIX_SUFFIX.sub("", pipeline_job_name))
+
+
+@dataclass(frozen=True)
+class Need:
+    job: str
+    optional: bool = False
+
+
+def file_reader(root: Path, ref: str | None = None) -> Callable[[str], str | None]:
+    """Read repo files at `ref` through git when given, else from the working tree."""
+    root = Path(root)
+
+    def read(path: str) -> str | None:
+        if ref is None:
+            file = root / path
+            return file.read_text(encoding="utf-8") if file.is_file() else None
+        result = subprocess.run(["git", "show", f"{ref}:{path}"], cwd=root, capture_output=True, text=True, check=False)
+        return result.stdout if result.returncode == 0 else None
+
+    return read
+
+
+def file_lister(root: Path, ref: str | None = None) -> Callable[[], list[str]]:
+    root = Path(root)
+
+    def list_files() -> list[str]:
+        args = ["git", "ls-tree", "-r", "--name-only", ref] if ref else ["git", "ls-files"]
+        result = subprocess.run(args, cwd=root, capture_output=True, text=True, check=False)
+        if result.returncode != 0:
+            raise GitlabConfigError(f"`{' '.join(args)}` failed: {result.stderr.strip()}")
+        return result.stdout.splitlines()
+
+    return list_files
+
+
+def _deep_merge(base: dict, override: dict) -> dict:
+    """GitLab `extends` semantics: hashes merge deeply, everything else is replaced."""
+    merged = copy.deepcopy(base)
+    for key, value in override.items():
+        if isinstance(value, dict) and isinstance(merged.get(key), dict):
+            merged[key] = _deep_merge(merged[key], value)
+        else:
+            merged[key] = copy.deepcopy(value)
+    return merged
+
+
+def _include_paths(include, list_files: Callable[[], list[str]]) -> list[str]:
+    if include is None:
+        return []
+    entries = include if isinstance(include, list) else [include]
+    paths: list[str] = []
+    for entry in entries:
+        if isinstance(entry, str):
+            local = entry if not entry.startswith(("http://", "https://")) else None
+        elif isinstance(entry, dict):
+            local = entry.get("local")
+        else:
+            local = None
+        if not local:
+            # remote/project/template/component includes are not followed
+            continue
+        local = local.lstrip("/")
+        if any(c in local for c in "*?["):
+            # GitLab: `*` does not cross directories, `**` does.
+            regex = re.compile(
+                "^" + re.escape(local).replace(r"\*\*", ".*").replace(r"\*", "[^/]*").replace(r"\?", "[^/]") + "$"
+            )
+            paths.extend(sorted(p for p in list_files() if regex.match(p)))
+        else:
+            paths.append(local)
+    return paths
+
+
+class GitlabConfig:
+    def __init__(self, raw: dict):
+        self.raw = raw
+        self._resolved: dict[str, dict] = {}
+
+    @classmethod
+    def load(
+        cls,
+        read: Callable[[str], str | None],
+        list_files: Callable[[], list[str]],
+        entry_point: str = ".gitlab-ci.yml",
+    ) -> GitlabConfig:
+        merged: dict = {}
+        seen: set[str] = set()
+
+        def load_file(path: str) -> None:
+            path = str(PurePosixPath(path))
+            if path in seen:
+                return
+            seen.add(path)
+            content = read(path)
+            if content is None:
+                raise GitlabConfigError(f"included file not found: {path}")
+            # A file can have a `spec:` header document before the content.
+            documents = [d for d in yaml.load_all(content, Loader=_Loader) if d]
+            for document in documents:
+                if not isinstance(document, dict) or set(document) == {"spec"}:
+                    continue
+                for included in _include_paths(document.get("include"), list_files):
+                    load_file(included)
+                for key, value in document.items():
+                    if key == "include":
+                        continue
+                    if isinstance(value, dict) and isinstance(merged.get(key), dict):
+                        merged[key] = _deep_merge(merged[key], value)
+                    else:
+                        merged[key] = value
+
+        load_file(entry_point)
+        return cls(merged)
+
+    # -- jobs -----------------------------------------------------------------
+
+    @property
+    def job_names(self) -> list[str]:
+        return sorted(
+            name
+            for name, value in self.raw.items()
+            if not name.startswith(".") and name not in RESERVED_KEYS and isinstance(value, dict)
+        )
+
+    def job(self, name: str) -> dict:
+        """The job with `extends` applied and `!reference` resolved."""
+        if name not in self._resolved:
+            self._resolved[name] = self._resolve_references(self._extended(name, ()), (name,))
+        return self._resolved[name]
+
+    def needs(self, name: str) -> list[Need] | None:
+        """The jobs `name` needs, or None when it has no `needs:` (it waits on all earlier stages)."""
+        needs = self.job(name).get("needs")
+        if needs is None:
+            return None
+        result = []
+        for need in _flatten(needs):
+            if isinstance(need, str):
+                result.append(Need(need))
+            elif isinstance(need, dict) and "job" in need and "pipeline" not in need and "project" not in need:
+                result.append(Need(need["job"], optional=bool(need.get("optional", False))))
+        return result
+
+    def _extended(self, name: str, stack: tuple[str, ...]) -> dict:
+        if name in stack:
+            raise GitlabConfigError(f"`extends` cycle: {' -> '.join((*stack, name))}")
+        node = self.raw.get(name)
+        if not isinstance(node, dict):
+            raise GitlabConfigError(f"unknown job or template {name!r}")
+        parents = node.get("extends") or []
+        if isinstance(parents, str):
+            parents = [parents]
+        result: dict = {}
+        for parent in parents:
+            result = _deep_merge(result, self._extended(parent, (*stack, name)))
+        own = {k: v for k, v in node.items() if k != "extends"}
+        return _deep_merge(result, own)
+
+    def _lookup(self, path: list, stack: tuple) -> object:
+        head, *keys = path
+        if head in self.raw and isinstance(self.raw[head], dict):
+            value: object = self._extended(head, ())
+        else:
+            value = self.raw.get(head)
+        for key in keys:
+            if not isinstance(value, dict) or key not in value:
+                raise GitlabConfigError(f"!reference {list(path)} does not resolve")
+            value = value[key]
+        return self._resolve_references(value, (*stack, tuple(path)))
+
+    def _resolve_references(self, value, stack: tuple):
+        if isinstance(value, Reference):
+            if tuple(value) in stack:
+                raise GitlabConfigError(f"!reference cycle on {list(value)}")
+            return self._lookup(list(value), stack)
+        if isinstance(value, dict):
+            return {k: self._resolve_references(v, stack) for k, v in value.items()}
+        if isinstance(value, list):
+            return [self._resolve_references(v, stack) for v in value]
+        return value
+
+
+def _flatten(items) -> list:
+    """GitLab flattens nested arrays produced by `!reference` (up to 10 levels)."""
+    flat = []
+    for item in items if isinstance(items, list) else [items]:
+        if isinstance(item, list):
+            flat.extend(_flatten(item))
+        else:
+            flat.append(item)
+    return flat
