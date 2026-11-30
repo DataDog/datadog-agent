@@ -884,37 +884,11 @@ func compileScalarCompare(node *ast.ScalarCompareExpr, opts *Opts, state *State)
 				return nil, node.Pos, err
 			}
 			return Not(boolEvaluator, state), node.Pos, nil
-		case ast.ScalarNotMatch:
-			if rightString.EvalFnc != nil {
-				return nil, node.Pos, &ErrNonStaticPattern{Field: rightString.Field}
-			}
-
-			// force pattern if needed
-			if rightString.ValueType == ScalarValueType {
-				rightString.ValueType = PatternValueType
-			}
-
-			boolEvaluator, err = StringEqualsWrapper(left, rightString, state)
-			if err != nil {
-				return nil, node.Pos, err
-			}
-			return Not(boolEvaluator, state), node.Pos, nil
+		case ast.ScalarMatch, ast.ScalarNotMatch:
+			// a match with a literal is an equality (see pass.ResolveMatches), the
+			// pattern of the others isn't static
+			return nil, node.Pos, &ErrNonStaticPattern{Field: rightString.Field}
 		case ast.ScalarEqual:
-			boolEvaluator, err = StringEqualsWrapper(left, rightString, state)
-			if err != nil {
-				return nil, node.Pos, err
-			}
-			return boolEvaluator, node.Pos, nil
-		case ast.ScalarMatch:
-			if rightString.EvalFnc != nil {
-				return nil, node.Pos, &ErrNonStaticPattern{Field: rightString.Field}
-			}
-
-			// force pattern if needed
-			if rightString.ValueType == ScalarValueType {
-				rightString.ValueType = PatternValueType
-			}
-
 			boolEvaluator, err = StringEqualsWrapper(left, rightString, state)
 			if err != nil {
 				return nil, node.Pos, err
@@ -984,36 +958,10 @@ func compileScalarCompare(node *ast.ScalarCompareExpr, opts *Opts, state *State)
 				return nil, node.Pos, err
 			}
 			return boolEvaluator, node.Pos, nil
-		case ast.ScalarNotMatch:
-			if rightString.EvalFnc != nil {
-				return nil, node.Pos, &ErrNonStaticPattern{Field: rightString.Field}
-			}
-
-			// force pattern if needed
-			if rightString.ValueType == ScalarValueType {
-				rightString.ValueType = PatternValueType
-			}
-
-			boolEvaluator, err = StringArrayContainsWrapper(rightString, left, state)
-			if err != nil {
-				return nil, node.Pos, err
-			}
-			return Not(boolEvaluator, state), node.Pos, nil
-		case ast.ScalarMatch:
-			if rightString.EvalFnc != nil {
-				return nil, node.Pos, &ErrNonStaticPattern{Field: rightString.Field}
-			}
-
-			// force pattern if needed
-			if rightString.ValueType == ScalarValueType {
-				rightString.ValueType = PatternValueType
-			}
-
-			boolEvaluator, err = StringArrayContainsWrapper(rightString, left, state)
-			if err != nil {
-				return nil, node.Pos, err
-			}
-			return boolEvaluator, node.Pos, nil
+		case ast.ScalarMatch, ast.ScalarNotMatch:
+			// a match with a literal is an equality (see pass.ResolveMatches), the
+			// pattern of the others isn't static
+			return nil, node.Pos, &ErrNonStaticPattern{Field: rightString.Field}
 		}
 	case *IntEvaluator:
 		switch rightInt := right.(type) {
