@@ -1,6 +1,7 @@
 load("@bazel_lib//lib:copy_to_directory.bzl", "copy_to_directory")
 load("@bazel_skylib//rules:write_file.bzl", "write_file")
 load("@rules_cc//cc:defs.bzl", "cc_binary")
+load("@rules_python//python:defs.bzl", "py_test")
 load("@rules_shell//shell:sh_test.bzl", "sh_test")
 load(":dd_strip.bzl", "dd_strip_symbols")
 load(":dd_strip_test.bzl", "dd_strip_test_suite")
@@ -57,22 +58,23 @@ filegroup(
 
 # Inspects the real split action's outputs: .dbg twin for ELF with
 # .gnu_debuglink pointers, mirrored layout, and no .dbg for non-ELFs.
-sh_test(
-    name = "tree_split_test",
-    srcs = ["tree_split_test.sh"],
-    args = [
-        "$(rootpath //bazel/tools:readelf)",
-        "$(rootpath :test_tree)",
-        "$(rootpath :test_tree_stripped_files)",
-        "$(rootpath :test_tree_debug_files)",
-    ],
+py_test(
+    name = "tree_split_linux_test",
+    srcs = ["tree_split_linux_test.py"],
     data = [
         ":test_tree",
         ":test_tree_debug_files",
         ":test_tree_stripped_files",
         "//bazel/tools:readelf",
     ],
+    env = {
+        "READELF": "$(rlocationpath //bazel/tools:readelf)",
+        "ORIGINAL": "$(rlocationpath :test_tree)",
+        "DEBUG": "$(rlocationpath :test_tree_debug_files)",
+        "STRIPPED": "$(rlocationpath :test_tree_stripped_files)",
+    },
     target_compatible_with = ["@platforms//os:linux"],
+    deps = ["@rules_python//python/runfiles"],
 )
 
 dd_strip_test_suite(name = "_dd_strip_tests")
