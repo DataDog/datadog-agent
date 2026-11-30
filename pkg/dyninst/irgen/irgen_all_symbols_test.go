@@ -65,8 +65,8 @@ func TestIRGenAllProbes(t *testing.T) {
 			continue
 		}
 		t.Run(pkg, func(t *testing.T) {
-   // Skip the memory-intensive sample on large-page hosts to avoid OOMs
-   // observed in KMT. Other hosts still exercise the same prebuilt binaries.
+			// Skip the memory-intensive sample on large-page hosts to avoid OOMs
+			// observed in KMT. Other hosts still exercise the same prebuilt binaries.
 			if pkg == "sample" && os.Getpagesize() > 4096 {
 				t.Skipf("skipping on a host with %d-byte pages: runs out of memory on these KMT VMs", os.Getpagesize())
 			}
