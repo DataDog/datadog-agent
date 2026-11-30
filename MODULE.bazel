@@ -46,10 +46,10 @@ release_json(name = "dd_release_json")
 
 # Do not update any of these individually. They are essentially a hand matched set as of Q3 2026.
 # That will improve over the next year.
-bazel_dep(name = "package_metadata", version = "0.0.13")
+bazel_dep(name = "package_metadata", version = "0.0.15")
 bazel_dep(name = "rules_license", version = "1.0.0")
 bazel_dep(name = "supply_chain_tools", version = "0.0.3")
-bazel_dep(name = "supply-chain-go", version = "0.0.7")
+bazel_dep(name = "supply-chain-go", version = "0.0.11")
 
 # We are temporarily using a development fork which is ahead of the release.
 archive_override(
