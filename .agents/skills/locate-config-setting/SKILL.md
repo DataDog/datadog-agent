@@ -1,6 +1,6 @@
 ---
 name: locate-config-setting
-description: Find where an Agent config setting or section is defined in the YAML schemas, and print its schema node, using `dda inv schema.locate`
+description: Find where an Agent config setting or section is defined in the YAML schemas and print its schema node, or find when it was introduced, renamed or changed (Agent version and commits), using `dda inv schema.locate`
 allowed-tools: Bash, Read
 argument-hint: "[setting.path]"
 model: sonnet
@@ -40,7 +40,7 @@ node blocks; pass `--json` for the full `{schema, path, file, line, node}` array
 |---|---|
 | `--target core` / `--target system-probe` | Restrict to one schema (default: search **both**). |
 | `--json` | Emit a JSON array of `{schema, path, file, line, node}` instead of human text. Use this when you want to parse the result programmatically. |
-| `--history` | Also print the git history: the Agent version that introduced the setting and every commit that changed it (version, date, changed keys, subject). Follows `renamed_from` former names, resolves a former name to the current setting, and reports removed settings. Exact paths only; takes a few seconds. `<= 7.80.0` means the setting predates the schema. |
+| `--history` | Also print the git history: the Agent version that introduced the setting and every commit that changed it (version, date, changed keys, subject). Follows `renamed_from` former names, resolves a former name to the current setting, and reports removed settings. Exact paths only; takes a few seconds. Versions come from local tags, so run `git fetch --tags` first. `<= <version>` means the setting was already in the first schema commit, so it predates the schema. |
 
 ## What it prints
 

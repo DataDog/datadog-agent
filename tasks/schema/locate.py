@@ -372,6 +372,8 @@ def _add_history(setting, matches, schemas):
             for match in matches:
                 top_file = match.pop("_top", None) or tops[match["schema"]]
                 match["history"] = _history.setting_history(match["path"], top_file, commits, reader, releases)
+    except yaml.YAMLError as e:
+        raise Exit(f"Cannot parse a past revision of the schema: {e}", code=1) from e
     except (OSError, subprocess.CalledProcessError) as e:
         raise Exit(
             f"Cannot read the git history of the schema (run from the datadog-agent repository): {e}", code=1
