@@ -7,6 +7,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"regexp"
@@ -91,11 +92,14 @@ func podChurn(env *sandboxEnv, c churnFlags) (map[string]any, error) {
 
 	fi := env.FakeIntake.Client()
 	seen := map[string]bool{}
+	queried := false
 	deadline := time.Now().Add(c.timeout)
 	for {
 		logs, err := fi.FilterLogs(churnService, fakeintakeclient.WithMessageContaining("run="+runID))
 		if err != nil {
 			fmt.Fprintln(os.Stderr, "querying fakeintake:", err)
+		} else {
+			queried = true
 		}
 		for _, l := range logs {
 			if m := churnLine.FindStringSubmatch(l.Message); m != nil && m[1] == runID {
@@ -111,6 +115,10 @@ func podChurn(env *sandboxEnv, c churnFlags) (map[string]any, error) {
 	// Leave nothing behind for the next run; deleting the pods is best effort.
 	_ = k8s.CoreV1().Pods(churnNamespace).DeleteCollection(ctx, metav1.DeleteOptions{}, metav1.ListOptions{LabelSelector: "run=" + runID})
 
+	// Without a single successful query, nothing was observed: that's no verdict on the Agent.
+	if !queried {
+		return nil, errors.New("every fakeintake query failed: the run is inconclusive")
+	}
 	coverage := float64(len(seen)) / float64(c.pods)
 	res := map[string]any{
 		"step":                "churn",

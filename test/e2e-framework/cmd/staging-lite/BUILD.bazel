@@ -30,6 +30,7 @@ go_library(
         "//test/e2e-framework/testing/runner/parameters",
         "//test/e2e-framework/testing/standalone",
         "//test/e2e-framework/testing/utils/e2e/client",
+        "//test/e2e-framework/testing/utils/infra",
         "//test/fakeintake/aggregator",
         "//test/fakeintake/client",
         "@com_github_pulumi_pulumi_sdk_v3//go/pulumi",

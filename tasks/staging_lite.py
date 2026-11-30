@@ -26,16 +26,9 @@ def sandbox_name(flavor: str) -> str:
     return "staging-lite" if flavor == DEFAULT_FLAVOR else f"staging-lite-{flavor}"
 
 
-def _run(ctx, subcommand: str, name: str, flags: str, rebuild: bool = True):
-    from tasks.e2e_framework import tool as e2e_tool
-    from tasks.libs import staging_lite_dddev
+def _binary(ctx, rebuild: bool) -> str:
     from tasks.schema.generate import codegen as schema_codegen
 
-    # Staging-lite environments of costly flavors destroy themselves after `repro`: delete their dddev keys left behind. Not on `up`,
-    # which creates its key before the state it belongs to.
-    if subcommand != "up":
-        staging_lite_dddev.delete_orphan_api_keys(ctx, staging_lite_dddev.default_state_dir())
-    env_vars = e2e_tool.pulumi_env(skip_update_check=False)
     bin_path = os.path.join(E2E_FRAMEWORK_DIR, CLI_BIN)
     if rebuild or not os.path.exists(bin_path):
         # bin/ is gitignored, so it may not exist in a clean checkout.
@@ -44,9 +37,35 @@ def _run(ctx, subcommand: str, name: str, flags: str, rebuild: bool = True):
         schema_codegen(ctx)
         with ctx.cd(E2E_FRAMEWORK_DIR):
             ctx.run(join_command(["go", "build", "-o", CLI_BIN, CLI_PACKAGE]))
+    return os.path.abspath(bin_path)
+
+
+def _forget_dead_vm(ctx, name: str) -> None:
+    """Repairs the environment's stack if its VM is gone, asking the binary for its exact stack name."""
+    from tasks.e2e_framework import tool as e2e_tool
+    from tasks.libs import staging_lite_stack
+
+    stack = ctx.run(
+        join_command([_binary(ctx, rebuild=True), "stack-name", "--name", name]),
+        env=e2e_tool.pulumi_env(skip_update_check=True),
+        hide=True,
+    ).stdout.strip()
+    staging_lite_stack.forget_dead_vm(ctx, stack)
+
+
+def _run(ctx, subcommand: str, name: str, flags: str, rebuild: bool = True):
+    from tasks.e2e_framework import tool as e2e_tool
+    from tasks.libs import staging_lite_dddev
+
+    # Staging-lite environments of costly flavors destroy themselves after `repro`: delete their dddev keys left behind. Not on `up`,
+    # which creates its key before the state it belongs to.
+    if subcommand != "up":
+        staging_lite_dddev.delete_orphan_api_keys(ctx, staging_lite_dddev.default_state_dir())
+    env_vars = e2e_tool.pulumi_env(skip_update_check=False)
+    bin_path = _binary(ctx, rebuild)
     # Without a name, the binary picks the environment: the default one, or the one of the scenario's flavor.
     name_args = ["--name", name] if name else []
-    args = [os.path.abspath(bin_path), subcommand, *name_args, *shlex.split(flags)]
+    args = [bin_path, subcommand, *name_args, *shlex.split(flags)]
     # No pty: it would merge stderr into stdout, which carries the JSON report.
     ctx.run(join_command(args), env=env_vars)
 
@@ -76,10 +95,9 @@ def up(ctx, name="", flavor=DEFAULT_FLAVOR, flags="", dddev=False):
         staging_lite_dddev.ensure_api_key(ctx, state_dir, name, e2e_tool.get_resource_owner_id())
         staging_lite_dddev.ensure_dashboard(ctx, state_dir)
         staging_lite_dddev.ensure_log_index(ctx)
-    from tasks.libs import staging_lite_stack
-
-    staging_lite_stack.forget_dead_vm(ctx, name)
-    _run(ctx, "up", name, f"--flavor {shlex.quote(flavor)} {flags}")
+    _forget_dead_vm(ctx, name)
+    # Already built by _forget_dead_vm.
+    _run(ctx, "up", name, f"--flavor {shlex.quote(flavor)} {flags}", rebuild=False)
 
 
 @task(help={"name": _NAME_HELP, "flags": _FLAGS_HELP, "rebuild": "Rebuild the staging-lite binary first"})
@@ -116,10 +134,10 @@ def down(ctx, name="", flavor=DEFAULT_FLAVOR):
     """
     Destroy the environment, and delete its dddev API key if it has one.
     """
-    from tasks.libs import staging_lite_dddev, staging_lite_stack
+    from tasks.libs import staging_lite_dddev
 
     name = name or sandbox_name(flavor)
-    staging_lite_stack.forget_dead_vm(ctx, name)
+    _forget_dead_vm(ctx, name)
     _run(ctx, "down", name, "", rebuild=False)
     staging_lite_dddev.delete_api_key(ctx, staging_lite_dddev.default_state_dir(), name)
 
@@ -150,6 +168,4 @@ def recover(ctx, name="", flavor=DEFAULT_FLAVOR):
     Repair the state of an environment whose VM was deleted (e.g. by test-infra-cleaner), so that `up` or `down` work
     again without running anything against the VM's old IP. `up` and `down` do it on their own.
     """
-    from tasks.libs import staging_lite_stack
-
-    staging_lite_stack.forget_dead_vm(ctx, name or sandbox_name(flavor))
+    _forget_dead_vm(ctx, name or sandbox_name(flavor))

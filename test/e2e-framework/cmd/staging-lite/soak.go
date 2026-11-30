@@ -89,6 +89,11 @@ func checkOtelAgentMemory(env *sandboxEnv, runID string) (bool, map[string]any, 
 		_ = k8s.CoreV1().Pods(ns).DeleteCollection(ctx, metav1.DeleteOptions{}, metav1.ListOptions{LabelSelector: "run=" + runID})
 	}()
 
+	// An otel-agent that receives nothing doesn't grow either: without traffic, there's no verdict.
+	if err := waitForOTLPTraffic(env); err != nil {
+		return false, nil, err
+	}
+
 	pods, err := k8s.CoreV1().Pods(agentNamespace).List(ctx, metav1.ListOptions{LabelSelector: "app=dda-linux-datadog"})
 	if err != nil {
 		return false, nil, fmt.Errorf("finding the node Agent pod: %w", err)
@@ -158,4 +163,19 @@ func otelAgentAnonMB(k *e2eclient.KubernetesClient, pod string) (float64, error)
 		}
 	}
 	return 0, fmt.Errorf("no anon line in memory.stat of otel-agent")
+}
+
+// waitForOTLPTraffic waits for telemetrygen's metrics (named "gen") to reach fakeintake, which
+// shows they went through otel-agent. fakeintake is flushed before each variant, so they are this
+// run's.
+func waitForOTLPTraffic(env *sandboxEnv) error {
+	deadline := time.Now().Add(5 * time.Minute)
+	for time.Now().Before(deadline) {
+		series, err := env.FakeIntake.Client().FilterMetrics("gen")
+		if err == nil && len(series) > 0 {
+			return nil
+		}
+		time.Sleep(15 * time.Second)
+	}
+	return errors.New("no OTLP metric reached fakeintake through otel-agent within 5 minutes: the run is inconclusive")
 }
