@@ -335,6 +335,14 @@
   review:
     name: '#metrics-aggregation'
     id: 'C573SFWSJ'
+# Keep the legacy team mapped while review requests still use its old name.
+'@datadog/ndm-integrations':
+  notification:
+    name: '#ndm-integrations'
+    id: 'C07S0UH4R0C'
+  review:
+    name: '#ndm-integrations'
+    id: 'C07S0UH4R0C'
 '@datadog/network-device-monitoring-core':
   notification:
     name: '#ndm-core'
