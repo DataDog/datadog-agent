@@ -72,6 +72,7 @@ func TestInstallEventPayload(t *testing.T) {
 		"integration_version": "1.2.0",
 		"integration_source": "extras",
 		"result": "failure",
+		"severity": "critical",
 		"failed_step": "download",
 		"error_category": "integrity",
 		"unsafe_disable_verification": false,
@@ -96,14 +97,14 @@ func TestInstallEventFailure(t *testing.T) {
 		running  string
 		step     string
 		category string
-		result   string
+		severity string
 	}{
 		{
 			name:     "customer's mistake",
 			err:      withCategory(categoryVersionBelowShipped, errors.New("too old")),
 			step:     stepValidate,
 			category: categoryVersionBelowShipped,
-			result:   resultUserError,
+			severity: severityMinor,
 		},
 		{
 			name:     "a local wheel that isn't a check is the customer's",
@@ -111,14 +112,14 @@ func TestInstallEventFailure(t *testing.T) {
 			err:      withCategory(categoryNotAgentCheck, errors.New("not a check")),
 			step:     stepCompatibility,
 			category: categoryNotAgentCheck,
-			result:   resultUserError,
+			severity: severityMinor,
 		},
 		{
-			name:     "a published wheel that isn't a check is ours",
+			name:     "a published wheel that isn't a check can be either side's",
 			err:      withCategory(categoryNotAgentCheck, errors.New("not a check")),
 			step:     stepCompatibility,
 			category: categoryNotAgentCheck,
-			result:   resultFailure,
+			severity: severityUnknown,
 		},
 		{
 			name:     "an environment error while validating",
@@ -126,7 +127,7 @@ func TestInstallEventFailure(t *testing.T) {
 			running:  stepValidate,
 			step:     stepValidate,
 			category: categoryEnvironmentError,
-			result:   resultFailure,
+			severity: severityUnknown,
 		},
 		{
 			name:     "an environment error while checking compatibility",
@@ -134,7 +135,7 @@ func TestInstallEventFailure(t *testing.T) {
 			running:  stepCompatibility,
 			step:     stepCompatibility,
 			category: categoryEnvironmentError,
-			result:   resultFailure,
+			severity: severityUnknown,
 		},
 		{
 			name:     "an uncategorized error fails the current step",
@@ -142,7 +143,7 @@ func TestInstallEventFailure(t *testing.T) {
 			running:  stepPipInstall,
 			step:     stepPipInstall,
 			category: categoryOther,
-			result:   resultFailure,
+			severity: severityUnknown,
 		},
 	}
 	for _, tt := range tests {
@@ -155,36 +156,62 @@ func TestInstallEventFailure(t *testing.T) {
 
 			ev.finish(tt.err, time.Second)
 
-			assert.Equal(t, tt.result, ev.Result)
+			assert.Equal(t, resultFailure, ev.Result)
+			assert.Equal(t, tt.severity, ev.Severity)
 			assert.Equal(t, tt.step, ev.FailedStep)
 			assert.Equal(t, tt.category, ev.ErrorCategory)
 		})
 	}
 }
 
-// Monitors count result:failure without exclusion lists, so only the categories that are certainly
-// the customer's may be user errors.
-func TestUserErrorCategories(t *testing.T) {
-	userErrors := map[string]bool{
-		categoryInvalidArguments:     true,
-		categoryNotDatadogPackage:    true,
-		categoryBasePackageRefused:   true,
-		categoryUserNotAllowed:       true,
-		categoryVersionBelowShipped:  true,
-		categoryLocalWheelUnreadable: true,
-		categoryConfigMoveFailed:     true,
+// Monitors alert on severity:critical and exclude severity:minor, so a category may only be minor
+// when the cause is certainly the customer's, and critical when it is certainly ours.
+func TestSeverityFor(t *testing.T) {
+	expected := map[string]string{
+		categoryInvalidArguments:        severityMinor,
+		categoryNotDatadogPackage:       severityMinor,
+		categoryBasePackageRefused:      severityMinor,
+		categoryUserNotAllowed:          severityMinor,
+		categoryVersionBelowShipped:     severityMinor,
+		categoryLocalWheelUnreadable:    severityMinor,
+		categoryConfigMoveFailed:        severityMinor,
+		categoryMetadata:                severityCritical,
+		categoryVerification:            severityCritical,
+		categoryIntegrity:               severityCritical,
+		categoryEnvironmentError:        severityUnknown,
+		categoryNotFound:                severityUnknown,
+		categoryNetwork:                 severityUnknown,
+		categoryDownloaderNoResult:      severityUnknown,
+		categoryNotAgentCheck:           severityUnknown,
+		categoryBaseVersionIncompatible: severityUnknown,
+		categoryWheelUnreadable:         severityUnknown,
+		categoryPipFailed:               severityUnknown,
+		categoryOther:                   severityUnknown,
 	}
-	for category := range categorySteps {
+	for category := range errorCategories {
+		assert.Contains(t, expected, category, "every category needs a severity here")
+	}
+	for category, severity := range expected {
 		t.Run(category, func(t *testing.T) {
-			expected := resultFailure
-			if userErrors[category] {
-				expected = resultUserError
-			}
-			assert.Equal(t, expected, resultFor(category, sourceCore))
+			assert.Equal(t, severity, severityFor(category, sourceCore))
 		})
 	}
-	assert.Equal(t, resultFailure, resultFor(categoryOther, sourceCore))
-	assert.Equal(t, resultUserError, resultFor(categoryNotAgentCheck, sourceLocal))
+	// A local wheel that isn't a check is the customer's own. A published one can be our mistake, or
+	// the customer naming a Datadog package that isn't a check, such as datadog-checks-dev.
+	assert.Equal(t, severityMinor, severityFor(categoryNotAgentCheck, sourceLocal))
+}
+
+func TestInstallEventSuccessHasNoSeverity(t *testing.T) {
+	ev := newInstallEvent(&cliParams{})
+	ev.finish(nil, time.Second)
+
+	payload, err := json.Marshal(ev)
+
+	require.NoError(t, err)
+	var fields map[string]any
+	require.NoError(t, json.Unmarshal(payload, &fields))
+	assert.Equal(t, resultSuccess, fields["result"])
+	assert.NotContains(t, fields, "severity")
 }
 
 func TestDownloadCategory(t *testing.T) {

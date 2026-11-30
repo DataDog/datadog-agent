@@ -37,12 +37,20 @@ const (
 	sourceLocal  = "local"
 )
 
-// Results of an install. Every result but resultSuccess comes with a non-zero exit code.
+// Results of an install: resultSuccess is exit code 0, resultFailure any other.
 const (
 	resultSuccess = "success"
-	// resultUserError is reported when the cause is certainly the customer's.
-	resultUserError = "user_error"
-	resultFailure   = "failure"
+	resultFailure = "failure"
+)
+
+// Severities of a failure, from its error category.
+const (
+	// severityMinor is reported when the cause is certainly the customer's.
+	severityMinor = "minor"
+	// severityCritical is reported when the cause is certainly ours.
+	severityCritical = "critical"
+	// severityUnknown is reported when the cause can be on either side.
+	severityUnknown = "unknown"
 )
 
 // Steps of an install, reported as the step that failed.
@@ -85,39 +93,36 @@ const (
 	categoryOther = "other"
 )
 
-// categorySteps maps each error category but categoryOther to the steps it belongs to. A category
-// of several steps is reported in the step that was running, or else in the first one.
-var categorySteps = map[string][]string{
-	categoryInvalidArguments:        {stepValidate},
-	categoryNotDatadogPackage:       {stepValidate},
-	categoryBasePackageRefused:      {stepValidate},
-	categoryUserNotAllowed:          {stepValidate},
-	categoryVersionBelowShipped:     {stepValidate},
-	categoryLocalWheelUnreadable:    {stepValidate},
-	categoryEnvironmentError:        {stepValidate, stepCompatibility},
-	categoryNotFound:                {stepDownload},
-	categoryNetwork:                 {stepDownload},
-	categoryIntegrity:               {stepDownload},
-	categoryMetadata:                {stepDownload},
-	categoryVerification:            {stepDownload},
-	categoryDownloaderNoResult:      {stepDownload},
-	categoryNotAgentCheck:           {stepCompatibility},
-	categoryBaseVersionIncompatible: {stepCompatibility},
-	categoryWheelUnreadable:         {stepCompatibility},
-	categoryPipFailed:               {stepPipInstall},
-	categoryConfigMoveFailed:        {stepConfigMove},
+// categoryInfo is what an error category determines in the event.
+type categoryInfo struct {
+	// steps are the steps the category belongs to. It is reported in the step that was running, or
+	// else in the first one.
+	steps    []string
+	severity string
 }
 
-// userErrorCategories are the categories whose cause is certainly the customer's. Monitors count
-// every other category as a failure, including those that can come from either side.
-var userErrorCategories = map[string]bool{
-	categoryInvalidArguments:     true,
-	categoryNotDatadogPackage:    true,
-	categoryBasePackageRefused:   true,
-	categoryUserNotAllowed:       true,
-	categoryVersionBelowShipped:  true,
-	categoryLocalWheelUnreadable: true,
-	categoryConfigMoveFailed:     true,
+// errorCategories lists every error category but categoryOther, which has severityUnknown and is
+// reported in the step that was running. severityFor makes categoryNotAgentCheck minor for a local
+// wheel.
+var errorCategories = map[string]categoryInfo{
+	categoryInvalidArguments:        {[]string{stepValidate}, severityMinor},
+	categoryNotDatadogPackage:       {[]string{stepValidate}, severityMinor},
+	categoryBasePackageRefused:      {[]string{stepValidate}, severityMinor},
+	categoryUserNotAllowed:          {[]string{stepValidate}, severityMinor},
+	categoryVersionBelowShipped:     {[]string{stepValidate}, severityMinor},
+	categoryLocalWheelUnreadable:    {[]string{stepValidate}, severityMinor},
+	categoryEnvironmentError:        {[]string{stepValidate, stepCompatibility}, severityUnknown},
+	categoryNotFound:                {[]string{stepDownload}, severityUnknown},
+	categoryNetwork:                 {[]string{stepDownload}, severityUnknown},
+	categoryIntegrity:               {[]string{stepDownload}, severityCritical},
+	categoryMetadata:                {[]string{stepDownload}, severityCritical},
+	categoryVerification:            {[]string{stepDownload}, severityCritical},
+	categoryDownloaderNoResult:      {[]string{stepDownload}, severityUnknown},
+	categoryNotAgentCheck:           {[]string{stepCompatibility}, severityUnknown},
+	categoryBaseVersionIncompatible: {[]string{stepCompatibility}, severityUnknown},
+	categoryWheelUnreadable:         {[]string{stepCompatibility}, severityUnknown},
+	categoryPipFailed:               {[]string{stepPipInstall}, severityUnknown},
+	categoryConfigMoveFailed:        {[]string{stepConfigMove}, severityMinor},
 }
 
 // Install types, set once the installed version is known.
@@ -138,6 +143,7 @@ type installEvent struct {
 	IntegrationVersion         string `json:"integration_version,omitempty"`
 	IntegrationSource          string `json:"integration_source"`
 	Result                     string `json:"result"`
+	Severity                   string `json:"severity,omitempty"`
 	FailedStep                 string `json:"failed_step,omitempty"`
 	ErrorCategory              string `json:"error_category,omitempty"`
 	UnsafeDisableVerification  bool   `json:"unsafe_disable_verification"`
@@ -219,18 +225,23 @@ func (ev *installEvent) finish(err error, duration time.Duration) {
 	}
 	ev.ErrorCategory = errorCategory(err)
 	ev.FailedStep = ev.step
-	if steps, ok := categorySteps[ev.ErrorCategory]; ok && !slices.Contains(steps, ev.step) {
-		ev.FailedStep = steps[0]
+	if info, ok := errorCategories[ev.ErrorCategory]; ok && !slices.Contains(info.steps, ev.step) {
+		ev.FailedStep = info.steps[0]
 	}
-	ev.Result = resultFor(ev.ErrorCategory, ev.IntegrationSource)
+	ev.Result = resultFailure
+	ev.Severity = severityFor(ev.ErrorCategory, ev.IntegrationSource)
 }
 
-func resultFor(category, source string) string {
-	// A local wheel is the customer's own, while a published one that isn't a check is our mistake.
-	if userErrorCategories[category] || (category == categoryNotAgentCheck && source == sourceLocal) {
-		return resultUserError
+func severityFor(category, source string) string {
+	// A local wheel that isn't a check is the customer's own. A published one can be our mistake, or
+	// the customer naming a Datadog package that isn't a check, such as datadog-checks-dev.
+	if category == categoryNotAgentCheck && source == sourceLocal {
+		return severityMinor
 	}
-	return resultFailure
+	if info, ok := errorCategories[category]; ok {
+		return info.severity
+	}
+	return severityUnknown
 }
 
 func installTypeFor(toInstall, current *semver.Version, found bool) string {
@@ -275,7 +286,7 @@ func downloadCategory(result *downloaderResult) string {
 	if result == nil {
 		return categoryDownloaderNoResult
 	}
-	if slices.Contains(categorySteps[result.ErrorCategory], stepDownload) {
+	if slices.Contains(errorCategories[result.ErrorCategory].steps, stepDownload) {
 		return result.ErrorCategory
 	}
 	return categoryOther
