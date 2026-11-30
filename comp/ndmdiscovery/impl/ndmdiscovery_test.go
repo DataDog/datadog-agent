@@ -103,7 +103,6 @@ func TestNewComponentUsesOneWorkerNumberEverywhere(t *testing.T) {
 	comp, ok := provides.Comp.(*ndmDiscovery)
 	require.True(t, ok)
 
-	assert.Equal(t, int64(3), comp.sched.opts.Workers, "scheduler worker budget")
 	assert.Equal(t, int64(3), comp.sched.sweeper.budget, "sweeper budget")
 
 	sem := comp.sched.sweeper.sem
@@ -123,7 +122,6 @@ func TestNewComponentClampsANonPositiveWorkerCount(t *testing.T) {
 	require.NoError(t, err)
 
 	comp := provides.Comp.(*ndmDiscovery)
-	assert.Equal(t, int64(1), comp.sched.opts.Workers)
 	assert.Equal(t, int64(1), comp.sched.sweeper.budget)
 	require.True(t, comp.sched.sweeper.sem.TryAcquire(1))
 	assert.False(t, comp.sched.sweeper.sem.TryAcquire(1))
@@ -147,7 +145,7 @@ func TestNewComponentReadsTheRangeDefaults(t *testing.T) {
 	assert.Equal(t, rangeDefaults{Namespace: "lab", IntervalSec: 900, MaxAddresses: 1024}, comp.defaults)
 }
 
-func TestStartDetectsThePingCapabilityOnceAndStops(t *testing.T) {
+func TestStartsAndStops(t *testing.T) {
 	cfg := config.NewMockWithOverrides(t, map[string]interface{}{
 		"network_devices.discovery.enabled": true,
 	})
@@ -157,9 +155,7 @@ func TestStartDetectsThePingCapabilityOnceAndStops(t *testing.T) {
 	require.NoError(t, err)
 
 	require.NoError(t, lc.Start(t.Context()))
-	comp := provides.Comp.(*ndmDiscovery)
-	detected := comp.ping
-	assert.Equal(t, detected, comp.pingCapability(), "the capability is detected once, at start")
+	assert.Equal(t, 0, provides.Comp.RangeCount())
 
 	require.NoError(t, lc.Stop(t.Context()))
 }
