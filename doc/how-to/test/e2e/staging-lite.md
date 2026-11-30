@@ -111,7 +111,8 @@ dda inv staging-lite.up --name my-sbx --dddev
   quota most days (see the "[Log Management] Daily quota reached" events), and then drops what it receives until
   its reset at 14:00 UTC. It takes every log tagged `kube_cluster_name:staging-lite-*` (20M logs/day, 15 days),
   and sits before `main`, as dddev stores each log in the first index that matches. Every environment's Agent reports
-  the cluster name `staging-lite-<name>` for that.
+  the cluster name `staging-lite-<stack>` for that, from its owner-qualified stack name, so that two people's
+  environments of the same name don't mix (names past 40 characters end with a hash).
 - **Kubernetes resources** go straight from the Agent and the Cluster Agent to dddev's orchestrator intake as well,
   as an additional endpoint, for the Kubernetes app: fakeintake forwards everything to `app.datadoghq.com`, which
   doesn't serve the orchestrator routes. The key reaches them through the `staging-lite-dddev` Secret.

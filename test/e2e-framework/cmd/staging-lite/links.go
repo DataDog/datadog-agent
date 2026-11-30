@@ -23,6 +23,7 @@ import (
 
 	"github.com/DataDog/datadog-agent/test/e2e-framework/testing/runner"
 	"github.com/DataDog/datadog-agent/test/e2e-framework/testing/runner/parameters"
+	"github.com/DataDog/datadog-agent/test/e2e-framework/testing/utils/infra"
 )
 
 // dddevLinks returns links to what the run sent to dddev, filtered on the environment's cluster,
@@ -33,7 +34,7 @@ func dddevLinks(sandbox, imageTag string, from, to time.Time) map[string]string 
 	if base == "" {
 		return nil
 	}
-	cluster := agentClusterName(sandbox)
+	cluster := agentClusterName(infra.StackName(sandbox))
 	// Forwarding adds a little delay, and a window ending a few minutes later still shows it all.
 	window := func(v url.Values) url.Values {
 		v.Set("from_ts", strconv.FormatInt(from.Add(-time.Minute).UnixMilli(), 10))
@@ -64,7 +65,8 @@ func dddevLinks(sandbox, imageTag string, from, to time.Time) map[string]string 
 const dddevOrchestratorSecret = "staging-lite-dddev"
 
 // agentClusterName is the cluster name the environment's Agent reports, which tags everything it sends
-// with kube_cluster_name. Its prefix routes the staging-lite environments' logs to their own dddev log index, whose
+// with kube_cluster_name. It derives from the full stack name, which carries the owner, so that two
+// people's environments of the same name don't mix their data in dddev. Its prefix routes the staging-lite environments' logs to their own dddev log index, whose
 // filter `dda inv staging-lite.up --dddev` sets up (tasks/libs/staging_lite_dddev.py).
 func agentClusterName(sandbox string) string {
 	// Lowercase letters, digits, '-' and '.' only, as the Agent requires.

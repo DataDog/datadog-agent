@@ -117,7 +117,7 @@ var scenarios = map[string]scenario{
 	},
 }
 
-func cmdRepro(args []string) error {
+func cmdRepro(args []string) (err error) {
 	fs := flag.NewFlagSet("repro", flag.ContinueOnError)
 	var c commonFlags
 	c.register(fs)
@@ -174,8 +174,9 @@ func cmdRepro(args []string) error {
 		defer func() {
 			fmt.Fprintf(os.Stderr, "destroying the %s environment %s (pass --keep to keep it)\n", have, c.name)
 			ctx := standalone.NewContext(c.stateDir)
-			if err := standalone.Destroy(ctx, c.name, pulumiProvisioner(c.name, "")); err != nil {
-				fmt.Fprintln(os.Stderr, "destroying the environment:", err)
+			if derr := standalone.Destroy(ctx, c.name, pulumiProvisioner(c.name, "")); derr != nil {
+				// A costly environment left running must not look like a clean run.
+				err = errors.Join(err, fmt.Errorf("destroying the %s environment %s: %w", have, c.name, derr))
 				return
 			}
 			_ = os.Remove(c.statePath())

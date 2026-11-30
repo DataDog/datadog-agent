@@ -645,6 +645,12 @@ func recordStackName(outputDir, stackName string) error {
 	return errors.Join(err, f.Close())
 }
 
+// StackName returns the full name of the Pulumi stack the stack manager uses for name, prefixed
+// with the runner profile's owner, so that callers outside the stack manager agree with it.
+func StackName(name string) string {
+	return buildStackName(runner.GetProfile().NamePrefix(), name)
+}
+
 func buildStackName(namePrefix, stackName string) string {
 	stackName = namePrefix + nameSep + stackName
 	return strings.ToLower(strings.ReplaceAll(stackName, "_", "-"))

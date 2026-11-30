@@ -45,6 +45,7 @@ import (
 	"github.com/DataDog/datadog-agent/test/e2e-framework/testing/provisioners"
 	"github.com/DataDog/datadog-agent/test/e2e-framework/testing/runner"
 	"github.com/DataDog/datadog-agent/test/e2e-framework/testing/standalone"
+	"github.com/DataDog/datadog-agent/test/e2e-framework/testing/utils/infra"
 
 	"github.com/pulumi/pulumi/sdk/v3/go/pulumi"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -124,6 +125,8 @@ func main() {
 		err = cmdDown(args)
 	case "repro":
 		err = cmdRepro(args)
+	case "stack-name":
+		err = cmdStackName(args)
 	default:
 		err = fmt.Errorf("unknown subcommand %q", cmd)
 	}
@@ -175,11 +178,7 @@ func pulumiProvisioner(name, instanceType string) provisioners.Provisioner {
 		kindvm.WithInternetAccess(),
 		// An environment lives for hours: bound fakeintake's memory with a retention period, and
 		// put it behind the load balancer so that its URL survives a task restart.
-		kindvm.WithFakeintakeOptions(
-			fakeintakescenario.WithMemory(4096),
-			fakeintakescenario.WithRetentionPeriod("15m"),
-			fakeintakescenario.WithLoadBalancer(),
-		),
+		kindvm.WithFakeintakeOptions(fakeintakeOptions()...),
 	}
 	if instanceType != "" {
 		runOpts = append(runOpts, kindvm.WithVMOptions(ec2.WithInstanceType(instanceType)))
@@ -196,6 +195,21 @@ func pulumiProvisioner(name, instanceType string) provisioners.Provisioner {
 		// No Agent here: `deploy` installs it with Helm, so that changing it doesn't need Pulumi.
 		return kindvm.RunWithEnv(ctx, awsEnv, env, kindvm.GetRunParams(runOpts...))
 	}, cfg)
+}
+
+// fakeintakeOptions bounds fakeintake's memory with a retention period, as an environment lives for
+// hours, and puts it behind the load balancer so that its URL survives a task restart. It forwards
+// to dddev only when `dda inv staging-lite.up --dddev` set the environment up for it.
+func fakeintakeOptions() []fakeintakescenario.Option {
+	opts := []fakeintakescenario.Option{
+		fakeintakescenario.WithMemory(4096),
+		fakeintakescenario.WithRetentionPeriod("15m"),
+		fakeintakescenario.WithLoadBalancer(),
+	}
+	if os.Getenv("STAGING_LITE_DDDEV_URL") == "" {
+		opts = append(opts, fakeintakescenario.WithoutDDDevForwarding())
+	}
+	return opts
 }
 
 func cmdUp(args []string) error {
@@ -240,6 +254,20 @@ func cmdUp(args []string) error {
 		return err
 	}
 	return report(map[string]any{"step": "up", "environment": c.name, "flavor": *flavorName, "instance_type": *instanceType, "seconds": time.Since(start).Seconds(), "state": c.statePath(), "fakeintake": env.FakeIntake.URL})
+}
+
+// cmdStackName prints the full Pulumi stack name of an environment, for the Python tasks, which
+// must repair exactly that stack.
+func cmdStackName(args []string) error {
+	fs := flag.NewFlagSet("stack-name", flag.ContinueOnError)
+	var c commonFlags
+	c.register(fs)
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	c.resolve(sandboxNameFor(defaultFlavor))
+	fmt.Println(infra.StackName(c.name))
+	return nil
 }
 
 func cmdDown(args []string) error {
@@ -386,7 +414,7 @@ func deploy(env *sandboxEnv, d deployFlags) (map[string]float64, error) {
 			"image": map[string]any{"repository": caRepo, "tag": caTag},
 		},
 		"datadog": map[string]any{
-			"clusterName": agentClusterName(d.name),
+			"clusterName": agentClusterName(infra.StackName(d.name)),
 			"logs":        map[string]any{"enabled": true, "containerCollectAll": true},
 		},
 	}

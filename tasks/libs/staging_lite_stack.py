@@ -56,49 +56,66 @@ def _instance_alive(ctx, instance_id: str) -> bool:
     )
 
 
-def forget_dead_vm(ctx, name: str) -> bool:
-    """If the environment's VM is gone, removes what depended on it from the state; returns whether it did."""
+def _dependents(resources: list[dict], roots: set[str]) -> set[str]:
+    """URNs of `roots` and of every resource that depends on them: a dependency, a property dependency, its parent
+    or its provider. Removing a resource without them would leave a state Pulumi rejects."""
+    dropped = set(roots)
+    changed = True
+    while changed:
+        changed = False
+        for r in resources:
+            if r["urn"] in dropped:
+                continue
+            refs = set(r.get("dependencies") or [])
+            for deps in (r.get("propertyDependencies") or {}).values():
+                refs.update(deps)
+            if r.get("parent"):
+                refs.add(r["parent"])
+            if r.get("provider"):
+                # A provider reference is "<provider URN>::<provider ID>".
+                refs.add(r["provider"].rsplit("::", 1)[0])
+            if refs & dropped:
+                dropped.add(r["urn"])
+                changed = True
+    return dropped
+
+
+def forget_dead_vm(ctx, stack: str) -> bool:
+    """
+    If the VM of the environment's stack is gone, removes from the state the remote commands that ran on it, and
+    what depends on them (e.g. the Kubernetes resources of the kind cluster); returns whether it did.
+
+    `stack` is the full stack name, from `staging-lite stack-name`: only that stack is ever repaired.
+    """
     from tasks.e2e_framework import tool
 
-    names = tool.pulumi_stack_names(ctx)
-    # The Go side prefixes the stack name with its own owner id, which isn't always the one the tasks compute.
-    matches = [n for n in names if n == name or n.endswith("-" + name)]
-    if len(matches) != 1:
-        print(f"recover: {len(matches)} stacks for environment {name} among: {', '.join(names) or 'none'}")
+    if stack not in tool.pulumi_stack_names(ctx):
         return False
-    stack = matches[0]
     exported = tool.pulumi_json(ctx, "stack export", stack=stack, warn=True)
     if not exported:
         print(f"recover: could not export {stack}")
         return False
     deployment = exported["deployment"]
     resources = deployment.get("resources") or []
+    pending = deployment.get("pending_operations") or []
     instances = [r for r in resources if r["type"] == "aws:ec2/instance:Instance" and r.get("id")]
-    remote = [r for r in resources if r["type"].startswith("command:remote:")]
-    remote += [
-        op["resource"]
-        for op in deployment.get("pending_operations") or []
-        if op["resource"]["type"].startswith("command:remote:")
-    ]
+    remote = {r["urn"] for r in resources if r["type"].startswith("command:remote:")}
+    remote |= {op["resource"]["urn"] for op in pending if op["resource"]["type"].startswith("command:remote:")}
     # Remote commands without a live instance are orphans too, e.g. after a destroy that failed halfway.
     alive = [r["id"] for r in instances if _instance_alive(ctx, r["id"])]
     print(
-        f"recover: {len(resources)} resources, instances {[r['id'] for r in instances]} (alive: {alive}), {len(remote)} remote commands"
+        f"recover: {stack}: {len(resources)} resources, instances {[r['id'] for r in instances]} (alive: {alive}), {len(remote)} remote commands"
     )
     if not remote or (instances and len(alive) == len(instances)):
         return False
 
     print(
-        f"The VM of environment {name} is gone (test-infra-cleaner deletes idle instances): dropping its remote "
-        "commands from the state, so that nothing runs against its old IP, now someone else's."
+        f"The VM of {stack} is gone (test-infra-cleaner deletes idle instances): dropping its remote commands from "
+        "the state, so that nothing runs against its old IP, now someone else's."
     )
-    dropped = remote
-    deployment["resources"] = [r for r in resources if not r["type"].startswith("command:remote:")]
-    deployment["pending_operations"] = [
-        op
-        for op in (deployment.get("pending_operations") or [])
-        if not op["resource"]["type"].startswith("command:remote:")
-    ]
+    dropped = _dependents(resources, remote)
+    deployment["resources"] = [r for r in resources if r["urn"] not in dropped]
+    deployment["pending_operations"] = [op for op in pending if op["resource"]["urn"] not in dropped]
     fd, path = tempfile.mkstemp(prefix="staging-lite-state-", suffix=".json")
     try:
         with os.fdopen(fd, "w") as f:
@@ -108,5 +125,7 @@ def forget_dead_vm(ctx, name: str) -> bool:
         os.remove(path)
     # Drops the instance and whatever else the cleaner took; the other resources stay to be updated or destroyed.
     tool.run_pulumi(ctx, "refresh --yes --skip-preview --clear-pending-creates", stack=stack, hide="stdout")
-    print(f"Dropped {len(dropped)} remote commands; the next `up` recreates the VM and the kind cluster.")
+    print(
+        f"Dropped {len(remote)} remote commands and {len(dropped) - len(remote)} resources depending on them; the next `up` recreates the VM and the kind cluster."
+    )
     return True
