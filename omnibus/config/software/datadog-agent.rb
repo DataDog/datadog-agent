@@ -98,6 +98,10 @@ build do
   else
     command "bazel run #{omnibazel_flags} -- //rtloader:install --destdir='#{install_dir}'",
       :live_stream => Omnibus.logger.live_stream(:info)
+    if linux_target?
+      command "bazel run #{omnibazel_flags} -- @systemd//:install --destdir='#{install_dir}'",
+        :live_stream => Omnibus.logger.live_stream(:info)
+    end
     command "dda inv -- -e agent.build --exclude-rtloader --no-development --install-path=#{install_dir} --embedded-path=#{install_dir}/embedded --flavor #{flavor_arg}", env: env, :live_stream => Omnibus.logger.live_stream(:info)
   end
 
