@@ -11,7 +11,7 @@ def dd_rust_check(name, **kwargs):
 
     The library is named libdatadog-agent-<name>.so, as the shared-library
     check loader expects. <name>_package installs it into checks.d with its
-    rpath set to the Agent's embedded lib dir, stripped. Root + root-group
+    rpath set to the Agent's embedded lib dir. Root + root-group
     read/exec, no "other": group-readable so init containers can copy them on
     OpenShift, where containers run with a random UID in the root group.
 
