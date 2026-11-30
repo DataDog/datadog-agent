@@ -172,7 +172,10 @@ derives the keypair name from the container username; use the host instead.
 
 ### Linting
 - Go: `dda inv linter.go` (see the `dda inv` table above); diff-scoped review rules: `dda inv linter.go-diff` (controls: `bazel test //internal/tools/lint-controls:diff_lint_test`)
-- AST rules (`ast-grep`): `dda inv linter.ast-grep` (hermetic binary: `//internal/tools:ast-grep`; rule tests: `bazel test //internal/tools/ast-grep:ast_grep_rules_test`; legacy ceilings: `internal/tools/ast-grep/allowlists/`)
+- AST rules (`ast-grep`): Bazel's default validation checks sources selected by `go_test`
+  targets; run `bazel test //internal/tools/ast-grep/...` for the rule and allowlist
+  tests. Lower or remove legacy counts in
+  `internal/tools/ast-grep/allowlists/no_test_time_sleep.bzl` as findings are fixed.
 - Python: various linters via `dda inv linter.python`
 - YAML: yamllint
 - Shell: shellcheck

@@ -94,6 +94,9 @@ build --remote_grpc_log=bazel-invocation.grpc.log
 common:lint --aspects=@rules_rust//rust:defs.bzl%rust_clippy_aspect --output_groups=+clippy_checks
 common:lint --aspects=@rules_rust//rust:defs.bzl%rustfmt_aspect --output_groups=+rustfmt_checks
 
+# Bazel executes Go test source validations automatically on build and test.
+build --aspects=//internal/tools/ast-grep:aspect.bzl%ast_grep_aspect
+
 # Linux config ---------------------------------------------------------------------------------------------------------
 common:linux --strategy=sandboxed
 # Third-party C/C++ code (external/): drop -Wall and default-on warnings we don't intend to fix, but keep the ones

@@ -1,5 +1,6 @@
 load("@rules_go//go:def.bzl", "go_test")
 load("@with_cfg.bzl", "with_cfg")
+load("//internal/tools/ast-grep:allowlists/no_test_time_sleep.bzl", "record_allowlisted_go_test_sources")
 load(
     "//tasks:build_tags.bzl",
     "AIX_EXCLUDED_TAGS",
@@ -129,3 +130,7 @@ def dd_agent_go_test(
             visibility = visibility,
             **kwargs
         )
+
+    if include_default or gotags_sets:
+        source_owner = name if include_default else name + "_" + _test_tag_set_suffix(gotags_sets[0])
+        record_allowlisted_go_test_sources(name + "_ast_grep_srcs", source_owner)

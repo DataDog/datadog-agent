@@ -1,4 +1,5 @@
 load("@rules_go//go:def.bzl", "go_library", "go_test")
+load("//internal/tools/ast-grep:allowlists/no_test_time_sleep.bzl", "record_allowlisted_go_test_sources")
 
 go_library(
     name = "infra",
@@ -40,4 +41,9 @@ go_test(
         "@com_github_stretchr_testify//assert",
         "@com_github_stretchr_testify//require",
     ],
+)
+
+record_allowlisted_go_test_sources(
+    name = "infra_test_ast_grep_srcs",
+    test_target = "infra_test",
 )

@@ -1,6 +1,9 @@
 """Hermetic ast-grep rule catalog and self-tests."""
 
+load("@rules_python//python:py_binary.bzl", "py_binary")
+load("@rules_python//python:py_test.bzl", "py_test")
 load("@rules_shell//shell:sh_test.bzl", "sh_test")
+load(":allowlists/no_test_time_sleep.bzl", "NO_TEST_TIME_SLEEP", "NO_TEST_TIME_SLEEP_OWNERS")
 
 exports_files(
     ["sgconfig.yml"],
@@ -10,16 +13,14 @@ exports_files(
 filegroup(
     name = "rule_files",
     srcs = glob([
-        "allowlists/*.json",
         "rules/*.yml",
         "tests/*.yml",
     ]) + ["sgconfig.yml"],
     visibility = ["//visibility:public"],
 )
 
-# `rules_test.sh` is a POSIX sh_test (uses `mktemp` and `cp -RL` to dereference
-# Bazel runfile symlinks). Windows `ast-grep.exe` is still provisioned in
-# `bazel/prebuilt_ast_grep.json` for Windows `dda inv linter.ast-grep`.
+# The catalog test uses POSIX shell utilities to stage the rules. The validation
+# action itself uses the prebuilt scanner on Linux, macOS, and Windows.
 _LINUX_OR_MACOS = select({
     "@platforms//os:linux": [],
     "@platforms//os:macos": [],
@@ -39,4 +40,51 @@ sh_test(
         "//internal/tools:ast-grep",
     ],
     target_compatible_with = _LINUX_OR_MACOS,
+)
+
+filegroup(
+    name = "scan_rules",
+    srcs = glob(["rules/*.yml"]),
+)
+
+py_binary(
+    name = "runner",
+    srcs = ["runner.py"],
+)
+
+py_test(
+    name = "ast_grep_runner_test",
+    srcs = [
+        "runner.py",
+        "runner_test.py",
+    ],
+    args = [
+        "$(rootpath //internal/tools:ast-grep)",
+        "$(rootpath :sgconfig.yml)",
+        "$(rootpaths :scan_rules)",
+    ],
+    data = [
+        "sgconfig.yml",
+        ":scan_rules",
+        "//internal/tools:ast-grep",
+    ],
+    main = "runner_test.py",
+    target_compatible_with = _LINUX_OR_MACOS,
+)
+
+# Query source-only groups to include every select() branch without loading the
+# tests' transitive dependencies or requiring off-platform toolchains.
+genquery(
+    name = "allowlist_sources",
+    expression = "labels(srcs, set({}))".format(" ".join(NO_TEST_TIME_SLEEP_OWNERS.keys())),
+    scope = sorted(NO_TEST_TIME_SLEEP_OWNERS.keys()),
+)
+
+py_test(
+    name = "ast_grep_allowlist_test",
+    size = "small",
+    srcs = ["allowlist_test.py"],
+    args = ["$(rootpath :allowlist_sources)"] + sorted(NO_TEST_TIME_SLEEP.keys()),
+    data = [":allowlist_sources"],
+    main = "allowlist_test.py",
 )
