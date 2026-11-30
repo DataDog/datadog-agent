@@ -94,7 +94,7 @@ func TestGetTagsErrorType(t *testing.T) {
 	// Reset memory counters
 	helpers.ResetMemoryStats()
 
-	code := fmt.Sprintf(`tagger.get_tags(1234, True)`)
+	code := `tagger.get_tags(1234, True)`
 	out, err := run(code)
 	if err != nil {
 		t.Fatal(err)
@@ -216,7 +216,7 @@ func TestTagsErrorType(t *testing.T) {
 	// Reset memory counters
 	helpers.ResetMemoryStats()
 
-	code := fmt.Sprintf(`tagger.tag(1234, tagger.LOW)`)
+	code := `tagger.tag(1234, tagger.LOW)`
 	out, err := run(code)
 	if err != nil {
 		t.Fatal(err)

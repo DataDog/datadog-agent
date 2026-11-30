@@ -33,7 +33,7 @@ func TestPreStartExperimentRejectsAgentFlavorMismatch(t *testing.T) {
 			t.Cleanup(func() { checkAgentFlavorForExperiment = previous })
 
 			err := RunHook(HookContext{
-				Context: context.Background(),
+				Context: t.Context(),
 				Package: agentPackage,
 				Hook:    "preStartExperiment",
 			})

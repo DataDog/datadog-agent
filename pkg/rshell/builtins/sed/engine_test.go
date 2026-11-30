@@ -22,9 +22,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/DataDog/datadog-agent/pkg/rshell/builtins"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/DataDog/datadog-agent/pkg/rshell/builtins"
 )
 
 func TestLineReaderCheckLimitNonRegularFile(t *testing.T) {
@@ -382,7 +383,7 @@ func TestWriteBackRestoreUsesUncancelledContext(t *testing.T) {
 }
 
 // TestWriteBackRestoreContextIsBounded is a regression test for a P2
-// finding: detaching the restore call from ctx via ctx
+// finding: detaching the restore call from ctx via context.Background()
 // (see TestWriteBackRestoreUsesUncancelledContext above) is correct on its
 // own, but a bare context.Background() has no deadline at all, so a
 // restore that stalls (e.g. against a slow or stalled FUSE/network-backed

@@ -8,7 +8,6 @@
 package oracle
 
 import (
-	"context"
 	"encoding/json"
 	"regexp"
 	"strings"
