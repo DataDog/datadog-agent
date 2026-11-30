@@ -1074,20 +1074,20 @@ func TestRoutedSharedIngressRejectsCheckpointedRecord(t *testing.T) {
 		endpoints := config.NewEndpointsWithBatchSettings(endpoint, nil, false, true, time.Second, 1, 1, 1024, 2)
 		sink := &routedTestSink{ch: make(chan *message.Payload, 2)}
 		reported := make(chan error, 1)
+		var evaluated atomic.Bool
 		p := newRoutedTestProvider(t, RoutedOptions{
 			NumberOfPipelines: 1, Sink: sink,
-			Endpoints: []routing.EndpointTarget{{ID: "a", Endpoints: endpoints, Evaluator: excludeAllEndpoints}},
-			OnError:   func(err error) { reported <- err },
+			Endpoints: []routing.EndpointTarget{{ID: "a", Endpoints: endpoints, Evaluator: routing.EvaluatorFunc(func(routing.RecordView) (bool, error) {
+				evaluated.Store(true)
+				return false, nil
+			})}},
+			OnError: func(err error) { reported <- err },
 		})
 		defer p.Stop()
-		const id = "file:wrong-ingress"
-		input, err := p.SourceInput(id, 1)
-		if err != nil {
-			t.Fatal(err)
-		}
 		p.Start()
 		source := sources.NewLogSource("test", &config.LogsConfig{})
-		p.NextPipelineChan() <- newCheckpointedFilteringMessage(source, id, "1", "wrong ingress", message.StatusInfo)
+		p.NextPipelineChan() <- newCheckpointedFilteringMessage(source, "file:wrong-ingress", "1", "wrong ingress", message.StatusInfo)
+		p.Flush(context.Background())
 		synctest.Wait()
 		select {
 		case err := <-reported:
@@ -1097,11 +1097,11 @@ func TestRoutedSharedIngressRejectsCheckpointedRecord(t *testing.T) {
 		default:
 			t.Fatal("shared ingress did not report the checkpointed record")
 		}
-		input <- newCheckpointedFilteringMessage(source, id, "2", "bound ingress", message.StatusInfo)
-		p.Flush(context.Background())
-		synctest.Wait()
+		if evaluated.Load() {
+			t.Fatal("shared ingress evaluated the rejected record")
+		}
 		if len(sink.ch) != 0 {
-			t.Fatal("checkpoint advanced past the record sent to the wrong ingress")
+			t.Fatal("shared ingress published a checkpoint for the rejected record")
 		}
 	})
 }

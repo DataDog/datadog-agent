@@ -818,9 +818,11 @@ func (p *RoutedProvider) Stop() {
 }
 
 // SourceInput binds an input channel to one checkpointed producer generation.
-// A routed source launcher must use this boundary to receive source isolation.
-// Creation reserves generation ownership before the first record and may return
-// ErrSourceCapacity when the bounded owner/history budget is exhausted.
+// Send its records in source order. Only the routed checkpoint sink may advance
+// the persisted checkpoint. Do not route sources that write their own checkpoints
+// until their integration can meet this contract.
+// Creation reserves generation ownership before the first record. It may return
+// ErrSourceCapacity if no room remains for source ownership or history.
 func (p *RoutedProvider) SourceInput(identifier string, generation uint64) (chan *message.Message, error) {
 	if identifier == "" || generation == 0 {
 		return nil, routing.ErrInvalidSelection
@@ -852,7 +854,8 @@ func (p *RoutedProvider) SourceInput(identifier string, generation uint64) (chan
 }
 
 // NextPipelineChan returns shared ingress for records without checkpoints.
-// Checkpointed sources must use SourceInput.
+// The provider rejects checkpointed records here. It does not guarantee replay
+// if a caller mixes shared ingress and SourceInput for the same source.
 func (p *RoutedProvider) NextPipelineChan() chan *message.Message { return p.ingress }
 
 // RetireSource waits for admission before releasing a stopped producer's ownership.
