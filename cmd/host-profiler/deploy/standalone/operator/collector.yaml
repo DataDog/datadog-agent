@@ -187,6 +187,9 @@ spec:
     privileged: false
     readOnlyRootFilesystem: true
     allowPrivilegeEscalation: false
+    runAsUser: 100
+    runAsGroup: 100
+    runAsNonRoot: true
     # Keep AppArmor unconfined so it does not block cross-process access.
     appArmorProfile:
       type: Unconfined
