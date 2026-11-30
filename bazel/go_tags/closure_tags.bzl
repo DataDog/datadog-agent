@@ -1925,6 +1925,7 @@ CLOSURE_TAGS = {
     "github.com/DataDog/datadog-agent/test/benchmarks": ["clusterchecks", "goexperiment.systemcrypto", "requirefips", "serverless", "test"],
     "github.com/DataDog/datadog-agent/test/benchmarks/kubernetes_state": ["cel", "clusterchecks", "docker", "ec2", "fargateprocess", "functionaltests", "goexperiment.systemcrypto", "grpcnotrace", "kubeapiserver", "kubelet", "nvml", "requirefips", "serverless", "test"],
     "github.com/DataDog/datadog-agent/test/e2e-framework/cmd/ai-sandbox": ["grpcnotrace", "test"],
+    "github.com/DataDog/datadog-agent/test/e2e-framework/cmd/staging-lite": ["grpcnotrace", "test"],
     "github.com/DataDog/datadog-agent/test/e2e-framework/common/config": ["grpcnotrace"],
     "github.com/DataDog/datadog-agent/test/e2e-framework/common/namer": ["grpcnotrace"],
     "github.com/DataDog/datadog-agent/test/e2e-framework/common/utils": ["grpcnotrace"],

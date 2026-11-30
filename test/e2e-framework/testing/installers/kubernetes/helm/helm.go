@@ -36,6 +36,10 @@ type Params struct {
 	AgentVersion        string
 	ClusterAgentVersion string
 	Namespace           string
+	// ChartVersion pins the datadog chart version; empty uses the latest one. Agent
+	// behavior can depend on the chart that renders it, e.g. when a chart release
+	// changes a default.
+	ChartVersion string
 	// Values, if set, is deep-merged over the chart's default values.
 	Values map[string]interface{}
 }
@@ -72,6 +76,7 @@ func Install(_ context.Context, env *environments.Kubernetes, p Params) error {
 		AgentVersion:        p.AgentVersion,
 		ClusterAgentVersion: p.ClusterAgentVersion,
 		Namespace:           p.Namespace,
+		ChartVersion:        p.ChartVersion,
 		APIKey:              apiKey,
 		AppKey:              appKey,
 		RCRootJSON:          rcRootJSON,
@@ -92,6 +97,7 @@ const releaseName = "dda-linux"
 
 type chartParams struct {
 	AgentVersion, ClusterAgentVersion, Namespace string
+	ChartVersion                                 string
 	APIKey, AppKey, RCRootJSON                   string
 	Values                                       map[string]interface{}
 }
@@ -121,7 +127,7 @@ func installChart(kubeconfig, clusterName string, fi *fakeintake.FakeintakeOutpu
 	if p.Values != nil {
 		mergeMaps(values, p.Values)
 	}
-	if err := installOrUpgradeRelease(actionConfig, releaseName, p.Namespace, values); err != nil {
+	if err := installOrUpgradeRelease(actionConfig, releaseName, p.Namespace, p.ChartVersion, values); err != nil {
 		return compagent.KubernetesAgentOutput{}, err
 	}
 
@@ -143,6 +149,16 @@ func installChart(kubeconfig, clusterName string, fi *fakeintake.FakeintakeOutpu
 
 func mergeMaps(dst, src map[string]interface{}) {
 	for k, v := range src {
+		// An `env` list adds to the installer's, which points every product at fakeintake: replacing it
+		// would send data to the real intake. A variable set on both sides takes the caller's value.
+		if k == "env" {
+			if srcList, ok := v.([]interface{}); ok {
+				if dstList, ok := dst[k].([]interface{}); ok {
+					dst[k] = mergeEnv(dstList, srcList)
+					continue
+				}
+			}
+		}
 		if srcMap, ok := v.(map[string]interface{}); ok {
 			if dstMap, ok := dst[k].(map[string]interface{}); ok {
 				mergeMaps(dstMap, srcMap)
@@ -153,10 +169,39 @@ func mergeMaps(dst, src map[string]interface{}) {
 	}
 }
 
-func installOrUpgradeRelease(cfg *helmaction.Configuration, name, namespace string, values map[string]interface{}) error {
-	settings := cli.New()
+func mergeEnv(dst, src []interface{}) []interface{} {
+	envName := func(e interface{}) string {
+		if m, ok := e.(map[string]interface{}); ok {
+			name, _ := m["name"].(string)
+			return name
+		}
+		return ""
+	}
+	overridden := map[string]bool{}
+	for _, e := range src {
+		overridden[envName(e)] = true
+	}
+	merged := make([]interface{}, 0, len(dst)+len(src))
+	for _, e := range dst {
+		if !overridden[envName(e)] {
+			merged = append(merged, e)
+		}
+	}
+	return append(merged, src...)
+}
 
-	chartPathOpts := helmaction.ChartPathOptions{RepoURL: "https://helm.datadoghq.com"}
+// fieldManager owns the release's fields in server-side apply. Helm defaults to the name of the
+// running binary, so a renamed caller would conflict with its own earlier installs.
+const fieldManager = "e2e-helm-installer"
+
+func installOrUpgradeRelease(cfg *helmaction.Configuration, name, namespace, chartVersion string, values map[string]interface{}) error {
+	settings := cli.New()
+	// ManagedFieldsManager is process-wide in Helm: restore it for other Helm clients of the process.
+	previousManager := kube.ManagedFieldsManager
+	kube.ManagedFieldsManager = fieldManager
+	defer func() { kube.ManagedFieldsManager = previousManager }()
+
+	chartPathOpts := helmaction.ChartPathOptions{RepoURL: "https://helm.datadoghq.com", Version: chartVersion}
 	chartPath, err := chartPathOpts.LocateChart("datadog", settings)
 	if err != nil {
 		return fmt.Errorf("locating datadog chart: %w", err)
@@ -176,6 +221,8 @@ func installOrUpgradeRelease(cfg *helmaction.Configuration, name, namespace stri
 		install.CreateNamespace = true
 		install.WaitStrategy = kube.StatusWatcherStrategy
 		install.Timeout = 5 * time.Minute
+		// The installer owns the whole release: take over fields another manager set before.
+		install.ForceConflicts = true
 		_, err := install.Run(chartRequested, values)
 		return err
 	} else if err != nil {
@@ -187,6 +234,10 @@ func installOrUpgradeRelease(cfg *helmaction.Configuration, name, namespace stri
 	upgrade.Namespace = namespace
 	upgrade.WaitStrategy = kube.StatusWatcherStrategy
 	upgrade.Timeout = 5 * time.Minute
+	// Server-side apply even when the release was last applied client-side (e.g. by Pulumi's
+	// Helm provider): Helm rejects ForceConflicts otherwise.
+	upgrade.ServerSideApply = "true"
+	upgrade.ForceConflicts = true
 	_, err = upgrade.Run(name, chartRequested, values)
 	return err
 }
@@ -219,6 +270,20 @@ func buildValues(p chartParams, clusterName string, fi *fakeintake.FakeintakeOut
 			map[string]interface{}{"name": "DD_REMOTE_CONFIGURATION_DIRECTOR_ROOT", "value": p.RCRootJSON},
 			map[string]interface{}{"name": "DD_REMOTE_CONFIGURATION_REFRESH_INTERVAL", "value": "5s"},
 		}
+		// dd_url only covers metrics: point the other products at fakeintake too, like the
+		// Pulumi Agent component does (components/datadog/agent/kubernetes_helm.go). Without
+		// these, logs go to the real intake over TCP.
+		for _, name := range []string{
+			"DD_LOGS_CONFIG_LOGS_DD_URL",
+			"DD_APM_DD_URL",
+			"DD_PROCESS_CONFIG_PROCESS_DD_URL",
+			"DD_ORCHESTRATOR_EXPLORER_ORCHESTRATOR_DD_URL",
+			"DD_HEALTH_PLATFORM_FORWARDER_DD_URL",
+			"DD_AGENT_TELEMETRY_LOGS_DD_URL",
+		} {
+			rcEnv = append(rcEnv, map[string]interface{}{"name": name, "value": fi.URL})
+		}
+		rcEnv = append(rcEnv, map[string]interface{}{"name": "DD_LOGS_CONFIG_USE_HTTP", "value": "true"})
 		datadog["env"] = rcEnv
 		clusterAgent["env"] = rcEnv
 	}

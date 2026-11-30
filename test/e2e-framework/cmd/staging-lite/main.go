@@ -1,0 +1,659 @@
+// Unless explicitly stated otherwise all files in this repository are licensed
+// under the Apache License Version 2.0.
+// This product includes software developed at Datadog (https://www.datadoghq.com/).
+// Copyright 2016-present Datadog, Inc.
+
+// Command staging-lite keeps a kind-on-EC2 cluster warm so that a developer, or a
+// coding agent, can deploy an Agent build under test, drive a workload against it and
+// check the result in a loop of a few minutes, without provisioning a cluster per run.
+//
+//	staging-lite up       provision the VM, kind cluster and fakeintake once (Pulumi)
+//	staging-lite deploy   install or upgrade the Agent with Helm, from a registry image,
+//	                       a local image, or a binary overlaid on a base image
+//	staging-lite churn    run the pod-churn workload and check its logs reach fakeintake
+//	staging-lite iterate  deploy then churn, and report how long each step took
+//	staging-lite down     destroy everything
+//
+// `up` stores the stack outputs in a state file, which the other subcommands load with
+// the StaticStackProvisioner: they talk to the cluster directly, without running Pulumi.
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"flag"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/DataDog/datadog-agent/test/e2e-framework/components/datadog/agent"
+	"github.com/DataDog/datadog-agent/test/e2e-framework/components/datadog/fakeintake"
+	"github.com/DataDog/datadog-agent/test/e2e-framework/components/kubernetes"
+	"github.com/DataDog/datadog-agent/test/e2e-framework/components/remote"
+	"github.com/DataDog/datadog-agent/test/e2e-framework/resources/aws"
+	"github.com/DataDog/datadog-agent/test/e2e-framework/scenarios/aws/ec2"
+	fakeintakescenario "github.com/DataDog/datadog-agent/test/e2e-framework/scenarios/aws/fakeintake"
+	"github.com/DataDog/datadog-agent/test/e2e-framework/scenarios/aws/kindvm"
+	"github.com/DataDog/datadog-agent/test/e2e-framework/testing/components"
+	"github.com/DataDog/datadog-agent/test/e2e-framework/testing/environments"
+	helminstaller "github.com/DataDog/datadog-agent/test/e2e-framework/testing/installers/kubernetes/helm"
+	"github.com/DataDog/datadog-agent/test/e2e-framework/testing/provisioners"
+	"github.com/DataDog/datadog-agent/test/e2e-framework/testing/runner"
+	"github.com/DataDog/datadog-agent/test/e2e-framework/testing/standalone"
+
+	"github.com/pulumi/pulumi/sdk/v3/go/pulumi"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+)
+
+const (
+	// Public registries that need no credentials: the kind nodes have none for the agent-qa
+	// ECR caches, which the Helm installer, unlike the Pulumi Agent component, gives no pull
+	// secret for. public.ecr.aws mirrors Docker Hub's official images without its rate limits.
+	defaultRegistry  = "registry.datadoghq.com"
+	defaultBusybox   = "public.ecr.aws/docker/library/busybox:1.36"
+	defaultOverlayFS = "registry.datadoghq.com/agent:latest"
+	agentNamespace   = "datadog"
+)
+
+// sandboxEnv is environments.Kubernetes plus the VM running kind, needed to side-load
+// local images. Its fields are declared directly, as the StaticStackProvisioner only
+// wires direct fields.
+type sandboxEnv struct {
+	KubernetesCluster *components.KubernetesCluster
+	FakeIntake        *components.FakeIntake
+	Agent             *components.KubernetesAgent
+	RemoteHost        *components.RemoteHost
+}
+
+func (e *sandboxEnv) KubernetesClusterOutput() *kubernetes.ClusterOutput {
+	if e.KubernetesCluster == nil {
+		e.KubernetesCluster = &components.KubernetesCluster{}
+	}
+	return &e.KubernetesCluster.ClusterOutput
+}
+
+func (e *sandboxEnv) FakeIntakeOutput() *fakeintake.FakeintakeOutput {
+	if e.FakeIntake == nil {
+		e.FakeIntake = &components.FakeIntake{}
+	}
+	return &e.FakeIntake.FakeintakeOutput
+}
+
+func (e *sandboxEnv) KubernetesAgentOutput() *agent.KubernetesAgentOutput {
+	if e.Agent == nil {
+		e.Agent = &components.KubernetesAgent{}
+	}
+	return &e.Agent.KubernetesAgentOutput
+}
+
+func (e *sandboxEnv) RemoteHostOutput() *remote.HostOutput {
+	if e.RemoteHost == nil {
+		e.RemoteHost = &components.RemoteHost{}
+	}
+	return &e.RemoteHost.HostOutput
+}
+
+func (e *sandboxEnv) DisableFakeIntake() { e.FakeIntake = nil }
+func (e *sandboxEnv) DisableAgent()      { e.Agent = nil }
+
+func (e *sandboxEnv) kubernetes() *environments.Kubernetes {
+	return &environments.Kubernetes{KubernetesCluster: e.KubernetesCluster, FakeIntake: e.FakeIntake, Agent: e.Agent}
+}
+
+func main() {
+	if len(os.Args) < 2 {
+		fmt.Fprintln(os.Stderr, "usage: staging-lite <up|deploy|churn|iterate|repro|down> [flags]")
+		os.Exit(2)
+	}
+	var err error
+	switch cmd, args := os.Args[1], os.Args[2:]; cmd {
+	case "up":
+		err = cmdUp(args)
+	case "deploy":
+		err = cmdDeploy(args)
+	case "churn":
+		err = cmdChurn(args)
+	case "iterate":
+		err = cmdIterate(args)
+	case "down":
+		err = cmdDown(args)
+	case "repro":
+		err = cmdRepro(args)
+	default:
+		err = fmt.Errorf("unknown subcommand %q", cmd)
+	}
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "error:", err)
+		os.Exit(1)
+	}
+}
+
+// ---------------------------------------------------------------------------
+// up / down
+
+type commonFlags struct {
+	name     string
+	stateDir string
+}
+
+func (c *commonFlags) register(fs *flag.FlagSet) {
+	fs.StringVar(&c.name, "name", "", "Environment name, also the Pulumi stack name (default: staging-lite, or staging-lite-<flavor>)")
+	c.stateDir = defaultStateDir()
+}
+
+// defaultStateDir holds the state files, shared with the Python tasks (tasks/libs/staging_lite_dddev.py),
+// which keep the dddev keys next to them: both read STAGING_LITE_STATE_DIR.
+func defaultStateDir() string {
+	if dir := os.Getenv("STAGING_LITE_STATE_DIR"); dir != "" {
+		return dir
+	}
+	home, _ := os.UserHomeDir()
+	return filepath.Join(home, ".cache", "staging-lite")
+}
+
+func (c *commonFlags) statePath() string { return filepath.Join(c.stateDir, c.name+".json") }
+
+// resolve sets the environment name when --name wasn't given, then loads its dddev setup.
+func (c *commonFlags) resolve(defaultName string) {
+	if c.name == "" {
+		c.name = defaultName
+	}
+	loadDDDevEnv(*c)
+}
+
+func pulumiProvisioner(name, instanceType string) provisioners.Provisioner {
+	// Internet access, like `dda inv aws.create-kind`: in the agent-sandbox account, the
+	// no-internet security group also blocks the agent-qa ECR caches the kind node image
+	// and the Agent images come from.
+	runOpts := []kindvm.RunOption{
+		kindvm.WithName(name),
+		kindvm.WithInternetAccess(),
+		// An environment lives for hours: bound fakeintake's memory with a retention period, and
+		// put it behind the load balancer so that its URL survives a task restart.
+		kindvm.WithFakeintakeOptions(
+			fakeintakescenario.WithMemory(4096),
+			fakeintakescenario.WithRetentionPeriod("15m"),
+			fakeintakescenario.WithLoadBalancer(),
+		),
+	}
+	if instanceType != "" {
+		runOpts = append(runOpts, kindvm.WithVMOptions(ec2.WithInstanceType(instanceType)))
+	}
+	// test-infra-cleaner deletes instances whose "last-activity" tag is old: the VM keeps it fresh
+	// while used over SSH, and every environment command opens an SSH session (touchActivity).
+	cfg := runner.ConfigMap{}
+	cfg.Set(runner.AWSTrackSSHActivity, "true", false)
+	return provisioners.NewTypedPulumiProvisioner("aws-kind-staging-lite-"+name, func(ctx *pulumi.Context, env *sandboxEnv) error {
+		awsEnv, err := aws.NewEnvironment(ctx)
+		if err != nil {
+			return err
+		}
+		// No Agent here: `deploy` installs it with Helm, so that changing it doesn't need Pulumi.
+		return kindvm.RunWithEnv(ctx, awsEnv, env, kindvm.GetRunParams(runOpts...))
+	}, cfg)
+}
+
+func cmdUp(args []string) error {
+	fs := flag.NewFlagSet("up", flag.ContinueOnError)
+	var c commonFlags
+	c.register(fs)
+	flavorName := fs.String("flavor", defaultFlavor, "Environment shape: "+strings.Join(flavorNames(), ", "))
+	instanceType := fs.String("instance-type", "", "EC2 instance type of the kind VM, overriding the flavor's (for one-off experiments: scenarios rely on flavors)")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	f, err := lookupFlavor(*flavorName)
+	if err != nil {
+		return err
+	}
+	if *instanceType == "" {
+		*instanceType = f.instanceType
+	}
+	c.resolve(sandboxNameFor(*flavorName))
+	if err := os.MkdirAll(c.stateDir, 0o700); err != nil {
+		return err
+	}
+	ctx := standalone.NewContext(c.stateDir)
+	start := time.Now()
+	env, err := standalone.Provision[sandboxEnv](ctx, c.name, pulumiProvisioner(c.name, *instanceType))
+	if err != nil {
+		return err
+	}
+	state := map[string]any{
+		"_source":           "staging-lite up " + c.name,
+		"_flavor":           *flavorName,
+		"kubernetesCluster": env.KubernetesCluster.ClusterOutput,
+		"fakeIntake":        env.FakeIntake.FakeintakeOutput,
+		"remoteHost":        env.RemoteHost.HostOutput,
+	}
+	b, err := json.MarshalIndent(state, "", "  ")
+	if err != nil {
+		return err
+	}
+	// The state holds the cluster's kubeconfig: keep it private.
+	if err := os.WriteFile(c.statePath(), b, 0o600); err != nil {
+		return err
+	}
+	return report(map[string]any{"step": "up", "environment": c.name, "flavor": *flavorName, "instance_type": *instanceType, "seconds": time.Since(start).Seconds(), "state": c.statePath(), "fakeintake": env.FakeIntake.URL})
+}
+
+func cmdDown(args []string) error {
+	fs := flag.NewFlagSet("down", flag.ContinueOnError)
+	var c commonFlags
+	c.register(fs)
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	c.resolve(sandboxNameFor(defaultFlavor))
+	ctx := standalone.NewContext(c.stateDir)
+	start := time.Now()
+	if err := standalone.Destroy(ctx, c.name, pulumiProvisioner(c.name, "")); err != nil {
+		return err
+	}
+	_ = os.Remove(c.statePath())
+	return report(map[string]any{"step": "down", "seconds": time.Since(start).Seconds()})
+}
+
+func loadEnv(c commonFlags) (*sandboxEnv, error) {
+	if _, err := os.Stat(c.statePath()); err != nil {
+		return nil, fmt.Errorf("no state for environment %q (%w): run `staging-lite up --name %s` first", c.name, err, c.name)
+	}
+	ctx := standalone.NewContext(c.stateDir)
+	env, err := standalone.Provision[sandboxEnv](ctx, c.name, provisioners.NewStaticStackProvisioner[sandboxEnv]("", c.statePath()))
+	if err != nil {
+		return nil, err
+	}
+	touchActivity(env)
+	return env, nil
+}
+
+// touchActivity opens an SSH session on the VM, whose PAM hook refreshes the instance's
+// "last-activity" tag, so that test-infra-cleaner leaves an environment in use alone. An idle one
+// still goes away, and `dda inv staging-lite.up` then recreates it. Best effort.
+func touchActivity(env *sandboxEnv) {
+	if env.RemoteHost == nil {
+		return
+	}
+	if _, err := env.RemoteHost.Execute("true"); err != nil {
+		fmt.Fprintln(os.Stderr, "refreshing the VM's last-activity tag:", err)
+	}
+}
+
+// ---------------------------------------------------------------------------
+// deploy
+
+type deployFlags struct {
+	commonFlags
+	agentImage        string
+	clusterAgentImage string
+	localImage        string
+	overlay           multiFlag
+	overlayBase       string
+	values            string
+	chartVersion      string
+	// extraValues is deep-merged over the defaults, before --values (set by `repro`).
+	extraValues map[string]any
+}
+
+type multiFlag []string
+
+func (m *multiFlag) String() string     { return strings.Join(*m, ",") }
+func (m *multiFlag) Set(v string) error { *m = append(*m, v); return nil }
+
+func (d *deployFlags) register(fs *flag.FlagSet) {
+	d.commonFlags.register(fs)
+	fs.StringVar(&d.agentImage, "agent-image", defaultRegistry+"/agent:latest", "Agent image to deploy, pulled by the cluster")
+	fs.StringVar(&d.clusterAgentImage, "cluster-agent-image", defaultRegistry+"/cluster-agent:latest", "Cluster Agent image, pulled by the cluster")
+	fs.StringVar(&d.localImage, "local-image", "", "Local Docker image to side-load into kind and deploy as the Agent, instead of --agent-image")
+	fs.Var(&d.overlay, "overlay", "src=dst: copy a local file into --overlay-base at dst, build that image on the kind VM and load it into kind (repeatable), e.g. ./bin/agent/agent=/opt/datadog-agent/bin/agent/agent")
+	fs.StringVar(&d.overlayBase, "overlay-base", defaultOverlayFS, "Base image of --overlay, pulled by the kind VM")
+	fs.StringVar(&d.values, "values", "", "Extra Helm values file, deep-merged over the defaults")
+	fs.StringVar(&d.chartVersion, "chart-version", "", "datadog Helm chart version to install (empty: the latest)")
+}
+
+func cmdDeploy(args []string) error {
+	fs := flag.NewFlagSet("deploy", flag.ContinueOnError)
+	var d deployFlags
+	d.register(fs)
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	d.resolve(sandboxNameFor(defaultFlavor))
+	env, err := loadEnv(d.commonFlags)
+	if err != nil {
+		return err
+	}
+	start := time.Now()
+	timings, err := deploy(env, d)
+	if err != nil {
+		return err
+	}
+	res := map[string]any{"step": "deploy", "seconds": timings}
+	if links := dddevLinks(d.name, deployedTag(env, d), start, time.Now()); links != nil {
+		res["dddev"] = links
+	}
+	return report(res)
+}
+
+// deploy returns the time spent in each step, in seconds.
+func deploy(env *sandboxEnv, d deployFlags) (map[string]float64, error) {
+	timings := map[string]float64{}
+	image := d.agentImage
+	pullPolicy := "IfNotPresent"
+
+	switch {
+	case len(d.overlay) > 0:
+		// Only the overlaid files travel: the VM pulls the base image and builds the overlay
+		// itself. Shipping the whole image from here costs minutes per iteration.
+		start := time.Now()
+		built, err := remoteOverlay(env, d.overlayBase, d.overlay)
+		if err != nil {
+			return nil, err
+		}
+		timings["remote_build_and_import"] = time.Since(start).Seconds()
+		image = built
+		pullPolicy = "Never"
+	case d.localImage != "":
+		start := time.Now()
+		if err := sideLoad(env, d.localImage); err != nil {
+			return nil, err
+		}
+		timings["side_load"] = time.Since(start).Seconds()
+		image = d.localImage
+		pullPolicy = "Never"
+	}
+
+	if strings.Contains(image, "@") || strings.Contains(d.clusterAgentImage, "@") {
+		return nil, errors.New("image digests (repo@sha256:...) aren't supported, use a tag")
+	}
+	repo, tag := splitImage(image)
+	caRepo, caTag := splitImage(d.clusterAgentImage)
+	agentImage := map[string]any{"repository": repo, "tag": tag, "pullPolicy": pullPolicy}
+	if pullPolicy == "Never" {
+		// The chart derives some defaults from the Agent version in the tag, which a local
+		// tag doesn't carry. A released version keeps the chart's own logic, since an
+		// regression can depend on it.
+		agentImage["doNotCheckTag"] = true
+	}
+	values := map[string]any{
+		"agents": map[string]any{"image": agentImage},
+		"clusterAgent": map[string]any{
+			"image": map[string]any{"repository": caRepo, "tag": caTag},
+		},
+		"datadog": map[string]any{
+			"clusterName": agentClusterName(d.name),
+			"logs":        map[string]any{"enabled": true, "containerCollectAll": true},
+		},
+	}
+	if d.extraValues != nil {
+		values = deepMerge(values, d.extraValues)
+	}
+	orchestrator, err := dddevOrchestratorValues(env)
+	if err != nil {
+		return nil, err
+	}
+	if orchestrator != nil {
+		values = deepMerge(values, orchestrator)
+	}
+	if d.values != "" {
+		extra, err := readValues(d.values)
+		if err != nil {
+			return nil, err
+		}
+		values = deepMerge(values, extra)
+	}
+
+	start := time.Now()
+	err = helminstaller.Install(context.Background(), env.kubernetes(), helminstaller.Params{
+		AgentVersion:        tag,
+		ClusterAgentVersion: caTag,
+		Namespace:           agentNamespace,
+		ChartVersion:        d.chartVersion,
+		Values:              values,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("helm install: %w", err)
+	}
+	timings["helm_upgrade_and_ready"] = time.Since(start).Seconds()
+	return timings, nil
+}
+
+// copyToVM copies a file to the VM. RemoteHost.CopyFile fails by panicking, through the
+// standalone context's FailNow: turn that into an error.
+func copyToVM(env *sandboxEnv, src, dst string) (err error) {
+	defer func() {
+		if r := recover(); r != nil {
+			err = fmt.Errorf("copying %s to the VM: %v", src, r)
+		}
+	}()
+	env.RemoteHost.CopyFile(src, dst)
+	return nil
+}
+
+// remoteOverlay copies the overlaid files to the kind VM, builds `FROM base` + those files
+// there, imports the result into every kind node and returns the image name.
+func remoteOverlay(env *sandboxEnv, base string, overlays []string) (string, error) {
+	if env.RemoteHost == nil {
+		return "", errors.New("the environment state has no remote host: recreate it with `staging-lite up`")
+	}
+	stamp := strconv.FormatInt(time.Now().Unix(), 10)
+	dir := "/tmp/staging-lite-overlay-" + stamp
+	if err := env.RemoteHost.MkdirAll(dir); err != nil {
+		return "", err
+	}
+	dockerfile := []string{"FROM " + base}
+	for i, o := range overlays {
+		src, dst, ok := strings.Cut(o, "=")
+		if !ok || src == "" || dst == "" {
+			return "", fmt.Errorf("invalid --overlay %q, expected src=dst", o)
+		}
+		if _, err := os.Stat(src); err != nil {
+			return "", err
+		}
+		name := fmt.Sprintf("overlay-%d", i)
+		if err := copyToVM(env, src, dir+"/"+name); err != nil {
+			_, _ = env.RemoteHost.Execute("rm -rf " + shellQuote(dir))
+			return "", err
+		}
+		// Keep the files' mode: only what's executable locally becomes executable in the image.
+		mode := "644"
+		if info, err := os.Stat(src); err == nil && info.Mode()&0o111 != 0 {
+			mode = "755"
+		}
+		dockerfile = append(dockerfile, fmt.Sprintf("COPY --chmod=%s %s %s", mode, name, dst))
+	}
+	if _, err := env.RemoteHost.WriteFile(dir+"/Dockerfile", []byte(strings.Join(dockerfile, "\n")+"\n")); err != nil {
+		return "", err
+	}
+	image := "staging-lite/agent:overlay-" + stamp
+	script := fmt.Sprintf(`set -e
+trap 'rm -rf %[2]s' EXIT
+sudo docker build -q -t %[1]s %[2]s
+for node in $(sudo docker ps -q --filter label=io.x-k8s.kind.cluster=%[3]s); do
+  sudo docker save %[1]s | sudo docker exec -i "$node" ctr -n k8s.io images import --all-platforms -
+done`, shellQuote(image), shellQuote(dir), shellQuote(env.KubernetesCluster.ClusterName))
+	if out, err := env.RemoteHost.Execute(script); err != nil {
+		return "", fmt.Errorf("building %s on the kind VM: %w\n%s", image, err, out)
+	}
+	return image, nil
+}
+
+// sideLoad copies a local image to the kind VM and imports it into every kind node's containerd.
+func sideLoad(env *sandboxEnv, image string) error {
+	if env.RemoteHost == nil {
+		return errors.New("the environment state has no remote host: recreate it with `staging-lite up`")
+	}
+	tar, err := os.CreateTemp("", "staging-lite-image-*.tar")
+	if err != nil {
+		return err
+	}
+	tar.Close()
+	defer os.Remove(tar.Name())
+	if err := run("docker", "save", "-o", tar.Name(), image); err != nil {
+		return err
+	}
+	remoteTar := "/tmp/" + filepath.Base(tar.Name())
+	if err := copyToVM(env, tar.Name(), remoteTar); err != nil {
+		return err
+	}
+	cluster := env.KubernetesCluster.ClusterName
+	script := fmt.Sprintf(`set -e
+trap 'rm -f %[2]s' EXIT
+for node in $(sudo docker ps -q --filter label=io.x-k8s.kind.cluster=%[1]s); do
+  sudo docker exec -i "$node" ctr -n k8s.io images import --all-platforms - < %[2]s
+done`, shellQuote(cluster), shellQuote(remoteTar))
+	if out, err := env.RemoteHost.Execute(script); err != nil {
+		return fmt.Errorf("importing %s into kind: %w\n%s", image, err, out)
+	}
+	return nil
+}
+
+// ---------------------------------------------------------------------------
+// churn and iterate
+
+type churnFlags struct {
+	commonFlags
+	pods        int
+	interval    time.Duration
+	lifetime    time.Duration
+	timeout     time.Duration
+	minCoverage float64
+	image       string
+	// extraAnnotations are added to every pod (set by `repro`).
+	extraAnnotations map[string]string
+	// deleteAfter, if set, deletes each pod that long after its creation.
+	deleteAfter time.Duration
+}
+
+func (c *churnFlags) register(fs *flag.FlagSet) {
+	c.commonFlags.register(fs)
+	fs.IntVar(&c.pods, "pods", 30, "Number of short-lived pods to create")
+	fs.DurationVar(&c.interval, "interval", time.Second, "Delay between two pod creations")
+	fs.DurationVar(&c.lifetime, "lifetime", 3*time.Second, "How long each pod runs after writing its log line")
+	fs.DurationVar(&c.timeout, "timeout", 3*time.Minute, "How long to wait for the logs in fakeintake")
+	fs.Float64Var(&c.minCoverage, "min-coverage", 1.0, "Minimum fraction of pods whose log line must reach fakeintake")
+	fs.StringVar(&c.image, "image", defaultBusybox, "Image of the short-lived pods")
+	fs.DurationVar(&c.deleteAfter, "delete-after", 0, "Delete each pod this long after creating it, removing its log files (0: keep them until the end)")
+}
+
+func cmdChurn(args []string) error {
+	fs := flag.NewFlagSet("churn", flag.ContinueOnError)
+	var c churnFlags
+	c.register(fs)
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	c.resolve(sandboxNameFor(defaultFlavor))
+	env, err := loadEnv(c.commonFlags)
+	if err != nil {
+		return err
+	}
+	res, err := podChurn(env, c)
+	if res != nil {
+		if rerr := report(res); rerr != nil {
+			return rerr
+		}
+	}
+	return err
+}
+
+func cmdIterate(args []string) error {
+	fs := flag.NewFlagSet("iterate", flag.ContinueOnError)
+	var d deployFlags
+	d.register(fs)
+	var c churnFlags
+	fs.IntVar(&c.pods, "pods", 30, "Number of short-lived pods to create")
+	fs.DurationVar(&c.interval, "interval", time.Second, "Delay between two pod creations")
+	fs.DurationVar(&c.lifetime, "lifetime", 3*time.Second, "How long each pod runs after writing its log line")
+	fs.DurationVar(&c.timeout, "timeout", 3*time.Minute, "How long to wait for the logs in fakeintake")
+	fs.Float64Var(&c.minCoverage, "min-coverage", 1.0, "Minimum fraction of pods whose log line must reach fakeintake")
+	fs.StringVar(&c.image, "image", defaultBusybox, "Image of the short-lived pods")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	d.resolve(sandboxNameFor(defaultFlavor))
+	c.commonFlags = d.commonFlags
+
+	start := time.Now()
+	env, err := loadEnv(d.commonFlags)
+	if err != nil {
+		return err
+	}
+	loadSeconds := time.Since(start).Seconds()
+	deployTimings, err := deploy(env, d)
+	if err != nil {
+		return err
+	}
+	res, err := podChurn(env, c)
+	if res == nil {
+		return err
+	}
+	res["step"] = "iterate"
+	res["load_state_seconds"] = loadSeconds
+	res["deploy_seconds"] = deployTimings
+	res["total_seconds"] = time.Since(start).Seconds()
+	if links := dddevLinks(d.name, deployedTag(env, d), start, time.Now()); links != nil {
+		res["dddev"] = links
+	}
+	if rerr := report(res); rerr != nil {
+		return rerr
+	}
+	return err
+}
+
+// deployedTag is the image tag of the Agent `deploy` installed, from the running DaemonSet:
+// overlays get a generated tag.
+func deployedTag(env *sandboxEnv, d deployFlags) string {
+	ds, err := env.KubernetesCluster.Client().AppsV1().DaemonSets(agentNamespace).Get(context.Background(), "dda-linux-datadog", metav1.GetOptions{})
+	if err == nil {
+		for _, c := range ds.Spec.Template.Spec.Containers {
+			if c.Name == "agent" {
+				_, tag := splitImage(c.Image)
+				return tag
+			}
+		}
+	}
+	_, tag := splitImage(d.agentImage)
+	return tag
+}
+
+func report(v map[string]any) error {
+	b, err := json.MarshalIndent(v, "", "  ")
+	if err != nil {
+		return err
+	}
+	fmt.Println(string(b))
+	return nil
+}
+
+// ---------------------------------------------------------------------------
+// helpers
+
+func splitImage(image string) (repo, tag string) {
+	// Digests (repo@sha256:...) aren't supported: the chart takes a tag.
+	// A tag follows the last ':' after the last '/', so registry ports aren't mistaken for tags.
+	slash := strings.LastIndex(image, "/")
+	if colon := strings.LastIndex(image, ":"); colon > slash {
+		return image[:colon], image[colon+1:]
+	}
+	return image, "latest"
+}
+
+func run(name string, args ...string) error {
+	cmd := exec.Command(name, args...)
+	cmd.Stdout = os.Stderr
+	cmd.Stderr = os.Stderr
+	if err := cmd.Run(); err != nil {
+		return fmt.Errorf("%s %s: %w", name, strings.Join(args, " "), err)
+	}
+	return nil
+}
+
+func shellQuote(s string) string {
+	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
+}

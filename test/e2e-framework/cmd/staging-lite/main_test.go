@@ -1,0 +1,38 @@
+// Unless explicitly stated otherwise all files in this repository are licensed
+// under the Apache License Version 2.0.
+// This product includes software developed at Datadog (https://www.datadoghq.com/).
+// Copyright 2016-present Datadog, Inc.
+
+package main
+
+import (
+	"strings"
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+)
+
+func TestAgentClusterName(t *testing.T) {
+	assert.Equal(t, "staging-lite-my-env", agentClusterName("My_Env"))
+
+	// Long names stay valid and distinct, and keep the prefix the dddev log index filters on.
+	a := agentClusterName("regression-investigation-team-a")
+	b := agentClusterName("regression-investigation-team-b")
+	assert.NotEqual(t, a, b)
+	for _, n := range []string{a, b} {
+		assert.LessOrEqual(t, len(n), 40)
+		assert.True(t, strings.HasPrefix(n, "staging-lite-"), n)
+	}
+}
+
+func TestSplitImage(t *testing.T) {
+	for image, want := range map[string][2]string{
+		"registry.datadoghq.com/agent:7.86.0":      {"registry.datadoghq.com/agent", "7.86.0"},
+		"localhost:5000/agent":                     {"localhost:5000/agent", "latest"},
+		"localhost:5000/agent:dev":                 {"localhost:5000/agent", "dev"},
+		"staging-lite/agent:overlay-1796045239459": {"staging-lite/agent", "overlay-1796045239459"},
+	} {
+		repo, tag := splitImage(image)
+		assert.Equal(t, want, [2]string{repo, tag}, image)
+	}
+}

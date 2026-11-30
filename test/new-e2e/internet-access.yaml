@@ -272,6 +272,10 @@ entries:
   function: WithInternetAccess
   status: justified
   reason: Defines the opt-in option; callers are listed separately.
+- file: test/e2e-framework/cmd/staging-lite/main.go
+  function: pulumiProvisioner
+  status: justified
+  reason: 'Interactive developer environment, like aws.create-vm: it deploys any released Agent and chart version from public registries, which the kind nodes cannot pull from the internal caches without pull secrets.'
 - file: test/e2e-framework/scenarios/aws/eks/args.go
   function: WithInternetAccess
   status: justified
