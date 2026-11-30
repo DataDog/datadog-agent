@@ -367,6 +367,52 @@ func (suite *kindSuite) TestControlPlane() {
 		})
 	}
 
+	// apiserver_resource_size_estimate_bytes is exposed by default starting in Kubernetes 1.34,
+	// where the SizeBasedListCostEstimate feature gate is beta and enabled by default.
+	if k8sVersion.AtLeast(utilversion.MajorMinor(1, 34)) {
+		// Core API group: the resource tag is the bare resource name.
+		suite.testMetric(&testMetricArgs{
+			Filter: testMetricFilterArgs{
+				Name: "kube_apiserver.resource_size_estimate_bytes",
+				Tags: []string{
+					`^resource:pods$`,
+				},
+			},
+			Expect: testMetricExpectArgs{
+				Tags: &[]string{
+					`^resource:pods$`,
+				},
+				Value: &testMetricExpectValueArgs{
+					Min: 1,
+					Max: 1024 * 1024 * 1024,
+				},
+				AcceptUnexpectedTags: true,
+			},
+		})
+
+		// Named API group: the resource tag is "<resource>.<group>", matching
+		// kube_apiserver.storage_objects, and the group is also its own tag.
+		suite.testMetric(&testMetricArgs{
+			Filter: testMetricFilterArgs{
+				Name: "kube_apiserver.resource_size_estimate_bytes",
+				Tags: []string{
+					`^resource:deployments\.apps$`,
+				},
+			},
+			Expect: testMetricExpectArgs{
+				Tags: &[]string{
+					`^resource:deployments\.apps$`,
+					`^group:apps$`,
+				},
+				Value: &testMetricExpectValueArgs{
+					Min: 1,
+					Max: 1024 * 1024 * 1024,
+				},
+				AcceptUnexpectedTags: true,
+			},
+		})
+	}
+
 	// Test `kube_controller_manager` check is properly working
 	suite.testMetric(&testMetricArgs{
 		Filter: testMetricFilterArgs{
@@ -420,9 +466,14 @@ func (suite *kindSuite) TestControlPlane() {
 }
 
 func (suite *kindSuite) TestHostTags() {
+	controlPlaneNode, err := suite.Env().KubernetesCluster.Client().CoreV1().Nodes().Get(suite.T().Context(), suite.clusterName+"-control-plane", metav1.GetOptions{})
+	suite.Require().NoError(err, "failed to get the control-plane node")
+	nodeArch := controlPlaneNode.Status.NodeInfo.Architecture
+	suite.Require().NotEmpty(nodeArch, "control-plane node does not report its architecture")
+
 	expectedTags := []string{
 		`^os:linux$`,
-		`^arch:amd64$`,
+		`^arch:` + regexp.QuoteMeta(nodeArch) + `$`,
 		`^stackid:` + regexp.QuoteMeta(suite.clusterName) + `$`,
 		`^kube_node:` + regexp.QuoteMeta(suite.clusterName) + `-control-plane`,
 		`^cluster_name:` + regexp.QuoteMeta(suite.clusterName) + `$`,
