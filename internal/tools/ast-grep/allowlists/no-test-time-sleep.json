@@ -189,7 +189,6 @@
   "pkg/util/kubernetes/kubelet/kubelet_test.go": 1,
   "pkg/util/log/log_limit_test.go": 1,
   "pkg/util/log/slog/handlers/async_test.go": 2,
-  "pkg/util/log/slog/handlers/locking_test.go": 1,
   "pkg/util/retry/retrier_test.go": 3,
   "pkg/util/trivy/trivy_test.go": 1,
   "pkg/util/winutil/eventlog/example_test.go": 1,
