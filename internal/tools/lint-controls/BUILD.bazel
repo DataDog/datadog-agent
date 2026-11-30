@@ -1,0 +1,28 @@
+"""Hermetic planted-violation controls for diff-scoped repository linters."""
+
+load("@rules_shell//shell:sh_test.bzl", "sh_test")
+
+exports_files(
+    ["golangci-diff.yml"],
+    visibility = ["//visibility:public"],
+)
+
+_LINUX_OR_MACOS = select({
+    "@platforms//os:linux": [],
+    "@platforms//os:macos": [],
+    "//conditions:default": ["@platforms//:incompatible"],
+})
+
+sh_test(
+    name = "diff_lint_test",
+    srcs = ["diff_lint_test.sh"],
+    args = [
+        "$(rootpath //internal/tools:golangci-lint)",
+        "$(rootpath :golangci-diff.yml)",
+    ],
+    data = [
+        ":golangci-diff.yml",
+        "//internal/tools:golangci-lint",
+    ],
+    target_compatible_with = _LINUX_OR_MACOS,
+)

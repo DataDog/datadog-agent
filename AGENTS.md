@@ -171,7 +171,7 @@ derives the keypair name from the container username; use the host instead.
 - Full guide (scenarios, commands, stack lifecycle): `doc/how-to/test/manual-qa/index.md`
 
 ### Linting
-- Go: `dda inv linter.go` (see the `dda inv` table above)
+- Go: `dda inv linter.go` (see the `dda inv` table above); diff-scoped review rules: `dda inv linter.go-diff` (controls: `bazel test //internal/tools/lint-controls:diff_lint_test`)
 - Python: various linters via `dda inv linter.python`
 - YAML: yamllint
 - Shell: shellcheck

@@ -1,0 +1,34 @@
+# Diff-scoped golangci-lint configuration for rules graduated from
+# `codereview_guideline.md`.
+#
+# Invoked separately from `.golangci.yml` via `dda inv linter.go-diff`
+# (`--new-from-rev=<merge-base>`) so newly introduced code is checked without
+# breaking unrelated PRs on legacy sites. Do not add these linters to
+# `.golangci.yml` until the legacy baseline is clean.
+version: "2"
+
+issues:
+  max-issues-per-linter: 0
+  max-same-issues: 0
+
+linters:
+  default: none
+
+  enable:
+    - testifylint
+
+  settings:
+    testifylint:
+      disable-all: true
+      enable:
+        - require-error
+
+  exclusions:
+    generated: lax
+    paths:
+      - third_party$
+      - builtin$
+      - examples$
+
+run:
+  allow-parallel-runners: true

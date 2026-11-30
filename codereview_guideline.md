@@ -74,8 +74,12 @@ Apply these when the PR touches Go code.
 Use `require` (from `github.com/stretchr/testify/require`) when each assertion
 depends on the previous one succeeding — it aborts the test immediately on
 failure, preventing nil dereferences and misleading cascades. Use `assert` only
-when assertions are independent. Flag new tests that use `assert.NoError` on
-errors that are then immediately dereferenced.
+when assertions are independent. Newly added `assert.NoError` / error assertions
+in the Linux `amd64` base flavor are checked mechanically by
+`dda inv linter.go-diff` (`lint_go_diff_linux-x64`); still flag dependent error
+assertions in other platforms or build tags (such as Windows-only tests) and
+non-error dependent assertions (such as `assert.NotNil` or `assert.Len` followed
+by indexing or dereference).
 
 ### Testing: avoid time-dependent tests
 Flag tests that sleep (`time.Sleep`, ticker-based waits) to wait for background

@@ -28,6 +28,15 @@ lint_linux-x64:
     - .linux_lint
     - .linux_x64
 
+lint_go_diff_linux-x64:
+  extends:
+    - .linux_lint
+    - .linux_x64
+  variables:
+    GIT_DEPTH: 0  # Full history: linter.go-diff uses merge-base for --new-from-rev
+  script:
+    - dda inv -- -e linter.go-diff --debug $FLAVORS $EXTRA_OPTS
+
 lint_linux-arm64:
   extends:
     - .linux_lint

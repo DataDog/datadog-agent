@@ -63,7 +63,7 @@ from tasks.libs.linter.gitlab_exceptions import (
     MultiGitlabLintFailure,
     SingleGitlabLintFailure,
 )
-from tasks.libs.linter.go import run_lint_go
+from tasks.libs.linter.go import get_diff_lint_modules, run_lint_go, validate_golangci_config
 from tasks.libs.linter.shell import DEFAULT_SHELLCHECK_EXCLUDES, shellcheck_linter
 from tasks.libs.owners.parsing import read_owners
 from tasks.libs.types.copyright import CopyrightLinter, LintFailure
@@ -173,6 +173,119 @@ def go(
             print(color_message("All linters passed", "green"))
     else:
         # Exit if any of the modules failed on any phase
+        raise Exit(code=1)
+
+
+GO_DIFF_LINT_CONFIG = Path("internal/tools/lint-controls/golangci-diff.yml")
+
+
+@task
+@run_on_devcontainer
+def go_diff(
+    ctx,
+    base_rev=None,
+    module=None,
+    targets=None,
+    flavor=None,
+    build="lint",
+    build_tags=None,
+    build_include=None,
+    build_exclude=None,
+    rtloader_root=None,
+    cpus=None,
+    timeout: int | None = None,
+    golangci_lint_kwargs="",
+    headless_mode=False,
+    verbose=False,
+    run_on=None,  # noqa: U100, F841. Used by the run_on_devcontainer decorator
+    debug=False,
+):
+    """Runs diff-scoped Go linters on newly added or modified lines against the base branch.
+
+    Uses `internal/tools/lint-controls/golangci-diff.yml` so rules graduated from
+    `codereview_guideline.md` apply to new code without failing on legacy sites.
+    """
+    validate_golangci_config(GO_DIFF_LINT_CONFIG)
+
+    if base_rev is None:
+        base_branch = get_ancestor_base_branch()
+        base_rev = get_common_ancestor(ctx, "HEAD", f"origin/{base_branch}")
+    if not base_rev or not base_rev.strip():
+        print(color_message("Failed to resolve base revision for diff-scoped Go lint", "red"), file=sys.stderr)
+        raise Exit(code=1)
+    resolved_base_rev = base_rev.strip()
+
+    diff_kwargs = f"-c {GO_DIFF_LINT_CONFIG.as_posix()} --new-from-rev={resolved_base_rev}"
+    if golangci_lint_kwargs:
+        diff_kwargs = f"{diff_kwargs} {golangci_lint_kwargs}"
+
+    if module is not None or targets is not None:
+        go(
+            ctx,
+            module=module,
+            targets=targets,
+            flavor=flavor,
+            build=build,
+            build_tags=build_tags,
+            build_include=build_include,
+            build_exclude=build_exclude,
+            rtloader_root=rtloader_root,
+            cpus=cpus,
+            timeout=timeout,
+            golangci_lint_kwargs=diff_kwargs,
+            headless_mode=headless_mode,
+            only_modified_packages=False,
+            verbose=verbose,
+            debug=debug,
+        )
+        return
+
+    check_tools_version(ctx, ['go'], debug=debug)
+    selected_flavor = AgentFlavor[flavor] if flavor else AgentFlavor.base
+    linter_tags = build_tags or compute_build_tags_for_flavor(
+        flavor=selected_flavor,
+        build=build,
+        build_include=build_include,
+        build_exclude=build_exclude,
+    )
+    if isinstance(linter_tags, str):
+        linter_tags = linter_tags.split(",")
+
+    modules = get_diff_lint_modules(ctx, resolved_base_rev, build_tags=linter_tags + list(UNIT_TEST_TAGS))
+    if not modules:
+        print(color_message("No modules to lint", "yellow"))
+        return
+
+    lint_result, execution_times = run_lint_go(
+        ctx=ctx,
+        modules=modules,
+        flavor=selected_flavor,
+        build=build,
+        build_tags=linter_tags,
+        build_include=build_include,
+        build_exclude=build_exclude,
+        rtloader_root=rtloader_root,
+        cpus=cpus,
+        timeout=timeout,
+        golangci_lint_kwargs=diff_kwargs,
+        headless_mode=headless_mode,
+        verbose=verbose,
+        recursive=False,
+    )
+
+    if not headless_mode:
+        with gitlab_section('Linter execution time'):
+            print(color_message('Execution time summary:', 'bold'))
+            for e in execution_times:
+                print(f'- {e.name}: {e.duration:.1f}s')
+
+    with gitlab_section('Linter failures'):
+        success = process_result(flavor=selected_flavor, result=lint_result)
+
+    if success:
+        if not headless_mode:
+            print(color_message("All linters passed", "green"))
+    else:
         raise Exit(code=1)
 
 
