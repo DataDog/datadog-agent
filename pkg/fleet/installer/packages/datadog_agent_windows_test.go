@@ -61,8 +61,13 @@ func TestSelectAgentRemovalCode(t *testing.T) {
 	require.Equal(t, old, selectAgentRemovalCode([]string{newer, old}, "", "7.85.0.0", lookup, nil))
 	require.Equal(t, newer, selectAgentRemovalCode([]string{old, newer}, absent, "7.70.0.0", lookup, nil))
 	require.Equal(t, newer, selectAgentRemovalCode([]string{old, newer}, "", "", lookup, nil))
-	// If versions cannot be read, preserve the first-Uninstall fallback or skip /x.
-	require.Equal(t, old, selectAgentRemovalCode([]string{newer, old}, "", "", lookupFailed, &msi.Product{Code: old}))
+	// If versions cannot be read, prefer the first Uninstall entry that MSI
+	// confirms installed, even if a stale entry was enumerated ahead of it.
+	require.Equal(t, old, selectAgentRemovalCode([]string{newer, old}, "", "", lookupFailed, []*msi.Product{{Code: absent}, {Code: old}}))
+	require.Equal(t, old, selectAgentRemovalCode([]string{newer, old}, "", "", lookupFailed, []*msi.Product{{Code: "not-a-guid"}, {Code: strings.ToLower(old)}}))
+	require.Equal(t, newer, selectAgentRemovalCode([]string{old, newer}, "", "", lookupFailed, []*msi.Product{{Code: newer}, {Code: old}}))
+	// If no Uninstall entry matches, retain the legacy first-key fallback.
+	require.Equal(t, absent, selectAgentRemovalCode([]string{old, newer}, "", "", lookupFailed, []*msi.Product{{Code: absent}, {Code: "not-a-guid"}}))
 	require.Empty(t, selectAgentRemovalCode([]string{old, newer}, "", "", lookupFailed, nil))
 	require.Equal(t, 1, compareMSIVersions("7.100.0.0", "7.85.0.0"))
 }

@@ -678,8 +678,8 @@ func planAgentRemoval(fipsMode bool) (agentRemovalPlan, error) {
 			binaryVersion = info.FileVersionNumeric
 		}
 	}
-	firstUninstall, _ := msi.FindProductCodeFromUninstallRegistry(msi.AgentProductName(fipsMode))
-	plan.code = selectAgentRemovalCode(plan.installedCodes, stableCode, binaryVersion, msi.AgentMSIProductVersion, firstUninstall)
+	uninstall, _ := msi.FindUninstallRegistryProductCodes(msi.AgentProductName(fipsMode))
+	plan.code = selectAgentRemovalCode(plan.installedCodes, stableCode, binaryVersion, msi.AgentMSIProductVersion, uninstall)
 	return plan, nil
 }
 
@@ -722,11 +722,10 @@ func parseMSIVersion(version string) ([4]uint64, bool) {
 // a product whose MSI version matches the running binary, then the highest
 // readable MSI version. Codes are sorted to break version ties deterministically.
 //
-// Before this selection and MSI installed-state checking were added, removal
-// simply used the first matching Uninstall registry key for /x, or skipped /x
-// if there was no such key. Preserve that behavior as the last fallback when
-// no product version is readable.
-func selectAgentRemovalCode(codes []string, stableCode, binaryVersion string, productVersion func(string) (string, error), firstUninstall *msi.Product) string {
+// If no version is readable, prefer the first Uninstall entry whose code is
+// confirmed installed. Only when none matches do we preserve the legacy first
+// Uninstall entry (or skip /x when none exists).
+func selectAgentRemovalCode(codes []string, stableCode, binaryVersion string, productVersion func(string) (string, error), uninstall []*msi.Product) string {
 	for _, code := range codes {
 		if stableCode != "" && strings.EqualFold(code, stableCode) {
 			return code
@@ -753,10 +752,21 @@ func selectAgentRemovalCode(codes []string, stableCode, binaryVersion string, pr
 	if bestCode != "" {
 		return bestCode
 	}
-	if firstUninstall != nil {
-		return firstUninstall.Code
+	for _, product := range uninstall {
+		guid, err := windows.GUIDFromString(product.Code)
+		if err != nil {
+			continue
+		}
+		for _, code := range codes {
+			if strings.EqualFold(code, guid.String()) {
+				return code
+			}
+		}
 	}
-	return "" // Legacy behavior when neither version nor Uninstall entry is available.
+	if len(uninstall) > 0 {
+		return uninstall[0].Code // Legacy fallback when no Uninstall entry matches an installed product.
+	}
+	return "" // Legacy behavior when no Uninstall entry is available.
 }
 
 // Record one full inventory for unusual removals that did not fail msiexec.
