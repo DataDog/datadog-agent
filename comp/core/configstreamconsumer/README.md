@@ -74,6 +74,7 @@ When the consumer is disabled, `remote_agent.configstream.consumer.shadow.enable
 | `configstream_consumer.restart_required_settings` | Gauge | Per `setting` and `install_method`: changed on the core Agent after this process started; it only takes effect on restart |
 | `configstream_consumer.shadow_config_diffs` | Gauge | Per `setting`, `kind` (`local_only` or `conflict`), `local_source` and `install_method`: a setting this process sets to another value than the core Agent's (shadow mode) |
 
+The last three are forwarded to the core Agent through the remote agent's telemetry provider and reported by agent telemetry (`configstream` profile). Agent telemetry adds the Agent version, and the registry the `emitter` process. No tag carries a setting's value.
 
 ## Testing
 
