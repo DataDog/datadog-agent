@@ -9,6 +9,7 @@ package vdi
 
 import (
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -20,6 +21,7 @@ import (
 	"github.com/DataDog/datadog-agent/comp/core/autodiscovery/integration"
 	"github.com/DataDog/datadog-agent/pkg/aggregator/mocksender"
 	"github.com/DataDog/datadog-agent/pkg/metrics/servicecheck"
+	sysprobeclient "github.com/DataDog/datadog-agent/pkg/system-probe/api/client"
 	"github.com/DataDog/datadog-agent/pkg/vdi/model"
 )
 
@@ -117,6 +119,59 @@ func TestAVDFailedAndStaleInventoryDoesNotEmitZeroCountsOrOldUsers(t *testing.T)
 			s.AssertExpectations(t)
 		})
 	}
+}
+
+func TestAVDSystemProbeStartupGraceDoesNotReportFailure(t *testing.T) {
+	for _, test := range []struct {
+		name string
+		err  error
+	}{
+		{name: "startup error", err: sysprobeclient.ErrNotStartedYet},
+		{name: "wrapped startup error", err: fmt.Errorf("get inventory: %w", sysprobeclient.ErrNotStartedYet)},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			c, s := configuredAVDCheck(t, "")
+			c.inventoryClient = fakeAVDInventory{err: test.err}
+
+			require.NoError(t, c.Run())
+			require.Empty(t, c.GetWarnings(), "system-probe startup grace must not add check warnings")
+			require.True(t, c.lastFreshAt.IsZero(), "startup grace must not count as a successful inventory")
+			s.AssertNumberOfCalls(t, "Gauge", 0)
+			s.AssertNumberOfCalls(t, "ServiceCheck", 0)
+			s.AssertNumberOfCalls(t, "Commit", 1)
+			s.AssertExpectations(t)
+		})
+	}
+}
+
+func TestAVDPartialInventoryRefreshesUnavailableInventoryTTL(t *testing.T) {
+	c, s := configuredAVDCheck(t, "")
+	now := time.Date(2026, time.November, 30, 12, 0, 0, 0, time.UTC)
+	c.now = func() time.Time { return now }
+	c.startedAt = now.Add(-time.Hour)
+	c.inventoryClient = fakeAVDInventory{response: model.InventoryResponse{
+		CollectedAt: now,
+		Providers: map[string]model.ProviderInventory{model.ProviderAzureVirtualDesktop: {
+			SourceStatus: model.SourceStatus{Status: model.StatusPartial, Error: "one protocol query failed"},
+		}},
+	}}
+	// Configure the additional two collections after the helper's first Commit.
+	s.On("Commit").Return().Twice()
+	s.On("ServiceCheck", "vdi.session_enrichment.health", servicecheck.ServiceCheckWarning, "", c.baseTags(), mock.Anything).Return().Twice()
+	s.On("ServiceCheck", "vdi.session_enrichment.health", servicecheck.ServiceCheckCritical, "", c.baseTags(), mock.Anything).Return().Once()
+
+	require.NoError(t, c.Run())
+	require.Equal(t, now, c.lastFreshAt, "partial inventory is still a fresh response")
+
+	c.inventoryClient = fakeAVDInventory{err: errors.New("named pipe unavailable")}
+	now = now.Add(defaultStaleTTL)
+	require.NoError(t, c.Run())
+
+	now = now.Add(time.Second)
+	require.NoError(t, c.Run())
+	s.AssertNumberOfCalls(t, "Gauge", 0)
+	s.AssertNumberOfCalls(t, "Commit", 3)
+	s.AssertExpectations(t)
 }
 
 func TestAVDInventoryFreshnessUsesResponseTime(t *testing.T) {

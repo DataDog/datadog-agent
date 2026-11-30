@@ -8,6 +8,7 @@
 package vdi
 
 import (
+	"errors"
 	"fmt"
 	"time"
 
@@ -22,6 +23,9 @@ import (
 
 func (c *checkImpl) runAVD(s sender.Sender) error {
 	inventory, err := c.inventoryClient.Get()
+	if errors.Is(err, sysprobeclient.ErrNotStartedYet) {
+		return nil
+	}
 	now := c.now().UTC()
 	provider, present := inventory.Providers[model.ProviderAzureVirtualDesktop]
 	validStatus := provider.Status == model.StatusOK || provider.Status == model.StatusPartial
@@ -40,12 +44,12 @@ func (c *checkImpl) runAVD(s sender.Sender) error {
 		return nil
 	}
 
+	c.lastFreshAt = now
 	status := servicecheck.ServiceCheckOK
 	if provider.Status == model.StatusPartial {
 		status = servicecheck.ServiceCheckWarning
 		c.Warnf("AVD inventory is incomplete: %s", provider.Error)
 	} else {
-		c.lastFreshAt = now
 		active, disconnected := 0, 0
 		for _, session := range provider.Sessions {
 			switch session.State {

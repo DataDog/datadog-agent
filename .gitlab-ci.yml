@@ -1215,8 +1215,8 @@ workflow:
         - cmd/agent/dist/conf.d/vdi.d/**/*
         - cmd/agent/subcommands/run/dependent_services_windows.go
         - cmd/system-probe/modules/vdi_windows.go
-        - pkg/system-probe/config/**/*
-        - pkg/config/schema/yaml/core_schema.yaml
+        - pkg/system-probe/config/config.go
+        - pkg/system-probe/config/types/config.go
         - test/new-e2e/tests/windows/vdi/**/*
       compare_to: $COMPARE_TO_BRANCH
     when: on_success

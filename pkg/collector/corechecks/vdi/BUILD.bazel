@@ -107,6 +107,7 @@ dd_agent_go_test(
             "//comp/core/autodiscovery/integration",
             "//pkg/aggregator/mocksender",
             "//pkg/metrics/servicecheck",
+            "//pkg/system-probe/api/client",
             "//pkg/vdi/model",
             "@com_github_stretchr_testify//mock",
         ],
