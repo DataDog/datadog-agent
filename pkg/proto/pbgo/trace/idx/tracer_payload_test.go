@@ -249,63 +249,41 @@ func TestUnmarshalTracerPayloadUnknownField(t *testing.T) {
 	assert.Equal(t, "harvested", tp.Strings.Get(tp.languageNameRef), "later field's index reference must resolve to the harvested string")
 }
 
-// TestUnmarshalTracerPayloadPositionalStrings verifies that every string a
-// producer writes takes the next index, even when it is "" or a string already
-// in the table, so later references are not shifted.
-func TestUnmarshalTracerPayloadPositionalStrings(t *testing.T) {
-	t.Run("streaming strings", func(t *testing.T) {
-		var bts []byte
-		bts = msgp.AppendMapHeader(bts, 6)
-		bts = msgp.AppendUint32(bts, 2)
-		bts = msgp.AppendString(bts, "") // containerID: inline "" -> index 1
-		bts = msgp.AppendUint32(bts, 3)
-		bts = msgp.AppendString(bts, "go") // languageName -> index 2
-		bts = msgp.AppendUint32(bts, 4)
-		bts = msgp.AppendString(bts, "go") // languageVersion: duplicate "go" -> index 3
-		bts = msgp.AppendUint32(bts, 5)
-		bts = msgp.AppendString(bts, "v2.10.1") // tracerVersion -> index 4
-		bts = msgp.AppendUint32(bts, 6)
-		bts = msgp.AppendUint32(bts, 4) // runtimeID: ref -> "v2.10.1"
-		bts = msgp.AppendUint32(bts, 7)
-		bts = msgp.AppendUint32(bts, 3) // env: ref to the duplicate -> "go"
+// TestUnmarshalTracerPayloadStringTable verifies that an explicit string table
+// (field 1) may start with "", which maps to index 0, and that any other
+// duplicate entry is rejected.
+func TestUnmarshalTracerPayloadStringTable(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		strings []string
+		wantErr string
+	}{
+		{name: "leading empty string", strings: []string{"", "a", "b"}},
+		{name: "duplicate", strings: []string{"", "a", "a"}, wantErr: "duplicate streaming string at index 2 (first seen at index 1)"},
+		{name: "non-leading empty string", strings: []string{"a", ""}, wantErr: "duplicate streaming string at index 2 (first seen at index 0)"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var bts []byte
+			bts = msgp.AppendMapHeader(bts, 2)
+			bts = msgp.AppendUint32(bts, 1)
+			bts = msgp.AppendArrayHeader(bts, uint32(len(tc.strings)))
+			for _, s := range tc.strings {
+				bts = msgp.AppendString(bts, s)
+			}
+			bts = msgp.AppendUint32(bts, 2)
+			bts = msgp.AppendUint32(bts, 1) // containerID: ref to index 1
 
-		tp := &InternalTracerPayload{Strings: NewStringTable()}
-		o, err := tp.UnmarshalMsg(bts)
-		require.NoError(t, err)
-		require.Empty(t, o)
-		assert.Equal(t, uint32(0), tp.containerIDRef, "an inline empty string must resolve to the reserved index 0")
-		assert.Equal(t, "go", tp.Strings.Get(tp.languageNameRef))
-		assert.Equal(t, "go", tp.Strings.Get(tp.languageVersionRef))
-		assert.Equal(t, "v2.10.1", tp.Strings.Get(tp.tracerVersionRef))
-		assert.Equal(t, "v2.10.1", tp.Strings.Get(tp.runtimeIDRef))
-		assert.Equal(t, "go", tp.Strings.Get(tp.envRef))
-		assert.Equal(t, uint32(0), tp.Strings.Lookup(""))
-		assert.Equal(t, uint32(2), tp.Strings.Lookup("go"))
-	})
-
-	t.Run("strings up front", func(t *testing.T) {
-		var bts []byte
-		bts = msgp.AppendMapHeader(bts, 3)
-		bts = msgp.AppendUint32(bts, 1)
-		bts = msgp.AppendArrayHeader(bts, 5)
-		for _, s := range []string{"", "a", "", "a", "b"} {
-			bts = msgp.AppendString(bts, s)
-		}
-		bts = msgp.AppendUint32(bts, 2)
-		bts = msgp.AppendUint32(bts, 4) // containerID: ref -> "b"
-		bts = msgp.AppendUint32(bts, 3)
-		bts = msgp.AppendString(bts, "c") // languageName: inline -> index 5
-
-		tp := &InternalTracerPayload{Strings: NewStringTable()}
-		o, err := tp.UnmarshalMsg(bts)
-		require.NoError(t, err)
-		require.Empty(t, o)
-		assert.Equal(t, "b", tp.Strings.Get(tp.containerIDRef))
-		assert.Equal(t, uint32(5), tp.languageNameRef)
-		assert.Equal(t, "c", tp.Strings.Get(tp.languageNameRef))
-		assert.Equal(t, uint32(0), tp.Strings.Lookup(""))
-		assert.Equal(t, uint32(1), tp.Strings.Lookup("a"))
-	})
+			tp := &InternalTracerPayload{Strings: NewStringTable()}
+			_, err := tp.UnmarshalMsg(bts)
+			if tc.wantErr != "" {
+				assert.ErrorContains(t, err, tc.wantErr)
+				return
+			}
+			require.NoError(t, err)
+			tp.Strings.assertEqual(t, []string{"", "a", "b"})
+			assert.Equal(t, "a", tp.Strings.Get(tp.containerIDRef))
+		})
+	}
 }
 
 // TestUnmarshalTraceChunkUnknownField verifies InternalTraceChunk.UnmarshalMsg

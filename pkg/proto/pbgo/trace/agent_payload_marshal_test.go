@@ -150,35 +150,6 @@ func TestMarshalAgentPayload_WithIdxTracerPayloads(t *testing.T) {
 	assert.Equal(t, "1.21", tp.Strings[tp.LanguageVersionRef])
 }
 
-// TestMarshalAgentPayload_DuplicateStrings verifies that compaction keeps every
-// reference correct when the string table holds equal strings at several
-// indexes, as the v1 decoder produces when a tracer re-sends a string inline.
-func TestMarshalAgentPayload_DuplicateStrings(t *testing.T) {
-	ap := &AgentPayload{
-		IdxTracerPayloads: []*idx.TracerPayload{
-			{
-				Strings:            []string{"", "go", "", "go", "1.21"},
-				ContainerIDRef:     2,
-				LanguageNameRef:    1,
-				LanguageVersionRef: 4,
-				TracerVersionRef:   3,
-			},
-		},
-	}
-
-	data, err := MarshalAgentPayload(ap)
-	require.NoError(t, err)
-
-	decoded := &AgentPayload{}
-	require.NoError(t, proto.Unmarshal(data, decoded))
-	require.Len(t, decoded.IdxTracerPayloads, 1)
-	tp := decoded.IdxTracerPayloads[0]
-	assert.Equal(t, "", tp.Strings[tp.ContainerIDRef])
-	assert.Equal(t, "go", tp.Strings[tp.LanguageNameRef])
-	assert.Equal(t, "1.21", tp.Strings[tp.LanguageVersionRef])
-	assert.Equal(t, "go", tp.Strings[tp.TracerVersionRef])
-}
-
 func TestMarshalAgentPayload_MultipleIdxTracerPayloads(t *testing.T) {
 	ap := &AgentPayload{
 		HostName: "multi-host",

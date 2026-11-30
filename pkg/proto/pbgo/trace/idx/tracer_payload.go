@@ -183,8 +183,9 @@ func unmarshalStringTable(bts []byte, strings *StringTable) (o []byte, err error
 		if i == 0 && str == "" {
 			continue // The table already holds "" at index 0
 		}
-		// Indices are positional, so every entry takes the next index, even a duplicate.
-		strings.addStreaming(str)
+		if _, err = strings.addStreaming(str); err != nil {
+			return
+		}
 	}
 	return
 }
