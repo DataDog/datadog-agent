@@ -14,6 +14,7 @@ import (
 	"math/rand/v2"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	healthplatformpayload "github.com/DataDog/agent-payload/v5/healthplatform"
@@ -30,6 +31,7 @@ import (
 	telemetryimpl "github.com/DataDog/datadog-agent/comp/core/telemetry/impl"
 	healthplatformstore "github.com/DataDog/datadog-agent/comp/healthplatform/store/def"
 	storefx "github.com/DataDog/datadog-agent/comp/healthplatform/store/fx"
+	storeimpl "github.com/DataDog/datadog-agent/comp/healthplatform/store/impl"
 	healthplatformmock "github.com/DataDog/datadog-agent/comp/healthplatform/store/mock"
 	remotenoopfx "github.com/DataDog/datadog-agent/comp/healthplatform/store/remote/fx-noop"
 	"github.com/DataDog/datadog-agent/pkg/collector/externalhost"
@@ -291,62 +293,65 @@ func testReportIssue(t *testing.T) {
 // what a check gets back while the store runs, and once it stops, when it returns ErrQueueFull for every report, as it
 // does when its queue is full. rtloader's own tests check that the binding's error becomes a RuntimeError in Python.
 func testReportIssueRealStore(t *testing.T) {
-	// Not on Kubernetes, wherever the test runs: the store would pick another persistence and look up this agent's
-	// cluster identity.
+	// Not on Kubernetes, wherever the test runs: the store would look up this agent's cluster identity.
 	t.Setenv("KUBERNETES_SERVICE_PORT", "")
 	t.Setenv("KUBERNETES", "")
 	env.SetFeatures(t)
-	app, store, err := fxutil.TestApp[healthplatformstore.Component](
-		storefx.Module(),
-		remotenoopfx.Module(),
-		fx.Provide(func() log.Component { return logmock.New(t) }),
-		fx.Provide(func() config.Component {
-			cfg := config.NewMock(t)
-			cfg.SetInTest("health_platform.enabled", true)
-			cfg.SetInTest("health_platform.persist_on_kubernetes", true)
-			cfg.SetInTest("run_path", t.TempDir())
-			return cfg
-		}),
-		// a registry of its own: the store doesn't unregister its metrics when it stops, so a shared one would panic
-		// on duplicate registration when the test runs again in the same process
-		fx.Provide(func() telemetry.Component { return telemetryimpl.NewMockComponent() }),
-		hostnameinterface.MockModule(),
-	)
-	stop := func() error {
-		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		defer cancel()
-		return app.Stop(ctx)
-	}
-	stopped := false
-	// Registered before checking err: TestApp can return a started app with an error.
-	t.Cleanup(func() {
-		if app != nil && !stopped {
-			_ = stop()
+	// in memory: file I/O in the bubble would keep its time from advancing, so the stop timeout couldn't fire
+	saved := storeimpl.UseMemoryPersistence(t)
+	synctest.Test(t, func(t *testing.T) {
+		app, store, err := fxutil.TestApp[healthplatformstore.Component](
+			storefx.Module(),
+			remotenoopfx.Module(),
+			fx.Provide(func() log.Component { return logmock.New(t) }),
+			fx.Provide(func() config.Component {
+				cfg := config.NewMock(t)
+				cfg.SetInTest("health_platform.enabled", true)
+				return cfg
+			}),
+			// a registry of its own: the store doesn't unregister its metrics when it stops, so a shared one would panic
+			// on duplicate registration when the test runs again in the same process
+			fx.Provide(func() telemetry.Component { return telemetryimpl.NewMockComponent() }),
+			hostnameinterface.MockModule(),
+		)
+		stop := func() error {
+			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
+			return app.Stop(ctx)
 		}
+		stopped := false
+		// Registered before checking err: TestApp can return a started app with an error.
+		t.Cleanup(func() {
+			if app != nil && !stopped {
+				_ = stop()
+			}
+		})
+		require.NoError(t, err)
+		SetHealthPlatform(store)
+		t.Cleanup(func() { SetHealthPlatform(nil) })
+
+		var errOut *C.char
+		ReportIssue(C.CString("py:check"), C.CString(`{"id":"real-store","issueName":"n"}`), &errOut)
+		require.Nil(t, errOut, reportIssueErrMsg(errOut))
+
+		errOut = nil
+		ReportIssue(C.CString("py:check"), C.CString(`{"id":"no-name"}`), &errOut)
+		require.NotNil(t, errOut, "an invalid report must still raise")
+		assert.Contains(t, C.GoString(errOut), "issue name cannot be empty")
+
+		stopped = true
+		require.NoError(t, stop())
+		// stopping drains the queued reports and saves them
+		assert.NotNil(t, store.GetIssue("real-store"), "the valid report never reached the store")
+		require.NotNil(t, saved.Last(), "the store didn't save when it stopped")
+		assert.Contains(t, saved.Last().Issues, "real-store", "the final save is missing the valid report")
+		require.ErrorIs(t, store.ReportIssue(&healthplatformpayload.Issue{Id: "after-stop", IssueName: "n"}), healthplatformstore.ErrQueueFull,
+			"the stopped store drops every report, as a full one does")
+		errOut = nil
+		ReportIssue(C.CString("py:check"), C.CString(`{"id":"after-stop","issueName":"n"}`), &errOut)
+		assert.Nil(t, errOut, "a report the store drops must not raise in the check: %s", reportIssueErrMsg(errOut))
+		assert.Nil(t, store.GetIssue("after-stop"), "the report must have been dropped")
 	})
-	require.NoError(t, err)
-	SetHealthPlatform(store)
-	t.Cleanup(func() { SetHealthPlatform(nil) })
-
-	var errOut *C.char
-	ReportIssue(C.CString("py:check"), C.CString(`{"id":"real-store","issueName":"n"}`), &errOut)
-	require.Nil(t, errOut, reportIssueErrMsg(errOut))
-
-	errOut = nil
-	ReportIssue(C.CString("py:check"), C.CString(`{"id":"no-name"}`), &errOut)
-	require.NotNil(t, errOut, "an invalid report must still raise")
-	assert.Contains(t, C.GoString(errOut), "issue name cannot be empty")
-
-	stopped = true
-	require.NoError(t, stop())
-	// stopping drains the queued reports
-	assert.NotNil(t, store.GetIssue("real-store"), "the valid report never reached the store")
-	require.ErrorIs(t, store.ReportIssue(&healthplatformpayload.Issue{Id: "after-stop", IssueName: "n"}), healthplatformstore.ErrQueueFull,
-		"the stopped store drops every report, as a full one does")
-	errOut = nil
-	ReportIssue(C.CString("py:check"), C.CString(`{"id":"after-stop","issueName":"n"}`), &errOut)
-	assert.Nil(t, errOut, "a report the store drops must not raise in the check: %s", reportIssueErrMsg(errOut))
-	assert.Nil(t, store.GetIssue("after-stop"), "the report must have been dropped")
 }
 
 func reportIssueErrMsg(errOut *C.char) string {

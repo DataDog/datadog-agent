@@ -142,6 +142,7 @@ go_library(
         "//comp/core/workloadfilter/fx-mock",
         "//comp/healthplatform/store/def",
         "//comp/healthplatform/store/fx",
+        "//comp/healthplatform/store/impl",
         "//comp/healthplatform/store/mock",
         "//comp/healthplatform/store/remote/fx-noop",
         "//comp/logs/integrations/def",
