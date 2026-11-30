@@ -30,6 +30,7 @@ go_library(
         "//pkg/metrics",
         "//pkg/proto/pbgo/core",
         "//pkg/serializer",
+        "//pkg/serializer/marshaler",
         "//pkg/util/cloudproviders",
         "//pkg/util/grpc",
         "//pkg/util/hostport",

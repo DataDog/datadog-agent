@@ -1,10 +1,3 @@
-# Each section from every release note are combined when the
-# CHANGELOG.rst is rendered. So the text needs to be worded so that
-# it does not depend on any information only available in another
-# section. This may mean repeating some details, but each section
-# must be readable independently of the other.
-#
-# Each section note must be formatted as reStructuredText.
 ---
 fixes:
   - |
@@ -14,5 +7,6 @@ fixes:
     the OTel Agent named its host ``<instance ID>-<cluster name>`` while the telemetry
     of the node was named after the instance ID alone, showing each node as two hosts.
     The ``dogtel`` extension sends only the hostname and its aliases, and sends nothing
-    while a core Agent pod deployed by the Datadog Helm chart or Operator runs on the
-    same Kubernetes node, since that Agent reports them.
+    while a core Agent deployed by the Datadog Helm chart or Operator runs and is ready
+    on the same Kubernetes node, since that Agent reports them. Set
+    ``enable_metadata_collection: false`` in the ``dogtel`` extension to turn this off.

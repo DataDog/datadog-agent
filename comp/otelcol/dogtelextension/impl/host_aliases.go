@@ -8,6 +8,7 @@ package dogtelextensionimpl
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"slices"
 	"time"
 
@@ -20,6 +21,7 @@ import (
 	"github.com/DataDog/datadog-agent/pkg/config/env"
 	configutils "github.com/DataDog/datadog-agent/pkg/config/utils"
 	"github.com/DataDog/datadog-agent/pkg/serializer"
+	"github.com/DataDog/datadog-agent/pkg/serializer/marshaler"
 	"github.com/DataDog/datadog-agent/pkg/util/cloudproviders"
 )
 
@@ -38,6 +40,9 @@ const (
 	// hostAliasesPodsRetry is how long to wait for workloadmeta to know the
 	// pods of this node before checking again for a core Agent pod.
 	hostAliasesPodsRetry = 30 * time.Second
+	// hostAliasesPodsWarnAfter is how many checks without any pod of this node
+	// in workloadmeta make the otel-agent warn that it sends no host aliases.
+	hostAliasesPodsWarnAfter = 10
 	// hostAliasesTimeout bounds one collection: the cloud providers' metadata
 	// endpoints can take seconds to answer, or to time out.
 	hostAliasesTimeout = time.Minute
@@ -46,6 +51,9 @@ const (
 	// Operator set on node Agent pods, with the value agentComponentNodeAgent.
 	agentComponentLabel     = "agent.datadoghq.com/component"
 	agentComponentNodeAgent = "agent"
+	// agentContainerName is the name both give the core Agent's container in
+	// those pods.
+	agentContainerName = "agent"
 )
 
 // hostAliasesPayload is a host metadata payload ("/intake/") with only the
@@ -68,6 +76,14 @@ type hostAliasesMeta struct {
 	HostAliases []string `json:"host_aliases"`
 }
 
+var _ marshaler.TypedJSONMarshaler = (*hostAliasesPayload)(nil)
+
+// PayloadType implements marshaler.TypedJSONMarshaler. It's a subset of the
+// core Agent's v5 host metadata payload, sent to the same endpoint.
+func (p *hostAliasesPayload) PayloadType() marshaler.MetadataPayloadType {
+	return marshaler.MetadataPayloadTypeHostV5
+}
+
 // MarshalJSON implements marshaler.JSONMarshaler.
 func (p *hostAliasesPayload) MarshalJSON() ([]byte, error) {
 	type payload hostAliasesPayload // no MarshalJSON method, so no recursion
@@ -86,13 +102,23 @@ type hostAliasesSender struct {
 	// Replaced in tests
 	isKubernetes   func() bool
 	listPods       func() []*workloadmeta.KubernetesPod
+	getContainer   func(id string) (*workloadmeta.Container, error)
 	getHostAliases func(context.Context) []string
 
 	backoff     *backoff.ExponentialBackOff
 	agentOnNode string // name of the core Agent pod last seen on this node
+	podsWaits   int    // consecutive checks without any pod of this node
+	noAliases   bool   // whether the last collection found no alias to send
 
 	cancel context.CancelFunc
 	done   chan struct{}
+}
+
+// cloudHostAliases returns the host aliases the core Agent sends. Replaced in
+// tests, which can't query cloud providers.
+var cloudHostAliases = func(ctx context.Context) []string {
+	aliases, _ := cloudproviders.GetHostAliases(ctx)
+	return aliases
 }
 
 func newHostAliasesSender(cfg coreconfig.Component, logger log.Component, hostname hostnameinterface.Component, s serializer.MetricSerializer, wmeta workloadmeta.Component) *hostAliasesSender {
@@ -104,21 +130,22 @@ func newHostAliasesSender(cfg coreconfig.Component, logger log.Component, hostna
 		MaxInterval:         interval,
 	}
 	bo.Reset()
+	// The extension always gets workloadmeta, except in some tests.
 	listPods := func() []*workloadmeta.KubernetesPod { return nil }
+	getContainer := func(string) (*workloadmeta.Container, error) { return nil, errors.New("no workloadmeta") }
 	if wmeta != nil {
 		listPods = wmeta.ListKubernetesPods
+		getContainer = wmeta.GetContainer
 	}
 	return &hostAliasesSender{
-		log:          logger,
-		hostname:     hostname,
-		serializer:   s,
-		isKubernetes: func() bool { return env.IsFeaturePresent(env.Kubernetes) },
-		listPods:     listPods,
-		getHostAliases: func(ctx context.Context) []string {
-			aliases, _ := cloudproviders.GetHostAliases(ctx)
-			return aliases
-		},
-		backoff: bo,
+		log:            logger,
+		hostname:       hostname,
+		serializer:     s,
+		isKubernetes:   func() bool { return env.IsFeaturePresent(env.Kubernetes) },
+		listPods:       listPods,
+		getContainer:   getContainer,
+		getHostAliases: cloudHostAliases,
+		backoff:        bo,
 	}
 }
 
@@ -193,10 +220,19 @@ func (s *hostAliasesSender) collect(ctx context.Context) time.Duration {
 		// The otel-agent runs in a pod of this node, so until workloadmeta
 		// lists at least that one, it can't tell whether a core Agent runs here.
 		if len(pods) == 0 {
-			s.log.Debug("Not sending host aliases yet: workloadmeta doesn't know the pods of this node")
+			s.podsWaits++
+			switch s.podsWaits {
+			case 1:
+				s.log.Info("Not sending host aliases yet: waiting for workloadmeta to list the pods of this node")
+			case hostAliasesPodsWarnAfter:
+				s.log.Warnf("Not sending host aliases: workloadmeta still lists no pod of this node after %v, so the otel-agent can't tell whether a core Agent runs here. Check that it can list the pods of its node.", hostAliasesPodsWarnAfter*hostAliasesPodsRetry)
+			default:
+				s.log.Debug("Not sending host aliases yet: workloadmeta doesn't know the pods of this node")
+			}
 			return hostAliasesPodsRetry
 		}
-		if agent := runningNodeAgentPod(pods); agent != "" {
+		s.podsWaits = 0
+		if agent := s.readyNodeAgentPod(pods); agent != "" {
 			if agent != s.agentOnNode {
 				s.log.Infof("Not sending host aliases: the core Agent pod %s runs on this node and sends them", agent)
 			}
@@ -204,14 +240,15 @@ func (s *hostAliasesSender) collect(ctx context.Context) time.Duration {
 			return s.nextInterval()
 		}
 		if s.agentOnNode != "" {
-			s.log.Infof("The core Agent pod %s no longer runs on this node: sending host aliases", s.agentOnNode)
+			s.log.Infof("The core Agent pod %s no longer runs on this node, or isn't ready: sending host aliases", s.agentOnNode)
 			s.agentOnNode = ""
 		}
 	}
 
-	ctx, cancel := context.WithTimeout(ctx, hostAliasesTimeout)
+	sendCtx, cancel := context.WithTimeout(ctx, hostAliasesTimeout)
 	defer cancel()
-	if err := s.send(ctx); err != nil {
+	// No warning when Shutdown interrupted the collection.
+	if err := s.send(sendCtx); err != nil && ctx.Err() == nil {
 		s.log.Warnf("Unable to send host aliases: %s", err)
 	}
 	return s.nextInterval()
@@ -222,18 +259,33 @@ func (s *hostAliasesSender) send(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	if hostname == "" {
+		// No host to tie aliases to, as in sidecar mode (e.g. Fargate), where
+		// the otel-agent's telemetry has no hostname either.
+		return nil
+	}
 	var aliases []string
 	for _, alias := range s.getHostAliases(ctx) {
 		if alias != "" && alias != hostname && !slices.Contains(aliases, alias) {
 			aliases = append(aliases, alias)
 		}
 	}
+	if ctx.Err() != nil {
+		// The cloud providers' lookups were cut short, by the timeout or by
+		// Shutdown, so the aliases may be missing some. Since each payload
+		// replaces the host's alias set, sending them could remove some.
+		return ctx.Err()
+	}
 	if len(aliases) == 0 {
 		// Nothing to tie to the hostname. Sending would only make the host
 		// exist, under the name the otel-agent's own telemetry already uses.
-		s.log.Debugf("Not sending host aliases: none found besides the hostname %q", hostname)
+		if !s.noAliases {
+			s.log.Infof("Not sending host aliases: none found besides the hostname %q", hostname)
+		}
+		s.noAliases = true
 		return nil
 	}
+	s.noAliases = false
 	slices.Sort(aliases)
 	s.log.Debugf("Sending host aliases %v for hostname %q", aliases, hostname)
 	return s.serializer.SendHostMetadata(&hostAliasesPayload{
@@ -251,12 +303,25 @@ func (s *hostAliasesSender) nextInterval() time.Duration {
 	return next
 }
 
-// runningNodeAgentPod returns the name of a running core Agent pod, as the
-// Datadog Helm chart and Operator label it, among the pods of this node.
-func runningNodeAgentPod(pods []*workloadmeta.KubernetesPod) string {
+// readyNodeAgentPod returns the name of a core Agent pod, as the Datadog Helm
+// chart and Operator label it, among the pods of this node, if its agent
+// container is running and ready. A pod stays Running while that container
+// crash-loops, and that Agent then sends no host metadata.
+func (s *hostAliasesSender) readyNodeAgentPod(pods []*workloadmeta.KubernetesPod) string {
 	for _, pod := range pods {
-		if pod.Labels[agentComponentLabel] == agentComponentNodeAgent && pod.Phase == "Running" {
-			return pod.Namespace + "/" + pod.Name
+		if pod.Labels[agentComponentLabel] != agentComponentNodeAgent || pod.Phase != "Running" {
+			continue
+		}
+		for _, c := range pod.Containers {
+			// A container that hasn't started yet has no ID.
+			if c.Name != agentContainerName || c.ID == "" {
+				continue
+			}
+			// The pod collectors set the container's health from its readiness.
+			if container, err := s.getContainer(c.ID); err == nil &&
+				container.State.Running && container.State.Health == workloadmeta.ContainerHealthHealthy {
+				return pod.Namespace + "/" + pod.Name
+			}
 		}
 	}
 	return ""

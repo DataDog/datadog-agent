@@ -9,7 +9,9 @@ package dogtelextensionimpl
 
 import (
 	"context"
+	"errors"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/stretchr/testify/assert"
@@ -32,6 +34,7 @@ const testHostname = "i-0123456789abcdef0-my-cluster"
 type fakeHostAliasesEnv struct {
 	kubernetes bool
 	pods       []*workloadmeta.KubernetesPod
+	containers map[string]*workloadmeta.Container // by ID
 	aliases    []string
 }
 
@@ -42,6 +45,12 @@ func newTestHostAliasesSender(t *testing.T, env *fakeHostAliasesEnv) (*hostAlias
 	sender := newHostAliasesSender(configmock.NewMockWithOverrides(t, nil), logmock.New(t), hostname, s, nil)
 	sender.isKubernetes = func() bool { return env.kubernetes }
 	sender.listPods = func() []*workloadmeta.KubernetesPod { return env.pods }
+	sender.getContainer = func(id string) (*workloadmeta.Container, error) {
+		if c, ok := env.containers[id]; ok {
+			return c, nil
+		}
+		return nil, errors.New("container not found")
+	}
 	sender.getHostAliases = func(context.Context) []string { return env.aliases }
 	return sender, s
 }
@@ -60,19 +69,42 @@ func expectPayload(s *serializermock.MetricSerializer) *[]string {
 	return &payloads
 }
 
-func pod(name string, labels map[string]string, phase string) *workloadmeta.KubernetesPod {
+func pod(name string, labels map[string]string, phase string, containers ...workloadmeta.OrchestratorContainer) *workloadmeta.KubernetesPod {
 	return &workloadmeta.KubernetesPod{
 		EntityMeta: workloadmeta.EntityMeta{Name: name, Namespace: "datadog", Labels: labels},
 		Phase:      phase,
+		Containers: containers,
 	}
 }
 
+func container(id string, running bool, health workloadmeta.ContainerHealth) *workloadmeta.Container {
+	return &workloadmeta.Container{
+		EntityID: workloadmeta.EntityID{Kind: workloadmeta.KindContainer, ID: id},
+		State:    workloadmeta.ContainerState{Running: running, Health: health},
+	}
+}
+
+// containers indexes containers by ID.
+func containers(cs ...*workloadmeta.Container) map[string]*workloadmeta.Container {
+	m := make(map[string]*workloadmeta.Container, len(cs))
+	for _, c := range cs {
+		m[c.ID] = c
+	}
+	return m
+}
+
 var (
-	ddotPod  = pod("ddot-abcde", map[string]string{"app.kubernetes.io/name": "opentelemetry-collector"}, "Running")
-	agentPod = pod("datadog-agent-xyz12", map[string]string{
+	agentLabels = map[string]string{
 		"agent.datadoghq.com/component": "agent",
 		"app.kubernetes.io/component":   "agent",
-	}, "Running")
+	}
+	ddotPod  = pod("ddot-abcde", map[string]string{"app.kubernetes.io/name": "opentelemetry-collector"}, "Running")
+	agentPod = pod("datadog-agent-xyz12", agentLabels, "Running",
+		workloadmeta.OrchestratorContainer{ID: "agent-id", Name: "agent"},
+		workloadmeta.OrchestratorContainer{ID: "trace-agent-id", Name: "trace-agent"},
+	)
+	readyAgent      = container("agent-id", true, workloadmeta.ContainerHealthHealthy)
+	readyTraceAgent = container("trace-agent-id", true, workloadmeta.ContainerHealthHealthy)
 )
 
 func TestHostAliasesPayload(t *testing.T) {
@@ -104,14 +136,33 @@ func TestHostAliasesNoneBesidesHostname(t *testing.T) {
 	assert.Equal(t, defaultHostAliasesEarly, roundToEarly(next), "the schedule continues")
 }
 
+func TestHostAliasesWithoutHostname(t *testing.T) {
+	sender, s := newTestHostAliasesSender(t, &fakeHostAliasesEnv{aliases: []string{"i-0123456789abcdef0"}})
+	// As in sidecar mode
+	sender.hostname, _ = hostnameinterface.NewMock("")
+
+	sender.collect(context.Background())
+	s.AssertNotCalled(t, "SendHostMetadata", mock.Anything)
+}
+
 func TestHostAliasesKubernetes(t *testing.T) {
 	aliases := []string{"i-0123456789abcdef0"}
 
 	t.Run("waits for workloadmeta to list the pods of the node", func(t *testing.T) {
-		sender, s := newTestHostAliasesSender(t, &fakeHostAliasesEnv{kubernetes: true, aliases: aliases})
+		env := &fakeHostAliasesEnv{kubernetes: true, aliases: aliases}
+		sender, s := newTestHostAliasesSender(t, env)
+		payloads := expectPayload(s)
 
-		assert.Equal(t, hostAliasesPodsRetry, sender.collect(context.Background()))
-		s.AssertNotCalled(t, "SendHostMetadata", mock.Anything)
+		for range hostAliasesPodsWarnAfter + 1 {
+			assert.Equal(t, hostAliasesPodsRetry, sender.collect(context.Background()))
+		}
+		assert.Empty(t, *payloads)
+		assert.Equal(t, hostAliasesPodsWarnAfter+1, sender.podsWaits)
+
+		env.pods = []*workloadmeta.KubernetesPod{ddotPod}
+		sender.collect(context.Background())
+		assert.Len(t, *payloads, 1)
+		assert.Zero(t, sender.podsWaits)
 	})
 
 	t.Run("sends without a core Agent on the node", func(t *testing.T) {
@@ -123,7 +174,12 @@ func TestHostAliasesKubernetes(t *testing.T) {
 	})
 
 	t.Run("leaves the host to a core Agent on the node", func(t *testing.T) {
-		sender, s := newTestHostAliasesSender(t, &fakeHostAliasesEnv{kubernetes: true, pods: []*workloadmeta.KubernetesPod{ddotPod, agentPod}, aliases: aliases})
+		sender, s := newTestHostAliasesSender(t, &fakeHostAliasesEnv{
+			kubernetes: true,
+			pods:       []*workloadmeta.KubernetesPod{ddotPod, agentPod},
+			containers: containers(readyAgent, readyTraceAgent),
+			aliases:    aliases,
+		})
 
 		next := sender.collect(context.Background())
 
@@ -131,26 +187,71 @@ func TestHostAliasesKubernetes(t *testing.T) {
 		assert.Equal(t, defaultHostAliasesEarly, roundToEarly(next), "checks again on the regular schedule")
 	})
 
-	t.Run("ignores a core Agent pod that isn't running", func(t *testing.T) {
-		pending := pod("datadog-agent-xyz12", agentPod.Labels, "Pending")
-		sender, s := newTestHostAliasesSender(t, &fakeHostAliasesEnv{kubernetes: true, pods: []*workloadmeta.KubernetesPod{ddotPod, pending}, aliases: aliases})
-		payloads := expectPayload(s)
+	t.Run("only needs the agent container to be ready", func(t *testing.T) {
+		sender, s := newTestHostAliasesSender(t, &fakeHostAliasesEnv{
+			kubernetes: true,
+			pods:       []*workloadmeta.KubernetesPod{ddotPod, agentPod},
+			containers: containers(readyAgent, container("trace-agent-id", false, workloadmeta.ContainerHealthUnhealthy)),
+			aliases:    aliases,
+		})
 
 		sender.collect(context.Background())
-		assert.Len(t, *payloads, 1)
+		s.AssertNotCalled(t, "SendHostMetadata", mock.Anything)
 	})
 
-	t.Run("needs the Datadog label, not just the generic component one", func(t *testing.T) {
-		other := pod("other-agent", map[string]string{"app.kubernetes.io/component": "agent"}, "Running")
-		sender, s := newTestHostAliasesSender(t, &fakeHostAliasesEnv{kubernetes: true, pods: []*workloadmeta.KubernetesPod{ddotPod, other}, aliases: aliases})
-		payloads := expectPayload(s)
+	for name, tt := range map[string]struct {
+		pod        *workloadmeta.KubernetesPod
+		containers map[string]*workloadmeta.Container
+	}{
+		"ignores a core Agent pod that isn't running": {
+			pod:        pod("datadog-agent-xyz12", agentLabels, "Pending", agentPod.Containers...),
+			containers: containers(readyAgent, readyTraceAgent),
+		},
+		"ignores a core Agent whose agent container isn't ready": {
+			pod:        agentPod,
+			containers: containers(container("agent-id", true, workloadmeta.ContainerHealthUnhealthy), readyTraceAgent),
+		},
+		"ignores a core Agent whose agent container crash-loops": {
+			pod:        agentPod,
+			containers: containers(container("agent-id", false, workloadmeta.ContainerHealthUnhealthy), readyTraceAgent),
+		},
+		"ignores a core Agent whose agent container hasn't started": {
+			pod: pod("datadog-agent-xyz12", agentLabels, "Running",
+				workloadmeta.OrchestratorContainer{Name: "agent"},
+				workloadmeta.OrchestratorContainer{ID: "trace-agent-id", Name: "trace-agent"},
+			),
+			containers: containers(readyTraceAgent),
+		},
+		"ignores a core Agent whose agent container workloadmeta doesn't know": {
+			pod:        agentPod,
+			containers: containers(readyTraceAgent),
+		},
+		"needs the Datadog label, not just the generic component one": {
+			pod:        pod("other-agent", map[string]string{"app.kubernetes.io/component": "agent"}, "Running", agentPod.Containers...),
+			containers: containers(readyAgent, readyTraceAgent),
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			sender, s := newTestHostAliasesSender(t, &fakeHostAliasesEnv{
+				kubernetes: true,
+				pods:       []*workloadmeta.KubernetesPod{ddotPod, tt.pod},
+				containers: tt.containers,
+				aliases:    aliases,
+			})
+			payloads := expectPayload(s)
 
-		sender.collect(context.Background())
-		assert.Len(t, *payloads, 1)
-	})
+			sender.collect(context.Background())
+			assert.Len(t, *payloads, 1)
+		})
+	}
 
 	t.Run("sends again once the core Agent pod is gone", func(t *testing.T) {
-		env := &fakeHostAliasesEnv{kubernetes: true, pods: []*workloadmeta.KubernetesPod{ddotPod, agentPod}, aliases: aliases}
+		env := &fakeHostAliasesEnv{
+			kubernetes: true,
+			pods:       []*workloadmeta.KubernetesPod{ddotPod, agentPod},
+			containers: containers(readyAgent, readyTraceAgent),
+			aliases:    aliases,
+		}
 		sender, s := newTestHostAliasesSender(t, env)
 		payloads := expectPayload(s)
 
@@ -158,6 +259,24 @@ func TestHostAliasesKubernetes(t *testing.T) {
 		assert.Empty(t, *payloads)
 
 		env.pods = []*workloadmeta.KubernetesPod{ddotPod}
+		sender.collect(context.Background())
+		assert.Len(t, *payloads, 1)
+	})
+
+	t.Run("sends again once the agent container is no longer ready", func(t *testing.T) {
+		env := &fakeHostAliasesEnv{
+			kubernetes: true,
+			pods:       []*workloadmeta.KubernetesPod{ddotPod, agentPod},
+			containers: containers(readyAgent, readyTraceAgent),
+			aliases:    aliases,
+		}
+		sender, s := newTestHostAliasesSender(t, env)
+		payloads := expectPayload(s)
+
+		sender.collect(context.Background())
+		assert.Empty(t, *payloads)
+
+		env.containers = containers(container("agent-id", false, workloadmeta.ContainerHealthUnhealthy), readyTraceAgent)
 		sender.collect(context.Background())
 		assert.Len(t, *payloads, 1)
 	})
@@ -175,6 +294,49 @@ func TestHostAliasesSchedule(t *testing.T) {
 		assert.InDelta(t, want, intervals[i], float64(want)*hostAliasesJitter, "interval %d", i)
 		assert.LessOrEqual(t, intervals[i], defaultHostAliasesInterval, "interval %d", i)
 	}
+}
+
+func TestHostAliasesLifecycle(t *testing.T) {
+	t.Run("sends at startup, then on the schedule", func(t *testing.T) {
+		sender, s := newTestHostAliasesSender(t, &fakeHostAliasesEnv{aliases: []string{"i-0123456789abcdef0"}})
+		payloads := expectPayload(s)
+
+		synctest.Test(t, func(t *testing.T) {
+			sender.start()
+			synctest.Wait()
+			assert.Len(t, *payloads, 1, "at startup")
+
+			// The early interval is 5 minutes, with 20% jitter.
+			time.Sleep(3 * time.Minute)
+			synctest.Wait()
+			assert.Len(t, *payloads, 1, "before the early interval")
+			time.Sleep(4 * time.Minute)
+			synctest.Wait()
+			assert.Len(t, *payloads, 2, "after the early interval")
+
+			sender.stop()
+		})
+	})
+
+	t.Run("stops during a collection without sending", func(t *testing.T) {
+		sender, s := newTestHostAliasesSender(t, &fakeHostAliasesEnv{})
+		sender.getHostAliases = func(ctx context.Context) []string {
+			<-ctx.Done()
+			return []string{"i-0123456789abcdef0"}
+		}
+
+		synctest.Test(t, func(t *testing.T) {
+			sender.start()
+			synctest.Wait() // until the cloud providers' lookup blocks
+			sender.stop()
+		})
+		s.AssertNotCalled(t, "SendHostMetadata", mock.Anything)
+	})
+
+	t.Run("stop without start", func(t *testing.T) {
+		sender, _ := newTestHostAliasesSender(t, &fakeHostAliasesEnv{})
+		sender.stop()
+	})
 }
 
 func TestHostAliasesIntervals(t *testing.T) {
@@ -248,13 +410,19 @@ func TestStart_StandaloneMode_HostAliases(t *testing.T) {
 	}
 
 	t.Run("enabled", func(t *testing.T) {
+		cloud := cloudHostAliases
+		t.Cleanup(func() { cloudHostAliases = cloud })
+		cloudHostAliases = func(context.Context) []string { return []string{"i-0123456789abcdef0"} }
 		ext, s := newExtension(t, true)
-		// The sender asks the real cloud providers for aliases, which CI
-		// runners on a cloud may have.
-		s.On("SendHostMetadata", mock.Anything).Return(nil).Maybe()
+		sent := make(chan struct{})
+		s.On("SendHostMetadata", mock.Anything).Run(func(mock.Arguments) { close(sent) }).Return(nil).Once()
 
 		require.NoError(t, ext.Start(context.Background(), nil))
-		assert.NotNil(t, ext.hostAliases)
+		select {
+		case <-sent:
+		case <-time.After(10 * time.Second):
+			assert.Fail(t, "no host aliases sent at startup")
+		}
 		require.NoError(t, ext.Shutdown(context.Background()))
 	})
 

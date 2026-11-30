@@ -123,10 +123,10 @@ The extension sends a host metadata payload (`/intake/`) with the otel-agent's h
 
 The payload carries nothing else: no system information, Agent version, or host tags. The backend keeps one alias set per host and replaces it with each host metadata payload, and it overwrites each metadata field with the latest value it receives, whichever agent sent it. Restricting the payload to the hostname and aliases, which every otel-agent on a node computes the same way, keeps several otel-agents on one node (e.g. a daemonset pod and a cluster or gateway collector) from overwriting each other.
 
-- **Schedule:** like the core Agent's host metadata: at startup, then 5, 15, and every 30 minutes, adjustable with `metadata_interval` or the `host` entry of `metadata_providers`.
-- **Core Agent on the same Kubernetes node:** the extension sends nothing while workloadmeta lists a running pod on the node with the `agent.datadoghq.com/component: agent` label, which the Datadog Helm chart and Operator set on node Agent pods. That Agent sends the host's aliases with its full host metadata, and a second sender would make the host's alias set flip between the two payloads. On Kubernetes, the extension also waits for workloadmeta to list the node's pods before its first payload.
-- **Nothing to tie:** the extension sends nothing when no alias differs from the hostname, e.g. outside any cloud provider, or when the hostname is the instance ID itself.
-- Disabled by `enable_metadata_collection: false`, in the extension config or in datadog.yaml (`DD_ENABLE_METADATA_COLLECTION=false`).
+- **Schedule:** like the core Agent's host metadata: at startup, then 5, 15, and every 30 minutes. The extension's `metadata_interval` sets the steady-state interval, in seconds, and takes precedence over the `host` entry of `metadata_providers` in datadog.yaml. Values outside 60 to 14400 are ignored, with an error log.
+- **Core Agent on the same Kubernetes node:** the extension sends nothing while workloadmeta lists a running pod on the node with the `agent.datadoghq.com/component: agent` label, which the Datadog Helm chart and Operator set on node Agent pods, and with a running and ready `agent` container. That Agent sends the host's aliases with its full host metadata, and a second sender would make the host's alias set flip between the two payloads. This relies on that Agent reporting the same hostname as the otel-agent, to the same Datadog organization: give them the same `hostname` setting if one is set. On Kubernetes, the extension also waits for workloadmeta to list the node's pods before its first payload, and warns after 5 minutes without any.
+- **Nothing to tie:** the extension sends nothing when no alias differs from the hostname, e.g. outside any cloud provider, or when the hostname is the instance ID itself, and when the otel-agent has no hostname, as in sidecar mode (e.g. on Fargate).
+- Disabled by `enable_metadata_collection: false`. The `DD_ENABLE_METADATA_COLLECTION` environment variable takes precedence over the extension's setting, which takes precedence over datadog.yaml's: with `enable_metadata_collection: true` in the extension, `false` in datadog.yaml has no effect.
 
 ## Configuration
 
@@ -355,7 +355,7 @@ DD_OTEL_STANDALONE=true ./bin/otel-agent/otel-agent \
 - **First:** Ensure `DD_OTEL_STANDALONE=true` is set
 - Host aliases are only sent in standalone mode, and not when `enable_metadata_collection` is false
 - Check the logs for "Not sending host aliases" (the reason follows) or "Unable to send host aliases"
-- With debug logs, "Sending host aliases" lists the aliases sent
+- With debug logs (`log_level: debug`), "Sending host aliases" lists the aliases sent, and "No <provider> Host Alias" explains why a cloud provider gave none
 
 ### Secrets Not Resolving
 - **First:** Ensure `DD_OTEL_STANDALONE=true` is set
