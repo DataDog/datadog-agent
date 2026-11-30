@@ -709,7 +709,7 @@ func TestProcessKueueWorkloadEvents(t *testing.T) {
 		},
 	})
 
-	snapshot := srv.metadata.kueueWorkloads
+	snapshot := srv.kueueWorkloads
 	entry := snapshot["team-a/job-sample"]
 	assert.Equal(t, "team-a", entry.namespace)
 	assert.Equal(t, "job-sample", entry.name)
@@ -744,7 +744,7 @@ func TestProcessKueueWorkloadEvents(t *testing.T) {
 		},
 	})
 
-	assert.Empty(t, srv.metadata.kueueWorkloads)
+	assert.Empty(t, srv.kueueWorkloads)
 }
 
 func TestComputeKueueWorkloadDiff(t *testing.T) {
@@ -1044,7 +1044,7 @@ func kueueWorkloadKeys(snapshot map[string]kueueWorkloadEntry) []string {
 	return keys
 }
 
-func TestKueueWorkloadsPerNode(t *testing.T) {
+func TestKueueWorkloadsScopedToNodeOfPods(t *testing.T) {
 	srv := NewKubeMetadataStreamServer(nil, nil)
 	srv.kueueEnabled = true
 	srv.processWmetaEvents([]workloadmeta.Event{
@@ -1193,7 +1193,7 @@ func TestStreamKubeMetadata_KAIPodGroupsOnHistoryResync(t *testing.T) {
 	assert.Equal(t, "queue-c", update.KaiPodGroups[0].Queue)
 }
 
-func TestStreamKubeMetadata_KueueWorkloadsPerNode(t *testing.T) {
+func TestStreamKubeMetadata_KueueWorkloadsScopedToNode(t *testing.T) {
 	srv := NewKubeMetadataStreamServer(controllers.GetGlobalMetaBundleStore(), nil)
 	srv.kueueEnabled = true
 	srv.processWmetaEvents([]workloadmeta.Event{
@@ -1209,7 +1209,8 @@ func TestStreamKubeMetadata_KueueWorkloadsPerNode(t *testing.T) {
 	require.Len(t, initial.KueueWorkloads, 1, "the full state only has the node's Workloads")
 	assert.Equal(t, "local", initial.KueueWorkloads[0].Name)
 
-	// Another node's Workload is not sent: the next response is the node's own.
+	// Another node's Workload is not sent: the next response only has the
+	// node's own.
 	srv.processWmetaEvents([]workloadmeta.Event{testNamedKueueWorkloadEvent(workloadmeta.EventTypeSet, "team-a", "remote", "queue-b")})
 	srv.processWmetaEvents([]workloadmeta.Event{testNamedKueueWorkloadEvent(workloadmeta.EventTypeSet, "team-a", "local", "queue-b")})
 	update := next()
@@ -1218,13 +1219,100 @@ func TestStreamKubeMetadata_KueueWorkloadsPerNode(t *testing.T) {
 	assert.Equal(t, "local", update.KueueWorkloads[0].Name)
 	assert.Equal(t, "queue-b", update.KueueWorkloads[0].Queue)
 
-	// A Workload that the node has no pod of yet is not sent, and is once a pod
-	// of the node references it.
+	// A Workload is sent once a pod of the node references it.
 	srv.processWmetaEvents([]workloadmeta.Event{testKueuePodEvent(workloadmeta.EventTypeSet, "p3", "team-a", "node1", "remote", false)})
 	update = next()
 	assert.False(t, update.IsFullState)
 	require.Len(t, update.KueueWorkloads, 1)
 	assert.Equal(t, "remote", update.KueueWorkloads[0].Name)
+
+	// Deleting a Workload reaches the node as an UNSET.
+	srv.processWmetaEvents([]workloadmeta.Event{testNamedKueueWorkloadEvent(workloadmeta.EventTypeUnset, "team-a", "local", "")})
+	update = next()
+	assert.False(t, update.IsFullState)
+	require.Len(t, update.KueueWorkloads, 1)
+	assert.Equal(t, "local", update.KueueWorkloads[0].Name)
+	assert.Equal(t, pb.KubeMetadataEventType_UNSET, update.KueueWorkloads[0].Type)
+}
+
+func TestStreamKubeMetadata_KueueDisabledSendsNoWorkloads(t *testing.T) {
+	srv := NewKubeMetadataStreamServer(controllers.GetGlobalMetaBundleStore(), nil)
+	require.False(t, srv.kueueEnabled)
+	srv.processWmetaEvents([]workloadmeta.Event{
+		testNamedKueueWorkloadEvent(workloadmeta.EventTypeSet, "team-a", "local", "queue-a"),
+		testKueuePodEvent(workloadmeta.EventTypeSet, "p1", "team-a", "node1", "local", false),
+	})
+	assert.Empty(t, srv.buildNodeMetadataState("node1").kueueWorkloads)
+	assert.Empty(t, srv.pods, "pods are not indexed when Kueue is disabled")
+
+	next := startTestStream(t, srv, "node1", nil)
+	initial := next()
+	assert.True(t, initial.IsFullState)
+	assert.Empty(t, initial.KueueWorkloads)
+}
+
+func TestStreamKubeMetadata_KueueNodeConnectsBeforeItsPodsAreIndexed(t *testing.T) {
+	srv := NewKubeMetadataStreamServer(controllers.GetGlobalMetaBundleStore(), nil)
+	srv.kueueEnabled = true
+	srv.processWmetaEvents([]workloadmeta.Event{testNamedKueueWorkloadEvent(workloadmeta.EventTypeSet, "team-a", "job", "queue-a")})
+
+	next := startTestStream(t, srv, "node1", nil)
+	initial := next()
+	assert.True(t, initial.IsFullState)
+	assert.Empty(t, initial.KueueWorkloads, "the node has no indexed pods yet")
+
+	// Once its pods are indexed, the node converges to the full set.
+	srv.processWmetaEvents([]workloadmeta.Event{testKueuePodEvent(workloadmeta.EventTypeSet, "p1", "team-a", "node1", "job", false)})
+	update := next()
+	assert.False(t, update.IsFullState)
+	require.Len(t, update.KueueWorkloads, 1)
+	assert.Equal(t, "job", update.KueueWorkloads[0].Name)
+	assert.Equal(t, pb.KubeMetadataEventType_SET, update.KueueWorkloads[0].Type)
+}
+
+func TestStreamKubeMetadata_KueuePodMoveUpdatesBothNodes(t *testing.T) {
+	srv := NewKubeMetadataStreamServer(controllers.GetGlobalMetaBundleStore(), nil)
+	srv.kueueEnabled = true
+	srv.processWmetaEvents([]workloadmeta.Event{
+		testNamedKueueWorkloadEvent(workloadmeta.EventTypeSet, "team-a", "job", "queue-a"),
+		testKueuePodEvent(workloadmeta.EventTypeSet, "p1", "team-a", "node1", "job", false),
+	})
+	nextNode1 := startTestStream(t, srv, "node1", nil)
+	nextNode2 := startTestStream(t, srv, "node2", nil)
+	initial := nextNode1()
+	require.Len(t, initial.KueueWorkloads, 1)
+	assert.Empty(t, nextNode2().KueueWorkloads)
+
+	srv.processWmetaEvents([]workloadmeta.Event{testKueuePodEvent(workloadmeta.EventTypeSet, "p1", "team-a", "node2", "job", false)})
+
+	removed := nextNode1()
+	assert.False(t, removed.IsFullState)
+	require.Len(t, removed.KueueWorkloads, 1)
+	assert.Equal(t, "job", removed.KueueWorkloads[0].Name)
+	assert.Equal(t, pb.KubeMetadataEventType_UNSET, removed.KueueWorkloads[0].Type)
+
+	added := nextNode2()
+	assert.False(t, added.IsFullState)
+	require.Len(t, added.KueueWorkloads, 1)
+	assert.Equal(t, "job", added.KueueWorkloads[0].Name)
+	assert.Equal(t, pb.KubeMetadataEventType_SET, added.KueueWorkloads[0].Type)
+}
+
+func TestKueueIdenticalWorkloadUpdateDoesNotBumpNodeState(t *testing.T) {
+	srv := NewKubeMetadataStreamServer(nil, nil)
+	srv.kueueEnabled = true
+	srv.processWmetaEvents([]workloadmeta.Event{
+		testNamedKueueWorkloadEvent(workloadmeta.EventTypeSet, "team-a", "job", "queue-a"),
+		testKueuePodEvent(workloadmeta.EventTypeSet, "p1", "team-a", "node1", "job", false),
+	})
+	srv.subscribeToNamespaceEvents("node1")
+	version := srv.nodeStateVersions["node1"]
+
+	srv.processWmetaEvents([]workloadmeta.Event{testNamedKueueWorkloadEvent(workloadmeta.EventTypeSet, "team-a", "job", "queue-a")})
+	assert.Equal(t, version, srv.nodeStateVersions["node1"], "an identical Workload does not change the node state")
+
+	srv.processWmetaEvents([]workloadmeta.Event{testNamedKueueWorkloadEvent(workloadmeta.EventTypeSet, "team-a", "job", "queue-b")})
+	assert.Greater(t, srv.nodeStateVersions["node1"], version, "a changed Workload does")
 }
 
 // TestStartAutoscalers checks that the workloadmeta subscription includes
@@ -1921,7 +2009,7 @@ func startTestStream(t *testing.T, srv *KubeMetadataStreamServer, nodeName strin
 	}
 }
 
-func TestStreamKueueWorkloadsPerNodeByPodUID(t *testing.T) {
+func TestStreamKueueWorkloadsScopedToNodeByPodUID(t *testing.T) {
 	for _, workloadFirst := range []bool{false, true} {
 		t.Run("workloadFirst="+strconv.FormatBool(workloadFirst), func(t *testing.T) {
 			wmeta := fxutil.Test[workloadmetamock.Mock](t, fx.Options(
@@ -2015,7 +2103,7 @@ func TestStreamKueueWorkloadsPerNodeByPodUID(t *testing.T) {
 	}
 }
 
-func TestKueueWorkloadsPerNodeExplicitReferences(t *testing.T) {
+func TestKueueWorkloadsScopedToNodeByExplicitReferences(t *testing.T) {
 	for _, tt := range []struct {
 		name        string
 		labels      map[string]string
