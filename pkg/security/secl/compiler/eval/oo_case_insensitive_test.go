@@ -334,6 +334,9 @@ func TestCaseInsensitiveExtension(t *testing.T) {
 		{value: "txt", input: ".exe", expected: false},
 		// resolved extensions keep their dot, an input without one doesn't match
 		{value: "txt", input: "txt", expected: false},
+		// an empty value is the extension of the files without one
+		{value: "", input: "", expected: true},
+		{value: "", input: ".txt", expected: false},
 	} {
 		input := test.input
 		field := &StringEvaluator{
