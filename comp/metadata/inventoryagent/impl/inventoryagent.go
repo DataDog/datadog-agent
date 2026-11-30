@@ -37,6 +37,7 @@ import (
 	"github.com/DataDog/datadog-agent/pkg/config/fetcher/tracers"
 	"github.com/DataDog/datadog-agent/pkg/config/model"
 	"github.com/DataDog/datadog-agent/pkg/fips"
+	pkgremoteflags "github.com/DataDog/datadog-agent/pkg/remoteflags"
 	"github.com/DataDog/datadog-agent/pkg/serializer"
 	"github.com/DataDog/datadog-agent/pkg/serializer/marshaler"
 	ecsmeta "github.com/DataDog/datadog-agent/pkg/util/ecs/metadata"
@@ -88,6 +89,8 @@ type Provides struct {
 	FlareProvider        flaretypes.Provider
 	StatusHeaderProvider status.HeaderInformationProvider
 	Endpoint             api.AgentEndpointProvider
+	// Subscriber registers the remote flag handler dropping full_configuration.
+	Subscriber pkgremoteflags.RemoteFlagSubscriber `group:"remoteFlagSubscriber"`
 }
 
 // NewComponent creates a new inventoryagent component
@@ -114,6 +117,7 @@ func NewComponent(deps Requires) Provides {
 		FlareProvider:        ia.FlareProvider(),
 		StatusHeaderProvider: status.NewHeaderInformationProvider(ia),
 		Endpoint:             api.NewAgentEndpointProvider(ia.writePayloadAsJSON, "/metadata/inventory-agent", "GET"),
+		Subscriber:           newFullConfigFlagHandler(deps.Config, deps.Log),
 	}
 }
 
@@ -453,13 +457,8 @@ func (ia *inventoryagent) refreshMetadata() {
 }
 
 func (ia *inventoryagent) writePayloadAsJSON(w http.ResponseWriter, _ *http.Request) {
-	data, err := ia.GetAsJSON()
-	if err != nil {
-		httputils.SetJSONError(w, err, 500)
-		return
-	}
 	// Scrub by key name, as the flare does, so that sensitive fields such as the secret hashes are not exposed
-	scrubbed, err := scrubber.ScrubJSON(data)
+	scrubbed, err := ia.GetAsScrubbedJSON()
 	if err != nil {
 		httputils.SetJSONError(w, err, 500)
 		return
