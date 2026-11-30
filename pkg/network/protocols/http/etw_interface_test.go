@@ -171,7 +171,10 @@ func setupTests() []testDef {
 	return td
 }
 
-const etwTransactionIdleTimeout = 60 * time.Second
+const (
+	etwTransactionIdleTimeout = 60 * time.Second
+	etwWarmupPath             = "/etw2079"
+)
 
 // collectETWTransactions bounds the wait for missing events. Only relevant
 // transactions reset the idle timer, so unrelated traffic cannot hide a stall.
@@ -341,7 +344,7 @@ func waitForETWReady(etw *EtwInterface) error {
 	go func() {
 		defer close(done)
 		for {
-			req, err := nethttp.NewRequestWithContext(ctx, nethttp.MethodGet, "http://127.0.0.1:80/", nil)
+			req, err := nethttp.NewRequestWithContext(ctx, nethttp.MethodGet, "http://127.0.0.1:80"+etwWarmupPath, nil)
 			if err != nil {
 				return
 			}
@@ -376,23 +379,107 @@ ready:
 	cancel()
 	<-done
 
+	return drainETWWarmupTransactions(etw.DataChannel)
+}
+
+func drainETWWarmupTransactions(data <-chan []WinHttpTransaction) error {
 	idle := time.NewTimer(5 * time.Second)
 	defer idle.Stop()
 	deadline := time.NewTimer(15 * time.Second)
 	defer deadline.Stop()
+	var pathBuffer [len(etwWarmupPath) + 1]byte
 	for {
 		select {
-		case _, ok := <-etw.DataChannel:
+		case transactions, ok := <-data:
 			if !ok {
 				return errors.New("ETW transaction channel closed while draining warmup")
 			}
-			idle.Reset(5 * time.Second)
+			// ETW includes host-wide traffic. Only our warmup path should
+			// extend the drain; a busy host need not become completely quiet.
+			for _, transaction := range transactions {
+				path, fullPath := computePath(pathBuffer[:], transaction.RequestFragment)
+				if fullPath && string(path) == etwWarmupPath {
+					idle.Reset(5 * time.Second)
+					break
+				}
+			}
 		case <-idle.C:
 			return nil
 		case <-deadline.C:
 			return errors.New("ETW warmup transactions did not drain")
 		}
 	}
+}
+
+func TestDrainETWWarmupTransactions(t *testing.T) {
+	warmup := WinHttpTransaction{RequestFragment: []byte(" " + etwWarmupPath + " ")}
+	tests := []struct {
+		name         string
+		transactions []WinHttpTransaction
+		batches      int
+		elapsed      time.Duration
+		wantError    bool
+	}{
+		{
+			name: "background traffic does not extend drain",
+			transactions: []WinHttpTransaction{
+				{RequestFragment: []byte(" / ")},
+				{RequestFragment: []byte(" " + etwWarmupPath + "-other ")},
+				{RequestFragment: []byte(" " + etwWarmupPath)},
+			},
+			batches: 10,
+			elapsed: 5 * time.Second,
+		},
+		{
+			name:         "warmup traffic extends drain",
+			transactions: []WinHttpTransaction{warmup},
+			batches:      2,
+			elapsed:      11 * time.Second,
+		},
+		{
+			name:         "warmup never settles",
+			transactions: []WinHttpTransaction{warmup},
+			batches:      10,
+			elapsed:      15 * time.Second,
+			wantError:    true,
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				data := make(chan []WinHttpTransaction)
+				stop := make(chan struct{})
+				go func() {
+					for range test.batches {
+						select {
+						case <-stop:
+							return
+						case <-time.After(3 * time.Second):
+						}
+						select {
+						case data <- test.transactions:
+						case <-stop:
+							return
+						}
+					}
+				}()
+				defer close(stop)
+				start := time.Now()
+				err := drainETWWarmupTransactions(data)
+				if test.wantError {
+					require.ErrorContains(t, err, "warmup transactions did not drain")
+				} else {
+					require.NoError(t, err)
+				}
+				require.Equal(t, test.elapsed, time.Since(start))
+			})
+		})
+	}
+	t.Run("closed channel", func(t *testing.T) {
+		data := make(chan []WinHttpTransaction)
+		close(data)
+		require.ErrorContains(t, drainETWWarmupTransactions(data), "channel closed")
+	})
 }
 
 func TestEtwTransactions(t *testing.T) {
