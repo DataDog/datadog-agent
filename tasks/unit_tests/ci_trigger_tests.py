@@ -565,5 +565,91 @@ class TestTrigger(unittest.TestCase):
         self.assertEqual(doc["started"][0]["role"], "selected")
 
 
+KMT_PIPELINE = {
+    ".gitlab-ci.yml": (
+        "build:\n  script: [true]\n"
+        "kmt_setup_env_sysprobe_x64:\n  needs: [build]\n"
+        "upload_sysprobe_tests_x64:\n  needs: [build]\n"
+        "kmt_run_sysprobe_tests_x64:\n  needs: [kmt_setup_env_sysprobe_x64, upload_sysprobe_tests_x64]\n"
+        "kmt_sysprobe_cleanup_x64:\n  when: always\n"
+        "  needs: [kmt_setup_env_sysprobe_x64, kmt_run_sysprobe_tests_x64, upload_sysprobe_tests_x64]\n"
+        "kmt_sysprobe_cleanup_x64_manual:\n  when: manual\n  needs: []\n"
+        "new-e2e-ssi-gke-init:\n  needs: [build]\n  variables: {E2E_INIT_ONLY: 'true'}\n"
+        "new-e2e-ssi-gke:\n  needs: [new-e2e-ssi-gke-init]\n"
+    ),
+}
+
+
+class TestProvisioning(unittest.TestCase):
+    config = load_config(KMT_PIPELINE)
+
+    def test_provisioning_jobs(self):
+        trigger = Trigger(FakeClient([snapshot()]), self.config, [])
+        self.assertTrue(trigger.provisions("kmt_setup_env_sysprobe_x64"))
+        self.assertTrue(trigger.provisions("new-e2e-ssi-gke-init"))
+        self.assertFalse(trigger.provisions("upload_sysprobe_tests_x64"))
+
+    def test_no_wait_does_not_provision(self):
+        client = FakeClient(
+            [
+                snapshot(
+                    manual=["kmt_setup_env_sysprobe_x64", "upload_sysprobe_tests_x64", "new-e2e-ssi-gke-init"],
+                    executed=[("build", "SUCCESS")],
+                )
+            ]
+        )
+        trigger = Trigger(
+            client,
+            self.config,
+            [Selector("job", "kmt_run_*"), Selector("job", "new-e2e-ssi-gke")],
+            start_provisioning=False,
+        )
+        run(trigger, client, wait=False)
+        self.assertEqual(client.played, ["upload_sysprobe_tests_x64"])
+        self.assertIn("provisions infrastructure", trigger.targets[0].reason)
+        self.assertEqual(trigger.exit_code(), ExitCode.PENDING)
+
+    def test_timeout_cleans_up_abandoned_environment(self):
+        client = FakeClient(
+            [
+                snapshot(
+                    manual=["kmt_setup_env_sysprobe_x64", "kmt_sysprobe_cleanup_x64_manual"],
+                    executed=[("build", "SUCCESS"), ("upload_sysprobe_tests_x64", "RUNNING")],
+                ),
+                snapshot(
+                    manual=["kmt_sysprobe_cleanup_x64_manual"],
+                    executed=[("build", "SUCCESS"), ("upload_sysprobe_tests_x64", "RUNNING")],
+                ),
+            ]
+        )
+        trigger = Trigger(client, self.config, [Selector("job", "kmt_run_*")])
+        run(trigger, client, rounds=3)
+        self.assertEqual(client.played, ["kmt_setup_env_sysprobe_x64", "kmt_sysprobe_cleanup_x64_manual"])
+        self.assertEqual([j.role for j in trigger.started], ["dependency", "cleanup"])
+        self.assertEqual(trigger.exit_code(), ExitCode.PENDING)
+
+    def test_no_cleanup_when_a_started_job_uses_it(self):
+        client = FakeClient(
+            [
+                snapshot(
+                    manual=["kmt_setup_env_sysprobe_x64", "kmt_sysprobe_cleanup_x64_manual"],
+                    executed=[("build", "SUCCESS"), ("upload_sysprobe_tests_x64", "SUCCESS")],
+                ),
+                snapshot(
+                    manual=["kmt_run_sysprobe_tests_x64: [a]", "kmt_sysprobe_cleanup_x64_manual"],
+                    executed=[
+                        ("build", "SUCCESS"),
+                        ("upload_sysprobe_tests_x64", "SUCCESS"),
+                        ("kmt_setup_env_sysprobe_x64", "SUCCESS"),
+                    ],
+                ),
+            ]
+        )
+        trigger = Trigger(client, self.config, [Selector("job", "kmt_run_*")])
+        run(trigger, client)
+        self.assertEqual(client.played, ["kmt_setup_env_sysprobe_x64", "kmt_run_sysprobe_tests_x64: [a]"])
+        self.assertEqual(trigger.exit_code(), ExitCode.OK)
+
+
 if __name__ == "__main__":
     unittest.main()
