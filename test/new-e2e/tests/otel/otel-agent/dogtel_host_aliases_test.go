@@ -6,10 +6,12 @@
 package otelagent
 
 import (
+	"context"
 	"encoding/json"
 	"maps"
 	"regexp"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/stretchr/testify/assert"
@@ -53,28 +55,44 @@ func (s *dogtelNodefilterTestSuite) TestDogtelHostAliases() {
 	}, 3*time.Minute, 10*time.Second)
 }
 
-// TestDogtelLeavesHostAliasesToCoreAgent checks that the otel-agent sends no
-// host aliases while the core Agent, whose pod the Datadog Helm chart labels
-// agent.datadoghq.com/component=agent, runs on the same node: that Agent sends
-// them with its full host metadata, and the backend would replace one alias
-// set with the other.
-func (s *dogtelCoexistTestSuite) TestDogtelLeavesHostAliasesToCoreAgent() {
-	otelAgentStarted := containerStartedAt(s, getPodByAppLabel(s, "datadog", s.Env().Agent.LinuxNodeAgent.LabelSelectors["app"]), "otel-agent")
-	coreAgentStarted := containerStartedAt(s, getPodByAppLabel(s, coreAgentNamespace, coreAgentPodLabel), "agent")
-	// The otel-agent may send host aliases before it sees the core Agent pod,
-	// at the latest a sending interval (1 minute, with jitter) after both
-	// started, plus the time workloadmeta takes to list the pod.
-	since := maxTime(otelAgentStarted, coreAgentStarted).Add(2 * time.Minute)
-	// Wait for two more sending intervals, which would bring host aliases if
-	// the otel-agent sent them.
-	until := since.Add(2 * time.Minute)
+// Logged by the otel-agent when it starts leaving the host aliases to the core
+// Agent, and when it stops.
+const (
+	leavesHostAliasesLog = "Not sending host aliases: the core Agent pod"
+	takesHostAliasesLog  = "no longer runs on this node, or isn't ready: sending host aliases"
+)
 
+// TestDogtelLeavesHostAliasesToCoreAgent checks that the otel-agent detects
+// the core Agent on its node, whose pod the Datadog Helm chart labels
+// agent.datadoghq.com/component=agent, and then sends no host aliases: that
+// Agent sends them with its full host metadata, and the backend would replace
+// one alias set with the other.
+func (s *dogtelCoexistTestSuite) TestDogtelLeavesHostAliasesToCoreAgent() {
+	otelAgentPod := getPodByAppLabel(s, "datadog", s.Env().Agent.LinuxNodeAgent.LabelSelectors["app"])
+
+	var detected time.Time
 	require.EventuallyWithT(s.T(), func(c *assert.CollectT) {
-		payloads, err := intakePayloads(s)
+		logs, err := containerLogs(s, otelAgentPod, "otel-agent")
 		require.NoError(c, err)
-		assert.True(c, slices.ContainsFunc(payloads, isCoreAgentHostMetadata), "no host metadata from the core Agent among the /intake/ payloads with the keys %v", payloadKeys(payloads))
+		lines := linesWith(logs, leavesHostAliasesLog)
+		require.NotEmpty(c, lines, "the otel-agent hasn't logged %q yet", leavesHostAliasesLog)
+		detected, err = logTime(lines[0])
+		require.NoError(c, err)
+	}, 5*time.Minute, 10*time.Second)
+
+	// Host aliases the otel-agent sent before it detected the core Agent can
+	// still reach fakeintake shortly after.
+	since := detected.Add(30 * time.Second)
+	// Wait for two more sending intervals (1 minute in dogtel-standalone.yml),
+	// which would bring host aliases if the otel-agent sent them.
+	until := since.Add(2 * time.Minute)
+	require.EventuallyWithT(s.T(), func(c *assert.CollectT) {
 		assert.True(c, time.Now().After(until), "waiting until %s for the otel-agent to have had two chances to send host aliases", until.Format(time.RFC3339))
-	}, 7*time.Minute, 15*time.Second)
+	}, time.Until(until)+time.Minute, 15*time.Second)
+
+	logs, err := containerLogs(s, otelAgentPod, "otel-agent")
+	require.NoError(s.T(), err)
+	assert.Empty(s.T(), linesWith(logs, takesHostAliasesLog), "the otel-agent stopped leaving the host aliases to the core Agent")
 
 	payloads, err := intakePayloads(s)
 	require.NoError(s.T(), err)
@@ -87,6 +105,21 @@ func (s *dogtelCoexistTestSuite) TestDogtelLeavesHostAliasesToCoreAgent() {
 	assert.Empty(s.T(), sent, "the otel-agent sent host aliases after %s although the core Agent runs on its node", since.Format(time.RFC3339))
 }
 
+// containerLogs returns the logs of containerName in pod so far, each line
+// prefixed with the time the kubelet received it.
+func containerLogs(s utils.OTelTestSuite, pod corev1.Pod, containerName string) (string, error) {
+	logs, err := s.Env().KubernetesCluster.Client().CoreV1().Pods(pod.Namespace).
+		GetLogs(pod.Name, &corev1.PodLogOptions{Container: containerName, Timestamps: true}).
+		DoRaw(context.Background())
+	return string(logs), err
+}
+
+// logTime returns the time the kubelet prefixes a line of containerLogs with.
+func logTime(line string) (time.Time, error) {
+	timestamp, _, _ := strings.Cut(line, " ")
+	return time.Parse(time.RFC3339Nano, timestamp)
+}
+
 // intakePayload is a JSON payload fakeintake received on /intake/, where the
 // Agent posts host metadata and events alike.
 type intakePayload struct {
@@ -94,6 +127,8 @@ type intakePayload struct {
 	fields   map[string]json.RawMessage
 }
 
+// intakePayloads returns the JSON objects fakeintake received on /intake/,
+// skipping any other payload.
 func intakePayloads(s utils.OTelTestSuite) ([]intakePayload, error) {
 	raw, err := s.Env().FakeIntake.Client().GetRawPayloads("/intake/")
 	if err != nil {
@@ -103,11 +138,11 @@ func intakePayloads(s utils.OTelTestSuite) ([]intakePayload, error) {
 	for _, p := range raw {
 		inflated, err := aggregator.Inflate(p.Data, p.Encoding)
 		if err != nil {
-			return nil, err
+			continue
 		}
 		var fields map[string]json.RawMessage
-		if err := json.Unmarshal(inflated, &fields); err != nil {
-			return nil, err
+		if json.Unmarshal(inflated, &fields) != nil {
+			continue
 		}
 		payloads = append(payloads, intakePayload{received: p.Timestamp, fields: fields})
 	}
@@ -148,13 +183,6 @@ func hostAliasesPayloads(payloads []intakePayload) []hostAliasesPayload {
 	return found
 }
 
-// isCoreAgentHostMetadata reports whether p is the core Agent's host metadata.
-func isCoreAgentHostMetadata(p intakePayload) bool {
-	_, hasVersion := p.fields["agentVersion"]
-	_, hasMeta := p.fields["meta"]
-	return hasVersion && hasMeta
-}
-
 // hasKeys reports whether the keys of m are exactly keys.
 func hasKeys(m map[string]json.RawMessage, keys ...string) bool {
 	return len(m) == len(keys) && !slices.ContainsFunc(keys, func(k string) bool {
@@ -170,23 +198,4 @@ func payloadKeys(payloads []intakePayload) [][]string {
 		keys = append(keys, slices.Sorted(maps.Keys(p.fields)))
 	}
 	return keys
-}
-
-// containerStartedAt returns when containerName of pod last started running.
-func containerStartedAt(s utils.OTelTestSuite, pod corev1.Pod, containerName string) time.Time {
-	for _, cs := range pod.Status.ContainerStatuses {
-		if cs.Name == containerName {
-			require.NotNil(s.T(), cs.State.Running, "container %s of pod %s isn't running", containerName, pod.Name)
-			return cs.State.Running.StartedAt.Time
-		}
-	}
-	require.Failf(s.T(), "container not found", "container %s not found in pod %s", containerName, pod.Name)
-	return time.Time{}
-}
-
-func maxTime(a, b time.Time) time.Time {
-	if a.After(b) {
-		return a
-	}
-	return b
 }
