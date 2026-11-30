@@ -52,15 +52,16 @@ RELEASE_SLOTS = {
     "B": ("anchor", f"datadog/agent:{ANCHOR_VERSION}"),
     "C": ("main", "datadog/agent-dev:nightly-main-py3"),
 }
-# The lab's own builds (--variants=lab) and its load generator, in the lab ECR; the lab's refs/default.txt.
-# CNM_PERF_LAB_LOADGEN_IMAGE, or a loadgen line in --refs, overrides the load generator.
+# The lab's own builds (--variants=lab), in the lab ECR. The load generator is resolved at run time from
+# LOADGEN_TAG in the lab ECR; CNM_PERF_LAB_LOADGEN_IMAGE, or a loadgen line in --refs, overrides it.
 LAB_ECR = f"{ACCOUNT}.dkr.ecr.{REGION}.amazonaws.com/cnm-perf-lab"
 LAB_REFS = {
     "A": f"{LAB_ECR}/agent@sha256:3928bea01c0581bbafe4e42d6c28df9579501df94335fb5af01ce8f08f15561d",
     "B": f"{LAB_ECR}/agent@sha256:d67753211104c0d433968e3a626ad5096bec22295c1ef760c5a09d82501f16d2",
     "C": f"{LAB_ECR}/agent@sha256:23448392a5c25828a09b2e0db9ff9c3e671b7eb1b155499441750bc56abfc00c",
 }
-LAB_LOADGEN = f"{LAB_ECR}/loadgen@sha256:0afc7810c25aa1f845f7a34a3a384d4cf0508639017dffb829b5226c547e04f3"
+LOADGEN_REPO = "cnm-perf-lab/loadgen"
+LOADGEN_TAG = "latest"
 
 
 class _Aws:
@@ -228,12 +229,12 @@ def _is_pinned(ref: str) -> bool:
     return re.search(r"@sha256:[0-9a-f]{64}$", ref) is not None
 
 
-def _variant_refs(variants: str, refs: str | None) -> tuple[dict[str, tuple[str, str, str]], str]:
-    """Variant -> (role, ref as given, pinned ref), and the load generator image.
+def _variant_refs(variants: str, refs: str | None) -> tuple[dict[str, tuple[str, str, str]], str | None]:
+    """Variant -> (role, ref as given, pinned ref), and the load generator image if one is given.
 
     --refs lists "<variant> <image ref>" lines (variant A, B, C or loadgen) over the lab's own builds.
     """
-    loadgen = os.environ.get("CNM_PERF_LAB_LOADGEN_IMAGE") or LAB_LOADGEN
+    loadgen = os.environ.get("CNM_PERF_LAB_LOADGEN_IMAGE") or None
     if variants == "release" and not refs:
         resolved = _release_refs()
     else:
@@ -251,11 +252,24 @@ def _variant_refs(variants: str, refs: str | None) -> tuple[dict[str, tuple[str,
             else:
                 raise Exit(f"bad line in {refs}: {line!r}", code=2)
     unpinned = [ref for _, _, ref in resolved.values() if not _is_pinned(ref)]
-    if not _is_pinned(loadgen):
+    if loadgen is not None and not _is_pinned(loadgen):
         unpinned.append(loadgen)
     if unpinned:
         raise Exit(f"images must be pinned by digest (repo@sha256:...): {', '.join(unpinned)}", code=2)
     return resolved, loadgen
+
+
+def _latest_loadgen(aws: _Aws) -> str:
+    """The load generator image LOADGEN_TAG points at, pinned by digest."""
+    try:
+        details = aws.client("ecr").describe_images(repositoryName=LOADGEN_REPO, imageIds=[{"imageTag": LOADGEN_TAG}])[
+            "imageDetails"
+        ]
+    except Exception as e:
+        raise Exit(f"can't resolve {LOADGEN_REPO}:{LOADGEN_TAG}: {e}", code=2) from e
+    if not details:
+        raise Exit(f"{LOADGEN_REPO}:{LOADGEN_TAG} not found", code=2)
+    return f"{LAB_ECR}/loadgen@{details[0]['imageDigest']}"
 
 
 def _message(
@@ -436,6 +450,9 @@ def run(
     env_name = f"cnm-{run_id}"
 
     resolved, loadgen = _variant_refs(variants, refs)
+    aws = _Aws()
+    if loadgen is None:
+        loadgen = _latest_loadgen(aws)
     Path("cnm-perf-lab-refs.txt").write_text(
         "".join(f"{v} {pinned}\n" for v, (_, _, pinned) in resolved.items()) + f"loadgen {loadgen}\n"
     )
@@ -443,7 +460,6 @@ def run(
     # The net_dev_queue program check only holds for the lab's own builds
     msg = _message(env_name, run_id, resolved, loadgen, mode, check_ndq=variants == "lab" and not refs)
 
-    aws = _Aws()
     staging_key = os.environ.get("CNM_PERF_LAB_STAGING_API_KEY")
     if staging_key:
         aws.client("secretsmanager").put_secret_value(

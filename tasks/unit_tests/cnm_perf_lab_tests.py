@@ -94,6 +94,18 @@ def _expect_secret(aws, key):
     )
 
 
+LOADGEN_DIGEST = "sha256:" + "c" * 64
+LOADGEN = f"{lab.LAB_ECR}/loadgen@{LOADGEN_DIGEST}"
+
+
+def _expect_loadgen(aws, details=None):
+    aws.stub("ecr").add_response(
+        "describe_images",
+        {"imageDetails": [{"imageDigest": LOADGEN_DIGEST}] if details is None else details},
+        {"repositoryName": lab.LOADGEN_REPO, "imageIds": [{"imageTag": lab.LOADGEN_TAG}]},
+    )
+
+
 def _expect_send(aws):
     aws.stub("sqs").add_response("send_message", {"MessageId": "m-1"}, {"QueueUrl": lab.QUEUE_URL, "MessageBody": ANY})
 
@@ -165,7 +177,7 @@ class TestMessage(_InTempDir):
     REFS = {"A": ("ga", "datadog/agent:7.86.0", f"datadog/agent@{DIGEST}")}
 
     def test_fields_match_the_contract(self):
-        msg = lab._message(ENV, "42", self.REFS, lab.LAB_LOADGEN, "smoke", check_ndq=False)
+        msg = lab._message(ENV, "42", self.REFS, LOADGEN, "smoke", check_ndq=False)
         self.assertLessEqual(set(msg), MESSAGE_FIELDS)
         self.assertEqual((msg["env_type"], msg["os"], msg["action"]), ("cnm_perf", "linux", "compare-up"))
         self.assertEqual(msg["variants"], {"A": f"datadog/agent@{DIGEST}"})
@@ -176,6 +188,7 @@ class TestMessage(_InTempDir):
     def test_release_variants_skip_the_ndq_check_and_lab_variants_keep_it(self):
         for variants, check_ndq in (("release", False), ("lab", True)):
             aws = _FakeAws()
+            _expect_loadgen(aws)
             _expect_send(aws)
             with (
                 patch.object(lab, "_Aws", return_value=aws),
@@ -188,7 +201,7 @@ class TestMessage(_InTempDir):
                 lab.run(MockContext(), variants=variants)
             (msg,) = aws.sent()
             self.assertEqual(msg["check_ndq"], check_ndq, variants)
-            self.assertEqual(msg["loadgen_image"], lab.LAB_LOADGEN)
+            self.assertEqual(msg["loadgen_image"], LOADGEN)
             self.assertEqual(msg["env_name"], ENV)
             self.assertEqual(msg["run_id"], "42")
 
@@ -206,6 +219,32 @@ class TestMessage(_InTempDir):
             lab._variant_refs("lab", "refs.txt")
         with patch.dict(os.environ, {"CNM_PERF_LAB_LOADGEN_IMAGE": "loadgen:latest"}), self.assertRaises(Exit):
             lab._variant_refs("lab", None)
+
+
+class TestLoadgen(_InTempDir):
+    def test_resolves_the_tag_to_a_digest(self):
+        aws = _FakeAws()
+        _expect_loadgen(aws)
+        self.assertEqual(lab._latest_loadgen(aws), LOADGEN)
+        aws.assert_done()
+
+    def test_missing_tag_stops_the_run(self):
+        aws = _FakeAws()
+        _expect_loadgen(aws, details=[])
+        with self.assertRaises(Exit):
+            lab._latest_loadgen(aws)
+
+    def test_ecr_error_stops_the_run(self):
+        aws = _FakeAws()
+        aws.stub("ecr").add_client_error("describe_images", "ImageNotFoundException")
+        with self.assertRaises(Exit):
+            lab._latest_loadgen(aws)
+
+    def test_override_skips_ecr(self):
+        pinned = f"{lab.LAB_ECR}/loadgen@sha256:" + "d" * 64
+        with patch.dict(os.environ, {"CNM_PERF_LAB_LOADGEN_IMAGE": pinned}):
+            _, loadgen = lab._variant_refs("lab", None)
+        self.assertEqual(loadgen, pinned)
 
 
 class TestWait(_InTempDir):
@@ -332,6 +371,7 @@ class TestRun(_InTempDir):
         with (
             patch.object(lab, "_Aws", return_value=aws),
             patch.object(lab, "_release_refs", return_value=self.REFS),
+            patch.object(lab, "_latest_loadgen", return_value=LOADGEN),
             patch.dict(os.environ, {"CI_JOB_ID": "42", **(env or {})}),
             contextlib.redirect_stdout(io.StringIO()),
         ):
