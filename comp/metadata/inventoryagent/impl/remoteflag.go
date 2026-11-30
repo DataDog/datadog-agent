@@ -52,7 +52,9 @@ func (h *fullConfigFlagHandler) FlagName() pkgremoteflags.FlagName {
 func (h *fullConfigFlagHandler) OnChange(drop pkgremoteflags.FlagValue) error {
 	switch source := h.conf.GetSource(fullConfigurationSetting); source {
 	case model.SourceDefault, model.SourceAgentRuntime:
-		h.conf.Set(fullConfigurationSetting, !bool(drop), model.SourceAgentRuntime)
+		enabled := !bool(drop)
+		h.log.Infof("Remote flag %s: setting %s to %t", flagDropFullConfiguration, fullConfigurationSetting, enabled)
+		h.conf.Set(fullConfigurationSetting, enabled, model.SourceAgentRuntime)
 	default:
 		h.log.Infof("Remote flag %s: not applied, %s is set by %s", flagDropFullConfiguration, fullConfigurationSetting, source)
 	}
