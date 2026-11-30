@@ -20,7 +20,9 @@ cnm-perf-lab:
   # A full run (both tracer modes, Latin square) takes about 3 h; the runner's own limits stop it by 6 h
   timeout: 6h 30m
   interruptible: false
-  # A retry would start a second multi-hour run
+  # Runs share the lab's staging-key secret, which each job blanks when it ends, so they queue rather than
+  # overlap. A retry would start a second multi-hour run.
+  resource_group: cnm-perf-lab
   retry: 0
   id_tokens:
     # A job's own id_tokens replace the default ones: keep the CI identities token.
