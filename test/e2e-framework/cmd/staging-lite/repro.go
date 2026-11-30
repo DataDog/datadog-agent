@@ -125,7 +125,6 @@ func cmdRepro(args []string) (err error) {
 	only := fs.String("only", "", "Run only the `bad` or the `good` variant")
 	agentVersion := fs.String("agent-version", "", "With --only, the Agent version to run instead of the scenario's (e.g. a fix candidate)")
 	keep := fs.Bool("keep", false, "Keep an environment of a costly flavor (e.g. big-cpu) running after the run, instead of destroying it")
-	fs.DurationVar(&soakDuration, "soak", soakDuration, "How long soak scenarios (e.g. otel-agent-malloc-arenas) measure each variant")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}

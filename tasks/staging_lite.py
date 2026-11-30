@@ -157,7 +157,6 @@ def repro(ctx, scenario, name="", flags="", rebuild=False):
     Example:
         dda inv staging-lite.repro --scenario ad-short-lived-pod-logs
         dda inv staging-lite.repro --scenario ad-short-lived-pod-logs --flags="--only bad --agent-version 7.86.1"
-        dda inv staging-lite.repro --scenario otel-agent-malloc-arenas --flags="--soak 30m"   # needs a big-cpu environment
     """
     _run(ctx, "repro", name, f"--scenario {shlex.quote(scenario)} {flags}", rebuild)
 

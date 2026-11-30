@@ -9,7 +9,7 @@ Pulumi: the other commands load the state file `up` wrote and talk to the cluste
 Agent with the <<<repo("test/e2e-framework/testing/installers/kubernetes/helm", "Helm installer")>>>.
 
 /// note
-This is a prototype. Its workloads reproduce four past regressions, see [Reproducing regressions](#reproducing-regressions).
+This is a prototype. Its workloads reproduce three past regressions, see [Reproducing regressions](#reproducing-regressions).
 ///
 
 ## Prerequisites
@@ -81,11 +81,13 @@ same machine for everyone:
 
 ```bash
 dda inv staging-lite.up --flavor big-cpu --dddev
-dda inv staging-lite.repro --scenario otel-agent-malloc-arenas     # finds the big-cpu environment on its own
+dda inv staging-lite.deploy --name staging-lite-big-cpu --flags="--agent-image registry.datadoghq.com/agent:<tag>"
 ```
 
 `repro` refuses an environment of another flavor than the scenario's, with the `up` command to run. A `big-cpu` environment
-is destroyed at the end of a `repro`, unless `--flags="--keep"`. `--flags="--instance-type …"` on `up` stays
+is destroyed at the end of a `repro`, unless `--flags="--keep"`; one created for manual validation stays until
+`dda inv staging-lite.down --flavor big-cpu`, so destroy it when done. Performance regressions are caught in CI by
+the [EKS benchmark](benchmarkeks/index.md) and the SMP regression detector: staging-lite is for looking at them. `--flags="--instance-type …"` on `up` stays
 available for one-off experiments.
 
 There is no `arm64` flavor yet: it needs a kind AMI for arm64, which `resources/aws/platforms.json` doesn't have
@@ -154,7 +156,6 @@ dda inv staging-lite.repro --name my-sbx --scenario ad-short-lived-pod-logs --fl
 | `ad-short-lived-pod-logs` | 7.85.3 → 7.85.4 | No Cluster Agent, 60 short-lived pods with an annotation for a container they don't have, each deleted 5s after it ends; every pod's log line must reach fakeintake | `dropped N event(s) after` |
 | `trace-agent-container-env` | 7.85.0 + chart 3.269.0 → 7.85.2 + chart 3.269.1 | `DD_APM_IGNORE_RESOURCES` set on the trace-agent container only; traces for that resource must not reach fakeintake | `local env-var layer disabled` |
 | `ad-kubelet-host-template-var` | 7.86.0-rc.2 → 7.86.0 | An `http_check` annotation using `%%env_DD_KUBERNETES_KUBELET_HOST%%`, next to a control one; both must report metrics | `envvar DD_KUBERNETES_KUBELET_HOST is not allowed in check configs` |
-| `otel-agent-malloc-arenas` (`big-cpu`, soak) | 7.86.0-rc.3-fips-full → 7.86.0-fips-full | DDOT in the Agent pod, steady OTLP metrics and traces; otel-agent's anonymous memory, sampled every minute for `--soak` (default 40m), must not grow more than 60 MB after a 5-minute warm-up | none: the memory curve is the evidence |
 
 Measured results:
 

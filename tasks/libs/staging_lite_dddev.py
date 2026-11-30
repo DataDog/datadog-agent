@@ -81,12 +81,19 @@ def delete_api_key(ctx, state_dir: str, name: str) -> None:
     info = json.loads(path.read_text())
     try:
         _api(ctx, "DELETE", f"/api/v2/api_keys/{info['id']}")
+        print(f"Deleted the dddev API key {info['name']}")
     except Exit as e:
-        # Already deleted, e.g. from the dddev UI: nothing left to do but forget it.
-        if "returned 404" not in str(e):
+        if "returned 403" in str(e):
+            # dddev lets most roles create API keys, but only some delete them: leave it to someone who can,
+            # rather than failing every later command on it.
+            print(
+                f"Your dddev role can't delete API keys: delete {info['name']} in "
+                f"{DDDEV_URL}/organization-settings/api-keys?id={info['id']}, or ask a dddev admin to."
+            )
+        # A 404 means it was already deleted, e.g. from the dddev UI: nothing left to do but forget it.
+        elif "returned 404" not in str(e):
             raise
     path.unlink()
-    print(f"Deleted the dddev API key {info['name']}")
 
 
 def _dashboard_definition() -> dict:
