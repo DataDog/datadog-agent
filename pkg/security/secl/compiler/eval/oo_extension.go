@@ -9,7 +9,7 @@ import "strings"
 
 var (
 	extensionSanitizer = func(kind FieldValueType, pattern string) (string, error) {
-		if kind == RegexpValueType || strings.HasPrefix(pattern, ".") {
+		if kind == RegexpValueType || pattern == "" || strings.HasPrefix(pattern, ".") {
 			return pattern, nil
 		}
 
@@ -17,7 +17,8 @@ var (
 	}
 
 	// ExtensionCmp prefixes the rule's extension values with a dot, as resolved
-	// extensions keep theirs, allowing rules to use either ".txt" or "txt".
+	// extensions keep theirs, allowing rules to use either ".txt" or "txt". An
+	// empty value is left as is, the extension of the files without one.
 	ExtensionCmp = &OpOverrides{
 		StringCmpOpts: StringCmpOpts{
 			Sanitize: extensionSanitizer,
