@@ -82,11 +82,12 @@ non-error dependent assertions (such as `assert.NotNil` or `assert.Len` followed
 by indexing or dereference).
 
 ### Testing: avoid time-dependent tests
-Newly added `time.Sleep` calls in `*_test.go` are checked mechanically by
+Newly added direct `time.Sleep` calls in `*_test.go` are checked mechanically by
 `dda inv linter.ast-grep` (`lint_ast_grep`, with monotone legacy ceilings in
 `internal/tools/ast-grep/allowlists/no-test-time-sleep.json`). Still flag
-ticker-based waits or helper-hidden sleeps in tests. These are a primary source
-of flakes and slow CI. Two patterns fix this:
+ticker-based waits, helper-hidden sleeps, or sleeps via aliased/dot `time`
+imports or function values (e.g. `f := time.Sleep`) in tests. These are a
+primary source of flakes and slow CI. Two patterns fix this:
 
 - **`testing/synctest`** (stdlib), preferred for new tests — timers inside a
   `synctest.Test` bubble fire on virtual time, so the code under test keeps
