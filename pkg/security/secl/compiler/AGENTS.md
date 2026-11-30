@@ -20,7 +20,8 @@ source ──parse──▶ AST ──passes──▶ AST ──compile──▶
 - `pass` — the compilation passes, each rewriting in place a copy of the tree:
   the resolution of the identifiers referring to macros and constants, then of
   the names left to fields, then of the matches with a literal to equalities
-  with a pattern. The tree a compiled rule keeps for the analyses (approvers,
+  with a pattern, then of the patterns compared with the glob fields of the
+  model to globs. The tree a compiled rule keeps for the analyses (approvers,
   discarders, partials) is then rewritten in negation normal form and its
   boolean literals folded.
 - `eval` — the evaluators, and their construction from the AST (`compile.go`).
