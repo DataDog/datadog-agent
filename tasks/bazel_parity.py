@@ -8,7 +8,7 @@ import subprocess
 import tempfile
 import time
 from collections import Counter
-from dataclasses import asdict
+from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any
 
@@ -22,9 +22,43 @@ from tasks.libs.package.metadata import read_deb_metadata, read_rpm_metadata
 from tasks.libs.package.size import CENTOS_OS, DEBIAN_OS, extract_package
 from tasks.static_quality_gates.experimental_gates import FileInfo, FileUtilities
 
-PRODUCTS = {'datadog-agent': 'agent'}
+
+@dataclass(frozen=True)
+class Product:
+    package: str
+    bazel_package: str
+    bazel_job: str
+    omnibus_jobs: tuple[str, ...]
+    formats: tuple[str, ...] = ('deb', 'rpm')
+
+    def bazel_targets(self) -> list[str]:
+        return [f'{self.bazel_package}:{BAZEL_TARGETS[package_format]}' for package_format in self.formats]
+
+
+PRODUCTS = {
+    'agent': Product(
+        'datadog-agent',
+        '//packages/agent/linux',
+        bazel_job='bazel:package:linux-amd64',
+        omnibus_jobs=('agent_deb-x64-a7', 'agent_rpm-x64-a7'),
+    ),
+    'iot': Product(
+        'datadog-iot-agent',
+        '//packages/iot',
+        bazel_job='bazel:package:iot:linux-amd64',
+        omnibus_jobs=('iot_agent_deb-x64', 'iot_agent_rpm-x64'),
+    ),
+    'heroku': Product(
+        'datadog-heroku-agent',
+        '//packages/heroku',
+        bazel_job='bazel:package:heroku:linux-amd64',
+        omnibus_jobs=('agent_heroku_deb-x64-a7',),
+        formats=('deb',),
+    ),
+}
 ARCHITECTURES = {'amd64': {'deb': 'amd64', 'rpm': 'x86_64'}}
 FORMATS = {'deb': read_deb_metadata, 'rpm': read_rpm_metadata}
+BAZEL_TARGETS = {'deb': 'debian', 'rpm': 'rpm'}
 LOG_PREFIX = 'BAZEL_PARITY'
 # Derived from file sizes, which legitimately differ between builds: only require a value.
 PRESENCE_ONLY_FIELDS = {'installed-size'}
@@ -221,15 +255,16 @@ def metadata_differs(field: str, old_value: str, new_value: str) -> bool:
 
 def build_report(ctx, omnibus_dir: str, bazel_dir: str, readelf: str) -> dict:
     report: dict[str, Any] = {'packages': [], 'tasks': []}
-    for product in PRODUCTS:
-        for package_format, reader in FORMATS.items():
+    for product in PRODUCTS.values():
+        for package_format in product.formats:
+            reader = FORMATS[package_format]
             for arch in ARCHITECTURES:
-                scope = {'product': product, 'format': package_format, 'arch': arch}
+                scope = {'product': product.package, 'format': package_format, 'arch': arch}
                 package = {**scope}
                 report['packages'].append(package)
                 try:
-                    old = find_packages(omnibus_dir, product, package_format, arch)
-                    new = find_packages(bazel_dir, product, package_format, arch)
+                    old = find_packages(omnibus_dir, product.package, package_format, arch)
+                    new = find_packages(bazel_dir, product.package, package_format, arch)
                     package.update(omnibus=str(old) if old else None, bazel=str(new) if new else None)
                     if old is None or new is None:
                         raise ValueError(f'Missing {"omnibus" if old is None else "Bazel"} package')
