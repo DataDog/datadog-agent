@@ -38,6 +38,11 @@ type spanSink interface {
 	// metric returns the Metrics value of k and whether k is present in Metrics.
 	metric(k string) (float64, bool)
 	setMetric(k string, v float64)
+	// hasMetaStruct returns whether k is present in MetaStruct.
+	hasMetaStruct(k string) bool
+	// setMetaStruct sets the MetaStruct value of k to v, which the sink owns, and removes k from
+	// Meta.
+	setMetaStruct(k string, v []byte)
 
 	setEvents(ptrace.SpanEventSlice)
 	setLinks(ptrace.SpanLinkSlice)
@@ -100,6 +105,19 @@ func (s *pbSpanSink) setMetric(k string, v float64) {
 		s.Metrics = make(map[string]float64)
 	}
 	s.Metrics[k] = v
+}
+
+func (s *pbSpanSink) hasMetaStruct(k string) bool {
+	_, ok := s.MetaStruct[k]
+	return ok
+}
+
+func (s *pbSpanSink) setMetaStruct(k string, v []byte) {
+	if s.MetaStruct == nil {
+		s.MetaStruct = make(map[string][]byte)
+	}
+	s.MetaStruct[k] = v
+	delete(s.Meta, k)
 }
 
 func (s *pbSpanSink) setEvents(events ptrace.SpanEventSlice) {

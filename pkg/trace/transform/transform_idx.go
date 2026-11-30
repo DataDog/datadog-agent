@@ -127,6 +127,9 @@ type promotedMeta struct {
 // the Meta values hidden by a Metrics value in shadowMeta, and the promoted Meta values (which
 // become span fields) in promoted. Metrics with a promoted key are dropped by the pb-to-idx
 // conversion, but their presence is kept in promotedMetrics since the conversion can read it.
+// MetaStruct values take precedence over both Meta and Metrics in the idx span, as in the pb-to-idx
+// conversion. They are kept in metaStruct and only set as bytes attributes by finish, so that the
+// Meta and Metrics reads made during the conversion are not affected by them.
 type idxSpanSink struct {
 	strings *idx.StringTable
 	span    *idx.Span
@@ -143,6 +146,7 @@ type idxSpanSink struct {
 	promoted        [numPromoted]promotedMeta
 	promotedMetrics [numPromoted]bool
 	shadowMeta      map[string]string
+	metaStruct      map[string][]byte
 
 	// The attribute values are allocated from these slabs, rather than one by
 	// one, to save two allocations per attribute.
@@ -290,6 +294,31 @@ func (s *idxSpanSink) setMetric(k string, v float64) {
 	s.span.Attributes[ref] = s.newDoubleValue(v)
 }
 
+func (s *idxSpanSink) hasMetaStruct(k string) bool {
+	_, ok := s.metaStruct[k]
+	return ok
+}
+
+func (s *idxSpanSink) setMetaStruct(k string, v []byte) {
+	if s.metaStruct == nil {
+		s.metaStruct = make(map[string][]byte, 1)
+	}
+	s.metaStruct[k] = v
+	// Remove k from Meta. A Metrics value of k is kept.
+	if i := promotedIndex(k); i >= 0 {
+		s.promoted[i] = promotedMeta{}
+		return
+	}
+	if cur, ok := s.lookup(k); ok {
+		switch cur.Value.(type) {
+		case *idx.AnyValue_StringValueRef:
+			delete(s.span.Attributes, s.lastRef)
+		case *idx.AnyValue_DoubleValue:
+			delete(s.shadowMeta, k)
+		}
+	}
+}
+
 func (s *idxSpanSink) setEvents(events ptrace.SpanEventSlice) {
 	s.span.Events = otelSpanEventsToIdx(events, s.strings)
 }
@@ -342,6 +371,13 @@ func (s *idxSpanSink) finish() *idx.InternalSpan {
 	sp.VersionRef = s.strings.Add(s.promoted[promotedVersion].value)
 	sp.ComponentRef = s.strings.Add(s.promoted[promotedComponent].value)
 	sp.Kind = idxSpanKind(s.promoted[promotedSpanKind].value)
+	for k, v := range s.metaStruct {
+		if promotedIndex(k) >= 0 {
+			// Promoted tags are dropped from the attributes by the pb-to-idx conversion.
+			continue
+		}
+		sp.Attributes[s.strings.Add(k)] = &idx.AnyValue{Value: &idx.AnyValue_BytesValue{BytesValue: v}}
+	}
 	return idx.NewInternalSpan(s.strings, sp)
 }
 

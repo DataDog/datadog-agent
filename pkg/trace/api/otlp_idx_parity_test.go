@@ -1090,6 +1090,22 @@ func handWrittenParityCases() []parityCase {
 		addParitySpan(ss, tid, 1305, 1301, nil, withTimes(parityTS, math.MaxUint64))
 		add("timestamps", rs)
 	}
+	{ // MessagePack structured reports under the MetaStruct keys, and bytes that stay tags.
+		report := []byte{0x81, 0xa8, 't', 'r', 'i', 'g', 'g', 'e', 'r', 's', 0x90}
+		rs := newParityRS(map[string]any{
+			"service.name": "parity-svc", "telemetry.sdk.language": "go",
+			"appsec": "resource fallback", "iast.res": 3, "_dd.stack": []byte{0x81, 0xa1, 'x', 0x01},
+		})
+		ss := addParityScope(rs, "lib", "1.0", nil)
+		tid := parityTraceID(0, 1400)
+		addParitySpan(ss, tid, 1401, 0, map[string]any{
+			"appsec": report, "_dd.stack": report, "iast.res": report, "appsec.events": report,
+			"api.security.x": report, "custom.report": report, "ai_guard": []byte{0x90}, "_llmobs": []byte{0x81},
+			"appsec.event": "true",
+		})
+		addParitySpan(ss, tid, 1402, 1401, map[string]any{"threat_intel": []byte{}})
+		add("structured bytes", rs)
+	}
 	{ // An empty resource with no scope spans, and a scope without spans.
 		add("empty", newParityRS(nil))
 		rs := newParityRS(baseRes)
@@ -1119,6 +1135,7 @@ var parityFuzzKeys = func() []string {
 		"telemetry.sdk.language", "telemetry.sdk.version", "host.name", "datadog.host.name", "_dd.stats_computed",
 		"otel.status_code", "otel.status_description", "otel.library.name", "otel.scope.name",
 		"_dd.span_events.has_exception", "dupcheck.random.a", "a", "a.b", "",
+		"appsec", "appsec.events", "iast.x", "_dd.stack",
 	}
 	keys = append(keys, dupcheck.CorpusAgentKeys...)
 	slices.Sort(keys)
