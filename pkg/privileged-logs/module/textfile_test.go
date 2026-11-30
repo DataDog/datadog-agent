@@ -64,6 +64,12 @@ func TestIsTextFile(t *testing.T) {
 		{"short text file", []byte("short log line\n"), true},
 		{"short japanese file", []byte("ログ収集\n"), true},
 		{"short file with invalid byte", []byte("abc\xffdef"), false},
+		// A partial character at the real end of the file is invalid UTF-8,
+		// not a sample cut.
+		{"short file ending mid-character", []byte("abc\xc3"), false},
+		{"short file ending mid 3-byte character", []byte("ログ\xe3\x81"), false},
+		{"file of exactly sample size ending mid-character", padTo(textSampleSize-1, "\xc3"), false},
+		{"file one byte longer than sample, cut mid-character", padTo(textSampleSize-1, "é"), true},
 	}
 
 	dir := t.TempDir()

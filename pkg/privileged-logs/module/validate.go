@@ -55,18 +55,23 @@ const textSampleSize = 128
 // textSampleSize bytes and checking if they are valid UTF-8.  Note that empty
 // files are considered text files.
 //
-// The sample is a fixed-size prefix, so it can end partway through a
-// multi-byte character (common with CJK text, where most characters are 3
+// When the file is longer than the sample, the sample can end partway through
+// a multi-byte character (common with CJK text, where most characters are 3
 // bytes).  Such a trailing partial character is ignored; invalid bytes anywhere
-// else still make the file count as binary.
+// else still make the file count as binary.  When the whole file fits in the
+// sample, it is validated as is: its last bytes really are the end of the file.
 func isTextFile(file *os.File) bool {
-	buf := make([]byte, textSampleSize)
+	// Read one byte past the sample to tell whether the file continues after it.
+	buf := make([]byte, textSampleSize+1)
 	// ReadAt ensures that the file offset is not modified.
 	n, err := file.ReadAt(buf, 0)
 	if err != nil && err != io.EOF {
 		return false
 	}
-	return utf8.Valid(trimIncompleteRune(buf[:n]))
+	if n <= textSampleSize {
+		return utf8.Valid(buf[:n])
+	}
+	return utf8.Valid(trimIncompleteRune(buf[:textSampleSize]))
 }
 
 // trimIncompleteRune drops a trailing incomplete UTF-8 sequence from b, if any.
