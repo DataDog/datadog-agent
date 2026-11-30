@@ -9,6 +9,7 @@ package rcx509clientimpl
 
 import (
 	"fmt"
+	"sync"
 
 	log "github.com/DataDog/datadog-agent/comp/core/log/def"
 	rcx509client "github.com/DataDog/datadog-agent/comp/remote-config/rcx509client/def"
@@ -21,6 +22,13 @@ const debugServicePingURI = "rc.x509.magic_tunnel.remote_config.v1.DebugService/
 // client. Keeping this boundary injectable lets the component test lifecycle
 // behavior without initializing the native x509 subsystem.
 func NewClientFactory(logger log.Component) rcx509client.ClientFactory {
+	// libdd-rc's handler registry is shared by every client in the process, so
+	// the Debug Ping handler is registered once, by the first client, and
+	// serves every client created after it (e.g. when the org status turns the
+	// client off and on again).
+	var registerPing sync.Once
+	var registerPingErr error
+
 	return func(config rcx509client.ClientConfig) (rcx509client.Client, error) {
 		client, err := rcx509.NewClient(
 			config.URL,
@@ -34,11 +42,16 @@ func NewClientFactory(logger log.Component) rcx509client.ClientFactory {
 		}
 
 		if config.DebugPingEnabled {
-			if err := client.RegisterHandler(debugServicePingURI, newDebugPingHandler(logger)); err != nil {
+			registerPing.Do(func() {
+				registerPingErr = client.RegisterHandler(debugServicePingURI, newDebugPingHandler(logger))
+				if registerPingErr == nil {
+					logger.Info("remote config x509 debug ping handler enabled for manual staging validation")
+				}
+			})
+			if registerPingErr != nil {
 				_ = client.Close()
-				return nil, fmt.Errorf("register x509 debug ping handler: %w", err)
+				return nil, fmt.Errorf("register x509 debug ping handler: %w", registerPingErr)
 			}
-			logger.Info("remote config x509 debug ping handler enabled for manual staging validation")
 		}
 
 		return client, nil

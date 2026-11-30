@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 	"google.golang.org/protobuf/proto"
@@ -18,7 +19,10 @@ import (
 	cfgcomp "github.com/DataDog/datadog-agent/comp/core/config"
 	logmock "github.com/DataDog/datadog-agent/comp/core/log/mock"
 	compdef "github.com/DataDog/datadog-agent/comp/def"
+	rcservice "github.com/DataDog/datadog-agent/comp/remote-config/rcservice/def"
 	rcx509client "github.com/DataDog/datadog-agent/comp/remote-config/rcx509client/def"
+	pbgo "github.com/DataDog/datadog-agent/pkg/proto/pbgo/core"
+	"github.com/DataDog/datadog-agent/pkg/util/option"
 	"github.com/DataDog/datadog-agent/pkg/version"
 	remoteconfigv1 "github.com/DataDog/libdd-rc/ffi-hosts/go/rcproto/magic_tunnel/remote_config"
 )
@@ -55,6 +59,41 @@ func (c *fakeClient) Close() error {
 	return c.closeErr
 }
 
+// waitStarted waits for client's Start to be called.
+func waitStarted(t *testing.T, client *fakeClient) {
+	t.Helper()
+	select {
+	case <-client.started:
+	case <-time.After(5 * time.Second):
+		t.Fatal("client Start was not called")
+	}
+}
+
+// fakeRCService reports a settable org status. Only GetOrgStatus is used by
+// the x509 client.
+type fakeRCService struct {
+	rcservice.Component
+
+	mu     sync.Mutex
+	status *pbgo.OrgStatusResponse
+}
+
+func (s *fakeRCService) GetOrgStatus() *pbgo.OrgStatusResponse {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.status
+}
+
+func (s *fakeRCService) setStatus(status *pbgo.OrgStatusResponse) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.status = status
+}
+
+var orgEnabled = &pbgo.OrgStatusResponse{Enabled: true, Authorized: true}
+
+// newDependencies returns the component's dependencies, with a Remote Config
+// service reporting the org as enabled and the API key as authorized.
 func newDependencies(t *testing.T, overrides map[string]interface{}, factory rcx509client.ClientFactory) (Dependencies, *compdef.TestLifecycle) {
 	t.Helper()
 	lifecycle := compdef.NewTestLifecycle(t)
@@ -62,8 +101,15 @@ func newDependencies(t *testing.T, overrides map[string]interface{}, factory rcx
 		Lifecycle: lifecycle,
 		Config:    cfgcomp.NewMockWithOverrides(t, overrides),
 		Logger:    logmock.New(t),
+		RCService: option.New[rcservice.Component](&fakeRCService{status: orgEnabled}),
 		Factory:   factory,
 	}, lifecycle
+}
+
+// rcServiceOf returns the fake Remote Config service in deps.
+func rcServiceOf(deps Dependencies) *fakeRCService {
+	svc, _ := deps.RCService.Get()
+	return svc.(*fakeRCService)
 }
 
 // TestDisabledByDefault verifies the x509 client stays off with the default
@@ -125,6 +171,10 @@ func TestClientConfigurationAndLifecycle(t *testing.T) {
 	provided := New(deps)
 	require.Equal(t, rcx509client.StateInitialized, provided.Comp.State())
 	lifecycle.AssertHooksNumber(1)
+
+	require.NoError(t, lifecycle.Start(context.Background()))
+	waitStarted(t, client)
+	require.Equal(t, rcx509client.StateRunning, provided.Comp.State())
 	require.Equal(t, "wss://config.example.test/base/path/api/v2/ws", gotConfig.URL)
 	require.Equal(t, appName, gotConfig.AppName)
 	require.Equal(t, version.AgentVersion, gotConfig.Version)
@@ -133,15 +183,8 @@ func TestClientConfigurationAndLifecycle(t *testing.T) {
 	require.IsType(t, &http.Transport{}, gotConfig.HTTPClient.Transport)
 	require.True(t, gotConfig.DebugPingEnabled)
 
-	require.NoError(t, lifecycle.Start(context.Background()))
-	require.Equal(t, rcx509client.StateRunning, provided.Comp.State())
 	require.NoError(t, lifecycle.Stop(context.Background()))
 	require.Equal(t, rcx509client.StateStopped, provided.Comp.State())
-	select {
-	case <-client.started:
-	default:
-		t.Fatal("client Start was not called")
-	}
 }
 
 func TestDebugPingHandler(t *testing.T) {
@@ -183,41 +226,47 @@ func TestPlaintextRequiresExistingRemoteConfigOptIn(t *testing.T) {
 }
 
 func TestPlaintextUsesWebSocketWhenExplicitlyAllowed(t *testing.T) {
-	client := newFakeClient()
-	var gotConfig rcx509client.ClientConfig
 	deps, lifecycle := newDependencies(t, map[string]interface{}{
 		enabledSetting:                   true,
 		"remote_configuration.no_tls":    true,
 		"remote_configuration.rc_dd_url": "http://config.example.test/base",
-	}, func(config rcx509client.ClientConfig) (rcx509client.Client, error) {
-		gotConfig = config
-		return client, nil
+	}, func(rcx509client.ClientConfig) (rcx509client.Client, error) {
+		return newFakeClient(), nil
 	})
 
 	provided := New(deps)
 	require.Equal(t, rcx509client.StateInitialized, provided.Comp.State())
-	require.Equal(t, "ws://config.example.test/base/api/v2/ws", gotConfig.URL)
+	require.Equal(t, "ws://config.example.test/base/api/v2/ws", provided.Comp.(*component).config.URL)
 	lifecycle.AssertHooksNumber(1)
 }
 
-func TestFactoryFailureDoesNotRegisterLifecycle(t *testing.T) {
-	deps, lifecycle := newDependencies(t, map[string]interface{}{enabledSetting: true}, func(rcx509client.ClientConfig) (rcx509client.Client, error) {
-		return nil, errors.New("factory failed")
-	})
+// TestFactoryFailureIsRetried verifies a client that fails to be created, or
+// is nil, is retried on the next check instead of failing the component.
+func TestFactoryFailureIsRetried(t *testing.T) {
+	for _, tt := range []struct {
+		name   string
+		client rcx509client.Client
+		err    error
+	}{
+		{name: "error", err: errors.New("factory failed")},
+		{name: "nil client"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			calls := 0
+			deps, lifecycle := newDependencies(t, map[string]interface{}{enabledSetting: true}, func(rcx509client.ClientConfig) (rcx509client.Client, error) {
+				calls++
+				return tt.client, tt.err
+			})
+			comp := New(deps).Comp.(*component)
+			lifecycle.AssertHooksNumber(1)
 
-	provided := New(deps)
-	require.Equal(t, rcx509client.StateFailed, provided.Comp.State())
-	lifecycle.AssertHooksNumber(0)
-}
-
-func TestNilClientDoesNotRegisterLifecycle(t *testing.T) {
-	deps, lifecycle := newDependencies(t, map[string]interface{}{enabledSetting: true}, func(rcx509client.ClientConfig) (rcx509client.Client, error) {
-		return nil, nil
-	})
-
-	provided := New(deps)
-	require.Equal(t, rcx509client.StateFailed, provided.Comp.State())
-	lifecycle.AssertHooksNumber(0)
+			comp.reconcile()
+			comp.reconcile()
+			require.Equal(t, 2, calls)
+			require.Nil(t, comp.client)
+			require.Equal(t, rcx509client.StateInitialized, comp.State())
+		})
+	}
 }
 
 func TestCloseFailureIsReported(t *testing.T) {
@@ -229,13 +278,9 @@ func TestCloseFailureIsReported(t *testing.T) {
 	provided := New(deps)
 
 	require.NoError(t, lifecycle.Start(context.Background()))
+	waitStarted(t, client)
 	require.ErrorContains(t, lifecycle.Stop(context.Background()), "close failed")
 	require.Equal(t, rcx509client.StateFailed, provided.Comp.State())
-	select {
-	case <-client.started:
-	default:
-		t.Fatal("client Start was not called")
-	}
 }
 
 func TestStopReturnsWhenContextDone(t *testing.T) {
@@ -246,6 +291,7 @@ func TestStopReturnsWhenContextDone(t *testing.T) {
 	})
 	provided := New(deps)
 	require.NoError(t, lifecycle.Start(context.Background()))
+	waitStarted(t, client)
 
 	// Close blocks until closeBlock is closed, so Stop can only return through ctx.
 	ctx, cancel := context.WithCancel(context.Background())
@@ -256,4 +302,84 @@ func TestStopReturnsWhenContextDone(t *testing.T) {
 	// Let the background shutdown finish before the test ends.
 	close(client.closeBlock)
 	provided.Comp.(*component).wg.Wait()
+}
+
+// TestDisabledWithoutRCService verifies the x509 client stays off when the
+// Remote Config service isn't running, since it has no org status to follow.
+func TestDisabledWithoutRCService(t *testing.T) {
+	called := false
+	deps, lifecycle := newDependencies(t, map[string]interface{}{enabledSetting: true}, func(rcx509client.ClientConfig) (rcx509client.Client, error) {
+		called = true
+		return newFakeClient(), nil
+	})
+	deps.RCService = option.None[rcservice.Component]()
+
+	provided := New(deps)
+	require.Equal(t, rcx509client.StateDisabled, provided.Comp.State())
+	require.False(t, called)
+	lifecycle.AssertHooksNumber(0)
+}
+
+// TestNoClientUnlessOrgAllows verifies no client is created until the org
+// status is known, and only while the org is enabled and the key authorized.
+func TestNoClientUnlessOrgAllows(t *testing.T) {
+	for _, tt := range []struct {
+		name   string
+		status *pbgo.OrgStatusResponse
+	}{
+		{name: "unknown", status: nil},
+		{name: "org disabled", status: &pbgo.OrgStatusResponse{Enabled: false, Authorized: true}},
+		{name: "key unauthorized", status: &pbgo.OrgStatusResponse{Enabled: true, Authorized: false}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			called := false
+			deps, _ := newDependencies(t, map[string]interface{}{enabledSetting: true}, func(rcx509client.ClientConfig) (rcx509client.Client, error) {
+				called = true
+				return newFakeClient(), nil
+			})
+			rcServiceOf(deps).setStatus(tt.status)
+			comp := New(deps).Comp.(*component)
+
+			comp.reconcile()
+			require.False(t, called)
+			require.Equal(t, rcx509client.StateInitialized, comp.State())
+		})
+	}
+}
+
+// TestFollowsOrgStatus verifies the client is closed when the org status no
+// longer allows it, and that a new client is created when it does again.
+func TestFollowsOrgStatus(t *testing.T) {
+	var clients []*fakeClient
+	deps, _ := newDependencies(t, map[string]interface{}{enabledSetting: true}, func(rcx509client.ClientConfig) (rcx509client.Client, error) {
+		client := newFakeClient()
+		clients = append(clients, client)
+		return client, nil
+	})
+	rcService := rcServiceOf(deps)
+	comp := New(deps).Comp.(*component)
+
+	comp.reconcile()
+	require.Len(t, clients, 1)
+	waitStarted(t, clients[0])
+	require.Equal(t, rcx509client.StateRunning, comp.State())
+
+	// Unchanged status: the running client is kept.
+	comp.reconcile()
+	require.Len(t, clients, 1)
+
+	rcService.setStatus(&pbgo.OrgStatusResponse{Enabled: false, Authorized: true})
+	comp.reconcile()
+	require.Nil(t, comp.client)
+	<-clients[0].stop // closed
+	require.Equal(t, rcx509client.StateInitialized, comp.State())
+
+	rcService.setStatus(orgEnabled)
+	comp.reconcile()
+	require.Len(t, clients, 2)
+	waitStarted(t, clients[1])
+	require.Equal(t, rcx509client.StateRunning, comp.State())
+
+	// Clean up the running client.
+	require.NoError(t, comp.closeClient(context.Background()))
 }
