@@ -8,10 +8,13 @@ package ssi
 import (
 	"context"
 	"fmt"
+	"maps"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	corev1 "k8s.io/api/core/v1"
 	v1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -213,7 +216,7 @@ func noInjection(container string) func(*corev1.Pod) bool {
 // (AgentPayload.IdxTracerPayloads). The convert-traces feature is enabled by
 // default, so real traffic now lands in IdxTracerPayloads, but checking both
 // keeps the helper correct regardless of the `disable-convert-traces` flag.
-func FindTracesForService(t *testing.T, intake *fakeintake.Client, serviceName string) int {
+func FindTracesForService(t require.TestingT, intake *fakeintake.Client, serviceName string) int {
 	serviceNameTag := "service:" + serviceName
 
 	// containerTagsMatch reports whether the given comma-separated container tags
@@ -246,6 +249,39 @@ func FindTracesForService(t *testing.T, intake *fakeintake.Client, serviceName s
 	}
 
 	return found
+}
+
+// RequireTracesForService fails the test if no tracer payload for serviceName reaches
+// the fake intake within a minute. On failure it logs what the intake received.
+func RequireTracesForService(t *testing.T, intake *fakeintake.Client, serviceName string) {
+	t.Helper()
+	if assert.EventuallyWithT(t, func(c *assert.CollectT) {
+		assert.NotZero(c, FindTracesForService(c, intake, serviceName))
+	}, 1*time.Minute, 10*time.Second, "did not find any traces at intake for DD_SERVICE %s", serviceName) {
+		return
+	}
+	t.Log(describeIntakeTraces(intake))
+	t.FailNow()
+}
+
+// describeIntakeTraces summarizes the tracer payloads at the fake intake as distinct
+// (container ID, _dd.tags.container) pairs.
+func describeIntakeTraces(intake *fakeintake.Client) string {
+	payloads, err := intake.GetTraces()
+	if err != nil {
+		return fmt.Sprintf("fake intake traces: error: %v", err)
+	}
+	seen := map[string]struct{}{}
+	for _, payload := range payloads {
+		for _, tp := range payload.TracerPayloads {
+			seen[fmt.Sprintf("  container_id=%q _dd.tags.container=%q", tp.ContainerID, tp.Tags["_dd.tags.container"])] = struct{}{}
+		}
+		for _, tp := range payload.IdxTracerPayloads {
+			tags, _ := idxStrAttr(tp.Strings, tp.Attributes, "_dd.tags.container")
+			seen[fmt.Sprintf("  container_id=%q _dd.tags.container=%q", idxStr(tp.Strings, tp.ContainerIDRef), tags)] = struct{}{}
+		}
+	}
+	return fmt.Sprintf("fake intake traces: %d payloads, distinct tracer payload origins:\n%s", len(payloads), strings.Join(slices.Sorted(maps.Keys(seen)), "\n"))
 }
 
 // idxStr resolves a string-table reference to its value. Reference 0 is the
