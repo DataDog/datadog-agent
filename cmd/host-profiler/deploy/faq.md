@@ -5,8 +5,6 @@
 - [How does the Host Profiler name services?](#how-does-the-host-profiler-name-services)
 - [Can I deploy the Host Profiler without the Datadog Agent or DDOT?](#can-i-deploy-the-host-profiler-without-the-datadog-agent-or-ddot)
 - [Why isn't host profiling included directly in DDOT?](#why-isnt-host-profiling-included-directly-in-ddot)
-- [How does the Host Profiler relate to OpenTelemetry?](#how-does-the-host-profiler-relate-to-opentelemetry)
-- [What does the Datadog Host Profiler distribution add?](#what-does-the-datadog-host-profiler-distribution-add)
 - [What overhead should I expect?](#what-overhead-should-i-expect)
 - [How do I configure resource requests and limits?](#how-do-i-configure-resource-requests-and-limits)
 - [Do I need debug symbols?](#do-i-need-debug-symbols)
@@ -39,28 +37,6 @@ You can run this Host Profiler DaemonSet alongside other Collector distributions
 Host-wide eBPF profiling requires elevated host access, such as `hostPID: true`, host kernel mounts, and eBPF-related Linux capabilities. Keeping the Host Profiler in a profiling-focused distribution avoids granting that access to a larger general-purpose Collector distribution and reduces the amount of code running with host-level privileges.
 
 This follows the upstream OpenTelemetry approach: the eBPF profiler is packaged as a dedicated distribution rather than being included directly in `otelcol-contrib`.
-
-## How does the Host Profiler relate to OpenTelemetry?
-
-The Host Profiler is built as an OpenTelemetry Collector distribution for host-wide eBPF profiling. It uses the [OpenTelemetry eBPF Profiler](https://github.com/open-telemetry/opentelemetry-ebpf-profiler) and exports profile telemetry to Datadog through OTLP HTTP.
-
-Datadog is a major contributor to the OpenTelemetry profiling ecosystem, including:
-
-- the OTLP Profiles signal, which reached alpha in April 2026. See the [OpenTelemetry profiles alpha announcement](https://opentelemetry.io/blog/2026/profiles-alpha/) and [KubeCon talk](https://youtu.be/TKp2snmgvtQ?si=lhQ-n7lREvPCqF6Y);
-- the [OpenTelemetry eBPF Profiler](https://github.com/open-telemetry/opentelemetry-ebpf-profiler);
-- OpenTelemetry specification work for [process](https://github.com/open-telemetry/opentelemetry-specification/pull/4719) and [thread](https://github.com/open-telemetry/opentelemetry-specification/pull/4947) context sharing, which supports trace-to-profile correlation.
-
-## What does the Datadog Host Profiler distribution add?
-
-The Datadog Host Profiler distribution packages upstream OpenTelemetry profiling components with Datadog integration and tested defaults.
-
-It provides:
-
-- native debug symbol upload to Datadog when symbols are available locally, so native frames for languages such as C, C++, and Rust can be symbolized without a separate CI symbol-upload setup;
-- curated defaults and components for Datadog export and container tagging;
-- a version tested at scale on thousands of hosts for overhead and stability.
-
-The long-term goal is to make these benefits available with upstream OpenTelemetry distributions directly. The Datadog Host Profiler distribution provides them out of the box today.
 
 ## What overhead should I expect?
 
