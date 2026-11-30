@@ -20,6 +20,7 @@ Deploy the Datadog Agent with the Datadog Helm chart version **3.273.0** or late
 datadog:
   hostProfiler:
     enabled: true
+    runAsRoot: false
     image: "registry.datadoghq.com/ddot-ebpf:7.81.0-preview-host-profiler-1.0"
 agents:
   containers:
@@ -55,18 +56,18 @@ After you apply the updated values, Helm rolls out a new Agent DaemonSet revisio
 
 After deploying the Host Profiler, profiles appear on the [Datadog Profiler](https://app.datadoghq.com/profiling) page within a few minutes. If profiles do not appear, see the [Troubleshooting](../troubleshooting.md) guide.
 
-## Running as non-root (optional)
+## Running as root (optional)
 
-By default, the Host Profiler container runs as root. To run it as the `dd-agent` user (UID/GID `100`) instead, set `datadog.hostProfiler.runAsRoot` to `false`:
+The example above runs the Host Profiler as `dd-agent` (UID/GID `100`) by setting `datadog.hostProfiler.runAsRoot` to `false`. To run it as root instead, set it to `true`:
 
 ```yaml
 datadog:
   hostProfiler:
     enabled: true
-    runAsRoot: false
+    runAsRoot: true
 ```
 
-The chart sets `runAsUser`, `runAsGroup`, and `runAsNonRoot` on the host-profiler container and keeps the Linux capabilities the profiler needs.
+In non-root mode, the chart sets `runAsUser`, `runAsGroup`, and `runAsNonRoot` on the host-profiler container and keeps the Linux capabilities the profiler needs.
 
 > [!WARNING]
 > Enabling the Agent IPC Unix socket (`agent_ipc.use_socket: true`) breaks the non-root Host Profiler on Agents earlier than **7.84.0**: the profiler fails to start with a configuration sync error.
