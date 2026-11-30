@@ -47,17 +47,44 @@ func isAllowed(path, allowedPrefix string) bool {
 	return false
 }
 
-// isTextFile checks if the given file is a text file by reading the first 128 bytes
-// and checking if they are valid UTF-8.  Note that empty files are considered
-// text files.
+// textSampleSize is the number of bytes isTextFile reads from the start of a
+// file to decide whether it is text.
+const textSampleSize = 128
+
+// isTextFile checks if the given file is a text file by reading the first
+// textSampleSize bytes and checking if they are valid UTF-8.  Note that empty
+// files are considered text files.
+//
+// The sample is a fixed-size prefix, so it can end partway through a
+// multi-byte character (common with CJK text, where most characters are 3
+// bytes).  Such a trailing partial character is ignored; invalid bytes anywhere
+// else still make the file count as binary.
 func isTextFile(file *os.File) bool {
-	buf := make([]byte, 128)
+	buf := make([]byte, textSampleSize)
 	// ReadAt ensures that the file offset is not modified.
-	_, err := file.ReadAt(buf, 0)
+	n, err := file.ReadAt(buf, 0)
 	if err != nil && err != io.EOF {
 		return false
 	}
-	return utf8.Valid(buf)
+	return utf8.Valid(trimIncompleteRune(buf[:n]))
+}
+
+// trimIncompleteRune drops a trailing incomplete UTF-8 sequence from b, if any.
+// Only the last utf8.UTFMax-1 bytes are considered: anything longer cannot be
+// the start of a valid rune that was cut off.  Bytes that can never start a
+// valid rune are left in place so that utf8.Valid still rejects them.
+func trimIncompleteRune(b []byte) []byte {
+	for i := len(b) - 1; i >= 0 && i >= len(b)-(utf8.UTFMax-1); i-- {
+		if !utf8.RuneStart(b[i]) {
+			// Continuation byte: keep looking for the start of the rune.
+			continue
+		}
+		if !utf8.FullRune(b[i:]) {
+			return b[:i]
+		}
+		return b
+	}
+	return b
 }
 
 func validateAndOpenWithPrefix(path, allowedPrefix string, toctou func()) (*os.File, error) {
