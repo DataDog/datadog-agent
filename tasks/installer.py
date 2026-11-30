@@ -6,7 +6,6 @@ import glob
 import hashlib
 import sys
 from os import getenv, makedirs, path
-from pathlib import PurePosixPath
 
 from invoke import task
 
@@ -16,7 +15,7 @@ from tasks.build_tags import (
 from tasks.flavor import FipsBackend
 from tasks.libs.build.bazel import build_binary_with_bazel
 from tasks.libs.common.go import go_build
-from tasks.libs.common.utils import REPO_PATH, bin_name, get_build_flags
+from tasks.libs.common.utils import REPO_PATH, bin_name, get_build_flags, msgo_embedded_lib_rpath
 from tasks.windows_resources import build_messagetable, build_rc, versioninfo_vars
 
 DIR_BIN = path.join(".", "bin", "installer")
@@ -89,11 +88,7 @@ def build(
     if no_cgo:
         env["CGO_ENABLED"] = "0"
         if fips_backend == FipsBackend.msgo and install_path:
-            rpath = [f"{install_path}/embedded/lib"]  # OpenSSL is dlopen'ed from there at runtime
-            package_path = PurePosixPath(install_path).parent
-            if package_path.parent.name == "datadog-packages":
-                rpath.append(f"{package_path}/stable/embedded/lib")  # OpenSSL is dlopen'ed from there at upgrade time
-            ldflags += f" -r {':'.join(rpath)}"
+            ldflags += f" -r {msgo_embedded_lib_rpath(install_path)}"
     else:
         env["CGO_ENABLED"] = "1"
 

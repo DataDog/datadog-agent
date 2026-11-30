@@ -26,6 +26,14 @@ class TestSecretGenericConnectorBuild(unittest.TestCase):
         ldflags = self._ldflags(go_build, "linux", fips_backend=FipsBackend.msgo, install_path="/custom")
         self.assertIn("-r /custom/embedded/lib", " ".join(ldflags))
 
+    def test_linux_msgo_rpath_in_oci_install_path(self, go_build, _):
+        install_path = "/opt/datadog-packages/datadog-agent/7.99.0-1"
+        ldflags = self._ldflags(go_build, "linux", fips_backend=FipsBackend.msgo, install_path=install_path)
+        self.assertIn(
+            f"-r {install_path}/embedded/lib:/opt/datadog-packages/datadog-agent/stable/embedded/lib",
+            " ".join(ldflags),
+        )
+
     def test_no_rpath_for_other_builds(self, go_build, _):
         for goos, fips_backend in [
             ("linux", FipsBackend.none),

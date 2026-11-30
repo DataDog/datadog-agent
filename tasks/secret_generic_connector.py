@@ -13,7 +13,7 @@ from tasks.flavor import FipsBackend
 from tasks.libs.build.bazel import build_binary_with_bazel
 from tasks.libs.common.constants import CONTAINER_PLATFORM_MAPPING, REPO_PATH
 from tasks.libs.common.go import go_build
-from tasks.libs.common.utils import bin_name, get_build_flags
+from tasks.libs.common.utils import bin_name, get_build_flags, msgo_embedded_lib_rpath
 from tasks.libs.releasing.version import get_version
 from tasks.windows_resources import build_messagetable, build_rc, versioninfo_vars
 
@@ -81,7 +81,7 @@ def build(
 
     target_os = env.get("GOOS") or os.getenv("GOOS") or platform.system().lower()
     if fips_backend == FipsBackend.msgo and target_os == "linux" and install_path:
-        ldflags += f" -r {install_path}/embedded/lib"  # OpenSSL is dlopen'ed from there at runtime
+        ldflags += f" -r {msgo_embedded_lib_rpath(install_path)}"
 
     # gcflags: -l disables inlining to reduce binary size.
     # get_build_flags() only sets gcflags for DELVE/NO_GO_OPT, and both already disable inlining,
