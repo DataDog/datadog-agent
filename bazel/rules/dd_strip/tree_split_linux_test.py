@@ -67,10 +67,14 @@ class TestTreeStripping(unittest.TestCase):
 
     def test_debug_tree_contains_only_dbg_files(self):
         non_dbg_paths = []
-        for dirpath, _dirnames, filenames in self.debug_root.walk():
+        for dirpath, _dirnames, filenames in self.debug_root.walk(on_error=_raise):
             non_dbg_paths.extend([(dirpath / fn) for fn in filenames if not fn.endswith(".dbg")])
 
         self.assertEqual(non_dbg_paths, [], f"Found non-dbg files in debug tree: {non_dbg_paths}")
+
+
+def _raise(exc):
+    raise exc
 
 
 if __name__ == '__main__':

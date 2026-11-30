@@ -70,7 +70,10 @@ def main():
     debug_root = pathlib.Path(args.output_debug)
     objcopy = _make_cmd(args.objcopy)
 
-    for dirpath, dirnames, filenames in root.walk():
+    def _raise(exc):
+        raise exc
+
+    for dirpath, dirnames, filenames in root.walk(on_error=_raise):
         relpath = dirpath.relative_to(root)
         for dir_ in dirnames:
             (stripped_root / relpath / dir_).mkdir()
