@@ -380,6 +380,15 @@ func TestPublisherValidationErrors(t *testing.T) {
 	require.ErrorContains(t, p.Publish(now, []Submission{
 		{Type: TypeGPUDevice, Items: []Resource{nil}, Healthy: true},
 	}, sender), "nil resource")
+	var typedNil *Device
+	err := p.Publish(now, []Submission{
+		{Type: TypeGPUDevice, Items: []Resource{typedNil, Device{Hostname: "host", UUID: testUUID}}, Healthy: true},
+	}, sender)
+	require.ErrorContains(t, err, "nil resource")
+	require.Len(t, sender.payloads, 1, "valid resources in the batch should still be published")
+	ev, fields := decodeEvent(t, sender.payloads[0])
+	require.Equal(t, strings.ToLower(testUUID), ev.Resource.Key)
+	require.Equal(t, ev.Resource.Key, fields["gpu_uuid"])
 	require.ErrorContains(t, p.Publish(now, []Submission{
 		{Type: TypeGPUDevice, Items: []Resource{&stubResource{Type: "gpu_rdma_nic", Key: "nic-1"}}, Healthy: true},
 	}, sender), "has type")

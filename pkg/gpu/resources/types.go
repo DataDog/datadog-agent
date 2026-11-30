@@ -6,7 +6,10 @@
 // Package resources builds and publishes static GPU device inventory to REDAPL.
 package resources
 
-import "strings"
+import (
+	"encoding/json"
+	"strings"
+)
 
 // TypeGPUDevice is the REDAPL generic resource type for physical GPUs.
 const TypeGPUDevice = "gpu_device"
@@ -108,3 +111,10 @@ func (d Device) ResourceType() string { return TypeGPUDevice }
 
 // ResourceKey returns the normalized, globally unique key for a physical GPU.
 func (d Device) ResourceKey() string { return strings.ToLower(d.UUID) }
+
+// MarshalJSON normalizes gpu_uuid so it always matches ResourceKey.
+func (d Device) MarshalJSON() ([]byte, error) {
+	type deviceJSON Device
+	d.UUID = strings.ToLower(d.UUID)
+	return json.Marshal(deviceJSON(d))
+}

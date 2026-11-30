@@ -12,6 +12,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"strings"
 	"time"
 
 	"github.com/DataDog/datadog-agent/pkg/aggregator/sender"
@@ -57,6 +58,9 @@ func (c *Check) publishResources(snd sender.Sender, now time.Time) error {
 	host, err := hostname.Get(context.Background())
 	if err != nil {
 		return fmt.Errorf("GPU resource hostname resolution failed: %w", err)
+	}
+	if strings.TrimSpace(host) == "" {
+		return errors.New("canonical Agent hostname is empty")
 	}
 	devices, err := c.deviceCache.AllPhysicalDevices()
 	if err != nil {

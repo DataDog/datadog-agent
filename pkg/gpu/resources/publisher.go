@@ -11,6 +11,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"reflect"
 	"slices"
 	"strings"
 	"time"
@@ -126,7 +127,7 @@ func (p *Publisher) Publish(now time.Time, subs []Submission, sender Submitter) 
 		}
 		byKey := make(map[string]struct{}, len(sub.Items))
 		for _, item := range sub.Items {
-			if item == nil {
+			if isNilResource(item) {
 				failures = append(failures, fmt.Errorf("%s: nil resource", sub.Type))
 				continue
 			}
@@ -212,6 +213,19 @@ func (p *Publisher) publishResource(now time.Time, id resourceID, item Resource,
 		nextRefresh: now.Add(p.options.RefreshInterval + refreshJitter(id, p.options.RefreshInterval)),
 	}
 	return true, nil
+}
+
+func isNilResource(item Resource) bool {
+	if item == nil {
+		return true
+	}
+	v := reflect.ValueOf(item)
+	switch v.Kind() {
+	case reflect.Pointer, reflect.Interface, reflect.Slice, reflect.Map, reflect.Func, reflect.Chan:
+		return v.IsNil()
+	default:
+		return false
+	}
 }
 
 func refreshJitter(id resourceID, interval time.Duration) time.Duration {
