@@ -20,7 +20,7 @@ import (
 // passes run over it.
 func Compile(node ast.Node, opts *Opts, state *State) (interface{}, ast.Node, ast.Position, error) {
 	pos := node.Position()
-	node, err := pass.Run(node, opts.passes()...)
+	node, err := pass.Run(node, opts.passes(state.model)...)
 	if err != nil {
 		return nil, nil, pos, err
 	}
@@ -331,6 +331,14 @@ func literalToEvaluator(node *ast.Literal) (interface{}, ast.Position, error) {
 		return &StringEvaluator{
 			Value:     ast.StringVal(node.Value),
 			ValueType: PatternValueType,
+			Weight:    PatternWeight,
+			Offset:    node.Pos.Offset,
+		}, node.Pos, nil
+
+	case ast.Glob:
+		return &StringEvaluator{
+			Value:     ast.StringVal(node.Value),
+			ValueType: GlobValueType,
 			Weight:    PatternWeight,
 			Offset:    node.Pos.Offset,
 		}, node.Pos, nil

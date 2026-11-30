@@ -12,185 +12,6 @@ import (
 	"github.com/stretchr/testify/assert"
 )
 
-func TestOPOverrideGlobEquals(t *testing.T) {
-	t.Run("no-match", func(t *testing.T) {
-		a := &StringEvaluator{
-			Value:     "/abc/",
-			ValueType: PatternValueType,
-		}
-
-		b := &StringEvaluator{
-			Field: "field",
-			EvalFnc: func(*Context) string {
-				return "/2/abc/3"
-			},
-		}
-
-		var ctx Context
-		state := NewState(&testModel{})
-
-		e, err := overridesCmp(GlobCmp).StringEquals(a, b, state)
-		assert.Empty(t, err)
-		assert.False(t, e.Eval(&ctx).(bool))
-
-		e, err = overridesCmp(GlobCmp).StringEquals(b, a, state)
-		assert.Empty(t, err)
-		assert.False(t, e.Eval(&ctx).(bool))
-	})
-
-	t.Run("match", func(t *testing.T) {
-		a := &StringEvaluator{
-			Value:     "*/abc/*",
-			ValueType: PatternValueType,
-		}
-
-		b := &StringEvaluator{
-			Field: "field",
-			EvalFnc: func(*Context) string {
-				return "/2/abc/3"
-			},
-		}
-
-		var ctx Context
-		state := NewState(&testModel{})
-
-		e, err := overridesCmp(GlobCmp).StringEquals(a, b, state)
-		assert.Empty(t, err)
-		assert.True(t, e.Eval(&ctx).(bool))
-
-		e, err = overridesCmp(GlobCmp).StringEquals(b, a, state)
-		assert.Empty(t, err)
-		assert.True(t, e.Eval(&ctx).(bool))
-	})
-}
-
-func TestOPOverrideGlobContains(t *testing.T) {
-	t.Run("no-match", func(t *testing.T) {
-		a := &StringEvaluator{
-			Field: "field",
-			EvalFnc: func(*Context) string {
-				return "/2/abc/3"
-			},
-		}
-
-		var values StringValues
-		values.AppendFieldValue(FieldValue{Value: "/abc/", Type: PatternValueType})
-		values.AppendFieldValue(FieldValue{Value: "abc/*", Type: PatternValueType})
-		values.AppendFieldValue(FieldValue{Value: "*/abc", Type: PatternValueType})
-
-		b := &StringValuesEvaluator{
-			Values: values,
-		}
-
-		var ctx Context
-		state := NewState(&testModel{})
-
-		e, err := overridesCmp(GlobCmp).StringValuesContains(a, b, state)
-		assert.Empty(t, err)
-		assert.False(t, e.Eval(&ctx).(bool))
-	})
-
-	t.Run("match", func(t *testing.T) {
-		a := &StringEvaluator{
-			Field: "field",
-			EvalFnc: func(*Context) string {
-				return "/2/abc/3"
-			},
-		}
-
-		var values StringValues
-		values.AppendFieldValue(FieldValue{Value: "*/abc/*", Type: PatternValueType})
-		values.AppendFieldValue(FieldValue{Value: "abc", Type: PatternValueType})
-
-		b := &StringValuesEvaluator{
-			Values: values,
-		}
-
-		var ctx Context
-		state := NewState(&testModel{})
-
-		e, err := overridesCmp(GlobCmp).StringValuesContains(a, b, state)
-		assert.Empty(t, err)
-		assert.True(t, e.Eval(&ctx).(bool))
-	})
-}
-
-func TestOPOverrideGlobArrayMatches(t *testing.T) {
-	t.Run("no-match", func(t *testing.T) {
-		a := &StringArrayEvaluator{
-			Values: []string{"/2/abc/3"},
-		}
-
-		var values StringValues
-		values.AppendFieldValue(FieldValue{Value: "abc", Type: PatternValueType})
-		values.AppendFieldValue(FieldValue{Value: "abc/*", Type: PatternValueType})
-		values.AppendFieldValue(FieldValue{Value: "*/abc", Type: PatternValueType})
-
-		b := &StringValuesEvaluator{
-			Values: values,
-		}
-		state := NewState(&testModel{})
-
-		e, err := overridesCmp(GlobCmp).StringArrayMatches(a, b, state)
-		assert.Empty(t, err)
-		assert.False(t, e.Value)
-	})
-
-	t.Run("match", func(t *testing.T) {
-		a := &StringArrayEvaluator{
-			Values: []string{"/2/abc/3"},
-		}
-
-		var values StringValues
-		values.AppendFieldValue(FieldValue{Value: "*/abc/*", Type: PatternValueType})
-		values.AppendFieldValue(FieldValue{Value: "abc", Type: PatternValueType})
-
-		b := &StringValuesEvaluator{
-			Values: values,
-		}
-		state := NewState(&testModel{})
-
-		e, err := overridesCmp(GlobCmp).StringArrayMatches(a, b, state)
-		assert.Empty(t, err)
-		assert.True(t, e.Value)
-	})
-}
-
-func TestOPOverrideGlobArrayContains(t *testing.T) {
-	t.Run("no-match", func(t *testing.T) {
-		a := &StringEvaluator{
-			Value:     "/abc/",
-			ValueType: PatternValueType,
-		}
-
-		b := &StringArrayEvaluator{
-			Values: []string{"/2/abc/3"},
-		}
-		state := NewState(&testModel{})
-
-		e, err := overridesCmp(GlobCmp).StringArrayContains(a, b, state)
-		assert.Empty(t, err)
-		assert.False(t, e.Value)
-	})
-
-	t.Run("match", func(t *testing.T) {
-		a := &StringEvaluator{
-			Value:     "*/abc/*",
-			ValueType: PatternValueType,
-		}
-
-		b := &StringArrayEvaluator{
-			Field:  "dont_forget_me_or_it_wont_compile_a",
-			Values: []string{"/2/abc/3"},
-		}
-		state := NewState(&testModel{})
-
-		e, err := overridesCmp(GlobCmp).StringArrayContains(a, b, state)
-		assert.Empty(t, err)
-		assert.True(t, e.Value)
-	})
-}
-
 // opOverridesCmp compiles the string operators with an operator override set on
 // the field operands
 type opOverridesCmp struct {
@@ -271,7 +92,7 @@ func TestOpOverridesFieldComparedOnce(t *testing.T) {
 		fieldEvals, extraEvals = 0, 0
 
 		state := NewState(&testModel{})
-		e, err := StringEqualsWrapper(newField(), &StringEvaluator{Value: test.value, ValueType: PatternValueType}, state)
+		e, err := StringEqualsWrapper(newField(), &StringEvaluator{Value: test.value, ValueType: GlobValueType}, state)
 		assert.NoError(t, err)
 		assert.Equal(t, test.expected, e.Eval(NewContext(nil)), test.value)
 		assert.Equal(t, 1, fieldEvals, test.value)
@@ -279,7 +100,7 @@ func TestOpOverridesFieldComparedOnce(t *testing.T) {
 		assert.Equal(t, []FieldValue{{Value: test.value, Type: GlobValueType}}, state.fieldValues["field"], test.value)
 
 		var values StringValues
-		values.AppendFieldValue(FieldValue{Value: test.value, Type: PatternValueType})
+		values.AppendFieldValue(FieldValue{Value: test.value, Type: GlobValueType})
 		fieldEvals, extraEvals = 0, 0
 		e, err = stringValuesContainsWrapper(newField(), &StringValuesEvaluator{Values: values}, NewState(&testModel{}))
 		assert.NoError(t, err)

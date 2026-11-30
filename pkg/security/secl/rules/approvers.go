@@ -167,9 +167,10 @@ func (c Comparison) Equal() (string, bool) {
 	return ast.StringVal(c.Value), true
 }
 
-// Glob returns the pattern of `field =~ "pattern"`, `field == ~"pattern"`.
+// Glob returns the pattern of `field == ~"pattern"`, `field =~ "pattern"`, the
+// pattern being a glob for a glob field.
 func (c Comparison) Glob() (string, bool) {
-	if c.Op != ast.ScalarEqual || c.Value.Kind() != ast.Pattern {
+	if c.Op != ast.ScalarEqual || (c.Value.Kind() != ast.Pattern && c.Value.Kind() != ast.Glob) {
 		return "", false
 	}
 	return ast.StringVal(c.Value), true

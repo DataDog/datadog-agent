@@ -308,7 +308,7 @@ func literalBelow(literal *ast.Literal) (func(dir, overlayDir string) bool, erro
 		return func(dir, overlayDir string) bool {
 			return strings.HasPrefix(path, dir) || strings.HasPrefix(path, overlayDir)
 		}, nil
-	case ast.Pattern:
+	case ast.Pattern, ast.Glob:
 		glob, err := eval.NewGlob(ast.StringVal(literal.Value), false, false)
 		if err != nil {
 			return nil, err

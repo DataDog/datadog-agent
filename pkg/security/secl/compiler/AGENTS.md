@@ -20,7 +20,8 @@ source ──parse──▶ AST ──passes──▶ AST ──compile──▶
 - `pass` — the compilation passes, each rewriting in place a copy of the tree:
   the resolution of the identifiers referring to macros and constants, then of
   the names left to fields, then of the matches with a literal to equalities
-  with a pattern, and the folding of the boolean operations.
+  with a pattern, then of the patterns compared with the glob fields of the
+  model to globs, and the folding of the boolean operations.
 - `eval` — the evaluators, and their construction from the AST (`compile.go`).
   `eval.Compile` walks the AST, type checks it against a `Model`, and returns a
   tree of closures. `eval.Rule` holds the AST of a rule, runs the passes over

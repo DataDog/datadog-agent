@@ -132,20 +132,6 @@ func fieldExtraInputs(opOverride *OpOverrides, field Field, opts StringCmpOpts) 
 	return inputs
 }
 
-// globValues returns the values with their patterns turned into globs
-func globValues(b *StringValuesEvaluator) *StringValuesEvaluator {
-	var values StringValues
-	for _, v := range b.Values.GetFieldValues() {
-		if v.Type == PatternValueType {
-			v.Type = GlobValueType
-		}
-		values.AppendFieldValue(v)
-	}
-	return &StringValuesEvaluator{
-		Values: values,
-	}
-}
-
 // orInputs returns the evaluator true when one of the comparisons is, the
 // comparisons evaluated in order. The comparisons are the ones of a field and of
 // its extra inputs, they report their own matching values.
@@ -243,15 +229,6 @@ func StringEqualsWrapper(a *StringEvaluator, b *StringEvaluator, state *State) (
 		b.StringCmpOpts = b.StringCmpOpts.merge(opts)
 	}
 
-	// the static operand matches as a glob, its value registered as such
-	if globPatterns(opOverrides) {
-		if a.ValueType == PatternValueType {
-			a.ValueType = GlobValueType
-		} else if b.ValueType == PatternValueType {
-			b.ValueType = GlobValueType
-		}
-	}
-
 	// each override adds the extra inputs of the left field, else the ones of
 	// the right field, an extra input being the left operand of its comparison
 	evaluator, err := StringEquals(a, b, state)
@@ -294,10 +271,6 @@ func StringArrayContainsWrapper(a *StringEvaluator, b *StringArrayEvaluator, sta
 		b.StringCmpOpts = b.StringCmpOpts.merge(opts)
 	}
 
-	if globPatterns(opOverrides) && a.ValueType == PatternValueType {
-		a.ValueType = GlobValueType
-	}
-
 	// the extra inputs are the ones of the scalar, an array having none
 	cmp := func(input *StringEvaluator) (*BoolEvaluator, error) {
 		return StringArrayContains(input, b, state)
@@ -320,14 +293,6 @@ func stringValuesContainsWrapper(a *StringEvaluator, b *StringValuesEvaluator, s
 	opts := overridesCmpOpts(opOverrides)
 	if a.Field != "" {
 		a.StringCmpOpts = a.StringCmpOpts.merge(opts)
-	}
-
-	if globPatterns(opOverrides) {
-		if a.ValueType == PatternValueType {
-			a.ValueType = GlobValueType
-		} else {
-			b = globValues(b)
-		}
 	}
 
 	// the values are compiled once, by the first comparison, with the options
@@ -357,10 +322,6 @@ func stringArrayMatchesWrapper(a *StringArrayEvaluator, b *StringValuesEvaluator
 	opts := overridesCmpOpts(opOverrides)
 	if a.Field != "" {
 		a.StringCmpOpts = a.StringCmpOpts.merge(opts)
-	}
-
-	if globPatterns(opOverrides) {
-		b = globValues(b)
 	}
 
 	// an array has no extra inputs

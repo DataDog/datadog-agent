@@ -6,6 +6,7 @@ go_library(
     srcs = [
         "bools.go",
         "fields.go",
+        "globs.go",
         "idents.go",
         "matches.go",
         "nnf.go",
