@@ -213,6 +213,7 @@ func (c *controller) enqueueKey(obj interface{}) {
 
 func (c *controller) handleAdd(obj interface{}) {
 	c.telemetry.resources.Inc()
+	c.updateSectionResources(obj, 1)
 	c.enqueueKey(obj)
 }
 
@@ -222,13 +223,30 @@ func (c *controller) handleUpdate(oldObj, newObj interface{}) {
 	if oldErr == nil && newErr == nil && oldAcc.GetGeneration() == newAcc.GetGeneration() {
 		return
 	}
+	c.updateSectionResources(oldObj, -1)
+	c.updateSectionResources(newObj, 1)
 	c.enqueueKey(newObj)
 }
 
 func (c *controller) handleDelete(obj interface{}) {
 	c.telemetry.resources.Dec()
+	c.updateSectionResources(obj, -1)
 	if tombstone, ok := obj.(cache.DeletedFinalStateUnknown); ok {
 		obj = tombstone.Obj
 	}
 	c.enqueueKey(obj)
+}
+
+// updateSectionResources tracks configured sections independently of reconciliation outcomes.
+func (c *controller) updateSectionResources(obj interface{}, delta float64) {
+	cr, err := instrumentation.DatadogInstrumentationFromObject(obj)
+	if err != nil {
+		log.Warnf("Couldn't update section resource telemetry: %v", err)
+		return
+	}
+	for _, handler := range c.handlers {
+		if handler.HasSection(cr) {
+			c.telemetry.sectionResources.Add(delta, handler.Name())
+		}
+	}
 }
