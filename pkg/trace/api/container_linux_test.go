@@ -249,6 +249,19 @@ func TestGetContainerIDWithoutCgroups(t *testing.T) {
 	assert.Equal(t, origindetection.ExternalData{ContainerName: "app", PodUID: "1234"}, got.ExternalData)
 }
 
+func TestGetContainerIDWithoutOrigin(t *testing.T) {
+	provider := NewIDProvider(t.TempDir(), func(origindetection.OriginInfo) (string, error) {
+		t.Fatal("the tagger must not be called without origin information")
+		return "", nil
+	})
+
+	req, err := http.NewRequest("GET", "http://example.com", nil)
+	if !assert.NoError(t, err) {
+		t.FailNow()
+	}
+	assert.Equal(t, "", provider.GetContainerID(req.Context(), req.Header))
+}
+
 func BenchmarkUDSCred(b *testing.B) {
 	sockPath := "/tmp/test-trace.sock"
 	client := http.Client{

@@ -160,6 +160,11 @@ func (c *cgroupIDProvider) GetContainerID(ctx context.Context, h http.Header) st
 		}
 	}
 
+	// The tagger cannot resolve an empty origin, and its errors are not cached.
+	if originInfo.LocalData == (origindetection.LocalData{}) && originInfo.ExternalData == (origindetection.ExternalData{}) {
+		return ""
+	}
+
 	// Generate container ID from OriginInfo.
 	generatedContainerID, err := c.containerIDFromOriginInfo(originInfo)
 	if err != nil {
