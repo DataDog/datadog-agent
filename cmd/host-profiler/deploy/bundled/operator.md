@@ -25,6 +25,7 @@ spec:
   features:
     hostProfiler:
       enabled: true
+      runAsRoot: false
   override:
     nodeAgent:
       containers:
@@ -55,13 +56,13 @@ After deploying the Host Profiler, profiles appear on the [Datadog Profiler](htt
 
 ## Running as non-root (optional)
 
-By default, the Host Profiler container runs as root. To run it as the `dd-agent` user (UID/GID `100`) instead, set `runAsRoot` to `false` in the Host Profiler feature of your `DatadogAgent` Custom Resource:
+By default, the Host Profiler container runs under the `dd-agent` (100) UID. To run it as root instead, set `runAsRoot` to `true` in the Host Profiler feature of your `DatadogAgent` Custom Resource:
 
 ```yaml
 spec:
   features:
     hostProfiler:
-      runAsRoot: false
+      runAsRoot: true
 ```
 
 The Operator sets `runAsUser`, `runAsGroup`, and `runAsNonRoot` on the host-profiler container and keeps the Linux capabilities the profiler needs.
