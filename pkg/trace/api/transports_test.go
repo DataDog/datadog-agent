@@ -14,10 +14,12 @@ import (
 	"net/url"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
 
+	"github.com/DataDog/datadog-agent/pkg/trace/api/apiutil"
 	"github.com/DataDog/datadog-agent/pkg/trace/config"
 )
 
@@ -33,7 +35,7 @@ func (m *nilResponseTransport) RoundTrip(_ *http.Request) (*http.Response, error
 // when the underlying transport returns a nil response with an error.
 func TestForwardingTransport_NilResponse(t *testing.T) {
 	mainEndpoint, _ := url.Parse("http://localhost:8080")
-	ft := newForwardingTransport(&nilResponseTransport{}, mainEndpoint, "test-key", nil, 25*1024*1024)
+	ft := newForwardingTransport(&nilResponseTransport{}, mainEndpoint, "test-key", nil, config.New(), "apm_config.debugger_additional_endpoints", 25*1024*1024)
 	req, err := http.NewRequest("POST", "http://localhost:8080/v1/traces", strings.NewReader("test body"))
 	if err != nil {
 		t.Fatalf("failed to create request: %v", err)
@@ -62,7 +64,7 @@ func TestForwardingTransport_MultipleTargetsNilResponse(t *testing.T) {
 		"http://localhost:8081": {"key1"},
 	}
 
-	ft := newForwardingTransport(&nilResponseTransport{}, mainEndpoint, "test-key", additionalEndpoints, 25*1024*1024)
+	ft := newForwardingTransport(&nilResponseTransport{}, mainEndpoint, "test-key", additionalEndpoints, config.New(), "apm_config.debugger_additional_endpoints", 25*1024*1024)
 	req, err := http.NewRequest("POST", "http://localhost:8080/v1/traces", strings.NewReader("test body"))
 	if err != nil {
 		t.Fatalf("failed to create request: %v", err)
@@ -102,7 +104,7 @@ func TestForwardingTransport_MultipleTargets(t *testing.T) {
 		additionalEndpoints := map[string][]string{
 			additionalEndpoint.String(): {"key1"},
 		}
-		return newForwardingTransport(http.DefaultTransport, mainEndpoint, "test-key", additionalEndpoints, 25*1024*1024)
+		return newForwardingTransport(http.DefaultTransport, mainEndpoint, "test-key", additionalEndpoints, config.New(), "apm_config.debugger_additional_endpoints", 25*1024*1024)
 	}
 	validateResponse := func(t *testing.T, rt http.RoundTripper, req *http.Request) {
 		resp, err := rt.RoundTrip(req)
@@ -166,6 +168,47 @@ func snapshotAPIKeys(endpoints []*config.Endpoint) []string {
 	return keys
 }
 
+type countingTransport struct{ calls atomic.Int32 }
+
+func (c *countingTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	c.calls.Add(1)
+	return &http.Response{StatusCode: http.StatusOK, Body: http.NoBody, Request: req}, nil
+}
+
+func TestForwardingTransportPendingAdditionalKeepsMaxRequestBytes(t *testing.T) {
+	target, _ := url.Parse("http://localhost")
+	rt := &countingTransport{}
+	transport := newForwardingTransport(rt, target, "main-key", map[string][]string{"http://additional": {"DELA[org-a, aws]"}}, config.New(), "apm_config.debugger_additional_endpoints", 2)
+	req, err := http.NewRequest(http.MethodPost, "http://localhost", strings.NewReader("too long"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp, err := transport.RoundTrip(req)
+	if resp != nil && resp.Body != nil {
+		resp.Body.Close()
+	}
+	if !errors.Is(err, apiutil.ErrLimitedReaderLimitReached) || rt.calls.Load() != 0 {
+		t.Fatalf("expected the size limit to apply while the additional key is pending: error=%v, calls=%d", err, rt.calls.Load())
+	}
+}
+
+func TestForwardingTransportNoResolvedCredential(t *testing.T) {
+	target, _ := url.Parse("http://localhost")
+	transport := newForwardingTransport(&nilResponseTransport{}, target, "DELA[org-a, aws]", nil, config.New(), "apm_config.debugger_additional_endpoints", 1024)
+	body := &trackingBody{}
+	req, err := http.NewRequest(http.MethodPost, "http://localhost", body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp, err := transport.RoundTrip(req)
+	if resp != nil && resp.Body != nil {
+		defer resp.Body.Close()
+	}
+	if !errors.Is(err, errNoReadyProxyEndpoint) || resp != nil || !body.closed {
+		t.Fatalf("unexpected pending result: response=%v, error=%v, closed=%v", resp, err, body.closed)
+	}
+}
+
 // blockingAdditionalTransport answers the main endpoint at once. For any other
 // endpoint it reads the body, then blocks until release is closed or the
 // request context ends.
@@ -215,7 +258,7 @@ func newBlockingForwardingTransport(t *testing.T) (*forwardingTransport, *blocki
 	var once sync.Once
 	release := func() { once.Do(func() { close(fake.release) }) }
 	t.Cleanup(release)
-	ft := newForwardingTransport(fake, mainEndpoint, "test-key", map[string][]string{"https://additional.example": {"key1"}}, 25*1024*1024)
+	ft := newForwardingTransport(fake, mainEndpoint, "test-key", map[string][]string{"https://additional.example": {"key1"}}, config.New(), "apm_config.debugger_additional_endpoints", 25*1024*1024)
 	return ft, fake, release
 }
 
