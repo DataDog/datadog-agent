@@ -5,15 +5,10 @@ adds only the decisions you have to make as an agent.
 
 ## Decide whether a local package is needed
 
-A local package is needed when the run must exercise code that no CI pipeline has packaged yet:
-an unpushed change, or a branch whose packaging jobs haven't run. Without it the task silently
-tests something else, either a pipeline found for your commit or a published version, and a
-green result says nothing about the change.
-
-It isn't needed when the change is only in the test code (`test/new-e2e/`, `test/e2e-framework/`):
-those are compiled into the test binary, not the Agent, so pin an existing build instead
-(`--pipeline-id`, or `-c ddagent:version=<release>`). It isn't needed either when a pipeline of a
-pushed commit already packaged the change: use that pipeline.
+Step 4a of the skill decides that, from what the change touches. In short: only when the run must
+exercise Agent code that no CI pipeline has packaged yet. Without one, the task silently installs
+something else, a pipeline found for your commit or the latest nightly, and a green result says
+nothing about the change.
 
 ## Check that the suite can use one
 

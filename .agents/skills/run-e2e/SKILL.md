@@ -59,7 +59,7 @@ else echo ON_HOST; fi
 | `IN_DEVENV` | Step 3B | The container already is the environment; nesting another one fails |
 | `IN_WORKSPACE` | Step 3C | A workspace already provides what the dev env would build |
 | `ENV_NOT_LOADED` | Step 3C, with the workspace prefix below | A workspace whose shell lacks its settings |
-| any, with `--host` | Step 3C | The user chose their own machine |
+| `ON_HOST` or `IN_WORKSPACE`, with `--host` | Step 3C | The user chose their own machine. Inside a dev env, `--host` changes nothing: stay on 3B |
 
 The dev env entrypoint creates `/.started`. `ENV_NOT_LOADED` is a workspace shell that didn't come
 from an SSH login: start every later command with the workspace prefix from
@@ -121,8 +121,10 @@ This container needs its own AWS authorization, which nothing on the host provid
 account, first, rather than discovering it ten minutes in.
 
 Then go to step 4. The step 5 command for this route sets `E2E_STACK_NAME_SUFFIX`, because stack names
-take the container user name `dd` and would otherwise collide. `git config user.email` is set from
-the host.
+take the container user name `dd` and would otherwise collide. Use the same suffix `devenv_e2e.py up`
+sets on 3A, so a stack kept from one route is found from the other: the user's host login with dots
+turned into dashes (`alice.smith` → `alice-smith`). It can't be read from inside the container, so
+ask the user for it.
 
 ## Step 3C — Run directly (workspace, or `--host`)
 
@@ -134,6 +136,9 @@ test -f ~/.test_infra_config.yaml && echo CONFIG_OK || echo CONFIG_MISSING
 bazel run @pulumi whoami >/dev/null && echo BACKEND_OK || echo BACKEND_MISSING
 aws-vault exec sso-agent-sandbox-account-admin-8h -- aws sts get-caller-identity >/dev/null && echo AWS_OK || echo AWS_MISSING
 ```
+
+The last check covers the default `agent-sandbox` account; for a target in another account or
+cloud, check that provider's login instead.
 
 `CONFIG_MISSING` or `BACKEND_MISSING` → `references/setup.md`. `AWS_MISSING` → the command prints a
 sign-in URL: relay it, since the user has to complete it. Running directly is faster on a configured
@@ -183,16 +188,18 @@ Run the command for the route step 2 chose:
 | Route | Command |
 |---|---|
 | 3A, dev env | `<run_prefix> [VAR=value ...] dda inv -- new-e2e-tests.run --targets=<target> [--run <regex>] [flags]` |
-| 3B, inside a dev env | `E2E_STACK_NAME_SUFFIX=<your username> dda inv -- new-e2e-tests.run ...` |
+| 3B, inside a dev env | `E2E_STACK_NAME_SUFFIX=<suffix from step 3B> dda inv -- new-e2e-tests.run ...` |
 | 3C, workspace or `--host` | `dda inv -- new-e2e-tests.run ...`, after the workspace prefix on `ENV_NOT_LOADED` |
 
-The `run_prefix` ends with `env E2E_STACK_NAME_SUFFIX=...`, so on 3A put any variable the run
-needs, such as `E2E_PIPELINE_ID=`, right after it, and give a custom stack suffix to
-`devenv_e2e.py up --stack-name-suffix` rather than to the test command, which would replace the
-suffix that keeps your stacks apart from other people's. Don't pass container paths of your own there:
-on Windows, Git Bash rewrites them before they reach the container. Paths relative to the
-checkout, such as `--local-package=bin/e2e-pkg`, work, because the container mounts the checkout
-and runs in it.
+On 3A:
+
+- Put any variable the run needs, such as `E2E_PIPELINE_ID=`, right after the `run_prefix`, which
+  ends with `env E2E_STACK_NAME_SUFFIX=...`.
+- Give a custom stack suffix to `devenv_e2e.py up --stack-name-suffix`, not to the test command:
+  there it would replace the suffix that keeps your stacks apart from other people's.
+- Use paths relative to the checkout, such as `--local-package=bin/e2e-pkg`: the container mounts
+  the checkout and runs in it. Container paths of your own don't survive, because on Windows Git
+  Bash rewrites them before they reach the container.
 
 Start it with `run_in_background: true`; these outlast a foreground Bash call. The first run in a fresh
 env is much the slowest — the test binary compiles from a cold cache before any infrastructure is
