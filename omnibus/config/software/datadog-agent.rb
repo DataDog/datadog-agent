@@ -235,9 +235,10 @@ build do
         sysprobe_env.delete('LD_RUN_PATH')
       end
       command "dda inv -- -e system-probe.build-sysprobe-binary #{fips_args} --install-path=#{install_dir}", env: sysprobe_env, :live_stream => Omnibus.logger.live_stream(:info)
-      command "!(objdump -p ./bin/system-probe/system-probe | egrep 'GLIBC_2\.(1[8-9]|[2-9][0-9])')"
+      # A failing objdump must fail these checks: without the capture, egrep sees no input and the negation passes.
+      command "out=$(objdump -p ./bin/system-probe/system-probe) && ! printf '%s\\n' \"$out\" | egrep 'GLIBC_2\.(1[8-9]|[2-9][0-9])'"
       unless fips_mode?
-        command "!(objdump -p ./bin/system-probe/system-probe | egrep '^[[:space:]]*(RPATH|RUNPATH)[[:space:]]')"
+        command "out=$(objdump -p ./bin/system-probe/system-probe) && ! printf '%s\\n' \"$out\" | egrep '^[[:space:]]*(RPATH|RUNPATH)[[:space:]]'"
       end
     else
       command "dda inv -- -e system-probe.build #{fips_args}", env: env, :live_stream => Omnibus.logger.live_stream(:info)
