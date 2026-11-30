@@ -74,20 +74,18 @@ In non-root mode, the Operator sets `runAsUser`, `runAsGroup`, and `runAsNonRoot
 
 The Operator installs a localhost seccomp profile for the Host Profiler, along with an init container that copies the profile to each node, and enables it by default. The profile restricts the syscalls available to the Host Profiler container beyond what its capabilities allow.
 
-To run the Host Profiler without the seccomp profile, or to use the variant that also permits logging syscalls:
+The following example shows the defaults:
 
 ```yaml
 spec:
   features:
     hostProfiler:
       seccomp:
-        # false runs the host-profiler container Unconfined (no profile, no init container).
-        enabled: false
-        # true uses the seccomp profile that also permits logging syscalls.
-        loggingEnabled: true
+        enabled: true
+        loggingEnabled: false
 ```
 
-`loggingEnabled` has no effect when the seccomp profile is disabled.
+The optional logging profile logs denied syscalls for troubleshooting. If you disable seccomp, the container runs unconfined without the seccomp setup init container, and `loggingEnabled` has no effect.
 
 ## SELinux
 
