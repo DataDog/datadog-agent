@@ -139,10 +139,16 @@ class DdciClient:
             url += "?" + urllib.parse.urlencode(params)
         headers = {"Authorization": f"Bearer {self._token}", "Accept": "application/json"}
         status, body = self._transport(method, url, headers, self._timeout)
-        if status in (401, 403):
+        if status == 401:
             raise DdciAuthError(
-                f"ddci-api denied {method} {path} (HTTP {status}); try: "
+                f"ddci-api rejected the ddtool token for {method} {path} (HTTP 401); try: "
                 f"ddtool auth token {DDCI_TOKEN_AUDIENCE} --datacenter {DDCI_DATACENTERS[self.env]}"
+            )
+        if status == 403:
+            # Reading and playing are authorized separately (CIUX-1331): a valid token can list jobs but not play them.
+            raise DdciAuthError(
+                f"ddci-api does not allow you to {method} {path} (HTTP 403). The token is valid; "
+                "this action needs a permission it does not grant. Ask in #ddci-interfaces."
             )
         if status >= 300:
             raise DdciError(

@@ -90,10 +90,12 @@ class TestDdciClient(unittest.TestCase):
             ("POST", "https://ddci-api.us1.ddbuild.io/internal/api/v2/requests/42/executions/gitlab/99/play"),
         )
 
-    def test_auth_error(self):
-        client, _ = client_with([(403, {"title": "Forbidden"})])
-        with self.assertRaises(DdciAuthError):
+    def test_auth_errors(self):
+        client, _ = client_with([(401, b""), (403, b"")])
+        with self.assertRaisesRegex(DdciAuthError, "ddtool auth token"):
             client.manual_jobs("42")
+        with self.assertRaisesRegex(DdciAuthError, "does not allow"):
+            client.play("42", job("new-e2e-process"))
 
     def test_server_error(self):
         client, _ = client_with([(500, b"boom")])
