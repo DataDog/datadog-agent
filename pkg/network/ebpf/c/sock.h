@@ -271,10 +271,6 @@ static __always_inline int __read_conn_tuple_partial(conn_tuple_t* t, struct soc
             err = 1;
         }
     } else if (family == AF_INET6) {
-        if (!is_tcpv6_enabled() && !is_udpv6_enabled()) {
-            return 0;
-        }
-
         if (!(t->saddr_h || t->saddr_l)) {
             BTF_OR_PROBE_READ(btf, read_saddr_v6, skp, &t->saddr_h, &t->saddr_l);
         }
@@ -304,6 +300,10 @@ static __always_inline int __read_conn_tuple_partial(conn_tuple_t* t, struct soc
             t->saddr_l = (__u32)(t->saddr_l >> 32);
             t->daddr_l = (__u32)(t->daddr_l >> 32);
         } else {
+            // only real IPv6 tuples depend on IPv6 collection; IPv4-mapped ones are handled above
+            if (!is_tcpv6_enabled() && !is_udpv6_enabled()) {
+                return 0;
+            }
             t->metadata |= CONN_V6;
         }
     } else {
