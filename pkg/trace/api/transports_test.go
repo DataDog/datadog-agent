@@ -19,6 +19,7 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/DataDog/datadog-agent/pkg/trace/api/apiutil"
 	"github.com/DataDog/datadog-agent/pkg/trace/config"
 )
 
@@ -186,7 +187,7 @@ func TestForwardingTransportPendingAdditionalKeepsMaxRequestBytes(t *testing.T) 
 	if resp != nil && resp.Body != nil {
 		resp.Body.Close()
 	}
-	if err == nil || rt.calls.Load() != 0 {
+	if !errors.Is(err, apiutil.ErrLimitedReaderLimitReached) || rt.calls.Load() != 0 {
 		t.Fatalf("expected the size limit to apply while the additional key is pending: error=%v, calls=%d", err, rt.calls.Load())
 	}
 }
