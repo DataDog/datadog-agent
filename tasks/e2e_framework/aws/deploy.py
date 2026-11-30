@@ -37,6 +37,7 @@ def deploy(
     pulumi_env: dict[str, str] | None = None,
     needs_agent_containers: bool = True,
     extra_image_paths: list[str | None] | None = None,
+    no_app_key: bool = False,
 ) -> str:
     """
     extra_image_paths are the images of the scenarios deploying several Agents, like benchmarkeks, whose registries
@@ -107,6 +108,7 @@ def deploy(
         local_package,
         pulumi_extra_args=pulumi_extra_args,
         pulumi_env=pulumi_env,
+        no_app_key=no_app_key,
     )
 
 

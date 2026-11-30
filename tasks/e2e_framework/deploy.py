@@ -38,7 +38,6 @@ def deploy(
     scenario_name: str,
     config_path: str | None = None,
     app_key_required: bool = False,
-    no_app_key: bool = False,
     stack_name: str | None = None,
     pipeline_id: str | None = None,
     install_agent: bool | None = None,
@@ -57,6 +56,7 @@ def deploy(
     local_package: str | None = None,
     pulumi_extra_args: tuple[str, ...] = (),
     pulumi_env: dict[str, str] | None = None,
+    no_app_key: bool = False,
 ) -> str:
     from pydantic import SecretStr
     from pydantic_core._pydantic_core import ValidationError
