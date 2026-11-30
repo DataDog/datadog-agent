@@ -1,20 +1,20 @@
-# DDOT (otel-agent) memory under steady OTLP load, on many CPUs.
+# DDOT (otel-agent) memory on many CPUs, with jemalloc, as containers run it.
 #
-# glibc keeps the C memory a process frees in per-thread malloc arenas, and allows up to 8 arenas per CPU
-# the process can run on. otel-agent caps them with pkg/util/mallocarena (DefaultMaxArenas), which
-# cmd/otel-agent applies at startup: without the cap, otel-agent's RSS grows with the CPU count. That is
-# invisible on the 4 CPUs of the other experiments and shows on large nodes, so this experiment runs DDOT
-# with a large CPU allotment, for a change to the cap, or to how otel-agent allocates C memory, to show as a
-# memory regression against the baseline.
-#
-# It assumes that SMP grants the allotment as CPUs the target can run on (a cpuset), which is what glibc
-# counts, and not only as a CFS quota.
+# The Agent image preloads jemalloc, whose arenas also scale with the CPU count (4 per CPU by default)
+# along with its per-thread caches: a change in how otel-agent allocates C memory, or in jemalloc's
+# settings, can raise its RSS in proportion to the CPUs, which the 4 CPUs of the other experiments
+# don't show.
 #
 # Workload: lading posts 6 MiB/s of OTLP metrics (gauges, delta and cumulative sums, 256 contexts) to
 # otel-agent's OTLP/HTTP receiver over 32 connections, so that many threads allocate at the same time;
-# otel-agent exports to lading's blackholes.
+# otel-agent exports to lading's blackholes. The memory allotment leaves room for a regression to show
+# as one, rather than as an OOM-killed replicate.
 #
-# The memory allotment leaves room for a regression to show as one, rather than as an OOM-killed replicate.
+# It assumes that SMP grants the allotment as CPUs the target can run on (a cpuset), which is what the
+# allocators count to size their arenas, and not only as a CFS quota.
+#
+# ddot_otlp_high_cpu_glibc and ddot_otlp_high_cpu_jemalloc share this workload and differ only in the
+# allocator: a change in retained memory under one doesn't necessarily show under the other.
 optimization_goal: memory
 erratic: false
 
@@ -41,8 +41,8 @@ target:
     DD_INTERNAL_PROFILING_UNIX_SOCKET: /smp-host/apm.socket
 
     # tags
-    DD_INTERNAL_PROFILING_EXTRA_TAGS: experiment:ddot_otlp_high_cpu
-    DD_SYSTEM_PROBE_CONFIG_INTERNAL_PROFILING_EXTRA_TAGS: experiment:ddot_otlp_high_cpu
+    DD_INTERNAL_PROFILING_EXTRA_TAGS: experiment:ddot_otlp_high_cpu_jemalloc
+    DD_SYSTEM_PROBE_CONFIG_INTERNAL_PROFILING_EXTRA_TAGS: experiment:ddot_otlp_high_cpu_jemalloc
 
     DD_INTERNAL_PROFILING_BLOCK_PROFILE_RATE: 10000
     DD_INTERNAL_PROFILING_DELTA_PROFILES: true
