@@ -367,6 +367,7 @@ archive_override(
         "//bazel/patches:gcc-toolchain/0006-independent-exec-target-arch.patch",
         "//bazel/patches:gcc-toolchain/0007-link-cxx-against-libstdcxx-by-default.patch",  # f0rmiga/gcc-toolchain#221
         "//bazel/patches:gcc-toolchain/0008-link-default-libs-as-needed.patch",
+        "//bazel/patches:gcc-toolchain/0009-keep-sandbox-paths-out-of-debug-info.patch",
     ],
     sha256 = "9602cf9a7f854a9a70758e6eac241e269996d2a1eb941479e8886f4ccf127412",
     strip_prefix = "gcc-toolchain-0.12.1",
@@ -616,7 +617,7 @@ include("//deps/nfsiostat:nfsiostat.MODULE.bazel")
 include("//deps/openscap:openscap.MODULE.bazel")
 
 # buildifier: leave-alone
-include("//deps/pulumi_plugins:pulumi_plugins.MODULE.bazel")
+include("//deps/pulumi:pulumi.MODULE.bazel")
 
 # buildifier: leave-alone
 include("//deps/libpcap:libpcap.MODULE.bazel")
