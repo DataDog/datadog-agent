@@ -89,9 +89,9 @@ def forget_dead_vm(ctx, stack: str) -> bool:
     """
     from tasks.e2e_framework import tool
 
-    if stack not in tool.pulumi_stack_names(ctx):
+    if stack not in tool.pulumi_stack_names():
         return False
-    exported = tool.pulumi_json(ctx, "stack export", stack=stack, warn=True)
+    exported = tool.pulumi_json("stack", "export", stack=stack, warn=True)
     if not exported:
         print(f"recover: could not export {stack}")
         return False
@@ -120,11 +120,11 @@ def forget_dead_vm(ctx, stack: str) -> bool:
     try:
         with os.fdopen(fd, "w") as f:
             json.dump(exported, f)
-        tool.run_pulumi(ctx, f"stack import --file {path}", stack=stack)
+        tool.run_pulumi("stack", "import", "--file", path, stack=stack)
     finally:
         os.remove(path)
     # Drops the instance and whatever else the cleaner took; the other resources stay to be updated or destroyed.
-    tool.run_pulumi(ctx, "refresh --yes --skip-preview --clear-pending-creates", stack=stack, hide="stdout")
+    tool.run_pulumi("refresh", "--yes", "--skip-preview", "--clear-pending-creates", stack=stack, capture_output=True)
     print(
         f"Dropped {len(remote)} remote commands and {len(dropped) - len(remote)} resources depending on them; the next `up` recreates the VM and the kind cluster."
     )
