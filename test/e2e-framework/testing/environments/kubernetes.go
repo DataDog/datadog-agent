@@ -13,6 +13,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 
@@ -222,7 +223,7 @@ func (e *Kubernetes) downloadContainerLogs(ctx context.Context, pod v1.Pod, outp
 		return fmt.Sprintf("Failed to create %s: %s\n", dir, err)
 	}
 	var output []string
-	for _, status := range pod.Status.ContainerStatuses {
+	for _, status := range slices.Concat(pod.Status.InitContainerStatuses, pod.Status.ContainerStatuses) {
 		output = append(output, e.saveContainerLogs(ctx, pod, status.Name, false, filepath.Join(dir, status.Name+".log")))
 		if status.RestartCount > 0 {
 			output = append(output, e.saveContainerLogs(ctx, pod, status.Name, true, filepath.Join(dir, status.Name+".previous.log")))
