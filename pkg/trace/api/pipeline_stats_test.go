@@ -244,6 +244,37 @@ func TestPipelineStatsProxyMRFPendingCredential(t *testing.T) {
 	assert.EqualValues(t, 0, hits[1].Load())
 }
 
+func TestPipelineStatsProxyMRFFilteredBeforeReadiness(t *testing.T) {
+	var hits [3]atomic.Int32
+	var urls []*url.URL
+	for i := range hits {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			hits[i].Add(1)
+			w.WriteHeader(http.StatusAccepted)
+		}))
+		t.Cleanup(srv.Close)
+		u, err := url.Parse(srv.URL)
+		require.NoError(t, err)
+		urls = append(urls, u)
+	}
+	c := &config.AgentConfig{
+		ContainerIDFromOriginInfo: config.NoopContainerIDFromOriginInfoFunc,
+		MaxRequestBytes:           1024,
+	}
+	// A pending key ahead of the MRF slot must not shift the MRF mask onto the wrong target.
+	keys := []*config.Endpoint{{APIKey: "main"}, {HasPendingDelegatedAuth: true}, {APIKey: "mrf"}}
+	proxy := httptest.NewServer(newPipelineStatsProxy(c, urls, keys, []bool{false, false, true}, "key:val", &statsd.NoOpClient{}))
+	t.Cleanup(proxy.Close)
+
+	resp, err := http.Post(proxy.URL, "application/msgpack", strings.NewReader("body"))
+	require.NoError(t, err)
+	resp.Body.Close()
+	assert.Equal(t, http.StatusAccepted, resp.StatusCode)
+	assert.EqualValues(t, 1, hits[0].Load())
+	assert.EqualValues(t, 0, hits[1].Load())
+	assert.EqualValues(t, 0, hits[2].Load())
+}
+
 func TestPipelineStatsEndpointCredentialSnapshot(t *testing.T) {
 	var additionalKey atomic.Value
 	additionalKey.Store("initial-additional")
