@@ -110,7 +110,8 @@ func (m *forwardingTransport) RoundTrip(req *http.Request) (*http.Response, erro
 		r.URL = &target
 		r.Header.Set("DD-API-KEY", apiKey)
 	}
-	if len(targets) == 1 {
+	// Use the configured count so MaxRequestBytes does not change when a pending key resolves.
+	if len(m.targets) == 1 {
 		setTarget(req, targets[0], keys[0])
 		return m.rt.RoundTrip(req)
 	}

@@ -14,6 +14,7 @@ import (
 	"net/url"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -164,6 +165,30 @@ func snapshotAPIKeys(endpoints []*config.Endpoint) []string {
 		keys[i], _ = endpoint.GetAPIKeyIfReady()
 	}
 	return keys
+}
+
+type countingTransport struct{ calls atomic.Int32 }
+
+func (c *countingTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	c.calls.Add(1)
+	return &http.Response{StatusCode: http.StatusOK, Body: http.NoBody, Request: req}, nil
+}
+
+func TestForwardingTransportPendingAdditionalKeepsMaxRequestBytes(t *testing.T) {
+	target, _ := url.Parse("http://localhost")
+	rt := &countingTransport{}
+	transport := newForwardingTransport(rt, target, "main-key", map[string][]string{"http://additional": {"DELA[org-a, aws]"}}, config.New(), "apm_config.debugger_additional_endpoints", 2)
+	req, err := http.NewRequest(http.MethodPost, "http://localhost", strings.NewReader("too long"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp, err := transport.RoundTrip(req)
+	if resp != nil && resp.Body != nil {
+		resp.Body.Close()
+	}
+	if err == nil || rt.calls.Load() != 0 {
+		t.Fatalf("expected the size limit to apply while the additional key is pending: error=%v, calls=%d", err, rt.calls.Load())
+	}
 }
 
 func TestForwardingTransportNoResolvedCredential(t *testing.T) {
