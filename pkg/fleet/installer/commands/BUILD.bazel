@@ -40,7 +40,9 @@ go_library(
         "@com_github_spf13_cobra//:cobra",
         "@in_yaml_go_yaml_v3//:yaml",
     ] + select({
-        "@rules_go//go/platform:windows": ["//pkg/fleet/installer/msi"],
+        "@rules_go//go/platform:windows": [
+            "//pkg/fleet/installer/msi",
+        ],
         "//conditions:default": [],
     }),
 )
