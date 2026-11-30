@@ -3,10 +3,8 @@
 // This product includes software developed at Datadog (https://www.datadoghq.com/).
 // Copyright 2026-present Datadog, Inc.
 
-//! A SIGTERM delivered after the early stop handler is installed and before the Tokio runtime
-//! exists must end the run before the start pass begins.
-//!
-//! This binary holds one test because the stop flag is process-wide and never cleared.
+//! A SIGTERM after the early stop handler is installed, and before the Tokio runtime exists, must
+//! end the run before startup. The stop flag is process-wide, so this binary holds one test.
 
 #![cfg(unix)]
 

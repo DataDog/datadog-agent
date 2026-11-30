@@ -16,8 +16,7 @@ static STOP: AtomicBool = AtomicBool::new(false);
 #[cfg(unix)]
 static STOP_SIGNAL: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(0);
 
-/// Records a stop request from `signal`. Only lock-free atomic operations, so it is safe inside a
-/// signal handler.
+/// Records a stop request. Only atomic operations, so it is safe in a signal handler.
 #[cfg(unix)]
 pub(crate) fn request_stop(signal: i32) {
     // Keep the first signal, so the name matches the one that set the flag.
@@ -44,8 +43,7 @@ pub(crate) fn stop_signal_name() -> &'static str {
 
 static LOGGED: std::sync::Once = std::sync::Once::new();
 
-/// Logs `received <signal>` once per process. Both the main thread and the watcher may see the
-/// stop. A second caller waits until the first has finished logging.
+/// Logs `received <signal>` once per process, even if both threads see the stop.
 pub(crate) fn log_received(signal: &str) {
     LOGGED.call_once(|| log::info!("received {signal}"));
 }

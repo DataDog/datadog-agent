@@ -107,14 +107,12 @@ pub fn install_early_stop_handler() {
 }
 
 /// Waits for SIGTERM or SIGINT. Handlers install on this call, not on the first poll. Call it
-/// inside the tokio runtime. A stop already recorded by [`install_early_stop_handler`] resolves
-/// the future on the watcher task, so the first poll may still be pending.
+/// inside the tokio runtime.
 pub fn shutdown_signal() -> impl std::future::Future<Output = ()> {
     use tokio::signal::unix::{SignalKind, signal};
     let mut sigterm = signal(SignalKind::terminate()).expect("failed to register SIGTERM handler");
     let mut sigint = signal(SignalKind::interrupt()).expect("failed to register SIGINT handler");
-    // On a multi-thread runtime the watcher runs on a worker thread, so it logs a stop while the
-    // main thread is blocked.
+    // The watcher can log while the main thread is blocked.
     let (mut done_tx, done_rx) = tokio::sync::oneshot::channel::<()>();
     tokio::spawn(async move {
         // A stop recorded before registration never reaches the streams.

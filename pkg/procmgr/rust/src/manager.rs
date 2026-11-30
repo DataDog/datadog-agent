@@ -156,10 +156,7 @@ impl ProcessManager {
     }
 
     /// Runs until `shutdown` resolves. Create `shutdown` before [`ProcessManager::new`] so a stop
-    /// during the catalog load is kept. On Windows, Ctrl+C is registered on the first poll, so an
-    /// earlier Ctrl+C is not caught. The process-wide stop flag is never cleared, so a stop
-    /// recorded by an earlier run also ends this one. The flag is checked only during startup, so
-    /// after startup only `shutdown` ends the run.
+    /// during the catalog load is kept. The stop flag is checked only during startup.
     pub async fn run_with_shutdown(&self, shutdown: impl Future<Output = ()>) -> Result<i32> {
         tokio::pin!(shutdown);
 
@@ -874,9 +871,8 @@ impl ProcessManager {
         shutdown::shutdown_ordered(&mut procs, &order).await;
     }
 
-    /// Evaluates each selected process's start gate and spawns it unless a hold applies. Returns
-    /// `None` on a stop. `shutdown` and the stop flag are checked before each process, after the
-    /// gate read, and after each spawn. A FIFO gate can block the read until a writer releases it.
+    /// Spawns each selected process whose gate allows it. Returns `None` on a stop, checked before
+    /// each process, after its gate read, and after its spawn.
     async fn run_start_pass<F: Future<Output = ()>>(
         &self,
         procs: &mut [ManagedProcess],
@@ -916,8 +912,7 @@ impl ProcessManager {
         Some(decided)
     }
 
-    /// Start pass for create and reload. It ignores stops, so the pass visits every selected
-    /// process.
+    /// Start pass for create and reload, which ignores stops.
     async fn run_start_pass_uninterrupted(
         &self,
         procs: &mut [ManagedProcess],
