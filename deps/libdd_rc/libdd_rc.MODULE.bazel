@@ -68,6 +68,7 @@ exports_files(["LICENSE"], visibility = ["//visibility:public"])
 """,
     build_script_env = {"AWS_LC_SYS_PREBUILT_NASM": "1"},
     crate = "aws-lc-sys",
+    gen_build_script = "on",  # silence rules_rs' well-known annotation warning
     repositories = ["libdd_rc_crates"],
 )
 use_repo(crate, "libdd_rc_crates")

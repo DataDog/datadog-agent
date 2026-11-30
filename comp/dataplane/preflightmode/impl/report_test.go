@@ -8,7 +8,11 @@
 package preflightmodeimpl
 
 import (
+	"errors"
+	"fmt"
+	"io/fs"
 	"strconv"
+	"syscall"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -71,6 +75,79 @@ func TestTelemetryNamesAreStable(t *testing.T) {
 	assert.Equal(t, "finding", labelFinding)
 	assert.Equal(t, "source_file", labelSourceFile)
 	assert.Equal(t, "source_line", labelSourceLine)
+	assert.Equal(t, "config_key", labelConfigKey)
+	assert.Equal(t, "worker_name", labelWorkerName)
+	assert.Equal(t, "spawn_stage", labelSpawnStage)
+	assert.Equal(t, "spawn_error", labelSpawnError)
+}
+
+// TestSpawnLabelsAreStable pins the spawn stage and error class values, which are shipped as
+// telemetry tags. Changing one breaks every dashboard and query that groups by it.
+func TestSpawnLabelsAreStable(t *testing.T) {
+	assert.ElementsMatch(t, []spawnStage{
+		"binary", "workdir", "workdir_permissions", "socket_path", "hostname", "config", "start", "unknown",
+	}, allSpawnStages)
+	assert.ElementsMatch(t, []spawnErrorClass{
+		"permission_denied", "read_only", "not_found", "no_space", "name_too_long", "text_busy",
+		"exec_format", "not_executable", "not_regular_file", "other",
+	}, allSpawnErrorClasses)
+}
+
+func TestNewSpawnFailure(t *testing.T) {
+	pathErr := func(errno syscall.Errno) error {
+		return &fs.PathError{Op: "mkdir", Path: "/opt/datadog-agent/run/adp-preflight", Err: errno}
+	}
+
+	tests := []struct {
+		name string
+		err  error
+		want spawnFailure
+	}{
+		{"read-only run_path", atStage(spawnStageWorkDir, fmt.Errorf("could not create: %w", pathErr(syscall.EROFS))),
+			spawnFailure{spawnStageWorkDir, spawnErrorReadOnly}},
+		{"noexec mount", atStage(spawnStageStart, &fs.PathError{Op: "fork/exec", Path: "/bin/adp", Err: syscall.EACCES}),
+			spawnFailure{spawnStageStart, spawnErrorPermissionDenied}},
+		{"wrong architecture", atStage(spawnStageStart, &fs.PathError{Op: "fork/exec", Path: "/bin/adp", Err: syscall.ENOEXEC}),
+			spawnFailure{spawnStageStart, spawnErrorExecFormat}},
+		{"binary being replaced", atStage(spawnStageStart, &fs.PathError{Op: "fork/exec", Path: "/bin/adp", Err: syscall.ETXTBSY}),
+			spawnFailure{spawnStageStart, spawnErrorTextBusy}},
+		{"missing parent", atStage(spawnStageWorkDir, pathErr(syscall.ENOENT)),
+			spawnFailure{spawnStageWorkDir, spawnErrorNotFound}},
+		{"full disk", atStage(spawnStageConfig, pathErr(syscall.ENOSPC)),
+			spawnFailure{spawnStageConfig, spawnErrorNoSpace}},
+		{"long path", atStage(spawnStageWorkDir, pathErr(syscall.ENAMETOOLONG)),
+			spawnFailure{spawnStageWorkDir, spawnErrorNameTooLong}},
+		{"no execute bit", atStage(spawnStageBinary, fmt.Errorf("/bin/adp: %w", errNotExecutable)),
+			spawnFailure{spawnStageBinary, spawnErrorNotExecutable}},
+		{"directory instead of binary", atStage(spawnStageBinary, fmt.Errorf("/bin/adp: %w", errNotRegularFile)),
+			spawnFailure{spawnStageBinary, spawnErrorNotRegularFile}},
+		{"unclassified error", atStage(spawnStageHostname, errors.New("boom")),
+			spawnFailure{spawnStageHostname, spawnErrorOther}},
+		{"no stage", pathErr(syscall.EACCES),
+			spawnFailure{spawnStageUnknown, spawnErrorPermissionDenied}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			assert.Equal(t, tt.want, newSpawnFailure(tt.err))
+		})
+	}
+}
+
+// TestSpawnLabels checks that only spawn_failed carries the spawn stage and error class.
+func TestSpawnLabels(t *testing.T) {
+	o := &outcome{}
+	o.addSpawnFailure(atStage(spawnStageWorkDir, &fs.PathError{Op: "mkdir", Path: "/x", Err: syscall.EROFS}))
+	o.add(findingErrorsInLog)
+
+	assert.Equal(t, []finding{findingSpawnFailed, findingErrorsInLog}, o.findings)
+
+	stage, class := o.spawnLabels(findingSpawnFailed)
+	assert.Equal(t, "workdir", stage)
+	assert.Equal(t, "read_only", class)
+
+	stage, class = o.spawnLabels(findingErrorsInLog)
+	assert.Empty(t, stage)
+	assert.Empty(t, class)
 }
 
 // TestReportedLocations covers what the finding metric is tagged with. Only the two findings
@@ -126,6 +203,42 @@ func TestReportedLocations(t *testing.T) {
 		// signal, so it must still ship.
 		o := &outcome{}
 		assert.Equal(t, []sourceLocation{locationNone}, o.reportedLocations(findingErrorsInLog))
+	})
+
+	t.Run("many subjects at one site cannot push another site out of the cap", func(t *testing.T) {
+		// One compatibility check rejecting more keys than the cap, followed by an error from a
+		// different site. The other site is a separate failure and must keep its location.
+		compatAt := func(key string) logRecord {
+			return logRecord{
+				Level:      levelError,
+				Target:     "agent_data_plane_config_system::compatibility",
+				Signature:  "Unsupported configuration key",
+				SourceFile: "lib/agent-data-plane-config-system/src/compatibility.rs",
+				SourceLine: "59",
+				ConfigKey:  subjectField(key),
+			}
+		}
+		var records []logRecord
+		const keys = maxReportedLocations + 2
+		for i := 0; i < keys; i++ {
+			records = append(records, compatAt("key_"+strconv.Itoa(i)))
+		}
+		records = append(records, errAt("201", "Incompatible configuration detected."))
+
+		locations := (&outcome{records: records}).reportedLocations(findingErrorsInLog)
+		require.Len(t, locations, keys+1, "the points must still add up to the locations observed")
+		assert.Contains(t, locations, sourceLocation{file: "bin/agent-data-plane/src/main.rs", line: "201"})
+		assert.Equal(t, compatAt("key_0").location(), locations[0], "kept locations stay in first-seen order")
+		var kept, overflow int
+		for _, loc := range locations {
+			if loc == locationOverflow {
+				overflow++
+			} else {
+				kept++
+			}
+		}
+		assert.Equal(t, maxReportedLocations, kept)
+		assert.Equal(t, keys+1-maxReportedLocations, overflow)
 	})
 
 	t.Run("the surplus past the cap collapses onto one location", func(t *testing.T) {

@@ -29,6 +29,11 @@ crate.annotation(
     repositories = ["crates"],
 )
 crate.annotation(
+    crate = "aws-lc-sys",
+    gen_build_script = "on",  # silence rules_rs' well-known annotation warning
+    repositories = ["crates"],
+)
+crate.annotation(
     crate = "protoc-gen-prost",
     gen_binaries = ["protoc-gen-prost"],
     repositories = ["crates"],
@@ -48,4 +53,13 @@ crate.annotation(
     repositories = ["crates"],
     rustc_flags = ["--cfg=tokio_unstable"],
 )
+crate.annotation(
+    crate = "zstd-sys",
+    gen_build_script = "off",  # do not compile the vendored copy
+    link_deps = ["@zstd//:libzstd"],  # and use the shared one instead
+    repositories = ["crates"],
+)
+
+inject_repo(crate, "zstd")
+
 use_repo(crate, "crates")

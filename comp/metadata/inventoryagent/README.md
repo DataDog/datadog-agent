@@ -25,6 +25,24 @@ section goes into more default about what configuration is sent.
 
 Sending Agent configuration can be disabled using `inventories_configuration_enabled`.
 
+### Dropping `full_configuration`
+
+The `full_configuration` field can be omitted on its own by setting
+`inventories_full_configuration_enabled` to `false` (default `true`). `provided_configuration` and the per-source
+layers are unchanged. It only applies when `inventories_configuration_enabled` is true. The setting is shared with the
+serverless inventory payloads.
+
+The core Agent also subscribes to the `inventory_drop_full_configuration` remote flag (Remote Config product
+`AGENT_REMOTE_FLAGS`), so Datadog can drop `full_configuration` per organization. A flag value of `true` means "drop".
+The flag writes `inventories_full_configuration_enabled` under the `agent-runtime` source, so the configuration (and the
+`agent_runtime_configuration` layer of the payload) shows its effect:
+
+- The flag only applies while the setting comes from its default. A setting from any other source (configuration
+  file, environment variable, Fleet policies, infrastructure mode, ...) wins over the flag.
+- When the flag is removed from the remote configuration, or after a recovery, the `agent-runtime` value is unset and the
+  setting goes back to its local value.
+- As for any configuration change, the payload is refreshed, still respecting `inventories_min_interval`.
+
 # Format
 
 The payload is a JSON dict with the following fields
@@ -99,6 +117,8 @@ The payload is a JSON dict with the following fields
   - `feature_networks_https_enabled` - **bool**: True if HTTPS monitoring is enabled for Universal Service Monitoring (see: `service_monitoring_config.tls.native.enabled` config option in `system-probe.yaml`).
   - `feature_remote_configuration_enabled` - **bool**: True if Remote Configuration is enabled (see: `remote_configuration.enabled` config option).
   - `feature_remote_updates_enabled` - **bool**: True if Remote Updates is enabled (see: `remote_updates` config option).
+  - `feature_infra_enabled` - **bool**: True if infrastructure metrics (series) payloads are enabled (see: `enable_payloads.series` config option).
+  - `feature_autoscaling_cluster_enabled` - **bool**: True if Kubernetes cluster autoscaling is enabled (see: `autoscaling.cluster.enabled` config option).
   - `feature_usm_enabled` - **bool**: True if Universal Service Monitoring is enabled (see: `service_monitoring_config.enabled` config option in `system-probe.yaml`)
   - `feature_usm_http2_enabled` - **bool**: True if HTTP2 monitoring is enabled for Universal Service Monitoring (see: `service_monitoring_config.http2.enabled` config option in `system-probe.yaml`).
   - `feature_usm_kafka_enabled` - **bool**: True if Kafka monitoring is enabled for Universal Service Monitoring (see: `service_monitoring_config.enable_kafka_monitoring` config option in `system-probe.yaml`)
@@ -108,6 +128,7 @@ The payload is a JSON dict with the following fields
   - `feature_discovery_enabled` - **bool**: True if discovery module is enabled (see: `discovery.enabled` config option).
   - `feature_dynamic_instrumentation_enabled` - **bool**: True if dynamic instrumentation module is enabled (see: `dynamic_instrumentation.enabled` config option).
   - `feature_logs_enabled` - **bool**: True if the logs collection is enabled (see: `logs_enabled` config option).
+  - `feature_private_action_runner_enabled` - **bool**: True if the Private Action Runner is enabled in split deployment mode (see: `private_action_runner.enabled` and `private_action_runner.split_enabled` config options).
   - `feature_cspm_enabled` - **bool**: True if the Cloud Security Posture Management is enabled (see:
     `compliance_config.enabled` config option).
   - `feature_cspm_host_benchmarks_enabled` - **bool**: True if host benchmarks are enabled (see:
@@ -158,7 +179,7 @@ The payload is a JSON dict with the following fields
 
 Here an example of an inventory payload:
 
-```
+```json
 {
     "agent_metadata": {
         "agent_version": "7.37.0-devel+git.198.68a5b69",
@@ -190,6 +211,8 @@ Here an example of an inventory payload:
         "feature_synthetics_collector_enabled": false,
         "feature_process_enabled": false,
         "feature_remote_configuration_enabled": false,
+        "feature_infra_enabled": true,
+        "feature_autoscaling_cluster_enabled": false,
         "flavor": "agent",
         "hostname_source": "os",
         "install_method_installer_version": "",
@@ -208,11 +231,37 @@ Here an example of an inventory payload:
     },
     "files_metadata": {
         "/etc/datadog-agent/datadog.yaml": {
-            "hash": "8e9f...",
-            "raw_config": "api_key: '***************************aaaa'\nsite: datadoghq.com\n"
+            "hash": "8645920b282cc63c2c101090298c4d4aee99fbaa735bab94604def151448463f",
+            "raw_config": "api_key: '***************************aaaa'\nsite: datadoghq.com\nlogs_config:\n  api_key: ENC[logs_api_key]\n",
+            "secrets": [
+                {"path": "api_key", "kind": "raw"},
+                {"path": "logs_config.api_key", "kind": "enc", "handle": "logs_api_key"}
+            ]
         }
     },
     "hostname": "my-host",
     "timestamp": 1631281754507358895
 }
 ```
+
+### Secret declarations in configuration files
+
+This metadata is intended to support Fleet Automation for VM-based Agents and only
+covers configuration files reported in `files_metadata`. Secrets supplied only
+through other configuration sources, such as environment variables or Kubernetes
+Autodiscovery annotations, are not included. It is not a complete inventory of
+secrets in the effective configuration.
+
+Each `files_metadata[filename].secrets` array describes the secret declarations in
+that file. Entries have `kind` (`enc` or `raw`), `path` (a dotted path relative to the file,
+including list indexes), and, for ENC declarations, `handle`. For example,
+`{"kind":"enc","path":"instances.0.password","handle":"db_password"}`.
+The filename and path together identify a location, including when two files
+configure the same integration. Values and hashes are never included in these entries.
+Raw references identify the field replaced by a scrubbing rule. When a rule
+replaces a list or mapping, the reference identifies that whole field (for example,
+`snmp_traps.community_strings`), rather than reconstructing its original leaves.
+ENC references always retain their original indexed paths and handles, even inside
+a replaced container. Repeated handles retain one entry per location. These entries describe file
+contents; `agent_metadata.enc_info` continues reporting resolved handles and hashes.
+`metadata_skip_secrets` suppresses these entries as well as `enc_info`.
