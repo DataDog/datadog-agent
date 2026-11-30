@@ -43,7 +43,8 @@ func TestGetPackagePathArch(t *testing.T) {
 		t.Run(tt.flavor.String()+"-"+string(tt.arch), func(t *testing.T) {
 			got, err := GetPackagePath(dir, tt.flavor, "", tt.arch, "")
 			require.NoError(t, err)
-			assert.Equal(t, filepath.Join(pkgDir, tt.want), got)
+			// GetPackagePath joins with "/" whatever the OS, so only compare the file name.
+			assert.Equal(t, tt.want, filepath.Base(got))
 		})
 	}
 }

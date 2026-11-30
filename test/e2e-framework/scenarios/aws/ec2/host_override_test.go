@@ -68,6 +68,19 @@ func TestResolveHostOverride(t *testing.T) {
 			wantLog:  "host OS: debian:12:arm64 (architecture from ddinfra:osArch)",
 		},
 		{
+			name:     "arch from the local package is ignored when the suite pins its OS",
+			code:     []VMOption{WithOSArch(os.DebianDefault, os.ARM64Arch)},
+			override: hostOverride{arch: os.AMD64Arch, archSource: "local package x_amd64.deb", archFromPackage: true},
+			wantOS:   ptr(os.DebianDefault.WithArch(os.ARM64Arch)),
+			wantLog:  "not used: the suite pins host OS debian:12:arm64",
+		},
+		{
+			name:     "arch from the local package applies to a suite without OS",
+			override: hostOverride{descriptor: "debian:12", arch: os.ARM64Arch, archSource: "local package x_arm64.deb", archFromPackage: true},
+			wantOS:   ptr(os.Debian12.WithArch(os.ARM64Arch)),
+			wantLog:  "host OS: debian:12:arm64 (architecture from local package x_arm64.deb)",
+		},
+		{
 			name:     "arch combines with a descriptor",
 			override: hostOverride{descriptor: "ubuntu:24-04", arch: os.ARM64Arch, archSource: "local package x_arm64.deb"},
 			wantOS:   ptr(os.Ubuntu2404.WithArch(os.ARM64Arch)),

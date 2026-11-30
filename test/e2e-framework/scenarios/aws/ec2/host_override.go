@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/DataDog/datadog-agent/test/e2e-framework/components/datadog/agentparams"
 	"github.com/DataDog/datadog-agent/test/e2e-framework/components/os"
 	"github.com/DataDog/datadog-agent/test/e2e-framework/resources/aws"
 )
@@ -19,21 +20,26 @@ import (
 // hostOverride holds the run-time choices for the host OS, read from the stack configuration:
 //   - descriptor (ddinfra:osDescriptor) and imageID (ddinfra:osImageID) pick the whole OS, but only
 //     for suites that don't set one in code;
-//   - arch (ddinfra:osArch, or the architecture of the ddagent:localPackage package) changes only the
-//     architecture of a Linux host, including one whose distribution the suite pins.
+//   - arch changes only the architecture of a Linux host. From ddinfra:osArch, it also applies to a suite
+//     that pins its OS. Derived from the ddagent:localPackage package (archFromPackage), it only applies
+//     to suites that set no OS: CI passes a local package to every e2e job, and a suite that pins an
+//     architecture must keep it.
 type hostOverride struct {
-	descriptor string
-	imageID    string
-	arch       os.Architecture
-	archSource string
+	descriptor      string
+	imageID         string
+	arch            os.Architecture
+	archSource      string
+	archFromPackage bool
 }
 
 func (o hostOverride) isEmpty() bool {
 	return o.descriptor == "" && o.imageID == "" && o.arch == ""
 }
 
-// hostOverrideFromEnvironment reads the host override from the stack configuration.
-func hostOverrideFromEnvironment(e aws.Environment) (hostOverride, error) {
+// hostOverrideFromEnvironment reads the host override from the stack configuration. installsLocalPackage
+// tells whether the Agent will be installed from ddagent:localPackage, the only case where the package's
+// architecture is used.
+func hostOverrideFromEnvironment(e aws.Environment, installsLocalPackage bool) (hostOverride, error) {
 	o := hostOverride{
 		descriptor: e.InfraOSDescriptor(),
 		imageID:    e.InfraOSImageID(),
@@ -44,13 +50,13 @@ func hostOverrideFromEnvironment(e aws.Environment) (hostOverride, error) {
 			return o, fmt.Errorf("invalid ddinfra:osArch: %w", err)
 		}
 		o.arch, o.archSource = arch, "ddinfra:osArch"
-	} else if pkg := e.AgentLocalPackage(); pkg != "" {
+	} else if pkg := e.AgentLocalPackage(); pkg != "" && installsLocalPackage {
 		arch, file, err := archFromLocalPackage(pkg)
 		if err != nil {
 			return o, err
 		}
 		if arch != "" {
-			o.arch, o.archSource = arch, "local package "+file
+			o.arch, o.archSource, o.archFromPackage = arch, "local package "+file, true
 		}
 	}
 	return o, nil
@@ -63,7 +69,8 @@ func hostOverrideFromEnvironment(e aws.Environment) (hostOverride, error) {
 //   - an explicit AMI in code (WithAMI) is never changed;
 //   - the descriptor/image ID is prepended, so it only applies when the code sets no OS;
 //   - the architecture is appended, so it wins, but only for Linux hosts, and it changes nothing but
-//     the architecture (and an explicit instance type, mapped to the same size in the other architecture).
+//     the architecture (and an explicit instance type, mapped to the same size in the other architecture);
+//   - an architecture derived from the local package is ignored when the suite pins its OS.
 func resolveHostOverride(code []VMOption, o hostOverride) ([]VMOption, []string, error) {
 	if o.isEmpty() {
 		return code, nil, nil
@@ -113,6 +120,9 @@ func resolveHostOverride(code []VMOption, o hostOverride) ([]VMOption, []string,
 		return opts, logs, nil
 	}
 	switch {
+	case o.archFromPackage && args.osInfo != nil:
+		logs = append(logs, fmt.Sprintf("host architecture of the %s (%s) not used: the suite pins host OS %s", o.archSource, o.arch, base))
+		return opts, logs, nil
 	case base.Family() != os.LinuxFamily:
 		logs = append(logs, fmt.Sprintf("host architecture override to %s (from %s) skipped: %s is not a Linux host", o.arch, o.archSource, base))
 		return opts, logs, nil
@@ -139,6 +149,15 @@ func resolveHostOverride(code []VMOption, o hostOverride) ([]VMOption, []string,
 	}
 	logs = append(logs, fmt.Sprintf("host OS: %s (architecture from %s)", target, o.archSource))
 	return opts, logs, nil
+}
+
+// installsLocalPackage tells whether Run will install the Agent from ddagent:localPackage.
+func installsLocalPackage(e aws.Environment, params *Params) bool {
+	if e.AgentLocalPackage() == "" || params.agentOptions == nil || params.installUpdater {
+		return false
+	}
+	agentParams, err := agentparams.NewParams(&e, params.agentOptions...)
+	return err == nil && agentParams.Version.LocalPath != ""
 }
 
 func describeEnvOS(o hostOverride) string {

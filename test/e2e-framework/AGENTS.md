@@ -98,9 +98,11 @@ stack config (`-c` on `dda inv new-e2e-tests.run`) through `resolveHostOverride`
 - `ddinfra:osDescriptor` / `ddinfra:osImageID` set the whole OS, but only for suites whose code
   sets none. A suite that calls `WithOS`/`WithOSArch` keeps its OS, and the override is logged as ignored.
 - `ddinfra:osArch` (`x86_64`/`arm64`) changes only the architecture of a Linux host, pinned or not,
-  and maps an explicit instance type to the same size (`t3.xlarge` → `t4g.xlarge`). Without it, the
-  architecture of the `ddagent:localPackage` packages (from their file names) is used. Windows and
-  macOS hosts, and suites that set an AMI with `WithAMI`, are never changed.
+  and maps an explicit instance type to the same size (`t3.xlarge` → `t4g.xlarge`). Without it, a
+  suite that sets no OS and installs the Agent from `ddagent:localPackage` gets the architecture of
+  that package (from its file name). A suite that pins its OS keeps its architecture then, since CI
+  passes `--local-package` to every e2e job. Windows and macOS hosts, and suites that set an AMI with
+  `WithAMI`, are never changed.
 - A combination without an AMI in `platforms.json` fails before provisioning, and the error lists the
   available versions. `ubuntu:22-04` (the default) has no arm64 AMI, so add
   `-c ddinfra:osDescriptor=ubuntu:24-04` or `debian:12` when the package is arm64.
