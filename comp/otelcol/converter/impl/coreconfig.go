@@ -8,6 +8,7 @@ package converterimpl
 
 import (
 	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/DataDog/datadog-agent/comp/core/config"
@@ -32,13 +33,18 @@ func addCoreAgentConfig(conf *confmap.Conf, coreCfg config.Component) {
 	addEnv(conf, coreCfg)
 }
 
-// resolveOpAMPAPIKeyHeaders replaces a DD-API-KEY header holding an ENC[] handle,
-// in any opamp extension, with the core agent API key, which the core agent (or
-// the standalone secret resolver) has already resolved. Other headers and plain
-// values are left alone: unlike the datadog components, an opamp extension may
-// target a non-Datadog server, so the key is never added where there is none.
+// resolveOpAMPAPIKeyHeaders replaces a DD-API-KEY header, in any opamp extension,
+// with the core agent API key when the header holds the very ENC[] handle the core
+// agent API key was configured with (typically both come from ${env:DD_API_KEY}).
+// The core agent, or the standalone secret resolver, has already resolved it.
+//
+// Unlike the datadog components, an opamp extension may target any server, so a
+// header is replaced only when it provably refers to the core agent API key: a
+// handle to another secret, another header or a plain value is left alone, and
+// the key is never added where there is none.
 func resolveOpAMPAPIKeyHeaders(conf *confmap.Conf, coreCfg config.Component) {
-	if !coreCfg.IsConfigured("api_key") {
+	handles := apiKeySecretHandles(coreCfg)
+	if len(handles) == 0 {
 		return
 	}
 	apiKey := coreCfg.GetString("api_key")
@@ -62,7 +68,7 @@ func resolveOpAMPAPIKeyHeaders(conf *confmap.Conf, coreCfg config.Component) {
 				if !strings.EqualFold(name, "DD-API-KEY") {
 					continue
 				}
-				if s, ok := value.(string); ok && secretPattern.MatchString(s) {
+				if s, ok := value.(string); ok && slices.Contains(handles, strings.TrimSpace(s)) {
 					headers[name] = apiKey
 					changed = true
 				}
@@ -72,6 +78,23 @@ func resolveOpAMPAPIKeyHeaders(conf *confmap.Conf, coreCfg config.Component) {
 	if changed {
 		*conf = *confmap.NewFromStringMap(stringMapConf)
 	}
+}
+
+// apiKeySecretHandles returns the ENC[] handles the core agent api_key was set to
+// in any configuration source (environment variable, datadog.yaml, ...). Secret
+// resolution stores the resolved key in a higher-priority source, so the handles
+// remain visible in the sources they were configured in.
+func apiKeySecretHandles(coreCfg config.Component) []string {
+	if !coreCfg.IsConfigured("api_key") {
+		return nil
+	}
+	var handles []string
+	for _, source := range coreCfg.GetAllSources("api_key") {
+		if s, ok := source.Value.(string); ok && secretPattern.MatchString(s) {
+			handles = append(handles, strings.TrimSpace(s))
+		}
+	}
+	return handles
 }
 
 // addEnv adds the env from core agent config to the profiler_options env setting,

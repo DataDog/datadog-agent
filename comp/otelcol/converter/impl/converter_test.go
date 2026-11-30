@@ -17,6 +17,7 @@ import (
 
 	"github.com/DataDog/datadog-agent/comp/core/config"
 	"github.com/DataDog/datadog-agent/comp/core/hostname/hostnameinterface/def"
+	pkgconfigmodel "github.com/DataDog/datadog-agent/pkg/config/model"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.opentelemetry.io/collector/confmap"
@@ -477,12 +478,6 @@ func TestConvert(t *testing.T) {
 			agentConfig:    "extensions/standalone/opamp-present/acfg.yaml",
 		},
 		{
-			name:           "extensions/standalone/opamp-secret",
-			provided:       "extensions/standalone/opamp-secret/config.yaml",
-			expectedResult: "extensions/standalone/opamp-secret/config-result.yaml",
-			agentConfig:    "extensions/standalone/opamp-secret/acfg.yaml",
-		},
-		{
 			name:           "extensions/standalone/dd-secret",
 			provided:       "extensions/standalone/dd-secret/config.yaml",
 			expectedResult: "extensions/standalone/dd-secret/config-result.yaml",
@@ -729,6 +724,37 @@ func TestConvert_APIKeyFromEnvVar(t *testing.T) {
 	assert.NoError(t, err)
 	confResult, err := resolverResult.Resolve(context.Background())
 	assert.NoError(t, err)
+
+	assert.Equal(t, confResult.ToStringMap(), conf.ToStringMap())
+}
+
+// TestConvert_OpAMPHeaderSecretHandle covers the opamp DD-API-KEY header
+// replacement. It is not a TestConvert case because the core config must hold
+// the ENC[] handle in one source and the resolved key in a higher one, as
+// secret resolution leaves it, which an acfg.yaml cannot express.
+func TestConvert_OpAMPHeaderSecretHandle(t *testing.T) {
+	acfg := config.NewMockFromYAML(t, `
+api_key: "ENC[vault://dd-api-key]"
+otel_standalone: true
+otelcollector:
+  converter:
+    features: [pprof, zpages, health_check, opamp]
+`)
+	acfg.Set("api_key", "ggggg77777", pkgconfigmodel.SourceSecret)
+	converter, err := NewComponent(Requires{Conf: acfg, Hostname: &mockHostname{hostname: "test-host"}})
+	require.NoError(t, err)
+
+	resolver, err := newResolver(uriFromFile("extensions/standalone/opamp-secret/config.yaml"))
+	require.NoError(t, err)
+	conf, err := resolver.Resolve(context.Background())
+	require.NoError(t, err)
+
+	require.NoError(t, converter.Convert(context.Background(), conf))
+
+	resolverResult, err := newResolver(uriFromFile("extensions/standalone/opamp-secret/config-result.yaml"))
+	require.NoError(t, err)
+	confResult, err := resolverResult.Resolve(context.Background())
+	require.NoError(t, err)
 
 	assert.Equal(t, confResult.ToStringMap(), conf.ToStringMap())
 }
