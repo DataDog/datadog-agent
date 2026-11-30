@@ -361,6 +361,34 @@ func TestMetricsAttributesAsTags(s OTelTestSuite) {
 	}
 }
 
+// TestMetricUnits tests that OTLP units are mapped, except on container.cpu.usage.
+func TestMetricUnits(s OTelTestSuite) {
+	agent := getAgentPod(s)
+	wantUnits := map[string]string{
+		"container.cpu.usage": "",
+		"k8s.pod.cpu.usage":   "cpu",
+	}
+	s.T().Log("Waiting for metrics")
+	require.EventuallyWithT(s.T(), func(c *assert.CollectT) {
+		payload := fmt.Sprintf(`{"resourceMetrics":[{"resource":{"attributes":[{"key":"e2e.test","value":{"stringValue":"units"}}]},"scopeMetrics":[{"metrics":[
+			{"name":"container.cpu.usage","unit":"{cpu}","gauge":{"dataPoints":[{"timeUnixNano":"%[1]d","asDouble":0.25}]}},
+			{"name":"k8s.pod.cpu.usage","unit":"{cpu}","gauge":{"dataPoints":[{"timeUnixNano":"%[1]d","asDouble":0.5}]}}
+		]}]}]}`, time.Now().UnixNano())
+		_, _, err := s.Env().KubernetesCluster.KubernetesClient.PodExec("datadog", agent.Name, "agent",
+			[]string{"curl", "-sf", "-H", "Content-Type: application/json", "-d", payload, "http://localhost:4318/v1/metrics"})
+		require.NoError(c, err)
+
+		for name, want := range wantUnits {
+			metrics, err := s.Env().FakeIntake.Client().FilterMetrics(name, fakeintake.WithTags[*aggregator.MetricSeries]([]string{"e2e.test:units"}))
+			require.NoError(c, err)
+			require.NotEmpty(c, metrics, "no %s series received yet", name)
+			for _, m := range metrics {
+				assert.Equal(c, want, m.Unit, "unit of %s", name)
+			}
+		}
+	}, 5*time.Minute, 10*time.Second)
+}
+
 // TestLogs tests that OTLP logs are received through OTel pipelines as expected
 func TestLogs(s OTelTestSuite, iaParams IAParams) {
 	err := s.Env().FakeIntake.Client().FlushServerAndResetAggregators()
