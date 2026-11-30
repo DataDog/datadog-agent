@@ -8,6 +8,7 @@ package clusteragent
 import (
 	"bytes"
 	"context"
+	"crypto/tls"
 	"encoding/json"
 	nativeerrors "errors"
 	"fmt"
@@ -46,6 +47,27 @@ const (
 )
 
 var globalClusterAgentClient *DCAClient
+
+var newTransport = defaultTransport
+
+// defaultTransport is a copy of http.DefaultTransport with adapted settings
+func defaultTransport(tlsConfig *tls.Config) http.RoundTripper {
+	return &http.Transport{
+		Proxy: http.ProxyFromEnvironment,
+		DialContext: (&net.Dialer{
+			Timeout:   1 * time.Second,
+			KeepAlive: 20 * time.Second,
+		}).DialContext,
+		ForceAttemptHTTP2:     false,
+		TLSClientConfig:       tlsConfig,
+		TLSHandshakeTimeout:   5 * time.Second,
+		MaxConnsPerHost:       1,
+		MaxIdleConnsPerHost:   1,
+		IdleConnTimeout:       60 * time.Second,
+		ExpectContinueTimeout: 1 * time.Second,
+		ResponseHeaderTimeout: 3 * time.Second,
+	}
+}
 
 type metadataNames []string
 
@@ -219,24 +241,9 @@ func (c *DCAClient) initHTTPClient() error {
 		return fmt.Errorf("failed to get cross-node client TLS config: %w", err)
 	}
 
-	// Copy of http.DefaulTransport with adapted settings
 	clusterAgentAPIClient := &http.Client{
-		Transport: &http.Transport{
-			Proxy: http.ProxyFromEnvironment,
-			DialContext: (&net.Dialer{
-				Timeout:   1 * time.Second,
-				KeepAlive: 20 * time.Second,
-			}).DialContext,
-			ForceAttemptHTTP2:     false,
-			TLSClientConfig:       tlsConfig,
-			TLSHandshakeTimeout:   5 * time.Second,
-			MaxConnsPerHost:       1,
-			MaxIdleConnsPerHost:   1,
-			IdleConnTimeout:       60 * time.Second,
-			ExpectContinueTimeout: 1 * time.Second,
-			ResponseHeaderTimeout: 3 * time.Second,
-		},
-		Timeout: 10 * time.Second,
+		Transport: newTransport(tlsConfig),
+		Timeout:   10 * time.Second,
 	}
 
 	// We need to have a client to perform `GetVersion`, only happens during the first call

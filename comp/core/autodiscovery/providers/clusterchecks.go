@@ -31,6 +31,8 @@ const (
 	postStatusTimeout    = time.Duration(5 * time.Second)
 )
 
+var heartbeatContext = context.Background
+
 // ClusterChecksConfigProvider implements the ConfigProvider interface
 // for the cluster check feature.
 type ClusterChecksConfigProvider struct {
@@ -97,7 +99,7 @@ func NewClusterChecksConfigProvider(providerConfig *constants.ConfigurationProvi
 	_, _ = c.IsUpToDate(context.TODO())
 
 	// Start the heartbeat sender background loop
-	go c.heartbeatSender(context.Background())
+	go c.heartbeatSender(heartbeatContext())
 
 	return c, nil
 }
