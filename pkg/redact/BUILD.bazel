@@ -34,6 +34,7 @@ go_library(
         "@io_k8s_api//rbac/v1:rbac",
         "@io_k8s_apimachinery//pkg/apis/meta/v1:meta",
         "@io_k8s_apimachinery//pkg/apis/meta/v1/unstructured",
+        "@io_k8s_apimachinery//pkg/runtime",
     ],
 )
 
@@ -59,6 +60,7 @@ dd_agent_go_test(
     deps = [
         "//pkg/util/scrubber",
         "@com_github_stretchr_testify//assert",
+        "@com_github_stretchr_testify//require",
         "@io_k8s_api//apps/v1:apps",
         "@io_k8s_api//authentication/v1:authentication",
         "@io_k8s_api//batch/v1:batch",
