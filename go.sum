@@ -136,6 +136,8 @@ github.com/DataDog/opentelemetry-ebpf-profiler v0.0.0-20261130133307-8cf3e5c9a86
 github.com/DataDog/opentelemetry-ebpf-profiler v0.0.0-20261130133307-8cf3e5c9a868/go.mod h1:FpzHQryfs5LFqyX119pgY8zjpWlo6VIvxeObzOvScV8=
 github.com/DataDog/opentelemetry-ebpf-profiler v0.0.0-20261130160037-9f9bda0ef4f2 h1:g4ey5LHfEy9+xHqtkiYnpguIEQJQDLTTvrZpgH8p06E=
 github.com/DataDog/opentelemetry-ebpf-profiler v0.0.0-20261130160037-9f9bda0ef4f2/go.mod h1:FpzHQryfs5LFqyX119pgY8zjpWlo6VIvxeObzOvScV8=
+github.com/DataDog/opentelemetry-ebpf-profiler v0.0.0-20261130164845-252f227fb734 h1:q7NZIlS5EliZJP/uaRWG6Ie6UhidxqtUHUxvfL3yrFQ=
+github.com/DataDog/opentelemetry-ebpf-profiler v0.0.0-20261130164845-252f227fb734/go.mod h1:FpzHQryfs5LFqyX119pgY8zjpWlo6VIvxeObzOvScV8=
 github.com/DataDog/sketches-go v1.4.8 h1:pFk9BNn+Rzv8IMIoPUttoOpOr3bJOqU3P6EP5wK+Lv8=
 github.com/DataDog/sketches-go v1.4.8/go.mod h1:a/wjRUqzqtGS8qRHRPDCs4EAQfmvPDZGDlMIF5mxXOE=
 github.com/DataDog/trivy v0.76.3-0.20261120175539-df87a6225efc h1:MAmxWkgcbVr6H0R3u5UTfQKZOFWaE8pz0YLWIb4re64=
