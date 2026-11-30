@@ -31,7 +31,6 @@ import (
 	"go.opentelemetry.io/ebpf-profiler/libpf"
 	"go.opentelemetry.io/ebpf-profiler/libpf/pfelf"
 	"go.opentelemetry.io/ebpf-profiler/remotememory"
-	"go.opentelemetry.io/ebpf-profiler/tls"
 
 	"github.com/DataDog/datadog-agent/pkg/security/otelprocessctx"
 	"github.com/DataDog/datadog-agent/pkg/security/probe/procfs/procmaps"
@@ -261,7 +260,7 @@ func (p *Target) ResolveLayout(procCtx otelprocessctx.ProcessContext) (Layout, e
 	if sym.Size != writer.symbolSize {
 		return Layout{}, fmt.Errorf("%w: TLS export has wrong size %d", ErrMalformed, sym.Size)
 	}
-	tlsVar, err := tls.Resolve(module.file, sym)
+	tlsVar, err := tlsResolveStub(module.file, sym)
 	if err != nil {
 		return Layout{}, fmt.Errorf("%w: %w", ErrUnsupported, err)
 	}
@@ -495,7 +494,7 @@ func findOTelTLSSymbol(ef *pfelf.File, symbolName string) *libpf.Symbol {
 // locateOTelTLS reads the loader-resolved GOT/TLSDESC slot out of the live
 // process and produces the final tls_offset, module_id and dtv_info handed to
 // the reader.
-func (p *Target) locateOTelTLS(bias uint64, tlsVar tls.Var) (Layout, error) {
+func (p *Target) locateOTelTLS(bias uint64, tlsVar tlsVarStub) (Layout, error) {
 	mem, err := procmaps.OpenMem(p.procRoot, p.pid)
 	if err != nil {
 		return Layout{}, err

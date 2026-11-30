@@ -16,7 +16,6 @@ import (
 
 	"github.com/bazelbuild/rules_go/go/runfiles"
 	"github.com/stretchr/testify/require"
-	"go.opentelemetry.io/ebpf-profiler/tls"
 
 	"github.com/DataDog/datadog-agent/pkg/util/kernel"
 )
@@ -57,7 +56,7 @@ func TestLiveDlopenBigTLSDescResolution(t *testing.T) {
 	require.NoError(t, err)
 	defer module.file.Close()
 
-	tlsVar, err := tls.Resolve(module.file, sym)
+	tlsVar, err := tlsResolveStub(module.file, sym)
 	require.NoError(t, err)
 
 	res, err := target.locateOTelTLS(module.loadBias, tlsVar)
