@@ -126,10 +126,12 @@ the host.
 
 ## Step 3C — Run directly (workspace, or `--host`)
 
-Here this machine's own setup counts, so check it before step 4: the two checks of step 3B, plus a
-live session on the same profile (all after the workspace prefix, on `ENV_NOT_LOADED`):
+Here this machine's own setup counts, so check it before step 4. On `ENV_NOT_LOADED`, start each
+line with the workspace prefix:
 
 ```bash
+test -f ~/.test_infra_config.yaml && echo CONFIG_OK || echo CONFIG_MISSING
+bazel run @pulumi whoami >/dev/null && echo BACKEND_OK || echo BACKEND_MISSING
 aws-vault exec sso-agent-sandbox-account-admin-8h -- aws sts get-caller-identity >/dev/null && echo AWS_OK || echo AWS_MISSING
 ```
 
@@ -181,11 +183,13 @@ Run the command for the route step 2 chose:
 | Route | Command |
 |---|---|
 | 3A, dev env | `<run_prefix> [VAR=value ...] dda inv -- new-e2e-tests.run --targets=<target> [--run <regex>] [flags]` |
-| 3B, inside a dev env | `E2E_STACK_NAME_SUFFIX=<you> dda inv -- new-e2e-tests.run ...` |
+| 3B, inside a dev env | `E2E_STACK_NAME_SUFFIX=<your username> dda inv -- new-e2e-tests.run ...` |
 | 3C, workspace or `--host` | `dda inv -- new-e2e-tests.run ...`, after the workspace prefix on `ENV_NOT_LOADED` |
 
 The `run_prefix` ends with `env E2E_STACK_NAME_SUFFIX=...`, so on 3A put any variable the run
-needs, such as `E2E_PIPELINE_ID=`, right after it. Don't pass container paths of your own there:
+needs, such as `E2E_PIPELINE_ID=`, right after it, and give a custom stack suffix to
+`devenv_e2e.py up --stack-name-suffix` rather than to the test command, which would replace the
+suffix that keeps your stacks apart from other people's. Don't pass container paths of your own there:
 on Windows, Git Bash rewrites them before they reach the container. Paths relative to the
 checkout, such as `--local-package=bin/e2e-pkg`, work, because the container mounts the checkout
 and runs in it.
@@ -194,12 +198,13 @@ Start it with `run_in_background: true`; these outlast a foreground Bash call. T
 env is much the slowest — the test binary compiles from a cold cache before any infrastructure is
 touched, so several minutes of silence is normal.
 
-Post a status line about once a minute while it runs, from the background output: the phase
-(compiling · provisioning · running tests · tearing down) and the last meaningful output line. Long
-silent stretches are inherent to the run, and the user cannot see your terminal, so an agent that
-goes quiet for 10 minutes looks exactly like a hung one. If the phase hasn't changed, say so with the
-elapsed time rather than skipping the update, for example
-`still provisioning, ~6m in, no new output` or `running tests, 2/5 subtests started, 9m in`.
+Post a status line about once a minute while it runs: the phase (compiling · provisioning · running
+tests · tearing down) and the last meaningful output line. Read the background output each time you
+are woken up, and use a monitor or wait tool, if your harness has one, to come back within a minute.
+Long silent stretches are inherent to the run, and the user cannot see your terminal, so an agent
+that goes quiet for 10 minutes looks exactly like a hung one. If the phase hasn't changed, say so
+with the elapsed time rather than skipping the update: `still provisioning, ~6m in, no new output`,
+or `running tests, 2/5 subtests started, 9m in`.
 
 To tell the phases apart, look for Pulumi resource events (`creating`, `**failed**`) in the output.
 The test events go to `e2e_test_output.json.<attempt>.part` at the repository root: `run` lines
