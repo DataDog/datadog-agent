@@ -778,9 +778,10 @@ impl ManagedProcess {
         }
         // The watcher has already reaped the child, so the stored pid may be stale.
         // Signaling it could reach an unrelated process group, so skip the signal.
-        // `finish_stop` still records the stop. Members of the child's group that
-        // outlived it are left unsignaled here. Cleaning up descendants needs a
-        // cgroup or a pidfd, which belongs with the `KillMode=mixed` follow-up.
+        // `finish_stop` still records the stop. On Unix, members of the child's
+        // process group that outlived it are left unsignaled. Cleaning up those
+        // descendants would need a cgroup or a pidfd. On Windows, closing the job
+        // kills them.
         if self
             .watcher_handle
             .as_ref()

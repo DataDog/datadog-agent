@@ -59,10 +59,12 @@ impl ShutdownTarget for ManagedProcess {
 /// because the daemon exits either way. The order is best effort when a process survives the
 /// force kill or its wait task fails.
 ///
-/// Under systemd the order holds only if `dd-procmgrd` alone is signaled. The unit's default
+/// Under systemd the order holds only if `dd-procmgrd` alone is signaled. systemd's default
 /// `KillMode=control-group` sends SIGTERM to every process in the cgroup at once, and
-/// `TimeoutStopSec` (default 90s) then SIGKILLs whatever is left. With `KillMode=mixed` only
-/// the daemon is signaled, and `TimeoutStopSec` must then cover the whole chain. Shutdown
+/// `TimeoutStopSec` (default 90s) then SIGKILLs whatever is left. With `KillMode=mixed`, only
+/// the daemon receives the initial SIGTERM. After it exits, or when `TimeoutStopSec` expires,
+/// systemd SIGKILLs whatever remains in the unit cgroup. `TimeoutStopSec` must then cover the
+/// whole chain. Shutdown
 /// itself stays self-contained: each stop has its own timeouts.
 pub(crate) async fn shutdown_ordered<P: ShutdownTarget>(
     processes: &mut [P],
