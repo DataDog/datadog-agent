@@ -29,21 +29,34 @@ Read the suite's provisioner call before building anything.
 
 ## Build it with Bazel
 
-Build with `bazel build //packages/agent/linux:debian` (`:rpm` for RPM-based hosts), on Linux:
-the target is Linux-only. On a workspace or a Linux host, run it there. On a macOS or Windows host,
-run it, and the staging below, inside the dev env, prefixed with the `run_prefix` from step 3A;
-the checkout is shared, so the package lands where the run looks for it. Use it even
-though releases still ship from omnibus: it builds from the working tree without root and
-without overwriting `/opt/datadog-agent`, and its contents are close enough for functional
-tests. Only use the omnibus repackaging route when the user asks for it, or when the change
-is in packaging that only omnibus applies. The package lands in
-`bazel-bin/packages/agent/linux/`, where `debian.deb` links to this build's versioned file. Copy
-that file (`readlink -f`) into an empty `bin/e2e-pkg/pkg/` and pass `--local-package=bin/e2e-pkg`,
-from the repository root: earlier builds leave their own versioned files next to it, and a folder
-with two packages for the same architecture fails with `found multiple packages to install`.
-Stage it inside the checkout, not in `/tmp`: on the dev env path (step 3A) the run happens in the
-container, which mounts the checkout at `/repos/datadog-agent` and nothing else of yours, and
-`bin/` is git-ignored. Blank the pipeline ID too: `E2E_PIPELINE_ID=""`.
+Use Bazel even though releases still ship from omnibus: it builds from the working tree without
+root and without overwriting `/opt/datadog-agent`, and its contents are close enough for functional
+tests. Only use the omnibus repackaging route when the user asks for it, or when the change is in
+packaging that only omnibus applies.
+
+The target is Linux-only, and the package has to end up inside the checkout: on the dev env path
+(step 3A) the run happens in the container, which mounts the checkout at `/repos/datadog-agent` and
+nothing else of yours, and `bin/` is git-ignored. `debian.deb` links to this build's versioned
+file; copy that one into an emptied `bin/e2e-pkg/pkg/`, because earlier builds leave their own
+versioned files next to it, and a folder with two packages for the same architecture fails with
+`found multiple packages to install`. From the repository root:
+
+```bash
+STAGE='export PACKAGE_VERSION="$(dda inv -- agent.version --url-safe)" &&
+  bazel build //packages/agent/linux:debian &&
+  rm -rf bin/e2e-pkg && mkdir -p bin/e2e-pkg/pkg &&
+  cp "$(readlink -f bazel-bin/packages/agent/linux/debian.deb)" bin/e2e-pkg/pkg/'
+bash -c "$STAGE"                  # on a workspace or a Linux host
+<run_prefix> bash -c "$STAGE"     # on a macOS or Windows host, inside the dev env
+```
+
+Wrap the whole sequence in one `bash -c`: a `run_prefix` only wraps the command right after it, so
+the rest of a `&&` chain would run on the host, against a `bazel-bin` that points into the container.
+Use `:rpm` instead of `:debian` for an RPM-based host, and copy the `.rpm` that `bazel build` reports.
+
+Then run the test with `--local-package=bin/e2e-pkg` and a blank pipeline ID, so the run doesn't also
+pick up a pipeline's artifacts. On the dev env path, put the variable after the `run_prefix`, which
+ends with `env ...`: `<run_prefix> E2E_PIPELINE_ID= dda inv -- new-e2e-tests.run ...`.
 
 ## Match the host to the package
 
@@ -54,12 +67,12 @@ found ... with architecture x86_64 or amd64`. `--configparams ddinfra:osDescript
 
 To run on a matching host, add `ec2.WithEC2InstanceOptions(ec2.WithOSArch(<descriptor>,
 e2eos.ARM64Arch))` to every provisioner call in the suite, including each `UpdateEnv`, which
-starts again from the defaults. That's an edit to test code: tell the user, keep it out of
-commits, and revert it after the run.
+starts again from the defaults. That's an edit to test code: show the user the exact change and
+ask before making it, keep it out of commits, and revert it after the run.
 
 ## Confirm it was installed
 
-The run log prints `Found local package to install <path>` for each host it provisions, and
+The run log prints `Found local package to install <absolute path>` for each host it provisions, and
 the remote command name contains the package file name (`apt-install-./datadog-agent_<version>_<arch>.deb`).
 Put the package file in the report's `Agent build` line.
 
@@ -70,20 +83,20 @@ Put the package file in the report's `Agent build` line.
 1. The change is in `comp/` and no pipeline has packaged it, so it needs a local package.
 2. `test/new-e2e/tests/agent-subcommands/status/status_nix_test.go` provisions with
    `awshost.ProvisionerNoFakeIntake` and the default Agent version, so the suite can install one.
-3. `uname -m` is `aarch64`, so the package will be `arm64`: pin `Debian12`/`ARM64Arch` in the
-   suite's `e2e.Run` call and in both of its `UpdateEnv` calls, and tell the user about the edit.
+3. `uname -m` is `aarch64`, so the package will be `arm64`: propose pinning `Debian12`/`ARM64Arch`
+   in the suite's `e2e.Run` call and in both of its `UpdateEnv` calls, and make the edit once the
+   user agrees.
 4. Build and stage it, then confirm the run with the user (step 4b of the skill):
 
    ```bash
-   export PACKAGE_VERSION="$(dda inv -- agent.version --url-safe)"
-   bazel build //packages/agent/linux:debian
-   rm -rf bin/e2e-pkg && mkdir -p bin/e2e-pkg/pkg && cp "$(readlink -f bazel-bin/packages/agent/linux/debian.deb)" bin/e2e-pkg/pkg/
+   bash -c "$STAGE"    # STAGE as in "Build it with Bazel"; a workspace needs no dev env
    E2E_PIPELINE_ID="" dda inv -- new-e2e-tests.run --targets=./tests/agent-subcommands/status \
      --run='^TestLinuxStatusSuite$' --local-package=bin/e2e-pkg
    ```
 
 5. Check the log before trusting the result: one `Found local package to install
-   bin/e2e-pkg/pkg/datadog-agent_7.87.0~devel.git.1095.9ee0578-1_arm64.deb` per provisioning, and
+   <checkout>/bin/e2e-pkg/pkg/datadog-agent_7.87.0~devel.git.1095.9ee0578-1_arm64.deb` per
+   provisioning (the task makes the path absolute, `/repos/datadog-agent/...` in a dev env), and
    `apt-install-./datadog-agent_..._arm64.deb` commands. A run without them installed something else.
 6. Report it, then revert the OS pin and check that nothing is left in the test tree
    (`git diff --stat test/new-e2e` prints nothing):

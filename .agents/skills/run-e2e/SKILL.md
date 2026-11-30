@@ -7,8 +7,8 @@ description: >-
   one before pushing: "run the flare e2e test", "test my Bazel-built deb on the status suite", "my
   e2e run fails before any test starts". Not for Windows suites (run-windows-e2e), writing tests
   (write-e2e), or retrying and diagnosing CI e2e jobs (follow-pr, triage-ci-failure).
-allowed-tools: Bash, Read, AskUserQuestion
-argument-hint: "[target, e.g. ./tests/agent-subcommands/flare] [TestName] [--host] [--keep-stack] [--stack-name-suffix <s>]"
+allowed-tools: Bash, Read, Edit, AskUserQuestion
+argument-hint: "[target, e.g. ./tests/agent-subcommands/flare] [TestName] [--host] [--pipeline-id <id> | --local-package <dir>] [--keep-stack] [--stack-name-suffix <s>]"
 ---
 
 Run a single new-e2e target with `dda inv -- new-e2e-tests.run`. Most targets provision real
@@ -62,10 +62,9 @@ else echo ON_HOST; fi
 | any, with `--host` | Step 3C | The user chose their own machine |
 
 The dev env entrypoint creates `/.started`. `ENV_NOT_LOADED` is a workspace shell that didn't come
-from an SSH login, so it lacks `/etc/environment`. Start every later command with the **workspace
-prefix** `P=$PATH; set -a; . /etc/environment; set +a; PATH=$P;`, and never run `devenv_e2e.py up`
-from it: without the file, resources are named after the shared `bits` user and `up` starts a dev env
-inside the workspace. `references/troubleshooting.md` § "Workspace environment not loaded" explains.
+from an SSH login: start every later command with the workspace prefix from
+`references/troubleshooting.md` § "Workspace environment not loaded", and don't run
+`devenv_e2e.py up` from it, which would start a dev env inside the workspace.
 
 ## Step 3A — On the host (the usual case)
 
@@ -78,10 +77,10 @@ establishes Pulumi's backend, checks AWS access, and prints the `run_prefix` for
 join with spaces:
 
 ```json
-{"run_prefix": ["dda", "env", "dev", "run", "-t", "linux-container", "--id", "e2e-run", "--", "env", "E2E_STACK_NAME_SUFFIX=alice-x7k2"]}
+{"run_prefix": ["dda", "env", "dev", "run", "-t", "linux-container", "--id", "e2e-run", "--", "env", "E2E_STACK_NAME_SUFFIX=alice"]}
 ```
 
-Rerun it freely: it is idempotent, so a reused env
+Running it again is safe and cheap: it is idempotent, so a reused env
 pays the setup cost once. Add `--no-aws-check` for a locally-provisioned target to skip the SSO
 acceptance; the host still needs AWS config, because the run task requires it whatever the target is.
 
@@ -129,10 +128,19 @@ E2E_STACK_NAME_SUFFIX=<you> dda inv -- new-e2e-tests.run --targets=<target> [--r
 
 ## Step 3C — Run directly (workspace, or `--host`)
 
-Check `~/.test_infra_config.yaml`, `bazel run @pulumi whoami`, and a live AWS session — here the host's own counts —
-then run `dda inv -- new-e2e-tests.run` directly. Faster on a configured Linux or macOS machine, and
-Pulumi state survives there. Not the default because an unconfigured or Windows host fails in ways the
-dev env does not.
+Here this machine's own setup counts, so check it before step 4 (after the workspace prefix, on
+`ENV_NOT_LOADED`):
+
+```bash
+test -f ~/.test_infra_config.yaml && echo CONFIG_OK || echo CONFIG_MISSING
+bazel run @pulumi whoami >/dev/null && echo BACKEND_OK || echo BACKEND_MISSING
+aws-vault exec sso-agent-sandbox-account-admin-8h -- aws sts get-caller-identity >/dev/null && echo AWS_OK || echo AWS_MISSING
+```
+
+`CONFIG_MISSING` or `BACKEND_MISSING` → `references/setup.md`. `AWS_MISSING` → the command prints a
+sign-in URL: relay it, since the user has to complete it. Running directly is faster on a configured
+Linux or macOS machine, and Pulumi state survives there. It isn't the default for hosts because an
+unconfigured or Windows host fails in ways the dev env does not.
 
 ## Step 4 — Choose the Agent build, then confirm
 
@@ -176,14 +184,15 @@ Run the command for the route step 2 chose:
 
 | Route | Command |
 |---|---|
-| 3A, dev env | The `run_prefix` from `up`, verbatim, then `dda inv -- new-e2e-tests.run --targets=<target> [--run <regex>] [flags]` |
+| 3A, dev env | `<run_prefix> [VAR=value ...] dda inv -- new-e2e-tests.run --targets=<target> [--run <regex>] [flags]` |
 | 3B, inside a dev env | `E2E_STACK_NAME_SUFFIX=<you> dda inv -- new-e2e-tests.run ...` |
-| 3C, workspace or `--host` | `dda inv -- new-e2e-tests.run ...`, after the workspace prefix if step 2 printed `ENV_NOT_LOADED` |
+| 3C, workspace or `--host` | `dda inv -- new-e2e-tests.run ...`, after the workspace prefix on `ENV_NOT_LOADED` |
 
-On 3A, add no container paths of your own: on Windows, Git Bash rewrites them before they reach the
-container, and everything the run needs is already in the config the bootstrap installed. A local
-package staged in `bin/e2e-pkg` is the exception that works, as a path relative to the checkout,
-which the container mounts.
+The `run_prefix` ends with `env E2E_STACK_NAME_SUFFIX=...`, so on 3A put any variable the run
+needs, such as `E2E_PIPELINE_ID=`, right after it. Don't pass container paths of your own there:
+on Windows, Git Bash rewrites them before they reach the container. Paths relative to the
+checkout, such as `--local-package=bin/e2e-pkg`, work, because the container mounts the checkout
+and runs in it.
 
 Start it with `run_in_background: true`; these outlast a foreground Bash call. The first run in a fresh
 env is much the slowest — the test binary compiles from a cold cache before any infrastructure is
@@ -213,7 +222,7 @@ read missing results as a hang. The "Monitoring a local run" section of
 - Stack:       <name> — destroyed | kept (--keep-stack)
 - Failures:
   - <TestSuite/TestName> — <one-line reason>
-- Diagnostics: <path, `~/e2e-output/latest` by default>   (+ the `docker cp` to retrieve it, if it ran in a dev env)
+- Diagnostics: <path: `~/e2e-output/latest` on a host or workspace; in a dev env, the container's `~/e2e-output` and the `docker cp` from references/devenv.md>
 - Next step:   <the single most useful action>
 ```
 
@@ -250,8 +259,9 @@ implies keeping the env too.
 > "run TestVMSuite in ./examples" — the default path, from a host that may not be configured
 
 ```bash
-python .agents/skills/run-e2e/scripts/devenv_e2e.py up --json --stack-name-suffix alice
-<run_prefix printed by up> dda inv -- new-e2e-tests.run --targets=./examples --run='^TestVMSuite$'
+python .agents/skills/run-e2e/scripts/devenv_e2e.py up --json
+dda env dev run -t linux-container --id e2e-run -- env E2E_STACK_NAME_SUFFIX=alice \
+  dda inv -- new-e2e-tests.run --targets=./examples --run='^TestVMSuite$'
 ```
 
 > "just run it here, my machine is already set up" — `--host`, skipping the container
