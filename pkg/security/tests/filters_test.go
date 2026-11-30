@@ -307,14 +307,15 @@ func TestFilterOpenExtensionApprover(t *testing.T) {
 	}
 	defer os.Remove(testFile2)
 
-	if err := waitForOpenProbeEvent(test, func() error {
+	err = waitForOpenProbeEvent(test, func() error {
 		fd2, err = openTestFile(test, testFile2, syscall.O_CREAT)
 		if err != nil {
 			return err
 		}
 		return syscall.Close(fd2)
-	}, testFile2); err == nil {
-		t.Fatal("shouldn't get an event")
+	}, testFile2)
+	if _, ok := err.(ErrTimeout); !ok {
+		t.Fatalf("shouldn't get an event: %v", err)
 	}
 }
 
