@@ -29,11 +29,14 @@ The simplest path is to run E2E tests from a [developer environment](../../../tu
 - **Go 1.22 or later**
 - **Python 3.9+**
 - **dda tooling** - Install by following the [development requirements](../../../setup/required.md)
+- **[Bazelisk](https://github.com/bazelbuild/bazelisk)** - Provides `bazel`, which installs and runs the pinned Pulumi CLI
 ///
 
 ### Cloud Provider Access
 
 You need access to the `account-admin-8h` role on the `agent-sandbox` AWS account. If `dda inv e2e.setup` (below) reports it can't reach that account, you don't have access yet — ask #agent-devx-help for it; the request process is documented internally on Confluence.
+
+Kubernetes tests also need the `agent-dev` role on the `agent-qa` AWS account, to pull images from the ECR pull-through cache (see [Dependencies](dependencies.md)).
 
 For Azure / GCP tests, pass `--with-azure` / `--with-gcp` when running the setup task (see below).
 
@@ -47,7 +50,7 @@ dda inv e2e.setup
 
 On the default (AWS-only) path, it:
 
-- Checks for the AWS CLI, installing/updating Pulumi if needed, and configures a local Pulumi backend (`pulumi login --local`).
+- Checks for the AWS CLI, installs the Pulumi CLI and plugins pinned by Bazel, and configures a local Pulumi backend (`bazel run @pulumi -- login --local`).
 - Adds the `agent-sandbox` SSO profile to `~/.aws/config` if it isn't there yet, and creates an EC2 keypair via `aws-vault` (which may prompt you to authenticate).
 - Asks one question — your GitHub team, used to tag AWS resources for cost attribution — and generates a Pulumi passphrase.
 
