@@ -15,13 +15,20 @@
 # installed, overwriting any older ci-identities-gitlab-job-client already on
 # the image, so every job using that name gets this version.
 #
+# Pinned to v0.9.2, the newest client whose assume-role still goes through Vault
+# in Kubernetes. From v0.10.0 it calls the Cloud IAM gRPC service at its Fabric
+# address, which needs Datadog's internal CA. deb_x64 is not a GBI image and lacks
+# it (x509: certificate signed by unknown authority); unlike the signer call,
+# there is no developer gateway fallback. Move past v0.9.x only once the image
+# trusts the internal CA.
+#
 # Requires the CI_IDENTITIES_GITLAB_ID_TOKEN id_token and AWS_SHARED_CREDENTIALS_FILE
 # to be set on the job.
 set -euo pipefail
 
 : "${AWS_SHARED_CREDENTIALS_FILE:?AWS_SHARED_CREDENTIALS_FILE must be set in the job variables}"
 
-CI_IDENTITIES_VERSION="${CI_IDENTITIES_VERSION:-v0.12.3}"
+CI_IDENTITIES_VERSION="${CI_IDENTITIES_VERSION:-v0.9.2}"
 
 script_dir="$(dirname "$0")"
 
