@@ -59,6 +59,20 @@ type RunParams struct {
 	// mountDockerSocket bind-mounts /var/run/docker.sock from the EC2 host into
 	// each kind node, surfacing the host's dockerd inside the cluster.
 	mountDockerSocket bool
+
+	// fakeintakeOnHost runs the fakeintake as a Docker container on the kind VM instead of on ECS Fargate.
+	// See WithFakeintakeOnHost.
+	fakeintakeOnHost bool
+
+	// withoutVPA skips the VerticalPodAutoscaler CRD. See WithoutVPA.
+	withoutVPA bool
+
+	// withoutCSIDriver skips the Datadog CSI driver deployed with the operator DatadogAgent. See WithoutCSIDriver.
+	withoutCSIDriver bool
+
+	// kubernetesResourcesDeletedWithVM skips the deletion of the Kubernetes resources through the API when the
+	// VM is deleted. See WithKubernetesResourcesDeletedWithVM.
+	kubernetesResourcesDeletedWithVM bool
 }
 
 type RunOption = func(*RunParams) error
@@ -268,4 +282,50 @@ func WithKindWorkerNodes(nodes ...kubecomp.KindWorkerNode) RunOption {
 // kubelet runs on containerd but a separate dockerd is still reachable.
 func WithMountDockerSocket() RunOption {
 	return func(p *RunParams) error { p.mountDockerSocket = true; return nil }
+}
+
+// WithFakeintakeOnHost runs the fakeintake as a Docker container on the kind VM, published on port
+// fakeintake.HostDockerPort of the VM private IP, instead of on ECS Fargate (see fakeintake.NewHostDockerInstance).
+//
+// It takes the ECS service off the critical path of the stack up and of the stack destroy, which saves minutes: the
+// VM no longer waits for Fargate to schedule and health-check the task, and the fakeintake goes away with the VM.
+// The kind pods and the machine running the tests reach the fakeintake on the VM private IP, like the kind API
+// server, so the VM security groups must allow inbound TCP connections on that port.
+//
+// It has no effect with WithoutFakeIntake. The fakeintake options apply, except the Fargate-only ones (load
+// balancer, CPU and task family name). dddev forwarding is disabled by default: enable it with
+// fakeintake.WithDDDevForwarding on a VM with internet access only, see WithInternetAccess.
+func WithFakeintakeOnHost() RunOption {
+	return func(p *RunParams) error { p.fakeintakeOnHost = true; return nil }
+}
+
+// WithoutVPA skips the deployment of the VerticalPodAutoscaler CRD, for suites that don't use it.
+// It can't be combined with WithDeployTestWorkload and Agent options (WithAgentOptions): the nginx and redis test
+// workloads deployed with the Agent create VerticalPodAutoscalers.
+func WithoutVPA() RunOption {
+	return func(p *RunParams) error { p.withoutVPA = true; return nil }
+}
+
+// WithoutCSIDriver skips the deployment of the Datadog CSI driver, which is otherwise deployed along with the
+// DatadogAgent of WithOperatorDDAOptions.
+func WithoutCSIDriver() RunOption {
+	return func(p *RunParams) error { p.withoutCSIDriver = true; return nil }
+}
+
+// WithKubernetesResourcesDeletedWithVM makes the stack destroy skip the deletion of the Kubernetes resources through
+// the API: they go away with the VM and the kind cluster on it. It saves the time it takes to delete them one by one,
+// including the CRDs, which wait for their custom resources to be deleted.
+//
+// It applies to every Kubernetes resource registered in the Pulumi program after RunWithEnv starts, including those
+// of WithWorkloadApp, WithPreAgentWorkloadApp and WithAgentDependentWorkloadApp, by marking them deleted with the VM
+// (pulumi.DeletedWith). A resource removed from the program while the VM stays, for example by UpdateEnv, is still
+// deleted through the API.
+//
+// It can't reach the children of multi-language components, which the Kubernetes provider registers itself, such as
+// those of helm/v4.Chart, kustomize/v2.Directory and yaml/v2.ConfigGroup: they are still deleted through the API.
+// Prefer helm/v3.Release, kustomize.Directory and yaml.ConfigGroup, whose resources the program registers.
+// Don't use it if the Pulumi program also creates Kubernetes resources in another cluster: they would no longer be
+// deleted either.
+func WithKubernetesResourcesDeletedWithVM() RunOption {
+	return func(p *RunParams) error { p.kubernetesResourcesDeletedWithVM = true; return nil }
 }

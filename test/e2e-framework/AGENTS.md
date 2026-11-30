@@ -233,6 +233,15 @@ When that's not enough, common advanced patterns:
 - **`s.UpdateEnv(provisioner)`** — re-provision the agent mid-suite (e.g., change
   config, toggle features) without destroying the underlying infra. Widely used
   but error-prone; may be removed in the future.
+- **Faster kind-on-VM stacks** — opt-in `kindvm` run options:
+  `WithFakeintakeOnHost()` runs the fakeintake as a container on the kind VM instead
+  of on ECS Fargate (minutes off the stack up and destroy; dddev forwarding is off
+  by default there, as the VM has no internet access); `WithoutVPA()` and
+  `WithoutCSIDriver()` skip components a suite doesn't use; and
+  `WithKubernetesResourcesDeletedWithVM()` marks every Kubernetes resource
+  `pulumi.DeletedWith` the VM through a stack transformation, so the destroy doesn't
+  delete them one by one. A `DeletedWith` can't be injected with
+  `RegisterResourceTransform`: the Go SDK drops it from engine-side transforms.
 - **`kindvm.WithPreAgentWorkloadApp(app)`** — deploy Kubernetes resources such
   as CRDs before the Agent. Use it when Agent startup discovery must observe the
   resource; it cannot be combined with a standalone OTel Agent deployment.

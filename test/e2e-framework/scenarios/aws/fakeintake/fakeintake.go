@@ -222,18 +222,7 @@ func fargateSvcLB(e aws.Environment, namer namer.Namer, taskDef *awsxEcs.Fargate
 }
 
 func fargateLinuxContainerDefinition(apiKeySSMParamName pulumi.StringInput, params *Params) *awsxEcs.TaskDefinitionContainerDefinitionArgs {
-	command := []string{}
-	if params.DDDevForwarding {
-		command = append(command, "--dddev-forward")
-	}
-
-	if params.RetentionPeriod != "" {
-		command = append(command, "-retention-period="+params.RetentionPeriod)
-	}
-
-	// Always supply the global RC signing key so fakeintake's TUF root is
-	// deterministic and matches what the agent is configured with at provision time.
-	command = append(command, "--rc-key-data="+fakeintake.DefaultRCSigningKeySeed)
+	command := serverArgs(params)
 
 	return &awsxEcs.TaskDefinitionContainerDefinitionArgs{
 		Name:        pulumi.String(containerName),
