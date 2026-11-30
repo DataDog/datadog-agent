@@ -7,6 +7,7 @@ package resources
 
 import (
 	"crypto/sha256"
+	"encoding/binary"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -22,6 +23,19 @@ import (
 
 const maxFieldsBytes = 1_000_000
 
+// Resource is a publishable REDAPL resource.
+type Resource interface {
+	ResourceType() string // "gpu_device", "gpu_nvswitch", "gpu_rdma_nic"
+	ResourceKey() string  // normalized, globally unique
+}
+
+// Submission groups resources of one type for publication.
+type Submission struct {
+	Type    string
+	Items   []Resource
+	Healthy bool // false: keep refresh state, publish nothing for this type
+}
+
 // Options controls resource retention and publication frequency.
 type Options struct {
 	TTL             time.Duration
@@ -32,6 +46,18 @@ type Options struct {
 // Submitter is the event-platform subset of the check sender.
 type Submitter interface{ EventPlatformEvent([]byte, string) }
 
+type resourceID struct {
+	resourceType string
+	key          string
+}
+
+func compareResourceID(a, b resourceID) int {
+	if c := strings.Compare(a.resourceType, b.resourceType); c != 0 {
+		return c
+	}
+	return strings.Compare(a.key, b.key)
+}
+
 type published struct {
 	digest      [32]byte
 	nextRefresh time.Time
@@ -40,8 +66,8 @@ type published struct {
 // Publisher holds refresh state for one GPU check instance.
 type Publisher struct {
 	options Options
-	last    map[string]published
-	cursor  string
+	last    map[resourceID]published
+	cursor  resourceID
 }
 
 // NewPublisher creates a publisher. A zero refresh interval selects TTL/4.
@@ -61,7 +87,10 @@ func NewPublisher(options Options) (*Publisher, error) {
 	if options.MaxPerRun < 0 {
 		return nil, errors.New("maximum resources per run must be positive")
 	}
-	return &Publisher{options: options, last: make(map[string]published)}, nil
+	return &Publisher{
+		options: options,
+		last:    make(map[resourceID]published),
+	}, nil
 }
 
 // RefreshInterval returns how often unchanged resources are republished.
@@ -69,45 +98,78 @@ func (p *Publisher) RefreshInterval() time.Duration {
 	return p.options.RefreshInterval
 }
 
-// Publish submits changed or refresh-due devices. Each event carries the full
-// device as currently reported, so fields no longer reported are dropped.
+// Publish submits changed or refresh-due resources. Each event carries the full
+// resource as currently reported, so fields no longer reported are dropped.
 // Submission does not acknowledge delivery.
-func (p *Publisher) Publish(now time.Time, hostname string, devices []Device, sender Submitter) error {
-	if strings.TrimSpace(hostname) == "" {
-		return errors.New("canonical Agent hostname is empty")
-	}
-	byKey := make(map[string]Device, len(devices))
-	for _, device := range devices {
-		device.UUID, device.Hostname = strings.ToLower(device.UUID), hostname
-		byKey[device.UUID] = device
-	}
-	for key := range p.last {
-		if _, exists := byKey[key]; !exists {
-			delete(p.last, key)
+func (p *Publisher) Publish(now time.Time, subs []Submission, sender Submitter) error {
+	ordered := slices.Clone(subs)
+	slices.SortStableFunc(ordered, func(a, b Submission) int {
+		return strings.Compare(a.Type, b.Type)
+	})
+
+	var failures []error
+	seenTypes := make(map[string]struct{}, len(ordered))
+	byID := make(map[resourceID]Resource)
+
+	for _, sub := range ordered {
+		if sub.Type == "" {
+			failures = append(failures, errors.New("submission has empty resource type"))
+			continue
+		}
+		if _, dup := seenTypes[sub.Type]; dup {
+			failures = append(failures, fmt.Errorf("duplicate submission for resource type %q", sub.Type))
+			continue
+		}
+		seenTypes[sub.Type] = struct{}{}
+		if !sub.Healthy {
+			continue
+		}
+		byKey := make(map[string]struct{}, len(sub.Items))
+		for _, item := range sub.Items {
+			if item == nil {
+				failures = append(failures, fmt.Errorf("%s: nil resource", sub.Type))
+				continue
+			}
+			if item.ResourceType() != sub.Type {
+				failures = append(failures, fmt.Errorf("%s: item %s has type %q", sub.Type, item.ResourceKey(), item.ResourceType()))
+				continue
+			}
+			key := item.ResourceKey()
+			byKey[key] = struct{}{}
+			byID[resourceID{resourceType: sub.Type, key: key}] = item
+		}
+		for id := range p.last {
+			if id.resourceType != sub.Type {
+				continue
+			}
+			if _, exists := byKey[id.key]; !exists {
+				delete(p.last, id)
+			}
 		}
 	}
-	keys := make([]string, 0, len(byKey))
-	for key := range byKey {
-		keys = append(keys, key)
+
+	ids := make([]resourceID, 0, len(byID))
+	for id := range byID {
+		ids = append(ids, id)
 	}
-	slices.Sort(keys)
+	slices.SortFunc(ids, compareResourceID)
+
 	start := 0
-	for start < len(keys) && keys[start] <= p.cursor {
+	for start < len(ids) && compareResourceID(ids[start], p.cursor) <= 0 {
 		start++
 	}
-	if start == len(keys) {
+	if start == len(ids) {
 		start = 0
 	}
 
-	var failures []error
 	submitted := 0
-	// Send only updated or refresh-due resources, limiting submissions per run.
-	for offset := 0; offset < len(keys) && submitted < p.options.MaxPerRun; offset++ {
-		key := keys[(start+offset)%len(keys)]
-		p.cursor = key
-		sent, err := p.publishDevice(now, byKey[key], sender)
+	// Send only updated or refresh-due resources, limiting total submissions per run.
+	for offset := 0; offset < len(ids) && submitted < p.options.MaxPerRun; offset++ {
+		id := ids[(start+offset)%len(ids)]
+		p.cursor = id
+		sent, err := p.publishResource(now, id, byID[id], sender)
 		if err != nil {
-			failures = append(failures, fmt.Errorf("GPU %s: %w", key, err))
+			failures = append(failures, fmt.Errorf("%s %s: %w", id.resourceType, id.key, err))
 		}
 		if sent {
 			submitted++
@@ -116,18 +178,17 @@ func (p *Publisher) Publish(now time.Time, hostname string, devices []Device, se
 	return errors.Join(failures...)
 }
 
-func (p *Publisher) publishDevice(now time.Time, device Device, sender Submitter) (bool, error) {
-	key := device.UUID
+func (p *Publisher) publishResource(now time.Time, id resourceID, item Resource, sender Submitter) (bool, error) {
 	// Each event replaces the whole resource, so the payload is exactly the
-	// device as reported now; fields that are no longer reported are dropped.
-	encodedFields, err := json.Marshal(device)
+	// resource as reported now; fields that are no longer reported are dropped.
+	encodedFields, err := json.Marshal(item)
 	if err != nil {
 		return false, fmt.Errorf("encode fields: %w", err)
 	}
-	previous, exists := p.last[key]
 	if len(encodedFields) > maxFieldsBytes {
 		return false, fmt.Errorf("payload is %d bytes, exceeding limit %d", len(encodedFields), maxFieldsBytes)
 	}
+	previous, exists := p.last[id]
 	digest := sha256.Sum256(encodedFields)
 	if exists && digest == previous.digest && now.Before(previous.nextRefresh) {
 		return false, nil
@@ -137,7 +198,7 @@ func (p *Publisher) publishDevice(now time.Time, device Device, sender Submitter
 		// Using "agent" would attribute these resources to org 0.
 		Source: "integrations-core",
 		Resource: &genresources.GenericResource{
-			Type: "gpu_device", Key: key, FieldsJson: encodedFields,
+			Type: id.resourceType, Key: id.key, FieldsJson: encodedFields,
 			SeenAt: timestamppb.New(now), ExpireAt: timestamppb.New(now.Add(p.options.TTL)),
 		},
 	}
@@ -146,6 +207,24 @@ func (p *Publisher) publishDevice(now time.Time, device Device, sender Submitter
 		return false, fmt.Errorf("encode event: %w", err)
 	}
 	sender.EventPlatformEvent(encoded, eventplatform.EventTypeGenResources)
-	p.last[key] = published{digest: digest, nextRefresh: now.Add(p.options.RefreshInterval)}
+	p.last[id] = published{
+		digest:      digest,
+		nextRefresh: now.Add(p.options.RefreshInterval + refreshJitter(id, p.options.RefreshInterval)),
+	}
 	return true, nil
+}
+
+func refreshJitter(id resourceID, interval time.Duration) time.Duration {
+	maxJitter := interval / 10
+	if maxJitter <= 0 {
+		return 0
+	}
+	h := sha256.New()
+	_, _ = h.Write([]byte(id.resourceType))
+	_, _ = h.Write([]byte{0})
+	_, _ = h.Write([]byte(id.key))
+	sum := h.Sum(nil)
+	v := binary.BigEndian.Uint64(sum[:8])
+	span := 2*uint64(maxJitter) + 1
+	return time.Duration(int64(v%span) - int64(maxJitter))
 }

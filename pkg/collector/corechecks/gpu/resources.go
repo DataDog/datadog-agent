@@ -63,5 +63,14 @@ func (c *Check) publishResources(snd sender.Sender, now time.Time) error {
 		return fmt.Errorf("GPU resource enumeration failed: %w", err)
 	}
 	peering := c.peeringScanner.Scan(now, devices)
-	return c.resourcePublisher.Publish(now, host, gpuresources.Snapshot(devices, peering), snd)
+	snapshots := gpuresources.Snapshot(host, devices, peering)
+	items := make([]gpuresources.Resource, len(snapshots))
+	for i := range snapshots {
+		items[i] = snapshots[i]
+	}
+	return c.resourcePublisher.Publish(now, []gpuresources.Submission{{
+		Type:    gpuresources.TypeGPUDevice,
+		Items:   items,
+		Healthy: true,
+	}}, snd)
 }

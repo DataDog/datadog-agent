@@ -252,7 +252,7 @@ func TestPeeringUnsupportedDriver(t *testing.T) {
 		require.Empty(t, p.GPUPeers)
 		require.Empty(t, p.UnresolvedNVLinks)
 	}
-	for _, d := range Snapshot(all, peering) {
+	for _, d := range Snapshot("canonical-host", all, peering) {
 		encoded, err := json.Marshal(d)
 		require.NoError(t, err)
 		require.NotContains(t, string(encoded), "gpu_peers")
@@ -361,7 +361,7 @@ func TestSnapshotPeeringPayloadShape(t *testing.T) {
 		}}),
 		newFakeGPU(1, 0, &fakeLinkDevice{}),
 	)
-	d := Snapshot(all, NewPeeringScanner(0).Scan(time.Unix(0, 0), all))[0]
+	d := Snapshot("canonical-host", all, NewPeeringScanner(0).Scan(time.Unix(0, 0), all))[0]
 	encoded, err := json.Marshal(d)
 	require.NoError(t, err)
 	var fields map[string]json.RawMessage

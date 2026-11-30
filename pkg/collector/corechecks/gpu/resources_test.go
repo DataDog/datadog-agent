@@ -77,7 +77,11 @@ func TestConfigureGPUResourceTiming(t *testing.T) {
 			}
 			recorder := &resourceRecorder{}
 			now := time.Unix(1700000000, 0)
-			require.NoError(t, check.resourcePublisher.Publish(now, "host", []gpuresources.Device{{UUID: "gpu-device"}}, recorder))
+			require.NoError(t, check.resourcePublisher.Publish(now, []gpuresources.Submission{{
+				Type:    gpuresources.TypeGPUDevice,
+				Items:   []gpuresources.Resource{gpuresources.Device{Hostname: "host", UUID: "gpu-device"}},
+				Healthy: true,
+			}}, recorder))
 			var event genresources.GenericResourceEvent
 			require.NoError(t, proto.Unmarshal(recorder.payload, &event))
 			require.Equal(t, tc.expectedTTL, event.Resource.ExpireAt.AsTime().Sub(event.Resource.SeenAt.AsTime()))

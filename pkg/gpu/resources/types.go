@@ -6,6 +6,11 @@
 // Package resources builds and publishes static GPU device inventory to REDAPL.
 package resources
 
+import "strings"
+
+// TypeGPUDevice is the REDAPL generic resource type for physical GPUs.
+const TypeGPUDevice = "gpu_device"
+
 // Device contains a physical GPU's static resource fields. Unknown values are
 // omitted; pointers mark fields where zero is a valid value.
 type Device struct {
@@ -97,3 +102,9 @@ type UnresolvedNVLink struct {
 	RemotePCIBusID string `json:"remote_pci_bus_id,omitempty"`
 	Version        string `json:"version,omitempty"`
 }
+
+// ResourceType returns the REDAPL resource type for a physical GPU.
+func (d Device) ResourceType() string { return TypeGPUDevice }
+
+// ResourceKey returns the normalized, globally unique key for a physical GPU.
+func (d Device) ResourceKey() string { return strings.ToLower(d.UUID) }
