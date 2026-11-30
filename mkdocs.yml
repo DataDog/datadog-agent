@@ -64,6 +64,7 @@ nav:
     - End-to-end tests:
       - how-to/test/e2e/index.md
       - Running tests: how-to/test/e2e/running.md
+      - Staging lite: how-to/test/e2e/staging-lite.md
       - Writing tests: how-to/test/e2e/writing.md
       - Test dependencies: how-to/test/e2e/dependencies.md
       - Custom AMIs: how-to/test/e2e/custom-amis.md
