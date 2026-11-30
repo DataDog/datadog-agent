@@ -25,8 +25,19 @@ import (
 // - outputs.Host (lightweight, for scenarios without test dependencies)
 // - environments.Host (full-featured, for test provisioners)
 func Run(ctx *pulumi.Context, awsEnv aws.Environment, env outputs.HostOutputs, params *Params) error {
+	override, err := hostOverrideFromEnvironment(awsEnv)
+	if err != nil {
+		return err
+	}
+	instanceOptions, logs, err := resolveHostOverride(params.instanceOptions, override)
+	if err != nil {
+		return err
+	}
+	for _, line := range logs {
+		fmt.Printf("%s (stack %s)\n", line, ctx.Stack())
+	}
 
-	host, err := NewVM(awsEnv, params.Name, params.instanceOptions...)
+	host, err := NewVM(awsEnv, params.Name, instanceOptions...)
 	if err != nil {
 		return err
 	}

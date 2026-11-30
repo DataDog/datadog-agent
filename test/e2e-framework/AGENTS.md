@@ -89,6 +89,25 @@ Descriptors resolve through `resources/aws/platforms.json` via `aws.GetAMI`. See
 `doc/how-to/test/e2e/custom-amis.md` and
 `doc/how-to/test/e2e/dependencies.md`.
 
+### Choosing the host OS at run time
+
+`ec2.Run` (behind `awshost.Provisioner` and `ec2.VMRun`) applies run-time overrides from the
+stack config (`-c` on `dda inv new-e2e-tests.run`) through `resolveHostOverride` in
+`scenarios/aws/ec2/host_override.go`. It runs on every provisioning, so `UpdateEnv` keeps them:
+
+- `ddinfra:osDescriptor` / `ddinfra:osImageID` set the whole OS, but only for suites whose code
+  sets none. A suite that calls `WithOS`/`WithOSArch` keeps its OS, and the override is logged as ignored.
+- `ddinfra:osArch` (`x86_64`/`arm64`) changes only the architecture of a Linux host, pinned or not,
+  and maps an explicit instance type to the same size (`t3.xlarge` → `t4g.xlarge`). Without it, the
+  architecture of the `ddagent:localPackage` packages (from their file names) is used. Windows and
+  macOS hosts, and suites that set an AMI with `WithAMI`, are never changed.
+- A combination without an AMI in `platforms.json` fails before provisioning, and the error lists the
+  available versions. `ubuntu:22-04` (the default) has no arm64 AMI, so add
+  `-c ddinfra:osDescriptor=ubuntu:24-04` or `debian:12` when the package is arm64.
+
+Other provisioners (Windows host, docker host, kind, Azure, GCP) don't read `osArch`. The
+Windows provisioner reads `osDescriptor` with the same "code wins" precedence.
+
 ### Kubernetes internet access
 
 AWS Kubernetes test provisioners (`kindvm`, `kubeadm`, and `eks`) default to

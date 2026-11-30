@@ -37,6 +37,7 @@ const (
 	DDInfraOSDescriptor                     = "osDescriptor" // osDescriptor is expected in the format: <osFamily>:<osVersion>:<osArch>, see components/os/descriptor.go
 	DDInfraOSImageID                        = "osImageID"
 	DDInfraOSImageIDUseLatest               = "osImageIDUseLatest"
+	DDInfraOSArch                           = "osArch" // osArch overrides only the architecture of Linux EC2 hosts (x86_64 or arm64), see scenarios/aws/ec2/host_override.go
 	DDInfraDeployFakeintakeWithLoadBalancer = "deployFakeintakeWithLoadBalancer"
 	DDInfraExtraResourcesTags               = "extraResourcesTags"
 	DDInfraSSHUser                          = "sshUser"
@@ -117,6 +118,7 @@ type Env interface {
 	InfraEnvironmentNames() []string
 	InfraOSDescriptor() string
 	InfraOSImageID() string
+	InfraOSArch() string
 	KubernetesVersion() string
 	KubeNodeURL() string
 	KindVersion() string
@@ -229,6 +231,10 @@ func (e *CommonEnvironment) InfraOSDescriptor() string {
 
 func (e *CommonEnvironment) InfraOSImageID() string {
 	return e.GetStringWithDefault(e.InfraConfig, DDInfraOSImageID, "")
+}
+
+func (e *CommonEnvironment) InfraOSArch() string {
+	return e.GetStringWithDefault(e.InfraConfig, DDInfraOSArch, "")
 }
 
 func (e *CommonEnvironment) InfraOSImageIDUseLatest() bool {
