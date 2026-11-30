@@ -62,11 +62,10 @@ type record struct {
 }
 
 type sourceProgress struct {
-	currentGeneration  uint64
-	seenGenerations    map[uint64]bool // true after that producer retires
-	queue              []*record
-	hasAdmittedRecords bool // Remains true after the queue drains.
-	invalidSelection   bool // Checkpoints cannot advance past an invalid barrier.
+	currentGeneration uint64
+	seenGenerations   map[uint64]bool // true after that producer retires
+	queue             []*record
+	invalidSelection  bool // Checkpoints cannot advance past an invalid barrier.
 }
 
 // NewProgress creates bounded in-memory progress state and a bounded queue to
@@ -199,7 +198,6 @@ func (p *Progress) reserve(ctx context.Context, msg *message.Message, generation
 				source.seenGenerations[generation] = false
 			}
 		}
-		source.hasAdmittedRecords = true
 		if r.generation == 0 {
 			source.invalidSelection = true
 		}

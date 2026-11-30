@@ -113,23 +113,27 @@ func TestRoutedProviderLocalLossesReleaseOnlyTheirRecords(t *testing.T) {
 		DiagnosticMessageReceiver: &diagnostic.BufferedMessageReceiver{},
 		ProcessingRules:           []*config.ProcessingRule{{Type: config.ExcludeAtMatch, Regex: regexp.MustCompile("^excluded$")}},
 		Endpoints:                 []routing.EndpointTarget{{ID: "a", Endpoints: endpoints}},
-		Generation:                func(*message.Message) (uint64, error) { return 1, nil },
-		DestinationsContext:       ctx,
-		Config:                    cfg,
-		Compression:               compressionfx.NewMockCompressor(),
-		Secrets:                   secretsnoopimpl.NewComponent().Comp,
+
+		DestinationsContext: ctx,
+		Config:              cfg,
+		Compression:         compressionfx.NewMockCompressor(),
+		Secrets:             secretsnoopimpl.NewComponent().Comp,
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
 	provider.Start()
 	defer provider.Stop()
+	input, err := provider.SourceInput("file:loss", 1)
+	if err != nil {
+		t.Fatal(err)
+	}
 	source := sources.NewLogSource("test", &config.LogsConfig{Type: config.StringChannelType})
 	for i, content := range []string{"excluded", "too-large"} {
 		msg := message.NewMessageWithSource([]byte(content), "info", source, time.Now().UnixNano())
 		msg.Origin.Identifier = "file:loss"
 		msg.Origin.Offset = strconv.Itoa(i + 1)
-		provider.NextPipelineChan() <- msg
+		input <- msg
 	}
 	for i := 1; i <= 2; i++ {
 		select {
@@ -162,8 +166,8 @@ func TestRoutedProviderStopReleasesBlockedSourceAdmission(t *testing.T) {
 		NumberOfPipelines: 1, Sink: sink,
 		DiagnosticMessageReceiver: &diagnostic.BufferedMessageReceiver{},
 		Endpoints:                 []routing.EndpointTarget{{ID: "a", Endpoints: endpoints}},
-		Generation:                func(*message.Message) (uint64, error) { return 1, nil },
-		DestinationsContext:       ctx, Config: cfg,
+
+		DestinationsContext: ctx, Config: cfg,
 		Compression: compressionfx.NewMockCompressor(), Secrets: secretsnoopimpl.NewComponent().Comp,
 	})
 	if err != nil {
@@ -218,22 +222,26 @@ func TestRoutedProviderFlushIncludesPriorRecord(t *testing.T) {
 		Sink:                      sink,
 		DiagnosticMessageReceiver: &diagnostic.BufferedMessageReceiver{},
 		Endpoints:                 []routing.EndpointTarget{{ID: "a", Endpoints: endpoints}},
-		Generation:                func(*message.Message) (uint64, error) { return 1, nil },
-		DestinationsContext:       ctx,
-		Config:                    cfg,
-		Compression:               compressionfx.NewMockCompressor(),
-		Secrets:                   secretsnoopimpl.NewComponent().Comp,
+
+		DestinationsContext: ctx,
+		Config:              cfg,
+		Compression:         compressionfx.NewMockCompressor(),
+		Secrets:             secretsnoopimpl.NewComponent().Comp,
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
 	provider.Start()
 	defer provider.Stop()
+	input, err := provider.SourceInput("file:flush", 1)
+	if err != nil {
+		t.Fatal(err)
+	}
 	source := sources.NewLogSource("test", &config.LogsConfig{Type: config.StringChannelType})
 	msg := message.NewMessageWithSource([]byte("flush-me"), "info", source, time.Now().UnixNano())
 	msg.Origin.Identifier = "file:flush"
 	msg.Origin.Offset = "1"
-	provider.NextPipelineChan() <- msg
+	input <- msg
 	flushCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	provider.Flush(flushCtx)
@@ -277,19 +285,11 @@ func TestRoutedProviderRetiredRecordDoesNotBlockReplacement(t *testing.T) {
 	cfg := configmock.New(t)
 
 	sink := &routedTestSink{ch: make(chan *message.Payload, 4)}
-	reported := make(chan error, 1)
 	p, err := NewRoutedProvider(RoutedOptions{
 		NumberOfPipelines: 1, Sink: sink,
 		DiagnosticMessageReceiver: &diagnostic.BufferedMessageReceiver{},
 		Endpoints:                 []routing.EndpointTarget{{ID: "a", Endpoints: endpoints, Evaluator: excludeAllEndpoints}},
-		Generation: func(m *message.Message) (uint64, error) {
-			if string(m.GetContent()) == "old" {
-				return 42, nil
-			}
-			return 7, nil
-		},
-		OnError:             func(err error) { reported <- err },
-		DestinationsContext: client.NewDestinationsContext(), Config: cfg,
+		DestinationsContext:       client.NewDestinationsContext(), Config: cfg,
 		Compression: compressionfx.NewMockCompressor(), Secrets: secretsnoopimpl.NewComponent().Comp,
 	})
 	if err != nil {
@@ -330,15 +330,9 @@ func TestRoutedProviderRetiredRecordDoesNotBlockReplacement(t *testing.T) {
 	if err := p.RetireSource(context.Background(), "file:test", 42); err != nil {
 		t.Fatal(err)
 	}
-	// A caller violating retirement must not poison the replacement source.
-	p.NextPipelineChan() <- makeRecord("old", "old-2")
-	select {
-	case err := <-reported:
-		if !errors.Is(err, routing.ErrObsoleteGeneration) {
-			t.Fatal(err)
-		}
-	case <-time.After(5 * time.Second):
-		t.Fatal("retired producer was not reported")
+	// A retired producer cannot reopen its lane while its replacement owns the source.
+	if _, err := p.SourceInput("file:test", 42); !errors.Is(err, routing.ErrObsoleteGeneration) {
+		t.Fatalf("reopening retired producer: %v", err)
 	}
 	currentInput <- makeRecord("current", "new-2")
 	checkpoint("new-2")
@@ -448,7 +442,7 @@ func TestRoutedProviderRetirementWaitsForAdmission(t *testing.T) {
 						}
 						return false, nil
 					})}},
-					Generation:          func(*message.Message) (uint64, error) { return 1, nil },
+
 					DestinationsContext: client.NewDestinationsContext(), Config: cfg,
 					Compression: compressionfx.NewMockCompressor(), Secrets: secretsnoopimpl.NewComponent().Comp,
 				})
@@ -544,8 +538,8 @@ func TestRoutedProviderStopCancelsRetryingHTTPAfterGrace(t *testing.T) {
 	sink := &routedTestSink{ch: make(chan *message.Payload, 4)}
 	p, err := NewRoutedProvider(RoutedOptions{
 		NumberOfPipelines: 1, Sink: sink, DiagnosticMessageReceiver: &diagnostic.BufferedMessageReceiver{},
-		Endpoints:           []routing.EndpointTarget{{ID: "a", Endpoints: endpoints}},
-		Generation:          func(*message.Message) (uint64, error) { return 1, nil },
+		Endpoints: []routing.EndpointTarget{{ID: "a", Endpoints: endpoints}},
+
 		DestinationsContext: ctx, Config: cfg, Compression: compressionfx.NewMockCompressor(), Secrets: secretsnoopimpl.NewComponent().Comp,
 	})
 	if err != nil {
@@ -598,8 +592,8 @@ func TestRoutedProviderRetiresSourceWhoseFirstRecordIsInvalid(t *testing.T) {
 		NumberOfPipelines: 1, Sink: &routedTestSink{ch: make(chan *message.Payload, 1)},
 		DiagnosticMessageReceiver: &diagnostic.BufferedMessageReceiver{},
 		Endpoints:                 []routing.EndpointTarget{{ID: "a", Endpoints: endpoints, Evaluator: routing.EvaluatorFunc(func(routing.RecordView) (bool, error) { return false, errors.New("invalid selection") })}},
-		Generation:                func(*message.Message) (uint64, error) { return 1, nil },
-		OnError:                   func(error) {}, DestinationsContext: client.NewDestinationsContext(), Config: cfg,
+
+		OnError: func(error) {}, DestinationsContext: client.NewDestinationsContext(), Config: cfg,
 		Compression: compressionfx.NewMockCompressor(), Secrets: secretsnoopimpl.NewComponent().Comp,
 	})
 	if err != nil {
@@ -655,7 +649,7 @@ func TestRoutedPendingSelectionHoldsCheckpointsAndCancelledFlush(t *testing.T) {
 				selections.Add(1)
 				return false, nil
 			})}},
-			Generation:          func(*message.Message) (uint64, error) { return 1, nil },
+
 			DestinationsContext: client.NewDestinationsContext(), Config: cfg,
 			Compression: compressionfx.NewMockCompressor(), Secrets: secretsnoopimpl.NewComponent().Comp,
 		})
@@ -671,6 +665,10 @@ func TestRoutedPendingSelectionHoldsCheckpointsAndCancelledFlush(t *testing.T) {
 				close(release)
 			}
 		}()
+		input, err := p.SourceInput("file:test", 1)
+		if err != nil {
+			t.Fatal(err)
+		}
 		src := sources.NewLogSource("test", &config.LogsConfig{})
 		for _, offset := range []string{"1", "2"} {
 			status := message.StatusInfo
@@ -679,12 +677,12 @@ func TestRoutedPendingSelectionHoldsCheckpointsAndCancelledFlush(t *testing.T) {
 			}
 			m := message.NewMessageWithSource([]byte(offset), status, src, 0)
 			m.Origin.Identifier, m.Origin.Offset = "file:test", offset
-			p.NextPipelineChan() <- m
+			input <- m
 		}
 		<-resolving
 		synctest.Wait()
-		if p.progress.Pending() != 2 || len(sink.ch) != 0 || selections.Load() != 1 {
-			t.Fatal("later completion passed pending selection")
+		if p.progress.Pending() != 2 || len(sink.ch) != 0 || selections.Load() != 0 {
+			t.Fatal("bound lane advanced while its first selection was blocked")
 		}
 		ctx, cancel := context.WithCancel(context.Background())
 		flushed := make(chan struct{})
@@ -993,60 +991,49 @@ func TestRoutedProviderRetirementRetriesBlockedAuditor(t *testing.T) {
 }
 
 func TestRoutedPressureFlushesFullSourceWindow(t *testing.T) {
-	for _, ingress := range []string{"bound", "shared"} {
-		t.Run(ingress, func(t *testing.T) {
-			requests := make(chan routedRequest, routing.SourcePendingLimit)
-			server, endpoints := routedTestEndpoint(t, "a", "key", requests)
-			defer server.Close()
-			endpoints.BatchWait, endpoints.BatchMaxSize = time.Hour, 1000
-			sink := &routedTestSink{ch: make(chan *message.Payload, routing.SourcePendingLimit)}
-			p := newRoutedTestProvider(t, RoutedOptions{
-				NumberOfPipelines: 2, Sink: sink,
-				Endpoints:  []routing.EndpointTarget{{ID: "a", Endpoints: endpoints}},
-				Generation: func(*message.Message) (uint64, error) { return 1, nil },
-			})
-			defer p.Stop()
-			const id = "file:pressure"
-			input := p.NextPipelineChan()
-			if ingress == "bound" {
-				var err error
-				input, err = p.SourceInput(id, 1)
-				if err != nil {
-					t.Fatal(err)
-				}
+	requests := make(chan routedRequest, routing.SourcePendingLimit)
+	server, endpoints := routedTestEndpoint(t, "a", "key", requests)
+	defer server.Close()
+	endpoints.BatchWait, endpoints.BatchMaxSize = time.Hour, 1000
+	sink := &routedTestSink{ch: make(chan *message.Payload, routing.SourcePendingLimit)}
+	p := newRoutedTestProvider(t, RoutedOptions{
+		NumberOfPipelines: 2, Sink: sink,
+		Endpoints: []routing.EndpointTarget{{ID: "a", Endpoints: endpoints}},
+	})
+	defer p.Stop()
+	const id = "file:pressure"
+	input, err := p.SourceInput(id, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p.Start()
+	source := sources.NewLogSource("pressure", &config.LogsConfig{})
+	for i := 1; i <= routing.SourcePendingLimit; i++ {
+		input <- newCheckpointedFilteringMessage(source, id, strconv.Itoa(i), "record", message.StatusInfo)
+	}
+	select {
+	case checkpoint := <-sink.ch:
+		if got := checkpoint.MessageMetas[0].Origin.Offset; got != "1" {
+			t.Fatalf("first checkpoint = %q, want 1", got)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("full source window waited for the batch timer")
+	}
+	if got := (<-requests).batchCount; got != routing.SourcePendingLimit {
+		t.Fatalf("bound window flushed %d records, want %d", got, routing.SourcePendingLimit)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	p.Flush(ctx)
+	for i := 2; i <= routing.SourcePendingLimit; i++ {
+		select {
+		case checkpoint := <-sink.ch:
+			if got := checkpoint.MessageMetas[0].Origin.Offset; got != strconv.Itoa(i) {
+				t.Fatalf("checkpoint = %q, want %d", got, i)
 			}
-			p.Start()
-			source := sources.NewLogSource("pressure", &config.LogsConfig{})
-			for i := 1; i <= routing.SourcePendingLimit; i++ {
-				input <- newCheckpointedFilteringMessage(source, id, strconv.Itoa(i), "record", message.StatusInfo)
-			}
-			select {
-			case checkpoint := <-sink.ch:
-				if got := checkpoint.MessageMetas[0].Origin.Offset; got != "1" {
-					t.Fatalf("first checkpoint = %q, want 1", got)
-				}
-			case <-time.After(5 * time.Second):
-				t.Fatal("full source window waited for the batch timer")
-			}
-			if ingress == "bound" {
-				if got := (<-requests).batchCount; got != routing.SourcePendingLimit {
-					t.Fatalf("bound window flushed %d records, want %d", got, routing.SourcePendingLimit)
-				}
-			}
-			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-			defer cancel()
-			p.Flush(ctx)
-			for i := 2; i <= routing.SourcePendingLimit; i++ {
-				select {
-				case checkpoint := <-sink.ch:
-					if got := checkpoint.MessageMetas[0].Origin.Offset; got != strconv.Itoa(i) {
-						t.Fatalf("checkpoint = %q, want %d", got, i)
-					}
-				case <-ctx.Done():
-					t.Fatalf("waiting for checkpoint %d: %v", i, ctx.Err())
-				}
-			}
-		})
+		case <-ctx.Done():
+			t.Fatalf("waiting for checkpoint %d: %v", i, ctx.Err())
+		}
 	}
 }
 
@@ -1079,6 +1066,44 @@ func TestRoutedPressureFlushesAggregateCapacity(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("aggregate capacity waited for the batch timer")
 	}
+}
+
+func TestRoutedSharedIngressRejectsCheckpointedRecord(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		endpoint := config.NewEndpoint("key", "", "localhost", 12345, "", false)
+		endpoints := config.NewEndpointsWithBatchSettings(endpoint, nil, false, true, time.Second, 1, 1, 1024, 2)
+		sink := &routedTestSink{ch: make(chan *message.Payload, 2)}
+		reported := make(chan error, 1)
+		p := newRoutedTestProvider(t, RoutedOptions{
+			NumberOfPipelines: 1, Sink: sink,
+			Endpoints: []routing.EndpointTarget{{ID: "a", Endpoints: endpoints, Evaluator: excludeAllEndpoints}},
+			OnError:   func(err error) { reported <- err },
+		})
+		defer p.Stop()
+		const id = "file:wrong-ingress"
+		input, err := p.SourceInput(id, 1)
+		if err != nil {
+			t.Fatal(err)
+		}
+		p.Start()
+		source := sources.NewLogSource("test", &config.LogsConfig{})
+		p.NextPipelineChan() <- newCheckpointedFilteringMessage(source, id, "1", "wrong ingress", message.StatusInfo)
+		synctest.Wait()
+		select {
+		case err := <-reported:
+			if !errors.Is(err, routing.ErrInvalidSelection) {
+				t.Fatal(err)
+			}
+		default:
+			t.Fatal("shared ingress did not report the checkpointed record")
+		}
+		input <- newCheckpointedFilteringMessage(source, id, "2", "bound ingress", message.StatusInfo)
+		p.Flush(context.Background())
+		synctest.Wait()
+		if len(sink.ch) != 0 {
+			t.Fatal("checkpoint advanced past the record sent to the wrong ingress")
+		}
+	})
 }
 
 func TestRoutedAnonymousBacklogDoesNotBlockCheckpointedSource(t *testing.T) {

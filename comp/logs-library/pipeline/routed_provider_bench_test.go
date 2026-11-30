@@ -84,7 +84,6 @@ func benchmarkHTTPDelivery(b *testing.B, routed bool, batchSize int) {
 			Sink:                      sink,
 			DiagnosticMessageReceiver: &diagnostic.BufferedMessageReceiver{},
 			Endpoints:                 []routing.EndpointTarget{{ID: "main", Endpoints: endpoints}},
-			Generation:                func(*message.Message) (uint64, error) { return 1, nil },
 			DestinationsContext:       ctx,
 			Config:                    cfg,
 			Compression:               compressionfx.NewMockCompressor(),

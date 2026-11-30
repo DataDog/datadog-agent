@@ -22,14 +22,6 @@ type progressTestSink struct{ ch chan *message.Payload }
 
 func (s *progressTestSink) Channel() chan *message.Payload { return s.ch }
 
-type progressTestRegistry struct {
-	Registry
-	offsets map[string]string
-}
-
-func (r *progressTestRegistry) SetOffset(id, offset string) { r.offsets[id] = offset }
-func (r *progressTestRegistry) GetOffset(id string) string  { return r.offsets[id] }
-
 func progressMessage(id, offset string) *message.Message {
 	m := &message.Message{}
 	m.Origin = message.NewOrigin(sources.NewLogSource("test", &config.LogsConfig{}))
@@ -237,67 +229,6 @@ func TestInvalidationReleasesOnlyCompletedSuffix(t *testing.T) {
 			t.Fatal("invalid barrier failed to retain the safe checkpoint")
 		}
 	})
-}
-
-func TestDirectBookmarkCannotBypassPendingDelivery(t *testing.T) {
-	sink := &progressTestSink{ch: make(chan *message.Payload, 2)}
-	p, err := NewProgress(2, sink)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer p.Close()
-	registry := &progressTestRegistry{offsets: make(map[string]string)}
-	guarded := p.GuardRegistry(registry)
-	// SourceInput binds the producer before the subscription saves its initial bookmark.
-	if err := p.RegisterSource("eventlog", 1); err != nil {
-		t.Fatal(err)
-	}
-	guarded.SetOffset("eventlog", "initial")
-	if got := guarded.GetOffset("eventlog"); got != "initial" {
-		t.Fatalf("initial bookmark: %q", got)
-	}
-	m := progressMessage("eventlog", "event-1")
-	if _, err := reserveWithSelection(p, context.Background(), m, 1, []string{"a"}); err != nil {
-		t.Fatal(err)
-	}
-	guarded.SetOffset("eventlog", "unsafe-later")
-	if got := guarded.GetOffset("eventlog"); got != "initial" {
-		t.Fatalf("direct write bypassed pending reliable endpoint: %q", got)
-	}
-	p.CompleteReliableSuccess("a", terminalPayload(m))
-	if got := nextCheckpoint(t, sink.ch); got != "event-1" {
-		t.Fatal(got)
-	}
-	guarded.SetOffset("eventlog", "late-unsafe")
-	if got := guarded.GetOffset("eventlog"); got != "initial" {
-		t.Fatalf("direct write bypassed active generation: %q", got)
-	}
-	if err := p.RetireSource("eventlog", 1); err != nil {
-		t.Fatal(err)
-	}
-	guarded.SetOffset("eventlog", "after-retirement")
-	if got := guarded.GetOffset("eventlog"); got != "after-retirement" {
-		t.Fatalf("retired source direct write: %q", got)
-	}
-}
-
-func TestDirectBookmarkCannotBypassReplacement(t *testing.T) {
-	p, err := NewProgress(2, &progressTestSink{ch: make(chan *message.Payload, 2)})
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer p.Close()
-	for _, generation := range []uint64{1, 2} {
-		if err := p.RegisterSource("eventlog", generation); err != nil {
-			t.Fatal(err)
-		}
-	}
-	registry := &progressTestRegistry{offsets: map[string]string{"eventlog": "safe"}}
-	guarded := p.GuardRegistry(registry)
-	guarded.SetOffset("eventlog", "obsolete-initial")
-	if got := guarded.GetOffset("eventlog"); got != "safe" {
-		t.Fatalf("direct write bypassed replacement ownership: %q", got)
-	}
 }
 
 func TestReplacementGenerationIgnoresOldCompletion(t *testing.T) {

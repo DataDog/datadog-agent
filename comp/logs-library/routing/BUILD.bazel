@@ -7,7 +7,6 @@ go_library(
         "endpoint.go",
         "evaluator.go",
         "progress.go",
-        "registry.go",
     ],
     importpath = "github.com/DataDog/datadog-agent/comp/logs-library/routing",
     visibility = ["//visibility:public"],
@@ -15,7 +14,6 @@ go_library(
         "//comp/logs-library/sender",
         "//comp/logs/agent/config",
         "//pkg/logs/message",
-        "//pkg/logs/types",
     ],
 )
 

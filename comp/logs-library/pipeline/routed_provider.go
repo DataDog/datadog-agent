@@ -57,11 +57,7 @@ type RoutedOptions struct {
 	TagFilters                *tagfilter.Filters
 	// Endpoints configures endpoint-level filtering with independent reliable
 	// and unreliable targets.
-	Endpoints []routing.EndpointTarget
-	// Generation identifies checkpointed records on shared ingress before processing.
-	// SourceInput supplies its bound generation instead. Anonymous records need none.
-	// The callback must be local and bounded.
-	Generation          func(*message.Message) (uint64, error)
+	Endpoints           []routing.EndpointTarget
 	OnError             func(error)
 	DestinationsContext *client.DestinationsContext
 	Hostname            hostnameinterface.Component
@@ -337,11 +333,7 @@ func (p *RoutedProvider) admit(input <-chan *message.Message, bound *sourceInput
 				err = routing.ErrInvalidSelection
 			}
 		} else if msg.Origin != nil && msg.Origin.Identifier != "" {
-			if p.opts.Generation == nil {
-				err = routing.ErrInvalidSelection
-			} else {
-				generation, err = p.opts.Generation(msg)
-			}
+			err = fmt.Errorf("%w: checkpointed source %q must use SourceInput", routing.ErrInvalidSelection, msg.Origin.Identifier)
 		}
 		if err == nil {
 			_, err = p.progress.Reserve(p.ctx, msg, generation)
@@ -440,7 +432,7 @@ func (p *RoutedProvider) flushSource(identifier string) {
 }
 
 // selectProcessed never waits for delivery or allocates a second reservation.
-func (p *RoutedProvider) selectProcessed(msg *message.Message) processor.RoutingDecision {
+func (p *RoutedProvider) selectProcessed(msg *message.Message) bool {
 	reliable, optional, reliableError, err := p.endpointDefs.Evaluate(routing.NewRecordView(msg))
 	if err != nil {
 		p.report(err)
@@ -448,18 +440,18 @@ func (p *RoutedProvider) selectProcessed(msg *message.Message) processor.Routing
 	token := msg.RoutingToken()
 	if len(reliable) == 0 && reliableError {
 		p.progress.Invalidate(token)
-		return processor.RoutingUnresolved
+		return false
 	}
 	if len(reliable)+len(optional) == 0 {
 		p.progress.CompleteLocal(token)
-		return processor.RoutingExcluded
+		return false
 	}
 	if err := p.progress.AttachEndpointSelection(token, reliable, optional, reliableError); err != nil {
 		p.progress.Invalidate(token)
 		p.report(err)
-		return processor.RoutingUnresolved
+		return false
 	}
-	return processor.RoutingContinue
+	return true
 }
 
 // flushPrior sends ordered markers through every processing lane and stream.
@@ -859,17 +851,9 @@ func (p *RoutedProvider) SourceInput(identifier string, generation uint64) (chan
 	return input, nil
 }
 
-// NextPipelineChan returns shared ingress without per-source admission isolation.
-// Checkpointed records require RoutedOptions.Generation for early reservation.
-// A stalled source can block other sources on this channel. Routed launchers
-// requiring independent source progress must use SourceInput instead.
+// NextPipelineChan returns shared ingress for records without checkpoints.
+// Checkpointed sources must use SourceInput.
 func (p *RoutedProvider) NextPipelineChan() chan *message.Message { return p.ingress }
-
-// GuardRegistry returns the registry to give routed source launchers. It
-// prevents source-owned writes from bypassing outstanding delivery obligations.
-func (p *RoutedProvider) GuardRegistry(registry routing.Registry) routing.Registry {
-	return p.progress.GuardRegistry(registry)
-}
 
 // RetireSource waits for admission before releasing a stopped producer's ownership.
 // Callers must stop sending first and provide a shutdown-cancelled context or

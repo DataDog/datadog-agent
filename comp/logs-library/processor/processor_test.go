@@ -700,16 +700,15 @@ func (routingTestDiagnostic) HandleMessage(*message.Message, []byte, string) {}
 func TestRoutingSelectionOwnsItsOutcomeAndPrecedesEncoding(t *testing.T) {
 	for _, tc := range []struct {
 		name                                       string
-		decision                                   RoutingDecision
+		selected                                   bool
 		drop, failEncoding, failRendering, barrier bool
 		selections, encodings, losses, outputs     int
 	}{
-		{name: "continue", decision: RoutingContinue, selections: 1, encodings: 1, outputs: 1},
-		{name: "exclude", decision: RoutingExcluded, selections: 1},
-		{name: "unresolved", decision: RoutingUnresolved, selections: 1},
+		{name: "selected", selected: true, selections: 1, encodings: 1, outputs: 1},
+		{name: "not selected", selections: 1},
 		{name: "common drop", drop: true, losses: 1},
-		{name: "encoding loss", decision: RoutingContinue, failEncoding: true, selections: 1, encodings: 1, losses: 1},
-		{name: "rendering loss", decision: RoutingContinue, failRendering: true, selections: 1, losses: 1},
+		{name: "encoding loss", selected: true, failEncoding: true, selections: 1, encodings: 1, losses: 1},
+		{name: "rendering loss", selected: true, failRendering: true, selections: 1, losses: 1},
 		{name: "flush barrier", barrier: true, outputs: 1},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -723,14 +722,14 @@ func TestRoutingSelectionOwnsItsOutcomeAndPrecedesEncoding(t *testing.T) {
 			if tc.drop {
 				rules = []*config.ProcessingRule{{Type: config.ExcludeAtMatch, Regex: regexp.MustCompile("secret")}}
 			}
-			p := NewForRouting(configmock.New(t), nil, output, rules, nil, enc, routingTestDiagnostic{}, nil, metrics.NewNoopPipelineMonitor(""), "", func(*message.Message) { losses++ }, func(m *message.Message) RoutingDecision {
+			p := NewForRouting(configmock.New(t), nil, output, rules, nil, enc, routingTestDiagnostic{}, nil, metrics.NewNoopPipelineMonitor(""), "", func(*message.Message) { losses++ }, func(m *message.Message) bool {
 				selections++
 				require.Equal(t, message.StateStructured, m.State)
 				require.Zero(t, enc.calls)
 				value, ok := m.GetStructuredAttribute("field")
 				require.True(t, ok)
 				require.Equal(t, "value", value)
-				return tc.decision
+				return tc.selected
 			})
 			content := &message.BasicStructuredContent{Data: map[string]interface{}{"message": "secret", "field": "value"}}
 			if tc.failRendering {
