@@ -733,30 +733,80 @@ func TestConvert_APIKeyFromEnvVar(t *testing.T) {
 // the ENC[] handle in one source and the resolved key in a higher one, as
 // secret resolution leaves it, which an acfg.yaml cannot express.
 func TestConvert_OpAMPHeaderSecretHandle(t *testing.T) {
-	acfg := config.NewMockFromYAML(t, `
-api_key: "ENC[vault://dd-api-key]"
+	const handle = "ENC[vault://dd-api-key]" // the handle in the opamp headers
+	// apiKey values are written in order, so a higher source comes last.
+	type sourcedValue struct {
+		source pkgconfigmodel.Source
+		value  string
+	}
+	tests := []struct {
+		name     string
+		envKey   string // DD_API_KEY, set before the config is loaded
+		apiKey   []sourcedValue
+		replaced bool
+	}{
+		{
+			name:     "header holds the handle the effective key was resolved from",
+			apiKey:   []sourcedValue{{pkgconfigmodel.SourceFile, handle}, {pkgconfigmodel.SourceSecret, "ggggg77777"}},
+			replaced: true,
+		},
+		{
+			// datadog.yaml holds the header's handle, but DD_API_KEY overrides it
+			// with another one, which is the one that was resolved.
+			name:     "header holds an overridden handle",
+			envKey:   "ENC[vault://current-key]",
+			apiKey:   []sourcedValue{{pkgconfigmodel.SourceFile, handle}, {pkgconfigmodel.SourceSecret, "ggggg77777"}},
+			replaced: false,
+		},
+		{
+			name:     "handle never resolved",
+			apiKey:   []sourcedValue{{pkgconfigmodel.SourceFile, handle}},
+			replaced: false,
+		},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			if tc.envKey != "" {
+				t.Setenv("DD_API_KEY", tc.envKey)
+			}
+			acfg := config.NewMockFromYAML(t, `
 otel_standalone: true
 otelcollector:
   converter:
     features: [pprof, zpages, health_check, opamp]
 `)
-	acfg.Set("api_key", "ggggg77777", pkgconfigmodel.SourceSecret)
-	converter, err := NewComponent(Requires{Conf: acfg, Hostname: &mockHostname{hostname: "test-host"}})
-	require.NoError(t, err)
+			for _, v := range tc.apiKey {
+				acfg.Set("api_key", v.value, v.source)
+			}
+			converter, err := NewComponent(Requires{Conf: acfg, Hostname: &mockHostname{hostname: "test-host"}})
+			require.NoError(t, err)
 
-	resolver, err := newResolver(uriFromFile("extensions/standalone/opamp-secret/config.yaml"))
-	require.NoError(t, err)
-	conf, err := resolver.Resolve(context.Background())
-	require.NoError(t, err)
+			resolver, err := newResolver(uriFromFile("extensions/standalone/opamp-secret/config.yaml"))
+			require.NoError(t, err)
+			conf, err := resolver.Resolve(context.Background())
+			require.NoError(t, err)
 
-	require.NoError(t, converter.Convert(context.Background(), conf))
+			require.NoError(t, converter.Convert(context.Background(), conf))
 
-	resolverResult, err := newResolver(uriFromFile("extensions/standalone/opamp-secret/config-result.yaml"))
-	require.NoError(t, err)
-	confResult, err := resolverResult.Resolve(context.Background())
-	require.NoError(t, err)
+			want := handle
+			if tc.replaced {
+				want = "ggggg77777"
+			}
+			assert.Equal(t, want, conf.Get("extensions::opamp::server::http::headers::DD-API-KEY"))
+			assert.Equal(t, want, conf.Get("extensions::opamp/ws::server::ws::headers::dd-api-key"))
+			// Never replaced: another header, and a handle to another secret.
+			assert.Equal(t, handle, conf.Get("extensions::opamp::server::http::headers::X-Other-Secret"))
+			assert.Equal(t, "ENC[vault://other-org-key]", conf.Get("extensions::opamp/custom::server::http::headers::DD-API-KEY"))
 
-	assert.Equal(t, confResult.ToStringMap(), conf.ToStringMap())
+			if tc.replaced {
+				resolverResult, err := newResolver(uriFromFile("extensions/standalone/opamp-secret/config-result.yaml"))
+				require.NoError(t, err)
+				confResult, err := resolverResult.Resolve(context.Background())
+				require.NoError(t, err)
+				assert.Equal(t, confResult.ToStringMap(), conf.ToStringMap())
+			}
+		})
+	}
 }
 
 func TestHostmetricsWarning(t *testing.T) {

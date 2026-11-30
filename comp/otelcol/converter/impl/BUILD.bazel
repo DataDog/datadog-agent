@@ -19,6 +19,7 @@ go_library(
         "//comp/core/hostname/hostnameinterface/def",
         "//comp/core/log/def",
         "//comp/otelcol/converter/def",
+        "//pkg/config/model",
         "//pkg/util/hostport",
         "//pkg/util/log/zap",
         "@io_opentelemetry_go_collector_confmap//:confmap",
