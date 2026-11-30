@@ -1,12 +1,12 @@
 ---
 name: run-e2e
 description: >-
-  Run an existing Linux, Kubernetes or container new-e2e suite locally (Windows suites go to
-  run-windows-e2e) on the Agent build the change needs, including a locally built package, and get
-  past the setup failures that stop it before its first test. Use it whenever asked to run, rerun
-  or try an e2e test, or to check a change against one before pushing: "run the flare e2e test",
-  "test my Bazel-built deb on the status suite", "my e2e run fails before any test starts". Use
-  write-e2e to write or extend a test.
+  Run an existing new-e2e test locally, on a dev env, workspace or host, against a pipeline, a
+  release or a locally built Agent package, and get past the setup failures that stop it before its
+  first test. Use it whenever asked to run or try an e2e test locally, or to check a change against
+  one before pushing: "run the flare e2e test", "test my Bazel-built deb on the status suite", "my
+  e2e run fails before any test starts". Not for Windows suites (run-windows-e2e), writing tests
+  (write-e2e), or retrying and diagnosing CI e2e jobs (follow-pr, triage-ci-failure).
 allowed-tools: Bash, Read, AskUserQuestion
 argument-hint: "[target, e.g. ./tests/agent-subcommands/flare] [TestName] [--host] [--keep-stack] [--stack-name-suffix <s>]"
 ---
@@ -58,17 +58,14 @@ else echo ON_HOST; fi
 | `ON_HOST` | Step 3A, the usual case | The dev env gives every host the same tools, and keeps the host untouched |
 | `IN_DEVENV` | Step 3B | The container already is the environment; nesting another one fails |
 | `IN_WORKSPACE` | Step 3C | A workspace already provides what the dev env would build |
-| `ENV_NOT_LOADED` | Load the environment, then step 3C | See below |
+| `ENV_NOT_LOADED` | Step 3C, with the workspace prefix below | A workspace whose shell lacks its settings |
 | any, with `--host` | Step 3C | The user chose their own machine |
 
-The dev env entrypoint creates `/.started`. `ENV_NOT_LOADED` is a workspace whose shell didn't come
-from an SSH login, so it lacks the workspace's `/etc/environment`. Without it, resources are named
-after `bits`, which every workspace shares, `aws-vault` fails with `Specified keyring backend not
-available`, and `devenv_e2e.py up` doesn't recognize the workspace (it refuses with exit 7 only when
-`WORKSPACE_NAME` is set), so it would start a dev env inside it. Shell state may not persist between
-commands, so start every later command with
-`P=$PATH; set -a; . /etc/environment; set +a; PATH=$P;`. Restoring `PATH` keeps `go` and your
-tools reachable, since the file sets a minimal one.
+The dev env entrypoint creates `/.started`. `ENV_NOT_LOADED` is a workspace shell that didn't come
+from an SSH login, so it lacks `/etc/environment`. Start every later command with the **workspace
+prefix** `P=$PATH; set -a; . /etc/environment; set +a; PATH=$P;`, and never run `devenv_e2e.py up`
+from it: without the file, resources are named after the shared `bits` user and `up` starts a dev env
+inside the workspace. `references/troubleshooting.md` § "Workspace environment not loaded" explains.
 
 ## Step 3A — On the host (the usual case)
 
@@ -76,15 +73,15 @@ tools reachable, since the file sets a minimal one.
 python .agents/skills/run-e2e/scripts/devenv_e2e.py up --json
 ```
 
-Starts a dev env at id `e2e-run` if needed, gives it the host's E2E config and keypair, establishes
-Pulumi's backend, checks AWS access, and prints the `run_prefix` for step 5, as a list to join with
-spaces:
+This starts a dev env at id `e2e-run` if needed, gives it the host's E2E config and keypair,
+establishes Pulumi's backend, checks AWS access, and prints the `run_prefix` for step 5, as a list to
+join with spaces:
 
 ```json
 {"run_prefix": ["dda", "env", "dev", "run", "-t", "linux-container", "--id", "e2e-run", "--", "env", "E2E_STACK_NAME_SUFFIX=alice-x7k2"]}
 ```
 
-It is idempotent, so a reused env
+Rerun it freely: it is idempotent, so a reused env
 pays the setup cost once. Add `--no-aws-check` for a locally-provisioned target to skip the SSO
 acceptance; the host still needs AWS config, because the run task requires it whatever the target is.
 
@@ -120,7 +117,8 @@ has no E2E identity, so have them recreate it with `devenv_e2e.py up` from the h
 interactive `dda inv -- e2e.setup` here — see `references/setup.md`.
 
 This container needs its own AWS authorization, which nothing on the host provides. Have them run
-`aws-vault login sso-agent-sandbox-account-admin-8h` first rather than discovering it ten minutes in.
+`aws-vault login` on the SSO profile the config uses (`sso-agent-sandbox-account-admin-8h` by
+default) first, rather than discovering it ten minutes in.
 
 Then step 4 with a suffix identifying them, because stack names take the container user name `dd` and
 would otherwise collide. `git config user.email` is set from the host.
@@ -169,6 +167,9 @@ About to run — <target> [--run <regex>]
 Go ahead?
 ```
 
+For the duration, count roughly 10 minutes for one VM and 30 or more for a Kubernetes cluster, plus
+several minutes the first time a test binary compiles in a fresh env.
+
 ## Step 5 — Run it
 
 Run the command for the route step 2 chose:
@@ -177,7 +178,7 @@ Run the command for the route step 2 chose:
 |---|---|
 | 3A, dev env | The `run_prefix` from `up`, verbatim, then `dda inv -- new-e2e-tests.run --targets=<target> [--run <regex>] [flags]` |
 | 3B, inside a dev env | `E2E_STACK_NAME_SUFFIX=<you> dda inv -- new-e2e-tests.run ...` |
-| 3C, workspace or `--host` | `dda inv -- new-e2e-tests.run ...`, after `P=$PATH; set -a; . /etc/environment; set +a; PATH=$P;` if step 2 printed `ENV_NOT_LOADED` |
+| 3C, workspace or `--host` | `dda inv -- new-e2e-tests.run ...`, after the workspace prefix if step 2 printed `ENV_NOT_LOADED` |
 
 On 3A, add no container paths of your own: on Windows, Git Bash rewrites them before they reach the
 container, and everything the run needs is already in the config the bootstrap installed. A local
@@ -222,7 +223,14 @@ packaging and deploy_packages stages found` for the nightly, and `Found local pa
 <path>` for a local package.
 
 For a `SETUP FAILURE`, take the symptom to `references/troubleshooting.md` rather than reporting raw
-stderr.
+stderr, and report the cause and its remedy, for example:
+
+```
+- Result:      SETUP FAILURE (failed before any test ran)
+- Failures:
+  - Provisioning — `no package found ... with architecture x86_64 or amd64`: an arm64 package on the default x86_64 host
+- Next step:   pin the suite's host to arm64 (references/local-package.md), then rerun
+```
 
 ## Step 7 — Tear down
 
@@ -253,14 +261,5 @@ dda inv -- new-e2e-tests.run --targets=./examples --run='^TestVMSuite$'
 ```
 
 > "test my unpushed change to `agent status` with the status suite" — Agent code no pipeline has
-> packaged, on a suite that installs through a host provisioner: a local package. On an arm64
-> machine, first pin the suite's host to arm64, as `references/local-package.md` explains in its
-> full request-to-report example
-
-```bash
-export PACKAGE_VERSION="$(dda inv -- agent.version --url-safe)"
-bazel build //packages/agent/linux:debian
-rm -rf bin/e2e-pkg && mkdir -p bin/e2e-pkg/pkg && cp "$(readlink -f bazel-bin/packages/agent/linux/debian.deb)" bin/e2e-pkg/pkg/
-E2E_PIPELINE_ID="" dda inv -- new-e2e-tests.run --targets=./tests/agent-subcommands/status \
-  --run='^TestLinuxStatusSuite$' --local-package=bin/e2e-pkg
-```
+> packaged: build and stage a local package, then pass `--local-package=bin/e2e-pkg`.
+> `references/local-package.md` walks through it from the request to the report.

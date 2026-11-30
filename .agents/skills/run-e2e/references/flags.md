@@ -1,7 +1,7 @@
 # Flags and runner variables
 
-Read this when the request needs more than a target and a test name — a locally built package or
-image, dev mode, config-map overrides, retries — or when a single value from
+Read this when the request needs more than a target and a test name — an image, dev mode,
+config-map overrides, retries — or when a single value from
 `~/.test_infra_config.yaml` needs overriding for one run.
 
 ## Test command

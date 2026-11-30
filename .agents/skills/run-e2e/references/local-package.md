@@ -29,7 +29,10 @@ Read the suite's provisioner call before building anything.
 
 ## Build it with Bazel
 
-Build with `bazel build //packages/agent/linux:debian` (`:rpm` for RPM-based hosts). Use it even
+Build with `bazel build //packages/agent/linux:debian` (`:rpm` for RPM-based hosts), on Linux:
+the target is Linux-only. On a workspace or a Linux host, run it there. On a macOS or Windows host,
+run it, and the staging below, inside the dev env, prefixed with the `run_prefix` from step 3A;
+the checkout is shared, so the package lands where the run looks for it. Use it even
 though releases still ship from omnibus: it builds from the working tree without root and
 without overwriting `/opt/datadog-agent`, and its contents are close enough for functional
 tests. Only use the omnibus repackaging route when the user asks for it, or when the change
