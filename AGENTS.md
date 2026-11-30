@@ -164,8 +164,8 @@ In CI, an E2E job only runs after the branch is pushed and packaged, and on a PR
 feedback before pushing. Propose one when the change alters behavior a suite asserts on a
 deployed Agent: packaging and install contents, service or process lifecycle,
 CLI output, merged configuration, cross-process communication, or payloads reaching fakeintake.
-Skip it for changes a unit or integration test fully covers (the `e2e-audit` skill makes that
-call). To find the suite, look in `.gitlab/test/e2e/*.yml` for the job whose `rules: changes`
+Skip it for changes a unit or integration test fully covers (the criteria are in
+`doc/guidelines/testing/test-categories.md`; the `e2e-audit` skill applies them to a suite). To find the suite, look in `.gitlab/test/e2e/*.yml` for the job whose `rules: changes`
 paths match the change, and use its `TARGETS` and `EXTRA_PARAMS`.
 
 - A run costs cloud resources and time, and may need the user to complete an AWS SSO login, so
@@ -179,8 +179,9 @@ paths match the change, and use its `TARGETS` and `EXTRA_PARAMS`.
 - A local pass doesn't replace the suite's CI job. CI installs the Agent the PR's pipeline
   builds, which can behave differently from a nightly or a release, so wait for that job to
   succeed before calling a change validated.
-- On a Datadog workspace, if `$WORKSPACE_NAME` is empty, load `/etc/environment` first
-  (`set -a; . /etc/environment; set +a`), or resources are named after the shared `bits` user.
+- On a Datadog workspace, if `$WORKSPACE_NAME` is empty, load `/etc/environment` first, or
+  resources are named after the shared `bits` user. It also sets a minimal `PATH`, so keep yours:
+  `P=$PATH; set -a; . /etc/environment; set +a; PATH=$P`.
 
 **One-time E2E setup — AI agents must run it non-interactively.** Never launch the
 interactive setup (it blocks on prompts an agent cannot answer). Instead:

@@ -87,10 +87,10 @@ The `e2e.*` Invoke tasks will **NOT WORK** in a workspace provisioned in `eu-wes
 - Workspaces are headless, so desktop notifications and the "copy to clipboard" prompts are skipped automatically. The connection command or password is printed instead.
 
 /// warning | Processes that didn't start from an SSH login
-The workspace's settings (`REAL_USER`, `WORKSPACE_NAME`, `AWS_VAULT_BACKEND=pass`, …) are in `/etc/environment`, which is only loaded when you log in over SSH. A process started some other way, such as an AI agent session or an IDE task, may not have them. The `e2e.*` tasks then fail in confusing ways: keypairs and stacks are named after `bits`, which every workspace shares, and `aws-vault` fails with `Specified keyring backend not available`. Check with `echo $WORKSPACE_NAME`, and if it's empty, load the file first:
+The workspace's settings (`REAL_USER`, `WORKSPACE_NAME`, `AWS_VAULT_BACKEND=pass`, …) are in `/etc/environment`, which is only loaded when you log in over SSH. A process started some other way, such as an AI agent session or an IDE task, may not have them. The `e2e.*` tasks then fail in confusing ways: keypairs and stacks are named after `bits`, which every workspace shares, and `aws-vault` fails with `Specified keyring backend not available`. Check with `echo $WORKSPACE_NAME`, and if it's empty, load the file first. It also sets a minimal `PATH`, which would hide tools such as `go`, so keep your own:
 
 ```bash
-set -a; . /etc/environment; set +a
+P=$PATH; set -a; . /etc/environment; set +a; PATH=$P
 ```
 ///
 

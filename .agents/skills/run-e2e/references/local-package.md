@@ -11,7 +11,9 @@ tests something else, either a pipeline found for your commit or a published ver
 green result says nothing about the change.
 
 It isn't needed when the change is only in the test code (`test/new-e2e/`, `test/e2e-framework/`):
-those are compiled into the test binary, not the Agent.
+those are compiled into the test binary, not the Agent, so pin an existing build instead
+(`--pipeline-id`, or `-c ddagent:version=<release>`). It isn't needed either when a pipeline of a
+pushed commit already packaged the change: use that pipeline.
 
 ## Check that the suite can use one
 
@@ -52,3 +54,39 @@ commits, and revert it after the run.
 The run log prints `Found local package to install <path>` for each host it provisions, and
 the remote command name contains the package file name (`apt-install-./datadog-agent_<version>_<arch>.deb`).
 Put the package file in the report's `Agent build` line.
+
+## Example: request to report
+
+> "test my unpushed change to `agent status` with the status suite", on an arm64 workspace
+
+1. The change is in `comp/` and no pipeline has packaged it, so it needs a local package.
+2. `test/new-e2e/tests/agent-subcommands/status/status_nix_test.go` provisions with
+   `awshost.ProvisionerNoFakeIntake` and the default Agent version, so the suite can install one.
+3. `uname -m` is `aarch64`, so the package will be `arm64`: pin `Debian12`/`ARM64Arch` in the
+   suite's `e2e.Run` call and in both of its `UpdateEnv` calls, and tell the user about the edit.
+4. Build and stage it, then confirm the run with the user (step 4 of the skill):
+
+   ```bash
+   export PACKAGE_VERSION="$(dda inv -- agent.version --url-safe)"
+   bazel build //packages/agent/linux:debian
+   mkdir -p /tmp/e2e-pkg/pkg && cp -L bazel-bin/packages/agent/linux/datadog-agent_*.deb /tmp/e2e-pkg/pkg/
+   E2E_PIPELINE_ID="" dda inv -- new-e2e-tests.run --targets=./tests/agent-subcommands/status \
+     --run='^TestLinuxStatusSuite$' --local-package=/tmp/e2e-pkg
+   ```
+
+5. Check the log before trusting the result: one `Found local package to install
+   /tmp/e2e-pkg/pkg/datadog-agent_7.87.0~devel.git.1095.9ee0578-1_arm64.deb` per provisioning, and
+   `apt-install-./datadog-agent_..._arm64.deb` commands. A run without them installed something else.
+6. Report it, then revert the OS pin:
+
+   ```
+   ### E2E run — ./tests/agent-subcommands/status --run '^TestLinuxStatusSuite$'
+   - Where:       workspace
+   - Agent build: local package datadog-agent_7.87.0~devel.git.1095.9ee0578-1_arm64.deb (Bazel)
+   - Command:     E2E_PIPELINE_ID="" dda inv -- new-e2e-tests.run --targets=./tests/agent-subcommands/status --run='^TestLinuxStatusSuite$' --local-package=/tmp/e2e-pkg
+   - Result:      PASS (5/5 subtests)
+   - Duration:    09:11
+   - Stack:       e2elocal-<you>-e2e-linuxstatussuite-<hash> — destroyed
+   - Diagnostics: ~/e2e-output/latest
+   - Next step:   revert the Debian 12 arm64 pin in status_nix_test.go; the suite's CI job still has to pass
+   ```

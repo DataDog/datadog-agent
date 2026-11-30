@@ -1,8 +1,11 @@
 ---
 name: run-e2e
 description: >-
-  Run one already-written new-e2e test locally and triage the setup failures that stop it — "run the
-  containers e2e tests", "my e2e run fails before any test starts".
+  Use when asked to run an existing new-e2e suite locally, to test a locally built Agent package
+  against one, or to diagnose a run that fails before its first test: "run the flare e2e test",
+  "test my Bazel-built deb on the status suite", "my e2e run fails before any test starts". Picks
+  where it runs and which Agent build it installs, confirms the cost, runs it and reports. Not for
+  writing tests (write-e2e) or Windows MSI and Windows installer/Fleet suites (run-windows-e2e).
 allowed-tools: Bash, Read, AskUserQuestion
 argument-hint: "[target, e.g. ./tests/agent-subcommands/flare] [TestName] [--host] [--keep-stack] [--stack-name-suffix <s>]"
 ---
@@ -13,13 +16,15 @@ local provisioners that cost nothing but time. Run duration is a property of the
 VM, considerably longer for a Kubernetes cluster. Either way, aim for one correct run rather than a fast
 iteration loop.
 
+**Owning team:** `@DataDog/agent-devx`
+
 | Reference | Load when |
 |---|---|
 | `references/devenv.md` | `devenv_e2e.py` exits non-zero, or the container behaves differently from the host |
 | `references/setup.md` | Before offering to run `dda inv -- e2e.setup` |
 | `references/troubleshooting.md` | Any failure before the first `--- PASS`/`--- FAIL` line |
 | `references/flags.md` | The request needs more than a target and a test name |
-| `references/local-package.md` | The code under test isn't in a CI pipeline yet (an unpushed change, or a branch without packaging jobs), or the user asks to test a local build |
+| `references/local-package.md` | In step 4, before deciding to build a package: the change touches Agent code no pipeline has packaged, or the user asks to test a local build |
 
 ## Step 1 — Get the target, or ask
 
@@ -43,8 +48,9 @@ test -f /.started && echo IN_DEVENV || echo ON_HOST
 `ENV_NOT_LOADED` means this is a workspace, but your shell didn't come from an SSH login, so
 it lacks the workspace's `/etc/environment`. Without it, resources are named after `bits`, which
 every workspace shares, and `aws-vault` fails with `Specified keyring backend not available`.
-Prefix **every** later `dda inv` command with `set -a; . /etc/environment; set +a;` (your shell
-state may not persist between commands), then treat it as `IN_WORKSPACE`.
+Prefix each later `dda inv` command with `P=$PATH; set -a; . /etc/environment; set +a; PATH=$P;`,
+since shell state may not persist between commands, and the file's own minimal `PATH` would hide
+`go`. Then treat it as `IN_WORKSPACE`.
 
 The dev env entrypoint creates `/.started`. `IN_WORKSPACE` → 3C — a workspace already provides
 the environment the dev env would build, so run directly on it without one. `ON_HOST` → step 3A,
@@ -112,14 +118,23 @@ dev env does not.
 
 ## Step 4 — Confirm before provisioning
 
-First decide which Agent build gets installed, because by default it isn't your working tree: the
-task looks for a CI pipeline for your commit and installs its packages, and without one it
-installs the latest nightly. The lookup searches pipelines of the *checked-out branch* and needs
-its `packaging` and `deploy_packages` stages to have fully passed, so a detached worktree, or a
-pipeline with a failed packaging job, silently falls back to the nightly. Pin the build instead
-(`--pipeline-id <id>` or `-c ddagent:version=<release>`) whenever the run has to be repeatable. When the change under test hasn't been through CI, build a local
-package and pass `--local-package`, following `references/local-package.md`. That reference also
-lists the suites that ignore a local package, and the host/architecture match the run needs.
+First decide which Agent build gets installed. By default it isn't your working tree: the task
+looks for a CI pipeline for your commit and installs its packages, and without one it installs the
+latest nightly. The lookup searches pipelines of the *checked-out branch* and needs its `packaging`
+and `deploy_packages` stages to have fully passed, so a detached worktree, or a pipeline with a
+failed packaging job, silently falls back to the nightly. Pick the build from what the run has to
+exercise:
+
+| The change under test | Agent build |
+|---|---|
+| Only test code (`test/new-e2e/`, `test/e2e-framework/`), which compiles into the test binary | An existing build, pinned so the run is repeatable: `--pipeline-id <id>` or `-c ddagent:version=<release>` |
+| Agent code that a pipeline of a pushed commit already packaged | That pipeline: `--pipeline-id <id>` |
+| Agent code no pipeline has packaged (an unpushed change), on a suite that can install a local package | A local package: read `references/local-package.md`, build it, pass `--local-package` |
+| Agent code no pipeline has packaged, on a suite that can't install a local package | None locally: say why, and offer to push and use the branch's pipeline |
+
+Read `references/local-package.md` before building anything: it says which suites can install a
+local package (install-script, installer, fleet and container suites can't) and how to match the
+test host to the package architecture, and a package the run won't install is wasted build time.
 
 Get an explicit yes for: the exact command, target and `--run`, where it runs, what it provisions and in
 which account, which Agent build it installs, roughly how long, and whether the stack is destroyed afterwards. If you cannot tell what
@@ -200,4 +215,15 @@ dda env dev run -t linux-container --id e2e-run -- env E2E_STACK_NAME_SUFFIX=ali
 
 ```bash
 dda inv -- new-e2e-tests.run --targets=./examples --run='^TestVMSuite$'
+```
+
+> "test my unpushed change to `agent status` with the status suite" — Agent code no pipeline has
+> packaged, on a suite that installs through a host provisioner: a local package
+> (`references/local-package.md` has the full request-to-report example)
+
+```bash
+bazel build //packages/agent/linux:debian
+mkdir -p /tmp/e2e-pkg/pkg && cp -L bazel-bin/packages/agent/linux/datadog-agent_*.deb /tmp/e2e-pkg/pkg/
+E2E_PIPELINE_ID="" dda inv -- new-e2e-tests.run --targets=./tests/agent-subcommands/status \
+  --run='^TestLinuxStatusSuite$' --local-package=/tmp/e2e-pkg
 ```
