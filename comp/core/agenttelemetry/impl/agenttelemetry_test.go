@@ -705,10 +705,10 @@ func TestRun(t *testing.T) {
 		totalProfiles += len(job.profiles)
 	}
 	fmt.Println(totalProfiles)
-	// Default config has 26 profiles total (par-phone-home, checks, logs-and-metrics, intake-routing, database, synthetics, connectivity, forwarder_stats, csi-driver, agent-performance, service-discovery, runtime-started, runtime-running, hostname, rtloader, otlp, procmgr, gpu, datadog-instrumentation, cluster-agent, injector, ebpf, autodiscovery-discovery-probe, data-plane-preflight-mode, config-schema, troubleshooting).
+	// Default config has 25 profiles total (par-phone-home, checks, logs-and-metrics, intake-routing, database, synthetics, connectivity, forwarder_stats, csi-driver, agent-performance, service-discovery, runtime-started, runtime-running, hostname, rtloader, otlp, procmgr, gpu, cluster-agent, injector, ebpf, autodiscovery-discovery-probe, data-plane-preflight-mode, config-schema, troubleshooting).
 	// troubleshooting is scheduled like any other profile; it is skipped at
 	// collection time while its remote flag is off.
-	assert.Equal(t, 26, totalProfiles)
+	assert.Equal(t, 25, totalProfiles)
 }
 
 func TestReportMetricBasic(t *testing.T) {
@@ -3154,21 +3154,21 @@ func TestDefaultProfilesExportAppsecInjectorWatchedChangesReasons(t *testing.T) 
 	assert.Equal(t, map[string]float64{"Forbidden": 1, "Invalid": 2}, byReason)
 }
 
-func TestInstrumentationControllerMetricsInDatadogInstrumentationProfile(t *testing.T) {
+func TestInstrumentationControllerMetricsInClusterAgentProfile(t *testing.T) {
 	cfg, err := parseConfig(configmock.NewFromYAML(t, defaultProfiles))
 	require.NoError(t, err)
 
 	var profile *Profile
 	for _, candidate := range cfg.Profiles {
-		if candidate.Name == "datadog-instrumentation" {
+		assert.NotEqual(t, "datadog-instrumentation", candidate.Name)
+		if candidate.Name == "cluster-agent" {
 			profile = candidate
-			break
 		}
 	}
 	require.NotNil(t, profile)
 	require.NotNil(t, profile.Metric)
 	require.NotNil(t, profile.Metric.Exclude.ZeroMetric)
-	assert.False(t, *profile.Metric.Exclude.ZeroMetric)
+	assert.True(t, *profile.Metric.Exclude.ZeroMetric)
 
 	metrics := make(map[string][]string, len(profile.Metric.Metrics))
 	for _, metric := range profile.Metric.Metrics {
@@ -3176,7 +3176,8 @@ func TestInstrumentationControllerMetricsInDatadogInstrumentationProfile(t *test
 	}
 
 	assert.Contains(t, metrics, "instrumentation_controller.resources")
-	assert.ElementsMatch(t, []string{"section", "status"}, metrics["instrumentation_controller.reconciliations"])
+	assert.ElementsMatch(t, []string{"section"}, metrics["instrumentation_controller.section_resources"])
+	assert.NotContains(t, metrics, "instrumentation_controller.reconciliations")
 }
 
 func TestAgentPerformanceProfilePreservesContainerTags(t *testing.T) {

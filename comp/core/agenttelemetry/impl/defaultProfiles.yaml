@@ -554,20 +554,6 @@ profiles:
     start_after: 60
     iterations: 0
     period: 900
-- name: datadog-instrumentation
-  metric:
-    exclude:
-      zero_metric: false
-    metrics:
-      - name: instrumentation_controller.resources
-      - name: instrumentation_controller.reconciliations
-        preserve_tags:
-          - section
-          - status
-    schedule:
-      start_after: 30
-      iterations: 0
-      period: 900
 - name: cluster-agent
   metric:
     exclude:
@@ -613,6 +599,10 @@ profiles:
       - name: cluster_checks.unscheduled_check
         preserve_tags:
           - config_source
+      - name: instrumentation_controller.resources
+      - name: instrumentation_controller.section_resources
+        preserve_tags:
+          - section
       - name: language_detection_patcher.patches
         preserve_tags:
           - owner_kind
