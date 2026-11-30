@@ -629,6 +629,10 @@ func downloadWheel(cliParams *cliParams, integration, version, rootLayoutType st
 		lastLineCh <- last
 	}()
 
+	// The path to the wheel will be at the last line of the output. Read all of it before Wait,
+	// which closes the pipe and can drop the output not read yet.
+	wheelPath := <-lastLineCh
+
 	err = downloaderCmd.Wait()
 	var result *downloaderResult
 	if resultPath != "" {
@@ -637,9 +641,6 @@ func downloadWheel(cliParams *cliParams, integration, version, rootLayoutType st
 	if err != nil {
 		return "", result, fmt.Errorf("error running command: %v", err)
 	}
-
-	// The path to the wheel will be at the last line of the output
-	wheelPath := <-lastLineCh
 
 	// Verify the availability of the wheel file
 	if _, err := os.Stat(wheelPath); err != nil {
