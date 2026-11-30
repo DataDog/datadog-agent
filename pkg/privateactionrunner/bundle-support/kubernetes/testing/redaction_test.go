@@ -26,27 +26,29 @@ import (
 )
 
 func TestGeneratedActionsRedactCommands(t *testing.T) {
+	// Exercise the actions' use of the shared scrubber. Detailed command
+	// parsing behavior belongs to pkg/redact's tests.
 	tests := map[string]struct {
-		command, args         []string
-		wantCommand, wantArgs []string
+		command, args []string
 	}{
 		"inline password": {
-			args:     []string{"--password=sensitive-value", "--port=8080"},
-			wantArgs: []string{"********", "--port=8080"},
+			command: []string{"app"},
+			args:    []string{"--password=sensitive-value", "--port=8080"},
 		},
-		"password containing spaces": {
-			args:     []string{"--password", "sensitive first second", "--message", "ordinary text"},
-			wantArgs: []string{"********", "********", "--message", "ordinary text"},
+		"separate password": {
+			command: []string{"app"},
+			args:    []string{"--password", "sensitive-value", "--port=8080"},
 		},
-		"adjacent sensitive options": {
-			args:     []string{"password", "--password", "sensitive-value"},
-			wantArgs: []string{"********", "********", "********"},
+		"password in command": {
+			command: []string{"app", "--password", "sensitive-value"},
+			args:    []string{"--port=8080"},
+		},
+		"password in arguments without command": {
+			args: []string{"--verbose", "--password", "sensitive-value", "--port=8080"},
 		},
 		"password split across command and args": {
-			command:     []string{"app", "--password"},
-			args:        []string{"sensitive-value"},
-			wantCommand: []string{"app", "********"},
-			wantArgs:    []string{"********"},
+			command: []string{"app", "--password"},
+			args:    []string{"sensitive-value", "--port=8080"},
 		},
 	}
 	for name, tt := range tests {
@@ -80,6 +82,9 @@ func TestGeneratedActionsRedactCommands(t *testing.T) {
 				require.NoError(t, err)
 				encoded, err := json.Marshal(output)
 				require.NoError(t, err)
+				require.NotContains(t, string(encoded), "sensitive-value")
+				require.Contains(t, string(encoded), "********")
+				require.Contains(t, string(encoded), "--port=8080")
 				var returned corev1.Pod
 				if verb == "list" {
 					var list corev1.PodList
@@ -93,8 +98,6 @@ func TestGeneratedActionsRedactCommands(t *testing.T) {
 				require.Equal(t, "password-app", returned.Name)
 				require.Equal(t, "default", returned.Namespace)
 				require.Len(t, returned.Spec.Containers, 1)
-				require.Equal(t, tt.wantCommand, returned.Spec.Containers[0].Command)
-				require.Equal(t, tt.wantArgs, returned.Spec.Containers[0].Args)
 			})
 		}
 	}
@@ -110,7 +113,7 @@ func TestCreatePodRedactsOutputAfterSendingOriginalValues(t *testing.T) {
 				{Name: "TOKEN", Value: "sensitive-env-value"},
 				{Name: "PORT", Value: "8080"},
 			}}},
-			InitContainers: []corev1.Container{{Name: "init", Args: []string{"--password=sensitive-value"}}},
+			InitContainers: []corev1.Container{{Name: "init", Command: []string{"app"}, Args: []string{"--password=sensitive-value"}}},
 		},
 	}
 	requests := make(chan string, 1)
@@ -134,11 +137,14 @@ func TestCreatePodRedactsOutputAfterSendingOriginalValues(t *testing.T) {
 	require.NotContains(t, sent, "********")
 	encoded, err := json.Marshal(output)
 	require.NoError(t, err)
+	require.NotContains(t, string(encoded), "sensitive-value")
 	var returned corev1.Pod
 	require.NoError(t, json.Unmarshal(encoded, &returned))
 	require.Equal(t, "-", returned.Annotations["kubectl.kubernetes.io/last-applied-configuration"])
 	require.Equal(t, []corev1.EnvVar{{Name: "TOKEN", Value: "********"}, {Name: "PORT", Value: "8080"}}, returned.Spec.Containers[0].Env)
-	require.Equal(t, []string{"********"}, returned.Spec.InitContainers[0].Args)
+	require.Len(t, returned.Spec.InitContainers, 1)
+	require.Len(t, returned.Spec.InitContainers[0].Args, 1)
+	require.Contains(t, returned.Spec.InitContainers[0].Args[0], "********")
 }
 
 func TestGeneratedActionsRedactEncodedFields(t *testing.T) {
