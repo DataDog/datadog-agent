@@ -66,11 +66,18 @@ func newDependencies(t *testing.T, overrides map[string]interface{}, factory rcx
 	}, lifecycle
 }
 
+// TestDisabledByDefault verifies the x509 client stays off with the default
+// configuration, where Remote Config itself is enabled.
 func TestDisabledByDefault(t *testing.T) {
-	deps, lifecycle := newDependencies(t, nil, nil)
+	called := false
+	deps, lifecycle := newDependencies(t, nil, func(rcx509client.ClientConfig) (rcx509client.Client, error) {
+		called = true
+		return newFakeClient(), nil
+	})
 	provided := New(deps)
 
 	require.Equal(t, rcx509client.StateDisabled, provided.Comp.State())
+	require.False(t, called)
 	lifecycle.AssertHooksNumber(0)
 }
 
