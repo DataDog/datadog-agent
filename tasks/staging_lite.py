@@ -47,7 +47,7 @@ def _forget_dead_vm(ctx, name: str) -> None:
 
     stack = ctx.run(
         join_command([_binary(ctx, rebuild=True), "stack-name", "--name", name]),
-        env=e2e_tool.pulumi_env(skip_update_check=True),
+        env=e2e_tool.pulumi_env(),
         hide=True,
     ).stdout.strip()
     staging_lite_stack.forget_dead_vm(ctx, stack)
@@ -61,7 +61,9 @@ def _run(ctx, subcommand: str, name: str, flags: str, rebuild: bool = True):
     # which creates its key before the state it belongs to.
     if subcommand != "up":
         staging_lite_dddev.delete_orphan_api_keys(ctx, staging_lite_dddev.default_state_dir())
-    env_vars = e2e_tool.pulumi_env(skip_update_check=False)
+    env_vars = e2e_tool.pulumi_env()
+    # The binary drives the Automation API, which runs the pinned CLI installed in the Pulumi home.
+    e2e_tool.install_pulumi()
     bin_path = _binary(ctx, rebuild)
     # Without a name, the binary picks the environment: the default one, or the one of the scenario's flavor.
     name_args = ["--name", name] if name else []
