@@ -6,7 +6,7 @@ Use this guide when the Datadog Agent is already installed with the Datadog Oper
 
 The Host Profiler runs as a sidecar in the Datadog Agent DaemonSet, and the Agent enriches profiles with Datadog infrastructure metadata.
 
-Review the [supported environments](../README.md#supported-environments) before continuing.
+Review the [supported environments](https://docs.datadoghq.com/profiler/enabling/full_host/#supported-environments) before continuing.
 
 ## Prerequisites
 
