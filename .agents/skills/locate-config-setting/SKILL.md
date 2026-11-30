@@ -40,6 +40,7 @@ node blocks; pass `--json` for the full `{schema, path, file, line, node}` array
 |---|---|
 | `--target core` / `--target system-probe` | Restrict to one schema (default: search **both**). |
 | `--json` | Emit a JSON array of `{schema, path, file, line, node}` instead of human text. Use this when you want to parse the result programmatically. |
+| `--history` | Also print the git history: the Agent version that introduced the setting and every commit that changed it (version, date, changed keys, subject). Follows `renamed_from` former names, resolves a former name to the current setting, and reports removed settings. Exact paths only; takes a few seconds. `<= 7.80.0` means the setting predates the schema. |
 
 ## What it prints
 
@@ -92,10 +93,14 @@ dda inv -- schema.locate '*enabled'
 # Pattern (regex): every path containing 'proxy' (a bare word like 'proxy' is an
 # exact lookup, so add metacharacters to force a pattern/contains-match)
 dda inv -- schema.locate '.*proxy'
+
+# When was a setting introduced, and which commits changed it (also works with a
+# former name from renamed_from, or a setting removed from the schema)
+dda inv -- schema.locate metric_filterlist --history
 ```
 
 ## Related
 
-- The task lives in `tasks/schema/locate.py` (registered in `tasks/schema/__init__.py`).
+- The task lives in `tasks/schema/locate.py` (registered in `tasks/schema/__init__.py`); `--history` is in `tasks/schema/history.py`.
 - Schema source: `pkg/config/schema/yaml/`.
 - To **add** a new config field (not just locate one), use the `create-config-field` skill.
