@@ -16,10 +16,11 @@ This is used by outside repository relying on the Agent.
 **Do not edit these files by hand, and do not commit a refreshed snapshot in
 your PRs.** Release automation regenerates this directory for every RC and final
 Agent version, before the version is tagged: the agentrelease worker dispatches
-the `update-generatedsettings` workflow, which runs
-`dda inv release.update-generatedsettings` on the version's release.json PR
-branch. Every module tag therefore ships a snapshot that matches the schema of
-its Agent version, and the block at the top of this README names that version.
+the `update-generatedsettings` workflow on the version's release branch
+(`7.X.x`), which runs `dda inv release.update-generatedsettings`, and commits
+the resulting snapshot to the version's release.json PR. Every module tag
+therefore ships a snapshot that matches the schema of its Agent version, and the
+block at the top of this README names that version.
 
 In-repo builds never use this snapshot. `go.work`, every in-repo `replace`
 directive, and Bazel point to `../generatedsettings_local`, which is regenerated

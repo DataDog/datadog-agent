@@ -1,12 +1,15 @@
 name: Update generatedsettings
 # The agent release workflow finds the run it dispatched by the correlation ID in the run name.
-run-name: "Update generatedsettings on ${{ inputs.branch }} [${{ inputs.correlation_id }}]"
+run-name: "Update generatedsettings for ${{ inputs.version }} [${{ inputs.correlation_id }}]"
 
+# The agentrelease worker dispatches this workflow on the release branch of a version (7.X.x), downloads
+# the regenerated snapshot from the artifact, and commits it to the release.json PR of the version itself.
+# The job has no write access.
 on:
   workflow_dispatch:
     inputs:
-      branch:
-        description: "Release PR branch to regenerate the snapshot on (for example 7.86.0-rc.1/update-release-json-<id>)"
+      version:
+        description: "Agent version to regenerate the snapshot for (for example 7.86.0-rc.1)"
         required: true
         type: string
       correlation_id:
@@ -23,29 +26,22 @@ jobs:
     timeout-minutes: 15
     permissions:
       contents: read
-      id-token: write # This is required for getting the required OIDC token from GitHub
-    environment:
-      name: main
     steps:
-      - name: Check branch name
+      - name: Check the version and the branch
         env:
-          BRANCH: ${{ inputs.branch }}
+          VERSION: ${{ inputs.version }}
+          BRANCH: ${{ github.ref_name }}
         run: |
-          if [[ ! "$BRANCH" =~ ^7\.[0-9]+\.[0-9]+(-rc\.[0-9]+)?/update-release-json-[A-Za-z0-9._-]+$ ]]; then
-            echo "Invalid branch: $BRANCH (expected 7.X.Y[-rc.N]/update-release-json-<id>)" >&2
+          if [[ ! "$VERSION" =~ ^(7\.[0-9]+)\.[0-9]+(-rc\.[0-9]+)?$ ]]; then
+            echo "Invalid version: $VERSION (expected 7.X.Y[-rc.N])" >&2
+            exit 1
+          fi
+          if [[ "$BRANCH" != "${BASH_REMATCH[1]}.x" ]]; then
+            echo "Run on $BRANCH, expected the release branch of $VERSION (${BASH_REMATCH[1]}.x)" >&2
             exit 1
           fi
 
-      - uses: DataDog/dd-octo-sts-action@c85802a58e202b7e764b5441e4378c76043c8108 # v1.0.5
-        id: octo-sts
-        with:
-          # The release tests run this workflow in a copy of this repository.
-          scope: ${{ github.repository }}
-          policy: self.update-generatedsettings.commit
-
-      # The task clones the branch on its own, with the git config of this checkout. No credentials
-      # are kept: the task commits with the GitHub API.
-      - name: Checkout the main branch
+      - name: Checkout the release branch
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
@@ -57,6 +53,13 @@ jobs:
 
       - name: Update generatedsettings
         env:
-          GITHUB_TOKEN: ${{ steps.octo-sts.outputs.token }}
-          BRANCH: ${{ inputs.branch }}
-        run: dda inv -- -e release.update-generatedsettings --branch "$BRANCH"
+          VERSION: ${{ inputs.version }}
+        run: dda inv -- -e release.update-generatedsettings --version "$VERSION"
+
+      - name: Upload the snapshot
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: generatedsettings
+          path: pkg/config/setup/generatedsettings/
+          if-no-files-found: error
+          retention-days: 7
