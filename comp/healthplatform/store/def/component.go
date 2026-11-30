@@ -19,7 +19,8 @@ import (
 
 // ErrQueueFull is returned by ReportIssue when the store's mutation queue is
 // full, or the store is stopping, and the report was dropped. The drop is
-// counted in the health_platform.operations_dropped telemetry counter.
+// counted in the health_platform.operations_dropped telemetry counter. The
+// Python check bindings don't raise it: a check run must not fail on it.
 var ErrQueueFull = errors.New("health platform queue is full; retry")
 
 // IssuesObserver holds the channels the store writes issue events into.

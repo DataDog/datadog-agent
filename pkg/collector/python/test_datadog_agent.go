@@ -10,6 +10,7 @@ package python
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"math/rand/v2"
 	"sync"
 	"testing"
@@ -20,6 +21,7 @@ import (
 	"github.com/stretchr/testify/require"
 	yaml "go.yaml.in/yaml/v3"
 
+	healthplatformstore "github.com/DataDog/datadog-agent/comp/healthplatform/store/def"
 	healthplatformmock "github.com/DataDog/datadog-agent/comp/healthplatform/store/mock"
 	"github.com/DataDog/datadog-agent/pkg/collector/externalhost"
 	pkgconfigmock "github.com/DataDog/datadog-agent/pkg/config/mock"
@@ -247,6 +249,23 @@ func testReportIssue(t *testing.T) {
 		ReportIssue(C.CString("c"), C.CString(`{"issueName":"orphan-name"}`), &errOut)
 		require.NotNil(t, errOut)
 		assert.Contains(t, C.GoString(errOut), "empty or null id")
+	})
+
+	t.Run("queue_full_not_fatal", func(t *testing.T) {
+		SetHealthPlatform(healthplatformmock.New(t, healthplatformmock.WithReportIssueError("dropped", healthplatformstore.ErrQueueFull)))
+		t.Cleanup(func() { SetHealthPlatform(hp) })
+		var errOut *C.char
+		ReportIssue(C.CString("c"), C.CString(`{"id":"dropped","issueName":"n"}`), &errOut)
+		assert.Nil(t, errOut, "a report dropped on a full queue must not raise in the check: %s", reportIssueErrMsg(errOut))
+	})
+
+	t.Run("other_store_errors_raise", func(t *testing.T) {
+		SetHealthPlatform(healthplatformmock.New(t, healthplatformmock.WithReportIssueError("rejected", errors.New("store failure"))))
+		t.Cleanup(func() { SetHealthPlatform(hp) })
+		var errOut *C.char
+		ReportIssue(C.CString("c"), C.CString(`{"id":"rejected","issueName":"n"}`), &errOut)
+		require.NotNil(t, errOut)
+		assert.Contains(t, C.GoString(errOut), "store failure")
 	})
 
 	t.Run("invalid_json_rejected", func(t *testing.T) {
