@@ -12,6 +12,13 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / ".dda" / "extend" /
 
 from ci_trigger.ddci import DdciClient, DdciRequest, ManualJob, ManualJobList  # noqa: E402
 from ci_trigger.gitlab import GitlabClient, JobStarter  # noqa: E402
+from ci_trigger.gitlab_config import (  # noqa: E402
+    GitlabConfig,
+    GitlabConfigError,
+    base_job_name,
+    file_lister,
+    file_reader,
+)
 from ci_trigger.http import CiApiError, CiAuthError, ddtool_token, urllib_transport  # noqa: E402
 from ci_trigger.plan import ExitCode, Selector, build_plan, execute_plan  # noqa: E402
 from ci_trigger.pr import PullRequestError, parse_pr_reference, resolve_pull_request  # noqa: E402
@@ -363,6 +370,57 @@ class TestPlan(unittest.TestCase):
         json.dumps(doc)
         self.assertEqual(doc["exit_code"], 0)
         self.assertEqual(doc["jobs"][0]["native_id"], "3")
+
+
+def load_config(files):
+    return GitlabConfig.load(lambda path: files.get(path), lambda: sorted(files))
+
+
+class TestGitlabConfig(unittest.TestCase):
+    def test_includes_extends_and_references(self):
+        config = load_config(
+            {
+                ".gitlab-ci.yml": "include:\n  - local: .gitlab/**.yml\n  - .gitlab/top.yml\nvariables:\n  A: '1'\n",
+                ".gitlab/top.yml": ".needs_base:\n  - go_deps\n  - job: optional_job\n    optional: true\n",
+                ".gitlab/test/e2e.yml": (
+                    ".tmpl:\n  stage: e2e\n  variables: {X: a, Y: b}\n  needs: [nope]\n"
+                    "e2e-job:\n  extends: .tmpl\n  variables: {Y: c}\n"
+                    "  needs:\n    - !reference [.needs_base]\n    - build\n"
+                ),
+            }
+        )
+        self.assertEqual(config.job_names, ["e2e-job"])
+        job = config.job("e2e-job")
+        self.assertEqual(job["stage"], "e2e")
+        self.assertEqual(job["variables"], {"X": "a", "Y": "c"})
+        self.assertEqual(
+            [(n.job, n.optional) for n in config.needs("e2e-job")],
+            [("go_deps", False), ("optional_job", True), ("build", False)],
+        )
+
+    def test_missing_include(self):
+        with self.assertRaises(GitlabConfigError):
+            load_config({".gitlab-ci.yml": "include: missing.yml\n"})
+
+    def test_no_needs(self):
+        config = load_config({".gitlab-ci.yml": "job:\n  script: [true]\n"})
+        self.assertIsNone(config.needs("job"))
+
+    def test_repository_configuration_resolves(self):
+        """Every job of this repository's configuration resolves, so `needs` can be read for any selected job."""
+        root = Path(__file__).resolve().parents[2]
+        config = GitlabConfig.load(file_reader(root), file_lister(root))
+        self.assertGreater(len(config.job_names), 100)
+        for name in config.job_names:
+            config.needs(name)
+            config.job(name).get("rules")
+
+    def test_base_job_name(self):
+        self.assertEqual(
+            base_job_name("kmt_run_sysprobe_tests_x64: [ubuntu_22.04, only_usm]"), "kmt_run_sysprobe_tests_x64"
+        )
+        self.assertEqual(base_job_name("tests_deb 2/3"), "tests_deb")
+        self.assertEqual(base_job_name("new-e2e-process"), "new-e2e-process")
 
 
 if __name__ == "__main__":
