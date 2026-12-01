@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/DataDog/datadog-agent/pkg/collector/corechecks/cluster/orchestrator/registry"
 	utilTypes "github.com/DataDog/datadog-agent/pkg/collector/corechecks/cluster/orchestrator/util"
 
 	appsv1 "k8s.io/api/apps/v1"
@@ -20,6 +21,7 @@ import (
 	"k8s.io/apimachinery/pkg/types"
 
 	model "github.com/DataDog/agent-payload/v5/process"
+
 	"github.com/DataDog/datadog-agent/pkg/collector/corechecks/cluster/orchestrator/processorstest"
 )
 
@@ -73,7 +75,7 @@ func TestReplicaSetCollector(t *testing.T) {
 		},
 	}
 
-	collector := MustBuiltinCollector(utilTypes.ReplicaSetName, utilTypes.ReplicaSetVersion, Dependencies{Tagger: processorstest.NewEmptyFakeTagger()})
+	collector := MustBuiltinCollector(utilTypes.ReplicaSetName, utilTypes.ReplicaSetVersion, registry.Dependencies{Tagger: processorstest.NewEmptyFakeTagger()})
 
 	config := CollectorTestConfig{
 		Resources:                  []runtime.Object{replicaSet},

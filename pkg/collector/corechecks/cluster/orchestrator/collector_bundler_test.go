@@ -15,6 +15,7 @@ import (
 	"testing"
 	"testing/synctest"
 
+	"github.com/DataDog/datadog-agent/pkg/collector/corechecks/cluster/orchestrator/registry"
 	utilTypes "github.com/DataDog/datadog-agent/pkg/collector/corechecks/cluster/orchestrator/util"
 
 	"github.com/stretchr/testify/assert"
@@ -108,8 +109,8 @@ func TestImportBuiltinCollectors(t *testing.T) {
 		collectorDiscovery:  collectorDiscovery,
 		activatedCollectors: make(map[string]struct{}),
 		collectors: []collectors.K8sCollector{
-			k8s.MustBuiltinCollector(utilTypes.PodName, utilTypes.PodVersion, k8s.Dependencies{Config: nil, Store: nil, Tagger: nil}),
-			k8s.MustBuiltinCollector(utilTypes.CrdName, utilTypes.CrdVersion, k8s.Dependencies{}),
+			k8s.MustBuiltinCollector(utilTypes.PodName, utilTypes.PodVersion, registry.Dependencies{Config: nil, Store: nil, Tagger: nil}),
+			k8s.MustBuiltinCollector(utilTypes.CrdName, utilTypes.CrdVersion, registry.Dependencies{}),
 		},
 		inventory: inventory.NewCollectorInventory(cfg, nil, nil),
 		runCfg: &collectors.CollectorRunConfig{
@@ -308,7 +309,7 @@ func TestGetDatadogCustomResourceCollectors(t *testing.T) {
 
 			cb.collectors = []collectors.K8sCollector{}
 			if testCase.hasCrdCollectors {
-				cb.collectors = []collectors.K8sCollector{k8s.MustBuiltinCollector(utilTypes.CrdName, utilTypes.CrdVersion, k8s.Dependencies{})}
+				cb.collectors = []collectors.K8sCollector{k8s.MustBuiltinCollector(utilTypes.CrdName, utilTypes.CrdVersion, registry.Dependencies{})}
 			}
 
 			crCollectors := cb.getBuiltinCustomResourceCollectors()
@@ -370,7 +371,7 @@ func TestGetTerminatedPodCollector(t *testing.T) {
 			}
 
 			if testCase.unassignedPod {
-				cb.collectors = []collectors.K8sCollector{k8s.MustBuiltinCollector(utilTypes.PodName, utilTypes.PodVersion, k8s.Dependencies{Config: nil, Store: nil, Tagger: nil})}
+				cb.collectors = []collectors.K8sCollector{k8s.MustBuiltinCollector(utilTypes.PodName, utilTypes.PodVersion, registry.Dependencies{Config: nil, Store: nil, Tagger: nil})}
 			}
 
 			collector := cb.getTerminatedPodCollector()
@@ -530,13 +531,13 @@ func TestBuiltinGAIECollector(t *testing.T) {
 			}
 			if testCase.version != "" {
 				cache.CollectorForVersion[discovery.CollectorVersion{
-					GroupVersion: GAIEAPIGroup + "/" + testCase.version,
+					GroupVersion: registry.GAIEAPIGroup + "/" + testCase.version,
 					Kind:         "inferencepools",
 				}] = struct{}{}
 				cache.Groups = []*v1.APIGroup{{
-					Name: GAIEAPIGroup,
+					Name: registry.GAIEAPIGroup,
 					Versions: []v1.GroupVersionForDiscovery{{
-						GroupVersion: GAIEAPIGroup + "/" + testCase.version,
+						GroupVersion: registry.GAIEAPIGroup + "/" + testCase.version,
 						Version:      testCase.version,
 					}},
 				}}
@@ -545,7 +546,7 @@ func TestBuiltinGAIECollector(t *testing.T) {
 			collectorDiscovery.SetCache(cache)
 			cb := CollectorBundle{collectorDiscovery: collectorDiscovery}
 			for _, config := range newBuiltinCRDConfigs() {
-				if config.group != GAIEAPIGroup {
+				if config.group != registry.GAIEAPIGroup {
 					continue
 				}
 				crCollectors := cb.collectorsForBuiltinCRD(config)
@@ -566,24 +567,24 @@ func TestNewBuiltinKServeCRDConfigs(t *testing.T) {
 
 	var kserveConfigs []builtinCRDConfig
 	for _, config := range newBuiltinCRDConfigs() {
-		if config.group == KServeAPIGroup {
+		if config.group == registry.KServeAPIGroup {
 			kserveConfigs = append(kserveConfigs, config)
 		}
 	}
 
 	expectedConfigs := []builtinCRDConfig{
-		newBuiltinCRDConfig(KServeAPIGroup, "clusterstoragecontainers", true, "v1alpha1"),
-		newBuiltinCRDConfig(KServeAPIGroup, "llminferenceserviceconfigs", true, "v1alpha2", "v1alpha1"),
-		newBuiltinCRDConfig(KServeAPIGroup, "llminferenceservices", true, "v1alpha2", "v1alpha1"),
-		newBuiltinCRDConfig(KServeAPIGroup, "localmodelcaches", true, "v1alpha1"),
-		newBuiltinCRDConfig(KServeAPIGroup, "localmodelnamespacecaches", true, "v1alpha1"),
-		newBuiltinCRDConfig(KServeAPIGroup, "localmodelnodegroups", true, "v1alpha1"),
-		newBuiltinCRDConfig(KServeAPIGroup, "localmodelnodes", true, "v1alpha1"),
-		newBuiltinCRDConfig(KServeAPIGroup, "clusterservingruntimes", true, "v1alpha1"),
-		newBuiltinCRDConfig(KServeAPIGroup, "inferencegraphs", true, "v1alpha1"),
-		newBuiltinCRDConfig(KServeAPIGroup, "inferenceservices", true, "v1beta1"),
-		newBuiltinCRDConfig(KServeAPIGroup, "servingruntimes", true, "v1alpha1"),
-		newBuiltinCRDConfig(KServeAPIGroup, "trainedmodels", true, "v1alpha1"),
+		newBuiltinCRDConfig(registry.KServeAPIGroup, "clusterstoragecontainers", true, "v1alpha1"),
+		newBuiltinCRDConfig(registry.KServeAPIGroup, "llminferenceserviceconfigs", true, "v1alpha2", "v1alpha1"),
+		newBuiltinCRDConfig(registry.KServeAPIGroup, "llminferenceservices", true, "v1alpha2", "v1alpha1"),
+		newBuiltinCRDConfig(registry.KServeAPIGroup, "localmodelcaches", true, "v1alpha1"),
+		newBuiltinCRDConfig(registry.KServeAPIGroup, "localmodelnamespacecaches", true, "v1alpha1"),
+		newBuiltinCRDConfig(registry.KServeAPIGroup, "localmodelnodegroups", true, "v1alpha1"),
+		newBuiltinCRDConfig(registry.KServeAPIGroup, "localmodelnodes", true, "v1alpha1"),
+		newBuiltinCRDConfig(registry.KServeAPIGroup, "clusterservingruntimes", true, "v1alpha1"),
+		newBuiltinCRDConfig(registry.KServeAPIGroup, "inferencegraphs", true, "v1alpha1"),
+		newBuiltinCRDConfig(registry.KServeAPIGroup, "inferenceservices", true, "v1beta1"),
+		newBuiltinCRDConfig(registry.KServeAPIGroup, "servingruntimes", true, "v1alpha1"),
+		newBuiltinCRDConfig(registry.KServeAPIGroup, "trainedmodels", true, "v1alpha1"),
 	}
 
 	require.ElementsMatch(t, expectedConfigs, kserveConfigs)
@@ -670,15 +671,15 @@ func TestNewBuiltinCRDConfigsPerFamilyFlags(t *testing.T) {
 
 			configs := newBuiltinCRDConfigs()
 
-			gatewayAPIGroups := map[string]bool{GatewayAPIGroup: true}
+			gatewayAPIGroups := map[string]bool{registry.GatewayAPIGroup: true}
 			serviceMeshGroups := map[string]bool{
-				IstioNetworkingAPIGroup: true, EnvoyGatewayAPIGroup: true,
-				TraefikLegacyAPIGroup: true, LinkerdPolicyAPIGroup: true,
-				ConsulAPIGroup: true, ConsulMeshAPIGroup: true, KumaAPIGroup: true,
+				registry.IstioNetworkingAPIGroup: true, registry.EnvoyGatewayAPIGroup: true,
+				registry.TraefikLegacyAPIGroup: true, registry.LinkerdPolicyAPIGroup: true,
+				registry.ConsulAPIGroup: true, registry.ConsulMeshAPIGroup: true, registry.KumaAPIGroup: true,
 			}
 			ingressGroups := map[string]bool{
-				NginxAPIGroup: true, TraefikAPIGroup: true, KongAPIGroup: true,
-				HAProxyCoreAPIGroup: true, HAProxyIngressV1APIGroup: true,
+				registry.NginxAPIGroup: true, registry.TraefikAPIGroup: true, registry.KongAPIGroup: true,
+				registry.HAProxyCoreAPIGroup: true, registry.HAProxyIngressV1APIGroup: true,
 			}
 
 			var gatewayCount, meshCount, ingressCount int
@@ -1205,9 +1206,9 @@ func TestCollectorBundleRefreshDiscovery(t *testing.T) {
 
 func TestCollectorBundleMergeCollectors(t *testing.T) {
 	var (
-		cronjobV1Beta1Collector = k8s.MustBuiltinCollector(utilTypes.CronJobName, utilTypes.CronJobVersionV1Beta1, k8s.Dependencies{Tagger: nil})
-		cronjobV1Collector      = k8s.MustBuiltinCollector(utilTypes.CronJobName, utilTypes.CronJobVersionV1, k8s.Dependencies{Tagger: nil})
-		jobCollector            = k8s.MustBuiltinCollector(utilTypes.JobName, utilTypes.JobVersion, k8s.Dependencies{Tagger: nil})
+		cronjobV1Beta1Collector = k8s.MustBuiltinCollector(utilTypes.CronJobName, utilTypes.CronJobVersionV1Beta1, registry.Dependencies{Tagger: nil})
+		cronjobV1Collector      = k8s.MustBuiltinCollector(utilTypes.CronJobName, utilTypes.CronJobVersionV1, registry.Dependencies{Tagger: nil})
+		jobCollector            = k8s.MustBuiltinCollector(utilTypes.JobName, utilTypes.JobVersion, registry.Dependencies{Tagger: nil})
 	)
 
 	cases := []struct {
@@ -1253,7 +1254,7 @@ func TestCollectorBundleInitialize(t *testing.T) {
 	apiClient := &apiserver.APIClient{Cl: client, InformerCl: client}
 	stopCh := make(chan struct{})
 	cb := CollectorBundle{
-		collectors:            []collectors.K8sCollector{k8s.MustBuiltinCollector(utilTypes.DeploymentName, utilTypes.DeploymentVersion, k8s.Dependencies{Tagger: nil})},
+		collectors:            []collectors.K8sCollector{k8s.MustBuiltinCollector(utilTypes.DeploymentName, utilTypes.DeploymentVersion, registry.Dependencies{Tagger: nil})},
 		initializedCollectors: map[string]struct{}{},
 		runCfg: &collectors.CollectorRunConfig{
 			Config: &orchcfg.OrchestratorConfig{},
@@ -1285,7 +1286,7 @@ func TestCollectorBundleInitialize(t *testing.T) {
 
 	// A new selected collector after a discovery retry is initialized.
 
-	cb.collectors = append(cb.collectors, k8s.MustBuiltinCollector(utilTypes.JobName, utilTypes.JobVersion, k8s.Dependencies{Tagger: nil}))
+	cb.collectors = append(cb.collectors, k8s.MustBuiltinCollector(utilTypes.JobName, utilTypes.JobVersion, registry.Dependencies{Tagger: nil}))
 	cb.Initialize()
 
 	expectedInitializedCollectors = map[string]struct{}{
@@ -1470,7 +1471,7 @@ func TestCollectorBundleInitializeWatchesCRDs(t *testing.T) {
 		stopCh := make(chan struct{})
 
 		cb := CollectorBundle{
-			collectors:            []collectors.K8sCollector{k8s.MustBuiltinCollector(utilTypes.CrdName, utilTypes.CrdVersion, k8s.Dependencies{})},
+			collectors:            []collectors.K8sCollector{k8s.MustBuiltinCollector(utilTypes.CrdName, utilTypes.CrdVersion, registry.Dependencies{})},
 			collectedGroups:       map[string]struct{}{"datadoghq.com": {}},
 			extraSyncTimeout:      defaultExtraSyncTimeout,
 			initializedCollectors: map[string]struct{}{},

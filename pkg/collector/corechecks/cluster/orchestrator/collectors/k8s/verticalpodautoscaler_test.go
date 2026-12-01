@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/DataDog/datadog-agent/pkg/collector/corechecks/cluster/orchestrator/registry"
 	utilTypes "github.com/DataDog/datadog-agent/pkg/collector/corechecks/cluster/orchestrator/util"
 
 	"github.com/stretchr/testify/assert"
@@ -25,6 +26,7 @@ import (
 	"k8s.io/client-go/tools/cache"
 
 	model "github.com/DataDog/agent-payload/v5/process"
+
 	"github.com/DataDog/datadog-agent/pkg/collector/corechecks/cluster/orchestrator/collectors"
 	"github.com/DataDog/datadog-agent/pkg/collector/corechecks/cluster/orchestrator/processorstest"
 	orchestratorconfig "github.com/DataDog/datadog-agent/pkg/orchestrator/config"
@@ -147,7 +149,7 @@ func TestVerticalPodAutoscalerCollector(t *testing.T) {
 		MsgGroupRef: atomic.NewInt32(0),
 	}
 
-	collector := MustBuiltinCollector(utilTypes.VpaName, utilTypes.VpaVersion, Dependencies{Tagger: processorstest.NewEmptyFakeTagger()})
+	collector := MustBuiltinCollector(utilTypes.VpaName, utilTypes.VpaVersion, registry.Dependencies{Tagger: processorstest.NewEmptyFakeTagger()})
 
 	collector.Init(runCfg)
 

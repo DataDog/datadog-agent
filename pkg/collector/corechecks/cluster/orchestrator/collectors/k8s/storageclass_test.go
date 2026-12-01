@@ -10,6 +10,7 @@ package k8s
 import (
 	"testing"
 
+	"github.com/DataDog/datadog-agent/pkg/collector/corechecks/cluster/orchestrator/registry"
 	utilTypes "github.com/DataDog/datadog-agent/pkg/collector/corechecks/cluster/orchestrator/util"
 
 	corev1 "k8s.io/api/core/v1"
@@ -18,6 +19,7 @@ import (
 	"k8s.io/apimachinery/pkg/runtime"
 
 	model "github.com/DataDog/agent-payload/v5/process"
+
 	"github.com/DataDog/datadog-agent/pkg/collector/corechecks/cluster/orchestrator/processorstest"
 	"github.com/DataDog/datadog-agent/pkg/util/pointer"
 )
@@ -70,7 +72,7 @@ func TestStorageClassCollector(t *testing.T) {
 		VolumeBindingMode: pointer.Ptr(storagev1.VolumeBindingWaitForFirstConsumer),
 	}
 
-	collector := MustBuiltinCollector(utilTypes.StorageClassName, utilTypes.StorageClassVersion, Dependencies{Tagger: processorstest.NewEmptyFakeTagger()})
+	collector := MustBuiltinCollector(utilTypes.StorageClassName, utilTypes.StorageClassVersion, registry.Dependencies{Tagger: processorstest.NewEmptyFakeTagger()})
 
 	config := CollectorTestConfig{
 		Resources:                  []runtime.Object{storageClass},

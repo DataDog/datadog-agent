@@ -16,6 +16,7 @@ import (
 	workloadmeta "github.com/DataDog/datadog-agent/comp/core/workloadmeta/def"
 	"github.com/DataDog/datadog-agent/pkg/collector/corechecks/cluster/orchestrator/collectors"
 	k8sCollectors "github.com/DataDog/datadog-agent/pkg/collector/corechecks/cluster/orchestrator/collectors/k8s"
+	"github.com/DataDog/datadog-agent/pkg/collector/corechecks/cluster/orchestrator/registry"
 )
 
 // CollectorInventory is used to store and retrieve available collectors.
@@ -27,7 +28,7 @@ type CollectorInventory struct {
 // collectors.
 func NewCollectorInventory(cfg config.Component, store workloadmeta.Component, tagger tagger.Component) *CollectorInventory {
 	return &CollectorInventory{
-		collectors: k8sCollectors.NewCollectorVersions(k8sCollectors.Dependencies{Config: cfg, Store: store, Tagger: tagger}),
+		collectors: k8sCollectors.NewResourceCollectorVersions(registry.Dependencies{Config: cfg, Store: store, Tagger: tagger}),
 	}
 }
 

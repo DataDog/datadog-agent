@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/DataDog/datadog-agent/pkg/collector/corechecks/cluster/orchestrator/registry"
 	utilTypes "github.com/DataDog/datadog-agent/pkg/collector/corechecks/cluster/orchestrator/util"
 
 	policyv1 "k8s.io/api/policy/v1"
@@ -19,6 +20,7 @@ import (
 	"k8s.io/apimachinery/pkg/util/intstr"
 
 	model "github.com/DataDog/agent-payload/v5/process"
+
 	"github.com/DataDog/datadog-agent/pkg/collector/corechecks/cluster/orchestrator/processorstest"
 )
 
@@ -73,7 +75,7 @@ func TestPodDisruptionBudgetCollector(t *testing.T) {
 		},
 	}
 
-	collector := MustBuiltinCollector(utilTypes.PodDisruptionBudgetName, utilTypes.PodDisruptionBudgetVersion, Dependencies{Tagger: processorstest.NewEmptyFakeTagger()})
+	collector := MustBuiltinCollector(utilTypes.PodDisruptionBudgetName, utilTypes.PodDisruptionBudgetVersion, registry.Dependencies{Tagger: processorstest.NewEmptyFakeTagger()})
 
 	config := CollectorTestConfig{
 		Resources:                  []runtime.Object{podDisruptionBudget},

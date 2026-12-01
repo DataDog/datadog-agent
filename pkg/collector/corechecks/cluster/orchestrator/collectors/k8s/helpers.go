@@ -8,6 +8,8 @@
 package k8s
 
 import (
+	"fmt"
+	"slices"
 	"testing"
 	"time"
 
@@ -22,7 +24,9 @@ import (
 	"k8s.io/client-go/tools/cache"
 
 	model "github.com/DataDog/agent-payload/v5/process"
+
 	"github.com/DataDog/datadog-agent/pkg/collector/corechecks/cluster/orchestrator/collectors"
+	"github.com/DataDog/datadog-agent/pkg/collector/corechecks/cluster/orchestrator/registry"
 	orchestratorconfig "github.com/DataDog/datadog-agent/pkg/orchestrator/config"
 	"github.com/DataDog/datadog-agent/pkg/util/kubernetes/apiserver"
 )
@@ -64,11 +68,11 @@ func RunCollectorTest(t *testing.T, config CollectorTestConfig, collector collec
 	secretMetadataInformerFactory := metadatainformer.NewSharedInformerFactory(metadataClient, 300*time.Second)
 	configMapMetadataInformerFactory := metadatainformer.NewFilteredSharedInformerFactory(metadataClient, 300*time.Second, metav1.NamespaceAll,
 		func(opts *metav1.ListOptions) {
-			opts.LabelSelector = NonHelmReleaseLabelSelector
+			opts.LabelSelector = registry.NonHelmReleaseLabelSelector
 		})
 	helmReleaseConfigMapInformerFactory := informers.NewSharedInformerFactoryWithOptions(client, 300*time.Second,
 		informers.WithTweakListOptions(func(opts *metav1.ListOptions) {
-			opts.LabelSelector = HelmReleaseLabelSelector
+			opts.LabelSelector = registry.HelmReleaseLabelSelector
 		}))
 
 	// Create OrchestratorInformerFactory with fake informers
@@ -144,11 +148,12 @@ func CreateTestTime() metav1.Time {
 	return metav1.NewTime(time.Date(2021, time.April, 16, 14, 30, 0, 0, time.UTC))
 }
 
-// MustBuiltinCollector builds the registry collector with the given name and version, and panics when it is unknown.
-func MustBuiltinCollector(name, version string, deps Dependencies) collectors.K8sCollector {
-	c, err := NewBuiltinCollector(name, version, deps)
-	if err != nil {
-		panic(err)
+// MustBuiltinCollector builds the collector of a built-in resource of the registry, and panics when it is unknown.
+func MustBuiltinCollector(name, version string, deps registry.Dependencies) collectors.K8sCollector {
+	for _, resource := range registry.Resources() {
+		if resource.Resource == name && !resource.IsCustomResource() && slices.Contains(resource.Versions, version) {
+			return NewResourceCollector(resource, version, deps)
+		}
 	}
-	return c
+	panic(fmt.Sprintf("no registry resource %s with version %s", name, version))
 }

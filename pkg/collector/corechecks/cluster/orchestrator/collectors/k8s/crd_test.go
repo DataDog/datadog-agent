@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/DataDog/datadog-agent/pkg/collector/corechecks/cluster/orchestrator/registry"
 	utilTypes "github.com/DataDog/datadog-agent/pkg/collector/corechecks/cluster/orchestrator/util"
 
 	"github.com/stretchr/testify/assert"
@@ -22,6 +23,7 @@ import (
 	"k8s.io/client-go/tools/cache"
 
 	model "github.com/DataDog/agent-payload/v5/process"
+
 	"github.com/DataDog/datadog-agent/pkg/collector/corechecks/cluster/orchestrator/collectors"
 	orchestratorconfig "github.com/DataDog/datadog-agent/pkg/orchestrator/config"
 	"github.com/DataDog/datadog-agent/pkg/util/kubernetes/apiserver"
@@ -112,7 +114,7 @@ func TestCRDCollector(t *testing.T) {
 	}
 
 	// Create CRD collector
-	collector := MustBuiltinCollector(utilTypes.CrdName, utilTypes.CrdVersion, Dependencies{})
+	collector := MustBuiltinCollector(utilTypes.CrdName, utilTypes.CrdVersion, registry.Dependencies{})
 
 	// Initialize the collector
 	collector.Init(runCfg)

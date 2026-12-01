@@ -21,7 +21,9 @@ import (
 	"k8s.io/client-go/tools/cache"
 
 	model "github.com/DataDog/agent-payload/v5/process"
+
 	"github.com/DataDog/datadog-agent/pkg/collector/corechecks/cluster/orchestrator/collectors"
+	"github.com/DataDog/datadog-agent/pkg/collector/corechecks/cluster/orchestrator/registry"
 	orchestratorconfig "github.com/DataDog/datadog-agent/pkg/orchestrator/config"
 	"github.com/DataDog/datadog-agent/pkg/util/kubernetes/apiserver"
 )
@@ -111,7 +113,7 @@ func TestCRCollector(t *testing.T) {
 }
 
 func TestGenericCollectorManifestKind(t *testing.T) {
-	collector := MustBuiltinCollector("endpointslices", "v1", Dependencies{})
+	collector := MustBuiltinCollector("endpointslices", "v1", registry.Dependencies{})
 	assert.Equal(t, "EndpointSlice", collector.Metadata().Kind)
 
 	resource := &unstructured.Unstructured{Object: map[string]interface{}{

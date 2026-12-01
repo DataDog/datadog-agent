@@ -10,6 +10,7 @@ package k8s
 import (
 	"testing"
 
+	"github.com/DataDog/datadog-agent/pkg/collector/corechecks/cluster/orchestrator/registry"
 	utilTypes "github.com/DataDog/datadog-agent/pkg/collector/corechecks/cluster/orchestrator/util"
 
 	"github.com/stretchr/testify/assert"
@@ -19,6 +20,7 @@ import (
 	"k8s.io/apimachinery/pkg/runtime"
 
 	model "github.com/DataDog/agent-payload/v5/process"
+
 	"github.com/DataDog/datadog-agent/pkg/collector/corechecks/cluster/orchestrator/collectors"
 )
 
@@ -65,7 +67,7 @@ func TestConfigMapCollector(t *testing.T) {
 		},
 	}
 
-	collector := MustBuiltinCollector(utilTypes.ConfigMapName, utilTypes.ConfigMapVersion, Dependencies{})
+	collector := MustBuiltinCollector(utilTypes.ConfigMapName, utilTypes.ConfigMapVersion, registry.Dependencies{})
 
 	config := CollectorTestConfig{
 		MetadataResources:          []runtime.Object{configMap, helmRelease},

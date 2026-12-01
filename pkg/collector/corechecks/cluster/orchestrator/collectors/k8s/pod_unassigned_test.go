@@ -10,6 +10,7 @@ package k8s
 import (
 	"testing"
 
+	"github.com/DataDog/datadog-agent/pkg/collector/corechecks/cluster/orchestrator/registry"
 	utilTypes "github.com/DataDog/datadog-agent/pkg/collector/corechecks/cluster/orchestrator/util"
 
 	"go.uber.org/fx"
@@ -19,6 +20,7 @@ import (
 	"k8s.io/apimachinery/pkg/types"
 
 	model "github.com/DataDog/agent-payload/v5/process"
+
 	"github.com/DataDog/datadog-agent/comp/core"
 	taggerfxmock "github.com/DataDog/datadog-agent/comp/core/tagger/fx-mock"
 	workloadmeta "github.com/DataDog/datadog-agent/comp/core/workloadmeta/def"
@@ -74,7 +76,7 @@ func TestUnassignedPodCollector(t *testing.T) {
 	))
 	mockTagger := taggerfxmock.SetupFakeTagger(t)
 
-	collector := MustBuiltinCollector(utilTypes.PodName, utilTypes.PodVersion, Dependencies{Config: mockCfg, Store: mockStore, Tagger: mockTagger})
+	collector := MustBuiltinCollector(utilTypes.PodName, utilTypes.PodVersion, registry.Dependencies{Config: mockCfg, Store: mockStore, Tagger: mockTagger})
 
 	config := CollectorTestConfig{
 		Resources:                  []runtime.Object{pod},

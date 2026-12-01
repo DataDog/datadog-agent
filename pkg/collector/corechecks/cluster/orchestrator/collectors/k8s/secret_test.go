@@ -13,6 +13,7 @@ import (
 
 	corev1 "k8s.io/api/core/v1"
 
+	"github.com/DataDog/datadog-agent/pkg/collector/corechecks/cluster/orchestrator/registry"
 	utilTypes "github.com/DataDog/datadog-agent/pkg/collector/corechecks/cluster/orchestrator/util"
 
 	"github.com/stretchr/testify/assert"
@@ -25,6 +26,7 @@ import (
 	"k8s.io/client-go/tools/cache"
 
 	model "github.com/DataDog/agent-payload/v5/process"
+
 	"github.com/DataDog/datadog-agent/pkg/collector/corechecks/cluster/orchestrator/collectors"
 )
 
@@ -59,7 +61,7 @@ func newTestSecret() *metav1.PartialObjectMetadata {
 
 func TestSecretCollector(t *testing.T) {
 	secret := newTestSecret()
-	collector := MustBuiltinCollector(utilTypes.SecretName, utilTypes.SecretVersion, Dependencies{})
+	collector := MustBuiltinCollector(utilTypes.SecretName, utilTypes.SecretVersion, registry.Dependencies{})
 
 	config := CollectorTestConfig{
 		MetadataResources:          []runtime.Object{secret},
@@ -135,7 +137,7 @@ func TestSecretCollectorFailsClosed(t *testing.T) {
 		},
 	}
 
-	collector := MustBuiltinCollector(utilTypes.SecretName, utilTypes.SecretVersion, Dependencies{})
+	collector := MustBuiltinCollector(utilTypes.SecretName, utilTypes.SecretVersion, registry.Dependencies{})
 	collector.Init(rcfg)
 
 	result, err := collector.Run(rcfg)
@@ -145,19 +147,4 @@ func TestSecretCollectorFailsClosed(t *testing.T) {
 	result, err = collector.Process(rcfg, []*metav1.PartialObjectMetadata{newTestSecret()})
 	assert.Error(t, err)
 	assert.Nil(t, result)
-}
-
-func TestTrimSecretMetadata(t *testing.T) {
-	secret := newTestSecret()
-	secret.Annotations["consul.hashicorp.com/original-pod"] = "pod-spec"
-	secret.Labels[lastAppliedConfigAnnotation] = "label-value"
-
-	obj, err := trimSecretMetadata(secret)
-	require.NoError(t, err)
-
-	trimmed, ok := obj.(*metav1.PartialObjectMetadata)
-	require.True(t, ok)
-	assert.Nil(t, trimmed.ManagedFields)
-	assert.Equal(t, map[string]string{"annotation": "my-annotation"}, trimmed.Annotations)
-	assert.Equal(t, map[string]string{"app": "my-app"}, trimmed.Labels)
 }

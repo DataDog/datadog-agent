@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/DataDog/datadog-agent/pkg/collector/corechecks/cluster/orchestrator/registry"
 	utilTypes "github.com/DataDog/datadog-agent/pkg/collector/corechecks/cluster/orchestrator/util"
 
 	"github.com/stretchr/testify/mock"
@@ -52,7 +53,7 @@ func TestToTypedSlice(t *testing.T) {
 				return toInterface(rs)
 			},
 			setupCollector: func(t *testing.T) collectors.K8sCollector {
-				return k8s.MustBuiltinCollector(utilTypes.ReplicaSetName, utilTypes.ReplicaSetVersion, k8s.Dependencies{Tagger: nil})
+				return k8s.MustBuiltinCollector(utilTypes.ReplicaSetName, utilTypes.ReplicaSetVersion, registry.Dependencies{Tagger: nil})
 			},
 			expectedType: func(result interface{}) bool {
 				_, ok := result.([]*appsv1.ReplicaSet)
@@ -113,7 +114,7 @@ func TestToTypedSlice(t *testing.T) {
 				return toInterface(es)
 			},
 			setupCollector: func(t *testing.T) collectors.K8sCollector {
-				return k8s.MustBuiltinCollector("endpointslices", "v1", k8s.Dependencies{})
+				return k8s.MustBuiltinCollector("endpointslices", "v1", registry.Dependencies{})
 			},
 			expectedType: func(result interface{}) bool {
 				_, ok := result.([]runtime.Object)
