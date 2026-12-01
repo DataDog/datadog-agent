@@ -141,8 +141,6 @@ The `checks` COAT profile sends this `health_platform` metric every 900 seconds:
 |---|---|---|
 | `active_issues` | `issue_type` | Gauge of active issue instances, including restored issues |
 
-The component also defines `reports_sent{status,error_type}`, `issues_resolved{issue_type}`, and `issues_detected{issue_type,severity}` as local telemetry, but they are not in the COAT profile and are not exported.
-
 The exported metric uses the caller-defined proto `IssueType` identifier, not the legacy display-name key in `issuesByName` / `PersistedIssue.IssueType`. Issues reported without an `IssueType` are tagged `issue_type:unknown`.
 
 The gauge counts active persisted instances by proto type, including an empty type for older restored records or unregistered issues. Re-reporting a restored instance with its proto type populated moves its count to that label.

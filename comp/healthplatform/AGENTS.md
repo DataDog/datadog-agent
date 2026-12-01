@@ -79,9 +79,7 @@ The `checks` COAT profile exports one metric every 900 seconds:
 
 - `health_platform.active_issues{issue_type}`: active instance count, including restored issues; update under `issuesMux` after store and lifecycle mutations.
 
-The component also defines `health_platform.reports_sent{status,error_type}`, `health_platform.issues_resolved{issue_type}`, and `health_platform.issues_detected{issue_type,severity}` as local telemetry, but they are not in the COAT profile and are not exported.
-
-Use proto `IssueType` (`PersistedIssue.ProtoIssueType`) for these tags; `issuesByName` and the legacy `PersistedIssue.IssueType` hold display names. Restoring resolved tombstones emits no resolve metrics. Shutdown does not call `ResolveAllIssues`; check callers before adding lifecycle uses that could count restarts as recoveries. COAT drops zero-valued metrics.
+Use proto `IssueType` (`PersistedIssue.ProtoIssueType`) for the `issue_type` tag; `issuesByName` and the legacy `PersistedIssue.IssueType` hold display names. COAT drops zero-valued metrics.
 
 Count active instances from persisted state by proto type, excluding records without a display name as restoration does. Empty proto types from older state or unregistered issues share one series; refresh the previous label when re-reporting changes the proto type so its gauge cannot remain stale.
 
