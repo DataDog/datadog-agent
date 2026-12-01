@@ -391,8 +391,7 @@ func (sm *StackManager) destroyStack(ctx context.Context, stackID string, stack 
 		}
 
 		// handle timeout
-		contextCauseErr := context.Cause(destroyContext)
-		if errors.Is(contextCauseErr, context.DeadlineExceeded) {
+		if errors.Is(destroyContext.Err(), context.DeadlineExceeded) {
 			sendEventToDatadog(ddEventSender, fmt.Sprintf("[E2E] Stack %s : timeout on Pulumi stack destroy", stackID), "", []string{"operation:destroy", "stack:" + stack.Name()})
 			fmt.Fprint(logger, "Timeout during stack destroy, trying to cancel stack's operation\n")
 			err := cancelStack(stack, defaultStackCancelTimeout)
@@ -403,7 +402,10 @@ func (sm *StackManager) destroyStack(ctx context.Context, stackID string, stack 
 		}
 
 		sendEventToDatadog(ddEventSender, fmt.Sprintf("[E2E] Stack %s : error on Pulumi stack destroy", stackID), destroyErr.Error(), []string{"operation:destroy", "result:fail", "stack:" + stack.Name(), fmt.Sprintf("retries:%d", downCount)})
-
+		if ctx.Err() != nil {
+			fmt.Fprintf(logger, "Giving up on error during stack destroy, as %v: %v\n", context.Cause(ctx), destroyErr)
+			return destroyErr
+		}
 		if downCount > stackDestroyMaxRetry {
 			fmt.Fprintf(logger, "Giving up on error during stack destroy: %v\n", destroyErr)
 			return destroyErr
@@ -433,15 +435,19 @@ func (sm *StackManager) removeStack(ctx context.Context, stackID string, stack *
 		}
 
 		// handle timeout
-		contextCauseErr := context.Cause(removeContext)
-		if errors.Is(contextCauseErr, context.DeadlineExceeded) {
+		if errors.Is(removeContext.Err(), context.DeadlineExceeded) {
 			sendEventToDatadog(ddEventSender, fmt.Sprintf("[E2E] Stack %s : timeout on Pulumi stack remove", stackID), "", []string{"operation:remove", "stack:" + stack.Name()})
 			fmt.Fprint(logger, "Timeout during stack remove\n")
-			continue
+			if ctx.Err() == nil {
+				continue
+			}
 		}
 
 		sendEventToDatadog(ddEventSender, fmt.Sprintf("[E2E] Stack %s : error on Pulumi stack remove", stackID), err.Error(), []string{"operation:remove", "result:fail", "stack:" + stack.Name(), fmt.Sprintf("retries:%d", removeCount)})
-
+		if ctx.Err() != nil {
+			fmt.Fprintf(logger, "[WARNING] Giving up on error during stack remove, as %v: %v\nThe stack resources are destroyed, but we failed removing the stack state.\n", context.Cause(ctx), err)
+			return err
+		}
 		if removeCount > stackRemoveMaxRetry {
 			fmt.Fprintf(logger, "[WARNING] Giving up on error during stack remove: %v\nThe stack resources are destroyed, but we failed removing the stack state.\n", err)
 			return err
@@ -530,8 +536,7 @@ func (sm *StackManager) getStack(ctx context.Context, name string, deployFunc pu
 		}
 
 		// handle timeout
-		contextCauseErr := context.Cause(upCtx)
-		if errors.Is(contextCauseErr, context.DeadlineExceeded) {
+		if errors.Is(upCtx.Err(), context.DeadlineExceeded) {
 			sendEventToDatadog(params.DatadogEventSender, fmt.Sprintf("[E2E] Stack %s : timeout on Pulumi stack up", name), "", []string{"operation:up", "stack:" + stack.Name()})
 			fmt.Fprint(logger, "Timeout during stack up, trying to cancel stack's operation\n")
 			err = cancelStack(stack, params.CancelTimeout)
@@ -542,6 +547,10 @@ func (sm *StackManager) getStack(ctx context.Context, name string, deployFunc pu
 		}
 
 		retryStrategy, changedOpts := sm.GetRetryStrategyFrom(upError, upCount)
+		if ctx.Err() != nil {
+			fmt.Fprintf(logger, "Not retrying stack up, as %v\n", context.Cause(ctx))
+			retryStrategy = NoRetry
+		}
 		sendEventToDatadog(params.DatadogEventSender, fmt.Sprintf("[E2E] Stack %s : error on Pulumi stack up", name), upError.Error(), []string{"operation:up", "result:fail", fmt.Sprintf("retry:%s", retryStrategy), "stack:" + stack.Name(), fmt.Sprintf("retries:%d", upCount)})
 
 		switch retryStrategy {
