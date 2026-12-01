@@ -8,8 +8,8 @@
     - when: on_success
   script:
     - |
-      # RUN_ALL_BUILDS and release branches minimize every kernel again instead of reusing remote cache results
-      if [[ "$RUN_ALL_BUILDS" == "true" || "$CI_COMMIT_BRANCH" =~ ^[0-9]+\.[0-9]+\.x$ ]]; then
+      # RUN_ALL_BUILDS and deploy pipelines (invoke or DDR) minimize every kernel again instead of reusing remote cache results
+      if [[ "$RUN_ALL_BUILDS" == "true" || "$DEPLOY_AGENT" == "true" || -n "${DDR_WORKFLOW_ID:-}" ]]; then
         export BAZEL_BTF_FLAGS=--noremote_accept_cached
       fi
     - bazel test --test_output=errors ${BAZEL_BTF_FLAGS:-} //pkg/ebpf:minimized_btfs //pkg/ebpf:minimized_btfs_test
