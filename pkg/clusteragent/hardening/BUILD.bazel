@@ -11,6 +11,7 @@ go_library(
         "policy.go",
         "readiness.go",
         "render.go",
+        "restore.go",
         "status.go",
         "store.go",
         "targets.go",

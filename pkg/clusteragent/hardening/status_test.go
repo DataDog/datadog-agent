@@ -16,6 +16,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	appsv1 "k8s.io/api/apps/v1"
 	authorizationv1 "k8s.io/api/authorization/v1"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -219,4 +220,135 @@ func TestReadinessReportsAMissingVerb(t *testing.T) {
 
 func permissionAttrs(group, resource, verb string, allowed bool) map[string]any {
 	return map[string]any{"group": group, "resource": resource, "verb": verb, "allowed": allowed}
+}
+
+var (
+	rolledBackAt = testAddedAt.Add(time.Hour)
+	removedAt    = testAddedAt.Add(2 * time.Hour)
+)
+
+// withExclusion returns d with an Exclusion of the policy that an earlier leader recorded.
+func withExclusion(d *appsv1.Deployment, reason string, at time.Time, containers ...string) *appsv1.Deployment {
+	d.Annotations = map[string]string{ExcludedAnnotation: encodeExclusions([]Exclusion{{Policy: "hp-caps", Containers: containers, Reason: reason, At: at}})}
+	return d
+}
+
+// byDeployment maps each Deployment to its only event.
+func byDeployment(t *testing.T, events []map[string]any) map[string]map[string]any {
+	out := map[string]map[string]any{}
+	for _, e := range events {
+		name := e["deployment"].(string)
+		require.NotContains(t, out, name, "one event per Deployment")
+		out[name] = e
+	}
+	return out
+}
+
+func TestANewLeaderReportsRolledBackAndRemovedFromTheAnnotations(t *testing.T) {
+	h := newHarness(t,
+		withExclusion(testDeployment("a"), ReasonRolledBack, rolledBackAt, "app"),
+		withExclusion(testDeployment("b"), ReasonRemoved, removedAt))
+	f := withEvents(h)
+	setRCVersion(t, h.store, 7, testPolicy(StateEnforce, testAddedAt), testExceptions(""))
+	h.reconcile()
+
+	deployments := byDeployment(t, f.ofType(eventTypeDeployment))
+	require.Len(t, deployments, 2)
+	assert.Equal(t, map[string]any{
+		"event_type":     "hardening_deployment_status",
+		"date":           testAddedAt.Add(24 * time.Hour).Format(time.RFC3339),
+		"cluster_id":     testCluster,
+		"cluster_name":   "shop-cluster",
+		"env":            "staging",
+		"policy_id":      "hp-caps",
+		"policy_version": float64(7),
+		"control":        "capabilities",
+		"namespace":      "shop",
+		"deployment":     "a",
+		"deployment_uid": "uid-a",
+		"containers":     []any{"app"},
+		"status":         "rolled_back",
+		"since":          rolledBackAt.Format(time.RFC3339),
+	}, deployments["a"])
+	assert.Equal(t, "removed", deployments["b"]["status"])
+	assert.Equal(t, removedAt.Format(time.RFC3339), deployments["b"]["since"])
+	assert.Equal(t, map[string]any{"rolled_back": float64(1), "removed": float64(1)}, f.ofType(eventTypeCluster)[0]["statuses"])
+}
+
+func TestTheHeartbeatRepeatsRestoredStatuses(t *testing.T) {
+	h := newHarness(t, withExclusion(testDeployment("a"), ReasonRolledBack, rolledBackAt, "app"))
+	f := withEvents(h)
+	setRC(t, h.store, testPolicy(StateEnforce, testAddedAt), testExceptions(""))
+	h.reconcile()
+	f.events = nil
+	h.reconcile()
+	assert.Empty(t, f.ofType(eventTypeDeployment), "not before the hour")
+
+	h.at(testAddedAt.Add(25 * time.Hour))
+	h.reconcile()
+	deployments := f.ofType(eventTypeDeployment)
+	require.Len(t, deployments, 1)
+	assert.Equal(t, "rolled_back", deployments[0]["status"])
+	assert.Equal(t, rolledBackAt.Format(time.RFC3339), deployments[0]["since"])
+	assert.Equal(t, testAddedAt.Add(25*time.Hour).Format(time.RFC3339), deployments[0]["date"])
+}
+
+func TestADeploymentWithALiveStatusAndAnExclusionIsReportedOnce(t *testing.T) {
+	d := withExclusion(marked(testDeployment("web")), ReasonRemoved, removedAt, "sidecar")
+	rs := replicaSet(d, d.Spec.Template, 2)
+	h := newHarness(t, d, rs, hardenedPod(rs, corev1.ContainerStatus{}))
+	f := withEvents(h)
+	setRC(t, h.store, testPolicy(StateEnforce, testAddedAt), testExceptions(""))
+	h.reconcile()
+
+	deployments := f.ofType(eventTypeDeployment)
+	require.Len(t, deployments, 1)
+	assert.Equal(t, "applied", deployments[0]["status"])
+	assert.Equal(t, map[string]any{"applied": float64(1)}, f.ofType(eventTypeCluster)[0]["statuses"])
+
+	f.events = nil
+	h.at(testAddedAt.Add(25 * time.Hour))
+	h.reconcile()
+	deployments = f.ofType(eventTypeDeployment)
+	require.Len(t, deployments, 1)
+	assert.Equal(t, "applied", deployments[0]["status"])
+}
+
+func TestARestoredStatusGoesOnceTheAnnotationNoLongerRecordsIt(t *testing.T) {
+	h := newHarness(t, withExclusion(testDeployment("a"), ReasonRolledBack, rolledBackAt, "app"))
+	f := withEvents(h)
+	setRC(t, h.store, testPolicy(StateEnforce, testAddedAt), testExceptions(""))
+	h.reconcile()
+	require.Equal(t, "rolled_back", h.c.status[statusKey{"hp-caps", "shop/a"}])
+
+	a := h.get("a")
+	a.Annotations = nil
+	_, err := h.client.AppsV1().Deployments("shop").Update(context.Background(), a, metav1.UpdateOptions{})
+	require.NoError(t, err)
+	f.events = nil
+	h.at(testAddedAt.Add(25 * time.Hour))
+	h.reconcile()
+
+	assert.NotContains(t, h.c.status, statusKey{"hp-caps", "shop/a"})
+	assert.Empty(t, f.ofType(eventTypeDeployment))
+}
+
+func TestANewLeadersFirstPassSendsEachStatusOnce(t *testing.T) {
+	web := marked(testDeployment("web"))
+	rs := replicaSet(web, web.Spec.Template, 2)
+	noProbe := testDeployment("no-probe")
+	noProbe.Spec.Template.Spec.Containers[0].ReadinessProbe = nil
+	h := newHarness(t, web, rs, hardenedPod(rs, corev1.ContainerStatus{}), noProbe,
+		withExclusion(testDeployment("a"), ReasonRolledBack, rolledBackAt, "app"))
+	f := withEvents(h)
+	setRC(t, h.store, testPolicy(StateEnforce, testAddedAt), testExceptions(""))
+	h.reconcile()
+
+	deployments := byDeployment(t, f.ofType(eventTypeDeployment))
+	assert.Equal(t, "applied", deployments["web"]["status"])
+	assert.Equal(t, "rejected", deployments["no-probe"]["status"])
+	assert.Equal(t, "rolled_back", deployments["a"]["status"])
+	assert.Len(t, deployments, 3)
+	assert.Len(t, f.ofType(eventTypeCluster), 1)
+	assert.Len(t, f.ofType(eventTypeReadiness), 1)
 }

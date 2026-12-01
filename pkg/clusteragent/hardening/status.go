@@ -30,9 +30,7 @@ func (c *Controller) report(policy string, d *appsv1.Deployment, status, reason 
 	if !c.record(k, status, reason) {
 		return
 	}
-	e := c.deploymentEvent(policy, d, status, reason)
-	c.events.deployments[k] = e
-	c.events.send(e)
+	c.events.setDeployment(k, c.deploymentEvent(policy, d, status, reason))
 }
 
 // setPaused reports the cluster paused for p, or resumed once reason is empty.
@@ -90,18 +88,21 @@ func emit(k statusKey, status string) {
 }
 
 // heartbeat sends a policy's cluster event when its version or its pause
-// changed. Every heartbeatPeriod, it also sends every status again, every
-// policy's cluster event and the readiness event, in one go.
+// changed. Every heartbeatPeriod, starting with the leader's first pass, it
+// also sends every status again, with those the excluded annotations record,
+// every policy's cluster event and the readiness event, in one go.
 func (c *Controller) heartbeat(ctx context.Context, deployments []*appsv1.Deployment, now time.Time) {
 	hourly := now.Sub(c.lastHeartbeat) >= heartbeatPeriod
 	if hourly {
 		c.lastHeartbeat = now
 		c.pruneStatuses(deployments)
+		c.restoreExclusions(deployments)
 		c.resendDeployments(now)
 		c.sendReadiness(ctx, now)
 	}
 	c.sendClusterEvents(hourly, now)
 	c.events.logDrops()
+	clear(c.events.fresh)
 }
 
 // pruneStatuses forgets the statuses of Deployments that are gone, and of
@@ -130,7 +131,10 @@ func (c *Controller) stillExists(k statusKey, uids map[string]types.UID) bool {
 }
 
 func (c *Controller) resendDeployments(now time.Time) {
-	for _, e := range c.events.deployments {
+	for k, e := range c.events.deployments {
+		if c.events.fresh[k] {
+			continue
+		}
 		e.Date = now
 		c.events.send(e)
 	}
@@ -180,21 +184,25 @@ func (c *Controller) clusterEvent(p *Policy, now time.Time) *clusterEvent {
 }
 
 func (c *Controller) deploymentEvent(policy string, d *appsv1.Deployment, status, reason string) *deploymentEvent {
-	now := c.now()
 	ref := policyRef{PolicyID: policy}
 	if p, ok := c.store.Policy(policy); ok {
 		ref = refTo(p)
 	}
+	containers := ParseMarks(d.Spec.Template.Annotations[PoliciesAnnotation])[policy]
+	return c.newDeploymentEvent(ref, d, containers, status, reason, c.now())
+}
+
+func (c *Controller) newDeploymentEvent(ref policyRef, d *appsv1.Deployment, containers []string, status, reason string, since time.Time) *deploymentEvent {
 	return &deploymentEvent{
-		eventHeader:   c.header(eventTypeDeployment, now),
+		eventHeader:   c.header(eventTypeDeployment, c.now()),
 		policyRef:     ref,
 		Namespace:     d.Namespace,
 		Deployment:    d.Name,
 		DeploymentUID: d.UID,
-		Containers:    ParseMarks(d.Spec.Template.Annotations[PoliciesAnnotation])[policy],
+		Containers:    containers,
 		Status:        status,
 		Reason:        reason,
-		Since:         now,
+		Since:         since,
 	}
 }
 

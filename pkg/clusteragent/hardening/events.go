@@ -60,8 +60,10 @@ type deploymentEvent struct {
 	Containers    []string  `json:"containers,omitempty"`
 	Status        string    `json:"status"`
 	Reason        string    `json:"reason,omitempty"`
-	// Since is when this leader recorded the status. Date is when it sent the event.
+	// Since is when the status was recorded. Date is when the event was sent.
 	Since time.Time `json:"since"`
+	// restored is set for a status read back from the excluded annotation.
+	restored bool
 }
 
 // clusterEvent is a policy's progress in the cluster.
@@ -91,6 +93,8 @@ type statusEvents struct {
 	Reporting
 	// deployments holds the last event of each Deployment status.
 	deployments map[statusKey]*deploymentEvent
+	// fresh holds the Deployment statuses sent during the current pass.
+	fresh map[statusKey]bool
 	// pauses maps each paused policy to the pause's reason.
 	pauses map[string]string
 	// left maps a policy to its Deployments left to harden, as of its last pass.
@@ -108,6 +112,7 @@ func newStatusEvents(r Reporting) *statusEvents {
 	return &statusEvents{
 		Reporting:   r,
 		deployments: map[statusKey]*deploymentEvent{},
+		fresh:       map[statusKey]bool{},
 		pauses:      map[string]string{},
 		left:        map[string]int{},
 		sent:        map[string]uint64{},
@@ -131,6 +136,13 @@ func (e *statusEvents) send(event any) {
 		e.dropped++
 		e.lastErr = err
 	}
+}
+
+// setDeployment records and sends k's new status.
+func (e *statusEvents) setDeployment(k statusKey, event *deploymentEvent) {
+	e.deployments[k] = event
+	e.fresh[k] = true
+	e.send(event)
 }
 
 func (e *statusEvents) logDrops() {
