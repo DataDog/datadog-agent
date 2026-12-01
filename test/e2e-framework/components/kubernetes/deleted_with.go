@@ -18,7 +18,9 @@ import (
 // kind or kubeadm cluster. Kubernetes resources registered while target returns nil are left as they are.
 //
 // A resource inherits the stack transformations registered before its parent: register it before the Kubernetes
-// provider, which is the parent of many workloads.
+// provider, which is the parent of many workloads. target replaces the DeletedWith the resources set themselves, for
+// example the Kubernetes provider: a destroy of target skips them all, but a resource whose previous DeletedWith
+// target is replaced while target stays is now deleted through the API.
 //
 // It is a legacy transformation on purpose: the transforms of pulumi.Context.RegisterResourceTransform go through
 // the engine, and the Go SDK doesn't pass DeletedWith back and forth, which would clear it. As the SDK runs it, it

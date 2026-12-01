@@ -236,7 +236,7 @@ When that's not enough, common advanced patterns:
 - **Faster kind-on-VM stacks** — opt-in `kindvm` run options:
   `WithFakeintakeOnHost()` runs the fakeintake as a container on the kind VM instead
   of on ECS Fargate (minutes off the stack up and destroy; dddev forwarding is off
-  by default there, as the VM has no internet access); `WithoutVPA()` and
+  by default there, as the test provisioners create VMs without internet access); `WithoutVPA()` and
   `WithoutCSIDriver()` skip components a suite doesn't use; and
   `WithKubernetesResourcesDeletedWithVM()` marks every Kubernetes resource
   `pulumi.DeletedWith` the VM through a stack transformation, so the destroy doesn't

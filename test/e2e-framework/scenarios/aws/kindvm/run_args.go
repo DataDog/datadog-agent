@@ -319,7 +319,9 @@ func WithoutCSIDriver() RunOption {
 // It applies to every Kubernetes resource registered in the Pulumi program after RunWithEnv starts, including those
 // of WithWorkloadApp, WithPreAgentWorkloadApp and WithAgentDependentWorkloadApp, by marking them deleted with the VM
 // (pulumi.DeletedWith). A resource removed from the program while the VM stays, for example by UpdateEnv, is still
-// deleted through the API.
+// deleted through the API. The VM replaces the DeletedWith the resources set themselves, such as the Kubernetes
+// provider: if UpdateEnv replaces the provider while the VM stays, its resources are deleted through the API instead
+// of being skipped.
 //
 // It can't reach the children of multi-language components, which the Kubernetes provider registers itself, such as
 // those of helm/v4.Chart, kustomize/v2.Directory and yaml/v2.ConfigGroup: they are still deleted through the API.
