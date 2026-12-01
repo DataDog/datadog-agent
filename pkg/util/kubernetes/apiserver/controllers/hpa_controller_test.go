@@ -400,8 +400,8 @@ func TestAutoscalerController(t *testing.T) {
 		// Test that the Global store contains the correct data
 		synctest.Wait()
 		storedExternal, err := store.ListAllExternalMetricValues()
-		assert.NoError(t, err)
-		assert.NotZero(t, len(storedExternal.External))
+		require.NoError(t, err)
+		require.NotEmpty(t, storedExternal.External)
 		assert.Equal(t, storedExternal.External[0].Value, float64(14.123))
 		assert.Equal(t, storedExternal.External[0].Labels, map[string]string{"foo": "bar"})
 
@@ -464,8 +464,8 @@ func TestAutoscalerController(t *testing.T) {
 
 		synctest.Wait()
 		storedExternal, err = store.ListAllExternalMetricValues()
-		assert.NoError(t, err)
-		assert.NotZero(t, len(storedExternal.External))
+		require.NoError(t, err)
+		require.NotEmpty(t, storedExternal.External)
 		assert.Equal(t, storedExternal.External[0].Value, float64(1.01))
 		assert.Equal(t, storedExternal.External[0].Labels, map[string]string{"dcos_version": "2.1.9"})
 
@@ -497,7 +497,7 @@ func TestAutoscalerController(t *testing.T) {
 
 		synctest.Wait()
 		storedExternal, err = store.ListAllExternalMetricValues()
-		assert.NoError(t, err)
+		require.NoError(t, err)
 		assert.Len(t, storedExternal.External, 0)
 		hctrl.toStore.m.Lock()
 		st = maps.Clone(hctrl.toStore.data)
