@@ -180,8 +180,10 @@ func startGPUPod(s *e2e.BaseSuite[environments.Kubernetes], podName string, gpus
 		_ = kubeClient.CoreV1().Pods(jobNamespace).Delete(context.Background(), podName, metav1.DeleteOptions{})
 	})
 
+	// Fatal on timeout: the callers' metric checks only consider points since runningSince, so a
+	// zero value would let them pass on points from before the pod.
 	var runningSince int64
-	s.EventuallyWithT(func(c *assert.CollectT) {
+	s.Require().EventuallyWithT(func(c *assert.CollectT) {
 		p, err := kubeClient.CoreV1().Pods(jobNamespace).Get(ctx, podName, metav1.GetOptions{})
 		if !assert.NoError(c, err) {
 			return

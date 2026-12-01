@@ -67,7 +67,7 @@ func (s *gpuMokkaTimeSlicingK8sSuite) TestTimeSlicedGPUMetrics() {
 	// The operator starts the device plugin after its Helm release is ready: wait for the replicas,
 	// so that a pod pending on them does not look like an Agent failure.
 	kubeClient := s.Env().KubernetesCluster.Client()
-	s.EventuallyWithT(func(c *assert.CollectT) {
+	s.Require().EventuallyWithT(func(c *assert.CollectT) {
 		nodes, err := kubeClient.CoreV1().Nodes().List(context.Background(), metav1.ListOptions{})
 		if !assert.NoError(c, err) {
 			return
