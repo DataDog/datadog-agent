@@ -2,8 +2,20 @@
 
 `comp/core/agenttelemetry` is the component behind **COAT** (Continuous Observability
 of Agent Telemetry). It does **not** create metrics. It *selects* a subset of metrics
-already registered through `pkg/telemetry`, aggregates them, and flushes them on a
-schedule to the internal agent-telemetry intake (the COAT org, not the customer org).
+already registered through the telemetry component (`comp/core/telemetry`), aggregates them,
+and flushes them on a schedule to the internal agent-telemetry intake (the COAT org, not the
+customer org).
+
+> **Enabled by default, with exceptions.** `agent_telemetry.enabled` defaults to `true`, but
+> COAT is force-disabled on FIPS builds and GovCloud/fed sites (`IsAgentTelemetryEnabled`,
+> `pkg/config/utils/telemetry.go`). A new metric won't flow there regardless of the profile.
+
+> **One COAT instance per process.** The core agent, cluster-agent, and system-probe each run
+> their own agenttelemetry over their own telemetry registry, and each stamps its own
+> `emitter` (`agent`, `cluster-agent`, …). The same embedded profiles are shared across all of
+> them, so a profile entry only collects in a process whose registry actually holds that
+> metric. (The core-agent registry does import *selected* remote-agent metrics via a
+> collector; a forwarded metric may also need its producer's telemetry allowlist updated.)
 
 - Metric/event selection + schedules: `impl/defaultProfiles.yaml` (hand-edited, `//go:embed`)
 - Config schema + authoritative field docs: `impl/config.go`
@@ -13,22 +25,39 @@ schedule to the internal agent-telemetry intake (the COAT org, not the customer 
 ## Adding a new COAT metric
 
 ### Prerequisite (only if the metric doesn't exist yet)
-COAT can only select metrics already registered through `pkg/telemetry`. If yours already
-exists and is compliant, skip this and go straight to step 1.
+COAT can only select metrics already present in a process's telemetry registry. If yours
+already exists and is compliant, skip this and go straight to step 1.
+
+> **Eligibility is about the registry, not a directory.** The metric's code can live anywhere
+> in the repo; what matters is that it lands in the telemetry component's registry. COAT's only
+> source is `telComp.Gather()`, which reads that single shared Prometheus registry — populated
+> by the component constructors (`NewGauge`/`NewCounter`/`NewHistogram`, plus anything added
+> via `RegisterCollector`). A metric built on its own `prometheus.Registry`, an ad-hoc
+> variable/expvar, or emitted only via logs never lands there, so COAT cannot select it no
+> matter what `defaultProfiles.yaml` says. (And per the per-process note above, it must be in
+> the registry of the process that runs COAT for that profile.)
 
 Otherwise, create it first and make it compliant before it can go into the default profiles:
 
-1. Register it with the normal `pkg/telemetry` APIs (`NewGauge`, `NewCounter`,
-   `NewHistogram`, …).
+1. Register it through the telemetry component (`comp/core/telemetry`) with `NewGauge`,
+   `NewCounter`, `NewHistogram`, … (only gauge/counter/histogram types are collected).
 2. Name it `<subsystem>.<name>` (subsystem = first arg, name = second arg).
-3. Do **not** pass `Options.NoDoubleUnderscoreSep` — COAT does not support it.
+3. `Options.NoDoubleUnderscoreSep` is **not needed** — the matcher collapses the first `__`
+   and tolerates names registered with or without it. Prefer the default separator, especially
+   for nested subsystems (see the gotcha below), where only the standard `__` matches reliably.
 4. Choose a tag set that is safe to collect (no customer data / PII — see "Allowlist tags"
    below). A metric is only eligible for the default profiles once it is compliant.
 
-> **Nested-subsystem gotcha.** Only the *first* `__` of the Prometheus name is normalized
-> to `.`. A metric registered with subsystem `gpu__collectors`, name `created` becomes
-> `gpu.collectors__created` in the profile YAML — keep the second `__`. See the `gpu`
-> profile for a live example.
+> **Name-matching rules.** The YAML `name` must split into **exactly two** parts on `.`
+> (`a.b`) — zero or ≥2 dots is a compile error that disables the whole component. At match
+> time the runtime does `strings.Replace(promName, "__", "_", 1)` — it collapses only the
+> **first** `__` to a single `_` (not to a `.`), and the YAML `a.b` is compiled to the lookup
+> key `a_b`.
+>
+> **Nested-subsystem gotcha.** Because only the first `__` is collapsed, a metric with
+> subsystem `gpu__collectors`, name `created` (Prometheus `gpu__collectors__created`) must be
+> written `gpu.collectors__created` in the YAML — keep the second `__`. See the `gpu` profile
+> for a live example.
 
 ### 1. Add the metric to a profile in `defaultProfiles.yaml`
 
@@ -58,17 +87,26 @@ listed:
 Only preserve tags that are safe to send. Never preserve tags carrying customer data,
 hostnames, container names, or user input. When unsure, leave it off.
 
-- `aggregate_tags` — **deprecated** alias; use `preserve_tags`. If both present,
-  `preserve_tags` wins.
-- `aggregate_total: true` — emits a per-emitter total with a reserved `total` tag holding
-  that emitter's source-series count.
+- Listing `emitter` itself is a no-op — it's stripped from the list and always emitted anyway.
+- `aggregate_tags` — **deprecated** alias. `preserve_tags` only wins when it's **non-empty**:
+  an empty or explicit `preserve_tags: []` falls back to `aggregate_tags`, so clearing the
+  allowlist while a legacy `aggregate_tags` is still present silently keeps those tags. Delete
+  `aggregate_tags` when migrating.
+- `aggregate_total: true` — emits an **additional** per-emitter series with a reserved `total`
+  tag holding that emitter's count of source series (only those surviving the tag and
+  zero-value filters, not every registered series). Preserving a `total` tag while
+  `aggregate_total` is on is rejected at compile time.
 
 ### 3. Exclude filters (optional)
-- `exclude.zero_metric: true` drops zero-valued series (most profiles set this). If a metric
-  sits at 0 it silently never appears — set `false` when 0 is meaningful.
+- `exclude.zero_metric: true` drops zero-valued series (most profiles set this). "Zero" is
+  evaluated on the **per-collection delta** after conversion, not the raw cumulative value: a
+  counter stuck at 100 contributes a 0 delta and silently disappears; a histogram with no new
+  observations likewise drops. Set `false` when a steady value is meaningful.
 - `exclude.tags: [status:disabled]` drops series by tag or tag:value (applies to every
   metric in the profile). The `gpu` profile uses this to drop `status:unsupported` /
   `status:disabled`.
+- If you include an `exclude:` block it **must** set `zero_metric` or `tags` — an empty
+  `exclude:` is a compile error. Omit the block entirely if you need neither.
 
 ### 4. Schedule (optional) — default if omitted:
 
@@ -80,20 +118,30 @@ schedule:
 ```
 
 ### 5. remote_flag (optional)
-`remote_flag: <name>` gates the profile behind a Remote Config flag; it's only collected
-while that flag is enabled.
+`remote_flag: troubleshooting_coat_bundle` gates the profile behind that Remote Config flag;
+it's only collected while the flag is enabled (off by default).
 
-> ⚠️ **Collection requires an agent release.** `defaultProfiles.yaml` is compiled into the
-> agent binary (`//go:embed`). Editing it does **not** change what already-deployed agents
-> collect. Customer telemetry for a newly added metric only starts flowing once a release
-> containing the change ships and customers upgrade to it. Plan the rollout accordingly.
-> (A custom `agent_telemetry.profiles` config can be used for local/ad-hoc testing, but the
-> default profiles are what collect customer telemetry, and only via a release.)
+> ⚠️ **`troubleshooting_coat_bundle` is currently the only accepted value.** Any other name
+> fails config validation, and that failure doesn't just skip one profile — it aborts parsing
+> and leaves COAT **disabled entirely**. Adding a new flag is not a YAML-only change: register
+> it in `impl/remoteflag.go` and wire its subscriber/handler first.
+
+> ⚠️ **Collecting a new metric from customers requires an agent release.** `defaultProfiles.yaml`
+> is compiled into the agent binary (`//go:embed`). Editing it does **not** change what
+> already-deployed agents collect — customer telemetry only flows once a release with the change
+> ships and customers upgrade. This applies to any change that adds new instrumentation or edits
+> the built-in defaults. For local/ad-hoc testing you can set `agent_telemetry.profiles` in
+> config, but note it **replaces** the embedded defaults wholesale (it doesn't extend them), so
+> an override can select an already-existing metric without an upgrade — and conversely an
+> upgrade won't apply new defaults while the override is in place.
 
 ## Adding an event (not a metric)
-Events go through `Component.SendEvent(eventType, payload)`. `eventType` must be registered
-in `impl/config.go` (name → `request_type` / `payload_key` / `message`) and listed under a
-profile's `events[]`. Payload must serialize to JSON.
+Events go through `Component.SendEvent(eventType string, eventPayload []byte) error` (see
+`def/component.go`). The call marshals the already-encoded `[]byte` payload into a JSON object
+and flushes **synchronously** — events do not honor profile `schedule` or `remote_flag`. The
+event type is defined by an `events[]` entry under a profile in `defaultProfiles.yaml` (each
+entry sets `name` / `request_type` / `payload_key` / `message`); `impl/config.go` only defines
+and compiles that schema, it is not a separate registration table.
 
 ## Pitfalls
 - **Don't edit generated config.** `defaultProfiles.yaml` is hand-edited and embedded; no
@@ -103,28 +151,49 @@ profile's `events[]`. Payload must serialize to JSON.
   channel. Enforced by convention only. See the `SubmitErrorLog` doc in `def/component.go`
   and `impl/errortracking_sender.go`.
 - **Gazelle.** After adding/renaming `.go` files run
-  `bazel run //:gazelle -- comp/core/agenttelemetry/...` and commit the `BUILD.bazel` diff.
+  `bazel run //:gazelle -- comp/core/agenttelemetry` (gazelle recurses into the directory;
+  the `/...` Bazel pattern isn't a valid gazelle arg) and commit the `BUILD.bazel` diff.
+- **New profile → test counts.** Adding a profile is a YAML-only change (profiles load
+  automatically via `parseConfig`/`compileConfig`; no per-profile Go wiring). But `TestRun`
+  asserts the exact number of scheduled profiles/schedules, so update those expectations.
 
 ## Testing
 
 ### Unit tests (`impl/agenttelemetry_test.go`)
 Run: `dda inv test --targets=./comp/core/agenttelemetry/...`
 
-The established pattern: register a metric on a mock telemetry registry, drive a run, and
-assert the aggregated output. Minimal shape:
+The established pattern (see `TestNoTagSpecifiedAggregationCounter`): register a metric on a
+mock telemetry registry, build the atel harness with an inline YAML config + a `senderMock` +
+a `runnerMock`, drive one run, and assert on the captured `sentMetrics`. Full shape:
 
 ```go
+c := `
+    agent_telemetry:
+      enabled: true
+      profiles:
+        - name: foo
+          metric:
+            metrics:
+              - name: bar.zoo
+                preserve_tags: []
+`
 tel := makeTelMock(t)
 counter := tel.NewCounter("bar", "zoo", []string{"tag1", "tag2"}, "")
 counter.AddWithTags(10, map[string]string{"tag1": "a1", "tag2": "b1"})
 counter.AddWithTags(20, map[string]string{"tag1": "a2", "tag2": "b2"})
 
-a := getTestAtel(t, tel, yamlConfig, sender, nil, runnerMock)
+s := &senderMock{}
+r := newRunnerMock()
+a := getTestAtel(t, tel, c, s, nil, r)
+require.True(t, a.enabled)
+
 a.start()
-runnerMock.run()
+r.(*runnerMock).run()
 
 // preserve_tags: [] → one aggregated series, emitter-only
-assert.Equal(t, float64(30), s.sentMetrics[0].metrics[0].Counter.GetValue())
+assert.Equal(t, 1, len(s.sentMetrics))
+m := s.sentMetrics[0].metrics[0]
+assert.Equal(t, float64(30), m.Counter.GetValue())
 assert.Equal(t, map[string]string{"emitter": "agent"}, metricLabels(m))
 ```
 
@@ -142,8 +211,10 @@ Useful existing coverage to extend / mirror:
 agent diagnose show-metadata agent-telemetry
 ```
 
-This builds the payload on demand (and advances counter deltas), so assert on presence +
-tags rather than exact values.
+This command talks to the **running** agent over IPC — it does not run your freshly built
+binary by itself. After changing a profile you must rebuild *and restart* the daemon (with
+COAT enabled) for the change to show up. The payload is built on demand (and advances counter
+deltas), so assert on presence + tags rather than exact values.
 
 ### E2E
 `test/new-e2e/tests/gpu/gpu_test.go` → `TestCOATMetricsReported` is the reference pattern:
@@ -151,3 +222,38 @@ it calls `diagnose show-metadata agent-telemetry`, parses the payload, and asser
 metric is selected with exactly the expected tag set (e.g. `gpu.collectors__created`). Note:
 the payload is built by the **core agent**, so system-probe-only metrics aren't covered by
 that path.
+
+## Before marking the PR ready: file an ASUP card (required)
+
+Every new COAT metric must be tracked on the fleet-automation **ASUP** board:
+<https://datadoghq.atlassian.net/jira/software/projects/ASUP/boards/8889>. Create and fill in
+the card **before you take the PR out of draft** (i.e. before marking it ready for review),
+not after merge — it is the governance/review record, not optional paperwork. Open the draft
+PR first so you can link it on the card, then complete the card as the gate to marking the PR
+ready.
+
+- **Issue type:** Story (Task is also accepted).
+- **Summary:** `COAT: <metric.name>` (list all names if the PR adds several, e.g.
+  `COAT: forwarder.http_errors and forwarder.errors`).
+- **Workflow columns:** `To Do` → `Metric Implemented` (PR merged) → `Metric Submitted`
+  (metric confirmed flowing in the COAT org). Move the card as you progress.
+
+Fill the card **description** with both of these:
+
+**1. Submission checklist**
+1. Added the metric(s) to documentation — a PR against `DataDog/documentation` (the
+   *Telemetry collection* table under `data_security/agent`).
+2. Validated the metric's `utility`, `value`, and `semantics` against the use cases.
+3. Completed the specification table (below).
+4. Linked the `datadog-agent` PR(s) that add the metric.
+5. Verified the metric shows up in the COAT org (<https://ddcoat.datadoghq.com/>).
+
+**2. Specification table** — grouped as:
+- **Payload:** reconfirmed date, registered name, description, type (gauge/counter/…), tag
+  list (and which tags COAT keeps), emission frequency (profile + period).
+- **Owner(s):** team, contact.
+- **Deployment:** Agent version + date added/released, approximate agent count.
+- **Usage:** use cases, and any dashboards / monitors / ddcoat queries.
+- **Removed or Changed:** version/date and reason (only if applicable).
+
+See `ASUP-98` (`config.schema_violations`) for a complete, well-formed example.
