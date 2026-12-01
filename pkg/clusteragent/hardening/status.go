@@ -39,7 +39,7 @@ func (c *Controller) reportContainers(policy string, d *appsv1.Deployment, conta
 		return
 	}
 	now := c.now()
-	c.events.put(k, c.newDeploymentEvent(c.refFor(policy), d, containers, status, reason, now), nil, now)
+	c.events.put(k, c.newDeploymentEvent(c.refFor(policy), d, containers, status, reason, now), now)
 }
 
 // setPaused reports the cluster paused for p, or resumed once reason is empty.
@@ -155,9 +155,9 @@ func (c *Controller) resendDeployments(now time.Time) {
 }
 
 func (c *Controller) retryUnsent(now time.Time) {
-	for k := range c.events.unsent {
-		if _, ok := c.events.deployments[k]; ok && !c.events.fresh[k] {
-			c.events.sendKey(k, now)
+	for k, events := range c.events.unsent {
+		if !c.events.fresh[k] {
+			c.events.sendEvents(k, events, now)
 		}
 	}
 }

@@ -87,7 +87,7 @@ func (c *Controller) tryMark(ctx context.Context, p *Policy, exc *ExceptionSet, 
 	combined := append(kept, added...)
 	marks[p.ID] = combined
 	if reason, err := c.dryRun(ctx, p, d, marks, added); reason != "" || err != nil {
-		c.reject(p, d, reason)
+		c.rejectContainers(p, d, added, reason)
 		return false, err
 	}
 	if err := c.patchMarks(ctx, d, marks, nil); err != nil {
@@ -105,11 +105,16 @@ func (c *Controller) hasNewTargets(p *Policy, exc *ExceptionSet, d *appsv1.Deplo
 // reject reports d rejected for p until its spec changes. An empty reason
 // means there is nothing to harden, which is not a rejection.
 func (c *Controller) reject(p *Policy, d *appsv1.Deployment, reason string) {
+	c.rejectContainers(p, d, nil, reason)
+}
+
+// rejectContainers is reject, for the containers the leader tried to mark.
+func (c *Controller) rejectContainers(p *Policy, d *appsv1.Deployment, containers []string, reason string) {
 	if reason == "" {
 		return
 	}
 	c.rejected[rejectionKey{p.ID, d.UID}] = d.Generation
-	c.report(p.ID, d, "rejected", reason)
+	c.reportContainers(p.ID, d, containers, "rejected", reason)
 }
 
 // targets returns the containers of d that p should mark, or why d is

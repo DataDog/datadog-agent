@@ -11,6 +11,7 @@ import (
 	"time"
 
 	appsv1 "k8s.io/api/apps/v1"
+	"k8s.io/apimachinery/pkg/types"
 )
 
 // snapshotPolicies returns the policies for a pass to reconcile, and reports
@@ -31,11 +32,12 @@ func (c *Controller) listedPolicies() map[string]*Policy {
 	return listed
 }
 
-// setProgress records what p's pass found: the Deployments left to harden,
-// the exceptions generation it used, and why this Cluster Agent refuses the
-// policy or that generation.
-func (c *Controller) setProgress(p *Policy, exc *ExceptionSet, candidates []*appsv1.Deployment) {
-	pr := progress{left: c.leftToHarden(p, exc, candidates), refused: errorString(p.refused)}
+// setProgress records what p's pass found once it completed: the
+// Deployments left to harden, the exceptions generation it used, and why this
+// Cluster Agent refuses the policy or that generation. touched holds the
+// Deployments the pass changed, which are being hardened.
+func (c *Controller) setProgress(p *Policy, exc *ExceptionSet, candidates []*appsv1.Deployment, touched map[types.UID]bool) {
+	pr := progress{version: p.rcVersion, left: c.leftToHarden(p, exc, candidates, touched), refused: errorString(p.refused)}
 	if exc != nil {
 		pr.generation = exc.Generation
 		if pr.refused == "" {
@@ -45,14 +47,19 @@ func (c *Controller) setProgress(p *Policy, exc *ExceptionSet, candidates []*app
 	c.events.progress[p.ID] = pr
 }
 
-// leftToHarden counts the candidates with a container p would still harden.
-// It counts them all while no exceptions generation is complete.
-func (c *Controller) leftToHarden(p *Policy, exc *ExceptionSet, candidates []*appsv1.Deployment) int {
-	if exc == nil {
-		return len(candidates)
-	}
+// leftToHarden counts the candidates the pass did not change that have a
+// container p would still harden. While no exceptions generation is
+// complete, it cannot tell, so it counts them all.
+func (c *Controller) leftToHarden(p *Policy, exc *ExceptionSet, candidates []*appsv1.Deployment, touched map[types.UID]bool) int {
 	n := 0
 	for _, d := range candidates {
+		if touched[d.UID] {
+			continue
+		}
+		if exc == nil {
+			n++
+			continue
+		}
 		if gen, rejected := c.rejected[rejectionKey{p.ID, d.UID}]; rejected && gen == d.Generation {
 			continue
 		}
@@ -87,27 +94,46 @@ func (c *Controller) pruneSummaries(listed map[string]*Policy) {
 			delete(c.events.pending, id)
 		}
 	}
+	// A policy that lists this cluster again checks its rejected Deployments again.
+	for k := range c.rejected {
+		if listed[k.policy] == nil {
+			delete(c.rejected, k)
+		}
+	}
 }
 
 // sendClusterEvents sends the cluster event of each policy that lists this
 // cluster, when it is new to this leader, its version or its pause changed,
-// or hourly is set. One the forwarder refuses goes again on the next pass.
+// or hourly is set. Off the hour, it waits for a complete pass over the
+// policy's version, so as not to report it with an older pass's progress.
+// One the forwarder refuses goes again on the next pass.
 func (c *Controller) sendClusterEvents(hourly bool, now time.Time) {
 	for _, p := range c.events.policies {
 		if !p.Listed() {
 			continue
 		}
 		sent, ok := c.events.sent[p.ID]
-		if !hourly && ok && sent == p.rcVersion && !c.events.pending[p.ID] {
+		due := hourly || !ok || sent != p.rcVersion || c.events.pending[p.ID]
+		current := c.progressCurrent(p)
+		if !due || (!hourly && !current) {
 			continue
 		}
-		if c.events.send(c.clusterEvent(p, now)) {
+		if !c.events.send(c.clusterEvent(p, now)) {
+			delete(c.events.sent, p.ID)
+			continue
+		}
+		if current {
 			c.events.sent[p.ID] = p.rcVersion
 			delete(c.events.pending, p.ID)
-		} else {
-			delete(c.events.sent, p.ID)
 		}
 	}
+}
+
+// progressCurrent reports whether p's progress comes from a complete pass over
+// its version. A policy that is not active has no progress to report.
+func (c *Controller) progressCurrent(p *Policy) bool {
+	pr, ok := c.events.progress[p.ID]
+	return !p.Active() || (ok && pr.version == p.rcVersion)
 }
 
 func (c *Controller) clusterEvent(p *Policy, now time.Time) *clusterEvent {

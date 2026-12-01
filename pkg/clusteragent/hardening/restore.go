@@ -67,5 +67,5 @@ func (c *Controller) restoreExclusion(p *Policy, d *appsv1.Deployment, exclusion
 	}
 	newest := events[len(events)-1]
 	c.status[k] = newest.Status
-	c.events.put(k, newest, events[:len(events)-1], c.now())
+	c.events.hold(k, newest, events[:len(events)-1])
 }

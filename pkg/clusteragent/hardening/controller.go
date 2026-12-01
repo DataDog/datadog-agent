@@ -221,13 +221,17 @@ func (c *Controller) reconcilePolicy(ctx context.Context, p *Policy, deployments
 			candidates = append(candidates, d)
 		}
 	}
-	c.setProgress(p, exc, candidates)
 	c.settle(p, pc, deployments)
 	if reason := c.markWait(p, pc, exc, &sum, deployments, candidates, now); reason != "" {
 		log.Debugf("hardening policy %s: not marking: %s", p.ID, reason)
+		c.setProgress(p, exc, candidates, touched)
 		return nil
 	}
-	return c.markBatch(ctx, p, pc, exc, candidates, touched, now)
+	if err := c.markBatch(ctx, p, pc, exc, candidates, touched, now); err != nil {
+		return err
+	}
+	c.setProgress(p, exc, candidates, touched)
+	return nil
 }
 
 // optedOut reports whether a person set the opt-out annotation on d.

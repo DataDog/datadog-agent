@@ -93,8 +93,10 @@ type readinessEvent struct {
 	Permissions      []permission `json:"permissions"`
 }
 
-// progress is what the leader's last pass over a policy found.
+// progress is what the leader's last complete pass over a policy found.
 type progress struct {
+	// version is the policy version the pass reconciled.
+	version    uint64
 	left       int
 	generation int64
 	refused    string
@@ -111,8 +113,9 @@ type statusEvents struct {
 	history map[statusKey][]*deploymentEvent
 	// fresh holds the Deployment statuses sent during the current pass.
 	fresh map[statusKey]bool
-	// unsent holds the Deployment statuses the forwarder refused, to send again.
-	unsent map[statusKey]bool
+	// unsent holds the events of each Deployment status that the forwarder
+	// refused, to send again.
+	unsent map[statusKey][]*deploymentEvent
 	// pauses maps each paused policy to the pause's reason.
 	pauses   map[string]string
 	progress map[string]progress
@@ -139,7 +142,7 @@ func (e *statusEvents) reset() {
 	e.deployments = map[statusKey]*deploymentEvent{}
 	e.history = map[statusKey][]*deploymentEvent{}
 	e.fresh = map[statusKey]bool{}
-	e.unsent = map[statusKey]bool{}
+	e.unsent = map[statusKey][]*deploymentEvent{}
 	e.pauses = map[string]string{}
 	e.progress = map[string]progress{}
 	e.sent = map[string]uint64{}
@@ -168,29 +171,44 @@ func (e *statusEvents) send(event any) bool {
 	return err == nil
 }
 
-// put records k's status, with the older Exclusions of a restored one, and sends them.
-func (e *statusEvents) put(k statusKey, status *deploymentEvent, history []*deploymentEvent, now time.Time) {
+// put records k's new status and sends it. Its events still unsent are
+// superseded, so they are not sent again.
+func (e *statusEvents) put(k statusKey, status *deploymentEvent, now time.Time) {
+	e.hold(k, status, nil)
+	e.fresh[k] = true
+	e.sendEvents(k, []*deploymentEvent{status}, now)
+}
+
+// hold records k's status, with the older Exclusions of a restored one, for
+// the hourly resend to send.
+func (e *statusEvents) hold(k statusKey, status *deploymentEvent, history []*deploymentEvent) {
 	e.deployments[k] = status
 	if len(history) > 0 {
 		e.history[k] = history
 	} else {
 		delete(e.history, k)
 	}
-	e.fresh[k] = true
-	e.sendKey(k, now)
+	delete(e.unsent, k)
 }
 
-// sendKey sends k's events, and keeps k to send again if the forwarder refused one.
+// sendKey sends every event of k.
 func (e *statusEvents) sendKey(k statusKey, now time.Time) {
-	ok := true
-	for _, event := range append(slices.Clone(e.history[k]), e.deployments[k]) {
+	e.sendEvents(k, append(slices.Clone(e.history[k]), e.deployments[k]), now)
+}
+
+// sendEvents sends events of k, and keeps those the forwarder refused to send again.
+func (e *statusEvents) sendEvents(k statusKey, events []*deploymentEvent, now time.Time) {
+	var refused []*deploymentEvent
+	for _, event := range events {
 		event.Date = now
-		ok = e.send(event) && ok
+		if !e.send(event) {
+			refused = append(refused, event)
+		}
 	}
-	if ok {
-		delete(e.unsent, k)
+	if len(refused) > 0 {
+		e.unsent[k] = refused
 	} else {
-		e.unsent[k] = true
+		delete(e.unsent, k)
 	}
 }
 

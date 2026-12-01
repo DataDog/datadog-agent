@@ -71,6 +71,10 @@ func (c *Controller) readinessTick(ctx context.Context, last time.Time) time.Tim
 		return last
 	}
 	permissions := c.permissions(ctx)
+	// Leadership may have moved during the reviews.
+	if ctx.Err() != nil || !c.isLeader() {
+		return last
+	}
 	logMissing(permissions)
 	sent := c.events.send(&readinessEvent{
 		eventHeader: c.header(eventTypeReadiness, now),

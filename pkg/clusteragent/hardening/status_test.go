@@ -21,8 +21,10 @@ import (
 	appsv1 "k8s.io/api/apps/v1"
 	authorizationv1 "k8s.io/api/authorization/v1"
 	corev1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/runtime/schema"
 	k8stesting "k8s.io/client-go/testing"
 
 	eventplatform "github.com/DataDog/datadog-agent/comp/forwarder/eventplatform/def"
@@ -32,18 +34,22 @@ import (
 )
 
 // fakeForwarder records the custom attributes of each workload hardening
-// event, or refuses every event, as when its input channel is full.
+// event. It refuses every event, as when its input channel is full, while
+// refuse is set, and once it took budget events when limited is set.
 type fakeForwarder struct {
-	t      *testing.T
-	events []map[string]any
-	refuse bool
+	t       *testing.T
+	events  []map[string]any
+	refuse  bool
+	limited bool
+	budget  int
 }
 
 func (f *fakeForwarder) SendEventPlatformEvent(m *message.Message, eventType string) error {
 	require.Equal(f.t, eventplatform.EventTypeWorkloadHardening, eventType)
-	if f.refuse {
+	if f.refuse || (f.limited && f.budget == 0) {
 		return errors.New("event platform forwarder pipeline channel is full")
 	}
+	f.budget--
 	var payload struct {
 		Custom map[string]any `json:"custom"`
 	}
@@ -553,4 +559,111 @@ func TestARefusedPolicyReportsWhyAndKeepsItsCounts(t *testing.T) {
 	assert.Contains(t, clusters[0]["refused"], "future")
 	assert.Equal(t, map[string]any{"applied": float64(1)}, clusters[0]["statuses"])
 	assert.Equal(t, float64(1), clusters[0]["left_to_harden"])
+}
+
+func TestPartlyRefusedEventsAreSentAgainOnceAfterTheClusterEvents(t *testing.T) {
+	d := withExclusion(testDeployment("web"), ReasonRolledBack, rolledBackAt, "app")
+	d = withExclusion(d, ReasonRemoved, removedAt, "sidecar")
+	h := newHarness(t, d)
+	f := withEvents(h)
+	f.limited, f.budget = true, 2
+	setRC(t, h.store, testPolicy(StateEnforce, testAddedAt), testExceptions(""))
+	h.reconcile()
+
+	require.Len(t, f.events, 2)
+	assert.Equal(t, eventTypeCluster, f.events[0]["event_type"], "cluster events go first")
+	assert.Equal(t, "rolled_back", f.events[1]["status"])
+
+	f.events, f.limited = nil, false
+	h.reconcile()
+	require.Len(t, f.events, 1, "only the refused event")
+	assert.Equal(t, "removed", f.events[0]["status"])
+}
+
+func TestAClusterEventWaitsForACompletePassOverItsVersion(t *testing.T) {
+	d := marked(testDeployment("web"))
+	rs := replicaSet(d, d.Spec.Template, 2)
+	h := newHarness(t, d, rs, hardenedPod(rs, corev1.ContainerStatus{}))
+	f := withEvents(h)
+	setRCVersion(t, h.store, 1, testPolicy(StateEnforce, testAddedAt), testExceptions(""))
+	h.reconcile()
+
+	failPatches := true
+	h.client.PrependReactor("patch", "deployments", func(a k8stesting.Action) (bool, runtime.Object, error) {
+		if failPatches && len(a.(k8stesting.PatchActionImpl).PatchOptions.DryRun) == 0 {
+			return true, nil, errors.New("the API server is unavailable")
+		}
+		return false, nil, nil
+	})
+	f.events = nil
+	setRCVersion(t, h.store, 2, testPolicy(StateEnforce, testAddedAt),
+		testExceptions(`"workloads": [{"kind": "Deployment", "namespace": "shop", "name": "web", "reason": "user"}]`))
+	h.reconcile()
+	assert.Empty(t, f.ofType(eventTypeCluster), "the pass over version 2 failed")
+
+	failPatches = false
+	h.reconcile()
+	clusters := f.ofType(eventTypeCluster)
+	require.Len(t, clusters, 1)
+	assert.Equal(t, float64(2), clusters[0]["policy_version"])
+	assert.Equal(t, map[string]any{"exempted": float64(1)}, clusters[0]["statuses"])
+}
+
+func TestADryRunRefusalCarriesItsContainersAndLeavesNothingToHarden(t *testing.T) {
+	h := newHarness(t, testDeployment("web"))
+	h.client.PrependReactor("patch", "deployments", func(a k8stesting.Action) (bool, runtime.Object, error) {
+		if len(a.(k8stesting.PatchActionImpl).PatchOptions.DryRun) > 0 {
+			return true, nil, apierrors.NewForbidden(schema.GroupResource{Group: "apps", Resource: "deployments"}, "web", errors.New("denied by policy"))
+		}
+		return false, nil, nil
+	})
+	f := withEvents(h)
+	setRC(t, h.store, testPolicy(StateEnforce, testAddedAt), testExceptions(""))
+	h.reconcile()
+
+	deployments := f.ofType(eventTypeDeployment)
+	require.Len(t, deployments, 1)
+	assert.Equal(t, "rejected", deployments[0]["status"])
+	assert.Equal(t, []any{"app"}, deployments[0]["containers"])
+	clusters := f.ofType(eventTypeCluster)
+	require.Len(t, clusters, 1)
+	assert.Equal(t, float64(0), clusters[0]["left_to_harden"])
+	assert.Equal(t, map[string]any{"rejected": float64(1)}, clusters[0]["statuses"])
+}
+
+func TestAPolicyThatListsTheClusterAgainReportsItsRejections(t *testing.T) {
+	d := testDeployment("web")
+	d.Spec.Template.Spec.Containers[0].ReadinessProbe = nil
+	h := newHarness(t, d)
+	f := withEvents(h)
+	setRC(t, h.store, testPolicy(StateEnforce, testAddedAt), testExceptions(""))
+	h.reconcile()
+	require.Contains(t, h.c.status[statusKey{"hp-caps", "shop/web"}], "rejected")
+
+	elsewhere := strings.Replace(string(testPolicy(StateEnforce, testAddedAt)), testCluster, "elsewhere", 1)
+	setRC(t, h.store, []byte(elsewhere), testExceptions(""))
+	h.reconcile()
+	require.NotContains(t, h.c.status, statusKey{"hp-caps", "shop/web"})
+
+	f.events = nil
+	setRC(t, h.store, testPolicy(StateEnforce, testAddedAt), testExceptions(""))
+	h.reconcile()
+	deployments := f.ofType(eventTypeDeployment)
+	require.Len(t, deployments, 1)
+	assert.Equal(t, "rejected", deployments[0]["status"])
+}
+
+func TestReadinessIsNotSentOnceLeadershipMoved(t *testing.T) {
+	h := newHarness(t)
+	leading := true
+	h.c.isLeader = func() bool { return leading }
+	h.client.PrependReactor("create", "selfsubjectaccessreviews", func(k8stesting.Action) (bool, runtime.Object, error) {
+		leading = false
+		return false, nil, nil
+	})
+	f := withEvents(h)
+	last := h.c.readinessTick(context.Background(), time.Time{})
+
+	assert.Empty(t, f.events)
+	assert.True(t, last.IsZero())
 }
