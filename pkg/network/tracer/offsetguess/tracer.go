@@ -19,6 +19,7 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -76,6 +77,14 @@ type tracerOffsetGuesser struct {
 	status     *TracerStatus
 	guessTCPv6 bool
 	guessUDPv6 bool
+	// guessIPv6Addr is set when the IPv6 socket address offset is needed. Dual-stack
+	// sockets carry IPv4-mapped addresses there even when IPv6 collection is off.
+	guessIPv6Addr bool
+}
+
+func shouldGuessIPv6Addr(c *config.Config) bool {
+	tcpv6, udpv6 := getIpv6Configuration(c)
+	return tcpv6 || udpv6 || kernel.IsIPv6Enabled()
 }
 
 // NewTracerOffsetGuesser creates a new OffsetGuesser
@@ -221,7 +230,7 @@ func (*tracerOffsetGuesser) Probes(c *config.Config) (map[probes.ProbeFuncName]s
 		enableProbe(p, probes.NetDevQueueTracepoint)
 	}
 
-	if c.CollectTCPv6Conns || c.CollectUDPv6Conns {
+	if shouldGuessIPv6Addr(c) {
 		enableProbe(p, probes.TCPv6Connect)
 		enableProbe(p, probes.TCPv6ConnectReturn)
 	}
@@ -639,12 +648,12 @@ func (t *tracerOffsetGuesser) checkAndUpdateCurrentOffset(mp *maps.GenericMap[ui
 			kv470 := kernel.VersionCode(4, 7, 0)
 
 			// if IPv6 enabled & kv lower than 4.7.0, skip guessing for some fields
-			if (t.guessTCPv6 || t.guessUDPv6) && kv < kv470 {
+			if t.guessIPv6Addr && kv < kv470 {
 				next = GuessDAddrIPv6
 			}
 
 			// if both IPv6 disabled and kv lower than 4.7.0, skip to the end
-			if !t.guessTCPv6 && !t.guessUDPv6 && kv < kv470 {
+			if !t.guessIPv6Addr && kv < kv470 {
 				t.logAndAdvance(t.status.Offset_socket_sk, GuessNotApplicable)
 				return t.setReadyState(mp)
 			}
@@ -690,7 +699,7 @@ func (t *tracerOffsetGuesser) checkAndUpdateCurrentOffset(mp *maps.GenericMap[ui
 		}
 
 		if t.status.Sport_via_sk_via_sk_buf == htons(expected.sportFl4) && t.status.Dport_via_sk_via_sk_buf == htons(expected.dportFl4) {
-			if !t.guessTCPv6 && !t.guessUDPv6 {
+			if !t.guessIPv6Addr {
 				t.logAndAdvance(t.status.Offset_sk_buff_head, GuessNotApplicable)
 				return t.setReadyState(mp)
 			}
@@ -780,6 +789,7 @@ func (t *tracerOffsetGuesser) Guess(cfg *config.Config) ([]manager.ConstantEdito
 	}
 
 	t.guessTCPv6, t.guessUDPv6 = getIpv6Configuration(cfg)
+	t.guessIPv6Addr = shouldGuessIPv6Addr(cfg)
 	t.status = newTracerStatus()
 	eventGenerator, err := newTracerEventGenerator(t.guessUDPv6)
 	if err != nil {
@@ -1202,4 +1212,6 @@ func (o *tracerOffsets) Offsets(cfg *config.Config) ([]manager.ConstantEditor, e
 func (o *tracerOffsets) Reset() {
 	o.err = nil
 	o.offsets = nil
+	// the next guess reads the IPv6 settings from its own config
+	ipv6Config = sync.Once{}
 }

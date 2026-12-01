@@ -2737,6 +2737,10 @@ func (s *TracerSuite) TestTCPDualStackIPv4WithIPv6CollectionDisabled() {
 		cfg.CollectUDPv6Conns = false
 		return cfg
 	}
+	// guess the prebuilt offsets with IPv6 collection off, as at startup with that config,
+	// rather than reusing offsets guessed by earlier tests
+	offsetguess.TracerOffsets.Reset()
+	t.Cleanup(offsetguess.TracerOffsets.Reset)
 
 	t.Run("listener after tracer start", func(t *testing.T) {
 		tr := setupTracer(t, newConfig())

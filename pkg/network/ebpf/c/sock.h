@@ -271,6 +271,12 @@ static __always_inline int __read_conn_tuple_partial(conn_tuple_t* t, struct soc
             err = 1;
         }
     } else if (family == AF_INET6) {
+        // with IPv6 collection off, UDP drops AF_INET6 sockets here as before, while TCP
+        // reads them so that IPv4-mapped tuples are kept below
+        if (!(type & CONN_TYPE_TCP) && !is_tcpv6_enabled() && !is_udpv6_enabled()) {
+            return 0;
+        }
+
         if (!(t->saddr_h || t->saddr_l)) {
             BTF_OR_PROBE_READ(btf, read_saddr_v6, skp, &t->saddr_h, &t->saddr_l);
         }
