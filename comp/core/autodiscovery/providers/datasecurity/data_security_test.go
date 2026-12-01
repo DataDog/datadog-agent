@@ -306,7 +306,7 @@ func TestControllerUpdate(t *testing.T) {
 			},
 		},
 		{
-			name: "all sub tasks failing at the same RC path keeps the previous check",
+			name: "all sub tasks failing at the same RC path unschedules the previous check",
 			remoteConfigs: []map[string]state.RawConfig{
 				{"rc-1": rawScanTask("rc-1", scanTaskConfig)},
 				{"rc-1": rawScanTask("rc-1", scanTaskUnknownHostConfig)},
@@ -315,16 +315,16 @@ func TestControllerUpdate(t *testing.T) {
 				State: state.ApplyStateError,
 				Error: `failed to build sub task "sub-1": postgres integration with host="unknown-host" not found`,
 			}},
-			wantChanges: []integration.ConfigChanges{{Schedule: []integration.Config{wantScheduledConfig}}, {}},
+			wantChanges: []integration.ConfigChanges{{Schedule: []integration.Config{wantScheduledConfig}}, {Unschedule: []integration.Config{wantScheduledConfig}}},
 		},
 		{
-			name: "undecodable payload at the same RC path keeps the previous check",
+			name: "undecodable payload at the same RC path unschedules the previous check",
 			remoteConfigs: []map[string]state.RawConfig{
 				{"rc-1": rawScanTask("rc-1", scanTaskConfig)},
 				{"rc-1": rawScanTask("rc-1", "{")},
 			},
 			wantStatus:  map[string]state.ApplyStatus{"rc-1": {State: state.ApplyStateError, Error: "unexpected end of JSON input"}},
-			wantChanges: []integration.ConfigChanges{{Schedule: []integration.Config{wantScheduledConfig}}, {}},
+			wantChanges: []integration.ConfigChanges{{Schedule: []integration.Config{wantScheduledConfig}}, {Unschedule: []integration.Config{wantScheduledConfig}}},
 		},
 		{
 			name: "deleted RC path unschedules its check",
