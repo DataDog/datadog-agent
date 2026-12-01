@@ -69,8 +69,8 @@ var agentContainerNames = []string{"agent", "unprivileged-single-agent"}
 // The backend keeps one alias set per host and replaces it with each payload,
 // and it overwrites each metadata field with the latest value it receives.
 // This payload carries no other field, so it overwrites nothing else another
-// sender reports about the host, only the alias set, which otel-agents of the
-// same node that resolve the same hostname compute the same way.
+// sender reports about the host. Only node collectors have this extension, one
+// per node, and on Kubernetes it leaves the host to a core Agent of the node.
 type hostAliasesPayload struct {
 	InternalHostname string          `json:"internalHostname"`
 	Meta             hostAliasesMeta `json:"meta"`
