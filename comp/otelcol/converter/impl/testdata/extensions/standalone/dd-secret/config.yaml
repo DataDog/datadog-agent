@@ -11,7 +11,7 @@ extensions:
         api:
             key: "ENC[vault://dd-api-key]"
             site: datadoghq.eu
-    # A plain key is kept; the empty site is filled from the core config.
+    # A plain key is kept; the unset site is filled from the core config.
     datadog/plain:
         api:
             key: user-supplied-key

@@ -18,9 +18,10 @@ import (
 // secretPattern matches an unresolved secret handle such as ENC[my-secret].
 var secretPattern = regexp.MustCompile(secretRegex)
 
-// addCoreAgentConfig enhances the configuration with information about the core agent.
-// For example, if api key is not found in otel config, it can be retrieved from core
-// agent config instead.
+// addCoreAgentConfig enhances the configuration with information about the core agent:
+// the API key and site of the datadog exporters and extensions when missing or an
+// unresolved ENC[] handle, the API key in opamp headers holding the handle it was
+// resolved from, and the env of the ddprofiling extension.
 func addCoreAgentConfig(conf *confmap.Conf, coreCfg config.Component) {
 	if coreCfg == nil {
 		return
@@ -34,8 +35,9 @@ func addCoreAgentConfig(conf *confmap.Conf, coreCfg config.Component) {
 }
 
 // resolveOpAMPAPIKeyHeaders replaces a DD-API-KEY header, in any opamp extension,
-// with the core agent API key when the header holds the ENC[] handle this process
-// resolved that key from (typically both come from ${env:DD_API_KEY}).
+// with the core agent API key when the header holds the ENC[] handle DD_API_KEY
+// held and this process resolved the key from (see apiKeySecretHandle). The header
+// is typically ${env:DD_API_KEY}.
 //
 // Unlike the datadog components, an opamp extension may target any server, so a
 // header is replaced only when it provably refers to the core agent API key: a
@@ -83,12 +85,15 @@ func resolveOpAMPAPIKeyHeaders(conf *confmap.Conf, coreCfg config.Component) {
 // resolved from, or "" when that cannot be established.
 //
 // It is established only when this process resolved the key itself (standalone
-// mode), from DD_API_KEY: secret resolution stores the key in SourceSecret, right
-// above the environment variable that won at that time, and nothing writes to the
-// environment variable layer afterwards. A handle in datadog.yaml is not trusted,
-// since the otel-agent rewrites the file layer with the exporter key after
-// resolution. Neither is a key from configsync (connected mode): it was resolved
-// by the core Agent, whose secret may differ from this process' DD_API_KEY.
+// mode), from DD_API_KEY: secret resolution stores the key in SourceSecret, and the
+// highest source below it must be the environment variable, which held the handle
+// that won at that time; nothing writes to that layer afterwards. A value in any
+// other source in between means the handle cannot be traced and none is returned.
+//
+// A handle in datadog.yaml is not trusted, since the otel-agent rewrites the file
+// layer with the exporter key after resolution. Neither is a key from configsync
+// (connected mode): it was resolved by the core Agent, whose secret may differ from
+// this process' DD_API_KEY.
 func apiKeySecretHandle(coreCfg config.Component) string {
 	if coreCfg.GetSource("api_key") != pkgconfigmodel.SourceSecret {
 		return ""
@@ -160,8 +165,9 @@ func addEnv(conf *confmap.Conf, coreCfg config.Component) {
 
 // addAPIKeySite adds the API key and site from core config to the
 // datadogconfig.APIConfig (api section) of every compType component of type
-// compName: the key when it is unset, empty or an unresolved ENC[] handle, the
-// site when it is unset or empty.
+// compName: the key, when the core config sets one, if it is unset, empty or an
+// unresolved ENC[] handle; the site if it is unset or empty, falling back to
+// datadoghq.com when the core config has none.
 func addAPIKeySite(conf *confmap.Conf, coreCfg config.Component, compType string, compName string) {
 	stringMapConf := conf.ToStringMap()
 	components, ok := stringMapConf[compType]

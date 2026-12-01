@@ -767,8 +767,9 @@ func TestConvert_OpAMPHeaderSecretHandle(t *testing.T) {
 			replaced: false,
 		},
 		{
-			// The effective key is itself an unresolved handle, so there is no
-			// resolved key to send, even though the header's handle is below it.
+			// The effective key is DD_API_KEY itself, an unresolved handle: it
+			// was not resolved by this process, so the header's handle below it
+			// is not trusted.
 			name:     "effective key is another unresolved handle",
 			envKey:   "ENC[vault://current-key]",
 			apiKey:   []sourcedValue{{pkgconfigmodel.SourceFile, handle}},

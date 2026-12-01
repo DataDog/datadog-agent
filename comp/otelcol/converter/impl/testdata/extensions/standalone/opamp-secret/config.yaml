@@ -5,8 +5,9 @@ exporters:
     nop:
 
 extensions:
-    # A DD-API-KEY header (any case) holding the handle the core API key was
-    # configured with is replaced; another header, even with that handle, is not.
+    # A DD-API-KEY header (any case) holding the handle in DD_API_KEY, which the
+    # core API key was resolved from, is replaced; another header, even with that
+    # handle, is not.
     opamp:
         server:
             http:
