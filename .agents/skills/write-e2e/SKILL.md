@@ -235,15 +235,15 @@ CI           the rule/job/JOBOWNERS diffs, or "none needed" and why
 Follow-ups   flake exposure, budget headroom, QA label, PR-branch coverage
 ```
 
-When Step 1 routes every assertion elsewhere (early stop), emit only `Scope`—omit `Files`, `Environment`, `Assertions`, `Local run`, `CI`, and `Follow-ups`—with `Covered: none`, one `Dropped:` entry per assertion naming its `e2e-audit` classification and destination (package or check), and the overall `Verdict:` line. That gives callers like `write-test` every dropped assertion explicitly without having to infer what was dropped.
+When Step 1 routes every assertion elsewhere (early stop), emit only `Scope`—omit `Files`, `Environment`, `Assertions`, `Local run`, `CI`, and `Follow-ups`—with `Covered: none`, one `Dropped:` entry per assertion naming its `e2e-audit` classification and destination (package or check), and the overall `Verdict:` line (`Verdict: no overall verdict` when every assertion is owned by another check). That gives callers like `write-test` every dropped assertion explicitly without having to infer what was dropped.
 
-Filled in, for a mixed-scope diff covering a `disk.free` metric, its `agent status` section, config parsing, and package size:
+Filled in, for a mixed-scope diff covering a `disk.free` metric, its `agent status` collector entry, config parsing, and package size:
 
 ```
 Scope        Covered:
                - disk.free reaching fakeintake from the installed Agent (E2E justified)
-               - agent status reporting the disk check section (E2E justified,
-                 binary-test candidate: agent)
+               - agent status collector --json reporting the disk check running
+                 (E2E justified, binary-test candidate: agent)
              Dropped:
                - config-parsing defaults -> Should be a unit test ->
                  pkg/collector/corechecks/system/disk/diskv2
@@ -255,8 +255,8 @@ Files        test/new-e2e/tests/agent-runtimes/disk_free_test.go (new)
 Environment  environments.Host, AWS, Ubuntu2204 — host metric and running Agent
              CLI on a host, no container or cluster behavior involved.
 Assertions   disk.free -> FilterMetrics + WithMetricValueHigherThan(0) -> 2m/10s
-             agent status disk check -> RemoteHost.MustExecute("datadog-agent status")
-             contains "disk" -> 1m/5s
+             agent status disk check -> Agent.Client.Status(WithArgs("collector", "--json"))
+             runnerStats.Checks["disk"] has an instance with TotalRuns > 0 -> 1m/5s
 Local run    dda inv new-e2e-tests.run --targets=./tests/agent-runtimes/...
              --run '^TestDiskFree$'  — passed, 11m4s
 CI           None needed. new-e2e-agent-runtimes already covers ./tests/

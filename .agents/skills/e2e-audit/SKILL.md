@@ -41,7 +41,7 @@ it.
    test-level verdict (naming the real boundary lost at a lower level when E2E
    is justified, or the binaries for a binary-test candidate), **Uncertain**
    (naming the missing evidence or boundary), or **No verdict — owned by
-   <check>** (naming the owning check).
+   `<check>`** (naming the owning check).
 5. Derive the overall verdict from the non-check assertions using the broadest
    real boundary (`E2E justified`, counting binary-test candidates, >
    `Should be an integration test` > `Should be a unit test`):
@@ -81,11 +81,11 @@ it.
      verdict and name those checks.
 6. Recommend running suitable assertions at a lower level as well when that
    would provide faster PR feedback, more deterministic failures, or easier
-   debugging, even if the suite initially remains E2E. When the same assertion
-   will run at multiple levels (for example, in both a binary test and E2E),
-   prefer defining it once and sharing it across both loops rather than
-   duplicating the test logic (see `doc/guidelines/testing/test-categories.md`
-   § Layered coverage).
+   debugging, even if the suite initially remains E2E. Running the same
+   assertion at multiple levels (for example, in both a binary test and E2E) is
+   acceptable only when the assertion logic is defined once and shared across
+   both loops rather than duplicated into separate implementations (see
+   `doc/guidelines/testing/test-categories.md` § Layered coverage).
 7. After accounting for that lower-level coverage, identify the failure modes
    and real boundaries that only the E2E test preserves; a binary-test
    candidate's boundary counts as one. If nearly all material assertions are
