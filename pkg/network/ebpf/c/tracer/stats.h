@@ -723,4 +723,42 @@ static __always_inline bool handle_tcp_failure_btf(struct sock *sk, conn_tuple_t
 }
 #endif
 
+// When tcp_done runs before tcp_close (e.g. an RST processed before the application
+// closes the socket), it reports the connection's failure and flushes it, but sk_err
+// still holds the failure at close. Reporting it there too would flush a second, empty
+// record for the connection. So tcp_done keeps the connection's tcp_ongoing_connect_pid
+// entry, with a zero pid, to tell tcp_close; tcp_close, tcp_disconnect or the userspace
+// TTL removes it. Prebuilt can't read the tuple in tcp_close after tcp_done, so it never
+// reports twice, and its tcp_done removes the entry as before.
+#define TCP_ONGOING_CONNECT_DONE_PID_TGID 0
+
+// claim_tcp_ongoing_connect_for_done takes the entry tcp_done found for the connection.
+// It returns false when a concurrent tcp_close or tcp_disconnect removed it first: that
+// one reports the failure.
+__maybe_unused static __always_inline bool claim_tcp_ongoing_connect_for_done(skp_conn_tuple_t *skp_conn) {
+#ifdef COMPILE_PREBUILT
+    return bpf_map_delete_elem(&tcp_ongoing_connect_pid, skp_conn) == 0;
+#else
+    pid_ts_t done = {.pid_tgid = TCP_ONGOING_CONNECT_DONE_PID_TGID, .timestamp = bpf_ktime_get_ns()};
+    return bpf_map_update_elem(&tcp_ongoing_connect_pid, skp_conn, &done, BPF_EXIST) == 0;
+#endif
+}
+
+typedef enum {
+    TCP_ONGOING_CONNECT_MISSING, // no entry: it aged out, or the connection predates system-probe
+    TCP_ONGOING_CONNECT_REMOVED, // the caller removed the entry
+    TCP_ONGOING_CONNECT_DONE,    // tcp_done had claimed the entry, and reported the connection's end
+} tcp_ongoing_connect_state_t;
+
+// remove_tcp_ongoing_connect removes the connection's tcp_ongoing_connect_pid entry, for
+// tcp_close and tcp_disconnect.
+__maybe_unused static __always_inline tcp_ongoing_connect_state_t remove_tcp_ongoing_connect(skp_conn_tuple_t *skp_conn) {
+    pid_ts_t *entry = bpf_map_lookup_elem(&tcp_ongoing_connect_pid, skp_conn);
+    bool done = entry != NULL && entry->pid_tgid == TCP_ONGOING_CONNECT_DONE_PID_TGID;
+    if (bpf_map_delete_elem(&tcp_ongoing_connect_pid, skp_conn) != 0) {
+        return TCP_ONGOING_CONNECT_MISSING;
+    }
+    return done ? TCP_ONGOING_CONNECT_DONE : TCP_ONGOING_CONNECT_REMOVED;
+}
+
 #endif // __TRACER_STATS_H

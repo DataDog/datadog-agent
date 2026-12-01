@@ -2866,7 +2866,10 @@ func (s *TracerSuite) TestTCPFailureServerSideResetUnread() {
 		connections, cleanup := getConnections(ct, tr)
 		defer cleanup()
 		found := network.FilterConnections(connections, isServerSide)
-		require.NotEmpty(ct, found)
+		// wait for tcp_done's report, not the connection's active record
+		require.True(ct, slices.ContainsFunc(found, func(cs network.ConnectionStats) bool {
+			return cs.TCPFailures[uint16(syscall.ECONNRESET)] > 0
+		}))
 		records = append(records, found...)
 	}, 3*time.Second, 100*time.Millisecond, "tcp_done didn't report the server side")
 

@@ -247,13 +247,8 @@ int BPF_PROG(tcp_close, struct sock *sk, long timeout) {
     skp_conn_tuple_t skp_conn = {.sk = sk, .tup = t};
     skp_conn.tup.pid = 0;
 
-    bool owned = bpf_map_delete_elem(&tcp_ongoing_connect_pid, &skp_conn) == 0;
-    // When tcp_done has already flushed the connection (e.g. a reset processed before
-    // the close), sk_err still holds its failure. Recording it again would leave a
-    // tcp_stats entry with no conn_stats, which cleanup_conn flushes as a second, empty
-    // connection with no direction. A connection still tracked here has either its
-    // tcp_ongoing_connect_pid entry or its conn_stats.
-    if (owned || bpf_map_lookup_elem(&conn_stats, &t) != NULL) {
+    // tcp_done already reported the failure of a connection it claimed (see claim_tcp_ongoing_connect_for_done)
+    if (remove_tcp_ongoing_connect(&skp_conn) != TCP_ONGOING_CONNECT_DONE) {
         handle_tcp_failure_btf(sk, &t);
     }
 
@@ -277,7 +272,7 @@ int BPF_PROG(tcp_disconnect, struct sock *sk, int flags) {
     }
     skp_conn_tuple_t skp_conn = {.sk = sk, .tup = t};
     skp_conn.tup.pid = 0;
-    if (bpf_map_delete_elem(&tcp_ongoing_connect_pid, &skp_conn) == 0) {
+    if (remove_tcp_ongoing_connect(&skp_conn) == TCP_ONGOING_CONNECT_REMOVED) {
         handle_tcp_failure_btf(sk, &t);
     }
 
@@ -321,11 +316,14 @@ int BPF_PROG(tcp_done, struct sock *sk) {
     // inet_csk_accept (server side) set. else bail
     pid_ts_t *failed_conn_pid = bpf_map_lookup_elem(&tcp_ongoing_connect_pid, &skp_conn);
     if (failed_conn_pid) {
-        // read the pid before deleting: preallocated elements are reused without an RCU grace
-        // period, so this narrows (but doesn't close) the race with a concurrent delete
-        t.pid = GET_USER_MODE_PID(failed_conn_pid->pid_tgid);
-        // a concurrent tcp_close that deleted the entry first reports the failure
-        if (bpf_map_delete_elem(&tcp_ongoing_connect_pid, &skp_conn) != 0) {
+        // read the pid before claiming the entry: preallocated elements are reused without an
+        // RCU grace period, so this narrows (but doesn't close) the race with a concurrent delete
+        u64 failed_pid_tgid = failed_conn_pid->pid_tgid;
+        if (failed_pid_tgid == TCP_ONGOING_CONNECT_DONE_PID_TGID) {
+            return 0; // an earlier tcp_done already handled the connection
+        }
+        t.pid = GET_USER_MODE_PID(failed_pid_tgid);
+        if (!claim_tcp_ongoing_connect_for_done(&skp_conn)) {
             return 0;
         }
     } else {
