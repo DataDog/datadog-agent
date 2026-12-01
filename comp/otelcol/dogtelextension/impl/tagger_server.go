@@ -7,18 +7,18 @@ package dogtelextensionimpl
 
 import (
 	"context"
+	"crypto/tls"
+	"errors"
 	"fmt"
 	"net"
 	"strconv"
 	"time"
 
-	grpcauth "github.com/grpc-ecosystem/go-grpc-middleware/v2/interceptors/auth"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/credentials"
 
 	taggerserver "github.com/DataDog/datadog-agent/comp/core/tagger/server"
 	pb "github.com/DataDog/datadog-agent/pkg/proto/pbgo/core"
-	grpcutil "github.com/DataDog/datadog-agent/pkg/util/grpc"
 	"github.com/DataDog/datadog-agent/pkg/util/hostport"
 )
 
@@ -62,32 +62,19 @@ func (e *dogtelExtension) startTaggerServer() error {
 		e.config.TaggerMaxConcurrentSync,
 	)
 
-	// 3. Setup gRPC server with authentication
-	var grpcOpts []grpc.ServerOption
-
-	// Get TLS credentials from IPC component
+	// 3. Set up the gRPC server. Authentication is mTLS: connections must
+	// present a certificate signed by the IPC CA.
 	tlsConf := e.ipc.GetTLSServerConfig()
-	if tlsConf != nil {
-		creds := credentials.NewTLS(tlsConf)
-		grpcOpts = append(grpcOpts, grpc.Creds(creds))
-		e.log.Debug("Tagger server: TLS enabled")
-	} else {
-		e.log.Warn("Tagger server: TLS not configured, running without TLS")
+	if tlsConf == nil {
+		return errors.New("tagger server: the IPC TLS configuration is required")
 	}
+	tlsConf.ClientAuth = tls.RequireAndVerifyClientCert
 
-	// Add auth interceptor from IPC
-	authInterceptor := grpcauth.UnaryServerInterceptor(grpcutil.StaticAuthInterceptor(e.ipc.GetAuthToken()))
-	grpcOpts = append(grpcOpts, grpc.UnaryInterceptor(authInterceptor))
-
-	// Add stream auth interceptor
-	streamAuthInterceptor := grpcauth.StreamServerInterceptor(grpcutil.StaticAuthInterceptor(e.ipc.GetAuthToken()))
-	grpcOpts = append(grpcOpts, grpc.StreamInterceptor(streamAuthInterceptor))
-
-	// Set max message size
-	grpcOpts = append(grpcOpts,
+	grpcOpts := []grpc.ServerOption{
+		grpc.Creds(credentials.NewTLS(tlsConf)),
 		grpc.MaxRecvMsgSize(e.config.TaggerMaxMessageSize),
 		grpc.MaxSendMsgSize(e.config.TaggerMaxMessageSize),
-	)
+	}
 
 	// 4. Create gRPC server
 	e.taggerServer = grpc.NewServer(grpcOpts...)

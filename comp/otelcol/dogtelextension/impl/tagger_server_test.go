@@ -16,11 +16,16 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/grpc"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/credentials"
 	"google.golang.org/grpc/credentials/insecure"
+	"google.golang.org/grpc/status"
 
 	configmock "github.com/DataDog/datadog-agent/comp/core/config"
 	ipcmock "github.com/DataDog/datadog-agent/comp/core/ipc/mock"
 	logmock "github.com/DataDog/datadog-agent/comp/core/log/mock"
+	nooptagger "github.com/DataDog/datadog-agent/comp/core/tagger/impl-noop"
+	telemetrymock "github.com/DataDog/datadog-agent/comp/core/telemetry/mock"
 	pb "github.com/DataDog/datadog-agent/pkg/proto/pbgo/core"
 	serializermock "github.com/DataDog/datadog-agent/pkg/serializer/mocks"
 )
@@ -133,6 +138,52 @@ func TestStopTaggerServer_ForcedStop(t *testing.T) {
 		"stopTaggerServer blocked past the expected deadline")
 	assert.Nil(t, ext.taggerServer)
 	assert.Nil(t, ext.taggerListener)
+}
+
+// TestTaggerServerRequiresClientCert verifies that the tagger server rejects
+// connections without a client certificate signed by the IPC CA, and serves
+// RPCs to a client presenting one.
+func TestTaggerServerRequiresClientCert(t *testing.T) {
+	ext := &dogtelExtension{
+		config: &Config{
+			TaggerServerAddr:     "127.0.0.1",
+			TaggerServerPort:     0,
+			TaggerMaxMessageSize: 4 * 1024 * 1024,
+		},
+		log:        logmock.New(t),
+		coreConfig: configmock.NewMockWithOverrides(t, nil),
+		serializer: serializermock.NewMetricSerializer(t),
+		tagger:     nooptagger.NewComponent(),
+		ipc:        ipcmock.New(t),
+		telemetry:  telemetrymock.New(t),
+	}
+
+	require.NoError(t, ext.startTaggerServer())
+	t.Cleanup(ext.stopTaggerServer)
+
+	addr := ext.taggerListener.Addr().String()
+
+	// A client that trusts the server but presents no client certificate is
+	// rejected at the TLS handshake.
+	noCertConfig := ext.ipc.GetTLSClientConfig()
+	noCertConfig.Certificates = nil
+	noCertConn, err := grpc.NewClient(addr, grpc.WithTransportCredentials(credentials.NewTLS(noCertConfig)))
+	require.NoError(t, err)
+	t.Cleanup(func() { noCertConn.Close() })
+
+	_, err = pb.NewAgentSecureClient(noCertConn).TaggerFetchEntity(context.Background(), &pb.FetchEntityRequest{})
+	require.Error(t, err)
+	require.NotEqual(t, codes.NotFound, status.Code(err), "the RPC must not reach the tagger: %v", err)
+
+	// A client presenting the IPC certificate reaches the tagger.
+	certConn, err := grpc.NewClient(addr, grpc.WithTransportCredentials(credentials.NewTLS(ext.ipc.GetTLSClientConfig())))
+	require.NoError(t, err)
+	t.Cleanup(func() { certConn.Close() })
+
+	_, err = pb.NewAgentSecureClient(certConn).TaggerFetchEntity(context.Background(), &pb.FetchEntityRequest{
+		Id: &pb.EntityId{Prefix: "container_id", Uid: "nonexistent"},
+	})
+	require.NoError(t, err, "expected the tagger to serve the RPC")
 }
 
 // blockingTaggerServer is a pb.AgentSecureServer whose TaggerStreamEntities
