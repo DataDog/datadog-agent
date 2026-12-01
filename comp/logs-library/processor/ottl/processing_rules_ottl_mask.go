@@ -12,6 +12,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"reflect"
 	"strconv"
 	"strings"
 	"unicode/utf8"
@@ -26,18 +27,137 @@ import (
 
 func compileOTTLMaskStatement(pattern string) (*OTTLStatement, error) {
 	functions := ottlFilterFunctions()
+	// The wrapped factories record the target kind and reject writes that can
+	// never succeed while the rule is compiled, instead of dropping messages later.
+	var target maskTarget
 	for _, factory := range []upstreamottl.Factory[*OTTLContext]{
 		ottlfuncs.NewReplacePatternFactory[*OTTLContext](),
 		ottlfuncs.NewReplaceMatchFactory[*OTTLContext](),
 		ottlfuncs.NewSetFactory[*OTTLContext](),
 	} {
-		functions[factory.Name()] = factory
+		functions[factory.Name()] = checkedMaskFactory(factory, &target)
 	}
 	parser, err := upstreamottl.NewParser(functions, parseOTTLMaskPath, component.TelemetrySettings{Logger: zap.NewNop()})
 	if err != nil {
 		return nil, err
 	}
-	return parser.ParseStatement(pattern)
+	statement, err := parser.ParseStatement(pattern)
+	if err != nil {
+		return nil, err
+	}
+	return &OTTLStatement{Statement: statement, jsonTarget: target.json}, nil
+}
+
+type maskTarget struct{ json bool }
+
+// checkWritable rejects targets no record can ever satisfy. Record-dependent
+// failures (missing parent, array bounds) stay runtime errors. Reads of the
+// whole attributes object remain valid, so this is not part of path parsing.
+func (p *ottlPath) checkWritable() error {
+	if p.isBody {
+		return nil
+	}
+	if len(p.keys) == 0 {
+		return errors.New("attributes is the whole JSON object; address a field such as attributes[\"name\"]")
+	}
+	if first := p.keys[0]; first.dynamic == nil && first.isIndex {
+		return errors.New("the attributes root is an object, so its first key must be a string")
+	} else if first.dynamic != nil {
+		if literal, ok := upstreamottl.GetLiteralValue[*OTTLContext, any](first.dynamic); ok {
+			if _, isInt := literal.(int64); isInt {
+				return errors.New("the attributes root is an object, so its first key must be a string")
+			}
+		}
+	}
+	for _, key := range p.keys {
+		index, isIndex := key.index, key.isIndex
+		if key.dynamic != nil {
+			// A negative literal such as [-1] is parsed as an expression.
+			literal, ok := upstreamottl.GetLiteralValue[*OTTLContext, any](key.dynamic)
+			if i, isInt := literal.(int64); ok && isInt {
+				index, isIndex = i, true
+			}
+		}
+		if isIndex && index < 0 {
+			return fmt.Errorf("array index %d is negative", index)
+		}
+	}
+	return nil
+}
+
+// checkLiteral rejects an assigned literal the target can never store.
+func (p *ottlPath) checkLiteral(value any) error {
+	if p.isBody {
+		if _, ok := value.(string); !ok {
+			return fmt.Errorf("the body requires a string, got %T", value)
+		}
+		return nil
+	}
+	switch v := value.(type) {
+	case nil, string, bool, int64:
+		return nil
+	case float64:
+		if math.IsNaN(v) || math.IsInf(v, 0) {
+			return errors.New("a non-finite number cannot be written to JSON")
+		}
+		return nil
+	default:
+		return fmt.Errorf("only JSON scalars can be assigned, got %T", value)
+	}
+}
+
+// checkedMaskFactory validates a masking function's arguments at setup. The
+// argument structs are unexported by the upstream copies, so read them by name.
+func checkedMaskFactory(factory upstreamottl.Factory[*OTTLContext], target *maskTarget) upstreamottl.Factory[*OTTLContext] {
+	name := factory.Name()
+	return upstreamottl.NewFactory(name, factory.CreateDefaultArguments(), func(fCtx upstreamottl.FunctionContext, args upstreamottl.Arguments) (upstreamottl.ExprFunc[*OTTLContext], error) {
+		path, ok := maskArgument[*ottlPath](args, "Target")
+		if !ok {
+			return nil, fmt.Errorf("%s: unsupported target", name)
+		}
+		if err := path.checkWritable(); err != nil {
+			return nil, fmt.Errorf("%s: %w", name, err)
+		}
+		if name == "set" {
+			value, ok := maskArgument[upstreamottl.Getter[*OTTLContext]](args, "Value")
+			if !ok {
+				return nil, errors.New("set: unsupported arguments")
+			}
+			// Computed values are checked when set runs.
+			if literal, ok := upstreamottl.GetLiteralValue[*OTTLContext, any](value); ok {
+				if err := path.checkLiteral(literal); err != nil {
+					return nil, fmt.Errorf("set: %w", err)
+				}
+			}
+		} else {
+			replacement, ok := maskArgument[upstreamottl.StringGetter[*OTTLContext]](args, "Replacement")
+			if !ok {
+				return nil, fmt.Errorf("%s: unsupported arguments", name)
+			}
+			if _, literal := upstreamottl.GetLiteralValue(replacement); !literal {
+				return nil, fmt.Errorf("%s: the replacement must be a string literal", name)
+			}
+		}
+		target.json = !path.isBody
+		return factory.CreateFunction(fCtx, args)
+	})
+}
+
+// maskArgument reads one field of an upstream function's unexported argument
+// struct. A missing or retyped field (for example after an upstream rename)
+// reports false instead of panicking while the configuration loads.
+func maskArgument[T any](args upstreamottl.Arguments, field string) (T, bool) {
+	var zero T
+	v := reflect.ValueOf(args)
+	if v.Kind() != reflect.Pointer || v.IsNil() || v.Elem().Kind() != reflect.Struct {
+		return zero, false
+	}
+	f := v.Elem().FieldByName(field)
+	if !f.IsValid() || !f.CanInterface() {
+		return zero, false
+	}
+	out, ok := f.Interface().(T)
+	return out, ok
 }
 
 // ApplyMask executes one statement and reports actual content changes. The
@@ -47,7 +167,8 @@ func (c *OTTLContext) ApplyMask(ctx context.Context, statement *OTTLStatement) (
 	_, executed, err := statement.Execute(ctx, c)
 	// Even a no-op field mask must not retain shadowed duplicate values in
 	// the original bytes. A false where clause still leaves content untouched.
-	if err == nil && executed && c.parsed && c.parseErr == nil && !c.jsonDirty && !c.canonical {
+	// A body-only statement never edits the tree, so it does not normalize.
+	if err == nil && executed && statement.jsonTarget && c.parsed && c.parseErr == nil && !c.jsonDirty && !c.canonical {
 		if !c.duplicatesChecked {
 			c.duplicates = ottlJSONHasDuplicates(c.root)
 			c.duplicatesChecked = true

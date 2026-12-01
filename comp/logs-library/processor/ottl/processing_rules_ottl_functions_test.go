@@ -9,6 +9,7 @@ package ottl
 
 import (
 	"context"
+	"strings"
 	"testing"
 
 	upstreamottl "github.com/open-telemetry/opentelemetry-collector-contrib/pkg/ottl"
@@ -117,7 +118,7 @@ func testOTTLMaskMatchesUpstream(t *testing.T, pattern, input string) {
 		defer ReleaseOTTLContext(expectedContext)
 		actualContext := AcquireOTTLContext([]byte(input))
 		defer ReleaseOTTLContext(actualContext)
-		expectedChange, referenceErr := expectedContext.ApplyMask(context.Background(), reference)
+		expectedChange, referenceErr := expectedContext.ApplyMask(context.Background(), &OTTLStatement{Statement: reference, jsonTarget: !strings.Contains(pattern, "(body")})
 		actualChange, actualErr := actualContext.ApplyMask(context.Background(), actual)
 		if referenceErr != nil {
 			require.EqualError(t, actualErr, referenceErr.Error())

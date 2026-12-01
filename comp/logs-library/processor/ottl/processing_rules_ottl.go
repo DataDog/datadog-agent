@@ -31,7 +31,27 @@ import (
 type OTTLCondition = upstreamottl.Condition[*OTTLContext]
 
 // OTTLStatement is an upstream OTTL masking statement for the Agent log context.
-type OTTLStatement = upstreamottl.Statement[*OTTLContext]
+// jsonTarget records at compile time that the statement writes a JSON field
+// rather than the whole body.
+type OTTLStatement struct {
+	*upstreamottl.Statement[*OTTLContext]
+	jsonTarget bool
+}
+
+// ottlPath is the Agent's GetSetter for body and attributes paths. It keeps the
+// parsed path so masking functions can reject unwritable targets at setup.
+type ottlPath struct {
+	isBody bool
+	keys   []ottlJSONKey
+	get    func(context.Context, *OTTLContext) (any, error)
+	set    func(context.Context, *OTTLContext, any) error
+}
+
+func (p *ottlPath) Get(ctx context.Context, c *OTTLContext) (any, error) { return p.get(ctx, c) }
+
+func (p *ottlPath) Set(ctx context.Context, c *OTTLContext, value any) error {
+	return p.set(ctx, c, value)
+}
 
 // OTTLContext exposes a message body and JSON attributes to filters and masking statements.
 // It parses JSON lazily, once per content version, and materializes only the values
@@ -232,12 +252,12 @@ func parseOTTLPathMode(path upstreamottl.Path[*OTTLContext], writable bool) (ups
 		return errors.New("Agent OTTL filter paths are read-only")
 	}
 	if path.Name() == "body" && len(path.Keys()) == 0 {
-		return upstreamottl.StandardGetSetter[*OTTLContext]{Getter: func(_ context.Context, c *OTTLContext) (any, error) {
+		return &ottlPath{isBody: true, get: func(_ context.Context, c *OTTLContext) (any, error) {
 			if !c.bodySet {
 				c.body, c.bodySet = string(c.Content()), true
 			}
 			return c.body, nil
-		}, Setter: func(ctx context.Context, c *OTTLContext, value any) error {
+		}, set: func(ctx context.Context, c *OTTLContext, value any) error {
 			if !writable {
 				return readOnly(ctx, c, value)
 			}
@@ -275,13 +295,13 @@ func parseOTTLPathMode(path upstreamottl.Path[*OTTLContext], writable bool) (ups
 		}
 		keys = append(keys, ottlJSONKey{index: *index, isIndex: true})
 	}
-	return upstreamottl.StandardGetSetter[*OTTLContext]{Getter: func(ctx context.Context, c *OTTLContext) (any, error) {
+	return &ottlPath{keys: keys, get: func(ctx context.Context, c *OTTLContext) (any, error) {
 		value, err := c.jsonPathValue(ctx, keys)
 		if err != nil {
 			return nil, err
 		}
 		return c.ottlJSONValue(value)
-	}, Setter: func(ctx context.Context, c *OTTLContext, value any) error {
+	}, set: func(ctx context.Context, c *OTTLContext, value any) error {
 		if !writable {
 			return readOnly(ctx, c, value)
 		}

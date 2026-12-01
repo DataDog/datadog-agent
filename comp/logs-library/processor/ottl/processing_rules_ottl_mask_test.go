@@ -62,7 +62,6 @@ func TestOTTLMaskStatements(t *testing.T) {
 		{"array bounds", `{"items":[]}`, `set(attributes["items"][0], "***")`, `{"items":[]}`, false, true},
 		{"non-finite number", `{"x":1}`, `set(attributes["x"], Double("NaN"))`, `{"x":1}`, false, true},
 		{"unsupported assignment", `{"x":"secret","obj":{}}`, `set(attributes["x"], attributes["obj"])`, `{"x":"secret","obj":{}}`, false, true},
-		{"body requires string", "old", `set(body, 1)`, "old", false, true},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			statement, err := compileOTTLMaskStatement(test.pattern)
@@ -243,4 +242,63 @@ func TestOTTLMaskOutputIsValidJSON(t *testing.T) {
 func TestAppendJSONString(t *testing.T) {
 	require.Equal(t, `"a\u000bb\"\\\b\f\n\r\t\u0001\u007f é😀"`, string(appendJSONString(nil, "a\vb\"\\\b\f\n\r\t\x01\x7f é😀")))
 	require.Equal(t, "\"�\"", string(appendJSONString(nil, "\xff")))
+}
+
+// Writes that no record can satisfy are rejected when the rule is compiled.
+func TestOTTLMaskSetupRejections(t *testing.T) {
+	for _, pattern := range []string{
+		`set(attributes, "x")`,
+		`set(attributes[0], "x")`,
+		`set(attributes["a"][-1], "x")`,
+		`set(body, 42)`,
+		`set(body, nil)`,
+		`set(attributes["a"], {"k": 1})`,
+		`set(attributes["a"], [1])`,
+		`replace_pattern(attributes, "a", "b")`,
+		`replace_match(attributes, "a", "b")`,
+		`replace_match(attributes["a"], "*", attributes["tok"])`,
+		`replace_pattern(attributes["a"], "a", attributes["tok"])`,
+		`replace_pattern(body, "a", Concat(["x", "y"], ""))`,
+	} {
+		_, err := compileOTTLMaskStatement(pattern)
+		require.Error(t, err, pattern)
+	}
+	// Reads of the whole object and computed values stay valid.
+	for _, pattern := range []string{
+		`set(attributes["a"], "x") where IsMap(attributes)`,
+		`set(attributes["a"][0], "x")`,
+		`set(attributes["a"], attributes["b"])`,
+		`set(body, "x")`,
+	} {
+		_, err := compileOTTLMaskStatement(pattern)
+		require.NoError(t, err, pattern)
+	}
+}
+
+// Only statements that edit a JSON field normalize duplicate keys. A body
+// mask that matches nothing must leave the original bytes untouched, even
+// when an earlier rule already parsed the record.
+func TestOTTLBodyMaskDoesNotNormalizeDuplicates(t *testing.T) {
+	input := `{ "a" : "1", "a":"2" }`
+	condition, err := compileOTTLCondition(`attributes["a"] == "2"`)
+	require.NoError(t, err)
+	statement, err := compileOTTLMaskStatement(`replace_pattern(body, "zzz", "***")`)
+	require.NoError(t, err)
+	c := AcquireOTTLContext([]byte(input))
+	defer ReleaseOTTLContext(c)
+	match, err := condition.Eval(context.Background(), c)
+	require.NoError(t, err)
+	require.True(t, match)
+	changed, err := c.ApplyMask(context.Background(), statement)
+	require.NoError(t, err)
+	require.False(t, changed)
+	require.Equal(t, input, string(c.Content()))
+
+	// A JSON field statement still normalizes.
+	field, err := compileOTTLMaskStatement(`replace_pattern(attributes["a"], "zzz", "***")`)
+	require.NoError(t, err)
+	changed, err = c.ApplyMask(context.Background(), field)
+	require.NoError(t, err)
+	require.True(t, changed)
+	require.Equal(t, `{"a":"2"}`, string(c.Content()))
 }
