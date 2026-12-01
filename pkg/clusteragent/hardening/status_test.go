@@ -699,7 +699,8 @@ func TestEachExclusionIsReportedButTheDeploymentCountedOnce(t *testing.T) {
 		[]any{deployments["rolled_back"]["since"], deployments["rolled_back"]["containers"]})
 	assert.Equal(t, []any{removedAt.Format(time.RFC3339), []any{"sidecar"}},
 		[]any{deployments["removed"]["since"], deployments["removed"]["containers"]})
-	assert.True(t, dateOf(t, deployments["rolled_back"]).Before(dateOf(t, deployments["removed"])), "the status is the latest event")
+	assert.GreaterOrEqual(t, dateOf(t, deployments["removed"]).Sub(dateOf(t, deployments["rolled_back"])), time.Millisecond,
+		"the status is the latest event, at Event Platform's millisecond precision")
 	assert.Equal(t, map[string]any{"removed": float64(1)}, f.ofType(eventTypeCluster)[0]["statuses"])
 
 	f.events = nil
@@ -744,7 +745,7 @@ func TestARetriedExclusionKeepsItsDateBeforeTheStatus(t *testing.T) {
 	retried := f.ofType(eventTypeDeployment)
 	require.Len(t, retried, 1, "only the refused Exclusion")
 	assert.Equal(t, "rolled_back", retried[0]["status"])
-	assert.True(t, dateOf(t, retried[0]).Before(dateOf(t, removed[0])), "the status stays the latest event")
+	assert.GreaterOrEqual(t, dateOf(t, removed[0]).Sub(dateOf(t, retried[0])), time.Millisecond, "the status stays the latest event")
 }
 
 func TestANewlyEligibleContainerIsLeftToHarden(t *testing.T) {

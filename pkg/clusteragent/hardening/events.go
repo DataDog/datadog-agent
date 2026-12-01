@@ -202,15 +202,16 @@ func (e *statusEvents) refresh(k statusKey, ref policyRef) {
 
 // sendKey sends every event of k. They are dated in order, the oldest
 // Exclusion first and k's status last, so that the status stays k's latest
-// event. The status is queued first, to go through when the queue is nearly
-// full.
+// event. The dates are a millisecond apart, the precision at which Event
+// Platform sorts dates. The status is queued first, to go through when the
+// queue is nearly full.
 func (e *statusEvents) sendKey(k statusKey, now time.Time) {
 	history := e.history[k]
 	for i, event := range history {
-		event.Date = now.Add(time.Duration(i))
+		event.Date = now.Add(time.Duration(i) * time.Millisecond)
 	}
 	status := e.deployments[k]
-	status.Date = now.Add(time.Duration(len(history)))
+	status.Date = now.Add(time.Duration(len(history)) * time.Millisecond)
 	e.sendEvents(k, append([]*deploymentEvent{status}, history...))
 }
 
