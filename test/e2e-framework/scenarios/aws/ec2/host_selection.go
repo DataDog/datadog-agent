@@ -19,19 +19,16 @@ import (
 	"github.com/DataDog/datadog-agent/test/e2e-framework/resources/aws"
 )
 
-// hostSelection holds the run-time choices for the host OS, read from the stack configuration:
-//   - descriptor (ddinfra:osDescriptor) and imageID (ddinfra:osImageID) pick the whole OS, but only
-//     for suites that don't set one in code;
-//   - arch changes only the architecture of a Linux host. From ddinfra:osArch, it also applies to a suite
-//     that pins its OS. Derived from the ddagent:localPackage package (archFromPackage), it only applies
-//     to suites that set no OS: CI passes a local package to every e2e job, and a suite that pins an
-//     architecture must keep it.
+// hostSelection holds the host choices read from the stack configuration, for suites that set no host OS
+// in their code (see applyHostSelection):
+//   - descriptor (ddinfra:osDescriptor) or imageID (ddinfra:osImageID) picks the OS;
+//   - arch (ddinfra:osArch, or else the architecture of the ddagent:localPackage package the Agent is
+//     installed from) picks the architecture of a Linux host.
 type hostSelection struct {
-	descriptor      string
-	imageID         string
-	arch            os.Architecture
-	archSource      string
-	archFromPackage bool
+	descriptor string
+	imageID    string
+	arch       os.Architecture
+	archSource string
 }
 
 func (o hostSelection) isEmpty() bool {
@@ -58,21 +55,25 @@ func hostSelectionFromEnvironment(e aws.Environment, installsLocalPackage bool) 
 			return o, err
 		}
 		if arch != "" {
-			o.arch, o.archSource, o.archFromPackage = arch, "local package "+file, true
+			o.arch, o.archSource = arch, "local package "+file
 		}
 	}
 	return o, nil
 }
 
-// applyHostSelection returns the VM options to use: the suite's options (code) with the selection applied.
-// It also returns one human-readable line per decision, to be logged.
+// applyHostSelection returns the VM options to use: the suite's options (code) with the host selection from
+// the stack config applied. It also returns one human-readable line per decision, to be logged.
 //
-// Rules:
-//   - an explicit AMI in code (WithAMI) is never changed;
-//   - the descriptor/image ID is prepended, so it only applies when the code sets no OS;
-//   - the architecture is appended, so it wins, but only for Linux hosts, and it changes nothing but
-//     the architecture (and an explicit instance type, mapped to the same size in the other architecture);
-//   - an architecture derived from the local package is ignored when the suite pins its OS.
+// Resolution order, first match wins:
+//  1. macOS and Windows hosts are never changed;
+//  2. a suite that sets its own AMI (WithAMI) is not changed;
+//  3. a suite that sets its own OS or architecture (WithOS, WithOSArch) is not changed;
+//  4. any other suite uses ddinfra:osDescriptor / ddinfra:osImageID for the OS (defaultHostOS otherwise),
+//     and ddinfra:osArch or the local package's architecture for a Linux host. An explicit instance type is
+//     mapped to the same size in the selected architecture.
+//
+// macOS and Windows suites always set their OS, so rule 3 covers rule 1 for them; rule 1 also keeps the
+// architecture of a Windows or macOS host picked with ddinfra:osDescriptor.
 func applyHostSelection(code []VMOption, o hostSelection) ([]VMOption, []string, error) {
 	if o.isEmpty() {
 		return code, nil, nil
@@ -84,78 +85,57 @@ func applyHostSelection(code []VMOption, o hostSelection) ([]VMOption, []string,
 	}
 
 	if args.ami != "" {
-		return code, []string{fmt.Sprintf("host OS from the stack config ignored: the suite pins AMI %s", args.ami)}, nil
+		return code, []string{fmt.Sprintf("host selection from the stack config ignored: the suite sets AMI %s", args.ami)}, nil
+	}
+	if args.osInfo != nil {
+		return code, []string{fmt.Sprintf("host selection from the stack config ignored: the suite sets host OS %s", *args.osInfo)}, nil
 	}
 
 	var logs []string
-	var envOpts []VMOption
-	envAMI := false
-	var base os.Descriptor
+	var opts []VMOption
+	selected := defaultHostOS
+	if o.descriptor != "" {
+		selected, err = parseDescriptor(o.descriptor)
+		if err != nil {
+			return nil, nil, fmt.Errorf("invalid ddinfra:osDescriptor: %w", err)
+		}
+	}
 
-	if args.osInfo != nil {
-		base = *args.osInfo
-		if o.descriptor != "" || o.imageID != "" {
-			logs = append(logs, fmt.Sprintf("ignoring %s: the suite pins host OS %s", describeEnvOS(o), base))
-		}
-	} else {
-		base = defaultHostOS
-		if o.descriptor != "" {
-			base, err = parseDescriptor(o.descriptor)
-			if err != nil {
-				return nil, nil, fmt.Errorf("invalid ddinfra:osDescriptor: %w", err)
-			}
-		}
+	if o.arch != "" && o.arch != selected.Architecture {
 		switch {
+		case selected.Family() != os.LinuxFamily:
+			logs = append(logs, fmt.Sprintf("host architecture %s (from %s) not used: %s is not a Linux host", o.arch, o.archSource, selected))
 		case o.imageID != "":
-			envOpts = append(envOpts, WithAMI(o.imageID, base, base.Architecture))
-			envAMI = true
-			logs = append(logs, fmt.Sprintf("host OS from %s: AMI %s (%s)", describeEnvOS(o), o.imageID, base))
-		case o.descriptor != "":
-			envOpts = append(envOpts, WithOS(base))
-			logs = append(logs, fmt.Sprintf("host OS from ddinfra:osDescriptor: %s", base))
-		}
-	}
-
-	pinned := args.osInfo != nil
-	if o.descriptor != "" && !pinned && !envAMI {
-		if err := checkAMIAvailable(base, false); err != nil {
-			return nil, nil, fmt.Errorf("cannot use ddinfra:osDescriptor=%s: %w", o.descriptor, err)
-		}
-	}
-
-	opts := append(envOpts, code...)
-	final := base
-	overridden := len(envOpts) > 0
-
-	if o.arch != "" && o.arch != base.Architecture {
-		switch {
-		case o.archFromPackage && pinned:
-			logs = append(logs, fmt.Sprintf("host architecture of the %s (%s) not used: the suite pins host OS %s", o.archSource, o.arch, base))
-		case base.Family() != os.LinuxFamily:
-			logs = append(logs, fmt.Sprintf("host architecture %s (from %s) not used: %s is not a Linux host", o.arch, o.archSource, base))
-		case envAMI:
 			logs = append(logs, fmt.Sprintf("host architecture %s (from %s) not used: ddinfra:osImageID sets an AMI", o.arch, o.archSource))
 		default:
-			final = base.WithArch(o.arch)
-			if err := checkAMIAvailable(final, pinned); err != nil {
-				return nil, nil, fmt.Errorf("cannot run the host on %s (from %s): %w", o.arch, o.archSource, err)
-			}
-			opts = append(opts, WithOS(final))
-			overridden = true
-			logs = append(logs, fmt.Sprintf("host OS: %s (architecture from %s)", final, o.archSource))
+			selected = selected.WithArch(o.arch)
 		}
 	}
 
-	// An explicit instance type must run the architecture the selection picked, whether it came from
-	// ddinfra:osArch, the local package, or a descriptor or image ID that names the architecture.
-	if overridden && args.instanceType != "" {
-		instanceType, err := instanceTypeForArch(args.instanceType, final.Architecture)
+	if o.imageID != "" {
+		opts = append(opts, WithAMI(o.imageID, selected, selected.Architecture))
+		logs = append(logs, fmt.Sprintf("host OS from %s: AMI %s (%s)", describeEnvOS(o), o.imageID, selected))
+	} else {
+		if err := checkAMIAvailable(selected); err != nil {
+			return nil, nil, fmt.Errorf("cannot run the host on %s (%s): %w", selected, describeSelection(o), err)
+		}
+		opts = append(opts, WithOS(selected))
+		logs = append(logs, fmt.Sprintf("host OS: %s (%s)", selected, describeSelection(o)))
+	}
+
+	// The OS goes before the suite's options, which set none; the instance type goes after, to replace the
+	// suite's own.
+	opts = append(opts, code...)
+
+	// An explicit instance type must run the selected architecture.
+	if args.instanceType != "" {
+		instanceType, err := instanceTypeForArch(args.instanceType, selected.Architecture)
 		if err != nil {
-			return nil, nil, fmt.Errorf("cannot run the host on %s: %w", final, err)
+			return nil, nil, fmt.Errorf("cannot run the host on %s: %w", selected, err)
 		}
 		if instanceType != args.instanceType {
 			opts = append(opts, WithInstanceType(instanceType))
-			logs = append(logs, fmt.Sprintf("host instance type %s replaced by %s for %s", args.instanceType, instanceType, final.Architecture))
+			logs = append(logs, fmt.Sprintf("host instance type %s replaced by %s for %s", args.instanceType, instanceType, selected.Architecture))
 		}
 	}
 	return opts, logs, nil
@@ -168,6 +148,20 @@ func installsLocalPackage(e aws.Environment, params *Params) bool {
 	}
 	agentParams, err := agentparams.NewParams(&e, params.agentOptions...)
 	return err == nil && agentParams.Version.LocalPath != ""
+}
+
+// describeSelection says where the selected OS and architecture come from, for the log line.
+func describeSelection(o hostSelection) string {
+	parts := []string{}
+	if o.descriptor != "" {
+		parts = append(parts, "OS from ddinfra:osDescriptor")
+	} else {
+		parts = append(parts, "default OS")
+	}
+	if o.arch != "" {
+		parts = append(parts, "architecture from "+o.archSource)
+	}
+	return strings.Join(parts, ", ")
 }
 
 func describeEnvOS(o hostSelection) string {
@@ -183,8 +177,7 @@ func describeEnvOS(o hostSelection) string {
 
 // checkAMIAvailable checks that platforms.json has an AMI for d. A descriptor without a version is left to
 // resolveOS, which picks the flavor's default version or the latest AMI (ddinfra:osImageIDUseLatest).
-// pinned tells whether the suite sets the OS itself, in which case ddinfra:osDescriptor can't change it.
-func checkAMIAvailable(d os.Descriptor, pinned bool) error {
+func checkAMIAvailable(d os.Descriptor) error {
 	if d.Version == "" {
 		return nil
 	}
@@ -193,12 +186,8 @@ func checkAMIAvailable(d os.Descriptor, pinned bool) error {
 		if len(available) == 0 {
 			return fmt.Errorf("no %s AMI for %s in platforms.json", d.Architecture, d.Flavor)
 		}
-		hint := fmt.Sprintf("pick one with -c ddinfra:osDescriptor=%s:<version>:%s", d.Flavor, d.Architecture)
-		if pinned {
-			hint = "the suite pins this version: change it in the suite's WithOS/WithOSArch, or drop ddinfra:osArch"
-		}
-		return fmt.Errorf("no AMI for %s in platforms.json; %s versions with an %s AMI: %s (%s)",
-			d, d.Flavor, d.Architecture, strings.Join(available, ", "), hint)
+		return fmt.Errorf("no AMI for %s in platforms.json; %s versions with an %s AMI: %s (pick one with -c ddinfra:osDescriptor=%s:<version>:%s)",
+			d, d.Flavor, d.Architecture, strings.Join(available, ", "), d.Flavor, d.Architecture)
 	}
 	return nil
 }

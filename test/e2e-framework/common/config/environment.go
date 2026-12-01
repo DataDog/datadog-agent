@@ -37,7 +37,7 @@ const (
 	DDInfraOSDescriptor                     = "osDescriptor" // osDescriptor is expected in the format: <osFamily>:<osVersion>:<osArch>, see components/os/descriptor.go
 	DDInfraOSImageID                        = "osImageID"
 	DDInfraOSImageIDUseLatest               = "osImageIDUseLatest"
-	DDInfraOSArch                           = "osArch" // osArch selects only the architecture of Linux EC2 hosts (x86_64 or arm64), see scenarios/aws/ec2/host_selection.go
+	DDInfraOSArch                           = "osArch" // osArch selects the architecture (x86_64 or arm64) of Linux EC2 hosts whose suite sets no OS, see scenarios/aws/ec2/host_selection.go
 	DDInfraDeployFakeintakeWithLoadBalancer = "deployFakeintakeWithLoadBalancer"
 	DDInfraExtraResourcesTags               = "extraResourcesTags"
 	DDInfraSSHUser                          = "sshUser"
