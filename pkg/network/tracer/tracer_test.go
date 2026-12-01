@@ -23,6 +23,7 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -65,6 +66,13 @@ type TracerSuite struct {
 }
 
 func setupTracer(t testing.TB, cfg *config.Config) *Tracer {
+	tr, _ := setupStoppableTracer(t, cfg)
+	return tr
+}
+
+// setupStoppableTracer is setupTracer, and also returns a function that stops the tracer before the
+// test ends. The test cleanup doesn't stop it again.
+func setupStoppableTracer(t testing.TB, cfg *config.Config) (*Tracer, func()) {
 	if ebpftest.GetBuildMode() == ebpftest.Ebpfless {
 		env.SetFeatures(t, env.ECSFargate)
 		// protocol classification not yet supported on fargate
@@ -76,10 +84,11 @@ func setupTracer(t testing.TB, cfg *config.Config) *Tracer {
 
 	tr, err := NewTracer(cfg, telemetryimpl.NewMock(t), nil)
 	require.NoError(t, err)
-	t.Cleanup(tr.Stop)
+	stop := sync.OnceFunc(tr.Stop)
+	t.Cleanup(stop)
 
 	initTracerState(t, tr)
-	return tr
+	return tr, stop
 }
 
 func (s *TracerSuite) TestGetStats() {
