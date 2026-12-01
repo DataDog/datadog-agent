@@ -233,7 +233,7 @@ func (c *ConnectionsCheck) scheduleNetworkPath(conns *model.Connections) {
 
 	scheduled := make([]*model.Connection, 0, len(conns.Conns))
 
-	networkPaths := c.npCollector.ScheduleNetworkPathTests(sourceHostname, func(yield func(npmodel.NetworkPathConnection) bool) {
+	networkPaths := c.npCollector.ScheduleNetworkPathTests(sourceHostname, len(conns.Conns), func(yield func(npmodel.NetworkPathConnection) bool) {
 		for _, conn := range conns.Conns {
 			srcIP, err := netip.ParseAddr(conn.Laddr.GetIp())
 			if err != nil {

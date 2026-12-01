@@ -36,7 +36,7 @@ type capturingNPCollector struct {
 	results []model.NetworkPath
 }
 
-func (c *capturingNPCollector) ScheduleNetworkPathTests(_ string, conns iter.Seq[npmodel.NetworkPathConnection]) []model.NetworkPath {
+func (c *capturingNPCollector) ScheduleNetworkPathTests(_ string, _ int, conns iter.Seq[npmodel.NetworkPathConnection]) []model.NetworkPath {
 	c.conns = slices.Collect(conns)
 	if c.results != nil {
 		return c.results

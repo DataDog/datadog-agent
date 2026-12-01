@@ -376,9 +376,15 @@ func (d *directSender) collect() {
 
 	groupID := d.groupID.Add(1)
 
+	// Sort connections by remote IP/PID for more efficient resolution
+	sortConnections(conns.Conns)
+
+	// Scheduled after the sort so the returned paths pair positionally with the encode loop below.
+	networkPaths := d.npCollector.ScheduleNetworkPathTests(d.hostname, len(conns.Conns), d.networkPathConnections(conns))
+
 	allBatches := result{payloads: make([]payload, 0, d.batchCount(conns))}
 	messageIndex := 0
-	for body := range d.batches(conns, groupID) {
+	for body := range d.batches(conns, groupID, networkPaths) {
 		extraHeaders := d.staticHeaders.Clone()
 		extraHeaders.Set(headers.TimestampHeader, strconv.Itoa(int(start.Unix())))
 		requestID := d.getRequestID(start, messageIndex)
@@ -401,7 +407,7 @@ func (d *directSender) collect() {
 	senderTelemetry.queueBytes.Set(float64(d.resultsQueue.Weight()))
 }
 
-func (d *directSender) batches(conns *network.Connections, groupID int32) iter.Seq[[]byte] {
+func (d *directSender) batches(conns *network.Connections, groupID int32, networkPaths []model.NetworkPath) iter.Seq[[]byte] {
 	messageIndex := 0
 	numBatches := d.batchCount(conns)
 	dnsEncoder := model.NewV2DNSEncoder()
@@ -446,12 +452,6 @@ func (d *directSender) batches(conns *network.Connections, groupID int32) iter.S
 		GetIISTags: getIISTags,
 		Listeners:  listeners,
 	}
-
-	// Sort connections by remote IP/PID for more efficient resolution
-	sortConnections(conns.Conns)
-
-	// Scheduled after the sort so the returned paths pair positionally with the encode loop below.
-	networkPaths := d.npCollector.ScheduleNetworkPathTests(d.hostname, d.networkPathConnections(conns))
 
 	builder := model.NewCollectorConnectionsBuilder(io.Discard)
 	// the same for every chunk of the group
