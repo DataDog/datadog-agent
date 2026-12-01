@@ -81,6 +81,7 @@ build do
   end
 
   env = with_standard_compiler_flags(env)
+  env.delete('LDFLAGS')
   env_rpath = env.dup
   unless windows_target?
     env_rpath['CGO_LDFLAGS'] = "-Wl,-rpath,#{install_dir}/embedded/lib #{env['CGO_LDFLAGS']}"
