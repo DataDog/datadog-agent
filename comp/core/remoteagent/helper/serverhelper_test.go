@@ -232,8 +232,7 @@ func TestNoSessionIDReturnsError(t *testing.T) {
 }
 
 // TestClientCertIsRequired tests that connections without a client certificate
-// are rejected at the TLS handshake, now that the remote agent server requires
-// mTLS instead of bearer-token authentication
+// are rejected at the TLS handshake
 func TestClientCertIsRequired(t *testing.T) {
 	lc := compdef.NewTestLifecycle(t)
 	ipcComp := ipcmock.New(t)
@@ -328,7 +327,6 @@ func TestClientCertIsRequired(t *testing.T) {
 	}
 
 	t.Run("client without certificate is rejected", func(t *testing.T) {
-		// Send the valid auth token to prove it no longer authenticates by itself.
 		client, conn := newClient(noCertConfig, ipcComp.GetAuthToken())
 		defer conn.Close()
 
@@ -343,7 +341,6 @@ func TestClientCertIsRequired(t *testing.T) {
 	})
 
 	t.Run("client with certificate succeeds regardless of token", func(t *testing.T) {
-		// Send an invalid auth token to prove mTLS alone authenticates the client.
 		client, conn := newClient(ipcComp.GetTLSClientConfig(), "invalid-token")
 		defer conn.Close()
 
@@ -508,10 +505,9 @@ func TestCommandProviderStreamAuthSessionAndFrames(t *testing.T) {
 	}, 5*time.Second, 50*time.Millisecond)
 
 	t.Run("rejects client without certificate", func(t *testing.T) {
-		// TLS config that trusts the server but presents no client certificate; the
-		// valid auth token proves it no longer authenticates by itself. The positive
-		// path above proved the server is live, so the failure can only be the
-		// handshake rejecting the client.
+		// TLS config that trusts the server but presents no client certificate. The
+		// positive path above proved the server is live, so the failure can only be
+		// the handshake rejecting the client.
 		noCertConfig := ipcComp.GetTLSClientConfig()
 		noCertConfig.Certificates = nil
 		conn, err := grpc.NewClient(server.listener.Addr().String(), grpc.WithTransportCredentials(credentials.NewTLS(noCertConfig)), grpc.WithPerRPCCredentials(grpcutil.NewBearerTokenAuth(ipcComp.GetAuthToken())))
