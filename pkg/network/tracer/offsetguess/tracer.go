@@ -19,6 +19,7 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -1202,4 +1203,5 @@ func (o *tracerOffsets) Offsets(cfg *config.Config) ([]manager.ConstantEditor, e
 func (o *tracerOffsets) Reset() {
 	o.err = nil
 	o.offsets = nil
+	ipv6Config = sync.Once{}
 }
