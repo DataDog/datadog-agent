@@ -43,7 +43,11 @@ pid_file="$stage/agent.pid"
 auth_token_file="$config_dir/auth_token"
 home_dir="$stage/home"
 tmp_dir="$stage/tmp"
-mkdir -p "$config_dir" "$home_dir" "$tmp_dir"
+# The Remote Config service keeps its database under run_path, and the x509
+# component only starts when that service runs. The default run_path
+# (/opt/datadog-agent/run) isn't writable by the unprivileged CI user on macOS.
+run_dir="$stage/run"
+mkdir -p "$config_dir" "$home_dir" "$tmp_dir" "$run_dir"
 
 report_file_diagnostics() {
     local label="$1"
@@ -73,6 +77,8 @@ report_file_diagnostics() {
     done <<'EOF'
 x509 start marker|remote config x509 client started
 x509 stop marker|remote config x509 client stopped
+x509 disabled marker|remote config x509 client disabled
+remote config service failure|remote config service not initialized
 dynamic-loader failure|error while loading shared libraries|library not loaded|image not found
 symbol-resolution failure|undefined symbol|symbol not found
 AWS-LC diagnostic|aws-lc|aws_lc
@@ -105,6 +111,7 @@ hostname: rc-x509-packaged-agent-smoke
 log_level: info
 log_to_console: false
 log_file: '$log_file'
+run_path: '$run_dir'
 auth_token_file_path: '$auth_token_file'
 ipc_address: 127.0.0.1
 cmd_port: $cmd_port
