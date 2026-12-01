@@ -145,11 +145,10 @@ func TestStartConfigExperimentHandsOverToTheExperimentSet(t *testing.T) {
 	assert.Less(t, lastStableBootout, firstExperimentStart, "an experiment job was loaded while a stable one was still running")
 }
 
-// TestExperimentJobsAreDerivedFromTheEmbeddedDefinitions pins that the jobs an experiment swaps
-// and supervises are the ones the embedded definitions describe, in loading order: the installer
-// that runs an experiment knows every job its own definitions have an experiment variant for, so a
-// service a newer version adds is covered without a list to update.
-func TestExperimentJobsAreDerivedFromTheEmbeddedDefinitions(t *testing.T) {
+// TestExperimentJobsLoadInOrder pins the order the jobs are loaded in (and unloaded in reverse):
+// the process manager first, then the Agent before the jobs that depend on it, and the installer
+// daemon last, so it is the last job to come back to the stable set.
+func TestExperimentJobsLoadInOrder(t *testing.T) {
 	assert.Equal(t, []string{
 		"com.datadoghq.agent", "com.datadoghq.sysprobe", "com.datadoghq.data-plane", "com.datadoghq.installer",
 	}, configExperimentJobs, "the installer daemon must come last")

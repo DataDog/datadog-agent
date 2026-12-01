@@ -72,77 +72,19 @@ const installerJob = "com.datadoghq.installer"
 // (ensureProcmgr).
 const procmgrJob = "com.datadoghq.procmgr"
 
-// experimentJobOrder is the order the jobs a configuration experiment swaps are loaded in. A job
-// the embedded definitions add beyond these is loaded after them, in name order, and the installer
-// daemon is always last, so it is the last job to come back to the stable set.
-var experimentJobOrder = []string{agentJob, "com.datadoghq.sysprobe", "com.datadoghq.data-plane"}
+// stableOnlyJobs are the jobs with no experiment variant, which an experiment leaves on their
+// stable definition. They are loaded before the others.
+var stableOnlyJobs = []string{procmgrJob}
+
+// agentJobs are the jobs the configuration experiment hooks swap themselves, in the order they are
+// loaded (and unloaded in reverse): every swapped job but the installer daemon.
+var agentJobs = []string{agentJob, "com.datadoghq.sysprobe", "com.datadoghq.data-plane"}
 
 // configExperimentJobs are every job a configuration experiment swaps, in the order they are
-// loaded. They are the jobs the embedded definitions have an experiment variant for, not a list
-// kept beside them: the installer that runs an experiment supervises and swaps every job its own
-// definitions describe, so a service a newer version adds is covered without touching this file.
-var configExperimentJobs = orderedExperimentJobs()
-
-// agentJobs are the jobs the configuration experiment hooks swap themselves: every swapped job but
-// the installer daemon, in the order they are loaded.
-var agentJobs = withoutJob(configExperimentJobs, installerJob)
-
-// stableOnlyJobs are the jobs with no experiment variant, which an experiment leaves on their
-// stable definition: the process manager today. They are loaded before the others.
-var stableOnlyJobs = orderedStableOnlyJobs()
-
-// orderedExperimentJobs returns the labels the embedded definitions have an experiment variant
-// for, in loading order (see experimentJobOrder).
-func orderedExperimentJobs() []string {
-	labels, err := embedded.LaunchdJobs(embedded.LaunchdExperiment)
-	if err != nil {
-		// The definitions are compiled in, so this cannot happen. Fall back on the jobs known today.
-		log.Errorf("could not list the experiment job definitions: %v", err)
-		return append(append([]string{}, experimentJobOrder...), installerJob)
-	}
-	rank := func(label string) int {
-		if label == installerJob {
-			return len(experimentJobOrder) + 1
-		}
-		if i := slices.Index(experimentJobOrder, label); i >= 0 {
-			return i
-		}
-		return len(experimentJobOrder)
-	}
-	slices.SortFunc(labels, func(a, b string) int {
-		if c := rank(a) - rank(b); c != 0 {
-			return c
-		}
-		return strings.Compare(a, b)
-	})
-	return labels
-}
-
-// orderedStableOnlyJobs returns the labels the embedded definitions describe only in their stable
-// variant, in name order, with the process manager first.
-func orderedStableOnlyJobs() []string {
-	stable, err := embedded.LaunchdJobs(embedded.LaunchdStable)
-	if err != nil {
-		log.Errorf("could not list the job definitions: %v", err)
-		return []string{procmgrJob}
-	}
-	var labels []string
-	for _, label := range stable {
-		if !slices.Contains(configExperimentJobs, label) {
-			labels = append(labels, label)
-		}
-	}
-	slices.SortFunc(labels, func(a, b string) int {
-		if (a == procmgrJob) != (b == procmgrJob) {
-			if a == procmgrJob {
-				return -1
-			}
-			return 1
-		}
-		return strings.Compare(a, b)
-	})
-	return labels
-}
+// loaded. The installer daemon is last, so it is the last job to come back to the stable set.
+// Every job with an experiment definition in embedded/tmpl must be listed here:
+// TestExperimentJobsMatchTheEmbeddedDefinitions fails otherwise.
+var configExperimentJobs = append(slices.Clone(agentJobs), installerJob)
 
 // withoutJob returns labels without label, keeping the order.
 func withoutJob(labels []string, label string) []string {
