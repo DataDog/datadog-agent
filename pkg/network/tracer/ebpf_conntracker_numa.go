@@ -25,6 +25,13 @@ import (
 	"github.com/DataDog/datadog-agent/pkg/util/kernel"
 )
 
+// numaNodesOverride, when set by tests, replaces the host's NUMA nodes with CPUs, so single-node test VMs can lay out
+// several node maps. numaAllocNode gives the node each node map is allocated on; tests allocate them all on node 0.
+var (
+	numaNodesOverride []int
+	numaAllocNode     = func(node int) int { return node }
+)
+
 // conntrackNUMAMaps are the per-NUMA-node conntrack maps: an ARRAY_OF_MAPS indexed by node ID, holding an LRU hash per
 // node allocated on that node's memory.
 type conntrackNUMAMaps struct {

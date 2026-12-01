@@ -290,18 +290,6 @@ func TestPlanNUMAMaps(t *testing.T) {
 	}
 }
 
-// spreadNUMANodes are the node IDs of useSpreadNUMALayout
-var spreadNUMANodes = []int{1, 3}
-
-// useSpreadNUMALayout lays out node maps for nodes 1 and 3, all allocated on node 0, so a single-node test VM gets a
-// 4-slot outer map whose local slot, 0, and slot 2 have no map
-func useSpreadNUMALayout(t *testing.T) {
-	prevNodes, prevAlloc := numaNodesOverride, numaAllocNode
-	numaNodesOverride = spreadNUMANodes
-	numaAllocNode = func(int) int { return 0 }
-	t.Cleanup(func() { numaNodesOverride, numaAllocNode = prevNodes, prevAlloc })
-}
-
 // allowSingleNodeNUMAMaps lets the per-node maps load with one NUMA node, as on test VMs
 func allowSingleNodeNUMAMaps(t *testing.T) {
 	prev := conntrackNUMAMinNodes

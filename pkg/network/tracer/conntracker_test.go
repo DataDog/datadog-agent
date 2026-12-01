@@ -315,6 +315,18 @@ func setupEBPFNUMAConntracker(t *testing.T, cfg *config.Config) (netlink.Conntra
 	return ct, nil
 }
 
+// spreadNUMANodes are the node IDs of useSpreadNUMALayout
+var spreadNUMANodes = []int{1, 3}
+
+// useSpreadNUMALayout lays out node maps for nodes 1 and 3, all allocated on node 0, so a single-node test VM gets a
+// 4-slot outer map whose local slot, 0, and slot 2 have no map
+func useSpreadNUMALayout(t *testing.T) {
+	prevNodes, prevAlloc := numaNodesOverride, numaAllocNode
+	numaNodesOverride = spreadNUMANodes
+	numaAllocNode = func(int) int { return 0 }
+	t.Cleanup(func() { numaNodesOverride, numaAllocNode = prevNodes, prevAlloc })
+}
+
 // setupEBPFNUMASpreadConntracker is setupEBPFNUMAConntracker with the layout of useSpreadNUMALayout
 func setupEBPFNUMASpreadConntracker(t *testing.T, cfg *config.Config) (netlink.Conntracker, error) {
 	ct, err := setupEBPFNUMAConntracker(t, cfg)

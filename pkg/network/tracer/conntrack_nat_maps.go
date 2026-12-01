@@ -109,13 +109,6 @@ func (ms natMaps) deleteTranslation(key, scratch *netebpf.ConntrackTuple) delete
 	return res
 }
 
-// numaNodesOverride, when set by tests, replaces the host's NUMA nodes with CPUs, so single-node test VMs can lay out
-// several node maps. numaAllocNode gives the node each node map is allocated on; tests allocate them all on node 0.
-var (
-	numaNodesOverride []int
-	numaAllocNode     = func(node int) int { return node }
-)
-
 // numaNodesWithCPUs returns the IDs of the NUMA nodes that have CPUs, from sysfs. Nodes without CPUs, such as
 // memory-only CXL nodes, never run the conntrack probes, so they get no map.
 func numaNodesWithCPUs(sysRoot string) ([]int, error) {
