@@ -117,7 +117,8 @@ type Tailer struct {
 
 	// didFileRotate is true when we are tailing a file after it has been rotated
 	didFileRotate *atomic.Bool
-
+	// stopImmediately is true when an in-place rotation cancelled further reads
+	stopImmediately *atomic.Bool
 	// cachedFileSize stores the file size from the last scan, used for rotation detection metrics
 	cachedFileSize *atomic.Int64
 
@@ -227,6 +228,7 @@ func NewTailer(opts *TailerOptions) *Tailer {
 		stopForward:                  stopForward,
 		isFinished:                   atomic.NewBool(false),
 		didFileRotate:                atomic.NewBool(false),
+		stopImmediately:              atomic.NewBool(false),
 		cachedFileSize:               atomic.NewInt64(0),
 		rotationMismatchCacheActive:  atomic.NewBool(false),
 		rotationMismatchOffsetActive: atomic.NewBool(false),
@@ -350,6 +352,7 @@ func (t *Tailer) StopAfterFileRotation() {
 // pre-truncation offset would emit mid-line fragments and duplicate lines once
 // new writes grow past that offset.
 func (t *Tailer) StopImmediatelyAfterFileRotation() {
+	t.stopImmediately.Store(true)
 	t.didFileRotate.Store(true)
 	t.signalStop()
 	t.file.Source.RemoveInput(t.file.Path)

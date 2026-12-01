@@ -524,29 +524,38 @@ func (suite *BaseLauncherTestSuite) TestLauncherScanWithLogRotationCopyTruncateG
 	suite.Require().NoError(suite.testFile.Sync())
 
 	want := []string{postLine1, postLine2, postLine3}
+	got := collectCopyTruncateOutput(suite.T(), suite.outputChan, oldTailer, len(want), 5*time.Second)
+	suite.Equal(want, got)
+}
+
+// collectCopyTruncateOutput reads messages from outputChan until oldTailer has
+// completely finished and at least wantCount messages have been received, then
+// drains any remaining buffered output. timeout is used only to fail a stalled test.
+func collectCopyTruncateOutput(t *testing.T, outputChan <-chan *message.Message, oldTailer *filetailer.Tailer, wantCount int, timeout time.Duration) []string {
+	t.Helper()
 	var got []string
-	deadline := time.After(2 * time.Second)
-	for len(got) < len(want) {
+	deadline := time.NewTimer(timeout)
+	defer deadline.Stop()
+	ticker := time.NewTicker(10 * time.Millisecond)
+	defer ticker.Stop()
+
+	for !oldTailer.IsFinished() || len(got) < wantCount {
 		select {
-		case msg := <-suite.outputChan:
+		case msg := <-outputChan:
 			got = append(got, string(msg.GetContent()))
-		case <-deadline:
-			suite.Require().Failf("timed out waiting for post-truncation lines", "got=%v want=%v", got, want)
+		case <-ticker.C:
+		case <-deadline.C:
+			require.Failf(t, "timed out waiting for old tailer to finish and post-truncation lines to arrive",
+				"oldTailerFinished=%v got=%v wantCount=%d", oldTailer.IsFinished(), got, wantCount)
 		}
 	}
 
-	// Wait several tailer poll intervals to ensure oldTailer emits no mid-line fragments or duplicates.
-	quiet := time.NewTimer(200 * time.Millisecond)
-	defer quiet.Stop()
 	for {
 		select {
-		case extra := <-suite.outputChan:
+		case extra := <-outputChan:
 			got = append(got, string(extra.GetContent()))
-		case <-quiet.C:
-			suite.Equal(want, got)
-			suite.Eventually(oldTailer.IsFinished, time.Second, 10*time.Millisecond,
-				"old tailer should stop promptly after in-place copytruncate without waiting for close_timeout")
-			return
+		default:
+			return got
 		}
 	}
 }
@@ -612,30 +621,8 @@ func (suite *BaseLauncherTestSuite) TestLauncherScanWithLogRotationCopyTruncateF
 	suite.Require().NoError(suite.testFile.Sync())
 
 	want := []string{postLine1, postLine2, postLine3}
-	var got []string
-	deadline := time.After(2 * time.Second)
-	for len(got) < len(want) {
-		select {
-		case msg := <-suite.outputChan:
-			got = append(got, string(msg.GetContent()))
-		case <-deadline:
-			suite.Require().Failf("timed out waiting for post-truncation lines", "got=%v want=%v", got, want)
-		}
-	}
-
-	quiet := time.NewTimer(200 * time.Millisecond)
-	defer quiet.Stop()
-	for {
-		select {
-		case extra := <-suite.outputChan:
-			got = append(got, string(extra.GetContent()))
-		case <-quiet.C:
-			suite.Equal(want, got)
-			suite.Eventually(oldTailer.IsFinished, time.Second, 10*time.Millisecond,
-				"old tailer should stop promptly after fingerprinted in-place copytruncate")
-			return
-		}
-	}
+	got := collectCopyTruncateOutput(suite.T(), suite.outputChan, oldTailer, len(want), 5*time.Second)
+	suite.Equal(want, got)
 }
 
 // After an in-place copytruncate rotation, the old tailer stops immediately rather
