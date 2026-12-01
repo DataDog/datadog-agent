@@ -124,9 +124,9 @@
 {#- ## Header -#}
 **CI: {{ "✅ Passed" if extra.verdict.passed else "❌ Failed" }}.** {{ extra.verdict.summary }}
 
-<details><summary>Run infos</summary>
+<details><summary>Job infos</summary>
 
-**Run:** `{{ job.id }}`
+**Job:** `{{ job.id }}`
 
 **Baseline:** `{{ job.baseline_sha }}` | **Comparison:** `{{ job.comparison_sha }}`{% if shas_are_shas(job.baseline_sha, job.comparison_sha) %} | [diff](https://github.com/DataDog/datadog-agent/compare/{{ job.baseline_sha }}...{{ job.comparison_sha }}){% endif %}
 {% for template_name in extra.links.header %}{{ " | " if not loop.first }}{{ header_link(template_name) }}{% endfor %}
