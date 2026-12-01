@@ -29,7 +29,6 @@ import (
 	"github.com/DataDog/datadog-agent/test/e2e-framework/testing/e2e"
 	"github.com/DataDog/datadog-agent/test/e2e-framework/testing/environments"
 	awshost "github.com/DataDog/datadog-agent/test/e2e-framework/testing/provisioners/aws/host"
-	windowsCommon "github.com/DataDog/datadog-agent/test/new-e2e/tests/windows/common"
 	windowsagent "github.com/DataDog/datadog-agent/test/new-e2e/tests/windows/common/agent"
 )
 
@@ -37,7 +36,8 @@ const (
 	// adpProcessName is the dd-procmgr name of ADP, from the datadog-agent-data-plane.yaml processes.d file.
 	adpProcessName = "datadog-agent-data-plane"
 
-	// procmgrServiceName is the Windows service that runs dd-procmgrd. It is DEMAND_START.
+	// procmgrServiceName is the Windows service that runs dd-procmgrd. It is DEMAND_START, and the Core Agent starts
+	// it when process_manager.enabled is true, which is the default.
 	procmgrServiceName = "dd-procmgr-service"
 
 	// startTimeout is how long ADP has to reach Running after dd-procmgr starts.
@@ -114,13 +114,14 @@ func (s *adpWindowsStartupSuite) SetupSuite() {
 	require.NoError(s.T(), err)
 	require.True(s.T(), exists, "dd-procmgr CLI should be installed at %s", s.procmgrCLI)
 
-	require.NoError(s.T(), windowsCommon.StartService(host, procmgrServiceName))
+	// The Core Agent starts dd-procmgr-service. The test must not start it: that would hide a Core Agent that
+	// fails to, and ADP would then pass here but never start on a customer host.
 	require.EventuallyWithT(s.T(), func(ct *assert.CollectT) {
 		out, err := host.Execute(fmt.Sprintf(`(Get-Service '%s').Status`, procmgrServiceName))
 		if !assert.NoError(ct, err) {
 			return
 		}
-		assert.Equal(ct, "Running", strings.TrimSpace(out))
+		assert.Equal(ct, "Running", strings.TrimSpace(out), "the Core Agent should start %s", procmgrServiceName)
 	}, time.Minute, 2*time.Second)
 }
 
