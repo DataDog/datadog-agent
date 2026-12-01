@@ -229,9 +229,10 @@ func TestCheckPoliciesLocal(t *testing.T) {
 		Value interface{} `json:"value"`
 	}
 	type filterValue struct {
-		Field string      `json:"field"`
-		Value interface{} `json:"value"`
-		Test  test        `json:"test"`
+		Field  string      `json:"field"`
+		Value  interface{} `json:"value"`
+		Test   test        `json:"test"`
+		Weight int         `json:"weight"`
 	}
 	var report struct {
 		Approvers map[string]struct {
@@ -282,7 +283,7 @@ func TestCheckPoliciesLocal(t *testing.T) {
 	}
 	passwd := report.Policies[0].Rules[states["open_passwd"]]
 	assert.Equal(t, "open", passwd.EventType)
-	assert.Equal(t, []filterValue{{Field: "open.file.path", Value: "/etc/passwd", Test: test{Of: "basename", Op: "eq", Value: "passwd"}}}, passwd.Approvers["open.file.path"])
+	assert.Equal(t, []filterValue{{Field: "open.file.path", Value: "/etc/passwd", Test: test{Of: "basename", Op: "eq", Value: "passwd"}, Weight: 300}}, passwd.Approvers["open.file.path"])
 	ls := report.Policies[0].Rules[states["exec_ls"]]
 	assert.Equal(t, "exec", ls.EventType)
 	assert.Empty(t, ls.Approvers)

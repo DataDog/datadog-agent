@@ -602,7 +602,7 @@ func reportKFilters(eventType eval.EventType, approvers rules.Approvers, rulesAp
 					if !ok {
 						return nil, fmt.Errorf("approver of %s of rule %s has a kernel filter %v %s doesn't have", field, ra.rule.ID, key, eventType)
 					}
-					report.Sources = append(report.Sources, KFilterSource{RuleID: ra.rule.ID, Field: field, Value: value.Value, Test: test})
+					report.Sources = append(report.Sources, KFilterSource{RuleID: ra.rule.ID, Field: field, Value: value.Value, Test: test, Weight: value.Weight()})
 				}
 			}
 		}

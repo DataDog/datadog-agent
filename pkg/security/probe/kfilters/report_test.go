@@ -265,8 +265,8 @@ func TestKFiltersReport(t *testing.T) {
 			ApproverType: FlagApproverType,
 			Table:        "open_flags_approvers",
 			Sources: []KFilterSource{
-				{RuleID: "creat", Field: "open.flags", Value: unix.O_CREAT, Test: rules.ApproverTest{Op: rules.ApproverOpAnyBit, Value: unix.O_CREAT, Details: map[string]interface{}{"names": "O_CREAT"}}},
-				{RuleID: "trunc", Field: "open.flags", Value: unix.O_TRUNC, Test: rules.ApproverTest{Op: rules.ApproverOpAnyBit, Value: unix.O_TRUNC, Details: map[string]interface{}{"names": "O_TRUNC"}}},
+				{RuleID: "creat", Field: "open.flags", Value: unix.O_CREAT, Test: rules.ApproverTest{Op: rules.ApproverOpAnyBit, Value: unix.O_CREAT, Details: map[string]interface{}{"names": "O_CREAT"}}, Weight: 100},
+				{RuleID: "trunc", Field: "open.flags", Value: unix.O_TRUNC, Test: rules.ApproverTest{Op: rules.ApproverOpAnyBit, Value: unix.O_TRUNC, Details: map[string]interface{}{"names": "O_TRUNC"}}, Weight: 100},
 			},
 		}, open.KFilters[0])
 	})
