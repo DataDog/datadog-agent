@@ -4,6 +4,7 @@
 #include "bpf_helpers.h"
 #include "map-defs.h"
 #include "bpf_telemetry.h"
+#include "compiler.h"
 
 #include "conn_tuple.h"
 #include "conntrack/types.h"
@@ -25,7 +26,7 @@ BPF_ARRAY_MAP(conntrack_numa, __u32, 1)
 #include "conntrack/numa.h"
 
 // conntrack_numa_update stores one direction of a translation in a node map, recording errors against conntrack_numa
-static __always_inline void conntrack_numa_update(void *node_map, conntrack_tuple_t *key, conntrack_tuple_t *val) {
+__maybe_unused static __always_inline void conntrack_numa_update(void *node_map, conntrack_tuple_t *key, conntrack_tuple_t *val) {
     long errno_ret = bpf_map_update_elem(node_map, key, val, BPF_ANY);
     if (errno_ret < 0) {
         __record_map_telemetry(conntrack_numa, errno_ret);
@@ -56,7 +57,7 @@ static __always_inline void conntrack_store_translation(conntrack_tuple_t *orig,
 // conntrack_store_dumped_translation stores a translation from the startup dump of the conntrack table. The dump runs
 // on system-probe's CPU, so with per-NUMA-node maps the translations are spread over the node maps at random instead
 // of filling system-probe's node's map; both directions still go to the same map.
-static __always_inline void conntrack_store_dumped_translation(conntrack_tuple_t *orig, conntrack_tuple_t *reply) {
+__maybe_unused static __always_inline void conntrack_store_dumped_translation(conntrack_tuple_t *orig, conntrack_tuple_t *reply) {
     __u32 n = conntrack_numa_nodes();
     if (n > 1) {
         __u32 slot = bpf_get_prandom_u32() % n;

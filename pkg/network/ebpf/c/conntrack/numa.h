@@ -22,7 +22,7 @@
 // pkg/network/tracer/conntrack_nat_maps.go.
 #define CONNTRACK_NUMA_MAX_NODES 8
 
-static __always_inline __u32 conntrack_numa_nodes() {
+__maybe_unused static __always_inline __u32 conntrack_numa_nodes() {
     __u64 val = 0;
     LOAD_CONSTANT("conntrack_numa_nodes", val);
     return (__u32)val;
@@ -30,7 +30,7 @@ static __always_inline __u32 conntrack_numa_nodes() {
 
 // conntrack_numa_local_map returns the map of the node the program runs on. A node that had no CPUs when the maps were
 // created has no map, so its CPUs use the map of conntrack_numa_fallback_node.
-static __always_inline void *conntrack_numa_local_map() {
+__maybe_unused static __always_inline void *conntrack_numa_local_map() {
     __u32 node = bpf_get_numa_node_id();
     void *m = bpf_map_lookup_elem(&conntrack_numa, &node);
     if (m) {
@@ -44,7 +44,7 @@ static __always_inline void *conntrack_numa_local_map() {
 
 // conntrack_numa_slot_map returns the map at slot i of the lookup order: the local node's slot first, then the
 // following slots, wrapping at n. NULL past the last slot, or for a slot without a map.
-static __always_inline void *conntrack_numa_slot_map(__u32 local, __u32 n, __u32 i) {
+__maybe_unused static __always_inline void *conntrack_numa_slot_map(__u32 local, __u32 n, __u32 i) {
     if (i >= n) {
         return NULL;
     }
@@ -56,7 +56,7 @@ static __always_inline void *conntrack_numa_slot_map(__u32 local, __u32 n, __u32
 }
 
 // conntrack_numa_local_slot returns the local node's slot, for conntrack_numa_slot_map
-static __always_inline __u32 conntrack_numa_local_slot(__u32 n) {
+__maybe_unused static __always_inline __u32 conntrack_numa_local_slot(__u32 n) {
     __u32 local = bpf_get_numa_node_id();
     return local < n ? local : 0;
 }

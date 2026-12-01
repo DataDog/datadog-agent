@@ -25,7 +25,7 @@ static __always_inline __u64 nat_lookup_mode() {
 }
 
 // nat_lookup_uses_conntracker says whether NAT'd tuples come from the eBPF conntracker's maps, single or per node
-static __always_inline bool nat_lookup_uses_conntracker() {
+__maybe_unused static __always_inline bool nat_lookup_uses_conntracker() {
     __u64 mode = nat_lookup_mode();
     return mode == NAT_LOOKUP_CONNTRACK || mode == NAT_LOOKUP_CONNTRACK_NUMA;
 }
@@ -44,7 +44,7 @@ static __always_inline bool conntrack_entry_maps_back(void *ct_map, conntrack_tu
 }
 
 // conntrack_key_from_sock sets key to the conntrack tuple of the socket's own direction
-static __always_inline void conntrack_key_from_sock(conntrack_tuple_t *key, conn_tuple_t *sock_tup) {
+__maybe_unused static __always_inline void conntrack_key_from_sock(conntrack_tuple_t *key, conn_tuple_t *sock_tup) {
     bpf_memset(key, 0, sizeof(*key));
     key->saddr_h = sock_tup->saddr_h;
     key->saddr_l = sock_tup->saddr_l;
@@ -60,7 +60,7 @@ static __always_inline void conntrack_key_from_sock(conntrack_tuple_t *key, conn
 // conntrack_numa_try_slot looks the socket's tuple up in the node map at slot i of the lookup order, and checks its
 // other direction in the same map. On success key holds the other direction. key is reset first, since a failed check
 // leaves a copy of the entry in it.
-static __always_inline bool conntrack_numa_try_slot(__u32 local, __u32 n, __u32 i, conntrack_tuple_t *key, conn_tuple_t *sock_tup) {
+__maybe_unused static __always_inline bool conntrack_numa_try_slot(__u32 local, __u32 n, __u32 i, conntrack_tuple_t *key, conn_tuple_t *sock_tup) {
     void *node_map = conntrack_numa_slot_map(local, n, i);
     if (!node_map) {
         return false;
@@ -73,7 +73,7 @@ static __always_inline bool conntrack_numa_try_slot(__u32 local, __u32 n, __u32 
 // conntrack_numa_find finds the socket's translation in the eBPF conntracker's per-node maps: the local node's map
 // first, then the others. Each map is checked for both directions, so a map whose other direction was evicted doesn't
 // hide a complete copy in another map. Spelled out, since clang doesn't unroll the loop: one step per slot.
-static __always_inline bool conntrack_numa_find(conntrack_tuple_t *key, conn_tuple_t *sock_tup) {
+__maybe_unused static __always_inline bool conntrack_numa_find(conntrack_tuple_t *key, conn_tuple_t *sock_tup) {
     __u32 n = conntrack_numa_nodes();
     __u32 local = conntrack_numa_local_slot(n);
     bool found = false;
