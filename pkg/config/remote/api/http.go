@@ -32,6 +32,11 @@ const (
 	pollEndpoint      = "/api/v0.1/configurations"
 	orgDataEndpoint   = "/api/v0.1/org"
 	orgStatusEndpoint = "/api/v0.1/status"
+
+	// requestTimeout bounds each Remote Config HTTP request, including reading the
+	// response body. Without it, a request that never receives a response on a
+	// connection that stays open blocks the poll loop indefinitely.
+	requestTimeout = time.Minute
 )
 
 var (
@@ -105,6 +110,7 @@ func NewHTTPClient(auth Auth, cfg model.Reader, baseURL *url.URL) (*HTTPClient, 
 
 	httpClient := &http.Client{
 		Transport: transport,
+		Timeout:   requestTimeout,
 	}
 	if baseURL.Scheme != "https" && !cfg.GetBool("remote_configuration.no_tls") {
 		return nil, fmt.Errorf("remote Configuration URL %s is invalid as TLS is required by default. While it is not advised, the `remote_configuration.no_tls` config option can be set to `true` to disable this protection", baseURL)
