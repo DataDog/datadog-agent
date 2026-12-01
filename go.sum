@@ -397,8 +397,6 @@ github.com/cloudflare/cbpfc v0.0.0-20260219140841-0661ad29132c h1:ch4A8iTjlHB7Xs
 github.com/cloudflare/cbpfc v0.0.0-20260219140841-0661ad29132c/go.mod h1:B1RqiHtMYwiA3ppaIGlzolLP76Z2rPvcJ8lhZbdNYc8=
 github.com/cloudflare/circl v1.6.5 h1:O64F26HEqNhznd/hrC5KZXVKYuKM2rx4deZDTc4ihQA=
 github.com/cloudflare/circl v1.6.5/go.mod h1:h5LNyxAc5nTue9DS5jT+48en2PSDYt3zdGnz5OstK6c=
-github.com/cloudfoundry/go-cfclient/v3 v3.0.0-beta.2 h1:1HKWIT9rW8ba9D1hvZ8pp8tw1oUtJTOnkm+weMMgzs0=
-github.com/cloudfoundry/go-cfclient/v3 v3.0.0-beta.2/go.mod h1:2hKF056rrPFalZQJVwfFY0qvjfcZTQMcuCLACubHCn8=
 github.com/cloudfoundry/go-cfclient/v3 v3.0.0 h1:6E7GCExYkHWKfXaDNp0ofcoJS2wB3ZT09H1wDPYV+II=
 github.com/cloudfoundry/go-cfclient/v3 v3.0.0/go.mod h1:2hKF056rrPFalZQJVwfFY0qvjfcZTQMcuCLACubHCn8=
 github.com/cncf/xds/go v0.0.0-20260202195803-dba9d589def2 h1:aBangftG7EVZoUb69Os8IaYg++6uMOdKK83QtkkvJik=
