@@ -32,10 +32,12 @@ import (
 const testHostname = "i-0123456789abcdef0-my-cluster"
 
 type fakeHostAliasesEnv struct {
-	kubernetes bool
-	pods       []*workloadmeta.KubernetesPod
-	containers map[string]*workloadmeta.Container // by ID
-	aliases    []string
+	kubernetes  bool
+	pods        []*workloadmeta.KubernetesPod
+	containers  map[string]*workloadmeta.Container // by ID
+	aliases     []string
+	instanceID  string
+	ec2Hostname string
 }
 
 func newTestHostAliasesSender(t *testing.T, env *fakeHostAliasesEnv) (*hostAliasesSender, *serializermock.MetricSerializer) {
@@ -51,7 +53,9 @@ func newTestHostAliasesSender(t *testing.T, env *fakeHostAliasesEnv) (*hostAlias
 		}
 		return nil, errors.New("container not found")
 	}
-	sender.getHostAliases = func(context.Context) []string { return env.aliases }
+	sender.getCloudHost = func(context.Context) cloudHostNames {
+		return cloudHostNames{aliases: env.aliases, instanceID: env.instanceID, ec2Hostname: env.ec2Hostname}
+	}
 	return sender, s
 }
 
@@ -127,13 +131,66 @@ func TestHostAliasesPayload(t *testing.T) {
 	}`, (*payloads)[0])
 }
 
+func TestHostAliasesPayloadOnEC2(t *testing.T) {
+	sender, s := newTestHostAliasesSender(t, &fakeHostAliasesEnv{
+		aliases:     []string{"i-0123456789abcdef0"},
+		instanceID:  "i-0123456789abcdef0",
+		ec2Hostname: "ip-10-0-0-1.ec2.internal",
+	})
+	payloads := expectPayload(s)
+
+	sender.collect(context.Background())
+
+	require.Len(t, *payloads, 1)
+	assert.JSONEq(t, `{
+		"internalHostname": "`+testHostname+`",
+		"meta": {
+			"hostname": "`+testHostname+`",
+			"host_aliases": ["i-0123456789abcdef0"],
+			"instance-id": "i-0123456789abcdef0",
+			"ec2-hostname": "ip-10-0-0-1.ec2.internal"
+		}
+	}`, (*payloads)[0])
+}
+
 func TestHostAliasesNoneBesidesHostname(t *testing.T) {
-	sender, s := newTestHostAliasesSender(t, &fakeHostAliasesEnv{aliases: []string{testHostname}})
+	for name, tt := range map[string]struct {
+		hostname string
+		env      *fakeHostAliasesEnv
+	}{
+		"no alias": {
+			hostname: testHostname,
+			env:      &fakeHostAliasesEnv{aliases: []string{testHostname}},
+		},
+		"hostname is the instance ID": {
+			hostname: "i-0123456789abcdef0",
+			env:      &fakeHostAliasesEnv{aliases: []string{"i-0123456789abcdef0"}, instanceID: "i-0123456789abcdef0"},
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			sender, s := newTestHostAliasesSender(t, tt.env)
+			sender.hostname, _ = hostnameinterface.NewMock(hostnameinterface.MockHostname(tt.hostname))
 
-	next := sender.collect(context.Background())
+			next := sender.collect(context.Background())
 
-	s.AssertNotCalled(t, "SendHostMetadata", mock.Anything)
-	assert.Equal(t, defaultHostAliasesEarly, roundToEarly(next), "the schedule continues")
+			s.AssertNotCalled(t, "SendHostMetadata", mock.Anything)
+			assert.Equal(t, defaultHostAliasesEarly, roundToEarly(next), "the schedule continues")
+		})
+	}
+}
+
+func TestHostAliasesEC2HostnameAlone(t *testing.T) {
+	// e.g. when the EC2 alias couldn't be found
+	sender, s := newTestHostAliasesSender(t, &fakeHostAliasesEnv{ec2Hostname: "ip-10-0-0-1.ec2.internal"})
+	payloads := expectPayload(s)
+
+	sender.collect(context.Background())
+
+	require.Len(t, *payloads, 1)
+	assert.JSONEq(t, `{
+		"internalHostname": "`+testHostname+`",
+		"meta": {"hostname": "`+testHostname+`", "host_aliases": [], "ec2-hostname": "ip-10-0-0-1.ec2.internal"}
+	}`, (*payloads)[0])
 }
 
 func TestHostAliasesWithoutHostname(t *testing.T) {
@@ -339,9 +396,9 @@ func TestHostAliasesLifecycle(t *testing.T) {
 
 	t.Run("stops during a collection without sending", func(t *testing.T) {
 		sender, s := newTestHostAliasesSender(t, &fakeHostAliasesEnv{})
-		sender.getHostAliases = func(ctx context.Context) []string {
+		sender.getCloudHost = func(ctx context.Context) cloudHostNames {
 			<-ctx.Done()
-			return []string{"i-0123456789abcdef0"}
+			return cloudHostNames{aliases: []string{"i-0123456789abcdef0"}}
 		}
 
 		synctest.Test(t, func(_ *testing.T) {
@@ -469,9 +526,11 @@ func TestStart_StandaloneMode_HostAliases(t *testing.T) {
 	}
 
 	t.Run("enabled", func(t *testing.T) {
-		cloud := cloudHostAliases
-		t.Cleanup(func() { cloudHostAliases = cloud })
-		cloudHostAliases = func(context.Context) []string { return []string{"i-0123456789abcdef0"} }
+		cloud := cloudHost
+		t.Cleanup(func() { cloudHost = cloud })
+		cloudHost = func(context.Context) cloudHostNames {
+			return cloudHostNames{aliases: []string{"i-0123456789abcdef0"}}
+		}
 		ext, s := newExtension(t, true)
 		sent := make(chan struct{})
 		s.On("SendHostMetadata", mock.Anything).Run(func(mock.Arguments) { close(sent) }).Return(nil).Once()

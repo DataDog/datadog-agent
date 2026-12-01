@@ -24,6 +24,7 @@ import (
 	"github.com/DataDog/datadog-agent/pkg/serializer"
 	"github.com/DataDog/datadog-agent/pkg/serializer/marshaler"
 	"github.com/DataDog/datadog-agent/pkg/util/cloudproviders"
+	"github.com/DataDog/datadog-agent/pkg/util/ec2"
 )
 
 // The schedule mirrors the core Agent's host metadata provider
@@ -62,9 +63,11 @@ const (
 var agentContainerNames = []string{"agent", "unprivileged-single-agent"}
 
 // hostAliasesPayload is a host metadata payload ("/intake/") with only the
-// agent's hostname and its host aliases, as the core Agent computes them. It
-// ties the otel-agent's hostname to the other names telemetry can carry for
-// the same host, such as the EC2 instance ID that resource attributes map to.
+// agent's hostname and the other names of the host, as the core Agent computes
+// them: its host aliases and, on EC2, its instance ID and hostname, which the
+// backend adds to the host's aliases too. It ties the otel-agent's hostname to
+// the other names telemetry can carry for the same host, such as the EC2
+// instance ID that resource attributes map to.
 //
 // The backend keeps one alias set per host and replaces it with each payload,
 // and it overwrites each metadata field with the latest value it receives.
@@ -79,6 +82,8 @@ type hostAliasesPayload struct {
 type hostAliasesMeta struct {
 	Hostname    string   `json:"hostname"`
 	HostAliases []string `json:"host_aliases"`
+	InstanceID  string   `json:"instance-id,omitempty"`
+	EC2Hostname string   `json:"ec2-hostname,omitempty"`
 }
 
 var _ marshaler.TypedJSONMarshaler = (*hostAliasesPayload)(nil)
@@ -105,10 +110,10 @@ type hostAliasesSender struct {
 	serializer serializer.MetricSerializer
 
 	// Replaced in tests
-	isKubernetes   func() bool
-	listPods       func() []*workloadmeta.KubernetesPod
-	getContainer   func(id string) (*workloadmeta.Container, error)
-	getHostAliases func(context.Context) []string
+	isKubernetes func() bool
+	listPods     func() []*workloadmeta.KubernetesPod
+	getContainer func(id string) (*workloadmeta.Container, error)
+	getCloudHost func(context.Context) cloudHostNames
 
 	backoff     *backoff.ExponentialBackOff
 	stopTimeout time.Duration // how long stop waits for a payload being sent
@@ -122,11 +127,21 @@ type hostAliasesSender struct {
 	sending atomic.Bool // whether a payload is being sent
 }
 
-// cloudHostAliases returns the host aliases the core Agent sends. Replaced in
-// tests, which can't query cloud providers.
-var cloudHostAliases = func(ctx context.Context) []string {
+// cloudHostNames are the other names of the host the core Agent's host
+// metadata reports (comp/metadata/host/impl/utils.getMeta).
+type cloudHostNames struct {
+	aliases     []string
+	instanceID  string
+	ec2Hostname string
+}
+
+// cloudHost returns the other names of the host, as the core Agent gets them.
+// Replaced in tests, which can't query cloud providers.
+var cloudHost = func(ctx context.Context) cloudHostNames {
 	aliases, _ := cloudproviders.GetHostAliases(ctx)
-	return aliases
+	instanceID, _ := ec2.GetInstanceID(ctx)
+	ec2Hostname, _ := ec2.GetHostname(ctx)
+	return cloudHostNames{aliases: aliases, instanceID: instanceID, ec2Hostname: ec2Hostname}
 }
 
 func newHostAliasesSender(cfg coreconfig.Component, logger log.Component, hostname hostnameinterface.Component, s serializer.MetricSerializer, wmeta workloadmeta.Component) *hostAliasesSender {
@@ -146,15 +161,15 @@ func newHostAliasesSender(cfg coreconfig.Component, logger log.Component, hostna
 		getContainer = wmeta.GetContainer
 	}
 	return &hostAliasesSender{
-		log:            logger,
-		hostname:       hostname,
-		serializer:     s,
-		isKubernetes:   func() bool { return env.IsFeaturePresent(env.Kubernetes) },
-		listPods:       listPods,
-		getContainer:   getContainer,
-		getHostAliases: cloudHostAliases,
-		backoff:        bo,
-		stopTimeout:    cfg.GetDuration("metadata_provider_stop_timeout"),
+		log:          logger,
+		hostname:     hostname,
+		serializer:   s,
+		isKubernetes: func() bool { return env.IsFeaturePresent(env.Kubernetes) },
+		listPods:     listPods,
+		getContainer: getContainer,
+		getCloudHost: cloudHost,
+		backoff:      bo,
+		stopTimeout:  cfg.GetDuration("metadata_provider_stop_timeout"),
 	}
 }
 
@@ -301,19 +316,21 @@ func (s *hostAliasesSender) collect(ctx context.Context) time.Duration {
 }
 
 func (s *hostAliasesSender) send(ctx context.Context, hostname string) error {
-	var aliases []string
-	for _, alias := range s.getHostAliases(ctx) {
+	names := s.getCloudHost(ctx)
+	aliases := []string{} // never null, like the core Agent's
+	for _, alias := range names.aliases {
 		if alias != "" && alias != hostname && !slices.Contains(aliases, alias) {
 			aliases = append(aliases, alias)
 		}
 	}
 	if ctx.Err() != nil {
 		// The cloud providers' lookups were cut short, by the timeout or by
-		// Shutdown, so the aliases may be missing some. Since each payload
+		// Shutdown, so the names may be missing some. Since each payload
 		// replaces the host's alias set, sending them could remove some.
 		return ctx.Err()
 	}
-	if len(aliases) == 0 {
+	otherName := func(name string) bool { return name != "" && name != hostname }
+	if len(aliases) == 0 && !otherName(names.instanceID) && !otherName(names.ec2Hostname) {
 		// Nothing to tie to the hostname. Sending would only make the host
 		// exist, under the name the otel-agent's own telemetry already uses.
 		if !s.noAliases {
@@ -324,12 +341,17 @@ func (s *hostAliasesSender) send(ctx context.Context, hostname string) error {
 	}
 	s.noAliases = false
 	slices.Sort(aliases)
-	s.log.Debugf("Sending host aliases %v for hostname %q", aliases, hostname)
+	s.log.Debugf("Sending host aliases %v, instance ID %q and EC2 hostname %q for hostname %q", aliases, names.instanceID, names.ec2Hostname, hostname)
 	s.sending.Store(true)
 	defer s.sending.Store(false)
 	return s.serializer.SendHostMetadata(&hostAliasesPayload{
 		InternalHostname: hostname,
-		Meta:             hostAliasesMeta{Hostname: hostname, HostAliases: aliases},
+		Meta: hostAliasesMeta{
+			Hostname:    hostname,
+			HostAliases: aliases,
+			InstanceID:  names.instanceID,
+			EC2Hostname: names.ec2Hostname,
+		},
 	})
 }
 

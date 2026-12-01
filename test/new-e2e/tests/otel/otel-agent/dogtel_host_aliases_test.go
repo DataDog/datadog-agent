@@ -43,15 +43,22 @@ func (s *dogtelNodefilterTestSuite) TestDogtelHostAliases() {
 		payloads, err := intakePayloads(s)
 		require.NoError(c, err)
 		var aliases []string
+		var instanceID string
 		for _, p := range hostAliasesPayloads(payloads) {
 			if p.InternalHostname == want {
 				assert.Equal(c, want, p.Meta.Hostname)
 				aliases = p.Meta.HostAliases
+				instanceID = p.Meta.InstanceID
 			}
 		}
 		require.NotEmpty(c, aliases, "no host aliases payload for hostname %q among the /intake/ payloads with the keys %v", want, payloadKeys(payloads))
 		assert.NotContains(c, aliases, want, "the hostname itself isn't an alias to send")
 		assert.True(c, slices.ContainsFunc(aliases, ec2InstanceID.MatchString), "host aliases %v should include the EC2 instance ID", aliases)
+		// The instance ID comes from the EC2 metadata endpoint, which the
+		// otel-agent pod may not reach, where the alias falls back on DMI.
+		if instanceID != "" {
+			assert.Contains(c, aliases, instanceID, "instance-id should be the EC2 instance ID among the aliases")
+		}
 	}, 3*time.Minute, 10*time.Second)
 }
 
@@ -165,19 +172,22 @@ func intakePayloads(s utils.OTelTestSuite) ([]intakePayload, error) {
 }
 
 // hostAliasesPayload is the payload the dogtel extension sends: the
-// otel-agent's hostname and host aliases.
+// otel-agent's hostname and the other names of its host.
 type hostAliasesPayload struct {
 	received         time.Time
 	InternalHostname string `json:"internalHostname"`
 	Meta             struct {
 		Hostname    string   `json:"hostname"`
 		HostAliases []string `json:"host_aliases"`
+		InstanceID  string   `json:"instance-id"`
+		EC2Hostname string   `json:"ec2-hostname"`
 	} `json:"meta"`
 }
 
 // hostAliasesPayloads returns the payloads shaped like the dogtel extension's:
-// internalHostname and meta only, with only hostname and host_aliases in meta.
-// The core Agent's host metadata carries many more fields.
+// internalHostname and meta only, with hostname and host_aliases in meta, and
+// on EC2 instance-id and ec2-hostname, but nothing else. The core Agent's host
+// metadata carries many more fields.
 func hostAliasesPayloads(payloads []intakePayload) []hostAliasesPayload {
 	var found []hostAliasesPayload
 	for _, p := range payloads {
@@ -185,7 +195,12 @@ func hostAliasesPayloads(payloads []intakePayload) []hostAliasesPayload {
 			continue
 		}
 		var meta map[string]json.RawMessage
-		if json.Unmarshal(p.fields["meta"], &meta) != nil || !hasKeys(meta, "hostname", "host_aliases") {
+		if json.Unmarshal(p.fields["meta"], &meta) != nil {
+			continue
+		}
+		delete(meta, "instance-id")
+		delete(meta, "ec2-hostname")
+		if !hasKeys(meta, "hostname", "host_aliases") {
 			continue
 		}
 		hap := hostAliasesPayload{received: p.received}
