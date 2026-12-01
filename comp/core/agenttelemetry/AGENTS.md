@@ -72,15 +72,21 @@ Otherwise, create it first and make it compliant before it can go into the defau
           - some_tag
 ```
 
-Create a new profile (with its own `schedule`) only if the cadence/grouping doesn't fit an
-existing one.
+**First, check for a matching profile.** Profiles are scoped by functional area (`checks`,
+`logs-and-metrics`, `intake-routing`, `gpu`, `par-phone-home`, …). Scan the existing profiles
+in `defaultProfiles.yaml` and see whether one already covers this metric's domain.
 
-> **Confirm the cadence with the requester before writing this.** The schedule a metric
-> lands on is a deliberate choice, not a default to assume. Ask whether the default cadence
-> (`start_after: 30`, `period: 900` — see step 4) is intended, or a special schedule is
-> needed, *and* whether that means reusing an existing profile or creating a new one. Don't
-> silently pick; the answer decides both the `schedule` block and which profile the metric
-> goes in.
+- **A profile matches the scope →** don't assume it's the right home. Show the requester that
+  profile's `schedule` (its `start_after` / `period`) and ask whether that cadence fits their
+  metric. If yes, add the metric there. If no, that's a signal to create a new profile (or,
+  rarely and only with buy-in, to revisit the shared profile's cadence — which affects every
+  metric already in it).
+- **No profile matches →** create a new one with its own `schedule`, and confirm the cadence
+  (default vs. special — see step 4) with the requester before writing it.
+
+> **Never pick the profile or the cadence silently.** Which profile a metric lands in and on
+> what schedule are deliberate choices. Drive both from the requester's answer to the
+> scope/cadence questions above.
 
 ### 2. Allowlist tags with `preserve_tags` — this is a privacy control
 Every series always carries the system tag `emitter`. Every *other* tag is dropped unless
