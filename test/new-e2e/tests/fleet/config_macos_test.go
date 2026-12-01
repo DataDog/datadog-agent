@@ -1212,10 +1212,11 @@ func (s *configMacOSSuite) socketRequestAs(user, method, path string) string {
 //     on Linux, and no other account can connect;
 //   - the root installer's own state: the daemon's pidfile is root's, in the root-only state
 //     directory, and the Agent's run directory does not hold it;
-//   - the experiment's tree (pkg/fleet/installer/config/config_darwin.go's stageExperiment): a
-//     /bin/cp -a copy of etc that keeps every unpatched entry's mode, owner, group and explicit ACL
-//     entries, with a root-owned .deployment-id naming the deployment, while the files a Fleet
-//     operation writes take the installer's .dmg set-up _dd-agent:admin 0660.
+//   - the experiment's tree (pkg/fleet/installer/config/config_nix.go's WriteExperiment, then the
+//     start hook's secureExperimentConfig): a /bin/cp -a copy of etc that the hook gives the
+//     ownership, modes and ACL entries the installer's .dmg set-up gives etc, so every entry,
+//     the .deployment-id naming the deployment and the files a Fleet operation writes included,
+//     is _dd-agent:admin, files 0660.
 func (s *configMacOSSuite) TestConfigOwnershipMacOS() {
 	s.requireResting()
 
@@ -1255,7 +1256,8 @@ func (s *configMacOSSuite) TestConfigOwnershipMacOS() {
 		"%s should be root:wheel 0644", installerPIDPath)
 	perms, err = s.Host.GetFilePermissions("/opt/datadog-agent/etc-exp/.deployment-id")
 	require.NoError(s.T(), err, "etc-exp should hold the deployment's ID")
-	require.Equal(s.T(), [2]string{"640", "root"}, [2]string{perms.Mode, perms.Owner}, "etc-exp's .deployment-id should be root's, 0640")
+	require.Equal(s.T(), [2]string{"660", "_dd-agent"}, [2]string{perms.Mode, perms.Owner},
+		"etc-exp's .deployment-id should be secured like the rest of the tree, _dd-agent 0660")
 	for _, path := range []string{"/opt/datadog-agent/run/installer.pid", "/opt/datadog-agent/etc-exp/.superseded"} {
 		require.False(s.T(), s.pathExists(path), "%s should not exist", path)
 	}
