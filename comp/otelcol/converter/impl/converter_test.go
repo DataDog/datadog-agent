@@ -146,6 +146,12 @@ func TestConvert(t *testing.T) {
 			agentConfig:    "extensions/other-extensions/datadog-site/acfg.yaml",
 		},
 		{
+			name:           "extensions/other-extensions/dd-invalid-api",
+			provided:       "extensions/other-extensions/dd-invalid-api/config.yaml",
+			expectedResult: "extensions/other-extensions/dd-invalid-api/config-result.yaml",
+			agentConfig:    "extensions/other-extensions/dd-invalid-api/acfg.yaml",
+		},
+		{
 			name:           "extensions/other-extensions/dd-wired",
 			provided:       "extensions/other-extensions/dd-wired/config.yaml",
 			expectedResult: "extensions/other-extensions/dd-wired/config-result.yaml",
@@ -766,6 +772,13 @@ func TestConvert_OpAMPHeaderSecretHandle(t *testing.T) {
 			name:     "effective key is another unresolved handle",
 			envKey:   "ENC[vault://current-key]",
 			apiKey:   []sourcedValue{{pkgconfigmodel.SourceFile, handle}},
+			replaced: false,
+		},
+		{
+			// A secret backend that returns another handle resolved nothing.
+			name:     "resolved value is still a handle",
+			envKey:   handle,
+			apiKey:   []sourcedValue{{pkgconfigmodel.SourceSecret, "ENC[vault://still-a-handle]"}},
 			replaced: false,
 		},
 		{
