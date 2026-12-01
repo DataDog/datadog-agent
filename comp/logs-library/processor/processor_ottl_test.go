@@ -21,7 +21,7 @@ import (
 
 func TestOTTLProcessingRules(t *testing.T) {
 	for _, ruleType := range []string{config.ExcludeAtMatch, config.IncludeAtMatch} {
-		for _, content := range []string{`{"level":"debug"}`, `{"level":"info"}`, `not JSON`, `{"level":"debug"} trailing`} {
+		for _, content := range []string{`{"level":"debug"}`, `{"level":"info"}`, `not JSON`, `{"level":"debug"} trailing`, `{"level":"\ud800"}`} {
 			t.Run(ruleType+"/"+content, func(t *testing.T) {
 				rules := []*config.ProcessingRule{{Type: ruleType, Name: "filter", OTTL: `attributes["level"] == "debug"`}}
 				require.NoError(t, ottl.CompileProcessingRules(rules))
@@ -195,6 +195,8 @@ func TestOTTLMaskProcessingErrors(t *testing.T) {
 		{"malformed JSON drops", `set(attributes["password"], "***")`, "not JSON", "", false, true},
 		{"failed where drops", `set(body, "***") where attributes["env"] == "prod"`, "not JSON", "", false, true},
 		{"invalid array index drops", `set(attributes["items"][1], "***")`, `{"items":[]}`, "", false, true},
+		{"unpaired surrogate drops", `set(attributes["m"], "***")`, `{"m":"\ud800x"}`, "", false, true},
+		{"invalid UTF-8 is replaced, not dropped", `set(attributes["m"], "***")`, "{\"n\":\"caf\xe9\",\"m\":\"s\"}", "{\"n\":\"caf\uFFFD\",\"m\":\"***\"}", true, true},
 		{"raw body masks", `replace_pattern(body, "secret", "***")`, "secret text", "*** text", true, true},
 		{"no match", `replace_pattern(attributes["message"], "secret", "***")`, ` { "message": "safe" } `, ` { "message": "safe" } `, true, false},
 		{"false condition", `set(attributes["message"], "***") where false`, ` { "message": "secret" } `, ` { "message": "secret" } `, true, false},

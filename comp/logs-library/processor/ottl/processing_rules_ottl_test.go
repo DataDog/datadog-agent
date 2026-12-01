@@ -9,8 +9,11 @@ package ottl
 
 import (
 	"context"
+	"encoding/json"
+	"strings"
 	"sync"
 	"testing"
+	"unicode/utf8"
 
 	"github.com/stretchr/testify/require"
 
@@ -206,4 +209,132 @@ func TestOTTLConfigurationRejectsInvalidCondition(t *testing.T) {
 	require.ErrorContains(t, err, "invalid OTTL condition")
 	source := &config.LogsConfig{Type: config.FileType, Path: "app.log", ProcessingRules: []*config.ProcessingRule{{Type: config.IncludeAtMatch, Name: "invalid", OTTL: `attributes["http"] ==`}}}
 	require.ErrorContains(t, ValidateLogsConfig(source), "invalid OTTL condition")
+}
+
+// Content that is valid JSON grammar but not well-formed Unicode must be an
+// evaluation error: the processor keeps the message for include/exclude rules
+// and drops it for masks. Valid surrogate pairs and escaped backslashes work.
+func TestOTTLMalformedUnicode(t *testing.T) {
+	for _, test := range []struct {
+		name, content string
+		wantErr       bool
+	}{
+		// Raw invalid bytes become U+FFFD, as the encoder does before intake.
+		{"raw invalid UTF-8 value", "{\"v\":\"caf\xe9\",\"m\":\"a\"}", false},
+		{"raw invalid UTF-8 key", "{\"\xc3\":\"x\",\"m\":\"a\"}", false},
+		{"unpaired high surrogate", `{"v":"\ud800","m":"a"}`, true},
+		{"unpaired low surrogate", `{"v":"\udc00x","m":"a"}`, true},
+		{"low then high surrogate", `{"v":"\udc00\ud800","m":"a"}`, true},
+		{"trailing garbage", `{"m":"a"} x`, true},
+		{"non-object root", `["m","a"]`, true},
+		{"high surrogate then non-surrogate", `{"v":"\ud800A","m":"a"}`, true},
+		{"surrogate keys that would merge", `{"\ud800A":"secret","\ud800B":"x","m":"a"}`, true},
+		{"valid pair", `{"v":"😀","m":"a"}`, false},
+		{"escaped backslash is literal", `{"v":"\\ud800","m":"a"}`, false},
+		{"escaped backslash then pair", `{"v":"\\😀","m":"a"}`, false},
+		{"valid non-ASCII UTF-8", `{"v":"café é 😀","m":"a"}`, false},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			for _, pattern := range []string{`attributes["m"] == "a"`, `attributes["m"] != "a"`} {
+				condition, err := compileOTTLCondition(pattern)
+				require.NoError(t, err)
+				c := AcquireOTTLContext([]byte(test.content))
+				match, err := condition.Eval(context.Background(), c)
+				ReleaseOTTLContext(c)
+				if test.wantErr {
+					// Include and exclude both keep the message on error.
+					require.Error(t, err)
+					require.False(t, match)
+				} else {
+					require.NoError(t, err)
+				}
+			}
+			statement, err := compileOTTLMaskStatement(`set(attributes["m"], "b")`)
+			require.NoError(t, err)
+			c := AcquireOTTLContext([]byte(test.content))
+			defer ReleaseOTTLContext(c)
+			changed, err := c.ApplyMask(context.Background(), statement)
+			if test.wantErr {
+				require.Error(t, err)
+				require.False(t, changed)
+				require.Equal(t, test.content, string(c.Content()))
+			} else {
+				require.NoError(t, err)
+				require.True(t, changed)
+				require.True(t, utf8.Valid(c.Content()))
+				require.True(t, json.Valid(c.Content()))
+			}
+		})
+	}
+}
+
+// Errors from reading attributes reach the Agent log and API callers, so they
+// must never quote the message or its key names. fastjson and jsontext both do.
+func TestOTTLAttributesErrorsAreContentFree(t *testing.T) {
+	nested := `{"password":` + strings.Repeat("[", 400) + strings.Repeat("]", 400) + `}`
+	for _, test := range []struct {
+		name, content string
+		want          error
+	}{
+		{"plain text", `failed login bob password=hunter2`, config.ErrOTTLNotJSON},
+		{"trailing data", `{"token":"abc","credentials":{"password":"p"}}x`, config.ErrOTTLNotJSON},
+		{"truncated literal", `tru`, config.ErrOTTLNotJSON},
+		{"truncated object", `{"a":"x"`, config.ErrOTTLNotJSON},
+		{"array root", `[1,2]`, config.ErrOTTLNotJSON},
+		{"string root", `"password=hunter2"`, config.ErrOTTLNotJSON},
+		{"empty", ``, config.ErrOTTLNotJSON},
+		// fastjson accepts these; jsontext rejects them and names the JSON pointer.
+		{"unpaired surrogate", `{"password":"\ud800hunter2"}`, config.ErrOTTLNotJSON},
+		{"invalid escape", `{"credentials":{"token":"a\qb"}}`, config.ErrOTTLNotJSON},
+		{"leading zero", `{"credentials":{"token":01}}`, config.ErrOTTLNotJSON},
+		// Valid JSON that fastjson cannot parse is not "not JSON".
+		{"nesting limit", nested, errOTTLTooDeep},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			c := AcquireOTTLContext([]byte(test.content))
+			defer ReleaseOTTLContext(c)
+			_, err := c.attributes()
+			// The error is a constant, so no part of the message can be in its text.
+			require.Equal(t, test.want, err)
+			for _, leaked := range []string{"hunter2", "password", "credentials", "token"} {
+				require.NotContains(t, err.Error(), leaked)
+			}
+			// The failure is cached for the message: a second read returns the same error.
+			_, again := c.attributes()
+			require.Equal(t, err, again)
+		})
+	}
+}
+
+// Whatever function reads attributes, the error reaching the processor stays
+// classifiable with errors.Is and carries none of the log's text.
+func TestOTTLCompiledRuleErrorsAreContentFree(t *testing.T) {
+	const content = `failed login bob password=hunter2`
+	for _, test := range []struct{ ruleType, statement string }{
+		{config.ExcludeAtMatch, `attributes["a"] == "x"`},
+		{config.IncludeAtMatch, `IsMatch(attributes["a"], "x")`},
+		{config.ExcludeAtMatch, `HasPrefix(attributes["a"], "x")`},
+		{config.ExcludeAtMatch, `Len(attributes["a"]) == 1`},
+		{config.ExcludeAtMatch, `Int(attributes["a"]) == 1`},
+		{config.ExcludeAtMatch, `String(attributes["a"]) == "x"`},
+		{config.ExcludeAtMatch, `IsString(attributes["a"])`},
+		{config.ExcludeAtMatch, `IsMap(attributes)`},
+		{config.MaskSequences, `set(attributes["a"], "***")`},
+		{config.MaskSequences, `set(attributes["a"]["b"], "***")`},
+		{config.MaskSequences, `replace_pattern(attributes["a"], "x", "y")`},
+		{config.MaskSequences, `replace_match(attributes["a"], "x*", "y")`},
+		{config.MaskSequences, `set(body, "***") where attributes["a"] == "x"`},
+	} {
+		t.Run(test.ruleType+"/"+test.statement, func(t *testing.T) {
+			rules := []*config.ProcessingRule{{Type: test.ruleType, Name: "rule", OTTL: test.statement}}
+			require.NoError(t, CompileProcessingRules(rules))
+			state := rules[0].OTTLProgram.NewContext([]byte(content))
+			defer state.Release()
+			_, err := rules[0].OTTLProgram.Evaluate(state)
+			require.ErrorIs(t, err, config.ErrOTTLNotJSON)
+			for _, leaked := range []string{"hunter2", "password", "login", "bob"} {
+				require.NotContains(t, err.Error(), leaked)
+			}
+		})
+	}
 }

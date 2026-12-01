@@ -154,6 +154,14 @@ func ApplyMaskSequence(content []byte, rule *ProcessingRule) ([]byte, bool) {
 	return masked, !bytes.Equal(content, masked)
 }
 
+// ErrOTTLNotJSON is returned, possibly wrapped, when an OTTL rule reads
+// `attributes` and the message is not a JSON object: invalid JSON, or valid JSON
+// whose root is an array or a scalar. Callers classify failures with errors.Is,
+// so they need not link the OTTL runtime. It is a constant on purpose: errors from
+// OTTL evaluation reach the Agent log and API callers, and must not quote the
+// message or its key names.
+var ErrOTTLNotJSON = errors.New("OTTL attributes require a JSON object")
+
 // OTTLContext is the message-local state shared by compiled OTTL rules. Keeping
 // this interface here lets config consumers avoid linking the OTTL engine.
 type OTTLContext interface {

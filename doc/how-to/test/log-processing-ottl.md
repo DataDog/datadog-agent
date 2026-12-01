@@ -217,11 +217,15 @@ arena parsing alone takes about 0.32 microseconds, while `fastjson.ValidateBytes
 takes about 4.18 microseconds. Strict validation dominates this workload. The
 already-pinned experimental JSON library's `jsontext.Value.IsValid` took about
 4.74 microseconds and allocated once; `encoding/json.Valid` took about
-24.73 microseconds. Neither replaced the existing validator.
+24.73 microseconds. The logs runtime now validates with `jsontext.Value.IsValid`,
+which rejects unpaired surrogate escapes and invalid UTF-8 that
+`fastjson.ValidateBytes` accepted; a failed check repairs a copy (invalid UTF-8,
+raw control characters inside strings) and validates it again.
 
 These validation results use well-formed inputs. The validators differ in some
 Unicode/duplicate-key policies, so the benchmark is not a conformance claim.
-The experimental JSON import is confined to benchmarks.
+Production code also uses the experimental library to escape strings when a field
+mask rewrites a log.
 
 ### Processor dispatch and cleanup
 
