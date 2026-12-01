@@ -124,6 +124,88 @@ func (s *upgradeScenarioSuite) TestUpgradeSuccessful() {
 	s.executeAgentGoldenPath()
 }
 
+func (s *upgradeScenarioSuite) TestRemoteUpgradeAPMInjectAndPythonSDK() {
+	if s.installMethod != InstallMethodInstallScript || s.os != withArch(e2eos.Ubuntu2404, e2eos.AMD64Arch) {
+		s.T().Skip("the injector and SDK upgrade is covered on Ubuntu 24.04 amd64 with the install script")
+	}
+
+	const (
+		pythonSDK        = "datadog-apm-library-python"
+		injectorUnit     = "datadog-apm-inject.service"
+		injectorUnitFile = "/etc/systemd/system/" + injectorUnit
+		pythonProbe      = `python3 -c 'import os, ddtrace; print(os.environ["DD_INJECTION_ENABLED"], ddtrace.__version__)'`
+	)
+	oldInjectorTag := previousApmInjectVersion()
+	newInjectorTag := pinnedApmInjectVersion()
+	oldInjectorVersion := strings.TrimSuffix(oldInjectorTag, "-1")
+	newInjectorVersion := strings.TrimSuffix(newInjectorTag, "-1")
+	oldPythonVersion := previousApmLibraryPythonVersion()
+	newPythonVersion := pinnedApmLibraryPythonVersion()
+
+	defer s.Purge()
+	s.RunInstallScript(
+		"DD_REMOTE_UPDATES=true",
+		"DD_APM_INSTRUMENTATION_ENABLED=host",
+		"DD_APM_INSTRUMENTATION_LIBRARIES=python:"+oldPythonVersion,
+		envForceVersion(string(datadogApmInject), oldInjectorTag),
+	)
+	s.host.WaitForUnitActive(s.T(), installerUnit, injectorUnit)
+
+	remote := s.Env().RemoteHost
+	// Recreate the host state left by a pre-systemd installer while keeping
+	// the pipeline daemon running to receive the upgrade.
+	remote.MustExecute("sudo systemctl disable --now " + injectorUnit)
+	remote.MustExecute("sudo rm " + injectorUnitFile)
+	remote.MustExecute("sudo systemctl daemon-reload")
+	remote.MustExecute(fmt.Sprintf("echo '%s' | sudo tee -a /etc/ld.so.preload", launcherPreloadPath))
+	require.Equal(s.T(), "tracer "+oldPythonVersion, strings.TrimSpace(remote.MustExecute(pythonProbe)),
+		"legacy host injection must work before starting the upgrade")
+	s.host.WaitForFileExists(true, "/opt/datadog-packages/run/installer.sock")
+
+	s.setCatalog(catalog{Packages: []packageEntry{
+		{
+			Package: string(datadogApmInject),
+			Version: newInjectorVersion,
+			URL:     "oci://install.datadoghq.com/apm-inject-package:" + newInjectorTag,
+		},
+		{
+			Package: pythonSDK,
+			Version: newPythonVersion,
+			URL:     "oci://install.datadoghq.com/apm-library-python-package:" + newPythonVersion + "-1",
+		},
+	}})
+
+	// Use the daemon operations invoked by Fleet Automation, which stages and
+	// promotes the injector before the SDK.
+	for _, upgrade := range []struct {
+		pkg        string
+		oldVersion string
+		newVersion string
+	}{
+		{string(datadogApmInject), oldInjectorVersion, newInjectorVersion},
+		{pythonSDK, oldPythonVersion, newPythonVersion},
+	} {
+		require.NotEqual(s.T(), upgrade.oldVersion, upgrade.newVersion, "%s fixture must change versions", upgrade.pkg)
+		require.Equal(s.T(), stableExperimentStatus{Stable: upgrade.oldVersion}, s.getInstallerStatus().Packages.States[upgrade.pkg])
+		remote.MustExecute(fmt.Sprintf("sudo datadog-installer daemon start-experiment %s %s", upgrade.pkg, upgrade.newVersion))
+		require.Equal(s.T(), stableExperimentStatus{Stable: upgrade.oldVersion, Experiment: upgrade.newVersion},
+			s.getInstallerStatus().Packages.States[upgrade.pkg])
+		remote.MustExecute("sudo datadog-installer daemon promote-experiment " + upgrade.pkg)
+		require.Equal(s.T(), stableExperimentStatus{Stable: upgrade.newVersion}, s.getInstallerStatus().Packages.States[upgrade.pkg])
+	}
+
+	// The baseline promotes both packages without replaying injector setup.
+	remote.MustExecute("test ! -e " + injectorUnitFile)
+	remote.MustExecute("test ! -L /run/datadog-apm-inject")
+	preload, err := s.host.ReadFile("/etc/ld.so.preload")
+	require.NoError(s.T(), err)
+	require.Contains(s.T(), strings.Fields(string(preload)), launcherPreloadPath)
+	require.NotContains(s.T(), strings.Fields(string(preload)), injectTmpfsLauncherFor(s.arch))
+
+	// A new process must pick up the promoted SDK through host injection.
+	require.Equal(s.T(), "tracer "+newPythonVersion, strings.TrimSpace(remote.MustExecute(pythonProbe)))
+}
+
 func (s *upgradeScenarioSuite) TestUpgradeSuccessfulFromDebRPM() {
 	s.RunInstallScript()
 	defer s.Purge()
