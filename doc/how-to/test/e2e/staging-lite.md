@@ -102,10 +102,15 @@ There is no `arm64` flavor yet: it needs a kind AMI for arm64, which `resources/
 dda inv staging-lite.up --name my-sbx --dddev
 ```
 
-- **The API key** is created for the environment in dddev, named `staging-lite-<you>-<name>`, with the personal access
-  token `dd-auth` provides, and deleted by `down`. It's kept in `~/.cache/staging-lite/<name>.dddev-key.json`
-  (mode `0600`) and never printed. In a workspace, `dd-auth` only hands out API keys projected from your laptop,
-  which is why the key is created through the API instead.
+- **The API key** is one dddev key shared by every staging-lite environment, kept in the SSM parameter
+  `/datadog-agent-sandbox/staging-lite/dd-api-key-dddev` (`SecureString`) of the agent-sandbox account. The commands
+  that need it read it with your agent-sandbox credentials and keep it in memory: no file holds it, and fakeintake
+  gets it through its own SSM parameter. To rotate it, create a new key in dddev, overwrite the parameter
+  (`aws ssm put-parameter --overwrite --type SecureString`), recreate the environments that forward to dddev
+  (`down`, `up --dddev`, then `deploy` again: a running fakeintake task and running Agent pods keep the value
+  they started with),
+  then revoke the old key. `up --dddev` marks the environment with `~/.cache/staging-lite/<name>.dddev`, which
+  destroying it removes.
 - **The dashboard** "Staging lite" is created once, and shared by all your staging-lite environments through its `cluster` and
   `version` template variables: Agent containers' CPU, memory and restarts, Agent logs by status, Agent errors and
   warnings, and the workload logs.
@@ -178,7 +183,7 @@ Two lessons from writing them, worth keeping for the next scenario:
 ### State
 
 `up` writes the environment's state to `~/.cache/staging-lite/<name>.json` (mode `0600`, it holds the cluster's
-kubeconfig), next to its dddev key. Set `STAGING_LITE_STATE_DIR` to keep them elsewhere: the Go command and the
+kubeconfig), next to its dddev marker. Set `STAGING_LITE_STATE_DIR` to keep them elsewhere: the Go command and the
 tasks both read it.
 
 ### Kubernetes access
