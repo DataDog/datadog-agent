@@ -55,10 +55,55 @@ func (s *agentRegistrationRecoverySuite) TestRestoreInstalledAgentRegistration()
 	output, err := runSnapshot("Save")
 	s.Require().NoErrorf(err, "save and load-verify MSI registration: %s", output)
 
-	// The current-pipeline MSI must contain the installer built from this branch.
-	// This test-only command is gated against accidental use outside E2E.
+	backupPath := s.cleanAgentRegistration()
+	output, err = runSnapshot("Changed")
+	s.Require().NoErrorf(err, "cleanup did not alter installed registration: %s", output)
+	// Restore the saved product registration and verify that a normal MSI
+	// uninstall still works afterward. A failed assertion leaves this disposable
+	// VM for investigation rather than trying another registry mutation.
+	restore := fmt.Sprintf("& powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File '%s'", strings.TrimSuffix(backupPath, "registration.json")+"restore.ps1")
+	output, err = host.Execute(restore)
+	s.Require().NoErrorf(err, "restore from retained product-scoped backup: %s", output)
+	output, err = runSnapshot("Compare")
+	s.Require().NoErrorf(err, "Installer and Uninstall trees differ from original snapshot: %s", output)
+	assertInstalled()
+	s.Require().NoError(s.Installer().Uninstall())
+}
+
+// TestReinstallAgentAfterRegistrationCleanup checks that an MSI can register
+// and start the Agent again after cleanup removed its previous registration.
+// This intentionally exercises a disposable host, not Fleet's upgrade handoff.
+func (s *agentRegistrationRecoverySuite) TestReinstallAgentAfterRegistrationCleanup() {
+	host := s.Env().RemoteHost
+	s.Require().NoError(s.Installer().Install(
+		WithMSIArg("DD_INSTALL_ONLY=1"),
+		WithMSILogFile("install-before-registration-cleanup.log"),
+	))
+	productCode, err := windowscommon.GetProductCodeByName(host, "Datadog Agent")
+	s.Require().NoError(err)
+	s.cleanAgentRegistration()
+	state, err := host.Execute(fmt.Sprintf("(New-Object -ComObject WindowsInstaller.Installer).ProductState('%s')", productCode))
+	s.Require().NoError(err)
+	s.Require().Equal("-1", strings.TrimSpace(state), "the original Agent registration should be absent")
+
+	s.Require().NoError(s.Installer().Install(WithMSILogFile("reinstall-after-registration-cleanup.log")))
+	reinstalledCode, err := windowscommon.GetProductCodeByName(host, "Datadog Agent")
+	s.Require().NoError(err)
+	s.Require().Equal(productCode, reinstalledCode)
+	state, err = host.Execute(fmt.Sprintf("(New-Object -ComObject WindowsInstaller.Installer).ProductState('%s')", reinstalledCode))
+	s.Require().NoError(err)
+	s.Require().Equal("5", strings.TrimSpace(state), "the reinstalled Agent should be MSI-installed")
+	s.Require().NoError(s.WaitForAgentService("Running"))
+	s.Require().Host(host).HasARunningDatadogAgentService()
+	s.Require().NoError(s.Installer().Uninstall(WithMSILogFile("uninstall-after-registration-cleanup.log")))
+}
+
+// cleanAgentRegistration exercises the test-only command in the current MSI.
+// It returns the retained product-scoped backup for the restore test.
+func (s *agentRegistrationRecoverySuite) cleanAgentRegistration() string {
+	s.T().Helper()
 	command := fmt.Sprintf("$env:DD_TEST_MSI_REGISTRATION_RECOVERY='1'; & '%s' clean-agent-registration --confirm", consts.BinaryPath)
-	output, err = host.Execute(command)
+	output, err := s.Env().RemoteHost.Execute(command)
 	var result struct {
 		Detected    int
 		Repaired    int
@@ -72,16 +117,5 @@ func (s *agentRegistrationRecoverySuite) TestRestoreInstalledAgentRegistration()
 	s.Require().Positive(result.Repaired)
 	s.Require().Equal(result.Detected, result.Repaired)
 	s.Require().Len(result.BackupPaths, 1)
-	output, err = runSnapshot("Changed")
-	s.Require().NoErrorf(err, "cleanup did not alter installed registration: %s", output)
-	// Restore the saved product registration and verify that a normal MSI
-	// uninstall still works afterward. A failed assertion leaves this disposable
-	// VM for investigation rather than trying another registry mutation.
-	restore := fmt.Sprintf("& powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File '%s'", strings.TrimSuffix(result.BackupPaths[0], "registration.json")+"restore.ps1")
-	output, err = host.Execute(restore)
-	s.Require().NoErrorf(err, "restore from retained product-scoped backup: %s", output)
-	output, err = runSnapshot("Compare")
-	s.Require().NoErrorf(err, "Installer and Uninstall trees differ from original snapshot: %s", output)
-	assertInstalled()
-	s.Require().NoError(s.Installer().Uninstall())
+	return result.BackupPaths[0]
 }
