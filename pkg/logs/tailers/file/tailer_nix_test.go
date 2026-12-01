@@ -13,11 +13,11 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 
-	"github.com/spf13/afero"
 	"github.com/stretchr/testify/require"
 	"go.uber.org/goleak"
 
@@ -536,31 +536,26 @@ func TestStopImmediatelyLinearizesRead(t *testing.T) {
 	})
 }
 
-type signalingFileOpener struct {
-	opener.FileOpener
-	chunkAccepted chan struct{}
+type observingDecoder struct {
+	decoder.Decoder
+	outCh        chan *message.Message
+	firstDecoded chan struct{}
+	once         sync.Once
 }
 
-func (o *signalingFileOpener) OpenLogFile(path string) (afero.File, error) {
-	f, err := o.FileOpener.OpenLogFile(path)
-	if err != nil {
-		return nil, err
-	}
-	return &signalingReadFile{File: f, chunkAccepted: o.chunkAccepted}, nil
+func (d *observingDecoder) Start() {
+	d.Decoder.Start()
+	go func() {
+		defer close(d.outCh)
+		for msg := range d.Decoder.OutputChan() {
+			d.once.Do(func() { close(d.firstDecoded) })
+			d.outCh <- msg
+		}
+	}()
 }
 
-type signalingReadFile struct {
-	afero.File
-	chunkAccepted chan struct{}
-	reads         atomic.Int64
-}
-
-func (f *signalingReadFile) Read(p []byte) (int, error) {
-	n, err := f.File.Read(p)
-	if f.reads.Add(1) == 2 {
-		close(f.chunkAccepted)
-	}
-	return n, err
+func (d *observingDecoder) OutputChan() chan *message.Message {
+	return d.outCh
 }
 
 // A chunk that already completed osFile.Read() before StopImmediatelyAfterFileRotation
@@ -578,29 +573,29 @@ func TestStopImmediatelyDeliversPreStopReadUnderBackpressure(t *testing.T) {
 		Path: path,
 	}))
 	info := status.NewInfoRegistry()
-	chunkAccepted := make(chan struct{})
+	dec := &observingDecoder{
+		Decoder:      decoder.NewDecoderFromSource(source, info),
+		outCh:        make(chan *message.Message),
+		firstDecoded: make(chan struct{}),
+	}
 	tailer := NewTailer(&TailerOptions{
 		OutputChan:      outputChan,
 		File:            NewFile(path, source.UnderlyingSource(), false),
 		SleepDuration:   10 * time.Millisecond,
-		Decoder:         decoder.NewDecoderFromSource(source, info),
+		Decoder:         dec,
 		Info:            info,
 		CapacityMonitor: metrics.NewNoopPipelineMonitor("").GetCapacityMonitor("", ""),
 		Registry:        auditor.NewMockRegistry(),
-		FileOpener: &signalingFileOpener{
-			FileOpener:    opener.NewFileOpener(),
-			chunkAccepted: chunkAccepted,
-		},
+		FileOpener:      opener.NewFileOpener(),
 	})
 	tailer.closeTimeout = 2 * time.Second
 	require.NoError(t, tailer.StartFromBeginning())
 
 	select {
-	case <-chunkAccepted:
+	case <-dec.firstDecoded:
 	case <-time.After(2 * time.Second):
 		t.Fatal("timed out waiting for the decoder to accept the pre-stop chunk")
 	}
-
 	tailer.StopImmediatelyAfterFileRotation()
 	var got []string
 	deadline := time.After(2 * time.Second)
