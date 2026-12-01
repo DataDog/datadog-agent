@@ -255,7 +255,7 @@ Files        test/new-e2e/tests/agent-runtimes/disk_free_test.go (new)
 Environment  environments.Host, AWS, Ubuntu2204 — host metric and running Agent
              CLI on a host, no container or cluster behavior involved.
 Assertions   disk.free -> FilterMetrics + WithMetricValueHigherThan(0) -> 2m/10s
-             agent status disk check -> Agent.Client.Status(WithArgs("collector", "--json"))
+             agent status disk check -> Agent.Client.Status(agentclient.WithArgs([]string{"collector", "--json"}))
              runnerStats.Checks["disk"] has an instance with TotalRuns > 0 -> 1m/5s
 Local run    dda inv new-e2e-tests.run --targets=./tests/agent-runtimes/...
              --run '^TestDiskFree$'  — passed, 11m4s
