@@ -19,7 +19,7 @@ import (
 )
 
 type snapshot struct {
-	Quotas *[]entry `json:"quotas"`
+	Quotas *[]json.RawMessage `json:"quotas"`
 }
 
 type entry struct {
@@ -54,8 +54,13 @@ func parseSnapshot(raw []byte) ([]*quota, []rejectedQuota, error) {
 	}
 	quotas := make([]*quota, 0, len(*s.Quotas))
 	var rejected []rejectedQuota
-	for i, e := range *s.Quotas {
-		q, err := parseEntry(e)
+	for i, raw := range *s.Quotas {
+		var e entry
+		err := json.Unmarshal(raw, &e)
+		var q *quota
+		if err == nil {
+			q, err = parseEntry(e)
+		}
 		if err != nil {
 			var key string
 			if e.Tags != nil {
