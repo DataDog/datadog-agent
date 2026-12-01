@@ -599,14 +599,13 @@ profiles:
       - name: cluster_checks.unscheduled_check
         preserve_tags:
           - config_source
+      - name: instrumentation_controller.resources
+      - name: instrumentation_controller.section_resources
+        preserve_tags:
+          - section
       - name: language_detection_patcher.patches
         preserve_tags:
           - owner_kind
-          - status
-      - name: instrumentation_controller.resources
-      - name: instrumentation_controller.reconciliations
-        preserve_tags:
-          - section
           - status
       - name: metadata_streaming.history_resyncs
       - name: workloadmeta.stored_entities
