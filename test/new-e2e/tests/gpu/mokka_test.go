@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -185,16 +186,11 @@ func startGPUPod(s *e2e.BaseSuite[environments.Kubernetes], podName string, gpus
 	var runningSince int64
 	s.Require().EventuallyWithT(func(c *assert.CollectT) {
 		p, err := kubeClient.CoreV1().Pods(jobNamespace).Get(ctx, podName, metav1.GetOptions{})
-		if !assert.NoError(c, err) {
-			return
-		}
-		if !assert.Equal(c, corev1.PodRunning, p.Status.Phase, "GPU pod %s is not running: %s", podName, podStartDiagnostics(ctx, kubeClient, p)) {
-			return
-		}
-		if assert.NotEmpty(c, p.Status.ContainerStatuses, "no container status yet") &&
-			assert.NotNil(c, p.Status.ContainerStatuses[0].State.Running, "the container is not running yet") {
-			runningSince = p.Status.ContainerStatuses[0].State.Running.StartedAt.Unix()
-		}
+		require.NoError(c, err)
+		require.Equal(c, corev1.PodRunning, p.Status.Phase, "GPU pod %s is not running: %s", podName, podStartDiagnostics(ctx, kubeClient, p))
+		require.NotEmpty(c, p.Status.ContainerStatuses, "no container status yet")
+		require.NotNil(c, p.Status.ContainerStatuses[0].State.Running, "the container is not running yet")
+		runningSince = p.Status.ContainerStatuses[0].State.Running.StartedAt.Unix()
 	}, 3*time.Minute, 5*time.Second)
 	return runningSince
 }

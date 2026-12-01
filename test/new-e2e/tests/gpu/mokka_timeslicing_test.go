@@ -70,9 +70,7 @@ func (s *gpuMokkaTimeSlicingK8sSuite) TestTimeSlicedGPUMetrics() {
 	kubeClient := s.Env().KubernetesCluster.Client()
 	s.Require().EventuallyWithT(func(c *assert.CollectT) {
 		nodes, err := kubeClient.CoreV1().Nodes().List(context.Background(), metav1.ListOptions{})
-		if !assert.NoError(c, err) {
-			return
-		}
+		require.NoError(c, err)
 		var allocatable []string
 		ready := false
 		for _, node := range nodes.Items {
