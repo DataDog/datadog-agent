@@ -78,8 +78,6 @@ func TestRevertsANonRootContainerTheKubeletRefuses(t *testing.T) {
 		"non-numeric":    `container has runAsNonRoot and image has non-numeric user (nginx), cannot verify user is non-root (pod: "shop/b-200-x", container: app)`,
 		"invalid uid":    `container has runAsNonRoot and image has an invalid user id (-1). (Must be 1-(2147483647)): must be between 0 and 2147483647, inclusive (pod: "shop/b-200-x", container: app)`,
 		"runAsUser is 0": `container's runAsUser breaks non-root policy (pod: "shop/b-200-x", container: app)`,
-		"Windows user":   `container's runAsUser (ContainerAdministrator) which will be regarded as root identity and will break non-root policy (pod: "shop/b-200-x", container: app)`,
-		"Windows name":   `container's runAsUserName (ContainerAdministrator) which will be regarded as root identity and will break non-root policy (pod: "shop/b-200-x", container: app)`,
 	} {
 		t.Run(name, func(t *testing.T) {
 			h := newHarness(t, testDeployment("a"), testDeployment("b"))

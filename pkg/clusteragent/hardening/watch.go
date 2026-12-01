@@ -230,14 +230,13 @@ func containerFailure(control Control, pod *corev1.Pod, s *corev1.ContainerStatu
 	return "", time.Time{}
 }
 
-// kubeletNonRootRefusal matches the start of the kubelet's message when it
-// refuses to create a container whose user breaks runAsNonRoot, on Linux and
-// then on Windows. The message is the kubelet's own error, so anchoring it
-// leaves out the user-controlled text other CreateContainerConfigErrors quote.
+// kubeletNonRootRefusal matches the start of the Linux kubelet's message when
+// it refuses to create a container whose user breaks runAsNonRoot. The
+// message is the kubelet's own error, so anchoring it leaves out the
+// user-controlled text other CreateContainerConfigErrors quote.
 var kubeletNonRootRefusal = regexp.MustCompile(`^container(` +
 	` has runAsNonRoot and image (will run as root|has non-numeric user|has an invalid user id)` +
-	`|'s runAsUser breaks non-root policy` +
-	`|'s runAsUser(Name)? \(.*\) which will be regarded as root identity and will break non-root policy)`)
+	`|'s runAsUser breaks non-root policy)`)
 
 // refusedAsRoot reports whether the kubelet refused to create a container
 // because of non_root, which it checks against the image's user, out of
