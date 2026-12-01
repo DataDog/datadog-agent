@@ -49,6 +49,8 @@ const (
 	confDirACL  = config.AgentConfigDirACE
 	confFileACL = config.AgentConfigFileACE
 	ipcDirACL   = "user:_dd-agent allow read,write,readattr,readextattr,readsecurity,list,search,file_inherit,directory_inherit"
+	// aclBatchSize bounds how many paths one chmod that adds an access control entry is given.
+	aclBatchSize = 200
 )
 
 // dmgLayout is where the .dmg install lives. It is parameterised on its roots so the tests can run
@@ -617,13 +619,17 @@ func secureConfig(ctx context.Context, conf string) error {
 	}
 	// The access control lists are applied by path, so as the Agent's account rather than root:
 	// everything above is that account's now, and a path redirected by a link swapped in meanwhile
-	// can only reach what it could already change itself.
-	for _, batch := range [][]string{append([]string{"+a", confDirACL}, dirs...), append([]string{"+a", confFileACL}, files...)} {
-		if len(batch) == 2 {
-			continue
-		}
-		if _, err := agentCommand(ctx, uid, gid, "/bin/chmod", batch...); err != nil {
-			log.Warnf("could not set the configuration's ACLs: %v", err)
+	// can only reach what it could already change itself. The paths go in batches, so a large tree
+	// cannot exceed the argument list limit and leave every entry without its access control entry.
+	for _, set := range []struct {
+		ace   string
+		paths []string
+	}{{confDirACL, dirs}, {confFileACL, files}} {
+		for start := 0; start < len(set.paths); start += aclBatchSize {
+			batch := set.paths[start:min(start+aclBatchSize, len(set.paths))]
+			if _, err := agentCommand(ctx, uid, gid, "/bin/chmod", append([]string{"+a", set.ace}, batch...)...); err != nil {
+				log.Warnf("could not set the configuration's ACLs: %v", err)
+			}
 		}
 	}
 	nativeHostYAML := filepath.Join(conf, "ai_usage_native_host.yaml")

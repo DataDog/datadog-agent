@@ -11,6 +11,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net"
 	"os"
 	"os/user"
@@ -553,6 +554,37 @@ func TestSecureConfigSetsTheAccessControlListsAsTheAgent(t *testing.T) {
 	info, err = os.Stat(layout.confDir())
 	require.NoError(t, err)
 	assert.Equal(t, os.FileMode(0o770), info.Mode().Perm())
+}
+
+// TestSecureConfigBatchesTheAccessControlLists pins that a large tree gets its access control
+// entries over several chmod calls, each within aclBatchSize paths, and that every file gets one.
+func TestSecureConfigBatchesTheAccessControlLists(t *testing.T) {
+	layout := stubDmgLayout(t)
+	stubUninstall(t)
+	calls := recordAgentCommands(t)
+	count := 2*aclBatchSize + 1
+	for i := range count {
+		require.NoError(t, os.WriteFile(filepath.Join(layout.confDir(), fmt.Sprintf("check%d.yaml", i)), nil, 0o644))
+	}
+
+	entries, err := os.ReadDir(layout.confDir())
+	require.NoError(t, err)
+	files := len(entries) // the layout already holds datadog.yaml.example
+
+	require.NoError(t, secureConfig(t.Context(), layout.confDir()))
+
+	var fileCalls, filePaths int
+	for _, call := range *calls {
+		require.Equal(t, []string{"/bin/chmod", "+a"}, call.args[:2])
+		paths := call.args[3:]
+		assert.LessOrEqual(t, len(paths), aclBatchSize)
+		if call.args[2] == confFileACL {
+			fileCalls++
+			filePaths += len(paths)
+		}
+	}
+	assert.Equal(t, (files+aclBatchSize-1)/aclBatchSize, fileCalls)
+	assert.Equal(t, files, filePaths)
 }
 
 // TestSecureConfigReachesNothingOutsideTheTree pins that the ownership and mode pass changes only
