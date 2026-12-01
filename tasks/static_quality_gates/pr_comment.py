@@ -3,32 +3,32 @@ from __future__ import annotations
 import os
 
 from tasks.github_tasks import pr_commenter
+from tasks.libs.ciproviders.pr_comment_layout import Link, Status, details, render
 from tasks.static_quality_gates.decisions import GateEvaluationResult, GateFailureKind
 from tasks.static_quality_gates.gates import GateMetricHandler, byte_to_string
 
-FAIL_CHAR = "❌"
-SUCCESS_CHAR = "✅"
-WARNING_CHAR = "⚠️"
+FAIL_CHAR = str(Status.FAILED)
+SUCCESS_CHAR = str(Status.PASSED)
+WARNING_CHAR = str(Status.WARNING)
 
-# Main table pattern for on-disk metrics (primary view)
-body_pattern = """### {}
+DASHBOARD_URL = "https://app.datadoghq.com/dashboard/5np-man-vak/static-quality-gates"
+RUNBOOK_URL = "https://datadoghq.atlassian.net/wiki/spaces/ABLD/pages/6034456675/Static+Quality+Gates+runbooks"
+EXCEPTION_URL = f"{RUNBOOK_URL}#Exception-process"
 
-||Quality gate|Change|Size (prev → **curr** → max)|
+# Gates named in the result line, the others are counted
+MAX_GATES_IN_RESULT = 3
+
+# Main table header for on-disk metrics
+table_header = """||Quality gate|Change|Size (prev → **curr** → max)|
 |--|--|--|--|
 """
 
-# Collapsed table pattern for successful checks with minimal changes
-body_collapsed_pattern = """<details>
-<summary>{} successful checks with minimal change (&lt; 2 KiB)</summary>
-
-||Quality gate|Current Size|
+# Table header for successful checks with minimal changes
+collapsed_table_header = """||Quality gate|Current Size|
 |--|--|--|
 """
 
-body_error_footer_pattern = """<details>
-<summary>Gate failure full details</summary>
-
-|Quality gate|Error type|Error message|
+error_details_header = """|Quality gate|Error type|Error message|
 |----|---|--------|
 """
 
@@ -136,6 +136,38 @@ def get_change_metrics(
     return change_str, limit_bounds_str, is_neutral
 
 
+def _plural(count: int, noun: str) -> str:
+    return f"{count} {noun}{'' if count == 1 else 's'}"
+
+
+def _gate_list(gates: list[str]) -> str:
+    """
+    Returns the names of gates for the result line, the first MAX_GATES_IN_RESULT ones then their count.
+    """
+    shown = ", ".join(gates[:MAX_GATES_IN_RESULT])
+    if len(gates) > MAX_GATES_IN_RESULT:
+        shown += f" and {len(gates) - MAX_GATES_IN_RESULT} more"
+    return shown
+
+
+def _largest_change(evaluation: GateEvaluationResult, metric_handler: GateMetricHandler) -> str:
+    """
+    Returns the gate whose on-disk size changed the most and its change, e.g. "agent_deb_amd64 +44.09 KiB", or an
+    empty string if no change is known or all are below the neutral threshold.
+    """
+    changes = [
+        (gate.name.replace("static_quality_gate_", ""), relative)
+        for gate in evaluation.verdicts
+        if (relative := metric_handler.metrics.get(gate.name, {}).get("relative_on_disk_size")) is not None
+    ]
+    if not changes:
+        return ""
+    name, relative = max(changes, key=lambda change: abs(change[1]))
+    if abs(relative) < NEUTRAL_THRESHOLD_BYTES:
+        return ""
+    return f"{name} {'+' if relative > 0 else ''}{byte_to_string(relative)}"
+
+
 def display_pr_comment(
     ctx,
     evaluation: GateEvaluationResult,
@@ -144,7 +176,8 @@ def display_pr_comment(
     pr,
 ):
     """
-    Display a comment on a PR with results from our static quality gates checks
+    Display a comment on a PR with results from our static quality gates checks, in the layout of
+    tasks.libs.ciproviders.pr_comment_layout: the result, failing gates first, and links, with the tables collapsed.
     :param ctx: Invoke task context
     :param evaluation: Result of gate evaluation (verdicts, blocking failures, exception info)
     :param metric_handler: Precise metrics of each quality gate
@@ -152,23 +185,16 @@ def display_pr_comment(
     :return:
     """
     title = "Static quality checks"
-    ancestor_info = (
-        f"Comparison made with [ancestor](https://github.com/DataDog/datadog-agent/commit/{ancestor}) {ancestor}\n"
-    )
-    dashboard_link = (
-        "[📊 Static Quality Gates Dashboard](https://app.datadoghq.com/dashboard/5np-man-vak/static-quality-gates)\n"
-    )
     job_url = os.environ.get("CI_JOB_URL", "")
-    job_link = f"[🔗 SQG Job]({job_url})\n" if job_url else ""
 
-    # Main tables for on-disk metrics
-    body_info = ""
-    body_info_collapsed = ""
-    body_error = body_pattern.format("Error")
-    body_error_footer = body_error_footer_pattern
+    # Table rows
+    rows_error = ""
+    rows_error_details = ""
+    rows_info = ""
+    rows_info_collapsed = ""
 
-    with_blocking_error = False
-    with_non_blocking_error = False
+    blocking_gates = []
+    non_blocking_gates = []
     significant_success_count = 0
     collapsed_success_count = 0
     has_na_change = False
@@ -185,75 +211,88 @@ def display_pr_comment(
 
         if gate.failure is None:
             if is_neutral:
-                # Neutral changes go to collapsed section (just show current size)
+                # Neutral changes go to their own section (just show current size)
                 current_disk = gate_metrics.get("current_on_disk_size")
                 if current_disk is not None:
                     current_mib = current_disk / (1024 * 1024)
                     current_size_str = f"**{current_mib:.3f}** MiB"
                 else:
                     current_size_str = "N/A"
-                body_info_collapsed += f"|{SUCCESS_CHAR}|{gate_name}|{current_size_str}|\n"
+                rows_info_collapsed += f"|{SUCCESS_CHAR}|{gate_name}|{current_size_str}|\n"
                 collapsed_success_count += 1
             else:
-                # Significant changes shown in main section
-                body_info += f"|{SUCCESS_CHAR}|{gate_name}|{change_str}|{limit_bounds}|\n"
+                rows_info += f"|{SUCCESS_CHAR}|{gate_name}|{change_str}|{limit_bounds}|\n"
                 significant_success_count += 1
         else:
             # Check if this is a blocking or non-blocking failure
             status_char = FAIL_CHAR if gate.blocking else WARNING_CHAR
 
             if gate.failure == GateFailureKind.PerPRThresholdExceeded:
-                body_error += f"|{status_char}|{gate_name} (per-PR threshold)|{change_str}|{limit_bounds}|\n"
+                rows_error += f"|{status_char}|{gate_name} (per-PR threshold)|{change_str}|{limit_bounds}|\n"
             elif gate.failure == GateFailureKind.PerPRWireThresholdExceeded:
                 wire_change_str, _, _ = get_change_metrics(gate.name, metric_handler, metric_type="wire")
-                body_error += f"|{status_char}|{gate_name} (per-PR wire threshold)|{wire_change_str}| N/A |\n"
+                rows_error += f"|{status_char}|{gate_name} (per-PR wire threshold)|{wire_change_str}| N/A |\n"
             else:
-                body_error += f"|{status_char}|{gate_name} (on disk)|{change_str}|{limit_bounds}|\n"
+                rows_error += f"|{status_char}|{gate_name} (on disk)|{change_str}|{limit_bounds}|\n"
 
-            error_message = gate.message.replace('\n', '<br>')
+            error_message = (gate.message or "").replace('\n', '<br>')
             note_suffix = f" ({gate.blocking_note})" if gate.blocking_note else ""
-            body_error_footer += f"|{gate_name}|{gate.failure}{note_suffix}|{error_message}|\n"
+            rows_error_details += f"|{gate_name}|{gate.failure}{note_suffix}|{error_message}|\n"
 
             if gate.blocking:
-                with_blocking_error = True
+                blocking_gates.append(gate_name)
             else:
-                with_non_blocking_error = True
+                non_blocking_gates.append(gate_name)
 
-    if with_blocking_error:
-        body_error_footer += (
-            "\n</details>\n\n"
-            "Static quality gate failures prevent this PR from merging!\n"
-            "You can check the static quality gates [runbooks page](https://datadoghq.atlassian.net/wiki/spaces/ABLD/pages/6034456675/Static+Quality+Gates+runbooks) for guidance and tools. "
-            "Please either fix the size violation or [request an exception](https://datadoghq.atlassian.net/wiki/spaces/ABLD/pages/6034456675/Static+Quality+Gates+runbooks#Exception-process).\n"
+    failing_count = len(blocking_gates) + len(non_blocking_gates)
+    notes = []
+    if blocking_gates:
+        status, result = Status.FAILED, "Failed"
+        description = (
+            f"{_plural(len(blocking_gates), 'gate')} failing, which blocks the merge: {_gate_list(blocking_gates)}."
         )
-        final_error_body = body_error + body_error_footer
-    elif with_non_blocking_error:
-        body_error_footer += "\n</details>\n\nNote: Some gates exceeded limits but are non-blocking because the size hasn't increased from the ancestor commit.\n"
-        final_error_body = body_error + body_error_footer
+        if non_blocking_gates:
+            description += f" {_plural(len(non_blocking_gates), 'other gate')} failing without blocking."
+        notes.append("Fix the size or request an exception.")
+    elif non_blocking_gates:
+        status, result = Status.WARNING, "Passed with warnings"
+        description = f"{_plural(len(non_blocking_gates), 'gate')} failing without blocking the merge: {_gate_list(non_blocking_gates)}."
     else:
-        final_error_body = ""
+        status, result = Status.PASSED, "Passed"
+        within = "within its limit" if len(evaluation.verdicts) == 1 else "within their limits"
+        description = f"{_plural(len(evaluation.verdicts), 'gate')} {within}"
+        largest = _largest_change(evaluation, metric_handler)
+        description += f"; largest change: {largest}." if largest else "."
 
-    exception_banner = f"{WARNING_CHAR} {evaluation.exception_note}" if evaluation.exception_note else ""
-
-    # Build successful checks section
-    success_section = ""
-    if significant_success_count > 0:
-        # Keep the successful checks folded when the result is green, like the benchmark comments
-        details_tag = "<details open>" if evaluation.has_blocking_failures else "<details>"
-        success_section += f"{details_tag}\n<summary>Successful checks</summary>\n\n" + body_pattern.format("Info")
-        success_section += body_info
-        success_section += "\n</details>\n"
-
-    if collapsed_success_count > 0:
-        success_section += body_collapsed_pattern.format(collapsed_success_count)
-        success_section += body_info_collapsed
-        success_section += "\n</details>\n"
-
-    # Add retry hint if some deltas are N/A (ancestor metrics not yet available due to race condition)
-    retry_hint = ""
+    if evaluation.exception_note:
+        notes.append(f"{WARNING_CHAR} {evaluation.exception_note.strip()}")
+    # Some deltas are N/A when the ancestor metrics aren't available yet, due to a race condition
     if has_na_change and job_url:
-        retry_hint = f"SOME SIZE DELTAS ARE N/A (ANCESTOR METRICS NOT YET AVAILABLE). [RETRY JOB]({job_url})\n"
+        notes.append(
+            f"{WARNING_CHAR} Some size changes are N/A because the ancestor metrics aren't available yet: retry the job."
+        )
 
-    body = f"{FAIL_CHAR if evaluation.has_blocking_failures else SUCCESS_CHAR} Please find below the results from static quality gates\n{ancestor_info}{dashboard_link}{job_link}{retry_hint}{exception_banner}{final_error_body}\n\n{success_section}"
+    links = [
+        Link("Job", job_url),
+        Link("Dashboard", DASHBOARD_URL),
+        Link(f"Ancestor {ancestor[:8]}", f"https://github.com/DataDog/datadog-agent/commit/{ancestor}"),
+    ]
+    if blocking_gates:
+        links += [Link("Runbook", RUNBOOK_URL), Link("Request an exception", EXCEPTION_URL)]
 
+    sections = []
+    if failing_count:
+        sections.append(details(_plural(failing_count, "failing gate"), table_header + rows_error))
+        sections.append(details("Gate failure full details", error_details_header + rows_error_details))
+    if significant_success_count:
+        sections.append(details(_plural(significant_success_count, "successful check"), table_header + rows_info))
+    if collapsed_success_count:
+        sections.append(
+            details(
+                f"{_plural(collapsed_success_count, 'successful check')} with minimal change (&lt; 2 KiB)",
+                collapsed_table_header + rows_info_collapsed,
+            )
+        )
+
+    body = render(status, result, description, links=links, sections=sections, note="\n".join(notes))
     pr_commenter(ctx, title=title, body=body, pr=pr)
