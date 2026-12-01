@@ -111,6 +111,7 @@ func TestClusterChecksDispatching(t *testing.T) {
 			nodeA := env.startNodeAgent("node-a")
 			nodeB := env.startNodeAgent("node-b")
 			env.waitForWarmup()
+			require.ElementsMatch(t, []string{"svc-1", "svc-2", "svc-3", "svc-4"}, append(nodeA.scheduled(), nodeB.scheduled()...))
 			require.Len(t, nodeB.scheduled(), 2)
 
 			nodeB.stop()
@@ -131,12 +132,16 @@ func TestClusterChecksDispatching(t *testing.T) {
 			nodeB := env.startNodeAgent("node-b")
 			env.waitForWarmup()
 			a, b := nodeA.scheduled(), nodeB.scheduled()
+			require.ElementsMatch(t, []string{"svc-1", "svc-2"}, append(a, b...))
+			require.Len(t, a, 1)
+			require.Len(t, b, 1)
 
 			time.Sleep(3 * env.nodeExpiration)
 			synctest.Wait()
 
 			assert.ElementsMatch(t, a, nodeA.scheduled(), "checks must not move while both node agents report")
 			assert.ElementsMatch(t, b, nodeB.scheduled(), "checks must not move while both node agents report")
+			env.assertClusterAgentState(map[string][]string{"node-a": a, "node-b": b})
 		})
 	})
 
@@ -146,6 +151,7 @@ func TestClusterChecksDispatching(t *testing.T) {
 			nodeA := env.startNodeAgent("node-a")
 			nodeB := env.startNodeAgent("node-b")
 			env.waitForWarmup()
+			require.ElementsMatch(t, []string{"svc-1", "svc-2"}, append(nodeA.scheduled(), nodeB.scheduled()...))
 
 			env.source.set(checkConfigs("svc-2", "svc-3", "svc-4"))
 			// collected by the Cluster Agent at its next poll, then by the node agents at theirs
