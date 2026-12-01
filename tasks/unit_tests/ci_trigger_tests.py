@@ -6,7 +6,9 @@ from pathlib import Path
 # The library lives in the dda extension path, which is not importable from invoke tasks by default.
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / ".dda" / "extend" / "pythonpath"))
 
-from ci_trigger.ddci import DdciAuthError, DdciClient, DdciError, DdciRequest, ManualJob, ManualJobList  # noqa: E402
+from ci_trigger.ddci import DdciClient, DdciRequest, ManualJob, ManualJobList  # noqa: E402
+from ci_trigger.gitlab import GitlabClient, JobStarter  # noqa: E402
+from ci_trigger.http import CiApiError, CiAuthError  # noqa: E402
 from ci_trigger.plan import ExitCode, Selector, build_plan, execute_plan  # noqa: E402
 from ci_trigger.pr import PullRequestError, parse_pr_reference  # noqa: E402
 
@@ -68,6 +70,7 @@ class TestDdciClient(unittest.TestCase):
                                 "stage": "e2e_init",
                                 "allow_failure": True,
                                 "status": "manual",
+                                "gitlab": {"project_path": "DataDog/datadog-agent", "job_kind": "BUILD"},
                             }
                         ],
                     },
@@ -76,6 +79,7 @@ class TestDdciClient(unittest.TestCase):
         )
         result = client.manual_jobs("42")
         self.assertEqual(result.jobs[0].native_id, "2306547513")
+        self.assertEqual(result.jobs[0].project_path, "DataDog/datadog-agent")
         self.assertFalse(result.is_partial)
         method, url, headers = transport.calls[0]
         self.assertEqual(method, "GET")
@@ -92,14 +96,14 @@ class TestDdciClient(unittest.TestCase):
 
     def test_auth_errors(self):
         client, _ = client_with([(401, b""), (403, b"")])
-        with self.assertRaisesRegex(DdciAuthError, "ddtool auth token"):
+        with self.assertRaisesRegex(CiAuthError, "ddtool auth token"):
             client.manual_jobs("42")
-        with self.assertRaisesRegex(DdciAuthError, "does not allow"):
+        with self.assertRaisesRegex(CiAuthError, "does not allow"):
             client.play("42", job("new-e2e-process"))
 
     def test_server_error(self):
         client, _ = client_with([(500, b"boom")])
-        with self.assertRaises(DdciError):
+        with self.assertRaises(CiApiError):
             client.manual_jobs("42")
 
     def test_find_requests_filters_and_sorts(self):
@@ -121,6 +125,41 @@ class TestDdciClient(unittest.TestCase):
         requests = client.find_requests(organization="DataDog", repository="datadog-agent", commit=sha)
         self.assertEqual([r.id for r in requests], ["2", "1"])
         self.assertIn(f"commit={sha}", transport.calls[0][1])
+
+
+def gitlab_with(responses):
+    transport = FakeTransport(responses)
+    return GitlabClient(token_provider=lambda: "gl", transport=transport), transport
+
+
+class TestGitlab(unittest.TestCase):
+    def test_play_url(self):
+        client, transport = gitlab_with([(200, {"id": 99, "status": "pending"})])
+        client.play("DataDog/datadog-agent", "99")
+        method, url, headers = transport.calls[0]
+        self.assertEqual(method, "POST")
+        self.assertEqual(url, "https://gitlab.ddbuild.io/api/v4/projects/DataDog%2Fdatadog-agent/jobs/99/play")
+        self.assertEqual(headers["Authorization"], "Bearer gl")
+
+    def test_errors(self):
+        client, _ = gitlab_with(
+            [(401, {"message": "401 Unauthorized"}), (403, b""), (400, {"message": "Unplayable Job"})]
+        )
+        with self.assertRaisesRegex(CiAuthError, "ddtool auth gitlab token"):
+            client.play("DataDog/datadog-agent", "1")
+        with self.assertRaisesRegex(CiAuthError, "does not allow"):
+            client.play("DataDog/datadog-agent", "1")
+        with self.assertRaisesRegex(CiApiError, "Unplayable Job"):
+            client.play("DataDog/datadog-agent", "1")
+
+    def test_starter_routes_by_engine(self):
+        ddci, ddci_transport = client_with([(202, b"")])
+        gitlab, gitlab_transport = gitlab_with([(200, b"{}")])
+        starter = JobStarter(ddci, gitlab)
+        starter.play("42", ManualJob("gitlab", "7", "j", "e2e", "manual", project_path="DataDog/datadog-agent"))
+        starter.play("42", ManualJob("ddci_run", "8", "k", "e2e", "manual"))
+        self.assertIn("/jobs/7/play", gitlab_transport.calls[0][1])
+        self.assertIn("/executions/ddci_run/8/play", ddci_transport.calls[0][1])
 
 
 class TestPlan(unittest.TestCase):
@@ -179,7 +218,7 @@ class TestPlan(unittest.TestCase):
     def test_execute_stops_on_auth_error(self):
         client, transport = client_with([(401, b"")])
         plan = build_plan(REQUEST_RUNNING, self.manual, [Selector("job", "new-e2e-process*")])
-        with self.assertRaises(DdciAuthError):
+        with self.assertRaises(CiAuthError):
             execute_plan(client, plan)
         self.assertEqual(len(transport.calls), 1)
 

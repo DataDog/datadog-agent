@@ -10,8 +10,10 @@ from collections.abc import Callable, Iterable
 from dataclasses import asdict, dataclass, field
 from enum import IntEnum
 from functools import lru_cache
+from typing import Protocol
 
-from ci_trigger.ddci import DdciAuthError, DdciClient, DdciError, DdciRequest, ManualJob, ManualJobList
+from ci_trigger.ddci import DdciRequest, ManualJob, ManualJobList
+from ci_trigger.http import CiApiError, CiAuthError
 
 FINISHED_REQUEST_STATUSES = frozenset({"SUCCESS", "FAILED", "FAILURE", "CANCELED", "CANCELLED", "SKIPPED", "ERROR"})
 
@@ -39,6 +41,10 @@ def glob_match(name: str, pattern: str) -> bool:
     return _glob(pattern).match(name) is not None
 
 
+class Starter(Protocol):
+    def play(self, request_id: str, job: ManualJob) -> None: ...
+
+
 @dataclass(frozen=True)
 class Selector:
     """One selection criterion. `mode` is reported in the output and the telemetry."""
@@ -62,6 +68,7 @@ class PlannedJob:
     native_id: str
     engine: str
     selected_by: list[str]
+    project_path: str = ""
     # planned -> played | failed (or stays planned on --dry-run)
     state: str = "planned"
     error: str = ""
@@ -115,26 +122,32 @@ def build_plan(request: DdciRequest, manual: ManualJobList, selectors: Iterable[
                 native_id=job.native_id,
                 engine=job.engine,
                 selected_by=[str(s) for s in selected_by],
+                project_path=job.project_path,
             )
         )
     plan.unmatched = [str(s) for s in selectors if s not in matched_selectors]
     return plan
 
 
-def execute_plan(client: DdciClient, plan: Plan, on_progress: Callable[[PlannedJob], None] | None = None) -> Plan:
+def execute_plan(starter: Starter, plan: Plan, on_progress: Callable[[PlannedJob], None] | None = None) -> Plan:
     """Play each planned job once. A failed play is recorded, never retried."""
     for planned in plan.jobs:
         job = ManualJob(
-            engine=planned.engine, native_id=planned.native_id, name=planned.name, stage=planned.stage, status="manual"
+            engine=planned.engine,
+            native_id=planned.native_id,
+            name=planned.name,
+            stage=planned.stage,
+            status="manual",
+            project_path=planned.project_path,
         )
         try:
-            client.play(plan.request.id, job)
+            starter.play(plan.request.id, job)
             planned.state = "played"
-        except DdciAuthError:
+        except CiAuthError:
             # Stop everything: the next plays would fail the same way.
             planned.state = "failed"
             raise
-        except DdciError as e:
+        except CiApiError as e:
             planned.state = "failed"
             planned.error = str(e)
         if on_progress:

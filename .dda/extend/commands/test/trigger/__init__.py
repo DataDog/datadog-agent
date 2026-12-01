@@ -47,7 +47,8 @@ def cmd(
     Start selected manual jobs (E2E, KMT, ...) on the pull request's existing pipeline.
 
     No new pipeline is created: only jobs that are already manual on the newest DDCI request
-    for the PR head commit are started. Authentication goes through ddtool; no GitLab token is needed.
+    for the PR head commit are started. Tokens are minted on demand by ddtool (ddci-api to find the jobs,
+    `ddtool auth gitlab token` to start them, as `ddgl` does); nothing has to be configured.
 
     Exit codes: 0 all started; 1 usage error; 2 some selections are not playable yet (pipeline still
     running, re-run later); 3 ddtool/ddci-api unavailable or partial job list; 4 a selection matched
@@ -61,7 +62,9 @@ def cmd(
     """
     import json
 
-    from ci_trigger.ddci import DdciAuthError, DdciClient, DdciError
+    from ci_trigger.ddci import DdciClient
+    from ci_trigger.gitlab import GitlabClient, JobStarter
+    from ci_trigger.http import CiApiError, CiAuthError
     from ci_trigger.plan import ExitCode, Selector, build_plan, execute_plan, select_request
     from ci_trigger.pr import PullRequestError, resolve_pull_request
 
@@ -91,7 +94,7 @@ def cmd(
             )
         with app.status("Listing manual jobs"):
             manual = client.manual_jobs(request.id)
-    except DdciError as e:
+    except CiApiError as e:
         app.abort(str(e), code=ExitCode.UNAVAILABLE)
 
     plan = build_plan(request, manual, selectors)
@@ -128,8 +131,8 @@ def cmd(
                 app.display_error(f"failed to start {job.name}: {job.error}")
 
         try:
-            execute_plan(client, plan, on_progress=report)
-        except DdciAuthError as e:
+            execute_plan(JobStarter(client, GitlabClient()), plan, on_progress=report)
+        except CiAuthError as e:
             app.abort(str(e), code=ExitCode.UNAVAILABLE)
 
     result = plan.to_dict()
