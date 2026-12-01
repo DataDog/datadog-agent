@@ -292,6 +292,7 @@ func TestStopReturnsWhenContextDone(t *testing.T) {
 	provided := New(deps)
 	require.NoError(t, lifecycle.Start(context.Background()))
 	waitStarted(t, client)
+	clientDone := provided.Comp.(*component).clientDone
 
 	// Close blocks until closeBlock is closed, so Stop can only return through ctx.
 	ctx, cancel := context.WithCancel(context.Background())
@@ -301,7 +302,7 @@ func TestStopReturnsWhenContextDone(t *testing.T) {
 
 	// Let the background shutdown finish before the test ends.
 	close(client.closeBlock)
-	provided.Comp.(*component).wg.Wait()
+	<-clientDone
 }
 
 // TestDisabledWithoutRCService verifies the x509 client stays off when the

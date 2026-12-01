@@ -72,7 +72,6 @@ type component struct {
 	// supervisor goroutine, and by stop once the supervisor has exited.
 	client     rcx509client.Client
 	clientDone chan struct{}
-	wg         sync.WaitGroup
 
 	stopSupervisor context.CancelFunc
 	supervisorDone chan struct{}
@@ -253,9 +252,7 @@ func (c *component) startClient() {
 	c.client, c.clientDone = client, done
 	c.logger.Info("remote config x509 client connecting")
 
-	c.wg.Add(1)
 	go func() {
-		defer c.wg.Done()
 		defer close(done)
 		err := client.Start()
 

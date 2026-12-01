@@ -16,9 +16,11 @@ type State string
 const (
 	// StateDisabled means the x509 client is disabled by configuration.
 	StateDisabled State = "disabled"
-	// StateInitialized means the client was constructed but has not started.
+	// StateInitialized means the component is configured but no client is
+	// running: it has not started, or Remote Config is not enabled for the
+	// organization and API key.
 	StateInitialized State = "initialized"
-	// StateRunning means the client's connection-management loop is running.
+	// StateRunning means a client's connection-management loop is running.
 	StateRunning State = "running"
 	// StateStopping means the client is shutting down.
 	StateStopping State = "stopping"

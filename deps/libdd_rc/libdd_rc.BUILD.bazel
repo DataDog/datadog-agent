@@ -190,7 +190,9 @@ cc_library(
 
 # The upstream cgo directives name the libraries to link, including system
 # libraries, but not their locations. Bazel supplies the header and Rust
-# archive through rc_x509_ffi_cc.
+# archive through rc_x509_ffi_cc. ffi_fips.go is left out: it links the AWS-LC
+# FIPS library, and this build uses the non-FIPS backend (the Go build gets the
+# same result from the rcx509_nonfips tag).
 go_library(
     name = "libddrcffi",
     srcs = [
