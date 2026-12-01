@@ -27,46 +27,80 @@ type entry struct {
 	ExpiresAt int64     `json:"expires_at"`
 }
 
-// quota drops every log carrying all of its lowercase tags, ignoring ASCII case, until its deadline.
+// quota drops every log carrying all of its lowercase tags, or matching its expression, ignoring ASCII case, until its deadline.
 type quota struct {
 	tags     []string
+	expr     *expr // nil for quotas made only of plain tags
 	key      string
+	index    int
 	deadline time.Time
 	stats    *quotaStats
 }
 
-func parseSnapshot(raw []byte) ([]*quota, error) {
+type rejectedQuota struct {
+	index int
+	key   string
+	err   error
+}
+
+// parseSnapshot returns the valid quotas and the rejected ones, or an error if the config is unreadable.
+func parseSnapshot(raw []byte) ([]*quota, []rejectedQuota, error) {
 	var s snapshot
 	if err := json.Unmarshal(raw, &s); err != nil {
-		return nil, fmt.Errorf("invalid json: %w", err)
+		return nil, nil, fmt.Errorf("invalid json: %w", err)
 	}
 	if s.Quotas == nil {
-		return nil, errors.New("missing quotas")
+		return nil, nil, errors.New("missing quotas")
 	}
 	quotas := make([]*quota, 0, len(*s.Quotas))
+	var rejected []rejectedQuota
 	for i, e := range *s.Quotas {
-		if e.ExpiresAt <= 0 {
-			return nil, fmt.Errorf("quotas[%d]: missing expires_at", i)
-		}
-		if e.Tags == nil {
-			return nil, fmt.Errorf("quotas[%d]: missing tags", i)
-		}
-		tags := make([]string, len(*e.Tags))
-		for j, t := range *e.Tags {
-			if t == "" {
-				return nil, fmt.Errorf("quotas[%d]: empty tag", i)
+		q, err := parseEntry(e)
+		if err != nil {
+			var key string
+			if e.Tags != nil {
+				key = strings.Join(*e.Tags, ",")
 			}
-			tags[j] = asciiLower(t)
+			rejected = append(rejected, rejectedQuota{index: i, key: key, err: fmt.Errorf("quotas[%d]: %w", i, err)})
+			continue
 		}
-		slices.Sort(tags)
-		tags = slices.Compact(tags)
-		quotas = append(quotas, &quota{
-			tags:     tags,
-			key:      quotaKey(tags),
-			deadline: time.Unix(e.ExpiresAt, 0),
-		})
+		q.index = i
+		quotas = append(quotas, q)
 	}
-	return quotas, nil
+	return quotas, rejected, nil
+}
+
+func parseEntry(e entry) (*quota, error) {
+	if e.ExpiresAt <= 0 {
+		return nil, errors.New("missing expires_at")
+	}
+	if e.Tags == nil {
+		return nil, errors.New("missing tags")
+	}
+	q := &quota{deadline: time.Unix(e.ExpiresAt, 0)}
+	if slices.ContainsFunc(*e.Tags, func(t string) bool { return t != "" && !isPlainElement(t) }) {
+		x, err := compileExpr(*e.Tags)
+		if err != nil {
+			return nil, err
+		}
+		q.expr = x
+		q.key = x.root.String()
+		return q, nil
+	}
+	tags := make([]string, len(*e.Tags))
+	for j, t := range *e.Tags {
+		if t == "" {
+			return nil, errors.New("empty tag")
+		}
+		if strings.ContainsAny(t, "*?") {
+			return nil, fmt.Errorf("%q: %s", t, codeUnsupportedWildcard)
+		}
+		tags[j] = asciiLower(t)
+	}
+	slices.Sort(tags)
+	q.tags = slices.Compact(tags)
+	q.key = quotaKey(q.tags)
+	return q, nil
 }
 
 func (q *quota) expired(now time.Time) bool {
@@ -93,6 +127,14 @@ func retainedBy(f sources.TagFilter, tags []string) bool {
 		}
 	}
 	return true
+}
+
+func retainedTag(f sources.TagFilter, t string) bool {
+	if f == nil {
+		return true
+	}
+	key, value, ok := strings.Cut(t, ":")
+	return !ok || f.RetainsTag(key, value) || tagfilter.IsPayloadAttributeKey(key)
 }
 
 // quotaKey identifies a quota in stats and telemetry.

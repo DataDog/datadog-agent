@@ -6,6 +6,7 @@
 package quota
 
 import (
+	"math/bits"
 	"strings"
 	"sync/atomic"
 
@@ -27,6 +28,15 @@ type plan struct {
 	anchors map[string][]int
 	// serviceAnchors holds the anchors on service:<value> keyed by value, for messages carrying their own service.
 	serviceAnchors map[string][]int
+	exprs          []exprPlan
+}
+
+// exprPlan splits an expression quota's leaves into those the snapshot or host already supplies and
+// those only the message tags or service can supply. Leaves the tag filter drops are in neither.
+type exprPlan struct {
+	i     int
+	known uint16
+	check uint16
 }
 
 func newPlan(rs *ruleSet, snap *message.TagSnapshot, f sources.TagFilter, local bool) *plan {
@@ -37,6 +47,10 @@ func newPlan(rs *ruleSet, snap *message.TagSnapshot, f sources.TagFilter, local 
 	p := &plan{rs: rs, filter: f, local: local, full: len(rs.quotas), anchors: map[string][]int{}}
 	var flat []string
 	for i, q := range rs.quotas {
+		if q.expr != nil {
+			p.rest = append(p.rest, nil)
+			continue
+		}
 		tags := q.tags
 		if local {
 			tags = rs.local.residual[i]
@@ -65,7 +79,52 @@ func newPlan(rs *ruleSet, snap *message.TagSnapshot, f sources.TagFilter, local 
 			p.serviceAnchors[service] = append(p.serviceAnchors[service], i)
 		}
 	}
+	for _, i := range rs.exprIdx {
+		if i >= p.full {
+			break
+		}
+		ep := exprPlan{i: i}
+		for b, l := range rs.quotas[i].expr.leaves {
+			bit := uint16(1) << b
+			switch {
+			case local && rs.local.hostMask[i]&bit != 0:
+				ep.known |= bit
+			case !retainedTag(f, l):
+			case hasKey(have, l):
+				ep.known |= bit
+			default:
+				ep.check |= bit
+			}
+		}
+		p.exprs = append(p.exprs, ep)
+	}
 	return p
+}
+
+func hasKey(m map[string]struct{}, k string) bool {
+	_, ok := m[k]
+	return ok
+}
+
+// matchExpr returns the first expression quota before best that the snapshot plus msgTags and service match, or best.
+func (p *plan) matchExpr(best int, msgTags []string, service string) int {
+	for _, ep := range p.exprs {
+		if ep.i >= best {
+			break
+		}
+		x := p.rs.quotas[ep.i].expr
+		mask := ep.known
+		for c := ep.check; c != 0; c &= c - 1 {
+			b := bits.TrailingZeros16(c)
+			if l := x.leaves[b]; containsFold(msgTags, l) || isService(l, service) {
+				mask |= 1 << b
+			}
+		}
+		if x.eval(mask) {
+			return ep.i
+		}
+	}
+	return best
 }
 
 // match returns the index of the first quota matched by the snapshot plus msgTags and service, or len(rs.quotas).
@@ -187,7 +246,7 @@ func (rs *ruleSet) planFor(snap *message.TagSnapshot, f sources.TagFilter, local
 	return o
 }
 
-// match returns the first quota whose tags all survive into o's transport tags or, for local logs, come from the host, or nil.
+// match returns the first quota that o matches, counting a tag as present if it survives into o's transport tags or, for local logs, comes from the host, or nil.
 func (rs *ruleSet) match(o *message.Origin, hostname string) *quota {
 	var hv *hostView
 	if rs.local != nil {
@@ -200,7 +259,18 @@ func (rs *ruleSet) match(o *message.Origin, hostname string) *quota {
 		f, _ = o.LogSource.TagFilter()
 	}
 	if snap, msgTags, service, ok := o.TagSnapshot(); ok {
-		if i := rs.planFor(snap, f, hv != nil).match(msgTags, service); i < len(rs.quotas) {
+		p := rs.planFor(snap, f, hv != nil)
+		i := p.match(msgTags, service)
+		if len(rs.exprIdx) > 0 {
+			i = p.matchExpr(i, msgTags, service)
+		}
+		if i < len(rs.quotas) {
+			return rs.quotas[i]
+		}
+		return nil
+	}
+	if len(rs.exprIdx) > 0 {
+		if i := rs.fallbackExpr(o, hv, f, rs.fallbackPlain(o, hv, f)); i < len(rs.quotas) {
 			return rs.quotas[i]
 		}
 		return nil
@@ -219,4 +289,39 @@ func (rs *ruleSet) match(o *message.Origin, hostname string) *quota {
 		}
 	}
 	return nil
+}
+
+func (rs *ruleSet) fallbackPlain(o *message.Origin, hv *hostView, f sources.TagFilter) int {
+	for i, q := range rs.quotas {
+		tags := q.tags
+		if hv != nil {
+			tags = hv.residual[i]
+		}
+		if q.expr == nil && hasTags(o, tags) && retainedBy(f, tags) {
+			return i
+		}
+	}
+	return len(rs.quotas)
+}
+
+func (rs *ruleSet) fallbackExpr(o *message.Origin, hv *hostView, f sources.TagFilter, best int) int {
+	for _, i := range rs.exprIdx {
+		if i >= best {
+			break
+		}
+		x := rs.quotas[i].expr
+		var mask uint16
+		if hv != nil {
+			mask = hv.hostMask[i]
+		}
+		for b, l := range x.leaves {
+			if bit := uint16(1) << b; mask&bit == 0 && retainedTag(f, l) && o.HasTag(l) {
+				mask |= bit
+			}
+		}
+		if x.eval(mask) {
+			return i
+		}
+	}
+	return best
 }
