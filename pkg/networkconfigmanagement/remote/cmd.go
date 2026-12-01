@@ -10,7 +10,6 @@ import (
 	"fmt"
 	"path/filepath"
 	"regexp"
-	"strings"
 	"time"
 
 	"golang.org/x/crypto/ssh"
@@ -82,7 +81,7 @@ func runInteractive(ctx context.Context, conn *SSHConnection, cmd *profile.Plain
 
 	r := &types.CommandResult{
 		CommandStr: cmd.Command,
-		Output:     strings.Trim(reply.Output, " \n\t"),
+		Output:     reply.Output,
 	}
 	if runErr != nil {
 		// this could be a context closure or a problem with the actual send/receive.
