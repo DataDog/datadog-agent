@@ -7,6 +7,7 @@ package quota
 
 import (
 	"math/bits"
+	"slices"
 	"strings"
 	"sync/atomic"
 
@@ -28,7 +29,9 @@ type plan struct {
 	anchors map[string][]int
 	// serviceAnchors holds the anchors on service:<value> keyed by value, for messages carrying their own service.
 	serviceAnchors map[string][]int
-	exprs          []exprPlan
+	// sourceAnchors holds the anchors on source:<value> keyed by value; the source can change per message.
+	sourceAnchors map[string][]int
+	exprs         []exprPlan
 }
 
 // exprPlan splits an expression quota's leaves into those the snapshot or host already supplies and
@@ -43,6 +46,9 @@ func newPlan(rs *ruleSet, snap *message.TagSnapshot, f sources.TagFilter, local 
 	have := map[string]struct{}{}
 	for t := range snap.All() {
 		have[asciiLower(t)] = struct{}{}
+	}
+	if rs.hostTag != "" {
+		have[rs.hostTag] = struct{}{}
 	}
 	p := &plan{rs: rs, filter: f, local: local, full: len(rs.quotas), anchors: map[string][]int{}}
 	var flat []string
@@ -78,6 +84,12 @@ func newPlan(rs *ruleSet, snap *message.TagSnapshot, f sources.TagFilter, local 
 			}
 			p.serviceAnchors[service] = append(p.serviceAnchors[service], i)
 		}
+		if source, ok := strings.CutPrefix(rest[0], "source:"); ok {
+			if p.sourceAnchors == nil {
+				p.sourceAnchors = map[string][]int{}
+			}
+			p.sourceAnchors[source] = append(p.sourceAnchors[source], i)
+		}
 	}
 	for _, i := range rs.exprIdx {
 		if i >= p.full {
@@ -106,8 +118,8 @@ func hasKey(m map[string]struct{}, k string) bool {
 	return ok
 }
 
-// matchExpr returns the first expression quota before best that the snapshot plus msgTags and service match, or best.
-func (p *plan) matchExpr(best int, msgTags []string, service string) int {
+// matchExpr returns the first expression quota before best that the snapshot plus msgTags, service and source match, or best.
+func (p *plan) matchExpr(best int, msgTags []string, service, source string) int {
 	for _, ep := range p.exprs {
 		if ep.i >= best {
 			break
@@ -116,7 +128,7 @@ func (p *plan) matchExpr(best int, msgTags []string, service string) int {
 		mask := ep.known
 		for c := ep.check; c != 0; c &= c - 1 {
 			b := bits.TrailingZeros16(c)
-			if l := x.leaves[b]; containsFold(msgTags, l) || isService(l, service) {
+			if l := x.leaves[b]; msgHas(msgTags, service, source, l) {
 				mask |= 1 << b
 			}
 		}
@@ -159,11 +171,44 @@ func (p *plan) first(candidates []int, best int, msgTags []string, service strin
 
 func hasAll(msgTags []string, service string, want []string) bool {
 	for _, t := range want {
-		if !containsFold(msgTags, t) && !isService(t, service) {
+		if !containsFold(msgTags, t) && !isValue(t, "service:", service) {
 			return false
 		}
 	}
 	return true
+}
+
+// matchSource is match for rule sets that name source:, which can change per message.
+func (p *plan) matchSource(msgTags []string, service, source string) int {
+	best := p.full
+	if len(p.anchors) == 0 {
+		return best
+	}
+	first := func(candidates []int) {
+		for _, i := range candidates {
+			if i >= best {
+				return
+			}
+			if !slices.ContainsFunc(p.rest[i][1:], func(t string) bool { return !msgHas(msgTags, service, source, t) }) {
+				best = i
+				return
+			}
+		}
+	}
+	for _, t := range msgTags {
+		first(lookupLower(p.anchors, t))
+	}
+	if service != "" {
+		first(lookupLower(p.serviceAnchors, service))
+	}
+	if source != "" {
+		first(lookupLower(p.sourceAnchors, source))
+	}
+	return best
+}
+
+func msgHas(msgTags []string, service, source, t string) bool {
+	return containsFold(msgTags, t) || isValue(t, "service:", service) || isValue(t, "source:", source)
 }
 
 func containsFold(tags []string, tag string) bool {
@@ -175,12 +220,12 @@ func containsFold(tags []string, tag string) bool {
 	return false
 }
 
-func isService(tag, service string) bool {
-	if service == "" {
+func isValue(tag, prefix, value string) bool {
+	if value == "" {
 		return false
 	}
-	v, ok := strings.CutPrefix(tag, "service:")
-	return ok && equalFold(v, service)
+	v, ok := strings.CutPrefix(tag, prefix)
+	return ok && equalFold(v, value)
 }
 
 // lookupLower returns m[asciiLower(k)], folding short keys on the stack instead of allocating.
@@ -260,16 +305,23 @@ func (rs *ruleSet) match(o *message.Origin, hostname string) *quota {
 	}
 	if snap, msgTags, service, ok := o.TagSnapshot(); ok {
 		p := rs.planFor(snap, f, hv != nil)
-		i := p.match(msgTags, service)
+		var i int
+		var source string
+		if rs.usesSource {
+			source = o.Source()
+			i = p.matchSource(msgTags, service, source)
+		} else {
+			i = p.match(msgTags, service)
+		}
 		if len(rs.exprIdx) > 0 {
-			i = p.matchExpr(i, msgTags, service)
+			i = p.matchExpr(i, msgTags, service, source)
 		}
 		if i < len(rs.quotas) {
 			return rs.quotas[i]
 		}
 		return nil
 	}
-	if len(rs.exprIdx) > 0 {
+	if len(rs.exprIdx) > 0 || rs.usesPayload {
 		if i := rs.fallbackExpr(o, hv, f, rs.fallbackPlain(o, hv, f)); i < len(rs.quotas) {
 			return rs.quotas[i]
 		}
@@ -291,13 +343,22 @@ func (rs *ruleSet) match(o *message.Origin, hostname string) *quota {
 	return nil
 }
 
+func hasTags(o *message.Origin, tags []string) bool {
+	for _, t := range tags {
+		if !o.HasTag(t) {
+			return false
+		}
+	}
+	return true
+}
+
 func (rs *ruleSet) fallbackPlain(o *message.Origin, hv *hostView, f sources.TagFilter) int {
 	for i, q := range rs.quotas {
 		tags := q.tags
 		if hv != nil {
 			tags = hv.residual[i]
 		}
-		if q.expr == nil && hasTags(o, tags) && retainedBy(f, tags) {
+		if q.expr == nil && rs.hasTags(o, tags) && retainedBy(f, tags) {
 			return i
 		}
 	}
@@ -315,7 +376,7 @@ func (rs *ruleSet) fallbackExpr(o *message.Origin, hv *hostView, f sources.TagFi
 			mask = hv.hostMask[i]
 		}
 		for b, l := range x.leaves {
-			if bit := uint16(1) << b; mask&bit == 0 && retainedTag(f, l) && o.HasTag(l) {
+			if bit := uint16(1) << b; mask&bit == 0 && retainedTag(f, l) && rs.hasTag(o, l) {
 				mask |= bit
 			}
 		}

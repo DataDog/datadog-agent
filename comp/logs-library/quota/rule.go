@@ -14,7 +14,6 @@ import (
 	"time"
 
 	"github.com/DataDog/datadog-agent/comp/logs-library/tagfilter"
-	"github.com/DataDog/datadog-agent/pkg/logs/message"
 	"github.com/DataDog/datadog-agent/pkg/logs/sources"
 )
 
@@ -110,15 +109,6 @@ func parseEntry(e entry) (*quota, error) {
 
 func (q *quota) expired(now time.Time) bool {
 	return !now.Before(q.deadline)
-}
-
-func hasTags(o *message.Origin, tags []string) bool {
-	for _, t := range tags {
-		if !o.HasTag(t) {
-			return false
-		}
-	}
-	return true
 }
 
 // retainedBy reports whether f keeps every tag, or its payload attribute, so a log carrying them all still matches.

@@ -129,6 +129,10 @@ func hostReference(rs *ruleSet, o *message.Origin, logHostname, agentHostname st
 	if service := o.Service(); service != "" {
 		have = append(have, "service:"+service)
 	}
+	if source := o.Source(); source != "" {
+		have = append(have, "source:"+source)
+	}
+	have = append(have, "host:"+agentHostname)
 	for _, q := range rs.quotas {
 		if !slices.ContainsFunc(q.tags, func(t string) bool {
 			if local && slices.ContainsFunc(hostTags, func(h string) bool { return strings.EqualFold(h, t) }) {
@@ -144,7 +148,7 @@ func hostReference(rs *ruleSet, o *message.Origin, logHostname, agentHostname st
 
 func TestHostMatchesReference(t *testing.T) {
 	rng := rand.New(rand.NewPCG(3, 4))
-	vocab := []string{"env:prod", "env:dev", "ENV:prod", "team:a", "team:b", "stream:stderr", "app:x", "region:us", "service:web", "service:api", "Host:a", "Team:A", "sourcecategory:cat"}
+	vocab := []string{"env:prod", "env:dev", "ENV:prod", "team:a", "team:b", "stream:stderr", "app:x", "region:us", "service:web", "service:api", "Host:a", "Team:A", "sourcecategory:cat", "host:my-host", "Host:MY-HOST", "source:nginx"}
 	filters := [][]string{nil, {"env:*"}, {"team:*", "stream:*"}, {"region:*", "service:*"}}
 	hostnames := []string{"", "my-host", "MY-HOST", "other"}
 	pick := func(max int) []string {
@@ -166,6 +170,7 @@ func TestHostMatchesReference(t *testing.T) {
 			category = "cat"
 		}
 		src := newServiceSource(pick(2), pick(2), category, []string{"", "web", "api"}[rng.IntN(3)])
+		src.source.Config.Source = []string{"", "nginx"}[rng.IntN(2)]
 		if f := filters[rng.IntN(len(filters))]; f != nil {
 			setFilter(t, src.source, nil, f)
 		}

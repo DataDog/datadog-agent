@@ -194,6 +194,47 @@ func TestStatusShowsExpressionPath(t *testing.T) {
 	assert.Equal(t, "plain", configs[0].Quotas[1].Path)
 }
 
+func TestSourceMatches(t *testing.T) {
+	src := newSnapshotSource(nil, []string{"team:a"}, "")
+	src.source.Config.Source = "Nginx"
+	for _, c := range []struct {
+		quota []string
+		want  bool
+	}{
+		{[]string{"source:nginx"}, true},
+		{[]string{"source:nginx", "team:a"}, true},
+		{[]string{"team:a", "source:apache"}, false},
+		{[]string{"NOT source:nginx"}, false},
+		{[]string{"NOT source:apache AND team:a"}, true},
+		{[]string{"source:apache OR source:nginx"}, true},
+	} {
+		e := exprEnforcer(t, c.quota)
+		assert.Equal(t, c.want, e.Check(src.msg(nil, nil)), "snapshot %v", c.quota)
+		assert.Equal(t, c.want, e.Check(src.fallbackMsg(nil, nil)), "fallback %v", c.quota)
+	}
+}
+
+func TestHostMatchesAgentHostname(t *testing.T) {
+	src := newSnapshotSource(nil, []string{"team:a"}, "")
+	for _, c := range []struct {
+		quota []string
+		want  bool
+	}{
+		{[]string{"host:web-1"}, true},
+		{[]string{"host:web-1", "team:a"}, true},
+		{[]string{"host:web-2"}, false},
+		{[]string{"NOT host:web-1"}, false},
+		{[]string{"NOT host:web-2 AND team:a"}, true},
+	} {
+		now := t0
+		e := newTestEnforcer(&now)
+		e.SetHostTags(nil, "Web-1")
+		e.Update(map[string][]byte{"c": snap(t0.Add(time.Hour), c.quota)})
+		assert.Equal(t, c.want, e.Check(src.msg(nil, nil)), "snapshot %v", c.quota)
+		assert.Equal(t, c.want, e.Check(src.fallbackMsg(nil, nil)), "fallback %v", c.quota)
+	}
+}
+
 func TestExpressionKeyIgnoresCase(t *testing.T) {
 	e := exprEnforcer(t, []string{"Service:A OR env:b"}, []string{"service:a OR ENV:B"})
 	require.True(t, e.Check(newMsg("env:b")))
@@ -211,7 +252,7 @@ func TestStatusHostTagsSkipNegatedLeaves(t *testing.T) {
 	assert.Equal(t, "team:a", configs[0].Quotas[0].HostTags)
 }
 
-var exprVocab = []string{"env:prod", "env:dev", "team:a", "team:b", "app:x", "region:us", "service:web", "service:api", "sourcecategory:cat"}
+var exprVocab = []string{"env:prod", "env:dev", "team:a", "team:b", "app:x", "region:us", "service:web", "service:api", "sourcecategory:cat", "source:nginx", "host:my-host"}
 
 func randomScope(rng *rand.Rand, depth int) string {
 	if depth == 0 || rng.IntN(3) == 0 {
@@ -246,6 +287,10 @@ func referenceMatch(rs *ruleSet, o *message.Origin, logHostname, agentHostname s
 	if service := o.Service(); service != "" {
 		have = append(have, "service:"+service)
 	}
+	if source := o.Source(); source != "" {
+		have = append(have, "source:"+source)
+	}
+	have = append(have, "host:"+agentHostname)
 	present := func(t string) bool {
 		if local && slices.ContainsFunc(hostTags, func(h string) bool { return strings.EqualFold(h, t) }) {
 			return true
@@ -308,6 +353,7 @@ func TestExpressionMatchesReference(t *testing.T) {
 			category = "cat"
 		}
 		src := newServiceSource(pick(2), pick(2), category, []string{"", "web", "api"}[rng.IntN(3)])
+		src.source.Config.Source = []string{"", "nginx", "Apache"}[rng.IntN(3)]
 		if f := filters[rng.IntN(len(filters))]; f != nil {
 			setFilter(t, src.source, nil, f)
 		}
@@ -366,6 +412,9 @@ func BenchmarkCheckExpression(b *testing.B) {
 		{"nested4", [][]string{{"key0:value AND (team:x OR (key1:value AND (env:y OR key2:value))) AND NOT env:dev"}}},
 		{"msgleaf/or", [][]string{{"team:x OR stream:stderr"}}},
 		{"msgleaf/not", [][]string{{"NOT stream:stdout AND key0:value"}}},
+		{"source/plain", append([][]string{{"team:x", "source:nginx"}}, plain...)},
+		{"source/not", [][]string{{"NOT source:nginx AND key0:value"}}},
+		{"host/not", [][]string{{"NOT host:other AND key0:value"}}},
 	}
 	for _, n := range []int{1, 5, 10} {
 		qs := make([][]string, 0, n+len(plain))

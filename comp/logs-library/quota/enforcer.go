@@ -48,6 +48,10 @@ type ruleSet struct {
 	exprIdx    []int
 	nextExpiry time.Time
 	local      *hostView // nil when no host tags are known
+	// hostTag is host:<hostname>, the hostname the encoder sends with every log.
+	hostTag     string
+	usesSource  bool
+	usesPayload bool // a quota names host: or source:
 }
 
 // hostView is what local logs must still carry for each quota once the host's tags are removed.
@@ -66,8 +70,15 @@ func newRuleSet(quotas []*quota, now time.Time, hostname string, hostTags []stri
 		if q.expired(now) {
 			continue
 		}
+		tags := q.tags
 		if q.expr != nil {
 			rs.exprIdx = append(rs.exprIdx, len(rs.quotas))
+			tags = q.expr.leaves
+		}
+		for _, t := range tags {
+			source := strings.HasPrefix(t, "source:")
+			rs.usesSource = rs.usesSource || source
+			rs.usesPayload = rs.usesPayload || source || strings.HasPrefix(t, "host:")
 		}
 		rs.quotas = append(rs.quotas, q)
 		if rs.nextExpiry.IsZero() || q.deadline.Before(rs.nextExpiry) {
@@ -77,7 +88,39 @@ func newRuleSet(quotas []*quota, now time.Time, hostname string, hostTags []stri
 	if len(hostTags) > 0 {
 		rs.local = newHostView(rs.quotas, hostname, hostTags)
 	}
+	if hostname != "" {
+		rs.hostTag = "host:" + asciiLower(hostname)
+	}
 	return rs
+}
+
+// hasTag reports whether o carries t, counting the source and hostname the encoder sends as tags.
+func (rs *ruleSet) hasTag(o *message.Origin, t string) bool {
+	return o.HasTag(t) || rs.payloadTag(o, t)
+}
+
+func (rs *ruleSet) payloadTag(o *message.Origin, t string) bool {
+	if len(t) < 6 || o == nil {
+		return false
+	}
+	switch t[0] {
+	case 'h':
+		return rs.hostTag != "" && equalFold(t, rs.hostTag)
+	case 's':
+		if v, ok := strings.CutPrefix(t, "source:"); ok && v != "" {
+			return equalFold(v, o.Source())
+		}
+	}
+	return false
+}
+
+func (rs *ruleSet) hasTags(o *message.Origin, tags []string) bool {
+	for _, t := range tags {
+		if !rs.hasTag(o, t) {
+			return false
+		}
+	}
+	return true
 }
 
 // newHostView expects hostTags sorted and lowercase.
