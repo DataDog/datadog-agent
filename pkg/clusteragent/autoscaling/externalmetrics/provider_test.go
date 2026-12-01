@@ -44,8 +44,7 @@ func (f *providerFixture) runGetExternalMetric(t *testing.T, testTime time.Time)
 
 	// Create provider and fill store
 	datadogMetricProvider := datadogMetricProvider{
-		store:            NewDatadogMetricsInternalStore(),
-		autogenNamespace: "default",
+		store: NewDatadogMetricsInternalStore(),
 	}
 	for _, datadogMetric := range f.storeContent {
 		datadogMetric.ddm.SetQueries(datadogMetric.query)
@@ -280,8 +279,55 @@ func TestGetExternalMetrics(t *testing.T) {
 				},
 			},
 			queryMetricName:         "nginx.net.request_per_s",
+			queryNamespace:          "ns",
 			expectedExternalMetrics: nil,
-			expectedError:           errors.New("DatadogMetric not found for metric name: nginx.net.request_per_s, datadogmetricid: default/dcaautogen-32402d8dfc05cf540928a606d78ed68c0607f7"),
+			expectedError:           errors.New("DatadogMetric not found for metric name: nginx.net.request_per_s, datadogmetricid: ns/dcaautogen-32402d8dfc05cf540928a606d78ed68c0607f7"),
+		},
+		{
+			desc: "Test autogen DatadogMetric is resolved in the requested namespace",
+			storeContent: []ddmWithQuery{
+				{
+					ddm: model.DatadogMetricInternal{
+						ID:       "ns/dcaautogen-32402d8dfc05cf540928a606d78ed68c0607f7",
+						DataTime: defaultUpdateTime,
+						Valid:    true,
+						Error:    nil,
+						Value:    42.0,
+						Autogen:  true,
+					},
+					query: "avg:nginx.net.request_per_s{*}.rollup(30)",
+				},
+			},
+			queryMetricName: "nginx.net.request_per_s",
+			queryNamespace:  "ns",
+			expectedExternalMetrics: []external_metrics.ExternalMetricValue{
+				{
+					MetricName:   "nginx.net.request_per_s",
+					MetricLabels: nil,
+					Timestamp:    defaultMetaUpdateTime,
+					Value:        resource.MustParse(fmt.Sprintf("%v", 42.0)),
+				},
+			},
+		},
+		{
+			desc: "Test autogen DatadogMetric from another namespace is not used",
+			storeContent: []ddmWithQuery{
+				{
+					ddm: model.DatadogMetricInternal{
+						ID:       "other/dcaautogen-32402d8dfc05cf540928a606d78ed68c0607f7",
+						DataTime: defaultUpdateTime,
+						Valid:    true,
+						Error:    nil,
+						Value:    42.0,
+						Autogen:  true,
+					},
+					query: "avg:nginx.net.request_per_s{*}.rollup(30)",
+				},
+			},
+			queryMetricName:         "nginx.net.request_per_s",
+			queryNamespace:          "ns",
+			expectedExternalMetrics: nil,
+			expectedError:           errors.New("DatadogMetric not found for metric name: nginx.net.request_per_s, datadogmetricid: ns/dcaautogen-32402d8dfc05cf540928a606d78ed68c0607f7"),
 		},
 	}
 
@@ -328,8 +374,7 @@ func TestGetExternalMetricErrorStatus(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			metricProvider := datadogMetricProvider{
-				store:            NewDatadogMetricsInternalStore(),
-				autogenNamespace: "default",
+				store: NewDatadogMetricsInternalStore(),
 			}
 			metricProvider.store.Set("ns/metric0", model.DatadogMetricInternal{
 				ID:    "ns/metric0",

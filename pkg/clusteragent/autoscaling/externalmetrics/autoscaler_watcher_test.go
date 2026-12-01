@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 	autoscaler "k8s.io/api/autoscaling/v2"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
@@ -103,7 +104,7 @@ func (f *autoscalerFixture) newAutoscalerWatcher(selector labels.Selector) (*Aut
 	dynamicClient := fake.NewSimpleDynamicClient(scheme, f.dynamicObjects...)
 	dynamicInformer := dynamic_informer.NewDynamicSharedInformerFactory(dynamicClient, noResyncPeriodFunc())
 
-	autoscalerWatcher, err := NewAutoscalerWatcher(0, true, 1, "default", selector, hpaGVR, kubeInformer, dynamicInformer, dynamicInformer, getIsLeaderFunction(true), &f.store)
+	autoscalerWatcher, err := NewAutoscalerWatcher(0, true, 1, selector, hpaGVR, kubeInformer, dynamicInformer, dynamicInformer, getIsLeaderFunction(true), &f.store)
 	if err != nil {
 		return nil, nil, nil
 	}
@@ -418,7 +419,7 @@ func TestCreateAutogenDatadogMetrics(t *testing.T) {
 	compareDatadogMetricInternal(t, &ddm, f.store.Get("default/dd-metric-0"))
 
 	ddm = model.DatadogMetricInternal{
-		ID:                   "default/dcaautogen-f311ac1e6b29e3723d1445645c43afd4340d22",
+		ID:                   "ns0/dcaautogen-f311ac1e6b29e3723d1445645c43afd4340d22",
 		Active:               true,
 		Valid:                false,
 		Autogen:              true,
@@ -429,10 +430,10 @@ func TestCreateAutogenDatadogMetrics(t *testing.T) {
 		AutoscalerReferences: "hpa:ns0/hpa0",
 	}
 	ddm.SetQuery("avg:docker.cpu.usage{foo:bar}.rollup(30)")
-	compareDatadogMetricInternal(t, &ddm, f.store.Get("default/dcaautogen-f311ac1e6b29e3723d1445645c43afd4340d22"))
+	compareDatadogMetricInternal(t, &ddm, f.store.Get("ns0/dcaautogen-f311ac1e6b29e3723d1445645c43afd4340d22"))
 
 	ddm = model.DatadogMetricInternal{
-		ID:                   "default/dcaautogen-b6ea72b610c00aba6791b5eca1912e68dc7412",
+		ID:                   "ns0/dcaautogen-b6ea72b610c00aba6791b5eca1912e68dc7412",
 		Active:               true,
 		Valid:                false,
 		Autogen:              true,
@@ -443,7 +444,65 @@ func TestCreateAutogenDatadogMetrics(t *testing.T) {
 		AutoscalerReferences: "wpa:ns0/wpa0",
 	}
 	ddm.SetQuery("avg:docker.cpu.usage{bar:foo}.rollup(30)")
-	compareDatadogMetricInternal(t, &ddm, f.store.Get("default/dcaautogen-b6ea72b610c00aba6791b5eca1912e68dc7412"))
+	compareDatadogMetricInternal(t, &ddm, f.store.Get("ns0/dcaautogen-b6ea72b610c00aba6791b5eca1912e68dc7412"))
+}
+
+func TestCreateAutogenDatadogMetricsInAutoscalerNamespace(t *testing.T) {
+	f := newAutoscalerFixture(t)
+	updateTime := time.Now()
+
+	f.hpaLister = []*autoscaler.HorizontalPodAutoscaler{
+		newFakeHorizontalPodAutoscaler("ns-a", "hpa0", []autoscaler.MetricSpec{
+			{
+				Type: autoscaler.ExternalMetricSourceType,
+				External: &autoscaler.ExternalMetricSource{
+					Metric: autoscaler.MetricIdentifier{
+						Name:     "docker.cpu.usage",
+						Selector: &metav1.LabelSelector{MatchLabels: map[string]string{"foo": "bar"}},
+					},
+				},
+			},
+		}),
+	}
+
+	f.wpaLister = []*unstructured.Unstructured{
+		newFakeWatermarkPodAutoscaler("ns-b", "wpa0", []interface{}{
+			map[string]interface{}{
+				"external": map[string]interface{}{
+					"metricName": "docker.cpu.usage",
+					"metricSelector": map[string]interface{}{
+						"matchLabels": map[string]interface{}{
+							"foo": "bar",
+						},
+					},
+				},
+				"type": "External",
+			},
+		}),
+	}
+
+	f.runWatcherUpdate()
+
+	// Same query from two namespaces: one DatadogMetric per autoscaler namespace, none elsewhere.
+	assert.Equal(t, 2, f.store.Count())
+	assert.Nil(t, f.store.Get("default/dcaautogen-f311ac1e6b29e3723d1445645c43afd4340d22"))
+
+	for ns, ref := range map[string]string{"ns-a": "hpa:ns-a/hpa0", "ns-b": "wpa:ns-b/wpa0"} {
+		id := ns + "/dcaautogen-f311ac1e6b29e3723d1445645c43afd4340d22"
+		ddm := model.DatadogMetricInternal{
+			ID:                   id,
+			Active:               true,
+			Valid:                false,
+			Autogen:              true,
+			ExternalMetricName:   "docker.cpu.usage",
+			UpdateTime:           updateTime,
+			AutoscalerReferences: ref,
+		}
+		ddm.SetQuery("avg:docker.cpu.usage{foo:bar}.rollup(30)")
+		stored := f.store.Get(id)
+		require.NotNil(t, stored, id)
+		compareDatadogMetricInternal(t, &ddm, stored)
+	}
 }
 
 func TestDisableDatadogMetricAutogen(t *testing.T) {
@@ -735,7 +794,7 @@ func TestNewAutoscalerWatcherDoesNotDiscoverHPA(t *testing.T) {
 
 	hpaGVR := schema.GroupVersionResource{Group: "autoscaling", Version: "v2beta1", Resource: "horizontalpodautoscalers"}
 
-	_, err := NewAutoscalerWatcher(0, true, 1, "default", labels.Everything(), hpaGVR, kubeInformer, dynamicInformer, nil, getIsLeaderFunction(true), &f.store)
+	_, err := NewAutoscalerWatcher(0, true, 1, labels.Everything(), hpaGVR, kubeInformer, dynamicInformer, nil, getIsLeaderFunction(true), &f.store)
 	assert.NoError(t, err)
 }
 
@@ -799,7 +858,7 @@ func TestUpdateAutoscalerReferencesLegacyHPAVersions(t *testing.T) {
 			compareDatadogMetricInternal(t, &ddm, f.store.Get("ns0/dd-metric-0"))
 
 			ddm = model.DatadogMetricInternal{
-				ID:                   "default/dcaautogen-f311ac1e6b29e3723d1445645c43afd4340d22",
+				ID:                   "ns0/dcaautogen-f311ac1e6b29e3723d1445645c43afd4340d22",
 				Active:               true,
 				Valid:                false,
 				Autogen:              true,
@@ -810,7 +869,7 @@ func TestUpdateAutoscalerReferencesLegacyHPAVersions(t *testing.T) {
 				AutoscalerReferences: "hpa:ns0/hpa1",
 			}
 			ddm.SetQuery("avg:docker.cpu.usage{foo:bar}.rollup(30)")
-			compareDatadogMetricInternal(t, &ddm, f.store.Get("default/dcaautogen-f311ac1e6b29e3723d1445645c43afd4340d22"))
+			compareDatadogMetricInternal(t, &ddm, f.store.Get("ns0/dcaautogen-f311ac1e6b29e3723d1445645c43afd4340d22"))
 		})
 	}
 }
