@@ -24,17 +24,8 @@ class TestRcX509Pin(unittest.TestCase):
         archive_commits |= set(re.findall(r'"BUILD_GIT_COMMIT_HASH": "([0-9a-f]{40})"', module))
         self.assertEqual(len(archive_commits), 1, f"libdd-rc source pins disagree: {sorted(archive_commits)}")
 
-        archive_commit = archive_commits.pop()
-        pseudo_version = re.fullmatch(r"v0\.0\.0-\d{14}-([0-9a-f]{12})", go_version.group(1))
-        if pseudo_version:
-            self.assertTrue(
-                archive_commit.startswith(pseudo_version.group(1)),
-                f"go.mod pins libdd-rc {pseudo_version.group(1)}, but the Bazel source archive pins {archive_commit}",
-            )
-            return
-
-        # A release version names no commit, so the source archive pin records the Go
-        # module tag that was cut on the same commit.
+        # go.mod pins a release version, which names no commit, so the source archive
+        # pin records the Go module tag that was cut on the same commit.
         tag = re.search(r"tagged\s*#\s*ffi-hosts/go/(v\S+) on the same commit", module)
         self.assertIsNotNone(tag, "libdd_rc.MODULE.bazel does not record the ffi-hosts/go tag for its pinned commit")
         self.assertEqual(
