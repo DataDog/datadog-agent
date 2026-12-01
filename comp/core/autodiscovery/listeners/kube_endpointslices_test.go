@@ -11,6 +11,7 @@ import (
 	"sort"
 	"sync"
 	"testing"
+	"testing/synctest"
 
 	adtypes "github.com/DataDog/datadog-agent/comp/core/autodiscovery/common/types"
 	workloadfilterfxmock "github.com/DataDog/datadog-agent/comp/core/workloadfilter/fx-mock"
@@ -880,6 +881,7 @@ func TestEndpointSliceUpdatedWithNewUID(t *testing.T) {
 	l, _, newCh, delCh, _ := newTrackerTestListener(t, tracker, svc, oldSlice)
 
 	l.createServiceFromSlice(oldSlice)
+	require.Len(t, newCh, 1)
 	oldEp := <-newCh
 
 	newSlice := oldSlice.DeepCopy()
@@ -896,4 +898,53 @@ func TestEndpointSliceUpdatedWithNewUID(t *testing.T) {
 	assert.Equal(t, map[string]string{"endpoint": "10.0.0.2"}, newEp.hosts)
 	assert.NotContains(t, l.endpointsBySlice, oldSlice.UID)
 	assert.Len(t, l.endpointsBySlice[newSlice.UID], 1)
+}
+
+func TestEndpointSliceAndServiceCallbacksAreSerialized(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		const envLabel = "tags.datadoghq.com/env"
+		svcOld := &v1.Service{ObjectMeta: metav1.ObjectMeta{
+			Name:      "mysvc",
+			Namespace: "default",
+			Labels:    map[string]string{envLabel: "prod"},
+		}}
+		sliceOld := &discv1.EndpointSlice{
+			ObjectMeta: metav1.ObjectMeta{
+				Name:            "mysvc-abc",
+				Namespace:       "default",
+				UID:             types.UID("slice-1"),
+				ResourceVersion: "1",
+				Labels:          map[string]string{"kubernetes.io/service-name": "mysvc"},
+			},
+			Endpoints: []discv1.Endpoint{{Addresses: []string{"10.0.0.1"}}},
+		}
+		tracker := &fakeServiceTracker{tracked: map[string]bool{"default/mysvc": true}}
+		l, svcIndexer, newCh, _, _ := newTrackerTestListener(t, tracker, svcOld, sliceOld)
+		l.createServiceFromSlice(sliceOld)
+		require.Len(t, newCh, 1)
+		<-newCh
+
+		updCh := make(chan ServiceUpdate)
+		l.updService = updCh
+
+		sliceNew := sliceOld.DeepCopy()
+		sliceNew.ResourceVersion = "2"
+		port := int32(80)
+		sliceNew.Ports = []discv1.EndpointPort{{Port: &port}}
+		go l.endpointSliceUpdated(sliceOld, sliceNew)
+		synctest.Wait()
+
+		svcNew := svcOld.DeepCopy()
+		svcNew.Labels[envLabel] = "staging"
+		require.NoError(t, svcIndexer.Update(svcNew))
+		go l.serviceUpdated(svcOld, svcNew)
+
+		first := <-updCh
+		second := <-updCh
+		assert.Same(t, first.New, second.Old, "the second update must replace the service the first one sent")
+		tags, err := second.New.GetTags()
+		require.NoError(t, err)
+		assert.Contains(t, tags, "env:staging")
+		assert.Same(t, second.New, l.endpointsBySlice[sliceOld.UID][0])
+	})
 }

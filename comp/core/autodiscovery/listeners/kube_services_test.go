@@ -13,6 +13,7 @@ import (
 
 	workloadmeta "github.com/DataDog/datadog-agent/comp/core/workloadmeta/def"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 	v1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
@@ -817,6 +818,7 @@ func TestKubeServiceUpdateSendsServiceUpdate(t *testing.T) {
 		},
 	}
 	l.createService(ksvc)
+	require.Len(t, newSvc, 1)
 	created := <-newSvc
 
 	updated := ksvc.DeepCopy()
@@ -826,6 +828,7 @@ func TestKubeServiceUpdateSendsServiceUpdate(t *testing.T) {
 
 	assert.Empty(t, delSvc)
 	assert.Empty(t, newSvc)
+	require.Len(t, updSvc, 1)
 	update := <-updSvc
 	assert.Same(t, created, update.Old)
 	assert.Same(t, l.services[ksvc.UID], update.New)

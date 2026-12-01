@@ -59,6 +59,10 @@ type KubeEndpointSlicesListener struct {
 	m                  sync.RWMutex
 	filterStore        workloadfilter.Component
 	telemetryStore     *telemetry.Store
+
+	// events serializes the callbacks that change the cache, so that the events
+	// they send reach Autodiscovery in the same order as the cache changes.
+	events sync.Mutex
 }
 
 // NewKubeEndpointSlicesListener returns the kube endpointslices implementation of the ServiceListener interface
@@ -116,7 +120,11 @@ func (l *KubeEndpointSlicesListener) Listen(newSvc, delSvc chan<- Service, updSv
 	}
 
 	if l.serviceTracker != nil {
-		l.serviceTracker.NotifyOnChange(l.processServiceUpdate)
+		l.serviceTracker.NotifyOnChange(func(namespace, name string) {
+			l.events.Lock()
+			defer l.events.Unlock()
+			l.processServiceUpdate(namespace, name)
+		})
 	}
 
 	endpointSlices, err := l.endpointSliceLister.List(labels.Everything())
@@ -124,6 +132,8 @@ func (l *KubeEndpointSlicesListener) Listen(newSvc, delSvc chan<- Service, updSv
 		log.Errorf("Cannot list Kubernetes endpointslices: %s", err)
 	}
 
+	l.events.Lock()
+	defer l.events.Unlock()
 	for _, slice := range endpointSlices {
 		l.createServiceFromSlice(slice)
 	}
@@ -134,6 +144,9 @@ func (l *KubeEndpointSlicesListener) Stop() {
 }
 
 func (l *KubeEndpointSlicesListener) endpointSliceAdded(obj interface{}) {
+	l.events.Lock()
+	defer l.events.Unlock()
+
 	slice, ok := obj.(*discv1.EndpointSlice)
 	if !ok {
 		log.Errorf("Expected an *discv1.EndpointSlice type, got: %T", obj)
@@ -143,6 +156,9 @@ func (l *KubeEndpointSlicesListener) endpointSliceAdded(obj interface{}) {
 }
 
 func (l *KubeEndpointSlicesListener) endpointSliceDeleted(obj interface{}) {
+	l.events.Lock()
+	defer l.events.Unlock()
+
 	slice, ok := obj.(*discv1.EndpointSlice)
 	if !ok {
 		// It's possible that we got a DeletedFinalStateUnknown here
@@ -162,6 +178,9 @@ func (l *KubeEndpointSlicesListener) endpointSliceDeleted(obj interface{}) {
 }
 
 func (l *KubeEndpointSlicesListener) endpointSliceUpdated(old, obj interface{}) {
+	l.events.Lock()
+	defer l.events.Unlock()
+
 	slice, ok := obj.(*discv1.EndpointSlice)
 	if !ok {
 		log.Errorf("Expected an *discv1.EndpointSlice type, got: %T", obj)
@@ -189,6 +208,9 @@ func (l *KubeEndpointSlicesListener) endpointSliceUpdated(old, obj interface{}) 
 }
 
 func (l *KubeEndpointSlicesListener) serviceUpdated(old, obj interface{}) {
+	l.events.Lock()
+	defer l.events.Unlock()
+
 	svc, ok := obj.(*v1.Service)
 	if !ok {
 		log.Errorf("Expected a *v1.Service type, got: %T", obj)

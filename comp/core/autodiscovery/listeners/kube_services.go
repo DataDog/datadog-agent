@@ -47,6 +47,10 @@ type KubeServiceListener struct {
 	m                 sync.RWMutex
 	filterStore       workloadfilter.Component
 	telemetryStore    *telemetry.Store
+
+	// events serializes the callbacks that change the cache, so that the events
+	// they send reach Autodiscovery in the same order as the cache changes.
+	events sync.Mutex
 }
 
 // KubeServiceService represents a Kubernetes Service
@@ -126,6 +130,8 @@ func (l *KubeServiceListener) Listen(newSvc, delSvc chan<- Service, updSvc chan<
 	if err != nil {
 		log.Errorf("Cannot list Kubernetes services: %s", err)
 	}
+	l.events.Lock()
+	defer l.events.Unlock()
 	for _, s := range services {
 		l.createService(s)
 	}
@@ -137,6 +143,9 @@ func (l *KubeServiceListener) Stop() {
 }
 
 func (l *KubeServiceListener) added(obj interface{}) {
+	l.events.Lock()
+	defer l.events.Unlock()
+
 	castedObj, ok := obj.(*v1.Service)
 	if !ok {
 		log.Errorf("Expected a *v1.Service type, got: %T", obj)
@@ -146,6 +155,9 @@ func (l *KubeServiceListener) added(obj interface{}) {
 }
 
 func (l *KubeServiceListener) deleted(obj interface{}) {
+	l.events.Lock()
+	defer l.events.Unlock()
+
 	castedObj, ok := obj.(*v1.Service)
 	if !ok {
 		// It's possible that we got a DeletedFinalStateUnknown here
@@ -166,6 +178,9 @@ func (l *KubeServiceListener) deleted(obj interface{}) {
 }
 
 func (l *KubeServiceListener) updated(old, obj interface{}) {
+	l.events.Lock()
+	defer l.events.Unlock()
+
 	// Cast the updated object or return on failure
 	castedObj, ok := obj.(*v1.Service)
 	if !ok {
