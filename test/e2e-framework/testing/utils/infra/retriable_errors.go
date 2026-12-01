@@ -25,6 +25,11 @@ func getKnownErrors() []knownError {
 	// Add here errors that are known to be flakes and that should be retried
 	return []knownError{
 		{
+			errorMessage: `(?s)ManagedCluster.*operation timed out`,
+			retryType:    ReCreate,
+			maxRetry:     stackUpMaxRetry,
+		},
+		{
 			errorMessage: `i\/o timeout`,
 			retryType:    ReCreate,
 			maxRetry:     stackUpMaxRetry,

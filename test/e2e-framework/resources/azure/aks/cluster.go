@@ -125,7 +125,7 @@ func NewCluster(e azure.Environment, name string, kataNodePoolEnabled bool, opts
 			},
 		},
 		Tags: e.ResourcesTags(),
-	}, append(opts, pulumi.DependsOn([]pulumi.Resource{nwcontributorRoleAssignment, managedKubeletIdentityAssignment}))...)
+	}, append(opts, pulumi.DependsOn([]pulumi.Resource{nwcontributorRoleAssignment, managedKubeletIdentityAssignment}), pulumi.Timeouts(&pulumi.CustomTimeouts{Create: "2m"}))...)
 	if err != nil {
 		return nil, pulumi.StringOutput{}, err
 	}
