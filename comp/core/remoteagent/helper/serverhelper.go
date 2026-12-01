@@ -146,10 +146,8 @@ func NewUnimplementedRemoteAgentServer(ipcComp ipc.Component, log log.Component,
 		return handler(srv, stream)
 	}
 
-	// Require mTLS: only connections presenting a certificate signed by the IPC CA
-	// complete the TLS handshake. The Core Agent dials with the IPC certificate,
-	// so it is admitted by construction, and the per-request bearer-token check
-	// becomes redundant.
+	// Authentication is mTLS: connections must present a certificate signed by
+	// the IPC CA, so the per-request bearer-token check is redundant.
 	serverTLSConfig := remoteAgentServer.ipcComp.GetTLSServerConfig()
 	serverTLSConfig.ClientAuth = tls.RequireAndVerifyClientCert
 
