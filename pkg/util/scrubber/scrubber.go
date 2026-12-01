@@ -52,6 +52,10 @@ type Replacer struct {
 	// LastUpdated is the last version when the replacer was updated.
 	// This is used to track when a replacer was last updated to compare with the flare version on the rapid side to decide to apply the replacer or not.
 	LastUpdated *version.Version
+
+	// jsonKey is the key pattern of a replacer built by a matchYAMLKey* helper. Such a replacer also gets a
+	// replacer for the key written in JSON, see matchJSONKey.
+	jsonKey string
 }
 
 func parseVersion(versionString string) *version.Version {

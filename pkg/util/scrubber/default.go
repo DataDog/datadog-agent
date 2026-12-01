@@ -377,7 +377,7 @@ func AddDefaultReplacers(scrubber *Scrubber) {
 	)
 	privateKeyReplacer.LastUpdated = parseVersion("7.76.0")
 
-	for _, replacer := range []Replacer{
+	singleLineReplacers := []Replacer{
 		delaFallbackReplacer,
 		hintedAPIKeyReplacer,
 		hintedAPPKeyReplacer,
@@ -410,7 +410,15 @@ func AddDefaultReplacers(scrubber *Scrubber) {
 		appKeyYaml,
 		additionalEndpointsYaml,
 		privateActionRunnerYaml,
-	} {
+	}
+	// The JSON forms of the key replacers come first, so that they mask a whole JSON value before another
+	// replacer rewrites a part of it, like the API key one adding quotes in an escaped JSON string.
+	for _, replacer := range singleLineReplacers {
+		if replacer.jsonKey != "" {
+			scrubber.AddReplacer(SingleLine, matchJSONKey(replacer.jsonKey, replacer.Hints))
+		}
+	}
+	for _, replacer := range singleLineReplacers {
 		scrubber.AddReplacer(SingleLine, replacer)
 	}
 
@@ -443,6 +451,7 @@ func matchYAMLKeyPart(part string, hints []string, repl []byte) Replacer {
 		YAMLKeyRegex: compileYAMLKeyRegex(part),
 		Hints:        hints,
 		Repl:         repl,
+		jsonKey:      jsonKeyChars + `(?:` + part + `)` + jsonKeyChars,
 	}
 }
 
@@ -452,6 +461,7 @@ func matchYAMLKey(key string, hints []string, repl []byte) Replacer {
 		YAMLKeyRegex: compileYAMLKeyRegex(fmt.Sprintf(`^%s$`, key)),
 		Hints:        hints,
 		Repl:         repl,
+		jsonKey:      `(?:` + key + `)`,
 	}
 }
 
@@ -461,6 +471,7 @@ func matchYAMLKeyEnding(ending string, hints []string, repl []byte) Replacer {
 		YAMLKeyRegex: compileYAMLKeyRegex(fmt.Sprintf(`^.*%s$`, ending)),
 		Hints:        hints,
 		Repl:         repl,
+		jsonKey:      jsonKeyChars + `(?:` + ending + `)`,
 	}
 }
 
@@ -470,7 +481,49 @@ func matchYAMLKeyPrefixSuffix(prefix, suffix string, hints []string, repl []byte
 		YAMLKeyRegex: compileYAMLKeyRegex(fmt.Sprintf(`^%s.*%s$`, prefix, suffix)),
 		Hints:        hints,
 		Repl:         repl,
+		jsonKey:      prefix + jsonKeyChars + suffix,
 	}
+}
+
+// JSON helpers produce the replacer of a YAML helper key written in JSON text, `"key": value`, or in JSON escaped
+// inside a JSON string, `\"key\": value`, like an environment variable that holds a JSON object. The YAML line
+// regexes don't match there, as the key is quoted. The key is matched as a whole, like YAMLKeyRegex does.
+
+// jsonKeyChars matches any part of a JSON key
+const jsonKeyChars = `[^"\\]*`
+
+// jsonValue matches a JSON string, raw or escaped, a number or a boolean. Objects and arrays are left to the
+// replacers of their own keys. In an escaped string, an escaped quote is `\\\"`, an escaped backslash `\\\\`
+// and any other escape `\\n`, while `\"` ends the string.
+const jsonValue = `(?:"(?:[^"\\]|\\.)*"|\\"(?:[^"\\]|\\\\\\\\|\\\\\\"|\\\\[^"\\])*\\"|-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?|true|false)`
+
+func matchJSONKey(key string, hints []string) Replacer {
+	return Replacer{
+		Regex:       regexp.MustCompile(`(?:"(?:` + key + `)"|\\"(?:` + key + `)\\")\s*:\s*` + jsonValue),
+		Hints:       hints,
+		ReplFunc:    maskJSONValue,
+		LastUpdated: parseVersion("7.88.0"),
+	}
+}
+
+// maskJSONValue keeps the key of a matchJSONKey match and replaces its value, quoted like the key
+func maskJSONValue(match []byte) []byte {
+	escaped := match[0] == '\\'
+	start := 1
+	if escaped {
+		start = 2
+	}
+	// a key never holds a quote, so the next quote closes it
+	end := start + bytes.IndexByte(match[start:], '"')
+	value := end + bytes.IndexByte(match[end:], ':') + 1
+	for value < len(match) && (match[value] == ' ' || match[value] == '\t') {
+		value++
+	}
+	masked := append([]byte{}, match[:value]...)
+	if escaped {
+		return append(masked, `\"`+defaultReplacement+`\"`...)
+	}
+	return append(masked, `"`+defaultReplacement+`"`...)
 }
 
 // This only works on a YAML object not on serialized YAML data
@@ -710,11 +763,13 @@ func AddStrippedKeys(strippedKeys []string) {
 			strippedKeys,
 			[]byte(`$1 "********"`),
 		)
-		// We add the new replacer to the default scrubber and to the list of dynamicReplacers so any new
-		// scubber will inherit it.
+		jsonReplacer := matchJSONKey(replacer.jsonKey, replacer.Hints)
+		// We add the new replacers to the default scrubber and to the list of dynamicReplacers so any new
+		// scubber will inherit them.
 		DefaultScrubber.AddReplacer(SingleLine, replacer)
+		DefaultScrubber.AddReplacer(SingleLine, jsonReplacer)
 		dynamicReplacersMutex.Lock()
-		dynamicReplacers = append(dynamicReplacers, replacer)
+		dynamicReplacers = append(dynamicReplacers, replacer, jsonReplacer)
 		dynamicReplacersMutex.Unlock()
 	}
 }
