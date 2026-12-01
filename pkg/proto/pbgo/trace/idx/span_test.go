@@ -65,10 +65,12 @@ func TestUnmarshalStreamingString(t *testing.T) {
 		_, bts, err := UnmarshalStreamingString(bts, strings)
 		require.NoError(t, err)
 		_, _, err = UnmarshalStreamingString(bts, strings)
+		assert.ErrorIs(t, err, ErrDuplicateStreamingString)
 		assert.EqualError(t, err, "duplicate streaming string at index 2 (first seen at index 1)")
 	})
 	t.Run("inline empty string is rejected", func(t *testing.T) {
 		_, _, err := UnmarshalStreamingString(msgp.AppendString(nil, ""), NewStringTable())
+		assert.ErrorIs(t, err, ErrDuplicateStreamingString)
 		assert.EqualError(t, err, "duplicate streaming string at index 1 (first seen at index 0)")
 	})
 }
@@ -496,6 +498,7 @@ func TestUnmarshalSpanUnknownFieldDuplicateString(t *testing.T) {
 	bts = msgp.AppendString(bts, "svc") // unknown field re-sends "svc" inline
 	span := &InternalSpan{Strings: NewStringTable()}
 	_, err := span.UnmarshalMsg(bts)
+	assert.ErrorIs(t, err, ErrDuplicateStreamingString)
 	assert.ErrorContains(t, err, "duplicate streaming string at index 2 (first seen at index 1)")
 }
 

@@ -276,6 +276,7 @@ func TestUnmarshalTracerPayloadStringTable(t *testing.T) {
 			tp := &InternalTracerPayload{Strings: NewStringTable()}
 			_, err := tp.UnmarshalMsg(bts)
 			if tc.wantErr != "" {
+				assert.ErrorIs(t, err, ErrDuplicateStreamingString)
 				assert.ErrorContains(t, err, tc.wantErr)
 				return
 			}

@@ -29,15 +29,16 @@ func TestTracesDropped(t *testing.T) {
 
 	t.Run("tagValues", func(t *testing.T) {
 		assert.Equal(t, map[string]int64{
-			"empty_trace":       0,
-			"payload_too_large": 0,
-			"decoding_error":    1,
-			"foreign_span":      1,
-			"msgp_short_bytes":  0,
-			"trace_id_zero":     1,
-			"span_id_zero":      1,
-			"timeout":           0,
-			"unexpected_eof":    0,
+			"empty_trace":                0,
+			"payload_too_large":          0,
+			"decoding_error":             1,
+			"foreign_span":               1,
+			"msgp_short_bytes":           0,
+			"duplicate_streaming_string": 0,
+			"trace_id_zero":              1,
+			"span_id_zero":               1,
+			"timeout":                    0,
+			"unexpected_eof":             0,
 		}, s.tagValues())
 	})
 

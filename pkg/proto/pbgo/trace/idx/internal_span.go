@@ -17,6 +17,10 @@ import (
 	"github.com/tinylib/msgp/msgp"
 )
 
+// ErrDuplicateStreamingString is returned, wrapped, when a v1 payload sends a string inline that
+// is already in its string table. Callers can match it with errors.Is.
+var ErrDuplicateStreamingString = errors.New("duplicate streaming string")
+
 // StringTable is a table of strings that is used to store the de-duplicated strings in a trace
 // Strings are not garbage collected automatically, they will be compacted and unused strings will be removed when the tracer payload is serialized.
 type StringTable struct {
@@ -89,7 +93,7 @@ func (s *StringTable) addUnchecked(str string) uint32 {
 // rejected, because accepting it would shift every later reference to the wrong string.
 func (s *StringTable) addStreaming(str string) (uint32, error) {
 	if idx, ok := s.lookup[str]; ok {
-		return 0, fmt.Errorf("duplicate streaming string at index %d (first seen at index %d)", len(s.strings), idx)
+		return 0, fmt.Errorf("%w at index %d (first seen at index %d)", ErrDuplicateStreamingString, len(s.strings), idx)
 	}
 	return s.addUnchecked(str), nil
 }
