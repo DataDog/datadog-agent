@@ -440,6 +440,11 @@ func (s *configMacOSSuite) waitForPackageState(applied func(backend.RemoteConfig
 func (s *configMacOSSuite) startConfigExperimentRC(deploymentID string, fileOps []backend.FileOperation, secrets map[string]string) {
 	var encryptedSecrets []encryptedSecret
 	if len(secrets) > 0 {
+		// The key pair is the daemon process's own (pkg/fleet/daemon/daemon.go). An experiment
+		// promoted or stopped just before reports its outcome from the experiment daemon, which the
+		// unit supervisor replaces only once that command has exited: wait for the stable daemon, so
+		// the secrets are sealed for the process that runs the task.
+		s.requireInstallerDaemon(installerDaemonLabel, installerDaemonExperimentLabel)
 		pubKeyRaw, err := base64.StdEncoding.DecodeString(s.readStatus().SecretsPubKey)
 		require.NoError(s.T(), err)
 		require.Len(s.T(), pubKeyRaw, 32, "unexpected secrets public key length")
@@ -493,9 +498,11 @@ func (s *configMacOSSuite) requireFailedOnHost(deploymentID string) {
 			assert.Equal(c, deploymentID, pkg.ExperimentConfigVersion, "the failed experiment should still be reported, for Fleet to stop")
 			assert.NotEqual(c, deploymentID, pkg.RunningConfigVersion, "the stable daemon should report the stable configuration as running")
 		}
+		// The unit supervisor brings the stable Agent jobs back at once, and clears the deadline once
+		// no installer command runs.
+		assert.False(c, s.pathExists(experimentDeadlinePath), "the revert should clear the deadline")
 	}, 90*time.Second, 5*time.Second)
 	require.False(s.T(), s.etcExpResting(), "the failed experiment's configuration should be kept for Fleet's stop")
-	require.False(s.T(), s.pathExists(experimentDeadlinePath), "the revert should clear the deadline")
 }
 
 // stopFailedExperimentRC sends the stop Fleet sends once its health check fails, and checks it
@@ -542,9 +549,10 @@ func (s *configMacOSSuite) stopUnfinishedExperimentRC() {
 		for label, loaded := range s.launchdLabelsLoaded(experimentLabels()...) {
 			assert.False(c, loaded, "%s should be unloaded by the stop", label)
 		}
+		// The unit supervisor removes it last, once the stop command has exited.
+		assert.False(c, s.pathExists("/Library/LaunchDaemons/"+installerDaemonExperimentLabel+".plist"),
+			"the experiment daemon's definition should be removed")
 	}, 30*time.Second, 2*time.Second)
-	require.False(s.T(), s.pathExists("/Library/LaunchDaemons/"+installerDaemonExperimentLabel+".plist"),
-		"the experiment daemon's definition should be removed")
 	require.Equal(s.T(), agentPID, s.jobPID("com.datadoghq.agent"), "the stop must not restart the stable Agent")
 }
 
@@ -841,10 +849,6 @@ func experimentPlistPath(label string) string {
 // experiment Agent exits or the experiment times out.
 const unitSupervisorLabel = "com.datadoghq.supervisor"
 
-// supervisorBusyPath is the unit supervisor's busy marker: launchd keeps the supervisor alive while
-// it exists (KeepAlive PathState in com.datadoghq.supervisor.plist).
-const supervisorBusyPath = "/var/run/com.datadoghq.supervisor.busy"
-
 // supervisorProcessPattern matches the unit supervisor's process.
 const supervisorProcessPattern = "package-command datadog-agent superviseUnits"
 
@@ -943,8 +947,8 @@ func allJobLabels() []string {
 func (s *configMacOSSuite) requireDeadlineArmed(started time.Time) {
 	perms, err := s.Host.GetFilePermissions(experimentDeadlinePath)
 	require.NoError(s.T(), err, "a live experiment should have a deadline")
-	require.Equal(s.T(), [3]string{"644", "root", "wheel"}, [3]string{perms.Mode, perms.Owner, perms.Group},
-		"the deadline should be root:wheel 0644, so the experiment's own account cannot rewrite it")
+	require.Equal(s.T(), [3]string{"600", "root", "wheel"}, [3]string{perms.Mode, perms.Owner, perms.Group},
+		"the deadline should be root:wheel 0600: only root reads it, and the experiment's own account cannot rewrite it")
 
 	deadline, err := time.Parse(time.RFC3339Nano, strings.TrimSpace(s.readFile(experimentDeadlinePath)))
 	require.NoError(s.T(), err, "the deadline should hold an RFC 3339 time")
@@ -1329,9 +1333,9 @@ func (s *configMacOSSuite) agentExpLogLevelRejections() int {
 }
 
 // TestExperimentJobCrashRevertsMacOS covers a crash of any job in a live experiment, with the
-// unit supervisor's failure rule (exitFailsExperiment in
-// pkg/fleet/installer/packages/config_experiment_pids_darwin.go): a crash of any experiment job
-// fails the experiment. Every job goes back to stable, the installer daemon included, no job is
+// unit supervisor's failure rule (checkExperiment in
+// pkg/fleet/installer/packages/unit_supervisor_darwin.go): a crash of any experiment job fails the
+// experiment. Every job goes back to stable, the installer daemon included, no job is
 // relaunched, and the experiment is kept for Fleet's stop, which this test sends itself. Unlike the
 // Linux units, where the other jobs are Restart=on-failure, a crash of a job other than the Agent
 // fails the experiment too. Each subtest crashes a different job:
@@ -1553,11 +1557,9 @@ const installerDaemonPlistPath = "/Library/LaunchDaemons/com.datadoghq.installer
 // Only the stable job set is restarted here, mirroring what launchd starts at boot: the experiment
 // job set and the unit supervisor stay down, and the experiment is left for Fleet's stop to end.
 func (s *configMacOSSuite) killAllServicesSimulatingShutdown() {
-	// The unit supervisor dies with the host: booted out, so launchd does not relaunch it, and so it
-	// does not revert the experiment under the test. Its busy marker goes too, as /var/run is emptied
-	// at boot: launchd keeps the supervisor alive while it exists. Any helper an earlier build left
-	// dies too.
-	_, _ = s.Env().RemoteHost.Execute("sudo rm -f " + supervisorBusyPath)
+	// The unit supervisor dies with the host: booted out, so launchd does not relaunch it while the
+	// deadline exists (KeepAlive PathState), and so it does not revert the experiment under the
+	// test. Any helper an earlier build left dies too.
 	_, _ = s.Env().RemoteHost.Execute("sudo launchctl bootout system/" + unitSupervisorLabel + " || true")
 	_, _ = s.Env().RemoteHost.Execute("sudo pkill -SIGKILL -f '" + detachedProcessPattern + "' || true")
 
@@ -1875,13 +1877,14 @@ func (s *configMacOSSuite) TestStopEdgeCasesMacOS() {
 			return pkg.ExperimentConfigVersion == deploymentID && pkg.RunningConfigVersion == deploymentID
 		}, 60*time.Second), "the experiment daemon should report the experiment as running")
 
-		// Kill the experiment daemon and its stop command as soon as the stop asks the unit
-		// supervisor for the stable jobs, from a background shell on the host, so the kill lands
-		// inside the stop, while the supervisor restores the Agent jobs. The shell gives up without
-		// killing anything after 120 s: a kill that fires later would hit whatever runs then.
+		// Kill the experiment daemon and its stop command as soon as the stop's hook removes the
+		// deadline, which is how it asks the unit supervisor for the stable jobs, from a background
+		// shell on the host, so the kill lands inside the stop, while the supervisor restores the
+		// Agent jobs. The shell gives up without killing anything after 120 s: a kill that fires
+		// later would hit whatever runs then.
 		_, err := s.Env().RemoteHost.Execute(`sudo sh -c 'nohup sh -c "` +
 			`end=\$((\$(date +%s) + 120)); hit=0; ` +
-			`while [ \$(date +%s) -lt \$end ]; do grep -q ^stable ` + unitsTargetPath + ` 2>/dev/null && hit=1 && break; sleep 0.01; done; ` +
+			`while [ \$(date +%s) -lt \$end ]; do [ ! -e ` + experimentDeadlinePath + ` ] && hit=1 && break; sleep 0.01; done; ` +
 			`[ \$hit = 1 ] && pkill -9 -f \"installer remove-config-experiment\"; [ \$hit = 1 ] && launchctl kill SIGKILL system/` + installerDaemonExperimentLabel +
 			`" >/dev/null 2>&1 &'`)
 		require.NoError(s.T(), err)
@@ -1912,7 +1915,8 @@ func (s *configMacOSSuite) TestStopEdgeCasesMacOS() {
 }
 
 // pushStopUntilRequested pushes a stop and waits for its hook to ask the unit supervisor for the
-// stable jobs, re-pushing under a fresh id if it does not, as pushTaskUntil does. A restarted daemon
+// stable jobs, by removing the deadline, re-pushing under a fresh id if it does not, as
+// pushTaskUntil does. A restarted daemon
 // subscribes to UPDATER_TASK only once its first catalog is applied (pkg/fleet/daemon/remote_config.go),
 // and a task already in the Remote Config version it first fetched is not delivered until the next
 // one: the experiment daemon, just swapped in, misses a stop pushed then. pushTaskUntil cannot be
@@ -1921,10 +1925,7 @@ func (s *configMacOSSuite) pushStopUntilRequested() {
 	const attempts, perTry = 3, 25 * time.Second
 	for attempt := 1; attempt <= attempts; attempt++ {
 		s.pushTask("stop_experiment_config", s.currentExpectedState(), nil)
-		requested := func() bool {
-			out, err := s.Env().RemoteHost.Execute("sudo cat " + unitsTargetPath + " 2>/dev/null || true")
-			return err == nil && strings.HasPrefix(strings.TrimSpace(out), "stable ")
-		}
+		requested := func() bool { return !s.pathExists(experimentDeadlinePath) }
 		for end := time.Now().Add(perTry); time.Now().Before(end); time.Sleep(time.Second) {
 			if requested() {
 				return
@@ -1936,15 +1937,13 @@ func (s *configMacOSSuite) pushStopUntilRequested() {
 	require.FailNow(s.T(), "stop_experiment_config: the daemon never ran the stop")
 }
 
-// unitsTargetPath is the unit supervisor's target file, which a hook writes to ask for a change.
-const unitsTargetPath = "/opt/datadog-packages/run/units-target"
-
 // --- Set 7: supervisor revert serialized with installer commands ---------------------------------
 
 const (
 	// installerLockPath is the installer's package database. Every installer command holds an
-	// exclusive flock(2) on it for its whole run, and the unit supervisor takes it before reverting
-	// (failExperiment in pkg/fleet/installer/packages/unit_supervisor_darwin.go).
+	// exclusive flock(2) on it for its whole run, and the unit supervisor takes it before it hands
+	// the installer daemon back and clears the experiment (convergeToStable in
+	// pkg/fleet/installer/packages/unit_supervisor_darwin.go).
 	installerLockPath = "/opt/datadog-packages/packages.db"
 	// installerLockHolderPID and installerLockHeldMarker belong to holdInstallerLock's stand-in
 	// for a running installer command.
@@ -2012,13 +2011,19 @@ func (s *configMacOSSuite) startExperimentAndCrashIt(prefix string) (string, exp
 	return deploymentID, expected, release
 }
 
-// requireExperimentStillDeployed requires, for the whole of window, that the experiment the
-// unit supervisor wants to revert is left in place: its deadline, its directory and its job definitions.
+// requireExperimentStillDeployed requires, for the whole of window, that the part of the experiment
+// the unit supervisor only touches under the installer lock is left in place: its deadline, its
+// directory, and the experiment installer daemon, which may be running the command. The stable
+// Agent jobs are not part of it: the supervisor brings them back at once, so the host is not left
+// without an Agent while the command runs, and it waits for that.
 func (s *configMacOSSuite) requireExperimentStillDeployed(window time.Duration) {
+	require.EventuallyWithT(s.T(), func(c *assert.CollectT) {
+		assert.NotEmpty(c, s.jobPID("com.datadoghq.agent"), "the stable Agent should be back without waiting for the installer command")
+	}, window, time.Second)
 	for end := time.Now().Add(window); time.Now().Before(end); time.Sleep(3 * time.Second) {
-		require.True(s.T(), s.pathExists(experimentDeadlinePath), "the unit supervisor reverted while an installer command held the lock")
+		require.True(s.T(), s.pathExists(experimentDeadlinePath), "the unit supervisor cleared the deadline while an installer command held the lock")
 		require.False(s.T(), s.etcExpResting(), "the unit supervisor discarded the experiment while an installer command held the lock")
-		require.True(s.T(), s.pathExists(experimentPlistPath("com.datadoghq.agent")), "the unit supervisor removed the experiment jobs while an installer command held the lock")
+		require.True(s.T(), s.pathExists(experimentPlistPath(installerDaemonLabel)), "the unit supervisor removed the experiment daemon while an installer command held the lock")
 	}
 }
 
@@ -2040,22 +2045,22 @@ func (s *configMacOSSuite) requireConfigurationIntact(wantLogLevel any) {
 }
 
 // TestSupervisorRevertSerializedWithInstallerMacOS pins the unit supervisor's serialization with
-// installer commands (failExperiment): a revert the supervisor decides on takes the installer lock first, so
-// it never acts on the configuration under a running command. Each subtest crashes the experiment
+// installer commands (convergeToStable): a revert brings the stable Agent jobs back at once, but
+// hands the installer daemon back and clears the experiment only under the installer lock, so it
+// never acts on the configuration under a running command. Each subtest crashes the experiment
 // Agent while the lock is held (startExperimentAndCrashIt):
 //
-//   - waits-for-command: the revert waits for the command's lock instead of acting on the
-//     configuration under it, then goes ahead once the command has finished and the experiment is
-//     still pending;
+//   - waits-for-command: the stable Agent comes back while the command runs, and the rest of the
+//     revert waits for the command's lock, then goes ahead once the command has finished;
 //   - racing-promote: the race the serialization closes, a supervisor revert and a promote of the same
 //     experiment, both pending at once. Without the lock the two could interleave on the
 //     configuration directories -- the revert deleting through a handle on etc-exp while the
 //     promote swaps it into etc -- and leave no copy of either configuration. With it they run one
-//     after the other, and either order is a valid end: the promote first asks for the stable jobs
-//     under the lock, the supervisor sees its target changed and does not revert, and the promoted
-//     configuration is the stable one; the supervisor first puts the jobs back and keeps the
-//     experiment for Fleet's stop (failExperiment), and the promote then promotes it, as on
-//     Linux, whose revert also leaves the experiment configuration in place. Both are left waiting
+//     after the other, and either order is a valid end: the promote takes the lock first, swaps the
+//     configuration and removes the deadline, and the stable jobs run the promoted configuration;
+//     or the supervisor takes it first, clears the experiment's deadline and keeps its
+//     configuration for Fleet's stop, and the promote then promotes it, as on Linux, whose revert
+//     also leaves the experiment configuration in place. Both are left waiting
 //     on the held lock and released together, so either may win. The promote is the installer
 //     command the daemon would run for a promote_experiment_config task, started on the host
 //     directly: the daemon checks the package state before executing a task, and that check waits
