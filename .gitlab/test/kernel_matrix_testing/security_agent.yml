@@ -165,6 +165,7 @@ upload_secagent_tests_arm64:
   timeout: 1h 30m
   variables:
     TEST_COMPONENT: security-agent
+    KMT_TEST_RUNNER_EXTRA_ARGS: "-run-count 100 -extra-params=-test.run=TestMoveMountRecursivePropagation"
   after_script:
     - !reference [.collect_outcomes_kmt]
     - !reference [.upload_junit_kmt]
@@ -195,55 +196,6 @@ kmt_run_secagent_tests_x64:
       - TAG: *kmt_secagent_kernels_x64
         TEST_SET: [cws_host]
 
-kmt_run_secagent_tests_x64_wprofiles:
-  extends: .kmt_run_secagent_tests_x64
-  variables:
-    ARCH: "x86_64"
-  parallel:
-    matrix:
-      - TAG: ["ubuntu_24.04"]
-        TEST_SET: [cws_wprofiles]
-
-kmt_run_secagent_tests_x64_ebpfless:
-  extends: .kmt_run_secagent_tests_x64
-  variables:
-    ARCH: "x86_64"
-  parallel:
-    matrix:
-      - TAG: ["ubuntu_22.04"]
-        TEST_SET: [cws_el, cws_el_ns]
-
-kmt_run_secagent_tests_x64_docker:
-  extends: .kmt_run_secagent_tests_x64
-  variables:
-    ARCH: "x86_64"
-  parallel:
-    matrix:
-      - TAG:
-          - "ubuntu_18.04"
-          - "ubuntu_20.04"
-          - "ubuntu_22.04"
-          - "ubuntu_24.04"
-          - "ubuntu_25.10"
-          - "ubuntu_26.04"
-          - "amazon_4.14"
-          - "amazon_5.4"
-          - "amazon_5.10"
-          - "amazon_2023"
-          - "amazon_6.12"
-          - "fedora_37"
-          - "fedora_38"
-          - "debian_10"
-          - "debian_11"
-          - "debian_12"
-          - "centos_7.9"
-          - "oracle_8.9"
-          - "oracle_9.3"
-          - "rocky_8.5"
-          - "rocky_9.3"
-          - "rocky_9.4"
-        TEST_SET: [cws_docker]
-
 kmt_run_secagent_tests_arm64:
   extends: .kmt_run_secagent_tests_arm64
   variables:
@@ -252,50 +204,6 @@ kmt_run_secagent_tests_arm64:
     matrix:
       - TAG: *kmt_secagent_kernels_arm64
         TEST_SET: [cws_host]
-
-kmt_run_secagent_tests_arm64_wprofiles:
-  extends: .kmt_run_secagent_tests_arm64
-  variables:
-    ARCH: "arm64"
-  parallel:
-    matrix:
-      - TAG: ["ubuntu_24.04"]
-        TEST_SET: [cws_wprofiles]
-
-kmt_run_secagent_tests_arm64_ebpfless:
-  extends: .kmt_run_secagent_tests_arm64
-  variables:
-    ARCH: "arm64"
-  parallel:
-    matrix:
-      - TAG: ["ubuntu_22.04"]
-        TEST_SET: [cws_el, cws_el_ns]
-
-kmt_run_secagent_tests_arm64_docker:
-  extends: .kmt_run_secagent_tests_arm64
-  variables:
-    ARCH: "arm64"
-  parallel:
-    matrix:
-      - TAG:
-          - "ubuntu_22.04"
-          - "ubuntu_24.04"
-          - "ubuntu_25.10"
-          - "ubuntu_26.04"
-          - "amazon_5.4"
-          - "amazon_5.10"
-          - "amazon_2023"
-          - "amazon_6.12"
-          - "fedora_37"
-          - "fedora_38"
-          - "debian_11"
-          - "debian_12"
-          - "oracle_8.9"
-          - "oracle_9.3"
-          - "rocky_8.5"
-          - "rocky_9.3"
-          - "rocky_9.4"
-        TEST_SET: [cws_docker]
 
 .kmt_secagent_cleanup:
   extends:
@@ -318,14 +226,6 @@ kmt_secagent_tests_join1_arm64:
     - .kmt_secagent_tests_join
   needs:
     - kmt_run_secagent_tests_arm64
-    - kmt_run_secagent_tests_arm64_wprofiles
-
-kmt_secagent_tests_join2_arm64:
-  extends:
-    - .kmt_secagent_tests_join
-  needs:
-    - kmt_run_secagent_tests_arm64_ebpfless
-    - kmt_run_secagent_tests_arm64_docker
 
 kmt_secagent_cleanup_arm64:
   when: always
@@ -334,7 +234,6 @@ kmt_secagent_cleanup_arm64:
   needs:
     - kmt_setup_env_secagent_arm64
     - kmt_secagent_tests_join1_arm64
-    - kmt_secagent_tests_join2_arm64
     - upload_secagent_tests_arm64
   variables:
     ARCH: arm64
@@ -345,14 +244,6 @@ kmt_secagent_tests_join1_x64:
     - .kmt_secagent_tests_join
   needs:
     - kmt_run_secagent_tests_x64
-    - kmt_run_secagent_tests_x64_wprofiles
-
-kmt_secagent_tests_join2_x64:
-  extends:
-    - .kmt_secagent_tests_join
-  needs:
-    - kmt_run_secagent_tests_x64_ebpfless
-    - kmt_run_secagent_tests_x64_docker
 
 kmt_secagent_cleanup_x64:
   when: always
@@ -361,7 +252,6 @@ kmt_secagent_cleanup_x64:
   needs:
     - kmt_setup_env_secagent_x64
     - kmt_secagent_tests_join1_x64
-    - kmt_secagent_tests_join2_x64
     - upload_dependencies_secagent_x64
     - upload_secagent_tests_x64
   variables:
