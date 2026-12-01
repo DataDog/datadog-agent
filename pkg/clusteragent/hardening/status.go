@@ -8,7 +8,6 @@
 package hardening
 
 import (
-	"context"
 	"time"
 
 	appsv1 "k8s.io/api/apps/v1"
@@ -24,13 +23,23 @@ type statusKey struct {
 }
 
 // report records one of the Deployment statuses the RFC defines (rejected,
-// applied, rolled_back, degraded, removed, exempted), and sends it when it changed.
+// applied, rolled_back, degraded, removed, exempted) about the containers p
+// marks on d, and sends it when it changed.
 func (c *Controller) report(policy string, d *appsv1.Deployment, status, reason string) {
+	c.reportContainers(policy, d, ParseMarks(d.Spec.Template.Annotations[PoliciesAnnotation])[policy], status, reason)
+}
+
+// reportContainers is report, about containers.
+func (c *Controller) reportContainers(policy string, d *appsv1.Deployment, containers []string, status, reason string) {
 	k := statusKey{policy, key(d)}
+	if e, ok := c.events.deployments[k]; ok && e.DeploymentUID != d.UID {
+		c.forget(k)
+	}
 	if !c.record(k, status, reason) {
 		return
 	}
-	c.events.setDeployment(k, c.deploymentEvent(policy, d, status, reason))
+	now := c.now()
+	c.events.put(k, c.newDeploymentEvent(c.refFor(policy), d, containers, status, reason, now), nil, now)
 }
 
 // setPaused reports the cluster paused for p, or resumed once reason is empty.
@@ -68,15 +77,20 @@ func (c *Controller) clearStatus(policy string, d *appsv1.Deployment) {
 
 func (c *Controller) forget(k statusKey) {
 	delete(c.status, k)
-	delete(c.events.deployments, k)
-	if k.deployment == "" {
-		delete(c.events.pauses, k.policy)
-	}
+	c.events.forget(k)
 }
 
-// setLeft records how many Deployments p has left to harden.
-func (c *Controller) setLeft(p *Policy, n int) {
-	c.events.left[p.ID] = n
+// resetStatuses forgets every status and rejection when this replica is not
+// the leader, so that it checks and reports every Deployment again once it
+// leads: another leader may have changed them meanwhile.
+func (c *Controller) resetStatuses() {
+	if c.lastHeartbeat.IsZero() && len(c.status) == 0 && len(c.rejected) == 0 {
+		return
+	}
+	clear(c.status)
+	clear(c.rejected)
+	c.events.reset()
+	c.lastHeartbeat = time.Time{}
 }
 
 func emit(k statusKey, status string) {
@@ -87,22 +101,26 @@ func emit(k statusKey, status string) {
 	log.Infof("hardening policy %s on %s: %s", k.policy, k.deployment, status)
 }
 
-// heartbeat sends a policy's cluster event when its version or its pause
-// changed. Every heartbeatPeriod, starting with the leader's first pass, it
-// also sends every status again, with those the excluded annotations record,
-// every policy's cluster event and the readiness event, in one go.
-func (c *Controller) heartbeat(ctx context.Context, deployments []*appsv1.Deployment, now time.Time) {
+// heartbeat ends a pass. It sends a policy's cluster event when its version
+// or its pause changed, and the statuses the forwarder refused before. Every
+// heartbeatPeriod, starting with the leader's first pass, it sends every
+// status again, with those the excluded annotations record, and every
+// policy's cluster event. Cluster events go first, so that a burst of
+// statuses cannot crowd them out.
+func (c *Controller) heartbeat(deployments []*appsv1.Deployment, now time.Time) {
+	c.pruneStatuses(deployments)
 	hourly := now.Sub(c.lastHeartbeat) >= heartbeatPeriod
 	if hourly {
 		c.lastHeartbeat = now
-		c.pruneStatuses(deployments)
 		c.restoreExclusions(deployments)
-		c.resendDeployments(now)
-		c.sendReadiness(ctx, now)
 	}
 	c.sendClusterEvents(hourly, now)
-	c.events.logDrops()
-	clear(c.events.fresh)
+	if hourly {
+		c.resendDeployments(now)
+	} else {
+		c.retryUnsent(now)
+	}
+	c.events.endPass()
 }
 
 // pruneStatuses forgets the statuses of Deployments that are gone, and of
@@ -112,15 +130,13 @@ func (c *Controller) pruneStatuses(deployments []*appsv1.Deployment) {
 	for _, d := range deployments {
 		uids[key(d)] = d.UID
 	}
-	listed := map[string]bool{}
-	for _, p := range c.store.Policies() {
-		listed[p.ID] = p.Listed()
-	}
+	listed := c.listedPolicies()
 	for k := range c.status {
-		if !listed[k.policy] || (k.deployment != "" && !c.stillExists(k, uids)) {
+		if listed[k.policy] == nil || (k.deployment != "" && !c.stillExists(k, uids)) {
 			c.forget(k)
 		}
 	}
+	c.pruneSummaries(listed)
 }
 
 // stillExists reports whether k's Deployment is still the one its status is about.
@@ -131,68 +147,25 @@ func (c *Controller) stillExists(k statusKey, uids map[string]types.UID) bool {
 }
 
 func (c *Controller) resendDeployments(now time.Time) {
-	for k, e := range c.events.deployments {
-		if c.events.fresh[k] {
-			continue
+	for k := range c.events.deployments {
+		if !c.events.fresh[k] {
+			c.events.sendKey(k, now)
 		}
-		e.Date = now
-		c.events.send(e)
 	}
 }
 
-// sendClusterEvents sends the cluster event of each policy that lists this
-// cluster, when it is new to this leader, its version or its pause changed,
-// or hourly is set.
-func (c *Controller) sendClusterEvents(hourly bool, now time.Time) {
-	for _, p := range c.store.Policies() {
-		if !p.Listed() {
-			continue
-		}
-		sent, ok := c.events.sent[p.ID]
-		if !hourly && ok && sent == p.rcVersion && !c.events.pending[p.ID] {
-			continue
-		}
-		c.events.send(c.clusterEvent(p, now))
-		c.events.sent[p.ID] = p.rcVersion
-		delete(c.events.pending, p.ID)
-	}
-}
-
-func (c *Controller) clusterEvent(p *Policy, now time.Time) *clusterEvent {
-	statuses := map[string]int{}
-	for k, e := range c.events.deployments {
-		if k.policy == p.ID {
-			statuses[e.Status]++
+func (c *Controller) retryUnsent(now time.Time) {
+	for k := range c.events.unsent {
+		if _, ok := c.events.deployments[k]; ok && !c.events.fresh[k] {
+			c.events.sendKey(k, now)
 		}
 	}
-	reason, paused := c.events.pauses[p.ID]
-	e := &clusterEvent{
-		eventHeader: c.header(eventTypeCluster, now),
-		policyRef:   refTo(p),
-		State:       p.State,
-		Statuses:    statuses,
-		Paused:      paused,
-		PauseReason: reason,
-	}
-	if p.Active() {
-		e.LeftToHarden = c.events.left[p.ID]
-	}
-	if exc, ok := c.store.Exceptions(p.Control, p.MinExceptionsGeneration); ok {
-		e.ExceptionsGeneration = exc.Generation
-	}
-	return e
-}
-
-func (c *Controller) deploymentEvent(policy string, d *appsv1.Deployment, status, reason string) *deploymentEvent {
-	ref := policyRef{PolicyID: policy}
-	if p, ok := c.store.Policy(policy); ok {
-		ref = refTo(p)
-	}
-	containers := ParseMarks(d.Spec.Template.Annotations[PoliciesAnnotation])[policy]
-	return c.newDeploymentEvent(ref, d, containers, status, reason, c.now())
 }
 
 func (c *Controller) newDeploymentEvent(ref policyRef, d *appsv1.Deployment, containers []string, status, reason string, since time.Time) *deploymentEvent {
+	if containers == nil {
+		containers = []string{}
+	}
 	return &deploymentEvent{
 		eventHeader:   c.header(eventTypeDeployment, c.now()),
 		policyRef:     ref,
@@ -208,6 +181,16 @@ func (c *Controller) newDeploymentEvent(ref policyRef, d *appsv1.Deployment, con
 
 func refTo(p *Policy) policyRef {
 	return policyRef{PolicyID: p.ID, PolicyVersion: p.rcVersion, Control: p.Control}
+}
+
+// refFor returns the policy with this id as the current pass reconciles it.
+func (c *Controller) refFor(id string) policyRef {
+	for _, p := range c.events.policies {
+		if p.ID == id {
+			return refTo(p)
+		}
+	}
+	return policyRef{PolicyID: id}
 }
 
 func (c *Controller) header(eventType string, now time.Time) eventHeader {

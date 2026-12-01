@@ -115,7 +115,7 @@ func (suite *EventPlatformForwarderTestSuite) TestWorkloadHardeningPipelineFollo
 	suite.Equal("admission_controller.hardening.forwarder.", desc.endpointsConfigPrefix)
 	suite.Equal("runtime-security-http-intake.logs.", desc.hostnameEndpointPrefix)
 	suite.Equal(laconfig.IntakeTrackType("secinfo"), desc.intakeTrackType)
-	suite.Equal(10000, desc.defaultInputChanSize)
+	suite.Equal(20000, desc.defaultInputChanSize)
 	suite.True(pkgconfigmodel.IsDelaListEndpointsKey(desc.endpointsConfigPrefix + "additional_endpoints"))
 }
 

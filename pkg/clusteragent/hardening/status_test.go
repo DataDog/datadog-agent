@@ -10,7 +10,9 @@ package hardening
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"strings"
 	"testing"
 	"time"
 
@@ -29,14 +31,19 @@ import (
 	"github.com/DataDog/datadog-agent/pkg/version"
 )
 
-// fakeForwarder records the custom attributes of each workload hardening event.
+// fakeForwarder records the custom attributes of each workload hardening
+// event, or refuses every event, as when its input channel is full.
 type fakeForwarder struct {
 	t      *testing.T
 	events []map[string]any
+	refuse bool
 }
 
 func (f *fakeForwarder) SendEventPlatformEvent(m *message.Message, eventType string) error {
 	require.Equal(f.t, eventplatform.EventTypeWorkloadHardening, eventType)
+	if f.refuse {
+		return errors.New("event platform forwarder pipeline channel is full")
+	}
 	var payload struct {
 		Custom map[string]any `json:"custom"`
 	}
@@ -148,7 +155,9 @@ func TestClusterEventOnANewPolicyVersionAndEveryHour(t *testing.T) {
 		"statuses":              map[string]any{},
 		"left_to_harden":        float64(1),
 		"paused":                false,
+		"pause_reason":          "",
 		"exceptions_generation": float64(1),
+		"refused":               "",
 	}, clusters[0], "no Deployment has a status yet")
 	assert.Empty(t, f.ofType(eventTypeDeployment))
 
@@ -166,7 +175,6 @@ func TestClusterEventOnANewPolicyVersionAndEveryHour(t *testing.T) {
 	h.at(testAddedAt.Add(25 * time.Hour))
 	h.reconcile()
 	assert.Len(t, f.ofType(eventTypeCluster), 1, "an hour later")
-	assert.Len(t, f.ofType(eventTypeReadiness), 1)
 }
 
 func TestEveryHourSendsEachStatusAgainButNotThoseOfDeletedDeployments(t *testing.T) {
@@ -201,10 +209,10 @@ func TestReadinessReportsAMissingVerb(t *testing.T) {
 		return true, review, nil
 	})
 	f := withEvents(h)
-	h.reconcile()
+	last := h.c.readinessTick(context.Background(), time.Time{})
 
 	readiness := f.ofType(eventTypeReadiness)
-	require.Len(t, readiness, 1, "sent even when no policy lists the cluster")
+	require.Len(t, readiness, 1, "sent even when no policy lists the cluster, and without the informers")
 	assert.Equal(t, true, readiness[0]["hardening_enabled"])
 	assert.Equal(t, version.AgentVersion, readiness[0]["agent_version"])
 	assert.Equal(t, []any{
@@ -216,10 +224,36 @@ func TestReadinessReportsAMissingVerb(t *testing.T) {
 		permissionAttrs("", "pods", "list", true),
 		permissionAttrs("", "pods", "watch", true),
 	}, readiness[0]["permissions"])
+
+	f.events = nil
+	last = h.c.readinessTick(context.Background(), last)
+	assert.Empty(t, f.events, "not before the hour")
+	h.at(testAddedAt.Add(25 * time.Hour))
+	h.c.readinessTick(context.Background(), last)
+	assert.Len(t, f.ofType(eventTypeReadiness), 1, "an hour later")
+}
+
+func TestReadinessIsSentOnceThisReplicaLeads(t *testing.T) {
+	h := newHarness(t)
+	f := withEvents(h)
+	leading := false
+	h.c.isLeader = func() bool { return leading }
+	last := h.c.readinessTick(context.Background(), time.Time{})
+	assert.Empty(t, f.events, "not the leader")
+
+	leading = true
+	last = h.c.readinessTick(context.Background(), last)
+	assert.Len(t, f.ofType(eventTypeReadiness), 1)
+
+	leading = false
+	last = h.c.readinessTick(context.Background(), last)
+	leading = true
+	h.c.readinessTick(context.Background(), last)
+	assert.Len(t, f.ofType(eventTypeReadiness), 2, "leading again, within the hour")
 }
 
 func permissionAttrs(group, resource, verb string, allowed bool) map[string]any {
-	return map[string]any{"group": group, "resource": resource, "verb": verb, "allowed": allowed}
+	return map[string]any{"group": group, "resource": resource, "verb": verb, "allowed": allowed, "error": ""}
 }
 
 var (
@@ -227,9 +261,10 @@ var (
 	removedAt    = testAddedAt.Add(2 * time.Hour)
 )
 
-// withExclusion returns d with an Exclusion of the policy that an earlier leader recorded.
+// withExclusion returns d with one more Exclusion of the policy, as an earlier leader recorded it.
 func withExclusion(d *appsv1.Deployment, reason string, at time.Time, containers ...string) *appsv1.Deployment {
-	d.Annotations = map[string]string{ExcludedAnnotation: encodeExclusions([]Exclusion{{Policy: "hp-caps", Containers: containers, Reason: reason, At: at}})}
+	exclusions := append(parseExclusions(d.Annotations[ExcludedAnnotation]), Exclusion{Policy: "hp-caps", Containers: containers, Reason: reason, At: at})
+	d.Annotations = map[string]string{ExcludedAnnotation: encodeExclusions(exclusions)}
 	return d
 }
 
@@ -268,6 +303,7 @@ func TestANewLeaderReportsRolledBackAndRemovedFromTheAnnotations(t *testing.T) {
 		"deployment_uid": "uid-a",
 		"containers":     []any{"app"},
 		"status":         "rolled_back",
+		"reason":         "",
 		"since":          rolledBackAt.Format(time.RFC3339),
 	}, deployments["a"])
 	assert.Equal(t, "removed", deployments["b"]["status"])
@@ -350,5 +386,171 @@ func TestANewLeadersFirstPassSendsEachStatusOnce(t *testing.T) {
 	assert.Equal(t, "rolled_back", deployments["a"]["status"])
 	assert.Len(t, deployments, 3)
 	assert.Len(t, f.ofType(eventTypeCluster), 1)
-	assert.Len(t, f.ofType(eventTypeReadiness), 1)
+}
+
+func TestEachExclusionIsReportedButTheDeploymentCountedOnce(t *testing.T) {
+	d := withExclusion(testDeployment("web"), ReasonRolledBack, rolledBackAt, "app")
+	d = withExclusion(d, ReasonRemoved, removedAt, "sidecar")
+	h := newHarness(t, d)
+	f := withEvents(h)
+	setRC(t, h.store, testPolicy(StateEnforce, testAddedAt), testExceptions(""))
+	h.reconcile()
+
+	deployments := f.ofType(eventTypeDeployment)
+	require.Len(t, deployments, 2)
+	assert.Equal(t, []any{"rolled_back", rolledBackAt.Format(time.RFC3339), []any{"app"}},
+		[]any{deployments[0]["status"], deployments[0]["since"], deployments[0]["containers"]})
+	assert.Equal(t, []any{"removed", removedAt.Format(time.RFC3339), []any{"sidecar"}},
+		[]any{deployments[1]["status"], deployments[1]["since"], deployments[1]["containers"]})
+	assert.Equal(t, map[string]any{"removed": float64(1)}, f.ofType(eventTypeCluster)[0]["statuses"])
+
+	f.events = nil
+	h.at(testAddedAt.Add(25 * time.Hour))
+	h.reconcile()
+	assert.Len(t, f.ofType(eventTypeDeployment), 2, "an hour later")
+}
+
+func TestRefusedEventsAreSentAgainOnTheNextPass(t *testing.T) {
+	d := testDeployment("web")
+	d.Spec.Template.Spec.Containers[0].ReadinessProbe = nil
+	h := newHarness(t, d)
+	f := withEvents(h)
+	f.refuse = true
+	setRC(t, h.store, testPolicy(StateEnforce, testAddedAt), testExceptions(""))
+	h.reconcile()
+	require.Empty(t, f.events)
+
+	f.refuse = false
+	h.reconcile()
+	assert.Len(t, f.ofType(eventTypeCluster), 1)
+	assert.Len(t, f.ofType(eventTypeDeployment), 1)
+
+	f.events = nil
+	h.reconcile()
+	assert.Empty(t, f.events, "nothing is left to send again")
+}
+
+func TestARemovalCarriesTheContainersItRemoved(t *testing.T) {
+	d := testDeployment("web")
+	h := newHarness(t, d, replicaSet(d, d.Spec.Template, 1), replicaSet(d, marked(testDeployment("web")).Spec.Template, 2), replicaSet(d, d.Spec.Template, 3))
+	f := withEvents(h)
+	setRC(t, h.store, testPolicy(StateEnforce, testAddedAt), testExceptions(""))
+	h.reconcile()
+
+	deployments := f.ofType(eventTypeDeployment)
+	require.Len(t, deployments, 1)
+	assert.Equal(t, "removed", deployments[0]["status"])
+	assert.Equal(t, []any{"app"}, deployments[0]["containers"])
+}
+
+func TestNothingIsLeftToHardenWhenEveryContainerIsExcluded(t *testing.T) {
+	h := newHarness(t, withExclusion(testDeployment("a"), ReasonRolledBack, rolledBackAt, "app"), testDeployment("b"))
+	h.c.syncWait = time.Hour
+	f := withEvents(h)
+	setRC(t, h.store, testPolicy(StateEnforce, testAddedAt), testExceptions(""))
+	h.reconcile()
+
+	clusters := f.ofType(eventTypeCluster)
+	require.Len(t, clusters, 1)
+	assert.Equal(t, float64(1), clusters[0]["left_to_harden"], "only b")
+	assert.Equal(t, map[string]any{"rolled_back": float64(1)}, clusters[0]["statuses"])
+}
+
+func TestAStoppedPolicyIsNoLongerPaused(t *testing.T) {
+	d := marked(testDeployment("web"))
+	rs := replicaSet(d, d.Spec.Template, 2)
+	h := newHarness(t, d, testDeployment("next"), rs, hardenedPod(rs, restartedAt(testAddedAt.Add(time.Hour))))
+	f := withEvents(h)
+	setRC(t, h.store, testPolicy(StateEnforce, testAddedAt), testExceptions(""))
+	h.reconcile()
+	require.Equal(t, true, f.ofType(eventTypeCluster)[0]["paused"])
+
+	f.events = nil
+	setRCVersion(t, h.store, 2, testPolicy(StateStopped, testAddedAt), testExceptions(""))
+	h.reconcile()
+	clusters := f.ofType(eventTypeCluster)
+	require.Len(t, clusters, 1)
+	assert.Equal(t, "stopped", clusters[0]["state"])
+	assert.Equal(t, false, clusters[0]["paused"])
+}
+
+func TestReportsTheVersionThePassReconciled(t *testing.T) {
+	h := newHarness(t, testDeployment("a"))
+	f := withEvents(h)
+	setRCVersion(t, h.store, 1, testPolicy(StateEnforce, testAddedAt), testExceptions(""))
+	h.client.PrependReactor("patch", "deployments", func(a k8stesting.Action) (bool, runtime.Object, error) {
+		if len(a.(k8stesting.PatchActionImpl).PatchOptions.DryRun) == 0 {
+			setRCVersion(t, h.store, 2, testPolicy(StateEnforce, testAddedAt), testExceptions(""))
+		}
+		return false, nil, nil
+	})
+	h.reconcile()
+	require.Equal(t, []string{"app"}, h.marks("a")["hp-caps"], "the policy at version 2 arrived during the pass")
+	assert.Equal(t, float64(1), f.ofType(eventTypeCluster)[0]["policy_version"])
+
+	f.events = nil
+	h.reconcile()
+	clusters := f.ofType(eventTypeCluster)
+	require.Len(t, clusters, 1)
+	assert.Equal(t, float64(2), clusters[0]["policy_version"])
+}
+
+func TestARecreatedDeploymentGetsItsOwnStatus(t *testing.T) {
+	d := testDeployment("web")
+	d.Spec.Template.Spec.Containers[0].ReadinessProbe = nil
+	h := newHarness(t, d)
+	f := withEvents(h)
+	setRC(t, h.store, testPolicy(StateEnforce, testAddedAt), testExceptions(""))
+	h.reconcile()
+
+	require.NoError(t, h.client.AppsV1().Deployments("shop").Delete(context.Background(), "web", metav1.DeleteOptions{}))
+	recreated := d.DeepCopy()
+	recreated.UID = "uid-web-2"
+	_, err := h.client.AppsV1().Deployments("shop").Create(context.Background(), recreated, metav1.CreateOptions{})
+	require.NoError(t, err)
+	f.events = nil
+	h.reconcile()
+
+	deployments := f.ofType(eventTypeDeployment)
+	require.Len(t, deployments, 1)
+	assert.Equal(t, "uid-web-2", deployments[0]["deployment_uid"])
+	assert.Equal(t, "rejected", deployments[0]["status"])
+}
+
+func TestALeaderThatLeadsAgainReportsAsANewLeader(t *testing.T) {
+	d := testDeployment("web")
+	d.Spec.Template.Spec.Containers[0].ReadinessProbe = nil
+	h := newHarness(t, d)
+	f := withEvents(h)
+	leading := true
+	h.c.isLeader = func() bool { return leading }
+	setRC(t, h.store, testPolicy(StateEnforce, testAddedAt), testExceptions(""))
+	h.reconcile()
+
+	leading = false
+	h.reconcile()
+	leading = true
+	f.events = nil
+	h.at(testAddedAt.Add(24*time.Hour + 20*time.Minute))
+	h.reconcile()
+
+	assert.Len(t, f.ofType(eventTypeDeployment), 1)
+	assert.Len(t, f.ofType(eventTypeCluster), 1)
+}
+
+func TestARefusedPolicyReportsWhyAndKeepsItsCounts(t *testing.T) {
+	d := marked(testDeployment("web"))
+	rs := replicaSet(d, d.Spec.Template, 2)
+	h := newHarness(t, d, testDeployment("next"), rs, hardenedPod(rs, corev1.ContainerStatus{}))
+	f := withEvents(h)
+	refused := strings.Replace(string(testPolicy(StateEnforce, testAddedAt)), `"min_exceptions_generation": 1`, `"min_exceptions_generation": 1, "requires": ["future"]`, 1)
+	setRCVersion(t, h.store, 1, []byte(refused), testExceptions(""))
+	h.reconcile()
+
+	assert.Empty(t, h.marks("next"), "a refused policy marks no new Deployment")
+	clusters := f.ofType(eventTypeCluster)
+	require.Len(t, clusters, 1)
+	assert.Contains(t, clusters[0]["refused"], "future")
+	assert.Equal(t, map[string]any{"applied": float64(1)}, clusters[0]["statuses"])
+	assert.Equal(t, float64(1), clusters[0]["left_to_harden"])
 }

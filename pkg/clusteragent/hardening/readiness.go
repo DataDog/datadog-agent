@@ -36,23 +36,53 @@ type permission struct {
 	Verb     string `json:"verb"`
 	Allowed  bool   `json:"allowed"`
 	// Error is set when the review itself failed, so Allowed says nothing.
-	Error string `json:"error,omitempty"`
+	Error string `json:"error"`
 }
 
-// sendReadiness sends whether the leader has the permissions it needs.
-func (c *Controller) sendReadiness(ctx context.Context, now time.Time) {
+// runReadiness sends the readiness event while this replica leads: as soon
+// as it leads, then every heartbeatPeriod. It runs apart from reconcile,
+// whose informers never sync without the list and watch verbs it checks.
+func (c *Controller) runReadiness(ctx context.Context) {
 	if c.events.Forwarder == nil {
 		return
 	}
+	ticker := time.NewTicker(resyncPeriod)
+	defer ticker.Stop()
+	var last time.Time
+	for {
+		last = c.readinessTick(ctx, last)
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+		}
+	}
+}
+
+// readinessTick sends the readiness event if this replica leads and last,
+// when it last sent one, is a heartbeatPeriod ago. It returns when it last
+// sent one while leading.
+func (c *Controller) readinessTick(ctx context.Context, last time.Time) time.Time {
+	if !c.isLeader() {
+		return time.Time{}
+	}
+	now := c.now()
+	if now.Sub(last) < heartbeatPeriod {
+		return last
+	}
 	permissions := c.permissions(ctx)
 	logMissing(permissions)
-	c.events.send(&readinessEvent{
+	sent := c.events.send(&readinessEvent{
 		eventHeader: c.header(eventTypeReadiness, now),
 		// Only a leader with hardening enabled sends it.
 		HardeningEnabled: true,
 		AgentVersion:     version.AgentVersion,
 		Permissions:      permissions,
 	})
+	if !sent {
+		return last
+	}
+	return now
 }
 
 func (c *Controller) permissions(ctx context.Context) []permission {

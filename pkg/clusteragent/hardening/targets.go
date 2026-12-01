@@ -213,7 +213,7 @@ func (c *Controller) recordRemoval(ctx context.Context, p *Policy, d *appsv1.Dep
 		return err
 	}
 	touched[d.UID] = true
-	c.report(p.ID, d, "removed", "an older ReplicaSet carries the policy but the pod template does not, so a rollback or a deploy tool removed it")
+	c.reportContainers(p.ID, d, containers, "removed", "an older ReplicaSet carries the policy but the pod template does not, so a rollback or a deploy tool removed it")
 	return nil
 }
 

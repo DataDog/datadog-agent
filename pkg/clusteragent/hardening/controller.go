@@ -70,6 +70,7 @@ func Start(ctx context.Context, configsFile, clusterID string, client, informerC
 	c := NewController(client, deployments.Lister(), pods.Lister(), store, isLeader)
 	c.self = selfDeployment()
 	c.events = newStatusEvents(reporting)
+	go c.runReadiness(ctx)
 	synced := []cache.InformerSynced{deployments.Informer().HasSynced, pods.Informer().HasSynced}
 	go func() {
 		factory.Start(ctx.Done())
@@ -161,9 +162,11 @@ func (c *Controller) Run(ctx context.Context) {
 
 func (c *Controller) reconcile(ctx context.Context) {
 	if !c.isLeader() {
+		c.resetStatuses()
 		return
 	}
 	now := c.now()
+	policies := c.snapshotPolicies()
 	deployments, err := c.deployments.List(labels.Everything())
 	if err != nil {
 		log.Warnf("hardening: cannot list Deployments: %v", err)
@@ -177,7 +180,7 @@ func (c *Controller) reconcile(ctx context.Context) {
 			log.Warnf("hardening: %s: will retry: %v", key(d), err)
 		}
 	}
-	for _, p := range c.store.Policies() {
+	for _, p := range policies {
 		if err := c.reconcilePolicy(ctx, p, deployments, touched, now); err != nil {
 			log.Warnf("hardening policy %s: will retry: %v", p.ID, err)
 		}
@@ -185,13 +188,14 @@ func (c *Controller) reconcile(ctx context.Context) {
 			return
 		}
 	}
-	c.heartbeat(ctx, deployments, now)
+	c.heartbeat(deployments, now)
 }
 
 func (c *Controller) reconcilePolicy(ctx context.Context, p *Policy, deployments []*appsv1.Deployment, touched map[types.UID]bool, now time.Time) error {
 	pc := c.pacingFor(p)
 	if !p.Active() {
 		delete(c.firstSeen, p.ID)
+		c.setPaused(p, "")
 		return c.unmarkInactive(ctx, p, pc, deployments, touched, now)
 	}
 	if _, ok := c.firstSeen[p.ID]; !ok {
@@ -217,7 +221,7 @@ func (c *Controller) reconcilePolicy(ctx context.Context, p *Policy, deployments
 			candidates = append(candidates, d)
 		}
 	}
-	c.setLeft(p, len(candidates))
+	c.setProgress(p, exc, candidates)
 	c.settle(p, pc, deployments)
 	if reason := c.markWait(p, pc, exc, &sum, deployments, candidates, now); reason != "" {
 		log.Debugf("hardening policy %s: not marking: %s", p.ID, reason)

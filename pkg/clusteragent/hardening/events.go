@@ -9,6 +9,8 @@ package hardening
 
 import (
 	"encoding/json"
+	"slices"
+	"sync"
 	"time"
 
 	"k8s.io/apimachinery/pkg/types"
@@ -39,7 +41,7 @@ type eventHeader struct {
 	Date        time.Time `json:"date"`
 	ClusterID   string    `json:"cluster_id"`
 	ClusterName string    `json:"cluster_name"`
-	Env         string    `json:"env,omitempty"`
+	Env         string    `json:"env"`
 }
 
 // policyRef identifies the policy config an event is about.
@@ -57,9 +59,9 @@ type deploymentEvent struct {
 	Namespace     string    `json:"namespace"`
 	Deployment    string    `json:"deployment"`
 	DeploymentUID types.UID `json:"deployment_uid"`
-	Containers    []string  `json:"containers,omitempty"`
+	Containers    []string  `json:"containers"`
 	Status        string    `json:"status"`
-	Reason        string    `json:"reason,omitempty"`
+	Reason        string    `json:"reason"`
 	// Since is when the status was recorded. Date is when the event was sent.
 	Since time.Time `json:"since"`
 	// restored is set for a status read back from the excluded annotation.
@@ -75,9 +77,12 @@ type clusterEvent struct {
 	Statuses     map[string]int `json:"statuses"`
 	LeftToHarden int            `json:"left_to_harden"`
 	Paused       bool           `json:"paused"`
-	PauseReason  string         `json:"pause_reason,omitempty"`
+	PauseReason  string         `json:"pause_reason"`
 	// ExceptionsGeneration is the exceptions generation in use, 0 while none is complete.
 	ExceptionsGeneration int64 `json:"exceptions_generation"`
+	// Refused is why this Cluster Agent refuses the policy or its exceptions
+	// generation, so that it marks no new Deployment.
+	Refused string `json:"refused"`
 }
 
 // readinessEvent tells whether the cluster can be added to a policy.
@@ -88,68 +93,125 @@ type readinessEvent struct {
 	Permissions      []permission `json:"permissions"`
 }
 
+// progress is what the leader's last pass over a policy found.
+type progress struct {
+	left       int
+	generation int64
+	refused    string
+}
+
 // statusEvents sends the leader's status events, and holds what it sends again every hour.
 type statusEvents struct {
 	Reporting
+	// policies is the snapshot of the policies the current pass reconciles.
+	policies []*Policy
 	// deployments holds the last event of each Deployment status.
 	deployments map[statusKey]*deploymentEvent
+	// history holds the older Exclusions of a restored status, sent with it.
+	history map[statusKey][]*deploymentEvent
 	// fresh holds the Deployment statuses sent during the current pass.
 	fresh map[statusKey]bool
+	// unsent holds the Deployment statuses the forwarder refused, to send again.
+	unsent map[statusKey]bool
 	// pauses maps each paused policy to the pause's reason.
-	pauses map[string]string
-	// left maps a policy to its Deployments left to harden, as of its last pass.
-	left map[string]int
+	pauses   map[string]string
+	progress map[string]progress
 	// sent maps a policy to the version its last cluster event carried.
 	sent map[string]uint64
 	// pending holds the policies whose pause changed since their last cluster event.
 	pending map[string]bool
-	// dropped counts the events the forwarder refused since they were last logged.
+
+	// mu guards the drop count, which the readiness loop updates too.
+	mu      sync.Mutex
 	dropped int
 	lastErr error
 }
 
 func newStatusEvents(r Reporting) *statusEvents {
-	return &statusEvents{
-		Reporting:   r,
-		deployments: map[statusKey]*deploymentEvent{},
-		fresh:       map[statusKey]bool{},
-		pauses:      map[string]string{},
-		left:        map[string]int{},
-		sent:        map[string]uint64{},
-		pending:     map[string]bool{},
-	}
+	e := &statusEvents{Reporting: r}
+	e.reset()
+	return e
 }
 
-// send queues an event without blocking: a slow intake must not hold up
-// reconcile, and the leader sends every status again within the hour.
-func (e *statusEvents) send(event any) {
+// reset forgets every status, as a new leader starts without any.
+func (e *statusEvents) reset() {
+	e.policies = nil
+	e.deployments = map[statusKey]*deploymentEvent{}
+	e.history = map[statusKey][]*deploymentEvent{}
+	e.fresh = map[statusKey]bool{}
+	e.unsent = map[statusKey]bool{}
+	e.pauses = map[string]string{}
+	e.progress = map[string]progress{}
+	e.sent = map[string]uint64{}
+	e.pending = map[string]bool{}
+}
+
+// send queues an event without blocking, and reports whether the forwarder
+// took it: a slow intake must not hold up reconcile.
+func (e *statusEvents) send(event any) bool {
 	if e.Forwarder == nil {
-		return
+		return true
 	}
 	// Event Platform keeps an event's attributes under custom.
 	payload, err := json.Marshal(map[string]any{"custom": event})
 	if err != nil {
 		log.Warnf("hardening: cannot encode a status event: %v", err)
-		return
+		return true
 	}
-	if err := e.Forwarder.SendEventPlatformEvent(message.NewMessage(payload, nil, "", 0), eventplatform.EventTypeWorkloadHardening); err != nil {
+	err = e.Forwarder.SendEventPlatformEvent(message.NewMessage(payload, nil, "", 0), eventplatform.EventTypeWorkloadHardening)
+	if err != nil {
+		e.mu.Lock()
 		e.dropped++
 		e.lastErr = err
+		e.mu.Unlock()
+	}
+	return err == nil
+}
+
+// put records k's status, with the older Exclusions of a restored one, and sends them.
+func (e *statusEvents) put(k statusKey, status *deploymentEvent, history []*deploymentEvent, now time.Time) {
+	e.deployments[k] = status
+	if len(history) > 0 {
+		e.history[k] = history
+	} else {
+		delete(e.history, k)
+	}
+	e.fresh[k] = true
+	e.sendKey(k, now)
+}
+
+// sendKey sends k's events, and keeps k to send again if the forwarder refused one.
+func (e *statusEvents) sendKey(k statusKey, now time.Time) {
+	ok := true
+	for _, event := range append(slices.Clone(e.history[k]), e.deployments[k]) {
+		event.Date = now
+		ok = e.send(event) && ok
+	}
+	if ok {
+		delete(e.unsent, k)
+	} else {
+		e.unsent[k] = true
 	}
 }
 
-// setDeployment records and sends k's new status.
-func (e *statusEvents) setDeployment(k statusKey, event *deploymentEvent) {
-	e.deployments[k] = event
-	e.fresh[k] = true
-	e.send(event)
+func (e *statusEvents) forget(k statusKey) {
+	delete(e.deployments, k)
+	delete(e.history, k)
+	delete(e.unsent, k)
+	if k.deployment == "" {
+		delete(e.pauses, k.policy)
+	}
 }
 
-func (e *statusEvents) logDrops() {
+// endPass logs the events the forwarder refused during the pass.
+func (e *statusEvents) endPass() {
+	clear(e.fresh)
+	e.mu.Lock()
+	defer e.mu.Unlock()
 	if e.dropped == 0 {
 		return
 	}
-	log.Warnf("hardening: dropped %d status events: %v", e.dropped, e.lastErr)
+	log.Warnf("hardening: the forwarder refused %d status events, which will be sent again: %v", e.dropped, e.lastErr)
 	e.dropped, e.lastErr = 0, nil
 }
 

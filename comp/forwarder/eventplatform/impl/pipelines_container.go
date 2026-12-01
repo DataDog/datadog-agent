@@ -75,9 +75,9 @@ const (
 	hardeningIntakeTrackType        = "secinfo"
 	hardeningHostnameEndpointPrefix = "runtime-security-http-intake.logs."
 	hardeningEndpointsConfigPrefix  = "admission_controller.hardening.forwarder."
-	// hardeningInputChanSize holds a large cluster's hourly status events,
-	// which the Cluster Agent's leader sends at once.
-	hardeningInputChanSize = 10000
+	// hardeningInputChanSize holds the hourly status events that the leader of
+	// a large cluster (about 4,000 Deployments, 3 policies) sends at once.
+	hardeningInputChanSize = 20000
 )
 
 func hardeningPipeline() passthroughPipelineDesc {
