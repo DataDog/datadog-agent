@@ -6,13 +6,16 @@
 package oidc
 
 // Port of datadog-api-client-go auth/oidc at b22cc4f8, so binaries don't link its HTTP client; replace once its scope check is a stdlib-only package.
+// Unlike b22cc4f8, a null claim counts as absent and an out-of-range exp is refused by name; upstream should match.
 
 import (
+	"bytes"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"os"
 	"strings"
 	"time"
@@ -23,6 +26,8 @@ import (
 const (
 	audiencePrefix = "datadog/"
 	maxTokenSize   = 64 * 1024
+	// 9999-12-31T23:59:59Z; bounds exp so its int64 conversion is well defined.
+	maxNumericDate = 253402300799
 )
 
 // TokenScopeError reports why a workload token was refused before contacting Datadog.
@@ -138,6 +143,9 @@ func checkDatadogScoped(token, orgUUID string, now time.Time) error {
 	if claims.Expiry == nil {
 		return &TokenScopeError{Reason: "no exp claim"}
 	}
+	if math.Abs(*claims.Expiry) > maxNumericDate {
+		return &TokenScopeError{Reason: "exp is out of range"}
+	}
 	if expiry := time.Unix(int64(*claims.Expiry), 0); !now.Before(expiry) {
 		return &TokenScopeError{Reason: "token expired at " + expiry.UTC().Format(time.RFC3339)}
 	}
@@ -159,22 +167,31 @@ func decodeClaims(token string) (*scopeClaims, error) {
 		return nil, errors.New("JWT payload is not a JSON object")
 	}
 	var claims scopeClaims
-	if value, ok := raw["aud"]; ok {
+	if value, ok := claim(raw, "aud"); ok {
 		if err := json.Unmarshal(value, &claims.Audience); err != nil {
 			return nil, err
 		}
 	}
-	if value, ok := raw["exp"]; ok {
+	if value, ok := claim(raw, "exp"); ok {
 		var expiry float64
 		if err := json.Unmarshal(value, &expiry); err != nil {
 			return nil, errors.New("exp is not a number")
 		}
 		claims.Expiry = &expiry
 	}
-	if value, ok := raw["dd_org_uuid"]; ok {
+	if value, ok := claim(raw, "dd_org_uuid"); ok {
 		if err := json.Unmarshal(value, &claims.OrgUUID); err != nil {
 			return nil, errors.New("dd_org_uuid is not a string")
 		}
 	}
 	return &claims, nil
+}
+
+// claim treats null as absent, since decoding null into a Go value is a silent no-op.
+func claim(raw map[string]json.RawMessage, name string) (json.RawMessage, bool) {
+	value, ok := raw[name]
+	if !ok || bytes.Equal(value, []byte("null")) {
+		return nil, false
+	}
+	return value, true
 }
