@@ -52,7 +52,7 @@ Cloud detector requirements vary by provider. See the [OpenTelemetry resource de
 
 ## Collector health metrics
 
-Health metrics are not sent to Datadog by default because they can incur additional charges. _Health metrics currently incur Infrastructure Monitoring and custom metric billing._ See [host billing](https://docs.datadoghq.com/account_management/billing/#hosts), [custom metrics billing](https://docs.datadoghq.com/account_management/billing/custom_metrics/), and [usage details](https://docs.datadoghq.com/account_management/plan_and_usage/usage_details/).
+Health metrics are not sent to Datadog by default because they can incur additional charges such as Infrastructure Monitoring and custom metric billing. See [host billing](https://docs.datadoghq.com/account_management/billing/#hosts), [custom metrics billing](https://docs.datadoghq.com/account_management/billing/custom_metrics/), and [usage details](https://docs.datadoghq.com/account_management/plan_and_usage/usage_details/).
 
 If you're still looking to enable them, set Collector metrics level to `normal`:
 
