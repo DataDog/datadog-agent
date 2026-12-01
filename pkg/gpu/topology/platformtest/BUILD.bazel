@@ -5,11 +5,13 @@ go_library(
     name = "platformtest",
     srcs = [
         "builder.go",
+        "bundle.go",
         "hgx_h100.go",
         "nvml.go",
         "platform.go",
         "registry.go",
         "replay.go",
+        "returns.go",
         "tree.go",
     ],
     importpath = "github.com/DataDog/datadog-agent/pkg/gpu/topology/platformtest",
@@ -39,7 +41,15 @@ go_library(
 
 dd_agent_go_test(
     name = "platformtest_test",
-    srcs = ["platformtest_test.go"],
+    srcs = [
+        "bundle_test.go",
+        "platformtest_test.go",
+    ],
+    # Every testdata file, so the capture guard sees what would be committed.
+    data = glob(
+        ["**/testdata/**"],
+        allow_empty = True,
+    ),
     embed = [":platformtest"],
     gotags_sets = [["nvml"]],
     include_default = False,
