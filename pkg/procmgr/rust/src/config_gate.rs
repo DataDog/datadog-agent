@@ -600,7 +600,7 @@ impl YamlCache {
 
     /// Whether `key` is explicitly set by fleet policy, env, or the gated file.
     ///
-    /// Mirrors Go `IsConfigured`, used for the NPM back-compat in `adjust.go` and the legacy OOM
+    /// Mirrors Go `IsConfigured`, used for NPM back-compat in `adjust.go` and the legacy OOM
     /// key in `adjust_oom_kill.go`.
     pub(super) fn is_configured(
         &mut self,
@@ -1667,8 +1667,7 @@ process_config:
         }
     }
 
-    /// `adjust_oom_kill.go`: the legacy `enable_oom_kill` key wins over `oom_kill.enabled` once
-    /// it is configured, from YAML or the environment. A valueless key is not configured.
+    /// `adjust_oom_kill.go`: `enable_oom_kill` wins over `oom_kill.enabled` once configured.
     #[test]
     fn legacy_oom_kill_key_decides_when_configured() {
         const LEGACY_ENV: &str = "DD_SYSTEM_PROBE_CONFIG_ENABLE_OOM_KILL";
@@ -1698,6 +1697,12 @@ process_config:
                 Some(("DD_OOM_KILL_ENABLED", "true")),
                 false,
             ),
+            (
+                "oom_kill:\n  enabled: false\n",
+                Some((LEGACY_ENV, "true")),
+                true,
+            ),
+            ("oom_kill:\n  enabled: true\n", Some((LEGACY_ENV, "")), true),
         ] {
             let fx = Gate::new();
             let agent = fx.agent(ALL_PROCESS_GATES_OFF);
@@ -1711,6 +1716,31 @@ process_config:
                 "legacy OOM key for:\n{body}\nenv: {env:?}"
             );
         }
+    }
+
+    /// A fleet `oom_kill.enabled` does not override a local legacy key.
+    #[test]
+    fn fleet_oom_kill_does_not_beat_local_legacy_key() {
+        let fx = Gate::new();
+        fx.fleet(SYSPROBE_POLICY, "oom_kill:\n  enabled: true\n");
+        let agent = fx.agent(ALL_PROCESS_GATES_OFF);
+        let sysprobe = fx.sysprobe(
+            "discovery:\n  enabled: false\nsystem_probe_config:\n  enable_oom_kill: false\n",
+        );
+        assert!(!fx.process_and_sysprobe_gate(&agent, &sysprobe));
+    }
+
+    /// A fleet legacy `enable_oom_kill: false` closes the gate over a local `oom_kill.enabled`.
+    #[test]
+    fn fleet_legacy_oom_kill_key_decides_over_local_module_key() {
+        let fx = Gate::new();
+        fx.fleet(
+            SYSPROBE_POLICY,
+            "system_probe_config:\n  enable_oom_kill: false\n",
+        );
+        let agent = fx.agent(ALL_PROCESS_GATES_OFF);
+        let sysprobe = fx.sysprobe("discovery:\n  enabled: false\noom_kill:\n  enabled: true\n");
+        assert!(!fx.process_and_sysprobe_gate(&agent, &sysprobe));
     }
 
     #[test]

@@ -11,8 +11,7 @@
 //! `system_probe_config.enabled` to whether any module ended up enabled, plus the
 //! adjustments in `pkg/system-probe/config/adjust.go` (NPM back-compat),
 //! `adjust_npm.go` (the sk tracer clears USM), `adjust_discovery.go` (discovery
-//! service map conflicts) and `adjust_oom_kill.go` (the legacy `enable_oom_kill` key wins when
-//! configured).
+//! service map conflicts) and `adjust_oom_kill.go`.
 //!
 //! **When module enablement changes in Go, update [`derived_enabled`].**
 //!
@@ -84,7 +83,7 @@ pub(super) fn derived_enabled(sysprobe_path: &str, yaml: &mut YamlCache, os: Hos
         return true;
     }
 
-    // TCPQueueLengthTracerModule, OOMKillProbeModule. The legacy key wins when configured.
+    // TCPQueueLengthTracerModule, OOMKillProbeModule
     let oom_kill_enabled = if cfg.sysprobe_is_configured("system_probe_config.enable_oom_kill") {
         cfg.sysprobe_bool("system_probe_config.enable_oom_kill")
     } else {

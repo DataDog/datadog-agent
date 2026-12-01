@@ -172,9 +172,8 @@ fn agent_service_env_var(name: &str) -> Option<String> {
     crate::platform::agent_service_env_var(name)
 }
 
-/// Gate inputs that [`ENV_BINDINGS`] does not cover and that tests set: the generated names for
-/// gate and system-probe module settings, the fleet policy directory, the ECS Fargate probe, and
-/// `DD_CONF_DIR`.
+/// Gate inputs that [`ENV_BINDINGS`] does not cover: generated names, the fleet policy
+/// directory, the ECS Fargate probe, and `DD_CONF_DIR`.
 #[cfg(any(test, feature = "test-helpers"))]
 const UNBOUND_GATE_ENV_VARS: &[&str] = &[
     "DD_DISCOVERY_ENABLED",
@@ -193,15 +192,15 @@ const UNBOUND_GATE_ENV_VARS: &[&str] = &[
     "AWS_EXECUTION_ENV",
 ];
 
-/// Every environment variable that can influence gate resolution, for harnesses that
+/// Environment variables that influence gate resolution, for harnesses that
 /// need a hermetic daemon.
 ///
 /// Derived from [`ENV_BINDINGS`] rather than hardcoded, so adding a binding covers it
 /// here too. A harness that misses one gets a gate flipped by the runner's environment,
 /// which surfaces as a test failing on one machine only.
 ///
-/// Other system-probe module settings are not listed. Add one to `UNBOUND_GATE_ENV_VARS` when a
-/// test sets its generated name.
+/// System-probe module settings read through generated names (for example `DD_PING_ENABLED`)
+/// are not derived automatically. Add one to `UNBOUND_GATE_ENV_VARS` when a test sets it.
 #[cfg(any(test, feature = "test-helpers"))]
 pub fn gate_env_var_names() -> Vec<String> {
     ENV_BINDINGS
