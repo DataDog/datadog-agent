@@ -296,7 +296,7 @@ func (s *npCollectorImpl) getVPCSubnets() ([]netip.Prefix, error) {
 	return vpcSubnets, nil
 }
 
-func (s *npCollectorImpl) ScheduleNetworkPathTests(sourceHostname string, conns iter.Seq[npmodel.NetworkPathConnection]) []model.NetworkPath {
+func (s *npCollectorImpl) ScheduleNetworkPathTests(sourceHostname string, connCount int, conns iter.Seq[npmodel.NetworkPathConnection]) []model.NetworkPath {
 	if !s.collectorConfigs.connectionsMonitoringEnabled && !s.collectorConfigs.basicModeEnabled() {
 		return nil
 	}
@@ -304,17 +304,17 @@ func (s *npCollectorImpl) ScheduleNetworkPathTests(sourceHostname string, conns 
 	// Standard Dynamic Tests take complete precedence when both modes are
 	// configured; basic is a fallback and must not schedule duplicate paths.
 	basicMode := !s.collectorConfigs.connectionsMonitoringEnabled
-	return s.scheduleNetworkPathTests(payload.PathOriginNetworkTraffic, sourceHostname, conns, basicMode)
+	return s.scheduleNetworkPathTests(payload.PathOriginNetworkTraffic, sourceHostname, connCount, conns, basicMode)
 }
 
 func (s *npCollectorImpl) ScheduleNetflowPathTests(conns iter.Seq[npmodel.NetworkPathConnection]) {
 	if !s.collectorConfigs.netflowMonitoringEnabled {
 		return
 	}
-	s.scheduleNetworkPathTests(payload.PathOriginNetflow, "", conns, false)
+	s.scheduleNetworkPathTests(payload.PathOriginNetflow, "", 0, conns, false)
 }
 
-func (s *npCollectorImpl) scheduleNetworkPathTests(origin payload.PathOrigin, sourceHostname string, conns iter.Seq[npmodel.NetworkPathConnection], basicMode bool) []model.NetworkPath {
+func (s *npCollectorImpl) scheduleNetworkPathTests(origin payload.PathOrigin, sourceHostname string, connCount int, conns iter.Seq[npmodel.NetworkPathConnection], basicMode bool) []model.NetworkPath {
 	var vpcSubnets []netip.Prefix
 	if origin == payload.PathOriginNetworkTraffic {
 		var err error
@@ -333,15 +333,15 @@ func (s *npCollectorImpl) scheduleNetworkPathTests(origin payload.PathOrigin, so
 		// known and accepted limitation of the best-effort basic selector.
 		s.flushBasicPaths(startTime)
 	}
-	connCount := 0
-	var networkPaths []model.NetworkPath
+	connsReceived := 0
+	networkPaths := make([]model.NetworkPath, 0, connCount)
 	for conn := range conns {
-		connCount++
-		var networkPath *model.NetworkPath
+		connsReceived++
+		networkPathIdx := 0
 		// Only CNM uses the return value; netflow drops it, so it builds nothing.
 		if origin == payload.PathOriginNetworkTraffic {
 			networkPaths = append(networkPaths, model.NetworkPath{})
-			networkPath = &networkPaths[len(networkPaths)-1]
+			networkPathIdx = len(networkPaths) - 1
 		}
 
 		evaluation := s.evaluateNetworkPathForConn(conn, origin, vpcSubnets)
@@ -359,8 +359,8 @@ func (s *npCollectorImpl) scheduleNetworkPathTests(origin payload.PathOrigin, so
 		pathtest.CorrelationKey = pathtest.MakeCorrelationKey(sourceHostname)
 
 		if origin == payload.PathOriginNetworkTraffic {
-			networkPath.TestEligible = true
-			networkPath.CorrelationKey = pathtest.CorrelationKey
+			networkPaths[networkPathIdx].TestEligible = true
+			networkPaths[networkPathIdx].CorrelationKey = pathtest.CorrelationKey
 		}
 
 		// Filtering and basic ranking are separate steps: filtering determines
@@ -378,7 +378,7 @@ func (s *npCollectorImpl) scheduleNetworkPathTests(origin payload.PathOrigin, so
 			s.logger.Errorf("Error scheduling pathtests: %s", err)
 		}
 	}
-	_ = s.statsdClient.Count(common.NetworkPathCollectorMetricPrefix+"schedule.conns_received", int64(connCount), []string{}, 1)
+	_ = s.statsdClient.Count(common.NetworkPathCollectorMetricPrefix+"schedule.conns_received", int64(connsReceived), []string{}, 1)
 	_ = s.statsdClient.Gauge(common.NetworkPathCollectorMetricPrefix+"schedule.duration", s.TimeNowFn().Sub(startTime).Seconds(), nil, 1)
 	return networkPaths
 }

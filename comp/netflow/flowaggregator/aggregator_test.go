@@ -57,7 +57,7 @@ type capturingNPCollector struct {
 	netflowConns        []npmodel.NetworkPathConnection
 }
 
-func (c *capturingNPCollector) ScheduleNetworkPathTests(_ string, conns iter.Seq[npmodel.NetworkPathConnection]) []model.NetworkPath {
+func (c *capturingNPCollector) ScheduleNetworkPathTests(_ string, _ int, conns iter.Seq[npmodel.NetworkPathConnection]) []model.NetworkPath {
 	for conn := range conns {
 		c.networkTrafficConns = append(c.networkTrafficConns, conn)
 	}
