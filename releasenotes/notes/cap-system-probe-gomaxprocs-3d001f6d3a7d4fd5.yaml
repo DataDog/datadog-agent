@@ -8,5 +8,4 @@ enhancements:
     the number of host CPUs, which wasted CPU on very large hosts through Go runtime
     and garbage-collection overhead. Set the value to 0 to disable the cap. The setting
     has no effect when a CPU limit is set or the GOMAXPROCS environment variable is
-    set, and it is not applied on Windows, where system-probe runs as a service
-    without this setup.
+    set. When system-probe runs as a Windows service, this setting is not applied.

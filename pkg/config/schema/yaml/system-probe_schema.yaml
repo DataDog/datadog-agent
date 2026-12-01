@@ -449,8 +449,8 @@ properties:
           CPU limit, GOMAXPROCS defaults to the number of host CPUs, which can
           waste CPU on very large hosts. Set to 0 to disable this cap. This setting
           has no effect when a CPU limit is set or the GOMAXPROCS environment
-          variable is set. On Windows, system-probe runs as a service that does
-          not apply this setting.
+          variable is set. When system-probe runs as a Windows service, this
+          setting is not applied.
       max_tracked_connections:
         node_type: setting
         type: integer
