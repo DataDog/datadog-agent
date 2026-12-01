@@ -34,6 +34,7 @@ dd_agent_go_test(
         "processing_rules_ottl_functions_test.go",
         "processing_rules_ottl_mask_test.go",
         "processing_rules_ottl_test.go",
+        "set_double_test.go",
     ],
     embed = [":ottl"],
     gotags_sets = [["otlp"]],

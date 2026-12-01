@@ -11,6 +11,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
+	"strconv"
 	"strings"
 	"sync"
 	"unicode/utf8"
@@ -446,7 +448,18 @@ func (c *OTTLContext) ottlJSONValueAt(value *fastjson.Value, nested bool) (any, 
 		if !nested && !strings.ContainsAny(value.String(), ".eE") {
 			return nil, errors.New("JSON integer exceeds the OTTL int64 range")
 		}
-		return value.Float64()
+		// fastjson's Float64 uses an approximate parser (3e-1 != 0.3) and turns
+		// overflow into +Inf. Parse the raw text exactly and reject overflow.
+		f, err := strconv.ParseFloat(value.String(), 64)
+		if math.IsInf(f, 0) && nested {
+			// Inside a parent read as a whole, an unrelated huge number must
+			// not fail the read; it reads as ±Inf, as integers read as doubles.
+			return f, nil
+		}
+		if err != nil || math.IsInf(f, 0) {
+			return nil, errors.New("JSON number is outside the OTTL double range")
+		}
+		return f, nil
 	case fastjson.TypeArray:
 		array, _ := value.Array()
 		result := make([]any, len(array))
