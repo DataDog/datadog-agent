@@ -8,11 +8,14 @@
 package ottl
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
+	"strconv"
 	"strings"
 	"sync"
+	"unicode/utf8"
 
 	upstreamottl "github.com/open-telemetry/opentelemetry-collector-contrib/pkg/ottl"
 	"github.com/valyala/fastjson"
@@ -89,17 +92,74 @@ func (c *OTTLContext) Reset(content []byte) {
 func (c *OTTLContext) attributes() (*fastjson.Value, error) {
 	if !c.parsed {
 		c.parsed = true
+		if !utf8.Valid(c.content) {
+			// Logs often carry Latin-1 or truncated bytes. The encoder replaces
+			// them with U+FFFD before intake anyway, so do it here rather than
+			// dropping a masked message. The parser keeps references into this
+			// buffer, so it must stay the context's content.
+			c.content = bytes.ToValidUTF8(c.content, []byte("\uFFFD"))
+			c.body = ""
+			c.bodySet = false
+		}
 		c.root, c.parseErr = c.parser.ParseBytes(c.content)
 		if c.parseErr == nil {
 			// ParseBytes deliberately accepts malformed escapes and some non-JSON
 			// numbers. Validate before a predicate can decide to drop a message.
 			c.parseErr = fastjson.ValidateBytes(c.content)
 		}
+		if c.parseErr == nil {
+			// The grammar check accepts unpaired surrogate escapes. fastjson
+			// decodes those to U+FFFD, which merges distinct keys and can drop
+			// fields when the object is re-serialized.
+			c.parseErr = ottlCheckUnicode(c.content)
+		}
 		if c.parseErr == nil && c.root.Type() != fastjson.TypeObject {
 			c.parseErr = errors.New("OTTL attributes require a JSON object")
 		}
 	}
 	return c.root, c.parseErr
+}
+
+// ottlCheckUnicode rejects a \uD800-\uDFFF escape that is not part of a
+// high+low pair. Raw bytes are already valid UTF-8 (see attributes).
+// The content has already passed JSON validation, so a backslash always starts
+// a valid escape; skipping two bytes steps over escaped backslashes.
+func ottlCheckUnicode(content []byte) error {
+	for i := 0; i < len(content); i++ {
+		if content[i] != '\\' {
+			continue
+		}
+		if i+1 < len(content) && content[i+1] != 'u' {
+			i++
+			continue
+		}
+		r, ok := ottlHexEscape(content, i)
+		if !ok {
+			continue
+		}
+		switch {
+		case r >= 0xDC00 && r <= 0xDFFF:
+			return errors.New("OTTL attributes contain an unpaired surrogate escape")
+		case r >= 0xD800 && r <= 0xDBFF:
+			low, ok := ottlHexEscape(content, i+6)
+			if !ok || low < 0xDC00 || low > 0xDFFF {
+				return errors.New("OTTL attributes contain an unpaired surrogate escape")
+			}
+			i += 11
+		default:
+			i += 5
+		}
+	}
+	return nil
+}
+
+// ottlHexEscape decodes a \uXXXX escape at content[i:].
+func ottlHexEscape(content []byte, i int) (rune, bool) {
+	if i+6 > len(content) || content[i] != '\\' || content[i+1] != 'u' {
+		return 0, false
+	}
+	n, err := strconv.ParseUint(string(content[i+2:i+6]), 16, 16)
+	return rune(n), err == nil
 }
 
 // Register only the supported factories from the internal upstream subset.

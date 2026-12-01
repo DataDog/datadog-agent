@@ -9,8 +9,10 @@ package ottl
 
 import (
 	"context"
+	"encoding/json"
 	"sync"
 	"testing"
+	"unicode/utf8"
 
 	"github.com/stretchr/testify/require"
 
@@ -206,4 +208,58 @@ func TestOTTLConfigurationRejectsInvalidCondition(t *testing.T) {
 	require.ErrorContains(t, err, "invalid OTTL condition")
 	source := &config.LogsConfig{Type: config.FileType, Path: "app.log", ProcessingRules: []*config.ProcessingRule{{Type: config.IncludeAtMatch, Name: "invalid", OTTL: `attributes["http"] ==`}}}
 	require.ErrorContains(t, ValidateLogsConfig(source), "invalid OTTL condition")
+}
+
+// Content that is valid JSON grammar but not well-formed Unicode must be an
+// evaluation error: the processor keeps the message for include/exclude rules
+// and drops it for masks. Valid surrogate pairs and escaped backslashes work.
+func TestOTTLMalformedUnicode(t *testing.T) {
+	for _, test := range []struct {
+		name, content string
+		wantErr       bool
+	}{
+		// Raw invalid bytes become U+FFFD, as the encoder does before intake.
+		{"raw invalid UTF-8 value", "{\"v\":\"caf\xe9\",\"m\":\"a\"}", false},
+		{"raw invalid UTF-8 key", "{\"\xc3\":\"x\",\"m\":\"a\"}", false},
+		{"unpaired high surrogate", `{"v":"\ud800","m":"a"}`, true},
+		{"unpaired low surrogate", `{"v":"\udc00x","m":"a"}`, true},
+		{"high surrogate then non-surrogate", `{"v":"\ud800A","m":"a"}`, true},
+		{"surrogate keys that would merge", `{"\ud800A":"secret","\ud800B":"x","m":"a"}`, true},
+		{"valid pair", `{"v":"😀","m":"a"}`, false},
+		{"escaped backslash is literal", `{"v":"\\ud800","m":"a"}`, false},
+		{"escaped backslash then pair", `{"v":"\\😀","m":"a"}`, false},
+		{"valid non-ASCII UTF-8", `{"v":"café é 😀","m":"a"}`, false},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			for _, pattern := range []string{`attributes["m"] == "a"`, `attributes["m"] != "a"`} {
+				condition, err := compileOTTLCondition(pattern)
+				require.NoError(t, err)
+				c := AcquireOTTLContext([]byte(test.content))
+				match, err := condition.Eval(context.Background(), c)
+				ReleaseOTTLContext(c)
+				if test.wantErr {
+					// Include and exclude both keep the message on error.
+					require.Error(t, err)
+					require.False(t, match)
+				} else {
+					require.NoError(t, err)
+				}
+			}
+			statement, err := compileOTTLMaskStatement(`set(attributes["m"], "b")`)
+			require.NoError(t, err)
+			c := AcquireOTTLContext([]byte(test.content))
+			defer ReleaseOTTLContext(c)
+			changed, err := c.ApplyMask(context.Background(), statement)
+			if test.wantErr {
+				require.Error(t, err)
+				require.False(t, changed)
+				require.Equal(t, test.content, string(c.Content()))
+			} else {
+				require.NoError(t, err)
+				require.True(t, changed)
+				require.True(t, utf8.Valid(c.Content()))
+				require.True(t, json.Valid(c.Content()))
+			}
+		})
+	}
 }
