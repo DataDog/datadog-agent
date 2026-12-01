@@ -58,7 +58,11 @@ These calls never block their caller, since the store cannot know which callers 
 path (Autodiscovery reports while holding its config lock). They validate their input, queue the
 change and return; a single worker applies queued changes in call order, so a query made right after
 a call may not reflect it yet. When the queue (1000 changes) is full, the change is dropped and
-counted in the `health_platform.operations_dropped` telemetry counter. Lifecycle state is saved at
+counted in the `health_platform.operations_dropped` telemetry counter, the store logs a warning,
+and `ReportIssue` and `ResolveIssue` return `ErrQueueFull`. Nothing retries a dropped change:
+in-process callers of `ResolveIssue` ignore the error, remote reporters get `RESOURCE_EXHAUSTED`
+from the `ReportHealthIssue` and `ResolveHealthIssue` RPCs, and the Python `report_issue` and
+`resolve_issue` bindings return normally. Lifecycle state is saved at
 most every 10 seconds, only when it changed, and once more on shutdown.
 
 On-disk state uses human-readable strings (`"active"`, `"resolved"`). The store accepts `"new"` and `"ongoing"` as legacy aliases for `"active"` when reading persistence files written by older agent versions (schema v2).
