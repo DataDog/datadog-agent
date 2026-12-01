@@ -135,13 +135,13 @@ The `checks` COAT profile sends these `health_platform` metrics every 900 second
 
 | Metric | Tags | Meaning |
 |---|---|---|
-| `active_issues` | `issue_type` | Gauge of active issue instances, including restored issues |
+| `active_issues` | `issue_type`, `severity` | Gauge of active issue instances, including restored issues |
 | `reports_sent` | `status`, `error_type` | Counter of send attempts; skipped ticks are excluded |
 | `issues_resolved` | `issue_type` | Counter of transitions to resolved |
 
 These metrics use the caller-defined proto `IssueType` identifier, not the legacy display-name key in `issuesByName` / `PersistedIssue.IssueType`. Issues reported without an `IssueType` are tagged `issue_type:unknown`. Because `issues_detected` keeps the legacy key, its `issue_type` values do not match these metrics; do not join them on that tag. `reports_sent` uses `status:success,error_type:none` or `status:error` with `error_type:timeout|http_4xx|http_5xx|other`.
 
-The gauge counts active persisted instances by proto type, including an empty type for older restored records or unregistered issues. Re-reporting a restored instance with its proto type populated moves its count to that label.
+The gauge counts active persisted instances by proto type and severity, including an empty type for older restored records or unregistered issues. `severity` uses the same `IssueSeverity` enum names as `issues_detected` (for example `ISSUE_SEVERITY_HIGH`); records restored from state written before severity was persisted, and issues restored from the Agent Health API (`persist_remotely_on_kubernetes`), whose response has no severity, are tagged `severity:unknown` until their check reports them again. Re-reporting an instance moves its count to its current proto type and severity.
 
 Resolve metrics count each issue instance once per transition, including `ResolveAllIssues`; shutdown does not resolve issues. Shared cluster issue IDs can undercount per-Agent recoveries when the first recovering Agent resolves the shared issue.
 

@@ -3086,7 +3086,7 @@ func TestHealthPlatformMetricsInChecksProfile(t *testing.T) {
 	}
 	for name, tags := range map[string][]string{
 		"health_platform.issues_detected": {"issue_type", "severity"},
-		"health_platform.active_issues":   {"issue_type"},
+		"health_platform.active_issues":   {"issue_type", "severity"},
 		"health_platform.reports_sent":    {"status", "error_type"},
 		"health_platform.issues_resolved": {"issue_type"},
 	} {
@@ -3099,7 +3099,7 @@ func TestHealthPlatformMetricsInChecksProfile(t *testing.T) {
 
 func TestDefaultProfilesExportHealthPlatformMetrics(t *testing.T) {
 	tel := makeTelMock(t)
-	tel.NewGauge("health_platform", "active_issues", []string{"issue_type"}, "").Set(2, "test_issue")
+	tel.NewGauge("health_platform", "active_issues", []string{"issue_type", "severity"}, "").Set(2, "test_issue", "ISSUE_SEVERITY_HIGH")
 	tel.NewCounter("health_platform", "reports_sent", []string{"status", "error_type"}, "").Inc("error", "http_4xx")
 	tel.NewCounter("health_platform", "issues_resolved", []string{"issue_type"}, "").Inc("test_issue")
 
@@ -3118,6 +3118,7 @@ func TestDefaultProfilesExportHealthPlatformMetrics(t *testing.T) {
 		switch payload.name {
 		case "health_platform.active_issues":
 			assert.Equal(t, 2.0, metric.GetGauge().GetValue())
+			labels = map[string]string{"issue_type": "test_issue", "severity": "ISSUE_SEVERITY_HIGH", "emitter": "agent"}
 		case "health_platform.reports_sent":
 			assert.Equal(t, 1.0, metric.GetCounter().GetValue())
 			labels = map[string]string{"status": "error", "error_type": "http_4xx", "emitter": "agent"}

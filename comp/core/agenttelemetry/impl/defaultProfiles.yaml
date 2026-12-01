@@ -53,6 +53,7 @@ profiles:
       - name: health_platform.active_issues
         preserve_tags:
           - issue_type
+          - severity
       - name: health_platform.reports_sent
         preserve_tags:
           - status
