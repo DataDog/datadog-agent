@@ -1163,6 +1163,13 @@ func (rs *RuleSet) GetEventTypeApprovers(eventType eval.EventType, model Approve
 	return getApprovers(bucket.rules, model)
 }
 
+// GetRuleApprovers returns the approvers of a rule, as GetEventTypeApprovers
+// would for an event type having this rule only: nil if the rule has none.
+func (rs *RuleSet) GetRuleApprovers(rule *Rule, model ApproverModel) (Approvers, error) {
+	approvers, _, _, err := getApprovers([]*Rule{rule}, model)
+	return approvers, err
+}
+
 // GetFieldValues returns all the values of the given field
 func (rs *RuleSet) GetFieldValues(field eval.Field) []eval.FieldValue {
 	var values []eval.FieldValue

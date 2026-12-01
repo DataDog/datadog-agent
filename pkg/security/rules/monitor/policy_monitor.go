@@ -177,6 +177,10 @@ type RuleState struct {
 	Actions                []RuleAction      `json:"actions,omitempty"`
 	ModifiedBy             []*PolicyMetadata `json:"modified_by,omitempty"`
 	Priority               int               `json:"priority,omitempty"`
+	EventType              string            `json:"event_type,omitempty"`
+	// Approvers are the approvers of the rule, the kernel approving its events
+	// on them when its event type is in deny mode
+	Approvers rules.Approvers `json:"approvers,omitempty"`
 }
 
 // PolicyStatus defines the status of a policy
@@ -464,8 +468,9 @@ func RuleStateFromRule(rule *rules.PolicyRule, policy *rules.PolicyInfo, status 
 	return ruleState
 }
 
-// NewPoliciesState returns the states of policies and rules
-func NewPoliciesState(rs *rules.RuleSet, filteredRules []*rules.PolicyRule, err *multierror.Error, includeInternalPolicies bool) []*PolicyState {
+// NewPoliciesState returns the states of policies and rules, the loaded rules
+// having their event type and approvers when given the filter report
+func NewPoliciesState(rs *rules.RuleSet, filteredRules []*rules.PolicyRule, err *multierror.Error, includeInternalPolicies bool, filterReport *kfilters.FilterReport) []*PolicyState {
 	mp := make(map[string]*PolicyState)
 
 	var policyState *PolicyState
@@ -512,7 +517,12 @@ func NewPoliciesState(rs *rules.RuleSet, filteredRules []*rules.PolicyRule, err 
 				policyState = NewPolicyState(pInfo.Name, pInfo.Source, pInfo.Version, pInfo.Type, pInfo.ReplacePolicyID, PolicyStatusLoaded, "")
 				mp[pInfo.Name] = policyState
 			}
-			addOrUpdateRuleState(policyState, RuleStateFromRule(rule.PolicyRule, pInfo, "loaded", "", actionErrors))
+			ruleState := RuleStateFromRule(rule.PolicyRule, pInfo, "loaded", "", actionErrors)
+			if filterReport != nil {
+				ruleState.EventType, _ = rule.GetEventType()
+				ruleState.Approvers = filterReport.RuleApprovers[rule.ID]
+			}
+			addOrUpdateRuleState(policyState, ruleState)
 		}
 	}
 
