@@ -8,7 +8,6 @@ package dogtelextensionimpl
 import (
 	"context"
 	"crypto/tls"
-	"errors"
 	"fmt"
 	"net"
 	"strconv"
@@ -42,13 +41,9 @@ func (w *taggerServerWrapper) TaggerFetchEntity(ctx context.Context, in *pb.Fetc
 
 // startTaggerServer starts the minimal tagger gRPC server
 func (e *dogtelExtension) startTaggerServer() error {
-	// 1. Fail closed before binding anything if the IPC TLS configuration is
-	// unusable: without a server certificate the server cannot serve TLS, and
-	// without client-certificate enforcement it would have no authentication.
+	// 1. Authentication is mTLS: connections must present a certificate signed
+	// by the IPC CA.
 	tlsConf := e.ipc.GetTLSServerConfig()
-	if tlsConf == nil || len(tlsConf.Certificates) == 0 {
-		return errors.New("tagger server: the IPC TLS configuration is required")
-	}
 	tlsConf.ClientAuth = tls.RequireAndVerifyClientCert
 
 	// 2. Create listener

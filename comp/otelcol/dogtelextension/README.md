@@ -217,7 +217,7 @@ FX-injected components:
 The tagger server is a minimal implementation of `pb.AgentSecureServer` that:
 1. Wraps `comp/core/tagger/server.Server`
 2. Implements only tagger methods (`TaggerStreamEntities`, `TaggerFetchEntity`)
-3. Uses mTLS via the IPC component: connections must present a certificate signed by the IPC CA, and the extension refuses to start if the IPC TLS configuration is unusable
+3. Uses mTLS via the IPC component: connections must present a certificate signed by the IPC CA
 4. Starts in a goroutine during `Start()`
 5. Gracefully stops during `Shutdown()`
 
