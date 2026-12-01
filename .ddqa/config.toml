@@ -106,7 +106,7 @@ jira_issue_type = "Task"
 jira_statuses = ["To Do", "In Progress", "Done"]
 github_team = "network-device-monitoring-integrations"
 github_labels = ["team/network-device-monitoring-integrations"]
-exclude_members = ["leeavital", "heyronhay"]
+exclude_members = ["heyronhay"]
 
 [teams."Network Path"]
 jira_project = "NETPATH"
