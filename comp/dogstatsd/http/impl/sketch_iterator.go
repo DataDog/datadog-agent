@@ -8,7 +8,7 @@ package httpimpl
 import (
 	"fmt"
 
-	"github.com/DataDog/datadog-agent/comp/dogstatsd/http/impl/internal/reader"
+	"github.com/DataDog/datadog-agent/comp/dogstatsd/http/impl/internal/stream"
 	"github.com/DataDog/datadog-agent/pkg/metrics"
 	"github.com/DataDog/datadog-agent/pkg/metrics/metricname"
 	pb "github.com/DataDog/datadog-agent/pkg/proto/pbgo/dogstatsdhttp"
@@ -50,16 +50,15 @@ type sketchIterator struct {
 	buffer dogstatsdSketchSeries
 }
 
-func newSketchIterator(payload *pb.Payload, origin origin, hostname string, filterList metricname.Matcher) (*sketchIterator, error) {
-	it := &sketchIterator{
+func newSketchIterator(reader *stream.Reader, origin origin, hostname string, filterList metricname.Matcher) *sketchIterator {
+	return &sketchIterator{
 		iteratorCommon: iteratorCommon{
-			reader:     reader.NewMetricDataReader(payload.MetricData),
+			reader:     reader,
 			origin:     origin,
 			hostname:   hostname,
 			filterList: filterList,
 		},
 	}
-	return it, it.reader.Initialize()
 }
 
 // MoveNext reads one entire sketch metric record from the dogstatsd payload into the internal buffer.
@@ -88,14 +87,13 @@ func (it *sketchIterator) MoveNext() bool {
 	}
 
 	b.Points = b.Points[:0]
-	for it.reader.HaveMorePoints() {
-		it.err = it.reader.NextPoint()
-		if it.err != nil {
+	for it.reader.NextPoint() {
+		sum, min, max, cnt := it.reader.SketchSummary()
+		k, n, err := it.reader.SketchCols(nil, nil)
+		if err != nil {
+			it.err = err
 			return false
 		}
-
-		sum, min, max, cnt := it.reader.SketchSummary()
-		k, n := it.reader.SketchCols()
 		avg := float64(0)
 		if cnt > 0 {
 			avg = sum / float64(cnt)
@@ -105,12 +103,15 @@ func (it *sketchIterator) MoveNext() bool {
 				ts:  it.reader.Timestamp(),
 				k:   k,
 				n:   n,
-				cnt: int64(cnt),
+				cnt: cnt,
 				min: min,
 				max: max,
 				sum: sum,
 				avg: avg,
 			})
+	}
+	if it.err = it.reader.Err(); it.err != nil {
+		return false
 	}
 
 	it.stats.metrics++
