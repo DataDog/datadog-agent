@@ -17,4 +17,4 @@ enhancements:
     divided by the number of nodes. If the per-node maps can't be used, the
     conntracker keeps its single map, as on single-node hosts. This happens
     with the prebuilt conntracker, on kernels without map-in-map or
-    ``bpf_get_numa_node_id``, and on hosts with more than 8 nodes.
+    ``bpf_get_numa_node_id``, and on hosts with more than 4 nodes.

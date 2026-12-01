@@ -20,7 +20,7 @@
 // CONNTRACK_NUMA_MAX_NODES bounds the lookups for the verifier, and is the number of steps the lookup in tracer/nat.h
 // spells out. Hosts with more nodes keep the single map. It matches conntrackNUMAMaxNodes in
 // pkg/network/tracer/conntrack_nat_maps.go.
-#define CONNTRACK_NUMA_MAX_NODES 8
+#define CONNTRACK_NUMA_MAX_NODES 4
 
 __maybe_unused static __always_inline __u32 conntrack_numa_nodes() {
     __u64 val = 0;

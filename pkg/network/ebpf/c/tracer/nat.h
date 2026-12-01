@@ -85,12 +85,8 @@ __maybe_unused static __always_inline bool conntrack_numa_find(conntrack_tuple_t
     CONNTRACK_NUMA_FIND_STEP(1)
     CONNTRACK_NUMA_FIND_STEP(2)
     CONNTRACK_NUMA_FIND_STEP(3)
-    CONNTRACK_NUMA_FIND_STEP(4)
-    CONNTRACK_NUMA_FIND_STEP(5)
-    CONNTRACK_NUMA_FIND_STEP(6)
-    CONNTRACK_NUMA_FIND_STEP(7)
 #undef CONNTRACK_NUMA_FIND_STEP
-    _Static_assert(CONNTRACK_NUMA_MAX_NODES == 8, "conntrack_numa_find has a step per node");
+    _Static_assert(CONNTRACK_NUMA_MAX_NODES == 4, "conntrack_numa_find has a step per node");
     return found;
 }
 #endif

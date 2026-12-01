@@ -22,7 +22,7 @@ import (
 
 // conntrackNUMAMaxNodes is the most NUMA nodes the per-node conntrack maps support: the BPF lookup has this many
 // steps. It matches CONNTRACK_NUMA_MAX_NODES in pkg/network/ebpf/c/conntrack/numa.h.
-const conntrackNUMAMaxNodes = 8
+const conntrackNUMAMaxNodes = 4
 
 // conntrackNUMAMinNodes is the fewest NUMA nodes with CPUs for the per-node maps. Tests lower it to 1, so single-node
 // test VMs exercise the per-node maps with one node map.
