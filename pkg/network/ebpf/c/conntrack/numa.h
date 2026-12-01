@@ -17,7 +17,7 @@
 
 #include "conntrack/types.h"
 
-// CONNTRACK_NUMA_MAX_NODES bounds the lookups for the verifier, and is the number of steps conntrack_numa_lookup
+// CONNTRACK_NUMA_MAX_NODES bounds the lookups for the verifier, and is the number of steps the lookup in tracer/nat.h
 // spells out. Hosts with more nodes keep the single map. It matches conntrackNUMAMaxNodes in
 // pkg/network/tracer/conntrack_nat_maps.go.
 #define CONNTRACK_NUMA_MAX_NODES 8
@@ -42,8 +42,9 @@ static __always_inline void *conntrack_numa_local_map() {
     return bpf_map_lookup_elem(&conntrack_numa, &node);
 }
 
-// conntrack_numa_lookup_node looks key up in the map at slot i, counted from local and wrapping at n
-static __always_inline conntrack_tuple_t *conntrack_numa_lookup_node(conntrack_tuple_t *key, void **found, __u32 local, __u32 n, __u32 i) {
+// conntrack_numa_slot_map returns the map at slot i of the lookup order: the local node's slot first, then the
+// following slots, wrapping at n. NULL past the last slot, or for a slot without a map.
+static __always_inline void *conntrack_numa_slot_map(__u32 local, __u32 n, __u32 i) {
     if (i >= n) {
         return NULL;
     }
@@ -51,42 +52,13 @@ static __always_inline conntrack_tuple_t *conntrack_numa_lookup_node(conntrack_t
     if (idx >= n) {
         idx -= n;
     }
-    void *m = bpf_map_lookup_elem(&conntrack_numa, &idx);
-    if (!m) {
-        return NULL;
-    }
-    conntrack_tuple_t *val = bpf_map_lookup_elem(m, key);
-    if (val) {
-        *found = m;
-    }
-    return val;
+    return bpf_map_lookup_elem(&conntrack_numa, &idx);
 }
 
-// conntrack_numa_lookup looks key up in the local node's map, then in the other nodes' maps. On success, *found is the
-// map holding the entry, so the caller can check the other direction in the same map. Unrolled by hand, since clang
-// doesn't unroll the loop: one step per slot, CONNTRACK_NUMA_MAX_NODES of them.
-static __always_inline conntrack_tuple_t *conntrack_numa_lookup(conntrack_tuple_t *key, void **found) {
-    __u32 n = conntrack_numa_nodes();
+// conntrack_numa_local_slot returns the local node's slot, for conntrack_numa_slot_map
+static __always_inline __u32 conntrack_numa_local_slot(__u32 n) {
     __u32 local = bpf_get_numa_node_id();
-    if (local >= n) {
-        local = 0;
-    }
-    conntrack_tuple_t *val = NULL;
-#define CONNTRACK_NUMA_LOOKUP_STEP(i)                                       \
-    if (!val) {                                                             \
-        val = conntrack_numa_lookup_node(key, found, local, n, i);          \
-    }
-    CONNTRACK_NUMA_LOOKUP_STEP(0)
-    CONNTRACK_NUMA_LOOKUP_STEP(1)
-    CONNTRACK_NUMA_LOOKUP_STEP(2)
-    CONNTRACK_NUMA_LOOKUP_STEP(3)
-    CONNTRACK_NUMA_LOOKUP_STEP(4)
-    CONNTRACK_NUMA_LOOKUP_STEP(5)
-    CONNTRACK_NUMA_LOOKUP_STEP(6)
-    CONNTRACK_NUMA_LOOKUP_STEP(7)
-#undef CONNTRACK_NUMA_LOOKUP_STEP
-    _Static_assert(CONNTRACK_NUMA_MAX_NODES == 8, "conntrack_numa_lookup has a step per node");
-    return val;
+    return local < n ? local : 0;
 }
 
 #endif

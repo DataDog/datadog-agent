@@ -145,7 +145,7 @@ int BPF_BYPASSABLE_KPROBE(kprobe_ctnetlink_fill_info) {
         return 0;
     }
 
-    conntrack_store_translation(&orig, &reply);
+    conntrack_store_dumped_translation(&orig, &reply);
     increment_telemetry_registers_count();
 
     return 0;

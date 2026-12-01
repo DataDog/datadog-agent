@@ -52,4 +52,24 @@ static __always_inline void conntrack_store_translation(conntrack_tuple_t *orig,
     bpf_map_update_with_telemetry(conntrack, reply, orig, BPF_ANY);
 }
 
+#ifndef COMPILE_PREBUILT
+// conntrack_store_dumped_translation stores a translation from the startup dump of the conntrack table. The dump runs
+// on system-probe's CPU, so with per-NUMA-node maps the translations are spread over the node maps at random instead
+// of filling system-probe's node's map; both directions still go to the same map.
+static __always_inline void conntrack_store_dumped_translation(conntrack_tuple_t *orig, conntrack_tuple_t *reply) {
+    __u32 n = conntrack_numa_nodes();
+    if (n > 1) {
+        __u32 slot = bpf_get_prandom_u32() % n;
+        void *node_map = bpf_map_lookup_elem(&conntrack_numa, &slot);
+        if (node_map) {
+            conntrack_numa_update(node_map, orig, reply);
+            conntrack_numa_update(node_map, reply, orig);
+            return;
+        }
+    }
+    // a slot without a map: a node ID without CPUs
+    conntrack_store_translation(orig, reply);
+}
+#endif
+
 #endif

@@ -43,6 +43,58 @@ static __always_inline bool conntrack_entry_maps_back(void *ct_map, conntrack_tu
         back->netns == sock_tup->netns;
 }
 
+// conntrack_key_from_sock sets key to the conntrack tuple of the socket's own direction
+static __always_inline void conntrack_key_from_sock(conntrack_tuple_t *key, conn_tuple_t *sock_tup) {
+    bpf_memset(key, 0, sizeof(*key));
+    key->saddr_h = sock_tup->saddr_h;
+    key->saddr_l = sock_tup->saddr_l;
+    key->daddr_h = sock_tup->daddr_h;
+    key->daddr_l = sock_tup->daddr_l;
+    key->sport = sock_tup->sport;
+    key->dport = sock_tup->dport;
+    key->netns = sock_tup->netns;
+    key->metadata = sock_tup->metadata & (CONN_TYPE_TCP | CONN_V6);
+}
+
+#ifndef COMPILE_PREBUILT
+// conntrack_numa_try_slot looks the socket's tuple up in the node map at slot i of the lookup order, and checks its
+// other direction in the same map. On success key holds the other direction. key is reset first, since a failed check
+// leaves a copy of the entry in it.
+static __always_inline bool conntrack_numa_try_slot(__u32 local, __u32 n, __u32 i, conntrack_tuple_t *key, conn_tuple_t *sock_tup) {
+    void *node_map = conntrack_numa_slot_map(local, n, i);
+    if (!node_map) {
+        return false;
+    }
+    conntrack_key_from_sock(key, sock_tup);
+    conntrack_tuple_t *other = bpf_map_lookup_elem(node_map, key);
+    return other && conntrack_entry_maps_back(node_map, other, key, sock_tup);
+}
+
+// conntrack_numa_find finds the socket's translation in the eBPF conntracker's per-node maps: the local node's map
+// first, then the others. Each map is checked for both directions, so a map whose other direction was evicted doesn't
+// hide a complete copy in another map. Spelled out, since clang doesn't unroll the loop: one step per slot.
+static __always_inline bool conntrack_numa_find(conntrack_tuple_t *key, conn_tuple_t *sock_tup) {
+    __u32 n = conntrack_numa_nodes();
+    __u32 local = conntrack_numa_local_slot(n);
+    bool found = false;
+#define CONNTRACK_NUMA_FIND_STEP(i)                                           \
+    if (!found) {                                                             \
+        found = conntrack_numa_try_slot(local, n, i, key, sock_tup);          \
+    }
+    CONNTRACK_NUMA_FIND_STEP(0)
+    CONNTRACK_NUMA_FIND_STEP(1)
+    CONNTRACK_NUMA_FIND_STEP(2)
+    CONNTRACK_NUMA_FIND_STEP(3)
+    CONNTRACK_NUMA_FIND_STEP(4)
+    CONNTRACK_NUMA_FIND_STEP(5)
+    CONNTRACK_NUMA_FIND_STEP(6)
+    CONNTRACK_NUMA_FIND_STEP(7)
+#undef CONNTRACK_NUMA_FIND_STEP
+    _Static_assert(CONNTRACK_NUMA_MAX_NODES == 8, "conntrack_numa_find has a step per node");
+    return found;
+}
+#endif
+
 // get_skb_tuple finds the tuple the protocol classifier saw for a socket whose packets were NAT'd. sock_tup is the
 // socket's tuple, netns included; norm_sock_tup is the same tuple normalized, without netns and pid. On success
 // skb_tup holds the packets' tuple, normalized, without netns and pid, and, unless flipped is NULL, flipped says whether
@@ -54,15 +106,7 @@ static __always_inline bool get_skb_tuple(conn_tuple_t *sock_tup, conn_tuple_t *
     }
 
     conntrack_tuple_t key;
-    bpf_memset(&key, 0, sizeof(key));
-    key.saddr_h = sock_tup->saddr_h;
-    key.saddr_l = sock_tup->saddr_l;
-    key.daddr_h = sock_tup->daddr_h;
-    key.daddr_l = sock_tup->daddr_l;
-    key.sport = sock_tup->sport;
-    key.dport = sock_tup->dport;
-    key.netns = sock_tup->netns;
-    key.metadata = sock_tup->metadata & (CONN_TYPE_TCP | CONN_V6);
+    conntrack_key_from_sock(&key, sock_tup);
 
     // keyed by the socket's netns: like net_dev_queue, this only sees NAT in the socket's own namespace. The value is
     // the other direction of the connection, so the packets on the socket's side are its inverse.
@@ -70,10 +114,7 @@ static __always_inline bool get_skb_tuple(conn_tuple_t *sock_tup, conn_tuple_t *
 #ifndef COMPILE_PREBUILT
     // the prebuilt tracer leaves this out, and userspace never sets the mode for it
     if (mode == NAT_LOOKUP_CONNTRACK_NUMA) {
-        // both directions are written to the same node map, so the reverse entry is checked in the map that held this one
-        void *node_map = NULL;
-        conntrack_tuple_t *other = conntrack_numa_lookup(&key, &node_map);
-        found = other && node_map && conntrack_entry_maps_back(node_map, other, &key, sock_tup);
+        found = conntrack_numa_find(&key, sock_tup);
     } else
 #endif
     {
