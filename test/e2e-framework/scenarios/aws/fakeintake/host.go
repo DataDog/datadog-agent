@@ -32,6 +32,9 @@ const HostDockerPort = 9080
 // machine running Pulumi.
 const hostHealthTimeout = 2 * time.Minute
 
+// hostHealthCheckTimeout bounds each health check of the fakeintake.
+const hostHealthCheckTimeout = 5 * time.Second
+
 // NewHostDockerInstance runs the fakeintake as a Docker container on host, published on HostDockerPort of all its
 // interfaces, instead of on ECS Fargate. It saves the minutes Fargate takes to schedule the task and to delete the
 // service, and the fakeintake goes away with the host.
@@ -74,30 +77,42 @@ func NewHostDockerInstance(e aws.Environment, host *remote.Host, name string, op
 			"--env", fmt.Sprintf("GOMEMLIMIT=%dMiB", params.Memory),
 			"--env", "STORAGE_DRIVER=memory",
 		}
-		environment := pulumi.StringMap{}
+		// The API key is read from stdin and passed to docker run by name, so that it's in neither the remote command
+		// nor the docker run arguments. The command environment (command.Args.Environment) would export it in the
+		// remote command.
+		readAPIKey := ""
+		var stdin pulumi.StringPtrInput
 		if params.DDDevForwarding {
-			// Passed by name, so that the key isn't in the command line.
+			readAPIKey = "IFS= read -r DD_API_KEY || [ -n \"$DD_API_KEY\" ] || exit 1; export DD_API_KEY; "
+			stdin = pulumi.Sprintf("%s\n", e.AgentAPIKey())
 			runArgs = append(runArgs, "--env", "DD_API_KEY")
-			environment["DD_API_KEY"] = e.AgentAPIKey()
 		}
 		runArgs = append(runArgs, params.ImageURL)
 		runArgs = append(runArgs, serverArgs(params)...)
 
 		healthURL := buildFakeIntakeURL("http", "localhost", "/fakeintake/health", HostDockerPort)
-		healthChecks := int(hostHealthTimeout / sleepInterval)
-		// A replacement can run before the delete of the previous container, so the create removes it first.
+		// A replacement can run before the delete of the previous container, so the create removes it first. Each
+		// health check is bounded, and so is the whole wait.
 		create := fmt.Sprintf(
-			"docker rm --force %[1]s >/dev/null 2>&1; %[2]s >/dev/null || exit 1; "+
-				"for i in $(seq %[3]d); do curl --fail --silent --output /dev/null %[4]s && exit 0; sleep %[5]d; done; "+
-				"echo 'fakeintake is not healthy:' >&2; docker logs --tail 50 %[1]s >&2; exit 1",
-			hostContainerName, shellescape.QuoteCommand(runArgs), healthChecks, shellescape.Quote(healthURL), int(sleepInterval.Seconds()))
+			"%[1]sdocker rm --force %[2]s >/dev/null 2>&1; %[3]s >/dev/null || exit 1; "+
+				"deadline=$(($(date +%%s) + %[4]d)); "+
+				"while [ \"$(date +%%s)\" -lt \"$deadline\" ]; do "+
+				"curl --fail --silent --output /dev/null --max-time %[5]d %[6]s && exit 0; sleep %[7]d; done; "+
+				"echo 'fakeintake is not healthy:' >&2; docker logs --tail 50 %[2]s >&2; exit 1",
+			readAPIKey, hostContainerName, shellescape.QuoteCommand(runArgs), int(hostHealthTimeout.Seconds()),
+			int(hostHealthCheckTimeout.Seconds()), shellescape.Quote(healthURL), int(sleepInterval.Seconds()))
+		// The delete succeeds if the container is already gone, for example when a destroy is retried after the
+		// connection dropped, and fails on any other error.
+		deleteCmd := fmt.Sprintf(
+			"out=$(docker rm --force %[1]s 2>&1) || case \"$out\" in *'No such container'*) ;; *) echo \"$out\" >&2; exit 1 ;; esac",
+			hostContainerName)
 
 		runCmd, err := host.OS.Runner().Command(
 			e.CommonNamer().ResourceName(name, "fakeintake-docker-run"),
 			&command.Args{
-				Create:      pulumi.String(create),
-				Delete:      pulumi.String("docker rm --force " + hostContainerName),
-				Environment: environment,
+				Create: pulumi.String(create),
+				Delete: pulumi.String(deleteCmd),
+				Stdin:  stdin,
 			},
 			utils.MergeOptions[pulumi.ResourceOption](opts, pulumi.Parent(fi), pulumi.DeleteBeforeReplace(true))...,
 		)
@@ -106,7 +121,7 @@ func NewHostDockerInstance(e aws.Environment, host *remote.Host, name string, op
 		}
 
 		// The command ID is only used to wait for the container to be healthy on the host. Unlike its output, it isn't
-		// secret when the command environment holds the API key.
+		// secret when the command stdin holds the API key.
 		runResource, ok := runCmd.(pulumi.CustomResource)
 		if !ok {
 			return fmt.Errorf("the fakeintake docker run command has no ID: %T isn't a pulumi.CustomResource", runCmd)
@@ -146,7 +161,7 @@ func serverArgs(params *Params) []string {
 }
 
 func waitForHostFakeintake(ctx context.Context, url string) error {
-	client := &http.Client{Timeout: 5 * time.Second}
+	client := &http.Client{Timeout: hostHealthCheckTimeout}
 	healthURL := strings.TrimSuffix(url, "/") + "/fakeintake/health"
 	_, err := backoff.Retry(ctx, func() (any, error) {
 		resp, err := client.Get(healthURL)
