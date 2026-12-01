@@ -177,3 +177,43 @@ docker_build_cws_instrumentation_arm64:
   variables:
     IMAGE: registry.ddbuild.io/ci/datadog-agent/cws-instrumentation
     BUILD_CONTEXT: Dockerfiles/cws-instrumentation
+
+# Prepare compatible Buildx-only wrappers on the maintained release branch.
+# Existing consumers stay on their current images until these artifacts are
+# published normally and their real tags/digests have been checked.
+docker_build_agent6_ci_buildx:
+  stage: container_build
+  needs: []
+  image: $PARENT_IMAGE
+  tags: ["arch:$ARCH", "specific:true"]
+  variables:
+    CI_ENABLE_CONTAINER_IMAGE_BUILDS: "true"
+  id_tokens:
+    DDSIGN_ID_TOKEN:
+      aud: image-integrity
+  parallel:
+    matrix:
+      - ARCH: amd64
+        VARIANT: builder-amd64
+        PARENT_IMAGE: registry.ddbuild.io/ci/datadog-agent-buildimages/docker_x64:v123880596-84c4c277
+      - ARCH: arm64
+        VARIANT: builder-arm64
+        PARENT_IMAGE: registry.ddbuild.io/ci/datadog-agent-buildimages/docker_arm64:v123880596-84c4c277
+      - ARCH: amd64
+        VARIANT: publisher-amd64
+        PARENT_IMAGE: registry.ddbuild.io/ci/datadog-agent-buildimages/docker_x64:v125593286-e8c92987
+  rules:
+    - if: '$CI_COMMIT_BRANCH == "6.53.x" && $CI_PIPELINE_SOURCE == "push"'
+      changes:
+        - Dockerfiles/ci-buildx/**
+        - .gitlab/container_build/docker_linux.yml
+    - when: never
+  script:
+    - TARGET_TAG="registry.ddbuild.io/ci/datadog-agent/ci-buildx:v${CI_PIPELINE_ID}-${CI_COMMIT_SHORT_SHA}-${VARIANT}"
+    - docker buildx build --push --pull --platform "linux/${ARCH}" --build-arg "PARENT_IMAGE=${PARENT_IMAGE}" --file Dockerfiles/ci-buildx/Dockerfile --tag "${TARGET_TAG}" Dockerfiles/ci-buildx
+    - DIGEST=$(crane digest "${TARGET_TAG}")
+    - ddsign sign "${TARGET_TAG}@${DIGEST}"
+    - printf '%s\n' "${TARGET_TAG}@${DIGEST}" > "ci-buildx-${VARIANT}.txt"
+  artifacts:
+    paths:
+      - ci-buildx-*.txt
