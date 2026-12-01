@@ -57,6 +57,15 @@ If a PR changes behavior but doesn't update the corresponding docs, comments,
 or doc strings, flag it. Stale docs lead to bugs: contributors build on
 incorrect assumptions.
 
+### Linters, allowlists, and suppressions
+Flag changes that weaken mechanical checks:
+- New linters or CI checks that accept missing, unreadable, or invalid inputs,
+  or lack either a positive test or a planted-violation negative test exercising
+  the real entry point.
+- New entries appended to legacy exclusion/allowlist ceilings (such as
+  `pkgconfigusage` in `.golangci.yml`).
+- Bare `//nolint` directives without a named linter and brief justification.
+
 ## Go-specific guidelines
 
 Apply these when the PR touches Go code.

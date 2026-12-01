@@ -174,11 +174,5 @@ func DiscoverComponentsFromEnv(cfg config.Component) ([]constants.ConfigurationP
 		log.Info("Adding Process listener from environment")
 	}
 
-	isGPUEnv := env.IsFeaturePresent(env.NVML)
-	if isGPUEnv {
-		detectedProviders = append(detectedProviders, constants.ConfigurationProviders{Name: names.GPU})
-		log.Info("Adding GPU provider from environment")
-	}
-
 	return detectedProviders, detectedListeners
 }

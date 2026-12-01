@@ -39,8 +39,6 @@ type sweepRequest struct {
 	Options probe.Options
 	Plan    *chunkPlan
 	Digest  string
-	// Workers is this range's share of the global worker budget.
-	Workers int64
 	// Interval is how long after this cycle ends the range is next due.
 	Interval time.Duration
 	// Fresh sweeps the range now under a new run, whatever the cursor holds.
@@ -57,7 +55,9 @@ type sweeper struct {
 	sem      *semaphore.Weighted
 	// budget is the size of sem.
 	budget int64
-	log    log.Component
+	// sweeping counts the sweeps in progress, which split the budget between them.
+	sweeping atomic.Int64
+	log      log.Component
 	// progressEvery paces the in_progress reports, and disables them at zero.
 	progressEvery     time.Duration
 	newProgressTicker func(d time.Duration) (<-chan time.Time, func())
@@ -89,11 +89,12 @@ func newSweeper(scan scanFunc, reporter discoveryReporter, cursors cursorStore, 
 
 func (s *sweeper) sweep(ctx context.Context, r sweepRequest) error {
 	id := r.Config.AutodiscoveryID
-	r.Workers = clampWorkers(r.Workers, s.budget)
-	state := s.startState(r)
+	s.sweeping.Add(1)
+	defer s.sweeping.Add(-1)
+	state, resumed := s.startState(r)
 	total := r.Plan.chunkCount()
 
-	if state.NextChunk == 0 {
+	if !resumed {
 		s.log.Infof("ndmdiscovery: scanning range %s (%s): %d addresses in %d chunks, %d ignored, run %s",
 			id, r.Config.NetworkAddress, r.Plan.totalAddresses(), total, r.Plan.ignoredCount(), state.RunID)
 		// Saved before the first chunk, so the cursor never shows the previous run.
@@ -204,14 +205,14 @@ func (s *sweeper) nextRunAt(r sweepRequest, endedAtMs int64) int64 {
 }
 
 // startState resumes the persisted cycle when the range and its credentials
-// are unchanged, and starts a new one otherwise.
-func (s *sweeper) startState(r sweepRequest) cursorState {
+// are unchanged, and starts a new one otherwise. It reports whether it resumed.
+func (s *sweeper) startState(r sweepRequest) (cursorState, bool) {
 	if saved, ok := s.cursors.Load(r.Config.AutodiscoveryID); !r.Fresh && ok &&
 		saved.ConfigDigest == r.Digest &&
-		saved.NextChunk > 0 &&
+		(saved.NextChunk > 0 || saved.EndedAtMs == 0) &&
 		saved.NextChunk < r.Plan.chunkCount() {
 		if !saved.Failed {
-			return saved
+			return saved, true
 		}
 
 		// The saved run already reported a terminal status, so the remaining
@@ -221,7 +222,7 @@ func (s *sweeper) startState(r sweepRequest) cursorState {
 		saved.Failed = false
 		s.saveCursor(r.Config.AutodiscoveryID, saved)
 		s.reportRun(r, inProgressRun(r.Config.AutodiscoveryID, saved.RunID, saved.Scanned, saved.StartedAtMs))
-		return saved
+		return saved, true
 	}
 
 	return cursorState{
@@ -231,7 +232,7 @@ func (s *sweeper) startState(r sweepRequest) cursorState {
 		Scanned:      int64(r.Plan.ignoredCount()),
 		StartedAtMs:  s.now(),
 		ConfigDigest: r.Digest,
-	}
+	}, false
 }
 
 func (s *sweeper) probe(ctx context.Context, r sweepRequest, runID string, chunk probeChunk) ([]metadata.DiscoveredDeviceMetadata, error) {
@@ -242,27 +243,24 @@ func (s *sweeper) probe(ctx context.Context, r sweepRequest, runID string, chunk
 		return nil, nil
 	}
 
-	if err := s.sem.Acquire(ctx, r.Workers); err != nil {
+	workers := s.share(len(chunk.Targets))
+	if err := s.sem.Acquire(ctx, workers); err != nil {
 		return nil, err
 	}
-	defer s.sem.Release(r.Workers)
+	defer s.sem.Release(workers)
 
-	res, err := s.scan(ctx, int(r.Workers), chunk.Targets, r.Options)
+	res, err := s.scan(ctx, int(workers), chunk.Targets, r.Options)
 	if err != nil {
 		return nil, err
 	}
 	return toDiscoveredDevices(r.Config.AutodiscoveryID, runID, res), nil
 }
 
-// clampWorkers keeps a range's worker share inside [1, budget].
-func clampWorkers(workers, budget int64) int64 {
-	if workers < 1 {
-		return 1
-	}
-	if workers > budget {
-		return budget
-	}
-	return workers
+// share is one chunk's slice of the budget: an even split between the sweeps in
+// progress, capped at the chunk's size since a chunk cannot use more workers.
+func (s *sweeper) share(targets int) int64 {
+	active := max(s.sweeping.Load(), 1)
+	return max(min(s.budget/active, int64(targets)), 1)
 }
 
 func (s *sweeper) saveCursor(id string, state cursorState) {
