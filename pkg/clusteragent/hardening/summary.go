@@ -32,10 +32,11 @@ func (c *Controller) listedPolicies() map[string]*Policy {
 }
 
 // setProgress records what p's pass over deployments found once it
-// completed: the Deployments left to harden, the exceptions generation it
+// completed: the Deployments left to harden, including the requeued ones
+// that the listed copies still show marked, the exceptions generation it
 // used, and why this Cluster Agent refuses the policy or that generation.
-func (c *Controller) setProgress(p *Policy, exc *ExceptionSet, deployments []*appsv1.Deployment, pc *pacing) {
-	pr := progress{completedAt: c.now(), left: c.leftToHarden(p, exc, deployments, pc), refused: errorString(p.refused)}
+func (c *Controller) setProgress(p *Policy, exc *ExceptionSet, deployments []*appsv1.Deployment, pc *pacing, requeued int) {
+	pr := progress{completedAt: c.now(), left: c.leftToHarden(p, exc, deployments, pc) + requeued, refused: errorString(p.refused)}
 	if exc != nil {
 		pr.generation = exc.Generation
 		if pr.refused == "" {

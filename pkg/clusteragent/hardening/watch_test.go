@@ -9,6 +9,7 @@ package hardening
 
 import (
 	"context"
+	"maps"
 	"strings"
 	"testing"
 	"time"
@@ -18,6 +19,8 @@ import (
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/utils/ptr"
 )
 
 var toNonRoot = strings.NewReplacer(`"capabilities"`, `"non_root"`)
@@ -85,7 +88,7 @@ func TestRevertsANonRootContainerTheKubeletRefuses(t *testing.T) {
 			h.reconcile()
 			rs := h.history("b")
 			h.stall("b", "ReplicaSetUpdated")
-			require.NoError(t, h.pods.Add(hardenedPod(rs, waiting("CreateContainerConfigError", message))))
+			h.addPod(hardenedPod(rs, waiting("CreateContainerConfigError", message)))
 			h.reconcile()
 
 			assert.Empty(t, h.marks("b")["hp-caps"])
@@ -133,7 +136,7 @@ func TestOtherWaitingReasonsWaitForTheDeadline(t *testing.T) {
 			if tc.pod != nil {
 				tc.pod(pod)
 			}
-			require.NoError(t, h.pods.Add(pod))
+			h.addPod(pod)
 			h.reconcile()
 
 			assert.Equal(t, []string{"app"}, h.marks("b")["hp-caps"])
@@ -260,4 +263,581 @@ func TestDeploymentFailurePrefersNewestCondition(t *testing.T) {
 			}
 		})
 	}
+}
+
+// podWithResult returns a pod of rs on which the webhook recorded result for
+// the policy, or nothing when result is empty.
+func podWithResult(rs *appsv1.ReplicaSet, suffix, result string) *corev1.Pod {
+	pod := hardenedPod(rs, corev1.ContainerStatus{})
+	pod.Name += suffix
+	pod.CreationTimestamp = metav1.NewTime(testAddedAt)
+	if result == "" {
+		delete(pod.Annotations, AppliedAnnotation)
+	} else {
+		pod.Annotations[AppliedAnnotation] = `{"hp-caps/app":"` + result + `"}`
+	}
+	return pod
+}
+
+// clock makes h's leader read the time from now.
+func (h *harness) clock() *time.Time {
+	now := h.c.now()
+	h.c.now = func() time.Time { return now }
+	return &now
+}
+
+// addPod adds pod to both the API server and the pod informer.
+func (h *harness) addPod(pod *corev1.Pod) {
+	require.NoError(h.t, h.client.Tracker().Add(pod))
+	require.NoError(h.t, h.pods.Add(pod))
+}
+
+func (h *harness) deletePod(pod *corev1.Pod) {
+	require.NoError(h.t, h.client.Tracker().Delete(corev1.SchemeGroupVersion.WithResource("pods"), pod.Namespace, pod.Name))
+	require.NoError(h.t, h.pods.Delete(pod))
+}
+
+func TestRequeuesAMemberTheWebhookMissed(t *testing.T) {
+	for name, result := range map[string]string{"no result": "", "unknown policy": AppliedUnknown, "stale policy": AppliedInactive} {
+		t.Run(name, func(t *testing.T) {
+			h := newHarness(t, testDeployment("a"), testDeployment("b"), testDeployment("c"))
+			now := h.clock()
+			setRC(t, h.store, testPolicy(StateEnforce, testAddedAt), testExceptions(""))
+			h.reconcile()
+			h.addPod(hardenedPod(h.history("a"), corev1.ContainerStatus{}))
+			rsB := h.history("b")
+			h.addPod(podWithResult(rsB, "1", AppliedOK))
+			h.addPod(podWithResult(rsB, "2", result))
+			h.reconcile()
+
+			assert.Equal(t, Marks{"hp-caps": {}}, h.marks("b"), "a member: the leader has not seen every pod carry the control")
+			assert.Empty(t, h.exclusions("b"), "the control was not the cause")
+			assert.NotContains(t, h.c.status, statusKey{"hp-caps", "shop/b"})
+			assert.NotContains(t, h.c.status, statusKey{policy: "hp-caps"}, "one miss does not pause")
+			assert.Len(t, h.c.pacing["hp-caps"].changed, 3, "the requeue counts toward the hourly cap")
+			assert.Equal(t, 2, h.c.pacing["hp-caps"].batch, "back to the first batch")
+			assert.Empty(t, h.marks("c"), "marking waits for the webhook to recover")
+
+			*now = now.Add(10*time.Minute - time.Second)
+			h.reconcile()
+			assert.Empty(t, h.marks("c"), "at least 10 minutes later")
+			*now = now.Add(time.Second)
+			h.reconcile()
+			assert.Equal(t, []string{"app"}, h.marks("b")["hp-caps"], "marked again, in a rollout the leader watches")
+			assert.Equal(t, []string{"app"}, h.marks("c")["hp-caps"])
+		})
+	}
+}
+
+func TestLeavesAlonePodsThatReplacedTheRolloutsWithoutTheControl(t *testing.T) {
+	done := testAddedAt.Add(time.Hour)
+	d := marked(testDeployment("web"))
+	d.Status.Conditions = []appsv1.DeploymentCondition{progressing("NewReplicaSetAvailable", done)}
+	rs := replicaSet(d, d.Spec.Template, 2)
+	hardened := hardenedPod(rs, corev1.ContainerStatus{})
+	hardened.CreationTimestamp = metav1.NewTime(done.Add(-time.Minute))
+	h := newHarness(t, d, replicaSet(d, testDeployment("web").Spec.Template, 1), rs, hardened)
+	setRC(t, h.store, testPolicy(StateEnforce, testAddedAt), testExceptions(""))
+	h.reconcile()
+	require.Equal(t, "applied", h.c.status[statusKey{"hp-caps", "shop/web"}])
+
+	h.deletePod(hardened)
+	drained := podWithResult(rs, "2", AppliedUnknown)
+	drained.CreationTimestamp = metav1.NewTime(done) // the same second, as timestamps have no finer precision
+	h.addPod(drained)
+	h.reconcile()
+	assert.Equal(t, []string{"app"}, h.marks("web")["hp-caps"], "the rollout hardened its pods; a node drain while the webhook was down replaced them")
+}
+
+func TestRequeueWaitsForTheHourlyCap(t *testing.T) {
+	h := newHarness(t, testDeployment("a"))
+	setRC(t, h.store, testPolicy(StateEnforce, testAddedAt), testExceptions(""))
+	h.reconcile()
+	h.addPod(podWithResult(h.history("a"), "", AppliedUnknown))
+	pc := h.c.pacing["hp-caps"]
+	for len(pc.changed) < 10 {
+		pc.changed = append(pc.changed, h.c.now())
+	}
+	h.reconcile()
+	assert.Equal(t, []string{"app"}, h.marks("a")["hp-caps"])
+}
+
+func TestTwoBatchesTheWebhookMissedPauseUntilTheClusterIsAddedAgain(t *testing.T) {
+	h := newHarness(t, testDeployment("a"), testDeployment("b"), testDeployment("c"))
+	now := h.clock()
+	setRC(t, h.store, testPolicy(StateEnforce, testAddedAt), testExceptions(""))
+	h.reconcile()
+	h.addPod(podWithResult(h.history("a"), "", ""))
+	h.addPod(podWithResult(h.history("b"), "", ""))
+	h.reconcile()
+	assert.NotContains(t, h.c.status, statusKey{policy: "hp-caps"}, "two requeues count toward no pause_threshold")
+
+	*now = now.Add(requeueWait)
+	h.reconcile() // a and b marked again: their pods still miss the control
+	h.reconcile()
+	assert.Contains(t, h.c.status[statusKey{policy: "hp-caps"}], "paused: two batches in a row had a rollout without the control")
+	*now = now.Add(requeueWait)
+	h.reconcile()
+	assert.Empty(t, h.marks("c"))
+
+	setRC(t, h.store, testPolicy(StateEnforce, *now), testExceptions(""))
+	h.reconcile()
+	assert.NotContains(t, h.c.status, statusKey{policy: "hp-caps"})
+}
+
+func TestAddingTheClusterAgainForgetsEarlierMisses(t *testing.T) {
+	h := newHarness(t, testDeployment("a"), testDeployment("b"), testDeployment("c"))
+	now := h.clock()
+	setRC(t, h.store, testPolicy(StateEnforce, testAddedAt), testExceptions(""))
+	h.reconcile()
+	h.addPod(podWithResult(h.history("a"), "", ""))
+	h.addPod(podWithResult(h.history("b"), "", ""))
+	h.reconcile()
+
+	setRC(t, h.store, testPolicy(StateEnforce, *now), testExceptions(""))
+	*now = now.Add(requeueWait)
+	h.reconcile()
+	h.reconcile()
+	assert.Equal(t, Marks{"hp-caps": {}}, h.marks("a"), "requeued again")
+	assert.NotContains(t, h.c.status, statusKey{policy: "hp-caps"}, "only one batch missed since the cluster was added again")
+}
+
+func TestARequeueSendsTheLeaderBackToTheFirstBatch(t *testing.T) {
+	names := []string{"a", "b", "c", "d", "e", "f", "g"}
+	var objs []runtime.Object
+	for _, name := range names {
+		objs = append(objs, testDeployment(name))
+	}
+	h := newHarness(t, objs...)
+	setRC(t, h.store, testPolicy(StateEnforce, testAddedAt), testExceptions(""))
+	h.reconcile()
+	for _, name := range []string{"a", "b"} {
+		h.addPod(hardenedPod(h.history(name), corev1.ContainerStatus{}))
+	}
+	h.reconcile()
+	require.Equal(t, 4, h.c.pacing["hp-caps"].batch)
+	h.addPod(podWithResult(h.history("c"), "", ""))
+	for _, name := range []string{"d", "e", "f"} {
+		h.addPod(hardenedPod(h.history(name), corev1.ContainerStatus{}))
+	}
+	h.reconcile()
+
+	assert.Equal(t, Marks{"hp-caps": {}}, h.marks("c"))
+	assert.Equal(t, 2, h.c.pacing["hp-caps"].batch)
+}
+
+func TestLeavesADeploymentSomePodsHardenAlone(t *testing.T) {
+	d := marked(testDeployment("web"))
+	d.Status.Conditions = []appsv1.DeploymentCondition{progressing("NewReplicaSetAvailable", testAddedAt.Add(time.Hour))}
+	rs := replicaSet(d, d.Spec.Template, 2)
+	h := newHarness(t, d, replicaSet(d, testDeployment("web").Spec.Template, 1), rs,
+		podWithResult(rs, "1", AppliedOK), podWithResult(rs, "2", AppliedUnknown))
+	setRC(t, h.store, testPolicy(StateEnforce, testAddedAt), testExceptions(""))
+	h.reconcile()
+	assert.Equal(t, []string{"app"}, h.marks("web")["hp-caps"], "the control ran on a pod of this template, so only a person removes it")
+}
+
+func TestRequeuesAfterALeaderChangeWhenNoPodHardens(t *testing.T) {
+	done := testAddedAt.Add(time.Hour)
+	d := marked(testDeployment("web"))
+	d.Status.Conditions = []appsv1.DeploymentCondition{progressing("NewReplicaSetAvailable", done)}
+	rs := replicaSet(d, d.Spec.Template, 2)
+	pod := podWithResult(rs, "1", AppliedUnknown)
+	pod.CreationTimestamp = metav1.NewTime(done.Add(-time.Minute))
+	h := newHarness(t, d, replicaSet(d, testDeployment("web").Spec.Template, 1), rs, pod)
+	now := h.clock()
+	setRC(t, h.store, testPolicy(StateEnforce, testAddedAt), testExceptions(""))
+	h.c.report("hp-caps", d, "applied", "")
+	h.reconcile()
+	assert.Equal(t, Marks{"hp-caps": {}}, h.marks("web"), "the leader's own rollout left no pod hardened")
+	assert.Empty(t, h.exclusions("web"))
+	assert.NotContains(t, h.c.status, statusKey{"hp-caps", "shop/web"}, "a requeued Deployment has no status")
+
+	*now = now.Add(requeueWait)
+	h.reconcile()
+	assert.Equal(t, []string{"app"}, h.marks("web")["hp-caps"])
+}
+
+func TestLeavesATeamReleaseTheWebhookMissedAlone(t *testing.T) {
+	ours := marked(testDeployment("web"))
+	d := marked(testDeployment("web"))
+	d.Spec.Template.Spec.Containers[0].Image = "web:2"
+	d.Status.Conditions = []appsv1.DeploymentCondition{progressing("NewReplicaSetAvailable", testAddedAt.Add(time.Hour))}
+	rs := replicaSet(d, d.Spec.Template, 3)
+	h := newHarness(t, d, replicaSet(d, testDeployment("web").Spec.Template, 1), replicaSet(d, ours.Spec.Template, 2), rs,
+		podWithResult(rs, "1", AppliedUnknown))
+	setRC(t, h.store, testPolicy(StateEnforce, testAddedAt), testExceptions(""))
+	h.reconcile()
+	assert.Equal(t, []string{"app"}, h.marks("web")["hp-caps"], "the leader's own rollout tested the control on web:1")
+}
+
+func TestAPodTheWebhookRefusedIsRejectedAndReleasesTheBatch(t *testing.T) {
+	b := testDeployment("b")
+	b.Spec.Template.Spec.Containers = append(b.Spec.Template.Spec.Containers, corev1.Container{Name: "side", Image: "side:1", ReadinessProbe: &corev1.Probe{}})
+	h := newHarness(t, testDeployment("a"), b, testDeployment("c"))
+	f := withEvents(h)
+	setRC(t, h.store, testPolicy(StateEnforce, testAddedAt), testExceptions(""))
+	h.reconcile()
+	h.addPod(hardenedPod(h.history("a"), corev1.ContainerStatus{}))
+	pod := hardenedPod(h.history("b"), corev1.ContainerStatus{})
+	pod.Annotations[AppliedAnnotation] = `{"hp-caps/app":"applied","hp-caps/side":"skipped: container is privileged"}`
+	h.addPod(pod)
+	h.reconcile()
+
+	reason := `the webhook did not apply the control to [side]: pod b-200-x started without the control on side ("skipped: container is privileged")`
+	assert.Equal(t, "rejected: "+reason, h.c.status[statusKey{"hp-caps", "shop/b"}])
+	event := byDeployment(t, f.ofType(eventTypeDeployment))["b"]
+	require.NotNil(t, event)
+	assert.Equal(t, "rejected", event["status"])
+	assert.Equal(t, []any{"side"}, event["containers"], "only the container the webhook refused")
+	assert.Equal(t, reason, event["reason"])
+	assert.Equal(t, []string{"app", "side"}, h.marks("b")["hp-caps"], "the mark stays")
+	assert.Equal(t, []string{"app"}, h.marks("c")["hp-caps"], "the batch moved on")
+}
+
+func TestARefusedPolicyStillRequeuesARolloutTheWebhookMissed(t *testing.T) {
+	h := newHarness(t, testDeployment("a"), testDeployment("b"), testDeployment("c"))
+	now := h.clock()
+	setRC(t, h.store, testPolicy(StateEnforce, testAddedAt), testExceptions(""))
+	h.reconcile()
+	h.addPod(podWithResult(h.history("a"), "", AppliedUnknown))
+	h.addPod(hardenedPod(h.history("b"), corev1.ContainerStatus{}))
+	setRCVersion(t, h.store, 2, withFields(testPolicy(StateEnforce, testAddedAt), `"requires": ["future"]`), testExceptions(""))
+	require.Error(t, h.store.Policies()[0].refused)
+	h.reconcile()
+	assert.Equal(t, Marks{"hp-caps": {}}, h.marks("a"), "requeuing is part of the watch, which goes on for a refused policy")
+	require.Empty(t, h.c.pacing["hp-caps"].members, "b settled, so only the refusal holds marking")
+
+	*now = now.Add(requeueWait)
+	h.reconcile()
+	assert.Equal(t, Marks{"hp-caps": {}}, h.marks("a"), "a refused policy marks nothing")
+	assert.Empty(t, h.marks("c"))
+}
+
+// withHash gives rs, and so the pods of its template, the pod-template-hash
+// label the Deployment controller sets.
+func withHash(rs *appsv1.ReplicaSet, hash string) *appsv1.ReplicaSet {
+	rs.Labels = map[string]string{"app": rs.Labels["app"], appsv1.DefaultDeploymentUniqueLabelKey: hash}
+	rs.Spec.Template.Labels = maps.Clone(rs.Spec.Template.Labels)
+	rs.Spec.Template.Labels[appsv1.DefaultDeploymentUniqueLabelKey] = hash
+	return rs
+}
+
+func TestPodsOfAReplacedReplicaSetAreIgnored(t *testing.T) {
+	for name, replaced := range map[string]func(*corev1.Pod){
+		"terminating":                func(pod *corev1.Pod) { pod.DeletionTimestamp = ptr.To(metav1.NewTime(testAddedAt)) },
+		"evicted":                    func(pod *corev1.Pod) { pod.Status.Phase, pod.Status.Reason = corev1.PodFailed, "Evicted" },
+		"completed":                  func(pod *corev1.Pod) { pod.Status.Phase = corev1.PodSucceeded },
+		"not yet seen as terminated": func(*corev1.Pod) {},
+	} {
+		t.Run(name, func(t *testing.T) {
+			ours := marked(testDeployment("web"))
+			d := marked(testDeployment("web"))
+			d.Spec.Template.Spec.Containers[0].Image = "web:2"
+			old := withHash(replicaSet(d, ours.Spec.Template, 2), "200")
+			pod := podWithResult(old, "1", "skipped: container is privileged")
+			replaced(pod)
+			rs := withHash(replicaSet(d, d.Spec.Template, 3), "300")
+			h := newHarness(t, d, replicaSet(d, testDeployment("web").Spec.Template, 1), old, rs, pod, hardenedPod(rs, corev1.ContainerStatus{}))
+			setRC(t, h.store, testPolicy(StateEnforce, testAddedAt), testExceptions(""))
+			h.reconcile()
+			h.reconcile()
+			assert.NotContains(t, h.c.status[statusKey{"hp-caps", "shop/web"}], "rejected", "every pod of the current template carries the control")
+		})
+	}
+}
+
+func TestARestartOfATerminatingHardenedPodStillReverts(t *testing.T) {
+	d := marked(testDeployment("web"))
+	d.Status.UpdatedReplicas, d.Status.Replicas = 1, 3
+	d.Status.Conditions = []appsv1.DeploymentCondition{progressing("ReplicaSetUpdated", testAddedAt)}
+	rs := replicaSet(d, d.Spec.Template, 2)
+	pod := hardenedPod(rs, restartedAt(testAddedAt.Add(time.Hour)))
+	pod.DeletionTimestamp = ptr.To(metav1.NewTime(testAddedAt.Add(2 * time.Hour)))
+	h := newHarness(t, d, replicaSet(d, testDeployment("web").Spec.Template, 1), rs, pod)
+	setRC(t, h.store, testPolicy(StateEnforce, testAddedAt), testExceptions(""))
+	h.reconcile()
+	assert.Empty(t, h.marks("web")["hp-caps"], "the restart is the only sign of the failure")
+	require.Len(t, h.exclusions("web"), 1)
+}
+
+func TestATerminalPodOfTheCurrentReplicaSetIsIgnored(t *testing.T) {
+	for name, gone := range map[string]func(*corev1.Pod){
+		"terminating": func(pod *corev1.Pod) { pod.DeletionTimestamp = ptr.To(metav1.NewTime(testAddedAt)) },
+		"evicted":     func(pod *corev1.Pod) { pod.Status.Phase, pod.Status.Reason = corev1.PodFailed, "Evicted" },
+		"completed":   func(pod *corev1.Pod) { pod.Status.Phase = corev1.PodSucceeded },
+	} {
+		t.Run(name, func(t *testing.T) {
+			h := newHarness(t, testDeployment("web"))
+			setRC(t, h.store, testPolicy(StateEnforce, testAddedAt), testExceptions(""))
+			h.reconcile()
+			rs := h.history("web")
+			missed := podWithResult(rs, "2", AppliedUnknown)
+			gone(missed)
+			h.addPod(missed)
+			h.addPod(hardenedPod(rs, corev1.ContainerStatus{}))
+			h.reconcile()
+
+			assert.Equal(t, []string{"app"}, h.marks("web")["hp-caps"], "not requeued")
+			assert.Equal(t, "applied", h.c.status[statusKey{"hp-caps", "shop/web"}], "the replicas carry the control")
+		})
+	}
+}
+
+// complete makes name's rollout complete at done.
+func (h *harness) complete(name string, done time.Time) {
+	d := h.get(name)
+	d.Status = testDeployment(name).Status
+	d.Status.Conditions = []appsv1.DeploymentCondition{progressing("NewReplicaSetAvailable", done)}
+	_, err := h.client.AppsV1().Deployments("shop").UpdateStatus(context.Background(), d, metav1.UpdateOptions{})
+	require.NoError(h.t, err)
+}
+
+// lateRollout returns name marked by an earlier leader, whose rollout is still
+// in progress, with a pod it created that the webhook missed.
+func lateRollout(name string) []runtime.Object {
+	plain := testDeployment(name)
+	d := marked(testDeployment(name))
+	d.Status.UpdatedReplicas, d.Status.Replicas = 1, 3
+	d.Status.Conditions = []appsv1.DeploymentCondition{progressing("ReplicaSetUpdated", testAddedAt)}
+	rs := replicaSet(d, d.Spec.Template, 2)
+	pod := podWithResult(rs, "1", AppliedUnknown)
+	return []runtime.Object{d, replicaSet(d, plain.Spec.Template, 1), rs, pod}
+}
+
+// twoReplicas returns name marked, its rollout completed at done with two replicas.
+func twoReplicas(name string, done time.Time) *appsv1.Deployment {
+	d := marked(testDeployment(name))
+	d.Spec.Replicas = ptr.To(int32(2))
+	d.Status.Replicas, d.Status.UpdatedReplicas, d.Status.AvailableReplicas = 2, 2, 2
+	d.Status.Conditions = []appsv1.DeploymentCondition{progressing("NewReplicaSetAvailable", done)}
+	return d
+}
+
+func TestDecidesFromThePodsOfTheAPIServer(t *testing.T) {
+	done := testAddedAt.Add(time.Hour)
+	t.Run("the informer has yet to show a replica", func(t *testing.T) {
+		d := twoReplicas("web", done)
+		rs := replicaSet(d, d.Spec.Template, 2)
+		h := newHarness(t, d, replicaSet(d, testDeployment("web").Spec.Template, 1), rs, podWithResult(rs, "1", AppliedUnknown))
+		require.NoError(t, h.client.Tracker().Add(hardenedPod(rs, corev1.ContainerStatus{})))
+		setRC(t, h.store, testPolicy(StateEnforce, testAddedAt), testExceptions(""))
+		h.reconcile()
+		assert.Equal(t, []string{"app"}, h.marks("web")["hp-caps"], "the other replica carries the control")
+	})
+	t.Run("the informer still shows a replaced pod", func(t *testing.T) {
+		d := marked(testDeployment("web"))
+		d.Status.Conditions = []appsv1.DeploymentCondition{progressing("NewReplicaSetAvailable", done)}
+		rs := replicaSet(d, d.Spec.Template, 2)
+		replacement := hardenedPod(rs, corev1.ContainerStatus{})
+		replacement.CreationTimestamp = metav1.NewTime(done.Add(time.Hour))
+		h := newHarness(t, d, replicaSet(d, testDeployment("web").Spec.Template, 1), rs, replacement)
+		require.NoError(t, h.pods.Delete(replacement))
+		require.NoError(t, h.pods.Add(podWithResult(rs, "1", AppliedUnknown)))
+		setRC(t, h.store, testPolicy(StateEnforce, testAddedAt), testExceptions(""))
+		h.reconcile()
+		assert.Equal(t, []string{"app"}, h.marks("web")["hp-caps"], "the running pod carries the control")
+	})
+}
+
+func TestAMemberSettlesOnlyOnceTheInformerShowsEveryReplica(t *testing.T) {
+	d := twoReplicas("web", testAddedAt.Add(time.Hour))
+	d.Spec.Template.Labels = map[string]string{"app": "web"}
+	d.Spec.Template.Annotations = nil
+	h := newHarness(t, d)
+	setRC(t, h.store, testPolicy(StateEnforce, testAddedAt), testExceptions(""))
+	h.reconcile()
+	rs := h.history("web")
+	h.addPod(hardenedPod(rs, corev1.ContainerStatus{}))
+	missed := podWithResult(rs, "2", AppliedUnknown)
+	require.NoError(t, h.client.Tracker().Add(missed))
+	h.reconcile()
+	assert.NotContains(t, h.c.status, statusKey{"hp-caps", "shop/web"}, "not applied")
+	assert.True(t, h.c.pacing["hp-caps"].members[h.get("web").UID], "the batch waits for the other replica")
+
+	require.NoError(t, h.pods.Add(missed))
+	h.reconcile()
+	assert.Equal(t, Marks{"hp-caps": {}}, h.marks("web"), "a member: requeued for the replica the webhook missed")
+}
+
+func TestReadsTheAPIServerOncePerRolloutItLeavesAlone(t *testing.T) {
+	ours := marked(testDeployment("web"))
+	d := marked(testDeployment("web"))
+	d.Spec.Template.Spec.Containers[0].Image = "web:2"
+	d.Status.Conditions = []appsv1.DeploymentCondition{progressing("NewReplicaSetAvailable", testAddedAt.Add(time.Hour))}
+	rs := replicaSet(d, d.Spec.Template, 3)
+	h := newHarness(t, d, replicaSet(d, testDeployment("web").Spec.Template, 1), replicaSet(d, ours.Spec.Template, 2), rs, podWithResult(rs, "1", AppliedUnknown))
+	leading := true
+	h.c.isLeader = func() bool { return leading }
+	setRC(t, h.store, testPolicy(StateEnforce, testAddedAt), testExceptions(""))
+	h.reconcile()
+	require.Positive(t, h.podLists(), "the first pass decides from the API server")
+
+	h.client.ClearActions()
+	h.reconcile()
+	h.reconcile()
+	assert.Zero(t, h.podLists(), "a team's release is left to its next rollout")
+
+	leading = false
+	h.reconcile()
+	leading = true
+	h.client.ClearActions()
+	h.reconcile()
+	assert.Positive(t, h.podLists(), "a leader checks again once it leads again")
+}
+
+// podLists counts the pod lists sent to the API server.
+func (h *harness) podLists() int {
+	n := 0
+	for _, a := range h.client.Actions() {
+		if a.Matches("list", "pods") {
+			n++
+		}
+	}
+	return n
+}
+
+func TestALateMissOfAnEarlierBatchCountsTowardNoPause(t *testing.T) {
+	h := newHarness(t, append(lateRollout("b"), testDeployment("a"), testDeployment("c"))...)
+	now := h.clock()
+	setRC(t, h.store, testPolicy(StateEnforce, testAddedAt), testExceptions(""))
+	h.reconcile() // a new leader marks a and c, while b, of the old leader's batch, still rolls out
+	h.addPod(hardenedPod(h.history("a"), corev1.ContainerStatus{}))
+	h.addPod(podWithResult(h.history("c"), "", AppliedUnknown))
+	h.complete("b", *now)
+	h.reconcile() // c misses, and b's rollout finishes with its miss
+	h.reconcile()
+
+	assert.Equal(t, Marks{"hp-caps": {}}, h.marks("b"), "requeued")
+	assert.Equal(t, Marks{"hp-caps": {}}, h.marks("c"), "requeued")
+	assert.NotContains(t, h.c.status, statusKey{policy: "hp-caps"}, "only c's batch missed among the new leader's")
+}
+
+func TestAMissOfAnotherBatchDuringAHealthyOneDoesNotPause(t *testing.T) {
+	h := newHarness(t, append(lateRollout("d"), testDeployment("a"), testDeployment("b"), testDeployment("e"))...)
+	now := h.clock()
+	setRC(t, h.store, testPolicy(StateEnforce, testAddedAt), testExceptions(""))
+	h.reconcile() // marks a and b
+	rsA, rsB := h.history("a"), h.history("b")
+	missedA, missedB := podWithResult(rsA, "", ""), podWithResult(rsB, "", "")
+	h.addPod(missedA)
+	h.addPod(missedB)
+	h.reconcile() // the batch misses on a and b
+	*now = now.Add(requeueWait)
+	h.reconcile() // marks a and b again
+	h.deletePod(missedA)
+	h.deletePod(missedB)
+	h.addPod(hardenedPod(rsA, corev1.ContainerStatus{}))
+	h.addPod(hardenedPod(rsB, corev1.ContainerStatus{}))
+	h.complete("d", *now)
+	h.reconcile() // that batch ends with every pod hardened, as d's earlier rollout finishes with its miss
+	h.reconcile()
+
+	assert.Equal(t, Marks{"hp-caps": {}}, h.marks("d"), "requeued")
+	assert.NotContains(t, h.c.status, statusKey{policy: "hp-caps"}, "the batch after the one that missed had every pod hardened")
+	assert.Equal(t, 2, h.c.pacing["hp-caps"].batch, "d's requeue keeps the next batch at first_batch")
+}
+
+func TestARejectionNamesEveryContainerTheWebhookRefused(t *testing.T) {
+	d := marked(testDeployment("web"))
+	d.Spec.Template.Spec.Containers = append(d.Spec.Template.Spec.Containers, corev1.Container{Name: "side", Image: "side:1", ReadinessProbe: &corev1.Probe{}})
+	d.Spec.Template.Annotations[PoliciesAnnotation] = `{"hp-caps":["app","side"]}`
+	rs := replicaSet(d, d.Spec.Template, 2)
+	first := hardenedPod(rs, corev1.ContainerStatus{})
+	first.Name = "web-200-1"
+	first.Annotations[AppliedAnnotation] = `{"hp-caps/app":"skipped: container is privileged","hp-caps/side":"applied"}`
+	h := newHarness(t, d, rs, first)
+	f := withEvents(h)
+	setRC(t, h.store, testPolicy(StateEnforce, testAddedAt), testExceptions(""))
+	h.reconcile()
+	second := hardenedPod(rs, corev1.ContainerStatus{})
+	second.Name = "web-200-2"
+	second.Annotations[AppliedAnnotation] = `{"hp-caps/app":"applied","hp-caps/side":"skipped: container is privileged"}`
+	h.addPod(second)
+	h.reconcile()
+
+	events := f.ofType(eventTypeDeployment)
+	require.NotEmpty(t, events)
+	last := events[len(events)-1]
+	assert.Equal(t, "rejected", last["status"])
+	assert.Equal(t, []any{"app", "side"}, last["containers"])
+	assert.Contains(t, last["reason"], "to [app side]: pod web-200-1 started without the control on app")
+}
+
+func TestARequeueInThePassCountsAsLeftToHarden(t *testing.T) {
+	h := newHarness(t, testDeployment("a"))
+	now := h.clock()
+	setRC(t, h.store, testPolicy(StateEnforce, testAddedAt), testExceptions(""))
+	h.reconcile()
+	h.addPod(podWithResult(h.history("a"), "", ""))
+	h.reconcile()
+	*now = now.Add(requeueWait)
+	h.reconcile()
+	h.reconcile() // the second batch in a row with a requeue, and a is the only Deployment
+
+	assert.Contains(t, h.c.status[statusKey{policy: "hp-caps"}], "paused: two batches in a row", "in the pass that requeued a")
+	assert.Equal(t, 1, h.c.events.progress["hp-caps"].left)
+}
+
+// refusedPod returns a pod of rs, named after suffix, with the webhook's result for each container.
+func refusedPod(rs *appsv1.ReplicaSet, suffix, results string) *corev1.Pod {
+	pod := hardenedPod(rs, corev1.ContainerStatus{})
+	pod.Name += suffix
+	pod.Annotations[AppliedAnnotation] = results
+	return pod
+}
+
+func TestARejectionIsReportedAgainAfterTheDeploymentWasApplied(t *testing.T) {
+	d := marked(testDeployment("web"))
+	rs := replicaSet(d, d.Spec.Template, 2)
+	first := refusedPod(rs, "1", `{"hp-caps/app":"skipped: container is privileged"}`)
+	h := newHarness(t, d, rs, first)
+	setRC(t, h.store, testPolicy(StateEnforce, testAddedAt), testExceptions(""))
+	h.reconcile()
+	require.Contains(t, h.c.status[statusKey{"hp-caps", "shop/web"}], "rejected")
+
+	h.deletePod(first)
+	second := hardenedPod(rs, corev1.ContainerStatus{})
+	h.addPod(second)
+	h.reconcile()
+	require.Equal(t, "applied", h.c.status[statusKey{"hp-caps", "shop/web"}])
+
+	h.deletePod(second)
+	h.addPod(refusedPod(rs, "3", `{"hp-caps/app":"skipped: container is privileged"}`))
+	h.reconcile()
+	assert.Contains(t, h.c.status[statusKey{"hp-caps", "shop/web"}], "rejected: the webhook did not apply the control to [app]: pod web-200-x3")
+}
+
+func TestARejectionDropsAContainerTheWebhookNoLongerRefuses(t *testing.T) {
+	d := marked(testDeployment("web"))
+	d.Spec.Template.Spec.Containers = append(d.Spec.Template.Spec.Containers, corev1.Container{Name: "side", Image: "side:1", ReadinessProbe: &corev1.Probe{}})
+	d.Spec.Template.Annotations[PoliciesAnnotation] = `{"hp-caps":["app","side"]}`
+	rs := replicaSet(d, d.Spec.Template, 2)
+	first := refusedPod(rs, "1", `{"hp-caps/app":"skipped: container is privileged","hp-caps/side":"skipped: container is privileged"}`)
+	h := newHarness(t, d, rs, first)
+	f := withEvents(h)
+	setRC(t, h.store, testPolicy(StateEnforce, testAddedAt), testExceptions(""))
+	h.reconcile()
+	h.deletePod(first)
+	h.addPod(refusedPod(rs, "2", `{"hp-caps/app":"applied","hp-caps/side":"skipped: container is privileged"}`))
+	h.reconcile()
+
+	events := f.ofType(eventTypeDeployment)
+	require.NotEmpty(t, events)
+	assert.Equal(t, []any{"side"}, events[len(events)-1]["containers"])
+}
+
+func TestForgetsItsDecisionsAboutADeletedDeployment(t *testing.T) {
+	ours := marked(testDeployment("web"))
+	d := marked(testDeployment("web"))
+	d.Spec.Template.Spec.Containers[0].Image = "web:2"
+	rs := replicaSet(d, d.Spec.Template, 3)
+	h := newHarness(t, d, replicaSet(d, testDeployment("web").Spec.Template, 1), replicaSet(d, ours.Spec.Template, 2), rs, podWithResult(rs, "1", AppliedUnknown))
+	setRC(t, h.store, testPolicy(StateEnforce, testAddedAt), testExceptions(""))
+	h.reconcile()
+	require.Len(t, h.c.decided, 1, "a team's release left to its next rollout")
+
+	require.NoError(t, h.client.AppsV1().Deployments("shop").Delete(context.Background(), "web", metav1.DeleteOptions{}))
+	h.reconcile()
+	assert.Empty(t, h.c.decided)
 }

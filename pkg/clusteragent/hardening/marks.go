@@ -35,6 +35,9 @@ const (
 	// AppliedUnknown is the AppliedAnnotation value for a policy the replica
 	// serving the webhook has not loaded.
 	AppliedUnknown = "skipped: unknown policy"
+	// AppliedInactive is the AppliedAnnotation value for a policy the replica
+	// serving the webhook holds as stopped or not listing this cluster.
+	AppliedInactive = "skipped: the policy is stopped or does not list this cluster"
 	// AppliedOK is the AppliedAnnotation value for a container the webhook hardened.
 	AppliedOK = "applied"
 )

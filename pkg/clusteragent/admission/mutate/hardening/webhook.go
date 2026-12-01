@@ -126,7 +126,7 @@ func (w *Webhook) apply(pod *corev1.Pod, id, name string) string {
 	case !ok:
 		return hardening.AppliedUnknown
 	case !p.Active():
-		return "skipped: the policy is stopped or does not list this cluster"
+		return hardening.AppliedInactive
 	}
 	container := hardening.FindContainer(&pod.Spec, name)
 	if container == nil {

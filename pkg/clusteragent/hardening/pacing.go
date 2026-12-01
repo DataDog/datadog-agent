@@ -8,6 +8,7 @@
 package hardening
 
 import (
+	"cmp"
 	"fmt"
 	"slices"
 	"time"
@@ -29,6 +30,31 @@ type pacing struct {
 	reverted bool
 	// changed holds when the leader changed a template for the policy, over the last hour.
 	changed []time.Time
+	// requeued is set when the leader unmarked a Deployment whose rollout ran
+	// without the control, since the last batch ended. requeuedAt is when it
+	// last did, which lastRequeue describes.
+	requeued    bool
+	requeuedAt  time.Time
+	lastRequeue string
+	// ponytail: misses are in memory, so a new leader requeues up to two
+	// more first batches before it pauses.
+	misses misses
+}
+
+// requeueWait is how long the leader marks nothing more for a policy after
+// a rollout ran without the control: it spans a Cluster Agent restart and a
+// Remote Config poll, so the webhook has the policy when the leader marks again.
+const requeueWait = 10 * time.Minute
+
+// misses are the batches with a rollout that ran without the control, since
+// the team last added the cluster at addedAt.
+type misses struct {
+	addedAt time.Time
+	// batch is set when the current batch has one, and previous when the
+	// batch before it had one.
+	batch, previous bool
+	// pause is why the cluster is paused once two batches in a row had one.
+	pause string
 }
 
 // passSummary is what one pass over a policy's marked Deployments found.
@@ -39,6 +65,9 @@ type passSummary struct {
 	// reverts counts the rollouts reverted during the pass, which the
 	// Deployments it started from do not record yet.
 	reverts int
+	// requeued counts the Deployments requeued during the pass, which the
+	// listed copies still show marked.
+	requeued int
 }
 
 func (c *Controller) pacingFor(p *Policy) *pacing {
@@ -63,8 +92,46 @@ func (pc *pacing) onRevert(p *Policy, d *appsv1.Deployment) {
 	delete(pc.members, d.UID)
 }
 
-// settle drops batch members that are gone or no longer marked. Once none is
-// left, the next batch grows, unless one was reverted.
+// onMiss sends the leader back to small batches after it requeued d, whose
+// rollout ran without the control, and holds marking for requeueWait.
+// Only a member of the current batch counts toward the pause: the leader
+// cannot tell which batch, if any, another Deployment's rollout came from.
+func (pc *pacing) onMiss(p *Policy, d *appsv1.Deployment, why string, now time.Time) {
+	if pc.members[d.UID] {
+		pc.missesFor(p).batch = true
+	}
+	pc.requeued, pc.requeuedAt = true, now
+	pc.lastRequeue = fmt.Sprintf("%s: %s", key(d), why)
+	pc.batch = p.Limits.FirstBatch
+	delete(pc.members, d.UID)
+}
+
+// missesFor returns pc's misses since the team last added the cluster, which
+// re-adding it forgets.
+func (pc *pacing) missesFor(p *Policy) *misses {
+	if !pc.misses.addedAt.Equal(p.cluster.AddedAt) {
+		pc.misses = misses{addedAt: p.cluster.AddedAt}
+	}
+	return &pc.misses
+}
+
+// endBatch grows the next batch, unless the leader reverted or requeued a
+// Deployment meanwhile. Two batches in a row with a member requeued pause the
+// cluster, as the webhook is then unlikely to catch up.
+func (pc *pacing) endBatch(p *Policy) {
+	m := pc.missesFor(p)
+	if m.batch && m.previous {
+		m.pause = "two batches in a row had a rollout without the control, last " + pc.lastRequeue
+	}
+	if !pc.reverted && !pc.requeued {
+		pc.batch = min(2*pc.batch, p.Limits.HourlyCap)
+	}
+	m.previous, m.batch = m.batch, false
+	pc.inBatch, pc.reverted, pc.requeued = false, false, false
+}
+
+// settle drops the batch members whose rollout finished with the control on
+// every pod, or that the policy no longer marks. Once none is left, the batch ends.
 func (c *Controller) settle(p *Policy, pc *pacing, deployments []*appsv1.Deployment) {
 	for _, d := range deployments {
 		if !pc.members[d.UID] {
@@ -84,26 +151,19 @@ func (c *Controller) settle(p *Policy, pc *pacing, deployments []*appsv1.Deploym
 			delete(pc.members, uid)
 		}
 	}
-	// ponytail: a member whose pods never get the control (the webhook was
-	// down during its rollout) holds the batch until its next rollout; add a
-	// timeout if that shows up.
-	if !pc.inBatch || len(pc.members) > 0 {
-		return
+	if pc.inBatch && len(pc.members) == 0 {
+		pc.endBatch(p)
 	}
-	if !pc.reverted {
-		pc.batch = min(2*pc.batch, p.Limits.HourlyCap)
-	}
-	pc.inBatch, pc.reverted = false, false
 }
 
 // markWait returns why the leader marks no new Deployment for p with exc
 // now, or "".
 func (c *Controller) markWait(p *Policy, pc *pacing, exc *ExceptionSet, sum *passSummary, deployments, candidates []*appsv1.Deployment, now time.Time) string {
-	if len(candidates) == 0 {
+	if len(candidates) == 0 && sum.requeued == 0 {
 		c.setPaused(p, "")
 		return "no Deployment left to mark"
 	}
-	paused := pauseReason(p, deployments, sum)
+	paused := cmp.Or(pauseReason(p, deployments, sum), pc.missesFor(p).pause)
 	c.setPaused(p, paused)
 	switch {
 	case paused != "":
@@ -116,6 +176,8 @@ func (c *Controller) markWait(p *Policy, pc *pacing, exc *ExceptionSet, sum *pas
 		return exc.refused.Error()
 	case now.Sub(c.firstSeen[p.ID]) < c.syncWait:
 		return "every Cluster Agent replica to load the policy"
+	case now.Sub(pc.requeuedAt) < requeueWait:
+		return "the webhook to recover, after " + pc.lastRequeue
 	case len(pc.members) > 0:
 		return "the current batch to finish its rollouts"
 	case pc.hourlyLeft(p, now) == 0:

@@ -86,6 +86,7 @@ func (c *Controller) resetLeadershipState() {
 	clear(c.pacing)
 	clear(c.status)
 	clear(c.rejected)
+	clear(c.decided)
 	c.events.reset()
 	c.lastHeartbeat = time.Time{}
 }
@@ -141,6 +142,7 @@ func (c *Controller) pruneStatuses(deployments []*appsv1.Deployment) {
 			c.forget(k)
 		}
 	}
+	c.pruneDecisions(deployments, listed)
 	c.pruneSummaries(listed)
 }
 
