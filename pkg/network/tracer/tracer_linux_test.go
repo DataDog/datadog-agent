@@ -2833,6 +2833,71 @@ func (s *TracerSuite) TestTCPFailureServerSideReset() {
 	assert.Empty(t, network.FilterConnections(connections, isServerSide), "server side reported again")
 }
 
+// TestTCPFailureServerSideResetUnread covers an accepted connection whose reset
+// the server never reads: tcp_done reports the connection with the reset, and
+// sk_err still holds ECONNRESET when the server closes the socket. tcp_close
+// must not report that failure again, or it flushes a second, empty record for
+// the server side with no direction, which userspace reports as outgoing.
+func (s *TracerSuite) TestTCPFailureServerSideResetUnread() {
+	t := s.T()
+	checkSkipFailureConnectionsTests(t)
+	cfg := testConfig()
+	cfg.TCPFailedConnectionsEnabled = true
+	tr := setupTracer(t, cfg)
+
+	client, server, serverPort, clientPort := acceptedTCPConnPair(t)
+
+	_, err := client.Write([]byte("ping"))
+	require.NoError(t, err)
+	buf := make([]byte, 4)
+	_, err = io.ReadFull(server, buf)
+	require.NoError(t, err)
+
+	// closing with SO_LINGER 0 sends an RST, which tcp_done processes on the
+	// server socket while it is still open
+	require.NoError(t, client.(*net.TCPConn).SetLinger(0))
+	require.NoError(t, client.Close())
+
+	isServerSide := func(cs network.ConnectionStats) bool {
+		return cs.Type == network.TCP && cs.SPort == serverPort && cs.DPort == clientPort
+	}
+	var records []network.ConnectionStats
+	require.EventuallyWithT(t, func(ct *assert.CollectT) {
+		connections, cleanup := getConnections(ct, tr)
+		defer cleanup()
+		found := network.FilterConnections(connections, isServerSide)
+		require.NotEmpty(ct, found)
+		records = append(records, found...)
+	}, 3*time.Second, 100*time.Millisecond, "tcp_done didn't report the server side")
+
+	// Close without reading: a read (or SO_ERROR) would clear sk_err, and then
+	// tcp_close wouldn't see the failure at all.
+	require.NoError(t, server.Close())
+
+	// give tcp_close's flush time to arrive, polling as a client would
+	for range 10 {
+		time.Sleep(100 * time.Millisecond)
+		connections, cleanup := getConnections(t, tr)
+		records = append(records, network.FilterConnections(connections, isServerSide)...)
+		cleanup()
+	}
+
+	// The SK tracer keeps reporting the reset socket, under the same cookie, until
+	// the server closes it, so count connections by cookie. A duplicate flush has
+	// a cookie of its own.
+	byCookie := make(map[network.StatCookie]network.ConnectionStats)
+	for _, r := range records {
+		t.Logf("server-side record: %s established=%d closed=%d failures=%v", r, r.Monotonic.TCPEstablished, r.Monotonic.TCPClosed, r.TCPFailures)
+		byCookie[r.Cookie] = r
+	}
+	require.Len(t, byCookie, 1, "expected the server side to be reported once")
+	r := records[len(records)-1]
+	assert.Equal(t, network.INCOMING, r.Direction, "direction")
+	assert.Equal(t, uint16(1), r.Monotonic.TCPEstablished, "established")
+	assert.Equal(t, uint32(1), r.TCPFailures[uint16(syscall.ECONNRESET)], "expected 1 connection reset")
+	assert.Equal(t, uint64(4), r.Monotonic.RecvBytes, "received bytes")
+}
+
 func (s *TracerSuite) TestUDPIncomingDirectionFix() {
 	t := s.T()
 
