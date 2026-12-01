@@ -79,6 +79,7 @@ import (
 	"github.com/DataDog/datadog-agent/pkg/network/tracer/connection/kprobe"
 	"github.com/DataDog/datadog-agent/pkg/network/tracer/connection/sk"
 	ssluprobes "github.com/DataDog/datadog-agent/pkg/network/tracer/connection/ssl-uprobes"
+	connutil "github.com/DataDog/datadog-agent/pkg/network/tracer/connection/util"
 	"github.com/DataDog/datadog-agent/pkg/network/tracer/offsetguess"
 	tracertestutil "github.com/DataDog/datadog-agent/pkg/network/tracer/testutil"
 	"github.com/DataDog/datadog-agent/pkg/network/tracer/testutil/testdns"
@@ -5296,8 +5297,29 @@ func (s *TracerSuite) TestTCPEventStatsSyncOnClose() {
 
 	require.GreaterOrEqual(t, closedConn.Monotonic.TCPRTOCount, rtoCount,
 		"close event should preserve rto_count")
+	// On CO-RE and runtime the close path also takes the max with the socket's
+	// total_retrans, so this can't catch a broken copy of the map's retransmit
+	// count on its own; the map check below covers that.
 	require.GreaterOrEqual(t, closedConn.Monotonic.Retransmits, retransmits,
 		"close event should preserve retransmits")
+
+	// The close path must consume the connection's zero-PID tcp_nopid_stats
+	// entry (retransmits and event counters together). The SK tracer keeps
+	// these in socket storage instead.
+	if tr.ebpfTracer.Type() == connection.TracerTypeSK {
+		return
+	}
+	noPIDStats, err := tr.ebpfTracer.GetMap(probes.TCPNoPIDStatsMap)
+	require.NoError(t, err)
+	var key netebpf.ConnTuple
+	connutil.ConnTupleToEBPFTuple(&closedConn.ConnectionTuple, &key)
+	key.Pid = 0
+	// Poll rather than check once: queued data can still be retransmitted
+	// just after close, which briefly recreates the entry.
+	require.Eventually(t, func() bool {
+		var val netebpf.TCPNoPIDStats
+		return errors.Is(noPIDStats.Lookup(&key, &val), ebpf.ErrKeyNotExist)
+	}, 5*time.Second, 100*time.Millisecond, "tcp_nopid_stats entry still present after close")
 }
 
 // netemTestEnv holds the resources for an isolated network namespace where

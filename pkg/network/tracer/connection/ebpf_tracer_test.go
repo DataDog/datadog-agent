@@ -12,7 +12,6 @@ import (
 	"errors"
 	"fmt"
 	"maps"
-	"math"
 	"testing"
 	"unsafe"
 
@@ -417,12 +416,4 @@ func TestConntrackNATMapUnsharedBeforeKprobeFallback(t *testing.T) {
 			assert.Equal(t, tt.wantType, tracerType)
 		})
 	}
-}
-
-func TestNoPIDStatsMaxEntries(t *testing.T) {
-	// tcp_nopid_stats holds two counter families, so it gets room for both.
-	assert.Equal(t, uint32(2*65536), noPIDStatsMaxEntries(65536))
-	assert.Equal(t, uint32(math.MaxUint32-1), noPIDStatsMaxEntries(math.MaxUint32/2))
-	assert.Equal(t, uint32(math.MaxUint32), noPIDStatsMaxEntries(math.MaxUint32/2+1))
-	assert.Equal(t, uint32(math.MaxUint32), noPIDStatsMaxEntries(math.MaxUint32))
 }

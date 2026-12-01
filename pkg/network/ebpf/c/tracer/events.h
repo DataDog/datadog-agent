@@ -124,14 +124,26 @@ static __always_inline int cleanup_conn(void *ctx, conn_tuple_t *tup, struct soc
         if (tst && (bpf_map_delete_elem(&tcp_stats, &(conn.tup)) == 0)) {
             conn.tcp_stats = *tst;
         } else if (!cst_flushable) {
-            // Nothing to report. Clean up the zero-PID counters before the early return,
-            // counting any retransmits as SYN retransmits.
-            conn.tup.pid = 0;
+            // Nothing to report. This path keeps the behavior of the two maps it replaces:
+            // the SYN-retransmit lookup uses the PID-bearing tuple, so it only matches (and
+            // deletes) the zero-PID entry when the PID is 0. Deleting it unconditionally would
+            // drop counters still owned by another PID sharing the socket.
             nps = bpf_map_lookup_elem(&tcp_nopid_stats, &(conn.tup));
             if (nps) {
                 increment_telemetry_count_times(tcp_syn_retransmit, nps->retransmits);
                 bpf_map_delete_elem(&tcp_nopid_stats, &(conn.tup));
             }
+#if !defined(COMPILE_PREBUILT)
+            // The old tcp_event_stats entry was deleted here (zero-PID keyed); clear just the
+            // event counters, leaving the retransmit count in place.
+            conn.tup.pid = 0;
+            nps = bpf_map_lookup_elem(&tcp_nopid_stats, &(conn.tup));
+            if (nps) {
+                nps->events.rto_count = 0;
+                nps->events.recovery_count = 0;
+                nps->events.probe0_count = 0;
+            }
+#endif
             return -1;
         }
 
