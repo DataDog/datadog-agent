@@ -9,6 +9,7 @@ package main
 import (
 	"context"
 	"crypto/tls"
+	"crypto/x509"
 	"encoding/pem"
 	"errors"
 	"flag"
@@ -331,8 +332,22 @@ func buildAndSpawnGrpcServer(listenAddr string, server *remoteAgentServer, cert 
 		log.Fatalf("failed to listen: %v", err)
 	}
 
+	// Mirror the remote agent helper: only clients presenting the IPC certificate
+	// can complete the TLS handshake. The IPC certificate is self-signed and acts
+	// as its own CA, so the client pool trusts exactly that certificate.
+	leaf, err := x509.ParseCertificate(cert.Certificate[0])
+	if err != nil {
+		log.Fatalf("failed to parse IPC certificate: %v", err)
+	}
+	clientCAs := x509.NewCertPool()
+	clientCAs.AddCert(leaf)
+
 	serverOpts := []grpc.ServerOption{
-		grpc.Creds(credentials.NewServerTLSFromCert(cert)),
+		grpc.Creds(credentials.NewTLS(&tls.Config{
+			Certificates: []tls.Certificate{*cert},
+			ClientAuth:   tls.RequireAndVerifyClientCert,
+			ClientCAs:    clientCAs,
+		})),
 		grpc.UnaryInterceptor(sessionIDInterceptor(sessionID)),
 	}
 

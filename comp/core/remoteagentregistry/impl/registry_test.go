@@ -7,6 +7,7 @@ package remoteagentregistryimpl
 
 import (
 	"context"
+	"crypto/tls"
 	"fmt"
 	"net"
 	"os"
@@ -525,7 +526,13 @@ func buildRemoteAgentOnListener(t *testing.T, ipcComp ipc.Component, listener ne
 	}
 
 	serverOpts := []grpc.ServerOption{
-		grpc.Creds(credentials.NewTLS(ipcComp.GetTLSServerConfig())),
+		// Require the IPC client certificate, like the remote agent helper does, so
+		// the suite fails if the registry client stops presenting one.
+		grpc.Creds(credentials.NewTLS(func() *tls.Config {
+			cfg := ipcComp.GetTLSServerConfig()
+			cfg.ClientAuth = tls.RequireAndVerifyClientCert
+			return cfg
+		}())),
 		grpc.UnaryInterceptor(chainedInterceptor),
 	}
 
