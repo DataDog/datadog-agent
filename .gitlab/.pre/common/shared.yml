@@ -25,6 +25,23 @@
 .setup_github_token_write:
   - export GITHUB_TOKEN=$(dd-octo-sts token --scope "${CI_PROJECT_PATH}" --policy self.gitlab.write)
 
+# dd-sts token for the CNM perf lab's staging API key. The dd-sts policy accepts only this audience, so other jobs'
+# tokens can't mint the key.
+# Usage: extends: .dd_sts_cnm_perf_lab, then - !reference [.setup_cnm_perf_lab_staging_api_key] in before_script
+.dd_sts_cnm_perf_lab:
+  id_tokens:
+    DD_STS_CNM_PERF_LAB_ID_TOKEN:
+      aud: dd-sts-cnm-perf-lab
+    CI_IDENTITIES_GITLAB_ID_TOKEN:
+      aud: ci-identities
+
+.setup_cnm_perf_lab_staging_api_key:
+  - >-
+    CNM_PERF_LAB_STAGING_API_KEY=$(curl -sSf --retry 3 --retry-all-errors --max-time 30
+    -H "Authorization: Bearer $DD_STS_CNM_PERF_LAB_ID_TOKEN"
+    "https://dd-sts.us1.ddbuild.io/sts/datadog/exchange?policy=datadog-agent-cnm-perf-lab-staging"
+    | jq -er '.api_key | strings') || exit $?; export CNM_PERF_LAB_STAGING_API_KEY
+
 # Sets up a cache for gems used by Omnibus
 # Usage:
 # !reference [.cache_omnibus_ruby_deps, setup] somewhere ahead of invoking bundle
