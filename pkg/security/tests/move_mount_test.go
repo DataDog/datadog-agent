@@ -342,6 +342,12 @@ func TestMoveMountRecursivePropagation(t *testing.T) {
 
 		test.DrainProbeEvents()
 
+		var now unix.Timespec
+		if err := unix.ClockGettime(unix.CLOCK_MONOTONIC, &now); err != nil {
+			t.Fatal(err)
+		}
+		moveStart := uint64(now.Nano())
+
 		err = test.GetProbeEvent(func() error {
 			err = unix.MoveMount(fd, "", unix.AT_FDCWD, te.submountDirDst, unix.MOVE_MOUNT_F_EMPTY_PATH)
 
@@ -355,7 +361,7 @@ func TestMoveMountRecursivePropagation(t *testing.T) {
 			}
 			return nil
 		}, func(event *model.Event) bool {
-			if event.GetType() != "move_mount" || event.Mount.FSType != "tmpfs" {
+			if event.GetType() != "move_mount" || event.Mount.FSType != "tmpfs" || event.ProcessContext.Pid != testSuitePid || event.TimestampRaw < moveStart {
 				return false
 			}
 			assert.NotEqual(t, 0, event.Mount.NamespaceInode, "Namespace inode not captured")
