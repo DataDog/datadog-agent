@@ -1586,6 +1586,24 @@ func (f OpenFlags) StringArray() []string {
 	return append(readWrite, flags...)
 }
 
+// OpenFlagBits represents some bits of open flags, without an access mode:
+// none of them set isn't O_RDONLY
+type OpenFlagBits int
+
+func (f OpenFlagBits) String() string {
+	// the access mode bits are named apart, O_ACCMODE being both
+	var names []string
+	for _, bit := range []int{syscall.O_WRONLY, syscall.O_RDWR} {
+		if int(f)&bit != 0 {
+			names = append(names, openFlagsStrings[bit])
+		}
+	}
+	if flags := int(f) &^ syscall.O_ACCMODE; flags != 0 {
+		names = append(names, bitmaskToStringArray(flags, openFlagsStrings)...)
+	}
+	return strings.Join(names, " | ")
+}
+
 // FileMode represents a file mode bitmask value
 type FileMode int
 
