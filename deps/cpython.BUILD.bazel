@@ -697,7 +697,8 @@ dd_cc_packaged(
     mode = "0755",
 )
 
-# The excludes mirror what upstream's libinstall (Makefile.pre.in) leaves out.
+# The excludes mirror what upstream's libinstall (Makefile.pre.in) leaves out,
+# plus ensurepip since pip is installed separately.
 # Re-check them when bumping the CPython version.
 pkg_files(
     name = "stdlib_files",
@@ -706,6 +707,7 @@ pkg_files(
         exclude = [
             "Lib/**/__pycache__/**",
             "Lib/__phello__/ham/**",
+            "Lib/ensurepip/**",
             "Lib/idlelib/idle_test/**",
             "Lib/test/**",
             "Lib/venv/scripts/nt/**",
@@ -830,6 +832,7 @@ copy_to_directory(
         exclude = [
             "Lib/**/__pycache__/**",
             "Lib/__phello__/ham/**",
+            "Lib/ensurepip/**",
             "Lib/idlelib/idle_test/**",
             "Lib/test/**",
             "Lib/venv/scripts/nt/**",
