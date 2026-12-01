@@ -940,6 +940,12 @@ properties:
             - HISTFILESIZE
             - OTEL_SERVICE_NAME
             - DD_SERVICE
+            - npm_lifecycle_event
+            - npm_package_version
+            - npm_package_name
+            - npm_package_integrity
+            - npm_package_resolved
+            - npm_package_url
       network:
         node_type: section
         type: object
@@ -1230,6 +1236,12 @@ properties:
         - OTEL_SERVICE_NAME
         - CLAUDECODE
         - RUNNER_TRACKING_ID
+        - npm_lifecycle_event
+        - npm_package_version
+        - npm_package_name
+        - npm_package_integrity
+        - npm_package_resolved
+        - npm_package_url
         env_vars:
         - DD_EVENT_MONITORING_CONFIG_ENVS_WITH_VALUE
         - DD_RUNTIME_SECURITY_CONFIG_ENVS_WITH_VALUE
