@@ -32,6 +32,10 @@ func TestCgoAlignment_Conn(t *testing.T) {
 	ebpftest.AssertCgoAlignment[Conn](t)
 }
 
+func TestCgoAlignment_ConnStatsEntry(t *testing.T) {
+	ebpftest.AssertCgoAlignment[ConnStatsEntry](t)
+}
+
 func TestCgoAlignment_SkpConn(t *testing.T) {
 	ebpftest.AssertCgoAlignment[SkpConn](t)
 }

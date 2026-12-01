@@ -111,8 +111,7 @@ type ebpfTracer struct {
 
 	sslProgram *ssluprobes.SSLCertsProgram
 
-	conns                   *maps.GenericMap[netebpf.ConnTuple, netebpf.ConnStats]
-	tcpStats                *maps.GenericMap[netebpf.ConnTuple, netebpf.TCPStats]
+	conns                   *maps.GenericMap[netebpf.ConnTuple, netebpf.ConnStatsEntry]
 	tcpNoPIDStats           *maps.GenericMap[netebpf.ConnTuple, netebpf.TCPNoPIDStats]
 	ebpfTelemetryMap        *maps.GenericMap[uint32, netebpf.Telemetry]
 	tcpFailuresTelemetryMap *maps.GenericMap[int32, uint64]
@@ -310,7 +309,6 @@ func newEbpfTracer(config *config.Config, _ telemetryComponent.Component, opts o
 
 	if err != nil {
 		mgrOptions.MapSpecEditors[probes.ConnMap] = manager.MapSpecEditor{MaxEntries: config.MaxTrackedConnections, EditorFlag: manager.EditMaxEntries}
-		mgrOptions.MapSpecEditors[probes.TCPStatsMap] = manager.MapSpecEditor{MaxEntries: config.MaxTrackedConnections, EditorFlag: manager.EditMaxEntries}
 		// tcp_nopid_stats replaces tcp_retransmits and tcp_event_stats, each sized MaxTrackedConnections. Every RTO
 		// and fast recovery also retransmits on the same key, so the two key sets overlap almost entirely; only
 		// zero-window-probe-only sockets (and never on prebuilt, which has no event hooks) add keys. The 1/8 margin
@@ -393,16 +391,10 @@ func newEbpfTracer(config *config.Config, _ telemetryComponent.Component, opts o
 			return nil, errors.New("error retrieving port bindings iter")
 		}
 	} else {
-		tr.conns, err = maps.GetMap[netebpf.ConnTuple, netebpf.ConnStats](m.Manager, probes.ConnMap)
+		tr.conns, err = maps.GetMap[netebpf.ConnTuple, netebpf.ConnStatsEntry](m.Manager, probes.ConnMap)
 		if err != nil {
 			tr.Stop()
 			return nil, fmt.Errorf("error retrieving the bpf %s map: %s", probes.ConnMap, err)
-		}
-
-		tr.tcpStats, err = maps.GetMap[netebpf.ConnTuple, netebpf.TCPStats](m.Manager, probes.TCPStatsMap)
-		if err != nil {
-			tr.Stop()
-			return nil, fmt.Errorf("error retrieving the bpf %s map: %s", probes.TCPStatsMap, err)
 		}
 
 		if tr.tcpNoPIDStats, err = maps.GetMap[netebpf.ConnTuple, netebpf.TCPNoPIDStats](m.Manager, probes.TCPNoPIDStatsMap); err != nil {
@@ -647,7 +639,8 @@ func (t *ebpfTracer) getConnectionsIterator(buffer *network.ConnectionBuffer, fi
 
 func (t *ebpfTracer) getConnectionsHashmap(buffer *network.ConnectionBuffer, filter func(*network.ConnectionStats) bool) error {
 	// Iterate through all key-value pairs in map
-	key, stats := &netebpf.ConnTuple{}, &netebpf.ConnStats{}
+	key, entry := &netebpf.ConnTuple{}, &netebpf.ConnStatsEntry{}
+	stats := &entry.Conn_stats
 	seen := make(map[netebpf.ConnTuple]struct{})
 	// connsByTuple is used to detect whether we are iterating over
 	// a connection we have previously seen. This can happen when
@@ -658,14 +651,18 @@ func (t *ebpfTracer) getConnectionsHashmap(buffer *network.ConnectionBuffer, fil
 
 	// Cached objects
 	conn := new(network.ConnectionStats)
-	tcp := new(netebpf.TCPStats)
 	var noPID netebpf.TCPNoPIDStats
 
 	var tcp4, tcp6, udp4, udp6 float64
 	entries := t.conns.IterateWithBatchSize(1000)
 	refreshedCertIDs := make(map[uint32]struct{})
 
-	for entries.Next(key, stats) {
+	for entries.Next(key, entry) {
+		// A TCP-only entry (zero duration; see conn_stats_entry_t in tracer.h) has no connection stats yet. It was
+		// never listed when tcp_stats and conn_stats were separate maps, so skip it.
+		if stats.Duration == 0 {
+			continue
+		}
 		if cookie, exists := connsByTuple[*key]; exists && cookie == stats.Cookie {
 			// already seen the connection in current batch processing,
 			// due to race between the iterator and bpf_map_delete
@@ -697,9 +694,7 @@ func (t *ebpfTracer) getConnectionsHashmap(buffer *network.ConnectionBuffer, fil
 			continue
 		}
 
-		if t.getTCPStats(tcp, key) {
-			conn.FromTCPStats(tcp)
-		}
+		conn.FromTCPStats(&entry.Tcp_stats)
 		if t.getTCPNoPIDStats(key, &noPID, seen) {
 			conn.Monotonic.Retransmits = noPID.Retransmits
 			conn.FromTCPEventStats(&noPID.Events)
@@ -774,8 +769,6 @@ func (t *ebpfTracer) Remove(conn *network.ConnectionStats) error {
 	removeConnectionFromTelemetry(conn)
 
 	if conn.Type == network.TCP {
-		// We can ignore the error for this map since it will not always contain the entry
-		_ = t.tcpStats.Delete(t.removeTuple)
 		// We remove the PID from the tuple as it is not used in the tcp_nopid_stats map
 		pid := t.removeTuple.Pid
 		t.removeTuple.Pid = 0
@@ -1066,15 +1059,6 @@ func (t *ebpfTracer) getSSLCertInfo(certID uint32, refreshTimestamp bool) unique
 	}
 
 	return unique.Make(certInfo)
-}
-
-// getTCPStats reads tcp related stats for the given ConnTuple
-func (t *ebpfTracer) getTCPStats(stats *netebpf.TCPStats, tuple *netebpf.ConnTuple) bool {
-	if tuple.Type() != netebpf.TCP {
-		return false
-	}
-
-	return t.tcpStats.Lookup(tuple, stats) == nil
 }
 
 // getTCPNoPIDStats reads the zero-PID keyed TCP counters (retransmits and RTO/recovery/zero-window-probe

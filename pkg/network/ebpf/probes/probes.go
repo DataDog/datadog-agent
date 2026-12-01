@@ -206,10 +206,8 @@ type BPFMapName = string
 
 // constants for the map names
 const (
-	// ConnMap is the map storing connection stats
+	// ConnMap is the map storing connection stats and TCP stats
 	ConnMap BPFMapName = "conn_stats"
-	// TCPStatsMap is the map storing TCP stats
-	TCPStatsMap BPFMapName = "tcp_stats"
 	// TCPNoPIDStatsMap is the map storing the zero-PID keyed TCP counters: retransmits and
 	// RTO/recovery/zero-window-probe event stats
 	TCPNoPIDStatsMap BPFMapName = "tcp_nopid_stats"

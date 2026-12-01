@@ -130,13 +130,13 @@ int BPF_PROG(tcp_sendmsg_exit, struct sock *sk, struct msghdr *msg, size_t size,
     }
 
     struct tcp_sock *tp = tcp_sk_btf(sk);
-    handle_tcp_stats_btf(&t, sk, tp, 0);
+    conn_stats_entry_t *e = handle_tcp_stats_btf(&t, sk, tp, 0);
 
     __u32 packets_in = 0;
     __u32 packets_out = 0;
     get_tcp_segment_counts_btf(sk, tp, &packets_in, &packets_out);
 
-    return handle_message(&t, sent, 0, CONN_DIRECTION_UNKNOWN, packets_out, packets_in, PACKET_COUNT_ABSOLUTE, sk);
+    return handle_tcp_message(&t, e, sent, 0, CONN_DIRECTION_UNKNOWN, packets_out, packets_in, PACKET_COUNT_ABSOLUTE);
 }
 
 SEC("fexit/tcp_sendpage")
@@ -155,13 +155,13 @@ int BPF_PROG(tcp_sendpage_exit, struct sock *sk, struct page *page, int offset, 
     }
 
     struct tcp_sock *tp = tcp_sk_btf(sk);
-    handle_tcp_stats_btf(&t, sk, tp, 0);
+    conn_stats_entry_t *e = handle_tcp_stats_btf(&t, sk, tp, 0);
 
     __u32 packets_in = 0;
     __u32 packets_out = 0;
     get_tcp_segment_counts_btf(sk, tp, &packets_in, &packets_out);
 
-    return handle_message(&t, sent, 0, CONN_DIRECTION_UNKNOWN, packets_out, packets_in, PACKET_COUNT_ABSOLUTE, sk);
+    return handle_tcp_message(&t, e, sent, 0, CONN_DIRECTION_UNKNOWN, packets_out, packets_in, PACKET_COUNT_ABSOLUTE);
 }
 
 SEC("fexit/udp_sendpage")
@@ -533,8 +533,8 @@ int BPF_PROG(tcp_finish_connect, struct sock *sk, struct sk_buff *skb, int rc) {
     t.pid = GET_USER_MODE_PID(pid_tgid);
     log_debug("fentry/tcp_finish_connect: kernel thread id: %llu, user mode pid: %llu", GET_KERNEL_THREAD_ID(pid_tgid), GET_USER_MODE_PID(pid_tgid));
 
-    handle_tcp_stats_btf(&t, sk, tcp_sk_btf(sk), TCP_ESTABLISHED);
-    handle_message(&t, 0, 0, CONN_DIRECTION_OUTGOING, 0, 0, PACKET_COUNT_NONE, sk);
+    conn_stats_entry_t *e = handle_tcp_stats_btf(&t, sk, tcp_sk_btf(sk), TCP_ESTABLISHED);
+    handle_tcp_message(&t, e, 0, 0, CONN_DIRECTION_OUTGOING, 0, 0, PACKET_COUNT_NONE);
 
     log_debug("fentry/tcp_connect: netns: %u, sport: %u, dport: %u", t.netns, t.sport, t.dport);
 
@@ -553,8 +553,8 @@ static __always_inline int handle_inet_csk_accept_exit(struct sock *sk) {
     if (!read_conn_tuple_btf(&t, sk, pid_tgid, CONN_TYPE_TCP)) {
         return 0;
     }
-    handle_tcp_stats_btf(&t, sk, tcp_sk_btf(sk), TCP_ESTABLISHED);
-    handle_message(&t, 0, 0, CONN_DIRECTION_INCOMING, 0, 0, PACKET_COUNT_NONE, sk);
+    conn_stats_entry_t *e = handle_tcp_stats_btf(&t, sk, tcp_sk_btf(sk), TCP_ESTABLISHED);
+    handle_tcp_message(&t, e, 0, 0, CONN_DIRECTION_INCOMING, 0, 0, PACKET_COUNT_NONE);
 
     port_binding_t pb = {};
     pb.netns = t.netns;

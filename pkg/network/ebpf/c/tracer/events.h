@@ -100,30 +100,29 @@ static __always_inline int cleanup_conn(void *ctx, conn_tuple_t *tup, struct soc
     conn_t conn = {};
     bpf_memset(&conn, 0, sizeof(conn_t));
     conn.tup = *tup;
-    conn_stats_ts_t *cst = NULL;
-    tcp_stats_t *tst = NULL;
+    conn_stats_entry_t *cse = NULL;
     tcp_nopid_stats_t *nps = NULL;
     bool is_tcp = get_proto(&conn.tup) == CONN_TYPE_TCP;
     bool is_udp = get_proto(&conn.tup) == CONN_TYPE_UDP;
-    bool cst_flushable = false;
+    bool flushable = false;
 
-    cst = bpf_map_lookup_elem(&conn_stats, &(conn.tup));
+    // One entry holds both the TCP and the connection stats. A TCP-only entry (see conn_stats_entry_t) has a
+    // zeroed conn_stats half, so it is reported with zeroed conn_stats, as when tcp_stats was a separate map.
+    cse = bpf_map_lookup_elem(&conn_stats, &(conn.tup));
     // if we were able to delete the entry, it signals that no other threads have flushed it
-    if (cst && (bpf_map_delete_elem(&conn_stats, &(conn.tup)) == 0)) {
-        cst_flushable = true;
-        conn.conn_stats = *cst;
+    if (cse && (bpf_map_delete_elem(&conn_stats, &(conn.tup)) == 0)) {
+        flushable = true;
+        conn.conn_stats = cse->conn_stats;
+        conn.tcp_stats = cse->tcp_stats;
     }
 
-    if (is_udp && !cst_flushable) {
+    if (is_udp && !flushable) {
         increment_telemetry_count(udp_dropped_conns);
         return -1;
     }
 
     if (is_tcp) {
-        tst = bpf_map_lookup_elem(&tcp_stats, &(conn.tup));
-        if (tst && (bpf_map_delete_elem(&tcp_stats, &(conn.tup)) == 0)) {
-            conn.tcp_stats = *tst;
-        } else if (!cst_flushable) {
+        if (!flushable) {
             // Nothing to report. This path keeps the behavior of the two maps it replaces:
             // the SYN-retransmit lookup uses the PID-bearing tuple, so it only matches (and
             // deletes) the zero-PID entry when the PID is 0. Deleting it unconditionally would

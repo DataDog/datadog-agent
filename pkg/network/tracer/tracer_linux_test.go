@@ -5322,6 +5322,70 @@ func (s *TracerSuite) TestTCPEventStatsSyncOnClose() {
 	}, 5*time.Second, 100*time.Millisecond, "tcp_nopid_stats entry still present after close")
 }
 
+// TestConnStatsTCPOnlyEntry covers a conn_stats entry that holds TCP stats but no
+// connection stats yet (zero duration), as a failed connect records before any
+// send/recv. Such an entry must not be listed as an active connection, and the
+// next send must set up its connection stats while keeping its TCP stats.
+func (s *TracerSuite) TestConnStatsTCPOnlyEntry() {
+	t := s.T()
+	cfg := testConfig()
+	tr := setupTracer(t, cfg)
+	switch tr.ebpfTracer.Type() {
+	case connection.TracerTypeSK, connection.TracerTypeEbpfless:
+		t.Skipf("tracer type %v has no conn_stats map", tr.ebpfTracer.Type())
+	}
+	connMap, err := tr.ebpfTracer.GetMap(probes.ConnMap)
+	require.NoError(t, err)
+
+	server := tracertestutil.NewTCPServer(func(c net.Conn) {
+		io.Copy(io.Discard, c)
+		c.Close()
+	})
+	t.Cleanup(server.Shutdown)
+	require.NoError(t, server.Run())
+	c, err := server.Dial()
+	require.NoError(t, err)
+	t.Cleanup(func() { c.Close() })
+	_, err = c.Write([]byte("ping"))
+	require.NoError(t, err)
+
+	var key netebpf.ConnTuple
+	require.EventuallyWithT(t, func(ct *assert.CollectT) {
+		conns, cleanup := getConnections(ct, tr)
+		defer cleanup()
+		conn, ok := findConnection(c.LocalAddr(), c.RemoteAddr(), conns)
+		if assert.True(ct, ok, "client connection not found") {
+			connutil.ConnTupleToEBPFTuple(&conn.ConnectionTuple, &key)
+		}
+	}, 3*time.Second, 100*time.Millisecond)
+
+	// Turn the client's entry into a TCP-only one. The client sends nothing until
+	// the write below, so nothing updates the entry in between.
+	var entry netebpf.ConnStatsEntry
+	entry.Tcp_stats.Failure_reason = uint16(syscall.ECONNRESET)
+	require.NoError(t, connMap.Update(&key, &entry, ebpf.UpdateExist))
+
+	conns, cleanup := getConnections(t, tr)
+	_, listed := findConnection(c.LocalAddr(), c.RemoteAddr(), conns)
+	cleanup()
+	require.False(t, listed, "TCP-only conn_stats entry listed as an active connection")
+
+	_, err = c.Write([]byte("pong"))
+	require.NoError(t, err)
+	require.EventuallyWithT(t, func(ct *assert.CollectT) {
+		conns, cleanup := getConnections(ct, tr)
+		defer cleanup()
+		conn, ok := findConnection(c.LocalAddr(), c.RemoteAddr(), conns)
+		if !assert.True(ct, ok, "connection not listed after a send on its TCP-only entry") {
+			return
+		}
+		// Only the bytes sent since the entry was reset.
+		assert.EqualValues(ct, 4, conn.Monotonic.SentBytes)
+		// The TCP half survives setting up the connection half.
+		assert.Contains(ct, conn.TCPFailures, uint16(syscall.ECONNRESET))
+	}, 3*time.Second, 100*time.Millisecond)
+}
+
 // netemTestEnv holds the resources for an isolated network namespace where
 // tc netem can be applied to loopback without affecting other tests.
 type netemTestEnv struct {

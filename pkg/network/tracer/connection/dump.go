@@ -70,20 +70,11 @@ func dumpMapsHandler(w io.Writer, _ *manager.Manager, mapName string, currentMap
 		}
 		spew.Fdump(w, telemetry)
 
-	case probes.ConnMap: // maps/conn_stats (BPF_MAP_TYPE_HASH), key ConnTuple, value ConnStatsWithTimestamp
-		io.WriteString(w, "Map: '"+mapName+"', key: 'ConnTuple', value: 'ConnStatsWithTimestamp'\n")
+	case probes.ConnMap: // maps/conn_stats (BPF_MAP_TYPE_HASH), key ConnTuple, value ConnStatsEntry
+		io.WriteString(w, "Map: '"+mapName+"', key: 'ConnTuple', value: 'ConnStatsEntry'\n")
 		iter := currentMap.Iterate()
 		var key ddebpf.ConnTuple
-		var value ddebpf.ConnStats
-		for iter.Next(unsafe.Pointer(&key), unsafe.Pointer(&value)) {
-			spew.Fdump(w, key, value)
-		}
-
-	case probes.TCPStatsMap: // maps/tcp_stats (BPF_MAP_TYPE_HASH), key ConnTuple, value TCPStats
-		io.WriteString(w, "Map: '"+mapName+"', key: 'ConnTuple', value: 'TCPStats'\n")
-		iter := currentMap.Iterate()
-		var key ddebpf.ConnTuple
-		var value ddebpf.TCPStats
+		var value ddebpf.ConnStatsEntry
 		for iter.Next(unsafe.Pointer(&key), unsafe.Pointer(&value)) {
 			spew.Fdump(w, key, value)
 		}

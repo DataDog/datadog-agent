@@ -58,10 +58,10 @@ func cleanConnMapBySelector(t *testing.T, tr *tracer.Tracer, selector func(neteb
 	keysToDelete := make([]netebpf.ConnTuple, 0)
 
 	var key netebpf.ConnTuple
-	var value netebpf.ConnStats
+	var value netebpf.ConnStatsEntry
 	iter := connMap.Iterate()
 	for iter.Next(unsafe.Pointer(&key), unsafe.Pointer(&value)) {
-		if selector(key, netebpf.ProtocolStackWrapper{Stack: value.Protocol_stack}) {
+		if selector(key, netebpf.ProtocolStackWrapper{Stack: value.Conn_stats.Protocol_stack}) {
 			keysToDelete = append(keysToDelete, key)
 		}
 	}

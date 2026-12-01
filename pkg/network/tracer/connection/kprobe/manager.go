@@ -65,7 +65,6 @@ var mainProbes = []probes.ProbeFuncName{
 func initManager(mgr *ddebpf.Manager, runtimeTracer bool) error {
 	mgr.Maps = []*manager.Map{
 		{Name: probes.ConnMap},
-		{Name: probes.TCPStatsMap},
 		{Name: probes.TCPOngoingConnectPid},
 		{Name: "udp_recv_sock"},
 		{Name: "udpv6_recv_sock"},

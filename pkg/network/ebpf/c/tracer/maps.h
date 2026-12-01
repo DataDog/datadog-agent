@@ -8,18 +8,13 @@
 #include "conntrack/types.h"
 #include "tracer.h"
 
-/* This is a key/value store with the keys being a conn_tuple_t for send & recv calls
- * and the values being conn_stats_ts_t *.
+/* Per-connection stats for TCP and UDP, keyed by the PID-bearing conn_tuple_t. The value holds both the
+ * TCP stats and the connection stats; see conn_stats_entry_t.
  */
-BPF_HASH_MAP(conn_stats, conn_tuple_t, conn_stats_ts_t, 0)
-
-/* This is a key/value store with the keys being a conn_tuple_t
- * and the values being a tcp_stats_t *.
- */
-BPF_HASH_MAP(tcp_stats, conn_tuple_t, tcp_stats_t, 0)
+BPF_HASH_MAP(conn_stats, conn_tuple_t, conn_stats_entry_t, 0)
 
 /* Per-connection TCP counters (retransmits, RTO timeouts, fast recovery, zero-window probes)
- * keyed by the zero-PID conn_tuple_t. Separate from tcp_stats above because the hooks that
+ * keyed by the zero-PID conn_tuple_t. Separate from conn_stats above because the hooks that
  * write them fire in kernel context without a reliable userspace PID. See tcp_nopid_stats_t.
  */
 BPF_HASH_MAP(tcp_nopid_stats, conn_tuple_t, tcp_nopid_stats_t, 0)
