@@ -409,6 +409,64 @@ func TestInstallSendsOneEventWhenTheInstallFails(t *testing.T) {
 	assert.Equal(t, "core", ev["integration_source"])
 }
 
+// The event of an install that stops at an argument the command doesn't validate strictly must not
+// carry what the customer typed, which can be a path.
+func TestInstallEventReportsOnlyOurNamesAndCanonicalVersions(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the fake Python is a shell script")
+	}
+	tests := []struct {
+		arg             string
+		expectedName    any
+		expectedVersion any
+	}{
+		{arg: "/home/alice/datadog-private==1.2.3", expectedName: nil, expectedVersion: "1.2.3"},
+		{arg: "datadog-acme==1.2.3-rc.foo", expectedName: "datadog-acme", expectedVersion: nil},
+		{arg: "datadog-acme==1.2.3-rc.1", expectedName: "datadog-acme", expectedVersion: "1.2.3rc1"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.arg, func(t *testing.T) {
+			oldLocateAgent, oldRootDir := locateAgent, rootDir
+			t.Cleanup(func() { locateAgent, rootDir = oldLocateAgent, oldRootDir })
+			dir := t.TempDir()
+			locateAgent = func() error {
+				rootDir = dir
+				return nil
+			}
+			// A Python that fails, so the install stops when it looks up the installed version.
+			fakePython := filepath.Join(dir, getRelPyPath())
+			require.NoError(t, os.MkdirAll(filepath.Dir(fakePython), 0o755))
+			require.NoError(t, os.WriteFile(fakePython, []byte("#!/bin/sh\nexit 1\n"), 0o755))
+			atel := &fakeAgentTelemetry{}
+
+			err := install(&cliParams{args: []string{tt.arg}, allowRoot: true}, nil, atel)
+
+			require.Error(t, err)
+			require.Len(t, atel.events[installEventName], 1)
+			var ev map[string]any
+			require.NoError(t, json.Unmarshal(atel.events[installEventName][0], &ev))
+			assert.Equal(t, "environment_error", ev["error_category"])
+			assert.Equal(t, tt.expectedName, ev["integration_name"])
+			assert.Equal(t, tt.expectedVersion, ev["integration_version"])
+		})
+	}
+}
+
+func TestReportableVersion(t *testing.T) {
+	tests := map[string]string{
+		"1.2.3":        "1.2.3",
+		"1.2.3-beta.2": "1.2.3b2",
+		"1.2.3-rc.1":   "1.2.3rc1",
+		"1.2.3-rc.foo": "",
+		"1.2.3-x.1.2":  "",
+	}
+	for version, expected := range tests {
+		t.Run(version, func(t *testing.T) {
+			assert.Equal(t, expected, reportableVersion(semver.New(version)))
+		})
+	}
+}
+
 func writeWheel(t *testing.T, path, metadata string) {
 	f, err := os.Create(path)
 	require.NoError(t, err)

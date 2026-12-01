@@ -185,6 +185,10 @@ You must specify a version of the package to install using the syntax: <package>
 	return []*cobra.Command{integrationCmd}
 }
 
+// locateAgent finds the Agent installation that runInstall works on. Tests replace it, since they
+// don't run from one.
+var locateAgent = loadPythonInfo
+
 func loadPythonInfo() error {
 	rootDir, _ = executable.Folder()
 	for {
@@ -378,7 +382,7 @@ func install(cliParams *cliParams, _ log.Component, atel agenttelemetry.Componen
 // runInstall installs the requested integration, recording in ev what the event reports. Its
 // errors carry their category with withCategory, and ev.step tracks the step that is running.
 func runInstall(cliParams *cliParams, ev *installEvent) error {
-	if err := loadPythonInfo(); err != nil {
+	if err := locateAgent(); err != nil {
 		return withCategory(categoryEnvironmentError, err)
 	}
 
@@ -454,15 +458,15 @@ func runInstall(cliParams *cliParams, ev *installEvent) error {
 	if err != nil || versionToInstall == nil {
 		return withCategory(categoryInvalidArguments, fmt.Errorf("unable to get version of %s to install: %v", integration, err))
 	}
-	ev.IntegrationName = integration
-	ev.IntegrationVersion = semverToPEP440(versionToInstall)
+	ev.IntegrationName = reportableName(integration)
+	ev.IntegrationVersion = reportableVersion(versionToInstall)
 	currentVersion, found, err := installedVersion(cliParams, integration)
 	if err != nil {
 		return withCategory(categoryEnvironmentError, fmt.Errorf("could not get current version of %s: %v", integration, err))
 	}
 	ev.InstallType = installTypeFor(versionToInstall, currentVersion, found)
 	if found {
-		ev.PreviousIntegrationVersion = semverToPEP440(currentVersion)
+		ev.PreviousIntegrationVersion = reportableVersion(currentVersion)
 	}
 	if found && versionToInstall.Equal(*currentVersion) {
 		fmt.Printf("%s %s is already installed. Nothing to do.\n", integration, versionToInstall)

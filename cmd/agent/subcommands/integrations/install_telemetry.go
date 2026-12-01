@@ -11,6 +11,7 @@ import (
 	"encoding/json"
 	"errors"
 	"os"
+	"regexp"
 	"slices"
 	"time"
 
@@ -347,4 +348,28 @@ func sendInstallEvent(atel agenttelemetry.Component, ev installEvent, timeout ti
 	case <-done:
 	case <-time.After(timeout):
 	}
+}
+
+// The install arguments are only loosely validated, so the event reports a name or version only
+// when it is in a form that can't carry anything else, such as a path.
+var (
+	reportableNameRe    = regexp.MustCompile(`^datadog-[a-z0-9]+(-[a-z0-9]+)*$`)
+	reportableVersionRe = regexp.MustCompile(`^\d+\.\d+\.\d+((a|b|rc)\d+)?$`)
+)
+
+// reportableName returns the normalized package name, or "" if it isn't the name of a Datadog package.
+func reportableName(name string) string {
+	if !reportableNameRe.MatchString(name) {
+		return ""
+	}
+	return name
+}
+
+// reportableVersion returns the version in canonical PEP 440 form, or "" if it has none.
+func reportableVersion(version *semver.Version) string {
+	pep440 := semverToPEP440(version)
+	if !reportableVersionRe.MatchString(pep440) {
+		return ""
+	}
+	return pep440
 }
