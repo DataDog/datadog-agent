@@ -473,6 +473,9 @@ func (t *localTagger) EnrichTags(tb tagset.TagsAccumulator, originInfo taggertyp
 		// | none                   | empty           || empty                               |
 		// | empty                  | not empty       || container prefix + originFromMsg    |
 		// | none                   | not empty       || container prefix + originFromMsg    |
+		//
+		// Unless entityIDPrecedenceEnabled is true, originFromTag is ignored when originFromUDS
+		// is set and the pod does not own that container.
 		if t.datadogConfig.dogstatsdOptOutEnabled && originInfo.Cardinality == types.NoneCardinalityString {
 			originInfo.ContainerIDFromSocket = packets.NoOrigin
 			originInfo.LocalData.PodUID = ""
@@ -497,7 +500,9 @@ func (t *localTagger) EnrichTags(tb tagset.TagsAccumulator, originInfo taggertyp
 		if originInfo.LocalData.PodUID != "" && originInfo.LocalData.PodUID != "none" {
 			// Check if the value is not "none" in order to avoid calling the tagger for entity that doesn't exist.
 			// Currently only supported for pods
-			originFromClient = types.NewEntityID(types.KubernetesPodUID, originInfo.LocalData.PodUID)
+			if t.datadogConfig.dogstatsdEntityIDPrecedenceEnabled || t.podOwnsSocketContainer(originInfo, containerIDFromSocketCutIndex) {
+				originFromClient = types.NewEntityID(types.KubernetesPodUID, originInfo.LocalData.PodUID)
+			}
 		} else if originInfo.LocalData.PodUID == "" && len(originInfo.LocalData.ContainerID) > 0 {
 			// originInfo.FromMsg is the container ID sent by the newer clients.
 			originFromClient = types.NewEntityID(types.ContainerID, originInfo.LocalData.ContainerID)
@@ -559,12 +564,14 @@ func (t *localTagger) EnrichTags(tb tagset.TagsAccumulator, originInfo taggertyp
 		}
 
 		// 4. PodUID from LocalData (dd.internal.entity_id)
-		if err := t.accumulateTagsFor(types.NewEntityID(types.KubernetesPodUID, originInfo.LocalData.PodUID), cardinality, tb); err != nil {
-			if pkglog.ShouldLog(pkglog.TraceLvl) {
-				t.log.Tracef("Cannot get tags for entity %s: %s", originInfo.LocalData.PodUID, err)
+		if t.podOwnsSocketContainer(originInfo, containerIDFromSocketCutIndex) {
+			if err := t.accumulateTagsFor(types.NewEntityID(types.KubernetesPodUID, originInfo.LocalData.PodUID), cardinality, tb); err != nil {
+				if pkglog.ShouldLog(pkglog.TraceLvl) {
+					t.log.Tracef("Cannot get tags for entity %s: %s", originInfo.LocalData.PodUID, err)
+				}
+			} else {
+				return
 			}
-		} else {
-			return
 		}
 
 		// 5. PodUID from ExternalData
@@ -583,6 +590,20 @@ func (t *localTagger) EnrichTags(tb tagset.TagsAccumulator, originInfo taggertyp
 	if err := t.accumulateTagsFor(types.GetGlobalEntityID(), cardinality, tb); err != nil && err != tagstore.ErrNotFound {
 		t.log.Error(err.Error())
 	}
+}
+
+// podOwnsSocketContainer reports whether the client-supplied pod UID may be used
+// for enrichment: when the socket identifies the sending container, only that
+// container's own pod is accepted.
+func (t *localTagger) podOwnsSocketContainer(originInfo taggertypes.OriginInfo, containerIDFromSocketCutIndex int) bool {
+	if originInfo.LocalData.PodUID == "" || originInfo.ContainerIDFromSocket == packets.NoOrigin || len(originInfo.ContainerIDFromSocket) <= containerIDFromSocketCutIndex {
+		return true
+	}
+	container, err := t.workloadStore.GetContainer(originInfo.ContainerIDFromSocket[containerIDFromSocketCutIndex:])
+	if err != nil || container.Owner == nil {
+		return false
+	}
+	return container.Owner.Kind == workloadmeta.KindKubernetesPod && container.Owner.ID == originInfo.LocalData.PodUID
 }
 
 // generateContainerIDFromInode generates a container ID from the CGroup inode.

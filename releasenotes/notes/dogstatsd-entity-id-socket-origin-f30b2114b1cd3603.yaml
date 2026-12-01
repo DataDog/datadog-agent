@@ -1,0 +1,17 @@
+# Each section from every release note are combined when the
+# CHANGELOG.rst is rendered. So the text needs to be worded so that
+# it does not depend on any information only available in another
+# section. This may mean repeating some details, but each section
+# must be readable independently of the other.
+#
+# Each section note must be formatted as reStructuredText.
+---
+fixes:
+  - |
+    DogStatsD: When Unix socket origin detection identifies the sending
+    container, the ``dd.internal.entity_id`` tag now only adds the tags of
+    the pod that owns that container. Metrics, events and service checks that
+    name another pod keep the sending container's tags. When
+    ``origin_detection_unified`` is ``false`` (the default), setting
+    ``dogstatsd_entity_id_precedence`` to ``true`` keeps using the pod named
+    by ``dd.internal.entity_id``.

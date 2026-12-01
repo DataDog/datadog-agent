@@ -24,6 +24,7 @@ import (
 	mocktelemetry "github.com/DataDog/datadog-agent/comp/core/telemetry/mock"
 	workloadmeta "github.com/DataDog/datadog-agent/comp/core/workloadmeta/def"
 	workloadmetafxmock "github.com/DataDog/datadog-agent/comp/core/workloadmeta/fx-mock"
+	workloadmetamock "github.com/DataDog/datadog-agent/comp/core/workloadmeta/mock"
 	configmock "github.com/DataDog/datadog-agent/pkg/config/mock"
 	taggertypes "github.com/DataDog/datadog-agent/pkg/tagger/types"
 	"github.com/DataDog/datadog-agent/pkg/tagset"
@@ -1005,4 +1006,70 @@ func TestEnrichTagsContainerIDMismatch(t *testing.T) {
 		assert.NotContains(t, actualTags, "directly-from-pod-low")
 		assert.NotContains(t, actualTags, "external-container-low")
 	})
+}
+
+func TestEnrichTagsClientPodUIDWithSocketOrigin(t *testing.T) {
+	const (
+		taggedContainerID   = "tagged-container-id"
+		untaggedContainerID = "untagged-container-id"
+		unknownContainerID  = "unknown-container-id"
+		ownPodUID           = "own-pod-uid"
+		otherPodUID         = "other-pod-uid"
+	)
+
+	for _, tt := range []struct {
+		name              string
+		unified           bool
+		precedence        bool
+		socketContainerID string
+		podUID            string
+		expectedTags      []string
+	}{
+		{name: "legacy, own pod", socketContainerID: taggedContainerID, podUID: ownPodUID, expectedTags: []string{"container-low", "own-pod-low"}},
+		{name: "legacy, other pod", socketContainerID: taggedContainerID, podUID: otherPodUID, expectedTags: []string{"container-low"}},
+		{name: "legacy, container not in workloadmeta", socketContainerID: unknownContainerID, podUID: otherPodUID, expectedTags: []string{}},
+		{name: "legacy, entity ID precedence, other pod", precedence: true, socketContainerID: taggedContainerID, podUID: otherPodUID, expectedTags: []string{"other-pod-low"}},
+		{name: "legacy, no socket origin, other pod", podUID: otherPodUID, expectedTags: []string{"other-pod-low"}},
+		{name: "unified, own pod", unified: true, socketContainerID: untaggedContainerID, podUID: ownPodUID, expectedTags: []string{"own-pod-low"}},
+		{name: "unified, other pod", unified: true, socketContainerID: untaggedContainerID, podUID: otherPodUID, expectedTags: []string{}},
+		{name: "unified, no socket origin, other pod", unified: true, podUID: otherPodUID, expectedTags: []string{"other-pod-low"}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			cfg := configmock.New(t)
+			cfg.SetInTest("origin_detection_unified", tt.unified)
+			cfg.SetInTest("dogstatsd_entity_id_precedence", tt.precedence)
+			wmeta := fxutil.Test[workloadmetamock.Mock](t,
+				fx.Provide(func() config.Component { return cfg }),
+				fx.Provide(func() log.Component { return logmock.New(t) }),
+				workloadmetafxmock.MockModule(workloadmeta.NewParams()),
+			)
+			for _, id := range []string{taggedContainerID, untaggedContainerID} {
+				wmeta.Set(&workloadmeta.Container{
+					EntityID: workloadmeta.EntityID{Kind: workloadmeta.KindContainer, ID: id},
+					Owner:    &workloadmeta.EntityID{Kind: workloadmeta.KindKubernetesPod, ID: ownPodUID},
+				})
+			}
+			fakeTagger := NewMock(MockRequires{
+				Config:       cfg,
+				Log:          logmock.New(t),
+				Telemetry:    noopTelemetry.GetCompatComponent(),
+				WorkloadMeta: wmeta,
+			}).Comp
+			fakeTagger.SetTags(types.NewEntityID(types.ContainerID, taggedContainerID), "kubelet", []string{"container-low"}, nil, nil, nil)
+			fakeTagger.SetTags(types.NewEntityID(types.KubernetesPodUID, ownPodUID), "kubelet", []string{"own-pod-low"}, nil, nil, nil)
+			fakeTagger.SetTags(types.NewEntityID(types.KubernetesPodUID, otherPodUID), "kubelet", []string{"other-pod-low"}, nil, nil, nil)
+
+			originInfo := taggertypes.OriginInfo{
+				LocalData:     origindetection.LocalData{PodUID: tt.podUID},
+				Cardinality:   types.LowCardinalityString,
+				ProductOrigin: origindetection.ProductOriginDogStatsD,
+			}
+			if tt.socketContainerID != "" {
+				originInfo.ContainerIDFromSocket = "container_id://" + tt.socketContainerID
+			}
+			tb := tagset.NewHashingTagsAccumulator()
+			fakeTagger.EnrichTags(tb, originInfo)
+			assert.ElementsMatch(t, tt.expectedTags, tb.Get())
+		})
+	}
 }

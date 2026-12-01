@@ -52,6 +52,7 @@ dd_agent_go_test(
         "//comp/core/telemetry/mock",
         "//comp/core/workloadmeta/def",
         "//comp/core/workloadmeta/fx-mock",
+        "//comp/core/workloadmeta/mock",
         "//pkg/config/mock",
         "//pkg/tagger/types",
         "//pkg/tagset",

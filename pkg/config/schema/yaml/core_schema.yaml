@@ -2794,7 +2794,9 @@ properties:
     default: false
     visibility: public
     description: Disable enriching Dogstatsd metrics with tags from "origin detection"
-      when Entity-ID is set.
+      when Entity-ID is set. When enabled and origin_detection_unified is false, the
+      pod named by Entity-ID is used even if it does not own the container found by
+      Unix socket origin detection.
     tags:
     - template_section:Dogstatsd
     comment: Enable check for Entity-ID presence when enriching Dogstatsd metrics
