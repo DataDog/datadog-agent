@@ -32,6 +32,9 @@ import (
 // 10.7 MiB in the task result, below the ~15 MB point where agents fail.
 const MaxRawResponseBodyBytes = 8 * 1024 * 1024
 
+// MaxRawRequestBodyBytes caps the request body, plain or secret.
+const MaxRawRequestBodyBytes = 8 * 1024 * 1024
+
 // RawResponseKeyType is the only key type encryptResponseTo accepts.
 const RawResponseKeyType = "hpke-p256-hkdf-sha256-aes256gcm"
 
@@ -143,6 +146,10 @@ func (h *RawRequestHandler) Run(
 		if responseKey, err = parseResponseKey(*inputs.EncryptResponseTo); err != nil {
 			return nil, util.DefaultActionErrorWithDisplayError(err, err.Error())
 		}
+	}
+	if base64.StdEncoding.DecodedLen(len(inputs.BodyBase64)) > MaxRawRequestBodyBytes {
+		e := errors.New("request body is larger than 8 MiB")
+		return nil, util.DefaultActionErrorWithDisplayError(e, e.Error())
 	}
 	body, err := base64.StdEncoding.DecodeString(inputs.BodyBase64)
 	if err != nil {
@@ -300,7 +307,8 @@ func connectionHeadersFor(target *url.URL, credential *privateconnection.Private
 	return headers, nil
 }
 
-// sameOrigin compares scheme, host and port. An http base URL also accepts https.
+// sameOrigin compares scheme, host and port. An http base URL also accepts https:
+// default ports match each other, explicit ports must be equal.
 func sameOrigin(target *url.URL, baseURL string) bool {
 	base, err := url.Parse(baseURL)
 	if err != nil || base.Host == "" {
@@ -309,7 +317,18 @@ func sameOrigin(target *url.URL, baseURL string) bool {
 	if base.Scheme == "https" && target.Scheme != "https" {
 		return false
 	}
-	return strings.EqualFold(target.Hostname(), base.Hostname()) && effectivePort(target) == effectivePort(base)
+	if !strings.EqualFold(target.Hostname(), base.Hostname()) {
+		return false
+	}
+	if hasDefaultPort(target) && hasDefaultPort(base) {
+		return true
+	}
+	return effectivePort(target) == effectivePort(base)
+}
+
+func hasDefaultPort(u *url.URL) bool {
+	port := u.Port()
+	return port == "" || (u.Scheme == "http" && port == "80") || (u.Scheme == "https" && port == "443")
 }
 
 func effectivePort(u *url.URL) string {
@@ -343,6 +362,9 @@ func setRawRequestHeaders(
 		return errors.New("both the request and the connection set Authorization")
 	}
 	for name, values := range connectionHeaders {
+		if rawStrippedRequestHeaders[textproto.CanonicalMIMEHeaderKey(name)] {
+			continue
+		}
 		req.Header[name] = values
 	}
 	if req.Header.Get("User-Agent") == "" {

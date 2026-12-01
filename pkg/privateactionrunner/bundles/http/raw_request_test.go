@@ -218,6 +218,56 @@ func TestRawRequestScopesConnectionHeadersToTheirHost(t *testing.T) {
 	assert.Empty(t, idpAuthorization)
 }
 
+func TestRawRequestDropsRunnerOwnedConnectionHeaders(t *testing.T) {
+	var got http.Header
+	server := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) { got = r.Header.Clone() }))
+	defer server.Close()
+	credential := tokenConnection(server.URL,
+		privateconnection.PrivateCredentialsToken{Name: "Cookie", Value: "session=runner"},
+		privateconnection.PrivateCredentialsToken{Name: "Proxy-Authorization", Value: "Basic x"},
+		privateconnection.PrivateCredentialsToken{Name: DdSecurityHeader, Value: "spoofed"},
+		privateconnection.PrivateCredentialsToken{Name: "X-Api-Key", Value: "kept"},
+	)
+
+	_, err := runRawRequest(t, []*httptest.Server{server}, map[string]interface{}{"method": "GET", "url": server.URL}, credential)
+	require.NoError(t, err)
+	assert.Empty(t, got.Get("Cookie"))
+	assert.Empty(t, got.Get("Proxy-Authorization"))
+	assert.Equal(t, "sec-value", got.Get(DdSecurityHeader))
+	assert.Equal(t, "kept", got.Get("X-Api-Key"))
+}
+
+func TestRawRequestRejectsLargeRequestBodies(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
+		t.Error("no request expected")
+	}))
+	defer server.Close()
+	body := base64.StdEncoding.EncodeToString(bytes.Repeat([]byte("a"), MaxRawRequestBodyBytes+1))
+
+	_, err := runRawRequest(t, []*httptest.Server{server}, map[string]interface{}{"method": "POST", "url": server.URL, "bodyBase64": body}, nil)
+	require.ErrorContains(t, err, "larger than 8 MiB")
+}
+
+func TestSameOrigin(t *testing.T) {
+	for _, test := range []struct {
+		target, base string
+		want         bool
+	}{
+		{target: "https://mcp.internal/mcp", base: "https://mcp.internal", want: true},
+		{target: "https://mcp.internal/mcp", base: "http://mcp.internal", want: true},
+		{target: "https://mcp.internal:443/mcp", base: "http://mcp.internal:80", want: true},
+		{target: "http://mcp.internal/mcp", base: "https://mcp.internal", want: false},
+		{target: "https://mcp.internal:8443/mcp", base: "https://mcp.internal", want: false},
+		{target: "https://mcp.internal:8443/mcp", base: "http://mcp.internal:8443", want: true},
+		{target: "https://mcp.internal:8443/mcp", base: "https://mcp.internal:9443", want: false},
+		{target: "https://idp.internal/token", base: "https://mcp.internal", want: false},
+	} {
+		target, err := url.Parse(test.target)
+		require.NoError(t, err)
+		assert.Equal(t, test.want, sameOrigin(target, test.base), "%s against %s", test.target, test.base)
+	}
+}
+
 func TestRawRequestRejectsAuthorizationCollision(t *testing.T) {
 	var requests int
 	server := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { requests++ }))
