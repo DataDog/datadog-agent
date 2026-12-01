@@ -172,8 +172,9 @@ fn agent_service_env_var(name: &str) -> Option<String> {
     crate::platform::agent_service_env_var(name)
 }
 
-/// Gate inputs that [`ENV_BINDINGS`] does not cover: the generated names for the gate keys,
-/// the fleet policy directory, the ECS Fargate probe, and `DD_CONF_DIR`.
+/// Gate inputs that [`ENV_BINDINGS`] does not cover and that tests set: the generated names for
+/// gate and system-probe module settings, the fleet policy directory, the ECS Fargate probe, and
+/// `DD_CONF_DIR`.
 #[cfg(any(test, feature = "test-helpers"))]
 const UNBOUND_GATE_ENV_VARS: &[&str] = &[
     "DD_DISCOVERY_ENABLED",
@@ -185,6 +186,7 @@ const UNBOUND_GATE_ENV_VARS: &[&str] = &[
     "DD_FIPS_ENABLED",
     "DD_OOM_KILL_ENABLED",
     "DD_PACKET_CAPTURE_ENABLED",
+    "DD_SYSTEM_PROBE_CONFIG_ENABLE_OOM_KILL",
     "DD_FLEET_POLICIES_DIR",
     "DD_CONF_DIR",
     "ECS_FARGATE",
@@ -198,7 +200,8 @@ const UNBOUND_GATE_ENV_VARS: &[&str] = &[
 /// here too. A harness that misses one gets a gate flipped by the runner's environment,
 /// which surfaces as a test failing on one machine only.
 ///
-/// Unbound system-probe module knobs are omitted, except those `UNBOUND_GATE_ENV_VARS` lists.
+/// Other system-probe module settings are not listed. Add one to `UNBOUND_GATE_ENV_VARS` when a
+/// test sets its generated name.
 #[cfg(any(test, feature = "test-helpers"))]
 pub fn gate_env_var_names() -> Vec<String> {
     ENV_BINDINGS
@@ -274,6 +277,7 @@ mod tests {
             "DD_FIPS_ENABLED",
             "DD_OOM_KILL_ENABLED",
             "DD_PACKET_CAPTURE_ENABLED",
+            "DD_SYSTEM_PROBE_CONFIG_ENABLE_OOM_KILL",
             "DD_FLEET_POLICIES_DIR",
             "DD_CONF_DIR",
             "ECS_FARGATE",

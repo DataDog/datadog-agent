@@ -600,7 +600,8 @@ impl YamlCache {
 
     /// Whether `key` is explicitly set by fleet policy, env, or the gated file.
     ///
-    /// Mirrors Go `IsConfigured`, used for NPM back-compat in `adjust.go`.
+    /// Mirrors Go `IsConfigured`, used for the NPM back-compat in `adjust.go` and the legacy OOM
+    /// key in `adjust_oom_kill.go`.
     pub(super) fn is_configured(
         &mut self,
         base_path: &str,
@@ -1666,33 +1667,61 @@ process_config:
         }
     }
 
-    /// The configured legacy OOM key wins over `oom_kill.enabled`.
+    /// `adjust_oom_kill.go`: the legacy `enable_oom_kill` key wins over `oom_kill.enabled` once
+    /// it is configured, from YAML or the environment. A valueless key is not configured.
     #[test]
-    fn legacy_oom_kill_key_beats_oom_kill_enabled() {
-        let fx = Gate::new();
-        let agent = fx.agent(ALL_PROCESS_GATES_OFF);
-        let sysprobe = fx.sysprobe(
-            "discovery:\n  enabled: false\noom_kill:\n  enabled: true\nsystem_probe_config:\n  enable_oom_kill: false\n",
-        );
-        assert!(!fx.process_and_sysprobe_gate(&agent, &sysprobe));
+    fn legacy_oom_kill_key_decides_when_configured() {
+        const LEGACY_ENV: &str = "DD_SYSTEM_PROBE_CONFIG_ENABLE_OOM_KILL";
+        for (body, env, expected) in [
+            (
+                "oom_kill:\n  enabled: true\nsystem_probe_config:\n  enable_oom_kill: false\n",
+                None,
+                false,
+            ),
+            (
+                "oom_kill:\n  enabled: false\nsystem_probe_config:\n  enable_oom_kill: true\n",
+                None,
+                true,
+            ),
+            (
+                "oom_kill:\n  enabled: true\nsystem_probe_config:\n  enable_oom_kill:\n",
+                None,
+                true,
+            ),
+            (
+                "oom_kill:\n  enabled: true\n",
+                Some((LEGACY_ENV, "false")),
+                false,
+            ),
+            (
+                "system_probe_config:\n  enable_oom_kill: false\n",
+                Some(("DD_OOM_KILL_ENABLED", "true")),
+                false,
+            ),
+        ] {
+            let fx = Gate::new();
+            let agent = fx.agent(ALL_PROCESS_GATES_OFF);
+            let sysprobe = fx.sysprobe(&format!("discovery:\n  enabled: false\n{body}"));
+            if let Some((name, value)) = env {
+                fx.env(name, value);
+            }
+            assert_eq!(
+                fx.process_and_sysprobe_gate(&agent, &sysprobe),
+                expected,
+                "legacy OOM key for:\n{body}\nenv: {env:?}"
+            );
+        }
     }
 
     #[test]
-    fn env_oom_kill_enables_system_probe_gate() {
-        let fx = Gate::new();
-        let agent = fx.agent(ALL_PROCESS_GATES_OFF);
-        let sysprobe = fx.sysprobe("discovery:\n  enabled: false\n");
-        fx.env("DD_OOM_KILL_ENABLED", "true");
-        assert!(fx.process_and_sysprobe_gate(&agent, &sysprobe));
-    }
-
-    #[test]
-    fn env_packet_capture_enables_system_probe_gate() {
-        let fx = Gate::new();
-        let agent = fx.agent(ALL_PROCESS_GATES_OFF);
-        let sysprobe = fx.sysprobe("discovery:\n  enabled: false\n");
-        fx.env("DD_PACKET_CAPTURE_ENABLED", "true");
-        assert!(fx.process_and_sysprobe_gate(&agent, &sysprobe));
+    fn env_module_setting_enables_system_probe_gate() {
+        for var in ["DD_OOM_KILL_ENABLED", "DD_PACKET_CAPTURE_ENABLED"] {
+            let fx = Gate::new();
+            let agent = fx.agent(ALL_PROCESS_GATES_OFF);
+            let sysprobe = fx.sysprobe("discovery:\n  enabled: false\n");
+            fx.env(var, "true");
+            assert!(fx.process_and_sysprobe_gate(&agent, &sysprobe), "{var}");
+        }
     }
 
     /// `adjust.go`: `system_probe_config.enabled: true` with no NPM or USM setting

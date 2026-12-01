@@ -11,7 +11,8 @@
 //! `system_probe_config.enabled` to whether any module ended up enabled, plus the
 //! adjustments in `pkg/system-probe/config/adjust.go` (NPM back-compat),
 //! `adjust_npm.go` (the sk tracer clears USM), `adjust_discovery.go` (discovery
-//! service map conflicts) and `adjust_oom_kill.go`.
+//! service map conflicts) and `adjust_oom_kill.go` (the legacy `enable_oom_kill` key wins when
+//! configured).
 //!
 //! **When module enablement changes in Go, update [`derived_enabled`].**
 //!
