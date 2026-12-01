@@ -10,14 +10,16 @@ import (
 
 	"github.com/DataDog/datadog-agent/pkg/fleet/installer/packages/apminject"
 	"github.com/DataDog/datadog-agent/pkg/fleet/installer/packages/packagemanager"
+	"github.com/DataDog/datadog-agent/pkg/fleet/installer/packages/selinux"
 	"github.com/DataDog/datadog-agent/pkg/fleet/installer/telemetry"
 )
 
 var (
 	apmInjectPackage = hooks{
-		preInstall:  preInstallAPMInjector,
-		postInstall: postInstallAPMInjector,
-		preRemove:   preRemoveAPMInjector,
+		preInstall:          preInstallAPMInjector,
+		postInstall:         postInstallAPMInjector,
+		preRemove:           preRemoveAPMInjector,
+		postStartExperiment: postStartExperimentAPMInjector,
 	}
 
 	apmDebRPMPackages = []string{
@@ -53,6 +55,15 @@ func postInstallAPMInjector(ctx HookContext) (err error) {
 	installer := apminject.NewInstaller()
 	defer func() { installer.Finish(err) }()
 	return installer.Setup(ctx)
+}
+
+// postStartExperimentAPMInjector restores the SELinux labels of the experiment payload.
+// Once promoted, nothing relabels it before the next boot, and confined programs cannot
+// load an unlabeled injector.
+func postStartExperimentAPMInjector(ctx HookContext) (err error) {
+	span, ctx := ctx.StartSpan("start_experiment_injector")
+	defer func() { span.Finish(err) }()
+	return selinux.RestoreContexts(ctx, ctx.PackagePath)
 }
 
 // preRemoveAPMInjector is called before the APM injector is removed
