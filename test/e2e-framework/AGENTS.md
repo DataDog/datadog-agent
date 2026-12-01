@@ -89,6 +89,35 @@ Descriptors resolve through `resources/aws/platforms.json` via `aws.GetAMI`. See
 `doc/how-to/test/e2e/custom-amis.md` and
 `doc/how-to/test/e2e/dependencies.md`.
 
+### Choosing the host OS at run time
+
+`ec2.Run` (behind `awshost.Provisioner` and `ec2.VMRun`) picks the host from the stack config
+(`-c` on `dda inv new-e2e-tests.run`) through `applyHostSelection` in
+`scenarios/aws/ec2/host_selection.go`. It runs on every provisioning, so `UpdateEnv` keeps the
+choice. Resolution order, first match wins:
+
+1. macOS and Windows hosts are never changed.
+2. Suites that set their own AMI (`WithAMI`) are not changed.
+3. Suites that set their own OS or architecture (`WithOS`, `WithOSArch`) keep it, except that an
+   explicit `ddinfra:osArch` still sets the architecture of their Linux host, so running a suite
+   locally against a package of another architecture needs no code change. `ddinfra:osDescriptor`,
+   `osImageID` and the local package's architecture don't change them.
+4. Any other suite uses `ddinfra:osDescriptor` or `ddinfra:osImageID` for the OS (`defaultHostOS`,
+   Ubuntu 22.04, otherwise), and `ddinfra:osArch` (`x86_64`/`arm64`) for the architecture of a Linux
+   host. Without `osArch`, a suite that installs the Agent from `ddagent:localPackage` gets the
+   architecture of that package (from its file name).
+
+When the architecture changes, an explicit instance type is mapped to the same size in it
+(`t3.xlarge` → `t4g.xlarge`), or the run fails if there is none.
+
+A combination without an AMI in `platforms.json` fails before provisioning, and the error lists the
+available versions. `ubuntu:22-04` has no arm64 AMI, so add `-c ddinfra:osDescriptor=ubuntu:24-04`
+or `debian:12` when the package is arm64. CI passes `--local-package` to every e2e job and never sets `osArch`,
+so rule 3 is what keeps arm64-pinned suites on arm64 there.
+
+Other provisioners (Windows host, docker host, kind, Azure, GCP) don't read `osArch`. The
+Windows provisioner reads `osDescriptor` with the same "code wins" precedence.
+
 ### Kubernetes internet access
 
 AWS Kubernetes test provisioners (`kindvm`, `kubeadm`, and `eks`) default to
