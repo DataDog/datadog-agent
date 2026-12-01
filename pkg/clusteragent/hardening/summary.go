@@ -11,7 +11,6 @@ import (
 	"time"
 
 	appsv1 "k8s.io/api/apps/v1"
-	"k8s.io/apimachinery/pkg/types"
 )
 
 // snapshotPolicies returns the policies for a pass to reconcile, and reports
@@ -32,12 +31,11 @@ func (c *Controller) listedPolicies() map[string]*Policy {
 	return listed
 }
 
-// setProgress records what p's pass found once it completed: the
-// Deployments left to harden, the exceptions generation it used, and why this
-// Cluster Agent refuses the policy or that generation. touched holds the
-// Deployments the pass changed, which are being hardened.
-func (c *Controller) setProgress(p *Policy, exc *ExceptionSet, candidates []*appsv1.Deployment, touched map[types.UID]bool) {
-	pr := progress{version: p.rcVersion, left: c.leftToHarden(p, exc, candidates, touched), refused: errorString(p.refused)}
+// setProgress records what p's pass over deployments found once it
+// completed: the Deployments left to harden, the exceptions generation it
+// used, and why this Cluster Agent refuses the policy or that generation.
+func (c *Controller) setProgress(p *Policy, exc *ExceptionSet, deployments []*appsv1.Deployment, pc *pacing) {
+	pr := progress{version: p.rcVersion, left: c.leftToHarden(p, exc, deployments, pc), refused: errorString(p.refused)}
 	if exc != nil {
 		pr.generation = exc.Generation
 		if pr.refused == "" {
@@ -47,13 +45,15 @@ func (c *Controller) setProgress(p *Policy, exc *ExceptionSet, candidates []*app
 	c.events.progress[p.ID] = pr
 }
 
-// leftToHarden counts the candidates the pass did not change that have a
-// container p would still harden. While no exceptions generation is
-// complete, it cannot tell, so it counts them all.
-func (c *Controller) leftToHarden(p *Policy, exc *ExceptionSet, candidates []*appsv1.Deployment, touched map[types.UID]bool) int {
+// leftToHarden counts the Deployments that p neither marks nor has in its
+// batch, and that have a container p would still harden. It reads p's own
+// outcomes, not which Deployments another policy changed during the pass.
+// While no exceptions generation is complete, it cannot tell, so it counts
+// every unmarked Deployment.
+func (c *Controller) leftToHarden(p *Policy, exc *ExceptionSet, deployments []*appsv1.Deployment, pc *pacing) int {
 	n := 0
-	for _, d := range candidates {
-		if touched[d.UID] {
+	for _, d := range deployments {
+		if optedOut(d) || pc.members[d.UID] || len(ParseMarks(d.Spec.Template.Annotations[PoliciesAnnotation])[p.ID]) > 0 || c.excluded(p, d) {
 			continue
 		}
 		if exc == nil {
@@ -143,14 +143,18 @@ func (c *Controller) clusterEvent(p *Policy, now time.Time) *clusterEvent {
 			statuses[e.Status]++
 		}
 	}
+	ref := refTo(p)
 	pr := c.events.progress[p.ID]
-	if !p.Active() {
+	if p.Active() {
+		// The version of the last complete pass, which may be older than p's.
+		ref.PolicyVersion = pr.version
+	} else {
 		pr = progress{refused: errorString(p.refused)}
 	}
 	reason, paused := c.events.pauses[p.ID]
 	return &clusterEvent{
 		eventHeader:          c.header(eventTypeCluster, now),
-		policyRef:            refTo(p),
+		policyRef:            ref,
 		State:                p.State,
 		Statuses:             statuses,
 		LeftToHarden:         pr.left,
@@ -159,4 +163,12 @@ func (c *Controller) clusterEvent(p *Policy, now time.Time) *clusterEvent {
 		ExceptionsGeneration: pr.generation,
 		Refused:              pr.refused,
 	}
+}
+
+// excluded reports whether this leader just recorded that p no longer hardens
+// d, which the listed copy of d does not show yet. A restored status comes
+// from that copy, which targets reads.
+func (c *Controller) excluded(p *Policy, d *appsv1.Deployment) bool {
+	e, ok := c.events.deployments[statusKey{p.ID, key(d)}]
+	return ok && !e.restored && (e.Status == ReasonRolledBack || e.Status == ReasonRemoved)
 }

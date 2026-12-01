@@ -34,26 +34,28 @@ import (
 )
 
 // fakeForwarder records the custom attributes of each workload hardening
-// event. It refuses every event, as when its input channel is full, while
-// refuse is set, and once it took budget events when limited is set.
+// event. It refuses events, as when its input channel is full: every event
+// while refuse is set, those of refuseStatus, and every event once it took
+// budget events when limited is set.
 type fakeForwarder struct {
-	t       *testing.T
-	events  []map[string]any
-	refuse  bool
-	limited bool
-	budget  int
+	t            *testing.T
+	events       []map[string]any
+	refuse       bool
+	refuseStatus string
+	limited      bool
+	budget       int
 }
 
 func (f *fakeForwarder) SendEventPlatformEvent(m *message.Message, eventType string) error {
 	require.Equal(f.t, eventplatform.EventTypeWorkloadHardening, eventType)
-	if f.refuse || (f.limited && f.budget == 0) {
-		return errors.New("event platform forwarder pipeline channel is full")
-	}
-	f.budget--
 	var payload struct {
 		Custom map[string]any `json:"custom"`
 	}
 	require.NoError(f.t, json.Unmarshal(m.GetContent(), &payload))
+	if f.refuse || (f.limited && f.budget == 0) || (f.refuseStatus != "" && payload.Custom["status"] == f.refuseStatus) {
+		return errors.New("event platform forwarder pipeline channel is full")
+	}
+	f.budget--
 	f.events = append(f.events, payload.Custom)
 	return nil
 }
@@ -601,9 +603,16 @@ func TestAClusterEventWaitsForACompletePassOverItsVersion(t *testing.T) {
 	h.reconcile()
 	assert.Empty(t, f.ofType(eventTypeCluster), "the pass over version 2 failed")
 
-	failPatches = false
+	h.at(testAddedAt.Add(25 * time.Hour))
 	h.reconcile()
 	clusters := f.ofType(eventTypeCluster)
+	require.Len(t, clusters, 1, "the hourly event goes out all the same")
+	assert.Equal(t, float64(1), clusters[0]["policy_version"], "with the version its last complete pass reconciled")
+
+	failPatches = false
+	f.events = nil
+	h.reconcile()
+	clusters = f.ofType(eventTypeCluster)
 	require.Len(t, clusters, 1)
 	assert.Equal(t, float64(2), clusters[0]["policy_version"])
 	assert.Equal(t, map[string]any{"exempted": float64(1)}, clusters[0]["statuses"])
@@ -666,4 +675,54 @@ func TestReadinessIsNotSentOnceLeadershipMoved(t *testing.T) {
 
 	assert.Empty(t, f.events)
 	assert.True(t, last.IsZero())
+}
+
+func TestARetriedExclusionGoesBeforeTheNewestStatus(t *testing.T) {
+	d := withExclusion(testDeployment("web"), ReasonRolledBack, rolledBackAt, "app")
+	d = withExclusion(d, ReasonRemoved, removedAt, "sidecar")
+	h := newHarness(t, d)
+	f := withEvents(h)
+	f.refuseStatus = ReasonRolledBack
+	setRC(t, h.store, testPolicy(StateEnforce, testAddedAt), testExceptions(""))
+	h.reconcile()
+	require.Equal(t, "removed", f.ofType(eventTypeDeployment)[0]["status"])
+
+	f.events, f.refuseStatus = nil, ""
+	h.reconcile()
+	deployments := f.ofType(eventTypeDeployment)
+	require.Len(t, deployments, 2)
+	assert.Equal(t, "rolled_back", deployments[0]["status"])
+	assert.Equal(t, "removed", deployments[1]["status"], "the status stays the latest event")
+}
+
+func TestAnotherPolicysMarkLeavesThisPolicysWorkCounted(t *testing.T) {
+	h := newHarness(t, testDeployment("web"))
+	f := withEvents(h)
+	priv := strings.NewReplacer(`"hp-caps"`, `"hp-priv"`, `"capabilities"`, `"no_privilege_escalation"`)
+	setRC(t, h.store, testPolicy(StateEnforce, testAddedAt), testExceptions(""),
+		[]byte(priv.Replace(string(testPolicy(StateEnforce, testAddedAt)))), []byte(priv.Replace(string(testExceptions("")))))
+	h.reconcile()
+	require.Equal(t, []string{"app"}, h.marks("web")["hp-caps"], "hp-caps marked web first")
+
+	for _, e := range f.ofType(eventTypeCluster) {
+		if e["policy_id"] == "hp-priv" {
+			assert.Equal(t, float64(1), e["left_to_harden"], "web is left for hp-priv")
+			return
+		}
+	}
+	t.Fatal("no cluster event for hp-priv")
+}
+
+func TestAPolicyThatArrivesLaterCountsTheExclusionsAtOnce(t *testing.T) {
+	h := newHarness(t, withExclusion(testDeployment("a"), ReasonRolledBack, rolledBackAt, "app"))
+	f := withEvents(h)
+	h.reconcile()
+	require.Empty(t, f.events, "no policy yet")
+
+	setRC(t, h.store, testPolicy(StateEnforce, testAddedAt), testExceptions(""))
+	h.reconcile()
+	clusters := f.ofType(eventTypeCluster)
+	require.Len(t, clusters, 1)
+	assert.Equal(t, map[string]any{"rolled_back": float64(1)}, clusters[0]["statuses"])
+	assert.Len(t, f.ofType(eventTypeDeployment), 1)
 }

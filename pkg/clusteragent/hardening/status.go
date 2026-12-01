@@ -8,6 +8,7 @@
 package hardening
 
 import (
+	"slices"
 	"time"
 
 	appsv1 "k8s.io/api/apps/v1"
@@ -101,26 +102,34 @@ func emit(k statusKey, status string) {
 	log.Infof("hardening policy %s on %s: %s", k.policy, k.deployment, status)
 }
 
-// heartbeat ends a pass. It sends a policy's cluster event when its version
-// or its pause changed, and the statuses the forwarder refused before. Every
-// heartbeatPeriod, starting with the leader's first pass, it sends every
-// status again, with those the excluded annotations record, and every
-// policy's cluster event. Cluster events go first, so that a burst of
-// statuses cannot crowd them out.
+// heartbeat ends a pass. It restores the statuses the excluded annotations
+// record, then sends a policy's cluster event when its version or its pause
+// changed, the statuses it restored, and those the forwarder refused before.
+// Every heartbeatPeriod, starting with the leader's first pass, it sends
+// every status again and every policy's cluster event. Cluster events go
+// first, so that a burst of statuses cannot crowd them out.
 func (c *Controller) heartbeat(deployments []*appsv1.Deployment, now time.Time) {
 	c.pruneStatuses(deployments)
+	restored := c.restoreExclusions(deployments)
 	hourly := now.Sub(c.lastHeartbeat) >= heartbeatPeriod
 	if hourly {
 		c.lastHeartbeat = now
-		c.restoreExclusions(deployments)
 	}
 	c.sendClusterEvents(hourly, now)
 	if hourly {
 		c.resendDeployments(now)
 	} else {
+		c.sendRestored(restored, now)
 		c.retryUnsent(now)
 	}
 	c.events.endPass()
+}
+
+func (c *Controller) sendRestored(keys []statusKey, now time.Time) {
+	for _, k := range keys {
+		c.events.fresh[k] = true
+		c.events.sendKey(k, now)
+	}
 }
 
 // pruneStatuses forgets the statuses of Deployments that are gone, and of
@@ -154,11 +163,18 @@ func (c *Controller) resendDeployments(now time.Time) {
 	}
 }
 
+// retryUnsent sends again the events the forwarder refused. The key's status
+// goes last, so that it stays its latest event even when only an older
+// Exclusion was refused.
 func (c *Controller) retryUnsent(now time.Time) {
 	for k, events := range c.events.unsent {
-		if !c.events.fresh[k] {
-			c.events.sendEvents(k, events, now)
+		if c.events.fresh[k] {
+			continue
 		}
+		if status := c.events.deployments[k]; events[len(events)-1] != status {
+			events = append(slices.Clone(events), status)
+		}
+		c.events.sendEvents(k, events, now)
 	}
 }
 

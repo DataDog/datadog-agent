@@ -224,13 +224,13 @@ func (c *Controller) reconcilePolicy(ctx context.Context, p *Policy, deployments
 	c.settle(p, pc, deployments)
 	if reason := c.markWait(p, pc, exc, &sum, deployments, candidates, now); reason != "" {
 		log.Debugf("hardening policy %s: not marking: %s", p.ID, reason)
-		c.setProgress(p, exc, candidates, touched)
+		c.setProgress(p, exc, deployments, pc)
 		return nil
 	}
 	if err := c.markBatch(ctx, p, pc, exc, candidates, touched, now); err != nil {
 		return err
 	}
-	c.setProgress(p, exc, candidates, touched)
+	c.setProgress(p, exc, deployments, pc)
 	return nil
 }
 

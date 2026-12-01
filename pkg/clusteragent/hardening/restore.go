@@ -13,25 +13,33 @@ import (
 	appsv1 "k8s.io/api/apps/v1"
 )
 
-// restoreExclusions reports again each Exclusion of a listed policy that an
-// earlier leader recorded in a Deployment's excluded annotation (rolled_back
-// or removed), unless this leader holds another status for that Deployment
-// and policy. Statuses are in memory, so without this a leader change would
-// drop them.
-func (c *Controller) restoreExclusions(deployments []*appsv1.Deployment) {
+// restoreExclusions gives each Deployment the statuses its excluded
+// annotation records for each listed policy (rolled_back or removed), unless
+// this leader holds another status for that Deployment and policy. Statuses
+// are in memory, so without this a leader change would drop them. It runs on
+// every pass, so that a policy listing the cluster counts them from its first
+// cluster event, and returns the statuses it restored or changed, to send.
+func (c *Controller) restoreExclusions(deployments []*appsv1.Deployment) []statusKey {
 	listed := c.listedPolicies()
+	var changed []statusKey
 	for _, d := range deployments {
 		byPolicy := exclusionsByPolicy(d, listed)
 		for id, p := range listed {
-			c.restoreExclusion(p, d, byPolicy[id])
+			if c.restoreExclusion(p, d, byPolicy[id]) {
+				changed = append(changed, statusKey{id, key(d)})
+			}
 		}
 	}
+	return changed
 }
 
 // exclusionsByPolicy returns the rolled_back and removed Exclusions of each
 // listed policy in d's annotation, oldest first.
 func exclusionsByPolicy(d *appsv1.Deployment, listed map[string]*Policy) map[string][]Exclusion {
 	byPolicy := map[string][]Exclusion{}
+	if d.Annotations[ExcludedAnnotation] == "" {
+		return byPolicy
+	}
 	for _, e := range parseExclusions(d.Annotations[ExcludedAnnotation]) {
 		if listed[e.Policy] != nil && (e.Reason == ReasonRolledBack || e.Reason == ReasonRemoved) {
 			byPolicy[e.Policy] = append(byPolicy[e.Policy], e)
@@ -43,29 +51,34 @@ func exclusionsByPolicy(d *appsv1.Deployment, listed map[string]*Policy) map[str
 	return byPolicy
 }
 
-// restoreExclusion reports d's Exclusions for p, one event each, unless the
+// restoreExclusion holds d's Exclusions for p, one event each, unless the
 // leader recorded a status for them itself. The newest stands for d's status
 // for p, so that the cluster event counts d once. It forgets a restored
-// status once the annotation no longer records any.
-func (c *Controller) restoreExclusion(p *Policy, d *appsv1.Deployment, exclusions []Exclusion) {
+// status once the annotation no longer records any. It reports whether it
+// restored new statuses.
+func (c *Controller) restoreExclusion(p *Policy, d *appsv1.Deployment, exclusions []Exclusion) bool {
 	k := statusKey{p.ID, key(d)}
 	current, held := c.events.deployments[k]
+	source := encodeExclusions(exclusions)
 	switch {
 	case held && !current.restored:
-		return
+		return false
 	case len(exclusions) == 0:
 		if held {
 			c.forget(k)
 		}
-		return
+		return false
+	case held && current.source == source:
+		return false
 	}
 	events := make([]*deploymentEvent, 0, len(exclusions))
 	for _, e := range exclusions {
 		restored := c.newDeploymentEvent(refTo(p), d, e.Containers, e.Reason, "", e.At)
-		restored.restored = true
+		restored.restored, restored.source = true, source
 		events = append(events, restored)
 	}
 	newest := events[len(events)-1]
 	c.status[k] = newest.Status
 	c.events.hold(k, newest, events[:len(events)-1])
+	return true
 }

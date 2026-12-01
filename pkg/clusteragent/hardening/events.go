@@ -64,8 +64,10 @@ type deploymentEvent struct {
 	Reason        string    `json:"reason"`
 	// Since is when the status was recorded. Date is when the event was sent.
 	Since time.Time `json:"since"`
-	// restored is set for a status read back from the excluded annotation.
+	// restored is set for a status read back from the excluded annotation,
+	// and source holds the Exclusions it was read from.
 	restored bool
+	source   string
 }
 
 // clusterEvent is a policy's progress in the cluster.
