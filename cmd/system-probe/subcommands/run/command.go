@@ -144,8 +144,14 @@ func commands(globalParams *command.GlobalParams, execFn spliteExecFunc, executa
 		RunE: func(_ *cobra.Command, _ []string) error {
 			coreAgentIPC := coreAgentIPCEnabled(globalParams.ConfFilePath, globalParams.FleetPoliciesDirPath)
 			opts := []fx.Option{
-				fx.Invoke(func(_ log.Component) {
-					ddruntime.SetMaxProcs()
+				fx.Invoke(func(_ log.Component, sysConfig sysprobeconfig.Component) {
+					ddruntime.SetMaxProcs(
+						// On hosts where system-probe's container has no CPU limit,
+						// GOMAXPROCS would otherwise match the host's CPU count;
+						// cap it to keep the runtime and GC from scaling with the
+						// host. 0 disables the cap.
+						ddruntime.WithMaxProcsWithoutCPULimit(sysConfig.GetInt("system_probe_config.max_procs_without_cpu_limit")),
+					)
 				}),
 				fx.Supply(execFn),
 				fx.Supply(executableFn),
