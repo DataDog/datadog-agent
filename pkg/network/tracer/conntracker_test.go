@@ -52,6 +52,21 @@ func TestConntrackers(t *testing.T) {
 		})
 	})
 
+	// the per-NUMA-node maps, with one node map on single-node test VMs. The prebuilt conntracker keeps the single map.
+	t.Run("eBPFNUMALocalMaps", func(t *testing.T) {
+		modes := []ebpftest.BuildMode{ebpftest.RuntimeCompiled}
+		if ebpfCOREConntrackerSupportedOnKernelT(t) {
+			modes = append([]ebpftest.BuildMode{ebpftest.CORE}, modes...)
+		}
+		ebpftest.TestBuildModes(t, modes, "", func(t *testing.T) {
+			if conntrackNUMAMapsSupported() != nil {
+				t.Skip("per-NUMA-node conntrack maps unsupported on this kernel")
+			}
+			allowSingleNodeNUMAMaps(t)
+			runConntrackerTest(t, "eBPFNUMALocalMaps", setupEBPFNUMAConntracker)
+		})
+	})
+
 	// these tests exercise the __nf_conntrack_confirm alternate probes via normal packet flow
 	t.Run("eBPFAlternateProbesNFConntrackConfirm", func(t *testing.T) {
 		runAlternateProbesTest(t, func(t *testing.T) {
@@ -262,6 +277,22 @@ func testNFConntrackHashCheckInsert(t *testing.T, srcIP, dstIP, replySrcIP strin
 
 func setupEBPFConntracker(_ *testing.T, cfg *config.Config) (netlink.Conntracker, error) {
 	return NewEBPFConntracker(cfg, nil)
+}
+
+// setupEBPFNUMAConntracker creates an eBPF conntracker with per-NUMA-node maps, failing if it falls back to one map
+func setupEBPFNUMAConntracker(t *testing.T, cfg *config.Config) (netlink.Conntracker, error) {
+	cfg.ConntrackNUMALocalMaps = true
+	ct, err := NewEBPFConntracker(cfg, nil)
+	if err != nil {
+		return nil, err
+	}
+	e := ct.(*ebpfConntracker)
+	if !assert.NotNil(t, e.numaMaps, "ebpf conntracker fell back to a single map") {
+		return ct, nil
+	}
+	assert.Len(t, e.natMaps, len(e.numaMaps.nodeMaps))
+	assert.Equal(t, uint32(1), e.ctMap.Map().MaxEntries(), "the unused single map is left at one entry")
+	return ct, nil
 }
 
 func setupNetlinkConntracker(_ *testing.T, cfg *config.Config) (netlink.Conntracker, error) {

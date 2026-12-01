@@ -196,10 +196,18 @@ func shareConntrackNATMap(o *manager.Options, m *ebpf.Map) {
 	if o.MapEditors == nil {
 		o.MapEditors = make(map[string]*ebpf.Map)
 	}
-	o.MapEditors[probes.ConntrackMap] = m
-	setNATLookupMode(o, natLookupConntrack)
+	name := probes.ConntrackMap
+	if m.Type() == ebpf.ArrayOfMaps {
+		// the conntracker's per-NUMA-node maps, read through their outer map, which has a slot per node ID
+		name = probes.ConntrackNUMAMap
+		setNATLookupMode(o, natLookupConntrackNUMA)
+		setConntrackNUMANodes(o, m.MaxEntries())
+	} else {
+		setNATLookupMode(o, natLookupConntrack)
+	}
+	o.MapEditors[name] = m
 	// a replacement must match the placeholder's spec
-	o.MapSpecEditors[probes.ConntrackMap] = manager.MapSpecEditor{
+	o.MapSpecEditors[name] = manager.MapSpecEditor{
 		Type:       m.Type(),
 		MaxEntries: m.MaxEntries(),
 		Flags:      m.Flags(),
@@ -213,7 +221,7 @@ func shareConntrackNATMap(o *manager.Options, m *ebpf.Map) {
 // runs load again. If the retry succeeds, unsharing persists in o, so a later fallback to another tracer doesn't
 // share the map either; if it fails too, the map wasn't the cause, so o shares it again.
 func loadUnsharingOnFailure(config *config.Config, o *manager.Options, name string, load func(manager.Options) (*ddebpf.Manager, func(), error)) (*ddebpf.Manager, func(), error) {
-	shared := o.MapEditors[probes.ConntrackMap]
+	shared := sharedConntrackNATMap(o)
 	m, closeFn, err := load(*o)
 	if err == nil || shared == nil || errors.Is(err, fentry.ErrorDisabled) || errors.Is(err, fentry.ErrorUnsupported) {
 		return m, closeFn, err
@@ -229,17 +237,36 @@ func loadUnsharingOnFailure(config *config.Config, o *manager.Options, name stri
 
 // unshareConntrackNATMap undoes shareConntrackNATMap.
 func unshareConntrackNATMap(o *manager.Options, config *config.Config) {
-	delete(o.MapEditors, probes.ConntrackMap)
-	delete(o.MapSpecEditors, probes.ConntrackMap)
+	for _, name := range []string{probes.ConntrackMap, probes.ConntrackNUMAMap} {
+		delete(o.MapEditors, name)
+		delete(o.MapSpecEditors, name)
+	}
+	setConntrackNUMANodes(o, 0)
 	o.MapSpecEditors[probes.ConnectionTupleToSocketSKBConnMap] = manager.MapSpecEditor{MaxEntries: config.MaxTrackedConnections, EditorFlag: manager.EditMaxEntries}
 	setNATLookupMode(o, natLookupSKBCache)
 }
 
 // nat_lookup_mode values, matching NAT_LOOKUP_* in tracer/nat.h
 const (
-	natLookupConntrack uint64 = 1
-	natLookupSKBCache  uint64 = 2
+	natLookupConntrack     uint64 = 1
+	natLookupSKBCache      uint64 = 2
+	natLookupConntrackNUMA uint64 = 3
 )
+
+// sharedConntrackNATMap returns the eBPF conntracker's map o shares with the tracer, single or per-node, or nil
+func sharedConntrackNATMap(o *manager.Options) *ebpf.Map {
+	if m := o.MapEditors[probes.ConntrackNUMAMap]; m != nil {
+		return m
+	}
+	return o.MapEditors[probes.ConntrackMap]
+}
+
+// setConntrackNUMANodes sets the size of the outer map of the conntracker's per-node maps, read by conntrack/numa.h; 0
+// when they aren't shared.
+func setConntrackNUMANodes(o *manager.Options, nodes uint32) {
+	o.ConstantEditors = slices.DeleteFunc(o.ConstantEditors, func(c manager.ConstantEditor) bool { return c.Name == "conntrack_numa_nodes" })
+	o.ConstantEditors = append(o.ConstantEditors, manager.ConstantEditor{Name: "conntrack_numa_nodes", Value: uint64(nodes)})
+}
 
 // setNATLookupMode tells the tracer which map holds the NAT'd tuples, so it skips the lookup in the other one.
 func setNATLookupMode(o *manager.Options, mode uint64) {

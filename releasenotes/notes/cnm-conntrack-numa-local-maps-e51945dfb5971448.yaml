@@ -1,0 +1,20 @@
+# Each section from every release note are combined when the
+# CHANGELOG.rst is rendered. So the text needs to be worded so that
+# it does not depend on any information only available in another
+# section. This may mean repeating some details, but each section
+# must be readable independently of the other.
+#
+# Each section note must be formatted as reStructuredText.
+---
+enhancements:
+  - |
+    Cloud Network Monitoring adds the experimental
+    ``network_config.conntrack_numa_local_maps`` setting, off by default. On
+    hosts with more than one NUMA node, it splits the eBPF conntracker's NAT
+    map into one map per node, allocated on that node's memory. Each NAT'd
+    connection is then recorded in memory local to the CPU that processes it.
+    Each node's map holds ``system_probe_config.conntrack_max_state_size``
+    divided by the number of nodes. If the per-node maps can't be used, the
+    conntracker keeps its single map, as on single-node hosts. This happens
+    with the prebuilt conntracker, on kernels without map-in-map or
+    ``bpf_get_numa_node_id``, and on hosts with more than 8 nodes.

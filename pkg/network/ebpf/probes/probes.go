@@ -234,6 +234,9 @@ const (
 	ConntrackArgsMap BPFMapName = "conntrack_args"
 	// ConntrackMap is the map storing conntrack entries
 	ConntrackMap BPFMapName = "conntrack"
+	// ConntrackNUMAMap is the map of per-NUMA-node conntrack maps, used in place of ConntrackMap when
+	// network_config.conntrack_numa_local_maps is on
+	ConntrackNUMAMap BPFMapName = "conntrack_numa"
 	// ConntrackTelemetryMap is the map storing conntrack telemetry
 	ConntrackTelemetryMap BPFMapName = "conntrack_telemetry"
 	// TCPSendMsgArgsMap is the map storing the arguments of the tcp_sendmsg() system call

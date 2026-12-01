@@ -174,6 +174,10 @@ type Config struct {
 	// instead of recording them with the net_dev_queue probe (default true)
 	ShareConntrackNATMap bool
 
+	// ConntrackNUMALocalMaps splits the eBPF conntracker's NAT map into one map per NUMA node, allocated on that
+	// node, on hosts with more than one node (default false)
+	ConntrackNUMALocalMaps bool
+
 	// ClosedChannelSize specifies the size for closed channel for the tracer
 	ClosedChannelSize int
 
@@ -345,6 +349,7 @@ func New() *Config {
 		EnableEbpfConntracker:        cfg.GetBool(sysconfig.FullKeyPath(netNS, "enable_ebpf_conntracker")),
 		EnableCiliumLBConntracker:    cfg.GetBool(sysconfig.FullKeyPath(netNS, "enable_cilium_lb_conntracker")),
 		ShareConntrackNATMap:         cfg.GetBool(sysconfig.FullKeyPath(netNS, "share_conntrack_nat_map")),
+		ConntrackNUMALocalMaps:       cfg.GetBool(sysconfig.FullKeyPath(netNS, "conntrack_numa_local_maps")),
 
 		EnableGatewayLookup: cfg.GetBool(sysconfig.FullKeyPath(netNS, "enable_gateway_lookup")),
 

@@ -843,6 +843,10 @@ properties:
         node_type: setting
         type: boolean
         default: true
+      conntrack_numa_local_maps:
+        node_type: setting
+        type: boolean
+        default: false
   service_monitoring_config:
     $ref: system-probe-usm.yaml
   ping:

@@ -191,7 +191,11 @@ func newTracer(cfg *config.Config, telemetryComponent telemetryComponent.Compone
 	}
 	if natMap != nil {
 		// the tracer registered the shared map under its own module, which is keyed by map ID
-		ddebpf.AddNameMappingsForMap(natMap, probes.ConntrackMap, ebpfConntrackerModule)
+		natMapName := probes.ConntrackMap
+		if natMap.Type() == ebpf.ArrayOfMaps {
+			natMapName = probes.ConntrackNUMAMap
+		}
+		ddebpf.AddNameMappingsForMap(natMap, natMapName, ebpfConntrackerModule)
 		tr.closedNATTranslations = newDeferredTranslationDeletes(int(cfg.MaxTrackedConnections))
 	}
 	telemetryComponent.RegisterCollector(tr.ebpfTracer)
@@ -335,7 +339,7 @@ func sharedConntrackNATMap(cfg *config.Config, c netlink.Conntracker, classifica
 		log.Infof("found a BPF NAT dataplane (%s), not sharing the ebpf conntracker's map with the connection tracer", found)
 		return nil
 	}
-	return ebpfCtk.ctMap.Map()
+	return ebpfCtk.sharedNATMap()
 }
 
 func newConntracker(cfg *config.Config, telemetryComponent telemetryComponent.Component) (netlink.Conntracker, error) {

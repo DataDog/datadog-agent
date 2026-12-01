@@ -24,8 +24,7 @@ int BPF_BYPASSABLE_KPROBE(kprobe___nf_conntrack_hash_insert, struct nf_conn *ct)
     }
     RETURN_IF_NOT_NAT(&orig, &reply);
 
-    bpf_map_update_with_telemetry(conntrack, &orig, &reply, BPF_ANY);
-    bpf_map_update_with_telemetry(conntrack, &reply, &orig, BPF_ANY);
+    conntrack_store_translation(&orig, &reply);
     increment_telemetry_registers_count();
 
     return 0;
@@ -49,8 +48,7 @@ int BPF_BYPASSABLE_KPROBE(kprobe_ctnetlink_fill_info) {
 
     RETURN_IF_NOT_NAT(&orig, &reply);
 
-    bpf_map_update_with_telemetry(conntrack, &orig, &reply, BPF_ANY);
-    bpf_map_update_with_telemetry(conntrack, &reply, &orig, BPF_ANY);
+    conntrack_store_translation(&orig, &reply);
     increment_telemetry_registers_count();
 
     return 0;

@@ -128,6 +128,12 @@ BPF_HASH_MAP(conn_tuple_to_socket_skb_conn_tuple, conn_tuple_t, conn_tuple_t, 0)
 // socket's packets' tuple is the inverse of the entry for its tuple.
 BPF_HASH_MAP(conntrack, conntrack_tuple_t, conntrack_tuple_t, 1)
 
+#ifndef COMPILE_PREBUILT
+// Placeholder for the eBPF conntracker's per-NUMA-node maps, see conntrack/numa.h. Userspace replaces it in place of
+// `conntrack` when the conntracker uses them. The prebuilt tracer can't read them.
+BPF_ARRAY_MAP(conntrack_numa, __u32, 1)
+#endif
+
 // Map to hold conn_tuple_t parameter for tcp_close calls
 // to be used in kretprobe/tcp_close.
 BPF_HASH_MAP(tcp_close_args, __u64, tcp_close_args_t, 1024)

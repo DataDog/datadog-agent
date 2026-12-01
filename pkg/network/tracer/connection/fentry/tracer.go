@@ -136,7 +136,7 @@ func initFentryTracer(ar bytecode.AssetReader, o manager.Options, config *config
 	isClassificationSupported := ClassificationSupported(config)
 
 	// Use the config to determine what kernel probes should be enabled
-	enabledProbes, err := enabledPrograms(config, isClassificationSupported, o.MapEditors[probes.ConntrackMap] != nil)
+	enabledProbes, err := enabledPrograms(config, isClassificationSupported, util.SharesConntrackNATMap(o.MapEditors))
 	if err != nil {
 		return nil, fmt.Errorf("error selecting fentry programs: %w", err)
 	}

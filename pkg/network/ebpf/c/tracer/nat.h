@@ -7,11 +7,16 @@
 #include "conntrack/types.h"
 #include "port_range.h"
 #include "tracer/maps.h"
+#ifndef COMPILE_PREBUILT
+#include "conntrack/numa.h"
+#endif
 
-// Values of the nat_lookup_mode constant. Only one of the two maps can hold entries, so userspace
-// picks it at load time and the other lookup is skipped. Without the constant both are tried.
+// Values of the nat_lookup_mode constant. Only one of the maps can hold entries, so userspace
+// picks it at load time and the other lookups are skipped. Without the constant, conntrack and the skb cache are tried.
 #define NAT_LOOKUP_CONNTRACK 1
 #define NAT_LOOKUP_SKB_CACHE 2
+// the eBPF conntracker's per-NUMA-node maps, conntrack_numa, see conntrack/numa.h
+#define NAT_LOOKUP_CONNTRACK_NUMA 3
 
 static __always_inline __u64 nat_lookup_mode() {
     __u64 val = 0;
@@ -19,12 +24,18 @@ static __always_inline __u64 nat_lookup_mode() {
     return val;
 }
 
+// nat_lookup_uses_conntracker says whether NAT'd tuples come from the eBPF conntracker's maps, single or per node
+static __always_inline bool nat_lookup_uses_conntracker() {
+    __u64 mode = nat_lookup_mode();
+    return mode == NAT_LOOKUP_CONNTRACK || mode == NAT_LOOKUP_CONNTRACK_NUMA;
+}
+
 // conntrack_entry_maps_back copies the conntrack entry at other into copy, and checks that the entry for the other
-// direction maps back to sock_tup. The map's elements are preallocated, so a concurrent update can reuse one while it's
-// being read; the check rejects a copy torn by that, or taken after it.
-static __always_inline bool conntrack_entry_maps_back(conntrack_tuple_t *other, conntrack_tuple_t *copy, conn_tuple_t *sock_tup) {
+// direction, in ct_map, maps back to sock_tup. The map's elements are preallocated, so a concurrent update can reuse one
+// while it's being read; the check rejects a copy torn by that, or taken after it.
+static __always_inline bool conntrack_entry_maps_back(void *ct_map, conntrack_tuple_t *other, conntrack_tuple_t *copy, conn_tuple_t *sock_tup) {
     *copy = *other;
-    conntrack_tuple_t *back = bpf_map_lookup_elem(&conntrack, copy);
+    conntrack_tuple_t *back = bpf_map_lookup_elem(ct_map, copy);
     return back &&
         back->saddr_h == sock_tup->saddr_h && back->saddr_l == sock_tup->saddr_l &&
         back->daddr_h == sock_tup->daddr_h && back->daddr_l == sock_tup->daddr_l &&
@@ -55,8 +66,21 @@ static __always_inline bool get_skb_tuple(conn_tuple_t *sock_tup, conn_tuple_t *
 
     // keyed by the socket's netns: like net_dev_queue, this only sees NAT in the socket's own namespace. The value is
     // the other direction of the connection, so the packets on the socket's side are its inverse.
-    conntrack_tuple_t *other = bpf_map_lookup_elem(&conntrack, &key);
-    if (other && conntrack_entry_maps_back(other, &key, sock_tup)) {
+    bool found = false;
+#ifndef COMPILE_PREBUILT
+    // the prebuilt tracer leaves this out, and userspace never sets the mode for it
+    if (mode == NAT_LOOKUP_CONNTRACK_NUMA) {
+        // both directions are written to the same node map, so the reverse entry is checked in the map that held this one
+        void *node_map = NULL;
+        conntrack_tuple_t *other = conntrack_numa_lookup(&key, &node_map);
+        found = other && node_map && conntrack_entry_maps_back(node_map, other, &key, sock_tup);
+    } else
+#endif
+    {
+        conntrack_tuple_t *other = bpf_map_lookup_elem(&conntrack, &key);
+        found = other && conntrack_entry_maps_back(&conntrack, other, &key, sock_tup);
+    }
+    if (found) {
         bpf_memset(skb_tup, 0, sizeof(conn_tuple_t));
         skb_tup->saddr_h = key.daddr_h;
         skb_tup->saddr_l = key.daddr_l;
@@ -72,7 +96,7 @@ static __always_inline bool get_skb_tuple(conn_tuple_t *sock_tup, conn_tuple_t *
         return true;
     }
 
-    if (mode == NAT_LOOKUP_CONNTRACK) {
+    if (nat_lookup_uses_conntracker()) {
         return false;
     }
 

@@ -149,6 +149,11 @@ func LoadTracer(cfg *config.Config, mgrOpts manager.Options, connCloseEventHandl
 		log.Warnf("error compiling network tracer, falling back to prebuilt: %s", err)
 	}
 
+	if mgrOpts.MapEditors[probes.ConntrackNUMAMap] != nil {
+		// the prebuilt tracer leaves out the per-node lookups; the caller retries without sharing the map
+		return nil, nil, TracerTypePrebuilt, errors.New("the prebuilt tracer can't read the eBPF conntracker's per-NUMA-node maps")
+	}
+
 	if prebuilt.IsDeprecated() {
 		log.Warn("using deprecated prebuilt network tracer")
 	}
@@ -215,7 +220,7 @@ func loadTracerFromAsset(buf bytecode.AssetReader, runtimeTracer, coreTracer boo
 	}
 
 	// Use the config to determine what kernel probes should be enabled
-	enabledProbes, err := enabledProbes(config, runtimeTracer, coreTracer, mgrOpts.MapEditors[probes.ConntrackMap] != nil)
+	enabledProbes, err := enabledProbes(config, runtimeTracer, coreTracer, util.SharesConntrackNATMap(mgrOpts.MapEditors))
 	if err != nil {
 		if closeProtocolClassifierSocketFilterFn != nil {
 			closeProtocolClassifierSocketFilterFn()

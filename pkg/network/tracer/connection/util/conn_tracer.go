@@ -17,6 +17,7 @@ import (
 
 	"github.com/DataDog/datadog-agent/pkg/network"
 	netebpf "github.com/DataDog/datadog-agent/pkg/network/ebpf"
+	"github.com/DataDog/datadog-agent/pkg/network/ebpf/probes"
 	"github.com/DataDog/datadog-agent/pkg/process/util"
 )
 
@@ -79,4 +80,10 @@ func ConnTupleToEBPFTuple(c *network.ConnectionTuple, tup *netebpf.ConnTuple) {
 	if c.Dest.IsValid() {
 		tup.Daddr_l, tup.Daddr_h = util.ToLowHigh(c.Dest)
 	}
+}
+
+// SharesConntrackNATMap says whether the map editors replace the tracer's placeholder with the eBPF conntracker's map
+// of NAT'd connections, single or per-NUMA-node, in which case the net_dev_queue probe isn't needed
+func SharesConntrackNATMap(editors map[string]*cebpf.Map) bool {
+	return editors[probes.ConntrackMap] != nil || editors[probes.ConntrackNUMAMap] != nil
 }

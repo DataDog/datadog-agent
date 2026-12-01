@@ -72,8 +72,13 @@ var conntrackerTelemetry = struct {
 }
 
 type ebpfConntracker struct {
-	m            *manager.Manager
-	ctMap        *maps.GenericMap[netebpf.ConntrackTuple, netebpf.ConntrackTuple]
+	m *manager.Manager
+	// ctMap is the single NAT map, unused when numaMaps is set
+	ctMap *maps.GenericMap[netebpf.ConntrackTuple, netebpf.ConntrackTuple]
+	// numaMaps are the per-NUMA-node NAT maps, with network_config.conntrack_numa_local_maps on a multi-node host
+	numaMaps *conntrackNUMAMaps
+	// natMaps are the maps lookups and deletes go through: ctMap, or the node maps
+	natMaps      natMaps
 	telemetryMap *maps.GenericMap[uint32, netebpf.ConntrackTelemetry]
 	rootNS       uint32
 	// only kept around for stats purposes from initial dump
@@ -84,18 +89,47 @@ type ebpfConntracker struct {
 	isPrebuilt bool
 }
 
-var ebpfConntrackerCORECreator func(cfg *config.Config) (*manager.Manager, error) = getCOREConntracker
-var ebpfConntrackerRCCreator func(cfg *config.Config) (*manager.Manager, error) = getRCConntracker
+var ebpfConntrackerCORECreator func(cfg *config.Config, numaMaps *conntrackNUMAMaps) (*manager.Manager, error) = getCOREConntracker
+var ebpfConntrackerRCCreator func(cfg *config.Config, numaMaps *conntrackNUMAMaps) (*manager.Manager, error) = getRCConntracker
 var ebpfConntrackerPrebuiltCreator func(cfg *config.Config) (*manager.Manager, error) = getPrebuiltConntracker
 var verifyKernelFuncs = ksyms.VerifyKernelFuncs
 
 // NewEBPFConntracker creates a netlink.Conntracker that monitor conntrack NAT entries via eBPF
-func NewEBPFConntracker(cfg *config.Config, telemetrycomp telemetryComp.Component) (netlink.Conntracker, error) {
+func NewEBPFConntracker(cfg *config.Config, telemetrycomp telemetryComp.Component) (_ netlink.Conntracker, reterr error) {
+	// the per-node maps are created before the programs load, so the programs use them in place of the single map
+	var numaMaps *conntrackNUMAMaps
+	if cfg.ConntrackNUMALocalMaps {
+		var err error
+		if numaMaps, err = newConntrackNUMAMaps(cfg.ConntrackMaxStateSize); err != nil {
+			log.Infof("ebpf conntracker using a single NAT map: per-NUMA-node maps unavailable: %s", err)
+		} else {
+			log.Infof("ebpf conntracker using per-NUMA-node NAT maps for nodes %v, %d entries each", numaMaps.nodes, numaMaps.nodeMaps[0].Map().MaxEntries())
+		}
+	}
+	defer func() {
+		if reterr != nil {
+			numaMaps.Close()
+		}
+	}()
+
+	// a CO-RE or runtime-compiled conntracker that fails with the per-node maps is retried with the single map before
+	// falling back to the next build mode
+	load := func(create func(*config.Config, *conntrackNUMAMaps) (*manager.Manager, error)) (*manager.Manager, error) {
+		m, err := create(cfg, numaMaps)
+		if err != nil && numaMaps != nil {
+			log.Warnf("ebpf conntracker failed to load with per-NUMA-node NAT maps, retrying with a single map: %s", err)
+			numaMaps.Close()
+			numaMaps = nil
+			m, err = create(cfg, nil)
+		}
+		return m, err
+	}
+
 	allowRC := cfg.EnableRuntimeCompiler
 	var m *manager.Manager
 	var err error
 	if cfg.EnableCORE {
-		m, err = ebpfConntrackerCORECreator(cfg)
+		m, err = load(ebpfConntrackerCORECreator)
 		if err != nil {
 			if cfg.EnableRuntimeCompiler && cfg.AllowRuntimeCompiledFallback {
 				log.Warnf("error loading CO-RE conntracker, falling back to runtime compiled: %s", err)
@@ -109,7 +143,7 @@ func NewEBPFConntracker(cfg *config.Config, telemetrycomp telemetryComp.Componen
 	}
 
 	if m == nil && allowRC {
-		m, err = ebpfConntrackerRCCreator(cfg)
+		m, err = load(ebpfConntrackerRCCreator)
 		if err != nil {
 			if !cfg.AllowPrebuiltFallback {
 				return nil, fmt.Errorf("unable to compile ebpf conntracker: %w", err)
@@ -127,6 +161,12 @@ func NewEBPFConntracker(cfg *config.Config, telemetrycomp telemetryComp.Componen
 		}
 
 		isPrebuilt = true
+		if numaMaps != nil {
+			// prebuilt objects leave the per-node maps out
+			log.Info("prebuilt ebpf conntracker loaded, using a single NAT map instead of per-NUMA-node maps")
+			numaMaps.Close()
+			numaMaps = nil
+		}
 	}
 
 	if isPrebuilt && prebuilt.IsDeprecated() {
@@ -161,10 +201,15 @@ func NewEBPFConntracker(cfg *config.Config, telemetrycomp telemetryComp.Componen
 	e := &ebpfConntracker{
 		m:            m,
 		ctMap:        ctMap,
+		numaMaps:     numaMaps,
+		natMaps:      natMaps{ctMap},
 		telemetryMap: telemetryMap,
 		rootNS:       rootNS,
 		stop:         make(chan struct{}),
 		isPrebuilt:   isPrebuilt,
+	}
+	if numaMaps != nil {
+		e.natMaps = numaMaps.natMaps()
 	}
 
 	ctx, cancel := context.WithTimeout(context.Background(), cfg.ConntrackInitTimeout)
@@ -289,7 +334,7 @@ func (*ebpfConntracker) IsSampling() bool {
 
 func (e *ebpfConntracker) get(src *netebpf.ConntrackTuple) *netebpf.ConntrackTuple {
 	dst := tuplePool.Get()
-	if err := e.ctMap.Lookup(src, dst); err != nil {
+	if err := e.natMaps.lookup(src, dst); err != nil {
 		if !errors.Is(err, ebpf.ErrKeyNotExist) {
 			log.Warnf("error looking up connection in ebpf conntrack map: %s", err)
 		}
@@ -299,53 +344,44 @@ func (e *ebpfConntracker) get(src *netebpf.ConntrackTuple) *netebpf.ConntrackTup
 	return dst
 }
 
-func (e *ebpfConntracker) delete(key *netebpf.ConntrackTuple) {
+// deleteTranslationNs deletes the translation for key in network namespace ns, both directions, from every NAT map
+func (e *ebpfConntracker) deleteTranslationNs(key, scratch *netebpf.ConntrackTuple, ns uint32) {
 	start := time.Now()
 	defer func() {
 		conntrackerTelemetry.unregistersDuration.Observe(float64(time.Since(start).Nanoseconds()))
 	}()
 
-	if err := e.ctMap.Delete(key); err != nil {
-		if errors.Is(err, ebpf.ErrKeyNotExist) {
-			if log.ShouldLog(log.TraceLvl) {
-				log.Tracef("connection does not exist in ebpf conntrack map: %s", key)
-			}
-
-			return
-		}
-
-		log.Warnf("unable to delete conntrack entry from eBPF map: %s", err)
-		return
-	}
-
-	conntrackerTelemetry.unregistersTotal.Inc()
-}
-
-func (e *ebpfConntracker) deleteTranslationNs(key *netebpf.ConntrackTuple, ns uint32) *netebpf.ConntrackTuple {
 	key.Netns = ns
-	dst := e.get(key)
-	e.delete(key)
-	if dst != nil {
-		e.delete(dst)
+	res := e.natMaps.deleteTranslation(key, scratch)
+	for _, err := range res.errs {
+		log.Warnf("unable to delete conntrack entry from eBPF map: %s", err)
 	}
-
-	return dst
+	if !res.found && log.ShouldLog(log.TraceLvl) {
+		log.Tracef("connection does not exist in ebpf conntrack map: %s", key)
+	}
+	conntrackerTelemetry.unregistersTotal.Add(float64(res.deleted))
 }
 
 func (e *ebpfConntracker) DeleteTranslation(stats *network.ConnectionTuple) {
 	key := tuplePool.Get()
 	defer tuplePool.Put(key)
+	scratch := tuplePool.Get()
+	defer tuplePool.Put(scratch)
 
 	toConntrackTupleFromTuple(key, stats)
 
 	// attempt a delete from both root and connection's network namespace
-	if dst := e.deleteTranslationNs(key, e.rootNS); dst != nil {
-		tuplePool.Put(dst)
-	}
+	e.deleteTranslationNs(key, scratch, e.rootNS)
+	e.deleteTranslationNs(key, scratch, stats.NetNS)
+}
 
-	if dst := e.deleteTranslationNs(key, stats.NetNS); dst != nil {
-		tuplePool.Put(dst)
+// sharedNATMap returns the map the connection tracer reads NAT translations from: the single map, or the outer map of
+// the per-node maps
+func (e *ebpfConntracker) sharedNATMap() *ebpf.Map {
+	if e.numaMaps != nil {
+		return e.numaMaps.outer
 	}
+	return e.ctMap.Map()
 }
 
 func (e *ebpfConntracker) GetTelemetryMap() *ebpf.Map {
@@ -358,6 +394,7 @@ func (e *ebpfConntracker) Close() {
 	if err != nil {
 		log.Warnf("error cleaning up ebpf conntrack: %s", err)
 	}
+	e.numaMaps.Close()
 	close(e.stop)
 }
 
@@ -370,10 +407,24 @@ func (e *ebpfConntracker) DumpCachedTable(ctx context.Context) (map[uint32][]net
 
 	entries := make(map[uint32][]netlink.DebugConntrackEntry)
 
-	it := e.ctMap.Iterate()
+	ctMaps := []*maps.GenericMap[netebpf.ConntrackTuple, netebpf.ConntrackTuple]{e.ctMap}
+	if e.numaMaps != nil {
+		ctMaps = e.numaMaps.nodeMaps
+	}
+	for _, ctMap := range ctMaps {
+		if err := dumpNATMap(ctx, ctMap, src, dst, entries); err != nil {
+			return nil, err
+		}
+	}
+	return entries, nil
+}
+
+// dumpNATMap adds a NAT map's entries to entries, grouped by network namespace
+func dumpNATMap(ctx context.Context, ctMap *maps.GenericMap[netebpf.ConntrackTuple, netebpf.ConntrackTuple], src, dst *netebpf.ConntrackTuple, entries map[uint32][]netlink.DebugConntrackEntry) error {
+	it := ctMap.Iterate()
 	for it.Next(src, dst) {
 		if ctx.Err() != nil {
-			return nil, ctx.Err()
+			return ctx.Err()
 		}
 
 		_, ok := entries[src.Netns]
@@ -393,10 +444,7 @@ func (e *ebpfConntracker) DumpCachedTable(ctx context.Context) (map[uint32][]net
 			},
 		})
 	}
-	if it.Err() != nil {
-		return nil, it.Err()
-	}
-	return entries, nil
+	return it.Err()
 }
 
 // Describe returns all descriptions of the collector
@@ -416,7 +464,7 @@ func (e *ebpfConntracker) Collect(ch chan<- prometheus.Metric) {
 	}
 }
 
-func getManager(cfg *config.Config, buf io.ReaderAt, opts manager.Options, buildMode buildmode.Type) (*manager.Manager, error) {
+func getManager(cfg *config.Config, buf io.ReaderAt, opts manager.Options, buildMode buildmode.Type, numaMaps *conntrackNUMAMaps) (*manager.Manager, error) {
 	conntrackMaps := []*manager.Map{
 		{Name: probes.ConntrackMap},
 		{Name: probes.ConntrackTelemetryMap},
@@ -528,11 +576,23 @@ func getManager(cfg *config.Config, buf io.ReaderAt, opts manager.Options, build
 		opts.MapSpecEditors[probes.ConntrackMap] = me
 	}
 
+	// prebuilt objects have neither the per-node maps nor their constants
+	if buildMode != buildmode.Prebuilt {
+		if numaMaps != nil {
+			numaMaps.configure(&opts)
+		} else {
+			setConntrackNUMAConstants(&opts, 0, 0)
+		}
+	}
+
 	err = mgr.InitWithOptions(buf, &opts)
 	if err != nil {
 		return nil, err
 	}
 	ddebpf.AddNameMappings(mgr.Manager, ebpfConntrackerModule)
+	if numaMaps != nil {
+		numaMaps.addNameMappings(ebpfConntrackerModule)
+	}
 	return mgr.Manager, nil
 }
 
@@ -571,7 +631,7 @@ func getPrebuiltConntracker(cfg *config.Config) (*manager.Manager, error) {
 	}
 
 	opts := manager.Options{ConstantEditors: constants}
-	return getManager(cfg, buf, opts, buildmode.Prebuilt)
+	return getManager(cfg, buf, opts, buildmode.Prebuilt, nil)
 }
 
 func ebpfPrebuiltConntrackerSupportedOnKernel() (bool, error) {
@@ -610,17 +670,17 @@ func ebpfConntrackerAlternateProbesSupportedOnKernel() (bool, error) {
 	return false, nil
 }
 
-func getRCConntracker(cfg *config.Config) (*manager.Manager, error) {
+func getRCConntracker(cfg *config.Config, numaMaps *conntrackNUMAMaps) (*manager.Manager, error) {
 	buf, err := getRuntimeCompiledConntracker(cfg)
 	if err != nil {
 		return nil, err
 	}
 	defer buf.Close()
 
-	return getManager(cfg, buf, manager.Options{}, buildmode.RuntimeCompiled)
+	return getManager(cfg, buf, manager.Options{}, buildmode.RuntimeCompiled, numaMaps)
 }
 
-func getCOREConntracker(cfg *config.Config) (*manager.Manager, error) {
+func getCOREConntracker(cfg *config.Config, numaMaps *conntrackNUMAMaps) (*manager.Manager, error) {
 	supportedOnKernel, err := ebpfCOREConntrackerSupportedOnKernel()
 	if err != nil {
 		return nil, fmt.Errorf("could not check if CO-RE ebpf conntracker is supported on kernel: %w", err)
@@ -650,7 +710,7 @@ func getCOREConntracker(cfg *config.Config) (*manager.Manager, error) {
 				probes.ConntrackHashCheckInsertReturn,
 			)
 		}
-		m, err = getManager(cfg, ar, o, buildmode.CORE)
+		m, err = getManager(cfg, ar, o, buildmode.CORE, numaMaps)
 		return err
 	})
 	return m, err

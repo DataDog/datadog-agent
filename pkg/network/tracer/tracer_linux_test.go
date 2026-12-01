@@ -3234,12 +3234,12 @@ func TestEbpfConntrackerFallback(t *testing.T) {
 				}
 			}
 			if te.rcError {
-				ebpfConntrackerRCCreator = func(_ *config.Config) (*manager.Manager, error) {
+				ebpfConntrackerRCCreator = func(_ *config.Config, _ *conntrackNUMAMaps) (*manager.Manager, error) {
 					return nil, assert.AnError
 				}
 			}
 			if te.coreError {
-				ebpfConntrackerCORECreator = func(_ *config.Config) (*manager.Manager, error) {
+				ebpfConntrackerCORECreator = func(_ *config.Config, _ *conntrackNUMAMaps) (*manager.Manager, error) {
 					return nil, assert.AnError
 				}
 			}
@@ -3945,6 +3945,27 @@ func (s *TracerSuite) TestNATFromEbpfConntracker() {
 		m, err := tr.ebpfTracer.GetMap(probes.ConnectionTupleToSocketSKBConnMap)
 		require.NoError(t, err)
 		assert.Equal(t, uint32(1), m.MaxEntries())
+		netlinktestutil.SetupSNAT(t)
+		testSNATOneSidedClassification(t, tr)
+	})
+
+	t.Run("ebpf conntracker with per-NUMA-node maps", func(t *testing.T) {
+		if ebpftest.GetBuildMode() == ebpftest.Prebuilt {
+			t.Skip("the prebuilt conntracker and tracer keep the single map")
+		}
+		if conntrackNUMAMapsSupported() != nil {
+			t.Skip("per-NUMA-node conntrack maps unsupported on this kernel")
+		}
+		allowSingleNodeNUMAMaps(t)
+		cfg := testConfig()
+		cfg.EnableEbpfConntracker = true
+		cfg.ConntrackNUMALocalMaps = true
+		tr := setupTracer(t, cfg)
+		if tr.ebpfTracer.Type() == connection.TracerTypeSK {
+			t.Skip("the sk tracer doesn't classify with the conntrack map")
+		}
+		natMap := requireConntrackNATMapShared(t, cfg, tr)
+		require.Equal(t, ebpf.ArrayOfMaps, natMap.Type(), "the tracer reads the per-node maps")
 		netlinktestutil.SetupSNAT(t)
 		testSNATOneSidedClassification(t, tr)
 	})
