@@ -18,6 +18,8 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.yaml.in/yaml/v2" // not v3 due to lenient duplicate mapping-key handling
+
+	"github.com/DataDog/datadog-agent/pkg/fleet/installer/paths"
 )
 
 func TestOperationApply_Patch(t *testing.T) {
@@ -1541,20 +1543,30 @@ func TestWaitForExperimentRemoval(t *testing.T) {
 
 	t.Run("experiment removed", func(t *testing.T) {
 		d := setup(t, "config-1")
+		done := make(chan struct{})
 		go func() {
+			defer close(done)
 			time.Sleep(50 * time.Millisecond)
-			_ = os.RemoveAll(d.ExperimentPath)
+			// The poller may hold .deployment-id open; on Windows paths.RemoveAll retries
+			// the resulting sharing violation instead of failing.
+			assert.NoError(t, paths.RemoveAll(context.Background(), d.ExperimentPath))
 		}()
 		assert.NoError(t, d.WaitForExperimentRemoval(context.Background(), time.Minute, 10*time.Millisecond))
+		// Don't let the goroutine outlive the subtest (or race t.TempDir cleanup).
+		<-done
 	})
 
 	t.Run("experiment replaced", func(t *testing.T) {
 		d := setup(t, "config-1")
+		done := make(chan struct{})
 		go func() {
+			defer close(done)
 			time.Sleep(50 * time.Millisecond)
-			_ = os.WriteFile(filepath.Join(d.ExperimentPath, deploymentIDFile), []byte("config-2"), 0640)
+			assert.NoError(t, os.WriteFile(filepath.Join(d.ExperimentPath, deploymentIDFile), []byte("config-2"), 0640))
 		}()
 		assert.NoError(t, d.WaitForExperimentRemoval(context.Background(), time.Minute, 10*time.Millisecond))
+		// Don't let the goroutine outlive the subtest (or race t.TempDir cleanup).
+		<-done
 	})
 
 	t.Run("experiment kept", func(t *testing.T) {
