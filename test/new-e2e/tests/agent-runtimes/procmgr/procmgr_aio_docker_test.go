@@ -395,6 +395,82 @@ func (s *procmgrAIODockerSuite) TestCustomServiceStarts() {
 	}, time.Minute, 2*time.Second)
 }
 
+// Containers can share one /var/run/s6 volume. Each launch stages into its own directories, so a
+// second container neither removes the first one's catalog nor leaves anything behind itself.
+func (s *procmgrAIODockerSuite) TestSharedVolumeLaunchesStageIndependently() {
+	dir := strings.TrimSpace(s.Env().RemoteHost.MustExecute(aioCustomServiceSetupScript))
+	s.Require().NotEmpty(dir)
+	image := s.agentImage(s.T())
+	suffix := path.Base(dir)
+	volume := "aio-shared-s6-" + suffix
+	first := "aio-shared-first-" + suffix
+	second := "aio-shared-second-" + suffix
+
+	t := s.T()
+	t.Cleanup(func() {
+		s.Env().RemoteHost.MustExecuteOn(t, "rm -rf "+shSingleQuote(dir))
+	})
+	// Registered before the containers, so it runs after their removal.
+	t.Cleanup(func() {
+		s.Env().RemoteHost.MustExecuteOn(t, "docker volume rm -f "+shSingleQuote(volume)+" >/dev/null 2>&1 || true")
+	})
+	s.removeContainerNowAndOnCleanup(t, first)
+	s.removeContainerNowAndOnCleanup(t, second)
+
+	run := func(name string) {
+		s.Env().RemoteHost.MustExecute(fmt.Sprintf(
+			"docker run -d --name %s -e ENTRYPOINT=procmgr-all-in-one -e DD_API_KEY=%s -e DD_HOSTNAME=%s -v %s:/var/run/s6 -v %s:/etc/services.d/%s:ro %s",
+			shSingleQuote(name),
+			shSingleQuote(aioThrowawayAPIKey),
+			shSingleQuote(aioBareHostname),
+			shSingleQuote(volume),
+			shSingleQuote(dir),
+			aioCustomService,
+			shSingleQuote(image),
+		))
+	}
+	stagedDirs := func(c require.TestingT, container, prefix string) []string {
+		out := s.Env().RemoteHost.MustExecuteOn(c, fmt.Sprintf(
+			"docker exec %s sh -c 'for d in /var/run/s6/%s.*; do [ -e \"$d\" ] && echo \"$d\"; done; true'",
+			shSingleQuote(container), prefix))
+		return strings.Fields(out)
+	}
+	waitForServices := func(container string) {
+		require.EventuallyWithT(t, func(c *assert.CollectT) {
+			for _, process := range []string{"datadog-agent", aioCustomService} {
+				stdout, stderr, err := s.Env().Docker.Client.ExecuteCommandStdoutStdErr(
+					container,
+					"env", "DD_PM_SOCKET_PATH="+aioSocket, linuxCLIBin, "describe", process,
+				)
+				require.NoError(c, err, stderr)
+				assertField(c, stdout, "State", "Running")
+			}
+		}, 2*time.Minute, 2*time.Second)
+	}
+
+	run(first)
+	waitForServices(first)
+	firstCatalog := stagedDirs(t, first, "procmgr-processes.d")
+	s.Require().Len(firstCatalog, 1, "the first container stages one catalog directory")
+	s.Empty(stagedDirs(t, first, "procmgr-cont-init.d"), "cont-init copies are removed before dd-procmgrd runs")
+
+	run(second)
+	waitForServices(second)
+	s.Len(stagedDirs(t, second, "procmgr-processes.d"), 2, "each launch has its own catalog directory")
+	s.Empty(stagedDirs(t, second, "procmgr-cont-init.d"), "cont-init copies are removed before dd-procmgrd runs")
+
+	s.Env().RemoteHost.MustExecute("docker stop -t 60 " + shSingleQuote(second))
+	s.Equal(firstCatalog, stagedDirs(t, first, "procmgr-processes.d"),
+		"stopping the second container must leave the first one's catalog alone")
+	waitForServices(first)
+
+	s.Env().RemoteHost.MustExecute("docker stop -t 60 " + shSingleQuote(first))
+	left := strings.TrimSpace(s.Env().RemoteHost.MustExecute(fmt.Sprintf(
+		"docker run --rm --entrypoint /bin/sh -v %s:/var/run/s6 %s -c 'ls -A /var/run/s6 | grep ^procmgr- || true'",
+		shSingleQuote(volume), shSingleQuote(image))))
+	s.Empty(left, "a graceful stop removes the staging directories")
+}
+
 // The generated service sets S6_KEEP_ENV=1, or its with-contenv run script fails and restarts.
 func (s *procmgrAIODockerSuite) TestCustomServiceWithContenvRunsWhenS6KeepEnvIsZero() {
 	const service = "custom-with-contenv"

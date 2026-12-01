@@ -121,8 +121,10 @@ processes, except `DD_PM_SOCKET_PATH`.
 
 Before `dd-procmgrd` starts, the entrypoint copies each regular file in `/etc/cont-init.d/`
 (C-locale order) to a staging directory, makes the copies executable, and runs them. The
-staging directory is the first of `/var/run/s6`, `${TMPDIR:-/tmp}`, or `/opt/datadog-agent/run`
-where a probe script can execute. A temporary staging directory is removed after cont-init.
+staging directory is created for each launch, in the first of `/var/run/s6`, `${TMPDIR:-/tmp}`,
+or `/opt/datadog-agent/run` where a probe script can execute, so containers that share a
+`/var/run/s6` volume do not remove each other's copies. It is removed after cont-init. If the
+entrypoint is killed during cont-init, it stays until the volume is removed.
 
 - Start each script with a shebang, because it runs directly. A failing script stops the
   container before `dd-procmgrd` starts, with the script's exit code.
