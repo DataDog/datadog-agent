@@ -268,24 +268,16 @@ After reactivation to a supported kind, only anomalies after the cutoff are
 emitted; suppressed candidates are not retained. Direct `UNSET` assignments are
 not gated. Engine resets clear kinds, and series eviction clears pipeline state.
 
-The stable pipeline registers separate detector instances for `GaugeType`,
-`CountType`, `CounterType`, and `MonotonicCountType`. Routing is keyed by both
-input type and committed shape. Classification and detection read gauge averages
-and counter sums; storage's `AggregateCount` counts submissions, not event values.
-Materialized log counts also support sum reads, with no additional aggregation.
-Other input types remain unrouted.
+The stable pipeline registers independent detectors for `GaugeType`, `CountType`,
+`CounterType`, and `MonotonicCountType`, keyed by input type and committed kind.
+Classification and detection read gauge averages and counter sums;
+`AggregateCount` counts submissions rather than event values. Other types remain unrouted.
 
-With the metric pipeline enabled, engine ingestion differences monotonic counters
-before same-second storage aggregation. The first reading and decreases establish
-a starting value without emitting a point; repeated totals emit a zero increment.
-Older observations cannot rewind the previous reading; equal-second observations
-are processed in arrival order. The original input type remains on the series.
-Previous readings are owned by storage series, bounded by the series cap and
-removed on eviction. Analysis resets retain them alongside the stored increments;
-a fresh replay storage starts a new conversion history. Legacy ingestion is unchanged.
-This initial representation does not normalize unequal reporting intervals, fill
-native metric gaps, or change DogStatsD sampling correction. These require separate
-input-policy work; regular-interval tests establish this path's detection behavior.
+With the pipeline enabled, storage converts `MonotonicCount` to increments before
+bucketing. First readings and resets seed a baseline without a point; unchanged
+totals emit zero. Conversion state belongs to the series, survives analysis resets,
+and is removed on eviction. Older readings cannot rewind it. Unequal reporting
+intervals and DogStatsD sampling probabilities are not corrected.
 
 The stable registrations each run a `StablePipeline` plus a relative-change
 gate (`anomaly_detection.metric_pipeline.stable.min_relative_change`, default

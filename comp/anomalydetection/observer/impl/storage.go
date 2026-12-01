@@ -170,6 +170,34 @@ type bucketCounts struct {
 	values []int64
 }
 
+// cumulativeCounterState belongs to a storage series, so eviction also drops
+// the previous reading. Analysis resets retain it alongside the stored increments.
+type cumulativeCounterState struct {
+	value     float64
+	timestamp int64
+}
+
+// observe returns the increment since the previous reading. A decrease seeds a
+// new counter lifetime; it is neither a negative increment nor a synthetic zero.
+// Equal-second observations are processed in arrival order, before bucketing.
+func (s *cumulativeCounterState) observe(value float64, timestamp int64) (float64, bool) {
+	if timestamp < s.timestamp {
+		return 0, false
+	}
+	increment := value - s.value
+	s.value, s.timestamp = value, timestamp
+	return increment, increment >= 0
+}
+
+func counterMetricType(metricType metrics.MetricType) bool {
+	switch metricType {
+	case metrics.CountType, metrics.CounterType, metrics.MonotonicCountType:
+		return true
+	default:
+		return false
+	}
+}
+
 // seriesStats contains accumulated statistics for a time series (internal).
 // Buckets are stored in timestamp order, enabling binary search for range queries.
 type seriesStats struct {
@@ -351,7 +379,7 @@ type AddResult struct {
 	// IsNew is true if this Add created a brand-new series (cardinality +1).
 	IsNew bool
 	// Ref is the SeriesRef assigned to this point's series.
-	// -1 when the point is dropped (non-finite or sentinel values).
+	// -1 when the reading is invalid.
 	Ref observer.SeriesRef
 	// CapacityEvictedRefs contains series evicted before admitting this point.
 	// Callers must fan these refs out to detector and auxiliary state cleanup.
@@ -1001,6 +1029,18 @@ func (s *timeSeriesStorage) SeriesGeneration() uint64 {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	return s.seriesGen
+}
+
+// metricPipelineKey reads the committed kind and input type without allocating
+// a full SeriesMeta on every matching pass.
+func (s *timeSeriesStorage) metricPipelineKey(ref observer.SeriesRef) (metricPipelineKey, bool) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	stats := s.resolveByID(ref)
+	if stats == nil {
+		return metricPipelineKey{}, false
+	}
+	return metricPipelineKey{kind: stats.MetricKind, metricType: stats.MetricType}, true
 }
 
 // SeriesKind returns the committed shape without allocating SeriesMeta.

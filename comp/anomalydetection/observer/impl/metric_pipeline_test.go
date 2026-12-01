@@ -923,3 +923,65 @@ func BenchmarkMetricPipeline(b *testing.B) {
 func stablePipelineInnerScanMW(p *MetricPipeline) *ScanMWDetector {
 	return p.registrations[0].detector.(*StablePipeline).detector.(*ScanMWDetector)
 }
+
+func TestMetricPipelineReusesEmptySelections(t *testing.T) {
+	p, err := newStableMetricPipeline(nil, true)
+	require.NoError(t, err)
+	s := &filterTestStorage{timeSeriesStorage: newDetectorTestStorage()}
+	addPipelinePoints(s.timeSeriesStorage, 1, 1, 40, metrics.GaugeType)
+	p.Detect(s, 40, observer.DetectionFilter{})
+	calls := s.listCalls
+	require.Equal(t, len(p.registrations), calls)
+
+	p.Detect(s, 40, observer.DetectionFilter{})
+	require.Equal(t, calls, s.listCalls, "absent types must reuse empty selections")
+
+	addPipelinePoints(s.timeSeriesStorage, 2, 1, 40, metrics.CountType)
+	p.Detect(s, 40, observer.DetectionFilter{})
+	require.Equal(t, calls+len(p.registrations), s.listCalls, "admission refreshes selections")
+	calls = s.listCalls
+	p.Detect(s, 40, observer.DetectionFilter{})
+	require.Equal(t, calls, s.listCalls)
+}
+
+func BenchmarkMetricPipelineCatalog(b *testing.B) {
+	for _, numSeries := range []int{200, 2000} {
+		for _, layout := range []string{"gauges", "gauges_and_counts", "all_types"} {
+			for _, catalogChanges := range []bool{false, true} {
+				b.Run(fmt.Sprintf("series=%d/%s/catalog_changes=%t", numSeries, layout, catalogChanges), func(b *testing.B) {
+					s := newTimeSeriesStorageWith(StorageConfig{MaxPointsPerSeries: 120})
+					var lastRef observer.SeriesRef
+					for series := 1; series <= numSeries; series++ {
+						metricType := metrics.GaugeType
+						switch layout {
+						case "gauges_and_counts":
+							if series%10 == 0 {
+								metricType = metrics.CountType
+							}
+						case "all_types":
+							metricType = []metrics.MetricType{metrics.GaugeType, metrics.CountType, metrics.CounterType, metrics.MonotonicCountType}[series%4]
+						}
+						lastRef = addPipelinePoints(s, uint64(series), 1, 30, metricType)
+						s.SetSeriesKind(lastRef, observer.STABLE)
+					}
+					p, err := newStableMetricPipeline(nil, true)
+					require.NoError(b, err)
+					p.Detect(s, 30, observer.DetectionFilter{})
+					b.ReportAllocs()
+					b.ResetTimer()
+					for i := 0; i < b.N; i++ {
+						if catalogChanges {
+							kind := observer.STABLE
+							if i%2 == 0 {
+								kind = observer.LINEAR
+							}
+							s.SetSeriesKind(lastRef, kind)
+						}
+						p.Detect(s, 30, observer.DetectionFilter{})
+					}
+					b.ReportMetric(float64(numSeries), "series/op")
+				})
+			}
+		}
+	}
+}

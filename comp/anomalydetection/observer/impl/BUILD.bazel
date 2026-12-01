@@ -14,7 +14,6 @@ go_library(
         "context_provider.go",
         "correlation_emitter.go",
         "correlation_identity.go",
-        "counter.go",
         "debug.go",
         "detect_digest.go",
         "detect_digest_log.go",

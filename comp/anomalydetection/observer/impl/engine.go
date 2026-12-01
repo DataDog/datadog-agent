@@ -1264,6 +1264,15 @@ func (e *engine) Storage() *timeSeriesStorage {
 	return e.storage
 }
 
+func usesMetricPipeline(detectors []detectorRegistration) bool {
+	for _, registration := range detectors {
+		if _, ok := registration.detector.(*MetricPipeline); ok {
+			return true
+		}
+	}
+	return false
+}
+
 // SetDetectors replaces the engine's detectors. Used when testbench components
 // are toggled. Also refreshes the cached log observers list.
 func (e *engine) SetDetectors(detectors []detectorRegistration) {

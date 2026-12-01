@@ -26,15 +26,69 @@ func TestCounterNormalization(t *testing.T) {
 		timestamps []int64
 		want       []observer.Point
 	}{
-		{"cumulative", metrics.MonotonicCountType, []float64{1003, 1015, 1026}, []int64{1, 2, 3}, []observer.Point{{Timestamp: 2, Value: 12}, {Timestamp: 3, Value: 11}}},
-		{"offset independent", metrics.MonotonicCountType, []float64{3, 15, 26}, []int64{1, 2, 3}, []observer.Point{{Timestamp: 2, Value: 12}, {Timestamp: 3, Value: 11}}},
-		{"direct count", metrics.CountType, []float64{1003, 1015, 1026}, []int64{1, 2, 3}, []observer.Point{{Timestamp: 1, Value: 1003}, {Timestamp: 2, Value: 1015}, {Timestamp: 3, Value: 1026}}},
-		{"dogstatsd increments", metrics.CounterType, []float64{3, 5, 2}, []int64{1, 1, 1}, []observer.Point{{Timestamp: 1, Value: 10}}},
-		{"reset", metrics.MonotonicCountType, []float64{1000, 1010, 2, 8}, []int64{1, 2, 3, 4}, []observer.Point{{Timestamp: 2, Value: 10}, {Timestamp: 4, Value: 6}}},
-		{"explicit zero activity", metrics.MonotonicCountType, []float64{1000, 1000}, []int64{1, 2}, []observer.Point{{Timestamp: 2, Value: 0}}},
-		{"out of order does not rewind", metrics.MonotonicCountType, []float64{100, 130, 110, 150}, []int64{10, 30, 20, 40}, []observer.Point{{Timestamp: 30, Value: 30}, {Timestamp: 40, Value: 20}}},
-		{"difference before same second sum", metrics.MonotonicCountType, []float64{100, 110, 125, 130}, []int64{1, 1, 1, 2}, []observer.Point{{Timestamp: 1, Value: 25}, {Timestamp: 2, Value: 5}}},
-		{"invalid samples do not reset", metrics.MonotonicCountType, []float64{100, math.NaN(), math.Inf(1), -1, 110}, []int64{1, 2, 3, 4, 5}, []observer.Point{{Timestamp: 5, Value: 10}}},
+		{
+			name:       "cumulative",
+			metricType: metrics.MonotonicCountType,
+			values:     []float64{1003, 1015, 1026},
+			timestamps: []int64{1, 2, 3},
+			want:       []observer.Point{{Timestamp: 2, Value: 12}, {Timestamp: 3, Value: 11}},
+		},
+		{
+			name:       "offset independent",
+			metricType: metrics.MonotonicCountType,
+			values:     []float64{3, 15, 26},
+			timestamps: []int64{1, 2, 3},
+			want:       []observer.Point{{Timestamp: 2, Value: 12}, {Timestamp: 3, Value: 11}},
+		},
+		{
+			name:       "direct count",
+			metricType: metrics.CountType,
+			values:     []float64{1003, 1015, 1026},
+			timestamps: []int64{1, 2, 3},
+			want:       []observer.Point{{Timestamp: 1, Value: 1003}, {Timestamp: 2, Value: 1015}, {Timestamp: 3, Value: 1026}},
+		},
+		{
+			name:       "dogstatsd increments",
+			metricType: metrics.CounterType,
+			values:     []float64{3, 5, 2},
+			timestamps: []int64{1, 1, 1},
+			want:       []observer.Point{{Timestamp: 1, Value: 10}},
+		},
+		{
+			name:       "reset",
+			metricType: metrics.MonotonicCountType,
+			values:     []float64{1000, 1010, 2, 8},
+			timestamps: []int64{1, 2, 3, 4},
+			want:       []observer.Point{{Timestamp: 2, Value: 10}, {Timestamp: 4, Value: 6}},
+		},
+		{
+			name:       "explicit zero activity",
+			metricType: metrics.MonotonicCountType,
+			values:     []float64{1000, 1000},
+			timestamps: []int64{1, 2},
+			want:       []observer.Point{{Timestamp: 2, Value: 0}},
+		},
+		{
+			name:       "out of order does not rewind",
+			metricType: metrics.MonotonicCountType,
+			values:     []float64{100, 130, 110, 150},
+			timestamps: []int64{10, 30, 20, 40},
+			want:       []observer.Point{{Timestamp: 30, Value: 30}, {Timestamp: 40, Value: 20}},
+		},
+		{
+			name:       "difference before same second sum",
+			metricType: metrics.MonotonicCountType,
+			values:     []float64{100, 110, 125, 130},
+			timestamps: []int64{1, 1, 1, 2},
+			want:       []observer.Point{{Timestamp: 1, Value: 25}, {Timestamp: 2, Value: 5}},
+		},
+		{
+			name:       "invalid samples do not reset",
+			metricType: metrics.MonotonicCountType,
+			values:     []float64{100, math.NaN(), math.Inf(1), -1, 110},
+			timestamps: []int64{1, 2, 3, 4, 5},
+			want:       []observer.Point{{Timestamp: 5, Value: 10}},
+		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			s := newDetectorTestStorage()
@@ -263,9 +317,30 @@ func TestCounterReplayRetainsObservationTimes(t *testing.T) {
 		samples []observer.Point
 		points  []observer.Point
 	}{
-		{"seed only", []observer.Point{{Timestamp: 1, Value: 100}}, nil},
-		{"trailing reset", []observer.Point{{Timestamp: 1, Value: 100}, {Timestamp: 2, Value: 110}, {Timestamp: 100, Value: 5}}, []observer.Point{{Timestamp: 2, Value: 10}}},
-		{"multiple resets", []observer.Point{{Timestamp: 1, Value: 100}, {Timestamp: 2, Value: 110}, {Timestamp: 50, Value: 5}, {Timestamp: 51, Value: 10}, {Timestamp: 100, Value: 2}}, []observer.Point{{Timestamp: 2, Value: 10}, {Timestamp: 51, Value: 5}}},
+		{
+			name:    "seed only",
+			samples: []observer.Point{{Timestamp: 1, Value: 100}},
+		},
+		{
+			name: "trailing reset",
+			samples: []observer.Point{
+				{Timestamp: 1, Value: 100},
+				{Timestamp: 2, Value: 110},
+				{Timestamp: 100, Value: 5},
+			},
+			points: []observer.Point{{Timestamp: 2, Value: 10}},
+		},
+		{
+			name: "multiple resets",
+			samples: []observer.Point{
+				{Timestamp: 1, Value: 100},
+				{Timestamp: 2, Value: 110},
+				{Timestamp: 50, Value: 5},
+				{Timestamp: 51, Value: 10},
+				{Timestamp: 100, Value: 2},
+			},
+			points: []observer.Point{{Timestamp: 2, Value: 10}, {Timestamp: 51, Value: 5}},
+		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			filter, err := newDefaultMetricsFilterRules()
@@ -314,23 +389,6 @@ func TestCounterPipelineSharedTimingLabels(t *testing.T) {
 	labels := map[string]string{"detector": "stable_pipeline:scanmw", "kind": "stable"}
 	require.Equal(t, 3.0, observerMetric(t, comp, telemetryKindProcessingCalls, labels).GetCounter().GetValue())
 	require.Equal(t, 20.0, observerMetric(t, comp, telemetryKindProcessingTimeNs, labels).GetGauge().GetValue())
-}
-
-func TestCounterPipelineTypePresence(t *testing.T) {
-	pipeline, err := newStableMetricPipeline(nil, true)
-	require.NoError(t, err)
-	s := newDetectorTestStorage()
-	addPipelinePoints(s, 1, 1, 40, metrics.GaugeType)
-	pipeline.Detect(s, 40, observer.DetectionFilter{})
-	for i := 1; i < len(pipeline.registrations); i++ {
-		require.Zero(t, pipeline.registrations[i].timing.calls, "absent counter types must not scan the catalog")
-	}
-	count := addPipelinePoints(s, 2, 1, 40, metrics.CountType)
-	pipeline.Detect(s, 40, observer.DetectionFilter{})
-	require.Equal(t, uint64(1), pipeline.registrations[1].timing.calls)
-	s.RemoveSeriesByRefs([]observer.SeriesRef{count})
-	pipeline.Detect(s, 40, observer.DetectionFilter{})
-	require.Equal(t, uint64(1), pipeline.registrations[1].timing.calls, "eviction must invalidate type presence")
 }
 
 type counterLogExtractor struct{}
