@@ -65,7 +65,7 @@ func (c *StatefulSetCollector) Informer() cache.SharedInformer {
 
 // Init is used to initialize the collector.
 func (c *StatefulSetCollector) Init(rcfg *collectors.CollectorRunConfig) {
-	c.informer = rcfg.OrchestratorInformerFactory.InformerFactory.Apps().V1().StatefulSets()
+	c.informer = collectors.NewTypedInformer(rcfg.OrchestratorInformerFactory.DynamicInformerFactory, c.metadata.GVR(), appsv1Listers.NewStatefulSetLister)
 	c.lister = c.informer.Lister()
 }
 

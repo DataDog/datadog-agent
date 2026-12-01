@@ -14,9 +14,8 @@ import (
 	"github.com/stretchr/testify/assert"
 	"go.uber.org/atomic"
 	v1 "k8s.io/apiextensions-apiserver/pkg/apis/apiextensions/v1"
-	apiextensionsfake "k8s.io/apiextensions-apiserver/pkg/client/clientset/clientset/fake"
-	apiextensionsinformers "k8s.io/apiextensions-apiserver/pkg/client/informers/externalversions"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/client-go/dynamic/dynamicinformer"
 	"k8s.io/client-go/tools/cache"
 
 	model "github.com/DataDog/agent-payload/v5/process"
@@ -82,15 +81,9 @@ func TestCRDCollector(t *testing.T) {
 		},
 	}
 
-	// Create a fake API extensions client
-	apiextensionsClient := apiextensionsfake.NewSimpleClientset(customResourceDefinition)
-
-	// Create fake API extensions informer factory
-	apiextensionsInformerFactory := apiextensionsinformers.NewSharedInformerFactory(apiextensionsClient, 300*time.Second)
-
-	// Create OrchestratorInformerFactory with API extensions informers
+	dynamicInformerFactory := dynamicinformer.NewDynamicSharedInformerFactory(NewFakeDynamicClient(customResourceDefinition), 300*time.Second)
 	orchestratorInformerFactory := &collectors.OrchestratorInformerFactory{
-		CRDInformerFactory: apiextensionsInformerFactory,
+		DynamicInformerFactory: dynamicInformerFactory,
 	}
 
 	apiClient := &apiserver.APIClient{}
@@ -118,7 +111,7 @@ func TestCRDCollector(t *testing.T) {
 	// Start the informer factory
 	stopCh := make(chan struct{})
 	defer close(stopCh)
-	apiextensionsInformerFactory.Start(stopCh)
+	dynamicInformerFactory.Start(stopCh)
 
 	// Wait for the informer to sync
 	cache.WaitForCacheSync(stopCh, collector.Informer().HasSynced)

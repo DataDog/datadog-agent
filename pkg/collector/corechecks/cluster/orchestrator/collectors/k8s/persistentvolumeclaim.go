@@ -65,7 +65,7 @@ func (c *PersistentVolumeClaimCollector) Informer() cache.SharedInformer {
 
 // Init is used to initialize the collector.
 func (c *PersistentVolumeClaimCollector) Init(rcfg *collectors.CollectorRunConfig) {
-	c.informer = rcfg.OrchestratorInformerFactory.InformerFactory.Core().V1().PersistentVolumeClaims()
+	c.informer = collectors.NewTypedInformer(rcfg.OrchestratorInformerFactory.DynamicInformerFactory, c.metadata.GVR(), corev1Listers.NewPersistentVolumeClaimLister)
 	c.lister = c.informer.Lister()
 }
 

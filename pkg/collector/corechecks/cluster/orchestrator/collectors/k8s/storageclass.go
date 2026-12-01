@@ -65,7 +65,7 @@ func (c *StorageClassCollector) Informer() cache.SharedInformer {
 
 // Init is used to initialize the collector.
 func (c *StorageClassCollector) Init(rcfg *collectors.CollectorRunConfig) {
-	c.informer = rcfg.OrchestratorInformerFactory.InformerFactory.Storage().V1().StorageClasses()
+	c.informer = collectors.NewTypedInformer(rcfg.OrchestratorInformerFactory.DynamicInformerFactory, c.metadata.GVR(), storagev1Listers.NewStorageClassLister)
 	c.lister = c.informer.Lister()
 }
 

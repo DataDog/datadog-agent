@@ -18,8 +18,7 @@ import (
 	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	v1 "k8s.io/autoscaler/vertical-pod-autoscaler/pkg/apis/autoscaling.k8s.io/v1"
-	vpafake "k8s.io/autoscaler/vertical-pod-autoscaler/pkg/client/clientset/versioned/fake"
-	vpai "k8s.io/autoscaler/vertical-pod-autoscaler/pkg/client/informers/externalversions"
+	"k8s.io/client-go/dynamic/dynamicinformer"
 	"k8s.io/client-go/tools/cache"
 
 	model "github.com/DataDog/agent-payload/v5/process"
@@ -121,16 +120,12 @@ func TestVerticalPodAutoscalerCollector(t *testing.T) {
 		},
 	}
 
-	client := vpafake.NewSimpleClientset(verticalPodAutoscaler) //nolint:staticcheck // SA1019 NewClientset not yet available in VPA
-
-	// Create fake VPA informer factory
-	vpaInformerFactory := vpai.NewSharedInformerFactory(client, 300*time.Second)
-
+	dynamicInformerFactory := dynamicinformer.NewDynamicSharedInformerFactory(NewFakeDynamicClient(verticalPodAutoscaler), 300*time.Second)
 	orchestratorInformerFactory := &collectors.OrchestratorInformerFactory{
-		VPAInformerFactory: vpaInformerFactory,
+		DynamicInformerFactory: dynamicInformerFactory,
 	}
 
-	apiClient := &apiserver.APIClient{VPAInformerClient: client}
+	apiClient := &apiserver.APIClient{}
 
 	orchestratorCfg := orchestratorconfig.NewDefaultOrchestratorConfig(nil)
 	orchestratorCfg.KubeClusterName = "test-cluster"
@@ -152,8 +147,7 @@ func TestVerticalPodAutoscalerCollector(t *testing.T) {
 	// Start the informer factories
 	stopCh := make(chan struct{})
 	defer close(stopCh)
-	// informerFactory.Start(stopCh)
-	vpaInformerFactory.Start(stopCh)
+	dynamicInformerFactory.Start(stopCh)
 
 	// Wait for the informers to sync
 	cache.WaitForCacheSync(stopCh, collector.Informer().HasSynced)
