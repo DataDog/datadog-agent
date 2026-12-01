@@ -43,7 +43,39 @@ func ScrubUnstructured(r *unstructured.Unstructured, scrubber *DataScrubber) {
 		RemoveSensitiveAnnotationsAndLabels(nil, labels)
 		r.SetLabels(labels)
 	}
+	scrubUnstructuredPodSpec(r, scrubber)
 	ScrubCRManifest(r, scrubber)
+}
+
+func scrubUnstructuredPodSpec(r *unstructured.Unstructured, scrubber *DataScrubber) {
+	var path []string
+	switch r.GroupVersionKind().GroupKind().String() {
+	case "Pod":
+		// Pods and pod templates share the metadata/spec layout.
+	case "PodTemplate":
+		path = []string{"template"}
+	case "ReplicationController", "Deployment.apps", "DaemonSet.apps", "StatefulSet.apps", "ReplicaSet.apps", "Job.batch",
+		"Deployment.extensions", "DaemonSet.extensions", "ReplicaSet.extensions":
+		path = []string{"spec", "template"}
+	case "CronJob.batch":
+		path = []string{"spec", "jobTemplate", "spec", "template"}
+	default:
+		return
+	}
+
+	template := r.Object
+	parent, key := r.Object, "spec"
+	for _, field := range path {
+		nested, ok := template[field].(map[string]interface{})
+		if !ok {
+			return
+		}
+		parent, key, template = template, field, nested
+	}
+	if err := scrubPodTemplateMap(template, scrubber); err != nil {
+		// Do not retain credentials if a recognized pod spec cannot be decoded.
+		parent[key] = redactedSecret
+	}
 }
 
 func scrubValue(v interface{}, scrubber *DataScrubber) {

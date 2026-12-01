@@ -71,7 +71,7 @@ func ScrubControllerRevision(r *appsv1.ControllerRevision, scrubber *DataScrubbe
 	if object, ok := data.(map[string]interface{}); ok {
 		if spec, ok := object["spec"].(map[string]interface{}); ok {
 			if template, ok := spec["template"].(map[string]interface{}); ok {
-				if err := scrubRevisionPodTemplate(template, scrubber); err != nil {
+				if err := scrubPodTemplateMap(template, scrubber); err != nil {
 					return
 				}
 			}
@@ -83,7 +83,7 @@ func ScrubControllerRevision(r *appsv1.ControllerRevision, scrubber *DataScrubbe
 	}
 }
 
-func scrubRevisionPodTemplate(template map[string]interface{}, scrubber *DataScrubber) error {
+func scrubPodTemplateMap(template map[string]interface{}, scrubber *DataScrubber) error {
 	raw, err := json.Marshal(template)
 	if err != nil {
 		return err
