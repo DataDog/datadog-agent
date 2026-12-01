@@ -84,7 +84,9 @@ def cmd(
     try:
         with app.status(f"Finding the DDCI request of {pr.slug}#{pr.number} at {pr.head_sha[:10]}"):
             request = select_request(
-                client.find_requests(organization=pr.owner, repository=pr.repo, commit=pr.head_sha)
+                client.find_requests(
+                    organization=pr.owner, repository=pr.repo, commit=pr.head_sha, pull_request=pr.number
+                )
             )
         if request is None:
             app.abort(
@@ -104,6 +106,8 @@ def cmd(
         app.display_info(f"{'Would start' if dry_run else 'Starting'} {len(plan.jobs)} job(s):")
         for job in plan.jobs:
             app.display_info(f"  {job.name}  [{job.stage}]  ({', '.join(job.selected_by)})")
+    if plan.is_partial and not plan.unmatched:
+        app.display_warning("ddci-api returned a partial job list: some matching jobs may be missing.")
     for selection in plan.unmatched:
         if plan.is_partial:
             app.display_warning(f"{selection}: no match, but ddci-api returned a partial job list.")

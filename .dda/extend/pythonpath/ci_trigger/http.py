@@ -39,6 +39,8 @@ def ddtool_token(*args: str) -> str:
     command = ["ddtool", "auth", *args]
     try:
         result = subprocess.run(command, capture_output=True, text=True, check=False, timeout=120)
+    except subprocess.TimeoutExpired as e:
+        raise CiAuthError(f"`{' '.join(command)}` did not return a token within {e.timeout:.0f}s") from e
     except FileNotFoundError as e:
         raise CiAuthError("ddtool is not installed: https://github.com/DataDog/ddtool#installing-with-homebrew") from e
     token = result.stdout.strip()

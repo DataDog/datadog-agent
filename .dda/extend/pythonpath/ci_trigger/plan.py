@@ -88,9 +88,10 @@ class Plan:
     def exit_code(self) -> ExitCode:
         if any(job.state == "failed" for job in self.jobs):
             return ExitCode.PLAY_FAILED
+        # A partial list can miss jobs a selector would match, even when it matched others.
+        if self.is_partial:
+            return ExitCode.UNAVAILABLE
         if self.unmatched:
-            if self.is_partial:
-                return ExitCode.UNAVAILABLE
             return ExitCode.NO_MATCH if self.request_finished else ExitCode.PENDING
         if not self.jobs:
             return ExitCode.NO_MATCH

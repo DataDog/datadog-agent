@@ -46,6 +46,8 @@ def parse_pr_reference(reference: str) -> tuple[str | None, int]:
 def _gh(args: list[str]) -> str:
     try:
         result = subprocess.run(["gh", *args], capture_output=True, text=True, check=False, timeout=120)
+    except subprocess.TimeoutExpired as e:
+        raise PullRequestError(f"`gh {' '.join(args)}` did not answer within {e.timeout:.0f}s") from e
     except FileNotFoundError as e:
         raise PullRequestError("the GitHub CLI `gh` is required: https://cli.github.com") from e
     if result.returncode != 0:

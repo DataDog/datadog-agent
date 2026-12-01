@@ -1,16 +1,18 @@
 import json
+import subprocess
 import sys
 import unittest
 from pathlib import Path
+from unittest import mock
 
 # The library lives in the dda extension path, which is not importable from invoke tasks by default.
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / ".dda" / "extend" / "pythonpath"))
 
 from ci_trigger.ddci import DdciClient, DdciRequest, ManualJob, ManualJobList  # noqa: E402
 from ci_trigger.gitlab import GitlabClient, JobStarter  # noqa: E402
-from ci_trigger.http import CiApiError, CiAuthError  # noqa: E402
+from ci_trigger.http import CiApiError, CiAuthError, ddtool_token  # noqa: E402
 from ci_trigger.plan import ExitCode, Selector, build_plan, execute_plan  # noqa: E402
-from ci_trigger.pr import PullRequestError, parse_pr_reference  # noqa: E402
+from ci_trigger.pr import PullRequestError, parse_pr_reference, resolve_pull_request  # noqa: E402
 
 
 class FakeTransport:
@@ -52,6 +54,18 @@ class TestParsePrReference(unittest.TestCase):
     def test_invalid(self):
         with self.assertRaises(PullRequestError):
             parse_pr_reference("main")
+
+
+class TestSubprocessTimeouts(unittest.TestCase):
+    def test_ddtool_timeout_is_an_auth_error(self):
+        with mock.patch("subprocess.run", side_effect=subprocess.TimeoutExpired(["ddtool"], 120)):
+            with self.assertRaisesRegex(CiAuthError, "within 120s"):
+                ddtool_token("gitlab", "token")
+
+    def test_gh_timeout_is_a_pull_request_error(self):
+        with mock.patch("subprocess.run", side_effect=subprocess.TimeoutExpired(["gh"], 120)):
+            with self.assertRaisesRegex(PullRequestError, "within 120s"):
+                resolve_pull_request("123")
 
 
 class TestDdciClient(unittest.TestCase):
@@ -125,6 +139,36 @@ class TestDdciClient(unittest.TestCase):
         requests = client.find_requests(organization="DataDog", repository="datadog-agent", commit=sha)
         self.assertEqual([r.id for r in requests], ["2", "1"])
         self.assertIn(f"commit={sha}", transport.calls[0][1])
+
+    def test_find_requests_scoped_to_the_pull_request(self):
+        """Two PRs can share a head commit (same branch, two base branches): only the selected PR's requests count."""
+        sha = "b" * 40
+        client, transport = client_with(
+            [
+                (
+                    200,
+                    {
+                        "data": [
+                            {
+                                "id": "1",
+                                "commit": sha,
+                                "pull_request_number": "10",
+                                "started_at": "2026-11-01T00:00:00Z",
+                            },
+                            {
+                                "id": "2",
+                                "commit": sha,
+                                "pull_request_number": "11",
+                                "started_at": "2026-11-02T00:00:00Z",
+                            },
+                        ]
+                    },
+                )
+            ]
+        )
+        requests = client.find_requests(organization="DataDog", repository="datadog-agent", commit=sha, pull_request=10)
+        self.assertEqual([r.id for r in requests], ["1"])
+        self.assertIn("pull_request=10", transport.calls[0][1])
 
 
 def gitlab_with(responses):
@@ -201,6 +245,12 @@ class TestPlan(unittest.TestCase):
         )
         self.assertEqual(plan.unmatched, ["--job kmt_run_*"])
         self.assertEqual(plan.exit_code(), ExitCode.PENDING)
+
+    def test_partial_list_is_unavailable_even_when_all_matched(self):
+        partial = ManualJobList(jobs=self.manual.jobs, is_partial=True)
+        plan = build_plan(REQUEST_RUNNING, partial, [Selector("job", "new-e2e-process*")])
+        self.assertEqual(plan.unmatched, [])
+        self.assertEqual(plan.exit_code(), ExitCode.UNAVAILABLE)
 
     def test_unmatched_on_partial_list_is_unavailable(self):
         partial = ManualJobList(jobs=self.manual.jobs, is_partial=True)
