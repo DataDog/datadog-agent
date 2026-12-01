@@ -16,7 +16,8 @@ Internal `main` is a stable integration branch. The hourly workflow merges publi
 it leaves remote main unchanged, disables itself, and alerts `#agent-devx-ops`.
 
 Prepare and verify the resolution, then publish it only after the human
-explicitly approves (step 5). Never push or enable the workflow any other way.
+explicitly approves that exact merge (step 5). Never push or enable the workflow
+any other way.
 
 ## 1. Start a fresh merge
 
@@ -91,21 +92,54 @@ to the resolved files. Report each resolution and any additional identity rewrit
 
 ## 5. Publish once approved
 
-Summarize the resolutions and ask the human whether to publish now. On an
-explicit yes, run this single command, with the script path and worktree in full:
+Run the publication yourself only when the help from step 1 mentions the bypass
+check. With an older script, hand the human the command below and stop there.
+
+Ask the human whether to publish. Your question names what they approve:
+
+- the merge SHA (`Resulting internal main` in the dry run) and the target,
+  internal `ddoghq/datadog-agent` `main`;
+- the publishing account, from `gh api user --jq .login`;
+- the dry-run result, including any bypass warning, and the checks you ran;
+- each resolution and any additional identity rewrites.
+
+An approval covers only that SHA and that account. On an explicit yes, run this
+single command, with the script path and worktree in full:
 
 ```bash
 <clone>/tools/ci/sync-public-main.sh --continue --workdir <worktree>
 ```
 
 It checks that the active `gh` account can bypass the rulesets on main, pushes
-normally, re-enables the workflow, and removes the worktree. Without the bypass
-it stops before pushing and names the rulesets: ask the human to get the admin
-role on `ddoghq/datadog-agent`, or to `gh auth switch` to their ddoghq account,
-and run it again once they confirm. Never change roles or permissions yourself.
-If the help from step 1 does not mention the bypass check, the script predates
-it: after publishing, also run `git worktree remove <worktree>`.
+normally, re-enables the workflow, and removes the worktree.
+
+When it stops before pushing because the account cannot bypass the rulesets,
+ask the human to get the admin role on `ddoghq/datadog-agent` or to
+`gh auth switch` to their ddoghq account. Never change roles or permissions
+yourself. Once they have, rerun the dry run and ask for approval again, naming
+the now-active account.
 
 If internal main advanced meanwhile and the push is rejected, start a fresh
-`--manual` merge from the updated main and reapply the reviewed resolution.
-Never force the push.
+`--manual` merge from the updated main and reapply the reviewed resolution. The
+result can differ on the new base: verify it again (step 4) and ask for approval
+of the new SHA. Never force the push.
+
+## 6. Report the outcome
+
+Read the command's output and report each part separately, so that a partial
+failure is not retried as a whole:
+
+```text
+Published internal main <new-sha> (was <old-sha>) as <login>.
+Workflow: re-enabled.
+Worktree: removed.
+```
+
+When the push succeeded, never rerun `--continue`; finish only the parts that
+failed:
+
+```text
+Published internal main <new-sha> (was <old-sha>) as <login>.
+Workflow: NOT re-enabled. Run: gh workflow enable sync-public-main.yml --repo ddoghq/datadog-agent
+Worktree: kept, it holds notes.txt. Save it, then: git worktree remove --force <worktree>
+```
