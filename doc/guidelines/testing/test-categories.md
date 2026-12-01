@@ -121,9 +121,11 @@ Running the same tests on many kernels or distros does not make them a higher ca
 
 ## Layered coverage
 
-Testing a claim in two categories is useful when the cheaper test preserves its failure mode: it gives faster pull request feedback, more deterministic failures, and easier debugging. Do not treat that duplication as waste by itself.
+Running the same assertion at multiple levels (for example, in both a binary test and an E2E test, or in an integration test and E2E) is acceptable—and often useful—when the cheaper loop gives faster pull request feedback, more deterministic failures, and easier debugging while the higher loop adds real signal. Do not treat multi-level coverage as waste by itself.
 
-After accounting for the cheaper coverage, reevaluate what the expensive test uniquely validates. Repeating an assertion through the deployed Agent can still be valuable when it catches assembly, configuration, packaging, lifecycle, or forwarding failures that the cheaper test cannot. If nearly all material assertions have equivalent cheaper coverage and the E2E test preserves no meaningful additional boundary, remove it: its feedback no longer justifies its provisioning, runtime, and maintenance cost. Base that decision on residual failure coverage, not on the number of duplicated assertions.
+**Define the assertion once and reuse it across loops.** Running an assertion at multiple levels is acceptable when the test or assertion logic is defined once and shared across both harnesses (such as a shared assertion helper or suite body run in both a binary test and E2E), rather than copy-pasted into separate implementations that can drift.
+
+After accounting for the cheaper coverage, reevaluate what the higher-level test uniquely validates. Running an assertion through the deployed Agent can still be valuable when it catches assembly, configuration, packaging, lifecycle, or forwarding failures that the cheaper test cannot. If nearly all material assertions have equivalent cheaper coverage and the E2E test preserves no meaningful additional boundary, remove it from E2E: its feedback no longer justifies its provisioning, runtime, and maintenance cost. Base that decision on residual failure coverage, not on the number of assertions shared across levels.
 
 ## Other checks
 

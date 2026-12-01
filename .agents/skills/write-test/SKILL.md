@@ -53,21 +53,32 @@ When the user named a feature and the mapping is ambiguous (several implementati
 
 ## Step 2 — Choose the level
 
-Invoke the `e2e-audit` skill with the behavior and the pipeline from Step 1. It decides between a unit test, an integration test and new-e2e, by asking which boundary each assertion needs to keep real. When the request names a level ("write a unit test for this", "make this an integration test"), compare it with the audit before writing anything. When every assertion lands at that level, go on. When any lands elsewhere, lower or higher, show the split and ask one question: keep to the named level, with the other assertions under **Not covered** and the level they need, or write each at its own level. Write nothing until it is answered, the assertions at the named level included, since the answer can change the test that holds them. Then route each assertion in scope:
+Invoke the `e2e-audit` skill with the behavior and the pipeline from Step 1. It classifies each assertion by the smallest real boundary that catches its failure.
 
-The audit classifies each assertion, and the assertions of one behavior can land at different levels. Split them:
+Before comparing the audit against any requested level, resolve or set aside assertions that do not have a test-level verdict:
 
-- **Assertions needing E2E:** invoke `write-e2e` with only those assertions, each with the audit's reason and the hops it named as needing the deployed Agent. Pass the request's constraints as `write-e2e`'s flags, `--os`, `--env` and `--area`, whether they were flags or words: "cover this end to end on Windows" hands over `--os windows`, so the handoff can't fall back to a Linux suite. An assertion the audit marks as a binary-test candidate is handed over like the others; keep the mark and its binaries on that assertion in the report's **Handed to write-e2e** line, so it can be found once binary tests have an agreed home. `write-e2e` gates its scope with its own `e2e-audit` run. When that run places an assertion lower, take its verdict as final and never hand it to `write-e2e` again, so the two skills can't send it back and forth. Write it here only when its new level is inside the scope already agreed: no level named, or the level the contributor agreed to. Otherwise list it under **Not covered** with that level, and ask before writing it. When that run assigns an assertion to another check, list it under **Not covered** with that check.
-- **Integration assertions:** load `references/integration.md` and continue with them. When the audit's boundary is a real local dependency (a daemon, a driver, hardware) rather than in-process components, follow its "Keep a real local dependency real" section.
-- **Unit assertions:** continue with them.
-- **Uncertain:** ask for the missing assertion or boundary the audit named, and audit again.
-- **Owned by another check** (the audit gave no verdict and named a check, such as a size or static check): write no test for it, and list it under **Not covered** with that check.
+- **Uncertain:** ask for the missing assertion or boundary `e2e-audit` named, and audit again.
+- **Owned by another check** (`No verdict — owned by <check>`, such as artifact verification or static checks): set it aside, write no test for it, and list it under **Not covered** with its owning check (no test-validation status; this skill does not run non-test checks).
 
-When assertions were handed to `write-e2e`, wait for it to finish and keep its result: the assertions it covered and dropped (its `Scope`), the files it wrote, and its `Local run`, from which each handed-off assertion gets its status (see Output). Whether or not anything was handed off, stop when no assertion is left in scope here, and write the final report (see Output). An assertion `write-e2e` placed lower and that you write here (above) is in scope, like the lower-level assertions of the request.
+Next, if the request names a level ("write a unit test for this", "make this an integration test"), compare it **only** against assertions that have a test-level verdict (`unit`, `integration`, or `E2E justified`, binary-test candidates included). When every assertion with a test-level verdict lands at the named level, go on—an assertion already set aside for another check does not trigger a scope question or block the test. When any assertion with a test-level verdict lands elsewhere, lower or higher, show the split and ask one question: keep to the named level (listing the other test-level assertions under **Not covered** with the level they need), or write each at its own level. Write nothing until it is answered, the assertions at the named level included, since the answer can change the test that holds them.
 
-A behavior often needs both: unit tests for the logic of the changed component, and one integration test proving the pipeline still carries it end to end. That pipeline test is the one most changes are missing — unit tests on each piece don't catch two pieces disagreeing (a schema rejecting what the loader produces, a payload field the forwarder drops). With no level named, write it like the other audited tests whenever the audit names an assertion whose boundary is between components. When the request named a level that excludes it, a unit test for example, propose it instead, under **Not covered**, and write it only when asked.
+Then route each assertion in scope (a single behavior's assertions can span levels):
+
+- **Unit assertions:** continue to Step 3.
+- **Integration assertions:** load `references/integration.md` and continue to Step 3. When the audit's boundary is a real local dependency (a daemon, a driver, hardware) rather than in-process components, follow its "Keep a real local dependency real" section.
+- **Assertions needing E2E (binary-test candidates included):** hand them off using **E2E handoff and re-audit** below.
+
+Stop when no assertion is left in scope here, and write the final report (see Output).
+
+A behavior often needs both: unit tests for the logic of the changed component, and one integration test proving the pipeline still carries it end to end. That pipeline test is the one most changes are missing — unit tests on each piece don't catch two pieces disagreeing (a schema rejecting what the loader produces, a payload field the forwarder drops). With no level named, write it like the other audited tests whenever the audit names an assertion whose boundary is between components. When the request named a level that excludes it, a unit test for example, propose it instead, under **Not covered**, and write it only when asked. When the same assertion is run at multiple levels (for example, in both a binary test and E2E), define the assertion logic once and share it across both loops rather than duplicating it (see `doc/guidelines/testing/test-categories.md` § Layered coverage).
 
 **Replacing an existing new-e2e test** follows `references/replacing-e2e.md`, loaded in Step 0: it says how to audit the suite, which assertions to move, and how to shrink the suite and its CI wiring without dropping coverage.
+
+### E2E handoff and re-audit
+
+- **Handoff and constraints:** invoke `write-e2e` with only the assertions needing E2E, each with the audit's reason and the hops it named as needing the deployed Agent. Pass the request's constraints as `write-e2e`'s flags (`--os`, `--env`, `--area`), whether given as flags or words ("cover this end to end on Windows" passes `--os windows`, so the handoff can't fall back to a Linux suite). Hand over binary-test candidates the same way, keeping the mark and its binaries on the report's **Handed to write-e2e** line so they can be found once binary tests have an agreed home.
+- **Re-audit outcomes:** `write-e2e` gates its own scope with `e2e-audit` and reports every dropped assertion in its `Scope` output with its classification and destination. Treat any lower-level verdict from that second audit as final and never hand that assertion back to `write-e2e`. Write it here only when its new level is inside the scope already agreed (no level named, or the level the contributor agreed to); otherwise list it under **Not covered** with that level and ask before writing it. List any assertion `write-e2e` assigns to another check under **Not covered** with that check (no test-validation status).
+- **Reporting:** wait for `write-e2e` to finish and keep its `Scope` (covered and dropped assertions), the files it wrote, and its `Local run`, from which each handed-off assertion gets its status on the **Handed to write-e2e** line (see Output). Any assertion `write-e2e` placed lower and that you write here joins the local unit/integration scope for Steps 3–5.
 
 ## Step 3 — Write the test
 
@@ -124,15 +135,17 @@ Report:
 
 **Validated:** <the copy passing unchanged, then the deliberate break and the failure it produced there> · <the last run passing on the contributor's tree> · <lint result>
 **Handed to write-e2e:** <each handed-off assertion with its status, read from `write-e2e`'s report: `validated` when its `Local run` shows every Step 9 gate passed with that test, **written, not validated** when it wrote the test but a gate didn't run or failed (name it), **incomplete** when it wrote no test or dropped the assertion without placing it lower or with another check (with its reason)> (omit when nothing was handed off)
-**Not covered:** <boundaries this test doesn't preserve, if any, and whether another level covers them>
+**Not covered:** <boundaries this test doesn't preserve, assertions left out of scope with the level they need, and questions owned by another check with that check (no test-validation status — this skill does not run non-test checks)>
 **Replaced:** <the suite, and for each of its assertions: moved to which test, or kept in E2E and why, with its binary-test candidate mark if the audit gave one> · <the files, CI and JOBOWNERS entries removed or narrowed> · <the shrunk suite's lint and the run of its kept assertions, or not re-run> (only when replacing a new-e2e test)
 ```
 
 Each assertion gets one row, so a report shows which passed every check when another couldn't be exercised. With assertions at several levels, give the Level and Validated lines once per test. When no test was written here, because every assertion was handed off or left out of scope, the report keeps Behavior, Pipeline, a Level line per assertion that has a level, Handed to write-e2e when something was handed off, and Not covered with the check owning each other assertion; drop the table and the Validated line, and give each handed-off assertion its status as defined on the Handed to write-e2e line.
 
-The skill succeeded when every assertion in the agreed scope has a test that was written and validated, here or by `write-e2e`. An assertion left out of scope, because the contributor kept to a named level or the audit assigned it to another check, is listed under **Not covered** with the level or check it needs, and is not a failure. Report an assertion handed to `write-e2e` with its status from that line: written, not validated, or incomplete, with the reason. For each test written here: it passed in the unchanged copy and failed on the deliberate break there, its last run on the contributor's tree passes, lint is clean, and every mock in the table has a reason that places it outside the behavior's boundary. An integration test asserts on everything the behavior's contract covers (see "Assert on what the contract covers" in the integration reference); for a unit test, every case of the table asserts on an output or an error. A replacement succeeded only when every assertion of the old suite is either covered by a validated test or still in E2E with a reason, every other suite the touched CI jobs ran before is still run by them, and nothing the removed tests used is left wired. When the suite was shrunk, its kept assertions must also lint and pass a run after the shrink; when it was removed entirely, there is nothing left to run, and the package still lints when other suites remain in it.
+The skill succeeded when every assertion in the agreed scope has a test that was written and validated, here or by `write-e2e`. An assertion left out of scope, because the contributor kept to a named level or the audit assigned it to another check, is listed under **Not covered** with the level or check it needs, and is not a failure. Assertions assigned to another check never get a table row or a test-validation status (`validated`, **written, not validated**, or **incomplete**), so the report cannot imply that check ran. Report an assertion handed to `write-e2e` with its status from that line: written, not validated, or incomplete, with the reason. For each test written here: it passed in the unchanged copy and failed on the deliberate break there, its last run on the contributor's tree passes, lint is clean, and every mock in the table has a reason that places it outside the behavior's boundary. An integration test asserts on everything the behavior's contract covers (see "Assert on what the contract covers" in the integration reference); for a unit test, every case of the table asserts on an output or an error. A replacement succeeded only when every assertion of the old suite is either covered by a validated test or still in E2E with a reason, every other suite the touched CI jobs ran before is still run by them, and nothing the removed tests used is left wired. When the suite was shrunk, its kept assertions must also lint and pass a run after the shrink; when it was removed entirely, there is nothing left to run, and the package still lints when other suites remain in it.
 
-## Example
+## Examples
+
+### Integration test replacing an E2E suite
 
 **Input:** "Test that invalid settings in `datadog.yaml`, `system-probe.yaml` or `DD_*` variables reach intake as health issues, without leaking their values."
 
@@ -154,3 +167,24 @@ The skill succeeded when every assertion in the agreed scope has a test that was
 Had the copy failed to build its scenarios for a missing ignored file, the row would read **written, not validated**: deliberate break not run, with that failure, and the report would say so rather than claim the test validated.
 
 The first version of this test was a new-e2e suite provisioning an EC2 host per run. It became `comp/healthplatform/invalidconfig_payload_integration_test.go` ([#60252](https://github.com/DataDog/datadog-agent/pull/60252), written in [#60753](https://github.com/DataDog/datadog-agent/pull/60753)): the same 9 scenarios and golden reports, in about 4 seconds, failing on the same regressions.
+
+### Mixed result: requested integration test plus a check owned elsewhere
+
+**Input:** "Make this an integration test verifying that invalid settings in `datadog.yaml` reach fakeintake as health issues without leaking their values, and verify the installed Agent package stays under its size limit."
+
+`e2e-audit` classifies the health-issue assertion as **Should be an integration test** and the package-size question as **No verdict — owned by artifact verification (static quality gates)**. Setting the package-size check aside first leaves only the integration assertion, which matches the requested level, so the skill writes the integration test without asking a scope question.
+
+**Report:**
+
+```markdown
+**Behavior:** invalid settings in `datadog.yaml` reach intake as agent health issues naming the setting without leaking its value
+**Pipeline:** `datadog.yaml` → `comp/core/config` (loads, validates with `comp/core/schema`) → `comp/healthplatform` checks → store → forwarder → intake `/api/v2/agenthealth`
+**Level:** integration — every hop runs in-process, and intake is replaced by a local fakeintake without losing the payload boundary
+
+| Assertion | Test | Package | Real | Mocked, and why | Status |
+| --- | --- | --- | --- | --- | --- |
+| invalid settings in `datadog.yaml` yield one health issue naming each setting without its value | `TestInvalidConfigPayload/invalid_yaml` | `comp/healthplatform` | config loading from file, schema validation, healthplatform checks and store, forwarder | intake: local fakeintake, which receives the same HTTP payload · secrets, log, telemetry, hostname, workloadmeta: their mocks, outside the payload boundary | `validated` |
+
+**Validated:** passing in the unchanged copy, then making the check include the setting value failed `TestInvalidConfigPayload/invalid_yaml` on the golden diff · passes on the contributor's tree · lint clean
+**Not covered:** installed Agent package staying under its size limit — owned by artifact verification (static quality gates); not run by this skill (no test-validation status) · packaged Agent service startup and systemd environment files (covered by E2E if needed)
+```
