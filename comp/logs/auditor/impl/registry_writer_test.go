@@ -112,7 +112,7 @@ func TestAtomicRegistryWriterDoesNotRemoveTemporaryFileAfterSuccess(t *testing.T
 	testData := []byte(`{"test": "data"}`)
 
 	writer, removed := newRecordingAtomicRegistryWriter()
-	require.NoError(t, writer.WriteRegistry(registryPath, tmpDir, "registry.json.tmp", testData))
+	require.NoError(t, writer.WriteRegistry(registryPath, tmpDir, "registry.json.tmp", writeBytes(testData)))
 
 	// After a successful rename the temporary name no longer exists. Removing it
 	// anyway makes the kernel cache a negative dentry on every registry write.
@@ -129,7 +129,7 @@ func TestAtomicRegistryWriterRemovesTemporaryFileWhenReplacementFails(t *testing
 	require.NoError(t, os.Mkdir(registryPath, 0755))
 
 	writer, removed := newRecordingAtomicRegistryWriter()
-	require.Error(t, writer.WriteRegistry(registryPath, tmpDir, "registry.json.tmp", []byte(`{"test": "data"}`)))
+	require.Error(t, writer.WriteRegistry(registryPath, tmpDir, "registry.json.tmp", writeBytes([]byte(`{"test": "data"}`))))
 
 	require.Len(t, *removed, 1)
 	assert.Contains(t, filepath.Base((*removed)[0]), "registry.json.tmp")
