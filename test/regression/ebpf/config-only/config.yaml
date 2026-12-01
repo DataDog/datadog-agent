@@ -1,5 +1,8 @@
 lading:
-  version: 0.34.0
+  # Temporary pre-release build of the lading tcp_crr branch
+  # (DataDog/lading#1952), which adds the tcp_crr generator and blackhole.
+  # Applies to every case in this directory. Go back to a release once it ships.
+  version: sha-33e457b4bc9efee4d0daee938113661ca16e4c2a
 
 target:
   ddprof_replicas: 0
