@@ -53,6 +53,10 @@ func (c *OTTLContext) ApplyMask(ctx context.Context, statement *OTTLStatement) (
 		}
 		if c.duplicates {
 			c.jsonDirty = true
+			// The cached body still holds the original bytes with duplicates;
+			// a later body rule must see the normalized content.
+			c.body = ""
+			c.bodySet = false
 			c.revision++
 		}
 	}

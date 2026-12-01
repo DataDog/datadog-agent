@@ -181,3 +181,19 @@ func TestOTTLMaskConfiguration(t *testing.T) {
 		require.Error(t, CompileProcessingRules(rules), pattern)
 	}
 }
+
+// A body rule after a mask that only normalized duplicate keys must read the
+// normalized content, not the cached original bytes.
+func TestOTTLChainedMaskAfterDuplicateNormalization(t *testing.T) {
+	first, err := compileOTTLMaskStatement(`set(attributes["password"], "safe") where HasPrefix(body, "{")`)
+	require.NoError(t, err)
+	second, err := compileOTTLMaskStatement(`replace_pattern(body, "safe", "***")`)
+	require.NoError(t, err)
+	c := AcquireOTTLContext([]byte(`{"password":"secret","password":"safe"}`))
+	defer ReleaseOTTLContext(c)
+	_, err = c.ApplyMask(context.Background(), first)
+	require.NoError(t, err)
+	_, err = c.ApplyMask(context.Background(), second)
+	require.NoError(t, err)
+	require.Equal(t, `{"password":"***"}`, string(c.Content()))
+}
