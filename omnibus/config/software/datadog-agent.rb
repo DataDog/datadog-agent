@@ -71,9 +71,8 @@ build do
     'PATH' => ["#{gopath.to_path}/bin", env['PATH']].join(File::PATH_SEPARATOR),
   }
   unless windows_target?
-    env['LDFLAGS'] = "-Wl,-rpath,#{install_dir}/embedded/lib -L#{install_dir}/embedded/lib"
-    env['CGO_CFLAGS'] = "-I. -I#{install_dir}/embedded/include"
-    env['CGO_LDFLAGS'] = "-Wl,-rpath,#{install_dir}/embedded/lib -L#{install_dir}/embedded/lib"
+    env['CGO_CFLAGS'] = "-O2 -I. -I#{install_dir}/embedded/include"
+    env['CGO_LDFLAGS'] = "-L#{install_dir}/embedded/lib"
   end
 
   unless ENV["OMNIBUS_GOMODCACHE"].nil? || ENV["OMNIBUS_GOMODCACHE"].empty?
@@ -82,6 +81,13 @@ build do
   end
 
   env = with_standard_compiler_flags(env)
+  env.delete('LDFLAGS')
+  env_rpath = env.dup
+  unless windows_target?
+    env_rpath['CGO_LDFLAGS'] = "-Wl,-rpath,#{install_dir}/embedded/lib #{env['CGO_LDFLAGS']}"
+    env.delete('LD_RUN_PATH')
+  end
+  env = env_rpath if fips_mode?
 
   # we assume the go deps are already installed before running omnibus
   if windows_target?
@@ -95,10 +101,13 @@ build do
     command "bazel run #{omnibazel_flags} -- //rtloader:install_static --destdir=\"#{project_dir}/rtloader/build/rtloader\"",
       :live_stream => Omnibus.logger.live_stream(:info)
     command "dda inv -- -e agent.build --exclude-rtloader --no-development --install-path=#{install_dir} --embedded-path=#{install_dir}/embedded #{do_windows_sysprobe} --flavor #{flavor_arg}", env: env, :live_stream => Omnibus.logger.live_stream(:info)
-    command "dda inv -- -e systray.build #{fips_args}", env: env, :live_stream => Omnibus.logger.live_stream(:info)
   else
     command "bazel run #{omnibazel_flags} -- //rtloader:install --destdir='#{install_dir}'",
       :live_stream => Omnibus.logger.live_stream(:info)
+    if linux_target?
+      command "bazel run #{omnibazel_flags} -- @systemd//:install --destdir='#{install_dir}'",
+        :live_stream => Omnibus.logger.live_stream(:info)
+    end
     command "dda inv -- -e agent.build --exclude-rtloader --no-development --install-path=#{install_dir} --embedded-path=#{install_dir}/embedded --flavor #{flavor_arg}", env: env, :live_stream => Omnibus.logger.live_stream(:info)
   end
 
@@ -134,7 +143,6 @@ build do
   unless windows_target?
     copy 'bin/agent', "#{install_dir}/bin/"
   else
-    copy 'bin/agent/ddtray.exe', "#{install_dir}/bin/agent"
     copy 'bin/agent/agent.exe', "#{install_dir}/bin/agent"
     copy 'bin/agent/agent.exe.pdb', "#{install_dir}/bin/agent"
     copy 'bin/agent/dist', "#{install_dir}/bin/agent"
@@ -187,7 +195,7 @@ build do
 
   # Process agent
   if not heroku_target?
-    command "dda inv -- -e process-agent.build --install-path=#{install_dir} --flavor #{flavor_arg}", :env => env, :live_stream => Omnibus.logger.live_stream(:info)
+    command "dda inv -- -e process-agent.build --install-path=#{install_dir} --flavor #{flavor_arg}", :env => env_rpath, :live_stream => Omnibus.logger.live_stream(:info)
   end
 
   if windows_target?
@@ -270,7 +278,7 @@ build do
 
   # Security agent
   unless heroku_target?
-    command "dda inv -- -e security-agent.build #{fips_args} --install-path=#{install_dir}", :env => env, :live_stream => Omnibus.logger.live_stream(:info)
+    command "dda inv -- -e security-agent.build #{fips_args} --install-path=#{install_dir}", :env => env_rpath, :live_stream => Omnibus.logger.live_stream(:info)
     if windows_target?
       copy 'bin/security-agent/security-agent.exe', "#{install_dir}/bin/agent"
       copy 'bin/security-agent/security-agent.exe.pdb', "#{install_dir}/bin/agent"
