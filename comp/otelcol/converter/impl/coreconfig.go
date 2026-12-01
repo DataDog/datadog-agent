@@ -195,7 +195,10 @@ func addAPIKeySite(conf *confmap.Conf, coreCfg config.Component, compType string
 			}
 			apiMap, ok := api.(map[string]any)
 			if !ok {
-				return
+				// Leave this invalid section to the collector's validation, but keep
+				// going: returning here would drop the changes already made to other
+				// components in this loop.
+				continue
 			}
 
 			// api::site

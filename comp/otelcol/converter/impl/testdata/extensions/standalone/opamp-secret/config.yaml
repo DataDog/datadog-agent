@@ -20,6 +20,13 @@ extensions:
                 endpoint: wss://opamp.example.internal/v1/opamp
                 headers:
                     dd-api-key: "ENC[vault://dd-api-key]"
+    # Whitespace around the handle does not prevent the match.
+    opamp/padded:
+        server:
+            http:
+                endpoint: https://opamp.datadoghq.com/v1/opamp
+                headers:
+                    DD-API-KEY: " ENC[vault://dd-api-key] "
     # A handle to another secret is kept, whatever the endpoint.
     opamp/custom:
         server:

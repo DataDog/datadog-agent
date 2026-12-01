@@ -759,15 +759,22 @@ func TestConvert_OpAMPHeaderSecretHandle(t *testing.T) {
 			replaced: false,
 		},
 		{
-			name:     "handle never resolved",
+			// The effective key is itself an unresolved handle, so there is no
+			// resolved key to send, even though the header's handle is below it.
+			name:     "effective key is another unresolved handle",
+			envKey:   "ENC[vault://current-key]",
 			apiKey:   []sourcedValue{{pkgconfigmodel.SourceFile, handle}},
 			replaced: false,
 		},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			if tc.envKey != "" {
-				t.Setenv("DD_API_KEY", tc.envKey)
+			// Isolate from the environment: an inherited DD_API_KEY would be a
+			// config source of its own, and DD_SITE changes the opamp endpoint.
+			t.Setenv("DD_SITE", "")
+			t.Setenv("DD_API_KEY", tc.envKey)
+			if tc.envKey == "" {
+				os.Unsetenv("DD_API_KEY") // an empty env var would still be a value
 			}
 			acfg := config.NewMockFromYAML(t, `
 otel_standalone: true
@@ -794,6 +801,11 @@ otelcollector:
 			}
 			assert.Equal(t, want, conf.Get("extensions::opamp::server::http::headers::DD-API-KEY"))
 			assert.Equal(t, want, conf.Get("extensions::opamp/ws::server::ws::headers::dd-api-key"))
+			wantPadded := " " + handle + " "
+			if tc.replaced {
+				wantPadded = want
+			}
+			assert.Equal(t, wantPadded, conf.Get("extensions::opamp/padded::server::http::headers::DD-API-KEY"))
 			// Never replaced: another header, and a handle to another secret.
 			assert.Equal(t, handle, conf.Get("extensions::opamp::server::http::headers::X-Other-Secret"))
 			assert.Equal(t, "ENC[vault://other-org-key]", conf.Get("extensions::opamp/custom::server::http::headers::DD-API-KEY"))
