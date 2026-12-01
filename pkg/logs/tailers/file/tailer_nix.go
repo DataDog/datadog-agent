@@ -17,9 +17,10 @@ import (
 )
 
 // OpenFileInfo describes the file the tailer has open, which is the one it reads even after its
-// path was rotated to another file. It reports false once the tailer has closed it.
+// path was rotated to another file. It reports false once the tailer has closed it or when an
+// immediate rotation stop has already cancelled further reads.
 func (t *Tailer) OpenFileInfo() (os.FileInfo, bool) {
-	if t.osFile == nil {
+	if t.osFile == nil || t.stopImmediately.Load() {
 		return nil, false
 	}
 	info, err := t.osFile.Stat()
@@ -71,27 +72,16 @@ func (t *Tailer) read() (int, error) {
 		t.file.Source.Status().Error(err)
 		return 0, log.Error("Unexpected error occurred while reading file: ", err)
 	}
+	// Drop any read that finished after an immediate copytruncate stop so a late
+	// read at the pre-truncation offset cannot advance lastReadOffset or submit
+	// duplicate/partial lines. Bytes that passed this check before the stop were
+	// already read and remain bounded by stopForward() after closeTimeout.
 	if n == 0 || t.stopImmediately.Load() {
 		return 0, nil
 	}
 
-	msg := decoder.NewInput(inBuf[:n])
-	select {
-	case <-t.stop:
-		if t.stopImmediately.Load() {
-			return 0, nil
-		}
-		t.decoder.InputChan() <- msg
-	default:
-		select {
-		case t.decoder.InputChan() <- msg:
-		case <-t.stop:
-			if t.stopImmediately.Load() {
-				return 0, nil
-			}
-			t.decoder.InputChan() <- msg
-		}
-	}
 	t.lastReadOffset.Add(int64(n))
+	msg := decoder.NewInput(inBuf[:n])
+	t.decoder.InputChan() <- msg
 	return n, nil
 }

@@ -644,9 +644,12 @@ func (suite *BaseLauncherTestSuite) TestStatusNoOverlapAfterCopyTruncate() {
 	suite.Require().NoError(err)
 	suite.Require().NoError(suite.testFile.Sync())
 	s.resolveScan(s.fileProvider.FilesToTail(context.Background(), s.validatePodContainerID, s.activeSources, s.registry))
-	suite.Equal("third", string((<-suite.outputChan).GetContent()))
+	// Even before oldTailer finishes tearing down, reportSharedFiles must not emit
+	// a transient shared-file warning for an in-place copytruncate rotation.
+	suite.Empty(suite.source.Messages.GetMessages())
+	got := collectCopyTruncateOutput(suite.T(), suite.outputChan, oldTailer, 1, 5*time.Second)
+	suite.Equal([]string{"third"}, got)
 
-	suite.Eventually(oldTailer.IsFinished, time.Second, 10*time.Millisecond, "the old tailer should finish immediately after copytruncate")
 	s.resolveScan(s.fileProvider.FilesToTail(context.Background(), s.validatePodContainerID, s.activeSources, s.registry))
 	suite.Empty(s.rotatedTailers)
 	suite.Empty(suite.source.Messages.GetMessages())

@@ -8,6 +8,7 @@
 package file
 
 import (
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -16,6 +17,7 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
+	"go.uber.org/goleak"
 
 	"github.com/DataDog/datadog-agent/comp/logs-library/metrics"
 	"github.com/DataDog/datadog-agent/comp/logs/agent/config"
@@ -190,25 +192,361 @@ func TestStopAfterFileRotationForHandoffEndsWhenIdle(t *testing.T) {
 	}
 }
 
-// Stopping immediately after an in-place copytruncate rotation signals stop right
-// away without waiting out close_timeout or recording false bytes_missed.
+// Stopping immediately after an in-place copytruncate rotation finishes a running
+// tailer promptly without waiting out close_timeout, hides its open handle from
+// shared-file diagnostics immediately, records no false bytes_missed, and allows
+// a subsequent Stop() to return cleanly with no goroutine leaks.
 func TestStopImmediatelyAfterFileRotation(t *testing.T) {
+	defer goleak.VerifyNone(t, goleak.IgnoreCurrent())
+
 	metrics.ResetMissedBytesForTest()
 	t.Cleanup(metrics.ResetMissedBytesForTest)
 
-	tailer, osFile := newMissedBytesTailer(t, 1024, 4096)
+	path := filepath.Join(t.TempDir(), "copytruncate.log")
+	f, err := os.Create(path)
+	require.NoError(t, err)
+	t.Cleanup(func() { f.Close() })
+	_, err = f.WriteString("before-truncate\n")
+	require.NoError(t, err)
+	require.NoError(t, f.Sync())
+	outputChan := make(chan *message.Message, 4)
+	source := sources.NewReplaceableSource(sources.NewLogSource("", &config.LogsConfig{
+		Type:    config.FileType,
+		Path:    path,
+		Source:  "copytruncate-source",
+		Service: "copytruncate-service",
+	}))
+	info := status.NewInfoRegistry()
+	tailer := NewTailer(&TailerOptions{
+		OutputChan:      outputChan,
+		File:            NewFile(path, source.UnderlyingSource(), false),
+		SleepDuration:   10 * time.Millisecond,
+		Decoder:         decoder.NewDecoderFromSource(source, info),
+		Info:            info,
+		CapacityMonitor: metrics.NewNoopPipelineMonitor("").GetCapacityMonitor("", ""),
+		Registry:        auditor.NewMockRegistry(),
+		FileOpener:      opener.NewFileOpener(),
+	})
 	tailer.closeTimeout = 10 * time.Second
+	require.NoError(t, tailer.StartFromBeginning())
+
+	select {
+	case msg := <-outputChan:
+		require.Equal(t, "before-truncate", string(msg.GetContent()))
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for initial line")
+	}
+
+	// Truncate in place and grow past the pre-truncation read offset so a normal
+	// rotation drain would see fileSize > lastReadOffset and record false bytes_missed.
+	require.NoError(t, f.Truncate(0))
+	_, err = f.Seek(0, io.SeekStart)
+	require.NoError(t, err)
+	_, err = f.WriteString("after-truncate-line-growing-past-old-offset\n")
+	require.NoError(t, err)
+	require.NoError(t, f.Sync())
+
+	tailer.StopImmediatelyAfterFileRotation()
+
+	_, hasOpenInfo := tailer.OpenFileInfo()
+	require.False(t, hasOpenInfo, "immediate rotation stop must immediately hide open file info from shared-file diagnostics")
+
+	select {
+	case <-tailer.done:
+	case <-time.After(2 * time.Second):
+		t.Fatal("immediate rotation stop did not finish promptly without waiting for close_timeout")
+	}
+
+	require.True(t, tailer.IsFinished())
+	require.Empty(t, metrics.MissedBytesSnapshot())
+
+	// Calling Stop() after StopImmediatelyAfterFileRotation() (as launcher.cleanup does)
+	// must return immediately without deadlocking or leaking goroutines.
+	tailer.Stop()
+}
+
+// When downstream forwarding is blocked, StopImmediatelyAfterFileRotation bounds
+// cleanup by closeTimeout and exits cleanly without leaking goroutines.
+func TestStopImmediatelyAfterFileRotationWhenStuck(t *testing.T) {
+	defer goleak.VerifyNone(t, goleak.IgnoreCurrent())
+
+	path := filepath.Join(t.TempDir(), "stuck.log")
+	var content string
+	for i := range 8 {
+		content += fmt.Sprintf("line %d\n", i)
+	}
+	require.NoError(t, os.WriteFile(path, []byte(content), 0o600))
+
+	outputChan := make(chan *message.Message, 1)
+	source := sources.NewReplaceableSource(sources.NewLogSource("", &config.LogsConfig{
+		Type: config.FileType,
+		Path: path,
+	}))
+	info := status.NewInfoRegistry()
+	tailer := NewTailer(&TailerOptions{
+		OutputChan:      outputChan,
+		File:            NewFile(path, source.UnderlyingSource(), false),
+		SleepDuration:   10 * time.Millisecond,
+		Decoder:         decoder.NewDecoderFromSource(source, info),
+		Info:            info,
+		CapacityMonitor: metrics.NewNoopPipelineMonitor("").GetCapacityMonitor("", ""),
+		Registry:        auditor.NewMockRegistry(),
+		FileOpener:      opener.NewFileOpener(),
+	})
+	tailer.closeTimeout = 50 * time.Millisecond
+	require.NoError(t, tailer.StartFromBeginning())
+
+	// Wait until the first message fills outputChan and the pipeline stalls on the rest.
+	select {
+	case <-outputChan:
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for first line")
+	}
+
 	tailer.StopImmediatelyAfterFileRotation()
 
 	select {
-	case <-tailer.stop:
-	case <-time.After(time.Second):
-		t.Fatal("immediate rotation stop did not signal stop promptly")
+	case <-tailer.done:
+	case <-time.After(2 * time.Second):
+		t.Fatal("stuck tailer did not exit after closeTimeout")
 	}
 
-	require.Zero(t, osFile.stats.Load(), "immediate rotation stop must not stat the truncated file for missed bytes")
-	require.Empty(t, metrics.MissedBytesSnapshot())
+	require.True(t, tailer.IsFinished())
+	tailer.Stop()
+}
+
+// blockingReadFile pauses an in-flight Read until the test releases it, letting
+// tests exercise the interleaving where StopImmediatelyAfterFileRotation arrives
+// while osFile.Read is already executing.
+type blockingReadFile struct {
+	*opener.MockFile
+	started chan struct{}
+	release chan struct{}
+	reads   atomic.Int64
+}
+
+func (f *blockingReadFile) Read(p []byte) (int, error) {
+	if f.reads.Add(1) == 1 {
+		close(f.started)
+		<-f.release
+	}
+	return f.MockFile.Read(p)
+}
+
+// Late reads that finish after StopImmediatelyAfterFileRotation (or start after it)
+// must neither advance lastReadOffset nor forward bytes to the decoder.
+func TestStopImmediatelyDropsLateRead(t *testing.T) {
+	const path = "late-read.log"
+	source := sources.NewReplaceableSource(sources.NewLogSource("", &config.LogsConfig{
+		Type: config.FileType,
+		Path: path,
+	}))
+	info := status.NewInfoRegistry()
+	dec := decoder.NewDecoderFromSource(source, info)
+	// Keep dec unstarted so any accidental send to dec.InputChan() would block
+	// instead of silently succeeding.
+	tailer := NewTailer(&TailerOptions{
+		OutputChan:      make(chan *message.Message, 1),
+		File:            NewFile(path, source.UnderlyingSource(), false),
+		SleepDuration:   10 * time.Millisecond,
+		Decoder:         dec,
+		Info:            info,
+		CapacityMonitor: metrics.NewNoopPipelineMonitor("").GetCapacityMonitor("", ""),
+		Registry:        auditor.NewMockRegistry(),
+		FileOpener:      opener.NewMockFileOpener(),
+	})
+	tailer.closeTimeout = time.Second
+	blockingFile := &blockingReadFile{
+		MockFile: opener.NewMockFile(path, [][]byte{[]byte("stale-post-truncation-fragment\n")}),
+		started:  make(chan struct{}),
+		release:  make(chan struct{}),
+	}
+	tailer.osFile = blockingFile
+
+	type readResult struct {
+		n   int
+		err error
+	}
+	readDone := make(chan readResult, 1)
+	go func() {
+		n, err := tailer.read()
+		readDone <- readResult{n: n, err: err}
+	}()
+
+	// Wait until read() passed the pre-read check and entered osFile.Read().
+	select {
+	case <-blockingFile.started:
+	case <-time.After(time.Second):
+		t.Fatal("read() did not enter osFile.Read()")
+	}
+
+	tailer.StopImmediatelyAfterFileRotation()
+	close(blockingFile.release)
+
+	select {
+	case res := <-readDone:
+		require.NoError(t, res.err)
+		require.Zero(t, res.n, "in-flight read finishing after immediate stop must be dropped")
+	case <-time.After(time.Second):
+		t.Fatal("read() blocked instead of dropping post-stop read")
+	}
+	require.Zero(t, tailer.lastReadOffset.Load(), "dropped late read must not advance lastReadOffset")
+
+	// A subsequent read() must return immediately at the pre-read guard without
+	// calling osFile.Read() again.
+	n, err := tailer.read()
+	require.NoError(t, err)
+	require.Zero(t, n)
+	require.Equal(t, int64(1), blockingFile.reads.Load())
 	close(tailer.done)
+}
+
+// A chunk that already completed osFile.Read() before StopImmediatelyAfterFileRotation
+// and is momentarily waiting on pipeline backpressure must still be delivered once
+// the pipeline drains before closeTimeout, rather than silently lost.
+func TestStopImmediatelyDeliversPreStopReadUnderBackpressure(t *testing.T) {
+	defer goleak.VerifyNone(t, goleak.IgnoreCurrent())
+
+	path := filepath.Join(t.TempDir(), "backpressure.log")
+	require.NoError(t, os.WriteFile(path, []byte("pre-stop-1\npre-stop-2\n"), 0o600))
+
+	outputChan := make(chan *message.Message)
+	source := sources.NewReplaceableSource(sources.NewLogSource("", &config.LogsConfig{
+		Type: config.FileType,
+		Path: path,
+	}))
+	info := status.NewInfoRegistry()
+	tailer := NewTailer(&TailerOptions{
+		OutputChan:      outputChan,
+		File:            NewFile(path, source.UnderlyingSource(), false),
+		SleepDuration:   10 * time.Millisecond,
+		Decoder:         decoder.NewDecoderFromSource(source, info),
+		Info:            info,
+		CapacityMonitor: metrics.NewNoopPipelineMonitor("").GetCapacityMonitor("", ""),
+		Registry:        auditor.NewMockRegistry(),
+		FileOpener:      opener.NewFileOpener(),
+	})
+	tailer.closeTimeout = 2 * time.Second
+	require.NoError(t, tailer.StartFromBeginning())
+
+	// Wait until the pre-stop read has completed while forwardMessages is blocked on outputChan.
+	require.Eventually(t, func() bool {
+		return tailer.lastReadOffset.Load() > 0
+	}, time.Second, time.Millisecond)
+
+	tailer.StopImmediatelyAfterFileRotation()
+
+	var got []string
+	deadline := time.After(2 * time.Second)
+	for len(got) < 2 {
+		select {
+		case msg := <-outputChan:
+			got = append(got, string(msg.GetContent()))
+		case <-deadline:
+			t.Fatalf("timed out waiting for pre-stop lines under backpressure; got=%v", got)
+		}
+	}
+	require.Equal(t, []string{"pre-stop-1", "pre-stop-2"}, got)
+
+	select {
+	case <-tailer.done:
+	case <-time.After(2 * time.Second):
+		t.Fatal("tailer did not finish after draining pre-stop messages")
+	}
+}
+
+func TestDetectRotationAndIsSameFileAsPath(t *testing.T) {
+	t.Run("same inode truncated in place", func(t *testing.T) {
+		path := filepath.Join(t.TempDir(), "app.log")
+		f, err := os.Create(path)
+		require.NoError(t, err)
+		t.Cleanup(func() { f.Close() })
+		_, err = f.WriteString("initial-content-long-line\n")
+		require.NoError(t, err)
+
+		source := sources.NewReplaceableSource(sources.NewLogSource("", &config.LogsConfig{Type: config.FileType, Path: path}))
+		info := status.NewInfoRegistry()
+		tailer := NewTailer(&TailerOptions{
+			OutputChan:      make(chan *message.Message, 1),
+			File:            NewFile(path, source.UnderlyingSource(), false),
+			SleepDuration:   time.Millisecond,
+			Decoder:         decoder.NewDecoderFromSource(source, info),
+			Info:            info,
+			CapacityMonitor: metrics.NewNoopPipelineMonitor("").GetCapacityMonitor("", ""),
+			Registry:        auditor.NewMockRegistry(),
+			FileOpener:      opener.NewFileOpener(),
+		})
+		require.NoError(t, tailer.setup(0, io.SeekEnd))
+		t.Cleanup(func() { tailer.osFile.Close() })
+
+		require.True(t, tailer.IsSameFileAsPath())
+		rot, err := tailer.DetectRotation()
+		require.NoError(t, err)
+		require.Equal(t, RotationNone, rot)
+
+		require.NoError(t, f.Truncate(0))
+		require.True(t, tailer.IsSameFileAsPath())
+		rot, err = tailer.DetectRotation()
+		require.NoError(t, err)
+		require.Equal(t, RotationTruncatedInPlace, rot)
+	})
+
+	t.Run("renamed and recreated", func(t *testing.T) {
+		dir := t.TempDir()
+		path := filepath.Join(dir, "app.log")
+		require.NoError(t, os.WriteFile(path, []byte("old-file\n"), 0o600))
+
+		source := sources.NewReplaceableSource(sources.NewLogSource("", &config.LogsConfig{Type: config.FileType, Path: path}))
+		info := status.NewInfoRegistry()
+		tailer := NewTailer(&TailerOptions{
+			OutputChan:      make(chan *message.Message, 1),
+			File:            NewFile(path, source.UnderlyingSource(), false),
+			SleepDuration:   time.Millisecond,
+			Decoder:         decoder.NewDecoderFromSource(source, info),
+			Info:            info,
+			CapacityMonitor: metrics.NewNoopPipelineMonitor("").GetCapacityMonitor("", ""),
+			Registry:        auditor.NewMockRegistry(),
+			FileOpener:      opener.NewFileOpener(),
+		})
+		require.NoError(t, tailer.setup(0, io.SeekEnd))
+		t.Cleanup(func() { tailer.osFile.Close() })
+
+		require.NoError(t, os.Rename(path, filepath.Join(dir, "app.log.1")))
+		require.NoError(t, os.WriteFile(path, []byte("new\n"), 0o600))
+
+		require.False(t, tailer.IsSameFileAsPath())
+		rot, err := tailer.DetectRotation()
+		require.NoError(t, err)
+		require.Equal(t, RotationRecreated, rot)
+	})
+
+	t.Run("missing path and nil osFile and mock opener", func(t *testing.T) {
+		tailer, _ := newMissedBytesTailer(t, 0, 10)
+		// MockFile FileInfo is not backed by OS dev/ino, so os.SameFile is false.
+		require.False(t, tailer.IsSameFileAsPath())
+
+		tailer.osFile = nil
+		require.False(t, tailer.IsSameFileAsPath())
+
+		path := filepath.Join(t.TempDir(), "missing.log")
+		require.NoError(t, os.WriteFile(path, []byte("x\n"), 0o600))
+		source := sources.NewReplaceableSource(sources.NewLogSource("", &config.LogsConfig{Type: config.FileType, Path: path}))
+		info := status.NewInfoRegistry()
+		realTailer := NewTailer(&TailerOptions{
+			OutputChan:      make(chan *message.Message, 1),
+			File:            NewFile(path, source.UnderlyingSource(), false),
+			SleepDuration:   time.Millisecond,
+			Decoder:         decoder.NewDecoderFromSource(source, info),
+			Info:            info,
+			CapacityMonitor: metrics.NewNoopPipelineMonitor("").GetCapacityMonitor("", ""),
+			Registry:        auditor.NewMockRegistry(),
+			FileOpener:      opener.NewFileOpener(),
+		})
+		require.NoError(t, realTailer.setup(0, io.SeekEnd))
+		t.Cleanup(func() { realTailer.osFile.Close() })
+		require.NoError(t, os.Remove(path))
+		require.False(t, realTailer.IsSameFileAsPath())
+	})
 }
 
 // A handoff drain that ends on the quiet period while reads are stalled still

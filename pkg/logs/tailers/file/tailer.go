@@ -8,7 +8,6 @@ package file
 import (
 	"context"
 	"fmt"
-	"go.uber.org/atomic"
 	"io"
 	"path/filepath"
 	"regexp"
@@ -18,6 +17,7 @@ import (
 
 	"github.com/benbjohnson/clock"
 	"github.com/spf13/afero"
+	"go.uber.org/atomic"
 
 	"github.com/DataDog/datadog-agent/comp/core/tagger/types"
 	"github.com/DataDog/datadog-agent/comp/logs-library/metrics"
@@ -362,6 +362,8 @@ func (t *Tailer) StopImmediatelyAfterFileRotation() {
 		select {
 		case <-t.done:
 		case <-timer.C:
+			log.Warnf("After rotation close timeout (%s), stopping forwarding of remaining buffered messages for file %q. Consider increasing %s",
+				t.closeTimeout, t.file.Path, t.closeTimeoutSetting)
 			t.stopForward()
 		}
 	}()
@@ -377,6 +379,7 @@ func (t *Tailer) StopImmediatelyAfterFileRotation() {
 func (t *Tailer) StopAfterFileRotationForHandoff() {
 	t.stopAfterFileRotation(true)
 }
+
 func (t *Tailer) stopAfterFileRotation(endWhenIdle bool) {
 	t.handoffDrain = endWhenIdle
 	t.didFileRotate.Store(true)
@@ -486,7 +489,7 @@ func (t *Tailer) readForever() {
 		t.movingSum.Add(int64(n))
 		select {
 		case <-t.stop:
-			if n != 0 && t.didFileRotate.Load() {
+			if n != 0 && t.didFileRotate.Load() && !t.stopImmediately.Load() {
 				log.Warn("Tailer stopped after rotation with remaining unread data")
 			}
 			// stop reading data from file
@@ -600,6 +603,7 @@ func (t *Tailer) wait() bool {
 		return false
 	}
 }
+
 func (t *Tailer) recordBytes(n int64) {
 	t.Source().BytesRead.Add(n)
 	t.bytesRead.Add(n)
