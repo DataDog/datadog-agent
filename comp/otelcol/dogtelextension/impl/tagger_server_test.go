@@ -9,6 +9,13 @@ package dogtelextensionimpl
 
 import (
 	"context"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	crypto_rand "crypto/rand"
+	"crypto/tls"
+	"crypto/x509"
+	"crypto/x509/pkix"
+	"math/big"
 	"net"
 	"testing"
 	"time"
@@ -175,6 +182,25 @@ func TestTaggerServerRequiresClientCert(t *testing.T) {
 	})
 	require.Error(t, err, "the request would succeed without the client-certificate requirement")
 
+	// A client presenting a certificate from an unrelated CA is rejected too: this
+	// is what distinguishes certificate verification from merely requiring any
+	// certificate. GetClientCertificate is needed because the TLS client skips
+	// Certificates entries that don't match the server's CA list.
+	foreignCert := generateSelfSignedCert(t)
+	foreignConfig := ext.ipc.GetTLSClientConfig()
+	foreignConfig.Certificates = nil
+	foreignConfig.GetClientCertificate = func(*tls.CertificateRequestInfo) (*tls.Certificate, error) {
+		return &foreignCert, nil
+	}
+	foreignConn, err := grpc.NewClient(addr, grpc.WithTransportCredentials(credentials.NewTLS(foreignConfig)))
+	require.NoError(t, err)
+	t.Cleanup(func() { foreignConn.Close() })
+
+	_, err = pb.NewAgentSecureClient(foreignConn).TaggerFetchEntity(context.Background(), &pb.FetchEntityRequest{
+		Id: &pb.EntityId{Prefix: "container_id", Uid: "nonexistent"},
+	})
+	require.Error(t, err, "the request would succeed without client-certificate verification")
+
 	// A client presenting the IPC certificate reaches the tagger.
 	certConn, err := grpc.NewClient(addr, grpc.WithTransportCredentials(credentials.NewTLS(ext.ipc.GetTLSClientConfig())))
 	require.NoError(t, err)
@@ -200,4 +226,32 @@ func (b *blockingTaggerServer) TaggerStreamEntities(_ *pb.StreamTagsRequest, str
 	case <-stream.Context().Done():
 	}
 	return nil
+}
+
+// generateSelfSignedCert returns a throwaway client certificate the IPC CA does
+// not sign, to exercise the verification half of mTLS enforcement.
+func generateSelfSignedCert(t *testing.T) tls.Certificate {
+	t.Helper()
+
+	key, err := ecdsa.GenerateKey(elliptic.P256(), crypto_rand.Reader)
+	require.NoError(t, err)
+
+	template := &x509.Certificate{
+		SerialNumber: big.NewInt(1),
+		Subject:      pkix.Name{Organization: []string{"Untrusted Test Cert"}},
+		NotBefore:    time.Now(),
+		NotAfter:     time.Now().Add(time.Hour),
+		KeyUsage:     x509.KeyUsageDigitalSignature,
+		ExtKeyUsage:  []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth},
+	}
+	der, err := x509.CreateCertificate(crypto_rand.Reader, template, template, &key.PublicKey, key)
+	require.NoError(t, err)
+	leaf, err := x509.ParseCertificate(der)
+	require.NoError(t, err)
+
+	return tls.Certificate{
+		Certificate: [][]byte{der},
+		PrivateKey:  key,
+		Leaf:        leaf,
+	}
 }
