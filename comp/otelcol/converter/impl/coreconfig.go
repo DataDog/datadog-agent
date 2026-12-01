@@ -34,10 +34,8 @@ func addCoreAgentConfig(conf *confmap.Conf, coreCfg config.Component) {
 }
 
 // resolveOpAMPAPIKeyHeaders replaces a DD-API-KEY header, in any opamp extension,
-// with the core agent API key when the header holds the very ENC[] handle the
-// effective core agent API key was resolved from (typically both come from
-// ${env:DD_API_KEY}).
-// The core agent, or the standalone secret resolver, has already resolved it.
+// with the core agent API key when the header holds the ENC[] handle this process
+// resolved that key from (typically both come from ${env:DD_API_KEY}).
 //
 // Unlike the datadog components, an opamp extension may target any server, so a
 // header is replaced only when it provably refers to the core agent API key: a
@@ -82,31 +80,32 @@ func resolveOpAMPAPIKeyHeaders(conf *confmap.Conf, coreCfg config.Component) {
 }
 
 // apiKeySecretHandle returns the ENC[] handle the effective core agent API key was
-// resolved from, or "" when it was not resolved from one.
+// resolved from, or "" when that cannot be established.
 //
-// Secret resolution stores the resolved key in a source above the one that held
-// the handle, so that handle is the value of the highest-priority source below
-// the effective one. A handle in a source it overrides (e.g. datadog.yaml under
-// DD_API_KEY) did not produce the key and must not be matched.
+// It is established only when this process resolved the key itself (standalone
+// mode), from DD_API_KEY: secret resolution stores the key in SourceSecret, right
+// above the environment variable that won at that time, and nothing writes to the
+// environment variable layer afterwards. A handle in datadog.yaml is not trusted,
+// since the otel-agent rewrites the file layer with the exporter key after
+// resolution. Neither is a key from configsync (connected mode): it was resolved
+// by the core Agent, whose secret may differ from this process' DD_API_KEY.
 func apiKeySecretHandle(coreCfg config.Component) string {
-	if !coreCfg.IsConfigured("api_key") {
+	if coreCfg.GetSource("api_key") != pkgconfigmodel.SourceSecret {
 		return ""
 	}
-	effective := coreCfg.GetString("api_key")
-	if effective == "" || secretPattern.MatchString(effective) {
+	if effective := coreCfg.GetString("api_key"); effective == "" || secretPattern.MatchString(effective) {
 		return "" // not resolved
 	}
-	effectiveSource := coreCfg.GetSource("api_key")
 	var below *pkgconfigmodel.ValueWithSource
 	for _, source := range coreCfg.GetAllSources("api_key") {
-		if source.Value == nil || !effectiveSource.IsGreaterThan(source.Source) {
+		if source.Value == nil || !pkgconfigmodel.SourceSecret.IsGreaterThan(source.Source) {
 			continue
 		}
 		if below == nil || source.Source.IsGreaterThan(below.Source) {
 			below = &source
 		}
 	}
-	if below == nil {
+	if below == nil || below.Source != pkgconfigmodel.SourceEnvVar {
 		return ""
 	}
 	if s, ok := below.Value.(string); ok && secretPattern.MatchString(s) {

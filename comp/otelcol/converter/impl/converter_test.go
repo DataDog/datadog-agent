@@ -730,7 +730,7 @@ func TestConvert_APIKeyFromEnvVar(t *testing.T) {
 
 // TestConvert_OpAMPHeaderSecretHandle covers the opamp DD-API-KEY header
 // replacement. It is not a TestConvert case because the core config must hold
-// the ENC[] handle in one source and the resolved key in a higher one, as
+// the ENC[] handle in DD_API_KEY and the resolved key in a higher source, as
 // secret resolution leaves it, which an acfg.yaml cannot express.
 func TestConvert_OpAMPHeaderSecretHandle(t *testing.T) {
 	const handle = "ENC[vault://dd-api-key]" // the handle in the opamp headers
@@ -746,8 +746,10 @@ func TestConvert_OpAMPHeaderSecretHandle(t *testing.T) {
 		replaced bool
 	}{
 		{
-			name:     "header holds the handle the effective key was resolved from",
-			apiKey:   []sourcedValue{{pkgconfigmodel.SourceFile, handle}, {pkgconfigmodel.SourceSecret, "ggggg77777"}},
+			// Standalone, DD_API_KEY=ENC[...] resolved by the otel-agent itself.
+			name:     "header holds the DD_API_KEY handle the key was resolved from",
+			envKey:   handle,
+			apiKey:   []sourcedValue{{pkgconfigmodel.SourceSecret, "ggggg77777"}},
 			replaced: true,
 		},
 		{
@@ -764,6 +766,28 @@ func TestConvert_OpAMPHeaderSecretHandle(t *testing.T) {
 			name:     "effective key is another unresolved handle",
 			envKey:   "ENC[vault://current-key]",
 			apiKey:   []sourcedValue{{pkgconfigmodel.SourceFile, handle}},
+			replaced: false,
+		},
+		{
+			// The otel-agent rewrites the file layer with the exporter key after
+			// secret resolution, so a handle there may not be the resolved one.
+			name:     "handle only in datadog.yaml",
+			apiKey:   []sourcedValue{{pkgconfigmodel.SourceFile, handle}, {pkgconfigmodel.SourceSecret, "ggggg77777"}},
+			replaced: false,
+		},
+		{
+			// A plain DD_API_KEY was never resolved from the handle below it.
+			name:     "plain DD_API_KEY over a handle in datadog.yaml",
+			envKey:   "ggggg77777",
+			apiKey:   []sourcedValue{{pkgconfigmodel.SourceFile, handle}},
+			replaced: false,
+		},
+		{
+			// Connected mode: the core Agent resolved the key from its own secret,
+			// which may differ from this process' DD_API_KEY.
+			name:     "key synced from the core Agent",
+			envKey:   handle,
+			apiKey:   []sourcedValue{{pkgconfigmodel.SourceLocalConfigProcess, "ggggg77777"}},
 			replaced: false,
 		},
 	}
