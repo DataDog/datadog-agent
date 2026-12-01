@@ -54,6 +54,17 @@ The state machine in the store (`store/impl/store.go`):
 - `ResolveIssue` / `ResolveAllIssues` transitions to `RESOLVED` and sets `ResolvedAt`.
 - A resolved issue that is reported again resets to `ACTIVE` with a fresh `FirstSeen`.
 
+These calls never block their caller, since the store cannot know which callers are on a critical
+path (Autodiscovery reports while holding its config lock). They validate their input, queue the
+change and return; a single worker applies queued changes in call order, so a query made right after
+a call may not reflect it yet. When the queue (1000 changes) is full, the change is dropped and
+counted in the `health_platform.operations_dropped` telemetry counter, the store logs a warning,
+and `ReportIssue` and `ResolveIssue` return `ErrQueueFull`. Nothing retries a dropped change:
+in-process callers of `ResolveIssue` ignore the error, remote reporters get `RESOURCE_EXHAUSTED`
+from the `ReportHealthIssue` and `ResolveHealthIssue` RPCs, and the Python `report_issue` and
+`resolve_issue` bindings return normally. Lifecycle state is saved at
+most every 10 seconds, only when it changed, and once more on shutdown.
+
 On-disk state uses human-readable strings (`"active"`, `"resolved"`). The store accepts `"new"` and `"ongoing"` as legacy aliases for `"active"` when reading persistence files written by older agent versions (schema v2).
 
 Persistence depends on the process and environment:
@@ -105,6 +116,11 @@ the shared source. `comp/healthplatform/issueregistry/utils/selfident.SelfIdent`
   synchronous HTTP call to the Cluster Agent (`DD_ORCHESTRATOR_CLUSTER_ID` is not set by current
   Helm chart/Operator deployments), and `cluster_id` is best-effort metadata that must never block
   issue reporting on Cluster Agent availability.
+- The store stamps `deployment_id`/`cluster_id` into issue `Extra`/`Tags` only once `SelfIdent` has
+  resolved them (`DeploymentIDNonBlocking()`/`ClusterIDNonBlocking()`), and never waits for them.
+  `GetAllIssues` stamps them again on the copies it returns, so an issue stored before they resolved
+  carries them on the next egress send without being reported again; the stored issue itself is
+  unchanged until its next report.
 
 **When adding or scoping a new module's `id`:** use `issues.IssueDiscriminator` instead of a bare
 hostname/host ID whenever the module's failure mode can plausibly originate from a cluster-distributed
@@ -116,6 +132,24 @@ calls `ResolveIssue` with that same `id` and clears the issue for every other no
 correct when the fix is genuinely shared, but it can flap if only some agents recover. Per-agent
 affected-count is a backend follow-up, not handled by the agent today. Document this caveat at every
 `ResolveIssue` call site for a collapsed issue.
+
+## Telemetry
+
+The `checks` COAT profile sends these `health_platform` metrics every 900 seconds:
+
+| Metric | Tags | Meaning |
+|---|---|---|
+| `active_issues` | `issue_type` | Gauge of active issue instances, including restored issues |
+| `reports_sent` | `status`, `error_type` | Counter of send attempts; skipped ticks are excluded |
+| `issues_resolved` | `issue_type` | Counter of transitions to resolved |
+
+These metrics use the caller-defined proto `IssueType` identifier, not the legacy display-name key in `issuesByName` / `PersistedIssue.IssueType`. Issues reported without an `IssueType` are tagged `issue_type:unknown`. Because `issues_detected` keeps the legacy key, its `issue_type` values do not match these metrics; do not join them on that tag. `reports_sent` uses `status:success,error_type:none` or `status:error` with `error_type:timeout|http_4xx|http_5xx|other`.
+
+The gauge counts active persisted instances by proto type, including an empty type for older restored records or unregistered issues. Re-reporting a restored instance with its proto type populated moves its count to that label.
+
+Resolve metrics count each issue instance once per transition, including `ResolveAllIssues`; shutdown does not resolve issues. Shared cluster issue IDs can undercount per-Agent recoveries when the first recovering Agent resolves the shared issue.
+
+COAT excludes zero-valued metrics, so resolved types with an active count of zero are omitted. The existing `issues_detected{issue_type,severity}` counter continues counting every report with its existing tags. The remote COAT profiles list needs the same entries when it becomes the source of truth.
 
 ## Current issues
 

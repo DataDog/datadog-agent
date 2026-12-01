@@ -5,6 +5,7 @@ load("@@//bazel/rules/dd_packaging:dd_cc_packaged.bzl", "dd_cc_packaged")
 load("@@//bazel/rules/dd_packaging:dd_collect_dependencies.bzl", "dd_collect_dependencies")
 load("@@//compliance/rules:purl.bzl", "purl_for_generic")
 load("@@//compliance/rules:ship_source_offer.bzl", "ship_source_offer")
+load("@openscap_constants//:constants.bzl", "RELEASE", "URL")
 load("@package_metadata//rules:package_metadata.bzl", "package_metadata")
 load("@rules_cc//cc:defs.bzl", "cc_binary", "cc_library", "cc_shared_library")
 load("@rules_license//rules:license.bzl", "license")
@@ -21,8 +22,6 @@ package(
 
 # RELEASE names the release of github.com/0intro/openscap that
 # openscap.MODULE.bazel downloads, VERSION the upstream release it holds.
-RELEASE = "1.4.6-dd.20261022.3"
-
 VERSION = RELEASE.split("-")[0]
 
 package_metadata(
@@ -32,7 +31,7 @@ package_metadata(
         ":ship_source_offer",
     ],
     purl = purl_for_generic(
-        download_url = "https://github.com/0intro/openscap/releases/download/v{version}/openscap-{version}.tar.gz",
+        download_url = URL,
         package = "openscap",
         version = RELEASE,
     ),
@@ -160,9 +159,10 @@ dd_agent_expand_template(
                         "#cmakedefine PREFERRED_PYTHON_PATH \"@PREFERRED_PYTHON_PATH@\"": "/* #undef PREFERRED_PYTHON_PATH */",
                         "#cmakedefine PYTHON2_PATH \"@PYTHON2_PATH@\"": "/* #undef PYTHON2_PATH */",
                         "#cmakedefine PYTHON3_PATH \"@PYTHON3_PATH@\"": "/* #undef PYTHON3_PATH */",
-                        "@OSCAP_DEFAULT_SCHEMA_PATH@": "{install_dir}/embedded/share/openscap/schemas",
-                        "@OSCAP_DEFAULT_XSLT_PATH@": "{install_dir}/embedded/share/openscap/xsl",
-                        "@OSCAP_DEFAULT_CPE_PATH@": "{install_dir}/embedded/share/openscap/cpe",
+                        "@OSCAP_DEFAULT_SCHEMA_PATH@": "/dev/null/openscap/schemas",
+                        "@OSCAP_DEFAULT_XSLT_PATH@": "/dev/null/openscap/xsl",
+                        "@OSCAP_DEFAULT_CPE_PATH@": "/dev/null/openscap/cpe",
+                        "@OSCAP_LIBDIR_TO_DATADIR@": "../share",
                         "@OSCAP_TEMP_DIR@": "/tmp",
                         "#cmakedefine OPENSCAP_PROBE_UNIX_PROCESS58": "/* #undef OPENSCAP_PROBE_UNIX_PROCESS */",
                     } | {"#cmakedefine {}".format(key): "#define {} 1".format(key) for key in ENABLED_FEATURES} |
