@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"errors"
 	"slices"
+	"sync/atomic"
 	"time"
 
 	"github.com/cenkalti/backoff/v7"
@@ -110,12 +111,14 @@ type hostAliasesSender struct {
 	getHostAliases func(context.Context) []string
 
 	backoff     *backoff.ExponentialBackOff
-	agentOnNode string // name of the core Agent pod last seen on this node
-	podsWaits   int    // consecutive checks without any pod of this node
-	noAliases   bool   // whether the last collection found no alias to send
+	stopTimeout time.Duration // how long stop waits for a payload being sent
+	agentOnNode string        // name of the core Agent pod last seen on this node
+	podsWaits   int           // consecutive checks without any pod of this node
+	noAliases   bool          // whether the last collection found no alias to send
 
-	cancel context.CancelFunc
-	done   chan struct{}
+	cancel  context.CancelFunc
+	done    chan struct{}
+	sending atomic.Bool // whether a payload is being sent
 }
 
 // cloudHostAliases returns the host aliases the core Agent sends. Replaced in
@@ -150,6 +153,7 @@ func newHostAliasesSender(cfg coreconfig.Component, logger log.Component, hostna
 		getContainer:   getContainer,
 		getHostAliases: cloudHostAliases,
 		backoff:        bo,
+		stopTimeout:    cfg.GetDuration("metadata_provider_stop_timeout"),
 	}
 }
 
@@ -194,17 +198,27 @@ func (s *hostAliasesSender) start() {
 	go s.run(ctx)
 }
 
-// stop waits for a collection in progress to end, until ctx is done at most:
-// a payload being sent can't be interrupted, and with the synchronous
-// forwarder its submission can take up to forwarder_timeout per destination.
+// stop waits for a collection in progress to end, for at most
+// metadata_provider_stop_timeout, as the core Agent's metadata runner does,
+// or until ctx is done: a payload being sent can't be interrupted, and with
+// the synchronous forwarder its submission can take up to forwarder_timeout
+// per destination. The otel-agent shuts its extensions down with a context
+// that has no deadline.
 func (s *hostAliasesSender) stop(ctx context.Context) {
 	if s.cancel == nil {
 		return
 	}
 	s.cancel()
+	timeout := time.NewTimer(s.stopTimeout)
+	defer timeout.Stop()
 	select {
 	case <-s.done:
+		return
+	case <-timeout.C:
 	case <-ctx.Done():
+	}
+	// Otherwise the collection loop is about to return.
+	if s.sending.Load() {
 		s.log.Warn("Stopped waiting for the host aliases being sent")
 	}
 }
@@ -299,6 +313,8 @@ func (s *hostAliasesSender) send(ctx context.Context) error {
 	s.noAliases = false
 	slices.Sort(aliases)
 	s.log.Debugf("Sending host aliases %v for hostname %q", aliases, hostname)
+	s.sending.Store(true)
+	defer s.sending.Store(false)
 	return s.serializer.SendHostMetadata(&hostAliasesPayload{
 		InternalHostname: hostname,
 		Meta:             hostAliasesMeta{Hostname: hostname, HostAliases: aliases},

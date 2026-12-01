@@ -369,6 +369,25 @@ func TestHostAliasesLifecycle(t *testing.T) {
 		})
 	})
 
+	t.Run("stops waiting for a payload being sent after metadata_provider_stop_timeout", func(t *testing.T) {
+		sender, s := newTestHostAliasesSender(t, &fakeHostAliasesEnv{aliases: []string{"i-0123456789abcdef0"}})
+
+		synctest.Test(t, func(t *testing.T) {
+			submitted := make(chan struct{})
+			s.On("SendHostMetadata", mock.Anything).Run(func(mock.Arguments) { <-submitted }).Return(nil).Once()
+			sender.start()
+			synctest.Wait() // until the payload is being sent
+
+			// Like the context the otel-agent shuts extensions down with
+			start := time.Now()
+			sender.stop(context.Background())
+			assert.Equal(t, 30*time.Second, time.Since(start), "stop returns after the default metadata_provider_stop_timeout")
+
+			close(submitted)
+			<-sender.done
+		})
+	})
+
 	t.Run("stop without start", func(t *testing.T) {
 		sender, _ := newTestHostAliasesSender(t, &fakeHostAliasesEnv{})
 		sender.stop(context.Background())
