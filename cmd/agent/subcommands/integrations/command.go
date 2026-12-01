@@ -19,6 +19,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 
@@ -563,9 +564,39 @@ func downloadWheel(cliParams *cliParams, integration, version, rootLayoutType st
 		resultPath = resultFile.Name()
 		resultFile.Close()
 		defer os.Remove(resultPath)
-		args = append(args, downloaderResultFileFlag, resultPath)
 	}
 
+	runArgs := args
+	if resultPath != "" {
+		runArgs = append(slices.Clip(args), downloaderResultFileFlag, resultPath)
+	}
+	wheelPath, err := runDownloader(pyPath, runArgs)
+	var result *downloaderResult
+	if resultPath != "" {
+		result = readDownloaderResult(resultPath)
+		// A downloader older than the Agent, possible with --use-sys-python, rejects the option:
+		// argparse exits with code 2 before the file is written. Run it again without the option.
+		var exitErr *exec.ExitError
+		if info, statErr := os.Stat(resultPath); errors.As(err, &exitErr) && exitErr.ExitCode() == 2 &&
+			statErr == nil && info.Size() == 0 {
+			wheelPath, err = runDownloader(pyPath, args)
+		}
+	}
+	if err != nil {
+		return "", result, err
+	}
+
+	// Verify the availability of the wheel file
+	if _, err := os.Stat(wheelPath); err != nil {
+		if os.IsNotExist(err) {
+			return "", result, fmt.Errorf("wheel %s does not exist", wheelPath)
+		}
+	}
+	return wheelPath, result, nil
+}
+
+// runDownloader runs the downloader with the given arguments and returns the wheel path it prints.
+func runDownloader(pyPath string, args []string) (string, error) {
 	downloaderCmd := exec.Command(pyPath, args...)
 
 	// We do all of the following so that when we call our downloader, which will
@@ -605,7 +636,7 @@ func downloadWheel(cliParams *cliParams, integration, version, rootLayoutType st
 	// forward the standard error to stderr
 	stderr, err := downloaderCmd.StderrPipe()
 	if err != nil {
-		return "", nil, err
+		return "", err
 	}
 	go func() {
 		in := bufio.NewScanner(stderr)
@@ -616,10 +647,10 @@ func downloadWheel(cliParams *cliParams, integration, version, rootLayoutType st
 
 	stdout, err := downloaderCmd.StdoutPipe()
 	if err != nil {
-		return "", nil, err
+		return "", err
 	}
 	if err := downloaderCmd.Start(); err != nil {
-		return "", nil, fmt.Errorf("error running command: %v", err)
+		return "", fmt.Errorf("error running command: %w", err)
 	}
 	// Buffered so the goroutine can send even if we return early on error.
 	lastLineCh := make(chan string, 1)
@@ -637,22 +668,10 @@ func downloadWheel(cliParams *cliParams, integration, version, rootLayoutType st
 	// which closes the pipe and can drop the output not read yet.
 	wheelPath := <-lastLineCh
 
-	err = downloaderCmd.Wait()
-	var result *downloaderResult
-	if resultPath != "" {
-		result = readDownloaderResult(resultPath)
+	if err := downloaderCmd.Wait(); err != nil {
+		return "", fmt.Errorf("error running command: %w", err)
 	}
-	if err != nil {
-		return "", result, fmt.Errorf("error running command: %v", err)
-	}
-
-	// Verify the availability of the wheel file
-	if _, err := os.Stat(wheelPath); err != nil {
-		if os.IsNotExist(err) {
-			return "", result, fmt.Errorf("wheel %s does not exist", wheelPath)
-		}
-	}
-	return wheelPath, result, nil
+	return wheelPath, nil
 }
 
 func parseWheelPackageName(wheelPath string) (string, error) {

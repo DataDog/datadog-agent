@@ -338,24 +338,15 @@ func TestDownloadWheelReturnsDownloaderSummary(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("the fake downloader is a shell script")
 	}
-	oldRootDir := rootDir
-	t.Cleanup(func() { rootDir = oldRootDir })
-	rootDir = t.TempDir()
-
-	wheel := filepath.Join(rootDir, "datadog_postgres-18.0.0-py3-none-any.whl")
-	require.NoError(t, os.WriteFile(wheel, nil, 0o600))
-	fakePython := filepath.Join(rootDir, getRelPyPath())
-	require.NoError(t, os.MkdirAll(filepath.Dir(fakePython), 0o755))
-	script := `#!/bin/sh
+	wheel := installFakeDownloader(t, `
 while [ $# -gt 0 ]; do
   if [ "$1" = "--result-file" ]; then
     echo '{"report_version": 1, "downloader_version": "9.5.0", "v2": {"result": "success", "duration_ms": 80}, "v1": {"result": "skipped"}}' > "$2"
   fi
   shift
 done
-echo "` + wheel + `"
-`
-	require.NoError(t, os.WriteFile(fakePython, []byte(script), 0o755))
+echo "$WHEEL"
+`)
 
 	path, result, err := downloadWheel(&cliParams{}, "datadog-postgres", "18.0.0", "core")
 
@@ -367,6 +358,82 @@ echo "` + wheel + `"
 		V2:                &repositoryAttempt{Result: "success", DurationMs: ptr(int64(80))},
 		V1:                &repositoryAttempt{Result: "skipped"},
 	}, result)
+}
+
+// A downloader older than the Agent, possible with --use-sys-python, rejects --result-file the way
+// argparse does: exit code 2 before writing anything. The install must still work, without a report.
+func TestDownloadWheelWithADownloaderThatRejectsTheResultFile(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the fake downloader is a shell script")
+	}
+	wheel := installFakeDownloader(t, `
+for arg in "$@"; do
+  if [ "$arg" = "--result-file" ]; then
+    echo "error: unrecognized arguments: --result-file" >&2
+    exit 2
+  fi
+done
+echo "$WHEEL"
+`)
+
+	path, result, err := downloadWheel(&cliParams{}, "datadog-postgres", "18.0.0", "core")
+
+	require.NoError(t, err)
+	assert.Equal(t, wheel, path)
+	assert.Nil(t, result)
+}
+
+// Only a downloader that rejected the option is run again: one that wrote its report knows the
+// option, and one that failed with another exit code failed for another reason.
+func TestDownloadWheelDoesNotRetryOtherFailures(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the fake downloader is a shell script")
+	}
+	tests := []struct {
+		name     string
+		failure  string
+		expected *downloaderResult
+	}{
+		{
+			name:     "exit code 2 after writing the report",
+			failure:  `echo '{"downloader_version": "9.5.0", "error_category": "network"}' > "$2"; exit 2`,
+			expected: &downloaderResult{DownloaderVersion: "9.5.0", ErrorCategory: categoryNetwork},
+		},
+		{name: "another exit code before writing the report", failure: "exit 1"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			installFakeDownloader(t, `
+while [ $# -gt 0 ]; do
+  if [ "$1" = "--result-file" ]; then
+    `+tt.failure+`
+  fi
+  shift
+done
+echo "$WHEEL"
+`)
+
+			_, result, err := downloadWheel(&cliParams{}, "datadog-postgres", "18.0.0", "core")
+
+			require.Error(t, err)
+			assert.Equal(t, tt.expected, result)
+		})
+	}
+}
+
+// installFakeDownloader makes the Agent's Python a shell script with the given body, run with WHEEL
+// set to the path of an existing wheel, which it returns.
+func installFakeDownloader(t *testing.T, body string) string {
+	oldRootDir := rootDir
+	t.Cleanup(func() { rootDir = oldRootDir })
+	rootDir = t.TempDir()
+	wheel := filepath.Join(rootDir, "datadog_postgres-18.0.0-py3-none-any.whl")
+	require.NoError(t, os.WriteFile(wheel, nil, 0o600))
+	fakePython := filepath.Join(rootDir, getRelPyPath())
+	require.NoError(t, os.MkdirAll(filepath.Dir(fakePython), 0o755))
+	script := "#!/bin/sh\nWHEEL='" + wheel + "'\n" + body
+	require.NoError(t, os.WriteFile(fakePython, []byte(script), 0o755))
+	return wheel
 }
 
 // A local wheel can be a customer's own check, so its name must never leave the host.
