@@ -46,3 +46,10 @@ func (t *Tailer) DidRotate() (bool, error) {
 
 	return false, nil
 }
+
+// IsSameFileAsPath always returns false on Windows, where the tailer does not
+// hold an open file descriptor across reads and stops reading once
+// didFileRotate is set.
+func (t *Tailer) IsSameFileAsPath() bool {
+	return false
+}

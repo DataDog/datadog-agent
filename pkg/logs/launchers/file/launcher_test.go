@@ -488,11 +488,163 @@ func (suite *BaseLauncherTestSuite) TestLauncherScanWithLogRotationCopyTruncate(
 	suite.Equal("third", string(msg.GetContent()))
 }
 
-// After a copytruncate the old tailer keeps draining the truncated file while its replacement
-// rereads it from the start, until it drains or close_timeout elapses. Status must say so.
-func (suite *BaseLauncherTestSuite) TestStatusReportsTailerDrainingTruncatedFile() {
+func (suite *BaseLauncherTestSuite) TestLauncherScanWithLogRotationCopyTruncateGrowsPastOldOffset() {
 	s := suite.s
 	scanKey := getScanKey(suite.testPath, suite.source)
+
+	oldTailer, found := s.tailers.Get(scanKey)
+	suite.Require().True(found)
+
+	initialLine := "initial-line-before-copytruncate-1234567890"
+	_, err := suite.testFile.WriteString(initialLine + "\n")
+	suite.Require().NoError(err)
+	suite.Require().NoError(suite.testFile.Sync())
+	suite.Equal(initialLine, string((<-suite.outputChan).GetContent()))
+
+	// Simulate logrotate copytruncate: truncate the same inode in place and start writing new lines.
+	suite.Require().NoError(suite.testFile.Truncate(0))
+	_, err = suite.testFile.Seek(0, 0)
+	suite.Require().NoError(err)
+	postLine1 := "after-truncate-1"
+	_, err = suite.testFile.WriteString(postLine1 + "\n")
+	suite.Require().NoError(err)
+	suite.Require().NoError(suite.testFile.Sync())
+
+	s.resolveActiveTailers(s.fileProvider.FilesToTail(context.Background(), s.validatePodContainerID, s.activeSources, s.registry))
+
+	newTailer, found := s.tailers.Get(scanKey)
+	suite.Require().True(found)
+	suite.Require().NotSame(oldTailer, newTailer)
+
+	// Grow the truncated file well past oldTailer's pre-truncation read offset.
+	postLine2 := "after-truncate-2-crossing-old-read-offset-boundary"
+	postLine3 := "after-truncate-3-past-old-read-offset"
+	_, err = suite.testFile.WriteString(postLine2 + "\n" + postLine3 + "\n")
+	suite.Require().NoError(err)
+	suite.Require().NoError(suite.testFile.Sync())
+
+	want := []string{postLine1, postLine2, postLine3}
+	var got []string
+	deadline := time.After(2 * time.Second)
+	for len(got) < len(want) {
+		select {
+		case msg := <-suite.outputChan:
+			got = append(got, string(msg.GetContent()))
+		case <-deadline:
+			suite.Require().Failf("timed out waiting for post-truncation lines", "got=%v want=%v", got, want)
+		}
+	}
+
+	// Wait several tailer poll intervals to ensure oldTailer emits no mid-line fragments or duplicates.
+	quiet := time.NewTimer(200 * time.Millisecond)
+	defer quiet.Stop()
+	for {
+		select {
+		case extra := <-suite.outputChan:
+			got = append(got, string(extra.GetContent()))
+		case <-quiet.C:
+			suite.Equal(want, got)
+			suite.Eventually(oldTailer.IsFinished, time.Second, 10*time.Millisecond,
+				"old tailer should stop promptly after in-place copytruncate without waiting for close_timeout")
+			return
+		}
+	}
+}
+
+func (suite *BaseLauncherTestSuite) TestLauncherScanWithLogRotationCopyTruncateFingerprintedGrowsPastOldOffset() {
+	suite.s.cleanup()
+	mockConfig := configmock.New(suite.T())
+	mockConfig.SetInTest("logs_config.fingerprint_config.max_bytes", 256)
+
+	fingerprintConfig := &types.FingerprintConfig{
+		FingerprintStrategy: types.FingerprintStrategyLineChecksum,
+		Count:               1,
+		CountToSkip:         0,
+		MaxBytes:            256,
+	}
+
+	s := createLauncher(suite.T(), launcherTestOptions{
+		fingerprintConfig: fingerprintConfig,
+	})
+	s.pipelineProvider = suite.pipelineProvider
+	s.registry = auditorMock.NewMockRegistry()
+	s.activeSources = append(s.activeSources, suite.source)
+	defer s.cleanup()
+
+	status.Clear()
+	status.InitStatus(mockConfig, testutils.CreateSources([]*sources.LogSource{suite.source}))
+	defer status.Clear()
+
+	scan := func() {
+		s.resolveActiveTailers(s.fileProvider.FilesToTail(context.Background(), s.validatePodContainerID, s.activeSources, s.registry))
+	}
+
+	initialLine := "initial-fingerprinted-line-before-copytruncate-1234567890"
+	_, err := suite.testFile.WriteString(initialLine + "\n")
+	suite.Require().NoError(err)
+	suite.Require().NoError(suite.testFile.Sync())
+
+	scan()
+	suite.Equal(initialLine, string((<-suite.outputChan).GetContent()))
+
+	scanKey := getScanKey(suite.testPath, suite.source)
+	oldTailer, found := s.tailers.Get(scanKey)
+	suite.Require().True(found)
+
+	// Copytruncate the same inode and write a new first line (different valid fingerprint).
+	suite.Require().NoError(suite.testFile.Truncate(0))
+	_, err = suite.testFile.Seek(0, 0)
+	suite.Require().NoError(err)
+	postLine1 := "after-fp-truncate-1"
+	_, err = suite.testFile.WriteString(postLine1 + "\n")
+	suite.Require().NoError(err)
+	suite.Require().NoError(suite.testFile.Sync())
+
+	scan()
+	newTailer, found := s.tailers.Get(scanKey)
+	suite.Require().True(found)
+	suite.Require().NotSame(oldTailer, newTailer)
+
+	postLine2 := "after-fp-truncate-2-crossing-old-read-offset-boundary-extra-bytes"
+	postLine3 := "after-fp-truncate-3-completely-past-old-read-offset"
+	_, err = suite.testFile.WriteString(postLine2 + "\n" + postLine3 + "\n")
+	suite.Require().NoError(err)
+	suite.Require().NoError(suite.testFile.Sync())
+
+	want := []string{postLine1, postLine2, postLine3}
+	var got []string
+	deadline := time.After(2 * time.Second)
+	for len(got) < len(want) {
+		select {
+		case msg := <-suite.outputChan:
+			got = append(got, string(msg.GetContent()))
+		case <-deadline:
+			suite.Require().Failf("timed out waiting for post-truncation lines", "got=%v want=%v", got, want)
+		}
+	}
+
+	quiet := time.NewTimer(200 * time.Millisecond)
+	defer quiet.Stop()
+	for {
+		select {
+		case extra := <-suite.outputChan:
+			got = append(got, string(extra.GetContent()))
+		case <-quiet.C:
+			suite.Equal(want, got)
+			suite.Eventually(oldTailer.IsFinished, time.Second, 10*time.Millisecond,
+				"old tailer should stop promptly after fingerprinted in-place copytruncate")
+			return
+		}
+	}
+}
+
+// After an in-place copytruncate rotation, the old tailer stops immediately rather
+// than continuing to drain the same truncated file alongside its replacement.
+func (suite *BaseLauncherTestSuite) TestStatusNoOverlapAfterCopyTruncate() {
+	s := suite.s
+	scanKey := getScanKey(suite.testPath, suite.source)
+	oldTailer, found := s.tailers.Get(scanKey)
+	suite.Require().True(found)
 
 	_, err := suite.testFile.WriteString("hello world\n")
 	suite.Require().NoError(err)
@@ -507,14 +659,9 @@ func (suite *BaseLauncherTestSuite) TestStatusReportsTailerDrainingTruncatedFile
 	s.resolveScan(s.fileProvider.FilesToTail(context.Background(), s.validatePodContainerID, s.activeSources, s.registry))
 	suite.Equal("third", string((<-suite.outputChan).GetContent()))
 
-	// The default close_timeout keeps the old tailer draining for the rest of the test.
-	suite.Require().Len(s.rotatedTailers, 1, "the old tailer should still be draining")
-	messages := suite.source.Messages.GetMessages()
-	suite.Require().Len(messages, 2, "both tailers read the truncated file, each one must say so")
-	suite.Contains(strings.Join(messages, "\n"), scanKey+drainingTailerSuffix)
-
-	// Stopping the launcher stops every tailer and clears the messages.
-	s.cleanup()
+	suite.Eventually(oldTailer.IsFinished, time.Second, 10*time.Millisecond, "the old tailer should finish immediately after copytruncate")
+	s.resolveScan(s.fileProvider.FilesToTail(context.Background(), s.validatePodContainerID, s.activeSources, s.registry))
+	suite.Empty(s.rotatedTailers)
 	suite.Empty(suite.source.Messages.GetMessages())
 }
 

@@ -190,6 +190,27 @@ func TestStopAfterFileRotationForHandoffEndsWhenIdle(t *testing.T) {
 	}
 }
 
+// Stopping immediately after an in-place copytruncate rotation signals stop right
+// away without waiting out close_timeout or recording false bytes_missed.
+func TestStopImmediatelyAfterFileRotation(t *testing.T) {
+	metrics.ResetMissedBytesForTest()
+	t.Cleanup(metrics.ResetMissedBytesForTest)
+
+	tailer, osFile := newMissedBytesTailer(t, 1024, 4096)
+	tailer.closeTimeout = 10 * time.Second
+	tailer.StopImmediatelyAfterFileRotation()
+
+	select {
+	case <-tailer.stop:
+	case <-time.After(time.Second):
+		t.Fatal("immediate rotation stop did not signal stop promptly")
+	}
+
+	require.Zero(t, osFile.stats.Load(), "immediate rotation stop must not stat the truncated file for missed bytes")
+	require.Empty(t, metrics.MissedBytesSnapshot())
+	close(tailer.done)
+}
+
 // A handoff drain that ends on the quiet period while reads are stalled still
 // reports what it left unread.
 func TestStopAfterFileRotationForHandoffReportsStalledLoss(t *testing.T) {

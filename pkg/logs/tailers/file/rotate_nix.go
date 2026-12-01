@@ -55,3 +55,27 @@ func (t *Tailer) DidRotate() (bool, error) {
 
 	return recreated || truncated, nil
 }
+
+// IsSameFileAsPath reports whether the tailer's open file descriptor still
+// refers to the same underlying file currently at t.fullpath (for example,
+// after an in-place copytruncate rotation rather than a rename/recreate).
+func (t *Tailer) IsSameFileAsPath() bool {
+	if t.osFile == nil {
+		return false
+	}
+	f, err := t.fileOpener.OpenLogFile(t.fullpath)
+	if err != nil {
+		return false
+	}
+	defer f.Close()
+
+	fi1, err := f.Stat()
+	if err != nil {
+		return false
+	}
+	fi2, err := t.osFile.Stat()
+	if err != nil {
+		return false
+	}
+	return os.SameFile(fi1, fi2)
+}
