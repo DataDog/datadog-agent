@@ -55,7 +55,11 @@ func StringTableFromArray(strings []string) *StringTable {
 	}
 	for i, str := range strings {
 		st.strings[i] = str
-		st.lookup[str] = uint32(i)
+		// Keep the first index of a repeated string. A decoded payload references
+		// only the first copy of a value that UTF-8 repair duplicated.
+		if _, ok := st.lookup[str]; !ok {
+			st.lookup[str] = uint32(i)
+		}
 	}
 	return st
 }

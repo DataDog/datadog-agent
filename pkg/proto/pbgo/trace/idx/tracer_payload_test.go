@@ -300,26 +300,39 @@ func TestUnmarshalTracerPayloadUTF8KeyCollision(t *testing.T) {
 				bts = appendStreaming(bts, a.value)
 			}
 
-			tp := &InternalTracerPayload{}
-			rest, err := tp.UnmarshalMsg(bts)
-			require.NoError(t, err)
-			require.Empty(t, rest)
-			require.Len(t, tp.Chunks, 1)
-			spans := tp.Chunks[0].Spans
-			require.Len(t, spans, len(tc.want))
-			for i, want := range tc.want {
-				value, ok := spans[i].GetAttributeAsString(key)
-				require.True(t, ok, "span %d", i)
-				assert.Equal(t, want, value, "span %d", i)
-			}
+			for _, conv := range []struct {
+				name    string
+				convert func(*InternalTracerPayload) *InternalTracerPayload
+			}{
+				{"decoded", func(tp *InternalTracerPayload) *InternalTracerPayload { return tp }},
+				// The proto keeps the repeated strings, so rebuilding the table must map
+				// the repaired value back to the first index, which the attributes use.
+				{"proto round trip", func(tp *InternalTracerPayload) *InternalTracerPayload { return FromProto(tp.ToProto()) }},
+			} {
+				t.Run(conv.name, func(t *testing.T) {
+					tp := &InternalTracerPayload{}
+					rest, err := tp.UnmarshalMsg(bts)
+					require.NoError(t, err)
+					require.Empty(t, rest)
+					tp = conv.convert(tp)
+					require.Len(t, tp.Chunks, 1)
+					spans := tp.Chunks[0].Spans
+					require.Len(t, spans, len(tc.want))
+					for i, want := range tc.want {
+						value, ok := spans[i].GetAttributeAsString(key)
+						require.True(t, ok, "span %d", i)
+						assert.Equal(t, want, value, "span %d", i)
+					}
 
-			// Updating by name must overwrite each span's attribute, not add a second one.
-			for i, span := range spans {
-				span.SetStringAttribute(key, "redacted")
-				assert.Len(t, span.span.Attributes, 1, "span %d", i)
-				value, ok := span.GetAttributeAsString(key)
-				require.True(t, ok, "span %d", i)
-				assert.Equal(t, "redacted", value, "span %d", i)
+					// Updating by name must overwrite each span's attribute, not add a second one.
+					for i, span := range spans {
+						span.SetStringAttribute(key, "redacted")
+						assert.Len(t, span.span.Attributes, 1, "span %d", i)
+						value, ok := span.GetAttributeAsString(key)
+						require.True(t, ok, "span %d", i)
+						assert.Equal(t, "redacted", value, "span %d", i)
+					}
+				})
 			}
 		})
 	}
