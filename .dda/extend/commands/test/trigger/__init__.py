@@ -64,7 +64,7 @@ def cmd(
 
     from ci_trigger.ddci import DdciClient
     from ci_trigger.gitlab import GitlabClient, JobStarter
-    from ci_trigger.http import CiApiError, CiAuthError
+    from ci_trigger.http import CiApiError
     from ci_trigger.plan import ExitCode, Selector, build_plan, execute_plan, select_request
     from ci_trigger.pr import PullRequestError, resolve_pull_request
 
@@ -138,10 +138,10 @@ def cmd(
             else:
                 app.display_error(f"failed to start {job.name}: {job.error}")
 
-        try:
-            execute_plan(JobStarter(client, GitlabClient()), plan, on_progress=report)
-        except CiAuthError as e:
-            app.abort(str(e), code=ExitCode.UNAVAILABLE)
+        execute_plan(JobStarter(client, GitlabClient()), plan, on_progress=report)
+        not_attempted = [job.name for job in plan.jobs if job.state == "not_attempted"]
+        if not_attempted:
+            app.display_error(f"Stopped before starting {len(not_attempted)} job(s): {', '.join(not_attempted)}")
 
     result = plan.to_dict()
     result["pull_request"] = {"url": pr.url, "number": pr.number, "head_sha": pr.head_sha}

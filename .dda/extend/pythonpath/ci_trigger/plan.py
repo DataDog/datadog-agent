@@ -69,7 +69,7 @@ class PlannedJob:
     engine: str
     selected_by: list[str]
     project_path: str = ""
-    # planned -> played | failed (or stays planned on --dry-run)
+    # planned -> played | failed | not_attempted (stays planned on --dry-run)
     state: str = "planned"
     error: str = ""
 
@@ -82,12 +82,16 @@ class Plan:
     is_partial: bool = False
     # The pipeline is still being created: more jobs will appear.
     submission_pending: bool = False
+    # Set when starting jobs stopped on an authorization error; later jobs were not attempted.
+    auth_error: str = ""
 
     @property
     def request_finished(self) -> bool:
         return self.request.status.upper() in FINISHED_REQUEST_STATUSES
 
     def exit_code(self) -> ExitCode:
+        if self.auth_error:
+            return ExitCode.UNAVAILABLE
         if any(job.state == "failed" for job in self.jobs):
             return ExitCode.PLAY_FAILED
         # A partial list can miss jobs a selector would match, even when it matched others.
@@ -108,6 +112,7 @@ class Plan:
             "submission_pending": self.submission_pending,
             "jobs": [asdict(job) for job in self.jobs],
             "unmatched": self.unmatched,
+            "error": self.auth_error,
             "exit_code": int(self.exit_code()),
         }
 
@@ -136,8 +141,15 @@ def build_plan(request: DdciRequest, manual: ManualJobList, selectors: Iterable[
 
 
 def execute_plan(starter: Starter, plan: Plan, on_progress: Callable[[PlannedJob], None] | None = None) -> Plan:
-    """Play each planned job once. A failed play is recorded, never retried."""
+    """Play each planned job once. A failed play is recorded, never retried.
+
+    An authorization error stops the run, since the next plays would fail the same way: the remaining jobs
+    are marked `not_attempted`, and every job keeps its result so the caller can still report them.
+    """
     for planned in plan.jobs:
+        if plan.auth_error:
+            planned.state = "not_attempted"
+            continue
         job = ManualJob(
             engine=planned.engine,
             native_id=planned.native_id,
@@ -149,10 +161,9 @@ def execute_plan(starter: Starter, plan: Plan, on_progress: Callable[[PlannedJob
         try:
             starter.play(plan.request.id, job)
             planned.state = "played"
-        except CiAuthError:
-            # Stop everything: the next plays would fail the same way.
-            planned.state = "failed"
-            raise
+        except CiAuthError as e:
+            planned.state, planned.error = "failed", str(e)
+            plan.auth_error = str(e)
         except CiApiError as e:
             planned.state = "failed"
             planned.error = str(e)

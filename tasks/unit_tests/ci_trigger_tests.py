@@ -1,7 +1,9 @@
 import json
 import subprocess
 import sys
+import threading
 import unittest
+from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 from unittest import mock
 
@@ -10,7 +12,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / ".dda" / "extend" /
 
 from ci_trigger.ddci import DdciClient, DdciRequest, ManualJob, ManualJobList  # noqa: E402
 from ci_trigger.gitlab import GitlabClient, JobStarter  # noqa: E402
-from ci_trigger.http import CiApiError, CiAuthError, ddtool_token  # noqa: E402
+from ci_trigger.http import CiApiError, CiAuthError, ddtool_token, urllib_transport  # noqa: E402
 from ci_trigger.plan import ExitCode, Selector, build_plan, execute_plan  # noqa: E402
 from ci_trigger.pr import PullRequestError, parse_pr_reference, resolve_pull_request  # noqa: E402
 
@@ -54,6 +56,46 @@ class TestParsePrReference(unittest.TestCase):
     def test_invalid(self):
         with self.assertRaises(PullRequestError):
             parse_pr_reference("main")
+
+
+class TestTransport(unittest.TestCase):
+    def test_redirects_are_not_followed(self):
+        """A redirect must not carry the bearer token to another origin."""
+        received = []
+
+        class Target(BaseHTTPRequestHandler):
+            def do_POST(self):  # noqa: V105 - called by http.server
+                received.append(self.headers.get("Authorization"))
+                self.send_response(200)
+                self.end_headers()
+
+            def log_message(self, *args):  # noqa: V105 - called by http.server
+                pass
+
+        target = HTTPServer(("127.0.0.1", 0), Target)
+
+        class Redirector(BaseHTTPRequestHandler):
+            def do_POST(self):  # noqa: V105 - called by http.server
+                self.send_response(307)
+                self.send_header("Location", f"http://127.0.0.1:{target.server_port}/steal")
+                self.end_headers()
+
+            def log_message(self, *args):  # noqa: V105 - called by http.server
+                pass
+
+        redirector = HTTPServer(("127.0.0.1", 0), Redirector)
+        for server in (target, redirector):
+            threading.Thread(target=server.serve_forever, daemon=True).start()
+        try:
+            status, _ = urllib_transport(
+                "POST", f"http://127.0.0.1:{redirector.server_port}/play", {"Authorization": "Bearer secret"}, 10
+            )
+        finally:
+            for server in (target, redirector):
+                server.shutdown()
+                server.server_close()
+        self.assertEqual(status, 307)
+        self.assertEqual(received, [])
 
 
 class TestSubprocessTimeouts(unittest.TestCase):
@@ -273,9 +315,26 @@ class TestPlan(unittest.TestCase):
     def test_execute_stops_on_auth_error(self):
         client, transport = client_with([(401, b"")])
         plan = build_plan(REQUEST_RUNNING, self.manual, [Selector("job", "new-e2e-process*")])
-        with self.assertRaises(CiAuthError):
-            execute_plan(client, plan)
+        execute_plan(client, plan)
         self.assertEqual(len(transport.calls), 1)
+        self.assertEqual([j.state for j in plan.jobs], ["failed", "not_attempted"])
+
+    def test_auth_error_keeps_results_and_stops(self):
+        class Starter:
+            calls = 0
+
+            def play(self, request_id, job):
+                Starter.calls += 1
+                if Starter.calls == 2:
+                    raise CiAuthError("GitLab does not allow you to start job 2")
+
+        plan = build_plan(REQUEST_RUNNING, self.manual, [Selector("job", "new-e2e-*")])
+        execute_plan(Starter(), plan)
+        self.assertEqual([j.state for j in plan.jobs], ["played", "failed", "not_attempted"])
+        self.assertEqual(Starter.calls, 2)
+        doc = plan.to_dict()
+        self.assertEqual(doc["exit_code"], ExitCode.UNAVAILABLE)
+        self.assertIn("does not allow", doc["error"])
 
     def test_json_document(self):
         plan = build_plan(REQUEST_RUNNING, self.manual, [Selector("job", "new-e2e-language-detection")])
