@@ -187,6 +187,21 @@ func TestHostAliasesKubernetes(t *testing.T) {
 		assert.Equal(t, defaultHostAliasesEarly, roundToEarly(next), "checks again on the regular schedule")
 	})
 
+	t.Run("leaves the host to the Operator's single container Agent", func(t *testing.T) {
+		single := pod("datadog-agent-xyz12", agentLabels, "Running",
+			workloadmeta.OrchestratorContainer{ID: "single-agent-id", Name: "unprivileged-single-agent"},
+		)
+		sender, s := newTestHostAliasesSender(t, &fakeHostAliasesEnv{
+			kubernetes: true,
+			pods:       []*workloadmeta.KubernetesPod{ddotPod, single},
+			containers: containers(container("single-agent-id", true, workloadmeta.ContainerHealthHealthy)),
+			aliases:    aliases,
+		})
+
+		sender.collect(context.Background())
+		s.AssertNotCalled(t, "SendHostMetadata", mock.Anything)
+	})
+
 	t.Run("only needs the agent container to be ready", func(t *testing.T) {
 		sender, s := newTestHostAliasesSender(t, &fakeHostAliasesEnv{
 			kubernetes: true,
@@ -314,7 +329,7 @@ func TestHostAliasesLifecycle(t *testing.T) {
 			synctest.Wait()
 			assert.Len(t, *payloads, 2, "after the early interval")
 
-			sender.stop()
+			sender.stop(context.Background())
 		})
 	})
 
@@ -328,14 +343,35 @@ func TestHostAliasesLifecycle(t *testing.T) {
 		synctest.Test(t, func(_ *testing.T) {
 			sender.start()
 			synctest.Wait() // until the cloud providers' lookup blocks
-			sender.stop()
+			sender.stop(context.Background())
 		})
 		s.AssertNotCalled(t, "SendHostMetadata", mock.Anything)
 	})
 
+	t.Run("stops waiting for a payload being sent at the deadline", func(t *testing.T) {
+		sender, s := newTestHostAliasesSender(t, &fakeHostAliasesEnv{aliases: []string{"i-0123456789abcdef0"}})
+
+		synctest.Test(t, func(t *testing.T) {
+			// As with the synchronous forwarder, which ignores cancellation
+			submitted := make(chan struct{})
+			s.On("SendHostMetadata", mock.Anything).Run(func(mock.Arguments) { <-submitted }).Return(nil).Once()
+			sender.start()
+			synctest.Wait() // until the payload is being sent
+
+			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
+			start := time.Now()
+			sender.stop(ctx)
+			assert.Equal(t, 5*time.Second, time.Since(start), "stop returns at the deadline")
+
+			close(submitted)
+			<-sender.done
+		})
+	})
+
 	t.Run("stop without start", func(t *testing.T) {
 		sender, _ := newTestHostAliasesSender(t, &fakeHostAliasesEnv{})
-		sender.stop()
+		sender.stop(context.Background())
 	})
 }
 

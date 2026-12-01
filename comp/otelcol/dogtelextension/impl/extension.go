@@ -150,7 +150,7 @@ func (e *dogtelExtension) sendLivenessMetric(ctx context.Context) error {
 }
 
 // Shutdown implements extension.Extension
-func (e *dogtelExtension) Shutdown(_ context.Context) error {
+func (e *dogtelExtension) Shutdown(ctx context.Context) error {
 	e.log.Info("Shutting down dogtelextension")
 
 	// Stop the liveness heartbeat goroutine
@@ -163,7 +163,7 @@ func (e *dogtelExtension) Shutdown(_ context.Context) error {
 
 	// Stop sending the host aliases
 	if e.hostAliases != nil {
-		e.hostAliases.stop()
+		e.hostAliases.stop(ctx)
 	}
 
 	e.log.Info("dogtelextension shutdown complete")

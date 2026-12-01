@@ -27,7 +27,8 @@ import (
 
 // The schedule mirrors the core Agent's host metadata provider
 // (comp/metadata/host), and reads the same "metadata_providers" entry: a first
-// payload at startup, then intervals growing from earlyInterval to interval.
+// payload at startup, then jittered intervals growing from the early interval
+// to the steady-state one.
 const (
 	hostAliasesProviderName    = "host"
 	defaultHostAliasesInterval = 1800 * time.Second
@@ -40,8 +41,9 @@ const (
 	// hostAliasesPodsRetry is how long to wait for workloadmeta to know the
 	// pods of this node before checking again for a core Agent pod.
 	hostAliasesPodsRetry = 30 * time.Second
-	// hostAliasesPodsWarnAfter is how many checks without any pod of this node
-	// in workloadmeta make the otel-agent warn that it sends no host aliases.
+	// hostAliasesPodsWarnAfter is how many retries without any pod of this
+	// node in workloadmeta make the otel-agent warn that it sends no host
+	// aliases.
 	hostAliasesPodsWarnAfter = 10
 	// hostAliasesTimeout bounds one collection: the cloud providers' metadata
 	// endpoints can take seconds to answer, or to time out.
@@ -51,10 +53,12 @@ const (
 	// Operator set on node Agent pods, with the value agentComponentNodeAgent.
 	agentComponentLabel     = "agent.datadoghq.com/component"
 	agentComponentNodeAgent = "agent"
-	// agentContainerName is the name both give the core Agent's container in
-	// those pods.
-	agentContainerName = "agent"
 )
+
+// agentContainerNames are the names both give the core Agent's container in
+// those pods: "agent", or "unprivileged-single-agent" with the Operator's
+// single container strategy.
+var agentContainerNames = []string{"agent", "unprivileged-single-agent"}
 
 // hostAliasesPayload is a host metadata payload ("/intake/") with only the
 // agent's hostname and its host aliases, as the core Agent computes them. It
@@ -63,9 +67,9 @@ const (
 //
 // The backend keeps one alias set per host and replaces it with each payload,
 // and it overwrites each metadata field with the latest value it receives.
-// This payload carries no other field, so it can't overwrite what another
-// sender reports about the host, and every otel-agent on a node sends the same
-// one.
+// This payload carries no other field, so it overwrites nothing else another
+// sender reports about the host, only the alias set, which otel-agents of the
+// same node that resolve the same hostname compute the same way.
 type hostAliasesPayload struct {
 	InternalHostname string          `json:"internalHostname"`
 	Meta             hostAliasesMeta `json:"meta"`
@@ -190,12 +194,19 @@ func (s *hostAliasesSender) start() {
 	go s.run(ctx)
 }
 
-func (s *hostAliasesSender) stop() {
+// stop waits for a collection in progress to end, until ctx is done at most:
+// a payload being sent can't be interrupted, and with the synchronous
+// forwarder its submission can take up to forwarder_timeout per destination.
+func (s *hostAliasesSender) stop(ctx context.Context) {
 	if s.cancel == nil {
 		return
 	}
 	s.cancel()
-	<-s.done
+	select {
+	case <-s.done:
+	case <-ctx.Done():
+		s.log.Warn("Stopped waiting for the host aliases being sent")
+	}
 }
 
 func (s *hostAliasesSender) run(ctx context.Context) {
@@ -224,7 +235,7 @@ func (s *hostAliasesSender) collect(ctx context.Context) time.Duration {
 			switch s.podsWaits {
 			case 1:
 				s.log.Info("Not sending host aliases yet: waiting for workloadmeta to list the pods of this node")
-			case hostAliasesPodsWarnAfter:
+			case 1 + hostAliasesPodsWarnAfter:
 				s.log.Warnf("Not sending host aliases: workloadmeta still lists no pod of this node after %v, so the otel-agent can't tell whether a core Agent runs here. Check that it can list the pods of its node.", hostAliasesPodsWarnAfter*hostAliasesPodsRetry)
 			default:
 				s.log.Debug("Not sending host aliases yet: workloadmeta doesn't know the pods of this node")
@@ -314,7 +325,7 @@ func (s *hostAliasesSender) readyNodeAgentPod(pods []*workloadmeta.KubernetesPod
 		}
 		for _, c := range pod.Containers {
 			// A container that hasn't started yet has no ID.
-			if c.Name != agentContainerName || c.ID == "" {
+			if !slices.Contains(agentContainerNames, c.Name) || c.ID == "" {
 				continue
 			}
 			// The pod collectors set the container's health from its readiness.
