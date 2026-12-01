@@ -10,17 +10,28 @@ play route is only used for jobs that do not run on GitLab, see `gitlab.JobStart
 from __future__ import annotations
 
 import json
+import time
 import urllib.parse
 from collections.abc import Callable
 from dataclasses import dataclass, field
+from enum import StrEnum
 
 from ci_trigger.http import CiApiError, CiAuthError, Transport, ddtool_token, urllib_transport
 
-DDCI_API_URLS = {
-    "prod": "https://ddci-api.us1.ddbuild.io",
-    "staging": "https://ddci-api.us1.ddbuild.staging.dog",
-}
-DDCI_DATACENTERS = {"prod": "us1.ddbuild.io", "staging": "us1.ddbuild.staging.dog"}
+
+class DdciEnv(StrEnum):
+    PROD = "prod"
+    STAGING = "staging"
+
+    @property
+    def datacenter(self) -> str:
+        return "us1.ddbuild.io" if self is DdciEnv.PROD else "us1.ddbuild.staging.dog"
+
+    @property
+    def api_url(self) -> str:
+        return f"https://ddci-api.{self.datacenter}"
+
+
 DDCI_TOKEN_AUDIENCE = "rapid-devex-ci"
 API_PREFIX = "/internal/api/v2"
 
@@ -87,17 +98,15 @@ class ManualJobList:
 class DdciClient:
     def __init__(
         self,
-        env: str = "prod",
+        env: DdciEnv | str = DdciEnv.PROD,
         token_provider: Callable[[], str] | None = None,
         transport: Transport = urllib_transport,
         timeout: float = 60.0,
     ):
-        if env not in DDCI_API_URLS:
-            raise ValueError(f"unknown ddci environment {env!r}, expected one of {sorted(DDCI_API_URLS)}")
-        self.env = env
-        self.base_url = DDCI_API_URLS[env]
+        self.env = DdciEnv(env)
+        self.base_url = self.env.api_url
         self._token_provider = token_provider or (
-            lambda: ddtool_token("token", DDCI_TOKEN_AUDIENCE, "--datacenter", DDCI_DATACENTERS[env])
+            lambda: ddtool_token("token", DDCI_TOKEN_AUDIENCE, "--datacenter", self.env.datacenter)
         )
         self._token: str | None = None
         self._transport = transport
@@ -111,21 +120,22 @@ class DdciClient:
             url += "?" + urllib.parse.urlencode(params)
         headers = {"Authorization": f"Bearer {self._token}", "Accept": "application/json"}
         status, body = self._transport(method, url, headers, self._timeout)
-        if status == 401:
-            raise CiAuthError(
-                f"ddci-api rejected the ddtool token for {method} {path} (HTTP 401); try: "
-                f"ddtool auth token {DDCI_TOKEN_AUDIENCE} --datacenter {DDCI_DATACENTERS[self.env]}"
-            )
-        if status == 403:
-            # Reading and playing are authorized separately (CIUX-1331): a valid token can list jobs but not play them.
-            raise CiAuthError(
-                f"ddci-api does not allow you to {method} {path} (HTTP 403). The token is valid; "
-                "this action needs a permission it does not grant. Ask in #ddci-interfaces."
-            )
-        if status >= 300:
-            raise CiApiError(
-                f"ddci-api {method} {path} failed with HTTP {status}: {body[:500].decode(errors='replace')}"
-            )
+        match status:
+            case 401:
+                raise CiAuthError(
+                    f"ddci-api rejected the ddtool token for {method} {path} (HTTP 401); try: "
+                    f"ddtool auth token {DDCI_TOKEN_AUDIENCE} --datacenter {self.env.datacenter}"
+                )
+            case 403:
+                # Reading and playing are authorized separately (CIUX-1331): a valid token can list jobs, not play them.
+                raise CiAuthError(
+                    f"ddci-api does not allow you to {method} {path} (HTTP 403). The token is valid; "
+                    "this action needs a permission it does not grant. Ask in #ddci-interfaces."
+                )
+            case _ if status >= 300:
+                raise CiApiError(
+                    f"ddci-api {method} {path} failed with HTTP {status}: {body[:500].decode(errors='replace')}"
+                )
         if not body:
             return {}
         try:
@@ -151,7 +161,7 @@ class DdciClient:
             requests = [r for r in requests if r.commit == commit]
         return sorted(requests, key=lambda r: r.started_at, reverse=True)
 
-    def manual_jobs(self, request_id: str) -> ManualJobList:
+    def get_manual_jobs(self, request_id: str) -> ManualJobList:
         """Jobs currently waiting for a manual play. A manual job whose `needs` are not done is not listed."""
         data = self._call("GET", f"/requests/{urllib.parse.quote(request_id)}/executions/manual")
         return ManualJobList(
@@ -159,6 +169,23 @@ class DdciClient:
             is_partial=bool(data.get("is_partial", False)),
             incomplete_reason=data.get("incomplete_reason") or "",
         )
+
+    def wait_for_manual_jobs(
+        self,
+        request_id: str,
+        *,
+        timeout: float = 300,
+        interval: float = 10,
+        sleep: Callable[[float], None] = time.sleep,
+        clock: Callable[[], float] = time.monotonic,
+    ) -> ManualJobList:
+        """List the manual jobs, waiting while the pipeline is still being created (`submission_pending`)."""
+        deadline = clock() + timeout
+        manual = self.get_manual_jobs(request_id)
+        while manual.submission_pending and clock() + interval <= deadline:
+            sleep(interval)
+            manual = self.get_manual_jobs(request_id)
+        return manual
 
     def play(self, request_id: str, job: ManualJob) -> None:
         """Play one manual job through ddci-api. Never retried: a lost response must not start it twice.

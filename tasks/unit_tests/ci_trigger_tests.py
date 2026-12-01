@@ -133,7 +133,7 @@ class TestDdciClient(unittest.TestCase):
                 )
             ]
         )
-        result = client.manual_jobs("42")
+        result = client.get_manual_jobs("42")
         self.assertEqual(result.jobs[0].native_id, "2306547513")
         self.assertEqual(result.jobs[0].project_path, "DataDog/datadog-agent")
         self.assertFalse(result.is_partial)
@@ -141,6 +141,33 @@ class TestDdciClient(unittest.TestCase):
         self.assertEqual(method, "GET")
         self.assertEqual(url, "https://ddci-api.us1.ddbuild.io/internal/api/v2/requests/42/executions/manual")
         self.assertEqual(headers["Authorization"], "Bearer tok")
+
+    def test_waits_while_the_pipeline_is_being_created(self):
+        pending = {"is_partial": True, "incomplete_reason": "submission_pending", "jobs": []}
+        ready = {"is_partial": False, "jobs": []}
+        client, transport = client_with([(200, pending), (200, pending), (200, ready)])
+        ticks = iter(range(100))
+        manual = client.wait_for_manual_jobs(
+            "42", timeout=60, interval=10, sleep=lambda _: None, clock=lambda: next(ticks)
+        )
+        self.assertFalse(manual.submission_pending)
+        self.assertEqual(len(transport.calls), 3)
+
+    def test_gives_up_waiting_for_the_pipeline(self):
+        pending = {"is_partial": True, "incomplete_reason": "submission_pending", "jobs": []}
+        client, transport = client_with([(200, pending)] * 3)
+        now = [0.0]
+
+        def sleep(seconds):
+            now[0] += seconds
+
+        manual = client.wait_for_manual_jobs("42", timeout=20, interval=10, sleep=sleep, clock=lambda: now[0])
+        self.assertTrue(manual.submission_pending)
+        self.assertEqual(len(transport.calls), 3)
+
+    def test_unknown_env(self):
+        with self.assertRaises(ValueError):
+            DdciClient(env="dev", token_provider=lambda: "tok")
 
     def test_play_url(self):
         client, transport = client_with([(202, b"")])
@@ -153,14 +180,14 @@ class TestDdciClient(unittest.TestCase):
     def test_auth_errors(self):
         client, _ = client_with([(401, b""), (403, b"")])
         with self.assertRaisesRegex(CiAuthError, "ddtool auth token"):
-            client.manual_jobs("42")
+            client.get_manual_jobs("42")
         with self.assertRaisesRegex(CiAuthError, "does not allow"):
             client.play("42", job("new-e2e-process"))
 
     def test_server_error(self):
         client, _ = client_with([(500, b"boom")])
         with self.assertRaises(CiApiError):
-            client.manual_jobs("42")
+            client.get_manual_jobs("42")
 
     def test_find_requests_filters_and_sorts(self):
         sha = "b" * 40
@@ -286,11 +313,6 @@ class TestPlan(unittest.TestCase):
             REQUEST_RUNNING, self.manual, [Selector("job", "new-e2e-process"), Selector("job", "kmt_run_*")]
         )
         self.assertEqual(plan.unmatched, ["--job kmt_run_*"])
-        self.assertEqual(plan.exit_code(), ExitCode.PENDING)
-
-    def test_pipeline_still_being_created_is_pending(self):
-        manual = ManualJobList(jobs=[], is_partial=True, incomplete_reason="submission_pending")
-        plan = build_plan(REQUEST_RUNNING, manual, [Selector("job", "new-e2e-process")])
         self.assertEqual(plan.exit_code(), ExitCode.PENDING)
 
     def test_partial_list_is_unavailable_even_when_all_matched(self):

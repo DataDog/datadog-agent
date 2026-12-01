@@ -6,6 +6,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 import click
+from ci_trigger.ddci import DdciEnv
 from dda.cli.base import dynamic_command, pass_app
 
 if TYPE_CHECKING:
@@ -15,13 +16,13 @@ if TYPE_CHECKING:
 CONFIRM_THRESHOLD = 50
 
 
-@dynamic_command(short_help="Start selected manual E2E/KMT jobs on a PR's existing pipeline")
+@dynamic_command(short_help="Start selected manual jobs on a PR's existing pipeline")
 @click.option(
     "--job",
     "-j",
     "jobs",
     multiple=True,
-    help="GitLab job name to start; `*` and `?` are wildcards (quote them). Repeatable.",
+    help="Name of the job to start; `*` and `?` are wildcards (quote them). Repeatable.",
 )
 @click.option(
     "--pr", "pr_reference", help="Pull request: number, owner/repo#N or URL. Default: the current branch's PR."
@@ -30,7 +31,7 @@ CONFIRM_THRESHOLD = 50
 @click.option("--dry-run", is_flag=True, help="Show what would be started, start nothing.")
 @click.option("--yes", "-y", is_flag=True, help=f"Do not ask for confirmation above {CONFIRM_THRESHOLD} jobs.")
 @click.option("--json", "as_json", is_flag=True, help="Print one JSON document on stdout; progress goes to stderr.")
-@click.option("--env", type=click.Choice(["prod", "staging"]), default="prod", hidden=True)
+@click.option("--env", type=click.Choice([e.value for e in DdciEnv]), default=DdciEnv.PROD.value, hidden=True)
 @pass_app
 def cmd(
     app: Application,
@@ -44,15 +45,15 @@ def cmd(
     env: str,
 ) -> None:
     """
-    Start selected manual jobs (E2E, KMT, ...) on the pull request's existing pipeline.
+    Start selected manual jobs on the pull request's existing pipeline.
 
     No new pipeline is created: only jobs that are already manual on the newest DDCI request
-    for the PR head commit are started. Tokens are minted on demand by ddtool (ddci-api to find the jobs,
-    `ddtool auth gitlab token` to start them, as `ddgl` does); nothing has to be configured.
+    for the PR head commit are started. Tokens are minted on demand by ddtool, so nothing has to be
+    configured. Right after a push, the command waits up to 5 minutes for the pipeline to be created.
 
     Exit codes: 0 all started; 1 usage error; 2 some selections are not playable yet (pipeline still
     running, re-run later); 3 ddtool/ddci-api unavailable or partial job list; 4 a selection matched
-    no manual job; 5 ddci-api failed to start a job.
+    no manual job; 5 a job could not be started.
 
     Examples:
 
@@ -95,7 +96,9 @@ def cmd(
                 code=ExitCode.PENDING,
             )
         with app.status("Listing manual jobs"):
-            manual = client.manual_jobs(request.id)
+            manual = client.wait_for_manual_jobs(request.id)
+        if manual.submission_pending:
+            app.abort("The pipeline is still being created; re-run in a few minutes.", code=ExitCode.PENDING)
     except CiApiError as e:
         app.abort(str(e), code=ExitCode.UNAVAILABLE)
 
@@ -106,14 +109,10 @@ def cmd(
         app.display_info(f"{'Would start' if dry_run else 'Starting'} {len(plan.jobs)} job(s):")
         for job in plan.jobs:
             app.display_info(f"  {job.name}  [{job.stage}]  ({', '.join(job.selected_by)})")
-    if plan.submission_pending:
-        app.display_warning("The pipeline is still being created: more jobs will be listed soon; re-run in a minute.")
-    elif plan.is_partial and not plan.unmatched:
+    if plan.is_partial and not plan.unmatched:
         app.display_warning("ddci-api returned a partial job list: some matching jobs may be missing.")
     for selection in plan.unmatched:
-        if plan.submission_pending:
-            app.display_warning(f"{selection}: not listed yet, the pipeline is still being created.")
-        elif plan.is_partial:
+        if plan.is_partial:
             app.display_warning(f"{selection}: no match, but ddci-api returned a partial job list.")
         elif plan.request_finished:
             app.display_warning(f"{selection}: matches no manual job on this pipeline.")

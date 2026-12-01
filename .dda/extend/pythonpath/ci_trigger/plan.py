@@ -5,11 +5,10 @@
 
 from __future__ import annotations
 
-import re
+import fnmatch
 from collections.abc import Callable, Iterable
 from dataclasses import asdict, dataclass, field
 from enum import IntEnum
-from functools import lru_cache
 from typing import Protocol
 
 from ci_trigger.ddci import DdciRequest, ManualJob, ManualJobList
@@ -31,14 +30,9 @@ class ExitCode(IntEnum):
     PLAY_FAILED = 5
 
 
-@lru_cache(maxsize=None)
-def _glob(pattern: str) -> re.Pattern:
-    """Only `*` and `?` are wildcards: job names contain literal brackets (`job: [ubuntu_22.04, only_usm]`)."""
-    return re.compile("".join(".*" if c == "*" else "." if c == "?" else re.escape(c) for c in pattern) + r"\Z")
-
-
 def glob_match(name: str, pattern: str) -> bool:
-    return _glob(pattern).match(name) is not None
+    """`*` and `?` are wildcards; brackets are literal, since job names contain them (`job: [ubuntu_22.04, *]`)."""
+    return fnmatch.fnmatchcase(name, pattern.replace("[", "[[]"))
 
 
 class Starter(Protocol):
@@ -80,8 +74,6 @@ class Plan:
     jobs: list[PlannedJob] = field(default_factory=list)
     unmatched: list[str] = field(default_factory=list)
     is_partial: bool = False
-    # The pipeline is still being created: more jobs will appear.
-    submission_pending: bool = False
     # Set when starting jobs stopped on an authorization error; later jobs were not attempted.
     auth_error: str = ""
 
@@ -95,8 +87,6 @@ class Plan:
         if any(job.state == "failed" for job in self.jobs):
             return ExitCode.PLAY_FAILED
         # A partial list can miss jobs a selector would match, even when it matched others.
-        if self.submission_pending:
-            return ExitCode.PENDING
         if self.is_partial:
             return ExitCode.UNAVAILABLE
         if self.unmatched:
@@ -109,7 +99,6 @@ class Plan:
         return {
             "request": asdict(self.request),
             "is_partial": self.is_partial,
-            "submission_pending": self.submission_pending,
             "jobs": [asdict(job) for job in self.jobs],
             "unmatched": self.unmatched,
             "error": self.auth_error,
@@ -119,7 +108,7 @@ class Plan:
 
 def build_plan(request: DdciRequest, manual: ManualJobList, selectors: Iterable[Selector]) -> Plan:
     selectors = list(selectors)
-    plan = Plan(request=request, is_partial=manual.is_partial, submission_pending=manual.submission_pending)
+    plan = Plan(request=request, is_partial=manual.is_partial)
     matched_selectors: set[Selector] = set()
     for job in sorted(manual.jobs, key=lambda j: (j.stage, j.name)):
         selected_by = [s for s in selectors if s.matches(job)]
