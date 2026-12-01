@@ -93,6 +93,7 @@ use (
 	internal/anomalydetection/testbench
 	internal/tools
 	internal/tools/gotest-custom
+	internal/tools/gputopocapture
 	internal/tools/independent-lint
 	internal/tools/modformatter
 	internal/tools/modparser
