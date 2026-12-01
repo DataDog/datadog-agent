@@ -33,16 +33,16 @@ pub(crate) fn initial_spawn_identity(
     windows::resolve_initial_spawn_identity(process_name, profile)
 }
 
-/// Directory name prefix of a fallback `mktemp` created by `procmgr-all-in-one`.
+/// Directory name prefix of the per-launch `mktemp` staging directory created by `procmgr-all-in-one`.
 #[cfg(unix)]
 const STARTUP_STAGING_PREFIX: &str = "procmgr-processes.d.";
 
-/// File the entrypoint writes into the fallback directory for this launch.
+/// File the entrypoint writes into the staging directory for this launch.
 #[cfg(unix)]
 const STAGING_TOKEN_FILE: &str = ".dd-procmgr-cleanup";
 
 /// Remove `DD_PM_CLEANUP_DIR` after the children have stopped. The entrypoint sets it,
-/// with `DD_PM_CLEANUP_TOKEN`, only for a fallback directory this start created. Other
+/// with `DD_PM_CLEANUP_TOKEN`, only for a staging directory this start created. Other
 /// platforms do nothing.
 #[cfg(unix)]
 pub fn remove_startup_staging_dir() {
@@ -183,7 +183,7 @@ fn check_startup_staging_dir(path: &Path) -> Result<(), &'static str> {
         return Err("path has no directory name");
     };
     let Some(suffix) = name.strip_prefix(STARTUP_STAGING_PREFIX) else {
-        return Err("directory was not created as a fallback staging directory");
+        return Err("directory was not created as a per-launch staging directory");
     };
     if suffix.len() < 6 || !suffix.chars().all(|ch| ch.is_ascii_alphanumeric()) {
         return Err("directory name is not a mktemp suffix");
@@ -269,7 +269,7 @@ mod startup_staging_tests {
     }
 
     #[test]
-    fn removes_only_the_named_fallback_directory() {
+    fn removes_only_the_named_staging_directory() {
         let root =
             std::env::temp_dir().join(format!("procmgr-staging-test-{}", std::process::id()));
         let _ = fs::remove_dir_all(&root);
@@ -337,7 +337,7 @@ mod startup_staging_tests {
     }
 
     #[test]
-    fn refuses_symlink_named_as_fallback_even_with_trailing_separator() {
+    fn refuses_symlink_named_as_staging_dir_even_with_trailing_separator() {
         let root =
             std::env::temp_dir().join(format!("procmgr-staging-link-test-{}", std::process::id()));
         let _ = fs::remove_dir_all(&root);

@@ -692,7 +692,7 @@ fn procmgr_all_in_one_entrypoint_runs_cont_init_then_dd_procmgrd() {
         "copy_dir=$primary",
         r#"remove_tree "$primary" 2>/dev/null || true"#,
         r#"for parent in "${TMPDIR:-/tmp}" /opt/datadog-agent/run; do"#,
-        r#"if ! candidate=$(mktemp -d "$parent/procmgr-cont-init.d.XXXXXX" 2>/dev/null); then"#,
+        r#"if ! candidate=$(mktemp -d -- "$parent/procmgr-cont-init.d.XXXXXX" 2>/dev/null); then"#,
         "continue",
         "cleanup_dir=$candidate",
         "copy_dir=$candidate",
@@ -842,7 +842,7 @@ fn procmgr_all_in_one_entrypoint_runs_cont_init_then_dd_procmgrd() {
         "unset DD_PM_CLEANUP_TOKEN",
         r#"if [[ -n "$cleanup_dir" ]]; then"#,
         "token=$(cat /proc/sys/kernel/random/uuid)",
-        r#"printf '%s\n' "$token" >"$cleanup_dir/.dd-procmgr-cleanup""#,
+        r#"(umask 077 && printf '%s\n' "$token" >"$cleanup_dir/.dd-procmgr-cleanup")"#,
         r#"chmod 0600 "$cleanup_dir/.dd-procmgr-cleanup""#,
         "export DD_PM_CLEANUP_DIR=$cleanup_dir",
         "export DD_PM_CLEANUP_TOKEN=$token",
@@ -852,7 +852,7 @@ fn procmgr_all_in_one_entrypoint_runs_cont_init_then_dd_procmgrd() {
     assert_eq!(
         &code_lines[cleanup_at..cleanup_at + cleanup_block.len()],
         &cleanup_block[..],
-        "unset both variables before the fallback check, and export both only inside it"
+        "unset both variables before the cleanup check, and export both only inside it"
     );
     assert!(
         !script.contains("IPC_CERT_FILE_PATH"),
@@ -908,7 +908,7 @@ fn procmgr_all_in_one_custom_services_keep_the_config_dir_placeholder() {
             .find(needle)
             .unwrap_or_else(|| panic!("missing `{needle}`"))
     };
-    let mktemp = at(r#"mktemp -d "$parent/procmgr-processes.d.XXXXXX""#);
+    let mktemp = at(r#"mktemp -d -- "$parent/procmgr-processes.d.XXXXXX""#);
     let resolve =
         at(r#"if ! candidate_abs=$(CDPATH='' cd -P -- "$candidate" 2>/dev/null && pwd -P); then"#);
     let adopt = at("candidate=$candidate_abs");
@@ -928,6 +928,30 @@ fn procmgr_all_in_one_custom_services_keep_the_config_dir_placeholder() {
     assert!(
         !script.contains("export S6_KEEP_ENV"),
         "S6_KEEP_ENV must stay out of the supervisor environment"
+    );
+}
+
+#[test]
+fn procmgr_all_in_one_custom_service_dir_is_unique_per_launch() {
+    let script = ENTRYPOINT_PROCMGR_ALL_IN_ONE;
+    // The directory stays in use until the daemon exits, since restarts and reloads read it.
+    // A fixed name on a shared /var/run/s6 would let a second container wipe the first one's.
+    assert!(
+        !script.contains("/var/run/s6/procmgr-processes.d"),
+        "the custom-service directory must not have a fixed name on the /var/run/s6 volume"
+    );
+    assert!(
+        !script.contains("processes_primary"),
+        "no fixed primary directory: every candidate comes from mktemp"
+    );
+    assert!(
+        script
+            .contains(r#"for parent in /var/run/s6 "${TMPDIR:-/tmp}" /opt/datadog-agent/run; do"#),
+        "the custom-service directory tries /var/run/s6 first, so --read-only still works"
+    );
+    assert!(
+        script.contains(r#"if chmod 0755 -- "$candidate" && stage_for_configs "$candidate"; then"#),
+        "mktemp makes the directory 0700, and a service that drops privileges must still search it"
     );
 }
 

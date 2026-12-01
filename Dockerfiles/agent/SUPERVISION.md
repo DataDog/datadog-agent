@@ -155,8 +155,12 @@ warning, because the core Agent always starts.
 Not supported: `finish` scripts (not run), `notification-fd`, and nested `log/` directories.
 Edits to a shipped service's `run` file have no effect.
 
-A staged copy under `/opt/datadog-agent/run` (a VOLUME) is removed on a graceful stop. If
-`dd-procmgrd` is killed first, the directory stays until the volume is removed.
+The staged catalog and service copies live in a directory created for each launch, in the
+first of `/var/run/s6`, `${TMPDIR:-/tmp}`, or `/opt/datadog-agent/run` that accepts it. With
+custom services, the directory must also allow exec, because their scripts run from it.
+Containers that share a `/var/run/s6` volume therefore do not remove each other's copies. The
+directory is removed on a graceful stop. If `dd-procmgrd` is killed first, it stays until the
+volume is removed.
 
 ### Useful commands
 
