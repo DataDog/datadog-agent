@@ -68,14 +68,17 @@ const (
 // Agent sends them with its full host metadata, and the backend would replace
 // one alias set with the other.
 func (s *dogtelCoexistTestSuite) TestDogtelLeavesHostAliasesToCoreAgent() {
-	otelAgentPod := getPodByAppLabel(s, "datadog", s.Env().Agent.LinuxNodeAgent.LabelSelectors["app"])
+	otelAgentApp := s.Env().Agent.LinuxNodeAgent.LabelSelectors["app"]
+	otelAgentPod := getPodByAppLabel(s, "datadog", otelAgentApp)
+	// The logs below are the current otel-agent container's only.
+	restarts := restartCount(otelAgentPod, "otel-agent")
 
 	var detected time.Time
 	require.EventuallyWithT(s.T(), func(c *assert.CollectT) {
 		logs, err := containerLogs(s, otelAgentPod, "otel-agent")
 		require.NoError(c, err)
 		lines := linesWith(logs, leavesHostAliasesLog)
-		require.NotEmpty(c, lines, "the otel-agent hasn't logged %q yet", leavesHostAliasesLog)
+		require.NotEmpty(c, lines, "the otel-agent hasn't logged %q yet. Its host aliases logs: %q", leavesHostAliasesLog, linesWith(logs, "host aliases"))
 		detected, err = logTime(lines[0])
 		require.NoError(c, err)
 	}, 5*time.Minute, 10*time.Second)
@@ -84,15 +87,17 @@ func (s *dogtelCoexistTestSuite) TestDogtelLeavesHostAliasesToCoreAgent() {
 	// still reach fakeintake shortly after.
 	since := detected.Add(30 * time.Second)
 	// Wait for two more sending intervals (1 minute in dogtel-standalone.yml),
-	// which would bring host aliases if the otel-agent sent them.
+	// which would bring host aliases if the otel-agent sent them. That time can
+	// be long past, e.g. when the test is retried on the same infrastructure.
 	until := since.Add(2 * time.Minute)
 	require.EventuallyWithT(s.T(), func(c *assert.CollectT) {
 		assert.True(c, time.Now().After(until), "waiting until %s for the otel-agent to have had two chances to send host aliases", until.Format(time.RFC3339))
-	}, time.Until(until)+time.Minute, 15*time.Second)
+	}, max(time.Until(until), 0)+time.Minute, 15*time.Second)
 
 	logs, err := containerLogs(s, otelAgentPod, "otel-agent")
 	require.NoError(s.T(), err)
 	assert.Empty(s.T(), linesWith(logs, takesHostAliasesLog), "the otel-agent stopped leaving the host aliases to the core Agent")
+	assert.Equal(s.T(), restarts, restartCount(getPodByAppLabel(s, "datadog", otelAgentApp), "otel-agent"), "the otel-agent restarted, so its logs may miss lines")
 
 	payloads, err := intakePayloads(s)
 	require.NoError(s.T(), err)
@@ -112,6 +117,16 @@ func containerLogs(s utils.OTelTestSuite, pod corev1.Pod, containerName string) 
 		GetLogs(pod.Name, &corev1.PodLogOptions{Container: containerName, Timestamps: true}).
 		DoRaw(context.Background())
 	return string(logs), err
+}
+
+// restartCount returns how many times containerName of pod restarted.
+func restartCount(pod corev1.Pod, containerName string) int32 {
+	for _, cs := range pod.Status.ContainerStatuses {
+		if cs.Name == containerName {
+			return cs.RestartCount
+		}
+	}
+	return -1
 }
 
 // logTime returns the time the kubelet prefixes a line of containerLogs with.
