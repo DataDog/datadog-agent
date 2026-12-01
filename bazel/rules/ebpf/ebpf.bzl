@@ -237,10 +237,20 @@ _ebpf_prog = rule(
         ),
         "deps": attr.label_list(
             providers = [CcInfo],
-            # Headers only: build them for the host, as no C++ toolchain
-            # cross-builds to every target platform an eBPF object can have.
+            # Headers only: evaluated in the exec (build machine's) platform
+            # configuration because no C++ toolchain cross-builds to every
+            # target platform an eBPF object can have. Keep deps
+            # architecture-independent: any CPU-specific or select()-gated
+            # header here will resolve for the exec platform rather than the
+            # eBPF target platform.
             cfg = config.exec(exec_group = _LLVM_BPF_EXEC_GROUP),
-            doc = "cc_library targets providing headers.",
+            doc = (
+                "cc_library targets providing architecture-independent headers. " +
+                "Evaluated in the exec (build machine's) platform configuration; " +
+                "CPU-specific or target-platform-selected headers must not be " +
+                "passed here, as they would resolve for the exec platform " +
+                "instead of the eBPF target architecture."
+            ),
         ),
         "core": attr.bool(
             default = False,
@@ -300,7 +310,16 @@ ebpf_prog = macro(
     doc = "Compile a single eBPF program (.c -> .o), Linux-only.",
     attrs = {
         "src": attr.label(mandatory = True, allow_single_file = [".c"], configurable = False),
-        "deps": attr.label_list(default = [], configurable = False),
+        "deps": attr.label_list(
+            default = [],
+            configurable = False,
+            doc = (
+                "cc_library targets providing architecture-independent headers. " +
+                "Evaluated in the exec (build machine's) platform configuration; " +
+                "do not pass CPU-specific headers here, or they will resolve for " +
+                "the wrong architecture."
+            ),
+        ),
         "core": attr.bool(default = False, configurable = False),
         "debug": attr.bool(default = False, configurable = False),
         "extra_flags": attr.string_list(default = [], configurable = False),
@@ -353,7 +372,16 @@ ebpf_program_suite = macro(
     """,
     attrs = {
         "src": attr.label(mandatory = True, allow_single_file = [".c"], configurable = False),
-        "deps": attr.label_list(default = [], configurable = False),
+        "deps": attr.label_list(
+            default = [],
+            configurable = False,
+            doc = (
+                "cc_library targets providing architecture-independent headers. " +
+                "Evaluated in the exec (build machine's) platform configuration; " +
+                "do not pass CPU-specific headers here, or they will resolve for " +
+                "the wrong architecture."
+            ),
+        ),
         "core": attr.bool(default = False, configurable = False),
         "extra_flags": attr.string_list(default = [], configurable = False),
     },
