@@ -669,8 +669,7 @@ fn procmgr_all_in_one_entrypoint_runs_cont_init_then_dd_procmgrd() {
         "LC_ALL is only the sort prefix, so dd-procmgrd does not inherit it"
     );
     // Compare each loop as one contiguous slice, so generic `fi` and `done` lines stay attached.
-    let staging_cleanup =
-        r#"if [[ "$copy_dir" != "$primary" ]]; then remove_tree "$copy_dir"; cleanup_dir=""; fi"#;
+    let staging_cleanup = [r#"remove_tree "$copy_dir""#, r#"cleanup_dir="""#];
     // Use unique lines only: pos() returns the first match.
     let steps = [
         "stage_executes() {",
@@ -687,20 +686,7 @@ fn procmgr_all_in_one_entrypoint_runs_cont_init_then_dd_procmgrd() {
         "trap on_term TERM INT",
         r#"trap 'if [[ -n "$cleanup_dir" ]]; then remove_tree "$cleanup_dir" 2>/dev/null || true; fi' EXIT"#,
         "copy_dir=",
-        "primary=/var/run/s6/procmgr-cont-init.d",
-        r#"if remove_tree "$primary" 2>/dev/null && mkdir "$primary" 2>/dev/null && stage_executes "$primary"; then"#,
-        "copy_dir=$primary",
-        r#"remove_tree "$primary" 2>/dev/null || true"#,
-        r#"for parent in "${TMPDIR:-/tmp}" /opt/datadog-agent/run; do"#,
-        r#"if ! candidate=$(mktemp -d -- "$parent/procmgr-cont-init.d.XXXXXX" 2>/dev/null); then"#,
-        "continue",
-        "cleanup_dir=$candidate",
-        "copy_dir=$candidate",
-        r#"if stage_executes "$candidate"; then"#,
-        "break",
-        r#"remove_tree "$candidate""#,
-        r#"cleanup_dir="""#,
-        r#"copy_dir="""#,
+        r#"for parent in /var/run/s6 "${TMPDIR:-/tmp}" /opt/datadog-agent/run; do"#,
         r#"echo "cannot stage /etc/cont-init.d: no writable executable directory in /var/run/s6, ${TMPDIR:-/tmp}, or /opt/datadog-agent/run" >&2"#,
         "exit 1",
         r#"printf '===== STAGING cont-init in %s =====\n' "$copy_dir""#,
@@ -717,6 +703,35 @@ fn procmgr_all_in_one_entrypoint_runs_cont_init_then_dd_procmgrd() {
             steps[index + 1]
         );
     }
+    // The staging loop is one slice too, since `continue`, `fi` and `cleanup_dir=` repeat in it.
+    let staging_loop = [
+        r#"for parent in /var/run/s6 "${TMPDIR:-/tmp}" /opt/datadog-agent/run; do"#,
+        r#"if ! candidate=$(mktemp -d -- "$parent/procmgr-cont-init.d.XXXXXX" 2>/dev/null); then"#,
+        "continue",
+        "fi",
+        "cleanup_dir=$candidate",
+        r#"if ! candidate_abs=$(CDPATH='' cd -P -- "$candidate" 2>/dev/null && pwd -P); then"#,
+        r#"remove_tree "$candidate" 2>/dev/null || true"#,
+        r#"cleanup_dir="""#,
+        "continue",
+        "fi",
+        "candidate=$candidate_abs",
+        "cleanup_dir=$candidate",
+        "copy_dir=$candidate",
+        r#"if chmod 0755 -- "$candidate" && stage_executes "$candidate"; then"#,
+        "break",
+        "fi",
+        r#"remove_tree "$candidate""#,
+        r#"cleanup_dir="""#,
+        r#"copy_dir="""#,
+        "done",
+    ];
+    let staging_loop_at = pos(staging_loop[0]);
+    assert_eq!(
+        &code_lines[staging_loop_at..staging_loop_at + staging_loop.len()],
+        &staging_loop[..],
+        "cont-init gets its own directory per launch, resolved to an absolute path and registered for cleanup first"
+    );
     // The handler is one slice, since its `fi` and `)` lines are not unique.
     let on_term_block = [
         "on_term() {",
@@ -782,8 +797,13 @@ fn procmgr_all_in_one_entrypoint_runs_cont_init_then_dd_procmgrd() {
         "the copy loop, including fi and done, must finish before the run loop"
     );
     assert_eq!(
-        code_lines[loops_end], staging_cleanup,
-        "remove the fallback copy dir right after the run loop, because exec skips the EXIT trap"
+        &code_lines[loops_end..loops_end + staging_cleanup.len()],
+        &staging_cleanup[..],
+        "remove the cont-init copy dir right after the run loop, because exec skips the EXIT trap"
+    );
+    assert!(
+        !script.contains("/var/run/s6/procmgr-cont-init.d") && !script.contains("primary="),
+        "the cont-init directory must not have a fixed name on the /var/run/s6 volume"
     );
     assert!(
         loops_end < pos("exec /opt/datadog-agent/embedded/bin/dd-procmgrd"),
@@ -801,7 +821,7 @@ fn procmgr_all_in_one_entrypoint_runs_cont_init_then_dd_procmgrd() {
         !script.contains("procmgr-processes.d.*"),
         "a glob would delete another container's live custom-service directory on a shared mount"
     );
-    // A failed exec must return so the EXIT trap can remove the fallback directory.
+    // A failed exec must return so the EXIT trap can remove the staging directory.
     let expected_tail = [
         "set +e",
         "shopt -s execfail",
@@ -902,23 +922,33 @@ fn procmgr_all_in_one_custom_services_keep_the_config_dir_placeholder() {
         ),
         "a custom service must not replace a .yml catalog process of the same name"
     );
-    // A relative TMPDIR gives a relative path, so resolve it physically right after mktemp.
-    let at = |needle: &str| {
-        script
+    // A relative TMPDIR gives a relative path, so resolve it physically right after mktemp. The
+    // raw path is registered for cleanup first, so a signal during the resolve cannot leak it,
+    // and the absolute one replaces it afterwards, since the daemon only accepts absolute paths.
+    // The cont-init loop has the same lines earlier, so search from this loop's mktemp on.
+    let mktemp = script
+        .find(r#"mktemp -d -- "$parent/procmgr-processes.d.XXXXXX""#)
+        .expect("missing the custom-service mktemp");
+    let after = &script[mktemp..];
+    let at = |needle: &str, from: usize| {
+        from + after[from..]
             .find(needle)
-            .unwrap_or_else(|| panic!("missing `{needle}`"))
+            .unwrap_or_else(|| panic!("missing `{needle}` in the custom-service loop"))
     };
-    let mktemp = at(r#"mktemp -d -- "$parent/procmgr-processes.d.XXXXXX""#);
-    let resolve =
-        at(r#"if ! candidate_abs=$(CDPATH='' cd -P -- "$candidate" 2>/dev/null && pwd -P); then"#);
-    let adopt = at("candidate=$candidate_abs");
-    let track = script[mktemp..]
-        .find("cleanup_dir=$candidate")
-        .map(|offset| mktemp + offset)
-        .expect("the custom-service loop must track the staging directory for cleanup");
+    let first_track = at("cleanup_dir=$candidate", 0);
+    let resolve = at(
+        r#"if ! candidate_abs=$(CDPATH='' cd -P -- "$candidate" 2>/dev/null && pwd -P); then"#,
+        first_track,
+    );
+    let adopt = at("candidate=$candidate_abs", resolve);
+    let second_track = at("cleanup_dir=$candidate", adopt);
     assert!(
-        mktemp < resolve && resolve < adopt && adopt < track,
-        "resolve the custom-service staging path before cleanup_dir uses it"
+        first_track < resolve && resolve < adopt && adopt < second_track,
+        "register the raw path, resolve it, then register the absolute path"
+    );
+    assert!(
+        after[resolve..adopt].contains("cleanup_dir=\"\""),
+        "a failed resolve must clear cleanup_dir after removing the directory"
     );
     // Set S6_KEEP_ENV on the service only. An export before dd-procmgrd affects every process.
     assert!(
@@ -944,14 +974,27 @@ fn procmgr_all_in_one_custom_service_dir_is_unique_per_launch() {
         !script.contains("processes_primary"),
         "no fixed primary directory: every candidate comes from mktemp"
     );
+    // The cont-init loop has the same header, so look at the custom-service section only.
+    let header = r#"for parent in /var/run/s6 "${TMPDIR:-/tmp}" /opt/datadog-agent/run; do"#;
+    assert_eq!(
+        script.matches(header).count(),
+        2,
+        "cont-init and custom services both try /var/run/s6 first, so --read-only still works"
+    );
+    let custom = &script[script
+        .find("    processes_dir=\n")
+        .expect("the custom-service section")..];
     assert!(
-        script
-            .contains(r#"for parent in /var/run/s6 "${TMPDIR:-/tmp}" /opt/datadog-agent/run; do"#),
-        "the custom-service directory tries /var/run/s6 first, so --read-only still works"
+        custom.contains(header),
+        "the custom-service directory tries /var/run/s6 first"
     );
     assert!(
-        script.contains(r#"if chmod 0755 -- "$candidate" && stage_for_configs "$candidate"; then"#),
+        custom.contains(r#"if chmod 0755 -- "$candidate" && stage_for_configs "$candidate"; then"#),
         "mktemp makes the directory 0700, and a service that drops privileges must still search it"
+    );
+    assert!(
+        custom.contains(r#"mkdir -m 0755 "$processes_dir/services""#),
+        "the services directory must stay searchable under a restrictive umask"
     );
 }
 
