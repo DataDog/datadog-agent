@@ -128,7 +128,7 @@ func TestValidateConfigDDSecurityEvents(t *testing.T) {
 	for _, tc := range tcs {
 		t.Run(tc.name, func(t *testing.T) {
 			c := newSecurityProfileTestCheck(t, confd, tc.withLogsAgent)
-			cfg, err := unmarshalConfig([]byte(tc.instance), []byte(""))
+			cfg, err := unmarshalConfig([]byte(tc.instance), []byte("legacy_mode: false"))
 			require.NoError(t, err)
 			c.config = cfg
 			err = c.validateConfig()
