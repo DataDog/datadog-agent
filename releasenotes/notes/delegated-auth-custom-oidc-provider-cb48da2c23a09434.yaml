@@ -9,4 +9,6 @@ features:
     The Agent re-reads the file on every exchange, refuses tokens that are not scoped
     to the configured organization before sending them, and exchanges the token for
     an auto-refreshed intake key. The exchange always verifies the server certificate,
-    even when ``skip_ssl_validation`` is enabled.
+    even when ``skip_ssl_validation`` is enabled. Until the first intake key is fetched,
+    any statically configured API key stays in use; after that, a failed exchange keeps
+    the last fetched key.

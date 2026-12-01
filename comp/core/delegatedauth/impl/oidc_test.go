@@ -124,7 +124,7 @@ func TestOIDCExchangeRotationAndRefusal(t *testing.T) {
 	require.Len(t, server.received(), 2)
 	require.Equal(t, "second-key", config.GetString("api_key"))
 
-	// A denied exchange (mapping removed) keeps the last key and never falls back to a static one.
+	// A denied exchange (mapping removed) keeps the last fetched key.
 	denied := oidcTestJWT(t, "datadog/"+oidcTestOrgUUID, "denied")
 	writeOIDCToken(t, path, denied)
 	_, err = comp.refreshAndWriteAPIKey(context.Background(), instance)
