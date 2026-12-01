@@ -45,6 +45,7 @@ go_library(
 dd_agent_go_test(
     name = "process_test",
     srcs = [
+        "command_line_secrets_win_test.go",
         "docker_test.go",
         "ecs_test.go",
         "fargate_test.go",

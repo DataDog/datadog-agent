@@ -50,3 +50,7 @@ func TestPostgresPlanKeepValues(t *testing.T) {
 func TestReportIssue(t *testing.T) {
 	testReportIssue(t)
 }
+
+func TestReportIssueRealStore(t *testing.T) {
+	testReportIssueRealStore(t)
+}
