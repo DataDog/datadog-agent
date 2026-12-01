@@ -148,25 +148,21 @@ func (m *Matcher) matches(namespace, name, container, image string) bool {
 
 // Stop is an emergency stop: the leader removes the policy from what it
 // matches at once, without pacing. No cluster means every cluster, and an
-// empty matcher means every container.
+// empty matcher means every container. A stop of a refused shard with a
+// field this Cluster Agent does not know matches nothing, as that field may
+// widen or narrow what it matches.
 type Stop struct {
 	Matcher
 	Clusters []string `json:"clusters,omitempty"`
 
-	// unknownFields is set on a stop of a refused shard with a field this
-	// Cluster Agent does not know, which may be a matcher.
 	unknownFields bool
 }
 
 func (s *Stop) matches(clusterID, namespace, name, container, image string) bool {
-	if len(s.Clusters) > 0 && !slices.Contains(s.Clusters, clusterID) {
+	if s.unknownFields || (len(s.Clusters) > 0 && !slices.Contains(s.Clusters, clusterID)) {
 		return false
 	}
-	if s.Matcher.empty() {
-		// Only a stop with no matcher at all asks for every container.
-		return !s.unknownFields
-	}
-	return s.Matcher.matches(namespace, name, container, image)
+	return s.Matcher.empty() || s.Matcher.matches(namespace, name, container, image)
 }
 
 // Exceptions is one shard of the hardening-exceptions-<control> config.
@@ -179,8 +175,9 @@ type Exceptions struct {
 	Matcher
 	EmergencyStops []Stop `json:"emergency_stops,omitempty"`
 	// Requires is as for a Policy. The leader marks no new Deployment with a
-	// refused generation, but still removes the policy from what its stops
-	// and exceptions match, as far as this Cluster Agent can read them.
+	// refused generation, but still removes the policy from what its
+	// exceptions match, as far as this Cluster Agent can read them, and from
+	// what the stops it can read in full match.
 	Requires []string `json:"requires,omitempty"`
 
 	// refused is why this Cluster Agent refuses the shard, or nil.
@@ -197,14 +194,13 @@ func unknownFeatures(requires []string) []string {
 	return slices.DeleteFunc(slices.Clone(requires), func(f string) bool { return slices.Contains(knownFeatures, f) })
 }
 
-// refuse returns why this Cluster Agent refuses a config of control that
-// requires the unknown features, or nil.
-func refuse(unknown []string, control Control) error {
+// refuse returns why this Cluster Agent refuses a config that requires the
+// unknown features, or nil.
+func refuse(unknown []string) error {
 	if len(unknown) == 0 {
 		return nil
 	}
-	return fmt.Errorf("refused: requires features this Cluster Agent does not know (%s), so it marks no new Deployment for %s",
-		strings.Join(unknown, ", "), control)
+	return fmt.Errorf("refused: requires features this Cluster Agent does not know (%s)", strings.Join(unknown, ", "))
 }
 
 // explainInvalid adds to why a config is invalid the unknown features it
@@ -253,7 +249,7 @@ func parsePolicy(raw []byte, clusterID string) (*Policy, error) {
 			p.cluster = &p.Clusters[i]
 		}
 	}
-	p.refused = refuse(unknown, p.Control)
+	p.refused = refuse(unknown)
 	return &p, nil
 }
 
@@ -287,7 +283,7 @@ func parseExceptions(raw []byte) (*Exceptions, error) {
 	if err := e.validate(); err != nil {
 		return nil, explainInvalid(err, unknown)
 	}
-	if e.refused = refuse(unknown, e.Control); e.refused != nil {
+	if e.refused = refuse(unknown); e.refused != nil {
 		flagUnknownStopFields(raw, &e)
 	}
 	return &e, nil

@@ -183,7 +183,7 @@ func TestStoreRefusesConfigsThatRequireUnknownFeatures(t *testing.T) {
 		testExceptions(`"requires": ["progress_deadline", "label_matchers"], "namespaces": ["kube-system"]`))
 
 	assert.Equal(t, state.ApplyStateAcknowledged, statuses[0].State, statuses[0].Error)
-	reason := "refused: requires features this Cluster Agent does not know (label_matchers), so it marks no new Deployment for capabilities"
+	reason := "refused: requires features this Cluster Agent does not know (label_matchers)"
 	assert.Equal(t, state.ApplyStatus{State: state.ApplyStateError, Error: reason}, statuses[1])
 	assert.Contains(t, logs(), "hardening: remote config datadog/2/CWS_SECURITY_PROFILES/c1/config: "+reason)
 	set, ok := s.Exceptions(ControlCapabilities, 1)
@@ -202,16 +202,18 @@ func TestConfigsFileRefusesPoliciesThatRequireUnknownFeatures(t *testing.T) {
 	assert.Contains(t, logs(), "hardening: configs file entry 0: refused: requires features this Cluster Agent does not know (future)")
 }
 
-func TestRefusedStopsCoverOnlyWhatTheyRead(t *testing.T) {
-	_, e, err := parseConfig(testExceptions(`"requires": ["label_matchers"], "emergency_stops": [
+func TestRefusedStopsApplyOnlyWhenReadInFull(t *testing.T) {
+	_, e, err := parseConfig(testExceptions(`"requires": ["stop_selectors"], "emergency_stops": [
 		{"clusters": ["`+testCluster+`"], "labels": {"team": "checkout"}},
-		{"clusters": ["`+testCluster+`"], "namespaces": ["pay"], "labels": {"team": "checkout"}},
+		{"clusters": ["`+testCluster+`"], "namespaces": ["pay"], "exclude_workloads": [{"namespace": "pay", "name": "ledger"}]},
+		{"clusters": ["`+testCluster+`"], "namespaces": ["ops"]},
 		{"clusters": ["other"]}]`), testCluster)
 	require.NoError(t, err)
 	set := mergeShards([]*Exceptions{e})
 
-	assert.False(t, set.Stops(testCluster, "shop", "web", "app", "web:1"), "a stop whose matchers it cannot read covers nothing")
-	assert.True(t, set.Stops(testCluster, "pay", "api", "app", "api:1"), "the matchers it can read still apply")
+	assert.False(t, set.Stops(testCluster, "shop", "web", "app", "web:1"), "an unknown matcher does not make a stop cover every container")
+	assert.False(t, set.Stops(testCluster, "pay", "ledger", "app", "ledger:1"), "an unknown field may narrow a known matcher")
+	assert.True(t, set.Stops(testCluster, "ops", "api", "app", "api:1"))
 	assert.True(t, set.Stops("other", "shop", "web", "app", "web:1"), "a stop with no matcher still covers its whole cluster")
 }
 
