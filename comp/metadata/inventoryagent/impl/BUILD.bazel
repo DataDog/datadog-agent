@@ -35,6 +35,7 @@ go_library(
         "//pkg/config/fetcher/sysprobe",
         "//pkg/config/fetcher/tracers",
         "//pkg/config/model",
+        "//pkg/config/utils",
         "//pkg/fips",
         "//pkg/remoteflags",
         "//pkg/serializer",
