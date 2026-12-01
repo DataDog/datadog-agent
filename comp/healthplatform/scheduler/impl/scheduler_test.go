@@ -114,6 +114,38 @@ func TestTickDiffResolveDisappeared(t *testing.T) {
 	assert.Equal(t, []string{"B"}, store.ResolvedIDs())
 }
 
+// TestTickDroppedResolutionIsNotRetried verifies that a resolution the store drops on a full queue is not retried: the
+// scheduler stops tracking the ID either way.
+func TestTickDroppedResolutionIsNotRetried(t *testing.T) {
+	store := storemock.New(t)
+	ids := []string{"A", "B"}
+	runner := runnermock.New(t, store, runnermock.WithRunFunc(
+		func(_ string, _ runnerdef.HealthCheckFunc) ([]string, error) { return ids, nil },
+	))
+	s := newTestScheduler(t, runner, store)
+	check := &registeredHealthCheck{
+		source:       "mycomp",
+		fn:           func() ([]runnerdef.IssueReport, error) { return nil, nil },
+		lastIssueIDs: make(map[string]struct{}),
+		stopCh:       make(chan struct{}),
+	}
+	s.checks["mycomp"] = check
+	s.tick(check)
+
+	// B recovers, but the queue is full when the scheduler resolves it.
+	ids = []string{"A"}
+	store.SetResolveIssueError(storedef.ErrQueueFull)
+	s.tick(check)
+	assert.Empty(t, store.ResolvedIDs())
+	s.checkMux.RLock()
+	assert.NotContains(t, check.lastIssueIDs, "B", "a dropped resolution is not kept for a retry")
+	s.checkMux.RUnlock()
+
+	store.SetResolveIssueError(nil)
+	s.tick(check)
+	assert.Empty(t, store.ResolvedIDs(), "a dropped resolution is not retried")
+}
+
 func TestTickEmptyResultResolvesAll(t *testing.T) {
 	store := storemock.New(t)
 	runner := runnermock.New(t, store, runnermock.WithRunFunc(
