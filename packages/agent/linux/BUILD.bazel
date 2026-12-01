@@ -74,6 +74,7 @@ pkg_filegroup(
     srcs = [
         ":everything_checked",
         ":license_files",
+        "//packages:third_party_license_texts",
         "//packages/install_dir:install_root",
     ],
     package_variables = ":variables",

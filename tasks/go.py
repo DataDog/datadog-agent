@@ -242,7 +242,8 @@ def deps_vendored(ctx, verbose=False):
 @task
 def lint_licenses(ctx):
     """
-    Checks that the LICENSE-3rdparty.csv file is up-to-date with contents of go.sum
+    Checks that the LICENSE-3rdparty.csv file and the compliance/LICENSE-3rdparty-names.txt
+    manifest are up-to-date with contents of go.sum
     """
     print("Verify licenses")
 
@@ -274,13 +275,27 @@ def lint_licenses(ctx):
             code=1,
         )
 
+    try:
+        bazel("test", "//compliance:write_third_party_license_names_test")
+    except SystemExit:
+        raise Exit(
+            message=textwrap.dedent(
+                """\
+                compliance/LICENSE-3rdparty-names.txt is not up-to-date.
+
+                Please run 'dda inv generate-licenses' to update it."""
+            ),
+            code=1,
+        ) from None
+
     print("Licenses are ok.")
 
 
 @task
 def generate_licenses(ctx, filename='LICENSE-3rdparty.csv', verbose=False):
     """
-    Generates the LICENSE-3rdparty.csv file. Run this if `dda inv lint-licenses` fails.
+    Generates the LICENSE-3rdparty.csv file and the compliance/LICENSE-3rdparty-names.txt
+    manifest. Run this if `dda inv lint-licenses` fails.
     """
     new_licenses = get_licenses_list(ctx, filename)
 
@@ -290,6 +305,10 @@ def generate_licenses(ctx, filename='LICENSE-3rdparty.csv', verbose=False):
             if verbose:
                 print(license)
             f.write(f'{license}\n')
+
+    # The manifest must be regenerated from the CSV we just wrote.
+    bazel("run", "//compliance:write_third_party_license_names")
+
     print("licenses files generated")
 
 
