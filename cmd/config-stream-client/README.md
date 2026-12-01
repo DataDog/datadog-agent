@@ -35,11 +35,10 @@ go build -o bin/config-stream-client ./cmd/config-stream-client
 1. **Running core-agent** with config stream enabled (enabled by default) and with mTLS-enabled IPC (default on recent agents).
 2. **IPC certificate** from the agent's runtime directory. The agent creates it on first run (e.g. `bin/agent/dist/ipc_cert.pem` when using `-c bin/agent/dist/datadog.yaml`).
 
-**Setup:** Move the IPC certificate to `/etc/datadog-agent` and set permissions so the client can read it:
+**Setup:** Move the IPC certificate to `/etc/datadog-agent`, owned by the user that runs the client and readable by them alone — the file holds the private key the core Agent trusts for gRPC:
 
 ```bash
-sudo cp bin/agent/dist/ipc_cert.pem /etc/datadog-agent/ipc_cert.pem
-sudo chmod 777 /etc/datadog-agent/ipc_cert.pem
+sudo install -o "$USER" -m 400 bin/agent/dist/ipc_cert.pem /etc/datadog-agent/ipc_cert.pem
 ```
 
 ### Running the Client
@@ -169,7 +168,7 @@ Failed to subscribe: rpc error: code = Unauthenticated
 
 **Solution:**
 1. The subscription RPC requires a `session_id`; the client registers with the remote agent registry first — check the registration output above the failure
-2. Ensure files in `/etc/datadog-agent` have readable permissions (e.g. `chmod 777` as in the setup steps)
+2. Ensure `/etc/datadog-agent/ipc_cert.pem` is readable by the user running the client (see **Setup** under Prerequisites)
 
 ### Client Certificate (mTLS) Failed
 
