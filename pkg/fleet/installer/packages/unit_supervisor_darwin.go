@@ -268,11 +268,9 @@ func checkExperiment(ctx context.Context) (experimentCheck, error) {
 // If launchd cannot start the experiment daemon, the stable one is loaded back (swapInstallerDaemon)
 // and the experiment ends.
 func startExperimentDaemon(ctx context.Context) error {
-	lock, err := awaitInstallerLock(ctx, unitsTickInterval)
-	if err != nil || lock == nil {
+	if idle, err := awaitNoInstallerCommand(ctx); err != nil || !idle {
 		return err
 	}
-	defer releaseInstallerLock(lock)
 	if err := swapInstallerDaemon(ctx, launchd.Stable, launchd.Experiment); err != nil {
 		log.Errorf("unit supervisor: %v; ending the experiment", err)
 		if err := experimentDeadline().Clear(); err != nil {
@@ -282,16 +280,32 @@ func startExperimentDaemon(ctx context.Context) error {
 	return nil
 }
 
+// awaitNoInstallerCommand waits up to unitsTickInterval for no installer command to run, and
+// reports whether none does. It takes the installer's lock only to know that, and releases it at
+// once: a daemon about to be swapped may be finishing a request, which reads the package states
+// through a command that takes the same lock. Held across the swap, the lock would keep that
+// daemon from exiting until launchd kills it, at the end of its ExitTimeOut.
+func awaitNoInstallerCommand(ctx context.Context) (bool, error) {
+	lock, err := awaitInstallerLock(ctx, unitsTickInterval)
+	if err != nil || lock == nil {
+		return false, err
+	}
+	releaseInstallerLock(lock)
+	return true, nil
+}
+
 // convergeToStable brings the host back to its stable jobs, and reports done once nothing of the
 // experiment is left. Each step is skipped when it is already done, so a tick that could not finish
 // is picked up by the next one without restarting what already came back.
 //
 //  1. The experiment Agent jobs go and the stable ones start, without waiting for any installer
 //     command: the host is never left without an Agent for longer than the swap takes.
-//  2. The installer daemon is handed back once no installer command runs, holding the installer's
-//     lock: the command that ended the experiment may still be running in the experiment daemon.
-//  3. The deadline and the experiment definitions are removed, the experiment installer daemon's
-//     last: it is what keeps the supervisor alive until here.
+//  2. The installer daemon is handed back once no installer command runs: the command that ended
+//     the experiment may still be running in the experiment daemon. The lock is not held across the
+//     swap (awaitNoInstallerCommand).
+//  3. Under the installer's lock, the deadline and the experiment definitions are removed, the
+//     experiment installer daemon's last: it is what keeps the supervisor alive until here. They are
+//     left to the next tick if a start came in since step 2, which the deadline tells.
 func convergeToStable(ctx context.Context, reason string) (bool, error) {
 	if reason != "" {
 		log.Warnf("unit supervisor: %s; starting the stable jobs", reason)
@@ -303,14 +317,17 @@ func convergeToStable(ctx context.Context, reason string) (bool, error) {
 
 	// The command that ended the experiment may still be running in the experiment daemon: hand the
 	// daemon back as soon as it exits, rather than on the next tick.
-	lock, err := awaitInstallerLock(ctx, unitsTickInterval)
-	if err != nil || lock == nil {
+	if idle, err := awaitNoInstallerCommand(ctx); err != nil || !idle {
 		return false, err
 	}
-	defer releaseInstallerLock(lock)
-	// Under the lock no command can start an experiment: one that started while the Agent jobs were
-	// handed back is left to the next tick.
-	if deadline, err := experimentDeadline().Read(); err == nil && deadline != "" {
+	// A start that came in while the Agent jobs were handed back is left to the next tick. Each
+	// write of the deadline is unique (launchd.Deadline.Read), so step 3 can tell one that comes in
+	// during the swap.
+	deadline, err := experimentDeadline().Read()
+	if err != nil {
+		return false, fmt.Errorf("could not read the deadline: %w", err)
+	}
+	if deadline != "" {
 		if check, err := checkExperiment(ctx); err == nil && check.state == experimentRunning {
 			return false, nil
 		}
@@ -338,6 +355,15 @@ func convergeToStable(ctx context.Context, reason string) (bool, error) {
 		}
 	}
 
+	lock, err := awaitInstallerLock(ctx, unitsTickInterval)
+	if err != nil || lock == nil {
+		return false, err
+	}
+	defer releaseInstallerLock(lock)
+	if current, err := experimentDeadline().Read(); err != nil || current != deadline {
+		// A start wrote its own deadline during the swap: what is left belongs to it.
+		return false, err
+	}
 	if err := experimentDeadline().Clear(); err != nil {
 		return false, fmt.Errorf("could not clear the deadline: %w", err)
 	}

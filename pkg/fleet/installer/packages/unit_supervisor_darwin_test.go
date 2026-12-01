@@ -597,3 +597,62 @@ func TestSupervisorHandsTheDaemonOverAsSoonAsTheCommandExits(t *testing.T) {
 	assert.Less(t, time.Since(released), time.Second, "the daemon should be handed over once the command exits")
 	assert.True(t, l.isRunning(installerJob+"-exp"))
 }
+
+// TestSupervisorDoesNotHoldTheLockAcrossADaemonSwap pins that the supervisor releases the installer's
+// lock before it boots out an installer daemon: the outgoing daemon may be finishing a request that
+// needs the lock, and would otherwise only exit when launchd kills it.
+func TestSupervisorDoesNotHoldTheLockAcrossADaemonSwap(t *testing.T) {
+	l := supervisedHost(t)
+	stubEnsureUnitSupervisor(t)
+	live := launchdClient
+	var heldDuringBootout []string
+	launchdClient = func() *launchd.Client {
+		client := live()
+		run := client.Runner
+		client.Runner = func(ctx context.Context, name string, args ...string) ([]byte, error) {
+			if target := args[len(args)-1]; args[0] == "bootout" && strings.HasPrefix(target, "system/"+installerJob) {
+				if lock, _ := tryInstallerLock(); lock == nil {
+					heldDuringBootout = append(heldDuringBootout, target)
+				} else {
+					releaseInstallerLock(lock)
+				}
+			}
+			return run(ctx, name, args...)
+		}
+		return client
+	}
+	t.Cleanup(func() { launchdClient = live })
+
+	require.NoError(t, postStartConfigExperimentDatadogAgent(testHookContext(t)))
+	require.False(t, step(t))
+	require.True(t, l.isRunning(installerJob+"-exp"))
+	require.NoError(t, experimentDeadline().Clear())
+	require.True(t, step(t))
+	assertBackOnStable(t, l)
+	assert.Empty(t, heldDuringBootout, "the installer lock was held while an installer daemon was booted out")
+}
+
+// TestSupervisorLeavesAStartThatCameInDuringTheSwap pins that the experiment's files are not
+// cleared when a start wrote its own deadline while the daemon was handed back.
+func TestSupervisorLeavesAStartThatCameInDuringTheSwap(t *testing.T) {
+	startedExperiment(t)
+	require.NoError(t, experimentDeadline().Clear())
+	live := launchdClient
+	launchdClient = func() *launchd.Client {
+		client := live()
+		run := client.Runner
+		client.Runner = func(ctx context.Context, name string, args ...string) ([]byte, error) {
+			if args[0] == "bootout" && args[len(args)-1] == "system/"+installerJob+"-exp" {
+				// A start comes in while the experiment daemon is being booted out.
+				require.NoError(t, experimentDeadline().Write(configExperimentDeadlineWindow))
+			}
+			return run(ctx, name, args...)
+		}
+		return client
+	}
+	t.Cleanup(func() { launchdClient = live })
+
+	assert.False(t, step(t))
+	assert.FileExists(t, configExperimentDeadlinePath, "the new start's deadline must be kept")
+	assert.FileExists(t, filepath.Join(launchdJobDir, installerJob+"-exp.plist"), "the new start's definitions must be kept")
+}
