@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -256,4 +257,29 @@ func TestScheduleOnADisabledComponentRejectsEveryRange(t *testing.T) {
 	errs := provides.Comp.Schedule([]ndmdiscovery.Range{{ID: "ad-1", NetworkAddress: "10.0.0.0/24", Probes: map[string]json.RawMessage{"snmp": json.RawMessage(`{"cred_ids":["cred-a"]}`)}}})
 	require.Len(t, errs, 1)
 	assert.ErrorIs(t, errs["ad-1"], errDisabled)
+}
+
+func TestScheduleKeepsTheCursorsOfEveryConfiguredRange(t *testing.T) {
+	d, cursors := newStatusTestDiscovery(t, 10)
+	d.sched.start(context.Background())
+	defer d.sched.stop()
+	later := time.Now().Add(time.Hour)
+	d.sched.now = func() time.Time { return later }
+
+	old := time.Now().Add(-cursorRetention - time.Hour)
+	cursors.mu.Lock()
+	cursors.now = func() time.Time { return old }
+	cursors.mu.Unlock()
+	for _, id := range []string{"rejected", "removed"} {
+		require.NoError(t, cursors.Save(id, cursorState{RunID: id}))
+	}
+	cursors.mu.Lock()
+	cursors.now = time.Now
+	cursors.mu.Unlock()
+
+	errs := d.Schedule([]ndmdiscovery.Range{{ID: "rejected", NetworkAddress: "nope"}})
+
+	require.Len(t, errs, 1)
+	assert.True(t, cursors.has("rejected"), "a range still in the configuration keeps its cursor while rejected")
+	assert.False(t, cursors.has("removed"), "a range gone from the configuration past the retention loses its cursor")
 }

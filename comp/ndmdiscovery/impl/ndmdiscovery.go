@@ -181,7 +181,9 @@ func (d *ndmDiscovery) Schedule(ranges []ndmdiscovery.Range) map[string]error {
 
 	var rejected []rejectedRange
 	scheduled := make(map[string]struct{}, len(ranges))
+	configured := make(map[string]struct{}, len(ranges))
 	for _, r := range ranges {
+		configured[r.ID] = struct{}{}
 		cfg, err := parseRange(r, d.defaults, d.log)
 		if err == nil {
 			err = d.sched.set(cfg)
@@ -205,6 +207,7 @@ func (d *ndmDiscovery) Schedule(ranges []ndmdiscovery.Range) map[string]error {
 			d.log.Infof("ndmdiscovery: stopped sweeping range %s", id)
 		}
 	}
+	d.sched.deleteStaleCursors(configured)
 	return errs
 }
 

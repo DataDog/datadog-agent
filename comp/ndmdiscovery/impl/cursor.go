@@ -9,13 +9,21 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io/fs"
+	"os"
+	"path/filepath"
 	"sort"
+	"time"
 
 	"github.com/DataDog/datadog-agent/pkg/persistentcache"
 )
 
 const cursorKeyPrefix = "ndmdiscovery"
+
+// cursorRetention is how long the cursor of an unscheduled range is kept.
+const cursorRetention = 7 * 24 * time.Hour
 
 // cursorState is the resumable progress of one autodiscovery cycle.
 type cursorState struct {
@@ -34,7 +42,11 @@ type cursorState struct {
 type cursorStore interface {
 	Load(autodiscoveryID string) (cursorState, bool)
 	Save(autodiscoveryID string, s cursorState) error
-	Clear(autodiscoveryID string) error
+	// Touch restarts the retention clock of a range's cursor.
+	Touch(autodiscoveryID string) error
+	// DeleteStale deletes the cursors of ranges outside keep last written or
+	// touched before cutoff, and returns how many it deleted.
+	DeleteStale(keep map[string]struct{}, cutoff time.Time) (int, error)
 }
 
 var _ cursorStore = (*persistentCursorStore)(nil)
@@ -72,8 +84,65 @@ func (s *persistentCursorStore) Save(autodiscoveryID string, state cursorState) 
 	return persistentcache.Write(cursorKey(autodiscoveryID), string(raw))
 }
 
-func (s *persistentCursorStore) Clear(autodiscoveryID string) error {
-	return persistentcache.Write(cursorKey(autodiscoveryID), "")
+func (s *persistentCursorStore) Touch(autodiscoveryID string) error {
+	path, err := persistentcache.GetFileForKey(cursorKey(autodiscoveryID))
+	if err != nil {
+		return err
+	}
+	now := time.Now()
+	if err := os.Chtimes(path, now, now); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	return nil
+}
+
+func (s *persistentCursorStore) DeleteStale(keep map[string]struct{}, cutoff time.Time) (int, error) {
+	sample, err := persistentcache.GetFileForKey(cursorKey("_"))
+	if err != nil {
+		return 0, err
+	}
+	dir := filepath.Dir(sample)
+
+	// Matched on file names, which persistentcache derives from the id.
+	kept := make(map[string]struct{}, len(keep))
+	for id := range keep {
+		path, err := persistentcache.GetFileForKey(cursorKey(id))
+		if err != nil {
+			return 0, err
+		}
+		kept[filepath.Base(path)] = struct{}{}
+	}
+
+	entries, err := os.ReadDir(dir)
+	if errors.Is(err, fs.ErrNotExist) {
+		return 0, nil
+	}
+	if err != nil {
+		return 0, err
+	}
+
+	deleted := 0
+	var firstErr error
+	for _, entry := range entries {
+		if !entry.Type().IsRegular() {
+			continue
+		}
+		if _, ok := kept[entry.Name()]; ok {
+			continue
+		}
+		info, err := entry.Info()
+		if err != nil || !info.ModTime().Before(cutoff) {
+			continue
+		}
+		if err := os.Remove(filepath.Join(dir, entry.Name())); err != nil {
+			if firstErr == nil && !errors.Is(err, fs.ErrNotExist) {
+				firstErr = err
+			}
+			continue
+		}
+		deleted++
+	}
+	return deleted, firstErr
 }
 
 // rangeDigest fingerprints the addresses probed and each probe's configuration.

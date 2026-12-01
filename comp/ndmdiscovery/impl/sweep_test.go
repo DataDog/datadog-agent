@@ -190,7 +190,7 @@ func TestSweepDueInCountsFromTheLastCycleEnd(t *testing.T) {
 
 	for name, tc := range tests {
 		t.Run(name, func(t *testing.T) {
-			require.NoError(t, cursors.Clear("ad-1"))
+			cursors.remove("ad-1")
 			if tc.state != (cursorState{}) {
 				require.NoError(t, cursors.Save("ad-1", tc.state))
 			}

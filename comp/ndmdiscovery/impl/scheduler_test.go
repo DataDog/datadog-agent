@@ -159,24 +159,106 @@ func TestSchedulerRemoveStopsTheRange(t *testing.T) {
 	assert.Equal(t, 0, s.count())
 }
 
-func TestSchedulerRemoveClearsTheCursor(t *testing.T) {
+func TestSchedulerRemoveKeepsTheCursor(t *testing.T) {
 	scanner := answerAll()
 	s, _, _ := newTestScheduler(t, scanner, 10)
 	s.start(context.Background())
 	defer s.stop()
 
-	require.NoError(t, s.set(testRangeConfig("ad-1", "10.0.0.0/26")))
+	cfg := testRangeConfig("ad-1", "10.0.0.0/26")
+	require.NoError(t, s.set(cfg))
 	require.Eventually(t, func() bool {
-		_, ok := s.sweeper.cursors.Load("ad-1")
-		return ok
+		saved, ok := s.sweeper.cursors.Load("ad-1")
+		return ok && saved.EndedAtMs != 0
 	}, 5*time.Second, 10*time.Millisecond)
 
 	s.remove("ad-1")
+	_, ok := s.sweeper.cursors.Load("ad-1")
+	assert.True(t, ok, "an unscheduled range keeps its cursor")
 
-	require.Eventually(t, func() bool {
-		_, ok := s.sweeper.cursors.Load("ad-1")
-		return !ok
-	}, 5*time.Second, 10*time.Millisecond, "a removed range leaves no cursor behind")
+	require.NoError(t, s.set(cfg))
+	require.Never(t, func() bool { return len(scanner.recorded()) > 1 }, 200*time.Millisecond, 10*time.Millisecond,
+		"a range scheduled again resumes its schedule instead of sweeping from scratch")
+}
+
+func TestSchedulerRemoveRestartsTheRetentionClock(t *testing.T) {
+	s, _, _ := newTestScheduler(t, answerAll(), 10)
+	cursors := s.sweeper.cursors.(*memCursorStore)
+	s.start(context.Background())
+	defer s.stop()
+
+	require.NoError(t, s.set(testRangeConfig("ad-1", "10.0.0.0/26")))
+	require.Eventually(t, func() bool { return cursors.has("ad-1") }, 5*time.Second, 10*time.Millisecond)
+
+	later := time.Now().Add(30 * 24 * time.Hour)
+	cursors.mu.Lock()
+	cursors.now = func() time.Time { return later }
+	cursors.mu.Unlock()
+	s.now = func() time.Time { return later }
+
+	s.remove("ad-1")
+	s.lastStaleCheck = time.Time{}
+	s.deleteStaleCursors(map[string]struct{}{"other": {}})
+
+	assert.True(t, cursors.has("ad-1"), "retention counts from when the range was unscheduled")
+}
+
+func TestSchedulerDeletesStaleCursorsAtMostHourly(t *testing.T) {
+	s, _, _ := newTestScheduler(t, answerAll(), 10)
+	cursors := s.sweeper.cursors.(*memCursorStore)
+	start := time.Now()
+	clock := start
+	s.now = func() time.Time { return clock }
+
+	old := start.Add(-cursorRetention - time.Hour)
+	cursors.now = func() time.Time { return old }
+	require.NoError(t, cursors.Save("kept", cursorState{RunID: "kept"}))
+	require.NoError(t, cursors.Save("gone-1", cursorState{RunID: "gone-1"}))
+	keep := map[string]struct{}{"kept": {}}
+
+	s.deleteStaleCursors(keep)
+	assert.True(t, cursors.has("kept"))
+	assert.False(t, cursors.has("gone-1"))
+
+	require.NoError(t, cursors.Save("gone-2", cursorState{RunID: "gone-2"}))
+	clock = start.Add(30 * time.Minute)
+	s.deleteStaleCursors(keep)
+	assert.True(t, cursors.has("gone-2"), "a second check within the hour is skipped")
+
+	clock = start.Add(time.Hour)
+	s.deleteStaleCursors(keep)
+	assert.False(t, cursors.has("gone-2"))
+}
+
+func TestSchedulerDeletesNoCursorForAnEmptySnapshot(t *testing.T) {
+	s, _, _ := newTestScheduler(t, answerAll(), 10)
+	cursors := s.sweeper.cursors.(*memCursorStore)
+	cursors.now = func() time.Time { return time.Now().Add(-cursorRetention - time.Hour) }
+	require.NoError(t, cursors.Save("ad-1", cursorState{RunID: "ad-1"}))
+
+	s.deleteStaleCursors(nil)
+
+	assert.True(t, cursors.has("ad-1"), "an empty snapshot is more likely a bad update than every range removed")
+}
+
+func TestSchedulerDeletesNoCursorInTheFirstHourAfterStart(t *testing.T) {
+	s, _, _ := newTestScheduler(t, answerAll(), 10)
+	cursors := s.sweeper.cursors.(*memCursorStore)
+	start := time.Now()
+	clock := start
+	s.now = func() time.Time { return clock }
+	cursors.now = func() time.Time { return start.Add(-cursorRetention - time.Hour) }
+	require.NoError(t, cursors.Save("gone", cursorState{RunID: "gone"}))
+	s.start(context.Background())
+	defer s.stop()
+	keep := map[string]struct{}{"kept": {}}
+
+	s.deleteStaleCursors(keep)
+	assert.True(t, cursors.has("gone"), "the first snapshot after a start is not trusted to delete")
+
+	clock = start.Add(time.Hour)
+	s.deleteStaleCursors(keep)
+	assert.False(t, cursors.has("gone"))
 }
 
 func TestSchedulerReplacesRangeOnUpdate(t *testing.T) {
