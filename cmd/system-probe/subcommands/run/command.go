@@ -150,7 +150,7 @@ func commands(globalParams *command.GlobalParams, execFn spliteExecFunc, executa
 						// GOMAXPROCS would otherwise match the host's CPU count;
 						// cap it to keep the runtime and GC from scaling with the
 						// host. 0 disables the cap.
-						ddruntime.WithMaxProcsWithoutCPULimit(sysConfig.GetInt("system_probe_config.max_procs_without_cpu_limit")),
+						ddruntime.WithMaxProcsWithoutCPULimit(sysConfig.GetInt(configPrefix + "max_procs_without_cpu_limit")),
 					)
 				}),
 				fx.Supply(execFn),

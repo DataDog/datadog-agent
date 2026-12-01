@@ -1,9 +1,12 @@
 ---
 enhancements:
   - |
-    Add a new ``system_probe_config.max_procs_without_cpu_limit`` setting (default 8)
-    that caps system-probe's GOMAXPROCS when its container has no CPU limit. On very
-    large hosts without a CPU limit, GOMAXPROCS previously matched the host's CPU
-    count, which wasted CPU on Go runtime and garbage-collection overhead. Set the
-    value to 0 to disable the cap. The setting has no effect when a CPU limit is
-    set or the GOMAXPROCS environment variable is set.
+    Add a new ``system_probe_config.max_procs_without_cpu_limit`` setting (default 8,
+    environment variable ``DD_SYSTEM_PROBE_CONFIG_MAX_PROCS_WITHOUT_CPU_LIMIT``) that
+    caps system-probe's GOMAXPROCS when no CPU limit is detected, including hosts and
+    VMs without a cgroup CPU quota. In that case GOMAXPROCS previously defaulted to
+    the number of host CPUs, which wasted CPU on very large hosts through Go runtime
+    and garbage-collection overhead. Set the value to 0 to disable the cap. The setting
+    has no effect when a CPU limit is set or the GOMAXPROCS environment variable is
+    set, and it is not applied on Windows, where system-probe runs as a service
+    without this setup.

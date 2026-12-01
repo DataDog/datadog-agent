@@ -440,13 +440,17 @@ properties:
         node_type: setting
         type: integer
         default: 8
+        env_vars:
+        - DD_SYSTEM_PROBE_CONFIG_MAX_PROCS_WITHOUT_CPU_LIMIT
         visibility: public
         description: |-
-          Maximum GOMAXPROCS value for system-probe when its container has no CPU
-          limit. Without a detectable CPU limit, GOMAXPROCS defaults to the number
-          of host CPUs, which can waste CPU on very large hosts. Set to 0 to
-          disable this cap. This setting has no effect when a CPU limit is set or
-          the GOMAXPROCS environment variable is set.
+          Maximum GOMAXPROCS value for system-probe when no CPU limit is detected,
+          including hosts and VMs without a cgroup CPU quota. Without a detectable
+          CPU limit, GOMAXPROCS defaults to the number of host CPUs, which can
+          waste CPU on very large hosts. Set to 0 to disable this cap. This setting
+          has no effect when a CPU limit is set or the GOMAXPROCS environment
+          variable is set. On Windows, system-probe runs as a service that does
+          not apply this setting.
       max_tracked_connections:
         node_type: setting
         type: integer

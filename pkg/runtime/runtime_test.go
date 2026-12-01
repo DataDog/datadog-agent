@@ -121,12 +121,16 @@ func TestSetMaxProcsCapWithoutCPULimit(t *testing.T) {
 			expectedSet:  true,
 		},
 		{
+			// The Go runtime parses an integer GOMAXPROCS at process start, so
+			// this test simulates that by presetting the runtime to the env
+			// value; SetMaxProcs itself must leave it alone and not apply the
+			// cap.
 			name:          "no quota, integer env var set: env var wins",
-			envGOMAXPROCS: "16",
-			initialProcs:  16,
+			envGOMAXPROCS: "12",
+			initialProcs:  12,
 			useCap:        true,
 			capProcs:      8,
-			expected:      16,
+			expected:      12,
 			expectedSet:   true,
 		},
 		{
@@ -136,6 +140,30 @@ func TestSetMaxProcsCapWithoutCPULimit(t *testing.T) {
 			useCap:        true,
 			capProcs:      8,
 			expected:      3,
+			expectedSet:   true,
+		},
+		{
+			// An integer env var is not applied here (the Go runtime parses it at
+			// startup), so a millicpu value is used to make the precedence
+			// observable: the env var overrides both the quota-derived value and
+			// the cap.
+			name:          "cpu quota detected, env var set: env var wins over quota",
+			quotaDetected: true,
+			quotaProcs:    4,
+			envGOMAXPROCS: "3000m",
+			initialProcs:  16,
+			useCap:        true,
+			capProcs:      8,
+			expected:      3,
+			expectedSet:   true,
+		},
+		{
+			name:          "no quota, unparsable env var set: no cap applied",
+			envGOMAXPROCS: "abc",
+			initialProcs:  16,
+			useCap:        true,
+			capProcs:      8,
+			expected:      16,
 			expectedSet:   true,
 		},
 		{

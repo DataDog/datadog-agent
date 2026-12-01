@@ -38,6 +38,12 @@ type setMaxProcsOptions struct {
 // than with the process' actual workload. n <= 0 disables the cap. The cap never
 // raises GOMAXPROCS and never lowers it below the floor of 2, and it is ignored
 // when a CPU quota exists or GOMAXPROCS is set in the environment.
+//
+// Applying the cap pins GOMAXPROCS for the process lifetime: any explicit
+// runtime.GOMAXPROCS call, including this one, disables the Go runtime's
+// automatic in-place GOMAXPROCS updates (Go 1.25+), which otherwise follow
+// cgroup CPU limit changes. A CPU limit applied after startup is therefore only
+// picked up after a restart.
 func WithMaxProcsWithoutCPULimit(n int) SetMaxProcsOption {
 	return func(o *setMaxProcsOptions) {
 		o.maxProcsWithoutCPULimit = n
@@ -47,8 +53,9 @@ func WithMaxProcsWithoutCPULimit(n int) SetMaxProcsOption {
 // autoSetMaxProcs runs automaxprocs and reports whether a cgroup CPU quota was
 // detected for the current process. automaxprocs does not expose the quota
 // status through its public API, but it only invokes the RoundQuotaFunc option
-// when it found a quota, so that callback doubles as the detector. It is a
-// package variable so tests can simulate quota detection on any OS.
+// when it found a quota (behavior of automaxprocs v1.6.0), so that callback
+// doubles as the detector. It is a package variable so tests can simulate quota
+// detection on any OS.
 var autoSetMaxProcs = func(minGOMAXPROCS int) (quotaDetected bool, err error) {
 	quotaSeen := false
 	_, err = maxprocs.Set(
