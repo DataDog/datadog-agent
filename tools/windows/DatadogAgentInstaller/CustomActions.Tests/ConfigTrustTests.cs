@@ -25,6 +25,24 @@ namespace CustomActions.Tests
             }
         }
 
+        [ElevatedTheory]
+        [InlineData(null)]
+        [InlineData("")]
+        [InlineData("explicit-api-key")]
+        public void Config_Import_Tracks_The_Source_Of_The_Api_Key(string suppliedKey)
+        {
+            const string existingKey = "ENC[agent-upgrade-test;ddApiKey]";
+            TestDirectory.CreateOwnedBy(_configRoot, TestDirectory.Administrators);
+            File.WriteAllText(Path.Combine(_configRoot, "datadog.yaml"), $"api_key: '{existingKey}'\n");
+            Session.Object["APIKEY"] = suppliedKey;
+
+            ConfigCustomActions.ReadConfig(Session.Object).Should().Be(ActionResult.Success);
+
+            var imported = string.IsNullOrEmpty(suppliedKey);
+            Session.Object["APIKEY"].Should().Be(imported ? existingKey : suppliedKey);
+            Session.Object["APIKEY_FROM_CONFIG"].Should().Be(imported ? "1" : null);
+        }
+
         [Fact]
         public void Invalid_Root_Skips_Import()
         {
