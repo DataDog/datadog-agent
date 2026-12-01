@@ -1382,6 +1382,7 @@ CLOSURE_TAGS = {
     "github.com/DataDog/datadog-agent/pkg/gpu/tags": ["clusterchecks", "functionaltests", "goexperiment.systemcrypto", "requirefips", "serverless", "test"],
     "github.com/DataDog/datadog-agent/pkg/gpu/testutil": ["bpf", "clusterchecks", "functionaltests", "goexperiment.systemcrypto", "grpcnotrace", "kubeapiserver", "kubelet", "nvml", "requirefips", "serverless", "test", "trivy"],
     "github.com/DataDog/datadog-agent/pkg/gpu/testutil/event-viewer": ["bpf", "clusterchecks", "functionaltests", "goexperiment.systemcrypto", "grpcnotrace", "kubeapiserver", "kubelet", "nvml", "requirefips", "serverless", "test", "trivy"],
+    "github.com/DataDog/datadog-agent/pkg/gpu/topology/platformtest": ["bpf", "clusterchecks", "functionaltests", "goexperiment.systemcrypto", "grpcnotrace", "kubeapiserver", "kubelet", "nvml", "requirefips", "serverless", "test", "trivy"],
     "github.com/DataDog/datadog-agent/pkg/hosttags": ["cel", "clusterchecks", "docker", "ec2", "fargateprocess", "functionaltests", "goexperiment.systemcrypto", "grpcnotrace", "kubeapiserver", "kubelet", "requirefips", "serverless", "test"],
     "github.com/DataDog/datadog-agent/pkg/inventory/software": ["test"],
     "github.com/DataDog/datadog-agent/pkg/inventory/systeminfo": ["test"],

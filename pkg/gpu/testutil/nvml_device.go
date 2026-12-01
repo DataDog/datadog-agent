@@ -164,7 +164,7 @@ func configureDeviceMock(mock *MockDevice, deviceIdx int, opts deviceOptions, mi
 
 	mock.Device = nvmlmock.Device{
 		GetNumGpuCoresFunc: func() (int, nvml.Return) {
-			return GPUCores[deviceIdx], nvml.SUCCESS
+			return gpuCoresForDevice(deviceIdx), nvml.SUCCESS
 		},
 		GetCudaComputeCapabilityFunc: func() (int, int, nvml.Return) {
 			if opts.isMIGChild() {
@@ -699,12 +699,19 @@ func fillMockPLRPRMResponse(buffer *nvml.PRMTLV_v1) {
 	}
 }
 
+func gpuCoresForDevice(deviceIdx int) int {
+	if deviceIdx >= 0 && deviceIdx < len(GPUCores) {
+		return GPUCores[deviceIdx]
+	}
+	return DefaultGpuCores
+}
+
 func getGpuInstanceProfileInfo(deviceIdx int, migChildCount int) nvml.GpuInstanceProfileInfo {
 	// build a profile info consistent with the number of cores per multiprocessor
 	// and the mig children count for this device
 	// Hopper has 128 cores per multiprocessor, and that's the default arch we have.
 	// If this is wrong, unit tests will fail as they ensure the core count is correct.
-	parentMultiprocessorCount := uint32(GPUCores[deviceIdx]) / 128
+	parentMultiprocessorCount := uint32(gpuCoresForDevice(deviceIdx)) / 128
 	parentMemorySizeMB := DefaultTotalMemory / 1024 / 1024
 
 	return nvml.GpuInstanceProfileInfo{

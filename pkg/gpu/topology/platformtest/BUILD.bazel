@@ -1,0 +1,62 @@
+load("@rules_go//go:def.bzl", "go_library")
+load("//bazel/rules/go:dd_agent_go_test.bzl", "dd_agent_go_test")
+
+go_library(
+    name = "platformtest",
+    srcs = [
+        "bundle.go",
+        "registry.go",
+        "replay.go",
+    ],
+    importpath = "github.com/DataDog/datadog-agent/pkg/gpu/topology/platformtest",
+    visibility = ["//visibility:public"],
+    deps = select({
+        "@rules_go//go/platform:android": [
+            "//pkg/gpu/safenvml",
+            "//pkg/gpu/safenvml/testutil",
+            "//pkg/gpu/testutil",
+            "//pkg/util/kernel",
+            "@com_github_nvidia_go_nvml//pkg/nvml",
+            "@com_github_nvidia_go_nvml//pkg/nvml/mock",
+            "@com_github_stretchr_testify//require",
+        ],
+        "@rules_go//go/platform:linux": [
+            "//pkg/gpu/safenvml",
+            "//pkg/gpu/safenvml/testutil",
+            "//pkg/gpu/testutil",
+            "//pkg/util/kernel",
+            "@com_github_nvidia_go_nvml//pkg/nvml",
+            "@com_github_nvidia_go_nvml//pkg/nvml/mock",
+            "@com_github_stretchr_testify//require",
+        ],
+        "//conditions:default": [],
+    }),
+)
+
+dd_agent_go_test(
+    name = "platformtest_test",
+    srcs = ["platformtest_test.go"],
+    gotags_sets = [["nvml"]],
+    include_default = False,
+    deps = select({
+        "@rules_go//go/platform:android": [
+            ":platformtest",
+            "//pkg/gpu/resources",
+            "//pkg/gpu/safenvml",
+            "//pkg/util/kernel",
+            "//pkg/util/pci",
+            "@com_github_nvidia_go_nvml//pkg/nvml",
+            "@com_github_stretchr_testify//require",
+        ],
+        "@rules_go//go/platform:linux": [
+            ":platformtest",
+            "//pkg/gpu/resources",
+            "//pkg/gpu/safenvml",
+            "//pkg/util/kernel",
+            "//pkg/util/pci",
+            "@com_github_nvidia_go_nvml//pkg/nvml",
+            "@com_github_stretchr_testify//require",
+        ],
+        "//conditions:default": [],
+    }),
+)

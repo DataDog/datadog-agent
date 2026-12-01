@@ -173,6 +173,8 @@ integrations-core/
 
 # netlink message dump test files
 pkg/network/netlink/testdata/message_dump*
+pkg/gpu/topology/**/testdata/*capture*
+*.gputopocapture/
 
 # serverless
 .layers
