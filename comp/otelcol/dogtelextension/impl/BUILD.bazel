@@ -65,9 +65,7 @@ dd_agent_go_test(
         "@io_opentelemetry_go_collector_component//:component",
         "@io_opentelemetry_go_collector_extension//:extension",
         "@org_golang_google_grpc//:grpc",
-        "@org_golang_google_grpc//codes",
         "@org_golang_google_grpc//credentials",
         "@org_golang_google_grpc//credentials/insecure",
-        "@org_golang_google_grpc//status",
     ],
 )

@@ -42,7 +42,16 @@ func (w *taggerServerWrapper) TaggerFetchEntity(ctx context.Context, in *pb.Fetc
 
 // startTaggerServer starts the minimal tagger gRPC server
 func (e *dogtelExtension) startTaggerServer() error {
-	// 1. Create listener
+	// 1. Fail closed before binding anything if the IPC TLS configuration is
+	// unusable: without a server certificate the server cannot serve TLS, and
+	// without client-certificate enforcement it would have no authentication.
+	tlsConf := e.ipc.GetTLSServerConfig()
+	if tlsConf == nil || len(tlsConf.Certificates) == 0 {
+		return errors.New("tagger server: the IPC TLS configuration is required")
+	}
+	tlsConf.ClientAuth = tls.RequireAndVerifyClientCert
+
+	// 2. Create listener
 	addr := hostport.Join(e.config.TaggerServerAddr, strconv.Itoa(e.config.TaggerServerPort))
 	lis, err := net.Listen("tcp", addr)
 	if err != nil {
@@ -53,7 +62,7 @@ func (e *dogtelExtension) startTaggerServer() error {
 	// Store the actual port (useful when auto-assigning with port 0)
 	e.taggerServerPort = lis.Addr().(*net.TCPAddr).Port
 
-	// 2. Create tagger server component (from comp/core/tagger/server)
+	// 3. Create tagger server component (from comp/core/tagger/server)
 	maxEventSize := e.config.TaggerMaxMessageSize / 2
 	taggerSrv := taggerserver.NewServer(
 		e.tagger,
@@ -61,14 +70,6 @@ func (e *dogtelExtension) startTaggerServer() error {
 		maxEventSize,
 		e.config.TaggerMaxConcurrentSync,
 	)
-
-	// 3. Set up the gRPC server. Authentication is mTLS: connections must
-	// present a certificate signed by the IPC CA.
-	tlsConf := e.ipc.GetTLSServerConfig()
-	if tlsConf == nil {
-		return errors.New("tagger server: the IPC TLS configuration is required")
-	}
-	tlsConf.ClientAuth = tls.RequireAndVerifyClientCert
 
 	grpcOpts := []grpc.ServerOption{
 		grpc.Creds(credentials.NewTLS(tlsConf)),

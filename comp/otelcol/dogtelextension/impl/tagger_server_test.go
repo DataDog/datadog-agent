@@ -16,10 +16,8 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/grpc"
-	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/credentials"
 	"google.golang.org/grpc/credentials/insecure"
-	"google.golang.org/grpc/status"
 
 	configmock "github.com/DataDog/datadog-agent/comp/core/config"
 	ipcmock "github.com/DataDog/datadog-agent/comp/core/ipc/mock"
@@ -164,16 +162,18 @@ func TestTaggerServerRequiresClientCert(t *testing.T) {
 	addr := ext.taggerListener.Addr().String()
 
 	// A client that trusts the server but presents no client certificate is
-	// rejected at the TLS handshake.
+	// rejected at the TLS handshake. The request is the same valid request as the
+	// positive case, so it would succeed if the enforcement were dropped.
 	noCertConfig := ext.ipc.GetTLSClientConfig()
 	noCertConfig.Certificates = nil
 	noCertConn, err := grpc.NewClient(addr, grpc.WithTransportCredentials(credentials.NewTLS(noCertConfig)))
 	require.NoError(t, err)
 	t.Cleanup(func() { noCertConn.Close() })
 
-	_, err = pb.NewAgentSecureClient(noCertConn).TaggerFetchEntity(context.Background(), &pb.FetchEntityRequest{})
-	require.Error(t, err)
-	require.NotEqual(t, codes.NotFound, status.Code(err), "the RPC must not reach the tagger: %v", err)
+	_, err = pb.NewAgentSecureClient(noCertConn).TaggerFetchEntity(context.Background(), &pb.FetchEntityRequest{
+		Id: &pb.EntityId{Prefix: "container_id", Uid: "nonexistent"},
+	})
+	require.Error(t, err, "the request would succeed without the client-certificate requirement")
 
 	// A client presenting the IPC certificate reaches the tagger.
 	certConn, err := grpc.NewClient(addr, grpc.WithTransportCredentials(credentials.NewTLS(ext.ipc.GetTLSClientConfig())))
