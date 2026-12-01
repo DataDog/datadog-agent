@@ -272,10 +272,8 @@ func TestClientCertIsRequired(t *testing.T) {
 	noCertConfig.Certificates = nil
 
 	// TLS client config that presents a certificate the IPC CA does not trust.
-	// GetClientCertificate is used instead of Certificates because the TLS client
-	// skips entries of Certificates that do not match the server's advertised CA
-	// list — with Certificates the foreign certificate would be silently dropped
-	// and this case would degenerate into the missing-certificate one.
+	// GetClientCertificate is needed because the TLS client skips Certificates
+	// entries that don't match the server's CA list.
 	foreignCert := generateSelfSignedCert(t)
 	foreignCertConfig := ipcComp.GetTLSClientConfig()
 	foreignCertConfig.Certificates = nil
@@ -293,10 +291,8 @@ func TestClientCertIsRequired(t *testing.T) {
 		return pbcore.NewStatusProviderClient(conn), conn
 	}
 
-	// Wait for the server to accept a fully authenticated RPC before the negative
-	// cases, so that their failures are attributable to the TLS handshake and not to
-	// a startup race: once this control RPC succeeds, any refusal happens at the
-	// handshake and the RPC never reaches the application layer.
+	// Make sure the server accepts an authenticated RPC before the negative
+	// cases, so their failures can only come from the TLS handshake.
 	readyClient, readyConn := newClient(ipcComp.GetTLSClientConfig(), ipcComp.GetAuthToken())
 	defer readyConn.Close()
 	require.EventuallyWithT(t, func(c *assert.CollectT) {
@@ -308,13 +304,9 @@ func TestClientCertIsRequired(t *testing.T) {
 		assert.NotNil(c, resp)
 	}, 5*time.Second, 100*time.Millisecond)
 
-	// rejectAtHandshake asserts that the RPC fails on the transport: the control
-	// RPC above proved the server is up, so the connection can only be refused at
-	// the TLS handshake, and the error can never be Unauthenticated — that code is
-	// produced by the application layer, which the rejected connection never
-	// reaches. The exact error shape varies with the race between the TLS alert and
-	// the connection reset, so only failure and its level are asserted, on several
-	// attempts to rule out a one-off transient error.
+	// rejectAtHandshake asserts the RPC fails on the transport: the server is up,
+	// so the error is never Unauthenticated. Error shapes vary, so only the
+	// failure and its level are asserted, over several attempts.
 	rejectAtHandshake := func(t *testing.T, client pbcore.StatusProviderClient) {
 		t.Helper()
 		for range 3 {
@@ -487,8 +479,7 @@ func TestCommandProviderStreamAuthSessionAndFrames(t *testing.T) {
 		return pbcore.NewRemoteCommandProviderClient(conn), conn
 	}
 
-	// Wait for the server to be registered and serving a valid client first, so the
-	// rejection below can only come from the TLS handshake and not a startup race.
+	// Make sure the server is live and registered before the rejection case below.
 	client, conn := newClient(ipcComp.GetAuthToken())
 	defer conn.Close()
 
@@ -506,8 +497,7 @@ func TestCommandProviderStreamAuthSessionAndFrames(t *testing.T) {
 
 	t.Run("rejects client without certificate", func(t *testing.T) {
 		// TLS config that trusts the server but presents no client certificate. The
-		// positive path above proved the server is live, so the failure can only be
-		// the handshake rejecting the client.
+		// server is live, so the failure can only be the handshake.
 		noCertConfig := ipcComp.GetTLSClientConfig()
 		noCertConfig.Certificates = nil
 		conn, err := grpc.NewClient(server.listener.Addr().String(), grpc.WithTransportCredentials(credentials.NewTLS(noCertConfig)), grpc.WithPerRPCCredentials(grpcutil.NewBearerTokenAuth(ipcComp.GetAuthToken())))
