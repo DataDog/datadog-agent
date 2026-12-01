@@ -50,3 +50,12 @@ func GetContainerFilterTags(tags []string) (string, string, string) {
 
 	return containerName, imageName, kubeNamespace
 }
+
+// GetWorkloadNameAndVersion returns the name and the version identifying a workload in its tags: the image name and
+// tag of a container, or the service and version of a cgroup that isn't a container.
+func GetWorkloadNameAndVersion(isContainer bool, tags []string) (string, string) {
+	if isContainer {
+		return GetTagValue("image_name", tags), GetTagValue("image_tag", tags)
+	}
+	return GetTagValue("service", tags), GetTagValue("version", tags)
+}

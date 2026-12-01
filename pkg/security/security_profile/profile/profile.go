@@ -837,15 +837,9 @@ func (p *Profile) GetWorkloadSelector() *cgroupModel.WorkloadSelector {
 	}
 
 	var selector cgroupModel.WorkloadSelector
-	var err error
-	if p.Metadata.ContainerID != "" {
-		imageTag := utils.GetTagValue("image_tag", p.tags)
-		selector, err = cgroupModel.NewWorkloadSelector(utils.GetTagValue("image_name", p.tags), imageTag)
-		if err != nil {
-			return nil
-		}
-	} else if p.Metadata.CGroupContext.CGroupID != "" {
-		selector, err = cgroupModel.NewWorkloadSelector(utils.GetTagValue("service", p.tags), utils.GetTagValue("version", p.tags))
+	if p.Metadata.ContainerID != "" || p.Metadata.CGroupContext.CGroupID != "" {
+		var err error
+		selector, err = cgroupModel.NewWorkloadSelector(utils.GetWorkloadNameAndVersion(p.Metadata.ContainerID != "", p.tags))
 		if err != nil {
 			return nil
 		}

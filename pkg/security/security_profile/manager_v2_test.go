@@ -2943,7 +2943,8 @@ func TestManagerV2_cooldownExpiryHeap(t *testing.T) {
 
 // wpEventImageTag returns the image tag of an event, with the latest fallback.
 func wpEventImageTag(event *model.Event) string {
-	imageTag, _ := eventImageTag(event)
+	// containers only: the image tag comes from the container tags of the event
+	imageTag, _ := (&ManagerV2{}).eventImageTag(event)
 	return imageTag
 }
 

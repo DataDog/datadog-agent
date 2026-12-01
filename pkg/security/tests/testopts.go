@@ -31,6 +31,7 @@ type testOpts struct {
 	workloadProfileStorageDir               string
 	workloadProfilePersistencePeriod        time.Duration
 	workloadProfileEventTypes               []string
+	workloadProfileCgroupPatterns           []string
 	workloadProfileDifferentiateArgs        bool
 	profilingStartupDelay                   time.Duration
 	profileReportingWaitPersistence         bool
