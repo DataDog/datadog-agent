@@ -951,34 +951,34 @@ func TestHoldsJSONKey(t *testing.T) {
 	}
 }
 
-func TestHintSetsShareHints(t *testing.T) {
-	// replacers of a hint set reuse each other's hint check, so they must have the same hints
+func TestHintSlotsShareHints(t *testing.T) {
+	// replacers of a hint slot reuse each other's hint answer, so they must have the same hints
 	hints := map[int][]string{}
 	for _, r := range DefaultScrubber.singleLineReplacers {
-		if r.hintSet == 0 {
+		if r.hintSlot == 0 {
 			continue
 		}
-		if prev, ok := hints[r.hintSet]; ok {
-			assert.Equal(t, prev, r.Hints, "hint set %d", r.hintSet)
+		if prev, ok := hints[r.hintSlot]; ok {
+			assert.Equal(t, prev, r.Hints, "hint slot %d", r.hintSlot)
 		}
-		hints[r.hintSet] = r.Hints
+		hints[r.hintSlot] = r.Hints
 	}
 	assert.NotEmpty(t, hints)
 }
 
-func TestHintSetsFit(t *testing.T) {
-	// A hint set at or above maxHintSets still scrubs right, but its replacers look for their hints one by one
+func TestHintSlotsFit(t *testing.T) {
+	// A hint slot at or above maxHintSlots still scrubs right, but its replacers look for their hints one by one
 	for _, r := range DefaultScrubber.singleLineReplacers {
-		assert.Less(t, r.hintSet, maxHintSets, "raise maxHintSets for hint set %d (hints %v)", r.hintSet, r.Hints)
+		assert.Less(t, r.hintSlot, maxHintSlots, "raise maxHintSlots for hint slot %d (hints %v)", r.hintSlot, r.Hints)
 	}
 }
 
-func TestHintSetCheckedAgainAfterAnotherReplacer(t *testing.T) {
-	// The first replacer of the set finds no hint, the second replacer adds one: the last replacer of the set has to
+func TestHintSlotCheckedAgainAfterAnotherReplacer(t *testing.T) {
+	// The first replacer of the slot finds no hint, the second replacer adds one: the last replacer of the slot has to
 	// check again
 	s := New()
 	keyRule := matchYAMLKeyEnding(`_?(token|jwt)`, []string{"token"}, []byte(`$1 "********"`))
-	keyRule.hintSet = 1
+	keyRule.hintSlot = 1
 	s.AddReplacer(SingleLine, keyRule)
 	s.AddReplacer(SingleLine, Replacer{Regex: regexp.MustCompile(`^X$`), Repl: []byte(`token: abc`)})
 	s.AddReplacer(SingleLine, keyRule)

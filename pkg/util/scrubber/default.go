@@ -413,14 +413,14 @@ func AddDefaultReplacers(scrubber *Scrubber) {
 	}
 	// The JSON forms of the key replacers come first, so that they mask a whole JSON value before another
 	// replacer rewrites a part of it, like the API key one adding quotes in an escaped JSON string. A key
-	// replacer and its JSON form share a hint set, so their hints are looked for once.
-	hintSet := 0
+	// replacer and its JSON form share a hint slot, so their hints are looked for once.
+	hintSlot := 0
 	for i, replacer := range singleLineReplacers {
 		if replacer.jsonKey != "" {
-			hintSet++
-			singleLineReplacers[i].hintSet = hintSet
+			hintSlot++
+			singleLineReplacers[i].hintSlot = hintSlot
 			jsonReplacer := matchJSONKey(replacer.jsonKey, replacer.Hints)
-			jsonReplacer.hintSet = hintSet
+			jsonReplacer.hintSlot = hintSlot
 			scrubber.AddReplacer(SingleLine, jsonReplacer)
 		}
 	}
