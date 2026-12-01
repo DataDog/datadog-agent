@@ -16,11 +16,12 @@ import (
 	"os"
 	"strings"
 	"time"
+
+	"github.com/DataDog/datadog-agent/comp/core/delegatedauth/common"
 )
 
 const (
 	audiencePrefix = "datadog/"
-	proofPrefix    = "oidc-"
 	maxTokenSize   = 64 * 1024
 )
 
@@ -44,7 +45,7 @@ func proof(tokenFile, orgUUID string, now time.Time) (string, error) {
 	if err := checkDatadogScoped(token, orgUUID, now); err != nil {
 		return "", err
 	}
-	return proofPrefix + token, nil
+	return common.OIDCProofPrefix + token, nil
 }
 
 func readToken(path string) (string, error) {
