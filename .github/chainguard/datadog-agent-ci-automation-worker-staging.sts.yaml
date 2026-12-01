@@ -4,14 +4,13 @@ issuer: https://vault.us1.ddbuild.staging.dog/v1/identity/oidc
 # ddtool auth whois --datacenter us1.ddbuild.staging.dog rapid-agent-devx-datadog-agent-ci-automation-worker --format json | jq -r .id
 subject: 0774ada1-797a-167d-e43a-216188fc6c42
 
+# Read-only: staging must not change the live repository
 permissions:
-  # Push the branches of revert PRs
-  contents: write
-  # Open and close revert PRs, request reviews on them
-  pull_requests: write
-  # Label revert PRs and comment on the PR that broke CI
-  issues: write
-  # Read check runs on the revert PR and the base branch
+  # Read commits and branches
+  contents: read
+  # Read pull requests, their reviews and labels
+  pull_requests: read
+  # Read check runs on pull requests and branches
   checks: read
-  # Read commit statuses on the revert PR and the base branch
+  # Read commit statuses on pull requests and branches
   statuses: read
