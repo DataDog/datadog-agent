@@ -173,8 +173,8 @@
       KJOB_JOB_ID=$(jq -er '.id // empty' outputs/submit.json 2>/dev/null || true)
       if [[ "${KJOB_MODE}" == "with-build" ]]; then KJOB_TRIGGER="${KJOB_BUILD_LABEL}"; else KJOB_TRIGGER="${KJOB_LABEL}"; fi
       [[ -s outputs/test_details.json ]] || echo '[]' > outputs/test_details.json
-      jq -n --arg commit "${CI_COMMIT_SHA}" --arg job_url "${CI_JOB_URL}" --arg label "${KJOB_TRIGGER}" --arg reason "${KJOB_NO_RESULT_REASON}" --slurpfile tests outputs/test_details.json \
-        '{commit: $commit, job_url: $job_url, label: $label, tests: $tests[0], no_result_reason: $reason}' > outputs/extra.json
+      jq -n --arg commit "${CI_COMMIT_SHA}" --arg job_url "${CI_JOB_URL}" --arg trigger "${KJOB_TRIGGER}" --arg reason "${KJOB_NO_RESULT_REASON}" --slurpfile tests outputs/test_details.json \
+        '{commit: $commit, job_url: $job_url, "label": $trigger, tests: $tests[0], no_result_reason: $reason}' > outputs/extra.json
       if [[ -n "${KJOB_JOB_ID}" ]]; then
         ./smp --team-name "${SMP_TEAM_NAME}" --aws-named-profile "${AWS_NAMED_PROFILE}" kjob report --job-id "${KJOB_JOB_ID}" --template-file test/regression/kjob/report_template.md.j2 --extra outputs/extra.json > outputs/report.md || true
       fi
