@@ -536,14 +536,14 @@ func collectCopyTruncateOutput(t *testing.T, outputChan <-chan *message.Message,
 	var got []string
 	deadline := time.NewTimer(timeout)
 	defer deadline.Stop()
-	ticker := time.NewTicker(10 * time.Millisecond)
-	defer ticker.Stop()
+	doneCh := oldTailer.Done()
 
-	for !oldTailer.IsFinished() || len(got) < wantCount {
+	for doneCh != nil || len(got) < wantCount {
 		select {
 		case msg := <-outputChan:
 			got = append(got, string(msg.GetContent()))
-		case <-ticker.C:
+		case <-doneCh:
+			doneCh = nil
 		case <-deadline.C:
 			require.Failf(t, "timed out waiting for old tailer to finish and post-truncation lines to arrive",
 				"oldTailerFinished=%v got=%v wantCount=%d", oldTailer.IsFinished(), got, wantCount)

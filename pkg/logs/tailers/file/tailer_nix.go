@@ -57,26 +57,26 @@ func (t *Tailer) setup(offset int64, whence int) error {
 	return nil
 }
 
-// read lets the tailer tail the content of a file
-// until it is closed or the tailer is stopped.
+// read lets the tailer tail the content of a file until it is closed or stopped.
+// readMu ensures no read starts after StopImmediatelyAfterFileRotation returns,
+// while any read that completed before the stop preserves its old-generation
+// bytes and remains bounded by stopForward() after closeTimeout.
 func (t *Tailer) read() (int, error) {
+	t.readMu.Lock()
 	if t.stopImmediately.Load() {
+		t.readMu.Unlock()
 		return 0, nil
 	}
 
-	// keep reading data from file
 	inBuf := make([]byte, 4096)
 	n, err := t.osFile.Read(inBuf)
+	t.readMu.Unlock()
 	if err != nil && err != io.EOF {
 		// an unexpected error occurred, stop the tailor
 		t.file.Source.Status().Error(err)
 		return 0, log.Error("Unexpected error occurred while reading file: ", err)
 	}
-	// Drop any read that finished after an immediate copytruncate stop so a late
-	// read at the pre-truncation offset cannot advance lastReadOffset or submit
-	// duplicate/partial lines. Bytes that passed this check before the stop were
-	// already read and remain bounded by stopForward() after closeTimeout.
-	if n == 0 || t.stopImmediately.Load() {
+	if n == 0 {
 		return 0, nil
 	}
 

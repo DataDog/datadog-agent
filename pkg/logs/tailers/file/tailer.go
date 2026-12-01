@@ -119,6 +119,8 @@ type Tailer struct {
 	didFileRotate *atomic.Bool
 	// stopImmediately is true when an in-place rotation cancelled further reads
 	stopImmediately *atomic.Bool
+	// readMu serializes Unix immediate stops with osFile.Read; it is released before decoder.InputChan().
+	readMu sync.Mutex
 	// cachedFileSize stores the file size from the last scan, used for rotation detection metrics
 	cachedFileSize *atomic.Int64
 
@@ -352,9 +354,11 @@ func (t *Tailer) StopAfterFileRotation() {
 // pre-truncation offset would emit mid-line fragments and duplicate lines once
 // new writes grow past that offset.
 func (t *Tailer) StopImmediatelyAfterFileRotation() {
+	t.readMu.Lock()
 	t.stopImmediately.Store(true)
 	t.didFileRotate.Store(true)
 	t.signalStop()
+	t.readMu.Unlock()
 	t.file.Source.RemoveInput(t.file.Path)
 	go func() {
 		timer := time.NewTimer(t.closeTimeout)
@@ -519,6 +523,11 @@ func (t *Tailer) buildTailerTags() []string {
 // the input file.
 func (t *Tailer) IsFinished() bool {
 	return t.isFinished.Load()
+}
+
+// Done returns a channel closed once the tailer has flushed all messages and exited.
+func (t *Tailer) Done() <-chan struct{} {
+	return t.done
 }
 
 // IsHandoffDrain reports whether this rotated tailer drains while a replacement

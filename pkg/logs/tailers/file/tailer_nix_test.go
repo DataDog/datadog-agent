@@ -12,10 +12,12 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/spf13/afero"
 	"github.com/stretchr/testify/require"
 	"go.uber.org/goleak"
 
@@ -269,13 +271,13 @@ func TestStopImmediatelyAfterFileRotation(t *testing.T) {
 // cleanup by closeTimeout and exits cleanly without leaking goroutines.
 func TestStopImmediatelyAfterFileRotationWhenStuck(t *testing.T) {
 	defer goleak.VerifyNone(t, goleak.IgnoreCurrent())
-
 	path := filepath.Join(t.TempDir(), "stuck.log")
-	var content string
+
+	var content strings.Builder
 	for i := range 8 {
-		content += fmt.Sprintf("line %d\n", i)
+		fmt.Fprintf(&content, "line %d\n", i)
 	}
-	require.NoError(t, os.WriteFile(path, []byte(content), 0o600))
+	require.NoError(t, os.WriteFile(path, []byte(content.String()), 0o600))
 
 	outputChan := make(chan *message.Message, 1)
 	source := sources.NewReplaceableSource(sources.NewLogSource("", &config.LogsConfig{
@@ -333,72 +335,232 @@ func (f *blockingReadFile) Read(p []byte) (int, error) {
 	return f.MockFile.Read(p)
 }
 
-// Late reads that finish after StopImmediatelyAfterFileRotation (or start after it)
-// must neither advance lastReadOffset nor forward bytes to the decoder.
-func TestStopImmediatelyDropsLateRead(t *testing.T) {
-	const path = "late-read.log"
-	source := sources.NewReplaceableSource(sources.NewLogSource("", &config.LogsConfig{
-		Type: config.FileType,
-		Path: path,
-	}))
-	info := status.NewInfoRegistry()
-	dec := decoder.NewDecoderFromSource(source, info)
-	// Keep dec unstarted so any accidental send to dec.InputChan() would block
-	// instead of silently succeeding.
-	tailer := NewTailer(&TailerOptions{
-		OutputChan:      make(chan *message.Message, 1),
-		File:            NewFile(path, source.UnderlyingSource(), false),
-		SleepDuration:   10 * time.Millisecond,
-		Decoder:         dec,
-		Info:            info,
-		CapacityMonitor: metrics.NewNoopPipelineMonitor("").GetCapacityMonitor("", ""),
-		Registry:        auditor.NewMockRegistry(),
-		FileOpener:      opener.NewMockFileOpener(),
-	})
-	tailer.closeTimeout = time.Second
-	blockingFile := &blockingReadFile{
-		MockFile: opener.NewMockFile(path, [][]byte{[]byte("stale-post-truncation-fragment\n")}),
-		started:  make(chan struct{}),
-		release:  make(chan struct{}),
-	}
-	tailer.osFile = blockingFile
+type signalingInputDecoder struct {
+	decoder.Decoder
+	inputRequested chan struct{}
+}
 
-	type readResult struct {
-		n   int
-		err error
-	}
-	readDone := make(chan readResult, 1)
-	go func() {
+func (d *signalingInputDecoder) InputChan() chan *message.Message {
+	close(d.inputRequested)
+	return d.Decoder.InputChan()
+}
+
+func TestStopImmediatelyLinearizesRead(t *testing.T) {
+	t.Run("in-flight read is preserved and later reads are blocked", func(t *testing.T) {
+		const path = "pre-stop-read.log"
+		const content = "pre-stop-generation-line\n"
+		source := sources.NewReplaceableSource(sources.NewLogSource("", &config.LogsConfig{
+			Type: config.FileType,
+			Path: path,
+		}))
+		info := status.NewInfoRegistry()
+		dec := decoder.NewDecoderFromSource(source, info)
+		tailer := NewTailer(&TailerOptions{
+			OutputChan:      make(chan *message.Message, 1),
+			File:            NewFile(path, source.UnderlyingSource(), false),
+			SleepDuration:   10 * time.Millisecond,
+			Decoder:         dec,
+			Info:            info,
+			CapacityMonitor: metrics.NewNoopPipelineMonitor("").GetCapacityMonitor("", ""),
+			Registry:        auditor.NewMockRegistry(),
+			FileOpener:      opener.NewMockFileOpener(),
+		})
+		tailer.closeTimeout = time.Second
+		t.Cleanup(func() { close(tailer.done) })
+		blockingFile := &blockingReadFile{
+			MockFile: opener.NewMockFile(path, [][]byte{[]byte(content)}),
+			started:  make(chan struct{}),
+			release:  make(chan struct{}),
+		}
+		tailer.osFile = blockingFile
+
+		type readResult struct {
+			n   int
+			err error
+		}
+		readDone := make(chan readResult, 1)
+		go func() {
+			n, err := tailer.read()
+			readDone <- readResult{n: n, err: err}
+		}()
+		select {
+		case <-blockingFile.started:
+		case <-time.After(time.Second):
+			t.Fatal("read() did not enter osFile.Read()")
+		}
+
+		inputReceived := make(chan *message.Message, 1)
+		go func() { inputReceived <- <-dec.InputChan() }()
+		stopStarted := make(chan struct{})
+		stopDone := make(chan struct{})
+		go func() {
+			close(stopStarted)
+			tailer.StopImmediatelyAfterFileRotation()
+			close(stopDone)
+		}()
+		<-stopStarted
+		select {
+		case <-stopDone:
+			t.Fatal("StopImmediatelyAfterFileRotation returned while osFile.Read was still in flight")
+		default:
+		}
+
+		close(blockingFile.release)
+		select {
+		case res := <-readDone:
+			require.NoError(t, res.err)
+			require.Equal(t, len(content), res.n)
+		case <-time.After(time.Second):
+			t.Fatal("read() did not finish after releasing osFile.Read()")
+		}
+		select {
+		case msg := <-inputReceived:
+			require.Equal(t, content, string(msg.GetContent()))
+		case <-time.After(time.Second):
+			t.Fatal("pre-stop read was not submitted to the decoder")
+		}
+		require.Equal(t, int64(len(content)), tailer.lastReadOffset.Load())
+		select {
+		case <-stopDone:
+		case <-time.After(time.Second):
+			t.Fatal("immediate stop did not return after the in-flight read completed")
+		}
+
 		n, err := tailer.read()
-		readDone <- readResult{n: n, err: err}
-	}()
+		require.NoError(t, err)
+		require.Zero(t, n)
+		require.Equal(t, int64(1), blockingFile.reads.Load())
+	})
 
-	// Wait until read() passed the pre-read check and entered osFile.Read().
-	select {
-	case <-blockingFile.started:
-	case <-time.After(time.Second):
-		t.Fatal("read() did not enter osFile.Read()")
+	t.Run("stop before read prevents osFile.Read", func(t *testing.T) {
+		const path = "stop-before-read.log"
+		source := sources.NewReplaceableSource(sources.NewLogSource("", &config.LogsConfig{
+			Type: config.FileType,
+			Path: path,
+		}))
+		info := status.NewInfoRegistry()
+		tailer := NewTailer(&TailerOptions{
+			OutputChan:      make(chan *message.Message, 1),
+			File:            NewFile(path, source.UnderlyingSource(), false),
+			SleepDuration:   10 * time.Millisecond,
+			Decoder:         decoder.NewDecoderFromSource(source, info),
+			Info:            info,
+			CapacityMonitor: metrics.NewNoopPipelineMonitor("").GetCapacityMonitor("", ""),
+			Registry:        auditor.NewMockRegistry(),
+			FileOpener:      opener.NewMockFileOpener(),
+		})
+		tailer.closeTimeout = time.Second
+		t.Cleanup(func() { close(tailer.done) })
+		blockingFile := &blockingReadFile{
+			MockFile: opener.NewMockFile(path, [][]byte{[]byte("must-not-read\n")}),
+			started:  make(chan struct{}),
+			release:  make(chan struct{}),
+		}
+		tailer.osFile = blockingFile
+
+		tailer.StopImmediatelyAfterFileRotation()
+		n, err := tailer.read()
+		require.NoError(t, err)
+		require.Zero(t, n)
+		require.Zero(t, tailer.lastReadOffset.Load())
+		require.Zero(t, blockingFile.reads.Load())
+	})
+
+	t.Run("stop does not hold read lock while decoder input is blocked", func(t *testing.T) {
+		const path = "input-gated-read.log"
+		const content = "pre-stop-generation-line\n"
+		source := sources.NewReplaceableSource(sources.NewLogSource("", &config.LogsConfig{
+			Type: config.FileType,
+			Path: path,
+		}))
+		info := status.NewInfoRegistry()
+		dec := decoder.NewDecoderFromSource(source, info)
+		gatedDecoder := &signalingInputDecoder{
+			Decoder:        dec,
+			inputRequested: make(chan struct{}),
+		}
+		tailer := NewTailer(&TailerOptions{
+			OutputChan:      make(chan *message.Message, 1),
+			File:            NewFile(path, source.UnderlyingSource(), false),
+			SleepDuration:   10 * time.Millisecond,
+			Decoder:         gatedDecoder,
+			Info:            info,
+			CapacityMonitor: metrics.NewNoopPipelineMonitor("").GetCapacityMonitor("", ""),
+			Registry:        auditor.NewMockRegistry(),
+			FileOpener:      opener.NewMockFileOpener(),
+		})
+		tailer.closeTimeout = time.Second
+		t.Cleanup(func() { close(tailer.done) })
+		tailer.osFile = opener.NewMockFile(path, [][]byte{[]byte(content)})
+
+		type readResult struct {
+			n   int
+			err error
+		}
+		readDone := make(chan readResult, 1)
+		go func() {
+			n, err := tailer.read()
+			readDone <- readResult{n: n, err: err}
+		}()
+		select {
+		case <-gatedDecoder.inputRequested:
+		case <-time.After(time.Second):
+			t.Fatal("read() did not reach the gated decoder input")
+		}
+		require.Equal(t, int64(len(content)), tailer.lastReadOffset.Load())
+
+		stopDone := make(chan struct{})
+		go func() {
+			tailer.StopImmediatelyAfterFileRotation()
+			close(stopDone)
+		}()
+		select {
+		case <-stopDone:
+		case <-time.After(2 * time.Second):
+			t.Fatal("immediate stop blocked on decoder.InputChan()")
+		}
+
+		select {
+		case msg := <-dec.InputChan():
+			require.Equal(t, content, string(msg.GetContent()))
+		case <-time.After(time.Second):
+			t.Fatal("pre-stop bytes were not accepted by the decoder after the stop")
+		}
+		select {
+		case res := <-readDone:
+			require.NoError(t, res.err)
+			require.Equal(t, len(content), res.n)
+		case <-time.After(time.Second):
+			t.Fatal("read() did not finish after decoder input was accepted")
+		}
+	})
+}
+
+type signalingFileOpener struct {
+	opener.FileOpener
+	chunkAccepted chan struct{}
+}
+
+func (o *signalingFileOpener) OpenLogFile(path string) (afero.File, error) {
+	f, err := o.FileOpener.OpenLogFile(path)
+	if err != nil {
+		return nil, err
 	}
+	return &signalingReadFile{File: f, chunkAccepted: o.chunkAccepted}, nil
+}
 
-	tailer.StopImmediatelyAfterFileRotation()
-	close(blockingFile.release)
+type signalingReadFile struct {
+	afero.File
+	chunkAccepted chan struct{}
+	reads         atomic.Int64
+}
 
-	select {
-	case res := <-readDone:
-		require.NoError(t, res.err)
-		require.Zero(t, res.n, "in-flight read finishing after immediate stop must be dropped")
-	case <-time.After(time.Second):
-		t.Fatal("read() blocked instead of dropping post-stop read")
+func (f *signalingReadFile) Read(p []byte) (int, error) {
+	n, err := f.File.Read(p)
+	if f.reads.Add(1) == 2 {
+		close(f.chunkAccepted)
 	}
-	require.Zero(t, tailer.lastReadOffset.Load(), "dropped late read must not advance lastReadOffset")
-
-	// A subsequent read() must return immediately at the pre-read guard without
-	// calling osFile.Read() again.
-	n, err := tailer.read()
-	require.NoError(t, err)
-	require.Zero(t, n)
-	require.Equal(t, int64(1), blockingFile.reads.Load())
-	close(tailer.done)
+	return n, err
 }
 
 // A chunk that already completed osFile.Read() before StopImmediatelyAfterFileRotation
@@ -416,6 +578,7 @@ func TestStopImmediatelyDeliversPreStopReadUnderBackpressure(t *testing.T) {
 		Path: path,
 	}))
 	info := status.NewInfoRegistry()
+	chunkAccepted := make(chan struct{})
 	tailer := NewTailer(&TailerOptions{
 		OutputChan:      outputChan,
 		File:            NewFile(path, source.UnderlyingSource(), false),
@@ -424,18 +587,21 @@ func TestStopImmediatelyDeliversPreStopReadUnderBackpressure(t *testing.T) {
 		Info:            info,
 		CapacityMonitor: metrics.NewNoopPipelineMonitor("").GetCapacityMonitor("", ""),
 		Registry:        auditor.NewMockRegistry(),
-		FileOpener:      opener.NewFileOpener(),
+		FileOpener: &signalingFileOpener{
+			FileOpener:    opener.NewFileOpener(),
+			chunkAccepted: chunkAccepted,
+		},
 	})
 	tailer.closeTimeout = 2 * time.Second
 	require.NoError(t, tailer.StartFromBeginning())
 
-	// Wait until the pre-stop read has completed while forwardMessages is blocked on outputChan.
-	require.Eventually(t, func() bool {
-		return tailer.lastReadOffset.Load() > 0
-	}, time.Second, time.Millisecond)
+	select {
+	case <-chunkAccepted:
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for the decoder to accept the pre-stop chunk")
+	}
 
 	tailer.StopImmediatelyAfterFileRotation()
-
 	var got []string
 	deadline := time.After(2 * time.Second)
 	for len(got) < 2 {
@@ -449,7 +615,7 @@ func TestStopImmediatelyDeliversPreStopReadUnderBackpressure(t *testing.T) {
 	require.Equal(t, []string{"pre-stop-1", "pre-stop-2"}, got)
 
 	select {
-	case <-tailer.done:
+	case <-tailer.Done():
 	case <-time.After(2 * time.Second):
 		t.Fatal("tailer did not finish after draining pre-stop messages")
 	}
