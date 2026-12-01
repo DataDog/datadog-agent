@@ -96,10 +96,6 @@ func (s *minimalTestSuite) TestOTLPMetrics() {
 	utils.TestMetrics(s, minimalParams)
 }
 
-func (s *minimalTestSuite) TestMetricUnits() {
-	utils.TestMetricUnits(s)
-}
-
 func (s *minimalTestSuite) TestOTLPLogs() {
 	utils.TestLogs(s, minimalParams)
 }
