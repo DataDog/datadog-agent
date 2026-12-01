@@ -14,6 +14,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"runtime"
 	"syscall"
 
 	"github.com/DataDog/datadog-agent/pkg/fleet/installer/packages/file"
@@ -62,7 +63,10 @@ func (d *Directories) WriteExperiment(ctx context.Context, operations Operations
 		return err
 	}
 
-	operations.FileOperations = append(buildOperationsFromLegacyInstaller(d.StablePath), operations.FileOperations...)
+	// macOS never had the legacy installer's managed/ layout, so there is nothing to migrate there.
+	if runtime.GOOS != "darwin" {
+		operations.FileOperations = append(buildOperationsFromLegacyInstaller(d.StablePath), operations.FileOperations...)
+	}
 
 	err = operations.Apply(ctx, d.ExperimentPath)
 	if err != nil {

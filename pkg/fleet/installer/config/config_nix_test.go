@@ -11,6 +11,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -162,7 +163,35 @@ func assertDeploymentID(t *testing.T, dirs *Directories, stableDeploymentID stri
 	assert.Equal(t, experimentDeploymentID, state.ExperimentDeploymentID)
 }
 
+// skipLegacyMigrationOnDarwin skips a test of the legacy layout migration, which macOS never runs.
+func skipLegacyMigrationOnDarwin(t *testing.T) {
+	t.Helper()
+	if runtime.GOOS == "darwin" {
+		t.Skip("macOS never had the legacy installer's managed/ layout")
+	}
+}
+
+// TestWriteExperimentSkipsTheLegacyMigrationOnDarwin pins that macOS never folds a managed/
+// layout into an experiment: on macOS that layout can only be one the Agent's account planted.
+func TestWriteExperimentSkipsTheLegacyMigrationOnDarwin(t *testing.T) {
+	if runtime.GOOS != "darwin" {
+		t.Skip("the legacy layout migration runs on Linux")
+	}
+	stableDirPath := t.TempDir()
+	require.NoError(t, os.MkdirAll(filepath.Join(stableDirPath, "managed", "datadog-agent"), 0755))
+	writeConfigV2(t, stableDirPath)
+
+	dirs := &Directories{
+		StablePath:     stableDirPath,
+		ExperimentPath: filepath.Join(t.TempDir(), "experiment"),
+	}
+	require.NoError(t, dirs.WriteExperiment(context.Background(), Operations{DeploymentID: "experiment-1"}))
+
+	assertConfigV2(t, dirs.ExperimentPath)
+}
+
 func TestConfigV2ToV3(t *testing.T) {
+	skipLegacyMigrationOnDarwin(t)
 	stableDirPath := t.TempDir()
 	stableManagedDirPath := filepath.Join(stableDirPath, "managed", "datadog-agent")
 	err := os.MkdirAll(stableManagedDirPath, 0755)
@@ -203,6 +232,7 @@ func TestConfigV2ToV3(t *testing.T) {
 }
 
 func TestConfigV2Rollback(t *testing.T) {
+	skipLegacyMigrationOnDarwin(t)
 	stableDirPath := t.TempDir()
 	stableManagedDirPath := filepath.Join(stableDirPath, "managed", "datadog-agent")
 	err := os.MkdirAll(stableManagedDirPath, 0755)
