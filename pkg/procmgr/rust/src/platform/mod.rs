@@ -197,22 +197,20 @@ fn check_startup_staging_dir(path: &Path) -> Result<(), &'static str> {
     }
 }
 
-/// `chmod u+w` for this process's tree, and `u+rwx` on directories so they can be listed. A
-/// mode 0555 copy is otherwise not removable.
+/// `chmod u+rwx` on every directory of this process's tree, so it can be listed and its entries
+/// unlinked. A mode 0555 copy is otherwise not removable. Files keep their mode: unlinking one
+/// needs access to its directory only, and a file hard-linked into the tree shares its inode
+/// with the original outside it.
 #[cfg(unix)]
 fn make_tree_removable(path: &Path) -> std::io::Result<()> {
     use std::os::unix::fs::PermissionsExt;
     let meta = std::fs::symlink_metadata(path)?;
-    if meta.file_type().is_symlink() {
-        return Ok(());
-    }
-    let mut perms = meta.permissions();
-    let owner_bits = if meta.is_dir() { 0o700 } else { 0o200 };
-    perms.set_mode(perms.mode() | owner_bits);
-    std::fs::set_permissions(path, perms)?;
     if !meta.is_dir() {
         return Ok(());
     }
+    let mut perms = meta.permissions();
+    perms.set_mode(perms.mode() | 0o700);
+    std::fs::set_permissions(path, perms)?;
     for entry in std::fs::read_dir(path)? {
         make_tree_removable(&entry?.path())?;
     }
@@ -297,6 +295,43 @@ mod startup_staging_tests {
         assert!(check_startup_staging_dir(Path::new("procmgr-processes.d.abcdef")).is_err());
         assert!(
             check_startup_staging_dir(&root.join("procmgr-processes.d.abcdef").join("..")).is_err()
+        );
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    /// Unlinking a file needs write and search access on its directory, not on the file. A file
+    /// hard-linked into the tree shares its inode with the original, so a chmod on it would change
+    /// the original too.
+    #[test]
+    fn removal_leaves_file_modes_and_hard_linked_files_alone() {
+        use std::os::unix::fs::{MetadataExt, PermissionsExt};
+        let root = std::env::temp_dir().join(format!(
+            "procmgr-staging-hardlink-test-{}",
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(&root).unwrap();
+        let outside = root.join("outside");
+        fs::write(&outside, b"x").unwrap();
+        fs::set_permissions(&outside, fs::Permissions::from_mode(0o444)).unwrap();
+
+        let ours = root.join(staging_name());
+        let nested = ours.join("services").join("custom");
+        fs::create_dir_all(&nested).unwrap();
+        fs::hard_link(&outside, nested.join("linked")).unwrap();
+        fs::write(nested.join("read-only"), b"x").unwrap();
+        fs::set_permissions(nested.join("read-only"), fs::Permissions::from_mode(0o444)).unwrap();
+        fs::set_permissions(&nested, fs::Permissions::from_mode(0o555)).unwrap();
+
+        let token = "01234567-89ab-cdef-0123-456789abcdef";
+        fs::write(ours.join(STAGING_TOKEN_FILE), format!("{token}\n")).unwrap();
+        remove_checked_staging_dir(&ours, token).unwrap();
+
+        assert!(!ours.exists(), "a read-only file must not block removal");
+        assert_eq!(
+            fs::metadata(&outside).unwrap().mode() & 0o7777,
+            0o444,
+            "the hard-linked original must keep its mode"
         );
         let _ = fs::remove_dir_all(&root);
     }
