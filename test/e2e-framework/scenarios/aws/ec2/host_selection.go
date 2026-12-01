@@ -98,7 +98,7 @@ func applyHostSelection(code []VMOption, o hostSelection) ([]VMOption, []string,
 			logs = append(logs, fmt.Sprintf("ignoring %s: the suite pins host OS %s", describeEnvOS(o), base))
 		}
 	} else {
-		base = os.UbuntuDefault
+		base = defaultHostOS
 		if o.descriptor != "" {
 			base, err = parseDescriptor(o.descriptor)
 			if err != nil {
@@ -367,5 +367,5 @@ func parseDescriptor(s string) (d os.Descriptor, err error) {
 			err = fmt.Errorf("%v", r)
 		}
 	}()
-	return os.DescriptorFromString(s, os.UbuntuDefault), nil
+	return os.DescriptorFromString(s, defaultHostOS), nil
 }
