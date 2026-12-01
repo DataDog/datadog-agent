@@ -11,6 +11,8 @@ import (
 	"testing"
 	"time"
 
+	utilTypes "github.com/DataDog/datadog-agent/pkg/collector/corechecks/cluster/orchestrator/util"
+
 	batchv1beta1 "k8s.io/api/batch/v1beta1"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -65,7 +67,7 @@ func TestCronJobV1Beta1Collector(t *testing.T) {
 		},
 	}
 
-	collector := NewCronJobV1Beta1Collector(processorstest.NewEmptyFakeTagger())
+	collector := MustBuiltinCollector(utilTypes.CronJobName, utilTypes.CronJobVersionV1Beta1, Dependencies{Tagger: processorstest.NewEmptyFakeTagger()})
 
 	config := CollectorTestConfig{
 		Resources:                  []runtime.Object{cronJob},

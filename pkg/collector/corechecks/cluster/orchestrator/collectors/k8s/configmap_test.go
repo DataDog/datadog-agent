@@ -10,7 +10,10 @@ package k8s
 import (
 	"testing"
 
+	utilTypes "github.com/DataDog/datadog-agent/pkg/collector/corechecks/cluster/orchestrator/util"
+
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 	"go.yaml.in/yaml/v3"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
@@ -62,7 +65,7 @@ func TestConfigMapCollector(t *testing.T) {
 		},
 	}
 
-	collector := NewConfigMapCollector()
+	collector := MustBuiltinCollector(utilTypes.ConfigMapName, utilTypes.ConfigMapVersion, Dependencies{})
 
 	config := CollectorTestConfig{
 		MetadataResources:          []runtime.Object{configMap, helmRelease},
@@ -75,8 +78,10 @@ func TestConfigMapCollector(t *testing.T) {
 			assert.Nil(t, result.Result.MetadataMessages[0])
 
 			// The transform trims objects before they are stored in the informer cache.
-			cached, err := collector.lister.Namespace("namespace").Get("configmap")
-			assert.NoError(t, err)
+			item, exists, err := collector.Informer().GetStore().GetByKey("namespace/configmap")
+			require.NoError(t, err)
+			require.True(t, exists)
+			cached := item.(*metav1.PartialObjectMetadata)
 			assert.Nil(t, cached.ManagedFields)
 			assert.Equal(t, "-", cached.Annotations[lastAppliedConfigAnnotation])
 			assert.Equal(t, "my-annotation", cached.Annotations["annotation"])

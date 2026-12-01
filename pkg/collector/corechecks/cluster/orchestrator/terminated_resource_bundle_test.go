@@ -12,6 +12,8 @@ import (
 	"testing"
 	"time"
 
+	utilTypes "github.com/DataDog/datadog-agent/pkg/collector/corechecks/cluster/orchestrator/util"
+
 	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/require"
 	appsv1 "k8s.io/api/apps/v1"
@@ -30,7 +32,6 @@ import (
 	"github.com/DataDog/datadog-agent/pkg/aggregator/mocksender"
 	"github.com/DataDog/datadog-agent/pkg/orchestrator"
 	orchcfg "github.com/DataDog/datadog-agent/pkg/orchestrator/config"
-	pkgorchestratormodel "github.com/DataDog/datadog-agent/pkg/orchestrator/model"
 )
 
 func TestToTypedSlice(t *testing.T) {
@@ -51,7 +52,7 @@ func TestToTypedSlice(t *testing.T) {
 				return toInterface(rs)
 			},
 			setupCollector: func(t *testing.T) collectors.K8sCollector {
-				return k8s.NewReplicaSetCollector(nil)
+				return k8s.MustBuiltinCollector(utilTypes.ReplicaSetName, utilTypes.ReplicaSetVersion, k8s.Dependencies{Tagger: nil})
 			},
 			expectedType: func(result interface{}) bool {
 				_, ok := result.([]*appsv1.ReplicaSet)
@@ -112,13 +113,7 @@ func TestToTypedSlice(t *testing.T) {
 				return toInterface(es)
 			},
 			setupCollector: func(t *testing.T) collectors.K8sCollector {
-				collector := k8s.GenericResource{
-					Group:    "discovery.k8s.io",
-					Name:     "endpointSlice",
-					Version:  "v1",
-					NodeType: pkgorchestratormodel.K8sEndpointSlice,
-				}.NewGenericCollector()
-				return collector
+				return k8s.MustBuiltinCollector("endpointslices", "v1", k8s.Dependencies{})
 			},
 			expectedType: func(result interface{}) bool {
 				_, ok := result.([]runtime.Object)

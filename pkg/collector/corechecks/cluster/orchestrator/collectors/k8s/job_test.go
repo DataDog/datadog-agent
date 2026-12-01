@@ -11,6 +11,8 @@ import (
 	"testing"
 	"time"
 
+	utilTypes "github.com/DataDog/datadog-agent/pkg/collector/corechecks/cluster/orchestrator/util"
+
 	batchv1 "k8s.io/api/batch/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
@@ -64,7 +66,7 @@ func TestJobCollector(t *testing.T) {
 		},
 	}
 
-	collector := NewJobCollector(processorstest.NewEmptyFakeTagger())
+	collector := MustBuiltinCollector(utilTypes.JobName, utilTypes.JobVersion, Dependencies{Tagger: processorstest.NewEmptyFakeTagger()})
 
 	config := CollectorTestConfig{
 		Resources:                  []runtime.Object{job},

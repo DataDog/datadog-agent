@@ -15,6 +15,8 @@ import (
 	"testing"
 	"testing/synctest"
 
+	utilTypes "github.com/DataDog/datadog-agent/pkg/collector/corechecks/cluster/orchestrator/util"
+
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	apiextensionsv1 "k8s.io/apiextensions-apiserver/pkg/apis/apiextensions/v1"
@@ -106,8 +108,8 @@ func TestImportBuiltinCollectors(t *testing.T) {
 		collectorDiscovery:  collectorDiscovery,
 		activatedCollectors: make(map[string]struct{}),
 		collectors: []collectors.K8sCollector{
-			k8s.NewUnassignedPodCollector(nil, nil, nil),
-			k8s.NewCRDCollector(),
+			k8s.MustBuiltinCollector(utilTypes.PodName, utilTypes.PodVersion, k8s.Dependencies{Config: nil, Store: nil, Tagger: nil}),
+			k8s.MustBuiltinCollector(utilTypes.CrdName, utilTypes.CrdVersion, k8s.Dependencies{}),
 		},
 		inventory: inventory.NewCollectorInventory(cfg, nil, nil),
 		runCfg: &collectors.CollectorRunConfig{
@@ -306,7 +308,7 @@ func TestGetDatadogCustomResourceCollectors(t *testing.T) {
 
 			cb.collectors = []collectors.K8sCollector{}
 			if testCase.hasCrdCollectors {
-				cb.collectors = []collectors.K8sCollector{k8s.NewCRDCollector()}
+				cb.collectors = []collectors.K8sCollector{k8s.MustBuiltinCollector(utilTypes.CrdName, utilTypes.CrdVersion, k8s.Dependencies{})}
 			}
 
 			crCollectors := cb.getBuiltinCustomResourceCollectors()
@@ -368,7 +370,7 @@ func TestGetTerminatedPodCollector(t *testing.T) {
 			}
 
 			if testCase.unassignedPod {
-				cb.collectors = []collectors.K8sCollector{k8s.NewUnassignedPodCollector(nil, nil, nil)}
+				cb.collectors = []collectors.K8sCollector{k8s.MustBuiltinCollector(utilTypes.PodName, utilTypes.PodVersion, k8s.Dependencies{Config: nil, Store: nil, Tagger: nil})}
 			}
 
 			collector := cb.getTerminatedPodCollector()
@@ -1203,9 +1205,9 @@ func TestCollectorBundleRefreshDiscovery(t *testing.T) {
 
 func TestCollectorBundleMergeCollectors(t *testing.T) {
 	var (
-		cronjobV1Beta1Collector = k8s.NewCronJobV1Beta1Collector(nil)
-		cronjobV1Collector      = k8s.NewCronJobV1Collector(nil)
-		jobCollector            = k8s.NewJobCollector(nil)
+		cronjobV1Beta1Collector = k8s.MustBuiltinCollector(utilTypes.CronJobName, utilTypes.CronJobVersionV1Beta1, k8s.Dependencies{Tagger: nil})
+		cronjobV1Collector      = k8s.MustBuiltinCollector(utilTypes.CronJobName, utilTypes.CronJobVersionV1, k8s.Dependencies{Tagger: nil})
+		jobCollector            = k8s.MustBuiltinCollector(utilTypes.JobName, utilTypes.JobVersion, k8s.Dependencies{Tagger: nil})
 	)
 
 	cases := []struct {
@@ -1251,7 +1253,7 @@ func TestCollectorBundleInitialize(t *testing.T) {
 	apiClient := &apiserver.APIClient{Cl: client, InformerCl: client}
 	stopCh := make(chan struct{})
 	cb := CollectorBundle{
-		collectors:            []collectors.K8sCollector{k8s.NewDeploymentCollector(nil)},
+		collectors:            []collectors.K8sCollector{k8s.MustBuiltinCollector(utilTypes.DeploymentName, utilTypes.DeploymentVersion, k8s.Dependencies{Tagger: nil})},
 		initializedCollectors: map[string]struct{}{},
 		runCfg: &collectors.CollectorRunConfig{
 			Config: &orchcfg.OrchestratorConfig{},
@@ -1283,7 +1285,7 @@ func TestCollectorBundleInitialize(t *testing.T) {
 
 	// A new selected collector after a discovery retry is initialized.
 
-	cb.collectors = append(cb.collectors, k8s.NewJobCollector(nil))
+	cb.collectors = append(cb.collectors, k8s.MustBuiltinCollector(utilTypes.JobName, utilTypes.JobVersion, k8s.Dependencies{Tagger: nil}))
 	cb.Initialize()
 
 	expectedInitializedCollectors = map[string]struct{}{
@@ -1468,7 +1470,7 @@ func TestCollectorBundleInitializeWatchesCRDs(t *testing.T) {
 		stopCh := make(chan struct{})
 
 		cb := CollectorBundle{
-			collectors:            []collectors.K8sCollector{k8s.NewCRDCollector()},
+			collectors:            []collectors.K8sCollector{k8s.MustBuiltinCollector(utilTypes.CrdName, utilTypes.CrdVersion, k8s.Dependencies{})},
 			collectedGroups:       map[string]struct{}{"datadoghq.com": {}},
 			extraSyncTimeout:      defaultExtraSyncTimeout,
 			initializedCollectors: map[string]struct{}{},

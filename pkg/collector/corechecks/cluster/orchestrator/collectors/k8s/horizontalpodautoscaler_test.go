@@ -10,6 +10,8 @@ package k8s
 import (
 	"testing"
 
+	utilTypes "github.com/DataDog/datadog-agent/pkg/collector/corechecks/cluster/orchestrator/util"
+
 	v2 "k8s.io/api/autoscaling/v2"
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/resource"
@@ -255,7 +257,7 @@ func TestHorizontalPodAutoscalerCollector(t *testing.T) {
 		},
 	}
 
-	collector := NewHorizontalPodAutoscalerCollector(processorstest.NewEmptyFakeTagger())
+	collector := MustBuiltinCollector(utilTypes.HpaName, utilTypes.HpaVersion, Dependencies{Tagger: processorstest.NewEmptyFakeTagger()})
 
 	config := CollectorTestConfig{
 		Resources:                  []runtime.Object{horizontalPodAutoscaler},

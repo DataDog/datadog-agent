@@ -10,6 +10,8 @@ package k8s
 import (
 	"testing"
 
+	utilTypes "github.com/DataDog/datadog-agent/pkg/collector/corechecks/cluster/orchestrator/util"
+
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -97,7 +99,7 @@ func TestPersistentVolumeCollector(t *testing.T) {
 		},
 	}
 
-	collector := NewPersistentVolumeCollector(processorstest.NewEmptyFakeTagger())
+	collector := MustBuiltinCollector(utilTypes.PersistentVolumeName, utilTypes.PersistentVolumeVersion, Dependencies{Tagger: processorstest.NewEmptyFakeTagger()})
 
 	config := CollectorTestConfig{
 		Resources:                  []runtime.Object{persistentVolume},

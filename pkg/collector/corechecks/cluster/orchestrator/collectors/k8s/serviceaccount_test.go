@@ -10,6 +10,8 @@ package k8s
 import (
 	"testing"
 
+	utilTypes "github.com/DataDog/datadog-agent/pkg/collector/corechecks/cluster/orchestrator/util"
+
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
@@ -50,7 +52,7 @@ func TestServiceAccountCollector(t *testing.T) {
 		},
 	}
 
-	collector := NewServiceAccountCollector(processorstest.NewEmptyFakeTagger())
+	collector := MustBuiltinCollector(utilTypes.ServiceAccountName, utilTypes.ServiceAccountVersion, Dependencies{Tagger: processorstest.NewEmptyFakeTagger()})
 
 	config := CollectorTestConfig{
 		Resources:                  []runtime.Object{serviceAccount},

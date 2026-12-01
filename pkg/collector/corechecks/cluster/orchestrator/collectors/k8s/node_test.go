@@ -11,6 +11,8 @@ import (
 	"testing"
 	"time"
 
+	utilTypes "github.com/DataDog/datadog-agent/pkg/collector/corechecks/cluster/orchestrator/util"
+
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -85,7 +87,7 @@ func TestNodeCollector(t *testing.T) {
 		},
 	}
 
-	collector := NewNodeCollector(processorstest.NewEmptyFakeTagger())
+	collector := MustBuiltinCollector(utilTypes.NodeName, utilTypes.NodeVersion, Dependencies{Tagger: processorstest.NewEmptyFakeTagger()})
 
 	config := CollectorTestConfig{
 		Resources:                  []runtime.Object{node},

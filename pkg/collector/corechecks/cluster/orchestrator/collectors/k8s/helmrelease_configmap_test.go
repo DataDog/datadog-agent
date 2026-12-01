@@ -10,12 +10,13 @@ package k8s
 import (
 	"testing"
 
+	utilTypes "github.com/DataDog/datadog-agent/pkg/collector/corechecks/cluster/orchestrator/util"
+
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.yaml.in/yaml/v3"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/apimachinery/pkg/labels"
 	"k8s.io/apimachinery/pkg/runtime"
 
 	model "github.com/DataDog/agent-payload/v5/process"
@@ -65,7 +66,7 @@ func TestHelmReleaseConfigMapCollector(t *testing.T) {
 	orchestrator.KubernetesResourceCache.Flush()
 	t.Cleanup(orchestrator.KubernetesResourceCache.Flush)
 
-	collector := NewHelmReleaseConfigMapCollector()
+	collector := MustBuiltinCollector(utilTypes.HelmReleaseConfigMapName, utilTypes.ConfigMapVersion, Dependencies{})
 
 	config := CollectorTestConfig{
 		Resources:                  []runtime.Object{helmRelease, otherConfigMap},
@@ -78,9 +79,9 @@ func TestHelmReleaseConfigMapCollector(t *testing.T) {
 			assert.Nil(t, result.Result.MetadataMessages[0])
 
 			// Only Helm ConfigMaps reach the informer cache, trimmed like regular ConfigMaps.
-			cached, err := collector.lister.List(labels.Everything())
-			require.NoError(t, err)
-			require.Len(t, cached, 1)
+			items := collector.Informer().GetStore().List()
+			require.Len(t, items, 1)
+			cached := []*corev1.ConfigMap{items[0].(*corev1.ConfigMap)}
 			assert.Equal(t, helmRelease.Data, cached[0].Data)
 			assert.Equal(t, helmRelease.BinaryData, cached[0].BinaryData)
 			assert.Nil(t, cached[0].ManagedFields)

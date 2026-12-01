@@ -143,3 +143,12 @@ func RunCollectorTest(t *testing.T, config CollectorTestConfig, collector collec
 func CreateTestTime() metav1.Time {
 	return metav1.NewTime(time.Date(2021, time.April, 16, 14, 30, 0, 0, time.UTC))
 }
+
+// MustBuiltinCollector builds the registry collector with the given name and version, and panics when it is unknown.
+func MustBuiltinCollector(name, version string, deps Dependencies) collectors.K8sCollector {
+	c, err := NewBuiltinCollector(name, version, deps)
+	if err != nil {
+		panic(err)
+	}
+	return c
+}

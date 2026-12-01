@@ -11,6 +11,10 @@ import (
 	"testing"
 	"time"
 
+	corev1 "k8s.io/api/core/v1"
+
+	utilTypes "github.com/DataDog/datadog-agent/pkg/collector/corechecks/cluster/orchestrator/util"
+
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.yaml.in/yaml/v3"
@@ -55,7 +59,7 @@ func newTestSecret() *metav1.PartialObjectMetadata {
 
 func TestSecretCollector(t *testing.T) {
 	secret := newTestSecret()
-	collector := NewSecretCollector()
+	collector := MustBuiltinCollector(utilTypes.SecretName, utilTypes.SecretVersion, Dependencies{})
 
 	config := CollectorTestConfig{
 		MetadataResources:          []runtime.Object{secret},
@@ -68,8 +72,10 @@ func TestSecretCollector(t *testing.T) {
 			assert.Nil(t, result.Result.MetadataMessages[0])
 
 			// The transform deletes sensitive annotations before objects are stored in the informer cache.
-			cached, err := collector.lister.Namespace("namespace").Get("secret")
+			item, exists, err := collector.Informer().GetStore().GetByKey("namespace/secret")
 			require.NoError(t, err)
+			require.True(t, exists)
+			cached := item.(*metav1.PartialObjectMetadata)
 			assert.Nil(t, cached.ManagedFields)
 			assert.NotContains(t, cached.Annotations, lastAppliedConfigAnnotation)
 			assert.Equal(t, "my-annotation", cached.Annotations["annotation"])
@@ -117,7 +123,7 @@ func TestSecretCollectorFailsClosed(t *testing.T) {
 	// Start the informer before the collector gets to set its transform.
 	stopCh := make(chan struct{})
 	defer close(stopCh)
-	informer := metadataInformerFactory.ForResource(secretGVR).Informer()
+	informer := metadataInformerFactory.ForResource(corev1.SchemeGroupVersion.WithResource(utilTypes.SecretName)).Informer()
 	metadataInformerFactory.Start(stopCh)
 	require.True(t, cache.WaitForCacheSync(stopCh, informer.HasSynced))
 
@@ -129,7 +135,7 @@ func TestSecretCollectorFailsClosed(t *testing.T) {
 		},
 	}
 
-	collector := NewSecretCollector()
+	collector := MustBuiltinCollector(utilTypes.SecretName, utilTypes.SecretVersion, Dependencies{})
 	collector.Init(rcfg)
 
 	result, err := collector.Run(rcfg)

@@ -11,6 +11,8 @@ import (
 	"testing"
 	"time"
 
+	utilTypes "github.com/DataDog/datadog-agent/pkg/collector/corechecks/cluster/orchestrator/util"
+
 	"github.com/stretchr/testify/assert"
 	"go.uber.org/atomic"
 	autoscaling "k8s.io/api/autoscaling/v1"
@@ -145,7 +147,7 @@ func TestVerticalPodAutoscalerCollector(t *testing.T) {
 		MsgGroupRef: atomic.NewInt32(0),
 	}
 
-	collector := NewVerticalPodAutoscalerCollector(processorstest.NewEmptyFakeTagger())
+	collector := MustBuiltinCollector(utilTypes.VpaName, utilTypes.VpaVersion, Dependencies{Tagger: processorstest.NewEmptyFakeTagger()})
 
 	collector.Init(runCfg)
 

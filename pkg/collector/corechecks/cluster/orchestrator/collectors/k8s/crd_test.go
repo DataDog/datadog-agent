@@ -11,6 +11,8 @@ import (
 	"testing"
 	"time"
 
+	utilTypes "github.com/DataDog/datadog-agent/pkg/collector/corechecks/cluster/orchestrator/util"
+
 	"github.com/stretchr/testify/assert"
 	"go.uber.org/atomic"
 	v1 "k8s.io/apiextensions-apiserver/pkg/apis/apiextensions/v1"
@@ -110,7 +112,7 @@ func TestCRDCollector(t *testing.T) {
 	}
 
 	// Create CRD collector
-	collector := NewCRDCollector()
+	collector := MustBuiltinCollector(utilTypes.CrdName, utilTypes.CrdVersion, Dependencies{})
 
 	// Initialize the collector
 	collector.Init(runCfg)

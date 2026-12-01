@@ -930,9 +930,9 @@ func (cb *CollectorBundle) isForbidden(gvr schema.GroupVersionResource) bool {
 func filterCRCollectorsByPermission(crCollectors []collectors.K8sCollector, isForbidden func(gvr schema.GroupVersionResource) bool) []collectors.K8sCollector {
 	filteredCollectors := make([]collectors.K8sCollector, 0, len(crCollectors))
 	for _, c := range crCollectors {
-		if cr, ok := c.(*k8s.CRCollector); ok {
-			if isForbidden(cr.GetGRV()) {
-				log.Infof("Skipping built-in collector due to insufficient permissions: %s", cr.GetGRV().String())
+		if cr, ok := c.(*k8s.Collector); ok {
+			if isForbidden(cr.GVR()) {
+				log.Infof("Skipping built-in collector due to insufficient permissions: %s", cr.GVR().String())
 				continue
 			}
 			filteredCollectors = append(filteredCollectors, c)
