@@ -2617,7 +2617,7 @@ func testPreexistingConnectionDirection(t *testing.T, check assert.TestingT) (mi
 	_, _ = r.ReadBytes(byte('\n'))
 
 	// Enable BPF-based system probe
-	lastProgID := lastProgramID(t)
+	lastProgID := lastProgramID()
 	tr, stopTracer := setupStoppableTracer(t, testConfig())
 	defer stopTracer()
 	// Write more data so that the tracer will notice the connection
@@ -2676,32 +2676,34 @@ func testPreexistingConnectionDirection(t *testing.T, check assert.TestingT) (mi
 }
 
 // lastProgramID returns the highest ID of the eBPF programs loaded now. Program IDs only increase,
-// so a program with a higher ID was loaded later.
-func lastProgramID(t *testing.T) ebpf.ProgramID {
-	var last, id ebpf.ProgramID
+// so a program with a higher ID was loaded later. It returns 0 when the kernel can't list programs
+// (before 4.13).
+func lastProgramID() ebpf.ProgramID {
+	var last ebpf.ProgramID
 	for {
-		var err error
-		id, err = ebpf.ProgramGetNextID(id)
-		if errors.Is(err, os.ErrNotExist) {
+		id, err := ebpf.ProgramGetNextID(last)
+		if err != nil {
 			return last
 		}
-		require.NoError(t, err)
 		last = id
 	}
 }
 
 // npmTracerRecursionMisses returns the recursion misses of the network tracer programs that have an ID
-// above after and are still loaded.
+// above after and are still loaded. It returns 0 when the kernel can't list programs (before 4.13) or
+// doesn't count recursion misses (before 5.12).
 func npmTracerRecursionMisses(t *testing.T, after ebpf.ProgramID) uint64 {
 	var misses uint64
 	id := after
 	for {
 		var err error
 		id, err = ebpf.ProgramGetNextID(id)
-		if errors.Is(err, os.ErrNotExist) {
+		if err != nil {
+			if !errors.Is(err, os.ErrNotExist) {
+				t.Logf("can't list eBPF programs to count recursion misses: %s", err)
+			}
 			return misses
 		}
-		require.NoError(t, err)
 
 		if module, err := ddebpf.GetModuleFromProgID(uint32(id)); err != nil || module != "npm_tracer" {
 			continue
@@ -2712,7 +2714,10 @@ func npmTracerRecursionMisses(t *testing.T, after ebpf.ProgramID) uint64 {
 		}
 		stats, err := prog.Stats()
 		prog.Close()
-		require.NoError(t, err)
+		if err != nil {
+			t.Logf("can't get the stats of eBPF program %d: %s", id, err)
+			continue
+		}
 		misses += stats.RecursionMisses
 	}
 }
