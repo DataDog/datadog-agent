@@ -9,6 +9,8 @@ package helpers
 
 import "os"
 
+// openArchive has no deadline: a stalled open(2) keeps the upload goroutine, then the descriptor, until the
+// filesystem responds, after SendTo has returned.
 func openArchive(path string) (*os.File, error) {
 	return os.Open(path)
 }

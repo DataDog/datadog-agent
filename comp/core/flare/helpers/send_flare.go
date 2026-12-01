@@ -85,7 +85,8 @@ func newFlareBody(reader *io.PipeReader, done <-chan struct{}, deadline time.Tim
 	return b
 }
 
-// closeAndWait bounds the wait because closing the pipe cannot interrupt a stalled read of the archive.
+// closeAndWait waits for the upload goroutine only until the attempt deadline (not at all once it has passed),
+// because closing the pipe cannot interrupt a stalled open or read of the archive.
 func (b *flareBody) closeAndWait() {
 	b.PipeReader.Close() //nolint:errcheck
 	timer := time.NewTimer(time.Until(b.deadline))
@@ -203,7 +204,8 @@ func readAndPostFlareFile(archivePath, caseID, email, hostname, url string, sour
 	// -1 here means 'unknown' and makes this a 'chunked' request. See https://github.com/golang/go/issues/18117
 	request.ContentLength = -1
 
-	// The transport may close the request body after Do returns, so release waits for the upload to close the archive.
+	// The transport may close the request body after Do returns, so release waits, up to the attempt deadline, for the
+	// upload to close the archive.
 	resp, err := client.Do(request)
 	if err != nil {
 		body.release()
