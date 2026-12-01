@@ -265,10 +265,16 @@ func TestKFiltersReport(t *testing.T) {
 			ApproverType: FlagApproverType,
 			Table:        "open_flags_approvers",
 			Sources: []KFilterSource{
-				{RuleID: "creat", Field: "open.flags", Value: unix.O_CREAT, Test: rules.ApproverTest{Op: rules.ApproverOpAnyBit, Value: unix.O_CREAT}},
-				{RuleID: "trunc", Field: "open.flags", Value: unix.O_TRUNC, Test: rules.ApproverTest{Op: rules.ApproverOpAnyBit, Value: unix.O_TRUNC}},
+				{RuleID: "creat", Field: "open.flags", Value: unix.O_CREAT, Test: rules.ApproverTest{Op: rules.ApproverOpAnyBit, Value: unix.O_CREAT, Details: map[string]interface{}{"names": "O_CREAT"}}},
+				{RuleID: "trunc", Field: "open.flags", Value: unix.O_TRUNC, Test: rules.ApproverTest{Op: rules.ApproverOpAnyBit, Value: unix.O_TRUNC, Details: map[string]interface{}{"names": "O_TRUNC"}}},
 			},
 		}, open.KFilters[0])
+	})
+
+	t.Run("open-flag-names", func(t *testing.T) {
+		// both access mode bits, without O_ACCMODE
+		test := bits{bits: unix.O_WRONLY | unix.O_RDWR | unix.O_TRUNC, names: namedBy[model.OpenFlagBits]()}.Report()
+		assert.Equal(t, map[string]interface{}{"names": "O_WRONLY | O_RDWR | O_TRUNC"}, test.Details)
 	})
 
 	t.Run("truncated-basename", func(t *testing.T) {
