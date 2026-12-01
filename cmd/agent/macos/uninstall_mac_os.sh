@@ -58,12 +58,9 @@ uninstall_without_installer() {
     # A configuration experiment's unit supervisor first: it would read the jobs going away as a
     # failure and load the stable jobs again.
     stop_unit_supervisor() {
-        # Its target goes first: a supervisor still in its SIGTERM grace then finds nothing to
-        # apply, and does not read the jobs going away below as an experiment failure.
-        $sudo_cmd rm -f /opt/datadog-packages/run/units-target
+        # A supervisor stopped by launchd returns at once, without acting on the jobs going away.
         $sudo_cmd launchctl bootout system/com.datadoghq.supervisor 2>/dev/null || true
         $sudo_cmd rm -f /Library/LaunchDaemons/com.datadoghq.supervisor.plist
-        $sudo_cmd rm -f /var/run/com.datadoghq.supervisor.busy
         # bootout returns before the job has left; wait for it, as for the installer daemons.
         attempts=0
         while [ $attempts -lt 30 ] && $sudo_cmd launchctl print system/com.datadoghq.supervisor >/dev/null 2>&1; do

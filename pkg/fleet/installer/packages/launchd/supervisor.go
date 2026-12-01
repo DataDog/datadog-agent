@@ -15,15 +15,11 @@ import (
 	"strings"
 	"syscall"
 	"time"
-
-	"golang.org/x/sys/unix"
-
-	"github.com/DataDog/datadog-agent/pkg/util/log"
 )
 
 // Deadline is a wall-clock bound on an experiment, persisted to disk so it survives a restart of
 // whichever process enforces it. It is the only coverage for an experiment that is alive but hung:
-// the ExitObserver sees exit, nothing else.
+// launchd reports a job that exits, nothing else.
 //
 // The root unit supervisor and the experiment hooks act on what this file says, so it is only trusted when
 // it and the directory holding it are owned by OwnerUID and writable by nobody else: a file another
@@ -35,9 +31,6 @@ type Deadline struct {
 	// which is what production uses; tests running unprivileged set their own uid.
 	OwnerUID int
 }
-
-// MaxDeadlineSize bounds what callers write to a state file kept beside the deadline (WriteRaw).
-const MaxDeadlineSize = 256
 
 // checkOwnership verifies that info, the result of an Lstat or an Fstat, belongs to the deadline's
 // owner and is writable by no one else.
@@ -96,13 +89,6 @@ func (d Deadline) readRaw() (string, error) {
 // loss can leave a partially written deadline.
 func (d Deadline) Write(window time.Duration) error {
 	return d.write(time.Now().Add(window).Format(time.RFC3339Nano))
-}
-
-// WriteRaw persists value in place of a deadline, with the same atomic write and ownership as
-// Write. It is for the other root-owned state files kept beside the deadline (the unit
-// supervisor's target and status), which share the deadline's trust rules.
-func (d Deadline) WriteRaw(value string) error {
-	return d.write(value)
 }
 
 func (d Deadline) write(deadline string) error {
@@ -173,102 +159,4 @@ func (d Deadline) Expired(maxSkew time.Duration) (bool, error) {
 		return true, nil
 	}
 	return false, nil
-}
-
-// ExitEvent is delivered when an observed process exits.
-type ExitEvent struct {
-	// Pid is the process that exited.
-	Pid int
-	// Status is the wait(2) status word delivered with the exit, or 0 for a pid that had
-	// already exited by the time it was armed (see ArmExitObserver).
-	Status int
-}
-
-// ExitObserver watches a fixed set of pids for exit via kqueue/EVFILT_PROC. It is one-shot per
-// pid and is never re-armed: nothing relaunches an unsupervised job, so a second exit of the
-// same pid cannot occur, and re-arming would only be useful for a job this package's whole
-// design makes terminal by construction.
-type ExitObserver struct {
-	kq int
-}
-
-// ArmExitObserver opens a kqueue and arms an EVFILT_PROC/NOTE_EXIT|NOTE_EXITSTATUS watch on every
-// given pid. The returned channel receives one ExitEvent per pid, including pids that had
-// already exited before they could be armed: ESRCH on arming is that pid's exit notification,
-// not an error to surface.
-//
-// Residual, unclosable risk: pid recycling between the caller reading the pid (e.g. via
-// JobSet.Statuses) and this function arming the filter. There is no way to close this window from
-// user space; it is accepted, not fixed.
-func ArmExitObserver(pids []int) (*ExitObserver, <-chan ExitEvent, error) {
-	kq, err := unix.Kqueue()
-	if err != nil {
-		return nil, nil, fmt.Errorf("could not open kqueue: %w", err)
-	}
-
-	events := make(chan ExitEvent, len(pids)+1)
-	var immediate []int
-	for _, pid := range pids {
-		var kev unix.Kevent_t
-		unix.SetKevent(&kev, pid, unix.EVFILT_PROC, unix.EV_ADD|unix.EV_ENABLE|unix.EV_ONESHOT)
-		kev.Fflags = unix.NOTE_EXIT | unix.NOTE_EXITSTATUS
-		if _, err := unix.Kevent(kq, []unix.Kevent_t{kev}, nil, nil); err != nil {
-			if errors.Is(err, unix.ESRCH) {
-				immediate = append(immediate, pid)
-				continue
-			}
-			unix.Close(kq)
-			return nil, nil, fmt.Errorf("could not arm exit observer for pid %d: %w", pid, err)
-		}
-	}
-	for _, pid := range immediate {
-		events <- ExitEvent{Pid: pid}
-	}
-
-	o := &ExitObserver{kq: kq}
-	// The goroutine gets its own copy of the descriptor: Disarm resets the field from another
-	// goroutine.
-	go watchExits(kq, events, len(pids)-len(immediate))
-	return o, events, nil
-}
-
-// watchExits blocks in kevent(2) until every armed, non-immediate pid has delivered its one-shot
-// event, then closes the channel. remaining is 0 when every pid was already dead at arm time.
-func watchExits(kq int, out chan ExitEvent, remaining int) {
-	defer close(out)
-	if remaining <= 0 {
-		return
-	}
-	buf := make([]unix.Kevent_t, remaining)
-	for remaining > 0 {
-		n, err := unix.Kevent(kq, nil, buf, nil)
-		if err != nil {
-			if errors.Is(err, unix.EINTR) {
-				continue
-			}
-			// EBADF: the kqueue was closed from under us via Disarm. Not an error worth
-			// surfacing -- the caller tore this down on purpose.
-			if !errors.Is(err, unix.EBADF) {
-				log.Errorf("exit observer: kevent wait failed: %v", err)
-			}
-			return
-		}
-		for i := 0; i < n; i++ {
-			out <- ExitEvent{Pid: int(buf[i].Ident), Status: int(buf[i].Data)}
-		}
-		remaining -= n
-	}
-}
-
-// Disarm closes the kqueue, ending the watch. Idempotent.
-func (o *ExitObserver) Disarm() error {
-	if o == nil || o.kq < 0 {
-		return nil
-	}
-	err := unix.Close(o.kq)
-	o.kq = -1
-	if err != nil {
-		return fmt.Errorf("could not close kqueue: %w", err)
-	}
-	return nil
 }

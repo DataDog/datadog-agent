@@ -11,12 +11,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"maps"
 	"os"
 	"path/filepath"
-	"slices"
 	"strings"
-	"sync/atomic"
 	"testing"
 	"time"
 
@@ -42,9 +39,6 @@ func stubDeadlinePath(t *testing.T) string {
 		configExperimentDeadlinePath = original
 		configExperimentStateOwner = originalOwner
 	})
-	originalPoll := stateWatchPoll
-	stateWatchPoll = 10 * time.Millisecond
-	t.Cleanup(func() { stateWatchPoll = originalPoll })
 	return path
 }
 
@@ -388,7 +382,9 @@ func TestRestoreStableRestoresEvenWhenRemovingTheExperimentFails(t *testing.T) {
 
 	err := configExperiment{jobs: agentJobSet()}.restoreStable(testHookContext(t))
 
-	require.Error(t, err)
+	// The hand-back is done: the leftover definition is logged, and the supervisor removes it again
+	// before it exits.
+	require.NoError(t, err)
 	for _, label := range agentJobs {
 		assert.Equal(t, 1, stableBootstraps(*calls)[label], "%s was not restored", label)
 	}
@@ -522,7 +518,12 @@ func TestStartConfigExperimentRestoresTheStableSetWhenStoppingItFails(t *testing
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "injected failure")
 	for _, label := range agentJobs {
-		assert.Equal(t, 1, stableBootstraps(*calls)[label], "%s was not restored", label)
+		want := 1
+		if "system/"+label == target {
+			// Its bootout failed, so it never stopped: it is left running, not restarted.
+			want = 0
+		}
+		assert.Equal(t, want, stableBootstraps(*calls)[label], "%s was not restored as expected", label)
 	}
 	for _, args := range *calls {
 		assert.False(t, args[0] == "bootstrap" && strings.Contains(args[len(args)-1], "-exp"), "the experiment set was started")
@@ -574,99 +575,39 @@ func stubConfigExperimentLock(t *testing.T) string {
 	return path
 }
 
-// TestWaitForInstallerLockSurvivesACorruptDatabase pins that the lock does not depend on the
-// database it guards: a failed experiment's stable jobs are restored even when packages.db cannot
-// be read.
-func TestWaitForInstallerLockSurvivesACorruptDatabase(t *testing.T) {
+// TestTryInstallerLockSurvivesACorruptDatabase pins that the lock does not depend on the database
+// it guards: the installer daemon is handed back even when packages.db cannot be read.
+func TestTryInstallerLockSurvivesACorruptDatabase(t *testing.T) {
 	path := stubConfigExperimentLock(t)
 	require.NoError(t, os.WriteFile(path, []byte("not a bbolt database"), 0o644))
 
-	lock, err := waitForInstallerLock(context.Background(), func() (bool, error) { return true, nil })
+	lock, err := tryInstallerLock()
 	require.NoError(t, err)
 	require.NotNil(t, lock)
-	require.NoError(t, lock.Close())
+	releaseInstallerLock(lock)
 }
 
-// TestWaitForInstallerLockWaitsForAnInstallerCommand pins that the lock is the one an installer
-// command holds through bbolt: it is taken only once the command's database is closed, and the
-// waiter checks meanwhile that it still has a reason to wait.
-func TestWaitForInstallerLockWaitsForAnInstallerCommand(t *testing.T) {
+// TestTryInstallerLockIsTheInstallerCommandsLock pins that the lock is the one an installer command
+// holds through bbolt: it is not taken while a command has the database open, and a command cannot
+// open the database while it is held.
+func TestTryInstallerLockIsTheInstallerCommandsLock(t *testing.T) {
 	path := stubConfigExperimentLock(t)
-	original := installerLockPoll
-	installerLockPoll = 20 * time.Millisecond
-	t.Cleanup(func() { installerLockPoll = original })
 	command, err := db.New(context.Background(), path)
 	require.NoError(t, err)
 
-	checked := make(chan struct{}, 1)
-	got := make(chan error, 1)
-	go func() {
-		lock, err := waitForInstallerLock(context.Background(), func() (bool, error) {
-			select {
-			case checked <- struct{}{}:
-			default:
-			}
-			return true, nil
-		})
-		if err == nil {
-			err = lock.Close()
-		}
-		got <- err
-	}()
-	select {
-	case <-checked:
-	case <-time.After(5 * time.Second):
-		t.Fatal("the waiter should check it is still wanted while the command runs")
-	}
-	select {
-	case err := <-got:
-		t.Fatalf("the lock was taken while the command held it: %v", err)
-	default:
-	}
-	require.NoError(t, command.Close())
-	select {
-	case err := <-got:
-		require.NoError(t, err)
-	case <-time.After(5 * time.Second):
-		t.Fatal("the lock should be taken once the command exits")
-	}
-
-	// And the other way round: a command waits while the lock is held.
-	lock, err := waitForInstallerLock(context.Background(), func() (bool, error) { return true, nil })
+	lock, err := tryInstallerLock()
 	require.NoError(t, err)
+	assert.Nil(t, lock, "the lock was taken while an installer command held it")
+	assert.True(t, installerCommandRunning())
+	require.NoError(t, command.Close())
+	assert.False(t, installerCommandRunning())
+
+	lock, err = tryInstallerLock()
+	require.NoError(t, err)
+	require.NotNil(t, lock)
 	_, err = db.New(context.Background(), path, db.WithTimeout(100*time.Millisecond))
 	assert.Error(t, err, "an installer command must not open the database while the lock is held")
-	require.NoError(t, lock.Close())
-}
-
-// TestWaitForInstallerCommandRechecksOnceItHasTheLock pins that a request the command waited for
-// withdrew before it exited is not acted on: the waiter checks it is still wanted once it has the
-// lock, not only while it waits.
-func TestWaitForInstallerCommandRechecksOnceItHasTheLock(t *testing.T) {
-	path := stubConfigExperimentLock(t)
-	original := installerLockPoll
-	// No check while waiting: only the one after the lock is taken can see the withdrawal.
-	installerLockPoll = time.Hour
-	t.Cleanup(func() { installerLockPoll = original })
-	command, err := db.New(context.Background(), path)
-	require.NoError(t, err)
-
-	var withdrawn atomic.Bool
-	got := make(chan bool, 1)
-	go func() {
-		ok, err := waitForInstallerCommand(context.Background(), func() (bool, error) { return !withdrawn.Load(), nil })
-		assert.NoError(t, err)
-		got <- ok
-	}()
-	// The command withdraws the request, then exits.
-	withdrawn.Store(true)
-	require.NoError(t, command.Close())
-	select {
-	case ok := <-got:
-		assert.False(t, ok, "a withdrawn request must not be acted on")
-	case <-time.After(5 * time.Second):
-		t.Fatal("the waiter should take the lock once the command exits")
-	}
+	releaseInstallerLock(lock)
 }
 
 // TestInstallerSwapsOutwaitTheDaemonsExitTimeOut pins that a bootout of the installer daemon waits
@@ -681,85 +622,5 @@ func TestInstallerSwapsOutwaitTheDaemonsExitTimeOut(t *testing.T) {
 
 	for _, jobs := range []launchd.JobSet{installerJobSet(), configExperimentJobSet()} {
 		assert.Greater(t, jobs.Client.BootoutSettleTimeout, 10*time.Second)
-	}
-}
-
-// stubLaunchdExited behaves like stubLaunchd, but reports every experiment job as running except
-// exitedLabel, which launchd reports as having exited with exitCode.
-func stubLaunchdExited(t *testing.T, exitedLabel string, exitCode int) {
-	t.Helper()
-
-	original := launchdClient
-	launchdClient = func() *launchd.Client {
-		client := launchd.NewClient(launchd.System)
-		client.BootoutSettlePollInterval = time.Millisecond
-		pid := 100
-		client.Runner = func(_ context.Context, _ string, args ...string) ([]byte, error) {
-			if len(args) == 0 || args[0] != "print" {
-				return nil, nil
-			}
-			target := args[len(args)-1]
-			if !strings.HasSuffix(target, "-exp") {
-				return []byte(notLoadedOutput), exitError(113)
-			}
-			if target == "system/"+exitedLabel+"-exp" {
-				return fmt.Appendf(nil, "\tstate = not running\n\tlast exit code = %d\n", exitCode), nil
-			}
-			pid++
-			return fmt.Appendf(nil, "\tstate = running\n\tpid = %d\n", pid), nil
-		}
-		return client
-	}
-	t.Cleanup(func() { launchdClient = original })
-}
-
-// TestResolveExperimentPidsReturnsAJobThatIsNotLoaded pins that an experiment job missing from the
-// domain is returned at once as exited, not waited on as one that is starting.
-func TestResolveExperimentPidsReturnsAJobThatIsNotLoaded(t *testing.T) {
-	stubJobDir(t)
-	original := launchdClient
-	launchdClient = func() *launchd.Client {
-		client := launchd.NewClient(launchd.System)
-		client.Runner = func(_ context.Context, _ string, args ...string) ([]byte, error) {
-			if args[len(args)-1] == "system/"+agentJob+"-exp" {
-				return []byte(notLoadedOutput), exitError(113)
-			}
-			return []byte("\tstate = running\n\tpid = 4242\n"), nil
-		}
-		return client
-	}
-	t.Cleanup(func() { launchdClient = original })
-
-	started := time.Now()
-	_, exited, err := resolveExperimentPids(context.Background(), launchd.JobSet{Labels: []string{agentJob}, Dir: launchdJobDir, Client: launchdClient()})
-	require.NoError(t, err)
-	require.NotNil(t, exited)
-	assert.Equal(t, agentJob+"-exp", exited.Label)
-	assert.False(t, exited.Loaded)
-	assert.Less(t, time.Since(started), startupPollTimeout, "a job that is not loaded is not waited on")
-}
-
-// TestResolveExperimentPidsFailsOnlyOnAFailedExit pins the pre-arm check: a clean exit launchd
-// recorded, as a job whose feature is off leaves, is tolerated, and a non-zero one is returned.
-func TestResolveExperimentPidsFailsOnlyOnAFailedExit(t *testing.T) {
-	for _, tc := range []struct {
-		exitCode int
-		fails    bool
-	}{{0, false}, {1, true}} {
-		t.Run(fmt.Sprintf("exit %d", tc.exitCode), func(t *testing.T) {
-			stubLaunchdExited(t, "com.datadoghq.sysprobe", tc.exitCode)
-			stubJobDir(t)
-
-			jobPIDs, exited, err := resolveExperimentPids(context.Background(), configExperimentJobSet())
-			require.NoError(t, err)
-			if tc.fails {
-				require.NotNil(t, exited)
-				assert.Equal(t, "com.datadoghq.sysprobe-exp", exited.Label)
-				return
-			}
-			assert.Nil(t, exited)
-			assert.Len(t, jobPIDs, len(configExperimentJobs)-1, "the rest of the set should still be resolved")
-			assert.NotContains(t, slices.Collect(maps.Values(jobPIDs)), "com.datadoghq.sysprobe")
-		})
 	}
 }

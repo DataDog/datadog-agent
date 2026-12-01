@@ -159,14 +159,13 @@ func stubInstallerState(t *testing.T) string {
 	return root
 }
 
-// stubExperimentState points a configuration experiment's state (its deadline, the unit
-// supervisor's target and status, and the deployed configuration) at temporary paths, and stops
-// no real helper process, so a hook test never acts on the host's own experiment.
+// stubExperimentState points a configuration experiment's state (its deadline and the deployed
+// configuration) at temporary paths, and stops no real helper process, so a hook test never acts on
+// the host's own experiment.
 func stubExperimentState(t *testing.T) {
 	t.Helper()
 
 	stubDeadlinePath(t)
-	stubUnitsState(t)
 	stubConfigExperimentDirs(t)
 	original := stopSurvivingHelpers
 	stopSurvivingHelpers = func(context.Context) error { return nil }

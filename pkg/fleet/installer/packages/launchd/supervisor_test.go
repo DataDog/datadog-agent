@@ -9,7 +9,6 @@ package launchd
 
 import (
 	"os"
-	"os/exec"
 	"path/filepath"
 	"testing"
 	"time"
@@ -155,65 +154,4 @@ func TestDeadlineExpiredCases(t *testing.T) {
 		require.NoError(t, err)
 		assert.True(t, expired)
 	})
-}
-
-// TestExitObserverDeliversAlreadyExitedPids covers ArmExitObserver's documented ESRCH-as-exit
-// behavior: a pid that has already exited by the time it is armed must still produce an
-// ExitEvent, not an error.
-func TestExitObserverDeliversAlreadyExitedPids(t *testing.T) {
-	cmd := exec.Command("/usr/bin/true")
-	require.NoError(t, cmd.Start())
-	require.NoError(t, cmd.Wait())
-
-	observer, events, err := ArmExitObserver([]int{cmd.Process.Pid})
-	require.NoError(t, err)
-	defer observer.Disarm()
-
-	select {
-	case ev := <-events:
-		assert.Equal(t, cmd.Process.Pid, ev.Pid)
-	case <-time.After(5 * time.Second):
-		t.Fatal("timed out waiting for the already-exited pid's event")
-	}
-}
-
-// TestExitObserverDeliversLiveExit covers the ordinary path: a process armed while still running,
-// observed exiting via kqueue/EVFILT_PROC.
-func TestExitObserverDeliversLiveExit(t *testing.T) {
-	cmd := exec.Command("/bin/sleep", "0.2")
-	require.NoError(t, cmd.Start())
-
-	observer, events, err := ArmExitObserver([]int{cmd.Process.Pid})
-	require.NoError(t, err)
-	defer observer.Disarm()
-
-	select {
-	case ev := <-events:
-		assert.Equal(t, cmd.Process.Pid, ev.Pid)
-	case <-time.After(5 * time.Second):
-		t.Fatal("timed out waiting for the live process's exit event")
-	}
-	_ = cmd.Wait()
-}
-
-func TestExitObserverDisarmIsIdempotent(t *testing.T) {
-	observer, _, err := ArmExitObserver(nil)
-	require.NoError(t, err)
-	require.NoError(t, observer.Disarm())
-	require.NoError(t, observer.Disarm())
-}
-
-// TestDeadlineWriteRaw pins the raw writer the supervisor's state files use: the value comes back
-// exactly, and a following Write replaces it.
-func TestDeadlineWriteRaw(t *testing.T) {
-	d := testDeadline(t)
-	require.NoError(t, d.WriteRaw("experiment 42"))
-	current, err := d.Read()
-	require.NoError(t, err)
-	assert.Equal(t, "experiment 42", current)
-
-	require.NoError(t, d.Write(time.Hour))
-	current, err = d.Read()
-	require.NoError(t, err)
-	assert.NotEqual(t, "experiment 42", current)
 }

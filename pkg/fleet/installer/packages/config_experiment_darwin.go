@@ -45,9 +45,8 @@ var configExperimentRestoreBackoff = 2 * time.Second
 // var, not a constant, so tests can point it at a temporary file instead of the real, root-owned
 // directory — the same indirection launchdJobDir uses for job definitions.
 //
-// The unit supervisor and the experiment hooks act on this file and on the supervisor's state files
-// beside it, so they live in a directory only root may write to (paths.ConfigExperimentStatePath),
-// never in the Agent's run directory.
+// The unit supervisor and the experiment hooks act on this file, so it lives in a directory only
+// root may write to (paths.ConfigExperimentStatePath), never in the Agent's run directory.
 var configExperimentDeadlinePath = filepath.Join(paths.ConfigExperimentStatePath, "experiment-deadline")
 
 // configExperimentStateOwner is the uid the deadline file and its directory must belong to before
@@ -60,9 +59,9 @@ func experimentDeadline() launchd.Deadline {
 }
 
 // configExperimentLockPath is the installer's package database. Every installer command holds its
-// exclusive file lock for its whole run, hooks included, so the unit supervisor waits on it before
-// it swaps the installer daemon (waitForInstallerCommand). A package-level var for the same reason
-// as configExperimentDeadlinePath: tests point it at a temporary file.
+// exclusive file lock for its whole run, hooks included, so the unit supervisor takes it before it
+// swaps the installer daemon (tryInstallerLock). A package-level var for the same reason as
+// configExperimentDeadlinePath: tests point it at a temporary file.
 var configExperimentLockPath = filepath.Join(paths.PackagesPath, "packages.db")
 
 // configExperimentDirs are the Agent's stable and experiment configuration directories, the same
@@ -81,17 +80,12 @@ func discardExperimentConfig(ctx context.Context) error {
 	return nil
 }
 
-// configExperiment swaps a set of launchd jobs between their stable and experiment variants. Only
-// the unit supervisor drives it: it runs outside both installer daemon jobs, so the set may include
-// the installer daemon (see installerJob).
+// configExperiment swaps a set of launchd jobs between their stable and experiment variants: the
+// Agent jobs, which the start hook hands over and the unit supervisor hands back. The installer
+// daemon is never in the set: only the supervisor, outside both daemon jobs, swaps it (see
+// installerJob).
 type configExperiment struct {
 	jobs launchd.JobSet
-	// keepRunningStable makes a hand-back leave alone a label that is already on its stable job,
-	// instead of restarting it (restoreStableJobs). A stop sets it: after a reboot mid-experiment,
-	// or after the experiment failed on the host, the stable jobs already run on the configuration
-	// the stop goes back to. A promote does not, since the stable jobs have to be restarted to read
-	// the promoted configuration.
-	keepRunningStable bool
 }
 
 // errRollbackFailed marks a start whose rollback could not restore every stable job either.
@@ -133,8 +127,11 @@ func (e configExperiment) restoreStable(ctx context.Context) error {
 		return err
 	}
 	// A leftover experiment definition is not loaded at boot, so failing to remove one does not
-	// stop the stable set from being restored; it is still reported, but the hand-back is done.
-	return e.jobs.Remove(launchd.Experiment)
+	// undo the hand-back: it is logged, and the supervisor removes it again before it exits.
+	if err := e.jobs.Remove(launchd.Experiment); err != nil {
+		log.Warnf("could not remove the experiment job definitions: %v", err)
+	}
+	return nil
 }
 
 // ensureProcmgr makes sure the process manager is running on its stable job once an experiment
@@ -168,75 +165,34 @@ func ensureProcmgr(ctx context.Context, restart bool) {
 	}
 }
 
-// waitForInstallerCommand waits for any installer command holding the installer's lock to exit,
-// for as long as stillWanted reports true. The lock is released before it returns: it is only taken
-// to know that no command is running, and the installer daemon must be free to finish the request
-// that command was part of -- it reads the package states through another command that takes the
-// same lock.
-func waitForInstallerCommand(ctx context.Context, stillWanted func() (bool, error)) (bool, error) {
-	lock, err := waitForInstallerLock(ctx, stillWanted)
-	if err != nil || lock == nil {
-		return false, err
-	}
-	// The command just waited for may have withdrawn this very request before it exited.
-	wanted, err := stillWanted()
-	if err := lock.Close(); err != nil {
-		log.Warnf("could not release the installer lock: %v", err)
-	}
-	if err != nil || !wanted {
-		return false, err
-	}
-	return true, nil
-}
-
 // errInstallerLock wraps every failure to take the installer's lock.
 var errInstallerLock = errors.New("could not take the installer lock")
 
-// installerLockPoll is how often a waiter for the installer's lock checks that it still has a
-// reason to wait. A var so tests can shorten it.
-var installerLockPoll = time.Minute
-
-// installerLockRetry is how often waitForInstallerLock tries the lock again, as bbolt does.
-const installerLockRetry = 50 * time.Millisecond
-
-// waitForInstallerLock takes the installer's lock, waiting for any installer command that holds
-// it, and checks stillWanted every installerLockPoll while it waits. It returns nil, with no error,
-// once stillWanted reports false.
+// tryInstallerLock takes the installer's lock if no installer command holds it, and returns nil,
+// with no error, if one does. Closing the returned file releases it (releaseInstallerLock).
 //
 // The lock is the exclusive flock bbolt holds on packages.db for as long as an installer command has
 // the database open. It is taken directly, without opening the database, so a corrupt database or
-// a full disk does not keep the stable jobs from being restored. Closing the returned file releases
-// it.
-func waitForInstallerLock(ctx context.Context, stillWanted func() (bool, error)) (*os.File, error) {
+// a full disk does not keep the supervisor from handing the installer daemon back.
+func tryInstallerLock() (*os.File, error) {
 	f, err := os.OpenFile(configExperimentLockPath, os.O_RDONLY|os.O_CREATE, 0o644)
 	if err != nil {
 		return nil, fmt.Errorf("%w: %w", errInstallerLock, err)
 	}
-	nextCheck := time.Now().Add(installerLockPoll)
-	for {
-		err := unix.Flock(int(f.Fd()), unix.LOCK_EX|unix.LOCK_NB)
-		if err == nil {
-			return f, nil
+	if err := unix.Flock(int(f.Fd()), unix.LOCK_EX|unix.LOCK_NB); err != nil {
+		f.Close()
+		if errors.Is(err, unix.EWOULDBLOCK) {
+			return nil, nil
 		}
-		if !errors.Is(err, unix.EWOULDBLOCK) {
-			f.Close()
-			return nil, fmt.Errorf("%w: %w", errInstallerLock, err)
-		}
-		if time.Now().After(nextCheck) {
-			wanted, err := stillWanted()
-			if err != nil || !wanted {
-				f.Close()
-				return nil, err
-			}
-			log.Infof("still waiting for a running installer command")
-			nextCheck = time.Now().Add(installerLockPoll)
-		}
-		select {
-		case <-ctx.Done():
-			f.Close()
-			return nil, ctx.Err()
-		case <-time.After(installerLockRetry):
-		}
+		return nil, fmt.Errorf("%w: %w", errInstallerLock, err)
+	}
+	return f, nil
+}
+
+// releaseInstallerLock releases a lock tryInstallerLock took.
+func releaseInstallerLock(lock *os.File) {
+	if err := lock.Close(); err != nil {
+		log.Warnf("could not release the installer lock: %v", err)
 	}
 }
 
@@ -249,11 +205,13 @@ func waitForInstallerLock(ctx context.Context, stillWanted func() (bool, error))
 // retries are exhausted, or ctx is cancelled between attempts, the error is reported. Callers that
 // must see the restore through pass a context without cancellation.
 //
-// The stable definitions are only written when the one on disk differs: they never change during
-// an experiment, so a restore normally writes nothing and still works on a full disk.
+// The stable definitions are not written: an experiment only unloads the stable jobs, so a restore
+// writes nothing and still works on a full disk.
 //
-// With keepRunningStable, a label whose stable job is loaded and whose experiment job is not is
-// already handed back, and is left alone (onStableJob).
+// A label whose stable job is loaded and whose experiment job is not is already handed back, and is
+// left alone (onStableJob): a retry, or a supervisor relaunched mid-restore, never restarts a
+// stable job that already came back. A promote needs no restart either: the experiment start
+// unloaded the stable Agent jobs, so they come back on the promoted configuration.
 func (e configExperiment) restoreStableJobs(ctx context.Context) error {
 	pending := e.jobs.Labels
 	var errs []error
@@ -271,11 +229,9 @@ func (e configExperiment) restoreStableJobs(ctx context.Context) error {
 		var failed []string
 		errs = nil
 		for _, label := range pending {
-			if e.keepRunningStable {
-				// A label launchctl cannot tell about is handed back as usual.
-				if onStable, err := e.onStableJob(ctx, label); err == nil && onStable {
-					continue
-				}
+			// A label launchctl cannot tell about is handed back as usual.
+			if onStable, err := e.onStableJob(ctx, label); err == nil && onStable {
+				continue
 			}
 			if err := e.jobs.Swap(ctx, label, launchd.Experiment, launchd.Stable); err != nil {
 				failed = append(failed, label)

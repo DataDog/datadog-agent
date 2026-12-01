@@ -8,15 +8,22 @@
 package packages
 
 import (
+	"context"
 	"fmt"
 
 	"github.com/DataDog/datadog-agent/pkg/fleet/installer/packages/launchd"
+	"github.com/DataDog/datadog-agent/pkg/util/log"
 )
 
 // launchdAgentService manages the Agent's launchd jobs for a configuration experiment. It mirrors
 // the Linux datadogAgentService's experiment methods (datadog_agent_linux.go), so the darwin
-// configuration-experiment hooks read like the Linux ones; where Linux asks systemd to start or
-// stop a unit, it asks the unit supervisor (unit_supervisor_darwin.go) for a target.
+// configuration-experiment hooks read like the Linux ones.
+//
+// The deadline (experimentDeadline) is what the hooks and the unit supervisor share, as the unit
+// files are on Linux: it exists from a start until a stop or a promote, and the supervisor
+// (unit_supervisor_darwin.go) brings the stable jobs back whenever it is gone. Removing it is
+// always a hook's last change, so the supervisor never acts on an experiment halfway through being
+// stopped or promoted.
 //
 // Keep the method set and the hook bodies in step with Linux:
 //   - WriteExperiment  datadog_agent_linux.go WriteExperiment
@@ -29,29 +36,51 @@ type launchdAgentService struct{}
 // agentService is the darwin counterpart of the Linux agentService.
 var agentService = launchdAgentService{}
 
-// WriteExperiment writes the experiment job definitions, the installer daemon's included.
+// WriteExperiment writes the deadline, then the experiment job definitions, the installer daemon's
+// included. The deadline goes first: a supervisor that the definitions start (KeepAlive PathState)
+// then finds an experiment being started, rather than none, and waits for it.
 func (launchdAgentService) WriteExperiment(_ HookContext) error {
+	if err := experimentDeadline().Write(configExperimentDeadlineWindow); err != nil {
+		return fmt.Errorf("could not write the experiment deadline: %w", err)
+	}
 	if err := configExperimentJobSet().Write(launchd.Experiment); err != nil {
 		return fmt.Errorf("could not write the experiment job definitions: %w", err)
 	}
 	return nil
 }
 
-// StartExperiment starts the experiment jobs, which stops the stable ones. A start that fails asks
-// the supervisor for the stable jobs instead (withdrawUnitsRequest): the hook then discards the
-// experiment configuration, and a supervisor still working on the start must not go on with it.
-func (launchdAgentService) StartExperiment(ctx HookContext) error {
-	err := requestUnits(ctx, unitsTargetExperiment)
-	if err != nil {
-		withdrawUnitsRequest(ctx)
+// StartExperiment starts the unit supervisor, then hands the Agent jobs over to their experiment
+// variants (Conflicts), and waits for the experiment Agent to run. The supervisor replaces the
+// installer daemon once the command running this hook has exited.
+//
+// A start that fails ends the experiment: the Agent jobs were put back already (configExperiment
+// Start), and removing the deadline has the supervisor clear what is left. If they could not all be
+// put back, the supervisor keeps restoring them.
+func (launchdAgentService) StartExperiment(ctx HookContext) (err error) {
+	defer func() {
+		if err == nil {
+			return
+		}
+		if clearErr := experimentDeadline().Clear(); clearErr != nil {
+			log.Errorf("could not clear the experiment deadline after a failed start: %v", clearErr)
+		}
+		if ensureErr := ensureUnitSupervisor(context.WithoutCancel(ctx)); ensureErr != nil {
+			log.Errorf("could not start the unit supervisor after a failed start: %v", ensureErr)
+		}
+	}()
+	if err := ensureUnitSupervisor(ctx); err != nil {
+		return err
 	}
-	return err
+	if err := (configExperiment{jobs: agentJobSet()}).Start(ctx); err != nil {
+		return fmt.Errorf("could not start the experiment jobs: %w", err)
+	}
+	return waitForJobRunning(ctx, agentJob+string(launchd.Experiment), unitsStartTimeout, true)
 }
 
-// StopExperiment stops the experiment jobs, which starts the stable ones again. Stable jobs that
-// already run are left alone.
+// StopExperiment ends the experiment: the supervisor sees its deadline gone, and starts the stable
+// jobs. It waits for the stable Agent, so a stop that does not bring it back fails.
 func (launchdAgentService) StopExperiment(ctx HookContext) error {
-	return requestUnits(ctx, unitsTargetStable)
+	return endExperiment(ctx)
 }
 
 // RemoveExperiment removes the Agent's experiment job definitions. The installer daemon's is
@@ -60,8 +89,43 @@ func (launchdAgentService) RemoveExperiment(_ HookContext) error {
 	return agentJobSet().Remove(launchd.Experiment)
 }
 
-// RestartStable restarts the stable jobs, so they read the stable configuration -- the promoted
-// one, after a promote -- and stops the experiment jobs.
+// RestartStable has the stable jobs read the promoted configuration, and stops the experiment ones.
+//
+// While the experiment runs, its end does it: the stable Agent jobs were stopped when it started,
+// so the supervisor starts them on the promoted configuration, and the stable installer daemon with
+// them. The process manager runs throughout, on its stable job, so it is restarted here.
+//
+// An experiment that already ended on the host left the stable Agent jobs running on the
+// configuration from before the promote: they are restarted. The installer daemon, which runs this
+// hook, keeps the configuration it read at start until it next starts.
 func (launchdAgentService) RestartStable(ctx HookContext) error {
-	return requestUnits(ctx, unitsTargetRestartStable)
+	ensureProcmgr(ctx, true)
+	deadline, err := experimentDeadline().Read()
+	if err == nil && deadline != "" {
+		return endExperiment(ctx)
+	}
+	client := launchdClient()
+	for _, label := range agentJobs {
+		// A stable job that is not loaded runs nothing on the old configuration; the supervisor or
+		// the next install loads it.
+		if loaded, err := client.Loaded(ctx, label); err != nil || !loaded {
+			continue
+		}
+		if err := client.Kickstart(ctx, label, true); err != nil {
+			return fmt.Errorf("could not restart %s on the promoted configuration: %w", label, err)
+		}
+	}
+	return nil
+}
+
+// endExperiment removes the deadline, makes sure the supervisor runs to act on it, and waits for
+// the stable Agent.
+func endExperiment(ctx HookContext) error {
+	if err := experimentDeadline().Clear(); err != nil {
+		return fmt.Errorf("could not clear the experiment deadline: %w", err)
+	}
+	if err := ensureUnitSupervisor(ctx); err != nil {
+		return err
+	}
+	return waitForJobRunning(ctx, agentJob, unitsStopTimeout, false)
 }

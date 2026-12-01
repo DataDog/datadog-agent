@@ -296,9 +296,9 @@ func TestLaunchdInstallerJob(t *testing.T) {
 }
 
 // TestLaunchdUnitSupervisorJob pins the configuration experiment's unit supervisor job: it runs the
-// installer's superviseUnits package command as root, never starts at load, is relaunched by launchd
-// only after a crash, aborts on a Go fatal error so launchd sees one, and is not one of the jobs the
-// Agent package installs.
+// installer's superviseUnits package command as root, never starts at load, is kept running by
+// launchd while there is an experiment to supervise or to wind down, aborts on a Go fatal error so
+// launchd sees one, and is not one of the jobs the Agent package installs.
 func TestLaunchdUnitSupervisorJob(t *testing.T) {
 	content := GetLaunchdUnitSupervisorJob()
 	assertPropertyList(t, content)
@@ -308,9 +308,9 @@ func TestLaunchdUnitSupervisorJob(t *testing.T) {
 	assert.Regexp(t, `<key>RunAtLoad</key>\s*<false/>`, definition)
 	// SuccessfulExit would imply RunAtLoad, and start the supervisor at boot.
 	assert.Regexp(t, `<key>KeepAlive</key>\s*<dict>\s*<key>Crashed</key>\s*<true/>`, definition)
-	// While a hook's busy marker exists, launchd keeps the supervisor alive: a SIGKILL is
-	// recovered. The marker is in /var/run, emptied at boot, so a reboot does not start it.
-	assert.Regexp(t, `<key>PathState</key>\s*<dict>\s*<key>/var/run/com.datadoghq.supervisor.busy</key>\s*<true/>\s*</dict>\s*</dict>`, definition)
+	// While the deadline or the experiment installer daemon's definition exists, launchd keeps the
+	// supervisor alive, so a SIGKILL is recovered. It removes that definition last, then exits.
+	assert.Regexp(t, `<key>PathState</key>\s*<dict>\s*<key>/opt/datadog-packages/run/experiment-deadline</key>\s*<true/>\s*<key>/Library/LaunchDaemons/com.datadoghq.installer-exp.plist</key>\s*<true/>\s*</dict>\s*</dict>`, definition)
 	assert.NotContains(t, definition, "SuccessfulExit")
 	// A Go fatal error exits with status 2, which KeepAlive Crashed does not relaunch: GOTRACEBACK=crash
 	// makes it abort with SIGABRT instead.

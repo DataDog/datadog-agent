@@ -9,12 +9,9 @@ package packages
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
-	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -23,6 +20,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/DataDog/datadog-agent/pkg/fleet/installer/db"
 	"github.com/DataDog/datadog-agent/pkg/fleet/installer/packages/embedded"
 	"github.com/DataDog/datadog-agent/pkg/fleet/installer/packages/launchd"
 )
@@ -152,656 +150,362 @@ func (l *liveLaunchd) countBootstraps(label string) int {
 	return n
 }
 
-// stubUnitsState points the supervisor's state files at a temporary directory beside the deadline,
-// and shortens its waits.
-func stubUnitsState(t *testing.T) {
+// stubSupervisorWaits shortens the supervisor's and the hooks' waits.
+func stubSupervisorWaits(t *testing.T) {
 	t.Helper()
 
-	dir := filepath.Dir(configExperimentDeadlinePath)
-	originalTarget, originalStatus, originalBusy := unitsTargetPath, unitsStatusPath, supervisorBusyPath
-	unitsTargetPath, unitsStatusPath = filepath.Join(dir, "units-target"), filepath.Join(dir, "units-status")
-	supervisorBusyPath = filepath.Join(dir, "supervisor.busy")
-	originalPoll, originalTick, originalRetry := unitsPollInterval, unitsTickInterval, unitsRetryDelay
-	unitsPollInterval, unitsTickInterval, unitsRetryDelay = 5*time.Millisecond, 20*time.Millisecond, 10*time.Millisecond
-	originalLockPoll := installerLockPoll
-	installerLockPoll = 20 * time.Millisecond
+	tick, grace, start, stop, poll := unitsTickInterval, unitsStartGrace, unitsStartTimeout, unitsStopTimeout, unitsPollInterval
+	unitsTickInterval, unitsStartGrace, unitsStartTimeout, unitsStopTimeout, unitsPollInterval = 5*time.Millisecond, time.Hour, 5*time.Second, 5*time.Second, time.Millisecond
 	t.Cleanup(func() {
-		unitsTargetPath, unitsStatusPath, supervisorBusyPath = originalTarget, originalStatus, originalBusy
-		unitsPollInterval, unitsTickInterval, unitsRetryDelay = originalPoll, originalTick, originalRetry
-		installerLockPoll = originalLockPoll
+		unitsTickInterval, unitsStartGrace, unitsStartTimeout, unitsStopTimeout, unitsPollInterval = tick, grace, start, stop, poll
 	})
 }
 
 // supervisedHost lays out a host for the supervisor: the stable jobs running, the deadline,
-// configuration and lock stubbed, and an experiment configuration deployed.
+// configuration and lock stubbed, and an experiment configuration deployed, as the installer leaves
+// it before the post-start hook.
 func supervisedHost(t *testing.T) *liveLaunchd {
 	t.Helper()
 
 	l := stubLiveLaunchd(t, append([]string{procmgrJob}, configExperimentJobs...)...)
 	stubJobDir(t)
 	stubDeadlinePath(t)
-	stubUnitsState(t)
 	stubConfigExperimentLock(t)
 	shortRestoreBackoff(t)
+	stubSupervisorWaits(t)
 	dirs := stubConfigExperimentDirs(t)
 	deployExperimentConfig(t, dirs)
 	return l
 }
 
-func request(t *testing.T, target string) unitsRequest {
+// startedExperiment runs the post-start hook on a supervised host, then the supervisor's step that
+// hands the installer daemon over once the hook's command has exited.
+func startedExperiment(t *testing.T) *liveLaunchd {
 	t.Helper()
 
-	r := unitsRequest{target: target, nonce: strconv.FormatInt(time.Now().UnixNano(), 10)}
-	require.NoError(t, writeUnitsRequest(r))
-	return r
-}
-
-func waitForStatus(t *testing.T, r unitsRequest, phase string) {
-	t.Helper()
-
-	require.Eventually(t, func() bool {
-		status, err := readUnitsStatus()
-		return err == nil && status.nonce == r.nonce && status.phase == phase
-	}, 10*time.Second, 5*time.Millisecond, "the supervisor should report %s for %s", phase, r.target)
-}
-
-// TestSupervisorStartsAndStopsAnExperiment runs the supervisor through an experiment: the start
-// moves the Agent jobs to their experiment variants first and the installer daemon last, and the
-// stop brings every job back, the installer daemon last, before the supervisor exits.
-func TestSupervisorStartsAndStopsAnExperiment(t *testing.T) {
 	l := supervisedHost(t)
-	start := request(t, unitsTargetExperiment)
-	done := make(chan error, 1)
-	go func() { done <- superviseUnits(context.Background()) }()
+	stubEnsureUnitSupervisor(t)
+	require.NoError(t, postStartConfigExperimentDatadogAgent(testHookContext(t)))
+	require.False(t, step(t))
+	require.True(t, l.isRunning(installerJob+"-exp"))
+	return l
+}
 
-	waitForStatus(t, start, unitsPhaseDone)
-	for _, label := range agentJobs {
-		assert.True(t, l.isRunning(label+"-exp"), "%s should run", label+"-exp")
-		assert.False(t, l.isRunning(label), "%s should be stopped", label)
-	}
-	assert.True(t, l.isRunning(installerJob+"-exp"), "the experiment daemon should run")
-	assert.False(t, l.isRunning(installerJob), "the stable daemon should be stopped")
-	token, err := experimentDeadline().Read()
+// step runs one supervisor step, which must not fail, and reports whether the supervisor is done.
+func step(t *testing.T) bool {
+	t.Helper()
+
+	var pendingSince time.Time
+	done, err := superviseUnitsStep(context.Background(), &pendingSince)
 	require.NoError(t, err)
-	assert.NotEmpty(t, token, "the experiment should be bounded")
+	return done
+}
 
-	stop := request(t, unitsTargetStable)
-	waitForStatus(t, stop, unitsPhaseDone)
+// holdInstallerLock opens the installer's database, as a running installer command does, and
+// returns what closes it.
+func holdInstallerLock(t *testing.T) func() {
+	t.Helper()
+
+	command, err := db.New(context.Background(), configExperimentLockPath)
+	require.NoError(t, err)
+	var once sync.Once
+	release := func() { once.Do(func() { require.NoError(t, command.Close()) }) }
+	t.Cleanup(release)
+	return release
+}
+
+// runSupervisor runs the supervisor, and returns what reports its exit.
+func runSupervisor(t *testing.T) <-chan error {
+	t.Helper()
+
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() { done <- superviseUnits(ctx) }()
+	t.Cleanup(cancel)
+	return done
+}
+
+func waitForSupervisor(t *testing.T, done <-chan error) {
+	t.Helper()
+
 	select {
 	case err := <-done:
 		require.NoError(t, err)
 	case <-time.After(10 * time.Second):
-		t.Fatal("the supervisor should exit once every job is back on stable")
+		t.Fatal("the supervisor should exit once the host is back on its stable jobs")
 	}
-	for _, label := range configExperimentJobs {
-		assert.True(t, l.isRunning(label), "%s should be back", label)
-		assert.False(t, l.isRunning(label+"-exp"), "%s should be stopped", label+"-exp")
-	}
-	token, err = experimentDeadline().Read()
-	require.NoError(t, err)
-	assert.Empty(t, token, "the stop should clear the deadline")
 }
 
-// TestSupervisorFailsTheExperimentAsOnFailure pins OnFailure: every job goes back to stable, the
-// installer daemon last, the experiment configuration stays deployed for Fleet's stop, and the
-// target is left so that a relaunched supervisor does not start the experiment again.
-func TestSupervisorFailsTheExperimentAsOnFailure(t *testing.T) {
-	l := supervisedHost(t)
-	r := request(t, unitsTargetExperiment)
-	require.NoError(t, configExperiment{jobs: configExperimentJobSet()}.Start(context.Background()))
-	require.NoError(t, experimentDeadline().Write(configExperimentDeadlineWindow))
-
-	require.NoError(t, failExperiment(context.Background(), r, "the experiment Agent exited"))
-	for _, label := range configExperimentJobs {
-		assert.True(t, l.isRunning(label), "%s should be back", label)
-		assert.False(t, l.isRunning(label+"-exp"), "%s should be stopped", label+"-exp")
-	}
-	assert.Equal(t, "experiment-1", experimentDeploymentID(t, configExperimentDirs), "the configuration is kept for Fleet's stop")
-	latest, err := readUnitsRequest()
-	require.NoError(t, err)
-	assert.Equal(t, unitsTargetFailed, latest.target)
-	require.NoError(t, superviseUnits(context.Background()), "a relaunched supervisor has nothing to do")
-	assert.False(t, l.isRunning(agentJob+"-exp"), "the failed experiment must not start again")
-}
-
-// TestSupervisorRetriesAFailedRestore pins that a failed experiment whose stable jobs could not all
-// be restored is restored again on the next turn, rather than looked up as a running experiment.
-func TestSupervisorRetriesAFailedRestore(t *testing.T) {
-	l := supervisedHost(t)
-	r := request(t, unitsTargetExperiment)
-	l.mu.Lock()
-	l.pids["system/"+agentJob+"-exp"] = exitingProcess(t, 1)
-	// One whole restore fails on the stable installer daemon; the next one gets it back.
-	l.failBootstrap["system/"+installerJob] = configExperimentRestoreRetries
-	l.mu.Unlock()
-	runSupervisor(t)
-
-	waitForStatus(t, r, unitsPhaseFailed)
-	for _, label := range configExperimentJobs {
-		assert.True(t, l.isRunning(label), "%s should be back", label)
-		assert.False(t, l.isRunning(label+"-exp"), "%s should be stopped", label+"-exp")
-	}
-	latest, err := readUnitsRequest()
-	require.NoError(t, err)
-	assert.Equal(t, unitsTargetFailed, latest.target)
-}
-
-// TestSupervisorResumesARestoreAfterARelaunch pins that a supervisor relaunched while it was
-// restoring the stable jobs of a failed experiment finishes that restore.
-func TestSupervisorResumesARestoreAfterARelaunch(t *testing.T) {
-	l := supervisedHost(t)
-	r := request(t, unitsTargetExperiment)
-	require.NoError(t, configExperiment{jobs: configExperimentJobSet()}.Start(context.Background()))
-	writeUnitsStatus(r.nonce, unitsPhaseFailing, "the experiment Agent exited (status 1)")
-
-	require.NoError(t, superviseUnits(context.Background()))
-	for _, label := range configExperimentJobs {
-		assert.True(t, l.isRunning(label), "%s should be back", label)
-		assert.False(t, l.isRunning(label+"-exp"), "%s should be stopped", label+"-exp")
-	}
-	status, err := readUnitsStatus()
-	require.NoError(t, err)
-	assert.Equal(t, unitsStatus{nonce: r.nonce, phase: unitsPhaseFailed, message: "the experiment Agent exited (status 1)"}, status)
-}
-
-// exitingProcess starts a process that exits with code after a short while, for a job whose exit
-// the supervisor watches.
-func exitingProcess(t *testing.T, code int) int {
+// assertBackOnStable checks that every job runs its stable variant and nothing of the experiment is
+// left: no experiment job, no deadline, no experiment definition.
+func assertBackOnStable(t *testing.T, l *liveLaunchd) {
 	t.Helper()
 
-	p := exec.Command("/bin/sh", "-c", fmt.Sprintf("sleep 1; exit %d", code))
-	require.NoError(t, p.Start())
-	go func() { _ = p.Wait() }()
-	return p.Process.Pid
-}
-
-// runSupervisor runs the supervisor until the test ends.
-func runSupervisor(t *testing.T) {
-	t.Helper()
-
-	ctx, cancel := context.WithCancel(context.Background())
-	done := make(chan error, 1)
-	go func() { done <- superviseUnits(ctx) }()
-	t.Cleanup(func() {
-		cancel()
-		select {
-		case <-done:
-		case <-time.After(10 * time.Second):
-			t.Error("the supervisor should stop with its context")
-		}
-	})
-}
-
-// assertExperimentFailed checks that every job is back on stable and the experiment is recorded as
-// failed, its configuration kept for Fleet's stop.
-func assertExperimentFailed(t *testing.T, l *liveLaunchd, r unitsRequest) {
-	t.Helper()
-
-	waitForStatus(t, r, unitsPhaseFailed)
 	for _, label := range configExperimentJobs {
-		assert.True(t, l.isRunning(label), "%s should be back", label)
-		assert.False(t, l.isRunning(label+"-exp"), "%s should be stopped", label+"-exp")
+		assert.True(t, l.isRunning(label), "%s should run", label)
+		assert.False(t, l.isRunning(label+"-exp"), "%s should not run", label+"-exp")
+		assert.NoFileExists(t, filepath.Join(launchdJobDir, label+"-exp.plist"))
 	}
-	latest, err := readUnitsRequest()
-	require.NoError(t, err)
-	assert.Equal(t, unitsTargetFailed, latest.target)
-	assert.Equal(t, "experiment-1", experimentDeploymentID(t, configExperimentDirs), "the configuration is kept for Fleet's stop")
+	assert.NoFileExists(t, configExperimentDeadlinePath)
 }
 
-// TestSupervisorFailsTheExperimentOnAnyServiceCrash pins the failure rule (exitFailsExperiment): a
-// failed exit of any job, and any exit of the Agent or the installer daemon, fails the experiment.
-// Nothing is restarted.
-func TestSupervisorFailsTheExperimentOnAnyServiceCrash(t *testing.T) {
-	for name, tc := range map[string]struct {
-		job  string
-		code int
-	}{
-		"child crash":                 {"com.datadoghq.sysprobe-exp", 3},
-		"agent clean exit":            {agentJob + "-exp", 0},
-		"installer daemon crash":      {installerJob + "-exp", 1},
-		"installer daemon clean exit": {installerJob + "-exp", 0},
-	} {
-		t.Run(name, func(t *testing.T) {
-			l := supervisedHost(t)
-			r := request(t, unitsTargetExperiment)
-			l.mu.Lock()
-			l.pids["system/"+tc.job] = exitingProcess(t, tc.code)
-			l.mu.Unlock()
-			runSupervisor(t)
-
-			assertExperimentFailed(t, l, r)
-			assert.Equal(t, 1, l.count("kickstart", "system/"+tc.job), "%s must not be restarted", tc.job)
-		})
-	}
+// TestSupervisorKeepAliveMatchesTheExperimentFiles pins the paths launchd keeps the supervisor
+// running on to the files the hooks and the supervisor write: a mismatch would let a supervisor
+// killed mid-experiment stay down.
+func TestSupervisorKeepAliveMatchesTheExperimentFiles(t *testing.T) {
+	definition := string(embedded.GetLaunchdUnitSupervisorJob())
+	assert.Contains(t, definition, "<key>"+configExperimentDeadlinePath+"</key>")
+	assert.Contains(t, definition, "<key>"+launchd.Job{Label: installerJob + "-exp", Dir: launchdJobDir}.Path()+"</key>")
 }
 
-// TestWriteUnitsStatusFitsItsFile pins that a failure message, however long, leaves a status the
-// supervisor and the hooks can still read: the status file is read with the deadline's size limit.
-func TestWriteUnitsStatusFitsItsFile(t *testing.T) {
-	stubDeadlinePath(t)
-	stubUnitsState(t)
-	const nonce = "1234567890123456789"
-
-	writeUnitsStatus(nonce, unitsPhaseFailed, "could not restore com.datadoghq.agent")
-	status, err := readUnitsStatus()
-	require.NoError(t, err)
-	assert.Equal(t, unitsStatus{nonce: nonce, phase: unitsPhaseFailed, message: "could not restore com.datadoghq.agent"}, status, "a short message is kept whole")
-
-	// The cut falls inside the two-byte "é": it moves back to the start of the character.
-	prefix := nonce + " " + unitsPhaseFailed + " "
-	cutInMessage := launchd.MaxDeadlineSize - len(unitsStatusEllipsis) - len(prefix)
-	long := strings.Repeat("a", cutInMessage-1) + "é" + strings.Repeat("b", 800)
-	writeUnitsStatus(nonce, unitsPhaseFailed, long)
-
-	raw, err := os.ReadFile(unitsStatusPath)
-	require.NoError(t, err)
-	assert.LessOrEqual(t, len(raw), launchd.MaxDeadlineSize)
-	status, err = readUnitsStatus()
-	require.NoError(t, err)
-	assert.Equal(t, nonce, status.nonce)
-	assert.Equal(t, unitsPhaseFailed, status.phase)
-	assert.Equal(t, strings.Repeat("a", cutInMessage-1)+unitsStatusEllipsis, status.message)
-}
-
-// TestSupervisorLeavesACleanChildExitDown pins that a job other than the Agent and the installer
-// daemon may exit cleanly, as it does when its feature is off, without failing the experiment.
-func TestSupervisorLeavesACleanChildExitDown(t *testing.T) {
-	for name, exitBeforeArming := range map[string]bool{"while watched": false, "before it is watched": true} {
-		t.Run(name, func(t *testing.T) {
-			l := supervisedHost(t)
-			r := request(t, unitsTargetExperiment)
-			l.mu.Lock()
-			if exitBeforeArming {
-				l.exitOnStart["system/com.datadoghq.data-plane-exp"] = 0
-			} else {
-				l.pids["system/com.datadoghq.data-plane-exp"] = exitingProcess(t, 0)
-			}
-			l.mu.Unlock()
-			handled := make(chan childExit, 1)
-			if !exitBeforeArming {
-				childExitHandled = func(c childExit) { handled <- c }
-				t.Cleanup(func() { childExitHandled = func(childExit) {} })
-			}
-			runSupervisor(t)
-
-			waitForStatus(t, r, unitsPhaseDone)
-			if exitBeforeArming {
-				// Nothing to wait on: the job was never watched. Nothing may fail it meanwhile.
-				assert.Never(t, func() bool {
-					s, err := readUnitsStatus()
-					return err != nil || s.phase != unitsPhaseDone
-				}, 500*time.Millisecond, 50*time.Millisecond, "a clean child exit must not fail the experiment")
-			} else {
-				select {
-				case c := <-handled:
-					assert.Equal(t, "com.datadoghq.data-plane", c.label)
-				case <-time.After(10 * time.Second):
-					t.Fatal("the supervisor never saw the child exit")
-				}
-			}
-			status, err := readUnitsStatus()
-			require.NoError(t, err)
-			assert.Equal(t, unitsPhaseDone, status.phase, "a clean child exit must not fail the experiment")
-			assert.True(t, l.isRunning(agentJob+"-exp"))
-			assert.Equal(t, 1, l.count("kickstart", "system/com.datadoghq.data-plane-exp"), "the child must stay down")
-		})
-	}
-}
-
-// TestSupervisorFailsTheExperimentOnAnExitBeforeArming pins that an exit launchd recorded before the
-// supervisor could watch the job fails the experiment like one it watched, as does a job the
-// supervisor cannot find running.
-func TestSupervisorFailsTheExperimentOnAnExitBeforeArming(t *testing.T) {
-	for name, tc := range map[string]struct {
-		job   string
-		code  int
-		stuck bool
-	}{
-		"child exited non-zero": {job: "com.datadoghq.sysprobe-exp", code: 1},
-		"daemon exited cleanly": {job: installerJob + "-exp", code: 0},
-		"child never started":   {job: "com.datadoghq.data-plane-exp", stuck: true},
-	} {
-		t.Run(name, func(t *testing.T) {
-			l := supervisedHost(t)
-			original := startupPollTimeout
-			startupPollTimeout = 100 * time.Millisecond
-			t.Cleanup(func() { startupPollTimeout = original })
-			r := request(t, unitsTargetExperiment)
-			l.mu.Lock()
-			if tc.stuck {
-				l.stuck["system/"+tc.job] = true
-			} else {
-				l.exitOnStart["system/"+tc.job] = tc.code
-			}
-			l.mu.Unlock()
-			runSupervisor(t)
-
-			assertExperimentFailed(t, l, r)
-		})
-	}
-}
-
-// TestSupervisorRelaunchSeesAChildThatDiedMeanwhile pins that a supervisor relaunched after a crash
-// fails the experiment when a child exited while nothing watched it.
-func TestSupervisorRelaunchSeesAChildThatDiedMeanwhile(t *testing.T) {
+// TestStartHandsTheAgentJobsOverAndTheSupervisorTheDaemon pins Conflicts: the start hook swaps the
+// Agent jobs itself, and the supervisor swaps the installer daemon only once the command running
+// the hook, inside that daemon, has exited.
+func TestStartHandsTheAgentJobsOverAndTheSupervisorTheDaemon(t *testing.T) {
 	l := supervisedHost(t)
-	r := request(t, unitsTargetExperiment)
-	ctx, cancel := context.WithCancel(context.Background())
-	done := make(chan error, 1)
-	go func() { done <- superviseUnits(ctx) }()
-	waitForStatus(t, r, unitsPhaseDone)
-	cancel()
-	require.NoError(t, <-done)
-
-	l.mu.Lock()
-	l.exited["system/com.datadoghq.data-plane-exp"] = 2
-	l.mu.Unlock()
-	runSupervisor(t)
-
-	assertExperimentFailed(t, l, r)
-}
-
-// TestSuperviseUnitsNeverExitsNonZero pins that the supervisor keeps retrying rather than exiting
-// with an error, which launchd would not relaunch: a target it cannot read and a panic in a step
-// are both retried until it is stopped.
-func TestSuperviseUnitsNeverExitsNonZero(t *testing.T) {
-	t.Run("unreadable target", func(t *testing.T) {
-		stubDeadlinePath(t)
-		stubUnitsState(t)
-		require.NoError(t, os.Mkdir(unitsTargetPath, 0o700))
-		assertSupervisorKeepsRunning(t)
-	})
-	t.Run("panic", func(t *testing.T) {
-		l := supervisedHost(t)
-		request(t, unitsTargetStable)
-		live := launchdClient
-		var panicked bool
-		launchdClient = func() *launchd.Client {
-			if !panicked {
-				panicked = true
-				panic("injected panic")
-			}
-			return live()
-		}
-		t.Cleanup(func() { launchdClient = live })
-
-		require.NoError(t, superviseUnits(context.Background()))
-		assert.True(t, panicked)
-		assert.True(t, l.isRunning(installerJob), "the retried step should complete")
-	})
-}
-
-func assertSupervisorKeepsRunning(t *testing.T) {
-	t.Helper()
-
-	ctx, cancel := context.WithCancel(context.Background())
-	done := make(chan error, 1)
-	go func() { done <- superviseUnits(ctx) }()
-	select {
-	case err := <-done:
-		t.Fatalf("the supervisor exited (%v) instead of retrying", err)
-	case <-time.After(200 * time.Millisecond):
-	}
-	cancel()
-	select {
-	case err := <-done:
-		assert.NoError(t, err)
-	case <-time.After(10 * time.Second):
-		t.Fatal("the supervisor should stop with its context")
-	}
-}
-
-// TestStopAfterARebootLeavesTheStableJobsRunning pins the stop for an experiment a reboot
-// interrupted: launchd already started the stable jobs, so none is restarted, and the experiment
-// daemon launchd loaded at boot without starting is unloaded.
-func TestStopAfterARebootLeavesTheStableJobsRunning(t *testing.T) {
-	l := supervisedHost(t)
-	l.mu.Lock()
-	l.loaded["system/"+installerJob+"-exp"] = true
-	l.idle["system/"+installerJob+"-exp"] = true
-	l.calls = nil
-	l.mu.Unlock()
-	require.NoError(t, experimentDeadline().Write(configExperimentDeadlineWindow))
-	r := request(t, unitsTargetStable)
-
-	require.NoError(t, superviseUnits(context.Background()))
-	waitForStatus(t, r, unitsPhaseDone)
-	for _, label := range agentJobs {
-		assert.Zero(t, l.count("bootout", "system/"+label), "%s must not be restarted", label)
-	}
-	assert.False(t, l.isRunning(installerJob+"-exp"))
-	assert.True(t, l.isRunning(installerJob), "the stable daemon must stay")
-}
-
-// TestStopStartsTheStableDaemonWhenTheExperimentDaemonDied pins that a stop never leaves the host
-// without an installer daemon: an experiment daemon that died during the stop is unloaded, and the
-// stable daemon started.
-func TestStopStartsTheStableDaemonWhenTheExperimentDaemonDied(t *testing.T) {
-	l := supervisedHost(t)
-	l.mu.Lock()
-	l.loaded["system/"+installerJob] = false
-	l.loaded["system/"+installerJob+"-exp"] = true
-	l.idle["system/"+installerJob+"-exp"] = true
-	l.mu.Unlock()
-	r := request(t, unitsTargetStable)
-
-	require.NoError(t, superviseUnits(context.Background()))
-	waitForStatus(t, r, unitsPhaseDone)
-	assert.True(t, l.isRunning(installerJob), "the stable daemon should be started")
-	assert.False(t, l.isRunning(installerJob+"-exp"))
-}
-
-// TestPromoteRestartsTheStableJobs pins that a promote, unlike a stop, restarts every stable job so
-// it reads the promoted configuration.
-func TestPromoteRestartsTheStableJobs(t *testing.T) {
-	l := supervisedHost(t)
-	l.mu.Lock()
-	l.calls = nil
-	l.mu.Unlock()
-	request(t, unitsTargetRestartStable)
-
-	require.NoError(t, superviseUnits(context.Background()))
-	for _, label := range agentJobs {
-		assert.Positive(t, l.count("bootout", "system/"+label), "%s should be restarted", label)
-	}
-}
-
-// TestPromoteRetriesTheDaemonStepWithoutRestartingTheAgentJobs pins that a promote whose installer
-// daemon step fails is retried from that step: the stable Agent jobs and the process manager are
-// restarted once, not again on every retry.
-func TestPromoteRetriesTheDaemonStepWithoutRestartingTheAgentJobs(t *testing.T) {
-	l := supervisedHost(t)
-	require.NoError(t, configExperiment{jobs: configExperimentJobSet()}.Start(context.Background()))
-	l.mu.Lock()
-	l.calls = nil
-	// Two passes fail to start the stable installer daemon; the third gets it.
-	l.failBootstrap["system/"+installerJob] = 2
-	l.mu.Unlock()
-	r := request(t, unitsTargetRestartStable)
-
-	require.NoError(t, superviseUnits(context.Background()))
-	status, err := readUnitsStatus()
-	require.NoError(t, err)
-	assert.Equal(t, unitsStatus{nonce: r.nonce, phase: unitsPhaseDone}, status)
-	assert.True(t, l.isRunning(installerJob), "the stable daemon should be back")
-	for _, label := range agentJobs {
-		assert.Equal(t, 1, l.countBootstraps(label), "%s should be restarted once", label)
-	}
-	assert.Equal(t, 1, l.count("kickstart", "system/"+procmgrJob), "the process manager should be restarted once")
-	assert.Zero(t, l.count("kickstart", "system/"+installerJob), "the swap already started the stable daemon on the promoted configuration")
-}
-
-// TestPromoteRestartsARunningStableDaemon pins that a promote with no experiment daemon to swap,
-// after the experiment failed on the host or a reboot, restarts the stable daemon that runs, so it
-// reads the promoted configuration.
-func TestPromoteRestartsARunningStableDaemon(t *testing.T) {
-	l := supervisedHost(t)
-	l.mu.Lock()
-	l.calls = nil
-	l.mu.Unlock()
-	r := request(t, unitsTargetRestartStable)
-
-	require.NoError(t, superviseUnits(context.Background()))
-	status, err := readUnitsStatus()
-	require.NoError(t, err)
-	assert.Equal(t, unitsStatus{nonce: r.nonce, phase: unitsPhaseDone}, status)
-	assert.Equal(t, 1, l.count("kickstart", "system/"+installerJob), "the stable daemon should be restarted once")
-	assert.True(t, l.isRunning(installerJob))
-}
-
-// TestStopKeepsRestoringAStableJobLaunchdRefuses pins that a stop whose stable Agent job launchd
-// refuses through every attempt keeps the supervisor restoring it, reported as restoring so the
-// hook fails, until it is back, rather than leaving the job on neither variant.
-func TestStopKeepsRestoringAStableJobLaunchdRefuses(t *testing.T) {
-	l := supervisedHost(t)
-	require.NoError(t, configExperiment{jobs: configExperimentJobSet()}.Start(context.Background()))
-	l.mu.Lock()
-	l.failBootstrap["system/"+agentJob] = configExperimentRestoreRetries + 1
-	l.mu.Unlock()
-	r := request(t, unitsTargetStable)
-	runSupervisor(t)
-
-	waitForStatus(t, r, unitsPhaseRestoring)
-	waitForStatus(t, r, unitsPhaseDone)
-	for _, label := range configExperimentJobs {
-		assert.True(t, l.isRunning(label), "%s should be back", label)
-		assert.False(t, l.isRunning(label+"-exp"), "%s should be stopped", label+"-exp")
-	}
-}
-
-// TestFailedStartKeepsRestoringItsRollback pins that a start whose rollback cannot restore a stable
-// Agent job through every attempt keeps the supervisor restoring it until it is back, and only then
-// reports the start as failed.
-func TestFailedStartKeepsRestoringItsRollback(t *testing.T) {
-	l := supervisedHost(t)
-	l.mu.Lock()
-	l.failBootstrap["system/"+agentJob+"-exp"] = 1
-	l.failBootstrap["system/"+agentJob] = configExperimentRestoreRetries
-	l.mu.Unlock()
-	r := request(t, unitsTargetExperiment)
-	runSupervisor(t)
-
-	waitForStatus(t, r, unitsPhaseRestoring)
-	waitForStatus(t, r, unitsPhaseFailed)
-	for _, label := range agentJobs {
-		assert.True(t, l.isRunning(label), "%s should be back", label)
-		assert.False(t, l.isRunning(label+"-exp"), "%s should be stopped", label+"-exp")
-	}
-	assert.True(t, l.isRunning(installerJob), "the stable daemon was never replaced")
-}
-
-// TestSupervisorBusyMarkerSpansTheRequest pins the marker launchd keeps the supervisor alive on
-// (KeepAlive PathState): a hook writes it before the supervisor starts, the supervisor removes it
-// once it has nothing left to do, and a stop by bootout leaves it.
-func TestSupervisorBusyMarkerSpansTheRequest(t *testing.T) {
-	l := supervisedHost(t)
-	stubEnsureUnitSupervisor(t)
-	require.NoError(t, configExperiment{jobs: configExperimentJobSet()}.Start(context.Background()))
-
-	withdrawUnitsRequest(context.Background())
-	assert.FileExists(t, supervisorBusyPath, "the hook should mark the supervisor busy before starting it")
-
-	ctx, cancel := context.WithCancel(context.Background())
-	cancel()
-	require.NoError(t, superviseUnits(ctx))
-	assert.FileExists(t, supervisorBusyPath, "a bootout must not clear the marker")
-
-	require.NoError(t, superviseUnits(context.Background()))
-	assert.NoFileExists(t, supervisorBusyPath, "the supervisor should clear the marker once it is done")
-	assert.True(t, l.isRunning(agentJob))
-}
-
-// TestRequestUnitsWaitsForTheAgentJobs pins the hooks' side: a request returns once the supervisor
-// reports the Agent jobs on the target, and fails with the supervisor's reason.
-func TestRequestUnitsWaitsForTheAgentJobs(t *testing.T) {
-	for name, tc := range map[string]struct {
-		phase, message string
-		wantErr        bool
-	}{
-		"applied":   {unitsPhaseAgents, "", false},
-		"failed":    {unitsPhaseFailed, "injected failure", true},
-		"restoring": {unitsPhaseRestoring, "injected failure", true},
-	} {
-		t.Run(name, func(t *testing.T) {
-			stubDeadlinePath(t)
-			stubUnitsState(t)
-			stubLiveLaunchd(t, unitSupervisorJob)
-			original := ensureUnitSupervisor
-			ensureUnitSupervisor = func(context.Context) error {
-				go func() {
-					r, err := readUnitsRequest()
-					if err == nil {
-						writeUnitsStatus(r.nonce, tc.phase, tc.message)
-					}
-				}()
-				return nil
-			}
-			t.Cleanup(func() { ensureUnitSupervisor = original })
-
-			err := requestUnits(context.Background(), unitsTargetExperiment)
-			if tc.wantErr {
-				require.Error(t, err)
-				assert.Contains(t, err.Error(), "injected failure")
-				return
-			}
-			require.NoError(t, err)
-		})
-	}
-}
-
-// stubRequestUnits records the targets the hooks ask the supervisor for.
-func stubRequestUnits(t *testing.T, err error) *[]string {
-	t.Helper()
-
-	var targets []string
-	original := requestUnits
-	requestUnits = func(_ context.Context, target string) error {
-		targets = append(targets, target)
-		return err
-	}
-	t.Cleanup(func() { requestUnits = original })
-	return &targets
-}
-
-// TestConfigExperimentHooksMirrorLinux pins the darwin hooks against their Linux counterparts
-// (datadog_agent_linux.go): start = write then start the experiment, stop = stop then remove it,
-// promote = restart the stable jobs.
-func TestConfigExperimentHooksMirrorLinux(t *testing.T) {
-	stubLaunchd(t)
-	dir := stubJobDir(t)
-	stubDeadlinePath(t)
-	targets := stubRequestUnits(t, nil)
+	started := stubEnsureUnitSupervisor(t)
+	release := holdInstallerLock(t)
 
 	require.NoError(t, postStartConfigExperimentDatadogAgent(testHookContext(t)))
-	for _, label := range configExperimentJobs {
-		assert.FileExists(t, filepath.Join(dir, label+"-exp.plist"), "the start should write %s", label+"-exp")
-	}
-	require.NoError(t, preStopConfigExperimentDatadogAgent(testHookContext(t)))
+	assert.Equal(t, 1, *started)
+	assert.FileExists(t, configExperimentDeadlinePath)
 	for _, label := range agentJobs {
-		assert.NoFileExists(t, filepath.Join(dir, label+"-exp.plist"), "the stop should remove %s", label+"-exp")
+		assert.False(t, l.isRunning(label), "%s should be stopped", label)
+		assert.True(t, l.isRunning(label+"-exp"), "%s should run", label+"-exp")
 	}
-	require.NoError(t, postPromoteConfigExperimentDatadogAgent(testHookContext(t)))
-	assert.Equal(t, []string{unitsTargetExperiment, unitsTargetStable, unitsTargetRestartStable}, *targets)
+	for _, label := range configExperimentJobs {
+		assert.FileExists(t, filepath.Join(launchdJobDir, label+"-exp.plist"))
+	}
+
+	assert.False(t, step(t))
+	assert.True(t, l.isRunning(installerJob), "the daemon running the command must not be stopped")
+	release()
+	assert.False(t, step(t))
+	assert.False(t, l.isRunning(installerJob))
+	assert.True(t, l.isRunning(installerJob+"-exp"))
+	assert.False(t, step(t), "a running experiment is left alone")
 }
 
-// TestFailedStartDiscardsTheConfig pins that a start the supervisor could not apply leaves no
-// experiment reported: the installer does not discard what it published when a hook fails.
-func TestFailedStartDiscardsTheConfig(t *testing.T) {
-	stubLaunchd(t)
-	stubJobDir(t)
-	stubDeadlinePath(t)
-	stubUnitsState(t)
-	stubEnsureUnitSupervisor(t)
-	dirs := stubConfigExperimentDirs(t)
-	deployExperimentConfig(t, dirs)
-	stubRequestUnits(t, errors.New("injected failure"))
+// TestStopBringsEveryJobBack pins OnFailure and BindsTo for a stop: once the hook removes the
+// deadline, the supervisor starts the stable jobs, hands the installer daemon back, clears what is
+// left of the experiment and exits; the hook waits for the stable Agent.
+func TestStopBringsEveryJobBack(t *testing.T) {
+	l := startedExperiment(t)
+	done := runSupervisor(t)
+
+	require.NoError(t, preStopConfigExperimentDatadogAgent(testHookContext(t)))
+	assert.True(t, l.isRunning(agentJob), "the hook should return once the stable Agent runs")
+	waitForSupervisor(t, done)
+	assertBackOnStable(t, l)
+}
+
+// TestPromoteStartsTheStableJobsOnThePromotedConfiguration pins that a promote needs no restart of
+// its own: the stable Agent jobs were stopped when the experiment started, so they start again on
+// the promoted configuration. The process manager, which runs throughout, is restarted.
+func TestPromoteStartsTheStableJobsOnThePromotedConfiguration(t *testing.T) {
+	l := startedExperiment(t)
+	bootstraps := l.countBootstraps(agentJob)
+	done := runSupervisor(t)
+
+	require.NoError(t, postPromoteConfigExperimentDatadogAgent(testHookContext(t)))
+	waitForSupervisor(t, done)
+	assertBackOnStable(t, l)
+	assert.Equal(t, bootstraps+1, l.countBootstraps(agentJob), "the stable Agent should start once, fresh")
+	assert.Equal(t, 1, l.count("kickstart", "system/"+procmgrJob), "the process manager should be restarted")
+}
+
+// TestPromoteAfterTheExperimentEndedRestartsTheStableJobs pins the promote of an experiment that
+// already ended on the host: its stable Agent jobs run the configuration from before the promote,
+// and are restarted.
+func TestPromoteAfterTheExperimentEndedRestartsTheStableJobs(t *testing.T) {
+	l := supervisedHost(t)
+
+	require.NoError(t, postPromoteConfigExperimentDatadogAgent(testHookContext(t)))
+	for _, label := range append([]string{procmgrJob}, agentJobs...) {
+		assert.Equal(t, 1, l.count("kickstart", "system/"+label), "%s should be restarted", label)
+	}
+	assert.Zero(t, l.count("kickstart", "system/"+installerJob), "the daemon running the hook is left alone")
+}
+
+// TestSupervisorEndsAnExperimentWhoseAgentStops pins OnFailure for the experiment Agent: whether
+// launchd recorded an exit code or only killed it (jetsam), the stable jobs start at once.
+func TestSupervisorEndsAnExperimentWhoseAgentStops(t *testing.T) {
+	for name, stop := range map[string]func(l *liveLaunchd){
+		"crashed":                 func(l *liveLaunchd) { l.exited["system/"+agentJob+"-exp"] = 1 },
+		"killed without any code": func(l *liveLaunchd) { l.idle["system/"+agentJob+"-exp"] = true },
+		"exited cleanly":          func(l *liveLaunchd) { l.exited["system/"+agentJob+"-exp"] = 0 },
+	} {
+		t.Run(name, func(t *testing.T) {
+			l := startedExperiment(t)
+			l.mu.Lock()
+			stop(l)
+			l.mu.Unlock()
+
+			assert.True(t, step(t))
+			assertBackOnStable(t, l)
+		})
+	}
+}
+
+// TestSupervisorEndsAnExperimentWhoseDaemonStops pins that the experiment installer daemon, the only
+// process that can stop or promote the experiment, must keep running.
+func TestSupervisorEndsAnExperimentWhoseDaemonStops(t *testing.T) {
+	l := startedExperiment(t)
+	l.mu.Lock()
+	l.exited["system/"+installerJob+"-exp"] = 0
+	l.mu.Unlock()
+
+	assert.True(t, step(t))
+	assertBackOnStable(t, l)
+}
+
+// TestSupervisorLeavesACleanChildExitAlone pins that a child job that exits cleanly, as one whose
+// feature is off does, leaves the experiment running, and one that fails ends it.
+func TestSupervisorLeavesACleanChildExitAlone(t *testing.T) {
+	l := startedExperiment(t)
+	child := "system/com.datadoghq.sysprobe-exp"
+	l.mu.Lock()
+	l.exited[child] = 0
+	l.mu.Unlock()
+	assert.False(t, step(t))
+	assert.True(t, l.isRunning(agentJob+"-exp"))
+
+	l.mu.Lock()
+	l.exited[child] = 1
+	l.mu.Unlock()
+	assert.True(t, step(t))
+	assertBackOnStable(t, l)
+}
+
+// TestSupervisorEndsATimedOutExperiment pins EXPERIMENT_TIMEOUT, and that a clock step of a few
+// minutes does not count as one.
+func TestSupervisorEndsATimedOutExperiment(t *testing.T) {
+	l := startedExperiment(t)
+	require.NoError(t, experimentDeadline().Write(configExperimentDeadlineWindow+configExperimentDeadlineSkew/2))
+	assert.False(t, step(t), "a deadline a few minutes past its window is a clock step, not a timeout")
+
+	require.NoError(t, experimentDeadline().Write(-time.Minute))
+	assert.True(t, step(t))
+	assertBackOnStable(t, l)
+}
+
+// TestSupervisorWaitsForAStartingExperiment pins that an experiment Agent that is not running yet,
+// while an installer command runs, is the start in progress: the supervisor waits for it, up to
+// unitsStartGrace. With no command running, it ends the experiment at once.
+func TestSupervisorWaitsForAStartingExperiment(t *testing.T) {
+	l := supervisedHost(t)
+	require.NoError(t, experimentDeadline().Write(configExperimentDeadlineWindow))
+	release := holdInstallerLock(t)
+
+	var pendingSince time.Time
+	done, err := superviseUnitsStep(context.Background(), &pendingSince)
+	require.NoError(t, err)
+	assert.False(t, done)
+	assert.FileExists(t, configExperimentDeadlinePath, "a start in progress must not be ended")
+
+	unitsStartGrace = 0
+	done, err = superviseUnitsStep(context.Background(), &pendingSince)
+	require.NoError(t, err)
+	assert.False(t, done, "the experiment is ended, but the daemon waits for the command")
+	release()
+	assert.True(t, step(t))
+	assertBackOnStable(t, l)
+}
+
+// TestSupervisorHandsTheAgentBackBeforeWaitingForACommand pins that a failed experiment gets its
+// stable Agent back at once, even while an installer command runs: only the installer daemon waits
+// for the command. Retried steps restart nothing that already came back.
+func TestSupervisorHandsTheAgentBackBeforeWaitingForACommand(t *testing.T) {
+	l := startedExperiment(t)
+	release := holdInstallerLock(t)
+	l.mu.Lock()
+	l.exited["system/"+agentJob+"-exp"] = 1
+	l.mu.Unlock()
+	bootstraps := l.countBootstraps(agentJob)
+
+	for range 3 {
+		assert.False(t, step(t))
+	}
+	assert.True(t, l.isRunning(agentJob))
+	assert.Equal(t, bootstraps+1, l.countBootstraps(agentJob), "a retried step must not restart the stable Agent")
+	assert.True(t, l.isRunning(installerJob+"-exp"), "the daemon waits for the command it may be running")
+
+	release()
+	assert.True(t, step(t))
+	assertBackOnStable(t, l)
+}
+
+// TestSupervisorFinishesAfterARebootMidExperiment pins the reboot: launchd started the stable jobs
+// at load and loaded the experiment daemon without starting it. The supervisor, started for the
+// deadline, restarts none of the stable jobs and clears the rest.
+func TestSupervisorFinishesAfterARebootMidExperiment(t *testing.T) {
+	l := supervisedHost(t)
+	require.NoError(t, experimentDeadline().Write(configExperimentDeadlineWindow))
+	require.NoError(t, configExperimentJobSet().Write(launchd.Experiment))
+	l.mu.Lock()
+	l.loaded["system/"+installerJob+"-exp"] = true
+	l.idle["system/"+installerJob+"-exp"] = true
+	l.mu.Unlock()
+
+	assert.True(t, step(t))
+	assertBackOnStable(t, l)
+	for _, label := range configExperimentJobs {
+		assert.Zero(t, l.countBootstraps(label), "%s already runs since boot", label)
+	}
+}
+
+// TestSupervisorRemovesTheDaemonDefinitionLast pins what keeps the supervisor alive: the experiment
+// installer daemon's definition stays until everything else is cleared, so a supervisor that cannot
+// finish is started again.
+func TestSupervisorRemovesTheDaemonDefinitionLast(t *testing.T) {
+	startedExperiment(t)
+	require.NoError(t, experimentDeadline().Clear())
+	stuck := filepath.Join(launchdJobDir, agentJob+"-exp.plist")
+	require.NoError(t, os.Remove(stuck))
+	require.NoError(t, os.MkdirAll(filepath.Join(stuck, "keep"), 0o755))
+
+	var pendingSince time.Time
+	done, err := superviseUnitsStep(context.Background(), &pendingSince)
+	assert.Error(t, err)
+	assert.False(t, done)
+	assert.FileExists(t, filepath.Join(launchdJobDir, installerJob+"-exp.plist"))
+}
+
+// TestFailedStartEndsTheExperiment pins that a start whose experiment Agent does not run discards
+// the configuration the installer published and removes the deadline, so the supervisor brings the
+// stable jobs back.
+func TestFailedStartEndsTheExperiment(t *testing.T) {
+	l := supervisedHost(t)
+	started := stubEnsureUnitSupervisor(t)
+	l.stuck["system/"+agentJob+"-exp"] = true
+	unitsStartTimeout = 20 * time.Millisecond
 
 	require.Error(t, postStartConfigExperimentDatadogAgent(testHookContext(t)))
-	assert.Empty(t, experimentDeploymentID(t, dirs))
+	assert.NoFileExists(t, configExperimentDeadlinePath)
+	assert.Empty(t, experimentDeploymentID(t, configExperimentDirs))
+	assert.Equal(t, 2, *started, "the supervisor is started again to bring the stable jobs back")
+
+	assert.True(t, step(t))
+	assertBackOnStable(t, l)
+}
+
+// TestSuperviseUnitsSurvivesAPanic pins that a panic in a step is retried rather than ending the
+// supervisor.
+func TestSuperviseUnitsSurvivesAPanic(t *testing.T) {
+	stubDeadlinePath(t)
+	require.NoError(t, experimentDeadline().Write(configExperimentDeadlineWindow))
+	original := launchdClient
+	launchdClient = func() *launchd.Client { panic("injected panic") }
+	t.Cleanup(func() { launchdClient = original })
+
+	var pendingSince time.Time
+	done, err := superviseUnitsStep(context.Background(), &pendingSince)
+	assert.False(t, done)
+	assert.ErrorContains(t, err, "injected panic")
 }
 
 // TestEnsureUnitSupervisorWritesTheEmbeddedDefinition pins that the supervisor job runs the
-// definition rendered from its template, and is started on every request.
+// definition rendered from its template, and is started every time a hook asks for it.
 func TestEnsureUnitSupervisorWritesTheEmbeddedDefinition(t *testing.T) {
 	l := stubLiveLaunchd(t)
 	dir := stubJobDir(t)
@@ -815,7 +519,7 @@ func TestEnsureUnitSupervisorWritesTheEmbeddedDefinition(t *testing.T) {
 	assert.Equal(t, 1, l.count("kickstart", "system/"+unitSupervisorJob))
 
 	require.NoError(t, ensureUnitSupervisor(context.Background()))
-	assert.Equal(t, 1, l.count("bootstrap", filepath.Join(dir, unitSupervisorJob+".plist")), "an unchanged loaded definition is not reloaded")
+	assert.Equal(t, 1, l.count("bootstrap", filepath.Join(dir, unitSupervisorJob+".plist")), "a loaded supervisor is not reloaded")
 	assert.Equal(t, 2, l.count("kickstart", "system/"+unitSupervisorJob))
 	assert.Equal(t, 1, l.count("enable", "system/"+unitSupervisorJob), "a loaded supervisor is not enabled again")
 }
@@ -843,47 +547,4 @@ func stubEnsureUnitSupervisor(t *testing.T) *int {
 	}
 	t.Cleanup(func() { ensureUnitSupervisor = original })
 	return &started
-}
-
-// TestFailedStartWithdrawsTheExperimentTarget pins that a start the hook gives up on asks the
-// supervisor for the stable jobs, so a supervisor still applying the experiment does not go on with
-// it once the configuration is discarded.
-func TestFailedStartWithdrawsTheExperimentTarget(t *testing.T) {
-	stubDeadlinePath(t)
-	stubUnitsState(t)
-	started := stubEnsureUnitSupervisor(t)
-	stubRequestUnits(t, errors.New("the unit supervisor did not apply experiment within 5m0s"))
-
-	require.Error(t, agentService.StartExperiment(testHookContext(t)))
-	latest, err := readUnitsRequest()
-	require.NoError(t, err)
-	assert.Equal(t, unitsTargetStable, latest.target)
-	assert.Equal(t, 1, *started)
-}
-
-// TestWatchExperimentStateSeesEveryChange pins how the supervisor learns of a new target at once:
-// every write and removal in the deadline's directory is seen.
-func TestWatchExperimentStateSeesEveryChange(t *testing.T) {
-	stubDeadlinePath(t)
-	stubUnitsState(t)
-	changes, stop, err := watchExperimentState()
-	require.NoError(t, err)
-	t.Cleanup(stop)
-
-	expect := func(what string) {
-		t.Helper()
-		select {
-		case <-changes:
-		case <-time.After(5 * time.Second):
-			t.Fatalf("no change was seen when the %s", what)
-		}
-	}
-	require.NoError(t, experimentDeadline().Write(configExperimentDeadlineWindow))
-	expect("deadline was written")
-	request(t, unitsTargetStable)
-	expect("target was written")
-	require.NoError(t, experimentDeadline().Clear())
-	expect("deadline was cleared")
-	stop()
-	stop()
 }

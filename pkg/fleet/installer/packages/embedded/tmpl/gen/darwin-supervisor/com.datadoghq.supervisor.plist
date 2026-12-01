@@ -12,7 +12,9 @@
             <true/>
             <key>PathState</key>
             <dict>
-                <key>/var/run/com.datadoghq.supervisor.busy</key>
+                <key>/opt/datadog-packages/run/experiment-deadline</key>
+                <true/>
+                <key>/Library/LaunchDaemons/com.datadoghq.installer-exp.plist</key>
                 <true/>
             </dict>
         </dict>

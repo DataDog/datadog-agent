@@ -13,216 +13,70 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
-	"path/filepath"
-	"strconv"
-	"strings"
 	"time"
-	"unicode/utf8"
 
 	"github.com/DataDog/datadog-agent/pkg/fleet/installer/packages/embedded"
 	"github.com/DataDog/datadog-agent/pkg/fleet/installer/packages/launchd"
-	"github.com/DataDog/datadog-agent/pkg/fleet/installer/paths"
 	"github.com/DataDog/datadog-agent/pkg/util/log"
 )
 
-// The unit supervisor gives the macOS launchd jobs the systemd semantics the Linux configuration
-// experiment relies on (datadog-agent.service.tmpl and its children):
+// The unit supervisor gives the macOS launchd jobs what systemd gives the Linux experiment units
+// (datadog-agent.service.tmpl, datadog-agent-installer.service.tmpl) and launchd does not:
 //
-//   - the experiment Agent wants every other experiment job, the installer daemon last, and
-//     conflicts with the stable Agent: starting the experiment stops the stable set;
-//   - every other experiment job is bound to the experiment Agent: it stops when that stops;
-//   - no experiment job is relaunched. Any exit that fails the experiment (exitFailsExperiment: a
-//     failed exit of any job, or any exit of the Agent or the installer daemon), or the experiment
-//     timing out (EXPERIMENT_TIMEOUT), starts the stable set again (OnFailure). The experiment
-//     configuration stays deployed until Fleet's stop. Unlike Linux, where the other jobs are
-//     Restart=on-failure, a crash of any of them fails the experiment: Fleet's health check only
-//     sees the installer daemon's configuration, so a configuration under which a job cannot run
-//     would otherwise be promoted.
+//   - timeout $EXPERIMENT_TIMEOUT: the experiment ends once its deadline passes;
+//   - ExecStopPost=/bin/false and OnFailure=datadog-agent.service: whenever the experiment ends --
+//     its deadline removed by a stop or a promote, its deadline passed, or one of its jobs failed --
+//     the stable jobs start;
+//   - Conflicts=: the experiment and stable jobs never run together. The hook swaps the Agent jobs
+//     when it starts the experiment; the supervisor swaps the installer daemon, the one job the
+//     hook runs in;
+//   - BindsTo= on the experiment installer daemon: it goes away with the experiment.
+//
+// It keeps no state of its own. Its only inputs are the deadline the hooks write and remove, and
+// what launchd reports about the jobs, so every tick, and a relaunched supervisor, starts from the
+// same facts. Unlike Linux, where the other experiment units are Restart=on-failure, a failed exit
+// of any experiment job ends the experiment: Fleet's health check only sees the installer daemon's
+// configuration, so a configuration under which a job cannot run would otherwise be promoted.
 //
 // It runs as its own launchd job, outside both installer daemon jobs, so it can replace either
-// daemon. The hooks talk to it through a target file and wait for its status file
-// (requestUnits), the way the Linux hooks call systemctl.
+// daemon. launchd keeps it running for as long as there is an experiment to supervise or to wind
+// down (KeepAlive PathState in com.datadoghq.supervisor.plist.tmpl): while the deadline or the
+// experiment installer daemon's definition exists. It removes that definition last, then exits.
 
 const (
-	// unitSupervisorJob is the supervisor's launchd job. It has no experiment variant, starts only
-	// when a hook kickstarts it, and is relaunched by launchd if it crashes (KeepAlive Crashed,
-	// which unlike SuccessfulExit does not imply RunAtLoad).
+	// unitSupervisorJob is the supervisor's launchd job. It has no experiment variant and does not
+	// start at load; launchd starts it while its KeepAlive paths exist.
 	unitSupervisorJob = "com.datadoghq.supervisor"
 
 	// superviseUnitsCommand is the package command the supervisor job runs.
 	superviseUnitsCommand = "superviseUnits"
 
-	// The targets a hook can ask the supervisor for.
-	unitsTargetExperiment    = "experiment"
-	unitsTargetStable        = "stable"
-	unitsTargetRestartStable = "restart-stable"
-	// unitsTargetFailed is what the supervisor leaves once the experiment failed on the host, so a
-	// relaunched supervisor does not start it again.
-	unitsTargetFailed = "failed"
-
-	// The phases the supervisor reports for a request.
-	unitsPhaseAgents = "agents" // the Agent jobs are on the target; the installer daemon follows
-	unitsPhaseDone   = "done"   // every job, the installer daemon included, is on the target
-	unitsPhaseFailed = "failed" // the request could not be applied, or the experiment failed
-	// unitsPhaseFailing is an experiment that failed on the host, whose stable jobs are being
-	// restored: a retry or a relaunched supervisor resumes the restore from it.
-	unitsPhaseFailing = "failing"
-	// unitsPhaseRestoring is a request whose stable Agent jobs could not all be restored. The hook
-	// reports it as a failure, as it does failed, while the supervisor keeps restoring them.
-	unitsPhaseRestoring = "restoring"
+	// configExperimentDeadlineSkew is how far past its window a deadline may lie before it is taken
+	// for a clock that moved backwards rather than a real bound (launchd.Deadline.Expired). It keeps
+	// a clock step of a few minutes from ending a healthy experiment.
+	configExperimentDeadlineSkew = 10 * time.Minute
 )
 
+// Vars so tests can shorten them.
 var (
-	// unitsTargetPath and unitsStatusPath sit beside the deadline, with its trust rules. Vars so
-	// tests can point them at temporary files.
-	unitsTargetPath = filepath.Join(paths.ConfigExperimentStatePath, "units-target")
-	unitsStatusPath = filepath.Join(paths.ConfigExperimentStatePath, "units-status")
-	// supervisorBusyPath exists while the supervisor has a request to apply. launchd keeps the
-	// supervisor alive while it exists (KeepAlive PathState in its job definition), so one killed by
-	// SIGKILL is relaunched and resumes from its status. /var/run is emptied at boot, so a reboot
-	// mid-experiment does not start it. Anyone in the daemon group can create or remove it there:
-	// creating it only relaunches an idle supervisor, which exits again; removing it only drops the
-	// relaunch after a SIGKILL.
-	supervisorBusyPath = "/var/run/com.datadoghq.supervisor.busy"
-
-	// unitsRequestTimeout bounds how long a hook waits for the supervisor to apply its request.
-	unitsRequestTimeout = 5 * time.Minute
-	// unitsPollInterval is how often a hook checks the supervisor's status, and how often the
-	// supervisor checks its deadline and target when nothing else wakes it.
+	// unitsTickInterval is how often the supervisor checks the experiment.
+	unitsTickInterval = 2 * time.Second
+	// unitsStartGrace bounds how long the supervisor waits for an experiment Agent that is not
+	// running yet while an installer command runs: the one starting the experiment.
+	unitsStartGrace = 2 * time.Minute
+	// unitsStartTimeout bounds how long the start hook waits for the experiment Agent to run. It is
+	// shorter than unitsStartGrace, so a start that times out has rolled back before the supervisor
+	// stops waiting for it.
+	unitsStartTimeout = time.Minute
+	// unitsStopTimeout bounds how long the stop and promote hooks wait for the stable Agent.
+	unitsStopTimeout = 2 * time.Minute
+	// unitsPollInterval is how often a hook checks launchd while it waits.
 	unitsPollInterval = 200 * time.Millisecond
-	// unitsTickInterval is the supervisor's slow tick, for the deadline.
-	unitsTickInterval = 30 * time.Second
-	// unitsRetryDelay is how long the supervisor waits before retrying a step that failed.
-	unitsRetryDelay = 10 * time.Second
 )
-
-func unitsTargetFile() launchd.Deadline {
-	return launchd.Deadline{Path: unitsTargetPath, OwnerUID: configExperimentStateOwner}
-}
-
-func unitsStatusFile() launchd.Deadline {
-	return launchd.Deadline{Path: unitsStatusPath, OwnerUID: configExperimentStateOwner}
-}
-
-// unitsRequest is a target and the nonce a hook asked for it under.
-type unitsRequest struct {
-	target, nonce string
-}
-
-// unitsStatus is the supervisor's progress on the request nonce.
-type unitsStatus struct {
-	nonce, phase, message string
-}
-
-func readUnitsRequest() (unitsRequest, error) {
-	raw, err := unitsTargetFile().Read()
-	if err != nil {
-		return unitsRequest{}, err
-	}
-	target, nonce, _ := strings.Cut(raw, " ")
-	return unitsRequest{target: target, nonce: nonce}, nil
-}
-
-func writeUnitsRequest(r unitsRequest) error {
-	return unitsTargetFile().WriteRaw(r.target + " " + r.nonce)
-}
-
-func readUnitsStatus() (unitsStatus, error) {
-	raw, err := unitsStatusFile().Read()
-	if err != nil {
-		return unitsStatus{}, err
-	}
-	fields := strings.SplitN(raw, " ", 3)
-	for len(fields) < 3 {
-		fields = append(fields, "")
-	}
-	return unitsStatus{nonce: fields[0], phase: fields[1], message: fields[2]}, nil
-}
-
-// unitsStatusEllipsis marks a status message cut to fit the status file.
-const unitsStatusEllipsis = "..."
-
-func writeUnitsStatus(nonce, phase, message string) {
-	line := strings.TrimSpace(nonce + " " + phase + " " + message)
-	if len(line) > launchd.MaxDeadlineSize {
-		// The status is read with the deadline's size limit: a longer one would be refused, by the
-		// supervisor and by every hook, until a reinstall. The message is only informative.
-		log.Warnf("unit supervisor: status message cut to fit its file: %s", message)
-		cut := launchd.MaxDeadlineSize - len(unitsStatusEllipsis)
-		for cut > 0 && !utf8.RuneStart(line[cut]) {
-			cut--
-		}
-		line = line[:cut] + unitsStatusEllipsis
-	}
-	if err := unitsStatusFile().WriteRaw(line); err != nil {
-		log.Errorf("unit supervisor: could not write its status: %v", err)
-	}
-}
-
-// requestUnits asks the supervisor for target and waits until the Agent jobs are on it. The
-// installer daemon is replaced afterwards, once the installer command that runs the hook has
-// exited, so the hook never stops the daemon it runs in.
-var requestUnits = func(ctx context.Context, target string) error {
-	request := unitsRequest{target: target, nonce: strconv.FormatInt(time.Now().UnixNano(), 10)}
-	if err := writeUnitsRequest(request); err != nil {
-		return fmt.Errorf("could not write the unit supervisor's target: %w", err)
-	}
-	markSupervisorBusy()
-	if err := ensureUnitSupervisor(ctx); err != nil {
-		return err
-	}
-	giveUp := time.Now().Add(unitsRequestTimeout)
-	for {
-		status, err := readUnitsStatus()
-		if err != nil {
-			return fmt.Errorf("could not read the unit supervisor's status: %w", err)
-		}
-		if status.nonce == request.nonce {
-			switch status.phase {
-			case unitsPhaseAgents, unitsPhaseDone:
-				return nil
-			case unitsPhaseFailed, unitsPhaseRestoring:
-				return fmt.Errorf("could not apply %s: %s", target, status.message)
-			}
-		}
-		if time.Now().After(giveUp) {
-			return fmt.Errorf("the unit supervisor did not apply %s within %s", target, unitsRequestTimeout)
-		}
-		// A supervisor that exited between the target being written and being kickstarted, after
-		// finishing an earlier request, is started again.
-		if running, err := unitSupervisorRunning(ctx); err == nil && !running {
-			if err := ensureUnitSupervisor(ctx); err != nil {
-				return err
-			}
-		}
-		select {
-		case <-ctx.Done():
-			return ctx.Err()
-		case <-time.After(unitsPollInterval):
-		}
-	}
-}
-
-// withdrawUnitsRequest replaces a request the hook gives up on with the stable target, and starts
-// the supervisor without waiting for it. A supervisor still applying the experiment sees the target
-// change and brings the stable jobs back; one with nothing left to do finds them running and exits.
-// Failures are logged only: the hook already fails.
-func withdrawUnitsRequest(ctx context.Context) {
-	ctx = context.WithoutCancel(ctx)
-	request := unitsRequest{target: unitsTargetStable, nonce: strconv.FormatInt(time.Now().UnixNano(), 10)}
-	if err := writeUnitsRequest(request); err != nil {
-		log.Errorf("could not ask the unit supervisor for the stable jobs: %v", err)
-		return
-	}
-	markSupervisorBusy()
-	if err := ensureUnitSupervisor(ctx); err != nil {
-		log.Errorf("could not start the unit supervisor to bring the stable jobs back: %v", err)
-	}
-}
 
 // ensureUnitSupervisor loads the supervisor's job (embedded/tmpl/
 // com.datadoghq.supervisor.plist.tmpl) if it is not, and starts it. Starting a supervisor that runs
-// already does nothing: it sees the new target by itself.
+// already does nothing: it sees the change on its next tick.
 //
 // The definition is written only when it is missing: every .dmg install removes it
 // (unloadUnitSupervisor), so one on disk was written by this binary.
@@ -255,15 +109,10 @@ var ensureUnitSupervisor = func(ctx context.Context) error {
 	return nil
 }
 
-func unitSupervisorRunning(ctx context.Context) (bool, error) {
-	status, err := launchdClient().Print(ctx, unitSupervisorJob)
-	return status.PID != 0, err
-}
-
 // unloadUnitSupervisor stops the supervisor and removes its job definition, for an install or an
 // uninstall that discards whatever experiment is left. It runs before any other job is unloaded: a
-// running supervisor would read the experiment jobs going away as a failure and start jobs on top
-// of the install.
+// running supervisor would read the experiment jobs going away as the experiment ending, and start
+// the stable jobs on top of the install.
 func unloadUnitSupervisor(ctx context.Context) {
 	set := launchd.JobSet{Labels: []string{unitSupervisorJob}, Dir: launchdJobDir, Client: launchdClient()}
 	if err := set.Client.Bootout(ctx, unitSupervisorJob); err != nil {
@@ -272,429 +121,248 @@ func unloadUnitSupervisor(ctx context.Context) {
 	if err := set.Remove(launchd.Stable); err != nil {
 		log.Warnf("could not remove the unit supervisor's job definition: %v", err)
 	}
-	clearSupervisorBusy()
 }
 
-// markSupervisorBusy creates the marker that keeps the supervisor alive (supervisorBusyPath). It is
-// written before the supervisor is started, so even a supervisor killed before its first step is
-// relaunched. Best effort: without it, only a SIGKILL goes unrecovered, as before.
-func markSupervisorBusy() {
-	if err := os.WriteFile(supervisorBusyPath, nil, 0644); err != nil {
-		log.Warnf("could not mark the unit supervisor busy: %v", err)
-	}
-}
-
-// clearSupervisorBusy removes the marker once the supervisor has nothing left to do.
-func clearSupervisorBusy() {
-	if err := os.Remove(supervisorBusyPath); err != nil && !errors.Is(err, fs.ErrNotExist) {
-		log.Warnf("could not clear the unit supervisor's busy marker: %v", err)
-	}
-}
-
-// clearUnitsState removes the supervisor's target and status files.
-func clearUnitsState() {
-	for _, f := range []launchd.Deadline{unitsTargetFile(), unitsStatusFile()} {
-		if err := f.Clear(); err != nil {
-			log.Warnf("could not remove %s: %v", f.Path, err)
-		}
-	}
-}
-
-// errTargetChanged ends the work on a request a newer one replaced.
-var errTargetChanged = errors.New("the target changed")
-
-// superviseUnits is the supervisor's main loop: it applies the target the hooks asked for, and
-// supervises a running experiment, until there is nothing left to do, then exits. A step that fails
-// is retried after unitsRetryDelay; every step resumes from launchd's state, which is also what a
-// supervisor relaunched after a crash does.
+// superviseUnits is the supervisor's main loop. Every unitsTickInterval it either leaves a healthy
+// experiment running, or converges the host to the stable jobs; once the host is back on them, it
+// exits.
 //
-// It never returns an error, and recovers a panic in a step: launchd relaunches the supervisor only
-// after a crash signal (KeepAlive Crashed), so an error exit would leave the experiment unsupervised.
-// A Go fatal error, or a panic in another goroutine, would exit with status 2 the same way: the job
-// sets GOTRACEBACK=crash so the runtime aborts with SIGABRT instead, which launchd relaunches. A
-// SIGKILL is still not relaunched; the next hook that asks for the supervisor, or a reboot, recovers
-// from it.
+// It never returns an error, and recovers a panic in a step: an error exit would only have launchd
+// start it again (KeepAlive), and the next tick starts from the same facts anyway. A stop by
+// launchd (a bootout, during an install or an uninstall) returns at once.
 func superviseUnits(ctx context.Context) error {
+	var pendingSince time.Time
 	for {
 		if ctx.Err() != nil {
-			// Stopped on purpose: by an install, an uninstall, or launchd's bootout.
 			return nil
 		}
-		done, err := superviseUnitsStep(ctx)
+		done, err := superviseUnitsStep(ctx, &pendingSince)
 		if done {
-			// Nothing left to do: launchd may let the supervisor go. A stop by bootout (above)
-			// leaves the marker, which matters only while the job is loaded.
-			clearSupervisorBusy()
 			return nil
-		}
-		if errors.Is(err, errTargetChanged) {
-			continue
 		}
 		if err != nil {
-			log.Errorf("unit supervisor: %v; retrying in %s", err, unitsRetryDelay)
-			select {
-			case <-ctx.Done():
-				return nil
-			case <-time.After(unitsRetryDelay):
-			}
-		}
-	}
-}
-
-// superviseUnitsStep applies the current target once. It reports done when there is nothing left
-// to do, and turns a panic into an error so the loop retries it.
-func superviseUnitsStep(ctx context.Context) (done bool, err error) {
-	defer func() {
-		if r := recover(); r != nil {
-			done, err = false, fmt.Errorf("unit supervisor: panic: %v", r)
-		}
-	}()
-	request, err := readUnitsRequest()
-	if err != nil {
-		return false, fmt.Errorf("unit supervisor: could not read its target: %w", err)
-	}
-	status, err := readUnitsStatus()
-	if err != nil {
-		return false, fmt.Errorf("unit supervisor: could not read its status: %w", err)
-	}
-	finished := status.nonce == request.nonce && (status.phase == unitsPhaseDone || status.phase == unitsPhaseFailed)
-	switch request.target {
-	case unitsTargetExperiment:
-		if status.nonce == request.nonce && status.phase == unitsPhaseFailed {
-			return true, nil
-		}
-		err = runExperiment(ctx, request, status)
-	case unitsTargetStable, unitsTargetRestartStable:
-		if finished {
-			return true, nil
-		}
-		err = applyStable(ctx, request, status, request.target == unitsTargetRestartStable)
-	default:
-		return true, nil
-	}
-	if err != nil {
-		return false, err
-	}
-	latest, err := readUnitsRequest()
-	return err == nil && latest == request, nil
-}
-
-// targetUnchanged reports whether request is still the one the hooks asked for.
-func targetUnchanged(request unitsRequest) func() (bool, error) {
-	return func() (bool, error) {
-		latest, err := readUnitsRequest()
-		return latest == request, err
-	}
-}
-
-// runExperiment starts the experiment request asks for, picking up where a relaunched supervisor
-// left it, then supervises it until it ends.
-func runExperiment(ctx context.Context, request unitsRequest, status unitsStatus) error {
-	if status.nonce == request.nonce && status.phase == unitsPhaseFailing {
-		return failExperiment(ctx, request, status.message)
-	}
-	agents := configExperiment{jobs: agentJobSet()}
-	if status.nonce == request.nonce && status.phase == unitsPhaseRestoring {
-		// A start whose rollback failed: only the Agent jobs were touched, the installer daemon is
-		// still the stable one. The stable jobs are restored again until they are back.
-		if err := agents.restoreStable(context.WithoutCancel(ctx)); err != nil {
-			writeUnitsStatus(request.nonce, unitsPhaseRestoring, err.Error())
-			return fmt.Errorf("unit supervisor: could not bring the stable Agent jobs back: %w", err)
-		}
-		if err := experimentDeadline().Clear(); err != nil {
-			log.Warnf("unit supervisor: could not clear the deadline: %v", err)
-		}
-		writeUnitsStatus(request.nonce, unitsPhaseFailed, status.message)
-		return nil
-	}
-	if status.nonce != request.nonce {
-		if err := experimentDeadline().Write(configExperimentDeadlineWindow); err != nil {
-			writeUnitsStatus(request.nonce, unitsPhaseFailed, err.Error())
-			return nil
-		}
-		// Wants and Conflicts: the experiment Agent and its jobs start, the stable ones stop.
-		if err := agents.Start(ctx); err != nil {
-			if errors.Is(err, errRollbackFailed) {
-				// A stable Agent job is left on neither variant: keep restoring it, every
-				// unitsRetryDelay, until it is back. The experiment is not over until then.
-				writeUnitsStatus(request.nonce, unitsPhaseRestoring, err.Error())
-				return fmt.Errorf("unit supervisor: the configuration experiment could not start: %w", err)
-			}
-			log.Errorf("unit supervisor: the configuration experiment could not start: %v", err)
-			_ = experimentDeadline().Clear()
-			writeUnitsStatus(request.nonce, unitsPhaseFailed, err.Error())
-			return nil
-		}
-		writeUnitsStatus(request.nonce, unitsPhaseAgents, "")
-		status.phase = unitsPhaseAgents
-	}
-	if status.phase == unitsPhaseAgents {
-		// The installer daemon is an experiment job too, but the start command runs inside the
-		// stable daemon: it is replaced once that command has exited.
-		ok, err := waitForInstallerCommand(ctx, targetUnchanged(request))
-		if err != nil {
-			return err
-		}
-		if !ok {
-			return errTargetChanged
-		}
-		if err := swapInstallerDaemon(ctx, launchd.Stable, launchd.Experiment); err != nil {
 			log.Errorf("unit supervisor: %v", err)
-			return failExperiment(ctx, request, err.Error())
 		}
-		writeUnitsStatus(request.nonce, unitsPhaseDone, "")
-	}
-	return superviseExperiment(ctx, request)
-}
-
-// childExitHandled is called once the supervisor has handled a child job's exit that did not fail
-// the experiment. Tests replace it to wait on that.
-var childExitHandled = func(childExit) {}
-
-// childExit is the exit of one of the experiment Agent's child jobs.
-type childExit struct {
-	label  string
-	status int
-}
-
-// superviseExperiment waits for an experiment job to exit, the deadline to pass or the target to
-// change. An exit that fails the experiment (exitFailsExperiment) or the deadline passing fails it
-// (OnFailure): any exit of the Agent or the installer daemon, and a failed exit of any other job.
-// A job that exits cleanly, as one whose feature is off does, stays down. No job is restarted.
-func superviseExperiment(ctx context.Context, request unitsRequest) error {
-	main := launchd.JobSet{Labels: []string{agentJob}, Dir: launchdJobDir, Client: launchdClient()}
-	pids, exited, err := resolveExperimentPids(ctx, main)
-	if err != nil {
-		return fmt.Errorf("unit supervisor: could not find the experiment Agent: %w", err)
-	}
-	if exited != nil || len(pids) == 0 {
-		return failExperiment(ctx, request, "the experiment Agent is not running")
-	}
-	var pid int
-	for p := range pids {
-		pid = p
-	}
-	observer, exits, err := launchd.ArmExitObserver([]int{pid})
-	if err != nil {
-		return fmt.Errorf("unit supervisor: could not watch the experiment Agent: %w", err)
-	}
-	defer func() { _ = observer.Disarm() }()
-
-	// A child that already exited, or that cannot be watched, fails the experiment like one that
-	// exits while watched: its exit would otherwise go unseen.
-	children := make(chan childExit, len(configExperimentJobs))
-	var childObservers []*launchd.ExitObserver
-	defer func() {
-		for _, o := range childObservers {
-			_ = o.Disarm()
-		}
-	}()
-	for _, label := range experimentChildJobs() {
-		o, err := armChildJob(ctx, label, children)
-		if err != nil {
-			if ctx.Err() != nil {
-				return nil
-			}
-			return failExperiment(ctx, request, fmt.Sprintf("%s: %v", label+string(launchd.Experiment), err))
-		}
-		if o != nil {
-			childObservers = append(childObservers, o)
-		}
-	}
-
-	changes, stopWatch, err := watchExperimentState()
-	if err != nil {
-		log.Warnf("unit supervisor: watching its target on a tick only: %v", err)
-	} else {
-		defer stopWatch()
-	}
-	ticker := time.NewTicker(unitsTickInterval)
-	defer ticker.Stop()
-	for {
 		select {
 		case <-ctx.Done():
 			return nil
-		case ev, ok := <-exits:
-			if !ok {
-				return errors.New("unit supervisor: the exit observer stopped")
-			}
-			if unchanged, _ := targetUnchanged(request)(); !unchanged {
-				// A stop or promote stopped the Agent: it is applied on the next turn.
-				return errTargetChanged
-			}
-			return failExperiment(ctx, request, fmt.Sprintf("the experiment Agent exited (status %d)", ev.Status))
-		case child := <-children:
-			if unchanged, _ := targetUnchanged(request)(); !unchanged {
-				return errTargetChanged
-			}
-			if exitFailsExperiment(child.label, exitedCleanly(child.status)) {
-				return failExperiment(ctx, request, fmt.Sprintf("%s exited (status %d)", child.label+string(launchd.Experiment), child.status))
-			}
-			childExitHandled(child)
-		case <-changes:
-		case <-ticker.C:
-		}
-		if unchanged, err := targetUnchanged(request)(); err == nil && !unchanged {
-			return errTargetChanged
-		}
-		if expired, err := experimentDeadline().Expired(configExperimentDeadlineWindow); expired {
-			if err != nil {
-				log.Warnf("could not read the experiment deadline, ending the experiment: %v", err)
-			}
-			return failExperiment(ctx, request, "the experiment timed out")
+		case <-time.After(unitsTickInterval):
 		}
 	}
 }
 
-// experimentChildJobs are the experiment Agent's child jobs: every other experiment job, the
-// installer daemon included.
-func experimentChildJobs() []string {
-	return withoutJob(configExperimentJobs, agentJob)
-}
-
-// armChildJob watches the child job label's running process, and delivers its exit on exits. A
-// child that is not running because it exited cleanly at start, its feature being off, is not
-// watched. One whose recorded exit fails the experiment, or that cannot be found or watched, is
-// reported as an error.
-func armChildJob(ctx context.Context, label string, exits chan<- childExit) (*launchd.ExitObserver, error) {
-	set := launchd.JobSet{Labels: []string{label}, Dir: launchdJobDir, Client: launchdClient()}
-	pids, exited, err := resolveExperimentPids(ctx, set)
-	if err != nil {
-		return nil, fmt.Errorf("could not find it: %w", err)
-	}
-	if exited != nil {
-		return nil, fmt.Errorf("it exited before it could be watched (status %d)", exited.LastExitStatus)
-	}
-	var pid int
-	for p := range pids {
-		pid = p
-	}
-	if pid == 0 {
-		return nil, nil
-	}
-	observer, events, err := launchd.ArmExitObserver([]int{pid})
-	if err != nil {
-		return nil, fmt.Errorf("could not watch it: %w", err)
-	}
-	go func() {
-		for ev := range events {
-			select {
-			case exits <- childExit{label: label, status: ev.Status}:
-			default:
-				// Nobody supervises any more: the experiment ended.
-			}
+// superviseUnitsStep checks the experiment once and acts on it. pendingSince is when the
+// supervisor first found an experiment Agent that is not running yet, while an installer command
+// runs; it is reset once the experiment runs. It reports done once the host is back on its stable
+// jobs.
+func superviseUnitsStep(ctx context.Context, pendingSince *time.Time) (done bool, err error) {
+	defer func() {
+		if r := recover(); r != nil {
+			done, err = false, fmt.Errorf("panic: %v", r)
 		}
 	}()
-	return observer, nil
+	check, err := checkExperiment(ctx)
+	if err != nil {
+		return false, err
+	}
+	switch check.state {
+	case experimentRunning:
+		*pendingSince = time.Time{}
+		if check.daemonPending {
+			return false, startExperimentDaemon(ctx)
+		}
+		return false, nil
+	case experimentPending:
+		if installerCommandRunning() {
+			if pendingSince.IsZero() {
+				*pendingSince = time.Now()
+			}
+			if time.Since(*pendingSince) < unitsStartGrace {
+				return false, nil
+			}
+			check.reason = fmt.Sprintf("%s after %s", check.reason, unitsStartGrace)
+		}
+	}
+	return convergeToStable(ctx, check.reason)
 }
 
-// failExperiment is OnFailure: every job goes back to its stable variant, the installer daemon last,
-// and the experiment configuration stays deployed until Fleet's stop. It waits for any running
-// installer command first, so it never stops the daemon in the middle of one.
-func failExperiment(ctx context.Context, request unitsRequest, reason string) error {
-	log.Warnf("unit supervisor: the configuration experiment failed, starting the stable jobs: %s", reason)
-	lock, err := waitForInstallerLock(ctx, targetUnchanged(request))
+// experimentState is what checkExperiment finds.
+type experimentState int
+
+const (
+	// experimentRunning is an experiment whose deadline lies ahead and whose jobs run.
+	experimentRunning experimentState = iota
+	// experimentPending is an experiment whose deadline lies ahead but whose Agent does not run: an
+	// installer command may still be starting it.
+	experimentPending
+	// experimentOver is an experiment with no deadline, a deadline that passed, or a job that
+	// failed.
+	experimentOver
+)
+
+// experimentCheck is what checkExperiment finds, and why.
+type experimentCheck struct {
+	state  experimentState
+	reason string
+	// daemonPending reports a running experiment whose installer daemon is still the stable one.
+	daemonPending bool
+}
+
+// checkExperiment reads the deadline and asks launchd about the experiment jobs.
+//
+// The experiment Agent and the experiment installer daemon must run for as long as the experiment
+// does: they are the experiment's Agent, and the only process that can stop or promote it. Every
+// other experiment job may exit cleanly, as one whose feature is off does, but not fail.
+func checkExperiment(ctx context.Context) (experimentCheck, error) {
+	deadline, err := experimentDeadline().Read()
 	if err != nil {
+		return experimentCheck{state: experimentOver, reason: fmt.Sprintf("the deadline cannot be read: %v", err)}, nil
+	}
+	if deadline == "" {
+		return experimentCheck{state: experimentOver}, nil
+	}
+	if expired, _ := experimentDeadline().Expired(configExperimentDeadlineWindow + configExperimentDeadlineSkew); expired {
+		return experimentCheck{state: experimentOver, reason: "the experiment timed out"}, nil
+	}
+	client := launchdClient()
+	agent, err := client.Print(ctx, agentJob+string(launchd.Experiment))
+	if err != nil {
+		return experimentCheck{}, fmt.Errorf("could not ask launchd about the experiment Agent: %w", err)
+	}
+	if agent.PID == 0 && agent.HasExited {
+		// It ran and stopped: an experiment job is never started again.
+		return experimentCheck{state: experimentOver, reason: fmt.Sprintf("the experiment Agent exited (status %d)", agent.LastExitStatus)}, nil
+	}
+	if agent.PID == 0 {
+		// Not started yet, or stopped with no exit recorded (jetsam). The start command, if one
+		// runs, is given unitsStartGrace.
+		return experimentCheck{state: experimentPending, reason: "the experiment Agent is not running"}, nil
+	}
+	for _, label := range withoutJob(agentJobs, agentJob) {
+		status, err := client.Print(ctx, label+string(launchd.Experiment))
+		if err != nil {
+			return experimentCheck{}, fmt.Errorf("could not ask launchd about %s: %w", label+string(launchd.Experiment), err)
+		}
+		if !status.Loaded {
+			return experimentCheck{state: experimentOver, reason: label + string(launchd.Experiment) + " is not loaded"}, nil
+		}
+		if status.PID == 0 && status.HasExited && status.LastExitStatus != 0 {
+			return experimentCheck{state: experimentOver, reason: fmt.Sprintf("%s exited (status %d)", label+string(launchd.Experiment), status.LastExitStatus)}, nil
+		}
+	}
+	daemon, err := client.Print(ctx, installerJob+string(launchd.Experiment))
+	if err != nil {
+		return experimentCheck{}, fmt.Errorf("could not ask launchd about the experiment installer daemon: %w", err)
+	}
+	if !daemon.Loaded {
+		return experimentCheck{state: experimentRunning, daemonPending: true}, nil
+	}
+	if daemon.PID == 0 {
+		return experimentCheck{state: experimentOver, reason: "the experiment installer daemon is not running"}, nil
+	}
+	return experimentCheck{state: experimentRunning}, nil
+}
+
+// startExperimentDaemon replaces the stable installer daemon with the experiment one, once no
+// installer command runs: the command that started the experiment runs inside the stable daemon.
+// If launchd cannot start the experiment daemon, the stable one is loaded back (swapInstallerDaemon)
+// and the experiment ends.
+func startExperimentDaemon(ctx context.Context) error {
+	lock, err := tryInstallerLock()
+	if err != nil || lock == nil {
 		return err
 	}
-	if lock == nil {
-		return errTargetChanged
-	}
-	defer func() {
-		if err := lock.Close(); err != nil {
-			log.Warnf("unit supervisor: could not release the installer lock: %v", err)
+	defer releaseInstallerLock(lock)
+	if err := swapInstallerDaemon(ctx, launchd.Stable, launchd.Experiment); err != nil {
+		log.Errorf("unit supervisor: %v; ending the experiment", err)
+		if err := experimentDeadline().Clear(); err != nil {
+			return fmt.Errorf("could not clear the deadline: %w", err)
 		}
-	}()
-	// Before anything is stopped: from here on, a retry or a relaunched supervisor restores the
-	// stable jobs again, rather than looking for an experiment that is being taken down.
-	writeUnitsStatus(request.nonce, unitsPhaseFailing, reason)
-	restoreErr := configExperiment{jobs: configExperimentJobSet()}.restoreStable(context.WithoutCancel(ctx))
-	ensureProcmgr(ctx, false)
-	if restoreErr != nil {
-		// The status says failing: superviseUnits retries the restore after unitsRetryDelay.
-		return fmt.Errorf("unit supervisor: could not start the stable jobs: %w", restoreErr)
 	}
-	if err := experimentDeadline().Clear(); err != nil {
-		log.Warnf("unit supervisor: could not clear the deadline: %v", err)
-	}
-	if err := writeUnitsRequest(unitsRequest{target: unitsTargetFailed, nonce: request.nonce}); err != nil {
-		log.Warnf("unit supervisor: could not record the failed experiment: %v", err)
-	}
-	writeUnitsStatus(request.nonce, unitsPhaseFailed, reason)
 	return nil
 }
 
-// applyStable brings every job back to its stable variant: the Agent jobs first, then, once the
-// installer command that asked for it has exited, the installer daemon. A stop leaves alone a stable
-// job that already runs (after a reboot, or after the experiment failed on the host); a promote
-// restarts every stable job so it reads the promoted configuration.
-func applyStable(ctx context.Context, request unitsRequest, status unitsStatus, restart bool) error {
-	ctx = context.WithoutCancel(ctx)
-	// A retry of this request picks up after the Agent jobs, as runExperiment does: restarting them
-	// again on every retry of the installer daemon step would restart the Agent every few seconds.
-	if status.nonce != request.nonce || status.phase != unitsPhaseAgents {
-		agents := configExperiment{jobs: agentJobSet(), keepRunningStable: !restart}
-		if err := agents.restoreStable(ctx); err != nil {
-			// A stable Agent job is left on neither variant: report it, so the hook fails, and keep
-			// restoring it every unitsRetryDelay until it is back. A restoring status is not
-			// finished, so the next step runs applyStable again.
-			writeUnitsStatus(request.nonce, unitsPhaseRestoring, err.Error())
-			return fmt.Errorf("unit supervisor: could not bring the stable Agent jobs back: %w", err)
-		}
-		ensureProcmgr(ctx, restart)
-		writeUnitsStatus(request.nonce, unitsPhaseAgents, "")
+// convergeToStable brings the host back to its stable jobs, and reports done once nothing of the
+// experiment is left. Each step is skipped when it is already done, so a tick that could not finish
+// is picked up by the next one without restarting what already came back.
+//
+//  1. The experiment Agent jobs go and the stable ones start, without waiting for any installer
+//     command: the host is never left without an Agent for longer than the swap takes.
+//  2. The installer daemon is handed back once no installer command runs, holding the installer's
+//     lock: the command that ended the experiment may still be running in the experiment daemon.
+//  3. The deadline and the experiment definitions are removed, the experiment installer daemon's
+//     last: it is what keeps the supervisor alive until here.
+func convergeToStable(ctx context.Context, reason string) (bool, error) {
+	if reason != "" {
+		log.Warnf("unit supervisor: %s; starting the stable jobs", reason)
 	}
+	if err := (configExperiment{jobs: agentJobSet()}).restoreStable(ctx); err != nil {
+		return false, fmt.Errorf("could not bring the stable Agent jobs back: %w", err)
+	}
+	ensureProcmgr(ctx, false)
 
-	ok, err := waitForInstallerCommand(ctx, targetUnchanged(request))
-	if err != nil {
-		return err
+	lock, err := tryInstallerLock()
+	if err != nil || lock == nil {
+		return false, err
 	}
-	if !ok {
-		return errTargetChanged
+	defer releaseInstallerLock(lock)
+	// Under the lock no command can start an experiment: one that started while the Agent jobs were
+	// handed back is left to the next tick.
+	if deadline, err := experimentDeadline().Read(); err == nil && deadline != "" {
+		if check, err := checkExperiment(ctx); err == nil && check.state == experimentRunning {
+			return false, nil
+		}
 	}
 	daemon, err := launchdClient().Print(ctx, installerJob+string(launchd.Experiment))
 	if err != nil {
-		return fmt.Errorf("unit supervisor: could not tell whether the experiment daemon runs: %w", err)
+		return false, fmt.Errorf("could not ask launchd about the experiment installer daemon: %w", err)
 	}
-	restartDaemon := restart
 	switch {
 	case daemon.PID != 0:
 		if err := swapInstallerDaemon(ctx, launchd.Experiment, launchd.Stable); err != nil {
-			return fmt.Errorf("unit supervisor: %w", err)
+			return false, err
 		}
-		// The swap started the stable daemon on the promoted configuration.
-		restartDaemon = false
 	case daemon.Loaded:
-		// Loaded without running: what launchd leaves of it after a reboot mid-experiment, or after it
-		// died during the stop.
+		// Loaded without running: what launchd leaves of it after a reboot mid-experiment, or after
+		// it died.
 		if err := installerLaunchdClient().Bootout(ctx, installerJob+string(launchd.Experiment)); err != nil {
-			log.Warnf("unit supervisor: could not unload the idle experiment daemon: %v", err)
+			log.Warnf("unit supervisor: could not unload the idle experiment installer daemon: %v", err)
 		}
 	}
-	// Whatever happened to the experiment daemon, the host keeps a daemon: the stable one is started
-	// when it is not loaded.
-	loaded, err := launchdClient().Loaded(ctx, installerJob)
-	switch {
-	case err == nil && !loaded:
+	// Whatever happened to the experiment daemon, the host keeps a daemon.
+	if loaded, err := launchdClient().Loaded(ctx, installerJob); err == nil && !loaded {
 		if err := startInstallerDaemon(ctx, installerJobSet(), launchd.Stable); err != nil {
-			return fmt.Errorf("unit supervisor: could not start the stable installer daemon: %w", err)
+			return false, fmt.Errorf("could not start the stable installer daemon: %w", err)
 		}
-	case err == nil && restartDaemon:
-		// A promote with no experiment daemon to swap, after the experiment failed on the host or a
-		// reboot: the stable daemon read the configuration before it was promoted. As on Linux, where
-		// the installer unit restarts with the Agent's, it is restarted to read it.
-		if err := installerLaunchdClient().Kickstart(ctx, installerJob, true); err != nil {
-			return fmt.Errorf("unit supervisor: could not restart the stable installer daemon: %w", err)
-		}
+	}
+
+	if err := experimentDeadline().Clear(); err != nil {
+		return false, fmt.Errorf("could not clear the deadline: %w", err)
+	}
+	// A leftover experiment definition is not loaded at boot: failing to remove one only keeps the
+	// supervisor coming back to try again.
+	if err := agentJobSet().Remove(launchd.Experiment); err != nil {
+		return false, fmt.Errorf("could not remove the experiment job definitions: %w", err)
 	}
 	if err := installerJobSet().Remove(launchd.Experiment); err != nil {
-		log.Warnf("unit supervisor: could not remove the experiment daemon's job definition: %v", err)
+		return false, fmt.Errorf("could not remove the experiment installer daemon's job definition: %w", err)
 	}
-	if err := experimentDeadline().Clear(); err != nil {
-		log.Warnf("unit supervisor: could not clear the deadline: %v", err)
+	log.Infof("unit supervisor: the host runs its stable jobs")
+	return true, nil
+}
+
+// installerCommandRunning reports whether an installer command holds the installer's lock.
+func installerCommandRunning() bool {
+	lock, err := tryInstallerLock()
+	if err != nil {
+		log.Warnf("unit supervisor: %v", err)
+		return false
 	}
-	writeUnitsStatus(request.nonce, unitsPhaseDone, "")
-	return nil
+	if lock == nil {
+		return true
+	}
+	releaseInstallerLock(lock)
+	return false
 }
 
 // swapInstallerDaemon replaces the installer daemon on its from job with the one on its to job. A
@@ -714,13 +382,35 @@ func swapInstallerDaemon(ctx context.Context, from, to launchd.Variant) error {
 	return nil
 }
 
-// startInstallerDaemon loads the installer daemon in variant. Only the experiment daemon's
-// definition is written, when an experiment starts: the stable one stays on disk throughout.
+// startInstallerDaemon loads the installer daemon in variant. Its definition is on disk: the
+// stable one stays there throughout, and the experiment one is written with the other experiment
+// jobs when the experiment starts.
 func startInstallerDaemon(ctx context.Context, jobs launchd.JobSet, variant launchd.Variant) error {
-	if variant == launchd.Experiment {
-		if err := jobs.Write(launchd.Experiment); err != nil {
-			return err
+	return jobs.Start(ctx, variant)
+}
+
+// waitForJobRunning waits for launchd to report label running, for up to timeout. With exitIsFinal,
+// a job that exits before it is found running stops the wait: an experiment job is never relaunched.
+// A stable job may be (KeepAlive), so its recorded exit is waited past.
+func waitForJobRunning(ctx context.Context, label string, timeout time.Duration, exitIsFinal bool) error {
+	giveUp := time.Now().Add(timeout)
+	for {
+		status, err := launchdClient().Print(ctx, label)
+		switch {
+		case err == nil && status.PID != 0:
+			return nil
+		case err == nil && exitIsFinal && status.HasExited:
+			return fmt.Errorf("%s exited (status %d)", label, status.LastExitStatus)
+		case time.Now().After(giveUp):
+			if err != nil {
+				return fmt.Errorf("%s is not running after %s: %w", label, timeout, err)
+			}
+			return fmt.Errorf("%s is not running after %s", label, timeout)
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(unitsPollInterval):
 		}
 	}
-	return jobs.Start(ctx, variant)
 }

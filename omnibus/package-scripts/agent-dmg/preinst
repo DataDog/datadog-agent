@@ -94,12 +94,9 @@ if [ -e "$CONF_DIR/datadog.yaml" ]; then
     # The configuration experiment's unit supervisor goes first: it is the one process that starts
     # and stops experiment jobs, and would read the jobs going away as an experiment failure.
     stop_unit_supervisor() {
-        # Its target goes first: a supervisor still in its SIGTERM grace then finds nothing to
-        # apply, and does not read the jobs going away below as an experiment failure.
-        rm -f /opt/datadog-packages/run/units-target
+        # A supervisor stopped by launchd returns at once, without acting on the jobs going away.
         launchctl bootout system/com.datadoghq.supervisor 2>/dev/null || true
         rm -f /Library/LaunchDaemons/com.datadoghq.supervisor.plist
-        rm -f /var/run/com.datadoghq.supervisor.busy
         # bootout returns before the job has left; wait for it, as for the installer daemons.
         attempts=0
         while [ $attempts -lt 30 ] && launchctl print system/com.datadoghq.supervisor >/dev/null 2>&1; do

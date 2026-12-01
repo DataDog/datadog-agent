@@ -262,9 +262,8 @@ func postInstallDMG(ctx HookContext) error {
 
 // collapseConfigExperiment discards whatever is left of a configuration experiment before the
 // install, so running the post-install twice is harmless: it stops any helper an earlier version
-// left running, which would swap jobs back in under the install, and clears the deadline and the
-// unit supervisor's state, so nothing later takes the experiment the install discards for one still
-// running. postInstallDMG then discards the experiment configuration (restExperimentConfig), and
+// left running, which would swap jobs back in under the install, and clears the deadline, so nothing
+// later takes the experiment the install discards for one still running. postInstallDMG then discards the experiment configuration (restExperimentConfig), and
 // unloadExperimentJobs stops the unit supervisor and the experiment jobs.
 //
 // The .dmg's preinstall script already does this on an upgrade; this repeats it for a host it did
@@ -276,7 +275,6 @@ func collapseConfigExperiment(ctx HookContext) {
 	if err := experimentDeadline().Clear(); err != nil {
 		log.Warnf("could not clear the experiment deadline: %v", err)
 	}
-	clearUnitsState()
 }
 
 // unloadExperimentJobs unloads and removes the experiment job set before the stable one is loaded,
