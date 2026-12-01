@@ -5204,9 +5204,9 @@ func (s *TracerSuite) TestTCPCongestionSyncOnClose() {
 		"close event should preserve reord_seen")
 }
 
-// TestTCPEventStatsSyncOnClose validates that kprobe-sourced event counters
-// from the tcp_event_stats BPF map are correctly copied into the embedded
-// tcp_stats_t at close time.
+// TestTCPEventStatsSyncOnClose validates that the kprobe-sourced counters in
+// the tcp_nopid_stats BPF map (retransmits and event counters, which share one
+// map value) are both copied into the closed connection at close time.
 func (s *TracerSuite) TestTCPEventStatsSyncOnClose() {
 	t := s.T()
 	cfg := testConfig()
@@ -5246,7 +5246,7 @@ func (s *TracerSuite) TestTCPEventStatsSyncOnClose() {
 	// A fetch only reports an active connection whose stats changed since
 	// the previous fetch, so keep the highest count seen across fetches
 	// instead of requiring the connection in the latest one.
-	var rtoCount uint32
+	var rtoCount, retransmits uint32
 	var seen bool
 	require.EventuallyWithT(t, func(ct *assert.CollectT) {
 		conns, cleanup := getConnections(ct, tr)
@@ -5254,11 +5254,14 @@ func (s *TracerSuite) TestTCPEventStatsSyncOnClose() {
 		if conn, ok := findConnection(c.LocalAddr(), c.RemoteAddr(), conns); ok {
 			seen = true
 			rtoCount = max(rtoCount, conn.Monotonic.TCPRTOCount)
+			retransmits = max(retransmits, conn.Monotonic.Retransmits)
 		}
 		if !assert.True(ct, seen, "connection not found") {
 			return
 		}
 		assert.Greater(ct, rtoCount, uint32(0), "rto_count should be > 0 while active")
+		// Every RTO retransmits, so retransmits come from the same map entry.
+		assert.Greater(ct, retransmits, uint32(0), "retransmits should be > 0 while active")
 	}, 30*time.Second, 200*time.Millisecond)
 
 	// Stop dropping packets so the connection delivers its data and closes.
@@ -5293,6 +5296,8 @@ func (s *TracerSuite) TestTCPEventStatsSyncOnClose() {
 
 	require.GreaterOrEqual(t, closedConn.Monotonic.TCPRTOCount, rtoCount,
 		"close event should preserve rto_count")
+	require.GreaterOrEqual(t, closedConn.Monotonic.Retransmits, retransmits,
+		"close event should preserve retransmits")
 }
 
 // netemTestEnv holds the resources for an isolated network namespace where

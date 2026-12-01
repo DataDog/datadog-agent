@@ -16,6 +16,10 @@ func TestCgoAlignment_TCPEventStats(t *testing.T) {
 	ebpftest.AssertCgoAlignment[TCPEventStats](t)
 }
 
+func TestCgoAlignment_TCPNoPIDStats(t *testing.T) {
+	ebpftest.AssertCgoAlignment[TCPNoPIDStats](t)
+}
+
 func TestCgoAlignment_TCPStats(t *testing.T) {
 	ebpftest.AssertCgoAlignment[TCPStats](t)
 }

@@ -210,10 +210,9 @@ const (
 	ConnMap BPFMapName = "conn_stats"
 	// TCPStatsMap is the map storing TCP stats
 	TCPStatsMap BPFMapName = "tcp_stats"
-	// TCPRetransmitsMap is the map storing TCP retransmits
-	TCPRetransmitsMap BPFMapName = "tcp_retransmits"
-	// TCPEventStatsMap is the map storing TCP event stats
-	TCPEventStatsMap BPFMapName = "tcp_event_stats"
+	// TCPNoPIDStatsMap is the map storing the zero-PID keyed TCP counters: retransmits and
+	// RTO/recovery/zero-window-probe event stats
+	TCPNoPIDStatsMap BPFMapName = "tcp_nopid_stats"
 	// TCPOngoingConnectPid is the map storing ongoing TCP connection PIDs by (socket + tuple)
 	TCPOngoingConnectPid BPFMapName = "tcp_ongoing_connect_pid"
 	// ConnCloseEventMap is the map storing connection close events

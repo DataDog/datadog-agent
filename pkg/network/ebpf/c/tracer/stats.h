@@ -307,6 +307,20 @@ static __always_inline int handle_message(conn_tuple_t *t, size_t sent_bytes, si
     return 0;
 }
 
+// get_or_create_tcp_nopid_stats returns the tcp_nopid_stats entry for the zero-PID tuple t,
+// inserting a zeroed one if missing.
+static __always_inline tcp_nopid_stats_t *get_or_create_tcp_nopid_stats(conn_tuple_t *t) {
+    tcp_nopid_stats_t *val = bpf_map_lookup_elem(&tcp_nopid_stats, t);
+    if (val) {
+        return val;
+    }
+
+    tcp_nopid_stats_t empty = {};
+    bpf_memset(&empty, 0, sizeof(tcp_nopid_stats_t));
+    bpf_map_update_with_telemetry(tcp_nopid_stats, t, &empty, BPF_NOEXIST, -EEXIST);
+    return bpf_map_lookup_elem(&tcp_nopid_stats, t);
+}
+
 // With btf set, sk must be a BTF-typed pointer.
 static __always_inline int __handle_retransmit(struct sock *sk, int count, const bool btf) {
     conn_tuple_t t = {};
@@ -315,17 +329,12 @@ static __always_inline int __handle_retransmit(struct sock *sk, int count, const
         return 0;
     }
 
-    u32 *val = bpf_map_lookup_elem(&tcp_retransmits, &t);
+    tcp_nopid_stats_t *val = get_or_create_tcp_nopid_stats(&t);
     if (val == NULL) {
-        u32 u32_zero = 0;
-        bpf_map_update_with_telemetry(tcp_retransmits, &t, &u32_zero, BPF_NOEXIST, -EEXIST);
-        val = bpf_map_lookup_elem(&tcp_retransmits, &t);
-        if (val == NULL) {
-            return 0;
-        }
+        return 0;
     }
 
-    __sync_fetch_and_add(val, count);
+    __sync_fetch_and_add(&val->retransmits, count);
 
     return 0;
 }
@@ -419,22 +428,19 @@ static __always_inline void finalize_congestion_stats(struct sock *sk, tcp_stats
 #endif
 }
 
-// get_or_create_tcp_event_stats returns a pointer to the tcp_event_stats entry
-// for this socket, creating it if needed. Returns NULL if the socket tuple
-// can't be read. Shared between tracer.c and tracer-fentry.c.
+// get_or_create_tcp_event_stats returns a pointer to the event counters in this
+// socket's tcp_nopid_stats entry, creating the entry if needed. Returns NULL if the
+// socket tuple can't be read. Shared between tracer.c and tracer-fentry.c.
 static __always_inline tcp_event_stats_t *get_or_create_tcp_event_stats(struct sock *sk) {
     conn_tuple_t t = {};
     if (!read_conn_tuple(&t, sk, 0, CONN_TYPE_TCP)) {
         return NULL;
     }
-    tcp_event_stats_t *tes = bpf_map_lookup_elem(&tcp_event_stats, &t);
-    if (!tes) {
-        tcp_event_stats_t empty = {};
-        bpf_memset(&empty, 0, sizeof(tcp_event_stats_t));
-        bpf_map_update_with_telemetry(tcp_event_stats, &t, &empty, BPF_NOEXIST, -EEXIST);
-        tes = bpf_map_lookup_elem(&tcp_event_stats, &t);
+    tcp_nopid_stats_t *val = get_or_create_tcp_nopid_stats(&t);
+    if (!val) {
+        return NULL;
     }
-    return tes;
+    return &val->events;
 }
 
 static __always_inline void handle_tcp_enter_loss(struct sock *sk) {

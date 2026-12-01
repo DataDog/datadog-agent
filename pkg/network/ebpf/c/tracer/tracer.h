@@ -80,16 +80,24 @@ typedef enum {
     CONN_ASSURED = 1 << 2 // "3-way handshake" complete, i.e. response to initial reply sent
 } conn_flags_t;
 
-// Per-connection TCP event counters. Keyed by zero-PID conn_tuple_t (like tcp_retransmits)
-// because tcp_enter_loss, tcp_enter_recovery, and tcp_send_probe0 all fire from kernel
-// timer/softirq context without a reliable userspace PID.
-// Stored in a separate BPF map for active-connection polling; also embedded
-// in tcp_stats_t so closed connections carry the final values.
+// Per-connection TCP event counters (RTO timeouts, fast recovery, zero-window probes).
+// Live in tcp_nopid_stats_t for active-connection polling; also embedded in tcp_stats_t
+// so closed connections carry the final values.
 typedef struct {
     __u32 rto_count;
     __u32 recovery_count;
     __u32 probe0_count;
 } tcp_event_stats_t;
+
+// Per-connection TCP counters written by hooks that run in kernel timer/softirq context
+// (tcp_retransmit_skb, tcp_enter_loss, tcp_enter_recovery, tcp_send_probe0) and so have no
+// reliable userspace PID. Keyed by the zero-PID conn_tuple_t, unlike conn_stats and tcp_stats,
+// which are keyed by the PID-bearing tuple; that is why these can't live in tcp_stats_t's map
+// value. Keeping them in one value lets tcp_close do one lookup and one delete for all of them.
+typedef struct {
+    __u32 retransmits;
+    tcp_event_stats_t events;
+} tcp_nopid_stats_t;
 
 typedef struct {
     __u32 rtt;

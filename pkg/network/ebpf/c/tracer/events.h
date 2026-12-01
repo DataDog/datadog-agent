@@ -102,7 +102,7 @@ static __always_inline int cleanup_conn(void *ctx, conn_tuple_t *tup, struct soc
     conn.tup = *tup;
     conn_stats_ts_t *cst = NULL;
     tcp_stats_t *tst = NULL;
-    u32 *retrans = NULL;
+    tcp_nopid_stats_t *nps = NULL;
     bool is_tcp = get_proto(&conn.tup) == CONN_TYPE_TCP;
     bool is_udp = get_proto(&conn.tup) == CONN_TYPE_UDP;
     bool cst_flushable = false;
@@ -123,39 +123,30 @@ static __always_inline int cleanup_conn(void *ctx, conn_tuple_t *tup, struct soc
         tst = bpf_map_lookup_elem(&tcp_stats, &(conn.tup));
         if (tst && (bpf_map_delete_elem(&tcp_stats, &(conn.tup)) == 0)) {
             conn.tcp_stats = *tst;
-        } else {
-            if (!cst_flushable) {
-                int *count = bpf_map_lookup_elem(&tcp_retransmits, &(conn.tup));
-                if (count) {
-                    increment_telemetry_count_times(tcp_syn_retransmit, *count);
-                    bpf_map_delete_elem(&tcp_retransmits, &(conn.tup));
-                }
-#if !defined(COMPILE_PREBUILT)
-                // Clean up RTO/recovery stats (zero-PID keyed) before early return.
-                __u32 saved_pid = conn.tup.pid;
-                conn.tup.pid = 0;
-                bpf_map_delete_elem(&tcp_event_stats, &(conn.tup));
-                conn.tup.pid = saved_pid;
-#endif
-                return -1;
+        } else if (!cst_flushable) {
+            // Nothing to report. Clean up the zero-PID counters before the early return,
+            // counting any retransmits as SYN retransmits.
+            conn.tup.pid = 0;
+            nps = bpf_map_lookup_elem(&tcp_nopid_stats, &(conn.tup));
+            if (nps) {
+                increment_telemetry_count_times(tcp_syn_retransmit, nps->retransmits);
+                bpf_map_delete_elem(&tcp_nopid_stats, &(conn.tup));
             }
+            return -1;
         }
 
+        // Retransmits and RTO/recovery/probe0 counters (zero-PID keyed): one lookup, one delete.
+        // Copy the value out before deleting the entry.
         conn.tup.pid = 0;
-        retrans = bpf_map_lookup_elem(&tcp_retransmits, &(conn.tup));
-        if (retrans) {
-            conn.tcp_stats.retransmits = *retrans;
-            bpf_map_delete_elem(&tcp_retransmits, &(conn.tup));
-        }
+        nps = bpf_map_lookup_elem(&tcp_nopid_stats, &(conn.tup));
+        if (nps) {
+            conn.tcp_stats.retransmits = nps->retransmits;
 #if !defined(COMPILE_PREBUILT)
-        // Finalize RTO/recovery stats: copy from map into embedded struct.
-        // These are BPF-only event counters (no tcp_sock field to read).
-        tcp_event_stats_t *tes = bpf_map_lookup_elem(&tcp_event_stats, &(conn.tup));
-        if (tes) {
-            conn.tcp_stats.tcp_event_stats = *tes;
-            bpf_map_delete_elem(&tcp_event_stats, &(conn.tup));
-        }
+            // Prebuilt doesn't hook the RTO/recovery/probe0 functions, so its counters are always zero.
+            conn.tcp_stats.tcp_event_stats = nps->events;
 #endif
+            bpf_map_delete_elem(&tcp_nopid_stats, &(conn.tup));
+        }
         conn.tup.pid = tup->pid;
         conn.tcp_stats.state_transitions |= (1 << TCP_CLOSE);
 

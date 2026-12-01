@@ -19,6 +19,10 @@ type TCPEventStats struct {
 	Recovery_count uint32
 	Probe0_count   uint32
 }
+type TCPNoPIDStats struct {
+	Retransmits uint32
+	Events      TCPEventStats
+}
 type TCPStats struct {
 	Rtt               uint32
 	Rtt_var           uint32

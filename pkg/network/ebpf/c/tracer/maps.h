@@ -18,18 +18,11 @@ BPF_HASH_MAP(conn_stats, conn_tuple_t, conn_stats_ts_t, 0)
  */
 BPF_HASH_MAP(tcp_stats, conn_tuple_t, tcp_stats_t, 0)
 
-/*
- * Hash map to store conn_tuple_t to retransmits. We use a separate map
- * for retransmits from tcp_stats above since we don't normally
- * have the pid in the tcp_retransmit_skb kprobe
-*/
-BPF_HASH_MAP(tcp_retransmits, conn_tuple_t, __u32, 0)
-
-/* Per-connection event counters for discrete TCP events (RTO timeouts, fast recovery,
- * zero-window probes). Keyed by zero-PID conn_tuple_t because these kprobes fire in
- * kernel context without a reliable userspace PID.
+/* Per-connection TCP counters (retransmits, RTO timeouts, fast recovery, zero-window probes)
+ * keyed by the zero-PID conn_tuple_t. Separate from tcp_stats above because the hooks that
+ * write them fire in kernel context without a reliable userspace PID. See tcp_nopid_stats_t.
  */
-BPF_HASH_MAP(tcp_event_stats, conn_tuple_t, tcp_event_stats_t, 0)
+BPF_HASH_MAP(tcp_nopid_stats, conn_tuple_t, tcp_nopid_stats_t, 0)
 
 /* Will hold the PIDs initiating TCP connections keyed by socket + tuple. PIDs have a timestamp attached so they can age out */
 BPF_HASH_MAP(tcp_ongoing_connect_pid, skp_conn_tuple_t, pid_ts_t, 0)

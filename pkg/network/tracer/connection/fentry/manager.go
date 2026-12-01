@@ -19,7 +19,7 @@ func initManager(mgr *ddebpf.Manager) {
 	mgr.Maps = []*manager.Map{
 		{Name: probes.ConnMap},
 		{Name: probes.TCPStatsMap},
-		{Name: probes.TCPRetransmitsMap},
+		{Name: probes.TCPNoPIDStatsMap},
 		{Name: probes.TCPOngoingConnectPid},
 		{Name: "udp_recv_sock"},
 		{Name: "udpv6_recv_sock"},
