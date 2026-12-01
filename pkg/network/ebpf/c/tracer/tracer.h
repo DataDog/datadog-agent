@@ -91,9 +91,9 @@ typedef struct {
 
 // Per-connection TCP counters written by hooks that run in kernel timer/softirq context
 // (tcp_retransmit_skb, tcp_enter_loss, tcp_enter_recovery, tcp_send_probe0) and so have no
-// reliable userspace PID. Keyed by the zero-PID conn_tuple_t, unlike conn_stats and tcp_stats,
-// which are keyed by the PID-bearing tuple; that is why these can't live in tcp_stats_t's map
-// value. Keeping them in one value lets tcp_close do one lookup and one delete for all of them.
+// reliable userspace PID. Keyed by the zero-PID conn_tuple_t, unlike conn_stats, which is keyed by
+// the PID-bearing tuple; that is why these can't live in the conn_stats entry with the other TCP
+// stats. Keeping them in one value lets tcp_close do one lookup and one delete for all of them.
 typedef struct {
     __u32 retransmits;
     tcp_event_stats_t events;

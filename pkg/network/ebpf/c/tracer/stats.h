@@ -382,7 +382,7 @@ static __always_inline int handle_retransmit(struct sock *sk, int count) {
 }
 
 // handle_congestion_stats reads TCP congestion fields from tcp_sock into the
-// tcp_stats map.
+// TCP stats of a conn_stats entry.
 static __always_inline void handle_congestion_stats(tcp_stats_t *val, struct sock *sk) {
 #if !defined(COMPILE_PREBUILT)
     if (val == NULL) {
@@ -417,7 +417,7 @@ static __always_inline void handle_congestion_stats(tcp_stats_t *val, struct soc
 }
 
 // finalize_congestion_stats reads the final tcp_sock congestion field values at
-// connection close time and takes the max of the tcp_stats value vs the sock value.
+// connection close time and takes the max of the stored TCP stats value vs the sock value.
 static __always_inline void finalize_congestion_stats(struct sock *sk, tcp_stats_t *ts) {
 #if !defined(COMPILE_PREBUILT)
 #if defined(COMPILE_CORE)
