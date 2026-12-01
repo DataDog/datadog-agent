@@ -66,10 +66,9 @@ type adpWindowsStartupSuite struct {
 
 // windowsPlatforms is every supported Windows Server release. It matches the Windows platforms of the fleet suite.
 //
-// Windows Server 2016 currently fails: its CNG has no native HKDF, and the CNG rustls provider uses native HKDF in
-// every TLS 1.3 handshake and panics when it is missing, so ADP crashes on its first IPC connection to the Core
-// Agent. The other releases have native HKDF, so they show that a 2016 failure comes from the OS release and not
-// from the test or the build.
+// Windows Server 2016's CNG has no native HKDF. A CNG rustls provider that requires it makes ADP crash on its first
+// TLS 1.3 IPC connection to the Core Agent, on 2016 only. The other releases have native HKDF, so when only 2016
+// fails, the cause is the OS release and not the test or the build.
 var windowsPlatforms = []e2eos.Descriptor{
 	e2eos.WindowsServer2016,
 	e2eos.WindowsServer2019,
@@ -110,7 +109,7 @@ func (s *adpWindowsStartupSuite) SetupSuite() {
 	require.NoError(s.T(), err)
 	s.procmgrCLI = strings.TrimRight(installPath, `\`) + `\bin\agent\dd-procmgr.exe`
 
-	// The test must not skip when dd-procmgr is missing: a skip reports as a pass, and this suite exists to fail.
+	// The test must not skip when dd-procmgr is missing: a skip reports as a pass, which would hide a crash loop.
 	exists, err := host.FileExists(s.procmgrCLI)
 	require.NoError(s.T(), err)
 	require.True(s.T(), exists, "dd-procmgr CLI should be installed at %s", s.procmgrCLI)
