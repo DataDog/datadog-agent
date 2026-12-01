@@ -200,11 +200,6 @@ func (s *packageAgentSuite) TestProcmgrStopsInDependencyOrder() {
 		procmgrBin = "/opt/datadog-packages/datadog-agent/stable/embedded/bin/dd-procmgr"
 	)
 	remote := s.Env().RemoteHost
-	// The unit is Type=simple, so it can be active before the daemon answers RPCs. Wait for it before touching its config.
-	s.Require().EventuallyWithT(func(c *assert.CollectT) {
-		_, err := remote.Execute("sudo -u dd-agent " + procmgrBin + " list --json")
-		assert.NoError(c, err, "dd-procmgrd is not answering RPCs yet")
-	}, time.Minute, 2*time.Second)
 	s.host.Run("sudo install -d -o dd-agent -g dd-agent " + fixtureDir)
 	defer s.host.DeletePath(fixtureDir)
 	defer func() {
@@ -220,6 +215,11 @@ func (s *packageAgentSuite) TestProcmgrStopsInDependencyOrder() {
 			s.T().Logf("%s (err: %v):\n%s", command, err, output)
 		}
 	}()
+	// The unit is Type=simple, so it can be active before the daemon answers RPCs. Wait for it before touching its config.
+	s.Require().EventuallyWithT(func(c *assert.CollectT) {
+		_, err := remote.Execute("sudo -u dd-agent " + procmgrBin + " list --json")
+		assert.NoError(c, err, "dd-procmgrd is not answering RPCs yet")
+	}, time.Minute, 2*time.Second)
 	defer s.host.Run(fmt.Sprintf("sudo rm -f %[1]s/%[2]s.yaml %[1]s/%[3]s.yaml", procDir, baseName, depName))
 	// The dependent declares `after` on its dependency, so shutdown stops it first.
 	for _, fixture := range []struct{ name, content string }{
