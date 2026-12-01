@@ -22,6 +22,15 @@ customer org).
 - Payload build + diagnose endpoint: `impl/agenttelemetry.go`
 - Component interface: `def/component.go`
 
+## What a profile is
+A **profile** is a named group of metrics (and optionally events) in `defaultProfiles.yaml`
+that are selected, tag-filtered, and shipped together on one `schedule`. Every metric in a
+profile is collected in the same scheduled run and lands in one payload stamped with a single
+`EventTime` (sender.go) — so metrics in the same profile share a timestamp, which is what lets
+them be correlated downstream. Profiles that happen to declare an identical schedule are
+collected together in the same run. Grouping related metrics into one profile is therefore a
+deliberate choice, not just organizational tidiness.
+
 ## Adding a new COAT metric
 
 ### Prerequisite (only if the metric doesn't exist yet)
