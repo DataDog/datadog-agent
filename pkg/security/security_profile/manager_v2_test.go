@@ -10,6 +10,7 @@ package securityprofile
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net"
@@ -1431,6 +1432,94 @@ func TestManagerV2_cleanupPendingProfiles(t *testing.T) {
 		require.NoError(t, err)
 		require.True(t, ok)
 		assert.NotNil(t, findTestEventNode(reloaded, model.ExecEventType, "new"))
+	})
+}
+
+// hostCapturingDumpHandler records the host of the JSON headers of the profiles sent to the remote storage
+type hostCapturingDumpHandler struct {
+	hosts []string
+}
+
+func (h *hostCapturingDumpHandler) HandleActivityDump(_ string, _ string, header []byte, _ []byte) error {
+	var decoded struct {
+		Host string `json:"host"`
+	}
+	if err := json.Unmarshal(header, &decoded); err != nil {
+		return err
+	}
+	h.hosts = append(h.hosts, decoded.Host)
+	return nil
+}
+
+// TestManagerV2_hostSurvivesReload checks that a profile reloaded from local storage, whose format doesn't hold
+// the header, is sent with the host: the intake derives the host-level tags of a profile from it.
+func TestManagerV2_hostSurvivesReload(t *testing.T) {
+	const hostname = "test-host"
+
+	newManager := func(t *testing.T) (*ManagerV2, *hostCapturingDumpHandler) {
+		m, _ := newInsertionTestManagerV2(t)
+		m.hostname = hostname
+		dir := t.TempDir()
+		localStorage, err := storage.NewDirectory(dir, 100)
+		require.NoError(t, err)
+		m.localStorage = localStorage
+		handler := &hostCapturingDumpHandler{}
+		remoteStorage, err := storage.NewActivityDumpRemoteStorageForwarder(handler)
+		require.NoError(t, err)
+		m.remoteStorage = remoteStorage
+		m.configuredStorageRequests = perFormatStorageRequests([]config.StorageRequest{
+			config.NewStorageRequest(config.LocalStorage, config.Profile, false, dir),
+			config.NewStorageRequest(config.RemoteStorage, config.Protobuf, true, ""),
+		})
+		return m, handler
+	}
+
+	// persistAndAssertSentWithHost persists the profile and checks that this very call forwarded it to the remote
+	// storage with the host: earlier sends of the handler must not be able to satisfy the assertion.
+	persistAndAssertSentWithHost := func(t *testing.T, m *ManagerV2, p *profile.Profile, handler *hostCapturingDumpHandler) {
+		t.Helper()
+		sentBefore := len(handler.hosts)
+		require.NoError(t, m.persistProfile(p))
+		require.Len(t, handler.hosts, sentBefore+1, "persisting the profile should forward it to the remote storage")
+		assert.Equal(t, hostname, handler.hosts[sentBefore])
+		assert.Equal(t, hostname, p.Header.Host)
+
+		encoded, err := p.Encode(config.Protobuf)
+		require.NoError(t, err)
+		decoded := profile.New()
+		require.NoError(t, decoded.DecodeFromReader(encoded, config.Protobuf))
+		assert.Equal(t, hostname, decoded.Header.Host)
+	}
+
+	t.Run("profile reloaded from local storage", func(t *testing.T) {
+		m, handler := newManager(t)
+
+		created, inserted, _ := m.insertEventIntoProfile(newTestEventV2(model.ExecEventType, "v1", "known"))
+		require.True(t, inserted)
+		require.NoError(t, m.persistProfile(created))
+
+		// the profile is dropped from memory, as the cleanup of the profiles of deleted workloads does
+		m.profilesLock.Lock()
+		delete(m.profiles, testSelector)
+		m.profilesLock.Unlock()
+
+		reloaded, _, _ := m.insertEventIntoProfile(newTestEventV2(model.ExecEventType, "v1", "new"))
+		require.NotNil(t, reloaded)
+		require.NotSame(t, created, reloaded)
+		require.Equal(t, created.Metadata.Name, reloaded.Metadata.Name, "the profile should be reloaded from local storage")
+		assert.Equal(t, ActivityDumpSource, reloaded.Header.Source)
+
+		persistAndAssertSentWithHost(t, m, reloaded, handler)
+	})
+
+	t.Run("profile without host", func(t *testing.T) {
+		m, handler := newManager(t)
+
+		p, inserted, _ := m.insertEventIntoProfile(newTestEventV2(model.ExecEventType, "v1", "known"))
+		require.True(t, inserted)
+		p.Header.Host = ""
+
+		persistAndAssertSentWithHost(t, m, p, handler)
 	})
 }
 

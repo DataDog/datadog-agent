@@ -772,6 +772,10 @@ func (m *ManagerV2) persistProfileWithOptions(p *profile.Profile, localOnly bool
 		p.ActivityTree.FinalizePatterns()
 		m.retargetSampleCookies(p, p.ActivityTree.Stats.TakeMovedNodes())
 	}
+	// the intake derives the host-level tags of a profile from its host
+	if p.Header.Host == "" {
+		p.Header.Host = m.hostname
+	}
 	p.Unlock()
 
 	var errs error
@@ -2100,6 +2104,8 @@ func (m *ManagerV2) loadProfileFromStorage(selector cgroupModel.WorkloadSelector
 	secprof.ActivityTree.ComputeActivityTreeStats()
 	secprof.SetTreeType(secprof, "security_profile")
 
+	m.setAgentContext(secprof)
+
 	// Update metadata with current event context for proper matching
 	secprof.Metadata.ContainerID = event.ProcessContext.Process.ContainerContext.ContainerID
 	secprof.Metadata.CGroupContext = event.ProcessContext.Process.CGroup
@@ -2146,11 +2152,6 @@ func (m *ManagerV2) createNewProfile(selector cgroupModel.WorkloadSelector, even
 
 	// Initialize metadata
 	secprof.Metadata = mtdt.Metadata{
-		AgentVersion:      version.AgentVersion,
-		AgentCommit:       version.Commit,
-		KernelVersion:     m.kernelVersion.Code.String(),
-		LinuxDistribution: m.kernelVersion.OsRelease["PRETTY_NAME"],
-		Arch:              utils.RuntimeArch(),
 		Name:              "activity-dump-" + utils.RandString(10),
 		ProtobufVersion:   profile.ProtobufVersion,
 		DifferentiateArgs: m.config.RuntimeSecurity.ActivityDumpCgroupDifferentiateArgs,
@@ -2159,11 +2160,26 @@ func (m *ManagerV2) createNewProfile(selector cgroupModel.WorkloadSelector, even
 		Start:             eventTime,
 		End:               eventTime,
 	}
+	m.setAgentContext(secprof)
 	m.resolveAndSaveSecurityContext(secprof, event.ProcessContext.Process.ContainerContext.ContainerID)
+
+	return secprof
+}
+
+// setAgentContext sets the header and the metadata of the profile that describe the agent and the host
+// running it. The local storage format doesn't hold the header, so it must also be set on the profiles
+// loaded from local storage, or they would be sent without host.
+func (m *ManagerV2) setAgentContext(secprof *profile.Profile) {
 	secprof.Header.Host = m.hostname
 	secprof.Header.Source = ActivityDumpSource
 
-	return secprof
+	secprof.Metadata.AgentVersion = version.AgentVersion
+	secprof.Metadata.AgentCommit = version.Commit
+	secprof.Metadata.Arch = utils.RuntimeArch()
+	if m.kernelVersion != nil {
+		secprof.Metadata.KernelVersion = m.kernelVersion.Code.String()
+		secprof.Metadata.LinuxDistribution = m.kernelVersion.OsRelease["PRETTY_NAME"]
+	}
 }
 
 // resolveAndSaveSecurityContext resolves the container's declared SecurityContext
