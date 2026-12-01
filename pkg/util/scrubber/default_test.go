@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -921,6 +922,15 @@ func TestJSONKeysInYAMLString(t *testing.T) {
 	require.NoError(t, err)
 	assert.NotContains(t, string(cleaned), "sid-1")
 	assert.Contains(t, string(cleaned), "vault_secret_id")
+}
+
+func TestJSONKeyCheckAfterAnotherReplacer(t *testing.T) {
+	// A replacer that adds a JSON key to the text, between two replacers of JSON keys: the second one has to see it
+	s := New()
+	s.AddReplacer(SingleLine, matchJSONKey(`a`, nil))
+	s.AddReplacer(SingleLine, Replacer{Regex: regexp.MustCompile(`X`), Repl: []byte(`{"k":"v"}`)})
+	s.AddReplacer(SingleLine, matchJSONKey(`k`, nil))
+	assert.Equal(t, `{"k":"********"}`, s.ScrubLine(`X`))
 }
 
 func TestAddStrippedKeysJSON(t *testing.T) {

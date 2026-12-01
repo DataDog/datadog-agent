@@ -503,7 +503,14 @@ func matchJSONKey(key string, hints []string) Replacer {
 		Hints:       hints,
 		ReplFunc:    maskJSONValue,
 		LastUpdated: parseVersion("7.88.0"),
+		jsonOnly:    true,
 	}
+}
+
+// holdsJSONKey tells if text may hold a JSON key, so that most log lines skip the replacers of JSON keys at
+// the cost of one or two searches
+func holdsJSONKey(text []byte) bool {
+	return bytes.Contains(text, []byte(`":`)) || bytes.Contains(text, []byte(`" :`))
 }
 
 // maskJSONValue keeps the key of a matchJSONKey match and replaces its value, quoted like the key

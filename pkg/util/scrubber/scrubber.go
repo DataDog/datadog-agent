@@ -56,6 +56,8 @@ type Replacer struct {
 	// jsonKey is the key pattern of a replacer built by a matchYAMLKey* helper. Such a replacer also gets a
 	// replacer for the key written in JSON, see matchJSONKey.
 	jsonKey string
+	// jsonOnly marks a replacer that only matches a JSON key, skipped on text that holds none
+	jsonOnly bool
 }
 
 func parseVersion(versionString string) *version.Version {
@@ -273,6 +275,8 @@ func (c *Scrubber) scrubReader(file io.Reader, sizeHint int) ([]byte, error) {
 // If isSingleLineReplacer is true, replacers will skip matches that contain valid ENC[] patterns.
 // This should be true for single-line replacers and false for multiline replacers when preserving ENC.
 func (c *Scrubber) scrub(data []byte, replacers []Replacer, isSingleLineReplacer bool) []byte {
+	// whether data may hold a JSON key, checked again once a replacer has changed data
+	jsonKeyChecked, mayHoldJSONKey := false, false
 	for _, repl := range replacers {
 		if repl.Regex == nil {
 			// ignoring YAML only replacers
@@ -281,6 +285,17 @@ func (c *Scrubber) scrub(data []byte, replacers []Replacer, isSingleLineReplacer
 
 		if c.shouldApply != nil && !c.shouldApply(repl) {
 			continue
+		}
+
+		// The replacers of JSON keys skip text without a JSON key: a cheap check shared by all of them saves most
+		// log lines their hint searches and regexes.
+		if repl.jsonOnly {
+			if !jsonKeyChecked {
+				jsonKeyChecked, mayHoldJSONKey = true, holdsJSONKey(data)
+			}
+			if !mayHoldJSONKey {
+				continue
+			}
 		}
 
 		containsHint := false
@@ -292,6 +307,7 @@ func (c *Scrubber) scrub(data []byte, replacers []Replacer, isSingleLineReplacer
 		}
 		if len(repl.Hints) == 0 || containsHint {
 			data = repl.Regex.ReplaceAllFunc(data, func(match []byte) []byte {
+				jsonKeyChecked = false
 				if isSingleLineReplacer && c.preserveENC && containsValidENC(match) {
 					return match
 				}
