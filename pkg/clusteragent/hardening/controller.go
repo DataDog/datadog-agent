@@ -47,9 +47,10 @@ const (
 )
 
 // Start loads hardening configs from Remote Config and the configs file, and
-// runs the leader controller. It returns the Store the webhook reads. client
-// writes; informerClient, which has no request timeout, feeds the informers.
-func Start(ctx context.Context, configsFile, clusterID string, client, informerClient kubernetes.Interface, isLeader func() bool, rcClient *rcclient.Client) (*Store, error) {
+// runs the leader controller, which sends its status events through
+// reporting. It returns the Store the webhook reads. client writes;
+// informerClient, which has no request timeout, feeds the informers.
+func Start(ctx context.Context, configsFile, clusterID string, client, informerClient kubernetes.Interface, isLeader func() bool, rcClient *rcclient.Client, reporting Reporting) (*Store, error) {
 	if rcClient == nil && configsFile == "" {
 		return nil, errors.New("workload hardening needs remote config or admission_controller.hardening.configs_file")
 	}
@@ -68,6 +69,7 @@ func Start(ctx context.Context, configsFile, clusterID string, client, informerC
 	pods := podFactory.Core().V1().Pods()
 	c := NewController(client, deployments.Lister(), pods.Lister(), store, isLeader)
 	c.self = selfDeployment()
+	c.events = newStatusEvents(reporting)
 	synced := []cache.InformerSynced{deployments.Informer().HasSynced, pods.Informer().HasSynced}
 	go func() {
 		factory.Start(ctx.Done())
@@ -116,6 +118,7 @@ type Controller struct {
 	status   map[statusKey]string
 	// lastHeartbeat is when every status was last reported again.
 	lastHeartbeat time.Time
+	events        *statusEvents
 }
 
 type rejectionKey struct {
@@ -137,6 +140,7 @@ func NewController(client kubernetes.Interface, deployments appslisters.Deployme
 		pacing:      map[string]*pacing{},
 		rejected:    map[rejectionKey]int64{},
 		status:      map[statusKey]string{},
+		events:      newStatusEvents(Reporting{}),
 	}
 }
 
@@ -181,7 +185,7 @@ func (c *Controller) reconcile(ctx context.Context) {
 			return
 		}
 	}
-	c.heartbeat(now)
+	c.heartbeat(ctx, deployments, now)
 }
 
 func (c *Controller) reconcilePolicy(ctx context.Context, p *Policy, deployments []*appsv1.Deployment, touched map[types.UID]bool, now time.Time) error {
@@ -213,6 +217,7 @@ func (c *Controller) reconcilePolicy(ctx context.Context, p *Policy, deployments
 			candidates = append(candidates, d)
 		}
 	}
+	c.setLeft(p, len(candidates))
 	c.settle(p, pc, deployments)
 	if reason := c.markWait(p, pc, exc, &sum, deployments, candidates, now); reason != "" {
 		log.Debugf("hardening policy %s: not marking: %s", p.ID, reason)

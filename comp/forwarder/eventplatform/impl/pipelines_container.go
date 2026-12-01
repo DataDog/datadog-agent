@@ -62,5 +62,35 @@ func getContainerPipelines() []passthroughPipelineDesc {
 			pkgconfigsetup.Datadog().GetBool("kubeactions.forwarder.use_v2_api"))
 	}
 
+	if pkgconfigsetup.Datadog().GetBool("admission_controller.hardening.enabled") {
+		descs = append(descs, hardeningPipeline())
+	}
+
 	return descs
+}
+
+// The workload hardening track and its intake are provisional until CWS-7467
+// settles them with the Event Platform team.
+const (
+	hardeningIntakeTrackType        = "secinfo"
+	hardeningHostnameEndpointPrefix = "runtime-security-http-intake.logs."
+	hardeningEndpointsConfigPrefix  = "admission_controller.hardening.forwarder."
+	// hardeningInputChanSize holds a large cluster's hourly status events,
+	// which the Cluster Agent's leader sends at once.
+	hardeningInputChanSize = 10000
+)
+
+func hardeningPipeline() passthroughPipelineDesc {
+	return passthroughPipelineDesc{
+		eventType:                     eventplatform.EventTypeWorkloadHardening,
+		category:                      "Workload Hardening",
+		contentType:                   logshttp.JSONContentType,
+		endpointsConfigPrefix:         hardeningEndpointsConfigPrefix,
+		hostnameEndpointPrefix:        hardeningHostnameEndpointPrefix,
+		intakeTrackType:               hardeningIntakeTrackType,
+		defaultBatchMaxConcurrentSend: 10,
+		defaultBatchMaxContentSize:    constants.DefaultBatchMaxContentSize,
+		defaultBatchMaxSize:           constants.DefaultBatchMaxSize,
+		defaultInputChanSize:          hardeningInputChanSize,
+	}
 }

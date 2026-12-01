@@ -19,6 +19,7 @@ import (
 	laconfig "github.com/DataDog/datadog-agent/comp/logs/agent/config"
 	logscompression "github.com/DataDog/datadog-agent/comp/serializer/logscompression/def"
 	logscompressionfxmock "github.com/DataDog/datadog-agent/comp/serializer/logscompression/fx-mock"
+	pkgconfigmodel "github.com/DataDog/datadog-agent/pkg/config/model"
 	"github.com/DataDog/datadog-agent/pkg/util/fxutil"
 )
 
@@ -93,6 +94,29 @@ func (suite *EventPlatformForwarderTestSuite) TestGetPassthroughPipelinesInclude
 	suite.Equal(1000, agentDiscoveryDesc.defaultBatchMaxSize)
 	suite.Equal(100, agentDiscoveryDesc.defaultInputChanSize)
 	suite.False(agentDiscoveryDesc.useStreamStrategy)
+}
+
+func (suite *EventPlatformForwarderTestSuite) TestWorkloadHardeningPipelineFollowsTheHardeningFlag() {
+	find := func() (passthroughPipelineDesc, bool) {
+		for _, desc := range getPassthroughPipelines() {
+			if desc.eventType == eventplatform.EventTypeWorkloadHardening {
+				return desc, true
+			}
+		}
+		return passthroughPipelineDesc{}, false
+	}
+	_, found := find()
+	suite.False(found)
+
+	suite.config.SetInTest("admission_controller.hardening.enabled", true)
+	desc, found := find()
+	suite.Require().True(found)
+	suite.Equal(logshttp.JSONContentType, desc.contentType)
+	suite.Equal("admission_controller.hardening.forwarder.", desc.endpointsConfigPrefix)
+	suite.Equal("runtime-security-http-intake.logs.", desc.hostnameEndpointPrefix)
+	suite.Equal(laconfig.IntakeTrackType("secinfo"), desc.intakeTrackType)
+	suite.Equal(10000, desc.defaultInputChanSize)
+	suite.True(pkgconfigmodel.IsDelaListEndpointsKey(desc.endpointsConfigPrefix + "additional_endpoints"))
 }
 
 func (suite *EventPlatformForwarderTestSuite) TestGetPassthroughPipelinesIncludesDataStreams() {

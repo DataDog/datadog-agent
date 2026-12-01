@@ -1,0 +1,93 @@
+// Unless explicitly stated otherwise all files in this repository are licensed
+// under the Apache License Version 2.0.
+// This product includes software developed at Datadog (https://www.datadoghq.com/).
+// Copyright 2026-present Datadog, Inc.
+
+//go:build kubeapiserver
+
+package hardening
+
+import (
+	"context"
+	"time"
+
+	authorizationv1 "k8s.io/api/authorization/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+
+	"github.com/DataDog/datadog-agent/pkg/util/log"
+	"github.com/DataDog/datadog-agent/pkg/version"
+)
+
+// leaderPermissions are the cluster-wide verbs the leader uses.
+var leaderPermissions = []authorizationv1.ResourceAttributes{
+	{Group: "apps", Resource: "deployments", Verb: "get"},
+	{Group: "apps", Resource: "deployments", Verb: "list"},
+	{Group: "apps", Resource: "deployments", Verb: "watch"},
+	{Group: "apps", Resource: "deployments", Verb: "patch"},
+	{Group: "apps", Resource: "replicasets", Verb: "list"},
+	{Group: "", Resource: "pods", Verb: "list"},
+	{Group: "", Resource: "pods", Verb: "watch"},
+}
+
+// permission is whether the leader may use a verb, from a SelfSubjectAccessReview.
+type permission struct {
+	Group    string `json:"group"`
+	Resource string `json:"resource"`
+	Verb     string `json:"verb"`
+	Allowed  bool   `json:"allowed"`
+	// Error is set when the review itself failed, so Allowed says nothing.
+	Error string `json:"error,omitempty"`
+}
+
+// sendReadiness sends whether the leader has the permissions it needs.
+func (c *Controller) sendReadiness(ctx context.Context, now time.Time) {
+	if c.events.Forwarder == nil {
+		return
+	}
+	permissions := c.permissions(ctx)
+	logMissing(permissions)
+	c.events.send(&readinessEvent{
+		eventHeader: c.header(eventTypeReadiness, now),
+		// Only a leader with hardening enabled sends it.
+		HardeningEnabled: true,
+		AgentVersion:     version.AgentVersion,
+		Permissions:      permissions,
+	})
+}
+
+func (c *Controller) permissions(ctx context.Context) []permission {
+	out := make([]permission, 0, len(leaderPermissions))
+	for _, attrs := range leaderPermissions {
+		review := &authorizationv1.SelfSubjectAccessReview{
+			Spec: authorizationv1.SelfSubjectAccessReviewSpec{ResourceAttributes: &attrs},
+		}
+		p := permission{Group: attrs.Group, Resource: attrs.Resource, Verb: attrs.Verb}
+		res, err := c.client.AuthorizationV1().SelfSubjectAccessReviews().Create(ctx, review, metav1.CreateOptions{})
+		if err != nil {
+			p.Error = err.Error()
+		} else {
+			p.Allowed = res.Status.Allowed
+		}
+		out = append(out, p)
+	}
+	return out
+}
+
+func (p permission) String() string {
+	if p.Group == "" {
+		return p.Verb + " " + p.Resource
+	}
+	return p.Verb + " " + p.Resource + "." + p.Group
+}
+
+func logMissing(permissions []permission) {
+	var missing []string
+	for _, p := range permissions {
+		if !p.Allowed && p.Error == "" {
+			missing = append(missing, p.String())
+		}
+	}
+	if len(missing) > 0 {
+		log.Warnf("hardening: the Cluster Agent's leader lacks these permissions: %v", missing)
+	}
+}

@@ -96,6 +96,8 @@ type Policy struct {
 	cluster *Cluster
 	// refused is why this Cluster Agent refuses the policy, or nil.
 	refused error
+	// rcVersion is the Remote Config version of the config, 0 from the configs file.
+	rcVersion uint64
 }
 
 // Listed reports whether the policy covers this cluster.

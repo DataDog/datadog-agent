@@ -52,10 +52,11 @@ func (c configs) add(p *Policy, e *Exceptions) bool {
 	return true
 }
 
-// load parses raw and adds it to c. It returns why the config is ignored, or
-// why this Cluster Agent refuses it. A refused config is added all the same,
-// for the leader to keep watching what it hardened.
-func (c configs) load(raw []byte, clusterID string) error {
+// load parses raw, the config at rcVersion, and adds it to c. It returns why
+// the config is ignored, or why this Cluster Agent refuses it. A refused
+// config is added all the same, for the leader to keep watching what it
+// hardened.
+func (c configs) load(raw []byte, clusterID string, rcVersion uint64) error {
 	p, e, err := parseConfig(raw, clusterID)
 	switch {
 	case err != nil:
@@ -63,6 +64,7 @@ func (c configs) load(raw []byte, clusterID string) error {
 	case !c.add(p, e):
 		return fmt.Errorf("ignored: %w", errDuplicatePolicy)
 	case p != nil:
+		p.rcVersion = rcVersion
 		return p.refused
 	}
 	return e.refused
@@ -188,7 +190,7 @@ func (s *Store) OnRCUpdate(updates map[string]state.RawConfig, applyStateCallbac
 	}
 	sort.Strings(paths)
 	for _, path := range paths {
-		if err := c.load(updates[path].Config, s.clusterID); err != nil {
+		if err := c.load(updates[path].Config, s.clusterID, updates[path].Metadata.Version); err != nil {
 			log.Warnf("hardening: remote config %s: %v", path, err)
 			applyStateCallback(path, state.ApplyStatus{State: state.ApplyStateError, Error: err.Error()})
 			continue
@@ -210,7 +212,7 @@ func (s *Store) setFileConfigs(data []byte) error {
 	}
 	c := newConfigs()
 	for i, raw := range raws {
-		if err := c.load(raw, s.clusterID); err != nil {
+		if err := c.load(raw, s.clusterID, 0); err != nil {
 			log.Warnf("hardening: configs file entry %d: %v", i, err)
 		}
 	}
