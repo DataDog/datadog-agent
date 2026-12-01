@@ -32,11 +32,17 @@ type stubCredentialStore struct {
 func (s *stubCredentialStore) Load() (map[string]credentials.Credential, error) {
 	s.mu.Lock()
 	s.loads++
-	s.mu.Unlock()
+	defer s.mu.Unlock()
 	if s.err != nil {
 		return nil, s.err
 	}
 	return s.creds, nil
+}
+
+func (s *stubCredentialStore) set(creds map[string]credentials.Credential, err error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.creds, s.err = creds, err
 }
 
 func (s *stubCredentialStore) loadCount() int {
@@ -145,8 +151,9 @@ func TestResolveBuildsTheProbeOptionsInProbeOrder(t *testing.T) {
 		"snmp": `{"cred_ids":["cred-2","cred-1"]}`,
 	}), logmock.New(t))
 
-	opts, dropped := params.resolve(v2cStore())
+	opts, dropped, err := params.resolve(v2cStore())
 
+	require.NoError(t, err)
 	assert.Empty(t, dropped)
 	require.NotNil(t, opts.Ping)
 	require.NotNil(t, opts.SNMP)
@@ -160,18 +167,38 @@ func TestResolveBuildsTheProbeOptionsInProbeOrder(t *testing.T) {
 	assert.Equal(t, opts.Ping.Fingerprint(), fps[0])
 }
 
-func TestResolveDropsOnlyTheProbeWhoseCredentialIsMissing(t *testing.T) {
+func TestResolveFailsWhenNoSNMPCredentialResolves(t *testing.T) {
 	params := parseProbes("r1", raw(t, map[string]string{
 		"ping": `{}`,
 		"snmp": `{"cred_ids":["cred-9"]}`,
 	}), logmock.New(t))
 
-	opts, dropped := params.resolve(v2cStore())
+	_, dropped, err := params.resolve(v2cStore())
 
-	require.NotNil(t, opts.Ping)
-	assert.Nil(t, opts.SNMP)
-	require.Len(t, dropped, 1)
-	assert.Contains(t, dropped[0], "cred-9")
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "cred-9")
+	assert.Empty(t, dropped)
+}
+
+func TestResolveFailsWhenTheCredentialFileHasNoCredentials(t *testing.T) {
+	params := parseProbes("r1", raw(t, map[string]string{
+		"ping": `{}`,
+		"snmp": `{"cred_ids":["cred-1"]}`,
+	}), logmock.New(t))
+
+	_, _, err := params.resolve(&stubCredentialStore{creds: map[string]credentials.Credential{}})
+
+	require.Error(t, err)
+}
+
+func TestResolvePingOnlyNeedsNoCredentials(t *testing.T) {
+	params := parseProbes("r1", raw(t, map[string]string{"ping": `{}`}), logmock.New(t))
+
+	opts, dropped, err := params.resolve(&stubCredentialStore{err: errors.New("the secret backend is down")})
+
+	require.NoError(t, err)
+	assert.Empty(t, dropped)
+	assert.NotNil(t, opts.Ping)
 }
 
 func TestResolveProbesWithTheCredentialsThatResolve(t *testing.T) {
@@ -179,8 +206,9 @@ func TestResolveProbesWithTheCredentialsThatResolve(t *testing.T) {
 		"snmp": `{"cred_ids":["cred-9","cred-1"]}`,
 	}), logmock.New(t))
 
-	opts, dropped := params.resolve(v2cStore())
+	opts, dropped, err := params.resolve(v2cStore())
 
+	require.NoError(t, err)
 	require.NotNil(t, opts.SNMP)
 	require.Len(t, opts.SNMP.Credentials, 1)
 	assert.Equal(t, "cred-1", opts.SNMP.Credentials[0].ID)
@@ -200,8 +228,9 @@ func TestResolveCarriesTheContextEngineID(t *testing.T) {
 		},
 	}}
 
-	opts, dropped := params.resolve(store)
+	opts, dropped, err := params.resolve(store)
 
+	require.NoError(t, err)
 	require.Empty(t, dropped)
 	require.NotNil(t, opts.SNMP)
 	require.Len(t, opts.SNMP.Credentials, 1)
@@ -213,12 +242,11 @@ func TestResolveSurfacesALoadFailureWithoutTheCredentialMaterial(t *testing.T) {
 		"snmp": `{"cred_ids":["cred-1"]}`,
 	}), logmock.New(t))
 
-	opts, dropped := params.resolve(&stubCredentialStore{err: errors.New("the secret backend is down")})
+	_, _, err := params.resolve(&stubCredentialStore{err: errors.New("the secret backend is down")})
 
-	assert.True(t, opts.Empty())
-	require.Len(t, dropped, 1)
-	assert.Contains(t, dropped[0], "the secret backend is down")
-	assert.NotContains(t, dropped[0], "public")
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "the secret backend is down")
+	assert.NotContains(t, err.Error(), "public")
 }
 
 func TestResolveRejectsAnInvalidCredential(t *testing.T) {
@@ -230,12 +258,11 @@ func TestResolveRejectsAnInvalidCredential(t *testing.T) {
 		"cred-bad": {ID: "cred-bad", Name: "cred-bad", SNMPVersion: "9", CommunityString: "s3cret-community"},
 	}}
 
-	opts, dropped := params.resolve(store)
+	_, _, err := params.resolve(store)
 
-	assert.True(t, opts.Empty())
-	require.Len(t, dropped, 1)
-	assert.Contains(t, dropped[0], "cred-bad")
-	assert.NotContains(t, dropped[0], "s3cret-community")
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "cred-bad")
+	assert.NotContains(t, err.Error(), "s3cret-community")
 }
 
 func TestResolveReadsTheStoreOnEveryCall(t *testing.T) {

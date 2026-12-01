@@ -22,6 +22,9 @@ var (
 	errAlreadySweeping = errors.New("a sweep is already running")
 )
 
+// credentialRetryInterval paces the retries of a range held for its snmp credentials.
+const credentialRetryInterval = time.Minute
+
 // schedulerOptions are the agent-wide settings the scheduler needs.
 type schedulerOptions struct {
 	MaxAddresses int
@@ -45,6 +48,8 @@ type scheduledRange struct {
 	sweepErr string
 	// sweeping is whether a sweep of this range is running now.
 	sweeping bool
+	// heldForCredentials is whether the latest wake found no usable snmp credential.
+	heldForCredentials bool
 }
 
 // scheduler owns the sweep schedule: one goroutine per range, sharing one worker budget.
@@ -53,7 +58,8 @@ type scheduler struct {
 	log     log.Component
 	opts    schedulerOptions
 
-	newTimer func(d time.Duration) (<-chan time.Time, func())
+	newTimer        func(d time.Duration) (<-chan time.Time, func())
+	credentialRetry time.Duration
 
 	mu     sync.Mutex
 	ranges map[string]*scheduledRange
@@ -66,11 +72,12 @@ type scheduler struct {
 
 func newScheduler(sw *sweeper, logger log.Component, opts schedulerOptions) *scheduler {
 	return &scheduler{
-		sweeper: sw,
-		log:     logger,
-		opts:    opts,
-		ranges:  map[string]*scheduledRange{},
-		cycles:  map[string]chan struct{}{},
+		sweeper:         sw,
+		log:             logger,
+		opts:            opts,
+		ranges:          map[string]*scheduledRange{},
+		cycles:          map[string]chan struct{}{},
+		credentialRetry: credentialRetryInterval,
 		newTimer: func(d time.Duration) (<-chan time.Time, func()) {
 			t := time.NewTimer(d)
 			return t.C, func() { t.Stop() }
@@ -278,7 +285,28 @@ func (s *scheduler) runCycle(ctx context.Context, sr *scheduledRange, interval t
 	}
 
 	// Resolved per cycle, so a credential rotation lands without a restart.
-	opts, dropped := cfg.Probes.resolve(s.opts.Credentials)
+	opts, dropped, err := cfg.Probes.resolve(s.opts.Credentials)
+	if err != nil {
+		// Held rather than swept without snmp, so the cursor keeps the digest of the last real sweep.
+		var held bool
+		s.locked(func() {
+			held = sr.heldForCredentials
+			sr.heldForCredentials = true
+			sr.prepared = []string{"waiting for a usable snmp credential: " + err.Error()}
+		})
+		if !held {
+			s.log.Warnf("ndmdiscovery: holding range %s until an snmp credential is usable, retrying every %s: %v", id, s.credentialRetry, err)
+		}
+		return s.credentialRetry
+	}
+	var released bool
+	s.locked(func() {
+		released = sr.heldForCredentials
+		sr.heldForCredentials = false
+	})
+	if released {
+		s.log.Infof("ndmdiscovery: range %s has a usable snmp credential again", id)
+	}
 	for _, reason := range dropped {
 		s.log.Warnf("ndmdiscovery: range %s: %s", id, reason)
 	}

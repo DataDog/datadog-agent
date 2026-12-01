@@ -7,6 +7,8 @@ package ndmdiscoveryimpl
 
 import (
 	"context"
+	"errors"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -105,21 +107,104 @@ func TestSchedulerResolvesEveryProbeEachCycle(t *testing.T) {
 	assert.NotNil(t, opts.SNMP)
 }
 
-func TestSchedulerDropsOnlyTheProbeItCannotResolve(t *testing.T) {
+func newCredentialTestScheduler(t *testing.T, scanner *recordingScanner, cursors *memCursorStore, store *stubCredentialStore) *scheduler {
+	t.Helper()
+	sw := newTestSweeper(t, scanner, &recordingReporter{}, cursors, 10)
+	s := newScheduler(sw, logmock.New(t), schedulerOptions{
+		MaxAddresses: 65536,
+		Defaults:     rangeDefaults{Namespace: "default", IntervalSec: 3600, MaxAddresses: 65536},
+		Credentials:  store,
+	})
+	s.credentialRetry = 10 * time.Millisecond
+	return s
+}
+
+func pingAndSNMPRange() rangeConfig {
+	cfg := testRangeConfig("ad-1", "10.0.0.0/26")
+	cfg.Probes.Ping = &pingprobe.Options{Count: 1, Interval: time.Second, Timeout: time.Second}
+	return cfg
+}
+
+func TestSchedulerHoldsARangeUntilItsSNMPCredentialsResolve(t *testing.T) {
 	scanner := answerAll()
-	s, _, _ := newTestScheduler(t, scanner, 10)
+	store := testSchedulerStore()
+	creds := store.creds
+	store.set(nil, nil)
+	cursors := newMemCursorStore()
+	s := newCredentialTestScheduler(t, scanner, cursors, store)
 	s.start(context.Background())
 	defer s.stop()
 
-	cfg := testRangeConfig("ad-1", "10.0.0.0/26")
-	cfg.Probes.Ping = &pingprobe.Options{Count: 1, Interval: time.Second, Timeout: time.Second}
-	cfg.Probes.SNMP.CredIDs = []string{"cred-missing"}
-	require.NoError(t, s.set(cfg))
+	require.NoError(t, s.set(pingAndSNMPRange()))
 
-	require.Eventually(t, func() bool { return len(scanner.recorded()) == 1 }, 5*time.Second, 10*time.Millisecond)
+	require.Never(t, func() bool { return len(scanner.recorded()) > 0 }, 200*time.Millisecond, 5*time.Millisecond,
+		"no ping-only sweep while the snmp credentials are missing")
+	assert.GreaterOrEqual(t, store.loadCount(), 3, "a held range retries well before its interval")
+	cursors.mu.Lock()
+	assert.Zero(t, cursors.saves)
+	cursors.mu.Unlock()
+	require.Len(t, s.snapshot(), 1)
+	assert.Contains(t, strings.Join(s.snapshot()[0].issues, "; "), "cred-a")
+
+	store.set(creds, nil)
+
+	require.Eventually(t, func() bool { return len(scanner.recorded()) == 1 }, 5*time.Second, 5*time.Millisecond)
 	opts := scanner.recorded()[0].Options
-	assert.NotNil(t, opts.Ping, "one broken probe does not stop the others")
-	assert.Nil(t, opts.SNMP)
+	assert.NotNil(t, opts.Ping)
+	assert.NotNil(t, opts.SNMP)
+	assert.Empty(t, s.snapshot()[0].issues)
+}
+
+func TestSchedulerHoldsARangeWhenTheCredentialFileFailsToLoad(t *testing.T) {
+	scanner := answerAll()
+	store := testSchedulerStore()
+	store.set(nil, errors.New("failed to parse the credentials file"))
+	s := newCredentialTestScheduler(t, scanner, newMemCursorStore(), store)
+	s.start(context.Background())
+	defer s.stop()
+
+	require.NoError(t, s.set(pingAndSNMPRange()))
+
+	require.Never(t, func() bool { return len(scanner.recorded()) > 0 }, 200*time.Millisecond, 5*time.Millisecond,
+		"no ping-only sweep while the snmp credentials are missing")
+	assert.GreaterOrEqual(t, store.loadCount(), 3)
+}
+
+func TestSchedulerDoesNotResweepWhenTheCredentialsComeBack(t *testing.T) {
+	scanner := answerAll()
+	store := testSchedulerStore()
+	creds := store.creds
+	cursors := newMemCursorStore()
+
+	cfg := pingAndSNMPRange()
+	opts, _, err := cfg.Probes.resolve(store)
+	require.NoError(t, err)
+	completed := cursorState{
+		RunID:        "run-completed",
+		NextChunk:    1,
+		Scanned:      64,
+		StartedAtMs:  1700000000000,
+		EndedAtMs:    1700000000000,
+		ConfigDigest: rangeDigest(cfg, opts.Fingerprints()),
+	}
+	require.NoError(t, cursors.Save("ad-1", completed))
+
+	store.set(nil, nil)
+	s := newCredentialTestScheduler(t, scanner, cursors, store)
+	s.start(context.Background())
+	defer s.stop()
+	require.NoError(t, s.set(cfg))
+	require.Never(t, func() bool { return len(scanner.recorded()) > 0 }, 200*time.Millisecond, 5*time.Millisecond,
+		"no ping-only sweep while the snmp credentials are missing")
+
+	store.set(creds, nil)
+	loads := store.loadCount()
+	require.Eventually(t, func() bool { return store.loadCount() > loads }, 5*time.Second, 5*time.Millisecond)
+
+	assert.Empty(t, scanner.recorded())
+	saved, ok := cursors.Load("ad-1")
+	require.True(t, ok)
+	assert.Equal(t, completed, saved)
 }
 
 func TestSchedulerRejectsOversizedRange(t *testing.T) {
