@@ -73,8 +73,7 @@ __maybe_unused static __always_inline bool conntrack_numa_try_slot(__u32 local, 
 // conntrack_numa_find finds the socket's translation in the eBPF conntracker's per-node maps: the local node's map
 // first, then the others. Each map is checked for both directions, so a map whose other direction was evicted doesn't
 // hide a complete copy in another map. Spelled out, since clang doesn't unroll the loop: one step per slot.
-__maybe_unused static __always_inline bool conntrack_numa_find(conntrack_tuple_t *key, conn_tuple_t *sock_tup) {
-    __u32 n = conntrack_numa_nodes();
+__maybe_unused static __always_inline bool conntrack_numa_find(__u32 n, conntrack_tuple_t *key, conn_tuple_t *sock_tup) {
     __u32 local = conntrack_numa_local_slot(n);
     bool found = false;
 #define CONNTRACK_NUMA_FIND_STEP(i)                                           \
@@ -108,9 +107,11 @@ static __always_inline bool get_skb_tuple(conn_tuple_t *sock_tup, conn_tuple_t *
     // the other direction of the connection, so the packets on the socket's side are its inverse.
     bool found = false;
 #ifndef COMPILE_PREBUILT
-    // the prebuilt tracer leaves this out, and userspace never sets the mode for it
-    if (mode == NAT_LOOKUP_CONNTRACK_NUMA) {
-        found = conntrack_numa_find(&key, sock_tup);
+    // the prebuilt tracer leaves this out. Userspace sets the number of nodes, with NAT_LOOKUP_CONNTRACK_NUMA, only
+    // when it shares the per-node maps; see conntrack/numa.h for why the test is on it rather than on the mode.
+    __u32 numa_nodes = conntrack_numa_nodes();
+    if (numa_nodes != 0) {
+        found = conntrack_numa_find(numa_nodes, &key, sock_tup);
     } else
 #endif
     {

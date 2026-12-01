@@ -40,7 +40,7 @@ __maybe_unused static __always_inline void conntrack_numa_update(void *node_map,
 // bpf_get_numa_node_id.
 static __always_inline void conntrack_store_translation(conntrack_tuple_t *orig, conntrack_tuple_t *reply) {
 #ifndef COMPILE_PREBUILT
-    if (conntrack_numa_nodes() > 0) {
+    if (conntrack_numa_nodes() != 0) {
         void *node_map = conntrack_numa_local_map();
         if (node_map) {
             conntrack_numa_update(node_map, orig, reply);
@@ -59,7 +59,7 @@ static __always_inline void conntrack_store_translation(conntrack_tuple_t *orig,
 // of filling system-probe's node's map; both directions still go to the same map.
 __maybe_unused static __always_inline void conntrack_store_dumped_translation(conntrack_tuple_t *orig, conntrack_tuple_t *reply) {
     __u32 n = conntrack_numa_nodes();
-    if (n > 1) {
+    if (n != 0 && n > 1) {
         __u32 slot = bpf_get_prandom_u32() % n;
         void *node_map = bpf_map_lookup_elem(&conntrack_numa, &slot);
         if (node_map) {

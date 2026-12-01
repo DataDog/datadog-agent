@@ -6,14 +6,25 @@
 // With the setting on, userspace creates `conntrack_numa`, an ARRAY_OF_MAPS indexed by NUMA node ID whose inner maps
 // are LRU hashes allocated on their node, and passes it to every program that reads or writes NAT translations in
 // place of the placeholder each maps header declares. The `conntrack_numa_nodes` constant is then the outer map's
-// size. With the setting off it is 0, the placeholder is a one-element array, and the verifier prunes every branch
-// that reaches it, since the branch condition is a known constant.
+// size. With the setting off it is 0, and the placeholder is a one-element array that the per-node code can't use.
 //
+// So that code must never reach the verifier with the placeholder. Callers branch on conntrack_numa_nodes() == 0:
+// - On kernels without ARRAY_OF_MAPS (4.12), and so possibly without bpf_get_numa_node_id (4.10), it is 0 without
+//   reading the constant: a compile-time 0 for runtime compilation, and a CO-RE field relocation, which loads as an
+//   immediate, for CO-RE. Verifiers of all versions follow only the taken side of an equality test of an immediate.
+// - On newer kernels, it reads the constant. The verifier tracks the values of constants since 4.14, and follows only
+//   the taken side of the equality test.
+// Kernels 4.12 and 4.13 have both features but don't track constants; there the flag-off programs may be rejected.
+
 // Writes go to the map of the node the program runs on. Both directions of a connection are written together, by the
 // same program on the same CPU, so they land in the same node map.
 
 #include "bpf_helpers.h"
+#include "bpf_core_read.h"
 #include "compiler.h"
+#ifdef COMPILE_RUNTIME
+#include <linux/version.h>
+#endif
 
 #include "conntrack/types.h"
 
@@ -22,10 +33,23 @@
 // pkg/network/tracer/conntrack_nat_maps.go.
 #define CONNTRACK_NUMA_MAX_NODES 4
 
+// conntrack_numa_nodes returns the number of slots of conntrack_numa, 0 without per-node maps. See above for why
+// callers must test it for equality with 0 before any other use of the per-node maps.
 __maybe_unused static __always_inline __u32 conntrack_numa_nodes() {
+#if defined(COMPILE_RUNTIME) && LINUX_VERSION_CODE < KERNEL_VERSION(4, 12, 0)
+    return 0;
+#else
+#ifdef COMPILE_CORE
+    // the map-in-map field, from 4.12, along with bpf_get_numa_node_id (4.10). A field relocation, unlike an enum one,
+    // loads as a 32-bit immediate, whose value old verifiers track.
+    if (!bpf_core_field_exists(((struct bpf_map *)0)->inner_map_meta)) {
+        return 0;
+    }
+#endif
     __u64 val = 0;
     LOAD_CONSTANT("conntrack_numa_nodes", val);
     return (__u32)val;
+#endif
 }
 
 // conntrack_numa_local_map returns the map of the node the program runs on. A node that had no CPUs when the maps were
