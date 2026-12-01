@@ -2210,7 +2210,12 @@ func (m *ManagerV2) resolveAndSaveSecurityContext(secprof *profile.Profile, id c
 // The tags of the workload that the version context doesn't hold yet are added to it.
 func (m *ManagerV2) ensureVersionContext(secprof *profile.Profile, tag string, workloadTags []string) {
 	nowNano := uint64(m.resolvers.TimeResolver.ComputeMonotonicTimestamp(time.Now()))
-	evictedVersions := secprof.PrepareNewVersion(tag, workloadTags, m.config.RuntimeSecurity.SecurityProfileMaxImageTags, nowNano)
+	// the host is also a tag of the profile: the tags of the version contexts are the dump tags sent with it
+	tags := slices.Clone(workloadTags)
+	if m.hostname != "" {
+		tags = append(tags, "host:"+m.hostname)
+	}
+	evictedVersions := secprof.PrepareNewVersion(tag, tags, m.config.RuntimeSecurity.SecurityProfileMaxImageTags, nowNano)
 	if len(evictedVersions) > 0 {
 		m.purgeCookiesForProfile(secprof, evictedVersions...)
 	}
