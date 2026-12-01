@@ -617,7 +617,7 @@ func (c *Check) resolveNvmlIssues(keep string) {
 	prefix := gpuenvironment.IssueID + ":" + gpuenvironment.ReasonNvmlUnavailable
 	for _, issueID := range c.issueReporter.GetActiveIssueIDsByIssueName(gpuenvironment.IssueName) {
 		if issueID != keep && strings.HasPrefix(issueID, prefix) {
-			c.issueReporter.ResolveIssue(issueID)
+			_ = c.issueReporter.ResolveIssue(issueID)
 		}
 	}
 }
@@ -683,7 +683,7 @@ func (c *Check) agentHostname() string {
 func (c *Check) resolveIssuesByName(issueName, keepID string) {
 	for _, id := range c.issueReporter.GetActiveIssueIDsByIssueName(issueName) {
 		if id != keepID {
-			c.issueReporter.ResolveIssue(id)
+			_ = c.issueReporter.ResolveIssue(id)
 		}
 	}
 }
