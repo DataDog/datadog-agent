@@ -75,6 +75,13 @@ Otherwise, create it first and make it compliant before it can go into the defau
 Create a new profile (with its own `schedule`) only if the cadence/grouping doesn't fit an
 existing one.
 
+> **Confirm the cadence with the requester before writing this.** The schedule a metric
+> lands on is a deliberate choice, not a default to assume. Ask whether the default cadence
+> (`start_after: 30`, `period: 900` — see step 4) is intended, or a special schedule is
+> needed, *and* whether that means reusing an existing profile or creating a new one. Don't
+> silently pick; the answer decides both the `schedule` block and which profile the metric
+> goes in.
+
 ### 2. Allowlist tags with `preserve_tags` — this is a privacy control
 Every series always carries the system tag `emitter`. Every *other* tag is dropped unless
 listed:
@@ -116,6 +123,11 @@ schedule:
   iterations: 0       # 0 = forever
   period: 900         # 15m between collections
 ```
+
+> **Don't default silently — confirm with the requester** (see step 1). Omitting `schedule`
+> inherits the profile's cadence (default `period: 900`). Only set an explicit block once the
+> requester has confirmed a special cadence is actually wanted; a custom cadence usually means
+> a new profile rather than changing an existing one everyone else rides on.
 
 ### 5. remote_flag (optional)
 `remote_flag: troubleshooting_coat_bundle` gates the profile behind that Remote Config flag;
