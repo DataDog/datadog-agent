@@ -161,6 +161,9 @@ type installEvent struct {
 
 // downloadSummary is what happened in the download step.
 type downloadSummary struct {
+	// ReportVersion is the version of the downloader's result file format, increased only on
+	// breaking changes.
+	ReportVersion     int                `json:"report_version,omitempty"`
 	DownloaderVersion string             `json:"downloader_version,omitempty"`
 	WheelPath         string             `json:"wheel_path,omitempty"`
 	DurationMs        int64              `json:"duration_ms"`
@@ -181,6 +184,9 @@ type repositoryAttempt struct {
 // downloaderResult is the summary that the downloader writes to the path given with
 // downloaderResultFileFlag.
 type downloaderResult struct {
+	// ReportVersion is the version of the downloader's result file format, increased only on
+	// breaking changes.
+	ReportVersion     int                `json:"report_version,omitempty"`
 	DownloaderVersion string             `json:"downloader_version"`
 	WheelPath         string             `json:"wheel_path"`
 	ErrorCategory     string             `json:"error_category"`
@@ -207,6 +213,7 @@ func newInstallEvent(cliParams *cliParams) installEvent {
 func (ev *installEvent) recordDownload(result *downloaderResult, duration time.Duration) {
 	ev.Download = &downloadSummary{DurationMs: duration.Milliseconds()}
 	if result != nil {
+		ev.Download.ReportVersion = result.ReportVersion
 		ev.Download.DownloaderVersion = result.DownloaderVersion
 		ev.Download.WheelPath = result.WheelPath
 		ev.Download.V2 = result.V2

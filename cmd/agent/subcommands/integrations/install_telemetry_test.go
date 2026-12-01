@@ -55,6 +55,7 @@ func TestInstallEventPayload(t *testing.T) {
 	ev.IntegrationName, ev.IntegrationVersion = "datadog-acme", "1.2.0"
 	ev.InstallType, ev.PreviousIntegrationVersion = installTypeUpgrade, "1.1.0"
 	ev.recordDownload(&downloaderResult{
+		ReportVersion:     1,
 		DownloaderVersion: "9.5.0",
 		WheelPath:         "/wheels/datadog-acme/datadog_acme-1.2.0-py3-none-any.whl",
 		ErrorCategory:     categoryIntegrity,
@@ -80,6 +81,7 @@ func TestInstallEventPayload(t *testing.T) {
 		"previous_integration_version": "1.1.0",
 		"duration_ms": 5000,
 		"download": {
+			"report_version": 1,
 			"downloader_version": "9.5.0",
 			"wheel_path": "/wheels/datadog-acme/datadog_acme-1.2.0-py3-none-any.whl",
 			"duration_ms": 3000,
@@ -345,7 +347,7 @@ func TestDownloadWheelReturnsDownloaderSummary(t *testing.T) {
 	script := `#!/bin/sh
 while [ $# -gt 0 ]; do
   if [ "$1" = "--result-file" ]; then
-    echo '{"downloader_version": "9.5.0", "v2": {"result": "success", "duration_ms": 80}, "v1": {"result": "skipped"}}' > "$2"
+    echo '{"report_version": 1, "downloader_version": "9.5.0", "v2": {"result": "success", "duration_ms": 80}, "v1": {"result": "skipped"}}' > "$2"
   fi
   shift
 done
@@ -358,6 +360,7 @@ echo "` + wheel + `"
 	require.NoError(t, err)
 	assert.Equal(t, wheel, path)
 	assert.Equal(t, &downloaderResult{
+		ReportVersion:     1,
 		DownloaderVersion: "9.5.0",
 		V2:                &repositoryAttempt{Result: "success", DurationMs: ptr(int64(80))},
 		V1:                &repositoryAttempt{Result: "skipped"},
