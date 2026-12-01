@@ -455,7 +455,7 @@ func UnmarshalStreamingString(bts []byte, strings *StringTable) (index uint32, o
 	}
 	if isString(bts) {
 		var s string
-		s, o, err = msgp.ReadStringBytes(bts)
+		s, o, err = readValidStringBytes(bts)
 		if err != nil {
 			err = msgp.WrapError(err, "Failed to read streaming string as a string")
 			return
@@ -503,7 +503,7 @@ func harvestUnknownFieldStringsDepth(bts []byte, strings *StringTable, depth int
 	switch msgp.NextType(bts) {
 	case msgp.StrType:
 		var s string
-		s, o, err = msgp.ReadStringBytes(bts)
+		s, o, err = readValidStringBytes(bts)
 		if err != nil {
 			err = msgp.WrapError(err, "Failed to read string in unknown field")
 			return
@@ -1962,6 +1962,16 @@ func parseStringBytes(bts []byte) (string, []byte, error) {
 		return string(i), bts, nil
 	}
 	return repairUTF8(msgp.UnsafeString(i)), bts, nil
+}
+
+// readValidStringBytes reads a msgpack string and repairs it if it is not valid UTF-8.
+// Strings end up in proto3 string fields, which strict decoders reject when invalid.
+func readValidStringBytes(bts []byte) (string, []byte, error) {
+	s, o, err := msgp.ReadStringBytes(bts)
+	if err == nil && !utf8.ValidString(s) {
+		s = repairUTF8(s)
+	}
+	return s, o, err
 }
 
 // repairUTF8 ensures all characters in s are UTF-8 by replacing non-UTF-8 characters

@@ -8,6 +8,7 @@ package idx
 import (
 	"bytes"
 	"encoding/base64"
+	"google.golang.org/protobuf/proto"
 	"runtime"
 	"testing"
 
@@ -541,4 +542,24 @@ func TestTraceChunkEnvAppVersionAttributes(t *testing.T) {
 		assert.Equal(t, "prod", got.Env())
 		assert.Equal(t, "1.2.3", got.AppVersion())
 	})
+}
+
+// An invalid string anywhere in a v1.0 payload must not reach the proto3 wire format, where strict
+// decoders reject the whole payload.
+func TestUnmarshalStringTableInvalidUTF8IsRepaired(t *testing.T) {
+	var bts []byte
+	bts = msgp.AppendArrayHeader(bts, 3)
+	bts = msgp.AppendString(bts, "")
+	bts = msgp.AppendString(bts, "ok")
+	bts = msgp.AppendString(bts, "bad\xc3\x28")
+	strings := NewStringTable()
+	o, err := unmarshalStringTable(bts, strings)
+	require.NoError(t, err)
+	require.Empty(t, o)
+	assert.Equal(t, "ok", strings.Get(1))
+	assert.Equal(t, "bad\ufffd(", strings.Get(2))
+
+	tp := &TracerPayload{Strings: strings.strings}
+	_, err = proto.Marshal(tp)
+	assert.NoError(t, err, "a strict proto3 encoder accepts the repaired string table")
 }

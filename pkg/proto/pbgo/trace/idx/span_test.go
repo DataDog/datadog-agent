@@ -8,6 +8,7 @@ package idx
 import (
 	"math"
 	"testing"
+	"unicode/utf8"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -47,6 +48,15 @@ func TestUnmarshalStreamingString(t *testing.T) {
 		assert.Equal(t, uint32(1), index)
 		assert.Empty(t, o)
 		assert.Equal(t, "my-service", strings.Get(1))
+	})
+	t.Run("invalid utf-8 is repaired", func(t *testing.T) {
+		strings := NewStringTable()
+		bts := msgp.AppendString(nil, "query\xc3\x28")
+		index, o, err := UnmarshalStreamingString(bts, strings)
+		assert.NoError(t, err)
+		assert.Empty(t, o)
+		assert.True(t, utf8.ValidString(strings.Get(index)))
+		assert.Equal(t, "query\ufffd(", strings.Get(index))
 	})
 	t.Run("existing string", func(t *testing.T) {
 		strings := NewStringTable()
@@ -616,4 +626,19 @@ func TestChunkUnmarshalMsgConvertedDropsNilSpans(t *testing.T) {
 	// The nil spans are dropped; only the single valid span remains, non-nil.
 	assert.Len(t, chunk.Spans, 1)
 	assert.NotNil(t, chunk.Spans[0])
+}
+
+func TestUnmarshalSpanUnknownFieldInvalidUTF8StringsAreRepaired(t *testing.T) {
+	strings := NewStringTable()
+	var bts []byte
+	bts = msgp.AppendMapHeader(bts, 2)
+	bts = msgp.AppendUint32(bts, 99) // unknown field carrying an invalid inline string
+	bts = msgp.AppendString(bts, "bad\xff")
+	bts = msgp.AppendUint32(bts, 2)
+	bts = msgp.AppendUint32(bts, 1) // name: streaming-string ref to the harvested string
+	span := &InternalSpan{Strings: strings}
+	o, err := span.UnmarshalMsg(bts)
+	require.NoError(t, err)
+	require.Empty(t, o)
+	assert.Equal(t, "bad\ufffd", strings.Get(span.span.NameRef))
 }

@@ -1,0 +1,7 @@
+---
+fixes:
+  - |
+    APM: The trace-agent now repairs invalid UTF-8 strings received on the v1.0 traces endpoint,
+    as it already does for other trace payload versions. Previously such a string was forwarded
+    unchanged, causing the backend to reject the whole agent payload, including traces from other
+    services on the host.
