@@ -1684,3 +1684,45 @@ func TestWithOrgStatusPollingIntervalConfigPassed(t *testing.T) {
 	assert.NotNil(t, service)
 	service.Stop()
 }
+
+// TestServiceRecoversAfterRequestTimeout checks that a request timeout goes
+// through the existing error path: it increases the backoff, is reported to the
+// backend in the next request, and is cleared by the next successful refresh.
+func TestServiceRecoversAfterRequestTimeout(t *testing.T) {
+	api := &mockAPI{}
+	uptaneClient := &mockCoreAgentUptane{}
+	testClock := clock.NewMock()
+	service := newTestService(t, api, uptaneClient, testClock)
+
+	response := &pbgo.LatestConfigsResponse{}
+
+	uptaneClient.On("StoredOrgUUID").Return("abcdef", nil)
+	uptaneClient.On("TUFVersionState").Return(uptane.TUFVersions{}, nil)
+	uptaneClient.On("TargetsCustom").Return([]byte("{}"), nil)
+	uptaneClient.On("Update", response).Return(nil).Once()
+
+	api.On("Fetch", mock.Anything, mock.MatchedBy(func(request *pbgo.LatestConfigsRequest) bool {
+		return !request.HasError
+	})).Return((*pbgo.LatestConfigsResponse)(nil), context.DeadlineExceeded).Once()
+
+	err := service.refresh()
+
+	require.ErrorIs(t, err, context.DeadlineExceeded)
+	require.Error(t, service.mu.lastUpdateErr)
+	assert.Contains(t, service.mu.lastUpdateErr.Error(), context.DeadlineExceeded.Error())
+	assert.Equal(t, 1, service.mu.backoffErrorCount)
+	assert.Greater(t, service.calculateRefreshInterval(), service.mu.defaultRefreshInterval)
+	uptaneClient.AssertNotCalled(t, "Update", mock.Anything)
+
+	api.On("Fetch", mock.Anything, mock.MatchedBy(func(request *pbgo.LatestConfigsRequest) bool {
+		return request.HasError && strings.Contains(request.Error, context.DeadlineExceeded.Error())
+	})).Return(response, nil).Once()
+
+	require.NoError(t, service.refresh())
+
+	assert.NoError(t, service.mu.lastUpdateErr)
+	assert.Zero(t, service.mu.backoffErrorCount)
+
+	api.AssertExpectations(t)
+	uptaneClient.AssertExpectations(t)
+}
