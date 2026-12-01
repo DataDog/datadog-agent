@@ -156,7 +156,9 @@ impl ProcessManager {
     }
 
     /// Runs until `shutdown` resolves. Create `shutdown` before [`ProcessManager::new`] so a stop
-    /// during the catalog load is kept. The stop flag is checked only during startup.
+    /// during the catalog load is kept. On Windows, Ctrl+C is registered on the first poll, so an
+    /// earlier Ctrl+C is not caught. The stop flag is checked only during startup and is never
+    /// cleared, so a stop recorded by an earlier run also ends this one.
     pub async fn run_with_shutdown(&self, shutdown: impl Future<Output = ()>) -> Result<i32> {
         tokio::pin!(shutdown);
 
@@ -1322,15 +1324,13 @@ mod tests {
             let (exit_tx, _exit_rx) = mpsc::channel::<ExitEvent>(256);
             let mut shutdown = std::pin::pin!(resolves_on_poll(poll));
 
-            assert!(
-                mgr.start_until(&exit_tx, &mut shutdown).await,
-                "poll {poll}: start_until should report the stop"
-            );
+            let stopped = mgr.start_until(&exit_tx, &mut shutdown).await;
             let procs = mgr.processes().await;
             let running = procs[0].is_running();
             if let Some(pid) = procs[0].pid() {
                 test_helpers::cleanup_process(pid);
             }
+            assert!(stopped, "poll {poll}: start_until should report the stop");
             assert_eq!(running, spawned, "poll {poll}: wrong spawn state");
         }
         Ok(())
