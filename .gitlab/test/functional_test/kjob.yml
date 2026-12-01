@@ -179,7 +179,7 @@
         ./smp --team-name "${SMP_TEAM_NAME}" --aws-named-profile "${AWS_NAMED_PROFILE}" kjob report --job-id "${KJOB_JOB_ID}" --template-file test/regression/kjob/report_template.md.j2 --extra outputs/extra.json > outputs/report.md || true
       fi
       if [[ ! -s outputs/report.md ]]; then
-        printf '**⚠️ No result:** %s\n\n<sub><i>Triggered by <code>%s</code> for commit <a href="https://github.com/DataDog/datadog-agent/commit/%s">%s</a> · <a href="%s">CI job</a></i></sub>\n' \
+        printf '**⚠️ No result:** %s\n\n<sub><i>Triggered by label <code>%s</code> for commit <a href="https://github.com/DataDog/datadog-agent/commit/%s">%s</a> · <a href="%s">CI job</a></i></sub>\n' \
           "${KJOB_NO_RESULT_REASON}" "${KJOB_TRIGGER}" "${CI_COMMIT_SHA}" "${CI_COMMIT_SHA:0:11}" "${CI_JOB_URL}" > outputs/report.md
       fi
       jq -n --arg commit "${CI_COMMIT_SHA}" --rawfile message outputs/report.md \
