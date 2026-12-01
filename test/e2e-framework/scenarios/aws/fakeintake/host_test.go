@@ -7,6 +7,7 @@ package fakeintake
 
 import (
 	"os/exec"
+	"runtime"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -14,6 +15,11 @@ import (
 )
 
 func TestHostDockerCommands(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		// The commands run on Linux hosts, and the default image of the params reads the runner profile, which needs
+		// a home directory.
+		t.Skip("the on-host fakeintake commands are POSIX shell commands")
+	}
 	for _, tc := range []struct {
 		name       string
 		forwarding bool
