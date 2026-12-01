@@ -78,7 +78,7 @@ func (s *dogtelCoexistTestSuite) TestDogtelLeavesHostAliasesToCoreAgent() {
 	otelAgentApp := s.Env().Agent.LinuxNodeAgent.LabelSelectors["app"]
 	otelAgentPod := getPodByAppLabel(s, "datadog", otelAgentApp)
 	// The logs below are the current otel-agent container's only.
-	restarts := restartCount(otelAgentPod, "otel-agent")
+	restarts := restartCount(s, otelAgentPod, "otel-agent")
 
 	var detected time.Time
 	require.EventuallyWithT(s.T(), func(c *assert.CollectT) {
@@ -104,7 +104,7 @@ func (s *dogtelCoexistTestSuite) TestDogtelLeavesHostAliasesToCoreAgent() {
 	logs, err := containerLogs(s, otelAgentPod, "otel-agent")
 	require.NoError(s.T(), err)
 	assert.Empty(s.T(), linesWith(logs, takesHostAliasesLog), "the otel-agent stopped leaving the host aliases to the core Agent")
-	assert.Equal(s.T(), restarts, restartCount(getPodByAppLabel(s, "datadog", otelAgentApp), "otel-agent"), "the otel-agent restarted, so its logs may miss lines")
+	assert.Equal(s.T(), restarts, restartCount(s, getPodByAppLabel(s, "datadog", otelAgentApp), "otel-agent"), "the otel-agent restarted, so its logs may miss lines")
 
 	payloads, err := intakePayloads(s)
 	require.NoError(s.T(), err)
@@ -127,13 +127,14 @@ func containerLogs(s utils.OTelTestSuite, pod corev1.Pod, containerName string) 
 }
 
 // restartCount returns how many times containerName of pod restarted.
-func restartCount(pod corev1.Pod, containerName string) int32 {
+func restartCount(s utils.OTelTestSuite, pod corev1.Pod, containerName string) int32 {
 	for _, cs := range pod.Status.ContainerStatuses {
 		if cs.Name == containerName {
 			return cs.RestartCount
 		}
 	}
-	return -1
+	require.Failf(s.T(), "container not found", "no status for container %s in pod %s", containerName, pod.Name)
+	return 0
 }
 
 // logTime returns the time the kubelet prefixes a line of containerLogs with.
