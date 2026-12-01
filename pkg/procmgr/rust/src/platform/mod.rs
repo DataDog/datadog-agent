@@ -121,7 +121,7 @@ fn remove_staging_dir_within(
 
 #[cfg(unix)]
 fn remove_tree_for_staging(path: &Path) -> Result<(), String> {
-    make_tree_removable(path).map_err(|err| err.to_string())?;
+    make_tree_removable(path);
     std::fs::remove_dir_all(path).map_err(|err| err.to_string())
 }
 
@@ -200,21 +200,26 @@ fn check_startup_staging_dir(path: &Path) -> Result<(), &'static str> {
 /// `chmod u+rwx` on every directory of this process's tree, so it can be listed and its entries
 /// unlinked. A mode 0555 copy is otherwise not removable. Files keep their mode: unlinking one
 /// needs access to its directory only, and a file hard-linked into the tree shares its inode
-/// with the original outside it.
+/// with the original outside it. Best effort: a directory that cannot be changed or listed is
+/// skipped, so `remove_dir_all` still removes what it can and reports the entry that blocks it.
 #[cfg(unix)]
-fn make_tree_removable(path: &Path) -> std::io::Result<()> {
+fn make_tree_removable(path: &Path) {
     use std::os::unix::fs::PermissionsExt;
-    let meta = std::fs::symlink_metadata(path)?;
+    let Ok(meta) = std::fs::symlink_metadata(path) else {
+        return;
+    };
     if !meta.is_dir() {
-        return Ok(());
+        return;
     }
     let mut perms = meta.permissions();
     perms.set_mode(perms.mode() | 0o700);
-    std::fs::set_permissions(path, perms)?;
-    for entry in std::fs::read_dir(path)? {
-        make_tree_removable(&entry?.path())?;
+    let _ = std::fs::set_permissions(path, perms);
+    let Ok(entries) = std::fs::read_dir(path) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        make_tree_removable(&entry.path());
     }
-    Ok(())
 }
 
 #[cfg(all(test, unix))]
@@ -314,11 +319,16 @@ mod startup_staging_tests {
         let outside = root.join("outside");
         fs::write(&outside, b"x").unwrap();
         fs::set_permissions(&outside, fs::Permissions::from_mode(0o444)).unwrap();
+        // A link inside the tree to a directory outside it must not be followed either.
+        let outside_dir = root.join("outside-dir");
+        fs::create_dir_all(&outside_dir).unwrap();
+        fs::set_permissions(&outside_dir, fs::Permissions::from_mode(0o555)).unwrap();
 
         let ours = root.join(staging_name());
         let nested = ours.join("services").join("custom");
         fs::create_dir_all(&nested).unwrap();
         fs::hard_link(&outside, nested.join("linked")).unwrap();
+        std::os::unix::fs::symlink(&outside_dir, nested.join("dir-link")).unwrap();
         fs::write(nested.join("read-only"), b"x").unwrap();
         fs::set_permissions(nested.join("read-only"), fs::Permissions::from_mode(0o444)).unwrap();
         fs::set_permissions(&nested, fs::Permissions::from_mode(0o555)).unwrap();
@@ -333,6 +343,13 @@ mod startup_staging_tests {
             0o444,
             "the hard-linked original must keep its mode"
         );
+        assert_eq!(
+            fs::metadata(&outside_dir).unwrap().mode() & 0o7777,
+            0o555,
+            "a link to a directory outside the tree must not be followed"
+        );
+        assert!(outside_dir.exists(), "removal must not follow the link");
+        fs::set_permissions(&outside_dir, fs::Permissions::from_mode(0o755)).unwrap();
         let _ = fs::remove_dir_all(&root);
     }
 
