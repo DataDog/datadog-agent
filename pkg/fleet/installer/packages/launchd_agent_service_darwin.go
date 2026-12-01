@@ -91,29 +91,28 @@ func (launchdAgentService) RemoveExperiment(_ HookContext) error {
 
 // RestartStable has the stable jobs read the promoted configuration, and stops the experiment ones.
 //
-// While the experiment runs, its end does it: the stable Agent jobs were stopped when it started,
-// so the supervisor starts them on the promoted configuration, and the stable installer daemon with
-// them. The process manager runs throughout, on its stable job, so it is restarted here.
-//
-// An experiment that already ended on the host left the stable Agent jobs running on the
-// configuration from before the promote: they are restarted. The installer daemon, which runs this
-// hook, keeps the configuration it read at start until it next starts.
+// The configuration is promoted before this hook runs, so a stable job started from here on reads
+// it. One that is already loaded started before: the stable Agent jobs a start stopped are not, and
+// the supervisor starts them once the deadline is gone, but the experiment may have ended on the
+// host first, or failed while this command waited for the installer lock, and the supervisor then
+// brought them back on the old configuration. Those are restarted. The process manager runs
+// throughout, on its stable job, so it is restarted too. The installer daemon, which runs this hook,
+// is started again by the supervisor when it was the experiment's, and otherwise keeps the
+// configuration it read at start until it next starts.
 func (launchdAgentService) RestartStable(ctx HookContext) error {
 	ensureProcmgr(ctx, true)
-	deadline, err := experimentDeadline().Read()
-	if err == nil && deadline != "" {
-		return endExperiment(ctx)
-	}
 	client := launchdClient()
 	for _, label := range agentJobs {
-		// A stable job that is not loaded runs nothing on the old configuration; the supervisor or
-		// the next install loads it.
+		// A stable job that is not loaded runs nothing on the old configuration.
 		if loaded, err := client.Loaded(ctx, label); err != nil || !loaded {
 			continue
 		}
 		if err := client.Kickstart(ctx, label, true); err != nil {
 			return fmt.Errorf("could not restart %s on the promoted configuration: %w", label, err)
 		}
+	}
+	if deadline, err := experimentDeadline().Read(); err == nil && deadline != "" {
+		return endExperiment(ctx)
 	}
 	return nil
 }

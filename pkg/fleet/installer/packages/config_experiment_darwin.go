@@ -189,6 +189,31 @@ func tryInstallerLock() (*os.File, error) {
 	return f, nil
 }
 
+// installerLockRetry is how often awaitInstallerLock tries the lock again, as bbolt does.
+const installerLockRetry = 50 * time.Millisecond
+
+// awaitInstallerLock waits up to window for no installer command to hold the installer's lock,
+// trying it every installerLockRetry, and returns it once taken. It returns nil, with no error,
+// when a command still holds it at the end of window. It lets the supervisor act within
+// installerLockRetry of a command exiting, while still checking the experiment every window.
+func awaitInstallerLock(ctx context.Context, window time.Duration) (*os.File, error) {
+	giveUp := time.Now().Add(window)
+	for {
+		lock, err := tryInstallerLock()
+		if err != nil || lock != nil {
+			return lock, err
+		}
+		if time.Now().After(giveUp) {
+			return nil, nil
+		}
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-time.After(installerLockRetry):
+		}
+	}
+}
+
 // releaseInstallerLock releases a lock tryInstallerLock took.
 func releaseInstallerLock(lock *os.File) {
 	if err := lock.Close(); err != nil {

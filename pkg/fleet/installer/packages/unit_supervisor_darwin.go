@@ -268,7 +268,7 @@ func checkExperiment(ctx context.Context) (experimentCheck, error) {
 // If launchd cannot start the experiment daemon, the stable one is loaded back (swapInstallerDaemon)
 // and the experiment ends.
 func startExperimentDaemon(ctx context.Context) error {
-	lock, err := tryInstallerLock()
+	lock, err := awaitInstallerLock(ctx, unitsTickInterval)
 	if err != nil || lock == nil {
 		return err
 	}
@@ -301,7 +301,9 @@ func convergeToStable(ctx context.Context, reason string) (bool, error) {
 	}
 	ensureProcmgr(ctx, false)
 
-	lock, err := tryInstallerLock()
+	// The command that ended the experiment may still be running in the experiment daemon: hand the
+	// daemon back as soon as it exits, rather than on the next tick.
+	lock, err := awaitInstallerLock(ctx, unitsTickInterval)
 	if err != nil || lock == nil {
 		return false, err
 	}

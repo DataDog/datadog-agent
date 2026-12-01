@@ -548,3 +548,52 @@ func stubEnsureUnitSupervisor(t *testing.T) *int {
 	t.Cleanup(func() { ensureUnitSupervisor = original })
 	return &started
 }
+
+// TestPromoteRestartsStableJobsTheSupervisorAlreadyBroughtBack pins the promote of an experiment
+// that failed while the promote waited for the installer lock: the supervisor already started the
+// stable Agent jobs, on the configuration from before the promote, so the promote restarts them.
+func TestPromoteRestartsStableJobsTheSupervisorAlreadyBroughtBack(t *testing.T) {
+	l := startedExperiment(t)
+	release := holdInstallerLock(t)
+	l.mu.Lock()
+	l.exited["system/"+agentJob+"-exp"] = 1
+	l.mu.Unlock()
+	unitsTickInterval = 10 * time.Millisecond
+	require.False(t, step(t))
+	require.True(t, l.isRunning(agentJob), "the supervisor brings the stable Agent back while the command runs")
+	release()
+
+	require.NoError(t, postPromoteConfigExperimentDatadogAgent(testHookContext(t)))
+	for _, label := range agentJobs {
+		assert.Equal(t, 1, l.count("kickstart", "system/"+label), "%s should be restarted on the promoted configuration", label)
+	}
+}
+
+// TestSupervisorHandsTheDaemonOverAsSoonAsTheCommandExits pins that the installer daemon is swapped
+// within a lock retry of the installer command exiting, not on the supervisor's next tick.
+func TestSupervisorHandsTheDaemonOverAsSoonAsTheCommandExits(t *testing.T) {
+	l := supervisedHost(t)
+	stubEnsureUnitSupervisor(t)
+	release := holdInstallerLock(t)
+	require.NoError(t, postStartConfigExperimentDatadogAgent(testHookContext(t)))
+	unitsTickInterval = 10 * time.Second
+
+	done := make(chan bool, 1)
+	go func() {
+		var pendingSince time.Time
+		finished, _ := superviseUnitsStep(context.Background(), &pendingSince)
+		done <- finished
+	}()
+	time.Sleep(200 * time.Millisecond)
+	assert.True(t, l.isRunning(installerJob), "the daemon running the command must not be stopped")
+	released := time.Now()
+	release()
+	select {
+	case finished := <-done:
+		assert.False(t, finished, "a running experiment is not done")
+	case <-time.After(5 * time.Second):
+		t.Fatal("the step should hand the daemon over once the command exits")
+	}
+	assert.Less(t, time.Since(released), time.Second, "the daemon should be handed over once the command exits")
+	assert.True(t, l.isRunning(installerJob+"-exp"))
+}
