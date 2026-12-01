@@ -114,6 +114,98 @@ func TestGetHistogramValue(t *testing.T) {
 	assert.Equal(t, uint64(2), hist.WithTags(map[string]string{"state": "ok"}).Get().Buckets[1].Count)
 }
 
+func TestLeadershipCounterSeries(t *testing.T) {
+	tel := NewMock(t).(*telemetryImplMock)
+	isLeader := false
+	tel.isLeader = func() bool { return isLeader }
+
+	counter := tel.NewCounter("test", "requests", []string{"status"}, "requests")
+	tags := map[string]string{"status": "ok"}
+	bound := counter.WithTags(tags)
+	simple := tel.NewSimpleCounter("test", "simple_requests", "simple requests")
+	check := func(want ...string) {
+		t.Helper()
+		text, err := tel.GatherText(telemetry.NoFilter)
+		require.NoError(t, err)
+		for _, line := range want {
+			assert.Contains(t, text, line+"\n")
+		}
+	}
+
+	counter.IncWithTags(tags)
+	bound.Add(2)
+	simple.Add(2)
+	check(`test__requests{is_leader="false",status="ok"} 3`, `test__simple_requests{is_leader="false"} 2`)
+
+	isLeader = true
+	counter.AddWithTags(4, tags)
+	bound.Inc()
+	simple.Inc()
+	check(`test__requests{is_leader="false",status="ok"} 3`, `test__requests{is_leader="true",status="ok"} 5`,
+		`test__simple_requests{is_leader="false"} 2`, `test__simple_requests{is_leader="true"} 1`)
+	assert.Equal(t, 5.0, bound.Get())
+	assert.Equal(t, map[string]string{"status": "ok"}, tags)
+
+	isLeader = false
+	counter.Inc("ok")
+	counter.Add(3, "ok")
+	bound.Inc()
+	simple.Inc()
+	check(`test__requests{is_leader="false",status="ok"} 8`, `test__requests{is_leader="true",status="ok"} 5`,
+		`test__simple_requests{is_leader="false"} 3`, `test__simple_requests{is_leader="true"} 1`)
+	assert.Equal(t, 8.0, bound.Get())
+
+	counter.DeleteWithTags(tags)
+	text, err := tel.GatherText(telemetry.StaticMetricFilter("test__requests"))
+	require.NoError(t, err)
+	assert.Empty(t, text)
+}
+
+func TestLeadershipHistogramSeries(t *testing.T) {
+	tel := NewMock(t).(*telemetryImplMock)
+	isLeader := false
+	tel.isLeader = func() bool { return isLeader }
+
+	hist := tel.NewHistogram("test", "latency", []string{"status"}, "latency", []float64{2})
+	bound := hist.WithValues("ok")
+	simple := tel.NewSimpleHistogram("test", "simple_latency", "simple latency", []float64{2})
+
+	bound.Observe(1)
+	simple.Observe(1)
+	isLeader = true
+	hist.Observe(4, "ok")
+	bound.Observe(2)
+	simple.Observe(4)
+	isLeader = false
+	bound.Observe(5)
+	simple.Observe(5)
+
+	text, err := tel.GatherText(telemetry.NoFilter)
+	require.NoError(t, err)
+	for _, line := range []string{
+		`test__latency_bucket{is_leader="false",status="ok",le="2"} 1`,
+		`test__latency_bucket{is_leader="true",status="ok",le="2"} 1`,
+		`test__latency_sum{is_leader="false",status="ok"} 6`,
+		`test__latency_sum{is_leader="true",status="ok"} 6`,
+		`test__latency_count{is_leader="false",status="ok"} 2`,
+		`test__latency_count{is_leader="true",status="ok"} 2`,
+		`test__simple_latency_bucket{is_leader="false",le="2"} 1`,
+		`test__simple_latency_bucket{is_leader="true",le="2"} 0`,
+		`test__simple_latency_sum{is_leader="false"} 6`,
+		`test__simple_latency_sum{is_leader="true"} 4`,
+		`test__simple_latency_count{is_leader="false"} 2`,
+		`test__simple_latency_count{is_leader="true"} 1`,
+	} {
+		assert.Contains(t, text, line+"\n")
+	}
+	assert.Equal(t, 6.0, bound.Get().Sum)
+
+	hist.Delete("ok")
+	text, err = tel.GatherText(telemetry.StaticMetricFilter("test__latency"))
+	require.NoError(t, err)
+	assert.Empty(t, text)
+}
+
 func TestGoMetrics(t *testing.T) {
 	// Read the default global registry
 	metrics, err := registry.Gather()

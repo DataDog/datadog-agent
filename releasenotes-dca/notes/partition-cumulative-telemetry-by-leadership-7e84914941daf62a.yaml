@@ -1,0 +1,11 @@
+fixes:
+  - |
+    Cluster Agent telemetry counters and histograms now record observations in a
+    separate series for each ``is_leader`` value. A leadership change no longer
+    moves the accumulated total to the new role.
+upgrade:
+  - |
+    Before upgrading the Cluster Agent, upgrade the ``datadog_cluster_agent``
+    check to a version that preserves the Cluster Agent's native ``is_leader``
+    labels on cumulative metrics. A scrape-time wildcard join that overwrites
+    these labels makes both series appear as one and can produce incorrect counts.

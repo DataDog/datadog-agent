@@ -5,6 +5,9 @@ go_library(
     name = "impl",
     srcs = [
         "compat_serverless.go",
+        "leader_role.go",
+        "leader_role_disabled.go",
+        "leader_role_enabled.go",
         "prom_counter.go",
         "prom_gauge.go",
         "prom_histogram.go",
@@ -32,11 +35,13 @@ go_library(
 dd_agent_go_test(
     name = "impl_test",
     srcs = [
+        "leader_role_test.go",
         "mock_test.go",
         "prom_counter_test.go",
         "telemetry_test.go",
     ],
     embed = [":impl"],
+    gotags_sets = [["dca_leader_telemetry"]],
     deps = [
         "//comp/core/telemetry/def",
         "//pkg/util/fxutil",

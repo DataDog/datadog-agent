@@ -33,6 +33,7 @@ ALL_TAGS = set([
     "containerd",
     "cri",
     "crio",
+    "dca_leader_telemetry",
     # Opt out of the ASM build requirements of dd-trace-go
     "datadog.no_waf",
     "docker",
@@ -158,6 +159,7 @@ FIPS_TAGS = set(["goexperiment.systemcrypto", "requirefips"])
 CLUSTER_AGENT_TAGS = set([
     "clusterchecks",
     "datadog.no_waf",
+    "dca_leader_telemetry",
     "kubeapiserver",
     "zlib",
     "ec2",

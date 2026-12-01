@@ -15,17 +15,17 @@ import (
 
 // Prometheus implements histograms using Prometheus.
 type simplePromHistogram struct {
-	h prometheus.Histogram
+	roleMetric[prometheus.Histogram]
 }
 
 // Observe the value to the Histogram value.
 func (s *simplePromHistogram) Observe(value float64) {
-	s.h.Observe(value)
+	s.current().Observe(value)
 }
 
 func (s *simplePromHistogram) Get() telemetry.HistogramValue {
 	m := &dto.Metric{}
-	_ = s.h.Write(m)
+	_ = s.current().Write(m)
 	hv := telemetry.HistogramValue{
 		Count:   *m.Histogram.SampleCount,
 		Sum:     *m.Histogram.SampleSum,

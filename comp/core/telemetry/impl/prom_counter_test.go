@@ -19,17 +19,17 @@ func TestPromCounterInitializer(t *testing.T) {
 	promTelemetry := prometheus.NewRegistry()
 
 	counter := promCounter{
-		pc: prometheus.NewCounterVec(
+		roleMetric[*prometheus.CounterVec]{follower: prometheus.NewCounterVec(
 			prometheus.CounterOpts{
 				Subsystem: "subsystem",
 				Name:      "test",
 				Help:      "help docs",
 			},
 			[]string{"check_name", "state"},
-		),
+		)},
 	}
 
-	promTelemetry.MustRegister(counter.pc)
+	promTelemetry.MustRegister(counter.follower)
 
 	// Sanity check that we don't have any metrics
 	startMetrics, err := promTelemetry.Gather()
@@ -67,17 +67,17 @@ func TestPromCounterAdd(t *testing.T) {
 	promTelemetry := prometheus.NewRegistry()
 
 	counter := promCounter{
-		pc: prometheus.NewCounterVec(
+		roleMetric[*prometheus.CounterVec]{follower: prometheus.NewCounterVec(
 			prometheus.CounterOpts{
 				Subsystem: "subsystem",
 				Name:      "test",
 				Help:      "help docs",
 			},
 			[]string{},
-		),
+		)},
 	}
 
-	promTelemetry.MustRegister(counter.pc)
+	promTelemetry.MustRegister(counter.follower)
 
 	get := func() float64 {
 		metrics, err := promTelemetry.Gather()

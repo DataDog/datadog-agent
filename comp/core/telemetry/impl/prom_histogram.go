@@ -14,27 +14,38 @@ import (
 
 // Prometheus implements histograms using Prometheus.
 type promHistogram struct {
-	ph *prometheus.HistogramVec
+	roleMetric[*prometheus.HistogramVec]
 }
 
 // Observe samples the value for the given tags.
 func (h *promHistogram) Observe(value float64, tagsValue ...string) {
-	h.ph.WithLabelValues(tagsValue...).Observe(value)
+	h.current().WithLabelValues(tagsValue...).Observe(value)
 }
 
 // Delete deletes the value for the Histogram with the given tags.
 func (h *promHistogram) Delete(tagsValue ...string) {
-	h.ph.DeleteLabelValues(tagsValue...)
+	h.follower.DeleteLabelValues(tagsValue...)
+	if h.leader != nil {
+		h.leader.DeleteLabelValues(tagsValue...)
+	}
 }
 
 // WithValues returns SimpleHistogram for this metric with the given tag values.
 func (h *promHistogram) WithValues(tagsValue ...string) telemetry.SimpleHistogram {
 	// Prometheus does not directly expose the underlying histogram so we have to cast it.
-	return &simplePromHistogram{h: h.ph.WithLabelValues(tagsValue...).(prometheus.Histogram)}
+	s := &simplePromHistogram{roleMetric[prometheus.Histogram]{follower: h.follower.WithLabelValues(tagsValue...).(prometheus.Histogram), isLeader: h.isLeader}}
+	if h.leader != nil {
+		s.leader = h.leader.WithLabelValues(tagsValue...).(prometheus.Histogram)
+	}
+	return s
 }
 
-// WithValues returns SimpleHistogram for this metric with the given tag values.
+// WithTags returns SimpleHistogram for this metric with the given tag values.
 func (h *promHistogram) WithTags(tags map[string]string) telemetry.SimpleHistogram {
 	// Prometheus does not directly expose the underlying histogram so we have to cast it.
-	return &simplePromHistogram{h: h.ph.With(tags).(prometheus.Histogram)}
+	s := &simplePromHistogram{roleMetric[prometheus.Histogram]{follower: h.follower.With(tags).(prometheus.Histogram), isLeader: h.isLeader}}
+	if h.leader != nil {
+		s.leader = h.leader.With(tags).(prometheus.Histogram)
+	}
+	return s
 }

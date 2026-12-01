@@ -14,7 +14,7 @@ import (
 
 // Counter implementation using Prometheus.
 type promCounter struct {
-	pc *prometheus.CounterVec
+	roleMetric[*prometheus.CounterVec]
 }
 
 // InitializeToZero creates the counter with the given tags and initializes it to 0.
@@ -24,7 +24,10 @@ func (c *promCounter) InitializeToZero(tagsValue ...string) {
 	// By requesting a counter for a set of tags, we are creating and initializing
 	// the counter at 0. See the following for more info:
 	// https://github.com/prometheus/client_golang/blob/v1.9.0/prometheus/counter.go#L194-L196
-	c.pc.WithLabelValues(tagsValue...)
+	c.follower.WithLabelValues(tagsValue...)
+	if c.leader != nil {
+		c.leader.WithLabelValues(tagsValue...)
+	}
 }
 
 // Add adds the given value to the counter with the given tags value.
@@ -33,7 +36,7 @@ func (c *promCounter) InitializeToZero(tagsValue ...string) {
 // The prometheus client would panic in such a case.
 func (c *promCounter) Add(value float64, tagsValue ...string) {
 	if value > 0 {
-		c.pc.WithLabelValues(tagsValue...).Add(value)
+		c.current().WithLabelValues(tagsValue...).Add(value)
 	}
 }
 
@@ -45,45 +48,61 @@ func (c *promCounter) Add(value float64, tagsValue ...string) {
 // The prometheus client would panic in such a case.
 func (c *promCounter) AddWithTags(value float64, tags map[string]string) {
 	if value > 0 {
-		c.pc.With(tags).Add(value)
+		c.current().With(tags).Add(value)
 	}
 }
 
 // Inc increments the counter with the given tags value.
 func (c *promCounter) Inc(tagsValue ...string) {
-	c.pc.WithLabelValues(tagsValue...).Inc()
+	c.current().WithLabelValues(tagsValue...).Inc()
 }
 
 // IncWithTags increments the counter with the given tags.
 // Even if less convenient, this signature could be used in hot path
 // instead of Inc(...string) to avoid escaping the parameters on the heap.
 func (c *promCounter) IncWithTags(tags map[string]string) {
-	c.pc.With(tags).Inc()
+	c.current().With(tags).Inc()
 }
 
 // Delete deletes the value for the counter with the given tags value.
 func (c *promCounter) Delete(tagsValue ...string) {
-	c.pc.DeleteLabelValues(tagsValue...)
+	c.follower.DeleteLabelValues(tagsValue...)
+	if c.leader != nil {
+		c.leader.DeleteLabelValues(tagsValue...)
+	}
 }
 
 // DeleteWithTags deletes the value for the counter with the given tags.
 // Even if less convenient, this signature could be used in hot path
 // instead of Delete(...string) to avoid escaping the parameters on the heap.
 func (c *promCounter) DeleteWithTags(tags map[string]string) {
-	c.pc.Delete(tags)
+	c.follower.Delete(tags)
+	if c.leader != nil {
+		c.leader.Delete(tags)
+	}
 }
 
 // DeletePartialMatch deletes the values for the counters that match the subset of given tags.
 func (c *promCounter) DeletePartialMatch(tags map[string]string) {
-	c.pc.DeletePartialMatch(tags)
+	// Curried vectors share the same storage; partial matching on the
+	// caller's tags applies to both roles.
+	c.follower.DeletePartialMatch(tags)
 }
 
 // WithValues returns SimpleCounter for this metric with the given tag values.
 func (c *promCounter) WithValues(tagsValue ...string) telemetry.SimpleCounter {
-	return &simplePromCounter{c: c.pc.WithLabelValues(tagsValue...)}
+	s := &simplePromCounter{roleMetric[prometheus.Counter]{follower: c.follower.WithLabelValues(tagsValue...), isLeader: c.isLeader}}
+	if c.leader != nil {
+		s.leader = c.leader.WithLabelValues(tagsValue...)
+	}
+	return s
 }
 
-// Withtags returns SimpleCounter for this metric with the given tag values.
+// WithTags returns SimpleCounter for this metric with the given tag values.
 func (c *promCounter) WithTags(tags map[string]string) telemetry.SimpleCounter {
-	return &simplePromCounter{c: c.pc.With(tags)}
+	s := &simplePromCounter{roleMetric[prometheus.Counter]{follower: c.follower.With(tags), isLeader: c.isLeader}}
+	if c.leader != nil {
+		s.leader = c.leader.With(tags)
+	}
+	return s
 }

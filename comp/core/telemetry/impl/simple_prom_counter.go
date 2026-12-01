@@ -14,22 +14,22 @@ import (
 
 // Counter implementation using Prometheus.
 type simplePromCounter struct {
-	c prometheus.Counter
+	roleMetric[prometheus.Counter]
 }
 
 // Inc increments the counter.
 func (s *simplePromCounter) Inc() {
-	s.c.Inc()
+	s.current().Inc()
 }
 
 // Add increments the counter by given amount.
 func (s *simplePromCounter) Add(val float64) {
-	s.c.Add(val)
+	s.current().Add(val)
 }
 
 // Get gets the current counter value
 func (s *simplePromCounter) Get() float64 {
 	metric := &dto.Metric{}
-	_ = s.c.Write(metric)
+	_ = s.current().Write(metric)
 	return *metric.Counter.Value
 }

@@ -37,6 +37,7 @@ type telemetryImpl struct {
 	registry        *prometheus.Registry
 	metricHelpMutex *sync.RWMutex
 	metricHelp      map[string]string
+	isLeader        func() bool
 }
 
 func newRegistry() *prometheus.Registry {
@@ -82,12 +83,16 @@ func newTelemetry() *telemetryImpl {
 	mutex.Lock()
 	defer mutex.Unlock()
 
-	return &telemetryImpl{
+	t := &telemetryImpl{
 		mutex:           &mutex,
 		registry:        registry,
 		metricHelpMutex: &metricHelpMutex,
 		metricHelp:      metricHelp,
 	}
+	if clusterAgentLeaderTelemetry {
+		t.isLeader = currentLeaderRole
+	}
+	return t
 }
 
 // GetCompatComponent returns a component wrapping telemetry global variables
@@ -139,17 +144,18 @@ func (t *telemetryImpl) NewCounterWithOpts(subsystem, name string, tags []string
 
 	name = opts.NameWithSeparator(subsystem, name)
 
-	c := &promCounter{
-		pc: prometheus.NewCounterVec(
-			prometheus.CounterOpts{
-				Subsystem: subsystem,
-				Name:      name,
-				Help:      help,
-			},
-			tags,
-		),
+	vec := prometheus.NewCounterVec(prometheus.CounterOpts{
+		Subsystem: subsystem,
+		Name:      name,
+		Help:      help,
+	}, cumulativeLabels(tags, t.isLeader))
+	t.mustRegister(vec, subsystem, name, help)
+
+	c := &promCounter{roleMetric[*prometheus.CounterVec]{follower: vec, isLeader: t.isLeader}}
+	if t.isLeader != nil {
+		c.follower = vec.MustCurryWith(prometheus.Labels{leaderLabel: "false"})
+		c.leader = vec.MustCurryWith(prometheus.Labels{leaderLabel: "true"})
 	}
-	t.mustRegister(c.pc, subsystem, name, help)
 	return c
 }
 
@@ -158,6 +164,9 @@ func (t *telemetryImpl) NewSimpleCounter(subsystem, name, help string) telemetry
 }
 
 func (t *telemetryImpl) NewSimpleCounterWithOpts(subsystem, name, help string, opts telemetry.Options) telemetry.SimpleCounter {
+	if t.isLeader != nil {
+		return t.NewCounterWithOpts(subsystem, name, nil, help, opts).WithValues()
+	}
 	t.mutex.Lock()
 	defer t.mutex.Unlock()
 
@@ -170,7 +179,7 @@ func (t *telemetryImpl) NewSimpleCounterWithOpts(subsystem, name, help string, o
 	})
 
 	t.mustRegister(pc, subsystem, name, help)
-	return &simplePromCounter{c: pc}
+	return &simplePromCounter{roleMetric[prometheus.Counter]{follower: pc}}
 }
 
 func (t *telemetryImpl) NewGauge(subsystem, name string, tags []string, help string) telemetry.Gauge {
@@ -227,20 +236,19 @@ func (t *telemetryImpl) NewHistogramWithOpts(subsystem, name string, tags []stri
 
 	name = opts.NameWithSeparator(subsystem, name)
 
-	h := &promHistogram{
-		ph: prometheus.NewHistogramVec(
-			prometheus.HistogramOpts{
-				Subsystem: subsystem,
-				Name:      name,
-				Help:      help,
-				Buckets:   buckets,
-			},
-			tags,
-		),
+	vec := prometheus.NewHistogramVec(prometheus.HistogramOpts{
+		Subsystem: subsystem,
+		Name:      name,
+		Help:      help,
+		Buckets:   buckets,
+	}, cumulativeLabels(tags, t.isLeader))
+	t.mustRegister(vec, subsystem, name, help)
+
+	h := &promHistogram{roleMetric[*prometheus.HistogramVec]{follower: vec, isLeader: t.isLeader}}
+	if t.isLeader != nil {
+		h.follower = vec.MustCurryWith(prometheus.Labels{leaderLabel: "false"}).(*prometheus.HistogramVec)
+		h.leader = vec.MustCurryWith(prometheus.Labels{leaderLabel: "true"}).(*prometheus.HistogramVec)
 	}
-
-	t.mustRegister(h.ph, subsystem, name, help)
-
 	return h
 }
 
@@ -249,20 +257,22 @@ func (t *telemetryImpl) NewSimpleHistogram(subsystem, name, help string, buckets
 }
 
 func (t *telemetryImpl) NewSimpleHistogramWithOpts(subsystem, name, help string, buckets []float64, opts telemetry.Options) telemetry.SimpleHistogram {
+	if t.isLeader != nil {
+		return t.NewHistogramWithOpts(subsystem, name, nil, help, buckets, opts).WithValues()
+	}
 	t.mutex.Lock()
 	defer t.mutex.Unlock()
 
 	name = opts.NameWithSeparator(subsystem, name)
 
-	pc := &simplePromHistogram{h: prometheus.NewHistogram(prometheus.HistogramOpts{
+	h := prometheus.NewHistogram(prometheus.HistogramOpts{
 		Subsystem: subsystem,
 		Name:      name,
 		Help:      help,
 		Buckets:   buckets,
-	})}
-
-	t.mustRegister(pc.h, subsystem, name, help)
-	return pc
+	})
+	t.mustRegister(h, subsystem, name, help)
+	return &simplePromHistogram{roleMetric[prometheus.Histogram]{follower: h}}
 }
 
 func (t *telemetryImpl) mustRegister(c prometheus.Collector, subsystem, name, help string) {
