@@ -585,6 +585,13 @@ EOS
 	require.EventuallyWithT(t, func(c *assert.CollectT) {
 		assertField(c, run(c, "describe", "datadog-agent"), "State", "Running")
 	}, 3*time.Minute, 2*time.Second)
+	require.EventuallyWithT(t, func(c *assert.CollectT) {
+		logs := s.Env().RemoteHost.MustExecuteOn(c, "docker logs "+shSingleQuote(name)+" 2>&1")
+		assertLogLinesInOrder(c, logs,
+			"===== /etc/services.d/trace/down: "+process+".yaml starts stopped =====",
+			"===== STARTING dd-procmgrd =====",
+		)
+	}, time.Minute, 2*time.Second)
 	// Held processes are Skipped, not Stopped: the start pass declines them.
 	held := run(t, "describe", process)
 	assertField(t, held, "State", "Skipped")

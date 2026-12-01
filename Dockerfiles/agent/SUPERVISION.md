@@ -152,7 +152,9 @@ The shipped directories (`agent`, `data-plane`, `otel`, `privateactionrunner`, `
 started again. A `down` file in one keeps its catalog process stopped at start until
 `dd-procmgr start <process>`, for example `datadog-agent-trace`. `privateactionrunner` covers
 `datadog-agent-par` and `datadog-agent-par-control`. The `agent` down file is ignored with a
-warning, because the core Agent always starts.
+warning, because the core Agent always starts. A catalog file replaced in a derived image must
+keep a top-level `auto_start: true` or `auto_start: false` line (a YAML boolean, optionally
+followed by a `#` comment), or startup stops with an error when its `down` file is present.
 
 Not supported: `finish` scripts (not run), `notification-fd`, and nested `log/` directories.
 Edits to a shipped service's `run` file have no effect.
