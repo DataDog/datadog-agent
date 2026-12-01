@@ -84,7 +84,7 @@ type tracerOffsetGuesser struct {
 
 func shouldGuessIPv6Addr(c *config.Config) bool {
 	tcpv6, udpv6 := getIpv6Configuration(c)
-	return tcpv6 || udpv6 || kernel.IsIPv6Enabled()
+	return tcpv6 || udpv6
 }
 
 // NewTracerOffsetGuesser creates a new OffsetGuesser
