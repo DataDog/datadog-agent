@@ -28,6 +28,8 @@ import (
 	k8stesting "k8s.io/client-go/testing"
 	"k8s.io/client-go/tools/cache"
 	"k8s.io/utils/ptr"
+
+	"github.com/DataDog/datadog-agent/pkg/remoteconfig/state"
 )
 
 var deploymentsGVR = appsv1.SchemeGroupVersion.WithResource("deployments")
@@ -523,4 +525,39 @@ func TestAHealthyDeploymentThatLosesEveryPodIsDegraded(t *testing.T) {
 	h.reconcile()
 
 	assert.Contains(t, h.c.status[statusKey{"hp-caps", "shop/web"}], "degraded: the Deployment lost availability")
+}
+
+func TestRefusedPolicyKeepsRevertingButMarksNothingNew(t *testing.T) {
+	before := testDeployment("web")
+	d := marked(testDeployment("web"))
+	d.Status.Conditions = []appsv1.DeploymentCondition{{Type: appsv1.DeploymentProgressing, Reason: "ProgressDeadlineExceeded"}}
+	d.Status.UpdatedReplicas = 1
+	h := newHarness(t, d, replicaSet(d, before.Spec.Template, 1), replicaSet(d, d.Spec.Template, 2), testDeployment("next"))
+	statuses := applyRC(h.store, withFields(testPolicy(StateEnforce, testAddedAt), `"requires": ["future"]`), testExceptions(""))
+	require.Equal(t, state.ApplyStateError, statuses[0].State)
+	h.reconcile()
+
+	assert.Contains(t, h.c.status[statusKey{"hp-caps", "shop/web"}], "rolled_back", "the leader keeps watching the rollout it started")
+	assert.Empty(t, h.marks("next"))
+}
+
+func TestRefusedPolicyUnmarksOnceStopped(t *testing.T) {
+	h := newHarness(t, marked(testDeployment("web")))
+	applyRC(h.store, withFields(testPolicy(StateStopped, testAddedAt), `"requires": ["future"]`))
+	h.reconcile()
+	assert.Equal(t, Marks{"hp-caps": {}}, h.marks("web"))
+}
+
+func TestRefusedExceptionsStillStopButMarkNothingNew(t *testing.T) {
+	stopped := marked(testDeployment("stopped"))
+	stopped.Namespace = "pay"
+	h := newHarness(t, stopped, testDeployment("next"))
+	statuses := applyRC(h.store, testPolicy(StateEnforce, testAddedAt), testExceptions(`"requires": ["future"], "emergency_stops": [{"namespaces": ["pay"]}]`))
+	require.Equal(t, state.ApplyStateError, statuses[1].State)
+	h.reconcile()
+
+	got, err := h.client.AppsV1().Deployments("pay").Get(context.Background(), "stopped", metav1.GetOptions{})
+	require.NoError(t, err)
+	assert.Equal(t, Marks{"hp-caps": {}}, ParseMarks(got.Spec.Template.Annotations[PoliciesAnnotation]), "the stops it can read still apply")
+	assert.Empty(t, h.marks("next"))
 }

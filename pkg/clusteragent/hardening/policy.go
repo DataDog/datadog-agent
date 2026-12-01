@@ -13,11 +13,11 @@
 package hardening
 
 import (
-	"bytes"
 	"encoding/json"
 	"fmt"
 	"regexp"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/distribution/reference"
@@ -85,9 +85,16 @@ type Policy struct {
 	// MinExceptionsGeneration is the oldest exceptions generation the leader
 	// may start rollouts with.
 	MinExceptionsGeneration int64 `json:"min_exceptions_generation"`
+	// Requires names the features a Cluster Agent must know to act on the
+	// policy. One that does not know them all refuses the policy: its leader
+	// marks no new Deployment, but keeps watching, reverting and unmarking
+	// those it marked, and its webhook keeps hardening their pods.
+	Requires []string `json:"requires,omitempty"`
 
 	// cluster is this cluster's entry in Clusters, nil when it is not listed.
 	cluster *Cluster
+	// refused is why this Cluster Agent refuses the policy, or nil.
+	refused error
 }
 
 // Listed reports whether the policy covers this cluster.
@@ -162,13 +169,38 @@ type Exceptions struct {
 	Shards     int     `json:"shards"`
 	Matcher
 	EmergencyStops []Stop `json:"emergency_stops,omitempty"`
+	// Requires is as for a Policy. The leader marks no new Deployment with a
+	// refused generation, but still removes the policy from what its stops
+	// and exceptions match, as far as this Cluster Agent can read them. A
+	// stop whose every matcher it cannot read is empty, so it covers every
+	// container: the leader removes more than asked, never less.
+	Requires []string `json:"requires,omitempty"`
+
+	// refused is why this Cluster Agent refuses the shard, or nil.
+	refused error
+}
+
+// knownFeatures are the features a config's requires may name for this
+// Cluster Agent to act on it. cws-api requires a feature only for fields that
+// change what gets hardened: add it here with the code that reads them.
+var knownFeatures = []string{}
+
+// checkRequires returns why this Cluster Agent refuses a config of control that
+// requires features it does not know, or nil.
+func checkRequires(requires []string, control Control) error {
+	unknown := slices.DeleteFunc(slices.Clone(requires), func(f string) bool { return slices.Contains(knownFeatures, f) })
+	if len(unknown) == 0 {
+		return nil
+	}
+	return fmt.Errorf("refused: requires features this Cluster Agent does not know (%s), so it marks no new Deployment for %s",
+		strings.Join(unknown, ", "), control)
 }
 
 var policyIDPattern = regexp.MustCompile(`^[A-Za-z0-9._-]{1,128}$`)
 
-// parseConfig decodes one policy or exceptions config. Unknown fields are
-// rejected so that a payload this version does not understand is never
-// half-applied.
+// parseConfig decodes one policy or exceptions config. It ignores the fields
+// it does not know: cws-api gates those that change what gets hardened on a
+// feature in requires.
 func parseConfig(raw []byte, clusterID string) (*Policy, *Exceptions, error) {
 	var head struct {
 		Type string `json:"type"`
@@ -187,15 +219,9 @@ func parseConfig(raw []byte, clusterID string) (*Policy, *Exceptions, error) {
 	return nil, nil, fmt.Errorf("unknown config type %q", head.Type)
 }
 
-func decodeStrict(raw []byte, v any) error {
-	dec := json.NewDecoder(bytes.NewReader(raw))
-	dec.DisallowUnknownFields()
-	return dec.Decode(v)
-}
-
 func parsePolicy(raw []byte, clusterID string) (*Policy, error) {
 	var p Policy
-	if err := decodeStrict(raw, &p); err != nil {
+	if err := json.Unmarshal(raw, &p); err != nil {
 		return nil, fmt.Errorf("invalid policy: %w", err)
 	}
 	if !policyIDPattern.MatchString(p.ID) {
@@ -218,12 +244,13 @@ func parsePolicy(raw []byte, clusterID string) (*Policy, error) {
 			p.cluster = &p.Clusters[i]
 		}
 	}
+	p.refused = checkRequires(p.Requires, p.Control)
 	return &p, nil
 }
 
 func parseExceptions(raw []byte) (*Exceptions, error) {
 	var e Exceptions
-	if err := decodeStrict(raw, &e); err != nil {
+	if err := json.Unmarshal(raw, &e); err != nil {
 		return nil, fmt.Errorf("invalid exceptions: %w", err)
 	}
 	if !e.Control.valid() {
@@ -241,6 +268,7 @@ func parseExceptions(raw []byte) (*Exceptions, error) {
 			return nil, fmt.Errorf("exceptions for %s: %w", e.Control, err)
 		}
 	}
+	e.refused = checkRequires(e.Requires, e.Control)
 	return &e, nil
 }
 
@@ -275,11 +303,17 @@ type ExceptionSet struct {
 	Generation int64
 	Matcher
 	EmergencyStops []Stop
+
+	// refused is why this Cluster Agent refuses one of the shards, or nil.
+	refused error
 }
 
 func mergeShards(shards []*Exceptions) *ExceptionSet {
 	set := &ExceptionSet{Generation: shards[0].Generation}
 	for _, s := range shards {
+		if set.refused == nil {
+			set.refused = s.refused
+		}
 		set.Namespaces = append(set.Namespaces, s.Namespaces...)
 		set.ImageRepositories = append(set.ImageRepositories, s.ImageRepositories...)
 		set.Workloads = append(set.Workloads, s.Workloads...)

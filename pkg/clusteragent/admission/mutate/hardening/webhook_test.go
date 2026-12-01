@@ -10,6 +10,7 @@ package hardening
 import (
 	"encoding/json"
 	"fmt"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -37,15 +38,28 @@ func policy(id, control, state, listed string) []byte {
 }
 
 func newWebhook(t *testing.T, configs ...[]byte) *Webhook {
+	w, errs := newWebhookWithErrors(t, configs...)
+	require.Empty(t, errs)
+	return w
+}
+
+// newWebhookWithErrors returns a webhook whose replica loaded configs, and
+// the apply-state errors it reported.
+func newWebhookWithErrors(t *testing.T, configs ...[]byte) (*Webhook, []string) {
 	store := hardening.NewStore(cluster)
 	updates := map[string]state.RawConfig{}
 	for i, c := range configs {
 		updates[fmt.Sprintf("path/%d", i)] = state.RawConfig{Config: c}
 	}
-	store.OnRCUpdate(updates, func(_ string, st state.ApplyStatus) { require.Empty(t, st.Error) })
+	var errs []string
+	store.OnRCUpdate(updates, func(_ string, st state.ApplyStatus) {
+		if st.Error != "" {
+			errs = append(errs, st.Error)
+		}
+	})
 	cfg := configmock.New(t)
 	cfg.SetInTest("admission_controller.hardening.enabled", true)
-	return NewWebhook(cfg, store)
+	return NewWebhook(cfg, store), errs
 }
 
 // pod returns a pod with an "app" container whose template has marks.
@@ -78,6 +92,19 @@ func TestWebhookAppliesEveryMarkedPolicy(t *testing.T) {
 	assert.Equal(t, ptr.To(true), sc.RunAsNonRoot)
 	assert.Nil(t, hardening.FindContainer(&p.Spec, "pod").SecurityContext, "unmarked containers are untouched")
 	assert.Equal(t, map[string]string{"hp-caps/app": "applied", "hp-root/app": "applied"}, applied(t, p))
+}
+
+func TestWebhookHardensThePodsOfARefusedPolicy(t *testing.T) {
+	refused := strings.Replace(string(policy("hp-caps", "capabilities", "enforce", cluster)), `"type":"policy"`, `"type":"policy","requires":["future"]`, 1)
+	w, errs := newWebhookWithErrors(t, []byte(refused))
+	require.Len(t, errs, 1)
+	assert.Contains(t, errs[0], "refused")
+	p := pod(`{"hp-caps":["app"]}`, nil)
+
+	_, err := w.mutate(p, "shop", nil)
+	require.NoError(t, err)
+	assert.Equal(t, map[string]string{"hp-caps/app": hardening.AppliedOK}, applied(t, p), "new pods of a Deployment marked before the refusal match its other pods")
+	assert.Equal(t, []corev1.Capability{"ALL"}, hardening.FindContainer(&p.Spec, "app").SecurityContext.Capabilities.Drop)
 }
 
 func TestWebhookSkips(t *testing.T) {
