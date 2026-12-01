@@ -75,6 +75,26 @@ func TestQuotaRCDebugProduct(t *testing.T) {
 	assert.Equal(t, "enforcing", configs[0].Quotas[0].State)
 }
 
+func TestQuotaRCEmptyTagsDropsAll(t *testing.T) {
+	for _, product := range []string{state.ProductLogsQuota, state.ProductDebug} {
+		t.Run(product, func(t *testing.T) {
+			m := newTestQuotaManager(t, product)
+			m.cfg.(model.Config).SetInTest("tags", []string{"team:a"})
+			got := map[string]state.ApplyStatus{}
+			m.onRCUpdate(quotaConfig(``), func(path string, s state.ApplyStatus) { got[path] = s })
+
+			for _, s := range got {
+				assert.Equal(t, state.ApplyStateAcknowledged, s.State)
+			}
+			require.Len(t, got, 1)
+			assert.True(t, m.enforcer.Check(newLocalMsg()))
+			remote := newLocalMsg()
+			remote.Hostname = "other-host"
+			assert.True(t, m.enforcer.Check(remote))
+		})
+	}
+}
+
 func TestQuotaHostTagsFromConfig(t *testing.T) {
 	t.Setenv("DD_TAGS", "team:env-var")
 	cfg := configmock.NewFromYAML(t, "tags: [team:yaml]\nextra_tags: [extra:x]\nenv: Prod\n")

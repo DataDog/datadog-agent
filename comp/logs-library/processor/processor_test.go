@@ -518,6 +518,24 @@ func TestQuotaIgnoresFilteredTags(t *testing.T) {
 	assert.Len(t, out, 1)
 }
 
+func TestQuotaEmptyTagsDropsAll(t *testing.T) {
+	out := make(chan *message.Message, 10)
+	filters, report := tagfilter.Compile(nil, []string{"team:*", "source:*"})
+	require.Empty(t, report.Rejected)
+	p := New(nil, make(chan *message.Message), out, nil, filters, PassthroughEncoder, &diagnostic.NoopMessageReceiver{},
+		nil, metrics.NewNoopPipelineMonitor("0"), "0")
+	e := quota.NewEnforcer()
+	p.SetQuotaEnforcer(e)
+	res := e.Update(map[string][]byte{"q": fmt.Appendf(nil, `{"quotas":[{"tags":[],"expires_at":%d}]}`,
+		time.Now().Add(time.Hour).Unix())})
+	require.NoError(t, res["q"])
+
+	p.processMessage(newMessage([]byte("a"), sources.NewLogSource("", &config.LogsConfig{Source: "nginx", Tags: []string{"team:a"}}), ""))
+	p.processMessage(newMessage([]byte("b"), sources.NewLogSource("", &config.LogsConfig{}), ""))
+	p.processMessage(message.NewMessage([]byte("c"), nil, "", 0))
+	assert.Empty(t, out)
+}
+
 func TestExcludeTruncated(t *testing.T) {
 	p := &Processor{}
 	assert := assert.New(t)

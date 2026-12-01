@@ -22,6 +22,7 @@ go_library(
 dd_agent_go_test(
     name = "quota_test",
     srcs = [
+        "empty_tags_test.go",
         "enforcer_test.go",
         "host_test.go",
         "plan_test.go",
