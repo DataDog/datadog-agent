@@ -37,6 +37,10 @@ agent_binary_for_package(
     name = "iot_agent_binary",
     prefix = "bin/agent",
     target = "//cmd/iot-agent",
+    target_compatible_with = select({
+        "//packages/agent:iot_flavor": [],
+        "//conditions:default": ["@platforms//:incompatible"],
+    }),
 )
 
 dd_collect_dependencies(
