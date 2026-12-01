@@ -146,10 +146,10 @@ func TestConvert(t *testing.T) {
 			agentConfig:    "extensions/other-extensions/datadog-site/acfg.yaml",
 		},
 		{
-			name:           "extensions/other-extensions/dd-invalid-api",
-			provided:       "extensions/other-extensions/dd-invalid-api/config.yaml",
-			expectedResult: "extensions/other-extensions/dd-invalid-api/config-result.yaml",
-			agentConfig:    "extensions/other-extensions/dd-invalid-api/acfg.yaml",
+			name:           "extensions/other-extensions/dd-bad-api",
+			provided:       "extensions/other-extensions/dd-bad-api/config.yaml",
+			expectedResult: "extensions/other-extensions/dd-bad-api/config-result.yaml",
+			agentConfig:    "extensions/other-extensions/dd-bad-api/acfg.yaml",
 		},
 		{
 			name:           "extensions/other-extensions/dd-wired",
