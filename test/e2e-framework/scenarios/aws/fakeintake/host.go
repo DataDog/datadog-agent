@@ -84,7 +84,8 @@ func NewHostDockerInstance(e aws.Environment, host *remote.Host, name string, op
 				Delete: pulumi.String(deleteCmd),
 				Stdin:  stdin,
 			},
-			utils.MergeOptions[pulumi.ResourceOption](opts, pulumi.Parent(fi), pulumi.DeleteBeforeReplace(true))...,
+			// The container goes away with the host: the destroy skips the delete of the command when it deletes the host.
+			utils.MergeOptions[pulumi.ResourceOption](opts, pulumi.Parent(fi), pulumi.DeletedWith(host), pulumi.DeleteBeforeReplace(true))...,
 		)
 		if err != nil {
 			return err
