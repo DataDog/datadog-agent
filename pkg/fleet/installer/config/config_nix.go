@@ -108,7 +108,13 @@ func (d *Directories) RemoveExperiment(ctx context.Context) error {
 // copyDirectory copies a directory from source to target.
 // It preserves the directory structure and file permissions.
 func copyDirectory(ctx context.Context, sourcePath, targetPath string) error {
-	cmd := telemetry.CommandContext(ctx, "cp", "-a", sourcePath, targetPath)
+	cp := "cp"
+	if runtime.GOOS == "darwin" {
+		// The system cp: one earlier in PATH, such as Homebrew's coreutils, does not copy access
+		// control lists, extended attributes and file flags the same way.
+		cp = "/bin/cp"
+	}
+	cmd := telemetry.CommandContext(ctx, cp, "-a", sourcePath, targetPath)
 	if err := cmd.Run(); err != nil {
 		return err
 	}
