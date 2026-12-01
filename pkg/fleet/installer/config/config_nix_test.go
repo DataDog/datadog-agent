@@ -3,7 +3,7 @@
 // This product includes software developed at Datadog (https://www.datadoghq.com/).
 // Copyright 2016-present Datadog, Inc.
 
-//go:build !windows && !darwin
+//go:build !windows
 
 package config
 
@@ -282,4 +282,44 @@ func TestOperationApply_NestedPathsStayDisallowed(t *testing.T) {
 			assert.Contains(t, err.Error(), "not allowed")
 		})
 	}
+}
+
+// TestWriteExperimentRefusesAHardLinkedFile pins that an experiment is not built from a tree holding
+// a regular file with more than one link: the Agent's account could have linked a file it cannot
+// read, which the copy would turn into an independent file.
+func TestWriteExperimentRefusesAHardLinkedFile(t *testing.T) {
+	tmpDir := t.TempDir()
+	dirs := &Directories{
+		StablePath:     filepath.Join(tmpDir, "stable"),
+		ExperimentPath: filepath.Join(tmpDir, "experiment"),
+	}
+	require.NoError(t, os.MkdirAll(dirs.StablePath, 0755))
+	outside := filepath.Join(tmpDir, "outside.yaml")
+	require.NoError(t, os.WriteFile(outside, []byte("secret: 1\n"), 0600))
+	require.NoError(t, os.Link(outside, filepath.Join(dirs.StablePath, "linked.yaml")))
+
+	err := dirs.WriteExperiment(context.Background(), Operations{DeploymentID: "experiment-1"})
+	require.ErrorContains(t, err, "refusing to copy linked.yaml")
+}
+
+// TestWriteExperimentCopiesASingleLinkTree pins that the copy check lets an ordinary tree through,
+// symlinks and nested files included.
+func TestWriteExperimentCopiesASingleLinkTree(t *testing.T) {
+	tmpDir := t.TempDir()
+	dirs := &Directories{
+		StablePath:     filepath.Join(tmpDir, "stable"),
+		ExperimentPath: filepath.Join(tmpDir, "experiment"),
+	}
+	require.NoError(t, os.MkdirAll(filepath.Join(dirs.StablePath, "conf.d"), 0755))
+	require.NoError(t, os.WriteFile(filepath.Join(dirs.StablePath, "datadog.yaml"), []byte("api_key: x\n"), 0640))
+	require.NoError(t, os.WriteFile(filepath.Join(dirs.StablePath, "conf.d", "check.yaml"), nil, 0640))
+	require.NoError(t, os.Symlink("datadog.yaml", filepath.Join(dirs.StablePath, "link.yaml")))
+
+	require.NoError(t, dirs.WriteExperiment(context.Background(), Operations{DeploymentID: "experiment-1"}))
+	content, err := os.ReadFile(filepath.Join(dirs.ExperimentPath, "datadog.yaml"))
+	require.NoError(t, err)
+	assert.Equal(t, "api_key: x\n", string(content))
+	target, err := os.Readlink(filepath.Join(dirs.ExperimentPath, "link.yaml"))
+	require.NoError(t, err)
+	assert.Equal(t, "datadog.yaml", target)
 }

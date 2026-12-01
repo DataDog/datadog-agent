@@ -9,14 +9,18 @@ package config
 
 import (
 	"context"
-	"errors"
 	"fmt"
+	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
+	"syscall"
 
+	"github.com/DataDog/datadog-agent/pkg/fleet/installer/packages/file"
 	"github.com/DataDog/datadog-agent/pkg/fleet/installer/paths"
 	"github.com/DataDog/datadog-agent/pkg/fleet/installer/symlink"
 	"github.com/DataDog/datadog-agent/pkg/fleet/installer/telemetry"
+	"github.com/DataDog/datadog-agent/pkg/util/log"
 )
 
 const (
@@ -27,11 +31,11 @@ const (
 func (d *Directories) GetState() (State, error) {
 	stablePath := filepath.Join(d.StablePath, deploymentIDFile)
 	experimentPath := filepath.Join(d.ExperimentPath, deploymentIDFile)
-	stableDeploymentID, err := readDeploymentID(stablePath)
+	stableDeploymentID, err := os.ReadFile(stablePath)
 	if err != nil && !os.IsNotExist(err) {
 		return State{}, err
 	}
-	experimentDeploymentID, err := readDeploymentID(experimentPath)
+	experimentDeploymentID, err := os.ReadFile(experimentPath)
 	if err != nil && !os.IsNotExist(err) {
 		return State{}, err
 	}
@@ -39,10 +43,6 @@ func (d *Directories) GetState() (State, error) {
 	experimentExists := len(experimentDeploymentID) > 0
 	// If experiment is symlinked to stable, it means the experiment is not installed.
 	if stableExists && experimentExists && isSameFile(stablePath, experimentPath) {
-		experimentDeploymentID = nil
-	}
-	// Nor is it when the experiment path holds what a promote left of the previous stable directory.
-	if experimentExists && experimentSuperseded(d.ExperimentPath) {
 		experimentDeploymentID = nil
 	}
 	return State{
@@ -53,33 +53,39 @@ func (d *Directories) GetState() (State, error) {
 
 // WriteExperiment writes the experiment to the directories.
 func (d *Directories) WriteExperiment(ctx context.Context, operations Operations) error {
-	return d.stageExperiment(ctx, func(dir string) error {
-		if migrateLegacyLayout {
-			operations.FileOperations = append(buildOperationsFromLegacyInstaller(d.StablePath), operations.FileOperations...)
-		}
-		err := operations.Apply(ctx, dir)
-		if err != nil {
-			return err
-		}
-		return os.WriteFile(filepath.Join(dir, deploymentIDFile), []byte(operations.DeploymentID), 0640)
-	})
+	err := paths.RemoveAll(ctx, d.ExperimentPath)
+	if err != nil {
+		return err
+	}
+	err = copyDirectory(ctx, d.StablePath, d.ExperimentPath)
+	if err != nil {
+		return err
+	}
+
+	operations.FileOperations = append(buildOperationsFromLegacyInstaller(d.StablePath), operations.FileOperations...)
+
+	err = operations.Apply(ctx, d.ExperimentPath)
+	if err != nil {
+		return err
+	}
+	err = os.WriteFile(filepath.Join(d.ExperimentPath, deploymentIDFile), []byte(operations.DeploymentID), 0640)
+	if err != nil {
+		return err
+	}
+	return nil
 }
 
 // PromoteExperiment promotes the experiment to the stable.
-func (d *Directories) PromoteExperiment(ctx context.Context) error {
+func (d *Directories) PromoteExperiment(_ context.Context) error {
 	_, err := os.Stat(d.ExperimentPath)
 	if err != nil {
 		return err
 	}
-	err = exchangeDirectories(d.StablePath, d.ExperimentPath)
-	if errors.Is(err, errors.ErrUnsupported) {
-		return replaceConfigDirectory(d.StablePath, d.ExperimentPath)
-	}
+	err = replaceConfigDirectory(d.StablePath, d.ExperimentPath)
 	if err != nil {
 		return err
 	}
-	// The exchange leaves the previous stable directory at the experiment path.
-	return d.RemoveExperiment(ctx)
+	return nil
 }
 
 // RemoveExperiment removes the experiment from the directories.
@@ -98,8 +104,83 @@ func (d *Directories) RemoveExperiment(ctx context.Context) error {
 // copyDirectory copies a directory from source to target.
 // It preserves the directory structure and file permissions.
 func copyDirectory(ctx context.Context, sourcePath, targetPath string) error {
-	cmd := telemetry.CommandContext(ctx, cpPath, "-a", sourcePath, targetPath)
-	return cmd.Run()
+	cmd := telemetry.CommandContext(ctx, "cp", "-a", sourcePath, targetPath)
+	if err := cmd.Run(); err != nil {
+		return err
+	}
+	return checkCopy(sourcePath, targetPath)
+}
+
+// checkCopy checks the copy cp made against the source tree, which the Agent's account owns and
+// can change while root copies it:
+//   - a regular file must come from a source file with a single link. Otherwise it may be a hard
+//     link the account made to a file it cannot read, which cp turned into an independent copy;
+//   - a regular file the tree's owner does not own is read again from the source, through a handle
+//     that does not follow a link, and must match its owner and mode. It then holds only what a
+//     file of that owner at that path holds, even if the source changed after cp read it.
+func checkCopy(sourcePath, targetPath string) error {
+	src, err := os.OpenRoot(sourcePath)
+	if err != nil {
+		return err
+	}
+	defer src.Close()
+	dst, err := os.OpenRoot(targetPath)
+	if err != nil {
+		return err
+	}
+	defer dst.Close()
+	rootInfo, err := dst.Lstat(".")
+	if err != nil {
+		return err
+	}
+	rootStat, ok := rootInfo.Sys().(*syscall.Stat_t)
+	if !ok {
+		return fmt.Errorf("could not read the ownership of %s", targetPath)
+	}
+	return fs.WalkDir(dst.FS(), ".", func(rel string, entry fs.DirEntry, err error) error {
+		if err != nil || !entry.Type().IsRegular() {
+			return err
+		}
+		source, err := src.OpenFile(rel, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+		if err != nil {
+			return fmt.Errorf("refusing to copy %s: %w", rel, err)
+		}
+		defer source.Close()
+		sourceInfo, err := source.Stat()
+		if err != nil {
+			return err
+		}
+		sourceStat, ok := sourceInfo.Sys().(*syscall.Stat_t)
+		if !ok || !sourceInfo.Mode().IsRegular() || sourceStat.Nlink != 1 {
+			return fmt.Errorf("refusing to copy %s: it is linked from elsewhere, or is no longer a regular file", rel)
+		}
+		copiedInfo, err := entry.Info()
+		if err != nil {
+			return err
+		}
+		copiedStat, ok := copiedInfo.Sys().(*syscall.Stat_t)
+		if !ok {
+			return fmt.Errorf("could not read the ownership of the copy of %s", rel)
+		}
+		if copiedStat.Uid == rootStat.Uid {
+			return nil
+		}
+		if sourceStat.Uid != copiedStat.Uid || sourceStat.Gid != copiedStat.Gid || sourceInfo.Mode().Perm() != copiedInfo.Mode().Perm() {
+			return fmt.Errorf("refusing to copy %s: it changed while it was copied", rel)
+		}
+		copied, err := dst.OpenFile(rel, os.O_WRONLY|os.O_TRUNC|syscall.O_NOFOLLOW, 0)
+		if err != nil {
+			return fmt.Errorf("could not rewrite the copy of %s: %w", rel, err)
+		}
+		if _, err := io.Copy(copied, source); err != nil {
+			copied.Close()
+			return fmt.Errorf("could not rewrite the copy of %s: %w", rel, err)
+		}
+		if err := copied.Close(); err != nil {
+			return err
+		}
+		return dst.Chtimes(rel, sourceInfo.ModTime(), sourceInfo.ModTime())
+	})
 }
 
 func isSameFile(file1, file2 string) bool {
@@ -138,5 +219,25 @@ func replaceConfigDirectory(oldDir, newDir string) (err error) {
 	if err != nil {
 		return fmt.Errorf("could not rename new directory: %w", err)
 	}
+	return nil
+}
+
+// setFileOwnershipAndPermissions sets the ownership and permissions for a file based on its configFileSpec.
+// If the user doesn't exist (e.g., in tests) or if we don't have permission
+// to change ownership, the function logs a warning and continues without failing.
+func setFileOwnershipAndPermissions(ctx context.Context, root *os.Root, path string, spec *configFileSpec) error {
+	// Set file permissions
+	if spec.mode != 0 {
+		if err := root.Chmod(path, spec.mode); err != nil {
+			return fmt.Errorf("error setting file permissions for %s: %w", path, err)
+		}
+	}
+
+	// Set file ownership
+	err := file.Chown(ctx, filepath.Join(root.Name(), path), spec.owner, spec.group)
+	if err != nil {
+		log.Warnf("error setting file ownership for %s: %v", path, err)
+	}
+
 	return nil
 }

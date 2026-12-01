@@ -9,6 +9,7 @@ package packages
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -487,6 +488,46 @@ func TestFailedStartEndsTheExperiment(t *testing.T) {
 
 	assert.True(t, step(t))
 	assertBackOnStable(t, l)
+}
+
+// TestStartSecuresTheExperimentBeforeItsJobs pins that the start secures the experiment
+// configuration before it writes the experiment jobs, so no experiment job ever reads a copy that
+// lost the Agent's access.
+func TestStartSecuresTheExperimentBeforeItsJobs(t *testing.T) {
+	supervisedHost(t)
+	stubEnsureUnitSupervisor(t)
+	secured := 0
+	secureExperimentConfig = func(context.Context) error {
+		secured++
+		assert.NoFileExists(t, filepath.Join(launchdJobDir, agentJob+"-exp.plist"))
+		return nil
+	}
+
+	require.NoError(t, postStartConfigExperimentDatadogAgent(testHookContext(t)))
+	assert.Equal(t, 1, secured)
+	assert.FileExists(t, filepath.Join(launchdJobDir, agentJob+"-exp.plist"))
+}
+
+// TestFailedSecureEndsTheExperiment pins that a start that cannot secure the experiment
+// configuration discards it without writing the experiment jobs.
+func TestFailedSecureEndsTheExperiment(t *testing.T) {
+	supervisedHost(t)
+	stubEnsureUnitSupervisor(t)
+	secureExperimentConfig = func(context.Context) error { return errors.New("injected failure") }
+
+	err := postStartConfigExperimentDatadogAgent(testHookContext(t))
+	require.ErrorContains(t, err, "could not secure the experiment configuration")
+	assert.Empty(t, experimentDeploymentID(t, configExperimentDirs))
+	assert.NoFileExists(t, filepath.Join(launchdJobDir, agentJob+"-exp.plist"))
+}
+
+// TestSecureExperimentConfigRefusesTheRestingLink pins that securing the experiment configuration
+// never follows the resting link to the stable tree.
+func TestSecureExperimentConfigRefusesTheRestingLink(t *testing.T) {
+	secure := secureExperimentConfig
+	stubConfigExperimentDirs(t)
+
+	assert.ErrorContains(t, secure(t.Context()), "no configuration experiment is deployed")
 }
 
 // TestSuperviseUnitsSurvivesAPanic pins that a panic in a step is retried rather than ending the

@@ -606,9 +606,9 @@ func prePromoteExperimentDatadogAgent(_ HookContext) error {
 }
 
 // postStartConfigExperimentDatadogAgent performs post-start steps for the config experiment, as on
-// Linux (datadog_agent_linux.go): write the experiment jobs, then start them. A failed start also
-// discards the experiment configuration the installer published, which the installer would
-// otherwise leave reported as running.
+// Linux (datadog_agent_linux.go): secure the experiment configuration, write the experiment jobs,
+// then start them. A failed start also discards the experiment configuration the installer
+// published, which the installer would otherwise leave reported as running.
 func postStartConfigExperimentDatadogAgent(ctx HookContext) (err error) {
 	defer func() {
 		if err == nil {
@@ -618,6 +618,9 @@ func postStartConfigExperimentDatadogAgent(ctx HookContext) (err error) {
 			err = fmt.Errorf("%w, and %w", err, discardErr)
 		}
 	}()
+	if err := secureExperimentConfig(ctx); err != nil {
+		return fmt.Errorf("could not secure the experiment configuration: %w", err)
+	}
 	if err := agentService.WriteExperiment(ctx); err != nil {
 		return err
 	}

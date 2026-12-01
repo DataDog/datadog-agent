@@ -69,6 +69,25 @@ var configExperimentLockPath = filepath.Join(paths.PackagesPath, "packages.db")
 // configExperimentDeadlinePath: tests point it at a temporary state root.
 var configExperimentDirs = config.Directories{StablePath: paths.AgentConfigDir, ExperimentPath: paths.AgentConfigDirExp}
 
+// secureExperimentConfig gives the experiment configuration the ownership, modes and access control
+// entries the .dmg set-up gives the stable one (secureConfig). The installer's copy of the stable
+// tree (cp -a) does not carry inherited access control entries, the only access the Agent's
+// account has to a root-owned file added after the .dmg set-up, and Fleet operations write files
+// with the Linux modes. The copy has been checked for hard links when it was made
+// (config.Directories.WriteExperiment), so secureConfig hands the Agent only what the stable tree
+// already holds. A var so tests can replace it.
+var secureExperimentConfig = func(ctx context.Context) error {
+	dir := configExperimentDirs.ExperimentPath
+	info, err := os.Lstat(dir)
+	if err != nil {
+		return err
+	}
+	if !info.IsDir() {
+		return fmt.Errorf("no configuration experiment is deployed at %s", dir)
+	}
+	return secureConfig(ctx, dir)
+}
+
 // discardExperimentConfig puts the experiment configuration path back to resting on the stable
 // one, so the daemon no longer reports an experiment. A start that fails must call it, since the
 // installer returns the error without removing what it published, and the next attempt's expected

@@ -57,9 +57,10 @@ func stubConfigExperimentDirs(t *testing.T) config.Directories {
 	require.NoError(t, os.WriteFile(filepath.Join(dirs.StablePath, ".deployment-id"), []byte("stable-1"), 0640))
 	require.NoError(t, os.Symlink(dirs.StablePath, dirs.ExperimentPath))
 
-	original := configExperimentDirs
+	original, originalSecure := configExperimentDirs, secureExperimentConfig
 	configExperimentDirs = dirs
-	t.Cleanup(func() { configExperimentDirs = original })
+	secureExperimentConfig = func(context.Context) error { return nil }
+	t.Cleanup(func() { configExperimentDirs, secureExperimentConfig = original, originalSecure })
 	return dirs
 }
 
