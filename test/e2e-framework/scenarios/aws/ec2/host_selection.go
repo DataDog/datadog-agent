@@ -35,30 +35,37 @@ func (o hostSelection) isEmpty() bool {
 	return o.descriptor == "" && o.imageID == "" && o.arch == ""
 }
 
-// hostSelectionFromEnvironment reads the host selection from the stack configuration. installsLocalPackage
-// tells whether the Agent will be installed from ddagent:localPackage, the only case where the package's
-// architecture is used.
-func hostSelectionFromEnvironment(e aws.Environment, installsLocalPackage bool) (hostSelection, error) {
+// hostSelectionFromEnvironment reads the host selection from the stack configuration. localPackage is the
+// package Run will install the Agent from (see localPackageToInstall), empty if none: its architecture is
+// used when ddinfra:osArch is not set.
+func hostSelectionFromEnvironment(e aws.Environment, localPackage string) (hostSelection, error) {
 	o := hostSelection{
 		descriptor: e.InfraOSDescriptor(),
 		imageID:    e.InfraOSImageID(),
 	}
-	if archStr := e.InfraOSArch(); archStr != "" {
-		arch, err := parseArch(archStr)
+	var err error
+	o.arch, o.archSource, err = selectArch(e.InfraOSArch(), localPackage)
+	return o, err
+}
+
+// selectArch returns the host architecture from ddinfra:osArch, or else from the local package the Agent
+// is installed from, with where it came from. Both empty: no architecture is selected.
+func selectArch(osArch, localPackage string) (os.Architecture, string, error) {
+	if osArch != "" {
+		arch, err := parseArch(osArch)
 		if err != nil {
-			return o, fmt.Errorf("invalid ddinfra:osArch: %w", err)
+			return "", "", fmt.Errorf("invalid ddinfra:osArch: %w", err)
 		}
-		o.arch, o.archSource = arch, "ddinfra:osArch"
-	} else if pkg := e.AgentLocalPackage(); pkg != "" && installsLocalPackage {
-		arch, file, err := archFromLocalPackage(pkg)
-		if err != nil {
-			return o, err
-		}
-		if arch != "" {
-			o.arch, o.archSource = arch, "local package "+file
-		}
+		return arch, "ddinfra:osArch", nil
 	}
-	return o, nil
+	if localPackage == "" {
+		return "", "", nil
+	}
+	arch, file, err := archFromLocalPackage(localPackage)
+	if err != nil || arch == "" {
+		return "", "", err
+	}
+	return arch, "local package " + file, nil
 }
 
 // applyHostSelection returns the VM options to use: the suite's options (code) with the host selection from
@@ -141,13 +148,18 @@ func applyHostSelection(code []VMOption, o hostSelection) ([]VMOption, []string,
 	return opts, logs, nil
 }
 
-// installsLocalPackage tells whether Run will install the Agent from ddagent:localPackage.
-func installsLocalPackage(e aws.Environment, params *Params) bool {
-	if e.AgentLocalPackage() == "" || params.agentOptions == nil || params.installUpdater {
-		return false
+// localPackageToInstall returns the local package Run will install the Agent from: the path the suite's
+// Agent options resolve to, which may differ from ddagent:localPackage (agentparams.WithLocalPackage).
+// It returns "" when the Agent isn't installed from a local package.
+func localPackageToInstall(e aws.Environment, params *Params) string {
+	if params.agentOptions == nil || params.installUpdater {
+		return ""
 	}
 	agentParams, err := agentparams.NewParams(&e, params.agentOptions...)
-	return err == nil && agentParams.Version.LocalPath != ""
+	if err != nil {
+		return ""
+	}
+	return agentParams.Version.LocalPath
 }
 
 // describeSelection says where the selected OS and architecture come from, for the log line.

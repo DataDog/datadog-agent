@@ -305,6 +305,35 @@ func TestArchFromLocalPackage(t *testing.T) {
 	})
 }
 
+func TestSelectArch(t *testing.T) {
+	armDir := t.TempDir()
+	require.NoError(t, stdos.MkdirAll(filepath.Join(armDir, "pkg"), 0o755))
+	require.NoError(t, stdos.WriteFile(filepath.Join(armDir, "pkg", "datadog-agent_7.87.0-1_arm64.deb"), nil, 0o644))
+
+	t.Run("ddinfra:osArch wins over the local package", func(t *testing.T) {
+		arch, source, err := selectArch("x86_64", armDir)
+		require.NoError(t, err)
+		assert.Equal(t, os.AMD64Arch, arch)
+		assert.Equal(t, "ddinfra:osArch", source)
+	})
+	t.Run("architecture of the package the Agent is installed from", func(t *testing.T) {
+		arch, source, err := selectArch("", armDir)
+		require.NoError(t, err)
+		assert.Equal(t, os.ARM64Arch, arch)
+		assert.Equal(t, "local package datadog-agent_7.87.0-1_arm64.deb", source)
+	})
+	t.Run("nothing selected without osArch or local package", func(t *testing.T) {
+		arch, source, err := selectArch("", "")
+		require.NoError(t, err)
+		assert.Empty(t, arch)
+		assert.Empty(t, source)
+	})
+	t.Run("invalid osArch", func(t *testing.T) {
+		_, _, err := selectArch("sparc", "")
+		assert.ErrorContains(t, err, "invalid ddinfra:osArch")
+	})
+}
+
 func TestParseArch(t *testing.T) {
 	arch, err := parseArch("aarch64")
 	require.NoError(t, err)
