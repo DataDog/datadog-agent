@@ -10,7 +10,6 @@ package launchd
 import (
 	"errors"
 	"fmt"
-	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -37,8 +36,7 @@ type Deadline struct {
 	OwnerUID int
 }
 
-// MaxDeadlineSize bounds how much of the deadline file, or of a state file kept beside it
-// (WriteRaw), is read. Anything larger was not written by this package's callers.
+// MaxDeadlineSize bounds what callers write to a state file kept beside the deadline (WriteRaw).
 const MaxDeadlineSize = 256
 
 // checkOwnership verifies that info, the result of an Lstat or an Fstat, belongs to the deadline's
@@ -75,38 +73,21 @@ func (d Deadline) checkDir() error {
 	return nil
 }
 
-// readRaw returns the deadline file's content, or "" when it is absent. The file is opened without
-// following a symbolic link and must be a regular file belonging to the deadline's owner.
+// readRaw returns the deadline file's content, or "" when it or its directory is absent. Only the
+// directory is checked: once nobody else can write to it, nobody else can plant or swap the file.
 func (d Deadline) readRaw() (string, error) {
-	if err := d.checkDir(); err != nil {
-		return "", err
-	}
-	f, err := os.OpenFile(d.Path, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
-	if err != nil {
-		if errors.Is(err, os.ErrNotExist) {
-			return "", nil
+	err := d.checkDir()
+	if err == nil {
+		var raw []byte
+		raw, err = os.ReadFile(d.Path)
+		if err == nil {
+			return strings.TrimSpace(string(raw)), nil
 		}
-		return "", fmt.Errorf("could not open deadline file: %w", err)
 	}
-	defer f.Close()
-	info, err := f.Stat()
-	if err != nil {
-		return "", fmt.Errorf("could not stat deadline file: %w", err)
+	if errors.Is(err, os.ErrNotExist) {
+		return "", nil
 	}
-	if !info.Mode().IsRegular() {
-		return "", fmt.Errorf("refusing to trust the deadline file %s: not a regular file", d.Path)
-	}
-	if err := d.checkOwnership(d.Path, info); err != nil {
-		return "", fmt.Errorf("refusing to trust the deadline file: %w", err)
-	}
-	raw, err := io.ReadAll(io.LimitReader(f, MaxDeadlineSize+1))
-	if err != nil {
-		return "", fmt.Errorf("could not read deadline file: %w", err)
-	}
-	if len(raw) > MaxDeadlineSize {
-		return "", fmt.Errorf("refusing to trust the deadline file %s: larger than %d bytes", d.Path, MaxDeadlineSize)
-	}
-	return strings.TrimSpace(string(raw)), nil
+	return "", fmt.Errorf("could not read deadline file: %w", err)
 }
 
 // Write persists a deadline of now+window, to the nanosecond so that no two writes persist the
@@ -138,13 +119,6 @@ func (d Deadline) write(deadline string) error {
 		tmp.Close()
 		return fmt.Errorf("could not write deadline file: %w", err)
 	}
-	if err := tmp.Chmod(0644); err != nil {
-		tmp.Close()
-		return fmt.Errorf("could not set deadline file mode: %w", err)
-	}
-	if err := tmp.Chown(0, 0); err != nil {
-		log.Warnf("could not set root:wheel ownership on deadline file %s: %v", path, err)
-	}
 	if err := tmp.Sync(); err != nil {
 		tmp.Close()
 		return fmt.Errorf("could not flush deadline file: %w", err)
@@ -174,14 +148,15 @@ func (d Deadline) Read() (string, error) {
 	return d.readRaw()
 }
 
-// Expired reports whether the deadline has passed, is unparseable, or is implausibly far in the
+// Expired reports whether the deadline has passed, is unparseable, is implausibly far in the
 // future by more than maxSkew -- the host's clock having moved backwards since the deadline was
-// written. All three are treated as expired: a hung experiment must not survive a clock that has
-// become unreliable. A missing file reports not expired, since there is nothing to enforce.
+// written -- or cannot be read. All four are treated as expired: a hung experiment must not survive
+// a bound that cannot be checked. A missing file reports not expired, since there is nothing to
+// enforce.
 func (d Deadline) Expired(maxSkew time.Duration) (bool, error) {
 	raw, err := d.readRaw()
 	if err != nil {
-		return false, err
+		return true, err
 	}
 	if raw == "" {
 		return false, nil

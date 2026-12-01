@@ -542,7 +542,10 @@ func superviseExperiment(ctx context.Context, request unitsRequest) error {
 		if unchanged, err := targetUnchanged(request)(); err == nil && !unchanged {
 			return errTargetChanged
 		}
-		if expired, err := experimentDeadline().Expired(configExperimentDeadlineWindow); err == nil && expired {
+		if expired, err := experimentDeadline().Expired(configExperimentDeadlineWindow); expired {
+			if err != nil {
+				log.Warnf("could not read the experiment deadline, ending the experiment: %v", err)
+			}
 			return failExperiment(ctx, request, "the experiment timed out")
 		}
 	}
