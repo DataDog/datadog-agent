@@ -28,6 +28,7 @@ dd_agent_go_test(
     name = "ottl_test",
     srcs = [
         "admission_test.go",
+        "invalid_utf8_test.go",
         "json_compat_test.go",
         "processing_rules_ottl_bench_test.go",
         "processing_rules_ottl_functions_test.go",

@@ -13,13 +13,16 @@ import (
 	"fmt"
 	"strings"
 	"sync"
+	"unicode/utf8"
 
+	"github.com/go-json-experiment/json/jsontext"
 	upstreamottl "github.com/open-telemetry/opentelemetry-collector-contrib/pkg/ottl"
 	"github.com/valyala/fastjson"
 	"go.opentelemetry.io/collector/component"
 	"go.uber.org/zap"
 
 	"github.com/DataDog/datadog-agent/comp/logs-library/processor/ottl/internal/ottlfuncs"
+	"github.com/DataDog/datadog-agent/comp/logs/agent/config"
 )
 
 // OTTLCondition is an upstream OTTL predicate compiled for the Agent log context.
@@ -32,10 +35,13 @@ type OTTLStatement = upstreamottl.Statement[*OTTLContext]
 // OTTLContext exposes a message body and JSON attributes to filters and masking statements.
 // It parses JSON lazily, once per content version, and materializes only the values
 // requested by a condition. It must not be used concurrently or retained by a rule.
+// Reading never rewrites the message: Content returns the original bytes until a
+// rule edits them, even when attributes had to parse a repaired copy.
 type OTTLContext struct {
 	parser   fastjson.Parser
 	arena    fastjson.Arena
 	content  []byte
+	repaired []byte // scratch copy of content for parsing, see attributes; never returned
 	root     *fastjson.Value
 	parseErr error
 	parsed   bool
@@ -68,9 +74,11 @@ func ReleaseOTTLContext(c *OTTLContext) {
 }
 
 // Reset invalidates parsed attributes after a preceding rule changes the content.
-// The parser's allocation arena is retained for reuse across messages.
+// The parser's allocation arena and the repair buffer's capacity are retained for
+// reuse across messages.
 func (c *OTTLContext) Reset(content []byte) {
 	c.content = content
+	c.repaired = c.repaired[:0]
 	c.root = nil
 	c.parseErr = nil
 	c.parsed = false
@@ -89,17 +97,71 @@ func (c *OTTLContext) Reset(content []byte) {
 func (c *OTTLContext) attributes() (*fastjson.Value, error) {
 	if !c.parsed {
 		c.parsed = true
-		c.root, c.parseErr = c.parser.ParseBytes(c.content)
-		if c.parseErr == nil {
-			// ParseBytes deliberately accepts malformed escapes and some non-JSON
-			// numbers. Validate before a predicate can decide to drop a message.
-			c.parseErr = fastjson.ValidateBytes(c.content)
+		// One strict pass instead of fastjson's lenient ParseBytes plus separate
+		// checks: ParseBytes accepts malformed escapes and some non-JSON numbers,
+		// and decodes unpaired surrogate escapes to U+FFFD, which merges distinct
+		// keys on re-serialization. jsontext follows RFC 7493, so it rejects those
+		// and invalid UTF-8 as well. Duplicate names are allowed here: reads use the
+		// last value, and JSON-field masks normalize them.
+		source := c.content
+		valid := jsontext.Value(source).IsValid(jsontext.AllowDuplicateNames(true))
+		if !valid && !utf8.Valid(source) {
+			// Logs often carry Latin-1 or truncated bytes. The encoder replaces
+			// them with U+FFFD before intake anyway, so evaluate a repaired copy
+			// rather than dropping a masked message. Only the copy changes: this
+			// runs for any content that is not valid JSON, plain text included,
+			// before anyone knows whether an edit will happen, so rewriting
+			// c.content would change what body rules and the final output see. A
+			// field edit writes the output from the parsed tree, which is where
+			// U+FFFD reaches it. The next message reuses the copy's capacity after
+			// Reset (fastjson copies what it parses, so nothing points into it).
+			c.repaired = appendValidUTF8(c.repaired[:0], source)
+			source = c.repaired
+			valid = jsontext.Value(source).IsValid(jsontext.AllowDuplicateNames(true))
 		}
-		if c.parseErr == nil && c.root.Type() != fastjson.TypeObject {
-			c.parseErr = errors.New("OTTL attributes require a JSON object")
+		// The errors below are constants. fastjson's and jsontext's error texts
+		// quote message bytes (and jsontext adds the JSON pointer, which holds key
+		// names), yet the error reaches the Agent log and API callers.
+		if !valid {
+			c.parseErr = config.ErrOTTLNotJSON
+			return nil, c.parseErr
+		}
+		root, err := c.parser.ParseBytes(source)
+		switch {
+		case err != nil:
+			// jsontext accepted the text, so only fastjson's nesting limit can fail here.
+			c.parseErr = errOTTLTooDeep
+		case root.Type() != fastjson.TypeObject:
+			c.parseErr = config.ErrOTTLNotJSON
+		default:
+			c.root = root
 		}
 	}
 	return c.root, c.parseErr
+}
+
+// errOTTLTooDeep reports a valid JSON object nested deeper than fastjson parses.
+var errOTTLTooDeep = errors.New("OTTL attributes nest JSON deeper than the parser supports")
+
+// appendValidUTF8 appends src to dst with each run of invalid UTF-8 bytes
+// replaced by one U+FFFD, as bytes.ToValidUTF8 does, but into a caller-owned
+// buffer so its capacity can be reused across messages.
+func appendValidUTF8(dst, src []byte) []byte {
+	inInvalidRun := false
+	for len(src) > 0 {
+		r, size := utf8.DecodeRune(src)
+		if r == utf8.RuneError && size == 1 {
+			if !inInvalidRun {
+				dst = utf8.AppendRune(dst, utf8.RuneError)
+				inInvalidRun = true
+			}
+		} else {
+			dst = append(dst, src[:size]...)
+			inInvalidRun = false
+		}
+		src = src[size:]
+	}
+	return dst
 }
 
 // Register only the supported factories from the internal upstream subset.
