@@ -46,6 +46,7 @@ type recordedCall struct {
 	host       string
 	timestamp  int64
 	contextKey uint64
+	producerID string
 }
 
 func (h *recordingHandle) ObserveMetric(v observer.MetricView, contextKey uint64) {
@@ -65,6 +66,7 @@ func (h *recordingHandle) observeMetric(v observer.MetricView, contextKey uint64
 		host:       v.GetHost(),
 		timestamp:  v.GetTimestampUnix(),
 		contextKey: contextKey,
+		producerID: observer.MetricProducerID(v),
 	})
 }
 
@@ -407,6 +409,22 @@ func TestCheckSamplerObserverHandleUsesFullTags(t *testing.T) {
 	assert.Equal(t, "host-a", handle.calls[0].host)
 	assert.ElementsMatch(t, []string{"env:prod", "service:web"}, handle.calls[0].tags, "check samplers filter tags only from their output")
 	assertObservedContextKey(t, handle.calls[0])
+}
+
+func TestCheckSamplerObserverPreservesProducerIdentity(t *testing.T) {
+	store := tags.NewStore("test")
+	handle := &recordingHandle{}
+	for _, cs := range []*CheckSampler{
+		newCheckSampler(10, false, false, 0, false, true, store, "check-a", nooptagger.NewComponent(), newFilteredIdentityTable()),
+		newCheckSampler(10, false, false, 0, false, true, store, "check-b", nooptagger.NewComponent(), newFilteredIdentityTable()),
+	} {
+		cs.SetObserverHandle(handle)
+		cs.addSample(&metrics.MetricSample{Name: "requests", Host: "host", Value: 100, Mtype: metrics.MonotonicCountType, Timestamp: 1}, filterlist.NewNoopTagMatcher())
+	}
+	require.Len(t, handle.calls, 2)
+	require.Equal(t, handle.calls[0].contextKey, handle.calls[1].contextKey)
+	require.Equal(t, "check-a", handle.calls[0].producerID)
+	require.Equal(t, "check-b", handle.calls[1].producerID)
 }
 
 // TestCheckSamplerObserverHandleNil verifies no panic when observerHandle is nil.

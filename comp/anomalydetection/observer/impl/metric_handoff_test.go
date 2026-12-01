@@ -44,6 +44,7 @@ func TestMetricHandoffSnapshotsReusableSampleFields(t *testing.T) {
 		host:       "host-a",
 		tags:       tagset.CompositeTagsFromSlice([]string{"service:web", "env:prod"}),
 		timestamp:  123,
+		producerID: "check-a",
 	}
 
 	require.False(t, testObserveMetricAndReportDrop(h, sample))
@@ -55,6 +56,7 @@ func TestMetricHandoffSnapshotsReusableSampleFields(t *testing.T) {
 	sample.metricType = metrics.GaugeType
 	sample.host = "host-b"
 	sample.timestamp = 456
+	sample.producerID = "check-b"
 
 	queued := <-ch
 	require.True(t, queued.hasMetric)
@@ -63,6 +65,7 @@ func TestMetricHandoffSnapshotsReusableSampleFields(t *testing.T) {
 	assert.Equal(t, metrics.CountType, queued.metric.metricType)
 	assert.Equal(t, "host-a", queued.metric.host)
 	assert.Equal(t, int64(123), queued.metric.timestamp)
+	assert.Equal(t, "check-a", queued.metric.producerID)
 	assert.Equal(t, []string{"service:web", "env:prod"}, queued.metric.tags.UnsafeToReadOnlySliceString())
 }
 

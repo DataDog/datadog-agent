@@ -45,6 +45,7 @@ func newMetricParquetWriter(outputDir string, flushInterval, retentionDuration t
 			{Name: "Dropped", Type: arrow.FixedWidthTypes.Boolean},       // true if live channel dropped this observation
 			{Name: "MetricType", Type: arrow.BinaryTypes.String},         // original metric type
 			{Name: "SampleRate", Type: arrow.PrimitiveTypes.Float64},     // original sample rate
+			{Name: "ProducerID", Type: arrow.BinaryTypes.String},         // independent cumulative producer
 		},
 		nil,
 	)
@@ -100,6 +101,7 @@ type metricBatchBuilder struct {
 	times       []int64
 	metricNames []string
 	metricTypes []string
+	producerIDs []string
 	sampleRates []float64
 	valueFloats []float64
 	tags        [][]string
@@ -119,6 +121,7 @@ func (b *metricBatchBuilder) add(metric recorder.MetricData) {
 		metricType = "Unknown"
 	}
 	b.metricTypes = append(b.metricTypes, metricType)
+	b.producerIDs = append(b.producerIDs, metric.ProducerID)
 	b.sampleRates = append(b.sampleRates, metric.SampleRate)
 	b.valueFloats = append(b.valueFloats, metric.Value)
 	b.dropped = append(b.dropped, metric.Dropped)
@@ -142,6 +145,7 @@ func (b *metricBatchBuilder) build() arrow.RecordBatch {
 	droppedBuilder := recordBuilder.Field(5).(*array.BooleanBuilder)
 	metricTypeBuilder := recordBuilder.Field(6).(*array.StringBuilder)
 	sampleRateBuilder := recordBuilder.Field(7).(*array.Float64Builder)
+	producerIDBuilder := recordBuilder.Field(8).(*array.StringBuilder)
 
 	for _, id := range b.runIDs {
 		runIDBuilder.Append(id)
@@ -154,6 +158,7 @@ func (b *metricBatchBuilder) build() arrow.RecordBatch {
 	droppedBuilder.AppendValues(b.dropped, nil)
 	metricTypeBuilder.AppendValues(b.metricTypes, nil)
 	sampleRateBuilder.AppendValues(b.sampleRates, nil)
+	producerIDBuilder.AppendValues(b.producerIDs, nil)
 
 	for _, tagList := range b.tags {
 		tagsBuilder.Append(true)
@@ -170,6 +175,7 @@ func (b *metricBatchBuilder) build() arrow.RecordBatch {
 	b.times = nil
 	b.metricNames = nil
 	b.metricTypes = nil
+	b.producerIDs = nil
 	b.sampleRates = nil
 	b.valueFloats = nil
 	b.tags = nil

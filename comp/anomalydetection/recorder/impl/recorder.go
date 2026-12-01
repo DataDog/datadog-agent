@@ -83,7 +83,8 @@ func (h *recordingHandle) ObserveMetric(sample observer.MetricView, contextKey u
 	}
 	h.recorder.metrics.WriteMetric(recorder.MetricData{
 		Source: h.name, Name: sample.GetName(), MetricType: metricType, SampleRate: sample.GetSampleRate(), Value: sample.GetValue(),
-		Timestamp: timestamp, Tags: tags, Dropped: dropped,
+		ProducerID: observer.MetricProducerID(sample),
+		Timestamp:  timestamp, Tags: tags, Dropped: dropped,
 	})
 }
 

@@ -131,7 +131,7 @@ func TestStreamOrderedMetricsV1MatchesBatchReader(t *testing.T) {
 	require.Equal(t, batch, got)
 	for _, metric := range got {
 		require.Empty(t, metric.MetricType)
-		view := newParquetMetricView(metric.Name, metric.Value, metric.Tags, metric.Timestamp, metric.MetricType, metric.SampleRate)
+		view := newParquetMetricView(metric.Name, metric.Value, metric.Tags, metric.Timestamp, metric.MetricType, metric.SampleRate, metric.ProducerID)
 		require.Equal(t, observerdef.UnknownType, view.GetMetricType())
 		require.Equal(t, float64(1), view.GetSampleRate())
 	}
@@ -244,7 +244,7 @@ func TestStreamOrderedObservationsV2(t *testing.T) {
 		if observation.metric != nil {
 			kinds = append(kinds, "metric")
 			require.Equal(t, []string{"host:host-a", "source:check"}, observation.metric.Tags)
-			view := newParquetMetricView(observation.metric.Name, observation.metric.Value, observation.metric.Tags, observation.metric.Timestamp, observation.metric.MetricType, observation.metric.SampleRate)
+			view := newParquetMetricView(observation.metric.Name, observation.metric.Value, observation.metric.Tags, observation.metric.Timestamp, observation.metric.MetricType, observation.metric.SampleRate, observation.metric.ProducerID)
 			require.Equal(t, observerdef.UnknownType, view.GetMetricType())
 			require.Equal(t, float64(1), view.GetSampleRate())
 		} else {

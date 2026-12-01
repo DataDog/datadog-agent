@@ -19,7 +19,7 @@ import (
 )
 
 func TestNewParquetMetricViewResolvesHostTag(t *testing.T) {
-	view := newParquetMetricView("system.cpu", 1, []string{"env:prod", "host:web-1", "service:api"}, 100, "", 1)
+	view := newParquetMetricView("system.cpu", 1, []string{"env:prod", "host:web-1", "service:api"}, 100, "", 1, "")
 
 	assert.Equal(t, "web-1", view.GetHost())
 	assert.Equal(t, []string{"env:prod", "service:api"}, view.GetTags().UnsafeToReadOnlySliceString())
@@ -40,7 +40,7 @@ func TestMetricTypeFallbackForNullableParquetColumn(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, rows, 3)
 	for _, row := range rows {
-		view := newParquetMetricView(row.MetricName, 0, nil, 0, row.MetricType, 1)
+		view := newParquetMetricView(row.MetricName, 0, nil, 0, row.MetricType, 1, "")
 		assert.Equal(t, observerdef.UnknownType, view.GetMetricType())
 		assert.Equal(t, float64(1), view.GetSampleRate())
 	}
@@ -64,7 +64,7 @@ func TestSampleRateFallbackForNullableParquetColumn(t *testing.T) {
 	for i, row := range rows {
 		data := metricDataFromFGM(row)
 		require.Equal(t, expected[i], data.SampleRate)
-		view := newParquetMetricView(data.Name, data.Value, data.Tags, data.Timestamp, data.MetricType, data.SampleRate)
+		view := newParquetMetricView(data.Name, data.Value, data.Tags, data.Timestamp, data.MetricType, data.SampleRate, data.ProducerID)
 		require.Equal(t, expected[i], view.GetSampleRate())
 	}
 }

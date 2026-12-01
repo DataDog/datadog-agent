@@ -92,9 +92,10 @@ func (cs *CheckSampler) addSample(metricSample *metrics.MetricSample, tagFilterL
 		// The observer sees each source with its full tags, even when its output is filtered.
 		context, _ := cs.contextResolver.get(contextKey)
 		cs.observerHandle.ObserveMetric(resolvedMetricView{
-			sample: metricSample,
-			host:   context.Host,
-			tags:   context.Tags(),
+			sample:     metricSample,
+			host:       context.Host,
+			tags:       context.Tags(),
+			producerID: string(cs.id),
 		}, uint64(contextKey))
 	}
 	if metricSample.Mtype == metrics.DistributionType {

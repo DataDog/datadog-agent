@@ -490,7 +490,7 @@ func (e *engine) IngestMetric(source string, m *metricObs) []advanceRequest {
 	if !e.isMetricTypeAllowed(m.metricType) {
 		return nil
 	}
-	addResult := e.storage.addWithKeyAndHost(source, m.name, m.host, m.value, m.timestamp, m.tags, m.storageKey, m.metricType, 0, e.normalizeCounters)
+	addResult := e.storage.addWithKeyAndHost(source, m.name, m.host, m.value, m.timestamp, m.tags, m.storageKey, m.metricType, 0, e.normalizeCounters, m.producerID)
 	e.handleCapacityEvictions(addResult.CapacityEvictedRefs)
 	// Track points that arrive after their timestamp was already analyzed.
 	// These points are in storage but were invisible to detectors at analysis time.

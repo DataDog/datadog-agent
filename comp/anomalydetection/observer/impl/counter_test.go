@@ -18,6 +18,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+// TODO: Add benchmarks for counter ingestion and mixed-type metric-pipeline routing.
 func TestCounterNormalization(t *testing.T) {
 	for _, tc := range []struct {
 		name       string
@@ -93,7 +94,7 @@ func TestCounterNormalization(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			s := newDetectorTestStorage()
 			for i, value := range tc.values {
-				s.addWithKeyAndHost("check", "requests", "host", value, tc.timestamps[i], tagset.CompositeTags{}, 1, tc.metricType, 0, true)
+				s.addWithKeyAndHost("check", "requests", "host", value, tc.timestamps[i], tagset.CompositeTags{}, 1, tc.metricType, 0, true, "")
 			}
 			series := s.ListSeries(observer.WorkloadSeriesFilter())
 			require.Len(t, series, 1)
@@ -107,7 +108,7 @@ func TestCounterNormalization(t *testing.T) {
 func TestCounterNegativeMonotonicDoesNotEvictValidSeries(t *testing.T) {
 	s := newTimeSeriesStorageWith(StorageConfig{MaxSeries: 1})
 	add := func(key uint64, name string, value float64, timestamp int64) AddResult {
-		return s.addWithKeyAndHost("check", name, "host", value, timestamp, tagset.CompositeTags{}, key, metrics.MonotonicCountType, 0, true)
+		return s.addWithKeyAndHost("check", name, "host", value, timestamp, tagset.CompositeTags{}, key, metrics.MonotonicCountType, 0, true, "")
 	}
 	valid := add(1, "valid", 100, 1)
 	add(1, "valid", 110, 2)
@@ -126,6 +127,60 @@ func TestCounterNegativeMonotonicDoesNotEvictValidSeries(t *testing.T) {
 	require.False(t, continued.IsNew)
 	require.Equal(t, valid.Ref, continued.Ref)
 	require.Equal(t, []observer.Point{{Timestamp: 2, Value: 10}, {Timestamp: 4, Value: 10}}, s.GetSeriesRange(valid.Ref, 0, 4, observer.AggregateSum).Points)
+}
+
+func TestCounterIndependentProducers(t *testing.T) {
+	for _, live := range []bool{false, true} {
+		t.Run(fmt.Sprintf("live=%t", live), func(t *testing.T) {
+			filter, err := newDefaultMetricsFilterRules()
+			require.NoError(t, err)
+			e := newCounterTestEngine(t)
+			obs := &observerImpl{engine: e, metricFilter: filter}
+			ch := make(chan observation, 1)
+			h := &handle{metricsCh: ch, source: "check", filter: filter}
+			for _, reading := range []struct {
+				producer  string
+				value     float64
+				timestamp int64
+			}{
+				{"a", 100, 1}, {"a", 110, 2}, {"b", 1000, 3},
+				{"a", 120, 4}, {"b", 1010, 4},
+				{"a", 1, 5}, {"b", 1020, 5}, // Only a resets.
+				{"a", 3, 6}, {"b", 1030, 6},
+			} {
+				sample := &metricObs{name: "requests", metricType: metrics.MonotonicCountType, producerID: reading.producer, value: reading.value, timestamp: reading.timestamp}
+				if live {
+					h.ObserveMetric(sample, 1)
+					queued := <-ch
+					decision := prepareMetricHandoff(queued.source, queued.metric, filter, nil)
+					e.IngestMetric(decision.source, decision.metric)
+				} else {
+					obs.IngestMetricSync("check", sample, 1)
+				}
+			}
+			series := e.storage.ListSeries(observer.WorkloadSeriesFilter())
+			require.Len(t, series, 1, "producers still contribute to the same output series")
+			require.Equal(t, []observer.Point{{Timestamp: 2, Value: 10}, {Timestamp: 4, Value: 20}, {Timestamp: 5, Value: 10}, {Timestamp: 6, Value: 12}}, e.storage.GetSeriesRange(series[0].Ref, 0, 6, observer.AggregateSum).Points)
+		})
+	}
+}
+
+func TestCounterProducersShareStorageBudget(t *testing.T) {
+	s := newTimeSeriesStorageWith(StorageConfig{MaxSeries: 2})
+	add := func(key uint64, producer string, timestamp int64) AddResult {
+		return s.addWithKeyAndHost("check", "requests", "", 100, timestamp, tagset.CompositeTags{}, key, metrics.MonotonicCountType, 0, true, producer)
+	}
+	first := add(1, "a", 1)
+	add(1, "b", 2)
+	second := add(2, "c", 3)
+	require.Equal(t, []observer.SeriesRef{first.Ref}, second.CapacityEvictedRefs)
+	require.Zero(t, s.extraCounterProducers, "series eviction releases every producer baseline")
+	add(2, "d", 4)
+	third := add(2, "e", 5)
+	require.Equal(t, []observer.SeriesRef{second.Ref}, third.CapacityEvictedRefs)
+	require.NotEqual(t, second.Ref, third.Ref)
+	require.Equal(t, 1, s.TotalSeriesCount())
+	require.Zero(t, s.extraCounterProducers, "a newly admitted producer starts a fresh baseline after eviction")
 }
 
 func newCounterTestEngine(t testing.TB) *engine {
@@ -439,31 +494,5 @@ func TestCounterNormalizationTypeAndRetention(t *testing.T) {
 	require.Len(t, points, 3, "two retained observations plus one pending second")
 	for _, point := range points {
 		require.Equal(t, 10.0, point.Value)
-	}
-}
-
-func BenchmarkCounterIngestion(b *testing.B) {
-	for _, metricType := range []metrics.MetricType{metrics.GaugeType, metrics.CountType, metrics.MonotonicCountType} {
-		b.Run(metricType.String(), func(b *testing.B) {
-			e := newCounterTestEngine(b)
-			e.storage = newTimeSeriesStorageWith(DefaultStorageConfig())
-			m := &metricObs{name: "requests", metricType: metricType, value: 100, timestamp: 1, storageKey: 1}
-			for i := 0; i < 256; i++ {
-				m.timestamp++
-				if metricType == metrics.MonotonicCountType {
-					m.value += 100
-				}
-				e.IngestMetric("check", m)
-			}
-			b.ReportAllocs()
-			b.ResetTimer()
-			for i := 0; i < b.N; i++ {
-				m.timestamp++
-				if metricType == metrics.MonotonicCountType {
-					m.value += 100
-				}
-				e.IngestMetric("check", m)
-			}
-		})
 	}
 }

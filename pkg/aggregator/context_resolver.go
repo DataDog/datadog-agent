@@ -39,10 +39,13 @@ type Context struct {
 // ObserveMetric, but its CompositeTags are immutable and may be retained by the
 // observer after the call returns.
 type resolvedMetricView struct {
-	sample *metrics.MetricSample
-	host   string
-	tags   tagset.CompositeTags
+	sample     *metrics.MetricSample
+	host       string
+	tags       tagset.CompositeTags
+	producerID string
 }
+
+func (v resolvedMetricView) GetProducerID() string { return v.producerID }
 
 func (v resolvedMetricView) GetName() string                   { return v.sample.GetName() }
 func (v resolvedMetricView) GetValue() float64                 { return v.sample.GetValue() }
