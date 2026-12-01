@@ -213,6 +213,8 @@ func TestStartConfigExperimentRollsBackWhenTheExperimentFailsToBootstrap(t *test
 	stubLaunchdFailing(t, "bootstrap", "-exp")
 	dir := stubJobDir(t)
 	deadlinePath := stubDeadlinePath(t)
+	// The install wrote the stable definitions; an experiment only unloads those jobs.
+	require.NoError(t, agentJobSet().Write(launchd.Stable))
 
 	err := configExperiment{jobs: agentJobSet()}.Start(testHookContext(t))
 	require.Error(t, err)
@@ -220,8 +222,9 @@ func TestStartConfigExperimentRollsBackWhenTheExperimentFailsToBootstrap(t *test
 
 	for _, label := range agentJobs {
 		content, readErr := os.ReadFile(filepath.Join(dir, label+".plist"))
-		require.NoError(t, readErr, "the stable definition for %s was not restored after the failed handover", label)
+		require.NoError(t, readErr, "the stable definition for %s did not survive the failed handover", label)
 		assert.Contains(t, string(content), "<string>"+label+"</string>")
+		assert.NoFileExists(t, filepath.Join(dir, label+"-exp.plist"), "the experiment definition for %s was left behind", label)
 	}
 	assert.NoFileExists(t, deadlinePath, "the deadline survived a start that was fully rolled back")
 }

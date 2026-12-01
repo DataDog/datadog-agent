@@ -324,3 +324,27 @@ func TestJobSetStopUnloadsInReverse(t *testing.T) {
 		assert.Equal(t, "system/"+label, bootedOut[len(jobs.Labels)-1-i])
 	}
 }
+
+// TestJobSetSwapLoadsTheStableDefinitionOnDisk pins that handing a job back to stable loads the
+// definition the install wrote, without rewriting it: a configuration experiment only unloads the
+// stable jobs, so their definitions are still there, and bringing them back must not depend on a
+// write that a full disk would refuse.
+func TestJobSetSwapLoadsTheStableDefinitionOnDisk(t *testing.T) {
+	jobs, calls := testJobSet(t)
+	label := jobs.Labels[0]
+	stable := filepath.Join(jobs.Dir, label+".plist")
+	require.NoError(t, os.WriteFile(stable, []byte("installed"), 0644))
+	past := time.Now().Add(-time.Hour).Truncate(time.Second)
+	require.NoError(t, os.Chtimes(stable, past, past))
+
+	require.NoError(t, jobs.Swap(context.Background(), label, Experiment, Stable))
+
+	content, err := os.ReadFile(stable)
+	require.NoError(t, err)
+	assert.Equal(t, "installed", string(content), "the stable definition was rewritten")
+	info, err := os.Stat(stable)
+	require.NoError(t, err)
+	assert.True(t, info.ModTime().Equal(past), "the stable definition was touched")
+	assert.Contains(t, *calls, []string{"bootout", "system/" + label + "-exp"})
+	assert.Contains(t, *calls, []string{"bootstrap", "system", stable})
+}

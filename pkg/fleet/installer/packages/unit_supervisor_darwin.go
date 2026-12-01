@@ -220,29 +220,24 @@ func withdrawUnitsRequest(ctx context.Context) {
 	}
 }
 
-// ensureUnitSupervisor writes the supervisor's job definition (embedded/tmpl/
-// com.datadoghq.supervisor.plist.tmpl), loads it if it is not, and starts it. Starting a
-// supervisor that runs already does nothing: it sees the new target by itself.
+// ensureUnitSupervisor loads the supervisor's job (embedded/tmpl/
+// com.datadoghq.supervisor.plist.tmpl) if it is not, and starts it. Starting a supervisor that runs
+// already does nothing: it sees the new target by itself.
+//
+// The definition is written only when it is missing: every .dmg install removes it
+// (unloadUnitSupervisor), so one on disk was written by this binary.
 var ensureUnitSupervisor = func(ctx context.Context) error {
 	client := installerLaunchdClient()
 	set := launchd.JobSet{Labels: []string{unitSupervisorJob}, Dir: launchdJobDir, Client: client}
 	job := set.Job(unitSupervisorJob, launchd.Stable)
-	changed, err := job.WriteIfChanged(embedded.GetLaunchdUnitSupervisorJob())
-	if err != nil {
-		return fmt.Errorf("could not write the unit supervisor's job definition: %w", err)
+	if _, err := os.Lstat(job.Path()); errors.Is(err, fs.ErrNotExist) {
+		if err := job.Write(embedded.GetLaunchdUnitSupervisorJob()); err != nil {
+			return fmt.Errorf("could not write the unit supervisor's job definition: %w", err)
+		}
 	}
 	loaded, err := client.Loaded(ctx, unitSupervisorJob)
 	if err != nil {
 		return fmt.Errorf("could not tell whether the unit supervisor is loaded: %w", err)
-	}
-	if changed && loaded {
-		// launchd caches the definition it loaded; a stale one is replaced, unless it runs.
-		if running, err := unitSupervisorRunning(ctx); err == nil && !running {
-			if err := client.Bootout(ctx, unitSupervisorJob); err != nil {
-				return fmt.Errorf("could not reload the unit supervisor: %w", err)
-			}
-			loaded = false
-		}
 	}
 	if !loaded {
 		// A disabled override survives a bootout and a rewritten definition, and launchd does not
@@ -719,14 +714,13 @@ func swapInstallerDaemon(ctx context.Context, from, to launchd.Variant) error {
 	return nil
 }
 
-// startInstallerDaemon writes the installer daemon's definition for variant and loads it.
+// startInstallerDaemon loads the installer daemon in variant. Only the experiment daemon's
+// definition is written, when an experiment starts: the stable one stays on disk throughout.
 func startInstallerDaemon(ctx context.Context, jobs launchd.JobSet, variant launchd.Variant) error {
-	definition, err := embedded.GetLaunchdJob(installerJob, variant)
-	if err != nil {
-		return fmt.Errorf("could not read the job definition for %s: %w", installerJob+string(variant), err)
-	}
-	if _, err := jobs.Job(installerJob, variant).WriteIfChanged(definition); err != nil {
-		return err
+	if variant == launchd.Experiment {
+		if err := jobs.Write(launchd.Experiment); err != nil {
+			return err
+		}
 	}
 	return jobs.Start(ctx, variant)
 }

@@ -19,7 +19,6 @@ import (
 	"golang.org/x/sys/unix"
 
 	"github.com/DataDog/datadog-agent/pkg/fleet/installer/config"
-	"github.com/DataDog/datadog-agent/pkg/fleet/installer/packages/embedded"
 	"github.com/DataDog/datadog-agent/pkg/fleet/installer/packages/launchd"
 	"github.com/DataDog/datadog-agent/pkg/fleet/installer/paths"
 	"github.com/DataDog/datadog-agent/pkg/util/log"
@@ -156,16 +155,7 @@ func ensureProcmgr(ctx context.Context, restart bool) {
 	}
 	if !loaded {
 		log.Warnf("%s is not loaded after the configuration experiment, loading it", procmgrJob)
-		definition, err := embedded.GetLaunchdJob(procmgrJob, launchd.Stable)
-		if err != nil {
-			log.Warnf("could not read the job definition for %s: %v", procmgrJob, err)
-			return
-		}
 		set := launchd.JobSet{Labels: []string{procmgrJob}, Dir: launchdJobDir, Client: client}
-		if _, err := set.Job(procmgrJob, launchd.Stable).WriteIfChanged(definition); err != nil {
-			log.Warnf("could not write the job definition for %s: %v", procmgrJob, err)
-			return
-		}
 		if err := set.Start(ctx, launchd.Stable); err != nil {
 			log.Warnf("could not load %s: %v", procmgrJob, err)
 		}

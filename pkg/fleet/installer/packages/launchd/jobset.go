@@ -91,21 +91,16 @@ func (s JobSet) Start(ctx context.Context, variant Variant) error {
 }
 
 // Swap hands one label over from one variant to the other: it unloads the label's job in the from
-// variant, then writes, loads and starts it in the to variant. The to job is only started once the
-// from job has left the domain, so the two never run at once.
+// variant, then loads and starts it in the to variant. The to job is only started once the from job
+// has left the domain, so the two never run at once.
+//
+// The to definition must already be on disk: a configuration experiment only unloads the stable
+// jobs, which the install wrote, and writes the experiment ones when it starts.
 func (s JobSet) Swap(ctx context.Context, label string, from, to Variant) error {
 	if err := s.Client.Bootout(ctx, label+string(from)); err != nil {
 		return err
 	}
-	definition, err := embedded.GetLaunchdJob(label, to)
-	if err != nil {
-		return fmt.Errorf("could not read the job definition for %s: %w", label+string(to), err)
-	}
-	job := s.Job(label, to)
-	if _, err := job.WriteIfChanged(definition); err != nil {
-		return err
-	}
-	return s.start(ctx, job, to)
+	return s.start(ctx, s.Job(label, to), to)
 }
 
 // start loads and starts one job whose definition is on disk.
