@@ -3,7 +3,8 @@ name: resolve-sync-conflict
 description: >-
   Resolve a merge conflict while importing public DataDog/datadog-agent main into
   internal ddoghq/datadog-agent main, when the hourly sync workflow failed and
-  disabled itself. Prepares and verifies the resolution for a human to publish.
+  disabled itself. Prepares and verifies the resolution, then publishes it with
+  one command once the human approves.
 ---
 
 # Resolve an internal main sync conflict
@@ -14,8 +15,8 @@ Internal `main` is a stable integration branch. The hourly workflow merges publi
 `main` without rebasing or force-pushing existing internal history. On a conflict
 it leaves remote main unchanged, disables itself, and alerts `#agent-devx-ops`.
 
-Prepare and verify the resolution; leave publication to the human. Do not run
-`--continue` without `--dry-run`, push, or enable the workflow yourself.
+Prepare and verify the resolution, then publish it only after the human
+explicitly approves (step 5). Never push or enable the workflow any other way.
 
 ## 1. Start a fresh merge
 
@@ -84,18 +85,27 @@ git diff refs/sync-public-main/origin HEAD   # changes introduced into internal 
 ```
 
 The dry run checks that both the original internal tip and the captured public
-tip remain ancestors and that the working tree is clean. Run checks appropriate
+tip remain ancestors and that the working tree is clean. It also warns when the
+active `gh` account cannot bypass the rulesets on main. Run checks appropriate
 to the resolved files. Report each resolution and any additional identity rewrites.
 
-## 5. Hand over publication
+## 5. Publish once approved
 
-Provide these commands to the human, leaving the worktree in place:
+Summarize the resolutions and ask the human whether to publish now. On an
+explicit yes, run this single command, with the script path and worktree in full:
 
 ```bash
-tools/ci/sync-public-main.sh --continue --workdir <worktree>
-git worktree remove <worktree>
+<clone>/tools/ci/sync-public-main.sh --continue --workdir <worktree>
 ```
 
-The first command performs a normal push and re-enables the workflow. If internal
-main advanced meanwhile and the push is rejected, start a fresh `--manual` merge
-from the updated main and reapply the reviewed resolution. Never force the push.
+It checks that the active `gh` account can bypass the rulesets on main, pushes
+normally, re-enables the workflow, and removes the worktree. Without the bypass
+it stops before pushing and names the rulesets: ask the human to get the admin
+role on `ddoghq/datadog-agent`, or to `gh auth switch` to their ddoghq account,
+and run it again once they confirm. Never change roles or permissions yourself.
+If the help from step 1 does not mention the bypass check, the script predates
+it: after publishing, also run `git worktree remove <worktree>`.
+
+If internal main advanced meanwhile and the push is rejected, start a fresh
+`--manual` merge from the updated main and reapply the reviewed resolution.
+Never force the push.
