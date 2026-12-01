@@ -68,11 +68,11 @@ func makeConnections(n int) []network.ConnectionStats {
 	return conns
 }
 
-type fakeConnectionSource struct{}
+type fakeConnectionSource struct{ conns *network.Connections }
 
 func (f *fakeConnectionSource) RegisterClient(_ string) error { return nil }
 func (f *fakeConnectionSource) GetActiveConnections(_ string) (*network.Connections, func(), error) {
-	return nil, nil, nil
+	return f.conns, func() {}, nil
 }
 func (f *fakeConnectionSource) GetProcessCacheTags() map[uint32][]string {
 	return nil
@@ -802,12 +802,16 @@ func TestNetworkPathMetadataSurvivesChunking(t *testing.T) {
 
 	conns := &network.Connections{BufferedData: network.BufferedData{Conns: makeConnections(count)}}
 	slices.Reverse(conns.Conns)
-	sortConnections(conns.Conns)
-	networkPaths := d.npCollector.ScheduleNetworkPathTests(d.hostname, len(conns.Conns), d.networkPathConnections(conns))
+	d.tracer = &fakeConnectionSource{conns: conns}
+
+	d.collect()
+
+	item, ok := d.resultsQueue.Poll()
+	require.True(t, ok)
 
 	seen := 0
-	for _, payload := range slices.Collect(d.batches(conns, 1, networkPaths)) {
-		m, err := model.DecodeMessage(payload)
+	for _, p := range item.(result).payloads {
+		m, err := model.DecodeMessage(p.body)
 		require.NoError(t, err)
 		c, ok := m.Body.(*model.CollectorConnections)
 		require.True(t, ok)
@@ -846,12 +850,16 @@ func TestNetworkPathDeclinedConnectionsAreMarkedIneligible(t *testing.T) {
 
 	conns := &network.Connections{BufferedData: network.BufferedData{Conns: makeConnections(5)}}
 	slices.Reverse(conns.Conns)
-	sortConnections(conns.Conns)
-	networkPaths := d.npCollector.ScheduleNetworkPathTests(d.hostname, len(conns.Conns), d.networkPathConnections(conns))
+	d.tracer = &fakeConnectionSource{conns: conns}
+
+	d.collect()
+
+	item, ok := d.resultsQueue.Poll()
+	require.True(t, ok)
 
 	eligible, declined := 0, 0
-	for _, payload := range slices.Collect(d.batches(conns, 1, networkPaths)) {
-		m, err := model.DecodeMessage(payload)
+	for _, p := range item.(result).payloads {
+		m, err := model.DecodeMessage(p.body)
 		require.NoError(t, err)
 		c, ok := m.Body.(*model.CollectorConnections)
 		require.True(t, ok)
