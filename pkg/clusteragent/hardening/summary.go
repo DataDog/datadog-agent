@@ -8,6 +8,7 @@
 package hardening
 
 import (
+	"slices"
 	"time"
 
 	appsv1 "k8s.io/api/apps/v1"
@@ -53,7 +54,7 @@ func (c *Controller) setProgress(p *Policy, exc *ExceptionSet, deployments []*ap
 func (c *Controller) leftToHarden(p *Policy, exc *ExceptionSet, deployments []*appsv1.Deployment, pc *pacing) int {
 	n := 0
 	for _, d := range deployments {
-		if optedOut(d) || pc.members[d.UID] || len(ParseMarks(d.Spec.Template.Annotations[PoliciesAnnotation])[p.ID]) > 0 || c.excluded(p, d) {
+		if optedOut(d) || pc.members[d.UID] || len(ParseMarks(d.Spec.Template.Annotations[PoliciesAnnotation])[p.ID]) > 0 {
 			continue
 		}
 		if exc == nil {
@@ -63,7 +64,7 @@ func (c *Controller) leftToHarden(p *Policy, exc *ExceptionSet, deployments []*a
 		if gen, rejected := c.rejected[rejectionKey{p.ID, d.UID}]; rejected && gen == d.Generation {
 			continue
 		}
-		if containers, _ := c.targets(p, exc, d); len(containers) > 0 {
+		if containers, _ := c.targets(p, exc, d); len(c.withoutNewlyExcluded(p, d, containers)) > 0 {
 			n++
 		}
 	}
@@ -165,10 +166,16 @@ func (c *Controller) clusterEvent(p *Policy, now time.Time) *clusterEvent {
 	}
 }
 
-// excluded reports whether this leader just recorded that p no longer hardens
-// d, which the listed copy of d does not show yet. A restored status comes
-// from that copy, which targets reads.
-func (c *Controller) excluded(p *Policy, d *appsv1.Deployment) bool {
+// withoutNewlyExcluded removes from containers those this leader just
+// recorded that p no longer hardens on d, which the listed copy of d does not
+// show yet. A restored status comes from that copy, which targets reads.
+func (c *Controller) withoutNewlyExcluded(p *Policy, d *appsv1.Deployment, containers []string) []string {
 	e, ok := c.events.deployments[statusKey{p.ID, key(d)}]
-	return ok && !e.restored && (e.Status == ReasonRolledBack || e.Status == ReasonRemoved)
+	if !ok || e.restored || (e.Status != ReasonRolledBack && e.Status != ReasonRemoved) {
+		return containers
+	}
+	if len(e.Containers) == 0 {
+		return nil
+	}
+	return slices.DeleteFunc(slices.Clone(containers), func(ctr string) bool { return slices.Contains(e.Containers, ctr) })
 }

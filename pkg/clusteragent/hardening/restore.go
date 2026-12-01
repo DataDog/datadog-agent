@@ -69,6 +69,7 @@ func (c *Controller) restoreExclusion(p *Policy, d *appsv1.Deployment, exclusion
 		}
 		return false
 	case held && current.source == source:
+		c.events.refresh(k, refTo(p))
 		return false
 	}
 	events := make([]*deploymentEvent, 0, len(exclusions))

@@ -396,28 +396,6 @@ func TestANewLeadersFirstPassSendsEachStatusOnce(t *testing.T) {
 	assert.Len(t, f.ofType(eventTypeCluster), 1)
 }
 
-func TestEachExclusionIsReportedButTheDeploymentCountedOnce(t *testing.T) {
-	d := withExclusion(testDeployment("web"), ReasonRolledBack, rolledBackAt, "app")
-	d = withExclusion(d, ReasonRemoved, removedAt, "sidecar")
-	h := newHarness(t, d)
-	f := withEvents(h)
-	setRC(t, h.store, testPolicy(StateEnforce, testAddedAt), testExceptions(""))
-	h.reconcile()
-
-	deployments := f.ofType(eventTypeDeployment)
-	require.Len(t, deployments, 2)
-	assert.Equal(t, []any{"rolled_back", rolledBackAt.Format(time.RFC3339), []any{"app"}},
-		[]any{deployments[0]["status"], deployments[0]["since"], deployments[0]["containers"]})
-	assert.Equal(t, []any{"removed", removedAt.Format(time.RFC3339), []any{"sidecar"}},
-		[]any{deployments[1]["status"], deployments[1]["since"], deployments[1]["containers"]})
-	assert.Equal(t, map[string]any{"removed": float64(1)}, f.ofType(eventTypeCluster)[0]["statuses"])
-
-	f.events = nil
-	h.at(testAddedAt.Add(25 * time.Hour))
-	h.reconcile()
-	assert.Len(t, f.ofType(eventTypeDeployment), 2, "an hour later")
-}
-
 func TestRefusedEventsAreSentAgainOnTheNextPass(t *testing.T) {
 	d := testDeployment("web")
 	d.Spec.Template.Spec.Containers[0].ReadinessProbe = nil
@@ -563,25 +541,6 @@ func TestARefusedPolicyReportsWhyAndKeepsItsCounts(t *testing.T) {
 	assert.Equal(t, float64(1), clusters[0]["left_to_harden"])
 }
 
-func TestPartlyRefusedEventsAreSentAgainOnceAfterTheClusterEvents(t *testing.T) {
-	d := withExclusion(testDeployment("web"), ReasonRolledBack, rolledBackAt, "app")
-	d = withExclusion(d, ReasonRemoved, removedAt, "sidecar")
-	h := newHarness(t, d)
-	f := withEvents(h)
-	f.limited, f.budget = true, 2
-	setRC(t, h.store, testPolicy(StateEnforce, testAddedAt), testExceptions(""))
-	h.reconcile()
-
-	require.Len(t, f.events, 2)
-	assert.Equal(t, eventTypeCluster, f.events[0]["event_type"], "cluster events go first")
-	assert.Equal(t, "rolled_back", f.events[1]["status"])
-
-	f.events, f.limited = nil, false
-	h.reconcile()
-	require.Len(t, f.events, 1, "only the refused event")
-	assert.Equal(t, "removed", f.events[0]["status"])
-}
-
 func TestAClusterEventWaitsForACompletePassOverItsVersion(t *testing.T) {
 	d := marked(testDeployment("web"))
 	rs := replicaSet(d, d.Spec.Template, 2)
@@ -677,24 +636,6 @@ func TestReadinessIsNotSentOnceLeadershipMoved(t *testing.T) {
 	assert.True(t, last.IsZero())
 }
 
-func TestARetriedExclusionGoesBeforeTheNewestStatus(t *testing.T) {
-	d := withExclusion(testDeployment("web"), ReasonRolledBack, rolledBackAt, "app")
-	d = withExclusion(d, ReasonRemoved, removedAt, "sidecar")
-	h := newHarness(t, d)
-	f := withEvents(h)
-	f.refuseStatus = ReasonRolledBack
-	setRC(t, h.store, testPolicy(StateEnforce, testAddedAt), testExceptions(""))
-	h.reconcile()
-	require.Equal(t, "removed", f.ofType(eventTypeDeployment)[0]["status"])
-
-	f.events, f.refuseStatus = nil, ""
-	h.reconcile()
-	deployments := f.ofType(eventTypeDeployment)
-	require.Len(t, deployments, 2)
-	assert.Equal(t, "rolled_back", deployments[0]["status"])
-	assert.Equal(t, "removed", deployments[1]["status"], "the status stays the latest event")
-}
-
 func TestAnotherPolicysMarkLeavesThisPolicysWorkCounted(t *testing.T) {
 	h := newHarness(t, testDeployment("web"))
 	f := withEvents(h)
@@ -725,4 +666,117 @@ func TestAPolicyThatArrivesLaterCountsTheExclusionsAtOnce(t *testing.T) {
 	require.Len(t, clusters, 1)
 	assert.Equal(t, map[string]any{"rolled_back": float64(1)}, clusters[0]["statuses"])
 	assert.Len(t, f.ofType(eventTypeDeployment), 1)
+}
+
+// byStatus maps each status to the only event that carries it.
+func byStatus(t *testing.T, events []map[string]any) map[string]map[string]any {
+	out := map[string]map[string]any{}
+	for _, e := range events {
+		status := e["status"].(string)
+		require.NotContains(t, out, status)
+		out[status] = e
+	}
+	return out
+}
+
+func dateOf(t *testing.T, e map[string]any) time.Time {
+	date, err := time.Parse(time.RFC3339Nano, e["date"].(string))
+	require.NoError(t, err)
+	return date
+}
+
+func TestEachExclusionIsReportedButTheDeploymentCountedOnce(t *testing.T) {
+	d := withExclusion(testDeployment("web"), ReasonRolledBack, rolledBackAt, "app")
+	d = withExclusion(d, ReasonRemoved, removedAt, "sidecar")
+	h := newHarness(t, d)
+	f := withEvents(h)
+	setRC(t, h.store, testPolicy(StateEnforce, testAddedAt), testExceptions(""))
+	h.reconcile()
+
+	deployments := byStatus(t, f.ofType(eventTypeDeployment))
+	require.Len(t, deployments, 2)
+	assert.Equal(t, []any{rolledBackAt.Format(time.RFC3339), []any{"app"}},
+		[]any{deployments["rolled_back"]["since"], deployments["rolled_back"]["containers"]})
+	assert.Equal(t, []any{removedAt.Format(time.RFC3339), []any{"sidecar"}},
+		[]any{deployments["removed"]["since"], deployments["removed"]["containers"]})
+	assert.True(t, dateOf(t, deployments["rolled_back"]).Before(dateOf(t, deployments["removed"])), "the status is the latest event")
+	assert.Equal(t, map[string]any{"removed": float64(1)}, f.ofType(eventTypeCluster)[0]["statuses"])
+
+	f.events = nil
+	h.at(testAddedAt.Add(25 * time.Hour))
+	h.reconcile()
+	assert.Len(t, f.ofType(eventTypeDeployment), 2, "an hour later")
+}
+
+func TestPartlyRefusedEventsAreSentAgainOnceAfterTheClusterEvents(t *testing.T) {
+	d := withExclusion(testDeployment("web"), ReasonRolledBack, rolledBackAt, "app")
+	d = withExclusion(d, ReasonRemoved, removedAt, "sidecar")
+	h := newHarness(t, d)
+	f := withEvents(h)
+	f.limited, f.budget = true, 2
+	setRC(t, h.store, testPolicy(StateEnforce, testAddedAt), testExceptions(""))
+	h.reconcile()
+
+	require.Len(t, f.events, 2)
+	assert.Equal(t, eventTypeCluster, f.events[0]["event_type"], "cluster events go first")
+	assert.Equal(t, "removed", f.events[1]["status"], "then the status")
+
+	f.events, f.limited = nil, false
+	h.reconcile()
+	require.Len(t, f.events, 1, "only the refused event")
+	assert.Equal(t, "rolled_back", f.events[0]["status"])
+}
+
+func TestARetriedExclusionKeepsItsDateBeforeTheStatus(t *testing.T) {
+	d := withExclusion(testDeployment("web"), ReasonRolledBack, rolledBackAt, "app")
+	d = withExclusion(d, ReasonRemoved, removedAt, "sidecar")
+	h := newHarness(t, d)
+	f := withEvents(h)
+	f.refuseStatus = ReasonRolledBack
+	setRC(t, h.store, testPolicy(StateEnforce, testAddedAt), testExceptions(""))
+	h.reconcile()
+	removed := f.ofType(eventTypeDeployment)
+	require.Len(t, removed, 1)
+
+	f.events, f.refuseStatus = nil, ""
+	h.at(testAddedAt.Add(24*time.Hour + time.Minute))
+	h.reconcile()
+	retried := f.ofType(eventTypeDeployment)
+	require.Len(t, retried, 1, "only the refused Exclusion")
+	assert.Equal(t, "rolled_back", retried[0]["status"])
+	assert.True(t, dateOf(t, retried[0]).Before(dateOf(t, removed[0])), "the status stays the latest event")
+}
+
+func TestANewlyEligibleContainerIsLeftToHarden(t *testing.T) {
+	d := testDeployment("web")
+	d.Spec.Template.Spec.Containers = append(d.Spec.Template.Spec.Containers,
+		corev1.Container{Name: "sidecar", Image: "sidecar:1", ReadinessProbe: &corev1.Probe{}})
+	d = withExclusion(d, ReasonRolledBack, rolledBackAt, "app")
+	h := newHarness(t, d)
+	h.c.syncWait = time.Hour
+	f := withEvents(h)
+	setRC(t, h.store, testPolicy(StateEnforce, testAddedAt), testExceptions(""))
+	h.c.snapshotPolicies()
+	h.c.reportContainers("hp-caps", d, []string{"app"}, "rolled_back", "the rollout stalled")
+	h.reconcile()
+
+	clusters := f.ofType(eventTypeCluster)
+	require.Len(t, clusters, 1)
+	assert.Equal(t, float64(1), clusters[0]["left_to_harden"], "sidecar is left, though app was rolled back")
+}
+
+func TestRestoredStatusesFollowThePolicyVersion(t *testing.T) {
+	h := newHarness(t, withExclusion(testDeployment("a"), ReasonRolledBack, rolledBackAt, "app"))
+	f := withEvents(h)
+	setRCVersion(t, h.store, 7, testPolicy(StateEnforce, testAddedAt), testExceptions(""))
+	h.reconcile()
+
+	setRCVersion(t, h.store, 8, testPolicy(StateEnforce, testAddedAt), testExceptions(""))
+	f.events = nil
+	h.at(testAddedAt.Add(25 * time.Hour))
+	h.reconcile()
+	deployments := f.ofType(eventTypeDeployment)
+	require.Len(t, deployments, 1)
+	assert.Equal(t, float64(8), deployments[0]["policy_version"])
+	assert.Equal(t, rolledBackAt.Format(time.RFC3339), deployments[0]["since"])
 }

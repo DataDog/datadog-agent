@@ -8,7 +8,6 @@
 package hardening
 
 import (
-	"slices"
 	"time"
 
 	appsv1 "k8s.io/api/apps/v1"
@@ -120,7 +119,7 @@ func (c *Controller) heartbeat(deployments []*appsv1.Deployment, now time.Time) 
 		c.resendDeployments(now)
 	} else {
 		c.sendRestored(restored, now)
-		c.retryUnsent(now)
+		c.retryUnsent()
 	}
 	c.events.endPass()
 }
@@ -163,18 +162,12 @@ func (c *Controller) resendDeployments(now time.Time) {
 	}
 }
 
-// retryUnsent sends again the events the forwarder refused. The key's status
-// goes last, so that it stays its latest event even when only an older
-// Exclusion was refused.
-func (c *Controller) retryUnsent(now time.Time) {
+// retryUnsent sends again the events the forwarder refused, with their dates.
+func (c *Controller) retryUnsent() {
 	for k, events := range c.events.unsent {
-		if c.events.fresh[k] {
-			continue
+		if !c.events.fresh[k] {
+			c.events.sendEvents(k, events)
 		}
-		if status := c.events.deployments[k]; events[len(events)-1] != status {
-			events = append(slices.Clone(events), status)
-		}
-		c.events.sendEvents(k, events, now)
 	}
 }
 

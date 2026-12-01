@@ -178,7 +178,7 @@ func (e *statusEvents) send(event any) bool {
 func (e *statusEvents) put(k statusKey, status *deploymentEvent, now time.Time) {
 	e.hold(k, status, nil)
 	e.fresh[k] = true
-	e.sendEvents(k, []*deploymentEvent{status}, now)
+	e.sendKey(k, now)
 }
 
 // hold records k's status, with the older Exclusions of a restored one, for
@@ -193,16 +193,33 @@ func (e *statusEvents) hold(k statusKey, status *deploymentEvent, history []*dep
 	delete(e.unsent, k)
 }
 
-// sendKey sends every event of k.
-func (e *statusEvents) sendKey(k statusKey, now time.Time) {
-	e.sendEvents(k, append(slices.Clone(e.history[k]), e.deployments[k]), now)
+// refresh points k's held events at ref, the policy as the pass reads it.
+func (e *statusEvents) refresh(k statusKey, ref policyRef) {
+	for _, event := range append(slices.Clone(e.history[k]), e.deployments[k]) {
+		event.policyRef = ref
+	}
 }
 
-// sendEvents sends events of k, and keeps those the forwarder refused to send again.
-func (e *statusEvents) sendEvents(k statusKey, events []*deploymentEvent, now time.Time) {
+// sendKey sends every event of k. They are dated in order, the oldest
+// Exclusion first and k's status last, so that the status stays k's latest
+// event. The status is queued first, to go through when the queue is nearly
+// full.
+func (e *statusEvents) sendKey(k statusKey, now time.Time) {
+	history := e.history[k]
+	for i, event := range history {
+		event.Date = now.Add(time.Duration(i))
+	}
+	status := e.deployments[k]
+	status.Date = now.Add(time.Duration(len(history)))
+	e.sendEvents(k, append([]*deploymentEvent{status}, history...))
+}
+
+// sendEvents sends events of k as they are dated, and keeps those the
+// forwarder refused to send again with the same date, so that a retry never
+// dates an older Exclusion after k's status.
+func (e *statusEvents) sendEvents(k statusKey, events []*deploymentEvent) {
 	var refused []*deploymentEvent
 	for _, event := range events {
-		event.Date = now
 		if !e.send(event) {
 			refused = append(refused, event)
 		}
