@@ -140,13 +140,15 @@ func hostDockerCommands(params *Params) (create, deleteCmd string) {
 
 	healthURL := buildFakeIntakeURL("http", "localhost", "/fakeintake/health", HostDockerPort)
 	// An update runs the create again without the delete, so the create removes the previous container first. Each
-	// health check is bounded, and so is the whole wait.
+	// health check is bounded, and so is the whole wait. When the create fails, Pulumi doesn't record the command, so
+	// its delete never runs: the create removes the container itself, which would otherwise keep restarting.
 	create = fmt.Sprintf(
-		"%[1]sdocker rm --force %[2]s >/dev/null 2>&1; %[3]s >/dev/null || exit 1; "+
+		"%[1]sdocker rm --force %[2]s >/dev/null 2>&1; "+
+			"%[3]s >/dev/null || { docker rm --force %[2]s >/dev/null 2>&1; exit 1; }; "+
 			"deadline=$(($(date +%%s) + %[4]d)); "+
 			"while [ \"$(date +%%s)\" -lt \"$deadline\" ]; do "+
 			"curl --fail --silent --output /dev/null --max-time %[5]d %[6]s && exit 0; sleep %[7]d; done; "+
-			"echo 'fakeintake is not healthy:' >&2; docker logs --tail 50 %[2]s >&2; exit 1",
+			"echo 'fakeintake is not healthy:' >&2; docker logs --tail 50 %[2]s >&2; docker rm --force %[2]s >/dev/null 2>&1; exit 1",
 		readAPIKey, hostContainerName, shellescape.QuoteCommand(runArgs), int(hostHealthTimeout.Seconds()),
 		int(hostHealthCheckTimeout.Seconds()), shellescape.Quote(healthURL), int(sleepInterval.Seconds()))
 	// The delete succeeds if the container is already gone, for example when a destroy is retried after the

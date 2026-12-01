@@ -53,6 +53,9 @@ func TestHostDockerCommands(t *testing.T) {
 				assert.NotContains(t, create, "DD_API_KEY")
 				assert.NotContains(t, create, "--dddev-forward")
 			}
+			// A failed create removes the container, since Pulumi doesn't run the delete of a failed create.
+			assert.Contains(t, create, "docker logs --tail 50 fakeintake >&2; docker rm --force fakeintake >/dev/null 2>&1; exit 1")
+			assert.Contains(t, create, "|| { docker rm --force fakeintake >/dev/null 2>&1; exit 1; }")
 			assert.Contains(t, deleteCmd, "*'No such container'*)")
 
 			// Both commands must be valid POSIX shell.
