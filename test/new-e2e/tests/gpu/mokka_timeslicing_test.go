@@ -97,17 +97,6 @@ func (s *gpuMokkaTimeSlicingK8sSuite) TestTimeSlicedGPUMetrics() {
 	timeSliced := "gpu_sharing_mode:time-slicing"
 	fakeIntake := s.Env().FakeIntake.Client()
 
-	// The replica count describes the GPU, not its workloads: no pod tags.
-	s.EventuallyWithT(func(c *assert.CollectT) {
-		replicas, err := fakeIntake.FilterMetrics("gpu.device.sharing_replicas")
-		require.NoError(c, err)
-		value, ok := latestValueSince(replicas, since, func(tags []string) bool {
-			return slices.Contains(tags, timeSliced) && tagValue(tags, "pod_name") == ""
-		})
-		require.True(c, ok, "no gpu.device.sharing_replicas with %s and no pod tags since the pods started", timeSliced)
-		require.EqualValues(c, timeSlicingReplicas, value, "gpu.device.sharing_replicas")
-	}, 5*time.Minute, 10*time.Second, "gpu.device.sharing_replicas")
-
 	s.EventuallyWithT(func(c *assert.CollectT) {
 		used, err := fakeIntake.FilterMetrics("gpu.device.sharing_replicas_used")
 		require.NoError(c, err)
@@ -119,6 +108,25 @@ func (s *gpuMokkaTimeSlicingK8sSuite) TestTimeSlicedGPUMetrics() {
 			require.EqualValues(c, expected, value, "gpu.device.sharing_replicas_used of %s", podName)
 		}
 	}, 5*time.Minute, 10*time.Second, "gpu.device.sharing_replicas_used")
+
+	// The replica count describes the GPU, not its workloads: no pod tags. Checked after the pods'
+	// sharing_replicas_used arrived, so that a pod-tagged count sent with them can't be missed.
+	s.EventuallyWithT(func(c *assert.CollectT) {
+		replicas, err := fakeIntake.FilterMetrics("gpu.device.sharing_replicas")
+		require.NoError(c, err)
+		var podTagged [][]string
+		for _, metric := range replicas {
+			if tagValue(metric.GetTags(), "pod_name") != "" && hasPointSince(metric, since) {
+				podTagged = append(podTagged, metric.GetTags())
+			}
+		}
+		require.Empty(c, podTagged, "gpu.device.sharing_replicas must not carry pod tags")
+		value, ok := latestValueSince(replicas, since, func(tags []string) bool {
+			return slices.Contains(tags, timeSliced)
+		})
+		require.True(c, ok, "no gpu.device.sharing_replicas with %s since the pods started", timeSliced)
+		require.EqualValues(c, timeSlicingReplicas, value, "gpu.device.sharing_replicas")
+	}, 5*time.Minute, 10*time.Second, "gpu.device.sharing_replicas")
 
 	// The other GPU metrics of the pods carry the sharing mode too.
 	s.EventuallyWithT(func(c *assert.CollectT) {
