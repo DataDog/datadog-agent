@@ -8,8 +8,6 @@ package com_datadoghq_http
 import (
 	"bytes"
 	"context"
-	"crypto/ecdh"
-	"crypto/hpke"
 	"encoding/base64"
 	"errors"
 	"fmt"
@@ -35,15 +33,26 @@ const MaxRawResponseBodyBytes = 8 * 1024 * 1024
 // MaxRawRequestBodyBytes caps the request body, plain or secret.
 const MaxRawRequestBodyBytes = 8 * 1024 * 1024
 
-// RawResponseKeyType is the only key type encryptResponseTo accepts.
-const RawResponseKeyType = "hpke-p256-hkdf-sha256-aes256gcm"
+// rawAllowedRequestHeaders are the caller headers the runner forwards: the ones
+// MCP and OAuth clients send. Any other caller header is dropped.
+var rawAllowedRequestHeaders = map[string]bool{
+	"Accept":               true,
+	"Accept-Encoding":      true,
+	"Accept-Language":      true,
+	"Authorization":        true,
+	"Cache-Control":        true,
+	"Content-Type":         true,
+	"Dpop":                 true,
+	"If-None-Match":        true,
+	"Last-Event-Id":        true,
+	"Mcp-Protocol-Version": true,
+	"Mcp-Session-Id":       true,
+	"User-Agent":           true,
+}
 
-// rawResponseHPKEInfo separates response sealing from the per-task input
-// sealing in libs/encryptioncontext. The opening side must use the same bytes.
-var rawResponseHPKEInfo = []byte("dd-par-http-request-raw-response")
-
-// Hop-by-hop and transport headers are owned by the runner's own HTTP client.
-var rawStrippedRequestHeaders = map[string]bool{
+// rawStrippedConnectionHeaders are owned by the runner's own HTTP client and
+// never taken from a connection.
+var rawStrippedConnectionHeaders = map[string]bool{
 	"Connection":          true,
 	"Content-Length":      true,
 	"Host":                true,
@@ -69,12 +78,6 @@ var rawStrippedResponseHeaders = map[string]bool{
 type RawSecretInputs struct {
 	Headers    map[string][]string `json:"headers,omitempty"`
 	BodyBase64 string              `json:"bodyBase64,omitempty"`
-}
-
-// ResponseKey is a Datadog-held public key the response body is sealed to.
-type ResponseKey struct {
-	KeyType   string `json:"keyType"`
-	PublicKey string `json:"publicKey"`
 }
 
 // RawRequestHandler is a plain HTTP client through the runner: the body is sent
@@ -106,7 +109,7 @@ type RawRequestInputs struct {
 	RequestHeaders          []Header                            `json:"requestHeaders,omitempty"`
 	BodyBase64              string                              `json:"bodyBase64,omitempty"`
 	AllowExpiredCertificate *bool                               `json:"allowExpiredCertificate,omitempty"`
-	EncryptResponseTo       *ResponseKey                        `json:"encryptResponseTo,omitempty"`
+	EncryptResponseTo       *encryptioncontext.ResponseKey      `json:"encryptResponseTo,omitempty"`
 	EncryptionContext       encryptioncontext.EncryptionContext `json:"encryptionContext,omitempty"`
 	EncryptedCredentials    string                              `json:"encryptedCredentials,omitempty"`
 }
@@ -114,8 +117,7 @@ type RawRequestInputs struct {
 type RawRequestOutputs struct {
 	Status        int         `json:"status"`
 	Headers       http.Header `json:"headers"`
-	BodyBase64    string      `json:"bodyBase64,omitempty"`
-	EncryptedBody string      `json:"encryptedBody,omitempty"`
+	EncryptedBody string      `json:"encryptedBody"`
 	BodyTruncated bool        `json:"bodyTruncated,omitempty"`
 }
 
@@ -132,18 +134,22 @@ func (h *RawRequestHandler) Run(
 	if err != nil {
 		return nil, util.DefaultActionErrorWithDisplayError(err, err.Error())
 	}
+	// The response can carry tokens, so it never goes back unsealed.
+	if inputs.EncryptResponseTo == nil {
+		e := errors.New("encryptResponseTo is required")
+		return nil, util.DefaultActionErrorWithDisplayError(e, e.Error())
+	}
+	responseKey, err := encryptioncontext.ParseResponseKey(*inputs.EncryptResponseTo)
+	if err != nil {
+		e := fmt.Errorf("invalid encryptResponseTo: %w", err)
+		return nil, util.DefaultActionErrorWithDisplayError(e, e.Error())
+	}
 	inputHeaders := map[string][]string{}
 	for _, header := range inputs.RequestHeaders {
 		inputHeaders[header.Key] = append(inputHeaders[header.Key], header.Value...)
 	}
 	if inputs.EncryptedCredentials != "" {
 		if err := h.mergeSecretInputs(&inputs, inputHeaders); err != nil {
-			return nil, util.DefaultActionErrorWithDisplayError(err, err.Error())
-		}
-	}
-	var responseKey hpke.PublicKey
-	if inputs.EncryptResponseTo != nil {
-		if responseKey, err = parseResponseKey(*inputs.EncryptResponseTo); err != nil {
 			return nil, util.DefaultActionErrorWithDisplayError(err, err.Error())
 		}
 	}
@@ -204,15 +210,9 @@ func (h *RawRequestHandler) Run(
 		headers.Del(name)
 	}
 	output := &RawRequestOutputs{Status: resp.StatusCode, Headers: headers, BodyTruncated: truncated}
-	if responseKey == nil {
-		output.BodyBase64 = base64.StdEncoding.EncodeToString(respBody)
-		return output, nil
+	if output.EncryptedBody, err = encryptioncontext.SealResponse(responseKey, respBody); err != nil {
+		return nil, util.DefaultActionError(err)
 	}
-	sealed, err := hpke.Seal(responseKey, hpke.HKDFSHA256(), hpke.AES256GCM(), rawResponseHPKEInfo, respBody)
-	if err != nil {
-		return nil, util.DefaultActionError(fmt.Errorf("failed to encrypt response body: %w", err))
-	}
-	output.EncryptedBody = base64.StdEncoding.EncodeToString(sealed)
 	return output, nil
 }
 
@@ -250,21 +250,6 @@ func validateRawURL(inputs RawRequestInputs) (*url.URL, error) {
 		return nil, errors.New("url must not contain user info")
 	}
 	return parsed, nil
-}
-
-func parseResponseKey(key ResponseKey) (hpke.PublicKey, error) {
-	if key.KeyType != RawResponseKeyType {
-		return nil, fmt.Errorf("unsupported encryptResponseTo.keyType %q (expected %q)", key.KeyType, RawResponseKeyType)
-	}
-	raw, err := base64.StdEncoding.DecodeString(key.PublicKey)
-	if err != nil {
-		return nil, errors.New("encryptResponseTo.publicKey is not valid base64")
-	}
-	publicKey, err := hpke.DHKEM(ecdh.P256()).NewPublicKey(raw)
-	if err != nil {
-		return nil, errors.New("encryptResponseTo.publicKey is not a valid P-256 public key")
-	}
-	return publicKey, nil
 }
 
 // connectionHeadersFor returns the connection's headers only when the target is
@@ -351,7 +336,7 @@ func setRawRequestHeaders(
 ) error {
 	for name, values := range inputHeaders {
 		canonical := textproto.CanonicalMIMEHeaderKey(name)
-		if rawStrippedRequestHeaders[canonical] {
+		if !rawAllowedRequestHeaders[canonical] {
 			continue
 		}
 		for _, value := range values {
@@ -362,7 +347,7 @@ func setRawRequestHeaders(
 		return errors.New("both the request and the connection set Authorization")
 	}
 	for name, values := range connectionHeaders {
-		if rawStrippedRequestHeaders[textproto.CanonicalMIMEHeaderKey(name)] {
+		if rawStrippedConnectionHeaders[textproto.CanonicalMIMEHeaderKey(name)] {
 			continue
 		}
 		req.Header[name] = values

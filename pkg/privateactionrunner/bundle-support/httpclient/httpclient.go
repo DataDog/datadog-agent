@@ -28,7 +28,9 @@ type RunnerHttpClient struct{}
 
 type RunnerHttpClientConfig struct {
 	MaxRedirect int
-	// DisableRedirects returns 3xx responses to the caller instead of following them.
+	// DisableRedirects returns 3xx responses to the caller instead of following
+	// them. MaxRedirect can't express it: 0 keeps http.Client's default of 10
+	// redirects, and a positive value fails the request instead of returning the 3xx.
 	DisableRedirects   bool
 	Transport          *RunnerHttpTransportConfig
 	AllowIMDSEndpoints bool

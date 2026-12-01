@@ -29,18 +29,33 @@ import (
 	"github.com/DataDog/datadog-agent/pkg/privateactionrunner/types"
 )
 
-func runRawRequest(t *testing.T, servers []*httptest.Server, inputs map[string]interface{}, credential *privateconnection.PrivateCredentials) (*RawRequestOutputs, error) {
+// rawResult is a rawRequest output with its sealed body opened.
+type rawResult struct {
+	*RawRequestOutputs
+	Body string
+}
+
+func runRawRequest(t *testing.T, servers []*httptest.Server, inputs map[string]interface{}, credential *privateconnection.PrivateCredentials) (*rawResult, error) {
 	t.Helper()
 	return runRawRequestWithStore(t, servers, inputs, credential, encryptioncontext.NewStore())
 }
 
-func runRawRequestWithStore(t *testing.T, servers []*httptest.Server, inputs map[string]interface{}, credential *privateconnection.PrivateCredentials, store *encryptioncontext.Store) (*RawRequestOutputs, error) {
+// runRawRequestWithStore seals every response to a fresh key, unless the inputs
+// set encryptResponseTo themselves, and opens it.
+func runRawRequestWithStore(t *testing.T, servers []*httptest.Server, inputs map[string]interface{}, credential *privateconnection.PrivateCredentials, store *encryptioncontext.Store) (*rawResult, error) {
 	t.Helper()
 	var hosts []string
 	for _, server := range servers {
 		target, err := url.Parse(server.URL)
 		require.NoError(t, err)
 		hosts = append(hosts, target.Hostname())
+	}
+	var privateKey hpke.PrivateKey
+	if _, set := inputs["encryptResponseTo"]; !set {
+		var err error
+		privateKey, err = hpke.DHKEM(ecdh.P256()).GenerateKey()
+		require.NoError(t, err)
+		inputs["encryptResponseTo"] = responseKeyInput(privateKey)
 	}
 	task := &types.Task{}
 	task.Data.Attributes = &types.Attributes{
@@ -53,7 +68,27 @@ func runRawRequestWithStore(t *testing.T, servers []*httptest.Server, inputs map
 	if err != nil {
 		return nil, err
 	}
-	return output.(*RawRequestOutputs), nil
+	result := &rawResult{RawRequestOutputs: output.(*RawRequestOutputs)}
+	if privateKey != nil {
+		result.Body = openResponse(t, privateKey, result.EncryptedBody)
+	}
+	return result, nil
+}
+
+func responseKeyInput(privateKey hpke.PrivateKey) map[string]interface{} {
+	return map[string]interface{}{
+		"keyType":   encryptioncontext.KeyTypeHPKE,
+		"publicKey": base64.StdEncoding.EncodeToString(privateKey.PublicKey().Bytes()),
+	}
+}
+
+func openResponse(t *testing.T, privateKey hpke.PrivateKey, encryptedBody string) string {
+	t.Helper()
+	sealed, err := base64.StdEncoding.DecodeString(encryptedBody)
+	require.NoError(t, err)
+	opened, err := hpke.Open(privateKey, hpke.HKDFSHA256(), hpke.AES256GCM(), []byte("dd-par-http-request-raw-response"), sealed)
+	require.NoError(t, err)
+	return string(opened)
 }
 
 func rawInputs(inputs map[string]interface{}) map[string]interface{} {
@@ -73,13 +108,6 @@ func rawInputs(inputs map[string]interface{}) map[string]interface{} {
 		}
 	}
 	return out
-}
-
-func decodeRawBody(t *testing.T, output *RawRequestOutputs) string {
-	t.Helper()
-	body, err := base64.StdEncoding.DecodeString(output.BodyBase64)
-	require.NoError(t, err)
-	return string(body)
 }
 
 func tokenConnection(baseURL string, headers ...privateconnection.PrivateCredentialsToken) *privateconnection.PrivateCredentials {
@@ -105,7 +133,7 @@ func TestRawRequestReturnsUnauthorizedChallenge(t *testing.T) {
 	assert.Equal(t, http.StatusUnauthorized, output.Status)
 	assert.Equal(t, challenge, output.Headers.Get("WWW-Authenticate"))
 	assert.Empty(t, output.Headers.Get("Set-Cookie"))
-	assert.JSONEq(t, `{"error":"invalid_token"}`, decodeRawBody(t, output))
+	assert.JSONEq(t, `{"error":"invalid_token"}`, output.Body)
 }
 
 func TestRawRequestSendsBodyVerbatim(t *testing.T) {
@@ -136,7 +164,7 @@ func TestRawRequestSendsBodyVerbatim(t *testing.T) {
 	assert.Equal(t, "application/x-www-form-urlencoded", gotContentType)
 	assert.Equal(t, "sec-value", gotSecHeader)
 	assert.Empty(t, gotCookie)
-	assert.JSONEq(t, `{"access_token":"at","token_type":"Bearer"}`, decodeRawBody(t, output))
+	assert.JSONEq(t, `{"access_token":"at","token_type":"Bearer"}`, output.Body)
 }
 
 func TestRawRequestDoesNotFollowRedirects(t *testing.T) {
@@ -187,13 +215,13 @@ func TestRawRequestKeepsResponseEncoding(t *testing.T) {
 	require.NoError(t, err)
 	assert.Empty(t, acceptEncoding)
 	assert.Equal(t, "gzip", output.Headers.Get("Content-Encoding"))
-	assert.Equal(t, compressed.String(), decodeRawBody(t, output))
+	assert.Equal(t, compressed.String(), output.Body)
 }
 
 func TestRawRequestScopesConnectionHeadersToTheirHost(t *testing.T) {
 	var mcpAuthorization, mcpProbe, idpAuthorization string
 	mcp := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
-		mcpAuthorization, mcpProbe = r.Header.Get("Authorization"), r.Header.Get("X-Probe")
+		mcpAuthorization, mcpProbe = r.Header.Get("Authorization"), r.Header.Get("Accept")
 	}))
 	defer mcp.Close()
 	idp := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
@@ -206,7 +234,7 @@ func TestRawRequestScopesConnectionHeadersToTheirHost(t *testing.T) {
 	_, err := runRawRequest(t, servers, map[string]interface{}{
 		"method":  "POST",
 		"url":     mcp.URL + "/mcp",
-		"headers": map[string]interface{}{"X-Probe": []string{"{{ root_tokens.token }}"}},
+		"headers": map[string]interface{}{"Accept": []string{"{{ root_tokens.token }}"}},
 	}, credential)
 	require.NoError(t, err)
 	assert.Equal(t, "Bearer runner-secret", mcpAuthorization)
@@ -216,6 +244,28 @@ func TestRawRequestScopesConnectionHeadersToTheirHost(t *testing.T) {
 	_, err = runRawRequest(t, servers, map[string]interface{}{"method": "POST", "url": idp.URL + "/token"}, credential)
 	require.NoError(t, err)
 	assert.Empty(t, idpAuthorization)
+}
+
+func TestRawRequestForwardsOnlyAllowedCallerHeaders(t *testing.T) {
+	var got http.Header
+	server := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) { got = r.Header.Clone() }))
+	defer server.Close()
+
+	_, err := runRawRequest(t, []*httptest.Server{server}, map[string]interface{}{
+		"method": "POST",
+		"url":    server.URL + "/mcp",
+		"headers": map[string]interface{}{
+			"Mcp-Session-Id":       []string{"session-1"},
+			"mcp-protocol-version": []string{"2025-06-18"},
+			"X-Forwarded-For":      []string{"10.0.0.1"},
+			"X-Custom":             []string{"dropped"},
+		},
+	}, nil)
+	require.NoError(t, err)
+	assert.Equal(t, "session-1", got.Get("Mcp-Session-Id"))
+	assert.Equal(t, "2025-06-18", got.Get("Mcp-Protocol-Version"))
+	assert.Empty(t, got.Get("X-Forwarded-For"))
+	assert.Empty(t, got.Get("X-Custom"))
 }
 
 func TestRawRequestDropsRunnerOwnedConnectionHeaders(t *testing.T) {
@@ -304,21 +354,26 @@ func TestRawRequestEncryptsResponseBody(t *testing.T) {
 	require.NoError(t, err)
 
 	output, err := runRawRequest(t, []*httptest.Server{server}, map[string]interface{}{
-		"method": "POST",
-		"url":    server.URL + "/token",
-		"encryptResponseTo": map[string]interface{}{
-			"keyType":   RawResponseKeyType,
-			"publicKey": base64.StdEncoding.EncodeToString(privateKey.PublicKey().Bytes()),
-		},
+		"method":            "POST",
+		"url":               server.URL + "/token",
+		"encryptResponseTo": responseKeyInput(privateKey),
 	}, nil)
 	require.NoError(t, err)
-	assert.Empty(t, output.BodyBase64)
 	sealed, err := base64.StdEncoding.DecodeString(output.EncryptedBody)
 	require.NoError(t, err)
 	assert.NotContains(t, string(sealed), "refresh_token")
-	opened, err := hpke.Open(privateKey, hpke.HKDFSHA256(), hpke.AES256GCM(), rawResponseHPKEInfo, sealed)
-	require.NoError(t, err)
-	assert.Equal(t, tokenResponse, string(opened))
+	assert.Equal(t, tokenResponse, openResponse(t, privateKey, output.EncryptedBody))
+}
+
+// A response can carry tokens, so rawRequest never returns one unsealed.
+func TestRawRequestRequiresEncryptResponseTo(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
+		t.Error("no request expected")
+	}))
+	defer server.Close()
+
+	_, err := runRawRequest(t, []*httptest.Server{server}, map[string]interface{}{"method": "GET", "url": server.URL, "encryptResponseTo": nil}, nil)
+	require.ErrorContains(t, err, "encryptResponseTo is required")
 }
 
 func TestRawRequestDecryptsSecretInputs(t *testing.T) {
@@ -368,7 +423,7 @@ func TestRawRequestTruncatesLargeResponses(t *testing.T) {
 	output, err := runRawRequest(t, []*httptest.Server{server}, map[string]interface{}{"method": "GET", "url": server.URL}, nil)
 	require.NoError(t, err)
 	assert.True(t, output.BodyTruncated)
-	assert.Len(t, decodeRawBody(t, output), MaxRawResponseBodyBytes)
+	assert.Len(t, output.Body, MaxRawResponseBodyBytes)
 }
 
 func TestRawRequestRejectsInvalidInputs(t *testing.T) {
@@ -382,7 +437,7 @@ func TestRawRequestRejectsInvalidInputs(t *testing.T) {
 		"user info": {"method": "GET", "url": "https://user:pass@mcp.internal/"},
 		"body":      {"method": "POST", "url": server.URL, "bodyBase64": "%%%"},
 		"key type":  {"method": "GET", "url": server.URL, "encryptResponseTo": map[string]interface{}{"keyType": "rsa", "publicKey": "AA=="}},
-		"key bytes": {"method": "GET", "url": server.URL, "encryptResponseTo": map[string]interface{}{"keyType": RawResponseKeyType, "publicKey": "AA=="}},
+		"key bytes": {"method": "GET", "url": server.URL, "encryptResponseTo": map[string]interface{}{"keyType": encryptioncontext.KeyTypeHPKE, "publicKey": "AA=="}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			_, err := runRawRequest(t, []*httptest.Server{server}, inputs, nil)
