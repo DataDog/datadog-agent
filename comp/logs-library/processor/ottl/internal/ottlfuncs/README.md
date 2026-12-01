@@ -15,6 +15,13 @@ does not remove those dependencies. This package copies only the required
 factories and `regex_helpers.go`, leaving the OTTL parser and typed getters in
 the upstream module.
 
+`agent_mask_args.go` is Agent-only and not an upstream copy. It gives the
+setup-time masking checks typed access to the copies' unexported argument
+structs, so an upstream rename fails to compile instead of failing at runtime.
+It also reports whether a replace editor sets its optional function or format
+argument, which setup rejects. Keep it in sync when recopying `func_set.go`,
+`func_replace_pattern.go` or `func_replace_match.go`.
+
 ## Updating
 
 When changing the OTTL dependency version:

@@ -84,8 +84,17 @@ IDs larger than 2^53. Reading an integer outside that range directly produces an
 evaluation error, so IDs are never silently rounded. Inside an object or list that
 is read as a whole (for example `IsMap`, `Len`, or `String` on a parent), such an
 integer reads as a double instead, so an unrelated field cannot make a type check
-fail. Masking a different field preserves that integer's original token.
-Duplicate keys use the last value; shadowed values are ignored.
+fail. Masking a different field preserves that integer's original token. The
+same applies to doubles: a number beyond the double range is an evaluation error
+when read directly, and reads as positive or negative infinity inside a parent.
+
+Rules evaluate invalid UTF-8 bytes in a record as U+FFFD, as the encoder
+replaces them before sending. Only evaluation and edited output see the
+replacement: `body` and a message that nothing rewrites keep their original
+bytes, while a record that a JSON field mask rewrites is written with U+FFFD in
+place of the invalid bytes. An unpaired surrogate escape such as `\ud800` is an
+evaluation error, because decoding it could merge distinct keys. Duplicate keys
+use the last value; shadowed values are ignored.
 
 The registered converters are `IsMatch`, `HasPrefix`, `HasSuffix`, `IsString`,
 `IsInt`, `IsDouble`, `IsBool`, `IsMap`, `IsList`, `Len`, `Int`, `Double`, and
@@ -121,23 +130,46 @@ The supported masking editors are:
 - `set(target, value)` assigns a string, integer, finite double, boolean, or JSON
   null. Body assignments require a string.
 
+For `replace_pattern` and `replace_match`, `replacement` must be a string literal.
+
 Statements support optional `where` conditions using the same paths and
 converters as filters. Fields inside existing objects and array elements can be
 masked; `set` can also add a final object field. Parent objects and array indexes
 must already exist. Assigning objects or arrays is unsupported.
 
+**Setup rejects writes that can never succeed.** A rule fails to compile if its
+target is the whole `attributes` object, an integer as the first `attributes`
+key (the root is an object), or a negative literal array index; if `set` assigns
+a literal that the target cannot store (a non-string to `body`, or an object,
+list, or non-finite number to a JSON field); if `replace_pattern` or
+`replace_match` uses a non-literal replacement; or if either one sets the
+optional function or replacement-format argument that upstream OTTL accepts
+(for example `replace_pattern(body, "a", "x", Len)`), which the Agent does not
+support. Reading `attributes` as a whole, for example `IsMap(attributes)`,
+remains valid. Checks that depend on the record, such as a missing parent or an
+array index past the end, are runtime errors.
+
 **Masking errors drop the message.** This follows the original OTTL masking rule
 and differs from filtering's pass-through behavior. Errors include malformed
-JSON when a JSON field is accessed, invalid parent types or array indexes, and
-unsupported assignment types. Missing/non-string targets for `replace_pattern`
-or `replace_match` are no-ops, following upstream OTTL behavior. A false `where`
+JSON (including unpaired surrogate escapes) when a JSON field is accessed, a
+directly read number outside the double range, invalid parent types or array indexes, and
+unsupported computed assignment types. Missing or non-string targets for
+`replace_pattern` and `replace_match` are no-ops. A false `where`
 condition leaves the message unchanged. Body-only statements can mask plain text
 without parsing it as JSON.
 
-Executed JSON masking statements normalize duplicate object keys to their last
-value, including when the selected field needs no replacement. Shadowed copies
-are omitted from output. Untouched integer tokens retain their precision,
-including values larger than the OTTL `int64` range.
+One exception to a false `where` leaving the message unchanged: a statement that
+targets a JSON field normalizes duplicate object keys to their last value
+whenever the record parsed as JSON, even if the `where` condition is false or
+the selected field needs no replacement. A condition reads the last value, so
+without this a shadowed copy of a secret would survive behind it. With
+`{"password":"hunter2","password":null}`, the statement
+`set(attributes["password"], "***") where IsString(attributes["password"])`
+does not run, and the output is still `{"password":null}`. Shadowed copies are
+omitted from output. Body-only statements never normalize, even if an earlier
+rule parsed the record, and a field statement whose `where` only reads `body`
+leaves a record that nothing parsed untouched. Untouched integer tokens retain
+their precision, including values larger than the OTTL `int64` range.
 
 ## Processing behavior
 
@@ -154,6 +186,33 @@ Messages retain their original bytes when no edit or duplicate-key normalization
 is needed. Changed JSON may be compacted and have normalized escaping. The
 [benchmark notes](../../how-to/test/log-processing-ottl.md) describe the
 implementation and performance measurements.
+
+### Mixing regex and OTTL rules
+
+Global rules run first, then the source's rules. Each list runs top to bottom,
+regex and OTTL rules interleaved as written, and the first rule that drops a
+message stops processing. Every rule sees the current content, including edits
+made by earlier rules of either kind. Keep these interactions in mind:
+
+- **An OTTL edit can change the bytes a later regex sees.** When an OTTL mask
+  changes a JSON field, the whole object is written out again: whitespace is
+  compacted and escapes are normalized. A later regex written for the original
+  layout, such as `"password" : "[^"]*"`, can stop matching, so the value it was
+  meant to mask is sent unmasked. Put regex masks before OTTL masks, or mask
+  JSON fields with OTTL (`set(attributes["password"], "***")`), which does not
+  depend on layout.
+- **A regex mask can turn JSON into non-JSON.** A placeholder such as
+  `token=[MASKED]` replacing `"token":"abc"` makes later OTTL field access fail:
+  a later OTTL filter keeps the message, and a later OTTL mask drops it. On JSON
+  logs, prefer `replace_pattern(attributes["token"], ...)` to whole-message
+  regex, or keep placeholders valid JSON (`"token":"[MASKED]"`).
+- **Masks change what later filters see.** A filter placed after a mask
+  compares against the masked value. Filter first if the decision depends on
+  the original value.
+- **An OTTL `include_at_match` is not a strict allowlist.** A message that can't
+  be evaluated, such as plain text, is kept, because filter errors pass the
+  message through. Use a regex `include_at_match` when non-JSON input must be
+  dropped.
 
 ### Validation and compilation
 

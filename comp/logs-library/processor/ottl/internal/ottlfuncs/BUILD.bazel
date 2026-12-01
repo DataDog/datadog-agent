@@ -3,6 +3,7 @@ load("@rules_go//go:def.bzl", "go_library")
 go_library(
     name = "ottlfuncs",
     srcs = [
+        "agent_mask_args.go",
         "doc.go",
         "func_double.go",
         "func_has_prefix.go",
