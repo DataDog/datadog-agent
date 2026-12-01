@@ -79,7 +79,7 @@ errors that are then immediately dereferenced.
 
 ### Testing: avoid time-dependent tests
 Newly added direct `time.Sleep` calls in `*_test.go` are checked mechanically by
-`dda inv linter.ast-grep` (`lint_ast_grep`, with monotone legacy ceilings in
+`dda inv linter.ast-grep` (`lint_ast_grep`, with per-file legacy ceilings in
 `internal/tools/ast-grep/allowlists/no-test-time-sleep.json`). Still flag
 ticker-based waits, helper-hidden sleeps, or sleeps via aliased/dot `time`
 imports or function values (e.g. `f := time.Sleep`) in tests. These are a
