@@ -69,10 +69,6 @@ type RunParams struct {
 
 	// withoutCSIDriver skips the Datadog CSI driver deployed with the operator DatadogAgent. See WithoutCSIDriver.
 	withoutCSIDriver bool
-
-	// kubernetesResourcesDeletedWithVM skips the deletion of the Kubernetes resources through the API when the
-	// VM is deleted. See WithKubernetesResourcesDeletedWithVM.
-	kubernetesResourcesDeletedWithVM bool
 }
 
 type RunOption = func(*RunParams) error
@@ -310,24 +306,4 @@ func WithoutVPA() RunOption {
 // DatadogAgent of WithOperatorDDAOptions.
 func WithoutCSIDriver() RunOption {
 	return func(p *RunParams) error { p.withoutCSIDriver = true; return nil }
-}
-
-// WithKubernetesResourcesDeletedWithVM makes the stack destroy skip the deletion of the Kubernetes resources through
-// the API: they go away with the VM and the kind cluster on it. It saves the time it takes to delete them one by one,
-// including the CRDs, which wait for their custom resources to be deleted.
-//
-// It applies to every Kubernetes resource registered in the Pulumi program after RunWithEnv starts, including those
-// of WithWorkloadApp, WithPreAgentWorkloadApp and WithAgentDependentWorkloadApp, by marking them deleted with the VM
-// (pulumi.DeletedWith). A resource removed from the program while the VM stays, for example by UpdateEnv, is still
-// deleted through the API. The VM replaces the DeletedWith the resources set themselves, such as the Kubernetes
-// provider: if UpdateEnv replaces the provider while the VM stays, its resources are deleted through the API instead
-// of being skipped.
-//
-// It can't reach the children of multi-language components, which the Kubernetes provider registers itself, such as
-// those of helm/v4.Chart, kustomize/v2.Directory and yaml/v2.ConfigGroup: they are still deleted through the API.
-// Prefer helm/v3.Release, kustomize.Directory and yaml.ConfigGroup, whose resources the program registers.
-// Don't use it if the Pulumi program also creates Kubernetes resources in another cluster: they would no longer be
-// deleted either.
-func WithKubernetesResourcesDeletedWithVM() RunOption {
-	return func(p *RunParams) error { p.kubernetesResourcesDeletedWithVM = true; return nil }
 }

@@ -5,7 +5,6 @@ go_library(
     name = "kubernetes",
     srcs = [
         "component.go",
-        "deleted_with.go",
         "generate.go",
         "kind.go",
         "kind_versions.go",
@@ -41,16 +40,10 @@ go_library(
 dd_agent_go_test(
     name = "kubernetes_test",
     srcs = [
-        "deleted_with_test.go",
         "kind_test.go",
     ],
     embed = [":kubernetes"],
     deps = [
-        "@com_github_pulumi_pulumi_kubernetes_sdk_v4//go/kubernetes",
-        "@com_github_pulumi_pulumi_kubernetes_sdk_v4//go/kubernetes/core/v1:core",
-        "@com_github_pulumi_pulumi_kubernetes_sdk_v4//go/kubernetes/meta/v1:meta",
-        "@com_github_pulumi_pulumi_sdk_v3//go/common/resource",
-        "@com_github_pulumi_pulumi_sdk_v3//go/pulumi",
         "@com_github_stretchr_testify//assert",
         "@com_github_stretchr_testify//require",
         "@in_yaml_go_yaml_v3//:yaml",

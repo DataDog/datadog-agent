@@ -237,11 +237,13 @@ When that's not enough, common advanced patterns:
   `WithFakeintakeOnHost()` runs the fakeintake as a container on the kind VM instead
   of on ECS Fargate (minutes off the stack up and destroy; dddev forwarding is off
   by default there, as the test provisioners create VMs without internet access); `WithoutVPA()` and
-  `WithoutCSIDriver()` skip components a suite doesn't use; and
-  `WithKubernetesResourcesDeletedWithVM()` marks every Kubernetes resource
-  `pulumi.DeletedWith` the VM through a stack transformation, so the destroy doesn't
-  delete them one by one. A `DeletedWith` can't be injected with
-  `RegisterResourceTransform`: the Go SDK drops it from engine-side transforms.
+  `WithoutCSIDriver()` skip components a suite doesn't use.
+- **Fast destroys with `DeletedWith`** — give every resource a component creates
+  `pulumi.DeletedWith`: the Kubernetes provider for Kubernetes resources, the host
+  for remote commands (`RemoteRunner` already sets it). The destroy then skips
+  their deletes, as they go away with the cluster or the VM; the engine passes it
+  down to the children of a component. Do the same in workload apps
+  (`WithWorkloadApp` and the like), which the scenario can't do for them.
 - **`kindvm.WithPreAgentWorkloadApp(app)`** — deploy Kubernetes resources such
   as CRDs before the Agent. Use it when Agent startup discovery must observe the
   resource; it cannot be combined with a standalone OTel Agent deployment.

@@ -31,7 +31,6 @@ import (
 	"github.com/DataDog/datadog-agent/test/e2e-framework/components/datadog/operatorparams"
 	"github.com/DataDog/datadog-agent/test/e2e-framework/components/docker"
 	kubeComp "github.com/DataDog/datadog-agent/test/e2e-framework/components/kubernetes"
-	"github.com/DataDog/datadog-agent/test/e2e-framework/components/remote"
 
 	"github.com/DataDog/datadog-agent/test/e2e-framework/components/kubernetes/argorollouts"
 	"github.com/DataDog/datadog-agent/test/e2e-framework/components/kubernetes/cilium"
@@ -87,22 +86,6 @@ func RunWithEnv(ctx *pulumi.Context, awsEnv resAws.Environment, env outputs.Kube
 		return errors.New("WithoutVPA can't be combined with WithDeployTestWorkload and Agent options: the nginx and redis test workloads create VerticalPodAutoscalers")
 	}
 
-	// The VM, set once created.
-	var host *remote.Host
-	if params.kubernetesResourcesDeletedWithVM {
-		// Terminating the VM deletes the kind cluster and everything in it. Registered before any resource, so that
-		// every resource inherits it, including the children of the Kubernetes provider.
-		err := ctx.RegisterStackTransformation(kubeComp.DeletedWithTransformation(func() pulumi.Resource {
-			if host == nil {
-				return nil
-			}
-			return host
-		}))
-		if err != nil {
-			return err
-		}
-	}
-
 	var err error
 	var fakeIntake *fakeintakeComp.Fakeintake
 	if params.fakeintakeOptions != nil && !params.fakeintakeOnHost {
@@ -120,7 +103,7 @@ func RunWithEnv(ctx *pulumi.Context, awsEnv resAws.Environment, env outputs.Kube
 		env.DisableFakeIntake()
 	}
 
-	host, err = ec2.NewVM(awsEnv, params.Name, params.vmOptions...)
+	host, err := ec2.NewVM(awsEnv, params.Name, params.vmOptions...)
 	if err != nil {
 		return err
 	}
@@ -188,7 +171,7 @@ func RunWithEnv(ctx *pulumi.Context, awsEnv resAws.Environment, env outputs.Kube
 			return err
 		}
 
-		_, err = cilium.NewHelmInstallation(&awsEnv, kindCluster, ciliumParams, pulumi.Provider(kubeProvider))
+		_, err = cilium.NewHelmInstallation(&awsEnv, kindCluster, ciliumParams, pulumi.Provider(kubeProvider), pulumi.DeletedWith(kubeProvider))
 		if err != nil {
 			return err
 		}
