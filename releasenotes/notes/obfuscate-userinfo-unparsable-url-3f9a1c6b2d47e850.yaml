@@ -1,0 +1,6 @@
+---
+fixes:
+  - |
+    APM: Fix an issue where the userinfo of an ``http.url`` was kept when the
+    URL could not be parsed, for example with an invalid port or a bad
+    percent escape. The userinfo is now removed in that case too.

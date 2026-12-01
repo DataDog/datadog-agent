@@ -14,10 +14,36 @@ import (
 func obfuscateUserInfo(val string) string {
 	u, err := url.Parse(val)
 	if err != nil {
-		return val
+		return stripUserInfo(val)
 	}
 	u.User = nil
 	return u.String()
+}
+
+// stripUserInfo removes the userinfo from val without parsing it, for strings
+// that url.Parse rejects (for example an invalid port or a bad percent escape).
+// The rest of the string is returned unchanged.
+func stripUserInfo(val string) string {
+	start := strings.Index(val, "//")
+	if start < 0 {
+		return val
+	}
+	// Only a scheme (or nothing) may precede the "//", otherwise it is
+	// part of a path or query and there is no authority.
+	if pre := val[:start]; pre != "" && (!strings.HasSuffix(pre, ":") || strings.ContainsAny(pre, "/?#")) {
+		return val
+	}
+	start += 2
+	rest := val[start:]
+	end := strings.IndexAny(rest, "/?#")
+	if end < 0 {
+		end = len(rest)
+	}
+	at := strings.LastIndexByte(rest[:end], '@')
+	if at < 0 {
+		return val
+	}
+	return val[:start] + rest[at+1:]
 }
 
 // ObfuscateURLString obfuscates the given URL. It must be a valid URL.

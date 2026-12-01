@@ -160,6 +160,32 @@ func TestObfuscateHTTP(t *testing.T) {
 	})
 }
 
+func TestObfuscateHTTPUnparsableUserInfo(t *testing.T) {
+	for ti, tt := range []inOutTest{
+		{in: "http://user:pass@foo.com:badport/p", out: "http://foo.com:badport/p"},
+		{in: "http://user:pass@foo.com/%zz", out: "http://foo.com/%zz"},
+		{in: "http://user:pass@foo.com:badport", out: "http://foo.com:badport"},
+		{in: "http://user:pass@foo.com:badport?q=1#f", out: "http://foo.com:badport?q=1#f"},
+		{in: "http://us@er:pa@ss@foo.com:badport/p", out: "http://foo.com:badport/p"},
+		{in: "http://user:pass@[::1]:badport/p", out: "http://[::1]:badport/p"},
+		{in: "http://user:pass@[::1]/%zz", out: "http://[::1]/%zz"},
+		{in: "//user:pass@foo.com:badport/p", out: "//foo.com:badport/p"},
+		{in: "http://foo.com:badport/a@b", out: "http://foo.com:badport/a@b"},
+		{in: "http://foo.com:badport?email=a@b.com", out: "http://foo.com:badport?email=a@b.com"},
+		{in: "http://foo.com:badport#a@b", out: "http://foo.com:badport#a@b"},
+		{in: "http://foo.com:badport/p", out: "http://foo.com:badport/p"},
+		{in: "http://foo.com/%zz", out: "http://foo.com/%zz"},
+		{in: "http://foo.com/p?next=http://u:p@bar.com/%zz", out: "http://foo.com/p?next=http://u:p@bar.com/%zz"},
+	} {
+		t.Run(strconv.Itoa(ti), testHTTPObfuscation(&tt, nil))
+	}
+
+	t.Run("optionsStillRedact", func(t *testing.T) {
+		conf := &Config{HTTP: HTTPConfig{RemoveQueryString: true}}
+		testHTTPObfuscation(&inOutTest{in: "http://user:pass@foo.com:badport/p", out: "?"}, conf)(t)
+	})
+}
+
 // testHTTPObfuscation tests that the given input results in the given output using the passed configuration.
 func testHTTPObfuscation(tt *inOutTest, conf *Config) func(t *testing.T) {
 	return func(t *testing.T) {
