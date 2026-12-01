@@ -225,7 +225,10 @@ int BPF_BYPASSABLE_KPROBE(kprobe__tcp_done, struct sock *sk) {
         // read the pid before deleting: preallocated elements are reused without an RCU grace
         // period, so this narrows (but doesn't close) the race with a concurrent delete
         t.pid = GET_USER_MODE_PID(failed_conn_pid->pid_tgid);
-        bpf_map_delete_elem(&tcp_ongoing_connect_pid, &skp_conn);
+        // a concurrent tcp_close that deleted the entry first reports the failure
+        if (bpf_map_delete_elem(&tcp_ongoing_connect_pid, &skp_conn) != 0) {
+            return 0;
+        }
     } else {
         increment_telemetry_count(tcp_done_missing_pid);
         return 0;
@@ -264,9 +267,15 @@ int BPF_BYPASSABLE_KPROBE(kprobe__tcp_close, struct sock *sk) {
     skp_conn_tuple_t skp_conn = {.sk = sk, .tup = t};
     skp_conn.tup.pid = 0;
 
-    bpf_map_delete_elem(&tcp_ongoing_connect_pid, &skp_conn);
-
-    handle_tcp_failure(sk, &t);
+    bool owned = bpf_map_delete_elem(&tcp_ongoing_connect_pid, &skp_conn) == 0;
+    // When tcp_done has already flushed the connection (e.g. a reset processed before
+    // the close), sk_err still holds its failure. Recording it again would leave a
+    // tcp_stats entry with no conn_stats, which cleanup_conn flushes as a second, empty
+    // connection with no direction. A connection still tracked here has either its
+    // tcp_ongoing_connect_pid entry or its conn_stats.
+    if (owned || bpf_map_lookup_elem(&conn_stats, &t) != NULL) {
+        handle_tcp_failure(sk, &t);
+    }
 
     if (cleanup_conn(ctx, &t, sk) == 0) {
         increment_telemetry_count(tcp_close_connection_flush);
