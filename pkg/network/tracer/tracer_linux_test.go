@@ -2874,13 +2874,11 @@ func (s *TracerSuite) TestTCPFailureServerSideResetUnread() {
 	// tcp_close wouldn't see the failure at all.
 	require.NoError(t, server.Close())
 
-	// give tcp_close's flush time to arrive, polling as a client would
-	for range 10 {
-		time.Sleep(100 * time.Millisecond)
-		connections, cleanup := getConnections(t, tr)
-		records = append(records, network.FilterConnections(connections, isServerSide)...)
-		cleanup()
-	}
+	// tcp_close flushed synchronously in Close, and getConnections flushes the
+	// pending closed connections, so one poll collects anything it reported
+	connections, cleanup := getConnections(t, tr)
+	records = append(records, network.FilterConnections(connections, isServerSide)...)
+	cleanup()
 
 	// The SK tracer keeps reporting the reset socket, under the same cookie, until
 	// the server closes it, so count connections by cookie. A duplicate flush has
