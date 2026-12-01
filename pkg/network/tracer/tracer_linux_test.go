@@ -2555,6 +2555,42 @@ func (s *TracerSuite) TestBlockingReadCounts() {
 
 func (s *TracerSuite) TestPreexistingConnectionDirection() {
 	t := s.T()
+	// The kernel skips a tracer program, and counts it in the program's recursion_misses, when it
+	// can't run it: a kprobe program when its CPU is already running a BPF program, and an fentry or
+	// fexit program when an earlier run of the same program hasn't finished on that CPU. On a
+	// preemptible kernel (e.g. Ubuntu 26.04's 7.0, built with PREEMPT_LAZY) a task can be preempted
+	// inside fexit/tcp_sendmsg, and another task that sends on that CPU then goes uncounted. Any TCP
+	// traffic on the host can do this, and this test counts the bytes of a single send. When an
+	// attempt fails and the tracer's programs recorded misses, retry with a new connection and tracer.
+	// An attempt that fails without misses fails the test.
+	const attempts = 3
+	for attempt := 1; ; attempt++ {
+		failures := &failureRecorder{}
+		misses, ok := testPreexistingConnectionDirection(t, failures)
+		if ok {
+			return
+		}
+		if misses == 0 || attempt == attempts {
+			t.Errorf("attempt %d/%d failed, with %d tracer program recursion misses:\n%s", attempt, attempts, misses, strings.Join(failures.errors, "\n"))
+			t.FailNow()
+		}
+		t.Logf("attempt %d/%d failed, retrying: tracer programs recorded %d recursion misses, which can lose an update:\n%s", attempt, attempts, misses, strings.Join(failures.errors, "\n"))
+	}
+}
+
+// failureRecorder is an assert.TestingT that records failures instead of failing the test.
+type failureRecorder struct {
+	errors []string
+}
+
+func (f *failureRecorder) Errorf(format string, args ...interface{}) {
+	f.errors = append(f.errors, fmt.Sprintf(format, args...))
+}
+
+// testPreexistingConnectionDirection runs one attempt of TestPreexistingConnectionDirection, reporting
+// the connection checks to check. It returns whether they passed, and the recursion misses of the
+// tracer it started.
+func testPreexistingConnectionDirection(t *testing.T, check assert.TestingT) (misses uint64, ok bool) {
 	// Start the client and server before we enable the system probe to test that the tracer picks
 	// up the pre-existing connection
 	server := tracertestutil.NewTCPServer(func(c net.Conn) {
@@ -2581,7 +2617,9 @@ func (s *TracerSuite) TestPreexistingConnectionDirection() {
 	_, _ = r.ReadBytes(byte('\n'))
 
 	// Enable BPF-based system probe
-	tr := setupTracer(t, testConfig())
+	lastProgID := lastProgramID(t)
+	tr, stopTracer := setupStoppableTracer(t, testConfig())
+	defer stopTracer()
 	// Write more data so that the tracer will notice the connection
 	_, err = c.Write(genPayload(clientMessageSize))
 	require.NoError(t, err)
@@ -2591,7 +2629,7 @@ func (s *TracerSuite) TestPreexistingConnectionDirection() {
 	tracertestutil.GracefulCloseTCP(c)
 
 	var incoming, outgoing *network.ConnectionStats
-	require.EventuallyWithT(t, func(collect *assert.CollectT) {
+	ok = assert.EventuallyWithT(check, func(collect *assert.CollectT) {
 		connections, cleanup := getConnections(collect, tr)
 		defer cleanup()
 		newOutgoing, _ := findConnection(c.LocalAddr(), c.RemoteAddr(), connections)
@@ -2634,6 +2672,49 @@ func (s *TracerSuite) TestPreexistingConnectionDirection() {
 		assert.Equal(collect, network.INCOMING, incoming.Direction)
 	}, 3*time.Second, 100*time.Millisecond, "could not find connection incoming and outgoing connections")
 
+	return npmTracerRecursionMisses(t, lastProgID), ok
+}
+
+// lastProgramID returns the highest ID of the eBPF programs loaded now. Program IDs only increase,
+// so a program with a higher ID was loaded later.
+func lastProgramID(t *testing.T) ebpf.ProgramID {
+	var last, id ebpf.ProgramID
+	for {
+		var err error
+		id, err = ebpf.ProgramGetNextID(id)
+		if errors.Is(err, os.ErrNotExist) {
+			return last
+		}
+		require.NoError(t, err)
+		last = id
+	}
+}
+
+// npmTracerRecursionMisses returns the recursion misses of the network tracer programs that have an ID
+// above after and are still loaded.
+func npmTracerRecursionMisses(t *testing.T, after ebpf.ProgramID) uint64 {
+	var misses uint64
+	id := after
+	for {
+		var err error
+		id, err = ebpf.ProgramGetNextID(id)
+		if errors.Is(err, os.ErrNotExist) {
+			return misses
+		}
+		require.NoError(t, err)
+
+		if module, err := ddebpf.GetModuleFromProgID(uint32(id)); err != nil || module != "npm_tracer" {
+			continue
+		}
+		prog, err := ebpf.NewProgramFromID(id)
+		if err != nil {
+			continue // unloaded since
+		}
+		stats, err := prog.Stats()
+		prog.Close()
+		require.NoError(t, err)
+		misses += stats.RecursionMisses
+	}
 }
 
 func (s *TracerSuite) TestPreexistingEmptyIncomingConnectionDirection() {
