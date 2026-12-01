@@ -21,7 +21,7 @@ from tasks.libs.common.git import (
     check_clean_branch_state,
     check_uncommitted_changes,
 )
-from tasks.libs.common.utils import running_in_ci
+from tasks.libs.common.utils import retry_function, running_in_ci
 
 LICENSE_HEADER = """// Unless explicitly stated otherwise all files in this repository are licensed
 // under the Apache License Version 2.0.
@@ -226,7 +226,7 @@ def generate(ctx):
         print(f"Downloading {binary_url} to {binary_path}...")
 
         try:
-            urllib.request.urlretrieve(binary_url, binary_path)
+            retry_function("download {0}", max_retries=4)(urllib.request.urlretrieve)(binary_url, binary_path)
             os.chmod(binary_path, 0o755)
             print(f"Downloaded to {binary_path}")
         except Exception as e:

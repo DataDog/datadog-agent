@@ -270,7 +270,7 @@ func (c *Check) dataObservabilityContainers(ctx context.Context) (map[string]str
 	}
 	queryCtx, cancel := context.WithTimeout(ctx, c.config.QueryTimeoutDuration())
 	defer cancel()
-	if _, err := c.dataObservabilityConn.ExecContext(queryCtx, dataObservabilitySetContainerSQL(c.dataObservabilityContainer)); err != nil {
+	if _, err := c.dataObservabilityConn.ExecContext(queryCtx, schemaSwitchContainerSQL(c.dataObservabilityContainer)); err != nil {
 		return nil, fmt.Errorf("restore data observability container: %w", err)
 	}
 	rows, err := c.dataObservabilityConn.QueryxContext(queryCtx, dataObservabilityContainersQuery)
@@ -286,10 +286,6 @@ func (c *Check) dataObservabilityContainers(ctx context.Context) (map[string]str
 		containers[c.getFullPDBName(name)] = name
 	}
 	return containers, rows.Err()
-}
-
-func dataObservabilitySetContainerSQL(container string) string {
-	return fmt.Sprintf(`ALTER SESSION SET CONTAINER = "%s"`, strings.ReplaceAll(container, `"`, `""`))
 }
 
 func (c *Check) executeDataObservabilityQuery(ctx context.Context, query config.DataObservabilityQuery, container string) (result dataObservabilityQueryResult, err error) {
@@ -320,7 +316,7 @@ func (c *Check) executeDataObservabilityQuery(ctx context.Context, query config.
 		return result, fmt.Errorf("database %q is not reachable from this Oracle integration", query.DBName)
 	}
 	if c.multitenant && !c.connectedToPdb {
-		if _, err := c.dataObservabilityConn.ExecContext(queryCtx, dataObservabilitySetContainerSQL(container)); err != nil {
+		if _, err := c.dataObservabilityConn.ExecContext(queryCtx, schemaSwitchContainerSQL(container)); err != nil {
 			return result, fmt.Errorf("select container %q: %w", container, err)
 		}
 	}
