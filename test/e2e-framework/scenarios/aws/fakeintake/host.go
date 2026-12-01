@@ -24,8 +24,9 @@ import (
 	"github.com/DataDog/datadog-agent/test/e2e-framework/resources/aws"
 )
 
-// HostDockerPort is the port of the host that NewHostDockerInstance publishes the fakeintake on.
-const HostDockerPort = 80
+// HostDockerPort is the port of the host that NewHostDockerInstance publishes the fakeintake on. It's an unprivileged
+// port that is rarely used: port 80 is already taken on the kind VM.
+const HostDockerPort = 9080
 
 // hostHealthTimeout bounds the wait for the fakeintake to answer its health check, on the host and from the
 // machine running Pulumi.
