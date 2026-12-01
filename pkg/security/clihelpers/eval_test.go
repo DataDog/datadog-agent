@@ -10,10 +10,15 @@ package clihelpers
 import (
 	"bytes"
 	"encoding/json"
+	"os"
+	"path/filepath"
 	"testing"
 
-	"github.com/DataDog/datadog-agent/pkg/security/secl/rules"
 	"github.com/hashicorp/go-multierror"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/DataDog/datadog-agent/pkg/security/secl/rules"
 )
 
 type fakeProvider struct {
@@ -201,4 +206,84 @@ rules:
 		}
 	})
 
+}
+
+func TestCheckPoliciesLocal(t *testing.T) {
+	dir := t.TempDir()
+	policy := `rules:
+  - id: open_passwd
+    expression: open.file.path == "/etc/passwd"
+  - id: open_creat
+    expression: open.flags & O_CREAT > 0
+  - id: exec_ls
+    expression: exec.file.path == "/bin/ls"
+`
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "test.policy"), []byte(policy), 0o644))
+
+	var output bytes.Buffer
+	require.NoError(t, CheckPoliciesLocal(CheckPoliciesLocalParams{Dir: dir}, &output))
+
+	type test struct {
+		Of    string      `json:"of"`
+		Op    string      `json:"op"`
+		Value interface{} `json:"value"`
+	}
+	type filterValue struct {
+		Field string      `json:"field"`
+		Value interface{} `json:"value"`
+		Test  test        `json:"test"`
+	}
+	var report struct {
+		Approvers map[string]struct {
+			Mode       string                   `json:"mode"`
+			ModeReason string                   `json:"mode_reason"`
+			Approvers  map[string][]filterValue `json:"approvers"`
+			KFilters   []struct {
+				Table   string `json:"table"`
+				Sources []struct {
+					RuleID string `json:"rule_id"`
+					Test   test   `json:"test"`
+				} `json:"sources"`
+			} `json:"kfilters"`
+		} `json:"approvers"`
+		Policies []struct {
+			Name  string `json:"name"`
+			Rules []struct {
+				ID        string                   `json:"id"`
+				Status    string                   `json:"status"`
+				EventType string                   `json:"event_type"`
+				Approvers map[string][]filterValue `json:"approvers"`
+			} `json:"rules"`
+		} `json:"policies"`
+	}
+	require.NoError(t, json.Unmarshal(output.Bytes(), &report), output.String())
+
+	open := report.Approvers["open"]
+	assert.Equal(t, "deny", open.Mode)
+	assert.Equal(t, "approvers", open.ModeReason)
+	assert.Contains(t, open.Approvers, "open.file.path")
+	tables := make(map[string][]string)
+	for _, kfilter := range open.KFilters {
+		for _, source := range kfilter.Sources {
+			tables[kfilter.Table] = append(tables[kfilter.Table], source.RuleID)
+		}
+	}
+	assert.Equal(t, map[string][]string{"basename_approvers": {"open_passwd"}, "open_flags_approvers": {"open_creat"}}, tables)
+
+	exec := report.Approvers["exec"]
+	assert.Equal(t, "accept", exec.Mode)
+	assert.Equal(t, "no_approver_model", exec.ModeReason)
+
+	require.Len(t, report.Policies, 1)
+	states := make(map[string]int)
+	for i, rule := range report.Policies[0].Rules {
+		states[rule.ID] = i
+		assert.Equal(t, "loaded", rule.Status, rule.ID)
+	}
+	passwd := report.Policies[0].Rules[states["open_passwd"]]
+	assert.Equal(t, "open", passwd.EventType)
+	assert.Equal(t, []filterValue{{Field: "open.file.path", Value: "/etc/passwd", Test: test{Of: "basename", Op: "eq", Value: "passwd"}}}, passwd.Approvers["open.file.path"])
+	ls := report.Policies[0].Rules[states["exec_ls"]]
+	assert.Equal(t, "exec", ls.EventType)
+	assert.Empty(t, ls.Approvers)
 }
