@@ -2,9 +2,10 @@
 # Runs the cont-init scripts, then execs dd-procmgrd. _default reaches this when ENTRYPOINT is unset.
 set -euo pipefail
 
-# Executable copies are staged in the first directory that allows exec. /var/run/s6 is a VOLUME
-# kept across restarts, so it is wiped first. /opt/datadog-agent/run may be shared, so it is
-# the last fallback. bash as PID 1 ignores an unhandled SIGTERM, so TERM is trapped throughout.
+# Executable copies are staged in the first directory that allows exec. For cont-init, which only
+# needs its copies until the scripts finish, /var/run/s6 is a VOLUME kept across restarts, so a
+# fixed directory there is wiped first. /opt/datadog-agent/run may be shared, so it is the last
+# fallback. bash as PID 1 ignores an unhandled SIGTERM, so TERM is trapped throughout.
 stage_executes() {
     local probe="$1/.procmgr-exec-probe" status=1
     if printf '#!/bin/sh\nexit 0\n' >"$probe" && chmod 0755 "$probe" && "$probe" 2>/dev/null; then
@@ -74,7 +75,7 @@ else
 fi
 if [[ -z "$copy_dir" ]]; then
     for parent in "${TMPDIR:-/tmp}" /opt/datadog-agent/run; do
-        if ! candidate=$(mktemp -d "$parent/procmgr-cont-init.d.XXXXXX" 2>/dev/null); then
+        if ! candidate=$(mktemp -d -- "$parent/procmgr-cont-init.d.XXXXXX" 2>/dev/null); then
             continue
         fi
         # Set the cleanup variable before the probe, so a signal during it removes this directory.
@@ -125,7 +126,7 @@ for init in "${selected[@]}"; do
     cont_init_pid=
 done
 # A successful exec does not run the EXIT trap, so remove the cont-init fallback here.
-# A custom-service fallback is set afterwards and must survive exec.
+# The custom-service staging directory is set afterwards and must survive exec.
 if [[ "$copy_dir" != "$primary" ]]; then remove_tree "$copy_dir"; cleanup_dir=""; fi
 
 # Shipped directories are already in the aio catalog, so they are not started again. A down
@@ -171,31 +172,30 @@ fi
 export DD_PM_CONFIG_DIR=/opt/datadog-agent/processes.d/aio
 if [[ ${#custom_services[@]} -gt 0 || ${#shipped_down[@]} -gt 0 ]]; then
     processes_dir=
-    processes_primary=/var/run/s6/procmgr-processes.d
-    if remove_tree "$processes_primary" 2>/dev/null && mkdir "$processes_primary" 2>/dev/null && stage_for_configs "$processes_primary"; then
-        processes_dir=$processes_primary
-    else
-        remove_tree "$processes_primary" 2>/dev/null || true
-        for parent in "${TMPDIR:-/tmp}" /opt/datadog-agent/run; do
-            if ! candidate=$(mktemp -d "$parent/procmgr-processes.d.XXXXXX" 2>/dev/null); then
-                continue
-            fi
-            # A relative TMPDIR gives a relative path. A service starts in its own directory and
-            # the cleanup check needs an absolute path, so resolve it before anything uses it.
-            if ! candidate_abs=$(CDPATH='' cd -P -- "$candidate" 2>/dev/null && pwd -P); then
-                remove_tree "$candidate" 2>/dev/null || true
-                continue
-            fi
-            candidate=$candidate_abs
-            cleanup_dir=$candidate
-            if stage_for_configs "$candidate"; then
-                processes_dir=$candidate
-                break
-            fi
-            remove_tree "$candidate"
-            cleanup_dir=""
-        done
-    fi
+    # dd-procmgrd reads this directory until it exits, since a restart or reload re-reads the
+    # catalog and runs the service copies. Every launch therefore gets its own mktemp directory,
+    # so containers sharing a /var/run/s6 volume cannot remove each other's. The daemon removes
+    # it on a graceful stop through cleanup_dir. After a SIGKILL it stays on the volume.
+    for parent in /var/run/s6 "${TMPDIR:-/tmp}" /opt/datadog-agent/run; do
+        if ! candidate=$(mktemp -d -- "$parent/procmgr-processes.d.XXXXXX" 2>/dev/null); then
+            continue
+        fi
+        # A relative TMPDIR gives a relative path. A service starts in its own directory and
+        # the cleanup check needs an absolute path, so resolve it before anything uses it.
+        if ! candidate_abs=$(CDPATH='' cd -P -- "$candidate" 2>/dev/null && pwd -P); then
+            remove_tree "$candidate" 2>/dev/null || true
+            continue
+        fi
+        candidate=$candidate_abs
+        cleanup_dir=$candidate
+        # mktemp creates the directory 0700. A service that drops privileges needs to search it.
+        if chmod 0755 -- "$candidate" && stage_for_configs "$candidate"; then
+            processes_dir=$candidate
+            break
+        fi
+        remove_tree "$candidate"
+        cleanup_dir=""
+    done
     if [[ -z "$processes_dir" ]]; then
         echo "cannot stage /etc/services.d overrides: no writable directory in /var/run/s6, ${TMPDIR:-/tmp}, or /opt/datadog-agent/run" >&2
         exit 1
@@ -265,12 +265,12 @@ EOF
 fi
 # The image VOLUME keeps this directory writable under Docker --read-only.
 export DD_PM_SOCKET_PATH="${DD_PM_SOCKET_PATH:-/opt/datadog-agent/run/dd-procmgrd.sock}"
-# Clear caller-supplied cleanup values so the daemon can only remove the fallback created here.
+# Clear caller-supplied cleanup values so the daemon can only remove the staging directory created here.
 unset DD_PM_CLEANUP_DIR
 unset DD_PM_CLEANUP_TOKEN
 if [[ -n "$cleanup_dir" ]]; then
     token=$(cat /proc/sys/kernel/random/uuid)
-    printf '%s\n' "$token" >"$cleanup_dir/.dd-procmgr-cleanup"
+    (umask 077 && printf '%s\n' "$token" >"$cleanup_dir/.dd-procmgr-cleanup")
     chmod 0600 "$cleanup_dir/.dd-procmgr-cleanup"
     export DD_PM_CLEANUP_DIR=$cleanup_dir
     export DD_PM_CLEANUP_TOKEN=$token
