@@ -10,6 +10,7 @@ package hardening
 import (
 	"context"
 	"fmt"
+	"math"
 	"slices"
 	"strings"
 	"time"
@@ -149,7 +150,7 @@ func (c *Controller) targets(p *Policy, exc *ExceptionSet, d *appsv1.Deployment)
 }
 
 // deploymentSafety reports why d's rollout cannot catch a control that breaks
-// its pods, or "". Recreate tears down every replica first, and a
+// its pods in time, or "". Recreate tears down every replica first, and a
 // maxUnavailable that covers every replica does the same in effect.
 func deploymentSafety(d *appsv1.Deployment) string {
 	if ptr.Deref(d.Spec.RevisionHistoryLimit, 1) == 0 {
@@ -157,6 +158,9 @@ func deploymentSafety(d *appsv1.Deployment) string {
 	}
 	if d.Spec.Strategy.Type == appsv1.RecreateDeploymentStrategyType {
 		return "deployment uses the Recreate strategy, so a failing control would take every pod down"
+	}
+	if reason := progressDeadline(d); reason != "" {
+		return reason
 	}
 	replicas := int(ptr.Deref(d.Spec.Replicas, 1))
 	if replicas == 0 {
@@ -173,6 +177,31 @@ func deploymentSafety(d *appsv1.Deployment) string {
 	}
 	if n >= replicas {
 		return "maxUnavailable allows every pod to be down"
+	}
+	return ""
+}
+
+const (
+	// maxProgressDeadline is the longest progressDeadlineSeconds pre-flight
+	// accepts: how long a rollout the leader started may go without progress,
+	// holding its batch, when its pods neither restart nor say why they cannot
+	// start.
+	maxProgressDeadline = 30 * time.Minute
+	// defaultProgressDeadlineSeconds is the API server's default.
+	defaultProgressDeadlineSeconds = 600
+)
+
+// progressDeadline reports why d's rollout could stall for longer than
+// maxProgressDeadline before Kubernetes reports it, or "". At MaxInt32 the
+// Deployment controller drops the Progressing condition, so neither a stall
+// nor a completed rollout would ever be reported.
+func progressDeadline(d *appsv1.Deployment) string {
+	seconds := ptr.Deref(d.Spec.ProgressDeadlineSeconds, defaultProgressDeadlineSeconds)
+	if seconds == math.MaxInt32 {
+		return "progressDeadlineSeconds disables the progress deadline, so a stalled rollout would never be reported"
+	}
+	if time.Duration(seconds)*time.Second > maxProgressDeadline {
+		return fmt.Sprintf("progressDeadlineSeconds is %d, above %d, so a stalled rollout would hold its batch that long before Kubernetes reports it", seconds, int(maxProgressDeadline.Seconds()))
 	}
 	return ""
 }

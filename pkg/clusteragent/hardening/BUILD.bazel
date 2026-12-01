@@ -47,6 +47,8 @@ dd_agent_go_test(
         "controller_test.go",
         "policy_test.go",
         "render_test.go",
+        "targets_test.go",
+        "watch_test.go",
     ],
     embed = [":hardening"],
     gotags_sets = [[

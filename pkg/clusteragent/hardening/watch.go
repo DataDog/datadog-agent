@@ -10,6 +10,7 @@ package hardening
 import (
 	"context"
 	"fmt"
+	"regexp"
 	"slices"
 	"sort"
 	"strconv"
@@ -41,7 +42,7 @@ func (c *Controller) watch(ctx context.Context, p *Policy, pc *pacing, exc *Exce
 		pc.changed = append(pc.changed, now)
 		return false, c.exempt(ctx, p, d, containers, exempt, touched, "an exception")
 	}
-	if problem, at := c.failure(d, p, containers); problem != "" {
+	if problem, at := c.failure(d, p, containers, now); problem != "" {
 		return true, c.onFailure(ctx, p, pc, d, containers, problem, at, touched, sum, now)
 	}
 	if !rolloutInProgress(d) && c.unhardened(d, p, containers) == "" {
@@ -179,31 +180,71 @@ func leaderRolloutBase(history []appsv1.ReplicaSet, d *appsv1.Deployment) *corev
 	return &history[cur-1].Spec.Template
 }
 
-// failure returns the first sign that the pods p hardens on d fail, and when
-// it happened, or "".
-func (c *Controller) failure(d *appsv1.Deployment, p *Policy, containers []string) (string, time.Time) {
-	if d.Status.ObservedGeneration >= d.Generation {
-		for _, cond := range d.Status.Conditions {
-			switch {
-			case cond.Type == appsv1.DeploymentProgressing && cond.Reason == "ProgressDeadlineExceeded":
-				return "the rollout stalled (ProgressDeadlineExceeded)", cond.LastUpdateTime.Time
-			case cond.Type == appsv1.DeploymentAvailable && cond.Status == corev1.ConditionFalse && hadAvailability(d):
-				return "the Deployment lost availability (Available=False)", cond.LastTransitionTime.Time
-			}
-		}
-	}
+// failure returns the latest sign that the pods p hardens on d fail, and when
+// it happened, or "". The latest, since a Deployment condition keeps the time
+// it was first set while its pods may still be failing.
+func (c *Controller) failure(d *appsv1.Deployment, p *Policy, containers []string, now time.Time) (string, time.Time) {
+	problem, at := deploymentFailure(d)
 	for _, pod := range c.podsOf(d) {
 		results := appliedResults(pod)
 		for _, s := range pod.Status.ContainerStatuses {
-			t := s.LastTerminationState.Terminated
-			// An OOM kill says nothing about the control.
-			if !slices.Contains(containers, s.Name) || results[AppliedKey(p.ID, s.Name)] != AppliedOK || s.RestartCount == 0 || t == nil || t.Reason == "OOMKilled" {
+			if !slices.Contains(containers, s.Name) || results[AppliedKey(p.ID, s.Name)] != AppliedOK {
 				continue
 			}
-			return fmt.Sprintf("container %s of pod %s restarted (%s, exit code %d)", s.Name, pod.Name, t.Reason, t.ExitCode), t.FinishedAt.Time
+			if why, when := containerFailure(p.Control, pod, &s, now); why != "" && (problem == "" || when.After(at)) {
+				problem, at = why, when
+			}
+		}
+	}
+	return problem, at
+}
+
+// deploymentFailure returns how d's conditions report its rollout failing,
+// and since when, or "".
+func deploymentFailure(d *appsv1.Deployment) (string, time.Time) {
+	if d.Status.ObservedGeneration < d.Generation {
+		return "", time.Time{}
+	}
+	for _, cond := range d.Status.Conditions {
+		switch {
+		case cond.Type == appsv1.DeploymentProgressing && cond.Reason == "ProgressDeadlineExceeded":
+			return "the rollout stalled (ProgressDeadlineExceeded)", cond.LastUpdateTime.Time
+		case cond.Type == appsv1.DeploymentAvailable && cond.Status == corev1.ConditionFalse && hadAvailability(d):
+			return "the Deployment lost availability (Available=False)", cond.LastTransitionTime.Time
 		}
 	}
 	return "", time.Time{}
+}
+
+// containerFailure returns how a hardened container fails, and when, or "".
+// An OOM kill says nothing about the control. A container the kubelet refuses
+// to create never restarts, so only its waiting state shows it, and the
+// kubelet keeps refusing it until it is replaced: it fails now.
+func containerFailure(control Control, pod *corev1.Pod, s *corev1.ContainerStatus, now time.Time) (string, time.Time) {
+	if w := s.State.Waiting; w != nil && refusedAsRoot(control, w) {
+		return fmt.Sprintf("container %s of pod %s cannot start (%s: %s)", s.Name, pod.Name, w.Reason, w.Message), now
+	}
+	if t := s.LastTerminationState.Terminated; s.RestartCount > 0 && t != nil && t.Reason != "OOMKilled" {
+		return fmt.Sprintf("container %s of pod %s restarted (%s, exit code %d)", s.Name, pod.Name, t.Reason, t.ExitCode), t.FinishedAt.Time
+	}
+	return "", time.Time{}
+}
+
+// kubeletNonRootRefusal matches the start of the kubelet's message when it
+// refuses to create a container whose user breaks runAsNonRoot, on Linux and
+// then on Windows. The message is the kubelet's own error, so anchoring it
+// leaves out the user-controlled text other CreateContainerConfigErrors quote.
+var kubeletNonRootRefusal = regexp.MustCompile(`^container(` +
+	` has runAsNonRoot and image (will run as root|has non-numeric user|has an invalid user id)` +
+	`|'s runAsUser breaks non-root policy` +
+	`|'s runAsUser(Name)? \(.*\) which will be regarded as root identity and will break non-root policy)`)
+
+// refusedAsRoot reports whether the kubelet refused to create a container
+// because of non_root, which it checks against the image's user, out of
+// pre-flight's sight. CreateContainerConfigError has other causes, such as a
+// missing ConfigMap, hence the message.
+func refusedAsRoot(control Control, w *corev1.ContainerStateWaiting) bool {
+	return control == ControlNonRoot && w.Reason == "CreateContainerConfigError" && kubeletNonRootRefusal.MatchString(w.Message)
 }
 
 // unhardened returns why a pod of p's marked template on d runs without the
