@@ -399,6 +399,8 @@ github.com/cloudflare/circl v1.6.5 h1:O64F26HEqNhznd/hrC5KZXVKYuKM2rx4deZDTc4ihQ
 github.com/cloudflare/circl v1.6.5/go.mod h1:h5LNyxAc5nTue9DS5jT+48en2PSDYt3zdGnz5OstK6c=
 github.com/cloudfoundry/go-cfclient/v3 v3.0.0-beta.2 h1:1HKWIT9rW8ba9D1hvZ8pp8tw1oUtJTOnkm+weMMgzs0=
 github.com/cloudfoundry/go-cfclient/v3 v3.0.0-beta.2/go.mod h1:2hKF056rrPFalZQJVwfFY0qvjfcZTQMcuCLACubHCn8=
+github.com/cloudfoundry/go-cfclient/v3 v3.0.0 h1:6E7GCExYkHWKfXaDNp0ofcoJS2wB3ZT09H1wDPYV+II=
+github.com/cloudfoundry/go-cfclient/v3 v3.0.0/go.mod h1:2hKF056rrPFalZQJVwfFY0qvjfcZTQMcuCLACubHCn8=
 github.com/cncf/xds/go v0.0.0-20260202195803-dba9d589def2 h1:aBangftG7EVZoUb69Os8IaYg++6uMOdKK83QtkkvJik=
 github.com/cncf/xds/go v0.0.0-20260202195803-dba9d589def2/go.mod h1:qwXFYgsP6T7XnJtbKlf1HP8AjxZZyzxMmc+Lq5GjlU4=
 github.com/codegangsta/inject v0.0.0-20150114235600-33e0aa1cb7c0 h1:sDMmm+q/3+BukdIpxwO365v/Rbspp2Nt5XntgQRXq8Q=
