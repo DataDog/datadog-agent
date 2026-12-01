@@ -80,11 +80,30 @@ Configuration merging is an integration test: real files, `DD_*` variables, and 
 
 **Owns:** the binary we built misbehaves as a program, on one machine: starting and stopping, CLI output against a running Agent, or two of our binaries talking over local sockets and files, such as the configuration other processes sync from the core Agent.
 
-**Use when** the assertion needs the built binaries running, but not the installed package, the service manager, a specific kernel, a cloud API, or an orchestrator. Such a test starts the built binaries in a temporary directory with a local configuration and fakeintake, and takes minutes.
+**Use when** the assertion needs the built binaries running, but not the installed package, an OS service manager, a specific kernel, a cloud API, or an orchestrator. Such a test starts the built binaries in a temporary directory with a local configuration and fakeintake, and takes minutes.
+
+### What a binary test is
+
+A binary test runs one or more Bazel-built Agent binaries as real OS child processes on a single host, wired to an isolated scratch directory (`$TMPDIR`), dynamically assigned loopback ports, and a local `fakeintake` process. A Go test binary drives them over their real interfaces (HTTP/IPC, DogStatsD, CLI invocations, signals) and asserts on observable outcomes (intake payloads, command output, exit codes, files written under `$TMPDIR`).
+
+In scope:
+
+- **Single or multiple Agent binaries:** only the core `agent` (plus `fakeintake`), or several Agent binaries together (`agent`, `trace-agent`, `process-agent`, `security-agent`) sharing a config root and IPC certificate.
+- **Self-contained native and runtime dependencies:** cgo libraries, shared-library fixtures, helper binaries (such as `secret-generic-connector`), and embedded CPython (`@cpython`), as long as Bazel provides them in the test's runfiles.
+- **Running commands:** invoking Agent CLI subcommands (`agent health`, `agent config`, `agent status`, `agent check`, `agent diagnose`, `agent secret refresh`, and similar) as subprocesses against the running daemon(s) with the same `-c` config root, plus local helper scripts or binaries.
+- **Reading and writing files:** config files, `conf.d`, `auth_token`, IPC certificates, run/log/flare outputs, and test fixtures writable inside `$TMPDIR`. Writes to fixed system paths (`/etc/datadog-agent`, `/var/log/datadog`, `/etc/hosts`) are not in scope; code that hard-codes them needs a configuration override or stays in E2E.
+- **Loopback networking only:** `127.0.0.1` on ephemeral ports to each other, `fakeintake`, or in-test `httptest` servers (no internet access, cloud metadata API, or container orchestrator).
+- **Unprivileged process lifecycle:** unprivileged user without an OS service manager (`systemd`, Windows SCM), package installation, or root/kernel capabilities.
+
+Where it sits next to neighboring categories:
+
+- **Fx integration tests** (`fxutil.Test`, `fxutil.TestOneShotSubcommand`): in-process component wiring, faster, no spawned binaries.
+- **Binary tests:** assembled binary, CLI-to-daemon communication, signal handling, or multiple Agent binaries interacting.
+- **E2E tests:** packaging/install/upgrade, OS service manager, root/kernel/eBPF features, cloud APIs, or an orchestrator.
 
 ### Harness (`rules_itest`)
 
-Binary tests use `rules_itest` as the agreed Bazel harness, replacing per-binary setups such as the legacy <<<repo("cmd/trace-agent/test")>>> harness (`trace_agent_integration_tests`) with one mechanism for all Agent binaries as it rolls out through the phases below. For each test, the `rules_itest` service manager starts the declared services as children of the test, on free ports and in dependency order, waits for their health checks, and stops them at the end.
+Binary tests use `rules_itest` as the agreed Bazel harness, replacing per-binary setups such as the legacy <<<repo("cmd/trace-agent/test")>>> harness (`trace_agent_integration_tests`) with one mechanism for all Agent binaries as it rolls out through the phases below. For each test, its wrapper runner starts the declared processes (`fakeintake` and the Agent binaries under test, which `rules_itest` calls "services") as child processes on free ports in dependency order, waits for their health checks, and stops them at the end.
 
 The harness has three parts:
 
@@ -133,7 +152,7 @@ service_test(
 
 As the harness rolls out through the phases below, a shared macro such as `agent_binary_test(binaries, config, srcs)` will generate the services, setup task, and `service_test` so feature teams write only the Go test, and `bazel run` on an `itest_service_group` of the core Agent and `fakeintake` provides a local development environment.
 
-In CI, the rollout introduces a dedicated Linux `amd64` job (modeled on `trace_agent_integration_tests`) that runs `service_test` targets selected by tag on pull requests. Windows follows later, running `agent.exe` outside the service manager with an explicit `-c`.
+In CI, the rollout introduces a dedicated Linux `amd64` job (modeled on `trace_agent_integration_tests`) that runs `service_test` targets selected by tag on pull requests. Windows follows later, running `agent.exe` outside the OS service manager with an explicit `-c`.
 
 ### Rollout
 
@@ -146,7 +165,7 @@ In CI, the rollout introduces a dedicated Linux `amd64` job (modeled on `trace_a
 
 While a phase covering the binaries an assertion needs has not landed yet, cover that assertion temporarily in E2E (noting the binaries involved) so changes remain tested. Remove matching assertions from E2E only once their binary-test replacements have been green on `main` for a few weeks.
 
-**Does not catch:** the installed package, upgrade, packaging, permissions it creates, service-manager behavior, `system-probe` or eBPF (which need root and a kernel and stay in E2E or on the [kernel axis](#environment-axes)), cloud metadata APIs, or orchestrators. Assertions that rely on hard-coded system paths (such as `check --flare` writing to `/var/log/datadog/checks`) need a config override or stay in E2E, and root-only cases (`/etc/hosts` edits, DogStatsD replay credentials, shared-library owner checks) need root or a container. Because the `rules_itest` control API sends `SIGTERM` and `SIGKILL`, tests exercising `SIGINT` (Ctrl-C) start the process themselves unless the control API supports it.
+**Does not catch:** the installed package, upgrade, packaging, permissions it creates, OS service-manager behavior, `system-probe` or eBPF (which need root and a kernel and stay in E2E or on the [kernel axis](#environment-axes)), cloud metadata APIs, or orchestrators. Assertions that rely on hard-coded system paths (such as `check --flare` writing to `/var/log/datadog/checks`) need a config override or stay in E2E, and root-only cases (`/etc/hosts` edits, DogStatsD replay credentials, shared-library owner checks) need root or a container. Because the `rules_itest` control API sends `SIGTERM` and `SIGKILL`, tests exercising `SIGINT` (Ctrl-C) start the process themselves unless the control API supports it.
 
 **Avoid:** re-testing parser branches through the binary, restarting a service to swap configuration inside one target, and depending on paths that only the package creates.
 
