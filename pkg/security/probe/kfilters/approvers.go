@@ -133,12 +133,38 @@ func (a basename) Report() rules.ApproverTest {
 	return test
 }
 
+// constantNames names the values of a field. Approvers hold a pointer to it, a
+// func isn't comparable.
+type constantNames struct {
+	of func(value int) string
+}
+
+// namedBy names the values of a field with the stringer of its type
+func namedBy[T interface {
+	~int | ~uint32 | ~uint64
+	String() string
+}]() *constantNames {
+	return &constantNames{of: func(value int) string { return T(value).String() }}
+}
+
+// details returns the details of a test of a value, its name if it has one
+func (n *constantNames) details(value int) map[string]interface{} {
+	if n == nil {
+		return nil
+	}
+	if name := n.of(value); name != "" {
+		return map[string]interface{}{"names": name}
+	}
+	return nil
+}
+
 // bits approves the events whose flags have one of some bits set, the bits of a
 // table being ORed. No bits approves the events with no flags set.
 type bits struct {
 	table  string
 	bits   int
 	weight int
+	names  *constantNames
 }
 
 func (a bits) Weight() int { return a.weight }
@@ -147,7 +173,7 @@ func (a bits) Report() rules.ApproverTest {
 	if a.bits == 0 {
 		return rules.ApproverTest{Op: rules.ApproverOpEq, Value: 0}
 	}
-	return rules.ApproverTest{Op: rules.ApproverOpAnyBit, Value: a.bits}
+	return rules.ApproverTest{Op: rules.ApproverOpAnyBit, Value: a.bits, Details: a.names.details(a.bits)}
 }
 
 // rdonly approves the events opening a file read-only.
@@ -156,7 +182,7 @@ type rdonly struct{}
 func (rdonly) Weight() int { return 100 }
 
 func (rdonly) Report() rules.ApproverTest {
-	return rules.ApproverTest{Op: rules.ApproverOpNoBits, Value: unix.O_ACCMODE}
+	return rules.ApproverTest{Op: rules.ApproverOpNoBits, Value: unix.O_ACCMODE, Details: map[string]interface{}{"names": "O_ACCMODE"}}
 }
 
 // enum approves the events whose field has a value, the values of a table index
@@ -166,12 +192,13 @@ type enum struct {
 	index  uint32
 	value  int
 	weight int
+	names  *constantNames
 }
 
 func (a enum) Weight() int { return a.weight }
 
 func (a enum) Report() rules.ApproverTest {
-	return rules.ApproverTest{Op: rules.ApproverOpInMod64, Value: []int{a.value}}
+	return rules.ApproverTest{Op: rules.ApproverOpInMod64, Value: []int{a.value}, Details: a.names.details(a.value)}
 }
 
 // inetFamily approves the events of an INET socket, the family of a table
@@ -184,7 +211,7 @@ type inetFamily struct {
 func (inetFamily) Weight() int { return 40 }
 
 func (inetFamily) Report() rules.ApproverTest {
-	return rules.ApproverTest{Of: "family", Op: rules.ApproverOpInMod64, Value: slices.Clone(inetFamilies)}
+	return rules.ApproverTest{Of: "family", Op: rules.ApproverOpInMod64, Value: slices.Clone(inetFamilies), Details: map[string]interface{}{"names": "AF_INET | AF_INET6"}}
 }
 
 // auid approves the events of the processes of an audit uid.
@@ -310,14 +337,15 @@ func Basename(parent bool) rules.ApproverModel {
 }
 
 // Bits approves the flags having one of some bits set. With zero, it approves
-// the flags having none set, `field == 0`.
-func Bits(table string, weight int, zero bool) rules.ApproverModel {
+// the flags having none set, `field == 0`. The report names the bits with
+// names, if any.
+func Bits(table string, weight int, zero bool, names *constantNames) rules.ApproverModel {
 	return rules.ApproverModel(func(c rules.Comparison) ([]rules.Approver, bool) {
 		if value, ok := c.AnyBits(); ok {
-			return approvers(bits{table: table, bits: value, weight: weight})
+			return approvers(bits{table: table, bits: value, weight: weight, names: names})
 		}
 		if mask, ok := c.NoBits(); ok && zero && mask == -1 {
-			return approvers(bits{table: table, weight: weight})
+			return approvers(bits{table: table, weight: weight, names: names})
 		}
 		return nil, false
 	})
@@ -332,12 +360,13 @@ var RdOnly = rules.ApproverModel(func(c rules.Comparison) ([]rules.Approver, boo
 	return nil, false
 })
 
-// Enum approves an enumeration field on its value.
-func Enum(table string, index uint32, weight int) rules.ApproverModel {
+// Enum approves an enumeration field on its value. The report names the value
+// with names, if any.
+func Enum(table string, index uint32, weight int, names *constantNames) rules.ApproverModel {
 	return rules.ApproverModel(func(c rules.Comparison) ([]rules.Approver, bool) {
 		// the fields are unsigned, a negative value is none of them
 		if value, ok := c.Int(); ok && value >= 0 {
-			return approvers(enum{table: table, index: index, value: value, weight: weight})
+			return approvers(enum{table: table, index: index, value: value, weight: weight, names: names})
 		}
 		return nil, false
 	})
