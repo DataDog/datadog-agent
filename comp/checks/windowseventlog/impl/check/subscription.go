@@ -342,6 +342,8 @@ func mapSecurityEventLevelToProfileFile(level string) (string, error) {
 		return "dd_security_events_low.yaml", nil
 	case "high":
 		return "dd_security_events_high.yaml", nil
+	case "ueba":
+		return "dd_security_events_ueba.yaml", nil
 	}
 	return "", fmt.Errorf("invalid security level: %s", level)
 }
