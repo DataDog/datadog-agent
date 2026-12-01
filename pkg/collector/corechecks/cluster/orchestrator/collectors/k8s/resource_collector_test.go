@@ -11,8 +11,23 @@ import (
 	"testing"
 
 	"github.com/google/go-cmp/cmp"
+	appsv1 "k8s.io/api/apps/v1"
+	autoscalingv2 "k8s.io/api/autoscaling/v2"
+	batchv1 "k8s.io/api/batch/v1"
+	batchv1beta1 "k8s.io/api/batch/v1beta1"
+	corev1 "k8s.io/api/core/v1"
+	netv1 "k8s.io/api/networking/v1"
+	policyv1 "k8s.io/api/policy/v1"
+	rbacv1 "k8s.io/api/rbac/v1"
+	storagev1 "k8s.io/api/storage/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/types"
+
+	model "github.com/DataDog/agent-payload/v5/process"
 
 	"github.com/DataDog/datadog-agent/pkg/collector/corechecks/cluster/orchestrator/collectors"
+	"github.com/DataDog/datadog-agent/pkg/collector/corechecks/cluster/orchestrator/processorstest"
 	"github.com/DataDog/datadog-agent/pkg/collector/corechecks/cluster/orchestrator/registry"
 	utilTypes "github.com/DataDog/datadog-agent/pkg/collector/corechecks/cluster/orchestrator/util"
 	mockconfig "github.com/DataDog/datadog-agent/pkg/config/mock"
@@ -138,5 +153,89 @@ func TestNewCRCollector(t *testing.T) {
 				t.Errorf("unexpected resource limit: limited=%t, maxCount=%d, want %d", collector.limited, collector.maxCount, tc.expectedLimit)
 			}
 		})
+	}
+}
+
+// TestResourceCollectors runs the collector of each built-in resource of the registry on one object. The transformer
+// tests check the content of the payloads.
+func TestResourceCollectors(t *testing.T) {
+	// Objects need distinct UIDs: the processors skip a UID and resource version that they have already sent.
+	meta := func(name string) metav1.ObjectMeta {
+		return metav1.ObjectMeta{Name: name, Namespace: "namespace", UID: types.UID(name + "-uid"), ResourceVersion: "1"}
+	}
+	clusterMeta := func(name string) metav1.ObjectMeta {
+		return metav1.ObjectMeta{Name: name, UID: types.UID(name + "-uid"), ResourceVersion: "1"}
+	}
+
+	// The resources whose own tests set up a specific informer.
+	testedSeparately := map[string]bool{
+		utilTypes.CrdName:                  true,
+		utilTypes.ConfigMapName:            true,
+		utilTypes.HelmReleaseConfigMapName: true,
+		utilTypes.PodName:                  true,
+		utilTypes.SecretName:               true,
+		utilTypes.VpaName:                  true,
+		"endpointslices":                   true,
+	}
+
+	tests := map[string]struct {
+		object       runtime.Object
+		metadataType interface{}
+	}{
+		utilTypes.ClusterRoleBindingName + "/" + utilTypes.ClusterRoleBindingVersion:       {&rbacv1.ClusterRoleBinding{ObjectMeta: clusterMeta("crb")}, &model.CollectorClusterRoleBinding{}},
+		utilTypes.ClusterRoleName + "/" + utilTypes.ClusterRoleVersion:                     {&rbacv1.ClusterRole{ObjectMeta: clusterMeta("cr")}, &model.CollectorClusterRole{}},
+		utilTypes.CronJobName + "/" + utilTypes.CronJobVersionV1:                           {&batchv1.CronJob{ObjectMeta: meta("cronjob")}, &model.CollectorCronJob{}},
+		utilTypes.CronJobName + "/" + utilTypes.CronJobVersionV1Beta1:                      {&batchv1beta1.CronJob{ObjectMeta: meta("cronjob-v1beta1")}, &model.CollectorCronJob{}},
+		utilTypes.DaemonSetName + "/" + utilTypes.DaemonSetVersion:                         {&appsv1.DaemonSet{ObjectMeta: meta("ds")}, &model.CollectorDaemonSet{}},
+		utilTypes.DeploymentName + "/" + utilTypes.DeploymentVersion:                       {&appsv1.Deployment{ObjectMeta: meta("deploy")}, &model.CollectorDeployment{}},
+		utilTypes.HpaName + "/" + utilTypes.HpaVersion:                                     {&autoscalingv2.HorizontalPodAutoscaler{ObjectMeta: meta("hpa")}, &model.CollectorHorizontalPodAutoscaler{}},
+		utilTypes.IngressName + "/" + utilTypes.IngressVersion:                             {&netv1.Ingress{ObjectMeta: meta("ingress")}, &model.CollectorIngress{}},
+		utilTypes.JobName + "/" + utilTypes.JobVersion:                                     {&batchv1.Job{ObjectMeta: meta("job")}, &model.CollectorJob{}},
+		utilTypes.LimitRangeName + "/" + utilTypes.LimitRangeVersion:                       {&corev1.LimitRange{ObjectMeta: meta("lr")}, &model.CollectorLimitRange{}},
+		utilTypes.NamespaceName + "/" + utilTypes.NamespaceVersion:                         {&corev1.Namespace{ObjectMeta: clusterMeta("ns")}, &model.CollectorNamespace{}},
+		utilTypes.NetworkPolicyName + "/" + utilTypes.NetworkPolicyVersion:                 {&netv1.NetworkPolicy{ObjectMeta: meta("np")}, &model.CollectorNetworkPolicy{}},
+		utilTypes.NodeName + "/" + utilTypes.NodeVersion:                                   {&corev1.Node{ObjectMeta: clusterMeta("node")}, &model.CollectorNode{}},
+		utilTypes.PersistentVolumeClaimName + "/" + utilTypes.PersistentVolumeClaimVersion: {&corev1.PersistentVolumeClaim{ObjectMeta: meta("pvc")}, &model.CollectorPersistentVolumeClaim{}},
+		utilTypes.PersistentVolumeName + "/" + utilTypes.PersistentVolumeVersion:           {&corev1.PersistentVolume{ObjectMeta: clusterMeta("pv")}, &model.CollectorPersistentVolume{}},
+		utilTypes.PodDisruptionBudgetName + "/" + utilTypes.PodDisruptionBudgetVersion:     {&policyv1.PodDisruptionBudget{ObjectMeta: meta("pdb")}, &model.CollectorPodDisruptionBudget{}},
+		utilTypes.ReplicaSetName + "/" + utilTypes.ReplicaSetVersion:                       {&appsv1.ReplicaSet{ObjectMeta: meta("rs")}, &model.CollectorReplicaSet{}},
+		utilTypes.RoleBindingName + "/" + utilTypes.RoleBindingVersion:                     {&rbacv1.RoleBinding{ObjectMeta: meta("rb")}, &model.CollectorRoleBinding{}},
+		utilTypes.RoleName + "/" + utilTypes.RoleVersion:                                   {&rbacv1.Role{ObjectMeta: meta("role")}, &model.CollectorRole{}},
+		utilTypes.ServiceAccountName + "/" + utilTypes.ServiceAccountVersion:               {&corev1.ServiceAccount{ObjectMeta: meta("sa")}, &model.CollectorServiceAccount{}},
+		utilTypes.ServiceName + "/" + utilTypes.ServiceVersion:                             {&corev1.Service{ObjectMeta: meta("svc")}, &model.CollectorService{}},
+		utilTypes.StatefulSetName + "/" + utilTypes.StatefulSetVersion:                     {&appsv1.StatefulSet{ObjectMeta: meta("sts")}, &model.CollectorStatefulSet{}},
+		utilTypes.StorageClassName + "/" + utilTypes.StorageClassVersion:                   {&storagev1.StorageClass{ObjectMeta: clusterMeta("sc")}, &model.CollectorStorageClass{}},
+	}
+
+	covered := map[string]bool{}
+	for _, resource := range registry.Resources() {
+		if resource.IsCustomResource() || testedSeparately[resource.Resource] {
+			continue
+		}
+		for _, version := range resource.Versions {
+			key := resource.Resource + "/" + version
+			tc, ok := tests[key]
+			if !ok {
+				t.Errorf("registry resource %s has no test object", key)
+				continue
+			}
+			covered[key] = true
+			t.Run(key, func(t *testing.T) {
+				collector := NewResourceCollector(resource, version, registry.Dependencies{Tagger: processorstest.NewEmptyFakeTagger()})
+				RunCollectorTest(t, CollectorTestConfig{
+					Resources:                  []runtime.Object{tc.object},
+					ExpectedMetadataType:       tc.metadataType,
+					ExpectedResourcesListed:    1,
+					ExpectedResourcesProcessed: 1,
+					ExpectedMetadataMessages:   1,
+					ExpectedManifestMessages:   1,
+				}, collector)
+			})
+		}
+	}
+	for key := range tests {
+		if !covered[key] {
+			t.Errorf("test object %s matches no registry resource", key)
+		}
 	}
 }

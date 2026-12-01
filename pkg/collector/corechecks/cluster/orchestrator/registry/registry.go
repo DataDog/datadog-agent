@@ -80,21 +80,22 @@ func Resources() []Resource {
 	return resourceRegistry
 }
 
-// builtin returns an entry for a built-in resource. Its kind is the name of its payload type.
-func builtin(nodeType pkgorchestratormodel.NodeType, group, version, resource string, options ...resourceOption) Resource {
-	r := Resource{Group: group, Versions: []string{version}, Resource: resource, Kind: nodeType.String(), NodeType: nodeType}
+// resource returns a registry entry. The payload type, group, resource name and version identify the kind;
+// orchestrator.K8sCR marks a custom resource. Options add the rest: the handlers, the watch, and the setting that
+// enables the kind. An entry without handlers only has a manifest.
+func resource(nodeType pkgorchestratormodel.NodeType, group, name, version string, options ...resourceOption) Resource {
+	r := Resource{Group: group, Versions: []string{version}, Resource: name, NodeType: nodeType}
+	// Discovery sets the kind of custom resources.
+	if nodeType != orchestrator.K8sCR {
+		r.Kind = nodeType.String()
+	}
 	for _, option := range options {
 		option(&r)
 	}
 	return r
 }
 
-// customResource returns an entry for a custom resource that is collected by default when enabled returns true.
-func customResource(group, resource string, enabled func() bool, versions ...string) Resource {
-	return Resource{Group: group, Versions: versions, Resource: resource, NodeType: orchestrator.K8sCR, Enabled: enabled}
-}
-
-// resourceOption sets an optional field of a built-in entry.
+// resourceOption sets an optional field of an entry.
 type resourceOption func(*Resource)
 
 // withHandlers sets handlers that only need the tagger, which most resources use.
@@ -110,7 +111,8 @@ func withInformer(informer InformerFunc) resourceOption {
 	return func(r *Resource) { r.Informer = informer }
 }
 
-func withEnabled(enabled func() bool) resourceOption {
+// enabledBy sets the function that reports whether the resource is collected by default.
+func enabledBy(enabled func() bool) resourceOption {
 	return func(r *Resource) { r.Enabled = enabled }
 }
 
