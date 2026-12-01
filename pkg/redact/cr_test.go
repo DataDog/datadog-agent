@@ -578,3 +578,54 @@ func TestScrubUnstructuredWithoutMetadata(t *testing.T) {
 	ScrubUnstructured(r, NewDefaultDataScrubber())
 	assert.Equal(t, map[string]interface{}{"spec": map[string]interface{}{"port": "8080"}}, r.Object)
 }
+
+func TestScrubUnstructuredPodSpecs(t *testing.T) {
+	for _, tc := range []struct {
+		apiVersion string
+		kind       string
+		path       []string
+	}{
+		{"v1", "Pod", nil},
+		{"v1", "PodTemplate", []string{"template"}},
+		{"v1", "ReplicationController", []string{"spec", "template"}},
+		{"apps/v1", "Deployment", []string{"spec", "template"}},
+		{"apps/v1", "DaemonSet", []string{"spec", "template"}},
+		{"apps/v1", "StatefulSet", []string{"spec", "template"}},
+		{"apps/v1", "ReplicaSet", []string{"spec", "template"}},
+		{"batch/v1", "Job", []string{"spec", "template"}},
+		{"batch/v1", "CronJob", []string{"spec", "jobTemplate", "spec", "template"}},
+	} {
+		t.Run(tc.kind, func(t *testing.T) {
+			header := map[string]interface{}{"name": "X-API-Key", "value": "header-canary"}
+			object := map[string]interface{}{"spec": map[string]interface{}{
+				"containers": []interface{}{map[string]interface{}{
+					"name":    "app",
+					"command": []interface{}{"app", "--password", "command-canary"},
+					"livenessProbe": map[string]interface{}{"httpGet": map[string]interface{}{
+						"httpHeaders": []interface{}{header},
+					}},
+				}},
+			}}
+			for i := len(tc.path) - 1; i >= 0; i-- {
+				object = map[string]interface{}{tc.path[i]: object}
+			}
+			r := &unstructured.Unstructured{Object: object}
+			r.SetAPIVersion(tc.apiVersion)
+			r.SetKind(tc.kind)
+
+			scrubber := NewDefaultDataScrubber()
+			scrubber.AddCustomSensitiveWords([]string{"api-key"})
+			ScrubUnstructured(r, scrubber)
+
+			containers, _, err := unstructured.NestedSlice(r.Object, append(tc.path, "spec", "containers")...)
+			if !assert.NoError(t, err) || !assert.Len(t, containers, 1) {
+				return
+			}
+			container := containers[0].(map[string]interface{})
+			assert.Equal(t, []interface{}{"app", redactedSecret, redactedSecret}, container["command"])
+			headers, _, err := unstructured.NestedSlice(container, "livenessProbe", "httpGet", "httpHeaders")
+			assert.NoError(t, err)
+			assert.Equal(t, []interface{}{map[string]interface{}{"name": "X-API-Key", "value": redactedSecret}}, headers)
+		})
+	}
+}
