@@ -196,8 +196,6 @@ def display_pr_comment(
                 collapsed_success_count += 1
             else:
                 # Significant changes shown in main section
-                if significant_success_count == 0:
-                    body_info = "<details open>\n<summary>Successful checks</summary>\n\n" + body_pattern.format("Info")
                 body_info += f"|{SUCCESS_CHAR}|{gate_name}|{change_str}|{limit_bounds}|\n"
                 significant_success_count += 1
         else:
@@ -240,8 +238,11 @@ def display_pr_comment(
     # Build successful checks section
     success_section = ""
     if significant_success_count > 0:
-        body_info += "\n</details>\n"
+        # Keep the successful checks folded when the result is green, like the benchmark comments
+        details_tag = "<details open>" if evaluation.has_blocking_failures else "<details>"
+        success_section += f"{details_tag}\n<summary>Successful checks</summary>\n\n" + body_pattern.format("Info")
         success_section += body_info
+        success_section += "\n</details>\n"
 
     if collapsed_success_count > 0:
         success_section += body_collapsed_pattern.format(collapsed_success_count)

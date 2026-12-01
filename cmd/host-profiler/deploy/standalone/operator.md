@@ -6,7 +6,7 @@ Use this guide when your cluster does not run the Datadog Agent and you use the 
 
 The Host Profiler runs independently and sends profiles directly to Datadog. For cluster-wide host profiling, this guide uses the recommended OpenTelemetry Collector DaemonSet deployment.
 
-Review the [supported environments](../README.md#supported-environments) before continuing.
+Review the [supported environments](https://docs.datadoghq.com/profiler/enabling/full_host/#supported-environments) before continuing.
 
 ## Prerequisites
 
@@ -83,14 +83,14 @@ After deploying the Host Profiler, profiles appear on the [Datadog Profiler](htt
 
 ## Running as non-root (optional)
 
-By default, the Host Profiler container runs as root. To run it as a non-privileged user (UID/GID `100`) instead, add `runAsUser`, `runAsGroup`, and `runAsNonRoot` to the `securityContext` in [`operator/collector.yaml`](operator/collector.yaml):
+By default, the Host Profiler container runs as UID `100`. To run it as root instead, set `runAsUser`, `runAsGroup`, and `runAsNonRoot` in `spec.securityContext` in [`operator/collector.yaml`](operator/collector.yaml):
 
 ```yaml
 securityContext:
   # ... existing fields ...
-  runAsUser: 100
-  runAsGroup: 100
-  runAsNonRoot: true
+  runAsUser: 0
+  runAsGroup: 0
+  runAsNonRoot: false
 ```
 
 ## AppArmor (optional)
