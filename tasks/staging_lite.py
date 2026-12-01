@@ -55,12 +55,7 @@ def _forget_dead_vm(ctx, name: str) -> None:
 
 def _run(ctx, subcommand: str, name: str, flags: str, rebuild: bool = True):
     from tasks.e2e_framework import tool as e2e_tool
-    from tasks.libs import staging_lite_dddev
 
-    # Staging-lite environments of costly flavors destroy themselves after `repro`: delete their dddev keys left behind. Not on `up`,
-    # which creates its key before the state it belongs to.
-    if subcommand != "up":
-        staging_lite_dddev.delete_orphan_api_keys(ctx, staging_lite_dddev.default_state_dir())
     env_vars = e2e_tool.pulumi_env()
     # The binary drives the Automation API, which runs the pinned CLI installed in the Pulumi home.
     e2e_tool.install_pulumi()
@@ -81,7 +76,7 @@ _NAME_HELP = "Environment name (default: staging-lite, or staging-lite-<flavor>)
         "name": _NAME_HELP,
         "flavor": "Environment shape: small (t3.xlarge) or big-cpu (96 vCPU, destroyed after `repro` unless --keep)",
         "flags": _FLAGS_HELP,
-        "dddev": "Forward what fakeintake receives to dddev, with an API key created for this environment, and set up the dddev dashboard",
+        "dddev": "Forward what fakeintake receives to dddev, with the API key shared by staging-lite environments, and set up the dddev dashboard and log index",
     }
 )
 def up(ctx, name="", flavor=DEFAULT_FLAVOR, flags="", dddev=False):
@@ -90,11 +85,10 @@ def up(ctx, name="", flavor=DEFAULT_FLAVOR, flags="", dddev=False):
     """
     name = name or sandbox_name(flavor)
     if dddev:
-        from tasks.e2e_framework import tool as e2e_tool
         from tasks.libs import staging_lite_dddev
 
         state_dir = staging_lite_dddev.default_state_dir()
-        staging_lite_dddev.ensure_api_key(ctx, state_dir, name, e2e_tool.get_resource_owner_id())
+        staging_lite_dddev.enable(state_dir, name)
         staging_lite_dddev.ensure_dashboard(ctx, state_dir)
         staging_lite_dddev.ensure_log_index(ctx)
     _forget_dead_vm(ctx, name)
@@ -134,14 +128,11 @@ def iterate(ctx, name="", flags="", rebuild=False):
 @task(help={"name": _NAME_HELP, "flavor": "The flavor of the environment, to find its default name"})
 def down(ctx, name="", flavor=DEFAULT_FLAVOR):
     """
-    Destroy the environment, and delete its dddev API key if it has one.
+    Destroy the environment.
     """
-    from tasks.libs import staging_lite_dddev
-
     name = name or sandbox_name(flavor)
     _forget_dead_vm(ctx, name)
     _run(ctx, "down", name, "", rebuild=False)
-    staging_lite_dddev.delete_api_key(ctx, staging_lite_dddev.default_state_dir(), name)
 
 
 @task(

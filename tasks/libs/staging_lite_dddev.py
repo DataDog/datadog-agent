@@ -1,10 +1,9 @@
 """
-dddev integration of `dda inv staging-lite.*`: an API key for fakeintake to forward with, and a dashboard.
+dddev integration of `dda inv staging-lite.*`: whether an environment forwards to dddev, its dashboard and log index.
 
 Every call goes through `dd-auth --domain dddev.datadoghq.com`, which provides a short-lived personal access
-token. The API key is created with that token rather than asked of dd-auth, which only hands out API keys it
-can project from a laptop when it runs in a workspace. The key never reaches stdout: it lives in a 0600 file
-next to the environment state, and is deleted from dddev with the environment.
+token. The API key fakeintake forwards with isn't handled here: the staging-lite binary reads the one key shared
+by every environment from an SSM parameter of the agent-sandbox account, and only keeps it in memory.
 """
 
 from __future__ import annotations
@@ -54,46 +53,15 @@ def _api(ctx, method: str, path: str, body: dict | None = None) -> dict:
     return json.loads(out["body"])
 
 
-def key_file(state_dir: str, name: str) -> Path:
-    return Path(state_dir).expanduser() / f"{name}.dddev-key.json"
+def marker_file(state_dir: str, name: str) -> Path:
+    """The file that makes the environment forward to dddev; keep in sync with dddevMarker in cmd/staging-lite/flavors.go."""
+    return Path(state_dir).expanduser() / f"{name}.dddev"
 
 
-def ensure_api_key(ctx, state_dir: str, name: str, owner: str) -> str:
-    """Returns the environment's dddev API key, creating it on first use."""
-    from tasks.e2e_framework import tool
-
-    path = key_file(state_dir, name)
-    if path.exists():
-        return json.loads(path.read_text())["key"]
-    key_name = f"staging-lite-{owner}-{name}"
-    created = _api(ctx, "POST", "/api/v2/api_keys", {"data": {"type": "api_keys", "attributes": {"name": key_name}}})
-    data = created["data"]
+def enable(state_dir: str, name: str) -> None:
+    path = marker_file(state_dir, name)
     path.parent.mkdir(parents=True, exist_ok=True)
-    tool.write_secret_file(path, json.dumps({"id": data["id"], "name": key_name, "key": data["attributes"]["key"]}))
-    print(f"Created the dddev API key {key_name} (id {data['id']}), stored in {path}")
-    return data["attributes"]["key"]
-
-
-def delete_api_key(ctx, state_dir: str, name: str) -> None:
-    path = key_file(state_dir, name)
-    if not path.exists():
-        return
-    info = json.loads(path.read_text())
-    try:
-        _api(ctx, "DELETE", f"/api/v2/api_keys/{info['id']}")
-        print(f"Deleted the dddev API key {info['name']}")
-    except Exit as e:
-        if "returned 403" in str(e):
-            # dddev lets most roles create API keys, but only some delete them: leave it to someone who can,
-            # rather than failing every later command on it.
-            print(
-                f"Your dddev role can't delete API keys: delete {info['name']} in "
-                f"{DDDEV_URL}/organization-settings/api-keys?id={info['id']}, or ask a dddev admin to."
-            )
-        # A 404 means it was already deleted, e.g. from the dddev UI: nothing left to do but forget it.
-        elif "returned 404" not in str(e):
-            raise
-    path.unlink()
+    path.touch()
 
 
 def _dashboard_definition() -> dict:
@@ -227,30 +195,6 @@ def ensure_log_index(ctx) -> None:
         order.insert(order.index("main"), LOG_INDEX)
         _api(ctx, "PUT", "/api/v1/logs/config/index-order", {"index_names": order})
         print(f"Moved the dddev log index {LOG_INDEX} before main")
-
-
-# An `up` writes its key well before its state, at the end of provisioning: leave recent keys alone.
-_ORPHAN_GRACE_SECONDS = 3 * 3600
-
-
-def delete_orphan_api_keys(ctx, state_dir: str) -> None:
-    """
-    Deletes the dddev keys of environments that no longer exist, e.g. destroyed at the end of a `repro`. Best
-    effort: a failure here is reported, never fatal to the command that triggered the cleanup.
-    """
-    import time
-
-    directory = Path(state_dir).expanduser()
-    if not directory.is_dir():
-        return
-    for path in directory.glob("*.dddev-key.json"):
-        name = path.name.removesuffix(".dddev-key.json")
-        if (directory / f"{name}.json").exists() or time.time() - path.stat().st_mtime < _ORPHAN_GRACE_SECONDS:
-            continue
-        try:
-            delete_api_key(ctx, state_dir, name)
-        except Exit as e:
-            print(f"Could not delete the dddev API key of {name}, left in {path}: {e}")
 
 
 def default_state_dir() -> str:

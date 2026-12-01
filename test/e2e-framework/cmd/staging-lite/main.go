@@ -150,7 +150,7 @@ func (c *commonFlags) register(fs *flag.FlagSet) {
 }
 
 // defaultStateDir holds the state files, shared with the Python tasks (tasks/libs/staging_lite_dddev.py),
-// which keep the dddev keys next to them: both read STAGING_LITE_STATE_DIR.
+// which mark the environments that forward to dddev there: both read STAGING_LITE_STATE_DIR.
 func defaultStateDir() string {
 	if dir := os.Getenv("STAGING_LITE_STATE_DIR"); dir != "" {
 		return dir
@@ -160,6 +160,12 @@ func defaultStateDir() string {
 }
 
 func (c *commonFlags) statePath() string { return filepath.Join(c.stateDir, c.name+".json") }
+
+// forget removes the files of a destroyed environment, so that a later `up` of the same name starts afresh.
+func (c *commonFlags) forget() {
+	_ = os.Remove(c.statePath())
+	_ = os.Remove(c.dddevMarker())
+}
 
 // resolve sets the environment name when --name wasn't given, then loads its dddev setup.
 func (c *commonFlags) resolve(defaultName string) {
@@ -229,6 +235,9 @@ func cmdUp(args []string) error {
 		*instanceType = f.instanceType
 	}
 	c.resolve(sandboxNameFor(*flavorName))
+	if err := loadDDDevKey(); err != nil {
+		return err
+	}
 	if err := os.MkdirAll(c.stateDir, 0o700); err != nil {
 		return err
 	}
@@ -278,12 +287,16 @@ func cmdDown(args []string) error {
 		return err
 	}
 	c.resolve(sandboxNameFor(defaultFlavor))
+	// Tearing down must work without the key: the stack only needs one for its configuration.
+	if err := loadDDDevKey(); err != nil {
+		fmt.Fprintln(os.Stderr, "warning:", err)
+	}
 	ctx := standalone.NewContext(c.stateDir)
 	start := time.Now()
 	if err := standalone.Destroy(ctx, c.name, pulumiProvisioner(c.name, "")); err != nil {
 		return err
 	}
-	_ = os.Remove(c.statePath())
+	c.forget()
 	return report(map[string]any{"step": "down", "seconds": time.Since(start).Seconds()})
 }
 
@@ -352,6 +365,9 @@ func cmdDeploy(args []string) error {
 		return err
 	}
 	d.resolve(sandboxNameFor(defaultFlavor))
+	if err := loadDDDevKey(); err != nil {
+		return err
+	}
 	env, err := loadEnv(d.commonFlags)
 	if err != nil {
 		return err
@@ -606,6 +622,9 @@ func cmdIterate(args []string) error {
 	}
 	d.resolve(sandboxNameFor(defaultFlavor))
 	c.commonFlags = d.commonFlags
+	if err := loadDDDevKey(); err != nil {
+		return err
+	}
 
 	start := time.Now()
 	env, err := loadEnv(d.commonFlags)

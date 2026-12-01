@@ -178,8 +178,13 @@ func cmdRepro(args []string) (err error) {
 				err = errors.Join(err, fmt.Errorf("destroying the %s environment %s: %w", have, c.name, derr))
 				return
 			}
-			_ = os.Remove(c.statePath())
+			c.forget()
 		}()
+	}
+	// After the teardown is set up, so that a costly environment doesn't outlive a key that couldn't be read.
+	// Loading the environment doesn't read the API key, deploying does.
+	if err := loadDDDevKey(); err != nil {
+		return err
 	}
 	var failed []string
 	for _, s := range runnable {
