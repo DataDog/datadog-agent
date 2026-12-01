@@ -95,6 +95,14 @@ func (h *GetPodLogsHandler) maskSequences(logs string, timestamps bool) (string,
 		return "", fmt.Errorf("could not load global log processing rules: %w", err)
 	}
 
+	// OTTL masks need the logs runtime, which this path does not link. Fail
+	// closed rather than return unmasked logs.
+	for _, rule := range rules {
+		if rule.Type == logsconfig.MaskSequences && rule.OTTL != "" {
+			return "", fmt.Errorf("global mask_sequences rule %q uses ottl, which getPodLogs does not support; refusing to return unmasked logs", rule.Name)
+		}
+	}
+
 	masked := make([]byte, 0, len(logs))
 	for entry := range bytes.Lines([]byte(logs)) {
 		messageEnd := len(entry)

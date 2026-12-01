@@ -195,6 +195,18 @@ func TestGetPodLogsMaskSequencesRejectsInvalidRules(t *testing.T) {
 	require.ErrorContains(t, err, "could not load global log processing rules")
 }
 
+func TestGetPodLogsMaskSequencesRejectsOTTLRules(t *testing.T) {
+	config := coreconfig.NewMockWithOverrides(t, map[string]interface{}{
+		"logs_config.processing_rules": []map[string]interface{}{
+			{"type": "mask_sequences", "name": "ottl_mask", "ottl": `replace_pattern(body, "token=\\S+", "token=[MASKED]")`},
+		},
+	})
+
+	logs, err := newGetPodLogsHandler(config).maskSequences("token=secret", false)
+	require.ErrorContains(t, err, "does not support")
+	require.Empty(t, logs)
+}
+
 func TestGetPodLogsMaskSequencesEnforcesOutputLimit(t *testing.T) {
 	config := coreconfig.NewMockWithOverrides(t, map[string]interface{}{
 		"logs_config.processing_rules": []map[string]interface{}{
