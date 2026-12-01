@@ -6,6 +6,7 @@
 package sources
 
 import (
+	"errors"
 	"testing"
 	"time"
 
@@ -269,4 +270,18 @@ func TestPartialRestart(t *testing.T) {
 	case <-time.After(time.Second):
 		t.Fatal("AddSource blocked on dead subscription")
 	}
+}
+
+func TestAddSourceReturnsAccepted(t *testing.T) {
+	prepareErr := errors.New("prepare failed")
+	sources := NewLogSources(func(src *LogSource) error {
+		if src.Name == "bad" {
+			return prepareErr
+		}
+		return nil
+	})
+
+	assert.True(t, sources.AddSource(NewLogSource("good", &config.LogsConfig{Type: "boo"})))
+	assert.False(t, sources.AddSource(NewLogSource("bad", &config.LogsConfig{Type: "boo"})), "prepare failure must be reported")
+	assert.False(t, sources.AddSource(NewLogSource("invalid", &config.LogsConfig{})), "invalid config must be reported")
 }

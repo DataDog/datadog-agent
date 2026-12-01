@@ -55,13 +55,16 @@ func NewLogSources(prepareSource ...func(*LogSource) error) *LogSources {
 //
 // All of the subscribers registered for this source's type (src.Config.Type) will be
 // notified.
-func (s *LogSources) AddSource(source *LogSource) {
+//
+// It returns false when the source was rejected (invalid config or a prepare
+// callback failed); it stays visible in GetSources but is never delivered.
+func (s *LogSources) AddSource(source *LogSource) bool {
 	log.Tracef("Adding %s", source.Dump(false))
 	s.mu.Lock()
 	s.sources = append(s.sources, source)
 	if !s.prepare(source) {
 		s.mu.Unlock()
-		return
+		return false
 	}
 	s.accepted[source] = true
 	streams := s.added
@@ -81,6 +84,7 @@ func (s *LogSources) AddSource(source *LogSource) {
 		case <-stream.done:
 		}
 	}
+	return true
 }
 
 // RemoveSource removes a source.
