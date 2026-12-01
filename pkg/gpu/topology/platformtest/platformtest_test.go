@@ -23,100 +23,10 @@ import (
 	"github.com/DataDog/datadog-agent/pkg/gpu/resources"
 	"github.com/DataDog/datadog-agent/pkg/gpu/safenvml"
 	"github.com/DataDog/datadog-agent/pkg/gpu/topology/platformtest"
+	_ "github.com/DataDog/datadog-agent/pkg/gpu/topology/platformtest/synthetic"
 	"github.com/DataDog/datadog-agent/pkg/util/kernel"
 	"github.com/DataDog/datadog-agent/pkg/util/pci"
 )
-
-func init() {
-	platformtest.Register("hand-written-2gpu", handWrittenTestBundle)
-}
-
-func handWrittenTestBundle() *platformtest.Bundle {
-	ok := func(v int) platformtest.ReturnValue[int] {
-		return platformtest.ReturnValue[int]{Value: v, Return: int(nvml.SUCCESS)}
-	}
-	okStr := func(v string) platformtest.ReturnValue[string] {
-		return platformtest.ReturnValue[string]{Value: v, Return: int(nvml.SUCCESS)}
-	}
-	okU32 := func(v uint32) platformtest.ReturnValue[uint32] {
-		return platformtest.ReturnValue[uint32]{Value: v, Return: int(nvml.SUCCESS)}
-	}
-	okPCI := func(v platformtest.RawPciInfo) platformtest.ReturnValue[platformtest.RawPciInfo] {
-		return platformtest.ReturnValue[platformtest.RawPciInfo]{Value: v, Return: int(nvml.SUCCESS)}
-	}
-
-	makeLinks := func(remoteBus uint32) []platformtest.RawNVLinkPort {
-		return []platformtest.RawNVLinkPort{
-			{
-				Link:             0,
-				State:            ok(int(nvml.FEATURE_ENABLED)),
-				Version:          okU32(6),
-				RemoteDeviceType: ok(int(nvml.NVLINK_DEVICE_TYPE_GPU)),
-				RemotePCI:        okPCI(platformtest.MakePciInfo(0, remoteBus, 0, 0)),
-			},
-		}
-	}
-
-	return &platformtest.Bundle{
-		Name: "hand-written-2gpu",
-		Manifest: platformtest.Manifest{
-			SchemaVersion: 1,
-			Platform:      "hand-written-2gpu",
-			Arch:          "amd64",
-			OS:            "linux",
-		},
-		NVML: platformtest.NVMLBundle{
-			DriverVersion: okStr("580.00.00"),
-			DeviceCount:   ok(2),
-			Devices: []platformtest.NVMLDeviceBundle{
-				{
-					Index:        0,
-					UUID:         okStr("GPU-00000000-0000-0000-0000-000000000001"),
-					Name:         okStr("Test GPU"),
-					Architecture: okU32(uint32(nvml.DEVICE_ARCH_HOPPER)),
-					PciInfo:      okPCI(platformtest.MakePciInfo(0, 0x10, 0, 0)),
-					FieldValues: []platformtest.RawFieldValue{
-						{
-							FieldID:    nvml.FI_DEV_NVLINK_LINK_COUNT,
-							ValueType:  uint32(nvml.VALUE_TYPE_UNSIGNED_LONG_LONG),
-							NvmlReturn: uint32(nvml.SUCCESS),
-							Value:      platformtest.EncodeUint64LE(1),
-						},
-					},
-					NVLinks: makeLinks(0x20),
-				},
-				{
-					Index:        1,
-					UUID:         okStr("GPU-00000000-0000-0000-0000-000000000002"),
-					Name:         okStr("Test GPU"),
-					Architecture: okU32(uint32(nvml.DEVICE_ARCH_HOPPER)),
-					PciInfo:      okPCI(platformtest.MakePciInfo(0, 0x20, 0, 0)),
-					FieldValues: []platformtest.RawFieldValue{
-						{
-							FieldID:    nvml.FI_DEV_NVLINK_LINK_COUNT,
-							ValueType:  uint32(nvml.VALUE_TYPE_UNSIGNED_LONG_LONG),
-							NvmlReturn: uint32(nvml.SUCCESS),
-							Value:      platformtest.EncodeUint64LE(1),
-						},
-					},
-					NVLinks: makeLinks(0x10),
-				},
-			},
-		},
-		Sysfs: platformtest.SysfsBundle{
-			NodeOnline: "0\n",
-			PCISymlinks: map[string]string{
-				"0000:10:00.0": "../../../devices/pci0000:00/0000:00:01.0/0000:10:00.0",
-				"0000:20:00.0": "../../../devices/pci0000:00/0000:00:02.0/0000:20:00.0",
-			},
-			PCIFiles: map[string]map[string]string{
-				"0000:10:00.0": {"numa_node": "0\n"},
-				"0000:20:00.0": {"numa_node": "0\n"},
-			},
-		},
-		Proc: platformtest.ProcBundle{Files: map[string]string{}},
-	}
-}
 
 func TestAllPlatformsRoundTrip(t *testing.T) {
 	all := platformtest.All()
@@ -168,7 +78,7 @@ func TestAllPlatformsRoundTrip(t *testing.T) {
 }
 
 func TestMutators(t *testing.T) {
-	b, ok := platformtest.Get("hand-written-2gpu")
+	b, ok := platformtest.Get("hgx-a100-p4d")
 	require.True(t, ok)
 
 	t.Run("WithLinkDown", func(t *testing.T) {
@@ -189,7 +99,7 @@ func TestMutators(t *testing.T) {
 }
 
 func TestLoadBundleRoundTrip(t *testing.T) {
-	b, ok := platformtest.Get("hand-written-2gpu")
+	b, ok := platformtest.Get("l4-pcie")
 	require.True(t, ok)
 
 	dir := t.TempDir()
