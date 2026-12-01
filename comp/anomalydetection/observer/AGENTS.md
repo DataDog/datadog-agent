@@ -268,7 +268,26 @@ After reactivation to a supported kind, only anomalies after the cutoff are
 emitted; suppressed candidates are not retained. Direct `UNSET` assignments are
 not gated. Engine resets clear kinds, and series eviction clears pipeline state.
 
-The stable registration runs a `StablePipeline` plus a relative-change
+The stable pipeline registers separate detector instances for `GaugeType`,
+`CountType`, `CounterType`, and `MonotonicCountType`. Routing is keyed by both
+input type and committed shape. Classification and detection read gauge averages
+and counter sums; storage's `AggregateCount` counts submissions, not event values.
+Materialized log counts also support sum reads, with no additional aggregation.
+Other input types remain unrouted.
+
+With the metric pipeline enabled, engine ingestion differences monotonic counters
+before same-second storage aggregation. The first reading and decreases establish
+a starting value without emitting a point; repeated totals emit a zero increment.
+Older observations cannot rewind the previous reading; equal-second observations
+are processed in arrival order. The original input type remains on the series.
+Previous readings are owned by storage series, bounded by the series cap and
+removed on eviction. Analysis resets retain them alongside the stored increments;
+a fresh replay storage starts a new conversion history. Legacy ingestion is unchanged.
+This initial representation does not normalize unequal reporting intervals, fill
+native metric gaps, or change DogStatsD sampling correction. These require separate
+input-policy work; regular-interval tests establish this path's detection behavior.
+
+The stable registrations each run a `StablePipeline` plus a relative-change
 gate (`anomaly_detection.metric_pipeline.stable.min_relative_change`, default
 5%, `0` disables it). Select the detector with `stable.scanmw` (default),
 `stable.scanwelch`, or `stable.bocpd`; at most one block is allowed, and empty
@@ -278,7 +297,7 @@ by less than the threshold without touching detector state. `detections.gated` c
 these mutes; kind emission counters stay downstream of dedup.
 Accepted anomalies are scored from relative change (≤6%, ≤10%, ≤20%, ≤50%
 bands) and gain one level when detector confidence is High or XHigh.
-The dispatch ticker publishes kind transitions, per-kind gauge-series counts and
+The dispatch ticker publishes kind transitions, per-kind routable-series counts and
 mean detector call durations every second. Timings cover registered detectors or
 composed pipelines, excluding outer `MetricPipeline` overhead; legacy calls use `unset`.
 `detections.kind_emissions` adds kind attribution after baseline/muting/dedup;

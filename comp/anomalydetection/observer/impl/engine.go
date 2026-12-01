@@ -275,6 +275,8 @@ type engine struct {
 	// metricFilter provides package-wide metric-type filtering for both external
 	// and log-derived metrics.
 	metricFilter *metricsFilterRules
+	// normalizeCounters is enabled only for the opt-in metric pipeline.
+	normalizeCounters bool
 }
 
 // emissionKey identifies a detector emission telemetry series.
@@ -335,15 +337,16 @@ func newEngine(cfg engineConfig) (*engine, error) {
 	}
 
 	e := &engine{
-		storage:         cfg.storage,
-		extractors:      cfg.extractors,
-		errorCounts:     errorCountBucketizer(cfg.extractors),
-		detectors:       withLogFailureFilters(cfg.detectors),
-		correlators:     correlators,
-		logKeyGenerator: NewSliceKeyGenerator(),
-		scorer:          cfg.scorer,
-		scheduler:       sched,
-		metricFilter:    cfg.metricFilter,
+		storage:           cfg.storage,
+		extractors:        cfg.extractors,
+		errorCounts:       errorCountBucketizer(cfg.extractors),
+		detectors:         withLogFailureFilters(cfg.detectors),
+		correlators:       correlators,
+		logKeyGenerator:   NewSliceKeyGenerator(),
+		scorer:            cfg.scorer,
+		scheduler:         sched,
+		metricFilter:      cfg.metricFilter,
+		normalizeCounters: usesMetricPipeline(cfg.detectors),
 
 		anomalyDeduper:             deduper,
 		trackAnomalyHistory:        cfg.trackAnomalyHistory,
@@ -487,7 +490,7 @@ func (e *engine) IngestMetric(source string, m *metricObs) []advanceRequest {
 	if !e.isMetricTypeAllowed(m.metricType) {
 		return nil
 	}
-	addResult := e.storage.AddWithKeyAndHostComposite(source, m.name, m.host, m.value, m.timestamp, m.tags, m.storageKey, m.metricType)
+	addResult := e.storage.addWithKeyAndHost(source, m.name, m.host, m.value, m.timestamp, m.tags, m.storageKey, m.metricType, 0, e.normalizeCounters)
 	e.handleCapacityEvictions(addResult.CapacityEvictedRefs)
 	// Track points that arrive after their timestamp was already analyzed.
 	// These points are in storage but were invisible to detectors at analysis time.
@@ -1271,6 +1274,7 @@ func (e *engine) SetDetectors(detectors []detectorRegistration) {
 		detectors[i].timing = &detectorTiming{}
 	}
 	e.detectors = withLogFailureFilters(detectors)
+	e.normalizeCounters = usesMetricPipeline(detectors)
 	e.emissionCounts = make(map[emissionKey]uint64)
 	e.logObservers = nil
 	for _, registration := range e.detectors {
@@ -1703,8 +1707,8 @@ func (e *engine) publishMetricKindTelemetry(t *observerTelemetry) {
 						stable.drainGatedRejections(),
 					)
 				}
-				inner.timing.publish(t, inner.detector.Name(), inner.kind.String())
 			}
+			p.publishTimings(t)
 		} else if registration.timing != nil {
 			registration.timing.publish(t, registration.detector.Name(), observerdef.UNSET.String())
 		}
