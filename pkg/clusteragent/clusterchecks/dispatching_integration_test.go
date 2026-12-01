@@ -128,15 +128,18 @@ func TestClusterChecksDispatching(t *testing.T) {
 	t.Run("keeps the checks in place while the node agents report", func(t *testing.T) {
 		synctest.Test(t, func(t *testing.T) {
 			env := newDispatchingEnv(t, checkConfigs("svc-1", "svc-2"))
-			nodeA := env.startNodeAgent("node-a")
-			nodeB := env.startNodeAgent("node-b")
-			env.waitForWarmup()
+			// only the extra heartbeats keep the node agents registered between their polls
+			nodePollInterval := 3 * env.nodeExpiration
+			nodeA := env.startNodeAgentWithPollInterval("node-a", nodePollInterval)
+			nodeB := env.startNodeAgentWithPollInterval("node-b", nodePollInterval)
+			time.Sleep(env.warmup + nodePollInterval)
+			synctest.Wait()
 			a, b := nodeA.scheduled(), nodeB.scheduled()
 			require.ElementsMatch(t, []string{"svc-1", "svc-2"}, append(a, b...))
 			require.Len(t, a, 1)
 			require.Len(t, b, 1)
 
-			time.Sleep(3 * env.nodeExpiration)
+			time.Sleep(nodePollInterval)
 			synctest.Wait()
 
 			assert.ElementsMatch(t, a, nodeA.scheduled(), "checks must not move while both node agents report")
@@ -305,10 +308,22 @@ func (e *dispatchingEnv) serveClusterAgentAPI() {
 }
 
 func (e *dispatchingEnv) startNodeAgent(nodeName string) *nodeAgent {
-	// read when the node agent Autodiscovery creates its providers, in LoadAndRun
-	e.cfg.Set("clc_runner_id", nodeName, model.SourceAgentRuntime)
 	e.cfg.Set("extra_config_providers", []string{names.ClusterChecksRegisterName}, model.SourceAgentRuntime)
 	defer e.cfg.Set("extra_config_providers", []string{}, model.SourceAgentRuntime)
+	return e.runNodeAgent(nodeName)
+}
+
+func (e *dispatchingEnv) startNodeAgentWithPollInterval(nodeName string, pollInterval time.Duration) *nodeAgent {
+	e.cfg.Set("config_providers", []map[string]interface{}{
+		{"name": names.ClusterChecksRegisterName, "polling": true, "poll_interval": pollInterval.String()},
+	}, model.SourceAgentRuntime)
+	defer e.cfg.Set("config_providers", []map[string]interface{}{}, model.SourceAgentRuntime)
+	return e.runNodeAgent(nodeName)
+}
+
+func (e *dispatchingEnv) runNodeAgent(nodeName string) *nodeAgent {
+	// read when the node agent Autodiscovery creates its providers, in LoadAndRun
+	e.cfg.Set("clc_runner_id", nodeName, model.SourceAgentRuntime)
 
 	heartbeatCtx, stopHeartbeats := context.WithCancel(context.Background())
 	e.t.Cleanup(stopHeartbeats)
