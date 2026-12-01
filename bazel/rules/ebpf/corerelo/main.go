@@ -171,6 +171,13 @@ func coreReloSections(f *safeelf.File, order binary.ByteOrder) ([]string, error)
 	if err != nil {
 		return nil, err
 	}
+	return parseCoreReloSections(blk, strs, order)
+}
+
+func parseCoreReloSections(blk, strs []byte, order binary.ByteOrder) ([]string, error) {
+	if len(blk) < 4 {
+		return nil, errors.New("core_relo info truncated")
+	}
 	recLen := uint64(order.Uint32(blk))
 	if recLen < coreReloRecLen {
 		return nil, fmt.Errorf("core_relo record size %d too small", recLen)

@@ -220,6 +220,68 @@ func TestAllKindsRoundTrip(t *testing.T) {
 	}
 }
 
+func TestParseCoreReloSections(t *testing.T) {
+	order := binary.LittleEndian
+	strs := []byte{0}
+	addStr := func(s string) uint32 {
+		off := uint32(len(strs))
+		strs = append(append(strs, s...), 0)
+		return off
+	}
+	fentryOff := addStr("fentry/oom_kill")
+	textOff := addStr(".text")
+
+	type sec struct {
+		nameOff  uint32
+		count    uint32
+		recBytes int
+	}
+	makeBlock := func(recLen uint32, secs ...sec) []byte {
+		b := order.AppendUint32(nil, recLen)
+		for _, s := range secs {
+			b = order.AppendUint32(b, s.nameOff)
+			b = order.AppendUint32(b, s.count)
+			b = append(b, make([]byte, s.recBytes)...)
+		}
+		return b
+	}
+
+	t.Run("preserves file order", func(t *testing.T) {
+		blk := makeBlock(coreReloRecLen,
+			sec{nameOff: fentryOff, count: 1, recBytes: coreReloRecLen},
+			sec{nameOff: textOff, count: 2, recBytes: 2 * coreReloRecLen},
+		)
+		got, err := parseCoreReloSections(blk, strs, order)
+		require.NoError(t, err)
+		require.Equal(t, []string{"fentry/oom_kill", ".text"}, got)
+	})
+
+	t.Run("duplicate section name", func(t *testing.T) {
+		blk := makeBlock(coreReloRecLen,
+			sec{nameOff: textOff, count: 1, recBytes: coreReloRecLen},
+			sec{nameOff: textOff, count: 1, recBytes: coreReloRecLen},
+		)
+		_, err := parseCoreReloSections(blk, strs, order)
+		require.ErrorContains(t, err, "section .text repeated")
+	})
+
+	t.Run("truncated record block", func(t *testing.T) {
+		blk := makeBlock(coreReloRecLen,
+			sec{nameOff: textOff, count: 2, recBytes: coreReloRecLen},
+		)
+		_, err := parseCoreReloSections(blk, strs, order)
+		require.ErrorContains(t, err, "truncated")
+	})
+
+	t.Run("record size too small", func(t *testing.T) {
+		blk := makeBlock(0,
+			sec{nameOff: textOff, count: 1, recBytes: coreReloRecLen},
+		)
+		_, err := parseCoreReloSections(blk, strs, order)
+		require.ErrorContains(t, err, "record size")
+	})
+}
+
 func accesses(relos []relo, typ btf.Type) []string {
 	var out []string
 	for _, r := range relos {
