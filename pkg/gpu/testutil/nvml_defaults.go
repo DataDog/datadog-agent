@@ -34,6 +34,12 @@ var GPUUUIDs = []string{
 // Note: it is important to keep the cores count divisible by 4, to allow proper calculations for MIG children cores
 var GPUCores = []int{DefaultGpuCores, 2048, 4096, 6144, 8192, 10240, 12288}
 
+// gpuCores returns the core count of the device at deviceIdx. Mocks with more
+// devices than GPUCores, such as an 8-GPU platform, reuse the counts in order.
+func gpuCores(deviceIdx int) int {
+	return GPUCores[deviceIdx%len(GPUCores)]
+}
+
 // DefaultGpuUUID is the UUID for the default device returned by the mock
 var DefaultGpuUUID = GPUUUIDs[0]
 
