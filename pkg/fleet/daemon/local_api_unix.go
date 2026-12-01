@@ -9,6 +9,7 @@ package daemon
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"net"
 	"net/http"
@@ -18,6 +19,7 @@ import (
 
 	"github.com/DataDog/datadog-agent/pkg/fleet/installer/paths"
 	"github.com/DataDog/datadog-agent/pkg/util/filesystem"
+	"github.com/DataDog/datadog-agent/pkg/util/log"
 )
 
 const (
@@ -50,11 +52,59 @@ func NewLocalAPI(daemon Daemon) (LocalAPI, error) {
 			return nil, fmt.Errorf("error restricting socket access: %v", err)
 		}
 	}
-	return &localAPIImpl{
-		server:   &http.Server{},
+	return newPeerCheckedLocalAPI(daemon, listener), nil
+}
+
+func newPeerCheckedLocalAPI(daemon Daemon, listener net.Listener) *localAPIImpl {
+	api := &localAPIImpl{
+		server:   &http.Server{ConnContext: withPeerUID},
 		listener: listener,
 		daemon:   daemon,
-	}, nil
+	}
+	daemonRealUID := uint32(os.Getuid())
+	api.server.Handler = requireAllowedPeer(func(peer uint32) bool {
+		return isAllowedPeer(peer, daemonRealUID)
+	}, api.handler())
+	return api
+}
+
+type peerUIDKey struct{}
+
+// withPeerUID records the effective uid of the process on the other end of the socket.
+func withPeerUID(ctx context.Context, c net.Conn) context.Context {
+	uc, ok := c.(*net.UnixConn)
+	if !ok {
+		return ctx
+	}
+	uid, err := peerUID(uc)
+	if err != nil {
+		log.Warnf("Could not read local API peer credentials: %v", err)
+		return ctx
+	}
+	return context.WithValue(ctx, peerUIDKey{}, uid)
+}
+
+// isAllowedPeer reports whether a caller may use the API. The daemon drops only its effective uid to
+// dd-agent, so its real uid is root on a standard install and the installing user with --no-root.
+func isAllowedPeer(peer, daemonRealUID uint32) bool {
+	return peer == 0 || peer == daemonRealUID
+}
+
+// requireAllowedPeer serves only requests whose peer uid is known and allowed.
+func requireAllowedPeer(allowed func(peer uint32) bool, next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		uid, ok := r.Context().Value(peerUIDKey{}).(uint32)
+		if !ok || !allowed(uid) {
+			if ok {
+				log.Warnf("Rejected local API request %s %s from uid %d", r.Method, r.URL.Path, uid)
+			}
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusForbidden)
+			_ = json.NewEncoder(w).Encode(APIResponse{Error: &APIError{Message: "the installer daemon API requires root"}})
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
 }
 
 // NewLocalAPIClient returns a new LocalAPIClient.

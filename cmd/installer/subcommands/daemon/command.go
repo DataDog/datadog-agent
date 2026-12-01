@@ -12,13 +12,18 @@ import (
 	"github.com/spf13/cobra"
 )
 
-// Commands returns the run command
-func Commands(global *command.GlobalParams) []*cobra.Command {
+// RunCommands returns the command that runs the daemon.
+func RunCommands(global *command.GlobalParams) []*cobra.Command {
+	return []*cobra.Command{runCommand(global)}
+}
+
+// APICommands returns the commands that send requests to the daemon.
+func APICommands(global *command.GlobalParams) []*cobra.Command {
 	ctlCmd := &cobra.Command{
 		Use:     "daemon [command]",
 		Short:   "Interact with the installer daemon",
 		GroupID: "daemon",
 	}
 	ctlCmd.AddCommand(apiCommands(global)...)
-	return []*cobra.Command{runCommand(global), ctlCmd}
+	return []*cobra.Command{ctlCmd}
 }
