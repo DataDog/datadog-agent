@@ -17,7 +17,8 @@
 // and HOST_PROC for the files.
 //
 // Platform tests iterate over All(), so adding a platform adds a builder and no
-// test code.
+// test code. Mutators derive degraded variants (a link down, a GPU gone) from
+// any platform instead of committing one fixture per case.
 package platformtest
 
 import (
@@ -47,7 +48,9 @@ func Fail[T any](ret nvml.Return) Answer[T] {
 
 // Platform is everything the topology readers observe on one host.
 type Platform struct {
-	// Name identifies the platform, e.g. "hgx-h100".
+	// Name identifies the platform, e.g. "hgx-h100". A capture names the
+	// platform it was taken on in its manifest, which is how the gated
+	// comparison pairs it with the synthetic of the same name.
 	Name string
 
 	DriverVersion Answer[string]

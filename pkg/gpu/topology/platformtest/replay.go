@@ -23,7 +23,8 @@ import (
 
 // Replayed is a platform being served to the code under test.
 type Replayed struct {
-	// Platform is the platform as served, a copy of the one passed to Replay.
+	// Platform is the platform as served, mutators applied. The one passed
+	// to Replay is not changed.
 	Platform *Platform
 	NVML     *testutil.MockNVML
 	// SysRoot and ProcRoot are the fixture roots behind HOST_SYS and
@@ -32,14 +33,15 @@ type Replayed struct {
 	ProcRoot string
 }
 
-// Replay serves p until the end of the test:
+// Replay serves p, with the mutators applied, until the end of the test:
 // NVML through safenvml/testutil.SetupMockNVML, /sys behind HOST_SYS and
 // safenvml's PCI reader, and /proc behind HOST_PROC through
 // kernel.WithFakeProcFS. It changes process-wide state, so tests that replay
 // must not run in parallel.
-func Replay(tb testing.TB, p *Platform) *Replayed {
+func Replay(tb testing.TB, p *Platform, mutators ...Mutator) *Replayed {
 	tb.Helper()
-	p = p.Clone()
+	p, err := Apply(p, mutators...)
+	require.NoError(tb, err)
 
 	r := &Replayed{Platform: p, SysRoot: tb.TempDir(), ProcRoot: tb.TempDir()}
 	require.NoError(tb, p.Sys.WriteTo(r.SysRoot))
