@@ -394,6 +394,10 @@ func (s *timeSeriesStorage) addWithKeyAndHost(namespace, name, host string, valu
 	if value == math.MaxFloat64 || value == -math.MaxFloat64 {
 		return AddResult{Ref: -1}
 	}
+	// Reject invalid cumulative totals before admission can evict a valid series.
+	if normalizeCounters && metricType == metrics.MonotonicCountType && value < 0 {
+		return AddResult{Ref: -1}
+	}
 	stats, exists := s.series[key]
 	var capacityEvictedRefs []observer.SeriesRef
 	if !exists {
@@ -434,9 +438,6 @@ func (s *timeSeriesStorage) addWithKeyAndHost(namespace, name, host string, valu
 		return res
 	}
 	if normalizeCounters && metricType == metrics.MonotonicCountType {
-		if value < 0 {
-			return res
-		}
 		if stats.counter == nil {
 			stats.counter = &cumulativeCounterState{value: value, timestamp: timestamp}
 			// Unknown historical values cannot be interpreted as increments.

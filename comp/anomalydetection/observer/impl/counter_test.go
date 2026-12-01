@@ -50,6 +50,30 @@ func TestCounterNormalization(t *testing.T) {
 	}
 }
 
+func TestCounterNegativeMonotonicDoesNotEvictValidSeries(t *testing.T) {
+	s := newTimeSeriesStorageWith(StorageConfig{MaxSeries: 1})
+	add := func(key uint64, name string, value float64, timestamp int64) AddResult {
+		return s.addWithKeyAndHost("check", name, "host", value, timestamp, tagset.CompositeTags{}, key, metrics.MonotonicCountType, 0, true)
+	}
+	valid := add(1, "valid", 100, 1)
+	add(1, "valid", 110, 2)
+	generation := s.SeriesGeneration()
+
+	rejected := add(2, "invalid", -5, 3)
+
+	require.Equal(t, observer.SeriesRef(-1), rejected.Ref)
+	require.False(t, rejected.IsNew)
+	require.Empty(t, rejected.CapacityEvictedRefs)
+	require.Equal(t, 1, s.TotalSeriesCount())
+	require.NotNil(t, s.GetSeriesMeta(valid.Ref))
+	require.Equal(t, generation, s.SeriesGeneration())
+
+	continued := add(1, "valid", 120, 4)
+	require.False(t, continued.IsNew)
+	require.Equal(t, valid.Ref, continued.Ref)
+	require.Equal(t, []observer.Point{{Timestamp: 2, Value: 10}, {Timestamp: 4, Value: 10}}, s.GetSeriesRange(valid.Ref, 0, 4, observer.AggregateSum).Points)
+}
+
 func newCounterTestEngine(t testing.TB) *engine {
 	pipeline, err := newStableMetricPipeline(nil, true)
 	require.NoError(t, err)
