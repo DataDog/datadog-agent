@@ -62,7 +62,6 @@ dd_agent_go_test(
         "@com_github_stretchr_testify//assert",
         "@com_github_stretchr_testify//require",
         "@io_k8s_api//autoscaling/v2:autoscaling",
-        "@io_k8s_apimachinery//pkg/api/errors",
         "@io_k8s_apimachinery//pkg/apis/meta/v1:meta",
         "@io_k8s_apimachinery//pkg/apis/meta/v1/unstructured",
         "@io_k8s_apimachinery//pkg/runtime",
@@ -70,7 +69,6 @@ dd_agent_go_test(
         "@io_k8s_client_go//dynamic",
         "@io_k8s_client_go//dynamic/dynamicinformer",
         "@io_k8s_client_go//dynamic/fake",
-        "@io_k8s_client_go//testing",
         "@io_k8s_client_go//tools/cache",
     ],
 )
