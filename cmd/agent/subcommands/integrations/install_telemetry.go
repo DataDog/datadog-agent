@@ -323,7 +323,8 @@ func readDownloaderResult(path string) *downloaderResult {
 		return nil
 	}
 	var result downloaderResult
-	if err := json.Unmarshal(data, &result); err != nil {
+	// A report without downloader_version, such as {} or null, isn't one the downloader wrote.
+	if err := json.Unmarshal(data, &result); err != nil || result.DownloaderVersion == "" {
 		return nil
 	}
 	return &result

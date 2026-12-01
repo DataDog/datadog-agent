@@ -318,6 +318,8 @@ func TestReadDownloaderResult(t *testing.T) {
 		{name: "downloader that doesn't write the file", content: nil},
 		{name: "empty file", content: ptr("")},
 		{name: "malformed file", content: ptr(`{"v2": `)},
+		{name: "empty object", content: ptr(`{}`)},
+		{name: "null", content: ptr(`null`)},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
