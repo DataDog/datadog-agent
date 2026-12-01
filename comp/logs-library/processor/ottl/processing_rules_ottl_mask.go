@@ -112,7 +112,12 @@ func (c *OTTLContext) setJSONValue(ctx context.Context, keys []ottlJSONKey, valu
 		return err
 	}
 	current := c.replacedChild(parent, key, original)
-	if current != nil && current.Type() != fastjson.TypeObject && current.Type() != fastjson.TypeArray {
+	// A double is always installed. ParseFloat rounds {"x":1.00000000000000001} to
+	// 1.0, so comparing values would keep the original token and its extra digits
+	// where the rule says the field is exactly 1.0. The other scalar types are
+	// exact, so an equal value needs no write.
+	_, isDouble := value.(float64)
+	if !isDouble && current != nil && current.Type() != fastjson.TypeObject && current.Type() != fastjson.TypeArray {
 		old, err := c.ottlJSONValue(current)
 		// Current is scalar here, so equality never compares maps or slices.
 		if err == nil && old == value {
