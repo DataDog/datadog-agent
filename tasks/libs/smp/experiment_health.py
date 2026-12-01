@@ -155,7 +155,7 @@ def build_payload(report, context, expected):
             add(name, 'bounds', check_name, outcome, message, check, attributes)
 
         goal = exp.get('optimization_goal')
-        if goal is not None or config.get('optimization_goal') is not None:
+        if goal is not None or config.get('optimization_goal') not in (None, 'none'):
             result = goal.get('result') if goal else None
             outcome = 'error'
             message = 'Optimization result is missing'
@@ -200,7 +200,6 @@ def build_payload(report, context, expected):
         suites.append({'name': f'smp.health.{name}', 'evaluations': rows, **counts(rows)})
     return {
         'service': SERVICE,
-        'upload_enabled': False,
         'evaluations': evaluations,
         'suites': suites,
         **counts(evaluations),
@@ -216,19 +215,20 @@ def counts(rows):
 
 
 def add_replicate_peaks(payload, replicate_report):
-    """Summarize comparison replica maxima, independently of sample minima."""
+    """Summarize comparison replica minima and maxima without mixing samples."""
     for row in payload['evaluations']:
         tags = row['tags']
-        if tags['smp.job_id'] != replicate_report['job_id']:
+        if replicate_report is not None and tags['smp.job_id'] != replicate_report['job_id']:
             raise ValueError('Replica report belongs to a different SMP job')
         if row['kind'] != 'bounds':
             continue
         tags['smp.bounds.peak_summary_status'] = 'unavailable'
+        tags['smp.bounds.minimum_summary_status'] = 'unavailable'
         details = json.loads(row['details'])
         total = details.get('total_count') if details else None
-        if row['outcome'] == 'error' or not total:
+        if row['outcome'] == 'error' or not total or replicate_report is None:
             continue
-        rows = (
+        replicas = (
             replicate_report['experiments']
             .get(row['experiment'], {})
             .get('bounds_checks', {})
@@ -236,24 +236,31 @@ def add_replicate_peaks(payload, replicate_report):
             .get('results', {})
             .get('comparison', [])
         )
-        indices = [replica['replicate_idx'] for replica in rows]
-        if len(rows) != total or len(set(indices)) != total:
+        indices = [replica['replicate_idx'] for replica in replicas]
+        if len(replicas) != total or len(set(indices)) != total:
             raise ValueError('Comparison replica count differs from the bounds result')
-        if sum(replica['passed'] is True for replica in rows) != details['pass_count']:
+        if sum(replica['passed'] is True for replica in replicas) != details['pass_count']:
             raise ValueError('Comparison replica outcomes differ from the bounds result')
-        peaks = [replica.get('max_observed') for replica in rows]
-        if any(peak is None for peak in peaks):
-            continue
-        if any(
-            isinstance(peak, bool) or not isinstance(peak, int | float) or not math.isfinite(peak) for peak in peaks
-        ):
-            raise ValueError('Comparison replica maxima must be finite numbers')
-        if max(peaks) != details['max_observed']:
-            raise ValueError('Comparison replica maximum differs from the bounds result')
-        stats = {'lowest_replicate_peak': min(peaks), 'highest_replicate_peak': max(peaks)}
-        tags.update({f'smp.bounds.{key}': str(value) for key, value in stats.items()})
-        tags['smp.bounds.peak_summary_status'] = 'complete'
-        row['details'] = json.dumps({**details, **stats}, sort_keys=True, allow_nan=False)
+        summaries = [
+            ('max_observed', 'lowest_replicate_peak', 'highest_replicate_peak', 'peak_summary_status', max),
+            ('min_observed', 'lowest_replicate_minimum', 'highest_replicate_minimum', 'minimum_summary_status', min),
+        ]
+        for source, lowest, highest, status, overall in summaries:
+            values = [replica.get(source) for replica in replicas]
+            if any(value is None for value in values):
+                continue
+            if any(
+                isinstance(value, bool) or not isinstance(value, int | float) or not math.isfinite(value)
+                for value in values
+            ):
+                raise ValueError('Comparison replica extrema must be finite numbers')
+            if overall(values) != details.get(source):
+                raise ValueError('Comparison replica extremum differs from the bounds result')
+            stats = {lowest: min(values), highest: max(values)}
+            tags.update({f'smp.bounds.{key}': str(value) for key, value in stats.items()})
+            tags[f'smp.bounds.{status}'] = 'complete'
+            details.update(stats)
+        row['details'] = json.dumps(details, sort_keys=True, allow_nan=False)
 
 
 def render_artifacts(smp, report_path, output_dir, config_dir, pr_path, env=None, replicate_report_path=None):
@@ -263,7 +270,17 @@ def render_artifacts(smp, report_path, output_dir, config_dir, pr_path, env=None
     output.mkdir(parents=True, exist_ok=True)
     xml_path = output / 'experiment-health.junit.xml'
     # A failed rerender must not leave stale results that look current.
-    for name in ['experiment-health.junit.xml', 'summary.json', 'upload-plan.json']:
+    for name in [
+        'experiment-health.junit.xml',
+        'summary.json',
+        'upload-plan.json',
+        'selected-experiments.json',
+        'pr-context.json',
+        'selection-inputs.json',
+        'context.json',
+        'evaluations.json',
+        'render-status.json',
+    ]:
         (output / name).unlink(missing_ok=True)
     command = [
         smp,
@@ -285,7 +302,11 @@ def render_artifacts(smp, report_path, output_dir, config_dir, pr_path, env=None
     context = ci_context(env, pr)
     payload = build_payload(report, context, expected_experiments(config_dir, selected))
     replica_path = replicate_report_path or Path(report_path).with_name('report.json')
-    add_replicate_peaks(payload, read_json(replica_path))
+    try:
+        replica_report = read_json(replica_path)
+    except FileNotFoundError:
+        replica_report = None
+    add_replicate_peaks(payload, replica_report)
     write_json(output / 'selected-experiments.json', selected)
     write_json(output / 'pr-context.json', pr)
     write_json(output / 'selection-inputs.json', {key: env.get(key, '') for key in ['SMP_LABELS', 'SMP_INVOLVED']})
@@ -314,16 +335,6 @@ def render_artifacts(smp, report_path, output_dir, config_dir, pr_path, env=None
         raise ValueError('Rendered XML counts differ from source evaluations')
     xml_path.write_text(rendered, encoding='utf-8')
     write_json(output / 'summary.json', summarize([payload]))
-    write_json(
-        output / 'upload-plan.json',
-        {
-            'enabled': False,
-            'service': SERVICE,
-            'path': str(xml_path),
-            'report_kind': 'experiment_health',
-            'report_version': '2',
-        },
-    )
     return actual
 
 

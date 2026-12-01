@@ -9,7 +9,7 @@ The report uses service `datadog-agent-smp-experiment-health`. CI generates arti
 Download these artifacts from the SMP child job:
 
 - `outputs/report.v1.json`: source analysis results.
-- `outputs/report.json`: comparison replica maxima used by the peak summary.
+- `outputs/report.json`: comparison replica extrema used by the optional summaries.
 - `outputs/experiment-health/selected-experiments.json`: selected experiment inventory.
 - `outputs/experiment-health/context.json`: branch, PR, and CI identifiers.
 - `outputs/experiment-health/pr-context.json`: resolved, absent, or unavailable PR context.
@@ -18,7 +18,6 @@ Download these artifacts from the SMP child job:
 - `outputs/experiment-health/experiment-health.junit.xml`: rendered JUnit report.
 - `outputs/experiment-health/summary.json`: all evaluations and latest results per PR.
 - `outputs/experiment-health/render-status.json`: render success or failure.
-- `outputs/experiment-health/upload-plan.json`: local render plan and separate service name. The local renderer never uploads.
 
 Inspect `render-status.json` first. A renderer error does not change the performance gate result. A failure before result download can prevent artifact generation entirely.
 
@@ -30,7 +29,7 @@ For memory bounds, compare the configured limit with the lowest and highest repl
 
 ## Render a downloaded report
 
-Use an Agent checkout from the same commit as the original run. Install SMP v0.29.1. Keep the original selection labels, involved teams, and PR context when available.
+Use an Agent checkout from the same commit as the original run. Install SMP v0.30.0. Keep the original selection labels, involved teams, and PR context when available.
 
 ```shell
 dda inv smp.experiment-health \
@@ -41,7 +40,7 @@ dda inv smp.experiment-health \
   --output /path/to/health-artifacts
 ```
 
-Both source reports must come from the same SMP job. Without `--replicate-report`, the renderer reads `report.json` beside the version 1 source report.
+When both source reports are present, they must come from the same SMP job. An absent replica report preserves outcomes and omits replica summaries. Without `--replicate-report`, the renderer reads `report.json` beside the version 1 source report.
 
 The command reads CI identifiers from the environment. Set `CI_COMMIT_BRANCH`, `CI_DEFAULT_BRANCH`, `PARENT_PIPELINE_ID`, `CI_JOB_ID`, and `CI_JOB_URL` to reproduce the original context. Set `SMP_LABELS` and `SMP_INVOLVED` to reproduce experiment selection. The task calls only local SMP selection and rendering commands.
 
@@ -49,7 +48,7 @@ Without resolved PR context, the summary classifies a development branch as `oth
 
 ## Inspect results in Datadog
 
-`single-machine-performance-experiment-health-upload` runs automatically after the container job, including when its quality gate fails. It uploads only the new report, under service `datadog-agent-smp-experiment-health` and environment `ci`. It skips branches without resolved PR context.
+`single-machine-performance-experiment-health-upload` runs automatically after the container job, including when its quality gate fails. It uploads only the new report, under service `datadog-agent-smp-experiment-health` and environment `ci`. It skips branches with context `other`. Main does not need PR context.
 
 The job disables report-log forwarding and has no automatic retries. An upload failure does not change the performance gate result. A separate service does not exclude the data from monitors that query all services. Repeated uploads can add duplicate test events.
 

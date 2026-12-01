@@ -11,6 +11,7 @@ from pathlib import Path
 from unittest import mock
 
 import yaml
+from jinja2 import Environment, StrictUndefined
 
 from tasks.libs.smp.experiment_health import (
     SCHEMA,
@@ -61,7 +62,7 @@ def report_fixture():
                         'upper_bound': 100.0,
                         'pass_count': 1,
                         'total_count': 2,
-                        'min_observed': 90.0,
+                        'min_observed': 20.0,
                         'max_observed': 110.0,
                     }
                 ],
@@ -118,6 +119,32 @@ class TestReplicatePeaks(unittest.TestCase):
         self.assertEqual(bounds['tags']['smp.bounds.peak_summary_status'], 'complete')
         self.assertEqual(json.loads(bounds['details'])['lowest_replicate_peak'], 95.0)
         self.assertEqual(payload['suites'][0]['evaluations'][0]['tags'], bounds['tags'])
+
+    def test_minima_and_peaks_are_independent_and_use_comparison_replicas(self):
+        payload = build_payload(report_fixture(), context_fixture(), {})
+        add_replicate_peaks(payload, replica_fixture())
+        tags = payload['evaluations'][0]['tags']
+        self.assertEqual(tags['smp.bounds.lowest_replicate_minimum'], '20.0')
+        self.assertEqual(tags['smp.bounds.highest_replicate_minimum'], '90.0')
+        self.assertEqual(tags['smp.bounds.minimum_summary_status'], 'complete')
+        legacy = replica_fixture()
+        legacy['experiments']['advisory']['bounds_checks']['rss']['results']['comparison'][0]['min_observed'] = None
+        payload = build_payload(report_fixture(), context_fixture(), {})
+        add_replicate_peaks(payload, legacy)
+        tags = payload['evaluations'][0]['tags']
+        self.assertEqual(tags['smp.bounds.minimum_summary_status'], 'unavailable')
+        self.assertNotIn('smp.bounds.lowest_replicate_minimum', tags)
+        self.assertEqual(tags['smp.bounds.peak_summary_status'], 'complete')
+
+    def test_absent_replica_details_preserve_all_primary_outcomes(self):
+        payload = build_payload(report_fixture(), context_fixture(), {})
+        before = [(row['name'], row['outcome']) for row in payload['evaluations']]
+        add_replicate_peaks(payload, None)
+        self.assertEqual(before, [(row['name'], row['outcome']) for row in payload['evaluations']])
+        tags = payload['evaluations'][0]['tags']
+        self.assertEqual(tags['smp.bounds.peak_summary_status'], 'unavailable')
+        self.assertEqual(tags['smp.bounds.minimum_summary_status'], 'unavailable')
+        self.assertNotIn('smp.bounds.lowest_replicate_peak', tags)
 
     def test_inconsistent_replica_reports_fail_closed(self):
         for case in ['job', 'count', 'duplicate', 'outcome', 'maximum', 'boolean', 'infinite']:
@@ -218,6 +245,12 @@ class TestHealthOutcomes(unittest.TestCase):
         report = report_fixture()
         report['experiments'][0]['optimization_goal'] = None
         self.assertEqual([row['kind'] for row in self.payload(report)['evaluations']], ['bounds'])
+
+    def test_explicitly_disabled_goal_does_not_create_an_error(self):
+        report = report_fixture()
+        report['experiments'][0]['optimization_goal'] = None
+        payload = self.payload(report, {'advisory': {'bounds': ['rss'], 'optimization_goal': 'none'}})
+        self.assertEqual([row['kind'] for row in payload['evaluations']], ['bounds'])
 
     def test_missing_goal_keeps_identity(self):
         report = report_fixture()
@@ -361,7 +394,7 @@ class TestHealthViews(unittest.TestCase):
     def test_latest_sql_matches_whole_run_selection(self):
         sql = Path('test/regression/reporting/latest-pr.sql').read_text()
         # SQLite checks the reduction independently from the Python selector.
-        reduction = sql[sql.index('runs AS (') :]
+        reduction = sql[sql.index('ranked AS (') :]
         db = sqlite3.connect(':memory:')
         db.execute(
             'CREATE TABLE events (pr_number TEXT, experiment TEXT, check_kind TEXT, check_name TEXT, outcome TEXT, parent_pipeline_id INT, ci_job_id INT, analysis_end INT, smp_job_id TEXT)'
@@ -378,9 +411,183 @@ class TestHealthViews(unittest.TestCase):
         result = db.execute('WITH ' + reduction).fetchall()
         self.assertEqual(sorted((row[0], row[4]) for row in result), [('42', 'pass'), ('43', 'error')])
 
+    def test_bounds_sql_keeps_units_limits_and_latest_whole_runs(self):
+        sql = Path('test/regression/reporting/latest-pr-bounds.sql').read_text()
+        reduction = sql[sql.index('ranked AS (') :]
+        columns = (
+            'pr_number experiment test_name check_kind outcome parent_pipeline ci_job ended smp_job_id '
+            'source_unit source_series lower_bound upper_bound lowest_peak highest_peak '
+            'lowest_minimum highest_minimum pass_count total_count'
+        ).split()
+        db = sqlite3.connect(':memory:')
+        db.row_factory = sqlite3.Row
+        db.create_function('TO_TIMESTAMP', 1, lambda value: value)
+        db.execute('CREATE TABLE events (' + ','.join(f'{column} TEXT' for column in columns) + ')')
+        rows = [
+            # A newer diagnostic replaces an older bounds result for this experiment.
+            [
+                '42',
+                'missing',
+                'bounds::rss',
+                'bounds',
+                'pass',
+                '9',
+                '99',
+                '300',
+                'old',
+                'bytes',
+                'rss',
+                None,
+                '1048576',
+                '0',
+                '0',
+                '0',
+                '0',
+                '2',
+                '2',
+            ],
+            [
+                '42',
+                'missing',
+                'analysis::bounds::rss',
+                'analysis',
+                'error',
+                '10',
+                '100',
+                '200',
+                'new',
+                None,
+                None,
+                None,
+                None,
+                None,
+                None,
+                None,
+                None,
+                None,
+                None,
+            ],
+            # Two checks from the same whole run must both survive ranking.
+            [
+                '43',
+                'mixed',
+                'bounds::rss',
+                'bounds',
+                'fail',
+                '10',
+                '100',
+                '200',
+                'new',
+                'bytes',
+                'rss',
+                None,
+                '1048576',
+                '524288',
+                '2097152',
+                '0',
+                '262144',
+                '1',
+                '2',
+            ],
+            [
+                '43',
+                'mixed',
+                'bounds::connections',
+                'bounds',
+                'fail',
+                '10',
+                '100',
+                '200',
+                'new',
+                'none',
+                'connections',
+                '2',
+                '5',
+                '3',
+                '6',
+                '1',
+                '2',
+                '1',
+                '2',
+            ],
+            [
+                '44',
+                'zero',
+                'bounds::drops',
+                'bounds',
+                'pass',
+                '10',
+                '100',
+                '200',
+                'new',
+                'none',
+                'drops',
+                None,
+                '0',
+                '0',
+                '0',
+                '0',
+                '0',
+                '2',
+                '2',
+            ],
+            [
+                '45',
+                'invalid',
+                'bounds::rss',
+                'bounds',
+                'error',
+                '10',
+                '100',
+                '200',
+                'new',
+                'bytes',
+                'rss',
+                None,
+                '1048576',
+                None,
+                None,
+                None,
+                None,
+                '3',
+                '2',
+            ],
+        ]
+        db.executemany('INSERT INTO events VALUES (' + ','.join('?' for _ in columns) + ')', rows)
+        results = {row['test_name'] + '/' + row['pr_number']: dict(row) for row in db.execute('WITH ' + reduction)}
+        self.assertEqual(len(results), 4)
+        memory = results['bounds::rss/43']
+        self.assertEqual((memory['unit'], memory['configured_upper_limit']), ('MiB', 1))
+        self.assertEqual((memory['lowest_replicate_peak'], memory['highest_replicate_peak']), (0.5, 2))
+        self.assertEqual((memory['failed_replicas'], memory['total_replicas']), (1, 2))
+        connections = results['bounds::connections/43']
+        self.assertEqual((connections['configured_lower_limit'], connections['configured_upper_limit']), (2, 5))
+        self.assertEqual((connections['lowest_replicate_minimum'], connections['highest_replicate_minimum']), (1, 2))
+        self.assertEqual(results['bounds::drops/44']['configured_upper_limit'], 0)
+        self.assertIsNone(results['bounds::rss/45']['failed_replicas'])
+
 
 class TestHealthRendering(unittest.TestCase):
-    @unittest.skipUnless(shutil.which('smp'), 'Install SMP v0.29.1 to run the renderer integration test')
+    def test_template_preserves_errors_failures_and_xml_escaping(self):
+        report = report_fixture()
+        report['experiments'][0]['bounds_checks'][0]['name'] = 'rss & <limit>'
+        payload = build_payload(report, context_fixture(), {'missing & experiment': {'bounds': ['missing']}})
+        template = Environment(undefined=StrictUndefined).from_string(
+            Path('test/regression/reporting/experiment-health.junit.xml.j2').read_text()
+        )
+        rendered = template.render(extra=payload)
+        self.assertTrue(rendered.startswith('<?xml'))
+        root = ET.fromstring(rendered)
+        self.assertEqual(len(root.findall('.//testcase')), payload['tests'])
+        self.assertEqual(len(root.findall('.//failure')), payload['failures'])
+        self.assertEqual(len(root.findall('.//error')), payload['errors'])
+        self.assertGreater(payload['failures'], 0)
+        self.assertGreater(payload['errors'], 0)
+        self.assertEqual(root.find('.//testcase').attrib['name'], 'bounds::rss & <limit>')
+        for field in ['tests', 'failures', 'errors']:
+            self.assertEqual(int(root.attrib[field]), sum(int(s.attrib[field]) for s in root.findall('testsuite')))
+
+    @unittest.skipUnless(shutil.which('smp'), 'Install SMP v0.30.0 to run the renderer integration test')
     def test_real_renderer_escapes_xml_and_preserves_observed_failures(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -404,17 +611,36 @@ class TestHealthRendering(unittest.TestCase):
             properties = {p.attrib['name']: p.attrib['value'] for p in tree.findall('.//testcase/properties/property')}
             self.assertEqual(properties['dd_tags[smp.bounds.lowest_replicate_peak]'], '95.0')
             self.assertEqual(properties['dd_tags[smp.bounds.highest_replicate_peak]'], '110.0')
-            self.assertEqual(json.loads((root / 'health/upload-plan.json').read_text())['service'], SERVICE)
-            self.assertFalse(json.loads((root / 'health/upload-plan.json').read_text())['enabled'])
+            self.assertEqual(json.loads((root / 'health/evaluations.json').read_text())['service'], SERVICE)
+            (root / 'report.json').unlink()
+            without_replicas = render_artifacts(
+                shutil.which('smp'), report_path, root / 'health', str(config), root / 'absent-pr.json', {}
+            )
+            self.assertEqual(without_replicas, actual)
+            tree = ET.parse(root / 'health/experiment-health.junit.xml')
+            properties = {p.attrib['name']: p.attrib['value'] for p in tree.findall('.//testcase/properties/property')}
+            self.assertEqual(properties['dd_tags[smp.bounds.peak_summary_status]'], 'unavailable')
+            self.assertNotIn('dd_tags[smp.bounds.lowest_replicate_peak]', properties)
 
     @mock.patch('tasks.libs.smp.experiment_health.subprocess.run', side_effect=RuntimeError('render failed'))
     def test_failed_render_removes_stale_xml(self, _run):
         with tempfile.TemporaryDirectory() as tmp:
-            path = Path(tmp) / 'experiment-health.junit.xml'
-            path.write_text('stale')
+            names = [
+                'experiment-health.junit.xml',
+                'summary.json',
+                'context.json',
+                'evaluations.json',
+                'selected-experiments.json',
+                'pr-context.json',
+                'selection-inputs.json',
+                'render-status.json',
+                'upload-plan.json',
+            ]
+            for name in names:
+                (Path(tmp) / name).write_text('stale')
             with self.assertRaises(RuntimeError):
                 render_artifacts('smp', 'missing', tmp, 'missing', 'missing')
-            self.assertFalse(path.exists())
+            self.assertFalse(any((Path(tmp) / name).exists() for name in names))
 
     def test_reporting_failure_is_nonblocking_and_metal_lane_skips_it(self):
         class Loader(yaml.SafeLoader):
@@ -472,6 +698,7 @@ class TestHealthRendering(unittest.TestCase):
                         'SELECT_EXPERIMENTS': 'true',
                         'CI_COMMIT_BRANCH': 'example',
                         'CI_DEFAULT_BRANCH': 'main',
+                        'CI_PROJECT_PATH': 'DataDog/datadog-agent',
                         'LOOKUP_FAIL': str(failed).lower(),
                     },
                     capture_output=True,
@@ -515,12 +742,19 @@ class TestHealthRendering(unittest.TestCase):
         Loader.add_constructor('!reference', lambda loader, node: loader.construct_sequence(node))
         pipeline = yaml.load(Path('.gitlab/childs/smp-regression-child-pipeline.yml').read_text(), Loader=Loader)
         job = pipeline['single-machine-performance-experiment-health-upload']
-        for context, exit_code, uploaded in [('pr', 0, True), ('main', 0, True), ('other', 0, False), ('pr', 1, True)]:
+        for context, exit_code, uploaded in [
+            ('pr', 0, True),
+            ('main', 0, True),
+            ('other', 0, False),
+            ('pr', 1, True),
+            ('missing_report', 1, False),
+        ]:
             with self.subTest(context=context, upload_exit=exit_code), tempfile.TemporaryDirectory() as tmp:
                 root = Path(tmp)
                 health = root / 'outputs/experiment-health'
                 health.mkdir(parents=True)
-                (health / 'experiment-health.junit.xml').write_text('<testsuites/>')
+                if context != 'missing_report':
+                    (health / 'experiment-health.junit.xml').write_text('<testsuites/>')
                 (health / 'context.json').write_text(json.dumps({'smp.context': context}))
                 secret = root / 'tools/ci/fetch_secret.sh'
                 secret.parent.mkdir(parents=True)
@@ -539,7 +773,7 @@ class TestHealthRendering(unittest.TestCase):
                     },
                     capture_output=True,
                 )
-                self.assertEqual(result.returncode, exit_code if uploaded else 0, result.stderr)
+                self.assertEqual(result.returncode, exit_code, result.stderr)
                 self.assertEqual((root / 'uploaded').exists(), uploaded)
         self.assertTrue(job['allow_failure'])
 

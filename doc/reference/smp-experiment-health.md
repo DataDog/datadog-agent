@@ -8,7 +8,7 @@ The service is `datadog-agent-smp-experiment-health`. Every testcase has `smp.re
 
 The container job generates artifacts. A separate job uploads the new XML automatically for resolved PR runs and main, including when the source job fails. It does not add the XML to GitLab's `reports:junit` section. The existing explicit `outputs/junit.xml` upload remains unchanged.
 
-The upload uses the new service, environment `ci`. It has no automatic retries and cannot fail the performance gate. Branches without resolved PR context do not upload.
+The upload uses the new service, environment `ci`. It has no automatic retries and cannot fail the performance gate. Branches with context `other` do not upload. Main does not need PR context.
 
 ## Outcomes
 
@@ -21,27 +21,31 @@ The upload uses the new service, environment `ci`. It has no automatic retries a
 
 An ignored regression remains a failure. `smp.ignores_regressions` records the experiment policy. `smp.statistically_erratic` records the analysis flag. Statistical instability also creates an analysis error row. Recovered replica failures remain visible with their original `is_dead` value.
 
-The inventory comes from the same selection manifest and inputs as submission. The renderer reads expected checks from the selected experiment definitions. It emits errors for missing experiments and checks. Bounds-only experiments have no synthetic optimization goal.
+The inventory comes from the same selection manifest and inputs as submission. The renderer reads expected checks from the selected experiment definitions. It emits errors for missing experiments and checks. Bounds-only experiments and experiments with `optimization_goal: none` have no synthetic optimization goal.
 
 Bounds attributes describe comparison replicas only. Numeric properties remain strings in JUnit. The report preserves replica counts, limits, observed ranges, percent change, and confidence intervals. For a valid bounds result, failed replicas equal `smp.bounds.total_count` minus `smp.bounds.pass_count`. Display the total beside the failed count. Invalid or absent counts mean an error, not zero failures.
 
-## Memory bounds statistics
+## Bounds statistics
 
-For each comparison replica, take its maximum memory value. The dashboard shows the range of those peaks beside the configured limit:
+For each comparison replica, take its maximum value. The dashboard shows the range of those peaks beside the configured upper limit:
 
 | Label | Attribute | Calculation |
 | --- | --- | --- |
-| Configured limit | `smp.bounds.upper_bound` | Limit from the experiment definition used by the run |
+| Configured upper limit | `smp.bounds.upper_bound` | Upper limit from the experiment definition used by the run |
 | Lowest replicate peak | `smp.bounds.lowest_replicate_peak` | Minimum of the comparison replicas' maxima |
 | Highest replicate peak | `smp.bounds.highest_replicate_peak` | Maximum of the comparison replicas' maxima |
 
-The renderer reads replica maxima from `report.json`, alongside `report.v1.json`. Both files must identify the same SMP job. Replica counts and outcomes must match. The highest replica peak must match the version 1 source report's observed maximum. An inconsistent source stops rendering and leaves the CI gate unchanged.
+For lower bounds, use `smp.bounds.lower_bound` and the range of replica minima. `smp.bounds.lowest_replicate_minimum` is the minimum of the comparison replicas' minima. `smp.bounds.highest_replicate_minimum` is the maximum of those minima. A check with both limits shows both ranges. Its failed replica count covers the whole check.
 
-`smp.bounds.peak_summary_status` is `complete` when every comparison replica has a maximum. Otherwise, it is `unavailable`, and the report omits both peak statistics. Missing values do not become zero. The original pass, failure, or error outcome remains visible.
+The renderer reads replica extrema from the optional `report.json`, alongside `report.v1.json`. Both files must identify the same SMP job. Replica counts and outcomes must match. The overall extrema must match the version 1 source report. An inconsistent source stops rendering and leaves the CI gate unchanged. An absent replica report preserves all primary outcomes and omits replica summaries.
 
-The existing `min_observed` and `max_observed` attributes retain the overall sample range. Do not label the sample minimum as the lowest replicate peak. Version 2 dashboard queries must use the new peak attributes without a fallback to version 1 sample minima. Convert byte values to MiB for display.
+`smp.bounds.peak_summary_status` is `complete` when every comparison replica has a maximum. `smp.bounds.minimum_summary_status` describes minima independently. Otherwise, the status is `unavailable`, and the report omits the corresponding statistics. Missing values do not become zero. The original pass, failure, or error outcome remains visible.
 
-For other checks, inspect the series expression before choosing labels. A terminal expression such as `avg(...)` produces a final value per replica. Its replica range describes those final values.
+The existing `min_observed` and `max_observed` attributes retain the overall sample range. Do not label the sample minimum as the lowest replicate peak. Version 2 dashboard queries use replica attributes without a fallback to sample extrema.
+
+The bounds table shows the source series and unit. It converts bytes to MiB and preserves other units. A terminal expression such as `avg(...)` produces a final value per replica. Its replica range describes those final values.
+
+The time chart shows absolute values, including zero limits. Each series identifies its PR, experiment, check, unit, limit side, and statistic. Use the unit filter or select comparable checks to keep the axis in one unit. Upper bounds use peaks and lower bounds use minima. The unit filter applies only to the detailed bounds views.
 
 ## Identity and attribution
 
@@ -53,13 +57,15 @@ Context includes the actual baseline and comparison SHAs, parent pipeline ID, ch
 
 ## Dashboard views
 
-The local [dashboard design](../../test/regression/reporting/dashboard-design.json) defines an experiment template variable and optional check and PR filters. Main and PR panels remain separate. A PR filter applies only to PR panels.
+The dashboard has experiment, test name, PR, and bounds unit filters. The unit filter applies only to detailed bounds views. Main and PR panels remain separate. A PR filter applies only to PR panels.
 
 The all-evaluations view uses CI Tests and retains reruns. Show separate bounds and optimization rates, daily outcome counts, a check table, and diagnostic errors. The pass rate is `100 * pass / (pass + fail)`. Errors remain visible beside the rate. A zero denominator means no data.
 
 The latest-per-PR view first selects a whole experiment run. It orders parent pipeline ID, CI job ID, analysis end time, and SMP job ID in descending order. It then retains every check in that run. This clears an old diagnostic when a newer run succeeds. It also preserves missing-check errors from the newest run.
 
-The [DDSQL query](../../test/regression/reporting/latest-pr.sql) implements this reduction over test events. The offline summary implements the same ordering. Tests compare the SQL reduction with independent fixtures. Live validation verified ingestion and both views. Verify template-variable bindings for each saved widget. The design file is not a Datadog API payload.
+The [latest-check query](../../test/regression/reporting/latest-pr.sql) implements this reduction over test events. The [bounds query](../../test/regression/reporting/latest-pr-bounds.sql) adds limits, units, replica counts, and extrema. The offline summary implements the same ordering. Tests compare the SQL reduction with independent fixtures.
+
+Apply experiment, test name, and PR filters after whole-run selection in a structured analysis dataset. Use search filters such as `experiment:$experiment.value`. Verify single values, multiple values, wildcards, and empty selections with rendered snapshots.
 
 Latest means latest reported within the selected time window, per experiment. It does not mean current PR head, or that every check passed in a PR. Keep source commit and run links visible. Main can have no results for experiments outside the manifest's `always` group.
 
