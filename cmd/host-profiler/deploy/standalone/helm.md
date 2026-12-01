@@ -6,7 +6,7 @@ Use this guide when your cluster does not run the Datadog Agent and you manage d
 
 The Host Profiler runs independently and sends profiles directly to Datadog. For cluster-wide host profiling, this guide uses the recommended OpenTelemetry Collector DaemonSet deployment.
 
-Review the [supported environments](../README.md#supported-environments) before continuing.
+Review the [supported environments](https://docs.datadoghq.com/profiler/enabling/full_host/#supported-environments) before continuing.
 
 ## Prerequisites
 

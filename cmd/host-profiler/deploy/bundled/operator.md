@@ -6,7 +6,7 @@ Use this guide when the Datadog Agent is already installed with the Datadog Oper
 
 The Host Profiler runs as a sidecar in the Datadog Agent DaemonSet, and the Agent enriches profiles with Datadog infrastructure metadata.
 
-Review the [supported environments](../README.md#supported-environments) before continuing.
+Review the [supported environments](https://docs.datadoghq.com/profiler/enabling/full_host/#supported-environments) before continuing.
 
 ## Prerequisites
 
@@ -20,7 +20,7 @@ Update your existing `DatadogAgent` Custom Resource with the following Host Prof
 metadata:
   annotations:
     experimental.agent.datadoghq.com/image-override-config: |
-      {"host-profiler": {"name": "registry.datadoghq.com/ddot-ebpf:7.81.0-preview-host-profiler-1.0"}}
+      {"host-profiler": {"name": "registry.datadoghq.com/ddot-ebpf:7.86.0"}}
 spec:
   features:
     hostProfiler:
@@ -42,7 +42,7 @@ spec:
 ```
 
 
-The preview image is available in Datadog's production container registries. If your cluster pulls images from another Datadog registry, replace the `registry.datadoghq.com` prefix in the image override with your preferred registry prefix. See [Changing your container registry](https://docs.datadoghq.com/containers/guide/changing_container_registry/).
+The Host Profiler image is available in Datadog's production container registries. If your cluster pulls images from another Datadog registry, replace the `registry.datadoghq.com` prefix in the image override with your preferred registry prefix. See [Changing your container registry](https://docs.datadoghq.com/containers/guide/changing_container_registry/).
 
 For expected overhead, default limits, and tuning guidance, see [Overhead and resource usage](../faq.md#what-overhead-should-i-expect).
 
@@ -74,20 +74,18 @@ In non-root mode, the Operator sets `runAsUser`, `runAsGroup`, and `runAsNonRoot
 
 The Operator installs a localhost seccomp profile for the Host Profiler, along with an init container that copies the profile to each node, and enables it by default. The profile restricts the syscalls available to the Host Profiler container beyond what its capabilities allow.
 
-To run the Host Profiler without the seccomp profile, or to use the variant that also permits logging syscalls:
+The following example shows the defaults:
 
 ```yaml
 spec:
   features:
     hostProfiler:
       seccomp:
-        # false runs the host-profiler container Unconfined (no profile, no init container).
-        enabled: false
-        # true uses the seccomp profile that also permits logging syscalls.
-        loggingEnabled: true
+        enabled: true
+        loggingEnabled: false
 ```
 
-`loggingEnabled` has no effect when the seccomp profile is disabled.
+The optional logging profile logs denied syscalls for troubleshooting. If you disable seccomp, the container runs unconfined without the seccomp setup init container, and `loggingEnabled` has no effect.
 
 ## SELinux
 
@@ -150,4 +148,4 @@ Move each annotation to its replacement and remove the annotation. For a `Datado
 | `agent.datadoghq.com/host-profiler-non-root-enabled` | `spec.features.hostProfiler.runAsRoot` (inverted: the annotation's `"true"` maps to `runAsRoot: false`) |
 | `agent.datadoghq.com/host-profiler-selinux-type` | `spec.features.hostProfiler.seLinuxType` |
 
-The `experimental.agent.datadoghq.com/image-override-config` annotation has no replacement yet; keep using it to set the preview Host Profiler image.
+The `experimental.agent.datadoghq.com/image-override-config` annotation has no replacement yet; keep using it to override the Host Profiler image.
