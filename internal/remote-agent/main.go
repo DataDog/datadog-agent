@@ -19,7 +19,6 @@ import (
 	"os"
 	"time"
 
-	grpc_auth "github.com/grpc-ecosystem/go-grpc-middleware/v2/interceptors/auth"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/credentials"
 	"google.golang.org/grpc/metadata"
@@ -258,7 +257,7 @@ func main() {
 	}
 
 	// Build and spawn our gRPC server.
-	err = buildAndSpawnGrpcServer(listenAddr, newRemoteAgentServer(), agentAuthToken, &tlsCert, &sessionID)
+	err = buildAndSpawnGrpcServer(listenAddr, newRemoteAgentServer(), &tlsCert, &sessionID)
 	if err != nil {
 		log.Fatalf("failed to build/spawn gRPC server: %v", err)
 	}
@@ -325,25 +324,16 @@ func getAgentCert(path string) (tls.Certificate, error) {
 	return tlsCert, nil
 }
 
-func buildAndSpawnGrpcServer(listenAddr string, server *remoteAgentServer, authToken string, cert *tls.Certificate, sessionID *string) error {
+func buildAndSpawnGrpcServer(listenAddr string, server *remoteAgentServer, cert *tls.Certificate, sessionID *string) error {
 	// Make sure we can listen on the intended address.
 	listener, err := net.Listen("tcp", listenAddr)
 	if err != nil {
 		log.Fatalf("failed to listen: %v", err)
 	}
 
-	chainedInterceptor := func(ctx context.Context, req any, info *grpc.UnaryServerInfo, handler grpc.UnaryHandler) (any, error) {
-		// first apply auth interceptor
-		authHandler := grpc_auth.UnaryServerInterceptor(grpcutil.StaticAuthInterceptor(authToken))
-		return authHandler(ctx, req, info, func(ctx context.Context, req any) (any, error) {
-			// then apply session ID interceptor
-			return sessionIDInterceptor(sessionID)(ctx, req, info, handler)
-		})
-	}
-
 	serverOpts := []grpc.ServerOption{
 		grpc.Creds(credentials.NewServerTLSFromCert(cert)),
-		grpc.UnaryInterceptor(chainedInterceptor),
+		grpc.UnaryInterceptor(sessionIDInterceptor(sessionID)),
 	}
 
 	grpcServer := grpc.NewServer(serverOpts...)
