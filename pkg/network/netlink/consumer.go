@@ -8,10 +8,12 @@
 package netlink
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"os"
 	"strings"
+	"sync"
 	"syscall"
 
 	"github.com/mdlayher/netlink"
@@ -90,7 +92,28 @@ type Consumer struct {
 	recvLoopRunning *atomic.Bool
 
 	rootNetNs netns.NsHandle
+
+	// dumpStopped, once set, aborts an in-flight DumpAndDiscardTable: the dump
+	// skips the remaining namespaces and stops reading its socket. dumpSocket is
+	// the socket the dump is currently receiving on, so Stop can close it and
+	// interrupt a receive blocked on it. dumpExited is closed when the dump
+	// goroutine finishes, and only cleared once it has fully exited, so Stop can
+	// wait for it before closing rootNetNs. dumpMu guards all three fields.
+	dumpMu      sync.Mutex
+	dumpStopped bool
+	dumpSocket  *Socket
+	dumpExited  chan struct{}
+
+	// dumpNamespaces counts the network namespaces fully dumped by the most
+	// recent DumpAndDiscardTable call, and dumpEntries the netlink messages read
+	// across all calls. They back the eBPF conntracker's init telemetry.
+	dumpNamespaces atomic.Uint64
+	dumpEntries    atomic.Uint64
 }
+
+// ErrDumpAborted is reported when a conntrack dump ends before completion
+// because its context was cancelled or the consumer was stopped.
+var ErrDumpAborted = errors.New("conntrack dump aborted")
 
 // Event encapsulates the result of a single netlink.Con.Receive() call
 type Event struct {
@@ -382,39 +405,101 @@ func LoadNfConntrackKernelModule(cfg *config.Config) error {
 	return nil
 }
 
-// DumpAndDiscardTable sends a message to netlink to dump all entries present in the Conntrack table. It
-// returns a channel which be closed once all entries have been read.
+// DumpAndDiscardTable sends a message to netlink to dump all entries present in the Conntrack table.
+// It returns a channel on which the dump's outcome is sent once, after every socket and network
+// namespace handle the dump used is closed: true when the whole table was dumped, false when the
+// dump was aborted by cancelling ctx or by calling Stop.
 // Because the dumped conntrack entries are read & processed in kernelspace, the messages received
 // from netlink here are immediately discarded.
 // This method is meant to be used once during the process initialization of system-probe when the ebpf
-// conntracker is used.
-func (c *Consumer) DumpAndDiscardTable(family uint8) (<-chan bool, error) {
+// conntracker is used; a second call must not start before the previous one's outcome was received.
+func (c *Consumer) DumpAndDiscardTable(ctx context.Context, family uint8) (<-chan bool, error) {
+	// one dump at a time: refuse before acquiring any handle, so nothing is
+	// leaked on this path
+	c.dumpMu.Lock()
+	if c.dumpExited != nil {
+		select {
+		case <-c.dumpExited:
+		default:
+			c.dumpMu.Unlock()
+			return nil, errors.New("a conntrack dump is already in progress")
+		}
+	}
+	exited := make(chan struct{})
+	c.dumpExited = exited
+	c.dumpMu.Unlock()
+
 	var nss []netns.NsHandle
 	var err error
 	if c.listenAllNamespaces {
 		nss, err = netnsutil.GetNetNamespaces(c.procRoot)
 		if err != nil {
+			c.clearDumpSlot(exited)
 			return nil, fmt.Errorf("error dumping conntrack table, could not get network namespaces: %w", err)
 		}
 	}
 
 	conn, err := netlink.Dial(unix.AF_UNSPEC, &netlink.Config{NetNS: int(c.rootNetNs)})
 	if err != nil {
+		for _, ns := range nss {
+			_ = ns.Close()
+		}
+		c.clearDumpSlot(exited)
 		return nil, fmt.Errorf("error dumping conntrack table, could not open netlink socket: %w", err)
 	}
+
+	// the namespace count describes the most recent dump, so that a dump per
+	// address family doesn't count every namespace twice
+	c.dumpNamespaces.Store(0)
 
 	done := make(chan bool, 1)
 
 	go func() {
-		// root ns first
-		if err := c.dumpAndDiscardTable(family, c.rootNetNs); err != nil {
-			log.Errorf("error dumping conntrack table for root namespace, some NAT info may be missing: %s", err)
+		completed := true
+
+		defer func() {
+			for _, ns := range nss {
+				_ = ns.Close()
+			}
+
+			_ = conn.Close()
+
+			// report the outcome once every handle the dump used is closed,
+			// then signal that the dump goroutine has exited and free the dump
+			// slot last, so that a nil slot means the dump fully exited
+			done <- completed
+			close(exited)
+			c.clearDumpSlot(exited)
+		}()
+
+		aborted := func() bool {
+			return c.isDumpStopped() || ctx.Err() != nil
 		}
 
-		for _, ns := range nss {
+		if aborted() {
+			completed = false
+			return
+		}
+
+		// root ns first
+		if err := c.dumpAndDiscardTable(ctx, family, c.rootNetNs); err != nil {
+			if !errors.Is(err, ErrDumpAborted) {
+				log.Errorf("error dumping conntrack table for root namespace, some NAT info may be missing: %s", err)
+			}
+			completed = false
+		}
+
+		for i, ns := range nss {
 			if c.rootNetNs.Equal(ns) {
 				// we've already dumped the table for the root ns above
 				continue
+			}
+
+			if aborted() {
+				// the dump was aborted; skip the remaining namespaces
+				log.Tracef("skipping %d remaining namespaces, conntrack dump was aborted", len(nss)-i)
+				completed = false
+				break
 			}
 
 			if !c.isPeerNS(conn, ns) {
@@ -422,24 +507,29 @@ func (c *Consumer) DumpAndDiscardTable(family uint8) (<-chan bool, error) {
 				continue
 			}
 
-			if err := c.dumpAndDiscardTable(family, ns); err != nil {
-				log.Errorf("error dumping conntrack table for namespace %d: %s", ns, err)
+			if err := c.dumpAndDiscardTable(ctx, family, ns); err != nil {
+				if !errors.Is(err, ErrDumpAborted) {
+					log.Errorf("error dumping conntrack table for namespace %d: %s", ns, err)
+				}
+				completed = false
 			}
 		}
+	}()
 
-		for _, ns := range nss {
-			_ = ns.Close()
+	// a cancelled context must also interrupt a receive blocked on the dump's
+	// socket, which only closing the socket can do
+	go func() {
+		select {
+		case <-ctx.Done():
+			c.closeDumpSocket()
+		case <-exited:
 		}
-
-		close(done)
-
-		_ = conn.Close()
 	}()
 
 	return done, nil
 }
 
-func (c *Consumer) dumpAndDiscardTable(family uint8, ns netns.NsHandle) error {
+func (c *Consumer) dumpAndDiscardTable(ctx context.Context, family uint8, ns netns.NsHandle) error {
 	return netnsutil.WithNS(ns, func() error {
 
 		log.Tracef("dumping table for ns %s family %d", ns, family)
@@ -453,7 +543,7 @@ func (c *Consumer) dumpAndDiscardTable(family uint8, ns netns.NsHandle) error {
 
 		defer func() {
 			_ = conn.Close()
-			c.socket = nil
+			c.clearDumpSocket(sock)
 		}()
 
 		req := netlink.Message{
@@ -473,19 +563,118 @@ func (c *Consumer) dumpAndDiscardTable(family uint8, ns netns.NsHandle) error {
 			return fmt.Errorf("netlink dump message validation error: %w", err)
 		}
 
-		c.socket = sock
-		c.receiveAndDiscard()
+		if c.setDumpSocket(ctx, sock) {
+			// the consumer was stopped or the context expired while the dump was
+			// being set up, and setDumpSocket closed the socket; don't receive on it
+			return ErrDumpAborted
+		}
+
+		c.receiveAndDiscard(ctx, sock)
+		if c.isDumpStopped() || ctx.Err() != nil {
+			return ErrDumpAborted
+		}
+		c.dumpNamespaces.Inc()
 		return nil
 	})
 }
 
-// Stop the consumer
+// Stop the consumer. An initial dump in progress is aborted: its socket is
+// closed to interrupt a receive blocked on it, and the dump goroutine exits
+// without reading the remaining namespaces. Stop waits for the dump goroutine
+// to exit before returning, so nothing the dump uses is released underneath it.
 func (c *Consumer) Stop() {
+	c.stopDump()
 	if c.conn != nil {
 		c.conn.Close()
 	}
 	c.breaker.Stop()
+	c.waitDumpExit()
 	c.rootNetNs.Close()
+}
+
+// stopDump aborts an in-flight DumpAndDiscardTable: it marks the dump stopped so
+// the remaining namespaces are skipped, and closes the socket the dump is
+// receiving on, which makes a receive blocked on it return.
+func (c *Consumer) stopDump() {
+	c.dumpMu.Lock()
+	defer c.dumpMu.Unlock()
+	c.dumpStopped = true
+	if c.dumpSocket != nil {
+		_ = c.dumpSocket.Close()
+	}
+}
+
+// closeDumpSocket closes the socket an in-flight dump is receiving on, to
+// interrupt a receive blocked on it. Unlike stopDump it leaves the dump marked
+// as running, so a dump cancelled only through its context reports an abort
+// without stopping the consumer.
+func (c *Consumer) closeDumpSocket() {
+	c.dumpMu.Lock()
+	defer c.dumpMu.Unlock()
+	if c.dumpSocket != nil {
+		_ = c.dumpSocket.Close()
+	}
+}
+
+func (c *Consumer) isDumpStopped() bool {
+	c.dumpMu.Lock()
+	defer c.dumpMu.Unlock()
+	return c.dumpStopped
+}
+
+// waitDumpExit waits for the dump goroutine, if one is running, to fully exit.
+func (c *Consumer) waitDumpExit() {
+	c.dumpMu.Lock()
+	exited := c.dumpExited
+	c.dumpMu.Unlock()
+	if exited != nil {
+		<-exited
+	}
+}
+
+// setDumpSocket records the socket a dump is about to receive on, so a
+// concurrent Stop can close it. If the dump is already stopped the socket is
+// closed and the dump must not receive on it. An expired context is checked
+// too: the context watcher closes at most one socket, so a socket registered
+// after it already ran would otherwise never be interrupted.
+func (c *Consumer) setDumpSocket(ctx context.Context, sock *Socket) (aborted bool) {
+	c.dumpMu.Lock()
+	defer c.dumpMu.Unlock()
+	if c.dumpStopped || ctx.Err() != nil {
+		_ = sock.Close()
+		return true
+	}
+	c.dumpSocket = sock
+	return false
+}
+
+// clearDumpSlot frees the dump slot of a dump that has fully exited, leaving a
+// slot registered by a different dump alone.
+func (c *Consumer) clearDumpSlot(exited chan struct{}) {
+	c.dumpMu.Lock()
+	defer c.dumpMu.Unlock()
+	if c.dumpExited == exited {
+		c.dumpExited = nil
+	}
+}
+
+// clearDumpSocket forgets the socket of a dump that is no longer receiving,
+// leaving a different socket registered by another dump alone.
+func (c *Consumer) clearDumpSocket(sock *Socket) {
+	c.dumpMu.Lock()
+	defer c.dumpMu.Unlock()
+	if c.dumpSocket == sock {
+		c.dumpSocket = nil
+	}
+}
+
+// InitialDumpStats returns the number of netlink messages read and network
+// namespaces dumped by DumpAndDiscardTable calls on this consumer. entries is
+// cumulative across calls; namespaces counts the most recent call, so that a
+// dump per address family doesn't count every namespace twice. The values only
+// cover the initial dump, before the consumer starts streaming events.
+func (c *Consumer) InitialDumpStats() (entries, namespaces uint64) {
+	return c.dumpEntries.Load(), c.dumpNamespaces.Load()
 }
 
 func (c *Consumer) initNetlinkSocket(samplingRate float64) error {
@@ -598,10 +787,12 @@ ReadLoop:
 	}
 }
 
-// receive netlink messages and discard them immediately
-func (c *Consumer) receiveAndDiscard() {
+// receive netlink messages on sock and discard them immediately, until the
+// multi-part dump is done or ctx is cancelled
+func (c *Consumer) receiveAndDiscard(ctx context.Context, sock *Socket) {
 	for {
-		done, _, err := c.socket.ReceiveAndDiscard()
+		done, nmsgs, err := sock.ReceiveAndDiscard()
+		c.dumpEntries.Add(uint64(nmsgs))
 		if err != nil {
 			log.Tracef("consumer netlink socket error: %s", err)
 			switch socketError(err) {
@@ -615,6 +806,12 @@ func (c *Consumer) receiveAndDiscard() {
 			}
 		}
 		if done {
+			return
+		}
+		// a cancelled context stops the read between message batches. A receive
+		// blocked waiting for the next batch is interrupted by closing the
+		// socket, which the context watcher or Stop does.
+		if ctx.Err() != nil {
 			return
 		}
 	}
@@ -683,6 +880,8 @@ var (
 
 // TODO: There is probably a more idiomatic way to do this
 func socketError(err error) error {
+	// reading a closed socket surfaces internal/poll's ErrFileClosing ("use of
+	// closed file"); that means the receive loop must exit
 	if strings.Contains(err.Error(), "closed file") {
 		return errEOF
 	}
