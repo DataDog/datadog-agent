@@ -180,7 +180,6 @@ func (b *materializedLogCountBucketizer) flush(storage *timeSeriesStorage, upTo 
 					pkgmetrics.CountType,
 					b.config.BucketSeconds,
 					false,
-					"",
 				)
 				// Delete evicted schedules before the map iterator can visit them.
 				// Otherwise a synthetic zero can resurrect a series and evict

@@ -94,7 +94,7 @@ func appendReferenceLogCount(s *timeSeriesStorage, sparse bool, key uint64, valu
 	if sparse {
 		width = 5
 	}
-	result := s.addWithKeyAndHost("logs", "errors", "", value, timestamp, tagset.CompositeTags{}, key, metrics.CountType, width, false, "")
+	result := s.addWithKeyAndHost("logs", "errors", "", value, timestamp, tagset.CompositeTags{}, key, metrics.CountType, width, false)
 	s.SetSupportedAggregations(result.Ref, observer.AggregateAverage)
 	return result.Ref
 }

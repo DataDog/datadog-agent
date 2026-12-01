@@ -81,7 +81,6 @@ type metricHandoff struct {
 	timestamp  int64
 	precheck   metricFilterPrecheck
 	contextKey uint64
-	producerID string
 }
 
 func newMetricHandoff(sample observerdef.MetricView, name, host string, precheck metricFilterPrecheck, contextKey uint64) metricHandoff {
@@ -98,7 +97,6 @@ func newMetricHandoff(sample observerdef.MetricView, name, host string, precheck
 		timestamp:  timestamp,
 		precheck:   precheck,
 		contextKey: contextKey,
-		producerID: observerdef.MetricProducerID(sample),
 	}
 }
 
@@ -111,10 +109,7 @@ type metricObs struct {
 	tags       tagset.CompositeTags
 	timestamp  int64
 	storageKey uint64
-	producerID string
 }
-
-func (m *metricObs) GetProducerID() string { return m.producerID }
 
 // Ensure metricObs implements observerdef.MetricView
 var _ observerdef.MetricView = (*metricObs)(nil)
@@ -1524,7 +1519,6 @@ func prepareMetricIngest(source string, contextKey uint64, sample observerdef.Me
 		name,
 		sample.GetValue(),
 		metricType,
-		observerdef.MetricProducerID(sample),
 		host,
 		sample.GetTags(),
 		sample.GetTimestampUnix(),
@@ -1541,7 +1535,6 @@ func prepareMetricHandoff(normalizedSource string, sample metricHandoff, filter 
 		sample.name,
 		sample.value,
 		sample.metricType,
-		sample.producerID,
 		sample.host,
 		sample.tags,
 		sample.timestamp,
@@ -1557,7 +1550,6 @@ func prepareMetricAfterPrecheck(
 	name string,
 	value float64,
 	metricType metrics.MetricType,
-	producerID string,
 	host string,
 	resolvedTags tagset.CompositeTags,
 	timestamp int64,
@@ -1590,7 +1582,6 @@ func prepareMetricAfterPrecheck(
 			name:       name,
 			value:      value,
 			metricType: metricType,
-			producerID: producerID,
 			host:       host,
 			tags:       resolvedTags,
 			timestamp:  timestamp,

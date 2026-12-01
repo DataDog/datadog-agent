@@ -56,15 +56,6 @@ type MetricView interface {
 	GetMetricType() metrics.MetricType
 }
 
-// MetricProducerID identifies independent cumulative producers without changing
-// the output series identity. Views without GetProducerID share an empty ID.
-func MetricProducerID(sample MetricView) string {
-	if producer, ok := sample.(interface{ GetProducerID() string }); ok {
-		return producer.GetProducerID()
-	}
-	return ""
-}
-
 // LogView provides read-only access to a log message.
 //
 // This interface exists to prevent data races. Implementations must not store

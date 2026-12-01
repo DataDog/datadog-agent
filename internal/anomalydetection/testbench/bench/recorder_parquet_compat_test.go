@@ -27,11 +27,11 @@ func TestRecorderParquetV1LoadsInBothTestbenchModes(t *testing.T) {
 	require.NoError(t, err)
 	require.True(t, metricWriter.WriteMetric(recorderdef.MetricData{
 		Source: "check", Name: "system.cpu", Value: 2.5, Timestamp: 1000,
-		Tags: []string{"host:test", "env:dev"}, MetricType: "Gauge", SampleRate: 0.1, ProducerID: "check-a",
+		Tags: []string{"host:test", "env:dev"}, MetricType: "Gauge", SampleRate: 0.1,
 	}))
 	require.True(t, metricWriter.WriteMetric(recorderdef.MetricData{
 		Source: "check", Name: "system.cpu", Value: 3.5, Timestamp: 1001,
-		Tags: []string{"host:test"}, Dropped: true, MetricType: "MonotonicCount", SampleRate: 0, ProducerID: "check-b",
+		Tags: []string{"host:test"}, Dropped: true, MetricType: "MonotonicCount", SampleRate: 0,
 	}))
 	require.True(t, logWriter.WriteLog(recorderdef.LogData{
 		Source: "logs", TimestampMs: 1000500, Content: []byte("first"),
@@ -55,10 +55,9 @@ func TestRecorderParquetV1LoadsInBothTestbenchModes(t *testing.T) {
 	require.False(t, metrics[0].Dropped)
 	require.Equal(t, "Gauge", metrics[0].MetricType)
 	require.Equal(t, float64(0.1), metrics[0].SampleRate)
-	view := newParquetMetricView(metrics[0].Name, metrics[0].Value, metrics[0].Tags, metrics[0].Timestamp, metrics[0].MetricType, metrics[0].SampleRate, metrics[0].ProducerID)
+	view := newParquetMetricView(metrics[0].Name, metrics[0].Value, metrics[0].Tags, metrics[0].Timestamp, metrics[0].MetricType, metrics[0].SampleRate)
 	require.Equal(t, pkgmetrics.GaugeType, view.GetMetricType())
 	require.Equal(t, float64(0.1), view.GetSampleRate())
-	require.Equal(t, "check-a", view.GetProducerID())
 	require.ElementsMatch(t, []string{"host:test", "env:dev"}, metrics[0].Tags)
 	require.Equal(t, "check", metrics[1].Source)
 	require.Equal(t, "system.cpu", metrics[1].Name)
@@ -68,10 +67,9 @@ func TestRecorderParquetV1LoadsInBothTestbenchModes(t *testing.T) {
 	require.True(t, metrics[1].Dropped)
 	require.Equal(t, "MonotonicCount", metrics[1].MetricType)
 	require.Equal(t, float64(0), metrics[1].SampleRate)
-	view = newParquetMetricView(metrics[1].Name, metrics[1].Value, metrics[1].Tags, metrics[1].Timestamp, metrics[1].MetricType, metrics[1].SampleRate, metrics[1].ProducerID)
+	view = newParquetMetricView(metrics[1].Name, metrics[1].Value, metrics[1].Tags, metrics[1].Timestamp, metrics[1].MetricType, metrics[1].SampleRate)
 	require.Equal(t, pkgmetrics.MonotonicCountType, view.GetMetricType())
 	require.Equal(t, float64(0), view.GetSampleRate())
-	require.Equal(t, "check-b", view.GetProducerID())
 
 	logs, err := readAllLogs(dir)
 	require.NoError(t, err)
@@ -101,7 +99,6 @@ func TestRecorderParquetV1LoadsInBothTestbenchModes(t *testing.T) {
 		require.Equal(t, metrics[i].Timestamp, streamedMetrics[i].Timestamp)
 		require.Equal(t, metrics[i].MetricType, streamedMetrics[i].MetricType)
 		require.Equal(t, metrics[i].SampleRate, streamedMetrics[i].SampleRate)
-		require.Equal(t, metrics[i].ProducerID, streamedMetrics[i].ProducerID)
 		require.Equal(t, metrics[i].Dropped, streamedMetrics[i].Dropped)
 		require.ElementsMatch(t, metrics[i].Tags, streamedMetrics[i].Tags)
 	}

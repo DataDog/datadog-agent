@@ -57,7 +57,6 @@ type fgmMetric struct {
 	Time       int64
 	MetricName string
 	MetricType string
-	ProducerID string
 	SampleRate *float64
 	ValueInt   *uint64
 	ValueFloat *float64
@@ -201,7 +200,6 @@ func extractMetricsFromRecord(rec arrow.Record) ([]fgmMetric, error) {
 	droppedIdx := findCol(schema, "dropped")
 	metricTypeIdx := findCol(schema, "metrictype")
 	sampleRateIdx := findCol(schema, "samplerate")
-	producerIDIdx := findCol(schema, "producerid")
 
 	readTime := func(col arrow.Array, i int) int64 {
 		if col == nil || col.IsNull(i) {
@@ -218,7 +216,6 @@ func extractMetricsFromRecord(rec arrow.Record) ([]fgmMetric, error) {
 
 	var runIDCol, metricNameCol *array.String
 	var metricTypeCol *array.String
-	var producerIDCol *array.String
 	var sampleRateCol *array.Float64
 	var valueFloatCol *array.Float64
 	var tagsCol *array.List
@@ -263,11 +260,6 @@ func extractMetricsFromRecord(rec arrow.Record) ([]fgmMetric, error) {
 			sampleRateCol = c
 		}
 	}
-	if producerIDIdx >= 0 {
-		if c, ok := rec.Column(producerIDIdx).(*array.String); ok {
-			producerIDCol = c
-		}
-	}
 
 	// l_* label columns (FGM format)
 	type labelCol struct {
@@ -286,7 +278,7 @@ func extractMetricsFromRecord(rec arrow.Record) ([]fgmMetric, error) {
 	metrics := make([]fgmMetric, n)
 	for i := 0; i < n; i++ {
 		tags := make(map[string]string)
-		var runID, metricName, metricType, producerID string
+		var runID, metricName, metricType string
 		var valueFloat *float64
 		if runIDCol != nil && !runIDCol.IsNull(i) {
 			runID = runIDCol.Value(i)
@@ -297,9 +289,6 @@ func extractMetricsFromRecord(rec arrow.Record) ([]fgmMetric, error) {
 		}
 		if metricTypeCol != nil && !metricTypeCol.IsNull(i) {
 			metricType = metricTypeCol.Value(i)
-		}
-		if producerIDCol != nil && !producerIDCol.IsNull(i) {
-			producerID = producerIDCol.Value(i)
 		}
 		var sampleRate *float64
 		if sampleRateCol != nil && !sampleRateCol.IsNull(i) {
@@ -341,7 +330,6 @@ func extractMetricsFromRecord(rec arrow.Record) ([]fgmMetric, error) {
 			Time:       ts,
 			MetricName: metricName,
 			MetricType: metricType,
-			ProducerID: producerID,
 			SampleRate: sampleRate,
 			ValueFloat: valueFloat,
 			Tags:       tags,
@@ -403,7 +391,6 @@ func metricDataFromFGM(metric fgmMetric) recorderdef.MetricData {
 		Source:     metric.RunID,
 		Name:       metric.MetricName,
 		MetricType: metric.MetricType,
-		ProducerID: metric.ProducerID,
 		SampleRate: metricSampleRate(metric),
 		Value:      value,
 		Timestamp:  metric.Time / 1000,

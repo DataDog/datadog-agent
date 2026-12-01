@@ -212,7 +212,6 @@ Storage never admits a new non-telemetry series above `MaxSeries`. At capacity,
 the incoming identity wins admission: storage evicts the least-recently-active
 existing series to the configured floor before allocating it, then synchronously
 clears evicted detector and auxiliary state before the next detection pass.
-Additional cumulative producers sharing a series also consume this budget.
 During materialized log-count flushing, remove evicted bucketizer entries before
 visiting another series so scheduled zero buckets cannot resurrect them.
 
@@ -276,9 +275,7 @@ Classification and detection read gauge averages and counter sums;
 
 With the pipeline enabled, storage converts `MonotonicCount` to increments before
 bucketing. First readings and resets seed a baseline without a point; unchanged
-totals emit zero. Baselines are separate per producer within each series; check IDs
-are retained as optional metadata through ingestion, recording, and replay.
-Conversion state survives analysis resets,
+totals emit zero. Conversion state belongs to the series, survives analysis resets,
 and is removed on eviction. Older readings cannot rewind it. Unequal reporting
 intervals and DogStatsD sampling probabilities are not corrected.
 

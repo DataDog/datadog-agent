@@ -20,10 +20,9 @@ import (
 
 // StorageConfig holds tunable parameters for timeSeriesStorage.
 type StorageConfig struct {
-	// MaxSeries caps live non-telemetry series plus additional cumulative producers
-	// sharing a series. Before a new identity is admitted at
+	// MaxSeries caps live non-telemetry series. Before a new series is admitted at
 	// capacity, the oldest existing series are evicted until the incoming series
-	// fits within MaxSeries*(1-EvictionFloorRatio). 0 disables the cap for replay.
+	// can be added at MaxSeries*(1-EvictionFloorRatio). 0 disables the cap for replay.
 	MaxSeries int
 
 	// EvictionFloorRatio controls how far below MaxSeries eviction drains.
@@ -116,10 +115,9 @@ const (
 
 // timeSeriesStorage is an internal storage for time series data.
 type timeSeriesStorage struct {
-	cfg                   StorageConfig
-	mu                    sync.RWMutex
-	series                map[uint64]*seriesStats // keyed by the series storage key; no string retained per entry
-	extraCounterProducers int                     // additional baselines sharing existing non-telemetry series
+	cfg    StorageConfig
+	mu     sync.RWMutex
+	series map[uint64]*seriesStats // keyed by the series storage key; no string retained per entry
 
 	// observationTimestamps tracks all timestamps where observations occurred,
 	// even if no metric series was written for that timestamp.
@@ -172,7 +170,7 @@ type bucketCounts struct {
 	values []int64
 }
 
-// cumulativeCounterState belongs to one producer in a series, so eviction drops
+// cumulativeCounterState belongs to a storage series, so eviction also drops
 // the previous reading. Analysis resets retain it alongside the stored increments.
 type cumulativeCounterState struct {
 	value     float64
@@ -231,9 +229,9 @@ type seriesStats struct {
 	// Add, including implicit zeros and same-bucket merges into an existing point.
 	writeGeneration int64
 
-	buckets  []pointBucket
-	counts   *bucketCounts
-	counters map[string]*cumulativeCounterState
+	buckets []pointBucket
+	counts  *bucketCounts
+	counter *cumulativeCounterState
 	// logCounts stores completed interval spans for bucketized logs. Their
 	// buckets slice contains only nonzero values; readers expose logical zeros.
 	logCounts *logCountHistory
@@ -409,10 +407,10 @@ func (s *timeSeriesStorage) AddWithKeyAndHost(namespace, name, host string, valu
 // composite view from the bounded tag interner. Existing-series writes do not
 // inspect or transform tags. The first known metric type is retained per series.
 func (s *timeSeriesStorage) AddWithKeyAndHostComposite(namespace, name, host string, value float64, timestamp int64, tags tagset.CompositeTags, key uint64, metricType metrics.MetricType) AddResult {
-	return s.addWithKeyAndHost(namespace, name, host, value, timestamp, tags, key, metricType, 0, false, "")
+	return s.addWithKeyAndHost(namespace, name, host, value, timestamp, tags, key, metricType, 0, false)
 }
 
-func (s *timeSeriesStorage) addWithKeyAndHost(namespace, name, host string, value float64, timestamp int64, tags tagset.CompositeTags, key uint64, metricType metrics.MetricType, logBucketWidth int64, normalizeCounters bool, producerID string) AddResult {
+func (s *timeSeriesStorage) addWithKeyAndHost(namespace, name, host string, value float64, timestamp int64, tags tagset.CompositeTags, key uint64, metricType metrics.MetricType, logBucketWidth int64, normalizeCounters bool) AddResult {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
@@ -430,13 +428,10 @@ func (s *timeSeriesStorage) addWithKeyAndHost(namespace, name, host string, valu
 	}
 	stats, exists := s.series[key]
 	var capacityEvictedRefs []observer.SeriesRef
-	additionalProducer := exists && normalizeCounters && metricType == metrics.MonotonicCountType && stats.MetricType == metricType && len(stats.counters) > 0 && stats.counters[producerID] == nil
-	if namespace != observer.TelemetryNamespace && (!exists || additionalProducer) {
-		capacityEvictedRefs = s.evictForAdmissionLocked()
-		// Admission may evict this same output series and all of its baselines.
-		stats, exists = s.series[key]
-	}
 	if !exists {
+		if namespace != observer.TelemetryNamespace {
+			capacityEvictedRefs = s.evictForAdmissionLocked()
+		}
 		// Composite tags are immutable and can be retained directly. The interner
 		// only hashes storage misses and never flattens or copies a tag view.
 		tags, tagInternFingerprint := s.internCompositeTags(tags)
@@ -471,24 +466,17 @@ func (s *timeSeriesStorage) addWithKeyAndHost(namespace, name, host string, valu
 		return res
 	}
 	if normalizeCounters && metricType == metrics.MonotonicCountType {
-		if stats.counters == nil {
-			stats.counters = make(map[string]*cumulativeCounterState)
+		if stats.counter == nil {
+			stats.counter = &cumulativeCounterState{value: value, timestamp: timestamp}
 			// Unknown historical values cannot be interpreted as increments.
 			stats.buckets, stats.counts = nil, nil
-		}
-		counter := stats.counters[producerID]
-		if counter == nil {
-			if len(stats.counters) > 0 && namespace != observer.TelemetryNamespace {
-				s.extraCounterProducers++
-			}
-			stats.counters[producerID] = &cumulativeCounterState{value: value, timestamp: timestamp}
-			stats.lastActivityTimestamp = max(stats.lastActivityTimestamp, timestamp)
+			stats.lastActivityTimestamp = timestamp
 			return res
 		}
 		var accepted bool
-		value, accepted = counter.observe(value, timestamp)
+		value, accepted = stats.counter.observe(value, timestamp)
 		if !accepted {
-			stats.lastActivityTimestamp = max(stats.lastActivityTimestamp, counter.timestamp)
+			stats.lastActivityTimestamp = max(stats.lastActivityTimestamp, stats.counter.timestamp)
 			return res
 		}
 	}
@@ -1136,7 +1124,6 @@ func (s *timeSeriesStorage) removeSeries(stats *seriesStats) bool {
 	delete(s.seriesIDStats, stats.ref)
 	if stats.Namespace != observer.TelemetryNamespace {
 		s.liveSeriesCount--
-		s.extraCounterProducers -= max(0, len(stats.counters)-1)
 	}
 	return true
 }
@@ -1254,7 +1241,7 @@ func (s *timeSeriesStorage) RemoveSeriesByMetricName(namespace, name string) []o
 }
 
 // EvictToCapacity evicts the oldest series (by last activity timestamp) when
-// the series and producer budget exceeds seriesLimit, draining down to target. The band
+// the live series count exceeds seriesLimit, draining down to target. The band
 // between the two thresholds prevents a fan-out on every Advance when the
 // count hovers near the cap. Returns the freed SeriesRefs for detector cleanup.
 func (s *timeSeriesStorage) EvictToCapacity(seriesLimit, target int) []observer.SeriesRef {
@@ -1274,7 +1261,7 @@ func (s *timeSeriesStorage) evictToCapacityLocked(seriesLimit, target int) []obs
 	}
 
 	// Common case is under the limit, skip allocation entirely.
-	count := s.liveSeriesCount + s.extraCounterProducers
+	count := s.liveSeriesCount
 	if count <= seriesLimit {
 		return nil
 	}
@@ -1304,16 +1291,13 @@ func (s *timeSeriesStorage) evictToCapacityLocked(seriesLimit, target int) []obs
 	})
 
 	var freed []observer.SeriesRef
-	for _, candidate := range candidates {
-		if s.liveSeriesCount+s.extraCounterProducers <= target {
-			break
-		}
-		st := s.resolveByID(candidate.ref)
+	for i := 0; i < excess; i++ {
+		st := s.resolveByID(candidates[i].ref)
 		if st == nil {
 			continue
 		}
 		if s.removeSeries(st) {
-			freed = append(freed, candidate.ref)
+			freed = append(freed, candidates[i].ref)
 		}
 	}
 	if len(freed) > 0 {
@@ -1322,7 +1306,7 @@ func (s *timeSeriesStorage) evictToCapacityLocked(seriesLimit, target int) []obs
 	return freed
 }
 
-// capacityEvictionTarget is the occupied budget that may remain after
+// capacityEvictionTarget is the number of live series that should remain after
 // a capacity event. Production config validation guarantees a ratio in [0, 1),
 // while the clamps keep explicit replay/test configurations safe as well.
 func (s *timeSeriesStorage) capacityEvictionTarget() int {
@@ -1339,11 +1323,12 @@ func (s *timeSeriesStorage) capacityEvictionTarget() int {
 	return max(1, min(s.cfg.MaxSeries, target))
 }
 
-// evictForAdmissionLocked makes room for a new non-telemetry series or producer.
-// New identities win admission even when their first point is older than existing
-// activity. It leaves room within the configured post-eviction budget.
+// evictForAdmissionLocked makes room before a new non-telemetry series is
+// allocated. New identities win admission even when their first point is older
+// than existing activity. It leaves one slot below the configured post-eviction
+// target so admitting the incoming series lands exactly on that target.
 func (s *timeSeriesStorage) evictForAdmissionLocked() []observer.SeriesRef {
-	if s.cfg.MaxSeries <= 0 || s.liveSeriesCount+s.extraCounterProducers < s.cfg.MaxSeries {
+	if s.cfg.MaxSeries <= 0 || s.liveSeriesCount < s.cfg.MaxSeries {
 		return nil
 	}
 	targetBeforeAdmission := s.capacityEvictionTarget() - 1

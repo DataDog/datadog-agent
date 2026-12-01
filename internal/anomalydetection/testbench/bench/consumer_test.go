@@ -97,7 +97,7 @@ func TestRetainedReplayInterleavesRawObservations(t *testing.T) {
 	recorder := &orderedReplayRecorder{}
 	bench := &Bench{debug: recorder, replayKeyGenerator: observerimpl.NewSliceKeyGenerator()}
 	for _, ts := range []int64{30, 10, 20} {
-		view := newParquetMetricView("requests", 1, nil, ts, "gauge", 1, "")
+		view := newParquetMetricView("requests", 1, nil, ts, "gauge", 1)
 		bench.rawMetrics = append(bench.rawMetrics, &view)
 	}
 	for _, ts := range []int64{20002, 5000, 20001, 40000} {
