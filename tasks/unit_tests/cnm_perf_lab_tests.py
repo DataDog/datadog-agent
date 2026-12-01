@@ -355,8 +355,14 @@ class TestJob(unittest.TestCase):
         script = "\n".join(self.job["after_script"])
         self.assertIn('cd "$CNM_PERF_LAB_SPTE_DIR/loadtest/linux"', script)
         self.assertIn('/.venv/bin/inv" cancel --env "$(cat "$CI_PROJECT_DIR/cnm-perf-lab-env")"', script)
+        self.assertIn('--env-table "$CNM_PERF_LAB_ENV_TABLE"', script)  # cancel can't read the stack's outputs
         self.assertIn("|| true", script)
         self.assertIn("export AWS_PROFILE=cnm-perf-lab", script)
+
+    def test_loadgen_repo_is_an_ecr_url(self):
+        # The submitter derives the registry and region from it to resolve the latest tag
+        repo = self.job["variables"]["CNM_PERF_LAB_LOADGEN_REPO"]
+        self.assertRegex(repo, r"^\d{12}\.dkr\.ecr\.[a-z0-9-]+\.amazonaws\.com/usm-loadtest-cnm-perf-loadgen$")
 
     def test_job_layout(self):
         self.assertEqual(self.job["stage"], "benchmarks")

@@ -40,7 +40,7 @@ cnm-perf-lab:
     CNM_PERF_LAB_QUEUE_URL: https://sqs.us-east-1.amazonaws.com/376334461865/usm-loadtest-requests
     CNM_PERF_LAB_ENV_TABLE: usm-loadtest-envs
     CNM_PERF_LAB_RESULTS_BUCKET: datadog-usm-loadtest-results
-    CNM_PERF_LAB_LOADGEN_REPO: usm-loadtest-cnm-perf-loadgen
+    CNM_PERF_LAB_LOADGEN_REPO: 376334461865.dkr.ecr.us-east-1.amazonaws.com/usm-loadtest-cnm-perf-loadgen
     CNM_PERF_LAB_MAX_ENVS: "12"
     # Keep time for after_script within the job timeout: Runner skips it when the script uses the whole budget
     RUNNER_SCRIPT_TIMEOUT: 6h20m
@@ -78,7 +78,7 @@ cnm-perf-lab:
     - |
       if [ "$CI_JOB_STATUS" != success ] && [ -s cnm-perf-lab-env ]; then
         export AWS_PROFILE=cnm-perf-lab
-        (cd "$CNM_PERF_LAB_SPTE_DIR/loadtest/linux" && "$CNM_PERF_LAB_SPTE_DIR/.venv/bin/inv" cancel --env "$(cat "$CI_PROJECT_DIR/cnm-perf-lab-env")") || true
+        (cd "$CNM_PERF_LAB_SPTE_DIR/loadtest/linux" && "$CNM_PERF_LAB_SPTE_DIR/.venv/bin/inv" cancel --env "$(cat "$CI_PROJECT_DIR/cnm-perf-lab-env")" --env-table "$CNM_PERF_LAB_ENV_TABLE") || true
       fi
   artifacts:
     when: always
