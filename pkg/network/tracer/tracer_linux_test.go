@@ -2760,6 +2760,73 @@ func (s *TracerSuite) TestTCPDualStackIPv4WithIPv6CollectionDisabled() {
 	})
 }
 
+// TestTCPIPv4WithIPv6OffsetGuessFailing checks that the prebuilt tracer still
+// loads and traces IPv4 when the IPv6 address offset can't be guessed and IPv6
+// collection is off, and that the guess stays required when it is on.
+func (s *TracerSuite) TestTCPIPv4WithIPv6OffsetGuessFailing() {
+	t := s.T()
+	if ebpftest.GetBuildMode() != ebpftest.Prebuilt {
+		t.Skip("only the prebuilt tracer uses guessed offsets")
+	}
+	if !kernel.IsIPv6Enabled() {
+		t.Skip("IPv6 is not enabled on the host")
+	}
+
+	for _, tc := range []struct {
+		name string
+		dial func(string, time.Duration) (net.Conn, error)
+	}{
+		{
+			name: "IPv6 socket creation blocked",
+			dial: func(string, time.Duration) (net.Conn, error) {
+				return nil, &net.OpError{Op: "dial", Net: "tcp6", Err: os.NewSyscallError("socket", syscall.EAFNOSUPPORT)}
+			},
+		},
+		{
+			name: "no tcp_v6_connect event",
+			dial: func(string, time.Duration) (net.Conn, error) {
+				return nil, errors.New("not dialed")
+			},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			origDial := offsetguess.DialTCPv6
+			offsetguess.DialTCPv6 = tc.dial
+			offsetguess.TracerOffsets.Reset()
+			t.Cleanup(func() {
+				offsetguess.DialTCPv6 = origDial
+				offsetguess.TracerOffsets.Reset()
+			})
+
+			v6Cfg := testConfig()
+			v6Cfg.CollectTCPv6Conns = true
+			_, err := offsetguess.TracerOffsets.Offsets(v6Cfg)
+			require.Error(t, err, "the IPv6 offset guess must stay required with IPv6 collection on")
+			offsetguess.TracerOffsets.Reset()
+
+			cfg := testConfig()
+			cfg.CollectTCPv6Conns = false
+			cfg.CollectUDPv6Conns = false
+			consts, err := offsetguess.TracerOffsets.Offsets(cfg)
+			require.NoError(t, err)
+			found := false
+			for _, c := range consts {
+				switch c.Name {
+				case "ipv6_addr_offset_known", "offset_daddr_ipv6":
+					assert.Equal(t, uint64(0), c.Value, c.Name)
+					found = found || c.Name == "ipv6_addr_offset_known"
+				}
+			}
+			require.True(t, found, "ipv6_addr_offset_known constant not set")
+
+			tr := setupTracer(t, cfg)
+			client, server, serverPort, clientPort := acceptedTCPConnPair(t)
+			exchangeDualStackTCP(t, client, server)
+			requireIncomingIPv4ServerConn(t, tr, serverPort, clientPort)
+		})
+	}
+}
+
 // dualStackTCPConnPair connects from 127.0.0.1 to a listener on [::] and
 // returns both ends along with the server and client ports.
 func dualStackTCPConnPair(t *testing.T) (client, server net.Conn, serverPort, clientPort uint16) {

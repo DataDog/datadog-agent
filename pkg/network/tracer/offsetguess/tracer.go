@@ -87,6 +87,21 @@ func shouldGuessIPv6Addr(c *config.Config) bool {
 	return tcpv6 || udpv6 || kernel.IsIPv6Enabled()
 }
 
+// ipv6AddrRequired reports whether failing to guess offset_daddr_ipv6 fails the whole guess.
+// With IPv6 collection off the offset only serves IPv4-mapped sockets, so IPv4 tracing goes on without it.
+func (t *tracerOffsetGuesser) ipv6AddrRequired() bool {
+	return t.guessTCPv6 || t.guessUDPv6
+}
+
+// errIPv6SocketUnavailable is returned when an IPv6 socket can't be created, for example under
+// a RestrictAddressFamilies policy, so tcp_v6_connect never fires
+var errIPv6SocketUnavailable = errors.New("unable to create an IPv6 socket")
+
+// DialTCPv6 is only exposed for testing purposes
+var DialTCPv6 = func(address string, timeout time.Duration) (net.Conn, error) {
+	return net.DialTimeout("tcp6", address, timeout)
+}
+
 // NewTracerOffsetGuesser creates a new OffsetGuesser
 func NewTracerOffsetGuesser() (OffsetGuesser, error) {
 	return &tracerOffsetGuesser{
@@ -820,28 +835,43 @@ func (t *tracerOffsetGuesser) Guess(cfg *config.Config) ([]manager.ConstantEdito
 
 	log.Debugf("Checking for offsets with threshold of %d", threshold)
 	for State(t.status.State) != StateReady {
-		if err := eventGenerator.Generate(GuessWhat(t.status.What), expected); err != nil {
-			return nil, err
-		}
-
-		if err := t.checkAndUpdateCurrentOffset(mp, expected, &maxRetries, threshold); err != nil {
-			return nil, err
-		}
-
-		// Stop at a reasonable offset so we don't run forever.
-		// Reading too far away in kernel memory is not a big deal:
-		// probe_kernel_read() handles faults gracefully.
-		if t.status.Offset_saddr >= threshold || t.status.Offset_daddr >= threshold ||
-			t.status.Offset_sport >= thresholdInetSock || t.status.Offset_dport >= threshold ||
-			t.status.Offset_netns >= threshold || t.status.Offset_family >= threshold ||
-			t.status.Offset_daddr_ipv6 >= threshold || t.status.Offset_rtt >= thresholdInetSock ||
-			t.status.Offset_socket_sk >= threshold || t.status.Offset_sk_buff_sock >= threshold ||
-			t.status.Offset_sk_buff_transport_header >= threshold || t.status.Offset_sk_buff_head >= threshold {
-			return nil, fmt.Errorf("overflow while guessing %v, bailing out", whatString[GuessWhat(t.status.What)])
+		if err := t.guessStep(mp, eventGenerator, expected, &maxRetries, threshold); err != nil {
+			if GuessWhat(t.status.What) != GuessDAddrIPv6 || t.ipv6AddrRequired() {
+				return nil, err
+			}
+			log.Warnf("IPv6 address offset not guessed, IPv4 connections on IPv6 sockets won't be traced: %s", err)
+			// a zero offset marks it unknown: the IPv6 destination address is never first in struct sock
+			t.status.Offset_daddr_ipv6 = 0
+			if err := t.setReadyState(mp); err != nil {
+				return nil, err
+			}
 		}
 	}
 
 	return t.getConstantEditors(), nil
+}
+
+func (t *tracerOffsetGuesser) guessStep(mp *maps.GenericMap[uint64, TracerStatus], eventGenerator *tracerEventGenerator, expected *fieldValues, maxRetries *int, threshold uint64) error {
+	if err := eventGenerator.Generate(GuessWhat(t.status.What), expected); err != nil {
+		return err
+	}
+
+	if err := t.checkAndUpdateCurrentOffset(mp, expected, maxRetries, threshold); err != nil {
+		return err
+	}
+
+	// Stop at a reasonable offset so we don't run forever.
+	// Reading too far away in kernel memory is not a big deal:
+	// probe_kernel_read() handles faults gracefully.
+	if t.status.Offset_saddr >= threshold || t.status.Offset_daddr >= threshold ||
+		t.status.Offset_sport >= thresholdInetSock || t.status.Offset_dport >= threshold ||
+		t.status.Offset_netns >= threshold || t.status.Offset_family >= threshold ||
+		t.status.Offset_daddr_ipv6 >= threshold || t.status.Offset_rtt >= thresholdInetSock ||
+		t.status.Offset_socket_sk >= threshold || t.status.Offset_sk_buff_sock >= threshold ||
+		t.status.Offset_sk_buff_transport_header >= threshold || t.status.Offset_sk_buff_head >= threshold {
+		return fmt.Errorf("overflow while guessing %v, bailing out", whatString[GuessWhat(t.status.What)])
+	}
+	return nil
 }
 
 func newTracerStatus() *TracerStatus {
@@ -915,6 +945,7 @@ func (t *tracerOffsetGuesser) getConstantEditors() []manager.ConstantEditor {
 		{Name: "offset_sk_buff_head", Value: t.status.Offset_sk_buff_head},
 		{Name: "tcpv6_enabled", Value: boolToUint64(t.guessTCPv6)},
 		{Name: "udpv6_enabled", Value: boolToUint64(t.guessUDPv6)},
+		{Name: "ipv6_addr_offset_known", Value: boolToUint64(t.status.Offset_daddr_ipv6 != 0)},
 	}
 }
 
@@ -1007,8 +1038,11 @@ func (e *tracerEventGenerator) Generate(status GuessWhat, expected *fieldValues)
 
 		// Since we connect to a random IP, this will most likely fail. In the unlikely case where it connects
 		// successfully, we close the connection to avoid a leak.
-		if conn, err := net.DialTimeout("tcp6", bindAddress, 10*time.Millisecond); err == nil {
+		conn, err := DialTCPv6(bindAddress, 10*time.Millisecond)
+		if err == nil {
 			conn.Close()
+		} else if errors.Is(err, syscall.EAFNOSUPPORT) {
+			return fmt.Errorf("%w: %w", errIPv6SocketUnavailable, err)
 		}
 
 		return nil
