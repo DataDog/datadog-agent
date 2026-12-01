@@ -79,6 +79,9 @@ def build(
         else:
             ldflags += " -w"
 
+    # Linux msgo builds dlopen OpenSSL, so point them to the Agent's embedded one, as Bazel's dd_agent_go_binary does
+    # with EMBEDDED_LIB_DIRS. Only omnibus FIPS builds need this here: drop it, with install_path, once they build the
+    # connector with Bazel.
     target_os = env.get("GOOS") or os.getenv("GOOS") or platform.system().lower()
     if fips_backend == FipsBackend.msgo and target_os == "linux" and install_path:
         ldflags += f" -r {msgo_embedded_lib_rpath(install_path)}"
