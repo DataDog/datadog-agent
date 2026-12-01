@@ -22,7 +22,9 @@ import (
 const (
 	// installEventName is registered in comp/core/agenttelemetry/impl/defaultProfiles.yaml.
 	installEventName = "integration-install"
-	// installEventSchemaVersion is increased when the payload changes.
+	// installEventSchemaVersion is increased only on breaking changes: a field removed, renamed or
+	// retyped, or a value whose meaning changes. New fields and new enum values don't increase it:
+	// consumers read an unknown error_category as other and an unknown severity as unknown.
 	installEventSchemaVersion = 1
 	// installEventTimeout bounds how long the command waits for the event to be sent.
 	installEventTimeout = 3 * time.Second
