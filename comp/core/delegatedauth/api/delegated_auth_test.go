@@ -7,7 +7,9 @@ package api
 
 import (
 	"context"
+	"crypto/tls"
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -95,6 +97,15 @@ func TestGetAPIKeyKeepsSkipSSLValidationForNonOIDCProofs(t *testing.T) {
 
 	_, _ = GetAPIKey(context.Background(), config, "aws-proof", "")
 	assert.EqualValues(t, 1, requests.Load())
+}
+
+func TestHardenForBearerProofDisablesTLSKeyLogging(t *testing.T) {
+	transport := &http.Transport{TLSClientConfig: &tls.Config{KeyLogWriter: io.Discard, InsecureSkipVerify: true}}
+
+	require.NoError(t, hardenForBearerProof("https://api.datadoghq.com/api/v2/intake-key", transport, &http.Client{}))
+
+	assert.Nil(t, transport.TLSClientConfig.KeyLogWriter)
+	assert.False(t, transport.TLSClientConfig.InsecureSkipVerify)
 }
 
 func TestParseResponse(t *testing.T) {
