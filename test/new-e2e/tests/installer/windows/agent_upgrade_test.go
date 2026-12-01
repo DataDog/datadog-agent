@@ -3,8 +3,6 @@
 // This product includes software developed at Datadog (https://www.datadoghq.com/).
 // Copyright 2016-present Datadog, Inc.
 
-//go:build !e2eunit
-
 package installer
 
 import (
@@ -851,7 +849,7 @@ func (s *testAgentUpgradeFromGASuite) createStableAgent() (*AgentVersionManager,
 	previousOCI, err := NewPackageConfig(
 		WithName(consts.AgentPackage),
 		WithVersion(previousVersion),
-		WithRegistry("install.datad0g.com.internal.dda-testing.com"),
+		WithRegistry("install.datad0g.com"),
 		WithDevEnvOverrides("STABLE_AGENT"),
 	)
 	s.Require().NoError(err, "Failed to lookup OCI package for previous agent version")

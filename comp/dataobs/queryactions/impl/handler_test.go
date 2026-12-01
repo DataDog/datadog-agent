@@ -2101,6 +2101,12 @@ func TestOracleConnectionHost(t *testing.T) {
 func oracleTestConfig() integration.Config {
 	return integration.Config{
 		Name: "oracle", Provider: "file", Source: "file:oracle.yaml", NodeName: "node1",
+		InitConfig: integration.Data(`use_instant_client: true
+propagate_agent_tags: true
+global_custom_queries:
+  - query: SELECT 1 FROM dual
+    columns: [{name: one, type: gauge}]
+`),
 		Instances: []integration.Data{
 			integration.Data("server: db\nservice_name: sales\nusername: datadog\npassword: local-secret\n" +
 				"dbm: false\noracle_client: true\ntags: [env:test]\ndatabase_identifier:\n  template: '$resolved_hostname/$cdb_name'\n" +
@@ -2174,6 +2180,8 @@ func TestOracleRemoteConfigLifecycle(t *testing.T) {
 			require.Len(t, changes.Schedule, 2)
 			assert.Equal(t, []integration.Config{base}, changes.Unschedule)
 			entry := c.activeConfigs["do-oracle-test"]
+			assert.Contains(t, changes.Schedule, entry.checkConfig)
+			assert.Equal(t, base.InitConfig, entry.checkConfig.InitConfig)
 			assert.Equal(t, base.Provider, entry.checkConfig.Provider)
 			assert.Equal(t, base.NodeName, entry.checkConfig.NodeName)
 
@@ -2204,6 +2212,7 @@ func TestOracleRemoteConfigLifecycle(t *testing.T) {
 			require.Len(t, changes.Schedule, 1)
 			assert.Equal(t, []integration.Config{entry.checkConfig}, changes.Unschedule)
 			assert.Equal(t, base, *c.activeConfigs["do-oracle-test"].baseCfg)
+			assert.Equal(t, base.InitConfig, changes.Schedule[0].InitConfig)
 			require.NoError(t, yaml.Unmarshal(changes.Schedule[0].Instances[0], &injected))
 			query = injected["data_observability"].(map[string]any)["queries"].([]any)[0].(map[string]any)
 			assert.Equal(t, queries[0].Query, query["query"])

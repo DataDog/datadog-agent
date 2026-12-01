@@ -889,11 +889,12 @@ func (c *component) buildCheckConfig(payload *DOQueryPayload, baseCfg *integrati
 	}
 
 	return integration.Config{
-		Name:      baseCfg.Name,
-		Source:    c.String(),
-		Provider:  baseCfg.Provider,
-		NodeName:  baseCfg.NodeName,
-		Instances: []integration.Data{instanceYAML},
+		Name:       baseCfg.Name,
+		Source:     c.String(),
+		Provider:   baseCfg.Provider,
+		NodeName:   baseCfg.NodeName,
+		InitConfig: baseCfg.InitConfig,
+		Instances:  []integration.Data{instanceYAML},
 	}, nil
 }
 

@@ -11,6 +11,7 @@ go_library(
         "cache_wrapper.go",
         "connectionTest.go",
         "connection_handling.go",
+        "connector.go",
         "custom_queries.go",
         "data_guard.go",
         "data_observability.go",
@@ -68,22 +69,25 @@ go_library(
         "@com_github_robfig_cron_v3//:cron",
         "@com_github_sijms_go_ora_v2//:go-ora",
         "@com_github_sijms_go_ora_v2//network",
-        "@org_golang_x_sync//semaphore",
     ],
 )
 
 dd_agent_go_test(
     name = "oracle_test",
     srcs = [
+        "connector_test.go",
         "custom_query_schedule_test.go",
         "data_observability_test.go",
         "data_observability_worker_test.go",
+        "operation_test.go",
+        "statements_unit_test.go",
         "testsetup_helpers_test.go",
         "testsetup_test.go",
     ],
     embed = [":oracle"],
     gotags_sets = [["oracle"]],
     deps = [
+        "//comp/core/autodiscovery/integration",
         "//comp/metadata/inventorychecks/mock",
         "//pkg/aggregator/mocksender",
         "//pkg/collector/check",
@@ -93,6 +97,7 @@ dd_agent_go_test(
         "@com_github_data_dog_go_sqlmock//:go-sqlmock",
         "@com_github_godror_godror//:godror",
         "@com_github_jmoiron_sqlx//:sqlx",
+        "@com_github_sijms_go_ora_v2//:go-ora",
         "@com_github_sijms_go_ora_v2//network",
         "@com_github_stretchr_testify//assert",
         "@com_github_stretchr_testify//require",

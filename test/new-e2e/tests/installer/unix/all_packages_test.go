@@ -46,6 +46,7 @@ var (
 		e2eos.AmazonLinux2,
 		e2eos.Debian12,
 		e2eos.RedHat9,
+		e2eos.RedHat9SELinuxNPM,
 		e2eos.CentOS7,
 		e2eos.Suse15,
 	}
@@ -140,6 +141,10 @@ func TestPackages(t *testing.T) {
 				continue
 			}
 			if shouldSkipInstallMethod(test.skippedInstallationMethods, method) {
+				continue
+			}
+			// The SELinux NPM image does not include Ansible.
+			if flavor == e2eos.RedHat9SELinuxNPM && method == InstallMethodAnsible {
 				continue
 			}
 			// TODO: remove once ansible+suse is fully supported
@@ -267,7 +272,7 @@ func (s *packageBaseSuite) RunInstallScript(params ...string) {
 		}
 
 		// Write the playbook. InstallScriptEnv sets datadog_installer_registry to the
-		// pipeline OCI registry (installtesting.datad0g.com.internal.dda-testing.com), which
+		// pipeline OCI registry (installtesting.datad0g.com), which
 		// the role passes as DD_INSTALLER_REGISTRY_URL_INSTALLER_PACKAGE to install-ssi.sh.
 		// The script URL is overridden via -e (extra vars beat set_fact) so ansible fetches
 		// the pipeline-specific install-ssi.sh from S3 instead of the production script.

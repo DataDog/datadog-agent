@@ -61,7 +61,8 @@ func TestDisabledCLCRunner(t *testing.T) {
 
 // TestDisabledNodefilter verifies that this collector steps aside for the
 // nodefilter collector whenever the configuration selects nodefilter
-// (otel-agent running in DDOT standalone mode, opted in to nodefilter).
+// (otel-agent running in DDOT standalone mode, unless opted in to this
+// collector).
 func TestDisabledNodefilter(t *testing.T) {
 	pkgconfigenv.SetFeatures(t, pkgconfigenv.Kubernetes)
 
@@ -89,9 +90,10 @@ func TestPodParser(t *testing.T) {
 				Namespace: "namespace",
 				Owners: []kubelet.PodOwner{
 					{
-						Kind: "ReplicaSet",
-						Name: "deployment-hashrs",
-						ID:   "ownerUID",
+						APIVersion: "apps/v1",
+						Kind:       "ReplicaSet",
+						Name:       "deployment-hashrs",
+						ID:         "ownerUID",
 					},
 				},
 				Annotations: map[string]string{
@@ -349,9 +351,10 @@ func TestPodParser(t *testing.T) {
 		Phase: "Running",
 		Owners: []workloadmeta.KubernetesPodOwner{
 			{
-				Kind: "ReplicaSet",
-				Name: "deployment-hashrs",
-				ID:   "ownerUID",
+				Group: "apps",
+				Kind:  "ReplicaSet",
+				Name:  "deployment-hashrs",
+				ID:    "ownerUID",
 			},
 		},
 		Containers: []workloadmeta.OrchestratorContainer{

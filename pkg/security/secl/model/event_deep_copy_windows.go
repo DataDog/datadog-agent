@@ -46,7 +46,8 @@ func mapFromPointer[V any](p unsafe.Pointer) map[string]V {
 	return *(*map[string]V)(unsafe.Pointer(&p))
 }
 
-// DeepCopy creates a deep copy of the Event where the copy shares nothing with the original
+// DeepCopy creates a deep copy of the Event where the copy shares nothing with the original but its FieldHandlers and
+// its errors, so a change made to an error is seen by both events
 func (e *Event) DeepCopy() *Event {
 	if e == nil {
 		return nil
@@ -72,6 +73,7 @@ func (e *Event) DeepCopy() *Event {
 }
 func deepCopyBaseEvent(fieldToCopy BaseEvent, c deepCopyContext) BaseEvent {
 	copied := BaseEvent{}
+	copied.Error = fieldToCopy.Error
 	copied.Flags = fieldToCopy.Flags
 	copied.Hostname = fieldToCopy.Hostname
 	copied.ID = fieldToCopy.ID
@@ -182,6 +184,7 @@ func deepCopyContainerContext(fieldToCopy ContainerContext, c deepCopyContext) C
 	copied.ContainerID = fieldToCopy.ContainerID
 	copied.ContainerSource = fieldToCopy.ContainerSource
 	copied.CreatedAt = fieldToCopy.CreatedAt
+	copied.ECSTaskID = fieldToCopy.ECSTaskID
 	copied.PodUID = fieldToCopy.PodUID
 	copied.Releasable = deepCopyReleasablePtr(fieldToCopy.Releasable, c)
 	copied.Tags = deepCopystringArr(fieldToCopy.Tags, c)

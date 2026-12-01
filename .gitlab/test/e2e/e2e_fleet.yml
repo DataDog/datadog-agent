@@ -54,9 +54,25 @@ new-e2e-fleet-upgrade:
       - E2E_FLEET_PLATFORM_GROUP: linux
         EXTRA_PARAMS: --run "TestFleetUpgrade$|TestFleetIntegrationPreservation$"
       - E2E_FLEET_PLATFORM_GROUP: windows
-        EXTRA_PARAMS: --run "TestFleetUpgrade$/.+/(TestUpgrade|TestIntegrationPreservationDebToOCI|TestUpgradeFailureHealth)$"
+        EXTRA_PARAMS: --run "TestFleetUpgrade$/.+/(TestUpgrade|TestIntegrationPreservationDebToOCI|TestUpgradeFailureHealth|TestPARScriptConfigPreservedOnUpgrade)$"
       - E2E_FLEET_PLATFORM_GROUP: windows
-        EXTRA_PARAMS: --run "TestFleetUpgrade$" --skip "TestFleetUpgrade$/.+/(TestUpgrade|TestIntegrationPreservationDebToOCI|TestUpgradeFailureHealth)$"
+        EXTRA_PARAMS: --run "TestFleetUpgrade$" --skip "TestFleetUpgrade$/.+/(TestUpgrade|TestIntegrationPreservationDebToOCI|TestUpgradeFailureHealth|TestPARScriptConfigPreservedOnUpgrade)$"
+
+# Upgrade every released patch in the historical window.
+new-e2e-fleet-upgrade-history:
+  extends: .new_e2e_fleet_template
+  timeout: 1h 25m
+  variables:
+    EXTRA_PARAMS: --run "^TestFleetUpgradeHistory$" --extra-flags=-test.parallel=4
+    # Run every baseline.
+    DYNAMIC_TESTS_FLAG: ""
+    DD_CIVISIBILITY_EARLY_FLAKE_DETECTION_ENABLED: "false"
+    # Destroy each VM before reusing its parallel test slot.
+    REMOTE_STACK_CLEANING: "false"
+  parallel:
+    matrix:
+      - E2E_FLEET_PLATFORM_GROUP: [linux, windows]
+        E2E_FLEET_UPGRADE_MINOR_OFFSET: ["1", "2", "3", "4"]
 
 new-e2e-fleet-extensions:
   extends: .new_e2e_fleet_template
@@ -72,7 +88,10 @@ new-e2e-fleet-extensions:
 
 new-e2e-installer-script:
   extends: .new_e2e_template
-  timeout: 25m
+  # The tests get about 10 min less than this timeout: about 5 min of job setup, and
+  # go test stops 5 min early to leave room for teardown. Successful runs take up to
+  # 23 min (p99), and failed tests need time to be retried.
+  timeout: 35m
   rules:
     - !reference [.on_installer_or_e2e_changes]
     - !reference [.manual]
@@ -120,6 +139,8 @@ new-e2e-installer:
     E2E_LOGS_PROCESSING_TEST_DEPTH: 2
     E2E_USE_AWS_PROFILE: "false"
     MAX_RETRIES_FLAG: "--max-retries=3"
+    # EFD repeats the modified TestPackages parent, including the entire VM matrix.
+    DD_CIVISIBILITY_EARLY_FLAKE_DETECTION_ENABLED: "false"
   parallel:
     matrix:
       - EXTRA_PARAMS: --run "TestPackages/agent_"
@@ -151,6 +172,7 @@ new-e2e-installer-ansible:
     FLEET_INSTALL_METHOD: "ansible"
     E2E_USE_AWS_PROFILE: "false"
     MAX_RETRIES_FLAG: "--max-retries=3"
+    DD_CIVISIBILITY_EARLY_FLAKE_DETECTION_ENABLED: "false"
   parallel:
     matrix:
       - EXTRA_PARAMS: --run "TestPackages/agent_"

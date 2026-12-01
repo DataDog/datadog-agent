@@ -23,6 +23,7 @@ comp/anomalydetection/
     fx/                  ← production Fx wiring (python build tag)
     fx/fx_noop.go        ← IoT / !python stub
     impl/                ← engine, detectors, correlators, extractors
+      logsignature/      ← bounded shared-tokenizer cache for the log metrics extractor
       patterns/          ← log tokenizer/clusterer subpackage
     scenarios/           ← replay scenario directories (testbench)
   logssource/
@@ -81,6 +82,11 @@ dda inv anomalydetection.launch-testbench
 See `internal/anomalydetection/testbench/README.md` for flags and
 headless/eval workflows.
 
+Local evaluation and testbench replay accept LLMObs recording datasets through
+`--dataset NAME_OR_UUID`, using the latest version. Dataset rows provide scenario
+names and recording ZIP references. `--local` replays existing files without
+LLMObs. See the testbench README for commands and the default dataset.
+
 ## Production Safety and Review Invariants
 
 The live Agent is the primary constraint; testbench convenience must not affect
@@ -128,10 +134,11 @@ Production callers of `observer.GetHandle()` use statically-defined source names
 
 Both paths use shared filtering primitives from `internal/logsfilter/` inside
 the observer. Producer handles perform only cheap `MayAllowSource` and
-`min_severity` gates before copying the log snapshot and enqueueing to the
-observer channel; full `processing_rules` evaluation, priority rate limiting,
-and optional Parquet log recording happen asynchronously on the observer
-dispatch goroutine. The agent-internal logger callback performs only
+`min_severity` gates before snapshotting scalar log fields, retaining immutable
+tags, and enqueueing to the observer channel; full `processing_rules`
+evaluation, priority rate limiting, and optional Parquet log recording happen
+asynchronously on the observer dispatch goroutine. The agent-internal logger
+callback performs only
 self/severity gates and a bounded non-blocking enqueue; tag construction and
 JSON formatting run on the `agent_logs` worker outside `pkg/util/log`'s global
 logger lock.
@@ -165,6 +172,12 @@ level`, while `Low` emits no initial event. Before the scorer knows its
 current level, new dispatchers also start at `Low`, so the first observed
 `Medium`/`High` level emits a real escalation instead of being treated as a
 pure seed.
+
+For a Medium or High escalation, `Timestamp` is when the hold starts and
+`HistoricalTimestamp` is the score's crossing when known. If replay discovers
+a distinct historical period, it acts at the current advance. Each dispatcher
+uses its own cooldown and renews the hold for a matching discovery without
+notifying its listener again. High takes priority over Medium.
 
 `observer.Component.SubscribeSeverityEvents` structurally satisfies
 `severityevents/def`'s `Subscriber` interface (same method signature), so any
@@ -221,6 +234,8 @@ Keys below are declared in the main config schema (`pkg/config/schema/yaml/`).
 | Key | Default | Purpose |
 |-----|---------|---------|
 | `anomaly_detection.reporting.events.enabled` | `false` | Active gate for Datadog event reporting |
+| `anomaly_detection.anomaly_scorer.anomaly_reordering_window` | `0s` | How far late evidence can revise the scorer's history; zero disables replay |
+| `anomaly_detection.anomaly_scorer.late_anomaly_behavior` | `clamp` | Score older late evidence at the oldest replayable second (the next unscored second if replay is disabled), or drop it with `ignore` |
 | `anomaly_detection.anomaly_scorer.dry_run.enabled` | `false` | Active gate for scorer telemetry without scorer outputs |
 | `anomaly_detection.anomaly_scorer.output.correlation_event_threshold` | `high` | Lowest scorer severity that opens a correlation episode (`medium` or `high`) |
 | `anomaly_detection.metrics.enabled` | `true` | External metric ingestion at handles |
@@ -232,10 +247,10 @@ Keys below are declared in the main config schema (`pkg/config/schema/yaml/`).
 | `anomaly_detection.recording.retention` | `24h` | Duration passed to the writer backend |
 | `anomaly_detection.logs.enabled` | `true` | Parent gate for all log sources |
 | `anomaly_detection.logs.processing_rules` | `[]` | Ordered log filter rules evaluated per message for all log sources (container, kubelet, agent-internal) |
-| `anomaly_detection.logs.time_buckets.enabled` | `false` | Materialize fixed-width count buckets for log-derived `.count` series |
-| `anomaly_detection.logs.time_buckets.bucket_width` | `5s` | Width of each materialized log-count bucket |
+| `anomaly_detection.logs.time_buckets.enabled` | `false` | Expose fixed-width log-count buckets with implicit empty intervals |
+| `anomaly_detection.logs.time_buckets.bucket_width` | `5s` | Width of each logical log-count bucket |
 | `anomaly_detection.logs.time_buckets.idle_ttl` | `5m` | Continue emitting empty buckets after the last matching log |
-| `anomaly_detection.logs.time_buckets.retention` | `10m` | Per-series retention for materialized log-count buckets; native metric retention is unchanged |
+| `anomaly_detection.logs.time_buckets.retention` | `10m` | Per-series retention for logical log-count buckets; native metric retention is unchanged |
 | `anomaly_detection.logs.containers.enabled` | `true` | Workloadmeta container logs |
 | `anomaly_detection.logs.kubelet.enabled` | `true` | Kubelet journald source |
 | `anomaly_detection.logs.internal.enabled` | `true` | Agent-internal log tap |
@@ -269,7 +284,7 @@ dda inv test --targets=./comp/anomalydetection/reporter/impl/
 dda inv test --targets=./comp/anomalydetection/logssource/impl/
 ```
 
-Benchmarks: `dda inv test --targets=./comp/anomalydetection/observer/impl/ -- -bench=.`
+Benchmarks: `dda inv test --targets=./comp/anomalydetection/observer/impl/ --test-args=-test.bench=.`
 
 ## Sub-Guides
 

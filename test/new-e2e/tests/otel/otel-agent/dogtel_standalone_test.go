@@ -38,8 +38,6 @@ import (
 	"github.com/DataDog/datadog-agent/test/e2e-framework/testing/provisioners"
 	provkindvm "github.com/DataDog/datadog-agent/test/e2e-framework/testing/provisioners/aws/kubernetes/kindvm"
 	provlocal "github.com/DataDog/datadog-agent/test/e2e-framework/testing/provisioners/local/kubernetes"
-	"github.com/DataDog/datadog-agent/test/e2e-framework/testing/runner"
-	"github.com/DataDog/datadog-agent/test/e2e-framework/testing/runner/parameters"
 	"github.com/DataDog/datadog-agent/test/new-e2e/tests/otel/utils"
 )
 
@@ -71,26 +69,18 @@ func dogtelStandaloneProvisioner(appOpts ...otelstandalone.AppOption) provisione
 // - kind-local (or E2E_DEV_LOCAL=true): uses a local KinD cluster
 // - default: uses KinD-on-EC2 (AWS)
 func standaloneOTelAgentProvisioner(deployFn func(config.Env, *kubernetes.Provider, *fakeintakeComp.Fakeintake) (*agent.KubernetesAgent, error)) provisioners.TypedProvisioner[environments.Kubernetes] {
-	if isKindLocal() {
+	if provlocal.IsKindLocal() {
 		return provlocal.Provisioner(
 			provlocal.WithStandaloneOTelAgent(deployFn),
 		)
 	}
 	return provkindvm.Provisioner(
 		provkindvm.WithRunOptions(
+			// TODO: Mirror Kubernetes component and workload images internally.
+			scenkindvm.WithInternetAccess(),
 			scenkindvm.WithStandaloneOTelAgent(deployFn),
 		),
 	)
-}
-
-// isKindLocal returns true when E2E_DEV_LOCAL=true or E2E_PROVISIONER=kind-local.
-func isKindLocal() bool {
-	devLocal, err := runner.GetProfile().ParamStore().GetBoolWithDefault(parameters.DevLocal, false)
-	if err == nil && devLocal {
-		return true
-	}
-	provisioner, err := runner.GetProfile().ParamStore().GetWithDefault(parameters.Provisioner, "")
-	return err == nil && strings.EqualFold(provisioner, "kind-local")
 }
 
 // TestDogtelStandalone is the entry point for the suite.
@@ -99,8 +89,10 @@ func isKindLocal() bool {
 // The dogtel-standalone OTel config enables the dogtelextension with a tagger
 // gRPC server on port 15555.
 //
-// The otel-agent collects pods through its default kubelet workloadmeta
-// collector; the fixture's default RBAC grants the kubelet access this needs.
+// The otel-agent opts in to the kubelet workloadmeta collector through the
+// environment, while TestDogtelTagParity covers the equivalent
+// extensions.dogtel.use_kubelet_collector key; the fixture's default RBAC
+// grants the kubelet access this needs.
 //
 // The name is intentionally short (≤20 lowercase chars) to prevent Kubernetes
 // from truncating pod names: deployment name = "calendar-rest-go-" + lowercase(TestName).
@@ -109,7 +101,14 @@ func isKindLocal() bool {
 func TestDogtelStandalone(t *testing.T) {
 	t.Parallel()
 	e2e.Run(t, &dogtelStandaloneTestSuite{workloadmetaCollector: "kubelet"},
-		e2e.WithProvisioner(dogtelStandaloneProvisioner()),
+		e2e.WithProvisioner(dogtelStandaloneProvisioner(
+			otelstandalone.WithExtraEnvVars(
+				&pulumicorev1.EnvVarArgs{
+					Name:  pulumi.String("DD_OTELCOLLECTOR_STANDALONE_USE_KUBELET_COLLECTOR"),
+					Value: pulumi.String("true"),
+				},
+			),
+		)),
 		e2e.WithCoverageRequired(map[string]bool{
 			"agent":      false,
 			"otel-agent": true,
@@ -118,7 +117,7 @@ func TestDogtelStandalone(t *testing.T) {
 }
 
 // dogtelNodefilterTestSuite runs the dogtelStandaloneTestSuite tests against a
-// standalone otel-agent opted in to the nodefilter workloadmeta collector,
+// standalone otel-agent using its default nodefilter workloadmeta collector,
 // which watches this node's pods through the API server, and whose
 // ClusterRole grants only the pod read access nodefilter documents: no kubelet
 // API access (nodes/proxy) the kubelet collector would need. It is a distinct
@@ -140,24 +139,65 @@ func podReadRule() *rbacv1.PolicyRuleArgs {
 // TestDogtelNodefilter is the entry point for the dogtelNodefilterTestSuite.
 // Its name is exactly 20 characters, the limit TestDogtelStandalone documents.
 //
-// The otel-agent opts in to nodefilter through the environment, while
-// TestDogtelTagParity covers the equivalent
-// extensions.dogtel.use_kubelet_collector key.
+// The otel-agent leaves use_kubelet_collector unset, so that this covers the
+// default collector. It gets no DD_HOSTNAME, so that
+// it resolves its hostname as a deployment set up for the upstream collector
+// would have it: from the node name the fixture passes through the downward API
+// and the cluster name in OTEL_RESOURCE_ATTRIBUTES.
 func TestDogtelNodefilter(t *testing.T) {
 	t.Parallel()
 	e2e.Run(t, &dogtelNodefilterTestSuite{dogtelStandaloneTestSuite{workloadmetaCollector: "nodefilter"}},
 		e2e.WithProvisioner(dogtelStandaloneProvisioner(
 			otelstandalone.WithClusterRoleRules(podReadRule()),
-			otelstandalone.WithExtraEnvVars(&pulumicorev1.EnvVarArgs{
-				Name:  pulumi.String("DD_OTELCOLLECTOR_STANDALONE_USE_KUBELET_COLLECTOR"),
-				Value: pulumi.String("false"),
-			}),
+			otelstandalone.WithoutDefaultHostname(),
+			otelstandalone.WithExtraEnvVars(
+				&pulumicorev1.EnvVarArgs{
+					Name:  pulumi.String("OTEL_RESOURCE_ATTRIBUTES"),
+					Value: pulumi.String("k8s.cluster.name=" + dogtelNodefilterClusterName),
+				},
+			),
 		)),
 		e2e.WithCoverageRequired(map[string]bool{
 			"agent":      false,
 			"otel-agent": true,
 		}),
 	)
+}
+
+// dogtelNodefilterClusterName is the cluster name TestDogtelNodefilter gives
+// the otel-agent in OTEL_RESOURCE_ATTRIBUTES. It matches the k8s.cluster.name
+// that dogtel-standalone.yml sets on Kubernetes objects.
+const dogtelNodefilterClusterName = "dogtel-standalone-e2e"
+
+// TestDogtelHostnameWithoutKubelet checks that, without DD_HOSTNAME nor
+// kubelet access, the otel-agent names its host <node>-<cluster>, from the node
+// name it reads from the environment and the cluster name in
+// OTEL_RESOURCE_ATTRIBUTES. It looks at otel.ddot_collector.metrics.running,
+// which carries the agent's own hostname, unlike the telemetry it forwards,
+// whose hostname comes from that telemetry's k8s.node.name.
+func (s *dogtelNodefilterTestSuite) TestDogtelHostnameWithoutKubelet() {
+	appLabel := s.Env().Agent.LinuxNodeAgent.LabelSelectors["app"]
+	res, err := s.Env().KubernetesCluster.Client().CoreV1().Pods("datadog").List(context.Background(), metav1.ListOptions{
+		LabelSelector: fields.OneTermEqualSelector("app", appLabel).String(),
+	})
+	require.NoError(s.T(), err)
+	require.NotEmpty(s.T(), res.Items, "no otel-agent pod found with app label %q", appLabel)
+	want := res.Items[0].Spec.NodeName + "-" + dogtelNodefilterClusterName
+
+	require.EventuallyWithT(s.T(), func(c *assert.CollectT) {
+		metrics, err := s.Env().FakeIntake.Client().FilterMetrics("otel.ddot_collector.metrics.running")
+		require.NoError(c, err)
+		require.NotEmpty(c, metrics, "expected otel.ddot_collector.metrics.running from standalone otel-agent")
+		var hosts []string
+		for _, metric := range metrics {
+			for _, resource := range metric.Resources {
+				if resource.Type == "host" {
+					hosts = append(hosts, resource.Name)
+				}
+			}
+		}
+		assert.Contains(c, hosts, want)
+	}, 5*time.Minute, 10*time.Second, "otel.ddot_collector.metrics.running not reported under hostname %q", want)
 }
 
 // TestDogtelNoKubeletAccess checks that the otel-agent's ServiceAccount can
@@ -295,7 +335,7 @@ func dogtelCoexistProvisioner() provisioners.TypedProvisioner[environments.Kuber
 	deployFn := func(e config.Env, kubeProvider *kubernetes.Provider, fi *fakeintakeComp.Fakeintake) (*agent.KubernetesAgent, error) {
 		return otelstandalone.K8sAppDefinition(e, kubeProvider, "datadog", dogtelStandaloneConfig, fi)
 	}
-	if isKindLocal() {
+	if provlocal.IsKindLocal() {
 		return provlocal.Provisioner(
 			provlocal.WithStandaloneOTelAgent(deployFn),
 			provlocal.WithAgentOptions(
@@ -305,6 +345,8 @@ func dogtelCoexistProvisioner() provisioners.TypedProvisioner[environments.Kuber
 	}
 	return provkindvm.Provisioner(
 		provkindvm.WithRunOptions(
+			// TODO: Mirror Kubernetes component and workload images internally.
+			scenkindvm.WithInternetAccess(),
 			scenkindvm.WithStandaloneOTelAgent(deployFn),
 			scenkindvm.WithAgentOptions(
 				kubernetesagentparams.WithNamespace(coreAgentNamespace),

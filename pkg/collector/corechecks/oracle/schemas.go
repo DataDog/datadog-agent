@@ -10,21 +10,25 @@ package oracle
 import (
 	"context"
 	"database/sql"
+	"database/sql/driver"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"regexp"
+	"math"
 	"sort"
 	"strconv"
 	"strings"
 	"time"
 
+	go_version "github.com/hashicorp/go-version"
 	"github.com/jmoiron/sqlx"
 
 	"github.com/DataDog/datadog-agent/pkg/util/log"
 )
 
 const defaultSchemaPayloadChunkSize = 1000
+
+const maxSchemaPayloadBytes = 20_000_000
 
 const schemaOwnersQuery = `SELECT con_id, username, user_id FROM cdb_users WHERE oracle_maintained = 'N'`
 
@@ -82,7 +86,7 @@ const schemasQueryTemplate = `WITH ranked_columns AS (
 		COUNT(*) OVER (PARTITION BY c.con_id, c.owner, c.table_name) AS total_columns
 	FROM cdb_tab_cols c
 	WHERE c.owner IN (/*OWNERS*/)
-		AND /*COLUMN_RELATIONS*/
+		AND /*COLUMN_FILTER*/
 		AND NOT (c.hidden_column = 'YES' AND c.user_generated = 'NO')
 )
 SELECT
@@ -91,7 +95,7 @@ SELECT
 	t.table_name,
 	t.temporary,
 	NVL(t.duration, '-') AS duration,
-	t.external,
+	t.external AS external,
 	NVL(t.iot_type, '-') AS iot_type,
 	NVL(t.partitioned, 'NO') AS partitioned,
 	NVL(t.cluster_name, '-') AS cluster_name,
@@ -119,7 +123,7 @@ SELECT
 FROM cdb_tables t
 LEFT JOIN ranked_columns c
 	ON c.con_id = t.con_id AND c.owner = t.owner AND c.table_name = t.table_name
-WHERE /*RELATIONS*/
+WHERE /*OBJECT_FILTER*/
 	AND NOT EXISTS (
 		SELECT 1 FROM cdb_object_tables ot
 		WHERE ot.con_id = t.con_id AND ot.owner = t.owner AND ot.table_name = t.table_name
@@ -132,7 +136,7 @@ SELECT
 	t.table_name,
 	t.temporary,
 	NVL(t.duration, '-') AS duration,
-	t.external,
+	t.external AS external,
 	NVL(t.iot_type, '-') AS iot_type,
 	NVL(t.partitioned, 'NO') AS partitioned,
 	NVL(t.cluster_name, '-') AS cluster_name,
@@ -160,7 +164,7 @@ SELECT
 FROM cdb_object_tables t
 LEFT JOIN ranked_columns c
 	ON c.con_id = t.con_id AND c.owner = t.owner AND c.table_name = t.table_name
-WHERE /*RELATIONS*/ AND (c.col_rn <= /*MAX_COLUMNS*/ OR c.col_rn IS NULL)
+WHERE /*OBJECT_FILTER*/ AND (c.col_rn <= /*MAX_COLUMNS*/ OR c.col_rn IS NULL)
 ORDER BY con_id, owner, table_name, internal_column_id`
 
 const viewsQueryTemplate = `WITH ranked_columns AS (
@@ -171,7 +175,7 @@ const viewsQueryTemplate = `WITH ranked_columns AS (
 		ROW_NUMBER() OVER (PARTITION BY c.con_id, c.owner, c.table_name ORDER BY c.internal_column_id) AS col_rn,
 		COUNT(*) OVER (PARTITION BY c.con_id, c.owner, c.table_name) AS total_columns
 	FROM cdb_tab_cols c
-	WHERE /*COLUMN_RELATIONS*/
+	WHERE /*COLUMN_FILTER*/
 		AND NOT (c.hidden_column = 'YES' AND c.user_generated = 'NO')
 )
 SELECT v.con_id, v.owner, v.view_name AS table_name,
@@ -187,23 +191,20 @@ SELECT v.con_id, v.owner, v.view_name AS table_name,
 FROM cdb_views v
 LEFT JOIN ranked_columns c
 	ON c.con_id = v.con_id AND c.owner = v.owner AND c.table_name = v.view_name
-WHERE /*RELATIONS*/ AND (c.col_rn <= /*MAX_COLUMNS*/ OR c.col_rn IS NULL)
+WHERE /*OBJECT_FILTER*/ AND (c.col_rn <= /*MAX_COLUMNS*/ OR c.col_rn IS NULL)
 ORDER BY v.con_id, v.owner, v.view_name, c.internal_column_id`
 
 const viewDefinitionsQuery = `SELECT con_id, owner, view_name, text_vc
-FROM cdb_views WHERE /*RELATIONS*/`
+FROM cdb_views WHERE /*OBJECT_FILTER*/`
 
-const viewObjectsQuery = `SELECT con_id, owner, object_name, created, last_ddl_time
-FROM cdb_objects WHERE object_type = 'VIEW' AND /*RELATIONS*/`
-
-// These 21c+ views are optional and separately granted.
+// These optional, separately granted views were backported in 19.10 and 19.11.
 const blockchainTablesQuery = `SELECT con_id, schema_name, table_name, row_retention, row_retention_locked,
 	table_inactivity_retention, hash_algorithm, /*TABLE_VERSION*/ AS table_version
-FROM cdb_blockchain_tables WHERE /*RELATIONS*/`
+FROM cdb_blockchain_tables WHERE /*OBJECT_FILTER*/`
 
 const immutableTablesQuery = `SELECT con_id, schema_name, table_name, row_retention, row_retention_locked,
 	table_inactivity_retention
-FROM cdb_immutable_tables WHERE /*RELATIONS*/`
+FROM cdb_immutable_tables WHERE /*OBJECT_FILTER*/`
 
 const partTablesQuery = `SELECT pt.con_id, pt.owner, pt.table_name, pt.partitioning_type,
 	pt.subpartitioning_type, pt.partition_count, pkc.column_name
@@ -211,22 +212,22 @@ FROM cdb_part_tables pt
 LEFT JOIN cdb_part_key_columns pkc
 	ON pkc.con_id = pt.con_id AND pkc.owner = pt.owner AND pkc.name = pt.table_name
 	AND pkc.object_type = 'TABLE'
-WHERE /*RELATIONS*/
+WHERE /*OBJECT_FILTER*/
 ORDER BY pt.con_id, pt.owner, pt.table_name, pkc.column_position`
 
 const tableCommentsQuery = `SELECT con_id, owner, table_name, comments
-FROM cdb_tab_comments WHERE comments IS NOT NULL AND /*RELATIONS*/`
+FROM cdb_tab_comments WHERE comments IS NOT NULL AND /*OBJECT_FILTER*/`
 
 // ROWNUM prevents stale statistics from turning each comment batch into a large dictionary scan.
 const columnCommentsQuery = `SELECT con_id, owner, table_name, column_name, comments
 FROM (
 	SELECT con_id, owner, table_name, column_name, comments
-	FROM cdb_col_comments WHERE /*RELATIONS*/ AND ROWNUM > 0
+	FROM cdb_col_comments WHERE /*OBJECT_FILTER*/ AND ROWNUM > 0
 )
 WHERE comments IS NOT NULL`
 
 const columnDefaultsQuery = `SELECT c.con_id, c.owner, c.table_name, c.column_name, /*DEFAULT_COL*/ AS data_default
-FROM cdb_tab_cols c WHERE /*RELATIONS*/ AND c.default_length > 0`
+FROM cdb_tab_cols c WHERE /*OBJECT_FILTER*/ AND c.default_length > 0`
 
 // UNION ALL lets join indexes include columns from tables outside this batch.
 const indexesQuery = `SELECT con_id, table_owner, table_name, index_owner, index_name, uniqueness, index_type, column_name
@@ -236,14 +237,14 @@ SELECT i.con_id, i.table_owner, i.table_name, i.owner AS index_owner, i.index_na
 FROM cdb_indexes i
 JOIN cdb_ind_columns ic
 	ON ic.con_id = i.con_id AND ic.index_owner = i.owner AND ic.index_name = i.index_name
-WHERE NVL(i.join_index, 'NO') <> 'YES' AND /*RELATIONS*/ AND /*INDEX_COLUMNS*/
+WHERE NVL(i.join_index, 'NO') <> 'YES' AND /*OBJECT_FILTER*/ AND /*INDEX_COLUMNS*/
 UNION ALL
 SELECT i.con_id, i.table_owner, i.table_name, i.owner AS index_owner, i.index_name, i.uniqueness, i.index_type,
 	ic.column_name, ic.column_position
 FROM cdb_indexes i
 JOIN cdb_ind_columns ic
 	ON ic.con_id = i.con_id AND ic.index_owner = i.owner AND ic.index_name = i.index_name
-WHERE i.join_index = 'YES' AND /*RELATIONS*/
+WHERE i.join_index = 'YES' AND /*OBJECT_FILTER*/
 )
 ORDER BY con_id, table_owner, table_name, index_owner, index_name, column_position`
 
@@ -254,18 +255,23 @@ const constraintsQuery = `SELECT c.con_id, c.owner, c.table_name, c.constraint_n
 FROM cdb_constraints c
 JOIN cdb_cons_columns cc
 	ON cc.con_id = c.con_id AND cc.owner = c.owner AND cc.constraint_name = c.constraint_name
-WHERE (c.constraint_type IN ('P', 'U', 'R') OR (c.constraint_type = 'C' AND c.generated = 'USER NAME'))
-	AND /*RELATIONS*/
+WHERE (c.constraint_type IN ('P', 'U', 'R') OR (c.constraint_type = 'C'
+	AND NOT (c.generated = 'GENERATED NAME'
+		AND NVL(c.search_condition_vc, '-') = '"' || REPLACE(cc.column_name, '"', '""') || '" IS NOT NULL'
+		AND EXISTS (SELECT 1 FROM cdb_tab_cols tc
+			WHERE tc.con_id = c.con_id AND tc.owner = c.owner AND tc.table_name = c.table_name
+				AND tc.column_name = cc.column_name AND tc.nullable = 'N'))))
+	AND /*OBJECT_FILTER*/
 ORDER BY c.con_id, c.owner, c.table_name, c.constraint_name, cc.position, cc.column_name`
 
 const referencedConstraintsQuery = `SELECT c.con_id, c.owner, c.constraint_name, c.table_name
 FROM cdb_constraints c
-WHERE /*RELATIONS*/
+WHERE /*OBJECT_FILTER*/
 ORDER BY c.con_id, c.owner, c.constraint_name`
 
 const referencedConstraintColumnsQuery = `SELECT cc.con_id, cc.owner, cc.constraint_name, cc.table_name, cc.column_name
 FROM cdb_cons_columns cc
-WHERE /*RELATIONS*/ AND cc.constraint_name IN (/*CONSTRAINTS*/)
+WHERE /*OBJECT_FILTER*/ AND cc.constraint_name IN (/*CONSTRAINTS*/)
 ORDER BY cc.con_id, cc.owner, cc.constraint_name, cc.position, cc.column_name`
 
 const externalTablesQuery = `SELECT et.con_id, et.owner, et.table_name, et.type_name,
@@ -273,13 +279,13 @@ const externalTablesQuery = `SELECT et.con_id, et.owner, et.table_name, et.type_
 FROM cdb_external_tables et
 LEFT JOIN cdb_external_locations el
 	ON el.con_id = et.con_id AND el.owner = et.owner AND el.table_name = et.table_name
-WHERE /*RELATIONS*/
+WHERE /*OBJECT_FILTER*/
 ORDER BY et.con_id, et.owner, et.table_name`
 
 // Materialized views also appear in CDB_TABLES and need separate classification.
 const mviewsQuery = `SELECT con_id, owner, mview_name, NVL(refresh_mode, '-'), NVL(refresh_method, '-'),
 	NVL(staleness, '-'), last_refresh_date
-FROM cdb_mviews WHERE /*RELATIONS*/`
+FROM cdb_mviews WHERE /*OBJECT_FILTER*/`
 
 // A missing SYS user can mean lost access rather than an empty database.
 const containerNamesQuery = `SELECT con_id, name FROM v$containers
@@ -294,19 +300,12 @@ TO_NUMBER(SYS_CONTEXT('USERENV', 'CON_ID')), SYS_CONTEXT('USERENV', 'CON_NAME') 
 
 // ORA-01795 limits an IN list to 1000 expressions.
 const (
-	maxSchemaOwners            = 1000
-	maxSchemaRelationsPerQuery = 1000
-	schemaRelationPageSize     = 100
-	schemaConstraintPageSize   = 1000
-	schemaColumnBindSlots      = 50
+	maxSchemaOwners          = 1000
+	maxSchemaItemsPerQuery   = 1000
+	schemaTablePageSize      = 100
+	schemaConstraintPageSize = 1000
+	schemaColumnBindSlots    = 50
 )
-
-const (
-	oracleErrorInvalidIdentifier       = "ORA-00904"
-	oracleErrorTableOrViewDoesNotExist = "ORA-00942"
-)
-
-var schemaOwnerPattern = regexp.MustCompile(`^[A-Z0-9_$#]+$`)
 
 type schemaRowDB struct {
 	ConID            int64          `db:"CON_ID"`
@@ -460,16 +459,12 @@ type viewObject struct {
 	Owner      string         `json:"owner"`
 	Definition string         `json:"definition,omitempty"`
 	Comment    string         `json:"comment,omitempty"`
-	CreateDate string         `json:"create_date,omitempty"`
-	ModifyDate string         `json:"modify_date,omitempty"`
 	Columns    []schemaColumn `json:"columns"`
 }
 
 type viewDetails struct {
 	Definition string
 	Comment    string
-	CreateDate string
-	ModifyDate string
 }
 
 type containerObject struct {
@@ -536,6 +531,7 @@ type schemaSnapshot struct {
 	startedAt int64
 	count     int
 	pending   *schemaEvent
+	truncated bool
 }
 
 type schemaSnapshotCoordinator struct {
@@ -567,11 +563,72 @@ func (c *schemaSnapshotCoordinator) add(event schemaEvent) {
 		c.snapshots[containerID] = snapshot
 		c.order = append(c.order, containerID)
 	}
+	event.CollectionStartedAt = snapshot.startedAt
+	event.CollectionPayloadsCount = 0
+	snapshot.truncated = snapshot.truncated || event.Truncated
+	event.Truncated = snapshot.truncated
+	// Completion can add both fields after this event has been buffered.
+	bounded := event
+	bounded.CollectionPayloadsCount = math.MaxInt
+	bounded.Truncated = true
+	payload, err := json.Marshal(bounded)
+	if err != nil {
+		c.err = err
+		return
+	}
+	if len(payload) > maxSchemaPayloadBytes {
+		container := event.Metadata[0]
+		schemas := container.Schemas
+		if len(schemas) == 0 {
+			c.err = fmt.Errorf("schema payload envelope exceeds %d bytes", maxSchemaPayloadBytes)
+			return
+		}
+		left, right := container, container
+		if len(schemas) > 1 {
+			middle := len(schemas) / 2
+			left.Schemas, right.Schemas = schemas[:middle], schemas[middle:]
+		} else {
+			schema := schemas[0]
+			objects := len(schema.Tables) + len(schema.Views)
+			if objects <= 1 {
+				if objects == 0 {
+					c.err = fmt.Errorf("schema payload envelope for owner %q exceeds %d bytes", schema.Owner, maxSchemaPayloadBytes)
+					return
+				}
+				kind, name := "table", ""
+				if len(schema.Tables) == 1 {
+					name = schema.Tables[0].Name
+				} else {
+					kind, name = "view", schema.Views[0].Name
+				}
+				log.Warnf("Oracle schema collection skipped oversized %s: database_instance=%q container=%q con_id=%s owner=%q name=%q encoded_bytes=%d limit_bytes=%d; snapshot marked truncated",
+					kind, event.DatabaseInstance, container.Name, container.ID, schema.Owner, name, len(payload), maxSchemaPayloadBytes)
+				snapshot.truncated = true
+				if snapshot.pending != nil {
+					snapshot.pending.Truncated = true
+					return
+				}
+				container.Schemas = nil
+				event.Metadata = []containerObject{container}
+				c.add(event)
+				return
+			}
+			first, second := *schema, *schema
+			tables := min(objects/2, len(schema.Tables))
+			views := max(0, objects/2-len(schema.Tables))
+			first.Tables, second.Tables = schema.Tables[:tables], schema.Tables[tables:]
+			first.Views, second.Views = schema.Views[:views], schema.Views[views:]
+			left.Schemas, right.Schemas = []*schemaObject{&first}, []*schemaObject{&second}
+		}
+		event.Metadata = []containerObject{left}
+		c.add(event)
+		event.Metadata = []containerObject{right}
+		c.add(event)
+		return
+	}
 	if snapshot.pending != nil {
 		c.emitEvent(*snapshot.pending)
 	}
-	event.CollectionStartedAt = snapshot.startedAt
-	event.CollectionPayloadsCount = 0
 	snapshot.count++
 	snapshot.pending = &event
 }
@@ -607,7 +664,6 @@ func (c *schemaSnapshotCoordinator) completeContainer(conID int64, truncated boo
 func (c *schemaSnapshotCoordinator) abortContainer(conID int64) error {
 	snapshot := c.snapshots[strconv.FormatInt(conID, 10)]
 	if snapshot != nil && snapshot.pending != nil {
-		c.emitEvent(*snapshot.pending)
 		snapshot.pending = nil
 	}
 	return c.err
@@ -620,7 +676,6 @@ func (c *schemaSnapshotCoordinator) completeContainerID(containerID string) erro
 	}
 	if c.validate != nil {
 		if err := c.validate(containerID); err != nil {
-			c.emitEvent(*snapshot.pending)
 			snapshot.pending = nil
 			return err
 		}
@@ -749,7 +804,7 @@ func (s *schemaCollector) maybeFlush(isLast bool) {
 		Name:    s.conName,
 		Schemas: s.schemas,
 	}}
-	e.Truncated = s.truncated
+	e.Truncated = s.truncated || s.check.schemaDetailsIncomplete
 
 	s.emit(e)
 	log.Debugf("%s schema payload con_id=%d tables=%d last=%t",
@@ -785,7 +840,6 @@ func (s *schemaCollector) addView(r schemaRowDB) {
 		v := &viewObject{Name: r.TableName, Owner: r.Owner}
 		if d := s.views[tableKey{conID: r.ConID, owner: r.Owner, table: r.TableName}]; d != nil {
 			v.Definition, v.Comment = d.Definition, d.Comment
-			v.CreateDate, v.ModifyDate = d.CreateDate, d.ModifyDate
 		}
 		s.currentSchema.Views = append(s.currentSchema.Views, v)
 		s.currentView = v
@@ -856,7 +910,7 @@ func (s *schemaCollector) add(r schemaRowDB) {
 			if d.Immutable != nil {
 				t.Properties = append(t.Properties, "immutable")
 			}
-			if d.PropertiesIncomplete {
+			if d.PropertiesIncomplete && len(t.Properties) == 0 {
 				t.Properties = nil
 			}
 		}
@@ -920,6 +974,8 @@ func dataType(r schemaRowDB) string {
 				scale = r.DataScale.Int64
 			}
 			rendered = fmt.Sprintf("NUMBER(%d,%d)", r.DataPrecision.Int64, scale)
+		} else if r.DataScale.Valid {
+			rendered = fmt.Sprintf("NUMBER(*,%d)", r.DataScale.Int64)
 		} else {
 			rendered = t
 		}
@@ -1019,10 +1075,6 @@ func (c *Check) schemaOwners(ctx context.Context, containers map[int64]string) (
 		if _, ok := containers[conID]; !ok {
 			return nil
 		}
-		if !schemaOwnerPattern.MatchString(name) {
-			log.Warnf("%s skipping schema owner with unexpected characters: %q", c.logPrompt, name)
-			return nil
-		}
 		id := ""
 		if userID.Valid {
 			id = strconv.FormatInt(userID.Int64, 10)
@@ -1060,10 +1112,10 @@ func ownerListChunks(names []string) []schemaSQL {
 	return chunks
 }
 
-type relationColumnNames struct {
-	conID    string
-	owner    string
-	relation string
+type schemaObjectColumns struct {
+	conID string
+	owner string
+	name  string
 }
 
 type columnKey struct {
@@ -1071,7 +1123,7 @@ type columnKey struct {
 	column string
 }
 
-func relationFilterChunks(allowed map[tableKey]struct{}, columns relationColumnNames, joined ...relationColumnNames) []schemaSQL {
+func objectFilterChunks(allowed map[tableKey]struct{}, columns schemaObjectColumns, joined ...schemaObjectColumns) []schemaSQL {
 	keys := make([]tableKey, 0, len(allowed))
 	for key := range allowed {
 		keys = append(keys, key)
@@ -1086,13 +1138,13 @@ func relationFilterChunks(allowed map[tableKey]struct{}, columns relationColumnN
 		return keys[i].table < keys[j].table
 	})
 
-	filters := make([]schemaSQL, 0, (len(keys)+maxSchemaRelationsPerQuery-1)/maxSchemaRelationsPerQuery)
-	for start := 0; start < len(keys); start += maxSchemaRelationsPerQuery {
-		end := start + maxSchemaRelationsPerQuery
+	filters := make([]schemaSQL, 0, (len(keys)+maxSchemaItemsPerQuery-1)/maxSchemaItemsPerQuery)
+	for start := 0; start < len(keys); start += maxSchemaItemsPerQuery {
+		end := start + maxSchemaItemsPerQuery
 		if end > len(keys) {
 			end = len(keys)
 		}
-		aliases := append([]relationColumnNames{columns}, joined...)
+		aliases := append([]schemaObjectColumns{columns}, joined...)
 		groups := make([][]string, len(aliases))
 		var filter schemaSQL
 		ownerGroups := 1
@@ -1101,7 +1153,7 @@ func relationFilterChunks(allowed map[tableKey]struct{}, columns relationColumnN
 				ownerGroups++
 			}
 		}
-		bindSlots := min(schemaRelationPageSize, maxSchemaRelationsPerQuery/ownerGroups)
+		bindSlots := min(schemaTablePageSize, maxSchemaItemsPerQuery/ownerGroups)
 		var commonContainer string
 		if ownerGroups > 1 && keys[start].conID == keys[end-1].conID {
 			commonContainer = filter.bind("pagecon", keys[start].conID)
@@ -1121,9 +1173,9 @@ func relationFilterChunks(allowed map[tableKey]struct{}, columns relationColumnN
 				container = filter.bind(prefix+"con", keys[i].conID)
 			}
 			owner := filter.bind(prefix+"owner", keys[i].owner)
-			relations := filter.stringList(prefix+"name", names, bindSlots)
+			namesSQL := filter.stringList(prefix+"name", names, bindSlots)
 			for index, alias := range aliases {
-				group := fmt.Sprintf("%s = %s AND %s IN (%s)", alias.owner, owner, alias.relation, relations)
+				group := fmt.Sprintf("%s = %s AND %s IN (%s)", alias.owner, owner, alias.name, namesSQL)
 				if commonContainer == "" {
 					group = alias.conID + " = " + container + " AND " + group
 				}
@@ -1145,7 +1197,7 @@ func relationFilterChunks(allowed map[tableKey]struct{}, columns relationColumnN
 	return filters
 }
 
-func columnFilterChunks(allowed map[columnKey]struct{}, columns relationColumnNames, columnName string) []schemaSQL {
+func columnFilterChunks(allowed map[columnKey]struct{}, columns schemaObjectColumns, columnName string) []schemaSQL {
 	keys := make([]columnKey, 0, len(allowed))
 	for key := range allowed {
 		keys = append(keys, key)
@@ -1163,9 +1215,9 @@ func columnFilterChunks(allowed map[columnKey]struct{}, columns relationColumnNa
 		return keys[i].column < keys[j].column
 	})
 
-	filters := make([]schemaSQL, 0, (len(keys)+maxSchemaRelationsPerQuery-1)/maxSchemaRelationsPerQuery)
-	for start := 0; start < len(keys); start += maxSchemaRelationsPerQuery {
-		end := start + maxSchemaRelationsPerQuery
+	filters := make([]schemaSQL, 0, (len(keys)+maxSchemaItemsPerQuery-1)/maxSchemaItemsPerQuery)
+	for start := 0; start < len(keys); start += maxSchemaItemsPerQuery {
+		end := start + maxSchemaItemsPerQuery
 		if end > len(keys) {
 			end = len(keys)
 		}
@@ -1177,7 +1229,7 @@ func columnFilterChunks(allowed map[columnKey]struct{}, columns relationColumnNa
 				tableGroups++
 			}
 		}
-		bindSlots := min(schemaColumnBindSlots, maxSchemaRelationsPerQuery/tableGroups)
+		bindSlots := min(schemaColumnBindSlots, maxSchemaItemsPerQuery/tableGroups)
 		columnCount := (end - start) / tableGroups
 		sharedColumns := tableGroups > 1 && (end-start)%tableGroups == 0 &&
 			keys[start].conID == keys[end-1].conID && keys[start].owner == keys[end-1].owner
@@ -1199,7 +1251,7 @@ func columnFilterChunks(allowed map[columnKey]struct{}, columns relationColumnNa
 			for offset := range names {
 				names[offset] = keys[start+offset].column
 			}
-			filter = relationFilterChunks(tables, columns)[0]
+			filter = objectFilterChunks(tables, columns)[0]
 			filter.text += " AND " + columnName + " IN (" + filter.stringList("sharedColumn", names, schemaColumnBindSlots) + ")"
 			filters = append(filters, filter)
 			continue
@@ -1224,7 +1276,7 @@ func columnFilterChunks(allowed map[columnKey]struct{}, columns relationColumnNa
 			}
 			group := fmt.Sprintf("%s = %s AND %s = %s AND %s IN (%s)",
 				columns.owner, filter.bind(prefix+"owner", keys[i].owner),
-				columns.relation, filter.bind(prefix+"table", keys[i].table),
+				columns.name, filter.bind(prefix+"table", keys[i].table),
 				columnName, filter.stringList(prefix+"name", names, bindSlots))
 			if commonContainer == "" {
 				group = columns.conID + " = " + container + " AND " + group
@@ -1260,8 +1312,8 @@ func schemaColumnDefaultQueries(allowed map[columnKey]struct{}) []schemaSQL {
 	})
 	template := strings.Replace(columnDefaultsQuery, "/*DEFAULT_COL*/", "c.data_default_vc", 1)
 	var queries []schemaSQL
-	for start := 0; start < len(keys); start += maxSchemaRelationsPerQuery {
-		end := min(start+maxSchemaRelationsPerQuery, len(keys))
+	for start := 0; start < len(keys); start += maxSchemaItemsPerQuery {
+		end := min(start+maxSchemaItemsPerQuery, len(keys))
 		var filters []schemaSQL
 		for i := start; i < end; {
 			j := i + 1
@@ -1273,12 +1325,12 @@ func schemaColumnDefaultQueries(allowed map[columnKey]struct{}) []schemaSQL {
 				selected[key] = struct{}{}
 			}
 			filters = append(filters, columnFilterChunks(selected,
-				relationColumnNames{conID: "c.con_id", owner: "c.owner", relation: "c.table_name"}, "c.column_name")...)
+				schemaObjectColumns{conID: "c.con_id", owner: "c.owner", name: "c.table_name"}, "c.column_name")...)
 			i = j
 		}
 		for first := 0; first < len(filters); {
 			last, bindings := first+1, len(filters[first].args)
-			for last < len(filters) && bindings+len(filters[last].args) <= 5*maxSchemaRelationsPerQuery {
+			for last < len(filters) && bindings+len(filters[last].args) <= 5*maxSchemaItemsPerQuery {
 				bindings += len(filters[last].args)
 				last++
 			}
@@ -1295,7 +1347,7 @@ func schemaColumnDefaultQueries(allowed map[columnKey]struct{}) []schemaSQL {
 					named := arg.(sql.NamedArg)
 					query.args = append(query.args, sql.Named(prefix+named.Name, named.Value))
 				}
-				branches = append(branches, strings.Replace(template, "/*RELATIONS*/", predicate, 1))
+				branches = append(branches, strings.Replace(template, "/*OBJECT_FILTER*/", predicate, 1))
 			}
 			query.text = strings.Join(branches, " UNION ALL ")
 			queries = append(queries, query)
@@ -1317,18 +1369,18 @@ func schemaReferencedConstraintColumnQueries(targets map[constraintKey]tableKey)
 	sort.Strings(names)
 	var queries []schemaSQL
 	// Splitting names before tables keeps a target in only one query when a table has many constraints.
-	for start := 0; start < len(names); start += maxSchemaRelationsPerQuery {
-		end := min(start+maxSchemaRelationsPerQuery, len(names))
+	for start := 0; start < len(names); start += maxSchemaItemsPerQuery {
+		end := min(start+maxSchemaItemsPerQuery, len(names))
 		tables := make(map[tableKey]struct{})
 		for _, name := range names[start:end] {
 			for _, table := range byName[name] {
 				tables[table] = struct{}{}
 			}
 		}
-		filters := relationFilterChunks(tables, relationColumnNames{conID: "cc.con_id", owner: "cc.owner", relation: "cc.table_name"})
+		filters := objectFilterChunks(tables, schemaObjectColumns{conID: "cc.con_id", owner: "cc.owner", name: "cc.table_name"})
 		for _, filter := range filters {
-			constraintNames := filter.stringList("targetConstraint", names[start:end], schemaRelationPageSize)
-			filter.text = strings.NewReplacer("/*RELATIONS*/", filter.text, "/*CONSTRAINTS*/", constraintNames).Replace(referencedConstraintColumnsQuery)
+			constraintNames := filter.stringList("targetConstraint", names[start:end], schemaTablePageSize)
+			filter.text = strings.NewReplacer("/*OBJECT_FILTER*/", filter.text, "/*CONSTRAINTS*/", constraintNames).Replace(referencedConstraintColumnsQuery)
 			queries = append(queries, filter)
 		}
 	}
@@ -1336,13 +1388,13 @@ func schemaReferencedConstraintColumnQueries(targets map[constraintKey]tableKey)
 }
 
 func schemaIndexQueries(allowed map[tableKey]struct{}) []schemaSQL {
-	filters := relationFilterChunks(allowed,
-		relationColumnNames{conID: "i.con_id", owner: "i.table_owner", relation: "i.table_name"})
-	columnFilters := relationFilterChunks(allowed,
-		relationColumnNames{conID: "ic.con_id", owner: "ic.table_owner", relation: "ic.table_name"})
+	filters := objectFilterChunks(allowed,
+		schemaObjectColumns{conID: "i.con_id", owner: "i.table_owner", name: "i.table_name"})
+	columnFilters := objectFilterChunks(allowed,
+		schemaObjectColumns{conID: "ic.con_id", owner: "ic.table_owner", name: "ic.table_name"})
 	for i := range filters {
 		filters[i].text = strings.NewReplacer(
-			"/*RELATIONS*/", filters[i].text,
+			"/*OBJECT_FILTER*/", filters[i].text,
 			"/*INDEX_COLUMNS*/", columnFilters[i].text,
 		).Replace(indexesQuery)
 	}
@@ -1425,7 +1477,7 @@ func truncateLongValue(s string) string {
 func (c *Check) queryDetailFilters(ctx context.Context, name, template string, filters []schemaSQL, scan func(*sqlx.Rows) error) error {
 	queries := make([]schemaSQL, len(filters))
 	for i, filter := range filters {
-		queries[i] = schemaSQL{text: strings.Replace(template, "/*RELATIONS*/", filter.text, 1), args: filter.args}
+		queries[i] = schemaSQL{text: strings.Replace(template, "/*OBJECT_FILTER*/", filter.text, 1), args: filter.args}
 	}
 	return c.queryDetailQueries(ctx, name, queries, scan)
 }
@@ -1434,13 +1486,12 @@ func (c *Check) queryDetailQueries(ctx context.Context, name string, queries []s
 	for _, query := range queries {
 		args, err := c.schemaQueryArguments(query)
 		if err != nil {
+			c.schemaDetailsIncomplete = true
+			log.Warnf("%s failed to prepare table detail %q: %s", c.logPrompt, name, err)
 			return err
 		}
 		if err := c.queryMetadata(ctx, query.text, scan, args...); err != nil {
-			if strings.Contains(err.Error(), oracleErrorTableOrViewDoesNotExist) || strings.Contains(err.Error(), oracleErrorInvalidIdentifier) {
-				log.Debugf("%s table detail %q unavailable: %s", c.logPrompt, name, err)
-				return err
-			}
+			c.schemaDetailsIncomplete = true
 			log.Warnf("%s failed to collect table detail %q: %s", c.logPrompt, name, err)
 			return err
 		}
@@ -1448,8 +1499,8 @@ func (c *Check) queryDetailQueries(ctx context.Context, name string, queries []s
 	return nil
 }
 
-func (c *Check) queryDetails(ctx context.Context, name, template string, allowed map[tableKey]struct{}, columns relationColumnNames, scan func(*sqlx.Rows) error) error {
-	return c.queryDetailFilters(ctx, name, template, relationFilterChunks(allowed, columns), scan)
+func (c *Check) queryDetails(ctx context.Context, name, template string, allowed map[tableKey]struct{}, columns schemaObjectColumns, scan func(*sqlx.Rows) error) error {
+	return c.queryDetailFilters(ctx, name, template, objectFilterChunks(allowed, columns), scan)
 }
 
 func constraintType(t string) string {
@@ -1562,17 +1613,17 @@ func (c *Check) schemaConnectionMetadata(ctx context.Context) (*schemaConnection
 }
 
 func (c *Check) sendSchemaServicesMetadata(ctx context.Context, containers map[int64]string, emit payloadEmitter) error {
-	run := c.schemaWindowCheck(c.schemaQueryer)
+	run := &Check{config: c.config, cdbName: c.cdbName, schemaQueryer: c.schemaQueryer, db: c.db}
 	connection, err := run.schemaConnectionMetadata(ctx)
 	if err != nil {
-		return err
+		return errors.Join(err, run.schemaQueryError)
 	}
 	if connection == nil {
 		return errors.New("schema connection metadata is empty")
 	}
 	services, err := run.containerServices(ctx, containers)
 	if err != nil {
-		return err
+		return errors.Join(err, run.schemaQueryError)
 	}
 	containerIDs := make([]int64, 0, len(containers))
 	for id := range containers {
@@ -1581,6 +1632,10 @@ func (c *Check) sendSchemaServicesMetadata(ctx context.Context, containers map[i
 	sort.Slice(containerIDs, func(i, j int) bool { return containerIDs[i] < containerIDs[j] })
 	metadata := make([]schemaServiceContainer, 0, len(containers))
 	for _, id := range containerIDs {
+		// Every user-created PDB has a default service, but CONTAINER_DATA can hide it from the root.
+		if connection.ContainerID == "1" && id > 2 && len(services[id]) == 0 {
+			return fmt.Errorf("CDB_SERVICES returned no rows for open PDB %q (con_id=%d); check the monitoring user's CONTAINER_DATA for CDB_SERVICES", containers[id], id)
+		}
 		metadata = append(metadata, schemaServiceContainer{
 			ID:       strconv.FormatInt(id, 10),
 			Name:     c.getFullPDBName(containers[id]),
@@ -1628,12 +1683,12 @@ func (c *Check) tableConstraintsForPage(ctx context.Context, allowed map[tableKe
 	// Foreign keys identify referenced constraints, so resolve their tables after scanning all rows.
 	primaryKeys := make(map[constraintKey]*constraintInfo)
 	query := strings.Replace(constraintsQuery, "/*CONDITION_COL*/", c.conditionColumn(), 1)
-	filters := relationFilterChunks(allowed,
-		relationColumnNames{conID: "c.con_id", owner: "c.owner", relation: "c.table_name"},
-		relationColumnNames{conID: "cc.con_id", owner: "cc.owner", relation: "cc.table_name"})
+	filters := objectFilterChunks(allowed,
+		schemaObjectColumns{conID: "c.con_id", owner: "c.owner", name: "c.table_name"},
+		schemaObjectColumns{conID: "cc.con_id", owner: "cc.owner", name: "cc.table_name"})
 	queries := make([]schemaSQL, len(filters))
 	for i, filter := range filters {
-		queries[i] = schemaSQL{text: strings.Replace(query, "/*RELATIONS*/", filter.text, 1), args: filter.args, positional: true}
+		queries[i] = schemaSQL{text: strings.Replace(query, "/*OBJECT_FILTER*/", filter.text, 1), args: filter.args, positional: true}
 	}
 	constraintsErr := c.queryDetailQueries(ctx, "constraints", queries, func(rows *sqlx.Rows) error {
 		var conID int64
@@ -1706,8 +1761,8 @@ func (c *Check) tableConstraintsForPage(ctx context.Context, allowed map[tableKe
 		referencedKeys[tableKey{conID: key.conID, owner: key.owner, table: key.name}] = struct{}{}
 	}
 	referencedTables := make(map[constraintKey]tableKey)
-	filters = relationFilterChunks(referencedKeys,
-		relationColumnNames{conID: "c.con_id", owner: "c.owner", relation: "c.constraint_name"})
+	filters = objectFilterChunks(referencedKeys,
+		schemaObjectColumns{conID: "c.con_id", owner: "c.owner", name: "c.constraint_name"})
 	_ = c.queryDetailFilters(ctx, "referenced constraints", referencedConstraintsQuery, filters, func(rows *sqlx.Rows) error {
 		var conID int64
 		var owner, name, table string
@@ -1725,23 +1780,31 @@ func (c *Check) tableConstraintsForPage(ctx context.Context, allowed map[tableKe
 		referencedTables[key] = target
 		return nil
 	})
-	_ = c.queryDetailQueries(ctx, "referenced constraint columns", schemaReferencedConstraintColumnQueries(referencedTables), func(rows *sqlx.Rows) error {
-		var conID int64
-		var owner, name, table, column string
-		if err := rows.Scan(&conID, &owner, &name, &table, &column); err != nil {
-			return err
-		}
-		key := constraintKey{conID: conID, owner: owner, name: name}
-		if target, ok := referencedTables[key]; !ok || target != (tableKey{conID: conID, owner: owner, table: table}) {
+	for _, query := range schemaReferencedConstraintColumnQueries(referencedTables) {
+		columns := make(map[constraintKey][]string)
+		if err := c.queryDetailQueries(ctx, "referenced constraint columns", []schemaSQL{query}, func(rows *sqlx.Rows) error {
+			var conID int64
+			var owner, name, table, column string
+			if err := rows.Scan(&conID, &owner, &name, &table, &column); err != nil {
+				return err
+			}
+			key := constraintKey{conID: conID, owner: owner, name: name}
+			if target, ok := referencedTables[key]; !ok || target != (tableKey{conID: conID, owner: owner, table: table}) {
+				return nil
+			}
+			columns[key] = append(columns[key], column)
 			return nil
+		}); err != nil {
+			break
 		}
-		for _, con := range referenced[key] {
-			con.ReferencedTable = table
-			con.ReferencedColumns = append(con.ReferencedColumns, column)
-			con.ReferencedConstraint = ""
+		for key, targetColumns := range columns {
+			for _, con := range referenced[key] {
+				con.ReferencedTable = referencedTables[key].table
+				con.ReferencedColumns = targetColumns
+				con.ReferencedConstraint = ""
+			}
 		}
-		return nil
-	})
+	}
 
 	return details
 }
@@ -1749,7 +1812,7 @@ func (c *Check) tableConstraintsForPage(ctx context.Context, allowed map[tableKe
 func (c *Check) loadSchemaColumnDetails(ctx context.Context, commentFilters, defaultQueries []schemaSQL, at func(columnKey) *tableDetails) {
 	commentQueries := make([]schemaSQL, len(commentFilters))
 	for i, filter := range commentFilters {
-		commentQueries[i] = schemaSQL{text: strings.Replace(columnCommentsQuery, "/*RELATIONS*/", filter.text, 1), args: filter.args, positional: true}
+		commentQueries[i] = schemaSQL{text: strings.Replace(columnCommentsQuery, "/*OBJECT_FILTER*/", filter.text, 1), args: filter.args, positional: true}
 	}
 	_ = c.queryDetailQueries(ctx, "column comments", commentQueries, func(rows *sqlx.Rows) error {
 		var key columnKey
@@ -1783,7 +1846,7 @@ func (c *Check) loadSchemaColumnDetails(ctx context.Context, commentFilters, def
 	})
 }
 
-func (c *Check) tableDetailsForPageWithRelations(ctx context.Context, allowed map[tableKey]struct{}, allowedColumns map[columnKey]struct{}, externalTables, partitionedTables map[tableKey]struct{}) map[tableKey]*tableDetails {
+func (c *Check) tableDetailsForPageWithKinds(ctx context.Context, allowed map[tableKey]struct{}, allowedColumns map[columnKey]struct{}, externalTables, partitionedTables map[tableKey]struct{}) map[tableKey]*tableDetails {
 	details := make(map[tableKey]*tableDetails)
 	at := func(conID int64, owner, table string) *tableDetails {
 		k := tableKey{conID: conID, owner: owner, table: table}
@@ -1836,14 +1899,19 @@ func (c *Check) tableDetailsForPageWithRelations(ctx context.Context, allowed ma
 		}
 	}
 
-	blockchainQuery := strings.Replace(blockchainTablesQuery, "/*TABLE_VERSION*/", c.blockchainTableVersionColumn(), 1)
-	blockchainErr := c.queryDetails(ctx, "blockchain", blockchainQuery, allowed, relationColumnNames{conID: "con_id", owner: "schema_name", relation: "table_name"}, scanRetention(true))
-	immutableErr := c.queryDetails(ctx, "immutable", immutableTablesQuery, allowed, relationColumnNames{conID: "con_id", owner: "schema_name", relation: "table_name"}, scanRetention(false))
+	var blockchainErr, immutableErr error
+	if !isDbVersionLessThan(c, "19.10") {
+		blockchainQuery := strings.Replace(blockchainTablesQuery, "/*TABLE_VERSION*/", c.blockchainTableVersionColumn(), 1)
+		blockchainErr = c.queryDetails(ctx, "blockchain", blockchainQuery, allowed, schemaObjectColumns{conID: "con_id", owner: "schema_name", name: "table_name"}, scanRetention(true))
+	}
+	if !isDbVersionLessThan(c, "19.11") {
+		immutableErr = c.queryDetails(ctx, "immutable", immutableTablesQuery, allowed, schemaObjectColumns{conID: "con_id", owner: "schema_name", name: "table_name"}, scanRetention(false))
+	}
 	for key := range allowed {
 		at(key.conID, key.owner, key.table).PropertiesIncomplete = blockchainErr != nil || immutableErr != nil
 	}
 
-	_ = c.queryDetails(ctx, "materialized views", mviewsQuery, allowed, relationColumnNames{conID: "con_id", owner: "owner", relation: "mview_name"}, func(rows *sqlx.Rows) error {
+	_ = c.queryDetails(ctx, "materialized views", mviewsQuery, allowed, schemaObjectColumns{conID: "con_id", owner: "owner", name: "mview_name"}, func(rows *sqlx.Rows) error {
 		var conID int64
 		var owner, name, mode, method, staleness string
 		var lastRefresh sql.NullTime
@@ -1867,7 +1935,7 @@ func (c *Check) tableDetailsForPageWithRelations(ctx context.Context, allowed ma
 		return nil
 	})
 
-	_ = c.queryDetails(ctx, "table comments", tableCommentsQuery, allowed, relationColumnNames{conID: "con_id", owner: "owner", relation: "table_name"}, func(rows *sqlx.Rows) error {
+	_ = c.queryDetails(ctx, "table comments", tableCommentsQuery, allowed, schemaObjectColumns{conID: "con_id", owner: "owner", name: "table_name"}, func(rows *sqlx.Rows) error {
 		var conID int64
 		var owner, table, comment string
 		if err := rows.Scan(&conID, &owner, &table, &comment); err != nil {
@@ -1878,7 +1946,7 @@ func (c *Check) tableDetailsForPageWithRelations(ctx context.Context, allowed ma
 	})
 
 	commentFilters := columnFilterChunks(allowedColumns,
-		relationColumnNames{conID: "con_id", owner: "owner", relation: "table_name"}, "column_name")
+		schemaObjectColumns{conID: "con_id", owner: "owner", name: "table_name"}, "column_name")
 	var defaultQueries []schemaSQL
 	if c.defaultValueColumn() == "c.data_default_vc" {
 		defaultQueries = schemaColumnDefaultQueries(allowedColumns)
@@ -1890,81 +1958,103 @@ func (c *Check) tableDetailsForPageWithRelations(ctx context.Context, allowed ma
 		return at(key.conID, key.owner, key.table)
 	})
 
-	_ = c.queryDetailQueries(ctx, "indexes", schemaIndexQueries(allowed), func(rows *sqlx.Rows) error {
-		var conID int64
-		var owner, table, indexOwner, name, uniqueness, indexType, column string
-		if err := rows.Scan(&conID, &owner, &table, &indexOwner, &name, &uniqueness, &indexType, &column); err != nil {
-			return err
+	for _, query := range schemaIndexQueries(allowed) {
+		indexes := make(map[tableKey][]*indexInfo)
+		if err := c.queryDetailQueries(ctx, "indexes", []schemaSQL{query}, func(rows *sqlx.Rows) error {
+			var conID int64
+			var owner, table, indexOwner, name, uniqueness, indexType, column string
+			if err := rows.Scan(&conID, &owner, &table, &indexOwner, &name, &uniqueness, &indexType, &column); err != nil {
+				return err
+			}
+			key := tableKey{conID: conID, owner: owner, table: table}
+			var idx *indexInfo
+			if n := len(indexes[key]); n > 0 && indexes[key][n-1].owner == indexOwner && indexes[key][n-1].Name == name {
+				idx = indexes[key][n-1]
+			} else {
+				idx = &indexInfo{owner: indexOwner, Name: name, Unique: uniqueness == "UNIQUE", Type: indexType}
+				indexes[key] = append(indexes[key], idx)
+			}
+			idx.Columns = append(idx.Columns, indexKeyPart{Column: column})
+			return nil
+		}); err != nil {
+			break
 		}
-		d := at(conID, owner, table)
-		var idx *indexInfo
-		if n := len(d.Indexes); n > 0 && d.Indexes[n-1].owner == indexOwner && d.Indexes[n-1].Name == name {
-			idx = d.Indexes[n-1]
-		} else {
-			idx = &indexInfo{owner: indexOwner, Name: name, Unique: uniqueness == "UNIQUE", Type: indexType}
-			d.Indexes = append(d.Indexes, idx)
+		for key, tableIndexes := range indexes {
+			at(key.conID, key.owner, key.table).Indexes = tableIndexes
 		}
-		idx.Columns = append(idx.Columns, indexKeyPart{Column: column})
-		return nil
-	})
+	}
 	c.enrichSchemaColumnValues(ctx, details, allowedColumns)
 
-	_ = c.queryDetails(ctx, "external tables", externalTablesQuery, externalTables, relationColumnNames{conID: "et.con_id", owner: "et.owner", relation: "et.table_name"}, func(rows *sqlx.Rows) error {
-		var (
-			conID                  int64
-			owner, table, driver   string
-			directory, locationDir string
-			location               sql.NullString
-		)
-		if err := rows.Scan(&conID, &owner, &table, &driver, &directory, &locationDir, &location); err != nil {
-			return err
-		}
-		d := at(conID, owner, table)
-		if d.External == nil {
-			d.External = &externalDetail{}
-		}
-		d.External.AccessDriver = driver
-		if directory != "-" {
-			d.External.Directory = directory
-		}
-		if location.Valid {
-			loc := location.String
-			if locationDir != "-" {
-				loc = locationDir + ":" + loc
+	for _, filter := range objectFilterChunks(externalTables, schemaObjectColumns{conID: "et.con_id", owner: "et.owner", name: "et.table_name"}) {
+		external := make(map[tableKey]*externalDetail)
+		if err := c.queryDetailFilters(ctx, "external tables", externalTablesQuery, []schemaSQL{filter}, func(rows *sqlx.Rows) error {
+			var (
+				conID                  int64
+				owner, table, driver   string
+				directory, locationDir string
+				location               sql.NullString
+			)
+			if err := rows.Scan(&conID, &owner, &table, &driver, &directory, &locationDir, &location); err != nil {
+				return err
 			}
-			d.External.Locations = append(d.External.Locations, loc)
+			key := tableKey{conID: conID, owner: owner, table: table}
+			if external[key] == nil {
+				external[key] = &externalDetail{}
+			}
+			d := external[key]
+			d.AccessDriver = driver
+			if directory != "-" {
+				d.Directory = directory
+			}
+			if location.Valid {
+				loc := location.String
+				if locationDir != "-" {
+					loc = locationDir + ":" + loc
+				}
+				d.Locations = append(d.Locations, loc)
+			}
+			return nil
+		}); err != nil {
+			break
 		}
-		return nil
-	})
+		for key, detail := range external {
+			at(key.conID, key.owner, key.table).External = detail
+		}
+	}
 
-	keys := make(map[tableKey][]string)
-	_ = c.queryDetails(ctx, "partitioning", partTablesQuery, partitionedTables, relationColumnNames{conID: "pt.con_id", owner: "pt.owner", relation: "pt.table_name"}, func(rows *sqlx.Rows) error {
-		var (
-			conID          int64
-			owner, table   string
-			ptype, subtype sql.NullString
-			count          sql.NullInt64
-			col            sql.NullString
-		)
-		if err := rows.Scan(&conID, &owner, &table, &ptype, &subtype, &count, &col); err != nil {
-			return err
-		}
-		d := at(conID, owner, table)
-		if d.Partitioned == nil {
-			d.Partitioned = &partitionDetail{PartitioningType: ptype.String, NumPartitions: count.Int64}
-			if subtype.Valid && subtype.String != "NONE" {
-				d.Partitioned.SubpartitionsType = subtype.String
+	for _, filter := range objectFilterChunks(partitionedTables, schemaObjectColumns{conID: "pt.con_id", owner: "pt.owner", name: "pt.table_name"}) {
+		partitions := make(map[tableKey]*partitionDetail)
+		keys := make(map[tableKey][]string)
+		if err := c.queryDetailFilters(ctx, "partitioning", partTablesQuery, []schemaSQL{filter}, func(rows *sqlx.Rows) error {
+			var (
+				conID          int64
+				owner, table   string
+				ptype, subtype sql.NullString
+				count          sql.NullInt64
+				col            sql.NullString
+			)
+			if err := rows.Scan(&conID, &owner, &table, &ptype, &subtype, &count, &col); err != nil {
+				return err
 			}
+			key := tableKey{conID: conID, owner: owner, table: table}
+			if partitions[key] == nil {
+				partitions[key] = &partitionDetail{PartitioningType: ptype.String, NumPartitions: count.Int64}
+				if subtype.Valid && subtype.String != "NONE" {
+					partitions[key].SubpartitionsType = subtype.String
+				}
+			}
+			if col.Valid {
+				keys[key] = append(keys[key], col.String)
+			}
+			return nil
+		}); err != nil {
+			break
 		}
-		if col.Valid {
-			k := tableKey{conID: conID, owner: owner, table: table}
-			keys[k] = append(keys[k], col.String)
-		}
-		return nil
-	})
-	for k, cols := range keys {
-		if d := details[k]; d != nil && d.Partitioned != nil {
-			d.Partitioned.PartitionKey = fmt.Sprintf("%s (%s)", d.Partitioned.PartitioningType, strings.Join(cols, ", "))
+		for key, detail := range partitions {
+			if cols := keys[key]; len(cols) > 0 {
+				detail.PartitionKey = fmt.Sprintf("%s (%s)", detail.PartitioningType, strings.Join(cols, ", "))
+			}
+			at(key.conID, key.owner, key.table).Partitioned = detail
 		}
 	}
 
@@ -1972,14 +2062,14 @@ func (c *Check) tableDetailsForPageWithRelations(ctx context.Context, allowed ma
 }
 
 func (c *Check) tableIdentities(ctx context.Context, ownerLists []schemaSQL, owners map[ownerKey]string, tableFilters schemaSQL, maxTables int) ([]tableKey, map[int64]struct{}, error) {
-	return c.relationIdentities(ctx, tableIdentitiesQueryTemplate, ownerLists, owners, tableFilters, maxTables)
+	return c.objectIdentities(ctx, tableIdentitiesQueryTemplate, ownerLists, owners, tableFilters, maxTables)
 }
 
 func (c *Check) viewIdentities(ctx context.Context, ownerLists []schemaSQL, owners map[ownerKey]string, viewFilters schemaSQL, maxViews int) ([]tableKey, map[int64]struct{}, error) {
-	return c.relationIdentities(ctx, viewIdentitiesQueryTemplate, ownerLists, owners, viewFilters, maxViews)
+	return c.objectIdentities(ctx, viewIdentitiesQueryTemplate, ownerLists, owners, viewFilters, maxViews)
 }
 
-func (c *Check) relationIdentities(ctx context.Context, template string, ownerLists []schemaSQL, owners map[ownerKey]string, filters schemaSQL, limit int) ([]tableKey, map[int64]struct{}, error) {
+func (c *Check) objectIdentities(ctx context.Context, template string, ownerLists []schemaSQL, owners map[ownerKey]string, filters schemaSQL, limit int) ([]tableKey, map[int64]struct{}, error) {
 	byContainer := make(map[int64][]tableKey)
 	seen := make(map[tableKey]struct{})
 	containerSet := make(map[int64]struct{})
@@ -2055,12 +2145,12 @@ func (c *Check) viewPageRows(ctx context.Context, keys []tableKey, maxColumns in
 	for _, key := range keys {
 		allowed[key] = struct{}{}
 	}
-	filters := relationFilterChunks(allowed, relationColumnNames{conID: "v.con_id", owner: "v.owner", relation: "v.view_name"})
-	columnFilters := relationFilterChunks(allowed, relationColumnNames{conID: "c.con_id", owner: "c.owner", relation: "c.table_name"})
+	filters := objectFilterChunks(allowed, schemaObjectColumns{conID: "v.con_id", owner: "v.owner", name: "v.view_name"})
+	columnFilters := objectFilterChunks(allowed, schemaObjectColumns{conID: "c.con_id", owner: "c.owner", name: "c.table_name"})
 	var pageRows []schemaRowDB
 	for i, filter := range filters {
-		query := strings.ReplaceAll(viewsQueryTemplate, "/*RELATIONS*/", filter.text)
-		query = strings.ReplaceAll(query, "/*COLUMN_RELATIONS*/", columnFilters[i].text)
+		query := strings.ReplaceAll(viewsQueryTemplate, "/*OBJECT_FILTER*/", filter.text)
+		query = strings.ReplaceAll(query, "/*COLUMN_FILTER*/", columnFilters[i].text)
 		query = strings.ReplaceAll(query, "/*MAX_COLUMNS*/", ":max_columns")
 		args := append([]any{sql.Named("max_columns", maxColumns)}, filter.args...)
 		if err := c.queryMetadata(ctx, query, func(rows *sqlx.Rows) error {
@@ -2089,7 +2179,7 @@ func (c *Check) viewDetailsForPage(ctx context.Context, allowed map[tableKey]str
 		}
 		return details[key]
 	}
-	_ = c.queryDetails(ctx, "view definitions", viewDefinitionsQuery, allowed, relationColumnNames{conID: "con_id", owner: "owner", relation: "view_name"}, func(rows *sqlx.Rows) error {
+	_ = c.queryDetails(ctx, "view definitions", viewDefinitionsQuery, allowed, schemaObjectColumns{conID: "con_id", owner: "owner", name: "view_name"}, func(rows *sqlx.Rows) error {
 		var conID int64
 		var owner, name string
 		var value sql.NullString
@@ -2099,23 +2189,7 @@ func (c *Check) viewDetailsForPage(ctx context.Context, allowed map[tableKey]str
 		at(conID, owner, name).Definition = value.String
 		return nil
 	})
-	_ = c.queryDetails(ctx, "view objects", viewObjectsQuery, allowed, relationColumnNames{conID: "con_id", owner: "owner", relation: "object_name"}, func(rows *sqlx.Rows) error {
-		var conID int64
-		var owner, name string
-		var created, modified sql.NullTime
-		if err := rows.Scan(&conID, &owner, &name, &created, &modified); err != nil {
-			return err
-		}
-		d := at(conID, owner, name)
-		if created.Valid {
-			d.CreateDate = created.Time.UTC().Format(time.RFC3339)
-		}
-		if modified.Valid {
-			d.ModifyDate = modified.Time.UTC().Format(time.RFC3339)
-		}
-		return nil
-	})
-	_ = c.queryDetails(ctx, "view comments", tableCommentsQuery, allowed, relationColumnNames{conID: "con_id", owner: "owner", relation: "table_name"}, func(rows *sqlx.Rows) error {
+	_ = c.queryDetails(ctx, "view comments", tableCommentsQuery, allowed, schemaObjectColumns{conID: "con_id", owner: "owner", name: "table_name"}, func(rows *sqlx.Rows) error {
 		var conID int64
 		var owner, name, comment string
 		if err := rows.Scan(&conID, &owner, &name, &comment); err != nil {
@@ -2132,13 +2206,13 @@ func (c *Check) queryTablePageRows(ctx context.Context, keys []tableKey, maxColu
 	for _, key := range keys {
 		allowed[key] = struct{}{}
 	}
-	filters := relationFilterChunks(allowed, relationColumnNames{conID: "t.con_id", owner: "t.owner", relation: "t.table_name"})
-	columnFilters := relationFilterChunks(allowed, relationColumnNames{conID: "c.con_id", owner: "c.owner", relation: "c.table_name"})
+	filters := objectFilterChunks(allowed, schemaObjectColumns{conID: "t.con_id", owner: "t.owner", name: "t.table_name"})
+	columnFilters := objectFilterChunks(allowed, schemaObjectColumns{conID: "c.con_id", owner: "c.owner", name: "c.table_name"})
 	for i, filter := range filters {
 		ownerList := ownerListForKeys(keys)
 		query := strings.ReplaceAll(schemasQueryTemplate, "/*OWNERS*/", ownerList.text)
-		query = strings.ReplaceAll(query, "/*RELATIONS*/", filter.text)
-		query = strings.ReplaceAll(query, "/*COLUMN_RELATIONS*/", columnFilters[i].text)
+		query = strings.ReplaceAll(query, "/*OBJECT_FILTER*/", filter.text)
+		query = strings.ReplaceAll(query, "/*COLUMN_FILTER*/", columnFilters[i].text)
 		query = strings.ReplaceAll(query, "/*MAX_COLUMNS*/", ":max_columns")
 		args := append([]any{sql.Named("max_columns", maxColumns)}, filter.args...)
 		args = append(args, ownerList.args...)
@@ -2160,7 +2234,7 @@ func (c *Check) queryTablePageRows(ctx context.Context, keys []tableKey, maxColu
 }
 
 func (c *Check) hydrateTablePages(ctx context.Context, keys []tableKey, maxColumns int, process func([]schemaRowDB) error) error {
-	return forEachTablePage(keys, schemaRelationPageSize, func(page []tableKey) error {
+	return forEachTablePage(keys, schemaTablePageSize, func(page []tableKey) error {
 		allowed := make(map[tableKey]struct{}, len(page))
 		for _, key := range page {
 			allowed[key] = struct{}{}
@@ -2195,7 +2269,7 @@ func ownerListForKeys(keys []tableKey) schemaSQL {
 	}
 	sort.Strings(names)
 	var query schemaSQL
-	query.text = query.stringList("pageOwner", names, schemaRelationPageSize)
+	query.text = query.stringList("pageOwner", names, schemaTablePageSize)
 	return query
 }
 
@@ -2238,12 +2312,6 @@ func columnKeysFromRows(rows []schemaRowDB) map[columnKey]struct{} {
 	return keys
 }
 
-func schemaCollectionVersionSupported(version string) bool {
-	major, _, _ := strings.Cut(version, ".")
-	n, err := strconv.Atoi(major)
-	return err == nil && n >= 12
-}
-
 func (c *Check) SchemaCollection() error {
 	return c.schemaCollection(context.Background())
 }
@@ -2260,8 +2328,8 @@ func (c *Check) schemaTableWindow(ctx context.Context, window []tableKey, select
 	total := 0
 	err := c.hydrateTablePages(ctx, window, c.config.Schemas.MaxColumns, func(rows []schemaRowDB) error {
 		pageTables := tableKeysFromRows(rows)
-		external, partitioned := schemaDetailRelations(rows, pageTables)
-		details := c.tableDetailsForPageWithRelations(ctx, pageTables, columnKeysFromRows(rows), external, partitioned)
+		external, partitioned := schemaDetailTables(rows, pageTables)
+		details := c.tableDetailsForPageWithKinds(ctx, pageTables, columnKeysFromRows(rows), external, partitioned)
 		for key := range pageTables {
 			if constraintDetails := constraints[key]; constraintDetails != nil {
 				if details[key] == nil {
@@ -2292,11 +2360,12 @@ func (c *Check) schemaTableWindow(ctx context.Context, window []tableKey, select
 
 func (c *Check) schemaCollection(ctx context.Context) error {
 	c.schemaQueryError = nil
+	c.schemaDetailsIncomplete = false
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	if !schemaCollectionVersionSupported(c.dbVersion) {
-		log.Warnf("%s schema collection requires Oracle %sc or later", c.logPrompt, minMultitenantVersion)
+	if _, err := go_version.NewVersion(c.dbVersion); err != nil || isDbVersionLessThan(c, "12.2") {
+		log.Warnf("%s schema collection requires Oracle 12.2 or later", c.logPrompt)
 		return nil
 	}
 
@@ -2319,7 +2388,28 @@ func (c *Check) schemaCollection(ctx context.Context) error {
 	}
 
 	if err := c.sendSchemaServicesMetadata(ctx, containers, emit); err != nil {
-		log.Debugf("%s schema services metadata unavailable: %v", c.logPrompt, err)
+		if ctx.Err() == nil {
+			log.Warnf("%s skipping Oracle service inventory: %v", c.logPrompt, err)
+		}
+		if conn, ok := c.schemaQueryer.(*sqlx.Conn); ok && shouldReconnect(err) {
+			_ = conn.Raw(func(any) error { return driver.ErrBadConn })
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+			replacement, err := c.acquireSchemaConnection(ctx)
+			if err != nil {
+				return err
+			}
+			defer replacement.Close()
+			if c.config.AgentSQLTrace.Enabled {
+				if err := c.enableSessionTrace(ctx, replacement); err != nil {
+					_ = replacement.Raw(func(any) error { return driver.ErrBadConn })
+					return err
+				}
+			}
+			c.schemaQueryer = replacement
+			defer func() { c.schemaQueryer = conn }()
+		}
 	}
 
 	owners, names, err := c.schemaOwners(ctx, containers)
@@ -2373,6 +2463,7 @@ func (c *Check) schemaCollection(ctx context.Context) error {
 			return errors.Join(collectionErr, err)
 		}
 		c.schemaQueryError = nil
+		c.schemaDetailsIncomplete = false
 		containerName, ok := containers[conID]
 		if !ok {
 			containerName = strconv.FormatInt(conID, 10)
@@ -2422,7 +2513,7 @@ func (c *Check) schemaCollection(ctx context.Context) error {
 				cappedViews[conID] = struct{}{}
 				containerTruncated[conID] = struct{}{}
 			}
-			if err := forEachTablePage(containerViewKeys, schemaRelationPageSize, func(page []tableKey) error {
+			if err := forEachTablePage(containerViewKeys, schemaTablePageSize, func(page []tableKey) error {
 				rows, err := c.viewPageRows(ctx, page, c.config.Schemas.MaxColumns)
 				if err != nil {
 					return err
@@ -2455,7 +2546,7 @@ func (c *Check) schemaCollection(ctx context.Context) error {
 			collector.emitEmptyContainers(container)
 		}
 		_, truncated := containerTruncated[conID]
-		if err := coordinator.completeContainer(conID, truncated); err != nil {
+		if err := coordinator.completeContainer(conID, truncated || c.schemaDetailsIncomplete); err != nil {
 			collectionErr = errors.Join(collectionErr, err)
 		}
 	}
@@ -2474,7 +2565,7 @@ func (c *Check) schemaCollection(ctx context.Context) error {
 	return errors.Join(collectionErr, c.schemaContextError(ctx))
 }
 
-func schemaDetailRelations(rows []schemaRowDB, allowed map[tableKey]struct{}) (map[tableKey]struct{}, map[tableKey]struct{}) {
+func schemaDetailTables(rows []schemaRowDB, allowed map[tableKey]struct{}) (map[tableKey]struct{}, map[tableKey]struct{}) {
 	type flags struct{ externalNo, partitionedNo bool }
 	observed := make(map[tableKey]flags)
 	for _, row := range rows {

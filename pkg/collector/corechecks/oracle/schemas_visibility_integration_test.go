@@ -117,6 +117,17 @@ WHERE con_id > 2 AND open_mode = 'READ WRITE' AND restricted = 'NO' ORDER BY con
 	}
 
 	require.True(t, t.Run("visible", assertCollected))
+	t.Run("services_hidden_at_discovery", func(t *testing.T) {
+		exec(t, "ALTER USER "+username+" SET CONTAINER_DATA=(CDB$ROOT) FOR SYS.CDB_SERVICES CONTAINER=CURRENT")
+		t.Cleanup(func() {
+			exec(t, "ALTER USER "+username+" SET CONTAINER_DATA=ALL FOR SYS.CDB_SERVICES CONTAINER=CURRENT")
+		})
+		containers, err := c.containerNames(ctx)
+		require.NoError(t, err)
+		require.Contains(t, containers, conID)
+		err = c.sendSchemaServicesMetadata(ctx, containers, func([]byte) { t.Fatal("emitted hidden service inventory") })
+		require.ErrorContains(t, err, "CDB_SERVICES returned no rows for open PDB")
+	})
 	setUsersVisible(t, false)
 	t.Run("hidden_at_discovery", func(t *testing.T) {
 		var count int
@@ -149,8 +160,7 @@ WHERE con_id = :1 AND open_mode IN ('READ WRITE', 'READ ONLY') AND NVL(restricte
 		t.Cleanup(func() { setUsersVisible(t, true) })
 		setUsersVisible(t, false)
 		require.ErrorContains(t, coordinator.complete(), fmt.Sprintf("container %d is no longer available", conID))
-		require.Len(t, events, 1)
-		require.Zero(t, events[0].CollectionPayloadsCount, "loss of visibility must prevent snapshot completion")
+		require.Empty(t, events)
 	})
 	t.Run("visible_again", assertCollected)
 }

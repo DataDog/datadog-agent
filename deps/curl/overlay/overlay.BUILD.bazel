@@ -79,7 +79,13 @@ LOCAL_DEFINES = [
     "SM4_ASM",
     "VPAES_ASM",
     "VPSM4_ASM",
-]
+] + select({
+    # curl_config.h claims the GNU strerror_r (returns char*). glibc only
+    # declares that when _GNU_SOURCE is set; otherwise the XSI int version is
+    # visible. GCC warns, clang rejects the conversion.
+    "@platforms//os:linux": ["_GNU_SOURCE"],
+    "//conditions:default": [],
+})
 
 copy_file(
     name = "copy_config_h",
@@ -104,6 +110,7 @@ cc_binary(
     }),
     copts = [
         "-I.",
+        "-O2",
     ],
     defines = LOCAL_DEFINES,
     dynamic_deps = [
@@ -138,9 +145,6 @@ cc_library(
     srcs = ["lib/curl_config.h"] + HDRS + LIB_CURL_SRCS_ALL,
     hdrs = PUBLIC_HEADERS,
     copts = [
-        "-Wno-implicit-function-declaration",
-        "-Wno-int-conversion",
-        "-Wno-system-headers",
         "-I.",
         "-O2",
     ],
@@ -184,9 +188,6 @@ cc_library(
     }),
     hdrs = PUBLIC_HEADERS,
     copts = [
-        "-Wno-implicit-function-declaration",
-        "-Wno-int-conversion",
-        "-Wno-system-headers",
         "-I.",
         "-O2",
     ],

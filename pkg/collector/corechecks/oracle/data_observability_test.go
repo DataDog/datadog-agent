@@ -19,6 +19,7 @@ import (
 	"strings"
 	"testing"
 	"testing/iotest"
+	"testing/synctest"
 	"time"
 
 	"github.com/DATA-DOG/go-sqlmock"
@@ -31,7 +32,6 @@ import (
 	inventorychecksmock "github.com/DataDog/datadog-agent/comp/metadata/inventorychecks/mock"
 	"github.com/DataDog/datadog-agent/pkg/aggregator/mocksender"
 	"github.com/DataDog/datadog-agent/pkg/collector/check"
-	"github.com/DataDog/datadog-agent/pkg/collector/corechecks/oracle/common"
 	"github.com/DataDog/datadog-agent/pkg/collector/corechecks/oracle/config"
 )
 
@@ -235,80 +235,69 @@ func TestNormalizeDataObservabilityValues(t *testing.T) {
 	}
 }
 
-type dataObservabilityLobConverter struct{}
-
-func (dataObservabilityLobConverter) ConvertValue(value any) (driver.Value, error) {
-	switch value.(type) {
-	case godror.Option:
-		return "lob_as_reader", nil
-	case *godror.Lob:
-		return value, nil
-	default:
-		return driver.DefaultParameterConverter.ConvertValue(value)
-	}
-}
-
-type dataObservabilityLobReader struct {
+type borrowedTestLob struct {
 	io.Reader
-	closed   bool
-	closeErr error
+	size    int64
+	sizeErr error
+	closed  bool
 }
 
-func (r *dataObservabilityLobReader) Close() error {
-	r.closed = true
-	return r.closeErr
+func (lob *borrowedTestLob) Size() (int64, error) { return lob.size, lob.sizeErr }
+
+func (lob *borrowedTestLob) Close() error {
+	lob.closed = true
+	return nil
 }
 
 func TestDataObservabilityLobFetching(t *testing.T) {
 	readErr := errors.New("LOB fetch failed")
-	closeErr := errors.New("LOB close failed")
+	sizeErr := errors.New("LOB size unavailable")
 	for _, tt := range []struct {
-		name, columnType string
-		reader           io.Reader
-		closeErr         error
-		want             any
-		wantErr          error
+		name    string
+		isClob  bool
+		size    int64
+		sizeErr error
+		reader  io.Reader
+		want    any
+		wantErr error
 	}{
-		{"clob", "CLOB", strings.NewReader("café"), nil, "café", nil},
-		{"nclob", "NCLOB", strings.NewReader("日本語"), nil, "日本語", nil},
-		{"empty clob", "CLOB", strings.NewReader(""), nil, "", nil},
-		{"empty nclob", "NCLOB", strings.NewReader(""), nil, "", nil},
-		{"blob", "BLOB", strings.NewReader("\xff"), nil, []byte{0xff}, nil},
-		{"empty blob", "BLOB", strings.NewReader(""), nil, []byte{}, nil},
-		{"read failure", "CLOB", iotest.ErrReader(readErr), nil, nil, readErr},
-		{"close failure", "CLOB", strings.NewReader("value"), closeErr, nil, closeErr},
+		{"clob", true, 4, godror.ErrCLOB, strings.NewReader("café"), "café", nil},
+		{"nclob", true, 3, godror.ErrCLOB, strings.NewReader("日本語"), "日本語", nil},
+		{"empty clob", true, 0, godror.ErrCLOB, iotest.ErrReader(readErr), "", nil},
+		{"blob", false, 1, nil, strings.NewReader("\xff"), []byte{0xff}, nil},
+		{"empty blob", false, 0, nil, iotest.ErrReader(readErr), []byte{}, nil},
+		{"read failure", true, 3, godror.ErrCLOB, iotest.ErrReader(readErr), nil, readErr},
+		{"size failure", true, 0, sizeErr, iotest.ErrReader(readErr), nil, sizeErr},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			c, _ := newDataObservabilityWorkerCheck(t)
-			db, dbMock, err := sqlmock.New(sqlmock.MonitorPingsOption(true), sqlmock.ValueConverterOption(dataObservabilityLobConverter{}))
-			require.NoError(t, err)
-			c.dataObservabilityDB = sqlx.NewDb(db, common.Godror)
-			c.cdbName, c.connectedToPdb = "orcl", true
-			t.Cleanup(func() {
-				dbMock.ExpectClose()
-				c.closeDataObservabilityConnection()
-				assert.NoError(t, dbMock.ExpectationsWereMet())
-			})
-			expectDataObservabilityConnection(dbMock, "SALES")
-			require.NoError(t, c.connectDataObservability(context.Background()))
-			query := dataObservabilityTestQuery("orcl.SALES", "SELECT LOB_VALUE FROM T")
-			reader := &dataObservabilityLobReader{Reader: tt.reader, closeErr: tt.closeErr}
-			lob := &godror.Lob{Reader: reader, IsClob: tt.columnType != "BLOB"}
-			rows := dbMock.NewRowsWithColumnDefinition(sqlmock.NewColumn("LOB_VALUE").OfType(tt.columnType, "")).AddRow(nil).AddRow(lob)
-			dbMock.ExpectQuery(query.Query).WithArgs("lob_as_reader").WillReturnRows(rows).RowsWillBeClosed()
-			result, err := c.executeDataObservabilityQuery(context.Background(), query, "SALES")
-			if tt.wantErr != nil {
-				require.ErrorIs(t, err, tt.wantErr)
-				assert.Equal(t, "error", result.Status)
-				assert.Empty(t, result.Rows)
-			} else {
-				require.NoError(t, err)
-				assert.Equal(t, "success", result.Status)
-				assert.Equal(t, [][]any{{nil}, {tt.want}}, result.Rows)
-			}
-			assert.True(t, reader.closed)
+			reader := &borrowedTestLob{Reader: tt.reader, size: tt.size, sizeErr: tt.sizeErr}
+			got, err := readDataObservabilityLob(context.Background(), &godror.Lob{Reader: reader, IsClob: tt.isClob}, nil)
+			require.ErrorIs(t, err, tt.wantErr)
+			assert.Equal(t, tt.want, got)
+			assert.False(t, reader.closed)
 		})
 	}
+}
+
+func TestDataObservabilityLobCancellation(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		reader, writer := io.Pipe()
+		defer reader.Close()
+		defer writer.Close()
+		done := make(chan error, 1)
+		go func() {
+			lob := &godror.Lob{Reader: &borrowedTestLob{Reader: reader, size: 1}}
+			_, err := readDataObservabilityLob(ctx, lob, func() error {
+				return writer.CloseWithError(ctx.Err())
+			})
+			done <- err
+		}()
+		synctest.Wait()
+		cancel()
+		require.ErrorIs(t, <-done, context.Canceled)
+	})
 }
 
 func TestDataObservabilityEmissionFailureCompletesAndContinues(t *testing.T) {
@@ -565,6 +554,44 @@ func TestDataObservabilityQueryErrorCompletesAndContinues(t *testing.T) {
 	}
 }
 
+func TestDataObservabilityOracleQueryFailureReplacesSessionAndContinues(t *testing.T) {
+	for _, code := range []int{1000, 1013, 3156} {
+		for _, failure := range []error{network.NewOracleError(code), dataObservabilityTestOracleError(code)} {
+			t.Run(fmt.Sprintf("%T/%d", failure, code), func(t *testing.T) {
+				queries := []config.DataObservabilityQuery{
+					dataObservabilityTestQuery("orcl.SALES", "SELECT 1 FROM dual"),
+					dataObservabilityTestQuery("orcl.SALES", "SELECT 2 FROM dual"),
+				}
+				c, mock := newDataObservabilityExecutionCheck(t, queries...)
+				c.connectedToPdb = true
+				expectDataObservabilityConnection(mock, "SALES")
+				mock.ExpectQuery(regexp.QuoteMeta(queries[0].Query)).WillReturnError(failure)
+				mock.ExpectClose()
+				replacement, second, err := sqlmock.New(sqlmock.MonitorPingsOption(true))
+				require.NoError(t, err)
+				expectDataObservabilityConnection(second, "SALES")
+				second.ExpectQuery(regexp.QuoteMeta(queries[1].Query)).WillReturnRows(sqlmock.NewRows([]string{"N"}).AddRow(2))
+				var statuses []string
+				c.dataObservabilityEmitter = func(due dataObservabilityDueQuery, result dataObservabilityQueryResult) {
+					statuses = append(statuses, result.Status)
+					if due.scheduledQuery.query.Query == queries[0].Query {
+						require.Nil(t, c.dataObservabilityConn)
+						require.Nil(t, c.dataObservabilityDB)
+						require.NoError(t, mock.ExpectationsWereMet())
+						c.dataObservabilityDB = sqlx.NewDb(replacement, "sqlmock")
+					}
+				}
+				require.NoError(t, c.collectDataObservability(context.Background()))
+				require.Equal(t, []string{"error", "success"}, statuses)
+				require.Empty(t, getDueDataObservabilityQueries(c.dataObservabilityQueries, c.clock.Now()))
+				second.ExpectClose()
+				c.closeDataObservabilityConnection()
+				require.NoError(t, second.ExpectationsWereMet())
+			})
+		}
+	}
+}
+
 func TestDataObservabilityConnectionFailureRetriesUnfinishedQueries(t *testing.T) {
 	for _, schedule := range []string{"", "0 * * * *"} {
 		for _, tt := range []struct {
@@ -572,7 +599,7 @@ func TestDataObservabilityConnectionFailureRetriesUnfinishedQueries(t *testing.T
 			stage   string
 			failure error
 		}{
-			{"query", "query", errors.New("ORA-01012: not logged on")},
+			{"query", "query", network.NewOracleError(1012)},
 			{"godror fetch 03113", "fetch", fmt.Errorf("Next: %w", dataObservabilityTestOracleError(3113))},
 			{"godror fetch 03114", "fetch", fmt.Errorf("Next: %w", dataObservabilityTestOracleError(3114))},
 			{"godror fetch 03135", "fetch", fmt.Errorf("Next: %w", dataObservabilityTestOracleError(3135))},

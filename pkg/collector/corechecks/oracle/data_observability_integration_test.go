@@ -10,6 +10,7 @@ package oracle
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"testing"
 	"time"
 
@@ -129,20 +130,46 @@ func TestDataObservabilityAgainstDatabase(t *testing.T) {
 			})
 
 			t.Run("direct_pdb", func(t *testing.T) {
+				adminDB, err := getSysConnection(t)
+				require.NoError(t, err)
+				t.Cleanup(func() { require.NoError(t, adminDB.Close()) })
+				admin, err := adminDB.Conn(t.Context())
+				require.NoError(t, err)
+				t.Cleanup(func() { require.NoError(t, admin.Close()) })
+				_, err = admin.ExecContext(t.Context(), schemaSwitchContainerSQL(pdb))
+				require.NoError(t, err)
 				connection.ServiceName = pdb
+				connection.Username = fmt.Sprintf("DD_DO_%X", time.Now().UnixNano())
+				connection.Password = "dd_do_direct_test"
+				_, err = admin.ExecContext(t.Context(), "CREATE USER "+connection.Username+" IDENTIFIED BY "+connection.Password)
+				require.NoError(t, err)
+				t.Cleanup(func() {
+					ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+					defer cancel()
+					_, err := admin.ExecContext(ctx, "DROP USER "+connection.Username)
+					require.NoError(t, err)
+				})
+				_, err = admin.ExecContext(t.Context(), "GRANT CREATE SESSION TO "+connection.Username)
+				require.NoError(t, err)
+				for _, view := range []string{"V_$INSTANCE", "V_$DATABASE", "V_$DATAFILE", "V_$PDBS", "CDB_SERVICES"} {
+					_, err = admin.ExecContext(t.Context(), "GRANT SELECT ON SYS."+view+" TO "+connection.Username)
+					require.NoError(t, err)
+				}
 				direct, _ := newTestCheck(t, connection, "data_observability:\n  enabled: true", "")
 				t.Cleanup(direct.Teardown)
 				direct.db, err = direct.Connect()
 				require.NoError(t, err)
 				require.NoError(t, direct.init())
+				require.True(t, direct.connectedToPdb)
+				require.Equal(t, c.cdbName, direct.cdbName)
 				direct.dataObservabilityQueries = newDataObservabilityScheduledQueries(queries[:2])
 				t.Cleanup(direct.closeDataObservabilityConnection)
-				var statuses []string
-				direct.dataObservabilityEmitter = func(_ dataObservabilityDueQuery, result dataObservabilityQueryResult) {
-					statuses = append(statuses, result.Status)
+				statuses := make(map[string]string)
+				direct.dataObservabilityEmitter = func(due dataObservabilityDueQuery, result dataObservabilityQueryResult) {
+					statuses[due.scheduledQuery.query.DBName] = result.Status
 				}
 				require.NoError(t, direct.collectDataObservability(context.Background()))
-				assert.Equal(t, []string{"error", "success"}, statuses)
+				assert.Equal(t, map[string]string{c.getFullPDBName(initialContainer): "error", c.getFullPDBName(pdb): "success"}, statuses)
 			})
 		})
 	}

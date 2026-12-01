@@ -16,7 +16,6 @@ import (
 	"fmt"
 	"io"
 	"math"
-	"net"
 	"reflect"
 	"slices"
 	"strconv"
@@ -25,7 +24,6 @@ import (
 	"unicode/utf8"
 
 	"github.com/godror/godror"
-	"github.com/jmoiron/sqlx"
 	"github.com/robfig/cron/v3"
 	"github.com/sijms/go-ora/v2/network"
 
@@ -178,15 +176,14 @@ func (c *Check) collectDataObservability(ctx context.Context) error {
 		}
 		query := due.scheduledQuery.query
 		result, err := c.executeDataObservabilityQuery(ctx, query, containers[query.DBName])
-		if ctx.Err() != nil || (isDataObservabilityConnectionError(err) && !errors.Is(err, context.DeadlineExceeded)) {
+		if ctx.Err() != nil || shouldReconnect(err) || errors.Is(err, sql.ErrConnDone) {
 			c.closeDataObservabilityConnection()
-			for _, pending := range dueQueries[i:] {
-				pending.retry()
+			if ctx.Err() != nil || !isDataObservabilityQueryFailure(err) {
+				for _, pending := range dueQueries[i:] {
+					pending.retry()
+				}
+				return errors.Join(ctx.Err(), err)
 			}
-			return errors.Join(ctx.Err(), err)
-		}
-		if errors.Is(err, context.DeadlineExceeded) {
-			c.closeDataObservabilityConnection()
 		}
 		due.complete(c.clock.Now())
 		if err != nil {
@@ -199,6 +196,23 @@ func (c *Check) collectDataObservability(ctx context.Context) error {
 	return nil
 }
 
+func isDataObservabilityQueryFailure(err error) bool {
+	if errors.Is(err, context.DeadlineExceeded) {
+		return true
+	}
+	var code int
+	var goOraErr *network.OracleError
+	var godrorErr interface{ Code() int }
+	switch {
+	case errors.As(err, &goOraErr):
+		code = goOraErr.ErrCode
+	case errors.As(err, &godrorErr):
+		code = godrorErr.Code()
+	}
+	// Cursor exhaustion, a canceled statement and an OCI call timeout end this monitor's execution.
+	return code == 1000 || code == 1013 || code == 3156
+}
+
 func (c *Check) connectDataObservability(ctx context.Context) error {
 	if c.dataObservabilityConn != nil {
 		return nil
@@ -208,9 +222,9 @@ func (c *Check) connectDataObservability(ctx context.Context) error {
 		for _, entry := range c.dataObservabilityQueries {
 			timeout = max(timeout, entry.query.QueryTimeoutDuration())
 		}
-		queryTimeout := strconv.FormatInt(int64((timeout-1)/time.Second)+1, 10)
-		oracleDriver, connStr := c.connectionString(queryTimeout)
-		db, err := sqlx.Open(oracleDriver, connStr)
+		timeoutSeconds := int64((timeout-1)/time.Second) + 1
+		socketTimeout := min(2*timeoutSeconds, math.MaxInt64/int64(time.Second))
+		db, err := openOraclePool(c.connectionString(strconv.FormatInt(socketTimeout, 10)))
 		if err != nil {
 			return fmt.Errorf("open data observability connection: %w", err)
 		}
@@ -341,7 +355,14 @@ func (c *Check) executeDataObservabilityQuery(ctx context.Context, query config.
 		}
 		for i, value := range values {
 			if lob, ok := value.(*godror.Lob); ok {
-				values[i], err = readDataObservabilityLob(lob)
+				// Hold the driver connection so cancellation cannot close the rows
+				// and free their LOB locator while OCI is reading it.
+				var readErr error
+				err = godror.Raw(queryCtx, c.dataObservabilityConn, func(conn godror.Conn) error {
+					values[i], readErr = readDataObservabilityLob(queryCtx, lob, conn.Break)
+					return nil
+				})
+				err = errors.Join(err, readErr)
 				if err != nil {
 					return result, err
 				}
@@ -352,14 +373,49 @@ func (c *Check) executeDataObservabilityQuery(ctx context.Context, query config.
 	return result, rows.Err()
 }
 
-func readDataObservabilityLob(lob *godror.Lob) (value any, err error) {
+type dataObservabilityLobReader struct {
+	ctx context.Context
+	io.Reader
+}
+
+func (r dataObservabilityLobReader) Read(p []byte) (int, error) {
+	if err := r.ctx.Err(); err != nil {
+		return 0, err
+	}
+	return r.Reader.Read(p)
+}
+
+func readDataObservabilityLob(ctx context.Context, lob *godror.Lob, interrupt func() error) (any, error) {
 	if lob == nil || lob.Reader == nil {
 		return nil, nil
 	}
-	if closer, ok := lob.Reader.(io.Closer); ok {
-		defer func() { err = errors.Join(err, closer.Close()) }()
+	done := make(chan struct{})
+	stop := context.AfterFunc(ctx, func() {
+		defer close(done)
+		_ = interrupt()
+	})
+	defer func() {
+		if !stop() {
+			<-done
+		}
+	}()
+	if err := ctx.Err(); err != nil {
+		return nil, err
 	}
-	data, err := io.ReadAll(lob)
+	// EMPTY_CLOB() and EMPTY_BLOB() have a length, but OCI can reject
+	// godror's request for their chunk size with ORA-22275.
+	size, err := lob.Size()
+	if err != nil && !errors.Is(err, godror.ErrCLOB) {
+		return nil, err
+	}
+	if size == 0 {
+		if lob.IsClob {
+			return "", nil
+		}
+		return []byte{}, nil
+	}
+	// godror borrows the locator from the row, which releases it on close.
+	data, err := io.ReadAll(dataObservabilityLobReader{ctx: ctx, Reader: lob})
 	if err != nil {
 		return nil, err
 	}
@@ -367,14 +423,6 @@ func readDataObservabilityLob(lob *godror.Lob) (value any, err error) {
 		return string(data), nil
 	}
 	return data, nil
-}
-
-func isDataObservabilityConnectionError(err error) bool {
-	var networkError net.Error
-	var oracleError *network.OracleError
-	return isConnectionError(err) || godror.IsBadConn(err) || errors.Is(err, sql.ErrConnDone) ||
-		errors.Is(err, io.EOF) || errors.As(err, &networkError) ||
-		(errors.As(err, &oracleError) && oracleError.Bad())
 }
 
 func (c *Check) newDataObservabilityEmitter() (func(dataObservabilityDueQuery, dataObservabilityQueryResult), error) {

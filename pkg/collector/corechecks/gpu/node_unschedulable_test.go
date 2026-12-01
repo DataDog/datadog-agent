@@ -57,7 +57,7 @@ func newNodeUnschedulableTestCheck(t *testing.T, src *fakeUnschedulableSource, o
 	mockSender := mocksender.NewMockSender(t, "gpu")
 	mockSender.SetupAcceptAll()
 
-	check := newConfiguredGPUCheck(t, fakeTagger, wmeta, senderManager, map[int]string{})
+	check := newConfiguredGPUCheck(t, fakeTagger, wmeta, senderManager, map[int]string{}, nil)
 	require.NoError(t, check.deviceCache.Refresh())
 	require.NotNil(t, check.nodeUnschedulable)
 	check.nodeUnschedulable = nodeunschedulable.NewCache(src, time.Minute)
@@ -191,8 +191,11 @@ func TestNodeUnschedulableSkipsWorkloadTags(t *testing.T) {
 
 	hasContainerTag := func(reason string) bool {
 		for _, call := range mockSender.Calls {
+			if call.Method != "GaugeWithTimestamp" {
+				continue // other calls, e.g. events, have other arguments
+			}
 			tags, _ := call.Arguments.Get(3).([]string)
-			if call.Method == "GaugeWithTimestamp" && call.Arguments.String(0) == "gpu.device.unavailable" &&
+			if call.Arguments.String(0) == "gpu.device.unavailable" &&
 				slices.Contains(tags, "unavailable_reason:"+reason) && slices.Contains(tags, "container_id:container0") {
 				return true
 			}
@@ -320,13 +323,13 @@ func TestNodeUnschedulableTagsMatchSpec(t *testing.T) {
 func TestNodeUnschedulableEnabledByDefault(t *testing.T) {
 	nvmltestutil.SetupMockNVML(t, testutil.WithMockAllFunctions(), testutil.WithDeviceCount(2))
 	configmock.New(t)
-	check := newConfiguredGPUCheck(t, taggerfxmock.SetupFakeTagger(t), testutil.GetWorkloadMetaMock(t), mocksender.CreateDefaultDemultiplexer(t), map[int]string{})
+	check := newConfiguredGPUCheck(t, taggerfxmock.SetupFakeTagger(t), testutil.GetWorkloadMetaMock(t), mocksender.CreateDefaultDemultiplexer(t), map[int]string{}, nil)
 	require.NotNil(t, check.nodeUnschedulable)
 }
 
 func TestNodeUnschedulableCanBeDisabled(t *testing.T) {
 	nvmltestutil.SetupMockNVML(t, testutil.WithMockAllFunctions(), testutil.WithDeviceCount(2))
 	configmock.New(t).SetInTest(nodeunschedulable.EnabledConfigKey, false)
-	check := newConfiguredGPUCheck(t, taggerfxmock.SetupFakeTagger(t), testutil.GetWorkloadMetaMock(t), mocksender.CreateDefaultDemultiplexer(t), map[int]string{})
+	check := newConfiguredGPUCheck(t, taggerfxmock.SetupFakeTagger(t), testutil.GetWorkloadMetaMock(t), mocksender.CreateDefaultDemultiplexer(t), map[int]string{}, nil)
 	require.Nil(t, check.nodeUnschedulable)
 }

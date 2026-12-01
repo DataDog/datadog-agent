@@ -32,7 +32,7 @@ const schemaIndexExpressionColumn = "c.hidden_column = 'YES' AND c.virtual_colum
 const localColumnValuesQuery = `SELECT TO_NUMBER(SYS_CONTEXT('USERENV', 'CON_ID')),
 c.owner, c.table_name, c.column_name,
 CASE WHEN ` + schemaIndexExpressionColumn + ` THEN 'YES' ELSE 'NO' END, c.data_default
-FROM dba_tab_cols c WHERE /*RELATIONS*/ AND c.default_length > 0`
+FROM dba_tab_cols c WHERE /*OBJECT_FILTER*/ AND c.default_length > 0`
 
 type schemaContainerSession interface {
 	schemaQueryer
@@ -96,7 +96,7 @@ func (c *Check) enrichSchemaColumnValues(ctx context.Context, details map[tableK
 		return nil
 	}
 	if !local {
-		filters := columnFilterChunks(selected, relationColumnNames{conID: "c.con_id", owner: "c.owner", relation: "c.table_name"}, "c.column_name")
+		filters := columnFilterChunks(selected, schemaObjectColumns{conID: "c.con_id", owner: "c.owner", name: "c.table_name"}, "c.column_name")
 		query := strings.Replace(columnDefaultsQuery, "/*DEFAULT_COL*/", "c.data_default_vc", 1)
 		query += " AND " + schemaIndexExpressionColumn
 		_ = c.queryDetailFilters(ctx, "index expressions", query, filters, scan)
@@ -116,9 +116,9 @@ func (c *Check) enrichSchemaColumnValues(ctx context.Context, details map[tableK
 	slices.Sort(ids)
 	for _, id := range ids {
 		err := c.withSchemaContainer(ctx, id, func() error {
-			filters := columnFilterChunks(byContainer[id], relationColumnNames{conID: schemaCurrentContainerID, owner: "c.owner", relation: "c.table_name"}, "c.column_name")
+			filters := columnFilterChunks(byContainer[id], schemaObjectColumns{conID: schemaCurrentContainerID, owner: "c.owner", name: "c.table_name"}, "c.column_name")
 			for _, filter := range filters {
-				query := strings.Replace(localColumnValuesQuery, "/*RELATIONS*/", filter.text, 1)
+				query := strings.Replace(localColumnValuesQuery, "/*OBJECT_FILTER*/", filter.text, 1)
 				if err := c.queryMetadata(ctx, query, scan, filter.args...); err != nil {
 					return err
 				}
@@ -126,6 +126,7 @@ func (c *Check) enrichSchemaColumnValues(ctx context.Context, details map[tableK
 			return nil
 		})
 		if err != nil {
+			c.schemaDetailsIncomplete = true
 			log.Warnf("%s failed to collect column defaults and index expressions in container %d: %v", c.logPrompt, id, err)
 		}
 	}
@@ -139,6 +140,10 @@ func (c *Check) withSchemaContainer(ctx context.Context, id int64, collect func(
 	}()
 	if err := c.schemaContextError(ctx); err != nil {
 		return err
+	}
+	reserved, _ := c.schemaQueryer.(*sqlx.Conn)
+	if reserved != nil && c.schemaContainerConn == reserved && c.schemaContainerID == id {
+		return collect()
 	}
 	conn, ok := c.schemaQueryer.(schemaContainerSession)
 	if !ok {
@@ -169,8 +174,13 @@ func (c *Check) withSchemaContainer(ctx context.Context, id int64, collect func(
 		return err
 	}
 	if originalID == id {
+		if reserved != nil {
+			c.schemaContainerConn = reserved
+			c.schemaContainerID = id
+		}
 		return collect()
 	}
+	c.schemaContainerConn = nil
 	var target string
 	if err := conn.QueryRowxContext(queryCtx, "SELECT name FROM v$containers WHERE con_id = :con_id", sql.Named("con_id", id)).Scan(&target); err != nil {
 		return err
