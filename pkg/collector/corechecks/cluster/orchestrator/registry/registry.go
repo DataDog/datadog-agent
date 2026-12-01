@@ -18,6 +18,7 @@ import (
 	workloadmeta "github.com/DataDog/datadog-agent/comp/core/workloadmeta/def"
 	"github.com/DataDog/datadog-agent/pkg/collector/corechecks/cluster/orchestrator/collectors"
 	"github.com/DataDog/datadog-agent/pkg/collector/corechecks/cluster/orchestrator/processors"
+	pkgconfigsetup "github.com/DataDog/datadog-agent/pkg/config/setup"
 	"github.com/DataDog/datadog-agent/pkg/orchestrator"
 	pkgorchestratormodel "github.com/DataDog/datadog-agent/pkg/orchestrator/model"
 )
@@ -48,6 +49,8 @@ type Resource struct {
 	NewHandlers func(d Dependencies, version string) processors.Handlers
 	// Informer returns the informer that watches the resource. Nil uses the typed informer factory.
 	Informer InformerFunc
+	// MaxCount, when set, is the maximum number of resources that a run lists. A run that lists more sends nothing.
+	MaxCount *int
 }
 
 // Dependencies are the components that the handlers use.
@@ -93,6 +96,24 @@ func resource(nodeType pkgorchestratormodel.NodeType, group, name, version strin
 		option(&r)
 	}
 	return r
+}
+
+// defaultMaximumCRDQuota is the maximum number of resources of a custom resource collector.
+const defaultMaximumCRDQuota = 10000
+
+// CustomResource returns the entry of a custom resource that API discovery selected. Its collector lists at most
+// orchestrator_explorer.custom_resources.max_count resources.
+func CustomResource(name, groupVersion, kind string) (Resource, error) {
+	gv, err := schema.ParseGroupVersion(groupVersion)
+	if err != nil {
+		return Resource{}, err
+	}
+	// Users can lower the number of custom resources to collect, but not above our maximum.
+	maxCount := min(pkgconfigsetup.Datadog().GetInt("orchestrator_explorer.custom_resources.max_count"), defaultMaximumCRDQuota)
+	r := resource(orchestrator.K8sCR, gv.Group, name, gv.Version, enabledBy(Never), withInformer(DynamicInformer))
+	r.Kind = kind
+	r.MaxCount = &maxCount
+	return r, nil
 }
 
 // resourceOption sets an optional field of an entry.

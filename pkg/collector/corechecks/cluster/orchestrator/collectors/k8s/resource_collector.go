@@ -17,13 +17,9 @@ import (
 	"github.com/DataDog/datadog-agent/pkg/collector/corechecks/cluster/orchestrator/processors"
 	k8sProcessors "github.com/DataDog/datadog-agent/pkg/collector/corechecks/cluster/orchestrator/processors/k8s"
 	"github.com/DataDog/datadog-agent/pkg/collector/corechecks/cluster/orchestrator/registry"
-	pkgconfigsetup "github.com/DataDog/datadog-agent/pkg/config/setup"
 	"github.com/DataDog/datadog-agent/pkg/orchestrator"
 	"github.com/DataDog/datadog-agent/pkg/util/log"
 )
-
-// defaultMaximumCRDQuota is the maximum number of resources of a custom resource collector.
-const defaultMaximumCRDQuota = 10000
 
 // ResourceCollector collects one version of a resource of the registry, from its informer.
 type ResourceCollector struct {
@@ -33,9 +29,6 @@ type ResourceCollector struct {
 	informer  cache.SharedIndexInformer
 	// initErr is the informer error. The collector then sends nothing.
 	initErr error
-	// maxCount, when limited is set, fails a run that lists more resources.
-	maxCount int
-	limited  bool
 }
 
 // NewResourceCollector creates the collector of a version of a resource of the registry.
@@ -64,27 +57,6 @@ func NewResourceCollector(resource registry.Resource, version string, d registry
 		},
 		processor: processors.NewProcessor(handlers),
 	}
-}
-
-// NewCRCollector creates the collector of a custom resource that API discovery selected. It lists at most
-// orchestrator_explorer.custom_resources.max_count resources.
-func NewCRCollector(name, groupVersion string) (*ResourceCollector, error) {
-	gv, err := schema.ParseGroupVersion(groupVersion)
-	if err != nil {
-		return nil, err
-	}
-	collector := NewResourceCollector(registry.Resource{
-		Group:    gv.Group,
-		Versions: []string{gv.Version},
-		Resource: name,
-		NodeType: orchestrator.K8sCR,
-		Enabled:  registry.Never,
-		Informer: registry.DynamicInformer,
-	}, gv.Version, registry.Dependencies{})
-	// Users can lower the number of custom resources to collect, but not above our maximum.
-	collector.maxCount = min(pkgconfigsetup.Datadog().GetInt("orchestrator_explorer.custom_resources.max_count"), defaultMaximumCRDQuota)
-	collector.limited = true
-	return collector, nil
 }
 
 // NewResourceCollectorVersions returns the collectors of the built-in resources of the registry, one for each version,
@@ -145,8 +117,8 @@ func (c *ResourceCollector) Run(rcfg *collectors.CollectorRunConfig) (*collector
 		return nil, c.initErr
 	}
 	list := c.informer.GetIndexer().List()
-	if c.limited && len(list) > c.maxCount {
-		return nil, collectors.NewListingError(fmt.Errorf("crd collector %s/%s has reached to the limit %d, skipping it", c.metadata.GroupVersion(), c.metadata.Name, c.maxCount))
+	if maxCount := c.resource.MaxCount; maxCount != nil && len(list) > *maxCount {
+		return nil, collectors.NewListingError(fmt.Errorf("crd collector %s/%s has reached to the limit %d, skipping it", c.metadata.GroupVersion(), c.metadata.Name, *maxCount))
 	}
 	return c.Process(rcfg, list)
 }

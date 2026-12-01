@@ -15,8 +15,17 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"go.uber.org/atomic"
+	apiextensionsv1 "k8s.io/apiextensions-apiserver/pkg/apis/apiextensions/v1"
+	apiextensionsfake "k8s.io/apiextensions-apiserver/pkg/client/clientset/clientset/fake"
+	apiextensionsinformers "k8s.io/apiextensions-apiserver/pkg/client/informers/externalversions"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
+	vpav1 "k8s.io/autoscaler/vertical-pod-autoscaler/pkg/apis/autoscaling.k8s.io/v1"
+	vpafake "k8s.io/autoscaler/vertical-pod-autoscaler/pkg/client/clientset/versioned/fake"
+	vpai "k8s.io/autoscaler/vertical-pod-autoscaler/pkg/client/informers/externalversions"
+	"k8s.io/client-go/dynamic/dynamicinformer"
+	dynamicfake "k8s.io/client-go/dynamic/fake"
 	"k8s.io/client-go/informers"
 	"k8s.io/client-go/kubernetes/fake"
 	metafake "k8s.io/client-go/metadata/fake"
@@ -33,12 +42,15 @@ import (
 
 // CollectorTestConfig holds the configuration for running a collector test
 type CollectorTestConfig struct {
-	// Resources to create in the fake client
+	// Resources to create in the fake client that serves their type: typed, metadata-only (PartialObjectMetadata),
+	// unstructured, CRD or VPA.
 	Resources []runtime.Object
 	// Metadata-only resources (PartialObjectMetadata) to create in the fake metadata client
 	MetadataResources []runtime.Object
-	// Expected metadata message type
+	// Expected metadata message type. Nil expects nil metadata messages, as manifest-only resources produce.
 	ExpectedMetadataType interface{}
+	// Expected manifest message type. Nil means a regular manifest message.
+	ExpectedManifestType interface{}
 	// Expected number of resources
 	ExpectedResourcesListed int
 	// Expected number of processed resources
@@ -55,13 +67,31 @@ type CollectorTestConfig struct {
 
 // RunCollectorTest is a generic test function that can be used by all collector tests
 func RunCollectorTest(t *testing.T, config CollectorTestConfig, collector collectors.Collector) {
-	// Create fake client
-	client := fake.NewClientset(config.Resources...)
+	typedResources, metadataResources := []runtime.Object{}, append([]runtime.Object{}, config.MetadataResources...)
+	var dynamicResources, crdResources, vpaResources []runtime.Object
+	for _, resource := range config.Resources {
+		switch resource.(type) {
+		case *metav1.PartialObjectMetadata:
+			metadataResources = append(metadataResources, resource)
+		case *unstructured.Unstructured:
+			dynamicResources = append(dynamicResources, resource)
+		case *apiextensionsv1.CustomResourceDefinition:
+			crdResources = append(crdResources, resource)
+		case *vpav1.VerticalPodAutoscaler:
+			vpaResources = append(vpaResources, resource)
+		default:
+			typedResources = append(typedResources, resource)
+		}
+	}
 
-	// Create fake metadata client
+	// Create fake clients
+	client := fake.NewClientset(typedResources...)
 	metadataScheme := runtime.NewScheme()
 	assert.NoError(t, metav1.AddMetaToScheme(metadataScheme))
-	metadataClient := metafake.NewSimpleMetadataClient(metadataScheme, config.MetadataResources...)
+	metadataClient := metafake.NewSimpleMetadataClient(metadataScheme, metadataResources...)
+	dynamicClient := dynamicfake.NewSimpleDynamicClient(runtime.NewScheme(), dynamicResources...)
+	crdClient := apiextensionsfake.NewSimpleClientset(crdResources...)
+	vpaClient := vpafake.NewSimpleClientset(vpaResources...) //nolint:staticcheck // SA1019 NewClientset not yet available in VPA
 
 	// Create fake informer factories
 	informerFactory := informers.NewSharedInformerFactoryWithOptions(client, 300*time.Second)
@@ -74,16 +104,23 @@ func RunCollectorTest(t *testing.T, config CollectorTestConfig, collector collec
 		informers.WithTweakListOptions(func(opts *metav1.ListOptions) {
 			opts.LabelSelector = registry.HelmReleaseLabelSelector
 		}))
+	dynamicInformerFactory := dynamicinformer.NewDynamicSharedInformerFactory(dynamicClient, 300*time.Second)
+	crdInformerFactory := apiextensionsinformers.NewSharedInformerFactory(crdClient, 300*time.Second)
+	vpaInformerFactory := vpai.NewSharedInformerFactory(vpaClient, 300*time.Second)
 
-	// Create OrchestratorInformerFactory with fake informers
+	// Create OrchestratorInformerFactory with fake informers. Tests only create unassigned pods.
 	orchestratorInformerFactory := &collectors.OrchestratorInformerFactory{
-		InformerFactory: informerFactory,
+		InformerFactory:                     informerFactory,
+		UnassignedPodInformerFactory:        informerFactory,
+		DynamicInformerFactory:              dynamicInformerFactory,
+		CRDInformerFactory:                  crdInformerFactory,
+		VPAInformerFactory:                  vpaInformerFactory,
+		HelmReleaseConfigMapInformerFactory: helmReleaseConfigMapInformerFactory,
+		ConfigMapMetadataInformerFactory:    configMapMetadataInformerFactory,
+		SecretMetadataInformerFactory:       secretMetadataInformerFactory,
 	}
-	orchestratorInformerFactory.HelmReleaseConfigMapInformerFactory = helmReleaseConfigMapInformerFactory
-	orchestratorInformerFactory.ConfigMapMetadataInformerFactory = configMapMetadataInformerFactory
-	orchestratorInformerFactory.SecretMetadataInformerFactory = secretMetadataInformerFactory
 
-	apiClient := &apiserver.APIClient{Cl: client}
+	apiClient := &apiserver.APIClient{Cl: client, DynamicCl: dynamicClient, VPAInformerClient: vpaClient}
 
 	orchestratorCfg := orchestratorconfig.NewDefaultOrchestratorConfig(nil)
 	orchestratorCfg.KubeClusterName = "test-cluster"
@@ -113,6 +150,9 @@ func RunCollectorTest(t *testing.T, config CollectorTestConfig, collector collec
 	secretMetadataInformerFactory.Start(stopCh)
 	helmReleaseConfigMapInformerFactory.Start(stopCh)
 	configMapMetadataInformerFactory.Start(stopCh)
+	dynamicInformerFactory.Start(stopCh)
+	crdInformerFactory.Start(stopCh)
+	vpaInformerFactory.Start(stopCh)
 
 	// Wait for the informer to sync
 	if k8sCollector, ok := collector.(collectors.K8sCollector); ok {
@@ -130,11 +170,19 @@ func RunCollectorTest(t *testing.T, config CollectorTestConfig, collector collec
 	assert.Len(t, result.Result.MetadataMessages, config.ExpectedMetadataMessages)
 	assert.Len(t, result.Result.ManifestMessages, config.ExpectedManifestMessages)
 
-	if config.ExpectedMetadataType != nil && len(result.Result.MetadataMessages) > 0 {
-		assert.IsType(t, config.ExpectedMetadataType, result.Result.MetadataMessages[0])
+	for _, message := range result.Result.MetadataMessages {
+		if config.ExpectedMetadataType == nil {
+			assert.Nil(t, message)
+		} else {
+			assert.IsType(t, config.ExpectedMetadataType, message)
+		}
 	}
-	if len(result.Result.ManifestMessages) > 0 {
-		assert.IsType(t, &model.CollectorManifest{}, result.Result.ManifestMessages[0])
+	expectedManifestType := config.ExpectedManifestType
+	if expectedManifestType == nil {
+		expectedManifestType = &model.CollectorManifest{}
+	}
+	for _, message := range result.Result.ManifestMessages {
+		assert.IsType(t, expectedManifestType, message)
 	}
 
 	// Run additional assertions if provided
@@ -156,4 +204,13 @@ func MustBuiltinCollector(name, version string, deps registry.Dependencies) coll
 		}
 	}
 	panic(fmt.Sprintf("no registry resource %s with version %s", name, version))
+}
+
+// NewCRCollectorForTest builds the collector of a custom resource, as API discovery does, without a kind.
+func NewCRCollectorForTest(name, groupVersion string) (*ResourceCollector, error) {
+	entry, err := registry.CustomResource(name, groupVersion, "")
+	if err != nil {
+		return nil, err
+	}
+	return NewResourceCollector(entry, entry.Versions[0], registry.Dependencies{}), nil
 }

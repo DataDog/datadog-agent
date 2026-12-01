@@ -8,10 +8,16 @@
 package k8s
 
 import (
+	"encoding/json"
 	"testing"
+	"time"
 
 	"github.com/google/go-cmp/cmp"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+	"go.uber.org/fx"
 	appsv1 "k8s.io/api/apps/v1"
+	autoscalingv1 "k8s.io/api/autoscaling/v1"
 	autoscalingv2 "k8s.io/api/autoscaling/v2"
 	batchv1 "k8s.io/api/batch/v1"
 	batchv1beta1 "k8s.io/api/batch/v1beta1"
@@ -20,19 +26,36 @@ import (
 	policyv1 "k8s.io/api/policy/v1"
 	rbacv1 "k8s.io/api/rbac/v1"
 	storagev1 "k8s.io/api/storage/v1"
+	apiextensionsv1 "k8s.io/apiextensions-apiserver/pkg/apis/apiextensions/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
+	vpav1 "k8s.io/autoscaler/vertical-pod-autoscaler/pkg/apis/autoscaling.k8s.io/v1"
+	metafake "k8s.io/client-go/metadata/fake"
+	"k8s.io/client-go/metadata/metadatainformer"
+	"k8s.io/client-go/tools/cache"
 
 	model "github.com/DataDog/agent-payload/v5/process"
 
+	"github.com/DataDog/datadog-agent/comp/core"
+	taggerfxmock "github.com/DataDog/datadog-agent/comp/core/tagger/fx-mock"
+	workloadmeta "github.com/DataDog/datadog-agent/comp/core/workloadmeta/def"
+	workloadmetafxmock "github.com/DataDog/datadog-agent/comp/core/workloadmeta/fx-mock"
+	workloadmetamock "github.com/DataDog/datadog-agent/comp/core/workloadmeta/mock"
+	"github.com/DataDog/datadog-agent/pkg/util/fxutil"
+
 	"github.com/DataDog/datadog-agent/pkg/collector/corechecks/cluster/orchestrator/collectors"
-	"github.com/DataDog/datadog-agent/pkg/collector/corechecks/cluster/orchestrator/processorstest"
 	"github.com/DataDog/datadog-agent/pkg/collector/corechecks/cluster/orchestrator/registry"
 	utilTypes "github.com/DataDog/datadog-agent/pkg/collector/corechecks/cluster/orchestrator/util"
 	mockconfig "github.com/DataDog/datadog-agent/pkg/config/mock"
 	"github.com/DataDog/datadog-agent/pkg/orchestrator"
 	pkgorchestratormodel "github.com/DataDog/datadog-agent/pkg/orchestrator/model"
+)
+
+const (
+	lastAppliedConfigAnnotation = "kubectl.kubernetes.io/last-applied-configuration"
+	secretValue                 = "c3VwZXItc2VjcmV0" // base64("super-secret")
 )
 
 // TestResourceCollectorMetadata checks that the registry gives every built-in collector the metadata of the
@@ -118,30 +141,32 @@ func TestResourceCollectorMetadata(t *testing.T) {
 	}
 }
 
-// TestNewCRCollector checks the metadata and the resource limit of a custom resource collector.
-func TestNewCRCollector(t *testing.T) {
+// TestCustomResourceCollector checks the metadata and the resource limit of a custom resource collector.
+func TestCustomResourceCollector(t *testing.T) {
 	for _, tc := range []struct {
 		name          string
 		maxCount      int
 		expectedLimit int
 	}{
 		{name: "configured limit", maxCount: 20, expectedLimit: 20},
-		{name: "limit capped at the maximum", maxCount: 20000, expectedLimit: defaultMaximumCRDQuota},
+		{name: "limit capped at the maximum", maxCount: 20000, expectedLimit: 10000},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			cfg := mockconfig.New(t)
 			cfg.SetInTest("orchestrator_explorer.custom_resources.max_count", tc.maxCount)
 
-			collector, err := NewCRCollector("datadogmetrics", "datadoghq.com/v1alpha1")
+			entry, err := registry.CustomResource("datadogmetrics", "datadoghq.com/v1alpha1", "DatadogMetric")
 			if err != nil {
 				t.Fatal(err)
 			}
+			collector := NewResourceCollector(entry, entry.Versions[0], registry.Dependencies{})
 
 			expected := collectors.CollectorMetadata{
 				IsDefaultVersion:                     true,
 				IsManifestProducer:                   true,
 				SupportsTerminatedResourceCollection: true,
 				Name:                                 "datadogmetrics",
+				Kind:                                 "DatadogMetric",
 				Group:                                "datadoghq.com",
 				Version:                              "v1alpha1",
 				NodeType:                             orchestrator.K8sCR,
@@ -149,8 +174,8 @@ func TestNewCRCollector(t *testing.T) {
 			if diff := cmp.Diff(expected, *collector.Metadata()); diff != "" {
 				t.Errorf("collector metadata mismatch (-want +got):\n%s", diff)
 			}
-			if !collector.limited || collector.maxCount != tc.expectedLimit {
-				t.Errorf("unexpected resource limit: limited=%t, maxCount=%d, want %d", collector.limited, collector.maxCount, tc.expectedLimit)
+			if entry.MaxCount == nil || *entry.MaxCount != tc.expectedLimit {
+				t.Errorf("unexpected resource limit %v, want %d", entry.MaxCount, tc.expectedLimit)
 			}
 		})
 	}
@@ -166,50 +191,156 @@ func TestResourceCollectors(t *testing.T) {
 	clusterMeta := func(name string) metav1.ObjectMeta {
 		return metav1.ObjectMeta{Name: name, UID: types.UID(name + "-uid"), ResourceVersion: "1"}
 	}
+	// sensitiveMeta adds the metadata that collectors must trim before storing objects.
+	sensitiveMeta := func(name string, labels map[string]string) metav1.ObjectMeta {
+		m := meta(name)
+		m.Labels = labels
+		m.Annotations = map[string]string{"annotation": "kept", lastAppliedConfigAnnotation: `{"data":{"password":"` + secretValue + `"}}`}
+		m.ManagedFields = []metav1.ManagedFieldsEntry{{Manager: "kubectl", Operation: metav1.ManagedFieldsOperationApply}}
+		return m
+	}
+	// trimmedMeta is the metadata of sensitiveMeta after trimming, with the last applied configuration redacted.
+	trimmedMeta := func(name string, labels map[string]string) metav1.ObjectMeta {
+		m := meta(name)
+		m.Labels = labels
+		m.Annotations = map[string]string{"annotation": "kept", lastAppliedConfigAnnotation: "-"}
+		return m
+	}
+	partialMeta := func(kind string, m metav1.ObjectMeta) *metav1.PartialObjectMetadata {
+		return &metav1.PartialObjectMetadata{TypeMeta: metav1.TypeMeta{APIVersion: "v1", Kind: kind}, ObjectMeta: m}
+	}
+	helmLabels := map[string]string{"owner": "helm"}
+	helmMeta := meta("helm-in-configmaps")
+	helmMeta.Labels = helmLabels
+	helmData := map[string]string{"release": "H4sIAAAAAAAA/encoded-release"}
+	trimmedSecretMeta := meta("secret")
+	trimmedSecretMeta.Annotations = map[string]string{"annotation": "kept"}
+	endpointSlice := &unstructured.Unstructured{Object: map[string]interface{}{
+		"apiVersion": "discovery.k8s.io/v1",
+		"kind":       "EndpointSlice",
+		"metadata":   map[string]interface{}{"name": "slice", "namespace": "namespace", "uid": "slice-uid", "resourceVersion": "1"},
+	}}
 
-	// The resources whose own tests set up a specific informer.
-	testedSeparately := map[string]bool{
-		utilTypes.CrdName:                  true,
-		utilTypes.ConfigMapName:            true,
-		utilTypes.HelmReleaseConfigMapName: true,
-		utilTypes.PodName:                  true,
-		utilTypes.SecretName:               true,
-		utilTypes.VpaName:                  true,
-		"endpointslices":                   true,
+	type testCase struct {
+		object runtime.Object
+		// others are objects of the same API resource that the collector must not list.
+		others []runtime.Object
+		// metadataType is the metadata message type, or nil for a manifest-only resource.
+		metadataType interface{}
+		// manifestType is the manifest message type, or nil for a regular manifest message.
+		manifestType interface{}
+		// cached, when set, is the object that the informer stores, after its transform.
+		cached runtime.Object
+		// manifest, when set, is the content of the manifest that the collector sends.
+		manifest map[string]interface{}
+	}
+	tests := map[string]testCase{
+		utilTypes.CrdName + "/" + utilTypes.CrdVersion:                               {object: &apiextensionsv1.CustomResourceDefinition{ObjectMeta: clusterMeta("crd")}, manifestType: &model.CollectorManifestCRD{}},
+		utilTypes.ClusterRoleBindingName + "/" + utilTypes.ClusterRoleBindingVersion: {object: &rbacv1.ClusterRoleBinding{ObjectMeta: clusterMeta("crb")}, metadataType: &model.CollectorClusterRoleBinding{}},
+		utilTypes.ClusterRoleName + "/" + utilTypes.ClusterRoleVersion:               {object: &rbacv1.ClusterRole{ObjectMeta: clusterMeta("cr")}, metadataType: &model.CollectorClusterRole{}},
+		// ConfigMaps are watched as metadata only, so their data is never read. Helm releases have their own collector.
+		utilTypes.ConfigMapName + "/" + utilTypes.ConfigMapVersion: {
+			object: partialMeta("ConfigMap", sensitiveMeta("configmap", nil)),
+			others: []runtime.Object{partialMeta("ConfigMap", helmMeta)},
+			cached: partialMeta("ConfigMap", trimmedMeta("configmap", nil)),
+			manifest: map[string]interface{}{"apiVersion": "v1", "kind": "ConfigMap", "metadata": map[string]interface{}{
+				"name": "configmap", "namespace": "namespace", "uid": "configmap-uid", "resourceVersion": "1", "creationTimestamp": nil,
+				"annotations": map[string]interface{}{"annotation": "kept", lastAppliedConfigAnnotation: "-"},
+			}},
+		},
+		utilTypes.CronJobName + "/" + utilTypes.CronJobVersionV1:      {object: &batchv1.CronJob{ObjectMeta: meta("cronjob")}, metadataType: &model.CollectorCronJob{}},
+		utilTypes.CronJobName + "/" + utilTypes.CronJobVersionV1Beta1: {object: &batchv1beta1.CronJob{ObjectMeta: meta("cronjob-v1beta1")}, metadataType: &model.CollectorCronJob{}},
+		utilTypes.DaemonSetName + "/" + utilTypes.DaemonSetVersion:    {object: &appsv1.DaemonSet{ObjectMeta: meta("ds")}, metadataType: &model.CollectorDaemonSet{}},
+		utilTypes.DeploymentName + "/" + utilTypes.DeploymentVersion:  {object: &appsv1.Deployment{ObjectMeta: meta("deploy")}, metadataType: &model.CollectorDeployment{}},
+		// Helm releases keep their data, which holds the release, and are trimmed like other ConfigMaps.
+		utilTypes.HelmReleaseConfigMapName + "/" + utilTypes.ConfigMapVersion: {
+			object: &corev1.ConfigMap{ObjectMeta: sensitiveMeta("helm-release", helmLabels), Data: helmData},
+			others: []runtime.Object{&corev1.ConfigMap{ObjectMeta: meta("not-helm"), Data: map[string]string{"key": "value"}}},
+			cached: &corev1.ConfigMap{ObjectMeta: trimmedMeta("helm-release", helmLabels), Data: helmData},
+			manifest: map[string]interface{}{"apiVersion": "v1", "kind": "ConfigMap", "data": map[string]interface{}{"release": helmData["release"]}, "metadata": map[string]interface{}{
+				"name": "helm-release", "namespace": "namespace", "uid": "helm-release-uid", "resourceVersion": "1", "creationTimestamp": nil,
+				"labels":      map[string]interface{}{"owner": "helm"},
+				"annotations": map[string]interface{}{"annotation": "kept", lastAppliedConfigAnnotation: "-"},
+			}},
+		},
+		utilTypes.HpaName + "/" + utilTypes.HpaVersion:                                     {object: &autoscalingv2.HorizontalPodAutoscaler{ObjectMeta: meta("hpa")}, metadataType: &model.CollectorHorizontalPodAutoscaler{}},
+		utilTypes.IngressName + "/" + utilTypes.IngressVersion:                             {object: &netv1.Ingress{ObjectMeta: meta("ingress")}, metadataType: &model.CollectorIngress{}},
+		utilTypes.JobName + "/" + utilTypes.JobVersion:                                     {object: &batchv1.Job{ObjectMeta: meta("job")}, metadataType: &model.CollectorJob{}},
+		utilTypes.LimitRangeName + "/" + utilTypes.LimitRangeVersion:                       {object: &corev1.LimitRange{ObjectMeta: meta("lr")}, metadataType: &model.CollectorLimitRange{}},
+		utilTypes.NamespaceName + "/" + utilTypes.NamespaceVersion:                         {object: &corev1.Namespace{ObjectMeta: clusterMeta("ns")}, metadataType: &model.CollectorNamespace{}},
+		utilTypes.NetworkPolicyName + "/" + utilTypes.NetworkPolicyVersion:                 {object: &netv1.NetworkPolicy{ObjectMeta: meta("np")}, metadataType: &model.CollectorNetworkPolicy{}},
+		utilTypes.NodeName + "/" + utilTypes.NodeVersion:                                   {object: &corev1.Node{ObjectMeta: clusterMeta("node")}, metadataType: &model.CollectorNode{}},
+		utilTypes.PersistentVolumeClaimName + "/" + utilTypes.PersistentVolumeClaimVersion: {object: &corev1.PersistentVolumeClaim{ObjectMeta: meta("pvc")}, metadataType: &model.CollectorPersistentVolumeClaim{}},
+		utilTypes.PersistentVolumeName + "/" + utilTypes.PersistentVolumeVersion:           {object: &corev1.PersistentVolume{ObjectMeta: clusterMeta("pv")}, metadataType: &model.CollectorPersistentVolume{}},
+		utilTypes.PodDisruptionBudgetName + "/" + utilTypes.PodDisruptionBudgetVersion:     {object: &policyv1.PodDisruptionBudget{ObjectMeta: meta("pdb")}, metadataType: &model.CollectorPodDisruptionBudget{}},
+		utilTypes.ReplicaSetName + "/" + utilTypes.ReplicaSetVersion:                       {object: &appsv1.ReplicaSet{ObjectMeta: meta("rs")}, metadataType: &model.CollectorReplicaSet{}},
+		utilTypes.RoleBindingName + "/" + utilTypes.RoleBindingVersion:                     {object: &rbacv1.RoleBinding{ObjectMeta: meta("rb")}, metadataType: &model.CollectorRoleBinding{}},
+		utilTypes.RoleName + "/" + utilTypes.RoleVersion:                                   {object: &rbacv1.Role{ObjectMeta: meta("role")}, metadataType: &model.CollectorRole{}},
+		// Secrets are watched as metadata only, and the last applied configuration, which can hold their values, is
+		// deleted.
+		utilTypes.SecretName + "/" + utilTypes.SecretVersion: {
+			object: partialMeta("Secret", sensitiveMeta("secret", nil)),
+			cached: partialMeta("Secret", trimmedSecretMeta),
+			manifest: map[string]interface{}{"apiVersion": "v1", "kind": "Secret", "metadata": map[string]interface{}{
+				"name": "secret", "namespace": "namespace", "uid": "secret-uid", "resourceVersion": "1", "creationTimestamp": nil,
+				"annotations": map[string]interface{}{"annotation": "kept"},
+			}},
+		},
+		utilTypes.ServiceAccountName + "/" + utilTypes.ServiceAccountVersion: {object: &corev1.ServiceAccount{ObjectMeta: meta("sa")}, metadataType: &model.CollectorServiceAccount{}},
+		utilTypes.ServiceName + "/" + utilTypes.ServiceVersion:               {object: &corev1.Service{ObjectMeta: meta("svc")}, metadataType: &model.CollectorService{}},
+		utilTypes.StatefulSetName + "/" + utilTypes.StatefulSetVersion:       {object: &appsv1.StatefulSet{ObjectMeta: meta("sts")}, metadataType: &model.CollectorStatefulSet{}},
+		utilTypes.StorageClassName + "/" + utilTypes.StorageClassVersion:     {object: &storagev1.StorageClass{ObjectMeta: clusterMeta("sc")}, metadataType: &model.CollectorStorageClass{}},
+		// The pod has no node: the Cluster Agent only collects unassigned pods.
+		utilTypes.PodName + "/" + utilTypes.PodVersion: {object: &corev1.Pod{ObjectMeta: meta("pod")}, metadataType: &model.CollectorPod{}},
+		// The VPA transformer requires a target.
+		utilTypes.VpaName + "/" + utilTypes.VpaVersion: {object: &vpav1.VerticalPodAutoscaler{ObjectMeta: meta("vpa"), Spec: vpav1.VerticalPodAutoscalerSpec{TargetRef: &autoscalingv1.CrossVersionObjectReference{Kind: "Deployment", Name: "deploy"}}}, metadataType: &model.CollectorVerticalPodAutoscaler{}},
+		"endpointslices/v1":                            {object: endpointSlice},
 	}
 
-	tests := map[string]struct {
-		object       runtime.Object
-		metadataType interface{}
-	}{
-		utilTypes.ClusterRoleBindingName + "/" + utilTypes.ClusterRoleBindingVersion:       {&rbacv1.ClusterRoleBinding{ObjectMeta: clusterMeta("crb")}, &model.CollectorClusterRoleBinding{}},
-		utilTypes.ClusterRoleName + "/" + utilTypes.ClusterRoleVersion:                     {&rbacv1.ClusterRole{ObjectMeta: clusterMeta("cr")}, &model.CollectorClusterRole{}},
-		utilTypes.CronJobName + "/" + utilTypes.CronJobVersionV1:                           {&batchv1.CronJob{ObjectMeta: meta("cronjob")}, &model.CollectorCronJob{}},
-		utilTypes.CronJobName + "/" + utilTypes.CronJobVersionV1Beta1:                      {&batchv1beta1.CronJob{ObjectMeta: meta("cronjob-v1beta1")}, &model.CollectorCronJob{}},
-		utilTypes.DaemonSetName + "/" + utilTypes.DaemonSetVersion:                         {&appsv1.DaemonSet{ObjectMeta: meta("ds")}, &model.CollectorDaemonSet{}},
-		utilTypes.DeploymentName + "/" + utilTypes.DeploymentVersion:                       {&appsv1.Deployment{ObjectMeta: meta("deploy")}, &model.CollectorDeployment{}},
-		utilTypes.HpaName + "/" + utilTypes.HpaVersion:                                     {&autoscalingv2.HorizontalPodAutoscaler{ObjectMeta: meta("hpa")}, &model.CollectorHorizontalPodAutoscaler{}},
-		utilTypes.IngressName + "/" + utilTypes.IngressVersion:                             {&netv1.Ingress{ObjectMeta: meta("ingress")}, &model.CollectorIngress{}},
-		utilTypes.JobName + "/" + utilTypes.JobVersion:                                     {&batchv1.Job{ObjectMeta: meta("job")}, &model.CollectorJob{}},
-		utilTypes.LimitRangeName + "/" + utilTypes.LimitRangeVersion:                       {&corev1.LimitRange{ObjectMeta: meta("lr")}, &model.CollectorLimitRange{}},
-		utilTypes.NamespaceName + "/" + utilTypes.NamespaceVersion:                         {&corev1.Namespace{ObjectMeta: clusterMeta("ns")}, &model.CollectorNamespace{}},
-		utilTypes.NetworkPolicyName + "/" + utilTypes.NetworkPolicyVersion:                 {&netv1.NetworkPolicy{ObjectMeta: meta("np")}, &model.CollectorNetworkPolicy{}},
-		utilTypes.NodeName + "/" + utilTypes.NodeVersion:                                   {&corev1.Node{ObjectMeta: clusterMeta("node")}, &model.CollectorNode{}},
-		utilTypes.PersistentVolumeClaimName + "/" + utilTypes.PersistentVolumeClaimVersion: {&corev1.PersistentVolumeClaim{ObjectMeta: meta("pvc")}, &model.CollectorPersistentVolumeClaim{}},
-		utilTypes.PersistentVolumeName + "/" + utilTypes.PersistentVolumeVersion:           {&corev1.PersistentVolume{ObjectMeta: clusterMeta("pv")}, &model.CollectorPersistentVolume{}},
-		utilTypes.PodDisruptionBudgetName + "/" + utilTypes.PodDisruptionBudgetVersion:     {&policyv1.PodDisruptionBudget{ObjectMeta: meta("pdb")}, &model.CollectorPodDisruptionBudget{}},
-		utilTypes.ReplicaSetName + "/" + utilTypes.ReplicaSetVersion:                       {&appsv1.ReplicaSet{ObjectMeta: meta("rs")}, &model.CollectorReplicaSet{}},
-		utilTypes.RoleBindingName + "/" + utilTypes.RoleBindingVersion:                     {&rbacv1.RoleBinding{ObjectMeta: meta("rb")}, &model.CollectorRoleBinding{}},
-		utilTypes.RoleName + "/" + utilTypes.RoleVersion:                                   {&rbacv1.Role{ObjectMeta: meta("role")}, &model.CollectorRole{}},
-		utilTypes.ServiceAccountName + "/" + utilTypes.ServiceAccountVersion:               {&corev1.ServiceAccount{ObjectMeta: meta("sa")}, &model.CollectorServiceAccount{}},
-		utilTypes.ServiceName + "/" + utilTypes.ServiceVersion:                             {&corev1.Service{ObjectMeta: meta("svc")}, &model.CollectorService{}},
-		utilTypes.StatefulSetName + "/" + utilTypes.StatefulSetVersion:                     {&appsv1.StatefulSet{ObjectMeta: meta("sts")}, &model.CollectorStatefulSet{}},
-		utilTypes.StorageClassName + "/" + utilTypes.StorageClassVersion:                   {&storagev1.StorageClass{ObjectMeta: clusterMeta("sc")}, &model.CollectorStorageClass{}},
+	deps := registry.Dependencies{
+		Config: mockconfig.New(t),
+		Store: fxutil.Test[workloadmetamock.Mock](t, fx.Options(
+			core.MockBundle(),
+			workloadmetafxmock.MockModule(workloadmeta.NewParams()),
+		)),
+		Tagger: taggerfxmock.SetupFakeTagger(t),
+	}
+
+	run := func(t *testing.T, tc testCase, collector *ResourceCollector) {
+		RunCollectorTest(t, CollectorTestConfig{
+			Resources:                  append([]runtime.Object{tc.object}, tc.others...),
+			ExpectedMetadataType:       tc.metadataType,
+			ExpectedManifestType:       tc.manifestType,
+			ExpectedResourcesListed:    1,
+			ExpectedResourcesProcessed: 1,
+			ExpectedMetadataMessages:   1,
+			ExpectedManifestMessages:   1,
+			AssertionsFn: func(t *testing.T, _ *collectors.CollectorRunConfig, result *collectors.CollectorRunResult) {
+				if tc.cached != nil {
+					cached := collector.Informer().GetStore().List()
+					assert.Empty(t, cmp.Diff([]interface{}{tc.cached}, cached))
+				}
+				message, ok := result.Result.ManifestMessages[0].(*model.CollectorManifest)
+				if !ok {
+					return
+				}
+				require.Len(t, message.Manifests, 1)
+				manifest := message.Manifests[0]
+				// Manifests carry the kind and version of their collector, also for generic resources.
+				assert.Equal(t, collector.Metadata().Kind, manifest.Kind)
+				assert.Equal(t, collector.Metadata().GroupVersion(), manifest.ApiVersion)
+				if tc.manifest != nil {
+					var content map[string]interface{}
+					require.NoError(t, json.Unmarshal(manifest.Content, &content))
+					assert.Empty(t, cmp.Diff(tc.manifest, content))
+				}
+			},
+		}, collector)
 	}
 
 	covered := map[string]bool{}
 	for _, resource := range registry.Resources() {
-		if resource.IsCustomResource() || testedSeparately[resource.Resource] {
+		if resource.IsCustomResource() {
 			continue
 		}
 		for _, version := range resource.Versions {
@@ -221,15 +352,7 @@ func TestResourceCollectors(t *testing.T) {
 			}
 			covered[key] = true
 			t.Run(key, func(t *testing.T) {
-				collector := NewResourceCollector(resource, version, registry.Dependencies{Tagger: processorstest.NewEmptyFakeTagger()})
-				RunCollectorTest(t, CollectorTestConfig{
-					Resources:                  []runtime.Object{tc.object},
-					ExpectedMetadataType:       tc.metadataType,
-					ExpectedResourcesListed:    1,
-					ExpectedResourcesProcessed: 1,
-					ExpectedMetadataMessages:   1,
-					ExpectedManifestMessages:   1,
-				}, collector)
+				run(t, tc, NewResourceCollector(resource, version, deps))
 			})
 		}
 	}
@@ -238,4 +361,54 @@ func TestResourceCollectors(t *testing.T) {
 			t.Errorf("test object %s matches no registry resource", key)
 		}
 	}
+
+	// Custom resources that API discovery selects have their own payload envelope.
+	t.Run("custom resource", func(t *testing.T) {
+		collector, err := NewCRCollectorForTest("widgets", "example.com/v1")
+		require.NoError(t, err)
+		run(t, testCase{
+			object: &unstructured.Unstructured{Object: map[string]interface{}{
+				"apiVersion": "example.com/v1",
+				"kind":       "Widget",
+				"metadata":   map[string]interface{}{"name": "widget", "namespace": "namespace", "uid": "widget-uid", "resourceVersion": "1"},
+				"spec":       map[string]interface{}{"replicas": int64(3)},
+			}},
+			manifestType: &model.CollectorManifestCR{},
+		}, collector)
+	})
+}
+
+// TestSecretCollectorFailsClosed checks that the Secret collector refuses to run when it cannot set the transform that
+// trims Secrets, which happens when the shared informer was already started.
+func TestSecretCollectorFailsClosed(t *testing.T) {
+	secret := &metav1.PartialObjectMetadata{
+		TypeMeta:   metav1.TypeMeta{APIVersion: "v1", Kind: "Secret"},
+		ObjectMeta: metav1.ObjectMeta{Name: "secret", Namespace: "namespace", UID: "secret-uid", ResourceVersion: "1"},
+	}
+	metadataScheme := runtime.NewScheme()
+	require.NoError(t, metav1.AddMetaToScheme(metadataScheme))
+	metadataInformerFactory := metadatainformer.NewSharedInformerFactory(metafake.NewSimpleMetadataClient(metadataScheme, secret), 300*time.Second)
+
+	// Start the informer before the collector gets to set its transform.
+	stopCh := make(chan struct{})
+	defer close(stopCh)
+	informer := metadataInformerFactory.ForResource(corev1.SchemeGroupVersion.WithResource(utilTypes.SecretName)).Informer()
+	metadataInformerFactory.Start(stopCh)
+	require.True(t, cache.WaitForCacheSync(stopCh, informer.HasSynced))
+
+	rcfg := &collectors.CollectorRunConfig{
+		K8sCollectorRunConfig: collectors.K8sCollectorRunConfig{
+			OrchestratorInformerFactory: &collectors.OrchestratorInformerFactory{SecretMetadataInformerFactory: metadataInformerFactory},
+		},
+	}
+	collector := MustBuiltinCollector(utilTypes.SecretName, utilTypes.SecretVersion, registry.Dependencies{})
+	collector.Init(rcfg)
+
+	result, err := collector.Run(rcfg)
+	assert.Error(t, err)
+	assert.Nil(t, result)
+
+	result, err = collector.Process(rcfg, []*metav1.PartialObjectMetadata{secret})
+	assert.Error(t, err)
+	assert.Nil(t, result)
 }

@@ -72,7 +72,7 @@ func TestToTypedSlice(t *testing.T) {
 				return toInterface(es)
 			},
 			setupCollector: func(t *testing.T) collectors.K8sCollector {
-				collector, err := k8s.NewCRCollector("customResourceDefinition", "apiextensions.k8s.io/v1")
+				collector, err := k8s.NewCRCollectorForTest("customResourceDefinition", "apiextensions.k8s.io/v1")
 				require.NoError(t, err)
 				return collector
 			},
@@ -93,7 +93,7 @@ func TestToTypedSlice(t *testing.T) {
 				return toInterface(es)
 			},
 			setupCollector: func(t *testing.T) collectors.K8sCollector {
-				collector, err := k8s.NewCRCollector("datadogcustomresource", "apiextensions.k8s.io/v1")
+				collector, err := k8s.NewCRCollectorForTest("datadogcustomresource", "apiextensions.k8s.io/v1")
 				require.NoError(t, err)
 				return collector
 			},

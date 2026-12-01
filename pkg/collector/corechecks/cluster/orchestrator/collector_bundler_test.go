@@ -706,11 +706,11 @@ func TestNewBuiltinCRDConfigsPerFamilyFlags(t *testing.T) {
 
 func TestFilterCRCollectorsByPermission(t *testing.T) {
 	// Create test collectors
-	c1, err := k8s.NewCRCollector("datadogmetrics", "datadoghq.com/v1alpha1")
+	c1, err := k8s.NewCRCollectorForTest("datadogmetrics", "datadoghq.com/v1alpha1")
 	require.NoError(t, err)
-	c2, err := k8s.NewCRCollector("datadogmonitors", "datadoghq.com/v1alpha1")
+	c2, err := k8s.NewCRCollectorForTest("datadogmonitors", "datadoghq.com/v1alpha1")
 	require.NoError(t, err)
-	c3, err := k8s.NewCRCollector("datadogagents", "datadoghq.com/v1alpha2")
+	c3, err := k8s.NewCRCollectorForTest("datadogagents", "datadoghq.com/v1alpha2")
 	require.NoError(t, err)
 
 	// Test case 1: All collectors have permissions
