@@ -12,6 +12,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"slices"
 	"strconv"
 	"sync"
@@ -311,7 +312,9 @@ func newEbpfTracer(config *config.Config, _ telemetryComponent.Component, opts o
 	if err != nil {
 		mgrOptions.MapSpecEditors[probes.ConnMap] = manager.MapSpecEditor{MaxEntries: config.MaxTrackedConnections, EditorFlag: manager.EditMaxEntries}
 		mgrOptions.MapSpecEditors[probes.TCPStatsMap] = manager.MapSpecEditor{MaxEntries: config.MaxTrackedConnections, EditorFlag: manager.EditMaxEntries}
-		mgrOptions.MapSpecEditors[probes.TCPNoPIDStatsMap] = manager.MapSpecEditor{MaxEntries: config.MaxTrackedConnections, EditorFlag: manager.EditMaxEntries}
+		// tcp_nopid_stats replaces two maps (retransmits, and RTO/recovery/probe0 events) that were each sized
+		// MaxTrackedConnections, so keep room for both families: probe0-only entries must not crowd out retransmits.
+		mgrOptions.MapSpecEditors[probes.TCPNoPIDStatsMap] = manager.MapSpecEditor{MaxEntries: noPIDStatsMaxEntries(config.MaxTrackedConnections), EditorFlag: manager.EditMaxEntries}
 		mgrOptions.MapSpecEditors[probes.ConnectionProtocolMap] = manager.MapSpecEditor{MaxEntries: config.MaxTrackedConnections, EditorFlag: manager.EditMaxEntries}
 		mgrOptions.MapSpecEditors[probes.EnhancedTLSTagsMap] = manager.MapSpecEditor{MaxEntries: config.MaxTrackedConnections, EditorFlag: manager.EditMaxEntries}
 		mgrOptions.MapSpecEditors[probes.ConnectionTupleToSocketSKBConnMap] = manager.MapSpecEditor{MaxEntries: config.MaxTrackedConnections, EditorFlag: manager.EditMaxEntries}
@@ -1071,6 +1074,14 @@ func (t *ebpfTracer) getTCPStats(stats *netebpf.TCPStats, tuple *netebpf.ConnTup
 	}
 
 	return t.tcpStats.Lookup(tuple, stats) == nil
+}
+
+// noPIDStatsMaxEntries returns the tcp_nopid_stats size: twice maxTrackedConnections, saturating at math.MaxUint32.
+func noPIDStatsMaxEntries(maxTrackedConnections uint32) uint32 {
+	if maxTrackedConnections > math.MaxUint32/2 {
+		return math.MaxUint32
+	}
+	return 2 * maxTrackedConnections
 }
 
 // getTCPNoPIDStats reads the zero-PID keyed TCP counters (retransmits and RTO/recovery/zero-window-probe
