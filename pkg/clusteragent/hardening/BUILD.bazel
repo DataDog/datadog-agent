@@ -60,6 +60,7 @@ dd_agent_go_test(
     include_default = False,
     deps = [
         "//pkg/remoteconfig/state",
+        "//pkg/util/log",
         "@com_github_stretchr_testify//assert",
         "@com_github_stretchr_testify//require",
         "@io_k8s_api//apps/v1:apps",

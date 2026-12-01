@@ -8,6 +8,7 @@
 package hardening
 
 import (
+	"bytes"
 	"fmt"
 	"strings"
 	"testing"
@@ -17,6 +18,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/DataDog/datadog-agent/pkg/remoteconfig/state"
+	"github.com/DataDog/datadog-agent/pkg/util/log"
 )
 
 const testCluster = "6f2c9a1e-0000-4000-8000-000000000001"
@@ -146,7 +148,8 @@ func TestStoreAppliesConfigsWithUnknownFields(t *testing.T) {
 	s := NewStore(testCluster)
 	policy := strings.Replace(string(testPolicy(StateEnforce, testAddedAt)), `"pause_threshold": 2}`, `"pause_threshold": 2, "progress_deadline": "1h"}`, 1)
 	setRC(t, s, withFields([]byte(policy), `"rollout": {"order": "namespace"}`),
-		testExceptions(`"emergency_stops": [{"namespaces": ["pay"], "until": "2027-01-01T00:00:00Z"}], "labels": {"team": "shop"}`))
+		testExceptions(`"emergency_stops": [{"namespaces": ["pay"], "until": "2027-01-01T00:00:00Z"}, {"clusters": ["other"], "until": "2027-01-01T00:00:00Z"}],
+			"labels": {"team": "shop"}`))
 
 	p, ok := s.Policy("hp-caps")
 	require.True(t, ok)
@@ -155,20 +158,34 @@ func TestStoreAppliesConfigsWithUnknownFields(t *testing.T) {
 	set, ok := s.Exceptions(ControlCapabilities, 1)
 	require.True(t, ok)
 	assert.True(t, set.Stops(testCluster, "pay", "api", "c", "api:1"))
+	assert.True(t, set.Stops("other", "shop", "api", "c", "api:1"), "a stop with no matcher covers its whole cluster")
+}
+
+// captureLogs sends the warnings to a buffer, and returns a function that reads it.
+func captureLogs(t *testing.T) func() string {
+	var buf bytes.Buffer
+	logger, err := log.LoggerFromWriterWithMinLevelAndMsgFormat(&buf, log.WarnLvl)
+	require.NoError(t, err)
+	log.SetupLogger(logger, "warn")
+	t.Cleanup(func() { log.SetupLogger(log.Default(), "info") })
+	return func() string {
+		log.Flush()
+		return buf.String()
+	}
 }
 
 func TestStoreRefusesConfigsThatRequireUnknownFeatures(t *testing.T) {
 	defer func(known []string) { knownFeatures = known }(knownFeatures)
 	knownFeatures = []string{"progress_deadline"}
+	logs := captureLogs(t)
 	s := NewStore(testCluster)
 	statuses := applyRC(s, withFields(testPolicy(StateEnforce, testAddedAt), `"requires": ["progress_deadline"]`),
 		testExceptions(`"requires": ["progress_deadline", "label_matchers"], "namespaces": ["kube-system"]`))
 
 	assert.Equal(t, state.ApplyStateAcknowledged, statuses[0].State, statuses[0].Error)
-	assert.Equal(t, state.ApplyStatus{
-		State: state.ApplyStateError,
-		Error: "refused: requires features this Cluster Agent does not know (label_matchers), so it marks no new Deployment for capabilities",
-	}, statuses[1])
+	reason := "refused: requires features this Cluster Agent does not know (label_matchers), so it marks no new Deployment for capabilities"
+	assert.Equal(t, state.ApplyStatus{State: state.ApplyStateError, Error: reason}, statuses[1])
+	assert.Contains(t, logs(), "hardening: remote config datadog/2/CWS_SECURITY_PROFILES/c1/config: "+reason)
 	set, ok := s.Exceptions(ControlCapabilities, 1)
 	require.True(t, ok, "a refused generation is kept, for the leader to remove what it covers")
 	assert.Error(t, set.refused)
@@ -176,11 +193,33 @@ func TestStoreRefusesConfigsThatRequireUnknownFeatures(t *testing.T) {
 }
 
 func TestConfigsFileRefusesPoliciesThatRequireUnknownFeatures(t *testing.T) {
+	logs := captureLogs(t)
 	s := NewStore(testCluster)
 	require.NoError(t, s.setFileConfigs([]byte(`[`+string(withFields(testPolicy(StateEnforce, testAddedAt), `"requires": ["future"]`))+`]`)))
 	p, ok := s.Policy("hp-caps")
 	require.True(t, ok, "a refused policy is kept, for the leader to watch what it marked")
 	assert.ErrorContains(t, p.refused, "(future)")
+	assert.Contains(t, logs(), "hardening: configs file entry 0: refused: requires features this Cluster Agent does not know (future)")
+}
+
+func TestRefusedStopsCoverOnlyWhatTheyRead(t *testing.T) {
+	_, e, err := parseConfig(testExceptions(`"requires": ["label_matchers"], "emergency_stops": [
+		{"clusters": ["`+testCluster+`"], "labels": {"team": "checkout"}},
+		{"clusters": ["`+testCluster+`"], "namespaces": ["pay"], "labels": {"team": "checkout"}},
+		{"clusters": ["other"]}]`), testCluster)
+	require.NoError(t, err)
+	set := mergeShards([]*Exceptions{e})
+
+	assert.False(t, set.Stops(testCluster, "shop", "web", "app", "web:1"), "a stop whose matchers it cannot read covers nothing")
+	assert.True(t, set.Stops(testCluster, "pay", "api", "app", "api:1"), "the matchers it can read still apply")
+	assert.True(t, set.Stops("other", "shop", "web", "app", "web:1"), "a stop with no matcher still covers its whole cluster")
+}
+
+func TestInvalidConfigNamesTheFeaturesItRequires(t *testing.T) {
+	raw := strings.Replace(string(testPolicy(StateEnforce, testAddedAt)), `"first_batch": 2`, `"first_batch": 0`, 1)
+	_, _, err := parseConfig(withFields([]byte(raw), `"requires": ["manual_batches"]`), testCluster)
+	assert.ErrorContains(t, err, "invalid limits")
+	assert.ErrorContains(t, err, "it also requires features this Cluster Agent does not know (manual_batches)")
 }
 
 func TestStoreRemoteConfigWinsOverFile(t *testing.T) {

@@ -543,7 +543,8 @@ func TestRefusedPolicyKeepsRevertingButMarksNothingNew(t *testing.T) {
 
 func TestRefusedPolicyUnmarksOnceStopped(t *testing.T) {
 	h := newHarness(t, marked(testDeployment("web")))
-	applyRC(h.store, withFields(testPolicy(StateStopped, testAddedAt), `"requires": ["future"]`))
+	statuses := applyRC(h.store, withFields(testPolicy(StateStopped, testAddedAt), `"requires": ["future"]`))
+	require.Equal(t, state.ApplyStateError, statuses[0].State)
 	h.reconcile()
 	assert.Equal(t, Marks{"hp-caps": {}}, h.marks("web"))
 }
