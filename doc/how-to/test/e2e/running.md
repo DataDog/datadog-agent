@@ -101,25 +101,28 @@ The run log shows `Found local package to install <path>` for each host it provi
 
 ### Match the host to the package
 
-The package architecture must match the test host. The default host is Ubuntu x86_64, so an
-`arm64` package fails with `no package found ... with architecture x86_64 or amd64`.
+The package architecture must match the test host, and Bazel builds for the machine it runs on, so
+an arm64 machine produces an `arm64` package. For a suite that doesn't set an OS in its code, the
+EC2 host follows the architecture of the local package, with no change to the test. Pick an OS that
+has an AMI for that architecture with `-c ddinfra:osDescriptor=<flavor>:<version>`: the default
+`ubuntu:22-04` has none for arm64, so add `-c ddinfra:osDescriptor=debian:12` (or `ubuntu:24-04`)
+for an arm64 package:
 
-/// admonition | `ddinfra:osDescriptor` doesn't change a suite's host
-    type: warning
-
-`--configparams ddinfra:osDescriptor=debian:12:arm64` only applies to `dda inv aws.create-vm`.
-Test suites build their host from the options in the test code
-(`awshost.Provisioner(...)`), so to run a suite on another OS or architecture, edit those
-options locally (don't commit the edit) on **every** provisioner call, including each
-`UpdateEnv`, which starts again from the defaults:
-
-```go
-var debianArm64 = ec2.WithEC2InstanceOptions(ec2.WithOSArch(e2eos.Debian12, e2eos.ARM64Arch))
-
-e2e.Run(t, &mySuite{}, e2e.WithProvisioner(awshost.ProvisionerNoFakeIntake(awshost.WithRunOptions(debianArm64))))
-v.UpdateEnv(awshost.ProvisionerNoFakeIntake(awshost.WithRunOptions(debianArm64, ec2.WithAgentOptions(...))))
+```bash
+E2E_PIPELINE_ID="" dda inv new-e2e-tests.run \
+  --targets=./tests/agent-subcommands/status --run='^TestLinuxStatusSuite$' \
+  --local-package=bin/e2e-pkg -c ddinfra:osDescriptor=debian:12
 ```
-///
+
+The run log shows the choice for each host it provisions, `UpdateEnv` included:
+`host OS: debian:12:arm64 (OS from ddinfra:osDescriptor, architecture from local package <file>)`.
+
+A suite that pins its OS in code keeps it, architecture included. To move its host to the
+package's architecture, pass `-c ddinfra:osArch=arm64` (or `x86_64`), which changes only the
+architecture of a Linux host, so it only works when the pinned version has an AMI for that
+architecture. Suites that set their own AMI (`WithAMI`), and Windows and macOS hosts, never change. A combination with no AMI fails before provisioning, and the error lists the
+versions available for that architecture. `test/e2e-framework/AGENTS.md` § "Choosing
+the host OS at run time" has the full rules.
 
 ### Which tests can use a local package
 
@@ -161,11 +164,6 @@ binary with a cold Bazel cache first, which takes about 15 minutes before anythi
 provisioned. Each run must also hold valid AWS credentials until teardown, because an expired
 SSO session makes Pulumi's `credential_process` time out partway through. If you kill a run,
 the stack stays locked: run `pulumi cancel` and `pulumi destroy` on it before running it again.
-
-For suites that don't set an OS in their code, the EC2 host follows the architecture of the local package: an arm64 package gets an arm64 host, without any change to the test.
-Pick the distribution with `-c ddinfra:osDescriptor=<flavor>:<version>`, which applies to suites that don't set an OS in their code.
-The default `ubuntu:22-04` has no arm64 AMI, so for an arm64 package add `-c ddinfra:osDescriptor=ubuntu:24-04` or `-c ddinfra:osDescriptor=debian:12`.
-Use `-c ddinfra:osArch=arm64` (or `x86_64`) to choose the architecture yourself: it also applies to suites that set their own Linux OS, keeping their distribution. Suites that set their own AMI, and Windows and macOS hosts, never change.
 
 ## Test with Local Agent Image
 

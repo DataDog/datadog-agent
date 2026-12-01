@@ -7,7 +7,7 @@ description: >-
   test", "run the containers e2e against pipeline 12345", "test my Bazel-built deb on the status
   suite", "my e2e run fails before any test starts". Not for Windows suites (run-windows-e2e),
   writing tests (write-e2e), or retrying and diagnosing CI e2e jobs (follow-pr, triage-ci-failure).
-allowed-tools: Bash, Read, Edit, AskUserQuestion
+allowed-tools: Bash, Read, AskUserQuestion
 argument-hint: "[target, e.g. ./tests/agent-subcommands/flare] [TestName] [--host] [--pipeline-id <id> | --local-package <dir>] [--keep-stack] [--stack-name-suffix <s>]"
 ---
 
@@ -177,7 +177,6 @@ About to run — <target> [--run <regex>]
 - Command:     <exact command>
 - Provisions:  <VM / cluster / containers> in <account>
 - Agent build: pipeline <id> | local package <file> | latest nightly | <version>
-- Test edits:  none | <file>: <temporary change>, reverted after the run
 - Duration:    ~<minutes>
 - Stack:       destroyed afterwards | kept (--keep-stack)
 Go ahead?
@@ -231,7 +230,6 @@ read missing results as a hang. The "Monitoring a local run" section of
 ### E2E run — <target> [--run <regex>]
 - Where:       dev env `e2e-run` | host | workspace
 - Agent build: pipeline <id> | local package <file> | latest nightly | <version> | not installed
-- Test edits:  none | <file> — reverted
 - Command:     <exact command as executed>
 - Result:      PASS | FAIL | SETUP FAILURE (failed before any test ran)
 - Duration:    <mm:ss>
@@ -260,8 +258,8 @@ stderr, and report the cause and its remedy, for example:
 ```
 - Result:      SETUP FAILURE (failed before any test ran)
 - Failures:
-  - Provisioning — `no package found ... with architecture x86_64 or amd64`: an arm64 package on the default x86_64 host
-- Next step:   pin the suite's host to arm64 (references/local-package.md), then rerun
+  - Provisioning — `cannot run the host on ubuntu:22-04:arm64 (default OS, architecture from local package ...)`: the default `ubuntu:22-04` has no arm64 AMI
+- Next step:   rerun with `-c ddinfra:osDescriptor=debian:12` (references/local-package.md)
 ```
 
 ## Step 7 — Tear down

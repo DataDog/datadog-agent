@@ -55,25 +55,22 @@ ends with `env ...`: `<run_prefix> E2E_PIPELINE_ID= dda inv -- new-e2e-tests.run
 
 ## Match the host to the package
 
-Bazel builds for the machine it runs on: `uname -m` = `aarch64` gives an `arm64` package. Suites
-default to an Ubuntu x86_64 host, so an arm64 package fails during provisioning with `no package
-found ... with architecture x86_64 or amd64`. `--configparams ddinfra:osDescriptor=...` does
-**not** fix this: suite provisioners ignore it.
+Bazel builds for the machine it runs on: `uname -m` = `aarch64` gives an `arm64` package. Read the
+suite's provisioner calls to see whether it sets an OS (`ec2.WithOS`, `WithOSArch`, `WithAMI`):
 
-To run on a matching host, add `ec2.WithEC2InstanceOptions(ec2.WithOSArch(<descriptor>,
-e2eos.ARM64Arch))` to every provisioner call in the suite, including each `UpdateEnv`, which
-starts again from the defaults. That's an edit to test code: show the user the exact change and
-ask before making it, list it under `Test edits` in the confirmation, and keep it out of commits.
+| The suite | What to pass |
+|---|---|
+| Sets no OS | Nothing for the architecture: the host follows the package. For `arm64`, add `-c ddinfra:osDescriptor=debian:12` (or `ubuntu:24-04`), since the default `ubuntu:22-04` has no arm64 AMI |
+| Pins a Linux OS of the other architecture | `-c ddinfra:osArch=arm64` (or `x86_64`), which changes only the architecture |
+| Pins an AMI (`WithAMI`), or isn't Linux | Nothing works: say the suite can't run this package, and offer a pipeline of the matching architecture |
 
-Revert only your own change afterwards, even when the run failed or was interrupted, since the user
-may have edits of their own in the same file:
-
-1. Before editing, save the current diff of every file you are about to change, one baseline per
-   file: `git diff -- <file> > "/tmp/before-$(basename <file>).diff"` (empty when the user has no
-   changes there).
-2. After the run, undo exactly the lines you changed, with the same edits in reverse.
-3. Check that each file's `git diff -- <file>` matches its saved baseline. Don't `git checkout` or
-   `git restore` the files: that would also discard the user's changes.
+The run log shows the choice for every provisioning, `UpdateEnv` included, for example
+`host OS: debian:12:arm64 (OS from ddinfra:osDescriptor, architecture from local package <file>)`. If no AMI exists for the
+combination, provisioning stops before creating anything, and the error lists the versions
+available. For a suite that sets no OS, pick one with `-c ddinfra:osDescriptor`. A suite that pins
+its OS ignores that flag, so its pinned version has to exist for the target architecture: if it
+doesn't, the suite can't run this package, and the fallback is a pipeline of the matching
+architecture.
 
 ## Confirm it was installed
 
@@ -88,30 +85,29 @@ Put the package file in the report's `Agent build` line.
 1. The change is in `comp/` and no pipeline has packaged it, so it needs a local package.
 2. `test/new-e2e/tests/agent-subcommands/status/status_nix_test.go` provisions with
    `awshost.ProvisionerNoFakeIntake` and the default Agent version, so the suite can install one.
-3. `uname -m` is `aarch64`, so the package will be `arm64`: propose pinning `Debian12`/`ARM64Arch`
-   in the suite's `e2e.Run` call and in both of its `UpdateEnv` calls, and make the edit once the
-   user agrees.
+3. `uname -m` is `aarch64`, so the package will be `arm64`. The suite sets no OS, so its host
+   follows the package, and `-c ddinfra:osDescriptor=debian:12` picks an OS with an arm64 AMI.
 4. Build and stage it, then confirm the run with the user (step 4b of the skill):
 
    ```bash
    bash -c "$STAGE"    # STAGE as in "Build it with Bazel"; a workspace needs no dev env
    E2E_PIPELINE_ID="" dda inv -- new-e2e-tests.run --targets=./tests/agent-subcommands/status \
-     --run='^TestLinuxStatusSuite$' --local-package=bin/e2e-pkg
+     --run='^TestLinuxStatusSuite$' --local-package=bin/e2e-pkg -c ddinfra:osDescriptor=debian:12
    ```
 
 5. Check the log before trusting the result: one `Found local package to install
    <checkout>/bin/e2e-pkg/pkg/datadog-agent_7.87.0~devel.git.1095.9ee0578-1_arm64.deb` per
    provisioning (the task makes the path absolute, `/repos/datadog-agent/...` in a dev env), and
-   `apt-install-./datadog-agent_..._arm64.deb` commands. A run without them installed something else.
-6. Revert the OS pin, check that the suite's diff is back to what it was before the edit (see
-   "Match the host to the package"), then report it:
+   `apt-install-./datadog-agent_..._arm64.deb` commands, and `host OS: debian:12:arm64 (OS from
+   ddinfra:osDescriptor, architecture from local package ...)` for each provisioning. A run without them installed
+   something else, or on another host.
+6. Report it:
 
    ```
    ### E2E run — ./tests/agent-subcommands/status --run '^TestLinuxStatusSuite$'
    - Where:       workspace
    - Agent build: local package datadog-agent_7.87.0~devel.git.1095.9ee0578-1_arm64.deb (Bazel)
-   - Test edits:  status_nix_test.go — Debian 12 arm64 host pin, reverted
-   - Command:     E2E_PIPELINE_ID="" dda inv -- new-e2e-tests.run --targets=./tests/agent-subcommands/status --run='^TestLinuxStatusSuite$' --local-package=bin/e2e-pkg
+   - Command:     E2E_PIPELINE_ID="" dda inv -- new-e2e-tests.run --targets=./tests/agent-subcommands/status --run='^TestLinuxStatusSuite$' --local-package=bin/e2e-pkg -c ddinfra:osDescriptor=debian:12
    - Result:      PASS (5/5 subtests)
    - Duration:    09:11
    - Stack:       e2elocal-<you>-e2e-linuxstatussuite-<hash> — destroyed

@@ -173,7 +173,8 @@ paths match the change, and use its `TARGETS` and `EXTRA_PARAMS`.
 - By default the run installs a pipeline's packages for your commit, or else the latest
   nightly, not your working tree. To test unpushed Agent code, build it with Bazel
   (`bazel build //packages/agent/linux:debian`) and pass `--local-package`, even though releases
-  still ship from omnibus. The package architecture must match the test host.
+  still ship from omnibus. A suite that sets no OS gets a host of the package's architecture; an
+  arm64 package also needs `-c ddinfra:osDescriptor=debian:12`, since the default OS has no arm64 AMI.
   `doc/how-to/test/e2e/running.md` has the steps, the suites that can't use a local package
   (install-script, installer, fleet, container suites), and how to follow a run.
 - A local pass doesn't replace the suite's CI job. CI installs the Agent the PR's pipeline
