@@ -23,12 +23,14 @@ import (
 // in their code (see applyHostSelection):
 //   - descriptor (ddinfra:osDescriptor) or imageID (ddinfra:osImageID) picks the OS;
 //   - arch (ddinfra:osArch, or else the architecture of the ddagent:localPackage package the Agent is
-//     installed from) picks the architecture of a Linux host.
+//     installed from) picks the architecture of a Linux host. An explicit ddinfra:osArch (explicitArch)
+//     also applies to suites that set their own OS.
 type hostSelection struct {
-	descriptor string
-	imageID    string
-	arch       os.Architecture
-	archSource string
+	descriptor   string
+	imageID      string
+	arch         os.Architecture
+	archSource   string
+	explicitArch bool
 }
 
 func (o hostSelection) isEmpty() bool {
@@ -45,6 +47,7 @@ func hostSelectionFromEnvironment(e aws.Environment, localPackage string) (hostS
 	}
 	var err error
 	o.arch, o.archSource, err = selectArch(e.InfraOSArch(), localPackage)
+	o.explicitArch = e.InfraOSArch() != ""
 	return o, err
 }
 
@@ -74,10 +77,14 @@ func selectArch(osArch, localPackage string) (os.Architecture, string, error) {
 // Resolution order, first match wins:
 //  1. macOS and Windows hosts are never changed;
 //  2. a suite that sets its own AMI (WithAMI) is not changed;
-//  3. a suite that sets its own OS or architecture (WithOS, WithOSArch) is not changed;
+//  3. a suite that sets its own OS or architecture (WithOS, WithOSArch) keeps it, except that an explicit
+//     ddinfra:osArch still sets the architecture of its Linux host: running a suite locally against a
+//     package of another architecture must not need a code change. ddinfra:osDescriptor, osImageID and
+//     the local package's architecture don't change it (CI passes a local package to every e2e job);
 //  4. any other suite uses ddinfra:osDescriptor / ddinfra:osImageID for the OS (defaultHostOS otherwise),
-//     and ddinfra:osArch or the local package's architecture for a Linux host. An explicit instance type is
-//     mapped to the same size in the selected architecture.
+//     and ddinfra:osArch or the local package's architecture for a Linux host.
+//
+// When the architecture changes, an explicit instance type is mapped to the same size in it.
 //
 // macOS and Windows suites always set their OS, so rule 3 covers rule 1 for them; rule 1 also keeps the
 // architecture of a Windows or macOS host picked with ddinfra:osDescriptor.
@@ -95,7 +102,7 @@ func applyHostSelection(code []VMOption, o hostSelection) ([]VMOption, []string,
 		return code, []string{fmt.Sprintf("host selection from the stack config ignored: the suite sets AMI %s", args.ami)}, nil
 	}
 	if args.osInfo != nil {
-		return code, []string{fmt.Sprintf("host selection from the stack config ignored: the suite sets host OS %s", *args.osInfo)}, nil
+		return applyArchToSuiteOS(code, args, o)
 	}
 
 	var logs []string
@@ -123,7 +130,7 @@ func applyHostSelection(code []VMOption, o hostSelection) ([]VMOption, []string,
 		opts = append(opts, WithAMI(o.imageID, selected, selected.Architecture))
 		logs = append(logs, fmt.Sprintf("host OS from %s: AMI %s (%s)", describeEnvOS(o), o.imageID, selected))
 	} else {
-		if err := checkAMIAvailable(selected); err != nil {
+		if err := checkAMIAvailable(selected, false); err != nil {
 			return nil, nil, fmt.Errorf("cannot run the host on %s (%s): %w", selected, describeSelection(o), err)
 		}
 		opts = append(opts, WithOS(selected))
@@ -134,18 +141,56 @@ func applyHostSelection(code []VMOption, o hostSelection) ([]VMOption, []string,
 	// suite's own.
 	opts = append(opts, code...)
 
-	// An explicit instance type must run the selected architecture.
-	if args.instanceType != "" {
-		instanceType, err := instanceTypeForArch(args.instanceType, selected.Architecture)
-		if err != nil {
-			return nil, nil, fmt.Errorf("cannot run the host on %s: %w", selected, err)
-		}
-		if instanceType != args.instanceType {
-			opts = append(opts, WithInstanceType(instanceType))
-			logs = append(logs, fmt.Sprintf("host instance type %s replaced by %s for %s", args.instanceType, instanceType, selected.Architecture))
-		}
+	instanceOpts, instanceLogs, err := instanceTypeOptions(args, selected)
+	if err != nil {
+		return nil, nil, err
 	}
-	return opts, logs, nil
+	return append(opts, instanceOpts...), append(logs, instanceLogs...), nil
+}
+
+// applyArchToSuiteOS applies rule 3 of applyHostSelection to a suite that sets its own OS: only an explicit
+// ddinfra:osArch changes it, and only the architecture of a Linux host.
+func applyArchToSuiteOS(code []VMOption, args *vmArgs, o hostSelection) ([]VMOption, []string, error) {
+	suiteOS := *args.osInfo
+	ignored := fmt.Sprintf("host selection from the stack config ignored: the suite sets host OS %s", suiteOS)
+	if !o.explicitArch || o.arch == suiteOS.Architecture {
+		return code, []string{ignored}, nil
+	}
+	if suiteOS.Family() != os.LinuxFamily {
+		return code, []string{fmt.Sprintf("host architecture %s (from %s) not used: %s is not a Linux host", o.arch, o.archSource, suiteOS)}, nil
+	}
+
+	selected := suiteOS.WithArch(o.arch)
+	if err := checkAMIAvailable(selected, true); err != nil {
+		return nil, nil, fmt.Errorf("cannot run the host on %s (architecture from %s): %w", selected, o.archSource, err)
+	}
+	opts := append(code[:len(code):len(code)], WithOS(selected))
+	logs := []string{fmt.Sprintf("host OS: %s (OS from the suite, architecture from %s)", selected, o.archSource)}
+	if o.descriptor != "" || o.imageID != "" {
+		logs = append(logs, fmt.Sprintf("ignoring %s: the suite sets host OS %s", describeEnvOS(o), suiteOS))
+	}
+	instanceOpts, instanceLogs, err := instanceTypeOptions(args, selected)
+	if err != nil {
+		return nil, nil, err
+	}
+	return append(opts, instanceOpts...), append(logs, instanceLogs...), nil
+}
+
+// instanceTypeOptions maps an explicit instance type to the same size in the architecture of selected. They
+// go after the suite's options, to replace its own instance type.
+func instanceTypeOptions(args *vmArgs, selected os.Descriptor) ([]VMOption, []string, error) {
+	if args.instanceType == "" {
+		return nil, nil, nil
+	}
+	instanceType, err := instanceTypeForArch(args.instanceType, selected.Architecture)
+	if err != nil {
+		return nil, nil, fmt.Errorf("cannot run the host on %s: %w", selected, err)
+	}
+	if instanceType == args.instanceType {
+		return nil, nil, nil
+	}
+	return []VMOption{WithInstanceType(instanceType)},
+		[]string{fmt.Sprintf("host instance type %s replaced by %s for %s", args.instanceType, instanceType, selected.Architecture)}, nil
 }
 
 // localPackageToInstall returns the local package Run will install the Agent from: the path the suite's
@@ -189,7 +234,8 @@ func describeEnvOS(o hostSelection) string {
 
 // checkAMIAvailable checks that platforms.json has an AMI for d. A descriptor without a version is left to
 // resolveOS, which picks the flavor's default version or the latest AMI (ddinfra:osImageIDUseLatest).
-func checkAMIAvailable(d os.Descriptor) error {
+// suiteOS tells whether the suite sets the OS itself, in which case ddinfra:osDescriptor can't change it.
+func checkAMIAvailable(d os.Descriptor, suiteOS bool) error {
 	if d.Version == "" {
 		return nil
 	}
@@ -198,8 +244,12 @@ func checkAMIAvailable(d os.Descriptor) error {
 		if len(available) == 0 {
 			return fmt.Errorf("no %s AMI for %s in platforms.json", d.Architecture, d.Flavor)
 		}
-		return fmt.Errorf("no AMI for %s in platforms.json; %s versions with an %s AMI: %s (pick one with -c ddinfra:osDescriptor=%s:<version>:%s)",
-			d, d.Flavor, d.Architecture, strings.Join(available, ", "), d.Flavor, d.Architecture)
+		hint := fmt.Sprintf("pick one with -c ddinfra:osDescriptor=%s:<version>:%s", d.Flavor, d.Architecture)
+		if suiteOS {
+			hint = "the suite sets this version: change it in the suite's WithOS/WithOSArch, or drop ddinfra:osArch"
+		}
+		return fmt.Errorf("no AMI for %s in platforms.json; %s versions with an %s AMI: %s (%s)",
+			d, d.Flavor, d.Architecture, strings.Join(available, ", "), hint)
 	}
 	return nil
 }

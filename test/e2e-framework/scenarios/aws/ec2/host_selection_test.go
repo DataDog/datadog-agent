@@ -19,7 +19,9 @@ import (
 )
 
 func TestApplyHostSelection(t *testing.T) {
-	arm := func(source string) hostSelection { return hostSelection{arch: os.ARM64Arch, archSource: source} }
+	arm := func(source string) hostSelection {
+		return hostSelection{arch: os.ARM64Arch, archSource: source, explicitArch: source == "ddinfra:osArch"}
+	}
 
 	tests := []struct {
 		name         string
@@ -40,16 +42,16 @@ func TestApplyHostSelection(t *testing.T) {
 		{
 			name:      "Windows suite ignores the selection",
 			code:      []VMOption{WithOS(os.WindowsServerDefault)},
-			selection: hostSelection{descriptor: "debian:12", arch: os.ARM64Arch, archSource: "ddinfra:osArch"},
+			selection: hostSelection{descriptor: "debian:12", arch: os.ARM64Arch, archSource: "ddinfra:osArch", explicitArch: true},
 			wantOS:    &os.WindowsServerDefault,
-			wantLog:   "ignored: the suite sets host OS windows-server",
+			wantLog:   "windows-server:2025:x86_64 is not a Linux host",
 		},
 		{
 			name:      "macOS suite ignores the selection",
 			code:      []VMOption{WithOS(os.MacOSDefault)}, // x86_64
 			selection: arm("ddinfra:osArch"),
 			wantOS:    &os.MacOSDefault,
-			wantLog:   "ignored: the suite sets host OS macos",
+			wantLog:   "macos:sonoma:x86_64 is not a Linux host",
 		},
 		{
 			name:      "arch doesn't change a Windows host picked by descriptor",
@@ -66,7 +68,7 @@ func TestApplyHostSelection(t *testing.T) {
 			wantAMI:   "ami-suite",
 			wantLog:   "ignored: the suite sets AMI ami-suite",
 		},
-		// Rule 3: a suite that sets its own OS or architecture is not changed.
+		// Rule 3: a suite that sets its own OS or architecture keeps it, except for an explicit ddinfra:osArch.
 		{
 			name:      "suite OS ignores the descriptor",
 			code:      []VMOption{WithOS(os.Debian12)},
@@ -75,9 +77,31 @@ func TestApplyHostSelection(t *testing.T) {
 			wantLog:   "ignored: the suite sets host OS debian:12:x86_64",
 		},
 		{
-			name:      "suite OS ignores ddinfra:osArch",
+			name:      "explicit osArch changes the architecture of a suite's Linux OS",
 			code:      []VMOption{WithOS(os.Debian12)},
 			selection: arm("ddinfra:osArch"),
+			wantOS:    ptr(os.Debian12.WithArch(os.ARM64Arch)),
+			wantLog:   "host OS: debian:12:arm64 (OS from the suite, architecture from ddinfra:osArch)",
+		},
+		{
+			name:      "explicit osArch applies to a suite's OS, the descriptor doesn't",
+			code:      []VMOption{WithOS(os.Debian12)},
+			selection: hostSelection{descriptor: "ubuntu:24-04", arch: os.ARM64Arch, archSource: "ddinfra:osArch", explicitArch: true},
+			wantOS:    ptr(os.Debian12.WithArch(os.ARM64Arch)),
+			wantLog:   "ignoring ddinfra:osDescriptor=ubuntu:24-04: the suite sets host OS debian:12:x86_64",
+		},
+		{
+			name:         "explicit osArch maps a suite's instance type",
+			code:         []VMOption{WithOS(os.Debian12), WithInstanceType("t3.xlarge")},
+			selection:    arm("ddinfra:osArch"),
+			wantOS:       ptr(os.Debian12.WithArch(os.ARM64Arch)),
+			wantInstance: "t4g.xlarge",
+			wantLog:      "t3.xlarge replaced by t4g.xlarge",
+		},
+		{
+			name:      "explicit osArch equal to the suite's is a no-op",
+			code:      []VMOption{WithOS(os.Debian12)},
+			selection: hostSelection{arch: os.AMD64Arch, archSource: "ddinfra:osArch", explicitArch: true},
 			wantOS:    &os.Debian12,
 		},
 		{
@@ -94,10 +118,16 @@ func TestApplyHostSelection(t *testing.T) {
 			wantInstance: "t3.xlarge",
 		},
 		{
-			name:      "suite OS without arm64 AMI is not an error",
+			name:      "explicit osArch on a suite OS without that AMI points at the suite",
+			code:      []VMOption{WithOS(os.Ubuntu2204)},
+			selection: arm("ddinfra:osArch"),
+			wantErr:   "(the suite sets this version: change it in the suite's WithOS/WithOSArch, or drop ddinfra:osArch)",
+		},
+		{
+			name:      "explicit osArch on a suite flavor without arm64 AMI is an error",
 			code:      []VMOption{WithOS(os.RedHat10)},
 			selection: arm("ddinfra:osArch"),
-			wantOS:    &os.RedHat10,
+			wantErr:   "no arm64 AMI for redhat",
 		},
 		// Rule 4: any other suite uses the selection.
 		{
