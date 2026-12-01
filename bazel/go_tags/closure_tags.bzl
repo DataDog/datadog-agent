@@ -102,7 +102,7 @@ CLOSURE_TAGS = {
     "github.com/DataDog/datadog-agent/cmd/cluster-agent/subcommands/telemetry": ["cel", "clusterchecks", "containerd", "cri", "docker", "ec2", "fargateprocess", "functionaltests", "goexperiment.systemcrypto", "grpcnotrace", "kubeapiserver", "kubelet", "requirefips", "serverless", "test"],
     "github.com/DataDog/datadog-agent/cmd/cluster-agent/subcommands/version": ["functionaltests", "kubeapiserver", "test"],
     "github.com/DataDog/datadog-agent/cmd/cluster-agent/subcommands/workloadlist": ["bpf", "clusterchecks", "functionaltests", "goexperiment.systemcrypto", "grpcnotrace", "kubeapiserver", "kubelet", "requirefips", "serverless", "test"],
-    "github.com/DataDog/datadog-agent/cmd/config-stream-client": ["clusterchecks", "functionaltests", "goexperiment.systemcrypto", "grpcnotrace", "requirefips", "serverless", "test"],
+    "github.com/DataDog/datadog-agent/cmd/config-stream-client": ["grpcnotrace"],
     "github.com/DataDog/datadog-agent/cmd/cws-instrumentation": ["cws_instrumentation_injector_only"],
     "github.com/DataDog/datadog-agent/cmd/cws-instrumentation/subcommands": ["cws_instrumentation_injector_only"],
     "github.com/DataDog/datadog-agent/cmd/dogstatsd": None,

@@ -66,7 +66,6 @@ func NewRCPolicyProvider(dumpPolicies bool, setEnforcementCallback func(bool), i
 	}
 
 	c, err := client.NewGRPCClient(ipcAddress, pkgconfighelper.GetIPCPort(pkgconfigsetup.Datadog()),
-		ipc.GetAuthToken(),
 		ipc.GetTLSClientConfig(),
 		client.WithAgent(agentName, agentVersion.String()),
 		client.WithProducts(state.ProductCWSDD, state.ProductCWSCustom, state.ProductCWSRemediation),

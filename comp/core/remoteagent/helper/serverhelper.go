@@ -436,7 +436,7 @@ func removeStaleSocket(socketPath string) error {
 }
 
 func newRemoteAgentClient(ipcComp ipc.Component, agentIpcAddress string, cfg config.Component, log log.Component) (pbcore.RemoteAgentClient, error) {
-	conn, err := dialCoreAgent(agentIpcAddress, ipcComp.GetAuthToken(), ipcComp.GetTLSClientConfig(), cfg.GetString("vsock_addr"), log)
+	conn, err := dialCoreAgent(agentIpcAddress, ipcComp.GetTLSClientConfig(), cfg.GetString("vsock_addr"), log)
 	if err != nil {
 		return nil, err
 	}
@@ -446,18 +446,17 @@ func newRemoteAgentClient(ipcComp ipc.Component, agentIpcAddress string, cfg con
 // NewAgentSecureClient dials the core agent for pre-FX consumers that don't yet
 // have an ipc.Component / config.Component. The returned ClientConn is owned by
 // the caller. vsockAddr non-empty switches to vsock.
-func NewAgentSecureClient(agentIpcAddress, authToken string, tlsConfig *tls.Config, vsockAddr string, log log.Component) (pbcore.AgentSecureClient, *grpc.ClientConn, error) {
-	conn, err := dialCoreAgent(agentIpcAddress, authToken, tlsConfig, vsockAddr, log)
+func NewAgentSecureClient(agentIpcAddress string, tlsConfig *tls.Config, vsockAddr string, log log.Component) (pbcore.AgentSecureClient, *grpc.ClientConn, error) {
+	conn, err := dialCoreAgent(agentIpcAddress, tlsConfig, vsockAddr, log)
 	if err != nil {
 		return nil, nil, err
 	}
 	return pbcore.NewAgentSecureClient(conn), conn, nil
 }
 
-func dialCoreAgent(agentIpcAddress, authToken string, tlsConfig *tls.Config, vsockAddr string, log log.Component) (*grpc.ClientConn, error) {
+func dialCoreAgent(agentIpcAddress string, tlsConfig *tls.Config, vsockAddr string, log log.Component) (*grpc.ClientConn, error) {
 	opts := []grpc.DialOption{
 		grpc.WithTransportCredentials(credentials.NewTLS(tlsConfig)),
-		grpc.WithPerRPCCredentials(grpcutil.NewBearerTokenAuth(authToken)),
 	}
 
 	if vsockAddr != "" {

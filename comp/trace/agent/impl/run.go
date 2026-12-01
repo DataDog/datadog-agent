@@ -189,5 +189,5 @@ func newConfigFetcher(ipc ipc.Component) (rc.ConfigFetcher, error) {
 	}
 
 	// Auth tokens are handled by the rcClient
-	return rc.NewAgentGRPCConfigFetcher(ipcAddress, pkgconfighelper.GetIPCPort(pkgconfigsetup.Datadog()), ipc.GetAuthToken(), ipc.GetTLSClientConfig()) // TODO IPC: GRPC client will be provided by the IPC component
+	return rc.NewAgentGRPCConfigFetcher(ipcAddress, pkgconfighelper.GetIPCPort(pkgconfigsetup.Datadog()), ipc.GetTLSClientConfig()) // TODO IPC: GRPC client will be provided by the IPC component
 }
