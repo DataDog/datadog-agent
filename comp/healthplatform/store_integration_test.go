@@ -53,8 +53,8 @@ const (
 )
 
 // storeTestEnv starts an in-memory fakeintake the Agent forwarder reaches, and returns its client and the options of
-// a health platform bundle sending to it, persisting under runPath
-func storeTestEnv(t *testing.T, runPath string) (*fakeintakeclient.Client, fx.Option) {
+// a health platform bundle sending to it, persisting under runPath. overrides change the configuration further.
+func storeTestEnv(t *testing.T, runPath string, overrides ...func(config.Component)) (*fakeintakeclient.Client, fx.Option) {
 	t.Helper()
 	listener := newPipeListener()
 	ready := make(chan bool, 1)
@@ -88,6 +88,9 @@ func storeTestEnv(t *testing.T, runPath string) (*fakeintakeclient.Client, fx.Op
 			cfg.SetInTest("health_platform.persist_on_kubernetes", true)
 			cfg.SetInTest("health_platform.forwarder.dd_url", fi.URL())
 			cfg.SetInTest("health_platform.forwarder.interval", "100ms")
+			for _, override := range overrides {
+				override(cfg)
+			}
 			return cfg
 		}),
 		telemetrymock.Module(),
@@ -214,7 +217,7 @@ func TestStorePersistsAcrossRestart(t *testing.T) {
 // than the 10 s persist interval, so a save is still in progress when the next one is due
 const slowSaveDelay = 30 * time.Second
 
-// TestSlowIssueProcessingDoesNotBlockReporters reproduces the incident this store follows up on: Autodiscovery called
+// TestSlowIssueProcessingDoesNotBlockReporters checks the stall the asynchronous store removes: Autodiscovery called
 // ReportIssue while holding its config lock, and ReportIssue saved the issue state before returning, so a slow save
 // stalled the caller. Here every save takes slowSaveDelay. A reporter, standing in for Autodiscovery, reports an issue
 // every second while saves are stuck: each call must return without waiting, and the health payloads must keep
@@ -257,5 +260,65 @@ func TestSlowIssueProcessingDoesNotBlockReporters(t *testing.T) {
 			id := fmt.Sprintf("store-test:slow:%d", i)
 			assert.NotEmpty(t, receivedIssues(t, fiClient, id), "issue %s never reached the intake while saves were slow", id)
 		}
+	})
+}
+
+// TestDroppedResolutionIsReportedNotRetried checks a resolution the store drops on a full queue through the whole
+// pipeline: ResolveIssue returns ErrQueueFull, so the caller can log the drop instead of losing it silently, and
+// nothing retries it, so the issue is still active at the intake once the queue drains.
+func TestDroppedResolutionIsReportedNotRetried(t *testing.T) {
+	initProcessGlobals()
+	synctest.Test(t, func(t *testing.T) {
+		gate := storeimpl.GateWorker(t)
+		// A slow egress: the queue holds about a thousand issues, and resending them all every 100ms for the minute
+		// below would flood the fakeintake.
+		const egressInterval = 10 * time.Second
+		fiClient, opts := storeTestEnv(t, t.TempDir(), func(cfg config.Component) {
+			cfg.SetInTest("health_platform.forwarder.interval", egressInterval.String())
+		})
+		store := fxutil.Test[storedef.Component](t, opts)
+		waitForEgress := func() {
+			synctest.Wait()
+			time.Sleep(egressInterval + reportsWait)
+			synctest.Wait()
+		}
+
+		require.NoError(t, store.ReportIssue(storeTestIssue("store-test:dropped-resolution")))
+		waitForEgress()
+		versions := receivedIssues(t, fiClient, "store-test:dropped-resolution")
+		require.NotEmpty(t, versions, "the reported issue never reached the intake")
+
+		// Hold the worker, wait until it is held on a change, and fill its queue.
+		gate.Hold()
+		require.NoError(t, store.ReportIssue(storeTestIssue("store-test:held")))
+		gate.WaitParked(t)
+		filled := false
+		for i := 0; i < 10_000 && !filled; i++ {
+			err := store.ReportIssue(storeTestIssue(fmt.Sprintf("store-test:filler:%d", i)))
+			if err != nil {
+				require.ErrorIs(t, err, storedef.ErrQueueFull)
+				filled = true
+			}
+		}
+		require.True(t, filled, "the queue never filled")
+
+		require.ErrorIs(t, store.ResolveIssue("store-test:dropped-resolution"), storedef.ErrQueueFull,
+			"a resolution dropped on a full queue must be reported to the caller")
+
+		// The queue drains, but the dropped resolution is not retried: the issue is still sent as active, and still
+		// active once any timer-based retry had a minute to fire.
+		sentBefore := len(receivedIssues(t, fiClient, "store-test:dropped-resolution"))
+		gate.Release()
+		waitForEgress()
+		versions = receivedIssues(t, fiClient, "store-test:dropped-resolution")
+		require.Greater(t, len(versions), sentBefore, "the issue was not sent again once the queue drained")
+		for _, version := range versions[sentBefore:] {
+			assert.Equal(t, healthplatformpayload.IssueState_ISSUE_STATE_ACTIVE, issueState(version),
+				"a dropped resolution must not be applied")
+		}
+		assert.NotNil(t, store.GetIssue("store-test:filler:0"), "the queued changes must still apply once the worker resumes")
+		time.Sleep(time.Minute)
+		synctest.Wait()
+		assert.NotNil(t, store.GetIssue("store-test:dropped-resolution"), "a dropped resolution must not be retried later")
 	})
 }
