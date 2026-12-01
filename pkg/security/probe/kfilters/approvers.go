@@ -10,7 +10,9 @@ package kfilters
 
 import (
 	"fmt"
+	"maps"
 	"path"
+	"slices"
 	"strings"
 
 	"golang.org/x/sys/unix"
@@ -64,6 +66,9 @@ const (
 	leafBasenameSuffix
 )
 
+// inetFamilies are the families of the INET sockets
+var inetFamilies = []int{unix.AF_INET, unix.AF_INET6}
+
 // basenameApprover is the userspace form of struct basename_t: a one-byte type tag followed by
 // a fixed-length, NUL-padded value. MarshalBinary produces a byte-for-byte match with the kernel
 // struct so it can be used as a map key.
@@ -103,6 +108,31 @@ func (a basename) Weight() int {
 	return 300
 }
 
+// Report returns the test of the basename. The kernel reads at most
+// BasenameFilterSize-1 bytes of a name, a longer value is the prefix of the
+// names it approves.
+func (a basename) Report() rules.ApproverTest {
+	var test rules.ApproverTest
+	switch a.key.kind {
+	case leafBasenamePrefix:
+		test = rules.ApproverTest{Of: "basename", Op: rules.ApproverOpPrefix, Value: a.key.value, Details: map[string]interface{}{"kind": "leaf_basename_prefix"}}
+	case leafBasenameSuffix:
+		test = rules.ApproverTest{Of: "basename", Op: rules.ApproverOpSuffix, Value: a.key.value, Details: map[string]interface{}{"kind": "leaf_basename_suffix"}}
+	case parentBasename:
+		test = rules.ApproverTest{Of: "parent_basename", Op: rules.ApproverOpEq, Value: a.key.value, Details: map[string]interface{}{"kind": "parent_basename"}}
+	case leafBasename:
+		test = rules.ApproverTest{Of: "basename", Op: rules.ApproverOpEq, Value: a.key.value, Details: map[string]interface{}{"kind": "leaf_basename"}}
+	default:
+		// no op, the report rejects it
+		return rules.ApproverTest{Value: a.key.value, Details: map[string]interface{}{"kind": a.key.kind}}
+	}
+	if size := BasenameFilterSize - 1; len(a.key.value) > size {
+		test.Op, test.Value = rules.ApproverOpPrefix, a.key.value[:size]
+		test.Details["truncated"] = true
+	}
+	return test
+}
+
 // bits approves the events whose flags have one of some bits set, the bits of a
 // table being ORed. No bits approves the events with no flags set.
 type bits struct {
@@ -113,10 +143,21 @@ type bits struct {
 
 func (a bits) Weight() int { return a.weight }
 
+func (a bits) Report() rules.ApproverTest {
+	if a.bits == 0 {
+		return rules.ApproverTest{Op: rules.ApproverOpEq, Value: 0}
+	}
+	return rules.ApproverTest{Op: rules.ApproverOpAnyBit, Value: a.bits}
+}
+
 // rdonly approves the events opening a file read-only.
 type rdonly struct{}
 
 func (rdonly) Weight() int { return 100 }
+
+func (rdonly) Report() rules.ApproverTest {
+	return rules.ApproverTest{Op: rules.ApproverOpNoBits, Value: unix.O_ACCMODE}
+}
 
 // enum approves the events whose field has a value, the values of a table index
 // being ORed in a bitmask.
@@ -129,6 +170,10 @@ type enum struct {
 
 func (a enum) Weight() int { return a.weight }
 
+func (a enum) Report() rules.ApproverTest {
+	return rules.ApproverTest{Op: rules.ApproverOpInMod64, Value: []int{a.value}}
+}
+
 // inetFamily approves the events of an INET socket, the family of a table
 // being AF_INET or AF_INET6.
 type inetFamily struct {
@@ -138,6 +183,10 @@ type inetFamily struct {
 // less selective than one family
 func (inetFamily) Weight() int { return 40 }
 
+func (inetFamily) Report() rules.ApproverTest {
+	return rules.ApproverTest{Of: "family", Op: rules.ApproverOpInMod64, Value: slices.Clone(inetFamilies)}
+}
+
 // auid approves the events of the processes of an audit uid.
 type auid struct {
 	value int
@@ -145,8 +194,8 @@ type auid struct {
 
 func (auid) Weight() int { return 100 }
 
-func (a auid) Report() (eval.FieldValueType, interface{}) {
-	return eval.ScalarValueType, a.value
+func (a auid) Report() rules.ApproverTest {
+	return rules.ApproverTest{Op: rules.ApproverOpEq, Value: a.value}
 }
 
 // Intersect intersects the audit uid with another one or with a range.
@@ -174,8 +223,8 @@ type auidRange struct {
 
 func (auidRange) Weight() int { return 100 }
 
-func (a auidRange) Report() (eval.FieldValueType, interface{}) {
-	return eval.RangeValueType, rules.RangeFilterValue{Min: a.min, Max: a.max}
+func (a auidRange) Report() rules.ApproverTest {
+	return rules.ApproverTest{Op: rules.ApproverOpRange, Value: rules.RangeFilterValue{Min: a.min, Max: a.max}}
 }
 
 // Intersect intersects the range with another one or with an audit uid.
@@ -198,6 +247,10 @@ func (a auidRange) Intersect(other rules.Approver) ([]rules.Approver, bool) {
 type upperLayer struct{}
 
 func (upperLayer) Weight() int { return 50 }
+
+func (upperLayer) Report() rules.ApproverTest {
+	return rules.ApproverTest{Op: rules.ApproverOpEq, Value: true}
+}
 
 // the events approved on their audit uid bypass the discarders
 
@@ -342,12 +395,11 @@ func NewKFilters(eventType eval.EventType, approvers rules.Approvers) (KFilters,
 		index uint32
 	}
 	var (
-		kfilters    = newKFilters()
-		flags       = make(map[string]int)
-		noFlags     = make(map[string]bool)
-		enums       = make(map[enumKey]uint64)
-		auids       *rules.RangeFilterValue
-		inetFamilys = []int{unix.AF_INET, unix.AF_INET6}
+		kfilters = newKFilters()
+		flags    = make(map[string]int)
+		noFlags  = make(map[string]bool)
+		enums    = make(map[enumKey]uint64)
+		auids    *rules.RangeFilterValue
 	)
 
 	for _, values := range approvers {
@@ -363,7 +415,7 @@ func NewKFilters(eventType eval.EventType, approvers rules.Approvers) (KFilters,
 			case enum:
 				enums[enumKey{a.table, a.index}] |= 1 << (a.value % 64)
 			case inetFamily:
-				for _, family := range inetFamilys {
+				for _, family := range inetFamilies {
 					enums[enumKey{a.table, 0}] |= 1 << (family % 64)
 				}
 			case auid:
@@ -396,4 +448,74 @@ func NewKFilters(eventType eval.EventType, approvers rules.Approvers) (KFilters,
 	}
 
 	return kfilters, nil
+}
+
+// reportKFilters returns the kernel filters NewKFilters builds for the
+// approvers of an event type, with the approvers of the rules they come from.
+func reportKFilters(eventType eval.EventType, approvers rules.Approvers, rulesApprovers []ruleApprovers) (reports []KFilterReport, err error) {
+	defer func() {
+		if r := recover(); r != nil {
+			reports, err = nil, fmt.Errorf("panic reporting the kernel filters of %s: %v", eventType, r)
+		}
+	}()
+
+	kfilters, err := NewKFilters(eventType, approvers)
+	if err != nil {
+		return nil, err
+	}
+
+	byKey := make(map[any]*KFilterReport, len(kfilters))
+	for key, kfilter := range kfilters {
+		k, ok := key.(kFilterKey)
+		if !ok {
+			return nil, fmt.Errorf("unknown key %T of a kernel filter of %s", key, eventType)
+		}
+		report := &KFilterReport{
+			ID:           fmt.Sprintf("%s/%s/%v", eventType, k.tableName, k.key),
+			ApproverType: kfilter.GetApproverType(),
+			Table:        kfilter.GetTableName(),
+		}
+		// the auid ranges are merged in the range covering them, which
+		// approves the auids between them too
+		if h, ok := kfilter.(*hashKFilter); ok && h.tableName == auidRangeApproversTable {
+			r, ok := h.value.(*ebpf.UInt32RangeMapItem)
+			if !ok {
+				return nil, fmt.Errorf("unknown value %T of kernel filter %s", h.value, report.ID)
+			}
+			report.Effective = &rules.ApproverTest{Op: rules.ApproverOpRange, Value: rules.RangeFilterValue{Min: int(r.Min), Max: int(r.Max)}}
+		}
+		byKey[key] = report
+	}
+
+	// the sources of a kernel filter are the rule approvers having its key
+	for _, ra := range rulesApprovers {
+		for _, field := range slices.Sorted(maps.Keys(ra.approvers)) {
+			for _, value := range ra.approvers[field] {
+				valueKFilters, err := NewKFilters(eventType, rules.Approvers{field: {value}})
+				if err != nil {
+					return nil, err
+				}
+				test := value.Approver.Report()
+				if test.Op == "" {
+					return nil, fmt.Errorf("approver %T of %s of rule %s reports no test", value.Approver, field, ra.rule.ID)
+				}
+				for key := range valueKFilters {
+					report, ok := byKey[key]
+					if !ok {
+						return nil, fmt.Errorf("approver of %s of rule %s has a kernel filter %v %s doesn't have", field, ra.rule.ID, key, eventType)
+					}
+					report.Sources = append(report.Sources, KFilterSource{RuleID: ra.rule.ID, Field: field, Value: value.Value, Test: test})
+				}
+			}
+		}
+	}
+
+	for _, report := range byKey {
+		if len(report.Sources) == 0 {
+			return nil, fmt.Errorf("kernel filter %s has no source", report.ID)
+		}
+		reports = append(reports, *report)
+	}
+	slices.SortFunc(reports, func(a, b KFilterReport) int { return strings.Compare(a.ID, b.ID) })
+	return reports, nil
 }

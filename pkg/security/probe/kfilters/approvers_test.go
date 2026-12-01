@@ -52,14 +52,14 @@ func TestApproverAncestors1(t *testing.T) {
 	var hasPasswdApprover, hasShadowApprover bool
 	for _, value := range approvers["open.file.path"] {
 		if value.Value.(string) == "/etc/passwd" {
-			if value.Type != eval.ScalarValueType {
-				t.Fatalf("expected ScalarValueType, got %v", value.Type)
+			if test := value.Approver.Report(); test.Op != rules.ApproverOpEq {
+				t.Fatalf("expected eq, got %v", test)
 			}
 			hasPasswdApprover = true
 		}
 		if value.Value.(string) == "/etc/shadow" {
-			if value.Type != eval.ScalarValueType {
-				t.Fatalf("expected ScalarValueType, got %v", value.Type)
+			if test := value.Approver.Report(); test.Op != rules.ApproverOpEq {
+				t.Fatalf("expected eq, got %v", test)
 			}
 			hasShadowApprover = true
 		}
@@ -91,14 +91,14 @@ func TestApproverAncestors2(t *testing.T) {
 	var hasShadowApprover, hasGshadowApprover bool
 	for _, value := range approvers["open.file.path"] {
 		if value.Value.(string) == "/etc/shadow" {
-			if value.Type != eval.ScalarValueType {
-				t.Fatalf("expected ScalarValueType, got %v", value.Type)
+			if test := value.Approver.Report(); test.Op != rules.ApproverOpEq {
+				t.Fatalf("expected eq, got %v", test)
 			}
 			hasShadowApprover = true
 		}
 		if value.Value.(string) == "/etc/gshadow" {
-			if value.Type != eval.ScalarValueType {
-				t.Fatalf("expected ScalarValueType, got %v", value.Type)
+			if test := value.Approver.Report(); test.Op != rules.ApproverOpEq {
+				t.Fatalf("expected eq, got %v", test)
 			}
 			hasGshadowApprover = true
 		}
@@ -133,7 +133,7 @@ func TestApproverGlob(t *testing.T) {
 	}
 
 	assert.Equal(t, "/var/run/secrets/eks.amazonaws.com/serviceaccount/*/token", valueString)
-	assert.Equal(t, eval.GlobValueType, approvers["open.file.path"][0].Type)
+	assert.Equal(t, rules.ApproverTest{Of: "basename", Op: rules.ApproverOpEq, Value: "token", Details: map[string]interface{}{"kind": "leaf_basename"}}, approvers["open.file.path"][0].Approver.Report())
 }
 
 func TestApproverGlobWithWildcard(t *testing.T) {
@@ -161,7 +161,7 @@ func TestApproverGlobWithWildcard(t *testing.T) {
 	}
 
 	assert.Equal(t, "/var/run/secrets/eks.amazonaws.com/serviceaccount/*/token*", valueString)
-	assert.Equal(t, eval.GlobValueType, approvers["open.file.path"][0].Type)
+	assert.Equal(t, rules.ApproverTest{Of: "basename", Op: rules.ApproverOpPrefix, Value: "tok", Details: map[string]interface{}{"kind": "leaf_basename_prefix"}}, approvers["open.file.path"][0].Approver.Report())
 }
 
 func TestApproverFlags(t *testing.T) {
@@ -189,7 +189,7 @@ func TestApproverFlags(t *testing.T) {
 	}
 
 	assert.Equal(t, unix.O_SYNC|unix.O_NOCTTY, valueInt, "expected flags O_SYNC|O_NOCTTY, got %d", valueInt)
-	assert.Equal(t, eval.BitmaskValueType, approvers["open.flags"][0].Type)
+	assert.Equal(t, rules.ApproverOpAnyBit, approvers["open.flags"][0].Approver.Report().Op)
 }
 
 func TestApproverWildcardBasename(t *testing.T) {
@@ -750,7 +750,7 @@ func TestApproverFlagsRdOnlyScalar(t *testing.T) {
 	}
 
 	assert.Equal(t, unix.O_RDONLY, valueInt, "expected O_RDONLY, got %d", valueInt)
-	assert.Equal(t, eval.ScalarValueType, approvers["open.flags"][0].Type)
+	assert.Equal(t, rules.ApproverTest{Op: rules.ApproverOpNoBits, Value: unix.O_ACCMODE}, approvers["open.flags"][0].Approver.Report())
 }
 
 func TestApproverFlagsRdOnlyWithMask(t *testing.T) {
@@ -778,7 +778,7 @@ func TestApproverFlagsRdOnlyWithMask(t *testing.T) {
 	}
 
 	assert.Equal(t, unix.O_RDONLY, valueInt, "expected O_RDONLY, got %d", valueInt)
-	assert.Equal(t, eval.ScalarValueType, approvers["open.flags"][0].Type)
+	assert.Equal(t, rules.ApproverTest{Op: rules.ApproverOpNoBits, Value: unix.O_ACCMODE}, approvers["open.flags"][0].Approver.Report())
 }
 
 func TestApproverFlagsMixedScalarAndMask(t *testing.T) {
@@ -805,13 +805,13 @@ func TestApproverFlagsMixedScalarAndMask(t *testing.T) {
 	// Should have both a bitmask approver for O_CREAT and a scalar approver for O_RDONLY
 	var hasBitmaskApprover, hasScalarApprover bool
 	for _, value := range approvers["open.flags"] {
-		if value.Type == eval.BitmaskValueType {
+		if value.Approver.Report().Op == rules.ApproverOpAnyBit {
 			hasBitmaskApprover = true
 			if value.Value.(int) != unix.O_CREAT {
 				t.Fatalf("expected O_CREAT bitmask approver, got %v", value.Value)
 			}
 		}
-		if value.Type == eval.ScalarValueType {
+		if value.Approver.Report().Op == rules.ApproverOpNoBits {
 			hasScalarApprover = true
 			if value.Value != unix.O_RDONLY {
 				t.Fatalf("expected O_RDONLY scalar approver, got %v", value.Value)
@@ -848,7 +848,7 @@ func TestApproverFlagsZeroValueFlag(t *testing.T) {
 	}
 
 	assert.Equal(t, unix.O_CREAT, valueInt, "expected O_CREAT, got %d", valueInt)
-	assert.Equal(t, eval.BitmaskValueType, approvers["open.flags"][0].Type)
+	assert.Equal(t, rules.ApproverOpAnyBit, approvers["open.flags"][0].Approver.Report().Op)
 }
 
 func TestApproversUnshare(t *testing.T) {
@@ -858,32 +858,32 @@ func TestApproversUnshare(t *testing.T) {
 		name           string
 		ruleExpression string
 		expectedValue  int
-		expectedType   eval.FieldValueType
+		expectedOp     rules.ApproverOp
 	}{
 		{
 			name:           "unshare-single-flag",
 			ruleExpression: `unshare.flags & CLONE_NEWNET > 0`,
 			expectedValue:  unix.CLONE_NEWNET,
-			expectedType:   eval.BitmaskValueType,
+			expectedOp:     rules.ApproverOpAnyBit,
 		},
 		{
 			name:           "unshare-flag-mask",
 			ruleExpression: `unshare.flags & (CLONE_NEWUSER | CLONE_NEWNET) > 0`,
 			expectedValue:  unix.CLONE_NEWUSER | unix.CLONE_NEWNET,
-			expectedType:   eval.BitmaskValueType,
+			expectedOp:     rules.ApproverOpAnyBit,
 		},
 		{
 			// a flag not in the removed kernel-side allowlist still has to reach the kernel
 			name:           "unshare-non-allowlisted-flag",
 			ruleExpression: `unshare.flags & CLONE_NEWUTS > 0`,
 			expectedValue:  unix.CLONE_NEWUTS,
-			expectedType:   eval.BitmaskValueType,
+			expectedOp:     rules.ApproverOpAnyBit,
 		},
 		{
 			name:           "unshare-scalar",
 			ruleExpression: `unshare.flags == CLONE_NEWPID`,
 			expectedValue:  unix.CLONE_NEWPID,
-			expectedType:   eval.ScalarValueType,
+			expectedOp:     rules.ApproverOpAnyBit,
 		},
 	}
 
@@ -915,7 +915,7 @@ func TestApproversUnshare(t *testing.T) {
 			}
 
 			assert.Equal(t, tc.expectedValue, valueInt)
-			assert.Equal(t, tc.expectedType, values[0].Type)
+			assert.Equal(t, tc.expectedOp, values[0].Approver.Report().Op)
 
 			kfilters, err := NewKFilters("unshare", approvers)
 			if err != nil {

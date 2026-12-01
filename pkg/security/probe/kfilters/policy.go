@@ -45,3 +45,20 @@ func (m PolicyMode) MarshalJSON() ([]byte, error) {
 
 	return json.Marshal(s)
 }
+
+// ModeReason is why an event type has its policy mode
+type ModeReason string
+
+// Mode reasons
+const (
+	// ModeReasonApprovers is the deny mode of an event type all the rules of which have approvers
+	ModeReasonApprovers ModeReason = "approvers"
+	// ModeReasonRulesWithoutApprovers is the accept mode of an event type some rules of which have no approvers
+	ModeReasonRulesWithoutApprovers ModeReason = "rules_without_approvers"
+	// ModeReasonNoApproverModel is the accept mode of an event type the kernel doesn't approve
+	ModeReasonNoApproverModel ModeReason = "no_approver_model"
+	// ModeReasonApproversDisabled is the accept mode of the event types when the approvers are disabled
+	ModeReasonApproversDisabled ModeReason = "approvers_disabled"
+	// ModeReasonKernelFiltersDisabled is the no filter mode of the event types when the kernel filters are disabled
+	ModeReasonKernelFiltersDisabled ModeReason = "kernel_filters_disabled"
+)

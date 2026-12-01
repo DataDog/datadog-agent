@@ -62,12 +62,43 @@ type Approver interface {
 	// ApproverOnly is whether the events the test approves bypass the
 	// discarders.
 	ApproverOnly() bool
+	// Report returns the test as the filter report shows it.
+	Report() ApproverTest
 }
 
-// reporter is an approver reporting itself rather than the comparison it
-// approves.
-type reporter interface {
-	Report() (eval.FieldValueType, interface{})
+// ApproverOp is how a kernel test compares the field it tests with its value.
+type ApproverOp string
+
+const (
+	// ApproverOpEq is true when the field equals the value.
+	ApproverOpEq ApproverOp = "eq"
+	// ApproverOpPrefix is true when the field starts with the value.
+	ApproverOpPrefix ApproverOp = "prefix"
+	// ApproverOpSuffix is true when the field ends with the value.
+	ApproverOpSuffix ApproverOp = "suffix"
+	// ApproverOpGlob is true when the field matches the pattern of the value.
+	ApproverOpGlob ApproverOp = "glob"
+	// ApproverOpAnyBit is true when the field has one of the bits of the value set.
+	ApproverOpAnyBit ApproverOp = "any_bit"
+	// ApproverOpNoBits is true when the field has none of the bits of the value set.
+	ApproverOpNoBits ApproverOp = "no_bits"
+	// ApproverOpInMod64 is true when the field modulo 64 is one of the values
+	// modulo 64, the kernel testing the bit `1 << (field % 64)` of a bitmask.
+	ApproverOpInMod64 ApproverOp = "in_mod_64"
+	// ApproverOpRange is true when the field is in the RangeFilterValue of the
+	// value, bounds included.
+	ApproverOpRange ApproverOp = "range"
+)
+
+// ApproverTest is the test the kernel approves events on: `Of op Value`.
+type ApproverTest struct {
+	// Of is the part of the field tested, the field itself when empty:
+	// `basename` for the basename of a path.
+	Of    string      `json:"of,omitempty"`
+	Op    ApproverOp  `json:"op"`
+	Value interface{} `json:"value"`
+	// Details are informative only, the test being Of, Op and Value.
+	Details map[string]interface{} `json:"details,omitempty"`
 }
 
 // intersecter is an approver combining with another approver of its field into
@@ -270,26 +301,21 @@ func (c Comparison) isNever() bool {
 	return ok && c.masked() && c.Op == ast.ScalarEqual && value&^c.Mask != 0
 }
 
-// report returns the comparison as the filter report shows it.
-func (c Comparison) report() (eval.FieldValueType, interface{}) {
+// report returns the value of the comparison as the filter report shows it.
+func (c Comparison) report() interface{} {
 	if bits, ok := c.AnyBits(); ok && c.masked() {
-		return eval.BitmaskValueType, bits
+		return bits
 	}
 	if minimum, maximum, ok := c.Range(); ok && c.Op != ast.ScalarEqual {
-		return eval.RangeValueType, RangeFilterValue{Min: minimum, Max: maximum}
-	}
-	if pattern, ok := c.Glob(); ok {
-		return eval.GlobValueType, pattern
+		return RangeFilterValue{Min: minimum, Max: maximum}
 	}
 	switch c.Value.Kind() {
 	case ast.Int:
-		return eval.ScalarValueType, ast.IntVal(c.Value)
+		return ast.IntVal(c.Value)
 	case ast.Bool:
-		return eval.ScalarValueType, ast.BoolVal(c.Value)
-	case ast.IP, ast.CIDR:
-		return eval.IPNetValueType, ast.StringVal(c.Value)
+		return ast.BoolVal(c.Value)
 	}
-	return eval.ScalarValueType, ast.StringVal(c.Value)
+	return ast.StringVal(c.Value)
 }
 
 // ruleApprovers returns the approvers of a rule: an event none of them
@@ -390,7 +416,7 @@ func intersect(left, right FilterValues) (FilterValues, bool) {
 				return nil, false
 			}
 			for _, approver := range approvers {
-				values = values.Merge(filterValue(l.Field, l.Type, l.Value, approver))
+				values = values.Merge(filterValue(l.Field, l.Value, approver))
 			}
 		}
 	}
@@ -428,20 +454,17 @@ func approve(model ApproverModel, c Comparison) (FilterValues, bool) {
 		return nil, false
 	}
 
-	valueType, value := c.report()
+	value := c.report()
 	values := make(FilterValues, 0, len(approvers))
 	for _, approver := range approvers {
-		values = append(values, filterValue(c.Field, valueType, value, approver))
+		values = append(values, filterValue(c.Field, value, approver))
 	}
 	return values, true
 }
 
 // filterValue returns the filter value of an approver of a comparison.
-func filterValue(field eval.Field, valueType eval.FieldValueType, value interface{}, approver Approver) FilterValue {
-	fv := FilterValue{Field: field, Value: value, Type: valueType, Mode: DefaultMode, Approver: approver}
-	if r, ok := approver.(reporter); ok {
-		fv.Type, fv.Value = r.Report()
-	}
+func filterValue(field eval.Field, value interface{}, approver Approver) FilterValue {
+	fv := FilterValue{Field: field, Value: value, Mode: DefaultMode, Approver: approver}
 	if approver.ApproverOnly() {
 		fv.Mode = ApproverOnlyMode
 	}

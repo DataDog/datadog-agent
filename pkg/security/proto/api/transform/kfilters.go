@@ -66,7 +66,6 @@ func fromProtoToApprovers(p *api.Approvers) rules.Approvers {
 			rules.FilterValue{
 				Field: approver.GetField(),
 				Value: approverInterfaceVal,
-				Type:  eval.FieldValueType(approver.GetType()),
 			})
 	}
 
@@ -116,7 +115,6 @@ func fromApproversToProto(approvers rules.Approvers) *api.Approvers {
 			protoApprovers.ApproverDetails = append(protoApprovers.ApproverDetails, &api.ApproverDetails{
 				Field: filterValue.Field,
 				Value: fmt.Sprint(filterValue.Value),
-				Type:  int32(filterValue.Type),
 			})
 		}
 	}
