@@ -38,6 +38,8 @@ write_pb_go(
             "command_grpc.pb.go",
             "flare.pb.go",
             "flare_grpc.pb.go",
+            "health.pb.go",
+            "health_grpc.pb.go",
             "remoteagent.pb.go",
             "remoteagent_grpc.pb.go",
             "status.pb.go",
@@ -71,6 +73,8 @@ go_library(
         "echo_grpc.pb.go",
         "flare.pb.go",
         "flare_grpc.pb.go",
+        "health.pb.go",
+        "health_grpc.pb.go",
         "kubemetadata.pb.go",
         "model.pb.go",
         "remoteagent.pb.go",
@@ -102,7 +106,15 @@ go_library(
 
 dd_agent_go_test(
     name = "core_test",
-    srcs = ["remoteconfig_gen_test.go"],
+    srcs = [
+        "health_test.go",
+        "remoteconfig_gen_test.go",
+    ],
     embed = [":core"],
-    deps = ["@com_github_tinylib_msgp//msgp"],
+    deps = [
+        "@com_github_datadog_agent_payload_v5//healthplatform",
+        "@com_github_stretchr_testify//require",
+        "@com_github_tinylib_msgp//msgp",
+        "@org_golang_google_protobuf//reflect/protoreflect",
+    ],
 )

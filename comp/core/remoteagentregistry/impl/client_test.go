@@ -24,6 +24,11 @@ import (
 	pb "github.com/DataDog/datadog-agent/pkg/proto/pbgo/core"
 )
 
+func TestHealthProviderServiceName(t *testing.T) {
+	assert.Equal(t, "datadog.remoteagent.health.v1.HealthProvider", HealthProviderServiceName)
+	assert.Equal(t, HealthProviderServiceName, pb.HealthProvider_ServiceDesc.ServiceName)
+}
+
 func TestCallAgentsForService(t *testing.T) {
 	ipcComp := ipcmock.New(t)
 	config := configmock.New(t)
