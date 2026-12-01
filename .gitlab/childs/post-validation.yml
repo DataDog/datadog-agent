@@ -37,8 +37,7 @@ new-e2e-cleanup-on-failure:
     CLEANUP_TARGET_PIPELINE_ID: $POST_VALIDATION_PARENT_ID
     REMOTE_STACK_CLEANING: "true"
   rules:
-    - if: $POST_VALIDATION_CLEANUP_ENABLED == "true"
-      when: always
+    - when: always
   before_script:
     - mkdir -p ~/.aws
     - $CI_PROJECT_DIR/tools/ci/fetch_secret.sh $AGENT_QA_E2E profile >> ~/.aws/config || exit $?
@@ -50,17 +49,3 @@ new-e2e-cleanup-on-failure:
   script:
     - STACK_REGEX="ci-init-${CLEANUP_TARGET_PIPELINE_ID}-.*"
     - dda inv -- -e new-e2e-tests.cleanup-remote-stacks --stack-regex "$STACK_REGEX" --pipeline-id "$CLEANUP_TARGET_PIPELINE_ID"
-
-send_pipeline_stats:
-  stage: post_validation
-  allow_failure: true
-  needs: []
-  rules:
-    - if: $POST_VALIDATION_PARENT_SOURCE == "merge_request_event"
-      when: never
-    - when: always
-  before_script:
-    - DD_API_KEY=$($CI_PROJECT_DIR/tools/ci/fetch_secret.sh $AGENT_API_KEY_ORG2 token) || exit $?; export DD_API_KEY
-    - dda self dep sync -f legacy-tasks -f legacy-notifications
-  script:
-    - dda inv -- -e notify.send-stats --pipeline-id "$POST_VALIDATION_PARENT_ID"

@@ -705,7 +705,7 @@ func TestRun(t *testing.T) {
 		totalProfiles += len(job.profiles)
 	}
 	fmt.Println(totalProfiles)
-	// Default config has 24 profiles total (par-phone-home, checks, logs-and-metrics, intake-routing, database, synthetics, connectivity, forwarder_stats, csi-driver, agent-performance, service-discovery, runtime-started, runtime-running, hostname, rtloader, otlp, procmgr, gpu, cluster-agent, injector, ebpf, autodiscovery-discovery-probe, data-plane-preflight-mode, config-schema, troubleshooting).
+	// Default config has 25 profiles total (par-phone-home, checks, logs-and-metrics, intake-routing, database, synthetics, connectivity, forwarder_stats, csi-driver, agent-performance, service-discovery, runtime-started, runtime-running, hostname, rtloader, otlp, procmgr, gpu, cluster-agent, injector, ebpf, autodiscovery-discovery-probe, data-plane-preflight-mode, config-schema, troubleshooting).
 	// troubleshooting is scheduled like any other profile; it is skipped at
 	// collection time while its remote flag is off.
 	assert.Equal(t, 25, totalProfiles)
@@ -3085,10 +3085,7 @@ func TestHealthPlatformMetricsInChecksProfile(t *testing.T) {
 		metrics[metric.Name] = metric.PreserveTags
 	}
 	for name, tags := range map[string][]string{
-		"health_platform.issues_detected": {"issue_type", "severity"},
-		"health_platform.active_issues":   {"issue_type"},
-		"health_platform.reports_sent":    {"status", "error_type"},
-		"health_platform.issues_resolved": {"issue_type"},
+		"health_platform.active_issues": {"issue_type"},
 	} {
 		require.Contains(t, metrics, name)
 		assert.ElementsMatch(t, tags, metrics[name], name)
@@ -3100,8 +3097,11 @@ func TestHealthPlatformMetricsInChecksProfile(t *testing.T) {
 func TestDefaultProfilesExportHealthPlatformMetrics(t *testing.T) {
 	tel := makeTelMock(t)
 	tel.NewGauge("health_platform", "active_issues", []string{"issue_type"}, "").Set(2, "test_issue")
+	// Register the removed counters with nonzero values: the profile must still
+	// export only active_issues, so this fails if they are re-added to the profile.
 	tel.NewCounter("health_platform", "reports_sent", []string{"status", "error_type"}, "").Inc("error", "http_4xx")
 	tel.NewCounter("health_platform", "issues_resolved", []string{"issue_type"}, "").Inc("test_issue")
+	tel.NewCounter("health_platform", "issues_detected", []string{"issue_type", "severity"}, "").Inc("test_issue", "critical")
 
 	sender := &senderMock{}
 	runner := newRunnerMock()
@@ -3110,7 +3110,7 @@ func TestDefaultProfilesExportHealthPlatformMetrics(t *testing.T) {
 	a.start()
 	runner.(*runnerMock).run()
 
-	require.Len(t, sender.sentMetrics, 3)
+	require.Len(t, sender.sentMetrics, 1)
 	for _, payload := range sender.sentMetrics {
 		require.Len(t, payload.metrics, 1, payload.name)
 		metric := payload.metrics[0]
@@ -3118,11 +3118,6 @@ func TestDefaultProfilesExportHealthPlatformMetrics(t *testing.T) {
 		switch payload.name {
 		case "health_platform.active_issues":
 			assert.Equal(t, 2.0, metric.GetGauge().GetValue())
-		case "health_platform.reports_sent":
-			assert.Equal(t, 1.0, metric.GetCounter().GetValue())
-			labels = map[string]string{"status": "error", "error_type": "http_4xx", "emitter": "agent"}
-		case "health_platform.issues_resolved":
-			assert.Equal(t, 1.0, metric.GetCounter().GetValue())
 		default:
 			t.Fatalf("unexpected metric: %s", payload.name)
 		}
@@ -3160,13 +3155,15 @@ func TestInstrumentationControllerMetricsInClusterAgentProfile(t *testing.T) {
 
 	var profile *Profile
 	for _, candidate := range cfg.Profiles {
+		assert.NotEqual(t, "datadog-instrumentation", candidate.Name)
 		if candidate.Name == "cluster-agent" {
 			profile = candidate
-			break
 		}
 	}
 	require.NotNil(t, profile)
 	require.NotNil(t, profile.Metric)
+	require.NotNil(t, profile.Metric.Exclude.ZeroMetric)
+	assert.True(t, *profile.Metric.Exclude.ZeroMetric)
 
 	metrics := make(map[string][]string, len(profile.Metric.Metrics))
 	for _, metric := range profile.Metric.Metrics {
@@ -3174,7 +3171,8 @@ func TestInstrumentationControllerMetricsInClusterAgentProfile(t *testing.T) {
 	}
 
 	assert.Contains(t, metrics, "instrumentation_controller.resources")
-	assert.ElementsMatch(t, []string{"section", "status"}, metrics["instrumentation_controller.reconciliations"])
+	assert.ElementsMatch(t, []string{"section"}, metrics["instrumentation_controller.section_resources"])
+	assert.NotContains(t, metrics, "instrumentation_controller.reconciliations")
 }
 
 func TestAgentPerformanceProfilePreservesContainerTags(t *testing.T) {
