@@ -498,10 +498,19 @@ func matchYAMLKeyPrefixSuffix(prefix, suffix string, hints []string, repl []byte
 // jsonKeyChars matches any part of a JSON key
 const jsonKeyChars = `[^"\\]*`
 
-// jsonValue matches a JSON string, raw or escaped, a number or a boolean. Objects and arrays are left to the
-// replacers of their own keys. In an escaped string, an escaped quote is `\\\"`, an escaped backslash `\\\\`
-// and any other escape `\\n`, while `\"` ends the string.
-const jsonValue = `(?:"(?:[^"\\]|\\.)*"|\\"(?:[^"\\]|\\\\\\\\|\\\\\\"|\\\\[^"\\])*\\"|-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?|true|false)`
+// The JSON values matchJSONKey masks
+const (
+	jsonString = `"(?:[^"\\]|\\.)*"`
+	// A JSON string escaped inside a JSON string, ended by `\"`. Inside it, `\\\"` is a quote, `\\\\` a backslash and
+	// `\\n` another escape of the inner JSON, while `\n` or `\u0026` is an escape added by the outer JSON.
+	jsonEscapedString = `\\"(?:[^"\\]|\\\\\\\\|\\\\\\"|\\\\[^"\\]|\\[^"\\])*\\"`
+	jsonScalar        = `(?:` + jsonString + `|` + jsonEscapedString + `|-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?|true|false)`
+	jsonFlatArray     = `\[\s*(?:` + jsonScalar + `(?:\s*,\s*` + jsonScalar + `)*)?\s*\]`
+	jsonFlatObject    = `\{\s*(?:` + jsonScalar + `\s*:\s*` + jsonScalar + `(?:\s*,\s*` + jsonScalar + `\s*:\s*` + jsonScalar + `)*)?\s*\}`
+	// jsonValue is a scalar, or an array or object of scalars, masked as a whole like the rest of a YAML line. Nested
+	// arrays and objects are left to the replacers of their own keys.
+	jsonValue = `(?:` + jsonScalar + `|` + jsonFlatArray + `|` + jsonFlatObject + `)`
+)
 
 func matchJSONKey(key string, hints []string) Replacer {
 	return Replacer{

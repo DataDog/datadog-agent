@@ -889,6 +889,11 @@ func TestJSONKeys(t *testing.T) {
 		{"value another rule would rewrite", `{"value":"{\"token_id\":\"abc,0123456789abcdef0123456789abcdef\"}"}`, `{"value":"{\"token_id\":\"********\"}"}`},
 		{"bearer token under a key", `{"Authorization":"Bearer abc","host":"h"}`, `{"Authorization":"********","host":"h"}`},
 		{"nested object is left to its keys", `{"vault_session":{"vault_secret_id":"s3cret"}}`, `{"vault_session":{"vault_secret_id":"********"}}`},
+		{"array", `{"community_string":["private-community","other"],"host":"h"}`, `{"community_string":"********","host":"h"}`},
+		{"empty array", `{"password":[]}`, `{"password":"********"}`},
+		{"flat object", `{"client_secret":{"value":"s3cret","version":2},"host":"h"}`, `{"client_secret":"********","host":"h"}`},
+		{"escaped array", `{"value":"{\"community_string\":[\"private-community\",1]}"}`, `{"value":"{\"community_string\":\"********\"}"}`},
+		{"nested object with an escaped quote in a string", `{"community_string":{"inner":{"k":"v"},"note":"a\",\"b"},"host":"h"}`, `{"community_string":{"inner":{"k":"v"},"note":"a\",\"b"},"host":"h"}`},
 		{"word in a value", `{"msg":"password reset for token holders"}`, `{"msg":"password reset for token holders"}`},
 		{"key that only starts like a rule", `{"tokens":"visible","secretary":"visible"}`, `{"tokens":"visible","secretary":"visible"}`},
 		{"no value", `{"token":null}`, `{"token":null}`},
@@ -903,6 +908,18 @@ func TestJSONKeys(t *testing.T) {
 				assert.True(t, json.Valid([]byte(cleaned)), "the JSON is no longer valid: %s", cleaned)
 			}
 		})
+	}
+}
+
+func TestJSONKeysEscapedByTheOuterJSON(t *testing.T) {
+	// JSON written by hand, then embedded by json.Marshal, which escapes some characters with one backslash
+	for _, secret := range []string{"S3CR3T&1", "S3CR3T<2>", "S3CR3T\t3", "S3CR3T\n4"} {
+		outer, err := json.Marshal(map[string]string{"DD_SECRET_BACKEND_CONFIG": `{"vault_secret_id":"` + secret + `","host":"h"}`})
+		require.NoError(t, err)
+		cleaned := ScrubLine(string(outer))
+		assert.NotContains(t, cleaned, "S3CR3T", "in %s", outer)
+		assert.Contains(t, cleaned, `\"vault_secret_id\":\"********\",\"host\":\"h\"`)
+		assert.True(t, json.Valid([]byte(cleaned)), cleaned)
 	}
 }
 
