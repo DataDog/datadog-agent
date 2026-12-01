@@ -157,9 +157,13 @@ something you didn't mean to. Choose from what the run has to exercise:
 
 | The change under test | Agent build |
 |---|---|
-| Only test code (`test/new-e2e/`, `test/e2e-framework/`) | A pinned existing build: `--pipeline-id <id>` or `-c ddagent:version=<release>` |
+| Only test code (`test/new-e2e/`, `test/e2e-framework/`) | A pinned existing build: `--pipeline-id <id>`, or `-c ddagent:version=<release>` with `E2E_PIPELINE_ID=""` |
 | Agent code a pipeline of a pushed commit has packaged | That pipeline: `--pipeline-id <id>` |
 | Agent code no pipeline has packaged | A local package, if the suite can install one: follow `references/local-package.md` before building. If it can't, say why and offer the branch's pipeline once pushed |
+
+Blank `E2E_PIPELINE_ID` whenever the build isn't a pipeline. Otherwise the task still looks for one
+and logs what it found: the version or local package still wins, but the log reads as if a pipeline
+was tested.
 
 ### 4b — Confirm before provisioning
 
@@ -173,6 +177,7 @@ About to run — <target> [--run <regex>]
 - Command:     <exact command>
 - Provisions:  <VM / cluster / containers> in <account>
 - Agent build: pipeline <id> | local package <file> | latest nightly | <version>
+- Test edits:  none | <file>: <temporary change>, reverted after the run
 - Duration:    ~<minutes>
 - Stack:       destroyed afterwards | kept (--keep-stack)
 Go ahead?
@@ -201,7 +206,8 @@ On 3A:
   the checkout and runs in it. Container paths of your own don't survive, because on Windows Git
   Bash rewrites them before they reach the container.
 
-Start it with `run_in_background: true`; these outlast a foreground Bash call. The first run in a fresh
+Start it as a background process whose output you can read later (in Claude Code,
+`run_in_background: true`): runs outlast a foreground command. The first run in a fresh
 env is much the slowest — the test binary compiles from a cold cache before any infrastructure is
 touched, so several minutes of silence is normal.
 
@@ -224,7 +230,8 @@ read missing results as a hang. The "Monitoring a local run" section of
 ```
 ### E2E run — <target> [--run <regex>]
 - Where:       dev env `e2e-run` | host | workspace
-- Agent build: pipeline <id> | local package <file> | latest nightly | <version>
+- Agent build: pipeline <id> | local package <file> | latest nightly | <version> | not installed
+- Test edits:  none | <file> — reverted
 - Command:     <exact command as executed>
 - Result:      PASS | FAIL | SETUP FAILURE (failed before any test ran)
 - Duration:    <mm:ss>
@@ -235,10 +242,17 @@ read missing results as a hang. The "Monitoring a local run" section of
 - Next step:   <the single most useful action>
 ```
 
-Fill in `Agent build` from the run log, not from what you intended to install: `Using pipeline <id>`
-or `Auto-detected pipeline <id> for commit <sha>` for a pipeline, `No pipeline with passing
-packaging and deploy_packages stages found` for the nightly, and `Found local package to install
-<path>` for a local package.
+Fill in `Agent build` the way the framework picks it, first match wins, and don't infer it from the
+pipeline lines alone: the task's pipeline lookup runs, and logs its result, even when a version or a
+local package decides what gets installed.
+
+1. `-c ddagent:version=<release>` was passed: that version.
+2. The log has `Found local package to install <path>`: that package.
+3. The log has `Using pipeline <id>` or `Auto-detected pipeline <id> for commit <sha>`: that pipeline.
+4. Otherwise: the latest nightly.
+
+A version or pipeline the suite sets in code (`agentparams.WithVersion`, `WithPipeline`) overrides all
+four; read the suite if it might. If the run failed before installing anything, write `not installed`.
 
 For a `SETUP FAILURE`, take the symptom to `references/troubleshooting.md` rather than reporting raw
 stderr, and report the cause and its remedy, for example:

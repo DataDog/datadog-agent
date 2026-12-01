@@ -63,7 +63,17 @@ found ... with architecture x86_64 or amd64`. `--configparams ddinfra:osDescript
 To run on a matching host, add `ec2.WithEC2InstanceOptions(ec2.WithOSArch(<descriptor>,
 e2eos.ARM64Arch))` to every provisioner call in the suite, including each `UpdateEnv`, which
 starts again from the defaults. That's an edit to test code: show the user the exact change and
-ask before making it, keep it out of commits, and revert it after the run.
+ask before making it, list it under `Test edits` in the confirmation, and keep it out of commits.
+
+Revert only your own change afterwards, even when the run failed or was interrupted, since the user
+may have edits of their own in the same file:
+
+1. Before editing, save the current diff of every file you are about to change, one baseline per
+   file: `git diff -- <file> > "/tmp/before-$(basename <file>).diff"` (empty when the user has no
+   changes there).
+2. After the run, undo exactly the lines you changed, with the same edits in reverse.
+3. Check that each file's `git diff -- <file>` matches its saved baseline. Don't `git checkout` or
+   `git restore` the files: that would also discard the user's changes.
 
 ## Confirm it was installed
 
@@ -93,17 +103,18 @@ Put the package file in the report's `Agent build` line.
    <checkout>/bin/e2e-pkg/pkg/datadog-agent_7.87.0~devel.git.1095.9ee0578-1_arm64.deb` per
    provisioning (the task makes the path absolute, `/repos/datadog-agent/...` in a dev env), and
    `apt-install-./datadog-agent_..._arm64.deb` commands. A run without them installed something else.
-6. Report it, then revert the OS pin and check that nothing is left in the test tree
-   (`git diff --stat test/new-e2e` prints nothing):
+6. Revert the OS pin, check that the suite's diff is back to what it was before the edit (see
+   "Match the host to the package"), then report it:
 
    ```
    ### E2E run — ./tests/agent-subcommands/status --run '^TestLinuxStatusSuite$'
    - Where:       workspace
    - Agent build: local package datadog-agent_7.87.0~devel.git.1095.9ee0578-1_arm64.deb (Bazel)
+   - Test edits:  status_nix_test.go — Debian 12 arm64 host pin, reverted
    - Command:     E2E_PIPELINE_ID="" dda inv -- new-e2e-tests.run --targets=./tests/agent-subcommands/status --run='^TestLinuxStatusSuite$' --local-package=bin/e2e-pkg
    - Result:      PASS (5/5 subtests)
    - Duration:    09:11
    - Stack:       e2elocal-<you>-e2e-linuxstatussuite-<hash> — destroyed
    - Diagnostics: ~/e2e-output/latest
-   - Next step:   revert the Debian 12 arm64 pin in status_nix_test.go; the suite's CI job still has to pass
+   - Next step:   the suite's CI job still has to pass
    ```
