@@ -130,10 +130,17 @@ schedule:
   period: 900         # 15m between collections
 ```
 
-> **Don't default silently — confirm with the requester** (see step 1). Omitting `schedule`
-> inherits the profile's cadence (default `period: 900`). Only set an explicit block once the
-> requester has confirmed a special cadence is actually wanted; a custom cadence usually means
-> a new profile rather than changing an existing one everyone else rides on.
+> **Don't default silently — confirm with the requester** (see step 1). Cadence depends on
+> where the metric lands:
+> - **New profile, `schedule` omitted** → the built-in defaults above (`start_after: 30`,
+>   `iterations: 0`, `period: 900`). A partial block is filled per field (`start_after: 0` →
+>   30, `period: 0` → 900).
+> - **Added to an existing profile** → it rides *that profile's* configured schedule, which is
+>   not necessarily the default — check the profile before assuming the cadence.
+>
+> Only set an explicit block once the requester has confirmed a special cadence is actually
+> wanted; a custom cadence usually means a new profile rather than changing an existing one
+> everyone else rides on.
 
 > ⚠️ **Collecting a new metric from customers requires an agent release.** `defaultProfiles.yaml`
 > is compiled into the agent binary (`//go:embed`). Editing it does **not** change what
@@ -200,7 +207,8 @@ a.start()
 r.(*runnerMock).run()
 
 // preserve_tags: [] → one aggregated series, emitter-only
-assert.Equal(t, 1, len(s.sentMetrics))
+require.Len(t, s.sentMetrics, 1)
+require.Len(t, s.sentMetrics[0].metrics, 1)
 m := s.sentMetrics[0].metrics[0]
 assert.Equal(t, float64(30), m.Counter.GetValue())
 assert.Equal(t, map[string]string{"emitter": "agent"}, metricLabels(m))
@@ -255,7 +263,10 @@ Fill the card **description** with both of these:
 2. Validated the metric's `utility`, `value`, and `semantics` against the use cases.
 3. Completed the specification table (below).
 4. Linked the `datadog-agent` PR(s) that add the metric.
-5. Verified the metric shows up in the COAT org (<https://ddcoat.datadoghq.com/>).
+5. *(post-deploy follow-up)* Verified the metric shows up in the COAT org
+   (<https://ddcoat.datadoghq.com/>). This can't be done before merge — a built agent has to
+   ship and report first, so it's the gate for the final `Metric Submitted` column, not the
+   pre-draft check. Items 1–4 are what must be done before taking the PR out of draft.
 
 **2. Specification table** — grouped as:
 - **Payload:** reconfirmed date, registered name, description, type (gauge/counter/…), tag
