@@ -30,6 +30,11 @@ namespace Datadog.CustomActions
 
     public class ProcessUserCustomActions
     {
+        /// <summary>
+        /// Set by ReadInstallState to the DDAGENTUSER_NAME value it loaded from the registry.
+        /// </summary>
+        public const string AgentUserNameFromRegistryProperty = "DDAGENTUSER_NAME_FROM_REGISTRY";
+
         private readonly ISession _session;
         private readonly INativeMethods _nativeMethods;
         private readonly IServiceController _serviceController;
@@ -275,6 +280,80 @@ namespace Datadog.CustomActions
         }
 
         /// <summary>
+        /// Returns the SID for the SCM names of the built-in service accounts, which LookupAccountName does not resolve.
+        /// </summary>
+        private static SecurityIdentifier ServiceAccountAliasSid(string serviceAccount)
+        {
+            switch (serviceAccount?.ToLowerInvariant())
+            {
+                case "localsystem":
+                    return new SecurityIdentifier(WellKnownSidType.LocalSystemSid, null);
+                case "localservice":
+                case "nt authority\\localservice":
+                    return new SecurityIdentifier(WellKnownSidType.LocalServiceSid, null);
+                case "networkservice":
+                case "nt authority\\networkservice":
+                    return new SecurityIdentifier(WellKnownSidType.NetworkServiceSid, null);
+                default:
+                    return null;
+            }
+        }
+
+        /// <summary>
+        /// Throws an exception if the account name was taken from the registry and is not the account
+        /// the Datadog Agent service runs as.
+        /// </summary>
+        /// <remarks>
+        /// On upgrade the installer reuses the stored account name when DDAGENTUSER_NAME is not provided,
+        /// then reconfigures the services and, for local accounts, resets the password of that account.
+        /// The service configuration is the authoritative record of the current Agent account.
+        /// </remarks>
+        private void TestStoredAgentUserMatchesServiceAccount(SecurityIdentifier agentUser)
+        {
+            var ddAgentUserName = _session.Property("DDAGENTUSER_NAME");
+            var storedName = _session.Property(AgentUserNameFromRegistryProperty);
+            if (string.IsNullOrEmpty(storedName) ||
+                !string.Equals(storedName, ddAgentUserName, StringComparison.OrdinalIgnoreCase))
+            {
+                return;
+            }
+
+            var service = _serviceController.Find(Constants.AgentServiceName);
+            if (service == null)
+            {
+                return;
+            }
+
+            var serviceAccount = service.StartName;
+            var serviceSid = ServiceAccountAliasSid(serviceAccount);
+            if (serviceSid == null && !string.IsNullOrEmpty(serviceAccount))
+            {
+                LookupAccountWithExtendedDomainSyntax(serviceAccount, out _, out _, out serviceSid, out _);
+            }
+
+            _session.Log($"{Constants.AgentServiceName} runs as {serviceAccount} ({serviceSid})");
+            if (agentUser != null && agentUser.Equals(serviceSid))
+            {
+                return;
+            }
+
+            if (agentUser == null && serviceSid == null && !string.IsNullOrEmpty(serviceAccount))
+            {
+                // Both deleted: recreate the stored account only if the service is configured with it.
+                ParseUserName(ddAgentUserName, out var storedUser, out var storedDomain);
+                ParseUserName(serviceAccount, out var serviceUser, out var serviceDomain);
+                if (string.Equals(storedUser, serviceUser, StringComparison.OrdinalIgnoreCase) &&
+                    string.Equals(storedDomain, serviceDomain, StringComparison.OrdinalIgnoreCase))
+                {
+                    return;
+                }
+            }
+
+            throw new InvalidAgentUserConfigurationException(
+                $"The account {ddAgentUserName} stored by the previous installation is not the account the Datadog Agent service runs as ({serviceAccount}). Please provide the Agent account with DDAGENTUSER_NAME.");
+        }
+
+        /// <summary>
         /// Throws an exception if the password is required but not provided.
         /// </summary>
         private void TestIfPasswordIsRequiredAndProvidedForExistingAccount(string ddAgentUserName, string ddAgentUserPassword,
@@ -491,6 +570,8 @@ namespace Datadog.CustomActions
                         isDomainAccount = true;
                     }
                 }
+
+                TestStoredAgentUserMatchesServiceAccount(userFound ? securityIdentifier : null);
 
                 if (string.IsNullOrEmpty(userName))
                 {

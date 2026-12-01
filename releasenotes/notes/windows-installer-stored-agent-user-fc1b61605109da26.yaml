@@ -1,0 +1,8 @@
+---
+fixes:
+  - |
+    On Windows, an upgrade or repair run without ``DDAGENTUSER_NAME`` now stops
+    with an error when the Agent account recorded by the previous installation
+    is not the account the Datadog Agent service runs as. Previously the
+    installer switched the services to the recorded account and reset its
+    password. Provide ``DDAGENTUSER_NAME`` to choose the account explicitly.
