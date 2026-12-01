@@ -558,7 +558,7 @@ func (p *Profile) GetTags() []string {
 }
 
 // GetDumpTags returns the tags sent with a dump of the profile: the tags of each version
-// context, each distinct tag once.
+// context and the host of the profile, each distinct tag once.
 func (p *Profile) GetDumpTags() []string {
 	p.Lock()
 	defer p.Unlock()
@@ -570,6 +570,10 @@ func (p *Profile) getDumpTags() []string {
 	var tags []string
 	for _, ctx := range p.getTimeOrderedVersionContexts() {
 		tags = appendMissingTags(tags, ctx.Tags)
+	}
+	// the host is also a tag of the profile, as it is for the profiles of the legacy manager
+	if p.Header.Host != "" {
+		tags = appendMissingTags(tags, []string{"host:" + p.Header.Host})
 	}
 	return tags
 }

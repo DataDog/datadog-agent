@@ -1435,19 +1435,22 @@ func TestManagerV2_cleanupPendingProfiles(t *testing.T) {
 	})
 }
 
-// hostCapturingDumpHandler records the host of the JSON headers of the profiles sent to the remote storage
+// hostCapturingDumpHandler records the host and the dump tags of the JSON headers of the profiles sent to the remote storage
 type hostCapturingDumpHandler struct {
-	hosts []string
+	hosts  []string
+	ddTags []string
 }
 
 func (h *hostCapturingDumpHandler) HandleActivityDump(_ string, _ string, header []byte, _ []byte) error {
 	var decoded struct {
-		Host string `json:"host"`
+		Host   string `json:"host"`
+		DDTags string `json:"ddtags"`
 	}
 	if err := json.Unmarshal(header, &decoded); err != nil {
 		return err
 	}
 	h.hosts = append(h.hosts, decoded.Host)
+	h.ddTags = append(h.ddTags, decoded.DDTags)
 	return nil
 }
 
@@ -1482,6 +1485,7 @@ func TestManagerV2_hostSurvivesReload(t *testing.T) {
 		require.NoError(t, m.persistProfile(p))
 		require.Len(t, handler.hosts, sentBefore+1, "persisting the profile should forward it to the remote storage")
 		assert.Equal(t, hostname, handler.hosts[sentBefore])
+		assert.Contains(t, handler.ddTags[sentBefore], "host:"+hostname, "the host should be a tag of the profile")
 		assert.Equal(t, hostname, p.Header.Host)
 
 		encoded, err := p.Encode(config.Protobuf)
