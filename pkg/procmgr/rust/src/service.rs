@@ -42,8 +42,9 @@ use crate::platform;
 use crate::uuid_gen::V4UuidGenerator;
 
 const SERVICE_NAME: &str = "dd-procmgr-service";
-/// SCM wait hint for one link (`stop_timeout` default 90s plus 10s). Longer chains
-/// can exceed it. Advisory only (WINA-180). Shutdown has its own timeouts.
+/// SCM wait hint. Covers one default link (90s stop_timeout plus the 10s
+/// force-kill wait) with margin. Longer chains can exceed it. Advisory only
+/// (WINA-180). Shutdown has its own timeouts.
 const SCM_STOP_WAIT_HINT: Duration = Duration::from_secs(180);
 const EXIT_GATE: Duration = Duration::from_secs(5);
 
