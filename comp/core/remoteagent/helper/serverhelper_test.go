@@ -29,9 +29,11 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/grpc"
+	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/credentials"
 	"google.golang.org/grpc/examples/features/proto/echo"
 	"google.golang.org/grpc/metadata"
+	"google.golang.org/grpc/status"
 	"google.golang.org/grpc/test/bufconn"
 
 	ipc "github.com/DataDog/datadog-agent/comp/core/ipc/def"
@@ -271,17 +273,15 @@ func TestClientCertIsRequired(t *testing.T) {
 	noCertConfig.Certificates = nil
 
 	// TLS client config that presents a certificate the IPC CA does not trust.
+	// GetClientCertificate is used instead of Certificates because the TLS client
+	// skips entries of Certificates that do not match the server's advertised CA
+	// list — with Certificates the foreign certificate would be silently dropped
+	// and this case would degenerate into the missing-certificate one.
+	foreignCert := generateSelfSignedCert(t)
 	foreignCertConfig := ipcComp.GetTLSClientConfig()
-	foreignCertConfig.Certificates = []tls.Certificate{generateSelfSignedCert(t)}
-
-	// assertHandshakeRejection asserts that the RPC never succeeds: connections
-	// rejected during the TLS handshake surface as transport or deadline errors whose
-	// exact shape varies with the race between the TLS alert and the connection
-	// reset, so the assertion is deliberately on failure alone. The paired
-	// "client with certificate succeeds" subtest is the liveness control that
-	// distinguishes a handshake rejection from an unreachable server.
-	assertHandshakeRejection := func(c *assert.CollectT, err error) {
-		require.Error(c, err)
+	foreignCertConfig.Certificates = nil
+	foreignCertConfig.GetClientCertificate = func(*tls.CertificateRequestInfo) (*tls.Certificate, error) {
+		return &foreignCert, nil
 	}
 
 	newClient := func(tlsConfig *tls.Config, token string) (pbcore.StatusProviderClient, *grpc.ClientConn) {
@@ -294,31 +294,52 @@ func TestClientCertIsRequired(t *testing.T) {
 		return pbcore.NewStatusProviderClient(conn), conn
 	}
 
+	// Wait for the server to accept a fully authenticated RPC before the negative
+	// cases, so that their failures are attributable to the TLS handshake and not to
+	// a startup race: once this control RPC succeeds, any refusal happens at the
+	// handshake and the RPC never reaches the application layer.
+	readyClient, readyConn := newClient(ipcComp.GetTLSClientConfig(), ipcComp.GetAuthToken())
+	defer readyConn.Close()
+	require.EventuallyWithT(t, func(c *assert.CollectT) {
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		defer cancel()
+
+		resp, err := readyClient.GetStatusDetails(ctx, &pbcore.GetStatusDetailsRequest{}, grpc.WaitForReady(true))
+		require.NoError(c, err)
+		assert.NotNil(c, resp)
+	}, 5*time.Second, 100*time.Millisecond)
+
+	// rejectAtHandshake asserts that the RPC fails on the transport: the control
+	// RPC above proved the server is up, so the connection can only be refused at
+	// the TLS handshake, and the error can never be Unauthenticated — that code is
+	// produced by the application layer, which the rejected connection never
+	// reaches. The exact error shape varies with the race between the TLS alert and
+	// the connection reset, so only failure and its level are asserted, on several
+	// attempts to rule out a one-off transient error.
+	rejectAtHandshake := func(t *testing.T, client pbcore.StatusProviderClient) {
+		t.Helper()
+		for range 3 {
+			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+			_, err := client.GetStatusDetails(ctx, &pbcore.GetStatusDetailsRequest{})
+			cancel()
+			require.Error(t, err)
+			assert.NotEqual(t, codes.Unauthenticated, status.Code(err), "handshake rejections never reach the application layer: %v", err)
+		}
+	}
+
 	t.Run("client without certificate is rejected", func(t *testing.T) {
 		// Send the valid auth token to prove it no longer authenticates by itself.
 		client, conn := newClient(noCertConfig, ipcComp.GetAuthToken())
 		defer conn.Close()
 
-		require.EventuallyWithT(t, func(c *assert.CollectT) {
-			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-			defer cancel()
-
-			_, err := client.GetStatusDetails(ctx, &pbcore.GetStatusDetailsRequest{})
-			assertHandshakeRejection(c, err)
-		}, 5*time.Second, 100*time.Millisecond)
+		rejectAtHandshake(t, client)
 	})
 
 	t.Run("client with untrusted certificate is rejected", func(t *testing.T) {
 		client, conn := newClient(foreignCertConfig, ipcComp.GetAuthToken())
 		defer conn.Close()
 
-		require.EventuallyWithT(t, func(c *assert.CollectT) {
-			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-			defer cancel()
-
-			_, err := client.GetStatusDetails(ctx, &pbcore.GetStatusDetailsRequest{})
-			assertHandshakeRejection(c, err)
-		}, 5*time.Second, 100*time.Millisecond)
+		rejectAtHandshake(t, client)
 	})
 
 	t.Run("client with certificate succeeds regardless of token", func(t *testing.T) {
@@ -355,10 +376,13 @@ func generateSelfSignedCert(t *testing.T) tls.Certificate {
 	}
 	der, err := x509.CreateCertificate(crypto_rand.Reader, template, template, &key.PublicKey, key)
 	require.NoError(t, err)
+	leaf, err := x509.ParseCertificate(der)
+	require.NoError(t, err)
 
 	return tls.Certificate{
 		Certificate: [][]byte{der},
 		PrivateKey:  key,
+		Leaf:        leaf,
 	}
 }
 
@@ -466,25 +490,8 @@ func TestCommandProviderStreamAuthSessionAndFrames(t *testing.T) {
 		return pbcore.NewRemoteCommandProviderClient(conn), conn
 	}
 
-	t.Run("rejects client without certificate", func(t *testing.T) {
-		// TLS config that trusts the server but presents no client certificate; the
-		// valid auth token proves it no longer authenticates by itself.
-		noCertConfig := ipcComp.GetTLSClientConfig()
-		noCertConfig.Certificates = nil
-		conn, err := grpc.NewClient(server.listener.Addr().String(), grpc.WithTransportCredentials(credentials.NewTLS(noCertConfig)), grpc.WithPerRPCCredentials(grpcutil.NewBearerTokenAuth(ipcComp.GetAuthToken())))
-		require.NoError(t, err)
-		defer conn.Close()
-		client := pbcore.NewRemoteCommandProviderClient(conn)
-		stream, err := client.ExecuteCommand(context.Background(), &pbcore.ExecuteCommandRequest{})
-		if err == nil {
-			// The handshake failure can surface either on the initial call or on Recv.
-			_, err = stream.Recv()
-		}
-		// Exact error shape varies (TLS alert vs connection reset); the positive path
-		// below proves the server is alive, so any error here is a handshake rejection.
-		require.Error(t, err)
-	})
-
+	// Wait for the server to be registered and serving a valid client first, so the
+	// rejection below can only come from the TLS handshake and not a startup race.
 	client, conn := newClient(ipcComp.GetAuthToken())
 	defer conn.Close()
 
@@ -499,6 +506,27 @@ func TestCommandProviderStreamAuthSessionAndFrames(t *testing.T) {
 		}
 		return len(header.Get("session_id")) == 1 && header.Get("session_id")[0] == "stream-session"
 	}, 5*time.Second, 50*time.Millisecond)
+
+	t.Run("rejects client without certificate", func(t *testing.T) {
+		// TLS config that trusts the server but presents no client certificate; the
+		// valid auth token proves it no longer authenticates by itself. The positive
+		// path above proved the server is live, so the failure can only be the
+		// handshake rejecting the client.
+		noCertConfig := ipcComp.GetTLSClientConfig()
+		noCertConfig.Certificates = nil
+		conn, err := grpc.NewClient(server.listener.Addr().String(), grpc.WithTransportCredentials(credentials.NewTLS(noCertConfig)), grpc.WithPerRPCCredentials(grpcutil.NewBearerTokenAuth(ipcComp.GetAuthToken())))
+		require.NoError(t, err)
+		defer conn.Close()
+		client := pbcore.NewRemoteCommandProviderClient(conn)
+		stream, err := client.ExecuteCommand(context.Background(), &pbcore.ExecuteCommandRequest{})
+		if err == nil {
+			// The handshake failure can surface either on the initial call or on Recv.
+			_, err = stream.Recv()
+		}
+		// Exact error shape varies (TLS alert vs connection reset).
+		require.Error(t, err)
+		require.NotEqual(t, codes.Unauthenticated, status.Code(err), "handshake rejections never reach the application layer: %v", err)
+	})
 
 	stream, err := client.ExecuteCommand(context.Background(), &pbcore.ExecuteCommandRequest{})
 	require.NoError(t, err)
