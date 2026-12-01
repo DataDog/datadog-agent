@@ -135,15 +135,6 @@ schedule:
 > requester has confirmed a special cadence is actually wanted; a custom cadence usually means
 > a new profile rather than changing an existing one everyone else rides on.
 
-### 5. remote_flag (optional)
-`remote_flag: troubleshooting_coat_bundle` gates the profile behind that Remote Config flag;
-it's only collected while the flag is enabled (off by default).
-
-> ⚠️ **`troubleshooting_coat_bundle` is currently the only accepted value.** Any other name
-> fails config validation, and that failure doesn't just skip one profile — it aborts parsing
-> and leaves COAT **disabled entirely**. Adding a new flag is not a YAML-only change: register
-> it in `impl/remoteflag.go` and wire its subscriber/handler first.
-
 > ⚠️ **Collecting a new metric from customers requires an agent release.** `defaultProfiles.yaml`
 > is compiled into the agent binary (`//go:embed`). Editing it does **not** change what
 > already-deployed agents collect — customer telemetry only flows once a release with the change
@@ -156,7 +147,7 @@ it's only collected while the flag is enabled (off by default).
 ## Adding an event (not a metric)
 Events go through `Component.SendEvent(eventType string, eventPayload []byte) error` (see
 `def/component.go`). The call marshals the already-encoded `[]byte` payload into a JSON object
-and flushes **synchronously** — events do not honor profile `schedule` or `remote_flag`. The
+and flushes **synchronously** — events do not honor the profile `schedule`. The
 event type is defined by an `events[]` entry under a profile in `defaultProfiles.yaml` (each
 entry sets `name` / `request_type` / `payload_key` / `message`); `impl/config.go` only defines
 and compiles that schema, it is not a separate registration table.
