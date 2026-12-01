@@ -39,6 +39,8 @@ entrypoints_dirname = select({
     "//conditions:default": "bin",
 })
 
+no_dependency_wheels_error = "No integration dependency lockfile repo is configured for this target platform."
+
 install_wheels(
     name = "integrations",
     srcs = [
@@ -52,7 +54,17 @@ install_wheels(
             "//:macos_arm64": ["@integration_dependency_wheels_macos_aarch64//:dependency_wheels"],
             "//:windows_x86_64": ["@integration_dependency_wheels_windows_x86_64//:dependency_wheels"],
         },
-        no_match_error = "No integration dependency lockfile repo is configured for this target platform.",
+        no_match_error = no_dependency_wheels_error,
+    ),
+    duplicates = select(
+        {
+            "//:linux_x86_64": "@integration_dependency_wheels_linux_x86_64//:duplicate_libs.json",
+            "//:linux_arm64": "@integration_dependency_wheels_linux_aarch64//:duplicate_libs.json",
+            "//:macos_x86_64": "@integration_dependency_wheels_macos_x86_64//:duplicate_libs.json",
+            "//:macos_arm64": "@integration_dependency_wheels_macos_aarch64//:duplicate_libs.json",
+            "//:windows_x86_64": "@integration_dependency_wheels_windows_x86_64//:duplicate_libs.json",
+        },
+        no_match_error = no_dependency_wheels_error,
     ),
     entrypoints_dirname = entrypoints_dirname,
     script_interpreter_relative_path = embedded_dir + select({
@@ -83,7 +95,7 @@ filegroup(
 )
 
 pkg_files(
-    name = "integrations_runtime_files",
+    name = "integrations_runtime_tree_files",
     srcs = [":integrations_runtime_stripped"],
     attributes = pkg_attributes(
         mode = "0644",
@@ -93,6 +105,31 @@ pkg_files(
     renames = {
         ":integrations_runtime_stripped": REMOVE_BASE_DIRECTORY,
     },
+    tags = ["manual"],
+)
+
+pkg_filegroup(
+    name = "duplicate_lib_links",
+    srcs = select(
+        {
+            "//:linux_x86_64": ["@integration_dependency_wheels_linux_x86_64//:duplicate_lib_links"],
+            "//:linux_arm64": ["@integration_dependency_wheels_linux_aarch64//:duplicate_lib_links"],
+            "//:macos_x86_64": ["@integration_dependency_wheels_macos_x86_64//:duplicate_lib_links"],
+            "//:macos_arm64": ["@integration_dependency_wheels_macos_aarch64//:duplicate_lib_links"],
+            "//:windows_x86_64": ["@integration_dependency_wheels_windows_x86_64//:duplicate_lib_links"],
+        },
+        no_match_error = no_dependency_wheels_error,
+    ),
+    prefix = embedded_dir,
+    tags = ["manual"],
+)
+
+pkg_filegroup(
+    name = "integrations_runtime_files",
+    srcs = [
+        ":duplicate_lib_links",
+        ":integrations_runtime_tree_files",
+    ],
     tags = ["manual"],
     visibility = ["//packages:__subpackages__"],
 )
