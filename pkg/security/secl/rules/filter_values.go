@@ -36,17 +36,19 @@ type FilterValue struct {
 	Approver Approver `json:"-"`
 }
 
-// MarshalJSON returns the JSON encoding of the filter value, with the test of
-// its approver
+// MarshalJSON returns the JSON encoding of the filter value, with the test and
+// the weight of its approver. Approvers are as selective as the lowest weight
+// of them, the higher the more selective, and the fewer for the same weight.
 func (fv FilterValue) MarshalJSON() ([]byte, error) {
 	type filterValue FilterValue
 	value := struct {
 		filterValue
-		Test *ApproverTest `json:"test,omitempty"`
+		Test   *ApproverTest `json:"test,omitempty"`
+		Weight *int          `json:"weight,omitempty"`
 	}{filterValue: filterValue(fv)}
 	if fv.Approver != nil {
-		test := fv.Approver.Report()
-		value.Test = &test
+		test, weight := fv.Approver.Report(), fv.Approver.Weight()
+		value.Test, value.Weight = &test, &weight
 	}
 	return json.Marshal(value)
 }

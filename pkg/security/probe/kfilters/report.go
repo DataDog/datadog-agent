@@ -27,6 +27,7 @@ type KFilterSource struct {
 	Field  eval.Field         `json:"field"`
 	Value  interface{}        `json:"value"`
 	Test   rules.ApproverTest `json:"test"`
+	Weight int                `json:"weight"`
 }
 
 // KFilterReport describes a kernel filter of an event type

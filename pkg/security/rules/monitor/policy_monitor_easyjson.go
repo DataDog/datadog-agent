@@ -1171,6 +1171,12 @@ func easyjson6151911dDecodeGithubComDataDogDatadogAgentPkgSecurityProbeKfilters4
 			}
 		case "test":
 			easyjson6151911dDecodeGithubComDataDogDatadogAgentPkgSecuritySeclRules4(in, &out.Test)
+		case "weight":
+			if in.IsNull() {
+				in.Skip()
+			} else {
+				out.Weight = int(in.Int())
+			}
 		default:
 			in.SkipRecursive()
 		}
@@ -1210,6 +1216,11 @@ func easyjson6151911dEncodeGithubComDataDogDatadogAgentPkgSecurityProbeKfilters4
 		const prefix string = ",\"test\":"
 		out.RawString(prefix)
 		easyjson6151911dEncodeGithubComDataDogDatadogAgentPkgSecuritySeclRules3(out, in.Test)
+	}
+	{
+		const prefix string = ",\"weight\":"
+		out.RawString(prefix)
+		out.Int(int(in.Weight))
 	}
 	out.RawByte('}')
 }
