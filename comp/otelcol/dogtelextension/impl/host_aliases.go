@@ -115,6 +115,7 @@ type hostAliasesSender struct {
 	agentOnNode string        // name of the core Agent pod last seen on this node
 	podsWaits   int           // consecutive checks without any pod of this node
 	noAliases   bool          // whether the last collection found no alias to send
+	noHostname  bool          // whether the last collection found no hostname
 
 	cancel  context.CancelFunc
 	done    chan struct{}
@@ -240,6 +241,28 @@ func (s *hostAliasesSender) run(ctx context.Context) {
 // collect sends the payload if it should, and returns the delay until the
 // next collection.
 func (s *hostAliasesSender) collect(ctx context.Context) time.Duration {
+	sendCtx, cancel := context.WithTimeout(ctx, hostAliasesTimeout)
+	defer cancel()
+	hostname, err := s.hostname.Get(sendCtx)
+	if err != nil {
+		// No warning when Shutdown interrupted the collection.
+		if ctx.Err() == nil {
+			s.log.Warnf("Unable to send host aliases: %s", err)
+		}
+		return s.nextInterval()
+	}
+	// Checked before the pods, which sidecars may not see.
+	if hostname == "" {
+		// No host to tie aliases to, as in sidecar mode (e.g. Fargate), where
+		// the otel-agent's telemetry has no hostname either.
+		if !s.noHostname {
+			s.log.Info("Not sending host aliases: the otel-agent has no hostname, as in sidecar mode")
+		}
+		s.noHostname = true
+		return s.nextInterval()
+	}
+	s.noHostname = false
+
 	if s.isKubernetes() {
 		pods := s.listPods()
 		// The otel-agent runs in a pod of this node, so until workloadmeta
@@ -270,25 +293,14 @@ func (s *hostAliasesSender) collect(ctx context.Context) time.Duration {
 		}
 	}
 
-	sendCtx, cancel := context.WithTimeout(ctx, hostAliasesTimeout)
-	defer cancel()
 	// No warning when Shutdown interrupted the collection.
-	if err := s.send(sendCtx); err != nil && ctx.Err() == nil {
+	if err := s.send(sendCtx, hostname); err != nil && ctx.Err() == nil {
 		s.log.Warnf("Unable to send host aliases: %s", err)
 	}
 	return s.nextInterval()
 }
 
-func (s *hostAliasesSender) send(ctx context.Context) error {
-	hostname, err := s.hostname.Get(ctx)
-	if err != nil {
-		return err
-	}
-	if hostname == "" {
-		// No host to tie aliases to, as in sidecar mode (e.g. Fargate), where
-		// the otel-agent's telemetry has no hostname either.
-		return nil
-	}
+func (s *hostAliasesSender) send(ctx context.Context, hostname string) error {
 	var aliases []string
 	for _, alias := range s.getHostAliases(ctx) {
 		if alias != "" && alias != hostname && !slices.Contains(aliases, alias) {

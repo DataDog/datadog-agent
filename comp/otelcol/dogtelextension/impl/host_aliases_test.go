@@ -137,12 +137,16 @@ func TestHostAliasesNoneBesidesHostname(t *testing.T) {
 }
 
 func TestHostAliasesWithoutHostname(t *testing.T) {
-	sender, s := newTestHostAliasesSender(t, &fakeHostAliasesEnv{aliases: []string{"i-0123456789abcdef0"}})
-	// As in sidecar mode
+	// As in sidecar mode, e.g. on EKS Fargate, which may not see the pods of
+	// its node
+	sender, s := newTestHostAliasesSender(t, &fakeHostAliasesEnv{kubernetes: true, aliases: []string{"i-0123456789abcdef0"}})
 	sender.hostname, _ = hostnameinterface.NewMock("")
 
-	sender.collect(context.Background())
+	next := sender.collect(context.Background())
+
 	s.AssertNotCalled(t, "SendHostMetadata", mock.Anything)
+	assert.Equal(t, defaultHostAliasesEarly, roundToEarly(next), "on the regular schedule")
+	assert.Zero(t, sender.podsWaits, "doesn't wait for the pods")
 }
 
 func TestHostAliasesKubernetes(t *testing.T) {

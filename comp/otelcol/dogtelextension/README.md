@@ -355,7 +355,6 @@ DD_OTEL_STANDALONE=true ./bin/otel-agent/otel-agent \
 - **First:** Ensure `DD_OTEL_STANDALONE=true` is set: otherwise the extension logs "dogtelextension disabled (not in standalone mode)"
 - Host aliases are only sent in standalone mode, and not when `enable_metadata_collection` is false, which the startup line "dogtelextension started successfully" shows as `metadata_enabled=false`
 - Check the logs for "Not sending host aliases" (the reason follows) or "Unable to send host aliases"
-- Nothing is logged when the otel-agent has no hostname, as in sidecar mode
 - With debug logs (`log_level: debug`), "Sending host aliases" lists the aliases sent, and "No <provider> Host Alias" explains why a cloud provider gave none
 
 ### Secrets Not Resolving
