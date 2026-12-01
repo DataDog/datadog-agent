@@ -11,11 +11,11 @@ require (
 	github.com/DataDog/datadog-agent/pkg/util/log v0.84.0-devel.0.20261028224924-1c255663adbd
 	github.com/stretchr/testify v1.12.1
 	go.opentelemetry.io/collector/confmap v1.72.0
-	go.opentelemetry.io/collector/confmap/provider/envprovider v1.71.0
-	go.opentelemetry.io/collector/confmap/provider/fileprovider v1.71.0
-	go.opentelemetry.io/collector/confmap/provider/httpprovider v1.71.0
-	go.opentelemetry.io/collector/confmap/provider/httpsprovider v1.71.0
-	go.opentelemetry.io/collector/confmap/provider/yamlprovider v1.71.0
+	go.opentelemetry.io/collector/confmap/provider/envprovider v1.72.0
+	go.opentelemetry.io/collector/confmap/provider/fileprovider v1.72.0
+	go.opentelemetry.io/collector/confmap/provider/httpprovider v1.72.0
+	go.opentelemetry.io/collector/confmap/provider/httpsprovider v1.72.0
+	go.opentelemetry.io/collector/confmap/provider/yamlprovider v1.72.0
 	go.uber.org/zap v1.28.0
 )
 

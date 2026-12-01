@@ -63,12 +63,9 @@ exporters:
           idle_timeout: 90000000000
           metadata_keys:
         sizer: {}
-      block_on_overflow: false
       num_consumers: 10
       queue_size: 1000
       sizer: {}
-      storage: null
-      wait_for_result: false
     timeout: 15000000000
     traces:
       compute_stats_by_span_kind: true
