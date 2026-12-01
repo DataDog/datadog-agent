@@ -12,6 +12,7 @@ import (
 	"bufio"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -19,6 +20,7 @@ import (
 	"strings"
 	"syscall"
 	"time"
+	"unicode/utf8"
 
 	"go.yaml.in/yaml/v3"
 
@@ -189,6 +191,51 @@ func (j *JMXFetch) setDefaults() {
 	} else if !strings.Contains(j.JavaOptions, strings.TrimSpace(jmxAllowAttachSelf)) {
 		j.JavaOptions += jmxAllowAttachSelf
 	}
+}
+
+// forwardOutput sends each line read from r to out, escaping control characters.
+func forwardOutput(r io.Reader, out func(...interface{})) {
+	for {
+		in := bufio.NewScanner(r)
+		for in.Scan() {
+			out(escapeControlChars(in.Text()))
+		}
+		if !errors.Is(in.Err(), bufio.ErrTooLong) {
+			return
+		}
+	}
+}
+
+// escapeControlChars rewrites C0 controls other than tab, DEL, C1 controls and bidirectional
+// formatting characters as \uXXXX, so displaying the log can neither drive a terminal nor
+// reorder the text. \uXXXX is a valid JSON escape, which keeps the JSON printed by `agent check`
+// for JMX checks parseable. Bytes that are not valid UTF-8 are left unchanged: the JVM may write
+// in a legacy code page such as Windows-1252, where 0x80-0x9f are printable characters.
+func escapeControlChars(line string) string {
+	const hex = "0123456789abcdef"
+	var buf []byte
+	last := 0
+	for i := 0; i < len(line); {
+		r, size := rune(line[i]), 1
+		if r >= utf8.RuneSelf {
+			r, size = utf8.DecodeRuneInString(line[i:])
+		}
+		switch {
+		case r < 0x20 && r != '\t', r >= 0x7f && r <= 0x9f,
+			r == 0x061c, r == 0x200e, r == 0x200f, r >= 0x202a && r <= 0x202e, r >= 0x2066 && r <= 0x2069:
+			if buf == nil {
+				buf = make([]byte, 0, len(line)+16)
+			}
+			buf = append(buf, line[last:i]...)
+			buf = append(buf, '\\', 'u', hex[r>>12&0xf], hex[r>>8&0xf], hex[r>>4&0xf], hex[r&0xf])
+			last = i + size
+		}
+		i += size
+	}
+	if buf == nil {
+		return line
+	}
+	return string(append(buf, line[last:]...))
 }
 
 // Start starts the JMXFetch process
@@ -362,32 +409,14 @@ func (j *JMXFetch) Start(manage bool) error {
 		return err
 	}
 
-	go func() {
-	scan:
-		in := bufio.NewScanner(stdout)
-		for in.Scan() {
-			j.Output(in.Text())
-		}
-		if errors.Is(in.Err(), bufio.ErrTooLong) {
-			goto scan
-		}
-	}()
+	go forwardOutput(stdout, j.Output)
 
 	// forward the standard error to the Agent logger
 	stderr, err := j.cmd.StderrPipe()
 	if err != nil {
 		return err
 	}
-	go func() {
-	scan:
-		in := bufio.NewScanner(stderr)
-		for in.Scan() {
-			_ = j.logger.JMXError(in.Text())
-		}
-		if errors.Is(in.Err(), bufio.ErrTooLong) {
-			goto scan
-		}
-	}()
+	go forwardOutput(stderr, func(v ...interface{}) { _ = j.logger.JMXError(v...) })
 
 	log.Debugf("Args: %v", subprocessArgs)
 
