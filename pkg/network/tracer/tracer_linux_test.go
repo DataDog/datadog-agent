@@ -2646,8 +2646,17 @@ func testPreexistingConnectionDirection(t *testing.T, check assert.TestingT) (mi
 
 	tracertestutil.GracefulCloseTCP(c)
 
+	// EventuallyWithT returns at the deadline without waiting for a check that is still running, so
+	// make such a check skip the tracer once this attempt is done with it, before stopTracer runs.
+	var checkMu sync.Mutex
+	done := false
 	var incoming, outgoing *network.ConnectionStats
 	ok = assert.EventuallyWithT(check, func(collect *assert.CollectT) {
+		checkMu.Lock()
+		defer checkMu.Unlock()
+		if done {
+			return
+		}
 		connections, cleanup := getConnections(collect, tr)
 		defer cleanup()
 		newOutgoing, _ := findConnection(c.LocalAddr(), c.RemoteAddr(), connections)
@@ -2689,6 +2698,9 @@ func testPreexistingConnectionDirection(t *testing.T, check assert.TestingT) (mi
 		assert.Equal(collect, c.LocalAddr().(*net.TCPAddr).Port, int(incoming.DPort))
 		assert.Equal(collect, network.INCOMING, incoming.Direction)
 	}, 3*time.Second, 100*time.Millisecond, "could not find connection incoming and outgoing connections")
+	checkMu.Lock()
+	done = true
+	checkMu.Unlock()
 
 	return npmTracerRecursionMisses(t, lastProgID), ok
 }
