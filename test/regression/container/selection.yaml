@@ -17,7 +17,6 @@
 
 always:
   - quality_gates/**
-  - metrics/**
 
 codeowners:
   agent-integrations:
@@ -25,6 +24,7 @@ codeowners:
   agent-log-pipelines:
     - logs/general/**
   agent-metric-pipelines:
+    - metrics/**
     - agent-metric-pipelines/**
     - openmetrics/**
   agent-runtimes:
