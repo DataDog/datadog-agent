@@ -99,7 +99,7 @@ Where it sits next to neighboring categories:
 
 - **Fx integration tests** (`fxutil.Test`, `fxutil.TestOneShotSubcommand`): in-process component wiring, faster, no spawned binaries.
 - **Binary tests:** assembled binary, CLI-to-daemon communication, signal handling, or multiple Agent binaries interacting.
-- **E2E tests:** packaging/install/upgrade, OS service manager, root/kernel/eBPF features, cloud APIs, or an orchestrator.
+- **E2E tests:** packaging/install/upgrade, OS service manager, cloud APIs, an orchestrator, or root, kernel, and eBPF behavior that requires the installed Agent or OS environment or cannot be reproduced in kernel-matrix integration tests (see [Environment axes](#environment-axes)).
 
 ### Harness (`rules_itest`)
 
