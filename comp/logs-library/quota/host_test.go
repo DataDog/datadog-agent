@@ -33,7 +33,7 @@ func hostRuleSet(t *testing.T, hostname string, hostTags []string, tagLists ...[
 	e := NewEnforcer()
 	e.tickEvery = 0
 	e.SetHostTags(hostTags, hostname)
-	quotas, err := parseSnapshot(snap(t0.Add(time.Hour), tagLists...))
+	quotas, _, err := parseSnapshot(snap(t0.Add(time.Hour), tagLists...))
 	require.NoError(t, err)
 	return newRuleSet(quotas, t0, e.hostname, e.hostTags)
 }

@@ -58,6 +58,23 @@ func TestQuotaRCApplyState(t *testing.T) {
 	assert.Contains(t, got["datadog/2/LOGS_QUOTA/q2/config"].Error, "missing quotas")
 }
 
+func TestQuotaRCPartlyRejectedConfig(t *testing.T) {
+	m := newTestQuotaManager(t, state.ProductLogsQuota)
+	got := map[string]state.ApplyStatus{}
+	m.onRCUpdate(quotaConfig(`"team:a OR"`), func(path string, s state.ApplyStatus) { got[path] = s })
+	assert.Equal(t, state.ApplyStateError, got["datadog/2/LOGS_QUOTA/q/config"].State)
+	assert.Contains(t, got["datadog/2/LOGS_QUOTA/q/config"].Error, "quotas[0]")
+
+	exp := time.Now().Add(time.Hour).Unix()
+	m.onRCUpdate(map[string]state.RawConfig{"datadog/2/LOGS_QUOTA/q/config": {Config: fmt.Appendf(nil,
+		`{"quotas":[{"tags":["team:a OR team:b"],"expires_at":%d},{"tags":["team:c OR"],"expires_at":%d}]}`, exp, exp)}},
+		func(path string, s state.ApplyStatus) { got[path] = s })
+	assert.Equal(t, state.ApplyStateError, got["datadog/2/LOGS_QUOTA/q/config"].State)
+	assert.Contains(t, got["datadog/2/LOGS_QUOTA/q/config"].Error, "quotas[1]")
+	src := sources.NewLogSource("", &config.LogsConfig{Tags: []string{"team:b"}})
+	assert.True(t, m.enforcer.Check(message.NewMessageWithSource([]byte("x"), "", src, 0)))
+}
+
 func TestQuotaRCDebugProduct(t *testing.T) {
 	m := newTestQuotaManager(t, state.ProductDebug)
 	got := map[string]state.ApplyStatus{}
@@ -238,7 +255,25 @@ func TestQuotaStatusShowsHostTags(t *testing.T) {
 	var b bytes.Buffer
 	require.NoError(t, StatusProvider{}.Text(false, &b))
 	assert.Contains(t, b.String(), "Host tags for logs from web-1: env:prod,team:payments")
-	assert.Contains(t, b.String(), "Tags: env:prod,service:checkout\n        From host tags: env:prod\n")
+	assert.Contains(t, b.String(), "Tags: env:prod,service:checkout\n        Path: plain\n        From host tags: env:prod\n")
+	t.Log(b.String())
+}
+
+func TestQuotaStatusShowsExpressionsAndRejections(t *testing.T) {
+	originalProvider := logsProvider
+	logsProvider = func(bool) logsStatus.Status { return logsStatus.Status{IsRunning: true} }
+	t.Cleanup(func() {
+		logsProvider = originalProvider
+		quota.Default().Update(map[string][]byte{})
+	})
+	exp := time.Now().Add(time.Hour).Unix()
+	quota.Default().Update(map[string][]byte{"q": fmt.Appendf(nil,
+		`{"quotas":[{"tags":["team:a OR team:b"],"expires_at":%d},{"tags":["team:c OR"],"expires_at":%d}]}`, exp, exp)})
+
+	var b bytes.Buffer
+	require.NoError(t, StatusProvider{}.Text(false, &b))
+	assert.Contains(t, b.String(), "Tags: team:a OR team:b\n        Path: expression\n")
+	assert.Contains(t, b.String(), "Tags: team:c OR\n        State: rejected\n        Error: quotas[1]: \"team:c OR\": syntax")
 	t.Log(b.String())
 }
 

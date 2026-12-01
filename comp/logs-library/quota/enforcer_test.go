@@ -90,14 +90,14 @@ func TestInvalidConfigs(t *testing.T) {
 	e := newTestEnforcer(&now)
 	exp := strconv.FormatInt(t0.Add(time.Hour).Unix(), 10)
 	res := e.Update(map[string][]byte{
-		"json":      []byte(`{`),
-		"noquotas":  []byte(`{"hello":"world"}`),
-		"noexpiry":  []byte(`{"quotas":[{"tags":["env:prod"]}]}`),
-		"notags":    []byte(`{"quotas":[{"tag":["env:prod"],"expires_at":` + exp + `}]}`),
-		"nulltags":  []byte(`{"quotas":[{"tags":null,"expires_at":` + exp + `}]}`),
-		"emptytag":  []byte(`{"quotas":[{"tags":[""],"expires_at":1}]}`),
-		"unknown":   []byte(`{"quotas":[{"tags":["env:prod"],"expires_at":` + exp + `,"future":1}],"other":true}`),
-		"oneBadAll": []byte(`{"quotas":[{"tags":["team:a"],"expires_at":` + exp + `},{"tags":["team:b"]}]}`),
+		"json":     []byte(`{`),
+		"noquotas": []byte(`{"hello":"world"}`),
+		"noexpiry": []byte(`{"quotas":[{"tags":["env:prod"]}]}`),
+		"notags":   []byte(`{"quotas":[{"tag":["env:prod"],"expires_at":` + exp + `}]}`),
+		"nulltags": []byte(`{"quotas":[{"tags":null,"expires_at":` + exp + `}]}`),
+		"emptytag": []byte(`{"quotas":[{"tags":[""],"expires_at":1}]}`),
+		"unknown":  []byte(`{"quotas":[{"tags":["env:prod"],"expires_at":` + exp + `,"future":1}],"other":true}`),
+		"oneBad":   []byte(`{"quotas":[{"tags":["team:a"],"expires_at":` + exp + `},{"tags":["team:b"]}]}`),
 	})
 	for path, err := range res {
 		if path == "unknown" {
@@ -107,7 +107,8 @@ func TestInvalidConfigs(t *testing.T) {
 		}
 	}
 	assert.True(t, e.Check(newMsg("env:prod")))
-	assert.False(t, e.Check(newMsg("team:a")))
+	assert.True(t, e.Check(newMsg("team:a")), "valid sibling of a rejected quota still enforces")
+	assert.False(t, e.Check(newMsg("team:b")))
 }
 
 func TestExpiry(t *testing.T) {

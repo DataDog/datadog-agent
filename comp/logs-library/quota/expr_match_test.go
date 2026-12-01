@@ -1,0 +1,377 @@
+// Unless explicitly stated otherwise all files in this repository are licensed
+// under the Apache License Version 2.0.
+// This product includes software developed at Datadog (https://www.datadoghq.com/).
+// Copyright 2016-present Datadog, Inc.
+
+package quota
+
+import (
+	"fmt"
+	"math/rand/v2"
+	"slices"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/DataDog/datadog-agent/comp/logs-library/tagfilter"
+	"github.com/DataDog/datadog-agent/pkg/logs/message"
+)
+
+func exprEnforcer(t *testing.T, tagLists ...[]string) *Enforcer {
+	now := t0
+	e := newTestEnforcer(&now)
+	res := e.Update(map[string][]byte{"c": snap(t0.Add(time.Hour), tagLists...)})
+	require.NoError(t, res["c"])
+	return e
+}
+
+func TestExpressionOr(t *testing.T) {
+	e := exprEnforcer(t, []string{"team:a OR team:b"})
+	assert.True(t, e.Check(newMsg("team:a")))
+	assert.True(t, e.Check(newMsg("Team:B")))
+	assert.False(t, e.Check(newMsg("team:c")))
+}
+
+func TestExpressionNotMissingKey(t *testing.T) {
+	e := exprEnforcer(t, []string{"NOT env:dev"})
+	assert.True(t, e.Check(newMsg()))
+	assert.True(t, e.Check(newMsg("env:prod")))
+	assert.False(t, e.Check(newMsg("env:dev")))
+}
+
+func TestExpressionMixedElements(t *testing.T) {
+	e := exprEnforcer(t, []string{"env:prod", "team:a OR team:b", "NOT service:canary"})
+	assert.True(t, e.Check(newMsg("env:prod", "team:a")))
+	assert.False(t, e.Check(newMsg("env:dev", "team:a")))
+	assert.False(t, e.Check(newMsg("env:prod", "team:c")))
+	assert.False(t, e.Check(newMsg("env:prod", "team:a", "service:canary")))
+}
+
+func TestPlainElementsKeepLiteralMatching(t *testing.T) {
+	twelve := make([]string, 12)
+	for i := range twelve {
+		twelve[i] = "k" + strconv.Itoa(i) + ":v"
+	}
+	e := exprEnforcer(t, []string{"image:nginx:1.25"}, []string{"bare"}, twelve)
+	assert.True(t, e.Check(newMsg("image:nginx:1.25")))
+	assert.True(t, e.Check(newMsg("bare")))
+	assert.True(t, e.Check(newMsg(twelve...)))
+	assert.False(t, e.Check(newMsg("k0:v")))
+}
+
+func TestPlainWildcardRejected(t *testing.T) {
+	now := t0
+	e := newTestEnforcer(&now)
+	res := e.Update(map[string][]byte{"c": snap(t0.Add(time.Hour), []string{"team:pay*"})})
+	assert.ErrorContains(t, res["c"], codeUnsupportedWildcard)
+	assert.False(t, e.Check(newMsg("team:pay*")))
+}
+
+func TestExpressionLeafRemovedByFilterIsAbsent(t *testing.T) {
+	for _, snapshot := range []bool{false, true} {
+		e := exprEnforcer(t, []string{"NOT team:a"}, []string{"team:a OR env:x"})
+		src := newSnapshotSource(nil, []string{"team:a"}, "")
+		setFilter(t, src.source, nil, []string{"team:*"})
+		msg := src.fallbackMsg(nil, nil)
+		if snapshot {
+			msg = src.msg(nil, nil)
+		}
+		assert.True(t, e.Check(msg), "snapshot=%v", snapshot)
+		_, configs := e.Status()
+		assert.EqualValues(t, 1, configs[0].Quotas[0].DroppedEvents, "snapshot=%v", snapshot)
+		assert.EqualValues(t, 0, configs[0].Quotas[1].DroppedEvents, "snapshot=%v", snapshot)
+	}
+}
+
+func TestExpressionHostTags(t *testing.T) {
+	now := t0
+	e := newTestEnforcer(&now)
+	e.SetHostTags([]string{"env:dev", "team:a"}, "h")
+	e.Update(map[string][]byte{"c": snap(t0.Add(time.Hour), []string{"NOT env:dev AND NOT app:x"}, []string{"team:a OR team:b", "app:x"})})
+	assert.False(t, e.Check(newMsg()))
+	assert.True(t, e.Check(withHostname(newMsg(), "other")))
+	assert.True(t, e.Check(newMsg("app:x")))
+	assert.False(t, e.Check(withHostname(newMsg("app:x"), "other")))
+}
+
+func TestExpressionFirstMatchOrder(t *testing.T) {
+	for _, exprFirst := range []bool{true, false} {
+		lists := [][]string{{"team:a OR team:never"}, {"team:a"}}
+		if !exprFirst {
+			slices.Reverse(lists)
+		}
+		e := exprEnforcer(t, lists...)
+		require.True(t, e.Check(newMsg("team:a")))
+		src := newSnapshotSource(nil, []string{"team:a"}, "")
+		require.True(t, e.Check(src.msg(nil, nil)))
+		_, configs := e.Status()
+		assert.EqualValues(t, 2, configs[0].Quotas[0].DroppedEvents, "exprFirst=%v", exprFirst)
+		assert.EqualValues(t, 0, configs[0].Quotas[1].DroppedEvents, "exprFirst=%v", exprFirst)
+	}
+}
+
+func TestExpressionBeforeHostOnlyQuota(t *testing.T) {
+	now := t0
+	e := newTestEnforcer(&now)
+	e.SetHostTags([]string{"team:a"}, "h")
+	e.Update(map[string][]byte{"c": snap(t0.Add(time.Hour), []string{"NOT env:x"}, []string{"team:a"})})
+	require.True(t, e.Check(newMsg("env:x")))
+	_, configs := e.Status()
+	assert.EqualValues(t, 0, configs[0].Quotas[0].DroppedEvents)
+	assert.EqualValues(t, 1, configs[0].Quotas[1].DroppedEvents)
+}
+
+func TestBadQuotaRejectedAlone(t *testing.T) {
+	now := t0
+	e := newTestEnforcer(&now)
+	exp := strconv.FormatInt(t0.Add(time.Hour).Unix(), 10)
+	res := e.Update(map[string][]byte{"c": []byte(`{"quotas":[` +
+		`{"tags":["team:a"],"expires_at":` + exp + `},` +
+		`{"tags":["team:b OR"],"expires_at":` + exp + `},` +
+		`{"tags":["team:c"]},` +
+		`{"tags":["team:d OR team:e"],"expires_at":` + exp + `}]}`)})
+	require.Error(t, res["c"])
+	assert.Contains(t, res["c"].Error(), "quotas[1]")
+	assert.Contains(t, res["c"].Error(), "quotas[2]")
+	assert.NotContains(t, res["c"].Error(), "quotas[0]")
+
+	assert.True(t, e.Check(newMsg("team:a")))
+	assert.False(t, e.Check(newMsg("team:b")))
+	assert.False(t, e.Check(newMsg("team:c")))
+	assert.True(t, e.Check(newMsg("team:e")))
+
+	_, configs := e.Status()
+	require.Len(t, configs, 1)
+	assert.Empty(t, configs[0].Error)
+	states := []string{}
+	for _, q := range configs[0].Quotas {
+		states = append(states, q.State)
+	}
+	assert.Equal(t, []string{"enforcing", "rejected", "rejected", "enforcing"}, states)
+	assert.Contains(t, configs[0].Quotas[1].Error, codeSyntax)
+}
+
+func TestUnreadableConfigStillRejectedWhole(t *testing.T) {
+	now := t0
+	e := newTestEnforcer(&now)
+	res := e.Update(map[string][]byte{"c": []byte(`{"quotas":[{"tags":["team:a"],"expires_at":1}`)})
+	require.Error(t, res["c"])
+	_, configs := e.Status()
+	assert.NotEmpty(t, configs[0].Error)
+	assert.Empty(t, configs[0].Quotas)
+}
+
+func TestStatusShowsExpressionPath(t *testing.T) {
+	e := exprEnforcer(t, []string{"env:prod", "team:a OR team:b"}, []string{"env:prod"})
+	_, configs := e.Status()
+	require.Len(t, configs[0].Quotas, 2)
+	assert.Equal(t, "env:prod AND (team:a OR team:b)", configs[0].Quotas[0].Tags)
+	assert.Equal(t, "expression", configs[0].Quotas[0].Path)
+	assert.Equal(t, "plain", configs[0].Quotas[1].Path)
+}
+
+func TestExpressionKeyIgnoresCase(t *testing.T) {
+	e := exprEnforcer(t, []string{"Service:A OR env:b"}, []string{"service:a OR ENV:B"})
+	require.True(t, e.Check(newMsg("env:b")))
+	_, configs := e.Status()
+	assert.Equal(t, configs[0].Quotas[0].Tags, configs[0].Quotas[1].Tags)
+	assert.EqualValues(t, 1, configs[0].Quotas[1].DroppedEvents, "shares stats with the same quota")
+}
+
+func TestStatusHostTagsSkipNegatedLeaves(t *testing.T) {
+	now := t0
+	e := newTestEnforcer(&now)
+	e.SetHostTags([]string{"env:prod", "team:a"}, "h")
+	e.Update(map[string][]byte{"c": snap(t0.Add(time.Hour), []string{"team:a OR service:x", "NOT env:prod"})})
+	_, configs := e.Status()
+	assert.Equal(t, "team:a", configs[0].Quotas[0].HostTags)
+}
+
+var exprVocab = []string{"env:prod", "env:dev", "team:a", "team:b", "app:x", "region:us", "service:web", "service:api", "sourcecategory:cat"}
+
+func randomScope(rng *rand.Rand, depth int) string {
+	if depth == 0 || rng.IntN(3) == 0 {
+		t := exprVocab[rng.IntN(len(exprVocab))]
+		if rng.IntN(4) == 0 {
+			return "NOT " + t
+		}
+		return t
+	}
+	op := []string{" AND ", " OR "}[rng.IntN(2)]
+	parts := make([]string, 2+rng.IntN(2))
+	for i := range parts {
+		parts[i] = randomScope(rng, depth-1)
+	}
+	s := "(" + strings.Join(parts, op) + ")"
+	if rng.IntN(5) == 0 {
+		return "NOT " + s
+	}
+	return s
+}
+
+// referenceMatch is the matching rule written out directly: a leaf is present if it is a host tag on a
+// local log, or one of the log's transport tags, payload attribute tags or service.
+func referenceMatch(rs *ruleSet, o *message.Origin, logHostname, agentHostname string, hostTags []string) *quota {
+	local := len(hostTags) > 0 && (logHostname == "" || strings.EqualFold(logHostname, agentHostname))
+	have := o.TransportTags()
+	for _, t := range o.Tags() {
+		if key, _, _ := strings.Cut(t, ":"); tagfilter.IsPayloadAttributeKey(key) {
+			have = append(have, t)
+		}
+	}
+	if service := o.Service(); service != "" {
+		have = append(have, "service:"+service)
+	}
+	present := func(t string) bool {
+		if local && slices.ContainsFunc(hostTags, func(h string) bool { return strings.EqualFold(h, t) }) {
+			return true
+		}
+		return slices.ContainsFunc(have, func(h string) bool { return strings.EqualFold(h, t) })
+	}
+	for _, q := range rs.quotas {
+		if q.expr == nil {
+			if !slices.ContainsFunc(q.tags, func(t string) bool { return !present(t) }) {
+				return q
+			}
+			continue
+		}
+		var mask uint16
+		for i, l := range q.expr.leaves {
+			if present(l) {
+				mask |= 1 << i
+			}
+		}
+		if q.expr.eval(mask) {
+			return q
+		}
+	}
+	return nil
+}
+
+func TestExpressionMatchesReference(t *testing.T) {
+	rng := rand.New(rand.NewPCG(5, 6))
+	filters := [][]string{nil, {"env:*"}, {"team:*", "app:*"}, {"region:*", "service:*"}}
+	hostnames := []string{"", "my-host", "other"}
+	pick := func(max int) []string {
+		var out []string
+		for range rng.IntN(max + 1) {
+			out = append(out, exprVocab[rng.IntN(len(exprVocab))])
+		}
+		return out
+	}
+	for round := range 500 {
+		var tagLists [][]string
+		for range 1 + rng.IntN(6) {
+			if rng.IntN(3) == 0 {
+				tagLists = append(tagLists, pick(3))
+				continue
+			}
+			list := []string{randomScope(rng, 2)}
+			if rng.IntN(2) == 0 {
+				list = append(list, pick(2)...)
+			}
+			tagLists = append(tagLists, list)
+		}
+		quotas, rejected, err := parseSnapshot(snap(t0.Add(time.Hour), tagLists...))
+		require.NoError(t, err)
+		if len(rejected) > 0 {
+			continue
+		}
+		hostTags := pick(3)
+		rs := newRuleSet(quotas, t0, "my-host", normalizeHostTags(hostTags))
+		category := ""
+		if rng.IntN(2) == 0 {
+			category = "cat"
+		}
+		src := newServiceSource(pick(2), pick(2), category, []string{"", "web", "api"}[rng.IntN(3)])
+		if f := filters[rng.IntN(len(filters))]; f != nil {
+			setFilter(t, src.source, nil, f)
+		}
+		for range 20 {
+			src.msgService = []string{"", "web", "api"}[rng.IntN(3)]
+			dynamic, msgTags := pick(3), pick(2)
+			hostname := hostnames[rng.IntN(len(hostnames))]
+			msg := src.msg(dynamic, msgTags)
+			want := referenceMatch(rs, msg.Origin, hostname, "my-host", hostTags)
+			ctx := fmt.Sprintf("round %d quotas %v host %v hostname %q tags %v", round, tagLists, hostTags, hostname, msg.Origin.Tags())
+			require.Same(t, want, rs.match(msg.Origin, hostname), ctx)
+			require.Same(t, want, rs.match(msg.Origin, hostname), "cached "+ctx)
+			require.Same(t, want, rs.match(src.fallbackMsg(dynamic, msgTags).Origin, hostname), "fallback "+ctx)
+		}
+	}
+}
+
+func BenchmarkCheckExpression(b *testing.B) {
+	static := make([]string, 26)
+	for i := range static {
+		static[i] = "key" + strconv.Itoa(i) + ":value"
+	}
+	msgTags := []string{"stream:stdout"}
+	src := newSnapshotSource(nil, static, "")
+	ors := func(n int, hit bool) string {
+		parts := make([]string, n)
+		for i := range parts {
+			parts[i] = "team:t" + strconv.Itoa(i)
+		}
+		if hit {
+			parts[n-1] = static[25]
+		}
+		return strings.Join(parts, " OR ")
+	}
+	plain := make([][]string, 26)
+	for i := range plain {
+		plain[i] = []string{static[0], "team:p" + strconv.Itoa(i)}
+	}
+	type benchCase struct {
+		name   string
+		quotas [][]string
+	}
+	cases := []benchCase{
+		{"none", nil},
+		{"plain=1", plain[:1]},
+		{"plain=26", plain},
+		{"or2/miss", [][]string{{ors(2, false)}}},
+		{"or2/hit", [][]string{{ors(2, true)}}},
+		{"or5/miss", [][]string{{ors(5, false)}}},
+		{"or10/miss", [][]string{{ors(10, false)}}},
+		{"or10/hit", [][]string{{ors(10, true)}}},
+		{"not/present", [][]string{{"NOT " + static[3]}}},
+		{"not/missing", [][]string{{"NOT env:dev AND team:x"}}},
+		{"nested2", [][]string{{"key0:value AND (team:x OR key1:value) AND NOT env:dev"}}},
+		{"nested3", [][]string{{"key0:value AND (team:x OR (key1:value AND key2:value)) AND NOT env:dev"}}},
+		{"nested4", [][]string{{"key0:value AND (team:x OR (key1:value AND (env:y OR key2:value))) AND NOT env:dev"}}},
+		{"msgleaf/or", [][]string{{"team:x OR stream:stderr"}}},
+		{"msgleaf/not", [][]string{{"NOT stream:stdout AND key0:value"}}},
+	}
+	for _, n := range []int{1, 5, 10} {
+		qs := make([][]string, 0, n+len(plain))
+		for i := range n {
+			qs = append(qs, []string{"team:e" + strconv.Itoa(i) + " OR team:f" + strconv.Itoa(i)})
+		}
+		cases = append(cases, benchCase{fmt.Sprintf("expr=%d+plain=26", n), append(qs, plain...)})
+	}
+	for _, c := range cases {
+		e := NewEnforcer()
+		if len(c.quotas) > 0 {
+			res := e.Update(map[string][]byte{"c": snap(time.Now().Add(time.Hour), c.quotas...)})
+			require.NoError(b, res["c"])
+		}
+		snapshotted, linear := src.msg(nil, msgTags), src.fallbackMsg(nil, msgTags)
+		b.Run(c.name+"/snapshot", func(b *testing.B) {
+			b.ReportAllocs()
+			for b.Loop() {
+				e.Check(snapshotted)
+			}
+		})
+		b.Run(c.name+"/linear", func(b *testing.B) {
+			b.ReportAllocs()
+			for b.Loop() {
+				e.Check(linear)
+			}
+		})
+	}
+}

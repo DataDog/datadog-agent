@@ -85,7 +85,7 @@ func transportMatch(rs *ruleSet, o *message.Origin) *quota {
 }
 
 func ruleSetOf(t *testing.T, tagLists ...[]string) *ruleSet {
-	quotas, err := parseSnapshot(snap(t0.Add(time.Hour), tagLists...))
+	quotas, _, err := parseSnapshot(snap(t0.Add(time.Hour), tagLists...))
 	require.NoError(t, err)
 	return newRuleSet(quotas, t0, "", nil)
 }
