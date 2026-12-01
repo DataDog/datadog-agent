@@ -15,14 +15,6 @@ import (
 	"github.com/DataDog/datadog-agent/test/e2e-framework/components/datadog/agent"
 	"github.com/DataDog/datadog-agent/test/e2e-framework/components/datadog/agent/helm"
 	"github.com/DataDog/datadog-agent/test/e2e-framework/components/datadog/agentwithoperatorparams"
-	"github.com/DataDog/datadog-agent/test/e2e-framework/components/datadog/apps/cpustress"
-	"github.com/DataDog/datadog-agent/test/e2e-framework/components/datadog/apps/dogstatsd"
-	"github.com/DataDog/datadog-agent/test/e2e-framework/components/datadog/apps/etcd"
-	"github.com/DataDog/datadog-agent/test/e2e-framework/components/datadog/apps/mutatedbyadmissioncontroller"
-	"github.com/DataDog/datadog-agent/test/e2e-framework/components/datadog/apps/nginx"
-	"github.com/DataDog/datadog-agent/test/e2e-framework/components/datadog/apps/prometheus"
-	"github.com/DataDog/datadog-agent/test/e2e-framework/components/datadog/apps/redis"
-	"github.com/DataDog/datadog-agent/test/e2e-framework/components/datadog/apps/tracegen"
 	csidriver "github.com/DataDog/datadog-agent/test/e2e-framework/components/datadog/csi-driver"
 	dogstatsdstandalone "github.com/DataDog/datadog-agent/test/e2e-framework/components/datadog/dogstatsd-standalone"
 	fakeintakeComp "github.com/DataDog/datadog-agent/test/e2e-framework/components/datadog/fakeintake"
@@ -291,53 +283,15 @@ func RunWithEnv(ctx *pulumi.Context, awsEnv resAws.Environment, env outputs.Kube
 
 	// Deploy testing workload
 	if params.deployTestWorkload {
-		// dogstatsd clients that report to the Agent
-		if _, err := dogstatsd.K8sAppDefinition(&awsEnv, kubeProvider, "workload-dogstatsd", 8125, "/var/run/datadog/dsd.socket", dependsOnDDAgent /* for admission */); err != nil {
+		if err := DeployTestWorkload(&awsEnv, kubeProvider, TestWorkloadParams{
+			DependsOnAgent:          dependsOnDDAgent,
+			DependsOnVPA:            dependsOnVPA,
+			DependsOnArgoRollout:    dependsOnArgoRollout,
+			WithDogstatsdStandalone: params.deployDogstatsd,
+			WithAgent:               len(params.agentOptions) > 0,
+			WithArgoRollout:         params.deployArgoRollout,
+		}); err != nil {
 			return err
-		}
-
-		if params.deployDogstatsd {
-			// dogstatsd clients that report to the dogstatsd standalone deployment
-			if _, err := dogstatsd.K8sAppDefinition(&awsEnv, kubeProvider, "workload-dogstatsd-standalone", dogstatsdstandalone.HostPort, dogstatsdstandalone.Socket, dependsOnDDAgent /* for admission */); err != nil {
-				return err
-			}
-		}
-
-		if _, err := tracegen.K8sAppDefinition(&awsEnv, kubeProvider, "workload-tracegen"); err != nil {
-			return err
-		}
-
-		if _, err := prometheus.K8sAppDefinition(&awsEnv, kubeProvider, "workload-prometheus"); err != nil {
-			return err
-		}
-
-		if _, err := mutatedbyadmissioncontroller.K8sAppDefinition(&awsEnv, kubeProvider, "workload-mutated", "workload-mutated-lib-injection", dependsOnDDAgent /* for admission */); err != nil {
-			return err
-		}
-
-		if _, err := etcd.K8sAppDefinition(&awsEnv, kubeProvider); err != nil {
-			return err
-		}
-
-		// These workloads can be deployed only if the agent is installed, they rely on CRDs installed by Agent helm chart
-		if len(params.agentOptions) > 0 {
-			if _, err := nginx.K8sAppDefinition(&awsEnv, kubeProvider, "workload-nginx", 80, "", true, dependsOnDDAgent /* for DDM */, dependsOnVPA); err != nil {
-				return err
-			}
-
-			if _, err := redis.K8sAppDefinition(&awsEnv, kubeProvider, "workload-redis", true, dependsOnDDAgent /* for DDM */, dependsOnVPA); err != nil {
-				return err
-			}
-
-			if _, err := cpustress.K8sAppDefinition(&awsEnv, kubeProvider, "workload-cpustress"); err != nil {
-				return err
-			}
-		}
-
-		if params.deployArgoRollout {
-			if _, err := nginx.K8sRolloutAppDefinition(&awsEnv, kubeProvider, "workload-argo-rollout-nginx", 80, dependsOnDDAgent, dependsOnArgoRollout); err != nil {
-				return err
-			}
 		}
 	}
 
