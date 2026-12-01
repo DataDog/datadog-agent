@@ -155,6 +155,26 @@ func TestBadQuotaRejectedAlone(t *testing.T) {
 	assert.Contains(t, configs[0].Quotas[1].Error, codeSyntax)
 }
 
+func TestWrongFieldTypeRejectsOnlyThatQuota(t *testing.T) {
+	now := t0
+	e := newTestEnforcer(&now)
+	exp := strconv.FormatInt(t0.Add(time.Hour).Unix(), 10)
+	res := e.Update(map[string][]byte{"c": []byte(`{"quotas":[` +
+		`{"tags":["team:a"],"expires_at":` + exp + `},` +
+		`{"tags":["team:b"],"expires_at":"tomorrow"},` +
+		`{"tags":"team:c","expires_at":` + exp + `},` +
+		`"not an object"]}`)})
+	require.Error(t, res["c"])
+	for _, i := range []string{"quotas[1]", "quotas[2]", "quotas[3]"} {
+		assert.Contains(t, res["c"].Error(), i)
+	}
+	assert.True(t, e.Check(newMsg("team:a")))
+	assert.False(t, e.Check(newMsg("team:b")))
+	_, configs := e.Status()
+	assert.Empty(t, configs[0].Error)
+	assert.Len(t, configs[0].Quotas, 4)
+}
+
 func TestUnreadableConfigStillRejectedWhole(t *testing.T) {
 	now := t0
 	e := newTestEnforcer(&now)
