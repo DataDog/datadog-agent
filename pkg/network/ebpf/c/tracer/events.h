@@ -107,7 +107,7 @@ static __always_inline int cleanup_conn(void *ctx, conn_tuple_t *tup, struct soc
     bool flushable = false;
 
     // One entry holds both the TCP and the connection stats. A TCP-only entry (see conn_stats_entry_t) has a
-    // zeroed conn_stats half, so it is reported with zeroed conn_stats, as when tcp_stats was a separate map.
+    // zeroed conn_stats half and is reported with zeroed conn_stats.
     cse = bpf_map_lookup_elem(&conn_stats, &(conn.tup));
     // if we were able to delete the entry, it signals that no other threads have flushed it
     if (cse && (bpf_map_delete_elem(&conn_stats, &(conn.tup)) == 0)) {
@@ -123,24 +123,26 @@ static __always_inline int cleanup_conn(void *ctx, conn_tuple_t *tup, struct soc
 
     if (is_tcp) {
         if (!flushable) {
-            // Nothing to report. This path keeps the behavior of the two maps it replaces:
-            // the SYN-retransmit lookup uses the PID-bearing tuple, so it only matches (and
-            // deletes) the zero-PID entry when the PID is 0. Deleting it unconditionally would
-            // drop counters still owned by another PID sharing the socket.
+            // Nothing to report. The SYN-retransmit lookup uses the PID-bearing tuple, so it only matches (and
+            // deletes) the zero-PID entry when the PID is 0: another PID sharing the socket may still own it.
             nps = bpf_map_lookup_elem(&tcp_nopid_stats, &(conn.tup));
             if (nps) {
                 increment_telemetry_count_times(tcp_syn_retransmit, nps->retransmits);
                 bpf_map_delete_elem(&tcp_nopid_stats, &(conn.tup));
             }
 #if !defined(COMPILE_PREBUILT)
-            // The old tcp_event_stats entry was deleted here (zero-PID keyed); clear just the
-            // event counters, leaving the retransmit count in place.
+            // Drop the zero-PID event counters. An entry with no retransmits holds nothing else, so delete it;
+            // otherwise keep the retransmit count and clear only the event counters.
             conn.tup.pid = 0;
             nps = bpf_map_lookup_elem(&tcp_nopid_stats, &(conn.tup));
             if (nps) {
-                nps->events.rto_count = 0;
-                nps->events.recovery_count = 0;
-                nps->events.probe0_count = 0;
+                if (nps->retransmits == 0) {
+                    bpf_map_delete_elem(&tcp_nopid_stats, &(conn.tup));
+                } else {
+                    nps->events.rto_count = 0;
+                    nps->events.recovery_count = 0;
+                    nps->events.probe0_count = 0;
+                }
             }
 #endif
             return -1;

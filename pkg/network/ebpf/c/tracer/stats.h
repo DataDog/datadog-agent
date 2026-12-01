@@ -100,8 +100,7 @@ static __always_inline conn_stats_entry_t *get_conn_stats(conn_tuple_t *t, struc
     }
     barrier_var(e);
 
-    // An entry created by a TCP-only path has duration 0 (see conn_stats_entry_t). Set up its conn_stats half
-    // now, as creating the conn_stats entry did when conn_stats and tcp_stats were separate maps.
+    // Duration 0 marks an entry created by a TCP-only path (see conn_stats_entry_t): set up its conn_stats half.
     if (e->conn_stats.duration == 0) {
         e->conn_stats.duration = bpf_ktime_get_ns();
         e->conn_stats.cookie = get_sk_cookie(sk);

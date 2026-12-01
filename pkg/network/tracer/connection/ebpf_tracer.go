@@ -309,10 +309,10 @@ func newEbpfTracer(config *config.Config, _ telemetryComponent.Component, opts o
 
 	if err != nil {
 		mgrOptions.MapSpecEditors[probes.ConnMap] = manager.MapSpecEditor{MaxEntries: config.MaxTrackedConnections, EditorFlag: manager.EditMaxEntries}
-		// tcp_nopid_stats replaces tcp_retransmits and tcp_event_stats, each sized MaxTrackedConnections. Every RTO
-		// and fast recovery also retransmits on the same key, so the two key sets overlap almost entirely; only
-		// zero-window-probe-only sockets (and never on prebuilt, which has no event hooks) add keys. The 1/8 margin
-		// keeps those from crowding out retransmit entries the old map had room for.
+		// tcp_nopid_stats holds both retransmit and event counters. Every RTO and fast recovery also retransmits
+		// on the same key, so the two key sets overlap almost entirely; only zero-window-probe-only sockets (never
+		// on prebuilt, which has no event hooks) add keys. The 1/8 margin keeps those from crowding out
+		// MaxTrackedConnections retransmit entries.
 		mgrOptions.MapSpecEditors[probes.TCPNoPIDStatsMap] = manager.MapSpecEditor{MaxEntries: config.MaxTrackedConnections + config.MaxTrackedConnections/8, EditorFlag: manager.EditMaxEntries}
 		mgrOptions.MapSpecEditors[probes.ConnectionProtocolMap] = manager.MapSpecEditor{MaxEntries: config.MaxTrackedConnections, EditorFlag: manager.EditMaxEntries}
 		mgrOptions.MapSpecEditors[probes.EnhancedTLSTagsMap] = manager.MapSpecEditor{MaxEntries: config.MaxTrackedConnections, EditorFlag: manager.EditMaxEntries}
@@ -658,8 +658,8 @@ func (t *ebpfTracer) getConnectionsHashmap(buffer *network.ConnectionBuffer, fil
 	refreshedCertIDs := make(map[uint32]struct{})
 
 	for entries.Next(key, entry) {
-		// A TCP-only entry (zero duration; see conn_stats_entry_t in tracer.h) has no connection stats yet. It was
-		// never listed when tcp_stats and conn_stats were separate maps, so skip it.
+		// Duration 0 marks a TCP-only entry (see conn_stats_entry_t in tracer.h) with no connection stats yet;
+		// skip it.
 		if stats.Duration == 0 {
 			continue
 		}

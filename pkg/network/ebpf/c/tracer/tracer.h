@@ -138,7 +138,7 @@ typedef struct {
 // The conn_stats half is set up (duration set to the creation time, which is never 0) by get_conn_stats,
 // on the first send/recv/connect/accept. A TCP-only path that runs before any of those (recording a failed
 // connect) leaves duration at 0: userspace skips such entries when iterating, and the close path reports
-// them with zeroed conn_stats, the same as when tcp_stats and conn_stats were separate maps.
+// them with zeroed conn_stats.
 typedef struct {
     tcp_stats_t tcp_stats;
     conn_stats_ts_t conn_stats;

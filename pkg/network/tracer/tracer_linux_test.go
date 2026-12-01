@@ -5249,11 +5249,13 @@ func (s *TracerSuite) TestTCPEventStatsSyncOnClose() {
 	// instead of requiring the connection in the latest one.
 	var rtoCount, retransmits uint32
 	var seen bool
+	var activeTuple network.ConnectionTuple
 	require.EventuallyWithT(t, func(ct *assert.CollectT) {
 		conns, cleanup := getConnections(ct, tr)
 		defer cleanup()
 		if conn, ok := findConnection(c.LocalAddr(), c.RemoteAddr(), conns); ok {
 			seen = true
+			activeTuple = conn.ConnectionTuple
 			rtoCount = max(rtoCount, conn.Monotonic.TCPRTOCount)
 			retransmits = max(retransmits, conn.Monotonic.Retransmits)
 		}
@@ -5265,11 +5267,43 @@ func (s *TracerSuite) TestTCPEventStatsSyncOnClose() {
 		assert.Greater(ct, retransmits, uint32(0), "retransmits should be > 0 while active")
 	}, 30*time.Second, 200*time.Millisecond)
 
+	// The non-SK tracers keep these counters in the connection's zero-PID
+	// tcp_nopid_stats entry; the SK tracer keeps them in socket storage.
+	var noPIDStats *ebpf.Map
+	var key netebpf.ConnTuple
+	if tr.ebpfTracer.Type() != connection.TracerTypeSK {
+		noPIDStats, err = tr.ebpfTracer.GetMap(probes.TCPNoPIDStatsMap)
+		require.NoError(t, err)
+		connutil.ConnTupleToEBPFTuple(&activeTuple, &key)
+		key.Pid = 0
+		var val netebpf.TCPNoPIDStats
+		require.NoError(t, noPIDStats.Lookup(&key, &val), "tcp_nopid_stats entry missing before close")
+		require.Greater(t, val.Retransmits, uint32(0), "tcp_nopid_stats retransmits should be > 0 before close")
+		require.Greater(t, val.Events.Rto_count, uint32(0), "tcp_nopid_stats rto_count should be > 0 before close")
+	}
+
 	// Stop dropping packets so the connection delivers its data and closes.
 	// Remove the qdisc rather than changing it to "loss 0%": the iproute2 in
 	// older distros (e.g. 4.15 on Ubuntu 18.04) rejects a zero percentage
 	// with 'Illegal "loss percent"'.
 	env.delNetem(t)
+
+	// Wait until the server has acknowledged everything written. A
+	// retransmit after close would add the zero-PID entry back, and nothing
+	// would delete it again, so the map check below needs an empty send
+	// queue at close time.
+	rawConn, err := c.(*net.TCPConn).SyscallConn()
+	require.NoError(t, err)
+	require.Eventually(t, func() bool {
+		var outq int
+		var ioctlErr error
+		if err := rawConn.Control(func(fd uintptr) {
+			outq, ioctlErr = unix.IoctlGetInt(int(fd), unix.SIOCOUTQ)
+		}); err != nil || ioctlErr != nil {
+			return false
+		}
+		return outq == 0
+	}, 60*time.Second, 100*time.Millisecond, "send queue did not drain after removing netem")
 
 	// Close and verify that the close event preserves rto_count
 	localAddr := c.LocalAddr()
@@ -5280,12 +5314,9 @@ func (s *TracerSuite) TestTCPEventStatsSyncOnClose() {
 	require.Eventually(t, func() bool {
 		conns, cleanup := getConnections(t, tr)
 		defer cleanup()
-		// Require the closed entry: after delNetem the queued data is
-		// retransmitted, so the active entry may also be reported and
-		// carries the same monotonic rto_count. Filter on IsClosed rather
-		// than checking the first tuple match, so an active entry ahead of
-		// the closed one can't hide it. If an active entry with the same
-		// cookie lands in the same fetch, the state merge
+		// Require the closed entry, not the first tuple match, so an active
+		// entry ahead of the closed one can't hide it. If an active entry
+		// with the same cookie lands in the same fetch, the state merge
 		// (mergeConnectionStats in state.go) still sets the closed entry's
 		// counters to the max of the two, so this check can't fully rule
 		// out a broken close-event copy.
@@ -5303,23 +5334,15 @@ func (s *TracerSuite) TestTCPEventStatsSyncOnClose() {
 	require.GreaterOrEqual(t, closedConn.Monotonic.Retransmits, retransmits,
 		"close event should preserve retransmits")
 
-	// The close path must consume the connection's zero-PID tcp_nopid_stats
-	// entry (retransmits and event counters together). The SK tracer keeps
-	// these in socket storage instead.
-	if tr.ebpfTracer.Type() == connection.TracerTypeSK {
+	if noPIDStats == nil {
 		return
 	}
-	noPIDStats, err := tr.ebpfTracer.GetMap(probes.TCPNoPIDStatsMap)
-	require.NoError(t, err)
-	var key netebpf.ConnTuple
-	connutil.ConnTupleToEBPFTuple(&closedConn.ConnectionTuple, &key)
-	key.Pid = 0
-	// Poll rather than check once: queued data can still be retransmitted
-	// just after close, which briefly recreates the entry.
-	require.Eventually(t, func() bool {
-		var val netebpf.TCPNoPIDStats
-		return errors.Is(noPIDStats.Lookup(&key, &val), ebpf.ErrKeyNotExist)
-	}, 5*time.Second, 100*time.Millisecond, "tcp_nopid_stats entry still present after close")
+	// The close path must consume the zero-PID entry. The send queue was
+	// empty at close, so no retransmit can add it back, and the close event
+	// above was submitted after the delete.
+	var val netebpf.TCPNoPIDStats
+	require.ErrorIs(t, noPIDStats.Lookup(&key, &val), ebpf.ErrKeyNotExist,
+		"tcp_nopid_stats entry still present after close")
 }
 
 // TestConnStatsTCPOnlyEntry covers a conn_stats entry that holds TCP stats but no
