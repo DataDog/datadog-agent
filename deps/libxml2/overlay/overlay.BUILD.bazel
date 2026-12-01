@@ -4,7 +4,6 @@ load("@bazel_skylib//rules:expand_template.bzl", "expand_template")
 load("@libxml2_constants//:constants.bzl", "VERSION")
 load("@rules_cc//cc:defs.bzl", "cc_library", "cc_shared_library")
 load("@rules_license//rules:license.bzl", "license")
-load("@rules_pkg//pkg:mappings.bzl", "pkg_filegroup", "pkg_files")
 
 PUBLIC_HEADERS = glob(["include/libxml/*.h"]) + [":xmlversion_h"]
 
@@ -152,24 +151,10 @@ cc_shared_library(
     deps = [":libxml2"],
 )
 
-pkg_files(
-    name = "headers",
-    srcs = PUBLIC_HEADERS,
-    prefix = "embedded/include/libxml2/libxml",
-)
-
 dd_cc_packaged(
     name = "xml2_pkg",
-    data = [":headers"],
     dest_dir = "embedded/lib",
     input = ":xml2",
     version = "16.1.4",
     visibility = ["//visibility:public"],
-)
-
-pkg_filegroup(
-    name = "all_files",
-    srcs = [
-        ":headers",
-    ],
 )
