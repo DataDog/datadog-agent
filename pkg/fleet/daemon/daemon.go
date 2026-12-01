@@ -126,6 +126,13 @@ func NewDaemon(hostname string, rcFetcher client.ConfigFetcher, config agentconf
 	if runtime.GOOS != "windows" {
 		installerBin = filepath.Join(filepath.Dir(installerBin), "..", "..", "embedded", "bin", "installer")
 	}
+	if runtime.GOOS == "darwin" {
+		// The daemon runs as root on macOS: make sure the packages root it reads the Agent's package
+		// entry from is root-owned before reading anything in it.
+		if err := paths.EnsureInstallerDataDir(); err != nil {
+			return nil, fmt.Errorf("could not secure the packages directory: %w", err)
+		}
+	}
 	dbPath := filepath.Join(paths.RunPath, "installer_tasks.db")
 	taskDB, err := newTaskDB(dbPath)
 	if err != nil {
@@ -159,6 +166,8 @@ func NewDaemon(hostname string, rcFetcher client.ConfigFetcher, config agentconf
 		// The daemon builds its env by hand rather than via env.FromEnv, so mirror
 		// the same FIPS detection: FIPS build flavor or explicit DD_FIPS_MODE=true.
 		FIPSMode: pkgfips.BuiltForFIPS() || strings.ToLower(os.Getenv("DD_FIPS_MODE")) == "true",
+
+		ProcessManagerEnabled: strings.ToLower(os.Getenv(env.EnvProcessManagerEnabled)) != "false",
 	}
 	installer := newInstaller(installerBin)
 	refreshInterval := config.GetDuration("installer.refresh_interval")

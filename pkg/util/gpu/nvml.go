@@ -9,6 +9,8 @@
 package gpu
 
 import (
+	"bytes"
+	"encoding/binary"
 	"fmt"
 	"strings"
 
@@ -70,4 +72,58 @@ func VirtualizationModeToString(mode nvml.GpuVirtualizationMode) string {
 // functions, when present, represent auxiliary devices such as audio.
 func PCIInfoToBusID(pciInfo nvml.PciInfo) string {
 	return strings.ToLower(fmt.Sprintf("%04x:%02x:%02x.0", pciInfo.Domain, pciInfo.Bus, pciInfo.Device))
+}
+
+// Widths of the PCI address fields, from the PCI Local Bus specification: 8 bits of bus
+// number and 5 bits of device number. A domain is 16 bits on Linux, but NVML returns it in a
+// 32-bit field, so only an all-ones domain is treated as a placeholder rather than any value
+// above 0xffff.
+const (
+	pciMaxBus            = 0xff
+	pciMaxDevice         = 0x1f
+	pciPlaceholderDomain = 0xffffffff
+)
+
+// IsUnsetPCIInfo reports whether NVML answered with a placeholder instead of a real PCI
+// address. NVLink 5 platforms (HGX B200, GB200 NVL72) answer remote-end queries with SUCCESS
+// and an all-ones FFFFFFFF:FF:FF.0, because the fabric is managed by Fabric Manager and the
+// remote end is not a PCI device the host can see. Callers must check this before formatting
+// a remote address with PCIInfoToBusID, which is a formatter and does not validate.
+func IsUnsetPCIInfo(pciInfo nvml.PciInfo) bool {
+	return pciInfo.Domain == pciPlaceholderDomain || pciInfo.Bus > pciMaxBus || pciInfo.Device > pciMaxDevice
+}
+
+// FabricClusterUUIDFromNVMLInfo formats the native fabric UUID for GPU tags.
+func FabricClusterUUIDFromNVMLInfo(clusterUUID [16]uint8) string {
+	return fmt.Sprintf("%x-%x-%x-%x-%x", clusterUUID[0:4], clusterUUID[4:6], clusterUUID[6:8], clusterUUID[8:10], clusterUUID[10:16])
+}
+
+// FabricInfoToTags returns the completed fabric identity used by GPU tags.
+func FabricInfoToTags(fabricInfo nvml.GpuFabricInfo_v2) (string, uint32, bool) {
+	if fabricInfo.State != nvml.GPU_FABRIC_STATE_COMPLETED ||
+		nvml.Return(fabricInfo.Status) != nvml.SUCCESS ||
+		fabricInfo.ClusterUuid == [16]uint8{} {
+		return "", 0, false
+	}
+
+	return FabricClusterUUIDFromNVMLInfo(fabricInfo.ClusterUuid), fabricInfo.CliqueId, true
+}
+
+// PlatformFabricGUID formats the NVLink fabric GUID like nvidia-smi
+// ("0x" + the first 8 bytes, little endian), or "" when not reported.
+func PlatformFabricGUID(info nvml.PlatformInfo) string {
+	guid := binary.LittleEndian.Uint64(info.IbGuid[:8])
+	if guid == 0 {
+		return ""
+	}
+	return fmt.Sprintf("0x%016x", guid)
+}
+
+// PlatformChassisSerial returns the NUL-padded chassis serial as a string.
+func PlatformChassisSerial(info nvml.PlatformInfo) string {
+	serial := info.ChassisSerialNumber[:]
+	if end := bytes.IndexByte(serial, 0); end >= 0 {
+		serial = serial[:end]
+	}
+	return strings.TrimSpace(string(serial))
 }

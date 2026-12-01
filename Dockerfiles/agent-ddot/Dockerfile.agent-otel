@@ -75,7 +75,7 @@ RUN if [ "$PACKAGE_TYPE" = "windows" ]; then \
     fi
 
 # Install Go based on architecture
-ARG GO_VERSION=1.26.10
+ARG GO_VERSION=1.26.11
 RUN ARCH=$(dpkg --print-architecture) && \
 if [ "$ARCH" = "amd64" ]; then \
 GO_ARCH="linux-amd64"; \
@@ -97,15 +97,19 @@ ENV GOPATH=/go
 RUN go version && \
     curl --version
 
-ARG DDA_VERSION=v0.40.0
+ARG DDA_VERSION=v0.38.0
 ENV DDA_INTERACTIVE=false
 # Install prebuilt dda and sync tasks
 RUN ARCH=$(dpkg --print-architecture) && \
     DDA_VERSION=${DDA_VERSION} && \
     if [ "$ARCH" = "amd64" ]; then DDA_ARCH="x86_64"; \
     elif [ "$ARCH" = "arm64" ]; then DDA_ARCH="aarch64"; fi && \
-    curl -fsSL --retry 4 "https://github.com/DataDog/datadog-agent-dev/releases/download/${DDA_VERSION}/dda-${DDA_ARCH}-unknown-linux-gnu.tar.gz" \
-    | tar -xzf - -C /usr/local/bin && \
+    for attempt in 1 2 3 4 5; do \
+      curl -fsSL -o /tmp/dda.tgz "https://github.com/DataDog/datadog-agent-dev/releases/download/${DDA_VERSION}/dda-${DDA_ARCH}-unknown-linux-gnu.tar.gz" && break; \
+      [ "$attempt" -lt 5 ]; \
+    done && \
+    tar -xzf /tmp/dda.tgz -C /usr/local/bin && \
+    rm /tmp/dda.tgz && \
     chmod +x /usr/local/bin/dda && \
     dda self dep sync -f legacy-tasks
 
