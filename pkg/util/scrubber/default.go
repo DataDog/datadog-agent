@@ -412,10 +412,16 @@ func AddDefaultReplacers(scrubber *Scrubber) {
 		privateActionRunnerYaml,
 	}
 	// The JSON forms of the key replacers come first, so that they mask a whole JSON value before another
-	// replacer rewrites a part of it, like the API key one adding quotes in an escaped JSON string.
-	for _, replacer := range singleLineReplacers {
+	// replacer rewrites a part of it, like the API key one adding quotes in an escaped JSON string. A key
+	// replacer and its JSON form share a hint set, so their hints are looked for once.
+	hintSet := 0
+	for i, replacer := range singleLineReplacers {
 		if replacer.jsonKey != "" {
-			scrubber.AddReplacer(SingleLine, matchJSONKey(replacer.jsonKey, replacer.Hints))
+			hintSet++
+			singleLineReplacers[i].hintSet = hintSet
+			jsonReplacer := matchJSONKey(replacer.jsonKey, replacer.Hints)
+			jsonReplacer.hintSet = hintSet
+			scrubber.AddReplacer(SingleLine, jsonReplacer)
 		}
 	}
 	for _, replacer := range singleLineReplacers {
@@ -507,10 +513,25 @@ func matchJSONKey(key string, hints []string) Replacer {
 	}
 }
 
-// holdsJSONKey tells if text may hold a JSON key, so that most log lines skip the replacers of JSON keys at
-// the cost of one or two searches
+// holdsJSONKey tells if text may hold a JSON key, a quote followed by a colon with maybe spaces between them, so
+// that most log lines skip the replacers of JSON keys at the cost of one pass, often a single quote search
 func holdsJSONKey(text []byte) bool {
-	return bytes.Contains(text, []byte(`":`)) || bytes.Contains(text, []byte(`" :`))
+	for i := bytes.IndexByte(text, '"'); i >= 0; {
+		j := i + 1
+		for j < len(text) && (text[j] == ' ' || text[j] == '\t') {
+			j++
+		}
+		if j < len(text) && text[j] == ':' {
+			return true
+		}
+		// the bytes before j are spaces, the next quote can't be among them
+		next := bytes.IndexByte(text[j:], '"')
+		if next < 0 {
+			return false
+		}
+		i = j + next
+	}
+	return false
 }
 
 // maskJSONValue keeps the key of a matchJSONKey match and replaces its value, quoted like the key

@@ -933,6 +933,58 @@ func TestJSONKeyCheckAfterAnotherReplacer(t *testing.T) {
 	assert.Equal(t, `{"k":"********"}`, s.ScrubLine(`X`))
 }
 
+func TestHoldsJSONKey(t *testing.T) {
+	for in, want := range map[string]bool{
+		`no quote: here`:      false,
+		`a "quoted" word`:     false,
+		`ends with a quote "`: false,
+		`{"k":"v"}`:           true,
+		`"k" : "v"`:           true,
+		"\"k\"\t\t: 1":        true,
+		`{\"k\":\"v\"}`:       true,
+		`"a" "b" "c": 1`:      true,
+		`"a", "b"; c:`:        false,
+		`"`:                   false,
+		``:                    false,
+	} {
+		assert.Equal(t, want, holdsJSONKey([]byte(in)), in)
+	}
+}
+
+func TestHintSetsShareHints(t *testing.T) {
+	// replacers of a hint set reuse each other's hint check, so they must have the same hints
+	hints := map[int][]string{}
+	for _, r := range DefaultScrubber.singleLineReplacers {
+		if r.hintSet == 0 {
+			continue
+		}
+		if prev, ok := hints[r.hintSet]; ok {
+			assert.Equal(t, prev, r.Hints, "hint set %d", r.hintSet)
+		}
+		hints[r.hintSet] = r.Hints
+	}
+	assert.NotEmpty(t, hints)
+}
+
+func TestHintSetsFit(t *testing.T) {
+	// A hint set at or above maxHintSets still scrubs right, but its replacers look for their hints one by one
+	for _, r := range DefaultScrubber.singleLineReplacers {
+		assert.Less(t, r.hintSet, maxHintSets, "raise maxHintSets for hint set %d (hints %v)", r.hintSet, r.Hints)
+	}
+}
+
+func TestHintSetCheckedAgainAfterAnotherReplacer(t *testing.T) {
+	// The first replacer of the set finds no hint, the second replacer adds one: the last replacer of the set has to
+	// check again
+	s := New()
+	keyRule := matchYAMLKeyEnding(`_?(token|jwt)`, []string{"token"}, []byte(`$1 "********"`))
+	keyRule.hintSet = 1
+	s.AddReplacer(SingleLine, keyRule)
+	s.AddReplacer(SingleLine, Replacer{Regex: regexp.MustCompile(`^X$`), Repl: []byte(`token: abc`)})
+	s.AddReplacer(SingleLine, keyRule)
+	assert.Equal(t, `token: "********"`, s.ScrubLine(`X`))
+}
+
 func TestAddStrippedKeysJSON(t *testing.T) {
 	t.Cleanup(func() { dynamicReplacers = []Replacer{} })
 	AddStrippedKeys([]string{"foobar"})

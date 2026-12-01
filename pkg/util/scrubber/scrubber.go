@@ -58,7 +58,13 @@ type Replacer struct {
 	jsonKey string
 	// jsonOnly marks a replacer that only matches a JSON key, skipped on text that holds none
 	jsonOnly bool
+	// hintSet, when not 0, is shared by a key replacer and its JSON form, which have the same hints: scrub looks
+	// for them once per text
+	hintSet int
 }
+
+// maxHintSets bounds the hint sets whose check scrub reuses, a higher hintSet is checked by each replacer
+const maxHintSets = 32
 
 func parseVersion(versionString string) *version.Version {
 	v, err := version.New(versionString, "")
@@ -275,9 +281,17 @@ func (c *Scrubber) scrubReader(file io.Reader, sizeHint int) ([]byte, error) {
 // If isSingleLineReplacer is true, replacers will skip matches that contain valid ENC[] patterns.
 // This should be true for single-line replacers and false for multiline replacers when preserving ENC.
 func (c *Scrubber) scrub(data []byte, replacers []Replacer, isSingleLineReplacer bool) []byte {
-	// whether data may hold a JSON key, checked again once a replacer has changed data
+	// What scrub learns about data, forgotten once a replacer has changed it: whether it may hold a JSON key, and
+	// whether it holds the hints of each hint set (0 not checked, 1 found, -1 not found)
 	jsonKeyChecked, mayHoldJSONKey := false, false
+	var hintSets [maxHintSets]int8
+	changed := false
 	for _, repl := range replacers {
+		if changed {
+			jsonKeyChecked, changed = false, false
+			clear(hintSets[:]) // all hint sets back to "not checked"
+		}
+
 		if repl.Regex == nil {
 			// ignoring YAML only replacers
 			continue
@@ -298,16 +312,9 @@ func (c *Scrubber) scrub(data []byte, replacers []Replacer, isSingleLineReplacer
 			}
 		}
 
-		containsHint := false
-		for _, hint := range repl.Hints {
-			if bytes.Contains(data, []byte(hint)) {
-				containsHint = true
-				break
-			}
-		}
-		if len(repl.Hints) == 0 || containsHint {
+		if containsHint(data, repl, &hintSets) {
 			data = repl.Regex.ReplaceAllFunc(data, func(match []byte) []byte {
-				jsonKeyChecked = false
+				changed = true
 				if isSingleLineReplacer && c.preserveENC && containsValidENC(match) {
 					return match
 				}
@@ -319,6 +326,32 @@ func (c *Scrubber) scrub(data []byte, replacers []Replacer, isSingleLineReplacer
 		}
 	}
 	return data
+}
+
+// containsHint tells if data holds one of the hints of repl, or if repl has none. The answer for a hint set is kept in
+// hintSets for the other replacers of the set.
+func containsHint(data []byte, repl Replacer, hintSets *[maxHintSets]int8) bool {
+	if len(repl.Hints) == 0 {
+		return true
+	}
+	shared := repl.hintSet > 0 && repl.hintSet < maxHintSets
+	if shared && hintSets[repl.hintSet] != 0 {
+		return hintSets[repl.hintSet] > 0
+	}
+	found := false
+	for _, hint := range repl.Hints {
+		if bytes.Contains(data, []byte(hint)) {
+			found = true
+			break
+		}
+	}
+	if shared {
+		hintSets[repl.hintSet] = -1
+		if found {
+			hintSets[repl.hintSet] = 1
+		}
+	}
+	return found
 }
 
 // IsEnc returns true is the string match the 'ENC[...]' format
