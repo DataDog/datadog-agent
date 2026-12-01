@@ -115,13 +115,21 @@ func TestEmptyTagsInOneConfigOfMany(t *testing.T) {
 	assert.True(t, e.Check(newMsg("team:b")))
 }
 
-func TestEmptyTagsInvalidSiblingRejectsConfig(t *testing.T) {
+func TestEmptyTagsInvalidSiblingRejectedAlone(t *testing.T) {
 	now := t0
 	e := newTestEnforcer(&now)
 	res := e.Update(map[string][]byte{"c": []byte(`{"quotas":[{"tags":[],"expires_at":` +
 		strconv.FormatInt(t0.Add(time.Hour).Unix(), 10) + `},{"tags":[]}]}`)})
-	assert.Error(t, res["c"])
-	assert.False(t, e.Check(newMsg()), "fails open")
+	assert.ErrorContains(t, res["c"], "quotas[1]")
+	assert.True(t, e.Check(newMsg()))
+}
+
+func TestRejectedQuotaNeverBecomesDropAll(t *testing.T) {
+	now := t0
+	e := newTestEnforcer(&now)
+	e.Update(map[string][]byte{"c": snap(t0.Add(time.Hour), []string{"team:a OR"}, []string{""}, []string{"team:pay*"})})
+	assert.False(t, e.Check(newMsg()))
+	assert.False(t, e.Check(newMsg("team:a")))
 }
 
 func TestEmptyTagsStats(t *testing.T) {

@@ -7,6 +7,7 @@
 package quota
 
 import (
+	"fmt"
 	"maps"
 	"slices"
 	"strings"
@@ -36,13 +37,15 @@ type quotaStats struct {
 }
 
 type configEntry struct {
-	quotas []*quota
-	err    error
+	quotas   []*quota
+	rejected []rejectedQuota
+	err      error
 }
 
 // ruleSet holds the unexpired quotas and the earliest of their deadlines.
 type ruleSet struct {
 	quotas     []*quota
+	exprIdx    []int
 	nextExpiry time.Time
 	local      *hostView // nil when no host tags are known
 }
@@ -50,9 +53,11 @@ type ruleSet struct {
 // hostView is what local logs must still carry for each quota once the host's tags are removed.
 type hostView struct {
 	hostname string
-	// full is the index of the first quota the host tags satisfy alone, or len(quotas).
+	// full is the index of the first plain quota the host tags satisfy alone, or len(quotas).
 	full     int
 	residual [][]string
+	// hostMask[i] has a bit set for each leaf of expression quota i that the host supplies.
+	hostMask []uint16
 }
 
 func newRuleSet(quotas []*quota, now time.Time, hostname string, hostTags []string) *ruleSet {
@@ -60,6 +65,9 @@ func newRuleSet(quotas []*quota, now time.Time, hostname string, hostTags []stri
 	for _, q := range quotas {
 		if q.expired(now) {
 			continue
+		}
+		if q.expr != nil {
+			rs.exprIdx = append(rs.exprIdx, len(rs.quotas))
 		}
 		rs.quotas = append(rs.quotas, q)
 		if rs.nextExpiry.IsZero() || q.deadline.Before(rs.nextExpiry) {
@@ -81,6 +89,17 @@ func newHostView(quotas []*quota, hostname string, hostTags []string) *hostView 
 	flat := make([]string, 0, n)
 	hv := &hostView{hostname: hostname, full: len(quotas), residual: make([][]string, len(quotas))}
 	for i, q := range quotas {
+		if q.expr != nil {
+			if hv.hostMask == nil {
+				hv.hostMask = make([]uint16, len(quotas))
+			}
+			for b, l := range q.expr.leaves {
+				if _, found := slices.BinarySearch(hostTags, l); found {
+					hv.hostMask[i] |= 1 << b
+				}
+			}
+			continue
+		}
 		start := len(flat)
 		for _, t := range q.tags {
 			if _, found := slices.BinarySearch(hostTags, t); !found {
@@ -152,8 +171,15 @@ func (e *Enforcer) update(configs map[string][]byte) map[string]error {
 	e.configs = make(map[string]*configEntry, len(configs))
 	result := make(map[string]error, len(configs))
 	for path, raw := range configs {
-		quotas, err := parseSnapshot(raw)
-		e.configs[path] = &configEntry{quotas: quotas, err: err}
+		quotas, rejected, err := parseSnapshot(raw)
+		e.configs[path] = &configEntry{quotas: quotas, rejected: rejected, err: err}
+		if err == nil && len(rejected) > 0 {
+			msgs := make([]string, len(rejected))
+			for i, r := range rejected {
+				msgs[i] = r.err.Error()
+			}
+			err = fmt.Errorf("rejected %d of %d quotas: %s", len(rejected), len(rejected)+len(quotas), strings.Join(msgs, "; "))
+		}
 		result[path] = err
 	}
 	e.lastSync = e.now()
@@ -288,7 +314,9 @@ type ConfigStatus struct {
 
 // QuotaStatus describes one quota for agent status.
 type QuotaStatus struct {
-	Tags string
+	Tags  string
+	Path  string
+	Error string
 	// HostTags lists the quota's tags that the agent's host tags supply for local logs.
 	HostTags      string
 	State         string
@@ -310,10 +338,20 @@ func (e *Enforcer) Status() (lastSync string, configs []ConfigStatus) {
 		if entry.err != nil {
 			cs.Error = entry.err.Error()
 		}
+		rejected := entry.rejected
 		for _, q := range entry.quotas {
+			for len(rejected) > 0 && rejected[0].index < q.index {
+				cs.Quotas = append(cs.Quotas, rejectedStatus(rejected[0]))
+				rejected = rejected[1:]
+			}
+			tags, path := q.tags, "plain"
+			if q.expr != nil {
+				tags, path = q.expr.positiveLeaves(), "expression"
+			}
 			qs := QuotaStatus{
 				Tags:          q.key,
-				HostTags:      strings.Join(hostCovered(q.tags, e.hostTags), ","),
+				Path:          path,
+				HostTags:      strings.Join(hostCovered(tags, e.hostTags), ","),
 				State:         "enforcing",
 				ExpiresAt:     formatTime(q.deadline),
 				DroppedEvents: q.stats.droppedEvents.Load(),
@@ -327,12 +365,19 @@ func (e *Enforcer) Status() (lastSync string, configs []ConfigStatus) {
 			}
 			cs.Quotas = append(cs.Quotas, qs)
 		}
+		for _, r := range rejected {
+			cs.Quotas = append(cs.Quotas, rejectedStatus(r))
+		}
 		configs = append(configs, cs)
 	}
 	if !e.lastSync.IsZero() {
 		lastSync = formatTime(e.lastSync)
 	}
 	return lastSync, configs
+}
+
+func rejectedStatus(r rejectedQuota) QuotaStatus {
+	return QuotaStatus{Tags: r.key, State: "rejected", Error: r.err.Error()}
 }
 
 func hostCovered(tags, hostTags []string) []string {

@@ -128,11 +128,17 @@
       {{- end }}
       {{- range .Quotas }}
       Tags: {{ .Tags }}
+        {{- if .Error }}
+        State: {{ .State }}
+        Error: {{ .Error }}
+        {{- else }}
+        Path: {{ .Path }}
         {{- if .HostTags }}
         From host tags: {{ .HostTags }}
         {{- end }}
         State: {{ .State }}  Expires: {{ .ExpiresAt }}
         Dropped: {{ .DroppedEvents }} events, {{ .DroppedBytes }} bytes{{ if .LastDrop }} (last {{ .LastDrop }}){{ end }}
+        {{- end }}
       {{- end }}
   {{- end }}
 {{- end }}

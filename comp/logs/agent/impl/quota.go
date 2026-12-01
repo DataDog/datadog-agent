@@ -161,7 +161,7 @@ func (m *quotaManager) onRCUpdate(updates map[string]state.RawConfig, applyState
 
 	for path, err := range results {
 		if err != nil {
-			m.log.Warnf("Rejected log quota config %s: %v", path, err)
+			m.log.Warnf("Log quota config %s: %v", path, err)
 			applyStateCallback(path, state.ApplyStatus{State: state.ApplyStateError, Error: err.Error()})
 			continue
 		}
