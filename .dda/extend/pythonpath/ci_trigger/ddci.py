@@ -76,6 +76,12 @@ class DdciRequest:
 class ManualJobList:
     jobs: list[ManualJob] = field(default_factory=list)
     is_partial: bool = False
+    # Why the list is partial, e.g. "submission_pending" while the pipeline is still being created.
+    incomplete_reason: str = ""
+
+    @property
+    def submission_pending(self) -> bool:
+        return self.is_partial and self.incomplete_reason == "submission_pending"
 
 
 class DdciClient:
@@ -151,6 +157,7 @@ class DdciClient:
         return ManualJobList(
             jobs=[ManualJob.from_api(j) for j in data.get("jobs") or []],
             is_partial=bool(data.get("is_partial", False)),
+            incomplete_reason=data.get("incomplete_reason") or "",
         )
 
     def play(self, request_id: str, job: ManualJob) -> None:

@@ -80,6 +80,8 @@ class Plan:
     jobs: list[PlannedJob] = field(default_factory=list)
     unmatched: list[str] = field(default_factory=list)
     is_partial: bool = False
+    # The pipeline is still being created: more jobs will appear.
+    submission_pending: bool = False
 
     @property
     def request_finished(self) -> bool:
@@ -89,6 +91,8 @@ class Plan:
         if any(job.state == "failed" for job in self.jobs):
             return ExitCode.PLAY_FAILED
         # A partial list can miss jobs a selector would match, even when it matched others.
+        if self.submission_pending:
+            return ExitCode.PENDING
         if self.is_partial:
             return ExitCode.UNAVAILABLE
         if self.unmatched:
@@ -101,6 +105,7 @@ class Plan:
         return {
             "request": asdict(self.request),
             "is_partial": self.is_partial,
+            "submission_pending": self.submission_pending,
             "jobs": [asdict(job) for job in self.jobs],
             "unmatched": self.unmatched,
             "exit_code": int(self.exit_code()),
@@ -109,7 +114,7 @@ class Plan:
 
 def build_plan(request: DdciRequest, manual: ManualJobList, selectors: Iterable[Selector]) -> Plan:
     selectors = list(selectors)
-    plan = Plan(request=request, is_partial=manual.is_partial)
+    plan = Plan(request=request, is_partial=manual.is_partial, submission_pending=manual.submission_pending)
     matched_selectors: set[Selector] = set()
     for job in sorted(manual.jobs, key=lambda j: (j.stage, j.name)):
         selected_by = [s for s in selectors if s.matches(job)]

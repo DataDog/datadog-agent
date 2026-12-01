@@ -106,10 +106,14 @@ def cmd(
         app.display_info(f"{'Would start' if dry_run else 'Starting'} {len(plan.jobs)} job(s):")
         for job in plan.jobs:
             app.display_info(f"  {job.name}  [{job.stage}]  ({', '.join(job.selected_by)})")
-    if plan.is_partial and not plan.unmatched:
+    if plan.submission_pending:
+        app.display_warning("The pipeline is still being created: more jobs will be listed soon; re-run in a minute.")
+    elif plan.is_partial and not plan.unmatched:
         app.display_warning("ddci-api returned a partial job list: some matching jobs may be missing.")
     for selection in plan.unmatched:
-        if plan.is_partial:
+        if plan.submission_pending:
+            app.display_warning(f"{selection}: not listed yet, the pipeline is still being created.")
+        elif plan.is_partial:
             app.display_warning(f"{selection}: no match, but ddci-api returned a partial job list.")
         elif plan.request_finished:
             app.display_warning(f"{selection}: matches no manual job on this pipeline.")

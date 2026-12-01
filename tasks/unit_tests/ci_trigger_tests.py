@@ -246,6 +246,11 @@ class TestPlan(unittest.TestCase):
         self.assertEqual(plan.unmatched, ["--job kmt_run_*"])
         self.assertEqual(plan.exit_code(), ExitCode.PENDING)
 
+    def test_pipeline_still_being_created_is_pending(self):
+        manual = ManualJobList(jobs=[], is_partial=True, incomplete_reason="submission_pending")
+        plan = build_plan(REQUEST_RUNNING, manual, [Selector("job", "new-e2e-process")])
+        self.assertEqual(plan.exit_code(), ExitCode.PENDING)
+
     def test_partial_list_is_unavailable_even_when_all_matched(self):
         partial = ManualJobList(jobs=self.manual.jobs, is_partial=True)
         plan = build_plan(REQUEST_RUNNING, partial, [Selector("job", "new-e2e-process*")])
