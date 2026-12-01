@@ -74,6 +74,9 @@ func transportMatch(rs *ruleSet, o *message.Origin) *quota {
 	if service := o.Service(); service != "" {
 		tags = append(tags, "service:"+service)
 	}
+	if source := o.Source(); source != "" {
+		tags = append(tags, "source:"+source)
+	}
 	for _, q := range rs.quotas {
 		if !slices.ContainsFunc(q.tags, func(t string) bool {
 			return !slices.ContainsFunc(tags, func(have string) bool { return equalFold(have, t) })
@@ -92,7 +95,7 @@ func ruleSetOf(t *testing.T, tagLists ...[]string) *ruleSet {
 
 func TestPlanMatchesLinear(t *testing.T) {
 	rng := rand.New(rand.NewPCG(1, 2))
-	vocab := []string{"env:prod", "env:dev", "ENV:prod", "team:a", "team:b", "stream:stderr", "stream:stdout", "app:x", "sourcecategory:cat", "sourcecategory:other", "region:us", "service:web", "service:api", "Service:WEB", "Host:a", "Team:A"}
+	vocab := []string{"env:prod", "env:dev", "ENV:prod", "team:a", "team:b", "stream:stderr", "stream:stdout", "app:x", "sourcecategory:cat", "sourcecategory:other", "region:us", "service:web", "service:api", "Service:WEB", "Host:a", "Team:A", "source:nginx", "Source:NGINX", "source:apache"}
 	filters := []struct{ include, exclude []string }{
 		{},
 		{exclude: []string{"env:prod"}},
@@ -120,6 +123,7 @@ func TestPlanMatchesLinear(t *testing.T) {
 		}
 		service := []string{"", "web", "api", "API"}[rng.IntN(4)]
 		src := newServiceSource(pick(2), pick(2), category, service)
+		src.source.Config.Source = []string{"", "nginx", "Apache"}[rng.IntN(3)]
 		filter := filters[rng.IntN(len(filters))]
 		setFilter(t, src.source, filter.include, filter.exclude)
 		for range 20 {
