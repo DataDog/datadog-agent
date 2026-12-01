@@ -1,570 +1,365 @@
-"""
-Tests for tasks/cnm_perf_lab.py. AWS calls go to real boto3 clients wrapped in botocore's Stubber, which rejects any
-call whose operation or parameters don't match the service's API model.
-"""
-
-import contextlib
-import io
 import json
 import os
 import tempfile
 import unittest
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
-import boto3
-from boto3.dynamodb.types import TypeSerializer
-from botocore.exceptions import ClientError
-from botocore.stub import ANY, Stubber
-from invoke import Exit, MockContext
+import yaml
+from invoke import Context, Exit, Result
+from invoke.exceptions import CommandTimedOut
 
-from tasks import cnm_perf_lab as lab
+from tasks import cnm_perf_lab
+from tasks.libs.cnm_perf_lab import metrics, submitter, variants
+from tasks.libs.common.constants import ORIGIN_CATEGORY, ORIGIN_PRODUCT, ORIGIN_SERVICE
 
-ENV = "cnm-42"
 DIGEST = "sha256:" + "a" * 64
-# LinuxCnmPerfMessage's fields: the runner Lambda rejects a message with any other field
-MESSAGE_FIELDS = {
-    "env_name",
-    "run_id",
-    "variants",
-    "variant_labels",
-    "api_key_secret",
-    "results_bucket",
-    "mode",
-    "tracer_modes",
-    "rounds",
-    "pprof_round_s",
-    "instance_type",
-    "ami_release_version",
-    "loadgen_image",
-    "check_ndq",
-    "cluster_name",
-    "keep_alive_minutes",
-    "site",
-    "env_type",
-    "os",
-    "action",
+DIGEST_B = "sha256:" + "b" * 64
+RELEASE_JSON = {"last_stable": {"6": "6.53.1", "7": "7.86.0"}}
+REPO_ROOT = Path(__file__).resolve().parents[2]
+CLEAN_ENV = {k: v for k, v in os.environ.items() if not k.startswith(("CNM_PERF_LAB_", "CI_"))}
+
+
+def crane_ctx(*outputs):
+    """A context whose ctx.run returns each output (or raises it) in turn."""
+    ctx = MagicMock()
+    ctx.run.side_effect = [o if isinstance(o, Exception) else Result(stdout=o) for o in outputs]
+    return ctx
+
+
+class InTempDir(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        cwd = os.getcwd()
+        os.chdir(self.tmp.name)
+        self.addCleanup(os.chdir, cwd)
+        env = patch.dict(os.environ, CLEAN_ENV, clear=True)
+        env.start()
+        self.addCleanup(env.stop)
+
+
+@patch("tasks.libs.cnm_perf_lab.variants.load_release_json", return_value=RELEASE_JSON)
+@patch("tasks.libs.common.utils.time.sleep")
+class TestResolve(InTempDir):
+    def test_release_slots(self, _sleep, _release):
+        ctx = crane_ctx(f"{DIGEST}\n", f"{DIGEST}\n", f"{DIGEST}\n")
+        resolved, loadgen = variants.resolve(ctx)
+        self.assertIsNone(loadgen)
+        self.assertEqual(
+            {slot: (v.role, v.given, v.pinned) for slot, v in resolved.items()},
+            {
+                "A": ("ga", "datadog/agent:7.86.0", f"datadog/agent@{DIGEST}"),
+                "B": ("anchor", f"datadog/agent:{variants.ANCHOR_VERSION}", f"datadog/agent@{DIGEST}"),
+                "C": ("main", "datadog/agent-dev:nightly-main-py3", f"datadog/agent-dev@{DIGEST}"),
+            },
+        )
+        self.assertEqual(
+            [c.args[0] for c in ctx.run.call_args_list],
+            [
+                "crane digest datadog/agent:7.86.0",
+                f"crane digest datadog/agent:{variants.ANCHOR_VERSION}",
+                "crane digest datadog/agent-dev:nightly-main-py3",
+            ],
+        )
+
+    def test_crane_retries(self, sleep, _release):
+        ctx = crane_ctx(RuntimeError("registry 503"), f"{DIGEST}\n")
+        self.assertEqual(variants.pin(ctx, "datadog/agent:7.86.0"), f"datadog/agent@{DIGEST}")
+        self.assertEqual(ctx.run.call_count, 2)
+        sleep.assert_called_once()
+
+    def test_crane_gives_up(self, _sleep, _release):
+        ctx = crane_ctx(*[RuntimeError("registry 503")] * 4)
+        with self.assertRaises(RuntimeError):
+            variants.pin(ctx, "datadog/agent:7.86.0")
+        self.assertEqual(ctx.run.call_count, 4)
+
+    def test_crane_bad_output_is_retried(self, _sleep, _release):
+        ctx = crane_ctx("not a digest", f"{DIGEST}\n")
+        self.assertEqual(variants.pin(ctx, "datadog/agent:7.86.0"), f"datadog/agent@{DIGEST}")
+
+    def test_pin_keeps_registry_port_and_pinned_refs(self, _sleep, _release):
+        self.assertEqual(variants.pin(crane_ctx(DIGEST), "localhost:5000/agent:7"), f"localhost:5000/agent@{DIGEST}")
+        self.assertEqual(variants.pin(crane_ctx(DIGEST), "localhost:5000/agent"), f"localhost:5000/agent@{DIGEST}")
+        ctx = crane_ctx()
+        self.assertEqual(variants.pin(ctx, f"datadog/agent@{DIGEST_B}"), f"datadog/agent@{DIGEST_B}")
+        ctx.run.assert_not_called()
+
+    def test_env_and_refs_overrides(self, _sleep, _release):
+        Path("refs.txt").write_text(
+            f"# custom\nB repo/agent@{DIGEST_B}  # pinned already\nloadgen repo/loadgen@{DIGEST}\n"
+        )
+        with patch.dict(os.environ, {"CNM_PERF_LAB_REF_C": "repo/agent:feature"}):
+            resolved, loadgen = variants.resolve(crane_ctx(DIGEST, DIGEST), "refs.txt")
+        self.assertEqual(loadgen, f"repo/loadgen@{DIGEST}")
+        self.assertEqual(resolved["B"], variants.Variant("custom", f"repo/agent@{DIGEST_B}", f"repo/agent@{DIGEST_B}"))
+        self.assertEqual(resolved["C"], variants.Variant("custom", "repo/agent:feature", f"repo/agent@{DIGEST}"))
+        self.assertEqual(resolved["A"].role, "ga")
+
+    def test_refuses_unpinned_loadgen(self, _sleep, _release):
+        Path("refs.txt").write_text("loadgen repo/loadgen:latest\n")
+        with self.assertRaises(Exit) as e:
+            variants.resolve(crane_ctx(DIGEST, DIGEST, DIGEST), "refs.txt")
+        self.assertIn("repo/loadgen:latest", e.exception.message)
+
+    def test_bad_refs_line(self, _sleep, _release):
+        Path("refs.txt").write_text("D repo/agent:7\n")
+        with self.assertRaises(Exit):
+            variants.resolve(crane_ctx(), "refs.txt")
+
+
+def _variants():
+    return {
+        "A": variants.Variant("ga", "datadog/agent:7.86.0", f"datadog/agent@{DIGEST}"),
+        "B": variants.Variant("anchor", "datadog/agent:7.82.1", f"datadog/agent@{DIGEST_B}"),
+    }
+
+
+class TestSubmitter(InTempDir):
+    def args(self, loadgen=None):
+        return submitter.command("/spte", _variants(), "smoke", "42", "results", loadgen)
+
+    def test_command(self):
+        os.environ.update(
+            {
+                "CNM_PERF_LAB_QUEUE_URL": "https://sqs/q",
+                "CNM_PERF_LAB_ENV_TABLE": "envs",
+                "CNM_PERF_LAB_RESULTS_BUCKET": "bucket",
+                "CNM_PERF_LAB_LOADGEN_REPO": "loadgen-repo",
+                "CNM_PERF_LAB_MAX_ENVS": "12",
+            }
+        )
+        cwd = Path.cwd().resolve()
+        self.assertEqual(
+            self.args(),
+            [
+                "/spte/.venv/bin/inv",
+                "cnm-perf",
+                "--variants",
+                f"A=datadog/agent@{DIGEST},B=datadog/agent@{DIGEST_B}",
+                "--labels",
+                "A=ga:datadog/agent:7.86.0,B=anchor:datadog/agent:7.82.1",
+                "--mode",
+                "smoke",
+                "--no-check-ndq",
+                "--wait",
+                "--results-dir",
+                str(cwd / "results"),
+                "--env-file",
+                str(cwd / "cnm-perf-lab-env"),
+                "--run-id",
+                "42",
+                "--queue-url",
+                "https://sqs/q",
+                "--env-table",
+                "envs",
+                "--results-bucket",
+                "bucket",
+                "--loadgen-repo",
+                "loadgen-repo",
+                "--max-envs",
+                "12",
+            ],
+        )
+
+    def test_command_loadgen_and_no_overrides(self):
+        args = self.args(loadgen=f"repo/loadgen@{DIGEST}")
+        self.assertEqual(args[args.index("--loadgen-image") + 1], f"repo/loadgen@{DIGEST}")
+        self.assertNotIn("--queue-url", args)
+
+    def test_run_passes_key_in_env_only(self):
+        os.environ["CNM_PERF_LAB_STAGING_API_KEY"] = "secret-key"
+        ctx = MagicMock()
+        ctx.run.return_value = Result(exited=0)
+        submitter.run(ctx, "/spte", self.args())
+        ctx.cd.assert_called_once_with("/spte/loadtest/linux")
+        cmd, kwargs = ctx.run.call_args.args[0], ctx.run.call_args.kwargs
+        self.assertNotIn("secret-key", cmd)
+        self.assertTrue(cmd.startswith("/spte/.venv/bin/inv cnm-perf --variants"))
+        self.assertEqual(kwargs["env"], {"DD_API_KEY": "secret-key"})
+        self.assertTrue(kwargs["warn"])
+
+    def test_run_fails_on_nonzero_exit(self):
+        os.environ["CNM_PERF_LAB_STAGING_API_KEY"] = "secret-key"
+        ctx = MagicMock()
+        ctx.run.return_value = Result(exited=3)
+        with self.assertRaises(Exit) as e:
+            submitter.run(ctx, "/spte", self.args())
+        self.assertEqual(e.exception.code, 1)
+        self.assertIn("exited 3", e.exception.message)
+
+    def test_run_fails_on_timeout(self):
+        os.environ["CNM_PERF_LAB_STAGING_API_KEY"] = "secret-key"
+        ctx = MagicMock()
+        ctx.run.side_effect = CommandTimedOut(Result(), submitter.TIMEOUT_S)
+        with self.assertRaises(Exit):
+            submitter.run(ctx, "/spte", self.args())
+
+    def test_run_needs_staging_key(self):
+        ctx = MagicMock()
+        with self.assertRaises(Exit):
+            submitter.run(ctx, "/spte", self.args())
+        ctx.run.assert_not_called()
+
+    def test_fresh_dir_refuses_cwd(self):
+        with self.assertRaises(Exit):
+            submitter.fresh_dir(".")
+        Path("results").mkdir()
+        Path("results/stale.json").write_text("{}")
+        submitter.fresh_dir("results")
+        self.assertEqual(list(Path("results").iterdir()), [])
+
+
+AGG = {
+    "kprobe": {
+        "variants": {
+            "A": {
+                "n": 4,
+                "sp_cores": {"mean": 0.5, "sd": 0.1},
+                "sp_cores_adj": {"mean": 0.45},
+                "sendmsg_ns_per_call": {"mean": 120.0},
+                "perfpct_bpf_trace_run*": {"mean": 2.5},
+                "perf_run_filter/bpf_prog_run_clear_cb": {"mean": 0.1},
+                "gen_http_p99_ms": {"mean": 3.0},
+                "nic_pps": {"mean": 1000.0},
+                "bad": {"mean": float("nan")},
+                "flag": {"mean": True},
+            }
+        }
+    }
+}
+ENV_JSON = {
+    "cluster": "usm-loadtest-1",
+    "ami_release": "1.31.0-20261101",
+    "nodes": [{"kernel": "6.1.0"}, {"kernel": "6.1.0"}, {"kernel": "5.10.0"}, {"name": "no-kernel"}],
 }
 
 
-class _FakeAws:
-    """Stands in for lab._Aws: one stubbed client per service, kept across calls like the real one."""
+class TestMetrics(InTempDir):
+    def by_name(self, series):
+        return {s.metric: s for s in series}
 
-    def __init__(self):
-        self.clients, self.stubs = {}, {}
-        self.uploads, self.downloads = [], {}
-        self.calls = []  # "<service>.<Operation>" in call order, across services
-        self.params = []  # (operation, params) in call order
-
-    def client(self, name):
-        if name not in self.clients:
-            c = boto3.client(name, region_name=lab.REGION, aws_access_key_id="testing", aws_secret_access_key="testing")
-            c.meta.events.register("provide-client-params.*.*", self._record(name))
-            self.stubs[name] = Stubber(c)
-            self.stubs[name].activate()
-            if name == "s3":
-                # Transfers are s3transfer's business; record them instead
-                c.upload_file = lambda path, bucket, key: self.uploads.append((Path(path).read_text(), bucket, key))
-                c.download_file = lambda bucket, key, path: Path(path).write_text(self.downloads[key])
-            self.clients[name] = c
-        return self.clients[name]
-
-    def _record(self, name):
-        def record(params, model, **_):
-            self.calls.append(f"{name}.{model.name}")
-            self.params.append((f"{name}.{model.name}", dict(params)))
-
-        return record
-
-    def stub(self, name):
-        self.client(name)
-        return self.stubs[name]
-
-    def sent(self):
-        return [json.loads(p["MessageBody"]) for op, p in self.params if op == "sqs.SendMessage"]
-
-    def assert_done(self):
-        for stub in self.stubs.values():
-            stub.assert_no_pending_responses()
-
-
-def _expect_secret(aws, key):
-    aws.stub("secretsmanager").add_response(
-        "put_secret_value", {}, {"SecretId": lab.LAB_KEYS_SECRET, "SecretString": json.dumps({"api_key": key})}
-    )
-
-
-LOADGEN_DIGEST = "sha256:" + "c" * 64
-LOADGEN = f"{lab.LAB_ECR}/loadgen@{LOADGEN_DIGEST}"
-
-
-def _expect_loadgen(aws, details=None):
-    aws.stub("ecr").add_response(
-        "describe_images",
-        {"imageDetails": [{"imageDigest": LOADGEN_DIGEST}] if details is None else details},
-        {"repositoryName": lab.LOADGEN_REPO, "imageIds": [{"imageTag": lab.LOADGEN_TAG}]},
-    )
-
-
-def _expect_send(aws):
-    aws.stub("sqs").add_response("send_message", {"MessageId": "m-1"}, {"QueueUrl": lab.QUEUE_URL, "MessageBody": ANY})
-
-
-def _expect_row(aws, env=ENV, **fields):
-    item = {"env_name": env, **fields} if fields else None
-    resp = {"Item": {k: TypeSerializer().serialize(v) for k, v in item.items()}} if item else {}
-    aws.stub("dynamodb").add_response(
-        "get_item", resp, {"TableName": lab.ENV_TABLE, "Key": {"env_name": {"S": env}}, "ConsistentRead": True}
-    )
-
-
-def _expect_results(aws, prefix, files):
-    aws.stub("s3").add_response(
-        "list_objects_v2",
-        {"Contents": [{"Key": prefix + name} for name in files]},
-        {"Bucket": lab.BUCKET, "Prefix": prefix},
-    )
-    aws.downloads.update({prefix + name: text for name, text in files.items()})
-
-
-class _InTempDir(unittest.TestCase):
-    """Runs in a scratch directory on a fake clock that sleeping advances."""
-
-    def setUp(self):
-        self._cwd = os.getcwd()
-        self._tmp = tempfile.TemporaryDirectory()
-        os.chdir(self._tmp.name)
-        self.now = 1_000_000.0
-
-        def sleep(s):
-            self.now += s
-
-        for target, fake in (("time.sleep", sleep), ("time.time", lambda: self.now)):
-            p = patch(target, side_effect=fake)
-            p.start()
-            self.addCleanup(p.stop)
-
-    def tearDown(self):
-        os.chdir(self._cwd)
-        self._tmp.cleanup()
-
-
-class TestAwsSession(unittest.TestCase):
-    def test_assumes_the_ci_role_with_its_external_id_and_refreshes(self):
-        sts = boto3.client("sts", region_name=lab.REGION, aws_access_key_id="x", aws_secret_access_key="x")
-        creds = {
-            "Credentials": {
-                "AccessKeyId": "AKIAEXAMPLEEXAMPLE12",
-                "SecretAccessKey": "secret",
-                "SessionToken": "token",
-                "Expiration": "2030-01-01T00:00:00Z",
-            }
-        }
-        expected = {"RoleArn": lab.CI_ROLE, "ExternalId": lab.CI_ROLE_EXTERNAL_ID, "RoleSessionName": "cnm-perf-lab-42"}
-        with Stubber(sts) as stub, patch("boto3.client", return_value=sts), patch.dict(os.environ, {"CI_JOB_ID": "42"}):
-            stub.add_response("assume_role", creds, expected)
-            stub.add_response("assume_role", creds, expected)
-            aws = lab._Aws()
-            with patch("time.time", return_value=1000.0):
-                aws.client("sqs")
-                aws.client("dynamodb")  # same session
-            with patch("time.time", return_value=1000.0 + lab.SESSION_REFRESH_S + 1):
-                aws.client("sqs")  # re-assumed
-            stub.assert_no_pending_responses()
-
-
-class TestMessage(_InTempDir):
-    REFS = {"A": ("ga", "datadog/agent:7.86.0", f"datadog/agent@{DIGEST}")}
-
-    def test_fields_match_the_contract(self):
-        msg = lab._message(ENV, "42", self.REFS, LOADGEN, "smoke", check_ndq=False)
-        self.assertLessEqual(set(msg), MESSAGE_FIELDS)
-        self.assertEqual((msg["env_type"], msg["os"], msg["action"]), ("cnm_perf", "linux", "compare-up"))
-        self.assertEqual(msg["variants"], {"A": f"datadog/agent@{DIGEST}"})
-        self.assertEqual(msg["variant_labels"], {"A": "ga:datadog/agent:7.86.0"})
-        self.assertEqual(msg["api_key_secret"], lab.LAB_KEYS_SECRET)
-        self.assertEqual(msg["results_bucket"], lab.BUCKET)
-
-    def test_release_variants_skip_the_ndq_check_and_lab_variants_keep_it(self):
-        for variants, check_ndq in (("release", False), ("lab", True)):
-            aws = _FakeAws()
-            _expect_loadgen(aws)
-            _expect_send(aws)
-            with (
-                patch.object(lab, "_Aws", return_value=aws),
-                patch.object(lab, "_release_refs", return_value=self.REFS),
-                patch.object(lab, "_wait", side_effect=Exit("stop", code=1)),
-                patch.dict(os.environ, {"CI_JOB_ID": "42"}),
-                self.assertRaises(Exit),
-            ):
-                os.environ.pop("CNM_PERF_LAB_STAGING_API_KEY", None)
-                lab.run(MockContext(), variants=variants)
-            (msg,) = aws.sent()
-            self.assertEqual(msg["check_ndq"], check_ndq, variants)
-            self.assertEqual(msg["loadgen_image"], LOADGEN)
-            self.assertEqual(msg["env_name"], ENV)
-            self.assertEqual(msg["run_id"], "42")
-
-    def test_refs_override_lab_builds_and_the_load_generator(self):
-        loadgen = f"{lab.LAB_ECR}/loadgen@sha256:" + "b" * 64
-        Path("refs.txt").write_text(f"# comment\nB datadog/agent@{DIGEST}\n\nloadgen {loadgen}\n")
-        refs, got_loadgen = lab._variant_refs("lab", "refs.txt")
-        self.assertEqual(got_loadgen, loadgen)
-        self.assertEqual(refs["A"], ("lab", lab.LAB_REFS["A"], lab.LAB_REFS["A"]))
-        self.assertEqual(refs["B"], ("custom", f"datadog/agent@{DIGEST}", f"datadog/agent@{DIGEST}"))
-
-    def test_refuses_unpinned_images(self):
-        Path("refs.txt").write_text("A registry.ddbuild.io/datadog-agent:dev\n")
-        with self.assertRaises(Exit):
-            lab._variant_refs("lab", "refs.txt")
-        with patch.dict(os.environ, {"CNM_PERF_LAB_LOADGEN_IMAGE": "loadgen:latest"}), self.assertRaises(Exit):
-            lab._variant_refs("lab", None)
-
-
-class TestLoadgen(_InTempDir):
-    def test_resolves_the_tag_to_a_digest(self):
-        aws = _FakeAws()
-        _expect_loadgen(aws)
-        self.assertEqual(lab._latest_loadgen(aws), LOADGEN)
-        aws.assert_done()
-
-    def test_missing_tag_stops_the_run(self):
-        aws = _FakeAws()
-        _expect_loadgen(aws, details=[])
-        with self.assertRaises(Exit):
-            lab._latest_loadgen(aws)
-
-    def test_ecr_error_stops_the_run(self):
-        aws = _FakeAws()
-        aws.stub("ecr").add_client_error("describe_images", "ImageNotFoundException")
-        with self.assertRaises(Exit):
-            lab._latest_loadgen(aws)
-
-    def test_override_skips_ecr(self):
-        pinned = f"{lab.LAB_ECR}/loadgen@sha256:" + "d" * 64
-        with patch.dict(os.environ, {"CNM_PERF_LAB_LOADGEN_IMAGE": pinned}):
-            _, loadgen = lab._variant_refs("lab", None)
-        self.assertEqual(loadgen, pinned)
-
-
-class TestWait(_InTempDir):
-    MSG = {"env_name": ENV}
-
-    def test_follows_the_row_until_it_is_terminal(self):
-        aws = _FakeAws()
-        _expect_row(aws, status="startup_requested")
-        _expect_row(aws, status="testing", cluster_name="usm1", steps=[{"name": "kprobe-r00", "status": "running"}])
-        _expect_row(aws, status="testing", cluster_name="usm1", steps=[{"name": "kprobe-r00", "status": "running"}])
-        steps = [{"name": "kprobe-r00", "status": "done"}, {"name": "kprobe-r01", "status": "running"}]
-        _expect_row(aws, status="testing", cluster_name="usm1", steps=steps)
-        _expect_row(aws, status="inactive", cluster_name="usm1", cnm_exit="ok", steps=steps)
-        out = io.StringIO()
-        with contextlib.redirect_stdout(out):
-            row = lab._wait(aws, self.MSG, self.now + 3600)
-        aws.assert_done()
-        self.assertEqual(row["cnm_exit"], "ok")
+    def test_series(self):
+        out = self.by_name(metrics.series(AGG, _variants(), ["git_ref:main"]))
+        prefix = "datadog.agent.benchmark.cnm_perf_lab."
         self.assertEqual(
-            out.getvalue().splitlines(),
-            [
-                f"{ENV}: startup_requested",
-                f"{ENV}: testing on usm1",
-                "  step kprobe-r00: running",
-                "  step kprobe-r00: done",
-                "  step kprobe-r01: running",
-                f"{ENV}: inactive on usm1",
-            ],
-        )
-
-    def test_resends_a_message_the_lambda_dropped(self):
-        aws = _FakeAws()
-        for _ in range(lab.CLAIM_TIMEOUT_S // lab.POLL_S + 1):
-            _expect_row(aws)  # no row
-        _expect_send(aws)
-        _expect_row(aws, status="inactive", cnm_exit="ok")
-        with contextlib.redirect_stdout(io.StringIO()):
-            lab._wait(aws, self.MSG, self.now + 3600)
-        aws.assert_done()
-        self.assertEqual(aws.calls.count("sqs.SendMessage"), 1)
-
-    def test_gives_up_after_the_last_resend(self):
-        sent = []
-        with (
-            patch.object(lab, "_get_row", return_value=None),
-            patch.object(lab, "_submit", side_effect=lambda aws, msg: sent.append(msg)),
-            contextlib.redirect_stdout(io.StringIO()),
-            self.assertRaises(Exit) as e,
-        ):
-            lab._wait(_FakeAws(), self.MSG, self.now + lab.WAIT_DEADLINE_S)
-        self.assertEqual(len(sent), lab.MAX_RESUBMITS)
-        self.assertIn("never took", e.exception.message)
-
-    def test_stops_at_the_deadline(self):
-        with (
-            patch.object(lab, "_get_row", return_value={"status": "testing"}),
-            contextlib.redirect_stdout(io.StringIO()),
-            self.assertRaises(Exit) as e,
-        ):
-            lab._wait(_FakeAws(), self.MSG, self.now + 600)
-        self.assertIn("deadline", e.exception.message)
-
-    def test_rides_out_transient_read_errors(self):
-        aws = _FakeAws()
-        aws.stub("dynamodb").add_client_error("get_item", "ProvisionedThroughputExceededException")
-        _expect_row(aws, status="inactive", cnm_exit="ok")
-        with contextlib.redirect_stdout(io.StringIO()):
-            lab._wait(aws, self.MSG, self.now + 3600)
-        aws.assert_done()
-
-
-class TestOutcome(unittest.TestCase):
-    def test_only_a_clean_run_and_teardown_succeed(self):
-        for status, cnm_exit, ok in [
-            ("inactive", "ok", True),
-            ("inactive", "failed:start_workloads", False),
-            ("inactive", "cancelled", False),
-            ("inactive", "timeout", False),
-            ("inactive", None, False),
-            ("failed_inactive", "ok", False),
-            ("failed", "ok", False),
-        ]:
-            self.assertEqual(lab._outcome({"status": status, "cnm_exit": cnm_exit})[0], ok, (status, cnm_exit))
-
-
-class TestEnvTags(_InTempDir):
-    def test_tags_from_env_json(self):
-        env = {
-            "cluster": "usm1",
-            "k8s_version": "1.34",
-            "ami_release": "1.34.1-20261120",
-            "instance_type": "c6i.2xlarge",
-            "nodes": {
-                "ip-10-0-0-1": {"kernel": "6.1.115-126.197.amzn2023.x86_64"},
-                "ip-10-0-0-2": {"kernel": "6.1.115-126.197.amzn2023.x86_64"},
-                "ip-10-0-0-3": {"kernel": "6.1.119-129.201.amzn2023.x86_64"},
+            set(out),
+            {
+                prefix + "sp_cores",
+                prefix + "sp_cores_adj",
+                prefix + "sendmsg_ns_per_call",
+                prefix + "perfpct_bpf_trace_run_",
+                prefix + "perf_run_filter_bpf_prog_run_clear_cb",
+                prefix + "gen_http_p99_ms",
+                prefix + "nic_pps",
             },
-        }
-        Path("env.json").write_text(json.dumps(env))
+        )
+        units = {name.removeprefix(prefix): str(s.unit) if "unit" in s else None for name, s in out.items()}
         self.assertEqual(
-            lab._env_tags(Path("env.json")),
+            units,
+            {
+                "sp_cores": "core",
+                "sp_cores_adj": "core",
+                "sendmsg_ns_per_call": "nanosecond",
+                "perfpct_bpf_trace_run_": "percent",
+                "perf_run_filter_bpf_prog_run_clear_cb": "core",
+                "gen_http_p99_ms": "millisecond",
+                "nic_pps": None,
+            },
+        )
+        sp = out[prefix + "sp_cores"]
+        self.assertEqual(sp.points[0].value, 0.5)
+        self.assertEqual(
+            sp.tags,
             [
-                "cnm_perf_cluster:usm1",
-                "cnm_perf_ami:1.34.1-20261120",
-                "cnm_perf_kernel:6.1.115-126.197.amzn2023.x86_64",
-                "cnm_perf_kernel:6.1.119-129.201.amzn2023.x86_64",
+                "git_ref:main",
+                "mode:kprobe",
+                "variant:A",
+                "variant_role:ga",
+                "variant_image:datadog/agent",
+                "variant_digest:aaaaaaaaaaaa",
             ],
         )
-
-    def test_tolerates_missing_fields_and_files(self):
-        self.assertEqual(lab._env_tags(Path("env.json")), [])
-        Path("env.json").write_text("not json")
-        self.assertEqual(lab._env_tags(Path("env.json")), [])
-        Path("env.json").write_text(json.dumps({"cluster_name": "usm2", "kernels": ["6.1.1", None], "nodes": 3}))
-        self.assertEqual(lab._env_tags(Path("env.json")), ["cnm_perf_cluster:usm2", "cnm_perf_kernel:6.1.1"])
-
-
-class TestRun(_InTempDir):
-    REFS = {"A": ("ga", "datadog/agent:7.86.0", f"datadog/agent@{DIGEST}")}
-    PREFIX = "runs/42/"
-    AGG = {"kprobe": {"variants": {"A": {"sp_cores": {"mean": 0.19}, "bad": {"mean": float("nan")}}}}}
-
-    def _run(self, aws, env=None, **kw):
-        with (
-            patch.object(lab, "_Aws", return_value=aws),
-            patch.object(lab, "_release_refs", return_value=self.REFS),
-            patch.object(lab, "_latest_loadgen", return_value=LOADGEN),
-            patch.dict(os.environ, {"CI_JOB_ID": "42", **(env or {})}),
-            contextlib.redirect_stdout(io.StringIO()),
-        ):
-            if not env:
-                os.environ.pop("CNM_PERF_LAB_STAGING_API_KEY", None)
-            lab.run(MockContext(), mode="smoke", variants="release", **kw)
-
-    def test_successful_run_collects_results_and_sends_tagged_metrics(self):
-        aws = _FakeAws()
-        _expect_secret(aws, "k" * 32)
-        _expect_send(aws)
-        _expect_row(aws, status="testing")
-        _expect_row(aws, status="inactive", cnm_exit="ok")
-        env = {"cluster": "usm3", "ami_release": "1.34.1-20261120", "nodes": [{"kernel": "6.1.115"}]}
-        _expect_results(aws, self.PREFIX, {"agg.json": json.dumps(self.AGG), "env.json": json.dumps(env)})
-        _expect_secret(aws, "")
-        with patch("tasks.libs.common.datadog_api.send_metrics") as send:
-            self._run(aws, env={"CNM_PERF_LAB_STAGING_API_KEY": "k" * 32})
-        aws.assert_done()
-        (msg,) = aws.sent()
-        self.assertNotIn("k" * 32, json.dumps(msg))
-        self.assertEqual(lab.MARKER.read_text().strip(), ENV)
-        self.assertFalse(lab.KEY_WRITTEN.exists())
-        # Filled before the message goes out, blanked once the run is over
-        puts = [i for i, c in enumerate(aws.calls) if c == "secretsmanager.PutSecretValue"]
-        self.assertLess(puts[0], aws.calls.index("sqs.SendMessage"))
-        self.assertGreater(puts[1], aws.calls.index("s3.ListObjectsV2"))
-        (series,) = send.call_args.args
-        self.assertEqual(len(series), 1)  # the NaN mean is dropped
-        tags = series[0]["tags"]
-        for tag in ("variant_digest:" + "a" * 12, "cnm_perf_cluster:usm3", "cnm_perf_ami:1.34.1-20261120"):
-            self.assertIn(tag, tags)
-        self.assertIn("cnm_perf_kernel:6.1.115", tags)
-        self.assertTrue(Path("cnm-perf-lab-results/env.json").exists())
-
-    def test_failed_run_downloads_its_results_fails_and_blanks_the_key(self):
-        aws = _FakeAws()
-        _expect_secret(aws, "k" * 32)
-        _expect_send(aws)
-        _expect_row(aws, status="inactive", cnm_exit="failed:start_workloads", error_msg="rate below target")
-        _expect_results(aws, self.PREFIX, {"status.json": '{"exit": "failed:start_workloads"}'})
-        _expect_secret(aws, "")
-        with patch("tasks.libs.common.datadog_api.send_metrics") as send, self.assertRaises(Exit) as e:
-            self._run(aws, env={"CNM_PERF_LAB_STAGING_API_KEY": "k" * 32})
-        aws.assert_done()
-        send.assert_not_called()
-        self.assertIn("failed:start_workloads", e.exception.message)
-        self.assertTrue(Path("cnm-perf-lab-results/status.json").exists())
-        self.assertFalse(lab.KEY_WRITTEN.exists())
-
-    def test_blanks_the_key_when_the_message_cannot_be_sent(self):
-        aws = _FakeAws()
-        _expect_secret(aws, "k" * 32)
-        aws.stub("sqs").add_client_error("send_message", "AccessDenied")
-        _expect_secret(aws, "")
-        with self.assertRaises(ClientError):
-            self._run(aws, env={"CNM_PERF_LAB_STAGING_API_KEY": "k" * 32})
-        aws.assert_done()
-        self.assertFalse(lab.KEY_WRITTEN.exists())
-
-    def test_stale_results_from_an_earlier_run_dont_pass_for_this_one(self):
-        # An earlier run left metrics behind; this run reported ok but uploaded none
-        stale = Path("cnm-perf-lab-results")
-        stale.mkdir()
-        (stale / "agg.json").write_text(json.dumps(self.AGG))
-        aws = _FakeAws()
-        _expect_send(aws)
-        _expect_row(aws, status="inactive", cnm_exit="ok")
-        _expect_results(aws, self.PREFIX, {"status.json": '{"exit": "ok"}'})
-        with patch("tasks.libs.common.datadog_api.send_metrics") as send, self.assertRaises(Exit):
-            self._run(aws)
-        aws.assert_done()
-        send.assert_not_called()
-        self.assertFalse((stale / "agg.json").exists())
-
-    def test_download_refuses_keys_outside_the_results_dir(self):
-        aws = _FakeAws()
-        aws.stub("s3").add_response(
-            "list_objects_v2",
-            {"Contents": [{"Key": "runs/r/../../escaped"}]},
-            {"Bucket": lab.BUCKET, "Prefix": "runs/r/"},
-        )
-        with self.assertRaises(Exit):
-            lab._download_prefix(aws, "runs/r/", Path("out"))
-        self.assertFalse(Path("escaped").exists())
-
-
-class TestCancel(_InTempDir):
-    UPDATE = {
-        "TableName": lab.ENV_TABLE,
-        "Key": {"env_name": {"S": ENV}},
-        "UpdateExpression": "SET cancel_requested = :c",
-        "ConditionExpression": "attribute_exists(env_name)",
-        "ExpressionAttributeValues": {":c": {"S": "1"}},
-    }
-
-    def _cancel(self, aws):
-        with patch.object(lab, "_Aws", return_value=aws), contextlib.redirect_stdout(io.StringIO()):
-            lab.cancel(MockContext())
-
-    def test_no_run_submitted(self):
-        aws = _FakeAws()
-        self._cancel(aws)
-        self.assertEqual(aws.calls, [])
-
-    def test_requests_cancel_and_waits_for_shutdown(self):
-        lab.MARKER.write_text(f"{ENV}\n")
-        aws = _FakeAws()
-        _expect_row(aws)  # not claimed yet
-        _expect_row(aws, status="testing")
-        aws.stub("dynamodb").add_response("update_item", {}, self.UPDATE)
-        _expect_row(aws, status="testing", cancel_requested="1")
-        _expect_row(aws, status="shutting_down", cancel_requested="1")
-        self._cancel(aws)
-        aws.assert_done()
-
-    def test_is_idempotent(self):
-        lab.MARKER.write_text(f"{ENV}\n")
-        aws = _FakeAws()
-        _expect_row(aws, status="testing", cancel_requested="1")  # an earlier cancel set it
-        _expect_row(aws, status="shutting_down", cancel_requested="1")
-        self._cancel(aws)
-        _expect_row(aws, status="inactive", cnm_exit="cancelled", cancel_requested="1")
-        self._cancel(aws)
-        aws.assert_done()
-        self.assertNotIn("dynamodb.UpdateItem", aws.calls)
-
-    def test_leaves_an_ended_run_alone(self):
-        lab.MARKER.write_text(f"{ENV}\n")
-        aws = _FakeAws()
-        _expect_row(aws, status="inactive", cnm_exit="ok")
-        self._cancel(aws)
-        aws.assert_done()
-        self.assertNotIn("dynamodb.UpdateItem", aws.calls)
-
-    def test_never_raises(self):
-        lab.MARKER.write_text(f"{ENV}\n")
-        lab.KEY_WRITTEN.touch()
-        aws = _FakeAws()
-        ddb = aws.stub("dynamodb")
-        _expect_row(aws, status="testing")
-        ddb.add_client_error("update_item", "ConditionalCheckFailedException")
-        for _ in range(lab.CANCEL_WAIT_S // 15):
-            ddb.add_client_error("get_item", "AccessDeniedException")
-        aws.stub("secretsmanager").add_client_error("put_secret_value", "AccessDeniedException")
-        self._cancel(aws)
-        aws.assert_done()
-
-    def test_blanks_the_staging_key_the_run_wrote(self):
-        lab.MARKER.write_text(f"{ENV}\n")
-        lab.KEY_WRITTEN.touch()
-        aws = _FakeAws()
-        _expect_row(aws, status="inactive", cnm_exit="ok")
-        _expect_secret(aws, "")
-        self._cancel(aws)
-        aws.assert_done()
-        self.assertFalse(lab.KEY_WRITTEN.exists())
-
-
-class TestRefs(unittest.TestCase):
-    def test_pin(self):
-        calls = []
-
-        class Resp:
-            headers = {"Docker-Content-Digest": "sha256:" + "d" * 64}
-
-            def read(self):
-                return b'{"token": "t"}'
-
-        def hub(url, *args, **kwargs):
-            calls.append(url)
-            return Resp()
-
-        with patch.object(lab, "_hub_get", side_effect=hub):
-            for ref, repo, tag in [
-                ("datadog/agent:7.82.1", "datadog/agent", "7.82.1"),
-                ("datadog/agent", "datadog/agent", "latest"),
-                ("docker.io/datadog/agent:7", "datadog/agent", "7"),
-                ("busybox", "library/busybox", "latest"),
-            ]:
-                self.assertEqual(lab._pin(ref), f"{repo}@sha256:" + "d" * 64)
-                self.assertTrue(calls[-1].endswith(f"/v2/{repo}/manifests/{tag}"), calls[-1])
-            calls.clear()
-            for ref in ("registry.ddbuild.io/datadog-agent:dev", "datadog/agent@sha256:" + "e" * 64):
-                self.assertEqual(lab._pin(ref), ref)
-            self.assertEqual(calls, [])
-
-    def test_variant_tags(self):
+        origin = sp.metadata.origin
         self.assertEqual(
-            lab._variant_tags("ga", "datadog/agent@sha256:" + "c" * 64),
-            ["variant_role:ga", "variant_image:datadog/agent", "variant_digest:" + "c" * 12],
+            (origin.origin_product, origin.origin_sub_product, origin.origin_product_detail),
+            (ORIGIN_PRODUCT, ORIGIN_CATEGORY, ORIGIN_SERVICE),
         )
 
+    def test_run_tags(self):
+        os.environ.update({"CI_COMMIT_REF_NAME": "main", "CI_PIPELINE_ID": "7"})
+        tags = metrics.run_tags(MagicMock(), "42", "rounds")
+        self.assertEqual(tags, ["git_ref:main", "run_id:42", "run_mode:rounds", "pipeline_id:7"])
+        self.assertFalse(any(t.startswith("git_sha:") for t in tags))
 
-if __name__ == "__main__":
-    unittest.main()
+    def test_env_tags(self):
+        Path("env.json").write_text(json.dumps(ENV_JSON))
+        self.assertEqual(
+            metrics.env_tags(Path("env.json")),
+            [
+                "cnm_perf_cluster:usm-loadtest-1",
+                "cnm_perf_ami:1.31.0-20261101",
+                "cnm_perf_kernel:5.10.0",
+                "cnm_perf_kernel:6.1.0",
+            ],
+        )
+        self.assertEqual(metrics.env_tags(Path("missing.json")), [])
+
+    @patch("tasks.libs.cnm_perf_lab.metrics.send_metrics")
+    def test_send_batches_and_env_tags(self, send):
+        Path("agg.json").write_text(json.dumps(AGG))
+        Path("env.json").write_text(json.dumps(ENV_JSON))
+        with patch.object(metrics, "BATCH", 3):
+            self.assertEqual(metrics.send(Path("."), _variants(), ["git_ref:main"]), 7)
+        self.assertEqual([len(c.args[0]) for c in send.call_args_list], [3, 3, 1])
+        self.assertIn("cnm_perf_kernel:6.1.0", send.call_args_list[0].args[0][0].tags)
+
+
+@patch("tasks.libs.cnm_perf_lab.metrics.send_metrics")
+@patch("tasks.libs.cnm_perf_lab.submitter.run")
+@patch("tasks.libs.cnm_perf_lab.variants.resolve", return_value=(_variants(), None))
+class TestRunTask(InTempDir):
+    def test_sends_metrics_after_a_run(self, _resolve, run, send):
+        os.environ.update({"CI_JOB_ID": "42", "CI_COMMIT_REF_NAME": "main"})
+
+        def fake_run(ctx, spte_dir, args):
+            results = Path(args[args.index("--results-dir") + 1])
+            (results / "agg.json").write_text(json.dumps(AGG))
+
+        run.side_effect = fake_run
+        cnm_perf_lab.run(Context(), spte_dir="/spte")
+        args = run.call_args.args[2]
+        self.assertEqual(args[args.index("--run-id") + 1], "42")
+        self.assertEqual(send.call_count, 1)
+        self.assertIn("A datadog/agent@", Path("cnm-perf-lab-refs.txt").read_text())
+
+    def test_no_agg_fails(self, _resolve, _run, send):
+        with self.assertRaises(Exit):
+            cnm_perf_lab.run(Context(), spte_dir="/spte")
+        send.assert_not_called()
+
+    def test_submitter_failure_sends_nothing(self, _resolve, run, send):
+        run.side_effect = Exit("the lab run failed", code=1)
+        with self.assertRaises(Exit):
+            cnm_perf_lab.run(Context(), spte_dir="/spte")
+        send.assert_not_called()
+
+
+class TestJob(unittest.TestCase):
+    def setUp(self):
+        with open(REPO_ROOT / ".gitlab/test/cnm_perf_lab/cnm_perf_lab.yml") as f:
+            self.job = yaml.safe_load(f)["cnm-perf-lab"]
+
+    def test_after_script_cancels_from_the_clone(self):
+        script = "\n".join(self.job["after_script"])
+        self.assertIn('cd "$CNM_PERF_LAB_SPTE_DIR/loadtest/linux"', script)
+        self.assertIn('/.venv/bin/inv" cancel --env "$(cat "$CI_PROJECT_DIR/cnm-perf-lab-env")"', script)
+        self.assertIn("|| true", script)
+        self.assertIn("export AWS_PROFILE=cnm-perf-lab", script)
+
+    def test_job_layout(self):
+        self.assertEqual(self.job["stage"], "benchmarks")
+        self.assertNotIn("resource_group", self.job)
+        self.assertIn(".dd_sts_cnm_perf_lab", self.job["extends"])
+        self.assertIn("CI_IDENTITIES_GITLAB_ID_TOKEN", self.job["id_tokens"])

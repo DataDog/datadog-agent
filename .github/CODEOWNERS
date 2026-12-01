@@ -1106,6 +1106,7 @@
 /tasks/sbomgen.py                                               @DataDog/agent-security
 /tasks/libs/anomalydetection/                                   @DataDog/agent-anomaly-detection
 /tasks/libs/logs_tokenizer/                                     @DataDog/agent-log-pipelines
+/tasks/libs/cnm_perf_lab/                                       @DataDog/cloud-network-monitoring
 /tasks/libs/build/                                              @DataDog/agent-build
 /tasks/libs/cws/                                                @DataDog/agent-security
 /tasks/libs/gpu/                                                @DataDog/accelerator-telemetry
