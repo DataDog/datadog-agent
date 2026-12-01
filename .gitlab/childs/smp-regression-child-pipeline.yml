@@ -239,9 +239,9 @@ variables:
         if ! dda inv smp.experiment-health; then
           echo "WARNING: SMP experiment health rendering failed; existing CI gates remain active."
           mkdir -p outputs/experiment-health
-          echo '{"status":"error","upload_enabled":true}' > outputs/experiment-health/render-status.json
+          echo '{"status":"error"}' > outputs/experiment-health/render-status.json
         else
-          echo '{"status":"rendered","upload_enabled":true}' > outputs/experiment-health/render-status.json
+          echo '{"status":"rendered"}' > outputs/experiment-health/render-status.json
         fi
       fi
     # Upload JUnit XML outside of Agent CI's tooling because the `junit_upload`

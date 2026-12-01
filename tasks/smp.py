@@ -18,7 +18,7 @@ def experiment_health(
     result = render_artifacts(
         smp, report, output, 'test/regression/container', pr_context, replicate_report_path=replicate_report
     )
-    print(f'Local SMP health report: {result}. Upload disabled.')
+    print(f'Local SMP health report: {result}. No data uploaded.')
 
 
 @task(iterable=['input'])
