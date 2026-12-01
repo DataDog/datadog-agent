@@ -9,6 +9,7 @@ package ottl
 
 import (
 	"context"
+	"encoding/json"
 	"sync"
 	"testing"
 
@@ -196,4 +197,51 @@ func TestOTTLChainedMaskAfterDuplicateNormalization(t *testing.T) {
 	_, err = c.ApplyMask(context.Background(), second)
 	require.NoError(t, err)
 	require.Equal(t, `{"password":"***"}`, string(c.Content()))
+}
+
+// Output must stay valid JSON for control characters, and string values must
+// round-trip. fastjson's own escaping emits Go escapes such as \v.
+func TestOTTLMaskOutputIsValidJSON(t *testing.T) {
+	for _, test := range []struct {
+		name, input, pattern string
+		wantM                string
+	}{
+		{"control char in key", `{"a\u000bb":1,"m":"x"}`, `set(attributes["m"], "y")`, "y"},
+		{"control chars in untouched value", `{"n":"a\u000bb\u0001\u007f\u0007","m":"x"}`, `set(attributes["m"], "y")`, "y"},
+		{"read does not corrupt value", `{"m":"a\u000bx","n":"q"}`, `set(attributes["n"], "z") where attributes["m"] != ""`, "a\vx"},
+		{"replace_pattern keeps control char", `{"m":"a\u000bx"}`, `replace_pattern(attributes["m"], "x", "y")`, "a\vy"},
+		{"replacement with control char", `{"m":"x"}`, `set(attributes["m"], "a\u000bb")`, "a\vb"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			statement, err := compileOTTLMaskStatement(test.pattern)
+			require.NoError(t, err)
+			c := AcquireOTTLContext([]byte(test.input))
+			defer ReleaseOTTLContext(c)
+			if test.name == "read does not corrupt value" {
+				condition, err := compileOTTLCondition(`attributes["m"] != ""`)
+				require.NoError(t, err)
+				_, err = condition.Eval(context.Background(), c)
+				require.NoError(t, err)
+			}
+			_, err = c.ApplyMask(context.Background(), statement)
+			require.NoError(t, err)
+			output := c.Content()
+			require.True(t, json.Valid(output), string(output))
+			var decoded map[string]any
+			require.NoError(t, json.Unmarshal(output, &decoded))
+			require.Equal(t, test.wantM, decoded["m"])
+			if test.name == "control chars in untouched value" {
+				require.Equal(t, "a\vb\x01\x7f\a", decoded["n"])
+			}
+			if test.name == "control char in key" {
+				require.Equal(t, float64(1), decoded["a\vb"])
+			}
+		})
+	}
+}
+
+func TestAppendJSONString(t *testing.T) {
+	// RFC 8259 only requires escaping below 0x20; DEL (0x7f) stays raw.
+	require.Equal(t, "\"a\\u000bb\\\"\\\\\\b\\f\\n\\r\\t\\u0001\x7f é😀\"", string(appendJSONString(nil, "a\vb\"\\\b\f\n\r\t\x01\x7f é😀")))
+	require.Equal(t, "\"�\"", string(appendJSONString(nil, "\xff")))
 }

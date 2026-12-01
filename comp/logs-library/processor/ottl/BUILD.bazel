@@ -16,6 +16,7 @@ go_library(
         "//comp/logs/agent/config",
         "//pkg/config/model",
         "//pkg/logs/sources",
+        "@com_github_go_json_experiment_json//jsontext",
         "@com_github_open_telemetry_opentelemetry_collector_contrib_pkg_ottl//:ottl",
         "@com_github_valyala_fastjson//:fastjson",
         "@io_opentelemetry_go_collector_component//:component",

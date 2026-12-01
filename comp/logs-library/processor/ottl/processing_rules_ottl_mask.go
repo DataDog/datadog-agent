@@ -15,6 +15,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/go-json-experiment/json/jsontext"
 	upstreamottl "github.com/open-telemetry/opentelemetry-collector-contrib/pkg/ottl"
 	"github.com/valyala/fastjson"
 	"go.opentelemetry.io/collector/component"
@@ -144,7 +145,15 @@ func (c *OTTLContext) jsonScalar(value any) (*fastjson.Value, error) {
 	case nil:
 		return c.arena.NewNull(), nil
 	case string:
-		return c.arena.NewString(v), nil
+		// Arena strings store Go-quoted text that StringBytes later decodes with
+		// JSON rules, so \v or \x01 would come back as a literal backslash.
+		// Keep the real text on the side and read it through jsonStringBytes.
+		str := c.arena.NewString("")
+		if c.assigned == nil {
+			c.assigned = make(map[*fastjson.Value]string)
+		}
+		c.assigned[str] = v
+		return str, nil
 	case bool:
 		if v {
 			return c.arena.NewTrue(), nil
@@ -198,14 +207,37 @@ func (c *OTTLContext) marshalJSON(dst []byte, value *fastjson.Value) []byte {
 				dst = append(dst, ',')
 			}
 			first = false
-			dst = c.arena.NewStringBytes(key).MarshalTo(dst)
+			dst = appendJSONString(dst, string(key))
 			dst = append(dst, ':')
 			dst = c.marshalJSON(dst, c.replacedChild(value, ottlJSONKey{name: string(key)}, child))
 		})
 		return append(dst, '}')
+	case fastjson.TypeString:
+		text, _ := c.jsonString(value)
+		return appendJSONString(dst, text)
 	default:
 		return value.MarshalTo(dst)
 	}
+}
+
+// jsonString returns the text of a string value, preferring the text stored by
+// an assignment over the arena's re-decoded copy.
+func (c *OTTLContext) jsonString(value *fastjson.Value) (string, error) {
+	if text, ok := c.assigned[value]; ok {
+		return text, nil
+	}
+	b, err := value.StringBytes()
+	return string(b), err
+}
+
+// appendJSONString appends s as a JSON string literal. fastjson falls back to
+// strconv.AppendQuote, whose Go escapes (\v, \a, \x01, \x7f) are not JSON.
+// Valid UTF-8 is kept as-is; invalid bytes are written as U+FFFD.
+func appendJSONString(dst []byte, s string) []byte {
+	// Minimal RFC 8785 escaping, as encoding/json/jsontext; invalid UTF-8
+	// becomes U+FFFD, so the error carries no information for callers.
+	dst, _ = jsontext.AppendQuote(dst, s)
+	return dst
 }
 
 func ottlJSONHasDuplicates(value *fastjson.Value) bool {

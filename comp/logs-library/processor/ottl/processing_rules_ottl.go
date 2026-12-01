@@ -44,6 +44,7 @@ type OTTLContext struct {
 
 	// Scalar edits are shared by later conditions/statements. Serialization is deferred until bytes are needed.
 	replacements      map[ottlJSONLocation]*fastjson.Value
+	assigned          map[*fastjson.Value]string
 	jsonDirty         bool
 	revision          uint64
 	canonical         bool
@@ -81,6 +82,7 @@ func (c *OTTLContext) Reset(content []byte) {
 	c.duplicatesChecked = false
 	c.duplicates = false
 	clear(c.replacements)
+	clear(c.assigned)
 	c.arena.Reset()
 }
 
@@ -319,8 +321,7 @@ func (c *OTTLContext) ottlJSONValueAt(value *fastjson.Value, nested bool) (any, 
 	case fastjson.TypeNull:
 		return nil, nil
 	case fastjson.TypeString:
-		b, err := value.StringBytes()
-		return string(b), err
+		return c.jsonString(value)
 	case fastjson.TypeTrue:
 		return true, nil
 	case fastjson.TypeFalse:
