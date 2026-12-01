@@ -497,6 +497,12 @@ fn test_cli_daemon_shutdown_via_sigint() {
     assert!(pid_is_alive(daemon_pid), "daemon should be alive");
 
     env.daemon().send_signal(nix::sys::signal::Signal::SIGINT);
+    assert!(
+        env.daemon()
+            .wait_for_log("received SIGINT", Duration::from_secs(10)),
+        "daemon should log the SIGINT stop\n{}",
+        env.daemon().captured_logs().join("\n")
+    );
     drop(env);
 
     assert!(

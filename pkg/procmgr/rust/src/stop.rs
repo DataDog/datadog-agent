@@ -8,8 +8,8 @@
 
 use std::sync::atomic::{AtomicBool, Ordering};
 
-/// Set by the early SIGTERM and SIGINT handler, which tokio's handler chains to. Never cleared,
-/// so it outlives any one `ProcessManager` run.
+/// Set by the early SIGTERM and SIGINT handler, which runs before tokio's handler wakes its
+/// streams. Never cleared, so it outlives any one `ProcessManager` run.
 static STOP: AtomicBool = AtomicBool::new(false);
 
 /// The stop signal number that set `STOP`, or 0. Stored before `STOP` is set.
