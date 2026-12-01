@@ -8,6 +8,8 @@
 package storeimpl
 
 import (
+	"context"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -54,4 +56,62 @@ func (p *slowPersistence) save(state *PersistedState) error {
 		time.Sleep(p.delay)
 	}
 	return p.issuesPersistence.save(state)
+}
+
+// MemoryPersistence keeps what the stores set up by UseMemoryPersistence save. It keeps and hands out copies, so a
+// store that loads the state can't change what was saved, and several stores can load it.
+type MemoryPersistence struct {
+	mu   sync.Mutex
+	last *PersistedState
+}
+
+// Last returns a copy of the state saved last, or nil when nothing was saved yet.
+func (m *MemoryPersistence) Last() *PersistedState {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return copyPersistedState(m.last)
+}
+
+func (m *MemoryPersistence) load(context.Context) (*PersistedState, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return copyPersistedState(m.last), nil
+}
+
+func (m *MemoryPersistence) save(state *PersistedState) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.last = copyPersistedState(state)
+	return nil
+}
+
+func copyPersistedState(state *PersistedState) *PersistedState {
+	if state == nil {
+		return nil
+	}
+	copied := *state
+	if state.Issues != nil {
+		copied.Issues = make(map[string]*PersistedIssue, len(state.Issues))
+		for id, issue := range state.Issues {
+			if issue != nil {
+				issueCopy := *issue // PersistedIssue only has value fields
+				issue = &issueCopy
+			}
+			copied.Issues[id] = issue
+		}
+	}
+	return &copied
+}
+
+// UseMemoryPersistence makes the stores created until the end of the test persist in memory instead of on disk or
+// remotely, for example to keep file I/O out of a synctest bubble, and returns what they save. Wrappers set up before
+// it, like SetSaveDelay, still apply. It changes package state, so it can't be used from a parallel test.
+func UseMemoryPersistence(t testing.TB) *MemoryPersistence {
+	mem := &MemoryPersistence{}
+	previous := wrapPersistence
+	wrapPersistence = func(issuesPersistence) issuesPersistence { return previous(mem) }
+	t.Cleanup(func() {
+		wrapPersistence = previous
+	})
+	return mem
 }
