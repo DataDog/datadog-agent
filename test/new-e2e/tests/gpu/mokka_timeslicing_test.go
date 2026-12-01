@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
 	"github.com/DataDog/datadog-agent/test/e2e-framework/components/kubernetes/mokka"
@@ -93,44 +94,45 @@ func (s *gpuMokkaTimeSlicingK8sSuite) TestTimeSlicedGPUMetrics() {
 		since = max(since, startGPUPod(&s.BaseSuite, podName, replicas))
 	}
 
+	// One wait per metric, so that a timeout names the metric that never arrived. The Agent sends
+	// them together, so once the first one is there, the others usually are too.
 	timeSliced := "gpu_sharing_mode:time-slicing"
+	fakeIntake := s.Env().FakeIntake.Client()
+
+	// The replica count describes the GPU, not its workloads: no pod tags.
 	s.EventuallyWithT(func(c *assert.CollectT) {
-		fakeIntake := s.Env().FakeIntake.Client()
-
-		// The replica count describes the GPU, not its workloads: no pod tags.
 		replicas, err := fakeIntake.FilterMetrics("gpu.device.sharing_replicas")
-		if assert.NoError(c, err) {
-			value, ok := latestValueSince(replicas, since, func(tags []string) bool {
-				return slices.Contains(tags, timeSliced) && tagValue(tags, "pod_name") == ""
-			})
-			if assert.True(c, ok, "no gpu.device.sharing_replicas with %s and no pod tags since the pods started", timeSliced) {
-				assert.EqualValues(c, timeSlicingReplicas, value, "gpu.device.sharing_replicas")
-			}
-		}
+		require.NoError(c, err)
+		value, ok := latestValueSince(replicas, since, func(tags []string) bool {
+			return slices.Contains(tags, timeSliced) && tagValue(tags, "pod_name") == ""
+		})
+		require.True(c, ok, "no gpu.device.sharing_replicas with %s and no pod tags since the pods started", timeSliced)
+		require.EqualValues(c, timeSlicingReplicas, value, "gpu.device.sharing_replicas")
+	}, 5*time.Minute, 10*time.Second, "gpu.device.sharing_replicas")
 
+	s.EventuallyWithT(func(c *assert.CollectT) {
 		used, err := fakeIntake.FilterMetrics("gpu.device.sharing_replicas_used")
-		if assert.NoError(c, err) {
-			for podName, expected := range replicasByPod {
-				value, ok := latestValueSince(used, since, func(tags []string) bool {
-					return hasTags(tags, []string{timeSliced, "pod_name:" + podName, "kube_namespace:" + jobNamespace})
-				})
-				if assert.True(c, ok, "no gpu.device.sharing_replicas_used of %s with %s since the pods started", podName, timeSliced) {
-					assert.EqualValues(c, expected, value, "gpu.device.sharing_replicas_used of %s", podName)
-				}
-			}
+		require.NoError(c, err)
+		for podName, expected := range replicasByPod {
+			value, ok := latestValueSince(used, since, func(tags []string) bool {
+				return hasTags(tags, []string{timeSliced, "pod_name:" + podName, "kube_namespace:" + jobNamespace})
+			})
+			require.True(c, ok, "no gpu.device.sharing_replicas_used of %s with %s since the pods started", podName, timeSliced)
+			require.EqualValues(c, expected, value, "gpu.device.sharing_replicas_used of %s", podName)
 		}
+	}, 5*time.Minute, 10*time.Second, "gpu.device.sharing_replicas_used")
 
-		// The other GPU metrics of the pods carry the sharing mode too.
+	// The other GPU metrics of the pods carry the sharing mode too.
+	s.EventuallyWithT(func(c *assert.CollectT) {
 		limits, err := fakeIntake.FilterMetrics("gpu.core.limit")
-		if assert.NoError(c, err) {
-			for podName := range replicasByPod {
-				_, ok := latestValueSince(limits, since, func(tags []string) bool {
-					return hasTags(tags, []string{timeSliced, "pod_name:" + podName})
-				})
-				assert.True(c, ok, "no gpu.core.limit of %s with %s since the pods started", podName, timeSliced)
-			}
+		require.NoError(c, err)
+		for podName := range replicasByPod {
+			_, ok := latestValueSince(limits, since, func(tags []string) bool {
+				return hasTags(tags, []string{timeSliced, "pod_name:" + podName})
+			})
+			require.True(c, ok, "no gpu.core.limit of %s with %s since the pods started", podName, timeSliced)
 		}
-	}, 5*time.Minute, 10*time.Second)
+	}, 5*time.Minute, 10*time.Second, "gpu.core.limit")
 }
 
 // latestValueSince returns the value of the most recent point at or after since among the series
