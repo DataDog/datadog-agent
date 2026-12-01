@@ -3097,6 +3097,11 @@ func TestHealthPlatformMetricsInChecksProfile(t *testing.T) {
 func TestDefaultProfilesExportHealthPlatformMetrics(t *testing.T) {
 	tel := makeTelMock(t)
 	tel.NewGauge("health_platform", "active_issues", []string{"issue_type"}, "").Set(2, "test_issue")
+	// Register the removed counters with nonzero values: the profile must still
+	// export only active_issues, so this fails if they are re-added to the profile.
+	tel.NewCounter("health_platform", "reports_sent", []string{"status", "error_type"}, "").Inc("error", "http_4xx")
+	tel.NewCounter("health_platform", "issues_resolved", []string{"issue_type"}, "").Inc("test_issue")
+	tel.NewCounter("health_platform", "issues_detected", []string{"issue_type", "severity"}, "").Inc("test_issue", "critical")
 
 	sender := &senderMock{}
 	runner := newRunnerMock()
