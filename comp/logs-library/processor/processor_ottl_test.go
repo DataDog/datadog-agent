@@ -246,3 +246,21 @@ func TestUncompiledOTTLRulesCannotBypassProcessing(t *testing.T) {
 		})
 	}
 }
+
+// The optional function argument of the replace editors compiled, then panicked
+// on the first log. Compilation must refuse the rule, so it never reaches a pipeline.
+func TestOTTLMaskOptionalArgumentsRefusedAtSetup(t *testing.T) {
+	for _, statement := range []string{
+		`replace_match(body, "*", "x", Len)`,
+		`replace_pattern(body, "a", "x", Len)`,
+		`replace_match(attributes["missing"], "*", "x", IsString)`,
+	} {
+		t.Run(statement, func(t *testing.T) {
+			rules := []*config.ProcessingRule{{Type: config.MaskSequences, Name: "mask", OTTL: statement}}
+			var err error
+			require.NotPanics(t, func() { err = ottl.CompileProcessingRules(rules) })
+			require.ErrorContains(t, err, "the optional function and format arguments are not supported")
+			require.Nil(t, rules[0].OTTLProgram, "a refused rule must not be published")
+		})
+	}
+}

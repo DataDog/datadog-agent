@@ -88,9 +88,11 @@ clause. Writes are tracked by parent/key location instead of replacing shared
 fastjson boolean/null singletons. Values come from a reusable arena. Scalar
 writes and nested reads see the latest values without reparsing.
 
-Modified documents serialize with last-key-wins duplicate handling. Executed
-JSON masks also remove shadowed duplicate values when their editor otherwise
-does nothing. False where clauses retain the original bytes. Unrelated numbers
+Modified documents serialize with last-key-wins duplicate handling. JSON field
+masks also remove shadowed duplicate values whenever the record parsed, even when
+their editor otherwise does nothing or their where clause is false, because a
+guard reads the last value and would hide an earlier copy. A where clause that
+reads only the body leaves an unparsed record's original bytes. Unrelated numbers
 are emitted directly from their parsed tokens, avoiding a float64 round trip.
 
 Run BenchmarkOTTLMasking in the OTTL runtime target to measure a roughly 2 KiB

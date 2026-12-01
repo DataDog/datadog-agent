@@ -62,7 +62,6 @@ func TestOTTLMaskStatements(t *testing.T) {
 		{"array bounds", `{"items":[]}`, `set(attributes["items"][0], "***")`, `{"items":[]}`, false, true},
 		{"non-finite number", `{"x":1}`, `set(attributes["x"], Double("NaN"))`, `{"x":1}`, false, true},
 		{"unsupported assignment", `{"x":"secret","obj":{}}`, `set(attributes["x"], attributes["obj"])`, `{"x":"secret","obj":{}}`, false, true},
-		{"body requires string", "old", `set(body, 1)`, "old", false, true},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			statement, err := compileOTTLMaskStatement(test.pattern)
@@ -244,4 +243,119 @@ func TestAppendJSONString(t *testing.T) {
 	// RFC 8259 only requires escaping below 0x20; DEL (0x7f) stays raw.
 	require.Equal(t, "\"a\\u000bb\\\"\\\\\\b\\f\\n\\r\\t\\u0001\x7f é😀\"", string(appendJSONString(nil, "a\vb\"\\\b\f\n\r\t\x01\x7f é😀")))
 	require.Equal(t, "\"�\"", string(appendJSONString(nil, "\xff")))
+}
+
+// Writes that no record can satisfy are rejected when the rule is compiled.
+func TestOTTLMaskSetupRejections(t *testing.T) {
+	for _, pattern := range []string{
+		`set(attributes, "x")`,
+		`set(attributes[0], "x")`,
+		`set(attributes["a"][-1], "x")`,
+		`set(body, 42)`,
+		`set(body, nil)`,
+		`set(attributes["a"], {"k": 1})`,
+		`set(attributes["a"], [1])`,
+		`replace_pattern(attributes, "a", "b")`,
+		`replace_match(attributes, "a", "b")`,
+		`replace_match(attributes["a"], "*", attributes["tok"])`,
+		`replace_pattern(attributes["a"], "a", attributes["tok"])`,
+		`replace_pattern(body, "a", Concat(["x", "y"], ""))`,
+	} {
+		_, err := compileOTTLMaskStatement(pattern)
+		require.Error(t, err, pattern)
+	}
+	// The optional function and format arguments of the replace editors used to
+	// compile, then panic or drop every message on the first log.
+	for _, pattern := range []string{
+		`replace_match(body, "*", "x", Len)`,
+		`replace_pattern(body, "a", "x", Len)`,
+		`replace_match(attributes["missing"], "*", "x", IsString)`,
+		`replace_pattern(body, "a", "x", String, "%s")`,
+		`replace_pattern(body, "a", "x", replacement_format="%s")`,
+	} {
+		_, err := compileOTTLMaskStatement(pattern)
+		require.ErrorContains(t, err, "the optional function and format arguments are not supported", pattern)
+	}
+	// Reads of the whole object and computed values stay valid.
+	for _, pattern := range []string{
+		`set(attributes["a"], "x") where IsMap(attributes)`,
+		`set(attributes["a"][0], "x")`,
+		`set(attributes["a"], attributes["b"])`,
+		`set(body, "x")`,
+	} {
+		_, err := compileOTTLMaskStatement(pattern)
+		require.NoError(t, err, pattern)
+	}
+}
+
+// Only statements that edit a JSON field normalize duplicate keys. A body
+// mask that matches nothing must leave the original bytes untouched, even
+// when an earlier rule already parsed the record.
+func TestOTTLBodyMaskDoesNotNormalizeDuplicates(t *testing.T) {
+	input := `{ "a" : "1", "a":"2" }`
+	condition, err := compileOTTLCondition(`attributes["a"] == "2"`)
+	require.NoError(t, err)
+	statement, err := compileOTTLMaskStatement(`replace_pattern(body, "zzz", "***")`)
+	require.NoError(t, err)
+	c := AcquireOTTLContext([]byte(input))
+	defer ReleaseOTTLContext(c)
+	match, err := condition.Eval(context.Background(), c)
+	require.NoError(t, err)
+	require.True(t, match)
+	changed, err := c.ApplyMask(context.Background(), statement)
+	require.NoError(t, err)
+	require.False(t, changed)
+	require.Equal(t, input, string(c.Content()))
+
+	// A JSON field statement still normalizes.
+	field, err := compileOTTLMaskStatement(`replace_pattern(attributes["a"], "zzz", "***")`)
+	require.NoError(t, err)
+	changed, err = c.ApplyMask(context.Background(), field)
+	require.NoError(t, err)
+	require.True(t, changed)
+	require.Equal(t, `{"a":"2"}`, string(c.Content()))
+}
+
+// A guard reads the last duplicate, so it can skip a statement while an earlier
+// copy of the value is still in the bytes. A statement that targets a JSON field
+// normalizes duplicates whenever the record parsed, executed or not; the emitted
+// bytes are compared directly, not a decoded map.
+func TestOTTLFieldMaskNormalizesDuplicatesWhenNotExecuted(t *testing.T) {
+	for _, test := range []struct {
+		name, input, pattern, output string
+		changed, wantErr             bool
+	}{
+		{"guard reads the last value", `{"password":"hunter2","password":null}`, `set(attributes["password"], "***") where IsString(attributes["password"])`, `{"password":null}`, true, false},
+		{"guard on another field", `{"env":"dev","password":"hunter2","password":"x"}`, `set(attributes["password"], "***") where attributes["env"] == "prod"`, `{"env":"dev","password":"x"}`, true, false},
+		{"replace_pattern with a false guard", `{"env":"dev","token":"hunter2","token":"x"}`, `replace_pattern(attributes["token"], "x", "***") where attributes["env"] == "prod"`, `{"env":"dev","token":"x"}`, true, false},
+		{"nested duplicates", `{"a":{"k":"hunter2","k":null},"b":1}`, `set(attributes["a"]["k"], "***") where IsString(attributes["a"]["k"])`, `{"a":{"k":null},"b":1}`, true, false},
+		{"no duplicates keeps the bytes", ` { "env": "dev", "password": "secret" } `, `set(attributes["password"], "***") where attributes["env"] == "prod"`, ` { "env": "dev", "password": "secret" } `, false, false},
+		// The where clause read only the body, so nothing parsed the record and
+		// the log is excluded from this mask.
+		{"body-only guard leaves an unparsed record alone", `{"password":"hunter2","password":null}`, `set(attributes["password"], "***") where HasPrefix(body, "x")`, `{"password":"hunter2","password":null}`, false, false},
+		{"failed statement changes nothing", `{"a":1,"a":2}`, `set(attributes["x"]["y"], "z")`, `{"a":1,"a":2}`, false, true},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			statement, err := compileOTTLMaskStatement(test.pattern)
+			require.NoError(t, err)
+			c := AcquireOTTLContext([]byte(test.input))
+			defer ReleaseOTTLContext(c)
+			changed, err := c.ApplyMask(context.Background(), statement)
+			if test.wantErr {
+				require.Error(t, err)
+			} else {
+				require.NoError(t, err)
+			}
+			require.Equal(t, test.changed, changed)
+			require.Equal(t, []byte(test.output), c.Content())
+		})
+	}
+
+	statement, err := compileOTTLMaskStatement(`set(attributes["password"], "***") where IsString(attributes["password"])`)
+	require.NoError(t, err)
+	c := AcquireOTTLContext([]byte(`{"password":"hunter2","password":null}`))
+	defer ReleaseOTTLContext(c)
+	_, err = c.ApplyMask(context.Background(), statement)
+	require.NoError(t, err)
+	require.NotContains(t, string(c.Content()), "hunter2")
 }
