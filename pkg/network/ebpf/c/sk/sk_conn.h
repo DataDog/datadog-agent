@@ -72,11 +72,12 @@ static __always_inline int create_tcp_conn(conn_t *conn, struct sock *sk, sk_tcp
 }
 
 // clear_tcp_close_for_listing removes TCP_CLOSE from a connection the iterators list as active.
-// tcp_done sets it in sk_stats as soon as the kernel closes the connection (e.g. after a reset),
-// possibly long before the socket is destroyed, while the application still holds its file. If
-// an active row carried it, a check would count the close then, and the close event would add
-// nothing. Only the close event reports the connection closed, see send_tcp_close_event. The
-// bit stays in sk_stats, which the hooks still read.
+// The iterators skip the sockets whose close event was sent, which tcp_done does as soon as the
+// kernel closes the connection, but a connection can reach TCP_CLOSE without tcp_done (sockops
+// sets the bit), e.g. when tcp_close resets it or tcp_v4_connect fails, before the socket is
+// destroyed. If an active row carried it, a check would count the close then, and the close event
+// would add nothing. Only the close event reports the connection closed, see
+// send_tcp_close_event. The bit stays in sk_stats, which the hooks still read.
 static __always_inline void clear_tcp_close_for_listing(conn_t *conn) {
     conn->tcp_stats.state_transitions &= ~(1 << TCP_CLOSE);
 }
@@ -132,7 +133,8 @@ int bpf_iter__task_file_socket(struct bpf_iter__task_file *ctx) {
         log_debug("iterate tcp: sk=%p pid=%d", sk, task->tgid);
         sk_tcp_stats_t *sk_stats = bpf_sk_storage_get(&sk_tcp_stats, sk, 0, 0);
         if (sk_stats && sk_stats->close_sent) {
-            // the connection was disconnected and reported closed, and the socket not connected again
+            // the connection was reported closed (ended by the kernel, or disconnected), and the
+            // socket not connected again
             return 0;
         }
         if (!create_tcp_conn(&conn, sk, sk_stats, task)) {
@@ -162,7 +164,8 @@ static __always_inline bool is_sock_dead(struct sock *sk) {
 // bpf_iter__sk_storage_map_tcp_orphans lists the TCP sockets the application has closed, but
 // the kernel is still tearing down (FIN_WAIT, CLOSING, LAST_ACK). They have no file anymore,
 // so bpf_iter__task_file_socket doesn't find them, and their close event is only sent once
-// they are destroyed, see send_tcp_close_event. It is attached to the sk_tcp_stats map.
+// the kernel ends the connection (tcp_done) or destroys them, see send_tcp_close_event. It is
+// attached to the sk_tcp_stats map.
 //
 // That includes a socket whose tcp_close is still running: with SO_LINGER, tcp_close waits (up
 // to the linger time) for the queued data to be sent before orphaning the socket, and the file

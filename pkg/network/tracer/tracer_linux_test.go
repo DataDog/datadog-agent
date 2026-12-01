@@ -4109,15 +4109,15 @@ func (s *TracerSuite) TestTCPFailureAfterClose() {
 }
 
 // TestTCPResetWhileOpenClosedOnce checks that a TCP connection the peer resets while the
-// application still holds its socket is reported closed once, by the close at socket teardown,
-// and not by the checks that list the socket as active before that. The reset closes the
-// connection in the kernel (tcp_done), but the socket is only destroyed once the application
-// closes it. A check that counted the close earlier would leave the close itself with nothing to
-// report.
+// application still holds its socket is reported closed, with the reset, once, when the reset
+// ends it (tcp_done), and not when the application closes the socket later. Until the socket is
+// destroyed, its file would otherwise keep it listed as active: a listed row that counted the
+// close would leave the close event with nothing to report, a listed row carrying the reset would
+// report it once per check, and a connection the kernel has ended would look active.
 func (s *TracerSuite) TestTCPResetWhileOpenClosedOnce() {
 	t := s.T()
 	if ebpftest.GetBuildMode() != ebpftest.SK {
-		t.Skip("only the SK tracer lists a socket as active until it's destroyed")
+		t.Skip("only the SK tracer lists sockets from their files")
 	}
 	checkSkipFailureConnectionsTests(t)
 
@@ -4150,11 +4150,29 @@ func (s *TracerSuite) TestTCPResetWhileOpenClosedOnce() {
 	require.NoError(t, err)
 	clientAddr, serverAddr := c.LocalAddr(), c.RemoteAddr()
 
+	// listed returns how many times the tracer lists the connection as active. The connections a
+	// check reports are only those whose stats changed, so this looks at what the tracer lists.
+	listed := func(when string) int {
+		_, active, err := tr.getConnections(network.NewConnectionBuffer(512, 512))
+		require.NoError(t, err)
+		n := 0
+		for _, conn := range active {
+			if conn.Type == network.TCP && network.ByTuple(clientAddr, serverAddr)(conn) {
+				n++
+				assert.Zero(t, conn.Monotonic.TCPClosed, "%s: the connection is listed as active, but closed: %s", when, conn)
+				// failures aren't deltas, so a row carrying the reset would report it once per check
+				assert.Empty(t, conn.TCPFailures, "%s: the connection is listed as active, with a failure: %s", when, conn)
+			}
+		}
+		return n
+	}
+
 	var totals tcpConnTotals
 	require.True(t, pollConnections(t, tr, 3*time.Second, func(conns *network.Connections) bool {
 		totals.add(conns, clientAddr, serverAddr)
 		return totals.sentBytes > 0
 	}), "connection not found")
+	require.Equal(t, 1, listed("before the reset"), "the open connection should be listed once")
 
 	releaseServer()
 	require.NoError(t, c.SetReadDeadline(time.Now().Add(5*time.Second)))
@@ -4165,39 +4183,32 @@ func (s *TracerSuite) TestTCPResetWhileOpenClosedOnce() {
 		assert.Equal(collect, procNetTCPNoSocket, procNetTCPState(collect, clientAddr, serverAddr), "client socket state")
 	}, 5*time.Second, 10*time.Millisecond, "client socket not closed by the reset")
 
+	// the reset ended the connection, so it's reported closed while c still holds the socket
+	require.True(t, pollConnections(t, tr, 3*time.Second, func(conns *network.Connections) bool {
+		totals.add(conns, clientAddr, serverAddr)
+		return totals.closed > 0
+	}), "connection not reported closed after the reset while the client holds its socket\n%s", strings.Join(totals.reports, "\n"))
 	for fetch := 1; fetch <= 3; fetch++ {
-		// The connections a check reports are only those whose stats changed, so look at what the
-		// tracer lists too.
-		_, active, err := tr.getConnections(network.NewConnectionBuffer(512, 512))
-		require.NoError(t, err)
-		listed := 0
-		for _, conn := range active {
-			if conn.Type == network.TCP && network.ByTuple(clientAddr, serverAddr)(conn) {
-				listed++
-				assert.Zero(t, conn.Monotonic.TCPClosed, "fetch %d: the connection is listed as active, but closed: %s", fetch, conn)
-			}
-		}
-		require.Equal(t, 1, listed, "fetch %d: the socket c still holds should be listed once", fetch)
-
+		assert.Zero(t, listed(fmt.Sprintf("fetch %d after the reset", fetch)), "fetch %d: the connection the reset ended should no longer be listed", fetch)
 		connections, cleanup := getConnections(t, tr)
 		totals.add(connections, clientAddr, serverAddr)
 		cleanup()
 		time.Sleep(50 * time.Millisecond)
 	}
-	require.Zero(t, totals.closed, "connection reported closed while the client still holds its socket\n%s", strings.Join(totals.reports, "\n"))
+	closedWhileHeld := totals.closed
 
-	// closing c destroys the socket, which sends the close event
+	// closing c destroys the socket, which must not report the connection again
 	require.NoError(t, c.Close())
-	require.True(t, pollConnections(t, tr, 3*time.Second, func(conns *network.Connections) bool {
-		totals.add(conns, clientAddr, serverAddr)
-		return totals.closed > 0
-	}), "connection not reported closed once the client closed its socket\n%s", strings.Join(totals.reports, "\n"))
-	// one more check, which would report a second close
-	connections, cleanup := getConnections(t, tr)
-	totals.add(connections, clientAddr, serverAddr)
-	cleanup()
+	for fetch := 1; fetch <= 3; fetch++ {
+		assert.Zero(t, listed(fmt.Sprintf("fetch %d after the client closed", fetch)), "fetch %d: the closed socket should not be listed", fetch)
+		connections, cleanup := getConnections(t, tr)
+		totals.add(connections, clientAddr, serverAddr)
+		cleanup()
+		time.Sleep(50 * time.Millisecond)
+	}
 
 	t.Logf("reports:\n%s", strings.Join(totals.reports, "\n"))
+	assert.Equal(t, uint16(1), closedWhileHeld, "connection should be reported closed once while the client holds its socket\n%s", strings.Join(totals.reports, "\n"))
 	assert.Equal(t, uint16(1), totals.closed, "connection should be reported closed exactly once\n%s", strings.Join(totals.reports, "\n"))
 	assert.Equal(t, uint32(1), totals.closeFailures[uint16(syscall.ECONNRESET)], "expected the reset to be reported with the close\n%s", strings.Join(totals.reports, "\n"))
 }

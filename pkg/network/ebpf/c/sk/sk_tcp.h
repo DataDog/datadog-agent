@@ -77,19 +77,28 @@ static __always_inline bool handle_sk_tcp_failure(struct sock *sk, sk_tcp_stats_
 // The event is sent when the kernel is done with the connection, not when the application
 // closes it, so that it carries the final stats: after tcp_close, an orphaned socket keeps
 // sending the data still queued (and retransmitting it), and can still fail (a RST or a
-// timeout in FIN_WAIT/LAST_ACK). That point is either:
-// - tcp_v4_destroy_sock (used for IPv6 too), which every TCP socket goes through exactly once.
-//   Until then, an orphaned socket is listed as active by bpf_iter__sk_storage_map_tcp_orphans,
-//   since it no longer has a file for bpf_iter__task_file_socket to find.
+// timeout in FIN_WAIT/LAST_ACK). That point is the first of:
+// - tcp_done, when the connection ends in TCP_CLOSE: a reset, a retransmit or keepalive
+//   timeout, a failed connect, or the end of the FIN handshake (including the move to a
+//   timewait socket). No data flows on the socket after that, so the stats are final. The
+//   application can still hold the socket's file then (e.g. after a peer reset), possibly for
+//   long, and bpf_iter__task_file_socket would otherwise keep listing it as active.
 // - tcp_disconnect, which zeroes the kernel's per-connection counters, so they have to be read
 //   before. It ends the connection when the application closes with SO_LINGER 0, or a connect
 //   fails or is cancelled, or the socket is disconnected with connect(AF_UNSPEC). The socket
 //   itself can then be connected again, see reset_sk_tcp_stats.
+// - tcp_v4_destroy_sock (used for IPv6 too), which every TCP socket goes through exactly once,
+//   for the connections that reach TCP_CLOSE without tcp_done (e.g. tcp_close with unread data,
+//   which resets the connection). Until then, an orphaned socket is listed as active by
+//   bpf_iter__sk_storage_map_tcp_orphans, since it no longer has a file for
+//   bpf_iter__task_file_socket to find.
 // - tcp_close, if the kernel doesn't support bpf_iter__sk_storage_map_tcp_orphans, see
 //   sk_orphan_iter_enabled. Nothing lists the socket after that.
-// Sending an event for both tcp_close and tcp_done (as both happen for nearly every connection,
-// in either order, and possibly far apart) made userspace report a connection closed twice,
-// double counting all of its stats, when the two events straddled a check.
+// The application closing the socket (tcp_close) doesn't end the connection, so no event is sent
+// for it when the orphan iterator is available: an event for both tcp_close and the end of the
+// connection (as both happen for nearly every connection, in either order, and possibly far
+// apart) made userspace report a connection closed twice, double counting all of its stats, when
+// the two events straddled a check. close_sent makes the hooks above that run later send nothing.
 static __always_inline void send_tcp_close_event(struct sock *sk, sk_tcp_stats_t *sk_stats) {
     if (sk_stats->close_sent) {
         log_debug("tcp close event already sent: sk=%p", sk);
@@ -318,9 +327,10 @@ int BPF_PROG(tcp_done_entry, struct sock *sk) {
         return 0;
     }
     log_debug("tcp_done: sk=%p", sk);
-    // the close event is sent later, when the socket is destroyed, see send_tcp_close_event
     handle_sk_tcp_failure(sk, sk_stats);
     sk_stats->state_transitions |= (1 << TCP_CLOSE);
+    // the kernel is done with the connection, even if the application still holds the socket
+    send_tcp_close_event(sk, sk_stats);
     return 0;
 }
 
@@ -349,9 +359,9 @@ int BPF_PROG(tcp_close_entry, struct sock *sk) {
         send_tcp_close_event(sk, sk_stats);
         return 0;
     }
-    // The close event is sent later, when the socket is destroyed, see send_tcp_close_event.
-    // Until then, bpf_iter__sk_storage_map_tcp_orphans lists the connection as active, and not
-    // closed, see clear_tcp_close_for_listing.
+    // The close event is sent later, when the kernel ends the connection or destroys the socket,
+    // see send_tcp_close_event. Until then, bpf_iter__sk_storage_map_tcp_orphans lists the
+    // connection as active, and not closed, see clear_tcp_close_for_listing.
     return 0;
 }
 
