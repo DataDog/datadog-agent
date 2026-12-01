@@ -92,8 +92,8 @@ Descriptors resolve through `resources/aws/platforms.json` via `aws.GetAMI`. See
 ### Choosing the host OS at run time
 
 `ec2.Run` (behind `awshost.Provisioner` and `ec2.VMRun`) applies run-time overrides from the
-stack config (`-c` on `dda inv new-e2e-tests.run`) through `resolveHostOverride` in
-`scenarios/aws/ec2/host_override.go`. It runs on every provisioning, so `UpdateEnv` keeps them:
+stack config (`-c` on `dda inv new-e2e-tests.run`) through `applyHostSelection` in
+`scenarios/aws/ec2/host_selection.go`. It runs on every provisioning, so `UpdateEnv` keeps them:
 
 - `ddinfra:osDescriptor` / `ddinfra:osImageID` set the whole OS, but only for suites whose code
   sets none. A suite that calls `WithOS`/`WithOSArch` keeps its OS, and the override is logged as ignored.

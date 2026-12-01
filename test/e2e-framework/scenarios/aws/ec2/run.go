@@ -25,11 +25,11 @@ import (
 // - outputs.Host (lightweight, for scenarios without test dependencies)
 // - environments.Host (full-featured, for test provisioners)
 func Run(ctx *pulumi.Context, awsEnv aws.Environment, env outputs.HostOutputs, params *Params) error {
-	override, err := hostOverrideFromEnvironment(awsEnv, installsLocalPackage(awsEnv, params))
+	selection, err := hostSelectionFromEnvironment(awsEnv, installsLocalPackage(awsEnv, params))
 	if err != nil {
 		return err
 	}
-	instanceOptions, logs, err := resolveHostOverride(params.instanceOptions, override)
+	instanceOptions, logs, err := applyHostSelection(params.instanceOptions, selection)
 	if err != nil {
 		return err
 	}

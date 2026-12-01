@@ -19,14 +19,14 @@ import (
 	"github.com/DataDog/datadog-agent/test/e2e-framework/resources/aws"
 )
 
-// hostOverride holds the run-time choices for the host OS, read from the stack configuration:
+// hostSelection holds the run-time choices for the host OS, read from the stack configuration:
 //   - descriptor (ddinfra:osDescriptor) and imageID (ddinfra:osImageID) pick the whole OS, but only
 //     for suites that don't set one in code;
 //   - arch changes only the architecture of a Linux host. From ddinfra:osArch, it also applies to a suite
 //     that pins its OS. Derived from the ddagent:localPackage package (archFromPackage), it only applies
 //     to suites that set no OS: CI passes a local package to every e2e job, and a suite that pins an
 //     architecture must keep it.
-type hostOverride struct {
+type hostSelection struct {
 	descriptor      string
 	imageID         string
 	arch            os.Architecture
@@ -34,15 +34,15 @@ type hostOverride struct {
 	archFromPackage bool
 }
 
-func (o hostOverride) isEmpty() bool {
+func (o hostSelection) isEmpty() bool {
 	return o.descriptor == "" && o.imageID == "" && o.arch == ""
 }
 
-// hostOverrideFromEnvironment reads the host override from the stack configuration. installsLocalPackage
+// hostSelectionFromEnvironment reads the host selection from the stack configuration. installsLocalPackage
 // tells whether the Agent will be installed from ddagent:localPackage, the only case where the package's
 // architecture is used.
-func hostOverrideFromEnvironment(e aws.Environment, installsLocalPackage bool) (hostOverride, error) {
-	o := hostOverride{
+func hostSelectionFromEnvironment(e aws.Environment, installsLocalPackage bool) (hostSelection, error) {
+	o := hostSelection{
 		descriptor: e.InfraOSDescriptor(),
 		imageID:    e.InfraOSImageID(),
 	}
@@ -64,7 +64,7 @@ func hostOverrideFromEnvironment(e aws.Environment, installsLocalPackage bool) (
 	return o, nil
 }
 
-// resolveHostOverride returns the VM options to use: the suite's options (code) with the override applied.
+// applyHostSelection returns the VM options to use: the suite's options (code) with the selection applied.
 // It also returns one human-readable line per decision, to be logged.
 //
 // Rules:
@@ -73,7 +73,7 @@ func hostOverrideFromEnvironment(e aws.Environment, installsLocalPackage bool) (
 //   - the architecture is appended, so it wins, but only for Linux hosts, and it changes nothing but
 //     the architecture (and an explicit instance type, mapped to the same size in the other architecture);
 //   - an architecture derived from the local package is ignored when the suite pins its OS.
-func resolveHostOverride(code []VMOption, o hostOverride) ([]VMOption, []string, error) {
+func applyHostSelection(code []VMOption, o hostSelection) ([]VMOption, []string, error) {
 	if o.isEmpty() {
 		return code, nil, nil
 	}
@@ -84,7 +84,7 @@ func resolveHostOverride(code []VMOption, o hostOverride) ([]VMOption, []string,
 	}
 
 	if args.ami != "" {
-		return code, []string{fmt.Sprintf("host OS override ignored: the suite pins AMI %s", args.ami)}, nil
+		return code, []string{fmt.Sprintf("host OS from the stack config ignored: the suite pins AMI %s", args.ami)}, nil
 	}
 
 	var logs []string
@@ -132,9 +132,9 @@ func resolveHostOverride(code []VMOption, o hostOverride) ([]VMOption, []string,
 		case o.archFromPackage && pinned:
 			logs = append(logs, fmt.Sprintf("host architecture of the %s (%s) not used: the suite pins host OS %s", o.archSource, o.arch, base))
 		case base.Family() != os.LinuxFamily:
-			logs = append(logs, fmt.Sprintf("host architecture override to %s (from %s) skipped: %s is not a Linux host", o.arch, o.archSource, base))
+			logs = append(logs, fmt.Sprintf("host architecture %s (from %s) not used: %s is not a Linux host", o.arch, o.archSource, base))
 		case envAMI:
-			logs = append(logs, fmt.Sprintf("host architecture override to %s (from %s) skipped: ddinfra:osImageID sets an AMI", o.arch, o.archSource))
+			logs = append(logs, fmt.Sprintf("host architecture %s (from %s) not used: ddinfra:osImageID sets an AMI", o.arch, o.archSource))
 		default:
 			final = base.WithArch(o.arch)
 			if err := checkAMIAvailable(final, pinned); err != nil {
@@ -146,7 +146,7 @@ func resolveHostOverride(code []VMOption, o hostOverride) ([]VMOption, []string,
 		}
 	}
 
-	// An explicit instance type must run the architecture the override picked, whether it came from
+	// An explicit instance type must run the architecture the selection picked, whether it came from
 	// ddinfra:osArch, the local package, or a descriptor or image ID that names the architecture.
 	if overridden && args.instanceType != "" {
 		instanceType, err := instanceTypeForArch(args.instanceType, final.Architecture)
@@ -170,7 +170,7 @@ func installsLocalPackage(e aws.Environment, params *Params) bool {
 	return err == nil && agentParams.Version.LocalPath != ""
 }
 
-func describeEnvOS(o hostOverride) string {
+func describeEnvOS(o hostSelection) string {
 	parts := []string{}
 	if o.descriptor != "" {
 		parts = append(parts, "ddinfra:osDescriptor="+o.descriptor)
@@ -195,7 +195,7 @@ func checkAMIAvailable(d os.Descriptor, pinned bool) error {
 		}
 		hint := fmt.Sprintf("pick one with -c ddinfra:osDescriptor=%s:<version>:%s", d.Flavor, d.Architecture)
 		if pinned {
-			hint = "the suite pins this version: change it in the suite's WithOS/WithOSArch, or drop the architecture override"
+			hint = "the suite pins this version: change it in the suite's WithOS/WithOSArch, or drop ddinfra:osArch"
 		}
 		return fmt.Errorf("no AMI for %s in platforms.json; %s versions with an %s AMI: %s (%s)",
 			d, d.Flavor, d.Architecture, strings.Join(available, ", "), hint)
@@ -281,10 +281,10 @@ func instanceTypeForArch(instanceType string, arch os.Architecture) (string, err
 		if isGravitonFamily(family) == (arch == os.ARM64Arch) {
 			return instanceType, nil
 		}
-		return "", fmt.Errorf("instance type %s set by the suite has no known %s equivalent; set one in the suite or drop the architecture override", instanceType, arch)
+		return "", fmt.Errorf("instance type %s set by the suite has no known %s equivalent; set one in the suite or drop ddinfra:osArch", instanceType, arch)
 	}
 	if !slices.Contains(instanceSizes[mapped], size) {
-		return "", fmt.Errorf("instance type %s set by the suite maps to %s.%s for %s, which doesn't exist; set an %s instance type in the suite or drop the architecture override", instanceType, mapped, size, arch, arch)
+		return "", fmt.Errorf("instance type %s set by the suite maps to %s.%s for %s, which doesn't exist; set an %s instance type in the suite or drop ddinfra:osArch", instanceType, mapped, size, arch, arch)
 	}
 	return mapped + "." + size, nil
 }

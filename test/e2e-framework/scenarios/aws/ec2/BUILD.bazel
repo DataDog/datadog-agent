@@ -4,7 +4,7 @@ load("//bazel/rules/go:dd_agent_go_test.bzl", "dd_agent_go_test")
 go_library(
     name = "ec2",
     srcs = [
-        "host_override.go",
+        "host_selection.go",
         "os_resolver.go",
         "os_win.go",
         "run.go",
@@ -42,7 +42,7 @@ go_library(
 
 dd_agent_go_test(
     name = "ec2_test",
-    srcs = ["host_override_test.go"],
+    srcs = ["host_selection_test.go"],
     embed = [":ec2"],
     deps = [
         "//test/e2e-framework/components/os",

@@ -18,13 +18,13 @@ import (
 	"github.com/DataDog/datadog-agent/test/e2e-framework/components/os"
 )
 
-func TestResolveHostOverride(t *testing.T) {
-	arm := func(source string) hostOverride { return hostOverride{arch: os.ARM64Arch, archSource: source} }
+func TestApplyHostSelection(t *testing.T) {
+	arm := func(source string) hostSelection { return hostSelection{arch: os.ARM64Arch, archSource: source} }
 
 	tests := []struct {
 		name         string
 		code         []VMOption
-		override     hostOverride
+		selection    hostSelection
 		wantOS       *os.Descriptor // nil: the OS is left to NewVM's default
 		wantAMI      string
 		wantInstance string
@@ -32,117 +32,117 @@ func TestResolveHostOverride(t *testing.T) {
 		wantLog      string
 	}{
 		{
-			name:   "no override keeps the suite options",
+			name:   "no selection keeps the suite options",
 			code:   []VMOption{WithOS(os.RedHat9)},
 			wantOS: &os.RedHat9,
 		},
 		{
-			name:     "descriptor applies to a suite without OS",
-			override: hostOverride{descriptor: "debian:12:arm64"},
-			wantOS:   ptr(os.Debian12.WithArch(os.ARM64Arch)),
-			wantLog:  "host OS from ddinfra:osDescriptor: debian:12:arm64",
+			name:      "descriptor applies to a suite without OS",
+			selection: hostSelection{descriptor: "debian:12:arm64"},
+			wantOS:    ptr(os.Debian12.WithArch(os.ARM64Arch)),
+			wantLog:   "host OS from ddinfra:osDescriptor: debian:12:arm64",
 		},
 		{
-			name:     "descriptor is ignored when the suite pins an OS",
-			code:     []VMOption{WithOS(os.WindowsServerDefault)},
-			override: hostOverride{descriptor: "debian:12"},
-			wantOS:   &os.WindowsServerDefault,
-			wantLog:  "ignoring ddinfra:osDescriptor=debian:12: the suite pins host OS windows-server",
+			name:      "descriptor is ignored when the suite pins an OS",
+			code:      []VMOption{WithOS(os.WindowsServerDefault)},
+			selection: hostSelection{descriptor: "debian:12"},
+			wantOS:    &os.WindowsServerDefault,
+			wantLog:   "ignoring ddinfra:osDescriptor=debian:12: the suite pins host OS windows-server",
 		},
 		{
-			name:     "image ID applies to a suite without OS",
-			override: hostOverride{descriptor: "debian:12", imageID: "ami-123"},
-			wantOS:   &os.Debian12,
-			wantAMI:  "ami-123",
+			name:      "image ID applies to a suite without OS",
+			selection: hostSelection{descriptor: "debian:12", imageID: "ami-123"},
+			wantOS:    &os.Debian12,
+			wantAMI:   "ami-123",
 		},
 		{
-			name:     "invalid descriptor is an error",
-			override: hostOverride{descriptor: "debian"},
-			wantErr:  "invalid ddinfra:osDescriptor",
+			name:      "invalid descriptor is an error",
+			selection: hostSelection{descriptor: "debian"},
+			wantErr:   "invalid ddinfra:osDescriptor",
 		},
 		{
-			name:     "arch changes a pinned Linux distribution",
-			code:     []VMOption{WithOS(os.Debian12)},
-			override: arm("ddinfra:osArch"),
-			wantOS:   ptr(os.Debian12.WithArch(os.ARM64Arch)),
-			wantLog:  "host OS: debian:12:arm64 (architecture from ddinfra:osArch)",
+			name:      "arch changes a pinned Linux distribution",
+			code:      []VMOption{WithOS(os.Debian12)},
+			selection: arm("ddinfra:osArch"),
+			wantOS:    ptr(os.Debian12.WithArch(os.ARM64Arch)),
+			wantLog:   "host OS: debian:12:arm64 (architecture from ddinfra:osArch)",
 		},
 		{
-			name:     "arch from the local package is ignored when the suite pins its OS",
-			code:     []VMOption{WithOSArch(os.DebianDefault, os.ARM64Arch)},
-			override: hostOverride{arch: os.AMD64Arch, archSource: "local package x_amd64.deb", archFromPackage: true},
-			wantOS:   ptr(os.DebianDefault.WithArch(os.ARM64Arch)),
-			wantLog:  "not used: the suite pins host OS debian:12:arm64",
+			name:      "arch from the local package is ignored when the suite pins its OS",
+			code:      []VMOption{WithOSArch(os.DebianDefault, os.ARM64Arch)},
+			selection: hostSelection{arch: os.AMD64Arch, archSource: "local package x_amd64.deb", archFromPackage: true},
+			wantOS:    ptr(os.DebianDefault.WithArch(os.ARM64Arch)),
+			wantLog:   "not used: the suite pins host OS debian:12:arm64",
 		},
 		{
-			name:     "arch from the local package applies to a suite without OS",
-			override: hostOverride{descriptor: "debian:12", arch: os.ARM64Arch, archSource: "local package x_arm64.deb", archFromPackage: true},
-			wantOS:   ptr(os.Debian12.WithArch(os.ARM64Arch)),
-			wantLog:  "host OS: debian:12:arm64 (architecture from local package x_arm64.deb)",
+			name:      "arch from the local package applies to a suite without OS",
+			selection: hostSelection{descriptor: "debian:12", arch: os.ARM64Arch, archSource: "local package x_arm64.deb", archFromPackage: true},
+			wantOS:    ptr(os.Debian12.WithArch(os.ARM64Arch)),
+			wantLog:   "host OS: debian:12:arm64 (architecture from local package x_arm64.deb)",
 		},
 		{
-			name:     "arch combines with a descriptor",
-			override: hostOverride{descriptor: "ubuntu:24-04", arch: os.ARM64Arch, archSource: "local package x_arm64.deb"},
-			wantOS:   ptr(os.Ubuntu2404.WithArch(os.ARM64Arch)),
+			name:      "arch combines with a descriptor",
+			selection: hostSelection{descriptor: "ubuntu:24-04", arch: os.ARM64Arch, archSource: "local package x_arm64.deb"},
+			wantOS:    ptr(os.Ubuntu2404.WithArch(os.ARM64Arch)),
 		},
 		{
-			name:     "arch on the default Ubuntu fails when there is no AMI",
-			override: arm("local package x_arm64.deb"),
-			wantErr:  "no AMI for ubuntu:22-04:arm64 in platforms.json; ubuntu versions with an arm64 AMI: ",
+			name:      "arch on the default Ubuntu fails when there is no AMI",
+			selection: arm("local package x_arm64.deb"),
+			wantErr:   "no AMI for ubuntu:22-04:arm64 in platforms.json; ubuntu versions with an arm64 AMI: ",
 		},
 		{
-			name:     "arch skips Windows",
-			code:     []VMOption{WithOS(os.WindowsServerDefault)},
-			override: arm("ddinfra:osArch"),
-			wantOS:   &os.WindowsServerDefault,
-			wantLog:  "skipped: windows-server",
+			name:      "arch skips Windows",
+			code:      []VMOption{WithOS(os.WindowsServerDefault)},
+			selection: arm("ddinfra:osArch"),
+			wantOS:    &os.WindowsServerDefault,
+			wantLog:   "not used: windows-server",
 		},
 		{
-			name:     "arch skips macOS",
-			code:     []VMOption{WithOS(os.MacOSDefault)}, // x86_64
-			override: arm("ddinfra:osArch"),
-			wantOS:   &os.MacOSDefault,
-			wantLog:  "is not a Linux host",
+			name:      "arch skips macOS",
+			code:      []VMOption{WithOS(os.MacOSDefault)}, // x86_64
+			selection: arm("ddinfra:osArch"),
+			wantOS:    &os.MacOSDefault,
+			wantLog:   "is not a Linux host",
 		},
 		{
-			name:     "explicit AMI is never changed",
-			code:     []VMOption{WithAMI("ami-suite", os.AmazonLinux2, os.AMD64Arch)},
-			override: hostOverride{descriptor: "debian:12", arch: os.ARM64Arch, archSource: "ddinfra:osArch"},
-			wantOS:   ptr(os.AmazonLinux2.WithArch(os.AMD64Arch)),
-			wantAMI:  "ami-suite",
-			wantLog:  "the suite pins AMI ami-suite",
+			name:      "explicit AMI is never changed",
+			code:      []VMOption{WithAMI("ami-suite", os.AmazonLinux2, os.AMD64Arch)},
+			selection: hostSelection{descriptor: "debian:12", arch: os.ARM64Arch, archSource: "ddinfra:osArch"},
+			wantOS:    ptr(os.AmazonLinux2.WithArch(os.AMD64Arch)),
+			wantAMI:   "ami-suite",
+			wantLog:   "the suite pins AMI ami-suite",
 		},
 		{
-			name:     "arch is not applied on top of an image ID",
-			override: hostOverride{descriptor: "debian:12", imageID: "ami-123", arch: os.ARM64Arch, archSource: "ddinfra:osArch"},
-			wantOS:   &os.Debian12,
-			wantAMI:  "ami-123",
-			wantLog:  "ddinfra:osImageID sets an AMI",
+			name:      "arch is not applied on top of an image ID",
+			selection: hostSelection{descriptor: "debian:12", imageID: "ami-123", arch: os.ARM64Arch, archSource: "ddinfra:osArch"},
+			wantOS:    &os.Debian12,
+			wantAMI:   "ami-123",
+			wantLog:   "ddinfra:osImageID sets an AMI",
 		},
 		{
-			name:     "arch equal to the suite's is a no-op",
-			code:     []VMOption{WithOS(os.Debian12)},
-			override: hostOverride{arch: os.AMD64Arch, archSource: "ddinfra:osArch"},
-			wantOS:   &os.Debian12,
+			name:      "arch equal to the suite's is a no-op",
+			code:      []VMOption{WithOS(os.Debian12)},
+			selection: hostSelection{arch: os.AMD64Arch, archSource: "ddinfra:osArch"},
+			wantOS:    &os.Debian12,
 		},
 		{
 			name:         "arch maps an explicit x86 instance type",
 			code:         []VMOption{WithOS(os.Debian12), WithInstanceType("t3.xlarge")},
-			override:     arm("ddinfra:osArch"),
+			selection:    arm("ddinfra:osArch"),
 			wantOS:       ptr(os.Debian12.WithArch(os.ARM64Arch)),
 			wantInstance: "t4g.xlarge",
 			wantLog:      "t3.xlarge replaced by t4g.xlarge",
 		},
 		{
-			name:     "arch fails on an unknown instance type",
-			code:     []VMOption{WithOS(os.Debian12), WithInstanceType("g4dn.xlarge")},
-			override: arm("ddinfra:osArch"),
-			wantErr:  "g4dn.xlarge set by the suite has no known arm64 equivalent",
+			name:      "arch fails on an unknown instance type",
+			code:      []VMOption{WithOS(os.Debian12), WithInstanceType("g4dn.xlarge")},
+			selection: arm("ddinfra:osArch"),
+			wantErr:   "g4dn.xlarge set by the suite has no known arm64 equivalent",
 		},
 		{
 			name:         "descriptor naming arm64 maps an explicit x86 instance type",
 			code:         []VMOption{WithInstanceType("t3.xlarge")},
-			override:     hostOverride{descriptor: "debian:12:arm64"},
+			selection:    hostSelection{descriptor: "debian:12:arm64"},
 			wantOS:       ptr(os.Debian12.WithArch(os.ARM64Arch)),
 			wantInstance: "t4g.xlarge",
 			wantLog:      "t3.xlarge replaced by t4g.xlarge",
@@ -150,14 +150,14 @@ func TestResolveHostOverride(t *testing.T) {
 		{
 			name:         "descriptor and arch both arm64 map an explicit x86 instance type",
 			code:         []VMOption{WithInstanceType("t3.xlarge")},
-			override:     hostOverride{descriptor: "debian:12:arm64", arch: os.ARM64Arch, archSource: "ddinfra:osArch"},
+			selection:    hostSelection{descriptor: "debian:12:arm64", arch: os.ARM64Arch, archSource: "ddinfra:osArch"},
 			wantOS:       ptr(os.Debian12.WithArch(os.ARM64Arch)),
 			wantInstance: "t4g.xlarge",
 		},
 		{
 			name:         "image ID naming arm64 maps an explicit x86 instance type",
 			code:         []VMOption{WithInstanceType("t3.medium")},
-			override:     hostOverride{descriptor: "debian:12:arm64", imageID: "ami-123"},
+			selection:    hostSelection{descriptor: "debian:12:arm64", imageID: "ami-123"},
 			wantOS:       ptr(os.Debian12.WithArch(os.ARM64Arch)),
 			wantAMI:      "ami-123",
 			wantInstance: "t4g.medium",
@@ -165,43 +165,43 @@ func TestResolveHostOverride(t *testing.T) {
 		{
 			name:         "instance type of a pinned suite is left alone when nothing overrides it",
 			code:         []VMOption{WithOS(os.Debian12), WithInstanceType("t3.xlarge")},
-			override:     hostOverride{descriptor: "debian:12:arm64"},
+			selection:    hostSelection{descriptor: "debian:12:arm64"},
 			wantOS:       &os.Debian12,
 			wantInstance: "t3.xlarge",
 		},
 		{
-			name:     "mapped instance size that doesn't exist is an error",
-			code:     []VMOption{WithOS(os.Debian12), WithInstanceType("m5.24xlarge")},
-			override: arm("ddinfra:osArch"),
-			wantErr:  "maps to m6g.24xlarge for arm64, which doesn't exist",
+			name:      "mapped instance size that doesn't exist is an error",
+			code:      []VMOption{WithOS(os.Debian12), WithInstanceType("m5.24xlarge")},
+			selection: arm("ddinfra:osArch"),
+			wantErr:   "maps to m6g.24xlarge for arm64, which doesn't exist",
 		},
 		{
-			name:     "descriptor without AMI is an error suggesting another version",
-			override: hostOverride{descriptor: "debian:11:arm64"},
-			wantErr:  "cannot use ddinfra:osDescriptor=debian:11:arm64: no AMI for debian:11:arm64 in platforms.json; debian versions with an arm64 AMI: 10, 12 (pick one with -c ddinfra:osDescriptor=debian:<version>:arm64)",
+			name:      "descriptor without AMI is an error suggesting another version",
+			selection: hostSelection{descriptor: "debian:11:arm64"},
+			wantErr:   "cannot use ddinfra:osDescriptor=debian:11:arm64: no AMI for debian:11:arm64 in platforms.json; debian versions with an arm64 AMI: 10, 12 (pick one with -c ddinfra:osDescriptor=debian:<version>:arm64)",
 		},
 		{
-			name:     "missing AMI on a pinned suite points at the suite, not at ddinfra:osDescriptor",
-			code:     []VMOption{WithOS(os.Ubuntu2204)},
-			override: arm("ddinfra:osArch"),
-			wantErr:  "(the suite pins this version: change it in the suite's WithOS/WithOSArch, or drop the architecture override)",
+			name:      "missing AMI on a pinned suite points at the suite, not at ddinfra:osDescriptor",
+			code:      []VMOption{WithOS(os.Ubuntu2204)},
+			selection: arm("ddinfra:osArch"),
+			wantErr:   "(the suite pins this version: change it in the suite's WithOS/WithOSArch, or drop ddinfra:osArch)",
 		},
 		{
-			name:     "missing AMI on an unpinned suite suggests ddinfra:osDescriptor",
-			override: arm("ddinfra:osArch"),
-			wantErr:  "(pick one with -c ddinfra:osDescriptor=ubuntu:<version>:arm64)",
+			name:      "missing AMI on an unpinned suite suggests ddinfra:osDescriptor",
+			selection: arm("ddinfra:osArch"),
+			wantErr:   "(pick one with -c ddinfra:osDescriptor=ubuntu:<version>:arm64)",
 		},
 		{
-			name:     "arch fails on a pinned distribution without arm64 AMI",
-			code:     []VMOption{WithOS(os.RedHat10)},
-			override: arm("ddinfra:osArch"),
-			wantErr:  "no arm64 AMI for redhat",
+			name:      "arch fails on a pinned distribution without arm64 AMI",
+			code:      []VMOption{WithOS(os.RedHat10)},
+			selection: arm("ddinfra:osArch"),
+			wantErr:   "no arm64 AMI for redhat",
 		},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			opts, logs, err := resolveHostOverride(tt.code, tt.override)
+			opts, logs, err := applyHostSelection(tt.code, tt.selection)
 			if tt.wantErr != "" {
 				require.Error(t, err)
 				assert.Contains(t, err.Error(), tt.wantErr)
