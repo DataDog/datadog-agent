@@ -388,28 +388,22 @@ func TestAutoscalerController(t *testing.T) {
 		require.NoError(t, err)
 		require.Equal(t, storedHPA, mockedHPA)
 
-		assertStoreFunc := func(c require.TestingT) {
-			hctrl.toStore.m.Lock()
-			storeData := hctrl.toStore.data
-			hctrl.toStore.m.Unlock()
-			assert.NotEmpty(c, storeData, "store should not be empty")
-			assert.Len(c, storeData, 1, "store should container only 1 element")
-		}
 		synctest.Wait()
-		assertStoreFunc(t)
+		hctrl.toStore.m.Lock()
+		storeData := maps.Clone(hctrl.toStore.data)
+		hctrl.toStore.m.Unlock()
+		assert.NotEmpty(t, storeData, "store should not be empty")
+		assert.Len(t, storeData, 1, "store should container only 1 element")
 
 		hctrl.updateExternalMetrics()
 
 		// Test that the Global store contains the correct data
-		assertStoreUpdateFunc := func(c require.TestingT) {
-			storedExternal, err := store.ListAllExternalMetricValues()
-			assert.NoError(c, err)
-			assert.NotZero(c, len(storedExternal.External))
-			assert.Equal(c, storedExternal.External[0].Value, float64(14.123))
-			assert.Equal(c, storedExternal.External[0].Labels, map[string]string{"foo": "bar"})
-		}
 		synctest.Wait()
-		assertStoreUpdateFunc(t)
+		storedExternal, err := store.ListAllExternalMetricValues()
+		assert.NoError(t, err)
+		assert.NotZero(t, len(storedExternal.External))
+		assert.Equal(t, storedExternal.External[0].Value, float64(14.123))
+		assert.Equal(t, storedExternal.External[0].Labels, map[string]string{"foo": "bar"})
 
 		// Update the Metrics
 		mockedHPA.Spec.Metrics = []autoscalingv2.MetricSpec{
@@ -455,32 +449,25 @@ func TestAutoscalerController(t *testing.T) {
 		key := custommetrics.ExternalMetricValueKeyFunc(ExtVal[0])
 
 		// Process and submit to the Global Store
-		assertProcessAndSubmitFunc := func(c require.TestingT) {
-			hctrl.toStore.m.Lock()
-			defer hctrl.toStore.m.Unlock()
-			// len(st) must be checked with the lock held to avoid race conditions
-			st := hctrl.toStore.data
-			assert.NotEmpty(c, st)
-			assert.Len(c, st, 1)
-			// Not comparing timestamps to avoid flakyness.
-			assert.Equal(c, ExtVal[0].Ref, st[key].Ref)
-			assert.Equal(c, ExtVal[0].MetricName, st[key].MetricName)
-			assert.Equal(c, ExtVal[0].Labels, st[key].Labels)
-		}
 		synctest.Wait()
-		assertProcessAndSubmitFunc(t)
+		hctrl.toStore.m.Lock()
+		st := maps.Clone(hctrl.toStore.data)
+		hctrl.toStore.m.Unlock()
+		assert.NotEmpty(t, st)
+		assert.Len(t, st, 1)
+		// Not comparing timestamps to avoid flakyness.
+		assert.Equal(t, ExtVal[0].Ref, st[key].Ref)
+		assert.Equal(t, ExtVal[0].MetricName, st[key].MetricName)
+		assert.Equal(t, ExtVal[0].Labels, st[key].Labels)
 
 		hctrl.updateExternalMetrics()
 
-		assertUpdateFunc := func(c require.TestingT) {
-			storedExternal, err := store.ListAllExternalMetricValues()
-			assert.NoError(c, err)
-			assert.NotZero(c, len(storedExternal.External))
-			assert.Equal(c, storedExternal.External[0].Value, float64(1.01))
-			assert.Equal(c, storedExternal.External[0].Labels, map[string]string{"dcos_version": "2.1.9"})
-		}
 		synctest.Wait()
-		assertUpdateFunc(t)
+		storedExternal, err = store.ListAllExternalMetricValues()
+		assert.NoError(t, err)
+		assert.NotZero(t, len(storedExternal.External))
+		assert.Equal(t, storedExternal.External[0].Value, float64(1.01))
+		assert.Equal(t, storedExternal.External[0].Labels, map[string]string{"dcos_version": "2.1.9"})
 
 		newMockedHPA := newFakeHorizontalPodAutoscaler(
 			"hpa_2",
@@ -508,19 +495,15 @@ func TestAutoscalerController(t *testing.T) {
 		err = c.HorizontalPodAutoscalers("nsfoo").Delete(context.TODO(), mockedHPA.Name, metav1.DeleteOptions{})
 		require.NoError(t, err)
 
-		assertDeleteFunc := func(c require.TestingT) {
-			storedExternal, err := store.ListAllExternalMetricValues()
-			assert.NoError(c, err)
-			assert.Len(c, storedExternal.External, 0)
-			hctrl.toStore.m.Lock()
-			defer hctrl.toStore.m.Unlock()
-			// len(st) must be checked with the lock held to avoid race conditions
-			st := hctrl.toStore.data
-			assert.NotNil(c, st)
-			assert.Len(c, st, 0, "Len should be nil", "current len:", len(st))
-		}
 		synctest.Wait()
-		assertDeleteFunc(t)
+		storedExternal, err = store.ListAllExternalMetricValues()
+		assert.NoError(t, err)
+		assert.Len(t, storedExternal.External, 0)
+		hctrl.toStore.m.Lock()
+		st = maps.Clone(hctrl.toStore.data)
+		hctrl.toStore.m.Unlock()
+		assert.NotNil(t, st)
+		assert.Len(t, st, 0, "Len should be nil", "current len:", len(st))
 	})
 }
 
