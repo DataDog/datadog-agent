@@ -6,6 +6,7 @@
 package main
 
 import (
+	"bytes"
 	"encoding/binary"
 	"flag"
 	"fmt"
@@ -17,6 +18,8 @@ import (
 
 	"github.com/cilium/ebpf/btf"
 	"github.com/stretchr/testify/require"
+
+	"github.com/DataDog/datadog-agent/pkg/util/safeelf"
 )
 
 // objects returns the CO-RE objects passed as test arguments.
@@ -68,6 +71,56 @@ func TestStubKeepsRelocations(t *testing.T) {
 			require.Equal(t, want, reloSet(t, s))
 		})
 	}
+}
+
+// bpftool reads relocations in .BTF.ext order, so readRelos must keep it.
+func TestRelocationsKeepBTFExtOrder(t *testing.T) {
+	for _, obj := range objects(t) {
+		t.Run(filepath.Base(obj), func(t *testing.T) {
+			relos, _, err := readRelos(obj)
+			require.NoError(t, err)
+			var got []string
+			for _, r := range relos {
+				got = append(got, fmt.Sprintf("%d %s %s", r.kind, r.typ.TypeName(), r.access))
+			}
+			require.Equal(t, btfExtRelos(t, obj), got)
+		})
+	}
+}
+
+// btfExtRelos walks the CO-RE records of obj's .BTF.ext in file order.
+func btfExtRelos(t *testing.T, obj string) []string {
+	data, err := os.ReadFile(obj)
+	require.NoError(t, err)
+	f, err := safeelf.NewFile(bytes.NewReader(data))
+	require.NoError(t, err)
+	blk, err := coreReloInfo(f, f.ByteOrder)
+	require.NoError(t, err)
+	strs, err := btfStrings(f, f.ByteOrder)
+	require.NoError(t, err)
+	spec, err := btf.LoadSpecFromReader(bytes.NewReader(data))
+	require.NoError(t, err)
+
+	order := f.ByteOrder
+	var out []string
+	if len(blk) == 0 {
+		return out
+	}
+	recLen := int(order.Uint32(blk))
+	require.GreaterOrEqual(t, recLen, coreReloRecLen)
+	for p := 4; p < len(blk); {
+		n := int(order.Uint32(blk[p+4:]))
+		p += 8
+		for range n {
+			typ, err := spec.TypeByID(btf.TypeID(order.Uint32(blk[p+4:])))
+			require.NoError(t, err)
+			access, err := cString(strs, order.Uint32(blk[p+8:]))
+			require.NoError(t, err)
+			out = append(out, fmt.Sprintf("%d %s %s", order.Uint32(blk[p+12:]), typ.TypeName(), access))
+			p += recLen
+		}
+	}
+	return out
 }
 
 func TestMergedStubIsUnion(t *testing.T) {

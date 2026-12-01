@@ -18,10 +18,12 @@ go_binary(
     visibility = ["//visibility:public"],
 )
 
-# Objects with many, few and no CO-RE relocations.
+# Objects with many, few and no CO-RE relocations. oom-kill lists .text
+# relocations after its programs' in .BTF.ext, unlike the ELF section order.
 filegroup(
     name = "test_objects",
     srcs = [
+        "//pkg/collector/corechecks/ebpf/c/runtime:oom-kill.stripped",
         "//pkg/dyninst/ebpf:dyninst_event.stripped",
         "//pkg/ebpf/testdata/c:uprobe_attacher-test.stripped",
         "//pkg/network/ebpf/c:tracer.stripped",
@@ -37,6 +39,7 @@ dd_agent_go_test(
     embed = [":corerelo_lib"],
     rundir = ".",
     deps = [
+        "//pkg/util/safeelf",
         "@com_github_cilium_ebpf//btf",
         "@com_github_stretchr_testify//require",
     ],

@@ -134,17 +134,15 @@ func readRelos(in string) ([]relo, byteOrder, error) {
 
 	// bpftool evaluates relocations in .BTF.ext order, and that order can matter
 	// when a kernel has several candidates for a root type. cilium/ebpf sorts
-	// each section by instruction offset, which is how clang emits them, and
-	// sections are taken in ELF order. minimized_btfs_test checks the result.
-	var names []string
-	for _, s := range f.Sections {
-		if _, ok := ext.CORERelos[s.Name]; ok && !slices.Contains(names, s.Name) {
-			names = append(names, s.Name)
-		}
+	// each section by instruction offset, which is how clang emits them, but
+	// keys sections by name, so their order is read from .BTF.ext.
+	names, err := coreReloSections(f, order)
+	if err != nil {
+		return nil, nil, err
 	}
-	for _, name := range slices.Sorted(maps.Keys(ext.CORERelos)) {
+	for name := range ext.CORERelos {
 		if !slices.Contains(names, name) {
-			names = append(names, name)
+			return nil, nil, fmt.Errorf("section %s missing from .BTF.ext core_relo", name)
 		}
 	}
 
@@ -159,6 +157,114 @@ func readRelos(in string) ([]relo, byteOrder, error) {
 		}
 	}
 	return relos, order, nil
+}
+
+// coreReloSections returns the sections of the .BTF.ext core_relo blocks in
+// file order. LLVM lists them in order of first use, so .text, first in the
+// ELF section headers, can come after the programs that call into it.
+func coreReloSections(f *safeelf.File, order binary.ByteOrder) ([]string, error) {
+	blk, err := coreReloInfo(f, order)
+	if err != nil || len(blk) == 0 {
+		return nil, err
+	}
+	strs, err := btfStrings(f, order)
+	if err != nil {
+		return nil, err
+	}
+	recLen := uint64(order.Uint32(blk))
+	if recLen < coreReloRecLen {
+		return nil, fmt.Errorf("core_relo record size %d too small", recLen)
+	}
+	var names []string
+	p := uint64(4)
+	for p < uint64(len(blk)) {
+		if uint64(len(blk))-p < 8 {
+			return nil, errors.New("core_relo section header truncated")
+		}
+		name, err := cString(strs, order.Uint32(blk[p:]))
+		if err != nil {
+			return nil, err
+		}
+		// cilium/ebpf keeps only the last block of a repeated section.
+		if slices.Contains(names, name) {
+			return nil, fmt.Errorf("section %s repeated in .BTF.ext core_relo", name)
+		}
+		names = append(names, name)
+		n := uint64(order.Uint32(blk[p+4:]))
+		p += 8
+		size := n * recLen
+		if size > uint64(len(blk))-p {
+			return nil, errors.New("core_relo records truncated")
+		}
+		p += size
+	}
+	return names, nil
+}
+
+// coreReloInfo returns the core_relo block of .BTF.ext: the record size, then
+// per section its name offset, record count and records.
+func coreReloInfo(f *safeelf.File, order binary.ByteOrder) ([]byte, error) {
+	ext, err := sectionData(f, ".BTF.ext")
+	if err != nil {
+		return nil, err
+	}
+	if len(ext) < 8 || order.Uint16(ext) != btfExtMagic {
+		return nil, errors.New("bad .BTF.ext header")
+	}
+	hdrLen := order.Uint32(ext[4:])
+	// Headers predating CO-RE relocations end before core_relo_off.
+	if hdrLen < btfExtHeaderLen {
+		return nil, nil
+	}
+	if uint64(len(ext)) < uint64(hdrLen) {
+		return nil, errors.New(".BTF.ext header truncated")
+	}
+	start := uint64(hdrLen) + uint64(order.Uint32(ext[24:]))
+	size := uint64(order.Uint32(ext[28:]))
+	if size == 0 {
+		return nil, nil
+	}
+	if size < 4 || start+size > uint64(len(ext)) {
+		return nil, errors.New("core_relo info out of bounds")
+	}
+	return ext[start : start+size], nil
+}
+
+func sectionData(f *safeelf.File, name string) ([]byte, error) {
+	s := f.Section(name)
+	if s == nil {
+		return nil, fmt.Errorf("no %s section", name)
+	}
+	return s.Data()
+}
+
+// btfStrings returns the string table of .BTF, which .BTF.ext offsets point into.
+func btfStrings(f *safeelf.File, order binary.ByteOrder) ([]byte, error) {
+	raw, err := sectionData(f, ".BTF")
+	if err != nil {
+		return nil, err
+	}
+	if len(raw) < 24 {
+		return nil, errors.New(".BTF header truncated")
+	}
+	start := uint64(order.Uint32(raw[4:])) + uint64(order.Uint32(raw[16:]))
+	end := start + uint64(order.Uint32(raw[btfStrLenOff:]))
+	if end > uint64(len(raw)) {
+		return nil, errors.New(".BTF string table out of bounds")
+	}
+	return raw[start:end], nil
+}
+
+func cString(strs []byte, off uint32) (string, error) {
+	if uint64(off) >= uint64(len(strs)) {
+		return "", fmt.Errorf("string offset %d out of bounds", off)
+	}
+	s := strs[off:]
+	end := bytes.IndexByte(s, 0)
+	if end < 0 {
+		return "", fmt.Errorf("unterminated string at %d", off)
+	}
+	return string(s[:end]), nil
 }
 
 func parseRelo(r *btf.CORERelocation, spec *btf.Spec) (relo, error) {
