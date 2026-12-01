@@ -57,10 +57,14 @@ func TestGetAPIKeyDoesNotFollowRedirectsWithOIDCProof(t *testing.T) {
 	config := mock.New(t)
 	config.SetInTest("dd_url", server.URL)
 
-	_, err := GetAPIKey(context.Background(), config, "oidc-header.payload.signature", "")
+	for name, targetSite := range map[string]string{"primary site": "", "explicit target site": server.URL} {
+		t.Run(name, func(t *testing.T) {
+			_, err := GetAPIKey(context.Background(), config, "oidc-header.payload.signature", targetSite)
 
-	require.ErrorContains(t, err, "307")
-	assert.Zero(t, redirected.Load())
+			require.ErrorContains(t, err, "307")
+			assert.Zero(t, redirected.Load())
+		})
+	}
 }
 
 func TestGetAPIKeyVerifiesTLSForOIDCProofDespiteSkipSSLValidation(t *testing.T) {
