@@ -407,9 +407,12 @@ func (l *KubeEndpointsListener) updateService(kep *v1.Endpoints, checkServiceAnn
 	sendEndpointsUpdate(l.newService, l.delService, l.updService, old, eps)
 }
 
-// sendEndpointsUpdate sends a ServiceUpdate for each endpoint found in both
-// old and eps, and a deletion or a new service for the others.
+// sendEndpointsUpdate sends a ServiceUpdate for each service ID found in both
+// old and eps, and a deletion or a new service for the others. An IP listed in
+// several subsets gives endpoints that share a service ID; Autodiscovery keeps
+// the first one it is sent, so only the first endpoint of each ID is used.
 func sendEndpointsUpdate(newService, delService chan<- Service, updService chan<- ServiceUpdate, old, eps []*KubeEndpointService) {
+	old, eps = firstByServiceID(old), firstByServiceID(eps)
 	oldByID := make(map[string]*KubeEndpointService, len(old))
 	for _, ep := range old {
 		oldByID[ep.GetServiceID()] = ep
@@ -436,6 +439,19 @@ func sendEndpointsUpdate(newService, delService chan<- Service, updService chan<
 			newService <- ep
 		}
 	}
+}
+
+func firstByServiceID(eps []*KubeEndpointService) []*KubeEndpointService {
+	seen := make(map[string]struct{}, len(eps))
+	first := make([]*KubeEndpointService, 0, len(eps))
+	for _, ep := range eps {
+		if _, found := seen[ep.GetServiceID()]; found {
+			continue
+		}
+		seen[ep.GetServiceID()] = struct{}{}
+		first = append(first, ep)
+	}
+	return first
 }
 
 // processEndpoints parses a kubernetes Endpoints object

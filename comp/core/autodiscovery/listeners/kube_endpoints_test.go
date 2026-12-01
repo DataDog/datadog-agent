@@ -915,3 +915,24 @@ func TestSendEndpointsUpdate(t *testing.T) {
 	}
 	assert.Equal(t, []ServiceUpdate{{Old: kept, New: keptNew}}, updated)
 }
+
+func TestSendEndpointsUpdateKeepsFirstEndpointPerServiceID(t *testing.T) {
+	newSvc := make(chan Service, 4)
+	delSvc := make(chan Service, 4)
+	updSvc := make(chan ServiceUpdate, 4)
+
+	id := "kube_endpoint_uid://default/svc/10.0.0.1"
+	oldHTTP := &KubeEndpointService{entity: id, ports: []workloadmeta.ContainerPort{{Port: 80}}}
+	oldMetrics := &KubeEndpointService{entity: id, ports: []workloadmeta.ContainerPort{{Port: 9090}}}
+	newHTTP := &KubeEndpointService{entity: id, ports: []workloadmeta.ContainerPort{{Port: 80}}, tags: []string{"env:staging"}}
+	newMetrics := &KubeEndpointService{entity: id, ports: []workloadmeta.ContainerPort{{Port: 9090}}, tags: []string{"env:staging"}}
+
+	sendEndpointsUpdate(newSvc, delSvc, updSvc, []*KubeEndpointService{oldHTTP, oldMetrics}, []*KubeEndpointService{newHTTP, newMetrics})
+
+	assert.Empty(t, newSvc)
+	assert.Empty(t, delSvc)
+	require.Len(t, updSvc, 1)
+	update := <-updSvc
+	assert.Same(t, oldHTTP, update.Old)
+	assert.Same(t, newHTTP, update.New)
+}
