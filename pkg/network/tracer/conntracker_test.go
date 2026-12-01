@@ -16,6 +16,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/cilium/ebpf"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"github.com/vishvananda/netns"
@@ -23,9 +24,11 @@ import (
 
 	"github.com/DataDog/datadog-agent/pkg/config/mock"
 	"github.com/DataDog/datadog-agent/pkg/ebpf/ebpftest"
+	"github.com/DataDog/datadog-agent/pkg/ebpf/maps"
 	"github.com/DataDog/datadog-agent/pkg/ebpf/prebuilt"
 	"github.com/DataDog/datadog-agent/pkg/network"
 	"github.com/DataDog/datadog-agent/pkg/network/config"
+	netebpf "github.com/DataDog/datadog-agent/pkg/network/ebpf"
 	"github.com/DataDog/datadog-agent/pkg/network/netlink"
 	netlinktestutil "github.com/DataDog/datadog-agent/pkg/network/netlink/testutil"
 	nettestutil "github.com/DataDog/datadog-agent/pkg/network/testutil"
@@ -64,6 +67,23 @@ func TestConntrackers(t *testing.T) {
 			}
 			allowSingleNodeNUMAMaps(t)
 			runConntrackerTest(t, "eBPFNUMALocalMaps", setupEBPFNUMAConntracker)
+		})
+	})
+
+	// several node maps, all allocated on node 0, in slots 1 and 3 of a 4-slot outer map. The local slot, 0, has no
+	// map, so the probes write to the fallback node's map, slot 1, and lookups pass empty slots.
+	t.Run("eBPFNUMALocalMapsSpread", func(t *testing.T) {
+		modes := []ebpftest.BuildMode{ebpftest.RuntimeCompiled}
+		if ebpfCOREConntrackerSupportedOnKernelT(t) {
+			modes = append([]ebpftest.BuildMode{ebpftest.CORE}, modes...)
+		}
+		ebpftest.TestBuildModes(t, modes, "", func(t *testing.T) {
+			if conntrackNUMAMapsSupported() != nil {
+				t.Skip("per-NUMA-node conntrack maps unsupported on this kernel")
+			}
+			useSpreadNUMALayout(t)
+			runConntrackerTest(t, "eBPFNUMALocalMapsSpread", setupEBPFNUMASpreadConntracker)
+			t.Run("newest entry wins", testNUMANewestEntryWins)
 		})
 	})
 
@@ -293,6 +313,70 @@ func setupEBPFNUMAConntracker(t *testing.T, cfg *config.Config) (netlink.Conntra
 	assert.Len(t, e.natMaps, len(e.numaMaps.nodeMaps))
 	assert.Equal(t, uint32(1), e.ctMap.Map().MaxEntries(), "the unused single map is left at one entry")
 	return ct, nil
+}
+
+// setupEBPFNUMASpreadConntracker is setupEBPFNUMAConntracker with the layout of useSpreadNUMALayout
+func setupEBPFNUMASpreadConntracker(t *testing.T, cfg *config.Config) (netlink.Conntracker, error) {
+	ct, err := setupEBPFNUMAConntracker(t, cfg)
+	if err != nil || ct.(*ebpfConntracker).numaMaps == nil {
+		return ct, err
+	}
+	nm := ct.(*ebpfConntracker).numaMaps
+	assert.Equal(t, spreadNUMANodes, nm.nodes)
+	assert.Equal(t, uint32(4), nm.outer.MaxEntries())
+	return ct, nil
+}
+
+// testNUMANewestEntryWins seeds a translation into two node maps, as a tuple reused on another node leaves it, and
+// checks lookups return the newer one and a delete removes both
+func testNUMANewestEntryWins(t *testing.T) {
+	mock.NewSystemProbe(t)
+	ct, err := setupEBPFNUMASpreadConntracker(t, config.New())
+	require.NoError(t, err)
+	defer ct.Close()
+	nm := ct.(*ebpfConntracker).numaMaps
+	require.NotNil(t, nm)
+
+	conn := network.ConnectionTuple{
+		Source: util.AddressFromString("10.9.0.1"), SPort: 40000,
+		Dest: util.AddressFromString("10.9.0.2"), DPort: 80,
+		Type: network.TCP, Family: network.AFINET, NetNS: 4026531840,
+	}
+	var key netebpf.ConntrackTuple
+	toConntrackTupleFromTuple(&key, &conn)
+	key.Netns = conn.NetNS
+	reply := func(addr string, stamp uint32) netebpf.ConntrackTuple {
+		r := netebpf.ConntrackTuple{Sport: 8080, Dport: 40000, Netns: conn.NetNS, Metadata: key.Metadata, X_pad: stamp}
+		r.Saddr_l, r.Saddr_h = util.ToLowHigh(util.AddressFromString(addr))
+		r.Daddr_l, r.Daddr_h = util.ToLowHigh(conn.Source)
+		return r
+	}
+	var seeded []netebpf.ConntrackTuple
+	store := func(m *maps.GenericMap[netebpf.ConntrackTuple, netebpf.ConntrackTuple], r netebpf.ConntrackTuple) {
+		back := key
+		back.X_pad = r.X_pad
+		rkey := r
+		rkey.X_pad = 0
+		require.NoError(t, m.Put(&key, &r))
+		require.NoError(t, m.Put(&rkey, &back))
+		seeded = append(seeded, rkey)
+	}
+	// the stale pair in the fallback map, slot 1, and the newer one in slot 3
+	store(nm.nodeMaps[0], reply("10.9.0.3", 100))
+	store(nm.nodeMaps[1], reply("10.9.0.4", 200))
+
+	trans := ct.GetTranslationForConn(&conn)
+	require.NotNil(t, trans)
+	assert.Equal(t, util.AddressFromString("10.9.0.4"), trans.ReplSrcIP)
+
+	ct.DeleteTranslation(&conn)
+	assert.Nil(t, ct.GetTranslationForConn(&conn))
+	var v netebpf.ConntrackTuple
+	for _, m := range nm.nodeMaps {
+		for _, k := range append(seeded, key) {
+			assert.ErrorIs(t, m.Lookup(&k, &v), ebpf.ErrKeyNotExist, "both pairs are deleted")
+		}
+	}
 }
 
 func setupNetlinkConntracker(_ *testing.T, cfg *config.Config) (netlink.Conntracker, error) {

@@ -37,9 +37,12 @@ type conntrackNUMAMaps struct {
 // newConntrackNUMAMaps creates the per-node maps when the host and kernel support them. It returns an error when the
 // conntracker should keep its single map.
 func newConntrackNUMAMaps(maxStateSize int) (*conntrackNUMAMaps, error) {
-	nodes, err := numaNodesWithCPUs(kernel.HostSys())
-	if err != nil {
-		return nil, fmt.Errorf("could not list NUMA nodes: %w", err)
+	nodes := numaNodesOverride
+	if nodes == nil {
+		var err error
+		if nodes, err = numaNodesWithCPUs(kernel.HostSys()); err != nil {
+			return nil, fmt.Errorf("could not list NUMA nodes: %w", err)
+		}
 	}
 	layout, err := planNUMAMaps(nodes, maxStateSize)
 	if err != nil {
@@ -59,7 +62,7 @@ func newConntrackNUMAMaps(maxStateSize int) (*conntrackNUMAMaps, error) {
 			MaxEntries: layout.perNode,
 			// the kernel requires every inner map to have the template's flags; the node itself may differ
 			Flags:    unix.BPF_F_NUMA_NODE,
-			NumaNode: uint32(node),
+			NumaNode: uint32(numaAllocNode(node)),
 		}
 	}
 
@@ -99,8 +102,17 @@ func newConntrackNUMAMaps(maxStateSize int) (*conntrackNUMAMaps, error) {
 }
 
 // conntrackNUMAMapsSupported checks the kernel features the per-node maps use: ARRAY_OF_MAPS (4.12) with LRU hash
-// inner maps, BPF_F_NUMA_NODE (4.14, checked by creating the maps) and bpf_get_numa_node_id (4.10).
+// inner maps, BPF_F_NUMA_NODE (4.14) and bpf_get_numa_node_id (4.10). The BPF side leaves the per-node code out
+// before 4.14 (conntrack/numa.h), so this requires 4.14 too: RHEL 7's 3.10 backports map-in-map, and maps created
+// there would go unused, with the single map left at one entry.
 func conntrackNUMAMapsSupported() error {
+	kv, err := kernel.HostVersion()
+	if err != nil {
+		return fmt.Errorf("could not get the kernel version: %w", err)
+	}
+	if kv < kernel.VersionCode(4, 14, 0) {
+		return fmt.Errorf("kernel %s is older than 4.14", kv)
+	}
 	if err := features.HaveMapType(ebpf.ArrayOfMaps); err != nil {
 		return fmt.Errorf("map-in-map unsupported: %w", err)
 	}
@@ -132,15 +144,43 @@ func (nm *conntrackNUMAMaps) configure(opts *manager.Options) {
 	}
 	// unused alongside the node maps
 	opts.MapSpecEditors[probes.ConntrackMap] = manager.MapSpecEditor{MaxEntries: 1, EditorFlag: manager.EditMaxEntries}
-	setConntrackNUMAConstants(opts, nm.outer.MaxEntries(), uint32(nm.nodes[0]))
+	setConntrackNUMAConstants(opts, nm.outer.MaxEntries(), nm.nodes)
 }
 
-// setConntrackNUMAConstants sets the constants conntrack/numa.h reads; nodes 0 turns the per-node maps off
-func setConntrackNUMAConstants(opts *manager.Options, nodes uint32, fallbackNode uint32) {
+// setConntrackNUMAConstants sets the constants conntrack/numa.h reads: the outer map's size, 0 to turn the per-node
+// maps off, and the node IDs that have a map. The first is the fallback for CPUs whose node has none, and the startup
+// dump is spread over them.
+func setConntrackNUMAConstants(opts *manager.Options, slots uint32, nodes []int) {
+	fallback := 0
+	if len(nodes) > 0 {
+		fallback = nodes[0]
+	}
 	opts.ConstantEditors = append(opts.ConstantEditors,
-		manager.ConstantEditor{Name: "conntrack_numa_nodes", Value: uint64(nodes)},
-		manager.ConstantEditor{Name: "conntrack_numa_fallback_node", Value: uint64(fallbackNode)},
+		manager.ConstantEditor{Name: "conntrack_numa_nodes", Value: uint64(slots)},
+		manager.ConstantEditor{Name: "conntrack_numa_fallback_node", Value: uint64(fallback)},
+		manager.ConstantEditor{Name: "conntrack_numa_populated", Value: uint64(len(nodes))},
 	)
+	for i := range conntrackNUMAMaxNodes {
+		node := fallback
+		if i < len(nodes) {
+			node = nodes[i]
+		}
+		opts.ConstantEditors = append(opts.ConstantEditors, manager.ConstantEditor{Name: fmt.Sprintf("conntrack_numa_slot%d", i), Value: uint64(node)})
+	}
+}
+
+// entries counts the entries of each node map, for the fill gauge. It iterates the maps, which costs a lookup per
+// entry.
+func (nm *conntrackNUMAMaps) entries() []int {
+	counts := make([]int, len(nm.nodeMaps))
+	for i, m := range nm.nodeMaps {
+		var k, v netebpf.ConntrackTuple
+		it := m.Map().Iterate()
+		for it.Next(&k, &v) {
+			counts[i]++
+		}
+	}
+	return counts
 }
 
 // addNameMappings registers the node maps for map telemetry, which lists maps by ID; the outer map is registered with

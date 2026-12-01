@@ -13,6 +13,7 @@ import (
 	"fmt"
 	"io"
 	"net/netip"
+	"strconv"
 	"time"
 
 	manager "github.com/DataDog/ebpf-manager"
@@ -63,12 +64,14 @@ var conntrackerTelemetry = struct {
 	getsTotal           telemetryComp.Counter
 	unregistersTotal    telemetryComp.Counter
 	registersTotal      *prometheus.Desc
+	numaMapEntries      *prometheus.Desc
 }{
 	telemetryimpl.GetCompatComponent().NewHistogram(ebpfConntrackerModuleName, "gets_duration_nanoseconds", []string{}, "Histogram measuring the time spent retrieving connection tuples from the EBPF map", defaultBuckets),
 	telemetryimpl.GetCompatComponent().NewHistogram(ebpfConntrackerModuleName, "unregisters_duration_nanoseconds", []string{}, "Histogram measuring the time spent deleting connection tuples from the EBPF map", defaultBuckets),
 	telemetryimpl.GetCompatComponent().NewCounter(ebpfConntrackerModuleName, "gets_total", []string{}, "Counter measuring the total number of attempts to get connection tuples from the EBPF map"),
 	telemetryimpl.GetCompatComponent().NewCounter(ebpfConntrackerModuleName, "unregisters_total", []string{}, "Counter measuring the total number of attempts to delete connection tuples from the EBPF map"),
 	prometheus.NewDesc(ebpfConntrackerModuleName+"__registers_total", "Counter measuring the total number of attempts to update/create connection tuples in the EBPF map", nil, nil),
+	prometheus.NewDesc(ebpfConntrackerModuleName+"__numa_map_entries", "Gauge of the entries in each per-NUMA-node NAT map, by node, with network_config.conntrack_numa_local_maps", []string{"node"}, nil),
 }
 
 type ebpfConntracker struct {
@@ -266,6 +269,8 @@ func toConntrackTupleFromTuple(src *netebpf.ConntrackTuple, stats *network.Conne
 	src.Dport = stats.DPort
 	src.Saddr_l, src.Saddr_h = util.ToLowHigh(stats.Source)
 	src.Daddr_l, src.Daddr_h = util.ToLowHigh(stats.Dest)
+	// a pooled tuple may have been a value of the per-node maps, which carry an insert stamp; keys have none
+	src.X_pad = 0
 	src.Metadata = 0
 	switch stats.Type {
 	case network.TCP:
@@ -450,6 +455,7 @@ func dumpNATMap(ctx context.Context, ctMap *maps.GenericMap[netebpf.ConntrackTup
 // Describe returns all descriptions of the collector
 func (e *ebpfConntracker) Describe(ch chan<- *prometheus.Desc) {
 	ch <- conntrackerTelemetry.registersTotal
+	ch <- conntrackerTelemetry.numaMapEntries
 }
 
 // Collect returns the current state of all metrics of the collector. The eBPF
@@ -461,6 +467,12 @@ func (e *ebpfConntracker) Collect(ch chan<- prometheus.Metric) {
 		log.Tracef("error retrieving the telemetry struct: %s", err)
 	} else {
 		ch <- prometheus.MustNewConstMetric(conntrackerTelemetry.registersTotal, prometheus.CounterValue, float64(ebpfTelemetry.Registers))
+	}
+	if e.numaMaps != nil {
+		// shows a node map filling, and evicting, before the others: packet processing pinned to its node
+		for i, n := range e.numaMaps.entries() {
+			ch <- prometheus.MustNewConstMetric(conntrackerTelemetry.numaMapEntries, prometheus.GaugeValue, float64(n), strconv.Itoa(e.numaMaps.nodes[i]))
+		}
 	}
 }
 
@@ -581,7 +593,7 @@ func getManager(cfg *config.Config, buf io.ReaderAt, opts manager.Options, build
 		if numaMaps != nil {
 			numaMaps.configure(&opts)
 		} else {
-			setConntrackNUMAConstants(&opts, 0, 0)
+			setConntrackNUMAConstants(&opts, 0, nil)
 		}
 	}
 

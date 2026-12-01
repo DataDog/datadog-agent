@@ -3949,26 +3949,13 @@ func (s *TracerSuite) TestNATFromEbpfConntracker() {
 		testSNATOneSidedClassification(t, tr)
 	})
 
-	t.Run("ebpf conntracker with per-NUMA-node maps", func(t *testing.T) {
-		if ebpftest.GetBuildMode() == ebpftest.Prebuilt {
-			t.Skip("the prebuilt conntracker and tracer keep the single map")
-		}
-		if conntrackNUMAMapsSupported() != nil {
-			t.Skip("per-NUMA-node conntrack maps unsupported on this kernel")
-		}
-		allowSingleNodeNUMAMaps(t)
-		cfg := testConfig()
-		cfg.EnableEbpfConntracker = true
-		cfg.ConntrackNUMALocalMaps = true
-		tr := setupTracer(t, cfg)
-		if tr.ebpfTracer.Type() == connection.TracerTypeSK {
-			t.Skip("the sk tracer doesn't classify with the conntrack map")
-		}
-		natMap := requireConntrackNATMapShared(t, cfg, tr)
-		require.Equal(t, ebpf.ArrayOfMaps, natMap.Type(), "the tracer reads the per-node maps")
-		netlinktestutil.SetupSNAT(t)
-		testSNATOneSidedClassification(t, tr)
-	})
+	for name, layout := range map[string]func(*testing.T){
+		"ebpf conntracker with per-NUMA-node maps": allowSingleNodeNUMAMaps,
+		// slots 1 and 3 of 4 have maps, the local slot 0 none: the tracer finds the translations past empty slots
+		"ebpf conntracker with spread per-NUMA-node maps": useSpreadNUMALayout,
+	} {
+		t.Run(name, func(t *testing.T) { testNATFromNUMAConntracker(t, layout) })
+	}
 
 	t.Run("netlink conntracker", func(t *testing.T) {
 		cfg := testConfig()
@@ -3991,6 +3978,29 @@ func (s *TracerSuite) TestNATFromEbpfConntracker() {
 			testNATSidesCleanup(t, tr, dialRewrittenPort)
 		})
 	})
+}
+
+// testNATFromNUMAConntracker checks that the tracer classifies SNAT'd connections from the eBPF conntracker's
+// per-NUMA-node maps, laid out by layout
+func testNATFromNUMAConntracker(t *testing.T, layout func(*testing.T)) {
+	if ebpftest.GetBuildMode() == ebpftest.Prebuilt {
+		t.Skip("the prebuilt conntracker and tracer keep the single map")
+	}
+	if conntrackNUMAMapsSupported() != nil {
+		t.Skip("per-NUMA-node conntrack maps unsupported on this kernel")
+	}
+	layout(t)
+	cfg := testConfig()
+	cfg.EnableEbpfConntracker = true
+	cfg.ConntrackNUMALocalMaps = true
+	tr := setupTracer(t, cfg)
+	if tr.ebpfTracer.Type() == connection.TracerTypeSK {
+		t.Skip("the sk tracer doesn't classify with the conntrack map")
+	}
+	natMap := requireConntrackNATMapShared(t, cfg, tr)
+	require.Equal(t, ebpf.ArrayOfMaps, natMap.Type(), "the tracer reads the per-node maps")
+	netlinktestutil.SetupSNAT(t)
+	testSNATOneSidedClassification(t, tr)
 }
 
 // testSNATOneSidedClassification checks that both ends of a SNAT'd connection are classified when only one of them

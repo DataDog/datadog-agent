@@ -32,9 +32,14 @@ __maybe_unused static __always_inline bool nat_lookup_uses_conntracker() {
 
 // conntrack_entry_maps_back copies the conntrack entry at other into copy, and checks that the entry for the other
 // direction, in ct_map, maps back to sock_tup. The map's elements are preallocated, so a concurrent update can reuse one
-// while it's being read; the check rejects a copy torn by that, or taken after it.
-static __always_inline bool conntrack_entry_maps_back(void *ct_map, conntrack_tuple_t *other, conntrack_tuple_t *copy, conn_tuple_t *sock_tup) {
+// while it's being read; the check rejects a copy torn by that, or taken after it. The copy becomes a key, so its _pad,
+// the insert stamp of the per-node maps, is moved to stamp, when not NULL, and zeroed.
+static __always_inline bool conntrack_entry_maps_back(void *ct_map, conntrack_tuple_t *other, conntrack_tuple_t *copy, conn_tuple_t *sock_tup, __u32 *stamp) {
     *copy = *other;
+    if (stamp) {
+        *stamp = copy->_pad;
+    }
+    copy->_pad = 0;
     conntrack_tuple_t *back = bpf_map_lookup_elem(ct_map, copy);
     return back &&
         back->saddr_h == sock_tup->saddr_h && back->saddr_l == sock_tup->saddr_l &&
@@ -58,27 +63,36 @@ __maybe_unused static __always_inline void conntrack_key_from_sock(conntrack_tup
 
 #ifndef COMPILE_PREBUILT
 // conntrack_numa_try_slot looks the socket's tuple up in the node map at slot i of the lookup order, and checks its
-// other direction in the same map. On success key holds the other direction. key is reset first, since a failed check
-// leaves a copy of the entry in it.
-__maybe_unused static __always_inline bool conntrack_numa_try_slot(__u32 local, __u32 n, __u32 i, conntrack_tuple_t *key, conn_tuple_t *sock_tup) {
+// other direction in the same map. On success key holds the other direction and stamp its insert stamp. key is reset
+// first, since a failed check leaves a copy of the entry in it.
+__maybe_unused static __always_inline bool conntrack_numa_try_slot(__u32 local, __u32 n, __u32 i, conntrack_tuple_t *key, conn_tuple_t *sock_tup, __u32 *stamp) {
     void *node_map = conntrack_numa_slot_map(local, n, i);
     if (!node_map) {
         return false;
     }
     conntrack_key_from_sock(key, sock_tup);
     conntrack_tuple_t *other = bpf_map_lookup_elem(node_map, key);
-    return other && conntrack_entry_maps_back(node_map, other, key, sock_tup);
+    return other && conntrack_entry_maps_back(node_map, other, key, sock_tup, stamp);
 }
 
-// conntrack_numa_find finds the socket's translation in the eBPF conntracker's per-node maps: the local node's map
-// first, then the others. Each map is checked for both directions, so a map whose other direction was evicted doesn't
-// hide a complete copy in another map. Spelled out, since clang doesn't unroll the loop: one step per slot.
+// conntrack_numa_find finds the socket's translation in the eBPF conntracker's per-node maps. Each map is checked for
+// both directions, so a map whose other direction was evicted doesn't hide a complete copy in another map. When more
+// than one map has a complete pair, the tuple was reused on another node before the older connection's entries were
+// deleted, so the newest insert wins; on a tie, the earliest in the lookup order, which starts at the local node.
+// Spelled out, since clang doesn't unroll the loop: one step per slot. The winning slot is looked up again rather
+// than copied, to spare the stack.
 __maybe_unused static __always_inline bool conntrack_numa_find(__u32 n, conntrack_tuple_t *key, conn_tuple_t *sock_tup) {
     __u32 local = conntrack_numa_local_slot(n);
     bool found = false;
-#define CONNTRACK_NUMA_FIND_STEP(i)                                           \
-    if (!found) {                                                             \
-        found = conntrack_numa_try_slot(local, n, i, key, sock_tup);          \
+    __u32 best = 0;
+    __u32 best_stamp = 0;
+    __u32 stamp = 0;
+#define CONNTRACK_NUMA_FIND_STEP(i)                                                           \
+    if (conntrack_numa_try_slot(local, n, i, key, sock_tup, &stamp) &&                        \
+        (!found || conntrack_numa_newer(stamp, best_stamp))) {                                \
+        found = true;                                                                         \
+        best = i;                                                                             \
+        best_stamp = stamp;                                                                   \
     }
     CONNTRACK_NUMA_FIND_STEP(0)
     CONNTRACK_NUMA_FIND_STEP(1)
@@ -86,7 +100,8 @@ __maybe_unused static __always_inline bool conntrack_numa_find(__u32 n, conntrac
     CONNTRACK_NUMA_FIND_STEP(3)
 #undef CONNTRACK_NUMA_FIND_STEP
     _Static_assert(CONNTRACK_NUMA_MAX_NODES == 4, "conntrack_numa_find has a step per node");
-    return found;
+    // a concurrent update can remove the pair in between; that's a miss, as it would have been a moment later
+    return found && conntrack_numa_try_slot(local, n, best, key, sock_tup, &stamp);
 }
 #endif
 
@@ -111,12 +126,13 @@ static __always_inline bool get_skb_tuple(conn_tuple_t *sock_tup, conn_tuple_t *
     // when it shares the per-node maps; see conntrack/numa.h for why the test is on it rather than on the mode.
     __u32 numa_nodes = conntrack_numa_nodes();
     if (numa_nodes != 0) {
+        barrier_var(numa_nodes);
         found = conntrack_numa_find(numa_nodes, &key, sock_tup);
     } else
 #endif
     {
         conntrack_tuple_t *other = bpf_map_lookup_elem(&conntrack, &key);
-        found = other && conntrack_entry_maps_back(&conntrack, other, &key, sock_tup);
+        found = other && conntrack_entry_maps_back(&conntrack, other, &key, sock_tup, NULL);
     }
     if (found) {
         bpf_memset(skb_tup, 0, sizeof(conn_tuple_t));

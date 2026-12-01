@@ -59,6 +59,15 @@ func (f *fakeNATMap) storeTranslation(orig, reply netebpf.ConntrackTuple) {
 	f.entries[reply] = orig
 }
 
+// storeStampedTranslation stores both directions with insert stamp stamp, as the per-node BPF programs do: keys keep
+// X_pad 0
+func (f *fakeNATMap) storeStampedTranslation(orig, reply netebpf.ConntrackTuple, stamp uint32) {
+	o, r := orig, reply
+	o.X_pad, r.X_pad = stamp, stamp
+	f.entries[orig] = r
+	f.entries[reply] = o
+}
+
 func natTuple(saddr uint64, sport uint16, daddr uint64, dport uint16, netns uint32) netebpf.ConntrackTuple {
 	return netebpf.ConntrackTuple{Saddr_l: saddr, Sport: sport, Daddr_l: daddr, Dport: dport, Netns: netns, Metadata: uint32(netebpf.TCP)}
 }
@@ -86,6 +95,26 @@ func TestNATMapsLookup(t *testing.T) {
 	t.Run("an error other than not found stops the lookup", func(t *testing.T) {
 		broken := &fakeNATMap{err: errors.New("broken")}
 		assert.EqualError(t, natMaps{broken, node0}.lookup(&orig0, &out), "broken")
+	})
+
+	t.Run("the newest entry wins", func(t *testing.T) {
+		// the tuple was reused on another node before the older connection's entries were deleted
+		older, newer := newFakeNATMap(), newFakeNATMap()
+		staleReply, freshReply := natTuple(5, 8080, 1, 1000, 7), reply0
+		older.storeStampedTranslation(orig0, staleReply, 100)
+		newer.storeStampedTranslation(orig0, freshReply, 200)
+		for _, ms := range []natMaps{{older, newer}, {newer, older}} {
+			require.NoError(t, ms.lookup(&orig0, &out))
+			assert.Equal(t, uint32(200), out.X_pad)
+			out.X_pad = 0
+			assert.Equal(t, freshReply, out)
+		}
+
+		wrapped := newFakeNATMap()
+		wrapped.storeStampedTranslation(orig0, freshReply, 5)
+		older.storeStampedTranslation(orig0, staleReply, 0xffff_fff0)
+		require.NoError(t, natMaps{older, wrapped}.lookup(&orig0, &out))
+		assert.Equal(t, uint32(5), out.X_pad, "a stamp that wrapped is newer")
 	})
 
 	t.Run("a single map behaves as before", func(t *testing.T) {
@@ -128,6 +157,16 @@ func TestNATMapsDeleteTranslation(t *testing.T) {
 		assert.Equal(t, 4, res.deleted)
 		assert.Empty(t, node0.entries)
 		assert.Empty(t, node1.entries)
+	})
+
+	t.Run("deletes a stamped pair", func(t *testing.T) {
+		node0 := newFakeNATMap()
+		node0.storeStampedTranslation(orig, reply, 42)
+		var scratch netebpf.ConntrackTuple
+
+		res := natMaps{node0}.deleteTranslation(&orig, &scratch)
+		assert.Equal(t, 2, res.deleted, "the reverse key has no stamp")
+		assert.Empty(t, node0.entries)
 	})
 
 	t.Run("deleting from the reply direction", func(t *testing.T) {
@@ -249,6 +288,18 @@ func TestPlanNUMAMaps(t *testing.T) {
 		_, err := planNUMAMaps(tc.nodes, tc.size)
 		assert.Error(t, err, name)
 	}
+}
+
+// spreadNUMANodes are the node IDs of useSpreadNUMALayout
+var spreadNUMANodes = []int{1, 3}
+
+// useSpreadNUMALayout lays out node maps for nodes 1 and 3, all allocated on node 0, so a single-node test VM gets a
+// 4-slot outer map whose local slot, 0, and slot 2 have no map
+func useSpreadNUMALayout(t *testing.T) {
+	prevNodes, prevAlloc := numaNodesOverride, numaAllocNode
+	numaNodesOverride = spreadNUMANodes
+	numaAllocNode = func(int) int { return 0 }
+	t.Cleanup(func() { numaNodesOverride, numaAllocNode = prevNodes, prevAlloc })
 }
 
 // allowSingleNodeNUMAMaps lets the per-node maps load with one NUMA node, as on test VMs

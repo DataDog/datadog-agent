@@ -17,6 +17,7 @@ import (
 
 	manager "github.com/DataDog/ebpf-manager"
 	"github.com/cilium/ebpf"
+	"github.com/cilium/ebpf/features"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -427,8 +428,8 @@ func TestShareConntrackNUMAMap(t *testing.T) {
 		MaxEntries: 2,
 		InnerMap:   &ebpf.MapSpec{Type: ebpf.LRUHash, KeySize: tupleSize, ValueSize: tupleSize, MaxEntries: 8},
 	})
-	if errors.Is(err, ebpf.ErrNotSupported) {
-		t.Skip("map-in-map unsupported")
+	if errors.Is(err, ebpf.ErrNotSupported) || features.HaveMapType(ebpf.ArrayOfMaps) != nil || features.HaveMapType(ebpf.LRUHash) != nil {
+		t.Skip("map-in-map with LRU hash inner maps unsupported")
 	}
 	require.NoError(t, err)
 	t.Cleanup(func() { outer.Close() })
@@ -444,14 +445,14 @@ func TestShareConntrackNUMAMap(t *testing.T) {
 	assert.Equal(t, ebpf.ArrayOfMaps, o.MapSpecEditors[probes.ConntrackNUMAMap].Type)
 	assert.Equal(t, uint32(2), o.MapSpecEditors[probes.ConntrackNUMAMap].MaxEntries)
 	assert.Contains(t, o.ConstantEditors, manager.ConstantEditor{Name: "nat_lookup_mode", Value: natLookupConntrackNUMA})
-	assert.Contains(t, o.ConstantEditors, manager.ConstantEditor{Name: "conntrack_numa_nodes", Value: 2})
+	assert.Contains(t, o.ConstantEditors, manager.ConstantEditor{Name: "conntrack_numa_nodes", Value: uint64(2)})
 	assert.Equal(t, uint32(1), o.MapSpecEditors[probes.ConnectionTupleToSocketSKBConnMap].MaxEntries)
 
 	unshareConntrackNATMap(&o, cfg)
 	assert.Nil(t, sharedConntrackNATMap(&o))
 	assert.NotContains(t, o.MapSpecEditors, probes.ConntrackNUMAMap)
 	assert.Contains(t, o.ConstantEditors, manager.ConstantEditor{Name: "nat_lookup_mode", Value: natLookupSKBCache})
-	assert.Contains(t, o.ConstantEditors, manager.ConstantEditor{Name: "conntrack_numa_nodes", Value: 0})
-	assert.NotContains(t, o.ConstantEditors, manager.ConstantEditor{Name: "conntrack_numa_nodes", Value: 2})
+	assert.Contains(t, o.ConstantEditors, manager.ConstantEditor{Name: "conntrack_numa_nodes", Value: uint64(0)})
+	assert.NotContains(t, o.ConstantEditors, manager.ConstantEditor{Name: "conntrack_numa_nodes", Value: uint64(2)})
 	assert.Equal(t, cfg.MaxTrackedConnections, o.MapSpecEditors[probes.ConnectionTupleToSocketSKBConnMap].MaxEntries)
 }

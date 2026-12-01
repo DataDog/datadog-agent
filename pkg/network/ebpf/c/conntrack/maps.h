@@ -32,6 +32,18 @@ __maybe_unused static __always_inline void conntrack_numa_update(void *node_map,
         __record_map_telemetry(conntrack_numa, errno_ret);
     }
 }
+
+// conntrack_numa_store_pair stores both directions of a translation in a node map, each value stamped with the insert
+// time. The keys keep _pad 0.
+__maybe_unused static __always_inline void conntrack_numa_store_pair(void *node_map, conntrack_tuple_t *orig, conntrack_tuple_t *reply) {
+    __u32 stamp = conntrack_numa_stamp();
+    conntrack_tuple_t val = *reply;
+    val._pad = stamp;
+    conntrack_numa_update(node_map, orig, &val);
+    val = *orig;
+    val._pad = stamp;
+    conntrack_numa_update(node_map, reply, &val);
+}
 #endif
 
 // conntrack_store_translation stores both directions of a NAT'd connection: in the map of the node the program runs
@@ -40,11 +52,12 @@ __maybe_unused static __always_inline void conntrack_numa_update(void *node_map,
 // bpf_get_numa_node_id.
 static __always_inline void conntrack_store_translation(conntrack_tuple_t *orig, conntrack_tuple_t *reply) {
 #ifndef COMPILE_PREBUILT
-    if (conntrack_numa_nodes() != 0) {
+    __u32 n = conntrack_numa_nodes();
+    // see conntrack/numa.h for why this tests for 0 before anything else
+    if (n != 0) {
         void *node_map = conntrack_numa_local_map();
         if (node_map) {
-            conntrack_numa_update(node_map, orig, reply);
-            conntrack_numa_update(node_map, reply, orig);
+            conntrack_numa_store_pair(node_map, orig, reply);
         }
         return;
     }
@@ -55,20 +68,26 @@ static __always_inline void conntrack_store_translation(conntrack_tuple_t *orig,
 
 #ifndef COMPILE_PREBUILT
 // conntrack_store_dumped_translation stores a translation from the startup dump of the conntrack table. The dump runs
-// on system-probe's CPU, so with per-NUMA-node maps the translations are spread over the node maps at random instead
-// of filling system-probe's node's map; both directions still go to the same map.
+// on system-probe's CPU, so with per-NUMA-node maps the translations are spread at random over the slots that have a
+// map, instead of filling system-probe's node's map; both directions still go to the same map.
 __maybe_unused static __always_inline void conntrack_store_dumped_translation(conntrack_tuple_t *orig, conntrack_tuple_t *reply) {
     __u32 n = conntrack_numa_nodes();
-    if (n != 0 && n > 1) {
-        __u32 slot = bpf_get_prandom_u32() % n;
+    // see conntrack/numa.h: test for 0 first, and keep the compiler from folding it into the tests below
+    if (n == 0) {
+        bpf_map_update_with_telemetry(conntrack, orig, reply, BPF_ANY);
+        bpf_map_update_with_telemetry(conntrack, reply, orig, BPF_ANY);
+        return;
+    }
+    barrier_var(n);
+    __u32 populated = conntrack_numa_populated();
+    if (populated > 1 && populated <= CONNTRACK_NUMA_MAX_NODES) {
+        __u32 slot = conntrack_numa_populated_slot(bpf_get_prandom_u32() % populated);
         void *node_map = bpf_map_lookup_elem(&conntrack_numa, &slot);
         if (node_map) {
-            conntrack_numa_update(node_map, orig, reply);
-            conntrack_numa_update(node_map, reply, orig);
+            conntrack_numa_store_pair(node_map, orig, reply);
             return;
         }
     }
-    // a slot without a map: a node ID without CPUs
     conntrack_store_translation(orig, reply);
 }
 #endif

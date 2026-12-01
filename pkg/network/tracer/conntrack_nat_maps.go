@@ -36,19 +36,37 @@ type natMap interface {
 
 // natMaps is where the eBPF conntracker keeps its NAT translations: one map, or one per NUMA node. Both directions of
 // a connection are written by the same BPF program on the same CPU, so they are in the same map. A connection can have
-// entries in more than one node map when its tuple is reused before the first connection's entries are deleted;
-// lookups return the first one found.
+// entries in more than one node map when its tuple is reused before the first connection's entries are deleted. The
+// per-node maps stamp each value's X_pad with a coarse insert time, and lookups return the newest entry, as the BPF
+// lookup does (conntrack_numa_find); the single map's values have stamp 0.
 type natMaps []natMap
 
-// lookup finds key's translation in any of the maps
+// stampNewer says whether insert stamp a is later than b, allowing for wrapping, as conntrack_numa_newer does
+func stampNewer(a, b uint32) bool {
+	return int32(a-b) > 0
+}
+
+// lookup finds key's newest translation in the maps; on a tie, the first map's
 func (ms natMaps) lookup(key, valueOut *netebpf.ConntrackTuple) error {
+	found := false
+	var v netebpf.ConntrackTuple
 	for _, m := range ms {
-		err := m.Lookup(key, valueOut)
-		if err == nil || !errors.Is(err, ebpf.ErrKeyNotExist) {
-			return err
+		err := m.Lookup(key, &v)
+		if err != nil {
+			if !errors.Is(err, ebpf.ErrKeyNotExist) {
+				return err
+			}
+			continue
+		}
+		if !found || stampNewer(v.X_pad, valueOut.X_pad) {
+			*valueOut = v
+			found = true
 		}
 	}
-	return ebpf.ErrKeyNotExist
+	if !found {
+		return ebpf.ErrKeyNotExist
+	}
+	return nil
 }
 
 // deleteResult says what deleteTranslation found and deleted
@@ -82,12 +100,21 @@ func (ms natMaps) deleteTranslation(key, scratch *netebpf.ConntrackTuple) delete
 		}
 		res.found = true
 		del(m, key)
-		// the other direction's key is the value; copy it, since it is overwritten by the next lookup
+		// the other direction's key is the value, without its insert stamp; copy it, since it is overwritten by the next
+		// lookup
 		other := *scratch
+		other.X_pad = 0
 		del(m, &other)
 	}
 	return res
 }
+
+// numaNodesOverride, when set by tests, replaces the host's NUMA nodes with CPUs, so single-node test VMs can lay out
+// several node maps. numaAllocNode gives the node each node map is allocated on; tests allocate them all on node 0.
+var (
+	numaNodesOverride []int
+	numaAllocNode     = func(node int) int { return node }
+)
 
 // numaNodesWithCPUs returns the IDs of the NUMA nodes that have CPUs, from sysfs. Nodes without CPUs, such as
 // memory-only CXL nodes, never run the conntrack probes, so they get no map.
