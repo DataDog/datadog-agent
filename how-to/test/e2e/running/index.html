@@ -4329,6 +4329,10 @@ This method relies on updating an existing agent package with the local Go binar
 </span><span id="__span-6-2"><a id="__codelineno-6-2" name="__codelineno-6-2" href="#__codelineno-6-2"></a>dda<span class="w"> </span>inv<span class="w"> </span>new-e2e-tests.run<span class="w"> </span>--targets<span class="w"> </span>./examples<span class="w"> </span>--run<span class="w"> </span>TestVMSuiteEx5<span class="w"> </span>--local-package<span class="w"> </span><span class="k">$(</span><span class="nb">pwd</span><span class="k">)</span>/omnibus
 </span></code></pre></div></p>
 <p>Make sure to replace <code>examples</code> with the package you want to test and to target the test you want to run with <code>--run</code>.</p>
+<p>For suites that don't set an OS in their code, the EC2 host follows the architecture of the local package: an arm64 package gets an arm64 host, without any change to the test.
+Pick the distribution with <code>-c ddinfra:osDescriptor=&lt;flavor&gt;:&lt;version&gt;</code>, which applies to suites that don't set an OS in their code.
+The default <code>ubuntu:22-04</code> has no arm64 AMI, so for an arm64 package add <code>-c ddinfra:osDescriptor=ubuntu:24-04</code> or <code>-c ddinfra:osDescriptor=debian:12</code>.
+Use <code>-c ddinfra:osArch=arm64</code> (or <code>x86_64</code>) to choose the architecture yourself: it also applies to suites that set their own Linux OS, keeping their distribution. Suites that set their own AMI, and Windows and macOS hosts, never change.</p>
 <h2 id="test-with-local-agent-image">Test with Local Agent Image<a class="headerlink" href="#test-with-local-agent-image" title="Permanent link">&para;</a></h2>
 <div class="admonition warning">
 <p class="admonition-title">Limitations</p>
