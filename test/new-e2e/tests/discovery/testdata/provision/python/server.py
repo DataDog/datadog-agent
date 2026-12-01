@@ -24,6 +24,11 @@ class Handler(BaseHTTPRequestHandler):
         self.wfile.write(f"POST request for {self.path}".encode())
 
 
+# 127 ASCII bytes, then Japanese text: the first 128 bytes of the log file end
+# after the first byte of a 3-byte character.
+UTF8_BOUNDARY_LINE = "a" * 127 + "ログ収集テスト"
+
+
 def run():
     host = '0.0.0.0'
     port = 8080
@@ -45,7 +50,7 @@ def run():
     mode = 0o222 if restricted else 0o666
 
     fd = os.open(logfile, os.O_CREAT | os.O_WRONLY | os.O_APPEND, mode)
-    file = os.fdopen(fd, "a")
+    file = os.fdopen(fd, "a", encoding="utf-8")
 
     if restricted:
         # Test that privileged logs can open the file even when the directory is
@@ -61,6 +66,12 @@ def run():
         # service names.
         handlers=[logging.StreamHandler(file), logging.StreamHandler()],
     )
+
+    if restricted:
+        # The agent and system-probe decide whether a log file is text from its
+        # first 128 bytes.  Make byte 128 fall inside a 3-byte character to
+        # check that a valid UTF-8 file cut there is still collected.
+        logger.info(UTF8_BOUNDARY_LINE)
 
     logger.info("Server is running on http://%s:%s", host, port)
     try:
