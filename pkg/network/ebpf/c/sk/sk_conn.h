@@ -71,15 +71,20 @@ static __always_inline int create_tcp_conn(conn_t *conn, struct sock *sk, sk_tcp
     return 1;
 }
 
-// clear_tcp_close_for_listing removes TCP_CLOSE from a connection the iterators list as active.
+// clear_close_state_for_listing removes what the hooks record about the end of the connection from
+// a connection the iterators list as active: TCP_CLOSE, and the failure reason (e.g. ECONNRESET).
 // The iterators skip the sockets whose close event was sent, which tcp_done does as soon as the
-// kernel closes the connection, but a connection can reach TCP_CLOSE without tcp_done (sockops
-// sets the bit), e.g. when tcp_close resets it or tcp_v4_connect fails, before the socket is
-// destroyed. If an active row carried it, a check would count the close then, and the close event
-// would add nothing. Only the close event reports the connection closed, see
-// send_tcp_close_event. The bit stays in sk_stats, which the hooks still read.
-static __always_inline void clear_tcp_close_for_listing(conn_t *conn) {
+// kernel closes the connection, but a listed socket can still carry them: tcp_close records a
+// failure (sk_err, or a cancelled connect) on a socket the orphan iterator lists until it's
+// destroyed, and a connection can reach TCP_CLOSE without tcp_done (sockops sets the bit), e.g.
+// when tcp_close resets it or tcp_v4_connect fails, before the socket is destroyed. If an active row carried TCP_CLOSE, a
+// check would count the close then, and the close event would add nothing. If it carried the
+// failure, every check that lists the socket would report it again, as failures are counted per
+// row rather than as deltas. Only the close event reports the connection closed and its failure,
+// see send_tcp_close_event. Both stay in sk_stats, which the hooks and the close event still read.
+static __always_inline void clear_close_state_for_listing(conn_t *conn) {
     conn->tcp_stats.state_transitions &= ~(1 << TCP_CLOSE);
+    conn->tcp_stats.failure_reason = 0;
 }
 
 static __always_inline int create_udp_conn(conn_t *conn, struct sock *sk, sk_udp_stats_t *sk_stats, struct task_struct *task) {
@@ -140,7 +145,7 @@ int bpf_iter__task_file_socket(struct bpf_iter__task_file *ctx) {
         if (!create_tcp_conn(&conn, sk, sk_stats, task)) {
             return 0;
         }
-        clear_tcp_close_for_listing(&conn);
+        clear_close_state_for_listing(&conn);
     } else if (sk->sk_protocol == IPPROTO_UDP) {
         log_debug("iterate udp: sk=%p pid=%d", sk, task->tgid);
         sk_udp_stats_t *sk_stats = bpf_sk_storage_get(&sk_udp_stats, sk, 0, 0);
@@ -201,7 +206,7 @@ int bpf_iter__sk_storage_map_tcp_orphans(struct bpf_iter__bpf_sk_storage_map *ct
     if (!create_tcp_conn(&conn, sk, sk_stats, NULL)) {
         return 0;
     }
-    clear_tcp_close_for_listing(&conn);
+    clear_close_state_for_listing(&conn);
     bpf_seq_write(ctx->meta->seq, &conn, sizeof(conn_t));
     return 0;
 }
