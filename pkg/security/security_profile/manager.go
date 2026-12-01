@@ -674,7 +674,7 @@ func (m *Manager) evictUnusedNodes() {
 			profile.Unlock()
 			continue
 		}
-		evicted := profile.ActivityTree.EvictUnusedNodes(evictionTime, filepathsInProcessCache, selector.Image)
+		evicted := profile.ActivityTree.EvictUnusedNodes(evictionTime, filepathsInProcessCache, selector.Image, selector.IsCGroup)
 		if evicted > 0 {
 			totalEvicted += evicted
 			seclog.Debugf("evicted %d unused process nodes from profile [%s] ", evicted, selector.String())
@@ -699,6 +699,7 @@ func (m *Manager) GetNodesInProcessCache() map[activity_tree.ImageProcessKey]boo
 	type imageTagKey struct {
 		imageName string
 		imageTag  string
+		isCGroup  bool
 	}
 
 	pidToImageTag := make(map[uint32]imageTagKey)
@@ -709,6 +710,7 @@ func (m *Manager) GetNodesInProcessCache() map[activity_tree.ImageProcessKey]boo
 		var cgceTags []string
 		var err error
 		var imageName, imageTag string
+		var isCGroup bool
 		if id := cgce.GetContainerID(); id != "" {
 			cgceTags, err = tagsResolver.ResolveWithErr(id)
 			if err != nil {
@@ -723,6 +725,7 @@ func (m *Manager) GetNodesInProcessCache() map[activity_tree.ImageProcessKey]boo
 			}
 			imageName = utils.GetTagValue("service", cgceTags)
 			imageTag = utils.GetTagValue("version", cgceTags)
+			isCGroup = true
 		} else {
 			return false
 		}
@@ -731,7 +734,7 @@ func (m *Manager) GetNodesInProcessCache() map[activity_tree.ImageProcessKey]boo
 			imageTag = "latest"
 		}
 
-		k := imageTagKey{imageName: imageName, imageTag: imageTag}
+		k := imageTagKey{imageName: imageName, imageTag: imageTag, isCGroup: isCGroup}
 		for _, pid := range cgce.GetPIDs() {
 			pidToImageTag[pid] = k
 		}
@@ -746,6 +749,7 @@ func (m *Manager) GetNodesInProcessCache() map[activity_tree.ImageProcessKey]boo
 				ImageName: k.imageName,
 				ImageTag:  k.imageTag,
 				Filepath:  pce.FileEvent.PathnameStr,
+				IsCGroup:  k.isCGroup,
 			}] = true
 		}
 	})

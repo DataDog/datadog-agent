@@ -44,7 +44,7 @@ func TestGetWorkloadSelector(t *testing.T) {
 		p.AddTags([]string{"service:app", "version:v2"})
 		selector := p.GetWorkloadSelector()
 		require.NotNil(t, selector)
-		assert.Equal(t, cgroupModel.WorkloadSelector{Image: "app", Tag: "v2"}, *selector)
+		assert.Equal(t, cgroupModel.WorkloadSelector{Image: "app", Tag: "v2", IsCGroup: true}, *selector)
 	})
 
 	t.Run("preset-selector-without-metadata", func(t *testing.T) {

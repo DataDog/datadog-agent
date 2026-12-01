@@ -231,8 +231,10 @@ func NewDirectory(directoryPath string, maxProfiles int) (*Directory, error) {
 			continue
 		}
 
+		selector := cgroupModel.ProtoToWorkloadSelector(pProto.Selector)
+		selector.IsCGroup = profile.IsCGroupProto(pProto)
 		profiles.Add(pProto.Metadata.Name, &profileEntry{
-			selector:   cgroupModel.ProtoToWorkloadSelector(pProto.Selector),
+			selector:   selector,
 			shortImage: profile.ShortImageFromProto(pProto),
 			filePaths:  []string{file.path},
 		})

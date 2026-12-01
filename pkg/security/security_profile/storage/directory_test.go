@@ -174,6 +174,52 @@ func TestDirectoryShortImagesBySelector(t *testing.T) {
 	assert.Equal(t, expected, reloaded.ShortImagesBySelector())
 }
 
+func TestDirectoryContainerAndCGroupIsolation(t *testing.T) {
+	dir := t.TempDir()
+	request := config.StorageRequest{Type: config.LocalStorage, Format: config.Profile}
+
+	d, err := NewDirectory(dir, 10)
+	require.NoError(t, err)
+
+	ctrSelector := cgroupModel.WorkloadSelector{Image: "nginx", Tag: "*", IsCGroup: false}
+	ctrProfile := profile.New(profile.WithWorkloadSelector(ctrSelector))
+	ctrProfile.Metadata.Name = "container-nginx"
+	ctrProfile.Metadata.ContainerID = "1111111111111111111111111111111111111111111111111111111111111111"
+	ctrProfile.PrepareNewVersion("1.0", []string{"image_name:nginx", "image_tag:1.0"}, 4, 1)
+
+	cgSelector := cgroupModel.WorkloadSelector{Image: "nginx", Tag: "*", IsCGroup: true}
+	cgProfile := profile.New(profile.WithWorkloadSelector(cgSelector))
+	cgProfile.Metadata.Name = "cgroup-nginx"
+	cgProfile.Metadata.CGroupContext.CGroupID = "/system.slice/nginx.service"
+	cgProfile.PrepareNewVersion("latest", []string{"service:nginx", "version:latest"}, 4, 1)
+
+	for _, p := range []*profile.Profile{ctrProfile, cgProfile} {
+		b, err := p.Encode(request.Format)
+		require.NoError(t, err)
+		require.NoError(t, d.Persist(request, p, b))
+	}
+
+	assert.Len(t, d.SizesBySelector(), 2)
+
+	reloaded, err := NewDirectory(dir, 10)
+	require.NoError(t, err)
+	assert.Len(t, reloaded.SizesBySelector(), 2)
+
+	loadedCtr := profile.New()
+	ok, err := reloaded.Load(&ctrSelector, loadedCtr)
+	require.NoError(t, err)
+	require.True(t, ok)
+	assert.Equal(t, "container-nginx", loadedCtr.Metadata.Name)
+	assert.False(t, loadedCtr.GetWorkloadSelector().IsCGroup)
+
+	loadedCg := profile.New()
+	ok, err = reloaded.Load(&cgSelector, loadedCg)
+	require.NoError(t, err)
+	require.True(t, ok)
+	assert.Equal(t, "cgroup-nginx", loadedCg.Metadata.Name)
+	assert.True(t, loadedCg.GetWorkloadSelector().IsCGroup)
+}
+
 func TestClearLocalProfilesOnStart(t *testing.T) {
 	write := func(t *testing.T, dir, name, contents string) string {
 		t.Helper()

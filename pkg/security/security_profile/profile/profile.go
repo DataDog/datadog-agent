@@ -839,7 +839,13 @@ func (p *Profile) GetWorkloadSelector() *cgroupModel.WorkloadSelector {
 	var selector cgroupModel.WorkloadSelector
 	if p.Metadata.ContainerID != "" || p.Metadata.CGroupContext.CGroupID != "" {
 		var err error
-		selector, err = cgroupModel.NewWorkloadSelector(utils.GetWorkloadNameAndVersion(p.Metadata.ContainerID != "", p.tags))
+		isContainer := p.Metadata.ContainerID != ""
+		name, version := utils.GetWorkloadNameAndVersion(isContainer, p.tags)
+		if isContainer {
+			selector, err = cgroupModel.NewWorkloadSelector(name, version)
+		} else {
+			selector, err = cgroupModel.NewCGroupWorkloadSelector(name, version)
+		}
 		if err != nil {
 			return nil
 		}
@@ -1185,9 +1191,9 @@ func (p *Profile) recordVersionSyscallsLocked(imageTag string, syscalls []model.
 // EvictUnusedNodesLocked runs the eviction tick on the tree of the profile, and records the versions the process
 // cache kept alive as seen now. Returns the number of (node, image tag) entries evicted per image tag (see
 // ActivityTree.NodeEntries). Callers must hold p's lock.
-func (p *Profile) EvictUnusedNodesLocked(before time.Time, filepathsInProcessCache map[activity_tree.ImageProcessKey]bool, profileImageName string) map[string]int {
+func (p *Profile) EvictUnusedNodesLocked(before time.Time, filepathsInProcessCache map[activity_tree.ImageProcessKey]bool, profileImageName string, isCGroup bool) map[string]int {
 	now := time.Now()
-	_, evictedEntries, refreshed := p.ActivityTree.EvictUnusedNodesAt(before, now, filepathsInProcessCache, profileImageName)
+	_, evictedEntries, refreshed := p.ActivityTree.EvictUnusedNodesAt(before, now, filepathsInProcessCache, profileImageName, isCGroup)
 	for _, imageTag := range refreshed {
 		p.recordVersionSeenLocked(imageTag, now)
 	}

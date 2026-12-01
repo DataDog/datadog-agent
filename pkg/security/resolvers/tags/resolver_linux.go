@@ -190,6 +190,7 @@ func (t *LinuxResolver) fetchTags(workload *Workload) error {
 		if len(serviceName) != 0 {
 			workload.Selector.Image = serviceName
 			workload.Selector.Tag = utils.GetTagValue("version", newTags)
+			workload.Selector.IsCGroup = true
 		}
 	}
 	if len(workload.Selector.Image) != 0 && len(workload.Selector.Tag) == 0 && workload.Type() != "unknown" {

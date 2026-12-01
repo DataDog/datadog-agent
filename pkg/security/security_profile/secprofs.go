@@ -87,7 +87,7 @@ func (m *Manager) LookupEventInProfiles(event *model.Event) {
 			seclog.Errorf("failed to resolve tags for cgroup %s: %v", event.ProcessContext.Process.CGroup.CGroupID, err)
 			return
 		}
-		selector, err := cgroupModel.NewWorkloadSelector(utils.GetTagValue("service", tags), "*")
+		selector, err := cgroupModel.NewCGroupWorkloadSelector(utils.GetTagValue("service", tags), "*")
 		if err == nil {
 			// lookup profile
 			m.profilesLock.Lock()
@@ -433,7 +433,7 @@ func (m *Manager) onWorkloadSelectorResolvedEvent(workload *tags.Workload) {
 
 			// apply the eviction mechanism right away
 			if m.config.RuntimeSecurity.SecurityProfileNodeEvictionTimeout > 0 {
-				p.ActivityTree.EvictUnusedNodes(time.Now().Add(-m.config.RuntimeSecurity.SecurityProfileNodeEvictionTimeout), filepathsInProcessCache, selector.Image)
+				p.ActivityTree.EvictUnusedNodes(time.Now().Add(-m.config.RuntimeSecurity.SecurityProfileNodeEvictionTimeout), filepathsInProcessCache, selector.Image, selector.IsCGroup)
 			}
 
 			// insert the profile in the list of active profiles
@@ -461,7 +461,7 @@ func (m *Manager) onWorkloadSelectorResolvedEvent(workload *tags.Workload) {
 
 				// apply the eviction mechanism right away
 				if m.config.RuntimeSecurity.SecurityProfileNodeEvictionTimeout > 0 {
-					p.ActivityTree.EvictUnusedNodes(time.Now().Add(-m.config.RuntimeSecurity.SecurityProfileNodeEvictionTimeout), filepathsInProcessCache, selector.Image)
+					p.ActivityTree.EvictUnusedNodes(time.Now().Add(-m.config.RuntimeSecurity.SecurityProfileNodeEvictionTimeout), filepathsInProcessCache, selector.Image, selector.IsCGroup)
 				}
 
 				err = m.loadProfileMap(p)
@@ -479,8 +479,9 @@ func (m *Manager) onWorkloadSelectorResolvedEvent(workload *tags.Workload) {
 func (m *Manager) onWorkloadDeletedEvent(workload *tags.Workload) {
 	// lookup the profile
 	selector := cgroupModel.WorkloadSelector{
-		Image: workload.Selector.Image,
-		Tag:   "*",
+		Image:    workload.Selector.Image,
+		Tag:      "*",
+		IsCGroup: workload.Selector.IsCGroup,
 	}
 	m.profilesLock.Lock()
 	p := m.profiles[selector]

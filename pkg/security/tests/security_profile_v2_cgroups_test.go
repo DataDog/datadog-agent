@@ -71,7 +71,7 @@ func TestSecurityProfileV2Cgroups(t *testing.T) {
 		}
 	}
 
-	selector := cgroupModel.WorkloadSelector{Image: cgroupProfileUnitPrefix, Tag: "*"}
+	selector := cgroupModel.WorkloadSelector{Image: cgroupProfileUnitPrefix, Tag: "*", IsCGroup: true}
 	hasRootProcess := func(p *profile.Profile, path string) bool {
 		for _, node := range p.ActivityTree.ProcessNodes {
 			if node.Process.FileEvent.PathnameStr == path {
