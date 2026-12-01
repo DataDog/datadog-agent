@@ -124,6 +124,10 @@ type HTTPReceiver struct {
 	// result here.
 	tcpLn net.Listener
 
+	// onServing holds the callbacks Start runs once the receiver serves on at
+	// least one listener. See OnServing.
+	onServing []func()
+
 	telemetryCollector telemetry.TelemetryCollector
 	telemetryForwarder *TelemetryForwarder
 
@@ -340,6 +344,15 @@ func (r *HTTPReceiver) Addr() net.Addr {
 	return r.tcpLn.Addr()
 }
 
+// OnServing registers f to run once Start has set up every configured
+// listener (TCP, UDS, Windows pipe) and at least one of them is serving.
+// f runs synchronously at the end of Start, so it must not block. It doesn't
+// run if no listener is serving: the receiver or all its listeners are
+// disabled, or every listener failed to start. Must be called before Start.
+func (r *HTTPReceiver) OnServing(f func()) {
+	r.onServing = append(r.onServing, f)
+}
+
 // Start starts doing the HTTP server and is ready to receive traces
 func (r *HTTPReceiver) Start() {
 	r.telemetryForwarder.start()
@@ -369,6 +382,9 @@ func (r *HTTPReceiver) Start() {
 	if r.conf.ReceiverIdleTimeout > r.server.ReadTimeout {
 		r.server.IdleTimeout = r.conf.ReceiverIdleTimeout
 	}
+
+	// serving is set once a listener is bound and handed to r.server.Serve.
+	serving := false
 
 	if r.conf.ReceiverPort > 0 {
 		addr := net.JoinHostPort(r.conf.ReceiverHost, strconv.Itoa(r.conf.ReceiverPort))
@@ -419,6 +435,7 @@ func (r *HTTPReceiver) Start() {
 				r.telemetryCollector.SendStartupError(telemetry.CantStartHttpServer, err)
 			}
 		}()
+		serving = true
 		log.Infof("Listening for traces at http://%s", addr)
 	} else {
 		log.Debug("HTTP receiver disabled by config (apm_config.receiver_port: 0).")
@@ -457,6 +474,7 @@ func (r *HTTPReceiver) Start() {
 						r.telemetryCollector.SendStartupError(telemetry.CantStartUdsServer, err)
 					}
 				}()
+				serving = true
 				log.Infof("Listening for traces at unix://%s", path)
 			}
 		} else {
@@ -480,7 +498,14 @@ func (r *HTTPReceiver) Start() {
 				r.telemetryCollector.SendStartupError(telemetry.CantStartWindowsPipeServer, err)
 			}
 		}()
+		serving = true
 		log.Infof("Listening for traces on Windows pipe %q. Security descriptor is %q", pipepath, secdec)
+	}
+
+	if serving {
+		for _, f := range r.onServing {
+			f()
+		}
 	}
 
 	go func() {

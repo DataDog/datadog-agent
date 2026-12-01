@@ -35,6 +35,7 @@ import (
 	coretelemetry "github.com/DataDog/datadog-agent/comp/core/telemetry/def"
 	telemetryfx "github.com/DataDog/datadog-agent/comp/core/telemetry/fx"
 	statsdFx "github.com/DataDog/datadog-agent/comp/dogstatsd/statsd/fx"
+	offlinereporterfx "github.com/DataDog/datadog-agent/comp/offlinereporter/fx-trace"
 	"github.com/DataDog/datadog-agent/comp/trace"
 	traceagent "github.com/DataDog/datadog-agent/comp/trace/agent/def"
 	traceagentimpl "github.com/DataDog/datadog-agent/comp/trace/agent/impl"
@@ -96,6 +97,7 @@ func runTraceAgentProcess(ctx context.Context, cliParams *Params, defaultConfPat
 		logtracefx.Module(),
 		autoexitfx.Module(),
 		statsdFx.Module(),
+		offlinereporterfx.Module(),
 		optionalRemoteTaggerfx.Module(
 			tagger.OptionalRemoteParams{
 				// We disable the remote tagger *only* if we detect that the

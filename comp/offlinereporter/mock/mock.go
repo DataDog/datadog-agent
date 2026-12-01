@@ -22,3 +22,5 @@ func Mock(_ testing.TB) offlinereporter.Component {
 type mockOfflineReporter struct{}
 
 func (m *mockOfflineReporter) SendOfflineDuration(_ string, _ []string) {}
+
+func (m *mockOfflineReporter) ReportOfflineDuration(_ offlinereporter.Sender, _ string, _ []string) {}
