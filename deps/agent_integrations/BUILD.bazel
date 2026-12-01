@@ -6,7 +6,10 @@ load("//bazel/rules/dd_strip:dd_strip.bzl", "dd_strip_symbols")
 load("//compliance:package_licenses.bzl", "package_licenses")
 load("//packages/rules:agent_path.bzl", "conf_dir")
 load(":defs.bzl", "install_wheels")
+load(":dependency_wheels_test.bzl", "dependency_wheels_test_suite")
 load(":source_packages_test.bzl", "source_packages_test_suite")
+
+dependency_wheels_test_suite(name = "dependency_wheels_tests")
 
 source_packages_test_suite(name = "source_packages_tests")
 

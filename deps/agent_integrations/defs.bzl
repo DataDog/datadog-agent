@@ -43,13 +43,15 @@ def _install_wheels_impl(ctx):
     args.add("--python-version", ctx.attr.python_version)
     args.add("--interpreter", script_interpreter)
     args.add("--platform", platform)
+    if ctx.file.duplicates:
+        args.add("--duplicates", ctx.file.duplicates)
     args.add_all(ctx.files.srcs)
     args.use_param_file("@%s", use_always = True)
     args.set_param_file_format("multiline")
 
     ctx.actions.run(
         mnemonic = "InstallPythonWheels",
-        inputs = ctx.files.srcs,
+        inputs = ctx.files.srcs + ctx.files.duplicates,
         outputs = [runtime_dir, bin_dir],
         executable = ctx.executable._installer,
         arguments = [args],
@@ -98,6 +100,12 @@ install_wheels = rule(
     implementation = _install_wheels_impl,
     attrs = {
         "srcs": attr.label_list(allow_files = [".whl"]),
+        "duplicates": attr.label(
+            allow_single_file = [".json"],
+            doc = """JSON object mapping installed files, relative to the runtime output, to the identical
+            file they duplicate, relative to their directory. Those files are removed after installation
+            and expected to be shipped as symlinks instead.""",
+        ),
         "output": attr.string(
             doc = "Name of the output directory. Defaults to the rule name.",
         ),
