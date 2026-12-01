@@ -28,9 +28,10 @@ cnm-perf-lab:
     # A job's own id_tokens replace the default ones: keep the CI identities token.
     CI_IDENTITIES_GITLAB_ID_TOKEN:
       aud: ci-identities
-    # Exchanged with dd-sts for the lab's staging API key (policy datadog-agent-cnm-perf-lab in dd-source)
+    # Exchanged with dd-sts for the lab's staging API key (policy datadog-agent-cnm-perf-lab in dd-source). The policy
+    # takes only this audience, so other jobs' default dd-sts token can't mint the key.
     DD_STS_OIDC_TOKEN:
-      aud: dd-sts
+      aud: dd-sts-cnm-perf-lab
   variables:
     CNM_PERF_LAB_MODE: smoke # or rounds
     # release: A = latest 7.x GA, B = the anchor release, C = main's nightly, each pinned to a digest at the start.
