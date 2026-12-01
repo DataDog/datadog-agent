@@ -72,6 +72,13 @@ unavailable
 
 </details>
 {% endif %}
+{% endif %}
+{#- The telemetry links come first, because developers use them most. -#}
+{% if links is not none %}
+
+<a href="{{ links.logs }}" title="Datadog logs of the target containers in all replicates of this run">Target logs</a> · <a href="{{ links.metrics }}" title="Datadog notebook with the metrics of all replicates of this run">Metrics</a>
+{% endif %}
+{% if report is not none %}
 
 <details>
 <summary>Detailed Bounds Checks ({{ report.experiments | length }} experiment{% if report.experiments | length != 1 %}s{% endif %})</summary>
@@ -105,5 +112,20 @@ There are no bounds checks in the experiments run.
 
 </details>
 {% endif %}
+{#- The CI job gives the images of each experiment, from the resolved job input. -#}
+{% if extra.tests %}
 
-<sub><i><a href="https://github.com/DataDog/datadog-agent/commit/{{ extra.commit }}">Commit {{ extra.commit[:11] }}</a> · <a href="{{ extra.job_url }}">CI job</a> · {{ extra.images }}{% if links is not none %} · <a href="{{ links.logs }}" title="Datadog logs of the target containers in all replicates of this run">Target logs</a> · <a href="{{ links.metrics }}" title="Datadog notebook with the metrics of all replicates of this run">Metrics</a>{% endif %}</i></sub>
+<details>
+<summary>Additional Test Details ({{ extra.tests | length }} experiment{% if extra.tests | length != 1 %}s{% endif %})</summary>
+
+{% for test in extra.tests %}
+**{{ test.experiment }}**
+{% for image in test.images %}
+- {{ image.component }}: `{{ image.image }}`
+{% endfor %}
+
+{% endfor %}
+</details>
+{% endif %}
+
+<sub><i>Triggered by <code>{{ extra.label }}</code> for commit <a href="https://github.com/DataDog/datadog-agent/commit/{{ extra.commit }}">{{ extra.commit[:11] }}</a> · <a href="{{ extra.job_url }}">CI job</a></i></sub>

@@ -106,6 +106,24 @@
     - KJOB_JOB_ID=$(jq -er '.id' outputs/submit.json)
     - echo "KJob job ID is ${KJOB_JOB_ID}"
     - echo "the CI job stopped before the run finished" > outputs/no_result_reason
+    # The resolved job input names the images of each experiment, also the images that a Helm chart
+    # selects. It holds the registry host with the SMP account ID, so it stays out of the artifacts.
+    - |
+      if ! ./smp kjob submit "${KJOB_DIRECTORY}" --dry-run "${SMP_KJOB_ARGS[@]}" > /tmp/kjob-job-input.json ||
+        ! jq --arg sha "${CI_COMMIT_SHA}" --arg short "${CI_COMMIT_SHA:0:11}" '
+        def component: {"operator": "Operator", "agent": "Node Agent", "cluster-agent": "Cluster Agent"}[.] // .;
+        def order: {"Operator": 0, "Node Agent": 1, "Cluster Agent": 2}[.] // 3;
+        [.experiments[] | {experiment: .name, images: (
+          [.target_manifests[].document
+           | (.spec.override.nodeAgent.image.name, .spec.override.clusterAgent.image.name,
+              ((.spec.template.spec.containers // []) + (.spec.template.spec.initContainers // []))[].image)
+           | select(. != null) | split("/") | last | gsub($sha; $short)]
+          | unique | map({component: (split(":")[0] | component), image: .})
+          | sort_by((.component | order), .image))}]
+        ' /tmp/kjob-job-input.json > outputs/test_details.json; then
+        echo "WARNING: the test details are unavailable, so the PR comment does not show them."
+        rm -f outputs/test_details.json
+      fi
     # Poll until the KJob job is `completed` or `failed`, which means that its report is final.
     - |
       KJOB_STATUS_ERRORS=0
@@ -153,15 +171,16 @@
       fi
       KJOB_NO_RESULT_REASON=$(cat outputs/no_result_reason)
       KJOB_JOB_ID=$(jq -er '.id // empty' outputs/submit.json 2>/dev/null || true)
-      if [[ "${KJOB_MODE}" == "with-build" ]]; then KJOB_IMAGES="Images of this commit"; else KJOB_IMAGES="Default images"; fi
-      jq -n --arg commit "${CI_COMMIT_SHA}" --arg job_url "${CI_JOB_URL}" --arg images "${KJOB_IMAGES}" --arg reason "${KJOB_NO_RESULT_REASON}" \
-        '{commit: $commit, job_url: $job_url, images: $images, no_result_reason: $reason}' > outputs/extra.json
+      if [[ "${KJOB_MODE}" == "with-build" ]]; then KJOB_TRIGGER="${KJOB_BUILD_LABEL}"; else KJOB_TRIGGER="${KJOB_LABEL}"; fi
+      [[ -s outputs/test_details.json ]] || echo '[]' > outputs/test_details.json
+      jq -n --arg commit "${CI_COMMIT_SHA}" --arg job_url "${CI_JOB_URL}" --arg label "${KJOB_TRIGGER}" --arg reason "${KJOB_NO_RESULT_REASON}" --slurpfile tests outputs/test_details.json \
+        '{commit: $commit, job_url: $job_url, label: $label, tests: $tests[0], no_result_reason: $reason}' > outputs/extra.json
       if [[ -n "${KJOB_JOB_ID}" ]]; then
         ./smp --team-name "${SMP_TEAM_NAME}" --aws-named-profile "${AWS_NAMED_PROFILE}" kjob report --job-id "${KJOB_JOB_ID}" --template-file test/regression/kjob/report_template.md.j2 --extra outputs/extra.json > outputs/report.md || true
       fi
       if [[ ! -s outputs/report.md ]]; then
-        printf '**⚠️ No result:** %s\n\n<sub><i><a href="https://github.com/DataDog/datadog-agent/commit/%s">Commit %s</a> · <a href="%s">CI job</a> · %s</i></sub>\n' \
-          "${KJOB_NO_RESULT_REASON}" "${CI_COMMIT_SHA}" "${CI_COMMIT_SHA:0:11}" "${CI_JOB_URL}" "${KJOB_IMAGES}" > outputs/report.md
+        printf '**⚠️ No result:** %s\n\n<sub><i>Triggered by <code>%s</code> for commit <a href="https://github.com/DataDog/datadog-agent/commit/%s">%s</a> · <a href="%s">CI job</a></i></sub>\n' \
+          "${KJOB_NO_RESULT_REASON}" "${KJOB_TRIGGER}" "${CI_COMMIT_SHA}" "${CI_COMMIT_SHA:0:11}" "${CI_JOB_URL}" > outputs/report.md
       fi
       jq -n --arg commit "${CI_COMMIT_SHA}" --rawfile message outputs/report.md \
         '{org: "DataDog", repo: "datadog-agent", commit: $commit, header: "K8s Regression Detector Results", message: $message}' > outputs/pr_comment.json
