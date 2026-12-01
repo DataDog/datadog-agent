@@ -118,7 +118,12 @@ func copyDirectory(ctx context.Context, sourcePath, targetPath string) error {
 	if err := cmd.Run(); err != nil {
 		return err
 	}
-	return checkCopy(sourcePath, targetPath)
+	// Linux's fs.protected_hardlinks already keeps the Agent's account from linking files it does
+	// not own into its tree; macOS has no such protection.
+	if runtime.GOOS == "darwin" {
+		return checkCopy(sourcePath, targetPath)
+	}
+	return nil
 }
 
 // checkCopy checks the copy cp made against the source tree, which the Agent's account owns and

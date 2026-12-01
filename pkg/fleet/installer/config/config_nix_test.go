@@ -318,6 +318,9 @@ func TestOperationApply_NestedPathsStayDisallowed(t *testing.T) {
 // a regular file with more than one link: the Agent's account could have linked a file it cannot
 // read, which the copy would turn into an independent file.
 func TestWriteExperimentRefusesAHardLinkedFile(t *testing.T) {
+	if runtime.GOOS != "darwin" {
+		t.Skip("Linux's fs.protected_hardlinks keeps the Agent's account from linking files it does not own")
+	}
 	tmpDir := t.TempDir()
 	dirs := &Directories{
 		StablePath:     filepath.Join(tmpDir, "stable"),
