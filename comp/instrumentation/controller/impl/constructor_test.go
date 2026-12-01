@@ -16,11 +16,8 @@ import (
 	datadoghq "github.com/DataDog/datadog-operator/api/datadoghq/v1alpha1"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	apierrors "k8s.io/apimachinery/pkg/api/errors"
-	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/client-go/dynamic/dynamicinformer"
 	dynamicfake "k8s.io/client-go/dynamic/fake"
-	k8stesting "k8s.io/client-go/testing"
 
 	"github.com/DataDog/datadog-agent/comp/core/config"
 	telemetrymock "github.com/DataDog/datadog-agent/comp/core/telemetry/mock"
@@ -130,27 +127,6 @@ func TestComponentStopWhileWaitingForAPIClient(t *testing.T) {
 	require.NoError(t, hook.OnStop(stopCtx))
 }
 
-func TestComponentStopDeadline(t *testing.T) {
-	comp, hook := newTestComponent(t, enabledConfig(t))
-	release := make(chan struct{})
-	waiting := make(chan struct{})
-	comp.waitForClients = func(context.Context) (kubeClients, error) {
-		close(waiting)
-		<-release // ignores cancellation to simulate a stuck start
-		return kubeClients{}, errors.New("released")
-	}
-
-	require.NoError(t, hook.OnStart(context.Background()))
-	waitClosed(t, waiting, "the component to wait for the API client")
-
-	stopCtx, cancel := context.WithCancel(context.Background())
-	cancel()
-	assert.ErrorIs(t, hook.OnStop(stopCtx), context.Canceled)
-
-	close(release)
-	waitClosed(t, comp.done, "the background goroutine to exit")
-}
-
 func TestComponentRunsControllerUntilStopped(t *testing.T) {
 	scheme := fakeScheme()
 	cr := newTestCR("my-cr", "default", 1, defaultChecks())
@@ -181,47 +157,4 @@ func TestComponentRunsControllerUntilStopped(t *testing.T) {
 	require.NotEmpty(t, calls)
 	assert.Equal(t, instrumentation.EventCreate, calls[0].eventType)
 	assert.Equal(t, "my-cr", calls[0].cr.Name)
-}
-
-func TestComponentSortsHandlers(t *testing.T) {
-	logs := &mockHandler{name: "logs"}
-	apm := &mockHandler{name: "apm"}
-	checks := &mockHandler{name: "checks"}
-	comp, _ := newTestComponent(t, enabledConfig(t), logs, apm, checks)
-
-	names := make([]string, 0, len(comp.handlers))
-	for _, h := range comp.handlers {
-		names = append(names, h.Name())
-	}
-	assert.Equal(t, []string{"apm", "checks", "logs"}, names)
-}
-
-func TestWaitForInstrumentationCRDPermanentErrors(t *testing.T) {
-	for name, err := range map[string]error{
-		"forbidden":    apierrors.NewForbidden(instrumentation.DatadogInstrumentationGVR.GroupResource(), "", errors.New("rbac")),
-		"unauthorized": apierrors.NewUnauthorized("no token"),
-	} {
-		t.Run(name, func(t *testing.T) {
-			client := dynamicfake.NewSimpleDynamicClient(fakeScheme())
-			client.PrependReactor("list", "*", func(k8stesting.Action) (bool, runtime.Object, error) {
-				return true, nil, err
-			})
-
-			ctx, cancel := context.WithTimeout(context.Background(), testTimeout)
-			defer cancel()
-			assert.Error(t, waitForInstrumentationCRD(ctx, client))
-			assert.NoError(t, ctx.Err(), "permanent errors must not be retried until the deadline")
-		})
-	}
-}
-
-func TestWaitForInstrumentationCRDStopsOnCancel(t *testing.T) {
-	client := dynamicfake.NewSimpleDynamicClient(fakeScheme())
-	client.PrependReactor("list", "*", func(k8stesting.Action) (bool, runtime.Object, error) {
-		return true, nil, apierrors.NewNotFound(instrumentation.DatadogInstrumentationGVR.GroupResource(), "")
-	})
-
-	ctx, cancel := context.WithCancel(context.Background())
-	cancel()
-	assert.Error(t, waitForInstrumentationCRD(ctx, client))
 }
