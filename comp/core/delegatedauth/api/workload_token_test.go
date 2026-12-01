@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/DataDog/datadog-agent/comp/core/delegatedauth/common"
@@ -132,9 +133,9 @@ func TestGetWorkloadTokenStopsBeforeExchange(t *testing.T) {
 }
 
 func TestGetWorkloadTokenVerifiesTLSForOIDCProofDespiteSkipSSLValidation(t *testing.T) {
-	calls := 0
+	var calls atomic.Int32
 	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		calls++
+		calls.Add(1)
 		w.WriteHeader(http.StatusUnauthorized)
 	}))
 	defer server.Close()
@@ -148,10 +149,10 @@ func TestGetWorkloadTokenVerifiesTLSForOIDCProofDespiteSkipSSLValidation(t *test
 
 	_, err := GetWorkloadToken(context.Background(), cfg, provider, &common.AuthConfig{OrgUUID: "org"}, request, "")
 	require.ErrorContains(t, err, "certificate")
-	require.Zero(t, calls, "the workload token reached an unverified server")
+	require.Zero(t, calls.Load(), "the workload token reached an unverified server")
 
 	TrustOIDCExchangeCertificate(t, server.Certificate())
 	_, err = GetWorkloadToken(context.Background(), cfg, provider, &common.AuthConfig{OrgUUID: "org"}, request, "")
 	require.Error(t, err)
-	require.Equal(t, 1, calls)
+	require.EqualValues(t, 1, calls.Load())
 }

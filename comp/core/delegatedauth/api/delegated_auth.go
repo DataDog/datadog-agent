@@ -20,6 +20,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/DataDog/datadog-agent/comp/core/delegatedauth/common"
 	pkgconfigmodel "github.com/DataDog/datadog-agent/pkg/config/model"
 	"github.com/DataDog/datadog-agent/pkg/config/utils"
 	httputils "github.com/DataDog/datadog-agent/pkg/util/http"
@@ -31,7 +32,6 @@ var oidcExchangeRootCAs *x509.CertPool
 
 const (
 	authorizationType = "Delegated"
-	oidcProofPrefix   = "oidc-"
 
 	contentTypeHeader   = "Content-Type"
 	authorizationHeader = "Authorization"
@@ -148,7 +148,7 @@ func checkDelegatedAuthRedirect(req *http.Request, via []*http.Request) error {
 }
 
 func isBearerProof(proof string) bool {
-	return strings.HasPrefix(proof, oidcProofPrefix)
+	return strings.HasPrefix(proof, common.OIDCProofPrefix)
 }
 
 // hardenForBearerProof applies to every exchange that sends an oidc- proof, whose workload JWT is a replayable bearer credential.
@@ -162,11 +162,12 @@ func hardenForBearerProof(endpoint string, transport *http.Transport, client *ht
 	}
 	transport.TLSClientConfig.InsecureSkipVerify = false
 	transport.TLSClientConfig.RootCAs = oidcExchangeRootCAs
+	transport.TLSClientConfig.KeyLogWriter = nil
 	return nil
 }
 
 // GetAPIKey performs the cloud auth exchange and returns an API key.
-// The delegatedAuthProof contains the signed AWS request which includes the org id.
+// The delegatedAuthProof is a signed AWS request carrying the org id, or an oidc- workload JWT (see hardenForBearerProof).
 //
 // targetSite, if non-empty, is the site/domain to exchange the proof against (e.g. an
 // `additional_endpoints` domain for a dual-shipping DELA[...] instance targeting a different
