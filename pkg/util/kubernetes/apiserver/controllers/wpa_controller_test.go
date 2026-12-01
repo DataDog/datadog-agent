@@ -11,6 +11,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"reflect"
 	"strings"
 	"testing"
@@ -276,13 +277,13 @@ func TestWPAController(t *testing.T) {
 		inf.WaitForCacheSync(stop)
 		inf.Start(stop)
 
-		// The worker only returns once the queue is shut down, which runWPA does after it returns.
-		// The queue is created by runWPA.
+		// The workers only return once their queue is shut down, which runWPA does
+		// after it returns. The WPA queue is created by runWPA: wait for it.
 		defer func() {
+			hctrl.hpaQueue.ShutDown()
 			synctest.Wait()
 			hctrl.wpaQueue.ShutDown()
 		}()
-		defer hctrl.hpaQueue.ShutDown()
 		go hctrl.runWPA(stop, wpaClient, inf)
 
 		hctrl.runControllerLoop(stop)
@@ -324,13 +325,11 @@ func TestWPAController(t *testing.T) {
 
 		// Test that the Global store contains the correct data
 		synctest.Wait()
-		func() {
-			storedExternal, err := store.ListAllExternalMetricValues()
-			require.NoError(t, err)
-			require.NotEmpty(t, storedExternal.External)
-			require.Equal(t, storedExternal.External[0].Value, float64(14.123))
-			require.Equal(t, storedExternal.External[0].Labels, map[string]string{"foo": "bar"})
-		}()
+		storedExternal, err := store.ListAllExternalMetricValues()
+		require.NoError(t, err)
+		require.NotEmpty(t, storedExternal.External)
+		require.Equal(t, storedExternal.External[0].Value, float64(14.123))
+		require.Equal(t, storedExternal.External[0].Labels, map[string]string{"foo": "bar"})
 
 		retrier := retry.RetryOnConflict(retry.DefaultRetry, func() error {
 			resWPA, errWPA := wpaClient.Resource(gvrWPA).Namespace(namespace).Get(context.TODO(), wpaName, metav1.GetOptions{})
@@ -397,41 +396,36 @@ func TestWPAController(t *testing.T) {
 
 		// Process and submit to the Global Store
 		synctest.Wait()
-		func() {
-			hctrl.toStore.m.Lock()
-			defer hctrl.toStore.m.Unlock()
-			st := hctrl.toStore.data
-			require.NotEmpty(t, st)
-			require.Len(t, st, 1)
-			// Not comparing timestamps to avoid flakyness.
-			require.Equal(t, ExtVal[0].Ref, st[key].Ref)
-			require.Equal(t, ExtVal[0].MetricName, st[key].MetricName)
-			require.Equal(t, ExtVal[0].Labels, st[key].Labels)
-		}()
+		hctrl.toStore.m.Lock()
+		st := maps.Clone(hctrl.toStore.data)
+		hctrl.toStore.m.Unlock()
+		require.NotEmpty(t, st)
+		require.Len(t, st, 1)
+		// Not comparing timestamps to avoid flakyness.
+		require.Equal(t, ExtVal[0].Ref, st[key].Ref)
+		require.Equal(t, ExtVal[0].MetricName, st[key].MetricName)
+		require.Equal(t, ExtVal[0].Labels, st[key].Labels)
 
 		hctrl.updateExternalMetrics()
 
 		synctest.Wait()
-		func() {
-			storedExternal, err := store.ListAllExternalMetricValues()
-			require.NoError(t, err)
-			require.NotEmpty(t, storedExternal.External)
-			require.Equal(t, float64(1.01), storedExternal.External[0].Value)
-			require.Equal(t, map[string]string{"dcos_version": "2.1.9"}, storedExternal.External[0].Labels)
-		}()
+		storedExternal, err = store.ListAllExternalMetricValues()
+		require.NoError(t, err)
+		require.NotEmpty(t, storedExternal.External)
+		require.Equal(t, float64(1.01), storedExternal.External[0].Value)
+		require.Equal(t, map[string]string{"dcos_version": "2.1.9"}, storedExternal.External[0].Labels)
 
 		// Verify that a Delete removes the Data from the Global Store
 		err = wpaClient.Resource(gvrWPA).Namespace(namespace).Delete(context.TODO(), wpaName, metav1.DeleteOptions{})
 		require.NoError(t, err)
 		synctest.Wait()
-		func() {
-			storedExternal, err := store.ListAllExternalMetricValues()
-			require.NoError(t, err)
-			require.Empty(t, storedExternal.External)
-			hctrl.toStore.m.Lock()
-			defer hctrl.toStore.m.Unlock()
-			require.Len(t, hctrl.toStore.data, 0)
-		}()
+		storedExternal, err = store.ListAllExternalMetricValues()
+		require.NoError(t, err)
+		require.Empty(t, storedExternal.External)
+		hctrl.toStore.m.Lock()
+		storeLen = len(hctrl.toStore.data)
+		hctrl.toStore.m.Unlock()
+		require.Equal(t, 0, storeLen)
 	})
 }
 
