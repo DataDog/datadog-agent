@@ -47,24 +47,20 @@ func (c *Controller) setProgress(p *Policy, exc *ExceptionSet, deployments []*ap
 }
 
 // leftToHarden counts the Deployments that p neither marks nor has in its
-// batch, and that have a container p would still harden. It reads p's own
-// outcomes, not which Deployments another policy changed during the pass.
-// While no exceptions generation is complete, it cannot tell, so it counts
-// every unmarked Deployment.
+// batch, and that are still candidates with a container p would harden. It
+// reads p's own outcomes, not which Deployments another policy changed during
+// the pass. While pre-flight cannot tell, it counts every unmarked Deployment.
 func (c *Controller) leftToHarden(p *Policy, exc *ExceptionSet, deployments []*appsv1.Deployment, pc *pacing) int {
 	n := 0
 	for _, d := range deployments {
 		if optedOut(d) || pc.members[d.UID] || len(ParseMarks(d.Spec.Template.Annotations[PoliciesAnnotation])[p.ID]) > 0 {
 			continue
 		}
-		if exc == nil {
+		if !preflightable(p, exc) {
 			n++
 			continue
 		}
-		if gen, rejected := c.rejected[rejectionKey{p.ID, d.UID}]; rejected && gen == d.Generation {
-			continue
-		}
-		if containers, _ := c.targets(p, exc, d); len(c.withoutNewlyExcluded(p, d, containers)) > 0 {
+		if containers, _ := c.candidateTargets(p, exc, d); len(c.withoutNewlyExcluded(p, d, containers)) > 0 {
 			n++
 		}
 	}
@@ -99,6 +95,11 @@ func (c *Controller) pruneSummaries(listed map[string]*Policy) {
 	for k := range c.rejected {
 		if listed[k.policy] == nil {
 			delete(c.rejected, k)
+		}
+	}
+	for k := range c.carried {
+		if listed[k.policy] == nil {
+			delete(c.carried, k)
 		}
 	}
 }

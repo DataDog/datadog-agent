@@ -702,17 +702,6 @@ func TestReadsTheAPIServerOncePerRolloutItLeavesAlone(t *testing.T) {
 	assert.Positive(t, h.podLists(), "a leader checks again once it leads again")
 }
 
-// podLists counts the pod lists sent to the API server.
-func (h *harness) podLists() int {
-	n := 0
-	for _, a := range h.client.Actions() {
-		if a.Matches("list", "pods") {
-			n++
-		}
-	}
-	return n
-}
-
 func TestALateMissOfAnEarlierBatchCountsTowardNoPause(t *testing.T) {
 	h := newHarness(t, append(lateRollout("b"), testDeployment("a"), testDeployment("c"))...)
 	now := h.clock()

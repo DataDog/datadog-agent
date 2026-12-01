@@ -19,6 +19,7 @@ import (
 	"github.com/stretchr/testify/require"
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
@@ -571,4 +572,259 @@ func TestRefusedExceptionsStillStopButMarkNothingNew(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, Marks{"hp-caps": {}}, ParseMarks(got.Spec.Template.Annotations[PoliciesAnnotation]), "the stops it can read still apply")
 	assert.Empty(t, h.marks("next"))
+}
+
+// dropsAll returns a securityContext that sets the capabilities control.
+func dropsAll() *corev1.SecurityContext {
+	return &corev1.SecurityContext{Capabilities: &corev1.Capabilities{Drop: []corev1.Capability{"ALL"}}}
+}
+
+// plainPod returns a pod of rs, which the hardening webhook never saw.
+func plainPod(rs *appsv1.ReplicaSet, containers ...corev1.Container) *corev1.Pod {
+	return &corev1.Pod{
+		ObjectMeta: metav1.ObjectMeta{
+			Name: rs.Name + "-x", Namespace: rs.Namespace, Labels: rs.Spec.Template.Labels,
+			OwnerReferences: []metav1.OwnerReference{{Kind: "ReplicaSet", Name: rs.Name, UID: rs.UID, Controller: ptr.To(true)}},
+		},
+		Spec: corev1.PodSpec{Containers: containers},
+	}
+}
+
+func (h *harness) podLists() int {
+	n := 0
+	for _, a := range h.client.Actions() {
+		if a.Matches("list", "pods") {
+			n++
+		}
+	}
+	return n
+}
+
+func TestNoPauseWhenNothingIsLeftToHarden(t *testing.T) {
+	d := marked(testDeployment("web"))
+	rs := replicaSet(d, d.Spec.Template, 2)
+	noProbe := testDeployment("no-probe")
+	noProbe.Spec.Template.Spec.Containers[0].ReadinessProbe = nil
+	declared := testDeployment("declared")
+	declared.Spec.Template.Spec.Containers[0].SecurityContext = dropsAll()
+	h := newHarness(t, d, rs, hardenedPod(rs, restartedAt(testAddedAt.Add(time.Hour))), testDeployment("exempt"), noProbe, declared)
+	setRC(t, h.store, testPolicy(StateEnforce, testAddedAt), testExceptions(`"workloads": [{"kind": "Deployment", "namespace": "shop", "name": "exempt", "reason": "user"}]`))
+	h.reconcile()
+
+	assert.Contains(t, h.c.status[statusKey{"hp-caps", "shop/web"}], "degraded")
+	assert.Contains(t, h.c.status[statusKey{"hp-caps", "shop/no-probe"}], "rejected")
+	assert.NotContains(t, h.c.status, statusKey{policy: "hp-caps"}, "no Deployment is left to harden")
+}
+
+func TestPodsThatCarryTheControlAreListedOncePerGeneration(t *testing.T) {
+	d := testDeployment("web")
+	rs := replicaSet(d, d.Spec.Template, 1)
+	h := newHarness(t, d, rs, plainPod(rs, corev1.Container{Name: "app", SecurityContext: dropsAll()}))
+	setRC(t, h.store, testPolicy(StateEnforce, testAddedAt), testExceptions(""))
+	h.reconcile()
+	h.reconcile()
+	assert.Empty(t, h.marks("web"))
+	assert.Equal(t, 1, h.podLists())
+
+	changed := h.get("web")
+	changed.Generation++
+	changed.Status.ObservedGeneration++
+	_, err := h.client.AppsV1().Deployments("shop").Update(context.Background(), changed, metav1.UpdateOptions{})
+	require.NoError(t, err)
+	h.reconcile()
+	assert.Equal(t, 2, h.podLists(), "a spec change checks the pods again")
+}
+
+// withSidecar returns d with a second, probed container.
+func withSidecar(d *appsv1.Deployment) *appsv1.Deployment {
+	d.Spec.Template.Spec.Containers = append(d.Spec.Template.Spec.Containers, corev1.Container{Name: "sidecar", Image: "sidecar:1", ReadinessProbe: &corev1.Probe{}})
+	return d
+}
+
+// liftSidecarException reconciles with an exception on web's sidecar, then
+// without it, and returns what the policy marks on web.
+func liftSidecarException(t *testing.T, objs ...runtime.Object) []string {
+	h := newHarness(t, objs...)
+	setRC(t, h.store, testPolicy(StateEnforce, testAddedAt), testExceptions(`"workloads": [{"kind": "Deployment", "namespace": "shop", "name": "web", "container": "sidecar", "reason": "user"}]`))
+	h.reconcile()
+	require.Empty(t, h.marks("web"))
+
+	setRC(t, h.store, testPolicy(StateEnforce, testAddedAt), testExceptions(""))
+	h.reconcile()
+	return h.marks("web")["hp-caps"]
+}
+
+func TestLiftingAnExceptionMarksTheContainer(t *testing.T) {
+	t.Run("the pods carry the control on the other container", func(t *testing.T) {
+		d := withSidecar(testDeployment("web"))
+		rs := replicaSet(d, d.Spec.Template, 1)
+		pod := plainPod(rs, corev1.Container{Name: "app", SecurityContext: dropsAll()}, corev1.Container{Name: "sidecar"})
+		assert.Equal(t, []string{"sidecar"}, liftSidecarException(t, d, rs, pod))
+	})
+	t.Run("pre-flight rejected the other container", func(t *testing.T) {
+		d := withSidecar(testDeployment("web"))
+		d.Spec.Template.Spec.Containers[0].ReadinessProbe = nil
+		assert.Equal(t, []string{"sidecar"}, liftSidecarException(t, d))
+	})
+}
+
+func TestRegainedLeadershipChecksTheCarryingPodsAgain(t *testing.T) {
+	d := testDeployment("web")
+	rs := replicaSet(d, d.Spec.Template, 1)
+	h := newHarness(t, d, rs, plainPod(rs, corev1.Container{Name: "app", SecurityContext: dropsAll()}))
+	leading := true
+	h.c.isLeader = func() bool { return leading }
+	setRC(t, h.store, testPolicy(StateEnforce, testAddedAt), testExceptions(""))
+	h.reconcile()
+	require.Equal(t, 1, h.podLists())
+
+	leading = false
+	h.reconcile()
+	leading = true
+	h.reconcile()
+	assert.Equal(t, 2, h.podLists(), "the pods may have lost the control while another replica led")
+}
+
+// refuseDryRunsOf makes the API server refuse the dry runs that render a
+// securityContext for container.
+func (h *harness) refuseDryRunsOf(container string) {
+	h.client.PrependReactor("patch", "deployments", func(a k8stesting.Action) (bool, runtime.Object, error) {
+		patch := a.(k8stesting.PatchActionImpl)
+		if len(patch.PatchOptions.DryRun) == 0 || !strings.Contains(string(patch.Patch), fmt.Sprintf(`"name":%q`, container)) {
+			return false, nil, nil
+		}
+		return true, nil, apierrors.NewInvalid(appsv1.SchemeGroupVersion.WithKind("Deployment").GroupKind(), patch.Name, nil)
+	})
+}
+
+func (h *harness) dryRuns() int {
+	n := 0
+	for _, a := range h.client.Actions() {
+		if patch, ok := a.(k8stesting.PatchActionImpl); ok && len(patch.PatchOptions.DryRun) > 0 {
+			n++
+		}
+	}
+	return n
+}
+
+func exemptContainer(name string) []byte {
+	return testExceptions(fmt.Sprintf(`"workloads": [{"kind": "Deployment", "namespace": "shop", "name": "web", "container": %q, "reason": "user"}]`, name))
+}
+
+func TestAnExceptionNarrowsATargetADryRunRefused(t *testing.T) {
+	h := newHarness(t, withSidecar(testDeployment("web")))
+	h.refuseDryRunsOf("sidecar")
+	setRC(t, h.store, testPolicy(StateEnforce, testAddedAt), testExceptions(""))
+	h.reconcile()
+	require.Contains(t, h.c.status[statusKey{"hp-caps", "shop/web"}], "rejected: dry run of the securityContext failed")
+
+	setRC(t, h.store, testPolicy(StateEnforce, testAddedAt), exemptContainer("sidecar"))
+	h.reconcile()
+	assert.Equal(t, []string{"app"}, h.marks("web")["hp-caps"])
+}
+
+func TestAPreFlightRejectionKeepsADryRunRefusal(t *testing.T) {
+	d := withSidecar(testDeployment("web"))
+	d.Spec.Template.Spec.Containers[1].ReadinessProbe = nil
+	h := newHarness(t, d)
+	h.refuseDryRunsOf("app")
+	for _, exempt := range []string{"sidecar", "app", "sidecar"} {
+		setRC(t, h.store, testPolicy(StateEnforce, testAddedAt), exemptContainer(exempt))
+		h.reconcile()
+	}
+	assert.Equal(t, 2, h.dryRuns(), "only the first pass dry-runs app's template change and securityContext")
+	assert.Contains(t, h.c.status[statusKey{"hp-caps", "shop/web"}], "rejected: dry run of the securityContext failed", "the refusal still applies")
+}
+
+func TestFewerTargetsThatCarryTheControlLeaveNothingToHarden(t *testing.T) {
+	web := marked(testDeployment("web"))
+	webRS := replicaSet(web, web.Spec.Template, 2)
+	api := withSidecar(testDeployment("api"))
+	apiRS := replicaSet(api, api.Spec.Template, 1)
+	h := newHarness(t, web, webRS, api, apiRS, plainPod(apiRS, corev1.Container{Name: "app", SecurityContext: dropsAll()}, corev1.Container{Name: "sidecar", SecurityContext: dropsAll()}))
+	setRC(t, h.store, testPolicy(StateEnforce, testAddedAt), testExceptions(""))
+	h.reconcile()
+	require.Equal(t, 1, h.podLists())
+
+	require.NoError(t, h.pods.Add(hardenedPod(webRS, restartedAt(testAddedAt.Add(time.Hour)))))
+	setRC(t, h.store, testPolicy(StateEnforce, testAddedAt), testExceptions(`"workloads": [{"kind": "Deployment", "namespace": "shop", "name": "api", "container": "sidecar", "reason": "user"}]`))
+	h.reconcile()
+	assert.Contains(t, h.c.status[statusKey{"hp-caps", "shop/web"}], "degraded")
+	assert.NotContains(t, h.c.status, statusKey{policy: "hp-caps"}, "api's remaining container carries the control")
+}
+
+func TestPreFlightRejectionsCarryTheirContainers(t *testing.T) {
+	noProbe := withSidecar(testDeployment("no-probe"))
+	noProbe.Spec.Template.Spec.Containers[0].ReadinessProbe = nil
+	noProbe.Spec.Template.Spec.Containers[1].SecurityContext = dropsAll()
+	recreate := withSidecar(testDeployment("recreate"))
+	recreate.Spec.Strategy.Type = appsv1.RecreateDeploymentStrategyType
+	h := newHarness(t, noProbe, recreate)
+	f := withEvents(h)
+	setRC(t, h.store, testPolicy(StateEnforce, testAddedAt), testExceptions(""))
+	h.reconcile()
+
+	deployments := byDeployment(t, f.ofType(eventTypeDeployment))
+	assert.Equal(t, []any{"app"}, deployments["no-probe"]["containers"], "the sidecar declares the control")
+	assert.Equal(t, []any{"app", "sidecar"}, deployments["recreate"]["containers"])
+}
+
+func TestNoPreFlightWhileThePolicyOrItsExceptionsAreRefused(t *testing.T) {
+	for name, raws := range map[string][][]byte{
+		"policy":     {withFields(testPolicy(StateEnforce, testAddedAt), `"requires": ["future"]`), testExceptions("")},
+		"exceptions": {testPolicy(StateEnforce, testAddedAt), testExceptions(`"requires": ["future"]`)},
+	} {
+		t.Run(name, func(t *testing.T) {
+			d := testDeployment("web")
+			d.Spec.Template.Spec.Containers[0].ReadinessProbe = nil
+			h := newHarness(t, d)
+			f := withEvents(h)
+			applyRC(h.store, raws...)
+			h.reconcile()
+
+			assert.NotContains(t, h.c.status, statusKey{"hp-caps", "shop/web"}, "pre-flight would read the policy or its exceptions in part")
+			clusters := f.ofType(eventTypeCluster)
+			require.Len(t, clusters, 1)
+			assert.Equal(t, float64(1), clusters[0]["left_to_harden"], "the leader cannot tell")
+		})
+	}
+}
+
+func TestAPolicyStaysPausedWhileAnotherMarksItsLastCandidate(t *testing.T) {
+	priv := strings.NewReplacer(`"hp-caps"`, `"hp-priv"`, `"capabilities"`, `"no_privilege_escalation"`)
+	web := testDeployment("web")
+	web.Spec.Template.Labels[EnabledLabel] = "true"
+	web.Spec.Template.Annotations = map[string]string{PoliciesAnnotation: `{"hp-priv":["app"]}`}
+	rs := replicaSet(web, web.Spec.Template, 2)
+	crashed := hardenedPod(rs, restartedAt(testAddedAt.Add(time.Hour)))
+	crashed.Annotations[AppliedAnnotation] = `{"hp-priv/app":"applied"}`
+	done := testDeployment("done")
+	done.Spec.Template.Spec.Containers[0].SecurityContext = &corev1.SecurityContext{
+		Capabilities: &corev1.Capabilities{Drop: []corev1.Capability{"ALL"}}, AllowPrivilegeEscalation: ptr.To(false),
+	}
+	h := newHarness(t, web, rs, crashed, testDeployment("api"), done)
+	setRC(t, h.store, testPolicy(StateEnforce, testAddedAt), exemptContainer("app"),
+		[]byte(priv.Replace(string(testPolicy(StateEnforce, testAddedAt)))), []byte(priv.Replace(string(testExceptions("")))))
+	h.reconcile()
+
+	require.Equal(t, []string{"app"}, h.marks("api")["hp-caps"], "hp-caps changes api first")
+	assert.Contains(t, h.c.status[statusKey{policy: "hp-priv"}], "paused: shop/web is degraded", "api is still left to harden for hp-priv")
+	assert.Empty(t, h.marks("api")["hp-priv"])
+}
+
+func TestARejectionIsSentAgainWhenOnlyItsContainersChange(t *testing.T) {
+	d := withSidecar(testDeployment("web"))
+	d.Spec.Strategy.Type = appsv1.RecreateDeploymentStrategyType
+	h := newHarness(t, d)
+	f := withEvents(h)
+	setRC(t, h.store, testPolicy(StateEnforce, testAddedAt), testExceptions(""))
+	h.reconcile()
+	f.events = nil
+
+	setRC(t, h.store, testPolicy(StateEnforce, testAddedAt), exemptContainer("sidecar"))
+	h.reconcile()
+	deployments := f.ofType(eventTypeDeployment)
+	require.Len(t, deployments, 1)
+	assert.Equal(t, []any{"app"}, deployments[0]["containers"])
+	assert.Equal(t, "rejected", deployments[0]["status"])
 }

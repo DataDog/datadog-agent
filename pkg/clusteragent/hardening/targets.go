@@ -45,15 +45,60 @@ func (c *Controller) markBatch(ctx context.Context, p *Policy, pc *pacing, exc *
 	return nil
 }
 
-// tryMark marks d with p, unless pre-flight or a dry run rejects it, or
-// someone removed p's mark from it before. It reports whether it marked d.
+// markable reports whether p may still mark a container of d, from what the
+// leader knows without an API call, and reports d rejected when pre-flight or
+// an earlier dry run rules it out. While pre-flight cannot tell, every
+// Deployment may.
+func (c *Controller) markable(p *Policy, exc *ExceptionSet, d *appsv1.Deployment) bool {
+	if !preflightable(p, exc) {
+		return true
+	}
+	containers, r := c.candidateTargets(p, exc, d)
+	c.reject(p, d, r)
+	return len(containers) > 0
+}
+
+// preflightable reports whether pre-flight can tell what p hardens with exc:
+// once an exceptions generation is complete, and while this Cluster Agent
+// refuses neither the policy nor those exceptions, which it may read in part.
+func preflightable(p *Policy, exc *ExceptionSet) bool {
+	return exc != nil && p.refused == nil && exc.refused == nil
+}
+
+// candidateTargets returns the containers p may still mark on d, from
+// pre-flight and from what the API server said about the same targets at d's
+// generation. When it returns none, r is why pre-flight or a dry run rejected
+// them, if either did.
+func (c *Controller) candidateTargets(p *Policy, exc *ExceptionSet, d *appsv1.Deployment) (containers []string, r rejection) {
+	containers, r = c.targets(p, exc, d)
+	if len(containers) == 0 {
+		return nil, r
+	}
+	existing := ParseMarks(d.Spec.Template.Annotations[PoliciesAnnotation])[p.ID]
+	containers = slices.DeleteFunc(containers, func(ctr string) bool { return slices.Contains(existing, ctr) })
+	if len(containers) == 0 {
+		return nil, rejection{}
+	}
+	k := rejectionKey{p.ID, d.UID}
+	if refused := c.rejected[k]; refused.targets.same(d, containers) {
+		return nil, refused.rejection
+	}
+	if c.carried[k].covers(d, containers) {
+		return nil, rejection{}
+	}
+	return containers, rejection{}
+}
+
+// tryMark marks d with p, unless a dry run rejects it, its pods carry the
+// control already, or someone removed p's mark from it before. It leaves to
+// a later pass a Deployment that the pass changed already, or whose rollout
+// waits. It reports whether it marked d.
 func (c *Controller) tryMark(ctx context.Context, p *Policy, exc *ExceptionSet, d *appsv1.Deployment, touched map[types.UID]bool, now time.Time) (bool, error) {
-	if gen, ok := c.rejected[rejectionKey{p.ID, d.UID}]; (ok && gen == d.Generation) || d.Spec.Paused || rolloutInProgress(d) {
+	if touched[d.UID] || d.Spec.Paused || rolloutInProgress(d) {
 		return false, nil
 	}
-	targets, reason := c.targets(p, exc, d)
+	targets, _ := c.candidateTargets(p, exc, d)
 	if len(targets) == 0 {
-		c.reject(p, d, reason)
 		return false, nil
 	}
 	marks := ParseMarks(d.Spec.Template.Annotations[PoliciesAnnotation])
@@ -71,15 +116,13 @@ func (c *Controller) tryMark(ctx context.Context, p *Policy, exc *ExceptionSet, 
 			return false, c.recordRemoval(ctx, p, d, prior, touched, now)
 		}
 	}
-	added := slices.DeleteFunc(slices.Clone(targets), func(ctr string) bool {
-		return slices.Contains(existing, ctr)
-	})
-	if len(added) == 0 {
-		return false, nil
-	}
-	added, err = c.withoutCarried(ctx, p, d, currentReplicaSet(history, d), added)
-	if err != nil || len(added) == 0 {
+	added, err := c.withoutCarried(ctx, p, d, currentReplicaSet(history, d), slices.Clone(targets))
+	if err != nil {
 		return false, err
+	}
+	if len(added) == 0 {
+		c.carried[rejectionKey{p.ID, d.UID}] = checkedTargets{d.Generation, targets}
+		return false, nil
 	}
 	kept := slices.DeleteFunc(slices.Clone(existing), func(ctr string) bool {
 		return FindContainer(&d.Spec.Template.Spec, ctr) == nil
@@ -87,7 +130,7 @@ func (c *Controller) tryMark(ctx context.Context, p *Policy, exc *ExceptionSet, 
 	combined := append(kept, added...)
 	marks[p.ID] = combined
 	if reason, err := c.dryRun(ctx, p, d, marks, added); reason != "" || err != nil {
-		c.rejectContainers(p, d, added, reason)
+		c.refuse(p, d, targets, rejection{added, reason})
 		return false, err
 	}
 	if err := c.patchMarks(ctx, d, marks, nil); err != nil {
@@ -97,59 +140,72 @@ func (c *Controller) tryMark(ctx context.Context, p *Policy, exc *ExceptionSet, 
 	return true, nil
 }
 
-func (c *Controller) hasNewTargets(p *Policy, exc *ExceptionSet, d *appsv1.Deployment, marked []string) bool {
-	targets, _ := c.targets(p, exc, d)
-	return slices.ContainsFunc(targets, func(ctr string) bool { return !slices.Contains(marked, ctr) })
+// rejection is why pre-flight or a dry run rejects containers of a
+// Deployment. An empty reason means there is nothing to harden, which is not
+// a rejection.
+type rejection struct {
+	containers []string
+	reason     string
 }
 
-// reject reports d rejected for p until its spec changes. An empty reason
-// means there is nothing to harden, which is not a rejection.
-func (c *Controller) reject(p *Policy, d *appsv1.Deployment, reason string) {
-	c.rejectContainers(p, d, nil, reason)
-}
-
-// rejectContainers is reject, for the containers the leader tried to mark.
-func (c *Controller) rejectContainers(p *Policy, d *appsv1.Deployment, containers []string, reason string) {
-	if reason == "" {
-		return
+// reject reports d rejected for p, about r's containers.
+func (c *Controller) reject(p *Policy, d *appsv1.Deployment, r rejection) {
+	if r.reason != "" {
+		c.reportContainers(p.ID, d, r.containers, "rejected", r.reason)
 	}
-	c.rejected[rejectionKey{p.ID, d.UID}] = d.Generation
-	c.reportContainers(p.ID, d, containers, "rejected", reason)
 }
 
-// targets returns the containers of d that p should mark, or why d is
-// rejected. Containers an exception, an emergency stop or an exclusion covers,
-// or that set the control already, are skipped without a reason.
-func (c *Controller) targets(p *Policy, exc *ExceptionSet, d *appsv1.Deployment) ([]string, string) {
+// refuse reports d rejected for p because a dry run refused r, and keeps d
+// out of the candidates until its spec or its targets change.
+func (c *Controller) refuse(p *Policy, d *appsv1.Deployment, targets []string, r rejection) {
+	if r.reason != "" {
+		c.rejected[rejectionKey{p.ID, d.UID}] = dryRunRefusal{checkedTargets{d.Generation, targets}, r}
+	}
+	c.reject(p, d, r)
+}
+
+// targets returns the containers of d that p should mark, or why pre-flight
+// rejects which containers. Containers an exception, an emergency stop or an
+// exclusion covers, or that set the control already, are skipped without a
+// reason.
+func (c *Controller) targets(p *Policy, exc *ExceptionSet, d *appsv1.Deployment) ([]string, rejection) {
 	if d.Namespace == c.self.Namespace && (c.self.Name == "" || d.Name == c.self.Name) {
-		return nil, ""
+		return nil, rejection{}
 	}
 	spec := &d.Spec.Template.Spec
 	exclusions := parseExclusions(d.Annotations[ExcludedAnnotation])
-	var targets, refused []string
-	for _, ctr := range spec.Containers {
-		switch {
-		case exc.Exempts(d.Namespace, d.Name, ctr.Name, ctr.Image),
-			exc.Stops(c.store.ClusterID(), d.Namespace, d.Name, ctr.Name, ctr.Image),
-			excludes(exclusions, p.ID, ctr.Name),
-			SetsControl(p.Control, ctr.Name, spec):
-		case ctr.ReadinessProbe == nil && ctr.StartupProbe == nil:
-			refused = append(refused, ctr.Name+": no readiness or startup probe, so pods that crash at start could replace every replica")
-		default:
-			if _, reason := Render(p.Control, ctr.Name, spec); reason != "" {
-				refused = append(refused, ctr.Name+": "+reason)
-				continue
-			}
-			targets = append(targets, ctr.Name)
+	var targets, refusedOn, refused []string
+	for i := range spec.Containers {
+		ctr := &spec.Containers[i]
+		if exc.Exempts(d.Namespace, d.Name, ctr.Name, ctr.Image) ||
+			exc.Stops(c.store.ClusterID(), d.Namespace, d.Name, ctr.Name, ctr.Image) ||
+			excludes(exclusions, p.ID, ctr.Name) ||
+			SetsControl(p.Control, ctr.Name, spec) {
+			continue
 		}
+		if reason := containerRefusal(p.Control, ctr, spec); reason != "" {
+			refusedOn = append(refusedOn, ctr.Name)
+			refused = append(refused, ctr.Name+": "+reason)
+			continue
+		}
+		targets = append(targets, ctr.Name)
 	}
 	if len(targets) == 0 {
-		return nil, strings.Join(refused, "; ")
+		return nil, rejection{refusedOn, strings.Join(refused, "; ")}
 	}
 	if reason := deploymentSafety(d); reason != "" {
-		return nil, reason
+		return nil, rejection{targets, reason}
 	}
-	return targets, ""
+	return targets, rejection{}
+}
+
+// containerRefusal returns why pre-flight refuses to harden ctr with control, or "".
+func containerRefusal(control Control, ctr *corev1.Container, spec *corev1.PodSpec) string {
+	if ctr.ReadinessProbe == nil && ctr.StartupProbe == nil {
+		return "no readiness or startup probe, so pods that crash at start could replace every replica"
+	}
+	_, reason := Render(control, ctr.Name, spec)
+	return reason
 }
 
 // deploymentSafety reports why d's rollout cannot catch a control that breaks
@@ -250,7 +306,7 @@ func (c *Controller) withoutCarried(ctx context.Context, p *Policy, d *appsv1.De
 	if len(pods) == 0 {
 		return containers, nil
 	}
-	return slices.DeleteFunc(containers, func(ctr string) bool {
+	return slices.DeleteFunc(slices.Clone(containers), func(ctr string) bool {
 		return !slices.ContainsFunc(pods, func(pod corev1.Pod) bool { return !SetsControl(p.Control, ctr, &pod.Spec) })
 	}), nil
 }
