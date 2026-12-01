@@ -10,6 +10,7 @@ package k8s
 
 import (
 	"k8s.io/apimachinery/pkg/labels"
+	"k8s.io/apimachinery/pkg/runtime/schema"
 	corev1Informers "k8s.io/client-go/informers/core/v1"
 	corev1Listers "k8s.io/client-go/listers/core/v1"
 	"k8s.io/client-go/tools/cache"
@@ -60,7 +61,7 @@ func (c *ClusterCollector) Informer() cache.SharedInformer {
 
 // Init is used to initialize the collector.
 func (c *ClusterCollector) Init(rcfg *collectors.CollectorRunConfig) {
-	c.informer = rcfg.OrchestratorInformerFactory.InformerFactory.Core().V1().Nodes()
+	c.informer = collectors.NewTypedInformer(rcfg.OrchestratorInformerFactory.DynamicInformerFactory, schema.GroupVersionResource{Group: utilTypes.NodeGroup, Version: utilTypes.NodeVersion, Resource: utilTypes.NodeName}, corev1Listers.NewNodeLister)
 	c.lister = c.informer.Lister()
 }
 

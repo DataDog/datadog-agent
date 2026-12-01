@@ -17,12 +17,9 @@ import (
 
 	"go.uber.org/atomic"
 	"go.yaml.in/yaml/v3"
-	"k8s.io/apiextensions-apiserver/pkg/client/informers/externalversions"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/fields"
-	vpai "k8s.io/autoscaler/vertical-pod-autoscaler/pkg/client/informers/externalversions"
 	"k8s.io/client-go/dynamic/dynamicinformer"
-	"k8s.io/client-go/informers"
 	"k8s.io/client-go/metadata/metadatainformer"
 
 	model "github.com/DataDog/agent-payload/v5/process"
@@ -295,13 +292,10 @@ func getOrchestratorInformerFactory(apiClient *apiserver.APIClient) *collectors.
 	}
 
 	of := &collectors.OrchestratorInformerFactory{
-		InformerFactory:              informers.NewSharedInformerFactoryWithOptions(apiClient.InformerCl, defaultResyncInterval),
-		CRDInformerFactory:           externalversions.NewSharedInformerFactory(apiClient.CRDInformerClient, defaultResyncInterval),
-		DynamicInformerFactory:       dynamicinformer.NewDynamicSharedInformerFactory(apiClient.DynamicInformerCl, defaultResyncInterval),
-		VPAInformerFactory:           vpai.NewSharedInformerFactory(apiClient.VPAInformerClient, defaultResyncInterval),
-		UnassignedPodInformerFactory: informers.NewSharedInformerFactoryWithOptions(apiClient.InformerCl, defaultResyncInterval, informers.WithTweakListOptions(unassignedPodsTweakListOptions)),
+		DynamicInformerFactory:              dynamicinformer.NewDynamicSharedInformerFactory(apiClient.DynamicInformerCl, defaultResyncInterval),
+		UnassignedPodInformerFactory:        dynamicinformer.NewFilteredDynamicSharedInformerFactory(apiClient.DynamicInformerCl, defaultResyncInterval, metav1.NamespaceAll, unassignedPodsTweakListOptions),
+		HelmReleaseConfigMapInformerFactory: dynamicinformer.NewFilteredDynamicSharedInformerFactory(apiClient.DynamicInformerCl, defaultResyncInterval, metav1.NamespaceAll, helmReleasesTweakListOptions),
 	}
-	of.HelmReleaseConfigMapInformerFactory = informers.NewSharedInformerFactoryWithOptions(apiClient.InformerCl, defaultResyncInterval, informers.WithTweakListOptions(helmReleasesTweakListOptions))
 	of.SecretMetadataInformerFactory = metadatainformer.NewSharedInformerFactory(apiClient.MetadataInformerCl, defaultResyncInterval)
 
 	// When enabled, Helm release ConfigMaps are reported by the Helm release collector, with their data.

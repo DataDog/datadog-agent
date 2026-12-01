@@ -19,12 +19,14 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	crd "k8s.io/apiextensions-apiserver/pkg/client/clientset/clientset/fake"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/types"
 	vpa "k8s.io/autoscaler/vertical-pod-autoscaler/pkg/client/clientset/versioned/fake"
+	"k8s.io/client-go/dynamic"
 	cr "k8s.io/client-go/dynamic/fake"
 	"k8s.io/client-go/kubernetes/fake"
-	kscheme "k8s.io/client-go/kubernetes/scheme"
 	metafake "k8s.io/client-go/metadata/fake"
 	"k8s.io/client-go/tools/cache"
 
@@ -83,13 +85,9 @@ func newCollectorBundle(t *testing.T, chk *OrchestratorCheck) *CollectorBundle {
 // TestOrchestratorCheckSafeReSchedule close simulates the check being unscheduled and rescheduled again
 func TestOrchestratorCheckSafeReSchedule(t *testing.T) {
 	var wg sync.WaitGroup
-	var scheme = kscheme.Scheme
-
 	client := fake.NewSimpleClientset()
-	vpaClient := vpa.NewSimpleClientset() //nolint:staticcheck // SA1019 NewClientset not yet available in VPA
-	crdClient := crd.NewSimpleClientset()
-	crClient := cr.NewSimpleDynamicClient(scheme)
-	cl := &apiserver.APIClient{Cl: client, InformerCl: client, VPAInformerClient: vpaClient, CRDInformerClient: crdClient, DynamicInformerCl: crClient}
+	dynamicClient := cr.NewSimpleDynamicClient(collectors.NewTypedScheme())
+	cl := &apiserver.APIClient{Cl: client, InformerCl: client, DynamicInformerCl: dynamicClient}
 
 	cfg := mockconfig.New(t)
 	mockStore := fxutil.Test[workloadmetamock.Mock](t, fx.Options(
@@ -119,29 +117,40 @@ func TestOrchestratorCheckSafeReSchedule(t *testing.T) {
 	bundle.startedInformers = map[cache.Store]struct{}{}
 	bundle.Initialize()
 
-	_, err := bundle.runCfg.OrchestratorInformerFactory.InformerFactory.Core().V1().Nodes().Informer().AddEventHandler(&cache.ResourceEventHandlerFuncs{
+	_, err := bundle.runCfg.OrchestratorInformerFactory.DynamicInformerFactory.ForResource(corev1.SchemeGroupVersion.WithResource("nodes")).Informer().AddEventHandler(&cache.ResourceEventHandlerFuncs{
 		AddFunc: func(_ interface{}) {
 			wg.Done()
 		},
 	})
 	assert.NoError(t, err)
 
-	writeNode(t, client, "1")
-	writeNode(t, client, "2")
+	writeNode(t, dynamicClient, "1")
+	writeNode(t, dynamicClient, "2")
 
 	assert.True(t, waitTimeout(&wg, 2*time.Second))
 }
 
-func writeNode(t *testing.T, client *fake.Clientset, version string) {
-	kubeN := corev1.Node{
+func writeNode(t *testing.T, client dynamic.Interface, version string) {
+	kubeN := &corev1.Node{
 		ObjectMeta: metav1.ObjectMeta{
 			ResourceVersion: version,
 			UID:             types.UID("126430c6-5e57-11ea-91d5-42010a8400c6-" + version),
 			Name:            "another-system-" + version,
 		},
 	}
-	_, err := client.CoreV1().Nodes().Create(context.TODO(), &kubeN, metav1.CreateOptions{})
-	assert.NoError(t, err)
+	createObject(t, client, corev1.SchemeGroupVersion.WithResource("nodes"), kubeN)
+}
+
+// createObject creates a typed object through a dynamic client, as the API server would serve it to dynamic informers.
+func createObject(t *testing.T, client dynamic.Interface, gvr schema.GroupVersionResource, obj runtime.Object) {
+	gvks, _, err := collectors.NewTypedScheme().ObjectKinds(obj)
+	require.NoError(t, err)
+	content, err := runtime.DefaultUnstructuredConverter.ToUnstructured(obj)
+	require.NoError(t, err)
+	u := &unstructured.Unstructured{Object: content}
+	u.SetGroupVersionKind(gvks[0])
+	_, err = client.Resource(gvr).Namespace(u.GetNamespace()).Create(context.TODO(), u, metav1.CreateOptions{})
+	require.NoError(t, err)
 }
 
 // waitTimeout returns true if wg is completed and false if time is up

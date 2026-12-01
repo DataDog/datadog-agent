@@ -66,7 +66,7 @@ func (c *NetworkPolicyCollector) Informer() cache.SharedInformer {
 
 // Init is used to initialize the collector.
 func (c *NetworkPolicyCollector) Init(rcfg *collectors.CollectorRunConfig) {
-	c.informer = rcfg.OrchestratorInformerFactory.InformerFactory.Networking().V1().NetworkPolicies()
+	c.informer = collectors.NewTypedInformer(rcfg.OrchestratorInformerFactory.DynamicInformerFactory, c.metadata.GVR(), networkingv1Listers.NewNetworkPolicyLister)
 	c.lister = c.informer.Lister()
 }
 

@@ -14,7 +14,6 @@ import (
 	utilTypes "github.com/DataDog/datadog-agent/pkg/collector/corechecks/cluster/orchestrator/util"
 	"github.com/DataDog/datadog-agent/pkg/orchestrator"
 	"github.com/DataDog/datadog-agent/pkg/util/kubernetes"
-	"github.com/DataDog/datadog-agent/pkg/util/log"
 
 	v1 "k8s.io/apiextensions-apiserver/pkg/apis/apiextensions/v1"
 	"k8s.io/apimachinery/pkg/labels"
@@ -66,11 +65,9 @@ func (c *CRDCollector) Informer() cache.SharedInformer {
 // Init is used to initialize the collector.
 func (c *CRDCollector) Init(rcfg *collectors.CollectorRunConfig) {
 	groupVersionResource := v1.SchemeGroupVersion.WithResource("customresourcedefinitions")
-	var err error
-	c.informer, err = rcfg.OrchestratorInformerFactory.CRDInformerFactory.ForResource(groupVersionResource)
-	if err != nil {
-		log.Errorc(err.Error(), orchestrator.ExtraLogContext...)
-	}
+	c.informer = collectors.NewTypedInformer(rcfg.OrchestratorInformerFactory.DynamicInformerFactory, groupVersionResource, func(indexer cache.Indexer) cache.GenericLister {
+		return cache.NewGenericLister(indexer, groupVersionResource.GroupResource())
+	})
 	c.lister = c.informer.Lister() // return that Lister
 }
 

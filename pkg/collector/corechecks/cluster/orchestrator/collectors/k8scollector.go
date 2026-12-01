@@ -9,10 +9,7 @@ package collectors
 
 import (
 	"github.com/benbjohnson/clock"
-	"k8s.io/apiextensions-apiserver/pkg/client/informers/externalversions"
-	vpai "k8s.io/autoscaler/vertical-pod-autoscaler/pkg/client/informers/externalversions"
 	"k8s.io/client-go/dynamic/dynamicinformer"
-	"k8s.io/client-go/informers"
 	"k8s.io/client-go/metadata/metadatainformer"
 	"k8s.io/client-go/tools/cache"
 
@@ -53,13 +50,13 @@ func (cv *CollectorVersions) CollectorForVersion(groupVersion string) (K8sCollec
 
 // OrchestratorInformerFactory contains all informer factories used by the orchestration check
 type OrchestratorInformerFactory struct {
-	InformerFactory              informers.SharedInformerFactory
-	UnassignedPodInformerFactory informers.SharedInformerFactory
-	DynamicInformerFactory       dynamicinformer.DynamicSharedInformerFactory
-	CRDInformerFactory           externalversions.SharedInformerFactory
-	VPAInformerFactory           vpai.SharedInformerFactory
+	// DynamicInformerFactory watches every resource that has no dedicated factory. Built-in resources are stored as
+	// typed objects, see NewTypedInformer.
+	DynamicInformerFactory dynamicinformer.DynamicSharedInformerFactory
+	// UnassignedPodInformerFactory only watches pods that are not scheduled yet.
+	UnassignedPodInformerFactory dynamicinformer.DynamicSharedInformerFactory
 	// HelmReleaseConfigMapInformerFactory only watches the ConfigMaps Helm uses to store releases.
-	HelmReleaseConfigMapInformerFactory informers.SharedInformerFactory
+	HelmReleaseConfigMapInformerFactory dynamicinformer.DynamicSharedInformerFactory
 	// ConfigMapMetadataInformerFactory watches ConfigMap metadata. It excludes Helm releases when they are collected
 	// separately.
 	ConfigMapMetadataInformerFactory metadatainformer.SharedInformerFactory

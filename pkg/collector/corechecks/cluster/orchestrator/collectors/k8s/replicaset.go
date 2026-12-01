@@ -65,7 +65,7 @@ func (c *ReplicaSetCollector) Informer() cache.SharedInformer {
 
 // Init is used to initialize the collector.
 func (c *ReplicaSetCollector) Init(rcfg *collectors.CollectorRunConfig) {
-	c.informer = rcfg.OrchestratorInformerFactory.InformerFactory.Apps().V1().ReplicaSets()
+	c.informer = collectors.NewTypedInformer(rcfg.OrchestratorInformerFactory.DynamicInformerFactory, c.metadata.GVR(), appsv1Listers.NewReplicaSetLister)
 	c.lister = c.informer.Lister()
 }
 

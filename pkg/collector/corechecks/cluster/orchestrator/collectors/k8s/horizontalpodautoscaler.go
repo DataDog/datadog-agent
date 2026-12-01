@@ -66,7 +66,7 @@ func (c *HorizontalPodAutoscalerCollector) Informer() cache.SharedInformer {
 
 // Init is used to initialize the collector.
 func (c *HorizontalPodAutoscalerCollector) Init(rcfg *collectors.CollectorRunConfig) {
-	c.informer = rcfg.OrchestratorInformerFactory.InformerFactory.Autoscaling().V2().HorizontalPodAutoscalers()
+	c.informer = collectors.NewTypedInformer(rcfg.OrchestratorInformerFactory.DynamicInformerFactory, c.metadata.GVR(), v2Listers.NewHorizontalPodAutoscalerLister)
 	c.lister = c.informer.Lister()
 }
 

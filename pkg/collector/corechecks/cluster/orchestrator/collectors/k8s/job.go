@@ -64,7 +64,7 @@ func (c *JobCollector) Informer() cache.SharedInformer {
 
 // Init is used to initialize the collector.
 func (c *JobCollector) Init(rcfg *collectors.CollectorRunConfig) {
-	c.informer = rcfg.OrchestratorInformerFactory.InformerFactory.Batch().V1().Jobs()
+	c.informer = collectors.NewTypedInformer(rcfg.OrchestratorInformerFactory.DynamicInformerFactory, c.metadata.GVR(), batchv1Listers.NewJobLister)
 	c.lister = c.informer.Lister()
 }
 
