@@ -63,9 +63,6 @@ func GetParams(opts ...Option) *Params {
 func ParamsFromEnvironment(e aws.Environment) *Params {
 	p := newParams()
 
-	// VM OS/AMI selection (ddinfra:osDescriptor, ddinfra:osImageID, ddinfra:osArch) is applied by Run
-	// for every caller, see applyHostSelection.
-
 	// Agent installation toggle
 	if !e.AgentDeploy() {
 		p.agentOptions = nil
