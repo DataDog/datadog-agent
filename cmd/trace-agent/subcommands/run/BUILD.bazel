@@ -34,7 +34,6 @@ go_library(
         "//comp/core/telemetry/def",
         "//comp/core/telemetry/fx",
         "//comp/dogstatsd/statsd/fx",
-        "//comp/offlinereporter/fx-trace",
         "//comp/trace",
         "//comp/trace/agent/def",
         "//comp/trace/agent/impl",

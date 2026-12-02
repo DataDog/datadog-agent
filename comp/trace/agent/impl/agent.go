@@ -30,7 +30,6 @@ import (
 	tagger "github.com/DataDog/datadog-agent/comp/core/tagger/def"
 	coretelemetry "github.com/DataDog/datadog-agent/comp/core/telemetry/def"
 	statsd "github.com/DataDog/datadog-agent/comp/dogstatsd/statsd/def"
-	offlinereporter "github.com/DataDog/datadog-agent/comp/offlinereporter/def"
 	traceagent "github.com/DataDog/datadog-agent/comp/trace/agent/def"
 	compression "github.com/DataDog/datadog-agent/comp/trace/compression/def"
 	traceconfigdef "github.com/DataDog/datadog-agent/comp/trace/config/def"
@@ -41,7 +40,6 @@ import (
 	pb "github.com/DataDog/datadog-agent/pkg/proto/pbgo/trace"
 	agentrt "github.com/DataDog/datadog-agent/pkg/runtime"
 	pkgagent "github.com/DataDog/datadog-agent/pkg/trace/agent"
-	"github.com/DataDog/datadog-agent/pkg/trace/api"
 	tracecfg "github.com/DataDog/datadog-agent/pkg/trace/config"
 	"github.com/DataDog/datadog-agent/pkg/trace/telemetry"
 	"github.com/DataDog/datadog-agent/pkg/trace/watchdog"
@@ -76,10 +74,6 @@ type dependencies struct {
 	Compressor            compression.Component
 	IPC                   ipc.Component
 	TracerPayloadModifier pkgagent.TracerPayloadModifier
-	// OfflineReporter is only provided by the trace-agent binary, not by
-	// the other processes embedding this component (otel-agent,
-	// host-profiler), which must not write the trace agent's heartbeat file.
-	OfflineReporter offlinereporter.Component `optional:"true"`
 }
 
 var _ traceagent.Component = (*component)(nil)
@@ -179,8 +173,14 @@ func NewAgent(deps dependencies) (traceagent.Component, error) {
 		c.Agent.TracerPayloadModifierV1 = m
 	}
 
-	if deps.OfflineReporter != nil {
-		reportOfflineDuration(c.Agent.Receiver, deps.OfflineReporter, statsdCl)
+	if r := newOfflineReporter(statsdCl); r != nil {
+		c.Agent.Receiver.OnServing(func() {
+			c.wg.Add(1)
+			go func() {
+				defer c.wg.Done()
+				r.run(ctx)
+			}()
+		})
 	}
 
 	c.config.OnUpdateAPIKey(c.UpdateAPIKey)
@@ -192,38 +192,6 @@ func NewAgent(deps dependencies) (traceagent.Component, error) {
 		OnStop:  func(_ context.Context) error { return stop(c) },
 	})
 	return c, nil
-}
-
-// offlineDurationMetric is how long trace intake was unavailable across a
-// restart: from the previous run's last heartbeat until this run's receiver
-// serves.
-const offlineDurationMetric = "datadog.trace_agent.offline_duration_seconds"
-
-// reportOfflineDuration sends offlineDurationMetric through the trace agent's
-// DogStatsD client once the receiver serves. The core agent's DogStatsD
-// restarts at the same time and may not be listening yet, so the reporter
-// re-sends the value for a while.
-//
-// Under trace-loader socket activation, the loader binds the receiver's
-// sockets and only starts the trace agent on the first incoming connection.
-// The metric then also counts the wait for that connection, so it is tagged
-// socket_activation:true to let consumers tell the two modes apart.
-func reportOfflineDuration(receiver *api.HTTPReceiver, reporter offlinereporter.Component, client offlinereporter.Sender) {
-	tags := []string{"socket_activation:" + strconv.FormatBool(socketActivated())}
-	receiver.OnServing(func() {
-		reporter.ReportOfflineDuration(client, offlineDurationMetric, tags)
-	})
-}
-
-// socketActivated reports whether trace-loader handed the receiver's listeners
-// to this process (see HTTPReceiver.Start).
-func socketActivated() bool {
-	for _, name := range []string{"DD_APM_NET_RECEIVER_FD", "DD_APM_UNIX_RECEIVER_FD"} {
-		if _, ok := os.LookupEnv(name); ok {
-			return true
-		}
-	}
-	return false
 }
 
 func prepGoRuntime(tracecfg *tracecfg.AgentConfig) {

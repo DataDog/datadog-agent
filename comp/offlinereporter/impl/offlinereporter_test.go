@@ -8,10 +8,7 @@
 package offlinereporterimpl
 
 import (
-	"context"
-	"path/filepath"
 	"strconv"
-	"sync"
 	"testing"
 	"time"
 
@@ -19,303 +16,167 @@ import (
 	"github.com/spf13/afero"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.uber.org/fx"
 
+	demultiplexer "github.com/DataDog/datadog-agent/comp/aggregator/demultiplexer/def"
+	demultiplexerimpl "github.com/DataDog/datadog-agent/comp/aggregator/demultiplexer/impl"
 	config "github.com/DataDog/datadog-agent/comp/core/config"
+	"github.com/DataDog/datadog-agent/comp/core/hostname/hostnameimpl"
+	log "github.com/DataDog/datadog-agent/comp/core/log/def"
 	logmock "github.com/DataDog/datadog-agent/comp/core/log/mock"
-	compdef "github.com/DataDog/datadog-agent/comp/def"
 	offlinereporter "github.com/DataDog/datadog-agent/comp/offlinereporter/def"
+	logscompressionmock "github.com/DataDog/datadog-agent/comp/serializer/logscompression/fx-mock"
+	metricscompressionmock "github.com/DataDog/datadog-agent/comp/serializer/metricscompression/fx-mock"
+	"github.com/DataDog/datadog-agent/pkg/metrics"
+	"github.com/DataDog/datadog-agent/pkg/util/fxutil"
 )
 
 const testRunPath = "/run"
+const testFilePath = "/run/agent_heartbeat"
 
-var testFilePath = filepath.Join(testRunPath, AgentHeartbeatFile)
-
-type gaugeCall struct {
-	name  string
-	value float64
-	tags  []string
-	rate  float64
+type testDeps struct {
+	fx.In
+	Reporter offlinereporter.Component
+	Demux    demultiplexer.FakeSamplerMock
 }
 
-// fakeSender records Gauge calls.
-type fakeSender struct {
-	mu    sync.Mutex
-	calls []gaugeCall
+func newTestOptions(t *testing.T, enabled bool) (afero.Fs, *clock.Mock, fx.Option) {
+	fs := afero.NewMemMapFs()
+	clk := clock.NewMock()
+	return fs, clk, fx.Options(
+		fx.Provide(func() log.Component { return logmock.New(t) }),
+		fx.Provide(func() config.Component {
+			return config.NewMockWithOverrides(t, map[string]interface{}{
+				"telemetry.offlinereporter.enabled":            enabled,
+				"telemetry.offlinereporter.heartbeat_interval": "5s",
+				"run_path": testRunPath,
+			})
+		}),
+		fx.Supply(Params{Fs: fs, Clk: clk}),
+		fxutil.ProvideComponentConstructor(NewComponent),
+		hostnameimpl.MockModule(),
+		demultiplexerimpl.FakeSamplerMockModule(),
+		logscompressionmock.MockModule(),
+		metricscompressionmock.MockModule(),
+		// FakeSamplerMock's concrete type (*fakeSamplerMock) embeds *AgentDemultiplexer
+		// and therefore implements demultiplexer.Component. Provide an explicit adapter
+		// so fx can satisfy Requires.Demultiplexer.
+		fx.Provide(func(m demultiplexer.FakeSamplerMock) demultiplexer.Component {
+			return m.(demultiplexer.Component)
+		}),
+	)
 }
 
-func (s *fakeSender) Gauge(name string, value float64, tags []string, rate float64) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.calls = append(s.calls, gaugeCall{name, value, tags, rate})
-	return nil
-}
-
-func (s *fakeSender) Calls() []gaugeCall {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return append([]gaugeCall(nil), s.calls...)
-}
-
-// fakeLifecycle collects the hooks NewComponent appends, so a test can start
-// and stop the component without fx.
-type fakeLifecycle struct {
-	hooks []compdef.Hook
-}
-
-func (l *fakeLifecycle) Append(h compdef.Hook) { l.hooks = append(l.hooks, h) }
-
-type testEnv struct {
-	fs       afero.Fs
-	clk      *clock.Mock
-	sender   *fakeSender
-	lc       *fakeLifecycle
-	reporter offlinereporter.Component
-}
-
-type testOpts struct {
-	enabled  bool
-	interval string
-	params   Params
-	sender   offlinereporter.Sender
-}
-
-func newTestEnv(t *testing.T, opts testOpts) *testEnv {
-	t.Helper()
-	if opts.interval == "" {
-		opts.interval = "5s"
-	}
-	env := &testEnv{
-		fs:     opts.params.Fs,
-		clk:    clock.NewMock(),
-		sender: &fakeSender{},
-		lc:     &fakeLifecycle{},
-	}
-	if env.fs == nil {
-		env.fs = afero.NewMemMapFs()
-	}
-	params := opts.params
-	params.Fs = env.fs
-	params.Clk = env.clk
-	cfg := config.NewMockWithOverrides(t, map[string]interface{}{
-		"telemetry.offlinereporter.enabled":            opts.enabled,
-		"telemetry.offlinereporter.heartbeat_interval": opts.interval,
-		"run_path": testRunPath,
-	})
-	provides, err := NewComponent(Requires{
-		Lifecycle: env.lc,
-		Config:    cfg,
-		Log:       logmock.New(t),
-		Params:    params,
-		Sender:    opts.sender,
-	})
-	require.NoError(t, err)
-	env.reporter = provides.Comp
-	return env
-}
-
-// start runs the OnStart hooks and stops the component at the end of the test.
-func (e *testEnv) start(t *testing.T) {
-	t.Helper()
-	for _, h := range e.lc.hooks {
-		require.NoError(t, h.OnStart(context.Background()))
-	}
-	t.Cleanup(func() { e.stop(t) })
-}
-
-// stop runs the OnStop hooks, once.
-func (e *testEnv) stop(t *testing.T) {
-	t.Helper()
-	for _, h := range e.lc.hooks {
-		require.NoError(t, h.OnStop(context.Background()))
-	}
-	e.lc.hooks = nil
-}
-
-func writeHeartbeat(t *testing.T, fs afero.Fs, path string, ts time.Time) {
-	t.Helper()
-	require.NoError(t, afero.WriteFile(fs, path, []byte(strconv.FormatInt(ts.Unix(), 10)), 0600))
-}
-
-func readHeartbeat(t *testing.T, fs afero.Fs, path string) int64 {
-	t.Helper()
-	data, err := afero.ReadFile(fs, path)
-	require.NoError(t, err)
-	secs, err := strconv.ParseInt(string(data), 10, 64)
-	require.NoError(t, err)
-	return secs
-}
-
-// TestFirstRun verifies that both send methods are no-ops when no previous
-// heartbeat file exists.
+// TestFirstRun verifies SendOfflineDuration is a no-op when no previous file exists.
 func TestFirstRun(t *testing.T) {
-	inProcess := &fakeSender{}
-	env := newTestEnv(t, testOpts{enabled: true, sender: inProcess})
-	env.start(t)
+	_, _, opts := newTestOptions(t, true)
+	deps := fxutil.Test[testDeps](t, opts)
 
-	env.reporter.SendOfflineDuration("test.offline", nil)
-	env.reporter.ReportOfflineDuration(env.sender, "test.offline", nil)
-	env.clk.Add(ResendInterval * (ResendCount + 1))
+	deps.Reporter.SendOfflineDuration("test.offline", nil)
 
-	assert.Empty(t, inProcess.Calls())
-	assert.Empty(t, env.sender.Calls())
+	_, timed := deps.Demux.WaitForSamples(50 * time.Millisecond)
+	assert.Empty(t, timed, "expected no samples on first run")
 }
 
-// TestSendOfflineDuration verifies SendOfflineDuration sends a gauge equal to
-// the seconds since the previous heartbeat, once, through the in-process
-// sender.
-func TestSendOfflineDuration(t *testing.T) {
-	inProcess := &fakeSender{}
-	env := newTestEnv(t, testOpts{enabled: true, sender: inProcess})
-	writeHeartbeat(t, env.fs, testFilePath, env.clk.Now().Add(-10*time.Second))
-	env.start(t)
+// TestSecondRun verifies SendOfflineDuration sends a gauge equal to
+// the seconds since the previous heartbeat.
+func TestSecondRun(t *testing.T) {
+	fs, clk, opts := newTestOptions(t, true)
+	pastTs := clk.Now().Add(-10 * time.Second).Unix()
+	require.NoError(t, afero.WriteFile(fs, testFilePath, []byte(strconv.FormatInt(pastTs, 10)), 0600))
 
-	env.reporter.SendOfflineDuration("test.offline", []string{"env:test"})
+	deps := fxutil.Test[testDeps](t, opts)
+	deps.Reporter.SendOfflineDuration("test.offline", []string{"env:test"})
 
-	assert.Equal(t, []gaugeCall{{"test.offline", 10, []string{"env:test"}, 1}}, inProcess.Calls())
-}
-
-// TestSendOfflineDuration_NoInProcessSender verifies SendOfflineDuration is a
-// no-op in a process without an in-process sender (the trace agent).
-func TestSendOfflineDuration_NoInProcessSender(t *testing.T) {
-	env := newTestEnv(t, testOpts{enabled: true})
-	writeHeartbeat(t, env.fs, testFilePath, env.clk.Now().Add(-10*time.Second))
-	env.start(t)
-
-	assert.NotPanics(t, func() { env.reporter.SendOfflineDuration("test.offline", nil) })
+	_, timed := deps.Demux.WaitForSamples(1 * time.Second)
+	require.Len(t, timed, 1)
+	sample := timed[0]
+	assert.Equal(t, "test.offline", sample.Name)
+	assert.Equal(t, "my-hostname", sample.Host)
+	assert.Equal(t, metrics.GaugeType, sample.Mtype)
+	assert.Equal(t, 10.0, sample.Value)
 }
 
 // TestCorruptFile verifies that a corrupt heartbeat file is treated as a first run.
 func TestCorruptFile(t *testing.T) {
-	env := newTestEnv(t, testOpts{enabled: true})
-	require.NoError(t, afero.WriteFile(env.fs, testFilePath, []byte("not-a-timestamp"), 0600))
-	env.start(t)
+	fs, _, opts := newTestOptions(t, true)
+	require.NoError(t, afero.WriteFile(fs, testFilePath, []byte("not-a-timestamp"), 0600))
 
-	env.reporter.ReportOfflineDuration(env.sender, "test.offline", nil)
+	deps := fxutil.Test[testDeps](t, opts)
 
-	assert.Empty(t, env.sender.Calls(), "corrupt file should be treated as first run")
+	deps.Reporter.SendOfflineDuration("test.offline", nil)
+
+	_, timed := deps.Demux.WaitForSamples(50 * time.Millisecond)
+	assert.Empty(t, timed, "corrupt file should be treated as first run")
 }
 
-// TestOnStart_WritesFile verifies the heartbeat file is written synchronously
-// in the OnStart hook.
+// TestOnStart_WritesFile verifies the heartbeat file is created on startup.
+// The first write happens synchronously in the OnStart hook, so it is already
+// on disk once fxutil.Test has started the app.
 func TestOnStart_WritesFile(t *testing.T) {
-	env := newTestEnv(t, testOpts{enabled: true})
-	env.start(t)
+	fs, clk, opts := newTestOptions(t, true)
+	fxutil.Test[testDeps](t, opts)
 
-	assert.Equal(t, env.clk.Now().Unix(), readHeartbeat(t, env.fs, testFilePath))
-}
-
-// TestHeartbeatInterval verifies the heartbeat file is rewritten every
-// heartbeat_interval, and no longer once the component stops.
-func TestHeartbeatInterval(t *testing.T) {
-	env := newTestEnv(t, testOpts{enabled: true, interval: "5s"})
-	start := env.clk.Now()
-	env.start(t)
-
-	for i := 1; i <= 3; i++ {
-		env.clk.Add(5 * time.Second)
-		want := start.Add(time.Duration(i) * 5 * time.Second).Unix()
-		require.Eventually(t, func() bool {
-			// The loop may be mid-write, so tolerate an unreadable file here.
-			data, err := afero.ReadFile(env.fs, testFilePath)
-			return err == nil && string(data) == strconv.FormatInt(want, 10)
-		}, time.Second, time.Millisecond, "heartbeat %d", i)
-	}
-
-	env.stop(t)
-	stoppedAt := readHeartbeat(t, env.fs, testFilePath)
-	env.clk.Add(time.Minute)
-	assert.Equal(t, stoppedAt, readHeartbeat(t, env.fs, testFilePath), "no heartbeat after stop")
-}
-
-// TestReportOfflineDuration_Resends verifies the re-send schedule: one send
-// right away, then one per ResendInterval, ResendCount times, all with the
-// value measured at the first send, and nothing after that.
-func TestReportOfflineDuration_Resends(t *testing.T) {
-	env := newTestEnv(t, testOpts{enabled: true})
-	writeHeartbeat(t, env.fs, testFilePath, env.clk.Now().Add(-42*time.Second))
-	env.start(t)
-
-	env.reporter.ReportOfflineDuration(env.sender, "trace.offline", []string{"a:b"})
-	want := gaugeCall{"trace.offline", 42, []string{"a:b"}, 1}
-	require.Equal(t, []gaugeCall{want}, env.sender.Calls(), "first send is synchronous")
-
-	for i := 2; i <= ResendCount+1; i++ {
-		env.clk.Add(ResendInterval)
-		require.Eventually(t, func() bool { return len(env.sender.Calls()) == i }, time.Second, time.Millisecond, "send %d", i)
-	}
-	for _, c := range env.sender.Calls() {
-		assert.Equal(t, want, c, "every re-send carries the first value")
-	}
-
-	env.clk.Add(10 * ResendInterval)
-	time.Sleep(20 * time.Millisecond)
-	assert.Len(t, env.sender.Calls(), ResendCount+1, "no send after the window")
-}
-
-// TestReportOfflineDuration_StopsOnShutdown verifies the re-sends stop when
-// the component stops, and that a report after stop sends nothing.
-func TestReportOfflineDuration_StopsOnShutdown(t *testing.T) {
-	env := newTestEnv(t, testOpts{enabled: true})
-	writeHeartbeat(t, env.fs, testFilePath, env.clk.Now().Add(-10*time.Second))
-	env.start(t)
-
-	env.reporter.ReportOfflineDuration(env.sender, "trace.offline", nil)
-	env.clk.Add(ResendInterval)
-	require.Eventually(t, func() bool { return len(env.sender.Calls()) == 2 }, time.Second, time.Millisecond)
-
-	env.stop(t) // waits for the re-send goroutine to exit
-	env.clk.Add(ResendInterval * ResendCount)
-	env.reporter.ReportOfflineDuration(env.sender, "trace.offline", nil)
-	assert.Len(t, env.sender.Calls(), 2)
-}
-
-// TestFileName verifies the trace agent's Params use their own heartbeat file
-// and leave the core agent's alone.
-func TestFileName(t *testing.T) {
-	fs := afero.NewMemMapFs()
-	agentFile := filepath.Join(testRunPath, AgentHeartbeatFile)
-	traceFile := filepath.Join(testRunPath, TraceAgentHeartbeatFile)
-
-	params := NewTraceAgentParams()
-	params.Fs = fs
-	env := newTestEnv(t, testOpts{enabled: true, params: params})
-	writeHeartbeat(t, fs, agentFile, env.clk.Now().Add(-time.Hour))
-	writeHeartbeat(t, fs, traceFile, env.clk.Now().Add(-7*time.Second))
-	env.start(t)
-
-	env.reporter.ReportOfflineDuration(env.sender, "trace.offline", nil)
-
-	require.NotEmpty(t, env.sender.Calls())
-	assert.Equal(t, 7.0, env.sender.Calls()[0].value, "duration comes from the trace agent's file")
-	assert.Equal(t, env.clk.Now().Unix(), readHeartbeat(t, fs, traceFile))
-	assert.Equal(t, env.clk.Now().Add(-time.Hour).Unix(), readHeartbeat(t, fs, agentFile), "core agent file untouched")
+	data, err := afero.ReadFile(fs, testFilePath)
+	require.NoError(t, err)
+	secs, err := strconv.ParseInt(string(data), 10, 64)
+	require.NoError(t, err)
+	assert.Equal(t, clk.Now().Unix(), secs)
 }
 
 // TestDisabled verifies that when telemetry.offlinereporter.enabled=false,
-// no hook is registered and nothing is sent even when a previous heartbeat
-// file exists.
+// SendOfflineDuration is a no-op even when a previous heartbeat file exists.
+// NewComponent skips registering lifecycle hooks, so onStart (and readLastHeartbeat)
+// are never called.
 func TestDisabled(t *testing.T) {
-	inProcess := &fakeSender{}
-	env := newTestEnv(t, testOpts{enabled: false, sender: inProcess})
-	writeHeartbeat(t, env.fs, testFilePath, env.clk.Now().Add(-10*time.Second))
-	assert.Empty(t, env.lc.hooks)
-	env.start(t)
+	fs, clk, opts := newTestOptions(t, false)
+	pastTs := clk.Now().Add(-10 * time.Second).Unix()
+	require.NoError(t, afero.WriteFile(fs, testFilePath, []byte(strconv.FormatInt(pastTs, 10)), 0600))
 
-	env.reporter.SendOfflineDuration("test.offline", nil)
-	env.reporter.ReportOfflineDuration(env.sender, "test.offline", nil)
+	deps := fxutil.Test[testDeps](t, opts)
 
-	assert.Empty(t, inProcess.Calls())
-	assert.Empty(t, env.sender.Calls())
+	deps.Reporter.SendOfflineDuration("test.offline", nil)
+
+	_, timed := deps.Demux.WaitForSamples(50 * time.Millisecond)
+	assert.Empty(t, timed, "disabled component should not send samples")
 }
 
-// TestNegativeInterval verifies that a non-positive heartbeat_interval
-// disables the reporter even when it is enabled.
-func TestNegativeInterval(t *testing.T) {
-	env := newTestEnv(t, testOpts{enabled: true, interval: "-1s"})
-	assert.Empty(t, env.lc.hooks)
-	env.start(t)
+// TestOnStop_StopsLoop verifies the background goroutine exits cleanly on shutdown.
+// fxutil.Test registers app.RequireStop() as a cleanup function; if OnStop blocks,
+// the test runner will time out.
+func TestOnStop_StopsLoop(t *testing.T) {
+	_, _, opts := newTestOptions(t, true)
+	fxutil.Test[testDeps](t, opts)
+}
 
-	exists, err := afero.Exists(env.fs, testFilePath)
-	require.NoError(t, err)
-	assert.False(t, exists, "heartbeat file should not be written when interval is negative")
+// TestNegativeInterval verifies that when heartbeat_interval is negative, the
+// reporter loop does not start even when the component is enabled. NewComponent
+// should emit a warning and skip registering the lifecycle hooks.
+func TestNegativeInterval(t *testing.T) {
+	fs := afero.NewMemMapFs()
+	opts := fx.Options(
+		fx.Provide(func() log.Component { return logmock.New(t) }),
+		fx.Provide(func() config.Component {
+			return config.NewMockWithOverrides(t, map[string]interface{}{
+				"telemetry.offlinereporter.enabled":            true,
+				"telemetry.offlinereporter.heartbeat_interval": "-1s",
+				"run_path": testRunPath,
+			})
+		}),
+		fx.Supply(Params{Fs: fs, Clk: clock.NewMock()}),
+		fxutil.ProvideComponentConstructor(NewComponent),
+		hostnameimpl.MockModule(),
+		demultiplexerimpl.FakeSamplerMockModule(),
+		logscompressionmock.MockModule(),
+		metricscompressionmock.MockModule(),
+		fx.Provide(func(m demultiplexer.FakeSamplerMock) demultiplexer.Component {
+			return m.(demultiplexer.Component)
+		}),
+	)
+	fxutil.Test[testDeps](t, opts)
+
+	// The lifecycle OnStart hook must not have been registered, so the loop
+	// goroutine was never launched and the heartbeat file must not exist.
+	_, err := afero.ReadFile(fs, testFilePath)
+	assert.Error(t, err, "heartbeat file should not be written when interval is negative")
 }

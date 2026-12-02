@@ -124,9 +124,8 @@ type HTTPReceiver struct {
 	// result here.
 	tcpLn net.Listener
 
-	// onServing holds the callbacks Start runs once the receiver serves on at
-	// least one listener. See OnServing.
-	onServing []func()
+	// onServing is called at the end of Start if a listener is serving.
+	onServing func()
 
 	telemetryCollector telemetry.TelemetryCollector
 	telemetryForwarder *TelemetryForwarder
@@ -344,13 +343,11 @@ func (r *HTTPReceiver) Addr() net.Addr {
 	return r.tcpLn.Addr()
 }
 
-// OnServing registers f to run once Start has set up every configured
-// listener (TCP, UDS, Windows pipe) and at least one of them is serving.
-// f runs synchronously at the end of Start, so it must not block. It doesn't
-// run if no listener is serving: the receiver or all its listeners are
-// disabled, or every listener failed to start. Must be called before Start.
+// OnServing sets f to be called at the end of Start, once at least one
+// listener is serving. f is not called if the receiver is disabled or no
+// listener could be started. Must be called before Start; f must not block.
 func (r *HTTPReceiver) OnServing(f func()) {
-	r.onServing = append(r.onServing, f)
+	r.onServing = f
 }
 
 // Start starts doing the HTTP server and is ready to receive traces
@@ -383,7 +380,6 @@ func (r *HTTPReceiver) Start() {
 		r.server.IdleTimeout = r.conf.ReceiverIdleTimeout
 	}
 
-	// serving is set once a listener is bound and handed to r.server.Serve.
 	serving := false
 
 	if r.conf.ReceiverPort > 0 {
@@ -502,10 +498,8 @@ func (r *HTTPReceiver) Start() {
 		log.Infof("Listening for traces on Windows pipe %q. Security descriptor is %q", pipepath, secdec)
 	}
 
-	if serving {
-		for _, f := range r.onServing {
-			f()
-		}
+	if serving && r.onServing != nil {
+		r.onServing()
 	}
 
 	go func() {
