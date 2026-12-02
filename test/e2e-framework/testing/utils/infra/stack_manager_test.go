@@ -57,19 +57,25 @@ func TestMain(m *testing.M) {
 	os.Exit(m.Run())
 }
 
-// linkCLI links cli into bin, or copies it where symlinks need a privilege or developer mode (Windows).
+// linkCLI hard-links cli into bin, as Pulumi fails to run through a symbolic link on Windows, or
+// copies it across volumes.
 func linkCLI(cli, bin string) error {
-	if _, err := os.Stat(cli); err != nil { // rather than a dangling link
-		return err
+	target := cli
+	for {
+		t, err := os.Readlink(target)
+		if err != nil {
+			break
+		}
+		target = t
 	}
 	if err := os.MkdirAll(bin, 0o700); err != nil {
 		return err
 	}
 	link := filepath.Join(bin, filepath.Base(cli))
-	if err := os.Symlink(cli, link); err == nil {
+	if err := os.Link(target, link); err == nil {
 		return nil
 	}
-	content, err := os.ReadFile(cli)
+	content, err := os.ReadFile(target)
 	if err != nil {
 		return err
 	}
