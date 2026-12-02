@@ -64,10 +64,10 @@ mod manual {
         }
 
         pub(crate) fn sleep(&mut self, duration: Duration) -> Sleep {
-            let deadline = self.offset + duration;
-            if deadline <= self.offset {
+            if duration.is_zero() {
                 return Box::pin(async {});
             }
+            let deadline = self.offset + duration;
             let (tx, rx) = oneshot::channel();
             self.waiters.push((deadline, tx));
             Box::pin(async move {
@@ -85,7 +85,6 @@ mod manual {
         }
 
         fn fire(&mut self, deadline: Duration) {
-            self.prune_cancelled();
             self.offset = self.offset.max(deadline);
             let (due, pending): (Vec<_>, Vec<_>) = std::mem::take(&mut self.waiters)
                 .into_iter()

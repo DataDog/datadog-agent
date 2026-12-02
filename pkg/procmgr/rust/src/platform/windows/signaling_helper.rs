@@ -354,7 +354,7 @@ pub(crate) async fn wait_for_graceful_stop(
             return Delivery::Unreported;
         }
         clock
-            .sleep((now + Duration::from_millis(10)).min(deadline) - now)
+            .sleep(Duration::from_millis(10).min(deadline - now))
             .await;
     }
 }

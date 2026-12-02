@@ -162,20 +162,6 @@ mod tests {
     }
 
     #[test]
-    fn test_dependents_after_constraint() {
-        let configs = vec![np("api", &["db"], &[]), np("db", &[], &[])];
-        let result = resolve_order(&configs);
-        assert_eq!(result.dependents, vec![vec![], vec![0]]);
-    }
-
-    #[test]
-    fn test_dependents_before_constraint() {
-        let configs = vec![np("db", &[], &["api"]), np("api", &[], &[])];
-        let result = resolve_order(&configs);
-        assert_eq!(result.dependents, vec![vec![1], vec![]]);
-    }
-
-    #[test]
     fn test_dependents_chain() {
         let configs = vec![
             np("a", &["b"], &[]),
@@ -192,6 +178,7 @@ mod tests {
         let result = resolve_order(&configs);
         assert!(result.skipped.is_empty());
         assert_eq!(names_in_order(&configs, &result.order), vec!["db", "api"]);
+        assert_eq!(result.dependents, vec![vec![], vec![0]]);
     }
 
     #[test]
@@ -200,6 +187,7 @@ mod tests {
         let result = resolve_order(&configs);
         assert!(result.skipped.is_empty());
         assert_eq!(names_in_order(&configs, &result.order), vec!["db", "api"]);
+        assert_eq!(result.dependents, vec![vec![1], vec![]]);
     }
 
     #[test]

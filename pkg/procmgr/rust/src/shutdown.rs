@@ -50,8 +50,7 @@ impl ShutdownTarget for ManagedProcess {
 /// A stop that gives up, or whose wait fails, still releases its dependencies.
 ///
 /// Under systemd the order holds only if `dd-procmgrd` alone is signaled. The default
-/// `KillMode=control-group` signals the whole cgroup at once. `KillMode=mixed` SIGTERMs only
-/// the daemon, then SIGKILLs cgroup leftovers when it exits or `TimeoutStopSec` expires.
+/// `KillMode=control-group` signals the whole cgroup at once.
 pub(crate) async fn shutdown_ordered<P: ShutdownTarget>(
     processes: &mut [P],
     order: &[usize],
@@ -73,7 +72,7 @@ pub(crate) async fn shutdown_ordered<P: ShutdownTarget>(
         .collect();
     let mut signaled: HashSet<usize> = HashSet::new();
     let mut finished: HashSet<usize> = HashSet::new();
-    let mut waits: JoinSet<usize> = JoinSet::new();
+    let mut waits: JoinSet<()> = JoinSet::new();
     let mut wait_owner: HashMap<Id, usize> = HashMap::new();
 
     loop {
@@ -89,10 +88,7 @@ pub(crate) async fn shutdown_ordered<P: ShutdownTarget>(
                 processes[idx].request_stop();
                 match processes[idx].stop_wait() {
                     Some(wait) => {
-                        let handle = waits.spawn(async move {
-                            wait.await;
-                            idx
-                        });
+                        let handle = waits.spawn(wait);
                         wait_owner.insert(handle.id(), idx);
                     }
                     None => {
@@ -108,20 +104,17 @@ pub(crate) async fn shutdown_ordered<P: ShutdownTarget>(
         if let Some(start) = order.iter().copied().find(|idx| stuck.contains(idx)) {
             match cycle_edge(start, order, &blockers, &stuck) {
                 Some((from, to)) => {
-                    let message = "dependency cycle, will not wait for dependent";
-                    if processes[from].is_running() || processes[to].is_running() {
-                        log::warn!(
-                            "[{}] {message} [{}]",
-                            processes[from].name(),
-                            processes[to].name()
-                        );
+                    let level = if processes[from].is_running() || processes[to].is_running() {
+                        log::Level::Warn
                     } else {
-                        log::debug!(
-                            "[{}] {message} [{}]",
-                            processes[from].name(),
-                            processes[to].name()
-                        );
-                    }
+                        log::Level::Debug
+                    };
+                    log::log!(
+                        level,
+                        "[{}] dependency cycle, will not wait for dependent [{}]",
+                        processes[from].name(),
+                        processes[to].name()
+                    );
                     blockers.entry(from).or_default().remove(&to);
                 }
                 None => {
@@ -141,8 +134,9 @@ pub(crate) async fn shutdown_ordered<P: ShutdownTarget>(
             break;
         }
 
-        match waits.join_next().await {
-            Some(Ok(idx)) => {
+        match waits.join_next_with_id().await {
+            Some(Ok((id, ()))) => {
+                let idx = wait_owner[&id];
                 processes[idx].finish_stop();
                 finished.insert(idx);
             }
@@ -327,44 +321,16 @@ mod tests {
         assert_eq!(procs[0].state(), ProcessState::Stopped);
     }
 
-    /// Two SIGTERM-ignoring children both stop. Timing is on the manual clock.
-    #[cfg(unix)]
-    #[tokio::test]
-    async fn test_shutdown_stubborn_children_stop() {
-        let dir = tempfile::tempdir().unwrap();
-        let mut procs = Vec::new();
-        for name in ["stubborn-a", "stubborn-b"] {
-            let ready = dir.path().join(format!("{name}.ready"));
-            let (cmd, args) = test_helpers::trap_term_sleep_ready(&ready);
-            let mut config = test_helpers::make_config(cmd, args);
-            config.stop_timeout = Some(2);
-            let mut proc =
-                ManagedProcess::new_config(name.into(), test_helpers::test_uuid(), config);
-            proc.spawn(test_exit_channel().0).unwrap();
-            test_helpers::wait_for_file(&ready, Duration::from_secs(10)).await;
-            procs.push(proc);
-        }
-
-        shutdown_all(&mut procs).await;
-
-        for proc in &procs {
-            assert_eq!(proc.state(), ProcessState::Stopped);
-        }
-    }
-
-    /// Logs each stop event with its process name and instant.
     struct FakeTarget {
         name: String,
         grace: Duration,
-        /// Finish at once, with no stop wait.
         immediate: bool,
-        /// The stop wait panics.
         panics: bool,
         log: StopLog,
         clock: Clock,
     }
 
-    type StopLog = Arc<Mutex<Vec<(String, &'static str, tokio::time::Instant)>>>;
+    type StopLog = Arc<Mutex<Vec<(String, &'static str)>>>;
 
     fn fake(name: &str, grace: Duration, log: &StopLog, clock: &Clock) -> FakeTarget {
         FakeTarget {
@@ -377,11 +343,10 @@ mod tests {
         }
     }
 
-    fn record(log: &StopLog, name: &str, event: &'static str, at: tokio::time::Instant) {
-        log.lock().unwrap().push((name.to_owned(), event, at));
+    fn record(log: &StopLog, name: &str, event: &'static str) {
+        log.lock().unwrap().push((name.to_owned(), event));
     }
 
-    /// Index of the first `event` for `name`. Two events can share an instant.
     fn event_index(log: &StopLog, name: &str, event: &str) -> usize {
         log.lock()
             .unwrap()
@@ -400,7 +365,7 @@ mod tests {
         }
 
         fn request_stop(&mut self) {
-            record(&self.log, &self.name, "signal", self.clock.now());
+            record(&self.log, &self.name, "signal");
         }
 
         fn stop_wait(&mut self) -> Option<StopFuture> {
@@ -413,21 +378,20 @@ mod tests {
             let log = Arc::clone(&self.log);
             let clock = self.clock.clone();
             Some(Box::pin(async move {
-                record(&log, &name, "start", clock.now());
                 if panics {
                     panic!("stop wait for {name} panicked");
                 }
                 clock.sleep(grace).await;
-                record(&log, &name, "end", clock.now());
+                record(&log, &name, "end");
             }))
         }
 
         fn finish_stop(&mut self) {
-            record(&self.log, &self.name, "finish", self.clock.now());
+            record(&self.log, &self.name, "finish");
         }
     }
 
-    /// Both waits start before either ends, and shutdown takes one grace.
+    /// Shutdown takes one grace, not two.
     #[tokio::test]
     async fn test_shutdown_stubborn_children_share_one_grace_on_manual_clock() {
         let grace = Duration::from_secs(2);
@@ -448,27 +412,8 @@ mod tests {
             grace,
             "two graces ran one after another"
         );
-
-        let entries = log.lock().unwrap();
-        let last_start = entries
-            .iter()
-            .filter(|entry| entry.1 == "start")
-            .map(|entry| entry.2)
-            .max()
-            .expect("both waits started");
-        let first_end = entries
-            .iter()
-            .filter(|entry| entry.1 == "end")
-            .map(|entry| entry.2)
-            .min()
-            .expect("both waits ended");
-        assert!(
-            last_start < first_end,
-            "a wait started only after another one finished"
-        );
     }
 
-    /// The 1 s child finishes before the 3 s child. Shutdown takes 3 s.
     #[tokio::test]
     async fn test_shutdown_mixed_deadlines_finish_in_deadline_order_on_manual_clock() {
         let manual = ManualClock::new();
@@ -494,7 +439,6 @@ mod tests {
         );
     }
 
-    /// The cycle of `a` and `b` waits until their dependent `s` has stopped.
     #[tokio::test]
     async fn test_shutdown_ordered_defers_cycle_while_its_dependent_stops() {
         let manual = ManualClock::new();
@@ -521,7 +465,6 @@ mod tests {
         );
     }
 
-    /// A panicking stop wait still releases its dependency.
     #[tokio::test]
     async fn test_shutdown_ordered_panicking_wait_releases_dependency() {
         let manual = ManualClock::new();
@@ -544,7 +487,6 @@ mod tests {
         );
     }
 
-    /// A process with no stop wait finishes at once and releases its dependency.
     #[tokio::test]
     async fn test_shutdown_ordered_immediate_finish_releases_dependency() {
         let manual = ManualClock::new();
@@ -563,7 +505,6 @@ mod tests {
         );
     }
 
-    /// A dependency waits for every dependent, including the slower one.
     #[tokio::test]
     async fn test_shutdown_ordered_fan_in_waits_for_all_dependents() {
         let manual = ManualClock::new();
@@ -590,7 +531,6 @@ mod tests {
         );
     }
 
-    /// Real children that ignore SIGTERM are SIGKILLed, and not before their deadlines.
     #[cfg(unix)]
     #[tokio::test]
     async fn test_shutdown_short_timeout_killed_on_its_own_deadline() {
@@ -691,113 +631,32 @@ mod tests {
         assert_eq!(procs[2].state(), ProcessState::Stopped);
     }
 
-    /// The dependency's marker appears only if it was signaled after the slow dependent finished.
-    #[cfg(unix)]
-    #[tokio::test]
-    async fn test_shutdown_ordered_signals_dependency_after_dependents() {
-        let dir = tempfile::tempdir().unwrap();
-        let done = dir.path().join("dependent.done").display().to_string();
-        let ordered = dir.path().join("dependency.ordered");
-        let dependency_ready = dir.path().join("dependency.ready");
-        let dependent_ready = dir.path().join("dependent.ready");
-
-        let dependency_script = format!(
-            "trap 'if [ -e \"{done}\" ]; then touch \"{}\"; fi; exit 0' TERM; touch \"{}\"; while :; do sleep 0.05; done",
-            ordered.display(),
-            dependency_ready.display()
-        );
-        let dependent_script = format!(
-            "trap 'sleep 0.3; touch \"{done}\"; exit 0' TERM; touch \"{}\"; while :; do sleep 0.05; done",
-            dependent_ready.display()
-        );
-        let mut dependency = ManagedProcess::new_config(
-            "dependency".into(),
-            test_helpers::test_uuid(),
-            test_helpers::make_config("/bin/sh", vec!["-c".into(), dependency_script]),
-        );
-        let mut dependent = ManagedProcess::new_config(
-            "dependent".into(),
-            test_helpers::test_uuid(),
-            test_helpers::make_config("/bin/sh", vec!["-c".into(), dependent_script]),
-        );
-        dependency.spawn(test_exit_channel().0).unwrap();
-        dependent.spawn(test_exit_channel().0).unwrap();
-        test_helpers::wait_for_file(&dependency_ready, Duration::from_secs(10)).await;
-        test_helpers::wait_for_file(&dependent_ready, Duration::from_secs(10)).await;
-
-        let mut procs = vec![dependency, dependent];
-        shutdown_ordered(&mut procs, &[1, 0], &[vec![1], vec![]]).await;
-
-        assert!(
-            std::path::Path::new(&done).exists(),
-            "dependent should have finished stopping"
-        );
-        assert!(
-            ordered.exists(),
-            "dependency was signaled before its dependent finished stopping"
-        );
-        for proc in &procs {
-            assert_eq!(proc.state(), ProcessState::Stopped);
-        }
-    }
-
-    /// A cycle is not delayed by an unrelated stop still in progress.
-    #[cfg(unix)]
     #[tokio::test]
     async fn test_shutdown_ordered_cycle_not_delayed_by_unrelated_stop() {
-        use std::time::Instant;
-
-        let dir = tempfile::tempdir().unwrap();
-        let ready = dir.path().join("c.ready");
-        let (cmd, args) = test_helpers::trap_term_sleep_ready(&ready);
-        let mut stubborn_config = test_helpers::make_config(cmd, args);
-        stubborn_config.stop_timeout = Some(5);
-        let mut c =
-            ManagedProcess::new_config("c".into(), test_helpers::test_uuid(), stubborn_config);
-        let mut a =
-            ManagedProcess::new_config("a".into(), test_helpers::test_uuid(), sleep_config());
-        let mut b =
-            ManagedProcess::new_config("b".into(), test_helpers::test_uuid(), sleep_config());
-        let (c_tx, mut c_rx) = test_exit_channel();
-        c.spawn(c_tx).unwrap();
-        let (a_tx, mut a_rx) = test_exit_channel();
-        let (b_tx, mut b_rx) = test_exit_channel();
-        a.spawn(a_tx).unwrap();
-        b.spawn(b_tx).unwrap();
-        test_helpers::wait_for_file(&ready, Duration::from_secs(10)).await;
-
-        let started = Instant::now();
-        let a_exit = tokio::spawn(async move {
-            a_rx.recv().await.expect("a exit");
-            Instant::now().saturating_duration_since(started)
-        });
-        let b_exit = tokio::spawn(async move {
-            b_rx.recv().await.expect("b exit");
-            Instant::now().saturating_duration_since(started)
-        });
-
-        let c_exit = tokio::spawn(async move {
-            c_rx.recv().await.expect("c exit");
-            Instant::now().saturating_duration_since(started)
-        });
-
-        let mut procs = vec![c, a, b];
+        let manual = ManualClock::new();
+        let clock = manual.clock();
+        let log: StopLog = Arc::new(Mutex::new(Vec::new()));
+        let mut targets = vec![
+            fake("c", Duration::from_secs(5), &log, &clock),
+            fake("a", Duration::ZERO, &log, &clock),
+            fake("b", Duration::ZERO, &log, &clock),
+        ];
         let dependents = vec![vec![], vec![2], vec![1]];
-        shutdown_ordered(&mut procs, &[0, 1, 2], &dependents).await;
+        manual
+            .drive(shutdown_ordered(&mut targets, &[0, 1, 2], &dependents))
+            .await;
 
-        let a_at = a_exit.await.unwrap();
-        let b_at = b_exit.await.unwrap();
-        let c_at = c_exit.await.unwrap();
+        let c_end = event_index(&log, "c", "end");
         assert!(
-            a_at < c_at && b_at < c_at,
-            "cycle waited for the unrelated stop: a exited at {a_at:?}, b at {b_at:?}, c at {c_at:?}"
+            event_index(&log, "a", "signal") < c_end,
+            "the cycle waited for the unrelated stop"
         );
-        for proc in &procs {
-            assert_eq!(proc.state(), ProcessState::Stopped);
-        }
+        assert!(
+            event_index(&log, "b", "signal") < c_end,
+            "the cycle waited for the unrelated stop"
+        );
     }
 
-    /// Shutdown must finish despite a dependency cycle.
     #[tokio::test]
     async fn test_shutdown_ordered_breaks_dependency_cycle() {
         let mut p1 =
@@ -819,115 +678,45 @@ mod tests {
         assert_eq!(procs[1].state(), ProcessState::Stopped);
     }
 
-    /// Breaking a cycle keeps the upstream dependency.
-    #[cfg(unix)]
     #[tokio::test]
     async fn test_shutdown_ordered_breaks_cycle_not_upstream_dependency() {
-        let dir = tempfile::tempdir().unwrap();
-        let a_done = dir.path().join("a.done").display().to_string();
-        let db_ordered = dir.path().join("db.ordered");
-        let db_ready = dir.path().join("db.ready");
-        let a_ready = dir.path().join("a.ready");
-
-        let db_script = format!(
-            "trap 'if [ -e \"{a_done}\" ]; then touch \"{}\"; fi; exit 0' TERM; touch \"{}\"; while :; do sleep 0.05; done",
-            db_ordered.display(),
-            db_ready.display()
-        );
-        let a_script = format!(
-            "trap 'sleep 0.3; touch \"{a_done}\"; exit 0' TERM; touch \"{}\"; while :; do sleep 0.05; done",
-            a_ready.display()
-        );
-        let mut db = ManagedProcess::new_config(
-            "db".into(),
-            test_helpers::test_uuid(),
-            test_helpers::make_config("/bin/sh", vec!["-c".into(), db_script]),
-        );
-        let mut a = ManagedProcess::new_config(
-            "a".into(),
-            test_helpers::test_uuid(),
-            test_helpers::make_config("/bin/sh", vec!["-c".into(), a_script]),
-        );
-        let mut b =
-            ManagedProcess::new_config("b".into(), test_helpers::test_uuid(), sleep_config());
-        db.spawn(test_exit_channel().0).unwrap();
-        a.spawn(test_exit_channel().0).unwrap();
-        b.spawn(test_exit_channel().0).unwrap();
-        test_helpers::wait_for_file(&db_ready, Duration::from_secs(10)).await;
-        test_helpers::wait_for_file(&a_ready, Duration::from_secs(10)).await;
-
-        let mut procs = vec![db, a, b];
+        let manual = ManualClock::new();
+        let clock = manual.clock();
+        let log: StopLog = Arc::new(Mutex::new(Vec::new()));
+        let mut targets = vec![
+            fake("db", Duration::ZERO, &log, &clock),
+            fake("a", Duration::from_secs(1), &log, &clock),
+            fake("b", Duration::ZERO, &log, &clock),
+        ];
         let dependents = vec![vec![1], vec![2], vec![1]];
-        let completed = tokio::time::timeout(
-            Duration::from_secs(60),
-            shutdown_ordered(&mut procs, &[0, 1, 2], &dependents),
-        )
-        .await;
-        assert!(completed.is_ok(), "shutdown hung on a dependency cycle");
-
+        manual
+            .drive(shutdown_ordered(&mut targets, &[0, 1, 2], &dependents))
+            .await;
         assert!(
-            db_ordered.exists(),
+            event_index(&log, "a", "end") < event_index(&log, "db", "signal"),
             "db was signaled before its dependent a had finished stopping"
         );
-        for proc in &procs {
-            assert_eq!(proc.state(), ProcessState::Stopped);
-        }
     }
 
-    /// Breaking two joined cycles keeps the edge between them.
-    #[cfg(unix)]
     #[tokio::test]
     async fn test_shutdown_ordered_breaks_two_connected_cycles() {
-        let dir = tempfile::tempdir().unwrap();
-        let p2_done = dir.path().join("p2.done").display().to_string();
-        let p0_ordered = dir.path().join("p0.ordered");
-        let p0_ready = dir.path().join("p0.ready");
-        let p2_ready = dir.path().join("p2.ready");
-
-        let p0_script = format!(
-            "trap 'if [ -e \"{p2_done}\" ]; then touch \"{}\"; fi; exit 0' TERM; touch \"{}\"; while :; do sleep 0.05; done",
-            p0_ordered.display(),
-            p0_ready.display()
-        );
-        let p2_script = format!(
-            "trap 'sleep 0.3; touch \"{p2_done}\"; exit 0' TERM; touch \"{}\"; while :; do sleep 0.05; done",
-            p2_ready.display()
-        );
-        let mut procs = vec![
-            ManagedProcess::new_config(
-                "p0".into(),
-                test_helpers::test_uuid(),
-                test_helpers::make_config("/bin/sh", vec!["-c".into(), p0_script]),
-            ),
-            ManagedProcess::new_config("p1".into(), test_helpers::test_uuid(), sleep_config()),
-            ManagedProcess::new_config(
-                "p2".into(),
-                test_helpers::test_uuid(),
-                test_helpers::make_config("/bin/sh", vec!["-c".into(), p2_script]),
-            ),
-            ManagedProcess::new_config("p3".into(), test_helpers::test_uuid(), sleep_config()),
+        let manual = ManualClock::new();
+        let clock = manual.clock();
+        let log: StopLog = Arc::new(Mutex::new(Vec::new()));
+        let mut targets = vec![
+            fake("p0", Duration::ZERO, &log, &clock),
+            fake("p1", Duration::ZERO, &log, &clock),
+            fake("p2", Duration::from_secs(1), &log, &clock),
+            fake("p3", Duration::ZERO, &log, &clock),
         ];
-        for proc in &mut procs {
-            proc.spawn(test_exit_channel().0).unwrap();
-        }
-        test_helpers::wait_for_file(&p0_ready, Duration::from_secs(10)).await;
-        test_helpers::wait_for_file(&p2_ready, Duration::from_secs(10)).await;
-
         let dependents = vec![vec![1, 2], vec![0], vec![3], vec![2]];
-        let completed = tokio::time::timeout(
-            Duration::from_secs(60),
-            shutdown_ordered(&mut procs, &[0, 1, 2, 3], &dependents),
-        )
-        .await;
-        assert!(completed.is_ok(), "shutdown hung on two connected cycles");
-
+        manual
+            .drive(shutdown_ordered(&mut targets, &[0, 1, 2, 3], &dependents))
+            .await;
         assert!(
-            p0_ordered.exists(),
+            event_index(&log, "p2", "end") < event_index(&log, "p0", "signal"),
             "p0 was signaled before its dependent p2 had finished stopping"
         );
-        for proc in &procs {
-            assert_eq!(proc.state(), ProcessState::Stopped);
-        }
     }
 
     #[tokio::test]

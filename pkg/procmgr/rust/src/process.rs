@@ -171,9 +171,8 @@ pub(crate) struct StopWait {
     name: String,
     handle: JoinHandle<()>,
     started: Instant,
-    /// How long to let the child exit on its own. `None` means it was never
-    /// asked to, so there is nothing for a full `stop_timeout` to wait for.
-    timeout: Option<Duration>,
+    /// False when the graceful stop is known not to have reached the child.
+    delivered: bool,
     stop_timeout: Duration,
     killer: ProcessKiller,
     #[cfg(windows)]
@@ -196,7 +195,7 @@ impl StopWait {
             name,
             mut handle,
             started,
-            timeout,
+            delivered,
             stop_timeout,
             mut killer,
             #[cfg(windows)]
@@ -208,13 +207,10 @@ impl StopWait {
         // On Linux, request_stop() already knows whether SIGTERM was sent.
         // On Windows, creating the helper does not establish that CTRL_BREAK
         // was generated; we must read the helper's report to find out.
-        // `delivered` is false only for a known-failed stop.
-        let (grace, delivered) = match timeout {
-            Some(stop) => (stop, true),
-            None => (
-                stop_timeout.min(ManagedProcess::UNDELIVERED_STOP_GRACE),
-                false,
-            ),
+        let grace = if delivered {
+            stop_timeout
+        } else {
+            stop_timeout.min(ManagedProcess::UNDELIVERED_STOP_GRACE)
         };
         #[cfg(windows)]
         let (grace, delivered) = if let Some(mut helper) = helper {
@@ -874,9 +870,7 @@ impl ManagedProcess {
             name: self.name.clone(),
             handle,
             started: Instant::now(),
-            // A stop that never reached the child leaves nothing to wait for:
-            // the timeout would pass with the process untouched.
-            timeout: (!self.graceful_stop_failed).then(|| self.stop_timeout()),
+            delivered: !self.graceful_stop_failed,
             stop_timeout: self.stop_timeout(),
             killer: ProcessKiller {
                 #[cfg(not(windows))]
@@ -1021,7 +1015,7 @@ pub mod tests {
             name: "injected-stop".into(),
             handle,
             started: clock.now(),
-            timeout: Some(timeout),
+            delivered: true,
             stop_timeout: timeout,
             killer: ProcessKiller {
                 job_object: Some(job),
@@ -1032,26 +1026,25 @@ pub mod tests {
         }
     }
 
-    /// Checks that the force-kill comes at `deadline` on the manual clock.
     #[cfg(windows)]
-    async fn assert_force_kill_at(
-        manual: &ManualClock,
-        stop: StopWait,
-        terminate_calls: impl Fn() -> usize,
-        deadline: Duration,
-    ) {
+    async fn assert_force_kill_at(manual: &ManualClock, stop: StopWait, deadline: Duration) {
+        let faults = std::sync::Arc::clone(&stop.killer.job_object.as_ref().unwrap().faults);
         let run = tokio::spawn(stop.run());
         manual
             .advance(deadline.saturating_sub(Duration::from_millis(1)))
             .await;
         assert_eq!(
-            terminate_calls(),
+            faults
+                .terminate_calls
+                .load(std::sync::atomic::Ordering::SeqCst),
             0,
             "terminated before the {deadline:?} deadline"
         );
         manual.advance(Duration::from_millis(2)).await;
         assert_eq!(
-            terminate_calls(),
+            faults
+                .terminate_calls
+                .load(std::sync::atomic::Ordering::SeqCst),
             1,
             "not terminated by the {deadline:?} deadline"
         );
@@ -1182,7 +1175,8 @@ pub mod tests {
             "successful creation is not a delivery result"
         );
         let wait = proc.take_stop_wait().unwrap();
-        assert_eq!(wait.timeout, Some(timeout));
+        assert!(wait.delivered);
+        assert_eq!(wait.stop_timeout, timeout);
         assert!(
             proc.signal_helper.is_none(),
             "the waiting stage owns the helper report"
@@ -1232,18 +1226,10 @@ pub mod tests {
     async fn shared_wait_generated_report_uses_configured_timeout() {
         let manual = ManualClock::new();
         let clock = manual.clock();
-        use std::sync::{Arc, atomic::Ordering};
         let job = platform::JobObject::new().unwrap();
-        let faults = Arc::clone(&job.faults);
         let grace = Duration::from_millis(200);
         let stop = injected_stop(job, platform::SignalOutcome::Generated, grace, &clock);
-        assert_force_kill_at(
-            &manual,
-            stop,
-            move || faults.terminate_calls.load(Ordering::SeqCst),
-            grace,
-        )
-        .await;
+        assert_force_kill_at(&manual, stop, grace).await;
     }
 
     #[cfg(windows)]
@@ -1270,22 +1256,14 @@ pub mod tests {
     async fn shared_wait_pending_report_does_not_extend_grace() {
         let manual = ManualClock::new();
         let clock = manual.clock();
-        use std::sync::{Arc, atomic::Ordering};
         let job = platform::JobObject::new().unwrap();
-        let faults = Arc::clone(&job.faults);
         let grace = Duration::from_secs(3);
         let mut stop = injected_stop(job, platform::SignalOutcome::Generated, grace, &clock);
         // The helper never reports, and 0.5 s of the grace is left.
         stop.helper = Some(platform::SignalingHelper::test_unreported());
         manual.advance(Duration::from_millis(2500)).await;
         let remaining = grace - clock.now().duration_since(stop.started);
-        assert_force_kill_at(
-            &manual,
-            stop,
-            move || faults.terminate_calls.load(Ordering::SeqCst),
-            remaining,
-        )
-        .await;
+        assert_force_kill_at(&manual, stop, remaining).await;
     }
 
     #[cfg(windows)]
@@ -1293,7 +1271,6 @@ pub mod tests {
     async fn shared_wait_unreported_keeps_configured_grace() {
         let manual = ManualClock::new();
         let clock = manual.clock();
-        use std::sync::{Arc, atomic::Ordering};
         // Longer than UNDELIVERED_STOP_GRACE: the kill must still come at the full grace.
         let grace = Duration::from_secs(3);
         for helper in [
@@ -1301,16 +1278,9 @@ pub mod tests {
             platform::SignalingHelper::test_report_error("report read failed"),
         ] {
             let job = platform::JobObject::new().unwrap();
-            let faults = Arc::clone(&job.faults);
             let mut stop = injected_stop(job, platform::SignalOutcome::Generated, grace, &clock);
             stop.helper = Some(helper);
-            assert_force_kill_at(
-                &manual,
-                stop,
-                move || faults.terminate_calls.load(Ordering::SeqCst),
-                grace,
-            )
-            .await;
+            assert_force_kill_at(&manual, stop, grace).await;
         }
     }
 
@@ -1319,19 +1289,11 @@ pub mod tests {
     async fn shared_wait_unreported_short_grace_is_not_extended() {
         let manual = ManualClock::new();
         let clock = manual.clock();
-        use std::sync::{Arc, atomic::Ordering};
         let job = platform::JobObject::new().unwrap();
-        let faults = Arc::clone(&job.faults);
         let grace = Duration::from_secs(1);
         let mut stop = injected_stop(job, platform::SignalOutcome::Generated, grace, &clock);
         stop.helper = Some(platform::SignalingHelper::test_unreported());
-        assert_force_kill_at(
-            &manual,
-            stop,
-            move || faults.terminate_calls.load(Ordering::SeqCst),
-            grace,
-        )
-        .await;
+        assert_force_kill_at(&manual, stop, grace).await;
     }
 
     #[cfg(windows)]
@@ -1339,32 +1301,17 @@ pub mod tests {
     async fn shared_wait_delivery_failure_allowance_is_capped_by_timeout() {
         let manual = ManualClock::new();
         let clock = manual.clock();
-        use std::sync::{Arc, atomic::Ordering};
         for outcome in [
             platform::SignalOutcome::Failed,
             platform::SignalOutcome::AlreadyExited,
         ] {
             let job = platform::JobObject::new().unwrap();
-            let faults = Arc::clone(&job.faults);
             let stop = injected_stop(job, outcome, Duration::from_secs(30), &clock);
-            assert_force_kill_at(
-                &manual,
-                stop,
-                move || faults.terminate_calls.load(Ordering::SeqCst),
-                ManagedProcess::UNDELIVERED_STOP_GRACE,
-            )
-            .await;
+            assert_force_kill_at(&manual, stop, ManagedProcess::UNDELIVERED_STOP_GRACE).await;
 
             let job = platform::JobObject::new().unwrap();
-            let faults = Arc::clone(&job.faults);
             let stop = injected_stop(job, outcome, Duration::from_millis(500), &clock);
-            assert_force_kill_at(
-                &manual,
-                stop,
-                move || faults.terminate_calls.load(Ordering::SeqCst),
-                Duration::from_millis(500),
-            )
-            .await;
+            assert_force_kill_at(&manual, stop, Duration::from_millis(500)).await;
         }
     }
 
@@ -1381,7 +1328,7 @@ pub mod tests {
             handle: tokio::spawn(async {}),
             started: clock.now(),
             clock: clock.clone(),
-            timeout: Some(Duration::from_secs(90)),
+            delivered: true,
             stop_timeout: Duration::from_secs(90),
             killer: ProcessKiller {
                 job_object: Some(job),
@@ -2249,8 +2196,8 @@ runtime_success_sec: 5
             .take_stop_wait()
             .expect("a running child has a stop wait");
         assert!(
-            wait.timeout.is_none(),
-            "an undelivered stop has no timeout to wait for"
+            !wait.delivered,
+            "an undelivered stop has no full grace to wait for"
         );
         assert_eq!(wait.stop_timeout, std::time::Duration::from_secs(1));
 
@@ -2318,7 +2265,7 @@ runtime_success_sec: 5
             name: "svc".into(),
             handle: tokio::spawn(std::future::pending::<()>()),
             started: clock.now(),
-            timeout: None,
+            delivered: false,
             stop_timeout: Duration::from_secs(1),
             killer: ProcessKiller {
                 #[cfg(not(windows))]
@@ -2366,7 +2313,7 @@ runtime_success_sec: 5
             name: "svc".into(),
             handle,
             started: clock.now(),
-            timeout: None,
+            delivered: false,
             stop_timeout: Duration::ZERO,
             killer: ProcessKiller {
                 #[cfg(not(windows))]

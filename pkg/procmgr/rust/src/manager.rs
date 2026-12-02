@@ -2668,7 +2668,6 @@ mod tests {
             "startup order should be recomputed with dependency constraints"
         );
 
-        // svc-api starts after svc-b, so it is svc-b's dependent.
         let dependents = mgr.startup_dependents.read().await;
         let idx = |name: &str| procs.iter().position(|p| p.name() == name).unwrap();
         assert_eq!(
