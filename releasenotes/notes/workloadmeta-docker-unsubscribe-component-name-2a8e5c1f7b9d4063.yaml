@@ -1,0 +1,7 @@
+---
+fixes:
+  - |
+    Unsubscribe the Docker Workloadmeta collector from Docker events using
+    the same ``workloadmeta-docker`` subscriber name used at startup,
+    eliminating spurious ``not subscribed`` shutdown warnings and releasing
+    the event subscription cleanly.
