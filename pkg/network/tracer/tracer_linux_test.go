@@ -2699,7 +2699,13 @@ func testPreexistingEmptyIncomingConnectionDirection(t *testing.T, config *confi
 func acceptedTCPConnPair(t *testing.T) (client, server net.Conn, serverPort, clientPort uint16) {
 	ln, err := net.Listen("tcp4", "127.0.0.1:0")
 	require.NoError(t, err)
+	return tcpConnPairOn(t, ln)
+}
+
+// tcpConnPairOn is acceptedTCPConnPair on the given listener, which it closes at the end of the test
+func tcpConnPairOn(t *testing.T, ln net.Listener) (client, server net.Conn, serverPort, clientPort uint16) {
 	t.Cleanup(func() { ln.Close() })
+	var err error
 	accepted := make(chan net.Conn, 1)
 	go func() {
 		c, err := ln.Accept()
@@ -2845,7 +2851,33 @@ func (s *TracerSuite) TestTCPFailureServerSideResetUnread() {
 	cfg.TCPFailedConnectionsEnabled = true
 	tr := setupTracer(t, cfg)
 
-	client, server, serverPort, clientPort := acceptedTCPConnPair(t)
+	t.Run("ephemeral listening port", func(t *testing.T) {
+		testTCPFailureServerSideResetUnread(t, tr, acceptedTCPConnPair)
+	})
+	// A listener bound to a nonzero port keeps the accepted socket's port when
+	// tcp_done closes it, so tcp_close reads the same tuple with every build mode.
+	t.Run("bound listening port", func(t *testing.T) {
+		testTCPFailureServerSideResetUnread(t, tr, boundPortTCPConnPair)
+	})
+}
+
+// boundPortTCPConnPair is acceptedTCPConnPair with a listener bound to a port
+// chosen beforehand rather than to port 0.
+func boundPortTCPConnPair(t *testing.T) (client, server net.Conn, serverPort, clientPort uint16) {
+	var ln net.Listener
+	require.EventuallyWithT(t, func(ct *assert.CollectT) {
+		probe, err := net.Listen("tcp4", "127.0.0.1:0")
+		require.NoError(ct, err)
+		port := probe.Addr().(*net.TCPAddr).Port
+		require.NoError(ct, probe.Close())
+		ln, err = net.Listen("tcp4", fmt.Sprintf("127.0.0.1:%d", port))
+		require.NoError(ct, err) // another process may take the port in between
+	}, 5*time.Second, 10*time.Millisecond, "couldn't bind a free port")
+	return tcpConnPairOn(t, ln)
+}
+
+func testTCPFailureServerSideResetUnread(t *testing.T, tr *Tracer, connPair func(*testing.T) (net.Conn, net.Conn, uint16, uint16)) {
+	client, server, serverPort, clientPort := connPair(t)
 
 	_, err := client.Write([]byte("ping"))
 	require.NoError(t, err)
