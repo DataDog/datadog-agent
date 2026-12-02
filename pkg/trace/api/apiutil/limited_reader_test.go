@@ -107,3 +107,27 @@ func TestLimitedReaderEOFMockFile(t *testing.T) {
 	assert.Equal(t, 0, n)
 	assert.Equal(t, int64(6), lr.Count)
 }
+
+func TestLimitedReaderBodyAtLimit(t *testing.T) {
+	t.Run("ReadAll", func(t *testing.T) {
+		lr := NewLimitedReader(io.NopCloser(bytes.NewBufferString("foobar")), 6)
+		got, err := io.ReadAll(lr)
+		assert.NoError(t, err)
+		assert.Equal(t, "foobar", string(got))
+		assert.Equal(t, int64(6), lr.Count)
+	})
+
+	t.Run("mock file", func(t *testing.T) {
+		lr := NewLimitedReader(newFileMock([]byte("foobar")), 6)
+		got, err := io.ReadAll(lr)
+		assert.NoError(t, err)
+		assert.Equal(t, "foobar", string(got))
+	})
+
+	t.Run("one byte over", func(t *testing.T) {
+		lr := NewLimitedReader(io.NopCloser(bytes.NewBufferString("foobar!")), 6)
+		_, err := io.ReadAll(lr)
+		assert.Equal(t, ErrLimitedReaderLimitReached, err)
+		assert.Equal(t, int64(6), lr.Count)
+	})
+}
