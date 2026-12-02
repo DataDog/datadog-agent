@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/stretchr/testify/assert"
@@ -34,20 +35,22 @@ func TestNewOfflineReporter(t *testing.T) {
 	assert.Equal(t, 5*time.Second, r.resendInterval)
 }
 
-func runOfflineReporter(t *testing.T, path string) *teststatsd.Client {
-	statsd := &teststatsd.Client{}
+// startOfflineReporter runs a reporter with the production intervals. Call it
+// inside a synctest bubble, where time only advances when every goroutine
+// is blocked, so the schedule can be checked exactly.
+func startOfflineReporter(path string) (statsd *teststatsd.Client, stop func()) {
+	statsd = &teststatsd.Client{}
 	r := &offlineReporter{
 		path:              path,
-		heartbeatInterval: time.Hour, // only the first write, done before the first send
-		resendInterval:    time.Millisecond,
-		resendCount:       3,
+		heartbeatInterval: 5 * time.Second,
+		resendInterval:    5 * time.Second,
+		resendCount:       12,
 		statsd:            statsd,
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
 	go func() { r.run(ctx); close(done) }()
-	t.Cleanup(func() { cancel(); <-done })
-	return statsd
+	return statsd, func() { cancel(); <-done }
 }
 
 func gaugeCalls(statsd *teststatsd.Client) []teststatsd.MetricsArgs {
@@ -57,39 +60,61 @@ func gaugeCalls(statsd *teststatsd.Client) []teststatsd.MetricsArgs {
 	return nil
 }
 
-func TestOfflineReporter(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "trace_agent_heartbeat")
-	previous := time.Now().Add(-30 * time.Second).Unix()
-	require.NoError(t, os.WriteFile(path, []byte(strconv.FormatInt(previous, 10)), 0600))
-
-	statsd := runOfflineReporter(t, path)
-
-	// Sent once, then resendCount more times, with the same value.
-	require.Eventually(t, func() bool { return len(gaugeCalls(statsd)) == 4 }, 5*time.Second, time.Millisecond)
-	time.Sleep(20 * time.Millisecond)
-	calls := gaugeCalls(statsd)
-	require.Len(t, calls, 4, "no send after the window")
-	assert.InDelta(t, 30, calls[0].Value, 2)
-	for _, c := range calls {
-		assert.Equal(t, calls[0].Value, c.Value)
-	}
-
-	// The heartbeat now holds this run's time.
+func readHeartbeatFile(t *testing.T, path string) time.Time {
 	data, err := os.ReadFile(path)
 	require.NoError(t, err)
-	ts, err := strconv.ParseInt(string(data), 10, 64)
+	secs, err := strconv.ParseInt(string(data), 10, 64)
 	require.NoError(t, err)
-	assert.Greater(t, ts, previous)
+	return time.Unix(secs, 0)
+}
+
+func TestOfflineReporter(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "trace_agent_heartbeat")
+	synctest.Test(t, func(t *testing.T) {
+		start := time.Now()
+		previous := start.Add(-30 * time.Second)
+		require.NoError(t, os.WriteFile(path, []byte(strconv.FormatInt(previous.Unix(), 10)), 0600))
+
+		statsd, stop := startOfflineReporter(path)
+		synctest.Wait()
+		require.Len(t, gaugeCalls(statsd), 1, "sent right away")
+		assert.Equal(t, 30.0, gaugeCalls(statsd)[0].Value)
+		assert.Equal(t, start, readHeartbeatFile(t, path), "heartbeat written right away")
+
+		// The heartbeat is refreshed every interval.
+		time.Sleep(5 * time.Second)
+		synctest.Wait()
+		assert.Equal(t, start.Add(5*time.Second), readHeartbeatFile(t, path))
+
+		// 12 re-sends over the next minute, all with the first value, then none.
+		time.Sleep(2 * time.Minute)
+		synctest.Wait()
+		calls := gaugeCalls(statsd)
+		require.Len(t, calls, 13)
+		for _, c := range calls {
+			assert.Equal(t, 30.0, c.Value)
+		}
+		assert.Equal(t, start.Add(125*time.Second), readHeartbeatFile(t, path))
+
+		// After stop, the heartbeat is no longer written.
+		stop()
+		stoppedAt := readHeartbeatFile(t, path)
+		time.Sleep(time.Minute)
+		synctest.Wait()
+		assert.Equal(t, stoppedAt, readHeartbeatFile(t, path))
+	})
 }
 
 func TestOfflineReporterFirstRun(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "trace_agent_heartbeat")
+	synctest.Test(t, func(t *testing.T) {
+		statsd, stop := startOfflineReporter(path)
+		defer stop()
+		synctest.Wait()
+		assert.Equal(t, time.Now(), readHeartbeatFile(t, path), "heartbeat written")
 
-	statsd := runOfflineReporter(t, path)
-
-	require.Eventually(t, func() bool {
-		_, err := os.Stat(path)
-		return err == nil
-	}, 5*time.Second, time.Millisecond, "heartbeat written")
-	assert.Empty(t, gaugeCalls(statsd), "nothing to report on the first run")
+		time.Sleep(2 * time.Minute)
+		synctest.Wait()
+		assert.Empty(t, gaugeCalls(statsd), "nothing to report on the first run")
+	})
 }
