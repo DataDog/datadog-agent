@@ -484,6 +484,7 @@ func TestPersistenceRoundTrip(t *testing.T) {
 	require.NoError(t, h1.start(context.Background()))
 	require.NoError(t, h1.ReportIssue(&healthplatformpayload.Issue{
 		Id: "t:id", IssueName: "t", IssueType: "custom_type", Category: "configuration", Title: "Test Issue", Source: "test-src",
+		Severity: healthplatformpayload.IssueSeverity_ISSUE_SEVERITY_HIGH,
 	}))
 	// stop applies the queued report and saves it.
 	require.NoError(t, h1.stop(context.Background()))
@@ -504,6 +505,10 @@ func TestPersistenceRoundTrip(t *testing.T) {
 	assert.Equal(t, "configuration", persisted.Category)
 	assert.Equal(t, firstSeen, persisted.FirstSeen)
 	assert.Equal(t, IssueStateActive, persisted.State)
+	// Severity survives too, so the restored issue counts under it before its check reports it again.
+	high := healthplatformpayload.IssueSeverity_ISSUE_SEVERITY_HIGH.String()
+	assert.Equal(t, high, persisted.Severity, "severity must survive persistence round-trip")
+	assert.Equal(t, 1.0, h2.metrics.activeIssues.WithValues("custom_type", high).Get())
 
 	// Re-reporting the same issue picks up the persisted firstSeen.
 	require.NoError(t, h2.ReportIssue(&healthplatformpayload.Issue{
