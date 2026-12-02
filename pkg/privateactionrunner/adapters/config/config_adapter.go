@@ -48,26 +48,27 @@ type Config struct {
 	DatadogSite string
 
 	// the following are constants with default values. They are part of the config struct to allow for the ability to be overwritten in the YAML config file if needed
-	MaxBackoff                 time.Duration
-	MinBackoff                 time.Duration
-	MaxAttempts                int32
-	WaitBeforeRetry            time.Duration
-	LoopInterval               time.Duration
-	OpmsRequestTimeout         int32
-	RunnerPoolSize             int32
-	HealthCheckInterval        int32
-	HttpServerReadTimeout      int32
-	HttpServerWriteTimeout     int32
-	HTTPTimeout                time.Duration
-	TaskTimeoutSeconds         *int32
-	RunnerAccessTokenHeader    string
-	RunnerAccessTokenIdHeader  string
-	Port                       int32
-	JWTRefreshInterval         time.Duration
-	HealthCheckEndpoint        string
-	HeartbeatInterval          time.Duration
-	EnableProfiling            bool
-	DisableCredentialTemplates bool
+	MaxBackoff                  time.Duration
+	MinBackoff                  time.Duration
+	MaxAttempts                 int32
+	WaitBeforeRetry             time.Duration
+	LoopInterval                time.Duration
+	OpmsRequestTimeout          int32
+	RunnerPoolSize              int32
+	HealthCheckInterval         int32
+	HttpServerReadTimeout       int32
+	HttpServerWriteTimeout      int32
+	HTTPTimeout                 time.Duration
+	TaskTimeoutSeconds          *int32
+	DefaultActionTimeoutSeconds int32
+	RunnerAccessTokenHeader     string
+	RunnerAccessTokenIdHeader   string
+	Port                        int32
+	JWTRefreshInterval          time.Duration
+	HealthCheckEndpoint         string
+	HeartbeatInterval           time.Duration
+	EnableProfiling             bool
+	DisableCredentialTemplates  bool
 
 	Version string
 

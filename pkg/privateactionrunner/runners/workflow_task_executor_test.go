@@ -8,8 +8,11 @@ package runners
 import (
 	"context"
 	"errors"
+	"fmt"
 	"math"
+	"net/http"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/DataDog/datadog-go/v5/statsd"
@@ -17,9 +20,12 @@ import (
 	"github.com/stretchr/testify/require"
 	"k8s.io/apimachinery/pkg/util/sets"
 
+	ipc "github.com/DataDog/datadog-agent/comp/core/ipc/def"
 	"github.com/DataDog/datadog-agent/pkg/privateactionrunner/adapters/config"
 	log "github.com/DataDog/datadog-agent/pkg/privateactionrunner/adapters/logging"
 	privatebundles "github.com/DataDog/datadog-agent/pkg/privateactionrunner/bundles"
+	networkdevices "github.com/DataDog/datadog-agent/pkg/privateactionrunner/bundles/remoteaction/networkdevices"
+	"github.com/DataDog/datadog-agent/pkg/privateactionrunner/libs/encryptioncontext"
 	"github.com/DataDog/datadog-agent/pkg/privateactionrunner/libs/privateconnection"
 	"github.com/DataDog/datadog-agent/pkg/privateactionrunner/observability"
 	"github.com/DataDog/datadog-agent/pkg/privateactionrunner/opms"
@@ -513,7 +519,7 @@ func TestWorkflowTaskExecutorExecutionReporting(t *testing.T) {
 	require.Equal(t, "1.2.3", logger.entries[1]["package_version"])
 }
 
-func TestWorkflowTaskExecutorRunPreparedUsesConfiguredTimeout(t *testing.T) {
+func TestWorkflowTaskExecutorRunPreparedUsesDefaultTimeoutCappedByConfig(t *testing.T) {
 	const (
 		bundleID   = "test-bundle"
 		actionName = "test-action"
@@ -521,11 +527,12 @@ func TestWorkflowTaskExecutorRunPreparedUsesConfiguredTimeout(t *testing.T) {
 	int32Ptr := func(v int32) *int32 { return &v }
 
 	tests := []struct {
-		name          string
-		configTimeout *int32
-		taskTimeout   interface{}
-		wantTimeout   time.Duration
-		wantDeadline  bool
+		name           string
+		configTimeout  *int32
+		defaultTimeout int32
+		taskTimeout    interface{}
+		wantTimeout    time.Duration
+		wantDeadline   bool
 	}{
 		{name: "task timeout above config is capped", configTimeout: int32Ptr(60), taskTimeout: float64(86400), wantTimeout: 60 * time.Second, wantDeadline: true},
 		{name: "task timeout at int32 max is capped", configTimeout: int32Ptr(60), taskTimeout: float64(math.MaxInt32), wantTimeout: 60 * time.Second, wantDeadline: true},
@@ -537,6 +544,13 @@ func TestWorkflowTaskExecutorRunPreparedUsesConfiguredTimeout(t *testing.T) {
 		{name: "negative config adds no deadline", configTimeout: int32Ptr(-1), taskTimeout: float64(120)},
 		{name: "zero config adds no deadline", configTimeout: int32Ptr(0), taskTimeout: float64(120)},
 		{name: "unset config and task timeout has no deadline"},
+		{name: "higher ceiling preserves default", configTimeout: int32Ptr(900), defaultTimeout: 60, wantTimeout: time.Minute, wantDeadline: true},
+		{name: "lower ceiling caps default", configTimeout: int32Ptr(30), defaultTimeout: 60, wantTimeout: 30 * time.Second, wantDeadline: true},
+		{name: "configured default applies", configTimeout: int32Ptr(900), defaultTimeout: 120, wantTimeout: 2 * time.Minute, wantDeadline: true},
+		{name: "input cannot extend default", configTimeout: int32Ptr(900), defaultTimeout: 60, taskTimeout: float64(900), wantTimeout: time.Minute, wantDeadline: true},
+		{name: "unset ceiling disables default", defaultTimeout: 60},
+		{name: "zero ceiling disables default", configTimeout: int32Ptr(0), defaultTimeout: 60},
+		{name: "negative ceiling disables default", configTimeout: int32Ptr(-1), defaultTimeout: 60},
 	}
 
 	for _, tc := range tests {
@@ -551,9 +565,10 @@ func TestWorkflowTaskExecutorRunPreparedUsesConfiguredTimeout(t *testing.T) {
 					bundleID: &fakeBundle{action: action},
 				}},
 				config: &config.Config{
-					ActionsAllowlist:   map[string]sets.Set[string]{bundleID: sets.New(actionName)},
-					MetricsClient:      &statsd.NoOpClient{},
-					TaskTimeoutSeconds: tc.configTimeout,
+					ActionsAllowlist:            map[string]sets.Set[string]{bundleID: sets.New(actionName)},
+					MetricsClient:               &statsd.NoOpClient{},
+					TaskTimeoutSeconds:          tc.configTimeout,
+					DefaultActionTimeoutSeconds: tc.defaultTimeout,
 				},
 			}
 			task := newWorkflowTask("task-id", bundleID, actionName, "job-id")
@@ -573,6 +588,80 @@ func TestWorkflowTaskExecutorRunPreparedUsesConfiguredTimeout(t *testing.T) {
 				assert.False(t, deadline.Before(before.Add(tc.wantTimeout)), "deadline %v earlier than expected", deadline)
 				assert.False(t, deadline.After(after.Add(tc.wantTimeout)), "deadline %v later than expected", deadline)
 			}
+		})
+	}
+}
+
+type timeoutIPCClient struct {
+	ipc.HTTPClient
+}
+
+func (timeoutIPCClient) Do(req *http.Request, _ ...ipc.RequestOption) ([]byte, error) {
+	<-req.Context().Done()
+	return nil, req.Context().Err()
+}
+
+func TestWorkflowTaskExecutorConnectivityCheckTimeout(t *testing.T) {
+	const bundleID = "com.datadoghq.remoteaction.networkdevices"
+	int32Ptr := func(v int32) *int32 { return &v }
+	for _, tc := range []struct {
+		name          string
+		ceiling       *int32
+		inputTimeout  int
+		parentTimeout time.Duration
+		want          time.Duration
+	}{
+		{name: "connectivity default replaces ordinary default", ceiling: int32Ptr(900), want: 600 * time.Second},
+		{name: "shipped ceiling allows connectivity default", ceiling: int32Ptr(600), want: 600 * time.Second},
+		{name: "lower operator ceiling caps connectivity default", ceiling: int32Ptr(60), want: time.Minute},
+		{name: "input cannot extend operator ceiling", ceiling: int32Ptr(300), inputTimeout: 900, want: 300 * time.Second},
+		{name: "input cannot extend connectivity default", ceiling: int32Ptr(900), inputTimeout: 1200, want: 600 * time.Second},
+		{name: "input can shorten timeout", ceiling: int32Ptr(900), inputTimeout: 5, want: 5 * time.Second},
+		{name: "unset ceiling disables custom timeout", parentTimeout: 20 * time.Minute, want: 20 * time.Minute},
+		{name: "zero ceiling disables custom timeout", ceiling: int32Ptr(0), parentTimeout: 20 * time.Minute, want: 20 * time.Minute},
+		{name: "negative ceiling disables custom timeout", ceiling: int32Ptr(-1), parentTimeout: 20 * time.Minute, want: 20 * time.Minute},
+		{name: "zero ceiling preserves handler input timeout", ceiling: int32Ptr(0), inputTimeout: 900, parentTimeout: 20 * time.Minute, want: 15 * time.Minute},
+		{name: "parent deadline cannot be extended", ceiling: int32Ptr(900), parentTimeout: 30 * time.Second, want: 30 * time.Second},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				executor := &WorkflowTaskExecutor{
+					registry: &privatebundles.Registry{Bundles: map[string]types.Bundle{
+						bundleID: networkdevices.NewNetworkDevices(encryptioncontext.NewStore(), timeoutIPCClient{}),
+					}},
+					config: &config.Config{
+						ActionsAllowlist:            map[string]sets.Set[string]{bundleID: sets.New("connectivityCheck")},
+						MetricsClient:               &statsd.NoOpClient{},
+						DefaultActionTimeoutSeconds: 60,
+						TaskTimeoutSeconds:          tc.ceiling,
+					},
+				}
+				task := newWorkflowTask("task-id", bundleID, "connectivityCheck", "job-id")
+				task.Data.Attributes.Inputs = map[string]interface{}{
+					"targetIPs": []string{"127.0.0.1"},
+					"checks":    []string{"ping"},
+				}
+				if tc.inputTimeout != 0 {
+					task.Data.Attributes.Inputs["timeout"] = tc.inputTimeout
+				}
+				ctx := context.Background()
+				if tc.parentTimeout > 0 {
+					var cancel context.CancelFunc
+					ctx, cancel = context.WithTimeout(ctx, tc.parentTimeout)
+					defer cancel()
+				}
+				start := time.Now()
+				_, err := executor.RunPrepared(ctx, &PreparedWorkflowTask{Task: task})
+				require.Error(t, err)
+				require.Equal(t, tc.want, time.Since(start))
+				if tc.ceiling == nil || *tc.ceiling <= 0 {
+					require.ErrorContains(t, err, context.DeadlineExceeded.Error())
+					require.NotContains(t, err.Error(), "timeout of 0 seconds")
+				}
+				if tc.inputTimeout == 0 && tc.parentTimeout == 0 {
+					require.ErrorContains(t, err, fmt.Sprintf("task execution exceeded timeout of %d seconds", int(tc.want.Seconds())))
+				}
+			})
 		})
 	}
 }

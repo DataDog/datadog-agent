@@ -73,6 +73,10 @@ func FromDDConfig(config config.Component, metricsClient statsd.ClientInterface)
 	if v := config.GetInt32(par.TaskTimeoutSeconds); v != 0 {
 		taskTimeoutSeconds = &v
 	}
+	defaultActionTimeoutSeconds := config.GetInt32(par.DefaultActionTimeoutSeconds)
+	if defaultActionTimeoutSeconds <= 0 {
+		return nil, fmt.Errorf("%s must be positive", par.DefaultActionTimeoutSeconds)
+	}
 
 	httpTimeout := defaultHTTPClientTimeout
 	if v := config.GetInt32(par.HTTPTimeoutSeconds); v != 0 {
@@ -95,6 +99,7 @@ func FromDDConfig(config config.Component, metricsClient statsd.ClientInterface)
 		HttpServerWriteTimeout:             defaultHTTPServerWriteTimeout,
 		HTTPTimeout:                        httpTimeout,
 		TaskTimeoutSeconds:                 taskTimeoutSeconds,
+		DefaultActionTimeoutSeconds:        defaultActionTimeoutSeconds,
 		RunnerAccessTokenHeader:            runnerAccessTokenHeader,
 		RunnerAccessTokenIdHeader:          runnerAccessTokenIDHeader,
 		Port:                               defaultPort,

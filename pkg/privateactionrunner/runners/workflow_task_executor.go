@@ -142,13 +142,27 @@ func (e *WorkflowTaskExecutor) RunPrepared(
 	preparedTask *PreparedWorkflowTask,
 ) (interface{}, error) {
 	logger := log.FromContext(ctx)
-	timeoutSeconds := e.config.TaskTimeoutSeconds
+	action, err := e.getAllowedAction(preparedTask.Task)
+	if err != nil {
+		return nil, err
+	}
+	timeoutSeconds := e.config.DefaultActionTimeoutSeconds
+	if action, ok := action.(types.ActionWithCustomTimeout); ok {
+		if actionTimeout := action.CustomTimeoutSeconds(); actionTimeout > 0 {
+			timeoutSeconds = actionTimeout
+		}
+	}
+	if ceiling := e.config.TaskTimeoutSeconds; ceiling == nil || *ceiling <= 0 {
+		timeoutSeconds = 0
+	} else if timeoutSeconds <= 0 || *ceiling < timeoutSeconds {
+		timeoutSeconds = *ceiling
+	}
 
-	timeoutCtx, timeoutCancel := util.CreateTimeoutContext(ctx, timeoutSeconds)
+	timeoutCtx, timeoutCancel := util.CreateTimeoutContext(ctx, &timeoutSeconds)
 	defer timeoutCancel()
 
 	output, err := e.RunTask(timeoutCtx, preparedTask)
-	if isTimeout, timeoutErr := util.HandleTimeoutError(timeoutCtx, err, timeoutSeconds, logger); isTimeout {
+	if isTimeout, timeoutErr := util.HandleTimeoutError(timeoutCtx, err, &timeoutSeconds, logger); isTimeout {
 		return nil, timeoutErr
 	}
 	return output, err
