@@ -20,8 +20,7 @@ import (
 )
 
 // offlineDurationMetric is how long trace intake was down across a restart:
-// from the last heartbeat of the previous run until the receivers have
-// started again.
+// from the last heartbeat of the previous run until the receiver serves again.
 const offlineDurationMetric = "datadog.trace_agent.offline_duration_seconds"
 
 // offlineReporter is the trace agent's counterpart of comp/offlinereporter,
@@ -61,9 +60,9 @@ func newOfflineReporter(statsd ddgostatsd.ClientInterface) *offlineReporter {
 	}
 }
 
-// run is called once the trace agent has started its receivers. It sends the
-// time since the previous run's last heartbeat, if any, then keeps the
-// heartbeat file current until ctx is done.
+// run is called once the receiver serves. It sends the time since the
+// previous run's last heartbeat, if any, then keeps the heartbeat file
+// current until ctx is done.
 func (r *offlineReporter) run(ctx context.Context) {
 	previous, hasPrevious := r.readHeartbeat()
 	r.writeHeartbeat()
@@ -75,6 +74,8 @@ func (r *offlineReporter) run(ctx context.Context) {
 	remaining := 0
 	var offline float64
 	if hasPrevious {
+		// Measured once, now that the trace agent is back. The re-sends below
+		// reuse this value, so time spent waiting for DogStatsD isn't counted.
 		offline = time.Since(previous).Seconds()
 		log.Infof("Trace agent was offline for %.0fs since its previous run", offline)
 		r.send(offline)

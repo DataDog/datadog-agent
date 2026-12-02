@@ -161,6 +161,19 @@ func NewAgent(deps dependencies) (traceagent.Component, error) {
 		return deps.Secrets != nil && deps.Secrets.IsValueFromSecret(apiKey)
 	}
 
+	// Started by the receiver once it serves. otel-agent and host-profiler
+	// embed this component with the receiver disabled, so they never report
+	// or touch the trace agent's heartbeat.
+	if r := newOfflineReporter(statsdCl); r != nil {
+		tracecfg.OnReceiverServing = func() {
+			c.wg.Add(1)
+			go func() {
+				defer c.wg.Done()
+				r.run(ctx)
+			}()
+		}
+	}
+
 	c.Agent = pkgagent.NewAgent(
 		ctx,
 		tracecfg,
@@ -171,18 +184,6 @@ func NewAgent(deps dependencies) (traceagent.Component, error) {
 	c.Agent.TracerPayloadModifier = deps.TracerPayloadModifier
 	if m, ok := deps.TracerPayloadModifier.(pkgagent.TracerPayloadModifierV1); ok {
 		c.Agent.TracerPayloadModifierV1 = m
-	}
-
-	// otel-agent and host-profiler embed this component with the receiver
-	// disabled; they must not report or touch the trace agent's heartbeat.
-	if r := newOfflineReporter(statsdCl); r != nil && tracecfg.ReceiverEnabled {
-		c.Agent.OnStarted = func() {
-			c.wg.Add(1)
-			go func() {
-				defer c.wg.Done()
-				r.run(ctx)
-			}()
-		}
 	}
 
 	c.config.OnUpdateAPIKey(c.UpdateAPIKey)

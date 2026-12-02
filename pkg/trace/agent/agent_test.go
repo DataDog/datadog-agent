@@ -11,7 +11,6 @@ import (
 	"errors"
 	"io"
 	"math"
-	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -202,40 +201,6 @@ func TestFormatTrace(t *testing.T) {
 	assert.NotEqual("Non-parsable SQL query", result.Meta["db.statement"])
 	assert.NotContains(result.Meta["db.statement"], "42")
 	assert.Contains(result.Meta["db.statement"], "SELECT name FROM people WHERE age = ?")
-}
-
-// TestOnStarted verifies Run calls OnStarted once the receiver accepts traces.
-func TestOnStarted(t *testing.T) {
-	cfg := config.New()
-	cfg.Endpoints[0].APIKey = "test"
-	cfg.ReceiverPort = 0
-	cfg.ReceiverSocket = t.TempDir() + "/trace-agent-test.sock"
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-	agnt := NewTestAgent(ctx, cfg, telemetry.NewNoopCollector())
-
-	started := make(chan error, 1)
-	agnt.OnStarted = func() {
-		conn, err := net.Dial("unix", cfg.ReceiverSocket)
-		if err == nil {
-			conn.Close()
-		}
-		started <- err
-	}
-	done := make(chan struct{})
-	go func() {
-		agnt.Run()
-		close(done)
-	}()
-
-	select {
-	case err := <-started:
-		assert.NoError(t, err, "the receiver accepts connections when OnStarted runs")
-	case <-time.After(10 * time.Second):
-		t.Fatal("OnStarted was not called")
-	}
-	cancel()
-	<-done
 }
 
 func TestStopWaits(t *testing.T) {

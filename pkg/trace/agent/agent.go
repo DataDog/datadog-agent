@@ -133,10 +133,6 @@ type Agent struct {
 	Statsd                statsd.ClientInterface
 	Timing                timing.Reporter
 
-	// OnStarted, if set, is called by Run once the receivers and the other
-	// sub-routines have started. It must not block.
-	OnStarted func()
-
 	// obfuscator is used to obfuscate sensitive data from various span
 	// tags based on their type. It is lazy initialized with obfuscatorConf in obfuscate.go
 	obfuscator     *obfuscate.Obfuscator
@@ -283,9 +279,6 @@ func (a *Agent) Run() {
 		a.DebugServer,
 	} {
 		starter.Start()
-	}
-	if a.OnStarted != nil {
-		a.OnStarted()
 	}
 
 	go a.StatsWriter.Run()
