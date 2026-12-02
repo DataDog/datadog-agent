@@ -118,7 +118,6 @@ dd_agent_go_test(
         "//pkg/collector/corechecks/agentprofiling",
         "//pkg/config/env",
         "//pkg/config/mock",
-        "//pkg/config/model",
         "//pkg/config/setup/constants",
         "//pkg/util/clusteragent",
         "//pkg/util/common",

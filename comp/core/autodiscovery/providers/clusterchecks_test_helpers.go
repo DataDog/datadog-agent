@@ -9,15 +9,12 @@ package providers
 
 import (
 	"context"
-	"testing"
+
+	"github.com/DataDog/datadog-agent/pkg/util/clusteragent"
 )
 
-// SetClusterChecksHeartbeatContext makes the cluster checks providers created until the end of the test send their
-// extra heartbeats until ctx is done, rather than for the lifetime of the process.
-func SetClusterChecksHeartbeatContext(ctx context.Context, t testing.TB) {
-	previous := heartbeatContext
-	heartbeatContext = func() context.Context { return ctx }
-	t.Cleanup(func() {
-		heartbeatContext = previous
-	})
+// NewClusterChecksConfigProviderForTest returns a cluster checks provider for the node agent nodeName, which gets its
+// Cluster Agent client from getClient and sends its extra heartbeats until heartbeatCtx is done
+func NewClusterChecksConfigProviderForTest(heartbeatCtx context.Context, nodeName string, getClient func() (clusteragent.DCAClientInterface, error)) *ClusterChecksConfigProvider {
+	return newClusterChecksConfigProvider(heartbeatCtx, nodeName, getClient, nil)
 }

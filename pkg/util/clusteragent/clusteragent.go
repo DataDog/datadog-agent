@@ -48,8 +48,6 @@ const (
 
 var globalClusterAgentClient *DCAClient
 
-var newTransport = defaultTransport
-
 // defaultTransport is a copy of http.DefaultTransport with adapted settings
 func defaultTransport(tlsConfig *tls.Config) http.RoundTripper {
 	return &http.Transport{
@@ -132,6 +130,7 @@ type DCAClientInterface interface {
 type DCAClient struct {
 	// used to setup the DCAClient
 	initRetry retry.Retrier
+	transport http.RoundTripper
 
 	clusterAgentAPIEndpoint       string // ${SCHEME}://${clusterAgentHost}:${PORT}
 	clusterAgentAPIRequestHeaders http.Header
@@ -155,20 +154,25 @@ func resetGlobalClusterAgentClient() {
 // GetClusterAgentClient returns or init the DCAClient
 func GetClusterAgentClient() (*DCAClient, error) {
 	if globalClusterAgentClient == nil {
-		globalClusterAgentClient = &DCAClient{}
-		globalClusterAgentClient.initRetry.SetupRetrier(&retry.Config{ //nolint:errcheck
-			Name:              "clusterAgentClient",
-			AttemptMethod:     globalClusterAgentClient.init,
-			Strategy:          retry.Backoff,
-			InitialRetryDelay: 1 * time.Second,
-			MaxRetryDelay:     5 * time.Minute,
-		})
+		globalClusterAgentClient = newDCAClient(nil)
 	}
 	if err := globalClusterAgentClient.initRetry.TriggerRetry(); err != nil {
 		log.Debugf("Cluster Agent init error: %v", err)
 		return nil, err
 	}
 	return globalClusterAgentClient, nil
+}
+
+func newDCAClient(transport http.RoundTripper) *DCAClient {
+	c := &DCAClient{transport: transport}
+	c.initRetry.SetupRetrier(&retry.Config{ //nolint:errcheck
+		Name:              "clusterAgentClient",
+		AttemptMethod:     c.init,
+		Strategy:          retry.Backoff,
+		InitialRetryDelay: 1 * time.Second,
+		MaxRetryDelay:     5 * time.Minute,
+	})
+	return c
 }
 
 func (c *DCAClient) init() error {
@@ -241,8 +245,12 @@ func (c *DCAClient) initHTTPClient() error {
 		return fmt.Errorf("failed to get cross-node client TLS config: %w", err)
 	}
 
+	transport := c.transport
+	if transport == nil {
+		transport = defaultTransport(tlsConfig)
+	}
 	clusterAgentAPIClient := &http.Client{
-		Transport: newTransport(tlsConfig),
+		Transport: transport,
 		Timeout:   10 * time.Second,
 	}
 

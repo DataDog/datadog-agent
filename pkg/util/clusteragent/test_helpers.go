@@ -7,21 +7,14 @@
 
 package clusteragent
 
-import (
-	"crypto/tls"
-	"net/http"
-	"testing"
-)
+import "net/http"
 
-// SetTransport makes the Cluster Agent client created until the end of the test reach the Cluster Agent with the given
-// transport, rather than the one built from the configuration. It resets the global client before and after the test,
-// so the client the test gets is built with the transport.
-func SetTransport(t testing.TB, transport http.RoundTripper) {
-	previous := newTransport
-	newTransport = func(*tls.Config) http.RoundTripper { return transport }
-	resetGlobalClusterAgentClient()
-	t.Cleanup(func() {
-		newTransport = previous
-		resetGlobalClusterAgentClient()
-	})
+// NewDCAClientWithTransport returns a Cluster Agent client, not the global one, that reaches the Cluster Agent with the
+// given transport
+func NewDCAClientWithTransport(transport http.RoundTripper) (*DCAClient, error) {
+	c := newDCAClient(transport)
+	if err := c.initRetry.TriggerRetry(); err != nil {
+		return nil, err
+	}
+	return c, nil
 }

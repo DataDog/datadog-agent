@@ -46,7 +46,6 @@ import (
 	pkgapiutil "github.com/DataDog/datadog-agent/pkg/api/util"
 	"github.com/DataDog/datadog-agent/pkg/clusteragent"
 	"github.com/DataDog/datadog-agent/pkg/clusteragent/clusterchecks"
-	"github.com/DataDog/datadog-agent/pkg/config/model"
 	"github.com/DataDog/datadog-agent/pkg/config/setup/constants"
 	dcaclient "github.com/DataDog/datadog-agent/pkg/util/clusteragent"
 	"github.com/DataDog/datadog-agent/pkg/util/common"
@@ -81,7 +80,8 @@ func TestClusterChecksDispatching(t *testing.T) {
 			nodeA := env.startNodeAgent("node-a")
 			nodeB := env.startNodeAgent("node-b")
 
-			env.waitForWarmup()
+			time.Sleep(env.warmup + env.pollInterval)
+			synctest.Wait()
 
 			a, b := nodeA.scheduled(), nodeB.scheduled()
 			assert.ElementsMatch(t, []string{"svc-1", "svc-2", "svc-3", "svc-4"}, append(a, b...), "every check must run on exactly one node agent")
@@ -100,7 +100,8 @@ func TestClusterChecksDispatching(t *testing.T) {
 			synctest.Wait()
 			assert.Empty(t, node.scheduled(), "checks must not be dispatched during the warmup")
 
-			env.waitForWarmup()
+			time.Sleep(env.warmup + env.pollInterval)
+			synctest.Wait()
 			assert.Equal(t, []string{"svc-1"}, node.scheduled())
 		})
 	})
@@ -110,7 +111,8 @@ func TestClusterChecksDispatching(t *testing.T) {
 			env := newDispatchingEnv(t, checkConfigs("svc-1", "svc-2", "svc-3", "svc-4"))
 			nodeA := env.startNodeAgent("node-a")
 			nodeB := env.startNodeAgent("node-b")
-			env.waitForWarmup()
+			time.Sleep(env.warmup + env.pollInterval)
+			synctest.Wait()
 			require.ElementsMatch(t, []string{"svc-1", "svc-2", "svc-3", "svc-4"}, append(nodeA.scheduled(), nodeB.scheduled()...))
 			require.Len(t, nodeB.scheduled(), 2)
 
@@ -153,7 +155,8 @@ func TestClusterChecksDispatching(t *testing.T) {
 			env := newDispatchingEnv(t, checkConfigs("svc-1", "svc-2"))
 			nodeA := env.startNodeAgent("node-a")
 			nodeB := env.startNodeAgent("node-b")
-			env.waitForWarmup()
+			time.Sleep(env.warmup + env.pollInterval)
+			synctest.Wait()
 			require.ElementsMatch(t, []string{"svc-1", "svc-2"}, append(nodeA.scheduled(), nodeB.scheduled()...))
 
 			env.source.set(checkConfigs("svc-2", "svc-3", "svc-4"))
@@ -189,14 +192,14 @@ type dispatchingEnv struct {
 	warmup         time.Duration
 	nodeExpiration time.Duration
 	pollInterval   time.Duration
+	transport      http.RoundTripper
 }
 
 func newDispatchingEnv(t *testing.T, configs []integration.Config) *dispatchingEnv {
 	// the mocks install their own configuration: create them before the one of the test
 	taggerComp := taggerfxmock.SetupFakeTagger(t)
 	filter := workloadfilterfxmock.SetupMockFilter(t)
-	// One configuration for the Cluster Agent and the node agents: it is global, and the process holds all of them. The
-	// settings of a node agent are set before it starts, see startNodeAgent.
+	// one configuration for the Cluster Agent and the node agents: it is global, and the process holds all of them
 	cfg := config.NewMockWithOverrides(t, map[string]interface{}{
 		"autoconfig_from_environment": false,
 		"secret_backend_skip_checks":  true,
@@ -304,43 +307,27 @@ func (e *dispatchingEnv) serveClusterAgentAPI() {
 
 	transport := listener.transport()
 	e.t.Cleanup(transport.CloseIdleConnections)
-	dcaclient.SetTransport(e.t, transport)
+	e.transport = transport
 }
 
 func (e *dispatchingEnv) startNodeAgent(nodeName string) *nodeAgent {
-	e.cfg.Set("extra_config_providers", []string{names.ClusterChecksRegisterName}, model.SourceAgentRuntime)
-	defer e.cfg.Set("extra_config_providers", []string{}, model.SourceAgentRuntime)
-	return e.runNodeAgent(nodeName)
+	return e.startNodeAgentWithPollInterval(nodeName, e.pollInterval)
 }
 
 func (e *dispatchingEnv) startNodeAgentWithPollInterval(nodeName string, pollInterval time.Duration) *nodeAgent {
-	e.cfg.Set("config_providers", []map[string]interface{}{
-		{"name": names.ClusterChecksRegisterName, "polling": true, "poll_interval": pollInterval.String()},
-	}, model.SourceAgentRuntime)
-	defer e.cfg.Set("config_providers", []map[string]interface{}{}, model.SourceAgentRuntime)
-	return e.runNodeAgent(nodeName)
-}
-
-func (e *dispatchingEnv) runNodeAgent(nodeName string) *nodeAgent {
-	// read when the node agent Autodiscovery creates its providers, in LoadAndRun
-	e.cfg.Set("clc_runner_id", nodeName, model.SourceAgentRuntime)
-
 	heartbeatCtx, stopHeartbeats := context.WithCancel(context.Background())
 	e.t.Cleanup(stopHeartbeats)
-	providers.SetClusterChecksHeartbeatContext(heartbeatCtx, e.t)
+	getClient := func() (dcaclient.DCAClientInterface, error) { return dcaclient.NewDCAClientWithTransport(e.transport) }
+	provider := providers.NewClusterChecksConfigProviderForTest(heartbeatCtx, nodeName, getClient)
 
 	ac, stopAutodiscovery := e.startAutodiscovery()
+	ac.AddConfigProvider(provider, true, pollInterval)
 	node := &nodeAgent{scheduler: newRecordingScheduler(), stopHeartbeats: stopHeartbeats, stopAutodiscovery: stopAutodiscovery}
 	ac.AddScheduler("check", node.scheduler, true)
 	ctx, cancel := context.WithCancel(context.Background())
 	e.t.Cleanup(cancel)
 	require.NoError(e.t, ac.LoadAndRun(ctx))
 	return node
-}
-
-func (e *dispatchingEnv) waitForWarmup() {
-	time.Sleep(e.warmup + e.pollInterval)
-	synctest.Wait()
 }
 
 func (e *dispatchingEnv) assertClusterAgentState(expected map[string][]string) {
