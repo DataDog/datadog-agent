@@ -566,7 +566,7 @@ func (cm *reconcilingConfigManager) clearTemplateResolutionFailure(tpl integrati
 		return
 	}
 	issueID := admisconfig.TemplateIssueID + ":" + tpl.Name + ":" + svc.GetServiceID() + ":" + tpl.Digest()
-	cm.healthPlatform.ResolveIssue(issueID)
+	_ = cm.healthPlatform.ResolveIssue(issueID)
 }
 
 // clearTemplateResolutionFailureByID clears a health issue using string identifiers.
@@ -576,7 +576,7 @@ func (cm *reconcilingConfigManager) clearTemplateResolutionFailureByID(tplName, 
 		return
 	}
 	issueID := admisconfig.TemplateIssueID + ":" + tplName + ":" + svcID + ":" + tplDigest
-	cm.healthPlatform.ResolveIssue(issueID)
+	_ = cm.healthPlatform.ResolveIssue(issueID)
 }
 
 func (cm *reconcilingConfigManager) addStaticConfigIndex(config integration.Config) {

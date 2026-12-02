@@ -124,3 +124,8 @@ lint_config_schema:
         compare_to: $COMPARE_TO_BRANCH
   script:
     - dda inv -- -e schema.lint
+
+lint_ast_grep:
+  extends: [.lint, .bazel:defs:cache:progressive]
+  script:
+    - dda inv -- -e linter.ast-grep

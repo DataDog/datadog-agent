@@ -27,8 +27,12 @@ import (
 	"github.com/pulumi/pulumi/sdk/v3/go/pulumi"
 )
 
+// defaultHostOS is the OS of a VM whose options set none, and the base that a host selected from the stack
+// config (applyHostSelection) starts from, so both always agree.
+var defaultHostOS = os.UbuntuDefault
+
 // NewVM creates an EC2 Instance and returns a Remote component.
-// Without any parameter it creates an Ubuntu VM on AMD64 architecture.
+// Without any parameter it creates a defaultHostOS (Ubuntu, AMD64) VM.
 func NewVM(e aws.Environment, name string, params ...VMOption) (*remote.Host, error) {
 	vmArgs, err := buildArgs(params...)
 	if err != nil {
@@ -288,7 +292,8 @@ func NewVM(e aws.Environment, name string, params ...VMOption) (*remote.Host, er
 
 func defaultVMArgs(e aws.Environment, vmArgs *vmArgs) error {
 	if vmArgs.osInfo == nil {
-		vmArgs.osInfo = &os.UbuntuDefault
+		osInfo := defaultHostOS
+		vmArgs.osInfo = &osInfo
 	}
 
 	if vmArgs.instanceProfile == "" {

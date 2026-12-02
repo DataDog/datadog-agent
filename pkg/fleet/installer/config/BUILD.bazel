@@ -142,12 +142,12 @@ dd_agent_go_test(
     ],
     embed = [":config"],
     deps = [
+        "//pkg/fleet/installer/paths",
         "@com_github_stretchr_testify//assert",
         "@com_github_stretchr_testify//require",
         "@in_yaml_go_yaml_v2//:yaml",
     ] + select({
         "@rules_go//go/platform:windows": [
-            "//pkg/fleet/installer/paths",
             "@com_github_microsoft_go_winio//:go-winio",
             "@org_golang_x_sys//windows",
         ],
