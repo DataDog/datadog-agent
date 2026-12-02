@@ -365,10 +365,6 @@ func TestAutoscalerController(t *testing.T) {
 		defer close(stop)
 		inf.Start(stop)
 
-		// runHPA only returns once its worker does, and the worker blocks in the queue's
-		// Get() until the queue is shut down (wait.Until only checks stop between two runs
-		// of the worker): shut the queue down ourselves.
-		defer hctrl.hpaQueue.ShutDown()
 		go hctrl.runHPA(stop)
 
 		hctrl.runControllerLoop(stop)
@@ -546,10 +542,6 @@ func TestAutoscalerControllerLegacyHPAVersions(t *testing.T) {
 					datadogclientmock.New(t).Comp,
 				)
 				require.NoError(t, err)
-				// runHPA only returns once its worker does, and the worker blocks in the queue's
-				// Get() until the queue is shut down (wait.Until only checks stop between two runs
-				// of the worker): shut the queue down ourselves.
-				defer hctrl.hpaQueue.ShutDown()
 				require.NoError(t, hctrl.enableHPA(client, informers.NewSharedInformerFactory(client, 0), dynamicInformerFactory))
 				hctrl.autoscalers = make(chan interface{}, 1)
 

@@ -277,15 +277,9 @@ func TestWPAController(t *testing.T) {
 		inf.WaitForCacheSync(stop)
 		inf.Start(stop)
 
-		// runWPA only returns once its worker does, and the worker blocks in the queue's
-		// Get() until the queue is shut down (wait.Until only checks stop between two runs
-		// of the worker): shut the queues down ourselves. The WPA queue is created by
-		// runWPA: wait for it.
-		defer func() {
-			hctrl.hpaQueue.ShutDown()
-			synctest.Wait()
-			hctrl.wpaQueue.ShutDown()
-		}()
+		// newFakeWPAController also creates an HPA queue, which runs background goroutines
+		// until it is shut down, although runWPA only shuts down the WPA queue.
+		t.Cleanup(hctrl.hpaQueue.ShutDown)
 		go hctrl.runWPA(stop, wpaClient, inf)
 
 		hctrl.runControllerLoop(stop)

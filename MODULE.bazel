@@ -75,7 +75,7 @@ archive_override(
     url = "https://github.com/bazel-contrib/supply-chain/releases/download/supply-chain-go-0.0.11/supply-chain-go-0.0.11.tar.gz",
 )
 
-bazel_dep(name = "apple_support", version = "2.12.0")  # provides --platforms=@apple_support//platforms:macos_x86_64
+bazel_dep(name = "apple_support", version = "2.13.0")  # provides --platforms=@apple_support//platforms:macos_x86_64
 bazel_dep(name = "bazel_features", version = "1.56.0")
 bazel_dep(name = "bazel_lib", version = "3.8.0")
 bazel_dep(name = "bazel_skylib", version = "1.9.2")
@@ -97,7 +97,7 @@ bazel_dep(name = "rules_m4", version = "0.3.bcr.1")
 bazel_dep(name = "rules_multitool", version = "1.11.1")
 bazel_dep(name = "rules_perl", version = "2.1.0")
 bazel_dep(name = "rules_pkg", version = "1.3.0")
-bazel_dep(name = "rules_python", version = "2.5.1")
+bazel_dep(name = "rules_python", version = "2.5.2")
 bazel_dep(name = "rules_rs", version = "0.1.3")
 bazel_dep(name = "rules_shell", version = "0.10.0")
 bazel_dep(name = "rules_wine", version = "0.1.3")
@@ -266,6 +266,7 @@ http_file(
 )
 
 multitool = use_extension("@rules_multitool//multitool:extension.bzl", "multitool")
+multitool.hub(lockfile = "//bazel:prebuilt_ast_grep.json")
 multitool.hub(lockfile = "//bazel:prebuilt_buildtools.json")
 multitool.hub(lockfile = "//bazel:prebuilt_jq.json")
 use_repo(multitool, "multitool")
@@ -311,8 +312,8 @@ use_repo(llvm_bpf_ext, "llvm_bpf_amd64", "llvm_bpf_arm64")
 register_toolchains("//bazel/toolchains/llvm_bpf:all")
 
 ## Linux kernel headers for eBPF prebuilt compilation
-## Registers three repos: host auto-detect + explicit x86_64 + explicit aarch64
-## for cross-compilation via --//bazel/rules/ebpf:target_arch=<arch>.
+## Registers three repos: host auto-detect + explicit x86_64 + explicit aarch64,
+## the latter two selected by the eBPF rules from the target platform.
 linux_headers_ext = use_extension("//bazel/toolchains/linux_headers:hermetic_linux_headers.bzl", "linux_headers_extension")
 linux_headers_ext.configure(
     arch_sha256s = {
