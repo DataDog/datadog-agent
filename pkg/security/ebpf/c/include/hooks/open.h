@@ -211,12 +211,17 @@ int hook_terminate_walk(ctx_t *ctx) {
 
 HOOK_ENTRY("do_dentry_open")
 int hook_do_dentry_open(ctx_t *ctx) {
+    struct file *file = (struct file *)CTX_PARM1(ctx);
+
     struct syscall_cache_t *syscall = peek_syscall(EVENT_EXEC);
     if (!syscall) {
+        // filesystems implementing atomic_open (NFS, FUSE, CIFS, ...) open the file through
+        // finish_open -> do_dentry_open without calling vfs_open
+        if (peek_syscall(EVENT_OPEN)) {
+            return handle_open(ctx, get_file_f_path_addr(file), 0);
+        }
         return 0;
     }
-
-    struct file *file = (struct file *)CTX_PARM1(ctx);
 
     u64 do_dentry_open_without_inode;
     LOAD_CONSTANT("do_dentry_open_without_inode", do_dentry_open_without_inode);
