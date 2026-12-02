@@ -534,7 +534,7 @@ func TestRetryLogic_ContainerStopped(t *testing.T) {
 		for _, id := range []string{"missing", "stopped", "running"} {
 			assert.NoError(t, scanner.Scan(&scanRequest{collectorName: collName, id: id, scanRequestType: sbom.ScanFilesystemType}))
 		}
-		res := receiveScanResult(t, resultCh, "scan")
+		res := <-resultCh
 		assert.Equal(t, errorResult.Error, res.Error)
 
 		// The retries end once the container stops.
@@ -571,7 +571,7 @@ func TestProcessScanAttachesImage(t *testing.T) {
 	imgMeta := &workloadmeta.ContainerImageMetadata{EntityID: workloadmeta.EntityID{Kind: workloadmeta.KindContainerImageMetadata, ID: "id"}}
 	scanner.processScan(context.Background(), &scanRequest{collectorName: "mock", id: "id"}, imgMeta, collector)
 
-	result := receiveScanResult(t, resultCh, "scan")
+	result := <-resultCh
 	assert.EqualError(t, result.Error, "scan error")
 	assert.Same(t, imgMeta, result.ImgMeta)
 }
@@ -626,7 +626,7 @@ func TestRetryChannelFull(t *testing.T) {
 		time.Sleep(sendTimeout + 50*time.Millisecond)
 
 		// Make sure we recover
-		res := receiveScanResult(t, resultCh, "scan")
+		res := <-resultCh
 		assert.Equal(t, expectedResult.Report, res.Report)
 
 		// Make sure we don't receive anything afterward
