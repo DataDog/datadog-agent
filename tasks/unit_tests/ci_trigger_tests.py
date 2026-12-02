@@ -165,10 +165,6 @@ class TestDdciClient(unittest.TestCase):
         self.assertTrue(manual.submission_pending)
         self.assertEqual(len(transport.calls), 3)
 
-    def test_unknown_env(self):
-        with self.assertRaises(ValueError):
-            DdciClient(env="dev", token_provider=lambda: "tok")
-
     def test_play_url(self):
         client, transport = client_with([(202, b"")])
         client.play("42", job("new-e2e-process", native_id="99"))

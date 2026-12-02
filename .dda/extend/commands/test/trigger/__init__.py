@@ -6,7 +6,6 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 import click
-from ci_trigger.ddci import DdciEnv
 from dda.cli.base import dynamic_command, pass_app
 
 if TYPE_CHECKING:
@@ -31,7 +30,6 @@ CONFIRM_THRESHOLD = 50
 @click.option("--dry-run", is_flag=True, help="Show what would be started, start nothing.")
 @click.option("--yes", "-y", is_flag=True, help=f"Do not ask for confirmation above {CONFIRM_THRESHOLD} jobs.")
 @click.option("--json", "as_json", is_flag=True, help="Print one JSON document on stdout; progress goes to stderr.")
-@click.option("--env", type=click.Choice([e.value for e in DdciEnv]), default=DdciEnv.PROD.value, hidden=True)
 @pass_app
 def cmd(
     app: Application,
@@ -42,7 +40,6 @@ def cmd(
     dry_run: bool,
     yes: bool,
     as_json: bool,
-    env: str,
 ) -> None:
     """
     Start selected manual jobs on the pull request's existing pipeline.
@@ -81,7 +78,7 @@ def cmd(
     if pr.state != "OPEN":
         app.display_warning(f"{pr.url} is {pr.state.lower()}.")
 
-    client = DdciClient(env=env)
+    client = DdciClient()
     try:
         with app.status(f"Finding the DDCI request of {pr.slug}#{pr.number} at {pr.head_sha[:10]}"):
             request = select_request(

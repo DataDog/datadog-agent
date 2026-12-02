@@ -14,24 +14,11 @@ import time
 import urllib.parse
 from collections.abc import Callable
 from dataclasses import dataclass, field
-from enum import StrEnum
 
 from ci_trigger.http import CiApiError, CiAuthError, Transport, ddtool_token, urllib_transport
 
-
-class DdciEnv(StrEnum):
-    PROD = "prod"
-    STAGING = "staging"
-
-    @property
-    def datacenter(self) -> str:
-        return "us1.ddbuild.io" if self is DdciEnv.PROD else "us1.ddbuild.staging.dog"
-
-    @property
-    def api_url(self) -> str:
-        return f"https://ddci-api.{self.datacenter}"
-
-
+DDCI_DATACENTER = "us1.ddbuild.io"
+DDCI_API_URL = f"https://ddci-api.{DDCI_DATACENTER}"
 DDCI_TOKEN_AUDIENCE = "rapid-devex-ci"
 API_PREFIX = "/internal/api/v2"
 
@@ -98,15 +85,13 @@ class ManualJobList:
 class DdciClient:
     def __init__(
         self,
-        env: DdciEnv | str = DdciEnv.PROD,
         token_provider: Callable[[], str] | None = None,
         transport: Transport = urllib_transport,
         timeout: float = 60.0,
     ):
-        self.env = DdciEnv(env)
-        self.base_url = self.env.api_url
+        self.base_url = DDCI_API_URL
         self._token_provider = token_provider or (
-            lambda: ddtool_token("token", DDCI_TOKEN_AUDIENCE, "--datacenter", self.env.datacenter)
+            lambda: ddtool_token("token", DDCI_TOKEN_AUDIENCE, "--datacenter", DDCI_DATACENTER)
         )
         self._token: str | None = None
         self._transport = transport
@@ -124,7 +109,7 @@ class DdciClient:
             case 401:
                 raise CiAuthError(
                     f"ddci-api rejected the ddtool token for {method} {path} (HTTP 401); try: "
-                    f"ddtool auth token {DDCI_TOKEN_AUDIENCE} --datacenter {self.env.datacenter}"
+                    f"ddtool auth token {DDCI_TOKEN_AUDIENCE} --datacenter {DDCI_DATACENTER}"
                 )
             case 403:
                 # Reading and playing are authorized separately (CIUX-1331): a valid token can list jobs, not play them.
