@@ -300,11 +300,15 @@ def lint_licenses(ctx):
 
 
 @task
-def generate_licenses(ctx, filename='LICENSE-3rdparty.csv', verbose=False):
+def generate_licenses(ctx, filename=None, verbose=False):
     """
     Generates the LICENSE-3rdparty.csv file and the compliance/LICENSE-3rdparty-names.txt
     manifest. Run this if `dda inv lint-licenses` fails.
     """
+    default_filename = 'LICENSE-3rdparty.csv'
+    if filename is None:
+        filename = default_filename
+
     new_licenses = get_licenses_list(ctx, filename)
 
     with open(filename, 'w') as f:
@@ -314,8 +318,10 @@ def generate_licenses(ctx, filename='LICENSE-3rdparty.csv', verbose=False):
                 print(license)
             f.write(f'{license}\n')
 
-    # The manifest must be regenerated from the CSV we just wrote.
-    bazel("run", "//compliance:write_third_party_license_names")
+    # The manifest must be regenerated from the CSV we just wrote,
+    # but only if we updated the canonical csv file.
+    if filename == default_filename:
+        bazel("run", "//compliance:write_third_party_license_names")
 
     print("licenses files generated")
 
