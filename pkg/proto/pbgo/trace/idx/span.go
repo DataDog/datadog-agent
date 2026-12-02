@@ -471,6 +471,7 @@ func UnmarshalStreamingString(bts []byte, strings *StringTable) (index uint32, o
 			err = fmt.Errorf("Streaming string referenced an unseen string index %d (string table length: %d)", index, strings.Len())
 			return
 		}
+		index = strings.resolveWire(index)
 	}
 	return
 }

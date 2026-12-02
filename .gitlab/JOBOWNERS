@@ -17,7 +17,6 @@ publish_fakeintake_pinned            @DataDog/agent-devx
 
 # Deps build
 build_clang_*                        @DataDog/ebpf-platform
-build_processed_btfhub_archive       @DataDog/ebpf-platform
 
 # Source test
 # Notifications are handled separately for more fine-grained control on go tests
@@ -246,7 +245,7 @@ new-e2e-ssi*                            @DataDog/injection-platform
 # --- Networking ---
 new-e2e-npm*                            @DataDog/cloud-network-monitoring
 new-e2e-netpath*                        @DataDog/network-path
-new-e2e-ndm-netflow*                    @DataDog/ndm-integrations
+new-e2e-ndm-netflow*                    @DataDog/network-device-monitoring-integrations
 new-e2e-ndm-snmp*                       @DataDog/network-device-monitoring-core
 new-e2e-ha-agent*                       @DataDog/network-device-monitoring-core
 # --- Pipelines (metrics / logs / traces) ---

@@ -139,6 +139,7 @@ dd_agent_go_test(
         "config_reader_test.go",
         "consul_test.go",
         "container_test.go",
+        "endpointschecks_test.go",
         "etcd_test.go",
         "file_test.go",
         "instrumentationchecks_test.go",
