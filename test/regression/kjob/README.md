@@ -18,7 +18,7 @@ KJob is the Kubernetes test service of the Single Machine Performance (SMP) team
    The pipeline builds the Node Agent image only when the PR changes Agent source or build files. Without this image, the with-build label makes `single_machine_performance-kjob-with-build` fail, and the comment tells why.
 2. The CI job sends all cases in this folder to KJob as one job.
 3. KJob runs each case 10 times. For each run, it makes a clean cluster, deploys the case, and waits until the workloads are ready.
-4. KJob then measures the containers for 60 seconds, and checks the memory bounds that the case declares.
+4. KJob then measures the containers for 5 minutes, and checks the memory bounds that the case declares.
 5. When all runs finish, the comment job of the label posts or updates the `K8s Regression Detector Results` comment on the PR. The comment shows which checks passed or failed, and it links to the logs and metrics of the runs.
 
 Without a label, the CI jobs do not run KJob and change nothing on the PR. The CI jobs never block a pipeline. A failed check or run shows in the comment, and the CI job still passes. The CI job fails when it cannot read the PR labels. It also fails when it cannot get a result, for example when the runs do not finish in time.

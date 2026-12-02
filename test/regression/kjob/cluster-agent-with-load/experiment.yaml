@@ -20,4 +20,4 @@ checks:
     description: Limit peak working-set memory of the Cluster Agent container.
     bounds:
       series: "target.memory.working_set_bytes{container:cluster-agent}"
-      upper_bound: "81 MiB"
+      upper_bound: "84 MiB"

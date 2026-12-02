@@ -24,7 +24,7 @@
     # The SMP CLI submits each directory under test/regression/kjob that has an experiment.yaml file.
     KJOB_DIRECTORY: test/regression/kjob
     KJOB_REPLICATES: "10"
-    KJOB_DURATION: 60s
+    KJOB_DURATION: 5m
     KJOB_COOLDOWN: 0s
     # Stop before the 2h job timeout, so that after_script and the artifact upload run.
     KJOB_WAIT_SECONDS: "6600"

@@ -16,10 +16,10 @@ Upper bounds on the peak working-set memory of each container:
 
 | Container | Upper bound |
 |---|---:|
-| `agent` (Node Agent) | 169 MiB |
-| `cluster-agent` (Cluster Agent) | 199 MiB |
+| `agent` (Node Agent) | 172 MiB |
+| `cluster-agent` (Cluster Agent) | 215 MiB |
 
-Each bound is the highest value from 10 CI replicates plus 10%, rounded to the nearest MiB.
+Each bound is the highest value from 100 replicates of 5 minutes, plus 10% and rounded to the nearest MiB.
 
 ## Special Considerations
 
