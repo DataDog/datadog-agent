@@ -14,10 +14,12 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"testing/synctest"
 	"time"
 
+	"github.com/spf13/afero"
 	"github.com/stretchr/testify/require"
 	"github.com/stretchr/testify/suite"
 	"go.uber.org/goleak"
@@ -919,8 +921,7 @@ func TestAdaptiveSamplerFileCheckpoint(t *testing.T) {
 		},
 	})
 	runTailer := func(start int) *Tailer {
-		fi, err := os.Stat(path)
-		require.NoError(t, err)
+		eofOpener := newEOFSignalingOpener()
 		info := status.NewInfoRegistry()
 		tailer := NewTailer(&TailerOptions{
 			OutputChan:    output,
@@ -929,13 +930,18 @@ func TestAdaptiveSamplerFileCheckpoint(t *testing.T) {
 			Info:          info,
 			Registry:      registry,
 			SleepDuration: 10 * time.Millisecond,
-			FileOpener:    opener.NewFileOpener(),
+			FileOpener:    eofOpener,
 		})
 		require.NoError(t, tailer.Start(int64(start), io.SeekStart))
-		require.Eventually(t, func() bool {
-			return tailer.lastReadOffset.Load() == fi.Size()
-		}, 5*time.Second, time.Millisecond)
-		tailer.Stop()
+		var stopOnce sync.Once
+		stop := func() { stopOnce.Do(tailer.Stop) }
+		defer stop()
+		select {
+		case <-eofOpener.eof:
+		case <-time.After(5 * time.Second):
+			t.Fatal("timed out waiting for tailer to reach EOF")
+		}
+		stop()
 		return tailer
 	}
 	identifier := NewFile(path, source, false).Identifier()
@@ -986,6 +992,50 @@ func TestAdaptiveSamplerFileCheckpoint(t *testing.T) {
 	runTailer(resume)
 	require.Len(t, output, 1)
 	require.Equal(t, strings.TrimSuffix(trailing, "\n"), string((<-output).GetContent()))
+}
+
+type eofSignalingOpener struct {
+	opener.FileOpener
+	eof  chan struct{}
+	once *sync.Once
+}
+
+func newEOFSignalingOpener() *eofSignalingOpener {
+	return &eofSignalingOpener{
+		FileOpener: opener.NewFileOpener(),
+		eof:        make(chan struct{}),
+		once:       &sync.Once{},
+	}
+}
+
+func (o *eofSignalingOpener) OpenLogFile(path string) (afero.File, error) {
+	f, err := o.FileOpener.OpenLogFile(path)
+	if err != nil {
+		return nil, err
+	}
+	return &eofSignalingFile{File: f, eof: o.eof, once: o.once}, nil
+}
+
+func (o *eofSignalingOpener) NoFollow() opener.FileOpener {
+	return &eofSignalingOpener{
+		FileOpener: o.FileOpener.NoFollow(),
+		eof:        o.eof,
+		once:       o.once,
+	}
+}
+
+type eofSignalingFile struct {
+	afero.File
+	eof  chan struct{}
+	once *sync.Once
+}
+
+func (f *eofSignalingFile) Read(p []byte) (int, error) {
+	n, err := f.File.Read(p)
+	if n == 0 && err == io.EOF {
+		f.once.Do(func() { close(f.eof) })
+	}
+	return n, err
 }
 
 type countingFileTags struct{ calls int }
