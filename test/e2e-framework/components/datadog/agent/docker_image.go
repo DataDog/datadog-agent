@@ -15,14 +15,14 @@ import (
 )
 
 const (
-	defaultAgentImageTag   = "latest"
-	defaultAgent6ImageTag  = "6"
-	defaultOTAgentImageTag = "nightly-full-main-jmx"
-	jmxSuffix              = "-jmx"
-	otelSuffix             = "-7-full"
-	otelFIPSSuffix         = "-7-fips-full"
-	fipsSuffix             = "-fips"
-	linuxOnlySuffix        = "-linux"
+	defaultAgentImageTag        = "latest"
+	defaultAgent6ImageTag       = "6"
+	defaultFullAgentDevImageTag = "nightly-full-main-jmx"
+	jmxSuffix                   = "-jmx"
+	fullFlavorSuffix            = "-7-full"
+	fullFlavorFIPSSuffix        = "-7-fips-full"
+	fipsSuffix                  = "-fips"
+	linuxOnlySuffix             = "-linux"
 )
 
 func defaultAgentImageRepo(e config.Env) string {
@@ -49,10 +49,11 @@ func defaultDevAgentImageRepo(e config.Env) string {
 	return e.InternalDockerhubMirror() + "/datadog/agent-dev"
 }
 
-// defaultOTelDevAgentImageRepo is the dev repository for the OTel image. When the environment has
-// no pull-through cache, it uses registry.datadoghq.com, which also publishes the nightly OTel tags,
+// defaultFullAgentDevImageRepo is the dev repository for the -full Agent flavor (the Agent with the
+// embedded DDOT collector). When the environment has no pull-through cache, it uses
+// registry.datadoghq.com, which also publishes the nightly -full tags,
 // instead of an anonymous Docker Hub pull, which Docker Hub rate-limits.
-func defaultOTelDevAgentImageRepo(e config.Env) string {
+func defaultFullAgentDevImageRepo(e config.Env) string {
 	if e.InternalDockerhubMirror() == dockerHubRegistry {
 		return "registry.datadoghq.com/agent-dev"
 	}
@@ -71,9 +72,9 @@ func DockerClusterAgentFullImagePath(e config.Env) string {
 	return dockerClusterAgentFullImagePath(e, "", "", false)
 }
 
-// DockerOTelAgentFullImagePath resolves the OTel ("full") variant of the node-agent
-// image using the standard environment settings.
-func DockerOTelAgentFullImagePath(e config.Env) string {
+// DockerFullAgentImagePath resolves the image of the -full Agent flavor (the Agent with the
+// embedded DDOT collector) using the standard environment settings.
+func DockerFullAgentImagePath(e config.Env) string {
 	return dockerAgentFullImagePath(e, "", "", true, false, false, false)
 }
 
@@ -82,16 +83,16 @@ func DockerOTelAgentFullImagePath(e config.Env) string {
 // the environment-level version > latest. That is, a caller asking for a specific
 // tag outranks anything derived from the environment.
 //
-// An explicit imageTag is used verbatim: otel/fips may still swap in the dev repository,
+// An explicit imageTag is used verbatim: fullFlavor/fips may still swap in the dev repository,
 // but no flag ever appends a suffix to it, so the caller owns the whole tag (including
 // "-fips" and "-jmx" when it wants a variant image). Those flags only drive the default
 // tag when imageTag is empty.
-func dockerAgentFullImagePath(e config.Env, repositoryPath, imageTag string, otel bool, fips bool, jmx bool, windowsImage bool) string {
+func dockerAgentFullImagePath(e config.Env, repositoryPath, imageTag string, fullFlavor bool, fips bool, jmx bool, windowsImage bool) string {
 	if e.AgentFullImagePath() != "" && imageTag == "" {
 		return e.AgentFullImagePath()
 	}
 
-	useOtel := otel
+	useFullFlavor := fullFlavor
 	useFIPS := fips || e.AgentFIPS()
 	useJMX := jmx
 	useLinuxOnly := e.AgentLinuxOnly() && !windowsImage
@@ -100,16 +101,16 @@ func dockerAgentFullImagePath(e config.Env, repositoryPath, imageTag string, ote
 	if e.PipelineID() != "" && e.CommitSHA() != "" && imageTag == "" {
 		tag := fmt.Sprintf("%s-%s", e.PipelineID(), e.CommitSHA())
 		switch {
-		case useOtel && useFIPS:
-			// OTel full images are already Linux-only and include JMX.
-			tag += otelFIPSSuffix
+		case useFullFlavor && useFIPS:
+			// -full images are already Linux-only and include JMX.
+			tag += fullFlavorFIPSSuffix
 		case useLinuxOnly && useFIPS && useJMX:
 			tag += fipsSuffix + linuxOnlySuffix + jmxSuffix
 		case useLinuxOnly && useFIPS:
 			tag += fipsSuffix + linuxOnlySuffix
-		case useOtel:
-			// OTel images (-7-full) are already Linux-only and have jmx
-			tag += otelSuffix
+		case useFullFlavor:
+			// -full images (-7-full) are already Linux-only and have jmx
+			tag += fullFlavorSuffix
 		case useFIPS && useJMX:
 			tag += fipsSuffix + jmxSuffix
 		case useFIPS:
@@ -129,18 +130,18 @@ func dockerAgentFullImagePath(e config.Env, repositoryPath, imageTag string, ote
 		return utils.BuildDockerImagePath(fmt.Sprintf("%s/agent-qa", e.InternalRegistry()), tag)
 	}
 
-	if useOtel {
+	if useFullFlavor {
 		if repositoryPath == "" {
 			// Only the default nightly tag is known to be on registry.datadoghq.com. An explicit tag
 			// keeps the previous repository, because registry.datadoghq.com may not have it.
 			if imageTag == "" {
-				repositoryPath = defaultOTelDevAgentImageRepo(e)
+				repositoryPath = defaultFullAgentDevImageRepo(e)
 			} else {
 				repositoryPath = defaultDevAgentImageRepo(e)
 			}
 		}
 		if imageTag == "" {
-			imageTag = defaultOTAgentImageTag
+			imageTag = defaultFullAgentDevImageTag
 		}
 
 		e.Ctx().Log.Info("The following image will be used in your test: "+fmt.Sprintf("%s:%s", repositoryPath, imageTag), nil)

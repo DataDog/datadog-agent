@@ -300,7 +300,7 @@ host in a component or scenario.
 | Accessor | Use for | AWS | GCP / Azure / local |
 |----------|---------|-----|---------------------|
 | `DatadogPublicRegistry()` | publicly released Datadog images (agent, cluster-agent, ddot-collector, operator, dogstatsd, fakeintake) | `<internal ECR>/ecr-public/datadog` | `registry.datadoghq.com` |
-| `InternalDockerhubMirror()` | anything published to Docker Hub, including the unstable `agent-dev` images behind the FIPS and OTel variants | `<internal ECR>/dockerhub` | `registry-1.docker.io` |
+| `InternalDockerhubMirror()` | anything published to Docker Hub, including the unstable `agent-dev` images behind the FIPS and `-full` (Agent with embedded DDOT collector) variants | `<internal ECR>/dockerhub` | `registry-1.docker.io` |
 
 On AWS both are pull-through cache prefixes, so the pull stays inside the account. The AWS
 value is per-environment (`resources/aws/environmentDefaults.go`) and overridable through
@@ -308,7 +308,7 @@ value is per-environment (`resources/aws/environmentDefaults.go`) and overridabl
 
 `components/datadog/agent/docker_image.go` owns the resolution order: an explicit image tag
 > `ddagent:fullImagePath` > pipeline + SHA (`<InternalRegistry()>/agent-qa:<id>-<sha>`) >
-the OTel/FIPS dev repository > the default repository above. Only the last branch is
+the `-full`/FIPS dev repository > the default repository above. Only the last branch is
 registry-dependent, so a test targeting a pipeline is unaffected by any of this.
 
 Two deliberate exceptions, commented where they occur:
