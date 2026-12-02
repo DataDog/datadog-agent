@@ -10,6 +10,8 @@ from unittest import mock
 # The library lives in the dda extension path, which is not importable from invoke tasks by default.
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / ".dda" / "extend" / "pythonpath"))
 
+from ci_trigger import comment as summary_comment  # noqa: E402
+from ci_trigger import pr as pr_module  # noqa: E402
 from ci_trigger.ddci import (  # noqa: E402
     DdciClient,
     DdciRequest,
@@ -899,6 +901,111 @@ class TestGroups(unittest.TestCase):
                 self.assertTrue(
                     any(glob_match(job, pattern) for job in tests), f"{GROUPS_PATH}: {name}: {pattern} matches nothing"
                 )
+
+
+def summary_run(by="alice", selections=("--team ebpf-platform",), started=1, actor="human"):
+    return summary_comment.Run(
+        at="2026-12-02 10:00 UTC", by=by, actor=actor, selections=list(selections), started=started
+    )
+
+
+def started_test(name, job_id="1", selected_by=("--team ebpf-platform",), by="alice"):
+    return summary_comment.StartedTest(
+        name=name,
+        url=summary_comment.job_url("DataDog/datadog-agent", job_id),
+        selected_by=list(selected_by),
+        by=by,
+    )
+
+
+class TestSummaryComment(unittest.TestCase):
+    def test_render_and_parse_round_trip(self):
+        summary = summary_comment.merge(
+            None,
+            commit="a" * 40,
+            pipeline_url="https://mosaic/pipeline",
+            run=summary_run(),
+            jobs=[started_test("kmt_run_sysprobe_tests_x64: [ubuntu_22.04, only_usm]", "7")],
+        )
+        body = summary_comment.render(summary, 61650)
+        self.assertTrue(body.startswith(summary_comment.MARKER))
+        self.assertIn("https://gitlab.ddbuild.io/DataDog/datadog-agent/-/jobs/7", body)
+        self.assertIn("dda test trigger --pr 61650", body)
+        self.assertNotIn("@alice", body)  # never notify anyone
+        parsed = summary_comment.parse(body)
+        self.assertEqual(parsed.commit, "a" * 40)
+        self.assertEqual(list(parsed.jobs), ["kmt_run_sysprobe_tests_x64: [ubuntu_22.04, only_usm]"])
+
+    def test_state_survives_html_comment_terminators(self):
+        summary = summary_comment.merge(
+            None, commit="a" * 40, pipeline_url="", run=summary_run(selections=["--job x-->y--"]), jobs=[]
+        )
+        body = summary_comment.render(summary, 1)
+        state = body[body.index("dda-test-trigger-state") :]
+        self.assertEqual(state.count("-->"), 1)
+        self.assertEqual(summary_comment.parse(body).runs[0].selections, ["--job x-->y--"])
+
+    def test_runs_on_the_same_commit_merge(self):
+        first = summary_comment.merge(
+            None, commit="a" * 40, pipeline_url="", run=summary_run(), jobs=[started_test("t1")]
+        )
+        second = summary_comment.merge(
+            summary_comment.parse(summary_comment.render(first, 1)),
+            commit="a" * 40,
+            pipeline_url="",
+            run=summary_run(by="bob", selections=["--job t*"], actor="claude-cli"),
+            jobs=[started_test("t1", selected_by=["--job t*"], by="bob"), started_test("t2", "2", ["--job t*"], "bob")],
+        )
+        self.assertEqual(sorted(second.jobs), ["t1", "t2"])
+        self.assertEqual(second.jobs["t1"].selected_by, ["--team ebpf-platform", "--job t*"])
+        self.assertEqual(second.jobs["t1"].by, "alice")
+        self.assertEqual([r.by for r in second.runs], ["alice", "bob"])
+        self.assertIn("`bob` (claude-cli)", summary_comment.render(second, 1))
+
+    def test_new_commit_starts_a_new_summary(self):
+        first = summary_comment.merge(
+            None, commit="a" * 40, pipeline_url="", run=summary_run(), jobs=[started_test("t1")]
+        )
+        second = summary_comment.merge(
+            first, commit="b" * 40, pipeline_url="", run=summary_run(), jobs=[started_test("t2")]
+        )
+        self.assertEqual(list(second.jobs), ["t2"])
+        self.assertEqual(second.previous, [{"commit": "a" * 40, "jobs": 1}])
+        self.assertIn("Earlier commits: `aaaaaaaaaa` (1 job(s))", summary_comment.render(second, 1))
+
+    def test_unreadable_state_is_ignored(self):
+        self.assertIsNone(summary_comment.parse("<!-- dda-test-trigger-state {not json} -->"))
+        self.assertIsNone(summary_comment.parse("no state"))
+
+
+class TestCommentUpsert(unittest.TestCase):
+    pr = pr_module.PullRequest(
+        owner="DataDog", repo="datadog-agent", number=5, head_sha="a" * 40, head_ref="b", url="u"
+    )
+
+    def test_find_newest_marked_comment(self):
+        lines = "\n".join(
+            json.dumps({"id": i, "body": body, "user": "x", "html_url": f"https://c/{i}"})
+            for i, body in [(1, "hello"), (2, summary_comment.MARKER + " old"), (3, summary_comment.MARKER + " new")]
+        )
+        with mock.patch.object(pr_module, "_gh", return_value=lines):
+            found = pr_module.find_comment(self.pr, summary_comment.MARKER)
+        self.assertEqual(found.id, 3)
+
+    def test_edit_refused_creates_a_new_comment(self):
+        calls = []
+
+        def gh(args, stdin=None):
+            calls.append(args[:3])
+            if "PATCH" in args:
+                raise pr_module.PullRequestError("403")
+            return json.dumps({"html_url": "https://c/new"})
+
+        existing = pr_module.Comment(1, summary_comment.MARKER, "someone-else", "https://c/1")
+        with mock.patch.object(pr_module, "_gh", side_effect=gh):
+            url = pr_module.upsert_comment(self.pr, existing, "body")
+        self.assertEqual(url, "https://c/new")
+        self.assertEqual([c[2] for c in calls], ["PATCH", "POST"])
 
 
 if __name__ == "__main__":
