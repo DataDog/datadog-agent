@@ -11,7 +11,6 @@ dd_agent_go_test(
         "//test/e2e-framework/testing/e2e",
         "//test/e2e-framework/testing/environments",
         "//test/e2e-framework/testing/provisioners/aws/host",
-        "//test/new-e2e/tests/windows/common",
         "//test/new-e2e/tests/windows/common/agent",
         "@com_github_stretchr_testify//assert",
         "@com_github_stretchr_testify//require",
