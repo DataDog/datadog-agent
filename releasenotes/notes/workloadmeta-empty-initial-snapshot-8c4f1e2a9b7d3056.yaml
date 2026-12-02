@@ -1,0 +1,7 @@
+---
+fixes:
+  - |
+    Send the ``InitialSnapshotComplete`` signal immediately for remote
+    Workloadmeta gRPC streams when the store or subscription filter matches
+    no entities, instead of waiting for a later live entity update and
+    mislabeling that live batch as the initial snapshot.
