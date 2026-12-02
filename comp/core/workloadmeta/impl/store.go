@@ -999,6 +999,10 @@ func (w *workloadmeta) handleEvents(evs []wmdef.CollectorEvent) {
 				isEventTypeSet = true
 			} else if filter.Source() == wmdef.SourceAll {
 				isEventTypeSet = len(cachedEntity.sources) > 1
+				// A partial unset is delivered as a Set, which Unset-only filters must not receive.
+				if isEventTypeSet && !filter.MatchEventType(wmdef.EventTypeSet) {
+					continue
+				}
 			} else {
 				isEventTypeSet = false
 			}

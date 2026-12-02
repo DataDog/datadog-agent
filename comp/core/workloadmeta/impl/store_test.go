@@ -584,6 +584,50 @@ func TestSubscribe(t *testing.T) {
 			},
 		},
 		{
+			name:   "partial unset is not delivered to an all-sources unset-only subscriber",
+			filter: wmdef.NewFilterBuilder().SetEventType(wmdef.EventTypeUnset).Build(),
+			preEvents: []wmdef.CollectorEvent{
+				{
+					Type:   wmdef.EventTypeSet,
+					Source: fooSource,
+					Entity: fooContainer,
+				},
+				{
+					Type:   wmdef.EventTypeSet,
+					Source: barSource,
+					Entity: fooContainer,
+				},
+			},
+			postEvents: [][]wmdef.CollectorEvent{
+				{
+					{
+						Type:   wmdef.EventTypeUnset,
+						Source: fooSource,
+						Entity: fooContainer,
+					},
+				},
+				{
+					{
+						Type:   wmdef.EventTypeUnset,
+						Source: barSource,
+						Entity: fooContainer,
+					},
+				},
+			},
+			expected: []wmdef.EventBundle{
+				{},
+				{
+					Events: []wmdef.Event{
+						{
+							Type:       wmdef.EventTypeUnset,
+							Entity:     fooContainer,
+							IsComplete: true,
+						},
+					},
+				},
+			},
+		},
+		{
 			name:      "sets unchanged entity twice",
 			preEvents: []wmdef.CollectorEvent{},
 			postEvents: [][]wmdef.CollectorEvent{
