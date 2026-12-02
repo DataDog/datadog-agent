@@ -6,18 +6,52 @@
 package hpflareextension
 
 import (
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
 	"crypto/tls"
+	"crypto/x509"
+	"crypto/x509/pkix"
+	"encoding/pem"
+	"math/big"
 	"net/http"
 	"testing"
+	"time"
 
-	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	ipcmock "github.com/DataDog/datadog-agent/comp/core/ipc/mock"
 )
 
-// TestFlareServerRequiresClientCertificate checks that the flare server
-// rejects TLS handshakes without a client certificate.
+// generateUntrustedClientCert returns a self-signed certificate fit for client
+// authentication, but not signed by the IPC certificate the server trusts.
+func generateUntrustedClientCert(t *testing.T) tls.Certificate {
+	t.Helper()
+
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	require.NoError(t, err)
+	tmpl := &x509.Certificate{
+		SerialNumber: big.NewInt(1),
+		Subject:      pkix.Name{Organization: []string{"Untrusted"}},
+		NotBefore:    time.Now().Add(-time.Hour),
+		NotAfter:     time.Now().Add(time.Hour),
+		KeyUsage:     x509.KeyUsageDigitalSignature,
+		ExtKeyUsage:  []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth},
+	}
+	der, err := x509.CreateCertificate(rand.Reader, tmpl, tmpl, &key.PublicKey, key)
+	require.NoError(t, err)
+	keyDER, err := x509.MarshalECPrivateKey(key)
+	require.NoError(t, err)
+	cert, err := tls.X509KeyPair(
+		pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}),
+		pem.EncodeToMemory(&pem.Block{Type: "EC PRIVATE KEY", Bytes: keyDER}),
+	)
+	require.NoError(t, err)
+	return cert
+}
+
+// TestFlareServerRequiresClientCertificate checks that the flare server only
+// accepts clients presenting the IPC certificate.
 func TestFlareServerRequiresClientCertificate(t *testing.T) {
 	m := ipcmock.New(t)
 
@@ -31,23 +65,29 @@ func TestFlareServerRequiresClientCertificate(t *testing.T) {
 	url := "https://" + srv.listener.Addr().String()
 	authHeader := http.Header{"Authorization": []string{"Bearer " + m.GetAuthToken()}}
 
-	// Client with the IPC certificate: accepted
-	serverCert := m.GetTLSServerConfig().Certificates[0]
-	withCert := &http.Client{Transport: &http.Transport{
+	// The IPC HTTP client, as used by the flare provider: accepted
+	_, err = m.GetClient().Get(url)
+	require.NoError(t, err)
+
+	// Untrusted certificate: handshake rejected. The callback is required to
+	// present it: the static Certificates list drops certificates whose CA is
+	// not among the server's AcceptableCAs.
+	untrusted := &http.Client{Transport: &http.Transport{
 		TLSClientConfig: &tls.Config{
 			InsecureSkipVerify: true, //nolint:gosec // test server certificate is self-signed
-			Certificates:       []tls.Certificate{serverCert},
+			GetClientCertificate: func(*tls.CertificateRequestInfo) (*tls.Certificate, error) {
+				cert := generateUntrustedClientCert(t)
+				return &cert, nil
+			},
 		},
 	}}
 	req, err := http.NewRequest(http.MethodGet, url, nil)
 	require.NoError(t, err)
 	req.Header = authHeader
-	resp, err := withCert.Do(req)
-	require.NoError(t, err)
-	resp.Body.Close()
-	assert.Equal(t, http.StatusOK, resp.StatusCode)
+	_, err = untrusted.Do(req) //nolint:bodyclose // handshake fails, no body
+	require.ErrorContains(t, err, "unknown certificate authority")
 
-	// Client without a certificate: handshake rejected
+	// No certificate: handshake rejected
 	withoutCert := &http.Client{Transport: &http.Transport{
 		TLSClientConfig: &tls.Config{InsecureSkipVerify: true}, //nolint:gosec // test server certificate is self-signed
 	}}
