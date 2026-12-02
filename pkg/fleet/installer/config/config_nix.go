@@ -9,6 +9,7 @@ package config
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"io/fs"
@@ -27,6 +28,10 @@ import (
 const (
 	deploymentIDFile = ".deployment-id"
 )
+
+// exchangeDirectories swaps two directories in one step. It is a variable so tests can force the
+// fallback path.
+var exchangeDirectories = exchangeDirectoriesImpl
 
 // GetState returns the state of the directories.
 func (d *Directories) GetState() (State, error) {
@@ -80,16 +85,27 @@ func (d *Directories) WriteExperiment(ctx context.Context, operations Operations
 }
 
 // PromoteExperiment promotes the experiment to the stable.
-func (d *Directories) PromoteExperiment(_ context.Context) error {
-	_, err := os.Stat(d.ExperimentPath)
+func (d *Directories) PromoteExperiment(ctx context.Context) error {
+	info, err := os.Lstat(d.ExperimentPath)
 	if err != nil {
 		return err
 	}
-	err = replaceConfigDirectory(d.StablePath, d.ExperimentPath)
+	if !info.IsDir() {
+		return fmt.Errorf("no configuration experiment is deployed at %s", d.ExperimentPath)
+	}
+	// A write that did not complete leaves a directory without a deployment ID.
+	if id, err := os.ReadFile(filepath.Join(d.ExperimentPath, deploymentIDFile)); err != nil || len(id) == 0 {
+		return fmt.Errorf("the configuration experiment at %s is incomplete", d.ExperimentPath)
+	}
+	err = exchangeDirectories(d.StablePath, d.ExperimentPath)
+	if errors.Is(err, errors.ErrUnsupported) {
+		err = replaceConfigDirectory(d.StablePath, d.ExperimentPath)
+	}
 	if err != nil {
 		return err
 	}
-	return nil
+	// The exchange leaves the previous stable directory at the experiment path.
+	return d.RemoveExperiment(ctx)
 }
 
 // RemoveExperiment removes the experiment from the directories.

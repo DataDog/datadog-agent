@@ -9,9 +9,11 @@ package config
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"runtime"
+	"syscall"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -355,4 +357,101 @@ func TestWriteExperimentCopiesASingleLinkTree(t *testing.T) {
 	target, err := os.Readlink(filepath.Join(dirs.ExperimentPath, "link.yaml"))
 	require.NoError(t, err)
 	assert.Equal(t, "datadog.yaml", target)
+}
+
+// TestPromoteExperimentWithoutExperiment pins that a promote with no experiment deployed, where
+// the experiment path is the link to the stable directory, leaves the stable directory in place.
+func TestPromoteExperimentWithoutExperiment(t *testing.T) {
+	dirs := setupPromote(t)
+	require.NoError(t, dirs.RemoveExperiment(context.Background()))
+
+	require.Error(t, dirs.PromoteExperiment(context.Background()))
+
+	info, err := os.Lstat(dirs.StablePath)
+	require.NoError(t, err)
+	assert.True(t, info.IsDir())
+	assertDeploymentID(t, dirs, "stable-1", "")
+}
+
+// setupPromote returns directories with a stable configuration and an experiment that changes it.
+func setupPromote(t *testing.T) *Directories {
+	t.Helper()
+	root := t.TempDir()
+	dirs := &Directories{
+		StablePath:     filepath.Join(root, "etc"),
+		ExperimentPath: filepath.Join(root, "etc-exp"),
+	}
+	require.NoError(t, os.Mkdir(dirs.StablePath, 0755))
+	require.NoError(t, os.WriteFile(filepath.Join(dirs.StablePath, deploymentIDFile), []byte("stable-1"), 0640))
+	require.NoError(t, os.WriteFile(filepath.Join(dirs.StablePath, "datadog.yaml"), []byte("log_level: info\n"), 0640))
+	require.NoError(t, dirs.WriteExperiment(context.Background(), Operations{
+		DeploymentID: "experiment-1",
+		FileOperations: []FileOperation{
+			{FileOperationType: FileOperationMergePatch, FilePath: "/datadog.yaml", Patch: []byte(`{"log_level": "debug"}`)},
+		},
+	}))
+	assertDeploymentID(t, dirs, "stable-1", "experiment-1")
+	return dirs
+}
+
+// assertPromoted checks that the experiment set up by setupPromote is now the stable configuration
+// and that nothing is left beside it.
+func assertPromoted(t *testing.T, dirs *Directories) {
+	t.Helper()
+	assertDeploymentID(t, dirs, "experiment-1", "")
+	target, err := os.Readlink(dirs.ExperimentPath)
+	require.NoError(t, err)
+	assert.Equal(t, dirs.StablePath, target)
+	content, err := os.ReadFile(filepath.Join(dirs.StablePath, "datadog.yaml"))
+	require.NoError(t, err)
+	assert.Contains(t, string(content), "debug")
+	backups, err := filepath.Glob(filepath.Join(filepath.Dir(dirs.StablePath), "datadog-backup*"))
+	require.NoError(t, err)
+	assert.Empty(t, backups)
+}
+
+// overrideExchange replaces exchangeDirectories for the duration of the test.
+func overrideExchange(t *testing.T, exchange func(a, b string) error) {
+	t.Helper()
+	original := exchangeDirectories
+	exchangeDirectories = exchange
+	t.Cleanup(func() { exchangeDirectories = original })
+}
+
+func TestPromoteExperimentExchanges(t *testing.T) {
+	dirs := setupPromote(t)
+	require.NoError(t, dirs.PromoteExperiment(context.Background()))
+	assertPromoted(t, dirs)
+}
+
+func TestPromoteExperimentFallsBackToRenames(t *testing.T) {
+	dirs := setupPromote(t)
+	overrideExchange(t, func(string, string) error { return errors.ErrUnsupported })
+	require.NoError(t, dirs.PromoteExperiment(context.Background()))
+	assertPromoted(t, dirs)
+}
+
+func TestPromoteExperimentReturnsExchangeErrors(t *testing.T) {
+	dirs := setupPromote(t)
+	overrideExchange(t, func(string, string) error { return syscall.EIO })
+	require.ErrorIs(t, dirs.PromoteExperiment(context.Background()), syscall.EIO)
+	assertDeploymentID(t, dirs, "stable-1", "experiment-1")
+}
+
+// TestPromoteExperimentRefusesAnIncompleteExperiment pins that a promote leaves the stable
+// configuration in place when the experiment has no deployment ID, as a write that did not
+// complete leaves it.
+func TestPromoteExperimentRefusesAnIncompleteExperiment(t *testing.T) {
+	dirs := setupPromote(t)
+	require.NoError(t, os.Remove(filepath.Join(dirs.ExperimentPath, deploymentIDFile)))
+
+	require.Error(t, dirs.PromoteExperiment(context.Background()))
+
+	assertDeploymentID(t, dirs, "stable-1", "")
+	content, err := os.ReadFile(filepath.Join(dirs.StablePath, "datadog.yaml"))
+	require.NoError(t, err)
+	assert.Equal(t, "log_level: info\n", string(content))
+	info, err := os.Lstat(dirs.ExperimentPath)
+	require.NoError(t, err)
+	assert.True(t, info.IsDir())
 }
