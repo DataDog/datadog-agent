@@ -66,14 +66,24 @@ def cmd(
     from ci_trigger.plan import ExitCode, Selector, build_plan, execute_plan, select_request
     from ci_trigger.pr import PullRequestError, resolve_pull_request
 
+    context: dict = {}
+
+    def fail(message: str, code: int):
+        """Exit early; with --json, still print a document scripts can read."""
+        if as_json:
+            document = {"error": message, "exit_code": int(code), "dry_run": dry_run, **context}
+            app.output(json.dumps(document, indent=2), markup=False)
+        app.abort(message, code=int(code))
+
     selectors = [Selector("job", pattern) for pattern in jobs]
     if not selectors:
-        app.abort("Nothing selected: pass at least one --job.", code=ExitCode.USAGE)
+        fail("Nothing selected: pass at least one --job.", ExitCode.USAGE)
 
     try:
         pr = resolve_pull_request(pr_reference, repo)
     except PullRequestError as e:
-        app.abort(str(e), code=ExitCode.USAGE)
+        fail(str(e), ExitCode.USAGE)
+    context["pull_request"] = {"url": pr.url, "number": pr.number, "head_sha": pr.head_sha}
 
     if pr.state != "OPEN":
         app.display_warning(f"{pr.url} is {pr.state.lower()}.")
@@ -87,17 +97,18 @@ def cmd(
                 )
             )
         if request is None:
-            app.abort(
+            fail(
                 f"No DDCI request yet for the head commit {pr.head_sha} of {pr.url}. "
                 "Push, or wait for the pipeline to be created, then re-run.",
-                code=ExitCode.PENDING,
+                ExitCode.PENDING,
             )
+        context["request"] = {"id": request.id, "ui_url": request.ui_url, "status": request.status}
         with app.status("Listing manual jobs"):
             manual = client.wait_for_manual_jobs(request.id)
         if manual.submission_pending:
-            app.abort("The pipeline is still being created; re-run in a few minutes.", code=ExitCode.PENDING)
+            fail("The pipeline is still being created; re-run in a few minutes.", ExitCode.PENDING)
     except CiApiError as e:
-        app.abort(str(e), code=ExitCode.UNAVAILABLE)
+        fail(str(e), ExitCode.UNAVAILABLE)
 
     plan = build_plan(request, manual, selectors)
 
@@ -124,7 +135,7 @@ def cmd(
         and not yes
         and not app.confirm(f"Start {len(plan.jobs)} jobs?", default=False)
     ):
-        app.abort("Aborted.", code=ExitCode.USAGE)
+        fail("Aborted.", ExitCode.USAGE)
 
     if not dry_run and plan.jobs:
 

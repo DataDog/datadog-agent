@@ -60,12 +60,15 @@ class TestParsePrReference(unittest.TestCase):
 
 class TestTransport(unittest.TestCase):
     def test_redirects_are_not_followed(self):
-        """A redirect must not carry the bearer token to another origin."""
+        """A redirect must not carry the bearer token to another origin.
+
+        Stock urllib follows a 302 on GET (ddci-api listing calls), so this fails if redirects are followed.
+        """
         received = []
 
         class Target(BaseHTTPRequestHandler):
-            def do_POST(self):  # noqa: V105 - called by http.server
-                received.append(self.headers.get("Authorization"))
+            def do_GET(self):  # noqa: V105 - called by http.server
+                received.append((self.command, self.headers.get("Authorization")))
                 self.send_response(200)
                 self.end_headers()
 
@@ -75,8 +78,8 @@ class TestTransport(unittest.TestCase):
         target = HTTPServer(("127.0.0.1", 0), Target)
 
         class Redirector(BaseHTTPRequestHandler):
-            def do_POST(self):  # noqa: V105 - called by http.server
-                self.send_response(307)
+            def do_GET(self):  # noqa: V105 - called by http.server
+                self.send_response(302)
                 self.send_header("Location", f"http://127.0.0.1:{target.server_port}/steal")
                 self.end_headers()
 
@@ -88,13 +91,13 @@ class TestTransport(unittest.TestCase):
             threading.Thread(target=server.serve_forever, daemon=True).start()
         try:
             status, _ = urllib_transport(
-                "POST", f"http://127.0.0.1:{redirector.server_port}/play", {"Authorization": "Bearer secret"}, 10
+                "GET", f"http://127.0.0.1:{redirector.server_port}/requests", {"Authorization": "Bearer secret"}, 10
             )
         finally:
             for server in (target, redirector):
                 server.shutdown()
                 server.server_close()
-        self.assertEqual(status, 307)
+        self.assertEqual(status, 302)
         self.assertEqual(received, [])
 
 
