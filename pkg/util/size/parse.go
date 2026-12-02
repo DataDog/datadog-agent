@@ -25,24 +25,19 @@ func ParseSizeInBytes(sizeStr string) uint {
 
 	if lastChar > 0 {
 		if sizeStr[lastChar] == 'b' || sizeStr[lastChar] == 'B' {
-			if lastChar > 1 {
-				switch unicode.ToLower(rune(sizeStr[lastChar-1])) {
-				case 'k':
-					multiplier = 1 << 10
-					sizeStr = strings.TrimSpace(sizeStr[:lastChar-1])
-				case 'm':
-					multiplier = 1 << 20
-					sizeStr = strings.TrimSpace(sizeStr[:lastChar-1])
-				case 'g':
-					multiplier = 1 << 30
-					sizeStr = strings.TrimSpace(sizeStr[:lastChar-1])
-				default:
-					// Handle case where it's just "1B" or similar
-					sizeStr = strings.TrimSpace(sizeStr[:lastChar])
-				}
-			} else {
-				// Handle case where it's just "B" (1 byte)
-				sizeStr = "1"
+			switch unicode.ToLower(rune(sizeStr[lastChar-1])) {
+			case 'k':
+				multiplier = 1 << 10
+				sizeStr = strings.TrimSpace(sizeStr[:lastChar-1])
+			case 'm':
+				multiplier = 1 << 20
+				sizeStr = strings.TrimSpace(sizeStr[:lastChar-1])
+			case 'g':
+				multiplier = 1 << 30
+				sizeStr = strings.TrimSpace(sizeStr[:lastChar-1])
+			default:
+				// Plain bytes, such as "1B" or "512 B"
+				sizeStr = strings.TrimSpace(sizeStr[:lastChar])
 			}
 		}
 	}
