@@ -232,9 +232,8 @@ build do
         command "bazel build #{omnibazel_flags} #{host_distribution} --//bazel/rules/ebpf:package_minimized_btfs=true --noremote_accept_cached -- //pkg/ebpf:minimized_btfs", env: env, :live_stream => Omnibus.logger.live_stream(:info)
       end
       command "bazel run #{omnibazel_flags} #{host_distribution} --//bazel/rules/ebpf:package_minimized_btfs=true -- //packages/agent/product:install_system_probe_install_dir --destdir=#{install_dir}", env: env, :live_stream => Omnibus.logger.live_stream(:info)
-      # The Bazel install omits the binary on FIPS until there is a FIPS Go toolchain,
-      # and //cmd/system-probe does not yet wire E2E coverage instrumentation (-cover / e2ecoverage).
-      if fips_mode? || ENV['E2E_COVERAGE_PIPELINE'] == 'true'
+      # //cmd/system-probe does not yet wire E2E coverage instrumentation (-cover / e2ecoverage).
+      if ENV['E2E_COVERAGE_PIPELINE'] == 'true'
         # build-sysprobe-binary does not build the archive, the gitignored runtime files, or the embedded kernelbugs objects.
         command "bazel run #{omnibazel_flags} #{host_distribution} -- //pkg/discovery/module/rust:install_libs --destdir=\"#{project_dir}/pkg/discovery/module/rust\"", env: env, :live_stream => Omnibus.logger.live_stream(:info)
         command "bazel run #{omnibazel_flags} #{host_distribution} -- //pkg/ebpf:install_object_files --destdir=\"#{project_dir}\"", env: env, :live_stream => Omnibus.logger.live_stream(:info)
