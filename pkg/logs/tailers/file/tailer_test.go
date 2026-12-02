@@ -919,6 +919,8 @@ func TestAdaptiveSamplerFileCheckpoint(t *testing.T) {
 		},
 	})
 	runTailer := func(start int) *Tailer {
+		fi, err := os.Stat(path)
+		require.NoError(t, err)
 		info := status.NewInfoRegistry()
 		tailer := NewTailer(&TailerOptions{
 			OutputChan:    output,
@@ -926,11 +928,13 @@ func TestAdaptiveSamplerFileCheckpoint(t *testing.T) {
 			Decoder:       decoder.NewDecoderFromSource(sources.NewReplaceableSource(source), info),
 			Info:          info,
 			Registry:      registry,
-			SleepDuration: time.Hour,
+			SleepDuration: 10 * time.Millisecond,
 			FileOpener:    opener.NewFileOpener(),
 		})
 		require.NoError(t, tailer.Start(int64(start), io.SeekStart))
-		// The fixture fits in the first file read. Stop drains it and the decoder.
+		require.Eventually(t, func() bool {
+			return tailer.lastReadOffset.Load() == fi.Size()
+		}, 5*time.Second, time.Millisecond)
 		tailer.Stop()
 		return tailer
 	}
