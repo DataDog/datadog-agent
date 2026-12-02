@@ -185,16 +185,22 @@ def cmd(
 
 def _config_location(app: Application, sha: str):
     """Where to read the GitLab CI configuration from: the PR head commit when it is available locally."""
+    import subprocess
+
     from dda.utils.fs import Path
 
-    toplevel = app.subprocess.capture(["git", "rev-parse", "--show-toplevel"], check=False).strip()
-    if not toplevel:
+    def git(*args: str) -> subprocess.CompletedProcess:
+        # Captured: git's messages must not reach stdout, which --json keeps for the result
+        return subprocess.run(["git", *args], cwd=root, capture_output=True, text=True, check=False)
+
+    root = Path.cwd()
+    toplevel = git("rev-parse", "--show-toplevel")
+    if toplevel.returncode != 0:
         app.abort("Run this command from a datadog-agent checkout.", code=1)
-    root = Path(toplevel)
-    has_commit = ["git", "cat-file", "-e", f"{sha}^{{commit}}"]
-    if app.subprocess.run(has_commit, cwd=root, check=False) != 0:
-        app.subprocess.run(["git", "fetch", "--quiet", "origin", sha], cwd=root, check=False)
-    if app.subprocess.run(has_commit, cwd=root, check=False) == 0:
+    root = Path(toplevel.stdout.strip())
+    if git("cat-file", "-e", f"{sha}^{{commit}}").returncode != 0:
+        git("fetch", "--quiet", "origin", sha)
+    if git("cat-file", "-e", f"{sha}^{{commit}}").returncode == 0:
         return root, sha
     app.display_warning(f"Commit {sha[:10]} is not available locally; using the GitLab CI files of the working tree.")
     return root, None
