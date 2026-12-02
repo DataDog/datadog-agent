@@ -313,7 +313,12 @@ class TestBuildBinariesWithBazel(unittest.TestCase):
         self.assertEqual([c.args[0] for c in bazel_fn.call_args_list], ["cquery", "info", "cquery"])
         self.assertEqual(
             bazel_fn.call_args_list[2].args,
-            ("cquery", "--output=files", "@bazel_skylib//:x", "--platforms=//bazel/platforms:linux_arm64"),
+            (
+                "cquery",
+                "--output=files",
+                "config(@bazel_skylib//:x, target)",
+                "--platforms=//bazel/platforms:linux_arm64",
+            ),
         )
         self.assertEqual(out["//pkg:a"], [os.path.join("/execroot", "bazel-out/k8/bin/pkg/a")])
         self.assertEqual(
@@ -324,16 +329,28 @@ class TestBuildBinariesWithBazel(unittest.TestCase):
     def test_duplicate_configuration_falls_back_to_top_level_cquery(self, bazel_fn):
         from tasks.libs.build.bazel import bazel_output_paths
 
-        bazel_fn.side_effect = [
-            _cquery_json_rows(
-                ("@@//pkg:tool", ["bazel-out/k8-opt-exec/bin/pkg/tool"]),
-                ("@@//pkg:tool", ["bazel-out/linux_arm64/bin/pkg/tool"]),
-            ),
-            "/execroot\n",
-            "bazel-out/linux_arm64/bin/pkg/tool\n",
-        ]
+        def _fake_bazel(*args, **_kwargs):
+            if args[:2] == ("info", "execution_root"):
+                return "/execroot\n"
+            if args[0] == "cquery" and args[1].startswith("set("):
+                return _cquery_json_rows(
+                    ("@@//pkg:tool", ["bazel-out/k8-opt-exec/bin/pkg/tool"]),
+                    ("@@//pkg:tool", ["bazel-out/linux_arm64/bin/pkg/tool"]),
+                )
+            if args[:3] == ("cquery", "--output=files", "config(//pkg:tool, target)"):
+                return "bazel-out/linux_arm64/bin/pkg/tool\n"
+            if args[:3] == ("cquery", "--output=files", "//pkg:tool"):
+                # Plain cquery without config(..., target) returns both target and exec outputs.
+                return "bazel-out/k8-opt-exec/bin/pkg/tool\nbazel-out/linux_arm64/bin/pkg/tool\n"
+            raise AssertionError(f"Unexpected bazel call: {args!r}")
+
+        bazel_fn.side_effect = _fake_bazel
         out = bazel_output_paths(["//pkg:tool"], args=["--platforms=//bazel/platforms:linux_arm64"])
         self.assertEqual([c.args[0] for c in bazel_fn.call_args_list], ["cquery", "info", "cquery"])
+        self.assertEqual(
+            bazel_fn.call_args_list[2].args,
+            ("cquery", "--output=files", "config(//pkg:tool, target)", "--platforms=//bazel/platforms:linux_arm64"),
+        )
         self.assertEqual(out["//pkg:tool"], [os.path.join("/execroot", "bazel-out/linux_arm64/bin/pkg/tool")])
 
     @patch("tasks.libs.build.bazel.bazel")

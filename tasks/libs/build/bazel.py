@@ -315,7 +315,14 @@ def bazel_output_paths(
         else:
             # Unmatched (alias or apparent external repo) or duplicated across
             # configurations (e.g. target + exec): fall back to targeted cquery.
-            fallback = bazel("cquery", "--output=files", target, *args, capture_output=True, fips_backend=fips_backend)
+            fallback = bazel(
+                "cquery",
+                "--output=files",
+                f"config({target}, target)",
+                *args,
+                capture_output=True,
+                fips_backend=fips_backend,
+            )
             result[target] = [os.path.join(execroot, p) for p in fallback.splitlines() if p]
     return result
 
