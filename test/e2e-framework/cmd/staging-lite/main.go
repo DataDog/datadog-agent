@@ -8,8 +8,8 @@
 // check the result in a loop of a few minutes, without provisioning a cluster per run.
 //
 //	staging-lite up       provision the VM, kind cluster and fakeintake once (Pulumi)
-//	staging-lite deploy   install or upgrade the Agent with Helm, from a registry image,
-//	                       a local image, or a binary overlaid on a base image
+//	staging-lite deploy   install or upgrade the Agent with Helm or the Datadog Operator, from a
+//	                       registry image, a local image, or a binary overlaid on a base image
 //	staging-lite churn    run the pod-churn workload and check its logs reach fakeintake
 //	staging-lite iterate  deploy then churn, and report how long each step took
 //	staging-lite down     destroy everything
@@ -454,6 +454,11 @@ func deploy(env *sandboxEnv, d deployFlags) (map[string]float64, error) {
 		return nil, err
 	}
 	if d.installer == installerOperator {
+		if pullPolicy == "Never" && !strings.Contains(repo, "/") {
+			// kind stores a short local name, e.g. my-agent:dev, as docker.io/library/my-agent:dev, while the
+			// operator would prefix it with its own registry.
+			repo = "docker.io/library/" + repo
+		}
 		return deployWithOperator(env, d, timings, operatorinstaller.Image{Repository: repo, Tag: tag, PullPolicy: pullPolicy},
 			operatorinstaller.Image{Repository: caRepo, Tag: caTag}, orchestratorSecret, extra)
 	}

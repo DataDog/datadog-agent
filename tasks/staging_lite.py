@@ -91,12 +91,13 @@ def up(ctx, name=DEFAULT_NAME, flags="", dddev=False):
 @task(help={"name": _NAME_HELP, "flags": _FLAGS_HELP, "rebuild": "Rebuild the staging-lite binary first"})
 def deploy(ctx, name=DEFAULT_NAME, flags="", rebuild=False):
     """
-    Install or upgrade the Agent under test with Helm.
+    Install or upgrade the Agent under test with Helm, or with the Datadog Operator (--installer operator).
 
     Examples:
         dda inv staging-lite.deploy --flags="--agent-image registry.datadoghq.com/agent:7.86.0"
         dda inv staging-lite.deploy --flags="--local-image my-agent:dev"
         dda inv staging-lite.deploy --flags="--overlay ./bin/agent/agent=/opt/datadog-agent/bin/agent/agent"
+        dda inv staging-lite.deploy --flags="--installer operator --datadog-agent dda.yaml"
     """
     _run(ctx, "deploy", name, flags, rebuild)
 
