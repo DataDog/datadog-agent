@@ -69,7 +69,9 @@ func NewMyChecker(store storedef.Component) *MyChecker {
 }
 ```
 
-The `def` packages (`runner/def`, `store/def`, etc.) contain only interfaces and types — safe to import from anywhere with no circular-dependency risk.
+`store/def` and `runner/def` are the reporting dependency boundary: keep them free of implementation, Fx wiring, and issue-module imports. They are not a guarantee of zero transitive cost or freedom from cycles in every caller's graph; other `def` packages may depend on more of the platform. Reuse the store or runner already wired into the process instead of importing the bundle, Fx modules, or implementations from reporting code.
+
+`dda inv linter.healthplatform-imports` enforces this boundary across Go files under `cmd/`, `comp/`, and `pkg/`, regardless of build tags. Install its parser first with `dda self dep sync -f go-ast`. Composition roots include `pkg/cli/subcommands/check` as well as command wiring; issue modules remain reporting code. See [Report health issues without dependency bloat](../../doc/how-to/healthplatform/reporting-without-dependency-bloat.md) for the full policy, supported bridges, and evidence required for host Agent changes: static gates measure artifact size, while SMP measures runtime PSS. Neither interface injection nor a disabled feature flag proves zero memory overhead.
 
 ---
 
