@@ -118,6 +118,7 @@ func TestHealthIssueRPCsReportDroppedChanges(t *testing.T) {
 		store := fxutil.Test[healthplatformstore.Component](t,
 			storefx.Module(),
 			remotenoopfx.Module(),
+			fx.Provide(func() *selfident.SelfIdent { return selfident.New(nil) }),
 			fx.Provide(func() log.Component { return logmock.New(t) }),
 			fx.Provide(func() config.Component {
 				cfg := config.NewMock(t)
