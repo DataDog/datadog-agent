@@ -99,7 +99,7 @@ A closed gate shows as `Skipped` with the reason.
 |---------|--------|-------------|
 | `datadog-agent` | `agent` | Always. It is critical: when it exits, the container exits |
 | `datadog-agent-trace` | `trace-loader`, then `trace-agent` | `apm_config.enabled` or `apm_config.error_tracking_standalone.enabled` |
-| `datadog-agent-process` | `process-agent` | Any `process_config` collection setting, or `network_config.enabled` or `system_probe_config.enabled` in `system-probe.yaml` |
+| `datadog-agent-process` | `process-agent` | Any `process_config` collection or discovery setting, or `network_config.enabled` or `system_probe_config.enabled` in `system-probe.yaml` |
 | `datadog-agent-sysprobe` | `system-probe` | `network_config.enabled`, `system_probe_config.enabled` or `runtime_security_config.enabled` in `system-probe.yaml`, or `software_inventory.enabled`, unless `system_probe_config.external` is set |
 | `datadog-agent-security` | `security-agent` | `compliance_config.enabled`, or `runtime_security_config.enabled` in `system-probe.yaml` |
 | `datadog-agent-otel` | `otel-agent` | `otelcollector.enabled` |
@@ -124,13 +124,14 @@ or `/opt/datadog-agent/run` where a probe script can execute, so containers that
 `/var/run/s6` volume do not remove each other's copies. It is removed after cont-init, when a
 script fails, and when the entrypoint receives `SIGTERM` or `SIGINT` during cont-init. After a
 `SIGKILL`, it stays until the filesystem it is on is removed: the volume for `/var/run/s6` and
-`/opt/datadog-agent/run`, and the container for `/tmp` unless `TMPDIR` points at a mount.
+`/opt/datadog-agent/run`, and the container for `/tmp`, unless `/tmp` or `TMPDIR` is a mount.
 
 - Start each script with a shebang, because it runs directly. A failing script stops the
   container before `dd-procmgrd` starts, with the script's exit code.
 - Scripts run with `S6_KEEP_ENV=1`, so a `#!/usr/bin/with-contenv` shebang sees the container
   environment even with `S6_KEEP_ENV=0`.
-- Scripts run in their own session and process group with SIGINT and SIGQUIT ignored.
+- Scripts run in their own session and process group with the default SIGINT and SIGQUIT
+  handling. They have no controlling terminal, so `/dev/tty` fails under `docker run -it`.
   Stopping the container during cont-init sends SIGTERM to that process group, including
   children it forked, and the entrypoint waits for them to exit. A child that moves to its own
   process group is not signaled. A script that ignores SIGTERM gets SIGKILL 5 seconds

@@ -5,7 +5,8 @@ set -euo pipefail
 
 # Executable copies are staged in the first directory that allows exec, each in a mktemp directory
 # of its own. ${TMPDIR:-/tmp} comes first, so that a SIGKILL leaves any leftover in the container's
-# own filesystem. Plain --read-only leaves /tmp read-only, and --tmpfs /tmp defaults to noexec.
+# own filesystem, unless /tmp or TMPDIR is a mount. Plain --read-only leaves /tmp read-only, and
+# --tmpfs /tmp defaults to noexec.
 # /var/run/s6 is a VOLUME kept across restarts and possibly shared, and /opt/datadog-agent/run may
 # be shared too, so it is the last fallback. bash as PID 1 ignores an unhandled SIGTERM, so TERM is
 # trapped throughout.
@@ -36,9 +37,10 @@ on_term() {
         stop_requested=1
         return
     fi
+    # Ignore further TERM and INT from here on, including during the EXIT cleanup. Each one would
+    # re-run this handler, start another watchdog, or cut the cleanup short.
+    trap "" TERM INT
     if [[ -n "$cont_init_pid" ]]; then
-        # Ignore further TERM and INT. Each one would re-run this handler and start another watchdog.
-        trap "" TERM INT
         # Before setsid the group does not exist yet, so fall back to the pid.
         kill -TERM -"$cont_init_pid" 2>/dev/null || kill -TERM "$cont_init_pid" 2>/dev/null || true
         # A TERM-ignoring script would otherwise hold the container until Docker's timeout,
@@ -49,10 +51,12 @@ on_term() {
             kill -KILL -"$cont_init_pid" 2>/dev/null || true
         ) </dev/null >/dev/null 2>&1 &
         watchdog=$!
+        # The budget starts with TERM, so the whole stop ends before Docker's 10-second timeout.
+        drain_deadline=$((SECONDS + 7))
         wait "$cont_init_pid" 2>/dev/null || true
         # wait reaps only the script. Keep the watchdog until the group is empty, since a
-        # grandchild may ignore TERM.
-        while kill -0 -"$cont_init_pid" 2>/dev/null; do
+        # grandchild may ignore TERM. A zombie can stay in the group, so the loop gives up at the deadline.
+        while kill -0 -"$cont_init_pid" 2>/dev/null && [[ $SECONDS -lt $drain_deadline ]]; do
             sleep 0.2
         done
         kill -KILL "$watchdog" 2>/dev/null || true
@@ -61,7 +65,7 @@ on_term() {
     exit 143
 }
 trap on_term TERM INT
-trap 'if [[ -n "$cleanup_dir" ]]; then remove_tree "$cleanup_dir" 2>/dev/null || true; fi' EXIT
+trap 'trap "" TERM INT; if [[ -n "$cleanup_dir" ]]; then remove_tree "$cleanup_dir" 2>/dev/null || true; fi' EXIT
 
 copy_dir=
 # Every launch gets its own directory, so a container that starts while another still runs its
@@ -84,11 +88,12 @@ for parent in "${TMPDIR:-/tmp}" /var/run/s6 /opt/datadog-agent/run; do
     candidate=$candidate_abs
     cleanup_dir=$candidate
     copy_dir=$candidate
-    # mktemp creates the directory 0700. A script that drops privileges needs to search it.
-    if chmod 0755 -- "$candidate" && stage_executes "$candidate"; then
+    # mktemp creates the directory 0700. Group root gets search access (0750), so a script that
+    # drops privileges to another UID in group root (such as dd-agent) can still run from it.
+    if chmod 0750 -- "$candidate" 2>/dev/null && stage_executes "$candidate"; then
         break
     fi
-    remove_tree "$candidate"
+    remove_tree "$candidate" 2>/dev/null || true
     cleanup_dir=""
     copy_dir=""
 done
@@ -118,8 +123,11 @@ for init in "${selected[@]}"; do
     printf '===== RUNNING %s =====\n' "$init"
     # Backgrounded so the TERM handler runs while the script blocks. setsid makes it a session
     # leader. S6_KEEP_ENV=1 lets #!/usr/bin/with-contenv hooks see the inherited environment.
+    # env resets the SIGINT and SIGQUIT that bash ignores for background jobs. env reads any argument
+    # that contains "=" as an assignment, so the path goes to sh, which execs it.
     launching=1
-    S6_KEEP_ENV=1 setsid "$copy_dir/${init##*/}" <&0 &
+    # shellcheck disable=SC2016 # $0 must expand in the child shell, not here.
+    S6_KEEP_ENV=1 setsid env --default-signal=INT,QUIT /bin/sh -c 'exec "$0"' "$copy_dir/${init##*/}" <&0 &
     cont_init_pid=$!
     launching=
     if [[ -n "$stop_requested" ]]; then
