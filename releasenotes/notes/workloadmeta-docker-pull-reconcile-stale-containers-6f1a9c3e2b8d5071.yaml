@@ -1,7 +1,6 @@
 ---
 fixes:
   - |
-    Reconcile Docker-owned Workloadmeta container entries against the live
-    running container list during periodic pulls so containers whose
-    ``die`` events were lost across a Docker daemon restart or event-stream
-    disconnection are removed instead of remaining stale indefinitely.
+    Stopped Docker containers no longer remain in the Agent's container
+    metadata indefinitely when their stop events are missed while the Docker
+    event stream is disconnected, for example during a Docker daemon restart.

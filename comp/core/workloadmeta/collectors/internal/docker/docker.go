@@ -173,8 +173,8 @@ func (c *collector) Pull(ctx context.Context) error {
 	revision := c.containerRevision
 	c.handleContainersMut.Unlock()
 
-	// Replayed events can miss a die event after an /events disconnect. Use
-	// the unfiltered running inventory so filtering cannot imply a container died.
+	// Events are lost while /events is disconnected, so a die event can be missed.
+	// Use the unfiltered running inventory so filtering cannot imply a container died.
 	containers, err := c.dockerUtil.RawContainerList(ctx, dockerclient.ContainerListOptions{})
 	if err != nil {
 		return fmt.Errorf("could not list running Docker containers: %w", err)
@@ -184,30 +184,54 @@ func (c *collector) Pull(ctx context.Context) error {
 		live[container.ID] = struct{}{}
 	}
 
+	var missing []string
 	c.handleContainersMut.Lock()
-	defer c.handleContainersMut.Unlock()
-	if err := ctx.Err(); err != nil {
-		return err
-	}
-	var evs []workloadmeta.CollectorEvent
 	for id, lastSet := range c.knownContainers {
-		if lastSet > revision {
-			// The stream published a newer observation during the list request.
-			continue
+		if _, found := live[id]; !found && lastSet <= revision {
+			missing = append(missing, id)
 		}
-		if _, found := live[id]; found {
-			continue
+	}
+	c.handleContainersMut.Unlock()
+
+	// If the stream has not delivered the die event yet, preserve the exit
+	// details at unset time; Workloadmeta will ignore a later duplicate unset.
+	var evs []workloadmeta.CollectorEvent
+	for _, id := range missing {
+		ctr, err := c.dockerUtil.InspectNoCache(ctx, id, false)
+		if err != nil && ctx.Err() != nil {
+			return nil
+		}
+		var state workloadmeta.ContainerState
+		if err == nil && ctr.State != nil {
+			if ctr.State.Running {
+				continue
+			}
+			state.FinishedAt = parseFinishedAt(id, ctr.State.FinishedAt)
+			state.ExitCode = pointer.Ptr(int64(ctr.State.ExitCode))
 		}
 		evs = append(evs, workloadmeta.CollectorEvent{
 			Type:   workloadmeta.EventTypeUnset,
 			Source: workloadmeta.SourceRuntime,
-			Entity: &workloadmeta.Container{EntityID: workloadmeta.EntityID{Kind: workloadmeta.KindContainer, ID: id}},
+			Entity: &workloadmeta.Container{
+				EntityID: workloadmeta.EntityID{Kind: workloadmeta.KindContainer, ID: id},
+				State:    state,
+			},
 		})
+	}
+
+	c.handleContainersMut.Lock()
+	defer c.handleContainersMut.Unlock()
+	current := evs[:0]
+	for _, ev := range evs {
+		id := ev.Entity.GetID().ID
+		if lastSet, found := c.knownContainers[id]; !found || lastSet > revision {
+			// The stream already unset the container or published a newer set.
+			continue
+		}
 		delete(c.knownContainers, id)
+		current = append(current, ev)
 	}
-	if len(evs) > 0 {
-		c.store.Notify(evs)
-	}
+	c.store.Notify(current)
 	return nil
 }
 
@@ -378,14 +402,6 @@ func (c *collector) buildCollectorEvent(ctx context.Context, ev *docker.Containe
 			}
 		}
 
-		var finishedAt time.Time
-		if container.State.FinishedAt != "" {
-			finishedAt, err = time.Parse(time.RFC3339, container.State.FinishedAt)
-			if err != nil {
-				log.Debugf("Cannot parse FinishedAt %q for container %q: %s", container.State.FinishedAt, container.ID, err)
-			}
-		}
-
 		event.Type = workloadmeta.EventTypeSet
 		event.Entity = &workloadmeta.Container{
 			EntityID: entityID,
@@ -402,7 +418,7 @@ func (c *collector) buildCollectorEvent(ctx context.Context, ev *docker.Containe
 				Status:     extractStatus(container.State),
 				Health:     extractHealth(container.Config.Labels, container.State.Health),
 				StartedAt:  startedAt,
-				FinishedAt: finishedAt,
+				FinishedAt: parseFinishedAt(container.ID, container.State.FinishedAt),
 				CreatedAt:  createdAt,
 			},
 			NetworkIPs:   extractNetworkIPs(container.NetworkSettings.Networks),
@@ -439,6 +455,17 @@ func (c *collector) buildCollectorEvent(ctx context.Context, ev *docker.Containe
 	}
 
 	return event, nil
+}
+
+func parseFinishedAt(id, value string) time.Time {
+	if value == "" {
+		return time.Time{}
+	}
+	finishedAt, err := time.Parse(time.RFC3339, value)
+	if err != nil {
+		log.Debugf("Cannot parse FinishedAt %q for container %q: %s", value, id, err)
+	}
+	return finishedAt
 }
 
 func extractImage(ctx context.Context, container container.InspectResponse, resolve resolveHook, store workloadmeta.Component) workloadmeta.ContainerImage {

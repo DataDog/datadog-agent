@@ -279,7 +279,8 @@ func Test_LayersFromDockerHistoryAndInspect(t *testing.T) {
 
 type containerTestClient struct {
 	dockerClient
-	list func() ([]container.Summary, error)
+	list    func() ([]container.Summary, error)
+	inspect func(string) (container.InspectResponse, error)
 }
 
 func (c *containerTestClient) RawContainerList(context.Context, dockerclient.ContainerListOptions) ([]container.Summary, error) {
@@ -291,10 +292,13 @@ func (c *containerTestClient) RawContainerListWithFilter(ctx context.Context, op
 }
 
 func (c *containerTestClient) InspectNoCache(_ context.Context, id string, _ bool) (container.InspectResponse, error) {
+	if c.inspect != nil {
+		return c.inspect(id)
+	}
 	return container.InspectResponse{
 		ID:              id,
-		State:           &container.State{Running: true, Status: "running"},
-		Config:          &container.Config{Image: "busybox:latest"},
+		State:           &container.State{Running: true},
+		Config:          &container.Config{},
 		NetworkSettings: &container.NetworkSettings{},
 	}, nil
 }
@@ -306,10 +310,7 @@ func (c *containerTestClient) ResolveImageNameFromContainer(_ context.Context, c
 type containerTestStore struct {
 	workloadmeta.Component
 	running map[string]struct{}
-}
-
-func (s *containerTestStore) GetImage(string) (*workloadmeta.ContainerImageMetadata, error) {
-	return nil, errors.New("no image metadata")
+	stopped map[string]workloadmeta.ContainerState
 }
 
 func (s *containerTestStore) Notify(batch []workloadmeta.CollectorEvent) {
@@ -322,13 +323,17 @@ func (s *containerTestStore) Notify(batch []workloadmeta.CollectorEvent) {
 			s.running[id.ID] = struct{}{}
 		} else if event.Type == workloadmeta.EventTypeUnset {
 			delete(s.running, id.ID)
+			if s.stopped == nil {
+				s.stopped = make(map[string]workloadmeta.ContainerState)
+			}
+			s.stopped[id.ID] = event.Entity.(*workloadmeta.Container).State
 		}
 	}
 }
 
 func TestPullRemovesContainersMissingAfterEventGap(t *testing.T) {
 	ctx := t.Context()
-	list := []container.Summary{{ID: "still-running"}, {ID: "from-startup"}}
+	list := []container.Summary{{ID: "still-running"}, {ID: "from-startup"}, {ID: "restarted"}}
 	var listErr error
 	client := &containerTestClient{list: func() ([]container.Summary, error) { return list, listErr }}
 	store := &containerTestStore{running: make(map[string]struct{})}
@@ -336,18 +341,34 @@ func TestPullRemovesContainersMissingAfterEventGap(t *testing.T) {
 
 	require.NoError(t, c.generateEventsFromContainerList(ctx, nil))
 	require.NoError(t, c.handleContainerEvent(ctx, &docker.ContainerEvent{ContainerID: "from-stream", Action: events.ActionStart}))
-	require.Len(t, store.running, 3)
+	require.Len(t, store.running, 4)
 
-	// The event connection is lost. Both containers stop and no die events are
+	// The event connection is lost. Two containers stop and no die events are
 	// replayed when it resumes. A transient list error must not remove either.
-	list, listErr = nil, errors.New("daemon unavailable")
-	err := c.Pull(ctx)
-	assert.Len(t, store.running, 3)
+	listErr = errors.New("daemon unavailable")
+	require.ErrorContains(t, c.Pull(ctx), "daemon unavailable")
+	assert.Len(t, store.running, 4)
+	assert.Empty(t, store.stopped)
 
 	list, listErr = []container.Summary{{ID: "still-running"}}, nil
+	finishedAt := time.Date(2026, 1, 1, 1, 2, 3, 4, time.UTC)
+	client.inspect = func(id string) (container.InspectResponse, error) {
+		switch id {
+		case "from-startup":
+			return container.InspectResponse{State: &container.State{FinishedAt: finishedAt.Format(time.RFC3339Nano), ExitCode: 137}}, nil
+		case "restarted":
+			return container.InspectResponse{State: &container.State{Running: true}}, nil
+		default:
+			return container.InspectResponse{}, errors.New("container was removed")
+		}
+	}
 	require.NoError(t, c.Pull(ctx))
-	assert.Equal(t, map[string]struct{}{"still-running": {}}, store.running, "lost die events must not leave zombies")
-	assert.ErrorContains(t, err, "daemon unavailable")
+	assert.Equal(t, map[string]struct{}{"still-running": {}, "restarted": {}}, store.running, "lost die events must not leave zombies")
+	exitCode := int64(137)
+	assert.Equal(t, map[string]workloadmeta.ContainerState{
+		"from-startup": {FinishedAt: finishedAt, ExitCode: &exitCode},
+		"from-stream":  {},
+	}, store.stopped)
 }
 
 func TestPullKeepsContainerUpdatedDuringList(t *testing.T) {
@@ -369,10 +390,46 @@ func TestPullKeepsContainerUpdatedDuringList(t *testing.T) {
 		go func() { pullDone <- c.Pull(ctx) }()
 		<-listStarted
 		startErr := c.handleContainerEvent(ctx, start)
+		client.inspect = func(string) (container.InspectResponse, error) {
+			return container.InspectResponse{}, errors.New("snapshot did not include the restart")
+		}
 		close(releaseList)
 
 		require.NoError(t, startErr)
 		require.NoError(t, <-pullDone)
 		assert.Contains(t, store.running, start.ContainerID)
+	})
+}
+
+func TestPullDoesNotDuplicateDieDuringInspect(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx := t.Context()
+		client := &containerTestClient{list: func() ([]container.Summary, error) { return nil, nil }}
+		store := &containerTestStore{running: make(map[string]struct{})}
+		c := &collector{dockerUtil: client, store: store}
+		const id = "stopping"
+		require.NoError(t, c.handleContainerEvent(ctx, &docker.ContainerEvent{ContainerID: id, Action: events.ActionStart}))
+
+		inspectStarted := make(chan struct{})
+		releaseInspect := make(chan struct{})
+		client.inspect = func(string) (container.InspectResponse, error) {
+			close(inspectStarted)
+			<-releaseInspect
+			return container.InspectResponse{}, errors.New("container was removed")
+		}
+		pullDone := make(chan error, 1)
+		go func() { pullDone <- c.Pull(ctx) }()
+		<-inspectStarted
+		finishedAt := time.Now()
+		dieErr := c.handleContainerEvent(ctx, &docker.ContainerEvent{
+			ContainerID: id, Action: events.ActionDie, Timestamp: finishedAt, Attributes: map[string]string{"exitCode": "137"},
+		})
+		close(releaseInspect)
+
+		require.NoError(t, dieErr)
+		require.NoError(t, <-pullDone)
+		assert.Empty(t, store.running)
+		exitCode := int64(137)
+		assert.Equal(t, workloadmeta.ContainerState{FinishedAt: finishedAt, ExitCode: &exitCode}, store.stopped[id])
 	})
 }
