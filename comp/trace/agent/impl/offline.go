@@ -15,7 +15,7 @@ import (
 
 	ddgostatsd "github.com/DataDog/datadog-go/v5/statsd"
 
-	pkgconfigsetup "github.com/DataDog/datadog-agent/pkg/config/setup"
+	"github.com/DataDog/datadog-agent/pkg/config/model"
 	"github.com/DataDog/datadog-agent/pkg/util/log"
 )
 
@@ -42,8 +42,7 @@ type offlineReporter struct {
 }
 
 // newOfflineReporter returns nil if the reporter is disabled.
-func newOfflineReporter(statsd ddgostatsd.ClientInterface) *offlineReporter {
-	cfg := pkgconfigsetup.Datadog()
+func newOfflineReporter(cfg model.Reader, statsd ddgostatsd.ClientInterface) *offlineReporter {
 	if !cfg.GetBool("telemetry.offlinereporter.enabled") {
 		return nil
 	}

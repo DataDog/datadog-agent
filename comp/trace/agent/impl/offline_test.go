@@ -24,10 +24,10 @@ import (
 func TestNewOfflineReporter(t *testing.T) {
 	cfg := configmock.New(t)
 	cfg.SetInTest("run_path", "/run/dd")
-	assert.Nil(t, newOfflineReporter(&teststatsd.Client{}), "disabled by default")
+	assert.Nil(t, newOfflineReporter(cfg, &teststatsd.Client{}), "disabled by default")
 
 	cfg.SetInTest("telemetry.offlinereporter.enabled", true)
-	r := newOfflineReporter(&teststatsd.Client{})
+	r := newOfflineReporter(cfg, &teststatsd.Client{})
 	require.NotNil(t, r)
 	assert.Equal(t, filepath.Join("/run/dd", "trace_agent_heartbeat"), r.path)
 	assert.Equal(t, 5*time.Second, r.heartbeatInterval)

@@ -17,6 +17,7 @@ go_library(
     deps = [
         "//cmd/trace-agent/config/remote",
         "//comp/api/api/apiimpl/observability",
+        "//comp/core/config",
         "//comp/core/ipc/def",
         "//comp/core/secrets/def",
         "//comp/core/tagger/def",
@@ -28,6 +29,7 @@ go_library(
         "//comp/trace/config/def",
         "//pkg/config/env",
         "//pkg/config/helper",
+        "//pkg/config/model",
         "//pkg/config/remote/client",
         "//pkg/config/setup",
         "//pkg/config/utils",
