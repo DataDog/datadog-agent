@@ -599,6 +599,7 @@ func (w *workloadmeta) ListGPUs() []*wmdef.GPU {
 }
 
 // Notify implements Store#Notify
+// Callers must not hold storeMut: a full queue can block until handleEvents acquires it.
 func (w *workloadmeta) Notify(events []wmdef.CollectorEvent) {
 	if len(events) > 0 {
 		telemetry.PendingEventBundles.Inc()
@@ -608,12 +609,10 @@ func (w *workloadmeta) Notify(events []wmdef.CollectorEvent) {
 
 // ResetProcesses implements Store#ResetProcesses
 func (w *workloadmeta) ResetProcesses(newProcesses []wmdef.Entity, source wmdef.Source) {
-	w.storeMut.RLock()
-	defer w.storeMut.RUnlock()
-
 	var events []wmdef.CollectorEvent
 	newProcessEntities := classifyByKindAndID(newProcesses)[wmdef.KindProcess]
 
+	w.storeMut.RLock()
 	processStore := w.store[wmdef.KindProcess]
 	// Remove outdated stored processes
 	for ID, storedProcess := range processStore {
@@ -625,6 +624,7 @@ func (w *workloadmeta) ResetProcesses(newProcesses []wmdef.Entity, source wmdef.
 			})
 		}
 	}
+	w.storeMut.RUnlock()
 
 	// Add new processes
 	for _, newP := range newProcesses {
@@ -640,9 +640,6 @@ func (w *workloadmeta) ResetProcesses(newProcesses []wmdef.Entity, source wmdef.
 
 // Reset implements Store#Reset
 func (w *workloadmeta) Reset(newEntities []wmdef.Entity, source wmdef.Source) {
-	w.storeMut.RLock()
-	defer w.storeMut.RUnlock()
-
 	var events []wmdef.CollectorEvent
 
 	// Create a "set" event for each entity that need to be in the store.
@@ -658,6 +655,7 @@ func (w *workloadmeta) Reset(newEntities []wmdef.Entity, source wmdef.Source) {
 
 	// Create an "unset" event for each entity that needs to be deleted
 	newEntitiesByKindAndID := classifyByKindAndID(newEntities)
+	w.storeMut.RLock()
 	for kind, storedEntitiesOfKind := range w.store {
 		initialEntitiesOfKind, found := newEntitiesByKindAndID[kind]
 		if !found {
@@ -675,6 +673,7 @@ func (w *workloadmeta) Reset(newEntities []wmdef.Entity, source wmdef.Source) {
 		}
 	}
 
+	w.storeMut.RUnlock()
 	w.Notify(events)
 }
 

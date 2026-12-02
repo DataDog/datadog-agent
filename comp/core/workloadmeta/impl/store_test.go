@@ -11,6 +11,7 @@ import (
 	"context"
 	"reflect"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/stretchr/testify/assert"
@@ -1617,6 +1618,60 @@ func TestResetProcesses(t *testing.T) {
 
 			processes := s.ListProcesses()
 			assert.ElementsMatch(t, processes, test.newProcesses)
+		})
+	}
+}
+
+func TestResetWithFullEventQueue(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		reset func(*workloadmeta, []wmdef.Entity, wmdef.Source)
+	}{
+		{"Reset", (*workloadmeta).Reset},
+		{"ResetProcesses", (*workloadmeta).ResetProcesses},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s := newWorkloadmetaObject(t)
+			synctest.Test(t, func(t *testing.T) {
+				s.eventCh = make(chan []wmdef.CollectorEvent, 1)
+				id := wmdef.EntityID{Kind: wmdef.KindProcess, ID: "123"}
+				s.handleEvents([]wmdef.CollectorEvent{{
+					Type: wmdef.EventTypeSet, Source: fooSource, Entity: &wmdef.Process{EntityID: id},
+				}})
+
+				// The consumer has dequeued an update, but another producer
+				// has refilled the queue before the consumer can process it.
+				s.eventCh <- []wmdef.CollectorEvent{{
+					Type: wmdef.EventTypeSet, Source: fooSource, Entity: &wmdef.Process{EntityID: id, NsPid: 456},
+				}}
+				inFlight := <-s.eventCh
+				s.eventCh <- nil
+
+				done := make(chan struct{})
+				go func() {
+					tc.reset(s, nil, fooSource)
+					close(done)
+				}()
+				synctest.Wait()
+				select {
+				case <-done:
+					t.Fatal("reset returned before the consumer made room in the event queue")
+				default:
+				}
+
+				// Check the lock without hanging if handleEvents would deadlock.
+				if !s.storeMut.TryLock() {
+					<-s.eventCh // Free the blocked reset before failing the test.
+					<-done
+					t.Fatal("reset holds the store lock while waiting for the event queue to drain")
+				}
+				s.storeMut.Unlock()
+				s.handleEvents(inFlight)
+				s.handleEvents(<-s.eventCh)
+				s.handleEvents(<-s.eventCh)
+				<-done
+				require.Empty(t, s.ListProcesses())
+			})
 		})
 	}
 }
