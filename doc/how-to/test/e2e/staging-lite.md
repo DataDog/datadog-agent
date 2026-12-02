@@ -91,28 +91,12 @@ Measured on a `t3.xlarge`, driven from a workspace in `us-east-1`:
 
 A first `up` creates the VM in about 3 minutes, then kind pulls its node image: allow 5 to 10 minutes.
 
-## Flavors
+## Machine
 
-A flavor is a named environment shape. Scenarios declare the one they need, so that "reproduced on `big-cpu`" means the
-same machine for everyone:
+`up` creates one kind node on a t3.xlarge (4 vCPU, 16 GB): enough for the regressions that depend on conditions, not
+size. `--flags="--instance-type …"` gives it another machine, for a manual validation that needs one.
 
-| Flavor | Machine | For | Default name |
-|---|---|---|---|
-| `small` (default) | 1 kind node on a t3.xlarge (4 vCPU, 16 GB) | regressions that depend on conditions, not size | `staging-lite` |
-| `big-cpu` | 1 kind node on an m6i.24xlarge (96 vCPU, 384 GB), about 30x the cost of `small` | bugs that scale with the CPU count | `staging-lite-big-cpu` |
-
-```bash
-dda inv staging-lite.up --flavor big-cpu --dddev
-dda inv staging-lite.deploy --name staging-lite-big-cpu --flags="--agent-image registry.datadoghq.com/agent:<tag>"
-```
-
-`repro` refuses an environment of another flavor than the scenario's, with the `up` command to run. A `big-cpu` environment
-is destroyed at the end of a `repro`, unless `--flags="--keep"`; one created for manual validation stays until
-`dda inv staging-lite.down --flavor big-cpu`, so destroy it when done. Performance regressions are caught in CI by
-the [EKS benchmark](benchmarkeks/index.md) and the SMP regression detector: staging-lite is for looking at them. `--flags="--instance-type …"` on `up` stays
-available for one-off experiments.
-
-There is no `arm64` flavor yet: it needs a kind AMI for arm64, which `resources/aws/platforms.json` doesn't have
+There is no `arm64` environment yet: it needs a kind AMI for arm64, which `resources/aws/platforms.json` doesn't have
 (see [Custom AMIs](custom-amis.md)).
 
 ## Seeing the data in dddev

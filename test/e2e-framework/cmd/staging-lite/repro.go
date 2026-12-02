@@ -22,7 +22,6 @@ import (
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
-	"github.com/DataDog/datadog-agent/test/e2e-framework/testing/standalone"
 	"github.com/DataDog/datadog-agent/test/fakeintake/aggregator"
 	fakeintakeclient "github.com/DataDog/datadog-agent/test/fakeintake/client"
 )
@@ -42,11 +41,9 @@ type variant struct {
 type scenario struct {
 	name    string
 	summary string
-	// flavor is the environment shape the regression needs; empty means small.
-	flavor string
-	bad    variant
-	good   variant
-	values map[string]any
+	bad     variant
+	good    variant
+	values  map[string]any
 	// check drives the workload and reports whether the Agent behaved correctly.
 	check func(env *sandboxEnv, runID string) (healthy bool, details map[string]any, err error)
 	// evidence is a log line characteristic of the regression, counted in logContainer's logs.
@@ -124,7 +121,6 @@ func cmdRepro(args []string) (err error) {
 	name := fs.String("scenario", "", "Scenario to run, or `all`: "+strings.Join(scenarioNames(), ", "))
 	only := fs.String("only", "", "Run only the `bad` or the `good` variant")
 	agentVersion := fs.String("agent-version", "", "With --only, the Agent version to run instead of the scenario's (e.g. a fix candidate)")
-	keep := fs.Bool("keep", false, "Keep an environment of a costly flavor (e.g. big-cpu) running after the run, instead of destroying it")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -146,48 +142,17 @@ func cmdRepro(args []string) (err error) {
 		return errors.New("--agent-version requires --only")
 	}
 
-	// Without --name, the environment of the scenarios' flavor.
-	wanted := scenarioFlavor(selected[0])
-	c.resolve(sandboxNameFor(wanted))
-	have := stateFlavor(c)
-	var runnable []scenario
-	for _, s := range selected {
-		if scenarioFlavor(s) == have {
-			runnable = append(runnable, s)
-			continue
-		}
-		msg := fmt.Sprintf("%s needs a %s environment, and %s is %s: create one with `dda inv staging-lite.up --flavor %s`",
-			s.name, scenarioFlavor(s), c.name, have, scenarioFlavor(s))
-		if len(selected) == 1 {
-			return errors.New(msg)
-		}
-		fmt.Fprintln(os.Stderr, "skipping", msg)
-	}
-
+	c.resolve()
 	env, err := loadEnv(c)
 	if err != nil {
 		return err
 	}
-	if f, _ := lookupFlavor(have); f.autoDown && !*keep {
-		// Costly flavors don't outlive the run; --keep keeps them.
-		defer func() {
-			fmt.Fprintf(os.Stderr, "destroying the %s environment %s (pass --keep to keep it)\n", have, c.name)
-			ctx := standalone.NewContext(c.stateDir)
-			if derr := standalone.Destroy(ctx, c.name, pulumiProvisioner(c.name, "")); derr != nil {
-				// A costly environment left running must not look like a clean run.
-				err = errors.Join(err, fmt.Errorf("destroying the %s environment %s: %w", have, c.name, derr))
-				return
-			}
-			c.forget()
-		}()
-	}
-	// After the teardown is set up, so that a costly environment doesn't outlive a key that couldn't be read.
 	// Loading the environment doesn't read the API key, deploying does.
 	if err := loadDDDevKey(); err != nil {
 		return err
 	}
 	var failed []string
-	for _, s := range runnable {
+	for _, s := range selected {
 		res := map[string]any{"step": "repro", "scenario": s.name, "summary": s.summary}
 		for _, label := range []string{"bad", "good"} {
 			if *only != "" && *only != label {
@@ -472,13 +437,6 @@ func checkKubeletHostTemplate(env *sandboxEnv, runID string) (bool, map[string]a
 		return false, details, errors.New("the control http_check never ran: the check pipeline itself is broken")
 	}
 	return seen["target"], details, nil
-}
-
-func scenarioFlavor(s scenario) string {
-	if s.flavor == "" {
-		return defaultFlavor
-	}
-	return s.flavor
 }
 
 func clusterAgentTag(v variant) string {

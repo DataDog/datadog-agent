@@ -18,12 +18,8 @@ from tasks.libs.common.utils import join_command
 E2E_FRAMEWORK_DIR = "test/e2e-framework"
 CLI_PACKAGE = "./cmd/staging-lite"
 CLI_BIN = "bin/staging-lite"
-DEFAULT_FLAVOR = "small"
-
-
-def sandbox_name(flavor: str) -> str:
-    """Default name of a flavor's environment; keep in sync with sandboxNameFor in cmd/staging-lite/flavors.go."""
-    return "staging-lite" if flavor == DEFAULT_FLAVOR else f"staging-lite-{flavor}"
+# Keep in sync with defaultName in cmd/staging-lite/main.go.
+DEFAULT_NAME = "staging-lite"
 
 
 def _binary(ctx, rebuild: bool) -> str:
@@ -60,30 +56,26 @@ def _run(ctx, subcommand: str, name: str, flags: str, rebuild: bool = True):
     # The binary drives the Automation API, which runs the pinned CLI installed in the Pulumi home.
     e2e_tool.install_pulumi()
     bin_path = _binary(ctx, rebuild)
-    # Without a name, the binary picks the environment: the default one, or the one of the scenario's flavor.
-    name_args = ["--name", name] if name else []
-    args = [bin_path, subcommand, *name_args, *shlex.split(flags)]
+    args = [bin_path, subcommand, "--name", name, *shlex.split(flags)]
     # No pty: it would merge stderr into stdout, which carries the JSON report.
     ctx.run(join_command(args), env=env_vars)
 
 
 _FLAGS_HELP = "Extra flags passed to the subcommand (see `staging-lite <subcommand> -h`)"
-_NAME_HELP = "Environment name (default: staging-lite, or staging-lite-<flavor>)"
+_NAME_HELP = "Environment name"
 
 
 @task(
     help={
         "name": _NAME_HELP,
-        "flavor": "Environment shape: small (t3.xlarge) or big-cpu (96 vCPU, destroyed after `repro` unless --keep)",
         "flags": _FLAGS_HELP,
         "dddev": "Forward what fakeintake receives to dddev, with the API key shared by staging-lite environments, and set up the dddev dashboard and log index",
     }
 )
-def up(ctx, name="", flavor=DEFAULT_FLAVOR, flags="", dddev=False):
+def up(ctx, name=DEFAULT_NAME, flags="", dddev=False):
     """
     Provision the kind VM, cluster and fakeintake, without any Agent. Run it once.
     """
-    name = name or sandbox_name(flavor)
     if dddev:
         from tasks.libs import staging_lite_dddev
 
@@ -93,11 +85,11 @@ def up(ctx, name="", flavor=DEFAULT_FLAVOR, flags="", dddev=False):
         staging_lite_dddev.ensure_log_index(ctx)
     _forget_dead_vm(ctx, name)
     # Already built by _forget_dead_vm.
-    _run(ctx, "up", name, f"--flavor {shlex.quote(flavor)} {flags}", rebuild=False)
+    _run(ctx, "up", name, flags, rebuild=False)
 
 
 @task(help={"name": _NAME_HELP, "flags": _FLAGS_HELP, "rebuild": "Rebuild the staging-lite binary first"})
-def deploy(ctx, name="", flags="", rebuild=False):
+def deploy(ctx, name=DEFAULT_NAME, flags="", rebuild=False):
     """
     Install or upgrade the Agent under test with Helm.
 
@@ -110,7 +102,7 @@ def deploy(ctx, name="", flags="", rebuild=False):
 
 
 @task(help={"name": _NAME_HELP, "flags": _FLAGS_HELP, "rebuild": "Rebuild the staging-lite binary first"})
-def churn(ctx, name="", flags="", rebuild=False):
+def churn(ctx, name=DEFAULT_NAME, flags="", rebuild=False):
     """
     Create short-lived pods and check their logs reach fakeintake. Exits non-zero below --min-coverage.
     """
@@ -118,32 +110,31 @@ def churn(ctx, name="", flags="", rebuild=False):
 
 
 @task(help={"name": _NAME_HELP, "flags": _FLAGS_HELP, "rebuild": "Rebuild the staging-lite binary first"})
-def iterate(ctx, name="", flags="", rebuild=False):
+def iterate(ctx, name=DEFAULT_NAME, flags="", rebuild=False):
     """
     Deploy then churn, and print how long each step took as JSON.
     """
     _run(ctx, "iterate", name, flags, rebuild)
 
 
-@task(help={"name": _NAME_HELP, "flavor": "The flavor of the environment, to find its default name"})
-def down(ctx, name="", flavor=DEFAULT_FLAVOR):
+@task(help={"name": _NAME_HELP})
+def down(ctx, name=DEFAULT_NAME):
     """
     Destroy the environment.
     """
-    name = name or sandbox_name(flavor)
     _forget_dead_vm(ctx, name)
     _run(ctx, "down", name, "", rebuild=False)
 
 
 @task(
     help={
-        "name": "Environment name (default: the environment of the scenario's flavor)",
+        "name": _NAME_HELP,
         "scenario": "Regression scenario to reproduce, or `all` (see `staging-lite repro -h`)",
         "flags": _FLAGS_HELP,
         "rebuild": "Rebuild the staging-lite binary first",
     }
 )
-def repro(ctx, scenario, name="", flags="", rebuild=False):
+def repro(ctx, scenario, name=DEFAULT_NAME, flags="", rebuild=False):
     """
     Reproduce a regression: deploy an Agent version that has it, then the one that fixed it, and check each.
 
@@ -154,10 +145,10 @@ def repro(ctx, scenario, name="", flags="", rebuild=False):
     _run(ctx, "repro", name, f"--scenario {shlex.quote(scenario)} {flags}", rebuild)
 
 
-@task(help={"name": _NAME_HELP, "flavor": "The flavor of the environment, to find its default name"})
-def recover(ctx, name="", flavor=DEFAULT_FLAVOR):
+@task(help={"name": _NAME_HELP})
+def recover(ctx, name=DEFAULT_NAME):
     """
     Repair the state of an environment whose VM was deleted (e.g. by test-infra-cleaner), so that `up` or `down` work
     again without running anything against the VM's old IP. `up` and `down` do it on their own.
     """
-    _forget_dead_vm(ctx, name or sandbox_name(flavor))
+    _forget_dead_vm(ctx, name)
