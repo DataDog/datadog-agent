@@ -10,7 +10,6 @@ package kfilters
 
 import (
 	"fmt"
-	"maps"
 	"path"
 	"slices"
 	"strings"
@@ -477,74 +476,4 @@ func NewKFilters(eventType eval.EventType, approvers rules.Approvers) (KFilters,
 	}
 
 	return kfilters, nil
-}
-
-// reportKFilters returns the kernel filters NewKFilters builds for the
-// approvers of an event type, with the approvers of the rules they come from.
-func reportKFilters(eventType eval.EventType, approvers rules.Approvers, rulesApprovers []ruleApprovers) (reports []KFilterReport, err error) {
-	defer func() {
-		if r := recover(); r != nil {
-			reports, err = nil, fmt.Errorf("panic reporting the kernel filters of %s: %v", eventType, r)
-		}
-	}()
-
-	kfilters, err := NewKFilters(eventType, approvers)
-	if err != nil {
-		return nil, err
-	}
-
-	byKey := make(map[any]*KFilterReport, len(kfilters))
-	for key, kfilter := range kfilters {
-		k, ok := key.(kFilterKey)
-		if !ok {
-			return nil, fmt.Errorf("unknown key %T of a kernel filter of %s", key, eventType)
-		}
-		report := &KFilterReport{
-			ID:           fmt.Sprintf("%s/%s/%v", eventType, k.tableName, k.key),
-			ApproverType: kfilter.GetApproverType(),
-			Table:        kfilter.GetTableName(),
-		}
-		// the auid ranges are merged in the range covering them, which
-		// approves the auids between them too
-		if h, ok := kfilter.(*hashKFilter); ok && h.tableName == auidRangeApproversTable {
-			r, ok := h.value.(*ebpf.UInt32RangeMapItem)
-			if !ok {
-				return nil, fmt.Errorf("unknown value %T of kernel filter %s", h.value, report.ID)
-			}
-			report.Effective = &rules.ApproverTest{Op: rules.ApproverOpRange, Value: rules.RangeFilterValue{Min: int(r.Min), Max: int(r.Max)}}
-		}
-		byKey[key] = report
-	}
-
-	// the sources of a kernel filter are the rule approvers having its key
-	for _, ra := range rulesApprovers {
-		for _, field := range slices.Sorted(maps.Keys(ra.approvers)) {
-			for _, value := range ra.approvers[field] {
-				valueKFilters, err := NewKFilters(eventType, rules.Approvers{field: {value}})
-				if err != nil {
-					return nil, err
-				}
-				test := value.Approver.Report()
-				if test.Op == "" {
-					return nil, fmt.Errorf("approver %T of %s of rule %s reports no test", value.Approver, field, ra.rule.ID)
-				}
-				for key := range valueKFilters {
-					report, ok := byKey[key]
-					if !ok {
-						return nil, fmt.Errorf("approver of %s of rule %s has a kernel filter %v %s doesn't have", field, ra.rule.ID, key, eventType)
-					}
-					report.Sources = append(report.Sources, KFilterSource{RuleID: ra.rule.ID, Field: field, Value: value.Value, Test: test, Weight: value.Weight()})
-				}
-			}
-		}
-	}
-
-	for _, report := range byKey {
-		if len(report.Sources) == 0 {
-			return nil, fmt.Errorf("kernel filter %s has no source", report.ID)
-		}
-		reports = append(reports, *report)
-	}
-	slices.SortFunc(reports, func(a, b KFilterReport) int { return strings.Compare(a.ID, b.ID) })
-	return reports, nil
 }

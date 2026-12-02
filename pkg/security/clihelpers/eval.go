@@ -518,12 +518,12 @@ func CheckPoliciesLocal(args CheckPoliciesLocalParams, writer io.Writer) error {
 
 	var reportErrs []string
 	for _, eventType := range slices.Sorted(maps.Keys(report.ApproverReports)) {
-		if reportErr := report.ApproverReports[eventType].KFiltersError; reportErr != "" {
+		if reportErr := report.ApproverReports[eventType].ReportError; reportErr != "" {
 			reportErrs = append(reportErrs, eventType+": "+reportErr)
 		}
 	}
 	if len(reportErrs) > 0 {
-		return fmt.Errorf("unable to report the kernel filters: %s", strings.Join(reportErrs, "; "))
+		return fmt.Errorf("unable to report the approvers: %s", strings.Join(reportErrs, "; "))
 	}
 
 	return nil
