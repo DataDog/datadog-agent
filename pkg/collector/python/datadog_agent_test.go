@@ -54,3 +54,7 @@ func TestReportIssue(t *testing.T) {
 func TestReportIssueRealStore(t *testing.T) {
 	testReportIssueRealStore(t)
 }
+
+func TestResolveIssue(t *testing.T) {
+	testResolveIssue(t)
+}

@@ -124,6 +124,18 @@ class TestBazel(unittest.TestCase):
 
     @patch("tasks.libs.build.bazel._run_command")
     @patch("tasks.libs.build.bazel.shutil.which", return_value="/bzlx")
+    @patch.dict(os.environ, {"INSTALL_DIR": "/omnibus/build/dir"}, clear=True)
+    def test_inserted_omnibazel_flags_on_macos(self, _, run_command):
+        run_command.return_value = subprocess.CompletedProcess("/bzlx run //:go", 0, "", "")
+        with patch("tasks.libs.build.bazel.platform.system", return_value="Darwin"):
+            bazel("run", "//:go")
+        self.assertEqual(
+            run_command.call_args.args[0],
+            ("/bzlx", "run", "--//:install_dir=/opt/datadog-agent", "--//:output_config_dir=", "//:go"),
+        )
+
+    @patch("tasks.libs.build.bazel._run_command")
+    @patch("tasks.libs.build.bazel.shutil.which", return_value="/bzlx")
     @patch.dict(os.environ, {"AGENT_FLAVOR": "fips"}, clear=True)
     def test_fips_agent_flavor_without_fips_backend(self, _, run_command):
         with self.assertRaises(ValueError):

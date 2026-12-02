@@ -1017,3 +1017,74 @@ def e2e_internet_access(_, path=None):
         for error in errors:
             print(color_message(error, Color.RED), file=sys.stderr)
         raise Exit(code=1)
+
+
+@task(iterable=["path"])
+def ast_grep(_ctx, path=None):
+    """Runs hermetic ast-grep rules from `internal/tools/ast-grep/sgconfig.yml`.
+
+    Enforces tree-only per-file allowlist ceilings under
+    `internal/tools/ast-grep/allowlists/`: unlisted files have ceiling 0, legacy
+    files cannot grow, and lowered/cleared counts must shrink the allowlist.
+    """
+    from tasks.libs.linter.ast_grep import (
+        AST_GREP_ALLOWLIST_DIR,
+        AST_GREP_CONFIG,
+        AST_GREP_DIR,
+        AstGrepError,
+        evaluate_allowlists,
+        load_allowlists,
+        normalize_repo_path,
+        run_ast_grep_scan,
+    )
+
+    if not AST_GREP_CONFIG.is_file():
+        print(color_message(f"ast-grep config missing: {AST_GREP_CONFIG}", "red"), file=sys.stderr)
+        raise Exit(code=1)
+
+    try:
+        allowlists = load_allowlists(AST_GREP_ALLOWLIST_DIR)
+    except AstGrepError as exc:
+        print(color_message(str(exc), "red"), file=sys.stderr)
+        raise Exit(code=1) from exc
+
+    repo_root = Path.cwd()
+    scoped_files: set[str] | None = None
+    if path:
+        raw_files = [p for p in path if p]
+        if not raw_files:
+            print(color_message("No valid paths supplied to --path", "red"), file=sys.stderr)
+            raise Exit(code=1)
+        missing = [f for f in raw_files if not Path(f).is_file()]
+        if missing:
+            print(color_message(f"Requested ast-grep path(s) not found: {', '.join(missing)}", "red"), file=sys.stderr)
+            raise Exit(code=1)
+        # Any edit to the rule catalog or allowlists triggers a full-repo check.
+        ast_grep_root = AST_GREP_DIR.resolve()
+        if any(Path(f).resolve().is_relative_to(ast_grep_root) for f in raw_files):
+            targets = ["."]
+        else:
+            targets = sorted({normalize_repo_path(f, repo_root=repo_root) for f in raw_files})
+            scoped_files = set(targets)
+    else:
+        targets = ["."]
+
+    try:
+        findings = run_ast_grep_scan(AST_GREP_CONFIG, targets, cwd=repo_root)
+    except AstGrepError as exc:
+        print(color_message(str(exc), "red"), file=sys.stderr)
+        raise Exit(code=1) from exc
+
+    errors = evaluate_allowlists(
+        findings,
+        allowlists,
+        scoped_files=scoped_files,
+        repo_root=repo_root if scoped_files is None else None,
+    )
+    if errors:
+        print(color_message("ast-grep issues found:", "red"), file=sys.stderr)
+        for err in errors:
+            print(err, file=sys.stderr)
+        raise Exit(code=1)
+
+    print(color_message(f"ast-grep passed ({len(targets)} target(s) scanned)", "green"))

@@ -38,7 +38,7 @@ const (
 	testClusterID       = "11111111-1111-1111-1111-111111111111"
 )
 
-// TestSlowClusterIdentityDoesNotBlockReporters reproduces the other half of the incident this store follows up on:
+// TestSlowClusterIdentityDoesNotBlockReporters checks the other stall the asynchronous store removes:
 // ReportIssue used to look up this agent's cluster identity before returning, so a slow Cluster Agent stalled the
 // caller. On Kubernetes, the cluster ID lookup here takes slowClusterIDLookup. A reporter, standing in for
 // Autodiscovery, reports an issue every second while it is stuck: each call must return without waiting, the health
