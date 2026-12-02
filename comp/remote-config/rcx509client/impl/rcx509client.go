@@ -22,6 +22,7 @@ import (
 	"github.com/DataDog/datadog-agent/pkg/config/remote/api"
 	configutils "github.com/DataDog/datadog-agent/pkg/config/utils"
 	pbgo "github.com/DataDog/datadog-agent/pkg/proto/pbgo/core"
+	"github.com/DataDog/datadog-agent/pkg/util/flavor"
 	"github.com/DataDog/datadog-agent/pkg/util/option"
 	"github.com/DataDog/datadog-agent/pkg/version"
 )
@@ -30,7 +31,6 @@ const (
 	enabledSetting          = "remote_configuration.x509.enabled"
 	debugPingEnabledSetting = "remote_configuration.x509.debug_ping_enabled"
 	websocketPath           = "api/v2/ws"
-	appName                 = "core-agent"
 
 	// orgStatusCheckInterval is how often the client follows the org status
 	// fetched by the Remote Config service, matching that service's own poll.
@@ -153,7 +153,7 @@ func buildClientConfig(cfg cfgcomp.Component) (rcx509client.ClientConfig, error)
 
 	return rcx509client.ClientConfig{
 		URL:              websocketURL.String(),
-		AppName:          appName,
+		AppName:          flavor.GetHumanReadableFlavor(),
 		Version:          version.AgentVersion,
 		APIKey:           apiKey,
 		HTTPClient:       &http.Client{Transport: transport},

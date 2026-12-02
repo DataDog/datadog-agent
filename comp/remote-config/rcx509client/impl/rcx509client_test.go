@@ -22,6 +22,7 @@ import (
 	rcservice "github.com/DataDog/datadog-agent/comp/remote-config/rcservice/def"
 	rcx509client "github.com/DataDog/datadog-agent/comp/remote-config/rcx509client/def"
 	pbgo "github.com/DataDog/datadog-agent/pkg/proto/pbgo/core"
+	"github.com/DataDog/datadog-agent/pkg/util/flavor"
 	"github.com/DataDog/datadog-agent/pkg/util/option"
 	"github.com/DataDog/datadog-agent/pkg/version"
 	remoteconfigv1 "github.com/DataDog/libdd-rc/ffi-hosts/go/rcproto/magic_tunnel/remote_config"
@@ -176,7 +177,7 @@ func TestClientConfigurationAndLifecycle(t *testing.T) {
 	waitStarted(t, client)
 	require.Equal(t, rcx509client.StateRunning, provided.Comp.State())
 	require.Equal(t, "wss://config.example.test/base/path/api/v2/ws", gotConfig.URL)
-	require.Equal(t, appName, gotConfig.AppName)
+	require.Equal(t, flavor.GetHumanReadableFlavor(), gotConfig.AppName)
 	require.Equal(t, version.AgentVersion, gotConfig.Version)
 	require.Equal(t, "override-key", gotConfig.APIKey)
 	require.NotNil(t, gotConfig.HTTPClient)
