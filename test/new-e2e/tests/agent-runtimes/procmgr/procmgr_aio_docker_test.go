@@ -223,6 +223,12 @@ func (s *procmgrAIODockerSuite) TestCoreAgentInheritsDDEnv() {
 	s.True(environHas(environ, "DD_DD_URL"))
 	s.True(environHas(environ, "DD_PM_SOCKET_PATH"))
 	s.False(environHas(environ, "DD_PM_CONFIG_DIR"))
+
+	// No shipped YAML pins PATH for the core Agent, so it must see the container PATH.
+	containerPath, stderr, err := s.Env().Docker.Client.ExecuteCommandStdoutStdErr(
+		aioAgentContainer, "printenv", "PATH")
+	s.Require().NoError(err, stderr)
+	s.Equal(strings.TrimSpace(containerPath), environValue(environ, "PATH"))
 }
 
 // The :ro mount fails the entrypoint if cp stops following the symlink and
@@ -354,6 +360,16 @@ func environHas(environ, name string) bool {
 		}
 	}
 	return false
+}
+
+func environValue(environ, name string) string {
+	prefix := name + "="
+	for _, entry := range strings.Split(environ, "\x00") {
+		if value, ok := strings.CutPrefix(entry, prefix); ok {
+			return value
+		}
+	}
+	return ""
 }
 
 func assertLogLinesInOrder(t assert.TestingT, logs string, parts ...string) {
