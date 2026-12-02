@@ -8,7 +8,6 @@ package hardening
 import (
 	"encoding/json"
 	"fmt"
-	"io"
 	"slices"
 	"strings"
 	"time"
@@ -199,24 +198,6 @@ func (s *hardeningSuite) leader(c require.TestingT) (string, statusPage) {
 	}
 	require.Fail(c, "no Cluster Agent replica leads and completed a pass")
 	return "", statusPage{}
-}
-
-// leaderLogged reports whether a replica logged, since the suite started, the
-// status line "hardening policy <policy> on <namespace>/<name>: <status>".
-func (s *hardeningSuite) leaderLogged(c require.TestingT, policy, name, status string) bool {
-	line := fmt.Sprintf("hardening policy %s on %s/%s: %s", policy, s.namespace, name, status)
-	since := metav1.NewTime(s.suiteStart)
-	for _, pod := range s.clusterAgentPods(c) {
-		stream, err := s.client.CoreV1().Pods(s.dca.namespace).GetLogs(pod, &corev1.PodLogOptions{Container: "cluster-agent", SinceTime: &since}).Stream(s.T().Context())
-		require.NoError(c, err)
-		logs, err := io.ReadAll(stream)
-		stream.Close()
-		require.NoError(c, err)
-		if strings.Contains(string(logs), line) {
-			return true
-		}
-	}
-	return false
 }
 
 // waitLeaderMayMark waits until a leader completed a pass in which nothing

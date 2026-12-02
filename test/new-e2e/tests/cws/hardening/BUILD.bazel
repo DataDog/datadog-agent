@@ -10,6 +10,7 @@ dd_agent_go_test(
         "leaderchange_test.go",
         "removal_test.go",
         "revert_test.go",
+        "statuslog_test.go",
         "suite_test.go",
         "unmark_test.go",
         "webhook_test.go",

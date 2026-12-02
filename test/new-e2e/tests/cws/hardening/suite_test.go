@@ -103,6 +103,7 @@ type hardeningSuite struct {
 	namespace  string
 	fixtures   map[string]*appsv1.Deployment
 	suiteStart time.Time
+	statusLog  *statusLog
 }
 
 // kindSuite runs in CI, on a kind cluster in AWS, with the pipeline's Cluster Agent image.
@@ -148,6 +149,7 @@ func (s *hardeningSuite) SetupSuite() {
 	s.client = s.Env().KubernetesCluster.Client()
 	s.images = newImages()
 	s.dca = s.findClusterAgent()
+	s.collectStatusLog()
 	s.grantLeaderRBAC()
 	s.waitForWebhook()
 	s.namespace = s.createNamespace("hardening-e2e")
@@ -158,6 +160,7 @@ func (s *hardeningSuite) SetupSuite() {
 }
 
 func (s *hardeningSuite) TearDownSuite() {
+	s.stopStatusLog()
 	s.deleteNamespace(s.namespace)
 	s.BaseSuite.TearDownSuite()
 }

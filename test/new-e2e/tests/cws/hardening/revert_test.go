@@ -6,6 +6,7 @@
 package hardening
 
 import (
+	"regexp"
 	"slices"
 	"time"
 
@@ -18,24 +19,28 @@ import (
 // A control that crashes a container at startup is rolled back while the old
 // pods keep serving, and the Deployment is excluded from the policy.
 func (s *hardeningSuite) TestACrashIsRevertedWhileTheOldPodsServe() {
-	s.revertedWhileServing(capsBreaks, policyCaps)
+	s.revertedWhileServing(capsBreaks, policyCaps, `rolled_back: container main of pod \S+ restarted`)
 }
 
 // A control that keeps a running container from becoming ready stalls the
-// rollout, which the leader rolls back at its progress deadline.
+// rollout, which the leader rolls back once Kubernetes reports
+// ProgressDeadlineExceeded.
 func (s *hardeningSuite) TestAStalledRolloutIsRevertedWhileTheOldPodsServe() {
-	marked, reverted := s.revertedWhileServing(capsStalls, policyCaps)
+	marked, reverted := s.revertedWhileServing(capsStalls, policyCaps, `rolled_back: the rollout stalled \(ProgressDeadlineExceeded\)`)
 	deadline := time.Duration(*s.fixtures[capsStalls].Spec.ProgressDeadlineSeconds) * time.Second
 	s.GreaterOrEqual(reverted.Sub(marked), deadline, "the leader reverted the stalled rollout before its progress deadline")
 }
 
-// revertedWhileServing checks that the leader reverted name for policy, and
-// that name's original pods served all along, unchanged. The fixtures roll
-// out from SetupSuite on, so this reads the history of the original pods and
-// the Deployment's availability, rather than watching them. It returns when
-// the leader marked and reverted name.
-func (s *hardeningSuite) revertedWhileServing(name, policy string) (marked, reverted time.Time) {
+// revertedWhileServing checks that the leader reverted name for policy, for
+// the trigger its status line names, and that name's original pods served all
+// along, unchanged. The fixtures roll out from SetupSuite on, so this reads
+// the history of the original pods and the Deployment's availability, rather
+// than watching them. It returns when the leader marked and reverted name.
+func (s *hardeningSuite) revertedWhileServing(name, policy, trigger string) (marked, reverted time.Time) {
 	d, e := s.waitExcluded(name, policy, "rolled_back")
+	s.eventually(func(c *assert.CollectT) {
+		require.True(c, s.leaderLogged(policy, name, trigger), "the leader did not log %q for %s", trigger, name)
+	}, time.Minute, name+" was reverted for another reason")
 	s.Empty(marks(d)[policy], "the revert left the mark")
 	s.Equal([]string{"main"}, e.Containers)
 	marked = changed(d)[policy]
@@ -80,7 +85,8 @@ func requireOriginalPod(c require.TestingT, pod *corev1.Pod, t time.Time) {
 // The kubelet's refusal to start a non-root container whose image runs as
 // root is reverted at the next pass, long before the default 600 s deadline.
 func (s *hardeningSuite) TestANonRootRefusalIsRevertedBeforeTheDeadline() {
-	marked, reverted := s.revertedWhileServing(nonRootRefused, policyNonRoot)
+	marked, reverted := s.revertedWhileServing(nonRootRefused, policyNonRoot,
+		`rolled_back: container main of pod \S+ cannot start \(CreateContainerConfigError: container has runAsNonRoot`)
 	s.Less(reverted.Sub(marked), 3*time.Minute, "the revert waited for the progress deadline")
 }
 
@@ -93,7 +99,7 @@ func (s *hardeningSuite) TestRejectsARiskyDeployment() {
 	}
 	for name, reason := range reasons {
 		s.eventually(func(c *assert.CollectT) {
-			require.True(c, s.leaderLogged(c, policyCaps, name, reason), "no %q for %s", reason, name)
+			require.True(c, s.leaderLogged(policyCaps, name, regexp.QuoteMeta(reason)), "no %q for %s", reason, name)
 		}, 4*time.Minute, name+" was not rejected")
 		s.Empty(marks(s.get(s.T(), name)), "%s was marked", name)
 	}
