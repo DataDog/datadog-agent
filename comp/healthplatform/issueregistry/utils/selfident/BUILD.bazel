@@ -48,5 +48,6 @@ dd_agent_go_test(
         "//pkg/util/flavor",
         "//pkg/util/kubernetes/apiserver/common/namespace",
         "@com_github_stretchr_testify//assert",
+        "@com_github_stretchr_testify//require",
     ],
 )
