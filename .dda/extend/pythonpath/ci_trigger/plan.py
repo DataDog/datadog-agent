@@ -224,7 +224,8 @@ class Trigger:
             return result
         waiting_on: list[str] = []
         for need in needs:
-            manual = manual_by_base.get(need.job, [])
+            # Several selected jobs can need the same manual job: start it once.
+            manual = [j for j in manual_by_base.get(need.job, []) if j.native_id not in self._played_ids]
             executed = executed_by_base.get(need.job, [])
             if manual:
                 if self.start_provisioning or not self.provisions(need.job):
