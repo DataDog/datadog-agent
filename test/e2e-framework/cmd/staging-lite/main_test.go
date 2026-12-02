@@ -36,3 +36,28 @@ func TestSplitImage(t *testing.T) {
 		assert.Equal(t, want, [2]string{repo, tag}, image)
 	}
 }
+
+func TestDeployFlagsCheck(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		flags deployFlags
+		ok    bool
+	}{
+		{"helm", deployFlags{installer: installerHelm, values: "v.yaml", chartVersion: "3.269.1"}, true},
+		{"operator", deployFlags{installer: installerOperator, datadogAgent: "dda.yaml", operatorChart: "2.10.0"}, true},
+		{"helm with an operator flag", deployFlags{installer: installerHelm, datadogAgent: "dda.yaml"}, false},
+		{"operator with Helm values", deployFlags{installer: installerOperator, values: "v.yaml"}, false},
+		{"operator with a scenario's Helm values", deployFlags{installer: installerOperator, extraValues: map[string]any{}}, false},
+		{"unknown installer", deployFlags{installer: "kustomize"}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			err := tc.flags.check()
+			if tc.ok && err != nil {
+				t.Fatalf("unexpected error: %v", err)
+			}
+			if !tc.ok && err == nil {
+				t.Fatal("expected an error")
+			}
+		})
+	}
+}
