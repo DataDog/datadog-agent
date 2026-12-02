@@ -4472,6 +4472,11 @@
 <td>no</td>
 <td>Emit a JSON array of <code>{schema, path, file, line, node}</code> instead of human-readable text.</td>
 </tr>
+<tr>
+<td><code>--history</code></td>
+<td>no</td>
+<td>Also print the setting's git history: the Agent version that introduced it and every commit that changed it. Exact paths only.</td>
+</tr>
 </tbody>
 </table>
 <p><strong>Exact paths</strong> print the full node with a <code>[&lt;schema&gt;] &lt;file&gt;:&lt;line&gt;</code> header. A setting inside a split section (e.g. <code>apm_config.enabled</code>) is reported in its sub-file (<code>pkg/config/schema/yaml/apm_config.yaml:&lt;line&gt;</code>) — the file you would edit. A bare split section is reported at its <code>$ref:</code> line in <code>core_schema.yaml</code>, with its <code>properties</code> collapsed to the sorted list of child key names.</p>
@@ -4484,7 +4489,12 @@
 </span><span id="__span-4-6"><a id="__codelineno-4-6" name="__codelineno-4-6" href="#__codelineno-4-6"></a>
 </span><span id="__span-4-7"><a id="__codelineno-4-7" name="__codelineno-4-7" href="#__codelineno-4-7"></a><span class="c1"># Pattern (regex): every path under apm_config ending in "enabled", as JSON</span>
 </span><span id="__span-4-8"><a id="__codelineno-4-8" name="__codelineno-4-8" href="#__codelineno-4-8"></a>dda<span class="w"> </span>inv<span class="w"> </span>--<span class="w"> </span>schema.locate<span class="w"> </span><span class="s1">'apm_config\..*enabled'</span><span class="w"> </span>--json
+</span><span id="__span-4-9"><a id="__codelineno-4-9" name="__codelineno-4-9" href="#__codelineno-4-9"></a>
+</span><span id="__span-4-10"><a id="__codelineno-4-10" name="__codelineno-4-10" href="#__codelineno-4-10"></a><span class="c1"># History: the release that introduced the setting and every commit that changed it</span>
+</span><span id="__span-4-11"><a id="__codelineno-4-11" name="__codelineno-4-11" href="#__codelineno-4-11"></a>dda<span class="w"> </span>inv<span class="w"> </span>--<span class="w"> </span>schema.locate<span class="w"> </span>metric_filterlist<span class="w"> </span>--history
 </span></code></pre></div>
+<p><strong>History</strong> — <code>--history</code> replays every commit that touched <code>pkg/config/schema</code> and re-resolves the setting at each one, following <code>$ref</code> sub-files, so the history survives the schema files being moved or split. It lists only the commits where the resolved node changed, with the date, the changed keys (child names for a section), and the first Agent 7 release containing the commit. That release is the final tag when one exists, else the first <code>-rc</code> tag, else <code>&lt;current_milestone&gt; (unreleased)</code> from <code>release.json</code>. Versions come from local tags, so run <code>git fetch --tags</code> first. A setting that was already in the first schema commit is reported as introduced in <code>&lt;= 7.80.0</code>: it predates the schema, and the schema history cannot tell when it was really added.</p>
+<p>Renames are followed through <code>renamed_from</code>: each former name gets its own history, up to its removal. Passing a former name resolves it to the current setting, and a setting removed from the schema is still reported from history. With <code>--json</code>, each match gets a <code>history</code> field with <code>{introduced_in, predates_schema, commits, former_names}</code>.</p>
 <hr />
 <h2 id="schemaproduce-jsonschema"><code>schema.produce-jsonschema</code><a class="headerlink" href="#schemaproduce-jsonschema" title="Permanent link">&para;</a></h2>
 <p>Build the JSON Schemas published for external tools (IDEs, SchemaStore, CI validators): <code>datadog.schema.json</code> for <code>datadog.yaml</code> and <code>system-probe.schema.json</code> for <code>system-probe.yaml</code>.</p>
