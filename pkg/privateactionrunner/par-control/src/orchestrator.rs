@@ -33,11 +33,8 @@ pub struct Params {
     pub publish_max_attempts: u32,
     pub publish_min_backoff: Duration,
     pub publish_max_backoff: Duration,
-    /// How long in-flight actions may keep running after shutdown is requested.
-    /// `drain_timeout + publish_grace` must remain shorter than par-control's
-    /// process-manager stop timeout.
+    /// `drain_timeout + publish_grace` must stay below par-control's `stop_timeout`.
     pub drain_timeout: Duration,
-    /// How long to spend publishing failures for actions still running at the drain deadline.
     pub publish_grace: Duration,
 }
 
@@ -77,7 +74,6 @@ pub struct Orchestrator<O, L, D> {
     dispatcher: Arc<D>,
     params: Params,
     inflight: Arc<AtomicUsize>,
-    /// Tasks whose action is still running, keyed by task ID.
     running: Arc<Mutex<HashMap<String, Task>>>,
 }
 
@@ -218,7 +214,7 @@ where
                     let params = self.params.clone();
                     tokio::spawn(async move {
                         let result = dispatcher.run_action(task.raw.clone()).await;
-                        // Shutdown already published a failure for a task it took out of `running`.
+                        // Already reported as interrupted.
                         if lock_running(&running).remove(&task.task_id).is_none() {
                             info!(
                                 "task {} finished after being reported as interrupted; dropping its result",
@@ -337,7 +333,6 @@ where
         .map_err(|_| anyhow::anyhow!("executor not ready within {:?}", self.params.ready_timeout))?
     }
 
-    /// Publish a failure for every action still running, bounded by `publish_grace`.
     async fn report_interrupted(&self) {
         let interrupted: Vec<Task> = lock_running(&self.running)
             .drain()
@@ -403,7 +398,6 @@ fn lock_running(
     running.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-/// Failure published for an action still running when par-control's drain deadline passes.
 fn shutdown_failure() -> Outcome {
     Outcome::Failure {
         error_code: INTERNAL_ERROR,
@@ -1242,7 +1236,6 @@ mod tests {
             ));
         }
 
-        // The action finishing late must not publish a second result.
         fakes.release.add_permits(1);
         wait_until(
             || fakes.state.lock().unwrap().concurrent == 0,

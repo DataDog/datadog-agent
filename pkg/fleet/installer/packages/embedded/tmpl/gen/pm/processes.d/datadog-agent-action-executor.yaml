@@ -11,7 +11,6 @@ args:
 auto_start: false
 condition_path_exists: ${DD_INSTALL_DIR}/embedded/bin/privateactionrunner
 restart: never
-# Stops alongside par-control. Same hard limit, whatever task_timeout is.
 stop_timeout: 70
 environment_file: -${DD_CONF_DIR}/environment
 env:

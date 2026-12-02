@@ -436,13 +436,10 @@ func (p *PrivateActionRunner) getKeysManager() taskverifier.KeysManager {
 	return p.keysManager
 }
 
-// maxExecutorDrainTimeout matches par-control's drain: when it passes, par-control reports the
-// actions still running as interrupted, so the executor cancels them rather than finishing them unreported.
+// maxExecutorDrainTimeout matches par-control's drain timeout.
 const maxExecutorDrainTimeout = 60 * time.Second
 
-// executorDrainTimeout is how long running actions may continue once the executor is asked to stop:
-// the task timeout, capped at maxExecutorDrainTimeout. A missing or non-positive value uses the cap,
-// since a zero drain timeout would wait forever.
+// executorDrainTimeout returns the task timeout capped at maxExecutorDrainTimeout.
 func executorDrainTimeout(taskTimeoutSeconds *int32) time.Duration {
 	if taskTimeoutSeconds == nil || *taskTimeoutSeconds <= 0 {
 		return maxExecutorDrainTimeout

@@ -83,8 +83,6 @@ func TestPARInitialStartupIsCoreOwned(t *testing.T) {
 	assert.Contains(t, string(control), "\nrestart_max_delay_sec: 300\n")
 }
 
-// TestPARStopFitsSystemdBudget checks that par-control and the executor, which stop concurrently,
-// each fit systemd's default 90s stop timeout with procmgr's 10s force-kill wait.
 func TestPARStopFitsSystemdBudget(t *testing.T) {
 	for _, name := range []string{"datadog-agent-par-control.yaml", "datadog-agent-action-executor.yaml"} {
 		process, err := fs.ReadFile(genFS, "gen/pm/processes.d/"+name)
