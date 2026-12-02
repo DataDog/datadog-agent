@@ -482,6 +482,24 @@ fn remove_dir_contents(
     depth: usize,
     max_depth: usize,
 ) -> Result<(), String> {
+    remove_dir_contents_with(dir, root, depth, max_depth, &mut |_| {})
+}
+
+/// `remove_dir_contents`, with `before_unlink` run for each nested directory after it is emptied
+/// and before its name is checked again. The name is relative to `dir`. Tests use the hook to act
+/// as a writer that replaces the name during the walk.
+///
+/// The name is checked against the emptied descriptor just before the unlink. That narrows the
+/// window in which a replacement can be removed to the gap between that check and `unlinkat`. The
+/// two calls are still separate, so a writer running as the same user can replace the name in
+/// that gap. The unlink then removes only an empty directory, as with `unlink_staging_dir`.
+fn remove_dir_contents_with(
+    dir: &OwnedFd,
+    root: Mount,
+    depth: usize,
+    max_depth: usize,
+    before_unlink: &mut dyn FnMut(&CStr),
+) -> Result<(), String> {
     let names = list_dir(dir).map_err(|err| format!("directory could not be listed: {err}"))?;
     let mut first_error: Option<String> = None;
     let mut note = |what: String| {
@@ -532,19 +550,38 @@ fn remove_dir_contents(
                 continue;
             }
         }
-        match fstat(child.as_raw_fd()) {
-            Ok(opened) if same_object(&st, &opened) => {
-                make_owner_accessible(child.as_raw_fd(), &opened);
-                if let Err(err) = remove_dir_contents(&child, root, depth + 1, max_depth) {
-                    note(format!("{shown}/{err}"));
-                }
-            }
-            _ => {
+        let opened = match fstat(child.as_raw_fd()) {
+            Ok(opened) if same_object(&st, &opened) => opened,
+            Ok(_) => {
                 note(format!("{shown}: was replaced while it was removed"));
                 continue;
             }
+            Err(err) => {
+                note(format!("{shown}: {err}"));
+                continue;
+            }
+        };
+        make_owner_accessible(child.as_raw_fd(), &opened);
+        if let Err(err) =
+            remove_dir_contents_with(&child, root, depth + 1, max_depth, before_unlink)
+        {
+            note(format!("{shown}/{err}"));
         }
-        drop(child);
+        before_unlink(name.as_c_str());
+        // The name is checked again, against the descriptor that was emptied, because the
+        // earlier check was made before the walk. A replaced name is left in place.
+        match fstatat_nofollow(dir.as_raw_fd(), &name) {
+            Ok(current) if same_object(&current, &opened) => {}
+            Ok(_) => {
+                note(format!("{shown}: was replaced while it was removed"));
+                continue;
+            }
+            Err(err) if err.kind() == io::ErrorKind::NotFound => continue,
+            Err(err) => {
+                note(format!("{shown}: {err}"));
+                continue;
+            }
+        }
         if let Err(err) = unlink_entry(dir.as_raw_fd(), &name, libc::AT_REMOVEDIR) {
             note(format!("{shown}: {err}"));
         }
@@ -619,34 +656,72 @@ fn list_dir(dir: &OwnedFd) -> io::Result<Vec<CString>> {
 ///
 /// The check and the unlink are two calls, so a writer to the parent can still replace the name
 /// between them. `check_parent_is_private` refuses a parent that other users can write to, which
-/// closes that window for other users. A writer running as the same user can still race it, and
-/// the unlink then removes only an empty directory, since `AT_REMOVEDIR` refuses a non-empty one.
+/// closes that window for other users. A writer running as the same user, or the parent's owner
+/// (sticky does not restrict the owner), can still race it. The unlink then removes only an empty
+/// directory, since `AT_REMOVEDIR` refuses a non-empty one.
 fn unlink_staging_dir(staging: &OpenedStaging) -> Result<(), String> {
+    unlink_staging_dir_with(staging, &mut || {})
+}
+
+/// `unlink_staging_dir`, with `before_unlink` run after the name was checked and before the
+/// unlink. Tests use the hook to act as a writer that moves the name away in that gap.
+fn unlink_staging_dir_with(
+    staging: &OpenedStaging,
+    before_unlink: &mut dyn FnMut(),
+) -> Result<(), String> {
     let opened = fstat(staging.dir.as_raw_fd()).map_err(|err| err.to_string())?;
     match fstatat_nofollow(staging.parent.as_raw_fd(), &staging.name) {
         Ok(current) if same_object(&current, &opened) => {}
         Ok(_) => return Err("directory was replaced before it could be removed".into()),
-        Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok(()),
+        // The name is gone, so the directory was moved or removed by someone else. It is not
+        // reported as removed here: a moved directory still exists under its new name.
+        Err(err) if err.kind() == io::ErrorKind::NotFound => {
+            return Err("the staging name disappeared before it could be removed".into());
+        }
         Err(err) => return Err(err.to_string()),
     }
-    unlink_entry(
-        staging.parent.as_raw_fd(),
-        &staging.name,
-        libc::AT_REMOVEDIR,
-    )
-    .map_err(|err| err.to_string())
+    before_unlink();
+    // Called directly rather than through `unlink_entry`, which maps ENOENT to success. A rename
+    // between the check above and this unlink must not be reported as removed.
+    // SAFETY: `staging.name` is NUL-terminated. The call removes only this entry, never following
+    // a link, and `AT_REMOVEDIR` refuses a non-empty directory.
+    if unsafe {
+        libc::unlinkat(
+            staging.parent.as_raw_fd(),
+            staging.name.as_ptr(),
+            libc::AT_REMOVEDIR,
+        )
+    } == 0
+    {
+        return Ok(());
+    }
+    let err = io::Error::last_os_error();
+    if err.kind() == io::ErrorKind::NotFound {
+        return Err("the staging name disappeared before it could be removed".into());
+    }
+    Err(err.to_string())
 }
 
 #[cfg(all(test, unix))]
 mod startup_staging_tests {
     use super::{
-        Mount, STAGING_TOKEN_FILE, STARTUP_STAGING_PREFIX, check_startup_staging_dir, fstat,
-        open_staging_dir, remove_checked_staging_dir, remove_dir_contents,
-        remove_staging_dir_contents, remove_staging_dir_within, require_known_mount_id,
+        Mount, STAGING_MAX_DEPTH, STAGING_TOKEN_FILE, STARTUP_STAGING_PREFIX,
+        check_startup_staging_dir, fstat, open_staging_dir, remove_checked_staging_dir,
+        remove_dir_contents, remove_dir_contents_with, remove_staging_dir_contents,
+        remove_staging_dir_within, require_known_mount_id, unlink_staging_dir_with,
     };
     use std::fs;
     use std::os::fd::AsRawFd;
+    use std::os::unix::fs::PermissionsExt;
     use std::path::Path;
+
+    /// Create a test root that only its owner can write, whatever the caller's umask is. The
+    /// parent check refuses a group-writable parent, so a 0775 root from a permissive umask
+    /// would fail the removal tests for the wrong reason.
+    fn make_private_root(path: &Path) {
+        fs::create_dir_all(path).unwrap();
+        fs::set_permissions(path, fs::Permissions::from_mode(0o700)).unwrap();
+    }
 
     /// A removal that never returns must not hold the caller past the deadline, and the
     /// directory is left in place.
@@ -655,7 +730,7 @@ mod startup_staging_tests {
         let root =
             std::env::temp_dir().join(format!("procmgr-staging-stall-{}", std::process::id()));
         let _ = fs::remove_dir_all(&root);
-        fs::create_dir_all(&root).unwrap();
+        make_private_root(&root);
         let ours = root.join(staging_name());
         fs::create_dir_all(&ours).unwrap();
         let token = "0123456789abcdef0123456789abcdef";
@@ -701,14 +776,13 @@ mod startup_staging_tests {
         let root =
             std::env::temp_dir().join(format!("procmgr-staging-test-{}", std::process::id()));
         let _ = fs::remove_dir_all(&root);
-        fs::create_dir_all(&root).unwrap();
+        make_private_root(&root);
         let ours = root.join(staging_name());
         let nested = ours.join("services").join("custom");
         fs::create_dir_all(&nested).unwrap();
         fs::write(nested.join("run"), b"#!/bin/sh\n").unwrap();
         #[cfg(unix)]
         {
-            use std::os::unix::fs::PermissionsExt;
             fs::set_permissions(&nested, fs::Permissions::from_mode(0o555)).unwrap();
         }
         let other = root.join("procmgr-processes.d");
@@ -738,7 +812,7 @@ mod startup_staging_tests {
             std::process::id()
         ));
         let _ = fs::remove_dir_all(&root);
-        fs::create_dir_all(&root).unwrap();
+        make_private_root(&root);
         let outside = root.join("outside");
         fs::write(&outside, b"x").unwrap();
         fs::set_permissions(&outside, fs::Permissions::from_mode(0o444)).unwrap();
@@ -781,6 +855,7 @@ mod startup_staging_tests {
         let root =
             std::env::temp_dir().join(format!("procmgr-staging-link-test-{}", std::process::id()));
         let _ = fs::remove_dir_all(&root);
+        make_private_root(&root);
         let target = root.join("target");
         fs::create_dir_all(&target).unwrap();
         fs::write(target.join("keep"), b"x").unwrap();
@@ -820,7 +895,7 @@ mod startup_staging_tests {
                 std::process::id()
             ));
             let _ = fs::remove_dir_all(&root);
-            fs::create_dir_all(&root).unwrap();
+            make_private_root(&root);
             let outside = root.join("outside");
             fs::create_dir_all(outside.join("inner")).unwrap();
             fs::write(outside.join("precious"), b"x").unwrap();
@@ -887,13 +962,12 @@ mod startup_staging_tests {
     /// failure is reported.
     #[test]
     fn a_blocked_entry_is_reported_and_the_rest_is_removed() {
-        use std::os::unix::fs::PermissionsExt;
         let root = std::env::temp_dir().join(format!(
             "procmgr-staging-blocked-test-{}",
             std::process::id()
         ));
         let _ = fs::remove_dir_all(&root);
-        fs::create_dir_all(&root).unwrap();
+        make_private_root(&root);
         let ours = root.join(staging_name());
         let blocked = ours.join("blocked");
         fs::create_dir_all(&blocked).unwrap();
@@ -933,7 +1007,7 @@ mod startup_staging_tests {
         let root =
             std::env::temp_dir().join(format!("procmgr-staging-deep-test-{}", std::process::id()));
         let _ = fs::remove_dir_all(&root);
-        fs::create_dir_all(&root).unwrap();
+        make_private_root(&root);
         let ours = root.join(staging_name());
         let deep = ours.join(["d"; 10].join("/"));
         fs::create_dir_all(&deep).unwrap();
@@ -1010,7 +1084,7 @@ mod startup_staging_tests {
         let root =
             std::env::temp_dir().join(format!("procmgr-staging-bind-test-{}", std::process::id()));
         let _ = fs::remove_dir_all(&root);
-        fs::create_dir_all(&root).unwrap();
+        make_private_root(&root);
         let outside = root.join("outside");
         fs::create_dir_all(&outside).unwrap();
         fs::write(outside.join("precious"), b"x").unwrap();
@@ -1054,7 +1128,7 @@ mod startup_staging_tests {
             std::process::id()
         ));
         let _ = fs::remove_dir_all(&root);
-        fs::create_dir_all(&root).unwrap();
+        make_private_root(&root);
         let outside = root.join("outside");
         fs::create_dir_all(&outside).unwrap();
         fs::write(outside.join("precious"), b"x").unwrap();
@@ -1087,13 +1161,12 @@ mod startup_staging_tests {
     #[cfg(unix)]
     #[test]
     fn a_parent_writable_by_others_is_refused_unless_sticky() {
-        use std::os::unix::fs::PermissionsExt;
         let root = std::env::temp_dir().join(format!(
             "procmgr-staging-parent-test-{}",
             std::process::id()
         ));
         let _ = fs::remove_dir_all(&root);
-        fs::create_dir_all(&root).unwrap();
+        make_private_root(&root);
         let ours = root.join(staging_name());
         fs::create_dir_all(&ours).unwrap();
         let token = "0123456789abcdef0123456789abcdef";
@@ -1129,7 +1202,7 @@ mod startup_staging_tests {
             std::process::id()
         ));
         let _ = fs::remove_dir_all(&root);
-        fs::create_dir_all(&root).unwrap();
+        make_private_root(&root);
         let ours = root.join(staging_name());
         fs::create_dir_all(&ours).unwrap();
         let token = "0123456789abcdef0123456789abcdef";
@@ -1152,7 +1225,7 @@ mod startup_staging_tests {
         let root =
             std::env::temp_dir().join(format!("procmgr-staging-token-test-{}", std::process::id()));
         let _ = fs::remove_dir_all(&root);
-        fs::create_dir_all(&root).unwrap();
+        make_private_root(&root);
         let ours = root.join(staging_name());
         fs::create_dir_all(&ours).unwrap();
         let token = "0123456789abcdef0123456789abcdef";
@@ -1188,5 +1261,96 @@ mod startup_staging_tests {
         );
         assert!(ours.exists());
         let _ = fs::remove_dir_all(&root);
+    }
+
+    /// A nested directory that is replaced after it was emptied must survive the unlink. The
+    /// replacement is empty, which is the case the unlink would otherwise remove. The name is
+    /// swapped just before the walk checks it again, which is the window the check narrows.
+    #[test]
+    fn a_nested_directory_replaced_during_the_walk_survives() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().to_path_buf();
+        make_private_root(&root);
+        let ours = root.join(staging_name());
+        let services = ours.join("services");
+        let victim = services.join("victim");
+        let moved = services.join("victim-moved");
+        fs::create_dir_all(&victim).unwrap();
+
+        let opened = open_staging_dir(&ours).unwrap();
+        let st = fstat(opened.dir.as_raw_fd()).unwrap();
+        let mount = Mount::of(&opened.dir, &st).unwrap();
+        let (victim_in, moved_in) = (victim.clone(), moved.clone());
+        let result =
+            remove_dir_contents_with(&opened.dir, mount, 0, STAGING_MAX_DEPTH, &mut |name| {
+                if name.to_bytes() == b"victim" {
+                    fs::rename(&victim_in, &moved_in).unwrap();
+                    fs::create_dir(&victim_in).unwrap();
+                }
+            });
+
+        let err = result.unwrap_err();
+        assert!(err.contains("replaced"), "{err}");
+        assert!(
+            victim.is_dir(),
+            "the replacement directory must survive the unlink"
+        );
+        assert!(
+            moved.is_dir(),
+            "the emptied original is still under its new name"
+        );
+    }
+
+    /// A name that moves away after the check, and before the unlink, is reported as gone. The
+    /// moved directory is not removed by a stale name.
+    #[test]
+    fn a_name_moved_between_the_check_and_the_unlink_is_not_reported_as_removed() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().to_path_buf();
+        make_private_root(&root);
+        let ours = root.join(staging_name());
+        fs::create_dir(&ours).unwrap();
+        let moved = root.join("moved-in-the-gap");
+        let staging = open_staging_dir(&ours).unwrap();
+
+        let (ours_in, moved_in) = (ours.clone(), moved.clone());
+        let err = unlink_staging_dir_with(&staging, &mut || {
+            fs::rename(&ours_in, &moved_in).unwrap();
+        })
+        .unwrap_err();
+        assert!(err.contains("disappeared"), "{err}");
+        assert!(moved.is_dir(), "the moved directory is still there");
+    }
+
+    /// A staging name that disappears during the removal is not reported as removed. The removal
+    /// empties the opened directory, which now lives under another name, so the error says it
+    /// was not removed here.
+    #[test]
+    fn a_staging_name_that_vanishes_is_not_reported_as_removed() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().to_path_buf();
+        make_private_root(&root);
+        let ours = root.join(staging_name());
+        fs::create_dir_all(&ours).unwrap();
+        let moved = root.join("moved-away");
+        let token = "0123456789abcdef0123456789abcdef";
+        fs::write(ours.join(STAGING_TOKEN_FILE), format!("{token}\n")).unwrap();
+
+        let (ours_in, moved_in) = (ours.clone(), moved.clone());
+        let err = remove_staging_dir_within(
+            &ours,
+            token,
+            std::time::Duration::from_secs(5),
+            move |dir| {
+                fs::rename(&ours_in, &moved_in).unwrap();
+                remove_staging_dir_contents(dir)
+            },
+        )
+        .unwrap_err();
+        assert!(err.contains("disappeared"), "{err}");
+        assert!(
+            moved.is_dir(),
+            "the directory is still there under its new name"
+        );
     }
 }
