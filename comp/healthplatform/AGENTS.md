@@ -27,6 +27,31 @@ Path B — external reporters (direct)                                          
 
 Use **Path A** when you want to delegate detection logic and evaluation scheduling to the health platform component. Use **Path B** when an existing component (the collector, autodiscovery) already detects the condition and should call `store.ReportIssue` directly with a fully-built proto `Issue`, or when reporting from another process (system-probe).
 
+### Classifying an existing reporting path
+
+Run `dda inv healthplatform.classify --issue=<IssueType> --format=json`, or select
+a producer with `--path=<repo-relative-path>`. The command returns versioned,
+AST-backed evidence for identity/scope, detection, payload construction, reporting,
+resolution, config gates, and build constraints. See the
+[classification guide](../../doc/how-to/healthplatform/classify-reporting-path.md)
+and the [investigation skill](../../.agents/skills/detect-agent-health-issue/SKILL.md)
+when starting from an engineer's description.
+
+Classify mechanism, trigger, and transport separately. `Issue.Source` is a
+component label. A timer does not imply Path A: the admission probe reports
+directly on its own timer, and its registered module supplies only a template.
+Likewise, collector execution can call an injected reporter directly. Trace
+`SetIssueReporter`/`NewCheckWrapper`, Python/CGO callbacks, or remote gRPC forwarding
+as wiring; adapters alone do not establish the producer's detection predicate.
+
+For Path A, verify a non-nil built-in callback or a direct `runner.Run` caller.
+This revision uses module factories and `Registry.RegisterModule`, not an Fx
+`group:"healthplatform_issue"`. One check may report several identities, and
+direct reporters may share a package without `module.go`. Preserve competing
+candidates and unresolved dispatch; source discovery does not establish which
+build variants or config gates are active in a deployed Agent. Keep this tooling
+under `tasks/` and documentation; it must add no Agent runtime footprint.
+
 Sub-package roles:
 
 | Sub-package | Role |
