@@ -1291,6 +1291,44 @@ class TestChanged(unittest.TestCase):
 
 
 class TestChangedFiles(unittest.TestCase):
+    def repo(self, directory):
+        root = Path(directory)
+
+        def git(*args):
+            return subprocess.run(
+                ["git", "-c", "user.name=t", "-c", "user.email=t@t", *args],
+                cwd=root,
+                capture_output=True,
+                text=True,
+                check=True,
+            ).stdout.strip()
+
+        git("init", "-q", "-b", "main")
+        (root / "old").mkdir()
+        (root / "old" / "moved.txt").write_text("a file long enough for git to detect the rename\n" * 5)
+        git("add", ".")
+        git("commit", "-q", "-m", "base")
+        git("checkout", "-q", "-b", "feature")
+        return root, git
+
+    def test_non_ascii_paths_are_not_quoted(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root, git = self.repo(directory)
+            (root / "été.txt").write_text("x")
+            git("add", ".")
+            git("commit", "-q", "-m", "non-ASCII")
+            self.assertEqual(changed_files(root, git("rev-parse", "HEAD"), "main"), ["été.txt"])
+
+    def test_a_move_reports_both_paths(self):
+        """A rule on the old directory must match a file moved out of it."""
+        with tempfile.TemporaryDirectory() as directory:
+            root, git = self.repo(directory)
+            git("mv", "old/moved.txt", "new.txt")
+            git("commit", "-q", "-m", "move")
+            self.assertEqual(
+                sorted(changed_files(root, git("rev-parse", "HEAD"), "main")), ["new.txt", "old/moved.txt"]
+            )
+
     def test_diff_from_the_merge_base(self):
         """Commits on the base branch after the PR branched off are not the PR's changes."""
         with tempfile.TemporaryDirectory() as directory:

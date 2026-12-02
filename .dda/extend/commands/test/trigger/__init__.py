@@ -176,7 +176,9 @@ def cmd(
         elif not selectors:
             app.display_info("Nothing to start: no test job would run automatically for these changes.")
             if as_json:
-                app.output(json.dumps({"selected": [], "started": [], "exit_code": 0}, indent=2), markup=False)
+                empty = Trigger(client=None, config=config, selectors=[], dry_run=dry_run).to_dict()
+                empty.update(exit_code=0, pull_request={"url": pr.url, "number": pr.number, "head_sha": pr.head_sha})
+                app.output(json.dumps(empty, indent=2), markup=False)
             return
 
     client = DdciClient()

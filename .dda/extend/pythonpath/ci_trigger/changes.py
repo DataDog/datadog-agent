@@ -33,7 +33,10 @@ def changed_files(root: Path, head: str, compare_to: str) -> list[str]:
     direct diff against the tip of `compare_to` did not.
     """
     base = _git(root, "merge-base", compare_to, head).strip()
-    return [line for line in _git(root, "diff", "--name-only", base, head).splitlines() if line]
+    # -z: paths as they are (no quoting of non-ASCII characters); --no-renames: a moved file is reported as a
+    # deletion and an addition, so rules on its old directory match too
+    out = _git(root, "diff", "--name-only", "-z", "--no-renames", base, head)
+    return [path for path in out.split("\0") if path]
 
 
 def commit_message(root: Path, commit: str) -> str:
