@@ -998,13 +998,13 @@
         "pulumi-resource-tls-v5.6.3-windows-amd64.tar.gz": "sha1-aec8hWNGjSsAv/tfdTrmSbXFHxI=",
         "pulumi-resource-tls-v5.6.3-windows-arm64.tar.gz": "sha1-dZy6FIIeRS6ln4coeQFziuM9nMw="
       },
-      "https://github.com/pulumi/pulumi/releases/download/v3.277.0/pulumi-3.277.0-checksums.txt": {
-        "pulumi-v3.277.0-darwin-arm64.tar.gz": "sha256-c0TQYq3BehDFjPYhMwJwpQsTjtdhrB2Q+viYiZKqtxs=",
-        "pulumi-v3.277.0-darwin-x64.tar.gz": "sha256-fx1qM+UY+sIQSQDvetYrSF3jHco5V1sJ0UpdvsgUEfc=",
-        "pulumi-v3.277.0-linux-arm64.tar.gz": "sha256-ucJwi9E//cunn1VaBTKJOptaRO/KjiJdFxuPe2BbFs4=",
-        "pulumi-v3.277.0-linux-x64.tar.gz": "sha256-Hjjw+2mhSjJs86z6+XV3Do3l0HcQQvJikvABPSN7g5M=",
-        "pulumi-v3.277.0-windows-arm64.zip": "sha256-/HbXPTd7fqVYG854DevRKvYw/IsPjsb2mSab9mHcTQ4=",
-        "pulumi-v3.277.0-windows-x64.zip": "sha256-kj4CzBdL4BZ7eoATxlZTh5nLAuQxcISqEanCZzWd+pE="
+      "https://github.com/pulumi/pulumi/releases/download/v3.278.0/pulumi-3.278.0-checksums.txt": {
+        "pulumi-v3.278.0-darwin-arm64.tar.gz": "sha256-zxxsAIk2SmUWyopJ3Aw/a0M38OY0MJooZDluPGA2xZE=",
+        "pulumi-v3.278.0-darwin-x64.tar.gz": "sha256-ITADMiPxONeaTT6m19nDOyUA53tZsuFT8qqkmwkI9EY=",
+        "pulumi-v3.278.0-linux-arm64.tar.gz": "sha256-Nd6FluYpyvFVasdWDNvVsJoHoJbdoODdA10Ju1oyh8s=",
+        "pulumi-v3.278.0-linux-x64.tar.gz": "sha256-vBslxq6CeTuh8LiQsqbA04BlJpTkLoolVnNgce2p9YM=",
+        "pulumi-v3.278.0-windows-arm64.zip": "sha256-ZlbhFLvqdYTRdA3eJ5kgvKOWVDif3qSY33czqZnMYmI=",
+        "pulumi-v3.278.0-windows-x64.zip": "sha256-6Pqz0vjRUBUk0O+Pz8eqpeqeXvNdTs9vexekOYDti7U="
       },
       "https://github.com/pulumiverse/pulumi-time/releases/download/v0.1.0/pulumi-time_0.1.0_checksums.txt": {
         "pulumi-resource-time-v0.1.0-darwin-amd64.tar.gz": "sha256-p/pkRdejbGHoWbfk7m2b6oHEEO5Dx8Jcvp56gmqAqEI=",
