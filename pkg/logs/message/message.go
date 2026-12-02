@@ -94,6 +94,7 @@ type MessageMetadata struct {
 	// from an explicit zero that holds the checkpoint at its prior value.
 	checkpointRawDataLen    int
 	hasCheckpointRawDataLen bool
+	checkpointOnly          bool
 	// Extra information from the parsers
 	ParsingExtra
 	// Extra information for Serverless Logs messages
@@ -317,6 +318,14 @@ func NewMessage(content []byte, origin *Origin, status string, ingestionTimestam
 	}
 }
 
+// NewCheckpointOnlyMessage carries a sampled log's file checkpoint delta without its content.
+func NewCheckpointOnlyMessage(checkpointRawDataLen int) *Message {
+	msg := &Message{MessageContent: MessageContent{State: StateUnstructured}}
+	msg.SetRawDataLenForCheckpoint(checkpointRawDataLen)
+	msg.checkpointOnly = true
+	return msg
+}
+
 // NewMessageWithParsingExtra adds parsingExtra data to a new message
 func NewMessageWithParsingExtra(content []byte, origin *Origin, status string, ingestionTimestamp int64, parsingExtra ParsingExtra) *Message {
 	msg := NewMessage(content, origin, status, ingestionTimestamp)
@@ -527,6 +536,11 @@ func (m *MessageMetadata) RawDataLenForCheckpoint() int {
 func (m *MessageMetadata) SetRawDataLenForCheckpoint(rawDataLen int) {
 	m.checkpointRawDataLen = rawDataLen
 	m.hasCheckpointRawDataLen = true
+}
+
+// IsCheckpointOnly reports whether the message carries only a file checkpoint delta.
+func (m *MessageMetadata) IsCheckpointOnly() bool {
+	return m.checkpointOnly
 }
 
 // RecordProcessingRule records the application of a processing rule to a message.

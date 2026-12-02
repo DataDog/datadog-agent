@@ -49,8 +49,12 @@ dd_agent_go_test(
     ],
     embed = [":file"],
     deps = [
+        "//comp/core/config",
+        "//comp/core/log/mock",
+        "//comp/logs-library/kubehealth/mock",
         "//comp/logs-library/metrics",
         "//comp/logs/agent/config",
+        "//comp/logs/auditor/impl",
         "//comp/logs/auditor/mock",
         "//pkg/config/mock",
         "//pkg/config/setup/constants",
