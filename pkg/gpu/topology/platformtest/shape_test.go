@@ -65,6 +65,33 @@ func TestMutators(t *testing.T) {
 	}
 }
 
+// TestDeviceRemovedLeavesDanglingLinks checks that removing a GPU keeps its
+// peers' direct links, which then land on a GPU the agent cannot see, as when
+// a GPU falls off the bus.
+func TestDeviceRemovedLeavesDanglingLinks(t *testing.T) {
+	b := NewBuilder("direct-links")
+	rc := b.RootComplex("0000:00", 0)
+	spec := func(i int) GPUSpec {
+		return GPUSpec{UUID: fmt.Sprintf("GPU-%d", i), Architecture: nvml.DEVICE_ARCH_AMPERE, Ports: 3, NVLinkVersion: 4}
+	}
+	for i := range 3 {
+		b.GPU(rc, fmt.Sprintf("0000:%02x:00.0", i+1), spec(i))
+	}
+	b.NVLink(0, 0, 1, 0)
+	b.NVLink(0, 1, 1, 1)
+	b.NVLink(1, 2, 2, 0)
+	p := b.Build()
+
+	r, devices := replayedDevices(t, p, WithDeviceRemoved(1))
+	got := Derive(devices)
+	assert.Equal(t, modelShape(t, r.Platform), got)
+	require.Len(t, got.GPUs, 2)
+	for i, want := range []int{2, 1} {
+		assert.Empty(t, got.GPUs[i].Direct, "GPU %d", i)
+		assert.Equal(t, map[string]int{"gpu": want}, got.GPUs[i].Unresolved, "GPU %d", i)
+	}
+}
+
 func linkCount(gpu GPUShape) int {
 	n := 0
 	for _, c := range gpu.Direct {
@@ -130,13 +157,11 @@ func modelShape(t *testing.T, p *Platform) Shape {
 	}
 	shape := Shape{PCIeShared: map[string]int{}}
 	paths := make([][]string, len(p.GPUs))
-	switches := map[string]int{}
 	for i, gpu := range p.GPUs {
 		g := GPUShape{
 			PCIeDepth:  -1,
 			Direct:     map[int]int{},
 			Unresolved: map[string]int{},
-			Switches:   map[int]int{},
 			P2P:        map[int]string{},
 			Failed:     map[string]int{},
 		}
@@ -155,6 +180,7 @@ func modelShape(t *testing.T, p *Platform) Shape {
 			}
 		}
 		var versions []string
+		perSwitch := map[string]int{}
 		for port := range g.NVLinkCount {
 			link := Link{
 				RemoteType: Fail[nvml.IntNvLinkDeviceType](nvml.ERROR_INVALID_ARGUMENT),
@@ -165,11 +191,11 @@ func modelShape(t *testing.T, p *Platform) Shape {
 				link = gpu.Links[port]
 			}
 			fail("GetNvLinkRemoteDeviceType", link.RemoteType.Ret)
-			fail("GetNvLinkRemotePciInfo", link.RemotePCI.Ret)
-			fail("GetNvLinkVersion", link.Version.Ret)
 			if link.RemoteType.Ret != nvml.SUCCESS {
 				continue
 			}
+			fail("GetNvLinkRemotePciInfo", link.RemotePCI.Ret)
+			fail("GetNvLinkVersion", link.Version.Ret)
 			version := ""
 			if link.Version.Ret == nvml.SUCCESS {
 				version = safenvml.NVLinkVersionString(int(link.Version.Value))
@@ -191,16 +217,14 @@ func modelShape(t *testing.T, p *Platform) Shape {
 			}
 			g.Unresolved[kind]++
 			if kind == "switch" {
-				sw := -1
-				if remote != "" {
-					if _, ok := switches[remote]; !ok {
-						switches[remote] = len(switches)
-					}
-					sw = switches[remote]
+				if remote == "" {
+					g.UnaddressedSwitchLinks++
+				} else {
+					perSwitch[remote]++
 				}
-				g.Switches[sw]++
 			}
 		}
+		g.Switches = switchCounts(perSwitch)
 		slices.Sort(versions)
 		g.Versions = slices.Compact(versions)
 

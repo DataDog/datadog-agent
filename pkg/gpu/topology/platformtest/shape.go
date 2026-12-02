@@ -10,6 +10,7 @@ package platformtest
 import (
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"time"
@@ -21,7 +22,8 @@ import (
 // Shape is what the readers derive from a platform, with every identifier
 // replaced by an index, so that a capture and the synthetic it stands for can
 // be compared although their UUIDs and bus IDs differ. GPUs are indexed in
-// NVML order; NVSwitches by order of first appearance.
+// NVML order. NVSwitches are not identified at all: nothing ties the order a
+// capture lists them in to the order a synthetic does.
 type Shape struct {
 	GPUs []GPUShape
 	// PCIeShared counts the bridges two GPUs share on their way to the host
@@ -40,10 +42,12 @@ type GPUShape struct {
 	Direct map[int]int
 	// Unresolved counts the unresolved NVLinks by remote type.
 	Unresolved map[string]int
-	// Switches lists the NVSwitches the unresolved switch links land on,
-	// with the number of links to each; links without a remote address count
-	// under -1.
-	Switches map[int]int
+	// Switches counts the unresolved switch links landing on each addressed
+	// NVSwitch, in decreasing order, e.g. [5 5 4 4] on HGX H100.
+	Switches []int
+	// UnaddressedSwitchLinks counts the switch links whose remote address is
+	// unknown or a placeholder, as on NVLink 5.
+	UnaddressedSwitchLinks int
 	// Versions are the distinct NVLink versions of the GPU's links.
 	Versions []string
 	// P2P is the published capabilities towards each peer, as five
@@ -71,7 +75,6 @@ func Derive(devices []safenvml.Device) Shape {
 	peering := resources.NewPeeringScanner(time.Hour).Scan(time.Now(), devices)
 
 	shape := Shape{PCIeShared: map[string]int{}}
-	switches := map[string]int{}
 	for _, device := range physical {
 		gpu := GPUShape{
 			NUMANode:    device.NUMANode,
@@ -79,7 +82,6 @@ func Derive(devices []safenvml.Device) Shape {
 			NVLinkCount: device.NVLinkLinkCount,
 			Direct:      map[int]int{},
 			Unresolved:  map[string]int{},
-			Switches:    map[int]int{},
 			P2P:         map[int]string{},
 			Failed:      failedCalls(device, physical),
 		}
@@ -87,6 +89,7 @@ func Derive(devices []safenvml.Device) Shape {
 			gpu.PCIeDepth = len(device.PCIePath)
 		}
 		var versions []string
+		perSwitch := map[string]int{}
 		peers := peering[strings.ToLower(device.UUID)]
 		for _, peer := range peers.GPUPeers {
 			j := index[peer.UUID]
@@ -106,15 +109,13 @@ func Derive(devices []safenvml.Device) Shape {
 			if link.RemoteType != "switch" {
 				continue
 			}
-			sw := -1
-			if link.RemotePCIBusID != "" {
-				if _, ok := switches[link.RemotePCIBusID]; !ok {
-					switches[link.RemotePCIBusID] = len(switches)
-				}
-				sw = switches[link.RemotePCIBusID]
+			if link.RemotePCIBusID == "" {
+				gpu.UnaddressedSwitchLinks++
+			} else {
+				perSwitch[link.RemotePCIBusID]++
 			}
-			gpu.Switches[sw]++
 		}
+		gpu.Switches = switchCounts(perSwitch)
 		slices.Sort(versions)
 		gpu.Versions = slices.Compact(versions)
 		shape.GPUs = append(shape.GPUs, gpu)
@@ -129,6 +130,13 @@ func Derive(devices []safenvml.Device) Shape {
 		}
 	}
 	return shape
+}
+
+// switchCounts returns the per-switch link counts in decreasing order.
+func switchCounts(perSwitch map[string]int) []int {
+	counts := slices.Collect(maps.Values(perSwitch))
+	slices.SortFunc(counts, func(a, b int) int { return b - a })
+	return counts
 }
 
 // sharedSuffix counts the bridges two paths, ordered from the device towards
@@ -156,8 +164,9 @@ func p2pString(c resources.P2PCapabilities) string {
 	return sb.String()
 }
 
-// failedCalls replays the NVML calls the peering scan makes and counts the
-// failures, which the scanner itself only logs.
+// failedCalls replays the NVML calls the peering scan makes, in the same
+// order and with the same short cuts, and counts the failures, which the
+// scanner itself only logs.
 func failedCalls(device *safenvml.PhysicalDevice, all []*safenvml.PhysicalDevice) map[string]int {
 	failed := map[string]int{}
 	record := func(name string, err error) {
@@ -174,6 +183,10 @@ func failedCalls(device *safenvml.PhysicalDevice, all []*safenvml.PhysicalDevice
 	for link := range device.NVLinkLinkCount {
 		_, err := device.GetNvLinkRemoteDeviceType(link)
 		record("GetNvLinkRemoteDeviceType", err)
+		if err != nil {
+			// The scanner skips a port whose remote type it cannot read.
+			continue
+		}
 		_, err = device.GetNvLinkRemotePciInfo(link)
 		record("GetNvLinkRemotePciInfo", err)
 		_, err = device.GetNvLinkVersion(link)
