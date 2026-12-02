@@ -168,6 +168,9 @@ type CloudEnv interface {
 	InternalRegistry() string
 	// DatadogPublicRegistry returns the registry prefix for publicly released Datadog images.
 	DatadogPublicRegistry() string
+	// DatadogDevRegistry returns the registry prefix for Datadog dev images (agent-dev). It never
+	// points to an anonymous Docker Hub pull, which Docker Hub rate-limits.
+	DatadogDevRegistry() string
 	// InternalRegistryImageTagExists returns true if the image tag exists in the internal registry.
 	InternalRegistryImageTagExists(image, tag string) (bool, error)
 	// InternalRegistryFullImagePathExists returns true if the image and tag exists in the internal registry.

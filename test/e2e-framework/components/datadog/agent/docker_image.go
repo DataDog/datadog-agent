@@ -37,10 +37,6 @@ func defaultOTelAgentGatewayImageRepo(e config.Env) string {
 	return e.DatadogPublicRegistry() + "/ddot-collector"
 }
 
-// dockerHubRegistry is the value InternalDockerhubMirror returns when the environment has no
-// pull-through cache, so pulls would go to Docker Hub directly.
-const dockerHubRegistry = "registry-1.docker.io"
-
 // This is the repo on dockerhub containing all public agent images built from main and release branches
 // (also proxied by an internal mirror)
 // It should only be used for local runs not specifying an agent image, NEVER IN CI:
@@ -50,14 +46,9 @@ func defaultDevAgentImageRepo(e config.Env) string {
 }
 
 // defaultFullAgentDevImageRepo is the dev repository for the -full Agent flavor (the Agent with the
-// embedded DDOT collector). When the environment has no pull-through cache, it uses
-// registry.datadoghq.com, which also publishes the nightly -full tags,
-// instead of an anonymous Docker Hub pull, which Docker Hub rate-limits.
+// embedded DDOT collector), resolved through the environment's dev registry.
 func defaultFullAgentDevImageRepo(e config.Env) string {
-	if e.InternalDockerhubMirror() == dockerHubRegistry {
-		return "registry.datadoghq.com/agent-dev"
-	}
-	return defaultDevAgentImageRepo(e)
+	return e.DatadogDevRegistry() + "/agent-dev"
 }
 
 // DockerAgentFullImagePath resolves the node-agent image using the standard
