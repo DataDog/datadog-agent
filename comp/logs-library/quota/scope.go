@@ -408,6 +408,8 @@ func isPlainElement(s string) bool {
 type expr struct {
 	root   *scopeNode
 	leaves []string
+	// required has bit i set if the expression cannot hold without leaves[i].
+	required uint16
 }
 
 func compileExpr(elements []string) (*expr, error) {
@@ -458,6 +460,16 @@ func newExpr(root *scopeNode) *expr {
 		}
 	}
 	walk(root)
+	switch root.op {
+	case opLeaf:
+		x.required = 1 << root.leaf
+	case opAnd:
+		for _, k := range root.kids {
+			if k.op == opLeaf {
+				x.required |= 1 << k.leaf
+			}
+		}
+	}
 	return x
 }
 
