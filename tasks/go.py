@@ -275,9 +275,15 @@ def lint_licenses(ctx):
             code=1,
         )
 
-    try:
-        bazel("test", "//compliance:write_third_party_license_names_test")
-    except SystemExit:
+    completed = bazel(
+        "test",
+        "//compliance:write_third_party_license_names_test",
+        ignore_errors=True,
+    )
+    # Exit code 3 is Bazel's "tests failed or timed out"
+    # (https://bazel.build/run/scripts#exit-codes). Any other nonzero code is
+    # a Bazel failure we should not mislabel as a stale manifest.
+    if completed.returncode == 3:
         raise Exit(
             message=textwrap.dedent(
                 """\
@@ -286,7 +292,9 @@ def lint_licenses(ctx):
                 Please run 'dda inv generate-licenses' to update it."""
             ),
             code=1,
-        ) from None
+        )
+    if completed.returncode != 0:
+        raise SystemExit(completed.returncode)
 
     print("Licenses are ok.")
 
