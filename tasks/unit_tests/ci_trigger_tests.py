@@ -417,6 +417,27 @@ class TestTrigger(unittest.TestCase):
         self.assertEqual([j.role for j in trigger.started], ["dependency", "selected", "selected"])
         self.assertEqual(trigger.exit_code(), ExitCode.OK)
 
+    def test_shared_dependency_is_started_once(self):
+        client = FakeClient(
+            [
+                snapshot(manual=["setup_env"], executed=[("build", "SUCCESS")]),
+            ]
+        )
+        config = load_config(
+            {
+                ".gitlab-ci.yml": (
+                    "build:\n  script: [true]\n"
+                    "setup_env:\n  needs: [build]\n"
+                    "test_a:\n  needs: [setup_env]\n"
+                    "test_b:\n  needs: [setup_env]\n"
+                )
+            }
+        )
+        trigger = Trigger(client, config, [Selector("job", "test_*")])
+        run(trigger, client, wait=False)
+        self.assertEqual(client.played, ["setup_env"])
+        self.assertEqual([j.name for j in trigger.started], ["setup_env"])
+
     def test_matrix_instance_pattern(self):
         client = FakeClient([snapshot(manual=["kmt_run: [a]", "kmt_run: [b]"], executed=[("build", "SUCCESS")])])
         trigger = Trigger(client, self.config, [Selector("job", "kmt_run: [b]")])
