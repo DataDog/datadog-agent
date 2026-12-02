@@ -687,8 +687,8 @@ func init() {
 // agent CMD unix socket when cmd_socket_path is set and url is the default core agent target
 // (an overridden target, e.g. the cluster agent, stays on TCP), else over TCP. The gRPC
 // target (and so the :authority checked by TLS) is url in every case.
-func (remoteTagger *remoteTagger) dial(_ context.Context, url string) (net.Conn, error) {
-	if vsockAddr := remoteTagger.cfg.GetString("vsock_addr"); vsockAddr != "" {
+func (t *remoteTagger) dial(_ context.Context, url string) (net.Conn, error) {
+	if vsockAddr := t.cfg.GetString("vsock_addr"); vsockAddr != "" {
 		_, sPort, err := net.SplitHostPort(url)
 		if err != nil {
 			return nil, err
@@ -706,7 +706,7 @@ func (remoteTagger *remoteTagger) dial(_ context.Context, url string) (net.Conn,
 
 		return vsock.Dial(cid, uint32(port), &vsock.Config{})
 	}
-	if socketPath := remoteTagger.cfg.GetString("cmd_socket_path"); socketPath != "" && url == fmt.Sprintf(":%d", remoteTagger.cfg.GetInt("cmd_port")) {
+	if socketPath := t.cfg.GetString("cmd_socket_path"); socketPath != "" && url == fmt.Sprintf(":%d", t.cfg.GetInt("cmd_port")) {
 		return net.Dial("unix", socketPath)
 	}
 	return net.Dial("tcp", url)
