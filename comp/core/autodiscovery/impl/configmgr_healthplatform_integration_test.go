@@ -37,8 +37,8 @@ import (
 // save is still running when the next one is due
 const slowHealthPlatformSave = 30 * time.Second
 
-// TestTemplateFailuresDoNotHoldConfigLockOnSlowHealthPlatform reproduces the incident the asynchronous health platform
-// store follows up on, on the Autodiscovery side: the config manager reports a template that fails to resolve, and
+// TestTemplateFailuresDoNotHoldConfigLockOnSlowHealthPlatform checks, on the Autodiscovery side, the stall the
+// asynchronous health platform store removes: the config manager reports a template that fails to resolve, and
 // resolves the issue of one that resolves, while holding its config lock, so a slow store stalled every Autodiscovery
 // operation waiting for that lock. Against the real store, with every save taking slowHealthPlatformSave, processing a
 // service must return without waiting, whether its template fails or resolves, and the failures must be reported.

@@ -135,7 +135,7 @@ func bootstrapBuiltInHealthChecks(
 					for _, t := range once.IssueNames {
 						for _, id := range store.GetActiveIssueIDsByIssueName(t) {
 							if _, still := newSet[id]; !still {
-								store.ResolveIssue(id)
+								_ = store.ResolveIssue(id)
 							}
 						}
 					}

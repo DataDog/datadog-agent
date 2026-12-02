@@ -1263,6 +1263,12 @@ bazel build //pkg/ebpf:debug_ebpf_programs
 bazel test //pkg/ebpf:verify_generated_files
 ```
 
+`dda inv system-probe.object-files` stages only the shipped objects and runtime
+sources into `pkg/ebpf/bytecode/build/` (`//pkg/ebpf:install_object_files`). Pass
+`--tests` to also stage the test-only ones (`install_test_object_files`), and
+`--debug` for the `-debug` variants (`install_debug_object_files`). A run without
+a flag removes the matching stale files. `system-probe.test` and KMT pass `--tests`.
+
 When a `verify_generated_files` test fails, run the corresponding
 `write_source_file` target to update the committed file:
 
@@ -1274,6 +1280,14 @@ bazel run //pkg/ebpf/lockcontention:types_godefs
 Runtime compilation integrity hash files (`pkg/ebpf/bytecode/runtime/*.go`) are
 `.gitignored` and generated during the build by `bazel_build_ebpf()`.  To update
 one locally: `bazel run //pkg/ebpf/bytecode:<name>_verify`.
+
+The eBPF target arch (x86_64 or aarch64) always comes from the target platform, never from a flag
+or the host. To stage objects for another arch, run `//pkg/ebpf:install_object_files_{arm64,x86_64}`
+(also `_baloum` and `install_debug_object_files`) instead of passing `--platforms` to the plain
+install: `--platforms` would build the installer for that arch too, which cannot run on this host.
+`ebpf_pkg_install` generates these variants. On an arm64 host, `install_object_files_x86_64` and
+`install_object_files_baloum_x86_64` fail at analysis: they include the native
+`detect-seccomp-bug` helper, which needs an x86_64 C toolchain.
 
 Key Bazel macros:
 - `ebpf_prog` / `ebpf_program_suite` (`bazel/rules/ebpf/ebpf.bzl`) — compile `.c` → `.o`

@@ -91,6 +91,15 @@ func WithoutDDDevForwarding() Option {
 	}
 }
 
+// WithDDDevForwarding enables payload forwarding to dddev account.
+// Use it to override WithoutDDDevForwarding, or the default of NewHostDockerInstance.
+func WithDDDevForwarding() Option {
+	return func(p *Params) error {
+		p.DDDevForwarding = true
+		return nil
+	}
+}
+
 // WithRetentionPeriod set the retention period for the fakeintake
 // Default is 15 minutes
 // Possible values are: 1m, 10s, 1h

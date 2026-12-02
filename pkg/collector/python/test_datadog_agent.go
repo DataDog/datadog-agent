@@ -356,6 +356,39 @@ func testReportIssueRealStore(t *testing.T) {
 	})
 }
 
+func testResolveIssue(t *testing.T) {
+	t.Run("resolves", func(t *testing.T) {
+		hp := healthplatformmock.New(t, healthplatformmock.WithIssue(&healthplatformpayload.Issue{Id: "to-resolve", IssueName: "n"}))
+		SetHealthPlatform(hp)
+		t.Cleanup(func() { SetHealthPlatform(nil) })
+		var errOut *C.char
+		ResolveIssue(C.CString("to-resolve"), &errOut)
+		require.Nil(t, errOut, reportIssueErrMsg(errOut))
+		assert.Nil(t, hp.GetIssue("to-resolve"))
+	})
+
+	t.Run("queue_full_not_fatal", func(t *testing.T) {
+		hp := healthplatformmock.New(t)
+		hp.SetResolveIssueError(healthplatformstore.ErrQueueFull)
+		SetHealthPlatform(hp)
+		t.Cleanup(func() { SetHealthPlatform(nil) })
+		var errOut *C.char
+		ResolveIssue(C.CString("dropped"), &errOut)
+		assert.Nil(t, errOut, "a resolution dropped on a full queue must not raise in the check: %s", reportIssueErrMsg(errOut))
+	})
+
+	t.Run("other_store_errors_raise", func(t *testing.T) {
+		hp := healthplatformmock.New(t)
+		hp.SetResolveIssueError(errors.New("store failure"))
+		SetHealthPlatform(hp)
+		t.Cleanup(func() { SetHealthPlatform(nil) })
+		var errOut *C.char
+		ResolveIssue(C.CString("rejected"), &errOut)
+		require.NotNil(t, errOut)
+		assert.Contains(t, C.GoString(errOut), "store failure")
+	})
+}
+
 func reportIssueErrMsg(errOut *C.char) string {
 	if errOut == nil {
 		return ""

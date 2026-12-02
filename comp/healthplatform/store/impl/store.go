@@ -99,6 +99,9 @@ type healthPlatformImpl struct {
 	workerDone   chan struct{}
 	dropLogLimit *pkglog.Limit
 
+	// beforeApply runs before the worker applies each change; see the package variable.
+	beforeApply func()
+
 	// closeMu makes send's check of closing and its send one step relative
 	// to stop. An atomic bool would not: a sender could read closing == false,
 	// stop could then set it and the worker drain and exit, and the send would
@@ -158,6 +161,12 @@ const (
 // wrapPersistence lets tests wrap the persistence of the stores NewComponent
 // creates, see SetSaveDelay.
 var wrapPersistence = func(p issuesPersistence) issuesPersistence { return p }
+
+// beforeApply runs before the worker applies each change. Tests use it to hold
+// the worker, see GateWorker. Each store copies it when it is built, so the
+// worker never reads the package variable. It must never panic: apply would
+// recover it as a failed change and skip the change.
+var beforeApply = func() {}
 
 var issueStateToString = map[IssueState]string{
 	IssueStateActive:   "active",
@@ -358,6 +367,7 @@ func newHealthPlatform(
 	persistence issuesPersistence,
 ) *healthPlatformImpl {
 	return &healthPlatformImpl{
+		beforeApply:      beforeApply,
 		log:              logger,
 		telemetry:        tel,
 		hostnameProvider: hostname,
@@ -478,6 +488,7 @@ func (h *healthPlatformImpl) apply(op func()) {
 			h.log.Errorf("health platform: panic while applying an issue update: %v", r)
 		}
 	}()
+	h.beforeApply()
 	op()
 }
 
@@ -679,13 +690,16 @@ func hydrateIssue(issue *healthplatform.Issue, stored *storedIssue) {
 // ============================================================================
 
 // ResolveIssue queues the issue to be marked resolved and removed from the
-// active set, without waiting for the worker to apply it. It is dropped, and
-// counted, when the queue is full.
-func (h *healthPlatformImpl) ResolveIssue(issueID string) {
+// active set, without waiting for the worker to apply it. It returns
+// ErrQueueFull when the resolution was dropped.
+func (h *healthPlatformImpl) ResolveIssue(issueID string) error {
 	if issueID == "" {
-		return
+		return nil
 	}
-	h.enqueue("resolve_issue", func() { h.resolveIssue(issueID) })
+	if !h.enqueue("resolve_issue", func() { h.resolveIssue(issueID) }) {
+		return healthplatformdef.ErrQueueFull
+	}
+	return nil
 }
 
 // resolveIssue marks an issue as resolved and removes it from the active set.

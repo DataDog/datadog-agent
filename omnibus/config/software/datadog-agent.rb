@@ -71,9 +71,8 @@ build do
     'PATH' => ["#{gopath.to_path}/bin", env['PATH']].join(File::PATH_SEPARATOR),
   }
   unless windows_target?
-    env['LDFLAGS'] = "-Wl,-rpath,#{install_dir}/embedded/lib -L#{install_dir}/embedded/lib"
     env['CGO_CFLAGS'] = "-O2 -I. -I#{install_dir}/embedded/include"
-    env['CGO_LDFLAGS'] = "-Wl,-rpath,#{install_dir}/embedded/lib -L#{install_dir}/embedded/lib"
+    env['CGO_LDFLAGS'] = "-L#{install_dir}/embedded/lib"
   end
 
   unless ENV["OMNIBUS_GOMODCACHE"].nil? || ENV["OMNIBUS_GOMODCACHE"].empty?
@@ -82,6 +81,13 @@ build do
   end
 
   env = with_standard_compiler_flags(env)
+  env.delete('LDFLAGS')
+  env_rpath = env.dup
+  unless windows_target?
+    env_rpath['CGO_LDFLAGS'] = "-Wl,-rpath,#{install_dir}/embedded/lib #{env['CGO_LDFLAGS']}"
+    env.delete('LD_RUN_PATH')
+  end
+  env = env_rpath if fips_mode?
 
   # we assume the go deps are already installed before running omnibus
   if windows_target?
@@ -189,7 +195,7 @@ build do
 
   # Process agent
   if not heroku_target?
-    command "dda inv -- -e process-agent.build --install-path=#{install_dir} --flavor #{flavor_arg}", :env => env, :live_stream => Omnibus.logger.live_stream(:info)
+    command "dda inv -- -e process-agent.build --install-path=#{install_dir} --flavor #{flavor_arg}", :env => env_rpath, :live_stream => Omnibus.logger.live_stream(:info)
   end
 
   if windows_target?
@@ -240,24 +246,11 @@ build do
 
   # System-probe eBPF files
   if sysprobe_enabled?
-    mkdir "#{install_dir}/embedded/share/system-probe/ebpf"
-    mkdir "#{install_dir}/embedded/share/system-probe/ebpf/runtime"
-    mkdir "#{install_dir}/embedded/share/system-probe/ebpf/co-re"
     mkdir "#{install_dir}/embedded/share/system-probe/ebpf/co-re/btf"
 
-    arch = `uname -m`.strip
-    if arch == "aarch64"
-      arch = "arm64"
-    end
-    copy "pkg/ebpf/bytecode/build/#{arch}/*.o", "#{install_dir}/embedded/share/system-probe/ebpf/"
-    delete "#{install_dir}/embedded/share/system-probe/ebpf/usm_events_test*.o"
-    copy "pkg/ebpf/bytecode/build/#{arch}/co-re/*.o", "#{install_dir}/embedded/share/system-probe/ebpf/co-re/"
-    copy "pkg/ebpf/bytecode/build/runtime/*.c", "#{install_dir}/embedded/share/system-probe/ebpf/runtime/"
+    command "bazel run #{omnibazel_flags} //packages/agent/product:install_system_probe_ebpf -- --destdir=\"#{install_dir}\"", env: env
     command "bazel run #{omnibazel_flags} //packages/agent/product:install_system_probe_llvm_bpf -- --destdir=\"#{install_dir}\"", env: env
     copy "#{ENV['SYSTEM_PROBE_BIN']}/minimized-btfs.tar.xz", "#{install_dir}/embedded/share/system-probe/ebpf/co-re/btf/minimized-btfs.tar.xz"
-
-    copy 'pkg/ebpf/c/COPYING', "#{install_dir}/embedded/share/system-probe/ebpf/"
-
   end
 
   # sd-agent (service discovery agent)
@@ -272,7 +265,7 @@ build do
 
   # Security agent
   unless heroku_target?
-    command "dda inv -- -e security-agent.build #{fips_args} --install-path=#{install_dir}", :env => env, :live_stream => Omnibus.logger.live_stream(:info)
+    command "dda inv -- -e security-agent.build #{fips_args} --install-path=#{install_dir}", :env => env_rpath, :live_stream => Omnibus.logger.live_stream(:info)
     if windows_target?
       copy 'bin/security-agent/security-agent.exe', "#{install_dir}/bin/agent"
       copy 'bin/security-agent/security-agent.exe.pdb', "#{install_dir}/bin/agent"
