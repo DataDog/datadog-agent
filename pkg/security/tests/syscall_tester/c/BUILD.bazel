@@ -136,6 +136,13 @@ cc_binary(
     linkopts = [
         "-static",
         "-lpthread",
+        "-Wl,--gc-sections",
+        # Ignore global --strip=never: this binary is embedded in the CWS
+        # functional testsuite via //go:embed, and SecurityProfileV2 hashes it
+        # synchronously (including pure-Go ssdeep under -race) on first container
+        # exec. Unstripped static glibc debug info bloats the binary ~2.7x and
+        # pushes arm64 hashing past TestPTraceEvent/ptrace-cont-docker's 3s timeout.
+        "-Wl,--strip-all",
     ],
     target_compatible_with = ["@platforms//os:linux"],
     visibility = ["//visibility:public"],
