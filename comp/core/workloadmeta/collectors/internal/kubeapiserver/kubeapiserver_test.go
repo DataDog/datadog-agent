@@ -211,33 +211,23 @@ func TestPodsRequiredAtStartup(t *testing.T) {
 			expected: true,
 		},
 		{
-			name: "Kueue alone",
+			name: "Kueue",
 			cfg: map[string]interface{}{
 				"cluster_agent.kueue.enabled": true,
-			},
-			expected: false,
-		},
-		{
-			name: "Kueue with cluster checks",
-			cfg: map[string]interface{}{
-				"cluster_agent.kueue.enabled": true,
-				"cluster_checks.enabled":      true,
 			},
 			expected: true,
-		},
-		{
-			name: "Kueue with cluster checks and Workloads per node disabled",
-			cfg: map[string]interface{}{
-				"cluster_agent.kueue.enabled":            true,
-				"cluster_agent.kueue.workloads_per_node": false,
-				"cluster_checks.enabled":                 true,
-			},
-			expected: false,
 		},
 		{
 			name: "KAI Scheduler",
 			cfg: map[string]interface{}{
 				"cluster_agent.kai_scheduler.enabled": true,
+			},
+			expected: true,
+		},
+		{
+			name: "autoscaler tags",
+			cfg: map[string]interface{}{
+				"cluster_agent.autoscaler_tags.enabled": true,
 			},
 			expected: true,
 		},

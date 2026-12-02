@@ -28,25 +28,6 @@ def get_github_slack_map():
     )
 
 
-class TestSendStats(unittest.TestCase):
-    @patch('tasks.libs.ciproviders.gitlab_api.get_gitlab_api')
-    @patch("tasks.libs.notify.alerts.create_count", new=MagicMock())
-    def test_nominal(self, api_mock):
-        repo_mock = api_mock.return_value.projects.get.return_value
-        trace_mock = repo_mock.jobs.get.return_value.trace
-        pipeline_mock = repo_mock.pipelines.get
-
-        trace_mock.return_value = b"E2E INTERNAL ERROR"
-        attrs = {"jobs.list.return_value": get_fake_jobs(), "created_at": "2024-03-12T10:00:00.000Z"}
-        pipeline_mock.return_value = MagicMock(**attrs)
-
-        notify.send_stats(MockContext(), dry_run=True)
-
-        trace_mock.assert_called()
-        pipeline_mock.assert_called()
-        self.assertEqual(pipeline_mock.call_count, 1)
-
-
 class TestJobOwners(unittest.TestCase):
     def test_partition(self):
         from tasks.owners import make_partition

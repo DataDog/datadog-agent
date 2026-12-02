@@ -6,7 +6,7 @@ Use this guide when your cluster does not run the Datadog Agent and you use the 
 
 The Host Profiler runs independently and sends profiles directly to Datadog. For cluster-wide host profiling, this guide uses the recommended OpenTelemetry Collector DaemonSet deployment.
 
-Review the [supported environments](../README.md#supported-environments) before continuing.
+Review the [supported environments](https://docs.datadoghq.com/profiler/enabling/full_host/#supported-environments) before continuing.
 
 ## Prerequisites
 
@@ -52,7 +52,7 @@ Cloud detector requirements vary by provider. See the [OpenTelemetry resource de
 
 ## Collector health metrics
 
-Health metrics are not sent to Datadog by default because they can incur additional charges: they are emitted by each host and may affect Infrastructure Monitoring billing, depending on your plan and whether the host is already billed by Datadog. See [host billing](https://docs.datadoghq.com/account_management/billing/#hosts) and [usage details](https://docs.datadoghq.com/account_management/plan_and_usage/usage_details/).
+Health metrics are not sent to Datadog by default because they can incur additional charges such as Infrastructure Monitoring and custom metric billing. See [host billing](https://docs.datadoghq.com/account_management/billing/#hosts), [custom metrics billing](https://docs.datadoghq.com/account_management/billing/custom_metrics/), and [usage details](https://docs.datadoghq.com/account_management/plan_and_usage/usage_details/).
 
 If you're still looking to enable them, set Collector metrics level to `normal`:
 
@@ -83,14 +83,14 @@ After deploying the Host Profiler, profiles appear on the [Datadog Profiler](htt
 
 ## Running as non-root (optional)
 
-By default, the Host Profiler container runs as root. To run it as a non-privileged user (UID/GID `100`) instead, add `runAsUser`, `runAsGroup`, and `runAsNonRoot` to the `securityContext` in [`operator/collector.yaml`](operator/collector.yaml):
+By default, the Host Profiler container runs as UID `100`. To run it as root instead, set `runAsUser`, `runAsGroup`, and `runAsNonRoot` in `spec.securityContext` in [`operator/collector.yaml`](operator/collector.yaml):
 
 ```yaml
 securityContext:
   # ... existing fields ...
-  runAsUser: 100
-  runAsGroup: 100
-  runAsNonRoot: true
+  runAsUser: 0
+  runAsGroup: 0
+  runAsNonRoot: false
 ```
 
 ## AppArmor (optional)
@@ -110,3 +110,9 @@ securityContext:
 ```
 
 The provided profile limits what the Host Profiler container can execute. It allows `objcopy`, which is used for debug symbol extraction.
+
+## Partial deployment (optional)
+
+To run the Host Profiler on selected Linux nodes, add the labels that identify those nodes to `spec.nodeSelector` in [`operator/collector.yaml`](operator/collector.yaml). Keep `kubernetes.io/os: linux`. For more complex rules, use [required node affinity](https://kubernetes.io/docs/concepts/scheduling-eviction/assign-pod-node/#node-affinity) under `spec.affinity.nodeAffinity`. If taints block scheduling, add matching [tolerations](https://kubernetes.io/docs/concepts/scheduling-eviction/taint-and-toleration/) under `spec.tolerations`.
+
+After rollout, verify that every intended node runs a Collector pod and that no Collector pods run on other nodes.

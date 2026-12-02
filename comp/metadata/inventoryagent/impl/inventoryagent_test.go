@@ -7,8 +7,10 @@ package inventoryagentimpl
 
 import (
 	"bytes"
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"maps"
 	"net/http"
@@ -22,6 +24,7 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/require"
 	"go.uber.org/fx"
 
@@ -44,7 +47,9 @@ import (
 	pkgconfigmodel "github.com/DataDog/datadog-agent/pkg/config/model"
 	"github.com/DataDog/datadog-agent/pkg/ebpf/prebuilt"
 	"github.com/DataDog/datadog-agent/pkg/fips"
+	pkgremoteflags "github.com/DataDog/datadog-agent/pkg/remoteflags"
 	"github.com/DataDog/datadog-agent/pkg/serializer"
+	"github.com/DataDog/datadog-agent/pkg/serializer/marshaler"
 	serializermock "github.com/DataDog/datadog-agent/pkg/serializer/mocks"
 	sysprobecfg "github.com/DataDog/datadog-agent/pkg/system-probe/config"
 	"github.com/DataDog/datadog-agent/pkg/util/flavor"
@@ -322,6 +327,8 @@ func TestInitData(t *testing.T) {
 		"process_config.container_collection.enabled": true,
 		"remote_configuration.enabled":                true,
 		"remote_updates":                              true,
+		"enable_payloads.series":                      false,
+		"autoscaling.cluster.enabled":                 true,
 		"process_config.process_collection.enabled":   true,
 		"container_image.enabled":                     true,
 		"network_path.remote_config.enabled":          true,
@@ -361,6 +368,8 @@ func TestInitData(t *testing.T) {
 		"feature_processes_container_enabled":                 true,
 		"feature_remote_configuration_enabled":                true,
 		"feature_remote_updates_enabled":                      true,
+		"feature_infra_enabled":                               false,
+		"feature_autoscaling_cluster_enabled":                 true,
 		"feature_process_enabled":                             true,
 		"feature_container_images_enabled":                    true,
 		"feature_network_path_remote_config_enabled":          true,
@@ -870,6 +879,33 @@ func TestFeatureGPUMonitoringEnabledFromCoreConfig(t *testing.T) {
 	assert.True(t, ia.Get()["feature_gpu_monitoring_enabled"].(bool))
 }
 
+func TestFeatureInfraAndAutoscalingDefaults(t *testing.T) {
+	ia := getTestInventoryPayload(t, nil, nil)
+	ia.fetchCoreAgentMetadata()
+	assert.Equal(t, true, ia.Get()["feature_infra_enabled"])
+	assert.Equal(t, false, ia.Get()["feature_autoscaling_cluster_enabled"])
+}
+
+// The backend derives these fields from full_configuration only when they are absent from the
+// payload, so they must be serialized even when false.
+func TestFeatureInfraAndAutoscalingSerializedWhenFalse(t *testing.T) {
+	ia := getTestInventoryPayload(t, map[string]any{"enable_payloads.series": false}, nil)
+	ia.fetchCoreAgentMetadata()
+
+	raw, err := ia.data.GetPayload(nil, "test-uuid").MarshalJSON()
+	require.NoError(t, err)
+
+	var payload struct {
+		Metadata map[string]any `json:"agent_metadata"`
+	}
+	require.NoError(t, json.Unmarshal(raw, &payload))
+	for _, key := range []string{"feature_infra_enabled", "feature_autoscaling_cluster_enabled"} {
+		value, ok := payload.Metadata[key]
+		require.True(t, ok, "%s missing from the serialized payload", key)
+		assert.Equal(t, false, value, key)
+	}
+}
+
 func TestFetchFleet(t *testing.T) {
 	ia := getTestInventoryPayload(t, map[string]any{
 		"config_id": "my-config",
@@ -1236,3 +1272,59 @@ func TestGetProvidedConfiguration(t *testing.T) {
 	assert.Contains(t, payload.Metadata, "cli_configuration")
 	assert.Contains(t, payload.Metadata, "source_local_configuration")
 }
+
+// TestSubmittedPayloadFullConfiguration checks the payload handed to the serializer by Collect, with the
+// setting loaded from datadog.yaml (file source) and the remote flag delivered through the handler the
+// component registers.
+func TestSubmittedPayloadFullConfiguration(t *testing.T) {
+	tests := []struct {
+		name     string
+		yaml     string
+		dropFlag *bool
+		wantFull bool
+	}{
+		{name: "default", wantFull: true},
+		{name: "setting disabled", yaml: "inventories_full_configuration_enabled: false\n", wantFull: false},
+		{name: "remote flag drop", dropFlag: pointer(true), wantFull: false},
+		{name: "remote flag drop, setting enabled in file", yaml: "inventories_full_configuration_enabled: true\n", dropFlag: pointer(true), wantFull: true},
+		{name: "remote flag keep, setting disabled in file", yaml: "inventories_full_configuration_enabled: false\n", dropFlag: pointer(false), wantFull: false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			conf := config.NewMockFromYAML(t, "inventories_first_run_delay: 0\ninventories_configuration_enabled: true\n"+tt.yaml)
+
+			var sent marshaler.JSONMarshaler
+			s := serializermock.NewMetricSerializer(t)
+			s.On("SendMetadata", mock.Anything).Run(func(args mock.Arguments) {
+				sent = args.Get(0).(marshaler.JSONMarshaler)
+			}).Return(nil).Once()
+
+			p := getProvides(t, nil, nil,
+				fx.Decorate(func() config.Component { return conf }),
+				fx.Decorate(func() serializer.MetricSerializer { return s }),
+			)
+			if tt.dropFlag != nil {
+				require.NoError(t, p.Subscriber.Handlers()[0].OnChange(pkgremoteflags.FlagValue(*tt.dropFlag)))
+			}
+
+			p.Comp.(*inventoryagent).Collect(context.Background())
+			require.NotNil(t, sent, "no payload submitted")
+
+			raw, err := sent.MarshalJSON()
+			require.NoError(t, err)
+			var payload struct {
+				Metadata map[string]any `json:"agent_metadata"`
+			}
+			require.NoError(t, json.Unmarshal(raw, &payload))
+
+			assert.Contains(t, payload.Metadata, "provided_configuration")
+			if tt.wantFull {
+				assert.Contains(t, payload.Metadata, "full_configuration")
+			} else {
+				assert.NotContains(t, payload.Metadata, "full_configuration")
+			}
+		})
+	}
+}
+
+func pointer[T any](v T) *T { return &v }
