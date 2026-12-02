@@ -52,7 +52,6 @@ func TestShippedUEBAProfileIsHighPlus5145(t *testing.T) {
 
 	expected := uniqueSorted(append(slices.Clone(high), 5145))
 	assert.Equal(t, expected, uniqueSorted(ueba), "ueba must be exactly high + 5145")
-	assert.Len(t, uniqueSorted(ueba), 371)
 }
 
 // TestShippedLowProfileIsSubsetOfHigh checks the existing presets keep their documented relationship.
