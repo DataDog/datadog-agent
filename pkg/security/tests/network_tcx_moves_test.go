@@ -408,8 +408,8 @@ func (m *tcxMoves) testNetNSDestruction(t *testing.T) {
 }
 
 // testNetkitNamespaceKept checks that a namespace whose only device is the end of an L3 netkit pair, which has no MAC
-// address, keeps the classifiers of that end. As with Cilium, the end moves without any event, so the flush that finds
-// the namespace lonely attaches it.
+// address, keeps the classifiers of that end. As with Cilium, the end moves without any event, so the flush past the
+// lonely deadline of the namespace attaches it.
 func (m *tcxMoves) testNetkitNamespaceKept(t *testing.T) {
 	checkKernelCompatibility(t, "kernels without netkit", func(kv *kernel.Version) bool {
 		return kv.Code < kernel.Kernel6_7
@@ -430,7 +430,9 @@ func (m *tcxMoves) testNetkitNamespaceKept(t *testing.T) {
 	ifIndex := m.ifIndex(t, nsPath, "wpnk1")
 
 	m.flush()
-	time.Sleep(secnetns.LonelyNamespaceTimeout() + time.Second)
+	if !m.probe.Resolvers.NamespaceResolver.ExpireLonelyTimeout(nsID) {
+		t.Fatalf("namespace %d isn't lonely after a flush\n%s", nsID, m.describe(nsID, ifIndex))
+	}
 	m.flush()
 
 	programs := m.programs(nsID, ifIndex)

@@ -15,7 +15,22 @@ func (nr *Resolver) FlushNamespaces() {
 	nr.manualFlushNamespaces()
 }
 
-// LonelyNamespaceTimeout returns how long a namespace without devices waits before the flush snapshots it
-func LonelyNamespaceTimeout() time.Duration {
-	return lonelyNamespaceTimeout
+// ExpireLonelyTimeout makes the next flush snapshot a namespace, and returns false if it isn't tracked or lonely
+func (nr *Resolver) ExpireLonelyTimeout(nsID uint32) bool {
+	nr.Lock()
+	defer nr.Unlock()
+
+	netns, found := nr.networkNamespaces.Peek(nsID)
+	if !found {
+		return false
+	}
+
+	netns.Lock()
+	defer netns.Unlock()
+
+	if netns.lonelyTimeout.IsZero() {
+		return false
+	}
+	netns.lonelyTimeout = time.Now().Add(-time.Second)
+	return true
 }
