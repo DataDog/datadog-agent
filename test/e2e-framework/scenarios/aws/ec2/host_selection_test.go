@@ -32,6 +32,7 @@ func TestApplyHostSelection(t *testing.T) {
 		wantInstance string
 		wantErr      string
 		wantLog      string
+		wantNoop     bool // the suite's options are returned as is, without log
 	}{
 		{
 			name:   "no selection keeps the suite options",
@@ -154,10 +155,20 @@ func TestApplyHostSelection(t *testing.T) {
 			wantLog:   "host OS: debian:12:arm64 (OS from ddinfra:osDescriptor, architecture from local package x_arm64.deb)",
 		},
 		{
+			name:      "selection equal to the default host leaves the suite options alone",
+			code:      []VMOption{WithInstanceType("t3.xlarge")},
+			selection: hostSelection{arch: os.AMD64Arch, archSource: "local package x_amd64.deb"},
+			wantNoop:  true,
+		},
+		{
 			name:      "arch alone applies to the default OS",
-			selection: hostSelection{arch: os.AMD64Arch, archSource: "ddinfra:osArch"},
-			wantOS:    &defaultHostOS,
-			wantLog:   "host OS: ubuntu:22-04:x86_64 (default OS, architecture from ddinfra:osArch)",
+			selection: hostSelection{arch: os.ARM64Arch, archSource: "ddinfra:osArch", explicitArch: true},
+			wantErr:   "cannot run the host on ubuntu:22-04:arm64 (default OS, architecture from ddinfra:osArch)",
+		},
+		{
+			name:      "descriptor can pick a Windows host for a suite that sets no OS",
+			selection: hostSelection{descriptor: "windows-server:2022"},
+			wantOS:    &os.WindowsServer2022,
 		},
 		{
 			name:      "arch on the default OS fails when there is no AMI",
@@ -227,6 +238,17 @@ func TestApplyHostSelection(t *testing.T) {
 				return
 			}
 			require.NoError(t, err)
+			if tt.wantNoop {
+				assert.Len(t, opts, len(tt.code))
+				assert.Empty(t, logs)
+				args, err := buildArgs(opts...)
+				require.NoError(t, err)
+				assert.Nil(t, args.osInfo, "no OS added")
+				suiteArgs, err := buildArgs(tt.code...)
+				require.NoError(t, err)
+				assert.Equal(t, suiteArgs.instanceType, args.instanceType)
+				return
+			}
 
 			args, err := buildArgs(opts...)
 			require.NoError(t, err)
