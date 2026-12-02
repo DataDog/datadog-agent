@@ -987,7 +987,7 @@ func (e *engine) runDetectorsAndCorrelatorsSnapshot(upTo int64, detectors []dete
 func (e *engine) advancePipelineKinds(detectors []detectorRegistration, dataTime int64) {
 	for _, registration := range detectors {
 		if pipeline, ok := registration.detector.(*MetricPipeline); ok {
-			pipeline.advanceKinds(e.storage, dataTime)
+			pipeline.advanceKinds(e.storage, dataTime, registration.filter.ExcludeNamespaces...)
 		}
 	}
 }

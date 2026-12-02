@@ -193,10 +193,14 @@ func (p *MetricPipeline) Detect(
 
 // advanceKinds evaluates matching after detection. It is the only pipeline
 // phase allowed to update committed kinds.
-func (p *MetricPipeline) advanceKinds(storage *timeSeriesStorage, dataTime int64) {
+func (p *MetricPipeline) advanceKinds(storage *timeSeriesStorage, dataTime int64, excludeNamespaces ...string) {
 	generation := storage.SeriesGeneration()
 	if p.cachedRefs == nil || generation != p.cachedGen {
-		refs := listSeriesRefs(storage, observer.WorkloadSeriesFilter(), p.cachedRefs)
+		filter := observer.WorkloadSeriesFilter()
+		if len(excludeNamespaces) > 0 {
+			filter.ExcludeNamespaces = append(filter.ExcludeNamespaces, excludeNamespaces...)
+		}
+		refs := listSeriesRefs(storage, filter, p.cachedRefs)
 		p.cachedRefs = refs[:0]
 		for _, ref := range refs {
 			_, metricType, exists := storage.SeriesKindAndType(ref)

@@ -1793,13 +1793,14 @@ func (s *timeSeriesStorage) snapshotFirstPointsFrom(
 	defer s.mu.RUnlock()
 
 	stats := s.resolveByID(ref)
-	if stats == nil || len(stats.buckets) == 0 || stats.buckets[0].timestamp > start {
+	if stats == nil || stats.pointCount() == 0 || stats.timestampAt(0) > start {
 		return buf[:0], true
 	}
-	lo := sort.Search(len(stats.buckets), func(i int) bool {
-		return stats.buckets[i].timestamp >= start
-	})
-	hi := searchAfter(stats.buckets, end)
+	lo := 0
+	if start > math.MinInt64 {
+		lo = stats.pointsUpTo(start - 1)
+	}
+	hi := stats.pointsUpTo(end)
 	if n <= 0 || hi-lo < n {
 		return buf[:0], false
 	}

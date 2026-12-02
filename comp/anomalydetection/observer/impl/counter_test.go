@@ -458,3 +458,84 @@ func TestCounterNormalizationTypeAndRetention(t *testing.T) {
 		require.Equal(t, 10.0, point.Value)
 	}
 }
+
+func TestCounterPipelineSkipsExcludedNamespacesInAdvanceKinds(t *testing.T) {
+	pipeline, err := newStableMetricPipeline(nil, true)
+	require.NoError(t, err)
+	e := mustNewEngine(engineConfig{
+		storage:    newDetectorTestStorage(),
+		extractors: []observer.LogMetricsExtractor{&LogErrorCountExtractor{}},
+		detectors: []detectorRegistration{
+			{detector: pipeline},
+			{detector: NewLogFailureDetector()},
+		},
+	})
+	for second := int64(1); second <= 400; second += 5 {
+		e.IngestLog("logs", &logObs{
+			source:      "datadog-agent",
+			timestampMs: second * 1000,
+			status:      "error",
+			tags:        []string{"service:api"},
+		})
+		e.Advance(second - 1)
+	}
+	e.Advance(410)
+	errorSeries := e.storage.ListSeries(observer.SeriesFilter{Namespace: LogErrorCountExtractorName})
+	require.NotEmpty(t, errorSeries)
+	for _, meta := range errorSeries {
+		kind, ok := e.storage.SeriesKind(meta.Ref)
+		require.True(t, ok)
+		require.Equal(t, observer.UNSET, kind, "excluded error-count series must not be classified")
+		require.NotContains(t, pipeline.series, meta.Ref)
+	}
+	require.Equal(t, metricKindTransitionCounts{}, pipeline.drainKindTransitionCounts())
+}
+
+type sparseCounterLogExtractor struct{}
+
+func (*sparseCounterLogExtractor) Name() string { return "sparse_counter_log_test" }
+func (*sparseCounterLogExtractor) ProcessLog(_ observer.LogView) observer.LogMetricsExtractorOutput {
+	return observer.LogMetricsExtractorOutput{Metrics: []observer.MetricOutput{{
+		Name: "log.count", MetricType: metrics.CountType, Value: 100,
+	}}}
+}
+
+func TestCounterPipelineSparseLogCountPostAnomalyReclassification(t *testing.T) {
+	pipeline, err := newStableMetricPipeline(nil, true)
+	require.NoError(t, err)
+	e := mustNewEngine(engineConfig{
+		storage:   newDetectorTestStorage(),
+		detectors: []detectorRegistration{{detector: pipeline}},
+	})
+	e.extractors = []observer.LogMetricsExtractor{&sparseCounterLogExtractor{}}
+	e.logCounts = newMaterializedLogCountBucketizer(LogCountBucketConfig{
+		Enabled:          true,
+		BucketSeconds:    1,
+		IdleTTLSeconds:   120,
+		RetentionSeconds: 600,
+	})
+	var anomalies []observer.Anomaly
+	for second := int64(1); second <= 120; second++ {
+		if second != 5 {
+			// Skip one second so the bucketizer emits an implicit zero and enters sparse logCounts storage.
+			e.IngestLog("logs", &logObs{timestampMs: second * 1000})
+		}
+		anomalies = append(anomalies, e.Advance(second-1).anomalies...)
+	}
+	for second := int64(121); second <= 220; second++ {
+		anomalies = append(anomalies, e.Advance(second).anomalies...)
+	}
+	require.NotEmpty(t, anomalies)
+	ref := anomalies[0].SourceRef.Ref
+	stats := e.storage.resolveByID(ref)
+	require.NotNil(t, stats)
+	require.NotNil(t, stats.logCounts, "series must exercise sparse log-count storage")
+	for _, anomaly := range anomalies {
+		require.Equal(t, observer.AggregateSum, anomaly.SourceRef.Aggregate)
+		require.InDelta(t, 100, anomaly.LevelChange.BeforeMedian, 1)
+		require.Zero(t, anomaly.LevelChange.AfterMedian)
+	}
+	state := pipeline.series[ref]
+	require.NotNil(t, state)
+	require.Zero(t, state.kindMatchFrom, "post-anomaly reclassification must complete over trailing implicit zero buckets")
+}

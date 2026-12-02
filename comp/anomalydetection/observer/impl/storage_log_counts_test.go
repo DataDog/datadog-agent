@@ -131,6 +131,12 @@ func compareLogCountReaders(t *testing.T, dense, sparse *timeSeriesStorage, ref 
 				if len(got) > 0 {
 					require.Equal(t, want.Points, got)
 				}
+				for _, n := range []int{1, 7, 24} {
+					wantFirst, wantExpired := dense.snapshotFirstPointsFrom(ref, start, end, n, agg, nil)
+					gotFirst, gotExpired := sparse.snapshotFirstPointsFrom(ref, start, end, n, agg, nil)
+					require.Equal(t, wantExpired, gotExpired)
+					require.Equal(t, wantFirst, gotFirst)
+				}
 			}
 			for _, n := range []int{1, 7, 24} {
 				var want, got []observer.Point
