@@ -8,16 +8,22 @@ package ndmdiscoveryimpl
 import (
 	"context"
 	"errors"
+	"fmt"
 	"sync"
 	"time"
 
 	log "github.com/DataDog/datadog-agent/comp/core/log/def"
 )
 
+var (
+	// errUnknownRange is returned for a range this Agent does not sweep.
+	errUnknownRange = errors.New("unknown autodiscovery id")
+	// errAlreadySweeping is returned for a range whose sweep is in flight.
+	errAlreadySweeping = errors.New("a sweep is already running")
+)
+
 // schedulerOptions are the agent-wide settings the scheduler needs.
 type schedulerOptions struct {
-	// Workers is the global sweep worker budget, shared by every range.
-	Workers      int64
 	MaxAddresses int
 	Defaults     rangeDefaults
 	// Credentials resolves a range's credential ids once per cycle.
@@ -30,6 +36,9 @@ type scheduledRange struct {
 	cfg    rangeConfig
 	cancel context.CancelFunc
 
+	// trigger carries an out-of-band request to sweep now. Buffered, so a
+	// second request while one is pending is dropped rather than queued twice.
+	trigger chan struct{}
 	// prepared is what the latest wake found unusable, refreshed so it tracks credential rotations.
 	prepared []string
 	// sweepErr is the failure of the last sweep that ran.
@@ -56,13 +65,6 @@ type scheduler struct {
 }
 
 func newScheduler(sw *sweeper, logger log.Component, opts schedulerOptions) *scheduler {
-	if opts.Workers < 1 {
-		opts.Workers = 1
-	}
-	// A share larger than the semaphore could never be acquired.
-	if sw != nil && opts.Workers > sw.budget {
-		opts.Workers = sw.budget
-	}
 	return &scheduler{
 		sweeper: sw,
 		log:     logger,
@@ -118,22 +120,6 @@ func (s *scheduler) count() int {
 	return len(s.ranges)
 }
 
-// workerShare is this dispatch's slice of the global budget, recomputed per dispatch.
-func (s *scheduler) workerShare() int64 {
-	s.mu.Lock()
-	active := int64(len(s.ranges))
-	s.mu.Unlock()
-
-	if active < 1 {
-		active = 1
-	}
-	share := s.opts.Workers / active
-	if share < 1 {
-		share = 1
-	}
-	return share
-}
-
 // set adds or replaces a range. A range that is too large is rejected.
 func (s *scheduler) set(cfg rangeConfig) error {
 	if _, err := newChunkPlan(cfg.NetworkAddress, cfg.IgnoredIPAddresses, s.opts.MaxAddresses); err != nil {
@@ -147,10 +133,14 @@ func (s *scheduler) set(cfg rangeConfig) error {
 	}
 	var replaced context.CancelFunc
 	if existing, ok := s.ranges[cfg.AutodiscoveryID]; ok {
+		if existing.cfg.equal(cfg) {
+			s.mu.Unlock()
+			return nil
+		}
 		replaced = existing.cancel
 	}
 	rangeCtx, rangeCancel := context.WithCancel(s.ctx)
-	sr := &scheduledRange{cfg: cfg, cancel: rangeCancel}
+	sr := &scheduledRange{cfg: cfg, cancel: rangeCancel, trigger: make(chan struct{}, 1)}
 	s.ranges[cfg.AutodiscoveryID] = sr
 	previous := s.cycles[cfg.AutodiscoveryID]
 	done := make(chan struct{})
@@ -176,6 +166,28 @@ func (s *scheduler) set(cfg rangeConfig) error {
 		}
 		s.run(rangeCtx, sr)
 	}()
+	return nil
+}
+
+// triggerNow asks a scheduled range to sweep immediately. It refuses a range
+// that is already sweeping; the caller is expected to retry later.
+func (s *scheduler) triggerNow(autodiscoveryID string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	r, ok := s.ranges[autodiscoveryID]
+	if !ok {
+		return fmt.Errorf("%w: no range %q is scheduled on this Agent", errUnknownRange, autodiscoveryID)
+	}
+	if r.sweeping {
+		return fmt.Errorf("%w: range %q is already sweeping", errAlreadySweeping, autodiscoveryID)
+	}
+
+	select {
+	case r.trigger <- struct{}{}:
+	default:
+		// A request is already pending, and one sweep satisfies both.
+	}
 	return nil
 }
 
@@ -225,8 +237,11 @@ func (s *scheduler) run(ctx context.Context, sr *scheduledRange) {
 		interval = floor
 	}
 
+	// fresh carries a request to sweep now into the cycle that follows it.
+	fresh := false
 	for {
-		wait := s.runCycle(ctx, sr, interval)
+		wait := s.runCycle(ctx, sr, interval, fresh)
+		fresh = false
 		if wait <= 0 {
 			wait = interval
 		}
@@ -237,6 +252,9 @@ func (s *scheduler) run(ctx context.Context, sr *scheduledRange) {
 			stopTimer()
 			return
 		case <-tick:
+		case <-sr.trigger:
+			fresh = true
+			s.log.Infof("ndmdiscovery: sweeping range %s now, on request", sr.cfg.AutodiscoveryID)
 		}
 		stopTimer()
 	}
@@ -244,7 +262,7 @@ func (s *scheduler) run(ctx context.Context, sr *scheduledRange) {
 
 // runCycle sweeps the range when it is due, and otherwise returns how long is
 // left before it is.
-func (s *scheduler) runCycle(ctx context.Context, sr *scheduledRange, interval time.Duration) time.Duration {
+func (s *scheduler) runCycle(ctx context.Context, sr *scheduledRange, interval time.Duration, fresh bool) time.Duration {
 	if ctx.Err() != nil {
 		return 0
 	}
@@ -276,8 +294,8 @@ func (s *scheduler) runCycle(ctx context.Context, sr *scheduledRange, interval t
 		Options:  opts,
 		Plan:     plan,
 		Digest:   rangeDigest(cfg, opts.Fingerprints()),
-		Workers:  s.workerShare(),
 		Interval: interval,
+		Fresh:    fresh,
 	}
 
 	if wait := s.sweeper.dueIn(req); wait > 0 {
