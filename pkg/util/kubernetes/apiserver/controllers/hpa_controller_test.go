@@ -365,7 +365,9 @@ func TestAutoscalerController(t *testing.T) {
 		defer close(stop)
 		inf.Start(stop)
 
-		// The worker only returns once the queue is shut down, which runHPA does after it returns.
+		// runHPA only returns once its worker does, and the worker blocks in the queue's
+		// Get() until the queue is shut down (wait.Until only checks stop between two runs
+		// of the worker): shut the queue down ourselves.
 		defer hctrl.hpaQueue.ShutDown()
 		go hctrl.runHPA(stop)
 
@@ -386,7 +388,7 @@ func TestAutoscalerController(t *testing.T) {
 		// Check local cache store is 1:1 with expectations
 		storedHPA, err := hctrl.autoscalersLister.ByNamespace(mockedHPA.Namespace).Get(mockedHPA.Name)
 		require.NoError(t, err)
-		require.Equal(t, storedHPA, mockedHPA)
+		require.Equal(t, mockedHPA, storedHPA)
 
 		synctest.Wait()
 		hctrl.toStore.m.Lock()
@@ -402,8 +404,8 @@ func TestAutoscalerController(t *testing.T) {
 		storedExternal, err := store.ListAllExternalMetricValues()
 		require.NoError(t, err)
 		require.NotEmpty(t, storedExternal.External)
-		assert.Equal(t, storedExternal.External[0].Value, float64(14.123))
-		assert.Equal(t, storedExternal.External[0].Labels, map[string]string{"foo": "bar"})
+		assert.Equal(t, float64(14.123), storedExternal.External[0].Value)
+		assert.Equal(t, map[string]string{"foo": "bar"}, storedExternal.External[0].Labels)
 
 		// Update the Metrics
 		mockedHPA.Spec.Metrics = []autoscalingv2.MetricSpec{
@@ -443,7 +445,7 @@ func TestAutoscalerController(t *testing.T) {
 		}
 		storedHPA, err = hctrl.autoscalersLister.ByNamespace(mockedHPA.Namespace).Get(mockedHPA.Name)
 		require.NoError(t, err)
-		require.Equal(t, storedHPA, mockedHPA)
+		require.Equal(t, mockedHPA, storedHPA)
 		// Checking the local cache holds the correct Data.
 		ExtVal := autoscalers.InspectHPA(storedHPA)
 		key := custommetrics.ExternalMetricValueKeyFunc(ExtVal[0])
@@ -466,8 +468,8 @@ func TestAutoscalerController(t *testing.T) {
 		storedExternal, err = store.ListAllExternalMetricValues()
 		require.NoError(t, err)
 		require.NotEmpty(t, storedExternal.External)
-		assert.Equal(t, storedExternal.External[0].Value, float64(1.01))
-		assert.Equal(t, storedExternal.External[0].Labels, map[string]string{"dcos_version": "2.1.9"})
+		assert.Equal(t, float64(1.01), storedExternal.External[0].Value)
+		assert.Equal(t, map[string]string{"dcos_version": "2.1.9"}, storedExternal.External[0].Labels)
 
 		newMockedHPA := newFakeHorizontalPodAutoscaler(
 			"hpa_2",
@@ -502,8 +504,7 @@ func TestAutoscalerController(t *testing.T) {
 		hctrl.toStore.m.Lock()
 		st = maps.Clone(hctrl.toStore.data)
 		hctrl.toStore.m.Unlock()
-		assert.NotNil(t, st)
-		assert.Len(t, st, 0, "Len should be nil", "current len:", len(st))
+		assert.Empty(t, st)
 	})
 }
 
@@ -545,8 +546,9 @@ func TestAutoscalerControllerLegacyHPAVersions(t *testing.T) {
 					datadogclientmock.New(t).Comp,
 				)
 				require.NoError(t, err)
-				// The worker only returns once the queue is shut down, which
-				// runHPA does after it returns.
+				// runHPA only returns once its worker does, and the worker blocks in the queue's
+				// Get() until the queue is shut down (wait.Until only checks stop between two runs
+				// of the worker): shut the queue down ourselves.
 				defer hctrl.hpaQueue.ShutDown()
 				require.NoError(t, hctrl.enableHPA(client, informers.NewSharedInformerFactory(client, 0), dynamicInformerFactory))
 				hctrl.autoscalers = make(chan interface{}, 1)

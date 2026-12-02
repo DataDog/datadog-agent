@@ -277,8 +277,10 @@ func TestWPAController(t *testing.T) {
 		inf.WaitForCacheSync(stop)
 		inf.Start(stop)
 
-		// The workers only return once their queue is shut down, which runWPA does
-		// after it returns. The WPA queue is created by runWPA: wait for it.
+		// runWPA only returns once its worker does, and the worker blocks in the queue's
+		// Get() until the queue is shut down (wait.Until only checks stop between two runs
+		// of the worker): shut the queues down ourselves. The WPA queue is created by
+		// runWPA: wait for it.
 		defer func() {
 			hctrl.hpaQueue.ShutDown()
 			synctest.Wait()
@@ -314,7 +316,7 @@ func TestWPAController(t *testing.T) {
 		err = UnstructuredIntoWPA(storedWPAObject, storedWPA)
 		require.NoError(t, err)
 
-		require.Equal(t, storedWPA, wpaDecoded)
+		require.Equal(t, wpaDecoded, storedWPA)
 		synctest.Wait()
 		hctrl.toStore.m.Lock()
 		storeLen := len(hctrl.toStore.data)
@@ -328,22 +330,22 @@ func TestWPAController(t *testing.T) {
 		storedExternal, err := store.ListAllExternalMetricValues()
 		require.NoError(t, err)
 		require.NotEmpty(t, storedExternal.External)
-		require.Equal(t, storedExternal.External[0].Value, float64(14.123))
-		require.Equal(t, storedExternal.External[0].Labels, map[string]string{"foo": "bar"})
+		require.Equal(t, float64(14.123), storedExternal.External[0].Value)
+		require.Equal(t, map[string]string{"foo": "bar"}, storedExternal.External[0].Labels)
 
 		retrier := retry.RetryOnConflict(retry.DefaultRetry, func() error {
 			resWPA, errWPA := wpaClient.Resource(gvrWPA).Namespace(namespace).Get(context.TODO(), wpaName, metav1.GetOptions{})
 			require.NoError(t, errWPA)
 
 			metrics, found, err := unstructured.NestedSlice(resWPA.Object, "spec", "metrics")
-			require.Equal(t, found, true)
+			require.True(t, found)
 			require.NoError(t, err)
 
 			ext, found, err := unstructured.NestedMap(metrics[0].(map[string]interface{}), "external")
-			require.Equal(t, found, true)
+			require.True(t, found)
 			require.NoError(t, err)
 			matchLabels, found, err := unstructured.NestedMap(ext, "metricSelector")
-			require.Equal(t, found, true)
+			require.True(t, found)
 			require.NoError(t, err)
 
 			err = unstructured.SetNestedField(matchLabels, map[string]interface{}{"dcos_version": "2.1.9"}, "matchLabels")
@@ -389,7 +391,7 @@ func TestWPAController(t *testing.T) {
 		require.NoError(t, err)
 		err = UnstructuredIntoWPA(storedWPAObject, storedWPA)
 		require.NoError(t, err)
-		require.Equal(t, storedWPA, wpaDecoded)
+		require.Equal(t, wpaDecoded, storedWPA)
 		// Checking the local cache holds the correct Data.
 		ExtVal := autoscalers.InspectWPA(storedWPA)
 		key := custommetrics.ExternalMetricValueKeyFunc(ExtVal[0])
