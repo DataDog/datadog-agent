@@ -8,6 +8,7 @@
 package platformtest
 
 import (
+	"maps"
 	"testing"
 
 	"github.com/NVIDIA/go-nvml/pkg/nvml"
@@ -89,23 +90,16 @@ func deviceOptions(p *Platform, index int, uuids []string) []testutil.NvmlDevice
 		opts = append(opts, testutil.WithDeviceFeatureMode(testutil.DeviceFeatureVGPU))
 	}
 
-	// NVLink: the link options answer the per-port state and remote end;
-	// the version is answered per port by a hook, since the option has one
-	// generation for the whole device.
+	// NVLink: WithNVLinkStates answers the per-port state; the version and
+	// remote-end getters are hooked directly below so recorded answers win
+	// over mode gates such as DeviceFeatureVGPU.
 	states := make([]nvml.EnableState, len(gpu.Links))
 	stateErrors := map[int]nvml.Return{}
-	remotes := map[int]testutil.NVLinkRemote{}
 	generation := 0
 	for port, link := range gpu.Links {
 		states[port] = link.State.Value
 		if link.State.Ret != nvml.SUCCESS {
 			stateErrors[port] = link.State.Ret
-		}
-		remotes[port] = testutil.NVLinkRemote{
-			Type:       link.RemoteType.Value,
-			TypeReturn: link.RemoteType.Ret,
-			PCI:        link.RemotePCI.Value,
-			PCIReturn:  link.RemotePCI.Ret,
 		}
 		if link.Version.Ret == nvml.SUCCESS {
 			generation = max(generation, int(link.Version.Value))
@@ -119,7 +113,6 @@ func deviceOptions(p *Platform, index int, uuids []string) []testutil.NvmlDevice
 	opts = append(opts,
 		testutil.WithNVLinkGeneration(generation),
 		testutil.WithNVLinkStates(states, stateErrors),
-		testutil.WithNVLinkRemotes(remotes),
 		// After WithNVLinkStates, which sets the link count to len(states):
 		// a platform can enumerate more ports than it counts.
 		testutil.WithFieldValuesPartialOverride(map[uint32]testutil.MockFieldValue{
@@ -131,24 +124,19 @@ func deviceOptions(p *Platform, index int, uuids []string) []testutil.NvmlDevice
 		}),
 	)
 
-	p2p := map[string]map[nvml.GpuP2PCapsIndex]testutil.MockP2PStatus{}
+	p2p := map[string]map[nvml.GpuP2PCapsIndex]Answer[nvml.GpuP2PStatus]{}
 	for peer := range p.GPUs {
 		pair, ok := p.Pairs[PairKey{From: index, To: peer}]
 		if !ok || peer == index {
 			continue
 		}
-		statuses := map[nvml.GpuP2PCapsIndex]testutil.MockP2PStatus{}
-		for capability, answer := range pair.P2P {
-			statuses[capability] = testutil.MockP2PStatus{Status: answer.Value, Return: answer.Ret}
-		}
-		p2p[uuids[peer]] = statuses
+		p2p[uuids[peer]] = maps.Clone(pair.P2P)
 	}
-	opts = append(opts, testutil.WithP2PStatuses(p2p))
 	if gpu.PCI.Ret == nvml.SUCCESS {
 		opts = append(opts, testutil.WithPCIInfo(gpu.PCI.Value))
 	}
 
-	// Identity, answered exactly, failures included.
+	// Identity, remote NVLink, and P2P answers, answered exactly, failures included.
 	links := gpu.Links
 	opts = append(opts, testutil.WithCustomHook(func(d *testutil.MockDevice) {
 		d.GetUUIDFunc = func() (string, nvml.Return) { return gpu.UUID.Value, gpu.UUID.Ret }
@@ -168,6 +156,32 @@ func deviceOptions(p *Platform, index int, uuids []string) []testutil.NvmlDevice
 				return 0, nvml.ERROR_INVALID_ARGUMENT
 			}
 			return links[port].Version.Value, links[port].Version.Ret
+		}
+		d.GetNvLinkRemoteDeviceTypeFunc = func(port int) (nvml.IntNvLinkDeviceType, nvml.Return) {
+			if port < 0 || port >= len(links) {
+				return 0, nvml.ERROR_INVALID_ARGUMENT
+			}
+			return links[port].RemoteType.Value, links[port].RemoteType.Ret
+		}
+		d.GetNvLinkRemotePciInfoFunc = func(port int) (nvml.PciInfo, nvml.Return) {
+			if port < 0 || port >= len(links) {
+				return nvml.PciInfo{}, nvml.ERROR_INVALID_ARGUMENT
+			}
+			return links[port].RemotePCI.Value, links[port].RemotePCI.Ret
+		}
+		d.GetP2PStatusFunc = func(peer nvml.Device, capIndex nvml.GpuP2PCapsIndex) (nvml.GpuP2PStatus, nvml.Return) {
+			if peer == nil {
+				return 0, nvml.ERROR_INVALID_ARGUMENT
+			}
+			peerUUID, ret := peer.GetUUID()
+			if ret != nvml.SUCCESS {
+				return 0, ret
+			}
+			answer, ok := p2p[peerUUID][capIndex]
+			if !ok {
+				return 0, nvml.ERROR_NOT_SUPPORTED
+			}
+			return answer.Value, answer.Ret
 		}
 	}))
 	return opts

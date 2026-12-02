@@ -89,7 +89,9 @@ func NewBuilder(name string) *Builder {
 // RootComplex adds a PCI host bridge for domain:bus (e.g. "0000:00") on a
 // NUMA node.
 func (b *Builder) RootComplex(domainBus string, numa int) PCINode {
-	b.nodes[numa] = true
+	if numa >= 0 {
+		b.nodes[numa] = true
+	}
 	return PCINode{dir: "devices/pci" + strings.ToLower(domainBus), numa: numa}
 }
 
@@ -193,13 +195,31 @@ func (b *Builder) Build() *Platform {
 		}
 	}
 	nodes := slices.Sorted(maps.Keys(b.nodes))
-	online := "0"
-	if len(nodes) > 0 {
-		online = strconv.Itoa(nodes[0])
-		if len(nodes) > 1 {
-			online += "-" + strconv.Itoa(nodes[len(nodes)-1])
+	b.p.Sys.File("devices/system/node/online", formatNodeList(nodes)+"\n")
+	return b.p
+}
+
+func formatNodeList(nodes []int) string {
+	if len(nodes) == 0 {
+		return "0"
+	}
+	var parts []string
+	start, end := nodes[0], nodes[0]
+	flush := func() {
+		if start == end {
+			parts = append(parts, strconv.Itoa(start))
+		} else {
+			parts = append(parts, strconv.Itoa(start)+"-"+strconv.Itoa(end))
 		}
 	}
-	b.p.Sys.File("devices/system/node/online", online+"\n")
-	return b.p
+	for _, n := range nodes[1:] {
+		if n == end+1 {
+			end = n
+			continue
+		}
+		flush()
+		start, end = n, n
+	}
+	flush()
+	return strings.Join(parts, ",")
 }

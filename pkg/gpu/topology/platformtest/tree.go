@@ -8,13 +8,14 @@
 package platformtest
 
 import (
+	"errors"
 	"fmt"
 	"maps"
 	"os"
 	"path"
-	"path/filepath"
 	"slices"
 	"strings"
+	"syscall"
 )
 
 // Tree is a small file tree, such as the parts of /sys a reader looks at.
@@ -86,23 +87,88 @@ func (t Tree) Clone() Tree {
 
 // WriteTo creates the tree under dir, which must exist.
 func (t *Tree) WriteTo(dir string) error {
-	for _, p := range t.Paths() {
+	paths := t.Paths()
+	for _, p := range paths {
+		for anc := path.Dir(p); anc != "."; anc = path.Dir(anc) {
+			if ae, ok := t.entries[anc]; ok {
+				if ae.Link != "" {
+					return fmt.Errorf("tree path %q has symlink ancestor %q", p, anc)
+				}
+				return fmt.Errorf("tree path %q has non-directory ancestor %q", p, anc)
+			}
+		}
+	}
+
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		return err
+	}
+	defer root.Close()
+
+	for _, p := range paths {
 		e := t.entries[p]
-		full := filepath.Join(dir, filepath.FromSlash(p))
-		if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
+		if err := mkdirAllNoSymlink(root, path.Dir(p)); err != nil {
 			return err
 		}
-		var err error
 		if e.Link != "" {
-			err = os.Symlink(e.Link, full)
+			if err := root.Symlink(e.Link, p); err != nil {
+				return err
+			}
 		} else {
-			err = os.WriteFile(full, e.Data, 0o644)
+			if err := writeFileNoSymlink(root, p, e.Data, 0o644); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+func mkdirAllNoSymlink(root *os.Root, relDir string) error {
+	if relDir == "." {
+		return nil
+	}
+	var cur string
+	for part := range strings.SplitSeq(relDir, "/") {
+		if cur == "" {
+			cur = part
+		} else {
+			cur += "/" + part
+		}
+		info, err := root.Lstat(cur)
+		if errors.Is(err, os.ErrNotExist) {
+			if err := root.Mkdir(cur, 0o755); err != nil {
+				return err
+			}
+			continue
 		}
 		if err != nil {
 			return err
 		}
+		if !info.IsDir() {
+			return fmt.Errorf("cannot create directory %q: existing entry is not a directory", cur)
+		}
 	}
 	return nil
+}
+
+func writeFileNoSymlink(root *os.Root, relPath string, data []byte, perm os.FileMode) error {
+	if info, err := root.Lstat(relPath); err == nil {
+		if info.Mode()&os.ModeSymlink != 0 {
+			return fmt.Errorf("cannot write file %q: existing entry is a symlink", relPath)
+		}
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	f, err := root.OpenFile(relPath, os.O_WRONLY|os.O_CREATE|os.O_TRUNC|syscall.O_NOFOLLOW, perm)
+	if err != nil {
+		return err
+	}
+	_, writeErr := f.Write(data)
+	closeErr := f.Close()
+	if writeErr != nil {
+		return writeErr
+	}
+	return closeErr
 }
 
 func cleanTreePath(name string) (string, error) {
