@@ -33,6 +33,9 @@ go_binary(
     # The padding only makes the file as large as the real library.
     gotags = ["nopadding"],
     linkmode = "c-shared",
+    # A c-shared Go library built with -race starts a second ThreadSanitizer
+    # runtime on dlopen, which fails to allocate shadow memory.
+    race = "off",
     target_compatible_with = ["@platforms//os:linux"],
     visibility = ["//pkg/gpu/topology/platformtest:__pkg__"],
 )
