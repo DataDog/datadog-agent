@@ -1,0 +1,7 @@
+---
+fixes:
+  - |
+    Reconcile Docker-owned Workloadmeta container entries against the live
+    running container list during periodic pulls so containers whose
+    ``die`` events were lost across a Docker daemon restart or event-stream
+    disconnection are removed instead of remaining stale indefinitely.
