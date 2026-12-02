@@ -6,6 +6,7 @@ go_library(
     srcs = [
         "builder.go",
         "hgx_h100.go",
+        "mokka.go",
         "mutators.go",
         "nvml.go",
         "platform.go",
@@ -20,6 +21,7 @@ go_library(
     visibility = ["//visibility:public"],
     deps = select({
         "@rules_go//go/platform:android": [
+            "//pkg/config/mock",
             "//pkg/gpu/safenvml",
             "//pkg/gpu/safenvml/testutil",
             "//pkg/gpu/testutil",
@@ -29,6 +31,7 @@ go_library(
             "@com_github_stretchr_testify//require",
         ],
         "@rules_go//go/platform:linux": [
+            "//pkg/config/mock",
             "//pkg/gpu/safenvml",
             "//pkg/gpu/safenvml/testutil",
             "//pkg/gpu/testutil",
@@ -44,16 +47,25 @@ go_library(
 dd_agent_go_test(
     name = "platformtest_test",
     srcs = [
+        "mokka_test.go",
         "mutators_test.go",
         "platformtest_test.go",
         "snapshot_test.go",
     ],
-    # Every testdata file, so the capture guard sees what would be committed.
+    # Every testdata file, so the capture guard sees what would be committed,
+    # and Mokka's library for TestMokka.
     data = glob(
         ["testdata/*"],
         allow_empty = True,
-    ),
+    ) + select({
+        "@platforms//os:linux": ["//deps/mokka:libnvidia-ml"],
+        "//conditions:default": [],
+    }),
     embed = [":platformtest"],
+    env = select({
+        "@platforms//os:linux": {"PLATFORMTEST_MOKKA_LIB": "$(rlocationpath //deps/mokka:libnvidia-ml)"},
+        "//conditions:default": {},
+    }),
     gotags_sets = [["nvml"]],
     include_default = False,
     deps = select({
@@ -63,6 +75,7 @@ dd_agent_go_test(
             "@com_github_nvidia_go_nvml//pkg/nvml",
             "@com_github_stretchr_testify//assert",
             "@com_github_stretchr_testify//require",
+            "@rules_go//go/runfiles",
         ],
         "@rules_go//go/platform:linux": [
             "//pkg/gpu/resources",
@@ -70,6 +83,7 @@ dd_agent_go_test(
             "@com_github_nvidia_go_nvml//pkg/nvml",
             "@com_github_stretchr_testify//assert",
             "@com_github_stretchr_testify//require",
+            "@rules_go//go/runfiles",
         ],
         "//conditions:default": [],
     }),
