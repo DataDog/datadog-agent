@@ -160,6 +160,36 @@ func TestBuildKubernetesTaggerEntityID(t *testing.T) {
 			expected: taggertypes.NewEntityID(taggertypes.KubernetesMetadata, "example.com/deployments/default/web"),
 		},
 		{
+			name:  "legacy extensions deployment",
+			group: "extensions", kind: "Deployment", resource: "deployments", namespace: "default", objName: "web",
+			expected: taggertypes.NewEntityID(taggertypes.KubernetesDeployment, "default/web"),
+		},
+		{
+			name:  "kueue local queue",
+			group: "kueue.x-k8s.io", kind: "LocalQueue", resource: "localqueues", namespace: "team-a", objName: "local-a",
+			expected: taggertypes.NewEntityID(taggertypes.KubernetesKueueQueue, "localqueue/team-a/local-a"),
+		},
+		{
+			name:  "kueue cluster queue",
+			group: "kueue.x-k8s.io", kind: "ClusterQueue", resource: "clusterqueues", objName: "cluster-a",
+			expected: taggertypes.NewEntityID(taggertypes.KubernetesKueueQueue, "clusterqueue//cluster-a"),
+		},
+		{
+			name:  "kueue resource flavor",
+			group: "kueue.x-k8s.io", kind: "ResourceFlavor", resource: "resourceflavors", objName: "a100",
+			expected: taggertypes.NewEntityID(taggertypes.KueueResourceFlavor, "a100"),
+		},
+		{
+			name:  "kueue workload",
+			group: "kueue.x-k8s.io", kind: "Workload", resource: "workloads", namespace: "team-a", objName: "job-1",
+			expected: taggertypes.NewEntityID(taggertypes.KueueWorkload, "team-a/job-1"),
+		},
+		{
+			name:  "custom resource with the kind of a kueue workload",
+			group: "example.com", kind: "Workload", resource: "workloads", namespace: "team-a", objName: "job-1",
+			expected: taggertypes.NewEntityID(taggertypes.KubernetesMetadata, "example.com/workloads/team-a/job-1"),
+		},
+		{
 			name: "cluster-scoped resource",
 			kind: "Namespace", resource: "namespaces", objName: "default",
 			expected: taggertypes.NewEntityID(taggertypes.KubernetesMetadata, "/namespaces//default"),
@@ -167,8 +197,25 @@ func TestBuildKubernetesTaggerEntityID(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			assert.Equal(t, tc.expected, BuildKubernetesTaggerEntityID(tc.group, tc.kind, tc.resource, tc.namespace, tc.objName, tc.uid))
-			// The kinds with a dedicated entity are exactly the ones whose entity isn't a Kubernetes metadata entity.
-			assert.Equal(t, tc.expected.GetPrefix() != taggertypes.KubernetesMetadata, HasDedicatedTaggerEntity(tc.group, tc.kind))
 		})
 	}
+}
+
+func TestHasDedicatedTaggerEntity(t *testing.T) {
+	type object struct{ group, kind string }
+	expected := map[object]bool{
+		{"", "Pod"}:                           true,
+		{"", "Deployment"}:                    true,
+		{"apps", "Deployment"}:                true,
+		{"", "Node"}:                          true,
+		{"kueue.x-k8s.io", "Workload"}:        true,
+		{"infra.example.com", "Node"}:         false,
+		{"rbac.authorization.k8s.io", "Role"}: false,
+		{"", "Namespace"}:                     false,
+	}
+	actual := make(map[object]bool, len(expected))
+	for o := range expected {
+		actual[o] = HasDedicatedTaggerEntity(o.group, o.kind)
+	}
+	assert.Equal(t, expected, actual)
 }
