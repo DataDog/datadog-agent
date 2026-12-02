@@ -267,6 +267,7 @@ def cmd(
     if as_json:
         app.output(json.dumps(result, indent=2), markup=False)
     code = trigger.exit_code()
+    _report(app, trigger, selectors, pr, dry_run=dry_run, wait=wait, exit_code=int(code))
     if code != ExitCode.OK:
         app.abort(code=int(code))
 
@@ -385,3 +386,36 @@ def _changed_selector(app: Application, root, ref: str | None, pr, config):
         app.display_warning(f"--changed: selected because its rules can't be evaluated locally: {message}")
     app.display_info(f"--changed: {len(selector.jobs)} test job(s) would run for the changes of this PR.")
     return selector
+
+
+def _report(app: Application, trigger, selectors, pr, *, dry_run: bool, wait: bool, exit_code: int) -> None:
+    """One telemetry log per run, for the ACIX-2311 adoption metrics: selection modes and job counts.
+
+    dda already traces every command with its command line and actor; this adds what the run selected and
+    started, so the numbers don't have to be parsed out of command lines.
+    """
+    try:
+        if not app.telemetry.enabled:
+            return
+        started = [j for j in trigger.started if j.state == "played"]
+        app.telemetry.log.write(
+            {
+                "message": "dda test trigger",
+                "level": "info",
+                "test_trigger": {
+                    "modes": sorted({s.mode for s in selectors}),
+                    "selections": len(selectors),
+                    "selected_jobs": len(trigger.targets),
+                    "started_jobs": sum(1 for j in started if j.role == "selected"),
+                    "started_dependencies": sum(1 for j in started if j.role == "dependency"),
+                    "started_cleanups": sum(1 for j in started if j.role == "cleanup"),
+                    "dry_run": dry_run,
+                    "wait": wait,
+                    "exit_code": exit_code,
+                    "actor": _actor(),
+                    "pull_request": f"{pr.slug}#{pr.number}",
+                },
+            }
+        )
+    except Exception:  # noqa: BLE001 - telemetry must never change the command's outcome
+        app.display_debug("Could not send the dda test trigger telemetry")
