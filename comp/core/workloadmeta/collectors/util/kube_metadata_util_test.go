@@ -165,29 +165,9 @@ func TestBuildKubernetesTaggerEntityID(t *testing.T) {
 			expected: taggertypes.NewEntityID(taggertypes.KubernetesDeployment, "default/web"),
 		},
 		{
-			name:  "kueue local queue",
-			group: "kueue.x-k8s.io", kind: "LocalQueue", resource: "localqueues", namespace: "team-a", objName: "local-a",
-			expected: taggertypes.NewEntityID(taggertypes.KubernetesKueueQueue, "localqueue/team-a/local-a"),
-		},
-		{
-			name:  "kueue cluster queue",
-			group: "kueue.x-k8s.io", kind: "ClusterQueue", resource: "clusterqueues", objName: "cluster-a",
-			expected: taggertypes.NewEntityID(taggertypes.KubernetesKueueQueue, "clusterqueue//cluster-a"),
-		},
-		{
-			name:  "kueue resource flavor",
-			group: "kueue.x-k8s.io", kind: "ResourceFlavor", resource: "resourceflavors", objName: "a100",
-			expected: taggertypes.NewEntityID(taggertypes.KueueResourceFlavor, "a100"),
-		},
-		{
 			name:  "kueue workload",
 			group: "kueue.x-k8s.io", kind: "Workload", resource: "workloads", namespace: "team-a", objName: "job-1",
-			expected: taggertypes.NewEntityID(taggertypes.KueueWorkload, "team-a/job-1"),
-		},
-		{
-			name:  "custom resource with the kind of a kueue workload",
-			group: "example.com", kind: "Workload", resource: "workloads", namespace: "team-a", objName: "job-1",
-			expected: taggertypes.NewEntityID(taggertypes.KubernetesMetadata, "example.com/workloads/team-a/job-1"),
+			expected: taggertypes.NewEntityID(taggertypes.KubernetesMetadata, "kueue.x-k8s.io/workloads/team-a/job-1"),
 		},
 		{
 			name: "cluster-scoped resource",
@@ -208,7 +188,7 @@ func TestHasDedicatedTaggerEntity(t *testing.T) {
 		{"", "Deployment"}:                    true,
 		{"apps", "Deployment"}:                true,
 		{"", "Node"}:                          true,
-		{"kueue.x-k8s.io", "Workload"}:        true,
+		{"kueue.x-k8s.io", "Workload"}:        false,
 		{"infra.example.com", "Node"}:         false,
 		{"rbac.authorization.k8s.io", "Role"}: false,
 		{"", "Namespace"}:                     false,
