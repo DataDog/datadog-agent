@@ -358,17 +358,6 @@ pkg_files(
     prefix = "embedded/share/system-probe/ebpf/runtime",
 )
 
-# Temporary during omnibus migration.
-pkg_install(
-    name = "install_system_probe_ebpf",
-    srcs = [
-        ":system_probe_co_re_objects",
-        ":system_probe_ebpf_objects",
-        ":system_probe_runtime_sources",
-    ],
-    target_compatible_with = ["@platforms//os:linux"],
-)
-
 dd_strip_symbols(
     name = "clang_bpf_stripped",
     src = select({
@@ -391,12 +380,6 @@ pkg_files(
     prefix = "embedded/bin",
 )
 
-# Temporary during omnibus migration.
-pkg_install(
-    name = "install_system_probe_llvm_bpf",
-    srcs = [":system_probe_llvm_bpf"],
-)
-
 pkg_files(
     name = "system_probe_dist_config",
     srcs = ["//pkg/config:system_probe_config"],
@@ -404,7 +387,7 @@ pkg_files(
     prefix = "bin/agent/dist",
 )
 
-# Not wired into Omnibus. FIPS omits the binary.
+# FIPS omits the binary until Bazel has a FIPS Go toolchain.
 pkg_filegroup(
     name = "system_probe_install_dir_files",
     srcs = [

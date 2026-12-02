@@ -227,16 +227,20 @@ build do
   # System-probe
   if sysprobe_enabled? || osx_target? || (windows_target? && do_windows_sysprobe != "")
     if linux_target?
-      command "dda inv -- -e system-probe.build-sysprobe-binary #{fips_args} --install-path=#{install_dir}", env: env, :live_stream => Omnibus.logger.live_stream(:info)
+      # The Bazel install omits the binary on FIPS until there is a FIPS Go toolchain.
+      if fips_mode?
+        command "dda inv -- -e system-probe.build-sysprobe-binary #{fips_args} --install-path=#{install_dir}", env: env, :live_stream => Omnibus.logger.live_stream(:info)
+        copy "bin/system-probe/system-probe", "#{install_dir}/embedded/bin"
+      end
+      command "bazel run #{omnibazel_flags} #{host_distribution} -- //packages/agent/product:install_system_probe_install_dir --destdir=#{install_dir}", env: env, :live_stream => Omnibus.logger.live_stream(:info)
       # A failing objdump must fail these checks: without the capture, egrep sees no input and the negation passes.
-      command "out=$(objdump -p ./bin/system-probe/system-probe) && ! printf '%s\\n' \"$out\" | egrep 'GLIBC_2\.(1[8-9]|[2-9][0-9])'"
+      command "out=$(objdump -p #{install_dir}/embedded/bin/system-probe) && ! printf '%s\\n' \"$out\" | egrep 'GLIBC_2\.(1[8-9]|[2-9][0-9])'"
       unless fips_mode?
         # embedded/lib is owned by dd-agent; system-probe runs as root, so a DT_RPATH/DT_RUNPATH
         # on that directory would load a library planted there as root. FIPS builds keep it to
         # dlopen the embedded OpenSSL.
-        command "out=$(objdump -p ./bin/system-probe/system-probe) && ! printf '%s\\n' \"$out\" | egrep '^[[:space:]]*(RPATH|RUNPATH)[[:space:]]'"
+        command "out=$(objdump -p #{install_dir}/embedded/bin/system-probe) && ! printf '%s\\n' \"$out\" | egrep '^[[:space:]]*(RPATH|RUNPATH)[[:space:]]'"
       end
-      copy "bin/system-probe/system-probe", "#{install_dir}/embedded/bin"
     elsif windows_target?
       command "dda inv -- -e system-probe.build #{fips_args}", env: env, :live_stream => Omnibus.logger.live_stream(:info)
       copy 'bin/system-probe/system-probe.exe', "#{install_dir}/bin/agent"
@@ -246,12 +250,9 @@ build do
     command "bazel run #{omnibazel_flags} #{host_distribution} //packages/agent/product:install_system_probe -- --destdir=\"#{install_dir}\"", env: env, :live_stream => Omnibus.logger.live_stream(:info)
   end
 
-  # System-probe eBPF files
+  # Minimized BTFs come from build_system-probe. Objects, clang-bpf and COPYING come from the Bazel install.
   if sysprobe_enabled?
     mkdir "#{install_dir}/embedded/share/system-probe/ebpf/co-re/btf"
-
-    command "bazel run #{omnibazel_flags} //packages/agent/product:install_system_probe_ebpf -- --destdir=\"#{install_dir}\"", env: env
-    command "bazel run #{omnibazel_flags} //packages/agent/product:install_system_probe_llvm_bpf -- --destdir=\"#{install_dir}\"", env: env
     copy "#{ENV['SYSTEM_PROBE_BIN']}/minimized-btfs.tar.xz", "#{install_dir}/embedded/share/system-probe/ebpf/co-re/btf/minimized-btfs.tar.xz"
   end
 
