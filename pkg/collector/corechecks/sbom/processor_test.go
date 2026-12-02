@@ -1540,13 +1540,8 @@ func notify(p *processor, store workloadmetamock.Mock, events ...workloadmeta.Ev
 func receiveSBOM(t *testing.T, sent <-chan *model.SBOMEntity) *model.SBOMEntity {
 	t.Helper()
 	synctest.Wait()
-	select {
-	case entity := <-sent:
-		return entity
-	default:
-		t.Fatal("no SBOM went out")
-		return nil
-	}
+	require.NotEmpty(t, sent, "no SBOM went out")
+	return <-sent
 }
 
 func assertNoSBOM(t *testing.T, sent <-chan *model.SBOMEntity) {
