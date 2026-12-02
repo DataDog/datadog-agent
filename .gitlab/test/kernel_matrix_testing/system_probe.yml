@@ -57,15 +57,22 @@ pull_test_dockers_arm64:
 # -- BTF
 .upload_minimized_btfs:
   stage: kernel_matrix_testing_prepare
-  image: registry.ddbuild.io/ci/datadog-agent-buildimages/linux$CI_IMAGE_LINUX_SUFFIX:$CI_IMAGE_LINUX
-  tags: ["arch:amd64", "specific:true"]
+  # minimizing every kernel BTF without remote cache hits takes ~25m on its own
+  timeout: 1h
   script:
+    - |
+      # RUN_ALL_BUILDS and deploy pipelines (invoke or DDR) minimize every kernel again instead of reusing remote cache results
+      if [[ "$RUN_ALL_BUILDS" == "true" || "$DEPLOY_AGENT" == "true" || -n "${DDR_WORKFLOW_ID:-}" ]]; then
+        export BAZEL_BTF_FLAGS=--noremote_accept_cached
+      fi
+    - bazel build ${BAZEL_BTF_FLAGS:-} //pkg/ebpf:minimized_btfs
+    - BTF_ARCHIVE="$(bazel info bazel-bin)/pkg/ebpf/minimized_btfs.tar.xz"
     # Build dependencies directory
     - mkdir -p $DEPENDENCIES
     - pushd $DEPENDENCIES
-    # download and copy btf files
+    # copy btf files
     - mkdir -p $BTF_DIR
-    - cp $CI_PROJECT_DIR/minimized-btfs.tar.xz $BTF_DIR/minimized-btfs.tar.xz
+    - install -m 0644 "$BTF_ARCHIVE" $BTF_DIR/minimized-btfs.tar.xz
     - popd
     # package all the dependencies
     - ls -la $DEPENDENCIES
@@ -88,12 +95,15 @@ pull_test_dockers_arm64:
     DEPENDENCIES: $CI_PROJECT_DIR/kmt-deps/ci/$ARCH/btfs
     BTF_DIR: opt/kmt-ramfs/system-probe-tests/pkg/ebpf/bytecode/build/${ARCH}/co-re/btf
     AWS_EC2_SSH_KEY_FILE: $CI_PROJECT_DIR/ssh_key
+    KUBERNETES_MEMORY_REQUEST: "64Gi"
+    KUBERNETES_MEMORY_LIMIT: "64Gi"
+    KUBERNETES_CPU_REQUEST: 24
+    KUBERNETES_CPU_LIMIT: 24
 
 upload_minimized_btfs_sysprobe_x64:
   extends:
+    - .bazel:runner:linux-amd64
     - .upload_minimized_btfs
-  needs:
-    - build_system-probe-x64
   rules: !reference [.on_system_probe_or_e2e_changes_or_manual]
   variables:
     ARCHIVE_NAME: btfs-x86_64.tar.gz
@@ -103,10 +113,8 @@ upload_minimized_btfs_sysprobe_x64:
 
 upload_minimized_btfs_sysprobe_arm64:
   extends:
+    - .bazel:runner:linux-arm64
     - .upload_minimized_btfs
-  timeout: 1h 00m
-  needs:
-    - build_system-probe-arm64
   rules: !reference [.on_system_probe_or_e2e_changes_or_manual]
   variables:
     ARCHIVE_NAME: btfs-arm64.tar.gz
