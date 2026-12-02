@@ -12,8 +12,10 @@ use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-// The only shipped processes that pin PATH. They run user-supplied scripts, so their PATH leaves
-// out /opt/datadog-agent/bin/agent, unlike the container PATH the other processes inherit.
+// The only shipped processes that pin PATH: the split-mode Private Action Runner pair. The action
+// executor runs user-supplied scripts, so their PATH leaves out /opt/datadog-agent/bin/agent, and
+// par-control (the control plane) matches it. Every other process, including the datadog-agent-par
+// monolith, inherits the container PATH, as under s6.
 const NARROW_PATH_PROCESSES: &[&str] =
     &["datadog-agent-action-executor", "datadog-agent-par-control"];
 const NARROW_PATH_ENV: &str =
