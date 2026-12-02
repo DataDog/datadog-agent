@@ -34,7 +34,8 @@ func NewComponent(reqs Requires) registrydef.Component {
 			continue
 		}
 		if _, dup := r.GetTemplate(m.IssueName()); dup {
-			reqs.Log.Warnf("duplicate health platform issue module for %q; ignoring", m.IssueName())
+			// Error level so a developer wiring mistake surfaces on COAT.
+			reqs.Log.Errorf("duplicate health platform issue module for %q; ignoring", m.IssueName())
 			continue
 		}
 		r.RegisterModule(m)
