@@ -353,7 +353,12 @@ def pr_commenter(
     - fail_on_pr_missing: If True, will raise an error if the PR is not found. Only a warning is printed otherwise.
 
     Inspired by the pr-commenter binary from <https://github.com/DataDog/devtools>
+
+    The comment is the latest one with the `## <title>` line. When the token can't change it (HTTP 403), e.g. because
+    another GitHub app posted it, a new comment is created, or nothing is deleted.
     """
+
+    from github import GithubException, RateLimitExceededException
 
     from tasks.libs.ciproviders.github_api import GithubAPI
 
@@ -394,12 +399,26 @@ def pr_commenter(
     comment = github.find_comment(pr, header)
 
     if comment:
-        if delete:
-            comment.delete()
-            action = 'Deleted'
-        else:
-            comment.edit(content)
-            action = 'Updated'
+        try:
+            if delete:
+                comment.delete()
+                action = 'Deleted'
+            else:
+                comment.edit(content)
+                action = 'Updated'
+        except GithubException as e:
+            # The token can't change the comment of another author, e.g. one posted by another GitHub app. GitHub also
+            # answers 403 to secondary rate limits, which aren't about the author.
+            if e.status != 403 or isinstance(e, RateLimitExceededException):
+                raise
+            author = comment.user.login if comment.user else 'unknown'
+            print(
+                f'{color_message("Warning", Color.ORANGE)}: Can\'t change the comment of {author} on PR #{pr.number}: {e}'
+            )
+            if delete:
+                return
+            github.publish_comment(pr, content)
+            action = 'Created'
     else:
         if delete and force_delete:
             if verbose:
