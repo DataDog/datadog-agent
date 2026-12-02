@@ -17,6 +17,7 @@ import (
 	"fmt"
 	"slices"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -160,6 +161,8 @@ type ManagerV2 struct {
 	beforeAnomalyClaim func()
 
 	hostname string
+	// hostTag is the precomputed "host:<hostname>" tag, to avoid an allocation per event. See getHostTag.
+	hostTag string
 
 	startTimeMono int64
 
@@ -363,6 +366,7 @@ func NewManagerV2(cfg *config.Config, statsdClient statsd.ClientInterface, ebpfM
 		remoteStorage:               remoteStorage,
 		configuredStorageRequests:   perFormatStorageRequests(configuredStorageRequests),
 		hostname:                    hostname,
+		hostTag:                     buildHostTag(hostname),
 		startTimeMono:               resolvers.TimeResolver.ComputeMonotonicTimestamp(startTime),
 		sendAnomalyDetection:        sendAnomalyDetection,
 		triggerNopEvent:             triggerNopEvent,
@@ -2206,16 +2210,41 @@ func (m *ManagerV2) resolveAndSaveSecurityContext(secprof *profile.Profile, id c
 	secprof.SaveSecurityContext(key, sc)
 }
 
+// buildHostTag returns the "host:<hostname>" tag, or an empty string if the hostname is unknown
+func buildHostTag(hostname string) string {
+	if hostname == "" {
+		return ""
+	}
+	return "host:" + hostname
+}
+
+// getHostTag returns the "host:<hostname>" tag. It is precomputed in NewManagerV2, and recomputed if
+// m.hostname was set directly afterwards (tests), so that the steady state doesn't allocate.
+func (m *ManagerV2) getHostTag() string {
+	if m.hostname == "" {
+		return ""
+	}
+	if strings.HasPrefix(m.hostTag, "host:") && m.hostTag[len("host:"):] == m.hostname {
+		return m.hostTag
+	}
+	return buildHostTag(m.hostname)
+}
+
 // ensureVersionContext creates or refreshes a version context and evicts surplus versions.
-// The tags of the workload that the version context doesn't hold yet are added to it.
+// The tags of the workload that the version context doesn't hold yet are added to it, and so is the
+// "host:<hostname>" tag when the hostname is known. These tags are then the dump tags of the profile
+// and the tags of the security profile context of the events of this version.
 func (m *ManagerV2) ensureVersionContext(secprof *profile.Profile, tag string, workloadTags []string) {
 	nowNano := uint64(m.resolvers.TimeResolver.ComputeMonotonicTimestamp(time.Now()))
 	// the host is also a tag of the profile: the tags of the version contexts are the dump tags sent with it
-	tags := slices.Clone(workloadTags)
-	if m.hostname != "" {
-		tags = append(tags, "host:"+m.hostname)
+	// (it is passed as a variadic argument, which PrepareNewVersion doesn't retain, so it doesn't escape)
+	maxImageTags := m.config.RuntimeSecurity.SecurityProfileMaxImageTags
+	var evictedVersions []string
+	if hostTag := m.getHostTag(); hostTag != "" {
+		evictedVersions = secprof.PrepareNewVersion(tag, workloadTags, maxImageTags, nowNano, hostTag)
+	} else {
+		evictedVersions = secprof.PrepareNewVersion(tag, workloadTags, maxImageTags, nowNano)
 	}
-	evictedVersions := secprof.PrepareNewVersion(tag, tags, m.config.RuntimeSecurity.SecurityProfileMaxImageTags, nowNano)
 	if len(evictedVersions) > 0 {
 		m.purgeCookiesForProfile(secprof, evictedVersions...)
 	}

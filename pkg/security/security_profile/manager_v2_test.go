@@ -48,6 +48,7 @@ import (
 	"github.com/DataDog/datadog-agent/pkg/security/security_profile/profile"
 	"github.com/DataDog/datadog-agent/pkg/security/security_profile/storage"
 	"github.com/DataDog/datadog-agent/pkg/util/ktime"
+	"github.com/DataDog/datadog-agent/pkg/version"
 )
 
 // newTestManagerV2WithLocalStorage builds a minimal ManagerV2 wired to a real on-disk local
@@ -1462,6 +1463,7 @@ func TestManagerV2_hostSurvivesReload(t *testing.T) {
 	newManager := func(t *testing.T) (*ManagerV2, *hostCapturingDumpHandler) {
 		m, _ := newInsertionTestManagerV2(t)
 		m.hostname = hostname
+		m.kernelVersion = &kernel.Version{OsRelease: map[string]string{"PRETTY_NAME": "test-distro"}}
 		dir := t.TempDir()
 		localStorage, err := storage.NewDirectory(dir, 100)
 		require.NoError(t, err)
@@ -1485,7 +1487,8 @@ func TestManagerV2_hostSurvivesReload(t *testing.T) {
 		require.NoError(t, m.persistProfile(p))
 		require.Len(t, handler.hosts, sentBefore+1, "persisting the profile should forward it to the remote storage")
 		assert.Equal(t, hostname, handler.hosts[sentBefore])
-		assert.Contains(t, handler.ddTags[sentBefore], "host:"+hostname, "the host should be a tag of the profile")
+		// the dump tags are a comma separated list: compare whole tags, not substrings
+		assert.Contains(t, strings.Split(handler.ddTags[sentBefore], ","), "host:"+hostname, "the host should be a tag of the profile")
 		assert.Equal(t, hostname, p.Header.Host)
 
 		encoded, err := p.Encode(config.Protobuf)
@@ -1493,6 +1496,7 @@ func TestManagerV2_hostSurvivesReload(t *testing.T) {
 		decoded := profile.New()
 		require.NoError(t, decoded.DecodeFromReader(encoded, config.Protobuf))
 		assert.Equal(t, hostname, decoded.Header.Host)
+		assert.Contains(t, decoded.GetTags(), "host:"+hostname, "the host tag should survive the protobuf round trip")
 	}
 
 	t.Run("profile reloaded from local storage", func(t *testing.T) {
@@ -1500,7 +1504,19 @@ func TestManagerV2_hostSurvivesReload(t *testing.T) {
 
 		created, inserted, _ := m.insertEventIntoProfile(newTestEventV2(model.ExecEventType, "v1", "known"))
 		require.True(t, inserted)
+
+		// stale agent metadata on disk: it must be refreshed when the profile is reloaded
+		created.Metadata.AgentVersion = "stale-agent-version"
+		created.Metadata.KernelVersion = "stale-kernel-version"
+		created.Metadata.LinuxDistribution = "stale-distro"
 		require.NoError(t, m.persistProfile(created))
+
+		onDisk := profile.New(profile.WithWorkloadSelector(testSelector))
+		ok, err := m.localStorage.Load(&testSelector, onDisk)
+		require.NoError(t, err)
+		require.True(t, ok)
+		require.Equal(t, "stale-agent-version", onDisk.Metadata.AgentVersion, "the metadata should be stored on disk")
+		require.Empty(t, onDisk.Header.Host, "the local storage format shouldn't hold the header")
 
 		// the profile is dropped from memory, as the cleanup of the profiles of deleted workloads does
 		m.profilesLock.Lock()
@@ -1512,6 +1528,12 @@ func TestManagerV2_hostSurvivesReload(t *testing.T) {
 		require.NotSame(t, created, reloaded)
 		require.Equal(t, created.Metadata.Name, reloaded.Metadata.Name, "the profile should be reloaded from local storage")
 		assert.Equal(t, ActivityDumpSource, reloaded.Header.Source)
+		// before persisting: persistProfile falls back to the hostname of the manager, which would hide a
+		// reloaded profile without host (listed without host until its first persistence)
+		assert.Equal(t, hostname, reloaded.Header.Host)
+		assert.Equal(t, version.AgentVersion, reloaded.Metadata.AgentVersion)
+		assert.Equal(t, m.kernelVersion.Code.String(), reloaded.Metadata.KernelVersion)
+		assert.Equal(t, "test-distro", reloaded.Metadata.LinuxDistribution)
 
 		persistAndAssertSentWithHost(t, m, reloaded, handler)
 	})
