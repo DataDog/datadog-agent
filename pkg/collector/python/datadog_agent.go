@@ -751,7 +751,14 @@ func ResolveIssue(issueID *C.char, errOut **C.char) {
 	if issueID != nil {
 		id = C.GoString(issueID)
 	}
-	hp.ResolveIssue(id)
+	err := hp.ResolveIssue(id)
+	if errors.Is(err, healthplatformstore.ErrQueueFull) {
+		// Not fatal to the check: an exception here would fail its whole run.
+		return
+	}
+	if err != nil {
+		*errOut = TrackedCString(err.Error())
+	}
 }
 
 // httpHeaders returns a http headers including various basic information (User-Agent, Content-Type...).

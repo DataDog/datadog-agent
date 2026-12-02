@@ -339,7 +339,7 @@ def _insert_omnibazel_flags(args: tuple[str, ...], fips_backend: FipsBackend) ->
         flags.append(f"--//packages/agent:flavor={agent_flavor}")
     if install_dir := os.environ.get("INSTALL_DIR"):
         # In macos, omnibus install_dir is the build location, which is different from the expected install location
-        if sys.platform == "darwin":
+        if platform.system() == "Darwin":
             flags.append("--//:install_dir=/opt/datadog-agent")
         else:
             flags.append(f"--//:install_dir={install_dir}")

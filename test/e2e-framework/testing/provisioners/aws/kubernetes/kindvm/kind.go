@@ -24,13 +24,21 @@ const (
 	provisionerBaseID = "aws-kind-"
 )
 
-// DiagnoseFunc is the diagnose function for the Kind provisioner
+// DiagnoseFunc is the diagnose function for the Kind provisioner with the default scenario name.
 func DiagnoseFunc(ctx context.Context, stackName string) (string, error) {
-	dumpResult, err := awskubernetes.DumpKindClusterState(ctx, stackName)
-	if err != nil {
-		return "", err
+	return diagnoseFunc(kindvm.GetRunParams().Name)(ctx, stackName)
+}
+
+// diagnoseFunc returns the diagnose function for the Kind provisioner with the scenario name scenarioName,
+// which names the VM.
+func diagnoseFunc(scenarioName string) func(ctx context.Context, stackName string) (string, error) {
+	return func(ctx context.Context, stackName string) (string, error) {
+		dumpResult, err := awskubernetes.DumpKindClusterStateOfScenario(ctx, stackName, scenarioName)
+		if err != nil {
+			return "", err
+		}
+		return fmt.Sprintf("Dumping Kind cluster state:\n%s", dumpResult), nil
 	}
-	return fmt.Sprintf("Dumping Kind cluster state:\n%s", dumpResult), nil
 }
 
 func Provisioner(opts ...provisionerOption) provisioners.TypedProvisioner[environments.Kubernetes] {
@@ -56,6 +64,6 @@ func Provisioner(opts ...provisionerOption) provisioners.TypedProvisioner[enviro
 		return kindvm.RunWithEnv(ctx, awsEnv, env, runParams)
 	}, params.extraConfigParams)
 
-	provisioner.SetDiagnoseFunc(DiagnoseFunc)
+	provisioner.SetDiagnoseFunc(diagnoseFunc(runParams.Name))
 	return provisioner
 }

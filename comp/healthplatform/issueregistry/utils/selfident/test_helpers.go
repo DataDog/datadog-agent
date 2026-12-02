@@ -14,7 +14,7 @@ import "testing"
 // state without synchronization, so it can't be used from a parallel test, nor while a lookup started by an earlier
 // SelfIdent may still be running.
 func SetClusterIDLookup(t testing.TB, lookup func() (string, error)) {
-	t.Setenv("DD_TEST_SELFIDENT_CLUSTER_ID_LOOKUP", "set") // panics in a parallel test
+	t.Setenv("HEALTH_PLATFORM_TEST_CLUSTER_ID_LOOKUP", "set") // panics in a parallel test
 	previousNodeAgent, previousClusterAgent := nodeAgentClusterIDFunc, clusterAgentClusterIDFunc
 	nodeAgentClusterIDFunc, clusterAgentClusterIDFunc = lookup, lookup
 	t.Cleanup(func() {

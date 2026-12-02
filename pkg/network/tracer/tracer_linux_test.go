@@ -3030,6 +3030,85 @@ func (s *TracerSuite) TestUnconnectedDualStackUDPSendSourceOverride() {
 	}, 3*time.Second, 100*time.Millisecond)
 }
 
+// TestUnconnectedUDPv6SendSourceOverride covers an unconnected AF_INET6 UDP
+// socket bound to a full IPv6 address that sends with an IPV6_PKTINFO source
+// override. The kernel sends from the override address, not the bound one, so
+// the send must land on a single IPv6 connection with the override as its source.
+func (s *TracerSuite) TestUnconnectedUDPv6SendSourceOverride() {
+	t := s.T()
+	if ebpftest.GetBuildMode() == ebpftest.SK {
+		t.Skip("SK tracer doesn't track unconnected UDP sockets per flow yet")
+	}
+	cfg := testConfig()
+	if !cfg.CollectUDPv6Conns {
+		t.Skip("UDPv6 disabled")
+	}
+
+	bound := netip.MustParseAddr("fd00:dd::1")
+	override := netip.MustParseAddr("fd00:dd::2")
+	// Adding an address that is already present fails, so the test never
+	// deletes an address it didn't add.
+	for _, addr := range []netip.Addr{bound, override} {
+		testutil.RunCommands(t, []string{fmt.Sprintf("ip -6 addr add %s/128 dev lo nodad", addr)}, false)
+		t.Cleanup(func() {
+			testutil.RunCommands(t, []string{fmt.Sprintf("ip -6 addr del %s/128 dev lo", addr)}, true)
+		})
+	}
+
+	tr := setupTracer(t, cfg)
+
+	server, err := net.ListenUDP("udp6", &net.UDPAddr{IP: bound.AsSlice()})
+	require.NoError(t, err)
+	t.Cleanup(func() { server.Close() })
+	require.NoError(t, tracertestutil.SetTestDeadline(server))
+	serverPort := server.LocalAddr().(*net.UDPAddr).Port
+
+	fd, err := unix.Socket(unix.AF_INET6, unix.SOCK_DGRAM, unix.IPPROTO_UDP)
+	require.NoError(t, err)
+	t.Cleanup(func() { unix.Close(fd) })
+	require.NoError(t, unix.SetsockoptInt(fd, unix.IPPROTO_IPV6, unix.IPV6_V6ONLY, 1))
+	require.NoError(t, unix.Bind(fd, &unix.SockaddrInet6{Addr: bound.As16()}))
+	sa, err := unix.Getsockname(fd)
+	require.NoError(t, err)
+	clientPort := sa.(*unix.SockaddrInet6).Port
+
+	payload := []byte("udpv6 send")
+	oob := unix.PktInfo6(&unix.Inet6Pktinfo{Addr: override.As16()})
+	to := &unix.SockaddrInet6{Port: serverPort, Addr: bound.As16()}
+	require.NoError(t, unix.Sendmsg(fd, payload, oob, to, 0))
+
+	buf := make([]byte, 64)
+	n, from, err := server.ReadFromUDP(buf)
+	require.NoError(t, err)
+	require.Equal(t, len(payload), n)
+	require.Equal(t, override.String(), from.IP.String(), "the kernel didn't apply the source override")
+	require.Equal(t, clientPort, from.Port)
+
+	// A connection is only reported when it has new activity, so accumulate the
+	// client-side records across polls, keeping the latest copy of each.
+	client := map[network.StatCookie]network.ConnectionStats{}
+	require.EventuallyWithT(t, func(ct *assert.CollectT) {
+		connections, cleanup := getConnections(ct, tr)
+		defer cleanup()
+		for _, c := range network.FilterConnections(connections, func(cs network.ConnectionStats) bool {
+			return cs.Type == network.UDP && cs.SPort == uint16(clientPort) && cs.DPort == uint16(serverPort)
+		}) {
+			client[c.Cookie] = c
+		}
+		var v6 []network.ConnectionStats
+		for _, c := range client {
+			if !assert.Equal(ct, network.AFINET6, c.Family, "client connection has the wrong family: %s", c) {
+				continue
+			}
+			v6 = append(v6, c)
+		}
+		require.Len(ct, v6, 1, "client connections: %v", client)
+		assert.Equal(ct, override.String(), v6[0].Source.String())
+		assert.Equal(ct, bound.String(), v6[0].Dest.String())
+		assert.Equal(ct, uint64(len(payload)), v6[0].Monotonic.SentBytes, "sent bytes")
+	}, 3*time.Second, 100*time.Millisecond)
+}
+
 // TestUnconnectedDualStackDNSClient covers a DNS client that, like the musl
 // resolver when both IPv4 and IPv6 nameservers are configured, sends its
 // queries from one unconnected AF_INET6 UDP socket to the IPv4-mapped address

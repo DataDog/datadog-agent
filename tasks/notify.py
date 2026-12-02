@@ -16,15 +16,13 @@ from tasks.libs.ciproviders.gitlab_api import (
     MultiGitlabCIDiff,
 )
 from tasks.libs.common.color import Color, color_message
-from tasks.libs.common.datadog_api import send_metrics
 from tasks.libs.common.utils import gitlab_section, is_conductor_scheduled_pipeline
 from tasks.libs.notify import alerts, failure_summary
 from tasks.libs.notify.jira_failing_tests import close_issue, get_failing_tests_names, get_jira
-from tasks.libs.notify.utils import PROJECT_NAME, should_notify
+from tasks.libs.notify.utils import should_notify
 from tasks.libs.pipeline.notifications import (
     check_for_missing_owners_slack_and_jira,
 )
-from tasks.libs.pipeline.stats import compute_failed_jobs_series
 
 
 @task
@@ -38,29 +36,6 @@ def check_teams(_):
         raise Exit(code=1)
     else:
         print("All CODEOWNERS teams have their slack notification channel and jira project specified !!")
-
-
-@task
-def send_stats(_, dry_run=False, pipeline_id=None):
-    """
-    Send statistics to Datadog for the selected pipeline (current by default). CI-only task.
-    Use the --dry-run option to test this locally, without sending
-    data points to Datadog.
-    """
-    pipeline_id = pipeline_id if pipeline_id is not None else os.getenv("CI_PIPELINE_ID")
-    if pipeline_id is None or not str(pipeline_id).isdecimal():
-        raise Exit("Provide a numeric --pipeline-id", code=1)
-    if not (dry_run or os.environ.get("DD_API_KEY")):
-        print("DD_API_KEY environment variable not set, cannot send pipeline metrics to the backend")
-        raise Exit(code=1)
-
-    series = compute_failed_jobs_series(PROJECT_NAME, pipeline_id=str(pipeline_id))
-
-    if not dry_run:
-        send_metrics(series)
-        print(f"Sent pipeline metrics: {series}")
-    else:
-        print(f"Would send: {series}")
 
 
 @task
