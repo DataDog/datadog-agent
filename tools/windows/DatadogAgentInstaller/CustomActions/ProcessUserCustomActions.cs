@@ -308,25 +308,26 @@ namespace Datadog.CustomActions
         /// then reconfigures the services and, for local accounts, resets the password of that account.
         /// The service configuration is the authoritative record of the current Agent account.
         /// </remarks>
-        private void TestStoredAgentUserMatchesServiceAccount(SecurityIdentifier agentUser)
+        private void TestStoredAgentUserMatchesServiceAccount(IWindowsService service, SecurityIdentifier agentUser)
         {
             var ddAgentUserName = _session.Property("DDAGENTUSER_NAME");
             var storedName = _session.Property(AgentUserNameFromRegistryProperty);
-            if (string.IsNullOrEmpty(storedName) ||
+            if (service == null ||
+                string.IsNullOrEmpty(storedName) ||
                 !string.Equals(storedName, ddAgentUserName, StringComparison.OrdinalIgnoreCase))
             {
                 return;
             }
 
-            var service = _serviceController.Find(Constants.AgentServiceName);
-            if (service == null)
+            var serviceAccount = service.StartName;
+            if (string.IsNullOrEmpty(serviceAccount))
             {
-                return;
+                throw new InvalidAgentUserConfigurationException(
+                    $"The account {ddAgentUserName} recorded by the previous installation could not be checked because the account the Datadog Agent service runs as could not be read. Run msiexec with DDAGENTUSER_NAME set to the Agent account.");
             }
 
-            var serviceAccount = service.StartName;
             var serviceSid = ServiceAccountAliasSid(serviceAccount);
-            if (serviceSid == null && !string.IsNullOrEmpty(serviceAccount))
+            if (serviceSid == null)
             {
                 LookupAccountWithExtendedDomainSyntax(serviceAccount, out _, out _, out serviceSid, out _);
             }
@@ -337,20 +338,24 @@ namespace Datadog.CustomActions
                 return;
             }
 
-            if (agentUser == null && serviceSid == null && !string.IsNullOrEmpty(serviceAccount))
+            ParseUserName(ddAgentUserName, out var storedUser, out var storedDomain);
+            ParseUserName(serviceAccount, out var serviceUser, out var serviceDomain);
+            var sameUser = string.Equals(storedUser, serviceUser, StringComparison.OrdinalIgnoreCase);
+            if (agentUser == null && serviceSid == null && sameUser &&
+                string.Equals(storedDomain, serviceDomain, StringComparison.OrdinalIgnoreCase))
             {
                 // Both deleted: recreate the stored account only if the service is configured with it.
-                ParseUserName(ddAgentUserName, out var storedUser, out var storedDomain);
-                ParseUserName(serviceAccount, out var serviceUser, out var serviceDomain);
-                if (string.Equals(storedUser, serviceUser, StringComparison.OrdinalIgnoreCase) &&
-                    string.Equals(storedDomain, serviceDomain, StringComparison.OrdinalIgnoreCase))
-                {
-                    return;
-                }
+                return;
+            }
+
+            if (agentUser == null && serviceSid != null && sameUser)
+            {
+                throw new InvalidAgentUserConfigurationException(
+                    $"The account {ddAgentUserName} recorded by the previous installation does not exist, and the Datadog Agent service runs as {serviceAccount}. If the computer was renamed, provide DDAGENTUSER_NAME={serviceAccount}.");
             }
 
             throw new InvalidAgentUserConfigurationException(
-                $"The account {ddAgentUserName} stored by the previous installation is not the account the Datadog Agent service runs as ({serviceAccount}). Please provide the Agent account with DDAGENTUSER_NAME.");
+                $"The account {ddAgentUserName} recorded by the previous installation is not the account the Datadog Agent service runs as ({serviceAccount}). To keep the service account, provide DDAGENTUSER_NAME={serviceAccount}. To use the recorded account, run msiexec with DDAGENTUSER_NAME={ddAgentUserName}.");
         }
 
         /// <summary>
@@ -490,7 +495,8 @@ namespace Datadog.CustomActions
 
                 var ddAgentUserName = _session.Property("DDAGENTUSER_NAME");
                 var ddAgentUserPassword = FetchAgentPassword();
-                var datadogAgentServiceExists = _serviceController.ServiceExists(Constants.AgentServiceName);
+                var datadogAgentService = _serviceController.Find(Constants.AgentServiceName);
+                var datadogAgentServiceExists = datadogAgentService != null;
 
                 // LocalSystem is not supported by LookupAccountName as it is a pseudo account,
                 // do the conversion here for user's convenience.
@@ -528,6 +534,7 @@ namespace Datadog.CustomActions
                     out var domain,
                     out var securityIdentifier,
                     out var nameUse);
+                TestStoredAgentUserMatchesServiceAccount(datadogAgentService, userFound ? securityIdentifier : null);
                 var isServiceAccount = false;
                 var isDomainAccount = false;
                 if (userFound)
@@ -570,8 +577,6 @@ namespace Datadog.CustomActions
                         isDomainAccount = true;
                     }
                 }
-
-                TestStoredAgentUserMatchesServiceAccount(userFound ? securityIdentifier : null);
 
                 if (string.IsNullOrEmpty(userName))
                 {
