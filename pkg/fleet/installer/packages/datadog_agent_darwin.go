@@ -266,8 +266,9 @@ func postInstallDMG(ctx HookContext) error {
 // later takes the experiment the install discards for one still running. postInstallDMG then discards the experiment configuration (restExperimentConfig), and
 // unloadExperimentJobs stops the unit supervisor and the experiment jobs.
 //
-// The .dmg's preinstall script already does this on an upgrade; this repeats it for a host it did
-// not run on or did not finish on. Every step is allowed to fail.
+// On an upgrade, the .dmg's preinstall script already stops the helpers, but leaves the deadline;
+// this repeats the one and clears the other, also for a host the script did not run on or did not
+// finish on. Every step is allowed to fail.
 func collapseConfigExperiment(ctx HookContext) {
 	if err := stopSurvivingHelpers(ctx); err != nil {
 		log.Warnf("could not stop a surviving experiment helper: %v", err)
@@ -448,12 +449,10 @@ func removeOtherEntries(dir string, keep ...string) {
 func preRemoveDatadogAgent(ctx HookContext) error {
 	client := launchdClient()
 	var errs []error
-	if !ctx.Upgrade {
-		// An uninstall stops what is left of a configuration experiment before the jobs go away, as
-		// collapseConfigExperiment does on a reinstall. The .dmg's preinstall script already does this
-		// on an upgrade.
-		collapseConfigExperiment(ctx)
-	}
+	// What is left of a configuration experiment is stopped before the jobs go away, as the
+	// post-install does on a reinstall. On an upgrade the .dmg's preinstall script has already
+	// stopped the helpers, and this only clears the deadline earlier than the post-install would.
+	collapseConfigExperiment(ctx)
 	// The unit supervisor first, so it does not read the experiment jobs going away as a failure.
 	// Then the experiment set: a leftover -exp job would otherwise keep running against a
 	// configuration that is about to be removed. Its definitions are not loaded at boot, so a job
