@@ -839,20 +839,16 @@ func TestCGroupVariablesReleased(t *testing.T) {
 }
 
 func TestCGroupWriteEvent(t *testing.T) {
-	SkipIfNotAvailable(t)
-
-	if _, err := whichNonFatal("docker"); err != nil {
-		t.Skip("Skip test where docker is unavailable")
+	if testEnvironment == DockerEnvironment {
+		t.Skip("skipping cgroup write test in docker")
 	}
 
-	checkKernelCompatibility(t, "broken containerd support on Suse 12", func(kv *kernel.Version) bool {
-		return kv.IsSuse12Kernel()
-	})
+	SkipIfNotAvailable(t)
 
 	ruleDefs := []*rules.RuleDefinition{
 		{
 			ID:         "test_cgroup_write_rule",
-			Expression: `cgroup_write.file.path != ""`,
+			Expression: `cgroup_write.file.name == "cg-write"`,
 		},
 	}
 
@@ -862,22 +858,22 @@ func TestCGroupWriteEvent(t *testing.T) {
 	}
 	defer test.CloseTest()
 
-	dockerWrapper, err := newDockerCmdWrapper(t, test.Root(), test.Root(), "ubuntu", "")
-	if err != nil {
-		t.Fatalf("failed to start docker wrapper: %v", err)
-	}
-
-	testFile, _, err := test.Path("test-cgroup-write")
+	testCGroup, err := newCGroup("cg-write", "systemd")
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	dockerWrapper.Run(t, "cgroup-write-event", func(t *testing.T, _ wrapperType, cmdFunc func(cmd string, args []string, envs []string) *exec.Cmd) {
-		test.WaitSignalFromRule(t, func() error {
-			cmd := cmdFunc("touch", []string{testFile}, nil)
-			return cmd.Run()
-		}, func(event *model.Event, rule *rules.Rule) {
+	if err := testCGroup.create(); err != nil {
+		t.Fatal(err)
+	}
+	defer testCGroup.remove(t)
+
+	t.Run("cgroup-write-event", func(t *testing.T) {
+		defer testCGroup.leave(t)
+
+		test.WaitSignalFromRule(t, testCGroup.enter, func(event *model.Event, rule *rules.Rule) {
 			assertTriggeredRule(t, rule, "test_cgroup_write_rule")
+			assertFieldEqual(t, event, "cgroup_write.pid", os.Getpid())
 			validateProcessContext(t, event)
 		}, "test_cgroup_write_rule")
 	})
