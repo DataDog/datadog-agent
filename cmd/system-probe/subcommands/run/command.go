@@ -403,10 +403,7 @@ func startSystemProbe(rcclient rcclient.Component, settings settings.Component, 
 			}
 		}
 		go func() {
-			common.ExpvarServer = &http.Server{
-				Addr:    fmt.Sprintf("127.0.0.1:%d", cfg.DebugPort),
-				Handler: newDebugPortMux(telemetryHandler),
-			}
+			common.ExpvarServer = newDebugPortServer(cfg.DebugPort, telemetryHandler)
 			if err := common.ExpvarServer.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
 				deps.Log.Errorf("error creating expvar server on %v: %v", common.ExpvarServer.Addr, err)
 			}
@@ -457,15 +454,18 @@ func setupInternalProfiling(settings settings.Component, cfg model.Reader, confi
 	}
 }
 
-// newDebugPortMux keeps profiling endpoints off the loopback debug port; they stay on the
+// newDebugPortServer keeps profiling endpoints off the loopback debug port; they stay on the
 // permission-restricted system-probe socket.
-func newDebugPortMux(telemetryHandler http.Handler) *http.ServeMux {
+func newDebugPortServer(port int, telemetryHandler http.Handler) *http.Server {
 	mux := http.NewServeMux()
-	mux.Handle("/debug/vars", expvar.Handler())
+	mux.Handle("GET /debug/vars", expvar.Handler())
 	if telemetryHandler != nil {
 		mux.Handle("/telemetry", telemetryHandler)
 	}
-	return mux
+	return &http.Server{
+		Addr:    fmt.Sprintf("127.0.0.1:%d", port),
+		Handler: mux,
+	}
 }
 
 func isValidPort(port int) bool {
