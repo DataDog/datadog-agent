@@ -89,8 +89,7 @@ impl ProcessManager {
         self.start_until(exit_tx, &mut never).await;
     }
 
-    /// Starts auto-start processes. Returns true if `shutdown` resolved or the stop flag is set.
-    /// Processes the pass did not reach stay `Created`.
+    /// Starts auto-start processes. Returns true if a stop interrupted the pass.
     async fn start_until<F: Future<Output = ()>>(
         &self,
         exit_tx: &mpsc::Sender<ExitEvent>,
@@ -164,9 +163,9 @@ impl ProcessManager {
 
         // Poll once: a stop during the catalog load returns before anything is bound or spawned.
         if stop_requested(&mut shutdown, true).await {
-            self.shutting_down.store(true, Ordering::SeqCst);
             info!("stop requested before startup, not starting processes");
-            return finish_run(None, 0).await;
+            info!("dd-procmgrd stopped (exit code 0)");
+            return Ok(0);
         }
 
         let _reaper = platform::start_reaper();
@@ -178,7 +177,6 @@ impl ProcessManager {
         let (restart_tx, mut restart_rx) = mpsc::channel::<String>(256);
         let external_shutdown = self.start_until(&exit_tx, &mut shutdown).await;
         if external_shutdown {
-            self.shutting_down.store(true, Ordering::SeqCst);
             info!("stop requested during startup, not starting the remaining processes");
         }
         loop {
@@ -236,9 +234,13 @@ impl ProcessManager {
         };
 
         self.shutdown().await;
+        if let Some(cleanup) = socket_cleanup {
+            cleanup.wait().await;
+        }
         // A stop during startup must keep a critical spawn failure recorded before it.
         let code = self.supervisor_exit_code().unwrap_or(0);
-        finish_run(socket_cleanup, code).await
+        info!("dd-procmgrd stopped (exit code {code})");
+        Ok(code)
     }
 
     pub(crate) async fn processes(&self) -> tokio::sync::RwLockReadGuard<'_, Vec<ManagedProcess>> {
@@ -873,8 +875,8 @@ impl ProcessManager {
         shutdown::shutdown_ordered(&mut procs, &order).await;
     }
 
-    /// Spawns each selected process whose gate allows it. Returns `None` on a stop, checked before
-    /// each process, after its gate read, and after its spawn.
+    /// Spawns each selected process whose gate allows it. Returns `None` when a stop interrupts
+    /// before a process, after its gate read, or after its spawn.
     async fn run_start_pass<F: Future<Output = ()>>(
         &self,
         procs: &mut [ManagedProcess],
@@ -935,9 +937,9 @@ async fn stop_requested<F: Future<Output = ()>>(
     shutdown: &mut Pin<&mut F>,
     honor_flag: bool,
 ) -> bool {
-    if honor_flag && crate::stop::stop_requested_flag() {
-        // The main thread may see the flag before the watcher logs it, so log it here too.
-        crate::stop::log_received(crate::stop::stop_signal_name());
+    if honor_flag && let Some(name) = crate::stop::recorded_stop() {
+        // The main thread may see the stop before the watcher logs it, so log it here too.
+        crate::stop::log_received(name);
         return true;
     }
     tokio::select! {
@@ -945,18 +947,6 @@ async fn stop_requested<F: Future<Output = ()>>(
         _ = shutdown.as_mut() => true,
         _ = std::future::ready(()) => false,
     }
-}
-
-/// Final steps of a run, shared by the early stop and the normal teardown.
-async fn finish_run(
-    socket_cleanup: Option<crate::transport::SocketCleanup>,
-    code: i32,
-) -> Result<i32> {
-    if let Some(cleanup) = socket_cleanup {
-        cleanup.wait().await;
-    }
-    info!("dd-procmgrd stopped (exit code {code})");
-    Ok(code)
 }
 
 fn exit_code_of(status: &std::process::ExitStatus) -> i32 {
@@ -1301,8 +1291,7 @@ mod tests {
         Ok(())
     }
 
-    /// A shutdown future that resolves on its `n`th poll. `stop_requested` polls it once per
-    /// stop check, so this stops a start pass at a chosen check.
+    /// Resolves on its `n`th poll, so a start pass stops at its `n`th stop check.
     fn resolves_on_poll(n: usize) -> impl Future<Output = ()> {
         let mut polls = 0;
         std::future::poll_fn(move |_cx| {
@@ -1317,8 +1306,7 @@ mod tests {
 
     #[tokio::test]
     async fn test_start_until_checks_stop_before_gate_and_after_spawn() -> anyhow::Result<()> {
-        // One auto-start process has three checks: before it, after its gate read, and after
-        // its spawn. Stopping at check 1 or 2 spawns nothing. Stopping at check 3 spawns it.
+        // One process has three checks: before it, after its gate read, after its spawn.
         for (poll, spawned) in [(1, false), (2, false), (3, true)] {
             let mgr = ProcessManager::new(loader(vec![sleep_def("svc")]), uuid_gen());
             let (exit_tx, _exit_rx) = mpsc::channel::<ExitEvent>(256);

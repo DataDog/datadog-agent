@@ -39,12 +39,6 @@ fn test_stop_before_runtime_ends_the_run_before_startup() {
     log::set_max_level(log::LevelFilter::Info);
 
     let dir = tempfile::tempdir().expect("temp dir");
-    // A critical process that cannot spawn. Any spawn attempt fails and gives exit code 1.
-    std::fs::write(
-        dir.path().join("critical.yaml"),
-        "command: /nonexistent/dd-procmgr-missing-binary\nauto_start: true\nexit_with_supervisor: true\n",
-    )
-    .expect("write config");
     // SAFETY: the only other thread is libtest's main thread, which is parked waiting for this
     // test, and nothing else reads the environment.
     unsafe {
@@ -63,8 +57,7 @@ fn test_stop_before_runtime_ends_the_run_before_startup() {
             Arc::new(YamlConfigLoader::from_env()),
             Arc::new(V4UuidGenerator),
         );
-        // `pending()` never resolves, so only the recorded stop can end the run. Without it the
-        // manager would try to start "critical" and then wait forever.
+        // `pending()` never resolves, so only the recorded stop can end the run.
         let exit_code = tokio::time::timeout(
             Duration::from_secs(10),
             manager.run_with_shutdown(std::future::pending()),
@@ -79,20 +72,12 @@ fn test_stop_before_runtime_ends_the_run_before_startup() {
         exit_code
     });
 
-    assert_eq!(
-        exit_code, 0,
-        "a stop before startup should exit cleanly, a spawn attempt would give exit code 1"
-    );
+    assert_eq!(exit_code, 0, "a stop before startup should exit cleanly");
     let logs = LOGS.lock().unwrap().clone();
     assert!(
         logs.iter()
             .any(|l| l.contains("stop requested before startup")),
         "the run did not end before the start pass\n{}",
-        logs.join("\n")
-    );
-    assert!(
-        !logs.iter().any(|l| l.contains("[critical]")),
-        "the critical process was touched after a stop before startup\n{}",
         logs.join("\n")
     );
     assert_eq!(

@@ -3,18 +3,18 @@
 // This product includes software developed at Datadog (https://www.datadoghq.com/).
 // Copyright 2026-present Datadog, Inc.
 
-//! The stop request, recorded where code that runs before the shutdown future is polled can
-//! see it.
+//! The stop request, readable before the shutdown future is polled.
 
-use std::sync::atomic::{AtomicBool, Ordering};
+#[cfg(unix)]
+use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
 
-/// Set by the early SIGTERM and SIGINT handler, which runs before tokio's handler wakes its
-/// streams. Never cleared, so it outlives any one `ProcessManager` run.
+/// Set by the early stop handler. Never cleared.
+#[cfg(unix)]
 static STOP: AtomicBool = AtomicBool::new(false);
 
 /// The stop signal number that set `STOP`, or 0. Stored before `STOP` is set.
 #[cfg(unix)]
-static STOP_SIGNAL: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(0);
+static STOP_SIGNAL: AtomicI32 = AtomicI32::new(0);
 
 /// Records a stop request. Only lock-free atomic operations, so it is safe in a signal handler.
 #[cfg(unix)]
@@ -24,31 +24,28 @@ pub(crate) fn request_stop(signal: i32) {
     STOP.store(true, Ordering::SeqCst);
 }
 
-/// Name of the recorded stop signal.
+/// Name of the recorded stop signal, or `None` if no stop was recorded.
 #[cfg(unix)]
-pub(crate) fn stop_signal_name() -> &'static str {
+pub(crate) fn recorded_stop() -> Option<&'static str> {
     use nix::libc::{SIGINT, SIGTERM};
-    match STOP_SIGNAL.load(Ordering::SeqCst) {
-        SIGTERM => "SIGTERM",
-        SIGINT => "SIGINT",
-        _ => "stop signal",
-    }
+    // Read the flag before the name, since `request_stop` stores the name first.
+    STOP.load(Ordering::SeqCst)
+        .then(|| match STOP_SIGNAL.load(Ordering::SeqCst) {
+            SIGTERM => "SIGTERM",
+            SIGINT => "SIGINT",
+            _ => "stop signal",
+        })
 }
 
-/// Name of the stop signal on platforms without signal numbers.
+/// Platforms without the early handler never record a stop.
 #[cfg(not(unix))]
-pub(crate) fn stop_signal_name() -> &'static str {
-    "stop signal"
+pub(crate) fn recorded_stop() -> Option<&'static str> {
+    None
 }
 
 static LOGGED: std::sync::Once = std::sync::Once::new();
 
-/// Logs `received <signal>` once per process. A second caller waits until the first has finished
-/// logging.
+/// Logs `received <signal>` once per process. A second caller waits for the first to finish.
 pub(crate) fn log_received(signal: &str) {
     LOGGED.call_once(|| log::info!("received {signal}"));
-}
-
-pub(crate) fn stop_requested_flag() -> bool {
-    STOP.load(Ordering::SeqCst)
 }

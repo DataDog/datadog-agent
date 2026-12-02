@@ -116,23 +116,19 @@ pub fn shutdown_signal() -> impl std::future::Future<Output = ()> {
     // On a multi-thread runtime the watcher can log while the main thread is blocked.
     let (mut done_tx, done_rx) = tokio::sync::oneshot::channel::<()>();
     tokio::spawn(async move {
-        // Read the flag before the name: the handler stores the name before it sets the flag.
-        let name = if crate::stop::stop_requested_flag() {
+        let name = match crate::stop::recorded_stop() {
             // A stop recorded before shutdown_signal registers the streams never reaches them.
-            crate::stop::stop_signal_name()
-        } else {
-            let stream_name = tokio::select! {
-                biased;
-                _ = sigterm.recv() => "SIGTERM",
-                _ = sigint.recv() => "SIGINT",
-                // The returned future was dropped. Nobody waits for this signal.
-                _ = done_tx.closed() => return,
-            };
-            // The early handler records the first signal, which can differ from the stream that won.
-            if crate::stop::stop_requested_flag() {
-                crate::stop::stop_signal_name()
-            } else {
-                stream_name
+            Some(name) => name,
+            None => {
+                let by_stream = tokio::select! {
+                    biased;
+                    _ = sigterm.recv() => "SIGTERM",
+                    _ = sigint.recv() => "SIGINT",
+                    // The returned future was dropped. Nobody waits for this signal.
+                    _ = done_tx.closed() => return,
+                };
+                // The early handler records the first signal, which can differ from the stream that won.
+                crate::stop::recorded_stop().unwrap_or(by_stream)
             }
         };
         crate::stop::log_received(name);
