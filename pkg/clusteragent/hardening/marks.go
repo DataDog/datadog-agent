@@ -33,6 +33,8 @@ const (
 	// changed the Deployment's template for it in a change that counts toward
 	// the hourly cap, so that a new leader rebuilds the pace from it.
 	ChangedAnnotation = "hardening.datadoghq.com/changed"
+	// Acknowledged unmarks survive a leader change and removal of an exclusion.
+	acknowledgedUnmarksAnnotation = "hardening.datadoghq.com/acknowledged-unmarks"
 	// OptOutAnnotation set to "true" on a Deployment removes every policy
 	// from it, for good. Only a person sets it.
 	OptOutAnnotation = "hardening.datadoghq.com/opt-out"
@@ -153,6 +155,14 @@ func (c *Controller) patchMarks(ctx context.Context, d *appsv1.Deployment, marks
 	return c.patchMarksWith(ctx, d, marks, annotations, false)
 }
 
+// patchExclusions sets d's exclusions, and nothing in its template.
+func (c *Controller) patchExclusions(ctx context.Context, d *appsv1.Deployment, exclusions []Exclusion) error {
+	return c.patch(ctx, d, types.MergePatchType, map[string]any{"metadata": map[string]any{
+		"resourceVersion": d.ResourceVersion,
+		"annotations":     map[string]any{ExcludedAnnotation: encodeExclusions(exclusions)},
+	}}, false)
+}
+
 // patchPaced sets d's template marks in a change that counts toward p's
 // hourly cap, and counts it in pc. It records the change on d in the same
 // patch, so that a new leader counts it too.
@@ -170,10 +180,53 @@ func (c *Controller) patchPaced(ctx context.Context, p *Policy, pc *pacing, d *a
 	return nil
 }
 
+// updateAcknowledgedUnmarks tracks controller-removed containers until they
+// are marked again, so older ReplicaSets cannot turn those unmarks into exclusions.
+func updateAcknowledgedUnmarks(d *appsv1.Deployment, marks Marks) (any, bool) {
+	raw := d.Annotations[acknowledgedUnmarksAnnotation]
+	acknowledged := ParseMarks(raw)
+	if acknowledged == nil {
+		acknowledged = Marks{}
+	}
+	changed := false
+	for policy, containers := range acknowledged {
+		remaining := slices.DeleteFunc(slices.Clone(containers), func(name string) bool { return slices.Contains(marks[policy], name) })
+		if len(remaining) == len(containers) {
+			continue
+		}
+		changed = true
+		if len(remaining) == 0 {
+			delete(acknowledged, policy)
+		} else {
+			acknowledged[policy] = remaining
+		}
+	}
+	for policy, containers := range ParseMarks(d.Spec.Template.Annotations[PoliciesAnnotation]) {
+		for _, name := range containers {
+			if !slices.Contains(marks[policy], name) && !slices.Contains(acknowledged[policy], name) {
+				acknowledged[policy] = append(acknowledged[policy], name)
+				changed = true
+			}
+		}
+	}
+	if len(acknowledged) == 0 {
+		return nil, changed
+	}
+	return acknowledged.encode(), changed
+}
+
 // patchMarksWith also sets d's annotations, unless nil. It carries the
 // resourceVersion the marks were read from, so a concurrent change fails with
 // a conflict instead of being overwritten.
 func (c *Controller) patchMarksWith(ctx context.Context, d *appsv1.Deployment, marks Marks, annotations map[string]any, dryRun bool) error {
+	if !dryRun {
+		if value, changed := updateAcknowledgedUnmarks(d, marks); changed {
+			if annotations == nil {
+				annotations = map[string]any{}
+			}
+			annotations[acknowledgedUnmarksAnnotation] = value
+		}
+	}
 	var label, annotation any // null removes the key in a merge patch
 	if marks.hardening() {
 		label = "true"

@@ -87,6 +87,7 @@ func (c *Controller) resetLeadershipState() {
 	clear(c.status)
 	clear(c.rejected)
 	clear(c.carried)
+	clear(c.noRemoval)
 	clear(c.decided)
 	c.events.reset()
 	c.lastHeartbeat = time.Time{}

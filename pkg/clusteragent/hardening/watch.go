@@ -49,6 +49,9 @@ func (c *Controller) watch(ctx context.Context, p *Policy, pc *pacing, exc *Exce
 	if err != nil {
 		return false, err
 	}
+	if recorded, err := c.recordRemovalIn(ctx, p, d, containers, exc, history, touched, now); recorded || err != nil {
+		return false, err
+	}
 	current := currentReplicaSet(history, d)
 	pods := c.podsOf(d, current)
 	var previous *corev1.PodTemplateSpec
@@ -170,9 +173,9 @@ func (dec decision) covers(d *appsv1.Deployment, seen podCoverage) bool {
 	return dec.generation == d.Generation && slices.Equal(seen.refusedOn, dec.refusedOn) && seen.refused == dec.reason && dec.missed == (seen.missed != "")
 }
 
-// pruneDecisions forgets the decisions, rejections and carried controls about
-// Deployments that are gone, and for policies that no longer list this
-// cluster: one that lists it again checks its Deployments again.
+// pruneDecisions forgets the decisions, rejections, carried controls and
+// removal checks about Deployments that are gone, and for policies that no
+// longer list this cluster: one that lists it again checks its Deployments again.
 func (c *Controller) pruneDecisions(deployments []*appsv1.Deployment, listed map[string]*Policy) {
 	present := make(map[types.UID]bool, len(deployments))
 	for _, d := range deployments {
@@ -182,6 +185,7 @@ func (c *Controller) pruneDecisions(deployments []*appsv1.Deployment, listed map
 	maps.DeleteFunc(c.decided, func(k rejectionKey, _ decision) bool { return stale(k) })
 	maps.DeleteFunc(c.rejected, func(k rejectionKey, _ dryRunRefusal) bool { return stale(k) })
 	maps.DeleteFunc(c.carried, func(k rejectionKey, _ checkedTargets) bool { return stale(k) })
+	maps.DeleteFunc(c.noRemoval, func(k rejectionKey, _ int64) bool { return stale(k) })
 }
 
 // liveCoverage reads d's ReplicaSets and pods from the API server, as a

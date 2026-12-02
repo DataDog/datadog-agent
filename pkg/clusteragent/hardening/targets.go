@@ -137,20 +137,18 @@ func (c *Controller) eligibleMarks(ctx context.Context, p *Policy, exc *Exceptio
 	}
 	marks := ParseMarks(d.Spec.Template.Annotations[PoliciesAnnotation])
 	existing, hasEntry := marks[p.ID]
-	history, err := c.replicaSets(ctx, d)
-	if err != nil {
-		return nil, err
+	if !hasEntry && c.noRemoval[rejectionKey{p.ID, d.UID}] != d.Generation {
+		return nil, nil
 	}
-	if !hasEntry {
-		exclusions := parseExclusions(d.Annotations[ExcludedAnnotation])
-		prior := slices.DeleteFunc(slices.Clone(lastMarked(history, p.ID)), func(ctr string) bool {
-			return excludes(exclusions, p.ID, ctr)
-		})
-		if len(prior) > 0 {
-			return nil, c.recordRemoval(ctx, p, d, prior, touched, now)
+	current, ok := c.removalReplicaSets[d.UID]
+	if !ok {
+		history, err := c.replicaSets(ctx, d)
+		if err != nil {
+			return nil, err
 		}
+		current = currentReplicaSet(history, d)
 	}
-	added, err := c.withoutCarried(ctx, p, d, currentReplicaSet(history, d), slices.Clone(targets))
+	added, err := c.withoutCarried(ctx, p, d, current, slices.Clone(targets))
 	if err != nil {
 		return nil, err
 	}
@@ -298,31 +296,87 @@ func progressDeadline(d *appsv1.Deployment) string {
 	return ""
 }
 
-// recordRemoval records that someone removed p's mark from d, so that no
-// leader marks it again even once the ReplicaSet history is gone.
-func (c *Controller) recordRemoval(ctx context.Context, p *Policy, d *appsv1.Deployment, containers []string, touched map[types.UID]bool, now time.Time) error {
-	exclusions := append(parseExclusions(d.Annotations[ExcludedAnnotation]),
-		Exclusion{Policy: p.ID, Containers: containers, Reason: ReasonRemoved, At: now})
-	patch := map[string]any{"metadata": map[string]any{
-		"resourceVersion": d.ResourceVersion,
-		"annotations":     map[string]any{ExcludedAnnotation: encodeExclusions(exclusions)},
-	}}
-	if err := c.patch(ctx, d, types.MergePatchType, patch, false); err != nil {
+// removalChecks picks the Deployments whose ReplicaSet history the pass reads
+// to find a removed mark of p, whatever holds marking back: a rollback
+// restores an older template without the mark, and often the annotations that
+// went with it. Due are those with no entry for p, once per generation; the
+// pass picks at most removalChecksPerPass of them, from where the previous
+// pass stopped, so that each gets its turn.
+func (c *Controller) removalChecks(p *Policy, deployments []*appsv1.Deployment) map[types.UID]bool {
+	var due []*appsv1.Deployment
+	for _, d := range deployments {
+		if _, entry := ParseMarks(d.Spec.Template.Annotations[PoliciesAnnotation])[p.ID]; !entry && !optedOut(d) && c.noRemoval[rejectionKey{p.ID, d.UID}] != d.Generation {
+			due = append(due, d)
+		}
+	}
+	start := slices.IndexFunc(due, func(d *appsv1.Deployment) bool { return key(d) > c.removalFrom[p.ID] })
+	picked := map[types.UID]bool{}
+	for i := range min(len(due), removalChecksPerPass) {
+		d := due[(max(start, 0)+i)%len(due)]
+		picked[d.UID] = true
+		c.removalFrom[p.ID] = key(d)
+	}
+	return picked
+}
+
+// watchRemoval records that someone removed p's mark from d, when the pass
+// picked d to check. It reports whether it recorded a removal.
+func (c *Controller) watchRemoval(ctx context.Context, p *Policy, d *appsv1.Deployment, touched, checks map[types.UID]bool, now time.Time) (bool, error) {
+	if !checks[d.UID] || touched[d.UID] {
+		return false, nil
+	}
+	history, err := c.replicaSets(ctx, d)
+	if err != nil {
+		return false, err
+	}
+	c.removalReplicaSets[d.UID] = currentReplicaSet(history, d)
+	return c.recordRemovalIn(ctx, p, d, nil, nil, history, touched, now)
+}
+
+// recordRemovalIn records the containers of d that history shows someone
+// removed p's mark from and reports whether it recorded any.
+func (c *Controller) recordRemovalIn(ctx context.Context, p *Policy, d *appsv1.Deployment, containers []string, exc *ExceptionSet, history []appsv1.ReplicaSet, touched map[types.UID]bool, now time.Time) (bool, error) {
+	exclusions := parseExclusions(d.Annotations[ExcludedAnnotation])
+	acknowledged := ParseMarks(d.Annotations[acknowledgedUnmarksAnnotation])[p.ID]
+	removed := slices.DeleteFunc(lastMarked(history, d, p.ID), func(ctr string) bool {
+		container := FindContainer(&d.Spec.Template.Spec, ctr)
+		return container == nil || slices.Contains(containers, ctr) ||
+			slices.Contains(acknowledged, ctr) || excludes(exclusions, p.ID, ctr) ||
+			(exc != nil && (exc.Exempts(d.Namespace, d.Name, ctr, container.Image) ||
+				exc.Stops(c.store.ClusterID(), d.Namespace, d.Name, ctr, container.Image)))
+	})
+	if len(removed) == 0 {
+		c.noRemoval[rejectionKey{p.ID, d.UID}] = d.Generation
+		return false, nil
+	}
+	if err := c.recordRemoval(ctx, p, d, exclusions, removed, touched, now); err != nil {
+		return false, err
+	}
+	return true, nil
+}
+
+// recordRemoval records that someone removed p's mark from containers of d,
+// so that no leader marks them again even once the ReplicaSet history is
+// gone. It changes no template, which would start a rollout.
+func (c *Controller) recordRemoval(ctx context.Context, p *Policy, d *appsv1.Deployment, exclusions []Exclusion, containers []string, touched map[types.UID]bool, now time.Time) error {
+	exclusions = append(exclusions, Exclusion{Policy: p.ID, Containers: containers, Reason: ReasonRemoved, At: now})
+	if err := c.patchExclusions(ctx, d, exclusions); err != nil {
 		return err
 	}
 	touched[d.UID] = true
-	c.reportContainers(p.ID, d, containers, "removed", "an older ReplicaSet carries the policy but the pod template does not, so a rollback or a deploy tool removed it")
+	c.reportContainers(p.ID, d, containers, "removed", "an older ReplicaSet carries the policy on these containers but the pod template does not, so a rollback or a deploy tool removed it")
 	return nil
 }
 
-// lastMarked returns the containers p marked in the newest template of
-// history that p marks. Called for a template with no entry for p at all, a
-// result means someone else removed the mark: the leader leaves an empty
-// entry when it unmarks a Deployment itself, and records an exclusion when it
-// reverts one.
-func lastMarked(history []appsv1.ReplicaSet, policy string) []string {
-	for i := len(history) - 1; i >= 0; i-- {
-		if containers := ParseMarks(history[i].Spec.Template.Annotations[PoliciesAnnotation])[policy]; len(containers) > 0 {
+// lastMarked returns the most recent earlier marks, stopping at an empty
+// entry because the leader deliberately unmarked the policy there.
+func lastMarked(history []appsv1.ReplicaSet, d *appsv1.Deployment, policy string) []string {
+	last := len(history) - 1
+	if last >= 0 && sameTemplate(&history[last].Spec.Template, &d.Spec.Template, false) {
+		last--
+	}
+	for i := last; i >= 0; i-- {
+		if containers, ok := ParseMarks(history[i].Spec.Template.Annotations[PoliciesAnnotation])[policy]; ok {
 			return containers
 		}
 	}
