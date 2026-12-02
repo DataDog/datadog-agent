@@ -60,6 +60,19 @@ const imageEventActionSbom = events.Action("sbom")
 
 type resolveHook func(ctx context.Context, co container.InspectResponse) (string, error)
 
+type dockerClient interface {
+	SubscribeToEvents(string, workloadfilter.FilterBundle) (<-chan *docker.ContainerEvent, <-chan *docker.ImageEvent, error)
+	UnsubscribeFromContainerEvents(string) error
+	RawContainerList(context.Context, dockerclient.ContainerListOptions) ([]container.Summary, error)
+	RawContainerListWithFilter(context.Context, dockerclient.ContainerListOptions, workloadfilter.FilterBundle, workloadmeta.Component) ([]container.Summary, error)
+	InspectNoCache(context.Context, string, bool) (container.InspectResponse, error)
+	ResolveImageNameFromContainer(context.Context, container.InspectResponse) (string, error)
+	Images(context.Context, bool) ([]image.Summary, error)
+	ImageInspect(context.Context, string) (image.InspectResponse, error)
+	ImageHistory(context.Context, string) ([]image.HistoryResponseItem, error)
+	GetPreferredImageName(string, []string, []string) string
+}
+
 type dependencies struct {
 	fx.In
 
@@ -73,9 +86,14 @@ type collector struct {
 	store   workloadmeta.Component
 	catalog workloadmeta.AgentType
 
-	dockerUtil        *docker.DockerUtil
+	dockerUtil        dockerClient
 	containerEventsCh <-chan *docker.ContainerEvent
 	imageEventsCh     <-chan *docker.ImageEvent
+
+	// Serialize container tracking and publication between the stream and Pull.
+	handleContainersMut sync.Mutex
+	containerRevision   uint64
+	knownContainers     map[string]uint64 // container ID to last published Set revision
 
 	// Images are updated from 2 goroutines: the one that handles docker
 	// events, and the one that extracts SBOMS.
@@ -146,7 +164,50 @@ func (c *collector) Start(ctx context.Context, store workloadmeta.Component) err
 	return nil
 }
 
-func (c *collector) Pull(_ context.Context) error {
+func (c *collector) Pull(ctx context.Context) error {
+	c.handleContainersMut.Lock()
+	if len(c.knownContainers) == 0 {
+		c.handleContainersMut.Unlock()
+		return nil
+	}
+	revision := c.containerRevision
+	c.handleContainersMut.Unlock()
+
+	// Replayed events can miss a die event after an /events disconnect. Use
+	// the unfiltered running inventory so filtering cannot imply a container died.
+	containers, err := c.dockerUtil.RawContainerList(ctx, dockerclient.ContainerListOptions{})
+	if err != nil {
+		return fmt.Errorf("could not list running Docker containers: %w", err)
+	}
+	live := make(map[string]struct{}, len(containers))
+	for _, container := range containers {
+		live[container.ID] = struct{}{}
+	}
+
+	c.handleContainersMut.Lock()
+	defer c.handleContainersMut.Unlock()
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	var evs []workloadmeta.CollectorEvent
+	for id, lastSet := range c.knownContainers {
+		if lastSet > revision {
+			// The stream published a newer observation during the list request.
+			continue
+		}
+		if _, found := live[id]; found {
+			continue
+		}
+		evs = append(evs, workloadmeta.CollectorEvent{
+			Type:   workloadmeta.EventTypeUnset,
+			Source: workloadmeta.SourceRuntime,
+			Entity: &workloadmeta.Container{EntityID: workloadmeta.EntityID{Kind: workloadmeta.KindContainer, ID: id}},
+		})
+		delete(c.knownContainers, id)
+	}
+	if len(evs) > 0 {
+		c.store.Notify(evs)
+	}
 	return nil
 }
 
@@ -223,7 +284,7 @@ func (c *collector) generateEventsFromContainerList(ctx context.Context, filter 
 	}
 
 	if len(evs) > 0 {
-		c.store.Notify(evs)
+		c.notifyContainerEvents(evs)
 	}
 
 	return nil
@@ -255,9 +316,29 @@ func (c *collector) handleContainerEvent(ctx context.Context, ev *docker.Contain
 		return err
 	}
 
-	c.store.Notify([]workloadmeta.CollectorEvent{event})
+	c.notifyContainerEvents([]workloadmeta.CollectorEvent{event})
 
 	return nil
+}
+
+func (c *collector) notifyContainerEvents(evs []workloadmeta.CollectorEvent) {
+	c.handleContainersMut.Lock()
+	defer c.handleContainersMut.Unlock()
+
+	if c.knownContainers == nil {
+		c.knownContainers = make(map[string]uint64, len(evs))
+	}
+	c.containerRevision++
+	for _, ev := range evs {
+		id := ev.Entity.GetID().ID
+		switch ev.Type {
+		case workloadmeta.EventTypeSet:
+			c.knownContainers[id] = c.containerRevision
+		case workloadmeta.EventTypeUnset:
+			delete(c.knownContainers, id)
+		}
+	}
+	c.store.Notify(evs)
 }
 
 func (c *collector) buildCollectorEvent(ctx context.Context, ev *docker.ContainerEvent) (workloadmeta.CollectorEvent, error) {

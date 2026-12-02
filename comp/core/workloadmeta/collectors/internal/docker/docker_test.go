@@ -8,14 +8,23 @@
 package docker
 
 import (
+	"context"
+	"errors"
 	"testing"
+	"testing/synctest"
 	"time"
 
+	"github.com/moby/moby/api/types/container"
+	"github.com/moby/moby/api/types/events"
 	"github.com/moby/moby/api/types/image"
+	dockerclient "github.com/moby/moby/client"
 	v1 "github.com/opencontainers/image-spec/specs-go/v1"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 
+	workloadfilter "github.com/DataDog/datadog-agent/comp/core/workloadfilter/def"
 	workloadmeta "github.com/DataDog/datadog-agent/comp/core/workloadmeta/def"
+	"github.com/DataDog/datadog-agent/pkg/util/docker"
 )
 
 func Test_extractGPUDeviceIDs(t *testing.T) {
@@ -266,4 +275,104 @@ func Test_LayersFromDockerHistoryAndInspect(t *testing.T) {
 			assert.ElementsMatchf(t, tt.expected, layers, "Expected layers and actual layers returned do not match")
 		})
 	}
+}
+
+type containerTestClient struct {
+	dockerClient
+	list func() ([]container.Summary, error)
+}
+
+func (c *containerTestClient) RawContainerList(context.Context, dockerclient.ContainerListOptions) ([]container.Summary, error) {
+	return c.list()
+}
+
+func (c *containerTestClient) RawContainerListWithFilter(ctx context.Context, opts dockerclient.ContainerListOptions, _ workloadfilter.FilterBundle, _ workloadmeta.Component) ([]container.Summary, error) {
+	return c.RawContainerList(ctx, opts)
+}
+
+func (c *containerTestClient) InspectNoCache(_ context.Context, id string, _ bool) (container.InspectResponse, error) {
+	return container.InspectResponse{
+		ID:              id,
+		State:           &container.State{Running: true, Status: "running"},
+		Config:          &container.Config{Image: "busybox:latest"},
+		NetworkSettings: &container.NetworkSettings{},
+	}, nil
+}
+
+func (c *containerTestClient) ResolveImageNameFromContainer(_ context.Context, co container.InspectResponse) (string, error) {
+	return co.Config.Image, nil
+}
+
+type containerTestStore struct {
+	workloadmeta.Component
+	running map[string]struct{}
+}
+
+func (s *containerTestStore) GetImage(string) (*workloadmeta.ContainerImageMetadata, error) {
+	return nil, errors.New("no image metadata")
+}
+
+func (s *containerTestStore) Notify(batch []workloadmeta.CollectorEvent) {
+	for _, event := range batch {
+		id := event.Entity.GetID()
+		if event.Source != workloadmeta.SourceRuntime || id.Kind != workloadmeta.KindContainer {
+			continue
+		}
+		if event.Type == workloadmeta.EventTypeSet {
+			s.running[id.ID] = struct{}{}
+		} else if event.Type == workloadmeta.EventTypeUnset {
+			delete(s.running, id.ID)
+		}
+	}
+}
+
+func TestPullRemovesContainersMissingAfterEventGap(t *testing.T) {
+	ctx := t.Context()
+	list := []container.Summary{{ID: "still-running"}, {ID: "from-startup"}}
+	var listErr error
+	client := &containerTestClient{list: func() ([]container.Summary, error) { return list, listErr }}
+	store := &containerTestStore{running: make(map[string]struct{})}
+	c := &collector{dockerUtil: client, store: store}
+
+	require.NoError(t, c.generateEventsFromContainerList(ctx, nil))
+	require.NoError(t, c.handleContainerEvent(ctx, &docker.ContainerEvent{ContainerID: "from-stream", Action: events.ActionStart}))
+	require.Len(t, store.running, 3)
+
+	// The event connection is lost. Both containers stop and no die events are
+	// replayed when it resumes. A transient list error must not remove either.
+	list, listErr = nil, errors.New("daemon unavailable")
+	err := c.Pull(ctx)
+	assert.Len(t, store.running, 3)
+
+	list, listErr = []container.Summary{{ID: "still-running"}}, nil
+	require.NoError(t, c.Pull(ctx))
+	assert.Equal(t, map[string]struct{}{"still-running": {}}, store.running, "lost die events must not leave zombies")
+	assert.ErrorContains(t, err, "daemon unavailable")
+}
+
+func TestPullKeepsContainerUpdatedDuringList(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx := t.Context()
+		listStarted := make(chan struct{})
+		releaseList := make(chan struct{})
+		client := &containerTestClient{list: func() ([]container.Summary, error) {
+			close(listStarted)
+			<-releaseList
+			return nil, nil // snapshot taken before the container restarted
+		}}
+		store := &containerTestStore{running: make(map[string]struct{})}
+		c := &collector{dockerUtil: client, store: store}
+		start := &docker.ContainerEvent{ContainerID: "restarting", Action: events.ActionStart}
+		require.NoError(t, c.handleContainerEvent(ctx, start))
+
+		pullDone := make(chan error, 1)
+		go func() { pullDone <- c.Pull(ctx) }()
+		<-listStarted
+		startErr := c.handleContainerEvent(ctx, start)
+		close(releaseList)
+
+		require.NoError(t, startErr)
+		require.NoError(t, <-pullDone)
+		assert.Contains(t, store.running, start.ContainerID)
+	})
 }
