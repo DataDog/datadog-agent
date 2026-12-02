@@ -6,6 +6,7 @@
 package spool
 
 import (
+	"errors"
 	"fmt"
 	"io"
 	"io/fs"
@@ -285,6 +286,78 @@ func TestConcurrentCapacity(t *testing.T) {
 		assert.Equal(t, 10, accepted)
 		assert.Equal(t, uint64(100), s.Used())
 		assert.Equal(t, uint64(100), diskBytes(t, s))
+	})
+}
+
+// contents maps the payload names of a window to their content.
+func contents(w *Window) map[string]string {
+	m := make(map[string]string)
+	for _, p := range must(w.Payloads()) {
+		m[payloadName(p.client, p.seq)] = readPayload(w, p)
+	}
+	return m
+}
+
+// TestCommitRacesCloseWindow closes windows while uploaders keep committing to them until they
+// are rejected.
+func TestCommitRacesCloseWindow(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		s := newTestSpool(t, 1<<20)
+		const uploaders = 8
+		for round := range 50 {
+			ts := Timestamp(round)
+			require.NoError(t, s.OpenWindow(ts))
+			accepted := make([]map[string]string, uploaders)
+			errs := make([]error, uploaders)
+			progress := make(chan struct{}, uploaders)
+			var wg sync.WaitGroup
+			for i := range uploaders {
+				accepted[i] = make(map[string]string)
+				wg.Go(func() {
+					client := fmt.Sprintf("%02x", i)
+					for seq := uint64(1); ; seq++ {
+						data := fmt.Sprintf("%d/%s/%d", ts, client, seq)
+						err := commit(s, client, ts, seq, data)
+						if err != nil {
+							if !errors.Is(err, ErrNotOpen) {
+								errs[i] = err
+							}
+							return
+						}
+						accepted[i][payloadName(client, seq)] = data
+						select {
+						case progress <- struct{}{}:
+						default:
+						}
+					}
+				})
+			}
+			for range (round % 3) * 4 {
+				<-progress
+			}
+			w := must(s.CloseWindow(ts))
+			handed := contents(w)
+			wg.Wait()
+
+			want := make(map[string]string)
+			var bytes uint64
+			for i := range uploaders {
+				require.NoError(t, errs[i], "round %d", round)
+				for name, data := range accepted[i] {
+					want[name] = data
+					bytes += uint64(len(data))
+				}
+			}
+			assert.Equal(t, want, handed, "round %d", round)
+			assert.Equal(t, handed, contents(w), "round %d", round)
+			assert.Empty(t, tree(t, abs(s, areaNew)), "round %d", round)
+			assert.Empty(t, tree(t, abs(s, areaTmp)), "round %d", round)
+			assert.Equal(t, bytes, s.Used(), "round %d", round)
+			assert.Equal(t, bytes, diskBytes(t, s), "round %d", round)
+			require.NoError(t, s.Finish(w))
+			require.Equal(t, uint64(0), s.Used(), "round %d", round)
+			require.Empty(t, tree(t, s.root.Name()), "round %d", round)
+		}
 	})
 }
 
