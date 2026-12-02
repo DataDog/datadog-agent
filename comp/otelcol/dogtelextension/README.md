@@ -2,16 +2,14 @@
 
 The `dogtelextension` packages Datadog Agent functionalities for use in the OpenTelemetry Collector (otel-agent) when running in **standalone mode**.
 
-## ⚠️ Important: Standalone Mode Only
+## Standalone Mode
 
-**This extension should ONLY be enabled when `DD_OTEL_STANDALONE=true`.**
+The extension is meant for standalone mode (`DD_OTEL_STANDALONE=true`), where the otel-agent runs without depending on a core Datadog Agent. In that mode, the converter adds this extension to the collector configuration when it's missing.
 
-- **Standalone mode**: Use this extension when otel-agent runs independently without a core Datadog Agent
-- **Connected mode**: Do NOT use this extension when otel-agent runs alongside the core Datadog Agent (the core agent already provides these functionalities)
+The converter doesn't add it in the other modes: connected mode, where the core Agent provides these functionalities, and gateway mode, where they are not needed. Declared explicitly in one of them, the extension does nothing: it logs "dogtelextension disabled (not in standalone mode)" when the configuration has a `datadog` exporter. Without one, the otel-agent fails to start.
 
-The extension will automatically disable itself if `DD_OTEL_STANDALONE` is not set to `true`.
-
-**Only node collectors should use it**, one per node (e.g. a DaemonSet): it describes the node the otel-agent runs on. Gateways never do (the Datadog Helm chart and Operator run them in connected mode), and cluster collectors should leave it out.
+> [!WARNING]
+> **Standalone cluster collectors should not use the extension.** It describes the node the otel-agent runs on, which only one otel-agent per node should report: the node collector (e.g. a DaemonSet). A standalone cluster collector should neither declare it nor let the converter add it, by disabling the converter (`DD_OTELCOLLECTOR_CONVERTER_ENABLED=false`).
 
 ## Features
 
@@ -25,7 +23,7 @@ Provides a minimal tagger gRPC server that allows other agents (process-agent, t
 - Configurable message sizes and concurrent sync limits
 
 ### 2. Kubernetes Tag Enrichment (Standalone Mode)
-In standalone mode, the otel-agent runs a **local tagger** backed by workloadmeta collectors (containerd, docker, ECS, crio, podman, plus one collector for pod/K8s metadata). The `infraattributes` processor uses this local tagger to enrich spans, metrics, and logs with K8s entity tags — `kube_deployment`, `kube_namespace`, `pod_name`, `kube_replica_set`, etc. — without a core Datadog Agent on the same host.
+In standalone mode, the otel-agent runs a **local tagger** backed by workloadmeta collectors (containerd, docker, ECS, crio, podman, plus one collector for pod/K8s metadata). The `infraattributes` processor uses this local tagger to enrich spans, metrics, and logs with K8s entity tags — `kube_deployment`, `kube_namespace`, `pod_name`, `kube_replica_set`, etc. — without depending on a core Datadog Agent.
 
 The pod/K8s-metadata source defaults to the **`nodefilter`** collector: a workloadmeta collector that watches pods directly from the K8s API server, scoped to the local node via a `spec.nodeName` field selector. This avoids granting the broader kubelet-API RBAC that the `kubelet` collector requires, at the cost of a watch on the API server per node.
 Set `use_kubelet_collector: true` in the extension config to opt in to the **`kubelet`** collector instead, which lists pods from the local kubelet API. Opting in requires more privileges: the ServiceAccount needs `get` on `nodes/proxy`, and the otel-agent container needs the kubelet's address and TLS settings (see [Using kubelet](#using-kubelet)).
@@ -132,9 +130,7 @@ The payload carries nothing else: no system information, Agent version, or host 
 
 ## Configuration
 
-The extension is configured via the OpenTelemetry Collector configuration file.
-
-**⚠️ Only include this extension when DD_OTEL_STANDALONE=true**
+The extension is configured via the OpenTelemetry Collector configuration file. In standalone mode, the converter adds it with its defaults when it's missing: declare it to change them.
 
 ```yaml
 # Datadog Agent config (datadog.yaml or via DD_OTEL_STANDALONE env var)
@@ -162,7 +158,7 @@ extensions:
     node_from_env_var: K8S_NODE_NAME,DD_KUBERNETES_KUBELET_NODENAME,OTEL_K8S_NODE_NAME
 
 service:
-  extensions: [dogtel]  # Only include when DD_OTEL_STANDALONE=true
+  extensions: [dogtel]  # Added by the converter in standalone mode when missing
 ```
 
 ### Environment Variables
@@ -174,20 +170,25 @@ service:
 
 ## Deployment Modes
 
-### Connected Mode (Default: `DD_OTEL_STANDALONE=false`)
-- **dogtelextension:** ❌ **DO NOT enable** - core agent provides these functionalities
+### Connected Mode (`DD_OTEL_STANDALONE=false`)
+- **dogtelextension:** not added by the converter, as the core agent provides these functionalities (if declared, see [Standalone Mode](#standalone-mode))
 - **Secrets:** Uses no-op secrets (expects core agent for secrets)
 - **Tagger:** Uses remote tagger client to connect to core agent
 - **Metadata:** Handled by core agent
 - **Use case:** otel-agent running alongside core Datadog agent
 
+### Gateway Mode (`DD_OTELCOLLECTOR_GATEWAY_MODE=true`, `DD_OTEL_STANDALONE=false`)
+- **dogtelextension:** not added by the converter (if declared, see [Standalone Mode](#standalone-mode))
+- **Tagger:** None needed
+- **Use case:** gateways the Datadog Helm chart and Operator deploy, with no core agent to contact (`DD_CMD_PORT=0`)
+
 ### Standalone Mode (`DD_OTEL_STANDALONE=true`)
-- **dogtelextension:** ✅ **ENABLE THIS EXTENSION**
+- **dogtelextension:** added by the converter when missing; for node collectors only (see [Standalone Mode](#standalone-mode))
 - **Secrets:** Full secrets resolution enabled
 - **Tagger:** Runs tagger server for other agents
 - **Metadata:** The extension sends the host aliases, unless a core Agent runs on the same Kubernetes node
 - **Workload detection:** Provided by workloadmeta component
-- **Use case:** otel-agent running independently without core agent
+- **Use case:** otel-agent running without depending on a core agent, which may still run on the same host
 
 ## Architecture
 
