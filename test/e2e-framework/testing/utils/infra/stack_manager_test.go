@@ -47,6 +47,8 @@ func TestMain(m *testing.M) {
 	}
 	for key, value := range map[string]string{
 		"USERPROFILE":        tmp, // os.UserHomeDir on Windows, where Bazel sets no home dir
+		"TMPDIR":             tmp,
+		"TMP":                tmp,
 		"PULUMI_HOME":        pulumiHome,
 		"PULUMI_BACKEND_URL": "file://" + filepath.ToSlash(backend),
 	} {
