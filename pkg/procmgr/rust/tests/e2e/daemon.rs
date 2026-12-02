@@ -236,7 +236,7 @@ mod startup_stop {
     }
 
     /// Asserts a daemon that exited with `code` logged its stop once and its final line.
-    fn assert_clean_stop(daemon: &DaemonHandle, status: ExitStatus, code: i32) {
+    fn assert_stopped_with(daemon: &DaemonHandle, status: ExitStatus, code: i32) {
         assert_eq!(
             status.code(),
             Some(code),
@@ -283,7 +283,7 @@ mod startup_stop {
         );
         // Disarm once the child is gone, so a failed assertion cannot signal a reused PID.
         kill_earlier.disarm();
-        assert_clean_stop(&daemon, status, 0);
+        assert_stopped_with(&daemon, status, 0);
         // The gate opened, so "gated" would have started without the check after the gate read.
         assert_eq!(
             daemon.count_log_matches("[gated] spawned"),
@@ -315,7 +315,7 @@ mod startup_stop {
 
         let status = stop_during_startup(&mut daemon, &mut fifo);
         // 1 is the critical spawn failure exit code. The stop must not replace it with 0.
-        assert_clean_stop(&daemon, status, 1);
+        assert_stopped_with(&daemon, status, 1);
         assert_eq!(
             daemon.count_log_matches("[gated] spawned"),
             0,
@@ -341,7 +341,7 @@ mod startup_stop {
         fifo.wait_opened(&daemon);
 
         let status = stop_during_startup(&mut daemon, &mut fifo);
-        assert_clean_stop(&daemon, status, 0);
+        assert_stopped_with(&daemon, status, 0);
         assert_eq!(
             daemon.count_log_matches("[blocked] spawned"),
             0,

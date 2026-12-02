@@ -175,14 +175,11 @@ impl ProcessManager {
 
         let (exit_tx, mut exit_rx) = mpsc::channel::<ExitEvent>(256);
         let (restart_tx, mut restart_rx) = mpsc::channel::<String>(256);
-        let external_shutdown = self.start_until(&exit_tx, &mut shutdown).await;
-        if external_shutdown {
+        let stopped_in_startup = self.start_until(&exit_tx, &mut shutdown).await;
+        if stopped_in_startup {
             info!("stop requested during startup, not starting the remaining processes");
         }
-        loop {
-            if external_shutdown || self.supervisor_exit_code().is_some() {
-                break;
-            }
+        while !stopped_in_startup && self.supervisor_exit_code().is_none() {
             tokio::select! {
                 biased;
                 _ = &mut shutdown => {
