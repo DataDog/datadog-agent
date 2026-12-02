@@ -248,14 +248,21 @@ def _write_bep_from_bazel_args(events: list[dict]):
     """Return a side_effect for tasks.libs.build.bazel.bazel that writes events to its BEP file."""
 
     def _side_effect(*args, **_kwargs):
-        for i, arg in enumerate(args):
+        bep_path: Path | None = None
+        i = 0
+        while i < len(args):
+            arg = args[i]
+            if arg == "--":
+                break
             if arg.startswith("--build_event_json_file="):
-                bep_path = Path(arg.split("=", 1)[1])
-                break
-            if arg == "--build_event_json_file" and i + 1 < len(args):
-                bep_path = Path(args[i + 1])
-                break
-        else:
+                value = arg.split("=", 1)[1]
+                bep_path = Path(value) if value else None
+            elif arg == "--build_event_json_file" and i + 1 < len(args):
+                value = args[i + 1]
+                bep_path = Path(value) if value else None
+                i += 1
+            i += 1
+        if bep_path is None:
             raise AssertionError(f"Expected --build_event_json_file in bazel args: {args!r}")
         bep_path.write_text("\n".join(json.dumps(e) for e in events) + "\n", encoding="utf-8")
         return ""
@@ -343,7 +350,7 @@ class TestBuildBinariesWithBazel(unittest.TestCase):
             },
             {
                 "id": {"targetCompleted": {"label": "//pkg/foo:foo"}},
-                "completed": {"outputGroup": [{"name": "default", "fileSets": [{"id": "0"}]}]},
+                "completed": {"success": True, "outputGroup": [{"name": "default", "fileSets": [{"id": "0"}]}]},
             },
             {
                 "id": {"namedSet": {"id": "1"}},
@@ -351,7 +358,7 @@ class TestBuildBinariesWithBazel(unittest.TestCase):
             },
             {
                 "id": {"targetCompleted": {"label": "@@//pkg/bar:bar"}},
-                "completed": {"outputGroup": [{"name": "default", "fileSets": [{"id": "1"}]}]},
+                "completed": {"success": True, "outputGroup": [{"name": "default", "fileSets": [{"id": "1"}]}]},
             },
             {
                 "id": {"namedSet": {"id": "2"}},
@@ -360,7 +367,7 @@ class TestBuildBinariesWithBazel(unittest.TestCase):
             {
                 # Alias target reports the requested alias label in targetCompleted.
                 "id": {"targetCompleted": {"label": "//pkg/baz:my_alias"}},
-                "completed": {"outputGroup": [{"name": "default", "fileSets": [{"id": "2"}]}]},
+                "completed": {"success": True, "outputGroup": [{"name": "default", "fileSets": [{"id": "2"}]}]},
             },
             {
                 "id": {"namedSet": {"id": "3"}},
@@ -368,7 +375,7 @@ class TestBuildBinariesWithBazel(unittest.TestCase):
             },
             {
                 "id": {"targetCompleted": {"label": "@@ext//p:t"}},
-                "completed": {"outputGroup": [{"name": "default", "fileSets": [{"id": "3"}]}]},
+                "completed": {"success": True, "outputGroup": [{"name": "default", "fileSets": [{"id": "3"}]}]},
             },
         ]
         bazel_fn.side_effect = _write_bep_from_bazel_args(events)
@@ -402,7 +409,7 @@ class TestBuildBinariesWithBazel(unittest.TestCase):
             },
             {
                 "id": {"targetCompleted": {"label": "//pkg:cached"}},
-                "completed": {"outputGroup": [{"name": "default", "fileSets": [{"id": "0"}]}]},
+                "completed": {"success": True, "outputGroup": [{"name": "default", "fileSets": [{"id": "0"}]}]},
             },
             {
                 "id": {"namedSet": {"id": "1"}},
@@ -410,7 +417,7 @@ class TestBuildBinariesWithBazel(unittest.TestCase):
             },
             {
                 "id": {"targetCompleted": {"label": "//pkg:ext_tool"}},
-                "completed": {"outputGroup": [{"name": "default", "fileSets": [{"id": "1"}]}]},
+                "completed": {"success": True, "outputGroup": [{"name": "default", "fileSets": [{"id": "1"}]}]},
             },
         ]
         bazel_fn.side_effect = _write_bep_from_bazel_args(events)
@@ -449,15 +456,19 @@ class TestBuildBinariesWithBazel(unittest.TestCase):
             },
             {
                 "id": {"targetCompleted": {"label": "//pkg:group", "aspect": "//some:aspect.bzl%my_aspect"}},
-                "completed": {"outputGroup": [{"name": "default", "fileSets": [{"id": "aspect_set"}]}]},
+                "completed": {
+                    "success": True,
+                    "outputGroup": [{"name": "default", "fileSets": [{"id": "aspect_set"}]}],
+                },
             },
             {
                 "id": {"targetCompleted": {"label": "//pkg:group"}},
                 "completed": {
+                    "success": True,
                     "outputGroup": [
                         {"name": "default", "fileSets": [{"id": "root"}]},
                         {"name": "compilation_outputs", "fileSets": [{"id": "aspect_set"}]},
-                    ]
+                    ],
                 },
             },
         ]
@@ -504,7 +515,7 @@ class TestBuildBinariesWithBazel(unittest.TestCase):
             },
             {
                 "id": {"targetCompleted": {"label": "//pkg:a"}},
-                "completed": {"outputGroup": [{"name": "default", "fileSets": [{"id": "0"}]}]},
+                "completed": {"success": True, "outputGroup": [{"name": "default", "fileSets": [{"id": "0"}]}]},
             },
         ]
         bazel_fn.side_effect = _write_bep_from_bazel_args(events)
@@ -518,6 +529,229 @@ class TestBuildBinariesWithBazel(unittest.TestCase):
             self.assertEqual(bep_flags, [f"--build_event_json_file={caller_bep}"])
 
     @patch("tasks.libs.build.bazel.bazel")
+    def test_caller_bep_flag_last_wins_across_both_forms(self, bazel_fn):
+        from tasks.libs.build.bazel import bazel_build_outputs
+
+        events = [
+            {"id": {"workspace": {}}, "workspaceInfo": {"localExecRoot": "/execroot"}},
+            {
+                "id": {"namedSet": {"id": "0"}},
+                "namedSetOfFiles": {"files": [{"name": "pkg/a", "pathPrefix": ["bazel-out", "k8", "bin"]}]},
+            },
+            {
+                "id": {"targetCompleted": {"label": "//pkg:a"}},
+                "completed": {"success": True, "outputGroup": [{"name": "default", "fileSets": [{"id": "0"}]}]},
+            },
+        ]
+        bazel_fn.side_effect = _write_bep_from_bazel_args(events)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            first = Path(tmp) / "first.json"
+            second = Path(tmp) / "second.json"
+
+            # --build_event_json_file=<first> followed by separate-arg --build_event_json_file <second>
+            out = bazel_build_outputs(
+                ["//pkg:a"], args=[f"--build_event_json_file={first}", "--build_event_json_file", str(second)]
+            )
+            self.assertEqual(out["//pkg:a"], [os.path.join("/execroot", "bazel-out", "k8", "bin", "pkg/a")])
+            self.assertFalse(first.exists())
+            self.assertTrue(second.exists())
+
+            # separate-arg --build_event_json_file <second> followed by --build_event_json_file=<first>
+            second.unlink()
+            out = bazel_build_outputs(
+                ["//pkg:a"], args=["--build_event_json_file", str(second), f"--build_event_json_file={first}"]
+            )
+            self.assertEqual(out["//pkg:a"], [os.path.join("/execroot", "bazel-out", "k8", "bin", "pkg/a")])
+            self.assertTrue(first.exists())
+            self.assertFalse(second.exists())
+
+    @patch("tasks.libs.build.bazel.bazel")
+    def test_failed_target_completion_raises_system_exit(self, bazel_fn):
+        from tasks.libs.build.bazel import bazel_build_outputs
+
+        for completed in [{"success": False}, {}]:
+            events = [
+                {"id": {"workspace": {}}, "workspaceInfo": {"localExecRoot": "/execroot"}},
+                {"id": {"targetCompleted": {"label": "//pkg:broken"}}, "completed": completed},
+            ]
+            bazel_fn.side_effect = _write_bep_from_bazel_args(events)
+            with self.assertRaises(SystemExit) as cm:
+                bazel_build_outputs(["//pkg:broken"])
+            self.assertIn("//pkg:broken", str(cm.exception.code))
+
+    @patch("tasks.libs.build.bazel.bazel")
+    def test_incomplete_output_group_raises_system_exit(self, bazel_fn):
+        from tasks.libs.build.bazel import bazel_build_outputs
+
+        events = [
+            {"id": {"workspace": {}}, "workspaceInfo": {"localExecRoot": "/execroot"}},
+            {
+                "id": {"namedSet": {"id": "0"}},
+                "namedSetOfFiles": {"files": [{"name": "pkg/a", "pathPrefix": ["bazel-out", "k8", "bin"]}]},
+            },
+            {
+                "id": {"targetCompleted": {"label": "//pkg:partial"}},
+                "completed": {
+                    "success": True,
+                    "outputGroup": [{"name": "default", "incomplete": True, "fileSets": [{"id": "0"}]}],
+                },
+            },
+        ]
+        bazel_fn.side_effect = _write_bep_from_bazel_args(events)
+
+        with self.assertRaises(SystemExit) as cm:
+            bazel_build_outputs(["//pkg:partial"])
+        self.assertIn("Incomplete default output group", str(cm.exception.code))
+
+    @patch("tasks.libs.build.bazel.bazel")
+    def test_unresolved_named_set_raises_system_exit(self, bazel_fn):
+        from tasks.libs.build.bazel import bazel_build_outputs
+
+        # Missing top-level fileSet ID
+        events_top = [
+            {"id": {"workspace": {}}, "workspaceInfo": {"localExecRoot": "/execroot"}},
+            {
+                "id": {"targetCompleted": {"label": "//pkg:a"}},
+                "completed": {"success": True, "outputGroup": [{"name": "default", "fileSets": [{"id": "missing"}]}]},
+            },
+        ]
+        bazel_fn.side_effect = _write_bep_from_bazel_args(events_top)
+        with self.assertRaises(SystemExit) as cm:
+            bazel_build_outputs(["//pkg:a"])
+        self.assertIn("Unresolved BEP namedSetOfFiles id 'missing'", str(cm.exception.code))
+
+        # Missing nested child fileSet ID
+        events_nested = [
+            {"id": {"workspace": {}}, "workspaceInfo": {"localExecRoot": "/execroot"}},
+            {
+                "id": {"namedSet": {"id": "root"}},
+                "namedSetOfFiles": {
+                    "files": [{"name": "pkg/a", "pathPrefix": ["bazel-out", "k8", "bin"]}],
+                    "fileSets": [{"id": "missing_child"}],
+                },
+            },
+            {
+                "id": {"targetCompleted": {"label": "//pkg:a"}},
+                "completed": {"success": True, "outputGroup": [{"name": "default", "fileSets": [{"id": "root"}]}]},
+            },
+        ]
+        bazel_fn.side_effect = _write_bep_from_bazel_args(events_nested)
+        with self.assertRaises(SystemExit) as cm:
+            bazel_build_outputs(["//pkg:a"])
+        self.assertIn("Unresolved BEP namedSetOfFiles id 'missing_child'", str(cm.exception.code))
+
+    @patch("tasks.libs.build.bazel.bazel")
+    def test_apparent_external_repo_falls_back_to_cquery(self, bazel_fn):
+        from tasks.libs.build.bazel import bazel_build_outputs
+
+        events = [
+            {"id": {"workspace": {}}, "workspaceInfo": {"localExecRoot": "/execroot"}},
+            {
+                "id": {"namedSet": {"id": "0"}},
+                "namedSetOfFiles": {"files": [{"name": "pkg/local", "pathPrefix": ["bazel-out", "k8", "bin"]}]},
+            },
+            {
+                "id": {"targetCompleted": {"label": "//pkg:local"}},
+                "completed": {"success": True, "outputGroup": [{"name": "default", "fileSets": [{"id": "0"}]}]},
+            },
+            {
+                "id": {"namedSet": {"id": "1"}},
+                "namedSetOfFiles": {
+                    "files": [{"name": "external/example+/pkg/a", "pathPrefix": ["bazel-out", "k8", "bin"]}]
+                },
+            },
+            {
+                # Bzlmod emits the canonical repo name @@example+ while caller asked for apparent @example.
+                "id": {"targetCompleted": {"label": "@@example+//pkg:a"}},
+                "completed": {"success": True, "outputGroup": [{"name": "default", "fileSets": [{"id": "1"}]}]},
+            },
+        ]
+        write_bep = _write_bep_from_bazel_args(events)
+
+        def _bazel_side_effect(*args, **kwargs):
+            if args[0] == "build":
+                return write_bep(*args, **kwargs)
+            if args[0] == "cquery":
+                self.assertEqual(
+                    args, ("cquery", "--output=files", "@example//pkg:a", "--platforms=//bazel/platforms:linux_arm64")
+                )
+                return "bazel-out/k8/bin/external/example+/pkg/a\n"
+            raise AssertionError(f"Unexpected bazel call: {args!r}")
+
+        bazel_fn.side_effect = _bazel_side_effect
+
+        with tempfile.TemporaryDirectory() as tmp:
+            caller_bep = Path(tmp) / "caller.json"
+            out = bazel_build_outputs(
+                ["//pkg:local", "@example//pkg:a"],
+                args=[f"--build_event_json_file={caller_bep}", "--platforms=//bazel/platforms:linux_arm64"],
+            )
+            # 1 build + 1 targeted cquery for the unresolved apparent external repo (no bazel info call).
+            self.assertEqual(bazel_fn.call_count, 2)
+            self.assertEqual(out["//pkg:local"], [os.path.join("/execroot", "bazel-out", "k8", "bin", "pkg/local")])
+            self.assertEqual(
+                out["@example//pkg:a"], [os.path.join("/execroot", "bazel-out/k8/bin/external/example+/pkg/a")]
+            )
+
+    @patch("tasks.libs.build.bazel.bazel")
+    def test_inline_files_only_and_combined_with_file_sets(self, bazel_fn):
+        from tasks.libs.build.bazel import bazel_build_outputs
+
+        events = [
+            {"id": {"workspace": {}}, "workspaceInfo": {"localExecRoot": "/execroot"}},
+            {
+                "id": {"namedSet": {"id": "0"}},
+                "namedSetOfFiles": {
+                    "files": [
+                        {"name": "pkg/shared", "pathPrefix": ["bazel-out", "k8", "bin"]},
+                        {"name": "pkg/from_set", "pathPrefix": ["bazel-out", "k8", "bin"]},
+                    ]
+                },
+            },
+            {
+                "id": {"targetCompleted": {"label": "//pkg:inline_only"}},
+                "completed": {
+                    "success": True,
+                    "outputGroup": [
+                        {
+                            "name": "default",
+                            "inlineFiles": [{"name": "pkg/inlined", "pathPrefix": ["bazel-out", "k8", "bin"]}],
+                        }
+                    ],
+                },
+            },
+            {
+                "id": {"targetCompleted": {"label": "//pkg:combined"}},
+                "completed": {
+                    "success": True,
+                    "outputGroup": [
+                        {
+                            "name": "default",
+                            "inlineFiles": [
+                                {"name": "pkg/inline_first", "pathPrefix": ["bazel-out", "k8", "bin"]},
+                                {"name": "pkg/shared", "pathPrefix": ["bazel-out", "k8", "bin"]},
+                            ],
+                            "fileSets": [{"id": "0"}],
+                        }
+                    ],
+                },
+            },
+        ]
+        bazel_fn.side_effect = _write_bep_from_bazel_args(events)
+
+        out = bazel_build_outputs(["//pkg:inline_only", "//pkg:combined"])
+        self.assertEqual(out["//pkg:inline_only"], [os.path.join("/execroot", "bazel-out", "k8", "bin", "pkg/inlined")])
+        self.assertEqual(
+            out["//pkg:combined"],
+            [
+                os.path.join("/execroot", "bazel-out", "k8", "bin", "pkg/inline_first"),
+                os.path.join("/execroot", "bazel-out", "k8", "bin", "pkg/shared"),
+                os.path.join("/execroot", "bazel-out", "k8", "bin", "pkg/from_set"),
+            ],
+        )
+
+    @patch("tasks.libs.build.bazel.bazel")
     def test_fallback_execroot_called_once_when_workspace_event_missing(self, bazel_fn):
         from tasks.libs.build.bazel import bazel_build_outputs
 
@@ -528,7 +762,7 @@ class TestBuildBinariesWithBazel(unittest.TestCase):
             },
             {
                 "id": {"targetCompleted": {"label": "//pkg:a"}},
-                "completed": {"outputGroup": [{"name": "default", "fileSets": [{"id": "0"}]}]},
+                "completed": {"success": True, "outputGroup": [{"name": "default", "fileSets": [{"id": "0"}]}]},
             },
             {
                 "id": {"namedSet": {"id": "1"}},
@@ -536,7 +770,7 @@ class TestBuildBinariesWithBazel(unittest.TestCase):
             },
             {
                 "id": {"targetCompleted": {"label": "//pkg:b"}},
-                "completed": {"outputGroup": [{"name": "default", "fileSets": [{"id": "1"}]}]},
+                "completed": {"success": True, "outputGroup": [{"name": "default", "fileSets": [{"id": "1"}]}]},
             },
         ]
         write_bep = _write_bep_from_bazel_args(events)
@@ -568,7 +802,7 @@ class TestBuildBinariesWithBazel(unittest.TestCase):
             },
             {
                 "id": {"targetCompleted": {"label": "//cmd/a:a"}},
-                "completed": {"outputGroup": [{"name": "default", "fileSets": [{"id": "0"}]}]},
+                "completed": {"success": True, "outputGroup": [{"name": "default", "fileSets": [{"id": "0"}]}]},
             },
         ]
         bazel_fn.side_effect = _write_bep_from_bazel_args(events)

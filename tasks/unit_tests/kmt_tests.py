@@ -242,7 +242,7 @@ class TestStageKMTTestsuitesBatchedBazel(unittest.TestCase):
                 },
                 {
                     "id": {"targetCompleted": {"label": "//pkg/a:a_test_bpf"}},
-                    "completed": {"outputGroup": [{"name": "default", "fileSets": [{"id": "0"}]}]},
+                    "completed": {"success": True, "outputGroup": [{"name": "default", "fileSets": [{"id": "0"}]}]},
                 },
                 {
                     "id": {"namedSet": {"id": "1"}},
@@ -257,7 +257,7 @@ class TestStageKMTTestsuitesBatchedBazel(unittest.TestCase):
                 },
                 {
                     "id": {"targetCompleted": {"label": "//pkg/b:b_test_bpf"}},
-                    "completed": {"outputGroup": [{"name": "default", "fileSets": [{"id": "1"}]}]},
+                    "completed": {"success": True, "outputGroup": [{"name": "default", "fileSets": [{"id": "1"}]}]},
                 },
             ]
 
