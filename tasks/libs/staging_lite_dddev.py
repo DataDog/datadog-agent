@@ -54,7 +54,7 @@ def _api(ctx, method: str, path: str, body: dict | None = None) -> dict:
 
 
 def marker_file(state_dir: str, name: str) -> Path:
-    """The file that makes the environment forward to dddev; keep in sync with dddevMarker in cmd/staging-lite/flavors.go."""
+    """The file that makes the environment forward to dddev; keep in sync with dddevMarker in cmd/staging-lite/dddev.go."""
     return Path(state_dir).expanduser() / f"{name}.dddev"
 
 

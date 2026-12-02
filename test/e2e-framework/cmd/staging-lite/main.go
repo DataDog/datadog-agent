@@ -60,6 +60,9 @@ const (
 	defaultBusybox   = "public.ecr.aws/docker/library/busybox:1.36"
 	defaultOverlayFS = "registry.datadoghq.com/agent:latest"
 	agentNamespace   = "datadog"
+	defaultName      = "staging-lite"
+	// One kind node: enough for regressions that depend on conditions, not size.
+	defaultInstanceType = "t3.xlarge"
 )
 
 // sandboxEnv is environments.Kubernetes plus the VM running kind, needed to side-load
@@ -146,7 +149,7 @@ type commonFlags struct {
 }
 
 func (c *commonFlags) register(fs *flag.FlagSet) {
-	fs.StringVar(&c.name, "name", "", "Environment name, also the Pulumi stack name (default: staging-lite, or staging-lite-<flavor>)")
+	fs.StringVar(&c.name, "name", defaultName, "Environment name, also the Pulumi stack name")
 	c.stateDir = defaultStateDir()
 }
 
@@ -168,13 +171,8 @@ func (c *commonFlags) forget() {
 	_ = os.Remove(c.dddevMarker())
 }
 
-// resolve sets the environment name when --name wasn't given, then loads its dddev setup.
-func (c *commonFlags) resolve(defaultName string) {
-	if c.name == "" {
-		c.name = defaultName
-	}
-	loadDDDevEnv(*c)
-}
+// resolve loads the environment's dddev setup.
+func (c *commonFlags) resolve() { loadDDDevEnv(*c) }
 
 func pulumiProvisioner(name, instanceType string) provisioners.Provisioner {
 	// Internet access, like `dda inv aws.create-kind`: in the agent-sandbox account, the
@@ -223,19 +221,11 @@ func cmdUp(args []string) error {
 	fs := flag.NewFlagSet("up", flag.ContinueOnError)
 	var c commonFlags
 	c.register(fs)
-	flavorName := fs.String("flavor", defaultFlavor, "Environment shape: "+strings.Join(flavorNames(), ", "))
-	instanceType := fs.String("instance-type", "", "EC2 instance type of the kind VM, overriding the flavor's (for one-off experiments: scenarios rely on flavors)")
+	instanceType := fs.String("instance-type", defaultInstanceType, "EC2 instance type of the kind VM, with its single kind node")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
-	f, err := lookupFlavor(*flavorName)
-	if err != nil {
-		return err
-	}
-	if *instanceType == "" {
-		*instanceType = f.instanceType
-	}
-	c.resolve(sandboxNameFor(*flavorName))
+	c.resolve()
 	if err := loadDDDevKey(); err != nil {
 		return err
 	}
@@ -250,7 +240,6 @@ func cmdUp(args []string) error {
 	}
 	state := map[string]any{
 		"_source":           "staging-lite up " + c.name,
-		"_flavor":           *flavorName,
 		"kubernetesCluster": env.KubernetesCluster.ClusterOutput,
 		"fakeIntake":        env.FakeIntake.FakeintakeOutput,
 		"remoteHost":        env.RemoteHost.HostOutput,
@@ -263,7 +252,7 @@ func cmdUp(args []string) error {
 	if err := os.WriteFile(c.statePath(), b, 0o600); err != nil {
 		return err
 	}
-	return report(map[string]any{"step": "up", "environment": c.name, "flavor": *flavorName, "instance_type": *instanceType, "seconds": time.Since(start).Seconds(), "state": c.statePath(), "fakeintake": env.FakeIntake.URL})
+	return report(map[string]any{"step": "up", "environment": c.name, "instance_type": *instanceType, "seconds": time.Since(start).Seconds(), "state": c.statePath(), "fakeintake": env.FakeIntake.URL})
 }
 
 // cmdStackName prints the full Pulumi stack name of an environment, for the Python tasks, which
@@ -275,7 +264,7 @@ func cmdStackName(args []string) error {
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
-	c.resolve(sandboxNameFor(defaultFlavor))
+	c.resolve()
 	fmt.Println(infra.StackName(c.name))
 	return nil
 }
@@ -287,7 +276,7 @@ func cmdDown(args []string) error {
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
-	c.resolve(sandboxNameFor(defaultFlavor))
+	c.resolve()
 	// Tearing down must work without the key: the stack only needs one for its configuration.
 	if err := loadDDDevKey(); err != nil {
 		fmt.Fprintln(os.Stderr, "warning:", err)
@@ -393,7 +382,7 @@ func cmdDeploy(args []string) error {
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
-	d.resolve(sandboxNameFor(defaultFlavor))
+	d.resolve()
 	if err := loadDDDevKey(); err != nil {
 		return err
 	}
@@ -687,7 +676,7 @@ func cmdChurn(args []string) error {
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
-	c.resolve(sandboxNameFor(defaultFlavor))
+	c.resolve()
 	env, err := loadEnv(c.commonFlags)
 	if err != nil {
 		return err
@@ -715,7 +704,7 @@ func cmdIterate(args []string) error {
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
-	d.resolve(sandboxNameFor(defaultFlavor))
+	d.resolve()
 	c.commonFlags = d.commonFlags
 	if err := loadDDDevKey(); err != nil {
 		return err
