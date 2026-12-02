@@ -222,13 +222,9 @@ int BPF_BYPASSABLE_KPROBE(kprobe__tcp_done, struct sock *sk) {
     // inet_csk_accept (server side) set. else bail
     pid_ts_t *failed_conn_pid = bpf_map_lookup_elem(&tcp_ongoing_connect_pid, &skp_conn);
     if (failed_conn_pid) {
-        // read the pid before claiming the entry: preallocated elements are reused without an
-        // RCU grace period, so this narrows (but doesn't close) the race with a concurrent delete
-        u64 failed_pid_tgid = failed_conn_pid->pid_tgid;
-        if (failed_pid_tgid == TCP_ONGOING_CONNECT_DONE_PID_TGID) {
-            return 0; // an earlier tcp_done already handled the connection
-        }
-        t.pid = GET_USER_MODE_PID(failed_pid_tgid);
+        // read the pid before deleting: preallocated elements are reused without an RCU grace
+        // period, so this narrows (but doesn't close) the race with a concurrent delete
+        t.pid = GET_USER_MODE_PID(failed_conn_pid->pid_tgid);
         if (!claim_tcp_ongoing_connect_for_done(&skp_conn)) {
             return 0;
         }
