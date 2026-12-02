@@ -1125,11 +1125,8 @@ func TestCorruptedSBOM(t *testing.T) {
 		workloadmetafxmock.MockModule(workloadmeta.NewParams()),
 	))
 
-	sent := atomic.NewInt32(0)
 	sender := mocksender.NewMockSender(t, "")
-	sender.On("EventPlatformEvent", mock.Anything, mock.Anything).Return().Run(func(_ mock.Arguments) {
-		sent.Inc()
-	})
+	sender.On("EventPlatformEvent", mock.Anything, mock.Anything).Return()
 
 	ensureBubbleGlobals(t)
 	synctest.Test(t, func(t *testing.T) {
@@ -1148,7 +1145,7 @@ func TestCorruptedSBOM(t *testing.T) {
 		synctest.Wait()
 		time.Sleep(100 * time.Millisecond)
 		synctest.Wait()
-		assert.Zero(t, sent.Load())
+		sender.AssertNumberOfCalls(t, "EventPlatformEvent", 0)
 	})
 }
 
