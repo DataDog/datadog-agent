@@ -38,6 +38,25 @@ func (noopSchemaValidator) ValidateConfig(pkgconfigmodel.Reader) ([]*pkgconfigmo
 	return nil, nil
 }
 
+// unknownEnvVarWarnings validates cfg and returns its "Unknown environment variable" warnings for the
+// variables of environ. Validation checks every DD_* variable of the process, so warnings about variables
+// the test did not set are left out.
+func unknownEnvVarWarnings(cfg pkgconfigmodel.BuildableConfig, environ []string) []string {
+	cfg.Validate(noopSchemaValidator{}, false)
+	warnings := make(map[string]struct{})
+	for _, warning := range cfg.Warnings() {
+		warnings[warning] = struct{}{}
+	}
+	var unknown []string
+	for _, equality := range environ {
+		key, _, _ := strings.Cut(equality, "=")
+		if _, found := warnings["Unknown environment variable: "+key]; found {
+			unknown = append(unknown, key)
+		}
+	}
+	return unknown
+}
+
 // hostnameViolationValidator is a pkgconfigmodel.SchemaValidator reporting the hostname as invalid
 type hostnameViolationValidator struct{}
 
@@ -1169,7 +1188,7 @@ check_runner:
 				fileConfig = "check_runner:\n  flush_interval_secs: 5\n  endpoints:\n    ipc:\n      enabled: true\n"
 			}
 			cfg := confFromYAML(t, fileConfig)
-			assert.Empty(t, findUnknownEnvVars(cfg, environ, nil))
+			assert.Empty(t, unknownEnvVarWarnings(cfg, environ))
 
 			// The config stream consumes this map, including the adapters object as a single setting.
 			resolved, _ := cfg.AllFlattenedSettingsWithSequenceID()
@@ -1277,7 +1296,7 @@ func TestDataPlaneChecksEnabled(t *testing.T) {
 
 			assert.Equal(t, tc.want, cfg.GetBool(key))
 			assert.Equal(t, tc.source, cfg.GetSource(key))
-			assert.Empty(t, findUnknownEnvVars(cfg, []string{envVar + "=" + tc.envValue}, nil))
+			assert.Empty(t, unknownEnvVarWarnings(cfg, []string{envVar + "=" + tc.envValue}))
 
 			// The config stream builds its snapshot from these resolved settings.
 			settings, _ := cfg.AllFlattenedSettingsWithSequenceID()
