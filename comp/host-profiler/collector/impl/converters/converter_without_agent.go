@@ -317,6 +317,9 @@ func (c *converterWithoutAgent) fixReceiversPipeline(conf confMap, receiverNames
 
 		hasProfiling = true
 
+		if err := confmaputils.Set(conf, pathPrefixReceivers+name+"::process_family_profiles", true); err != nil {
+			return nil, err
+		}
 		if profilingConfig, ok := confmaputils.Get[confMap](conf, pathPrefixReceivers+name); ok {
 			if err := c.checkProfilingReceiverConfig(profilingConfig); err != nil {
 				return nil, err
@@ -329,6 +332,9 @@ func (c *converterWithoutAgent) fixReceiversPipeline(conf confMap, receiverNames
 	}
 
 	// Ensure default config exists if profiling receiver is not configured
+	if err := confmaputils.Set(conf, pathPrefixReceivers+defaultProfilingName+"::process_family_profiles", true); err != nil {
+		return nil, err
+	}
 	if err := confmaputils.Set(conf, pathPrefixReceivers+defaultProfilingName+"::"+pathSymbolUploaderEnabled, false); err != nil {
 		return nil, err
 	}

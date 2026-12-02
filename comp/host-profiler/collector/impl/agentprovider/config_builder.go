@@ -33,6 +33,7 @@ func buildReceivers(conf confMap, agent configManager) []any {
 	receivers := make(confMap)
 
 	profiling := make(confMap)
+	_ = confmaputils.Set(profiling, "process_family_profiles", true)
 	if agent.hostProfilerConfig.ReporterInterval != "" {
 		_ = confmaputils.Set(profiling, "reporter_interval", agent.hostProfilerConfig.ReporterInterval)
 	}
