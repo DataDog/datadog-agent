@@ -65,10 +65,10 @@ func TestIRGenAllProbes(t *testing.T) {
 			continue
 		}
 		t.Run(pkg, func(t *testing.T) {
-			// Skip the memory-intensive sample on large-page hosts to avoid OOMs
-			// observed in KMT. Other hosts still exercise the same prebuilt binaries.
-			if pkg == "sample" && os.Getpagesize() > 4096 {
-				t.Skipf("skipping on a host with %d-byte pages: runs out of memory on these KMT VMs", os.Getpagesize())
+			// KMT explicitly opts out on memory-constrained VMs; page size alone
+			// does not determine whether this test has enough memory to run.
+			if pkg == "sample" && os.Getenv("IRGEN_SKIP_ALL_PROBES_SAMPLE") == "1" {
+				t.Skip("IRGEN_SKIP_ALL_PROBES_SAMPLE=1: exhaustive sample IR generation disabled for this environment")
 			}
 			for _, cfg := range cfgs {
 				t.Run(cfg.String(), func(t *testing.T) {
