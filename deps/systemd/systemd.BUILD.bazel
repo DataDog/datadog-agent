@@ -50,6 +50,9 @@ pkg_files(
     prefix = "include/systemd",
 )
 
+# Build-time only: omnibus installs these headers so that dda can build
+# go-systemd with cgo. Do not ship them in packages. Remove once omnibus no
+# longer builds Go binaries with dda.
 pkg_filegroup(
     name = "all_files",
     srcs = [":hdr_files"],
