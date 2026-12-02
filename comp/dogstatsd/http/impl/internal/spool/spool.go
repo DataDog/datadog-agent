@@ -34,6 +34,15 @@
 //
 // The spool does not detect duplicate payloads. Callers must check Exists before uploading a
 // payload, and must not upload the same (ts, client, seq) twice at the same time.
+//
+// # Window handles
+//
+// A Window is a handle to a closed window. CloseWindow returns a new handle, and every call to
+// Windows returns new handles for all closed windows. The spool cannot tell handles to the same
+// window apart, nor a window from a later one with the same timestamp. Callers must drive each
+// closed window through a single handle: once a window is retried or finished, other handles to it
+// must not be used. A stale handle may act on a later window with the same timestamp, and Finish
+// would remove that window's payloads.
 package spool
 
 import (
@@ -353,7 +362,7 @@ func (s *Spool) Retry(w *Window) error {
 
 // Finish removes a closed window and frees its bytes. Readers opened from its payloads must be
 // closed first. After an ErrIO the window is unchanged, and Finish can be retried. Finishing a
-// finished window does nothing.
+// finished window does nothing. Other handles to the window must not be used afterwards.
 func (s *Spool) Finish(w *Window) error {
 	if w.done || w.dir == "" {
 		w.done = true
@@ -373,8 +382,9 @@ func (s *Spool) Finish(w *Window) error {
 	return nil
 }
 
-// Windows returns the open windows and the windows being aggregated, both sorted by timestamp.
-// After a restart, these are the windows the previous process did not finish.
+// Windows returns the open windows and new handles to the windows being aggregated, both sorted
+// by timestamp. It is meant for resuming, at startup, the windows the previous process did not
+// finish: the handles are distinct from any returned earlier (see Window handles).
 func (s *Spool) Windows() (open []Timestamp, closed []*Window, err error) {
 	entries, err := s.readDir(areaNew)
 	if err != nil {
@@ -415,7 +425,8 @@ func (p Payload) Seq() uint64 { return p.seq }
 // Size returns the size of the payload in bytes.
 func (p Payload) Size() uint64 { return p.size }
 
-// Window is a closed window, being aggregated.
+// Window is a handle to a closed window being aggregated. Each closed window must be driven
+// through a single handle (see Window handles).
 type Window struct {
 	s       *Spool
 	ts      Timestamp
