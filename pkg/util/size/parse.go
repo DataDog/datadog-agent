@@ -18,6 +18,9 @@ import (
 // - kb or KB for kilobytes (1024 bytes)
 // - mb or MB for megabytes (1024^2 bytes)
 // - gb or GB for gigabytes (1024^3 bytes)
+//
+// A unit without a value, such as "B", "kb" or "MB", is parsed as 0.
+// Negative and unparsable values are also parsed as 0.
 func ParseSizeInBytes(sizeStr string) uint {
 	sizeStr = strings.TrimSpace(sizeStr)
 	lastChar := len(sizeStr) - 1
