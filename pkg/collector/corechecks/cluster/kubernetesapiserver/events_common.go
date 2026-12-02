@@ -272,9 +272,14 @@ func getInvolvedObjectTags(involvedObject v1.ObjectReference, taggerInstance tag
 	}
 
 	apiGroup := apiserver.GetAPIGroup(involvedObject.APIVersion)
-	resourceType, err := apiserver.GetResourceType(involvedObject.Kind, apiGroup)
-	if err != nil {
-		log.Debugf("error getting resource type for kind '%s' and group '%s', tags may be missing: %v", involvedObject.Kind, apiGroup, err)
+	resourceType := ""
+	// A resource type cache miss refreshes API discovery, so only Kubernetes metadata entities resolve the resource.
+	if !util.HasDedicatedTaggerEntity(involvedObject.Kind) {
+		var err error
+		resourceType, err = apiserver.GetResourceType(involvedObject.Kind, apiGroup)
+		if err != nil {
+			log.Debugf("error getting resource type for kind '%s' and group '%s', tags may be missing: %v", involvedObject.Kind, apiGroup, err)
+		}
 	}
 	entityID := util.BuildKubernetesTaggerEntityID(apiGroup, involvedObject.Kind, resourceType,
 		involvedObject.Namespace, involvedObject.Name, string(involvedObject.UID))

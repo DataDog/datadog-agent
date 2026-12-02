@@ -9,6 +9,7 @@ package kubernetesapiserver
 
 import (
 	"reflect"
+	"slices"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -232,7 +233,12 @@ func Test_getInvolvedObjectTags(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
+			fakeDiscoveryClient.ClearActions()
 			assert.ElementsMatch(t, getInvolvedObjectTags(tt.involvedObject, taggerInstance), tt.tags)
+			// These kinds have their own tagger entity, so they must not refresh API discovery on a cache miss.
+			if slices.Contains([]string{"Pod", "Deployment", "Node"}, tt.involvedObject.Kind) {
+				assert.Empty(t, fakeDiscoveryClient.Actions())
+			}
 		})
 	}
 }

@@ -152,6 +152,8 @@ func TestBuildKubernetesTaggerEntityID(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			assert.Equal(t, tc.expected, BuildKubernetesTaggerEntityID(tc.group, tc.kind, tc.resource, tc.namespace, tc.objName, tc.uid))
+			// The kinds with a dedicated entity are exactly the ones whose entity isn't a Kubernetes metadata entity.
+			assert.Equal(t, tc.expected.GetPrefix() != taggertypes.KubernetesMetadata, HasDedicatedTaggerEntity(tc.kind))
 		})
 	}
 }

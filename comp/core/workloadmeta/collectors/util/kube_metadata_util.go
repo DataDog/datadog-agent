@@ -21,6 +21,16 @@ func GenerateKubeMetadataEntityID(group, resource, namespace, name string) workl
 	return workloadmeta.KubeMetadataEntityID(group + "/" + resource + "/" + namespace + "/" + name)
 }
 
+// HasDedicatedTaggerEntity reports whether workloadmeta collects the objects of a kind as their own entity kind instead
+// of Kubernetes metadata entities. The tagger entity of these objects doesn't need the resource name.
+func HasDedicatedTaggerEntity(kind string) bool {
+	switch kind {
+	case kubernetes.PodKind, kubernetes.DeploymentKind, kubernetes.NodeKind:
+		return true
+	}
+	return false
+}
+
 // BuildKubernetesTaggerEntityID returns the tagger entity of a Kubernetes object. Workloadmeta collects pods,
 // deployments and nodes as their own entity kinds, and the other objects as Kubernetes metadata entities, which are
 // identified by the plural resource name.
