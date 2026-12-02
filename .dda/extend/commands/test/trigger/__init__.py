@@ -116,12 +116,15 @@ def cmd(
     from utils.jobowners import JOBOWNERS_PATH, JobOwners
 
     context: dict = {}
+    modes = [mode for mode, used in (("job", jobs), ("team", teams), ("group", groups), ("changed", changed)) if used]
 
     def fail(message: str, code: int):
         """Exit early; with --json, still print a document scripts can read."""
         if as_json:
-            document = {"error": message, "exit_code": int(code), "dry_run": dry_run, **context}
+            document = {"error": message, "exit_code": int(code), "dry_run": dry_run}
+            document.update({k: v for k, v in context.items() if k != "pr"})
             app.output(json.dumps(document, indent=2), markup=False)
+        _report(app, modes=modes, pr=context.get("pr"), dry_run=dry_run, wait=wait, exit_code=int(code))
         app.abort(message, code=int(code))
 
     if list_groups:
@@ -135,6 +138,7 @@ def cmd(
     except PullRequestError as e:
         fail(str(e), ExitCode.USAGE)
     context["pull_request"] = {"url": pr.url, "number": pr.number, "head_sha": pr.head_sha}
+    context["pr"] = pr
     if pr.state != "OPEN":
         app.display_warning(f"{pr.url} is {pr.state.lower()}.")
 
@@ -179,6 +183,7 @@ def cmd(
                 empty = Trigger(client=None, config=config, selectors=[], dry_run=dry_run).to_dict()
                 empty.update(exit_code=0, pull_request={"url": pr.url, "number": pr.number, "head_sha": pr.head_sha})
                 app.output(json.dumps(empty, indent=2), markup=False)
+            _report(app, modes=modes, pr=pr, dry_run=dry_run, wait=wait, exit_code=0)
             return
 
     client = DdciClient()
@@ -267,7 +272,7 @@ def cmd(
     if as_json:
         app.output(json.dumps(result, indent=2), markup=False)
     code = trigger.exit_code()
-    _report(app, trigger, selectors, pr, dry_run=dry_run, wait=wait, exit_code=int(code))
+    _report(app, modes=modes, trigger=trigger, pr=pr, dry_run=dry_run, wait=wait, exit_code=int(code))
     if code != ExitCode.OK:
         app.abort(code=int(code))
 
@@ -388,8 +393,10 @@ def _changed_selector(app: Application, root, ref: str | None, pr, config):
     return selector
 
 
-def _report(app: Application, trigger, selectors, pr, *, dry_run: bool, wait: bool, exit_code: int) -> None:
-    """One telemetry log per run, for the ACIX-2311 adoption metrics: selection modes and job counts.
+def _report(
+    app: Application, *, modes: list[str], trigger=None, pr=None, dry_run: bool, wait: bool, exit_code: int
+) -> None:
+    """One telemetry log per run, early exits included, for the ACIX-2311 adoption metrics.
 
     dda already traces every command with its command line and actor; this adds what the run selected and
     started, so the numbers don't have to be parsed out of command lines.
@@ -397,15 +404,14 @@ def _report(app: Application, trigger, selectors, pr, *, dry_run: bool, wait: bo
     try:
         if not app.telemetry.enabled:
             return
-        started = [j for j in trigger.started if j.state == "played"]
+        started = [j for j in trigger.started if j.state == "played"] if trigger else []
         app.telemetry.log.write(
             {
                 "message": "dda test trigger",
                 "level": "info",
                 "test_trigger": {
-                    "modes": sorted({s.mode for s in selectors}),
-                    "selections": len(selectors),
-                    "selected_jobs": len(trigger.targets),
+                    "modes": modes,
+                    "selected_jobs": len(trigger.targets) if trigger else 0,
                     "started_jobs": sum(1 for j in started if j.role == "selected"),
                     "started_dependencies": sum(1 for j in started if j.role == "dependency"),
                     "started_cleanups": sum(1 for j in started if j.role == "cleanup"),
@@ -413,7 +419,7 @@ def _report(app: Application, trigger, selectors, pr, *, dry_run: bool, wait: bo
                     "wait": wait,
                     "exit_code": exit_code,
                     "actor": _actor(),
-                    "pull_request": f"{pr.slug}#{pr.number}",
+                    "pull_request": f"{pr.slug}#{pr.number}" if pr else "",
                 },
             }
         )
