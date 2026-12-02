@@ -228,6 +228,12 @@ func Commands(globalParams *command.GlobalParams) []*cobra.Command {
 				fx.Provide(func(config config.Component, endpointStatus *autoscalingrc.EndpointStatus) status.InformationProvider {
 					return status.NewInformationProvider(autoscalingrc.NewProvider(config, endpointStatus))
 				}),
+				fx.Provide(func(config config.Component) status.InformationProvider {
+					if !config.GetBool("admission_controller.enabled") || !config.GetBool("admission_controller.hardening.enabled") {
+						return status.NewInformationProvider(nil)
+					}
+					return status.NewInformationProvider(hardening.Provider{})
+				}),
 				fx.Provide(func() option.Option[integrations.Component] {
 					return option.None[integrations.Component]()
 				}),

@@ -1,0 +1,43 @@
+{{- with .workloadHardening }}
+{{- if not .Started }}
+  Workload hardening has not started.
+{{- else }}
+  Leader: {{ if not .Leader }}no, only the leader knows the pauses and the pacing{{ else if .Passed }}yes{{ else if .Synced }}yes, its first pass as leader has not completed yet{{ else }}yes, waiting for its Deployment and pod informers to sync before its first pass{{ end }}
+  {{- range .Ignored }}
+  Ignored config: {{ .Source }} {{ .Config }}: {{ .Error }}
+  {{- end }}
+  {{- if not .Policies }}
+  No policy loaded.
+  {{- end }}
+  {{- range .Policies }}
+
+  Policy {{ .ID }}
+  -------{{ printDashes .ID "-" }}
+    Control: {{ .Control }}
+    State: {{ .State }}, from {{ if eq .Source "file" }}the configs file{{ else }}Remote Config version {{ .Version }}{{ end }}{{ if .Refused }}; {{ .Refused }}{{ end }}
+    This cluster: {{ if .Listed }}listed, added at {{ .AddedAt }}{{ else }}not listed{{ end }}
+    Exceptions generation in use: {{ if .ExceptionsInUse }}{{ .ExceptionsInUse }}{{ else }}none{{ end }} (at least {{ .MinExceptionsGeneration }})
+    {{- range .Exceptions }}
+      Generation {{ .Generation }}: {{ .Loaded }} of {{ .Shards }} shards loaded{{ if .Refused }}; {{ .Refused }}{{ end }}
+    {{- end }}
+    {{- with .Leader }}
+    Paused: {{ if .Paused }}yes, {{ .PauseReason }}{{ else }}no{{ end }}
+    Left to harden: {{ .LeftToHarden }}
+    {{- if .NotMarking }}
+    Not marking: {{ .NotMarking }}
+    {{- end }}
+    Pacing: next batch of {{ .BatchSize }}, {{ .Members }} in the current batch, {{ .ChangesLastHour }} of {{ .HourlyCap }} changes in the last hour
+    {{- end }}
+    {{- if .PendingPass }}
+    Pacing: the leader has not completed a pass since the configs changed
+    {{- end }}
+  {{- end }}
+  {{- range .Unclaimed }}
+
+  Exceptions for {{ .Control }} from {{ if eq .Source "file" }}the configs file{{ else }}Remote Config{{ end }}, which no policy uses
+    {{- range .Generations }}
+      Generation {{ .Generation }}: {{ .Loaded }} of {{ .Shards }} shards loaded{{ if .Refused }}; {{ .Refused }}{{ end }}
+    {{- end }}
+  {{- end }}
+{{- end }}
+{{- end }}

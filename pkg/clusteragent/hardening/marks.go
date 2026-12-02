@@ -257,5 +257,8 @@ func (c *Controller) patch(ctx context.Context, d *appsv1.Deployment, pt types.P
 		opts.DryRun = []string{metav1.DryRunAll}
 	}
 	_, err = c.client.AppsV1().Deployments(d.Namespace).Patch(ctx, d.Name, pt, data, opts)
+	if !dryRun {
+		c.metrics.countAPIError(opPatchDeployment, err)
+	}
 	return err
 }

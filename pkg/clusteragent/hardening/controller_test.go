@@ -30,6 +30,8 @@ import (
 	"k8s.io/client-go/tools/cache"
 	"k8s.io/utils/ptr"
 
+	telemetry "github.com/DataDog/datadog-agent/comp/core/telemetry/def"
+	telemetryimpl "github.com/DataDog/datadog-agent/comp/core/telemetry/impl"
 	"github.com/DataDog/datadog-agent/pkg/remoteconfig/state"
 )
 
@@ -116,6 +118,7 @@ type harness struct {
 	c           *Controller
 	deployments cache.Indexer
 	pods        cache.Indexer
+	telemetry   telemetry.Mock
 }
 
 // newHarness returns a leader whose fake API server, like a real one,
@@ -136,13 +139,16 @@ func newHarness(t *testing.T, objs ...runtime.Object) *harness {
 		store:       NewStore(testCluster),
 		deployments: cache.NewIndexer(cache.MetaNamespaceKeyFunc, cache.Indexers{cache.NamespaceIndex: cache.MetaNamespaceIndexFunc}),
 		pods:        cache.NewIndexer(cache.MetaNamespaceKeyFunc, cache.Indexers{cache.NamespaceIndex: cache.MetaNamespaceIndexFunc}),
+		telemetry:   telemetryimpl.NewMock(t),
 	}
+	h.store.metrics = newMetrics(h.telemetry)
 	for _, o := range objs {
 		if p, ok := o.(*corev1.Pod); ok {
 			require.NoError(t, h.pods.Add(p))
 		}
 	}
 	h.c = NewController(client, appslisters.NewDeploymentLister(h.deployments), corelisters.NewPodLister(h.pods), h.store, func() (bool, uint64) { return true, 0 })
+	h.c.metrics = h.store.metrics
 	h.c.syncWait = 0
 	h.c.now = func() time.Time { return testAddedAt.Add(24 * time.Hour) }
 	return h

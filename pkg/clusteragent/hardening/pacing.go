@@ -166,6 +166,17 @@ func (pc *pacing) hourlyLeft(p *Policy, now time.Time) int {
 	return max(0, p.Limits.HourlyCap-len(pc.changed))
 }
 
+// changesSince counts the changes toward the hourly cap made after t.
+func (pc *pacing) changesSince(t time.Time) int {
+	n := 0
+	for _, at := range pc.changed {
+		if at.After(t) {
+			n++
+		}
+	}
+	return n
+}
+
 // onRevert sends the leader back to small batches.
 func (pc *pacing) onRevert(p *Policy, d *appsv1.Deployment) {
 	pc.reverted = true

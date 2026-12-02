@@ -22,6 +22,7 @@ import (
 	"k8s.io/apimachinery/pkg/util/validation/field"
 	"k8s.io/utils/ptr"
 
+	telemetryimpl "github.com/DataDog/datadog-agent/comp/core/telemetry/impl"
 	"github.com/DataDog/datadog-agent/pkg/clusteragent/admission/common"
 	mutatecommon "github.com/DataDog/datadog-agent/pkg/clusteragent/admission/mutate/common"
 	"github.com/DataDog/datadog-agent/pkg/clusteragent/hardening"
@@ -148,4 +149,26 @@ func TestWebhookFallbackSelectorMatchesNoNamespace(t *testing.T) {
 	} {
 		assert.False(t, sel.Matches(namespaceLabels), name)
 	}
+}
+
+func TestWebhookCountsEachOutcomeByControl(t *testing.T) {
+	w := newWebhook(t, policy("hp-caps", "capabilities", "enforce", cluster), policy("hp-root", "non_root", "stopped", cluster))
+	tel := telemetryimpl.NewMock(t)
+	w.outcomes = newOutcomes(tel)
+	p := pod(`{"hp-caps":["app","missing"],"hp-root":["app"],"hp-unknown":["app"]}`, nil)
+
+	_, err := w.mutate(p, "shop", nil)
+	require.NoError(t, err)
+	metrics, err := tel.GetCountMetric(hardening.TelemetrySubsystem, "webhook_outcomes")
+	require.NoError(t, err)
+	counts := map[string]float64{}
+	for _, m := range metrics {
+		counts[m.Tags()["control"]+" "+m.Tags()["outcome"]] = m.Value()
+	}
+	assert.Equal(t, map[string]float64{
+		"capabilities applied":     1,
+		"capabilities declined":    1,
+		"non_root inactive_policy": 1,
+		"unknown unknown_policy":   1,
+	}, counts)
 }

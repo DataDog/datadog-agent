@@ -20,6 +20,7 @@ import (
 
 	"github.com/DataDog/datadog-agent/cmd/cluster-agent/admission"
 	"github.com/DataDog/datadog-agent/comp/core/config"
+	telemetry "github.com/DataDog/datadog-agent/comp/core/telemetry/def"
 	"github.com/DataDog/datadog-agent/pkg/clusteragent/admission/common"
 	mutatecommon "github.com/DataDog/datadog-agent/pkg/clusteragent/admission/mutate/common"
 	"github.com/DataDog/datadog-agent/pkg/clusteragent/hardening"
@@ -34,6 +35,7 @@ const (
 type Webhook struct {
 	isEnabled bool
 	store     *hardening.Store
+	outcomes  telemetry.Counter
 }
 
 // NewWebhook returns a new Webhook. It is disabled when the feature is off or
@@ -42,6 +44,7 @@ func NewWebhook(datadogConfig config.Component, store *hardening.Store) *Webhook
 	return &Webhook{
 		isEnabled: datadogConfig.GetBool("admission_controller.hardening.enabled"),
 		store:     store,
+		outcomes:  defaultOutcomes,
 	}
 }
 
@@ -117,15 +120,23 @@ func (w *Webhook) mutate(pod *corev1.Pod, _ string, _ dynamic.Interface) (bool, 
 	return true, nil
 }
 
-// apply sets one policy's control on one container, and returns what it did.
-// A policy this replica has not loaded is recorded apart from an inactive
-// one, so the leader can tell a replica that lags.
+// apply sets one policy's control on one container, counts what it did, and
+// returns it. A policy this replica has not loaded is recorded apart from an
+// inactive one, so the leader can tell a replica that lags.
 func (w *Webhook) apply(pod *corev1.Pod, id, name string) string {
 	p, ok := w.store.Policy(id)
-	switch {
-	case !ok:
+	if !ok {
+		w.outcomes.Inc(unknownControl, outcomeUnknownPolicy)
 		return hardening.AppliedUnknown
-	case !p.Active():
+	}
+	result := applyPolicy(pod, p, name)
+	w.outcomes.Inc(string(p.Control), outcome(result))
+	return result
+}
+
+// applyPolicy sets p's control on one container, and returns what it did.
+func applyPolicy(pod *corev1.Pod, p *hardening.Policy, name string) string {
+	if !p.Active() {
 		return hardening.AppliedInactive
 	}
 	container := hardening.FindContainer(&pod.Spec, name)

@@ -17,7 +17,7 @@ import (
 // snapshotPolicies returns the policies for a pass to reconcile, and reports
 // them as they were then: Remote Config may update the Store meanwhile.
 func (c *Controller) snapshotPolicies() []*Policy {
-	c.events.policies = c.store.Policies()
+	c.events.policies, c.events.configs = c.store.snapshot()
 	return c.events.policies
 }
 
@@ -35,9 +35,13 @@ func (c *Controller) listedPolicies() map[string]*Policy {
 // setProgress records what p's pass over deployments found once it
 // completed: the Deployments left to harden, including the requeued ones
 // that the listed copies still show marked, the exceptions generation it
-// used, and why this Cluster Agent refuses the policy or that generation.
-func (c *Controller) setProgress(p *Policy, exc *ExceptionSet, deployments []*appsv1.Deployment, pc *pacing, requeued map[types.UID]bool) {
-	pr := progress{completedAt: c.now(), left: c.leftToHarden(p, exc, deployments, pc, requeued), refused: errorString(p.refused)}
+// used, why this Cluster Agent refuses the policy or that generation, and
+// why the pass marked nothing, if it did not.
+func (c *Controller) setProgress(p *Policy, exc *ExceptionSet, deployments []*appsv1.Deployment, pc *pacing, requeued map[types.UID]bool, notMarking string) {
+	pr := progress{
+		completedAt: c.now(), configs: c.events.configs, left: c.leftToHarden(p, exc, deployments, pc, requeued),
+		refused: errorString(p.refused), notMarking: notMarking,
+	}
 	if exc != nil {
 		pr.generation = exc.Generation
 		if pr.refused == "" {
@@ -47,6 +51,7 @@ func (c *Controller) setProgress(p *Policy, exc *ExceptionSet, deployments []*ap
 	if pr.left == 0 {
 		c.setPaused(p, "")
 	}
+	pr.pacing = c.pacingProgress(p, pc)
 	c.events.progress[p.ID] = pr
 }
 
@@ -70,6 +75,15 @@ func (c *Controller) leftToHarden(p *Policy, exc *ExceptionSet, deployments []*a
 		}
 	}
 	return n
+}
+
+// pacingProgress returns p's pause and pacing now.
+func (c *Controller) pacingProgress(p *Policy, pc *pacing) pacingProgress {
+	reason, paused := c.events.pauses[p.ID]
+	return pacingProgress{
+		paused: paused, pauseReason: reason,
+		batch: pc.batch, members: len(pc.members), changesLastHour: pc.changesSince(c.now().Add(-time.Hour)),
+	}
 }
 
 func errorString(err error) string {

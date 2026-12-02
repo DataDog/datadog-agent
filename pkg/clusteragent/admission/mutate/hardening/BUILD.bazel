@@ -3,12 +3,17 @@ load("//bazel/rules/go:dd_agent_go_test.bzl", "dd_agent_go_test")
 
 go_library(
     name = "hardening",
-    srcs = ["webhook.go"],
+    srcs = [
+        "telemetry.go",
+        "webhook.go",
+    ],
     importpath = "github.com/DataDog/datadog-agent/pkg/clusteragent/admission/mutate/hardening",
     visibility = ["//visibility:public"],
     deps = [
         "//cmd/cluster-agent/admission",
         "//comp/core/config",
+        "//comp/core/telemetry/def",
+        "//comp/core/telemetry/impl",
         "//pkg/clusteragent/admission/common",
         "//pkg/clusteragent/admission/mutate/common",
         "//pkg/clusteragent/hardening",
@@ -32,6 +37,7 @@ dd_agent_go_test(
     ]],
     include_default = False,
     deps = [
+        "//comp/core/telemetry/impl",
         "//pkg/clusteragent/admission/common",
         "//pkg/clusteragent/admission/mutate/common",
         "//pkg/clusteragent/hardening",
