@@ -405,6 +405,11 @@ func decode[T any](call DumpCall) (Answer[T], error) {
 	}
 	answer.Ret = ret
 	if len(call.Value) == 0 || string(call.Value) == "null" {
+		if ret == nvml.SUCCESS {
+			// A truncated dump; replaying the zero value would make, say, a
+			// link look successfully queried and disabled.
+			return answer, errors.New("SUCCESS without a value")
+		}
 		return answer, nil
 	}
 	if err := json.Unmarshal(call.Value, &answer.Value); err != nil {
@@ -622,7 +627,20 @@ func Import(src, capturesDir string) (string, error) {
 	if _, err := os.Lstat(dst); err == nil {
 		return "", fmt.Errorf("%s already exists", dst)
 	}
-	if err := copyDir(src, dst); err != nil {
+	// Copy next to dst and rename, so that a failed copy leaves nothing that
+	// blocks a retry.
+	if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
+		return "", err
+	}
+	staging, err := os.MkdirTemp(filepath.Dir(dst), ".import-")
+	if err != nil {
+		return "", err
+	}
+	defer os.RemoveAll(staging)
+	if err := copyDir(src, staging); err != nil {
+		return "", err
+	}
+	if err := os.Rename(staging, dst); err != nil {
 		return "", err
 	}
 	return dst, nil

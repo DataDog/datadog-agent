@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -53,6 +54,23 @@ func TestBundleRoundTrip(t *testing.T) {
 			assert.ErrorContains(t, err, "already exists")
 		})
 	}
+}
+
+func TestImportFailureLeavesNothing(t *testing.T) {
+	p, ok := Get("hgx-h100")
+	require.True(t, ok)
+	src := t.TempDir()
+	require.NoError(t, Export(p, src, testManifest))
+	// Load never reads raw/cmd, so only the copy trips on this.
+	require.NoError(t, os.MkdirAll(filepath.Join(src, filepath.FromSlash(CommandsDir)), 0o755))
+	require.NoError(t, syscall.Mkfifo(filepath.Join(src, filepath.FromSlash(CommandsDir), "fifo"), 0o644))
+
+	captures := t.TempDir()
+	_, err := Import(src, captures)
+	require.ErrorContains(t, err, "not a regular file")
+	entries, err := os.ReadDir(filepath.Join(captures, p.Name))
+	require.NoError(t, err)
+	assert.Empty(t, entries, "a failed import must not block a retry")
 }
 
 func TestLoadRejects(t *testing.T) {
@@ -96,6 +114,9 @@ func TestLoadRejects(t *testing.T) {
 		"pair out of range": {editJSON(NVMLPairsFile, func(m map[string]any) {
 			m["pairs"].([]any)[0].(map[string]any)["to"] = 42
 		}), "does not name two distinct recorded devices"},
+		"success without a value": {editJSON(NVMLDumpFile, func(m map[string]any) {
+			device(m, 3)["GetNvLinkState(0)"] = map[string]any{"ret": "SUCCESS"}
+		}), "SUCCESS without a value"},
 		"link leaves the tree": {func(t *testing.T, dir string) {
 			require.NoError(t, os.Symlink("../../../../etc", filepath.Join(dir, filepath.FromSlash(SysDir), "escape")))
 		}, "escape"},
@@ -166,21 +187,51 @@ func TestIsCaptureShaped(t *testing.T) {
 // for committing. Under Bazel the test sees testdata through its data
 // attribute, which globs every testdata file of the package.
 func TestNoCapturesInTestdata(t *testing.T) {
-	err := filepath.WalkDir(".", func(name string, d os.DirEntry, err error) error {
+	found, err := capturesInTestdata(".")
+	require.NoError(t, err)
+	for _, name := range found {
+		t.Errorf("%s looks like a capture; captures must never be committed (see %s)", name, CapturesEnv)
+	}
+}
+
+// TestCaptureGuardFindsPlantedCapture checks the guard itself, which would
+// otherwise pass on an empty testdata/ whatever it does.
+func TestCaptureGuardFindsPlantedCapture(t *testing.T) {
+	p, ok := Get("hgx-h100")
+	require.True(t, ok)
+	root := t.TempDir()
+	require.NoError(t, Export(p, filepath.Join(root, "testdata", "p5"), testManifest))
+	require.NoError(t, os.WriteFile(filepath.Join(root, "outside.json"), []byte(`{"devices":[{}]}`), 0o644))
+
+	found, err := capturesInTestdata(root)
+	require.NoError(t, err)
+	assert.Contains(t, found, filepath.Join(root, "testdata", "p5", ManifestFile))
+	assert.NotContains(t, found, filepath.Join(root, "outside.json"), "only testdata/ is guarded")
+}
+
+// capturesInTestdata lists the capture-shaped files under a testdata directory
+// below root.
+func capturesInTestdata(root string) ([]string, error) {
+	var found []string
+	err := filepath.WalkDir(root, func(name string, d os.DirEntry, err error) error {
 		if err != nil {
 			return err
 		}
 		if d.IsDir() || !slices.Contains(strings.Split(filepath.ToSlash(name), "/"), "testdata") {
 			return nil
 		}
-		data, err := os.ReadFile(name)
-		if err != nil {
-			return err
+		var data []byte
+		if d.Type().IsRegular() {
+			// A symbolic link is judged by its name only: a capture's sysfs
+			// links point at directories.
+			if data, err = os.ReadFile(name); err != nil {
+				return err
+			}
 		}
 		if IsCaptureShaped(name, data) {
-			t.Errorf("%s looks like a capture; captures must never be committed (see %s)", name, CapturesEnv)
+			found = append(found, name)
 		}
 		return nil
 	})
-	require.NoError(t, err)
+	return found, err
 }
