@@ -117,9 +117,13 @@ func applyHostSelection(code []VMOption, o hostSelection) ([]VMOption, []string,
 	}
 
 	if o.descriptor == "" && o.imageID == "" && o.arch == selected.Architecture {
-		// The selection is the default host (e.g. the amd64 packages of an x64 CI job): leave the suite's
-		// options as they are.
-		return code, nil, nil
+		// The selection is the default host (e.g. the amd64 packages of an x64 CI job), which NewVM picks
+		// anyway: only an explicit instance type of the other architecture needs replacing.
+		instanceOpts, instanceLogs, err := instanceTypeOptions(args, selected)
+		if err != nil || len(instanceOpts) == 0 {
+			return code, nil, err
+		}
+		return append(code[:len(code):len(code)], instanceOpts...), instanceLogs, nil
 	}
 	if o.arch != "" && o.arch != selected.Architecture {
 		switch {

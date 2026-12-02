@@ -161,6 +161,13 @@ func TestApplyHostSelection(t *testing.T) {
 			wantNoop:  true,
 		},
 		{
+			name:         "selection equal to the default host still maps an arm64 instance type",
+			code:         []VMOption{WithInstanceType("t4g.xlarge")},
+			selection:    hostSelection{arch: os.AMD64Arch, archSource: "local package x_amd64.deb"},
+			wantInstance: "t3.xlarge",
+			wantLog:      "t4g.xlarge replaced by t3.xlarge",
+		},
+		{
 			name:      "arch alone applies to the default OS",
 			selection: hostSelection{arch: os.ARM64Arch, archSource: "ddinfra:osArch", explicitArch: true},
 			wantErr:   "cannot run the host on ubuntu:22-04:arm64 (default OS, architecture from ddinfra:osArch)",
