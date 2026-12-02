@@ -13,6 +13,7 @@ import (
 	"fmt"
 
 	ddgostatsd "github.com/DataDog/datadog-go/v5/statsd"
+	"google.golang.org/grpc"
 
 	coreconfig "github.com/DataDog/datadog-agent/comp/core/config"
 	statsdimpl "github.com/DataDog/datadog-agent/comp/dogstatsd/statsd/impl"
@@ -33,7 +34,13 @@ func init() { registerModule(DynamicInstrumentation) }
 // running Go services without restarts.
 var DynamicInstrumentation = &module.Factory{
 	Name: sysconfigtypes.DynamicInstrumentationModule,
-	Fn: func(agentConfiguration *sysconfigtypes.Config, deps module.FactoryDependencies) (module.Module, error) {
+	Fn: func(agentConfiguration *sysconfigtypes.Config, deps module.FactoryDependencies) (_ module.Module, retErr error) {
+		if err := dynamicInstrumentationIPCReady(deps); err != nil {
+			return nil, err
+		}
+		if agentConfiguration != nil && agentConfiguration.DynamicInstrumentationAutoEnabled && !deps.CoreConfig.GetBool("remote_configuration.enabled") {
+			return nil, errors.New("automatic DI requires core-Agent remote_configuration.enabled")
+		}
 		config, err := dimod.NewConfig(agentConfiguration)
 		if err != nil {
 			return nil, fmt.Errorf("invalid dynamic instrumentation module configuration: %w", err)
@@ -42,15 +49,22 @@ var DynamicInstrumentation = &module.Factory{
 		if err != nil {
 			return nil, fmt.Errorf("failed to get ipc address: %w", err)
 		}
-		client, err := ddgrpc.GetDDAgentSecureClient(
+		client, conn, err := ddgrpc.GetDDAgentSecureClientWithConn(
 			context.Background(),
 			ipcAddress,
 			pkgconfighelper.GetIPCPort(pkgconfigsetup.Datadog()),
 			deps.Ipc.GetTLSClientConfig().Clone(),
+			grpc.WithPerRPCCredentials(ddgrpc.NewBearerTokenAuth(deps.Ipc.GetAuthToken())),
 		)
 		if err != nil {
 			return nil, fmt.Errorf("failed to create gRPC client for RC subscription: %w", err)
 		}
+
+		defer func() {
+			if retErr != nil {
+				_ = conn.Close()
+			}
+		}()
 
 		opts := []dimod.Option{
 			dimod.WithStatsd(deps.Statsd),
@@ -73,11 +87,32 @@ var DynamicInstrumentation = &module.Factory{
 			return nil, err
 		}
 
-		return m, nil
+		return &dynamicInstrumentationModule{Module: m, closeClient: conn.Close}, nil
 	},
 	NeedsEBPF: func() bool {
 		return true
 	},
+}
+
+// Standalone system-probe intentionally uses a no-op IPC component without
+// credentials. Missing credentials or TLS configuration are module prerequisites,
+// never a reason to attempt an unauthenticated connection or panic.
+func dynamicInstrumentationIPCReady(deps module.FactoryDependencies) error {
+	if deps.SysprobeConfig == nil || !deps.SysprobeConfig.GetBool("system_probe_config.core_agent_ipc.enabled") ||
+		deps.Ipc == nil || deps.Ipc.GetTLSClientConfig() == nil || deps.Ipc.GetAuthToken() == "" {
+		return errors.New("dynamic instrumentation requires authenticated core-Agent IPC")
+	}
+	return nil
+}
+
+type dynamicInstrumentationModule struct {
+	module.Module
+	closeClient func() error
+}
+
+func (m *dynamicInstrumentationModule) Close() {
+	m.Module.Close()
+	_ = m.closeClient()
 }
 
 // newMetricProbeStatsdClient reports metrics about other processes without

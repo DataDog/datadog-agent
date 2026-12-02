@@ -96,6 +96,11 @@ func NewModule(
 	remoteConfigSubscriber procsubscribe.RemoteConfigSubscriber,
 	opts ...Option,
 ) (_ *Module, err error) {
+	if config.Opportunistic {
+		if err := prepareAutomaticStorage(config); err != nil {
+			return nil, fmt.Errorf("automatic DI requires secure writable storage: %w", err)
+		}
+	}
 	var o options
 	for _, opt := range opts {
 		opt(&o)
@@ -338,7 +343,11 @@ func makeRealDependencies(
 	if config.TestingKnobs.LoaderOptions != nil {
 		loaderOpts = config.TestingKnobs.LoaderOptions
 	}
-	ret.loader, err = loader.NewLoader(loaderOpts...)
+	newLoader := loader.NewLoader
+	if override := config.TestingKnobs.NewLoader; override != nil {
+		newLoader = override
+	}
+	ret.loader, err = newLoader(loaderOpts...)
 	if err != nil {
 		return ret, fmt.Errorf("error creating loader: %w", err)
 	}

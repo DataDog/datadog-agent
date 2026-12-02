@@ -1,0 +1,9 @@
+---
+enhancements:
+  - |
+    On supported Linux deployments, system-probe now attempts to enable Go
+    Dynamic Instrumentation when another module is enabled. Missing DI
+    prerequisites do not prevent unrelated modules from starting. Discovery-only
+    system-probe-lite deployments are unchanged. Set
+    ``dynamic_instrumentation.enabled: false`` or
+    ``DD_DYNAMIC_INSTRUMENTATION_ENABLED=false`` to opt out.

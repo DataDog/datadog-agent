@@ -1787,6 +1787,11 @@ properties:
         default: false
         env_vars:
         - DD_DYNAMIC_INSTRUMENTATION_ENABLED
+        description: >-
+          Explicitly enable or disable Go Dynamic Instrumentation. When unset,
+          supported full Linux system-probe deployments attempt to enable it
+          opportunistically if another module is enabled. Set false to opt out.
+          Discovery-only system-probe-lite and eBPF-less deployments are unchanged.
       offline_mode:
         node_type: setting
         type: boolean
