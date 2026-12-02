@@ -121,12 +121,16 @@ def cmd(
     selectors = [Selector("job", pattern) for pattern in jobs]
     try:
         if teams:
+            if ref is None:
+                # Ownership must come from the commit the pipeline runs, not from the working tree.
+                fail("--team needs the PR's head commit locally; fetch it and re-run.", ExitCode.USAGE)
             jobowners = file_reader(root, ref)(JOBOWNERS_PATH)
             if jobowners is None:
                 fail(f"{JOBOWNERS_PATH} not found", ExitCode.USAGE)
             owners = JobOwners(jobowners)
             selectors += [team_selector(team, owners, config) for team in teams]
-    except SelectionError as e:
+    except (SelectionError, GitlabConfigError) as e:
+        # Selecting resolves every test job of the configuration: a broken template elsewhere shows up here
         fail(str(e), ExitCode.USAGE)
 
     client = DdciClient()
