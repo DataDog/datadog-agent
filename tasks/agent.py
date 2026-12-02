@@ -170,7 +170,7 @@ def build(
     rc_x509_embedded_path = None
     if needs_rc_x509_build_files(build_tags, target_platform, enable_bazel):
         if embedded_path is None:
-            embedded_path = get_embedded_path(ctx)
+            embedded_path = get_embedded_path()
         with gitlab_section("Install rc-x509 native build inputs", collapsed=True):
             rc_x509_embedded_path = install_rc_x509_build_files(embedded_path, target_platform)
 
