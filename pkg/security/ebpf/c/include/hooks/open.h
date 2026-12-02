@@ -76,17 +76,19 @@ HOOK_SYSCALL_ENTRY4(openat2, int, dirfd, const char *, filename, struct openat2_
     return trace__sys_openat(ctx, filename, how.flags, how.mode);
 }
 
-static __always_inline int handle_open(ctx_t *ctx, struct path *path, u8 from_terminate_walk) {
-    struct syscall_cache_t *syscall = peek_syscall(EVENT_OPEN);
-    if (!syscall) {
-        return 0;
-    }
+static __always_inline int handle_open_syscall(ctx_t *ctx, struct syscall_cache_t *syscall, struct path *path, u8 from_terminate_walk) {
     if (syscall->open.dentry && !syscall->open.from_terminate_walk) {
         return 0;
     }
 
     struct dentry *dentry = get_path_dentry(path);
-    if (!dentry || is_non_mountable_dentry(dentry)) {
+    if (!dentry) {
+        return 0;
+    }
+    if (is_non_mountable_dentry(dentry)) {
+        if (!from_terminate_walk) {
+            pop_syscall(EVENT_OPEN);
+        }
         return 0;
     }
 
@@ -146,6 +148,14 @@ static __always_inline int handle_open(ctx_t *ctx, struct path *path, u8 from_te
     pop_syscall(EVENT_OPEN);
 
     return 0;
+}
+
+static __always_inline int handle_open(ctx_t *ctx, struct path *path, u8 from_terminate_walk) {
+    struct syscall_cache_t *syscall = peek_syscall(EVENT_OPEN);
+    if (!syscall) {
+        return 0;
+    }
+    return handle_open_syscall(ctx, syscall, path, from_terminate_walk);
 }
 
 static __always_inline int handle_truncate_path(ctx_t *ctx, struct path *path) {
@@ -209,13 +219,24 @@ int hook_terminate_walk(ctx_t *ctx) {
     return handle_open(ctx, path, 1);
 }
 
-HOOK_ENTRY("do_dentry_open")
-int hook_do_dentry_open(ctx_t *ctx) {
-    struct syscall_cache_t *syscall = peek_syscall(EVENT_EXEC);
-    if (!syscall) {
+static __always_inline int handle_do_dentry_open(ctx_t *ctx, struct file *file, struct inode *inode) {
+    struct syscall_cache_t *syscall = peek_syscall(EVENT_ANY);
+    if (!syscall || file == NULL) {
         return 0;
     }
 
+    if (syscall->type == EVENT_OPEN) {
+        return handle_open_syscall(ctx, syscall, get_file_f_path_addr(file), 0);
+    }
+    if (syscall->type != EVENT_EXEC) {
+        return 0;
+    }
+
+    return handle_exec_event(ctx, syscall, file, inode);
+}
+
+HOOK_ENTRY("do_dentry_open")
+int hook_do_dentry_open(ctx_t *ctx) {
     struct file *file = (struct file *)CTX_PARM1(ctx);
 
     u64 do_dentry_open_without_inode;
@@ -226,7 +247,7 @@ int hook_do_dentry_open(ctx_t *ctx) {
         inode = (struct inode *)CTX_PARM2(ctx);
     }
 
-    return handle_exec_event(ctx, syscall, file, inode);
+    return handle_do_dentry_open(ctx, file, inode);
 }
 
 static __always_inline int trace_io_openat(ctx_t *ctx) {

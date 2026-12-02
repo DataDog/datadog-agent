@@ -76,6 +76,10 @@ func newSamplerTestVM(t *testing.T, spec *ebpf.CollectionSpec, currentCgroupID *
 	return baloum.NewVM(spec, baloum.Opts{
 		Logger: &testLogger{t: t, trace: trace},
 		Fncs: baloum.Fncs{
+			TracePrintk: func(_ *baloum.VM, format string, args ...interface{}) error {
+				t.Logf(format, args...)
+				return nil
+			},
 			KtimeGetNS: func(_ *baloum.VM) (uint64, error) {
 				return 1, nil
 			},
@@ -119,10 +123,10 @@ func TestApproveBindConnectSample(t *testing.T) {
 		spec.Maps[mapName] = m
 	}
 	constants := map[string]uint64{
-		"security_profile_v2_enabled":    1,
-		"is_pure_cgroupv2_available":     1,
-		"has_current_cgroup_id_helper":   1,
-		"is_cgroup_id_u64":               1,
+		"security_profile_v2_enabled":  1,
+		"is_pure_cgroupv2_available":   1,
+		"has_current_cgroup_id_helper": 1,
+		"is_cgroup_id_u64":             1,
 	}
 	for _, progSpec := range spec.Programs {
 		for i := range progSpec.Instructions {
@@ -230,4 +234,61 @@ func TestOpenApproversSample(t *testing.T) {
 			require.Equal(t, syscallStateDiscarded, run(0, 300, 300), "duplicate open in cgroup 400 should be deduped under cgroup 400")
 		})
 	}
+}
+
+func TestOpenHooksOverwriteAndAtomicOpen(t *testing.T) {
+	spec := loadColSpec(t)
+	for _, mapName := range []string{"open_samples", "excluded_cgroups", "proc_cache", "pid_cache", "pid_path_keys", "basename_approvers", "syscalls"} {
+		if orig, ok := spec.Maps[mapName]; ok {
+			m := orig.Copy()
+			m.MaxEntries = 16
+			spec.Maps[mapName] = m
+		}
+	}
+
+	constants := map[string]uint64{
+		"event_sampling_open_enabled":  1,
+		"is_pure_cgroupv2_available":   1,
+		"has_current_cgroup_id_helper": 1,
+		"is_cgroup_id_u64":             1,
+		"sb_magic_offset":              0,
+		"sb_flags_offset":              8,
+		"inode_ino_offset":             0,
+		"inode_mode_offset":            8,
+		"inode_nlink_offset":           12,
+		"dentry_d_parent_offset":       0,
+		"dentry_d_inode_offset":        8,
+		"dentry_sb_offset":             16,
+		"dentry_d_name_offset":         24,
+		"qstr_name_offset":             0,
+		"mount_ns_offset":              0,
+		"mount_id_offset":              8,
+		"path_mnt_offset":              0,
+		"path_dentry_offset":           8,
+		"file_f_path_offset":           0,
+	}
+	for _, progSpec := range spec.Programs {
+		for i := range progSpec.Instructions {
+			ins := &progSpec.Instructions[i]
+			if val, ok := constants[ins.Reference()]; ok && ins.IsConstantLoad(asm.DWord) {
+				ins.Constant = int64(val)
+			}
+		}
+	}
+
+	currentCgroupID := uint64(500)
+	vm := newSamplerTestVM(t, spec, &currentCgroupID)
+
+	noopFD, err := vm.LoadProgram("test/open_noop_tail_call")
+	require.NoError(t, err)
+	drProgs, err := vm.LoadMap("dentry_resolver_kprobe_or_fentry_progs")
+	require.NoError(t, err)
+	updated, err := drProgs.Update(uint32(1), noopFD, baloum.BPF_ANY)
+	require.NoError(t, err)
+	require.True(t, updated)
+
+	var ctx baloum.StdContext
+	code, err := vm.RunProgram(&ctx, "test/open_hooks_overwrite_and_atomic_open")
+	require.NoError(t, err)
+	require.Equal(t, int64(1), code)
 }
