@@ -222,7 +222,7 @@ func TestPagerCommand(t *testing.T) {
 	result, err := ExecuteCommand(t.Context(), conn, cmd)
 	require.NoError(t, err)
 	assert.Empty(t, result.Error)
-	assert.Equal(t, strings.TrimRight(config, "\n"), result.Output)
+	assert.Equal(t, config, result.Output)
 	assert.Equal(t, []string{"terminal pager 0", "more system:running-config", "exit"}, srv.Received())
 }
 
@@ -246,7 +246,7 @@ func TestPagerCommand_SetupAppliesToMainCommand(t *testing.T) {
 
 	result, err := ExecuteCommand(t.Context(), conn, cmd)
 	require.NoError(t, err)
-	assert.Equal(t, strings.TrimRight(config, "\n"), result.Output)
+	assert.Equal(t, config, result.Output)
 	assert.NotContains(t, result.Output, "<--- More --->")
 	assert.NotContains(t, result.Output, "logged in", "banner must not land in the config")
 	assert.NotContains(t, result.Output, "terminal pager 0", "setup echo must not land in the config")
@@ -337,7 +337,7 @@ func TestPagerCommand_ReconnectRerunsSetup(t *testing.T) {
 
 	result, err := ExecuteCommand(t.Context(), &SSHConnection{client: r, ipAddress: srv.Host(), prof: asaProfile}, cmd)
 	require.NoError(t, err)
-	assert.Equal(t, "from-srv2", result.Output)
+	assert.Equal(t, "from-srv2\n", result.Output)
 	assert.Equal(t, []string{"terminal pager 0", "more system:running-config", "exit"}, srv.Received())
 }
 
@@ -361,7 +361,7 @@ func TestPagerCommand_EagerEcho(t *testing.T) {
 
 	result, err := ExecuteCommand(t.Context(), conn, cmd)
 	require.NoError(t, err)
-	assert.Equal(t, strings.TrimRight(config, "\n"), result.Output)
+	assert.Equal(t, config, result.Output)
 	assert.NotContains(t, result.Output, "exit", "the session-end echo must not reach the capture")
 	assert.Equal(t, []string{"terminal pager 0", "more system:running-config", "exit"}, srv.Received())
 }
@@ -445,7 +445,7 @@ func TestPagerCommand_ShellClosesBeforePrompt(t *testing.T) {
 	result, err := ExecuteCommand(t.Context(), conn, cmd)
 	assert.ErrorContains(t, err, `no cisco-asa prompt after "more system:running-config", output may be incomplete`)
 	require.NotNil(t, result)
-	assert.Equal(t, "ASA Version 9.24(1)\nhostname FW01", result.Output)
+	assert.Equal(t, "ASA Version 9.24(1)\nhostname FW01\n", result.Output)
 }
 
 var panOSProfile = &profile.NCMProfile{Name: profile.ProfilePanOS}
@@ -477,7 +477,7 @@ func TestPanOSCommand(t *testing.T) {
 
 			result, err := ExecuteCommand(t.Context(), conn, cmd)
 			require.NoError(t, err)
-			assert.Equal(t, strings.TrimRight(config, "\n"), result.Output)
+			assert.Equal(t, config, result.Output)
 			assert.Equal(t, []string{"set cli pager off", "show config running", "exit"}, srv.Received())
 		})
 	}
@@ -507,7 +507,7 @@ func TestPanOSProfile_VerifyAndRunning(t *testing.T) {
 	require.NoError(t, conn.Verify(t.Context()))
 	result, err := conn.RetrieveRunningConfig(t.Context())
 	require.NoError(t, err)
-	assert.Equal(t, "config {\n}", result.Output)
+	assert.Equal(t, "config {\n}\n", result.Output)
 	assert.Contains(t, srv.Received(), "show config running")
 }
 

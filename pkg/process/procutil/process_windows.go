@@ -567,12 +567,9 @@ func fillProcessDetails(pid int32, proc *Process) error {
 		}
 
 		if processCmdParams != nil {
-			proc.Cmdline = ParseCmdLineArgs(processCmdParams.CmdLine)
+			proc.Cmdline = parseProcessCmdLine(pid, processCmdParams.ImagePath, processCmdParams.CmdLine)
 			proc.Exe = processCmdParams.ImagePath
 			proc.Comm = getFileDescriptionCached(processCmdParams.ImagePath)
-			if len(processCmdParams.CmdLine) > 0 && len(proc.Cmdline) == 0 {
-				log.Warnf("Failed to parse the cmdline:%s for pid:%d", processCmdParams.CmdLine, pid)
-			}
 		}
 	}
 
@@ -640,8 +637,33 @@ func GetUsernameForProcess(h windows.Handle) (name string, err error) {
 	return domain + "\\" + user, err
 }
 
-// ParseCmdLineArgs parses command line arguments to a slice
-func ParseCmdLineArgs(cmdline string) (res []string) {
+// ParseCmdLineArgs parses command line arguments to a slice.
+// The command line is never logged because it may contain credentials that the
+// log scrubber cannot recognize.
+func ParseCmdLineArgs(cmdline string) []string {
+	res, ok := parseCmdLineArgs(cmdline)
+	if !ok {
+		log.Warnf("unexpected quotes in command line, kept the first %d argument(s) (command line not logged: may contain secrets)", len(res))
+	}
+	return res
+}
+
+// parseProcessCmdLine reports parsing problems with the PID and executable only,
+// never the command line.
+func parseProcessCmdLine(pid int32, exe, cmdline string) []string {
+	res, ok := parseCmdLineArgs(cmdline)
+	switch {
+	case !ok:
+		log.Warnf("unexpected quotes in the command line of pid:%d exe:%s, kept the first %d argument(s) (command line not logged: may contain secrets)", pid, exe, len(res))
+	case len(cmdline) > 0 && len(res) == 0:
+		log.Warnf("failed to parse the command line of pid:%d exe:%s (command line not logged: may contain secrets)", pid, exe)
+	}
+	return res
+}
+
+// parseCmdLineArgs splits a Windows command line without logging. It returns the
+// arguments parsed so far and ok=false if a chunk contained unexpected quotes.
+func parseCmdLineArgs(cmdline string) (res []string, ok bool) {
 	blocks := strings.Split(cmdline, " ")
 	findCloseQuote := false
 	donestring := false
@@ -670,8 +692,7 @@ func ParseCmdLineArgs(cmdline string) (res []string) {
 			stringInProgress.WriteString(b)
 			donestring = true
 		} else {
-			log.Warnf("unexpected quotes in string, giving up (%v)", cmdline)
-			return res
+			return res, false
 		}
 
 		if donestring {
@@ -682,5 +703,5 @@ func ParseCmdLineArgs(cmdline string) (res []string) {
 		}
 	}
 
-	return res
+	return res, true
 }

@@ -54,6 +54,7 @@ go_library(
         "//pkg/privateactionrunner/bundles/kubernetes/discovery",
         "//pkg/privateactionrunner/bundles/kubernetes/kubeactions",
         "//pkg/privateactionrunner/bundles/kubernetes/networking",
+        "//pkg/privateactionrunner/bundles/kubernetes/rbac",
         "//pkg/privateactionrunner/bundles/kubernetes/watermarkpodautoscaler",
         "//pkg/privateactionrunner/bundles/mongodb",
         "//pkg/privateactionrunner/bundles/remoteaction",
@@ -82,6 +83,7 @@ dd_agent_go_test(
         "kubelet",
     ]],
     deps = [
+        "//pkg/config/remote/client/mock",
         "//pkg/privateactionrunner/adapters/config",
         "//pkg/privateactionrunner/types",
         "//pkg/remoteconfig/state",
