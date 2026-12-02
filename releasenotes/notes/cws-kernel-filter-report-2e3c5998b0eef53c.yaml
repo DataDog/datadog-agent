@@ -10,10 +10,9 @@ enhancements:
   - |
     CWS: ``system-probe runtime policy check`` now describes the in-kernel
     filtering of each event type: why it is in accept or deny mode
-    (``mode_reason``), all the rules without approvers, and in deny mode the
-    kernel filters it pushes (``kfilters``) with the rules they come from and
-    the test the kernel applies. It also prints the state of the policies and
-    rules (``policies``), with the event type and approvers of each rule, and
-    exits with an error when the kernel filters can't be reported. Every event
+    (``mode_reason``), all the rules without approvers, and the kernel test
+    and the weight of each approver. It also prints the state of the policies
+    and rules (``policies``), with the event type and approvers of each rule,
+    and exits with an error when the approvers can't be reported. Every event
     type is listed, and the ``type`` of the approvers is replaced by their
     kernel ``test``.

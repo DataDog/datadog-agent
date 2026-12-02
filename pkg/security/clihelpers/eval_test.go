@@ -239,13 +239,6 @@ func TestCheckPoliciesLocal(t *testing.T) {
 			Mode       string                   `json:"mode"`
 			ModeReason string                   `json:"mode_reason"`
 			Approvers  map[string][]filterValue `json:"approvers"`
-			KFilters   []struct {
-				Table   string `json:"table"`
-				Sources []struct {
-					RuleID string `json:"rule_id"`
-					Test   test   `json:"test"`
-				} `json:"sources"`
-			} `json:"kfilters"`
 		} `json:"approvers"`
 		Policies []struct {
 			Name  string `json:"name"`
@@ -263,13 +256,7 @@ func TestCheckPoliciesLocal(t *testing.T) {
 	assert.Equal(t, "deny", open.Mode)
 	assert.Equal(t, "approvers", open.ModeReason)
 	assert.Contains(t, open.Approvers, "open.file.path")
-	tables := make(map[string][]string)
-	for _, kfilter := range open.KFilters {
-		for _, source := range kfilter.Sources {
-			tables[kfilter.Table] = append(tables[kfilter.Table], source.RuleID)
-		}
-	}
-	assert.Equal(t, map[string][]string{"basename_approvers": {"open_passwd"}, "open_flags_approvers": {"open_creat"}}, tables)
+	assert.Contains(t, open.Approvers, "open.flags")
 
 	exec := report.Approvers["exec"]
 	assert.Equal(t, "accept", exec.Mode)
