@@ -193,8 +193,11 @@ Use `agentparams` to configure the agent on provisioned infrastructure:
 
 The Agent version defaults to the latest nightly. `agentparams.NewParams` overrides that default
 from the config, in increasing precedence: `E2E_PIPELINE_ID`, `ddagent:localPackage`
-(`--local-package`), `ddagent:version`. Explicit options (`WithPipeline`, `WithVersion`,
-`WithLatest`, `WithLocalPackage`) are applied after the defaults and override all of them. A local
+(`--local-package`), `ddagent:version`. Explicit options are applied after the defaults, but only
+change the fields they set: `WithVersion` replaces the whole version, `WithPipeline` sets only the
+pipeline, and `WithLatest` only the stable channel (keeping a `PipelineID` from the config). Both
+leave a `LocalPath` from the config in place, and `HostAgent` installs a local package whenever
+`LocalPath` is set. A local
 package goes through `HostAgent.directInstallInstallation`, which copies the file to the host and
 installs it with the package manager, skipping the install script. `GetPackagePath` picks it by
 extension, architecture and FIPS flavor.

@@ -249,8 +249,11 @@ local package decides what gets installed.
 3. The log has `Using pipeline <id>` or `Auto-detected pipeline <id> for commit <sha>`: that pipeline.
 4. Otherwise: the latest nightly.
 
-A version or pipeline the suite sets in code (`agentparams.WithVersion`, `WithPipeline`) overrides all
-four; read the suite if it might. If the run failed before installing anything, write `not installed`.
+Options in the suite's code change this. `agentparams.WithVersion` replaces all four.
+`WithPipeline(<id>)` replaces rules 3 and 4 with that pipeline, and `WithLatest` replaces rule 4 with
+the latest stable release, but neither overrides a local package: rule 2 still applies.
+Read the suite if it might set one. If the run failed before installing anything, write
+`not installed`.
 
 For a `SETUP FAILURE`, take the symptom to `references/troubleshooting.md` rather than reporting raw
 stderr, and report the cause and its remedy, for example:

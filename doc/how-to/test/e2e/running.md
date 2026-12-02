@@ -137,7 +137,7 @@ It is ignored, or can't apply, in these cases:
 |---|---|---|
 | Install script, upgrade and step-by-step tests (`tests/agent-platform/tests/`) | They provision the VM without an Agent and install it themselves, from the pipeline's repository | A CI pipeline (`--pipeline-id`) |
 | Installer and Fleet tests (`tests/installer/`, `tests/fleet/`) | They install packages through the installer, from the pipeline's OCI artifacts | A CI pipeline |
-| Suites that pin a version in code (`agentparams.WithPipeline`, `WithVersion`, `WithLatest`) | The code option overrides the default version | Remove the option locally, or use a pipeline |
+| Suites that pin a version in code with `agentparams.WithVersion` | It replaces the local package. `WithPipeline` and `WithLatest` don't, so suites with those still install the local package | Remove the option locally, or use a pipeline |
 | Docker, Kubernetes and ECS suites | They run the Agent image, not a package | `--agent-image` (see [below](#test-with-local-agent-image)) |
 | `ddagent:version` set in the config | It takes precedence over `--local-package` | Unset it |
 | Suites that require `E2E_PIPELINE_ID` (e.g. `tests/fips-compliance/`) | They pull pipeline-built images and fail fast without one | A CI pipeline, or run the job in the PR's pipeline |

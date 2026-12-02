@@ -18,7 +18,8 @@ Read the suite's provisioner call before building anything.
   `ProvisionerNoFakeIntake`, …) that leaves the Agent version at its default.
 - **Can't**: `ec2.WithoutAgent()` / `ProvisionerNoAgent*` (the suite installs the Agent itself:
   install-script, upgrade, step-by-step, installer and fleet suites); an explicit
-  `agentparams.WithPipeline`, `WithVersion` or `WithLatest`; container suites, which need
+  `agentparams.WithVersion`, which replaces the local package (`WithPipeline` and `WithLatest`
+  don't, so those suites can use one); container suites, which need
   `--agent-image`. For those, say so and offer a pipeline run (`--pipeline-id`) instead. Don't
   build a package the run won't install.
 
@@ -48,6 +49,7 @@ bash -c "$STAGE"                  # on a workspace or a Linux host
 Wrap the whole sequence in one `bash -c`: a `run_prefix` only wraps the command right after it, so
 the rest of a `&&` chain would run on the host, against a `bazel-bin` that points into the container.
 Use `:rpm` instead of `:debian` for an RPM-based host, and copy the `.rpm` that `bazel build` reports.
+On a SUSE host, the framework looks in `<dir>/suse/pkg/`, so stage it in `bin/e2e-pkg/suse/pkg/`.
 
 Then run the test with `--local-package=bin/e2e-pkg` and a blank pipeline ID, so the run doesn't also
 pick up a pipeline's artifacts. On the dev env path, put the variable after the `run_prefix`, which
