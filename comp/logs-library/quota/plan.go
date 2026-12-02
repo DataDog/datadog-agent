@@ -40,6 +40,8 @@ type exprPlan struct {
 	i     int
 	known uint16
 	check uint16
+	// need is the part of check the expression requires; matchExpr tests it first.
+	need uint16
 }
 
 func newPlan(rs *ruleSet, snap *message.TagSnapshot, f sources.TagFilter, local bool) *plan {
@@ -95,19 +97,26 @@ func newPlan(rs *ruleSet, snap *message.TagSnapshot, f sources.TagFilter, local 
 		if i >= p.full {
 			break
 		}
+		x := rs.quotas[i].expr
 		ep := exprPlan{i: i}
-		for b, l := range rs.quotas[i].expr.leaves {
+		var dropped uint16
+		for b, l := range x.leaves {
 			bit := uint16(1) << b
 			switch {
 			case local && rs.local.hostMask[i]&bit != 0:
 				ep.known |= bit
 			case !retainedTag(f, l):
+				dropped |= bit
 			case hasKey(have, l):
 				ep.known |= bit
 			default:
 				ep.check |= bit
 			}
 		}
+		if dropped&x.required != 0 {
+			continue
+		}
+		ep.need = ep.check & x.required
 		p.exprs = append(p.exprs, ep)
 	}
 	return p
@@ -120,13 +129,19 @@ func hasKey(m map[string]struct{}, k string) bool {
 
 // matchExpr returns the first expression quota before best that the snapshot plus msgTags, service and source match, or best.
 func (p *plan) matchExpr(best int, msgTags []string, service, source string) int {
+next:
 	for _, ep := range p.exprs {
 		if ep.i >= best {
 			break
 		}
 		x := p.rs.quotas[ep.i].expr
-		mask := ep.known
-		for c := ep.check; c != 0; c &= c - 1 {
+		for c := ep.need; c != 0; c &= c - 1 {
+			if !msgHas(msgTags, service, source, x.leaves[bits.TrailingZeros16(c)]) {
+				continue next
+			}
+		}
+		mask := ep.known | ep.need
+		for c := ep.check &^ ep.need; c != 0; c &= c - 1 {
 			b := bits.TrailingZeros16(c)
 			if l := x.leaves[b]; msgHas(msgTags, service, source, l) {
 				mask |= 1 << b

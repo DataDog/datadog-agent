@@ -423,6 +423,11 @@ func BenchmarkCheckExpression(b *testing.B) {
 		}
 		cases = append(cases, benchCase{fmt.Sprintf("expr=%d+plain=26", n), append(qs, plain...)})
 	}
+	scase := make([][]string, 22)
+	for i := range scase {
+		scase[i] = []string{fmt.Sprintf("scase:s%02d AND (team:x OR stream:stderr) AND NOT env:dev", i)}
+	}
+	cases = append(cases, benchCase{"scase=22/miss", scase})
 	for _, c := range cases {
 		e := NewEnforcer()
 		if len(c.quotas) > 0 {
@@ -442,5 +447,42 @@ func BenchmarkCheckExpression(b *testing.B) {
 				e.Check(linear)
 			}
 		})
+	}
+}
+
+func TestRequiredLeaves(t *testing.T) {
+	for _, c := range []struct {
+		elements []string
+		want     []string
+	}{
+		{[]string{"scase:s07 AND (env:prod OR team:web)"}, []string{"scase:s07"}},
+		{[]string{"scase:s07 AND NOT env:dev"}, []string{"scase:s07"}},
+		{[]string{"env:prod", "team:a OR team:b"}, []string{"env:prod"}},
+		{[]string{"a:1 AND (b:2 AND c:3)"}, []string{"a:1", "b:2", "c:3"}},
+		{[]string{"Team:A"}, []string{"team:a"}},
+		{[]string{"env:prod OR team:web"}, nil},
+		{[]string{"NOT env:dev"}, nil},
+		{[]string{"NOT (env:dev AND team:a)"}, nil},
+	} {
+		x, err := compileExpr(c.elements)
+		require.NoError(t, err, c.elements)
+		var got []string
+		for i, l := range x.leaves {
+			if x.required&(1<<i) != 0 {
+				got = append(got, l)
+			}
+		}
+		assert.ElementsMatch(t, c.want, got, c.elements)
+	}
+}
+
+func TestPlanSkipsExpressionWithFilteredRequiredLeaf(t *testing.T) {
+	rs := ruleSetOf(t, []string{"team:a AND (env:x OR app:y)"})
+	for exclude, want := range map[string]int{"team:*": 0, "env:*": 1} {
+		src := newSnapshotSource(nil, nil, "")
+		setFilter(t, src.source, nil, []string{exclude})
+		snap, _, _, _ := src.msg(nil, nil).Origin.TagSnapshot()
+		f, _ := src.source.TagFilter()
+		assert.Len(t, rs.planFor(snap, f, false).exprs, want, exclude)
 	}
 }
