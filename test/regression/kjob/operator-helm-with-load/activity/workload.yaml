@@ -1,4 +1,4 @@
-# 1,000 simulated Pods on the KWOK fake Node. The spec is the same as in the SMP operator-workloadmeta fixture.
+# 1,000 simulated Pods on the KWOK fake Node. The Pod template is the same as in the SMP operator-workloadmeta fixture.
 apiVersion: apps/v1
 kind: Deployment
 metadata:

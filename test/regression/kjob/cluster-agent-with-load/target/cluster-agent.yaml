@@ -7,8 +7,11 @@ metadata:
   name: datadog-cluster-agent
 rules:
   - apiGroups: [""]
-    resources: [pods, nodes, namespaces, endpoints, componentstatuses, events]
+    resources: [pods, nodes, namespaces, endpoints, events]
     verbs: [get, list, watch]
+  - apiGroups: [""]
+    resources: [componentstatuses]
+    verbs: [list]
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRoleBinding
@@ -67,7 +70,7 @@ spec:
               value: "00000000000000000000000000000000"
             - name: DD_DD_URL
               value: "{{blackhole.intake}}"
-            # The Cluster Agent does not start without leader election. The kubernetes_apiserver check runs only on the leader.
+            # The kubernetes_apiserver check and event collection run only on the leader.
             - name: DD_LEADER_ELECTION
               value: "true"
             - name: DD_COLLECT_KUBERNETES_EVENTS

@@ -8,7 +8,8 @@ spec:
       apiKey: "00000000000000000000000000000000"
     endpoint:
       url: "{{blackhole.intake}}"
-    # Send each product to a blackhole, or turn off its calls to Datadog.
+    # Send the payloads of the Agents to a blackhole, or turn off their calls to Datadog.
+    # APM sends nothing, because the case sends no traces. Orchestrator Explorer is inactive, because the case sets no cluster name.
     env:
       - name: DD_AGENT_TELEMETRY_ENABLED
         value: "false"
