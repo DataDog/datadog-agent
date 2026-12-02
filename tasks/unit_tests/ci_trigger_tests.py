@@ -869,6 +869,12 @@ class TestGroups(unittest.TestCase):
             Groups.parse("groups:\n  a: {job: [x]}\n")
         with self.assertRaisesRegex(SelectionError, "top-level `groups`"):
             Groups.parse("- a\n")
+        with self.assertRaisesRegex(SelectionError, "must be a list of strings"):
+            Groups.parse("groups:\n  a: {jobs: 'new-e2e-windows*'}\n")
+        with self.assertRaisesRegex(SelectionError, "must be a list of strings"):
+            Groups.parse("groups:\n  a: {jobs: [new-e2e-x, 3]}\n")
+        with self.assertRaisesRegex(SelectionError, "not valid YAML"):
+            Groups.parse("groups:\n  a: [unclosed\n")
 
     def test_repository_groups(self):
         """Every group of test-groups.yaml resolves to test jobs, and every pattern still matches one."""

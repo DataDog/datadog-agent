@@ -65,7 +65,10 @@ class Groups:
 
     @classmethod
     def parse(cls, text: str) -> Groups:
-        data = yaml.safe_load(text) or {}
+        try:
+            data = yaml.safe_load(text) or {}
+        except yaml.YAMLError as e:
+            raise SelectionError(f"{GROUPS_PATH} is not valid YAML: {e}") from e
         raw = data.get("groups") if isinstance(data, dict) else None
         if not isinstance(raw, dict):
             raise SelectionError(f"{GROUPS_PATH}: expected a top-level `groups` mapping")
@@ -79,9 +82,9 @@ class Groups:
             groups[name] = Group(
                 name=name,
                 description=str(value.get("description", "")),
-                jobs=tuple(value.get("jobs") or ()),
-                exclude=tuple(value.get("exclude") or ()),
-                groups=tuple(value.get("groups") or ()),
+                jobs=_strings(name, value, "jobs"),
+                exclude=_strings(name, value, "exclude"),
+                groups=_strings(name, value, "groups"),
             )
         return cls(groups)
 
@@ -102,6 +105,16 @@ class Groups:
         for child in group.groups:
             jobs |= self.resolve(child, test_jobs, (*stack, name))
         return jobs
+
+
+def _strings(group: str, value: dict, key: str) -> tuple[str, ...]:
+    """A list of strings; a scalar would otherwise be read character by character (`*` matches every job)."""
+    items = value.get(key)
+    if items is None:
+        return ()
+    if not isinstance(items, list) or not all(isinstance(item, str) for item in items):
+        raise SelectionError(f"{GROUPS_PATH}: `{key}` of group {group!r} must be a list of strings")
+    return tuple(items)
 
 
 def group_selector(name: str, groups: Groups, config: GitlabConfig) -> Selector:
