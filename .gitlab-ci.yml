@@ -806,9 +806,7 @@ workflow:
 
 .on_all_install_script_tests:
   - !reference [.except_e2e_disabled]
-  - <<: *if_e2e_pr_disabled
-    when: manual
-    allow_failure: true
+  - !reference [.on_e2e_pr_manual]
   - <<: *if_installer_tests
   - <<: *on_build_changes
   - changes:
@@ -835,9 +833,7 @@ workflow:
       paths:
         - test/new-e2e/tests/agent-platform/tests/install_script*
         - test/e2e-framework/**/*
-  - <<: *if_e2e_pr_disabled
-    when: manual
-    allow_failure: true
+  - !reference [.on_e2e_pr_manual]
   - <<: *if_installer_tests
   - <<: *on_build_changes
 
@@ -847,9 +843,7 @@ workflow:
       paths:
         - test/new-e2e/tests/agent-platform/tests/ddot*
         - test/e2e-framework/**/*
-  - <<: *if_e2e_pr_disabled
-    when: manual
-    allow_failure: true
+  - !reference [.on_e2e_pr_manual]
   - <<: *if_installer_tests
   - <<: *on_build_changes
   - changes:
@@ -862,9 +856,7 @@ workflow:
       paths:
         - test/new-e2e/tests/agent-platform/tests/step_by_step*
         - test/e2e-framework/**/*
-  - <<: *if_e2e_pr_disabled
-    when: manual
-    allow_failure: true
+  - !reference [.on_e2e_pr_manual]
   - <<: *if_installer_tests
   - <<: *on_build_changes
 
@@ -874,9 +866,7 @@ workflow:
       paths:
         - test/new-e2e/tests/agent-platform/tests/upgrade*
         - test/e2e-framework/**/*
-  - <<: *if_e2e_pr_disabled
-    when: manual
-    allow_failure: true
+  - !reference [.on_e2e_pr_manual]
   - <<: *if_installer_tests
   - <<: *on_build_changes
 
@@ -886,9 +876,7 @@ workflow:
       paths:
         - test/new-e2e/tests/agent-platform/tests/persisting_integrations*
         - test/e2e-framework/**/*
-  - <<: *if_e2e_pr_disabled
-    when: manual
-    allow_failure: true
+  - !reference [.on_e2e_pr_manual]
   - <<: *if_installer_tests
   - <<: *on_build_changes
 
@@ -898,9 +886,7 @@ workflow:
       paths:
         - test/new-e2e/tests/agent-platform/tests/rpm*
         - test/e2e-framework/**/*
-  - <<: *if_e2e_pr_disabled
-    when: manual
-    allow_failure: true
+  - !reference [.on_e2e_pr_manual]
   - <<: *if_installer_tests
   - <<: *on_build_changes
 
@@ -910,9 +896,7 @@ workflow:
       paths:
         - test/new-e2e/tests/agent-platform/tests/package_signing*
         - test/e2e-framework/**/*
-  - <<: *if_e2e_pr_disabled
-    when: manual
-    allow_failure: true
+  - !reference [.on_e2e_pr_manual]
   - <<: *if_installer_tests
   - <<: *on_build_changes
 
@@ -1074,10 +1058,9 @@ workflow:
     when: never
   - !reference [.except_light_pipeline]
 
-# RUN_E2E_TESTS=off must always disable the tests, but some jobs ignored it on deploy/rc pipelines. To leave
-# today's behavior untouched, those jobs only honor it when DISABLE_PRE_MERGE_TESTS_AGENT is "true".
-.except_e2e_off_if_pre_merge_disabled:
-  - if: $DISABLE_PRE_MERGE_TESTS_AGENT == "true" && $RUN_E2E_TESTS == "off"
+# Never run when E2E is explicitly disabled (RUN_E2E_TESTS=off).
+.except_disable_e2e_tests:
+  - <<: *if_disable_e2e_tests
     when: never
 
 # Changes to the test infrastructure (fakeintake, e2e framework) always run the E2E tests, even with
@@ -1106,37 +1089,8 @@ workflow:
       compare_to: $COMPARE_TO_BRANCH
     when: on_success
 
-# Light pipelines never run E2E. Same condition as .except_light_pipeline, but only when
-# DISABLE_PRE_MERGE_TESTS_AGENT is "true": for the rules that only exist with that option and that are written
-# before a job's .except_light_pipeline could apply to them.
-.except_e2e_light_if_pre_merge_disabled:
-  - if: $DISABLE_PRE_MERGE_TESTS_AGENT == "true" && ($CI_COMMIT_BRANCH =~ /^mq-working-branch-/ || ($GIT_BASE_BRANCH != null && $GIT_BASE_BRANCH != "main" && $GIT_BASE_BRANCH !~ /^[67]\.[0-9]+\.x$/))
-    when: never
-
-# For E2E jobs that normally run on every PR and have no paths of their own: same as .on_e2e_infra_changes, but
-# only when DISABLE_PRE_MERGE_TESTS_AGENT is "true", so that nothing changes while it is not.
-.on_e2e_infra_changes_if_pre_merge_disabled:
-  - if: $DISABLE_PRE_MERGE_TESTS_AGENT == "true" && $COMPARE_TO_BRANCH == "main"
-    changes:
-      <<: *fakeintake_server_paths
-      compare_to: $COMPARE_TO_BRANCH
-    variables:
-      E2E_FAKEINTAKE_IMAGE_OVERRIDE: "public.ecr.aws/datadog/fakeintake:v$CI_COMMIT_SHORT_SHA"
-    when: on_success
-  - if: $DISABLE_PRE_MERGE_TESTS_AGENT == "true"
-    changes:
-      <<: *fakeintake_paths
-      compare_to: $COMPARE_TO_BRANCH
-    when: on_success
-  - if: $DISABLE_PRE_MERGE_TESTS_AGENT == "true"
-    changes:
-      paths:
-        - test/e2e-framework/**/*
-      compare_to: $COMPARE_TO_BRANCH
-    when: on_success
-
 # Manual on PRs when DISABLE_PRE_MERGE_TESTS_AGENT is "true" (a no-op otherwise).
-# Reference it after .on_e2e_infra_changes_if_pre_merge_disabled and the job's own test-definition paths.
+# Reference it after .on_e2e_infra_changes and the job's own test-definition paths.
 .on_e2e_pr_manual:
   - <<: *if_e2e_pr_disabled
     when: manual
@@ -1147,9 +1101,7 @@ workflow:
 .on_e2e_default: # This rule is used as a base for all new-e2e rules
   - !reference [.except_e2e_disabled]
   - !reference [.on_e2e_infra_changes]
-  - <<: *if_e2e_pr_disabled
-    when: manual
-    allow_failure: true
+  - !reference [.on_e2e_pr_manual]
   - <<: *if_run_all_e2e_tests
     when: on_success
   - <<: *if_main_branch
