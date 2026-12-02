@@ -13,6 +13,7 @@ import (
 
 	"github.com/DataDog/datadog-agent/comp/core/autodiscovery/integration"
 	"github.com/DataDog/datadog-agent/comp/core/autodiscovery/scheduler"
+	workloadfilter "github.com/DataDog/datadog-agent/comp/core/workloadfilter/def"
 	"github.com/DataDog/datadog-agent/pkg/util/log"
 	"github.com/benbjohnson/clock"
 )
@@ -756,4 +757,9 @@ func (s *adScheduler) Stop() {
 		s.mu.Unlock()
 		s.workerDone.Wait()
 	})
+}
+
+// ExclusionScopes implements scheduler.Scheduler#ExclusionScopes.
+func (s *adScheduler) ExclusionScopes() []workloadfilter.Scope {
+	return nil
 }

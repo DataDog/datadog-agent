@@ -27,6 +27,7 @@ go_library(
         "//comp/core/config",
         "//comp/core/configfilesdiscovery/def",
         "//comp/core/hostname",
+        "//comp/core/workloadfilter/def",
         "//comp/core/workloadmeta/def",
         "//comp/def",
         "//comp/forwarder/eventplatform/def",
