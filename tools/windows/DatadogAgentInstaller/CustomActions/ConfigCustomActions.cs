@@ -38,6 +38,8 @@ namespace Datadog.CustomActions
 
         internal static ActionResult ReadConfig(ISession session)
         {
+            // Derive the source from this import, not from a caller-supplied MSI property.
+            session["APIKEY_FROM_CONFIG"] = "";
             session[PrerequisitesCustomActions.ConfigRootUntrustedProperty] = "True";
             session["DATADOGYAMLEXISTS"] = "no";
 

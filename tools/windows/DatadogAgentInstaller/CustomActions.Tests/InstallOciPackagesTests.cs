@@ -21,12 +21,16 @@ namespace CustomActions.Tests
             TestDirectory.PrepareRollbackStore();
             var session = new Mock<ISession>();
             session.Setup(s => s.Components).Throws<InvalidOperationException>();
-            session.Setup(s => s.CustomActionData).Returns(new CustomActionData(customActionData));
+            // Keep these properties after APIKEY to verify its semicolon does not corrupt them.
+            session.Setup(s => s.CustomActionData).Returns(new CustomActionData(
+                customActionData + ";SITE=datadoghq.eu;DD_ENV=msi-upgrade-test"));
 
             var environment = new InstallOciPackages(session.Object).InstallerEnvironmentVariables();
 
             // An empty value also prevents inheriting DD_API_KEY from the MSI process.
             environment.Should().Contain("DD_API_KEY", expected);
+            environment.Should().Contain("DD_SITE", "datadoghq.eu");
+            environment.Should().Contain("DD_ENV", "msi-upgrade-test");
         }
     }
 }
