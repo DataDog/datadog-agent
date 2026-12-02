@@ -32,8 +32,8 @@ const (
 
 	// General config
 	TaskConcurrency               = "private_action_runner.task_concurrency"
+	MaxTaskTimeoutSeconds         = "private_action_runner.max_task_timeout_seconds"
 	TaskTimeoutSeconds            = "private_action_runner.task_timeout_seconds"
-	DefaultActionTimeoutSeconds   = "private_action_runner.default_action_timeout_seconds"
 	IdleTimeoutSeconds            = "private_action_runner.idle_timeout_seconds"
 	ActionsAllowlist              = "private_action_runner.actions_allowlist"
 	DefaultActionsEnabled         = "private_action_runner.default_actions_enabled"

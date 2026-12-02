@@ -146,13 +146,13 @@ func (e *WorkflowTaskExecutor) RunPrepared(
 	if err != nil {
 		return nil, err
 	}
-	timeoutSeconds := e.config.DefaultActionTimeoutSeconds
-	if action, ok := action.(types.ActionWithCustomTimeout); ok {
+	timeoutSeconds := e.config.TaskTimeoutSeconds
+	if action, ok := action.(types.WithCustomTimeout); ok {
 		if actionTimeout := action.CustomTimeoutSeconds(); actionTimeout > 0 {
 			timeoutSeconds = actionTimeout
 		}
 	}
-	if ceiling := e.config.TaskTimeoutSeconds; ceiling == nil || *ceiling <= 0 {
+	if ceiling := e.config.MaxTaskTimeoutSeconds; ceiling == nil || *ceiling <= 0 {
 		timeoutSeconds = 0
 	} else if timeoutSeconds <= 0 || *ceiling < timeoutSeconds {
 		timeoutSeconds = *ceiling

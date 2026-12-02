@@ -82,20 +82,20 @@ properties:
   task_timeout_seconds:
     node_type: setting
     type: integer
-    default: 600
-    visibility: public
-    description: |-
-      Maximum action execution timeout in seconds. Zero or negative values
-      disable the timeout.
-  default_action_timeout_seconds:
-    node_type: setting
-    type: integer
     default: 60
     minimum: 1
     visibility: public
     description: |-
       Default execution timeout in seconds for actions without a custom timeout.
-      Applies only when task_timeout_seconds is positive and is capped by that limit.
+      Applies only when max_task_timeout_seconds is positive and is capped by that limit.
+  max_task_timeout_seconds:
+    node_type: setting
+    type: integer
+    default: 600
+    visibility: public
+    description: |-
+      Maximum action execution timeout in seconds. Zero or negative values
+      disable the timeout.
   actions_allowlist:
     node_type: setting
     type: array

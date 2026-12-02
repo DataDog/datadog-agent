@@ -230,20 +230,20 @@ func TestFromDDConfigActionTimeouts(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			mockConfig := configmock.New(t)
 			if tc.defaultTimeout != nil {
-				mockConfig.SetInTest(par.DefaultActionTimeoutSeconds, *tc.defaultTimeout)
+				mockConfig.SetInTest(par.TaskTimeoutSeconds, *tc.defaultTimeout)
 			}
 			if tc.ceiling != nil {
-				mockConfig.SetInTest(par.TaskTimeoutSeconds, *tc.ceiling)
+				mockConfig.SetInTest(par.MaxTaskTimeoutSeconds, *tc.ceiling)
 			}
 			cfg, err := FromDDConfig(mockConfig, nil)
 			if tc.wantError {
-				require.ErrorContains(t, err, par.DefaultActionTimeoutSeconds+" must be positive")
+				require.ErrorContains(t, err, par.TaskTimeoutSeconds+" must be positive")
 				return
 			}
 			require.NoError(t, err)
-			require.Equal(t, tc.wantDefault, cfg.DefaultActionTimeoutSeconds)
-			require.NotNil(t, cfg.TaskTimeoutSeconds)
-			require.Equal(t, tc.wantCeiling, *cfg.TaskTimeoutSeconds)
+			require.Equal(t, tc.wantDefault, cfg.TaskTimeoutSeconds)
+			require.NotNil(t, cfg.MaxTaskTimeoutSeconds)
+			require.Equal(t, tc.wantCeiling, *cfg.MaxTaskTimeoutSeconds)
 		})
 	}
 }

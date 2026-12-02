@@ -575,10 +575,10 @@ func TestWorkflowTaskExecutorRunPreparedUsesDefaultTimeoutCappedByConfig(t *test
 					bundleID: &fakeBundle{action: action},
 				}},
 				config: &config.Config{
-					ActionsAllowlist:            map[string]sets.Set[string]{bundleID: sets.New(actionName)},
-					MetricsClient:               &statsd.NoOpClient{},
-					TaskTimeoutSeconds:          tc.configTimeout,
-					DefaultActionTimeoutSeconds: tc.defaultTimeout,
+					ActionsAllowlist:      map[string]sets.Set[string]{bundleID: sets.New(actionName)},
+					MetricsClient:         &statsd.NoOpClient{},
+					MaxTaskTimeoutSeconds: tc.configTimeout,
+					TaskTimeoutSeconds:    tc.defaultTimeout,
 				},
 			}
 			task := newWorkflowTask("task-id", bundleID, actionName, "job-id")
@@ -643,10 +643,10 @@ func TestWorkflowTaskExecutorConnectivityCheckTimeout(t *testing.T) {
 						bundleID: networkdevices.NewNetworkDevices(encryptioncontext.NewStore(), timeoutIPCClient{}),
 					}},
 					config: &config.Config{
-						ActionsAllowlist:            map[string]sets.Set[string]{bundleID: sets.New("connectivityCheck")},
-						MetricsClient:               &statsd.NoOpClient{},
-						DefaultActionTimeoutSeconds: 60,
-						TaskTimeoutSeconds:          tc.ceiling,
+						ActionsAllowlist:      map[string]sets.Set[string]{bundleID: sets.New("connectivityCheck")},
+						MetricsClient:         &statsd.NoOpClient{},
+						TaskTimeoutSeconds:    60,
+						MaxTaskTimeoutSeconds: tc.ceiling,
 					},
 				}
 				task := newWorkflowTask("task-id", bundleID, "connectivityCheck", "job-id")
