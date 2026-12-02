@@ -8,11 +8,13 @@ use crate::executor::{Dispatcher, Outcome};
 use crate::opms::{HealthCheck, HeartbeatResult, Opms, PublishResult, Task};
 use crate::procmgr::ExecutorLifecycle;
 use log::{debug, error, info, warn};
+use std::collections::HashMap;
 use std::future::Future;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 use tokio::sync::Semaphore;
+use tokio::task::JoinSet;
 
 /// `INTERNAL_ERROR` from the ActionPlatformErrorCode proto.
 const INTERNAL_ERROR: i32 = 1;
@@ -31,8 +33,12 @@ pub struct Params {
     pub publish_max_attempts: u32,
     pub publish_min_backoff: Duration,
     pub publish_max_backoff: Duration,
-    /// Must remain shorter than par-control's process-manager stop timeout.
+    /// How long in-flight actions may keep running after shutdown is requested.
+    /// `drain_timeout + publish_grace` must remain shorter than par-control's
+    /// process-manager stop timeout.
     pub drain_timeout: Duration,
+    /// How long to spend publishing failures for actions still running at the drain deadline.
+    pub publish_grace: Duration,
 }
 
 impl Params {
@@ -50,7 +56,8 @@ impl Params {
             publish_max_attempts: 3,
             publish_min_backoff: Duration::from_secs(1),
             publish_max_backoff: Duration::from_secs(5),
-            drain_timeout: Duration::from_secs(170),
+            drain_timeout: Duration::from_secs(60),
+            publish_grace: Duration::from_secs(5),
         }
     }
 }
@@ -70,6 +77,8 @@ pub struct Orchestrator<O, L, D> {
     dispatcher: Arc<D>,
     params: Params,
     inflight: Arc<AtomicUsize>,
+    /// Tasks whose action is still running, keyed by task ID.
+    running: Arc<Mutex<HashMap<String, Task>>>,
 }
 
 impl<O, L, D> Orchestrator<O, L, D>
@@ -85,6 +94,7 @@ where
             dispatcher,
             params,
             inflight: Arc::new(AtomicUsize::new(0)),
+            running: Arc::new(Mutex::new(HashMap::new())),
         }
     }
 
@@ -199,13 +209,27 @@ where
                     }
 
                     self.inflight.fetch_add(1, Ordering::SeqCst);
+                    lock_running(&self.running).insert(task.task_id.clone(), task.clone());
+                    let running = Arc::clone(&self.running);
                     let opms = Arc::clone(&self.opms);
                     let dispatcher = Arc::clone(&self.dispatcher);
                     let lifecycle = Arc::clone(&self.lifecycle);
                     let inflight = Arc::clone(&self.inflight);
                     let params = self.params.clone();
                     tokio::spawn(async move {
-                        let outcome = match dispatcher.run_action(task.raw.clone()).await {
+                        let result = dispatcher.run_action(task.raw.clone()).await;
+                        // Shutdown already published a failure for a task it took out of `running`.
+                        if lock_running(&running).remove(&task.task_id).is_none() {
+                            info!(
+                                "task {} finished after being reported as interrupted; dropping its result",
+                                task.task_id
+                            );
+                            stop_background_task(stop_hb, hb_done).await;
+                            inflight.fetch_sub(1, Ordering::SeqCst);
+                            drop(permit);
+                            return;
+                        }
+                        let outcome = match result {
                             Ok(o) => {
                                 match &o {
                                     Outcome::Success { .. } => {
@@ -281,10 +305,13 @@ where
             Ok(Ok(_drained)) if inflight > 0 => info!("all in-flight actions finished"),
             Ok(Ok(_drained)) => {}
             Ok(Err(_)) => error!("semaphore unexpectedly closed while draining"),
-            Err(_) => error!(
-                "graceful drain exceeded {:?}; forcing control-plane shutdown before procmgr's stop deadline",
-                self.params.drain_timeout
-            ),
+            Err(_) => {
+                error!(
+                    "graceful drain exceeded {:?}; forcing control-plane shutdown before procmgr's stop deadline",
+                    self.params.drain_timeout
+                );
+                self.report_interrupted().await;
+            }
         }
 
         stop_background_task(stop_health, health_done).await;
@@ -310,6 +337,45 @@ where
         .map_err(|_| anyhow::anyhow!("executor not ready within {:?}", self.params.ready_timeout))?
     }
 
+    /// Publish a failure for every action still running, bounded by `publish_grace`.
+    async fn report_interrupted(&self) {
+        let interrupted: Vec<Task> = lock_running(&self.running)
+            .drain()
+            .map(|(_, task)| task)
+            .collect();
+        if interrupted.is_empty() {
+            return;
+        }
+        warn!(
+            "reporting {} still-running action(s) as interrupted",
+            interrupted.len()
+        );
+        let mut publishes = JoinSet::new();
+        for task in interrupted {
+            let opms = Arc::clone(&self.opms);
+            let params = self.params.clone();
+            publishes.spawn(async move {
+                if let Err(e) = publish_with_retry(opms, &task, &shutdown_failure(), &params).await
+                {
+                    error!(
+                        "failed to publish interrupted result for task {}: {e:#}",
+                        task.task_id
+                    );
+                }
+            });
+        }
+        let all_published = async { while publishes.join_next().await.is_some() {} };
+        if tokio::time::timeout(self.params.publish_grace, all_published)
+            .await
+            .is_err()
+        {
+            error!(
+                "publishing interrupted results exceeded {:?}",
+                self.params.publish_grace
+            );
+        }
+    }
+
     async fn report_dispatch_failure(&self, task: &Task, detail: &str) {
         let outcome = dispatch_failure(detail);
         if let Err(e) =
@@ -328,6 +394,22 @@ fn dispatch_failure(detail: &str) -> Outcome {
         error_code: INTERNAL_ERROR,
         message: detail.to_string(),
         external_message: "The action could not be executed.".to_string(),
+    }
+}
+
+fn lock_running(
+    running: &Mutex<HashMap<String, Task>>,
+) -> std::sync::MutexGuard<'_, HashMap<String, Task>> {
+    running.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// Failure published for an action still running when par-control's drain deadline passes.
+fn shutdown_failure() -> Outcome {
+    Outcome::Failure {
+        error_code: INTERNAL_ERROR,
+        message: "runner stopped before the action completed".to_string(),
+        external_message: "The action was interrupted because the private action runner stopped."
+            .to_string(),
     }
 }
 
@@ -687,6 +769,7 @@ mod tests {
             publish_min_backoff: Duration::from_millis(1),
             publish_max_backoff: Duration::from_millis(5),
             drain_timeout: Duration::from_secs(1),
+            publish_grace: Duration::from_secs(1),
         }
     }
 
@@ -1150,6 +1233,24 @@ mod tests {
             .await
             .expect("run() exceeded its configured drain budget")
             .expect("orchestrator task panicked");
+        {
+            let s = fakes.state.lock().unwrap();
+            assert_eq!(s.published, 1, "the interrupted action must be reported");
+            assert!(matches!(
+                &s.published_outcomes[0],
+                Outcome::Failure { message, .. } if message == "runner stopped before the action completed"
+            ));
+        }
+
+        // The action finishing late must not publish a second result.
+        fakes.release.add_permits(1);
+        wait_until(
+            || fakes.state.lock().unwrap().concurrent == 0,
+            "action did not finish",
+        )
+        .await;
+        tokio::task::yield_now().await;
+        assert_eq!(fakes.state.lock().unwrap().published, 1);
     }
 
     #[tokio::test]

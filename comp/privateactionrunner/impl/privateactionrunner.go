@@ -347,10 +347,11 @@ func (p *PrivateActionRunner) startExecutor(ctx context.Context) error {
 	p.logger.Info("Private action runner executor listening on " + socketPath)
 
 	p.executorDone = make(chan struct{})
-	drainTimeout := 60 * time.Second
-	if cfg != nil && cfg.MaxTaskTimeoutSeconds != nil {
-		drainTimeout = time.Duration(*cfg.MaxTaskTimeoutSeconds) * time.Second
+	var taskTimeoutSeconds *int32
+	if cfg != nil {
+		taskTimeoutSeconds = cfg.MaxTaskTimeoutSeconds
 	}
+	drainTimeout := executorDrainTimeout(taskTimeoutSeconds)
 	idleTimeout := executorIdleTimeout(p.coreConfig.GetInt(par.IdleTimeoutSeconds))
 	if cfg == nil {
 		idleTimeout = time.Minute
@@ -433,6 +434,20 @@ func (p *PrivateActionRunner) getKeysManager() taskverifier.KeysManager {
 		p.keysManager = taskverifier.NewKeyManager(p.rcClient)
 	}
 	return p.keysManager
+}
+
+// maxExecutorDrainTimeout matches par-control's drain: when it passes, par-control reports the
+// actions still running as interrupted, so the executor cancels them rather than finishing them unreported.
+const maxExecutorDrainTimeout = 60 * time.Second
+
+// executorDrainTimeout is how long running actions may continue once the executor is asked to stop:
+// the task timeout, capped at maxExecutorDrainTimeout. A missing or non-positive value uses the cap,
+// since a zero drain timeout would wait forever.
+func executorDrainTimeout(taskTimeoutSeconds *int32) time.Duration {
+	if taskTimeoutSeconds == nil || *taskTimeoutSeconds <= 0 {
+		return maxExecutorDrainTimeout
+	}
+	return min(time.Duration(*taskTimeoutSeconds)*time.Second, maxExecutorDrainTimeout)
 }
 
 func executorIdleTimeout(idleSeconds int) time.Duration {

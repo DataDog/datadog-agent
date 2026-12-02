@@ -32,6 +32,25 @@ func TestExecutorIdleTimeout(t *testing.T) {
 	}
 }
 
+func TestExecutorDrainTimeout(t *testing.T) {
+	seconds := func(v int32) *int32 { return &v }
+	for _, tt := range []struct {
+		name               string
+		taskTimeoutSeconds *int32
+		want               time.Duration
+	}{
+		{name: "unset uses the cap", taskTimeoutSeconds: nil, want: time.Minute},
+		{name: "zero uses the cap", taskTimeoutSeconds: seconds(0), want: time.Minute},
+		{name: "negative uses the cap", taskTimeoutSeconds: seconds(-1), want: time.Minute},
+		{name: "shorter task timeout is kept", taskTimeoutSeconds: seconds(30), want: 30 * time.Second},
+		{name: "longer task timeout is capped", taskTimeoutSeconds: seconds(300), want: time.Minute},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			assert.Equal(t, tt.want, executorDrainTimeout(tt.taskTimeoutSeconds))
+		})
+	}
+}
+
 func TestStopCleansUpMetricsClient(t *testing.T) {
 	tests := []struct {
 		name           string
