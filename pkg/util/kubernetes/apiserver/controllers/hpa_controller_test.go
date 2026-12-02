@@ -105,6 +105,7 @@ func newFakeAutoscalerController(t *testing.T, client kubernetes.Interface, isLe
 
 	eventBroadcaster := record.NewBroadcaster()
 	eventBroadcaster.StartLogging(t.Logf)
+	t.Cleanup(eventBroadcaster.Shutdown)
 
 	autoscalerController, _ := newAutoscalersController(
 		client,
