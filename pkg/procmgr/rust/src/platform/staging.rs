@@ -92,6 +92,8 @@ fn remove_staging_dir_within(
                 .map_err(str::to_string)
                 .and_then(|()| open_staging_dir(&owned))
                 .and_then(|staging| {
+                    check_parent_is_private(&staging.parent)?;
+                    check_staging_dir_on_parent_mount(&staging)?;
                     check_staging_dir_owner(&staging.dir).map_err(str::to_string)?;
                     check_staging_launch_token(&staging.dir, &token).map_err(str::to_string)?;
                     remove(&staging.dir)?;
@@ -191,6 +193,42 @@ fn is_dir(st: &libc::stat) -> bool {
 /// The same directory entry: same device and inode.
 fn same_object(a: &libc::stat, b: &libc::stat) -> bool {
     a.st_dev == b.st_dev && a.st_ino == b.st_ino
+}
+
+/// The parent is shared with other containers. A writer that the parent admits can replace the
+/// staging directory's name after the checks, and the final unlink would then act on the
+/// replacement. Refuse a parent that a user other than the owner can write to, unless it is
+/// sticky: a sticky parent stops other users from replacing an entry that this user owns.
+#[allow(
+    clippy::unnecessary_cast,
+    reason = "mode_t is u16 on macOS and u32 on Linux"
+)]
+fn check_parent_is_private(parent: &OwnedFd) -> Result<(), String> {
+    let st = fstat(parent.as_raw_fd()).map_err(|err| err.to_string())?;
+    let mode = st.st_mode as u32;
+    let writable_by_others = mode & 0o022 != 0;
+    let sticky = mode & 0o1000 != 0;
+    if writable_by_others && !sticky {
+        return Err("parent directory is writable by other users and is not sticky".into());
+    }
+    Ok(())
+}
+
+/// The staging directory must be on the mount of its parent. A mount at the staging path holds
+/// someone else's data, and the walk only checks mounts below the directory it starts from, so
+/// this is checked before anything inside the directory is touched.
+fn check_staging_dir_on_parent_mount(staging: &OpenedStaging) -> Result<(), String> {
+    let parent_st = fstat(staging.parent.as_raw_fd()).map_err(|err| err.to_string())?;
+    let dir_st = fstat(staging.dir.as_raw_fd()).map_err(|err| err.to_string())?;
+    if dir_st.st_dev != parent_st.st_dev {
+        return Err("directory is a mount point".into());
+    }
+    let parent_mount = Mount::of(&staging.parent, &parent_st).map_err(|err| err.to_string())?;
+    match parent_mount.is_crossed_by(&staging.dir) {
+        Ok(false) => Ok(()),
+        Ok(true) => Err("directory is a mount point".into()),
+        Err(err) => Err(err.to_string()),
+    }
 }
 
 /// The owner is what ties the opened directory to this process.
@@ -308,7 +346,9 @@ fn remove_staging_dir_contents(dir: &OwnedFd) -> Result<(), String> {
 /// The mount the staging directory is on. A directory that is on another mount is not entered:
 /// its contents belong to something else, and emptying them would delete data outside the
 /// tree. The device number catches a mount of another filesystem. The mount id also catches a
-/// bind mount of the same filesystem, wherever the kernel reports one (see `mount_id`).
+/// bind mount of the same filesystem, wherever the kernel reports one (see `mount_id`). On Linux
+/// a mount whose id cannot be read is refused, because the device number alone cannot tell a
+/// bind mount of the same filesystem apart (see `require_known_mount_id`).
 #[derive(Clone, Copy)]
 struct Mount {
     dev: libc::dev_t,
@@ -319,13 +359,13 @@ impl Mount {
     fn of(fd: &OwnedFd, st: &libc::stat) -> io::Result<Self> {
         Ok(Self {
             dev: st.st_dev,
-            id: mount_id(fd.as_raw_fd())?,
+            id: require_known_mount_id(mount_id(fd.as_raw_fd())?)?,
         })
     }
 
-    /// Whether a directory opened as `fd` is on another mount than this one. When the ids are
-    /// known for one side only, the answer is yes: an id that cannot be established is not a
-    /// reason to descend.
+    /// Whether a directory opened as `fd` is on another mount than this one. When the id is
+    /// known for one side only, the answer is yes: a directory whose mount cannot be told apart
+    /// from this one is not entered.
     fn is_crossed_by(&self, fd: &OwnedFd) -> io::Result<bool> {
         Ok(match (self.id, mount_id(fd.as_raw_fd())?) {
             (None, None) => false,
@@ -345,6 +385,17 @@ fn mount_id(fd: RawFd) -> io::Result<Option<u64>> {
         Some(id) => Ok(Some(id)),
         None => fdinfo_mount_id(fd),
     }
+}
+
+/// Linux has mount ids, so the device number alone is not enough to rule out a bind mount. When
+/// no id can be read, the mount cannot be checked and the walk must not start.
+fn require_known_mount_id(id: Option<u64>) -> io::Result<Option<u64>> {
+    if cfg!(target_os = "linux") && id.is_none() {
+        return Err(io::Error::other(
+            "mount id could not be read, so mount boundaries cannot be checked",
+        ));
+    }
+    Ok(id)
 }
 
 /// `statx` is called by syscall because the C library of an older sysroot may not export a
@@ -565,6 +616,11 @@ fn list_dir(dir: &OwnedFd) -> io::Result<Vec<CString>> {
 
 /// Unlink the emptied directory from the parent it was opened in, but only if the name still
 /// refers to the directory that was checked and emptied. A replaced name is left alone.
+///
+/// The check and the unlink are two calls, so a writer to the parent can still replace the name
+/// between them. `check_parent_is_private` refuses a parent that other users can write to, which
+/// closes that window for other users. A writer running as the same user can still race it, and
+/// the unlink then removes only an empty directory, since `AT_REMOVEDIR` refuses a non-empty one.
 fn unlink_staging_dir(staging: &OpenedStaging) -> Result<(), String> {
     let opened = fstat(staging.dir.as_raw_fd()).map_err(|err| err.to_string())?;
     match fstatat_nofollow(staging.parent.as_raw_fd(), &staging.name) {
@@ -586,7 +642,7 @@ mod startup_staging_tests {
     use super::{
         Mount, STAGING_TOKEN_FILE, STARTUP_STAGING_PREFIX, check_startup_staging_dir, fstat,
         open_staging_dir, remove_checked_staging_dir, remove_dir_contents,
-        remove_staging_dir_contents, remove_staging_dir_within,
+        remove_staging_dir_contents, remove_staging_dir_within, require_known_mount_id,
     };
     use std::fs;
     use std::os::fd::AsRawFd;
@@ -981,6 +1037,88 @@ mod startup_staging_tests {
         assert!(!ours.join("sibling").exists());
         if released {
             let _ = fs::remove_dir_all(&root);
+        }
+    }
+
+    /// A bind mount placed exactly at the staging path is not the staging directory, so its
+    /// contents are not emptied even though the token file in it matches.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_bind_mount_at_the_staging_path_is_not_emptied() {
+        if !nix::unistd::Uid::effective().is_root() {
+            eprintln!("skipped: needs root to bind mount");
+            return;
+        }
+        let root = std::env::temp_dir().join(format!(
+            "procmgr-staging-bind-root-test-{}",
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(&root).unwrap();
+        let outside = root.join("outside");
+        fs::create_dir_all(&outside).unwrap();
+        fs::write(outside.join("precious"), b"x").unwrap();
+        let token = "0123456789abcdef0123456789abcdef";
+        fs::write(outside.join(STAGING_TOKEN_FILE), format!("{token}\n")).unwrap();
+        let ours = root.join(staging_name());
+        fs::create_dir_all(&ours).unwrap();
+        let Some(mut bind) = BindMount::new(&outside, &ours) else {
+            eprintln!("skipped: bind mounts are not permitted here");
+            let _ = fs::remove_dir_all(&root);
+            return;
+        };
+
+        let result = remove_checked_staging_dir(&ours, token);
+        let released = bind.release();
+
+        let err = result.unwrap_err();
+        assert!(err.contains("mount point"), "{err}");
+        assert!(
+            outside.join("precious").exists(),
+            "a mount at the staging path must not be emptied"
+        );
+        if released {
+            let _ = fs::remove_dir_all(&root);
+        }
+    }
+
+    /// A parent that other users can write to can have the staging name replaced. A sticky
+    /// parent keeps other users from replacing an entry that this user owns.
+    #[cfg(unix)]
+    #[test]
+    fn a_parent_writable_by_others_is_refused_unless_sticky() {
+        use std::os::unix::fs::PermissionsExt;
+        let root = std::env::temp_dir().join(format!(
+            "procmgr-staging-parent-test-{}",
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(&root).unwrap();
+        let ours = root.join(staging_name());
+        fs::create_dir_all(&ours).unwrap();
+        let token = "0123456789abcdef0123456789abcdef";
+        fs::write(ours.join(STAGING_TOKEN_FILE), format!("{token}\n")).unwrap();
+
+        fs::set_permissions(&root, fs::Permissions::from_mode(0o777)).unwrap();
+        let err = remove_checked_staging_dir(&ours, token).unwrap_err();
+        assert!(err.contains("writable by other users"), "{err}");
+        assert!(ours.exists());
+
+        fs::set_permissions(&root, fs::Permissions::from_mode(0o1777)).unwrap();
+        remove_checked_staging_dir(&ours, token).unwrap();
+        assert!(!ours.exists());
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    /// On Linux a mount id that cannot be read refuses the walk. Elsewhere there are no mount ids,
+    /// so the device number is all there is and an unknown id is not an error.
+    #[test]
+    fn an_unknown_mount_id_fails_closed_only_on_linux() {
+        assert_eq!(require_known_mount_id(Some(7)).unwrap(), Some(7));
+        if cfg!(target_os = "linux") {
+            assert!(require_known_mount_id(None).is_err());
+        } else {
+            assert_eq!(require_known_mount_id(None).unwrap(), None);
         }
     }
 
