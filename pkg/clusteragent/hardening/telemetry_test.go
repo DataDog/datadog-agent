@@ -259,6 +259,26 @@ func TestDropsTheLeaderGaugesOnceItNoLongerLeads(t *testing.T) {
 	}
 }
 
+func TestPublishesNoLeaderGaugesAfterLosingLeadershipDuringThePass(t *testing.T) {
+	h := newHarness(t, testDeployment("a"))
+	setRC(t, h.store, testPolicy(StateEnforce, testAddedAt), testExceptions(""))
+	leads := true
+	h.c.leadership = func() (bool, uint64) {
+		was := leads
+		leads = false
+		return was, 0
+	}
+	h.reconcile()
+
+	assert.Equal(t, []string{"app"}, h.marks("a")["hp-caps"], "the replica led when the pass started")
+	for _, name := range []string{"batch_size", "left_to_harden", "paused"} {
+		_, ok := gauged(t, h.telemetry, name, capsTags())
+		assert.False(t, ok, "the new leader reports %s", name)
+	}
+	leading, _, _ := h.c.view.get()
+	assert.False(t, leading, "nor does the status page show the pass")
+}
+
 func TestGaugesTheConfigsItIgnoresOrRefuses(t *testing.T) {
 	tel := telemetryimpl.NewMock(t)
 	s := NewStore(testCluster)

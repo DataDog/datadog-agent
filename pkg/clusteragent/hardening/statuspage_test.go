@@ -11,6 +11,7 @@ import (
 	"bytes"
 	"fmt"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -66,6 +67,23 @@ func TestStatusPageShowsRefusalsAndIncompleteGenerations(t *testing.T) {
 	} {
 		assert.Contains(t, text, line)
 	}
+}
+
+func TestStatusPageShowsTheExceptionsRefusedByTheLeader(t *testing.T) {
+	h := newHarness(t, testDeployment("a"))
+	addedAt := testAddedAt.Add(537 * time.Millisecond)
+	applyRC(h.store, testPolicy(StateEnforce, addedAt), withFields(exceptionsGeneration2, `"requires": ["regions"]`))
+	h.reconcile()
+
+	pg := h.store.page(h.c.leaderState())
+	require.Len(t, pg.Policies, 1)
+	policy := pg.Policies[0]
+	require.NotNil(t, policy.Leader)
+	assert.Equal(t, int64(2), policy.Leader.ExceptionsGeneration)
+	assert.Equal(t, policy.Leader.ExceptionsGeneration, policy.ExceptionsInUse)
+	assert.Contains(t, policy.Leader.Refused, "regions")
+	assert.Equal(t, policy.Leader.Refused, policy.Refused)
+	assert.Contains(t, h.statusText(), "added at 2026-11-01T00:00:00.537Z")
 }
 
 func TestStatusPageOfAFollowerShowsOnlyWhatItLoaded(t *testing.T) {

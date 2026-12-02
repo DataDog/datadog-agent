@@ -12,10 +12,12 @@ import "sync"
 // leaderStatus is what the leader's last complete pass over a policy found,
 // while it enforces the policy.
 type leaderStatus struct {
-	Control      Control
-	Paused       bool
-	PauseReason  string
-	LeftToHarden int
+	Control              Control
+	ExceptionsGeneration int64
+	Refused              string
+	Paused               bool
+	PauseReason          string
+	LeftToHarden         int
 	// NotMarking is why the pass marked no new Deployment, or "".
 	NotMarking string
 	// BatchSize is how many Deployments the next batch marks, and Members
@@ -31,13 +33,14 @@ type leaderStatus struct {
 type leaderView struct {
 	mu       sync.RWMutex
 	leading  bool
+	epoch    uint64
 	policies map[string]leaderStatus
 }
 
-func (v *leaderView) get() (bool, map[string]leaderStatus) {
+func (v *leaderView) get() (bool, uint64, map[string]leaderStatus) {
 	v.mu.RLock()
 	defer v.mu.RUnlock()
-	return v.leading, v.policies
+	return v.leading, v.epoch, v.policies
 }
 
 // leaderState is what the status page shows of this replica's leadership.
@@ -49,9 +52,9 @@ type leaderState struct {
 }
 
 func (c *Controller) leaderState() leaderState {
-	passed, statuses := c.view.get()
-	leading := c.isLeader()
-	return leaderState{leading: leading, synced: c.synced.Load(), passed: leading && passed, statuses: statuses}
+	leading, epoch := c.leadership()
+	passed, lastEpoch, statuses := c.view.get()
+	return leaderState{leading: leading, synced: c.synced.Load(), passed: leading && passed && lastEpoch == epoch, statuses: statuses}
 }
 
 // attach adds to pp what the leader found about p, the policy as the Store
@@ -63,6 +66,7 @@ func (ls leaderState) attach(pp *policyPage, p *Policy, configs uint64) {
 	}
 	if st, ok := ls.statuses[p.ID]; ok && st.configs == configs {
 		pp.Leader = &st
+		pp.ExceptionsInUse, pp.Refused = st.ExceptionsGeneration, st.Refused
 		return
 	}
 	pp.PendingPass = true
@@ -74,14 +78,22 @@ func (ls leaderState) attach(pp *policyPage, p *Policy, configs uint64) {
 // none: what the last complete pass found may no longer hold.
 func (c *Controller) leaderStatuses() map[string]leaderStatus {
 	statuses := map[string]leaderStatus{}
+	_, epoch, previous := c.view.get()
 	configs := c.store.currentGeneration()
 	for _, p := range c.events.policies {
+		if !p.Active() {
+			continue
+		}
 		pr, ok := c.events.progress[p.ID]
-		if !p.Active() || !ok || pr.configs != configs {
+		if !ok || pr.configs != configs {
+			if prior, exists := previous[p.ID]; exists && epoch == c.leadershipEpoch && prior.configs == configs {
+				statuses[p.ID] = prior
+			}
 			continue
 		}
 		statuses[p.ID] = leaderStatus{
-			Control: p.Control, Paused: pr.pacing.paused, PauseReason: pr.pacing.pauseReason, LeftToHarden: pr.left, NotMarking: pr.notMarking,
+			Control: p.Control, ExceptionsGeneration: pr.generation, Refused: pr.refused,
+			Paused: pr.pacing.paused, PauseReason: pr.pacing.pauseReason, LeftToHarden: pr.left, NotMarking: pr.notMarking,
 			BatchSize: pr.pacing.batch, Members: pr.pacing.members, ChangesLastHour: pr.pacing.changesLastHour, HourlyCap: p.Limits.HourlyCap,
 			configs: pr.configs,
 		}
@@ -90,11 +102,15 @@ func (c *Controller) leaderStatuses() map[string]leaderStatus {
 }
 
 // publish shows statuses, what the leader's last pass found or nil when this
-// replica does not lead, on the status page and in the gauges.
+// replica does not lead, on the status page and in the gauges. A replica that
+// lost leadership during the pass shows none, as the new leader reports them.
 func (c *Controller) publish(statuses map[string]leaderStatus) {
-	_, previous := c.view.get()
+	if leader, epoch := c.leadership(); !leader || epoch != c.leadershipEpoch {
+		statuses = nil
+	}
+	_, _, previous := c.view.get()
 	c.metrics.setLeaderGauges(previous, statuses)
 	c.view.mu.Lock()
 	defer c.view.mu.Unlock()
-	c.view.leading, c.view.policies = statuses != nil, statuses
+	c.view.leading, c.view.epoch, c.view.policies = statuses != nil, c.leadershipEpoch, statuses
 }

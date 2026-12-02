@@ -148,7 +148,7 @@ func (s *Store) policyPage(p *Policy) policyPage {
 		Exceptions: source.generationPages(p.Control),
 	}
 	if p.Listed() {
-		pp.AddedAt = p.cluster.AddedAt.Format(time.RFC3339)
+		pp.AddedAt = p.cluster.AddedAt.Format(time.RFC3339Nano)
 	}
 	if exc, ok := s.exceptions(p.Control, p.MinExceptionsGeneration); ok {
 		pp.ExceptionsInUse = exc.Generation
