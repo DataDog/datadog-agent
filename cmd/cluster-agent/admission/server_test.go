@@ -67,10 +67,10 @@ func TestProbeResponse(t *testing.T) {
 		{name: "update", probeEnabled: true, webhookType: admicommon.MutatingWebhook, modify: func(r *Request) {
 			r.Operation = admissionregistrationv1.Update
 		}},
-		{name: "not dry-run", probeEnabled: true, webhookType: admicommon.MutatingWebhook, modify: func(r *Request) {
+		{name: "not dry-run", probeEnabled: true, webhookType: admicommon.MutatingWebhook, expectProbe: true, modify: func(r *Request) {
 			r.DryRun = &notDryRun
 		}},
-		{name: "dry-run unset", probeEnabled: true, webhookType: admicommon.MutatingWebhook, modify: func(r *Request) {
+		{name: "dry-run unset", probeEnabled: true, webhookType: admicommon.MutatingWebhook, expectProbe: true, modify: func(r *Request) {
 			r.DryRun = nil
 		}},
 		{name: "without label", probeEnabled: true, webhookType: admicommon.MutatingWebhook, modify: func(r *Request) {
@@ -167,6 +167,11 @@ func TestHandleProbeLabel(t *testing.T) {
 			name:       "v1beta1 probe configmap",
 			apiVersion: "admission.k8s.io/v1beta1",
 			request:    `{"uid":"test-uid","kind":{"group":"","version":"v1","kind":"ConfigMap"},"namespace":"` + testProbeNamespace + `","operation":"CREATE","dryRun":true,"object":` + probeObject + `}`,
+		},
+		{
+			name:       "v1 labelled configmap not dry-run",
+			apiVersion: "admission.k8s.io/v1",
+			request:    `{"uid":"test-uid","kind":{"group":"","version":"v1","kind":"ConfigMap"},"namespace":"` + testProbeNamespace + `","operation":"CREATE","dryRun":false,"object":` + probeObject + `}`,
 		},
 		{
 			name:          "v1 labelled pod",

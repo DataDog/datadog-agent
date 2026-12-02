@@ -47,7 +47,7 @@ const (
 
 	// ProbeLabelKey is set on dry-run ConfigMaps created by the admission probe
 	// to test webhook connectivity. The webhook handler short-circuits only for
-	// a dry-run ConfigMap creation in the resources namespace carrying this label.
+	// a ConfigMap creation in the resources namespace carrying this label.
 	ProbeLabelKey = "admission.datadoghq.com/probe"
 
 	// ProbeReceivedAnnotationKey is the annotation the webhook handler adds

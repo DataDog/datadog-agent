@@ -412,14 +412,13 @@ type probeMeta struct {
 
 var probeKind = metav1.GroupVersionKind{Group: "", Version: "v1", Kind: "ConfigMap"}
 
-// probeResponse returns a short-circuit AdmissionResponse for the admission
-// probe's dry-run ConfigMap, adding the probe-received annotation without
-// running any webhook logic. Returns nil for every other request.
+// probeResponse returns a short-circuit AdmissionResponse for the ConfigMap
+// creations the probe webhook routes here, adding the probe-received annotation
+// without running any webhook logic. Returns nil for every other request.
 func probeResponse(webhookType admicommon.WebhookType, req *Request) *admiv1.AdmissionResponse {
 	if webhookType != admicommon.MutatingWebhook ||
 		req.Kind != probeKind ||
-		req.Operation != admissionregistrationv1.Create ||
-		req.DryRun == nil || !*req.DryRun {
+		req.Operation != admissionregistrationv1.Create {
 		return nil
 	}
 

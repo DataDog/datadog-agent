@@ -9,8 +9,8 @@
 fixes:
   - |
     The admission controller webhook server now returns the connectivity probe
-    response only for a dry-run ConfigMap creation in the Cluster Agent
-    resources namespace, on a mutating webhook, when
+    response only for a ConfigMap creation in the Cluster Agent resources
+    namespace, on a mutating webhook, when
     ``admission_controller.probe.enabled`` is set. Other objects labelled
     ``admission.datadoghq.com/probe: "true"`` are now handled by the regular
     webhook logic, and the probe annotation is added without removing the
