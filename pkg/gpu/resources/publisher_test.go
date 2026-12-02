@@ -46,8 +46,8 @@ func newTestPublisher(t *testing.T) *Publisher {
 	return p
 }
 
-func gpuSub(devices ...Device) Submission {
-	return NewSubmission(TypeGPUDevice, devices, true)
+func gpuSub(devices ...Device) submission {
+	return newSubmission(TypeGPUDevice, devices, true)
 }
 
 type stubResource struct {
@@ -58,10 +58,10 @@ type stubResource struct {
 
 func (s *stubResource) ResourceKey() string { return strings.ToLower(s.Key) }
 
-func publishSubs(t *testing.T, p *Publisher, now time.Time, sender Submitter, subs ...Submission) error {
+func publishSubs(t *testing.T, p *Publisher, now time.Time, sender Submitter, subs ...submission) error {
 	t.Helper()
 	for _, sub := range subs {
-		if err := p.Submit(sub); err != nil {
+		if err := p.submit(sub); err != nil {
 			return err
 		}
 	}
@@ -228,9 +228,9 @@ func TestPublisherMultiTypeDedup(t *testing.T) {
 	nic := &stubResource{Key: "shared-key", Hostname: "host", Payload: "v1"}
 	sw := &stubResource{Key: "shared-key", Hostname: "host", Payload: "v1"}
 
-	subs := []Submission{
-		{Type: "gpu_rdma_nic", Items: []Resource{nic}, Complete: true},
-		{Type: "gpu_nvswitch", Items: []Resource{sw}, Complete: true},
+	subs := []submission{
+		{Type: "gpu_rdma_nic", Items: []resource{nic}, Complete: true},
+		{Type: "gpu_nvswitch", Items: []resource{sw}, Complete: true},
 	}
 	require.NoError(t, publishSubs(t, p, now, sender, subs...))
 	require.Len(t, sender.payloads, 2)
@@ -255,7 +255,7 @@ func TestPublisherStoredSubmissionsAndPerTypePruning(t *testing.T) {
 	nic := &stubResource{Key: "nic-1", Hostname: "host", Payload: "v1"}
 	require.NoError(t, publishSubs(t, p, now, sender,
 		gpuSub(Device{Hostname: "host", UUID: "gpu-1"}),
-		Submission{Type: "gpu_rdma_nic", Items: []Resource{nic}, Complete: true},
+		submission{Type: "gpu_rdma_nic", Items: []resource{nic}, Complete: true},
 	))
 	require.Len(t, sender.payloads, 2)
 
@@ -282,14 +282,14 @@ func TestPublisherIncompleteSubmissionKeepsStateAndCursor(t *testing.T) {
 	nic1 := &stubResource{Key: "nic-1", Hostname: "host"}
 	nic2 := &stubResource{Key: "nic-2", Hostname: "host"}
 	require.NoError(t, publishSubs(t, p, now, sender,
-		Submission{Type: "gpu_rdma_nic", Items: []Resource{nic1, nic2}, Complete: true},
+		submission{Type: "gpu_rdma_nic", Items: []resource{nic1, nic2}, Complete: true},
 	))
 	require.Len(t, sender.payloads, 1)
 	cursorBefore := p.cursors["gpu_rdma_nic"]
 
 	// Complete: false skips send, prune, and cursor movement.
 	require.NoError(t, publishSubs(t, p, now.Add(time.Second), sender,
-		Submission{Type: "gpu_rdma_nic", Items: nil, Complete: false},
+		submission{Type: "gpu_rdma_nic", Items: nil, Complete: false},
 	))
 	require.Len(t, sender.payloads, 1)
 	require.Contains(t, p.last, resourceID{resourceType: "gpu_rdma_nic", key: "nic-1"})
@@ -297,7 +297,7 @@ func TestPublisherIncompleteSubmissionKeepsStateAndCursor(t *testing.T) {
 
 	// When complete again, nic-1 is still deduped and nic-2 is sent next.
 	require.NoError(t, publishSubs(t, p, now.Add(2*time.Second), sender,
-		Submission{Type: "gpu_rdma_nic", Items: []Resource{nic1, nic2}, Complete: true},
+		submission{Type: "gpu_rdma_nic", Items: []resource{nic1, nic2}, Complete: true},
 	))
 	require.Len(t, sender.payloads, 2)
 	ev, _ := decodeEvent(t, sender.payloads[1])
@@ -310,43 +310,39 @@ func TestPublisherPriorityDrainsHigherPriorityFirst(t *testing.T) {
 	sender := &recordingSender{}
 	now := time.Unix(1700000000, 0)
 
-	require.NoError(t, p.Submit(Submission{
-		Type:     "gpu_rdma_nic",
-		Priority: 0,
-		Items: []Resource{
+	require.NoError(t, p.submit(submission{
+		Type: TypeGPURDMANIC,
+		Items: []resource{
 			&stubResource{Key: "nic-1", Hostname: "host"},
 			&stubResource{Key: "nic-2", Hostname: "host"},
 		},
 		Complete: true,
 	}))
-	require.NoError(t, p.Submit(Submission{
-		Type:     "gpu_nvswitch",
-		Priority: 1,
-		Items: []Resource{
+	require.NoError(t, p.submit(submission{
+		Type: TypeGPUNVSwitch,
+		Items: []resource{
 			&stubResource{Key: "sw-1", Hostname: "host"},
 			&stubResource{Key: "sw-2", Hostname: "host"},
 		},
 		Complete: true,
 	}))
-	gpu := gpuSub(Device{Hostname: "host", UUID: "gpu-1"}, Device{Hostname: "host", UUID: "gpu-2"})
-	gpu.Priority = 2
-	require.NoError(t, p.Submit(gpu))
+	require.NoError(t, p.SubmitGPU([]Device{{Hostname: "host", UUID: "gpu-1"}, {Hostname: "host", UUID: "gpu-2"}}, true))
 
-	// Run 1 (budget 3): all 2 gpu_device (priority 2) + 1 gpu_nvswitch (priority 1).
+	// Run 1 (budget 3): all 2 gpu_device + 1 gpu_nvswitch.
 	require.NoError(t, p.Publish(now, sender))
 	require.Len(t, sender.payloads, 3)
 
-	// Run 2 (budget 3): remaining gpu_nvswitch + both gpu_rdma_nic (priority 0).
+	// Run 2 (budget 3): remaining gpu_nvswitch + both gpu_rdma_nic.
 	require.NoError(t, p.Publish(now.Add(time.Second), sender))
 	require.Len(t, sender.payloads, 6)
 
 	expectedOrder := []struct{ typ, key string }{
 		{TypeGPUDevice, "gpu-1"},
 		{TypeGPUDevice, "gpu-2"},
-		{"gpu_nvswitch", "sw-1"},
-		{"gpu_nvswitch", "sw-2"},
-		{"gpu_rdma_nic", "nic-1"},
-		{"gpu_rdma_nic", "nic-2"},
+		{TypeGPUNVSwitch, "sw-1"},
+		{TypeGPUNVSwitch, "sw-2"},
+		{TypeGPURDMANIC, "nic-1"},
+		{TypeGPURDMANIC, "nic-2"},
 	}
 	for i, exp := range expectedOrder {
 		ev, _ := decodeEvent(t, sender.payloads[i])
@@ -379,13 +375,14 @@ func TestPublisherValidationErrors(t *testing.T) {
 	sender := &recordingSender{}
 	now := time.Unix(1700000000, 0)
 
-	require.ErrorContains(t, p.Submit(Submission{Complete: true}), "empty resource type")
-	require.ErrorContains(t, p.Submit(Submission{
-		Type: TypeGPUDevice, Items: []Resource{nil}, Complete: true,
+	require.ErrorContains(t, p.submit(submission{Complete: true}), "unknown resource type")
+	require.ErrorContains(t, p.submit(submission{Type: "unknown_type", Complete: true}), "unknown resource type")
+	require.ErrorContains(t, p.submit(submission{
+		Type: TypeGPUDevice, Items: []resource{nil}, Complete: true,
 	}), "nil resource")
 	var typedNil *Device
-	err := p.Submit(Submission{
-		Type: TypeGPUDevice, Items: []Resource{typedNil, Device{Hostname: "host", UUID: testUUID}}, Complete: true,
+	err := p.submit(submission{
+		Type: TypeGPUDevice, Items: []resource{typedNil, Device{Hostname: "host", UUID: testUUID}}, Complete: true,
 	})
 	require.ErrorContains(t, err, "nil resource")
 	require.NoError(t, p.Publish(now, sender))

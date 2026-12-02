@@ -11,9 +11,6 @@ import (
 	"strings"
 )
 
-// TypeGPUDevice is the REDAPL generic resource type for physical GPUs.
-const TypeGPUDevice = "gpu_device"
-
 // Device contains a physical GPU's static resource fields. Unknown values are
 // omitted; pointers mark fields where zero is a valid value.
 type Device struct {

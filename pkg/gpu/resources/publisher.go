@@ -13,7 +13,6 @@ import (
 	"fmt"
 	"reflect"
 	"slices"
-	"strings"
 	"time"
 
 	eventplatform "github.com/DataDog/datadog-agent/comp/forwarder/eventplatform/def"
@@ -22,28 +21,43 @@ import (
 	"google.golang.org/protobuf/types/known/timestamppb"
 )
 
-const maxFieldsBytes = 1_000_000
+const (
+	maxFieldsBytes = 1_000_000
 
-// Resource is a publishable REDAPL resource.
-type Resource interface {
+	// TypeGPUDevice is the REDAPL generic resource type for physical GPUs.
+	TypeGPUDevice = "gpu_device"
+	// TypeGPUNVSwitch is the REDAPL generic resource type for NVSwitches.
+	TypeGPUNVSwitch = "gpu_nvswitch"
+	// TypeGPURDMANIC is the REDAPL generic resource type for RDMA NICs.
+	TypeGPURDMANIC = "gpu_rdma_nic"
+)
+
+// resourceTypes defines the known resource types in drain priority order.
+var resourceTypes = []string{
+	TypeGPUDevice,
+	TypeGPUNVSwitch,
+	TypeGPURDMANIC,
+}
+
+// resource is a publishable REDAPL resource.
+type resource interface {
 	ResourceKey() string // normalized, globally unique
 }
 
-// Submission groups resources of one type for publication.
-type Submission struct {
+// submission groups resources of one type for publication.
+type submission struct {
 	Type     string
-	Items    []Resource
+	Items    []resource
 	Complete bool // false: keep refresh state, publish nothing for this type
-	Priority int  // higher values are drained first when MaxPerRun is reached
 }
 
-// NewSubmission builds a Submission from a typed slice of resources.
-func NewSubmission[T Resource](resourceType string, items []T, complete bool) Submission {
-	resources := make([]Resource, len(items))
+// newSubmission builds a submission from a typed slice of resources.
+func newSubmission[T resource](resourceType string, items []T, complete bool) submission {
+	resources := make([]resource, len(items))
 	for i := range items {
 		resources[i] = items[i]
 	}
-	return Submission{Type: resourceType, Items: resources, Complete: complete}
+	return submission{Type: resourceType, Items: resources, Complete: complete}
 }
 
 // Options controls resource retention and publication frequency.
@@ -67,9 +81,8 @@ type published struct {
 }
 
 type storedSubmission struct {
-	priority int
 	complete bool
-	items    map[string]Resource
+	items    map[string]resource
 }
 
 // Publisher holds refresh state and latest per-type submissions for one GPU check instance.
@@ -110,12 +123,17 @@ func (p *Publisher) RefreshInterval() time.Duration {
 	return p.options.RefreshInterval
 }
 
-// Submit stores the latest submission for sub.Type. When Complete is false,
+// SubmitGPU stores the latest physical GPU snapshot for publication.
+func (p *Publisher) SubmitGPU(devices []Device, complete bool) error {
+	return p.submit(newSubmission(TypeGPUDevice, devices, complete))
+}
+
+// submit stores the latest submission for sub.Type. When Complete is false,
 // existing refresh state and cursor for that type are preserved and nothing is
 // published for it until a complete submission arrives.
-func (p *Publisher) Submit(sub Submission) error {
-	if sub.Type == "" {
-		return errors.New("submission has empty resource type")
+func (p *Publisher) submit(sub submission) error {
+	if !slices.Contains(resourceTypes, sub.Type) {
+		return fmt.Errorf("unknown resource type %q", sub.Type)
 	}
 	if !sub.Complete {
 		entry := p.stored[sub.Type]
@@ -125,7 +143,7 @@ func (p *Publisher) Submit(sub Submission) error {
 	}
 
 	var failures []error
-	byKey := make(map[string]Resource, len(sub.Items))
+	byKey := make(map[string]resource, len(sub.Items))
 	for _, item := range sub.Items {
 		if isNilResource(item) {
 			failures = append(failures, fmt.Errorf("%s: nil resource", sub.Type))
@@ -142,7 +160,6 @@ func (p *Publisher) Submit(sub Submission) error {
 		}
 	}
 	p.stored[sub.Type] = storedSubmission{
-		priority: sub.Priority,
 		complete: true,
 		items:    byKey,
 	}
@@ -150,29 +167,20 @@ func (p *Publisher) Submit(sub Submission) error {
 }
 
 // Publish submits changed or refresh-due resources from stored complete
-// submissions, ordered by Priority descending (then Type ascending), up to
-// MaxPerRun total events. Submission does not acknowledge delivery.
+// submissions in fixed type priority order, up to MaxPerRun total events.
+// Submission does not acknowledge delivery.
 func (p *Publisher) Publish(now time.Time, sender Submitter) error {
-	types := make([]string, 0, len(p.stored))
-	for resourceType, sub := range p.stored {
-		if sub.complete && len(sub.items) > 0 {
-			types = append(types, resourceType)
-		}
-	}
-	slices.SortFunc(types, func(a, b string) int {
-		if pa, pb := p.stored[a].priority, p.stored[b].priority; pa != pb {
-			return pb - pa // higher priority first
-		}
-		return strings.Compare(a, b)
-	})
-
 	var failures []error
 	submitted := 0
-	for _, resourceType := range types {
+	for _, resourceType := range resourceTypes {
 		if submitted >= p.options.MaxPerRun {
 			break
 		}
-		sent, err := p.publishType(now, resourceType, p.stored[resourceType].items, p.options.MaxPerRun-submitted, sender)
+		sub, ok := p.stored[resourceType]
+		if !ok || !sub.complete || len(sub.items) == 0 {
+			continue
+		}
+		sent, err := p.publishType(now, resourceType, sub.items, p.options.MaxPerRun-submitted, sender)
 		submitted += sent
 		if err != nil {
 			failures = append(failures, err)
@@ -181,7 +189,7 @@ func (p *Publisher) Publish(now time.Time, sender Submitter) error {
 	return errors.Join(failures...)
 }
 
-func (p *Publisher) publishType(now time.Time, resourceType string, byKey map[string]Resource, budget int, sender Submitter) (int, error) {
+func (p *Publisher) publishType(now time.Time, resourceType string, byKey map[string]resource, budget int, sender Submitter) (int, error) {
 	keys := make([]string, 0, len(byKey))
 	for key := range byKey {
 		keys = append(keys, key)
@@ -214,7 +222,7 @@ func (p *Publisher) publishType(now time.Time, resourceType string, byKey map[st
 	return submitted, errors.Join(failures...)
 }
 
-func (p *Publisher) publishResource(now time.Time, id resourceID, item Resource, sender Submitter) (bool, error) {
+func (p *Publisher) publishResource(now time.Time, id resourceID, item resource, sender Submitter) (bool, error) {
 	// Each event replaces the whole resource, so the payload is exactly the
 	// resource as reported now; fields that are no longer reported are dropped.
 	encodedFields, err := json.Marshal(item)
@@ -250,7 +258,7 @@ func (p *Publisher) publishResource(now time.Time, id resourceID, item Resource,
 	return true, nil
 }
 
-func isNilResource(item Resource) bool {
+func isNilResource(item resource) bool {
 	if item == nil {
 		return true
 	}
