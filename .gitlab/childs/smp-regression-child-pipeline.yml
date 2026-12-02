@@ -355,5 +355,6 @@ single-machine-performance-regression_detector-pr-comment:
           echo "ERROR: Regression Detector report not found -- no PR comment posted"
           exit 1
       fi
-    # pr_commenter only warns when the branch has no PR, e.g. for dev branches without PRs
-    - dda inv -- -e github.pr-commenter --title="Regression Detector" --body-file=outputs/report.md
+    # pr_commenter only warns when the branch has no PR, e.g. for dev branches without PRs, and leaves the comment to
+    # the pipeline of the head of the PR when a later push superseded this one
+    - dda inv -- -e github.pr-commenter --title="Regression Detector" --body-file=outputs/report.md --head-sha="$CI_COMMIT_SHA"
