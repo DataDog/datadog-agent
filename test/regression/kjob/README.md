@@ -48,14 +48,14 @@ test/regression/kjob/
 ├── report_template.md.j2    # Template of the PR comment. A new case needs no change to it.
 └── <case>/                  # One directory per case
     ├── README.md            # What the case tests
-    ├── experiment.yaml      # Runner, KWOK, image parameters, Helm charts, HTTP receivers, and bounds
+    ├── experiment.yaml      # Runner, KWOK, image parameters, Helm charts, readiness, HTTP receivers, and bounds
     ├── target/              # Manifests of the components under test
     ├── activity/            # Optional manifests that add load
     └── helm/                # Optional Helm values files
 ```
 
 1. Copy a case directory in this folder, and give it a new name. The name is a lowercase DNS label of no more than 40 characters.
-2. Put the manifests of the components under test in `target/`. Put the manifests that add load in `activity/`. To install a Helm chart, declare it in `experiment.yaml`, and put its values in `helm/`.
+2. Put the manifests of the components under test in `target/`. Put the manifests that add load in `activity/`. To install a Helm chart, declare it in `experiment.yaml`, and put its values in `helm/`. If the Operator or a Helm chart makes the workloads under test, list them in `readiness`. For simulated Pods in `activity/`, set `runtime_config.kwok: true`.
 3. Declare the images as parameters in `experiment.yaml`, and use them in the manifests. Then the `smp-run-k8s-experiments-with-build` label can replace them. CI replaces only `node_agent_image` and `cluster_agent_image`:
 
    ```yaml
@@ -65,17 +65,27 @@ test/regression/kjob/
        type: image
        default: "registry.datadoghq.com/cluster-agent:7.84.6"
 
-   # A manifest in target/. In a DatadogAgent, put it in override.clusterAgent.image.name.
+   # A manifest in target/. In a DatadogAgent, put it in spec.override.clusterAgent.image.name.
    image: "{{overrides.cluster_agent_image}}"
    ```
 
 4. The clusters have no internet access. Send the payloads to the HTTP receivers that `experiment.yaml` declares, for example with `{{blackhole.intake}}`. Turn off the features that call Datadog, as the current cases do.
-5. Start without `checks`. Run the tests with a label, and set each bound from the highest value in the comment, plus 10% and rounded to the nearest MiB. The bounds of the current cases come from 100 runs of 5 minutes.
+5. Add `checks` with a high bound first, for example `10 GiB`. Then the comment shows the highest value of each check. Run the tests with `smp-run-k8s-experiments`. Set each bound from the `max` value in the comment, plus 10% and rounded to the nearest MiB. The bounds of the current cases come from 100 runs of 5 minutes.
+
+   ```yaml
+   checks:
+     - name: cluster_agent_memory_peak
+       description: Limit peak working-set memory of the Cluster Agent container.
+       bounds:
+         series: "target.memory.working_set_bytes{container:cluster-agent}"
+         upper_bound: "10 GiB"
+   ```
+
 6. Write a `README.md` that says what the case tests, its load, its bounds, and what is special about it.
 
 ### Check a case on your machine
 
-To check all cases, run this command. It needs the SMP CLI version of CI (`SMP_VERSION` in `.gitlab/childs/smp-kjob-child-pipeline.yml`) and a stable Helm 4.3.x. It needs no AWS access.
+To check all cases, run this command. It needs the SMP CLI version of CI (`SMP_VERSION` in `.gitlab/childs/smp-kjob-child-pipeline.yml`) and a stable Helm 4.3.x. It needs no AWS access. The dry run renders the manifests and the Helm charts, and checks the cases. It does not run them.
 
 ```shell
 smp kjob submit test/regression/kjob --dry-run
