@@ -553,9 +553,6 @@ func TestAutoscalerControllerLegacyHPAVersions(t *testing.T) {
 					datadogclientmock.New(t).Comp,
 				)
 				require.NoError(t, err)
-				// The worker only returns once the queue is shut down, which
-				// runHPA does after it returns.
-				defer hctrl.hpaQueue.ShutDown()
 				require.NoError(t, hctrl.enableHPA(client, informers.NewSharedInformerFactory(client, 0), dynamicInformerFactory))
 				hctrl.autoscalers = make(chan interface{}, 1)
 
