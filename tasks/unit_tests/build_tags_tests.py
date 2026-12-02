@@ -103,7 +103,7 @@ class TestCodegenPayloadData(unittest.TestCase):
                     tags = build_tags.get_default_build_tags(build="agent", flavor=flavor, platform=platform)
                     self.assertIn("rcx509_nonfips", tags)
 
-        for build in ("agent", "lint", "unit-tests"):
+        for build in build_tags.build_tags[AgentFlavor.fips]:
             with self.subTest(flavor="fips", build=build):
                 tags = build_tags.get_default_build_tags(build=build, flavor=AgentFlavor.fips, platform="linux")
                 self.assertNotIn("rc_x509", tags)

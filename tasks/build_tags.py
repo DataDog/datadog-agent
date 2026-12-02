@@ -120,7 +120,7 @@ build_tags = {
         .difference(UNIT_TEST_EXCLUDED_TAGS),
     },
     AgentFlavor.fips: {
-        "agent": AGENT_TAGS.union(FIPS_TAGS).difference(FIPS_EXCLUDED_TAGS),
+        "agent": AGENT_TAGS.union(FIPS_TAGS),
         "dogstatsd": DOGSTATSD_TAGS.union(FIPS_TAGS),
         "process-agent": PROCESS_AGENT_TAGS.union(FIPS_TAGS),
         "security-agent": SECURITY_AGENT_TAGS.union(FIPS_TAGS),
@@ -136,14 +136,8 @@ build_tags = {
         "privateactionrunner": PRIVATEACTIONRUNNER_TAGS.union(FIPS_TAGS),
         "secret-generic-connector": SECRET_GENERIC_CONNECTOR_TAGS.union(FIPS_TAGS),
         # Test setups
-        "lint": AGENT_TAGS.union(FIPS_TAGS)
-        .union(UNIT_TEST_TAGS)
-        .difference(UNIT_TEST_EXCLUDED_TAGS)
-        .difference(FIPS_EXCLUDED_TAGS),
-        "unit-tests": AGENT_TAGS.union(FIPS_TAGS)
-        .union(UNIT_TEST_TAGS)
-        .difference(UNIT_TEST_EXCLUDED_TAGS)
-        .difference(FIPS_EXCLUDED_TAGS),
+        "lint": AGENT_TAGS.union(FIPS_TAGS).union(UNIT_TEST_TAGS).difference(UNIT_TEST_EXCLUDED_TAGS),
+        "unit-tests": AGENT_TAGS.union(FIPS_TAGS).union(UNIT_TEST_TAGS).difference(UNIT_TEST_EXCLUDED_TAGS),
         "otel-agent": OTEL_AGENT_TAGS.union(FIPS_TAGS),
     },
     AgentFlavor.heroku: {
@@ -171,6 +165,13 @@ build_tags = {
         "lint": AGENT_RECORDER_TAGS.union(UNIT_TEST_TAGS).difference(UNIT_TEST_EXCLUDED_TAGS),
         "unit-tests": AGENT_RECORDER_TAGS.union(UNIT_TEST_TAGS).difference(UNIT_TEST_EXCLUDED_TAGS),
     },
+}
+
+
+# Every FIPS build drops FIPS_EXCLUDED_TAGS, so adding one of them to a tag set
+# can never enable it in the FIPS flavor.
+build_tags[AgentFlavor.fips] = {
+    build: tags.difference(FIPS_EXCLUDED_TAGS) for build, tags in build_tags[AgentFlavor.fips].items()
 }
 
 
