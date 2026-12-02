@@ -6351,9 +6351,6 @@ func countingProgram(t *testing.T, counters *ebpf.Map, idx int32, tail *ebpf.Map
 	return prog
 }
 
-// tcpStateTimeWait is TCP_TIME_WAIT, as shown in the st column of /proc/net/tcp.
-const tcpStateTimeWait = 0x06
-
 // requireTCPSocketVisible fails the test unless the TCP socket from laddr to raddr is listed in
 // /proc/net/tcp or /proc/net/tcp6. Call it before closing the socket, so that a lookup that can
 // never match (wrong address format, another network namespace) fails here instead of making
@@ -6365,39 +6362,20 @@ func requireTCPSocketVisible(t *testing.T, laddr, raddr net.Addr) {
 }
 
 // waitForTCPSocketTeardown waits until the TCP socket from laddr to raddr is gone from
-// /proc/net/tcp{,6} or is in TIME_WAIT. Call requireTCPSocketVisible before closing the socket,
-// so that "gone" can't come from a lookup that never matches.
+// /proc/net/tcp{,6}. tcp_done runs before the socket is unhashed, so once it's gone, the close
+// event from tcp_done has been sent. Call requireTCPSocketVisible before closing the socket, so
+// that "gone" can't come from a lookup that never matches.
 //
-// What each outcome proves:
-//   - Gone: tcp_done has run, because it runs before the socket is unhashed.
-//   - TIME_WAIT on two consecutive polls (10 ms apart): tcp_done has almost certainly run.
-//     tcp_time_wait publishes the timewait socket and then calls tcp_done on the original socket,
-//     so a single TIME_WAIT sighting can land in between. Both run in the same softirq, which
-//     can't be preempted, so the close event is queued within microseconds. This doesn't strictly
-//     guarantee it: the remaining window needs that CPU (or vCPU) to stall for more than 10 ms
-//     between the two.
-//
-// It's meant for these close orders:
-//   - The local side closes second (passive close: LAST_ACK, then CLOSE, and the socket is gone).
-//   - Both sides close (the socket ends in TIME_WAIT).
-//
-// It doesn't treat a timewait socket in the FIN_WAIT2 substate (shown as state 05) as done,
-// because a full socket in FIN_WAIT2 also shows 05, before tcp_done. So callers whose peer never
-// closes shouldn't use it: it would time out.
+// The local side must be the passive closer: read through the peer's EOF before closing, so the
+// socket goes LAST_ACK, then CLOSE. If the local side closes first, the socket ends in TIME_WAIT,
+// which can show up before tcp_done has run and stays listed for up to a minute, so this would
+// time out.
 func waitForTCPSocketTeardown(t *testing.T, laddr, raddr net.Addr) {
 	t.Helper()
 	l, r := laddr.(*net.TCPAddr), raddr.(*net.TCPAddr)
-	// Whether the previous poll saw the socket in TIME_WAIT.
-	sawTimeWait := false
 	require.EventuallyWithT(t, func(collect *assert.CollectT) {
 		state, found := procNetTCPState(collect, l, r)
-		if !found {
-			return
-		}
-		inTimeWait := state == tcpStateTimeWait
-		done := inTimeWait && sawTimeWait
-		sawTimeWait = inTimeWait
-		assert.True(collect, done, "socket state %#02x", state)
+		assert.False(collect, found, "socket state %#02x", state)
 	}, 5*time.Second, 10*time.Millisecond, "TCP socket %s -> %s was not torn down", laddr, raddr)
 }
 

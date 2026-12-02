@@ -233,8 +233,11 @@ func (s *TracerSuite) TestTCPShortLived() {
 	// Write clientMessageSize to server, and read response
 	_, err = c.Write(genPayload(clientMessageSize))
 	require.NoError(t, err)
-	r := bufio.NewReader(c)
-	r.ReadBytes(byte('\n'))
+	// Read through the server's EOF, so its FIN has arrived before the client closes. That makes the
+	// client the passive closer (LAST_ACK, then CLOSE), which waitForTCPSocketTeardown relies on.
+	received, err := io.ReadAll(c)
+	require.NoError(t, err)
+	require.Len(t, received, serverMessageSize)
 
 	// Check the socket is visible in /proc/net/tcp{,6} before closing it, so that the wait below
 	// can't pass because its lookup never matches.
