@@ -1102,6 +1102,11 @@ class TestRules(unittest.TestCase):
         self.assertTrue(evaluate_rules(rule, {}, Context({}, lambda compare_to: None)).created)  # first push
         self.assertFalse(evaluate_rules(rule, {}, Context({}, lambda compare_to: ["pkg/a.go"])).created)
 
+    def test_undefined_variables_stay_literal_in_changes_paths(self):
+        rule = [{"changes": {"paths": ["$assets/*.txt"], "compare_to": "main"}}]
+        context = rules_context(changed={"main": ["$assets/example.txt"]})
+        self.assertTrue(evaluate_rules(rule, {}, context).created)
+
     def test_unsupported_keys(self):
         with self.assertRaisesRegex(RulesError, "exists"):
             evaluate_rules([{"exists": ["Dockerfile"]}], {}, rules_context())
@@ -1160,6 +1165,50 @@ class TestPipeline(unittest.TestCase):
     def test_include_rules_use_workflow_variables(self):
         self.assertFalse(self.pipeline(["pkg/a.go"]).job("new-e2e-windows").created)
         self.assertTrue(self.pipeline(["windows/a.go"]).job("new-e2e-windows").created)
+
+    def test_yaml_variables_can_refer_to_each_other(self):
+        config = load_config(
+            {
+                ".gitlab-ci.yml": (
+                    "variables:\n  ROOT: pkg\n  WATCH: $ROOT/**/*\n"
+                    "job:\n  rules:\n    - changes:\n        paths: [$WATCH]\n        compare_to: main\n"
+                )
+            }
+        )
+        pipeline = Pipeline(config, rules_context({}, {"main": ["pkg/a.go"]}))
+        self.assertEqual(pipeline.variables["WATCH"], "pkg/**/*")
+        self.assertTrue(pipeline.job("job").created)
+
+    def test_file_included_twice_exists_when_either_inclusion_is_active(self):
+        """`.gitlab/windows/build/lint/windows.yml` is included by name and through `.gitlab/windows/**.yml`."""
+        config = load_config(
+            {
+                ".gitlab-ci.yml": (
+                    "include:\n"
+                    "  - local: conf/lint.yml\n    rules:\n      - if: $SKIP == 'true'\n        when: never\n      - when: always\n"
+                    "  - local: 'conf/*.yml'\n    rules:\n      - if: $MAIN\n"
+                ),
+                "conf/lint.yml": "lint:\n  script: [true]\n",
+            }
+        )
+        self.assertTrue(Pipeline(config, rules_context()).job("lint").created)
+        self.assertTrue(Pipeline(config, rules_context({"SKIP": "true", "MAIN": "1"})).job("lint").created)
+        self.assertFalse(Pipeline(config, rules_context({"SKIP": "true"})).job("lint").created)
+
+    def test_job_overridden_under_other_include_rules_is_unsupported(self):
+        config = load_config(
+            {
+                ".gitlab-ci.yml": (
+                    "include:\n  - local: base.yml\n  - local: windows.yml\n    rules:\n      - if: $X\n"
+                    "job:\n  script: [true]\n"
+                ),
+                "base.yml": "other:\n  script: [true]\n",
+                "windows.yml": "job:\n  needs: [other]\n",
+            }
+        )
+        with self.assertRaisesRegex(RulesError, "different `include:rules`"):
+            Pipeline(config, rules_context()).job("job")
+        self.assertTrue(Pipeline(config, rules_context()).job("other").created)
 
     def test_pipeline_variables_win(self):
         # A pipeline variable is not overridden by workflow:rules variables nor by the configuration

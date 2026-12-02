@@ -262,18 +262,25 @@ class Decision:
         return self.when in AUTOMATIC_WHENS
 
 
-def expand(value: object, variables: Mapping[str, str], depth: int = 0) -> str:
-    """A variable value with `$VAR`/`${VAR}` references expanded, as GitLab does."""
+def expand(value: object, variables: Mapping[str, str], depth: int = 0, *, keep_undefined: bool = False) -> str:
+    """A variable value with `$VAR`/`${VAR}` references expanded, as GitLab does.
+
+    With `keep_undefined`, a reference to an undefined variable stays as written (GitLab does so in
+    `changes` paths); otherwise it expands to an empty string.
+    """
     if isinstance(value, dict):
         value = value.get("value", "")
     text = "" if value is None else str(value)
     if depth > 10 or "$" not in text:
         return text
-    return re.sub(
-        r"\$\{(\w+)\}|\$(\w+)",
-        lambda m: expand(variables.get(m[1] or m[2], ""), variables, depth + 1),
-        text,
-    )
+
+    def replace(match: re.Match) -> str:
+        name = match[1] or match[2]
+        if keep_undefined and name not in variables:
+            return match[0]
+        return expand(variables.get(name, ""), variables, depth + 1, keep_undefined=keep_undefined)
+
+    return re.sub(r"\$\{(\w+)\}|\$(\w+)", replace, text)
 
 
 def _rule_matches(rule: dict, variables: Mapping[str, str], context: Context) -> bool:
@@ -294,7 +301,7 @@ def _rule_matches(rule: dict, variables: Mapping[str, str], context: Context) ->
         files = context.changes(compare_to)
         if files is None:
             return True
-        patterns = [expand(p, variables) for p in paths]
+        patterns = [expand(p, variables, keep_undefined=True) for p in paths]
         if not any(path_matches(p, f) for p in patterns for f in files):
             return False
     return True
@@ -318,11 +325,14 @@ class Pipeline:
     def __init__(self, config: GitlabConfig, context: Context):
         self.config = config
         self.context = context
-        global_variables = dict(config.raw.get("variables") or {})
-        # Pipeline variables (predefined, or passed by the caller) win over the configuration's.
-        self.variables = {k: expand(v, context.variables) for k, v in global_variables.items()}
-        self.variables.update(context.variables)
-        self.variables = {k: expand(v, self.variables) for k, v in self.variables.items()}
+        # Pipeline variables (predefined, or passed by the caller) win over the configuration's. Values are
+        # expanded against the merged map, so YAML variables can refer to each other.
+        raw = {
+            k: (v.get("value", "") if isinstance(v, dict) else v)
+            for k, v in (config.raw.get("variables") or {}).items()
+        }
+        raw.update(context.variables)
+        self.variables = {k: expand(v, raw) for k, v in raw.items()}
         self.workflow = self._evaluate_workflow()
         if self.workflow.created:
             # workflow:rules variables override the configuration's global variables, not pipeline ones
@@ -340,10 +350,15 @@ class Pipeline:
     def job(self, name: str) -> Decision:
         if not self.workflow.created:
             return Decision(when=None)
-        # A job of a file included with `include:rules` exists only when those rules include the file.
-        for rules in self.config.include_rules(name):
-            if not evaluate_rules(rules, self.variables, self.context, default_when="always").created:
-                return Decision(when=None)
+        if name in self.config.mixed_origins:
+            raise RulesError(f"{name} is defined in files included under different `include:rules`")
+        # A job of a file included with `include:rules` exists when one of the file's inclusions is active.
+        chains = self.config.include_rules(name)
+        if chains and not any(
+            all(evaluate_rules(rules, self.variables, self.context, default_when="always").created for rules in chain)
+            for chain in chains
+        ):
+            return Decision(when=None)
         job = self.config.job(name)
         if "only" in job or "except" in job:
             raise RulesError(f"{name}: `only`/`except` are not supported")
