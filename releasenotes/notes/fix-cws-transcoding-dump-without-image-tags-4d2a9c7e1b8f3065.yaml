@@ -1,0 +1,7 @@
+---
+fixes:
+  - |
+    CWS: Transcoding an activity dump whose metadata holds a container ID but
+    no ``image_name`` tag no longer makes system-probe exit. The dump is now
+    stored and forwarded without an image name and tag, like dumps that carry
+    no container or cgroup metadata.

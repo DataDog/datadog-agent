@@ -277,7 +277,7 @@ func (d *Directory) Persist(request config.StorageRequest, p *profile.Profile, r
 		entry.filePaths = append(entry.filePaths, filePath)
 	} else if !ok {
 		d.profiles.Add(p.Metadata.Name, &profileEntry{
-			selector:   *p.GetWorkloadSelector(),
+			selector:   workloadSelectorOrEmpty(p),
 			shortImage: shortImage,
 			filePaths:  []string{filePath},
 		})
@@ -288,6 +288,14 @@ func (d *Directory) Persist(request config.StorageRequest, p *profile.Profile, r
 	d.profilesLock.Unlock()
 
 	return nil
+}
+
+// workloadSelectorOrEmpty returns the empty selector when none resolves (container ID without image tags)
+func workloadSelectorOrEmpty(p *profile.Profile) cgroupModel.WorkloadSelector {
+	if selector := p.GetWorkloadSelector(); selector != nil {
+		return *selector
+	}
+	return cgroupModel.WorkloadSelector{}
 }
 
 // Load loads the profile for the provided selector if it exists
