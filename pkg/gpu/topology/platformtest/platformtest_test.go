@@ -105,6 +105,19 @@ func TestRegistry(t *testing.T) {
 	assert.False(t, ok)
 }
 
+func TestBuilderBusIDs(t *testing.T) {
+	b := NewBuilder("bus-ids")
+	rc := b.RootComplex("0000:10", 0)
+	b.GPU(rc, "00000000:1A:00.0", GPUSpec{UUID: "GPU-0"})
+	assert.Panics(t, func() { b.GPU(rc, "0000:1b:00.1", GPUSpec{UUID: "GPU-1"}) }, "NVML devices are function 0")
+	p := b.Build()
+	assert.Equal(t, "0000:1a:00.0", BusID(p.GPUs[0].PCI.Value))
+	_, ok := p.Sys.Get("bus/pci/devices/0000:1a:00.0")
+	assert.True(t, ok, "the trees use the kernel's form of an NVML bus ID")
+	_, ok = p.Proc.Get("driver/nvidia/gpus/0000:1a:00.0/information")
+	assert.True(t, ok)
+}
+
 // sysfsPCI reads a device's NUMA node and upstream bridges from the tree, the
 // way the kernel lays them out.
 func sysfsPCI(t *testing.T, sys Tree, busID string) (*int, []string) {

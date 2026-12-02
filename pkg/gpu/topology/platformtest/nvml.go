@@ -29,11 +29,16 @@ func PCIInfo(domain uint32, bus, device uint32, deviceID, subsystemID uint32) nv
 	return info
 }
 
-// ParseBusID builds the nvml.PciInfo for a bus ID such as "0000:1a:00.0".
+// ParseBusID builds the nvml.PciInfo for a bus ID such as "0000:1a:00.0" or
+// NVML's "00000000:1A:00.0". NVML's PciInfo has no function number, so the
+// function must be 0.
 func ParseBusID(busID string, deviceID, subsystemID uint32) (nvml.PciInfo, error) {
 	var domain, bus, device, function uint32
 	if _, err := fmt.Sscanf(strings.ToLower(busID), "%x:%x:%x.%x", &domain, &bus, &device, &function); err != nil {
 		return nvml.PciInfo{}, fmt.Errorf("bus ID %q: %w", busID, err)
+	}
+	if function != 0 {
+		return nvml.PciInfo{}, fmt.Errorf("bus ID %q: NVML devices are function 0", busID)
 	}
 	return PCIInfo(domain, bus, device, deviceID, subsystemID), nil
 }

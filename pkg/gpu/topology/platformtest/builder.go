@@ -114,11 +114,13 @@ func (b *Builder) Device(parent PCINode, busID string, vendor, class uint32) PCI
 
 // GPU adds a GPU below parent and returns its NVML index. GPUs are indexed in
 // the order they are added, which is the order NVML enumerates them in.
+// busID may be in NVML's form or the kernel's; the trees use the kernel's.
 func (b *Builder) GPU(parent PCINode, busID string, spec GPUSpec) int {
 	pci, err := ParseBusID(busID, spec.DeviceID, 0)
 	if err != nil {
 		panic(err)
 	}
+	busID = BusID(pci)
 	b.Device(parent, busID, nvidiaVendor, 0x030200)
 	gpu := GPU{
 		UUID:               OK(spec.UUID),
@@ -139,8 +141,8 @@ func (b *Builder) GPU(parent PCINode, busID string, spec GPUSpec) int {
 		}
 	}
 	b.p.GPUs = append(b.p.GPUs, gpu)
-	b.p.Proc.File(path.Join("driver/nvidia/gpus", strings.ToLower(busID), "information"),
-		fmt.Sprintf("Model: \t\t %s\nGPU UUID: \t %s\nBus Location: \t %s\n", spec.Name, spec.UUID, strings.ToLower(busID)))
+	b.p.Proc.File(path.Join("driver/nvidia/gpus", busID, "information"),
+		fmt.Sprintf("Model: \t\t %s\nGPU UUID: \t %s\nBus Location: \t %s\n", spec.Name, spec.UUID, busID))
 	return len(b.p.GPUs) - 1
 }
 
