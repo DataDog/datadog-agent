@@ -15,6 +15,8 @@ import (
 	"sync"
 	"time"
 
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
@@ -42,7 +44,7 @@ func (s *hardeningSuite) collectStatusLog() {
 	s.statusLog = &statusLog{seen: map[string]bool{}}
 	go func() {
 		for {
-			s.readStatusLines(ctx)
+			_ = s.readStatusLines(ctx)
 			select {
 			case <-ctx.Done():
 				return
@@ -52,34 +54,40 @@ func (s *hardeningSuite) collectStatusLog() {
 	}()
 }
 
-// keepStatusLog reads the replicas' status lines now: call it before
-// deleting a Cluster Agent pod, whose logs go with it.
+// keepStatusLog reads every replica's status lines now, and fails the test if
+// it can't: call it before deleting a Cluster Agent pod, whose logs go with it.
 func (s *hardeningSuite) keepStatusLog() {
-	ctx, cancel := context.WithTimeout(s.T().Context(), 2*statusLogRead)
-	defer cancel()
-	s.readStatusLines(ctx)
+	s.T().Helper()
+	s.eventually(func(c *assert.CollectT) {
+		require.NoError(c, s.readStatusLines(s.T().Context()))
+	}, time.Minute, "cannot keep the Cluster Agent's status lines")
 }
 
 // readStatusLines adds the status lines every Cluster Agent pod logged since
-// the suite started. Errors are left for the next poll.
-func (s *hardeningSuite) readStatusLines(ctx context.Context) {
-	selector := metav1.ListOptions{LabelSelector: s.dca.selector}
-	pods, err := s.client.CoreV1().Pods(s.dca.namespace).List(ctx, selector)
+// the suite started, and returns the first read that failed.
+func (s *hardeningSuite) readStatusLines(ctx context.Context) error {
+	list, cancel := context.WithTimeout(ctx, statusLogRead)
+	defer cancel()
+	pods, err := s.client.CoreV1().Pods(s.dca.namespace).List(list, metav1.ListOptions{LabelSelector: s.dca.selector})
 	if err != nil {
-		return
+		return err
 	}
+	var failed error
 	for _, pod := range pods.Items {
-		s.readPodStatusLines(ctx, pod.Name)
+		if err := s.readPodStatusLines(ctx, pod.Name); err != nil && failed == nil {
+			failed = fmt.Errorf("logs of %s: %w", pod.Name, err)
+		}
 	}
+	return failed
 }
 
-func (s *hardeningSuite) readPodStatusLines(ctx context.Context, pod string) {
+func (s *hardeningSuite) readPodStatusLines(ctx context.Context, pod string) error {
 	ctx, cancel := context.WithTimeout(ctx, statusLogRead)
 	defer cancel()
 	since := metav1.NewTime(s.suiteStart)
 	stream, err := s.client.CoreV1().Pods(s.dca.namespace).GetLogs(pod, &corev1.PodLogOptions{Container: "cluster-agent", SinceTime: &since}).Stream(ctx)
 	if err != nil {
-		return
+		return err
 	}
 	defer stream.Close()
 	scanner := bufio.NewScanner(stream)
@@ -89,6 +97,7 @@ func (s *hardeningSuite) readPodStatusLines(ctx context.Context, pod string) {
 			s.statusLog.add(line)
 		}
 	}
+	return scanner.Err()
 }
 
 func (l *statusLog) add(line string) {
