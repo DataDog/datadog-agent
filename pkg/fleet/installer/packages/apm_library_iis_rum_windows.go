@@ -12,6 +12,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"os"
 	"path/filepath"
 	"strings"
 
@@ -64,7 +65,12 @@ func preStopExperimentAPMLibraryIISRum(ctx HookContext) (err error) {
 func preRemoveAPMLibraryIISRum(ctx HookContext) (err error) {
 	span, ctx := ctx.StartSpan("remove_apm_library_iis_rum")
 	defer func() { span.Finish(err) }()
-	_, err = filepath.EvalSymlinks(getIISRumTargetPath("stable"))
+	if ctx.Upgrade {
+		// Keep the module registered until the new version is on disk:
+		// its postInstall points the module to it.
+		return nil
+	}
+	installDir, err := filepath.EvalSymlinks(getIISRumTargetPath("stable"))
 	if err != nil {
 		// If the remove is being retried after a failed first attempt, the stable symlink may have been removed
 		// so we do not consider this an error
@@ -74,7 +80,25 @@ func preRemoveAPMLibraryIISRum(ctx HookContext) (err error) {
 		}
 		return err
 	}
+	hasUninstall, err := iisRumToolsHasFunction(installDir, "Uninstall-Datadog-RUMModule")
+	if err != nil {
+		return err
+	}
+	if !hasUninstall {
+		// Versions without the function predate these hooks and never registered the module.
+		log.Warn("RUMTools.ps1 has no Uninstall-Datadog-RUMModule, skipping it")
+		return nil
+	}
 	return runIISRumTools(ctx, "stable", "Uninstall-Datadog-RUMModule")
+}
+
+// iisRumToolsHasFunction reports whether the RUMTools.ps1 of installDir defines function.
+func iisRumToolsHasFunction(installDir, function string) (bool, error) {
+	script, err := os.ReadFile(filepath.Join(installDir, "installer", "RUMTools.ps1"))
+	if err != nil {
+		return false, err
+	}
+	return strings.Contains(string(script), "function "+function), nil
 }
 
 // runIISRumTools runs a function of the package RUMTools.ps1 script on the target version.
