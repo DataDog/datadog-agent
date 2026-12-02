@@ -6,6 +6,8 @@
 package run
 
 import (
+	"net/http"
+	"net/http/httptest"
 	_ "net/http/pprof"
 	"os"
 	"path/filepath"
@@ -100,4 +102,38 @@ func TestRunCommand(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestDebugPortMux(t *testing.T) {
+	telemetry := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	})
+
+	get := func(h http.Handler, path string) int {
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, path, nil))
+		return rec.Code
+	}
+
+	for _, tc := range []struct {
+		name      string
+		telemetry http.Handler
+		path      string
+		want      int
+	}{
+		{"vars", telemetry, "/debug/vars", http.StatusOK},
+		{"telemetry", telemetry, "/telemetry", http.StatusOK},
+		{"telemetry disabled", nil, "/telemetry", http.StatusNotFound},
+		{"pprof index", telemetry, "/debug/pprof/", http.StatusNotFound},
+		{"pprof cmdline", telemetry, "/debug/pprof/cmdline", http.StatusNotFound},
+		{"pprof goroutine", telemetry, "/debug/pprof/goroutine?debug=1", http.StatusNotFound},
+		{"pprof heap", telemetry, "/debug/pprof/heap", http.StatusNotFound},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			require.Equal(t, tc.want, get(newDebugPortMux(tc.telemetry), tc.path))
+		})
+	}
+
+	// The system-probe socket still serves profiles through the default mux.
+	require.Equal(t, http.StatusOK, get(http.DefaultServeMux, "/debug/pprof/cmdline"))
 }
