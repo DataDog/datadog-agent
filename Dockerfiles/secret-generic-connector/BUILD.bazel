@@ -1,0 +1,48 @@
+load("@rules_img//img:image.bzl", "image_manifest")
+load("@rules_img//img:layer.bzl", "file_metadata", "image_layer")
+load("@rules_img//img:push.bzl", "image_push")
+load("//bazel/rules/dd_strip:dd_strip.bzl", "dd_strip_symbols")
+load("//bazel/rules/variables:variables.bzl", "compute_version_variables")
+
+dd_strip_symbols(
+    name = "secret-generic-connector_stripped",
+    src = "//cmd/secret-generic-connector",
+)
+
+filegroup(
+    name = "secret-generic-connector",
+    srcs = [":secret-generic-connector_stripped"],
+    output_group = "stripped",
+)
+
+image_layer(
+    name = "layer",
+    srcs = {"/secret-generic-connector": ":secret-generic-connector"},
+    default_metadata = file_metadata(mode = "0755"),
+    include_runfiles = False,
+)
+
+image_manifest(
+    name = "image",
+    labels = {
+        "org.opencontainers.image.authors": "Datadog <package@datadoghq.com>",
+        "org.opencontainers.image.created": "{{.BUILD_TIMESTAMP_RFC3339}}",
+        "org.opencontainers.image.revision": compute_version_variables()["full_commit"],
+        "org.opencontainers.image.source": "https://github.com/DataDog/datadog-agent",
+        "org.opencontainers.image.vendor": "Datadog, Inc.",
+        "org.opencontainers.image.version": compute_version_variables()["agent_version"],
+        "target": "none",  # not to be replicated
+    },
+    layers = [":layer"],
+    stamp = "force",  # expands BUILD_TIMESTAMP_RFC3339 even without --stamp
+    stamp_created = "enabled",
+    target_compatible_with = ["@platforms//os:linux"],
+    user = "1000",
+)
+
+image_push(
+    name = "push",
+    image = ":image",
+    registry = "registry.ddbuild.io",
+    repository = "ci/datadog-agent/secret-generic-connector",
+)

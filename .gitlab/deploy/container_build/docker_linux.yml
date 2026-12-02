@@ -703,28 +703,34 @@ docker_build_cws_instrumentation_arm64:
 
 # build the secret-generic-connector image
 .docker_build_secret_generic_connector:
-  extends: .docker_build_job_definition
+  extends: .bazel:defs:cache:progressive
+  stage: container_build
   rules:
     - when: on_success
+  needs: ["setup_agent_version"]
+  script:
+    - PACKAGE_VERSION="$(dda inv -- agent.version --url-safe)" || exit $?
+    - export PACKAGE_VERSION
+    - export ECR_RELEASE_SUFFIX="${CI_COMMIT_TAG+-release}"
+    - if [[ "$BUCKET_BRANCH" == "nightly" ]]; then ECR_RELEASE_SUFFIX="-nightly"; fi
+    - DIGEST_REF="$(bazel run //Dockerfiles/secret-generic-connector:push -- --repository "${IMAGE#*/}${ECR_RELEASE_SUFFIX}" --tag "v${CI_PIPELINE_ID}-${CI_COMMIT_SHORT_SHA}-${ARCH}" --print manifest)" || exit $?
+    - ddsign sign "$DIGEST_REF"
+    - !reference [.static_quality_gate_docker]
+  id_tokens:
+    DDSIGN_ID_TOKEN:
+      aud: image-integrity
   variables:
     IMAGE: registry.ddbuild.io/ci/datadog-agent/secret-generic-connector
-    BUILD_CONTEXT: Dockerfiles/secret-generic-connector
-  before_script:
-    - cp $SECRET_GENERIC_CONNECTOR_BINARIES_DIR/secret-generic-connector.${ARCH} $BUILD_CONTEXT/
+  retry: 2
+  timeout: 30m
 
 docker_build_secret_generic_connector_amd64:
   extends: [.docker_build_secret_generic_connector, .docker_build_amd64]
-  needs:
-    - job: secret_generic_connector-build_amd64
-      artifacts: true
   variables:
     STATIC_QUALITY_GATE_NAME: "static_quality_gate_docker_secret_generic_connector_amd64"
 
 docker_build_secret_generic_connector_arm64:
   extends: [.docker_build_secret_generic_connector, .docker_build_arm64]
-  needs:
-    - job: secret_generic_connector-build_arm64
-      artifacts: true
   variables:
     STATIC_QUALITY_GATE_NAME: "static_quality_gate_docker_secret_generic_connector_arm64"
 
@@ -732,10 +738,15 @@ docker_build_secret_generic_connector_arm64:
 # runtime - it cannot run on scratch. Build it against the public Ubuntu glibc base via a dedicated build
 # context (Dockerfiles/secret-generic-connector-fips).
 .docker_build_secret_generic_connector_fips:
-  extends: .docker_build_secret_generic_connector
+  extends: .docker_build_job_definition
+  rules:
+    - when: on_success
   variables:
+    IMAGE: registry.ddbuild.io/ci/datadog-agent/secret-generic-connector
     TAG_SUFFIX: -fips
     BUILD_CONTEXT: Dockerfiles/secret-generic-connector-fips
+  before_script:
+    - cp $SECRET_GENERIC_CONNECTOR_BINARIES_DIR/secret-generic-connector.${ARCH} $BUILD_CONTEXT/
 
 docker_build_secret_generic_connector_fips_amd64:
   extends: [.docker_build_secret_generic_connector_fips, .docker_build_amd64]
