@@ -6370,9 +6370,12 @@ func requireTCPSocketVisible(t *testing.T, laddr, raddr net.Addr) {
 //
 // What each outcome proves:
 //   - Gone: tcp_done has run, because it runs before the socket is unhashed.
-//   - TIME_WAIT: the full socket has been replaced by a timewait socket, and tcp_done is running or
-//     about to finish on that CPU (the timewait socket is hashed a few instructions before
-//     tcp_done), so the next check's ring-buffer flush sees its close event.
+//   - TIME_WAIT on two consecutive polls (10 ms apart): tcp_done has almost certainly run.
+//     tcp_time_wait publishes the timewait socket and then calls tcp_done on the original socket,
+//     so a single TIME_WAIT sighting can land in between. Both run in the same softirq, which
+//     can't be preempted, so the close event is queued within microseconds. This doesn't strictly
+//     guarantee it: the remaining window needs that CPU (or vCPU) to stall for more than 10 ms
+//     between the two.
 //
 // It's meant for these close orders:
 //   - The local side closes second (passive close: LAST_ACK, then CLOSE, and the socket is gone).
@@ -6384,9 +6387,17 @@ func requireTCPSocketVisible(t *testing.T, laddr, raddr net.Addr) {
 func waitForTCPSocketTeardown(t *testing.T, laddr, raddr net.Addr) {
 	t.Helper()
 	l, r := laddr.(*net.TCPAddr), raddr.(*net.TCPAddr)
+	// Whether the previous poll saw the socket in TIME_WAIT.
+	sawTimeWait := false
 	require.EventuallyWithT(t, func(collect *assert.CollectT) {
 		state, found := procNetTCPState(collect, l, r)
-		assert.True(collect, !found || state == tcpStateTimeWait, "socket state %#02x", state)
+		if !found {
+			return
+		}
+		inTimeWait := state == tcpStateTimeWait
+		done := inTimeWait && sawTimeWait
+		sawTimeWait = inTimeWait
+		assert.True(collect, done, "socket state %#02x", state)
 	}, 5*time.Second, 10*time.Millisecond, "TCP socket %s -> %s was not torn down", laddr, raddr)
 }
 
