@@ -1,6 +1,5 @@
 #!/usr/bin/env bash
-# Opt-in all-in-one supervisor: runs the cont-init scripts, then execs dd-procmgrd.
-# Unset ENTRYPOINT still runs /opt/entrypoints/_default (s6).
+# Runs the cont-init scripts, then execs dd-procmgrd. _default reaches this when ENTRYPOINT is unset.
 set -euo pipefail
 
 # Executable copies are staged in the first directory that allows exec, each in a mktemp directory
