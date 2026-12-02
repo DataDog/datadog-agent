@@ -8,6 +8,7 @@ package agenthealth
 import (
 	"encoding/json"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/stretchr/testify/assert"
@@ -117,6 +118,15 @@ func (suite *dockerPermissionSuite) TestActiveIssuesInAgentTelemetry() {
 			assert.True(ct, agent.Client.IsReady())
 		}, 2*time.Minute, 10*time.Second, "agent not ready after restart")
 	}
+
+	// Leave the shared environment as this test found it, so later tests in the suite don't see
+	// its socket mode, active issue or payloads.
+	originalMode := strings.TrimSpace(host.MustExecute("stat -c '%a' /var/run/docker.sock"))
+	suite.T().Cleanup(func() {
+		host.MustExecute("sudo chmod " + originalMode + " /var/run/docker.sock")
+		restartAgent()
+		assert.NoError(suite.T(), fakeIntake.FlushServerAndResetAggregators())
+	})
 
 	host.MustExecute("sudo chmod 660 /var/run/docker.sock")
 	// Reset so a payload from an earlier test can't satisfy the wait below.
