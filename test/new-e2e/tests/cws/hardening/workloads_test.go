@@ -145,7 +145,7 @@ func (s *hardeningSuite) podSpec(w workload) corev1.PodSpec {
 	if !w.noProbe {
 		ctr.ReadinessProbe = &corev1.Probe{
 			ProbeHandler:  corev1.ProbeHandler{Exec: &corev1.ExecAction{Command: []string{"sh", "-c", cmpOr(w.readiness, "cat /tmp/ready")}}},
-			PeriodSeconds: 2,
+			PeriodSeconds: 5,
 		}
 	}
 	spec := corev1.PodSpec{TerminationGracePeriodSeconds: pointer[int64](1), Containers: []corev1.Container{ctr}}
