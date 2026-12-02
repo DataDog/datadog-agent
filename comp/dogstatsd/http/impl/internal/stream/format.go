@@ -30,6 +30,8 @@
 // tag cardinalities read as Unset.
 package stream
 
+import "slices"
+
 // Column identifies a column of a MetricData message.
 type Column int
 
@@ -130,14 +132,13 @@ func (c Column) String() string {
 	return colNames[c]
 }
 
-const maxColField = 101
-
 // column of each field number, 0 for unsupported fields
-var fieldCols = func() (f [maxColField + 1]Column) {
+var fieldCols = func() []Column {
+	f := make([]Column, slices.Max(colFields[:])+1)
 	for c := Column(1); c < numCols; c++ {
 		f[colFields[c]] = c
 	}
-	return
+	return f
 }()
 
 // payloadMetricData is the field number of metricData in Payload.

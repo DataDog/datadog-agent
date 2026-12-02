@@ -128,7 +128,7 @@ func (r *Reader) init() error {
 		}
 		b = b[n:]
 		var col Column
-		if field <= maxColField {
+		if int(field) < len(fieldCols) {
 			col = fieldCols[field]
 		}
 		if col == 0 {
