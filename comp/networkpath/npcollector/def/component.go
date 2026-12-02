@@ -23,6 +23,7 @@ type Component interface {
 	// connection consumed from conns, in the same order, so callers pair them by index.
 	// TestEligible means policy admitted the path; a test may still not run (basic-mode
 	// ranking, full input channel).
+	// connCount only sizes the result (0 when unknown); it never limits what is consumed.
 	ScheduleNetworkPathTests(sourceHostname string, connCount int, conns iter.Seq[npmodel.NetworkPathConnection]) []model.NetworkPath
 	ScheduleNetflowPathTests(conns iter.Seq[npmodel.NetworkPathConnection])
 }

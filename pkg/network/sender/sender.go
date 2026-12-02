@@ -376,15 +376,9 @@ func (d *directSender) collect() {
 
 	groupID := d.groupID.Add(1)
 
-	// Sort connections by remote IP/PID for more efficient resolution
-	sortConnections(conns.Conns)
-
-	// Scheduled after the sort so the returned paths pair positionally with the encode loop below.
-	networkPaths := d.npCollector.ScheduleNetworkPathTests(d.hostname, len(conns.Conns), d.networkPathConnections(conns))
-
 	allBatches := result{payloads: make([]payload, 0, d.batchCount(conns))}
 	messageIndex := 0
-	for body := range d.batches(conns, groupID, networkPaths) {
+	for body := range d.encode(conns, groupID) {
 		extraHeaders := d.staticHeaders.Clone()
 		extraHeaders.Set(headers.TimestampHeader, strconv.Itoa(int(start.Unix())))
 		requestID := d.getRequestID(start, messageIndex)
@@ -407,6 +401,16 @@ func (d *directSender) collect() {
 	senderTelemetry.queueBytes.Set(float64(d.resultsQueue.Weight()))
 }
 
+// encode sorts conns, schedules their Network Path tests and returns the payloads.
+// networkPaths pairs with conns.Conns by index, so nothing may reorder conns in between.
+func (d *directSender) encode(conns *network.Connections, groupID int32) iter.Seq[[]byte] {
+	sortConnections(conns.Conns)
+	networkPaths := d.npCollector.ScheduleNetworkPathTests(d.hostname, len(conns.Conns), d.networkPathConnections(conns))
+	return d.batches(conns, groupID, networkPaths)
+}
+
+// batches encodes conns, already sorted by the caller, into payloads. networkPaths, when non-nil,
+// pairs with conns.Conns by index, so conns must not be reordered after it was computed.
 func (d *directSender) batches(conns *network.Connections, groupID int32, networkPaths []model.NetworkPath) iter.Seq[[]byte] {
 	messageIndex := 0
 	numBatches := d.batchCount(conns)
