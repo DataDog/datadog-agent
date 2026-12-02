@@ -44,7 +44,7 @@
 // to gpu.intel.com/i915 (it can't tell xe from i915). Unsupported nodes keep
 // a real resource key (nvidia.com/gpu, or nvidia.com/gpu.shared when the
 // device plugin renames shared GPUs) and carry a slicing mode ("mig") or a
-// sharing mode ("time_slicing" or "mps"). Nodes with no GPU evidence are
+// sharing mode ("time-slicing" or "mps"). Nodes with no GPU evidence are
 // ignored.
 //
 // Result.Nodes has a row for every node state and every (resource, GPU

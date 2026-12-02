@@ -89,10 +89,12 @@ func (s NodeState) String() string {
 	return "unknown"
 }
 
-// Modes of unsupported nodes, in NodeCount.SlicingMode and SharingMode.
+// Modes of unsupported nodes, in NodeCount.SlicingMode and SharingMode. The
+// values are those of the gpu_slicing_mode and gpu_sharing_mode tags in
+// pkg/collector/corechecks/gpu/spec/tags.yaml.
 const (
 	SlicingModeMIG         = "mig"          // any MIG strategy
-	SharingModeTimeSlicing = "time_slicing" // incl. the nvidia.com/gpu.shared rename
+	SharingModeTimeSlicing = "time-slicing" // incl. the nvidia.com/gpu.shared rename
 	SharingModeMPS         = "mps"
 
 	// sharedResource is the resource the NVIDIA device plugin advertises
@@ -172,7 +174,7 @@ func classify(n Node, levels []string, implicit bool, tols []Toleration) (classi
 //   - MIG nodes are attributed to nvidia.com/gpu, with slicing mode "mig".
 //   - Shared nodes are attributed to nvidia.com/gpu.shared when renamed,
 //     else nvidia.com/gpu, with sharing mode "mps" when the strategy label
-//     says so, else "time_slicing".
+//     says so, else "time-slicing".
 func unsupported(n Node) (resource, slicing, sharing string) {
 	nvidia := string(gpu.GpuNvidiaGeneric)
 	for r, c := range n.Capacity {

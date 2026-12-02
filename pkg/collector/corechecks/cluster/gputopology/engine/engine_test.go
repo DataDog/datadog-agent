@@ -335,8 +335,8 @@ func TestNodeStates(t *testing.T) {
 	// Expected attributions of unsupported nodes, expanded below.
 	const (
 		mig         = "<mig>"
-		timeSlicing = "<time_slicing>"
-		renamedTS   = "<renamed time_slicing>"
+		timeSlicing = "<time-slicing>"
+		renamedTS   = "<renamed time-slicing>"
 		mps         = "<mps>"
 	)
 	shared := func(n Node) Node {
@@ -931,6 +931,14 @@ func TestDeterministicOrder(t *testing.T) {
 		{"block-a", "rack-1"}, {"block-a", "rack-2"}, {"block-a", "rack-3"},
 		{"block-b", "rack-1"}, {"block-b", "rack-2"},
 	}, paths(want.Resources[3].Levels[1]))
+}
+
+func TestModeValuesMatchGPUSpec(t *testing.T) {
+	// Values of the gpu_slicing_mode and gpu_sharing_mode tags in
+	// pkg/collector/corechecks/gpu/spec/tags.yaml.
+	assert.Equal(t, "mig", SlicingModeMIG)
+	assert.Equal(t, "time-slicing", SharingModeTimeSlicing)
+	assert.Equal(t, "mps", SharingModeMPS)
 }
 
 func TestStateStrings(t *testing.T) {
