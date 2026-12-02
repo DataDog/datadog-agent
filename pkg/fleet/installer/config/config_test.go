@@ -1464,6 +1464,7 @@ instances:
   - first: a
   - second: b
   - third: c
+empty: []
 `), 0644))
 		return tmpDir
 	}
@@ -1508,7 +1509,10 @@ instances:
 				"second": "RES[/conf.d/nginx.d/conf.yaml:instances.1.second]",
 				"instance": "RES[/conf.d/nginx.d/conf.yaml:instances.2]",
 				"tag": "RES[logs_config.tags.0]",
-				"out_of_range": "RES[logs_config.tags.2]",
+				"past_end": "RES[logs_config.tags.2]",
+				"far_past_end": "RES[logs_config.tags.99]",
+				"nested_past_end": "RES[/conf.d/nginx.d/conf.yaml:instances.5.third]",
+				"empty_list": "RES[/conf.d/nginx.d/conf.yaml:empty.0]",
 				"negative": "RES[logs_config.tags.-1]",
 				"not_an_index": "RES[logs_config.tags.first]",
 				"wrong_element_key": "RES[/conf.d/nginx.d/conf.yaml:instances.0.second]"
@@ -1519,7 +1523,10 @@ instances:
 		assert.Equal(t, "b", got["second"])
 		assert.Equal(t, map[string]any{"third": "c"}, got["instance"])
 		assert.Equal(t, "a", got["tag"])
-		for _, key := range []string{"out_of_range", "negative", "not_an_index", "wrong_element_key"} {
+		assert.Equal(t, "b", got["past_end"])
+		assert.Equal(t, "b", got["far_past_end"])
+		assert.Equal(t, "c", got["nested_past_end"])
+		for _, key := range []string{"empty_list", "negative", "not_an_index", "wrong_element_key"} {
 			assert.NotContains(t, got, key)
 		}
 	})

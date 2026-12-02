@@ -178,7 +178,8 @@ func (o *Operations) Apply(ctx context.Context, rootPath string) error {
 //
 // A placeholder is either RES[a.b.c], which reads the dotted key from /datadog.yaml, or
 // RES[/conf.d/x.d/conf.yaml:a.b.c], which reads it from the given config file. A key part
-// that traverses a list is a zero-based index, e.g. RES[instances.1.host]. A
+// that traverses a list is a zero-based index, e.g. RES[instances.1.host]; an index past
+// the end of a non-empty list selects its last element. A
 // placeholder must make up an entire JSON string ("RES[...]") and is replaced by the
 // original value as JSON, keeping its type; a missing file or key yields null, which removes
 // the key in a merge patch.
@@ -219,10 +220,10 @@ func replaceRestores(operations *Operations, root *os.Root) error {
 				}
 			case []any:
 				index, err := strconv.Atoi(part)
-				if err != nil || index < 0 || index >= len(v) {
+				if err != nil || index < 0 || len(v) == 0 {
 					return nil, nil
 				}
-				value = v[index]
+				value = v[min(index, len(v)-1)]
 			default:
 				return nil, nil
 			}
