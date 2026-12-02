@@ -162,8 +162,13 @@ func (e *WorkflowTaskExecutor) RunPrepared(
 	defer timeoutCancel()
 
 	output, err := e.RunTask(timeoutCtx, preparedTask)
-	if isTimeout, timeoutErr := util.HandleTimeoutError(timeoutCtx, err, &timeoutSeconds, logger); isTimeout {
-		return nil, timeoutErr
+	deadline, hasDeadline := timeoutCtx.Deadline()
+	parentDeadline, hasParentDeadline := ctx.Deadline()
+	// Attribute the timeout to this executor only when it supplied the effective deadline.
+	if hasDeadline && (!hasParentDeadline || deadline.Before(parentDeadline)) {
+		if isTimeout, timeoutErr := util.HandleTimeoutError(timeoutCtx, err, &timeoutSeconds, logger); isTimeout {
+			return nil, timeoutErr
+		}
 	}
 	return output, err
 }
