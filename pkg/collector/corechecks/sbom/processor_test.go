@@ -870,7 +870,7 @@ func TestInUseFlagAccuracy(t *testing.T) {
 			))
 			// Wait for the single SBOM from the setup phase (inUse=true).
 			synctest.Wait()
-			assert.Equal(t, int32(1), counter.Load())
+			assert.EqualValues(t, 1, counter.Load())
 			counter.Store(0)
 
 			// The container is removed AND a fresh SBOM arrives in the same bundle.
@@ -885,7 +885,7 @@ func TestInUseFlagAccuracy(t *testing.T) {
 			p.stop()
 
 			synctest.Wait()
-			assert.Equal(t, int32(1), counter.Load())
+			assert.EqualValues(t, 1, counter.Load())
 
 			assertSBOMSent(t, sender, makeExpectedSBOM(false, 2))
 		})
@@ -905,7 +905,7 @@ func TestInUseFlagAccuracy(t *testing.T) {
 				workloadmeta.Event{Type: workloadmeta.EventTypeSet, Entity: runningContainer},
 			))
 			synctest.Wait()
-			assert.Equal(t, int32(1), counter.Load())
+			assert.EqualValues(t, 1, counter.Load())
 			counter.Store(0)
 
 			// Step 2: container stops (Running=false) and a new image SBOM arrives.
@@ -919,7 +919,7 @@ func TestInUseFlagAccuracy(t *testing.T) {
 			p.stop()
 
 			synctest.Wait()
-			assert.Equal(t, int32(1), counter.Load())
+			assert.EqualValues(t, 1, counter.Load())
 
 			assertSBOMSent(t, sender, makeExpectedSBOM(false, 2))
 		})
@@ -948,7 +948,7 @@ func TestInUseFlagAccuracy(t *testing.T) {
 
 			// The image is matched by its ID rather than by a repo digest.
 			synctest.Wait()
-			assert.Equal(t, int32(1), counter.Load())
+			assert.EqualValues(t, 1, counter.Load())
 
 			assertSBOMSent(t, sender, makeExpectedSBOM(true, 1))
 		})
@@ -986,7 +986,7 @@ func TestInUseFlagAccuracy(t *testing.T) {
 			))
 
 			synctest.Wait()
-			assert.Equal(t, int32(1), counter.Load())
+			assert.EqualValues(t, 1, counter.Load())
 			counter.Store(0)
 
 			// The container goes away and a fresh SBOM arrives for the image.
@@ -999,7 +999,7 @@ func TestInUseFlagAccuracy(t *testing.T) {
 			p.stop()
 
 			synctest.Wait()
-			assert.Equal(t, int32(1), counter.Load())
+			assert.EqualValues(t, 1, counter.Load())
 
 			assertSBOMSent(t, sender, makeExpectedSBOM(false, 2))
 		})
@@ -1020,7 +1020,7 @@ func TestInUseFlagAccuracy(t *testing.T) {
 				workloadmeta.Event{Type: workloadmeta.EventTypeSet, Entity: runningContainer},
 			))
 			synctest.Wait()
-			assert.Equal(t, int32(1), counter.Load())
+			assert.EqualValues(t, 1, counter.Load())
 			counter.Store(0)
 
 			// The container is removed but the event never reaches the check.
@@ -1032,7 +1032,7 @@ func TestInUseFlagAccuracy(t *testing.T) {
 			p.stop()
 
 			synctest.Wait()
-			assert.Equal(t, int32(1), counter.Load())
+			assert.EqualValues(t, 1, counter.Load())
 
 			assertSBOMSent(t, sender, makeExpectedSBOM(false, 2))
 		})
@@ -1055,7 +1055,7 @@ func TestInUseFlagAccuracy(t *testing.T) {
 				workloadmeta.Event{Type: workloadmeta.EventTypeSet, Entity: runningContainer},
 			))
 			synctest.Wait()
-			assert.Equal(t, int32(1), counter.Load())
+			assert.EqualValues(t, 1, counter.Load())
 			counter.Store(0)
 
 			// The container goes away and the bundle saying so is dropped, so the
@@ -1069,7 +1069,7 @@ func TestInUseFlagAccuracy(t *testing.T) {
 			refresher.step()
 
 			synctest.Wait()
-			assert.Equal(t, int32(1), counter.Load())
+			assert.EqualValues(t, 1, counter.Load())
 			assertSBOMSent(t, sender, makeExpectedSBOM(false, 2))
 			counter.Store(0)
 
@@ -1081,7 +1081,7 @@ func TestInUseFlagAccuracy(t *testing.T) {
 			p.stop()
 
 			synctest.Wait()
-			assert.Equal(t, int32(1), counter.Load())
+			assert.EqualValues(t, 1, counter.Load())
 
 			assertSBOMSent(t, sender, makeExpectedSBOM(true, 2))
 		})
