@@ -75,6 +75,10 @@ func TestRenderH2Controls(t *testing.T) {
 func TestSetsControl(t *testing.T) {
 	assert.True(t, SetsControl(ControlCapabilities, "app", podSpec(&corev1.SecurityContext{Capabilities: &corev1.Capabilities{Drop: []corev1.Capability{"all"}}})))
 	assert.False(t, SetsControl(ControlCapabilities, "app", podSpec(nil)))
+	assert.False(t, SetsControl(ControlCapabilities, "app", podSpec(&corev1.SecurityContext{
+		Privileged:   ptr.To(true),
+		Capabilities: &corev1.Capabilities{Drop: []corev1.Capability{"ALL"}},
+	})))
 	spec := podSpec(nil)
 	spec.SecurityContext = &corev1.PodSecurityContext{RunAsNonRoot: ptr.To(true)}
 	assert.True(t, SetsControl(ControlNonRoot, "app", spec), "the pod's securityContext is the default")

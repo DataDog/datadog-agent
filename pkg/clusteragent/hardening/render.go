@@ -98,7 +98,7 @@ func SetsControl(control Control, container string, spec *corev1.PodSpec) bool {
 	sc := ptr.Deref(c.SecurityContext, corev1.SecurityContext{})
 	switch control {
 	case ControlCapabilities:
-		return hasCapability(ptr.Deref(sc.Capabilities, corev1.Capabilities{}).Drop, "ALL")
+		return !ptr.Deref(sc.Privileged, false) && hasCapability(ptr.Deref(sc.Capabilities, corev1.Capabilities{}).Drop, "ALL")
 	case ControlNonRoot:
 		return ptr.Deref(runAsNonRoot(spec, &sc), false)
 	case ControlNoPrivilegeEscalation:

@@ -76,20 +76,27 @@ func (c *Controller) watch(ctx context.Context, p *Policy, pc *pacing, exc *Exce
 	if rolloutInProgress(d) {
 		return false, nil
 	}
-	activePods := slices.DeleteFunc(slices.Clone(pods), func(pod *corev1.Pod) bool { return !active(pod) })
-	if unhardened(d, p, containers, activePods) == "" {
-		delete(pc.members, d.UID)
-		delete(c.decided, rejectionKey{p.ID, d.UID})
-		c.report(p.ID, d, "applied", "")
-		return false, nil
+	return false, c.settleRollout(ctx, p, pc, d, containers, pods, touched, sum, now)
+}
+
+func (c *Controller) settleRollout(ctx context.Context, p *Policy, pc *pacing, d *appsv1.Deployment, containers []string, currentPods []*corev1.Pod, touched map[types.UID]bool, sum *passSummary, now time.Time) error {
+	activePods := slices.DeleteFunc(currentPods, func(pod *corev1.Pod) bool { return !active(pod) })
+	if !replicasCarryControl(d, p, containers, activePods) {
+		return c.onUnhardened(ctx, p, pc, d, containers, activePods, touched, sum, now)
 	}
-	return false, c.onUnhardened(ctx, p, pc, d, containers, activePods, touched, sum, now)
+	delete(pc.members, d.UID)
+	delete(c.decided, rejectionKey{p.ID, d.UID})
+	if len(activePods) > 0 {
+		c.report(p.ID, d, "applied", "")
+	}
+	return nil
 }
 
 // onUnhardened handles d's finished rollout, a pod of which runs without the
-// control. If the webhook refused the pod, d is rejected and releases the
-// batch. If it missed the pod, the control was never tested on d when d is a
-// batch member, or when p's own rollout left no pod with it: d is requeued.
+// control. If the webhook refused the pod, or a later admission controller
+// rewrote the securityContext it set, d is rejected and releases the batch.
+// If the webhook missed the pod, the control was never tested on d when d is
+// a batch member, or when p's own rollout left no pod with it: d is requeued.
 // Otherwise d is left to its next rollout: the control ran on a pod of the
 // template, the pods that miss it replaced the rollout's, or the rollout is a
 // team's release.
@@ -114,13 +121,13 @@ func (c *Controller) onUnhardened(ctx context.Context, p *Policy, pc *pacing, d 
 	}
 	if cov.refused != "" {
 		delete(pc.members, d.UID)
-		c.reportContainers(p.ID, d, cov.refusedOn, "rejected", fmt.Sprintf("the webhook did not apply the control to %v: %s", cov.refusedOn, cov.refused))
+		c.reportContainers(p.ID, d, cov.refusedOn, "rejected", fmt.Sprintf("the control does not run on %v: %s", cov.refusedOn, cov.refused))
 	} else if cov.missed != "" {
 		c.withdrawApplied(p, d)
 	} else {
 		return nil
 	}
-	c.decided[k] = decision{generation: d.Generation, refusedOn: cov.refusedOn, missed: cov.missed != ""}
+	c.decided[k] = decision{generation: d.Generation, refusedOn: cov.refusedOn, reason: cov.refused, missed: cov.missed != ""}
 	return nil
 }
 
@@ -147,15 +154,16 @@ func (c *Controller) withdrawApplied(p *Policy, d *appsv1.Deployment) {
 // run without the control, until its next rollout.
 type decision struct {
 	generation int64
-	// refusedOn are the containers it reported the webhook refused.
+	// refusedOn and reason are what it reported rejected, if anything.
 	refusedOn []string
 	missed    bool
+	reason    string
 }
 
 // covers reports whether the decision still holds for d, whose pods the
-// informer shows as seen: the same rollout, with the same containers refused.
+// informer shows as seen: the same rollout, rejected for the same reason.
 func (dec decision) covers(d *appsv1.Deployment, seen podCoverage) bool {
-	return dec.generation == d.Generation && dec.missed == (seen.missed != "") && slices.Equal(seen.refusedOn, dec.refusedOn)
+	return dec.generation == d.Generation && slices.Equal(seen.refusedOn, dec.refusedOn) && seen.refused == dec.reason && dec.missed == (seen.missed != "")
 }
 
 // pruneDecisions forgets the decisions about Deployments that are gone, and
@@ -219,11 +227,11 @@ type podCoverage struct {
 	hardened bool
 	// missed says why a pod lacks it because the webhook did not run, had not
 	// loaded the policy or held a stale one, missedByRollout the same for a
-	// pod the rollout created, before it completed, and refused why the
-	// webhook did not apply it.
+	// pod the rollout created, before it completed, and refused why pods the
+	// webhook did not miss lack it: the first that the webhook refused, and the
+	// first whose securityContext a later admission controller rewrote.
 	missed, missedByRollout, refused string
-	// refusedOn are the containers the webhook did not apply the control to,
-	// in the template's order.
+	// refusedOn are the containers refused lists, in the template's order.
 	refusedOn []string
 }
 
@@ -231,6 +239,7 @@ type podCoverage struct {
 // that current, the ReplicaSet of d's template, runs unless it is nil.
 func coverage(d *appsv1.Deployment, p *Policy, containers []string, current *appsv1.ReplicaSet, pods []*corev1.Pod) podCoverage {
 	var cov podCoverage
+	var refusal, rewrite string
 	refused := map[string]bool{}
 	done, _ := completedAt(d)
 	for _, pod := range pods {
@@ -239,20 +248,24 @@ func coverage(d *appsv1.Deployment, p *Policy, containers []string, current *app
 		}
 		results := appliedResults(pod)
 		for _, ctr := range containers {
-			switch r := results[AppliedKey(p.ID, ctr)]; r {
-			case AppliedOK:
+			switch r := results[AppliedKey(p.ID, ctr)]; {
+			case SetsControl(p.Control, ctr, &pod.Spec):
 				cov.hardened = true
-			case "", AppliedUnknown, AppliedInactive:
+			case r == "" || r == AppliedUnknown || r == AppliedInactive:
 				cov.missed = cmp.Or(cov.missed, withoutControl(pod, ctr, r))
 				if pod.CreationTimestamp.Time.Before(done) {
 					cov.missedByRollout = cmp.Or(cov.missedByRollout, withoutControl(pod, ctr, r))
 				}
+			case r == AppliedOK:
+				rewrite = cmp.Or(rewrite, withoutControl(pod, ctr, r)+": a later admission controller rewrote the securityContext")
+				refused[ctr] = true
 			default:
-				cov.refused = cmp.Or(cov.refused, withoutControl(pod, ctr, r))
+				refusal = cmp.Or(refusal, withoutControl(pod, ctr, r))
 				refused[ctr] = true
 			}
 		}
 	}
+	cov.refused = strings.Join(slices.DeleteFunc([]string{refusal, rewrite}, func(s string) bool { return s == "" }), "; ")
 	cov.refusedOn = slices.DeleteFunc(slices.Clone(containers), func(ctr string) bool { return !refused[ctr] })
 	return cov
 }
@@ -260,7 +273,7 @@ func coverage(d *appsv1.Deployment, p *Policy, containers []string, current *app
 // withoutControl says that a container of pod runs without the control, with
 // the webhook's result.
 func withoutControl(pod *corev1.Pod, ctr, result string) string {
-	return fmt.Sprintf("pod %s started without the control on %s (%q)", pod.Name, ctr, result)
+	return fmt.Sprintf("pod %s runs without the control on %s (webhook: %q)", pod.Name, ctr, result)
 }
 
 // policyRollout reports whether d's current rollout in history comes from a
@@ -408,7 +421,9 @@ func failure(d *appsv1.Deployment, p *Policy, containers []string, pods []*corev
 	for _, pod := range pods {
 		results := appliedResults(pod)
 		for _, s := range pod.Status.ContainerStatuses {
-			if !slices.Contains(containers, s.Name) || results[AppliedKey(p.ID, s.Name)] != AppliedOK {
+			// Only a container that runs the control the webhook set: another
+			// admission controller may have set it, or removed it, on others.
+			if !slices.Contains(containers, s.Name) || results[AppliedKey(p.ID, s.Name)] != AppliedOK || !SetsControl(p.Control, s.Name, &pod.Spec) {
 				continue
 			}
 			if why, when := containerFailure(p.Control, pod, &s, now); why != "" && (problem == "" || when.After(at)) {
@@ -475,28 +490,19 @@ func refusedAsRoot(control Control, w *corev1.ContainerStateWaiting) bool {
 	return control == ControlNonRoot && w.Reason == "CreateContainerConfigError" && kubeletNonRootRefusal.MatchString(w.Message)
 }
 
-// unhardened returns why a pod of p's marked template on d runs without the
-// control, or "".
-func unhardened(d *appsv1.Deployment, p *Policy, containers []string, pods []*corev1.Pod) string {
-	seen := 0
+// replicasCarryControl only counts observed active pods from the current ReplicaSet.
+func replicasCarryControl(d *appsv1.Deployment, p *Policy, containers []string, pods []*corev1.Pod) bool {
+	if len(pods) < int(d.Status.UpdatedReplicas) {
+		return false
+	}
 	for _, pod := range pods {
-		podMarks := ParseMarks(pod.Annotations[PoliciesAnnotation])[p.ID]
-		if len(podMarks) == 0 || slices.ContainsFunc(containers, func(ctr string) bool { return !slices.Contains(podMarks, ctr) }) {
-			continue // a pod of an older template
-		}
-		seen++
-		results := appliedResults(pod)
 		for _, ctr := range containers {
-			if r := results[AppliedKey(p.ID, ctr)]; r != AppliedOK {
-				return withoutControl(pod, ctr, r)
+			if !SetsControl(p.Control, ctr, &pod.Spec) {
+				return false
 			}
 		}
 	}
-	// The pod informer may not show every replica of a rollout that completed yet.
-	if want := int(d.Status.UpdatedReplicas); seen < want {
-		return fmt.Sprintf("%d of the %d pods of the marked template seen yet", seen, want)
-	}
-	return ""
+	return true
 }
 
 // podsOf returns the current ReplicaSet's pods from the marked-pod informer.

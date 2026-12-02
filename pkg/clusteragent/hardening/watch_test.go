@@ -276,7 +276,18 @@ func podWithResult(rs *appsv1.ReplicaSet, suffix, result string) *corev1.Pod {
 	} else {
 		pod.Annotations[AppliedAnnotation] = `{"hp-caps/app":"` + result + `"}`
 	}
+	if result != AppliedOK {
+		clearControls(pod, "app")
+	}
 	return pod
+}
+
+// clearControls leaves pod's container ctr with no securityContext, as a pod
+// the webhook did not harden.
+func clearControls(pod *corev1.Pod, ctr string) {
+	if c := FindContainer(&pod.Spec, ctr); c != nil {
+		c.SecurityContext = nil
+	}
 }
 
 // clock makes h's leader read the time from now.
@@ -485,12 +496,11 @@ func TestAPodTheWebhookRefusedIsRejectedAndReleasesTheBatch(t *testing.T) {
 	setRC(t, h.store, testPolicy(StateEnforce, testAddedAt), testExceptions(""))
 	h.reconcile()
 	h.addPod(hardenedPod(h.history("a"), corev1.ContainerStatus{}))
-	pod := hardenedPod(h.history("b"), corev1.ContainerStatus{})
-	pod.Annotations[AppliedAnnotation] = `{"hp-caps/app":"applied","hp-caps/side":"skipped: container is privileged"}`
+	pod := refusedPod(h.history("b"), "", `{"hp-caps/app":"applied","hp-caps/side":"skipped: container is privileged"}`)
 	h.addPod(pod)
 	h.reconcile()
 
-	reason := `the webhook did not apply the control to [side]: pod b-200-x started without the control on side ("skipped: container is privileged")`
+	reason := `the control does not run on [side]: pod b-200-x runs without the control on side (webhook: "skipped: container is privileged")`
 	assert.Equal(t, "rejected: "+reason, h.c.status[statusKey{"hp-caps", "shop/b"}])
 	event := byDeployment(t, f.ofType(eventTypeDeployment))["b"]
 	require.NotNil(t, event)
@@ -749,16 +759,14 @@ func TestARejectionNamesEveryContainerTheWebhookRefused(t *testing.T) {
 	d.Spec.Template.Spec.Containers = append(d.Spec.Template.Spec.Containers, corev1.Container{Name: "side", Image: "side:1", ReadinessProbe: &corev1.Probe{}})
 	d.Spec.Template.Annotations[PoliciesAnnotation] = `{"hp-caps":["app","side"]}`
 	rs := replicaSet(d, d.Spec.Template, 2)
-	first := hardenedPod(rs, corev1.ContainerStatus{})
+	first := refusedPod(rs, "", `{"hp-caps/app":"skipped: container is privileged","hp-caps/side":"applied"}`)
 	first.Name = "web-200-1"
-	first.Annotations[AppliedAnnotation] = `{"hp-caps/app":"skipped: container is privileged","hp-caps/side":"applied"}`
 	h := newHarness(t, d, rs, first)
 	f := withEvents(h)
 	setRC(t, h.store, testPolicy(StateEnforce, testAddedAt), testExceptions(""))
 	h.reconcile()
-	second := hardenedPod(rs, corev1.ContainerStatus{})
+	second := refusedPod(rs, "", `{"hp-caps/app":"applied","hp-caps/side":"skipped: container is privileged"}`)
 	second.Name = "web-200-2"
-	second.Annotations[AppliedAnnotation] = `{"hp-caps/app":"applied","hp-caps/side":"skipped: container is privileged"}`
 	h.addPod(second)
 	h.reconcile()
 
@@ -767,7 +775,7 @@ func TestARejectionNamesEveryContainerTheWebhookRefused(t *testing.T) {
 	last := events[len(events)-1]
 	assert.Equal(t, "rejected", last["status"])
 	assert.Equal(t, []any{"app", "side"}, last["containers"])
-	assert.Contains(t, last["reason"], "to [app side]: pod web-200-1 started without the control on app")
+	assert.Contains(t, last["reason"], "on [app side]: pod web-200-1 runs without the control on app")
 }
 
 func TestARequeueInThePassCountsAsLeftToHarden(t *testing.T) {
@@ -790,6 +798,11 @@ func refusedPod(rs *appsv1.ReplicaSet, suffix, results string) *corev1.Pod {
 	pod := hardenedPod(rs, corev1.ContainerStatus{})
 	pod.Name += suffix
 	pod.Annotations[AppliedAnnotation] = results
+	for k, r := range appliedResults(pod) {
+		if r != AppliedOK {
+			clearControls(pod, strings.TrimPrefix(k, "hp-caps/"))
+		}
+	}
 	return pod
 }
 
@@ -811,7 +824,7 @@ func TestARejectionIsReportedAgainAfterTheDeploymentWasApplied(t *testing.T) {
 	h.deletePod(second)
 	h.addPod(refusedPod(rs, "3", `{"hp-caps/app":"skipped: container is privileged"}`))
 	h.reconcile()
-	assert.Contains(t, h.c.status[statusKey{"hp-caps", "shop/web"}], "rejected: the webhook did not apply the control to [app]: pod web-200-x3")
+	assert.Contains(t, h.c.status[statusKey{"hp-caps", "shop/web"}], "rejected: the control does not run on [app]: pod web-200-x3")
 }
 
 func TestARejectionDropsAContainerTheWebhookNoLongerRefuses(t *testing.T) {
@@ -867,4 +880,175 @@ func TestBatchMemberWithRefusedAndMissedPodsIsRequeued(t *testing.T) {
 	require.Len(t, f.ofType(eventTypeDeployment), 1)
 	assert.Equal(t, ReasonRemoved, f.ofType(eventTypeDeployment)[0]["status"])
 	assert.Empty(t, h.exclusions("web"))
+}
+
+// rewritten returns a pod of rs that the webhook hardened, and whose
+// securityContext a later admission controller rewrote.
+func rewritten(rs *appsv1.ReplicaSet) *corev1.Pod {
+	pod := hardenedPod(rs, corev1.ContainerStatus{})
+	pod.Spec.Containers[0].SecurityContext = &corev1.SecurityContext{Capabilities: &corev1.Capabilities{Add: []corev1.Capability{"NET_ADMIN"}}}
+	return pod
+}
+
+func TestAPodALaterWebhookRewroteIsNotApplied(t *testing.T) {
+	d := marked(testDeployment("web"))
+	rs := replicaSet(d, d.Spec.Template, 2)
+	h := newHarness(t, d, replicaSet(d, testDeployment("web").Spec.Template, 1), rs, rewritten(rs))
+	setRC(t, h.store, testPolicy(StateEnforce, testAddedAt), testExceptions(""))
+	h.reconcile()
+
+	status := h.c.status[statusKey{"hp-caps", "shop/web"}]
+	assert.NotEqual(t, "applied", status)
+	assert.Contains(t, status, `rejected: the control does not run on [app]: pod web-200-x runs without the control on app (webhook: "applied"): a later admission controller rewrote the securityContext`)
+	assert.Equal(t, []string{"app"}, h.marks("web")["hp-caps"], "rejected, not unmarked")
+}
+
+func TestRestartWithoutTheControlIsNotReverted(t *testing.T) {
+	d := marked(testDeployment("web"))
+	d.Status.UpdatedReplicas, d.Status.Replicas = 1, 2
+	d.Status.Conditions = []appsv1.DeploymentCondition{progressing("ReplicaSetUpdated", testAddedAt)}
+	rs := replicaSet(d, d.Spec.Template, 2)
+	pod := rewritten(rs)
+	pod.Status.ContainerStatuses = []corev1.ContainerStatus{restartedAt(testAddedAt.Add(time.Hour))}
+	pod.Status.ContainerStatuses[0].Name = "app"
+	h := newHarness(t, d, replicaSet(d, testDeployment("web").Spec.Template, 1), rs, pod)
+	setRC(t, h.store, testPolicy(StateEnforce, testAddedAt), testExceptions(""))
+	h.reconcile()
+
+	assert.Equal(t, []string{"app"}, h.marks("web")["hp-caps"], "the restarted container did not run with the control")
+	assert.Empty(t, h.exclusions("web"))
+}
+
+func TestARewrittenPodIsRejectedAndReleasesTheBatch(t *testing.T) {
+	h := newHarness(t, testDeployment("a"), testDeployment("b"), testDeployment("c"))
+	f := withEvents(h)
+	setRC(t, h.store, testPolicy(StateEnforce, testAddedAt), testExceptions(""))
+	h.reconcile()
+	h.addPod(hardenedPod(h.history("a"), corev1.ContainerStatus{}))
+	h.addPod(rewritten(h.history("b")))
+	h.reconcile()
+
+	event := byDeployment(t, f.ofType(eventTypeDeployment))["b"]
+	require.NotNil(t, event)
+	assert.Equal(t, "rejected", event["status"])
+	assert.Equal(t, []any{"app"}, event["containers"])
+	assert.Contains(t, event["reason"], "a later admission controller rewrote the securityContext")
+	assert.Equal(t, []string{"app"}, h.marks("b")["hp-caps"], "the mark stays")
+	assert.Equal(t, []string{"app"}, h.marks("c")["hp-caps"], "the batch moved on")
+}
+
+func TestAPodThatCarriesTheControlIsHardenedWhateverTheWebhookRecorded(t *testing.T) {
+	d := twoReplicas("web", testAddedAt.Add(time.Hour))
+	rs := replicaSet(d, d.Spec.Template, 2)
+	carried := hardenedPod(rs, corev1.ContainerStatus{})
+	delete(carried.Annotations, AppliedAnnotation)
+	carried.CreationTimestamp = metav1.NewTime(testAddedAt)
+	h := newHarness(t, d, replicaSet(d, testDeployment("web").Spec.Template, 1), rs, carried, podWithResult(rs, "2", AppliedUnknown))
+	setRC(t, h.store, testPolicy(StateEnforce, testAddedAt), testExceptions(""))
+	h.reconcile()
+	assert.Equal(t, []string{"app"}, h.marks("web")["hp-caps"], "a pod runs with the control, so the Deployment is left alone")
+}
+
+func TestARestartOfAPodOfAnUnmarkedTemplateIsNotAFailure(t *testing.T) {
+	plain := testDeployment("web")
+	d := marked(testDeployment("web"))
+	d.Status.UpdatedReplicas, d.Status.Replicas = 1, 2
+	d.Status.Conditions = []appsv1.DeploymentCondition{progressing("ReplicaSetUpdated", testAddedAt)}
+	old := replicaSet(d, plain.Spec.Template, 1)
+	carried := hardenedPod(old, restartedAt(testAddedAt.Add(time.Hour)))
+	delete(carried.Annotations, AppliedAnnotation) // another admission controller set the control
+	rs := replicaSet(d, d.Spec.Template, 2)
+	h := newHarness(t, d, old, rs, carried, hardenedPod(rs, corev1.ContainerStatus{}))
+	setRC(t, h.store, testPolicy(StateEnforce, testAddedAt), testExceptions(""))
+	h.reconcile()
+
+	assert.Equal(t, []string{"app"}, h.marks("web")["hp-caps"], "the restarted pod is not of the rollout the leader started")
+	assert.Empty(t, h.exclusions("web"))
+}
+
+func TestARejectionNamesARewriteBesideARefusal(t *testing.T) {
+	d := twoReplicas("web", testAddedAt.Add(time.Hour))
+	rs := replicaSet(d, d.Spec.Template, 2)
+	h := newHarness(t, d, rs, refusedPod(rs, "1", `{"hp-caps/app":"skipped: container is privileged"}`), rewritten(rs))
+	setRC(t, h.store, testPolicy(StateEnforce, testAddedAt), testExceptions(""))
+	h.reconcile()
+
+	status := h.c.status[statusKey{"hp-caps", "shop/web"}]
+	assert.Contains(t, status, `(webhook: "skipped: container is privileged")`)
+	assert.Contains(t, status, "a later admission controller rewrote the securityContext")
+}
+
+func TestARejectionFollowsARefusalThatBecameARewrite(t *testing.T) {
+	d := marked(testDeployment("web"))
+	rs := replicaSet(d, d.Spec.Template, 2)
+	refused := refusedPod(rs, "1", `{"hp-caps/app":"skipped: container is privileged"}`)
+	h := newHarness(t, d, rs, refused)
+	setRC(t, h.store, testPolicy(StateEnforce, testAddedAt), testExceptions(""))
+	h.reconcile()
+	require.NotContains(t, h.c.status[statusKey{"hp-caps", "shop/web"}], "rewrote")
+
+	h.deletePod(refused)
+	h.addPod(rewritten(rs))
+	h.reconcile()
+	assert.Contains(t, h.c.status[statusKey{"hp-caps", "shop/web"}], "a later admission controller rewrote the securityContext")
+}
+
+func TestARestartOfAPodOfAnotherMarkedTemplateIsNotAFailure(t *testing.T) {
+	d := marked(testDeployment("web"))
+	d.Spec.Template.Spec.Containers = append(d.Spec.Template.Spec.Containers, corev1.Container{Name: "side", Image: "side:1", ReadinessProbe: &corev1.Probe{}})
+	before := d.DeepCopy()
+	before.Spec.Template.Annotations[PoliciesAnnotation] = `{"hp-caps":["app","side"]}`
+	d.Status.UpdatedReplicas, d.Status.Replicas = 1, 2
+	d.Status.Conditions = []appsv1.DeploymentCondition{progressing("ReplicaSetUpdated", testAddedAt)}
+	old := replicaSet(d, before.Spec.Template, 1)
+	missed := hardenedPod(old, restartedAt(testAddedAt.Add(time.Hour)))
+	missed.Annotations[AppliedAnnotation] = `{"hp-caps/app":"skipped: unknown policy","hp-caps/side":"skipped: unknown policy"}`
+	rs := replicaSet(d, d.Spec.Template, 2)
+	h := newHarness(t, d, old, rs, missed, hardenedPod(rs, corev1.ContainerStatus{}))
+	setRC(t, h.store, testPolicy(StateEnforce, testAddedAt), testExceptions(`"workloads": [{"kind": "Deployment", "namespace": "shop", "name": "web", "container": "side", "reason": "user"}]`))
+	h.reconcile()
+
+	assert.Equal(t, []string{"app"}, h.marks("web")["hp-caps"], "the restarted pod is of the template before the exception")
+	assert.Empty(t, h.exclusions("web"))
+}
+
+func TestARestartOfAPodTheWebhookMissedIsNotAFailure(t *testing.T) {
+	d := marked(testDeployment("web"))
+	d.Status.UpdatedReplicas, d.Status.Replicas = 1, 2
+	d.Status.Conditions = []appsv1.DeploymentCondition{progressing("ReplicaSetUpdated", testAddedAt)}
+	rs := replicaSet(d, d.Spec.Template, 2)
+	earlier := hardenedPod(rs, restartedAt(testAddedAt.Add(time.Hour)))
+	earlier.Name += "-earlier"
+	earlier.Annotations[AppliedAnnotation] = `{"hp-caps/app":"skipped: unknown policy"}` // the control came from elsewhere
+	earlier.DeletionTimestamp = ptr.To(metav1.NewTime(testAddedAt.Add(2 * time.Hour)))
+	h := newHarness(t, d, replicaSet(d, testDeployment("web").Spec.Template, 1), rs, earlier, hardenedPod(rs, corev1.ContainerStatus{}))
+	setRC(t, h.store, testPolicy(StateEnforce, testAddedAt), testExceptions(""))
+	h.reconcile()
+
+	assert.Equal(t, []string{"app"}, h.marks("web")["hp-caps"], "a pod of an earlier attempt, which the webhook missed, says nothing about this one")
+	assert.Empty(t, h.exclusions("web"))
+}
+
+func TestAppliedWaitsForEveryActivePodOfTheCurrentReplicaSet(t *testing.T) {
+	d := marked(testDeployment("web"))
+	d.Spec.Replicas = ptr.To(int32(2))
+	d.Status.UpdatedReplicas, d.Status.Replicas, d.Status.AvailableReplicas = 2, 2, 2
+	before := d.Spec.Template.DeepCopy()
+	before.Spec.Containers[0].Image = "web:older"
+	old := replicaSet(d, *before, 1)
+	current := replicaSet(d, d.Spec.Template, 2)
+	terminating := podWithResult(current, "terminating", AppliedOK)
+	terminating.DeletionTimestamp = ptr.To(metav1.NewTime(testAddedAt))
+	h := newHarness(t, d, old, current, hardenedPod(old, corev1.ContainerStatus{}),
+		hardenedPod(current, corev1.ContainerStatus{}), terminating)
+	f := withEvents(h)
+	setRC(t, h.store, testPolicy(StateEnforce, testAddedAt), testExceptions(""))
+	h.reconcile()
+	assert.Empty(t, f.ofType(eventTypeDeployment))
+
+	h.addPod(podWithResult(current, "ready", AppliedOK))
+	h.reconcile()
+	events := f.ofType(eventTypeDeployment)
+	require.Len(t, events, 1)
+	assert.Equal(t, "applied", events[0]["status"])
 }
