@@ -1,5 +1,8 @@
 # Network tracer on in both variants: kprobe (baseline) vs fentry (comparison).
-optimization_goal: ingress_throughput
+# egress_throughput is rate(total_bytes_received) from the VM-side blackhole.
+# ingress_throughput (bytes_written, which both lading instances emit in split
+# mode) gave SMP no usable goal data.
+optimization_goal: egress_throughput
 erratic: false
 
 target:
