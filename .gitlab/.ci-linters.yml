@@ -99,7 +99,6 @@ job-owners:
     - publish_fakeintake
     - publish_fakeintake_latest
     - revert_latest_7
-    - send_pipeline_stats
     - send_pkg_size
     - setup_agent_version
     - single-machine-performance-regression_detector
