@@ -363,6 +363,9 @@ func TestPullRemovesContainersMissingAfterEventGap(t *testing.T) {
 		}
 	}
 	require.NoError(t, c.Pull(ctx))
+	assert.Contains(t, store.running, "from-stream", "first inspect failure gives the die event time to arrive")
+	assert.NotContains(t, store.stopped, "from-stream")
+	require.NoError(t, c.Pull(ctx))
 	assert.Equal(t, map[string]struct{}{"still-running": {}, "restarted": {}}, store.running, "lost die events must not leave zombies")
 	exitCode := int64(137)
 	assert.Equal(t, map[string]workloadmeta.ContainerState{
@@ -391,7 +394,7 @@ func TestPullKeepsContainerUpdatedDuringList(t *testing.T) {
 		<-listStarted
 		startErr := c.handleContainerEvent(ctx, start)
 		client.inspect = func(string) (container.InspectResponse, error) {
-			return container.InspectResponse{}, errors.New("snapshot did not include the restart")
+			return container.InspectResponse{State: &container.State{}}, nil // stale state from before the restart
 		}
 		close(releaseList)
 
@@ -415,7 +418,7 @@ func TestPullDoesNotDuplicateDieDuringInspect(t *testing.T) {
 		client.inspect = func(string) (container.InspectResponse, error) {
 			close(inspectStarted)
 			<-releaseInspect
-			return container.InspectResponse{}, errors.New("container was removed")
+			return container.InspectResponse{State: &container.State{}}, nil // older than the die event below
 		}
 		pullDone := make(chan error, 1)
 		go func() { pullDone <- c.Pull(ctx) }()
@@ -432,4 +435,53 @@ func TestPullDoesNotDuplicateDieDuringInspect(t *testing.T) {
 		exitCode := int64(137)
 		assert.Equal(t, workloadmeta.ContainerState{FinishedAt: finishedAt, ExitCode: &exitCode}, store.stopped[id])
 	})
+}
+
+func TestPullDefersUninspectableContainerForDieEvent(t *testing.T) {
+	ctx := t.Context()
+	client := &containerTestClient{list: func() ([]container.Summary, error) { return nil, nil }}
+	store := &containerTestStore{running: make(map[string]struct{})}
+	c := &collector{dockerUtil: client, store: store}
+	const id = "auto-removed"
+	require.NoError(t, c.handleContainerEvent(ctx, &docker.ContainerEvent{ContainerID: id, Action: events.ActionStart}))
+	client.inspect = func(string) (container.InspectResponse, error) {
+		return container.InspectResponse{}, errors.New("404 container was removed")
+	}
+
+	require.NoError(t, c.Pull(ctx))
+	assert.Contains(t, store.running, id)
+	assert.Empty(t, store.stopped)
+
+	finishedAt := time.Date(2026, 1, 1, 1, 2, 3, 4, time.UTC)
+	require.NoError(t, c.handleContainerEvent(ctx, &docker.ContainerEvent{
+		ContainerID: id, Action: events.ActionDie, Timestamp: finishedAt, Attributes: map[string]string{"exitCode": "137"},
+	}))
+	require.NoError(t, c.Pull(ctx))
+	assert.Empty(t, store.running)
+	exitCode := int64(137)
+	assert.Equal(t, workloadmeta.ContainerState{FinishedAt: finishedAt, ExitCode: &exitCode}, store.stopped[id])
+}
+
+func TestPullPublishesCompletedInspectionsOnCancellation(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	client := &containerTestClient{list: func() ([]container.Summary, error) { return nil, nil }}
+	store := &containerTestStore{running: make(map[string]struct{})}
+	c := &collector{dockerUtil: client, store: store}
+	for _, id := range []string{"a", "b"} {
+		require.NoError(t, c.handleContainerEvent(ctx, &docker.ContainerEvent{ContainerID: id, Action: events.ActionStart}))
+	}
+	var inspected string
+	client.inspect = func(id string) (container.InspectResponse, error) {
+		if inspected != "" {
+			cancel()
+			return container.InspectResponse{}, ctx.Err()
+		}
+		inspected = id
+		return container.InspectResponse{State: &container.State{ExitCode: 137}}, nil
+	}
+	require.ErrorIs(t, c.Pull(ctx), context.Canceled)
+	exitCode := int64(137)
+	assert.Equal(t, map[string]workloadmeta.ContainerState{inspected: {ExitCode: &exitCode}}, store.stopped)
+	assert.Len(t, store.running, 1)
 }

@@ -80,6 +80,11 @@ type dependencies struct {
 	FilterStore workloadfilter.Component
 }
 
+type trackedContainer struct {
+	lastSet       uint64
+	missedInspect bool
+}
+
 type collector struct {
 	id      string
 	cfg     config.Component
@@ -93,7 +98,7 @@ type collector struct {
 	// Serialize container tracking and publication between the stream and Pull.
 	handleContainersMut sync.Mutex
 	containerRevision   uint64
-	knownContainers     map[string]uint64 // container ID to last published Set revision
+	knownContainers     map[string]trackedContainer
 
 	// Images are updated from 2 goroutines: the one that handles docker
 	// events, and the one that extracts SBOMS.
@@ -184,55 +189,82 @@ func (c *collector) Pull(ctx context.Context) error {
 		live[container.ID] = struct{}{}
 	}
 
-	var missing []string
+	type missingContainer struct {
+		id    string
+		state *container.State // nil if Docker could not provide its state
+	}
+	var missing []missingContainer
 	c.handleContainersMut.Lock()
-	for id, lastSet := range c.knownContainers {
-		if _, found := live[id]; !found && lastSet <= revision {
-			missing = append(missing, id)
+	for id, tracked := range c.knownContainers {
+		if tracked.lastSet > revision {
+			continue
+		}
+		if _, found := live[id]; !found {
+			missing = append(missing, missingContainer{id: id})
+		} else if tracked.missedInspect {
+			tracked.missedInspect = false
+			c.knownContainers[id] = tracked
 		}
 	}
 	c.handleContainersMut.Unlock()
 
-	// If the stream has not delivered the die event yet, preserve the exit
-	// details at unset time; Workloadmeta will ignore a later duplicate unset.
-	var evs []workloadmeta.CollectorEvent
-	for _, id := range missing {
-		ctr, err := c.dockerUtil.InspectNoCache(ctx, id, false)
-		if err != nil && ctx.Err() != nil {
-			return nil
+	var pullErr error
+	for i := range missing {
+		ctr, err := c.dockerUtil.InspectNoCache(ctx, missing[i].id, false)
+		if err == nil {
+			missing[i].state = ctr.State
 		}
-		var state workloadmeta.ContainerState
-		if err == nil && ctr.State != nil {
-			if ctr.State.Running {
-				continue
+		pullErr = ctx.Err()
+		if pullErr == nil && (errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded)) {
+			pullErr = err
+		}
+		if pullErr != nil {
+			if err == nil {
+				i++ // Include the inspection that completed before cancellation.
 			}
-			state.FinishedAt = parseFinishedAt(id, ctr.State.FinishedAt)
-			state.ExitCode = pointer.Ptr(int64(ctr.State.ExitCode))
+			missing = missing[:i]
+			break
 		}
-		evs = append(evs, workloadmeta.CollectorEvent{
-			Type:   workloadmeta.EventTypeUnset,
-			Source: workloadmeta.SourceRuntime,
-			Entity: &workloadmeta.Container{
-				EntityID: workloadmeta.EntityID{Kind: workloadmeta.KindContainer, ID: id},
-				State:    state,
-			},
-		})
 	}
 
 	c.handleContainersMut.Lock()
 	defer c.handleContainersMut.Unlock()
-	current := evs[:0]
-	for _, ev := range evs {
-		id := ev.Entity.GetID().ID
-		if lastSet, found := c.knownContainers[id]; !found || lastSet > revision {
+	var evs []workloadmeta.CollectorEvent
+	for _, result := range missing {
+		tracked, found := c.knownContainers[result.id]
+		if !found || tracked.lastSet > revision {
 			// The stream already unset the container or published a newer set.
 			continue
 		}
-		delete(c.knownContainers, id)
-		current = append(current, ev)
+		var state workloadmeta.ContainerState
+		if result.state != nil {
+			if result.state.Running {
+				if tracked.missedInspect {
+					tracked.missedInspect = false
+					c.knownContainers[result.id] = tracked
+				}
+				continue
+			}
+			state.FinishedAt = parseFinishedAt(result.id, result.state.FinishedAt)
+			state.ExitCode = pointer.Ptr(int64(result.state.ExitCode))
+		} else if !tracked.missedInspect {
+			// Give a queued die event one pull interval to publish exit details.
+			tracked.missedInspect = true
+			c.knownContainers[result.id] = tracked
+			continue
+		}
+		delete(c.knownContainers, result.id)
+		evs = append(evs, workloadmeta.CollectorEvent{
+			Type:   workloadmeta.EventTypeUnset,
+			Source: workloadmeta.SourceRuntime,
+			Entity: &workloadmeta.Container{
+				EntityID: workloadmeta.EntityID{Kind: workloadmeta.KindContainer, ID: result.id},
+				State:    state,
+			},
+		})
 	}
-	c.store.Notify(current)
-	return nil
+	c.store.Notify(evs)
+	return pullErr
 }
 
 func (c *collector) GetID() string {
@@ -350,14 +382,14 @@ func (c *collector) notifyContainerEvents(evs []workloadmeta.CollectorEvent) {
 	defer c.handleContainersMut.Unlock()
 
 	if c.knownContainers == nil {
-		c.knownContainers = make(map[string]uint64, len(evs))
+		c.knownContainers = make(map[string]trackedContainer, len(evs))
 	}
 	c.containerRevision++
 	for _, ev := range evs {
 		id := ev.Entity.GetID().ID
 		switch ev.Type {
 		case workloadmeta.EventTypeSet:
-			c.knownContainers[id] = c.containerRevision
+			c.knownContainers[id] = trackedContainer{lastSet: c.containerRevision}
 		case workloadmeta.EventTypeUnset:
 			delete(c.knownContainers, id)
 		}
