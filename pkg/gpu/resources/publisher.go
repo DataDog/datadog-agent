@@ -34,6 +34,7 @@ type Submission struct {
 	Type     string
 	Items    []Resource
 	Complete bool // false: keep refresh state, publish nothing for this type
+	Priority int  // higher values are drained first when MaxPerRun is reached
 }
 
 // NewSubmission builds a Submission from a typed slice of resources.
@@ -60,23 +61,23 @@ type resourceID struct {
 	key          string
 }
 
-func compareResourceID(a, b resourceID) int {
-	if c := strings.Compare(a.resourceType, b.resourceType); c != 0 {
-		return c
-	}
-	return strings.Compare(a.key, b.key)
-}
-
 type published struct {
 	digest      [32]byte
 	nextRefresh time.Time
 }
 
-// Publisher holds refresh state for one GPU check instance.
+type storedSubmission struct {
+	priority int
+	complete bool
+	items    map[string]Resource
+}
+
+// Publisher holds refresh state and latest per-type submissions for one GPU check instance.
 type Publisher struct {
 	options Options
 	last    map[resourceID]published
-	cursor  resourceID
+	stored  map[string]storedSubmission
+	cursors map[string]string
 }
 
 // NewPublisher creates a publisher. A zero refresh interval selects TTL/4.
@@ -99,6 +100,8 @@ func NewPublisher(options Options) (*Publisher, error) {
 	return &Publisher{
 		options: options,
 		last:    make(map[resourceID]published),
+		stored:  make(map[string]storedSubmission),
+		cursors: make(map[string]string),
 	}, nil
 }
 
@@ -107,80 +110,108 @@ func (p *Publisher) RefreshInterval() time.Duration {
 	return p.options.RefreshInterval
 }
 
-// Publish submits changed or refresh-due resources. Each event carries the full
-// resource as currently reported, so fields no longer reported are dropped.
-// Submission does not acknowledge delivery.
-func (p *Publisher) Publish(now time.Time, subs []Submission, sender Submitter) error {
-	ordered := slices.Clone(subs)
-	slices.SortStableFunc(ordered, func(a, b Submission) int {
-		return strings.Compare(a.Type, b.Type)
+// Submit stores the latest submission for sub.Type. When Complete is false,
+// existing refresh state and cursor for that type are preserved and nothing is
+// published for it until a complete submission arrives.
+func (p *Publisher) Submit(sub Submission) error {
+	if sub.Type == "" {
+		return errors.New("submission has empty resource type")
+	}
+	if !sub.Complete {
+		entry := p.stored[sub.Type]
+		entry.complete = false
+		p.stored[sub.Type] = entry
+		return nil
+	}
+
+	var failures []error
+	byKey := make(map[string]Resource, len(sub.Items))
+	for _, item := range sub.Items {
+		if isNilResource(item) {
+			failures = append(failures, fmt.Errorf("%s: nil resource", sub.Type))
+			continue
+		}
+		byKey[item.ResourceKey()] = item
+	}
+	for id := range p.last {
+		if id.resourceType != sub.Type {
+			continue
+		}
+		if _, exists := byKey[id.key]; !exists {
+			delete(p.last, id)
+		}
+	}
+	p.stored[sub.Type] = storedSubmission{
+		priority: sub.Priority,
+		complete: true,
+		items:    byKey,
+	}
+	return errors.Join(failures...)
+}
+
+// Publish submits changed or refresh-due resources from stored complete
+// submissions, ordered by Priority descending (then Type ascending), up to
+// MaxPerRun total events. Submission does not acknowledge delivery.
+func (p *Publisher) Publish(now time.Time, sender Submitter) error {
+	types := make([]string, 0, len(p.stored))
+	for resourceType, sub := range p.stored {
+		if sub.complete && len(sub.items) > 0 {
+			types = append(types, resourceType)
+		}
+	}
+	slices.SortFunc(types, func(a, b string) int {
+		if pa, pb := p.stored[a].priority, p.stored[b].priority; pa != pb {
+			return pb - pa // higher priority first
+		}
+		return strings.Compare(a, b)
 	})
 
 	var failures []error
-	seenTypes := make(map[string]struct{}, len(ordered))
-	byID := make(map[resourceID]Resource)
-
-	for _, sub := range ordered {
-		if sub.Type == "" {
-			failures = append(failures, errors.New("submission has empty resource type"))
-			continue
+	submitted := 0
+	for _, resourceType := range types {
+		if submitted >= p.options.MaxPerRun {
+			break
 		}
-		if _, dup := seenTypes[sub.Type]; dup {
-			failures = append(failures, fmt.Errorf("duplicate submission for resource type %q", sub.Type))
-			continue
-		}
-		seenTypes[sub.Type] = struct{}{}
-		if !sub.Complete {
-			continue
-		}
-		byKey := make(map[string]struct{}, len(sub.Items))
-		for _, item := range sub.Items {
-			if isNilResource(item) {
-				failures = append(failures, fmt.Errorf("%s: nil resource", sub.Type))
-				continue
-			}
-			key := item.ResourceKey()
-			byKey[key] = struct{}{}
-			byID[resourceID{resourceType: sub.Type, key: key}] = item
-		}
-		for id := range p.last {
-			if id.resourceType != sub.Type {
-				continue
-			}
-			if _, exists := byKey[id.key]; !exists {
-				delete(p.last, id)
-			}
+		sent, err := p.publishType(now, resourceType, p.stored[resourceType].items, p.options.MaxPerRun-submitted, sender)
+		submitted += sent
+		if err != nil {
+			failures = append(failures, err)
 		}
 	}
+	return errors.Join(failures...)
+}
 
-	ids := make([]resourceID, 0, len(byID))
-	for id := range byID {
-		ids = append(ids, id)
+func (p *Publisher) publishType(now time.Time, resourceType string, byKey map[string]Resource, budget int, sender Submitter) (int, error) {
+	keys := make([]string, 0, len(byKey))
+	for key := range byKey {
+		keys = append(keys, key)
 	}
-	slices.SortFunc(ids, compareResourceID)
+	slices.Sort(keys)
 
+	cursor := p.cursors[resourceType]
 	start := 0
-	for start < len(ids) && compareResourceID(ids[start], p.cursor) <= 0 {
+	for start < len(keys) && keys[start] <= cursor {
 		start++
 	}
-	if start == len(ids) {
+	if start == len(keys) {
 		start = 0
 	}
 
+	var failures []error
 	submitted := 0
-	// Send only updated or refresh-due resources, limiting total submissions per run.
-	for offset := 0; offset < len(ids) && submitted < p.options.MaxPerRun; offset++ {
-		id := ids[(start+offset)%len(ids)]
-		p.cursor = id
-		sent, err := p.publishResource(now, id, byID[id], sender)
+	for offset := 0; offset < len(keys) && submitted < budget; offset++ {
+		key := keys[(start+offset)%len(keys)]
+		p.cursors[resourceType] = key
+		id := resourceID{resourceType: resourceType, key: key}
+		sent, err := p.publishResource(now, id, byKey[key], sender)
 		if err != nil {
-			failures = append(failures, fmt.Errorf("%s %s: %w", id.resourceType, id.key, err))
+			failures = append(failures, fmt.Errorf("%s %s: %w", resourceType, key, err))
 		}
 		if sent {
 			submitted++
 		}
 	}
-	return errors.Join(failures...)
+	return submitted, errors.Join(failures...)
 }
 
 func (p *Publisher) publishResource(now time.Time, id resourceID, item Resource, sender Submitter) (bool, error) {
