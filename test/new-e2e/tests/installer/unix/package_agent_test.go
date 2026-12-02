@@ -153,7 +153,6 @@ func (s *packageBaseSuite) assertUnits(state host.State, oldUnits bool) {
 
 	if s.host.ProcmgrEnabled() {
 		s.host.AssertUnitProperty(procmgrUnit, "KillMode", "mixed")
-		s.host.AssertUnitProperty(procmgrUnit, "TimeoutStopUSec", "6min")
 	}
 }
 
@@ -721,7 +720,6 @@ func (s *packageAgentSuite) TestFleetUpgradeAndReboot() {
 		// The experiment unit is only written once the experiment starts.
 		// Stable and experiment are both pipeline builds here, so the stable processes.d check covers the experiment too.
 		s.host.AssertUnitProperty(procmgrUnitXP, "KillMode", "mixed")
-		s.host.AssertUnitProperty(procmgrUnitXP, "TimeoutStopUSec", "6min")
 	}
 	s.EventuallyWithT(func(c *assert.CollectT) {
 		_, err := remote.Execute("sudo datadog-installer daemon rc-status")

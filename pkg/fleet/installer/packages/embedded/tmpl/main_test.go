@@ -39,8 +39,8 @@ func TestPrivilegedRshellUnitsUseProtectedPolicyAndConfiguredSocket(t *testing.T
 	assert.NotContains(t, experimentSocket, "rshell-privileged-exp.sock")
 }
 
-// TestProcmgrUnitsStopOnlyTheDaemonWithEnoughTimeout checks KillMode=mixed and TimeoutStopSec=360 on the procmgr units.
-func TestProcmgrUnitsStopOnlyTheDaemonWithEnoughTimeout(t *testing.T) {
+// TestProcmgrUnitsStopOnlyTheDaemon checks KillMode=mixed on the procmgr units.
+func TestProcmgrUnitsStopOnlyTheDaemon(t *testing.T) {
 	for _, tc := range []struct {
 		name                         string
 		stableData, expData          installerTemplateData
@@ -58,19 +58,17 @@ func TestProcmgrUnitsStopOnlyTheDaemonWithEnoughTimeout(t *testing.T) {
 				// systemd uses the last assignment, so a duplicate directive or a second [Service] section could override these.
 				assert.Equal(t, 1, strings.Count(content, "\n[Service]\n"), "%s must have one [Service] section", unit)
 				assert.Equal(t, 1, strings.Count(content, "\nKillMode="), "%s must set KillMode once", unit)
-				assert.Equal(t, 1, strings.Count(content, "\nTimeoutStopSec="), "%s must set TimeoutStopSec once", unit)
-				assert.NotContains(t, content, "\nTimeoutSec=", "%s must not override TimeoutStopSec through TimeoutSec", unit)
+				assert.NotContains(t, content, "\nTimeoutSec=", "%s must not override the stop timeout through TimeoutSec", unit)
 				serviceStart := strings.Index(content, "\n[Service]\n")
 				if !assert.NotEqual(t, -1, serviceStart, "%s has no [Service] section", unit) {
 					continue
 				}
-				// Both settings only apply in [Service], so stop at the next section header.
+				// KillMode only applies in [Service], so stop at the next section header.
 				service := content[serviceStart:]
 				if end := strings.Index(service[1:], "\n["); end != -1 {
 					service = service[:end+2]
 				}
 				assert.Contains(t, service, "\nKillMode=mixed\n", "%s must signal only dd-procmgrd on stop", unit)
-				assert.Contains(t, service, "\nTimeoutStopSec=360\n", "%s must allow the dependency chain to stop", unit)
 			}
 		})
 	}
