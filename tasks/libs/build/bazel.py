@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import codecs
+import json
 import os
 import platform
 import shutil
@@ -267,7 +268,7 @@ def bazel(
     return completed.stdout if capture_output else ""
 
 
-_CQUERY_FILES_EXPR = r'str(target.label) + "	" + "	".join([f.path for f in target.files.to_list()])'
+_CQUERY_FILES_EXPR = "json.encode([str(target.label), [f.path for f in target.files.to_list()]])"
 
 
 def _normalize_label(label: str) -> Label:
@@ -299,13 +300,24 @@ def bazel_output_paths(
     # Resolved against the execution root rather than the `bazel-out` convenience symlink,
     # which CI disables (--symlink_prefix=/dev/null) and would otherwise leave unresolvable.
     execroot = bazel("info", "execution_root", capture_output=True, fips_backend=fips_backend).strip()
-    by_label: dict[Label, list[str]] = {}
+    by_label: dict[Label, list[list[str]]] = {}
     for line in output.splitlines():
         if not line.strip():
             continue
-        label, *rel_paths = line.split("	")
-        by_label[_normalize_label(label)] = [os.path.join(execroot, p) for p in rel_paths if p]
-    return {target: by_label.get(_normalize_label(target), []) for target in target_list}
+        label, rel_paths = json.loads(line)
+        by_label.setdefault(_normalize_label(label), []).append([os.path.join(execroot, p) for p in rel_paths if p])
+
+    result: dict[str, list[str]] = {}
+    for target in target_list:
+        matches = by_label.get(_normalize_label(target), [])
+        if len(matches) == 1:
+            result[target] = matches[0]
+        else:
+            # Unmatched (alias or apparent external repo) or duplicated across
+            # configurations (e.g. target + exec): fall back to targeted cquery.
+            fallback = bazel("cquery", "--output=files", target, *args, capture_output=True, fips_backend=fips_backend)
+            result[target] = [os.path.join(execroot, p) for p in fallback.splitlines() if p]
+    return result
 
 
 def _single_bazel_output(target: str, outputs: list[str]) -> str:

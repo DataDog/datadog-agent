@@ -235,7 +235,7 @@ class TestStageKMTTestsuitesBatchedBazel(unittest.TestCase):
                         "tasks.libs.build.bazel.bazel",
                         side_effect=[
                             "",
-                            f"@@//pkg/a:a_test_bpf\t{rel_a}\n@@//pkg/b:b_test_bpf\t{rel_b}\n",
+                            f'["@@//pkg/a:a_test_bpf", ["{rel_a}"]]\n["@@//pkg/b:b_test_bpf", ["{rel_b}"]]\n',
                             f"{execroot}\n",
                         ],
                     ) as bazel_mock,
