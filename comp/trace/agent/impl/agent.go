@@ -173,14 +173,16 @@ func NewAgent(deps dependencies) (traceagent.Component, error) {
 		c.Agent.TracerPayloadModifierV1 = m
 	}
 
-	if r := newOfflineReporter(statsdCl); r != nil {
-		c.Agent.Receiver.OnServing(func() {
+	// otel-agent and host-profiler embed this component with the receiver
+	// disabled; they must not report or touch the trace agent's heartbeat.
+	if r := newOfflineReporter(statsdCl); r != nil && tracecfg.ReceiverEnabled {
+		c.Agent.OnStarted = func() {
 			c.wg.Add(1)
 			go func() {
 				defer c.wg.Done()
 				r.run(ctx)
 			}()
-		})
+		}
 	}
 
 	c.config.OnUpdateAPIKey(c.UpdateAPIKey)

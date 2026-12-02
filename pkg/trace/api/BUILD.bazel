@@ -134,7 +134,6 @@ dd_agent_go_test(
     name = "api_test",
     srcs = [
         "api_nix_test.go",
-        "api_onserving_test.go",
         "api_oom_test.go",
         "api_test.go",
         "body_buffer_bench_test.go",

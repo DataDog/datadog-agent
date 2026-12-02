@@ -124,9 +124,6 @@ type HTTPReceiver struct {
 	// result here.
 	tcpLn net.Listener
 
-	// onServing is called at the end of Start if a listener is serving.
-	onServing func()
-
 	telemetryCollector telemetry.TelemetryCollector
 	telemetryForwarder *TelemetryForwarder
 
@@ -343,13 +340,6 @@ func (r *HTTPReceiver) Addr() net.Addr {
 	return r.tcpLn.Addr()
 }
 
-// OnServing sets f to be called at the end of Start, once at least one
-// listener is serving. f is not called if the receiver is disabled or no
-// listener could be started. Must be called before Start; f must not block.
-func (r *HTTPReceiver) OnServing(f func()) {
-	r.onServing = f
-}
-
 // Start starts doing the HTTP server and is ready to receive traces
 func (r *HTTPReceiver) Start() {
 	r.telemetryForwarder.start()
@@ -379,8 +369,6 @@ func (r *HTTPReceiver) Start() {
 	if r.conf.ReceiverIdleTimeout > r.server.ReadTimeout {
 		r.server.IdleTimeout = r.conf.ReceiverIdleTimeout
 	}
-
-	serving := false
 
 	if r.conf.ReceiverPort > 0 {
 		addr := net.JoinHostPort(r.conf.ReceiverHost, strconv.Itoa(r.conf.ReceiverPort))
@@ -431,7 +419,6 @@ func (r *HTTPReceiver) Start() {
 				r.telemetryCollector.SendStartupError(telemetry.CantStartHttpServer, err)
 			}
 		}()
-		serving = true
 		log.Infof("Listening for traces at http://%s", addr)
 	} else {
 		log.Debug("HTTP receiver disabled by config (apm_config.receiver_port: 0).")
@@ -470,7 +457,6 @@ func (r *HTTPReceiver) Start() {
 						r.telemetryCollector.SendStartupError(telemetry.CantStartUdsServer, err)
 					}
 				}()
-				serving = true
 				log.Infof("Listening for traces at unix://%s", path)
 			}
 		} else {
@@ -494,12 +480,7 @@ func (r *HTTPReceiver) Start() {
 				r.telemetryCollector.SendStartupError(telemetry.CantStartWindowsPipeServer, err)
 			}
 		}()
-		serving = true
 		log.Infof("Listening for traces on Windows pipe %q. Security descriptor is %q", pipepath, secdec)
-	}
-
-	if serving && r.onServing != nil {
-		r.onServing()
 	}
 
 	go func() {
