@@ -13,7 +13,7 @@ from invoke.tasks import task
 from tasks.build_tags import get_default_build_tags
 from tasks.flavor import FipsBackend
 from tasks.go import run_golangci_lint
-from tasks.libs.build.bazel import bazel, build_binaries_with_bazel, build_binary_with_bazel
+from tasks.libs.build.bazel import bazel, bazel_build_outputs, build_binaries_with_bazel, build_binary_with_bazel
 from tasks.libs.common.color import color_message
 from tasks.libs.common.git import get_common_ancestor
 from tasks.libs.common.go import go_build
@@ -210,16 +210,14 @@ def build_otel_tls_artifacts(build_dir, arch: Arch):
         print("Skipping the OTel TLS glibc testers while cross-compiling")
         return
 
-    bazel("build", OTEL_TLS_BAZEL_TARGET)
+    # The filegroup is the one list of artifacts; reading its default outputs
+    # from the build's BEP keeps this from drifting from the BUILD file.
+    artifacts = bazel_build_outputs([OTEL_TLS_BAZEL_TARGET])[OTEL_TLS_BAZEL_TARGET]
+    if not artifacts:
+        raise SystemExit(f"Expected at least one output file for Bazel target {OTEL_TLS_BAZEL_TARGET!r}")
 
-    # The filegroup is the one list of artifacts; asking Bazel for its files
-    # keeps this from drifting from the BUILD file.
-    execroot = bazel("info", "execution_root", capture_output=True).strip()
-    artifacts = bazel("cquery", "--output=files", OTEL_TLS_BAZEL_TARGET, capture_output=True).split()
-
-    for artifact in artifacts:
-        src = os.path.join(execroot, artifact)
-        dst = os.path.join(build_dir, os.path.basename(artifact))
+    for src in artifacts:
+        dst = os.path.join(build_dir, os.path.basename(src))
         shutil.copy2(src, dst)
         os.chmod(dst, 0o755)
 

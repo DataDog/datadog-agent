@@ -1,7 +1,10 @@
 import io
+import json
 import os
 import subprocess
+import tempfile
 import unittest
+from pathlib import Path
 from unittest.mock import patch
 
 from tasks.flavor import FipsBackend
@@ -241,27 +244,345 @@ class TestPackageFromPath(unittest.TestCase):
         self.assertEqual(package_from_path(abs_path), "comp/core/config")
 
 
+def _write_bep_from_bazel_args(events: list[dict]):
+    """Return a side_effect for tasks.libs.build.bazel.bazel that writes events to its BEP file."""
+
+    def _side_effect(*args, **_kwargs):
+        for i, arg in enumerate(args):
+            if arg.startswith("--build_event_json_file="):
+                bep_path = Path(arg.split("=", 1)[1])
+                break
+            if arg == "--build_event_json_file" and i + 1 < len(args):
+                bep_path = Path(args[i + 1])
+                break
+        else:
+            raise AssertionError(f"Expected --build_event_json_file in bazel args: {args!r}")
+        bep_path.write_text("\n".join(json.dumps(e) for e in events) + "\n", encoding="utf-8")
+        return ""
+
+    return _side_effect
+
+
 class TestBuildBinariesWithBazel(unittest.TestCase):
     @patch("tasks.libs.build.bazel._install_bazel_binary")
-    @patch("tasks.libs.build.bazel._bazel_output_path")
     @patch("tasks.libs.build.bazel.bazel")
-    def test_batches_build_then_copies(self, bazel_fn, output_path, install):
+    def test_batches_build_and_resolves_in_single_bazel_call(self, bazel_fn, install):
         from tasks.libs.build.bazel import build_binaries_with_bazel
 
-        output_path.side_effect = lambda target, args, fips_backend=None: f"/out/{target}"
+        events = [
+            {"id": {"workspace": {}}, "workspaceInfo": {"localExecRoot": "/execroot/_main"}},
+            {
+                "id": {"namedSet": {"id": "0"}},
+                "namedSetOfFiles": {
+                    "files": [
+                        {
+                            "name": "pkg/a_/a",
+                            "pathPrefix": ["bazel-out", "linux_arm64-fastbuild-ST-111", "bin"],
+                            "uri": "file:///execroot/_main/bazel-out/linux_arm64-fastbuild-ST-111/bin/pkg/a_/a",
+                        }
+                    ]
+                },
+            },
+            {
+                "id": {"targetCompleted": {"label": "//pkg:a"}},
+                "completed": {"success": True, "outputGroup": [{"name": "default", "fileSets": [{"id": "0"}]}]},
+            },
+            {
+                "id": {"namedSet": {"id": "1"}},
+                "namedSetOfFiles": {
+                    "files": [
+                        {
+                            "name": "pkg/b_/b",
+                            "pathPrefix": ["bazel-out", "linux_arm64-fastbuild-ST-222", "bin"],
+                            "uri": "file:///execroot/_main/bazel-out/linux_arm64-fastbuild-ST-222/bin/pkg/b_/b",
+                        }
+                    ]
+                },
+            },
+            {
+                "id": {"targetCompleted": {"label": "//pkg:b"}},
+                "completed": {"success": True, "outputGroup": [{"name": "default", "fileSets": [{"id": "1"}]}]},
+            },
+        ]
+        bazel_fn.side_effect = _write_bep_from_bazel_args(events)
+
         dests = {"//pkg:a": "/dest/a", "//pkg:b": "/dest/b"}
         build_binaries_with_bazel(dests, args=["--platforms=//bazel/platforms:linux_arm64"])
 
-        bazel_fn.assert_called_once_with(
-            "build", "//pkg:a", "//pkg:b", "--platforms=//bazel/platforms:linux_arm64", fips_backend=FipsBackend.none
-        )
+        # Single bazel build invocation — no per-target cquery or info calls.
+        self.assertEqual(bazel_fn.call_count, 1)
+        call_args = bazel_fn.call_args.args
+        self.assertEqual(call_args[0], "build")
+        self.assertTrue(call_args[1].startswith("--build_event_json_file="))
+        self.assertEqual(call_args[2:], ("//pkg:a", "//pkg:b", "--platforms=//bazel/platforms:linux_arm64"))
+        self.assertEqual(bazel_fn.call_args.kwargs["fips_backend"], FipsBackend.none)
+        # Temporary BEP file must be cleaned up.
+        self.assertFalse(Path(call_args[1].split("=", 1)[1]).exists())
+
         self.assertEqual(install.call_count, 2)
+        install.assert_any_call(
+            os.path.join("/execroot/_main", "bazel-out", "linux_arm64-fastbuild-ST-111", "bin", "pkg/a_/a"),
+            "/dest/a",
+            None,
+        )
+        install.assert_any_call(
+            os.path.join("/execroot/_main", "bazel-out", "linux_arm64-fastbuild-ST-222", "bin", "pkg/b_/b"),
+            "/dest/b",
+            None,
+        )
+
+    @patch("tasks.libs.build.bazel.bazel")
+    def test_label_normalization_shorthand_canonical_and_alias(self, bazel_fn):
+        from tasks.libs.build.bazel import bazel_build_outputs
+
+        events = [
+            {"id": {"workspace": {}}, "workspaceInfo": {"localExecRoot": "/execroot"}},
+            {
+                "id": {"namedSet": {"id": "0"}},
+                "namedSetOfFiles": {"files": [{"name": "pkg/foo/foo", "pathPrefix": ["bazel-out", "k8", "bin"]}]},
+            },
+            {
+                "id": {"targetCompleted": {"label": "//pkg/foo:foo"}},
+                "completed": {"outputGroup": [{"name": "default", "fileSets": [{"id": "0"}]}]},
+            },
+            {
+                "id": {"namedSet": {"id": "1"}},
+                "namedSetOfFiles": {"files": [{"name": "pkg/bar/bar", "pathPrefix": ["bazel-out", "k8", "bin"]}]},
+            },
+            {
+                "id": {"targetCompleted": {"label": "@@//pkg/bar:bar"}},
+                "completed": {"outputGroup": [{"name": "default", "fileSets": [{"id": "1"}]}]},
+            },
+            {
+                "id": {"namedSet": {"id": "2"}},
+                "namedSetOfFiles": {"files": [{"name": "pkg/baz/real", "pathPrefix": ["bazel-out", "k8", "bin"]}]},
+            },
+            {
+                # Alias target reports the requested alias label in targetCompleted.
+                "id": {"targetCompleted": {"label": "//pkg/baz:my_alias"}},
+                "completed": {"outputGroup": [{"name": "default", "fileSets": [{"id": "2"}]}]},
+            },
+            {
+                "id": {"namedSet": {"id": "3"}},
+                "namedSetOfFiles": {"files": [{"name": "ext/t", "pathPrefix": ["bazel-out", "k8", "bin"]}]},
+            },
+            {
+                "id": {"targetCompleted": {"label": "@@ext//p:t"}},
+                "completed": {"outputGroup": [{"name": "default", "fileSets": [{"id": "3"}]}]},
+            },
+        ]
+        bazel_fn.side_effect = _write_bep_from_bazel_args(events)
+
+        out = bazel_build_outputs(["//pkg/foo", "@@//pkg/bar:bar", "@//pkg/baz:my_alias", "@ext//p:t"])
+        self.assertEqual(bazel_fn.call_count, 1)
+        self.assertEqual(out["//pkg/foo"], [os.path.join("/execroot", "bazel-out", "k8", "bin", "pkg/foo/foo")])
+        self.assertEqual(out["@@//pkg/bar:bar"], [os.path.join("/execroot", "bazel-out", "k8", "bin", "pkg/bar/bar")])
+        self.assertEqual(
+            out["@//pkg/baz:my_alias"], [os.path.join("/execroot", "bazel-out", "k8", "bin", "pkg/baz/real")]
+        )
+        self.assertEqual(out["@ext//p:t"], [os.path.join("/execroot", "bazel-out", "k8", "bin", "ext/t")])
+
+    @patch("tasks.libs.build.bazel.bazel")
+    def test_remote_cache_bytestream_and_external_file_uri(self, bazel_fn):
+        from tasks.libs.build.bazel import bazel_build_outputs
+
+        events = [
+            {"id": {"workspace": {}}, "workspaceInfo": {"localExecRoot": "/execroot"}},
+            {
+                "id": {"namedSet": {"id": "0"}},
+                "namedSetOfFiles": {
+                    "files": [
+                        {
+                            "name": "pkg/cached/bin",
+                            "pathPrefix": ["bazel-out", "k8-fastbuild", "bin"],
+                            "uri": "bytestream://remote-cache/blobs/deadbeef/42",
+                        }
+                    ]
+                },
+            },
+            {
+                "id": {"targetCompleted": {"label": "//pkg:cached"}},
+                "completed": {"outputGroup": [{"name": "default", "fileSets": [{"id": "0"}]}]},
+            },
+            {
+                "id": {"namedSet": {"id": "1"}},
+                "namedSetOfFiles": {"files": [{"name": "bin/clang", "uri": "file:///cache/external/llvm/bin/clang"}]},
+            },
+            {
+                "id": {"targetCompleted": {"label": "//pkg:ext_tool"}},
+                "completed": {"outputGroup": [{"name": "default", "fileSets": [{"id": "1"}]}]},
+            },
+        ]
+        bazel_fn.side_effect = _write_bep_from_bazel_args(events)
+
+        out = bazel_build_outputs(["//pkg:cached", "//pkg:ext_tool"])
+        self.assertEqual(
+            out["//pkg:cached"], [os.path.join("/execroot", "bazel-out", "k8-fastbuild", "bin", "pkg/cached/bin")]
+        )
+        self.assertEqual(out["//pkg:ext_tool"], ["/cache/external/llvm/bin/clang"])
+
+    @patch("tasks.libs.build.bazel.bazel")
+    def test_nested_file_sets_multi_file_and_ignores_aspects(self, bazel_fn):
+        from tasks.libs.build.bazel import bazel_build_outputs, build_binaries_with_bazel
+
+        events = [
+            {"id": {"workspace": {}}, "workspaceInfo": {"localExecRoot": "/execroot"}},
+            {
+                "id": {"namedSet": {"id": "child"}},
+                "namedSetOfFiles": {
+                    "files": [
+                        {"name": "pkg/b.so", "pathPrefix": ["bazel-out", "k8", "bin"]},
+                        {"name": "pkg/a.so", "pathPrefix": ["bazel-out", "k8", "bin"]},
+                    ]
+                },
+            },
+            {
+                "id": {"namedSet": {"id": "root"}},
+                "namedSetOfFiles": {
+                    "files": [{"name": "pkg/a.so", "pathPrefix": ["bazel-out", "k8", "bin"]}],
+                    "fileSets": [{"id": "child"}],
+                },
+            },
+            {
+                "id": {"namedSet": {"id": "aspect_set"}},
+                "namedSetOfFiles": {"files": [{"name": "pkg/aspect.out", "pathPrefix": ["bazel-out", "k8", "bin"]}]},
+            },
+            {
+                "id": {"targetCompleted": {"label": "//pkg:group", "aspect": "//some:aspect.bzl%my_aspect"}},
+                "completed": {"outputGroup": [{"name": "default", "fileSets": [{"id": "aspect_set"}]}]},
+            },
+            {
+                "id": {"targetCompleted": {"label": "//pkg:group"}},
+                "completed": {
+                    "outputGroup": [
+                        {"name": "default", "fileSets": [{"id": "root"}]},
+                        {"name": "compilation_outputs", "fileSets": [{"id": "aspect_set"}]},
+                    ]
+                },
+            },
+        ]
+        bazel_fn.side_effect = _write_bep_from_bazel_args(events)
+
+        out = bazel_build_outputs(["//pkg:group"])
+        self.assertEqual(
+            out["//pkg:group"],
+            [
+                os.path.join("/execroot", "bazel-out", "k8", "bin", "pkg/a.so"),
+                os.path.join("/execroot", "bazel-out", "k8", "bin", "pkg/b.so"),
+            ],
+        )
+
+        # build_binaries_with_bazel requires exactly one output per target.
+        with self.assertRaises(SystemExit) as cm:
+            build_binaries_with_bazel({"//pkg:group": "/dest/group"})
+        self.assertIn("Expected exactly one output file for Bazel target '//pkg:group'", str(cm.exception.code))
+
+    @patch("tasks.libs.build.bazel.bazel")
+    def test_missing_target_output_raises_system_exit(self, bazel_fn):
+        from tasks.libs.build.bazel import build_binaries_with_bazel
+
+        events = [
+            {"id": {"workspace": {}}, "workspaceInfo": {"localExecRoot": "/execroot"}},
+        ]
+        bazel_fn.side_effect = _write_bep_from_bazel_args(events)
+
+        with self.assertRaises(SystemExit) as cm:
+            build_binaries_with_bazel({"//pkg:missing": "/dest/missing"})
+        self.assertIn(
+            "Expected exactly one output file for Bazel target '//pkg:missing', got: []", str(cm.exception.code)
+        )
+
+    @patch("tasks.libs.build.bazel.bazel")
+    def test_respects_caller_bep_flag_and_preserves_file(self, bazel_fn):
+        from tasks.libs.build.bazel import bazel_build_outputs
+
+        events = [
+            {"id": {"workspace": {}}, "workspaceInfo": {"localExecRoot": "/execroot"}},
+            {
+                "id": {"namedSet": {"id": "0"}},
+                "namedSetOfFiles": {"files": [{"name": "pkg/a", "pathPrefix": ["bazel-out", "k8", "bin"]}]},
+            },
+            {
+                "id": {"targetCompleted": {"label": "//pkg:a"}},
+                "completed": {"outputGroup": [{"name": "default", "fileSets": [{"id": "0"}]}]},
+            },
+        ]
+        bazel_fn.side_effect = _write_bep_from_bazel_args(events)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            caller_bep = Path(tmp) / "caller-bep.json"
+            out = bazel_build_outputs(["//pkg:a"], args=[f"--build_event_json_file={caller_bep}"])
+            self.assertEqual(out["//pkg:a"], [os.path.join("/execroot", "bazel-out", "k8", "bin", "pkg/a")])
+            self.assertTrue(caller_bep.exists())
+            bep_flags = [a for a in bazel_fn.call_args.args if a.startswith("--build_event_json_file")]
+            self.assertEqual(bep_flags, [f"--build_event_json_file={caller_bep}"])
+
+    @patch("tasks.libs.build.bazel.bazel")
+    def test_fallback_execroot_called_once_when_workspace_event_missing(self, bazel_fn):
+        from tasks.libs.build.bazel import bazel_build_outputs
+
+        events = [
+            {
+                "id": {"namedSet": {"id": "0"}},
+                "namedSetOfFiles": {"files": [{"name": "pkg/a", "pathPrefix": ["bazel-out", "k8", "bin"]}]},
+            },
+            {
+                "id": {"targetCompleted": {"label": "//pkg:a"}},
+                "completed": {"outputGroup": [{"name": "default", "fileSets": [{"id": "0"}]}]},
+            },
+            {
+                "id": {"namedSet": {"id": "1"}},
+                "namedSetOfFiles": {"files": [{"name": "pkg/b", "pathPrefix": ["bazel-out", "k8", "bin"]}]},
+            },
+            {
+                "id": {"targetCompleted": {"label": "//pkg:b"}},
+                "completed": {"outputGroup": [{"name": "default", "fileSets": [{"id": "1"}]}]},
+            },
+        ]
+        write_bep = _write_bep_from_bazel_args(events)
+
+        def _bazel_side_effect(*args, **kwargs):
+            if args[0] == "build":
+                return write_bep(*args, **kwargs)
+            if args == ("info", "execution_root"):
+                return "/fallback-execroot\n"
+            raise AssertionError(f"Unexpected bazel call: {args!r}")
+
+        bazel_fn.side_effect = _bazel_side_effect
+
+        out = bazel_build_outputs(["//pkg:a", "//pkg:b"])
+        self.assertEqual(bazel_fn.call_count, 2)
+        self.assertEqual(out["//pkg:a"], [os.path.join("/fallback-execroot", "bazel-out", "k8", "bin", "pkg/a")])
+        self.assertEqual(out["//pkg:b"], [os.path.join("/fallback-execroot", "bazel-out", "k8", "bin", "pkg/b")])
+
+    @patch("tasks.libs.build.bazel._install_bazel_binary")
+    @patch("tasks.libs.build.bazel.bazel")
+    def test_build_binary_with_bazel_single_call(self, bazel_fn, install):
+        from tasks.libs.build.bazel import build_binary_with_bazel
+
+        events = [
+            {"id": {"workspace": {}}, "workspaceInfo": {"localExecRoot": "/execroot"}},
+            {
+                "id": {"namedSet": {"id": "0"}},
+                "namedSetOfFiles": {"files": [{"name": "cmd/a/a", "pathPrefix": ["bazel-out", "k8", "bin"]}]},
+            },
+            {
+                "id": {"targetCompleted": {"label": "//cmd/a:a"}},
+                "completed": {"outputGroup": [{"name": "default", "fileSets": [{"id": "0"}]}]},
+            },
+        ]
+        bazel_fn.side_effect = _write_bep_from_bazel_args(events)
+
+        build_binary_with_bazel("//cmd/a", bin_path="/dest/a")
+        self.assertEqual(bazel_fn.call_count, 1)
+        install.assert_called_once_with(os.path.join("/execroot", "bazel-out", "k8", "bin", "cmd/a/a"), "/dest/a", None)
 
     @patch("tasks.libs.build.bazel.bazel")
     def test_empty_is_noop(self, bazel_fn):
-        from tasks.libs.build.bazel import build_binaries_with_bazel
+        from tasks.libs.build.bazel import bazel_build_outputs, build_binaries_with_bazel
 
         build_binaries_with_bazel({})
+        self.assertEqual(bazel_build_outputs([]), {})
         bazel_fn.assert_not_called()
 
 
