@@ -8,7 +8,10 @@
 package platformtest
 
 import (
+	"fmt"
+	"os"
 	"path"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -116,6 +119,148 @@ func TestBuilderBusIDs(t *testing.T) {
 	assert.True(t, ok, "the trees use the kernel's form of an NVML bus ID")
 	_, ok = p.Proc.Get("driver/nvidia/gpus/0000:1a:00.0/information")
 	assert.True(t, ok)
+}
+
+func TestTreeWriteToRejectsSymlinkTraversal(t *testing.T) {
+	t.Run("in-tree symlink ancestor", func(t *testing.T) {
+		outside := t.TempDir()
+		dest := t.TempDir()
+
+		var tree Tree
+		tree.Symlink("a", outside)
+		tree.File("a/escape", "pwned")
+
+		err := tree.WriteTo(dest)
+		require.Error(t, err)
+		_, statErr := os.Stat(filepath.Join(outside, "escape"))
+		assert.ErrorIs(t, statErr, os.ErrNotExist)
+	})
+
+	t.Run("pre-existing directory symlink outside root", func(t *testing.T) {
+		outside := t.TempDir()
+		dest := t.TempDir()
+		require.NoError(t, os.Symlink(outside, filepath.Join(dest, "a")))
+
+		var tree Tree
+		tree.File("a/escape", "pwned")
+
+		err := tree.WriteTo(dest)
+		require.Error(t, err)
+		_, statErr := os.Stat(filepath.Join(outside, "escape"))
+		assert.ErrorIs(t, statErr, os.ErrNotExist)
+	})
+
+	t.Run("pre-existing directory symlink inside root", func(t *testing.T) {
+		dest := t.TempDir()
+		sub := filepath.Join(dest, "sub")
+		require.NoError(t, os.Mkdir(sub, 0o755))
+		require.NoError(t, os.Symlink("sub", filepath.Join(dest, "a")))
+
+		var tree Tree
+		tree.File("a/inside", "pwned")
+
+		err := tree.WriteTo(dest)
+		require.Error(t, err)
+		_, statErr := os.Stat(filepath.Join(sub, "inside"))
+		assert.ErrorIs(t, statErr, os.ErrNotExist)
+	})
+
+	t.Run("pre-existing file symlink", func(t *testing.T) {
+		outside := t.TempDir()
+		target := filepath.Join(outside, "secret")
+		require.NoError(t, os.WriteFile(target, []byte("original"), 0o644))
+
+		dest := t.TempDir()
+		require.NoError(t, os.Symlink(target, filepath.Join(dest, "a")))
+
+		var tree Tree
+		tree.File("a", "overwritten")
+
+		err := tree.WriteTo(dest)
+		require.Error(t, err)
+		got, readErr := os.ReadFile(target)
+		require.NoError(t, readErr)
+		assert.Equal(t, "original", string(got))
+	})
+}
+
+func TestReplayVGPUPreservesRecordedNVLinkAndP2P(t *testing.T) {
+	b := NewBuilder("vgpu-nvlink")
+	rc := b.RootComplex("0000:10", 0)
+	gpu0 := b.GPU(rc, "0000:11:00.0", GPUSpec{
+		UUID:          "GPU-00000000-0000-0000-0000-000000000000",
+		Name:          "NVIDIA H100 vGPU",
+		Architecture:  nvml.DEVICE_ARCH_HOPPER,
+		DeviceID:      0x233010de,
+		Ports:         1,
+		NVLinkVersion: 6,
+	})
+	gpu1 := b.GPU(rc, "0000:12:00.0", GPUSpec{
+		UUID:          "GPU-00000000-0000-0000-0000-000000000001",
+		Name:          "NVIDIA H100 vGPU",
+		Architecture:  nvml.DEVICE_ARCH_HOPPER,
+		DeviceID:      0x233010de,
+		Ports:         1,
+		NVLinkVersion: 6,
+	})
+	b.NVLink(gpu0, 0, gpu1, 0)
+	p := b.Build()
+	for i := range p.GPUs {
+		p.GPUs[i].VirtualizationMode = OK(nvml.GPU_VIRTUALIZATION_MODE_VGPU)
+	}
+
+	_, devices := replayedDevices(t, p)
+	require.Len(t, devices, 2)
+
+	for i, dev := range devices {
+		mode, err := dev.GetVirtualizationMode()
+		require.NoError(t, err, "GPU %d", i)
+		assert.Equal(t, nvml.GPU_VIRTUALIZATION_MODE_VGPU, mode, "GPU %d", i)
+
+		remoteType, err := dev.GetNvLinkRemoteDeviceType(0)
+		require.NoError(t, err, "GPU %d", i)
+		assert.Equal(t, nvml.NVLINK_DEVICE_TYPE_GPU, remoteType, "GPU %d", i)
+
+		remotePCI, err := dev.GetNvLinkRemotePciInfo(0)
+		require.NoError(t, err, "GPU %d", i)
+		assert.Equal(t, p.GPUs[1-i].PCI.Value, remotePCI, "GPU %d", i)
+
+		version, err := dev.GetNvLinkVersion(0)
+		require.NoError(t, err, "GPU %d", i)
+		assert.Equal(t, 6, version, "GPU %d", i)
+
+		status, err := dev.GetP2PStatus(devices[1-i], nvml.P2P_CAPS_INDEX_NVLINK)
+		require.NoError(t, err, "GPU %d", i)
+		assert.Equal(t, nvml.P2P_STATUS_OK, status, "GPU %d", i)
+
+		pciStatus, err := dev.GetP2PStatus(devices[1-i], nvml.P2P_CAPS_INDEX_PCI)
+		require.NoError(t, err, "GPU %d", i)
+		assert.Equal(t, nvml.P2P_STATUS_NOT_SUPPORTED, pciStatus, "GPU %d", i)
+	}
+}
+
+func TestBuilderSparseNUMANodes(t *testing.T) {
+	for name, tc := range map[string]struct {
+		nodes []int
+		want  string
+	}{
+		"sparse":            {nodes: []int{0, 2}, want: "0,2\n"},
+		"single non-zero":   {nodes: []int{2}, want: "2\n"},
+		"contiguous":        {nodes: []int{0, 1, 2}, want: "0-2\n"},
+		"mixed runs":        {nodes: []int{0, 1, 3, 4, 6}, want: "0-1,3-4,6\n"},
+		"negative excluded": {nodes: []int{-1}, want: "0\n"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			b := NewBuilder("numa")
+			for i, node := range tc.nodes {
+				b.RootComplex(fmt.Sprintf("0000:%02x", 0x10+i), node)
+			}
+			p := b.Build()
+			e, ok := p.Sys.Get("devices/system/node/online")
+			require.True(t, ok)
+			assert.Equal(t, tc.want, string(e.Data))
+		})
+	}
 }
 
 // sysfsPCI reads a device's NUMA node and upstream bridges from the tree, the
