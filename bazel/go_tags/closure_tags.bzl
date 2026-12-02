@@ -2052,6 +2052,7 @@ CLOSURE_TAGS = {
     "github.com/DataDog/datadog-agent/test/e2e-framework/testing/environments": ["grpcnotrace", "test"],
     "github.com/DataDog/datadog-agent/test/e2e-framework/testing/installers/host/installscript": ["grpcnotrace", "test"],
     "github.com/DataDog/datadog-agent/test/e2e-framework/testing/installers/kubernetes/helm": ["grpcnotrace", "test"],
+    "github.com/DataDog/datadog-agent/test/e2e-framework/testing/installers/kubernetes/operator": ["grpcnotrace", "test"],
     "github.com/DataDog/datadog-agent/test/e2e-framework/testing/provisioners": ["grpcnotrace", "test"],
     "github.com/DataDog/datadog-agent/test/e2e-framework/testing/provisioners/aws/docker": ["grpcnotrace", "test"],
     "github.com/DataDog/datadog-agent/test/e2e-framework/testing/provisioners/aws/ecs": ["grpcnotrace", "test"],

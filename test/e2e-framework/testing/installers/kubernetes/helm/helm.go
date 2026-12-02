@@ -20,7 +20,10 @@ import (
 	"helm.sh/helm/v4/pkg/cli"
 	"helm.sh/helm/v4/pkg/kube"
 	"helm.sh/helm/v4/pkg/storage/driver"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/util/wait"
 	"k8s.io/cli-runtime/pkg/genericclioptions"
+	"k8s.io/client-go/kubernetes"
 
 	compagent "github.com/DataDog/datadog-agent/test/e2e-framework/components/datadog/agent"
 	"github.com/DataDog/datadog-agent/test/e2e-framework/components/datadog/fakeintake"
@@ -103,20 +106,11 @@ type chartParams struct {
 }
 
 func installChart(kubeconfig, clusterName string, fi *fakeintake.FakeintakeOutput, p chartParams) (compagent.KubernetesAgentOutput, error) {
-	kubeconfigPath, cleanup, err := writeTempFile("kubeconfig-*.yaml", kubeconfig)
+	actionConfig, cleanup, err := newActionConfig(kubeconfig, p.Namespace)
 	if err != nil {
 		return compagent.KubernetesAgentOutput{}, err
 	}
 	defer cleanup()
-
-	flags := genericclioptions.NewConfigFlags(false)
-	flags.KubeConfig = &kubeconfigPath
-	flags.Namespace = &p.Namespace
-
-	actionConfig := new(helmaction.Configuration)
-	if err := actionConfig.Init(flags, p.Namespace, "secret"); err != nil {
-		return compagent.KubernetesAgentOutput{}, err
-	}
 
 	clusterAgentToken, err := randomHex(16)
 	if err != nil {
@@ -125,9 +119,9 @@ func installChart(kubeconfig, clusterName string, fi *fakeintake.FakeintakeOutpu
 
 	values := buildValues(p, clusterName, fi, clusterAgentToken)
 	if p.Values != nil {
-		mergeMaps(values, p.Values)
+		MergeValues(values, p.Values)
 	}
-	if err := installOrUpgradeRelease(actionConfig, releaseName, p.Namespace, p.ChartVersion, values); err != nil {
+	if err := installOrUpgradeRelease(actionConfig, releaseName, "datadog", p.Namespace, p.ChartVersion, values); err != nil {
 		return compagent.KubernetesAgentOutput{}, err
 	}
 
@@ -147,7 +141,105 @@ func installChart(kubeconfig, clusterName string, fi *fakeintake.FakeintakeOutpu
 	}, nil
 }
 
-func mergeMaps(dst, src map[string]interface{}) {
+// newActionConfig returns a Helm configuration for namespace, and a function that removes the kubeconfig
+// file it reads.
+func newActionConfig(kubeconfig, namespace string) (*helmaction.Configuration, func(), error) {
+	kubeconfigPath, cleanup, err := writeTempFile("kubeconfig-*.yaml", kubeconfig)
+	if err != nil {
+		return nil, nil, err
+	}
+	flags := genericclioptions.NewConfigFlags(false)
+	flags.KubeConfig = &kubeconfigPath
+	flags.Namespace = &namespace
+	actionConfig := new(helmaction.Configuration)
+	if err := actionConfig.Init(flags, namespace, "secret"); err != nil {
+		cleanup()
+		return nil, nil, err
+	}
+	return actionConfig, cleanup, nil
+}
+
+// InstallOrUpgradeChart installs or upgrades the release of a chart of the Datadog Helm repository
+// in namespace, and waits for its resources to be ready. An empty chartVersion is the latest one.
+func InstallOrUpgradeChart(kubeconfig, namespace, release, chart, chartVersion string, values map[string]interface{}) error {
+	actionConfig, cleanup, err := newActionConfig(kubeconfig, namespace)
+	if err != nil {
+		return err
+	}
+	defer cleanup()
+	return installOrUpgradeRelease(actionConfig, release, chart, namespace, chartVersion, values)
+}
+
+// Uninstall removes the Agent that Install installed in namespace, if any, and waits for its
+// resources to be deleted.
+func Uninstall(ctx context.Context, env *environments.Kubernetes, namespace string) error {
+	if err := UninstallRelease(env.KubernetesCluster.KubeConfig, namespace, releaseName); err != nil {
+		return err
+	}
+	// Helm deletes the workloads in the background: wait for their pods too, which would race another
+	// installation for the host ports.
+	selector := "app in (" + releaseName + "-datadog," + releaseName + "-datadog-cluster-agent)"
+	return WaitForPodsGone(ctx, env.KubernetesCluster.Client(), namespace, selector)
+}
+
+// WaitForPodsGone waits for the pods of namespace that selector selects to be deleted.
+func WaitForPodsGone(ctx context.Context, client kubernetes.Interface, namespace, selector string) error {
+	return wait.PollUntilContextTimeout(ctx, 2*time.Second, 5*time.Minute, true, func(ctx context.Context) (bool, error) {
+		pods, err := client.CoreV1().Pods(namespace).List(ctx, metav1.ListOptions{LabelSelector: selector})
+		if err != nil {
+			return false, err
+		}
+		return len(pods.Items) == 0, nil
+	})
+}
+
+// UninstallRelease removes a Helm release from namespace, if it exists, and waits for its resources
+// to be deleted.
+func UninstallRelease(kubeconfig, namespace, release string) error {
+	actionConfig, cleanup, err := newActionConfig(kubeconfig, namespace)
+	if err != nil {
+		return err
+	}
+	defer cleanup()
+	uninstall := helmaction.NewUninstall(actionConfig)
+	uninstall.IgnoreNotFound = true
+	uninstall.WaitStrategy = kube.StatusWatcherStrategy
+	uninstall.Timeout = 5 * time.Minute
+	if _, err := uninstall.Run(release); err != nil && !errors.Is(err, driver.ErrReleaseNotFound) {
+		return fmt.Errorf("uninstalling Helm release %s: %w", release, err)
+	}
+	return nil
+}
+
+// FakeintakeEnv returns the environment variables that point every product of the Agent and the
+// Cluster Agent at fakeintake, and Remote Config at its root of trust. dd_url only covers metrics:
+// without the others, logs go to the real intake over TCP.
+func FakeintakeEnv(url, rcRootJSON string) []interface{} {
+	env := []interface{}{
+		map[string]interface{}{"name": "DD_REMOTE_CONFIGURATION_RC_DD_URL", "value": url},
+		map[string]interface{}{"name": "DD_REMOTE_CONFIGURATION_NO_TLS", "value": "true"},
+		map[string]interface{}{"name": "DD_REMOTE_CONFIGURATION_NO_TLS_VALIDATION", "value": "true"},
+		map[string]interface{}{"name": "DD_REMOTE_CONFIGURATION_CONFIG_ROOT", "value": rcRootJSON},
+		map[string]interface{}{"name": "DD_REMOTE_CONFIGURATION_DIRECTOR_ROOT", "value": rcRootJSON},
+		map[string]interface{}{"name": "DD_REMOTE_CONFIGURATION_REFRESH_INTERVAL", "value": "5s"},
+	}
+	// Like the Pulumi Agent component does (components/datadog/agent/kubernetes_helm.go).
+	for _, name := range []string{
+		"DD_LOGS_CONFIG_LOGS_DD_URL",
+		"DD_APM_DD_URL",
+		"DD_PROCESS_CONFIG_PROCESS_DD_URL",
+		"DD_ORCHESTRATOR_EXPLORER_ORCHESTRATOR_DD_URL",
+		"DD_HEALTH_PLATFORM_FORWARDER_DD_URL",
+		"DD_AGENT_TELEMETRY_LOGS_DD_URL",
+	} {
+		env = append(env, map[string]interface{}{"name": name, "value": url})
+	}
+	return append(env, map[string]interface{}{"name": "DD_LOGS_CONFIG_USE_HTTP", "value": "true"})
+}
+
+// MergeValues deep-merges src into dst. An `env` list adds to dst's instead of replacing it, the
+// variables set on both sides taking src's value.
+func MergeValues(dst, src map[string]interface{}) {
 	for k, v := range src {
 		// An `env` list adds to the installer's, which points every product at fakeintake: replacing it
 		// would send data to the real intake. A variable set on both sides takes the caller's value.
@@ -161,7 +253,7 @@ func mergeMaps(dst, src map[string]interface{}) {
 		}
 		if srcMap, ok := v.(map[string]interface{}); ok {
 			if dstMap, ok := dst[k].(map[string]interface{}); ok {
-				mergeMaps(dstMap, srcMap)
+				MergeValues(dstMap, srcMap)
 				continue
 			}
 		}
@@ -194,7 +286,7 @@ func mergeEnv(dst, src []interface{}) []interface{} {
 // running binary, so a renamed caller would conflict with its own earlier installs.
 const fieldManager = "e2e-helm-installer"
 
-func installOrUpgradeRelease(cfg *helmaction.Configuration, name, namespace, chartVersion string, values map[string]interface{}) error {
+func installOrUpgradeRelease(cfg *helmaction.Configuration, name, chart, namespace, chartVersion string, values map[string]interface{}) error {
 	settings := cli.New()
 	// ManagedFieldsManager is process-wide in Helm: restore it for other Helm clients of the process.
 	previousManager := kube.ManagedFieldsManager
@@ -202,9 +294,9 @@ func installOrUpgradeRelease(cfg *helmaction.Configuration, name, namespace, cha
 	defer func() { kube.ManagedFieldsManager = previousManager }()
 
 	chartPathOpts := helmaction.ChartPathOptions{RepoURL: "https://helm.datadoghq.com", Version: chartVersion}
-	chartPath, err := chartPathOpts.LocateChart("datadog", settings)
+	chartPath, err := chartPathOpts.LocateChart(chart, settings)
 	if err != nil {
-		return fmt.Errorf("locating datadog chart: %w", err)
+		return fmt.Errorf("locating %s chart: %w", chart, err)
 	}
 	chartRequested, err := loader.Load(chartPath)
 	if err != nil {
@@ -262,28 +354,7 @@ func buildValues(p chartParams, clusterName string, fi *fakeintake.FakeintakeOut
 		datadog["dd_url"] = fi.URL
 		datadog["skipSslValidation"] = true
 
-		rcEnv := []interface{}{
-			map[string]interface{}{"name": "DD_REMOTE_CONFIGURATION_RC_DD_URL", "value": fi.URL},
-			map[string]interface{}{"name": "DD_REMOTE_CONFIGURATION_NO_TLS", "value": "true"},
-			map[string]interface{}{"name": "DD_REMOTE_CONFIGURATION_NO_TLS_VALIDATION", "value": "true"},
-			map[string]interface{}{"name": "DD_REMOTE_CONFIGURATION_CONFIG_ROOT", "value": p.RCRootJSON},
-			map[string]interface{}{"name": "DD_REMOTE_CONFIGURATION_DIRECTOR_ROOT", "value": p.RCRootJSON},
-			map[string]interface{}{"name": "DD_REMOTE_CONFIGURATION_REFRESH_INTERVAL", "value": "5s"},
-		}
-		// dd_url only covers metrics: point the other products at fakeintake too, like the
-		// Pulumi Agent component does (components/datadog/agent/kubernetes_helm.go). Without
-		// these, logs go to the real intake over TCP.
-		for _, name := range []string{
-			"DD_LOGS_CONFIG_LOGS_DD_URL",
-			"DD_APM_DD_URL",
-			"DD_PROCESS_CONFIG_PROCESS_DD_URL",
-			"DD_ORCHESTRATOR_EXPLORER_ORCHESTRATOR_DD_URL",
-			"DD_HEALTH_PLATFORM_FORWARDER_DD_URL",
-			"DD_AGENT_TELEMETRY_LOGS_DD_URL",
-		} {
-			rcEnv = append(rcEnv, map[string]interface{}{"name": name, "value": fi.URL})
-		}
-		rcEnv = append(rcEnv, map[string]interface{}{"name": "DD_LOGS_CONFIG_USE_HTTP", "value": "true"})
+		rcEnv := FakeintakeEnv(fi.URL, p.RCRootJSON)
 		datadog["env"] = rcEnv
 		clusterAgent["env"] = rcEnv
 	}

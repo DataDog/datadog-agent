@@ -42,6 +42,7 @@ import (
 	"github.com/DataDog/datadog-agent/test/e2e-framework/testing/components"
 	"github.com/DataDog/datadog-agent/test/e2e-framework/testing/environments"
 	helminstaller "github.com/DataDog/datadog-agent/test/e2e-framework/testing/installers/kubernetes/helm"
+	operatorinstaller "github.com/DataDog/datadog-agent/test/e2e-framework/testing/installers/kubernetes/operator"
 	"github.com/DataDog/datadog-agent/test/e2e-framework/testing/provisioners"
 	"github.com/DataDog/datadog-agent/test/e2e-framework/testing/runner"
 	"github.com/DataDog/datadog-agent/test/e2e-framework/testing/standalone"
@@ -337,6 +338,9 @@ type deployFlags struct {
 	overlayBase       string
 	values            string
 	chartVersion      string
+	installer         string
+	operatorChart     string
+	datadogAgent      string
 	// extraValues is deep-merged over the defaults, before --values (set by `repro`).
 	extraValues map[string]any
 }
@@ -353,8 +357,33 @@ func (d *deployFlags) register(fs *flag.FlagSet) {
 	fs.StringVar(&d.localImage, "local-image", "", "Local Docker image to side-load into kind and deploy as the Agent, instead of --agent-image")
 	fs.Var(&d.overlay, "overlay", "src=dst: copy a local file into --overlay-base at dst, build that image on the kind VM and load it into kind (repeatable), e.g. ./bin/agent/agent=/opt/datadog-agent/bin/agent/agent")
 	fs.StringVar(&d.overlayBase, "overlay-base", defaultOverlayFS, "Base image of --overlay, pulled by the kind VM")
-	fs.StringVar(&d.values, "values", "", "Extra Helm values file, deep-merged over the defaults")
-	fs.StringVar(&d.chartVersion, "chart-version", "", "datadog Helm chart version to install (empty: the latest)")
+	fs.StringVar(&d.installer, "installer", installerHelm, "How to install the Agent: "+installerHelm+" (the datadog chart) or "+installerOperator+" (the Datadog Operator and a DatadogAgent); deploying with one removes the Agent the other installed")
+	fs.StringVar(&d.values, "values", "", "Extra Helm values file, deep-merged over the defaults (--installer helm)")
+	fs.StringVar(&d.chartVersion, "chart-version", "", "datadog Helm chart version to install (empty: the latest; --installer helm)")
+	fs.StringVar(&d.operatorChart, "operator-chart-version", "", "datadog-operator Helm chart version to install (empty: the latest; --installer operator)")
+	fs.StringVar(&d.datadogAgent, "datadog-agent", "", "Extra DatadogAgent YAML file, deep-merged over the defaults, e.g. {spec: {features: ...}} (--installer operator)")
+}
+
+const (
+	installerHelm     = "helm"
+	installerOperator = "operator"
+)
+
+// check rejects the flags of the installer that isn't used, which would otherwise be silently ignored.
+func (d *deployFlags) check() error {
+	switch d.installer {
+	case installerHelm:
+		if d.operatorChart != "" || d.datadogAgent != "" {
+			return errors.New("--operator-chart-version and --datadog-agent need --installer operator")
+		}
+	case installerOperator:
+		if d.values != "" || d.chartVersion != "" || d.extraValues != nil {
+			return errors.New("--values and --chart-version are Helm values: with --installer operator, use --datadog-agent and --operator-chart-version")
+		}
+	default:
+		return fmt.Errorf("unknown --installer %q: %s or %s", d.installer, installerHelm, installerOperator)
+	}
+	return nil
 }
 
 func cmdDeploy(args []string) error {
@@ -387,6 +416,20 @@ func cmdDeploy(args []string) error {
 // deploy returns the time spent in each step, in seconds.
 func deploy(env *sandboxEnv, d deployFlags) (map[string]float64, error) {
 	timings := map[string]float64{}
+	if err := d.check(); err != nil {
+		return nil, err
+	}
+	// First: a bad flag or file must neither cost an image build nor remove the other installer's Agent.
+	var extra map[string]any
+	for _, path := range []string{d.values, d.datadogAgent} {
+		if path == "" {
+			continue
+		}
+		var err error
+		if extra, err = readValues(path); err != nil {
+			return nil, err
+		}
+	}
 	image := d.agentImage
 	pullPolicy := "IfNotPresent"
 
@@ -417,6 +460,20 @@ func deploy(env *sandboxEnv, d deployFlags) (map[string]float64, error) {
 	}
 	repo, tag := splitImage(image)
 	caRepo, caTag := splitImage(d.clusterAgentImage)
+	orchestratorSecret, err := ensureDDDevOrchestratorSecret(env)
+	if err != nil {
+		return nil, err
+	}
+	if d.installer == installerOperator {
+		return deployWithOperator(env, d, timings, operatorinstaller.Image{Repository: repo, Tag: tag, PullPolicy: pullPolicy},
+			operatorinstaller.Image{Repository: caRepo, Tag: caTag}, orchestratorSecret, extra)
+	}
+
+	start := time.Now()
+	if err := operatorinstaller.Uninstall(context.Background(), env.kubernetes(), agentNamespace); err != nil {
+		return nil, fmt.Errorf("removing the Agent the operator installed: %w", err)
+	}
+	timings["remove_other_installer"] = time.Since(start).Seconds()
 	agentImage := map[string]any{"repository": repo, "tag": tag, "pullPolicy": pullPolicy}
 	if pullPolicy == "Never" {
 		// The chart derives some defaults from the Agent version in the tag, which a local
@@ -437,22 +494,18 @@ func deploy(env *sandboxEnv, d deployFlags) (map[string]float64, error) {
 	if d.extraValues != nil {
 		values = deepMerge(values, d.extraValues)
 	}
-	orchestrator, err := dddevOrchestratorValues(env)
-	if err != nil {
-		return nil, err
+	if orchestratorSecret != "" {
+		envFrom := []any{map[string]any{"secretRef": map[string]any{"name": orchestratorSecret}}}
+		values = deepMerge(values, map[string]any{
+			"datadog":      map[string]any{"envFrom": envFrom},
+			"clusterAgent": map[string]any{"envFrom": envFrom},
+		})
 	}
-	if orchestrator != nil {
-		values = deepMerge(values, orchestrator)
-	}
-	if d.values != "" {
-		extra, err := readValues(d.values)
-		if err != nil {
-			return nil, err
-		}
+	if extra != nil {
 		values = deepMerge(values, extra)
 	}
 
-	start := time.Now()
+	start = time.Now()
 	err = helminstaller.Install(context.Background(), env.kubernetes(), helminstaller.Params{
 		AgentVersion:        tag,
 		ClusterAgentVersion: caTag,
@@ -464,6 +517,48 @@ func deploy(env *sandboxEnv, d deployFlags) (map[string]float64, error) {
 		return nil, fmt.Errorf("helm install: %w", err)
 	}
 	timings["helm_upgrade_and_ready"] = time.Since(start).Seconds()
+	return timings, nil
+}
+
+// deployWithOperator installs the Agent with the Datadog Operator, with the same defaults as the Helm
+// installation: the logs of every container, and the cluster name that the dddev links filter on.
+func deployWithOperator(env *sandboxEnv, d deployFlags, timings map[string]float64, agentImage, clusterAgentImage operatorinstaller.Image, orchestratorSecret string, extra map[string]any) (map[string]float64, error) {
+	start := time.Now()
+	if err := helminstaller.Uninstall(context.Background(), env.kubernetes(), agentNamespace); err != nil {
+		return nil, fmt.Errorf("removing the Agent Helm installed: %w", err)
+	}
+	timings["remove_other_installer"] = time.Since(start).Seconds()
+
+	spec := map[string]any{
+		"global": map[string]any{"clusterName": agentClusterName(infra.StackName(d.name))},
+		"features": map[string]any{
+			"logCollection": map[string]any{"enabled": true, "containerCollectAll": true},
+		},
+	}
+	if orchestratorSecret != "" {
+		envFrom := []any{map[string]any{"secretRef": map[string]any{"name": orchestratorSecret}}}
+		spec["override"] = map[string]any{
+			"nodeAgent":    map[string]any{"envFrom": envFrom},
+			"clusterAgent": map[string]any{"envFrom": envFrom},
+		}
+	}
+	dda := map[string]any{"spec": spec}
+	if extra != nil {
+		dda = deepMerge(dda, extra)
+	}
+
+	start = time.Now()
+	err := operatorinstaller.Install(context.Background(), env.kubernetes(), operatorinstaller.Params{
+		Namespace:         agentNamespace,
+		ChartVersion:      d.operatorChart,
+		AgentImage:        agentImage,
+		ClusterAgentImage: clusterAgentImage,
+		DatadogAgent:      dda,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("operator install: %w", err)
+	}
+	timings["operator_apply_and_ready"] = time.Since(start).Seconds()
 	return timings, nil
 }
 
@@ -656,8 +751,12 @@ func cmdIterate(args []string) error {
 // deployedTag is the image tag of the Agent `deploy` installed, from the running DaemonSet:
 // overlays get a generated tag.
 func deployedTag(env *sandboxEnv, d deployFlags) string {
-	ds, err := env.KubernetesCluster.Client().AppsV1().DaemonSets(agentNamespace).Get(context.Background(), "dda-linux-datadog", metav1.GetOptions{})
-	if err == nil {
+	// The Agent DaemonSet of the Helm installer, or of the operator's.
+	for _, name := range []string{"dda-linux-datadog", "dda-agent"} {
+		ds, err := env.KubernetesCluster.Client().AppsV1().DaemonSets(agentNamespace).Get(context.Background(), name, metav1.GetOptions{})
+		if err != nil {
+			continue
+		}
 		for _, c := range ds.Spec.Template.Spec.Containers {
 			if c.Name == "agent" {
 				_, tag := splitImage(c.Image)

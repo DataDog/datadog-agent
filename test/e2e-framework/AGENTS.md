@@ -249,6 +249,11 @@ Packages are organized first by environment type, then by installation method:
 
 - `testing/installers/kubernetes/helm` installs the Helm chart in an
   `environments.Kubernetes` through `helm.Install(ctx, env, params)`.
+- `testing/installers/kubernetes/operator` installs the Datadog Operator chart and applies a
+  `DatadogAgent` through `operator.Install(ctx, env, params)`, waiting for the operator to roll
+  the Agent out. It reuses the Helm installer's fakeintake routing (`helm.FakeintakeEnv`) and
+  merge (`helm.MergeValues`). Both installers' `Uninstall` remove what `Install` created; their
+  node Agents can't run side by side, as they bind the same host ports.
 - `testing/installers/host/installscript` runs the official install script in an
   `environments.Host` through `installscript.Install(ctx, env, params)`. It configures
   the environment's FakeIntake automatically and accepts additional Agent YAML and

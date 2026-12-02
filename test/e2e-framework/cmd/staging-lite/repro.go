@@ -241,6 +241,8 @@ func runVariant(env *sandboxEnv, sandbox string, s scenario, v variant) (map[str
 		clusterAgentImage: defaultRegistry + "/cluster-agent:" + clusterAgentTag(v),
 		chartVersion:      v.Chart,
 		extraValues:       s.values,
+		// The scenarios are written as Helm values, and the chart version is part of some of them.
+		installer: installerHelm,
 	})
 	if err != nil {
 		return nil, err

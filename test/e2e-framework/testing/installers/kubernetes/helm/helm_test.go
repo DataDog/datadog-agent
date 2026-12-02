@@ -28,7 +28,7 @@ func TestMergeMaps(t *testing.T) {
 		"newTopLevel": "value",
 	}
 
-	mergeMaps(dst, src)
+	MergeValues(dst, src)
 
 	assert.Equal(t, false, dst["agents"].(map[string]interface{})["useHostNetwork"])
 	assert.Equal(t, "latest", dst["agents"].(map[string]interface{})["image"].(map[string]interface{})["tag"])
@@ -40,7 +40,7 @@ func TestMergeMapsOverridesMapWithNonMap(t *testing.T) {
 	dst := map[string]interface{}{"agents": map[string]interface{}{"image": map[string]interface{}{"tag": "latest"}}}
 	src := map[string]interface{}{"agents": "disabled"}
 
-	mergeMaps(dst, src)
+	MergeValues(dst, src)
 
 	assert.Equal(t, "disabled", dst["agents"])
 }
@@ -90,7 +90,7 @@ func TestMergeMapsAddsToEnv(t *testing.T) {
 		map[string]interface{}{"name": "DD_LOG_LEVEL", "value": "debug"},
 	}}}
 
-	mergeMaps(dst, src)
+	MergeValues(dst, src)
 
 	// The fakeintake routing stays, and the caller's value wins for a variable set on both sides.
 	assert.Equal(t, []interface{}{

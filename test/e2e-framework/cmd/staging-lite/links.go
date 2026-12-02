@@ -89,24 +89,24 @@ func agentClusterName(sandbox string) string {
 	return strings.TrimRight(name, "-.")
 }
 
-// dddevOrchestratorValues makes the Agent and the Cluster Agent also send their Kubernetes
-// resources to dddev, for its Kubernetes app. fakeintake forwards every other payload, but sends
-// them all to app.datadoghq.com, which doesn't serve the orchestrator routes (/api/v2/orch: 404).
-// The key goes through a Secret so that it stays out of the pod spec.
-func dddevOrchestratorValues(env *sandboxEnv) (map[string]any, error) {
+// ensureDDDevOrchestratorSecret creates or updates the Secret that sends the Kubernetes resources to
+// dddev's orchestrator intake, as an additional endpoint of the Agent and the Cluster Agent, and
+// returns its name, or "" when the environment doesn't forward to dddev. fakeintake forwards
+// everything to app.datadoghq.com, which doesn't serve the orchestrator routes.
+func ensureDDDevOrchestratorSecret(env *sandboxEnv) (string, error) {
 	if os.Getenv("STAGING_LITE_DDDEV_URL") == "" {
-		return nil, nil
+		return "", nil
 	}
 	apiKey, err := runner.GetProfile().SecretStore().Get(parameters.APIKey)
 	if err != nil {
-		return nil, fmt.Errorf("resolving the dddev API key: %w", err)
+		return "", fmt.Errorf("resolving the dddev API key: %w", err)
 	}
 	endpoints, err := json.Marshal(map[string][]string{"https://orchestrator.datadoghq.com": {apiKey}})
 	if err != nil {
-		return nil, err
+		return "", err
 	}
 	if err := ensureNamespace(env, agentNamespace); err != nil {
-		return nil, err
+		return "", err
 	}
 	secrets := env.KubernetesCluster.Client().CoreV1().Secrets(agentNamespace)
 	secret := &corev1.Secret{
@@ -115,18 +115,13 @@ func dddevOrchestratorValues(env *sandboxEnv) (map[string]any, error) {
 	}
 	ctx := context.Background()
 	if _, err := secrets.Update(ctx, secret, metav1.UpdateOptions{}); apierrors.IsNotFound(err) {
-		_, err = secrets.Create(ctx, secret, metav1.CreateOptions{})
-		if err != nil {
-			return nil, err
+		if _, err := secrets.Create(ctx, secret, metav1.CreateOptions{}); err != nil {
+			return "", err
 		}
 	} else if err != nil {
-		return nil, err
+		return "", err
 	}
-	envFrom := []any{map[string]any{"secretRef": map[string]any{"name": dddevOrchestratorSecret}}}
-	return map[string]any{
-		"datadog":      map[string]any{"envFrom": envFrom},
-		"clusterAgent": map[string]any{"envFrom": envFrom},
-	}, nil
+	return dddevOrchestratorSecret, nil
 }
 
 // kubernetesLinks points at dddev's Kubernetes app, filtered on the environment's cluster. It shows

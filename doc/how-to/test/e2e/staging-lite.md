@@ -6,7 +6,8 @@ workload against it and check the result in a few minutes, without provisioning 
 
 It reuses the `kindvm` scenario of the E2E framework and the fakeintake. Only `up` and `down` go through
 Pulumi: the other commands load the state file `up` wrote and talk to the cluster directly, installing the
-Agent with the <<<repo("test/e2e-framework/testing/installers/kubernetes/helm", "Helm installer")>>>.
+Agent with the <<<repo("test/e2e-framework/testing/installers/kubernetes/helm", "Helm installer")>>>, or the
+<<<repo("test/e2e-framework/testing/installers/kubernetes/operator", "Operator installer")>>>.
 
 /// note
 This is a prototype. Its workloads reproduce three past regressions, see [Reproducing regressions](#reproducing-regressions).
@@ -56,6 +57,27 @@ minutes for an Agent image. `--agent-image` deploys an image the cluster pulls i
 needs no credentials, such as `registry.datadoghq.com`.
 
 `--values` deep-merges a Helm values file over the defaults, to enable the features your change needs.
+
+### Deploying with the Datadog Operator
+
+`--installer operator` installs the Agent the way operator users do: the `datadog-operator` chart, then a
+`DatadogAgent` named `dda`, with the same defaults as the Helm installation (the logs of every container, every
+product pointed at fakeintake, the Kubernetes resources sent to dddev with `--dddev`). The image flags work the
+same way.
+
+```bash
+dda inv staging-lite.deploy --name my-sbx --flags="--installer operator"
+dda inv staging-lite.iterate --name my-sbx \
+  --flags="--installer operator --datadog-agent dda.yaml --overlay ./bin/agent/agent=/opt/datadog-agent/bin/agent/agent"
+```
+
+`--datadog-agent` deep-merges a `DatadogAgent` YAML file over the defaults, the operator counterpart of
+`--values`, e.g. `{spec: {features: {apm: {enabled: true}}}}`; an `env` list under `spec.override` adds to the
+installer's. `--operator-chart-version` pins the operator chart, the way `--chart-version` pins the datadog chart.
+
+The Agent of one installer replaces the other's: deploying with `--installer operator` uninstalls the Helm
+release first, and deploying with Helm deletes the `DatadogAgent` and the operator, as both would run a node Agent
+on the same host ports. `repro` always deploys with Helm, as its scenarios are Helm values.
 
 ### What an iteration costs
 

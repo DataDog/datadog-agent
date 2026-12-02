@@ -24,6 +24,7 @@ go_library(
         "//test/e2e-framework/testing/components",
         "//test/e2e-framework/testing/environments",
         "//test/e2e-framework/testing/installers/kubernetes/helm",
+        "//test/e2e-framework/testing/installers/kubernetes/operator",
         "//test/e2e-framework/testing/provisioners",
         "//test/e2e-framework/testing/runner",
         "//test/e2e-framework/testing/runner/parameters",
