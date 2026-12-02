@@ -1,4 +1,5 @@
 import io
+import json
 import os
 import subprocess
 import unittest
@@ -239,6 +240,150 @@ class TestPackageFromPath(unittest.TestCase):
         repo_root = get_repo_root()
         abs_path = os.path.join(str(repo_root), "comp", "core", "config")
         self.assertEqual(package_from_path(abs_path), "comp/core/config")
+
+
+def _cquery_json_rows(*rows: tuple[str, list[str]]) -> str:
+    return "\n".join(json.dumps([label, paths]) for label, paths in rows) + "\n"
+
+
+class TestBuildBinariesWithBazel(unittest.TestCase):
+    @patch("tasks.libs.build.bazel._install_bazel_binary")
+    @patch("tasks.libs.build.bazel.bazel")
+    def test_batches_build_cquery_and_info(self, bazel_fn, install):
+        from tasks.libs.build.bazel import build_binaries_with_bazel
+
+        bazel_fn.side_effect = [
+            "",
+            _cquery_json_rows(
+                ("@@//pkg:a", ["bazel-out/cfg1/bin/pkg/a"]),
+                ("@@//pkg:b", ["bazel-out/cfg2/bin/pkg/b"]),
+            ),
+            "/execroot\n",
+        ]
+        dests = {"//pkg:a": "/dest/a", "//pkg:b": "/dest/b"}
+        build_binaries_with_bazel(dests, args=["--platforms=//bazel/platforms:linux_arm64"])
+
+        self.assertEqual([c.args[0] for c in bazel_fn.call_args_list], ["build", "cquery", "info"])
+        self.assertEqual(
+            bazel_fn.call_args_list[0].args,
+            ("build", "//pkg:a", "//pkg:b", "--platforms=//bazel/platforms:linux_arm64"),
+        )
+        self.assertEqual(bazel_fn.call_args_list[1].args[1], "set(//pkg:a //pkg:b)")
+        self.assertEqual(install.call_count, 2)
+        install.assert_any_call(os.path.join("/execroot", "bazel-out/cfg1/bin/pkg/a"), "/dest/a", None)
+        install.assert_any_call(os.path.join("/execroot", "bazel-out/cfg2/bin/pkg/b"), "/dest/b", None)
+
+    @patch("tasks.libs.build.bazel.bazel")
+    def test_label_normalization_and_tab_in_path(self, bazel_fn):
+        from tasks.libs.build.bazel import bazel_output_paths
+
+        bazel_fn.side_effect = [
+            _cquery_json_rows(
+                ("@@//pkg/foo:foo", ["bazel-out/k8/bin/pkg/foo/has\ttab"]),
+                ("//pkg/bar:bar", ["bazel-out/k8/bin/pkg/bar/bar"]),
+                ("@@//pkg/baz:multi", ["bazel-out/k8/bin/pkg/baz/1", "bazel-out/k8/bin/pkg/baz/2"]),
+            ),
+            "/execroot\n",
+        ]
+        out = bazel_output_paths(["//pkg/foo", "@@//pkg/bar:bar", "//pkg/baz:multi"])
+        self.assertEqual(bazel_fn.call_count, 2)
+        self.assertEqual(out["//pkg/foo"], [os.path.join("/execroot", "bazel-out/k8/bin/pkg/foo/has\ttab")])
+        self.assertEqual(out["@@//pkg/bar:bar"], [os.path.join("/execroot", "bazel-out/k8/bin/pkg/bar/bar")])
+        self.assertEqual(
+            out["//pkg/baz:multi"],
+            [
+                os.path.join("/execroot", "bazel-out/k8/bin/pkg/baz/1"),
+                os.path.join("/execroot", "bazel-out/k8/bin/pkg/baz/2"),
+            ],
+        )
+
+    @patch("tasks.libs.build.bazel.bazel")
+    def test_unmatched_alias_or_external_repo_falls_back_to_single_cquery(self, bazel_fn):
+        from tasks.libs.build.bazel import bazel_output_paths
+
+        bazel_fn.side_effect = [
+            _cquery_json_rows(
+                ("@@//pkg:a", ["bazel-out/k8/bin/pkg/a"]),
+                ("@@bazel_skylib+//:x", ["bazel-out/k8/bin/external/bazel_skylib+/x"]),
+            ),
+            "/execroot\n",
+            "bazel-out/k8/bin/external/bazel_skylib+/x\n",
+        ]
+        out = bazel_output_paths(["//pkg:a", "@bazel_skylib//:x"], args=["--platforms=//bazel/platforms:linux_arm64"])
+        self.assertEqual([c.args[0] for c in bazel_fn.call_args_list], ["cquery", "info", "cquery"])
+        self.assertEqual(
+            bazel_fn.call_args_list[2].args,
+            (
+                "cquery",
+                "--output=files",
+                "config(@bazel_skylib//:x, target)",
+                "--platforms=//bazel/platforms:linux_arm64",
+            ),
+        )
+        self.assertEqual(out["//pkg:a"], [os.path.join("/execroot", "bazel-out/k8/bin/pkg/a")])
+        self.assertEqual(
+            out["@bazel_skylib//:x"], [os.path.join("/execroot", "bazel-out/k8/bin/external/bazel_skylib+/x")]
+        )
+
+    @patch("tasks.libs.build.bazel.bazel")
+    def test_duplicate_configuration_falls_back_to_top_level_cquery(self, bazel_fn):
+        from tasks.libs.build.bazel import bazel_output_paths
+
+        def _fake_bazel(*args, **_kwargs):
+            if args[:2] == ("info", "execution_root"):
+                return "/execroot\n"
+            if args[0] == "cquery" and args[1].startswith("set("):
+                return _cquery_json_rows(
+                    ("@@//pkg:tool", ["bazel-out/k8-opt-exec/bin/pkg/tool"]),
+                    ("@@//pkg:tool", ["bazel-out/linux_arm64/bin/pkg/tool"]),
+                )
+            if args[:3] == ("cquery", "--output=files", "config(//pkg:tool, target)"):
+                return "bazel-out/linux_arm64/bin/pkg/tool\n"
+            if args[:3] == ("cquery", "--output=files", "//pkg:tool"):
+                # Plain cquery without config(..., target) returns both target and exec outputs.
+                return "bazel-out/k8-opt-exec/bin/pkg/tool\nbazel-out/linux_arm64/bin/pkg/tool\n"
+            raise AssertionError(f"Unexpected bazel call: {args!r}")
+
+        bazel_fn.side_effect = _fake_bazel
+        out = bazel_output_paths(["//pkg:tool"], args=["--platforms=//bazel/platforms:linux_arm64"])
+        self.assertEqual([c.args[0] for c in bazel_fn.call_args_list], ["cquery", "info", "cquery"])
+        self.assertEqual(
+            bazel_fn.call_args_list[2].args,
+            ("cquery", "--output=files", "config(//pkg:tool, target)", "--platforms=//bazel/platforms:linux_arm64"),
+        )
+        self.assertEqual(out["//pkg:tool"], [os.path.join("/execroot", "bazel-out/linux_arm64/bin/pkg/tool")])
+
+    @patch("tasks.libs.build.bazel.bazel")
+    def test_zero_outputs_raises_system_exit(self, bazel_fn):
+        from tasks.libs.build.bazel import build_binaries_with_bazel
+
+        bazel_fn.side_effect = ["", _cquery_json_rows(("@@//pkg:empty", [])), "/execroot\n"]
+        with self.assertRaises(SystemExit) as cm:
+            build_binaries_with_bazel({"//pkg:empty": "/dest/empty"})
+        self.assertIn(
+            "Expected exactly one output file for Bazel target '//pkg:empty', got: []", str(cm.exception.code)
+        )
+
+    @patch("tasks.libs.build.bazel.bazel")
+    def test_multiple_outputs_raises_system_exit(self, bazel_fn):
+        from tasks.libs.build.bazel import build_binaries_with_bazel
+
+        bazel_fn.side_effect = [
+            "",
+            _cquery_json_rows(("@@//pkg:multi", ["bazel-out/k8/bin/a", "bazel-out/k8/bin/b"])),
+            "/execroot\n",
+        ]
+        with self.assertRaises(SystemExit) as cm:
+            build_binaries_with_bazel({"//pkg:multi": "/dest/multi"})
+        self.assertIn("Expected exactly one output file for Bazel target '//pkg:multi'", str(cm.exception.code))
+
+    @patch("tasks.libs.build.bazel.bazel")
+    def test_empty_is_noop(self, bazel_fn):
+        from tasks.libs.build.bazel import bazel_output_paths, build_binaries_with_bazel
+
+        build_binaries_with_bazel({})
+        self.assertEqual(bazel_output_paths([]), {})
+        bazel_fn.assert_not_called()
 
 
 if __name__ == "__main__":

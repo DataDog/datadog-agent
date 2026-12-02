@@ -4,11 +4,13 @@ from __future__ import annotations
 
 import asyncio
 import codecs
+import json
 import os
 import platform
 import shutil
 import subprocess
 import sys
+from collections.abc import Iterable
 from pathlib import Path
 from typing import IO, NamedTuple
 
@@ -266,16 +268,84 @@ def bazel(
     return completed.stdout if capture_output else ""
 
 
-def _bazel_output_path(target: str, args: list[str], fips_backend: FipsBackend) -> str:
-    # We need cquery to find the output path that has the configuration hash in it.
-    output = bazel("cquery", "--output=files", target, *args, capture_output=True, fips_backend=fips_backend).strip()
-    outputs = [line for line in output.splitlines() if line]
-    if len(outputs) != 1:
-        raise SystemExit(f"Expected exactly one output file for Bazel target {target!r}, got: {outputs!r}")
+_CQUERY_FILES_EXPR = "json.encode([str(target.label), [f.path for f in target.files.to_list()]])"
+
+
+def _normalize_label(label: str) -> Label:
+    parts = split_label(label)
+    name = parts.name if parts.name is not None else parts.package.rsplit("/", 1)[-1]
+    return Label(repo=parts.repo, package=parts.package, name=name)
+
+
+def bazel_output_paths(
+    targets: Iterable[str],
+    args: list[str] | None = None,
+    fips_backend: FipsBackend = FipsBackend.none,
+) -> dict[str, list[str]]:
+    """Resolve output paths for multiple Bazel targets in one cquery + one info call."""
+    target_list = list(targets)
+    if not target_list:
+        return {}
+    args = args or []
+    # We need cquery to find each output path with its configuration hash in it.
+    output = bazel(
+        "cquery",
+        f"set({' '.join(target_list)})",
+        *args,
+        "--output=starlark",
+        f"--starlark:expr={_CQUERY_FILES_EXPR}",
+        capture_output=True,
+        fips_backend=fips_backend,
+    )
     # Resolved against the execution root rather than the `bazel-out` convenience symlink,
     # which CI disables (--symlink_prefix=/dev/null) and would otherwise leave unresolvable.
     execroot = bazel("info", "execution_root", capture_output=True, fips_backend=fips_backend).strip()
-    return os.path.join(execroot, outputs[0])
+    by_label: dict[Label, list[list[str]]] = {}
+    for line in output.splitlines():
+        if not line.strip():
+            continue
+        label, rel_paths = json.loads(line)
+        by_label.setdefault(_normalize_label(label), []).append([os.path.join(execroot, p) for p in rel_paths if p])
+
+    result: dict[str, list[str]] = {}
+    for target in target_list:
+        matches = by_label.get(_normalize_label(target), [])
+        if len(matches) == 1:
+            result[target] = matches[0]
+        else:
+            # Unmatched (alias or apparent external repo) or duplicated across
+            # configurations (e.g. target + exec): fall back to targeted cquery.
+            fallback = bazel(
+                "cquery",
+                "--output=files",
+                f"config({target}, target)",
+                *args,
+                capture_output=True,
+                fips_backend=fips_backend,
+            )
+            result[target] = [os.path.join(execroot, p) for p in fallback.splitlines() if p]
+    return result
+
+
+def _single_bazel_output(target: str, outputs: list[str]) -> str:
+    if len(outputs) != 1:
+        raise SystemExit(f"Expected exactly one output file for Bazel target {target!r}, got: {outputs!r}")
+    return outputs[0]
+
+
+def _install_bazel_binary(src: str, bin_path: str, embedded_path: str | None = None) -> None:
+    os.makedirs(os.path.dirname(bin_path), exist_ok=True)
+    shutil.copy2(src, bin_path)
+    os.chmod(bin_path, 0o755)
+    uid = os.environ.get("HOST_UID", "-1")
+    gid = os.environ.get("HOST_GID", "-1")
+    if uid != "-1" and gid != "-1":
+        os.chown(bin_path, int(uid), int(gid))
+
+    if embedded_path:
+        # `bazel run` executes with the execution root as cwd, not the caller's cwd,
+        # so bin_path must be absolute for the tool to find it.
+        bazel("run", "//bazel/rules:replace_prefix", "--", "--prefix", embedded_path, os.path.abspath(bin_path))
 
 
 def build_binary_with_bazel(
@@ -290,7 +360,7 @@ def build_binary_with_bazel(
     Args:
         target: Bazel target
         args: extra arguments passed to both the build and cquery invocations
-        bin_path: directory to copy the binary to. None for no copy.
+        bin_path: path to copy the binary to. None for no copy.
         embedded_path: directory holding shared libraries the binary links
         against.
         When set, rewrites the copied binary's RPATH to point there instead of
@@ -298,29 +368,29 @@ def build_binary_with_bazel(
     """
     args = args or []
     bazel("build", target, *args, fips_backend=fips_backend)
-    src = _bazel_output_path(target, args, fips_backend)
+    src = _single_bazel_output(target, bazel_output_paths([target], args, fips_backend)[target])
 
     if bin_path:
-        os.makedirs(os.path.dirname(bin_path), exist_ok=True)
-        shutil.copy2(src, bin_path)
-        os.chmod(bin_path, 0o755)
-        uid = os.environ.get("HOST_UID", "-1")
-        gid = os.environ.get("HOST_GID", "-1")
-        if uid != "-1" and gid != "-1":
-            os.chown(bin_path, int(uid), int(gid))
+        _install_bazel_binary(src, bin_path, embedded_path)
 
-        if embedded_path:
-            # `bazel run` executes with the execution root as cwd, not the caller's cwd,
-            # so bin_path must be absolute for the tool to find it.
-            bazel(
-                "run",
-                "//bazel/rules:replace_prefix",
-                "--",
-                "--prefix",
-                embedded_path,
-                os.path.abspath(bin_path),
-                fips_backend=fips_backend,
-            )
+
+def build_binaries_with_bazel(
+    dest_by_target: dict[str, str],
+    args: list[str] | None = None,
+    embedded_path: str | None = None,
+    fips_backend: FipsBackend = FipsBackend.none,
+) -> None:
+    """Build many Bazel targets in one invocation and copy each output.
+
+    dest_by_target maps labels to destination paths.
+    """
+    if not dest_by_target:
+        return
+    args = args or []
+    bazel("build", *dest_by_target, *args, fips_backend=fips_backend)
+    outputs_by_target = bazel_output_paths(dest_by_target, args, fips_backend)
+    for target, bin_path in dest_by_target.items():
+        _install_bazel_binary(_single_bazel_output(target, outputs_by_target[target]), bin_path, embedded_path)
 
 
 def _insert_omnibazel_flags(args: tuple[str, ...], fips_backend: FipsBackend) -> tuple[str, ...]:

@@ -99,6 +99,162 @@ class TestFilterByCIComponent(unittest.TestCase):
                     )
 
 
+class TestKMTHelperTargets(unittest.TestCase):
+    def test_linux_platforms(self):
+        from tasks.system_probe import linux_platform_flags
+
+        self.assertEqual(linux_platform_flags(Arch.from_str("x86_64")), ["--platforms=//bazel/platforms:linux_x86_64"])
+        self.assertEqual(linux_platform_flags(Arch.from_str("arm64")), ["--platforms=//bazel/platforms:linux_arm64"])
+
+    def test_helper_dests_are_unique_and_exist(self):
+        from tasks.kmt import _KMT_PKG_HELPER_TARGETS, _KMT_TOOL_TARGETS, kmt_pkg_helper_dest
+
+        pkg_dests = [kmt_pkg_helper_dest(t) for t in _KMT_PKG_HELPER_TARGETS]
+        self.assertEqual(
+            kmt_pkg_helper_dest("//pkg/gpu/probe/testdata:cudasample"), "pkg/gpu/probe/testdata/cudasample"
+        )
+
+        dests = list(_KMT_TOOL_TARGETS.values()) + pkg_dests
+        self.assertEqual(len(dests), len(set(dests)))
+
+        repo = Path(__file__).resolve().parents[2]
+        for dest in pkg_dests:
+            # dest is .../<pkg>/<binary>; the package dir must exist in the tree
+            pkg_dir = repo / Path(dest).parent
+            self.assertTrue(pkg_dir.is_dir(), pkg_dir)
+
+        self.assertTrue((repo / "pkg/gpu/probe/testdata/cudasample.c").is_file())
+        self.assertTrue((repo / "pkg/gpu/probe/testdata/BUILD.bazel").is_file())
+
+
+class TestKMTGoTestTargetPick(unittest.TestCase):
+    KMT_TAGS = {"bpf", "ec2", "netcgo", "npm", "nvml", "test", "zlib"}
+
+    @staticmethod
+    def _go_test(label: str, macro: str, *gotags: str):
+        from tasks.kmt import KMTGoTest
+
+        return KMTGoTest(label, macro, frozenset(gotags))
+
+    def _pick(self, pkg, tests):
+        from tasks.kmt import pick_kmt_go_test_target
+
+        return pick_kmt_go_test_target(pkg, tests, self.KMT_TAGS)
+
+    def test_prefers_variant_covering_most_kmt_tags(self):
+        tests = [
+            self._go_test("//pkg/gpu:gpu_test", "gpu_test", "test"),
+            self._go_test("//pkg/gpu:gpu_test_bpf", "gpu_test", "bpf", "test"),
+            self._go_test("//pkg/gpu:gpu_test_bpf_nvml", "gpu_test", "bpf", "nvml", "test"),
+        ]
+        self.assertEqual(self._pick("pkg/gpu", tests), "//pkg/gpu:gpu_test_bpf_nvml")
+
+    def test_requires_bpf(self):
+        tests = [
+            self._go_test("//pkg/network/usm:usm_test_npm", "usm_test", "npm", "test"),
+            self._go_test("//pkg/network/usm:usm_test_bpf", "usm_test", "bpf", "test"),
+        ]
+        self.assertEqual(self._pick("pkg/network/usm", tests), "//pkg/network/usm:usm_test_bpf")
+
+    def test_default_variant_without_bpf_is_left_to_ninja(self):
+        tests = [self._go_test("//pkg/foo:foo_test", "foo_test", "test")]
+        self.assertIsNone(self._pick("pkg/foo", tests))
+
+    def test_skips_variants_needing_tags_kmt_does_not_build(self):
+        tests = [
+            self._go_test("//pkg/foo:foo_test_bpf", "foo_test", "bpf", "test"),
+            self._go_test("//pkg/foo:foo_test_bpf_docker", "foo_test", "bpf", "docker", "test"),
+        ]
+        self.assertEqual(self._pick("pkg/foo", tests), "//pkg/foo:foo_test_bpf")
+
+    def test_ignores_split_go_test_rules(self):
+        tests = [
+            self._go_test("//pkg/dyninst/loader:relocations_test_bpf", "relocations_test", "bpf", "test"),
+            self._go_test("//pkg/dyninst/loader:stats_test_bpf", "stats_test", "bpf", "test"),
+        ]
+        self.assertIsNone(self._pick("pkg/dyninst/loader", tests))
+
+    def test_missing_package(self):
+        tests = [self._go_test("//pkg/ebpf:ebpf_test_bpf", "ebpf_test", "bpf", "test")]
+        self.assertIsNone(self._pick("pkg/network/usm", tests))
+
+
+class TestCopyKMTTestdata(unittest.TestCase):
+    def test_copies_testdata_of_each_package(self):
+        from tasks.kmt import copy_kmt_testdata
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            src = root / "src"
+            (src / "pkg/a/testdata").mkdir(parents=True)
+            (src / "pkg/a/testdata/fixture.yml").write_text("a")
+            (src / "pkg/b").mkdir(parents=True)
+            dest = root / "dest"
+
+            cwd = os.getcwd()
+            os.chdir(src)
+            try:
+                copy_kmt_testdata(dest, [str(src / "pkg/a"), str(src / "pkg/b")])
+            finally:
+                os.chdir(cwd)
+
+            self.assertEqual((dest / "pkg/a/testdata/fixture.yml").read_text(), "a")
+            self.assertFalse((dest / "pkg/b").exists())
+
+
+class TestStageKMTTestsuitesBatchedBazel(unittest.TestCase):
+    def test_stages_multiple_testsuites_with_batched_bazel_calls(self):
+        from tasks.kmt import KMTGoTest, stage_kmt_testsuites
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            src = root / "src"
+            execroot = root / "execroot"
+            rel_a = "bazel-out/linux_arm64-fastbuild-ST-1/bin/pkg/a/a_test_bpf_/a_test_bpf"
+            rel_b = "bazel-out/linux_arm64-fastbuild-ST-2/bin/pkg/b/b_test_bpf_/b_test_bpf"
+            for pkg, rel_bin in [("pkg/a", rel_a), ("pkg/b", rel_b)]:
+                (src / pkg).mkdir(parents=True)
+                (src / pkg / "foo_test.go").write_text("package foo")
+                out_file = execroot / rel_bin
+                out_file.parent.mkdir(parents=True)
+                out_file.write_text(f"binary:{pkg}")
+
+            kmt_paths = MagicMock()
+            kmt_paths.sysprobe_tests = root / "out"
+            tests = [
+                KMTGoTest("//pkg/a:a_test_bpf", "a_test", frozenset({"bpf", "test"})),
+                KMTGoTest("//pkg/b:b_test_bpf", "b_test", frozenset({"bpf", "test"})),
+            ]
+
+            cwd = os.getcwd()
+            os.chdir(src)
+            try:
+                with (
+                    patch("tasks.kmt.query_kmt_go_tests", return_value=tests),
+                    patch(
+                        "tasks.libs.build.bazel.bazel",
+                        side_effect=[
+                            "",
+                            f'["@@//pkg/a:a_test_bpf", ["{rel_a}"]]\n["@@//pkg/b:b_test_bpf", ["{rel_b}"]]\n',
+                            f"{execroot}\n",
+                        ],
+                    ) as bazel_mock,
+                ):
+                    missing = stage_kmt_testsuites(
+                        kmt_paths,
+                        Arch.from_str("arm64"),
+                        [str(src / "pkg/a"), str(src / "pkg/b")],
+                        ["bpf", "test"],
+                    )
+            finally:
+                os.chdir(cwd)
+
+            self.assertEqual(missing, [])
+            self.assertEqual([c.args[0] for c in bazel_mock.call_args_list], ["build", "cquery", "info"])
+            self.assertEqual((kmt_paths.sysprobe_tests / "pkg/a/testsuite").read_text(), "binary:pkg/a")
+            self.assertEqual((kmt_paths.sysprobe_tests / "pkg/b/testsuite").read_text(), "binary:pkg/b")
+
+
 def _result(ok: bool, stdout: str = "", stderr: str = "") -> MagicMock:
     return MagicMock(ok=ok, stdout=stdout, stderr=stderr)
 
