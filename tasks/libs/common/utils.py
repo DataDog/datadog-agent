@@ -293,10 +293,14 @@ def get_build_flags(
     headless_mode=False,
     arch: Arch | None = None,
     include_python: bool = False,
+    include_rc_x509: bool = False,
     target_platform: str | None = None,
 ):
     """
     Build the common value for both ldflags and gcflags, and return an env accordingly.
+
+    include_rc_x509 links the Remote Config x509 client's native library, whose
+    header and static archive are installed under embedded_path's include/ and lib/.
 
     We need to invoke external processes here so this function need the
     Context object.
@@ -381,6 +385,17 @@ def get_build_flags(
     if sys.platform == 'linux' and target_platform == "win32":
         # fake the minimum windows version
         env['CGO_CFLAGS'] = env['CGO_CFLAGS'] + " -D_WIN32_WINNT=0x0A00"
+
+    if include_rc_x509:
+        env['CGO_CFLAGS'] += f" -I{os.path.join(embedded_path, 'include')}"
+        rc_x509_ldflags = f" -L{os.path.join(embedded_path, 'lib')}"
+        if target_platform == 'win32':
+            # The Rust library needs MinGW's libgcc unwinder and winpthread, which
+            # would otherwise link as DLLs the Agent doesn't ship. Link statically,
+            # as rtloader does; keep rc_x509_ffi_cc's linkopts in
+            # deps/libdd_rc/libdd_rc.BUILD.bazel in sync.
+            rc_x509_ldflags += " -static"
+        env['CGO_LDFLAGS'] = env.get('CGO_LDFLAGS', os.environ.get('CGO_LDFLAGS', '')) + rc_x509_ldflags
 
     # if `static` was passed ignore setting rpath, even if `embedded_path` was passed as well
     if static:

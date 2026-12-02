@@ -1,12 +1,12 @@
 load("@//compliance/rules:purl.bzl", "purl_for_generic")
+load("@//deps/libdd_rc:install.bzl", "rc_x509_ffi_pkg_install")
 load("@package_metadata//rules:package_metadata.bzl", "package_metadata")
 load("@protobuf//bazel:proto_library.bzl", "proto_library")
 load("@rules_cc//cc:cc_library.bzl", "cc_library")
 load("@rules_go//go:def.bzl", "go_library")
 load("@rules_go//proto:def.bzl", "go_proto_library")
 load("@rules_license//rules:license.bzl", "license")
-load("@rules_pkg//pkg:install.bzl", "pkg_install")
-load("@rules_pkg//pkg:mappings.bzl", "pkg_filegroup", "pkg_files")
+load("@rules_pkg//pkg:mappings.bzl", "pkg_files")
 load("@rules_rust//rust:defs.bzl", "rust_static_library")
 
 package(
@@ -143,32 +143,22 @@ rust_static_library(
     deps = ["@libdd_rc_crates//:" + c for c in _RC_X509_FFI_CRATES],
 )
 
+# The header and static library that `dda inv agent.build` installs into the
+# Agent's embedded directory for the Go build: install_rc_x509_ffi_build_files
+# for native builds, and install_rc_x509_ffi_build_files_<platform> when
+# cross-compiling (see tasks/agent.py's rc_x509_install_target).
 pkg_files(
     name = "rc_x509_ffi_header_file",
     srcs = ["include/libdd_rc.h"],
-    prefix = "embedded/include",
+    prefix = "include",
     strip_prefix = "include",
 )
 
-pkg_files(
-    name = "rc_x509_ffi_static_file",
-    # AWS-LC is built into librc_x509_ffi.a.
-    srcs = [":rc_x509_ffi"],
-    prefix = "embedded/lib",
-)
-
-pkg_filegroup(
-    name = "rc_x509_ffi_build_files",
-    srcs = [
-        ":rc_x509_ffi_header_file",
-        ":rc_x509_ffi_static_file",
-    ],
-    visibility = ["//visibility:public"],
-)
-
-pkg_install(
+rc_x509_ffi_pkg_install(
     name = "install_rc_x509_ffi_build_files",
-    srcs = [":rc_x509_ffi_build_files"],
+    headers = ":rc_x509_ffi_header_file",
+    # AWS-LC is built into librc_x509_ffi.a.
+    library = ":rc_x509_ffi",
     visibility = ["//visibility:public"],
 )
 
@@ -178,8 +168,8 @@ cc_library(
     includes = ["include"],
     # On Windows the Rust library needs MinGW's libgcc unwinder and winpthread,
     # which would otherwise link as DLLs the Agent doesn't ship. Link
-    # statically, as rtloader does; keep tasks/agent.py's
-    # RC_X509_WINDOWS_LDFLAGS in sync.
+    # statically, as rtloader does; keep the -static in
+    # tasks/libs/common/utils.py's get_build_flags in sync.
     linkopts = select({
         "@platforms//os:windows": ["-static"],
         "//conditions:default": [],

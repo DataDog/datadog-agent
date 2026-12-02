@@ -40,6 +40,7 @@ from tasks.libs.common.utils import (
     gitlab_section,
 )
 from tasks.libs.releasing.version import create_version_json
+from tasks.libs.types.arch import Arch
 from tasks.rtloader import clean as rtloader_clean
 from tasks.rtloader import install as rtloader_install
 from tasks.rtloader import install_with_bazel as rtloader_install_with_bazel
@@ -52,48 +53,51 @@ from tasks.windows_resources import build_messagetable, build_rc, versioninfo_va
 BIN_DIR = os.path.join(".", "bin")
 BIN_PATH = os.path.join(BIN_DIR, "agent")
 AGENT_TAG = "datadog/agent:master"
-RC_X509_BUILD_FILES_INSTALL = "@libdd_rc_source//:install_rc_x509_ffi_build_files"
-# On Windows the Rust library needs MinGW's libgcc unwinder and winpthread, which
-# would otherwise link as DLLs the Agent doesn't ship. Link statically, as the
-# Agent's other Windows cgo links (rtloader) do; keep in sync with rc_x509_ffi_cc's
-# linkopts in deps/libdd_rc/libdd_rc.BUILD.bazel.
-RC_X509_WINDOWS_LDFLAGS = "-static"
+RC_X509_INSTALL_TARGET = "@libdd_rc_source//:install_rc_x509_ffi_build_files"
+# The (target_platform, Arch.bazel_cpu) pairs that libdd-rc's native library
+# is built for, and the Bazel platform of each cross-compiling installer. Keep
+# in sync with _PLATFORMS in deps/libdd_rc/install.bzl.
+RC_X509_INSTALL_PLATFORMS = {
+    ("linux", "arm64"): "linux_arm64",
+    ("linux", "x86_64"): "linux_x86_64",
+    ("darwin", "arm64"): "macos_arm64",
+    ("darwin", "x86_64"): "macos_x86_64",
+    ("win32", "x86_64"): "windows_x86_64",
+}
+# The rc-x509 component is only built for these target platforms; elsewhere
+# its no-op module is used and no native inputs are needed.
+RC_X509_TARGET_PLATFORMS = {"linux", "darwin", "win32"}
 
 
-def rc_x509_supported(target_platform):
-    """Whether the rc-x509 native library is built for target_platform."""
-    return target_platform.startswith("linux") or target_platform in ("darwin", "win32")
+def rc_x509_install_target(target_platform, arch):
+    """Return the install target that stages the rc-x509 build inputs for the target.
 
-
-def install_rc_x509_build_files(embedded_path, target_platform):
-    """Install the native rc-x509 link inputs into an Agent embedded prefix."""
-    if not embedded_path:
-        raise Exit("unable to locate embedded path for the rc-x509 native build inputs", code=1)
-
-    if not rc_x509_supported(target_platform):
-        raise Exit(f"rc-x509 native build inputs are not supported on {target_platform}", code=1)
-
-    normalized_path = os.path.normpath(os.path.abspath(embedded_path))
-    install_root = (
-        os.path.dirname(normalized_path) if os.path.basename(normalized_path) == "embedded" else normalized_path
-    )
-    native_embedded_path = os.path.join(install_root, "embedded")
-
-    bazel("run", RC_X509_BUILD_FILES_INSTALL, "--", f"--destdir={install_root}")
-    return native_embedded_path
+    Like ebpf_install_target: native builds use the plain installer, and cross
+    builds pick the installer for the target, since --platforms would build the
+    installer for the target too, and it could not run here.
+    """
+    platform = RC_X509_INSTALL_PLATFORMS.get((target_platform, arch.bazel_cpu))
+    if platform is None:
+        raise Exit(
+            f"the rc-x509 client isn't available for {target_platform}/{arch.name}; "
+            "build with --build-exclude=rc_x509",
+            code=1,
+        )
+    if target_platform == sys.platform and not arch.is_cross_compiling():
+        return RC_X509_INSTALL_TARGET
+    return f"{RC_X509_INSTALL_TARGET}_{platform}"
 
 
 def needs_rc_x509_build_files(build_tags, target_platform, enable_bazel):
     """Whether a non-Bazel Agent build must install the rc-x509 native link inputs."""
-    return "rc_x509" in build_tags and rc_x509_supported(target_platform) and not enable_bazel
+    return "rc_x509" in build_tags and target_platform in RC_X509_TARGET_PLATFORMS and not enable_bazel
 
 
-def add_rc_x509_cgo_flags(env, native_embedded_path, target_platform):
-    """Add the rc-x509 header and static-library directories to a Go build environment."""
-    env["CGO_CFLAGS"] = env.get("CGO_CFLAGS", "") + f" -I{os.path.join(native_embedded_path, 'include')}"
-    env["CGO_LDFLAGS"] = env.get("CGO_LDFLAGS", "") + f" -L{os.path.join(native_embedded_path, 'lib')}"
-    if target_platform == "win32":
-        env["CGO_LDFLAGS"] += f" {RC_X509_WINDOWS_LDFLAGS}"
+def install_rc_x509_build_files(embedded_path, target_platform, arch):
+    """Install the rc-x509 header and static library into embedded_path's include/ and lib/."""
+    # Resolve the target first, so an unsupported target fails before staging anything.
+    target = rc_x509_install_target(target_platform, arch)
+    bazel("run", target, "--", f"--destdir={embedded_path}")
 
 
 @task
@@ -167,12 +171,12 @@ def build(
     if not glibc:
         build_tags = list(set(build_tags).difference({"nvml"}))
 
-    rc_x509_embedded_path = None
-    if needs_rc_x509_build_files(build_tags, target_platform, enable_bazel):
+    include_rc_x509 = needs_rc_x509_build_files(build_tags, target_platform, enable_bazel)
+    if include_rc_x509:
         if embedded_path is None:
             embedded_path = get_embedded_path()
         with gitlab_section("Install rc-x509 native build inputs", collapsed=True):
-            rc_x509_embedded_path = install_rc_x509_build_files(embedded_path, target_platform)
+            install_rc_x509_build_files(embedded_path, target_platform, Arch.from_str(os.getenv("GOARCH") or "local"))
 
     if enable_bazel:
         if exclude_rtloader:
@@ -222,10 +226,9 @@ def build(
         rtloader_root=rtloader_root,
         python_home_3=python_home_3,
         include_python="python" in build_tags,
+        include_rc_x509=include_rc_x509,
         target_platform=target_platform,
     )
-    if rc_x509_embedded_path:
-        add_rc_x509_cgo_flags(env, rc_x509_embedded_path, target_platform)
 
     if target_platform == 'win32':
         # Important for x-compiling
