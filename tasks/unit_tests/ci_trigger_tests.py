@@ -370,6 +370,7 @@ class FakeClient:
         if job.name in self.fail_play:
             raise CiApiError("conflict")
         self.played.append(job.name)
+        self.play_requests = [*getattr(self, "play_requests", []), request_id]
 
     def next_snapshot(self):
         return self.snapshots.pop(0) if len(self.snapshots) > 1 else self.snapshots[0]
@@ -387,7 +388,7 @@ def run(trigger, client, *, wait=True, rounds=10):
     trigger.snapshot = lambda request: client.next_snapshot()
     ticks = iter(range(rounds + 1))
     trigger.run(
-        lambda: REQUEST_RUNNING,
+        lambda previous: REQUEST_RUNNING,
         wait=wait,
         timeout=rounds,
         interval=1,
@@ -437,6 +438,54 @@ class TestTrigger(unittest.TestCase):
         run(trigger, client, wait=False)
         self.assertEqual(client.played, ["setup_env"])
         self.assertEqual([j.name for j in trigger.started], ["setup_env"])
+
+    def test_matrix_instances_ready_at_different_polls(self):
+        client = FakeClient(
+            [
+                snapshot(manual=["kmt_run: [a]"], executed=[("build", "SUCCESS"), ("setup_env", "SUCCESS")]),
+                snapshot(executed=[("build", "SUCCESS"), ("setup_env", "SUCCESS"), ("kmt_run: [a]", "RUNNING")]),
+                snapshot(
+                    manual=["kmt_run: [b]"],
+                    executed=[("build", "SUCCESS"), ("setup_env", "SUCCESS"), ("kmt_run: [a]", "RUNNING")],
+                ),
+            ]
+        )
+        trigger = Trigger(client, self.config, [Selector("job", "kmt_run")])
+        run(trigger, client)
+        self.assertEqual(client.played, ["kmt_run: [a]", "kmt_run: [b]"])
+        self.assertEqual(trigger.targets[0].state, "started")
+
+    def test_stays_on_the_request_picked_at_start(self):
+        newer = DdciRequest(id="43", commit="a" * 40, status="IN_PROGRESS")
+        client = FakeClient(
+            [
+                snapshot(manual=["setup_env"], executed=[("build", "SUCCESS")]),
+                snapshot(
+                    manual=["kmt_run: [a]", "kmt_run: [b]"], executed=[("build", "SUCCESS"), ("setup_env", "SUCCESS")]
+                ),
+            ]
+        )
+        trigger = Trigger(client, self.config, [Selector("job", "kmt_run")])
+        seen = []
+
+        def snapshot_of(request):
+            seen.append(request.id)
+            return client.next_snapshot()
+
+        trigger.snapshot = snapshot_of
+        ticks = iter(range(20))
+        # A retry creates request 43 for the same commit while waiting: the run must stay on 42
+        trigger.run(
+            lambda previous: REQUEST_RUNNING if previous is None else previous,
+            wait=True,
+            timeout=10,
+            interval=1,
+            sleep=lambda _: None,
+            clock=lambda: next(ticks),
+        )
+        self.assertNotEqual(newer.id, REQUEST_RUNNING.id)
+        self.assertEqual(set(seen), {"42"})
+        self.assertEqual(set(client.play_requests), {"42"})
 
     def test_matrix_instance_pattern(self):
         client = FakeClient([snapshot(manual=["kmt_run: [a]", "kmt_run: [b]"], executed=[("build", "SUCCESS")])])
@@ -637,6 +686,29 @@ class TestProvisioning(unittest.TestCase):
         self.assertEqual(client.played, ["kmt_setup_env_sysprobe_x64", "kmt_sysprobe_cleanup_x64_manual"])
         self.assertEqual([j.role for j in trigger.started], ["dependency", "cleanup"])
         self.assertEqual(trigger.exit_code(), ExitCode.PENDING)
+
+    def test_blocked_target_cleans_up_its_environment(self):
+        client = FakeClient(
+            [
+                snapshot(
+                    manual=["kmt_setup_env_sysprobe_x64", "kmt_sysprobe_cleanup_x64_manual"],
+                    executed=[("build", "SUCCESS"), ("upload_sysprobe_tests_x64", "RUNNING")],
+                ),
+                snapshot(
+                    manual=["kmt_sysprobe_cleanup_x64_manual"],
+                    executed=[
+                        ("build", "SUCCESS"),
+                        ("kmt_setup_env_sysprobe_x64", "RUNNING"),
+                        ("upload_sysprobe_tests_x64", "FAILED"),
+                    ],
+                ),
+            ]
+        )
+        trigger = Trigger(client, self.config, [Selector("job", "kmt_run_*")])
+        run(trigger, client)
+        self.assertEqual(trigger.targets[0].state, "blocked")
+        self.assertEqual(client.played, ["kmt_setup_env_sysprobe_x64", "kmt_sysprobe_cleanup_x64_manual"])
+        self.assertEqual(trigger.exit_code(), ExitCode.BLOCKED)
 
     def test_no_cleanup_when_a_started_job_uses_it(self):
         client = FakeClient(
