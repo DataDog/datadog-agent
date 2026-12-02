@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import io
 import unittest
 from dataclasses import dataclass
 from unittest.mock import MagicMock, Mock, patch
@@ -835,12 +836,16 @@ class TestPrCommenter(unittest.TestCase):
 
     def test_creates_when_comment_of_another_app_is_forbidden(self):
         self.comment(self.GithubException(403, {"message": "Resource not accessible by integration"}, None))
-        pr_commenter(Context(), title="Title", body="body", pr=self.pr)
+        with patch("sys.stdout", new_callable=io.StringIO) as stdout:
+            pr_commenter(Context(), title="Title", body="body", pr=self.pr)
         self.github.publish_comment.assert_called_once_with(self.pr, "## Title\n\nbody")
+        self.assertIn("Can't update the comment of other-app[bot] on PR #1, posting a new one", stdout.getvalue())
+        self.assertIn("Created comment on PR #1", stdout.getvalue())
 
-    def test_delete_forbidden_is_skipped(self):
+    def test_delete_forbidden_raises(self):
         comment = self.comment(self.GithubException(403, {"message": "Resource not accessible by integration"}, None))
-        pr_commenter(Context(), title="Title", force_delete=True, pr=self.pr)
+        with self.assertRaises(self.GithubException):
+            pr_commenter(Context(), title="Title", force_delete=True, pr=self.pr)
         comment.delete.assert_called_once()
         self.github.publish_comment.assert_not_called()
 
