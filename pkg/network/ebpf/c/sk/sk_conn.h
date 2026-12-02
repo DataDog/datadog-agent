@@ -21,13 +21,15 @@ static __always_inline int create_tcp_conn(conn_t *conn, struct sock *sk, sk_tcp
     if (!read_conn_tuple_sk(&conn->tup, sk)) {
         return 0;
     }
-    // The socket's pid is normally stored in sk_stats at connect or accept. It's missing when no
-    // hook saw either, e.g. for a socket created before system-probe started. Then only an
-    // iterated task (bpf_iter__task_file_socket) tells who owns the socket. The other callers
-    // run in the orphan iterator (system-probe) or when the socket is destroyed or disconnected
-    // (often from a softirq or a timer, in whatever task it interrupted), so the current task
-    // isn't the socket's owner there, and pid 0 is reported rather than a wrong one.
-    // tcp_close_entry stores the pid of the closing process if it's still missing then.
+    // The socket's pid is stored in sk_stats at connect or accept, or by the startup snapshot
+    // (bpf_iter__task_file_initial_sockets) for a socket created before system-probe started.
+    // It's missing when none of them saw the socket, e.g. one connected while system-probe was
+    // starting, whose storage a later hook created. Then only an iterated task tells who owns the
+    // socket, and bpf_iter__task_file_socket stores it, for the events sent later. The other
+    // callers run in the orphan iterator (system-probe) or when the kernel ends the connection or
+    // destroys the socket (often from a softirq or a timer, in whatever task it interrupted), so
+    // the current task isn't the socket's owner there, and pid 0 is reported rather than a wrong
+    // one. tcp_close_entry stores the pid of the closing process if it's still missing then.
     if (!conn->tup.pid && task) {
         conn->tup.pid = task->tgid;
     }
@@ -141,6 +143,13 @@ int bpf_iter__task_file_socket(struct bpf_iter__task_file *ctx) {
             // the connection was reported closed (ended by the kernel, or disconnected), and the
             // socket not connected again
             return 0;
+        }
+        if (sk_stats && !sk_stats->tup.pid) {
+            // No hook stored the socket's owner (see create_tcp_conn), so store the first one
+            // listed: the close event is sent from tcp_done or the socket's destruction, which
+            // don't run in the owner's task. A socket shared by several processes keeps the first
+            // one seen, as with connect and accept.
+            sk_stats->tup.pid = task->tgid;
         }
         if (!create_tcp_conn(&conn, sk, sk_stats, task)) {
             return 0;

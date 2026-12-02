@@ -4213,6 +4213,92 @@ func (s *TracerSuite) TestTCPResetWhileOpenClosedOnce() {
 	assert.Equal(t, uint32(1), totals.closeFailures[uint16(syscall.ECONNRESET)], "expected the reset to be reported with the close\n%s", strings.Join(totals.reports, "\n"))
 }
 
+// TestTCPResetWhileOpenReportsOwner checks that a TCP connection the peer resets while the
+// application still holds its socket is reported closed with the pid of the process that owns
+// the socket, even when no hook stored that pid with the socket. The close event is sent when
+// the reset ends the connection (tcp_done), from the softirq handling the RST, so only the
+// iteration that lists the socket from its owner's files tells who owns it. The connection exists
+// before the tracer starts, as for a socket created before system-probe.
+func (s *TracerSuite) TestTCPResetWhileOpenReportsOwner() {
+	t := s.T()
+	if ebpftest.GetBuildMode() != ebpftest.SK {
+		t.Skip("only the SK tracer sends the close event of a connection the kernel ends while the application holds its socket")
+	}
+
+	resetClient := make(chan struct{})
+	var resetClientOnce sync.Once
+	releaseServer := func() { resetClientOnce.Do(func() { close(resetClient) }) }
+	t.Cleanup(releaseServer)
+
+	server := tracertestutil.NewTCPServer(func(c net.Conn) {
+		r := bufio.NewReader(c)
+		r.ReadBytes(byte('\n'))
+		<-resetClient
+		// with SO_LINGER and a zero timeout, close() sends a RST
+		if tcpConn, ok := c.(*net.TCPConn); ok {
+			_ = tcpConn.SetLinger(0)
+		}
+		c.Close()
+	})
+	t.Cleanup(server.Shutdown)
+	require.NoError(t, server.Run())
+
+	c, err := server.Dial()
+	require.NoError(t, err)
+	t.Cleanup(func() { c.Close() })
+	_, err = c.Write([]byte("ping\n"))
+	require.NoError(t, err)
+	clientAddr, serverAddr := c.LocalAddr(), c.RemoteAddr()
+
+	tr := setupTracer(t, testConfig())
+	testPid := uint32(os.Getpid())
+
+	// The startup snapshot stored this process's pid with the client socket. Clear it, as for a
+	// socket no hook stored the owner of, e.g. one connected while system-probe was starting,
+	// whose storage a later hook created.
+	skTCPStats, err := tr.GetMap("sk_tcp_stats")
+	require.NoError(t, err)
+	rawConn, err := c.(*net.TCPConn).SyscallConn()
+	require.NoError(t, err)
+	pidOffset := int(unsafe.Offsetof(netebpf.ConnTuple{}.Pid))
+	require.NoError(t, rawConn.Control(func(fd uintptr) {
+		value := make([]byte, skTCPStats.ValueSize())
+		require.NoError(t, skTCPStats.Lookup(uint32(fd), &value))
+		require.Equal(t, testPid, binary.NativeEndian.Uint32(value[pidOffset:]), "pid stored with the pre-existing socket at startup")
+		binary.NativeEndian.PutUint32(value[pidOffset:], 0)
+		require.NoError(t, skTCPStats.Update(uint32(fd), value, ebpf.UpdateExist))
+	}))
+
+	// The connections a check reports are only those whose stats changed, so look at what the
+	// tracer lists.
+	_, active, err := tr.getConnections(network.NewConnectionBuffer(512, 512))
+	require.NoError(t, err)
+	var listedPids []uint32
+	for _, conn := range active {
+		if conn.Type == network.TCP && network.ByTuple(clientAddr, serverAddr)(conn) {
+			listedPids = append(listedPids, conn.Pid)
+		}
+	}
+	require.Equal(t, []uint32{testPid}, listedPids, "the open connection should be listed once, with the pid of the process that holds it")
+
+	releaseServer()
+	require.NoError(t, c.SetReadDeadline(time.Now().Add(5*time.Second)))
+	_, err = c.Read(make([]byte, 1))
+	require.ErrorIs(t, err, syscall.ECONNRESET, "the server should have reset the connection")
+
+	// the reset ended the connection, so it's reported closed while c still holds the socket
+	var closedPids []uint32
+	require.True(t, pollConnections(t, tr, 3*time.Second, func(conns *network.Connections) bool {
+		for _, conn := range network.FilterConnections(conns, network.ByTuple(clientAddr, serverAddr)) {
+			if conn.Last.TCPClosed > 0 {
+				closedPids = append(closedPids, conn.Pid)
+			}
+		}
+		return len(closedPids) > 0
+	}), "connection not reported closed after the reset while the client holds its socket")
+	assert.Equal(t, []uint32{testPid}, closedPids, "the close should be reported once, with the pid of the process that holds the socket")
+}
+
 func (s *TracerSuite) TestTCPFailureConnectionTimeout() {
 	remoteAddr := &net.TCPAddr{
 		IP:   net.ParseIP("127.0.0.1"),
