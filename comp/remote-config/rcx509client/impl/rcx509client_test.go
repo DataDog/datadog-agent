@@ -37,6 +37,8 @@ type fakeClient struct {
 
 	// closeBlock, if set, makes Close wait until it is closed.
 	closeBlock chan struct{}
+	// exitBlock, if set, keeps Start running after Close until it is closed.
+	exitBlock chan struct{}
 }
 
 func newFakeClient() *fakeClient {
@@ -49,6 +51,9 @@ func newFakeClient() *fakeClient {
 func (c *fakeClient) Start() error {
 	c.startOnce.Do(func() { close(c.started) })
 	<-c.stop
+	if c.exitBlock != nil {
+		<-c.exitBlock
+	}
 	return nil
 }
 
@@ -383,5 +388,41 @@ func TestFollowsOrgStatus(t *testing.T) {
 	require.Equal(t, rcx509client.StateRunning, comp.State())
 
 	// Clean up the running client.
+	require.NoError(t, comp.closeClient(context.Background()))
+}
+
+// TestOldClientDoesNotFailItsReplacement verifies that a client still running
+// after its close timed out doesn't change the state once a replacement runs.
+func TestOldClientDoesNotFailItsReplacement(t *testing.T) {
+	old := newFakeClient()
+	old.exitBlock = make(chan struct{})
+	replacement := newFakeClient()
+	clients := []*fakeClient{old, replacement}
+	deps, _ := newDependencies(t, map[string]interface{}{enabledSetting: true}, func(rcx509client.ClientConfig) (rcx509client.Client, error) {
+		client := clients[0]
+		clients = clients[1:]
+		return client, nil
+	})
+	comp := New(deps).Comp.(*component)
+
+	comp.reconcile()
+	waitStarted(t, old)
+	oldDone := comp.clientDone
+
+	// The close times out while the old client keeps running.
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	require.ErrorIs(t, comp.closeClient(ctx), context.Canceled)
+
+	// Remote Config is still enabled, so a replacement starts.
+	comp.reconcile()
+	waitStarted(t, replacement)
+	require.Equal(t, rcx509client.StateRunning, comp.State())
+
+	// The old client finally exits.
+	close(old.exitBlock)
+	<-oldDone
+	require.Equal(t, rcx509client.StateRunning, comp.State())
+
 	require.NoError(t, comp.closeClient(context.Background()))
 }

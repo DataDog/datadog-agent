@@ -68,8 +68,9 @@ type component struct {
 	config    rcx509client.ClientConfig
 	orgStatus func() *pbgo.OrgStatusResponse
 
-	// client is the running client, if any. It is only touched by the
-	// supervisor goroutine, and by stop once the supervisor has exited.
+	// client is the running client, if any. Only the supervisor goroutine
+	// changes it (and stop, once the supervisor has exited), under mu, so each
+	// client's goroutine can tell whether it is still the current client.
 	client     rcx509client.Client
 	clientDone chan struct{}
 
@@ -249,7 +250,9 @@ func (c *component) startClient() {
 		return
 	}
 	done := make(chan struct{})
+	c.mu.Lock()
 	c.client, c.clientDone = client, done
+	c.mu.Unlock()
 	c.logger.Info("remote config x509 client connecting")
 
 	go func() {
@@ -258,9 +261,10 @@ func (c *component) startClient() {
 
 		c.mu.Lock()
 		defer c.mu.Unlock()
-		// The client was closed on purpose: by stop, or because the org
-		// status turned it off.
-		if c.state != rcx509client.StateRunning {
+		// The client was closed on purpose (by stop, or because the org status
+		// turned it off), possibly after a replacement started; only the
+		// current client may report a failure.
+		if c.clientDone != done || c.state != rcx509client.StateRunning {
 			return
 		}
 		c.state = rcx509client.StateFailed
@@ -278,7 +282,9 @@ func (c *component) startClient() {
 // Close(ctx) (DataDog/libdd-rc#351).
 func (c *component) closeClient(ctx context.Context) error {
 	client, clientDone := c.client, c.clientDone
+	c.mu.Lock()
 	c.client, c.clientDone = nil, nil
+	c.mu.Unlock()
 
 	done := make(chan error, 1)
 	go func() {
