@@ -81,7 +81,8 @@ restrictions and authoritative aggregation selection. Empty aggregations select
 average then count; explicit selections keep order, skipping duplicates and invalid
 values. Kind/type values and nil presence must stay constant per instance,
 including resets; namespace exclusions are also fixed across calls. Equal-valued
-replacement pointers are allowed. Aggregations may vary per call. Empty means
+replacement pointers are allowed. Aggregations may vary per call. An optional `MetricAggregations` map selects input
+types and their per-series aggregate; the policy stays fixed per instance. Empty means
 unrestricted workload detection; telemetry is always excluded. Filtering neither
 advances excluded state nor removes it; callers own reset/transition cleanup.
 Catalog registrations bind one filter per detector instance; no configuration
@@ -268,8 +269,8 @@ After reactivation to a supported kind, only anomalies after the cutoff are
 emitted; suppressed candidates are not retained. Direct `UNSET` assignments are
 not gated. Engine resets clear kinds, and series eviction clears pipeline state.
 
-The stable pipeline registers independent detectors for `GaugeType`, `CountType`,
-`CounterType`, and `MonotonicCountType`, keyed by input type and committed kind.
+The stable pipeline uses one detector for `GaugeType`, `CountType`, `CounterType`,
+and `MonotonicCountType`, with a type-to-aggregation policy and one registration per kind.
 Classification and detection read gauge averages and counter sums;
 `AggregateCount` counts submissions rather than event values. Other types remain unrouted.
 
@@ -279,7 +280,7 @@ totals emit zero. Conversion state belongs to the series, survives analysis rese
 and is removed on eviction. Older readings cannot rewind it. Unequal reporting
 intervals and DogStatsD sampling probabilities are not corrected.
 
-The stable registrations each run a `StablePipeline` plus a relative-change
+The stable registration runs a `StablePipeline` plus a relative-change
 gate (`anomaly_detection.metric_pipeline.stable.min_relative_change`, default
 5%, `0` disables it). Select the detector with `stable.scanmw` (default),
 `stable.scanwelch`, or `stable.bocpd`; at most one block is allowed, and empty

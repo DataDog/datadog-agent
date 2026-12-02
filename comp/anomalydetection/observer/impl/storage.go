@@ -1031,16 +1031,16 @@ func (s *timeSeriesStorage) SeriesGeneration() uint64 {
 	return s.seriesGen
 }
 
-// metricPipelineKey reads the committed kind and input type without allocating
+// SeriesKindAndType reads the committed kind and input type without allocating
 // a full SeriesMeta on every matching pass.
-func (s *timeSeriesStorage) metricPipelineKey(ref observer.SeriesRef) (metricPipelineKey, bool) {
+func (s *timeSeriesStorage) SeriesKindAndType(ref observer.SeriesRef) (observer.MetricKind, metrics.MetricType, bool) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	stats := s.resolveByID(ref)
 	if stats == nil {
-		return metricPipelineKey{}, false
+		return observer.UNSET, observer.UnknownType, false
 	}
-	return metricPipelineKey{kind: stats.MetricKind, metricType: stats.MetricType}, true
+	return stats.MetricKind, stats.MetricType, true
 }
 
 // SeriesKind returns the committed shape without allocating SeriesMeta.
@@ -1552,6 +1552,15 @@ func matchTags(tags tagset.CompositeTags, matchers map[string]string) bool {
 func matchesSeriesFilter(stats *seriesStats, filter observer.SeriesFilter) bool {
 	if filter.MetricType != nil && stats.MetricType != *filter.MetricType {
 		return false
+	}
+	if len(filter.MetricTypes) > 0 {
+		matched := false
+		for _, metricType := range filter.MetricTypes {
+			matched = matched || stats.MetricType == metricType
+		}
+		if !matched {
+			return false
+		}
 	}
 	if filter.MetricKind != nil && stats.MetricKind != *filter.MetricKind {
 		return false

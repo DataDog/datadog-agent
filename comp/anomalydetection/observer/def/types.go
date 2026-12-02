@@ -567,12 +567,13 @@ const AgentNamespace = "agent"
 
 // SeriesFilter specifies criteria for selecting series.
 type SeriesFilter struct {
-	MetricType  *metrics.MetricType // nil means any input type
-	MetricKind  *MetricKind         // nil means any inferred kind, including UNSET
-	Namespace   string              // exact match (empty = any)
-	Host        string              // exact match (empty = any)
-	NamePattern string              // prefix match (empty = any)
-	TagMatchers map[string]string   // required tag key=value pairs
+	MetricType  *metrics.MetricType  // nil means any input type
+	MetricTypes []metrics.MetricType // empty means any type; intersects MetricType
+	MetricKind  *MetricKind          // nil means any inferred kind, including UNSET
+	Namespace   string               // exact match (empty = any)
+	Host        string               // exact match (empty = any)
+	NamePattern string               // prefix match (empty = any)
+	TagMatchers map[string]string    // required tag key=value pairs
 	// ExcludeNamespaces skips series whose namespace is in this list. It is only
 	// applied when Namespace is empty (list-all mode). An explicit Namespace match
 	// ignores ExcludeNamespaces so callers can still list internal series when needed.
@@ -783,6 +784,9 @@ type DetectionFilter struct {
 	MetricKind        *MetricKind         // nil: any kind; value/nil fixed across calls and resets
 	MetricType        *metrics.MetricType // nil: any type; value/nil fixed across calls and resets
 	Aggregations      []Aggregate         // Valid unique values in order; empty selects Average then Count.
+	// MetricAggregations optionally selects one aggregate per supported input type.
+	// This immutable policy is fixed across calls and resets; Aggregations may narrow it.
+	MetricAggregations map[metrics.MetricType]Aggregate
 }
 
 // Detector analyzes stored series for anomalies.

@@ -18,7 +18,6 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// TODO: Add benchmarks for counter ingestion and mixed-type metric-pipeline routing.
 func TestCounterNormalization(t *testing.T) {
 	for _, tc := range []struct {
 		name       string
@@ -147,53 +146,69 @@ func ingestCounter(e *engine, metricType metrics.MetricType, key uint64, value f
 
 func TestCounterPipelineStableDetection(t *testing.T) {
 	for _, detector := range []string{"scanmw", "scanwelch", "bocpd"} {
-		for _, metricType := range []metrics.MetricType{metrics.CountType, metrics.CounterType, metrics.MonotonicCountType} {
-			t.Run(fmt.Sprintf("%s/%s", detector, metricType), func(t *testing.T) {
-				cfg := DefaultStablePipelineConfig()
-				switch detector {
-				case "scanmw":
-					cfg.ScanMW = &StableScanMWConfig{}
-				case "scanwelch":
-					cfg.ScanWelch = &StableScanWelchConfig{}
-				case "bocpd":
-					cfg.BOCPD = &StableBOCPDConfig{}
+		t.Run(detector, func(t *testing.T) {
+			cfg := DefaultStablePipelineConfig()
+			switch detector {
+			case "scanmw":
+				cfg.ScanMW = &StableScanMWConfig{}
+			case "scanwelch":
+				cfg.ScanWelch = &StableScanWelchConfig{}
+			case "bocpd":
+				cfg.BOCPD = &StableBOCPDConfig{}
+			}
+			pipeline, err := newStableMetricPipeline(&cfg, true)
+			require.NoError(t, err)
+			require.Len(t, pipeline.registrations, 1)
+			e := mustNewEngine(engineConfig{storage: newDetectorTestStorage(), detectors: []detectorRegistration{{detector: pipeline}}})
+			types := []metrics.MetricType{metrics.GaugeType, metrics.CountType, metrics.CounterType, metrics.MonotonicCountType}
+			total := 1e6
+			ingestCounter(e, metrics.MonotonicCountType, 4, total, 1)
+			var anomalies []observer.Anomaly
+			for second := int64(2); second <= 240; second++ {
+				value := 100.0 + float64(second%3)
+				if second > 120 {
+					value += 100
 				}
-				pipeline, err := newStableMetricPipeline(&cfg, true)
-				require.NoError(t, err)
-				e := mustNewEngine(engineConfig{storage: newDetectorTestStorage(), detectors: []detectorRegistration{{detector: pipeline}}})
-				var anomalies []observer.Anomaly
-				total := 1e6
-				if metricType == metrics.MonotonicCountType {
-					ingestCounter(e, metricType, 1, total, 1)
-				}
-				for second := int64(2); second <= 240; second++ {
-					value := 100.0 + float64(second%3)
-					if second > 120 {
-						value += 100
-					}
+				for i, metricType := range types {
+					key := uint64(i + 1)
 					if metricType == metrics.MonotonicCountType {
 						total += value
-						ingestCounter(e, metricType, 1, total, second)
+						ingestCounter(e, metricType, key, total, second)
 					} else {
-						// Classification and detection must sum both submissions.
-						ingestCounter(e, metricType, 1, value/2, second)
-						ingestCounter(e, metricType, 1, value/2, second)
+						part := value / 2
+						if metricType == metrics.GaugeType {
+							part = value
+						}
+						ingestCounter(e, metricType, key, part, second)
+						ingestCounter(e, metricType, key, part, second)
 					}
-					anomalies = append(anomalies, e.Advance(second-1).anomalies...)
 				}
-				anomalies = append(anomalies, e.Advance(240).anomalies...)
-				require.NotEmpty(t, anomalies)
-				for _, anomaly := range anomalies {
-					require.GreaterOrEqual(t, anomaly.Timestamp, int64(120), "steady activity must remain quiet")
-					require.Equal(t, observer.STABLE, anomaly.MetricKind)
-					require.Equal(t, observer.AggregateSum, anomaly.SourceRef.Aggregate)
-					require.NotNil(t, anomaly.LevelChange)
-					require.InDelta(t, 101, anomaly.LevelChange.BeforeMedian, 2)
-					require.InDelta(t, 201, anomaly.LevelChange.AfterMedian, 2)
-					require.Equal(t, "service:api", anomaly.Source.Tags.UnsafeToReadOnlySliceString()[0])
+				anomalies = append(anomalies, e.Advance(second-1).anomalies...)
+			}
+			anomalies = append(anomalies, e.Advance(240).anomalies...)
+			seen := make(map[metrics.MetricType]bool)
+			for _, anomaly := range anomalies {
+				require.GreaterOrEqual(t, anomaly.Timestamp, int64(120), "steady activity must remain quiet")
+				require.Equal(t, observer.STABLE, anomaly.MetricKind)
+				require.NotNil(t, anomaly.SourceRef)
+				meta := e.storage.GetSeriesMeta(anomaly.SourceRef.Ref)
+				require.NotNil(t, meta)
+				metricType := meta.MetricType
+				aggregate := observer.AggregateSum
+				if metricType == metrics.GaugeType {
+					aggregate = observer.AggregateAverage
 				}
-			})
-		}
+				require.Equal(t, aggregate, anomaly.SourceRef.Aggregate)
+				require.NotNil(t, anomaly.LevelChange)
+				require.InDelta(t, 101, anomaly.LevelChange.BeforeMedian, 2)
+				require.InDelta(t, 201, anomaly.LevelChange.AfterMedian, 2)
+				require.Equal(t, "service:api", anomaly.Source.Tags.UnsafeToReadOnlySliceString()[0])
+				seen[metricType] = true
+			}
+			for _, metricType := range types {
+				require.True(t, seen[metricType], "missing anomaly for %s", metricType)
+			}
+		})
 	}
 }
 
@@ -379,14 +394,15 @@ func TestCounterLiveIngestionDoesNotRetainObservationHistory(t *testing.T) {
 	require.Empty(t, e.storage.observationTimestamps)
 }
 
-func TestCounterPipelineSharedTimingLabels(t *testing.T) {
+func TestCounterPipelineTiming(t *testing.T) {
 	pipeline, err := newStableMetricPipeline(nil, true)
 	require.NoError(t, err)
 	pipeline.registrations[0].timing.record(10 * time.Nanosecond)
-	pipeline.registrations[1].timing.record(20 * time.Nanosecond)
-	pipeline.registrations[1].timing.record(30 * time.Nanosecond)
+	pipeline.registrations[0].timing.record(20 * time.Nanosecond)
+	pipeline.registrations[0].timing.record(30 * time.Nanosecond)
 	comp := telemetryimpl.NewMock(t)
-	pipeline.publishTimings(newObserverTelemetry(comp))
+	e := mustNewEngine(engineConfig{storage: newDetectorTestStorage(), detectors: []detectorRegistration{{detector: pipeline}}})
+	e.publishMetricKindTelemetry(newObserverTelemetry(comp))
 	labels := map[string]string{"detector": "stable_pipeline:scanmw", "kind": "stable"}
 	require.Equal(t, 3.0, observerMetric(t, comp, telemetryKindProcessingCalls, labels).GetCounter().GetValue())
 	require.Equal(t, 20.0, observerMetric(t, comp, telemetryKindProcessingTimeNs, labels).GetGauge().GetValue())

@@ -330,5 +330,5 @@ func TestLogFailureDoesNotAllocateStatisticalErrorModels(t *testing.T) {
 	for key := range b.series {
 		require.Equal(t, "check", e.storage.GetSeriesMeta(key.ref).Namespace)
 	}
-	require.Len(t, b.cachedRefs, 1)
+	require.Len(t, b.selection.refs, 1)
 }

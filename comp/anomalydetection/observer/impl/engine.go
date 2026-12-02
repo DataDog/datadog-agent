@@ -1716,8 +1716,8 @@ func (e *engine) publishMetricKindTelemetry(t *observerTelemetry) {
 						stable.drainGatedRejections(),
 					)
 				}
+				inner.timing.publish(t, inner.detector.Name(), inner.kind.String())
 			}
-			p.publishTimings(t)
 		} else if registration.timing != nil {
 			registration.timing.publish(t, registration.detector.Name(), observerdef.UNSET.String())
 		}

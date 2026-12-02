@@ -8,6 +8,7 @@ package observerimpl
 import (
 	"errors"
 	"fmt"
+	"maps"
 	"time"
 
 	observer "github.com/DataDog/datadog-agent/comp/anomalydetection/observer/def"
@@ -22,13 +23,12 @@ type pipelineDetector interface {
 }
 
 // pipelineRegistration binds one detector instance to a fixed committed kind
-// and input type. Aggregation restrictions may be intersected per call.
+// with a type-to-aggregation policy shared by classification and detection.
 type pipelineRegistration struct {
-	kind         observer.MetricKind
-	metricType   metrics.MetricType
-	detector     pipelineDetector
-	aggregations []observer.Aggregate
-	timing       detectorTiming
+	kind               observer.MetricKind
+	metricAggregations map[metrics.MetricType]observer.Aggregate
+	detector           pipelineDetector
+	timing             detectorTiming
 }
 
 // metricPipelineSeriesState tracks matching progress without owning storage.
@@ -39,16 +39,11 @@ type metricPipelineSeriesState struct {
 	kindMatchFrom   int64 // Zero means no pending request.
 }
 
-type metricPipelineKey struct {
-	kind       observer.MetricKind
-	metricType metrics.MetricType
-}
-
 // MetricPipeline routes gauges and increment counts by input type and committed kind.
 type MetricPipeline struct {
 	name          string
 	registrations []pipelineRegistration
-	byKindAndType map[metricPipelineKey]int
+	byKind        map[observer.MetricKind]int
 	matcher       observer.MetricKindMatcher
 	window        observer.DetectorPointWindow
 	series        map[observer.SeriesRef]*metricPipelineSeriesState
@@ -70,7 +65,7 @@ func newMetricPipeline(
 	p := &MetricPipeline{
 		name:          "metric_pipeline",
 		registrations: make([]pipelineRegistration, 0, len(registrations)),
-		byKindAndType: make(map[metricPipelineKey]int, len(registrations)),
+		byKind:        make(map[observer.MetricKind]int, len(registrations)),
 		matcher:       matcher,
 		window:        matcher.Window(),
 		series:        make(map[observer.SeriesRef]*metricPipelineSeriesState),
@@ -80,31 +75,18 @@ func newMetricPipeline(
 		if registration.detector == nil {
 			return nil, fmt.Errorf("metric pipeline kind %s has no detector", registration.kind)
 		}
-		key := metricPipelineKey{kind: registration.kind, metricType: registration.metricType}
-		if _, exists := p.byKindAndType[key]; exists {
-			return nil, fmt.Errorf("metric pipeline has duplicate kind %s for type %s", registration.kind, registration.metricType)
+		if _, exists := p.byKind[registration.kind]; exists {
+			return nil, fmt.Errorf("metric pipeline has duplicate kind %s", registration.kind)
 		}
-		if registration.aggregations != nil {
-			registration.aggregations = append([]observer.Aggregate(nil), registration.aggregations...)
-		}
-		owned := registration
-		p.registrations = append(p.registrations, owned)
-		p.byKindAndType[key] = len(p.registrations) - 1
+		registration.metricAggregations = maps.Clone(registration.metricAggregations)
+		p.registrations = append(p.registrations, registration)
+		p.byKind[registration.kind] = len(p.registrations) - 1
 		if p.name == "metric_pipeline" {
 			p.name = registration.detector.Name()
 		}
 		pipelineExpandWindow(&p.window, registration.detector)
 	}
 	return p, nil
-}
-
-// metricPipelineAggregate selects the representation shared by classification
-// and detection. Count means submissions in storage; Sum means event increments.
-func metricPipelineAggregate(metricType metrics.MetricType) (observer.Aggregate, bool) {
-	if metricType == metrics.GaugeType {
-		return observer.AggregateAverage, true
-	}
-	return observer.AggregateSum, counterMetricType(metricType)
 }
 
 // newStableMetricPipeline builds the initial kind-routed composition.
@@ -114,27 +96,23 @@ func newStableMetricPipeline(stableCfg *StablePipelineConfig, anomalyCutoff bool
 	if stableCfg != nil {
 		stableConfig = *stableCfg
 	}
-	var registrations []pipelineRegistration
-	for _, metricType := range []metrics.MetricType{
-		metrics.GaugeType, metrics.CountType, metrics.CounterType, metrics.MonotonicCountType,
-	} {
-		detector, err := newStableDetector(stableConfig)
-		if err != nil {
-			return nil, fmt.Errorf("select stable detector: %w", err)
-		}
-		stable, err := newStablePipeline(detector, stableConfig)
-		if err != nil {
-			return nil, fmt.Errorf("build stable pipeline: %w", err)
-		}
-		aggregate, _ := metricPipelineAggregate(metricType)
-		registrations = append(registrations, pipelineRegistration{
-			kind:         observer.STABLE,
-			metricType:   metricType,
-			detector:     stable,
-			aggregations: []observer.Aggregate{aggregate},
-		})
+	detector, err := newStableDetector(stableConfig)
+	if err != nil {
+		return nil, fmt.Errorf("select stable detector: %w", err)
 	}
-	p, err := newMetricPipeline(registrations, NewMetricKindMatcher(DefaultMetricKindMatcherConfig()))
+	stable, err := newStablePipeline(detector, stableConfig)
+	if err != nil {
+		return nil, fmt.Errorf("build stable pipeline: %w", err)
+	}
+	p, err := newMetricPipeline([]pipelineRegistration{{
+		kind: observer.STABLE, detector: stable,
+		metricAggregations: map[metrics.MetricType]observer.Aggregate{
+			metrics.GaugeType:          observer.AggregateAverage,
+			metrics.CountType:          observer.AggregateSum,
+			metrics.CounterType:        observer.AggregateSum,
+			metrics.MonotonicCountType: observer.AggregateSum,
+		},
+	}}, NewMetricKindMatcher(DefaultMetricKindMatcherConfig()))
 	if err != nil {
 		return nil, err
 	}
@@ -175,7 +153,7 @@ func (p *MetricPipeline) Ready() bool {
 // matcher keeps its own bounded classification window.
 func (p *MetricPipeline) DetectorPointWindow() observer.DetectorPointWindow { return p.window }
 
-// Detect runs each detector under its constructor-bound kind and type.
+// Detect runs each detector under its constructor-bound kind and aggregation policy.
 func (p *MetricPipeline) Detect(
 	storage observer.StorageReader,
 	dataTime int64,
@@ -221,8 +199,8 @@ func (p *MetricPipeline) advanceKinds(storage *timeSeriesStorage, dataTime int64
 		refs := listSeriesRefs(storage, observer.WorkloadSeriesFilter(), p.cachedRefs)
 		p.cachedRefs = refs[:0]
 		for _, ref := range refs {
-			key, exists := storage.metricPipelineKey(ref)
-			if _, supported := p.matchingAggregate(key.metricType); exists && supported {
+			_, metricType, exists := storage.SeriesKindAndType(ref)
+			if _, supported := p.matchingAggregate(metricType); exists && supported {
 				p.cachedRefs = append(p.cachedRefs, ref)
 			}
 		}
@@ -232,13 +210,12 @@ func (p *MetricPipeline) advanceKinds(storage *timeSeriesStorage, dataTime int64
 	statuses := bulkSeriesStatus(storage, p.cachedRefs, dataTime)
 	matcherWindow := p.matcher.Window()
 	for i, ref := range p.cachedRefs {
-		key, exists := storage.metricPipelineKey(ref)
-		aggregate, supported := p.matchingAggregate(key.metricType)
+		current, metricType, exists := storage.SeriesKindAndType(ref)
+		aggregate, supported := p.matchingAggregate(metricType)
 		if !exists || !supported {
 			continue
 		}
-		current := key.kind
-		_, hasDetector := p.byKindAndType[key]
+		_, hasDetector := p.registrationFor(current, metricType)
 		state := p.series[ref]
 		var transition observer.KindTransition
 		if current != observer.UNSET && hasDetector {
@@ -290,11 +267,11 @@ func (p *MetricPipeline) advanceKinds(storage *timeSeriesStorage, dataTime int64
 				continue
 			}
 		}
-		if previous, exists := p.byKindAndType[metricPipelineKey{kind: transition.From, metricType: key.metricType}]; exists {
+		if previous, exists := p.registrationFor(transition.From, metricType); exists {
 			p.registrations[previous].detector.RemoveSeries([]observer.SeriesRef{ref})
 		}
 		if p.anomalyCutoff {
-			if _, supported := p.byKindAndType[metricPipelineKey{kind: transition.To, metricType: key.metricType}]; supported && transition.From != observer.UNSET {
+			if _, supported := p.registrationFor(transition.To, metricType); supported && transition.From != observer.UNSET {
 				state.reactivated = true
 				state.outputAfter = dataTime
 			}
@@ -307,57 +284,70 @@ func (p *MetricPipeline) advanceKinds(storage *timeSeriesStorage, dataTime int64
 // Gauges retain classification even without detector registrations. Counter
 // classification is enabled by a registration for that input type.
 func (p *MetricPipeline) matchingAggregate(metricType metrics.MetricType) (observer.Aggregate, bool) {
+	for _, registration := range p.registrations {
+		if aggregate, ok := registration.metricAggregations[metricType]; ok {
+			return aggregate, true
+		}
+	}
 	if metricType == metrics.GaugeType {
 		return observer.AggregateAverage, true
-	}
-	for _, registration := range p.registrations {
-		if registration.metricType == metricType {
-			return metricPipelineAggregate(metricType)
-		}
 	}
 	return 0, false
 }
 
-func pipelineDetectionFilter(
-	registration *pipelineRegistration,
-	filter observer.DetectionFilter,
-) (observer.DetectionFilter, bool) {
+func (p *MetricPipeline) registrationFor(kind observer.MetricKind, metricType metrics.MetricType) (int, bool) {
+	index, exists := p.byKind[kind]
+	if !exists {
+		return 0, false
+	}
+	policy := p.registrations[index].metricAggregations
+	_, supported := policy[metricType]
+	return index, len(policy) == 0 || supported
+}
+
+func pipelineDetectionFilter(registration *pipelineRegistration, filter observer.DetectionFilter) (observer.DetectionFilter, bool) {
 	if filter.MetricKind != nil && *filter.MetricKind != registration.kind {
 		return observer.DetectionFilter{}, false
 	}
-	if filter.MetricType != nil && *filter.MetricType != registration.metricType {
-		return observer.DetectionFilter{}, false
-	}
-	aggregations := intersectAggregations(registration.aggregations, filter.Aggregations)
-	if len(aggregations) == 0 && len(registration.aggregations) > 0 && len(filter.Aggregations) > 0 {
-		return observer.DetectionFilter{}, false
-	}
-	kind, metricType := registration.kind, registration.metricType
-	return observer.DetectionFilter{
-		ExcludeNamespaces: filter.ExcludeNamespaces,
-		MetricKind:        &kind,
-		MetricType:        &metricType,
-		Aggregations:      aggregations,
-	}, true
-}
-
-func intersectAggregations(configured, requested []observer.Aggregate) []observer.Aggregate {
-	if len(requested) == 0 {
-		return append([]observer.Aggregate(nil), configured...)
-	}
-	if len(configured) == 0 {
-		return append([]observer.Aggregate(nil), requested...)
-	}
-	result := make([]observer.Aggregate, 0, min(len(configured), len(requested)))
-	for _, agg := range configured {
-		for _, want := range requested {
-			if agg == want {
-				result = append(result, agg)
-				break
+	policy := registration.metricAggregations
+	if len(filter.MetricAggregations) > 0 {
+		if len(policy) == 0 {
+			policy = filter.MetricAggregations
+		} else {
+			policy = make(map[metrics.MetricType]observer.Aggregate)
+			for metricType, aggregate := range registration.metricAggregations {
+				if requested, ok := filter.MetricAggregations[metricType]; ok && requested == aggregate {
+					policy[metricType] = aggregate
+				}
+			}
+			if len(policy) == 0 {
+				return observer.DetectionFilter{}, false
 			}
 		}
 	}
-	return result
+	if len(policy) > 0 {
+		matched := false
+		for metricType, aggregate := range policy {
+			if filter.MetricType != nil && *filter.MetricType != metricType {
+				continue
+			}
+			if len(filter.Aggregations) == 0 {
+				matched = true
+			}
+			for _, requested := range filter.Aggregations {
+				matched = matched || requested == aggregate
+			}
+		}
+		if !matched {
+			return observer.DetectionFilter{}, false
+		}
+	}
+	kind := registration.kind
+	return observer.DetectionFilter{
+		ExcludeNamespaces: filter.ExcludeNamespaces,
+		MetricKind:        &kind, MetricType: filter.MetricType,
+		Aggregations: filter.Aggregations, MetricAggregations: policy,
+	}, true
 }
 
 // RemoveSeries drops routed detector and matcher state for evicted series.
@@ -405,24 +395,4 @@ func (p *MetricPipeline) drainKindTransitionCounts() metricKindTransitionCounts 
 	counts := p.kindTransitions
 	p.kindTransitions = metricKindTransitionCounts{}
 	return counts
-}
-
-func (p *MetricPipeline) publishTimings(t *observerTelemetry) {
-	type timingKey struct {
-		detector string
-		kind     observer.MetricKind
-	}
-	timings := make(map[timingKey]detectorTiming, len(p.registrations))
-	for i := range p.registrations {
-		registration := &p.registrations[i]
-		key := timingKey{detector: registration.detector.Name(), kind: registration.kind}
-		timing := timings[key]
-		timing.calls += registration.timing.calls
-		timing.duration += registration.timing.duration
-		timings[key] = timing
-		registration.timing = detectorTiming{}
-	}
-	for key, timing := range timings {
-		timing.publish(t, key.detector, key.kind.String())
-	}
 }
