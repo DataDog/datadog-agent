@@ -65,8 +65,6 @@ func TestIRGenAllProbes(t *testing.T) {
 			continue
 		}
 		t.Run(pkg, func(t *testing.T) {
-			// KMT explicitly opts out on memory-constrained VMs; page size alone
-			// does not determine whether this test has enough memory to run.
 			if pkg == "sample" && os.Getenv("IRGEN_SKIP_ALL_PROBES_SAMPLE") == "1" {
 				t.Skip("IRGEN_SKIP_ALL_PROBES_SAMPLE=1: exhaustive sample IR generation disabled for this environment")
 			}
