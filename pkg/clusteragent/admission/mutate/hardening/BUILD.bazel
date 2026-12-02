@@ -32,6 +32,7 @@ dd_agent_go_test(
     ]],
     include_default = False,
     deps = [
+        "//pkg/clusteragent/admission/common",
         "//pkg/clusteragent/admission/mutate/common",
         "//pkg/clusteragent/hardening",
         "//pkg/config/mock",
@@ -39,6 +40,10 @@ dd_agent_go_test(
         "@com_github_stretchr_testify//assert",
         "@com_github_stretchr_testify//require",
         "@io_k8s_api//core/v1:core",
+        "@io_k8s_apimachinery//pkg/apis/meta/v1:meta",
+        "@io_k8s_apimachinery//pkg/apis/meta/v1/validation",
+        "@io_k8s_apimachinery//pkg/labels",
+        "@io_k8s_apimachinery//pkg/util/validation/field",
         "@io_k8s_utils//ptr",
     ],
 )

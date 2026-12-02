@@ -15,8 +15,13 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	corev1 "k8s.io/api/core/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	metav1validation "k8s.io/apimachinery/pkg/apis/meta/v1/validation"
+	"k8s.io/apimachinery/pkg/labels"
+	"k8s.io/apimachinery/pkg/util/validation/field"
 	"k8s.io/utils/ptr"
 
+	"github.com/DataDog/datadog-agent/pkg/clusteragent/admission/common"
 	mutatecommon "github.com/DataDog/datadog-agent/pkg/clusteragent/admission/mutate/common"
 	"github.com/DataDog/datadog-agent/pkg/clusteragent/hardening"
 	configmock "github.com/DataDog/datadog-agent/pkg/config/mock"
@@ -97,5 +102,23 @@ func TestWebhookIgnoresUnmarkedPods(t *testing.T) {
 		require.NoError(t, err)
 		assert.False(t, changed, marks)
 		assert.NotContains(t, p.Annotations, hardening.AppliedAnnotation)
+	}
+}
+
+func TestWebhookFallbackSelectorMatchesNoNamespace(t *testing.T) {
+	ns, obj := newWebhook(t).LabelSelectors(true)
+
+	assert.Nil(t, obj)
+	require.NotNil(t, ns, "the API server would default a missing selector to every namespace")
+	require.Empty(t, metav1validation.ValidateLabelSelector(ns, metav1validation.LabelSelectorValidationOptions{}, field.NewPath("namespaceSelector")),
+		"the API server would refuse the whole MutatingWebhookConfiguration")
+	sel, err := metav1.LabelSelectorAsSelector(ns)
+	require.NoError(t, err)
+	for name, namespaceLabels := range map[string]labels.Set{
+		"no name label, before Kubernetes 1.21": {},
+		"the name label Kubernetes sets":        {common.NamespaceLabelKey: "shop"},
+		"a name label set by hand":              {common.NamespaceLabelKey: "hardening_disabled_fallback", "team": "shop"},
+	} {
+		assert.False(t, sel.Matches(namespaceLabels), name)
 	}
 }

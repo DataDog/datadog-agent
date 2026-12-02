@@ -69,15 +69,15 @@ func (w *Webhook) Operations() []admissionregistrationv1.OperationType {
 
 // LabelSelectors returns the label selectors that specify when the webhook
 // should be invoked: only for pods of templates the leader labelled. The
-// namespace selector fallback cannot express that, so it matches no namespace.
+// namespace selector fallback cannot express that, so it matches no namespace:
+// no label both exists and does not exist.
 func (w *Webhook) LabelSelectors(useNamespaceSelector bool) (*metav1.LabelSelector, *metav1.LabelSelector) {
 	if useNamespaceSelector {
 		return &metav1.LabelSelector{
-			MatchExpressions: []metav1.LabelSelectorRequirement{{
-				Key:      common.NamespaceLabelKey,
-				Operator: metav1.LabelSelectorOpIn,
-				Values:   []string{"__hardening_disabled_fallback__"},
-			}},
+			MatchExpressions: []metav1.LabelSelectorRequirement{
+				{Key: common.NamespaceLabelKey, Operator: metav1.LabelSelectorOpExists},
+				{Key: common.NamespaceLabelKey, Operator: metav1.LabelSelectorOpDoesNotExist},
+			},
 		}, nil
 	}
 	return nil, &metav1.LabelSelector{MatchLabels: map[string]string{hardening.EnabledLabel: "true"}}
