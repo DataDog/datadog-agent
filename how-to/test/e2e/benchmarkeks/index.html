@@ -4496,7 +4496,7 @@
 </table>
 <div class="admonition warning">
 <p class="admonition-title">Warning</p>
-<p>Set the Cluster Agent image too: without it, both versions run the same default Cluster Agent image. Without an explicit image, the E2E framework picks one in its usual <a href="https://github.com/DataDog/datadog-agent/blob/main/test/e2e-framework/components/datadog/agent/docker_image.go#L56">resolution order</a>, which uses the images of the pipeline when <code>E2E_PIPELINE_ID</code> and <code>E2E_COMMIT_SHA</code> are set.</p>
+<p>Set the Cluster Agent image too: without it, both versions run the same default Cluster Agent image. Without an explicit image, the E2E framework picks one in its usual <a href="https://github.com/DataDog/datadog-agent/blob/main/test/e2e-framework/components/datadog/agent/docker_image.go#L62">resolution order</a>, which uses the images of the pipeline when <code>E2E_PIPELINE_ID</code> and <code>E2E_COMMIT_SHA</code> are set.</p>
 </div>
 <p>The test reads these environment variables, whose defaults are set in <a href="https://github.com/DataDog/datadog-agent/blob/main/test/new-e2e/tests/containers/benchmarkeks_test.go#L70">the suite</a>:</p>
 <table>
