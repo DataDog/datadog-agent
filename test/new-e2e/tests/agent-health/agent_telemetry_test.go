@@ -108,32 +108,37 @@ func (suite *dockerPermissionSuite) TestActiveIssuesInAgentTelemetry() {
 	host := suite.Env().RemoteHost
 	agent := suite.Env().Agent
 	fakeIntake := suite.Env().Fakeintake.Client()
+	// Testify points suite.T() back at the parent suite before cleanups run, so keep this test's.
+	t := suite.T()
 
 	// issueID is a prefix: the actual id is scoped by a host discriminator.
 	const issueID = "docker-socket-permissions"
 
-	restartAgent := func() {
-		require.NoError(suite.T(), agent.Client.Restart())
-		require.EventuallyWithT(suite.T(), func(ct *assert.CollectT) {
+	waitReady := func() {
+		require.EventuallyWithT(t, func(ct *assert.CollectT) {
 			assert.True(ct, agent.Client.IsReady())
 		}, 2*time.Minute, 10*time.Second, "agent not ready after restart")
+	}
+	restartAgent := func() {
+		require.NoError(t, agent.Client.Restart())
+		waitReady()
 	}
 
 	// Leave the shared environment as this test found it, so later tests in the suite don't see
 	// its socket mode, active issue or payloads.
 	originalMode := strings.TrimSpace(host.MustExecute("stat -c '%a' /var/run/docker.sock"))
-	suite.T().Cleanup(func() {
+	t.Cleanup(func() {
 		host.MustExecute("sudo chmod " + originalMode + " /var/run/docker.sock")
 		restartAgent()
-		assert.NoError(suite.T(), fakeIntake.FlushServerAndResetAggregators())
+		assert.NoError(t, fakeIntake.FlushServerAndResetAggregators())
 	})
 
 	host.MustExecute("sudo chmod 660 /var/run/docker.sock")
 	// Reset so a payload from an earlier test can't satisfy the wait below.
-	require.NoError(suite.T(), fakeIntake.FlushServerAndResetAggregators())
+	require.NoError(t, fakeIntake.FlushServerAndResetAggregators())
 	restartAgent()
 
-	require.EventuallyWithT(suite.T(), func(ct *assert.CollectT) {
+	require.EventuallyWithT(t, func(ct *assert.CollectT) {
 		payloads, err := fakeIntake.GetAgentHealth()
 		assert.NoError(ct, err)
 		var found bool
@@ -147,11 +152,14 @@ func (suite *dockerPermissionSuite) TestActiveIssuesInAgentTelemetry() {
 		assert.True(ct, found, "docker permission issue not found as ACTIVE in fakeintake")
 	}, defaultIssueTimeout, defaultIssuePollInterval, "docker permission issue not detected as ACTIVE after restart")
 
-	// Reset so only payloads sent after the second restart can satisfy the assertion below.
-	require.NoError(suite.T(), fakeIntake.FlushServerAndResetAggregators())
-	restartAgent()
+	// Stop the Agent before resetting, so a scheduled collection from the first process can't land
+	// after the reset and satisfy the assertion below: only the second process's payloads count.
+	host.MustExecute("sudo systemctl stop datadog-agent")
+	require.NoError(t, fakeIntake.FlushServerAndResetAggregators())
+	host.MustExecute("sudo systemctl start datadog-agent")
+	waitReady()
 
-	require.EventuallyWithT(suite.T(), func(ct *assert.CollectT) {
+	require.EventuallyWithT(t, func(ct *assert.CollectT) {
 		series, err := getAgentTelemetryMetrics(fakeIntake, activeIssuesMetric)
 		if !assert.NoError(ct, err) {
 			return
