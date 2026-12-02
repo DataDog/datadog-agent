@@ -296,6 +296,15 @@ def _existing_bep_path(args: list[str]) -> Path | None:
     return bep_path
 
 
+def _append_bep_flag(args: list[str], flag: str) -> list[str]:
+    """Append a BEP option after existing args (before `--` if present) so last-wins applies."""
+    try:
+        sep = args.index("--")
+    except ValueError:
+        return [*args, flag]
+    return [*args[:sep], flag, *args[sep:]]
+
+
 def _strip_bep_flags(args: list[str]) -> list[str]:
     """Return args without --build_event_json_file flags so fallback queries don't overwrite a BEP file."""
     filtered: list[str] = []
@@ -352,8 +361,8 @@ def _parse_bep_outputs(
                 local_exec_root = event.get("workspaceInfo", {}).get("localExecRoot") or local_exec_root
             elif "namedSet" in eid:
                 set_id = eid["namedSet"].get("id")
-                if set_id is not None:
-                    named_sets[set_id] = event.get("namedSetOfFiles", {})
+                if set_id is not None and "namedSetOfFiles" in event:
+                    named_sets[set_id] = event["namedSetOfFiles"]
             elif "targetCompleted" in eid:
                 tc_id = eid["targetCompleted"]
                 if "aspect" in tc_id:
@@ -435,7 +444,7 @@ def bazel_build_outputs(
     else:
         with tempfile.NamedTemporaryFile(prefix="bazel-bep-", suffix=".json", delete=False) as tmp:
             bep_path = Path(tmp.name)
-        build_args = (f"--build_event_json_file={bep_path}", *target_list, *args)
+        build_args = (*target_list, *_append_bep_flag(args, f"--build_event_json_file={bep_path}"))
         cleanup = True
 
     execroot_cache: list[str] = []

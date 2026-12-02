@@ -320,11 +320,11 @@ class TestBuildBinariesWithBazel(unittest.TestCase):
         self.assertEqual(bazel_fn.call_count, 1)
         call_args = bazel_fn.call_args.args
         self.assertEqual(call_args[0], "build")
-        self.assertTrue(call_args[1].startswith("--build_event_json_file="))
-        self.assertEqual(call_args[2:], ("//pkg:a", "//pkg:b", "--platforms=//bazel/platforms:linux_arm64"))
+        self.assertEqual(call_args[1:-1], ("//pkg:a", "//pkg:b", "--platforms=//bazel/platforms:linux_arm64"))
+        self.assertTrue(call_args[-1].startswith("--build_event_json_file="))
         self.assertEqual(bazel_fn.call_args.kwargs["fips_backend"], FipsBackend.none)
         # Temporary BEP file must be cleaned up.
-        self.assertFalse(Path(call_args[1].split("=", 1)[1]).exists())
+        self.assertFalse(Path(call_args[-1].split("=", 1)[1]).exists())
 
         self.assertEqual(install.call_count, 2)
         install.assert_any_call(
@@ -567,6 +567,44 @@ class TestBuildBinariesWithBazel(unittest.TestCase):
             self.assertFalse(second.exists())
 
     @patch("tasks.libs.build.bazel.bazel")
+    def test_empty_final_bep_flag_appends_temp_bep_after_args(self, bazel_fn):
+        from tasks.libs.build.bazel import bazel_build_outputs
+
+        events = [
+            {"id": {"workspace": {}}, "workspaceInfo": {"localExecRoot": "/execroot"}},
+            {
+                "id": {"namedSet": {"id": "0"}},
+                "namedSetOfFiles": {"files": [{"name": "pkg/a", "pathPrefix": ["bazel-out", "k8", "bin"]}]},
+            },
+            {
+                "id": {"targetCompleted": {"label": "//pkg:a"}},
+                "completed": {"success": True, "outputGroup": [{"name": "default", "fileSets": [{"id": "0"}]}]},
+            },
+        ]
+        bazel_fn.side_effect = _write_bep_from_bazel_args(events)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            disabled = Path(tmp) / "disabled.json"
+            for extra_args in [
+                [f"--build_event_json_file={disabled}", "--build_event_json_file="],
+                [f"--build_event_json_file={disabled}", "--build_event_json_file", ""],
+                ["--build_event_json_file=", "--", "//pkg:extra"],
+            ]:
+                out = bazel_build_outputs(["//pkg:a"], args=extra_args)
+                self.assertEqual(out["//pkg:a"], [os.path.join("/execroot", "bazel-out", "k8", "bin", "pkg/a")])
+                self.assertFalse(disabled.exists())
+                call_args = bazel_fn.call_args.args
+                if "--" in call_args:
+                    sep = call_args.index("--")
+                    self.assertTrue(call_args[sep - 1].startswith("--build_event_json_file="))
+                    self.assertNotEqual(call_args[sep - 1], "--build_event_json_file=")
+                    self.assertFalse(Path(call_args[sep - 1].split("=", 1)[1]).exists())
+                else:
+                    self.assertTrue(call_args[-1].startswith("--build_event_json_file="))
+                    self.assertNotEqual(call_args[-1], "--build_event_json_file=")
+                    self.assertFalse(Path(call_args[-1].split("=", 1)[1]).exists())
+
+    @patch("tasks.libs.build.bazel.bazel")
     def test_failed_target_completion_raises_system_exit(self, bazel_fn):
         from tasks.libs.build.bazel import bazel_build_outputs
 
@@ -640,6 +678,34 @@ class TestBuildBinariesWithBazel(unittest.TestCase):
         with self.assertRaises(SystemExit) as cm:
             bazel_build_outputs(["//pkg:a"])
         self.assertIn("Unresolved BEP namedSetOfFiles id 'missing_child'", str(cm.exception.code))
+
+    @patch("tasks.libs.build.bazel.bazel")
+    def test_aborted_named_set_raises_while_empty_named_set_is_accepted(self, bazel_fn):
+        from tasks.libs.build.bazel import bazel_build_outputs
+
+        aborted_events = [
+            {"id": {"workspace": {}}, "workspaceInfo": {"localExecRoot": "/execroot"}},
+            {"id": {"namedSet": {"id": "0"}}, "aborted": {"reason": "INTERNAL"}},
+            {
+                "id": {"targetCompleted": {"label": "//pkg:a"}},
+                "completed": {"success": True, "outputGroup": [{"name": "default", "fileSets": [{"id": "0"}]}]},
+            },
+        ]
+        bazel_fn.side_effect = _write_bep_from_bazel_args(aborted_events)
+        with self.assertRaises(SystemExit) as cm:
+            bazel_build_outputs(["//pkg:a"])
+        self.assertIn("Unresolved BEP namedSetOfFiles id '0'", str(cm.exception.code))
+
+        empty_events = [
+            {"id": {"workspace": {}}, "workspaceInfo": {"localExecRoot": "/execroot"}},
+            {"id": {"namedSet": {"id": "0"}}, "namedSetOfFiles": {}},
+            {
+                "id": {"targetCompleted": {"label": "//pkg:empty"}},
+                "completed": {"success": True, "outputGroup": [{"name": "default", "fileSets": [{"id": "0"}]}]},
+            },
+        ]
+        bazel_fn.side_effect = _write_bep_from_bazel_args(empty_events)
+        self.assertEqual(bazel_build_outputs(["//pkg:empty"]), {"//pkg:empty": []})
 
     @patch("tasks.libs.build.bazel.bazel")
     def test_apparent_external_repo_falls_back_to_cquery(self, bazel_fn):
