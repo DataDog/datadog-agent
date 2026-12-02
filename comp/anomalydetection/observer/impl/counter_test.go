@@ -463,32 +463,36 @@ func TestCounterPipelineSkipsExcludedNamespacesInAdvanceKinds(t *testing.T) {
 	pipeline, err := newStableMetricPipeline(nil, true)
 	require.NoError(t, err)
 	e := mustNewEngine(engineConfig{
-		storage:    newDetectorTestStorage(),
-		extractors: []observer.LogMetricsExtractor{&LogErrorCountExtractor{}},
-		detectors: []detectorRegistration{
-			{detector: pipeline},
-			{detector: NewLogFailureDetector()},
-		},
+		storage: newDetectorTestStorage(),
+		detectors: []detectorRegistration{{
+			detector: pipeline,
+			filter:   observer.DetectionFilter{ExcludeNamespaces: []string{"excluded_ns"}},
+		}},
 	})
-	for second := int64(1); second <= 400; second += 5 {
-		e.IngestLog("logs", &logObs{
-			source:      "datadog-agent",
-			timestampMs: second * 1000,
-			status:      "error",
-			tags:        []string{"service:api"},
+	for second := int64(1); second <= 60; second++ {
+		e.IngestMetric("excluded_ns", &metricObs{
+			name: "requests", host: "host", tags: tagset.CompositeTagsFromSlice([]string{"service:api"}),
+			value: 100, metricType: metrics.CountType, timestamp: second, storageKey: 1,
+		})
+		e.IngestMetric("included_ns", &metricObs{
+			name: "requests", host: "host", tags: tagset.CompositeTagsFromSlice([]string{"service:api"}),
+			value: 100, metricType: metrics.CountType, timestamp: second, storageKey: 2,
 		})
 		e.Advance(second - 1)
 	}
-	e.Advance(410)
-	errorSeries := e.storage.ListSeries(observer.SeriesFilter{Namespace: LogErrorCountExtractorName})
-	require.NotEmpty(t, errorSeries)
-	for _, meta := range errorSeries {
-		kind, ok := e.storage.SeriesKind(meta.Ref)
-		require.True(t, ok)
-		require.Equal(t, observer.UNSET, kind, "excluded error-count series must not be classified")
-		require.NotContains(t, pipeline.series, meta.Ref)
-	}
-	require.Equal(t, metricKindTransitionCounts{}, pipeline.drainKindTransitionCounts())
+	e.Advance(60)
+	excludedSeries := e.storage.ListSeries(observer.SeriesFilter{Namespace: "excluded_ns"})
+	require.Len(t, excludedSeries, 1)
+	kind, ok := e.storage.SeriesKind(excludedSeries[0].Ref)
+	require.True(t, ok)
+	require.Equal(t, observer.UNSET, kind, "excluded namespace series must not be classified")
+	require.NotContains(t, pipeline.series, excludedSeries[0].Ref)
+
+	includedSeries := e.storage.ListSeries(observer.SeriesFilter{Namespace: "included_ns"})
+	require.Len(t, includedSeries, 1)
+	includedKind, ok := e.storage.SeriesKind(includedSeries[0].Ref)
+	require.True(t, ok)
+	require.Equal(t, observer.STABLE, includedKind, "non-excluded series must still be classified")
 }
 
 type sparseCounterLogExtractor struct{}
