@@ -411,3 +411,81 @@ func TestBatchGrowsOnceItsPodsCarryTheControl(t *testing.T) {
 	}
 	assert.Equal(t, 4, n, "the second batch doubles")
 }
+
+func TestANewDeploymentHasNoAvailabilityToLose(t *testing.T) {
+	d := marked(testDeployment("copied")) // a manifest copied with the leader's mark
+	d.Annotations = map[string]string{"deployment.kubernetes.io/revision": "1"}
+	d.Status.AvailableReplicas = 0
+	d.Status.Conditions = []appsv1.DeploymentCondition{
+		{Type: appsv1.DeploymentAvailable, Status: corev1.ConditionFalse, Reason: "MinimumReplicasUnavailable", LastTransitionTime: metav1.NewTime(testAddedAt.Add(time.Hour))},
+		{Type: appsv1.DeploymentProgressing, Status: corev1.ConditionTrue, Reason: "ReplicaSetUpdated"},
+	}
+	rs := replicaSet(d, d.Spec.Template, 1)
+	h := newHarness(t, d, rs, testDeployment("next"))
+	setRC(t, h.store, testPolicy(StateEnforce, testAddedAt), testExceptions(""))
+	h.reconcile()
+
+	assert.NotContains(t, h.c.status, statusKey{"hp-caps", "shop/copied"}, "its first rollout is still running")
+	assert.NotContains(t, h.c.status, statusKey{policy: "hp-caps"}, "not paused")
+	assert.Equal(t, []string{"app"}, h.marks("next")["hp-caps"])
+
+	paused := h.get("copied") // kubectl rollout pause replaces the Progressing condition
+	paused.Status.Conditions[1] = appsv1.DeploymentCondition{Type: appsv1.DeploymentProgressing, Status: corev1.ConditionUnknown, Reason: "DeploymentPaused"}
+	_, err := h.client.AppsV1().Deployments("shop").UpdateStatus(context.Background(), paused, metav1.UpdateOptions{})
+	require.NoError(t, err)
+	require.NoError(t, h.pods.Add(hardenedPod(rs, restartedAt(testAddedAt.Add(2*time.Hour)))))
+	h.reconcile()
+	assert.Contains(t, h.c.status[statusKey{"hp-caps", "shop/copied"}], "degraded: container app of pod copied-100-x restarted", "a crash is a failure, whatever the revision")
+}
+
+func TestAPausedNewDeploymentHasNoAvailabilityToLose(t *testing.T) {
+	for name, revision := range map[string]string{"no revision yet": "", "copied revision": "2"} {
+		t.Run(name, func(t *testing.T) {
+			d := marked(testDeployment("copied")) // created paused, so no ReplicaSet yet
+			d.Spec.Paused = true
+			if revision != "" {
+				d.Annotations = map[string]string{"deployment.kubernetes.io/revision": revision}
+			}
+			d.Status = appsv1.DeploymentStatus{ObservedGeneration: 1, Conditions: []appsv1.DeploymentCondition{
+				{Type: appsv1.DeploymentAvailable, Status: corev1.ConditionFalse, Reason: "MinimumReplicasUnavailable", LastTransitionTime: metav1.NewTime(testAddedAt.Add(time.Hour))},
+			}}
+			h := newHarness(t, d, testDeployment("next"))
+			setRC(t, h.store, testPolicy(StateEnforce, testAddedAt), testExceptions(""))
+			h.reconcile()
+
+			assert.NotContains(t, h.c.status, statusKey{"hp-caps", "shop/copied"})
+			assert.Equal(t, []string{"app"}, h.marks("next")["hp-caps"], "not paused")
+		})
+	}
+}
+
+func TestARolloutItStartedThatLosesAvailabilityIsReverted(t *testing.T) {
+	d := marked(testDeployment("web"))
+	d.Annotations = map[string]string{"deployment.kubernetes.io/revision": "2"}
+	d.Status.AvailableReplicas = 0
+	d.Status.Conditions = []appsv1.DeploymentCondition{
+		{Type: appsv1.DeploymentAvailable, Status: corev1.ConditionFalse, Reason: "MinimumReplicasUnavailable"},
+		{Type: appsv1.DeploymentProgressing, Status: corev1.ConditionTrue, Reason: "ReplicaSetUpdated"},
+	}
+	h := newHarness(t, d, replicaSet(d, testDeployment("web").Spec.Template, 1), replicaSet(d, d.Spec.Template, 2))
+	setRC(t, h.store, testPolicy(StateEnforce, testAddedAt), testExceptions(""))
+	h.reconcile()
+
+	assert.Empty(t, h.marks("web")["hp-caps"])
+	assert.Contains(t, h.c.status[statusKey{"hp-caps", "shop/web"}], "rolled_back: the Deployment lost availability")
+}
+
+func TestAHealthyDeploymentThatLosesEveryPodIsDegraded(t *testing.T) {
+	d := marked(testDeployment("web")) // a node drain, whose replacement pods admission refused
+	d.Annotations = map[string]string{"deployment.kubernetes.io/revision": "2"}
+	d.Status.Replicas, d.Status.UpdatedReplicas, d.Status.AvailableReplicas = 0, 0, 0
+	d.Status.Conditions = []appsv1.DeploymentCondition{
+		{Type: appsv1.DeploymentAvailable, Status: corev1.ConditionFalse, Reason: "MinimumReplicasUnavailable", LastTransitionTime: metav1.NewTime(testAddedAt.Add(time.Hour))},
+		{Type: appsv1.DeploymentProgressing, Status: corev1.ConditionTrue, Reason: "NewReplicaSetAvailable"},
+	}
+	h := newHarness(t, d, replicaSet(d, testDeployment("web").Spec.Template, 1), replicaSet(d, d.Spec.Template, 2))
+	setRC(t, h.store, testPolicy(StateEnforce, testAddedAt), testExceptions(""))
+	h.reconcile()
+
+	assert.Contains(t, h.c.status[statusKey{"hp-caps", "shop/web"}], "degraded: the Deployment lost availability")
+}

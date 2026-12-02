@@ -146,6 +146,15 @@ func succeeded(d *appsv1.Deployment) bool {
 	})
 }
 
+// hadAvailability reports whether d's Available=False can be a loss the control
+// caused: d completed a rollout, or pods of its template exist and d is past
+// its first revision. A new Deployment, even one copied with its revision,
+// never had availability to lose.
+func hadAvailability(d *appsv1.Deployment) bool {
+	rev := d.Annotations["deployment.kubernetes.io/revision"]
+	return succeeded(d) || (d.Status.UpdatedReplicas > 0 && rev != "" && rev != "1")
+}
+
 // leaderRolloutBase returns the template d's current rollout replaced, when
 // the rollout comes from a template change to the hardening keys alone, which
 // only the leader makes, or nil.
@@ -167,7 +176,7 @@ func (c *Controller) failure(d *appsv1.Deployment, p *Policy, containers []strin
 			switch {
 			case cond.Type == appsv1.DeploymentProgressing && cond.Reason == "ProgressDeadlineExceeded":
 				return "the rollout stalled (ProgressDeadlineExceeded)", cond.LastUpdateTime.Time
-			case cond.Type == appsv1.DeploymentAvailable && cond.Status == corev1.ConditionFalse:
+			case cond.Type == appsv1.DeploymentAvailable && cond.Status == corev1.ConditionFalse && hadAvailability(d):
 				return "the Deployment lost availability (Available=False)", cond.LastTransitionTime.Time
 			}
 		}
