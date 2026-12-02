@@ -602,18 +602,21 @@ func streamLogFileV2(filePath string, contexts map[uint64]contextEntryV2, fn fun
 				continue
 			}
 
-			// Extract hostname and source from the pre-built tag slice.
-			var hostname, source string
+			// Extract hostname, source, and service from the pre-built tag slice.
+			var hostname, source, service string
 			for _, tag := range entry.Tags {
 				if strings.HasPrefix(tag, "host:") {
 					hostname = tag[len("host:"):]
 				} else if strings.HasPrefix(tag, "source:") {
 					source = tag[len("source:"):]
+				} else if strings.HasPrefix(tag, "service:") && service == "" {
+					service = tag[len("service:"):]
 				}
 			}
 
 			if err := fn(recorderdef.LogData{
 				Source:      source,
+				Service:     service,
 				Hostname:    hostname,
 				TimestampMs: tsMs,
 				Content:     content,
