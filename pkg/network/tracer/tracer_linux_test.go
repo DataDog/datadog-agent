@@ -4444,6 +4444,145 @@ func (s *TracerSuite) TestTCPReconnectAfterStartupDisconnect() {
 	assert.InDelta(t, secondPayloadSize, totals.recvBytes, 1, "bytes received on the second connection\n%s", strings.Join(totals.reports, "\n"))
 }
 
+// TestTCPEndedWhileSocketHeldReportedOnce checks that a TCP connection the kernel ends with the FIN
+// handshake while the application still holds its socket is reported closed once, and not listed
+// as active after that, nor when the application finally closes the socket. Here the client
+// shuts down its side for writing, and its socket reaches TIME_WAIT (tcp_done) once the server
+// closes, but the client only closes the socket at the end.
+func (s *TracerSuite) TestTCPEndedWhileSocketHeldReportedOnce() {
+	t := s.T()
+	if ebpftest.GetBuildMode() != ebpftest.SK {
+		t.Skip("only the SK tracer reports a TCP close at tcp_done")
+	}
+	tr := setupTracer(t, testConfig())
+
+	server := tracertestutil.NewTCPServer(func(c net.Conn) {
+		r := bufio.NewReader(c)
+		r.ReadBytes(byte('\n'))
+		c.Write(genPayload(serverMessageSize))
+		// wait for the client's FIN
+		io.Copy(io.Discard, r)
+		c.Close()
+	})
+	t.Cleanup(server.Shutdown)
+	require.NoError(t, server.Run())
+
+	c, err := server.Dial()
+	require.NoError(t, err)
+	t.Cleanup(func() { c.Close() })
+	_, err = c.Write(genPayload(clientMessageSize))
+	require.NoError(t, err)
+	r := bufio.NewReader(c)
+	_, err = r.ReadBytes(byte('\n'))
+	require.NoError(t, err)
+	require.NoError(t, c.(*net.TCPConn).CloseWrite())
+
+	clientAddr, serverAddr := c.LocalAddr(), c.RemoteAddr()
+	// listed returns how many times the tracer lists the client side as active. The connections a
+	// check reports are only those whose stats changed, so this looks at what the tracer lists.
+	listed := func() int {
+		_, active, err := tr.getConnections(network.NewConnectionBuffer(512, 512))
+		require.NoError(t, err)
+		n := 0
+		for _, conn := range active {
+			if conn.Type == network.TCP && network.ByTuple(clientAddr, serverAddr)(conn) {
+				n++
+			}
+		}
+		return n
+	}
+
+	var totals, serverTotals tcpConnTotals
+	waitForTCPTeardown(t, tr, clientAddr, serverAddr, func(conns *network.Connections) {
+		totals.add(conns, clientAddr, serverAddr)
+		serverTotals.add(conns, serverAddr, clientAddr)
+	}, func() bool { return totals.closed > 0 && serverTotals.closed > 0 })
+	require.NotZero(t, serverTotals.closed, "server side of the connection never reported as closed\n%s", strings.Join(serverTotals.reports, "\n"))
+	closedWhileHeld := totals.closed
+	assert.Zero(t, listed(), "the connection the kernel ended should no longer be listed while the client holds its socket")
+
+	// closing c destroys the socket, which must not report the connection again
+	require.NoError(t, c.Close())
+	for fetch := 1; fetch <= 3; fetch++ {
+		assert.Zero(t, listed(), "fetch %d after the client closed: the closed socket should not be listed", fetch)
+		connections, cleanup := getConnections(t, tr)
+		totals.add(connections, clientAddr, serverAddr)
+		cleanup()
+		time.Sleep(50 * time.Millisecond)
+	}
+
+	assert.Equal(t, uint16(1), closedWhileHeld, "client side of the connection should be reported closed once while the client holds its socket\n%s", strings.Join(totals.reports, "\n"))
+	assert.Equal(t, uint16(1), totals.closed, "client side of the connection should be reported closed exactly once\n%s", strings.Join(totals.reports, "\n"))
+	assert.Equal(t, uint64(clientMessageSize), totals.sentBytes, "bytes sent by the client\n%s", strings.Join(totals.reports, "\n"))
+	// the server's FIN counts as a received byte
+	assert.InDelta(t, serverMessageSize, totals.recvBytes, 1, "bytes received by the client\n%s", strings.Join(totals.reports, "\n"))
+}
+
+// TestTCPReconnectAfterFailedConnect checks that a socket connected again after a failed connect
+// is tracked as a new connection, and that the new connection's close is reported.
+func (s *TracerSuite) TestTCPReconnectAfterFailedConnect() {
+	t := s.T()
+	cfg := testConfig()
+	if cfg.EnableEbpfless {
+		t.Skip("ebpf-less tracks connections from packets, not sockets")
+	}
+	cfg.TCPFailedConnectionsEnabled = true
+	tr := setupTracer(t, cfg)
+
+	server := tracertestutil.NewTCPServer(func(c net.Conn) {
+		r := bufio.NewReader(c)
+		r.ReadBytes(byte('\n'))
+		c.Write(genPayload(serverMessageSize))
+		c.Close()
+	})
+	t.Cleanup(server.Shutdown)
+	require.NoError(t, server.Run())
+	srvPort := addrPort(server.Address())
+
+	// A port with a socket bound to it, but not listening, for the whole test: a connect to it is
+	// refused, and no other process can listen on it meanwhile.
+	refused, err := unix.Socket(unix.AF_INET, unix.SOCK_STREAM, unix.IPPROTO_TCP)
+	require.NoError(t, err)
+	t.Cleanup(func() { unix.Close(refused) })
+	require.NoError(t, unix.Bind(refused, &unix.SockaddrInet4{Addr: [4]byte{127, 0, 0, 1}}))
+	refusedPort := rawTCPLocalAddr(t, refused).Port
+
+	fd, err := syscall.Socket(syscall.AF_INET, syscall.SOCK_STREAM, syscall.IPPROTO_TCP)
+	require.NoError(t, err)
+	f := os.NewFile(uintptr(fd), "")
+	t.Cleanup(func() { f.Close() })
+
+	// A blocking connect that fails disconnects the socket, which can then be connected again.
+	// The failed connect sends the socket's close event.
+	err = syscall.Connect(fd, &syscall.SockaddrInet4{Port: refusedPort, Addr: [4]byte{127, 0, 0, 1}})
+	require.ErrorIs(t, err, syscall.ECONNREFUSED)
+
+	require.NoError(t, syscall.Connect(fd, &syscall.SockaddrInet4{Port: srvPort, Addr: [4]byte{127, 0, 0, 1}}))
+	c, err := net.FileConn(f)
+	require.NoError(t, err)
+	_, err = c.Write(genPayload(clientMessageSize))
+	require.NoError(t, err)
+	r := bufio.NewReader(c)
+	r.ReadBytes(byte('\n'))
+	localAddr, remoteAddr := c.LocalAddr(), c.RemoteAddr()
+	require.NoError(t, c.Close())
+	require.NoError(t, f.Close())
+
+	require.EventuallyWithT(t, func(collect *assert.CollectT) {
+		connections, cleanup := getConnections(collect, tr)
+		defer cleanup()
+		conn, ok := findConnection(localAddr, remoteAddr, connections)
+		require.True(collect, ok)
+
+		m := conn.Monotonic
+		assert.Equal(collect, clientMessageSize, int(m.SentBytes))
+		assert.InDelta(collect, serverMessageSize, int(m.RecvBytes), 1)
+		assert.Equal(collect, uint16(1), m.TCPEstablished)
+		assert.Equal(collect, uint16(1), m.TCPClosed)
+		assert.Empty(collect, conn.TCPFailures, "the reconnected socket's connection should have no failures")
+	}, 3*time.Second, 100*time.Millisecond, "closed connection of the reconnected socket not found")
+}
+
 func (s *TracerSuite) TestTCPFailureConnectionTimeout() {
 	remoteAddr := &net.TCPAddr{
 		IP:   net.ParseIP("127.0.0.1"),
