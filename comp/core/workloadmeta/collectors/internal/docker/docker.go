@@ -141,7 +141,7 @@ func (c *collector) Start(ctx context.Context, store workloadmeta.Component) err
 		return err
 	}
 
-	go c.stream(ctx)
+	go c.stream(ctx, c.dockerUtil.UnsubscribeFromContainerEvents)
 
 	return nil
 }
@@ -158,7 +158,7 @@ func (c *collector) GetTargetCatalog() workloadmeta.AgentType {
 	return c.catalog
 }
 
-func (c *collector) stream(ctx context.Context) {
+func (c *collector) stream(ctx context.Context, unsubscribe func(string) error) {
 	health := health.RegisterLiveness(componentName)
 	ctx, cancel := context.WithCancel(ctx)
 
@@ -181,7 +181,7 @@ func (c *collector) stream(ctx context.Context) {
 		case <-ctx.Done():
 			var err error
 
-			err = c.dockerUtil.UnsubscribeFromContainerEvents("DockerCollector")
+			err = unsubscribe(componentName)
 			if err != nil {
 				log.Warnf("error unsubscribing from container events: %s", err)
 			}

@@ -8,6 +8,7 @@
 package docker
 
 import (
+	"context"
 	"testing"
 	"time"
 
@@ -17,6 +18,20 @@ import (
 
 	workloadmeta "github.com/DataDog/datadog-agent/comp/core/workloadmeta/def"
 )
+
+func TestStreamUnsubscribesOnCancel(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+
+	var unsubscribed []string
+	c := &collector{}
+	c.stream(ctx, func(name string) error {
+		unsubscribed = append(unsubscribed, name)
+		return nil
+	})
+
+	assert.Equal(t, []string{componentName}, unsubscribed)
+}
 
 func Test_extractGPUDeviceIDs(t *testing.T) {
 	tests := []struct {
