@@ -236,6 +236,10 @@ func (s *TracerSuite) TestTCPShortLived() {
 	r := bufio.NewReader(c)
 	r.ReadBytes(byte('\n'))
 
+	// Check the socket is visible in /proc/net/tcp{,6} before closing it, so that the wait below
+	// can't pass because its lookup never matches.
+	requireTCPSocketVisible(t, c.LocalAddr(), c.RemoteAddr())
+
 	// Explicitly close this TCP connection
 	c.Close()
 

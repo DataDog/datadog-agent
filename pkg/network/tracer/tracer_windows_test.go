@@ -26,6 +26,9 @@ func httpSupported() bool {
 	return false
 }
 
+// requireTCPSocketVisible is a no-op on Windows; see the Linux version.
+func requireTCPSocketVisible(*testing.T, net.Addr, net.Addr) {}
+
 // waitForTCPSocketTeardown is a no-op on Windows; see the Linux version.
 func waitForTCPSocketTeardown(*testing.T, net.Addr, net.Addr) {}
 
