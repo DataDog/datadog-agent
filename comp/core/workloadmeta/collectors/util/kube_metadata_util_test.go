@@ -145,6 +145,21 @@ func TestBuildKubernetesTaggerEntityID(t *testing.T) {
 			expected: taggertypes.NewEntityID(taggertypes.KubernetesMetadata, "rbac.authorization.k8s.io/roles/default/reader"),
 		},
 		{
+			name: "deployment without an API version",
+			kind: "Deployment", namespace: "default", objName: "web",
+			expected: taggertypes.NewEntityID(taggertypes.KubernetesDeployment, "default/web"),
+		},
+		{
+			name:  "custom resource with the kind of a node",
+			group: "infra.example.com", kind: "Node", resource: "nodes", objName: "node-1",
+			expected: taggertypes.NewEntityID(taggertypes.KubernetesMetadata, "infra.example.com/nodes//node-1"),
+		},
+		{
+			name:  "custom resource with the kind of a deployment",
+			group: "example.com", kind: "Deployment", resource: "deployments", namespace: "default", objName: "web",
+			expected: taggertypes.NewEntityID(taggertypes.KubernetesMetadata, "example.com/deployments/default/web"),
+		},
+		{
 			name: "cluster-scoped resource",
 			kind: "Namespace", resource: "namespaces", objName: "default",
 			expected: taggertypes.NewEntityID(taggertypes.KubernetesMetadata, "/namespaces//default"),
@@ -153,7 +168,7 @@ func TestBuildKubernetesTaggerEntityID(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			assert.Equal(t, tc.expected, BuildKubernetesTaggerEntityID(tc.group, tc.kind, tc.resource, tc.namespace, tc.objName, tc.uid))
 			// The kinds with a dedicated entity are exactly the ones whose entity isn't a Kubernetes metadata entity.
-			assert.Equal(t, tc.expected.GetPrefix() != taggertypes.KubernetesMetadata, HasDedicatedTaggerEntity(tc.kind))
+			assert.Equal(t, tc.expected.GetPrefix() != taggertypes.KubernetesMetadata, HasDedicatedTaggerEntity(tc.group, tc.kind))
 		})
 	}
 }

@@ -274,7 +274,7 @@ func getInvolvedObjectTags(involvedObject v1.ObjectReference, taggerInstance tag
 	apiGroup := apiserver.GetAPIGroup(involvedObject.APIVersion)
 	resourceType := ""
 	// A resource type cache miss refreshes API discovery, so only Kubernetes metadata entities resolve the resource.
-	if !util.HasDedicatedTaggerEntity(involvedObject.Kind) {
+	if !util.HasDedicatedTaggerEntity(apiGroup, involvedObject.Kind) {
 		var err error
 		resourceType, err = apiserver.GetResourceType(involvedObject.Kind, apiGroup)
 		if err != nil {
@@ -308,9 +308,8 @@ func getInvolvedObjectTags(involvedObject v1.ObjectReference, taggerInstance tag
 }
 
 const (
-	podKind        = "Pod"
-	nodeKind       = "Node"
-	deploymentKind = "Deployment"
+	podKind  = "Pod"
+	nodeKind = "Node"
 )
 
 func getEventHostInfo(clusterName string, ev *v1.Event) eventHostInfo {
