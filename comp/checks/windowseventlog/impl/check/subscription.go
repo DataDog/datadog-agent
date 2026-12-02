@@ -337,7 +337,7 @@ func (c *Check) getProfilesDir() (string, error) {
 }
 
 func mapSecurityEventLevelToProfileFile(level string) (string, error) {
-	switch level {
+	switch strings.ToLower(level) {
 	case "low":
 		return "dd_security_events_low.yaml", nil
 	case "high":
