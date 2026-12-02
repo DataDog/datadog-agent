@@ -46,9 +46,10 @@ The registered converters are `IsMatch`, `HasPrefix`, `HasSuffix`, `IsString`,
 registers replace_pattern, replace_match, and set. These functions use the
 Agent's JSON/body context described in the configuration reference.
 
-Global rules run before source rules, in their configured order. A legacy
-`mask_sequences` rule invalidates the parsed context when it changes the content,
-so subsequent OTTL rules see the masked value. Filtering preserves the original
+Rules run in two stages: first every regex/legacy rule, then every OTTL rule.
+Within each stage, global rules run before source rules, in their configured
+order. A legacy `mask_sequences` rule invalidates the parsed context when it
+changes the content, so OTTL rules see the masked value. Filtering preserves the original
 bytes. JSON masks share the cached tree with
 filters and defer serialization until bytes are needed. A body edit invalidates
 that tree. Masking errors drop messages, matching Ralph's original OTTL masking

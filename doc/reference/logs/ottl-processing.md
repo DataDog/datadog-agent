@@ -51,8 +51,8 @@ logs_config:
       ottl: 'attributes["level"] == "debug"'
 ```
 
-Global rules run before source rules. Each list executes in its configured
-order and may mix OTTL with existing processing rule types.
+Each list may mix OTTL with existing processing rule types. Regex and legacy
+rules run before OTTL rules; see [Mixing regex and OTTL rules](#mixing-regex-and-ottl-rules).
 
 ## Filtering
 
@@ -174,8 +174,8 @@ their precision, including values larger than the OTTL `int64` range.
 ## Processing behavior
 
 Filtering conditions are read-only. Later conditions and masking statements see
-earlier edits. Existing `mask_sequences` rules can be mixed with OTTL rules in
-the configured order.
+earlier edits. Existing `mask_sequences` rules can be mixed with OTTL rules; all
+regex and legacy rules run first, then all OTTL rules.
 
 JSON parsing is lazy and shared across rules. Adjacent JSON field masks update
 the shared context and serialize once when a body/legacy rule or final output
@@ -189,26 +189,36 @@ implementation and performance measurements.
 
 ### Mixing regex and OTTL rules
 
-Global rules run first, then the source's rules. Each list runs top to bottom,
-regex and OTTL rules interleaved as written, and the first rule that drops a
-message stops processing. Every rule sees the current content, including edits
-made by earlier rules of either kind. Keep these interactions in mind:
+Rules run in two stages. Stage 1 runs every regex and legacy rule
+(`exclude_at_match`, `include_at_match`, `mask_sequences`, `exclude_truncated`,
+`remap_source`): global rules first, then the source's rules, each list top to
+bottom. Stage 2 runs every OTTL rule in the same order: global, then source,
+each top to bottom. Where an OTTL rule sits relative to a regex rule in the
+configuration does not matter; regex rules always go first. The first rule that
+drops a message stops processing. Keep these interactions in mind:
 
-- **An OTTL edit can change the bytes a later regex sees.** When an OTTL mask
-  changes a JSON field, the whole object is written out again: whitespace is
-  compacted and escapes are normalized. A later regex written for the original
-  layout, such as `"password" : "[^"]*"`, can stop matching, so the value it was
-  meant to mask is sent unmasked. Put regex masks before OTTL masks, or mask
-  JSON fields with OTTL (`set(attributes["password"], "***")`), which does not
-  depend on layout.
+- **Regex rules always see the original layout.** They run before any OTTL edit
+  can compact whitespace or normalize escapes, so a regex written for the
+  original JSON, such as `"password" : "[^"]*"`, keeps matching even when a
+  global OTTL rule edits the same message.
 - **A regex mask can turn JSON into non-JSON.** A placeholder such as
-  `token=[MASKED]` replacing `"token":"abc"` makes later OTTL field access fail:
-  a later OTTL filter keeps the message, and a later OTTL mask drops it. On JSON
+  `token=[MASKED]` replacing `"token":"abc"` makes OTTL field access fail for
+  every OTTL rule, since they all run afterwards: an OTTL filter keeps the
+  message, and an OTTL mask drops it. On JSON
   logs, prefer `replace_pattern(attributes["token"], ...)` to whole-message
   regex, or keep placeholders valid JSON (`"token":"[MASKED]"`).
-- **Masks change what later filters see.** A filter placed after a mask
-  compares against the masked value. Filter first if the decision depends on
-  the original value.
+- **A source's regex rules run before the global OTTL rules.** Stage 1 covers
+  the source's own rules too, so a regex mask configured on one integration
+  changes what the global OTTL rules see for that integration's logs, and only
+  those. If its placeholder breaks the JSON, a global OTTL filter skips those
+  messages (they pass through it), and a global OTTL mask on a JSON field drops
+  them, while other sources are unaffected. Check global OTTL rules against the
+  regex masks of every source, or keep those placeholders valid JSON.
+- **Masks change what later filters see.** Regex masks always run before OTTL
+  filters, so an OTTL filter compares against the regex-masked value; a regex
+  filter never sees OTTL edits. Within a kind, a filter placed after a mask sees
+  the masked value; filter first if the decision depends on the original value.
+  To filter on the original value with OTTL, use a regex filter instead.
 - **An OTTL `include_at_match` is not a strict allowlist.** A message that can't
   be evaluated, such as plain text, is kept, because filter errors pass the
   message through. Use a regex `include_at_match` when non-JSON input must be

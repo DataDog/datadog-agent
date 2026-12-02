@@ -48,7 +48,8 @@ func TestOTTLProcessingRules(t *testing.T) {
 }
 
 func TestOTTLProcessingRuleOrder(t *testing.T) {
-	global := []*config.ProcessingRule{{Type: config.IncludeAtMatch, Name: "before", OTTL: `attributes["message"] == "secret"`}}
+	// Stage A: the source's regex mask runs before the global OTTL filter, so the filter sees "redacted".
+	global := []*config.ProcessingRule{{Type: config.IncludeAtMatch, Name: "before", OTTL: `attributes["message"] == "redacted"`}}
 	local := []*config.ProcessingRule{
 		{Type: config.MaskSequences, Name: "mask", Pattern: "secret", ReplacePlaceholder: "redacted"},
 		{Type: config.ExcludeAtMatch, Name: "after", OTTL: `attributes["message"] == "redacted"`},
@@ -66,7 +67,8 @@ func TestOTTLProcessingRuleOrder(t *testing.T) {
 
 func TestOTTLProcessingMaskInvalidatesBody(t *testing.T) {
 	rules := []*config.ProcessingRule{
-		{Type: config.IncludeAtMatch, Name: "before", OTTL: `HasPrefix(body, "secret")`},
+		// Listed first, but OTTL rules run after the regex mask (stage A), so they see the masked body.
+		{Type: config.IncludeAtMatch, Name: "before", OTTL: `HasPrefix(body, "redacted")`},
 		{Type: config.MaskSequences, Name: "mask", Pattern: "secret", ReplacePlaceholder: "redacted"},
 		{Type: config.IncludeAtMatch, Name: "after", OTTL: `HasPrefix(body, "redacted")`},
 	}
@@ -152,15 +154,16 @@ func TestOTTLMaskProcessingRuleOrder(t *testing.T) {
 		{Type: config.IncludeAtMatch, Name: "read_mask", OTTL: `attributes["credentials"]["password"] == "***"`},
 	}
 	local := []*config.ProcessingRule{
-		{Type: config.MaskSequences, Name: "legacy_mask", Pattern: `\*\*\*`, ReplacePlaceholder: "redacted"},
+		// Stage A: both regex rules run first, on the original bytes; legacy_filter still sees "token".
+		{Type: config.MaskSequences, Name: "legacy_mask", Pattern: `secret`, ReplacePlaceholder: "redacted"},
 		{Type: config.MaskSequences, Name: "source_mask", OTTL: `replace_pattern(attributes["message"], "token", "safe")`},
-		{Type: config.IncludeAtMatch, Name: "legacy_filter", Pattern: `"message":"safe"`},
-		{Type: config.IncludeAtMatch, Name: "read_both", OTTL: `attributes["credentials"]["password"] == "redacted" and attributes["message"] == "safe"`},
+		{Type: config.IncludeAtMatch, Name: "legacy_filter", Pattern: `"message":"token"`},
+		{Type: config.IncludeAtMatch, Name: "read_both", OTTL: `attributes["credentials"]["password"] == "***" and attributes["message"] == "safe"`},
 	}
 	require.NoError(t, ottl.CompileProcessingRules(global))
 	require.NoError(t, ottl.CompileProcessingRules(local))
 	input := `{"credentials":{"password":"secret"},"message":"token"}`
-	output := `{"credentials":{"password":"redacted"},"message":"safe"}`
+	output := `{"credentials":{"password":"***"},"message":"safe"}`
 
 	for _, mode := range []string{"unstructured", "structured", "synchronous"} {
 		t.Run(mode, func(t *testing.T) {
@@ -185,6 +188,38 @@ func TestOTTLMaskProcessingRuleOrder(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestOTTLMaskThenSourceRegexMaskStillMatches(t *testing.T) {
+	// Before stage A, the global OTTL edit re-serialized the JSON (compact) and the source regex,
+	// written for the original spacing, silently stopped matching and leaked the password.
+	global := []*config.ProcessingRule{{Type: config.MaskSequences, Name: "user", OTTL: `set(attributes["user"], "***")`}}
+	local := []*config.ProcessingRule{{Type: config.MaskSequences, Name: "password", Pattern: `"password" : "[^"]*"`, ReplacePlaceholder: `"password" : "[MASKED]"`}}
+	require.NoError(t, ottl.CompileProcessingRules(global))
+	require.NoError(t, ottl.CompileProcessingRules(local))
+	source := sources.NewLogSource("test", &config.LogsConfig{ProcessingRules: local})
+	msg := newMessage([]byte(`{ "user" : "bob", "password" : "hunter2" }`), source, "")
+	require.True(t, (&Processor{processingRules: global}).applyRedactingRules(msg))
+	require.Equal(t, `{"user":"***","password":"[MASKED]"}`, string(msg.GetContent()))
+	for _, rule := range []*config.ProcessingRule{global[0], local[0]} {
+		require.EqualValues(t, 1, source.ProcessingInfo.GetCount(rule.Type+":"+rule.Name))
+	}
+}
+
+func TestSourceRegexMaskRunsBeforeGlobalOTTLFilter(t *testing.T) {
+	global := []*config.ProcessingRule{
+		{Type: config.ExcludeAtMatch, Name: "drop_secret", OTTL: `attributes["token"] == "secret"`},
+		{Type: config.IncludeAtMatch, Name: "keep_redacted", OTTL: `attributes["token"] == "redacted"`},
+	}
+	local := []*config.ProcessingRule{{Type: config.MaskSequences, Name: "mask", Pattern: "secret", ReplacePlaceholder: "redacted"}}
+	require.NoError(t, ottl.CompileProcessingRules(global))
+	require.NoError(t, ottl.CompileProcessingRules(local))
+	source := sources.NewLogSource("test", &config.LogsConfig{ProcessingRules: local})
+	msg := newMessage([]byte(`{"token":"secret"}`), source, "")
+	require.True(t, (&Processor{processingRules: global}).applyRedactingRules(msg), "global OTTL rules must see the source mask's output")
+	require.Equal(t, `{"token":"redacted"}`, string(msg.GetContent()))
+	require.EqualValues(t, 0, source.ProcessingInfo.GetCount(global[0].Type+":"+global[0].Name))
+	require.EqualValues(t, 1, source.ProcessingInfo.GetCount(global[1].Type+":"+global[1].Name))
 }
 
 func TestOTTLMaskProcessingErrors(t *testing.T) {
