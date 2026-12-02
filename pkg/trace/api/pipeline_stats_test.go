@@ -16,6 +16,7 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 
 	"github.com/DataDog/datadog-agent/pkg/trace/config"
 
@@ -53,7 +54,7 @@ func TestPipelineStatsProxy(t *testing.T) {
 	}
 	rec := httptest.NewRecorder()
 	c := &config.AgentConfig{ContainerIDFromOriginInfo: config.NoopContainerIDFromOriginInfoFunc}
-	newPipelineStatsProxy(c, []*url.URL{u}, []string{"123"}, nil, "key:val", &statsd.NoOpClient{}).ServeHTTP(rec, req)
+	newPipelineStatsProxy(c, []*url.URL{u}, staticAPIKeys("123"), nil, "key:val", &statsd.NoOpClient{}).ServeHTTP(rec, req)
 	result := rec.Result()
 	slurp, err := io.ReadAll(result.Body)
 	result.Body.Close()
@@ -71,7 +72,8 @@ func TestPipelineStatsEndpoint(t *testing.T) {
 		{Host: "https://trace.agent.datadoghq.com", APIKey: "test_api_key"},
 		{Host: "https://trace.agent.datadoghq.eu", APIKey: "test_api_key_2"},
 	}
-	urls, keys, mrf, err := pipelineStatsEndpoints(&cfg)
+	urls, credentials, mrf, err := pipelineStatsEndpoints(&cfg)
+	keys := snapshotAPIKeys(credentials)
 	assert.NoError(t, err)
 	assert.Equal(t, urls[0].String(), "https://trace.agent.datadoghq.com/api/v0.1/pipeline_stats")
 	assert.Equal(t, urls[1].String(), "https://trace.agent.datadoghq.eu/api/v0.1/pipeline_stats")
@@ -79,7 +81,8 @@ func TestPipelineStatsEndpoint(t *testing.T) {
 	assert.Equal(t, mrf, []bool{false, false})
 
 	cfg.Endpoints = []*config.Endpoint{{Host: "trace.agent.datadoghq.com", APIKey: "test_api_key"}}
-	urls, keys, _, err = pipelineStatsEndpoints(&cfg)
+	urls, credentials, _, err = pipelineStatsEndpoints(&cfg)
+	keys = snapshotAPIKeys(credentials)
 	assert.NoError(t, err)
 	assert.Equal(t, urls[0].String(), "trace.agent.datadoghq.com/api/v0.1/pipeline_stats")
 	assert.Equal(t, keys[0], "test_api_key")
@@ -88,9 +91,9 @@ func TestPipelineStatsEndpoint(t *testing.T) {
 		{Host: "https://trace.agent.datadoghq.com", APIKey: "test_api_key"},
 		{Host: "https://trace.agent.mrf.datadoghq.eu", APIKey: "test_api_key_mrf", IsMRF: true},
 	}
-	_, keys, mrf, err = pipelineStatsEndpoints(&cfg)
+	_, credentials, mrf, err = pipelineStatsEndpoints(&cfg)
 	assert.NoError(t, err)
-	assert.Equal(t, keys, []string{"test_api_key", "test_api_key_mrf"})
+	assert.Equal(t, snapshotAPIKeys(credentials), []string{"test_api_key", "test_api_key_mrf"})
 	assert.Equal(t, mrf, []bool{false, true})
 }
 
@@ -126,7 +129,7 @@ func TestPipelineStatsProxyMRF(t *testing.T) {
 				MaxRequestBytes:           1024,
 				MRFFailoverAPMDefault:     tc.failoverAPM,
 			}
-			proxy := httptest.NewServer(newPipelineStatsProxy(c, urls, []string{"key1", "key2"}, []bool{false, true}, "key:val", &statsd.NoOpClient{}))
+			proxy := httptest.NewServer(newPipelineStatsProxy(c, urls, staticAPIKeys("key1", "key2"), []bool{false, true}, "key:val", &statsd.NoOpClient{}))
 			t.Cleanup(proxy.Close)
 
 			resp, err := http.Post(proxy.URL, "application/msgpack", strings.NewReader("body"))
@@ -160,7 +163,7 @@ func TestPipelineStatsProxyMRFMaxRequestBytes(t *testing.T) {
 		ContainerIDFromOriginInfo: config.NoopContainerIDFromOriginInfoFunc,
 		MaxRequestBytes:           2,
 	}
-	proxy := httptest.NewServer(newPipelineStatsProxy(c, urls, []string{"key1", "key2"}, []bool{false, true}, "key:val", &statsd.NoOpClient{}))
+	proxy := httptest.NewServer(newPipelineStatsProxy(c, urls, staticAPIKeys("key1", "key2"), []bool{false, true}, "key:val", &statsd.NoOpClient{}))
 	t.Cleanup(proxy.Close)
 
 	resp, err := http.Post(proxy.URL, "application/msgpack", strings.NewReader("body"))
@@ -208,6 +211,99 @@ func TestPipelineStatsProxyHandlerMRFRemoteConfigToggle(t *testing.T) {
 	send()
 	assert.EqualValues(t, 3, hits[0].Load())
 	assert.EqualValues(t, 1, hits[1].Load())
+}
+
+func TestPipelineStatsProxyMRFPendingCredential(t *testing.T) {
+	var hits [2]atomic.Int32
+	var urls []*url.URL
+	for i := range hits {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			hits[i].Add(1)
+			w.WriteHeader(http.StatusAccepted)
+		}))
+		t.Cleanup(srv.Close)
+		u, err := url.Parse(srv.URL)
+		require.NoError(t, err)
+		urls = append(urls, u)
+	}
+	c := &config.AgentConfig{
+		ContainerIDFromOriginInfo: config.NoopContainerIDFromOriginInfoFunc,
+		MaxRequestBytes:           1024,
+		MRFFailoverAPMDefault:     true,
+	}
+	// Failover is on, but the MRF endpoint is still waiting on its delegated key.
+	keys := []*config.Endpoint{{APIKey: "main"}, {HasPendingDelegatedAuth: true}}
+	proxy := httptest.NewServer(newPipelineStatsProxy(c, urls, keys, []bool{false, true}, "key:val", &statsd.NoOpClient{}))
+	t.Cleanup(proxy.Close)
+
+	resp, err := http.Post(proxy.URL, "application/msgpack", strings.NewReader("body"))
+	require.NoError(t, err)
+	resp.Body.Close()
+	assert.Equal(t, http.StatusAccepted, resp.StatusCode)
+	assert.EqualValues(t, 1, hits[0].Load())
+	assert.EqualValues(t, 0, hits[1].Load())
+}
+
+func TestPipelineStatsProxyMRFFilteredBeforeReadiness(t *testing.T) {
+	var hits [3]atomic.Int32
+	var urls []*url.URL
+	for i := range hits {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			hits[i].Add(1)
+			w.WriteHeader(http.StatusAccepted)
+		}))
+		t.Cleanup(srv.Close)
+		u, err := url.Parse(srv.URL)
+		require.NoError(t, err)
+		urls = append(urls, u)
+	}
+	c := &config.AgentConfig{
+		ContainerIDFromOriginInfo: config.NoopContainerIDFromOriginInfoFunc,
+		MaxRequestBytes:           1024,
+	}
+	// A pending key ahead of the MRF slot must not shift the MRF mask onto the wrong target.
+	keys := []*config.Endpoint{{APIKey: "main"}, {HasPendingDelegatedAuth: true}, {APIKey: "mrf"}}
+	proxy := httptest.NewServer(newPipelineStatsProxy(c, urls, keys, []bool{false, false, true}, "key:val", &statsd.NoOpClient{}))
+	t.Cleanup(proxy.Close)
+
+	resp, err := http.Post(proxy.URL, "application/msgpack", strings.NewReader("body"))
+	require.NoError(t, err)
+	resp.Body.Close()
+	assert.Equal(t, http.StatusAccepted, resp.StatusCode)
+	assert.EqualValues(t, 1, hits[0].Load())
+	assert.EqualValues(t, 0, hits[1].Load())
+	assert.EqualValues(t, 0, hits[2].Load())
+}
+
+func TestPipelineStatsEndpointCredentialSnapshot(t *testing.T) {
+	var additionalKey atomic.Value
+	additionalKey.Store("initial-additional")
+	cfg := config.New()
+	cfg.Endpoints = []*config.Endpoint{{Host: "https://main.datadoghq.com", APIKey: "initial-main"}}
+	cfg.ReadAdditionalEndpointKey = func(_, _ string, _ int) (string, bool) {
+		return additionalKey.Load().(string), true
+	}
+	cfg.Endpoints = append(cfg.Endpoints, cfg.AdditionalEndpoint("apm_config.additional_endpoints", "https://secondary.datadoghq.com", "initial-additional", 0))
+	_, endpoints, _, err := pipelineStatsEndpoints(cfg)
+	require.NoError(t, err)
+
+	cfg.UpdateAPIKey("rotated-main")
+	additionalKey.Store("rotated-additional")
+	assert.Equal(t, []string{"initial-main", "rotated-additional"}, snapshotAPIKeys(endpoints))
+
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		for i := 0; i < 1000; i++ {
+			cfg.UpdateAPIKey("rotated-main")
+		}
+	}()
+	for i := 0; i < 1000; i++ {
+		key, ready := endpoints[0].GetAPIKeyIfReady()
+		assert.True(t, ready)
+		assert.Equal(t, "initial-main", key)
+	}
+	<-done
 }
 
 func TestPipelineStatsProxyHandler(t *testing.T) {
@@ -350,6 +446,6 @@ func assertEmptyBodyFansOut(t *testing.T, newProxy func(urls []*url.URL, keys []
 func TestPipelineStatsProxyMultipleEndpointsEmptyBody(t *testing.T) {
 	assertEmptyBodyFansOut(t, func(urls []*url.URL, keys []string) http.Handler {
 		c := &config.AgentConfig{ContainerIDFromOriginInfo: config.NoopContainerIDFromOriginInfoFunc, MaxRequestBytes: 1024}
-		return newPipelineStatsProxy(c, urls, keys, nil, "key:val", &statsd.NoOpClient{})
+		return newPipelineStatsProxy(c, urls, staticAPIKeys(keys...), nil, "key:val", &statsd.NoOpClient{})
 	})
 }

@@ -27,16 +27,11 @@ const (
 )
 
 // pipelineStatsEndpoint returns the pipeline intake url and the corresponding API key.
-func pipelineStatsEndpoints(cfg *config.AgentConfig) (urls []*url.URL, apiKeys []string, mrf []bool, err error) {
+func pipelineStatsEndpoints(cfg *config.AgentConfig) (urls []*url.URL, apiKeys []*config.Endpoint, mrf []bool, err error) {
 	if e := cfg.Endpoints; len(e) == 0 || e[0].Host == "" || e[0].APIKey == "" {
 		return nil, nil, nil, errors.New("config was not properly validated")
 	}
 	for _, e := range cfg.Endpoints {
-		if e.HasPendingDelegatedAuth {
-			// A pending delegated-auth endpoint has no key yet; skip it rather than send
-			// with an empty one.
-			continue
-		}
 		urlStr := e.Host + pipelineStatsURLSuffix
 		log.Debugf("[pipeline_stats] Intake URL %s", urlStr)
 		url, err := url.Parse(urlStr)
@@ -44,7 +39,8 @@ func pipelineStatsEndpoints(cfg *config.AgentConfig) (urls []*url.URL, apiKeys [
 			return nil, nil, nil, fmt.Errorf("error parsing pipeline stats intake URL %q: %v", urlStr, err)
 		}
 		urls = append(urls, url)
-		apiKeys = append(apiKeys, e.APIKey)
+		endpoint := *e
+		apiKeys = append(apiKeys, &endpoint)
 		mrf = append(mrf, e.IsMRF)
 	}
 	return urls, apiKeys, mrf, nil
@@ -75,7 +71,7 @@ func pipelineStatsErrorHandler(err error) http.Handler {
 
 // newPipelineStatsProxy creates an http.ReverseProxy which forwards requests to the pipeline stats intake.
 // The tags will be added as a header to all proxied requests.
-func newPipelineStatsProxy(conf *config.AgentConfig, urls []*url.URL, apiKeys []string, mrf []bool, tags string, statsd statsd.ClientInterface) *httputil.ReverseProxy {
+func newPipelineStatsProxy(conf *config.AgentConfig, urls []*url.URL, apiKeys []*config.Endpoint, mrf []bool, tags string, statsd statsd.ClientInterface) *httputil.ReverseProxy {
 	log.Debug("[pipeline_stats] Creating reverse proxy")
 	cidProvider := NewContainerIDProviderFromConfig(conf)
 	rewrite := func(req *httputil.ProxyRequest) {
@@ -108,18 +104,18 @@ func newPipelineStatsProxy(conf *config.AgentConfig, urls []*url.URL, apiKeys []
 type multiDataStreamsTransport struct {
 	rt              http.RoundTripper
 	targets         []*url.URL
-	keys            []string
+	keys            []*config.Endpoint
 	mrf             []bool
 	failoverAPM     func() bool
 	maxRequestBytes int64
 }
 
-func (m *multiDataStreamsTransport) activeTargets() ([]*url.URL, []string) {
+func (m *multiDataStreamsTransport) activeTargets() ([]*url.URL, []*config.Endpoint) {
 	if !slices.Contains(m.mrf, true) || m.failoverAPM() {
 		return m.targets, m.keys
 	}
 	targets := make([]*url.URL, 0, len(m.targets))
-	keys := make([]string, 0, len(m.keys))
+	keys := make([]*config.Endpoint, 0, len(m.keys))
 	for i, u := range m.targets {
 		if !m.mrf[i] {
 			targets = append(targets, u)
@@ -130,15 +126,21 @@ func (m *multiDataStreamsTransport) activeTargets() ([]*url.URL, []string) {
 }
 
 func (m *multiDataStreamsTransport) RoundTrip(req *http.Request) (rresp *http.Response, rerr error) {
+	targets, keys := readyProxyEndpoints(m.activeTargets())
+	if len(targets) == 0 {
+		if req.Body != nil {
+			req.Body.Close()
+		}
+		return nil, errNoReadyProxyEndpoint
+	}
 	setTarget := func(r *http.Request, u *url.URL, apiKey string) {
 		r.Host = u.Host
 		r.URL = u
 		r.Header.Set("DD-API-KEY", apiKey)
 	}
-	targets, keys := m.activeTargets()
 	// Take the direct path only when a single endpoint is configured. When MRF
-	// filtering leaves one target, still go through replayableBody so the
-	// MaxRequestBytes limit does not change when failover toggles.
+	// or credential filtering leaves one target, still go through
+	// replayableBody so the MaxRequestBytes limit stays stable.
 	if len(m.targets) == 1 {
 		setTarget(req, targets[0], keys[0])
 		rresp, rerr = m.rt.RoundTrip(req)
