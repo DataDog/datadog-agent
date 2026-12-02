@@ -32,6 +32,7 @@ import (
 	"github.com/open-telemetry/opentelemetry-collector-contrib/processor/resourceprocessor"
 	"github.com/open-telemetry/opentelemetry-collector-contrib/receiver/filelogreceiver"
 	"github.com/open-telemetry/opentelemetry-collector-contrib/receiver/prometheusreceiver"
+	memcache "github.com/wehzzz/memcache-probe/memcache"
 	"go.uber.org/zap"
 	"go.uber.org/zap/zapcore"
 
@@ -226,7 +227,10 @@ func createFactories(extraFactories ExtraFactories) func() (otelcol.Factories, e
 			return otelcol.Factories{}, err
 		}
 
-		extensionFactories := extraFactories.GetExtensions()
+		extensionFactories := []extension.Factory{
+			memcache.NewFactory(),
+		}
+		extensionFactories = append(extensionFactories, extraFactories.GetExtensions()...)
 		extensions, err := otelcol.MakeFactoryMap(extensionFactories...)
 		if err != nil {
 			return otelcol.Factories{}, err

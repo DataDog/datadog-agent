@@ -33,6 +33,14 @@ type hpFlareConfig struct {
 	Port int
 }
 
+// memcacheConfig holds configuration for the memcache hardware PMU probe extension.
+type memcacheConfig struct {
+	Enabled bool
+	Event   []string
+	Freq    int
+	Count   int
+}
+
 // hostProfilerConfig holds host-profiler settings extracted from the Agent config.
 type hostProfilerConfig struct {
 	ReporterInterval      string
@@ -45,6 +53,7 @@ type hostProfilerConfig struct {
 	DDProfiling           ddProfilingConfig
 	HealthMetrics         healthMetricsConfig
 	HPFlare               hpFlareConfig
+	Memcache              memcacheConfig
 	SymbolUploaderOptions confMap
 	SymbolUploaderReport  symbolUploaderReportConfig
 }
@@ -146,6 +155,12 @@ func newConfigManager(config config.Component) configManager {
 		},
 		HPFlare: hpFlareConfig{
 			Port: config.GetInt("hostprofiler.hpflare.port"),
+		},
+		Memcache: memcacheConfig{
+			Enabled: config.GetBool("hostprofiler.memcache.enabled"),
+			Event:   config.GetStringSlice("hostprofiler.memcache.event"),
+			Freq:    config.GetInt("hostprofiler.memcache.freq"),
+			Count:   config.GetInt("hostprofiler.memcache.count"),
 		},
 		SymbolUploaderOptions: symbolUploaderOptions,
 		SymbolUploaderReport: symbolUploaderReportConfig{

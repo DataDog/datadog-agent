@@ -8531,6 +8531,28 @@ properties:
             node_type: setting
             type: integer
             default: 7778
+      memcache:
+        node_type: section
+        type: object
+        properties:
+          enabled:
+            node_type: setting
+            type: boolean
+            default: false
+          event:
+            node_type: setting
+            type: array
+            default: []
+            items:
+              type: string
+          freq:
+            node_type: setting
+            type: integer
+            default: 0
+          count:
+            node_type: setting
+            type: integer
+            default: 0
       log_file:
         node_type: setting
         type: string

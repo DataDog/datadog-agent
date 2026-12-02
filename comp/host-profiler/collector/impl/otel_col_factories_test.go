@@ -16,6 +16,7 @@ import (
 	"github.com/open-telemetry/opentelemetry-collector-contrib/receiver/filelogreceiver"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	memcache "github.com/wehzzz/memcache-probe/memcache"
 )
 
 func TestExtraFactoriesWithoutAgentCore_GetProcessors(t *testing.T) {
@@ -53,4 +54,13 @@ func TestExtraFactoriesWithoutAgentCore_GetProfilerName(t *testing.T) {
 func TestExtraFactoriesWithAgentCore_GetProfilerName(t *testing.T) {
 	extraFactories := extraFactoriesWithAgentCore{}
 	assert.Equal(t, version.BundledProfilerName, extraFactories.GetProfilerName())
+}
+
+func TestCreateFactories_RegistersMemcacheExtension(t *testing.T) {
+	extraFactories := NewExtraFactoriesWithoutAgentCore()
+	factories, err := createFactories(extraFactories)()
+	require.NoError(t, err)
+
+	_, found := factories.Extensions[memcache.NewFactory().Type()]
+	assert.True(t, found, "memcache extension should be registered")
 }

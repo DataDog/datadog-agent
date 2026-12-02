@@ -35,6 +35,7 @@ services:
       DD_SITE: ${DD_SITE:-datadoghq.com}
       DO_NOT_START_PROFILER:
       DD_HOSTPROFILER_DEBUG_EXPORTER_VERBOSITY:
+      DD_HOSTPROFILER_MEMCACHE_ENABLED:
       DD_HOSTPROFILER_ADDITIONAL_HTTP_HEADERS: ${DD_HOSTPROFILER_ADDITIONAL_HTTP_HEADERS:-${WORKSPACE_NAME:+{"x-datadog-profiling-metadata":"workspace:${WORKSPACE_NAME}"}}}
     volumes:
       - ../..:/app

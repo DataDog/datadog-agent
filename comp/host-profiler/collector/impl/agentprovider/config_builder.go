@@ -24,6 +24,7 @@ const (
 	infraAttributesName = "infraattributes"
 	hpflareName         = "hpflare"
 	ddprofilingName     = "ddprofiling"
+	memcacheName        = "memcache"
 
 	maxReportIntervalSeconds   = 24 * 60 * 60
 	maxReportMaxPathsPerReport = 100_000
@@ -65,6 +66,9 @@ func buildReceivers(conf confMap, agent configManager) []any {
 	}
 	if maxPaths := agent.hostProfilerConfig.SymbolUploaderReport.MaxPathsPerReport; maxPaths > 0 && maxPaths <= maxReportMaxPathsPerReport {
 		_ = confmaputils.Set(profiling, "symbol_uploader::report::max_paths_per_report", maxPaths)
+	}
+	if agent.hostProfilerConfig.Memcache.Enabled {
+		_ = confmaputils.Set(profiling, "probes", []any{memcacheName})
 	}
 
 	receivers["profiling"] = profiling
@@ -240,6 +244,24 @@ func buildConfig(agent configManager, p params.CollectorParams) confMap {
 		}
 		_ = confmaputils.Set(config, "extensions::"+ddprofilingName, ddprofilingConf)
 		serviceExtensions = append(serviceExtensions, ddprofilingName)
+	}
+	if agent.hostProfilerConfig.Memcache.Enabled {
+		memcacheConf := make(confMap)
+		if len(agent.hostProfilerConfig.Memcache.Event) > 0 {
+			events := make([]any, len(agent.hostProfilerConfig.Memcache.Event))
+			for i, ev := range agent.hostProfilerConfig.Memcache.Event {
+				events[i] = ev
+			}
+			_ = confmaputils.Set(memcacheConf, "event", events)
+		}
+		if agent.hostProfilerConfig.Memcache.Freq > 0 {
+			_ = confmaputils.Set(memcacheConf, "freq", agent.hostProfilerConfig.Memcache.Freq)
+		}
+		if agent.hostProfilerConfig.Memcache.Count > 0 {
+			_ = confmaputils.Set(memcacheConf, "count", agent.hostProfilerConfig.Memcache.Count)
+		}
+		_ = confmaputils.Set(config, "extensions::"+memcacheName, memcacheConf)
+		serviceExtensions = append(serviceExtensions, memcacheName)
 	}
 	_ = confmaputils.Set(config, "service::extensions", serviceExtensions)
 

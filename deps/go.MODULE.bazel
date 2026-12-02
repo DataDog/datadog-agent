@@ -374,6 +374,7 @@ use_repo(
     "com_github_vishvananda_netns",
     "com_github_vmihailenco_msgpack_v5",
     "com_github_wadey_gocovmerge",
+    "com_github_wehzzz_memcache_probe",
     "com_github_weppos_publicsuffix_go",
     "com_github_wi2l_jsondiff",
     "com_github_xeipuuv_gojsonschema",

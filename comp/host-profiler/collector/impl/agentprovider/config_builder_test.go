@@ -386,3 +386,71 @@ func TestBuildExportersAdditionalHTTPHeadersDoNotOverrideRequired(t *testing.T) 
 
 	assert.Equal(t, "test_key", headers["dd-api-key"], "required headers must not be overridden")
 }
+
+func TestBuildConfigMemcacheDisabledByDefault(t *testing.T) {
+	agent := configManager{
+		endpoints: []endpoint{{
+			site:    "datadoghq.com",
+			apiKeys: []string{"test_key"},
+		}},
+		endpointsTotalLength: 1,
+	}
+	conf := buildConfig(agent, testCollectorParams{})
+
+	extensions, ok := conf["extensions"].(confMap)
+	require.True(t, ok)
+	_, hasMemcache := extensions[memcacheName]
+	assert.False(t, hasMemcache)
+
+	service, ok := conf["service"].(confMap)
+	require.True(t, ok)
+	svcExtensions, ok := service["extensions"].([]any)
+	require.True(t, ok)
+	assert.NotContains(t, svcExtensions, memcacheName)
+
+	receivers, ok := conf["receivers"].(confMap)
+	require.True(t, ok)
+	profiling, ok := receivers["profiling"].(confMap)
+	require.True(t, ok)
+	_, hasProbes := profiling["probes"]
+	assert.False(t, hasProbes)
+}
+
+func TestBuildConfigMemcacheEnabled(t *testing.T) {
+	agent := configManager{
+		endpoints: []endpoint{{
+			site:    "datadoghq.com",
+			apiKeys: []string{"test_key"},
+		}},
+		endpointsTotalLength: 1,
+		hostProfilerConfig: hostProfilerConfig{
+			Memcache: memcacheConfig{
+				Enabled: true,
+				Event:   []string{"LLC-load-misses", "L1-dcache-load-misses"},
+				Freq:    11,
+			},
+		},
+	}
+	conf := buildConfig(agent, testCollectorParams{})
+
+	extensions, ok := conf["extensions"].(confMap)
+	require.True(t, ok)
+	memcacheConf, ok := extensions[memcacheName].(confMap)
+	require.True(t, ok)
+	assert.Equal(t, []any{"LLC-load-misses", "L1-dcache-load-misses"}, memcacheConf["event"])
+	assert.Equal(t, 11, memcacheConf["freq"])
+	_, hasCount := memcacheConf["count"]
+	assert.False(t, hasCount)
+
+	service, ok := conf["service"].(confMap)
+	require.True(t, ok)
+	svcExtensions, ok := service["extensions"].([]any)
+	require.True(t, ok)
+	assert.Contains(t, svcExtensions, memcacheName)
+
+	receivers, ok := conf["receivers"].(confMap)
+	require.True(t, ok)
+	profiling, ok := receivers["profiling"].(confMap)
+	require.True(t, ok)
+	assert.Equal(t, []any{memcacheName}, profiling["probes"])
+}
