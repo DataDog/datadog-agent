@@ -69,14 +69,13 @@ static __always_inline int read_conn_tuple_partial_from_flowi6(conn_tuple_t *t, 
     t->pid = GET_USER_MODE_PID(pid_tgid);
     t->metadata = type;
 
-    if (t->saddr_l == 0 || t->saddr_h == 0) {
-        struct in6_addr addr = fl6->saddr;
-        copy_in6_addr_from_stack(&t->saddr_h, &t->saddr_l, &addr);
-    }
-    if (t->daddr_l == 0 || t->daddr_h == 0) {
-        struct in6_addr addr = fl6->daddr;
-        copy_in6_addr_from_stack(&t->daddr_h, &t->daddr_l, &addr);
-    }
+    // fl6 holds what the kernel actually sends with. The failed socket read may
+    // have left the bound source, which a per-send override (IPV6_PKTINFO)
+    // replaced, so take everything from fl6.
+    struct in6_addr saddr = fl6->saddr;
+    copy_in6_addr_from_stack(&t->saddr_h, &t->saddr_l, &saddr);
+    struct in6_addr daddr = fl6->daddr;
+    copy_in6_addr_from_stack(&t->daddr_h, &t->daddr_l, &daddr);
 
     if (!(t->saddr_h || t->saddr_l)) {
         log_debug("ERR(fl6): src addr not set src_l:%llu,src_h:%llu", t->saddr_l, t->saddr_h);
@@ -98,12 +97,8 @@ static __always_inline int read_conn_tuple_partial_from_flowi6(conn_tuple_t *t, 
         t->metadata |= CONN_V6;
     }
 
-    if (t->sport == 0) {
-        t->sport = bpf_ntohs(fl6->fl6_sport);
-    }
-    if (t->dport == 0) {
-        t->dport = bpf_ntohs(fl6->fl6_dport);
-    }
+    t->sport = bpf_ntohs(fl6->fl6_sport);
+    t->dport = bpf_ntohs(fl6->fl6_dport);
 
     if (t->sport == 0 || t->dport == 0) {
         log_debug("ERR(fl6): src/dst port not set: src:%d, dst:%d", t->sport, t->dport);
