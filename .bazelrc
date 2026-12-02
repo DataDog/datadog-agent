@@ -96,6 +96,9 @@ common:lint --aspects=@rules_rust//rust:defs.bzl%rustfmt_aspect --output_groups=
 
 # Linux config ---------------------------------------------------------------------------------------------------------
 common:linux --strategy=sandboxed
+# Selected by tools/bazel from the host CPU. Named platforms keep output paths and action keys host-independent.
+# Only the host platform is set: it is also the default target platform, so any explicit --platforms still wins.
+common:linux_x86_64 --host_platform=//bazel/platforms:linux_x86_64
 # Third-party C/C++ code (external/): drop -Wall and default-on warnings we don't intend to fix, but keep the ones
 # that catch wrong hand-written config.h files. The host_ variants cover tools built in the exec configuration.
 common:linux --per_file_copt=external/.*@-Wno-all,-Wno-attribute-warning,-Wno-deprecated-declarations,-Wno-stringop-overflow,-Wno-attributes,-Wno-alloc-size-larger-than
@@ -152,8 +155,6 @@ build:rbe --jobs=100
 build:rbe --noremote_local_fallback
 build:rbe --noremote_upload_local_results
 build:rbe --platforms=//bazel/platforms:linux_x86_64
-build:rbe --remote_default_exec_properties=ISA=x86-64
-build:rbe --remote_default_exec_properties=OSFamily=Linux
 build:rbe --remote_download_minimal
 build:rbe --remote_executor=grpcs://buildbarn-frontend-datadog-agent.us1.ddbuild.io:443
 build:rbe --remote_timeout=900

@@ -15,6 +15,11 @@ platform(
         "@platforms//os:linux",
         "@platforms//cpu:x86_64",
     ],
+    # Part of every action key, local or remote: Linux hosts and RBE must agree on them to share cache entries.
+    exec_properties = {
+        "ISA": "x86-64",
+        "OSFamily": "Linux",
+    },
 )
 
 platform(

@@ -49,6 +49,11 @@ else
   fi
 fi
 
+# Select the named x86_64 platform so local Linux builds share action keys and remote cache entries with RBE.
+if [ "$(uname -s)" = Linux ] && [ "$(uname -m)" = x86_64 ]; then
+  extra_args+=(--config=linux_x86_64)
+fi
+
 # Local developer remote cache selection (CI selects its own endpoint above).
 if [ -z "${CI-}" ]; then
   remote_cache_select="$(dirname "$0")/../bazel/tools/remote-cache-select.sh"
