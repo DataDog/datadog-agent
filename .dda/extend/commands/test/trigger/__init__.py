@@ -39,6 +39,11 @@ CONFIRM_THRESHOLD = 50
 )
 @click.option("--list-groups", is_flag=True, help="List the groups of test-groups.yaml and exit.")
 @click.option(
+    "--changed",
+    is_flag=True,
+    help="Start the test jobs that would run automatically for the paths the PR changes, per the GitLab rules.",
+)
+@click.option(
     "--pr", "pr_reference", help="Pull request: number, owner/repo#N or URL. Default: the current branch's PR."
 )
 @click.option("--repo", help="owner/repo of the pull request, when --pr is a bare number outside a checkout.")
@@ -61,6 +66,7 @@ def cmd(
     teams: tuple[str, ...],
     groups: tuple[str, ...],
     list_groups: bool,
+    changed: bool,
     pr_reference: str | None,
     repo: str | None,
     dry_run: bool,
@@ -121,8 +127,8 @@ def cmd(
     if list_groups:
         _list_groups(app, as_json)
         return
-    if not (jobs or teams or groups):
-        fail("Nothing selected: pass at least one --job, --team or --group.", ExitCode.USAGE)
+    if not (jobs or teams or groups or changed):
+        fail("Nothing selected: pass --job, --team, --group or --changed.", ExitCode.USAGE)
 
     try:
         pr = resolve_pull_request(pr_reference, repo)
@@ -163,6 +169,15 @@ def cmd(
             selectors += [group_selector(group, parsed, config) for group in groups]
     except SelectionError as e:
         fail(str(e), ExitCode.USAGE)
+    if changed:
+        changed_selection = _changed_selector(app, root, ref, pr, config)
+        if changed_selection.jobs:
+            selectors.append(changed_selection)
+        elif not selectors:
+            app.display_info("Nothing to start: no test job would run automatically for these changes.")
+            if as_json:
+                app.output(json.dumps({"selected": [], "started": [], "exit_code": 0}, indent=2), markup=False)
+            return
 
     client = DdciClient()
 
@@ -336,3 +351,35 @@ def _actor() -> str:
     except ImportError:  # dda older than its actor detection
         return "unknown"
     return detect_actor(detect_medium())
+
+
+def _changed_selector(app: Application, root, ref: str | None, pr, config):
+    """`--changed`: the test jobs the PR's changes would run, evaluating the GitLab rules locally."""
+    from ci_trigger.changes import ChangesError, changed_files, commit_message, remote_ref
+    from ci_trigger.plan import ExitCode
+    from ci_trigger.rules import Context, RulesError
+    from ci_trigger.selection import changed_selector, pr_pipeline_variables
+
+    if ref is None:
+        app.abort("--changed needs the PR's head commit locally; fetch it and re-run.", code=ExitCode.USAGE)
+    try:
+        with app.status(f"Evaluating the GitLab rules for the changes of {pr.head_ref} against {pr.base_ref}"):
+            base = remote_ref(root, pr.base_ref)
+            refs = {}
+
+            def files(compare_to: str | None) -> list[str]:
+                # Without `compare_to`, GitLab diffs against the branch's previous push; the PR's own changes
+                # are what `--changed` is about.
+                target = base if compare_to is None else refs.setdefault(compare_to, remote_ref(root, compare_to))
+                return changed_files(root, ref, target)
+
+            variables = pr_pipeline_variables(
+                branch=pr.head_ref, base_branch=pr.base_ref, commit_message=commit_message(root, ref)
+            )
+            selector, unsupported = changed_selector(config, Context(variables=variables, changed_files=files))
+    except (ChangesError, RulesError) as e:
+        app.abort(f"--changed: {e}", code=ExitCode.USAGE)
+    for message in unsupported:
+        app.display_warning(f"--changed: selected because its rules can't be evaluated locally: {message}")
+    app.display_info(f"--changed: {len(selector.jobs)} test job(s) would run for the changes of this PR.")
+    return selector

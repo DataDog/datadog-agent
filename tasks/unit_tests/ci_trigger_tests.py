@@ -1,6 +1,7 @@
 import json
 import subprocess
 import sys
+import tempfile
 import threading
 import unittest
 from http.server import BaseHTTPRequestHandler, HTTPServer
@@ -12,6 +13,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / ".dda" / "extend" /
 
 from ci_trigger import comment as summary_comment  # noqa: E402
 from ci_trigger import pr as pr_module  # noqa: E402
+from ci_trigger.changes import changed_files  # noqa: E402
 from ci_trigger.ddci import (  # noqa: E402
     DdciClient,
     DdciRequest,
@@ -38,11 +40,13 @@ from ci_trigger.rules import (  # noqa: E402
     evaluate_rules,
     path_matches,
 )
-from ci_trigger.selection import (  # noqa: E402
+from ci_trigger.selection import (  # noqa: E402  # noqa: E402
     GROUPS_PATH,
     Groups,
     SelectionError,
+    changed_selector,
     group_selector,
+    pr_pipeline_variables,
     select_test_jobs,
     team_selector,
 )
@@ -1224,6 +1228,95 @@ class TestPipeline(unittest.TestCase):
         )
         created = [name for name in config.job_names if pipeline.job(name).created]
         self.assertGreater(len(created), 100)
+
+
+CHANGED_PIPELINE = {
+    ".gitlab-ci.yml": """
+variables:
+  COMPARE_TO_BRANCH: main
+  DISABLE_PRE_MERGE_TESTS_AGENT: "true"
+.on_process:
+  - if: $DISABLE_PRE_MERGE_TESTS_AGENT == "true"
+    when: manual
+  - changes:
+      paths: [pkg/process/**/*]
+      compare_to: $COMPARE_TO_BRANCH
+  - when: manual
+new-e2e-process:
+  stage: e2e
+  rules: !reference [.on_process]
+new-e2e-other:
+  stage: e2e
+  rules:
+    - changes:
+        paths: [pkg/other/**/*]
+        compare_to: main
+    - when: manual
+new-e2e-odd:
+  stage: e2e
+  rules:
+    - exists: [Dockerfile]
+build:
+  stage: build
+  script: [true]
+""",
+}
+
+
+class TestChanged(unittest.TestCase):
+    config = load_config(CHANGED_PIPELINE)
+
+    def select(self, changed):
+        variables = pr_pipeline_variables(branch="someone/feature", base_branch="main", commit_message="m")
+        context = Context(variables=variables, changed_files=lambda compare_to: changed)
+        return changed_selector(self.config, context)
+
+    def test_selects_test_jobs_the_changes_run_with_pre_merge_tests_enabled(self):
+        selector, unsupported = self.select(["pkg/process/util/util.go"])
+        # `new-e2e-odd` uses `exists`, which is not supported: selected, and reported
+        self.assertEqual(selector.jobs, {"new-e2e-process", "new-e2e-odd"})
+        self.assertEqual(str(selector), "--changed")
+        self.assertEqual(len(unsupported), 1)
+        self.assertIn("new-e2e-odd", unsupported[0])
+
+    def test_no_change_selects_nothing_but_unsupported_jobs(self):
+        selector, _ = self.select(["README.md"])
+        self.assertEqual(selector.jobs, {"new-e2e-odd"})
+
+    def test_pr_variables(self):
+        variables = pr_pipeline_variables(branch="b", base_branch="other", commit_message="m")
+        self.assertEqual(variables["DISABLE_PRE_MERGE_TESTS_AGENT"], "false")
+        self.assertEqual(variables["GIT_BASE_BRANCH"], "other")
+        self.assertEqual(variables["CI_PIPELINE_SOURCE"], "push")
+
+
+class TestChangedFiles(unittest.TestCase):
+    def test_diff_from_the_merge_base(self):
+        """Commits on the base branch after the PR branched off are not the PR's changes."""
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+
+            def git(*args):
+                return subprocess.run(
+                    ["git", "-c", "user.name=t", "-c", "user.email=t@t", *args],
+                    cwd=root,
+                    capture_output=True,
+                    text=True,
+                    check=True,
+                ).stdout.strip()
+
+            def commit(name, message):
+                (root / name).write_text(name)
+                git("add", ".")
+                git("commit", "-q", "-m", message)
+
+            git("init", "-q", "-b", "main")
+            commit("a.txt", "base")
+            git("checkout", "-q", "-b", "feature")
+            commit("pr.txt", "pr")
+            git("checkout", "-q", "main")
+            commit("main-only.txt", "main moves on")
+            self.assertEqual(changed_files(root, git("rev-parse", "feature"), "main"), ["pr.txt"])
 
 
 if __name__ == "__main__":
