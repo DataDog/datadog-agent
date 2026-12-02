@@ -193,6 +193,25 @@ func (e *statusEvents) hold(k statusKey, status *deploymentEvent, history []*dep
 	delete(e.unsent, k)
 }
 
+// update gives k's unchanged live status the policy and containers the pass
+// sees, and sends it at once when its containers changed.
+func (e *statusEvents) update(k statusKey, ref policyRef, containers []string, now time.Time) {
+	status, ok := e.deployments[k]
+	if !ok || status.restored {
+		return
+	}
+	status.policyRef = ref
+	if containers == nil {
+		containers = []string{}
+	}
+	if slices.Equal(status.Containers, containers) {
+		return
+	}
+	status.Containers = containers
+	e.fresh[k] = true
+	e.sendKey(k, now)
+}
+
 // refresh points k's held events at ref, the policy as the pass reads it.
 func (e *statusEvents) refresh(k statusKey, ref policyRef) {
 	for _, event := range append(slices.Clone(e.history[k]), e.deployments[k]) {

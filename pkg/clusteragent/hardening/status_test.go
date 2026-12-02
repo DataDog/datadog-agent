@@ -781,3 +781,70 @@ func TestRestoredStatusesFollowThePolicyVersion(t *testing.T) {
 	assert.Equal(t, float64(8), deployments[0]["policy_version"])
 	assert.Equal(t, rolledBackAt.Format(time.RFC3339), deployments[0]["since"])
 }
+
+func TestAnUnchangedStatusFollowsThePolicyVersionAndItsContainers(t *testing.T) {
+	d := marked(testDeployment("web"))
+	rs := replicaSet(d, d.Spec.Template, 2)
+	h := newHarness(t, d, rs, hardenedPod(rs, corev1.ContainerStatus{}))
+	f := withEvents(h)
+	setRCVersion(t, h.store, 1, testPolicy(StateEnforce, testAddedAt), testExceptions(""))
+	h.reconcile()
+	setRCVersion(t, h.store, 2, testPolicy(StateEnforce, testAddedAt), testExceptions(""))
+	h.reconcile()
+
+	f.events = nil
+	h.at(testAddedAt.Add(25 * time.Hour))
+	h.reconcile()
+	deployments := f.ofType(eventTypeDeployment)
+	require.Len(t, deployments, 1)
+	assert.Equal(t, "applied", deployments[0]["status"])
+	assert.Equal(t, float64(2), deployments[0]["policy_version"])
+
+	f.events = nil
+	h.c.reportContainers("hp-caps", d, []string{"app", "sidecar"}, "applied", "")
+	deployments = f.ofType(eventTypeDeployment)
+	require.Len(t, deployments, 1, "the containers changed")
+	assert.Equal(t, []any{"app", "sidecar"}, deployments[0]["containers"])
+}
+
+func TestARecreatedDeploymentIsNotHiddenByItsPredecessorsRollback(t *testing.T) {
+	old := testDeployment("web")
+	h := newHarness(t, old)
+	h.c.syncWait = time.Hour
+	f := withEvents(h)
+	setRC(t, h.store, testPolicy(StateEnforce, testAddedAt), testExceptions(""))
+	h.c.snapshotPolicies()
+	h.c.reportContainers("hp-caps", old, []string{"app"}, "rolled_back", "the rollout stalled")
+
+	require.NoError(t, h.client.AppsV1().Deployments("shop").Delete(context.Background(), "web", metav1.DeleteOptions{}))
+	recreated := testDeployment("web")
+	recreated.UID = "uid-web-2"
+	_, err := h.client.AppsV1().Deployments("shop").Create(context.Background(), recreated, metav1.CreateOptions{})
+	require.NoError(t, err)
+	h.reconcile()
+
+	clusters := f.ofType(eventTypeCluster)
+	require.Len(t, clusters, 1)
+	assert.Equal(t, float64(1), clusters[0]["left_to_harden"])
+}
+
+func TestReadinessReportsAnInconclusiveReviewAsAnError(t *testing.T) {
+	h := newHarness(t)
+	h.client.PrependReactor("create", "selfsubjectaccessreviews", func(a k8stesting.Action) (bool, runtime.Object, error) {
+		review := a.(k8stesting.CreateAction).GetObject().(*authorizationv1.SelfSubjectAccessReview)
+		if attrs := review.Spec.ResourceAttributes; attrs.Verb == "watch" && attrs.Resource == "pods" {
+			review.Status.EvaluationError = "the webhook authorizer is unavailable"
+		} else {
+			review.Status.Allowed = true
+		}
+		return true, review, nil
+	})
+	f := withEvents(h)
+	h.c.readinessTick(context.Background(), time.Time{})
+
+	readiness := f.ofType(eventTypeReadiness)
+	require.Len(t, readiness, 1)
+	permissions := readiness[0]["permissions"].([]any)
+	assert.Equal(t, map[string]any{"group": "", "resource": "pods", "verb": "watch", "allowed": false, "error": "the webhook authorizer is unavailable"},
+		permissions[len(permissions)-1])
+}

@@ -35,11 +35,12 @@ func (c *Controller) reportContainers(policy string, d *appsv1.Deployment, conta
 	if e, ok := c.events.deployments[k]; ok && e.DeploymentUID != d.UID {
 		c.forget(k)
 	}
+	ref, now := c.refFor(policy), c.now()
 	if !c.record(k, status, reason) {
+		c.events.update(k, ref, containers, now)
 		return
 	}
-	now := c.now()
-	c.events.put(k, c.newDeploymentEvent(c.refFor(policy), d, containers, status, reason, now), now)
+	c.events.put(k, c.newDeploymentEvent(ref, d, containers, status, reason, now), now)
 }
 
 // setPaused reports the cluster paused for p, or resumed once reason is empty.

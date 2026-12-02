@@ -171,7 +171,7 @@ func (c *Controller) clusterEvent(p *Policy, now time.Time) *clusterEvent {
 // show yet. A restored status comes from that copy, which targets reads.
 func (c *Controller) withoutNewlyExcluded(p *Policy, d *appsv1.Deployment, containers []string) []string {
 	e, ok := c.events.deployments[statusKey{p.ID, key(d)}]
-	if !ok || e.restored || (e.Status != ReasonRolledBack && e.Status != ReasonRemoved) {
+	if !ok || e.restored || e.DeploymentUID != d.UID || (e.Status != ReasonRolledBack && e.Status != ReasonRemoved) {
 		return containers
 	}
 	if len(e.Containers) == 0 {

@@ -97,9 +97,13 @@ func (c *Controller) permissions(ctx context.Context) []permission {
 		}
 		p := permission{Group: attrs.Group, Resource: attrs.Resource, Verb: attrs.Verb}
 		res, err := c.client.AuthorizationV1().SelfSubjectAccessReviews().Create(ctx, review, metav1.CreateOptions{})
-		if err != nil {
+		switch {
+		case err != nil:
 			p.Error = err.Error()
-		} else {
+		case !res.Status.Allowed && res.Status.EvaluationError != "":
+			// The authorizer could not decide, which is not a denial.
+			p.Error = res.Status.EvaluationError
+		default:
 			p.Allowed = res.Status.Allowed
 		}
 		out = append(out, p)
