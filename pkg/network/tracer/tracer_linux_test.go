@@ -2560,9 +2560,11 @@ func (s *TracerSuite) TestPreexistingConnectionDirection() {
 	// (e.g. Ubuntu 26.04's 7.0, built with PREEMPT_LAZY) a task can be preempted inside
 	// fexit/tcp_sendmsg, and another task that sends on that CPU then goes uncounted. Any TCP traffic
 	// on the host can do this, and this test counts the bytes of a single send. (kprobe programs can
-	// miss too, but the kernel counts their misses only from 6.7.) When an attempt fails only on byte
-	// counts and the tracer's programs recorded misses, retry with a new connection and tracer. A miss
-	// can't change a connection's direction, ports or PID, so any other failure fails the test.
+	// miss too, but the kernel counts their misses only from 6.7.) A skipped program can only lose
+	// bytes. So when an attempt fails only because a byte count is short, and the tracer's TCP byte
+	// counting programs recorded misses during that attempt, retry with a new connection and tracer.
+	// A miss can't change a connection's direction, ports or PID, or add bytes, so any other failure
+	// fails the test.
 	const attempts = 3
 	for attempt := 1; ; attempt++ {
 		failures := &failureRecorder{}
@@ -2570,11 +2572,11 @@ func (s *TracerSuite) TestPreexistingConnectionDirection() {
 		if ok {
 			return
 		}
-		if misses == 0 || !failures.onlyByteCounts() || attempt == attempts {
-			t.Errorf("attempt %d/%d failed, with %d tracer program recursion misses:\n%s", attempt, attempts, misses, strings.Join(failures.errors, "\n"))
+		if len(misses) == 0 || !failures.onlyByteCountShortfalls() || attempt == attempts {
+			t.Errorf("attempt %d/%d failed, with byte counting program recursion misses during the attempt: %s\n%s", attempt, attempts, formatMisses(misses), strings.Join(failures.errors, "\n"))
 			t.FailNow()
 		}
-		t.Logf("attempt %d/%d failed, retrying: tracer programs recorded %d recursion misses, which can lose an update:\n%s", attempt, attempts, misses, strings.Join(failures.errors, "\n"))
+		t.Logf("attempt %d/%d failed, retrying: byte counting programs recorded recursion misses during the attempt, which can lose bytes: %s\n%s", attempt, attempts, formatMisses(misses), strings.Join(failures.errors, "\n"))
 	}
 }
 
@@ -2587,16 +2589,32 @@ func (f *failureRecorder) Errorf(format string, args ...interface{}) {
 	f.errors = append(f.errors, fmt.Sprintf(format, args...))
 }
 
-// byteCountMismatch is the message of the byte count checks in testPreexistingConnectionDirection.
-const byteCountMismatch = "byte count mismatch"
+// byteCountShortfall and byteCountSurplus tag the failures of assertByteCount.
+const (
+	byteCountShortfall = "byte count shortfall"
+	byteCountSurplus   = "byte count surplus"
+)
 
-// onlyByteCounts returns whether the recorded failures are all byte count checks, apart from the
-// EventuallyWithT timeout that reports them.
-func (f *failureRecorder) onlyByteCounts() bool {
+// assertByteCount checks that actual is within delta of expected, and tags a failure with whether
+// fewer or more bytes than expected were counted.
+func assertByteCount(collect *assert.CollectT, name string, expected, actual, delta int) {
+	if actual >= expected-delta && actual <= expected+delta {
+		return
+	}
+	tag := byteCountSurplus
+	if actual < expected {
+		tag = byteCountShortfall
+	}
+	collect.Errorf("%s: %s: expected %d (+/- %d), got %d", tag, name, expected, delta, actual)
+}
+
+// onlyByteCountShortfalls returns whether the recorded failures are all byte counts that are lower
+// than expected, apart from the EventuallyWithT timeout that reports them.
+func (f *failureRecorder) onlyByteCountShortfalls() bool {
 	found := false
 	for _, e := range f.errors {
 		switch {
-		case strings.Contains(e, byteCountMismatch):
+		case strings.Contains(e, byteCountShortfall):
 			found = true
 		case !strings.Contains(e, "Condition never satisfied"):
 			return false
@@ -2606,9 +2624,9 @@ func (f *failureRecorder) onlyByteCounts() bool {
 }
 
 // testPreexistingConnectionDirection runs one attempt of TestPreexistingConnectionDirection, reporting
-// the connection checks to check. It returns whether they passed, and the recursion misses of the
-// tracer it started.
-func testPreexistingConnectionDirection(t *testing.T, check assert.TestingT) (misses uint64, ok bool) {
+// the connection checks to check. It returns whether they passed, and the recursion misses that the
+// byte counting programs of the tracer it started recorded during the attempt, by program name.
+func testPreexistingConnectionDirection(t *testing.T, check assert.TestingT) (misses map[string]uint64, ok bool) {
 	// Start the client and server before we enable the system probe to test that the tracer picks
 	// up the pre-existing connection
 	server := tracertestutil.NewTCPServer(func(c net.Conn) {
@@ -2638,6 +2656,7 @@ func testPreexistingConnectionDirection(t *testing.T, check assert.TestingT) (mi
 	lastProgID := lastProgramID()
 	tr, stopTracer := setupStoppableTracer(t, testConfig())
 	defer stopTracer()
+	missesBefore := byteCountRecursionMisses(t, lastProgID)
 	// Write more data so that the tracer will notice the connection
 	_, err = c.Write(genPayload(clientMessageSize))
 	require.NoError(t, err)
@@ -2676,8 +2695,8 @@ func testPreexistingConnectionDirection(t *testing.T, check assert.TestingT) (mi
 		// skip byte counts in ebpfless: for ebpfless pre-existing connections,
 		// byte counts will miss the first couple packets while in connStatAttempted.
 		if !tr.config.EnableEbpfless {
-			assert.Equal(collect, clientMessageSize, int(m.SentBytes), byteCountMismatch)
-			assert.InDelta(collect, serverMessageSize, int(m.RecvBytes), 1, byteCountMismatch)
+			assertByteCount(collect, "outgoing SentBytes", clientMessageSize, int(m.SentBytes), 0)
+			assertByteCount(collect, "outgoing RecvBytes", serverMessageSize, int(m.RecvBytes), 1)
 
 			assert.Equal(collect, os.Getpid(), int(outgoing.Pid))
 		}
@@ -2689,8 +2708,8 @@ func testPreexistingConnectionDirection(t *testing.T, check assert.TestingT) (mi
 		// skip byte counts in ebpfless: for ebpfless pre-existing connections,
 		// byte counts will miss the first couple packets while in connStatAttempted.
 		if !tr.config.EnableEbpfless {
-			assert.InDelta(collect, clientMessageSize, int(m.RecvBytes), 1, byteCountMismatch)
-			assert.Equal(collect, serverMessageSize, int(m.SentBytes), byteCountMismatch)
+			assertByteCount(collect, "incoming RecvBytes", clientMessageSize, int(m.RecvBytes), 1)
+			assertByteCount(collect, "incoming SentBytes", serverMessageSize, int(m.SentBytes), 0)
 
 			assert.Equal(collect, os.Getpid(), int(incoming.Pid))
 		}
@@ -2702,7 +2721,25 @@ func testPreexistingConnectionDirection(t *testing.T, check assert.TestingT) (mi
 	done = true
 	checkMu.Unlock()
 
-	return npmTracerRecursionMisses(t, lastProgID), ok
+	misses = make(map[string]uint64)
+	for name, after := range byteCountRecursionMisses(t, lastProgID) {
+		if after > missesBefore[name] {
+			misses[name] = after - missesBefore[name]
+		}
+	}
+	return misses, ok
+}
+
+// formatMisses formats recursion misses by program name.
+func formatMisses(misses map[string]uint64) string {
+	if len(misses) == 0 {
+		return "none"
+	}
+	var parts []string
+	for _, name := range slices.Sorted(maps.Keys(misses)) {
+		parts = append(parts, fmt.Sprintf("%s=%d", name, misses[name]))
+	}
+	return strings.Join(parts, ", ")
 }
 
 // lastProgramID returns the highest ID of the eBPF programs loaded now. Program IDs only increase,
@@ -2719,11 +2756,32 @@ func lastProgramID() ebpf.ProgramID {
 	}
 }
 
-// npmTracerRecursionMisses returns the recursion misses of the network tracer programs that have an ID
-// above after and are still loaded. It returns 0 when the kernel can't list programs (before 4.13) or
-// doesn't count the misses of those programs (before 5.12 for fentry, 6.7 for kprobes).
-func npmTracerRecursionMisses(t *testing.T, after ebpf.ProgramID) uint64 {
-	var misses uint64
+// byteCountPrograms are the network tracer programs that count the bytes of TCP sends and receives:
+// the fexit programs of the fentry tracer, and the kprobe and kretprobe pairs of the kprobe tracer.
+var byteCountPrograms = map[string]struct{}{
+	"tcp_sendmsg_exit":               {},
+	"tcp_sendpage_exit":              {},
+	"tcp_recvmsg_exit":               {},
+	"tcp_recvmsg_exit_no_addr_len":   {},
+	"tcp_recvmsg_exit_pre_5_19_0":    {},
+	"tcp_read_sock_exit":             {},
+	string(probes.TCPSendMsg):        {},
+	string(probes.TCPSendMsgReturn):  {},
+	string(probes.TCPSendPage):       {},
+	string(probes.TCPSendPageReturn): {},
+	string(probes.TCPRecvMsg):        {},
+	string(probes.TCPRecvMsgPre5190): {},
+	string(probes.TCPRecvMsgReturn):  {},
+	string(probes.TCPReadSock):       {},
+	string(probes.TCPReadSockReturn): {},
+}
+
+// byteCountRecursionMisses returns the recursion misses of the network tracer's byteCountPrograms that
+// have an ID above after and are still loaded, by program name. It returns no misses when the kernel
+// can't list programs (before 4.13) or doesn't count the misses of those programs (before 5.12 for
+// fentry, 6.7 for kprobes).
+func byteCountRecursionMisses(t *testing.T, after ebpf.ProgramID) map[string]uint64 {
+	misses := make(map[string]uint64)
 	id := after
 	for {
 		var err error
@@ -2738,6 +2796,10 @@ func npmTracerRecursionMisses(t *testing.T, after ebpf.ProgramID) uint64 {
 		if module, err := ddebpf.GetModuleFromProgID(uint32(id)); err != nil || module != "npm_tracer" {
 			continue
 		}
+		name, err := ddebpf.GetProgNameFromProgID(uint32(id))
+		if _, ok := byteCountPrograms[name]; err != nil || !ok {
+			continue
+		}
 		prog, err := ebpf.NewProgramFromID(id)
 		if err != nil {
 			continue // unloaded since
@@ -2748,7 +2810,7 @@ func npmTracerRecursionMisses(t *testing.T, after ebpf.ProgramID) uint64 {
 			t.Logf("can't get the stats of eBPF program %d: %s", id, err)
 			continue
 		}
-		misses += stats.RecursionMisses
+		misses[name] += stats.RecursionMisses
 	}
 }
 
