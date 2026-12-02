@@ -745,8 +745,15 @@ type activeGaugeKey struct {
 	severity  string // IssueSeverity enum name
 }
 
+// gaugeKeyOf returns the series of an issue. Records without a saved severity (written before
+// severity was persisted, or restored from the Agent Health API) count as ISSUE_SEVERITY_UNSPECIFIED,
+// like issues reported without one, so that both share one series.
 func gaugeKeyOf(p *PersistedIssue) activeGaugeKey {
-	return activeGaugeKey{issueType: p.ProtoIssueType, severity: p.Severity}
+	severity := p.Severity
+	if severity == "" {
+		severity = healthplatform.IssueSeverity_ISSUE_SEVERITY_UNSPECIFIED.String()
+	}
+	return activeGaugeKey{issueType: p.ProtoIssueType, severity: severity}
 }
 
 // setActiveGauge counts persisted active instances by proto type and severity while issuesMux is held.
@@ -757,15 +764,7 @@ func (h *healthPlatformImpl) setActiveGauge(key activeGaugeKey) {
 			count++
 		}
 	}
-	h.metrics.activeIssues.Set(float64(count), metricIssueType(key.issueType), metricSeverity(key.severity))
-}
-
-// metricSeverity tags records restored from state written before severity was persisted.
-func metricSeverity(severity string) string {
-	if severity == "" {
-		return "unknown"
-	}
-	return severity
+	h.metrics.activeIssues.Set(float64(count), metricIssueType(key.issueType), key.severity)
 }
 
 // metricIssueType keeps telemetry tags non-empty for issues reported without a proto IssueType.

@@ -84,7 +84,7 @@ The `checks` COAT profile collects four metrics every 900 seconds:
 
 Use proto `IssueType` (`PersistedIssue.ProtoIssueType`) for these tags; `issuesByName` and the legacy `PersistedIssue.IssueType` hold display names. Leave `issues_detected{issue_type,severity}` unchanged: it counts every report with the legacy tags. Restoring resolved tombstones emits no resolve metrics. Shutdown does not call `ResolveAllIssues`; check callers before adding lifecycle uses that could count restarts as recoveries. COAT drops zero-valued metrics.
 
-Count active instances from persisted state by proto type, excluding records without a display name as restoration does. Empty proto types from older state or unregistered issues share one series, as do records restored from state written before severity was persisted or from the Agent Health API, which returns no severity (`severity:unknown`); refresh the previous labels when re-reporting changes the proto type or severity so their gauge cannot remain stale.
+Count active instances from persisted state by proto type, excluding records without a display name as restoration does. Empty proto types from older state or unregistered issues share one series, and records restored without a severity (from state written before severity was persisted, or from the Agent Health API, which returns none) count as `ISSUE_SEVERITY_UNSPECIFIED`, in the same series as issues reported without one; refresh the previous labels when re-reporting changes the proto type or severity so their gauge cannot remain stale.
 
 ## Module file layout
 

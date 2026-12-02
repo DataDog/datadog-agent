@@ -765,28 +765,29 @@ func TestActiveGaugeTracksProtoTypeChanges(t *testing.T) {
 		},
 	}))
 	unspecified := healthplatformpayload.IssueSeverity_ISSUE_SEVERITY_UNSPECIFIED.String()
-	legacy := h.metrics.activeIssues.WithValues("unknown", "unknown")
-	assert.Equal(t, 2.0, legacy.Get())
+	// Restored records without a severity share a series with issues reported without one.
+	unknown := h.metrics.activeIssues.WithValues("unknown", unspecified)
+	assert.Equal(t, 2.0, unknown.Get())
 
 	require.NoError(t, h.ReportIssue(&healthplatformpayload.Issue{Id: "test:1", IssueName: "Test Issue", IssueType: "test_issue"}))
 	flush(t, h)
-	assert.Equal(t, 1.0, legacy.Get())
+	assert.Equal(t, 1.0, unknown.Get())
 	assert.Equal(t, 1.0, h.metrics.activeIssues.WithValues("test_issue", unspecified).Get())
 	require.NoError(t, h.ReportIssue(&healthplatformpayload.Issue{Id: "test:1", IssueName: "Changed Issue", IssueType: "changed_issue"}))
 	flush(t, h)
 	assert.Zero(t, h.metrics.activeIssues.WithValues("test_issue", unspecified).Get())
 	assert.Equal(t, 1.0, h.metrics.activeIssues.WithValues("changed_issue", unspecified).Get())
 
+	// The restored other:1 and the reported unknown:1 are counted together.
 	require.NoError(t, h.ReportIssue(&healthplatformpayload.Issue{Id: "unknown:1", IssueName: "Unknown Issue"}))
 	flush(t, h)
-	assert.Equal(t, 1.0, legacy.Get())
-	assert.Equal(t, 1.0, h.metrics.activeIssues.WithValues("unknown", unspecified).Get())
+	assert.Equal(t, 2.0, unknown.Get())
 	h.ResolveIssue("other:1")
 	flush(t, h)
-	assert.Zero(t, legacy.Get())
+	assert.Equal(t, 1.0, unknown.Get())
 	h.ResolveAllIssues()
 	flush(t, h)
-	assert.Zero(t, h.metrics.activeIssues.WithValues("unknown", unspecified).Get())
+	assert.Zero(t, unknown.Get())
 	assert.Zero(t, h.metrics.activeIssues.WithValues("changed_issue", unspecified).Get())
 }
 
