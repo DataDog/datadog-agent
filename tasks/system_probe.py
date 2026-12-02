@@ -21,7 +21,7 @@ from invoke.tasks import task
 from tasks.bazel import bazel_build_with_bindir
 from tasks.build_tags import UNIT_TEST_TAGS, get_default_build_tags
 from tasks.flavor import FipsBackend
-from tasks.libs.build.bazel import bazel
+from tasks.libs.build.bazel import bazel, build_binary_with_bazel
 from tasks.libs.build.ninja import NinjaWriter
 from tasks.libs.common.color import color_message
 from tasks.libs.common.go import go_build
@@ -40,6 +40,8 @@ from tasks.schema.generate import schema_codegen
 BIN_DIR = os.path.join(".", "bin", "system-probe")
 BIN_PATH = os.path.join(BIN_DIR, bin_name("system-probe"))
 
+BAZEL_TARGET = "//cmd/system-probe:system-probe"
+
 BPF_TAG = "bpf"
 BUNDLE_TAG = "ebpf_bindata"
 NPM_TAG = "npm"
@@ -52,7 +54,7 @@ TEST_PACKAGES_LIST = [
     "./pkg/discovery/module/...",
     "./pkg/process/monitor/...",
     "./pkg/dyninst/...",
-    "./pkg/gpu/...",
+    "./pkg/gpu/probe",
     "./pkg/logs/launchers/file/",
     "./pkg/privileged-logs/test/...",
     "./pkg/system-probe/config/...",
@@ -178,6 +180,7 @@ def build(
     static=False,
     fips_backend=FipsBackend.none,
     glibc=True,
+    enable_bazel=False,
 ):
     """
     Build the system-probe
@@ -196,6 +199,7 @@ def build(
         static=static,
         fips_backend=fips_backend,
         glibc=glibc,
+        enable_bazel=enable_bazel,
     )
 
 
@@ -223,8 +227,32 @@ def build_sysprobe_binary(
     fips_backend=FipsBackend.none,
     static=False,
     glibc=True,
+    enable_bazel=False,
 ) -> None:
     arch_obj = Arch.from_str(arch)
+
+    if enable_bazel:
+        if race:
+            raise NotImplementedError("--enable-bazel does not support --race.")
+        if bundle_ebpf:
+            raise NotImplementedError("--enable-bazel does not support --bundle-ebpf.")
+        if strip_binary:
+            raise NotImplementedError("--enable-bazel does not support --strip-binary.")
+        if static:
+            raise NotImplementedError("--enable-bazel does not support --static.")
+        if not glibc:
+            raise NotImplementedError("--enable-bazel does not support --no-glibc.")
+        if arch_obj.is_cross_compiling():
+            raise NotImplementedError("--enable-bazel does not support cross-compilation.")
+        if is_windows:
+            raise NotImplementedError("--enable-bazel does not support Windows yet (no PDB output).")
+
+        bazel_args = [f"--//:install_dir={install_path}"] if install_path else []
+        # abspath so a bare filename (e.g. --binary=system-probe) has a directory to create.
+        build_binary_with_bazel(
+            BAZEL_TARGET, args=bazel_args, bin_path=os.path.abspath(binary), fips_backend=fips_backend
+        )
+        return
 
     ldflags, gcflags, env = get_build_flags(
         ctx,
@@ -741,11 +769,12 @@ _BAZEL_RUNTIME_GEN_TARGETS = [
 ]
 
 
-def ebpf_bazel_flags(arch: Arch) -> list[str]:
-    """Return extra Bazel flags needed for eBPF cross-compilation."""
-    if arch.is_cross_compiling():
-        return [f"--//bazel/rules/ebpf:target_arch={arch.gcc_arch}"]
-    return []
+def ebpf_install_target(target: str, arch: Arch) -> str:
+    """Return the install target that stages objects for `arch`.
+
+    `--platforms` would build the installer for `arch` too, and it could not run here.
+    """
+    return f"{target}_{arch.bazel_cpu}" if arch.is_cross_compiling() else target
 
 
 def _bazel_install(
@@ -784,13 +813,13 @@ def bazel_build_ebpf(
     With debug, the <name>-debug.o variants are built and installed as well.
     """
     install_targets = [install_target, _EBPF_DEBUG_INSTALL_TARGET] if debug else [install_target]
+    install_targets = [ebpf_install_target(target, arch) for target in install_targets]
     targets = [*install_targets, *extra_targets]
     if verify:
         targets.append("//pkg/ebpf:verify_generated_files")
-    extra_flags = ebpf_bazel_flags(arch)
-    bazel("test" if verify else "build", *extra_flags, *targets, fips_backend=fips_backend)
+    bazel("test" if verify else "build", *targets, fips_backend=fips_backend)
     for target in install_targets:
-        _bazel_install(ctx, target, os.getcwd(), *extra_flags, fips_backend=fips_backend)
+        _bazel_install(ctx, target, os.getcwd(), fips_backend=fips_backend)
 
 
 # Paths under bazel-bin -> repo-relative destinations (also removed by clean_object_files).
@@ -864,7 +893,6 @@ def build_object_files(
     build_dir = get_ebpf_build_dir(arch_obj)
     runtime_dir = get_ebpf_runtime_dir()
 
-    arch_flags = ebpf_bazel_flags(arch_obj)
     stale_debug = [] if debug or is_windows else _staged_debug_objects()
 
     if not is_windows:
@@ -893,13 +921,12 @@ def build_object_files(
             ctx,
             "//bazel/toolchains/llvm_bpf:install",
             "/opt/datadog-agent/embedded/bin",
-            *arch_flags,
             sudo=needs_sudo,
             fips_backend=fips_backend,
         )
 
     if is_windows:
-        bazel_build_windows_resources(ctx, verify=True, extra_flags=arch_flags, fips_backend=fips_backend)
+        bazel_build_windows_resources(ctx, verify=True, fips_backend=fips_backend)
 
     validate_object_file_metadata(ctx, build_dir, verbose=False)
 
@@ -1481,7 +1508,7 @@ def build_usm_debugger(
 
 @task
 def build_gpu_event_viewer(ctx):
-    build_dir = Path("pkg/gpu/testutil/event-viewer")
+    build_dir = Path("pkg/gpu/probe/testutil/event-viewer")
 
     tags = get_default_build_tags("system-probe")
     if "test" not in tags:
