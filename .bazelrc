@@ -96,9 +96,14 @@ common:lint --aspects=@rules_rust//rust:defs.bzl%rustfmt_aspect --output_groups=
 
 # Linux config ---------------------------------------------------------------------------------------------------------
 common:linux --strategy=sandboxed
-# Selected by tools/bazel from the host CPU. Named platforms keep output paths and action keys host-independent.
-# Only the host platform is set: it is also the default target platform, so any explicit --platforms still wins.
-common:linux_x86_64 --host_platform=//bazel/platforms:linux_x86_64
+# Resolve the host platform via @host_platform//:host (//bazel/platforms:linux_x86_64 on Linux x86_64, @platforms//host
+# elsewhere) and map default --cpu=k8 to //bazel/platforms:linux_x86_64 via platform_mappings so
+# --experimental_platform_in_output_dir also uses linux_x86_64-fastbuild (instead of k8-fastbuild) and local Linux
+# x86_64 builds share identical action keys and remote cache entries with RBE. Defined before
+# try-import %workspace%/user.bazelrc so user.bazelrc and explicit CLI --host_platform/--platforms still win.
+# TODO(agent-build): Move to common once other platforms (Linux arm64, macOS, Windows) are mapped for RBE.
+common:linux --host_platform=@host_platform//:host
+common:linux --platform_mappings=bazel/platforms/platform_mappings
 # Third-party C/C++ code (external/): drop -Wall and default-on warnings we don't intend to fix, but keep the ones
 # that catch wrong hand-written config.h files. The host_ variants cover tools built in the exec configuration.
 common:linux --per_file_copt=external/.*@-Wno-all,-Wno-attribute-warning,-Wno-deprecated-declarations,-Wno-stringop-overflow,-Wno-attributes,-Wno-alloc-size-larger-than

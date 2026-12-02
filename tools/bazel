@@ -20,69 +20,6 @@ if [ ! -d "${XDG_CACHE_HOME-}" ]; then
   fi
 fi
 
-# Scan startup options (everything before the Bazel command) so we:
-# 1. Insert `extra_args` after the actual command, not after the value of a
-#    split-form startup option like `--output_base /tmp/foo`.
-# 2. Detect `--ignore_all_rc_files` / `--noworkspace_rc`, where workspace
-#    `.bazelrc` configs (`--config=...`) are not loaded.
-startup_args=()
-cmd=""
-cmd_args=()
-ignore_all_rc=false
-workspace_rc=true
-expect_startup_val=false
-
-for arg in "$@"; do
-  if [ -n "$cmd" ]; then
-    cmd_args+=("$arg")
-    continue
-  fi
-  if [ "$expect_startup_val" = true ]; then
-    startup_args+=("$arg")
-    expect_startup_val=false
-    continue
-  fi
-  case "$arg" in
-    --bazelrc | --blazerc | --command_port | --connect_timeout_secs | \
-    --digest_function | --experimental_cgroup_parent | --extra_classpath | \
-    --failure_detail_out | --host_jvm_args | --host_jvm_profile | \
-    --install_base | --invocation_policy | --io_nice_level | \
-    --local_startup_timeout_secs | --macos_qos_class | --max_idle_secs | \
-    --output_base | --output_user_root | --server_javabase | \
-    --server_jvm_out | --unix_digest_hash_attribute_name)
-      startup_args+=("$arg")
-      expect_startup_val=true
-      ;;
-    --ignore_all_rc_files | --ignore_all_rc_files=true | --ignore_all_rc_files=1 | --ignore_all_rc_files=yes)
-      startup_args+=("$arg")
-      ignore_all_rc=true
-      ;;
-    --noignore_all_rc_files | --ignore_all_rc_files=false | --ignore_all_rc_files=0 | --ignore_all_rc_files=no)
-      startup_args+=("$arg")
-      ignore_all_rc=false
-      ;;
-    --noworkspace_rc | --workspace_rc=false | --workspace_rc=0 | --workspace_rc=no)
-      startup_args+=("$arg")
-      workspace_rc=false
-      ;;
-    --workspace_rc | --workspace_rc=true | --workspace_rc=1 | --workspace_rc=yes)
-      startup_args+=("$arg")
-      workspace_rc=true
-      ;;
-    -*)
-      startup_args+=("$arg")
-      ;;
-    *)
-      cmd="$arg"
-      ;;
-  esac
-done
-
-workspace_rc_loaded=true
-if [ "$ignore_all_rc" = true ] || [ "$workspace_rc" = false ]; then
-  workspace_rc_loaded=false
-fi
-
 # Ensure `bazel` & managed toolchains honor `XDG_CACHE_HOME`
 extra_args=()
 if [ -n "${XDG_CACHE_HOME-}" ]; then
@@ -100,9 +37,7 @@ if [ -n "${XDG_CACHE_HOME-}" ]; then
       >&2 echo "🔴 BUILDBARN_ID_TOKEN must be populated in CI!"
       exit 2
     fi
-    if [ "$workspace_rc_loaded" = true ]; then
-      extra_args+=(--config=ci --config=cache:frontend)
-    fi
+    extra_args+=(--config=ci --config=cache:frontend)
   fi
 else
   # Without `XDG_CACHE_HOME`, fall back Go caches to official defaults so Go repo rules work under strict repo_env
@@ -114,13 +49,8 @@ else
   fi
 fi
 
-# Select the named x86_64 platform so local Linux builds share action keys and remote cache entries with RBE.
-if [ "$workspace_rc_loaded" = true ] && [ "$(uname -s)" = Linux ] && [ "$(uname -m)" = x86_64 ]; then
-  extra_args+=(--config=linux_x86_64)
-fi
-
 # Local developer remote cache selection (CI selects its own endpoint above).
-if [ -z "${CI-}" ] && [ "$workspace_rc_loaded" = true ]; then
+if [ -z "${CI-}" ]; then
   remote_cache_select="$(dirname "$0")/../bazel/tools/remote-cache-select.sh"
   if [ -f "$remote_cache_select" ]; then
     # shellcheck source=/dev/null
@@ -131,11 +61,16 @@ if [ -z "${CI-}" ] && [ "$workspace_rc_loaded" = true ]; then
 fi
 
 # "--startup cmd ..." -> "--startup cmd --config=ci ..."
-if [ -n "$cmd" ] && [ ${#extra_args[@]} -gt 0 ]; then
+if [[ $# -gt 0 && ${#extra_args[@]} -gt 0 ]]; then
   args=()
-  [ ${#startup_args[@]} -gt 0 ] && args+=("${startup_args[@]}")
-  args+=("$cmd" "${extra_args[@]}")
-  [ ${#cmd_args[@]} -gt 0 ] && args+=("${cmd_args[@]}")
+  cmd=
+  for arg in "$@"; do
+    args+=("$arg")
+    if [[ -z "$cmd" && "$arg" != -* ]]; then
+      cmd=$arg
+      args+=("${extra_args[@]}")
+    fi
+  done
   set -- "${args[@]}"
 fi
 

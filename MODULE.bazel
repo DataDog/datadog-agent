@@ -38,6 +38,13 @@ release_json = use_repo_rule("//bazel/repo:release_json.bzl", "release_json")
 
 release_json(name = "dd_release_json")
 
+# Select the named host platform (e.g. //bazel/platforms:linux_x86_64 on Linux x86_64)
+# so local builds and RBE builds share execution platform exec_properties and cache keys.
+# TODO(agent-build): Expand to other platforms (Linux arm64, macOS, Windows) once we start working on RBE for them.
+host_platform = use_repo_rule("//bazel/platforms:host_platform.bzl", "host_platform")
+
+host_platform(name = "host_platform")
+
 # Instead of the canonical rules_license, we use the version from supply-chain.
 # This allows mixing both old and new license rules during the multi-year
 # migration between the two styles. The rules_license overlay will never be
