@@ -19,6 +19,8 @@ always:
   - quality_gates/**
 
 codeowners:
+  agent-anomaly-detection:
+    - anomalydetection/**
   agent-integrations:
     - openmetrics/**
   agent-log-pipelines:

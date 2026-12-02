@@ -41,7 +41,6 @@ dd_agent_pkg_mklink(
 
 agent_binary_for_package(
     name = "trace_agent_binary",
-    patch_rpath = True,
     prefix = "embedded/bin",
     target = "//cmd/trace-agent:trace-agent-heroku",
 )
