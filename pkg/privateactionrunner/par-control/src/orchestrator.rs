@@ -8,13 +8,11 @@ use crate::executor::{Dispatcher, Outcome};
 use crate::opms::{HealthCheck, HeartbeatResult, Opms, PublishResult, Task};
 use crate::procmgr::ExecutorLifecycle;
 use log::{debug, error, info, warn};
-use std::collections::HashMap;
 use std::future::Future;
+use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
-use tokio::sync::Semaphore;
-use tokio::task::JoinSet;
+use tokio::sync::{Semaphore, watch};
 
 /// `INTERNAL_ERROR` from the ActionPlatformErrorCode proto.
 const INTERNAL_ERROR: i32 = 1;
@@ -74,7 +72,8 @@ pub struct Orchestrator<O, L, D> {
     dispatcher: Arc<D>,
     params: Params,
     inflight: Arc<AtomicUsize>,
-    running: Arc<Mutex<HashMap<String, Task>>>,
+    /// Set at the drain deadline: in-flight actions stop and report as interrupted.
+    interrupt: watch::Sender<bool>,
 }
 
 impl<O, L, D> Orchestrator<O, L, D>
@@ -90,7 +89,7 @@ where
             dispatcher,
             params,
             inflight: Arc::new(AtomicUsize::new(0)),
-            running: Arc::new(Mutex::new(HashMap::new())),
+            interrupt: watch::Sender::new(false),
         }
     }
 
@@ -205,28 +204,23 @@ where
                     }
 
                     self.inflight.fetch_add(1, Ordering::SeqCst);
-                    lock_running(&self.running).insert(task.task_id.clone(), task.clone());
-                    let running = Arc::clone(&self.running);
                     let opms = Arc::clone(&self.opms);
                     let dispatcher = Arc::clone(&self.dispatcher);
                     let lifecycle = Arc::clone(&self.lifecycle);
                     let inflight = Arc::clone(&self.inflight);
                     let params = self.params.clone();
+                    let mut interrupt = self.interrupt.subscribe();
                     tokio::spawn(async move {
-                        let result = dispatcher.run_action(task.raw.clone()).await;
-                        // Already reported as interrupted.
-                        if lock_running(&running).remove(&task.task_id).is_none() {
-                            info!(
-                                "task {} finished after being reported as interrupted; dropping its result",
-                                task.task_id
-                            );
-                            stop_background_task(stop_hb, hb_done).await;
-                            inflight.fetch_sub(1, Ordering::SeqCst);
-                            drop(permit);
-                            return;
-                        }
+                        let result = tokio::select! {
+                            result = dispatcher.run_action(task.raw.clone()) => Some(result),
+                            _ = interrupt.wait_for(|stop| *stop) => None,
+                        };
                         let outcome = match result {
-                            Ok(o) => {
+                            None => {
+                                warn!("task {} interrupted by shutdown", task.task_id);
+                                shutdown_failure()
+                            }
+                            Some(Ok(o)) => {
                                 match &o {
                                     Outcome::Success { .. } => {
                                         info!("task {} succeeded", task.task_id)
@@ -239,7 +233,7 @@ where
                                 }
                                 o
                             }
-                            Err(e) => {
+                            Some(Err(e)) => {
                                 warn!("run_action failed for task {}: {e:#}", task.task_id);
                                 // Do not retry a task after a possible executor crash: the
                                 // action may already have changed external state.
@@ -303,10 +297,20 @@ where
             Ok(Err(_)) => error!("semaphore unexpectedly closed while draining"),
             Err(_) => {
                 error!(
-                    "graceful drain exceeded {:?}; forcing control-plane shutdown before procmgr's stop deadline",
+                    "graceful drain exceeded {:?}; reporting remaining actions as interrupted",
                     self.params.drain_timeout
                 );
-                self.report_interrupted().await;
+                self.interrupt.send_replace(true);
+                let published = tokio::time::timeout(
+                    self.params.publish_grace,
+                    sem.acquire_many(drain_permits),
+                );
+                if published.await.is_err() {
+                    error!(
+                        "publishing results exceeded {:?}; forcing control-plane shutdown",
+                        self.params.publish_grace
+                    );
+                }
             }
         }
 
@@ -333,44 +337,6 @@ where
         .map_err(|_| anyhow::anyhow!("executor not ready within {:?}", self.params.ready_timeout))?
     }
 
-    async fn report_interrupted(&self) {
-        let interrupted: Vec<Task> = lock_running(&self.running)
-            .drain()
-            .map(|(_, task)| task)
-            .collect();
-        if interrupted.is_empty() {
-            return;
-        }
-        warn!(
-            "reporting {} still-running action(s) as interrupted",
-            interrupted.len()
-        );
-        let mut publishes = JoinSet::new();
-        for task in interrupted {
-            let opms = Arc::clone(&self.opms);
-            let params = self.params.clone();
-            publishes.spawn(async move {
-                if let Err(e) = publish_with_retry(opms, &task, &shutdown_failure(), &params).await
-                {
-                    error!(
-                        "failed to publish interrupted result for task {}: {e:#}",
-                        task.task_id
-                    );
-                }
-            });
-        }
-        let all_published = async { while publishes.join_next().await.is_some() {} };
-        if tokio::time::timeout(self.params.publish_grace, all_published)
-            .await
-            .is_err()
-        {
-            error!(
-                "publishing interrupted results exceeded {:?}",
-                self.params.publish_grace
-            );
-        }
-    }
-
     async fn report_dispatch_failure(&self, task: &Task, detail: &str) {
         let outcome = dispatch_failure(detail);
         if let Err(e) =
@@ -390,12 +356,6 @@ fn dispatch_failure(detail: &str) -> Outcome {
         message: detail.to_string(),
         external_message: "The action could not be executed.".to_string(),
     }
-}
-
-fn lock_running(
-    running: &Mutex<HashMap<String, Task>>,
-) -> std::sync::MutexGuard<'_, HashMap<String, Task>> {
-    running.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 fn shutdown_failure() -> Outcome {
@@ -1227,23 +1187,62 @@ mod tests {
             .await
             .expect("run() exceeded its configured drain budget")
             .expect("orchestrator task panicked");
-        {
-            let s = fakes.state.lock().unwrap();
-            assert_eq!(s.published, 1, "the interrupted action must be reported");
-            assert!(matches!(
-                &s.published_outcomes[0],
-                Outcome::Failure { message, .. } if message == "runner stopped before the action completed"
-            ));
-        }
+        let s = fakes.state.lock().unwrap();
+        assert_eq!(s.published, 1, "the interrupted action must be reported");
+        assert!(matches!(
+            &s.published_outcomes[0],
+            Outcome::Failure { message, .. } if message == "runner stopped before the action completed"
+        ));
+    }
 
-        fakes.release.add_permits(1);
+    #[tokio::test]
+    async fn drain_deadline_waits_for_pending_publication() {
+        let fakes = Arc::new(Fakes {
+            tasks_to_serve: 1,
+            run_outcome: Some(Outcome::Success {
+                output_json: b"{}".to_vec(),
+            }),
+            block_publish: true,
+            ..Default::default()
+        });
+        let mut params = test_params(1, Duration::from_secs(3600));
+        params.drain_timeout = Duration::from_millis(20);
+        params.publish_grace = Duration::from_secs(5);
+        let orch = Orchestrator::new(
+            Arc::clone(&fakes),
+            Arc::clone(&fakes),
+            Arc::clone(&fakes),
+            params,
+        );
+        let (tx, rx) = tokio::sync::oneshot::channel::<()>();
+        let mut handle = tokio::spawn(async move {
+            orch.run(async {
+                let _ = rx.await;
+            })
+            .await;
+        });
+
         wait_until(
-            || fakes.state.lock().unwrap().concurrent == 0,
-            "action did not finish",
+            || fakes.state.lock().unwrap().publish_attempts == 1,
+            "result publication did not start",
         )
         .await;
-        tokio::task::yield_now().await;
-        assert_eq!(fakes.state.lock().unwrap().published, 1);
+        tx.send(()).unwrap();
+        assert!(
+            tokio::time::timeout(Duration::from_millis(100), &mut handle)
+                .await
+                .is_err(),
+            "run() returned while a result was still being published"
+        );
+
+        fakes.publish_release.add_permits(1);
+        tokio::time::timeout(Duration::from_secs(5), handle)
+            .await
+            .expect("run() did not return after publication finished")
+            .expect("orchestrator task panicked");
+        let s = fakes.state.lock().unwrap();
+        assert_eq!(s.published, 1);
+        assert!(matches!(s.published_outcomes[0], Outcome::Success { .. }));
     }
 
     #[tokio::test]
