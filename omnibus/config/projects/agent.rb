@@ -375,8 +375,15 @@ if windows_target?
       "#{python_3_embedded}\\DLLs\\libcrypto-3-x64.dll",
       "#{python_3_embedded}\\DLLs\\libssl-3-x64.dll",
       "#{python_3_embedded}\\bin\\openssl.exe",
-      fips_mode? ? "#{python_3_embedded}\\lib\\ossl-modules\\fips.dll" : nil,
-    ].compact
+    ] + (fips_mode? ? [
+      "#{python_3_embedded}\\bin\\libcrypto-3-x64.dll",
+      "#{python_3_embedded}\\bin\\libssl-3-x64.dll",
+      "#{python_3_embedded}\\lib\\engines-3\\capi.dll",
+      "#{python_3_embedded}\\lib\\engines-3\\loader_attic.dll",
+      "#{python_3_embedded}\\lib\\engines-3\\padlock.dll",
+      "#{python_3_embedded}\\lib\\ossl-modules\\fips.dll",
+      "#{python_3_embedded}\\lib\\ossl-modules\\legacy.dll",
+    ] : [])
 
     BINARIES_TO_SIGN = GO_BINARIES + PYTHON_BINARIES + OPENSSL_BINARIES + [
       "#{install_dir}\\bin\\agent\\libdatadog-agent-three.dll",
