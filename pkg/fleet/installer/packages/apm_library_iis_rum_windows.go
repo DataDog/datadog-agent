@@ -8,6 +8,7 @@
 package packages
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -44,21 +45,33 @@ func getIISRumTargetPath(target string) string {
 func postInstallAPMLibraryIISRum(ctx HookContext) (err error) {
 	span, ctx := ctx.StartSpan("setup_apm_library_iis_rum")
 	defer func() { span.Finish(err) }()
-	return runIISRumTools(ctx, "stable", "Install-Datadog-RUMModule")
+	installDir, err := filepath.EvalSymlinks(getIISRumTargetPath("stable"))
+	if err != nil {
+		return err
+	}
+	return runIISRumTools(ctx, installDir, "Install-Datadog-RUMModule")
 }
 
 // postStartExperimentAPMLibraryIISRum points the IIS RUM module to the experiment version.
 func postStartExperimentAPMLibraryIISRum(ctx HookContext) (err error) {
 	span, ctx := ctx.StartSpan("start_apm_library_iis_rum_experiment")
 	defer func() { span.Finish(err) }()
-	return runIISRumTools(ctx, "experiment", "Install-Datadog-RUMModule")
+	installDir, err := filepath.EvalSymlinks(getIISRumTargetPath("experiment"))
+	if err != nil {
+		return err
+	}
+	return runIISRumTools(ctx, installDir, "Install-Datadog-RUMModule")
 }
 
 // preStopExperimentAPMLibraryIISRum points the IIS RUM module back to the stable version.
 func preStopExperimentAPMLibraryIISRum(ctx HookContext) (err error) {
 	span, ctx := ctx.StartSpan("stop_apm_library_iis_rum_experiment")
 	defer func() { span.Finish(err) }()
-	return runIISRumTools(ctx, "stable", "Install-Datadog-RUMModule")
+	installDir, err := filepath.EvalSymlinks(getIISRumTargetPath("stable"))
+	if err != nil {
+		return err
+	}
+	return runIISRumTools(ctx, installDir, "Install-Datadog-RUMModule")
 }
 
 // preRemoveAPMLibraryIISRum unregisters the IIS RUM module.
@@ -80,42 +93,50 @@ func preRemoveAPMLibraryIISRum(ctx HookContext) (err error) {
 		}
 		return err
 	}
-	hasUninstall, err := iisRumToolsHasFunction(installDir, "Uninstall-Datadog-RUMModule")
-	if err != nil {
-		return err
-	}
-	if !hasUninstall {
-		// Versions without the function predate these hooks and never registered the module.
-		log.Warn("RUMTools.ps1 has no Uninstall-Datadog-RUMModule, skipping it")
-		return nil
-	}
-	return runIISRumTools(ctx, "stable", "Uninstall-Datadog-RUMModule")
+	return runIISRumTools(ctx, installDir, "Uninstall-Datadog-RUMModule")
 }
 
-// iisRumToolsHasFunction reports whether the RUMTools.ps1 of installDir defines function.
-func iisRumToolsHasFunction(installDir, function string) (bool, error) {
-	script, err := os.ReadFile(filepath.Join(installDir, "installer", "RUMTools.ps1"))
+// asyncPreRemoveHookAPMLibraryIISRum keeps a version directory while IIS still loads its DLL.
+// The repository deletes old versions before the new postInstall points the module away from them.
+func asyncPreRemoveHookAPMLibraryIISRum(_ context.Context, pkgRepositoryPath string) (bool, error) {
+	systemDir, err := windows.GetSystemDirectory()
+	if err != nil {
+		return false, fmt.Errorf("error getting Windows system directory: %w", err)
+	}
+	config, err := os.ReadFile(filepath.Join(systemDir, "inetsrv", "config", "applicationHost.config"))
+	if errors.Is(err, fs.ErrNotExist) {
+		return true, nil
+	}
 	if err != nil {
 		return false, err
 	}
-	return strings.Contains(string(script), "function "+function), nil
+	return !iisConfigReferencesIISRumVersion(string(config), pkgRepositoryPath), nil
 }
 
-// runIISRumTools runs a function of the package RUMTools.ps1 script on the target version.
-func runIISRumTools(ctx context.Context, target, function string) error {
-	installDir, err := filepath.EvalSymlinks(getIISRumTargetPath(target))
-	if err != nil {
-		return err
-	}
+// iisConfigReferencesIISRumVersion reports whether config references the DLL of the version.
+// It matches on the path suffix: IIS may store the path with another prefix.
+func iisConfigReferencesIISRumVersion(config, pkgRepositoryPath string) bool {
+	dll := `\` + packageAPMLibraryIISRum + `\` + filepath.Base(pkgRepositoryPath) + `\library\injector_IIS.dll`
+	return strings.Contains(strings.ToLower(config), strings.ToLower(dll))
+}
+
+// runIISRumTools runs a function of the RUMTools.ps1 script of installDir.
+func runIISRumTools(ctx context.Context, installDir, function string) error {
 	systemDir, err := windows.GetSystemDirectory()
 	if err != nil {
 		return fmt.Errorf("error getting Windows system directory: %w", err)
 	}
 	powershell := filepath.Join(systemDir, "WindowsPowerShell", "v1.0", "powershell.exe")
-	err = telemetry.CommandContext(ctx, powershell, "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass",
-		"-Command", iisRumToolsCommand(installDir, function)).Run()
-	if err != nil {
+	cmd := telemetry.CommandContext(ctx, powershell, "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass",
+		"-Command", iisRumToolsCommand(installDir, function))
+	var stdout, stderr bytes.Buffer
+	cmd.Stdout = &stdout
+	cmd.Stderr = &stderr
+	if err := cmd.Run(); err != nil {
 		return fmt.Errorf("%s failed: %w", function, err)
+	}
+	if out := strings.TrimSpace(stdout.String() + stderr.String()); out != "" {
+		log.Infof("%s: %s", function, out)
 	}
 	return nil
 }
@@ -123,5 +144,5 @@ func runIISRumTools(ctx context.Context, target, function string) error {
 // iisRumToolsCommand returns the PowerShell command that calls function from RUMTools.ps1.
 func iisRumToolsCommand(installDir, function string) string {
 	dir := strings.ReplaceAll(installDir, "'", "''")
-	return fmt.Sprintf(`$ErrorActionPreference = 'Stop'; try { . '%s\installer\RUMTools.ps1'; %s -PackagePath '%s' } catch { Write-Error $_; exit 1 }`, dir, function, dir)
+	return fmt.Sprintf(`$ErrorActionPreference = 'Stop'; . '%s\installer\RUMTools.ps1'; %s -PackagePath '%s'`, dir, function, dir)
 }

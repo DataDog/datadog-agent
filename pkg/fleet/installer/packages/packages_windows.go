@@ -27,8 +27,9 @@ var (
 	// AsyncPreRemoveHooks is called before a package is removed from the disk.
 	// It can block the removal of the package files until a condition is met without blocking
 	// the rest of the uninstall or upgrade process.
-	// Today this is only useful for the dotnet tracer on windows and generally *SHOULD BE AVOIDED*.
+	// Today this is only useful for the dotnet tracer and the IIS RUM module on windows and generally *SHOULD BE AVOIDED*.
 	AsyncPreRemoveHooks = map[string]repository.PreRemoveHook{
-		"datadog-apm-library-dotnet": asyncPreRemoveHookAPMLibraryDotnet,
+		"datadog-apm-library-dotnet":  asyncPreRemoveHookAPMLibraryDotnet,
+		"datadog-apm-library-iis-rum": asyncPreRemoveHookAPMLibraryIISRum,
 	}
 )

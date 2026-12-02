@@ -9,35 +9,35 @@ package packages
 
 import (
 	"context"
-	"os"
-	"path/filepath"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
-	"github.com/stretchr/testify/require"
 )
 
 func TestIISRumToolsCommand(t *testing.T) {
 	cmd := iisRumToolsCommand(`C:\Program Files\O'Brien\datadog-apm-library-iis-rum\1.0.0`, "Install-Datadog-RUMModule")
 	assert.Equal(t,
-		`$ErrorActionPreference = 'Stop'; try { . 'C:\Program Files\O''Brien\datadog-apm-library-iis-rum\1.0.0\installer\RUMTools.ps1'; Install-Datadog-RUMModule -PackagePath 'C:\Program Files\O''Brien\datadog-apm-library-iis-rum\1.0.0' } catch { Write-Error $_; exit 1 }`,
+		`$ErrorActionPreference = 'Stop'; . 'C:\Program Files\O''Brien\datadog-apm-library-iis-rum\1.0.0\installer\RUMTools.ps1'; Install-Datadog-RUMModule -PackagePath 'C:\Program Files\O''Brien\datadog-apm-library-iis-rum\1.0.0'`,
 		cmd)
 }
 
-func TestIISRumToolsHasFunction(t *testing.T) {
-	dir := t.TempDir()
-	require.NoError(t, os.MkdirAll(filepath.Join(dir, "installer"), 0755))
-	script := filepath.Join(dir, "installer", "RUMTools.ps1")
-
-	require.NoError(t, os.WriteFile(script, []byte("function Uninstall-Datadog-RUMConfiguration {\n}\n"), 0644))
-	has, err := iisRumToolsHasFunction(dir, "Uninstall-Datadog-RUMModule")
-	require.NoError(t, err)
-	assert.False(t, has)
-
-	require.NoError(t, os.WriteFile(script, []byte("function Uninstall-Datadog-RUMModule {\n}\n"), 0644))
-	has, err = iisRumToolsHasFunction(dir, "Uninstall-Datadog-RUMModule")
-	require.NoError(t, err)
-	assert.True(t, has)
+func TestIISConfigReferencesIISRumVersion(t *testing.T) {
+	const pkgPath = `C:\ProgramData\Datadog\Installer\packages\datadog-apm-library-iis-rum\1.0.0`
+	tests := []struct {
+		name   string
+		config string
+		want   bool
+	}{
+		{"referenced", `<add name="DatadogRumModule" image="C:\ProgramData\Datadog\Installer\packages\datadog-apm-library-iis-rum\1.0.0\library\injector_IIS.dll" />`, true},
+		{"different case", `<add image="c:\programdata\datadog\installer\packages\DATADOG-APM-LIBRARY-IIS-RUM\1.0.0\Library\Injector_IIS.dll" />`, true},
+		{"other version", `<add image="C:\ProgramData\Datadog\Installer\packages\datadog-apm-library-iis-rum\1.1.0\library\injector_IIS.dll" />`, false},
+		{"no reference", `<globalModules><add name="UriCacheModule" image="%windir%\System32\inetsrv\cachuri.dll" /></globalModules>`, false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			assert.Equal(t, tt.want, iisConfigReferencesIISRumVersion(tt.config, pkgPath))
+		})
+	}
 }
 
 func TestPreRemoveAPMLibraryIISRumSkipsUpgrade(t *testing.T) {
