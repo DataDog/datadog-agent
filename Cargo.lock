@@ -114,9 +114,9 @@ dependencies = [
 
 [[package]]
 name = "anyhow"
-version = "1.0.104"
+version = "1.0.105"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "330a5ed07fa54e4702c9d6c4174f74427fc0ef6e214bbd677ae50a5099946470"
+checksum = "2cb931c189b85683d69a5cfad41d4d418671e1ac413dd209f3f2fc31e3cfd902"
 
 [[package]]
 name = "anymap3"
@@ -559,9 +559,9 @@ dependencies = [
 
 [[package]]
 name = "clap"
-version = "4.6.9"
+version = "4.6.10"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "844c5c0b65be192cb68d570cca1b21a6444431d24e39c084dc0336177015337c"
+checksum = "50066ca966813ca8957ee15361752f19424a8ff620dbe9c8993d9f99d99b04b3"
 dependencies = [
  "clap_builder",
  "clap_derive",
@@ -569,9 +569,9 @@ dependencies = [
 
 [[package]]
 name = "clap_builder"
-version = "4.6.7"
+version = "4.6.10"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "ec0797fb7aeb1406c84efac526901f7ec3ead2124f946b494e72879d4b54704d"
+checksum = "a0ed97c96ef4efb3cc84e09fa388df4463e7cc3224ec38d7b1d9e45749333590"
 dependencies = [
  "anstream",
  "anstyle",
@@ -889,7 +889,7 @@ dependencies = [
 [[package]]
 name = "datadog-agent-commons"
 version = "0.1.0"
-source = "git+https://github.com/DataDog/saluki?tag=1.9.0#367716251455329e5d18c795470872613b45f76c"
+source = "git+https://github.com/DataDog/saluki?tag=1.9.1#7009e839d708fc6bb6600f4902f0670fc66883cc"
 dependencies = [
  "backon",
  "bytes",
@@ -916,7 +916,7 @@ dependencies = [
 [[package]]
 name = "datadog-protos"
 version = "0.1.0"
-source = "git+https://github.com/DataDog/saluki?tag=1.9.0#367716251455329e5d18c795470872613b45f76c"
+source = "git+https://github.com/DataDog/saluki?tag=1.9.1#7009e839d708fc6bb6600f4902f0670fc66883cc"
 dependencies = [
  "bytes",
  "piecemeal",
@@ -1008,9 +1008,9 @@ dependencies = [
 
 [[package]]
 name = "dd-sensitive-data-scanner"
-version = "0.1.0-20261104-8152feee4c09"
+version = "0.1.0-20261124-d0c6f2e9f907"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "94d425bbe585aadd9df2a7a8e0738aaad72e64e51a934154e249865dc6e185e9"
+checksum = "383c3bd7b4b91e1b8782836fcf97ce17e536fb419e5b3aaee7cba94f48b05116"
 dependencies = [
  "ahash",
  "base62",
@@ -1048,7 +1048,7 @@ dependencies = [
 [[package]]
 name = "ddsketch"
 version = "0.1.0"
-source = "git+https://github.com/DataDog/saluki?tag=1.9.0#367716251455329e5d18c795470872613b45f76c"
+source = "git+https://github.com/DataDog/saluki?tag=1.9.1#7009e839d708fc6bb6600f4902f0670fc66883cc"
 dependencies = [
  "datadog-protos",
  "float-cmp",
@@ -1766,9 +1766,9 @@ dependencies = [
 
 [[package]]
 name = "hyper"
-version = "1.12.0"
+version = "1.13.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "2c3e324da4c95177d6291d4c8730197c0d1822f8a9766814a4a44fa5ab797c9c"
+checksum = "229c6ff5584df4c6becbfe00567128bac768c8cd32ebc8a8366bd81ed072e8f3"
 dependencies = [
  "atomic-waker",
  "bytes",
@@ -2276,9 +2276,9 @@ checksum = "5d15f86d12da44cd8d4ec3c73984537eb7f4cadcb9776a575a0a8a05ca11005c"
 
 [[package]]
 name = "lru"
-version = "0.19.0"
+version = "0.19.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "4a9f71e3591c7ec44d3e563e87bf14ddc2bada8519dca046e5b0e560cd004e2d"
+checksum = "d4e2a1b977b42ee8b53a2a4adbd1183431c493f1d1960b7ccd893e2f0b9407ba"
 
 [[package]]
 name = "mach2"
@@ -2504,9 +2504,9 @@ dependencies = [
 
 [[package]]
 name = "normalize-path"
-version = "0.2.2"
+version = "0.2.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a0769f77950d14beb4fe8e0707b7c7cc6ea39110e9289e2c2346a7bb4ee5af74"
+checksum = "6e857aae9abb198222e6111f38464b2c4e2466b5d55f80f5334ced249148d5e1"
 
 [[package]]
 name = "num-conv"
@@ -3015,7 +3015,7 @@ dependencies = [
 [[package]]
 name = "process-memory"
 version = "0.1.0"
-source = "git+https://github.com/DataDog/saluki?tag=1.9.0#367716251455329e5d18c795470872613b45f76c"
+source = "git+https://github.com/DataDog/saluki?tag=1.9.1#7009e839d708fc6bb6600f4902f0670fc66883cc"
 dependencies = [
  "libc",
  "mach2",
@@ -3026,7 +3026,7 @@ dependencies = [
 [[package]]
 name = "prometheus-exposition"
 version = "0.1.0"
-source = "git+https://github.com/DataDog/saluki?tag=1.9.0#367716251455329e5d18c795470872613b45f76c"
+source = "git+https://github.com/DataDog/saluki?tag=1.9.1#7009e839d708fc6bb6600f4902f0670fc66883cc"
 
 [[package]]
 name = "prost"
@@ -3346,9 +3346,9 @@ dependencies = [
 
 [[package]]
 name = "rawzip"
-version = "0.5.2"
+version = "0.5.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "ac9999039f74cd73c03158cddfe4362991703c74efe5ce5c8073026f80a5e48c"
+checksum = "ebe3170012078772481d436f07d89252ed3334a1173de1ea99247459a2931313"
 
 [[package]]
 name = "redox_syscall"
@@ -3658,12 +3658,12 @@ checksum = "9774ba4a74de5f7b1c1451ed6cd5285a32eddb5cccb8cc655a4e50009e06477f"
 [[package]]
 name = "saluki-antithesis"
 version = "0.1.0"
-source = "git+https://github.com/DataDog/saluki?tag=1.9.0#367716251455329e5d18c795470872613b45f76c"
+source = "git+https://github.com/DataDog/saluki?tag=1.9.1#7009e839d708fc6bb6600f4902f0670fc66883cc"
 
 [[package]]
 name = "saluki-api"
 version = "0.1.0"
-source = "git+https://github.com/DataDog/saluki?tag=1.9.0#367716251455329e5d18c795470872613b45f76c"
+source = "git+https://github.com/DataDog/saluki?tag=1.9.1#7009e839d708fc6bb6600f4902f0670fc66883cc"
 dependencies = [
  "axum",
  "axum-extra",
@@ -3674,7 +3674,7 @@ dependencies = [
 [[package]]
 name = "saluki-common"
 version = "0.1.0"
-source = "git+https://github.com/DataDog/saluki?tag=1.9.0#367716251455329e5d18c795470872613b45f76c"
+source = "git+https://github.com/DataDog/saluki?tag=1.9.1#7009e839d708fc6bb6600f4902f0670fc66883cc"
 dependencies = [
  "arc-swap",
  "bytes",
@@ -3704,7 +3704,7 @@ dependencies = [
 [[package]]
 name = "saluki-core"
 version = "0.1.0"
-source = "git+https://github.com/DataDog/saluki?tag=1.9.0#367716251455329e5d18c795470872613b45f76c"
+source = "git+https://github.com/DataDog/saluki?tag=1.9.1#7009e839d708fc6bb6600f4902f0670fc66883cc"
 dependencies = [
  "anymap3",
  "async-trait",
@@ -3743,7 +3743,7 @@ dependencies = [
 [[package]]
 name = "saluki-error"
 version = "0.1.0"
-source = "git+https://github.com/DataDog/saluki?tag=1.9.0#367716251455329e5d18c795470872613b45f76c"
+source = "git+https://github.com/DataDog/saluki?tag=1.9.1#7009e839d708fc6bb6600f4902f0670fc66883cc"
 dependencies = [
  "anyhow",
 ]
@@ -3751,7 +3751,7 @@ dependencies = [
 [[package]]
 name = "saluki-io"
 version = "0.1.0"
-source = "git+https://github.com/DataDog/saluki?tag=1.9.0#367716251455329e5d18c795470872613b45f76c"
+source = "git+https://github.com/DataDog/saluki?tag=1.9.1#7009e839d708fc6bb6600f4902f0670fc66883cc"
 dependencies = [
  "async-compression",
  "async-trait",
@@ -3802,7 +3802,7 @@ dependencies = [
 [[package]]
 name = "saluki-metadata"
 version = "0.1.0"
-source = "git+https://github.com/DataDog/saluki?tag=1.9.0#367716251455329e5d18c795470872613b45f76c"
+source = "git+https://github.com/DataDog/saluki?tag=1.9.1#7009e839d708fc6bb6600f4902f0670fc66883cc"
 dependencies = [
  "serde",
 ]
@@ -3810,7 +3810,7 @@ dependencies = [
 [[package]]
 name = "saluki-metrics"
 version = "0.1.0"
-source = "git+https://github.com/DataDog/saluki?tag=1.9.0#367716251455329e5d18c795470872613b45f76c"
+source = "git+https://github.com/DataDog/saluki?tag=1.9.1#7009e839d708fc6bb6600f4902f0670fc66883cc"
 dependencies = [
  "metrics",
  "papaya",
@@ -3820,7 +3820,7 @@ dependencies = [
 [[package]]
 name = "saluki-metrics-macros"
 version = "0.1.0"
-source = "git+https://github.com/DataDog/saluki?tag=1.9.0#367716251455329e5d18c795470872613b45f76c"
+source = "git+https://github.com/DataDog/saluki?tag=1.9.1#7009e839d708fc6bb6600f4902f0670fc66883cc"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -3830,7 +3830,7 @@ dependencies = [
 [[package]]
 name = "saluki-tls"
 version = "0.1.0"
-source = "git+https://github.com/DataDog/saluki?tag=1.9.0#367716251455329e5d18c795470872613b45f76c"
+source = "git+https://github.com/DataDog/saluki?tag=1.9.1#7009e839d708fc6bb6600f4902f0670fc66883cc"
 dependencies = [
  "rustls",
  "rustls-cng-crypto",
@@ -3851,9 +3851,9 @@ dependencies = [
 
 [[package]]
 name = "saphyr-parser"
-version = "0.3.4"
+version = "0.4.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c98d2738e44a25e6ba2e6d83d91805648df204768abc96f4f1278cb3d5c90bbe"
+checksum = "8af5472a0fd13242ab1e30a2ae6290d5b875a095dd17b21c26d01d556cf766bd"
 dependencies = [
  "arraydeque",
  "thiserror 2.0.21",
@@ -4311,7 +4311,7 @@ dependencies = [
 [[package]]
 name = "stringtheory"
 version = "0.1.0"
-source = "git+https://github.com/DataDog/saluki?tag=1.9.0#367716251455329e5d18c795470872613b45f76c"
+source = "git+https://github.com/DataDog/saluki?tag=1.9.1#7009e839d708fc6bb6600f4902f0670fc66883cc"
 dependencies = [
  "foldhash 0.2.0",
  "protobuf",
@@ -4458,7 +4458,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "32497e9a4c7b38532efcdebeef879707aa9f794296a4f0244f6f69e9bc8574bd"
 dependencies = [
  "fastrand",
- "getrandom 0.3.4",
+ "getrandom 0.4.2",
  "once_cell",
  "rustix 1.1.4",
  "windows-sys 0.52.0",
@@ -5031,9 +5031,9 @@ dependencies = [
 
 [[package]]
 name = "walkdir"
-version = "2.5.0"
+version = "2.5.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "29790946404f91d9c5d06f9874efddea1dc06c5efe94541a7d6863108e3a5e4b"
+checksum = "b42e295b7452c4604982280d8586001fcad9b8b201cac67bca9771e7a7475403"
 dependencies = [
  "same-file",
  "winapi-util",
@@ -5628,9 +5628,9 @@ dependencies = [
 
 [[package]]
 name = "yaml-rust2"
-version = "0.13.0"
+version = "0.13.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "57e5b818a27a4cd30884ea380857a5e56f7ec3ba24a3990a3cc0b95af3238e18"
+checksum = "4a8af4469040402b7fe43c26575bab9a3069f0717c4a2931ecf4fb8728ee4cec"
 dependencies = [
  "arraydeque",
  "encoding_rs",
@@ -5756,9 +5756,9 @@ dependencies = [
 
 [[package]]
 name = "zip"
-version = "9.8.1"
+version = "9.8.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a9534624d547e3f516ecde0ed9a70d37788f01d340efcfdd03bf3ea8e163c1d0"
+checksum = "2d8dbe089cf6b0448b78f5fc50139ab5aaa40d08ac07cdc1baf2c13add35fcce"
 dependencies = [
  "constant_time_eq",
  "crc32fast",
@@ -5767,7 +5767,7 @@ dependencies = [
  "indexmap 2.14.0",
  "libc",
  "memchr",
- "nix 0.31.3",
+ "nix 0.32.0",
  "typed-path",
  "windows-sys 0.61.2",
  "zeroize",
