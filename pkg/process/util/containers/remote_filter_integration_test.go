@@ -10,8 +10,10 @@ package containers
 import (
 	"context"
 	"net"
+	"os"
 	"slices"
 	"strconv"
+	"strings"
 	"sync/atomic"
 	"testing"
 
@@ -109,9 +111,7 @@ func TestRemoteWorkloadFilterContainers(t *testing.T) {
 
 	for _, tt := range scenarios {
 		t.Run(tt.name, func(t *testing.T) {
-			for key, value := range tt.env {
-				t.Setenv(key, value)
-			}
+			setScenarioEnv(t, tt.env)
 			env := newRemoteFilterEnv(t)
 			env.addContainer("workload-nginx", "nginx", nil)
 			env.addContainer("workload-stress", "stress-ng", nil)
@@ -138,6 +138,21 @@ func TestRemoteWorkloadFilterContainers(t *testing.T) {
 			assert.ElementsMatch(t, tt.expected, reported)
 			assert.Equal(t, evaluations, env.coreAgent.evaluations.Load(), "the results must come from the cache")
 		})
+	}
+}
+
+// setScenarioEnv clears the DD_* environment variables of the test process, which the configuration reads, and sets the
+// scenario ones
+func setScenarioEnv(t *testing.T, scenarioEnv map[string]string) {
+	for _, kv := range os.Environ() {
+		key, _, _ := strings.Cut(kv, "=")
+		if strings.HasPrefix(strings.ToUpper(key), "DD_") {
+			t.Setenv(key, "") // restores the variable at the end of the test
+			require.NoError(t, os.Unsetenv(key))
+		}
+	}
+	for key, value := range scenarioEnv {
+		t.Setenv(key, value)
 	}
 }
 
