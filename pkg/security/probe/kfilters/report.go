@@ -21,26 +21,6 @@ type AcceptModeRule struct {
 	RuleID string `json:"rule_id"`
 }
 
-// KFilterSource describes an approver of a rule the kernel filter comes from
-type KFilterSource struct {
-	RuleID eval.RuleID        `json:"rule_id"`
-	Field  eval.Field         `json:"field"`
-	Value  interface{}        `json:"value"`
-	Test   rules.ApproverTest `json:"test"`
-	Weight int                `json:"weight"`
-}
-
-// KFilterReport describes a kernel filter of an event type
-type KFilterReport struct {
-	ID           string          `json:"id"`
-	ApproverType string          `json:"approver_type"`
-	Table        string          `json:"table"`
-	Sources      []KFilterSource `json:"sources"`
-	// Effective is the test of the kernel filter when it approves more than
-	// the tests of its sources
-	Effective *rules.ApproverTest `json:"effective,omitempty"`
-}
-
 // ApproverReport describes the result of the kernel policy and the approvers for an event type
 type ApproverReport struct {
 	Mode       PolicyMode      `json:"mode"`
@@ -49,10 +29,8 @@ type ApproverReport struct {
 	// AcceptModeRules are the rules without approvers
 	AcceptModeRules []AcceptModeRule `json:"accept_mode_rules,omitempty"`
 	ApproversOnly   []eval.Field     `json:"approvers_only,omitempty"`
-	// KFilters are the kernel filters of the approvers, in deny mode
-	KFilters []KFilterReport `json:"kfilters,omitempty"`
-	// KFiltersError is the error reporting the kernel filters
-	KFiltersError string `json:"kfilters_error,omitempty"`
+	// ReportError is the error reporting the approvers of the rules
+	ReportError string `json:"report_error,omitempty"`
 }
 
 // FilterReport describes the event types and their associated policy policies
@@ -90,9 +68,24 @@ func getRuleApprovers(rs *rules.RuleSet, eventType eval.EventType, model rules.A
 		if err != nil {
 			approvers = nil
 		}
+		if err := checkTests(rule, approvers); err != nil {
+			return nil, err
+		}
 		all = append(all, ruleApprovers{rule: rule, approvers: approvers})
 	}
 	return all, nil
+}
+
+// checkTests returns an error if an approver of a rule reports no test
+func checkTests(rule *rules.Rule, approvers rules.Approvers) error {
+	for field, values := range approvers {
+		for _, value := range values {
+			if value.Approver.Report().Op == "" {
+				return fmt.Errorf("approver %T of %s of rule %s reports no test", value.Approver, field, rule.ID)
+			}
+		}
+	}
+	return nil
 }
 
 // String returns a JSON representation of the FilterReport
@@ -159,10 +152,6 @@ func computeApprovers(config *config.Config, rs *rules.RuleSet) (*FilterReport, 
 				}
 			}
 			slices.Sort(report.ApproversOnly)
-
-			if reportErr == nil {
-				report.KFilters, reportErr = reportKFilters(eventType, values, rulesApprovers)
-			}
 		} else {
 			report.Mode = PolicyModeAccept
 			report.ModeReason = ModeReasonRulesWithoutApprovers
@@ -179,7 +168,7 @@ func computeApprovers(config *config.Config, rs *rules.RuleSet) (*FilterReport, 
 		}
 
 		if reportErr != nil {
-			report.KFiltersError = reportErr.Error()
+			report.ReportError = reportErr.Error()
 		}
 	}
 
