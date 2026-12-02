@@ -6,7 +6,30 @@
   - !reference [.on_e2e_main_release_or_rc]
   - changes:
       paths:
+        - cmd/agent/subcommands/run/**/*
+        - cmd/cluster-agent/subcommands/start/**/*
+        - comp/aggregator/demultiplexer/impl/demultiplexer.go
+        - comp/aggregator/dogstatsdclientdropdetector/**/*
+        - comp/aggregator/dogstatsdclienttelemetry/**/*
+        - comp/api/grpcserver/impl-agent/**/*
+        - comp/collector/collector/impl/collector.go
+        - comp/collector/collector/impl/internal/middleware/check_wrapper.go
+        - comp/core/autodiscovery/impl/autoconfig.go
+        - comp/core/autodiscovery/impl/configmgr.go
+        - comp/core/autodiscovery/providers/**/*
         - comp/healthplatform/**/*
+        - pkg/clusteragent/admission/probe/**/*
+        - pkg/clusteragent/admission/start.go
+        - pkg/collector/check/check.go
+        - pkg/collector/corechecks/gpu/**/*
+        - pkg/collector/python/datadog_agent.go
+        - pkg/collector/python/health_platform.go
+        - pkg/collector/python/init.go
+        - pkg/proto/datadog/api/v1/api.proto
+        - rtloader/common/builtins/datadog_agent.*
+        - rtloader/include/*rtloader*.h
+        - rtloader/rtloader/api.cpp
+        - rtloader/three/three.*
         - test/new-e2e/tests/agent-health/**/*
       compare_to: $COMPARE_TO_BRANCH
     when: on_success

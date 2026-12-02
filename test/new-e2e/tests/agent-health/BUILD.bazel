@@ -1,6 +1,7 @@
 load("@rules_go//go:def.bzl", "go_library")
 load("//bazel/rules/go:dd_agent_go_test.bzl", "dd_agent_go_test")
 
+# gazelle:exclude issue_matcher_test.go
 dd_agent_go_test(
     name = "agent-health_test",
     srcs = [
@@ -8,6 +9,7 @@ dd_agent_go_test(
         "docker_permission_test.go",
         "dogstatsd_client_drops_test.go",
         "helpers_test.go",
+        "invalid_config_test.go",
         "remote_persistence_backend_test.go",
         "remote_persistence_test.go",
         "resilience_test.go",
@@ -50,6 +52,23 @@ dd_agent_go_test(
         "@io_k8s_api//core/v1:core",
         "@io_k8s_apimachinery//pkg/apis/meta/v1:meta",
         "@io_k8s_client_go//kubernetes/typed/core/v1:core",
+        "@org_golang_google_protobuf//types/known/structpb",
+    ],
+)
+
+dd_agent_go_test(
+    name = "issue_matcher_test",
+    srcs = [
+        "helpers_test.go",
+        "issue_matcher_test.go",
+    ],
+    deps = [
+        "//test/fakeintake/aggregator",
+        "//test/fakeintake/api",
+        "@com_github_datadog_agent_payload_v5//healthplatform",
+        "@com_github_stretchr_testify//assert",
+        "@com_github_stretchr_testify//require",
+        "@org_golang_google_protobuf//types/known/structpb",
     ],
 )
 
