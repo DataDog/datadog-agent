@@ -17,11 +17,16 @@ import (
 	healthplatformpayload "github.com/DataDog/agent-payload/v5/healthplatform"
 )
 
-// ErrQueueFull is returned by ReportIssue and ResolveIssue when the store's
-// mutation queue is full, or the store is stopping, and the change was
-// dropped. The drop is counted in the health_platform.operations_dropped
-// telemetry counter. Nothing retries the change.
-var ErrQueueFull = errors.New("health platform queue is full, change dropped")
+// ErrQueueFull is returned when the store dropped a change: by ReportIssue
+// and ResolveIssue when the store is stopping, by ReportIssue when the issue
+// is new to the store and too many new issues with its IssueName, or in
+// total, are pending, and by ResolveIssue when the store neither holds the
+// issue nor has a pending change of it, and too many such resolutions are
+// pending. A change to an issue the store holds or has pending, a resolution
+// included, is only dropped when the store is stopping. The drop is counted
+// in the health_platform.operations_dropped telemetry counter. Nothing
+// retries the change.
+var ErrQueueFull = errors.New("health platform dropped the change: the store is stopping, or too many changes of its kind are pending")
 
 // IssuesObserver holds the channels the store writes issue events into.
 // It is the extension point for reactive integrations — e.g. an MCP server
@@ -44,10 +49,10 @@ type Component interface {
 	// ongoing). issue.IssueName is used as the issue-type key for telemetry
 	// and persistence. Call ResolveIssue to mark an issue as resolved.
 	//
-	// ReportIssue never blocks: it validates issue, queues a copy and returns,
+	// ReportIssue never blocks: it validates issue, records a copy and returns,
 	// so a query right after it may not reflect the report yet. Reports and
 	// resolutions apply in call order. Returns an error on invalid input, or
-	// ErrQueueFull when the queue is full and the report was dropped.
+	// ErrQueueFull when the report was dropped (see ErrQueueFull).
 	ReportIssue(issue *healthplatformpayload.Issue) error
 
 	// =========================================================================
@@ -66,11 +71,11 @@ type Component interface {
 	// =========================================================================
 
 	// ResolveIssue marks the issue with the given IssueId as resolved.
-	// No-op if no such issue is currently active. Like ReportIssue, it queues
-	// the change and returns without waiting for it to apply. It returns
-	// ErrQueueFull when the queue is full, or the store is stopping, and the
-	// resolution was dropped. The resolution is not retried, so the issue stays
-	// active until it is resolved again.
+	// No-op if no such issue is currently active. Like ReportIssue, it records
+	// the change and returns without waiting for it to apply. However many
+	// changes are pending, the resolution of an issue the store holds or has
+	// pending is kept: it returns ErrQueueFull only when the store is stopping,
+	// or for an issue it neither holds nor has pending (see ErrQueueFull).
 	ResolveIssue(issueID string) error
 
 	// ResolveAllIssues marks every active issue as resolved. Like ReportIssue,

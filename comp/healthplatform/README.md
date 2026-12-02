@@ -55,14 +55,26 @@ The state machine in the store (`store/impl/store.go`):
 - A resolved issue that is reported again resets to `ACTIVE` with a fresh `FirstSeen`.
 
 These calls never block their caller, since the store cannot know which callers are on a critical
-path (Autodiscovery reports while holding its config lock). They validate their input, queue the
-change and return; a single worker applies queued changes in call order, so a query made right after
-a call may not reflect it yet. When the queue (1000 changes) is full, the change is dropped and
-counted in the `health_platform.operations_dropped` telemetry counter, the store logs a warning,
-and `ReportIssue` and `ResolveIssue` return `ErrQueueFull`. Nothing retries a dropped change:
-in-process callers of `ResolveIssue` ignore the error, remote reporters get `RESOURCE_EXHAUSTED`
-from the `ReportHealthIssue` and `ResolveHealthIssue` RPCs, and the Python `report_issue` and
-`resolve_issue` bindings return normally. Lifecycle state is saved at
+path (Autodiscovery reports while holding its config lock). They validate their input, record the
+change and return; a single worker applies the pending changes in call order, so a query made right
+after a call may not reflect it yet. A report replaces the same issue's pending report when it has
+the same `IssueName` and nothing for that issue came since, as applying both would only leave the
+later one; `health_platform.issues_detected` still counts both.
+
+Changes to issues the store holds or has pending, resolutions included, are never dropped while the
+store runs, so a busy reporter can't leave an issue active. Only reports of new issues add to the
+store, so only they are bounded: 1000 pending per `IssueName`, and 10000 in total, so that a reporter
+flooding the store with new issues can't crowd out the others. A report under another `IssueName`
+than the issue's counts as new, as it starts a new lifecycle. Resolutions that may change nothing, of
+issues the store neither holds nor has pending or repeating a pending resolution, have a bound of
+their own once the store restored its saved issues, 10000, so new issues can't crowd them out. A repeated resolution still applies: it sends
+the resolution again in case the first one's notification was lost. A change counts against its
+bound until the worker applied it. A report over those bounds, or any change made while the
+store is stopping, is dropped and counted in the `health_platform.operations_dropped` telemetry
+counter, the store logs a warning, and `ReportIssue` (and, while stopping, `ResolveIssue`) returns
+`ErrQueueFull`. Nothing retries a dropped change: remote reporters get `RESOURCE_EXHAUSTED` from the
+`ReportHealthIssue` and `ResolveHealthIssue` RPCs, and the Python `report_issue` and `resolve_issue`
+bindings return normally. Lifecycle state is saved at
 most every 10 seconds, only when it changed, and once more on shutdown.
 
 On-disk state uses human-readable strings (`"active"`, `"resolved"`). The store accepts `"new"` and `"ongoing"` as legacy aliases for `"active"` when reading persistence files written by older agent versions (schema v2).

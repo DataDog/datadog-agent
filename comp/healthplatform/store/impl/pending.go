@@ -1,0 +1,274 @@
+// Unless explicitly stated otherwise all files in this repository are licensed
+// under the Apache License Version 2.0.
+// This product includes software developed at Datadog (https://www.datadoghq.com/).
+// Copyright 2025-present Datadog, Inc.
+
+package storeimpl
+
+import (
+	"github.com/DataDog/agent-payload/v5/healthplatform"
+)
+
+const (
+	// maxPendingNewIssuesPerName bounds, per IssueName, the pending reports of issues the store doesn't hold yet. It
+	// keeps a reporter that floods the store with new issues from crowding out every other reporter.
+	maxPendingNewIssuesPerName = 1000
+	// maxPendingNewIssues bounds the pending reports of new issues across all IssueNames, as remote reporters can
+	// choose any IssueName.
+	maxPendingNewIssues = 10_000
+	// maxPendingUnknownResolutions bounds the pending resolutions that may change nothing: of issues the store neither
+	// holds nor has a pending change of, and repeats of a pending resolution. Most are no-ops, but some resolve an
+	// issue the store has yet to restore, or send a resolution again after its notification was lost. They have a
+	// bound of their own, so that new issues can't crowd them out.
+	maxPendingUnknownResolutions = 10_000
+)
+
+type pendingKind int
+
+const (
+	pendingReport pendingKind = iota
+	pendingResolve
+	pendingResolveAll
+	pendingBarrier // only tests add it, through afterPendingApplied
+)
+
+// pendingChange is one change the worker has yet to apply.
+type pendingChange struct {
+	kind    pendingKind
+	issue   *healthplatform.Issue // pendingReport
+	issueID string                // pendingReport, pendingResolve
+	fn      func()                // pendingBarrier
+	// newName is the IssueName a report of a new issue counts under in newPerName and newTotal, and "" otherwise.
+	newName string
+	// replaced counts, by severity, the reports this report replaced, so that issues_detected still counts them.
+	replaced map[string]int
+	// unknown tells that a resolution counts in unknownResolutions.
+	unknown bool
+}
+
+// pendingState holds the changes the worker has yet to apply, in call order, and what admission decides on. It is
+// all guarded by the store's pendingMu, so that a caller never waits for the worker, or for issuesMux, which the
+// worker holds while it writes to the store.
+//
+// Every change applies, in the order it was made, as if applied right away. A report replaces the same issue's
+// pending report when it has the same IssueName and nothing for that issue came since, as applying both would only
+// leave the later one. A change counts against its bound until the worker applied it.
+//
+// Resolutions and changes to issues the store holds are always admitted while the store runs, whatever the load, so
+// that a busy reporter can't leave an issue active. Only reports of issues the store doesn't hold add to it, so only
+// they are bounded, per IssueName and in total; a report under another IssueName than the issue's counts as new, as
+// it starts a new lifecycle. Resolutions that may change nothing, of unknown issues or repeating a pending one, have
+// a bound of their own.
+type pendingState struct {
+	changes []*pendingChange
+	// last maps an issue to its latest pending change, to spot repeats. ResolveAllIssues clears it: nothing merges
+	// across it.
+	last map[string]*pendingChange
+	// known maps the issues that will be active once every pending change applies, to their IssueName: those the
+	// store restored or was reported, less those resolved since. Admission checks it instead of the store.
+	known map[string]string
+	// resolveAllPending tells that a ResolveAllIssues is pending, so that restored issues aren't added to known.
+	resolveAllPending bool
+	// started tells that the store restored its saved issues. Until then known lacks them, so a resolution of an
+	// unknown issue isn't counted against its bound: it may resolve a saved issue, and the window is short.
+	started bool
+	// newPerName and newTotal count the pending reports of issues the store doesn't hold.
+	newPerName map[string]int
+	newTotal   int
+	// unknownResolutions counts the pending resolutions of issues the store neither holds nor has a pending change of.
+	unknownResolutions int
+}
+
+func newPendingState() pendingState {
+	return pendingState{
+		last:       make(map[string]*pendingChange),
+		known:      make(map[string]string),
+		newPerName: make(map[string]int),
+	}
+}
+
+func (s *pendingState) push(change *pendingChange) {
+	s.changes = append(s.changes, change)
+	if change.issueID != "" {
+		s.last[change.issueID] = change
+	}
+}
+
+// admitReport records the report of issue. It returns false, recording nothing, when the store is stopping, or when
+// issue is new to the store and its IssueName, or the store, has too many new issues pending.
+func (h *healthPlatformImpl) admitReport(issue *healthplatform.Issue) bool {
+	h.pendingMu.Lock()
+	defer h.pendingMu.Unlock()
+	if h.closing {
+		return false
+	}
+	s := &h.pendingState
+	if last := s.last[issue.Id]; last != nil && last.kind == pendingReport && last.issue.IssueName == issue.IssueName {
+		if last.replaced == nil {
+			last.replaced = make(map[string]int)
+		}
+		last.replaced[last.issue.Severity.String()]++
+		last.issue = issue // a repeat: the later report wins, where the earlier one was
+		h.wakeWorker()
+		return true
+	}
+	if knownName, ok := s.known[issue.Id]; !ok || knownName != issue.IssueName {
+		name := issue.IssueName
+		if s.newPerName[name] >= maxPendingNewIssuesPerName || s.newTotal >= maxPendingNewIssues {
+			return false
+		}
+		s.newPerName[name]++
+		s.newTotal++
+		change := &pendingChange{kind: pendingReport, issue: issue, issueID: issue.Id, newName: name}
+		s.push(change)
+		s.known[issue.Id] = issue.IssueName
+		h.wakeWorker()
+		return true
+	}
+	s.push(&pendingChange{kind: pendingReport, issue: issue, issueID: issue.Id})
+	s.known[issue.Id] = issue.IssueName
+	h.wakeWorker()
+	return true
+}
+
+// admitResolution records the resolution of issueID. It returns false when the store is stopping, or when the store
+// neither holds the issue nor has a pending change of it, and too many such resolutions are pending.
+func (h *healthPlatformImpl) admitResolution(issueID string) bool {
+	h.pendingMu.Lock()
+	defer h.pendingMu.Unlock()
+	if h.closing {
+		return false
+	}
+	s := &h.pendingState
+	last := s.last[issueID]
+	_, known := s.known[issueID]
+	change := &pendingChange{kind: pendingResolve, issueID: issueID}
+	// Unknown, or repeating a pending resolution: it may change nothing, so it counts against its own bound. A repeat
+	// is still applied: it sends the resolution again in case the first one's notification was lost.
+	if s.started && ((!known && last == nil) || (last != nil && last.kind == pendingResolve)) {
+		if s.unknownResolutions >= maxPendingUnknownResolutions {
+			return false
+		}
+		s.unknownResolutions++
+		change.unknown = true
+	}
+	delete(s.known, issueID)
+	s.push(change)
+	h.wakeWorker()
+	return true
+}
+
+// admitResolveAll records the resolution of every active issue. It returns false only when the store is stopping.
+func (h *healthPlatformImpl) admitResolveAll() bool {
+	h.pendingMu.Lock()
+	defer h.pendingMu.Unlock()
+	if h.closing {
+		return false
+	}
+	s := &h.pendingState
+	if n := len(s.changes); n == 0 || s.changes[n-1].kind != pendingResolveAll {
+		s.push(&pendingChange{kind: pendingResolveAll})
+	}
+	s.last = make(map[string]*pendingChange)
+	s.known = make(map[string]string) // every issue will be resolved; a later report adds it again
+	s.resolveAllPending = true
+	h.wakeWorker()
+	return true
+}
+
+// markRestored adds the active issues of a restored state to known, with their IssueName, except those with a
+// pending change, whose admission already decided whether they will be active. A pending ResolveAllIssues resolves
+// them all.
+func (h *healthPlatformImpl) markRestored(active map[string]string) {
+	h.pendingMu.Lock()
+	defer h.pendingMu.Unlock()
+	s := &h.pendingState
+	if s.resolveAllPending {
+		return
+	}
+	for id, name := range active {
+		if s.last[id] == nil {
+			s.known[id] = name
+		}
+	}
+}
+
+// markStarted records that the store restored its saved issues: from then on, resolutions of unknown issues count
+// against their bound.
+func (h *healthPlatformImpl) markStarted() {
+	h.pendingMu.Lock()
+	defer h.pendingMu.Unlock()
+	h.pendingState.started = true
+}
+
+// afterPendingApplied runs fn once the worker applied every change admitted before it. Only tests use it.
+func (h *healthPlatformImpl) afterPendingApplied(fn func()) {
+	h.pendingMu.Lock()
+	defer h.pendingMu.Unlock()
+	h.pendingState.push(&pendingChange{kind: pendingBarrier, fn: fn})
+	h.wakeWorker()
+}
+
+// wakeWorker tells the worker that changes are pending, without waiting. The caller holds pendingMu.
+func (h *healthPlatformImpl) wakeWorker() {
+	select {
+	case h.wake <- struct{}{}:
+	default: // the worker is already due to look
+	}
+}
+
+// applyPending takes the pending changes and applies them in order. It returns false when there were none. Runs on
+// the worker.
+func (h *healthPlatformImpl) applyPending() bool {
+	h.pendingMu.Lock()
+	s := &h.pendingState
+	changes := s.changes
+	if len(changes) == 0 {
+		h.pendingMu.Unlock()
+		return false
+	}
+	s.changes = nil
+	s.last = make(map[string]*pendingChange)
+	s.resolveAllPending = false
+	h.pendingMu.Unlock()
+
+	for _, change := range changes {
+		switch change.kind {
+		case pendingReport:
+			h.apply(func() {
+				// Counted on the worker, whose recover catches a label Prometheus rejects.
+				for severity, n := range change.replaced {
+					h.metrics.issuesCounter.Add(float64(n), change.issue.IssueName, severity)
+				}
+				h.applyReport(change.issue)
+			})
+		case pendingResolve:
+			h.apply(func() { h.resolveIssue(change.issueID) })
+		case pendingResolveAll:
+			h.apply(h.resolveAllIssues)
+		case pendingBarrier:
+			change.fn()
+		}
+		h.release(change)
+	}
+	return true
+}
+
+// release frees the bounds a change counted against, once the worker applied it.
+func (h *healthPlatformImpl) release(change *pendingChange) {
+	if change.newName == "" && !change.unknown {
+		return
+	}
+	h.pendingMu.Lock()
+	defer h.pendingMu.Unlock()
+	s := &h.pendingState
+	if change.newName != "" {
+		if s.newPerName[change.newName]--; s.newPerName[change.newName] <= 0 {
+			delete(s.newPerName, change.newName)
+		}
+		s.newTotal--
+	}
+	if change.unknown {
+		s.unknownResolutions--
+	}
+}
