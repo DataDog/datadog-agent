@@ -9,7 +9,9 @@ import (
 	"fmt"
 	"strings"
 
+	taggertypes "github.com/DataDog/datadog-agent/comp/core/tagger/types"
 	workloadmeta "github.com/DataDog/datadog-agent/comp/core/workloadmeta/def"
+	"github.com/DataDog/datadog-agent/pkg/util/kubernetes"
 )
 
 // GenerateKubeMetadataEntityID generates and returns a unique entity id for KubernetesMetadata entity
@@ -17,6 +19,24 @@ import (
 // for cluster scoped objects, the id will have the format {group}/{resourceType}//{name} (e.g. /nodes//master-node)
 func GenerateKubeMetadataEntityID(group, resource, namespace, name string) workloadmeta.KubeMetadataEntityID {
 	return workloadmeta.KubeMetadataEntityID(group + "/" + resource + "/" + namespace + "/" + name)
+}
+
+// BuildKubernetesTaggerEntityID returns the tagger entity of a Kubernetes object. Workloadmeta collects pods,
+// deployments and nodes as their own entity kinds, and the other objects as Kubernetes metadata entities, which are
+// identified by the plural resource name.
+func BuildKubernetesTaggerEntityID(group, kind, resource, namespace, name, uid string) taggertypes.EntityID {
+	// The kind alone selects the entity, because some object references, such as event involved objects, have no API
+	// version.
+	switch kind {
+	case kubernetes.PodKind:
+		return taggertypes.NewEntityID(taggertypes.KubernetesPodUID, uid)
+	case kubernetes.DeploymentKind:
+		return taggertypes.NewEntityID(taggertypes.KubernetesDeployment, namespace+"/"+name)
+	case kubernetes.NodeKind:
+		return taggertypes.NewEntityID(taggertypes.KubernetesNode, name)
+	}
+	return taggertypes.NewEntityID(taggertypes.KubernetesMetadata,
+		string(GenerateKubeMetadataEntityID(group, resource, namespace, name)))
 }
 
 // ParseKubeMetadataEntityID parses a metadata entity ID and returns the resource type, namespace and resource name.

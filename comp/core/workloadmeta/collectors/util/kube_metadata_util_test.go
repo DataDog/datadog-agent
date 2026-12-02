@@ -12,6 +12,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 
+	taggertypes "github.com/DataDog/datadog-agent/comp/core/tagger/types"
 	workloadmeta "github.com/DataDog/datadog-agent/comp/core/workloadmeta/def"
 )
 
@@ -114,5 +115,43 @@ func BenchmarkGenerateKubeMetadataEntityID(b *testing.B) {
 	b.ReportAllocs()
 	for b.Loop() {
 		kubeMetadataEntityIDSink = GenerateKubeMetadataEntityID("apps", "deployments", "default", name)
+	}
+}
+
+func TestBuildKubernetesTaggerEntityID(t *testing.T) {
+	for _, tc := range []struct {
+		name                                           string
+		group, kind, resource, namespace, objName, uid string
+		expected                                       taggertypes.EntityID
+	}{
+		{
+			name: "pod",
+			kind: "Pod", resource: "pods", namespace: "default", objName: "web", uid: "uid",
+			expected: taggertypes.NewEntityID(taggertypes.KubernetesPodUID, "uid"),
+		},
+		{
+			name:  "deployment",
+			group: "apps", kind: "Deployment", resource: "deployments", namespace: "default", objName: "web",
+			expected: taggertypes.NewEntityID(taggertypes.KubernetesDeployment, "default/web"),
+		},
+		{
+			name: "node",
+			kind: "Node", resource: "nodes", objName: "node-1",
+			expected: taggertypes.NewEntityID(taggertypes.KubernetesNode, "node-1"),
+		},
+		{
+			name:  "namespaced resource",
+			group: "rbac.authorization.k8s.io", kind: "Role", resource: "roles", namespace: "default", objName: "reader",
+			expected: taggertypes.NewEntityID(taggertypes.KubernetesMetadata, "rbac.authorization.k8s.io/roles/default/reader"),
+		},
+		{
+			name: "cluster-scoped resource",
+			kind: "Namespace", resource: "namespaces", objName: "default",
+			expected: taggertypes.NewEntityID(taggertypes.KubernetesMetadata, "/namespaces//default"),
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			assert.Equal(t, tc.expected, BuildKubernetesTaggerEntityID(tc.group, tc.kind, tc.resource, tc.namespace, tc.objName, tc.uid))
+		})
 	}
 }

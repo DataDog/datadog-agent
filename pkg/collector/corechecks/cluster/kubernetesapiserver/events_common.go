@@ -271,23 +271,13 @@ func getInvolvedObjectTags(involvedObject v1.ObjectReference, taggerInstance tag
 		}
 	}
 
-	var entityID types.EntityID
-
-	switch involvedObject.Kind {
-	case podKind:
-		entityID = types.NewEntityID(types.KubernetesPodUID, string(involvedObject.UID))
-	case deploymentKind:
-		entityID = types.NewEntityID(types.KubernetesDeployment, involvedObject.Namespace+"/"+involvedObject.Name)
-	case nodeKind:
-		entityID = types.NewEntityID(types.KubernetesNode, involvedObject.Name)
-	default:
-		apiGroup := apiserver.GetAPIGroup(involvedObject.APIVersion)
-		resourceType, err := apiserver.GetResourceType(involvedObject.Kind, apiGroup)
-		if err != nil {
-			log.Debugf("error getting resource type for kind '%s' and group '%s', tags may be missing: %v", involvedObject.Kind, apiGroup, err)
-		}
-		entityID = types.NewEntityID(types.KubernetesMetadata, string(util.GenerateKubeMetadataEntityID(apiGroup, resourceType, involvedObject.Namespace, involvedObject.Name)))
+	apiGroup := apiserver.GetAPIGroup(involvedObject.APIVersion)
+	resourceType, err := apiserver.GetResourceType(involvedObject.Kind, apiGroup)
+	if err != nil {
+		log.Debugf("error getting resource type for kind '%s' and group '%s', tags may be missing: %v", involvedObject.Kind, apiGroup, err)
 	}
+	entityID := util.BuildKubernetesTaggerEntityID(apiGroup, involvedObject.Kind, resourceType,
+		involvedObject.Namespace, involvedObject.Name, string(involvedObject.UID))
 
 	entity, err := taggerInstance.GetEntity(entityID)
 	if err == nil {
