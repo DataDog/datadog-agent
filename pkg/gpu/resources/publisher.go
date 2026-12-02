@@ -26,15 +26,23 @@ const maxFieldsBytes = 1_000_000
 
 // Resource is a publishable REDAPL resource.
 type Resource interface {
-	ResourceType() string // "gpu_device", "gpu_nvswitch", "gpu_rdma_nic"
-	ResourceKey() string  // normalized, globally unique
+	ResourceKey() string // normalized, globally unique
 }
 
 // Submission groups resources of one type for publication.
 type Submission struct {
-	Type    string
-	Items   []Resource
-	Healthy bool // false: keep refresh state, publish nothing for this type
+	Type     string
+	Items    []Resource
+	Complete bool // false: keep refresh state, publish nothing for this type
+}
+
+// NewSubmission builds a Submission from a typed slice of resources.
+func NewSubmission[T Resource](resourceType string, items []T, complete bool) Submission {
+	resources := make([]Resource, len(items))
+	for i := range items {
+		resources[i] = items[i]
+	}
+	return Submission{Type: resourceType, Items: resources, Complete: complete}
 }
 
 // Options controls resource retention and publication frequency.
@@ -122,17 +130,13 @@ func (p *Publisher) Publish(now time.Time, subs []Submission, sender Submitter) 
 			continue
 		}
 		seenTypes[sub.Type] = struct{}{}
-		if !sub.Healthy {
+		if !sub.Complete {
 			continue
 		}
 		byKey := make(map[string]struct{}, len(sub.Items))
 		for _, item := range sub.Items {
 			if isNilResource(item) {
 				failures = append(failures, fmt.Errorf("%s: nil resource", sub.Type))
-				continue
-			}
-			if item.ResourceType() != sub.Type {
-				failures = append(failures, fmt.Errorf("%s: item %s has type %q", sub.Type, item.ResourceKey(), item.ResourceType()))
 				continue
 			}
 			key := item.ResourceKey()

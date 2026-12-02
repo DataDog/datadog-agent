@@ -68,13 +68,7 @@ func (c *Check) publishResources(snd sender.Sender, now time.Time) error {
 	}
 	peering := c.peeringScanner.Scan(now, devices)
 	snapshots := gpuresources.Snapshot(host, devices, peering)
-	items := make([]gpuresources.Resource, len(snapshots))
-	for i := range snapshots {
-		items[i] = snapshots[i]
-	}
-	return c.resourcePublisher.Publish(now, []gpuresources.Submission{{
-		Type:    gpuresources.TypeGPUDevice,
-		Items:   items,
-		Healthy: true,
-	}}, snd)
+	return c.resourcePublisher.Publish(now, []gpuresources.Submission{
+		gpuresources.NewSubmission(gpuresources.TypeGPUDevice, snapshots, true),
+	}, snd)
 }

@@ -72,11 +72,9 @@ func (suite *EventPlatformForwarderTestSuite) TestGPUResourcesProtobufHTTP() {
 	now := time.Unix(1700000000, 0).UTC()
 	publisher, err := gpuresources.NewPublisher(gpuresources.Options{TTL: 15 * time.Minute, MaxPerRun: 64})
 	suite.Require().NoError(err)
-	suite.Require().NoError(publisher.Publish(now, []gpuresources.Submission{{
-		Type:    gpuresources.TypeGPUDevice,
-		Items:   []gpuresources.Resource{gpuresources.Device{Hostname: "canonical-host", UUID: "gpu-12345678-1234-5678-1234-111111111111", Model: "tesla_t4"}},
-		Healthy: true,
-	}}, sender))
+	suite.Require().NoError(publisher.Publish(now, []gpuresources.Submission{
+		gpuresources.NewSubmission(gpuresources.TypeGPUDevice, []gpuresources.Device{{Hostname: "canonical-host", UUID: "gpu-12345678-1234-5678-1234-111111111111", Model: "tesla_t4"}}, true),
+	}, sender))
 	suite.Require().NoError(sender.err)
 	select {
 	case received := <-requests:

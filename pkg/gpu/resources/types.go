@@ -106,9 +106,6 @@ type UnresolvedNVLink struct {
 	Version        string `json:"version,omitempty"`
 }
 
-// ResourceType returns the REDAPL resource type for a physical GPU.
-func (d Device) ResourceType() string { return TypeGPUDevice }
-
 // ResourceKey returns the normalized, globally unique key for a physical GPU.
 func (d Device) ResourceKey() string { return strings.ToLower(d.UUID) }
 

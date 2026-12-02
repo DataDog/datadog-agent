@@ -85,11 +85,9 @@ func TestPublishedDeviceMatchesREDAPLSchema(t *testing.T) {
 			device := tc.device
 			device.Hostname = "canonical-host"
 			device.UUID = strings.ToLower(device.UUID)
-			require.NoError(t, newTestPublisher(t).Publish(time.Unix(1700000000, 0), []Submission{{
-				Type:    TypeGPUDevice,
-				Items:   []Resource{device},
-				Healthy: true,
-			}}, sender))
+			require.NoError(t, newTestPublisher(t).Publish(time.Unix(1700000000, 0), []Submission{
+				NewSubmission(TypeGPUDevice, []Device{device}, true),
+			}, sender))
 			require.Len(t, sender.payloads, 1)
 			event, _ := decodeEvent(t, sender.payloads[0])
 			require.Equal(t, contract.ResourceType, event.Resource.Type)
