@@ -45,9 +45,9 @@ const (
 	// See https://kubernetes.io/docs/concepts/overview/working-with-objects/namespaces/#automatic-labelling
 	NamespaceLabelKey = "kubernetes.io/metadata.name"
 
-	// ProbeLabelKey is set on dry-run pods created by the admission probe to
-	// test webhook connectivity. The webhook handler short-circuits when it
-	// sees this label, skipping all mutation logic.
+	// ProbeLabelKey is set on dry-run ConfigMaps created by the admission probe
+	// to test webhook connectivity. The webhook handler short-circuits only for
+	// a dry-run ConfigMap creation in the resources namespace carrying this label.
 	ProbeLabelKey = "admission.datadoghq.com/probe"
 
 	// ProbeReceivedAnnotationKey is the annotation the webhook handler adds
