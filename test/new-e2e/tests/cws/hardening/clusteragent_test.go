@@ -15,7 +15,6 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	admissionregistrationv1 "k8s.io/api/admissionregistration/v1"
 	corev1 "k8s.io/api/core/v1"
 	rbacv1 "k8s.io/api/rbac/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -67,6 +66,13 @@ func (s *hardeningSuite) clusterAgentPods(c require.TestingT) []string {
 	return names
 }
 
+// clusterAgentReplicas returns how many replicas the Cluster Agent Deployment runs.
+func (s *hardeningSuite) clusterAgentReplicas(c require.TestingT) int {
+	d, err := s.client.AppsV1().Deployments(s.dca.namespace).Get(s.T().Context(), s.dca.deployment, metav1.GetOptions{})
+	require.NoError(c, err)
+	return int(replicas(d))
+}
+
 // grantLeaderRBAC grants the leader what the Helm chart doesn't yet:
 // patching Deployments and listing ReplicaSets.
 func (s *hardeningSuite) grantLeaderRBAC() {
@@ -95,14 +101,7 @@ func (s *hardeningSuite) grantLeaderRBAC() {
 }
 
 func (s *hardeningSuite) waitForWebhook() {
-	s.eventually(func(c *assert.CollectT) {
-		list, err := s.client.AdmissionregistrationV1().MutatingWebhookConfigurations().List(s.T().Context(), metav1.ListOptions{})
-		require.NoError(c, err)
-		found := slices.ContainsFunc(list.Items, func(wc admissionregistrationv1.MutatingWebhookConfiguration) bool {
-			return slices.ContainsFunc(wc.Webhooks, func(w admissionregistrationv1.MutatingWebhook) bool { return w.Name == hardeningWebhook })
-		})
-		require.True(c, found, "webhook %s is not registered", hardeningWebhook)
-	}, 5*time.Minute, "the hardening webhook is not registered")
+	s.eventually(func(c *assert.CollectT) { s.hardeningWebhookConfig(c) }, 5*time.Minute, "the hardening webhook is not registered")
 }
 
 // clusterID returns the ID the Cluster Agent reports for the cluster, which
@@ -218,6 +217,21 @@ func (s *hardeningSuite) leaderLogged(c require.TestingT, policy, name, status s
 		}
 	}
 	return false
+}
+
+// waitLeaderMayMark waits until a leader completed a pass in which nothing
+// but the Deployments themselves could stop it from marking for policy: a new
+// leader first waits a minute for the replicas to load the policy.
+func (s *hardeningSuite) waitLeaderMayMark(policy string) {
+	s.T().Helper()
+	s.eventually(func(c *assert.CollectT) {
+		_, page := s.leader(c)
+		st := page.policy(policy)
+		require.NotNil(c, st, "the leader has not loaded %s", policy)
+		require.NotNil(c, st.Leader, "the leader has not passed over %s", policy)
+		require.NotContains(c, []string{"every Cluster Agent replica to load the policy", "the Deployments to show the changes of the previous leader"},
+			st.Leader.NotMarking, "the new leader is still warming up")
+	}, 5*time.Minute, "the new leader did not start marking")
 }
 
 // restartClusterAgent restarts every replica, as kubectl rollout restart does.

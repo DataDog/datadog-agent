@@ -125,7 +125,6 @@ new-e2e-cws:
   retry: !reference [.retry_only_infra_failure, retry]
 
 # Workload hardening: the Cluster Agent's leader and webhook on a kind cluster.
-# The suite turns the node Agents off, so it only needs the Cluster Agent image.
 new-e2e-cws-hardening:
   extends: .new_e2e_template
   rules:
@@ -134,6 +133,8 @@ new-e2e-cws-hardening:
   needs:
     - !reference [.needs_new_e2e_template]
     - qa_dca
+    # The suite runs no node Agent, but the Helm installer looks the image up.
+    - qa_agent_linux
   variables:
     TARGETS: ./tests/cws/hardening
     TEAM: agent-security

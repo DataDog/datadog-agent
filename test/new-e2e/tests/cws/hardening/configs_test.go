@@ -202,17 +202,17 @@ func (s *hardeningSuite) writeConfigs() {
 	s.waitForPolicies()
 }
 
-// updateConfigs changes the configs with change, writes them, and restores
-// them when the test ends.
+// updateConfigs changes the configs with change and writes them. The test
+// restores them when it ends, even if the write fails half way.
 func (s *hardeningSuite) updateConfigs(change func(*configsFile)) {
 	s.T().Helper()
 	saved := s.configs.snapshot()
-	change(s.configs)
-	s.writeConfigs()
 	s.T().Cleanup(func() {
 		s.configs.policies = saved
 		s.writeConfigs()
 	})
+	change(s.configs)
+	s.writeConfigs()
 }
 
 func (f *configsFile) snapshot() []*policySpec {
@@ -225,12 +225,15 @@ func (f *configsFile) snapshot() []*policySpec {
 	return saved
 }
 
-// waitForPolicies waits until every replica loaded the current generation of
-// every policy, which the kubelet takes up to a minute or so to project.
+// waitForPolicies waits until every replica of the Cluster Agent is ready and
+// loaded the current generation of every policy, which the kubelet takes up to
+// a minute or so to project.
 func (s *hardeningSuite) waitForPolicies() {
 	s.T().Helper()
 	s.eventually(func(c *assert.CollectT) {
-		for _, pod := range s.clusterAgentPods(c) {
+		pods := s.clusterAgentPods(c)
+		require.Len(c, pods, s.clusterAgentReplicas(c), "not every Cluster Agent replica is ready")
+		for _, pod := range pods {
 			page := s.statusPage(c, pod)
 			for _, p := range s.configs.policies {
 				loaded := page.policy(p.id)

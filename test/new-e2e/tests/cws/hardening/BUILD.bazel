@@ -3,11 +3,16 @@ load("//bazel/rules/go:dd_agent_go_test.bzl", "dd_agent_go_test")
 dd_agent_go_test(
     name = "hardening_test",
     srcs = [
+        "admission_test.go",
         "clusteragent_test.go",
         "configs_test.go",
-        "hardening_test.go",
+        "deployments_test.go",
         "leaderchange_test.go",
+        "removal_test.go",
+        "revert_test.go",
         "suite_test.go",
+        "unmark_test.go",
+        "webhook_test.go",
         "workloads_test.go",
     ],
     tags = ["manual"],

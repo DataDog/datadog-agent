@@ -11,6 +11,7 @@
 package hardening
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"testing"
@@ -20,6 +21,7 @@ import (
 	"github.com/stretchr/testify/require"
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/kubernetes"
 
@@ -43,6 +45,7 @@ const (
 	optOutAnnotation   = "hardening.datadoghq.com/opt-out"
 	appliedOK          = "applied"
 	appliedUnknown     = "skipped: unknown policy"
+	appliedInactive    = "skipped: the policy is stopped or does not list this cluster"
 )
 
 // helmValuesFmt turns hardening on with two Cluster Agent replicas, and leaves
@@ -176,8 +179,17 @@ func (s *hardeningSuite) createNamespace(name string) string {
 }
 
 func (s *hardeningSuite) deleteNamespace(name string) {
-	err := s.client.CoreV1().Namespaces().Delete(s.T().Context(), name, metav1.DeleteOptions{})
+	err := s.client.CoreV1().Namespaces().Delete(context.Background(), name, metav1.DeleteOptions{})
 	if err != nil {
 		s.T().Logf("cannot delete namespace %s: %v", name, err)
 	}
+}
+
+// deleteNamespaceAndWait deletes a namespace and waits until its workloads are gone.
+func (s *hardeningSuite) deleteNamespaceAndWait(name string) {
+	s.deleteNamespace(name)
+	s.eventually(func(c *assert.CollectT) {
+		_, err := s.client.CoreV1().Namespaces().Get(context.Background(), name, metav1.GetOptions{})
+		require.True(c, apierrors.IsNotFound(err), "namespace %s is still there: %v", name, err)
+	}, 3*time.Minute, "namespace "+name+" was not deleted")
 }
