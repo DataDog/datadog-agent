@@ -51,7 +51,7 @@ import (
 
 func TestProcessEvents(t *testing.T) {
 	ensureBubbleGlobals(t) // also fixes the hostname used below and by the processors
-	hname, _ := hostname.Get(context.TODO())
+	hname, _ := hostname.Get(t.Context())
 	sbomGenerationTime := time.Now()
 
 	tests := []struct {
@@ -812,7 +812,7 @@ func TestInUseFlagAccuracy(t *testing.T) {
 	assertSBOMSent := func(t *testing.T, sender *mocksender.MockSender, entity *model.SBOMEntity) {
 		t.Helper()
 
-		hname, _ := hostname.Get(context.TODO())
+		hname, _ := hostname.Get(t.Context())
 		envVarEnv := cfg.GetString("env")
 		encoded, err := proto.Marshal(&model.SBOMPayload{
 			Version:  1,
@@ -1918,7 +1918,7 @@ func ensureBubbleGlobals(t *testing.T) {
 
 	// Resolve the hostname from the configuration so that no provider is probed.
 	pkgconfigmock.New(t).SetInTest("hostname", "test-hostname")
-	_, _ = hostname.Get(context.TODO())
+	_, _ = hostname.Get(t.Context())
 
 	if sbomscanner.GetGlobalScanner() != nil {
 		return
