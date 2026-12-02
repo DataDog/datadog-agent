@@ -3,7 +3,9 @@ generator: []
 
 blackhole:
   # Sent to the generator at startup: one request/response per connection,
-  # and the generator closes with FIN, as neper's tcp_crr does.
+  # and the generator closes with RST. A FIN close leaves every connection in
+  # TIME_WAIT on the host, and the first run spent most connects on
+  # EADDRNOTAVAIL (connection_errors{kind=addr_unavailable}).
   - tcp_crr:
       addr: "0.0.0.0"
       threads: 16
@@ -11,7 +13,7 @@ blackhole:
       no_delay: true
       requests_per_connection: 1
       closer: client
-      reset_on_close: false
+      reset_on_close: true
   - datadog:
       v2:
         binding_addr: "127.0.0.1:9091"
