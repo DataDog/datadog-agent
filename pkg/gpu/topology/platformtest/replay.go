@@ -9,12 +9,14 @@ package platformtest
 
 import (
 	"maps"
+	"os"
 	"testing"
 
 	"github.com/NVIDIA/go-nvml/pkg/nvml"
 	nvmlmock "github.com/NVIDIA/go-nvml/pkg/nvml/mock"
 	"github.com/stretchr/testify/require"
 
+	configmock "github.com/DataDog/datadog-agent/pkg/config/mock"
 	ddnvml "github.com/DataDog/datadog-agent/pkg/gpu/safenvml"
 	safenvmltestutil "github.com/DataDog/datadog-agent/pkg/gpu/safenvml/testutil"
 	"github.com/DataDog/datadog-agent/pkg/gpu/testutil"
@@ -26,7 +28,8 @@ type Replayed struct {
 	// Platform is the platform as served, mutators applied. The one passed
 	// to Replay is not changed.
 	Platform *Platform
-	NVML     *testutil.MockNVML
+	// NVML is the mock answering NVML, nil when Mokka does.
+	NVML *testutil.MockNVML
 	// SysRoot and ProcRoot are the fixture roots behind HOST_SYS and
 	// HOST_PROC.
 	SysRoot  string
@@ -43,6 +46,40 @@ func Replay(tb testing.TB, p *Platform, mutators ...Mutator) *Replayed {
 	p, err := Apply(p, mutators...)
 	require.NoError(tb, err)
 
+	r := replayFiles(tb, p)
+	r.NVML = safenvmltestutil.SetupMockNVML(tb, NVMLOptions(p)...)
+	// SetupMockNVML points safenvml's PCI reader at an empty directory; serve
+	// the platform's tree instead.
+	ddnvml.WithMockPCISysfs(tb, r.SysRoot)
+	return r
+}
+
+// ReplayMokka serves p like Replay, but NVML through Mokka's library at lib,
+// loaded the way the agent loads libnvidia-ml.so, with gpu.nvml_lib_path.
+// Mokka answers MokkaAnswers(p), not p.
+//
+// Mokka reads its profile once, from the environment the process started
+// with: setting MOCK_NVML_CONFIG in a test is too late. The process must
+// have been started with MOCK_NVML_CONFIG naming MokkaProfile(p), so it
+// replays at most one platform this way.
+func ReplayMokka(tb testing.TB, p *Platform, lib string) *Replayed {
+	tb.Helper()
+	want, err := MokkaProfile(p)
+	require.NoError(tb, err)
+	profilePath := os.Getenv(MokkaProfileEnv)
+	require.NotEmpty(tb, profilePath, "start the process with %s naming the platform's profile", MokkaProfileEnv)
+	got, err := os.ReadFile(profilePath)
+	require.NoError(tb, err)
+	require.Equal(tb, string(want), string(got), "%s is not the platform's profile", MokkaProfileEnv)
+
+	r := replayFiles(tb, MokkaAnswers(p))
+	configmock.New(tb).SetInTest("gpu.nvml_lib_path", lib)
+	ddnvml.WithMockPCISysfs(tb, r.SysRoot)
+	return r
+}
+
+func replayFiles(tb testing.TB, p *Platform) *Replayed {
+	tb.Helper()
 	r := &Replayed{Platform: p, SysRoot: tb.TempDir(), ProcRoot: tb.TempDir()}
 	require.NoError(tb, p.Sys.WriteTo(r.SysRoot))
 	require.NoError(tb, p.Proc.WriteTo(r.ProcRoot))
@@ -50,11 +87,6 @@ func Replay(tb testing.TB, p *Platform, mutators ...Mutator) *Replayed {
 	kernel.WithFakeProcFS(tb, r.ProcRoot)
 	tb.Setenv("HOST_SYS", r.SysRoot)
 	kernel.ResetProcSysRootCachesForTest()
-
-	r.NVML = safenvmltestutil.SetupMockNVML(tb, NVMLOptions(p)...)
-	// SetupMockNVML points safenvml's PCI reader at an empty directory; serve
-	// the platform's tree instead.
-	ddnvml.WithMockPCISysfs(tb, r.SysRoot)
 	return r
 }
 

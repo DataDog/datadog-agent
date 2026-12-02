@@ -651,6 +651,9 @@ include("//deps/windows:drivers.MODULE.bazel")
 include("//deps/msodbcsql18:msodbcsql18.MODULE.bazel")
 
 # buildifier: leave-alone
+include("//deps/mokka:mokka.MODULE.bazel")
+
+# buildifier: leave-alone
 include("//deps:go.MODULE.bazel")
 
 # buildifier: leave-alone
