@@ -10,9 +10,11 @@ package platformtest
 import (
 	"errors"
 	"fmt"
+	"io/fs"
 	"maps"
 	"os"
 	"path"
+	"path/filepath"
 	"slices"
 	"strings"
 	"syscall"
@@ -171,10 +173,76 @@ func writeFileNoSymlink(root *os.Root, relPath string, data []byte, perm os.File
 	return closeErr
 }
 
+// maxTreeFileSize bounds a file read into a tree. The files a capture records
+// are kernel attributes of a few bytes to a few kilobytes; anything larger is
+// not something a reader looks at.
+const maxTreeFileSize = 1 << 20
+
+// ReadTree reads the regular files and symbolic links under dir. A symbolic
+// link is recorded, never followed, and must not point outside dir: the trees
+// are replayed under a temporary root, where such a link would reach the test
+// host instead.
+func ReadTree(dir string) (Tree, error) {
+	var t Tree
+	err := filepath.WalkDir(dir, func(full string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		rel, err := filepath.Rel(dir, full)
+		if err != nil {
+			return err
+		}
+		rel = filepath.ToSlash(rel)
+		switch {
+		case d.IsDir():
+			return nil
+		case d.Type()&fs.ModeSymlink != 0:
+			target, err := os.Readlink(full)
+			if err != nil {
+				return err
+			}
+			if !linkStaysInside(rel, target) {
+				return fmt.Errorf("%s: symbolic link to %q leaves the tree", rel, target)
+			}
+			t.Symlink(rel, target)
+		case d.Type().IsRegular():
+			info, err := d.Info()
+			if err != nil {
+				return err
+			}
+			if info.Size() > maxTreeFileSize {
+				return fmt.Errorf("%s: %d bytes is more than any attribute a reader looks at", rel, info.Size())
+			}
+			data, err := os.ReadFile(full)
+			if err != nil {
+				return err
+			}
+			t.File(rel, string(data))
+		default:
+			return fmt.Errorf("%s: not a regular file, directory or symbolic link", rel)
+		}
+		return nil
+	})
+	if errors.Is(err, fs.ErrNotExist) {
+		return Tree{}, nil
+	}
+	return t, err
+}
+
 func cleanTreePath(name string) (string, error) {
 	clean := path.Clean(name)
 	if clean == "." || path.IsAbs(clean) || clean == ".." || strings.HasPrefix(clean, "../") {
 		return "", fmt.Errorf("tree path %q is not relative to the tree's root", name)
 	}
 	return clean, nil
+}
+
+// linkStaysInside reports whether a relative link target, resolved from the
+// directory of the link at rel, stays within the tree.
+func linkStaysInside(rel, target string) bool {
+	if path.IsAbs(target) {
+		return false
+	}
+	resolved := path.Join(path.Dir(rel), target)
+	return resolved != ".." && !strings.HasPrefix(resolved, "../")
 }
