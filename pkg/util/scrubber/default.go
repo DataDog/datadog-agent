@@ -504,12 +504,9 @@ const (
 	// A JSON string escaped inside a JSON string, ended by `\"`. Inside it, `\\\"` is a quote, `\\\\` a backslash and
 	// `\\n` another escape of the inner JSON, while `\n` or `\u0026` is an escape added by the outer JSON.
 	jsonEscapedString = `\\"(?:[^"\\]|\\\\\\\\|\\\\\\"|\\\\[^"\\]|\\[^"\\])*\\"`
-	jsonScalar        = `(?:` + jsonString + `|` + jsonEscapedString + `|-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?|true|false)`
-	jsonFlatArray     = `\[\s*(?:` + jsonScalar + `(?:\s*,\s*` + jsonScalar + `)*)?\s*\]`
-	jsonFlatObject    = `\{\s*(?:` + jsonScalar + `\s*:\s*` + jsonScalar + `(?:\s*,\s*` + jsonScalar + `\s*:\s*` + jsonScalar + `)*)?\s*\}`
-	// jsonValue is a scalar, or an array or object of scalars, masked as a whole like the rest of a YAML line. Nested
-	// arrays and objects are left to the replacers of their own keys.
-	jsonValue = `(?:` + jsonScalar + `|` + jsonFlatArray + `|` + jsonFlatObject + `)`
+	// jsonValue is a string, raw or escaped, a number or a boolean. Arrays and objects are left to the replacers of
+	// their own keys.
+	jsonValue = `(?:` + jsonString + `|` + jsonEscapedString + `|-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?|true|false)`
 )
 
 func matchJSONKey(key string, hints []string) Replacer {
