@@ -298,6 +298,7 @@ if windows_target?
     "#{install_dir}\\bin\\agent\\process-agent.exe",
     "#{install_dir}\\bin\\agent\\system-probe.exe",
     "#{install_dir}\\bin\\agent\\secret-generic-connector.exe",
+    "#{install_dir}\\bin\\agent\\ddtray.exe",
     "#{install_dir}\\datadog-installer.exe"
   ]
 
@@ -344,10 +345,24 @@ if windows_target?
     windows_symbol_stripping_file "#{install_dir}\\bin\\agent\\par-control.exe"
   end
 
+  OPENSSL_BINARIES = [
+    "#{python_3_embedded}\\DLLs\\libcrypto-3-x64.dll",
+    "#{python_3_embedded}\\DLLs\\libssl-3-x64.dll",
+    "#{python_3_embedded}\\bin\\openssl.exe",
+  ] + (fips_mode? ? [
+    "#{python_3_embedded}\\bin\\libcrypto-3-x64.dll",
+    "#{python_3_embedded}\\bin\\libssl-3-x64.dll",
+    "#{python_3_embedded}\\lib\\engines-3\\capi.dll",
+    "#{python_3_embedded}\\lib\\engines-3\\loader_attic.dll",
+    "#{python_3_embedded}\\lib\\engines-3\\padlock.dll",
+    "#{python_3_embedded}\\lib\\ossl-modules\\fips.dll",
+    "#{python_3_embedded}\\lib\\ossl-modules\\legacy.dll",
+  ] : [])
+
   # Strip openssl binaries
-  windows_symbol_stripping_file "#{install_dir}\\embedded3\\DLLs\\libcrypto-3-x64.dll"
-  windows_symbol_stripping_file "#{install_dir}\\embedded3\\DLLs\\libssl-3-x64.dll"
-  windows_symbol_stripping_file "#{install_dir}\\embedded3\\bin\\openssl.exe"
+  OPENSSL_BINARIES.each do |bin|
+    windows_symbol_stripping_file bin
+  end
 
   if windows_signing_enabled?
     # Sign additional binaries from here.
@@ -361,15 +376,8 @@ if windows_target?
       "#{python_3_embedded}\\python3.dll",
       "#{python_3_embedded}\\python313.dll",
     ]
-    OPENSSL_BINARIES = [
-      "#{python_3_embedded}\\DLLs\\libcrypto-3-x64.dll",
-      "#{python_3_embedded}\\DLLs\\libssl-3-x64.dll",
-      "#{python_3_embedded}\\bin\\openssl.exe",
-      fips_mode? ? "#{python_3_embedded}\\lib\\ossl-modules\\fips.dll" : nil,
-    ].compact
 
     BINARIES_TO_SIGN = GO_BINARIES + PYTHON_BINARIES + OPENSSL_BINARIES + [
-      "#{install_dir}\\bin\\agent\\ddtray.exe",
       "#{install_dir}\\bin\\agent\\libdatadog-agent-three.dll",
       "#{install_dir}\\bin\\agent\\dd-compile-policy.exe",
       "#{install_dir}\\bin\\agent\\dd-procmgrd.exe",

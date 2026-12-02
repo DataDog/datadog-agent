@@ -73,7 +73,12 @@ properties:
     type: integer
     default: 5
     visibility: public
-    description: Maximum number of actions that can be executed concurrently.
+    description: |-
+      Maximum number of actions that a single runner can execute concurrently.
+      Increase task_concurrency to reduce queue delays during bursts of actions.
+      For actions with low resource usage, values up to 100 are generally safe.
+      Choose a value based on the actions' resource requirements and the runner's
+      available resources.
   task_timeout_seconds:
     node_type: setting
     type: integer
@@ -109,6 +114,15 @@ properties:
       When true, a set of default actions are automatically
       allowed without needing to be listed in actions_allowlist.
       Set to false to disable these default actions.
+  kubernetes_remediations_enabled:
+    node_type: setting
+    type: boolean
+    default: false
+    visibility: public
+    description: |-
+      Add a predefined set of Kubernetes remediation actions to the runner's
+      effective allowlist independently of default_actions_enabled.
+      Requires the corresponding Kubernetes RBAC permissions.
   credentials:
     node_type: section
     type: object

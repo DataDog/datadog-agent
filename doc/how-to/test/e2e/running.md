@@ -18,8 +18,9 @@ This also supports the golang testing flag --run and --skip to target specific t
 dda inv new-e2e-tests.run --targets=./examples --run=TestMyLocalKindSuite/TestClusterAgentInstalled
 ```
 
-You can also run it with go test, from test/new-e2e
+You can also run it with go test, from test/new-e2e, once the pinned Pulumi CLI and plugins are in the Pulumi home
 ```bash
+bazel run @pulumi//:install -- --destdir="${PULUMI_HOME:-$HOME/.pulumi}"
 cd test/new-e2e && go test ./examples -timeout 0 -run=^TestVMSuite$
 ```
 
@@ -55,6 +56,11 @@ dda inv new-e2e-tests.run --targets ./examples --run TestVMSuiteEx5 --local-pack
 ```
 
 Make sure to replace `examples` with the package you want to test and to target the test you want to run with `--run`.
+
+For suites that don't set an OS in their code, the EC2 host follows the architecture of the local package: an arm64 package gets an arm64 host, without any change to the test.
+Pick the distribution with `-c ddinfra:osDescriptor=<flavor>:<version>`, which applies to suites that don't set an OS in their code.
+The default `ubuntu:22-04` has no arm64 AMI, so for an arm64 package add `-c ddinfra:osDescriptor=ubuntu:24-04` or `-c ddinfra:osDescriptor=debian:12`.
+Use `-c ddinfra:osArch=arm64` (or `x86_64`) to choose the architecture yourself: it also applies to suites that set their own Linux OS, keeping their distribution. Suites that set their own AMI, and Windows and macOS hosts, never change.
 
 ## Test with Local Agent Image
 
