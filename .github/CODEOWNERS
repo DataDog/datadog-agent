@@ -665,7 +665,7 @@
 /pkg/discovery/usm/                                                   @DataDog/agent-discovery
 /pkg/discovery/module/rust/src/params.rs                              @DataDog/agent-discovery
 /pkg/discovery/module/rust/src/ust.rs                                 @DataDog/agent-discovery
-/pkg/discovery/tracermetadata/                                        @DataDog/agent-discovery
+/pkg/discovery/tracermetadata/                                        @DataDog/debugger-go
 /pkg/discovery/module/rust/src/comm.rs                                @DataDog/agent-discovery
 /pkg/discovery/module/rust/src/procfs/fd.rs                           @DataDog/agent-discovery
 /pkg/discovery/module/rust/src/services.rs                            @DataDog/agent-discovery
@@ -1161,6 +1161,7 @@
 /test/e2e-framework/components/datadog/agent/ecsFargate.go      @DataDog/ecs-experiences
 /test/e2e-framework/components/datadog/ecsagentparams/          @DataDog/ecs-experiences
 /test/e2e-framework/components/datadog/otel-standalone/         @DataDog/opentelemetry-agent
+/test/e2e-framework/components/kubernetes/mokka/                @DataDog/accelerator-telemetry @DataDog/agent-devx
 /test/e2e-framework/components/windows/                         @DataDog/windows-products
 /test/fakeintake/                                               @DataDog/agent-devx
 /test/fakeintake/version/VERSION                                # do not notify anyone
@@ -1256,6 +1257,7 @@
 /test/regression/container/logs/                                  @DataDog/agent-log-pipelines
 /test/regression/container/metrics/                               @DataDog/agent-metric-pipelines
 /test/regression/container/agent-metric-pipelines/                @DataDog/agent-metric-pipelines
+/test/regression/container/anomalydetection/                      @DataDog/agent-anomaly-detection
 /test/regression/container/openmetrics/                         @DataDog/single-machine-performance @DataDog/agent-integrations
 
 /tools/                                                              @DataDog/agent-devx

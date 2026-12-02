@@ -14,6 +14,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/pulumi/pulumi-kubernetes/sdk/v4/go/kubernetes"
+	"github.com/pulumi/pulumi/sdk/v3/go/pulumi"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	corev1 "k8s.io/api/core/v1"
@@ -24,6 +26,23 @@ import (
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	utilversion "k8s.io/apimachinery/pkg/util/version"
 	"k8s.io/client-go/dynamic"
+
+	"github.com/DataDog/datadog-agent/test/e2e-framework/common/config"
+	"github.com/DataDog/datadog-agent/test/e2e-framework/common/utils"
+	dogstatsdstandalone "github.com/DataDog/datadog-agent/test/e2e-framework/components/datadog/dogstatsd-standalone"
+	fakeintakeComp "github.com/DataDog/datadog-agent/test/e2e-framework/components/datadog/fakeintake"
+	"github.com/DataDog/datadog-agent/test/e2e-framework/components/datadog/kubernetesagentparams"
+	kubeComp "github.com/DataDog/datadog-agent/test/e2e-framework/components/kubernetes"
+	"github.com/DataDog/datadog-agent/test/e2e-framework/components/kubernetes/argorollouts"
+	"github.com/DataDog/datadog-agent/test/e2e-framework/components/kubernetes/vpa"
+	scenec2 "github.com/DataDog/datadog-agent/test/e2e-framework/scenarios/aws/ec2"
+	"github.com/DataDog/datadog-agent/test/e2e-framework/scenarios/aws/fakeintake"
+	scenkind "github.com/DataDog/datadog-agent/test/e2e-framework/scenarios/aws/kindvm"
+	"github.com/DataDog/datadog-agent/test/e2e-framework/testing/e2e"
+	"github.com/DataDog/datadog-agent/test/e2e-framework/testing/environments"
+	"github.com/DataDog/datadog-agent/test/e2e-framework/testing/provisioners"
+	provkind "github.com/DataDog/datadog-agent/test/e2e-framework/testing/provisioners/aws/kubernetes/kindvm"
+	localkubernetes "github.com/DataDog/datadog-agent/test/e2e-framework/testing/provisioners/local/kubernetes"
 
 	"github.com/DataDog/datadog-agent/test/e2e-framework/components/datadog/kubernetesagentparams"
 	scenec2 "github.com/DataDog/datadog-agent/test/e2e-framework/scenarios/aws/ec2"
@@ -51,6 +70,26 @@ clusterAgent:
     envDict:
         DD_CLUSTER_AGENT_LANGUAGE_DETECTION_PATCHER_BASE_BACKOFF: "10s"
 `
+	agentOptions := []kubernetesagentparams.Option{
+		kubernetesagentparams.WithDualShipping(),
+		kubernetesagentparams.WithHelmValues(helmValues),
+		kubernetesagentparams.WithHelmValues(containerHelmValues),
+		// Kind suite uses EndpointSlices backed providers while the EKS suite uses the default
+		// (legacy) Endpoints providers. This covers tests for both without having to create
+		// independent test suites for both configurations or modify providers at test runtime.
+		kubernetesagentparams.WithKubernetesUseEndpointSlices(),
+	}
+
+	// E2E_PROVISIONER=kind-local (or E2E_DEV_LOCAL=true) runs the suite on a local kind cluster.
+	if localkubernetes.IsKindLocal() {
+		e2e.Run(t, &kindSuite{},
+			// A stack of its own, so that a local run never takes over the stack of an AWS run.
+			e2e.WithStackName("containers-kind-local"),
+			e2e.WithProvisioner(localKindProvisioner(agentOptions)),
+		)
+		return
+	}
+
 	e2e.Run(t, &kindSuite{}, e2e.WithProvisioner(provkind.Provisioner(
 		provkind.WithRunOptions(
 			// TODO: Route the Argo Rollouts chart's images through the internal registry.
@@ -68,15 +107,7 @@ clusterAgent:
 			),
 			scenkind.WithDeployDogstatsd(),
 			scenkind.WithDeployTestWorkload(),
-			scenkind.WithAgentOptions(
-				kubernetesagentparams.WithDualShipping(),
-				kubernetesagentparams.WithHelmValues(helmValues),
-				kubernetesagentparams.WithHelmValues(containerHelmValues),
-				// Kind suite uses EndpointSlices backed providers while the EKS suite uses the default
-				// (legacy) Endpoints providers. This covers tests for both without having to create
-				// independent test suites for both configurations or modify providers at test runtime.
-				kubernetesagentparams.WithKubernetesUseEndpointSlices(),
-			),
+			scenkind.WithAgentOptions(agentOptions...),
 			scenkind.WithDeployArgoRollout(),
 		),
 	)))
@@ -507,4 +538,46 @@ func (suite *kindSuite) TestHostTags() {
 	}
 
 	suite.testHostTags(args)
+}
+
+// localKindProvisioner provisions the kind suite on a local kind cluster. It deploys what the kind
+// VM scenario deploys for TestKindSuite.
+func localKindProvisioner(agentOptions []kubernetesagentparams.Option) provisioners.TypedProvisioner[environments.Kubernetes] {
+	localAgentOptions := append([]kubernetesagentparams.Option{}, agentOptions...)
+	// The kind VM scenario enables the Datadog CSI driver in its base Helm values.
+	localAgentOptions = append(localAgentOptions, kubernetesagentparams.WithHelmValues(`
+datadog:
+    csi:
+        enabled: true
+`))
+
+	return localkubernetes.Provisioner(
+		localkubernetes.WithAgentOptions(localAgentOptions...),
+		localkubernetes.WithAgentDependentWorkloadApp(func(e config.Env, kubeProvider *kubernetes.Provider, dependsOnAgent pulumi.ResourceOption) (*kubeComp.Workload, error) {
+			vpaCrd, err := vpa.DeployCRD(e, kubeProvider)
+			if err != nil {
+				return nil, err
+			}
+			argoParams, err := argorollouts.NewParams()
+			if err != nil {
+				return nil, err
+			}
+			argoHelm, err := argorollouts.NewHelmInstallation(e, argoParams, kubeProvider)
+			if err != nil {
+				return nil, err
+			}
+			return nil, scenkind.DeployTestWorkload(e, kubeProvider, scenkind.TestWorkloadParams{
+				DependsOnAgent:          dependsOnAgent,
+				DependsOnVPA:            utils.PulumiDependsOn(vpaCrd),
+				DependsOnArgoRollout:    utils.PulumiDependsOn(argoHelm),
+				WithDogstatsdStandalone: true,
+				WithAgent:               true,
+				WithArgoRollout:         true,
+			})
+		}),
+		localkubernetes.WithFakeintakeWorkloadApp(func(e config.Env, kubeProvider *kubernetes.Provider, fakeIntake *fakeintakeComp.Fakeintake) (*kubeComp.Workload, error) {
+			// Like the kind VM scenario, the cluster name is the stack name.
+			return dogstatsdstandalone.K8sAppDefinition(e, kubeProvider, "dogstatsd-standalone", "/run/containerd/containerd.sock", fakeIntake, false, e.Ctx().Stack())
+		}),
+	)
 }
