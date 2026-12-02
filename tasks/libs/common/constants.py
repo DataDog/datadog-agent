@@ -2,8 +2,6 @@ DEFAULT_INTEGRATIONS_CORE_BRANCH = "master"
 GITHUB_ORG = "DataDog"
 REPO_NAME = "datadog-agent"
 GITHUB_REPO_NAME = f"{GITHUB_ORG}/{REPO_NAME}"
-# The repository as published on the public GitHub org; use for user-facing links
-# (release notes, docs) that must not depend on which org the agent runs in.
 PUBLIC_GITHUB_REPO_NAME = f"DataDog/{REPO_NAME}"
 REPO_PATH = f"github.com/{GITHUB_REPO_NAME}"
 ALLOWED_REPO_NON_NIGHTLY_BRANCHES = {"dev", "stable", "beta", "none"}
