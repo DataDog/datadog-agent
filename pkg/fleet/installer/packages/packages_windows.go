@@ -12,10 +12,11 @@ import (
 var (
 	// packagesHooks is a map of package names to their hooks
 	packagesHooks = map[string]hooks{
-		"datadog-agent":              datadogAgentPackage,
-		"datadog-apm-library-dotnet": apmLibraryDotnetPackage,
-		"datadog-apm-inject":         apmInjectPackage,
-		"datadog-agent-ddot":         datadogAgentDDOTPackage,
+		"datadog-agent":               datadogAgentPackage,
+		"datadog-apm-library-dotnet":  apmLibraryDotnetPackage,
+		"datadog-apm-library-iis-rum": apmLibraryIISRumPackage,
+		"datadog-apm-inject":          apmInjectPackage,
+		"datadog-agent-ddot":          datadogAgentDDOTPackage,
 	}
 
 	// packageCommands is a map of package names to their command handlers
