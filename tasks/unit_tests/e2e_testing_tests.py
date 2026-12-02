@@ -361,7 +361,7 @@ class TestE2ERetries(unittest.TestCase):
                 self.assertEqual(self.test_flavor.call_count, 2)
                 self.assertEqual(
                     self.selections[1],
-                    ("@go_e2e//test/new-e2e/tests/installer/script:recursive", '^(?:TestInstall)$/^(?:Fail)$'),
+                    ("@go_e2e//test/new-e2e/tests/installer/script", '^(?:TestInstall)$/^(?:Fail)$'),
                 )
 
     def test_other_failures_are_retried(self):
@@ -374,7 +374,7 @@ class TestE2ERetries(unittest.TestCase):
                 self.assertEqual(self.test_flavor.call_count, 2)
                 self.assertEqual(
                     self.selections[1],
-                    ("@go_e2e//test/new-e2e/tests/installer/script:recursive", '^(?:TestInstall)$/^(?:Fail)$'),
+                    ("@go_e2e//test/new-e2e/tests/installer/script", '^(?:TestInstall)$/^(?:Fail)$'),
                 )
 
     def test_retry_limit_is_preserved(self):

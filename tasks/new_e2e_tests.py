@@ -33,7 +33,7 @@ from tasks.libs.build.bazel import bazel, package_from_path
 from tasks.libs.ciproviders.gitlab_api import get_gitlab_repo
 from tasks.libs.common.color import Color
 from tasks.libs.common.git import get_commit_sha, get_current_branch, get_modified_files
-from tasks.libs.common.gomodules import get_default_modules
+from tasks.libs.common.gomodules import AGENT_MODULE_PATH_PREFIX, get_default_modules
 from tasks.libs.common.junit_upload_core import enrich_junitxml
 from tasks.libs.common.utils import (
     color_message,
@@ -607,7 +607,10 @@ def run(
                 )
 
                 # Retry the failed tests only
+                if len(packages := {package for package, _ in to_retry}) == 1:
+                    label = f"@go_e2e//{packages.pop().removeprefix(AGENT_MODULE_PATH_PREFIX)}"
                 clean_run = [create_test_selection_gotest_regex([test for _, test in to_retry])]
+                test_run_name = ""
             else:
                 break
 

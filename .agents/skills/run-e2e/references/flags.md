@@ -9,7 +9,7 @@ image, dev mode, config-map overrides, retries — or when a single value from
 `dda inv -- new-e2e-tests.run --help` describes every flag and is the reference. This file only groups
 them by purpose and records the judgement calls the help text cannot make for you.
 
-`--targets`, `--configparams`, `--run` and `--skip` are repeatable; the rest take one value.
+`--configparams`, `--run` and `--skip` are repeatable; the rest take one value.
 
 - Choosing what runs: `--targets`, `--run`, `--skip`, `--osdescriptors`, `--no-recursive`
 - Choosing what gets tested: `--agent-image`, `--cluster-agent-image`, `--local-package`,
