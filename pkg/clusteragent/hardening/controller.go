@@ -50,7 +50,7 @@ const (
 // runs the leader controller, which sends its status events through
 // reporting. It returns the Store the webhook reads. client writes;
 // informerClient, which has no request timeout, feeds the informers.
-func Start(ctx context.Context, configsFile, clusterID string, client, informerClient kubernetes.Interface, isLeader func() bool, rcClient *rcclient.Client, reporting Reporting) (*Store, error) {
+func Start(ctx context.Context, configsFile, clusterID string, client, informerClient kubernetes.Interface, leadership func() (bool, uint64), rcClient *rcclient.Client, reporting Reporting) (*Store, error) {
 	if rcClient == nil && configsFile == "" {
 		return nil, errors.New("workload hardening needs remote config or admission_controller.hardening.configs_file")
 	}
@@ -67,7 +67,7 @@ func Start(ctx context.Context, configsFile, clusterID string, client, informerC
 		informers.WithTweakListOptions(func(o *metav1.ListOptions) { o.LabelSelector = EnabledLabel + "=true" }))
 	deployments := factory.Apps().V1().Deployments()
 	pods := podFactory.Core().V1().Pods()
-	c := NewController(client, deployments.Lister(), pods.Lister(), store, isLeader)
+	c := NewController(client, deployments.Lister(), pods.Lister(), store, leadership)
 	c.self = selfDeployment()
 	c.events = newStatusEvents(reporting)
 	go c.runReadiness(ctx)
@@ -102,18 +102,19 @@ type Controller struct {
 	client      kubernetes.Interface
 	deployments appslisters.DeploymentLister
 	// pods lists the pods of marked templates only.
-	pods     corelisters.PodLister
-	store    *Store
-	isLeader func() bool
-	now      func() time.Time
+	pods       corelisters.PodLister
+	store      *Store
+	leadership func() (bool, uint64)
+	now        func() time.Time
 	// self is the Cluster Agent's own Deployment, which is never hardened.
 	self     types.NamespacedName
 	syncWait time.Duration
 
 	// firstSeen maps a policy id to when this leader first saw it active.
 	firstSeen map[string]time.Time
-	// ponytail: pacing, rejections and statuses are in memory, so a new
-	// leader starts from a small batch and re-checks every Deployment.
+	// pacing adopts the changes other leaders recorded in the Deployments'
+	// ChangedAnnotation. ponytail: firstSeen and the rejections are in memory,
+	// so a new leader waits for the replicas and checks every Deployment again.
 	pacing map[string]*pacing
 	// rejected holds the target containers a dry run refused, and carried
 	// those whose pods carried the control from another admission controller.
@@ -125,9 +126,10 @@ type Controller struct {
 	// about it again only once that no longer holds.
 	decided map[rejectionKey]decision
 	// lastHeartbeat is when every status was last reported again.
-	lastHeartbeat time.Time
-	wasLeader     bool
-	events        *statusEvents
+	lastHeartbeat   time.Time
+	wasLeader       bool
+	leadershipEpoch uint64
+	events          *statusEvents
 }
 
 type rejectionKey struct {
@@ -163,13 +165,13 @@ func (ct checkedTargets) same(d *appsv1.Deployment, containers []string, now tim
 }
 
 // NewController returns a Controller.
-func NewController(client kubernetes.Interface, deployments appslisters.DeploymentLister, pods corelisters.PodLister, store *Store, isLeader func() bool) *Controller {
+func NewController(client kubernetes.Interface, deployments appslisters.DeploymentLister, pods corelisters.PodLister, store *Store, leadership func() (bool, uint64)) *Controller {
 	return &Controller{
 		client:      client,
 		deployments: deployments,
 		pods:        pods,
 		store:       store,
-		isLeader:    isLeader,
+		leadership:  leadership,
 		now:         time.Now,
 		syncWait:    replicaSyncWait,
 		firstSeen:   map[string]time.Time{},
@@ -197,15 +199,20 @@ func (c *Controller) Run(ctx context.Context) {
 	}
 }
 
+func (c *Controller) isLeader() bool {
+	leader, _ := c.leadership()
+	return leader
+}
+
 func (c *Controller) reconcile(ctx context.Context) {
-	if !c.isLeader() {
-		if c.wasLeader {
-			c.resetLeadershipState()
-			c.wasLeader = false
-		}
+	leader, epoch := c.leadership()
+	if c.wasLeader && (!leader || epoch != c.leadershipEpoch) {
+		c.resetLeadershipState()
+	}
+	c.wasLeader, c.leadershipEpoch = leader, epoch
+	if !leader {
 		return
 	}
-	c.wasLeader = true
 	now := c.now()
 	policies := c.snapshotPolicies()
 	deployments, err := c.deployments.List(labels.Everything())
@@ -234,7 +241,7 @@ func (c *Controller) reconcile(ctx context.Context) {
 }
 
 func (c *Controller) reconcilePolicy(ctx context.Context, p *Policy, deployments []*appsv1.Deployment, touched map[types.UID]bool, now time.Time) error {
-	pc := c.pacingFor(p)
+	pc := c.pacingFor(p, deployments, now)
 	if !p.Active() {
 		delete(c.firstSeen, p.ID)
 		c.setPaused(p, "")

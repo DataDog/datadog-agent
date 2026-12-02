@@ -245,7 +245,7 @@ func TestReadinessIsSentOnceThisReplicaLeads(t *testing.T) {
 	h := newHarness(t)
 	f := withEvents(h)
 	leading := false
-	h.c.isLeader = func() bool { return leading }
+	h.c.leadership = func() (bool, uint64) { return leading, 0 }
 	last := h.c.readinessTick(context.Background(), time.Time{})
 	assert.Empty(t, f.events, "not the leader")
 
@@ -509,7 +509,7 @@ func TestALeaderThatLeadsAgainReportsAsANewLeader(t *testing.T) {
 	h := newHarness(t, d)
 	f := withEvents(h)
 	leading := true
-	h.c.isLeader = func() bool { return leading }
+	h.c.leadership = func() (bool, uint64) { return leading, 0 }
 	setRC(t, h.store, testPolicy(StateEnforce, testAddedAt), testExceptions(""))
 	h.reconcile()
 
@@ -630,7 +630,7 @@ func TestAPolicyThatListsTheClusterAgainReportsItsRejections(t *testing.T) {
 func TestReadinessIsNotSentOnceLeadershipMoved(t *testing.T) {
 	h := newHarness(t)
 	leading := true
-	h.c.isLeader = func() bool { return leading }
+	h.c.leadership = func() (bool, uint64) { return leading, 0 }
 	h.client.PrependReactor("create", "selfsubjectaccessreviews", func(k8stesting.Action) (bool, runtime.Object, error) {
 		leading = false
 		return false, nil, nil

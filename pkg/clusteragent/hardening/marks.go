@@ -29,6 +29,10 @@ const (
 	AppliedAnnotation = "hardening.datadoghq.com/applied"
 	// ExcludedAnnotation on a Deployment holds the Exclusions the leader recorded.
 	ExcludedAnnotation = "hardening.datadoghq.com/excluded"
+	// ChangedAnnotation on a Deployment maps each policy to when the leader last
+	// changed the Deployment's template for it in a change that counts toward
+	// the hourly cap, so that a new leader rebuilds the pace from it.
+	ChangedAnnotation = "hardening.datadoghq.com/changed"
 	// OptOutAnnotation set to "true" on a Deployment removes every policy
 	// from it, for good. Only a person sets it.
 	OptOutAnnotation = "hardening.datadoghq.com/opt-out"
@@ -118,6 +122,15 @@ func revertsSince(list []Exclusion, policy string, t time.Time) int {
 	return n
 }
 
+// parseChanged decodes a ChangedAnnotation value; an invalid one records no change.
+func parseChanged(v string) map[string]time.Time {
+	var changed map[string]time.Time
+	if err := json.Unmarshal([]byte(v), &changed); err != nil || changed == nil {
+		return map[string]time.Time{}
+	}
+	return changed
+}
+
 // AppliedKey is the AppliedAnnotation key of a policy on a container.
 func AppliedKey(policy, container string) string {
 	return policy + "/" + container
@@ -133,12 +146,34 @@ func appliedResults(p *corev1.Pod) map[string]string {
 // patchMarks sets d's template marks, with the label when one hardens a
 // container, and, unless exclusions is nil, its exclusions.
 func (c *Controller) patchMarks(ctx context.Context, d *appsv1.Deployment, marks Marks, exclusions []Exclusion) error {
-	return c.patchMarksWith(ctx, d, marks, exclusions, false)
+	var annotations map[string]any
+	if exclusions != nil {
+		annotations = map[string]any{ExcludedAnnotation: encodeExclusions(exclusions)}
+	}
+	return c.patchMarksWith(ctx, d, marks, annotations, false)
 }
 
-// patchMarksWith carries the resourceVersion the marks were read from, so a
-// concurrent change fails with a conflict instead of being overwritten.
-func (c *Controller) patchMarksWith(ctx context.Context, d *appsv1.Deployment, marks Marks, exclusions []Exclusion, dryRun bool) error {
+// patchPaced sets d's template marks in a change that counts toward p's
+// hourly cap, and counts it in pc. It records the change on d in the same
+// patch, so that a new leader counts it too.
+func (c *Controller) patchPaced(ctx context.Context, p *Policy, pc *pacing, d *appsv1.Deployment, marks Marks, now time.Time) error {
+	changed := parseChanged(d.Annotations[ChangedAnnotation])
+	changed[p.ID] = now
+	raw, err := json.Marshal(changed)
+	if err != nil {
+		return err
+	}
+	if err := c.patchMarksWith(ctx, d, marks, map[string]any{ChangedAnnotation: string(raw)}, false); err != nil {
+		return err
+	}
+	pc.count(d, now)
+	return nil
+}
+
+// patchMarksWith also sets d's annotations, unless nil. It carries the
+// resourceVersion the marks were read from, so a concurrent change fails with
+// a conflict instead of being overwritten.
+func (c *Controller) patchMarksWith(ctx context.Context, d *appsv1.Deployment, marks Marks, annotations map[string]any, dryRun bool) error {
 	var label, annotation any // null removes the key in a merge patch
 	if marks.hardening() {
 		label = "true"
@@ -147,8 +182,8 @@ func (c *Controller) patchMarksWith(ctx context.Context, d *appsv1.Deployment, m
 		annotation = marks.encode()
 	}
 	metadata := map[string]any{"resourceVersion": d.ResourceVersion}
-	if exclusions != nil {
-		metadata["annotations"] = map[string]any{ExcludedAnnotation: encodeExclusions(exclusions)}
+	if annotations != nil {
+		metadata["annotations"] = annotations
 	}
 	return c.patch(ctx, d, types.MergePatchType, map[string]any{
 		"metadata": metadata,

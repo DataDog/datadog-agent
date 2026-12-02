@@ -53,6 +53,7 @@ dd_agent_go_test(
     name = "hardening_test",
     srcs = [
         "controller_test.go",
+        "pacing_test.go",
         "policy_test.go",
         "render_test.go",
         "status_test.go",

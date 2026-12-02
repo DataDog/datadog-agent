@@ -32,7 +32,7 @@ func testPolicy(state State, addedAt time.Time) []byte {
 		"clusters": [{"id": %q, "added_at": %q}, {"id": "other", "added_at": "2026-10-01T00:00:00Z"}],
 		"limits": {"first_batch": 2, "hourly_cap": 10, "pause_threshold": 2},
 		"min_exceptions_generation": 1
-	}`, state, testCluster, addedAt.Format(time.RFC3339)))
+	}`, state, testCluster, addedAt.Format(time.RFC3339Nano)))
 }
 
 // testExceptions returns the only shard of exceptions generation 1, with fields

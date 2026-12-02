@@ -43,12 +43,12 @@ func (c *Controller) markBatch(ctx context.Context, p *Policy, pc *pacing, exc *
 		if marks == nil {
 			continue
 		}
-		if err := c.patchMarks(ctx, d, marks, nil); err != nil {
+		if err := c.patchPaced(ctx, p, pc, d, marks, now); err != nil {
 			return err
 		}
 		touched[d.UID] = true
 		pc.members[d.UID] = true
-		pc.changed = append(pc.changed, now)
+		delete(pc.adopted, d.UID)
 		pc.inBatch = true
 		left--
 	}

@@ -747,7 +747,7 @@ func start(log log.Component,
 		if forwarder, ok := epForwarder.Get(); ok {
 			reporting.Forwarder = forwarder
 		}
-		if hardeningStore, err = hardening.Start(mainCtx, config.GetString("admission_controller.hardening.configs_file"), clusterID, apiCl.Cl, apiCl.InformerCl, le.IsLeader, rcClient, reporting); err != nil {
+		if hardeningStore, err = hardening.Start(mainCtx, config.GetString("admission_controller.hardening.configs_file"), clusterID, apiCl.Cl, apiCl.InformerCl, le.Leadership, rcClient, reporting); err != nil {
 			log.Errorf("Cannot start workload hardening: %v", err)
 		}
 	}
