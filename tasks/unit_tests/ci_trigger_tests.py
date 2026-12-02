@@ -398,6 +398,29 @@ class TestGitlabConfig(unittest.TestCase):
             [("go_deps", False), ("optional_job", True), ("build", False)],
         )
 
+    def test_repeated_include_last_one_wins(self):
+        """GitLab: "The last time the configuration is included overrides any previous times"."""
+        config = load_config(
+            {
+                ".gitlab-ci.yml": "include: [a.yml, b.yml, a.yml]\n",
+                "a.yml": "job:\n  needs: [from_a]\n",
+                "b.yml": "job:\n  needs: [from_b]\n",
+            }
+        )
+        self.assertEqual([n.job for n in config.needs("job")], ["from_a"])
+
+    def test_include_cycle(self):
+        with self.assertRaisesRegex(GitlabConfigError, "include cycle"):
+            load_config({".gitlab-ci.yml": "include: a.yml\n", "a.yml": "include: .gitlab-ci.yml\n"})
+
+    def test_include_globs_follow_gitlab(self):
+        """`dir/**/*.yml` only matches subfolders; `dir/**.yml` matches both levels (GitLab's include docs)."""
+        files = {"conf/top.yml": "top:\n  script: [true]\n", "conf/sub/nested.yml": "nested:\n  script: [true]\n"}
+        only_sub = load_config({".gitlab-ci.yml": "include: conf/**/*.yml\n", **files})
+        self.assertEqual(only_sub.job_names, ["nested"])
+        both = load_config({".gitlab-ci.yml": "include: conf/**.yml\n", **files})
+        self.assertEqual(both.job_names, ["nested", "top"])
+
     def test_missing_include(self):
         with self.assertRaises(GitlabConfigError):
             load_config({".gitlab-ci.yml": "include: missing.yml\n"})

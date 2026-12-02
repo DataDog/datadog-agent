@@ -143,13 +143,12 @@ class GitlabConfig:
         entry_point: str = ".gitlab-ci.yml",
     ) -> GitlabConfig:
         merged: dict = {}
-        seen: set[str] = set()
 
-        def load_file(path: str) -> None:
+        # GitLab merges a file each time it is included, in order: the last inclusion wins.
+        def load_file(path: str, stack: tuple[str, ...] = ()) -> None:
             path = str(PurePosixPath(path))
-            if path in seen:
-                return
-            seen.add(path)
+            if path in stack:
+                raise GitlabConfigError(f"include cycle: {' -> '.join((*stack, path))}")
             content = read(path)
             if content is None:
                 raise GitlabConfigError(f"included file not found: {path}")
@@ -159,7 +158,7 @@ class GitlabConfig:
                 if not isinstance(document, dict) or set(document) == {"spec"}:
                     continue
                 for included in _include_paths(document.get("include"), list_files):
-                    load_file(included)
+                    load_file(included, (*stack, path))
                 for key, value in document.items():
                     if key == "include":
                         continue
