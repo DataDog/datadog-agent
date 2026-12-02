@@ -82,6 +82,10 @@ filegroup(
 )
 """
 
+def _license_name(name):
+    # Simplified URL-encoding for the name based on what omnibus did
+    return "THIRD-PARTY-" + name.replace(" ", "%20")
+
 def _third_party_licenses_repository_impl(repo_ctx):
     content = repo_ctx.read(repo_ctx.attr.manifest)
     names = [line for line in content.splitlines() if line]
@@ -96,9 +100,7 @@ def _third_party_licenses_repository_impl(repo_ctx):
     files = []
     for name in sorted(to_download):
         url, sha256 = to_download[name]
-
-        # Use URL's base name to build the file's name
-        out = "THIRD-PARTY-" + url.rpartition("/")[2]
+        out = _license_name(name)
         repo_ctx.download(
             url = url,
             output = out,
