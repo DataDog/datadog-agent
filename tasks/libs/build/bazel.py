@@ -4,18 +4,13 @@ from __future__ import annotations
 
 import asyncio
 import codecs
-import json
 import os
 import platform
 import shutil
 import subprocess
 import sys
-import tempfile
-from collections.abc import Callable, Iterable
 from pathlib import Path
-from typing import IO, Any, NamedTuple
-from urllib.parse import urlparse
-from urllib.request import url2pathname
+from typing import IO, NamedTuple
 
 from tasks.flavor import FipsBackend
 from tasks.libs.common.color import color_message
@@ -271,227 +266,16 @@ def bazel(
     return completed.stdout if capture_output else ""
 
 
-def _normalize_label(label: str) -> Label:
-    """Normalize a Bazel label so shorthand and canonical forms compare equal."""
-    parts = split_label(label)
-    name = parts.name if parts.name is not None else parts.package.rsplit("/", 1)[-1]
-    return Label(repo=parts.repo, package=parts.package, name=name)
-
-
-def _existing_bep_path(args: list[str]) -> Path | None:
-    bep_path: Path | None = None
-    i = 0
-    while i < len(args):
-        arg = args[i]
-        if arg == "--":
-            break
-        if arg.startswith("--build_event_json_file="):
-            value = arg.split("=", 1)[1]
-            bep_path = Path(value) if value else None
-        elif arg == "--build_event_json_file" and i + 1 < len(args):
-            value = args[i + 1]
-            bep_path = Path(value) if value else None
-            i += 1
-        i += 1
-    return bep_path
-
-
-def _append_bep_flag(args: list[str], flag: str) -> list[str]:
-    """Append a BEP option after existing args (before `--` if present) so last-wins applies."""
-    try:
-        sep = args.index("--")
-    except ValueError:
-        return [*args, flag]
-    return [*args[:sep], flag, *args[sep:]]
-
-
-def _strip_bep_flags(args: list[str]) -> list[str]:
-    """Return args without --build_event_json_file flags so fallback queries don't overwrite a BEP file."""
-    filtered: list[str] = []
-    i = 0
-    while i < len(args):
-        arg = args[i]
-        if arg == "--":
-            filtered.extend(args[i:])
-            break
-        if arg.startswith("--build_event_json_file="):
-            i += 1
-            continue
-        if arg == "--build_event_json_file":
-            i += 2
-            continue
-        filtered.append(arg)
-        i += 1
-    return filtered
-
-
-def _resolve_bep_file(file_entry: dict[str, Any], get_execroot: Callable[[], str]) -> str:
-    path_prefix = file_entry.get("pathPrefix")
-    name = file_entry.get("name", "")
-    uri = file_entry.get("uri", "")
-    if path_prefix:
-        # Generated output under execroot (e.g. bazel-out/<cfg>/bin/<name>).
-        # Prefer pathPrefix + name over uri so remote cache hits with bytestream:// URIs
-        # still resolve to the materialized local path under execution_root, without
-        # depending on convenience symlinks that CI disables (--symlink_prefix=/dev/null).
-        return os.path.join(get_execroot(), *path_prefix, name)
-    if isinstance(uri, str) and uri.startswith("file://"):
-        return url2pathname(urlparse(uri).path)
-    if name:
-        return os.path.join(get_execroot(), name)
-    raise SystemExit(f"Could not resolve Bazel output file from BEP entry: {file_entry!r}")
-
-
-def _parse_bep_outputs(
-    bep_path: Path, fallback_execroot: Callable[[], str]
-) -> tuple[dict[Label, list[str]], str | None]:
-    """Parse a Bazel BEP NDJSON file and return (outputs_by_label, local_exec_root)."""
-    local_exec_root: str | None = None
-    named_sets: dict[str, dict[str, Any]] = {}
-    target_groups: dict[Label, tuple[str, list[dict[str, Any]], list[str]]] = {}
-
-    with bep_path.open(encoding="utf-8") as f:
-        for line in f:
-            line = line.strip()
-            if not line:
-                continue
-            event = json.loads(line)
-            eid = event.get("id", {})
-            if "workspace" in eid:
-                local_exec_root = event.get("workspaceInfo", {}).get("localExecRoot") or local_exec_root
-            elif "namedSet" in eid:
-                set_id = eid["namedSet"].get("id")
-                if set_id is not None and "namedSetOfFiles" in event:
-                    named_sets[set_id] = event["namedSetOfFiles"]
-            elif "targetCompleted" in eid:
-                tc_id = eid["targetCompleted"]
-                if "aspect" in tc_id:
-                    continue
-                label_str = tc_id.get("label")
-                if not label_str:
-                    continue
-                completed = event.get("completed", {})
-                if not completed.get("success", False):
-                    raise SystemExit(f"Bazel target {label_str!r} did not complete successfully in BEP")
-                norm = _normalize_label(label_str)
-                _, inline_files, root_ids = target_groups.setdefault(norm, (label_str, [], []))
-                for group in completed.get("outputGroup", []):
-                    if group.get("name") == "default":
-                        if group.get("incomplete", False):
-                            raise SystemExit(f"Incomplete default output group for Bazel target {label_str!r}")
-                        inline_files.extend(group.get("inlineFiles", []))
-                        root_ids.extend(fs["id"] for fs in group.get("fileSets", []) if "id" in fs)
-
-    def get_execroot() -> str:
-        nonlocal local_exec_root
-        if not local_exec_root:
-            local_exec_root = fallback_execroot()
-        return local_exec_root
-
-    def record_file(file_entry: dict[str, Any], resolved: list[str], seen_paths: set[str]) -> None:
-        path = _resolve_bep_file(file_entry, get_execroot)
-        if path not in seen_paths:
-            seen_paths.add(path)
-            resolved.append(path)
-
-    outputs_by_label: dict[Label, list[str]] = {}
-    for norm, (label_str, inline_files, root_ids) in target_groups.items():
-        resolved: list[str] = []
-        seen_paths: set[str] = set()
-
-        for file_entry in inline_files:
-            record_file(file_entry, resolved, seen_paths)
-
-        visited_sets: set[str] = set()
-        stack = list(reversed(root_ids))
-        while stack:
-            set_id = stack.pop()
-            if set_id in visited_sets:
-                continue
-            visited_sets.add(set_id)
-            if set_id not in named_sets:
-                raise SystemExit(f"Unresolved BEP namedSetOfFiles id {set_id!r} for Bazel target {label_str!r}")
-            ns = named_sets[set_id]
-            for file_entry in ns.get("files", []):
-                record_file(file_entry, resolved, seen_paths)
-            child_ids = [child["id"] for child in ns.get("fileSets", []) if "id" in child]
-            stack.extend(reversed(child_ids))
-        outputs_by_label[norm] = resolved
-
-    return outputs_by_label, local_exec_root
-
-
-def bazel_build_outputs(
-    targets: Iterable[str],
-    args: list[str] | None = None,
-    fips_backend: FipsBackend = FipsBackend.none,
-) -> dict[str, list[str]]:
-    """Build targets in one Bazel invocation and return each target's default output paths.
-
-    Reads output paths from Bazel's Build Event Protocol (--build_event_json_file) emitted
-    by the build itself, avoiding follow-up per-target cquery and info invocations.
-    """
-    target_list = list(targets)
-    if not target_list:
-        return {}
-    args = list(args or [])
-
-    existing_bep = _existing_bep_path(args)
-    if existing_bep is not None:
-        bep_path = existing_bep
-        build_args = (*target_list, *args)
-        cleanup = False
-    else:
-        with tempfile.NamedTemporaryFile(prefix="bazel-bep-", suffix=".json", delete=False) as tmp:
-            bep_path = Path(tmp.name)
-        build_args = (*target_list, *_append_bep_flag(args, f"--build_event_json_file={bep_path}"))
-        cleanup = True
-
-    execroot_cache: list[str] = []
-
-    def get_execroot() -> str:
-        if not execroot_cache:
-            execroot_cache.append(
-                bazel("info", "execution_root", capture_output=True, fips_backend=fips_backend).strip()
-            )
-        return execroot_cache[0]
-
-    try:
-        bazel("build", *build_args, fips_backend=fips_backend)
-        outputs_by_label, local_exec_root = _parse_bep_outputs(bep_path, fallback_execroot=get_execroot)
-    finally:
-        if cleanup:
-            bep_path.unlink(missing_ok=True)
-
-    if local_exec_root and not execroot_cache:
-        execroot_cache.append(local_exec_root)
-
-    cquery_args: list[str] | None = None
-    result: dict[str, list[str]] = {}
-    for target in target_list:
-        norm = _normalize_label(target)
-        if norm in outputs_by_label:
-            result[target] = outputs_by_label[norm]
-        elif norm.repo is not None:
-            # Apparent external repo names (e.g. @example//pkg:a) may appear in BEP under
-            # a Bzlmod canonical repo name (e.g. @@example+//pkg:a). Fall back to a
-            # targeted cquery for just this unresolved external target.
-            if cquery_args is None:
-                cquery_args = _strip_bep_flags(args)
-            raw = bazel(
-                "cquery", "--output=files", target, *cquery_args, capture_output=True, fips_backend=fips_backend
-            ).strip()
-            result[target] = [os.path.join(get_execroot(), line) for line in raw.splitlines() if line]
-        else:
-            result[target] = []
-
-    return result
-
-
-def _single_bazel_output(target: str, outputs: list[str]) -> str:
+def _bazel_output_path(target: str, args: list[str], fips_backend: FipsBackend) -> str:
+    # We need cquery to find the output path that has the configuration hash in it.
+    output = bazel("cquery", "--output=files", target, *args, capture_output=True, fips_backend=fips_backend).strip()
+    outputs = [line for line in output.splitlines() if line]
     if len(outputs) != 1:
         raise SystemExit(f"Expected exactly one output file for Bazel target {target!r}, got: {outputs!r}")
-    return outputs[0]
+    # Resolved against the execution root rather than the `bazel-out` convenience symlink,
+    # which CI disables (--symlink_prefix=/dev/null) and would otherwise leave unresolvable.
+    execroot = bazel("info", "execution_root", capture_output=True, fips_backend=fips_backend).strip()
+    return os.path.join(execroot, outputs[0])
 
 
 def _install_bazel_binary(src: str, bin_path: str, embedded_path: str | None = None) -> None:
@@ -520,15 +304,16 @@ def build_binary_with_bazel(
 
     Args:
         target: Bazel target
-        args: extra arguments passed to the build invocation
+        args: extra arguments passed to both the build and cquery invocations
         bin_path: path to copy the binary to. None for no copy.
         embedded_path: directory holding shared libraries the binary links
         against.
         When set, rewrites the copied binary's RPATH to point there instead of
         Bazel's sandbox paths.
     """
-    outputs_by_target = bazel_build_outputs([target], args=args, fips_backend=fips_backend)
-    src = _single_bazel_output(target, outputs_by_target[target])
+    args = args or []
+    bazel("build", target, *args, fips_backend=fips_backend)
+    src = _bazel_output_path(target, args, fips_backend)
 
     if bin_path:
         _install_bazel_binary(src, bin_path, embedded_path)
@@ -546,9 +331,10 @@ def build_binaries_with_bazel(
     """
     if not dest_by_target:
         return
-    outputs_by_target = bazel_build_outputs(dest_by_target, args=args, fips_backend=fips_backend)
+    args = args or []
+    bazel("build", *dest_by_target, *args, fips_backend=fips_backend)
     for target, bin_path in dest_by_target.items():
-        _install_bazel_binary(_single_bazel_output(target, outputs_by_target[target]), bin_path, embedded_path)
+        _install_bazel_binary(_bazel_output_path(target, args, fips_backend), bin_path, embedded_path)
 
 
 def _insert_omnibazel_flags(args: tuple[str, ...], fips_backend: FipsBackend) -> tuple[str, ...]:
