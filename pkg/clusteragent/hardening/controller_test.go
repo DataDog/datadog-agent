@@ -828,3 +828,21 @@ func TestARejectionIsSentAgainWhenOnlyItsContainersChange(t *testing.T) {
 	assert.Equal(t, []any{"app"}, deployments[0]["containers"])
 	assert.Equal(t, "rejected", deployments[0]["status"])
 }
+
+func TestForgetsWhatItCheckedAboutDeletedDeployments(t *testing.T) {
+	carried := testDeployment("carried")
+	rs := replicaSet(carried, carried.Spec.Template, 1)
+	h := newHarness(t, carried, rs, plainPod(rs, corev1.Container{Name: "app", SecurityContext: dropsAll()}), testDeployment("refused"))
+	h.refuseDryRunsOf("app")
+	setRC(t, h.store, testPolicy(StateEnforce, testAddedAt), testExceptions(""))
+	h.reconcile()
+	require.Len(t, h.c.carried, 1)
+	require.Len(t, h.c.rejected, 1)
+
+	for _, name := range []string{"carried", "refused"} {
+		require.NoError(t, h.client.AppsV1().Deployments("shop").Delete(context.Background(), name, metav1.DeleteOptions{}))
+	}
+	h.reconcile()
+	assert.Empty(t, h.c.carried)
+	assert.Empty(t, h.c.rejected)
+}

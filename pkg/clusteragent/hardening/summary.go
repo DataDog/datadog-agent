@@ -91,17 +91,6 @@ func (c *Controller) pruneSummaries(listed map[string]*Policy) {
 			delete(c.events.completed, id)
 		}
 	}
-	// A policy that lists this cluster again checks its rejected Deployments again.
-	for k := range c.rejected {
-		if listed[k.policy] == nil {
-			delete(c.rejected, k)
-		}
-	}
-	for k := range c.carried {
-		if listed[k.policy] == nil {
-			delete(c.carried, k)
-		}
-	}
 }
 
 func (c *Controller) sendClusterEvents(hourly bool) {

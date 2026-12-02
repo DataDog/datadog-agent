@@ -11,6 +11,7 @@ import (
 	"cmp"
 	"context"
 	"fmt"
+	"maps"
 	"regexp"
 	"slices"
 	"sort"
@@ -166,18 +167,18 @@ func (dec decision) covers(d *appsv1.Deployment, seen podCoverage) bool {
 	return dec.generation == d.Generation && slices.Equal(seen.refusedOn, dec.refusedOn) && seen.refused == dec.reason && dec.missed == (seen.missed != "")
 }
 
-// pruneDecisions forgets the decisions about Deployments that are gone, and
-// for policies that no longer list this cluster.
+// pruneDecisions forgets the decisions, rejections and carried controls about
+// Deployments that are gone, and for policies that no longer list this
+// cluster: one that lists it again checks its Deployments again.
 func (c *Controller) pruneDecisions(deployments []*appsv1.Deployment, listed map[string]*Policy) {
 	present := make(map[types.UID]bool, len(deployments))
 	for _, d := range deployments {
 		present[d.UID] = true
 	}
-	for k := range c.decided {
-		if listed[k.policy] == nil || !present[k.deployment] {
-			delete(c.decided, k)
-		}
-	}
+	stale := func(k rejectionKey) bool { return listed[k.policy] == nil || !present[k.deployment] }
+	maps.DeleteFunc(c.decided, func(k rejectionKey, _ decision) bool { return stale(k) })
+	maps.DeleteFunc(c.rejected, func(k rejectionKey, _ dryRunRefusal) bool { return stale(k) })
+	maps.DeleteFunc(c.carried, func(k rejectionKey, _ checkedTargets) bool { return stale(k) })
 }
 
 // liveCoverage reads d's ReplicaSets and pods from the API server, as a
