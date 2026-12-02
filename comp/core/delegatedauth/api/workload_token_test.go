@@ -147,12 +147,12 @@ func TestGetWorkloadTokenVerifiesTLSForOIDCProofDespiteSkipSSLValidation(t *test
 	})
 	request := common.WorkloadTokenRequest{Grants: []string{"par_enrollment"}}
 
-	_, err := GetWorkloadToken(context.Background(), cfg, provider, &common.AuthConfig{OrgUUID: "org"}, request, "")
+	_, err := GetWorkloadToken(t.Context(), cfg, provider, &common.AuthConfig{OrgUUID: "org"}, request, "")
 	require.ErrorContains(t, err, "certificate")
 	require.Zero(t, calls.Load(), "the workload token reached an unverified server")
 
 	TrustOIDCExchangeCertificate(t, server.Certificate())
-	_, err = GetWorkloadToken(context.Background(), cfg, provider, &common.AuthConfig{OrgUUID: "org"}, request, "")
+	_, err = GetWorkloadToken(t.Context(), cfg, provider, &common.AuthConfig{OrgUUID: "org"}, request, "")
 	require.Error(t, err)
 	require.EqualValues(t, 1, calls.Load())
 }
