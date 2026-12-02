@@ -12,6 +12,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/tls"
+	"encoding/binary"
 	"errors"
 	"fmt"
 	"io"
@@ -6348,4 +6349,59 @@ func countingProgram(t *testing.T, counters *ebpf.Map, idx int32, tail *ebpf.Map
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = prog.Close() })
 	return prog
+}
+
+// tcpStateTimeWait is TCP_TIME_WAIT, as shown in the st column of /proc/net/tcp.
+const tcpStateTimeWait = 0x06
+
+// waitForTCPSocketTeardown waits until the kernel has finished the TCP socket from laddr to
+// raddr: it's gone from /proc/net/tcp{,6}, or it's in TIME_WAIT. Either way tcp_done has run.
+func waitForTCPSocketTeardown(t *testing.T, laddr, raddr net.Addr) {
+	t.Helper()
+	l, r := laddr.(*net.TCPAddr), raddr.(*net.TCPAddr)
+	require.EventuallyWithT(t, func(collect *assert.CollectT) {
+		state, found := procNetTCPState(collect, l, r)
+		assert.True(collect, !found || state == tcpStateTimeWait, "socket state %#02x", state)
+	}, 5*time.Second, 10*time.Millisecond, "TCP socket %s -> %s was not torn down", laddr, raddr)
+}
+
+// procNetTCPState returns the state of the TCP socket from laddr to raddr in /proc/net/tcp{,6}.
+func procNetTCPState(t require.TestingT, laddr, raddr *net.TCPAddr) (state int64, found bool) {
+	file := "/proc/net/tcp"
+	if laddr.IP.To4() == nil {
+		file = "/proc/net/tcp6"
+	}
+	f, err := os.Open(file)
+	require.NoError(t, err)
+	defer f.Close()
+
+	local, remote := procNetTCPAddr(laddr), procNetTCPAddr(raddr)
+	scanner := bufio.NewScanner(f)
+	scanner.Scan() // header
+	for scanner.Scan() {
+		fields := strings.Fields(scanner.Text())
+		if len(fields) < 4 || fields[1] != local || fields[2] != remote {
+			continue
+		}
+		state, err := strconv.ParseInt(fields[3], 16, 64)
+		require.NoError(t, err)
+		return state, true
+	}
+	require.NoError(t, scanner.Err())
+	return 0, false
+}
+
+// procNetTCPAddr formats addr the way /proc/net/tcp{,6} does: each 32-bit word of the address in
+// host byte order, then the port, all in hex.
+func procNetTCPAddr(addr *net.TCPAddr) string {
+	ip := addr.IP.To4()
+	if ip == nil {
+		ip = addr.IP.To16()
+	}
+	var b strings.Builder
+	for i := 0; i < len(ip); i += 4 {
+		fmt.Fprintf(&b, "%08X", binary.NativeEndian.Uint32(ip[i:i+4]))
+	}
+	fmt.Fprintf(&b, ":%04X", addr.Port)
+	return b.String()
 }
