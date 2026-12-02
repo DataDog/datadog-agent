@@ -25,16 +25,21 @@ type statusLog struct {
 	mu    sync.Mutex
 	lines []string
 	seen  map[string]bool
-	stop  context.CancelFunc
 }
 
-const statusLogPoll = 10 * time.Second
+const (
+	statusLogPoll = 10 * time.Second
+	// statusLogRead bounds the read of one pod's logs, so that a stuck
+	// stream delays no other.
+	statusLogRead = 20 * time.Second
+)
 
 // collectStatusLog reads the replicas' status lines every statusLogPoll,
-// until stopStatusLog.
+// until the suite ends, however it ends.
 func (s *hardeningSuite) collectStatusLog() {
 	ctx, stop := context.WithCancel(context.Background())
-	s.statusLog = &statusLog{seen: map[string]bool{}, stop: stop}
+	s.T().Cleanup(stop)
+	s.statusLog = &statusLog{seen: map[string]bool{}}
 	go func() {
 		for {
 			s.readStatusLines(ctx)
@@ -47,10 +52,12 @@ func (s *hardeningSuite) collectStatusLog() {
 	}()
 }
 
-func (s *hardeningSuite) stopStatusLog() {
-	if s.statusLog != nil {
-		s.statusLog.stop()
-	}
+// keepStatusLog reads the replicas' status lines now: call it before
+// deleting a Cluster Agent pod, whose logs go with it.
+func (s *hardeningSuite) keepStatusLog() {
+	ctx, cancel := context.WithTimeout(s.T().Context(), 2*statusLogRead)
+	defer cancel()
+	s.readStatusLines(ctx)
 }
 
 // readStatusLines adds the status lines every Cluster Agent pod logged since
@@ -61,20 +68,26 @@ func (s *hardeningSuite) readStatusLines(ctx context.Context) {
 	if err != nil {
 		return
 	}
-	since := metav1.NewTime(s.suiteStart)
 	for _, pod := range pods.Items {
-		stream, err := s.client.CoreV1().Pods(s.dca.namespace).GetLogs(pod.Name, &corev1.PodLogOptions{Container: "cluster-agent", SinceTime: &since}).Stream(ctx)
-		if err != nil {
-			continue
+		s.readPodStatusLines(ctx, pod.Name)
+	}
+}
+
+func (s *hardeningSuite) readPodStatusLines(ctx context.Context, pod string) {
+	ctx, cancel := context.WithTimeout(ctx, statusLogRead)
+	defer cancel()
+	since := metav1.NewTime(s.suiteStart)
+	stream, err := s.client.CoreV1().Pods(s.dca.namespace).GetLogs(pod, &corev1.PodLogOptions{Container: "cluster-agent", SinceTime: &since}).Stream(ctx)
+	if err != nil {
+		return
+	}
+	defer stream.Close()
+	scanner := bufio.NewScanner(stream)
+	scanner.Buffer(nil, 1<<20)
+	for scanner.Scan() {
+		if line := scanner.Text(); strings.Contains(line, "hardening policy ") {
+			s.statusLog.add(line)
 		}
-		scanner := bufio.NewScanner(stream)
-		scanner.Buffer(nil, 1<<20)
-		for scanner.Scan() {
-			if line := scanner.Text(); strings.Contains(line, "hardening policy ") {
-				s.statusLog.add(line)
-			}
-		}
-		stream.Close()
 	}
 }
 
@@ -89,9 +102,8 @@ func (l *statusLog) add(line string) {
 
 // leaderLogged reports whether a replica logged, since the suite started, a
 // status line "hardening policy <policy> on <namespace>/<name>: <status>",
-// where status is a regular expression.
+// where status is a regular expression. It reads what the collector kept.
 func (s *hardeningSuite) leaderLogged(policy, name, status string) bool {
-	s.readStatusLines(context.Background())
 	re := regexp.MustCompile(regexp.QuoteMeta(fmt.Sprintf("hardening policy %s on %s/%s: ", policy, s.namespace, name)) + status)
 	s.statusLog.mu.Lock()
 	defer s.statusLog.mu.Unlock()

@@ -39,6 +39,7 @@ func (s *hardeningSuite) TestALeaderChangeDuringABatch() {
 		s.createPaced(ns, i, "")
 	}
 	oldLeader := s.waitLeaderChanges(id, 1)
+	s.keepStatusLog()
 	s.Require().NoError(s.client.CoreV1().Pods(s.dca.namespace).Delete(s.T().Context(), oldLeader, metav1.DeleteOptions{}))
 
 	s.waitNewLeaderWaits(oldLeader, id)

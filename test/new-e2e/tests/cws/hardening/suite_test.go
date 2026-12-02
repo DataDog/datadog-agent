@@ -160,7 +160,6 @@ func (s *hardeningSuite) SetupSuite() {
 }
 
 func (s *hardeningSuite) TearDownSuite() {
-	s.stopStatusLog()
 	s.deleteNamespace(s.namespace)
 	s.BaseSuite.TearDownSuite()
 }
