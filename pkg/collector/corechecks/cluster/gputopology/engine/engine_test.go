@@ -334,10 +334,12 @@ func TestNodeStates(t *testing.T) {
 	migMixed := func(n Node) Node { n.Capacity["nvidia.com/mig-1g.5gb"] = 7; return n }
 	// Expected attributions of unsupported nodes, expanded below.
 	const (
-		mig         = "<mig>"
-		timeSlicing = "<time-slicing>"
-		renamedTS   = "<renamed time-slicing>"
-		mps         = "<mps>"
+		mig            = "<mig>"
+		timeSlicing    = "<time-slicing>"
+		unknownShare   = "<unknown sharing>"
+		renamedUnknown = "<renamed, unknown sharing>"
+		renamedTS      = "<renamed time-slicing>"
+		mps            = "<mps>"
 	)
 	shared := func(n Node) Node {
 		n.Capacity = map[string]int{"nvidia.com/gpu.shared": 16}
@@ -374,14 +376,16 @@ func TestNodeStates(t *testing.T) {
 		{"MIG single, MIG off", []func(Node) Node{labels(map[string]string{"nvidia.com/mig.strategy": "single", labelGPUProduct: "NVIDIA-A100-SXM4-80GB"})}, NodeInTopology, nvidia},
 		{"MIG single, MIG on", []func(Node) Node{labels(map[string]string{"nvidia.com/mig.strategy": "single", labelGPUProduct: "NVIDIA-A100-SXM4-40GB-MIG-1g.5gb"})}, NodeUnsupported, mig},
 		{"MIG mixed", []func(Node) Node{labels(map[string]string{"nvidia.com/mig.strategy": "mixed"}), migMixed}, NodeUnsupported, mig},
-		{"time-slicing renamed to gpu.shared", []func(Node) Node{shared}, NodeUnsupported, renamedTS},
+		{"gpu.shared without strategy label", []func(Node) Node{shared}, NodeUnsupported, renamedUnknown},
+		{"time-slicing renamed to gpu.shared", []func(Node) Node{shared, func(n Node) Node { n.Labels["nvidia.com/gpu.sharing-strategy"] = "time-slicing"; return n }}, NodeUnsupported, renamedTS},
 		{"default time-slicing: 8 GPUs x 4 replicas", []func(Node) Node{labels(map[string]string{"nvidia.com/gpu.replicas": "4", "nvidia.com/gpu.sharing-strategy": "time-slicing", labelGPUProduct: "NVIDIA-H100-80GB-HBM3-SHARED"}), capacity(32)}, NodeUnsupported, timeSlicing},
-		{"replicas > 1 only", []func(Node) Node{labels(map[string]string{"nvidia.com/gpu.replicas": "2"})}, NodeUnsupported, timeSlicing},
+		{"replicas > 1 only", []func(Node) Node{labels(map[string]string{"nvidia.com/gpu.replicas": "2"})}, NodeUnsupported, unknownShare},
+		{"replicas > 1, strategy none", []func(Node) Node{labels(map[string]string{"nvidia.com/gpu.replicas": "2", "nvidia.com/gpu.sharing-strategy": "none"})}, NodeUnsupported, unknownShare},
 		{"MPS", []func(Node) Node{labels(map[string]string{"nvidia.com/gpu.sharing-strategy": "mps"})}, NodeUnsupported, mps},
-		{"-SHARED product only", []func(Node) Node{labels(map[string]string{labelGPUProduct: "Tesla-T4-SHARED"})}, NodeUnsupported, timeSlicing},
+		{"-SHARED product only", []func(Node) Node{labels(map[string]string{labelGPUProduct: "Tesla-T4-SHARED"})}, NodeUnsupported, unknownShare},
 		{"sharing-strategy none, replicas 1", []func(Node) Node{labels(map[string]string{"nvidia.com/gpu.sharing-strategy": "none", "nvidia.com/gpu.replicas": "1", labelGPUProduct: "NVIDIA-H100-80GB-HBM3"})}, NodeInTopology, nvidia},
 		{"MIG checked before sharing", []func(Node) Node{labels(map[string]string{"nvidia.com/gpu.replicas": "2"}), migMixed}, NodeUnsupported, mig},
-		{"gpu.shared with plugin down", []func(Node) Node{shared, func(n Node) Node { n.Allocatable = map[string]int{}; return n }}, NodeUnsupported, renamedTS},
+		{"gpu.shared with plugin down", []func(Node) Node{shared, func(n Node) Node { n.Allocatable = map[string]int{}; return n }}, NodeUnsupported, renamedUnknown},
 
 		// Precedence: unsupported > missing_labels > unavailable > no_gpu_allocatable > tainted.
 		{"unsupported over missing labels", []func(Node) Node{migMixed, noLabels}, NodeUnsupported, mig},
@@ -407,6 +411,10 @@ func TestNodeStates(t *testing.T) {
 				want.GPUResource, want.SlicingMode = nvidia, SlicingModeMIG
 			case timeSlicing:
 				want.GPUResource, want.SharingMode = nvidia, SharingModeTimeSlicing
+			case unknownShare:
+				want.GPUResource, want.SharingMode = nvidia, SharingModeUnknown
+			case renamedUnknown:
+				want.GPUResource, want.SharingMode = "nvidia.com/gpu.shared", SharingModeUnknown
 			case renamedTS:
 				want.GPUResource, want.SharingMode = "nvidia.com/gpu.shared", SharingModeTimeSlicing
 			case mps:
@@ -798,7 +806,7 @@ func TestUnsupportedRowsCarryGPUType(t *testing.T) {
 	assert.Equal(t, []NodeCount{
 		{State: NodeInTopology, GPUResource: nvidia, GPUType: GPUTypeUnknown, Count: 1},
 		{State: NodeUnsupported, GPUResource: nvidia, GPUType: "a100", SlicingMode: SlicingModeMIG, Count: 1},
-		{State: NodeUnsupported, GPUResource: nvidia, GPUType: "t4", SharingMode: SharingModeTimeSlicing, Count: 1},
+		{State: NodeUnsupported, GPUResource: nvidia, GPUType: "t4", SharingMode: SharingModeUnknown, Count: 1},
 	}, nonZero(res.Nodes))
 	require.Len(t, res.Resources, 1, "unsupported nodes never join the nvidia.com/gpu unit")
 	assert.Equal(t, GPUTypeUnknown, res.Resources[0].GPUType)
@@ -939,6 +947,7 @@ func TestModeValuesMatchGPUSpec(t *testing.T) {
 	assert.Equal(t, "mig", SlicingModeMIG)
 	assert.Equal(t, "time-slicing", SharingModeTimeSlicing)
 	assert.Equal(t, "mps", SharingModeMPS)
+	assert.Equal(t, "unknown", SharingModeUnknown)
 }
 
 func TestStateStrings(t *testing.T) {

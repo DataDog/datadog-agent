@@ -93,9 +93,12 @@ func (s NodeState) String() string {
 // values are those of the gpu_slicing_mode and gpu_sharing_mode tags in
 // pkg/collector/corechecks/gpu/spec/tags.yaml.
 const (
-	SlicingModeMIG         = "mig"          // any MIG strategy
-	SharingModeTimeSlicing = "time-slicing" // incl. the nvidia.com/gpu.shared rename
+	SlicingModeMIG         = "mig" // any MIG strategy
+	SharingModeTimeSlicing = "time-slicing"
 	SharingModeMPS         = "mps"
+	// SharingModeUnknown is for sharing detected without a time-slicing or
+	// mps nvidia.com/gpu.sharing-strategy label, as the node GPU check does.
+	SharingModeUnknown = "unknown"
 
 	// sharedResource is the resource the NVIDIA device plugin advertises
 	// shared GPUs under with renameByDefault.
@@ -173,8 +176,8 @@ func classify(n Node, levels []string, implicit bool, tols []Toleration) (classi
 //     would inflate capacity, free GPUs and slots.
 //   - MIG nodes are attributed to nvidia.com/gpu, with slicing mode "mig".
 //   - Shared nodes are attributed to nvidia.com/gpu.shared when renamed,
-//     else nvidia.com/gpu, with sharing mode "mps" when the strategy label
-//     says so, else "time-slicing".
+//     else nvidia.com/gpu, with the sharing mode of the strategy label
+//     ("time-slicing" or "mps"), or "unknown" without one.
 func unsupported(n Node) (resource, slicing, sharing string) {
 	nvidia := string(gpu.GpuNvidiaGeneric)
 	for r, c := range n.Capacity {
@@ -192,12 +195,17 @@ func unsupported(n Node) (resource, slicing, sharing string) {
 	if !renamed && !(err == nil && replicas > 1) && strategy != "time-slicing" && strategy != "mps" && !strings.HasSuffix(product, "-SHARED") {
 		return "", "", ""
 	}
-	resource, sharing = nvidia, SharingModeTimeSlicing
+	resource = nvidia
 	if renamed {
 		resource = sharedResource
 	}
-	if strategy == "mps" {
+	switch strategy {
+	case "time-slicing":
+		sharing = SharingModeTimeSlicing
+	case "mps":
 		sharing = SharingModeMPS
+	default:
+		sharing = SharingModeUnknown
 	}
 	return resource, "", sharing
 }
