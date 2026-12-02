@@ -4,6 +4,7 @@ load("//bazel/rules/go:dd_agent_go_test.bzl", "dd_agent_go_test")
 go_library(
     name = "module",
     srcs = [
+        "automatic_storage.go",
         "config.go",
         "debug_info.go",
         "dependencies.go",
@@ -120,6 +121,7 @@ go_library(
 dd_agent_go_test(
     name = "module_test",
     srcs = [
+        "automatic_storage_test.go",
         "config_test.go",
         "debug_info_test.go",
         "diagnostics_test.go",

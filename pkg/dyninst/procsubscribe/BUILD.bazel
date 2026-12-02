@@ -44,6 +44,7 @@ go_library(
 dd_agent_go_test(
     name = "procsubscribe_test",
     srcs = [
+        "connection_diagnostics_test.go",
         "helpers_test.go",
         "remote_config_test.go",
     ],

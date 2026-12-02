@@ -8,6 +8,9 @@
 package module
 
 import (
+	"fmt"
+	"slices"
+
 	telemetry "github.com/DataDog/datadog-agent/comp/core/telemetry/def"
 	rcclient "github.com/DataDog/datadog-agent/comp/remote-config/rcclient/def"
 	"github.com/DataDog/datadog-agent/pkg/ebpf"
@@ -34,19 +37,36 @@ func isEBPFOptional(factories []*Factory) bool {
 	return false
 }
 
-func preRegister(cfg *sysconfigtypes.Config, rcclient rcclient.Component, telemetry telemetry.Component, moduleFactories []*Factory) error {
-	needed := isEBPFRequired(moduleFactories)
+// setupEBPF is replaceable by startup regression tests; production always uses ebpf.Setup.
+var setupEBPF = ebpf.Setup
+
+func preRegister(cfg *sysconfigtypes.Config, rcclient rcclient.Component, telemetry telemetry.Component, moduleFactories []*Factory) ([]*Factory, error) {
+	var requiredFactories []*Factory
+	for _, factory := range moduleFactories {
+		if cfg.DynamicInstrumentationAutoEnabled && factory.Name == sysconfigtypes.DynamicInstrumentationModule {
+			continue
+		}
+		requiredFactories = append(requiredFactories, factory)
+	}
+	needed := isEBPFRequired(requiredFactories)
 	contentionWillLoad := cfg.TelemetryEnabled && lockcontention.ContentionCollector != nil
-	if needed || isEBPFOptional(moduleFactories) || contentionWillLoad {
-		err := ebpf.Setup(ebpf.NewConfig(), rcclient, telemetry)
+	if isEBPFRequired(moduleFactories) || isEBPFOptional(moduleFactories) || contentionWillLoad {
+		err := setupEBPF(ebpf.NewConfig(), rcclient, telemetry)
 		if err != nil && !needed {
-			log.Warnf("ignoring eBPF setup error: %v", err)
-			return nil
+			if cfg.DynamicInstrumentationAutoEnabled {
+				name := sysconfigtypes.DynamicInstrumentationModule
+				l.moduleError(name, fmt.Errorf("automatic DI skipped: shared eBPF setup failed: %w", err))
+				moduleFactories = slices.DeleteFunc(moduleFactories, func(factory *Factory) bool { return factory.Name == name })
+				log.Warnf("automatic dynamic instrumentation skipped: eBPF setup failed (%v); check BPF permissions and memlock limits, or set dynamic_instrumentation.enabled: false to opt out", err)
+			} else {
+				log.Warnf("ignoring eBPF setup error: %v", err)
+			}
+			return moduleFactories, nil
 		}
 
-		return err
+		return moduleFactories, err
 	}
-	return nil
+	return moduleFactories, nil
 }
 
 func postRegister(cfg *sysconfigtypes.Config, moduleFactories []*Factory) error {

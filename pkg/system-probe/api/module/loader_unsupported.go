@@ -13,8 +13,8 @@ import (
 	sysconfigtypes "github.com/DataDog/datadog-agent/pkg/system-probe/config/types"
 )
 
-func preRegister(_ *sysconfigtypes.Config, _ rcclient.Component, _ telemetry.Component, _ []*Factory) error {
-	return nil
+func preRegister(_ *sysconfigtypes.Config, _ rcclient.Component, _ telemetry.Component, factories []*Factory) ([]*Factory, error) {
+	return factories, nil
 }
 
 func postRegister(_ *sysconfigtypes.Config, _ []*Factory) error {

@@ -33,6 +33,8 @@ import (
 // Config is the configuration for the dynamic instrumentation module.
 type Config struct {
 	ebpf.Config
+	// Opportunistic enables prerequisite checks for automatically enabled DI.
+	Opportunistic bool
 	// The URL to upload logs (with or without snapshots) to.
 	LogUploaderURL     string
 	DiagsUploaderURL   string
@@ -57,6 +59,7 @@ type Config struct {
 	ActuatorConfig actuator.Config
 
 	TestingKnobs struct {
+		NewLoader                 func(...loader.Option) (*loader.Loader, error)
 		LoaderOptions             []loader.Option
 		IRGeneratorOverride       func(IRGenerator) IRGenerator
 		ProcessSubscriberOverride func(ProcessSubscriber) ProcessSubscriber
@@ -85,7 +88,7 @@ type Config struct {
 }
 
 // NewConfig creates a new Config object.
-func NewConfig(_ *sysconfigtypes.Config) (*Config, error) {
+func NewConfig(agentConfig *sysconfigtypes.Config) (*Config, error) {
 	traceAgentURL := getTraceAgentURL(os.Getenv)
 	cacheConfig, cacheEnabled, err := getDebugInfoDiskCacheConfig()
 	if err != nil {
@@ -95,6 +98,7 @@ func NewConfig(_ *sysconfigtypes.Config) (*Config, error) {
 	stateDir := dynamicInstrumentationStateDir()
 	c := &Config{
 		Config:                 *ebpf.NewConfig(),
+		Opportunistic:          agentConfig != nil && agentConfig.DynamicInstrumentationAutoEnabled,
 		LogUploaderURL:         withPath(traceAgentURL, logUploaderPath),
 		DiagsUploaderURL:       withPath(traceAgentURL, diagsUploaderPath),
 		SymDBUploadEnabled:     pkgconfigsetup.SystemProbe().GetBool("dynamic_instrumentation.symdb_upload_enabled"),
