@@ -630,8 +630,7 @@ fn aio_directory_keeps_par_beside_the_new_catalog() {
 fn procmgr_all_in_one_entrypoint_runs_cont_init_then_dd_procmgrd() {
     let script = ENTRYPOINT_PROCMGR_ALL_IN_ONE;
     assert!(script.contains("set -euo pipefail"));
-    // s6 runs every regular file by its shebang. The entrypoint stages executable
-    // copies because shipped and customer scripts are mode 0644.
+    // The entrypoint stages executable copies, since shipped scripts are mode 0644.
     assert!(
         !script.contains("/etc/cont-init.d/*.sh"),
         "a .sh-only glob skips customer scripts that have another suffix"
@@ -665,12 +664,14 @@ fn procmgr_all_in_one_entrypoint_runs_cont_init_then_dd_procmgrd() {
         [mapfile_line],
         "LC_ALL is only the sort prefix, so dd-procmgrd does not inherit it"
     );
-    // The loops are compared as one contiguous slice, so the generic fi and done lines
-    // stay attached to the bodies they close.
-    let staging_cleanup =
-        r#"if [[ "$copy_dir" != "$primary" ]]; then rm -rf "$copy_dir"; trap - EXIT TERM INT; fi"#;
-    // Unique lines only: pos() returns the first match, so a repeated `fi` would not
-    // prove order.
+    // Compare each loop as one contiguous slice, so generic `fi` and `done` lines stay attached.
+    let staging_cleanup = [
+        r#"if ! remove_tree "$copy_dir"; then"#,
+        r#"echo "warning: could not remove $copy_dir" >&2"#,
+        "fi",
+        r#"cleanup_dir="""#,
+    ];
+    // Use unique lines only: pos() returns the first match.
     let steps = [
         "stage_executes() {",
         r#"local probe="$1/.procmgr-exec-probe" status=1"#,
@@ -678,23 +679,16 @@ fn procmgr_all_in_one_entrypoint_runs_cont_init_then_dd_procmgrd() {
         "status=0",
         r#"rm -f "$probe""#,
         r#"return "$status""#,
+        "cont_init_pid=",
+        "launching=",
+        "stop_requested=",
+        "cleanup_dir=",
+        "on_term() {",
+        "trap on_term TERM INT",
+        r#"trap 'if [[ -n "$cleanup_dir" ]]; then remove_tree "$cleanup_dir" 2>/dev/null || true; fi' EXIT"#,
         "copy_dir=",
-        "primary=/var/run/s6/procmgr-cont-init.d",
-        r#"if rm -rf "$primary" 2>/dev/null && mkdir "$primary" 2>/dev/null && stage_executes "$primary"; then"#,
-        "copy_dir=$primary",
-        r#"rm -rf "$primary" 2>/dev/null || true"#,
-        r#"for parent in "${TMPDIR:-/tmp}" /opt/datadog-agent/run; do"#,
-        r#"if ! candidate=$(mktemp -d "$parent/procmgr-cont-init.d.XXXXXX" 2>/dev/null); then"#,
-        "continue",
-        "copy_dir=$candidate",
-        r#"trap 'rm -rf "$copy_dir"' EXIT"#,
-        r#"trap 'rm -rf "$copy_dir"; exit 143' TERM INT"#,
-        r#"if stage_executes "$candidate"; then"#,
-        "break",
-        r#"rm -rf "$candidate""#,
-        "trap - EXIT TERM INT",
-        r#"copy_dir="""#,
-        r#"echo "cannot stage /etc/cont-init.d: no writable executable directory in /var/run/s6, ${TMPDIR:-/tmp}, or /opt/datadog-agent/run" >&2"#,
+        r#"for parent in "${TMPDIR:-/tmp}" /var/run/s6 /opt/datadog-agent/run; do"#,
+        r#"echo "cannot stage /etc/cont-init.d: no writable executable directory in ${TMPDIR:-/tmp}, /var/run/s6, or /opt/datadog-agent/run" >&2"#,
         "exit 1",
         r#"printf '===== STAGING cont-init in %s =====\n' "$copy_dir""#,
         mapfile_line,
@@ -710,6 +704,67 @@ fn procmgr_all_in_one_entrypoint_runs_cont_init_then_dd_procmgrd() {
             steps[index + 1]
         );
     }
+    // The staging loop is one slice too, since `continue`, `fi` and `cleanup_dir=` repeat in it.
+    let staging_loop = [
+        r#"for parent in "${TMPDIR:-/tmp}" /var/run/s6 /opt/datadog-agent/run; do"#,
+        r#"if ! cleanup_dir=$(mktemp -d -- "$parent/procmgr-cont-init.d.XXXXXX" 2>/dev/null); then"#,
+        r#"cleanup_dir="""#,
+        "continue",
+        "fi",
+        "candidate=$cleanup_dir",
+        r#"if ! candidate_abs=$(CDPATH='' cd -P -- "$candidate" 2>/dev/null && pwd -P); then"#,
+        r#"remove_tree "$candidate" 2>/dev/null || true"#,
+        r#"cleanup_dir="""#,
+        "continue",
+        "fi",
+        "candidate=$candidate_abs",
+        "cleanup_dir=$candidate",
+        "copy_dir=$candidate",
+        r#"if chmod 0755 -- "$candidate" && stage_executes "$candidate"; then"#,
+        "break",
+        "fi",
+        r#"remove_tree "$candidate""#,
+        r#"cleanup_dir="""#,
+        r#"copy_dir="""#,
+        "done",
+    ];
+    let staging_loop_at = pos(staging_loop[0]);
+    assert_eq!(
+        &code_lines[staging_loop_at..staging_loop_at + staging_loop.len()],
+        &staging_loop[..],
+        "cont-init gets its own directory per launch, resolved to an absolute path and registered for cleanup first"
+    );
+    // The handler is one slice, since its `fi` and `)` lines are not unique.
+    let on_term_block = [
+        "on_term() {",
+        r#"if [[ -n "$launching" ]]; then"#,
+        "stop_requested=1",
+        "return",
+        "fi",
+        r#"if [[ -n "$cont_init_pid" ]]; then"#,
+        r#"trap "" TERM INT"#,
+        r#"kill -TERM -"$cont_init_pid" 2>/dev/null || kill -TERM "$cont_init_pid" 2>/dev/null || true"#,
+        "(",
+        "sleep 5",
+        r#"kill -KILL -"$cont_init_pid" 2>/dev/null || true"#,
+        r#") </dev/null >/dev/null 2>&1 &"#,
+        "watchdog=$!",
+        r#"wait "$cont_init_pid" 2>/dev/null || true"#,
+        r#"while kill -0 -"$cont_init_pid" 2>/dev/null; do"#,
+        "sleep 0.2",
+        "done",
+        r#"kill -KILL "$watchdog" 2>/dev/null || true"#,
+        r#"wait "$watchdog" 2>/dev/null || true"#,
+        "fi",
+        "exit 143",
+        "}",
+    ];
+    let on_term_at = pos(on_term_block[0]);
+    assert_eq!(
+        &code_lines[on_term_at..on_term_at + on_term_block.len()],
+        &on_term_block[..],
+        "the TERM handler is compared as one block, so its generic lines stay in place"
+    );
     let loops = [
         r#"for init in "${inits[@]}"; do"#,
         r#"if [[ -f "$init" ]]; then"#,
@@ -721,7 +776,19 @@ fn procmgr_all_in_one_entrypoint_runs_cont_init_then_dd_procmgrd() {
         "done",
         r#"for init in "${selected[@]}"; do"#,
         r#"printf '===== RUNNING %s =====\n' "$init""#,
-        r#""$copy_dir/${init##*/}""#,
+        "launching=1",
+        r#"S6_KEEP_ENV=1 setsid "$copy_dir/${init##*/}" <&0 &"#,
+        "cont_init_pid=$!",
+        "launching=",
+        r#"if [[ -n "$stop_requested" ]]; then"#,
+        "on_term",
+        "fi",
+        "status=0",
+        r#"wait "$cont_init_pid" || status=$?"#,
+        "cont_init_pid=",
+        r#"if [[ $status -ne 0 ]]; then"#,
+        r#"exit "$status""#,
+        "fi",
         "done",
     ];
     let stage_at = pos(loops[0]);
@@ -736,8 +803,13 @@ fn procmgr_all_in_one_entrypoint_runs_cont_init_then_dd_procmgrd() {
         "the copy loop, including fi and done, must finish before the run loop"
     );
     assert_eq!(
-        code_lines[loops_end], staging_cleanup,
-        "remove the fallback copy dir right after the run loop, because exec skips the EXIT trap"
+        &code_lines[loops_end..loops_end + staging_cleanup.len()],
+        &staging_cleanup[..],
+        "remove the cont-init copy dir right after the run loop, because exec skips the EXIT trap"
+    );
+    assert!(
+        !script.contains("/var/run/s6/procmgr-cont-init.d") && !script.contains("primary="),
+        "the cont-init directory must not have a fixed name on the /var/run/s6 volume"
     );
     assert!(
         loops_end < pos("exec /opt/datadog-agent/embedded/bin/dd-procmgrd"),
@@ -751,6 +823,7 @@ fn procmgr_all_in_one_entrypoint_runs_cont_init_then_dd_procmgrd() {
         !script.contains("procmgr-cont-init.d.*"),
         "a glob would delete another container's live staging directory on a shared mount"
     );
+    assert!(script.contains(r#"[[ -L "$1" ]] || chmod -R u+rwX -- "$1" 2>/dev/null || true"#));
     assert!(script.contains("DD_PM_CONFIG_DIR=/opt/datadog-agent/processes.d/aio"));
     assert!(script.contains(
         r#"DD_PM_SOCKET_PATH="${DD_PM_SOCKET_PATH:-/opt/datadog-agent/run/dd-procmgrd.sock}""#
