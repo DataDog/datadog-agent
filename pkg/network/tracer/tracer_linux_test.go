@@ -12,6 +12,8 @@ import (
 	"bytes"
 	"context"
 	"crypto/tls"
+	"encoding/binary"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -3750,6 +3752,197 @@ func (s *TracerSuite) TestTCPFailureConnectionCanceledByShutdown() {
 		assert.Equal(collect, uint32(0), conn.TCPFailures[104], "expected 0 connection reset")
 		assert.Equal(collect, uint32(0), conn.TCPFailures[111], "expected 0 connection refused")
 	}, 3*time.Second, 100*time.Millisecond, "canceled connection not recorded properly")
+}
+
+// tcpConnTotals adds up what the tracer reports for one TCP connection over several checks.
+// The per-check deltas (Last) are what reaches the backend, so their sums must match what the
+// connection really did, whichever check its close lands in.
+type tcpConnTotals struct {
+	sentBytes, recvBytes uint64
+	closed               uint16
+	// every report, to explain a mismatch
+	reports []string
+}
+
+// add adds the deltas reported for the local->remote connection in one check.
+func (ct *tcpConnTotals) add(connections *network.Connections, local, remote net.Addr) {
+	for _, c := range network.FilterConnections(connections, network.ByTuple(local, remote)) {
+		ct.sentBytes += c.Last.SentBytes
+		ct.recvBytes += c.Last.RecvBytes
+		ct.closed += c.Last.TCPClosed
+		ct.reports = append(ct.reports, fmt.Sprintf("cookie=%d pid=%d last=%+v monotonic=%+v failures=%v", c.Cookie, c.Pid, c.Last, c.Monotonic, c.TCPFailures))
+	}
+}
+
+func (ct *tcpConnTotals) String() string {
+	return strings.Join(ct.reports, "\n")
+}
+
+// pollConnections runs check on the connections of each check, every 50ms, until it returns true
+// or the timeout expires. It returns whether check returned true.
+func pollConnections(t *testing.T, tr *Tracer, timeout time.Duration, check func(*network.Connections) bool) bool {
+	deadline := time.Now().Add(timeout)
+	for {
+		connections, cleanup := getConnections(t, tr)
+		done := check(connections)
+		cleanup()
+		if done {
+			return true
+		}
+		if time.Now().After(deadline) {
+			return false
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+}
+
+// keepOrphanInFinWait2 makes the kernel keep the socket of c as is in FIN_WAIT2 once c is closed.
+// By default (tcp_fin_timeout <= 60s) an orphaned socket reaching FIN_WAIT2 is replaced right away
+// by a small timewait socket, which is the end of the full socket (tcp_done).
+func keepOrphanInFinWait2(t *testing.T, c net.Conn) {
+	tcpConn, ok := c.(*net.TCPConn)
+	require.True(t, ok)
+	rc, err := tcpConn.SyscallConn()
+	require.NoError(t, err)
+	var sockErr error
+	require.NoError(t, rc.Control(func(fd uintptr) {
+		// above 60s, the kernel keeps the full socket and only uses a FIN_WAIT2 timer
+		sockErr = unix.SetsockoptInt(int(fd), unix.IPPROTO_TCP, unix.TCP_LINGER2, 120)
+	}))
+	require.NoError(t, sockErr)
+}
+
+const (
+	procNetTCPTimeWait = 0x06
+	procNetTCPNoSocket = -1
+)
+
+// procNetTCPState returns the state of the TCP socket local->remote as /proc/net/tcp{,6} shows it,
+// or procNetTCPNoSocket if the kernel has no such socket. A timewait socket shows its substate:
+// FIN_WAIT2 until the peer's FIN arrives, then TIME_WAIT.
+func procNetTCPState(t require.TestingT, local, remote net.Addr) int {
+	want := func(a net.Addr) netip.AddrPort {
+		ap := a.(*net.TCPAddr).AddrPort()
+		return netip.AddrPortFrom(ap.Addr().Unmap(), ap.Port())
+	}
+	wantLocal, wantRemote := want(local), want(remote)
+	// parses a /proc/net/tcp{,6} address, e.g. 0100007F:1F90, the IP in 32-bit host-order words
+	parse := func(s string) netip.AddrPort {
+		ipHex, portHex, ok := strings.Cut(s, ":")
+		ip, err := hex.DecodeString(ipHex)
+		port, err2 := strconv.ParseUint(portHex, 16, 16)
+		if !ok || err != nil || err2 != nil || len(ip)%4 != 0 {
+			return netip.AddrPort{}
+		}
+		for i := 0; i < len(ip); i += 4 {
+			binary.BigEndian.PutUint32(ip[i:], binary.NativeEndian.Uint32(ip[i:]))
+		}
+		addr, _ := netip.AddrFromSlice(ip)
+		return netip.AddrPortFrom(addr.Unmap(), uint16(port))
+	}
+	for _, path := range []string{"/proc/net/tcp", "/proc/net/tcp6"} {
+		content, err := os.ReadFile(path)
+		require.NoError(t, err)
+		for _, line := range strings.Split(string(content), "\n")[1:] {
+			fields := strings.Fields(line)
+			if len(fields) < 4 || parse(fields[1]) != wantLocal || parse(fields[2]) != wantRemote {
+				continue
+			}
+			state, err := strconv.ParseUint(fields[3], 16, 8)
+			require.NoError(t, err)
+			return int(state)
+		}
+	}
+	return procNetTCPNoSocket
+}
+
+// waitForTCPTeardown waits until the client socket client->server is in TIME_WAIT and the server
+// socket server->client is gone, i.e. both full sockets have been destroyed. It then runs checks,
+// passing their connections to add, until closesReported (which looks at what add accumulated
+// over all the checks) returns true, or a timeout, and then one more check, which would report a
+// close sent twice.
+//
+// The kernel calls tcp_done in the same call that replaces a full socket with a timewait socket or
+// unhashes it, but the hook sending the close event may still be running on another CPU, or be
+// delayed on a busy machine, so the checks are retried rather than run after a fixed delay. On a
+// timeout it returns anyway: the caller's assertions on what add accumulated then fail with the
+// details.
+func waitForTCPTeardown(t *testing.T, tr *Tracer, client, server net.Addr, add func(*network.Connections), closesReported func() bool) {
+	require.EventuallyWithT(t, func(collect *assert.CollectT) {
+		assert.Equal(collect, procNetTCPTimeWait, procNetTCPState(collect, client, server), "client socket state")
+		assert.Equal(collect, procNetTCPNoSocket, procNetTCPState(collect, server, client), "server socket state")
+	}, 5*time.Second, 10*time.Millisecond, "TCP connection not torn down")
+	const timeout = 5 * time.Second
+	if !pollConnections(t, tr, timeout, func(conns *network.Connections) bool {
+		add(conns)
+		return closesReported()
+	}) {
+		t.Logf("close events not all reported %s after the TCP teardown", timeout)
+	}
+	time.Sleep(50 * time.Millisecond)
+	connections, cleanup := getConnections(t, tr)
+	add(connections)
+	cleanup()
+}
+
+// TestTCPCloseReportedOnce checks that a closed TCP connection is reported closed only once, even
+// when the kernel finishes tearing down the socket well after the application closed it. Here the
+// client closes first, and its socket stays in FIN_WAIT2 until the server closes its side, after
+// the client's close has been reported. Only then does the client socket reach tcp_done.
+func (s *TracerSuite) TestTCPCloseReportedOnce() {
+	t := s.T()
+	cfg := testConfig()
+	if cfg.EnableEbpfless {
+		t.Skip("ebpf-less tracks connections from packets, not socket close events")
+	}
+	tr := setupTracer(t, cfg)
+
+	closeServerSide := make(chan struct{})
+	var closeServerSideOnce sync.Once
+	releaseServer := func() { closeServerSideOnce.Do(func() { close(closeServerSide) }) }
+	t.Cleanup(releaseServer)
+
+	server := tracertestutil.NewTCPServer(func(c net.Conn) {
+		r := bufio.NewReader(c)
+		r.ReadBytes(byte('\n'))
+		c.Write(genPayload(serverMessageSize))
+		<-closeServerSide
+		c.Close()
+	})
+	t.Cleanup(server.Shutdown)
+	require.NoError(t, server.Run())
+
+	c, err := server.Dial()
+	require.NoError(t, err)
+	keepOrphanInFinWait2(t, c)
+	_, err = c.Write(genPayload(clientMessageSize))
+	require.NoError(t, err)
+	r := bufio.NewReader(c)
+	_, err = r.ReadBytes(byte('\n'))
+	require.NoError(t, err)
+
+	// the client closes first, so its socket waits in FIN_WAIT2 for the server's FIN
+	c.Close()
+
+	clientAddr, serverAddr := c.LocalAddr(), c.RemoteAddr()
+	var totals, serverTotals tcpConnTotals
+	require.True(t, pollConnections(t, tr, 3*time.Second, func(conns *network.Connections) bool {
+		totals.add(conns, clientAddr, serverAddr)
+		return totals.closed > 0
+	}), "client close not reported\n%s", &totals)
+
+	// The server's FIN moves the client socket to TIME_WAIT, which runs tcp_done.
+	releaseServer()
+	waitForTCPTeardown(t, tr, clientAddr, serverAddr, func(conns *network.Connections) {
+		totals.add(conns, clientAddr, serverAddr)
+		serverTotals.add(conns, serverAddr, clientAddr)
+	}, func() bool { return serverTotals.closed > 0 })
+	require.NotZero(t, serverTotals.closed, "server side of the connection never reported as closed\n%s", &serverTotals)
+
+	assert.Equal(t, uint16(1), totals.closed, "client side of the connection should be reported closed exactly once\n%s", &totals)
+	assert.Equal(t, uint64(clientMessageSize), totals.sentBytes, "bytes sent by the client\n%s", &totals)
+	// as in TestTCPShortLived, allow for a FIN counted as a received byte
+	assert.InDelta(t, serverMessageSize, totals.recvBytes, 1, "bytes received by the client\n%s", &totals)
 }
 
 // TestTCPReconnectAfterFailedConnect checks that a socket connected again after a failed connect
