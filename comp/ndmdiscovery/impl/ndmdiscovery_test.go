@@ -259,27 +259,18 @@ func TestScheduleOnADisabledComponentRejectsEveryRange(t *testing.T) {
 	assert.ErrorIs(t, errs["ad-1"], errDisabled)
 }
 
-func TestScheduleKeepsTheCursorsOfEveryConfiguredRange(t *testing.T) {
+func TestScheduleRetiresOnlyTheCursorsOfRangesOutsideTheConfiguration(t *testing.T) {
 	d, cursors := newStatusTestDiscovery(t, 10)
 	d.sched.start(context.Background())
 	defer d.sched.stop()
-	later := time.Now().Add(time.Hour)
-	d.sched.now = func() time.Time { return later }
-
-	old := time.Now().Add(-cursorRetention - time.Hour)
-	cursors.mu.Lock()
-	cursors.now = func() time.Time { return old }
-	cursors.mu.Unlock()
-	for _, id := range []string{"rejected", "removed"} {
-		require.NoError(t, cursors.Save(id, cursorState{RunID: id}))
-	}
-	cursors.mu.Lock()
-	cursors.now = time.Now
-	cursors.mu.Unlock()
+	now := time.Now()
+	d.sched.now = func() time.Time { return now }
+	require.NoError(t, cursors.Save("rejected", cursorState{RunID: "rejected"}))
+	require.NoError(t, cursors.Save("removed", cursorState{RunID: "removed"}))
 
 	errs := d.Schedule([]ndmdiscovery.Range{{ID: "rejected", NetworkAddress: "nope"}})
 
 	require.Len(t, errs, 1)
-	assert.True(t, cursors.has("rejected"), "a range still in the configuration keeps its cursor while rejected")
-	assert.False(t, cursors.has("removed"), "a range gone from the configuration past the retention loses its cursor")
+	assert.Zero(t, cursors.get("rejected").UnscheduledAtMs, "a range still in the configuration keeps an unmarked cursor while rejected")
+	assert.Equal(t, now.UnixMilli(), cursors.get("removed").UnscheduledAtMs)
 }

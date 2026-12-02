@@ -22,7 +22,7 @@ import (
 
 const cursorKeyPrefix = "ndmdiscovery"
 
-// cursorRetention is how long the cursor of an unscheduled range is kept.
+// cursorRetention is how long the cursor of a range outside the configuration is kept.
 const cursorRetention = 7 * 24 * time.Hour
 
 // cursorState is the resumable progress of one autodiscovery cycle.
@@ -36,17 +36,17 @@ type cursorState struct {
 	Failed bool `json:"failed"`
 	// EndedAtMs is when the cycle ended, and zero while it is in flight.
 	EndedAtMs int64 `json:"ended_at_ms"`
+	// UnscheduledAtMs is when the range was first seen outside the configuration, and zero while it is in it.
+	UnscheduledAtMs int64 `json:"unscheduled_at_ms,omitempty"`
 }
 
 // cursorStore persists the cycle progress of each configured range.
 type cursorStore interface {
 	Load(autodiscoveryID string) (cursorState, bool)
 	Save(autodiscoveryID string, s cursorState) error
-	// Touch restarts the retention clock of a range's cursor.
-	Touch(autodiscoveryID string) error
-	// DeleteStale deletes the cursors of ranges outside keep last written or
-	// touched before cutoff, and returns how many it deleted.
-	DeleteStale(keep map[string]struct{}, cutoff time.Time) (int, error)
+	Delete(autodiscoveryID string) error
+	// Outside returns the ids of the stored cursors whose range is not in keep.
+	Outside(keep map[string]struct{}) ([]string, error)
 }
 
 var _ cursorStore = (*persistentCursorStore)(nil)
@@ -84,22 +84,21 @@ func (s *persistentCursorStore) Save(autodiscoveryID string, state cursorState) 
 	return persistentcache.Write(cursorKey(autodiscoveryID), string(raw))
 }
 
-func (s *persistentCursorStore) Touch(autodiscoveryID string) error {
+func (s *persistentCursorStore) Delete(autodiscoveryID string) error {
 	path, err := persistentcache.GetFileForKey(cursorKey(autodiscoveryID))
 	if err != nil {
 		return err
 	}
-	now := time.Now()
-	if err := os.Chtimes(path, now, now); err != nil && !errors.Is(err, fs.ErrNotExist) {
+	if err := os.Remove(path); err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return err
 	}
 	return nil
 }
 
-func (s *persistentCursorStore) DeleteStale(keep map[string]struct{}, cutoff time.Time) (int, error) {
+func (s *persistentCursorStore) Outside(keep map[string]struct{}) ([]string, error) {
 	sample, err := persistentcache.GetFileForKey(cursorKey("_"))
 	if err != nil {
-		return 0, err
+		return nil, err
 	}
 	dir := filepath.Dir(sample)
 
@@ -108,41 +107,29 @@ func (s *persistentCursorStore) DeleteStale(keep map[string]struct{}, cutoff tim
 	for id := range keep {
 		path, err := persistentcache.GetFileForKey(cursorKey(id))
 		if err != nil {
-			return 0, err
+			return nil, err
 		}
 		kept[filepath.Base(path)] = struct{}{}
 	}
 
 	entries, err := os.ReadDir(dir)
 	if errors.Is(err, fs.ErrNotExist) {
-		return 0, nil
+		return nil, nil
 	}
 	if err != nil {
-		return 0, err
+		return nil, err
 	}
 
-	deleted := 0
-	var firstErr error
+	var ids []string
 	for _, entry := range entries {
 		if !entry.Type().IsRegular() {
 			continue
 		}
-		if _, ok := kept[entry.Name()]; ok {
-			continue
+		if _, ok := kept[entry.Name()]; !ok {
+			ids = append(ids, entry.Name())
 		}
-		info, err := entry.Info()
-		if err != nil || !info.ModTime().Before(cutoff) {
-			continue
-		}
-		if err := os.Remove(filepath.Join(dir, entry.Name())); err != nil {
-			if firstErr == nil && !errors.Is(err, fs.ErrNotExist) {
-				firstErr = err
-			}
-			continue
-		}
-		deleted++
 	}
-	return deleted, firstErr
+	return ids, nil
 }
 
 // rangeDigest fingerprints the addresses probed and each probe's configuration.

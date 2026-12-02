@@ -207,7 +207,7 @@ func (d *ndmDiscovery) Schedule(ranges []ndmdiscovery.Range) map[string]error {
 			d.log.Infof("ndmdiscovery: stopped sweeping range %s", id)
 		}
 	}
-	d.sched.deleteStaleCursors(configured)
+	d.sched.retireCursors(configured)
 	return errs
 }
 

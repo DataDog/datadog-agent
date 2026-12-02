@@ -22,7 +22,7 @@ var (
 	errAlreadySweeping = errors.New("a sweep is already running")
 )
 
-// staleCursorCheckInterval paces the deletion of stale cursors.
+// staleCursorCheckInterval paces the retirement of cursors outside the configuration.
 const staleCursorCheckInterval = time.Hour
 
 // schedulerOptions are the agent-wide settings the scheduler needs.
@@ -66,7 +66,7 @@ type scheduler struct {
 	ctx    context.Context
 	cancel context.CancelFunc
 	wg     sync.WaitGroup
-	// lastStaleCheck is when deleteStaleCursors last ran.
+	// lastStaleCheck is when retireCursors last ran.
 	lastStaleCheck time.Time
 }
 
@@ -93,8 +93,6 @@ func (s *scheduler) start(ctx context.Context) {
 		return
 	}
 	s.ctx, s.cancel = context.WithCancel(ctx)
-	// Startup is when a bogus snapshot is most likely, so the first check waits an interval.
-	s.lastStaleCheck = s.now()
 }
 
 // stop cancels every range and waits for the running sweeps to unwind.
@@ -210,7 +208,7 @@ func (s *scheduler) finishCycles(autodiscoveryID string, done chan struct{}) {
 	close(done)
 }
 
-// remove stops a range and keeps its cursor, restarting the cursor's retention clock.
+// remove stops a range and keeps its cursor.
 func (s *scheduler) remove(autodiscoveryID string) {
 	s.mu.Lock()
 	r, ok := s.ranges[autodiscoveryID]
@@ -221,15 +219,12 @@ func (s *scheduler) remove(autodiscoveryID string) {
 		return
 	}
 	r.cancel()
-	if err := s.sweeper.cursors.Touch(autodiscoveryID); err != nil {
-		s.log.Warnf("ndmdiscovery: failed to touch the cursor of range %s: %v", autodiscoveryID, err)
-	}
 }
 
-// deleteStaleCursors deletes, at most once per staleCursorCheckInterval, the
-// cursors of ranges outside keep unscheduled for longer than cursorRetention.
-// An empty keep set deletes nothing.
-func (s *scheduler) deleteStaleCursors(keep map[string]struct{}) {
+// retireCursors, at most once per staleCursorCheckInterval, marks the cursors
+// of ranges outside keep and deletes those marked for longer than cursorRetention.
+// An empty keep set is ignored.
+func (s *scheduler) retireCursors(keep map[string]struct{}) {
 	if len(keep) == 0 {
 		return
 	}
@@ -244,18 +239,44 @@ func (s *scheduler) deleteStaleCursors(keep map[string]struct{}) {
 		return
 	}
 
-	deleted, err := s.sweeper.cursors.DeleteStale(keep, now.Add(-cursorRetention))
+	cursors := s.sweeper.cursors
+	ids, err := cursors.Outside(keep)
 	if err != nil {
-		s.log.Warnf("ndmdiscovery: failed to delete some stale cursors: %v", err)
+		s.log.Warnf("ndmdiscovery: failed to list the cursors to retire: %v", err)
+		return
+	}
+	deleted := 0
+	var firstErr error
+	for _, id := range ids {
+		saved, _ := cursors.Load(id)
+		switch {
+		case saved.UnscheduledAtMs == 0:
+			saved.UnscheduledAtMs = now.UnixMilli()
+			err = cursors.Save(id, saved)
+		case now.Sub(time.UnixMilli(saved.UnscheduledAtMs)) >= cursorRetention:
+			if err = cursors.Delete(id); err == nil {
+				deleted++
+			}
+		default:
+			err = nil
+		}
+		if err != nil && firstErr == nil {
+			firstErr = err
+		}
+	}
+	if firstErr != nil {
+		s.log.Warnf("ndmdiscovery: failed to retire some cursors: %v", firstErr)
 	}
 	if deleted > 0 {
-		s.log.Infof("ndmdiscovery: deleted %d cursor(s) of ranges unscheduled for more than %s", deleted, cursorRetention)
+		s.log.Infof("ndmdiscovery: deleted %d cursor(s) of ranges outside the configuration for more than %s", deleted, cursorRetention)
 	}
 }
 
 // run sweeps one range once per interval, sequentially, counting from the end
 // of the last completed cycle.
 func (s *scheduler) run(ctx context.Context, sr *scheduledRange) {
+	s.sweeper.clearUnscheduled(sr.cfg.AutodiscoveryID)
+
 	// A non-positive interval would spin.
 	interval := time.Duration(sr.cfg.IntervalSec) * time.Second
 	if floor := time.Duration(minIntervalSec) * time.Second; interval < floor {

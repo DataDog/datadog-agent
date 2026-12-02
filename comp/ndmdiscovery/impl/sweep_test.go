@@ -788,3 +788,16 @@ func TestToDiscoveredDevicesReportsTheKindsInProbeOrder(t *testing.T) {
 	assert.Equal(t, []string{kindPing, kindSNMP},
 		[]string{got[0].ProbeResults[0].Kind, got[0].ProbeResults[1].Kind})
 }
+
+func TestSweepClearsTheUnscheduledMark(t *testing.T) {
+	cursors := newMemCursorStore()
+	s := newTestSweeper(t, answerAll(), &recordingReporter{}, cursors, 10)
+	require.NoError(t, cursors.Save("ad-1", cursorState{RunID: "run-1", UnscheduledAtMs: 1}))
+
+	s.clearUnscheduled("ad-1")
+	s.clearUnscheduled("never-saved")
+
+	assert.Zero(t, cursors.get("ad-1").UnscheduledAtMs)
+	assert.Equal(t, "run-1", cursors.get("ad-1").RunID)
+	assert.False(t, cursors.has("never-saved"))
+}

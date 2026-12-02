@@ -10,7 +10,6 @@ import (
 	"path/filepath"
 	"sync"
 	"testing"
-	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -23,15 +22,13 @@ var _ cursorStore = newMemCursorStore()
 
 // memCursorStore is an in-memory cursorStore for the tests in this package.
 type memCursorStore struct {
-	mu       sync.Mutex
-	states   map[string]cursorState
-	modified map[string]time.Time
-	saves    int
-	now      func() time.Time
+	mu     sync.Mutex
+	states map[string]cursorState
+	saves  int
 }
 
 func newMemCursorStore() *memCursorStore {
-	return &memCursorStore{states: map[string]cursorState{}, modified: map[string]time.Time{}, now: time.Now}
+	return &memCursorStore{states: map[string]cursorState{}}
 }
 
 func (m *memCursorStore) Load(id string) (cursorState, bool) {
@@ -46,39 +43,38 @@ func (m *memCursorStore) Save(id string, s cursorState) error {
 	defer m.mu.Unlock()
 	m.saves++
 	m.states[id] = s
-	m.modified[id] = m.now()
 	return nil
 }
 
-func (m *memCursorStore) Touch(id string) error {
+func (m *memCursorStore) Delete(id string) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if _, ok := m.states[id]; ok {
-		m.modified[id] = m.now()
-	}
+	delete(m.states, id)
 	return nil
 }
 
-func (m *memCursorStore) DeleteStale(keep map[string]struct{}, cutoff time.Time) (int, error) {
+func (m *memCursorStore) Outside(keep map[string]struct{}) ([]string, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	deleted := 0
+	var ids []string
 	for id := range m.states {
-		if _, kept := keep[id]; kept || !m.modified[id].Before(cutoff) {
-			continue
+		if _, ok := keep[id]; !ok {
+			ids = append(ids, id)
 		}
-		delete(m.states, id)
-		delete(m.modified, id)
-		deleted++
 	}
-	return deleted, nil
+	return ids, nil
+}
+
+func (m *memCursorStore) get(id string) cursorState {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.states[id]
 }
 
 func (m *memCursorStore) remove(id string) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	delete(m.states, id)
-	delete(m.modified, id)
 }
 
 func (m *memCursorStore) has(id string) bool {
@@ -110,69 +106,54 @@ func TestPersistentCursorStoreRoundTrip(t *testing.T) {
 	assert.Equal(t, want, got)
 }
 
-func TestPersistentCursorStoreTouchIgnoresAMissingCursor(t *testing.T) {
+func TestPersistentCursorStoreKeepsTheUnscheduledMark(t *testing.T) {
 	cfg := configmock.New(t)
 	cfg.SetInTest("run_path", t.TempDir())
 	store := newPersistentCursorStore()
-	assert.NoError(t, store.Touch("never-written"))
+
+	require.NoError(t, store.Save("ad-1", cursorState{RunID: "run-1", UnscheduledAtMs: 1700000000000}))
+	got, ok := store.Load("ad-1")
+
+	require.True(t, ok)
+	assert.Equal(t, int64(1700000000000), got.UnscheduledAtMs)
 }
 
-func backdateCursor(t *testing.T, id string, age time.Duration) {
-	t.Helper()
-	path, err := persistentcache.GetFileForKey(cursorKey(id))
+func TestPersistentCursorStoreDeleteRemovesTheFile(t *testing.T) {
+	cfg := configmock.New(t)
+	cfg.SetInTest("run_path", t.TempDir())
+	store := newPersistentCursorStore()
+	require.NoError(t, store.Save("ad-1", cursorState{RunID: "run-1"}))
+
+	require.NoError(t, store.Delete("ad-1"))
+	require.NoError(t, store.Delete("ad-1"), "deleting a missing cursor is a no-op")
+
+	path, err := persistentcache.GetFileForKey(cursorKey("ad-1"))
 	require.NoError(t, err)
-	old := time.Now().Add(-age)
-	require.NoError(t, os.Chtimes(path, old, old))
+	_, err = os.Stat(path)
+	assert.ErrorIs(t, err, os.ErrNotExist)
 }
 
-func TestPersistentCursorStoreTouchRestartsTheRetentionClock(t *testing.T) {
+func TestPersistentCursorStoreListsTheCursorsOutsideTheKeepSet(t *testing.T) {
 	cfg := configmock.New(t)
 	cfg.SetInTest("run_path", t.TempDir())
 	store := newPersistentCursorStore()
-	require.NoError(t, store.Save("ad-1", cursorState{RunID: "run-1", EndedAtMs: 1}))
-	backdateCursor(t, "ad-1", 30*24*time.Hour)
-
-	require.NoError(t, store.Touch("ad-1"))
-	deleted, err := store.DeleteStale(nil, time.Now().Add(-cursorRetention))
-
-	require.NoError(t, err)
-	assert.Zero(t, deleted)
-	_, ok := store.Load("ad-1")
-	assert.True(t, ok)
-}
-
-func TestPersistentCursorStoreDeletesOnlyStaleCursorsOutsideTheKeepSet(t *testing.T) {
-	cfg := configmock.New(t)
-	cfg.SetInTest("run_path", t.TempDir())
-	store := newPersistentCursorStore()
-	month := 30 * 24 * time.Hour
-
-	for _, id := range []string{"kept-old", "gone-old", "gone-fresh"} {
-		require.NoError(t, store.Save(id, cursorState{RunID: id, EndedAtMs: 1}))
+	for _, id := range []string{"kept", "gone"} {
+		require.NoError(t, store.Save(id, cursorState{RunID: id}))
 	}
-	require.NoError(t, persistentcache.Write(cursorKey("cleared-old"), ""))
-	backdateCursor(t, "kept-old", month)
-	backdateCursor(t, "gone-old", month)
-	backdateCursor(t, "cleared-old", month)
+	require.NoError(t, persistentcache.Write(cursorKey("cleared"), ""))
 
-	deleted, err := store.DeleteStale(map[string]struct{}{"kept-old": {}}, time.Now().Add(-cursorRetention))
+	ids, err := store.Outside(map[string]struct{}{"kept": {}})
 
 	require.NoError(t, err)
-	assert.Equal(t, 2, deleted)
-	for id, want := range map[string]bool{"kept-old": true, "gone-old": false, "gone-fresh": true, "cleared-old": false} {
-		path, err := persistentcache.GetFileForKey(cursorKey(id))
-		require.NoError(t, err)
-		_, statErr := os.Stat(path)
-		assert.Equal(t, want, statErr == nil, id)
-	}
+	assert.ElementsMatch(t, []string{"gone", "cleared"}, ids)
 }
 
-func TestPersistentCursorStoreDeleteStaleWithoutADirectory(t *testing.T) {
+func TestPersistentCursorStoreListsNothingWithoutADirectory(t *testing.T) {
 	cfg := configmock.New(t)
 	cfg.SetInTest("run_path", filepath.Join(t.TempDir(), "missing"))
-	deleted, err := newPersistentCursorStore().DeleteStale(nil, time.Now())
+	ids, err := newPersistentCursorStore().Outside(nil)
 	require.NoError(t, err)
-	assert.Zero(t, deleted)
+	assert.Empty(t, ids)
 }
 
 func TestRangeDigestIsStable(t *testing.T) {
