@@ -164,11 +164,12 @@ func (s *hardeningSuite) TearDownSuite() {
 	s.BaseSuite.TearDownSuite()
 }
 
-// eventually retries fn until it passes: the leader reconciles every 30 s, and
-// a rollout takes a few more.
+// eventually retries fn until it passes, and stops the test if it never does,
+// since every later step builds on what it waited for: the leader reconciles
+// every 30 s, and a rollout takes a few more.
 func (s *hardeningSuite) eventually(fn func(c *assert.CollectT), timeout time.Duration, msg string) {
 	s.T().Helper()
-	s.EventuallyWithT(fn, timeout, 5*time.Second, msg)
+	s.Require().EventuallyWithT(fn, timeout, 5*time.Second, msg)
 }
 
 // createNamespace creates a namespace for workloads, with the image pull
