@@ -38,6 +38,6 @@ rules:
 
 	assert.Error(t, errs.ErrorOrNil())
 	require.Len(t, policies, 1)
-	assert.NotNil(t, policies[0])
+	require.NotNil(t, policies[0])
 	assert.Equal(t, "good", policies[0].Info.Name)
 }
