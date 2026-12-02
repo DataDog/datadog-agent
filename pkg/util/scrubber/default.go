@@ -411,9 +411,18 @@ func AddDefaultReplacers(scrubber *Scrubber) {
 		additionalEndpointsYaml,
 		privateActionRunnerYaml,
 	}
+	dynamicReplacersMutex.Lock()
+	defer dynamicReplacersMutex.Unlock()
+
 	// The JSON forms of the key replacers come first, so that they mask a whole JSON value before another
 	// replacer rewrites a part of it, like the API key one adding quotes in an escaped JSON string. A key
-	// replacer and its JSON form share a hint slot, so their hints are looked for once.
+	// replacer and its JSON form share a hint slot, so their hints are looked for once. The JSON forms of the
+	// keys added by AddStrippedKeys come first too.
+	for _, replacer := range dynamicReplacers {
+		if replacer.jsonOnly {
+			scrubber.AddReplacer(SingleLine, replacer)
+		}
+	}
 	hintSlot := 0
 	for i, replacer := range singleLineReplacers {
 		if replacer.jsonKey != "" {
@@ -435,11 +444,11 @@ func AddDefaultReplacers(scrubber *Scrubber) {
 		scrubber.AddReplacer(MultiLine, replacer)
 	}
 
-	dynamicReplacersMutex.Lock()
 	for _, r := range dynamicReplacers {
-		scrubber.AddReplacer(SingleLine, r)
+		if !r.jsonOnly {
+			scrubber.AddReplacer(SingleLine, r)
+		}
 	}
-	dynamicReplacersMutex.Unlock()
 }
 
 // Yaml helpers produce replacers that work on both a yaml object (aka map[interface{}]interface{}) and on a serialized
@@ -799,9 +808,9 @@ func AddStrippedKeys(strippedKeys []string) {
 		)
 		jsonReplacer := matchJSONKey(replacer.jsonKey, replacer.Hints)
 		// We add the new replacers to the default scrubber and to the list of dynamicReplacers so any new
-		// scubber will inherit them.
+		// scubber will inherit them. The JSON replacer goes first, see AddDefaultReplacers.
 		DefaultScrubber.AddReplacer(SingleLine, replacer)
-		DefaultScrubber.AddReplacer(SingleLine, jsonReplacer)
+		DefaultScrubber.singleLineReplacers = slices.Insert(DefaultScrubber.singleLineReplacers, 0, jsonReplacer)
 		dynamicReplacersMutex.Lock()
 		dynamicReplacers = append(dynamicReplacers, replacer, jsonReplacer)
 		dynamicReplacersMutex.Unlock()

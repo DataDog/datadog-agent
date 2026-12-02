@@ -1006,6 +1006,19 @@ func TestAddStrippedKeysJSON(t *testing.T) {
 
 	newScrubber := NewWithDefaults()
 	assert.Equal(t, `{"foobar":"********"}`, newScrubber.ScrubLine(`{"foobar":"baz"}`))
+
+	// The API key rules add quotes after a comma, so the JSON rules of added keys mask the value before them
+	value := "abc," + strings.Repeat("a", 32)
+	for _, tc := range []struct {
+		name     string
+		scrubber *Scrubber
+	}{{"default scrubber", DefaultScrubber}, {"new scrubber", newScrubber}} {
+		t.Run(tc.name, func(t *testing.T) {
+			assert.Equal(t, `{"foobar":"********"}`, tc.scrubber.ScrubLine(`{"foobar":"`+value+`"}`))
+			assert.Equal(t, `{"value":"{\"foobar\":\"********\"}"}`,
+				tc.scrubber.ScrubLine(`{"value":"{\"foobar\":\"`+value+`\"}"}`))
+		})
+	}
 }
 
 func TestScrubCommandsEnv(t *testing.T) {
