@@ -15,6 +15,7 @@ import (
 	"slices"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"testing"
 	"time"
 	"unsafe"
@@ -232,7 +233,7 @@ func TestAttachmentFailure(t *testing.T) {
 	deps := newFakeTestingDependencies(t)
 	processUpdate := createTestProcessConfig()
 	deps.irGenerator.program = createTestProgram()
-	deps.attacher.err = errors.New("attachment failed")
+	deps.attacher.err = fmt.Errorf("attachment denied: %w", syscall.EPERM)
 	tombstoneFilePath := "" // don't use tombstone files
 	_ = module.NewUnstartedModule(deps.toDeps(), tombstoneFilePath)
 
@@ -248,7 +249,7 @@ func TestAttachmentFailure(t *testing.T) {
 	require.NoError(t, err)
 
 	_, err = loaded.Attach(processUpdate.ProcessID, processUpdate.Executable)
-	require.Error(t, err)
+	require.ErrorIs(t, err, syscall.EPERM)
 
 	errorCount := 0
 	for _, msg := range deps.diagUploader.messages {
@@ -266,7 +267,7 @@ func TestLoadingFailure(t *testing.T) {
 	deps := newFakeTestingDependencies(t)
 	processUpdate := createTestProcessConfig()
 	deps.irGenerator.program = createTestProgram()
-	deps.kernelLoader.err = errors.New("loading failed")
+	deps.kernelLoader.err = fmt.Errorf("loading failed: %w", syscall.EACCES)
 	tombstoneFilePath := "" // don't use tombstone files
 	_ = module.NewUnstartedModule(deps.toDeps(), tombstoneFilePath)
 
@@ -281,6 +282,7 @@ func TestLoadingFailure(t *testing.T) {
 	)
 	require.Error(t, err)
 	require.Contains(t, err.Error(), "loading failed")
+	require.ErrorIs(t, err, syscall.EACCES)
 
 	errorCount := 0
 	for _, msg := range deps.diagUploader.messages {

@@ -34,7 +34,8 @@ func init() {
   ```
 
 - **NeedsEBPF**: Function returning whether the module requires eBPF support
-  - Used to determine if module should be loaded based on system capabilities
+  - Shared eBPF setup runs before constructors; failures are fatal when an originally enabled module requires it.
+  - Auto-enabled DI is opportunistic: a shared setup failure skips DI rather than making a non-BPF module's startup fatal. Explicit DI enablement retains its eBPF requirement.
 
 ## Module Interface
 
@@ -44,7 +45,7 @@ Modules must implement the `module.Module` interface:
 type Module interface {
     Register(router *module.Router) error
     GetStats() map[string]interface{}
-    Close() error  // Optional, for cleanup
+    Close()        // Required, releases module-owned resources
 }
 ```
 
@@ -80,16 +81,15 @@ func (m *myModule) GetStats() map[string]interface{} {
 
 Use atomic operations for concurrent-safe counters.
 
-### Close() (Optional)
+### Close()
 
-Cleanup resources when module shuts down:
+Release module-owned resources when the module shuts down. The interface requires this method even when it is a no-op:
 
 ```go
-func (m *myModule) Close() error {
+func (m *myModule) Close() {
     if m.tracer != nil {
         m.tracer.Close()
     }
-    return nil
 }
 ```
 
@@ -202,8 +202,9 @@ See `network_tracer.go` for large-scale eBPF-based network monitoring
 
 ## Testing
 
-Modules are tested indirectly through their probe tests:
-- Probe tests verify eBPF functionality
+Test module startup directly with fake dependencies where possible:
+- Factory and loader tests verify prerequisite failures and startup isolation without loading eBPF.
+- Probe tests verify eBPF functionality on supported Linux/KMT targets
 - Integration tests verify end-to-end agent check communication
 - Module registration is tested via system-probe startup tests
 
@@ -222,9 +223,8 @@ Modules are tested indirectly through their probe tests:
 
 3. **Resource Cleanup**: Implement Close() for proper shutdown
    ```go
-   func (m *myModule) Close() error {
+   func (m *myModule) Close() {
        m.tracer.Close()
-       return nil
    }
    ```
 
@@ -249,7 +249,7 @@ Modules are tested indirectly through their probe tests:
 2. **Startup**: System-probe calls factory `Fn` if module is enabled
 3. **Registration**: Module's `Register()` sets up HTTP routes
 4. **Runtime**: Agent makes HTTP requests to module endpoints
-5. **Shutdown**: Module's `Close()` (if implemented) cleans up resources
+5. **Shutdown**: Module's `Close()` cleans up resources. Constructors must also clean up partial initialization before returning an error.
 
 ## Debugging
 
