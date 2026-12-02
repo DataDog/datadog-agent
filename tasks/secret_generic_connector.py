@@ -33,12 +33,13 @@ def build(
     fips_backend=FipsBackend.none,
     arch_suffix=False,
     enable_bazel=False,
-    install_path="/opt/datadog-agent",
+    install_path=None,
 ):
     """
     Build the secret-generic-connector binary.
 
-    install_path is where the Agent is installed. Linux msgo FIPS builds load OpenSSL from its embedded/lib.
+    install_path is where the Agent is installed (default: /opt/datadog-agent). Linux msgo FIPS builds load OpenSSL from
+    its embedded/lib. Bazel builds take it from INSTALL_DIR instead, as //:install_dir, a single value for the whole build.
     """
     if enable_bazel:
         if output_bin:
@@ -49,6 +50,10 @@ def build(
             )
         if race:
             raise NotImplementedError("--enable-bazel does not support --race. Use bazel build directly.")
+        if install_path:
+            raise NotImplementedError(
+                "--enable-bazel does not support --install-path: Bazel takes it from INSTALL_DIR, for the whole build"
+            )
         build_binary_with_bazel(
             "//cmd/secret-generic-connector:secret-generic-connector", bin_path=BIN_PATH, fips_backend=fips_backend
         )
@@ -83,8 +88,8 @@ def build(
     # with EMBEDDED_LIB_DIRS. Only omnibus FIPS builds need this here: drop it, with install_path, once they build the
     # connector with Bazel.
     target_os = env.get("GOOS") or os.getenv("GOOS") or platform.system().lower()
-    if fips_backend == FipsBackend.msgo and target_os == "linux" and install_path:
-        ldflags += f" -r {msgo_embedded_lib_rpath(install_path)}"
+    if fips_backend == FipsBackend.msgo and target_os == "linux":
+        ldflags += f" -r {msgo_embedded_lib_rpath(install_path or '/opt/datadog-agent')}"
 
     # gcflags: -l disables inlining to reduce binary size.
     # get_build_flags() only sets gcflags for DELVE/NO_GO_OPT, and both already disable inlining,
