@@ -65,7 +65,9 @@ type localAPIImpl struct {
 
 // Start starts the LocalAPI.
 func (l *localAPIImpl) Start(_ context.Context) error {
-	l.server.Handler = l.handler()
+	if l.server.Handler == nil {
+		l.server.Handler = l.handler()
+	}
 	go func() {
 		err := l.server.Serve(l.listener)
 		if err != nil {
