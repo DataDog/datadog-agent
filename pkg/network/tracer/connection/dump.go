@@ -79,6 +79,15 @@ func dumpMapsHandler(w io.Writer, _ *manager.Manager, mapName string, currentMap
 			spew.Fdump(w, key, value)
 		}
 
+	case probes.TCPStatsFallbackMap: // maps/tcp_stats_fallback (BPF_MAP_TYPE_HASH), key ConnTuple, value TCPStats
+		io.WriteString(w, "Map: '"+mapName+"', key: 'ConnTuple', value: 'TCPStats'\n")
+		iter := currentMap.Iterate()
+		var key ddebpf.ConnTuple
+		var value ddebpf.TCPStats
+		for iter.Next(unsafe.Pointer(&key), unsafe.Pointer(&value)) {
+			spew.Fdump(w, key, value)
+		}
+
 	case probes.TCPOngoingConnectPid: // maps/tcp_ongoing_connect_pid (BPF_MAP_TYPE_HASH), key SkpConnTuple, value u64
 		io.WriteString(w, "Map: '"+mapName+"', key: 'SkpConnTuple', value: 'C.u64'\n")
 		io.WriteString(w, "This map is used to store the PID of the process that initiated the connection\n")

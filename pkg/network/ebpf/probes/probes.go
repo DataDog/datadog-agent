@@ -211,6 +211,11 @@ const (
 	// TCPNoPIDStatsMap is the map storing the zero-PID keyed TCP counters: retransmits and
 	// RTO/recovery/zero-window-probe event stats
 	TCPNoPIDStatsMap BPFMapName = "tcp_nopid_stats"
+	// TCPStatsFallbackMap is the map storing the TCP stats of connections that have no conn_stats entry
+	// because conn_stats was full
+	TCPStatsFallbackMap BPFMapName = "tcp_stats_fallback"
+	// TCPStatsFallbackLenMap is the single-entry array counting tcp_stats_fallback's entries
+	TCPStatsFallbackLenMap BPFMapName = "tcp_stats_fallback_len"
 	// TCPOngoingConnectPid is the map storing ongoing TCP connection PIDs by (socket + tuple)
 	TCPOngoingConnectPid BPFMapName = "tcp_ongoing_connect_pid"
 	// ConnCloseEventMap is the map storing connection close events

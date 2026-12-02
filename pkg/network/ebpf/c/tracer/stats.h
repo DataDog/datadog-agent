@@ -80,8 +80,66 @@ static __always_inline void merge_tls_info(tls_info_t *this, tls_info_t *that) {
     this->offered_versions |= that->offered_versions;
 }
 
+static __always_inline __s64 *tcp_stats_fallback_len_ptr() {
+    __u32 zero = 0;
+    return bpf_map_lookup_elem(&tcp_stats_fallback_len, &zero);
+}
+
+// tcp_stats_fallback_in_use returns whether tcp_stats_fallback holds any entry.
+static __always_inline bool tcp_stats_fallback_in_use() {
+    __s64 *len = tcp_stats_fallback_len_ptr();
+    return len && *len > 0;
+}
+
+// get_or_create_tcp_stats_fallback returns t's tcp_stats_fallback entry, inserting a zeroed one if missing.
+// Call it only for a TCP connection whose conn_stats entry couldn't be created.
+static __always_inline tcp_stats_t *get_or_create_tcp_stats_fallback(conn_tuple_t *t) {
+    tcp_stats_t *ts = bpf_map_lookup_elem(&tcp_stats_fallback, t);
+    if (ts) {
+        return ts;
+    }
+    tcp_stats_t empty = {};
+    bpf_memset(&empty, 0, sizeof(tcp_stats_t));
+    if (bpf_map_update_with_telemetry(tcp_stats_fallback, t, &empty, BPF_NOEXIST, -EEXIST) == 0) {
+        __s64 *len = tcp_stats_fallback_len_ptr();
+        if (len) {
+            __sync_fetch_and_add(len, 1);
+        }
+    }
+    return bpf_map_lookup_elem(&tcp_stats_fallback, t);
+}
+
+// take_tcp_stats_fallback copies t's tcp_stats_fallback entry into out (if out is set) and deletes the entry.
+// It returns true if the entry existed and this call deleted it.
+static __always_inline bool take_tcp_stats_fallback(conn_tuple_t *t, tcp_stats_t *out) {
+    tcp_stats_t *ts = bpf_map_lookup_elem(&tcp_stats_fallback, t);
+    if (!ts) {
+        return false;
+    }
+    if (out) {
+        *out = *ts;
+    }
+    if (bpf_map_delete_elem(&tcp_stats_fallback, t) != 0) {
+        return false;
+    }
+    __s64 *len = tcp_stats_fallback_len_ptr();
+    if (len) {
+        __sync_fetch_and_add(len, -1);
+    }
+    return true;
+}
+
+// adopt_tcp_stats_fallback moves t's tcp_stats_fallback entry, if any, into the TCP half of e, a conn_stats
+// entry just created for t. A connection keeps a fallback entry only while it has no conn_stats entry.
+static __always_inline void adopt_tcp_stats_fallback(conn_tuple_t *t, conn_stats_entry_t *e) {
+    if (tcp_stats_fallback_in_use()) {
+        take_tcp_stats_fallback(t, &e->tcp_stats);
+    }
+}
+
 // get_conn_stats returns the conn_stats entry for t, creating it if missing, with its conn_stats half set up.
-static __always_inline conn_stats_entry_t *get_conn_stats(conn_tuple_t *t, struct sock *sk) {
+// Set tcp for a TCP connection, so that a created entry adopts the connection's tcp_stats_fallback entry.
+static __always_inline conn_stats_entry_t *get_conn_stats(conn_tuple_t *t, struct sock *sk, const bool tcp) {
     conn_stats_entry_t *e = bpf_map_lookup_elem(&conn_stats, t);
     if (!e) {
         // initialize-if-no-exist the connection stat, and load it
@@ -96,6 +154,9 @@ static __always_inline conn_stats_entry_t *get_conn_stats(conn_tuple_t *t, struc
         e = bpf_map_lookup_elem(&conn_stats, t);
         if (!e) {
             return NULL;
+        }
+        if (tcp) {
+            adopt_tcp_stats_fallback(t, e);
         }
     }
     barrier_var(e);
@@ -263,7 +324,7 @@ static __always_inline void update_conn_stats_entry(conn_tuple_t *t, conn_stats_
 // update_conn_stats updates the connection metadata of t's conn_stats entry, creating the entry if needed
 static __always_inline void update_conn_stats(conn_tuple_t *t, size_t sent_bytes, size_t recv_bytes, u64 ts, conn_direction_t dir,
     __u32 packets_out, __u32 packets_in, packet_count_increment_t segs_type, struct sock *sk) {
-    conn_stats_entry_t *e = get_conn_stats(t, sk);
+    conn_stats_entry_t *e = get_conn_stats(t, sk, false);
     if (!e) {
         return;
     }
@@ -275,6 +336,7 @@ static __always_inline void update_conn_stats(conn_tuple_t *t, size_t sent_bytes
 
 // get_or_create_tcp_stats returns the TCP stats of t's conn_stats entry, for a TCP-only path. If the entry is
 // missing it inserts a zeroed one, whose conn_stats half stays unset (duration 0) until get_conn_stats sets it up.
+// If conn_stats is full, it returns t's tcp_stats_fallback entry instead.
 // The entry exists on nearly every call, so look it up first: a BPF_NOEXIST update on an existing key
 // takes the bucket lock only to return -EEXIST.
 static __always_inline tcp_stats_t *get_or_create_tcp_stats(conn_tuple_t *t) {
@@ -291,8 +353,9 @@ static __always_inline tcp_stats_t *get_or_create_tcp_stats(conn_tuple_t *t) {
     bpf_map_update_with_telemetry(conn_stats, t, &empty, BPF_NOEXIST, -EEXIST);
     e = bpf_map_lookup_elem(&conn_stats, t);
     if (!e) {
-        return NULL;
+        return get_or_create_tcp_stats_fallback(t);
     }
+    adopt_tcp_stats_fallback(t, e);
     return &e->tcp_stats;
 }
 
@@ -501,8 +564,8 @@ static __always_inline void handle_tcp_send_probe0(struct sock *sk) {
     }
 }
 
-// update_tcp_stats_from_sock updates the TCP stats in e from the socket, reading it with probe reads.
-static __always_inline void update_tcp_stats_from_sock(conn_stats_entry_t *e, struct sock* sk, u8 state) {
+// update_tcp_stats_from_sock updates the TCP stats in ts from the socket, reading it with probe reads.
+static __always_inline void update_tcp_stats_from_sock(tcp_stats_t *ts, struct sock* sk, u8 state) {
     u32 rtt = 0, rtt_var = 0;
 #ifdef COMPILE_PREBUILT
     bpf_probe_read_kernel(&rtt, sizeof(rtt), (char*)sk + offset_rtt());
@@ -519,19 +582,29 @@ static __always_inline void update_tcp_stats_from_sock(conn_stats_entry_t *e, st
     if (state > 0) {
         stats.state_transitions = (1 << state);
     }
-    update_tcp_stats_entry(&e->tcp_stats, stats);
-    handle_congestion_stats(&e->tcp_stats, sk);
+    update_tcp_stats_entry(ts, stats);
+    handle_congestion_stats(ts, sk);
+}
+
+// get_tcp_stats_dest returns where t's TCP stats go: the TCP half of e, its conn_stats entry, or, if conn_stats
+// was full (e is NULL), its tcp_stats_fallback entry.
+static __always_inline tcp_stats_t *get_tcp_stats_dest(conn_tuple_t *t, conn_stats_entry_t *e) {
+    if (e) {
+        return &e->tcp_stats;
+    }
+    return get_or_create_tcp_stats_fallback(t);
 }
 
 // handle_tcp_stats updates the TCP stats of t's conn_stats entry from the socket, creating the entry if needed, and
 // returns the entry (NULL if it couldn't be created) for handle_tcp_message.
 static __always_inline conn_stats_entry_t *handle_tcp_stats(conn_tuple_t* t, struct sock* sk, u8 state) {
-    conn_stats_entry_t *e = get_conn_stats(t, sk);
-    if (!e) {
+    conn_stats_entry_t *e = get_conn_stats(t, sk, true);
+    barrier_var(e);
+    tcp_stats_t *ts = get_tcp_stats_dest(t, e);
+    if (!ts) {
         return NULL;
     }
-    barrier_var(e);
-    update_tcp_stats_from_sock(e, sk, state);
+    update_tcp_stats_from_sock(ts, sk, state);
     return e;
 }
 
@@ -616,13 +689,14 @@ static __always_inline void handle_congestion_stats_btf(tcp_stats_t *val, struct
 }
 
 static __always_inline conn_stats_entry_t *handle_tcp_stats_btf(conn_tuple_t *t, struct sock *sk, struct tcp_sock *tp, u8 state) {
-    conn_stats_entry_t *e = get_conn_stats(t, sk);
-    if (!e) {
+    conn_stats_entry_t *e = get_conn_stats(t, sk, true);
+    barrier_var(e);
+    tcp_stats_t *ts = get_tcp_stats_dest(t, e);
+    if (!ts) {
         return NULL;
     }
-    barrier_var(e);
     if (!tp) {
-        update_tcp_stats_from_sock(e, sk, state);
+        update_tcp_stats_from_sock(ts, sk, state);
         return e;
     }
 
@@ -633,8 +707,8 @@ static __always_inline conn_stats_entry_t *handle_tcp_stats_btf(conn_tuple_t *t,
     if (state > 0) {
         stats.state_transitions = (1 << state);
     }
-    update_tcp_stats_entry(&e->tcp_stats, stats);
-    handle_congestion_stats_btf(&e->tcp_stats, tp);
+    update_tcp_stats_entry(ts, stats);
+    handle_congestion_stats_btf(ts, tp);
     return e;
 }
 

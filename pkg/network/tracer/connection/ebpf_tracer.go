@@ -309,6 +309,10 @@ func newEbpfTracer(config *config.Config, _ telemetryComponent.Component, opts o
 
 	if err != nil {
 		mgrOptions.MapSpecEditors[probes.ConnMap] = manager.MapSpecEditor{MaxEntries: config.MaxTrackedConnections, EditorFlag: manager.EditMaxEntries}
+		// tcp_stats_fallback holds the TCP connections conn_stats has no room for, so tcp_close can still report
+		// them. When conn_stats is full, nearly every live TCP connection that isn't in it can need an entry, so a
+		// smaller map would lose closed connections at high connection rates.
+		mgrOptions.MapSpecEditors[probes.TCPStatsFallbackMap] = manager.MapSpecEditor{MaxEntries: config.MaxTrackedConnections, EditorFlag: manager.EditMaxEntries}
 		// tcp_nopid_stats holds both retransmit and event counters. Every RTO and fast recovery also retransmits
 		// on the same key, so the two key sets overlap almost entirely; only zero-window-probe-only sockets (never
 		// on prebuilt, which has no event hooks) add keys. The 1/8 margin keeps those from crowding out

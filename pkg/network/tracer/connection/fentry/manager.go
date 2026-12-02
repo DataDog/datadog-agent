@@ -18,6 +18,8 @@ import (
 func initManager(mgr *ddebpf.Manager) {
 	mgr.Maps = []*manager.Map{
 		{Name: probes.ConnMap},
+		{Name: probes.TCPStatsFallbackMap},
+		{Name: probes.TCPStatsFallbackLenMap},
 		{Name: probes.TCPNoPIDStatsMap},
 		{Name: probes.TCPOngoingConnectPid},
 		{Name: "udp_recv_sock"},

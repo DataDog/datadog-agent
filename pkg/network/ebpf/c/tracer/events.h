@@ -116,6 +116,14 @@ static __always_inline int cleanup_conn(void *ctx, conn_tuple_t *tup, struct soc
         conn.tcp_stats = cse->tcp_stats;
     }
 
+    // A TCP connection with no conn_stats entry (conn_stats was full) may have its TCP stats in
+    // tcp_stats_fallback: report it with those and zeroed conn_stats. One that has a conn_stats entry can still
+    // have a fallback entry left by a race with the adoption in get_conn_stats; delete it.
+    if (is_tcp && tcp_stats_fallback_in_use()) {
+        bool taken = take_tcp_stats_fallback(&conn.tup, flushable ? NULL : &conn.tcp_stats);
+        flushable = flushable || taken;
+    }
+
     if (is_udp && !flushable) {
         increment_telemetry_count(udp_dropped_conns);
         return -1;

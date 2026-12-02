@@ -5345,6 +5345,106 @@ func (s *TracerSuite) TestTCPEventStatsSyncOnClose() {
 		"tcp_nopid_stats entry still present after close")
 }
 
+// TestTCPCloseReportedWhenConnStatsFull checks that a TCP connection that gets no conn_stats entry, because
+// conn_stats is full, is still reported at close with its TCP stats, which tcp_stats_fallback holds meanwhile.
+func (s *TracerSuite) TestTCPCloseReportedWhenConnStatsFull() {
+	t := s.T()
+	cfg := testConfig()
+	cfg.MaxTrackedConnections = 256
+	tr := setupTracer(t, cfg)
+	switch tr.ebpfTracer.Type() {
+	case connection.TracerTypeSK, connection.TracerTypeEbpfless:
+		t.Skipf("tracer type %v has no conn_stats map", tr.ebpfTracer.Type())
+	}
+	connMap, err := tr.ebpfTracer.GetMap(probes.ConnMap)
+	require.NoError(t, err)
+	fallback, err := tr.ebpfTracer.GetMap(probes.TCPStatsFallbackMap)
+	require.NoError(t, err)
+
+	server := tracertestutil.NewTCPServer(func(c net.Conn) {
+		io.Copy(io.Discard, c) //nolint:errcheck
+		c.Close()
+	})
+	t.Cleanup(server.Shutdown)
+	require.NoError(t, server.Run())
+
+	// Fill conn_stats with placeholder entries. Their zero duration marks them TCP-only, so they aren't listed
+	// as connections. Their source address is in TEST-NET-1 (192.0.2.0/24), so no real connection matches.
+	var placeholders []netebpf.ConnTuple
+	t.Cleanup(func() {
+		for i := range placeholders {
+			connMap.Delete(&placeholders[i]) //nolint:errcheck
+		}
+	})
+	fill := func() {
+		var empty netebpf.ConnStatsEntry
+		for i := 0; i <= int(cfg.MaxTrackedConnections); i++ {
+			key := netebpf.ConnTuple{Saddr_l: 0x000200c0, Sport: uint16(len(placeholders) + 1), Dport: 9}
+			if err := connMap.Update(&key, &empty, ebpf.UpdateNoExist); err != nil {
+				require.ErrorIs(t, err, unix.E2BIG, "unexpected error filling conn_stats")
+				return
+			}
+			placeholders = append(placeholders, key)
+		}
+		require.Fail(t, "conn_stats did not fill up")
+	}
+	fill()
+	// Top up just before dialing, in case another connection closed in the meantime.
+	fill()
+
+	c, err := server.Dial()
+	require.NoError(t, err)
+	t.Cleanup(func() { c.Close() })
+	_, err = c.Write([]byte("ping"))
+	require.NoError(t, err)
+
+	localPort := uint16(c.LocalAddr().(*net.TCPAddr).Port)
+	remotePort := uint16(c.RemoteAddr().(*net.TCPAddr).Port)
+	findKey := func(m *ebpf.Map, value any) (netebpf.ConnTuple, bool) {
+		var key netebpf.ConnTuple
+		iter := m.Iterate()
+		for iter.Next(&key, value) {
+			if key.Sport == localPort && key.Dport == remotePort {
+				return key, true
+			}
+		}
+		return netebpf.ConnTuple{}, false
+	}
+
+	// The client's TCP stats must be in tcp_stats_fallback, and it must have no conn_stats entry.
+	var fbKey netebpf.ConnTuple
+	require.EventuallyWithT(t, func(ct *assert.CollectT) {
+		var ts netebpf.TCPStats
+		var ok bool
+		fbKey, ok = findKey(fallback, &ts)
+		if !assert.True(ct, ok, "client connection not in tcp_stats_fallback") {
+			return
+		}
+		assert.NotZero(ct, ts.Rtt, "tcp_stats_fallback entry has no RTT")
+	}, 5*time.Second, 100*time.Millisecond)
+	var entry netebpf.ConnStatsEntry
+	_, inConnStats := findKey(connMap, &entry)
+	require.False(t, inConnStats, "client connection got a conn_stats entry although conn_stats was full")
+
+	localAddr, remoteAddr := c.LocalAddr(), c.RemoteAddr()
+	require.NoError(t, c.Close())
+
+	var closedConn *network.ConnectionStats
+	require.Eventually(t, func() bool {
+		conns, cleanup := getConnections(t, tr)
+		defer cleanup()
+		closedConn = network.FirstConnection(conns, network.ByTuple(localAddr, remoteAddr), func(c network.ConnectionStats) bool {
+			return c.IsClosed
+		})
+		return closedConn != nil
+	}, 5*time.Second, 100*time.Millisecond, "closed connection not reported")
+	assert.NotZero(t, closedConn.RTT, "closed connection lost its RTT")
+	assert.Equal(t, uint16(1), closedConn.Monotonic.TCPEstablished, "closed connection lost its established state transition")
+
+	var ts netebpf.TCPStats
+	require.ErrorIs(t, fallback.Lookup(&fbKey, &ts), ebpf.ErrKeyNotExist, "tcp_stats_fallback entry still present after close")
+}
+
 // TestConnStatsTCPOnlyEntry covers a conn_stats entry that holds TCP stats but no
 // connection stats yet (zero duration), as a failed connect records before any
 // send/recv. Such an entry must not be listed as an active connection, and the
