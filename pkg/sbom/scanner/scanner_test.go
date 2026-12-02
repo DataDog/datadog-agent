@@ -43,12 +43,11 @@ import (
 	"go.uber.org/fx"
 )
 
-// TestMain makes the done channel of the Agent's main context, which
-// workloadmeta stores share, outside every synctest bubble.
-// receiveScanResult returns the next scan result. In a synctest bubble, a result
-// that never comes fails the test once the virtual-time deadline is reached
-// (the fake clock moves past the whole backoff schedule while the scanner is
-// idle), instead of deadlocking the bubble.
+// receiveScanResult returns the next scan result, waiting for the scanner to
+// publish it on the bubble's fake clock (its retries are delayed by a backoff).
+// A result that never comes fails the test at the virtual-time deadline: the
+// timers of the scanner's work queue keep the fake clock moving, so a bare
+// receive would block forever instead of failing.
 func receiveScanResult(t *testing.T, resultCh <-chan sbom.ScanResult, what string) sbom.ScanResult {
 	t.Helper()
 	select {
@@ -60,6 +59,8 @@ func receiveScanResult(t *testing.T, resultCh <-chan sbom.ScanResult, what strin
 	}
 }
 
+// TestMain makes the done channel of the Agent's main context, which
+// workloadmeta stores share, outside every synctest bubble.
 func TestMain(m *testing.M) {
 	ctx, _ := common.GetMainCtxCancel()
 	ctx.Done()
