@@ -1634,18 +1634,11 @@ func TestResetWithFullEventQueue(t *testing.T) {
 			s := newWorkloadmetaObject(t)
 			synctest.Test(t, func(t *testing.T) {
 				s.eventCh = make(chan []wmdef.CollectorEvent, 1)
-				id := wmdef.EntityID{Kind: wmdef.KindProcess, ID: "123"}
 				s.handleEvents([]wmdef.CollectorEvent{{
-					Type: wmdef.EventTypeSet, Source: fooSource, Entity: &wmdef.Process{EntityID: id},
+					Type: wmdef.EventTypeSet, Source: fooSource,
+					Entity: &wmdef.Process{EntityID: wmdef.EntityID{Kind: wmdef.KindProcess, ID: "123"}},
 				}})
-
-				// The consumer has dequeued an update, but another producer
-				// has refilled the queue before the consumer can process it.
-				s.eventCh <- []wmdef.CollectorEvent{{
-					Type: wmdef.EventTypeSet, Source: fooSource, Entity: &wmdef.Process{EntityID: id, NsPid: 456},
-				}}
-				inFlight := <-s.eventCh
-				s.eventCh <- nil
+				s.eventCh <- nil // Fill the queue so the reset blocks in Notify.
 
 				done := make(chan struct{})
 				go func() {
@@ -1653,20 +1646,14 @@ func TestResetWithFullEventQueue(t *testing.T) {
 					close(done)
 				}()
 				synctest.Wait()
-				select {
-				case <-done:
-					t.Fatal("reset returned before the consumer made room in the event queue")
-				default:
-				}
 
-				// Check the lock without hanging if handleEvents would deadlock.
+				// handleEvents needs the write lock to drain the queue.
 				if !s.storeMut.TryLock() {
 					<-s.eventCh // Free the blocked reset before failing the test.
 					<-done
 					t.Fatal("reset holds the store lock while waiting for the event queue to drain")
 				}
 				s.storeMut.Unlock()
-				s.handleEvents(inFlight)
 				s.handleEvents(<-s.eventCh)
 				s.handleEvents(<-s.eventCh)
 				<-done

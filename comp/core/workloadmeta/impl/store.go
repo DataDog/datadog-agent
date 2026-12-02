@@ -609,10 +609,11 @@ func (w *workloadmeta) Notify(events []wmdef.CollectorEvent) {
 
 // ResetProcesses implements Store#ResetProcesses
 func (w *workloadmeta) ResetProcesses(newProcesses []wmdef.Entity, source wmdef.Source) {
+	w.storeMut.RLock()
+
 	var events []wmdef.CollectorEvent
 	newProcessEntities := classifyByKindAndID(newProcesses)[wmdef.KindProcess]
 
-	w.storeMut.RLock()
 	processStore := w.store[wmdef.KindProcess]
 	// Remove outdated stored processes
 	for ID, storedProcess := range processStore {
@@ -624,7 +625,6 @@ func (w *workloadmeta) ResetProcesses(newProcesses []wmdef.Entity, source wmdef.
 			})
 		}
 	}
-	w.storeMut.RUnlock()
 
 	// Add new processes
 	for _, newP := range newProcesses {
@@ -635,11 +635,14 @@ func (w *workloadmeta) ResetProcesses(newProcesses []wmdef.Entity, source wmdef.
 		})
 	}
 
+	w.storeMut.RUnlock()
 	w.Notify(events)
 }
 
 // Reset implements Store#Reset
 func (w *workloadmeta) Reset(newEntities []wmdef.Entity, source wmdef.Source) {
+	w.storeMut.RLock()
+
 	var events []wmdef.CollectorEvent
 
 	// Create a "set" event for each entity that need to be in the store.
@@ -655,7 +658,6 @@ func (w *workloadmeta) Reset(newEntities []wmdef.Entity, source wmdef.Source) {
 
 	// Create an "unset" event for each entity that needs to be deleted
 	newEntitiesByKindAndID := classifyByKindAndID(newEntities)
-	w.storeMut.RLock()
 	for kind, storedEntitiesOfKind := range w.store {
 		initialEntitiesOfKind, found := newEntitiesByKindAndID[kind]
 		if !found {

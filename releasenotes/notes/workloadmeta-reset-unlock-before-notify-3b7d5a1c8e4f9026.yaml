@@ -1,6 +1,6 @@
 ---
 fixes:
   - |
-    Release the Workloadmeta store read lock before enqueueing events in
-    ``Reset`` and ``ResetProcesses``, preventing a lock-ordering deadlock
-    with the event consumer when the internal event channel is full.
+    Fix a deadlock that could stop Workloadmeta from processing updates when a
+    remote Workloadmeta or remote process collector resync happened while the
+    store's event queue was full.
