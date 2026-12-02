@@ -56,12 +56,10 @@ exporters:
     sending_queue:
       batch:
         flush_timeout: 200000000
-        max_size: 0
         min_size: 8192
         partition:
           cache_size: 10000
           idle_timeout: 90000000000
-          metadata_keys:
         sizer: {}
       num_consumers: 10
       queue_size: 1000
