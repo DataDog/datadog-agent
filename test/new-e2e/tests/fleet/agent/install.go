@@ -27,6 +27,21 @@ const (
 	windowsInstallerLatestURL = "https://s3.amazonaws.com/dd-agent/datadog-installer-x86_64.exe"
 )
 
+var transientInstallScriptErrorMarkers = []string{
+	"Hash Sum mismatch",
+	"Connection reset by peer",
+	"Failed to download one or more APT GPG keys",
+	"Could not resolve host",
+	"Temporary failure resolving",
+	"curl: (6)",
+	"curl: (7)",
+	"curl: (28)",
+	"curl: (35)",
+	"curl: (56)",
+}
+
+var installScriptRetryDelays = []time.Duration{10 * time.Second, 30 * time.Second}
+
 // InstallOption is an optional function parameter type for InstallParams options
 type InstallOption func(*installParams)
 
@@ -156,7 +171,7 @@ func (a *Agent) NativePackageVersion() (string, error) {
 	case e2eos.WindowsFamily:
 		return a.PackageVersion()
 	case e2eos.LinuxFamily:
-		debian := a.host.RemoteHost.OSFlavor == e2eos.Debian || a.host.RemoteHost.OSFlavor == e2eos.Ubuntu
+		debian := a.isDebianFamily()
 		command := `rpm -q --qf '%{VERSION}-%{RELEASE}' datadog-agent`
 		if debian {
 			command = `dpkg-query -W -f='${Version}' datadog-agent`
@@ -169,6 +184,10 @@ func (a *Agent) NativePackageVersion() (string, error) {
 	default:
 		return "", fmt.Errorf("unsupported OS family: %v", a.host.RemoteHost.OSFamily)
 	}
+}
+
+func (a *Agent) isDebianFamily() bool {
+	return a.host.RemoteHost.OSFlavor == e2eos.Debian || a.host.RemoteHost.OSFlavor == e2eos.Ubuntu
 }
 
 func normalizeNativePackageVersion(version string, debian bool) string {
@@ -239,8 +258,38 @@ func (a *Agent) installLinuxInstallScript(params *installParams) error {
 	for name, value := range params.pinnedStableEnvironment() {
 		env[name] = value
 	}
-	_, err = a.host.RemoteHost.Execute(fmt.Sprintf(`bash -c "$(curl -L %s)"`, linuxInstallScriptURL), client.WithEnvVariables(env))
-	return err
+	installCommand := fmt.Sprintf(`bash -c "$(curl -L %s)"`, linuxInstallScriptURL)
+	for attempt := 0; ; attempt++ {
+		_, err = a.host.RemoteHost.Execute(installCommand, client.WithEnvVariables(env))
+		if err == nil || attempt == len(installScriptRetryDelays) {
+			return err
+		}
+		marker, transient := transientInstallScriptErrorMarker(err)
+		if !transient {
+			return err
+		}
+		delay := installScriptRetryDelays[attempt]
+		a.t().Logf("install script attempt %d/%d failed with transient error %q, retrying in %s", attempt+1, len(installScriptRetryDelays)+1, marker, delay)
+		time.Sleep(delay)
+		if a.isDebianFamily() {
+			if _, cleanErr := a.host.RemoteHost.Execute("sudo rm -rf /var/lib/apt/lists/* && sudo apt-get clean"); cleanErr != nil {
+				a.t().Logf("clearing apt lists before retrying the install script failed: %v", cleanErr)
+			}
+		}
+	}
+}
+
+func transientInstallScriptErrorMarker(err error) (string, bool) {
+	if err == nil {
+		return "", false
+	}
+	message := err.Error()
+	for _, marker := range transientInstallScriptErrorMarkers {
+		if strings.Contains(message, marker) {
+			return marker, true
+		}
+	}
+	return "", false
 }
 
 func (a *Agent) installWindowsInstallExe(params *installParams) error {

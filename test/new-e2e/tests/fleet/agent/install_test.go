@@ -6,6 +6,7 @@
 package agent
 
 import (
+	"errors"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -69,6 +70,55 @@ func TestNormalizeNativePackageVersion(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			require.Equal(t, tc.want, normalizeNativePackageVersion(tc.version, tc.debian))
+		})
+	}
+}
+
+func TestTransientInstallScriptErrorMarker(t *testing.T) {
+	for _, tc := range []struct {
+		name          string
+		err           error
+		wantMarker    string
+		wantTransient bool
+	}{
+		{name: "nil error", err: nil},
+		{
+			name:          "apt hash sum mismatch",
+			err:           errors.New("E: Failed to fetch https://apt.datad0g.com/dists/beta/7/binary-amd64/Packages.gz  File has unexpected size (123 != 456). Mirror sync in progress? [IP: 1.2.3.4 443]\n   Hashes of expected file:\nE: Hash Sum mismatch"),
+			wantMarker:    "Hash Sum mismatch",
+			wantTransient: true,
+		},
+		{
+			name:          "gpg key download connection reset",
+			err:           errors.New("curl: (35) Send failure: Connection reset by peer\nError: Failed to download one or more APT GPG keys"),
+			wantMarker:    "Connection reset by peer",
+			wantTransient: true,
+		},
+		{
+			name:          "curl dns failure",
+			err:           errors.New("curl: (6) Could not resolve host: keys.datadoghq.com"),
+			wantMarker:    "Could not resolve host",
+			wantTransient: true,
+		},
+		{
+			name:          "curl timeout",
+			err:           errors.New("curl: (28) Operation timed out after 30000 milliseconds"),
+			wantMarker:    "curl: (28)",
+			wantTransient: true,
+		},
+		{
+			name: "package not found",
+			err:  errors.New("E: Version '1:7.99.0-1' for 'datadog-agent' was not found"),
+		},
+		{
+			name: "curl http error is not transient",
+			err:  errors.New("curl: (22) The requested URL returned error: 404"),
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			marker, transient := transientInstallScriptErrorMarker(tc.err)
+			require.Equal(t, tc.wantTransient, transient)
+			require.Equal(t, tc.wantMarker, marker)
 		})
 	}
 }
