@@ -94,12 +94,17 @@ func (s *dogtelCoexistTestSuite) TestDogtelLeavesHostAliasesToCoreAgent() {
 	// still reach fakeintake shortly after.
 	since := detected.Add(30 * time.Second)
 	// Wait for two more sending intervals (1 minute in dogtel-standalone.yml),
-	// which would bring host aliases if the otel-agent sent them. That time can
-	// be long past, e.g. when the test is retried on the same infrastructure.
-	until := since.Add(2 * time.Minute)
+	// which would bring host aliases if the otel-agent sent them, from now at
+	// the earliest: when the test is retried on the same infrastructure, the
+	// detection can be long past, and fakeintake reset since.
+	start := since
+	if now := time.Now(); now.After(start) {
+		start = now
+	}
+	until := start.Add(2 * time.Minute)
 	require.EventuallyWithT(s.T(), func(c *assert.CollectT) {
 		assert.True(c, time.Now().After(until), "waiting until %s for the otel-agent to have had two chances to send host aliases", until.Format(time.RFC3339))
-	}, max(time.Until(until), 0)+time.Minute, 15*time.Second)
+	}, time.Until(until)+time.Minute, 15*time.Second)
 
 	logs, err := containerLogs(s, otelAgentPod, "otel-agent")
 	require.NoError(s.T(), err)
