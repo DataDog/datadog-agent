@@ -27,6 +27,7 @@ class PullRequest:
     head_ref: str
     url: str
     state: str = "OPEN"
+    base_ref: str = "main"
 
     @property
     def slug(self) -> str:
@@ -64,7 +65,7 @@ def resolve_pull_request(reference: str | None = None, repo: str | None = None) 
         args.append(str(number))
     if repo:
         args += ["--repo", repo]
-    args += ["--json", "number,headRefOid,headRefName,url,state"]
+    args += ["--json", "number,headRefOid,headRefName,baseRefName,url,state"]
     try:
         data = json.loads(_gh(args))
     except PullRequestError as e:
@@ -82,6 +83,7 @@ def resolve_pull_request(reference: str | None = None, repo: str | None = None) 
         head_ref=data["headRefName"],
         url=data["url"],
         state=data.get("state", "OPEN"),
+        base_ref=data.get("baseRefName") or "main",
     )
 
 
