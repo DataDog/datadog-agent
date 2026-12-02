@@ -734,21 +734,28 @@ static __always_inline bool handle_tcp_failure_btf(struct sock *sk, conn_tuple_t
 // later tcp_close knows the failure was reported. tcp_done writes the mark before its
 // delete, and removes it again if it loses, so a tcp_close whose delete fails always
 // sees the mark of a tcp_done that won. A mark tcp_close never consumes (e.g. when it
-// can't read the tuple after tcp_done) ages out with the userspace TTL.
+// can't read the tuple after tcp_done) ages out with the userspace TTL. Prebuilt doesn't
+// track failed connections, so it can't report one twice, and leaves no mark: its
+// tcp_close usually can't read the tuple after tcp_done, which would leave the mark
+// until the TTL.
 #define TCP_ONGOING_CONNECT_DONE_PID ((__u32)-1)
 
 // claim_tcp_ongoing_connect_for_done deletes the connection's entry for tcp_done. It
 // returns false when a concurrent tcp_close or tcp_disconnect deleted it first: that
 // one reports the failure.
 __maybe_unused static __always_inline bool claim_tcp_ongoing_connect_for_done(skp_conn_tuple_t *skp_conn) {
+#ifndef COMPILE_PREBUILT
     skp_conn_tuple_t done_key = *skp_conn;
     done_key.tup.pid = TCP_ONGOING_CONNECT_DONE_PID;
     pid_ts_t done = {.pid_tgid = 0, .timestamp = bpf_ktime_get_ns()};
     bpf_map_update_with_telemetry(tcp_ongoing_connect_pid, &done_key, &done, BPF_ANY);
+#endif
     if (bpf_map_delete_elem(&tcp_ongoing_connect_pid, skp_conn) == 0) {
         return true;
     }
+#ifndef COMPILE_PREBUILT
     bpf_map_delete_elem(&tcp_ongoing_connect_pid, &done_key);
+#endif
     return false;
 }
 
@@ -764,11 +771,13 @@ __maybe_unused static __always_inline tcp_ongoing_connect_state_t remove_tcp_ong
     if (bpf_map_delete_elem(&tcp_ongoing_connect_pid, skp_conn) == 0) {
         return TCP_ONGOING_CONNECT_REMOVED;
     }
+#ifndef COMPILE_PREBUILT
     skp_conn_tuple_t done_key = *skp_conn;
     done_key.tup.pid = TCP_ONGOING_CONNECT_DONE_PID;
     if (bpf_map_delete_elem(&tcp_ongoing_connect_pid, &done_key) == 0) {
         return TCP_ONGOING_CONNECT_DONE;
     }
+#endif
     return TCP_ONGOING_CONNECT_MISSING;
 }
 
