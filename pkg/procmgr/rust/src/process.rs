@@ -180,7 +180,6 @@ pub(crate) struct StopWait {
     clock: Clock,
 }
 
-/// True when `handle` finishes before `duration` passes on `clock`.
 async fn finished_within(clock: &Clock, duration: Duration, handle: &mut JoinHandle<()>) -> bool {
     tokio::select! {
         biased;
@@ -240,7 +239,7 @@ impl StopWait {
             return;
         }
 
-        // One turn for a watcher that already reaped the child, before signaling the pid.
+        // Lets a watcher on this worker finish before the pid is signaled.
         if !delivered && remaining.is_zero() {
             tokio::task::yield_now().await;
             if handle.is_finished() {
@@ -761,8 +760,7 @@ impl ManagedProcess {
         }
         // The child is reaped, so the stored pid may name another group. Skip the
         // signal. `finish_stop` still records the stop. On Unix, group survivors stay
-        // unsignaled (cleanup needs a cgroup or a pidfd). On Windows, closing the job
-        // kills them.
+        // unsignaled. On Windows, closing the job kills them.
         if self
             .watcher_handle
             .as_ref()
@@ -1223,26 +1221,14 @@ pub mod tests {
 
     #[cfg(windows)]
     #[tokio::test]
-    async fn shared_wait_generated_report_uses_configured_timeout() {
-        let manual = ManualClock::new();
-        let clock = manual.clock();
-        let job = platform::JobObject::new().unwrap();
-        let grace = Duration::from_millis(200);
-        let stop = injected_stop(job, platform::SignalOutcome::Generated, grace, &clock);
-        assert_force_kill_at(&manual, stop, grace).await;
-    }
-
-    #[cfg(windows)]
-    #[tokio::test]
     async fn shared_wait_expired_grace_force_kills_without_waiting_again() {
+        use std::sync::{Arc, atomic::Ordering};
         let manual = ManualClock::new();
         let clock = manual.clock();
-        use std::sync::{Arc, atomic::Ordering};
         let job = platform::JobObject::new().unwrap();
         let faults = Arc::clone(&job.faults);
         let grace = Duration::from_secs(2);
         let stop = injected_stop(job, platform::SignalOutcome::Generated, grace, &clock);
-        // The 2 s grace has already run out.
         manual.advance(Duration::from_millis(2500)).await;
         // No further clock advance: waiting on it again would hang. The timeout catches that.
         tokio::time::timeout(Duration::from_secs(5), stop.run())
@@ -1259,7 +1245,6 @@ pub mod tests {
         let job = platform::JobObject::new().unwrap();
         let grace = Duration::from_secs(3);
         let mut stop = injected_stop(job, platform::SignalOutcome::Generated, grace, &clock);
-        // The helper never reports, and 0.5 s of the grace is left.
         stop.helper = Some(platform::SignalingHelper::test_unreported());
         manual.advance(Duration::from_millis(2500)).await;
         let remaining = grace - clock.now().duration_since(stop.started);
@@ -1274,6 +1259,7 @@ pub mod tests {
         // Longer than UNDELIVERED_STOP_GRACE: the kill must still come at the full grace.
         let grace = Duration::from_secs(3);
         for helper in [
+            platform::SignalingHelper::test_report(platform::SignalOutcome::Generated),
             platform::SignalingHelper::test_unreported(),
             platform::SignalingHelper::test_report_error("report read failed"),
         ] {
@@ -1318,9 +1304,9 @@ pub mod tests {
     #[cfg(windows)]
     #[tokio::test]
     async fn shared_wait_main_exit_does_not_wait_for_helper() {
+        use std::sync::{Arc, atomic::Ordering};
         let manual = ManualClock::new();
         let clock = manual.clock();
-        use std::sync::{Arc, atomic::Ordering};
         let job = platform::JobObject::new().unwrap();
         let faults = Arc::clone(&job.faults);
         let stop = StopWait {
@@ -2256,7 +2242,6 @@ runtime_success_sec: 5
         assert_eq!(proc.state(), ProcessState::Stopped);
     }
 
-    /// An undelivered stop waits `stop_timeout`, then the force-kill timeout.
     #[tokio::test]
     async fn test_undelivered_stop_cap_is_exact_on_manual_clock() {
         let manual = ManualClock::new();
@@ -2288,7 +2273,6 @@ runtime_success_sec: 5
         );
     }
 
-    /// A zero undelivered allowance yields once, so a finishing watcher is not killed.
     #[tokio::test]
     async fn test_undelivered_zero_allowance_yields_before_killing() {
         let manual = ManualClock::new();

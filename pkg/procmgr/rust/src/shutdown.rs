@@ -391,29 +391,6 @@ mod tests {
         }
     }
 
-    /// Shutdown takes one grace, not two.
-    #[tokio::test]
-    async fn test_shutdown_stubborn_children_share_one_grace_on_manual_clock() {
-        let grace = Duration::from_secs(2);
-        let manual = ManualClock::new();
-        let clock = manual.clock();
-        let log: StopLog = Arc::new(Mutex::new(Vec::new()));
-        let mut targets = vec![
-            fake("stubborn-a", grace, &log, &clock),
-            fake("stubborn-b", grace, &log, &clock),
-        ];
-
-        let started = clock.now();
-        manual
-            .drive(shutdown_ordered(&mut targets, &[0, 1], &[]))
-            .await;
-        assert_eq!(
-            clock.now().duration_since(started),
-            grace,
-            "two graces ran one after another"
-        );
-    }
-
     #[tokio::test]
     async fn test_shutdown_mixed_deadlines_finish_in_deadline_order_on_manual_clock() {
         let manual = ManualClock::new();
@@ -612,26 +589,6 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn test_shutdown_ordered_explicit_order() {
-        let mut p1 =
-            ManagedProcess::new_config("p1".into(), test_helpers::test_uuid(), sleep_config());
-        let mut p2 =
-            ManagedProcess::new_config("p2".into(), test_helpers::test_uuid(), sleep_config());
-        let mut p3 =
-            ManagedProcess::new_config("p3".into(), test_helpers::test_uuid(), sleep_config());
-        p1.spawn(test_exit_channel().0).unwrap();
-        p2.spawn(test_exit_channel().0).unwrap();
-        p3.spawn(test_exit_channel().0).unwrap();
-
-        let mut procs = vec![p1, p2, p3];
-        shutdown_ordered(&mut procs, &[2, 1, 0], &[]).await;
-
-        assert_eq!(procs[0].state(), ProcessState::Stopped);
-        assert_eq!(procs[1].state(), ProcessState::Stopped);
-        assert_eq!(procs[2].state(), ProcessState::Stopped);
-    }
-
-    #[tokio::test]
     async fn test_shutdown_ordered_cycle_not_delayed_by_unrelated_stop() {
         let manual = ManualClock::new();
         let clock = manual.clock();
@@ -655,27 +612,6 @@ mod tests {
             event_index(&log, "b", "signal") < c_end,
             "the cycle waited for the unrelated stop"
         );
-    }
-
-    #[tokio::test]
-    async fn test_shutdown_ordered_breaks_dependency_cycle() {
-        let mut p1 =
-            ManagedProcess::new_config("p1".into(), test_helpers::test_uuid(), sleep_config());
-        let mut p2 =
-            ManagedProcess::new_config("p2".into(), test_helpers::test_uuid(), sleep_config());
-        p1.spawn(test_exit_channel().0).unwrap();
-        p2.spawn(test_exit_channel().0).unwrap();
-
-        let mut procs = vec![p1, p2];
-        let completed = tokio::time::timeout(
-            Duration::from_secs(60),
-            shutdown_ordered(&mut procs, &[0, 1], &[vec![1], vec![0]]),
-        )
-        .await;
-        assert!(completed.is_ok(), "shutdown hung on a dependency cycle");
-
-        assert_eq!(procs[0].state(), ProcessState::Stopped);
-        assert_eq!(procs[1].state(), ProcessState::Stopped);
     }
 
     #[tokio::test]

@@ -2,7 +2,7 @@
 // under the Apache License Version 2.0.
 // This product includes software developed at Datadog (https://www.datadoghq.com/).
 // Copyright 2026-present Datadog, Inc.
-//! Time source for stops. Production uses tokio. Tests use [`ManualClock`]
+//! Time source for stops. Production uses tokio. Tests use `ManualClock`
 //! instead of tokio's paused clock.
 
 use std::future::Future;
@@ -75,12 +75,8 @@ mod manual {
             })
         }
 
-        fn prune_cancelled(&mut self) {
-            self.waiters.retain(|(_, tx)| !tx.is_closed());
-        }
-
         fn next_deadline(&mut self) -> Option<Duration> {
-            self.prune_cancelled();
+            self.waiters.retain(|(_, tx)| !tx.is_closed());
             self.waiters.iter().map(|(deadline, _)| *deadline).min()
         }
 

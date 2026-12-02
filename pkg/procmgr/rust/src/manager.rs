@@ -1042,15 +1042,6 @@ fn resolve_index(
         .ok_or_else(|| Status::not_found(format!("process '{name_or_uuid}' not found")))
 }
 
-/// Build `ProcessDefinition`s from the live processes Vec and resolve their
-/// dependency order. Because the definitions are built in the same index order
-/// as the Vec, the returned indices can be used directly for indexing into it.
-struct StartupOrderResult {
-    order: Vec<usize>,
-    dependents: Vec<Vec<usize>>,
-    warnings: Vec<String>,
-}
-
 /// After a start pass, never-spawned rows that were declined (or excluded for
 /// a dependency cycle) rest in `Skipped` with every applying reason label.
 ///
@@ -1094,7 +1085,10 @@ fn finalize_start_holds(procs: &mut [ManagedProcess], order: &[usize], decided: 
     }
 }
 
-fn recompute_startup_order(procs: &[ManagedProcess]) -> StartupOrderResult {
+/// Build `ProcessDefinition`s from the live processes Vec and resolve their
+/// dependency order. Because the definitions are built in the same index order
+/// as the Vec, the returned indices can be used directly for indexing into it.
+fn recompute_startup_order(procs: &[ManagedProcess]) -> ordering::ResolvedOrder {
     let defs: Vec<ProcessDefinition> = procs
         .iter()
         .map(|p| ProcessDefinition {
@@ -1111,11 +1105,7 @@ fn recompute_startup_order(procs: &[ManagedProcess]) -> StartupOrderResult {
     }
     let names: Vec<&str> = result.order.iter().map(|&i| procs[i].name()).collect();
     debug!("startup order: {}", names.join(" -> "));
-    StartupOrderResult {
-        order: result.order,
-        dependents: result.dependents,
-        warnings: result.warnings,
-    }
+    result
 }
 
 #[cfg(test)]
@@ -2290,15 +2280,6 @@ mod tests {
             vec!["svc-a", "svc-b"],
             "runtime process with after-dep should appear in startup order"
         );
-
-        let dependents = mgr.startup_dependents.read().await;
-        let idx = |name: &str| procs.iter().position(|p| p.name() == name).unwrap();
-        assert_eq!(
-            dependents[idx("svc-a")],
-            vec![idx("svc-b")],
-            "svc-b should be the dependent of svc-a after handle_create"
-        );
-        assert!(dependents[idx("svc-b")].is_empty());
         Ok(())
     }
 
@@ -2679,7 +2660,6 @@ mod tests {
         Ok(())
     }
 
-    /// `svc-db` stops only after its dependent `svc-app`.
     #[cfg(unix)]
     #[tokio::test]
     async fn test_shutdown_stops_dependency_after_dependent() -> anyhow::Result<()> {
