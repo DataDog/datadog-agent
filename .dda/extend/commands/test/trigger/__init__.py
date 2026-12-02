@@ -107,10 +107,14 @@ def cmd(
 
     client = DdciClient()
 
-    def refresh_request():
-        request = select_request(
-            client.find_requests(organization=pr.owner, repository=pr.repo, commit=pr.head_sha, pull_request=pr.number)
+    def refresh_request(previous):
+        requests = client.find_requests(
+            organization=pr.owner, repository=pr.repo, commit=pr.head_sha, pull_request=pr.number
         )
+        if previous is not None:
+            # Stay on the request picked at start: a retry creates a newer one for the same commit.
+            return next((r for r in requests if r.id == previous.id), previous)
+        request = select_request(requests)
         if request is None:
             fail(
                 f"No DDCI request yet for the head commit {pr.head_sha} of {pr.url}. "
