@@ -13,6 +13,8 @@ import (
 	"fmt"
 	"strings"
 
+	"go.yaml.in/yaml/v2"
+
 	"github.com/DataDog/datadog-agent/comp/core/autodiscovery/integration"
 	"github.com/DataDog/datadog-agent/comp/core/autodiscovery/providers/names"
 	"github.com/DataDog/datadog-agent/comp/core/autodiscovery/providers/ndm/credentials"
@@ -109,6 +111,20 @@ func (h *Handler) Render(path string, raw json.RawMessage, siblings map[string]j
 		return configs, errors.New(strings.Join(skipped, "; "))
 	}
 	return configs, nil
+}
+
+// DeviceIP returns the ip_address of a config this handler rendered.
+func (h *Handler) DeviceIP(config integration.Config) (string, bool) {
+	if len(config.Instances) != 1 {
+		return "", false
+	}
+	var instance struct {
+		IPAddress string `yaml:"ip_address"`
+	}
+	if err := yaml.Unmarshal(config.Instances[0], &instance); err != nil || instance.IPAddress == "" {
+		return "", false
+	}
+	return instance.IPAddress, true
 }
 
 // resolve returns an instance's credential, or a reason naming no credential value.
