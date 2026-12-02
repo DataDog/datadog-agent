@@ -31,7 +31,6 @@ import (
 	compdef "github.com/DataDog/datadog-agent/comp/def"
 
 	pbcore "github.com/DataDog/datadog-agent/pkg/proto/pbgo/core"
-	grpcutil "github.com/DataDog/datadog-agent/pkg/util/grpc"
 	"github.com/DataDog/datadog-agent/pkg/util/system/socket"
 )
 
