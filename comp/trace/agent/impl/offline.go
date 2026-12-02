@@ -32,8 +32,9 @@ type offlineReporter struct {
 	path              string
 	heartbeatInterval time.Duration
 	// The gauge goes to the core agent's DogStatsD, which restarts at the
-	// same time and may not be listening yet, so it is re-sent every
-	// resendInterval, resendCount times (2 minutes). Duplicates are harmless:
+	// same time and may not be listening yet. The statsd client drops failed
+	// writes rather than retrying them, so the gauge is re-sent every
+	// resendInterval, resendCount times (1 minute). Duplicates are harmless:
 	// consumers take the max.
 	resendInterval time.Duration
 	resendCount    int
@@ -54,7 +55,7 @@ func newOfflineReporter(statsd ddgostatsd.ClientInterface) *offlineReporter {
 	return &offlineReporter{
 		path:              filepath.Join(cfg.GetString("run_path"), "trace_agent_heartbeat"),
 		heartbeatInterval: interval,
-		resendInterval:    10 * time.Second,
+		resendInterval:    5 * time.Second,
 		resendCount:       12,
 		statsd:            statsd,
 	}

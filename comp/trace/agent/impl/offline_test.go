@@ -30,6 +30,8 @@ func TestNewOfflineReporter(t *testing.T) {
 	require.NotNil(t, r)
 	assert.Equal(t, filepath.Join("/run/dd", "trace_agent_heartbeat"), r.path)
 	assert.Equal(t, 5*time.Second, r.heartbeatInterval)
+	assert.Equal(t, time.Minute, r.resendInterval*time.Duration(r.resendCount), "re-sent for 1 minute")
+	assert.Equal(t, 5*time.Second, r.resendInterval)
 }
 
 func runOfflineReporter(t *testing.T, path string) *teststatsd.Client {
