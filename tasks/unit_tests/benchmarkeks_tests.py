@@ -10,24 +10,19 @@ from unittest.mock import ANY, MagicMock, patch
 from invoke import MockContext, Result
 from invoke.exceptions import Exit
 
+from tasks.libs.ciproviders.pr_comment_layout import Status
 from tasks.libs.testing.benchmarkeks import (
     COMMENT_TITLE,
-    FAILED_BUTTON,
-    INCOMPLETE_BUTTON,
-    PASSED_BUTTON,
-    REGRESSION_BUTTON,
-    RUN_BUTTON,
-    RUNNING_BUTTON,
     Baseline,
     BaselineNotFoundError,
-    Button,
     Commit,
     done_comment,
     find_baseline,
     format_dotenv,
     index_pipeline_ids,
     is_missing_image_error,
-    outcome_button,
+    outcome,
+    outcome_description,
     parse_rev_list,
     pending_comment,
     read_reports,
@@ -263,46 +258,32 @@ def job(name, web_url=None):
     return SimpleNamespace(name=name, web_url=web_url)
 
 
-class TestButton(unittest.TestCase):
-    def test_badge_url(self):
-        # The emoji and the spaces are percent-encoded
-        self.assertEqual(
-            RUN_BUTTON.badge_url(),
-            "https://img.shields.io/badge/%E2%96%B6%20Run%20the%20benchmark-632CA6?style=for-the-badge",
-        )
-
-    def test_escapes(self):
-        # A single dash would separate the text from the color
-        self.assertEqual(
-            Button("a-b_c d", "FFFFFF").badge_url(),
-            "https://img.shields.io/badge/a--b__c%20d-FFFFFF?style=for-the-badge",
-        )
-
-    def test_markdown(self):
-        self.assertEqual(
-            RUNNING_BUTTON.markdown(JOB_URL),
-            f"[![\N{HOURGLASS WITH FLOWING SAND} Benchmark running]({RUNNING_BUTTON.badge_url()})]({JOB_URL})",
-        )
-
-
 class TestPendingComment(unittest.TestCase):
-    def test_button(self):
+    def test_run_link(self):
         comment = pending_comment(JOB_URL, PIPELINE_URL)
-        self.assertIn(f"\n\n{RUN_BUTTON.markdown(JOB_URL)}\n", comment)
+        self.assertTrue(comment.startswith("\N{HOURGLASS WITH FLOWING SAND} **Not run yet**: "))
         self.assertIn("then click **Run job**", comment)
-        self.assertNotIn(PIPELINE_URL, comment)
+        self.assertTrue(
+            comment.endswith(f"\n[Run the benchmark]({JOB_URL}) \N{MIDDLE DOT} [Pipeline]({PIPELINE_URL})\n")
+        )
+        self.assertNotIn("img.shields.io", comment)
 
     def test_pipeline_link(self):
         comment = pending_comment(None, PIPELINE_URL)
-        self.assertIn(f"`new-e2e-containers-benchmarkeks-baseline` of [the pipeline]({PIPELINE_URL})", comment)
-        self.assertNotIn(RUN_BUTTON.badge_url(), comment)
+        self.assertIn("Play the manual job `new-e2e-containers-benchmarkeks-baseline` of the pipeline", comment)
+        self.assertNotIn("Run the benchmark](", comment)
+        self.assertTrue(comment.endswith(f"\n[Pipeline]({PIPELINE_URL})\n"))
 
 
 class TestRunningComment(unittest.TestCase):
-    def test_button(self):
+    def test_running(self):
         comment = running_comment(JOB_URL, PIPELINE_URL, "a6c0b31b", datetime(2026, 11, 13, 14, 3, tzinfo=UTC))
-        self.assertTrue(comment.startswith(RUNNING_BUTTON.markdown(JOB_URL) + "\n\n"))
-        self.assertIn(f"commit `a6c0b31b` started at 2026-11-13 14:03 UTC in [its pipeline]({PIPELINE_URL})", comment)
+        self.assertEqual(
+            comment,
+            "\N{HOURGLASS WITH FLOWING SAND} **Running**: the benchmark of commit `a6c0b31b` started at 2026-11-13 14:03 "
+            "UTC. It lasts about 2 hours, after which this comment shows its results.\n"
+            f"[Job]({JOB_URL}) \N{MIDDLE DOT} [Pipeline]({PIPELINE_URL})\n",
+        )
 
 
 def report(*verdicts):
@@ -314,46 +295,80 @@ def write_file(directory, name, content):
         f.write(content)
 
 
-class TestOutcomeButton(unittest.TestCase):
+class TestOutcome(unittest.TestCase):
     def test_outcomes(self):
-        for name, report_, button in [
-            ("null results", {"results": None}, PASSED_BUTTON),
-            ("unchanged", report("unchanged", "unchanged"), PASSED_BUTTON),
-            ("improvement", report("unchanged", "improvement"), PASSED_BUTTON),
-            ("error", report("improvement", "error"), INCOMPLETE_BUTTON),
-            ("regression", report("improvement", "error", "regression"), REGRESSION_BUTTON),
+        for name, report_, expected in [
+            ("null results", {"results": None}, (Status.PASSED, "No regression")),
+            ("unchanged", report("unchanged", "unchanged"), (Status.PASSED, "No regression")),
+            ("improvement", report("unchanged", "improvement"), (Status.PASSED, "No regression")),
+            ("error", report("improvement", "error"), (Status.WARNING, "Incomplete comparison")),
+            ("regression", report("improvement", "error", "regression"), (Status.FAILED, "Regression")),
         ]:
             with self.subTest(name):
-                self.assertEqual(outcome_button(report_), button)
+                self.assertEqual(outcome(report_), expected)
+
+    def test_descriptions(self):
+        for name, report_, description in [
+            ("null results", {"results": None}, "no significant change, commit `a6c0b31b`."),
+            ("unchanged", report("unchanged", "unchanged"), "no significant change in 2 metrics, commit `a6c0b31b`."),
+            (
+                "improvements",
+                report("improvement", "unchanged", "improvement"),
+                "2 improvements out of 3 metrics, commit `a6c0b31b`.",
+            ),
+            (
+                "error",
+                report("error"),
+                "1 metric not compared out of 1 metric, commit `a6c0b31b`. It fails the pipeline.",
+            ),
+            (
+                "all",
+                report("improvement", "error", "regression", "error", "unchanged"),
+                "1 regression, 1 improvement, 2 metrics not compared out of 5 metrics, commit `a6c0b31b`. "
+                "It fails the pipeline.",
+            ),
+        ]:
+            with self.subTest(name):
+                self.assertEqual(outcome_description(report_, "a6c0b31b"), description)
 
 
 class TestDoneComment(unittest.TestCase):
     def test_report(self):
-        comment = done_comment(JOB_URL, PIPELINE_URL, "a6c0b31b", report("regression"), "Report\n")
+        report_ = {**report("regression"), "dashboard_url": "https://dddev.datadoghq.com/dashboard/abc"}
+        comment = done_comment(JOB_URL, PIPELINE_URL, "a6c0b31b", report_, "<details>\n\n<summary>Report</summary>\n")
         self.assertEqual(
             comment,
-            f"{REGRESSION_BUTTON.markdown(JOB_URL)}\n\n"
-            f"Results of the benchmark of commit `a6c0b31b`, in [its pipeline]({PIPELINE_URL}).\n\nReport\n",
+            "\N{CROSS MARK} **Regression**: 1 regression out of 1 metric, commit `a6c0b31b`. It fails the pipeline.\n"
+            f"[Job]({JOB_URL}) \N{MIDDLE DOT} [Pipeline]({PIPELINE_URL}) \N{MIDDLE DOT} "
+            "[Dashboard](https://dddev.datadoghq.com/dashboard/abc)\n"
+            "\n<details>\n\n<summary>Report</summary>\n",
         )
 
-    def test_dashboard(self):
-        report_ = {**report("unchanged"), "dashboard_url": "https://dddev.datadoghq.com/dashboard/abc"}
-        comment = done_comment(JOB_URL, PIPELINE_URL, "a6c0b31b", report_, "Report\n")
-        self.assertIn(
-            f"in [its pipeline]({PIPELINE_URL}). Graphs and profiles of the run: "
-            "[dashboard](https://dddev.datadoghq.com/dashboard/abc).\n\nReport\n",
-            comment,
-        )
+    def test_no_dashboard(self):
+        comment = done_comment(JOB_URL, PIPELINE_URL, "a6c0b31b", report("unchanged"), "Report\n")
+        self.assertIn(f"\n[Job]({JOB_URL}) \N{MIDDLE DOT} [Pipeline]({PIPELINE_URL})\n\nReport\n", comment)
+        self.assertNotIn("Dashboard", comment)
 
     def test_failed(self):
         comment = done_comment(JOB_URL, PIPELINE_URL, "a6c0b31b", None, None)
-        self.assertTrue(comment.startswith(FAILED_BUTTON.markdown(JOB_URL) + "\n\n"))
-        self.assertIn(f"failed before comparing the versions: see the log of [its job]({JOB_URL})", comment)
+        self.assertTrue(comment.startswith("\N{WARNING SIGN}\N{VARIATION SELECTOR-16} **Benchmark failed**: "))
+        self.assertIn("failed before comparing the versions: see the log of its job.", comment)
+        self.assertIn(f"[Job]({JOB_URL})", comment)
+
+    def test_failed_job_not_found(self):
+        comment = done_comment(None, PIPELINE_URL, "a6c0b31b", None, None)
+        self.assertIn(
+            "failed before comparing the versions: see the log of the job `new-e2e-containers-benchmarkeks` of the "
+            "pipeline.",
+            comment,
+        )
+        self.assertNotIn("[Job]", comment)
+        self.assertTrue(comment.endswith(f"\n[Pipeline]({PIPELINE_URL})\n"))
 
     def test_markdown_missing(self):
         # The JSON report alone doesn't make the benchmark pass
         comment = done_comment(JOB_URL, PIPELINE_URL, "a6c0b31b", report("unchanged"), None)
-        self.assertTrue(comment.startswith(FAILED_BUTTON.markdown(JOB_URL) + "\n\n"))
+        self.assertTrue(comment.startswith("\N{WARNING SIGN}\N{VARIATION SELECTOR-16} **Benchmark failed**: "))
 
 
 class TestReadReports(unittest.TestCase):
@@ -432,12 +447,15 @@ class TestBenchmarkeksCommentTask(unittest.TestCase):
     def test_running(self):
         repo = self.repo(job("new-e2e-containers-benchmarkeks-init"), job("new-e2e-containers-benchmarkeks", JOB_URL))
         body = self.run_task(repo, "running")
-        self.assertTrue(body.startswith(RUNNING_BUTTON.markdown(JOB_URL)))
+        self.assertTrue(body.startswith("\N{HOURGLASS WITH FLOWING SAND} **Running**: "))
         self.assertIn("commit `a6c0b31b`", body)
+        self.assertIn(f"[Job]({JOB_URL})", body)
 
     def test_running_job_not_found(self):
         body = self.run_task(self.repo(job("deploy_staging")), "running")
-        self.assertTrue(body.startswith(RUNNING_BUTTON.markdown(PIPELINE_URL)))
+        # Only the pipeline is linked, not twice under two names
+        self.assertNotIn("[Job]", body)
+        self.assertTrue(body.endswith(f"\n[Pipeline]({PIPELINE_URL})\n"))
 
     def test_done(self):
         repo = self.repo(job("new-e2e-containers-benchmarkeks", JOB_URL))

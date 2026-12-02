@@ -22,8 +22,8 @@ from collections import defaultdict
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
-from urllib.parse import quote
 
+from tasks.libs.ciproviders.pr_comment_layout import Link, Status, render
 from tasks.libs.common.color import Color, color_message
 from tasks.libs.common.utils import join_command
 
@@ -292,103 +292,113 @@ def resolve_baseline(ctx, base_branch: str, branch: str, fetch: bool = True) -> 
     return baseline
 
 
-@dataclass(frozen=True)
-class Button:
-    """
-    A link of the pull request comment shown as a large badge of shields.io, to stand out like a button. Its text starts
-    with an emoji telling the state of the benchmark at a glance.
-    """
-
-    text: str
-    # The background color, as hex RGB
-    color: str
-
-    def badge_url(self) -> str:
-        # In the path of a static badge, a dash separates the text from the color: the text doubles its own dashes and
-        # underscores
-        text = self.text.replace("-", "--").replace("_", "__")
-        return f"https://img.shields.io/badge/{quote(text, safe='')}-{self.color}?style=for-the-badge"
-
-    def markdown(self, url: str) -> str:
-        return f"[![{self.text}]({self.badge_url()})]({url})"
-
-
-# The benchmark is to be started
-RUN_BUTTON = Button("\N{BLACK RIGHT-POINTING TRIANGLE} Run the benchmark", "632CA6")
-# The benchmark runs
-RUNNING_BUTTON = Button("\N{HOURGLASS WITH FLOWING SAND} Benchmark running", "DFB317")
-# No metric regressed
-PASSED_BUTTON = Button("\N{WHITE HEAVY CHECK MARK} No regression", "2EA44F")
-# A metric regressed
-REGRESSION_BUTTON = Button("\N{CROSS MARK} Regression", "E05D44")
-# Some metrics couldn't be compared
-INCOMPLETE_BUTTON = Button("\N{WARNING SIGN}\N{VARIATION SELECTOR-16} Incomplete comparison", "FE7D37")
-# The benchmark failed before comparing the versions
-FAILED_BUTTON = Button("\N{WARNING SIGN}\N{VARIATION SELECTOR-16} Benchmark failed", "FE7D37")
+def _plural(count: int, noun: str) -> str:
+    return f"{count} {noun}{'' if count == 1 else 's'}"
 
 
 def pending_comment(baseline_job_url: str | None, pipeline_url: str) -> str:
     """
-    Returns the pull request comment explaining how to start the benchmark: a button linking to the manual job
-    BASELINE_JOB_NAME, whose page has a button running it, or a link to the pipeline if the job's URL is unknown.
+    Returns the pull request comment explaining how to start the benchmark: its first link opens the manual job
+    BASELINE_JOB_NAME, whose page has a button running it, or the pipeline if the job's URL is unknown.
     """
     if baseline_job_url is None:
-        action, button = f"play the manual job `{BASELINE_JOB_NAME}` of [the pipeline]({pipeline_url})", ""
+        action = f"Play the manual job `{BASELINE_JOB_NAME}` of the pipeline"
     else:
-        action = f"open the manual job `{BASELINE_JOB_NAME}` with the button below, then click **Run job**"
-        button = f"\n{RUN_BUTTON.markdown(baseline_job_url)}\n"
-    return (
-        "This pull request changes code that the `benchmarkeks` performance benchmark measures. To compare the "
-        f"resource usage of its Agent with the one of its base branch, {action}: the other jobs of the benchmark run "
-        "after it, on an EKS cluster, for about 2 hours, and this comment then shows their progress and results. A "
-        "regression, or any other failure of the benchmark, fails the pipeline.\n"
-        f"{button}"
+        action = f"Open the manual job `{BASELINE_JOB_NAME}` with the first link, then click **Run job**"
+    return render(
+        Status.PENDING,
+        "Not run yet",
+        "this pull request changes code that the benchmark measures; run it to compare the resource usage of its "
+        "Agent with the one of its base branch.",
+        links=[Link("Run the benchmark", baseline_job_url), Link("Pipeline", pipeline_url)],
+        note=f"{action}: the other jobs of the benchmark run after it, on an EKS cluster, for about 2 hours. A "
+        "regression, or any other failure of the benchmark, fails the pipeline.",
     )
 
 
-def running_comment(benchmark_job_url: str, pipeline_url: str, commit: str, started_at: datetime) -> str:
+def running_comment(benchmark_job_url: str | None, pipeline_url: str, commit: str, started_at: datetime) -> str:
     """
     Returns the pull request comment telling that the benchmark of commit started at started_at, in the pipeline at
-    pipeline_url, with a button linking to benchmark_job_url.
+    pipeline_url, with links to benchmark_job_url, if known, and the pipeline.
     """
-    return (
-        f"{RUNNING_BUTTON.markdown(benchmark_job_url)}\n\n"
-        f"The benchmark of commit `{commit}` started at {started_at.astimezone(UTC):%Y-%m-%d %H:%M} UTC in "
-        f"[its pipeline]({pipeline_url}). It lasts about 2 hours, after which this comment shows its results.\n"
+    return render(
+        Status.PENDING,
+        "Running",
+        f"the benchmark of commit `{commit}` started at {started_at.astimezone(UTC):%Y-%m-%d %H:%M} UTC. It lasts "
+        "about 2 hours, after which this comment shows its results.",
+        links=[Link("Job", benchmark_job_url), Link("Pipeline", pipeline_url)],
     )
 
 
-def outcome_button(report: Mapping) -> Button:
+def outcome(report: Mapping) -> tuple[Status, str]:
     """
-    Returns the button telling the outcome of the benchmark from its JSON report.
+    Returns the status and the result telling the outcome of the benchmark from its JSON report.
     """
     # The Go report marshals no results as null
     verdicts = {result.get("verdict") for result in report.get("results") or []}
     if "regression" in verdicts:
-        return REGRESSION_BUTTON
+        return Status.FAILED, "Regression"
     if "error" in verdicts:
-        return INCOMPLETE_BUTTON
-    return PASSED_BUTTON
+        return Status.WARNING, "Incomplete comparison"
+    return Status.PASSED, "No regression"
+
+
+def outcome_description(report: Mapping, commit: str) -> str:
+    """
+    Returns the description of the outcome of the benchmark of commit from its JSON report: how many metrics regressed,
+    improved or couldn't be compared, out of how many.
+    """
+    results = report.get("results") or []
+    counts = defaultdict(int)
+    for result in results:
+        counts[result.get("verdict")] += 1
+    parts = [
+        _plural(count, noun)
+        for verdict, noun in (("regression", "regression"), ("improvement", "improvement"), ("error", "metric"))
+        if (count := counts[verdict])
+    ]
+    if counts["error"]:
+        parts[-1] += " not compared"
+    if parts:
+        description = ", ".join(parts) + (f" out of {_plural(len(results), 'metric')}" if results else "")
+    else:
+        description = "no significant change" + (f" in {_plural(len(results), 'metric')}" if results else "")
+    description += f", commit `{commit}`."
+    # The benchmark test fails on a regression and on a metric it couldn't compare
+    if counts["regression"] or counts["error"]:
+        description += " It fails the pipeline."
+    return description
 
 
 def done_comment(
-    benchmark_job_url: str, pipeline_url: str, commit: str, report: Mapping | None, report_markdown: str | None
+    benchmark_job_url: str | None,
+    pipeline_url: str,
+    commit: str,
+    report: Mapping | None,
+    report_markdown: str | None,
 ) -> str:
     """
-    Returns the pull request comment of the results of the benchmark of commit: a button telling its outcome, linking
-    to benchmark_job_url, then its Markdown report. report and report_markdown are the JSON and Markdown reports (see
-    read_reports), None if the benchmark failed before writing them.
+    Returns the pull request comment of the results of the benchmark of commit: its outcome, links to benchmark_job_url,
+    if known, the pipeline and the dashboard of the run, then its Markdown report, which only has collapsed sections.
+    report and report_markdown are the JSON and Markdown reports (see read_reports), None if the benchmark failed before
+    writing them.
     """
+    links = [Link("Job", benchmark_job_url), Link("Pipeline", pipeline_url)]
     if report is None or not report_markdown:
-        return (
-            f"{FAILED_BUTTON.markdown(benchmark_job_url)}\n\nThe benchmark of commit `{commit}` failed before comparing "
-            f"the versions: see the log of [its job]({benchmark_job_url}).\n"
+        return render(
+            Status.WARNING,
+            "Benchmark failed",
+            f"the benchmark of commit `{commit}` failed before comparing the versions: see the log of "
+            f"{'its job' if benchmark_job_url else f'the job `{BENCHMARK_JOB_NAME}` of the pipeline'}.",
+            links=links,
         )
-    # The report only has collapsed sections: the dashboard of the run is linked here
-    dashboard = f" Graphs and profiles of the run: [dashboard]({url})." if (url := report.get("dashboard_url")) else ""
-    return (
-        f"{outcome_button(report).markdown(benchmark_job_url)}\n\nResults of the benchmark of commit `{commit}`, in "
-        f"[its pipeline]({pipeline_url}).{dashboard}\n\n{report_markdown}"
+    status, result = outcome(report)
+    return render(
+        status,
+        result,
+        outcome_description(report, commit),
+        links=[*links, Link("Dashboard", report.get("dashboard_url"))],
+        sections=[report_markdown],
     )
 
 
