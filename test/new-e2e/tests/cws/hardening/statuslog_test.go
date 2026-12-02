@@ -57,17 +57,20 @@ func (s *hardeningSuite) collectStatusLog() {
 	}()
 }
 
-// keepStatusLog reads the status lines of pods now, and fails the test if it
+// keepStatusLog reads the status lines of pods now, and stops the test if it
 // can't: call it before deleting Cluster Agent pods, whose logs go with them.
 func (s *hardeningSuite) keepStatusLog(pods ...string) {
 	s.T().Helper()
-	s.eventually(func(c *assert.CollectT) {
+	kept := s.eventually(func(c *assert.CollectT) {
 		ctx, cancel := context.WithTimeout(s.T().Context(), statusLogRead)
 		defer cancel()
 		for _, pod := range pods {
 			require.NoError(c, s.readStatusLines(ctx, pod), "logs of %s", pod)
 		}
 	}, time.Minute, "cannot keep the Cluster Agent's status lines")
+	if !kept {
+		s.T().FailNow()
+	}
 }
 
 // pollStatusLines reads the status lines of every Cluster Agent pod. Errors

@@ -215,9 +215,23 @@ func (s *hardeningSuite) waitLeaderMayMark(policy string) {
 	}, 5*time.Minute, "the new leader did not start marking")
 }
 
+// runningClusterAgentPods returns the replicas whose logs can be read, ready
+// or not, and that no one is deleting yet.
+func (s *hardeningSuite) runningClusterAgentPods() []string {
+	list, err := s.client.CoreV1().Pods(s.dca.namespace).List(s.T().Context(), metav1.ListOptions{LabelSelector: s.dca.selector})
+	s.Require().NoError(err)
+	var names []string
+	for _, pod := range list.Items {
+		if pod.DeletionTimestamp == nil && pod.Status.Phase == corev1.PodRunning {
+			names = append(names, pod.Name)
+		}
+	}
+	return names
+}
+
 // restartClusterAgent restarts every replica, as kubectl rollout restart does.
 func (s *hardeningSuite) restartClusterAgent() {
-	s.keepStatusLog(s.clusterAgentPods(s.T())...)
+	s.keepStatusLog(s.runningClusterAgentPods()...)
 	patch := fmt.Sprintf(`{"spec":{"template":{"metadata":{"annotations":{"kubectl.kubernetes.io/restartedAt":%q}}}}}`, time.Now().Format(time.RFC3339))
 	_, err := s.client.AppsV1().Deployments(s.dca.namespace).Patch(s.T().Context(), s.dca.deployment, types.StrategicMergePatchType, []byte(patch), metav1.PatchOptions{})
 	require.NoError(s.T(), err)

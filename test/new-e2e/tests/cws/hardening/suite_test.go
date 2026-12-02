@@ -164,12 +164,13 @@ func (s *hardeningSuite) TearDownSuite() {
 	s.BaseSuite.TearDownSuite()
 }
 
-// eventually retries fn until it passes, and stops the test if it never does,
-// since every later step builds on what it waited for: the leader reconciles
-// every 30 s, and a rollout takes a few more.
-func (s *hardeningSuite) eventually(fn func(c *assert.CollectT), timeout time.Duration, msg string) {
+// eventually retries fn until it passes, and reports whether it did: the
+// leader reconciles every 30 s, and a rollout takes a few more. A failure
+// doesn't stop the test, since testify runs T.Cleanup callbacks with the
+// suite's T, which they must not stop.
+func (s *hardeningSuite) eventually(fn func(c *assert.CollectT), timeout time.Duration, msg string) bool {
 	s.T().Helper()
-	s.Require().EventuallyWithT(fn, timeout, 5*time.Second, msg)
+	return s.EventuallyWithT(fn, timeout, 5*time.Second, msg)
 }
 
 // createNamespace creates a namespace for workloads, with the image pull
