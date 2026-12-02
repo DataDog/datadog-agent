@@ -121,6 +121,8 @@ type metric struct {
 	Resources         []Resource
 	SourceTypeNameRef uint32
 	SourceTypeName    string
+	OriginInfoRef     uint32
+	OriginInfo        OriginInfo
 	Interval          uint64
 	NumPoints         uint64
 	Points            []point
@@ -161,6 +163,8 @@ func snapshot(r *Reader) metric {
 		Resources:         nilIfEmpty(r.Resources()),
 		SourceTypeNameRef: r.SourceTypeNameRef(),
 		SourceTypeName:    r.SourceTypeName(),
+		OriginInfoRef:     r.OriginInfoRef(),
+		OriginInfo:        r.OriginInfo(),
 		Interval:          r.Interval(),
 		NumPoints:         r.NumPoints(),
 	}
@@ -516,15 +520,18 @@ func TestReaderSeriesValueTypes(t *testing.T) {
 		{
 			Type: count, ValueType: pb.ValueType_Sint64, NameRef: 1, Name: "foo",
 			ClientTagsRef: 1, ClientTags: []string{"baz"}, Interval: 10,
+			OriginInfoRef: 1, OriginInfo: OriginInfo{10, 10, 0},
 			NumPoints: 1, Points: []point{{Ts: 10000, Value: 42}},
 		},
 		{
 			Type: pb.MetricType_Rate, ValueType: pb.ValueType_Float32, NameRef: 1, Name: "foo", Interval: 10,
+			OriginInfoRef: 1, OriginInfo: OriginInfo{10, 10, 0},
 			NumPoints: 1, Points: []point{{Ts: 10000, Value: 0.5}},
 		},
 		{
 			Type: pb.MetricType_Gauge, ValueType: pb.ValueType_Float64, NameRef: 2, Name: "bar",
 			ClientTagsRef: 1, ClientTags: []string{"baz"}, Interval: 10,
+			OriginInfoRef: 1, OriginInfo: OriginInfo{10, 10, 0},
 			NumPoints: 1, Points: []point{{Ts: 10000, Value: 3.14}},
 		},
 	}, readAll(t, &r))
@@ -543,6 +550,36 @@ func TestReaderResourceSets(t *testing.T) {
 	assert.Equal(t, []Resource{{"a", "b"}}, r.DictResources(1))
 	assert.Equal(t, []Resource{{"a", "b"}, {"c", "d"}}, r.DictResources(2))
 	assert.Equal(t, []Resource{{"a", "b"}, {"c", "e"}}, r.DictResources(3))
+}
+
+func TestReaderOriginInfo(t *testing.T) {
+	md := &pb.MetricData{
+		DictNameStr:    dict("a"),
+		DictOriginInfo: []int32{10, 11, 12, 1, 2, 3, -1, math.MinInt32, 0},
+		Types: []uint64{
+			types(count, pb.ValueType_Sint64, 0),
+			types(count, pb.ValueType_Sint64, 0),
+			types(count, pb.ValueType_Sint64, 0),
+			types(count, pb.ValueType_Sint64, 0),
+		},
+		NameRefs:       []int64{1, 0, 0, 0},
+		OriginInfoRefs: []int64{2, -1, -1, 3},
+		ValsSint64:     []int64{1, 2, 3, 4},
+	}
+	var r Reader
+	require.NoError(t, load(&r, encode(t, md, nil)))
+	assert.Equal(t, OriginInfo{}, r.DictOriginInfo(0))
+	assert.Equal(t, OriginInfo{10, 11, 12}, r.DictOriginInfo(1))
+	assert.Equal(t, OriginInfo{math.MaxUint32, math.MaxInt32 + 1, 0}, r.DictOriginInfo(3))
+	var refs []uint32
+	var origins []OriginInfo
+	for r.NextMetric() {
+		refs = append(refs, r.OriginInfoRef())
+		origins = append(origins, r.OriginInfo())
+	}
+	require.NoError(t, r.Err())
+	assert.Equal(t, []uint32{2, 1, 0, 3}, refs)
+	assert.Equal(t, []OriginInfo{{1, 2, 3}, {10, 11, 12}, {}, {math.MaxUint32, math.MaxInt32 + 1, 0}}, origins)
 }
 
 func TestReaderIgnoresHighTypeBits(t *testing.T) {
@@ -591,10 +628,7 @@ func TestReaderReuse(t *testing.T) {
 }
 
 func TestReaderSkipsUnknownFields(t *testing.T) {
-	md := minimalMetricData()
-	md.DictOriginInfo = []int32{1, 2, 3}
-	md.OriginInfoRefs = []int64{1}
-	b := encode(t, md, nil)
+	b := encode(t, minimalMetricData(), nil)
 	b = protowire.AppendVarint(protowire.AppendTag(b, 50, protowire.VarintType), 1)
 	b = protowire.AppendFixed32(protowire.AppendTag(b, 51, protowire.Fixed32Type), 1)
 	b = protowire.AppendFixed64(protowire.AppendTag(b, 52, protowire.Fixed64Type), 1)
@@ -665,6 +699,10 @@ func TestReaderMalformed(t *testing.T) {
 			md.DictResourceType = []int64{1}
 			md.DictResourceName = []int64{2}
 		}),
+		"truncated origin info": withMd(func(md *pb.MetricData) { md.DictOriginInfo = []int32{1, 2, 3, 4} }),
+		"truncated origin element": withBytes(func(b []byte) []byte {
+			return appendColumn(b, 9, []byte{1, 2, 0x80})
+		}),
 		"trailing resources": withMd(func(md *pb.MetricData) {
 			md.DictResourceStr = dict("h")
 			md.DictResourceLen = []int64{1}
@@ -689,6 +727,8 @@ func TestReaderMalformed(t *testing.T) {
 		"resource out of range":    withMd(func(md *pb.MetricData) { md.ResourcesRefs = []int64{1} }),
 		"tagger tagset":            func(t testing.TB) []byte { return encode(t, minimalMetricData(), []int64{1}) },
 		"source type out of range": withMd(func(md *pb.MetricData) { md.SourceTypeNameRefs = []int64{1} }),
+		"origin info out of range": withMd(func(md *pb.MetricData) { md.OriginInfoRefs = []int64{1} }),
+		"negative origin info":     withMd(func(md *pb.MetricData) { md.OriginInfoRefs = []int64{-1} }),
 		"truncated interval": withMd(func(md *pb.MetricData) {
 			md.Types = append(md.Types, md.Types[0])
 			md.NameRefs = []int64{1, 0}
@@ -853,7 +893,7 @@ func TestReadPayloadErrors(t *testing.T) {
 		"no body":        {full[:2], io.ErrUnexpectedEOF},
 		"oversize": {
 			protowire.AppendVarint(tag(payloadMetricData, protowire.BytesType), MaxMetricData+1),
-			ErrTooLarge,
+			ErrMessageTooLarge,
 		},
 		"overflowing tag": {append(bytes.Repeat([]byte{0xff}, 9), 2), errOverflow},
 		"overflowing size": {
@@ -918,7 +958,7 @@ func TestReadPayloadLimit(t *testing.T) {
 	for _, limit := range []int{size - 1, 0, -1} {
 		var r Reader
 		err := r.ReadPayload(bufio.NewReader(bytes.NewReader(frame(data))), limit)
-		assert.ErrorIs(t, err, ErrTooLarge, "limit %d", limit)
+		assert.ErrorIs(t, err, ErrMessageTooLarge, "limit %d", limit)
 		assert.ErrorIs(t, err, ErrMalformed, "limit %d", limit)
 	}
 }

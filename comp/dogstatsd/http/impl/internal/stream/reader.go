@@ -24,21 +24,26 @@ import (
 // ErrMalformed is wrapped by all errors reporting an invalid payload.
 var ErrMalformed = errors.New("malformed metric data")
 
-// ErrTooLarge is wrapped, along with ErrMalformed, by errors reporting a
-// message larger than the limit it is read with.
-var ErrTooLarge = errors.New("message too large")
+// ErrMessageTooLarge reports a metricData message that exceeds the maximum message
+// size.
+var ErrMessageTooLarge = errors.New("message too large")
 
 func malformed(format string, args ...any) error {
 	return fmt.Errorf("%w: %s", ErrMalformed, fmt.Sprintf(format, args...))
 }
 
 func tooLarge(size uint64, limit uint64) error {
-	return fmt.Errorf("%w: %w: %d bytes exceed %d", ErrMalformed, ErrTooLarge, size, limit)
+	return fmt.Errorf("%w: %w: %d bytes exceed %d", ErrMalformed, ErrMessageTooLarge, size, limit)
 }
 
 // Resource is an element of a resource set.
 type Resource struct {
 	Type, Name string
+}
+
+// OriginInfo identifies the product, category and service a metric comes from.
+type OriginInfo struct {
+	Product, Category, Service uint32
 }
 
 // region of a column, in bytes
@@ -67,10 +72,11 @@ type Reader struct {
 	resources  []Resource // resources of all resource sets
 	resEnd     []int      // end of resource set i in resources; set 0 is empty
 	srcTypes   []string
+	origins    []OriginInfo // origin 0 is all zeros
 	err        error
 
 	// refs of the current metric
-	name, tagsRef, ctagsRef, resRef, srcTypeRef int64
+	name, tagsRef, ctagsRef, resRef, srcTypeRef, originRef int64
 
 	// the current metric
 	metricType pb.MetricType
@@ -104,9 +110,10 @@ func (r *Reader) Clear() {
 	clear(r.srcTypes)
 	clear(r.tagsetTags)
 	r.names, r.tags, r.srcTypes = r.names[:0], r.tags[:0], r.srcTypes[:0]
+	r.origins = r.origins[:0]
 	r.resStrs, r.resources, r.resEnd = r.resStrs[:0], r.resources[:0], r.resEnd[:0]
 	r.tagsetIDs, r.tagsetTags, r.tagsetEnd = r.tagsetIDs[:0], r.tagsetTags[:0], r.tagsetEnd[:0]
-	r.name, r.tagsRef, r.ctagsRef, r.resRef, r.srcTypeRef = 0, 0, 0, 0, 0
+	r.name, r.tagsRef, r.ctagsRef, r.resRef, r.srcTypeRef, r.originRef = 0, 0, 0, 0, 0, 0
 	r.pointsLeft, r.ts = 0, 0
 }
 
@@ -163,7 +170,28 @@ func (r *Reader) init() error {
 	if err := r.readTagsets(); err != nil {
 		return err
 	}
+	if err := r.readOrigins(); err != nil {
+		return err
+	}
 	return r.readResources()
+}
+
+// readOrigins decodes the origin info dictionary. Elements are int32 on the
+// wire, and are read back as the uint32 they were written from.
+func (r *Reader) readOrigins() error {
+	r.origins = append(r.origins, OriginInfo{})
+	d := decoder{b: r.cols[ColDictOriginInfo]}
+	for !d.empty() {
+		var o [3]uint32
+		for i := range o {
+			o[i] = uint32(d.uvarint())
+		}
+		if d.bad {
+			return malformed("truncated origin info %d in %v", len(r.origins), ColDictOriginInfo)
+		}
+		r.origins = append(r.origins, OriginInfo{o[0], o[1], o[2]})
+	}
+	return nil
 }
 
 // readDict decodes a string dictionary, with the empty string at index 0.
@@ -351,6 +379,9 @@ func (r *Reader) next() error {
 	if err := r.ref(ColSourceTypeNameRefs, &r.srcTypeRef, len(r.srcTypes)); err != nil {
 		return err
 	}
+	if err := r.ref(ColOriginInfoRefs, &r.originRef, len(r.origins)); err != nil {
+		return err
+	}
 
 	r.interval = 0
 	if r.HasColumn(ColIntervals) {
@@ -535,6 +566,16 @@ func (r *Reader) SourceTypeName() string {
 	return r.srcTypes[r.srcTypeRef]
 }
 
+// OriginInfoRef returns the origin info index of the current metric.
+func (r *Reader) OriginInfoRef() uint32 {
+	return uint32(r.originRef)
+}
+
+// OriginInfo returns the origin info of the current metric.
+func (r *Reader) OriginInfo() OriginInfo {
+	return r.origins[r.originRef]
+}
+
 // Interval returns the interval of the current metric.
 func (r *Reader) Interval() uint64 {
 	return r.interval
@@ -634,6 +675,11 @@ func (r *Reader) DictSourceTypeName(ref uint32) string {
 	return r.srcTypes[ref]
 }
 
+// DictOriginInfo returns the origin info with index ref.
+func (r *Reader) DictOriginInfo(ref uint32) OriginInfo {
+	return r.origins[ref]
+}
+
 // NumNames returns the size of the name dictionary, including the empty name.
 func (r *Reader) NumNames() int {
 	return len(r.names)
@@ -656,7 +702,7 @@ const MaxMetricData = math.MaxInt32
 // from f. Can be called multiple times to read multiple payloads from
 // the same source.
 //
-// A metricData larger than maxSize bytes fails with ErrTooLarge. maxSize is
+// A metricData larger than maxSize bytes fails with ErrMessageTooLarge. maxSize is
 // capped at MaxMetricData, and a negative maxSize reads as zero.
 //
 // Returns io.EOF when the stream ends on a payload boundary, and

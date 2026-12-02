@@ -8,11 +8,11 @@
 // A payload is a dogstatsd http Payload
 // (pkg/proto/datadog/dogstatsdhttp/payload.proto) holding a sequence of
 // MetricData messages, each with a packed field per column; empty columns are
-// omitted. Names, tags, tagsets, resource sets and source type names are
-// referenced by their index in the dictionaries of their MetricData, and metric
-// references are delta encoded. Absent per-metric columns hold zeros, except
-// numPoints, where an absent column means one point per metric. Timestamps are
-// delta encoded across the whole column.
+// omitted. Names, tags, tagsets, resource sets, source type names and origin
+// infos are referenced by their index in the dictionaries of their MetricData,
+// and metric references are delta encoded. Absent per-metric columns hold
+// zeros, except numPoints, where an absent column means one point per metric.
+// Timestamps are delta encoded across the whole column.
 //
 // MetricData messages use a subset of the proto, and a spool extension column:
 //   - metric types Count, Rate, Gauge, MergeableGauge and Sketch, and value
@@ -22,11 +22,12 @@
 //   - sketch bin keys are within ±math.MaxInt16, the range of the agent's
 //     sketch keys. Reader.SketchCols reports other keys as malformed.
 //   - containerTagsetRefs, the tagger tagset of each metric.
+//   - origin info elements are read as uint32, as they are written.
 //   - metricData is repeated.
 //
-// Unknown fields, Payload fields other than metricData, origin info, metric
-// flags and the bits of the types column above the tag cardinality are
-// ignored, and reserved tag cardinalities read as Unset.
+// Unknown fields, Payload fields other than metricData, metric flags and the
+// bits of the types column above the tag cardinality are ignored, and reserved
+// tag cardinalities read as Unset.
 package stream
 
 // Column identifies a column of a MetricData message.
@@ -42,11 +43,13 @@ const (
 	ColDictResourceType                      // delta encoded within each set
 	ColDictResourceName                      // delta encoded within each set
 	ColDictSourceTypeName                    // length prefixed strings, index 0 is the empty string
+	ColDictOriginInfo                        // (product, category, service) triples; index 0 is all zeros
 	ColTypes                                 // metric type, value type, flags and cardinality
 	ColNameRefs                              // name index
 	ColTagsetRefs                            // client tagset index
 	ColResourcesRefs                         // resource set index
 	ColSourceTypeNameRefs                    // source type name index
+	ColOriginInfoRefs                        // origin info index
 	ColContainerTagsetRefs                   // tagger tagset index
 	ColIntervals                             // interval of each metric
 	ColNumPoints                             // number of points of each metric
@@ -71,11 +74,13 @@ var colFields = [numCols]uint64{
 	ColDictResourceType:    6,
 	ColDictResourceName:    7,
 	ColDictSourceTypeName:  8,
+	ColDictOriginInfo:      9,
 	ColTypes:               10,
 	ColNameRefs:            11,
 	ColTagsetRefs:          12,
 	ColResourcesRefs:       13,
 	ColSourceTypeNameRefs:  23,
+	ColOriginInfoRefs:      24,
 	ColContainerTagsetRefs: 101,
 	ColIntervals:           14,
 	ColNumPoints:           15,
@@ -98,11 +103,13 @@ var colNames = [numCols]string{
 	ColDictResourceType:    "dictResourceType",
 	ColDictResourceName:    "dictResourceName",
 	ColDictSourceTypeName:  "dictSourceTypeName",
+	ColDictOriginInfo:      "dictOriginInfo",
 	ColTypes:               "types",
 	ColNameRefs:            "nameRefs",
 	ColTagsetRefs:          "tagsetRefs",
 	ColResourcesRefs:       "resourcesRefs",
 	ColSourceTypeNameRefs:  "sourceTypeNameRefs",
+	ColOriginInfoRefs:      "originInfoRefs",
 	ColContainerTagsetRefs: "containerTagsetRefs",
 	ColIntervals:           "intervals",
 	ColNumPoints:           "numPoints",
