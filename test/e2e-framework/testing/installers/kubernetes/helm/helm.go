@@ -10,6 +10,7 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -20,11 +21,15 @@ import (
 	"helm.sh/helm/v4/pkg/cli"
 	"helm.sh/helm/v4/pkg/kube"
 	"helm.sh/helm/v4/pkg/storage/driver"
+	corev1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/apimachinery/pkg/util/wait"
 	"k8s.io/cli-runtime/pkg/genericclioptions"
 	"k8s.io/client-go/kubernetes"
 
+	"github.com/DataDog/datadog-agent/test/e2e-framework/common/utils"
 	compagent "github.com/DataDog/datadog-agent/test/e2e-framework/components/datadog/agent"
 	"github.com/DataDog/datadog-agent/test/e2e-framework/components/datadog/fakeintake"
 	compkube "github.com/DataDog/datadog-agent/test/e2e-framework/components/kubernetes"
@@ -75,6 +80,11 @@ func Install(_ context.Context, env *environments.Kubernetes, p Params) error {
 		}
 	}
 
+	pullSecret, err := ApplyImagePullSecret(context.Background(), env.KubernetesCluster.Client(), p.Namespace)
+	if err != nil {
+		return err
+	}
+
 	output, err := installChart(env.KubernetesCluster.KubeConfig, env.KubernetesCluster.ClusterName, fi, chartParams{
 		AgentVersion:        p.AgentVersion,
 		ClusterAgentVersion: p.ClusterAgentVersion,
@@ -83,6 +93,7 @@ func Install(_ context.Context, env *environments.Kubernetes, p Params) error {
 		APIKey:              apiKey,
 		AppKey:              appKey,
 		RCRootJSON:          rcRootJSON,
+		PullSecret:          pullSecret,
 		Values:              p.Values,
 	})
 	if err != nil {
@@ -102,7 +113,9 @@ type chartParams struct {
 	AgentVersion, ClusterAgentVersion, Namespace string
 	ChartVersion                                 string
 	APIKey, AppKey, RCRootJSON                   string
-	Values                                       map[string]interface{}
+	// PullSecret names the image pull Secret of the Agent images, if any.
+	PullSecret string
+	Values     map[string]interface{}
 }
 
 func installChart(kubeconfig, clusterName string, fi *fakeintake.FakeintakeOutput, p chartParams) (compagent.KubernetesAgentOutput, error) {
@@ -173,13 +186,27 @@ func InstallOrUpgradeChart(kubeconfig, namespace, release, chart, chartVersion s
 // Uninstall removes the Agent that Install installed in namespace, if any, and waits for its
 // resources to be deleted.
 func Uninstall(ctx context.Context, env *environments.Kubernetes, namespace string) error {
-	if err := UninstallRelease(env.KubernetesCluster.KubeConfig, namespace, releaseName); err != nil {
+	removed, err := UninstallRelease(env.KubernetesCluster.KubeConfig, namespace, releaseName)
+	if err != nil || !removed {
+		// Nothing installed: the image pull Secret may be another installation's.
 		return err
 	}
 	// Helm deletes the workloads in the background: wait for their pods too, which would race another
 	// installation for the host ports.
 	selector := "app in (" + releaseName + "-datadog," + releaseName + "-datadog-cluster-agent)"
-	return WaitForPodsGone(ctx, env.KubernetesCluster.Client(), namespace, selector)
+	if err := WaitForPodsGone(ctx, env.KubernetesCluster.Client(), namespace, selector); err != nil {
+		return err
+	}
+	return DeleteImagePullSecret(ctx, env.KubernetesCluster.Client(), namespace)
+}
+
+// DeleteImagePullSecret deletes the Secret ApplyImagePullSecret applies, if it exists.
+func DeleteImagePullSecret(ctx context.Context, client kubernetes.Interface, namespace string) error {
+	err := client.CoreV1().Secrets(namespace).Delete(ctx, utils.DefaultImagePullSecretName, metav1.DeleteOptions{})
+	if err != nil && !apierrors.IsNotFound(err) {
+		return fmt.Errorf("deleting the image pull Secret: %w", err)
+	}
+	return nil
 }
 
 // WaitForPodsGone waits for the pods of namespace that selector selects to be deleted.
@@ -193,22 +220,29 @@ func WaitForPodsGone(ctx context.Context, client kubernetes.Interface, namespace
 	})
 }
 
-// UninstallRelease removes a Helm release from namespace, if it exists, and waits for its resources
-// to be deleted.
-func UninstallRelease(kubeconfig, namespace, release string) error {
+// UninstallRelease removes a Helm release from namespace, if it exists, waits for its resources to be
+// deleted, and returns whether there was one.
+func UninstallRelease(kubeconfig, namespace, release string) (bool, error) {
 	actionConfig, cleanup, err := newActionConfig(kubeconfig, namespace)
 	if err != nil {
-		return err
+		return false, err
 	}
 	defer cleanup()
+	history := helmaction.NewHistory(actionConfig)
+	history.Max = 1
+	if _, err := history.Run(release); errors.Is(err, driver.ErrReleaseNotFound) {
+		return false, nil
+	} else if err != nil {
+		return false, err
+	}
 	uninstall := helmaction.NewUninstall(actionConfig)
 	uninstall.IgnoreNotFound = true
 	uninstall.WaitStrategy = kube.StatusWatcherStrategy
 	uninstall.Timeout = 5 * time.Minute
 	if _, err := uninstall.Run(release); err != nil && !errors.Is(err, driver.ErrReleaseNotFound) {
-		return fmt.Errorf("uninstalling Helm release %s: %w", release, err)
+		return false, fmt.Errorf("uninstalling Helm release %s: %w", release, err)
 	}
-	return nil
+	return true, nil
 }
 
 // FakeintakeEnv returns the environment variables that point every product of the Agent and the
@@ -359,7 +393,7 @@ func buildValues(p chartParams, clusterName string, fi *fakeintake.FakeintakeOut
 		clusterAgent["env"] = rcEnv
 	}
 
-	return map[string]interface{}{
+	values := map[string]interface{}{
 		"datadog": datadog,
 		"agents": map[string]interface{}{
 			"useHostNetwork": true,
@@ -367,6 +401,71 @@ func buildValues(p chartParams, clusterName string, fi *fakeintake.FakeintakeOut
 		},
 		"clusterAgent": clusterAgent,
 	}
+	if p.PullSecret != "" {
+		// Like the Pulumi Agent component (components/datadog/agent/kubernetes_helm.go).
+		pullSecrets := []interface{}{map[string]interface{}{"name": p.PullSecret}}
+		for _, section := range []string{"agents", "clusterAgent", "clusterChecksRunner", "otelAgentGateway"} {
+			s, _ := values[section].(map[string]interface{})
+			if s == nil {
+				s = map[string]interface{}{}
+				values[section] = s
+			}
+			image, _ := s["image"].(map[string]interface{})
+			if image == nil {
+				image = map[string]interface{}{}
+				s["image"] = image
+			}
+			image["pullSecrets"] = pullSecrets
+		}
+	}
+	return values
+}
+
+// ApplyImagePullSecret creates or updates in namespace the image pull Secret of the registry credentials
+// the runner profile has (E2E_IMAGE_PULL_REGISTRY, _USERNAME and _PASSWORD, comma-separated lists, as for
+// the Pulumi Agent component), and returns its name, or "" when the profile has none.
+func ApplyImagePullSecret(ctx context.Context, client kubernetes.Interface, namespace string) (string, error) {
+	store := runner.GetProfile().ParamStore()
+	registry, err := store.GetWithDefault(parameters.ImagePullRegistry, "")
+	if err != nil || registry == "" {
+		return "", err
+	}
+	username, err := store.GetWithDefault(parameters.ImagePullUsername, "")
+	if err != nil {
+		return "", err
+	}
+	password, err := store.Get(parameters.ImagePullPassword)
+	if err != nil {
+		return "", fmt.Errorf("resolving the image pull password: %w", err)
+	}
+	dockerConfig, err := utils.DockerConfigJSON(registry, username, password)
+	if err != nil {
+		return "", err
+	}
+	// The release installs in namespace, which may not exist yet.
+	ns, err := json.Marshal(&corev1.Namespace{TypeMeta: metav1.TypeMeta{APIVersion: "v1", Kind: "Namespace"}, ObjectMeta: metav1.ObjectMeta{Name: namespace}})
+	if err != nil {
+		return "", err
+	}
+	force := true
+	applyOpts := metav1.PatchOptions{FieldManager: fieldManager, Force: &force}
+	if _, err := client.CoreV1().Namespaces().Patch(ctx, namespace, types.ApplyPatchType, ns, applyOpts); err != nil {
+		return "", fmt.Errorf("creating the namespace %s: %w", namespace, err)
+	}
+	secret := &corev1.Secret{
+		TypeMeta:   metav1.TypeMeta{APIVersion: "v1", Kind: "Secret"},
+		ObjectMeta: metav1.ObjectMeta{Name: utils.DefaultImagePullSecretName, Namespace: namespace},
+		Type:       corev1.SecretTypeDockerConfigJson,
+		StringData: map[string]string{corev1.DockerConfigJsonKey: dockerConfig},
+	}
+	b, err := json.Marshal(secret)
+	if err != nil {
+		return "", err
+	}
+	if _, err := client.CoreV1().Secrets(namespace).Patch(ctx, secret.Name, types.ApplyPatchType, b, applyOpts); err != nil {
+		return "", fmt.Errorf("applying the image pull Secret: %w", err)
+	}
+	return secret.Name, nil
 }
 
 func writeTempFile(pattern, content string) (path string, cleanup func(), err error) {

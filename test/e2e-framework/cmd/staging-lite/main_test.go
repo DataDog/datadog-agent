@@ -61,3 +61,14 @@ func TestDeployFlagsCheck(t *testing.T) {
 		})
 	}
 }
+
+func TestIsVersionTag(t *testing.T) {
+	for tag, want := range map[string]bool{
+		"7.86.0": true, "7.86.0-rc.2": true, "7.86.0-jmx": true, "latest": true, "7": true, "7-jmx": true,
+		"157135425-415f40cb": false, "overlay-1796205563": false, "dev": false, "": false,
+	} {
+		if got := isVersionTag(tag); got != want {
+			t.Errorf("isVersionTag(%q) = %v, want %v", tag, got, want)
+		}
+	}
+}

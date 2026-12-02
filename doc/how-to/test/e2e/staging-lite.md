@@ -58,6 +58,24 @@ needs no credentials, such as `registry.datadoghq.com`.
 
 `--values` deep-merges a Helm values file over the defaults, to enable the features your change needs.
 
+### Deploying a CI build
+
+A pipeline publishes its Agent image as `agent-qa:<pipeline-id>-<first 8 characters of the commit SHA>`, and its
+Cluster Agent image as `cluster-agent-qa:<…>`, in the agent-qa ECR. Pass them like any other image:
+
+```bash
+dda inv staging-lite.deploy --name my-sbx \
+  --flags="--agent-image 669783387624.dkr.ecr.us-east-1.amazonaws.com/agent-qa:<pipeline-id>-<sha8>"
+# Or your change overlaid on the build of a pipeline, e.g. of main:
+dda inv staging-lite.iterate --name my-sbx \
+  --flags="--overlay-base 669783387624.dkr.ecr.us-east-1.amazonaws.com/agent-qa:<pipeline-id>-<sha8> --overlay ./bin/agent/agent=/opt/datadog-agent/bin/agent/agent"
+```
+
+When an image flag names the agent-qa or the agent-sandbox ECR, the tasks get a token for it, as `new-e2e-tests.run`
+does, with the profile `dda inv e2e.setup` configures. Both installers make it the `registry-credentials` image pull
+Secret of the Agent workloads, and the VM logs in with it to pull an `--overlay-base`. The token lasts 12 hours, and
+the next `deploy` or `iterate` naming such an image renews it.
+
 ### Deploying with the Datadog Operator
 
 `--installer operator` installs the Agent the way operator users do: the `datadog-operator` chart, then a
