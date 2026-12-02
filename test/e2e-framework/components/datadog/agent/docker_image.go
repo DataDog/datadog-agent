@@ -131,7 +131,13 @@ func dockerAgentFullImagePath(e config.Env, repositoryPath, imageTag string, ote
 
 	if useOtel {
 		if repositoryPath == "" {
-			repositoryPath = defaultOTelDevAgentImageRepo(e)
+			// Only the default nightly tag is known to be on registry.datadoghq.com. An explicit tag
+			// keeps the previous repository, because registry.datadoghq.com may not have it.
+			if imageTag == "" {
+				repositoryPath = defaultOTelDevAgentImageRepo(e)
+			} else {
+				repositoryPath = defaultDevAgentImageRepo(e)
+			}
 		}
 		if imageTag == "" {
 			imageTag = defaultOTAgentImageTag
