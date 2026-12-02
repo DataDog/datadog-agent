@@ -46,18 +46,7 @@ profiles:
           - check_name
           - kind
       - name: pymem.inuse
-      - name: health_platform.issues_detected
-        preserve_tags:
-          - issue_type
-          - severity
       - name: health_platform.active_issues
-        preserve_tags:
-          - issue_type
-      - name: health_platform.reports_sent
-        preserve_tags:
-          - status
-          - error_type
-      - name: health_platform.issues_resolved
         preserve_tags:
           - issue_type
   schedule:
@@ -635,6 +624,10 @@ profiles:
           - proxy_type
           - outcome
           - reason
+      - name: appsec_injector.enabled
+        preserve_tags:
+          - proxy_type
+          - mode
   schedule:
     start_after: 30
     iterations: 0

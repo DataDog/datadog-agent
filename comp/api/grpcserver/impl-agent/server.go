@@ -352,7 +352,13 @@ func (s *serverSecure) ResolveHealthIssue(_ context.Context, in *pb.ResolveHealt
 		return nil, status.Error(codes.InvalidArgument, "issue_id cannot be empty")
 	}
 
-	s.healthPlatformStore.ResolveIssue(in.GetIssueId())
+	if err := s.healthPlatformStore.ResolveIssue(in.GetIssueId()); err != nil {
+		// Dropped on a full queue: tell the remote reporter rather than report success.
+		if errors.Is(err, healthplatformstore.ErrQueueFull) {
+			return nil, status.Error(codes.ResourceExhausted, err.Error())
+		}
+		return nil, status.Errorf(codes.Internal, "failed to resolve issue: %v", err)
+	}
 	return &emptypb.Empty{}, nil
 }
 

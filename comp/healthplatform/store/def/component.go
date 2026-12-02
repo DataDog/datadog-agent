@@ -17,10 +17,11 @@ import (
 	healthplatformpayload "github.com/DataDog/agent-payload/v5/healthplatform"
 )
 
-// ErrQueueFull is returned by ReportIssue when the store's mutation queue is
-// full, or the store is stopping, and the report was dropped. The drop is
-// counted in the health_platform.operations_dropped telemetry counter.
-var ErrQueueFull = errors.New("health platform queue is full; retry")
+// ErrQueueFull is returned by ReportIssue and ResolveIssue when the store's
+// mutation queue is full, or the store is stopping, and the change was
+// dropped. The drop is counted in the health_platform.operations_dropped
+// telemetry counter. Nothing retries the change.
+var ErrQueueFull = errors.New("health platform queue is full, change dropped")
 
 // IssuesObserver holds the channels the store writes issue events into.
 // It is the extension point for reactive integrations — e.g. an MCP server
@@ -66,9 +67,11 @@ type Component interface {
 
 	// ResolveIssue marks the issue with the given IssueId as resolved.
 	// No-op if no such issue is currently active. Like ReportIssue, it queues
-	// the change and returns without waiting for it to apply; it is dropped,
-	// and counted, when the queue is full.
-	ResolveIssue(issueID string)
+	// the change and returns without waiting for it to apply. It returns
+	// ErrQueueFull when the queue is full, or the store is stopping, and the
+	// resolution was dropped. The resolution is not retried, so the issue stays
+	// active until it is resolved again.
+	ResolveIssue(issueID string) error
 
 	// ResolveAllIssues marks every active issue as resolved. Like ReportIssue,
 	// it queues the change and returns without waiting for it to apply.
