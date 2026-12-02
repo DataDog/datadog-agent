@@ -664,8 +664,6 @@ func TestProcessEvents(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			ensureBubbleGlobals(t)
 			synctest.Test(t, func(t *testing.T) {
-				SBOMsSent := atomic.NewInt32(0)
-
 				workloadmetaStore := fxutil.Test[workloadmetamock.Mock](t, fx.Options(
 					fx.Provide(func() log.Component { return logmock.New(t) }),
 					fx.Provide(func() configcomp.Component { return configcomp.NewMock(t) }),
@@ -674,9 +672,7 @@ func TestProcessEvents(t *testing.T) {
 				))
 
 				sender := mocksender.NewMockSender(t, "")
-				sender.On("EventPlatformEvent", mock.Anything, mock.Anything).Return().Run(func(_ mock.Arguments) {
-					SBOMsSent.Inc()
-				})
+				sender.On("EventPlatformEvent", mock.Anything, mock.Anything).Return()
 
 				fakeTagger := taggerfxmock.SetupFakeTagger(t)
 				mockFilterStore := workloadfilterfxmock.SetupMockFilter(t)
@@ -707,7 +703,7 @@ func TestProcessEvents(t *testing.T) {
 				// The queue is processing the events in a different goroutine.
 				// Wait for it to be done with them.
 				synctest.Wait()
-				assert.Equal(t, int32(len(test.expectedSBOMs)), SBOMsSent.Load())
+				sender.AssertNumberOfCalls(t, "EventPlatformEvent", len(test.expectedSBOMs))
 
 				envVarEnv := cfg.GetString("env")
 
