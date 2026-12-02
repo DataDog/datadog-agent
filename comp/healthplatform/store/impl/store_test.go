@@ -1025,7 +1025,8 @@ func (f *failingPersistence) save(state *PersistedState) error {
 }
 
 // TestMutationsDropAndCountWhenQueueFull verifies that a full queue makes
-// mutations drop rather than wait, without surfacing an error to the caller.
+// mutations drop rather than wait: ReportIssue and ResolveIssue return
+// ErrQueueFull, and ResolveAllIssues, which returns nothing, drops too.
 func TestMutationsDropAndCountWhenQueueFull(t *testing.T) {
 	h := newUnstartedTestStore(t) // no worker, so nothing drains the queue
 	for i := 0; i < opsQueueSize; i++ {
@@ -1036,8 +1037,8 @@ func TestMutationsDropAndCountWhenQueueFull(t *testing.T) {
 	go func() {
 		defer close(done)
 		assert.Error(t, h.ReportIssue(&healthplatformpayload.Issue{Id: "t:overflow", IssueName: "t"}),
-			"a full queue must return an error so callers can retry")
-		h.ResolveIssue("t:0")
+			"a dropped report must return an error")
+		assert.ErrorIs(t, h.ResolveIssue("t:0"), storedef.ErrQueueFull, "a dropped resolution must return an error")
 		h.ResolveAllIssues()
 	}()
 	select {
@@ -1177,7 +1178,7 @@ func TestMutationsAfterStopAreDroppedAndCounted(t *testing.T) {
 	require.NoError(t, h.stop(context.Background()))
 
 	require.ErrorIs(t, h.ReportIssue(&healthplatformpayload.Issue{Id: "t:1", IssueName: "t"}), storedef.ErrQueueFull)
-	h.ResolveIssue("t:1")
+	require.ErrorIs(t, h.ResolveIssue("t:1"), storedef.ErrQueueFull)
 	h.ResolveAllIssues()
 
 	dropped := h.metrics.droppedOperations

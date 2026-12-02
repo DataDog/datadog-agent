@@ -345,18 +345,23 @@ if windows_target?
     windows_symbol_stripping_file "#{install_dir}\\bin\\agent\\par-control.exe"
   end
 
+  OPENSSL_BINARIES = [
+    "#{python_3_embedded}\\DLLs\\libcrypto-3-x64.dll",
+    "#{python_3_embedded}\\DLLs\\libssl-3-x64.dll",
+    "#{python_3_embedded}\\bin\\openssl.exe",
+  ] + (fips_mode? ? [
+    "#{python_3_embedded}\\bin\\libcrypto-3-x64.dll",
+    "#{python_3_embedded}\\bin\\libssl-3-x64.dll",
+    "#{python_3_embedded}\\lib\\engines-3\\capi.dll",
+    "#{python_3_embedded}\\lib\\engines-3\\loader_attic.dll",
+    "#{python_3_embedded}\\lib\\engines-3\\padlock.dll",
+    "#{python_3_embedded}\\lib\\ossl-modules\\fips.dll",
+    "#{python_3_embedded}\\lib\\ossl-modules\\legacy.dll",
+  ] : [])
+
   # Strip openssl binaries
-  windows_symbol_stripping_file "#{install_dir}\\embedded3\\DLLs\\libcrypto-3-x64.dll"
-  windows_symbol_stripping_file "#{install_dir}\\embedded3\\DLLs\\libssl-3-x64.dll"
-  windows_symbol_stripping_file "#{install_dir}\\embedded3\\bin\\openssl.exe"
-  if fips_mode?
-    windows_symbol_stripping_file "#{install_dir}\\embedded3\\bin\\libcrypto-3-x64.dll"
-    windows_symbol_stripping_file "#{install_dir}\\embedded3\\bin\\libssl-3-x64.dll"
-    windows_symbol_stripping_file "#{install_dir}\\embedded3\\lib\\engines-3\\capi.dll"
-    windows_symbol_stripping_file "#{install_dir}\\embedded3\\lib\\engines-3\\loader_attic.dll"
-    windows_symbol_stripping_file "#{install_dir}\\embedded3\\lib\\engines-3\\padlock.dll"
-    windows_symbol_stripping_file "#{install_dir}\\embedded3\\lib\\ossl-modules\\fips.dll"
-    windows_symbol_stripping_file "#{install_dir}\\embedded3\\lib\\ossl-modules\\legacy.dll"
+  OPENSSL_BINARIES.each do |bin|
+    windows_symbol_stripping_file bin
   end
 
   if windows_signing_enabled?
@@ -371,12 +376,6 @@ if windows_target?
       "#{python_3_embedded}\\python3.dll",
       "#{python_3_embedded}\\python313.dll",
     ]
-    OPENSSL_BINARIES = [
-      "#{python_3_embedded}\\DLLs\\libcrypto-3-x64.dll",
-      "#{python_3_embedded}\\DLLs\\libssl-3-x64.dll",
-      "#{python_3_embedded}\\bin\\openssl.exe",
-      fips_mode? ? "#{python_3_embedded}\\lib\\ossl-modules\\fips.dll" : nil,
-    ].compact
 
     BINARIES_TO_SIGN = GO_BINARIES + PYTHON_BINARIES + OPENSSL_BINARIES + [
       "#{install_dir}\\bin\\agent\\libdatadog-agent-three.dll",

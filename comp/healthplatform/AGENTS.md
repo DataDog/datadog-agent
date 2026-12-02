@@ -23,7 +23,7 @@ Path B — external reporters (direct)                                          
                                                                                    agenthealth-intake.<site>
 ```
 
-> **Store mutations are asynchronous.** `store.ReportIssue`, `ResolveIssue` and `ResolveAllIssues` validate, queue and return without waiting; a single worker applies them in call order, and drops (and counts) them when its queue is full. A query right after a call may not reflect it yet, so tests against the real store must wait for the change: `require.Eventually` in general, `flush` inside `store/impl`, or, for tests of the whole bundle in this package, a `testing/synctest` bubble with the in-memory fakeintake and `waitForReports` (see `store_integration_test.go`).
+> **Store mutations are asynchronous.** `store.ReportIssue`, `ResolveIssue` and `ResolveAllIssues` validate, queue and return without waiting; a single worker applies them in call order, and drops (and counts) them when its queue is full. `ReportIssue` and `ResolveIssue` then return `ErrQueueFull`. Nothing retries a dropped change, and in-process callers of `ResolveIssue` ignore the error: the store already logs the drop and counts it. A query right after a call may not reflect it yet, so tests against the real store must wait for the change: `require.Eventually` in general, `flush` inside `store/impl`, or, for tests of the whole bundle in this package, a `testing/synctest` bubble with the in-memory fakeintake and `waitForReports` (see `store_integration_test.go`).
 
 Use **Path A** when you want to delegate detection logic and evaluation scheduling to the health platform component. Use **Path B** when an existing component (the collector, autodiscovery) already detects the condition and should call `store.ReportIssue` directly with a fully-built proto `Issue`, or when reporting from another process (system-probe).
 
@@ -75,14 +75,11 @@ The `def` packages (`runner/def`, `store/def`, etc.) contain only interfaces and
 
 ## Telemetry
 
-The `checks` COAT profile collects four metrics every 900 seconds:
+The `checks` COAT profile exports one metric every 900 seconds:
 
-- `health_platform.active_issues{issue_type,severity}`: active instance count, including restored issues; update under `issuesMux` after store and lifecycle mutations. `severity` is the `IssueSeverity` enum name, as on `issues_detected`, and is persisted with each issue so restored issues keep it.
-- `health_platform.reports_sent{status,error_type}`: one count per send attempt; `success/none` or `error/timeout|http_4xx|http_5xx|other`; skipped ticks are excluded.
-- `health_platform.issues_resolved{issue_type}`: one count per transition to resolved, including `ResolveAllIssues`.
-- `health_platform.issues_detected{issue_type,severity}`: pre-existing counter, one count per report with the legacy display-name tags; left unchanged by this profile.
+- `health_platform.active_issues{issue_type,severity}`: active instance count, including restored issues; update under `issuesMux` after store and lifecycle mutations. `severity` is the `IssueSeverity` enum name (for example `ISSUE_SEVERITY_HIGH`), and is persisted with each issue so restored issues keep it.
 
-Use proto `IssueType` (`PersistedIssue.ProtoIssueType`) for these tags; `issuesByName` and the legacy `PersistedIssue.IssueType` hold display names. Leave `issues_detected{issue_type,severity}` unchanged: it counts every report with the legacy tags. Restoring resolved tombstones emits no resolve metrics. Shutdown does not call `ResolveAllIssues`; check callers before adding lifecycle uses that could count restarts as recoveries. COAT drops zero-valued metrics.
+Use proto `IssueType` (`PersistedIssue.ProtoIssueType`) for the `issue_type` tag; `issuesByName` and the legacy `PersistedIssue.IssueType` hold display names. COAT drops zero-valued metrics.
 
 Count active instances from persisted state by proto type, excluding records without a display name as restoration does. Empty proto types from older state or unregistered issues share one series, and records restored without a severity (from state written before severity was persisted, or from the Agent Health API, which returns none) count as `ISSUE_SEVERITY_UNSPECIFIED`, in the same series as issues reported without one; refresh the previous labels when re-reporting changes the proto type or severity so their gauge cannot remain stale.
 

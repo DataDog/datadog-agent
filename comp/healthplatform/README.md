@@ -58,7 +58,11 @@ These calls never block their caller, since the store cannot know which callers 
 path (Autodiscovery reports while holding its config lock). They validate their input, queue the
 change and return; a single worker applies queued changes in call order, so a query made right after
 a call may not reflect it yet. When the queue (1000 changes) is full, the change is dropped and
-counted in the `health_platform.operations_dropped` telemetry counter. Lifecycle state is saved at
+counted in the `health_platform.operations_dropped` telemetry counter, the store logs a warning,
+and `ReportIssue` and `ResolveIssue` return `ErrQueueFull`. Nothing retries a dropped change:
+in-process callers of `ResolveIssue` ignore the error, remote reporters get `RESOURCE_EXHAUSTED`
+from the `ReportHealthIssue` and `ResolveHealthIssue` RPCs, and the Python `report_issue` and
+`resolve_issue` bindings return normally. Lifecycle state is saved at
 most every 10 seconds, only when it changed, and once more on shutdown.
 
 On-disk state uses human-readable strings (`"active"`, `"resolved"`). The store accepts `"new"` and `"ongoing"` as legacy aliases for `"active"` when reading persistence files written by older agent versions (schema v2).
@@ -131,21 +135,17 @@ affected-count is a backend follow-up, not handled by the agent today. Document 
 
 ## Telemetry
 
-The `checks` COAT profile sends these `health_platform` metrics every 900 seconds:
+The `checks` COAT profile sends this `health_platform` metric every 900 seconds:
 
 | Metric | Tags | Meaning |
 |---|---|---|
 | `active_issues` | `issue_type`, `severity` | Gauge of active issue instances, including restored issues |
-| `reports_sent` | `status`, `error_type` | Counter of send attempts; skipped ticks are excluded |
-| `issues_resolved` | `issue_type` | Counter of transitions to resolved |
 
-These metrics use the caller-defined proto `IssueType` identifier, not the legacy display-name key in `issuesByName` / `PersistedIssue.IssueType`. Issues reported without an `IssueType` are tagged `issue_type:unknown`. Because `issues_detected` keeps the legacy key, its `issue_type` values do not match these metrics; do not join them on that tag. `reports_sent` uses `status:success,error_type:none` or `status:error` with `error_type:timeout|http_4xx|http_5xx|other`.
+The exported metric uses the caller-defined proto `IssueType` identifier, not the legacy display-name key in `issuesByName` / `PersistedIssue.IssueType`. Issues reported without an `IssueType` are tagged `issue_type:unknown`.
 
-The gauge counts active persisted instances by proto type and severity, including an empty type for older restored records or unregistered issues. `severity` uses the same `IssueSeverity` enum names as `issues_detected` (for example `ISSUE_SEVERITY_HIGH`); issues reported without a severity are tagged `ISSUE_SEVERITY_UNSPECIFIED`, and so are records restored from state written before severity was persisted and issues restored from the Agent Health API (`persist_remotely_on_kubernetes`), whose response has no severity, until their check reports them again. Re-reporting an instance moves its count to its current proto type and severity.
+The gauge counts active persisted instances by proto type and severity, including an empty type for older restored records or unregistered issues. `severity` uses the `IssueSeverity` enum names (for example `ISSUE_SEVERITY_HIGH`); issues reported without a severity are tagged `ISSUE_SEVERITY_UNSPECIFIED`, and so are records restored from state written before severity was persisted and issues restored from the Agent Health API (`persist_remotely_on_kubernetes`), whose response has no severity, until their check reports them again. Re-reporting an instance moves its count to its current proto type and severity.
 
-Resolve metrics count each issue instance once per transition, including `ResolveAllIssues`; shutdown does not resolve issues. Shared cluster issue IDs can undercount per-Agent recoveries when the first recovering Agent resolves the shared issue.
-
-COAT excludes zero-valued metrics, so resolved types with an active count of zero are omitted. The existing `issues_detected{issue_type,severity}` counter continues counting every report with its existing tags. The remote COAT profiles list needs the same entries when it becomes the source of truth.
+COAT excludes zero-valued metrics, so resolved types with an active count of zero are omitted.
 
 ## Current issues
 
