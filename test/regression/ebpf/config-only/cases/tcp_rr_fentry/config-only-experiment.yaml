@@ -1,5 +1,5 @@
 # Network tracer on in both variants: kprobe (baseline) vs fentry (comparison).
-optimization_goal: none
+optimization_goal: ingress_throughput
 erratic: false
 
 target:
