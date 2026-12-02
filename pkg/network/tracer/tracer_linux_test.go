@@ -4378,6 +4378,72 @@ func (s *TracerSuite) TestTCPResetWhileOpenReportsOwner() {
 	assert.Equal(t, []uint32{testPid}, closedPids, "the close should be reported once, with the pid of the process that holds the socket")
 }
 
+// TestTCPReconnectAfterStartupDisconnect checks that a socket connected before the tracer started,
+// then disconnected with connect(AF_UNSPEC) and connected again, reports the new connection's own
+// counters. The startup snapshot stores the first connection's counters as the socket's offsets,
+// and tcp_disconnect zeroes the kernel's counters, so the offsets must be read again at the new
+// connect. The disconnect is made to look as if it happened while system-probe was starting, after
+// the snapshot and before the hooks were attached, so that nothing marked the socket's storage.
+func (s *TracerSuite) TestTCPReconnectAfterStartupDisconnect() {
+	t := s.T()
+	if ebpftest.GetBuildMode() != ebpftest.SK {
+		t.Skip("only the SK tracer stores the counters of the sockets it finds at startup as offsets")
+	}
+
+	echo := func(c net.Conn) {
+		_, _ = io.Copy(c, c)
+		c.Close()
+	}
+	firstServer := tracertestutil.NewTCPServer(echo)
+	t.Cleanup(firstServer.Shutdown)
+	require.NoError(t, firstServer.Run())
+	secondServer := tracertestutil.NewTCPServer(echo)
+	t.Cleanup(secondServer.Shutdown)
+	require.NoError(t, secondServer.Run())
+
+	// more bytes on the first connection than on the second, so that the second's counters minus
+	// the first's would wrap around
+	const firstPayloadSize, secondPayloadSize = 4096, 100
+	fd := connectRawTCP(t, firstServer.Addr().(*net.TCPAddr))
+	fdClosed := false
+	t.Cleanup(func() {
+		// not twice: the fd number can have been reused meanwhile
+		if !fdClosed {
+			unix.Close(fd)
+		}
+	})
+	echoRawTCP(t, fd, genPayload(firstPayloadSize))
+
+	tr := setupTracer(t, testConfig())
+
+	skTCPStats, err := tr.GetMap("sk_tcp_stats")
+	require.NoError(t, err)
+	snapshot := make([]byte, skTCPStats.ValueSize())
+	require.NoError(t, skTCPStats.Lookup(uint32(fd), &snapshot), "storage of the socket from the startup snapshot")
+
+	disconnectTCP(t, fd)
+	// the hooks saw the disconnect and marked the storage: put it back as the snapshot left it
+	require.NoError(t, skTCPStats.Update(uint32(fd), snapshot, ebpf.UpdateExist))
+
+	secondAddr := secondServer.Addr().(*net.TCPAddr)
+	sa := &unix.SockaddrInet4{Port: secondAddr.Port}
+	copy(sa.Addr[:], secondAddr.IP.To4())
+	require.NoError(t, unix.Connect(fd, sa))
+	echoRawTCP(t, fd, genPayload(secondPayloadSize))
+	localAddr := rawTCPLocalAddr(t, fd)
+	fdClosed = true
+	require.NoError(t, unix.Close(fd))
+
+	var totals tcpConnTotals
+	require.True(t, pollConnections(t, tr, 3*time.Second, func(conns *network.Connections) bool {
+		totals.add(conns, localAddr, secondAddr)
+		return totals.closed > 0
+	}), "second connection not reported closed\n%s", strings.Join(totals.reports, "\n"))
+	assert.Equal(t, uint64(secondPayloadSize), totals.sentBytes, "bytes sent on the second connection\n%s", strings.Join(totals.reports, "\n"))
+	// the server's FIN can be counted as a received byte
+	assert.InDelta(t, secondPayloadSize, totals.recvBytes, 1, "bytes received on the second connection\n%s", strings.Join(totals.reports, "\n"))
+}
+
 func (s *TracerSuite) TestTCPFailureConnectionTimeout() {
 	remoteAddr := &net.TCPAddr{
 		IP:   net.ParseIP("127.0.0.1"),

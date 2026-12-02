@@ -117,8 +117,12 @@ static __always_inline void send_tcp_close_event(struct sock *sk, sk_tcp_stats_t
     sk_stats->close_sent = 1;
 }
 
-// reset_sk_tcp_stats starts tracking a new connection on a socket that was already used for
-// one, which tcp_disconnect makes possible.
+// reset_sk_tcp_stats starts tracking a new connection on a socket, at tcp_connect. The socket can
+// have been used for an earlier connection, which tcp_disconnect makes possible, and its storage
+// then holds that connection's state. Only what is set before tcp_connect for the new connection is
+// kept: the netns, which doesn't change. The other fields set before tcp_connect (the pid, start
+// time and direction from the startup snapshot or an earlier connection) are set again by
+// tcp_connect_entry, and the tuple by sockops and create_tcp_conn.
 static __always_inline void reset_sk_tcp_stats(struct sock *sk, sk_tcp_stats_t *sk_stats) {
     // cleared first, so that the new connection is tracked even if the counters can't be read
     __u32 netns = sk_stats->tup.netns;
@@ -134,7 +138,8 @@ static __always_inline void reset_sk_tcp_stats(struct sock *sk, sk_tcp_stats_t *
     if (!tp) {
         return;
     }
-    // tcp_disconnect already zeroed these, but they are offsets, so stay consistent anyway
+    // tcp_disconnect zeroed these (and a new socket's are zero), but read them anyway, as the
+    // offsets the new connection's counters are reported against
     sk_stats->initial.sent_bytes = tp->bytes_sent;
     sk_stats->initial.recv_bytes = tp->bytes_received;
     sk_stats->initial.sent_packets = tp->segs_out;
@@ -259,10 +264,12 @@ int BPF_PROG(tcp_connect_entry, struct sock *sk) {
         return 0;
     }
     log_debug("tcp_connect: sk=%p", sk);
-    if (sk_stats->close_sent || sk_stats->state_transitions) {
-        // the socket was used for an earlier connection
-        reset_sk_tcp_stats(sk, sk_stats);
-    }
+    // Always reset, rather than only when the hooks saw an earlier connection end (close_sent or a
+    // state transition): the startup snapshot stores the counters of a connection established
+    // before system-probe as its offsets, and if the socket is disconnected before the hooks are
+    // attached, nothing marks it, while tcp_disconnect zeroes the counters. The next connection's
+    // counters minus those offsets would wrap around.
+    reset_sk_tcp_stats(sk, sk_stats);
     sk_stats->tup.pid = GET_USER_MODE_PID(bpf_get_current_pid_tgid());
     sk_stats->start_ns = bpf_ktime_get_ns();
     sk_stats->direction = CONN_DIRECTION_OUTGOING;
