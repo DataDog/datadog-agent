@@ -9,6 +9,7 @@ from pathlib import Path
 
 REPO_ROOT = Path(__file__).parent.parent.parent
 SELECT_SH = REPO_ROOT / "bazel" / "tools" / "remote-cache-select.sh"
+BAZEL_WRAPPER = REPO_ROOT / "tools" / "bazel"
 BASH = shutil.which("bash") or "/bin/bash"
 _COREUTILS = ("id", "mkdir", "chmod", "stat", "date", "cat", "grep")
 
@@ -246,6 +247,141 @@ class TestRemoteCacheSelect(unittest.TestCase):
                 check=False,
             )
             self.assertNotIn("unbound variable", res.stderr)
+
+
+class TestBazelWrapper(unittest.TestCase):
+    """Exercise tools/bazel argument injection and startup-option handling."""
+
+    def _run_wrapper(self, args: list[str], *, uname_s: str = "Linux", uname_m: str = "x86_64", extra_env=None):
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = Path(tmp)
+            bin_dir = tmp / "bin"
+            bin_dir.mkdir()
+            for name in ("dirname", "cat"):
+                real = shutil.which(name)
+                if real:
+                    (bin_dir / name).symlink_to(real)
+
+            (bin_dir / "uname").write_text(
+                "#!/bin/sh\n"
+                'case "$1" in\n'
+                f'  -s) printf "%s\n" {shlex.quote(uname_s)} ;;\n'
+                f'  -m) printf "%s\n" {shlex.quote(uname_m)} ;;\n'
+                "esac\n"
+            )
+            (bin_dir / "uname").chmod(0o755)
+
+            fake_bazel = tmp / "fake_bazel"
+            fake_bazel.write_text('#!/bin/sh\nfor a in "$@"; do printf "%s\n" "$a"; done\n')
+            fake_bazel.chmod(0o755)
+
+            env = {
+                "PATH": str(bin_dir),
+                "HOME": str(tmp),
+                "BAZEL_REAL": str(fake_bazel),
+                "BAZELISK_SKIP_WRAPPER": "true",
+                "DD_BAZEL_REMOTE_CACHE": "off",
+            }
+            if extra_env:
+                env.update(extra_env)
+
+            res = subprocess.run(
+                [BASH, str(BAZEL_WRAPPER), *args],
+                capture_output=True,
+                text=True,
+                env=env,
+                check=False,
+            )
+            self.assertEqual(res.returncode, 0, f"stderr={res.stderr!r}")
+            return res.stdout.splitlines()
+
+    def test_os_arch_matrix(self):
+        cases = [
+            ("Linux", "x86_64", ["build", "--config=linux_x86_64", "//foo:bar"]),
+            ("Linux", "aarch64", ["build", "//foo:bar"]),
+            ("Linux", "armv7l", ["build", "//foo:bar"]),
+            ("Darwin", "arm64", ["build", "//foo:bar"]),
+            ("MSYS_NT-10.0", "x86_64", ["build", "//foo:bar"]),
+        ]
+        for uname_s, uname_m, expected in cases:
+            with self.subTest(uname_s=uname_s, uname_m=uname_m):
+                self.assertEqual(
+                    self._run_wrapper(["build", "//foo:bar"], uname_s=uname_s, uname_m=uname_m),
+                    expected,
+                )
+
+    def test_split_form_startup_options_preserved(self):
+        self.assertEqual(
+            self._run_wrapper(["--output_base", "/tmp/example-bazel", "info", "release"]),
+            ["--output_base", "/tmp/example-bazel", "info", "--config=linux_x86_64", "release"],
+        )
+        self.assertEqual(
+            self._run_wrapper(
+                [
+                    "--output_user_root",
+                    "/tmp/root",
+                    "--bazelrc",
+                    "/tmp/custom.rc",
+                    "--max_idle_secs",
+                    "60",
+                    "build",
+                    "//a:b",
+                ]
+            ),
+            [
+                "--output_user_root",
+                "/tmp/root",
+                "--bazelrc",
+                "/tmp/custom.rc",
+                "--max_idle_secs",
+                "60",
+                "build",
+                "--config=linux_x86_64",
+                "//a:b",
+            ],
+        )
+
+    def test_equals_form_startup_option_preserved(self):
+        self.assertEqual(
+            self._run_wrapper(["--output_base=/tmp/example-bazel", "info", "release"]),
+            ["--output_base=/tmp/example-bazel", "info", "--config=linux_x86_64", "release"],
+        )
+
+    def test_ignore_all_rc_files_skips_workspace_configs(self):
+        self.assertEqual(
+            self._run_wrapper(["--ignore_all_rc_files", "info", "release"]),
+            ["--ignore_all_rc_files", "info", "release"],
+        )
+        self.assertEqual(
+            self._run_wrapper(
+                ["--output_base", "/tmp/example-bazel", "--ignore_all_rc_files", "info", "release"],
+                extra_env={"DD_BAZEL_REMOTE_CACHE": "on"},
+            ),
+            ["--output_base", "/tmp/example-bazel", "--ignore_all_rc_files", "info", "release"],
+        )
+
+    def test_noworkspace_rc_skips_workspace_configs(self):
+        self.assertEqual(
+            self._run_wrapper(["--noworkspace_rc", "build", "//foo:bar"]),
+            ["--noworkspace_rc", "build", "//foo:bar"],
+        )
+        # Re-enabling --workspace_rc after --noworkspace_rc restores injection.
+        self.assertEqual(
+            self._run_wrapper(["--noworkspace_rc", "--workspace_rc", "build", "//foo:bar"]),
+            ["--noworkspace_rc", "--workspace_rc", "build", "--config=linux_x86_64", "//foo:bar"],
+        )
+
+    def test_rc_flag_after_command_is_not_treated_as_startup_option(self):
+        self.assertEqual(
+            self._run_wrapper(["run", "//foo:bar", "--", "--ignore_all_rc_files"]),
+            ["run", "--config=linux_x86_64", "//foo:bar", "--", "--ignore_all_rc_files"],
+        )
+
+    def test_no_command_leaves_args_unchanged(self):
+        self.assertEqual(
+            self._run_wrapper(["--version"]),
+            ["--version"],
+        )
 
 
 if __name__ == "__main__":
