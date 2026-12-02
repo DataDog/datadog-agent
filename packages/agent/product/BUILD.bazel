@@ -387,19 +387,16 @@ pkg_files(
     prefix = "bin/agent/dist",
 )
 
-# FIPS omits the binary until Bazel has a FIPS Go toolchain.
 pkg_filegroup(
     name = "system_probe_install_dir_files",
     srcs = [
+        ":system_probe_binary",
         ":system_probe_co_re_objects",
         ":system_probe_dist_config",
         ":system_probe_ebpf_objects",
         ":system_probe_llvm_bpf",
         ":system_probe_runtime_sources",
     ] + select({
-        "//bazel/platforms:fips": [],
-        "//conditions:default": [":system_probe_binary"],
-    }) + select({
         "//bazel/rules/ebpf:package_minimized_btfs_linux": [":system_probe_minimized_btfs"],
         "//conditions:default": [],
     }),
