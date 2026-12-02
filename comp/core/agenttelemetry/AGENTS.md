@@ -285,4 +285,5 @@ Fill the card **description** with both of these:
 - **Usage:** use cases, and any dashboards / monitors / ddcoat queries.
 - **Removed or Changed:** version/date and reason (only if applicable).
 
-See `ASUP-98` (`config.schema_violations`) for a complete, well-formed example.
+See [`ASUP-98`](https://datadoghq.atlassian.net/browse/ASUP-98) (`config.schema_violations`)
+for a complete, well-formed example.
