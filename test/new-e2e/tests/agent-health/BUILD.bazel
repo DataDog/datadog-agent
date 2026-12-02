@@ -5,6 +5,7 @@ dd_agent_go_test(
     name = "agent-health_test",
     srcs = [
         "admission_probe_test.go",
+        "agent_telemetry_test.go",
         "docker_permission_test.go",
         "dogstatsd_client_drops_test.go",
         "helpers_test.go",
@@ -38,6 +39,7 @@ dd_agent_go_test(
         "//test/e2e-framework/testing/runner",
         "//test/e2e-framework/testing/runner/parameters",
         "//test/fakeintake/aggregator",
+        "//test/fakeintake/client",
         "@com_github_datadog_agent_payload_v5//healthplatform",
         "@com_github_pulumi_pulumi_kubernetes_sdk_v4//go/kubernetes",
         "@com_github_pulumi_pulumi_kubernetes_sdk_v4//go/kubernetes/apps/v1:apps",
