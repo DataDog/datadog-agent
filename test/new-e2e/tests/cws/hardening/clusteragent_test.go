@@ -217,7 +217,7 @@ func (s *hardeningSuite) waitLeaderMayMark(policy string) {
 
 // restartClusterAgent restarts every replica, as kubectl rollout restart does.
 func (s *hardeningSuite) restartClusterAgent() {
-	s.keepStatusLog()
+	s.keepStatusLog(s.clusterAgentPods(s.T())...)
 	patch := fmt.Sprintf(`{"spec":{"template":{"metadata":{"annotations":{"kubectl.kubernetes.io/restartedAt":%q}}}}}`, time.Now().Format(time.RFC3339))
 	_, err := s.client.AppsV1().Deployments(s.dca.namespace).Patch(s.T().Context(), s.dca.deployment, types.StrategicMergePatchType, []byte(patch), metav1.PatchOptions{})
 	require.NoError(s.T(), err)

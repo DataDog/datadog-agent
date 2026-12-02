@@ -8,7 +8,9 @@ package hardening
 import (
 	"bufio"
 	"context"
+	"errors"
 	"fmt"
+	"io"
 	"regexp"
 	"slices"
 	"strings"
@@ -31,8 +33,9 @@ type statusLog struct {
 
 const (
 	statusLogPoll = 10 * time.Second
-	// statusLogRead bounds the read of one pod's logs, so that a stuck
-	// stream delays no other.
+	// statusLogRead bounds a read of one pod's logs in a poll, and of all the
+	// pods' logs in one attempt to keep them, so that a stuck stream delays
+	// neither the next poll nor the next attempt.
 	statusLogRead = 20 * time.Second
 )
 
@@ -44,7 +47,7 @@ func (s *hardeningSuite) collectStatusLog() {
 	s.statusLog = &statusLog{seen: map[string]bool{}}
 	go func() {
 		for {
-			_ = s.readStatusLines(ctx)
+			s.pollStatusLines(ctx)
 			select {
 			case <-ctx.Done():
 				return
@@ -54,50 +57,56 @@ func (s *hardeningSuite) collectStatusLog() {
 	}()
 }
 
-// keepStatusLog reads every replica's status lines now, and fails the test if
-// it can't: call it before deleting a Cluster Agent pod, whose logs go with it.
-func (s *hardeningSuite) keepStatusLog() {
+// keepStatusLog reads the status lines of pods now, and fails the test if it
+// can't: call it before deleting Cluster Agent pods, whose logs go with them.
+func (s *hardeningSuite) keepStatusLog(pods ...string) {
 	s.T().Helper()
 	s.eventually(func(c *assert.CollectT) {
-		require.NoError(c, s.readStatusLines(s.T().Context()))
+		ctx, cancel := context.WithTimeout(s.T().Context(), statusLogRead)
+		defer cancel()
+		for _, pod := range pods {
+			require.NoError(c, s.readStatusLines(ctx, pod), "logs of %s", pod)
+		}
 	}, time.Minute, "cannot keep the Cluster Agent's status lines")
 }
 
-// readStatusLines adds the status lines every Cluster Agent pod logged since
-// the suite started, and returns the first read that failed.
-func (s *hardeningSuite) readStatusLines(ctx context.Context) error {
+// pollStatusLines reads the status lines of every Cluster Agent pod. Errors
+// are left for the next poll.
+func (s *hardeningSuite) pollStatusLines(ctx context.Context) {
 	list, cancel := context.WithTimeout(ctx, statusLogRead)
 	defer cancel()
 	pods, err := s.client.CoreV1().Pods(s.dca.namespace).List(list, metav1.ListOptions{LabelSelector: s.dca.selector})
 	if err != nil {
-		return err
+		return
 	}
-	var failed error
 	for _, pod := range pods.Items {
-		if err := s.readPodStatusLines(ctx, pod.Name); err != nil && failed == nil {
-			failed = fmt.Errorf("logs of %s: %w", pod.Name, err)
-		}
+		read, done := context.WithTimeout(ctx, statusLogRead)
+		_ = s.readStatusLines(read, pod.Name)
+		done()
 	}
-	return failed
 }
 
-func (s *hardeningSuite) readPodStatusLines(ctx context.Context, pod string) error {
-	ctx, cancel := context.WithTimeout(ctx, statusLogRead)
-	defer cancel()
+// readStatusLines adds the status lines pod logged since the suite started.
+func (s *hardeningSuite) readStatusLines(ctx context.Context, pod string) error {
 	since := metav1.NewTime(s.suiteStart)
 	stream, err := s.client.CoreV1().Pods(s.dca.namespace).GetLogs(pod, &corev1.PodLogOptions{Container: "cluster-agent", SinceTime: &since}).Stream(ctx)
 	if err != nil {
 		return err
 	}
 	defer stream.Close()
-	scanner := bufio.NewScanner(stream)
-	scanner.Buffer(nil, 1<<20)
-	for scanner.Scan() {
-		if line := scanner.Text(); strings.Contains(line, "hardening policy ") {
-			s.statusLog.add(line)
+	reader := bufio.NewReader(stream)
+	for {
+		line, err := reader.ReadString('\n')
+		if errors.Is(err, io.EOF) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		if strings.Contains(line, "hardening policy ") {
+			s.statusLog.add(strings.TrimSuffix(line, "\n"))
 		}
 	}
-	return scanner.Err()
 }
 
 func (l *statusLog) add(line string) {
