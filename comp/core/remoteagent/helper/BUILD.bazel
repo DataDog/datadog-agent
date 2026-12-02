@@ -29,6 +29,7 @@ go_library(
 dd_agent_go_test(
     name = "helper_test",
     srcs = [
+        "serverhelper_socket_test.go",
         "serverhelper_test.go",
         "telemetry_test.go",
     ],

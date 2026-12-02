@@ -18,6 +18,7 @@ import (
 
 const cmdServerName string = "CMD API Server"
 const cmdServerShortName string = "CMD"
+const cmdSocketServerName string = "CMD API Server (unix socket)"
 
 func (server *apiServer) startCMDServer(
 	cmdAddr string,
@@ -66,6 +67,19 @@ func (server *apiServer) startCMDServer(
 
 	server.cmdServer = srv
 	startServer(cmdListener, srv, cmdServerName)
+
+	// Optionally serve the same handler (gRPC, HTTP, TLS and token auth) on a unix socket,
+	// for clients in another pod that share the socket directory (e.g. system-probe).
+	if socketPath, enabled := listener.GetCMDSocketPath(); enabled {
+		socketListener, err := listener.GetUnixListener(socketPath)
+		if err != nil {
+			stopServer(srv, cmdServerName)
+			server.cmdServer = nil
+			return fmt.Errorf("unable to listen to CMD socket %s: %v", socketPath, err)
+		}
+		server.cmdSocketAddr = socketListener.Addr()
+		startServer(socketListener, srv, cmdSocketServerName)
+	}
 
 	return nil
 }

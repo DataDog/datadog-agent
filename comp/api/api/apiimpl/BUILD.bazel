@@ -33,6 +33,7 @@ go_library(
 dd_agent_go_test(
     name = "apiimpl_test",
     srcs = [
+        "api_socket_linux_test.go",
         "api_test.go",
     ],
     embed = [":apiimpl"],

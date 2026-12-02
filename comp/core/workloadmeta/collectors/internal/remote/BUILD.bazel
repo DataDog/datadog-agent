@@ -24,7 +24,10 @@ go_library(
 
 dd_agent_go_test(
     name = "remote_test",
-    srcs = ["generic_test.go"],
+    srcs = [
+        "generic_dial_test.go",
+        "generic_test.go",
+    ],
     embed = [":remote"],
     deps = [
         "//comp/core/ipc/mock",

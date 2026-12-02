@@ -31,6 +31,7 @@ type apiServer struct {
 	cfg               config.Component
 	ipc               ipc.Component
 	cmdAddr           net.Addr
+	cmdSocketAddr     net.Addr
 	ipcAddr           net.Addr
 	cmdServer         *http.Server
 	ipcServer         *http.Server
