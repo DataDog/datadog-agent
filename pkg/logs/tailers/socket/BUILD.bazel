@@ -30,10 +30,8 @@ dd_agent_go_test(
     ],
     embed = [":socket"],
     deps = [
-        "//comp/logs-library/metrics",
         "//comp/logs/agent/config",
         "//pkg/config/mock",
-        "//pkg/logs/internal/decoder",
         "//pkg/logs/internal/parsers/syslog",
         "//pkg/logs/message",
         "//pkg/logs/sources",

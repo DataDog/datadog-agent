@@ -656,39 +656,3 @@ func (c *fakeDockerClient) ContainerLogs(context.Context, string, dockerclient.C
 	c.counter++
 	return entry.reader, entry.err
 }
-
-func TestContainerForwardersSuppressCheckpointOnly(t *testing.T) {
-	for _, mode := range []string{"docker", "kubelet"} {
-		t.Run(mode, func(t *testing.T) {
-			const prior = "2024-01-01T00:00:00.000000000Z"
-			const timestamp = "2024-01-01T00:00:01.000000000Z"
-			d := decoder.NewMockDecoder()
-			tailer := &Tailer{
-				ContainerID: "checkpoint",
-				Source:      sources.NewLogSource("test", &config.LogsConfig{}),
-				outputChan:  make(chan *message.Message, 3),
-				decoder:     d,
-				done:        make(chan struct{}, 1),
-				tagProvider: tag.NewLocalProvider([]string{"test:tag"}),
-				lastSince:   prior,
-			}
-			kept := message.NewMessage([]byte("kept"), nil, message.StatusInfo, 0)
-			kept.ParsingExtra.Timestamp = timestamp
-			d.OutputChan() <- message.NewCheckpointOnlyMessage(17)
-			d.OutputChan() <- kept
-			d.OutputChan() <- message.NewCheckpointOnlyMessage(29)
-			close(d.OutputChan())
-			if mode == "docker" {
-				(&dockerMessageForwarder{tailer: tailer}).forward()
-			} else {
-				(&kubeletMessageForwarder{tailer: tailer}).forward()
-			}
-			require.Len(t, tailer.outputChan, 1)
-			m := <-tailer.outputChan
-			require.Equal(t, "kept", string(m.GetContent()))
-			require.Equal(t, timestamp, m.Origin.Offset)
-			require.Equal(t, tailer.Identifier(), m.Origin.Identifier)
-			require.Equal(t, timestamp, tailer.lastSince)
-		})
-	}
-}

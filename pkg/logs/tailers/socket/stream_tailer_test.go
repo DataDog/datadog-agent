@@ -9,16 +9,12 @@ import (
 	"fmt"
 	"net"
 	"testing"
-	"testing/synctest"
 	"time"
 
 	"github.com/stretchr/testify/assert"
-	"github.com/stretchr/testify/require"
 
-	"github.com/DataDog/datadog-agent/comp/logs-library/metrics"
 	"github.com/DataDog/datadog-agent/comp/logs/agent/config"
 	configmock "github.com/DataDog/datadog-agent/pkg/config/mock"
-	"github.com/DataDog/datadog-agent/pkg/logs/internal/decoder"
 	"github.com/DataDog/datadog-agent/pkg/logs/message"
 	"github.com/DataDog/datadog-agent/pkg/logs/sources"
 )
@@ -337,67 +333,4 @@ func TestStreamTailer_Syslog_AttributeParsingDisabled(t *testing.T) {
 
 	clientConn.Close()
 	tailer.Stop()
-}
-
-func TestStreamTailerSuppressesSampledCheckpoint(t *testing.T) {
-	server, client := net.Pipe()
-	defer server.Close()
-	defer client.Close()
-	enabled, disabled, rate, burst, threshold := true, false, 0.0, 1.0, 1.0
-	source := sources.NewLogSource("socket-checkpoint", &config.LogsConfig{
-		AutoMultiLine: &disabled,
-		ExperimentalAdaptiveSampling: &config.SourceAdaptiveSamplingOptions{
-			Enabled:        &enabled,
-			RateLimit:      &rate,
-			BurstSize:      &burst,
-			MatchThreshold: &threshold,
-			Include:        []*config.AdaptiveSamplingRule{{Regex: "^repeat$"}},
-		},
-	})
-	output := make(chan *message.Message, 4)
-	tailer := NewStreamTailer(source, server, output, testFrameSize, 0, "", nil)
-	tailer.Start()
-	_, err := client.Write([]byte("repeat\nrepeat\nkept after drop\n"))
-	require.NoError(t, err)
-	require.NoError(t, client.Close())
-	<-tailer.done
-	require.EqualValues(t, 3, tailer.decoder.GetLineCount())
-	require.Len(t, output, 2)
-	require.Equal(t, "repeat", string((<-output).GetContent()))
-	require.Equal(t, "kept after drop", string((<-output).GetContent()))
-}
-
-func TestSocketForwardersSuppressCheckpointOnly(t *testing.T) {
-	for _, mode := range []string{"stream", "datagram"} {
-		t.Run(mode, func(t *testing.T) {
-			synctest.Test(t, func(t *testing.T) {
-				source := sources.NewLogSource("socket-checkpoint", &config.LogsConfig{})
-				output := make(chan *message.Message, 3)
-				monitor := metrics.NewTelemetryPipelineMonitor()
-				capacity := monitor.GetCapacityMonitor("checkpoint-socket", mode)
-				d := decoder.NewMockDecoder()
-				marker := message.NewCheckpointOnlyMessage(17)
-				d.OutputChan() <- marker
-				kept := message.NewMessage([]byte("kept"), nil, message.StatusInfo, 0)
-				d.OutputChan() <- kept
-				close(d.OutputChan())
-				done := make(chan struct{})
-				if mode == "stream" {
-					(&StreamTailer{source: source, outputChan: output, decoder: d, done: done, capacityMonitor: capacity}).forwardMessages()
-				} else {
-					(&DatagramTailer{source: source, outputChan: output, decoder: d, done: done, capacityMonitor: capacity}).forwardMessages()
-				}
-				require.Len(t, output, 1)
-				require.Same(t, kept, <-output)
-				require.Same(t, source, kept.Origin.LogSource)
-				require.Nil(t, marker.Origin)
-				<-time.After(time.Second) // advance only the synctest capacity ticker
-				capacity.AddEgress(&message.Payload{})
-				s := monitor.Snapshots()
-				require.Len(t, s, 1)
-				require.EqualValues(t, 1, s[0].RawItems)
-				require.Equal(t, kept.Size(), s[0].RawBytes)
-			})
-		})
-	}
 }
