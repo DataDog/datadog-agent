@@ -99,6 +99,7 @@ nav:
     - Run JMXFetch: how-to/run-jmxfetch.md
   - Health platform:
     - Classify a health issue's reporting path: how-to/healthplatform/classify-reporting-path.md
+    - Validate a reported issue end to end: how-to/healthplatform/e2e-validation.md
   - Debug agents:
     - how-to/debug-agents/index.md
     - Linux: how-to/debug-agents/linux.md
