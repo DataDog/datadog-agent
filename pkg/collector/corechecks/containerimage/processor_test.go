@@ -6,7 +6,6 @@
 package containerimage
 
 import (
-	"context"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -577,7 +576,7 @@ func TestProcessEvents(t *testing.T) {
 	// Resolve the hostname outside of the bubble, from the configuration so that
 	// no provider is probed: the other providers start goroutines that never stop.
 	pkgconfigmock.New(t).SetInTest("hostname", "test-hostname")
-	_, _ = hostname.Get(context.TODO())
+	_, _ = hostname.Get(t.Context())
 
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
@@ -601,7 +600,7 @@ func TestProcessEvents(t *testing.T) {
 				synctest.Wait()
 				sender.AssertNumberOfCalls(t, "EventPlatformEvent", len(test.expectedImages))
 
-				hname, _ := hostname.Get(context.TODO())
+				hname, _ := hostname.Get(t.Context())
 				for _, expectedImage := range test.expectedImages {
 					encoded, err := proto.Marshal(&model.ContainerImagePayload{
 						Version: "v1",
