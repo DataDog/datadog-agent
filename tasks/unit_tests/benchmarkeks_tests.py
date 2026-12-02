@@ -349,6 +349,25 @@ class TestDoneComment(unittest.TestCase):
         self.assertIn(f"\n[Job]({JOB_URL}) \N{MIDDLE DOT} [Pipeline]({PIPELINE_URL})\n\nReport\n", comment)
         self.assertNotIn("Dashboard", comment)
 
+    def test_no_regression(self):
+        comment = done_comment(JOB_URL, PIPELINE_URL, "a6c0b31b", report("improvement", "unchanged"), "Report\n")
+        self.assertTrue(
+            comment.startswith(
+                "\N{WHITE HEAVY CHECK MARK} **No regression**: 1 improvement out of 2 metrics, commit `a6c0b31b`.\n"
+            ),
+            comment,
+        )
+
+    def test_incomplete_comparison(self):
+        comment = done_comment(JOB_URL, PIPELINE_URL, "a6c0b31b", report("improvement", "error"), "Report\n")
+        self.assertTrue(
+            comment.startswith(
+                "\N{WARNING SIGN}\N{VARIATION SELECTOR-16} **Incomplete comparison**: 1 improvement, 1 metric not "
+                "compared out of 2 metrics, commit `a6c0b31b`. It fails the pipeline.\n"
+            ),
+            comment,
+        )
+
     def test_failed(self):
         comment = done_comment(JOB_URL, PIPELINE_URL, "a6c0b31b", None, None)
         self.assertTrue(comment.startswith("\N{WARNING SIGN}\N{VARIATION SELECTOR-16} **Benchmark failed**: "))
