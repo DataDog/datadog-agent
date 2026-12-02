@@ -57,6 +57,7 @@ dd_agent_go_test(
     embed = [":impl"],
     deps = [
         "//comp/core/config",
+        "//comp/core/hostname/hostnameinterface/def",
         "//comp/core/hostname/hostnameinterface/mock",
         "//comp/core/ipc/mock",
         "//comp/core/log/mock",

@@ -187,7 +187,7 @@ type hostAliasesPayload struct {
 
 // hostAliasesPayloads returns the payloads shaped like the dogtel extension's:
 // internalHostname and meta only, with hostname and host_aliases in meta, and
-// on EC2 instance-id and ec2-hostname, but nothing else. The core Agent's host
+// possibly instance-id, ec2-hostname and agent-hostname, but nothing else. The core Agent's host
 // metadata carries many more fields.
 func hostAliasesPayloads(payloads []intakePayload) []hostAliasesPayload {
 	var found []hostAliasesPayload
@@ -201,6 +201,7 @@ func hostAliasesPayloads(payloads []intakePayload) []hostAliasesPayload {
 		}
 		delete(meta, "instance-id")
 		delete(meta, "ec2-hostname")
+		delete(meta, "agent-hostname")
 		if !hasKeys(meta, "hostname", "host_aliases") {
 			continue
 		}

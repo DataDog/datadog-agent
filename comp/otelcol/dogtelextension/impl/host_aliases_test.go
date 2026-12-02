@@ -20,6 +20,7 @@ import (
 	"go.opentelemetry.io/collector/component"
 
 	configmock "github.com/DataDog/datadog-agent/comp/core/config"
+	hostnameinterfacedef "github.com/DataDog/datadog-agent/comp/core/hostname/hostnameinterface/def"
 	hostnameinterface "github.com/DataDog/datadog-agent/comp/core/hostname/hostnameinterface/mock"
 	ipcmock "github.com/DataDog/datadog-agent/comp/core/ipc/mock"
 	logmock "github.com/DataDog/datadog-agent/comp/core/log/mock"
@@ -151,6 +152,65 @@ func TestHostAliasesPayloadOnEC2(t *testing.T) {
 			"ec2-hostname": "ip-10-0-0-1.ec2.internal"
 		}
 	}`, (*payloads)[0])
+}
+
+// configHostname is a hostname component whose hostname comes from the
+// configuration, as with DD_HOSTNAME.
+type configHostname string
+
+func (h configHostname) Get(context.Context) (string, error) { return string(h), nil }
+func (h configHostname) GetSafe(context.Context) string      { return string(h) }
+func (h configHostname) GetWithProvider(context.Context) (hostnameinterfacedef.Data, error) {
+	return hostnameinterfacedef.Data{Hostname: string(h), Provider: hostnameinterfacedef.ConfigProvider}, nil
+}
+
+func TestHostAliasesForceConfigAsCanonical(t *testing.T) {
+	const ec2Default = "ip-10-0-0-1.ec2.internal"
+	env := &fakeHostAliasesEnv{aliases: []string{"i-0123456789abcdef0"}, instanceID: "i-0123456789abcdef0", ec2Hostname: ec2Default}
+
+	t.Run("sends a configured hostname as agent-hostname", func(t *testing.T) {
+		sender, s := newTestHostAliasesSender(t, env)
+		sender.hostname = configHostname(ec2Default)
+		sender.forceConfigHostname = true
+		payloads := expectPayload(s)
+
+		sender.collect(context.Background())
+
+		require.Len(t, *payloads, 1)
+		assert.JSONEq(t, `{
+			"internalHostname": "`+ec2Default+`",
+			"meta": {
+				"hostname": "`+ec2Default+`",
+				"host_aliases": ["i-0123456789abcdef0"],
+				"instance-id": "i-0123456789abcdef0",
+				"ec2-hostname": "`+ec2Default+`",
+				"agent-hostname": "`+ec2Default+`"
+			}
+		}`, (*payloads)[0])
+	})
+
+	for name, configure := range map[string]func(*hostAliasesSender){
+		"without the setting":                 func(s *hostAliasesSender) { s.hostname = configHostname(ec2Default) },
+		"with a hostname not from the config": func(s *hostAliasesSender) { s.forceConfigHostname = true },
+	} {
+		t.Run(name, func(t *testing.T) {
+			sender, s := newTestHostAliasesSender(t, env)
+			configure(sender)
+			payloads := expectPayload(s)
+
+			sender.collect(context.Background())
+
+			require.Len(t, *payloads, 1)
+			assert.NotContains(t, (*payloads)[0], "agent-hostname")
+		})
+	}
+
+	t.Run("reads the setting", func(t *testing.T) {
+		hostname, _ := hostnameinterface.NewMock(testHostname)
+		cfg := configmock.NewMockWithOverrides(t, map[string]interface{}{"hostname_force_config_as_canonical": true})
+		sender := newHostAliasesSender(cfg, logmock.New(t), hostname, serializermock.NewMetricSerializer(t), nil)
+		assert.True(t, sender.forceConfigHostname)
+	})
 }
 
 func TestHostAliasesNoneBesidesHostname(t *testing.T) {

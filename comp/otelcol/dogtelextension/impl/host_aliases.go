@@ -84,6 +84,9 @@ type hostAliasesMeta struct {
 	HostAliases []string `json:"host_aliases"`
 	InstanceID  string   `json:"instance-id,omitempty"`
 	EC2Hostname string   `json:"ec2-hostname,omitempty"`
+	// AgentHostname is the hostname, when it comes from the configuration and
+	// hostname_force_config_as_canonical is set.
+	AgentHostname string `json:"agent-hostname,omitempty"`
 }
 
 var _ marshaler.TypedJSONMarshaler = (*hostAliasesPayload)(nil)
@@ -117,10 +120,12 @@ type hostAliasesSender struct {
 
 	backoff     *backoff.ExponentialBackOff
 	stopTimeout time.Duration // how long stop waits for a payload being sent
-	agentOnNode string        // name of the core Agent pod last seen on this node
-	podsWaits   int           // consecutive checks without any pod of this node
-	noAliases   bool          // whether the last collection found no alias to send
-	noHostname  bool          // whether the last collection found no hostname
+	// forceConfigHostname is hostname_force_config_as_canonical.
+	forceConfigHostname bool
+	agentOnNode         string // name of the core Agent pod last seen on this node
+	podsWaits           int    // consecutive checks without any pod of this node
+	noAliases           bool   // whether the last collection found no alias to send
+	noHostname          bool   // whether the last collection found no hostname
 
 	cancel  context.CancelFunc
 	done    chan struct{}
@@ -161,15 +166,16 @@ func newHostAliasesSender(cfg coreconfig.Component, logger log.Component, hostna
 		getContainer = wmeta.GetContainer
 	}
 	return &hostAliasesSender{
-		log:          logger,
-		hostname:     hostname,
-		serializer:   s,
-		isKubernetes: func() bool { return env.IsFeaturePresent(env.Kubernetes) },
-		listPods:     listPods,
-		getContainer: getContainer,
-		getCloudHost: cloudHost,
-		backoff:      bo,
-		stopTimeout:  cfg.GetDuration("metadata_provider_stop_timeout"),
+		log:                 logger,
+		hostname:            hostname,
+		serializer:          s,
+		isKubernetes:        func() bool { return env.IsFeaturePresent(env.Kubernetes) },
+		listPods:            listPods,
+		getContainer:        getContainer,
+		getCloudHost:        cloudHost,
+		backoff:             bo,
+		stopTimeout:         cfg.GetDuration("metadata_provider_stop_timeout"),
+		forceConfigHostname: cfg.GetBool("hostname_force_config_as_canonical"),
 	}
 }
 
@@ -258,7 +264,7 @@ func (s *hostAliasesSender) run(ctx context.Context) {
 func (s *hostAliasesSender) collect(ctx context.Context) time.Duration {
 	sendCtx, cancel := context.WithTimeout(ctx, hostAliasesTimeout)
 	defer cancel()
-	hostname, err := s.hostname.Get(sendCtx)
+	hostnameData, err := s.hostname.GetWithProvider(sendCtx)
 	if err != nil {
 		// No warning when Shutdown interrupted the collection.
 		if ctx.Err() == nil {
@@ -267,7 +273,7 @@ func (s *hostAliasesSender) collect(ctx context.Context) time.Duration {
 		return s.nextInterval()
 	}
 	// Checked before the pods, which sidecars may not see.
-	if hostname == "" {
+	if hostnameData.Hostname == "" {
 		// No host to tie aliases to, as in sidecar mode (e.g. Fargate), where
 		// the otel-agent's telemetry has no hostname either.
 		if !s.noHostname {
@@ -309,13 +315,20 @@ func (s *hostAliasesSender) collect(ctx context.Context) time.Duration {
 	}
 
 	// No warning when Shutdown interrupted the collection.
-	if err := s.send(sendCtx, hostname); err != nil && ctx.Err() == nil {
+	if err := s.send(sendCtx, hostnameData); err != nil && ctx.Err() == nil {
 		s.log.Warnf("Unable to send host aliases: %s", err)
 	}
 	return s.nextInterval()
 }
 
-func (s *hostAliasesSender) send(ctx context.Context, hostname string) error {
+func (s *hostAliasesSender) send(ctx context.Context, hostnameData hostnameinterface.Data) error {
+	hostname := hostnameData.Hostname
+	// Like the core Agent, ask the backend to keep a configured hostname as
+	// the host's name, even an EC2 default one (ip-...), when told to.
+	var agentHostname string
+	if s.forceConfigHostname && hostnameData.FromConfiguration() {
+		agentHostname = hostname
+	}
 	names := s.getCloudHost(ctx)
 	aliases := []string{} // never null, like the core Agent's
 	for _, alias := range names.aliases {
@@ -347,10 +360,11 @@ func (s *hostAliasesSender) send(ctx context.Context, hostname string) error {
 	return s.serializer.SendHostMetadata(&hostAliasesPayload{
 		InternalHostname: hostname,
 		Meta: hostAliasesMeta{
-			Hostname:    hostname,
-			HostAliases: aliases,
-			InstanceID:  names.instanceID,
-			EC2Hostname: names.ec2Hostname,
+			Hostname:      hostname,
+			HostAliases:   aliases,
+			InstanceID:    names.instanceID,
+			EC2Hostname:   names.ec2Hostname,
+			AgentHostname: agentHostname,
 		},
 	})
 }
