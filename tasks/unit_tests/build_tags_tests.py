@@ -109,6 +109,14 @@ class TestCodegenPayloadData(unittest.TestCase):
                 self.assertNotIn("rc_x509", tags)
                 self.assertNotIn("rcx509_nonfips", tags)
 
+    def test_rc_x509_is_excluded_from_unit_test_and_lint_builds(self):
+        # Test builds don't link the native library; the component injects a fake factory.
+        for build in ("unit-tests", "lint"):
+            with self.subTest(build=build):
+                tags = build_tags.get_default_build_tags(build=build, flavor=AgentFlavor.base, platform="linux")
+                self.assertNotIn("rc_x509", tags)
+                self.assertNotIn("rcx509_nonfips", tags)
+
     def test_rc_x509_is_enabled_on_windows_but_not_for_fips(self):
         tags = build_tags.get_default_build_tags(build="agent", flavor=AgentFlavor.base, platform="win32")
         self.assertIn("rc_x509", tags)

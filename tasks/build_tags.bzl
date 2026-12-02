@@ -314,8 +314,10 @@ DARWIN_EXCLUDED_TAGS = set(["docker", "containerd", "cri"])
 # Unit test build tags
 UNIT_TEST_TAGS = set(["test"])
 
-# List of tags to always remove when running unit tests
-UNIT_TEST_EXCLUDED_TAGS = set(["datadog.no_waf", "pcap"])
+# List of tags to always remove when running unit tests. rc_x509 links a native
+# library that test builds don't provide; the component is tested with an
+# injected client factory instead.
+UNIT_TEST_EXCLUDED_TAGS = set(["datadog.no_waf", "pcap", "rc_x509", "rcx509_nonfips"])
 
 # Tags that only change source selection in external dependencies. They are
 # useful for shipped binaries, but ordinary unit tests should not create a
