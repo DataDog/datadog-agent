@@ -108,8 +108,6 @@ dd_agent_go_test(
     ],
     embed = [":check"],
     gotags_sets = [["ncm"]],
-    # expects umask 022, RBE workers use 077
-    tags = ["no-remote-exec"],
     deps = [
         "//comp/aggregator/demultiplexer/def",
         "//comp/collector/collector/def",
