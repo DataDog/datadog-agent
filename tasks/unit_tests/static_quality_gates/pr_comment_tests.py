@@ -789,3 +789,57 @@ class TestExceptionBanner(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+class TestResultLine(unittest.TestCase):
+    @patch.dict('os.environ', {'CI_COMMIT_REF_NAME': 'pikachu', 'CI_COMMIT_BRANCH': 'sequoia'})
+    @patch("tasks.static_quality_gates.pr_comment.pr_commenter")
+    def test_names_first_three_failing_gates(self, pr_commenter_mock):
+        """More than three failing gates: the first three are named, the others counted."""
+        from invoke import MockContext
+
+        names = ['gateA', 'gateB', 'gateC', 'gateD', 'gateE']
+        display_pr_comment(
+            MockContext(),
+            GateEvaluationResult(
+                verdicts=[
+                    GateVerdict(name=name, failure=GateFailureKind.AbsoluteLimitExceeded, blocking=True, message='x')
+                    for name in names
+                ],
+                has_blocking_failures=True,
+            ),
+            GateMetricHandler("main", "dev"),
+            "ancestor123",
+            MagicMock(),
+        )
+        body = pr_commenter_mock.call_args[1]['body']
+        self.assertTrue(
+            body.startswith('❌ **Failed**: 5 gates failing, which blocks the merge: gateA, gateB, gateC and 2 more.\n')
+        )
+
+    @patch.dict('os.environ', {'CI_COMMIT_REF_NAME': 'pikachu', 'CI_COMMIT_BRANCH': 'sequoia'})
+    @patch("tasks.static_quality_gates.pr_comment.pr_commenter")
+    def test_largest_change_is_a_decrease(self, pr_commenter_mock):
+        """The largest change is the largest in size, whatever its sign, and keeps its minus sign."""
+        from invoke import MockContext
+
+        gate_metric_handler = GateMetricHandler("main", "dev")
+        for name, relative in (('gateA', 3 * 1024 * 1024), ('gateB', -8 * 1024 * 1024)):
+            gate_metric_handler.metrics[name] = {
+                "current_on_disk_size": 100 * 1024 * 1024,
+                "max_on_disk_size": 150 * 1024 * 1024,
+                "relative_on_disk_size": relative,
+            }
+        display_pr_comment(
+            MockContext(),
+            GateEvaluationResult(
+                verdicts=[GateVerdict(name='gateA', failure=None), GateVerdict(name='gateB', failure=None)]
+            ),
+            gate_metric_handler,
+            "ancestor123",
+            MagicMock(),
+        )
+        body = pr_commenter_mock.call_args[1]['body']
+        self.assertTrue(
+            body.startswith('✅ **Passed**: 2 gates within their limits; largest change: gateB -8.0 MiB.\n')
+        )
