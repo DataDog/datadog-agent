@@ -6,7 +6,6 @@
 package containerimage
 
 import (
-	"context"
 	"testing"
 	"time"
 

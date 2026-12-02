@@ -129,7 +129,7 @@ func TestHealthIssueRPCsReportDroppedChanges(t *testing.T) {
 		)
 		srv := serverWithStore(store)
 
-		_, err := srv.ReportHealthIssue(context.Background(), &pb.ReportHealthIssueRequest{
+		_, err := srv.ReportHealthIssue(t.Context(), &pb.ReportHealthIssueRequest{
 			Issue: &healthplatformpayload.Issue{Id: "remote:dropped", IssueName: "remote-test"},
 		})
 		require.NoError(t, err)
@@ -138,14 +138,14 @@ func TestHealthIssueRPCsReportDroppedChanges(t *testing.T) {
 
 		// Hold the worker, wait until it is held on a change, and fill its queue through the RPC.
 		gate.Hold()
-		_, err = srv.ReportHealthIssue(context.Background(), &pb.ReportHealthIssueRequest{
+		_, err = srv.ReportHealthIssue(t.Context(), &pb.ReportHealthIssueRequest{
 			Issue: &healthplatformpayload.Issue{Id: "remote:held", IssueName: "remote-test"},
 		})
 		require.NoError(t, err)
 		gate.WaitParked(t)
 		filled := false
 		for i := 0; i < 10_000 && !filled; i++ {
-			_, err := srv.ReportHealthIssue(context.Background(), &pb.ReportHealthIssueRequest{
+			_, err := srv.ReportHealthIssue(t.Context(), &pb.ReportHealthIssueRequest{
 				Issue: &healthplatformpayload.Issue{Id: fmt.Sprintf("remote:filler:%d", i), IssueName: "remote-test"},
 			})
 			if err != nil {
@@ -155,7 +155,7 @@ func TestHealthIssueRPCsReportDroppedChanges(t *testing.T) {
 		}
 		require.True(t, filled, "the queue never filled")
 
-		_, err = srv.ResolveHealthIssue(context.Background(), &pb.ResolveHealthIssueRequest{IssueId: "remote:dropped"})
+		_, err = srv.ResolveHealthIssue(t.Context(), &pb.ResolveHealthIssueRequest{IssueId: "remote:dropped"})
 		require.Error(t, err)
 		assert.Equal(t, codes.ResourceExhausted, status.Code(err), "a resolution dropped on a full queue")
 

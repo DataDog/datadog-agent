@@ -8,7 +8,6 @@
 package sbom
 
 import (
-	"context"
 	"errors"
 	"runtime"
 	"strconv"

@@ -8,7 +8,6 @@
 package custommetrics
 
 import (
-	"context"
 	"encoding/json"
 	"fmt"
 	"testing"

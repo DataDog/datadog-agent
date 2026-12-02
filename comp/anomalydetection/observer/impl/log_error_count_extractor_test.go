@@ -226,7 +226,7 @@ anomaly_detection:
 					timestampMs: sec * 1000, tags: []string{"service:api"}})
 			}
 			require.Len(t, lc.hooks, 1)
-			require.NoError(t, lc.hooks[0].OnStop(context.Background()))
+			require.NoError(t, lc.hooks[0].OnStop(t.Context()))
 			found := false
 			for _, registration := range obs.engine.detectors {
 				found = found || registration.detector.Name() == LogFailureDetectorName

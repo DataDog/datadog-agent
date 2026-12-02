@@ -1307,7 +1307,7 @@ func TestSubmittedPayloadFullConfiguration(t *testing.T) {
 				require.NoError(t, p.Subscriber.Handlers()[0].OnChange(pkgremoteflags.FlagValue(*tt.dropFlag)))
 			}
 
-			p.Comp.(*inventoryagent).Collect(context.Background())
+			p.Comp.(*inventoryagent).Collect(t.Context())
 			require.NotNil(t, sent, "no payload submitted")
 
 			raw, err := sent.MarshalJSON()

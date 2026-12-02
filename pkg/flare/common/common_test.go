@@ -6,7 +6,6 @@
 package common
 
 import (
-	"context"
 	"fmt"
 	"net"
 	"net/http"

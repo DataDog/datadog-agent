@@ -6,7 +6,6 @@
 package com_datadoghq_remoteaction_networkdevices
 
 import (
-	"context"
 	"testing"
 
 	"github.com/stretchr/testify/assert"

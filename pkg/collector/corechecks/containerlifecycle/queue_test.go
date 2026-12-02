@@ -6,14 +6,14 @@
 package containerlifecycle
 
 import (
-	"context"
 	"strconv"
 	"testing"
 
 	model "github.com/DataDog/agent-payload/v5/contlcycle"
+	"github.com/stretchr/testify/assert"
+
 	types "github.com/DataDog/datadog-agent/pkg/containerlifecycle"
 	"github.com/DataDog/datadog-agent/pkg/util/hostname"
-	"github.com/stretchr/testify/assert"
 )
 
 func fakeContainerEvent(objID string) LifecycleEvent {

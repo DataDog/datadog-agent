@@ -8,7 +8,6 @@
 package istio
 
 import (
-	"context"
 	"errors"
 	"testing"
 

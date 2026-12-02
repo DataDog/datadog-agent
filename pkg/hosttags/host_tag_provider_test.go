@@ -6,7 +6,6 @@
 package hosttags
 
 import (
-	"context"
 	"testing"
 	"time"
 

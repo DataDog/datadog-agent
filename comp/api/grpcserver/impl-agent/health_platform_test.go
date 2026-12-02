@@ -202,7 +202,7 @@ func TestResolveHealthIssue_QueueFull(t *testing.T) {
 	require.NoError(t, storeMock.ReportIssue(&healthplatformpayload.Issue{Id: "to-resolve", IssueName: "to-resolve"}))
 	storeMock.SetResolveIssueError(healthplatformstore.ErrQueueFull)
 
-	_, err := srv.ResolveHealthIssue(context.Background(), &pb.ResolveHealthIssueRequest{IssueId: "to-resolve"})
+	_, err := srv.ResolveHealthIssue(t.Context(), &pb.ResolveHealthIssueRequest{IssueId: "to-resolve"})
 	require.Error(t, err)
 	assert.Equal(t, codes.ResourceExhausted, status.Code(err))
 	assert.NotNil(t, storeMock.GetIssue("to-resolve"))

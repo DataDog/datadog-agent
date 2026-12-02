@@ -8,7 +8,6 @@
 package patch
 
 import (
-	"context"
 	"testing"
 
 	"github.com/DataDog/datadog-agent/pkg/clusteragent/admission/common"
