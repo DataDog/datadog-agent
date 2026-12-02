@@ -15,7 +15,6 @@ import (
 	v1 "github.com/opencontainers/image-spec/specs-go/v1"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/mock"
-	"go.uber.org/atomic"
 	"google.golang.org/protobuf/proto"
 	timestamp "google.golang.org/protobuf/types/known/timestamppb"
 
@@ -583,12 +582,8 @@ func TestProcessEvents(t *testing.T) {
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
-				imagesSent := atomic.NewInt32(0)
-
 				sender := mocksender.NewMockSender(t, "")
-				sender.On("EventPlatformEvent", mock.Anything, mock.Anything).Return().Run(func(_ mock.Arguments) {
-					imagesSent.Inc()
-				})
+				sender.On("EventPlatformEvent", mock.Anything, mock.Anything).Return()
 
 				// Define a max size of 1 for the queue. With a size > 1, it's difficult to
 				// control the number of events sent on each call.
@@ -604,7 +599,7 @@ func TestProcessEvents(t *testing.T) {
 				// The queue is processing the events in a different goroutine.
 				// Wait for it to be done with them.
 				synctest.Wait()
-				assert.Equal(t, int32(len(test.expectedImages)), imagesSent.Load())
+				sender.AssertNumberOfCalls(t, "EventPlatformEvent", len(test.expectedImages))
 
 				hname, _ := hostname.Get(context.TODO())
 				for _, expectedImage := range test.expectedImages {
