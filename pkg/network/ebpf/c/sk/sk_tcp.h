@@ -92,6 +92,35 @@ static __always_inline void send_tcp_close_event(struct sock *sk, sk_tcp_stats_t
     }
 }
 
+// reset_sk_tcp_stats starts tracking a new connection on a socket that was already used for one.
+// A socket can be connected again after tcp_disconnect, for example once a connect failed or
+// after connect(AF_UNSPEC). Nothing from the earlier connection may carry over, in particular
+// close_sent, or the new connection's close would never be sent.
+static __always_inline void reset_sk_tcp_stats(struct sock *sk, sk_tcp_stats_t *sk_stats) {
+    __u32 netns = sk_stats->tup.netns;
+    sk_stats->tup = (conn_tuple_t){};
+    sk_stats->tup.netns = netns;
+    sk_stats->state_transitions = 0;
+    sk_stats->failure_reason = 0;
+    sk_stats->tcp_event_stats = (tcp_event_stats_t){};
+    sk_stats->close_sent = 0;
+
+    struct tcp_sock *tp = bpf_skc_to_tcp_sock(sk);
+    if (!tp) {
+        return;
+    }
+    // tcp_disconnect zeroes these, so the offsets read for a socket that existed at startup no
+    // longer apply
+    sk_stats->initial.sent_bytes = tp->bytes_sent;
+    sk_stats->initial.recv_bytes = tp->bytes_received;
+    sk_stats->initial.sent_packets = tp->segs_out;
+    sk_stats->initial.recv_packets = tp->segs_in;
+    sk_stats->initial.retransmits = tp->total_retrans;
+    sk_stats->initial.reord_seen = tp->reord_seen;
+    sk_stats->initial.rcv_ooopack = tp->rcv_ooopack;
+    sk_stats->initial.delivered_ce = tp->delivered_ce;
+}
+
 static __always_inline void sockops_tcp_close(struct bpf_sock_ops *ctx, struct sock *sk, sk_tcp_stats_t *sk_stats) {
     log_debug("sockops: sk=%p state=TCP_CLOSE", sk);
     sk_stats->state_transitions |= (1 << TCP_CLOSE);
@@ -206,6 +235,10 @@ int BPF_PROG(tcp_connect_entry, struct sock *sk) {
         return 0;
     }
     log_debug("tcp_connect: sk=%p", sk);
+    if (sk_stats->close_sent || sk_stats->state_transitions) {
+        // the socket was used for an earlier connection
+        reset_sk_tcp_stats(sk, sk_stats);
+    }
     sk_stats->tup.pid = GET_USER_MODE_PID(bpf_get_current_pid_tgid());
     sk_stats->start_ns = bpf_ktime_get_ns();
     sk_stats->direction = CONN_DIRECTION_OUTGOING;

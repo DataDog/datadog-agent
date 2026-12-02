@@ -3752,6 +3752,70 @@ func (s *TracerSuite) TestTCPFailureConnectionCanceledByShutdown() {
 	}, 3*time.Second, 100*time.Millisecond, "canceled connection not recorded properly")
 }
 
+// TestTCPReconnectAfterFailedConnect checks that a socket connected again after a failed connect
+// is tracked as a new connection, and that the new connection's close is reported.
+func (s *TracerSuite) TestTCPReconnectAfterFailedConnect() {
+	t := s.T()
+	cfg := testConfig()
+	if cfg.EnableEbpfless {
+		t.Skip("ebpf-less tracks connections from packets, not sockets")
+	}
+	cfg.TCPFailedConnectionsEnabled = true
+	tr := setupTracer(t, cfg)
+
+	server := tracertestutil.NewTCPServer(func(c net.Conn) {
+		r := bufio.NewReader(c)
+		r.ReadBytes(byte('\n'))
+		c.Write(genPayload(serverMessageSize))
+		c.Close()
+	})
+	t.Cleanup(server.Shutdown)
+	require.NoError(t, server.Run())
+	serverAddr := server.Address()
+	srvPort := addrPort(serverAddr)
+
+	// a port with nothing listening on it
+	l, err := net.Listen("tcp4", "127.0.0.1:0")
+	require.NoError(t, err)
+	refusedPort := l.Addr().(*net.TCPAddr).Port
+	require.NoError(t, l.Close())
+
+	fd, err := syscall.Socket(syscall.AF_INET, syscall.SOCK_STREAM, syscall.IPPROTO_TCP)
+	require.NoError(t, err)
+	f := os.NewFile(uintptr(fd), "")
+	t.Cleanup(func() { f.Close() })
+
+	// A blocking connect that fails disconnects the socket, which can then be connected again.
+	// The failed connect sends the socket's close event.
+	err = syscall.Connect(fd, &syscall.SockaddrInet4{Port: refusedPort, Addr: [4]byte{127, 0, 0, 1}})
+	require.ErrorIs(t, err, syscall.ECONNREFUSED)
+
+	require.NoError(t, syscall.Connect(fd, &syscall.SockaddrInet4{Port: srvPort, Addr: [4]byte{127, 0, 0, 1}}))
+	c, err := net.FileConn(f)
+	require.NoError(t, err)
+	_, err = c.Write(genPayload(clientMessageSize))
+	require.NoError(t, err)
+	r := bufio.NewReader(c)
+	r.ReadBytes(byte('\n'))
+	localAddr, remoteAddr := c.LocalAddr(), c.RemoteAddr()
+	require.NoError(t, c.Close())
+	require.NoError(t, f.Close())
+
+	require.EventuallyWithT(t, func(collect *assert.CollectT) {
+		connections, cleanup := getConnections(collect, tr)
+		defer cleanup()
+		conn, ok := findConnection(localAddr, remoteAddr, connections)
+		require.True(collect, ok)
+
+		m := conn.Monotonic
+		assert.Equal(collect, clientMessageSize, int(m.SentBytes))
+		assert.InDelta(collect, serverMessageSize, int(m.RecvBytes), 1)
+		assert.Equal(collect, uint16(1), m.TCPEstablished)
+		assert.Equal(collect, uint16(1), m.TCPClosed)
+		assert.Empty(collect, conn.TCPFailures, "the reconnected socket's connection should have no failures")
+	}, 3*time.Second, 100*time.Millisecond, "closed connection of the reconnected socket not found")
+}
+
 func (s *TracerSuite) TestTCPOngoingConnectPidCleanedOnClose() {
 	t := s.T()
 	if mode := ebpftest.GetBuildMode(); mode == ebpftest.Ebpfless || mode == ebpftest.SK {
