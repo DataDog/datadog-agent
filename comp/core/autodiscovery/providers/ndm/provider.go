@@ -13,15 +13,18 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"net/netip"
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 
 	"github.com/DataDog/datadog-agent/comp/core/autodiscovery/integration"
 	"github.com/DataDog/datadog-agent/comp/core/autodiscovery/providers/names"
 	"github.com/DataDog/datadog-agent/comp/core/autodiscovery/providers/ndm/handler"
 	"github.com/DataDog/datadog-agent/comp/core/autodiscovery/providers/types"
 	log "github.com/DataDog/datadog-agent/comp/core/log/def"
+	rcconfig "github.com/DataDog/datadog-agent/comp/ndm/rcconfig/def"
 	"github.com/DataDog/datadog-agent/pkg/remoteconfig/state"
 )
 
@@ -32,11 +35,14 @@ type Provider struct {
 	snapshotters map[string]handler.Snapshotter
 	keys         []string // registered keys, sorted, for deterministic iteration
 
-	stateMutex sync.RWMutex // guards activeByPath, snapshotByPath, configErrors and closed
+	stateMutex sync.RWMutex // guards activeByPath, devicesByPath, snapshotByPath, configErrors and closed
 
 	activeByPath   map[string]map[string][]integration.Config // path -> key -> configs
+	devicesByPath  map[string]map[string]struct{}             // path -> IPs its configs poll
 	snapshotByPath map[string]map[string]json.RawMessage      // path -> snapshotted key -> last valid value
 	configErrors   map[string]types.ErrorMsgSet
+
+	managed atomic.Pointer[map[string]struct{}] // union of devicesByPath, read without the lock
 
 	configChanges chan integration.ConfigChanges
 	shutdownCh    chan struct{}
@@ -44,7 +50,10 @@ type Provider struct {
 	closed        bool
 }
 
-var _ types.StreamingConfigProvider = (*Provider)(nil)
+var (
+	_ types.StreamingConfigProvider = (*Provider)(nil)
+	_ rcconfig.Component            = (*Provider)(nil)
+)
 
 // NewProvider builds the provider from its handlers, one per document key. It
 // fails if a handler is neither a Renderer nor a Snapshotter.
@@ -89,17 +98,26 @@ func NewProvider(logComp log.Component, handlers []handler.Handler) (*Provider, 
 	configChanges := make(chan integration.ConfigChanges, 10)
 	configChanges <- integration.ConfigChanges{}
 
-	return &Provider{
+	p := &Provider{
 		log:            logComp,
 		renderers:      renderers,
 		snapshotters:   snapshotters,
 		keys:           keys,
 		activeByPath:   make(map[string]map[string][]integration.Config),
+		devicesByPath:  make(map[string]map[string]struct{}),
 		snapshotByPath: make(map[string]map[string]json.RawMessage),
 		configErrors:   make(map[string]types.ErrorMsgSet),
 		configChanges:  configChanges,
 		shutdownCh:     make(chan struct{}),
-	}, nil
+	}
+	p.managed.Store(&map[string]struct{}{})
+	return p, nil
+}
+
+// IsManaged reports whether an active config of this provider polls ip.
+func (p *Provider) IsManaged(ip string) bool {
+	_, found := (*p.managed.Load())[canonicalIP(ip)]
+	return found
 }
 
 // String returns the provider name.
@@ -211,7 +229,9 @@ func (p *Provider) render(owned map[string]map[string]json.RawMessage, malformed
 		}
 		statuses[path] = applyStatus(errsByKey, p.keys)
 
-		p.diffPath(path, configsByKey, &changes)
+		if p.diffPath(path, configsByKey, &changes) {
+			p.setPathDevices(path, configsByKey)
+		}
 	}
 
 	seen := func(path string) bool {
@@ -242,6 +262,9 @@ func (p *Provider) render(owned map[string]map[string]json.RawMessage, malformed
 	}
 
 	scheduled, unscheduled := len(changes.Schedule), len(changes.Unschedule)
+	if scheduled > 0 || unscheduled > 0 {
+		p.publishManaged()
+	}
 	p.stateMutex.Unlock()
 
 	if scheduled > 0 || unscheduled > 0 {
@@ -250,10 +273,11 @@ func (p *Provider) render(owned map[string]map[string]json.RawMessage, malformed
 	return changes, statuses
 }
 
-// diffPath replaces a path's configs, recording only what changed. The caller
-// must hold p.stateMutex for writing.
-func (p *Provider) diffPath(path string, configsByKey map[string][]integration.Config, changes *integration.ConfigChanges) {
+// diffPath replaces a path's configs, recording only what changed, and reports
+// whether anything did. The caller must hold p.stateMutex for writing.
+func (p *Provider) diffPath(path string, configsByKey map[string][]integration.Config, changes *integration.ConfigChanges) bool {
 	current := p.activeByPath[path]
+	changed := false
 
 	for _, key := range p.keys {
 		existing, held := current[key]
@@ -262,6 +286,7 @@ func (p *Provider) diffPath(path string, configsByKey map[string][]integration.C
 		if held && sameConfigs(existing, replacement) {
 			continue
 		}
+		changed = changed || held || produced
 		if held {
 			changes.Unschedule = append(changes.Unschedule, existing...)
 		}
@@ -272,9 +297,50 @@ func (p *Provider) diffPath(path string, configsByKey map[string][]integration.C
 
 	if len(configsByKey) == 0 {
 		delete(p.activeByPath, path)
-		return
+		return changed
 	}
 	p.activeByPath[path] = configsByKey
+	return changed
+}
+
+// setPathDevices records the IPs a path's configs poll. The caller must hold
+// p.stateMutex for writing.
+func (p *Provider) setPathDevices(path string, configsByKey map[string][]integration.Config) {
+	devices := make(map[string]struct{})
+	for key, configs := range configsByKey {
+		reporter, reports := p.renderers[key].(handler.DeviceReporter)
+		if !reports {
+			continue
+		}
+		for _, config := range configs {
+			if ip, found := reporter.DeviceIP(config); found {
+				devices[canonicalIP(ip)] = struct{}{}
+			}
+		}
+	}
+	if len(devices) == 0 {
+		delete(p.devicesByPath, path)
+		return
+	}
+	p.devicesByPath[path] = devices
+}
+
+// publishManaged rebuilds the set IsManaged reads. The caller must hold
+// p.stateMutex for writing.
+func (p *Provider) publishManaged() {
+	managed := make(map[string]struct{})
+	for _, devices := range p.devicesByPath {
+		maps.Copy(managed, devices)
+	}
+	p.managed.Store(&managed)
+}
+
+func canonicalIP(ip string) string {
+	ip = strings.TrimSpace(ip)
+	if addr, err := netip.ParseAddr(ip); err == nil {
+		return addr.Unmap().String()
+	}
+	return ip
 }
 
 // removePath drops a departed path's state. The caller must hold p.stateMutex.
@@ -283,6 +349,7 @@ func (p *Provider) removePath(path string, changes *integration.ConfigChanges) {
 		changes.Unschedule = append(changes.Unschedule, configs...)
 	}
 	delete(p.activeByPath, path)
+	delete(p.devicesByPath, path)
 	delete(p.snapshotByPath, path)
 	delete(p.configErrors, path)
 }

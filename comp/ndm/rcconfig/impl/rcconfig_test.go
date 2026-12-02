@@ -3,7 +3,7 @@
 // This product includes software developed at Datadog (https://www.datadoghq.com/).
 // Copyright 2026-present Datadog, Inc.
 
-package fx
+package rcconfigimpl
 
 import (
 	"context"
@@ -15,10 +15,10 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	"go.uber.org/fx"
 
 	providertypes "github.com/DataDog/datadog-agent/comp/core/autodiscovery/providers/types"
 	logmock "github.com/DataDog/datadog-agent/comp/core/log/mock"
+	compdef "github.com/DataDog/datadog-agent/comp/def"
 	ndmdiscovery "github.com/DataDog/datadog-agent/comp/ndmdiscovery/def"
 	configmock "github.com/DataDog/datadog-agent/pkg/config/mock"
 	"github.com/DataDog/datadog-agent/pkg/config/remote/data"
@@ -53,10 +53,10 @@ func (d *fakeDiscovery) Trigger(string) error { return nil }
 
 // fakeLifecycle collects the hooks a component registers.
 type fakeLifecycle struct {
-	hooks []fx.Hook
+	hooks []compdef.Hook
 }
 
-func (l *fakeLifecycle) Append(h fx.Hook) { l.hooks = append(l.hooks, h) }
+func (l *fakeLifecycle) Append(h compdef.Hook) { l.hooks = append(l.hooks, h) }
 
 func (l *fakeLifecycle) start(t *testing.T) {
 	t.Helper()
@@ -79,7 +79,9 @@ func TestNewListenerIsInertByDefault(t *testing.T) {
 	listener, err := newListener(&fakeLifecycle{}, configmock.New(t), logmock.New(t), adder, &fakeDiscovery{})
 
 	require.NoError(t, err)
-	assert.Nil(t, listener.ListenerProvider, "a disabled component subscribes to nothing")
+	assert.Nil(t, listener.Listener.ListenerProvider, "a disabled component subscribes to nothing")
+	_, set := listener.Devices.Get()
+	assert.False(t, set, "a disabled component manages no device")
 	assert.Empty(t, adder.added, "a disabled component registers no config provider")
 }
 
@@ -96,7 +98,7 @@ network_devices:
 	listener, err := newListener(&fakeLifecycle{}, cfg, logmock.New(t), adder, &fakeDiscovery{})
 
 	require.NoError(t, err)
-	assert.Nil(t, listener.ListenerProvider)
+	assert.Nil(t, listener.Listener.ListenerProvider)
 	assert.Empty(t, adder.added)
 }
 
@@ -113,7 +115,7 @@ network_devices:
 	listener, err := newListener(&fakeLifecycle{}, cfg, logmock.New(t), adder, &fakeDiscovery{})
 
 	require.NoError(t, err)
-	assert.Nil(t, listener.ListenerProvider)
+	assert.Nil(t, listener.Listener.ListenerProvider)
 	assert.Empty(t, adder.added)
 }
 
@@ -123,8 +125,8 @@ func TestNewListenerSubscribesToOneProductAndRegistersAStreamingProvider(t *test
 	listener, err := newListener(&fakeLifecycle{}, configmock.NewFromYAML(t, enabledYAML), logmock.New(t), adder, &fakeDiscovery{})
 
 	require.NoError(t, err)
-	require.Len(t, listener.ListenerProvider, 1, "exactly one product")
-	assert.Contains(t, listener.ListenerProvider, data.ProductNDMConfig)
+	require.Len(t, listener.Listener.ListenerProvider, 1, "exactly one product")
+	assert.Contains(t, listener.Listener.ListenerProvider, data.ProductNDMConfig)
 
 	require.Len(t, adder.added, 1)
 	assert.Equal(t, "ndm-remote-config", adder.added[0].String())
@@ -133,6 +135,10 @@ func TestNewListenerSubscribesToOneProductAndRegistersAStreamingProvider(t *test
 
 	_, streaming := adder.added[0].(providertypes.StreamingConfigProvider)
 	assert.True(t, streaming, "autodiscovery reads the stream instead of polling")
+
+	devices, set := listener.Devices.Get()
+	require.True(t, set)
+	assert.Same(t, adder.added[0], devices, "the registered provider answers which devices it manages")
 }
 
 func TestNewListenerRegistersTheFeatureHandlers(t *testing.T) {
