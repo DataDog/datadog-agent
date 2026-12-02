@@ -227,7 +227,11 @@ build do
   # System-probe
   if sysprobe_enabled? || osx_target? || (windows_target? && do_windows_sysprobe != "")
     if linux_target?
-      command "bazel run #{omnibazel_flags} #{host_distribution} -- //packages/agent/product:install_system_probe_install_dir --destdir=#{install_dir}", env: env, :live_stream => Omnibus.logger.live_stream(:info)
+      if ENV['RUN_ALL_BUILDS'] == 'true' || ENV['DEPLOY_AGENT'] == 'true' || !ENV.fetch('DDR_WORKFLOW_ID', '').empty?
+        # RUN_ALL_BUILDS and deploy pipelines (invoke or DDR) minimize every kernel again instead of reusing remote cache results.
+        command "bazel build #{omnibazel_flags} #{host_distribution} --//bazel/rules/ebpf:package_minimized_btfs=true --noremote_accept_cached -- //pkg/ebpf:minimized_btfs", env: env, :live_stream => Omnibus.logger.live_stream(:info)
+      end
+      command "bazel run #{omnibazel_flags} #{host_distribution} --//bazel/rules/ebpf:package_minimized_btfs=true -- //packages/agent/product:install_system_probe_install_dir --destdir=#{install_dir}", env: env, :live_stream => Omnibus.logger.live_stream(:info)
       # The Bazel install omits the binary on FIPS until there is a FIPS Go toolchain,
       # and //cmd/system-probe does not yet wire E2E coverage instrumentation (-cover / e2ecoverage).
       if fips_mode? || ENV['E2E_COVERAGE_PIPELINE'] == 'true'
@@ -253,12 +257,6 @@ build do
     end
 
     command "bazel run #{omnibazel_flags} #{host_distribution} //packages/agent/product:install_system_probe -- --destdir=\"#{install_dir}\"", env: env, :live_stream => Omnibus.logger.live_stream(:info)
-  end
-
-  # Minimized BTFs come from build_system-probe. Objects, clang-bpf and COPYING come from the Bazel install.
-  if sysprobe_enabled?
-    mkdir "#{install_dir}/embedded/share/system-probe/ebpf/co-re/btf"
-    copy "#{ENV['SYSTEM_PROBE_BIN']}/minimized-btfs.tar.xz", "#{install_dir}/embedded/share/system-probe/ebpf/co-re/btf/minimized-btfs.tar.xz"
   end
 
   # sd-agent (service discovery agent)
