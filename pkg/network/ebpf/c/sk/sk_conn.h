@@ -107,6 +107,11 @@ int bpf_iter__task_file_socket(struct bpf_iter__task_file *ctx) {
     if (sk->sk_protocol == IPPROTO_TCP || sk->sk_protocol == IPPROTO_MPTCP) {
         log_debug("iterate tcp: sk=%p pid=%d", sk, task->tgid);
         sk_tcp_stats_t *sk_stats = bpf_sk_storage_get(&sk_tcp_stats, sk, 0, 0);
+        if (sk_stats && sk_stats->close_sent) {
+            // the connection ended (e.g. tcp_done after a reset) while the application still
+            // holds the socket, and its close event was sent: don't report it as active too
+            return 0;
+        }
         if (!create_tcp_conn(&conn, sk, sk_stats, task)) {
             return 0;
         }

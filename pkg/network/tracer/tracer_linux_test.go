@@ -3945,6 +3945,52 @@ func (s *TracerSuite) TestTCPCloseReportedOnce() {
 	assert.InDelta(t, serverMessageSize, totals.recvBytes, 1, "bytes received by the client\n%s", &totals)
 }
 
+// TestTCPEndedWhileSocketHeldReportedOnce checks that a TCP connection that ends while the
+// application still holds its socket is reported closed once, and not listed as active after
+// that. Here the client shuts down its side for writing, and its socket reaches TIME_WAIT
+// (tcp_done) once the server closes, but the client only closes the socket at the end.
+func (s *TracerSuite) TestTCPEndedWhileSocketHeldReportedOnce() {
+	t := s.T()
+	if ebpftest.GetBuildMode() != ebpftest.SK {
+		t.Skip("only the SK tracer reports a TCP close at tcp_done")
+	}
+	tr := setupTracer(t, testConfig())
+
+	server := tracertestutil.NewTCPServer(func(c net.Conn) {
+		r := bufio.NewReader(c)
+		r.ReadBytes(byte('\n'))
+		c.Write(genPayload(serverMessageSize))
+		// wait for the client's FIN
+		io.Copy(io.Discard, r)
+		c.Close()
+	})
+	t.Cleanup(server.Shutdown)
+	require.NoError(t, server.Run())
+
+	c, err := server.Dial()
+	require.NoError(t, err)
+	t.Cleanup(func() { c.Close() })
+	_, err = c.Write(genPayload(clientMessageSize))
+	require.NoError(t, err)
+	r := bufio.NewReader(c)
+	_, err = r.ReadBytes(byte('\n'))
+	require.NoError(t, err)
+	require.NoError(t, c.(*net.TCPConn).CloseWrite())
+
+	clientAddr, serverAddr := c.LocalAddr(), c.RemoteAddr()
+	var totals, serverTotals tcpConnTotals
+	waitForTCPTeardown(t, tr, clientAddr, serverAddr, func(conns *network.Connections) {
+		totals.add(conns, clientAddr, serverAddr)
+		serverTotals.add(conns, serverAddr, clientAddr)
+	}, func() bool { return totals.closed > 0 && serverTotals.closed > 0 })
+	require.NotZero(t, serverTotals.closed, "server side of the connection never reported as closed\n%s", &serverTotals)
+
+	assert.Equal(t, uint16(1), totals.closed, "client side of the connection should be reported closed exactly once\n%s", &totals)
+	assert.Equal(t, uint64(clientMessageSize), totals.sentBytes, "bytes sent by the client\n%s", &totals)
+	// the server's FIN counts as a received byte
+	assert.InDelta(t, serverMessageSize, totals.recvBytes, 1, "bytes received by the client\n%s", &totals)
+}
+
 // TestTCPReconnectAfterFailedConnect checks that a socket connected again after a failed connect
 // is tracked as a new connection, and that the new connection's close is reported.
 func (s *TracerSuite) TestTCPReconnectAfterFailedConnect() {
