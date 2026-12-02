@@ -57,8 +57,9 @@ pull_test_dockers_arm64:
 # -- BTF
 .upload_minimized_btfs:
   stage: kernel_matrix_testing_prepare
-  # minimizing every kernel BTF without remote cache hits takes ~25m on its own
-  timeout: 1h
+  # starts in parallel with kmt_setup_env_sysprobe_arm64 (70m timeout) via .bazel:defs needs: [],
+  # and must cover both a cold BTF build (~25m) and the instance wait + upload
+  timeout: 2h
   script:
     - |
       # RUN_ALL_BUILDS and deploy pipelines (invoke or DDR) minimize every kernel again instead of reusing remote cache results
