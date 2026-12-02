@@ -1,0 +1,6 @@
+---
+security:
+  - |
+    The host-profiler flare server (``hostprofiler.hpflare.port``) now requires
+    mutual TLS: clients must present the IPC certificate, on top of the auth
+    token.
