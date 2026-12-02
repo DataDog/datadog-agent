@@ -11,6 +11,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	appsv1 "k8s.io/api/apps/v1"
+	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
 	"github.com/DataDog/datadog-agent/test/e2e-framework/components/datadog/fakeintake"
@@ -152,6 +153,11 @@ func TestExpectedWorkloads(t *testing.T) {
 	dda := buildDatadogAgent(Params{Namespace: "datadog"}, "c", nil, "")
 	assert.Equal(t, workloads{agent: "dda-agent", clusterAgent: "dda-cluster-agent"}, expectedWorkloads(dda))
 
+	dda = buildDatadogAgent(Params{Namespace: "datadog", AgentImage: Image{Repository: "registry.datadoghq.com/agent", Tag: "7.86.0"}}, "c", nil, "")
+	assert.Equal(t, "registry.datadoghq.com/agent:7.86.0", expectedWorkloads(dda).agentImage, "a full image is checked on the DaemonSet")
+	dda = buildDatadogAgent(Params{Namespace: "datadog", AgentImage: Image{Tag: "7.86.0"}}, "c", nil, "")
+	assert.Empty(t, expectedWorkloads(dda).agentImage, "the operator builds the name of a tag alone")
+
 	dda = buildDatadogAgent(Params{Namespace: "datadog", DatadogAgent: map[string]interface{}{"spec": map[string]interface{}{"override": map[string]interface{}{
 		"nodeAgent":    map[string]interface{}{"name": "my-agent"},
 		"clusterAgent": map[string]interface{}{"disabled": true},
@@ -164,4 +170,21 @@ func TestSameHashes(t *testing.T) {
 	assert.False(t, sameHashes(map[string]string{"a": "1"}, map[string]string{"a": "2"}))
 	assert.False(t, sameHashes(map[string]string{"a": "1"}, map[string]string{}), "a workload appeared")
 	assert.False(t, sameHashes(map[string]string{"a": "1"}, map[string]string{"b": "1"}))
+}
+
+func TestBuildDatadogAgentOverlayReplacingOverride(t *testing.T) {
+	// The API server rejects it: building it must not panic.
+	dda := buildDatadogAgent(Params{Namespace: "datadog", DatadogAgent: map[string]interface{}{
+		"spec": map[string]interface{}{"override": nil},
+	}}, "c", nil, "")
+	assert.Nil(t, dda["spec"].(map[string]interface{})["override"])
+	assert.Equal(t, workloads{agent: "dda-agent", clusterAgent: "dda-cluster-agent"}, expectedWorkloads(dda))
+}
+
+func TestRunsImage(t *testing.T) {
+	ds := &appsv1.DaemonSet{}
+	ds.Spec.Template.Spec.Containers = []corev1.Container{{Name: "trace-agent", Image: "a:1"}, {Name: "agent", Image: "a:2"}}
+	assert.True(t, runsImage(ds, "a:2"))
+	assert.False(t, runsImage(ds, "a:1"), "the previous image")
+	assert.True(t, runsImage(ds, ""), "nothing to check")
 }

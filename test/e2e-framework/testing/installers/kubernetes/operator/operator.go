@@ -158,7 +158,19 @@ func Uninstall(ctx context.Context, env *environments.Kubernetes, namespace stri
 	err = dyn.Resource(datadogAgentGVR).Namespace(namespace).Delete(ctx, datadogAgentName, metav1.DeleteOptions{})
 	switch {
 	case err == nil:
-		// Until the pods are gone, not only their workloads: another installation would race them for
+		// Until the operator ran the DatadogAgent's finalizer: removing the operator before would leave
+		// the resource terminating.
+		err := wait.PollUntilContextTimeout(ctx, 2*time.Second, rolloutTimeout, true, func(ctx context.Context) (bool, error) {
+			_, err := dyn.Resource(datadogAgentGVR).Namespace(namespace).Get(ctx, datadogAgentName, metav1.GetOptions{})
+			if apierrors.IsNotFound(err) {
+				return true, nil
+			}
+			return false, err
+		})
+		if err != nil {
+			return fmt.Errorf("waiting for the operator to delete the DatadogAgent: %w", err)
+		}
+		// And until the pods are gone, not only their workloads: another installation would race them for
 		// the host ports.
 		if err := helm.WaitForPodsGone(ctx, client, namespace, operatorPodsSelector); err != nil {
 			return fmt.Errorf("waiting for the operator to delete the Agent: %w", err)
@@ -180,6 +192,8 @@ const operatorPodsSelector = "app.kubernetes.io/instance in (" + datadogAgentNam
 // workloads names the workloads the operator creates for a DatadogAgent; an empty name is a disabled one.
 type workloads struct {
 	agent, clusterAgent string
+	// agentImage is the image of the Agent container, when the DatadogAgent names it in full.
+	agentImage string
 }
 
 // expectedWorkloads reads the workloads of the effective DatadogAgent: overrides can disable or rename them.
@@ -196,10 +210,21 @@ func expectedWorkloads(dda map[string]interface{}) workloads {
 		}
 		return defaultName
 	}
-	return workloads{
+	w := workloads{
 		agent:        component("nodeAgent", datadogAgentName+"-agent"),
 		clusterAgent: component("clusterAgent", datadogAgentName+"-cluster-agent"),
 	}
+	spec, _ := dda["spec"].(map[string]interface{})
+	override, _ := spec["override"].(map[string]interface{})
+	nodeAgent, _ := override["nodeAgent"].(map[string]interface{})
+	image, _ := nodeAgent["image"].(map[string]interface{})
+	if name, _ := image["name"].(string); name != "" {
+		if last := name[strings.LastIndex(name, "/")+1:]; strings.Contains(last, ":") || strings.Contains(last, "@") {
+			// The operator takes a name with a tag as is.
+			w.agentImage = name
+		}
+	}
+	return w
 }
 
 func buildDatadogAgent(p Params, clusterName string, fi *fakeintake.FakeintakeOutput, rcRootJSON string) map[string]interface{} {
@@ -251,8 +276,10 @@ func buildDatadogAgent(p Params, clusterName string, fi *fakeintake.FakeintakeOu
 	if p.DatadogAgent != nil {
 		helm.MergeValues(dda, p.DatadogAgent)
 	}
-	// After the merge, so that an overlay setting only a tag changes the image's.
-	override := dda["spec"].(map[string]interface{})["override"].(map[string]interface{})
+	// After the merge, so that an overlay setting only a tag changes the image's. The overlay may have
+	// replaced any of these maps with something else: the API server rejects what isn't valid.
+	spec, _ := dda["spec"].(map[string]interface{})
+	override, _ := spec["override"].(map[string]interface{})
 	for _, c := range override {
 		if c, ok := c.(map[string]interface{}); ok {
 			if image, ok := c["image"].(map[string]interface{}); ok {
@@ -358,7 +385,7 @@ func waitForRollout(ctx context.Context, client kubernetes.Interface, namespace 
 			} else if err != nil {
 				return false, err
 			}
-			if !daemonSetRolledOut(ds) {
+			if !daemonSetRolledOut(ds) || !runsImage(ds, w.agentImage) {
 				return false, nil
 			}
 		}
@@ -449,6 +476,20 @@ func podProblems(client kubernetes.Interface, namespace string) string {
 		return ""
 	}
 	return " (" + strings.Join(problems, "; ") + ")"
+}
+
+// runsImage tells whether the DaemonSet's Agent container runs image, the evidence that the operator applied
+// the DatadogAgent when its spec hash alone can't tell; an empty image can't be checked.
+func runsImage(ds *appsv1.DaemonSet, image string) bool {
+	if image == "" {
+		return true
+	}
+	for _, c := range ds.Spec.Template.Spec.Containers {
+		if c.Name == "agent" {
+			return c.Image == image
+		}
+	}
+	return false
 }
 
 // daemonSetRolledOut is `kubectl rollout status` for a DaemonSet.
