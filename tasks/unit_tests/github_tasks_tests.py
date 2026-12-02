@@ -849,6 +849,19 @@ class TestPrCommenter(unittest.TestCase):
         comment.delete.assert_called_once()
         self.github.publish_comment.assert_not_called()
 
+    def test_head_moved_skips(self):
+        comment = self.comment()
+        self.pr.head.sha = "b" * 40
+        pr_commenter(Context(), title="Title", body="body", pr=self.pr, head_sha="a" * 40)
+        comment.edit.assert_not_called()
+        self.github.publish_comment.assert_not_called()
+
+    def test_head_matches_updates(self):
+        comment = self.comment()
+        self.pr.head.sha = "a" * 40
+        pr_commenter(Context(), title="Title", body="body", pr=self.pr, head_sha="a" * 40)
+        comment.edit.assert_called_once_with("## Title\n\nbody")
+
     def test_rate_limit_raises(self):
         from github import RateLimitExceededException
 

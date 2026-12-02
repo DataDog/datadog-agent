@@ -340,6 +340,7 @@ def pr_commenter(
     force_delete: bool = False,
     echo: bool = False,
     fail_on_pr_missing: bool = False,
+    head_sha: str = '',
 ):
     """
     Will comment or update current comment posted on the PR with the new data.
@@ -351,6 +352,8 @@ def pr_commenter(
     - force_delete: Won't throw error if the comment to delete is not found.
     - echo: Print comment content to stdout.
     - fail_on_pr_missing: If True, will raise an error if the PR is not found. Only a warning is printed otherwise.
+    - head_sha: If set, the comment is left unchanged when the head of the PR is another commit, e.g. for the results of
+      a pipeline that a later push superseded.
 
     Inspired by the pr-commenter binary from <https://github.com/DataDog/devtools>
 
@@ -390,6 +393,13 @@ def pr_commenter(
             pr = prs[0]
         else:
             pr = github.get_pr(pr_id)
+
+    if head_sha and pr.head.sha != head_sha:
+        if verbose:
+            print(
+                f'{color_message("Warning", Color.ORANGE)}: The head of PR #{pr.number} is now {pr.head.sha[:8]}, not {head_sha[:8]}: leaving the comment unchanged'
+            )
+        return
 
     # Created / updated / deleted comment
     action = ''
