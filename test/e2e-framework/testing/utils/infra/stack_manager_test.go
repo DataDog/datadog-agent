@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -42,7 +43,8 @@ func TestMain(m *testing.M) {
 		panic(err)
 	}
 	// Runfiles are enabled on every OS (.bazelrc), so the runfile is under RUNFILES_DIR.
-	if err := linkCLI(filepath.Join(os.Getenv("RUNFILES_DIR"), filepath.FromSlash(cli)), filepath.Join(pulumiHome, "bin")); err != nil {
+	linkedCLI, err := linkCLI(filepath.Join(os.Getenv("RUNFILES_DIR"), filepath.FromSlash(cli)), filepath.Join(pulumiHome, "bin"))
+	if err != nil {
 		panic(err)
 	}
 	for key, value := range map[string]string{
@@ -56,12 +58,19 @@ func TestMain(m *testing.M) {
 			panic(err)
 		}
 	}
+	// Initialize the local backend (.pulumi/meta.yaml and credentials.json) serially so parallel
+	// subtests don't race to create meta.yaml via rename, which fails with Access Denied on Windows.
+	loginCmd := exec.Command(linkedCLI, "login")
+	loginCmd.Env = append(os.Environ(), "PULUMI_SKIP_UPDATE_CHECK=true")
+	if out, err := loginCmd.CombinedOutput(); err != nil {
+		panic(fmt.Sprintf("pulumi login failed: %v\n%s", err, out))
+	}
 	os.Exit(m.Run())
 }
 
 // linkCLI hard-links cli into bin, as Pulumi fails to run through a symbolic link on Windows, or
 // copies it across volumes.
-func linkCLI(cli, bin string) error {
+func linkCLI(cli, bin string) (string, error) {
 	target := cli
 	for {
 		t, err := os.Readlink(target)
@@ -71,17 +80,17 @@ func linkCLI(cli, bin string) error {
 		target = t
 	}
 	if err := os.MkdirAll(bin, 0o700); err != nil {
-		return err
+		return "", err
 	}
 	link := filepath.Join(bin, filepath.Base(cli))
 	if err := os.Link(target, link); err == nil {
-		return nil
+		return link, nil
 	}
 	content, err := os.ReadFile(target)
 	if err != nil {
-		return err
+		return "", err
 	}
-	return os.WriteFile(link, content, 0o755)
+	return link, os.WriteFile(link, content, 0o755)
 }
 
 type mockWriter struct {
