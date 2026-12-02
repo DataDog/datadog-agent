@@ -13,7 +13,7 @@ from invoke.tasks import task
 from tasks.build_tags import get_default_build_tags
 from tasks.flavor import FipsBackend
 from tasks.go import run_golangci_lint
-from tasks.libs.build.bazel import bazel, build_binaries_with_bazel, build_binary_with_bazel
+from tasks.libs.build.bazel import bazel, bazel_output_paths, build_binaries_with_bazel, build_binary_with_bazel
 from tasks.libs.common.color import color_message
 from tasks.libs.common.git import get_common_ancestor
 from tasks.libs.common.go import go_build
@@ -214,12 +214,8 @@ def build_otel_tls_artifacts(build_dir, arch: Arch):
 
     # The filegroup is the one list of artifacts; asking Bazel for its files
     # keeps this from drifting from the BUILD file.
-    execroot = bazel("info", "execution_root", capture_output=True).strip()
-    artifacts = bazel("cquery", "--output=files", OTEL_TLS_BAZEL_TARGET, capture_output=True).split()
-
-    for artifact in artifacts:
-        src = os.path.join(execroot, artifact)
-        dst = os.path.join(build_dir, os.path.basename(artifact))
+    for src in bazel_output_paths([OTEL_TLS_BAZEL_TARGET])[OTEL_TLS_BAZEL_TARGET]:
+        dst = os.path.join(build_dir, os.path.basename(src))
         shutil.copy2(src, dst)
         os.chmod(dst, 0o755)
 

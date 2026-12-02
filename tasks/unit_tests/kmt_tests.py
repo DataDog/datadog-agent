@@ -202,6 +202,59 @@ class TestCopyKMTTestdata(unittest.TestCase):
             self.assertFalse((dest / "pkg/b").exists())
 
 
+class TestStageKMTTestsuitesBatchedBazel(unittest.TestCase):
+    def test_stages_multiple_testsuites_with_batched_bazel_calls(self):
+        from tasks.kmt import KMTGoTest, stage_kmt_testsuites
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            src = root / "src"
+            execroot = root / "execroot"
+            rel_a = "bazel-out/linux_arm64-fastbuild-ST-1/bin/pkg/a/a_test_bpf_/a_test_bpf"
+            rel_b = "bazel-out/linux_arm64-fastbuild-ST-2/bin/pkg/b/b_test_bpf_/b_test_bpf"
+            for pkg, rel_bin in [("pkg/a", rel_a), ("pkg/b", rel_b)]:
+                (src / pkg).mkdir(parents=True)
+                (src / pkg / "foo_test.go").write_text("package foo")
+                out_file = execroot / rel_bin
+                out_file.parent.mkdir(parents=True)
+                out_file.write_text(f"binary:{pkg}")
+
+            kmt_paths = MagicMock()
+            kmt_paths.sysprobe_tests = root / "out"
+            tests = [
+                KMTGoTest("//pkg/a:a_test_bpf", "a_test", frozenset({"bpf", "test"})),
+                KMTGoTest("//pkg/b:b_test_bpf", "b_test", frozenset({"bpf", "test"})),
+            ]
+
+            cwd = os.getcwd()
+            os.chdir(src)
+            try:
+                with (
+                    patch("tasks.kmt.query_kmt_go_tests", return_value=tests),
+                    patch(
+                        "tasks.libs.build.bazel.bazel",
+                        side_effect=[
+                            "",
+                            f"@@//pkg/a:a_test_bpf\t{rel_a}\n@@//pkg/b:b_test_bpf\t{rel_b}\n",
+                            f"{execroot}\n",
+                        ],
+                    ) as bazel_mock,
+                ):
+                    missing = stage_kmt_testsuites(
+                        kmt_paths,
+                        Arch.from_str("arm64"),
+                        [str(src / "pkg/a"), str(src / "pkg/b")],
+                        ["bpf", "test"],
+                    )
+            finally:
+                os.chdir(cwd)
+
+            self.assertEqual(missing, [])
+            self.assertEqual([c.args[0] for c in bazel_mock.call_args_list], ["build", "cquery", "info"])
+            self.assertEqual((kmt_paths.sysprobe_tests / "pkg/a/testsuite").read_text(), "binary:pkg/a")
+            self.assertEqual((kmt_paths.sysprobe_tests / "pkg/b/testsuite").read_text(), "binary:pkg/b")
+
+
 def _result(ok: bool, stdout: str = "", stderr: str = "") -> MagicMock:
     return MagicMock(ok=ok, stdout=stdout, stderr=stderr)
 

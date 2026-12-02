@@ -9,6 +9,7 @@ import platform
 import shutil
 import subprocess
 import sys
+from collections.abc import Iterable
 from pathlib import Path
 from typing import IO, NamedTuple
 
@@ -266,16 +267,51 @@ def bazel(
     return completed.stdout if capture_output else ""
 
 
-def _bazel_output_path(target: str, args: list[str], fips_backend: FipsBackend) -> str:
-    # We need cquery to find the output path that has the configuration hash in it.
-    output = bazel("cquery", "--output=files", target, *args, capture_output=True, fips_backend=fips_backend).strip()
-    outputs = [line for line in output.splitlines() if line]
-    if len(outputs) != 1:
-        raise SystemExit(f"Expected exactly one output file for Bazel target {target!r}, got: {outputs!r}")
+_CQUERY_FILES_EXPR = r'str(target.label) + "	" + "	".join([f.path for f in target.files.to_list()])'
+
+
+def _normalize_label(label: str) -> Label:
+    parts = split_label(label)
+    name = parts.name if parts.name is not None else parts.package.rsplit("/", 1)[-1]
+    return Label(repo=parts.repo, package=parts.package, name=name)
+
+
+def bazel_output_paths(
+    targets: Iterable[str],
+    args: list[str] | None = None,
+    fips_backend: FipsBackend = FipsBackend.none,
+) -> dict[str, list[str]]:
+    """Resolve output paths for multiple Bazel targets in one cquery + one info call."""
+    target_list = list(targets)
+    if not target_list:
+        return {}
+    args = args or []
+    # We need cquery to find each output path with its configuration hash in it.
+    output = bazel(
+        "cquery",
+        f"set({' '.join(target_list)})",
+        *args,
+        "--output=starlark",
+        f"--starlark:expr={_CQUERY_FILES_EXPR}",
+        capture_output=True,
+        fips_backend=fips_backend,
+    )
     # Resolved against the execution root rather than the `bazel-out` convenience symlink,
     # which CI disables (--symlink_prefix=/dev/null) and would otherwise leave unresolvable.
     execroot = bazel("info", "execution_root", capture_output=True, fips_backend=fips_backend).strip()
-    return os.path.join(execroot, outputs[0])
+    by_label: dict[Label, list[str]] = {}
+    for line in output.splitlines():
+        if not line.strip():
+            continue
+        label, *rel_paths = line.split("	")
+        by_label[_normalize_label(label)] = [os.path.join(execroot, p) for p in rel_paths if p]
+    return {target: by_label.get(_normalize_label(target), []) for target in target_list}
+
+
+def _single_bazel_output(target: str, outputs: list[str]) -> str:
+    if len(outputs) != 1:
+        raise SystemExit(f"Expected exactly one output file for Bazel target {target!r}, got: {outputs!r}")
+    return outputs[0]
 
 
 def _install_bazel_binary(src: str, bin_path: str, embedded_path: str | None = None) -> None:
@@ -313,7 +349,7 @@ def build_binary_with_bazel(
     """
     args = args or []
     bazel("build", target, *args, fips_backend=fips_backend)
-    src = _bazel_output_path(target, args, fips_backend)
+    src = _single_bazel_output(target, bazel_output_paths([target], args, fips_backend)[target])
 
     if bin_path:
         _install_bazel_binary(src, bin_path, embedded_path)
@@ -333,8 +369,9 @@ def build_binaries_with_bazel(
         return
     args = args or []
     bazel("build", *dest_by_target, *args, fips_backend=fips_backend)
+    outputs_by_target = bazel_output_paths(dest_by_target, args, fips_backend)
     for target, bin_path in dest_by_target.items():
-        _install_bazel_binary(_bazel_output_path(target, args, fips_backend), bin_path, embedded_path)
+        _install_bazel_binary(_single_bazel_output(target, outputs_by_target[target]), bin_path, embedded_path)
 
 
 def _insert_omnibazel_flags(args: tuple[str, ...], fips_backend: FipsBackend) -> tuple[str, ...]:

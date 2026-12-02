@@ -243,25 +243,75 @@ class TestPackageFromPath(unittest.TestCase):
 
 class TestBuildBinariesWithBazel(unittest.TestCase):
     @patch("tasks.libs.build.bazel._install_bazel_binary")
-    @patch("tasks.libs.build.bazel._bazel_output_path")
     @patch("tasks.libs.build.bazel.bazel")
-    def test_batches_build_then_copies(self, bazel_fn, output_path, install):
+    def test_batches_build_cquery_and_info(self, bazel_fn, install):
         from tasks.libs.build.bazel import build_binaries_with_bazel
 
-        output_path.side_effect = lambda target, args, fips_backend=None: f"/out/{target}"
+        bazel_fn.side_effect = [
+            "",
+            "@@//pkg:a\tbazel-out/cfg1/bin/pkg/a\n@@//pkg:b\tbazel-out/cfg2/bin/pkg/b\n",
+            "/execroot\n",
+        ]
         dests = {"//pkg:a": "/dest/a", "//pkg:b": "/dest/b"}
         build_binaries_with_bazel(dests, args=["--platforms=//bazel/platforms:linux_arm64"])
 
-        bazel_fn.assert_called_once_with(
-            "build", "//pkg:a", "//pkg:b", "--platforms=//bazel/platforms:linux_arm64", fips_backend=FipsBackend.none
+        self.assertEqual([c.args[0] for c in bazel_fn.call_args_list], ["build", "cquery", "info"])
+        self.assertEqual(
+            bazel_fn.call_args_list[0].args,
+            ("build", "//pkg:a", "//pkg:b", "--platforms=//bazel/platforms:linux_arm64"),
         )
+        self.assertEqual(bazel_fn.call_args_list[1].args[1], "set(//pkg:a //pkg:b)")
         self.assertEqual(install.call_count, 2)
+        install.assert_any_call(os.path.join("/execroot", "bazel-out/cfg1/bin/pkg/a"), "/dest/a", None)
+        install.assert_any_call(os.path.join("/execroot", "bazel-out/cfg2/bin/pkg/b"), "/dest/b", None)
+
+    @patch("tasks.libs.build.bazel.bazel")
+    def test_label_normalization_canonical_and_shorthand(self, bazel_fn):
+        from tasks.libs.build.bazel import bazel_output_paths
+
+        bazel_fn.side_effect = [
+            "@@//pkg/foo:foo\tbazel-out/k8/bin/pkg/foo/foo\n"
+            "//pkg/bar:bar\tbazel-out/k8/bin/pkg/bar/bar\n"
+            "@@//pkg/baz:multi\tbazel-out/k8/bin/pkg/baz/1\tbazel-out/k8/bin/pkg/baz/2\n",
+            "/execroot\n",
+        ]
+        out = bazel_output_paths(["//pkg/foo", "@@//pkg/bar:bar", "//pkg/baz:multi"])
+        self.assertEqual(out["//pkg/foo"], [os.path.join("/execroot", "bazel-out/k8/bin/pkg/foo/foo")])
+        self.assertEqual(out["@@//pkg/bar:bar"], [os.path.join("/execroot", "bazel-out/k8/bin/pkg/bar/bar")])
+        self.assertEqual(
+            out["//pkg/baz:multi"],
+            [
+                os.path.join("/execroot", "bazel-out/k8/bin/pkg/baz/1"),
+                os.path.join("/execroot", "bazel-out/k8/bin/pkg/baz/2"),
+            ],
+        )
+
+    @patch("tasks.libs.build.bazel.bazel")
+    def test_zero_outputs_raises_system_exit(self, bazel_fn):
+        from tasks.libs.build.bazel import build_binaries_with_bazel
+
+        bazel_fn.side_effect = ["", "@@//pkg:empty\t\n", "/execroot\n"]
+        with self.assertRaises(SystemExit) as cm:
+            build_binaries_with_bazel({"//pkg:empty": "/dest/empty"})
+        self.assertIn(
+            "Expected exactly one output file for Bazel target '//pkg:empty', got: []", str(cm.exception.code)
+        )
+
+    @patch("tasks.libs.build.bazel.bazel")
+    def test_multiple_outputs_raises_system_exit(self, bazel_fn):
+        from tasks.libs.build.bazel import build_binaries_with_bazel
+
+        bazel_fn.side_effect = ["", "@@//pkg:multi\tbazel-out/k8/bin/a\tbazel-out/k8/bin/b\n", "/execroot\n"]
+        with self.assertRaises(SystemExit) as cm:
+            build_binaries_with_bazel({"//pkg:multi": "/dest/multi"})
+        self.assertIn("Expected exactly one output file for Bazel target '//pkg:multi'", str(cm.exception.code))
 
     @patch("tasks.libs.build.bazel.bazel")
     def test_empty_is_noop(self, bazel_fn):
-        from tasks.libs.build.bazel import build_binaries_with_bazel
+        from tasks.libs.build.bazel import bazel_output_paths, build_binaries_with_bazel
 
         build_binaries_with_bazel({})
+        self.assertEqual(bazel_output_paths([]), {})
         bazel_fn.assert_not_called()
 
 
