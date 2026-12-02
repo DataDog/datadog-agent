@@ -96,9 +96,13 @@ func getAgentTelemetryMetrics(fi *fakeintakeclient.Client, name string) ([]atelM
 // severity. The store and profile unit tests use mock telemetry, so this covers the default
 // profile's tag filtering and the payload serialization on a real host.
 //
-// The Docker check runs at startup and then every 15 minutes, and the checks profile first
-// collects 30s after start, then every 15 minutes. So the test breaks the socket and restarts the
-// Agent: the check reports the issue at startup, before that first collection.
+// The Docker check runs at startup and then every 15 minutes, so the test breaks the socket and
+// restarts the Agent for the check to report the issue. It then restarts the Agent again: a
+// graceful stop saves the issue with its severity, and the store restores it, setting the gauge,
+// in its start hook. The checks profile first collects 30s after agent telemetry's own start hook,
+// so the gauge is included as long as the Agent's startup reaches the store within those 30s,
+// whatever the Docker check does. The check also reports the issue again at startup, so this does
+// not prove that severity survives a restart: the store's unit tests cover that.
 func (suite *dockerPermissionSuite) TestActiveIssuesInAgentTelemetry() {
 	host := suite.Env().RemoteHost
 	agent := suite.Env().Agent
@@ -107,13 +111,17 @@ func (suite *dockerPermissionSuite) TestActiveIssuesInAgentTelemetry() {
 	// issueID is a prefix: the actual id is scoped by a host discriminator.
 	const issueID = "docker-socket-permissions"
 
+	restartAgent := func() {
+		require.NoError(suite.T(), agent.Client.Restart())
+		require.EventuallyWithT(suite.T(), func(ct *assert.CollectT) {
+			assert.True(ct, agent.Client.IsReady())
+		}, 2*time.Minute, 10*time.Second, "agent not ready after restart")
+	}
+
 	host.MustExecute("sudo chmod 660 /var/run/docker.sock")
-	// Reset so only payloads sent after the restart can satisfy the assertions below.
+	// Reset so a payload from an earlier test can't satisfy the wait below.
 	require.NoError(suite.T(), fakeIntake.FlushServerAndResetAggregators())
-	require.NoError(suite.T(), agent.Client.Restart())
-	require.EventuallyWithT(suite.T(), func(ct *assert.CollectT) {
-		assert.True(ct, agent.Client.IsReady())
-	}, 2*time.Minute, 10*time.Second, "agent not ready after restart")
+	restartAgent()
 
 	require.EventuallyWithT(suite.T(), func(ct *assert.CollectT) {
 		payloads, err := fakeIntake.GetAgentHealth()
@@ -128,6 +136,10 @@ func (suite *dockerPermissionSuite) TestActiveIssuesInAgentTelemetry() {
 		}
 		assert.True(ct, found, "docker permission issue not found as ACTIVE in fakeintake")
 	}, defaultIssueTimeout, defaultIssuePollInterval, "docker permission issue not detected as ACTIVE after restart")
+
+	// Reset so only payloads sent after the second restart can satisfy the assertion below.
+	require.NoError(suite.T(), fakeIntake.FlushServerAndResetAggregators())
+	restartAgent()
 
 	require.EventuallyWithT(suite.T(), func(ct *assert.CollectT) {
 		series, err := getAgentTelemetryMetrics(fakeIntake, activeIssuesMetric)
