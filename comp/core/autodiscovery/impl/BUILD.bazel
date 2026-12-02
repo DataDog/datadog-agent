@@ -77,6 +77,7 @@ dd_agent_go_test(
         "configmgr_healthplatform_integration_test.go",
         "configmgr_kube_endpoints_test.go",
         "configmgr_test.go",
+        "kubelet_exclusion_integration_test.go",
         "multimap_test.go",
         "params_test.go",
         "preparation_test.go",
