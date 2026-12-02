@@ -112,7 +112,11 @@ func Install(ctx context.Context, env *environments.Kubernetes, p Params) error 
 	if err := applyCredentials(ctx, client, p.Namespace, apiKey, appKey); err != nil {
 		return err
 	}
-	dda := buildDatadogAgent(p, env.KubernetesCluster.ClusterName, fi, rcRootJSON)
+	pullSecret, err := helm.ApplyImagePullSecret(ctx, client, p.Namespace)
+	if err != nil {
+		return err
+	}
+	dda := buildDatadogAgent(p, env.KubernetesCluster.ClusterName, fi, rcRootJSON, pullSecret)
 	w := expectedWorkloads(dda)
 	before, err := workloadHashes(ctx, client, p.Namespace, w)
 	if err != nil {
@@ -175,6 +179,10 @@ func Uninstall(ctx context.Context, env *environments.Kubernetes, namespace stri
 		if err := helm.WaitForPodsGone(ctx, client, namespace, operatorPodsSelector); err != nil {
 			return fmt.Errorf("waiting for the operator to delete the Agent: %w", err)
 		}
+		// Only when there was an Agent to remove: the Secret may be another installation's.
+		if err := helm.DeleteImagePullSecret(ctx, client, namespace); err != nil {
+			return err
+		}
 	case apierrors.IsNotFound(err):
 		// Not installed, or not even its CRD.
 	default:
@@ -183,7 +191,8 @@ func Uninstall(ctx context.Context, env *environments.Kubernetes, namespace stri
 	if err := client.CoreV1().Secrets(namespace).Delete(ctx, credentialsName, metav1.DeleteOptions{}); err != nil && !apierrors.IsNotFound(err) {
 		return fmt.Errorf("deleting the Agent credentials: %w", err)
 	}
-	return helm.UninstallRelease(env.KubernetesCluster.KubeConfig, namespace, operatorRelease)
+	_, err = helm.UninstallRelease(env.KubernetesCluster.KubeConfig, namespace, operatorRelease)
+	return err
 }
 
 // operatorPodsSelector selects the pods of the workloads the operator creates for the DatadogAgent.
@@ -227,7 +236,7 @@ func expectedWorkloads(dda map[string]interface{}) workloads {
 	return w
 }
 
-func buildDatadogAgent(p Params, clusterName string, fi *fakeintake.FakeintakeOutput, rcRootJSON string) map[string]interface{} {
+func buildDatadogAgent(p Params, clusterName string, fi *fakeintake.FakeintakeOutput, rcRootJSON, pullSecret string) map[string]interface{} {
 	component := func(img Image) map[string]interface{} {
 		c := map[string]interface{}{}
 		if fi != nil {
@@ -248,6 +257,9 @@ func buildDatadogAgent(p Params, clusterName string, fi *fakeintake.FakeintakeOu
 		}
 		if img.PullPolicy != "" {
 			image["pullPolicy"] = img.PullPolicy
+		}
+		if pullSecret != "" {
+			image["pullSecrets"] = []interface{}{map[string]interface{}{"name": pullSecret}}
 		}
 		if len(image) > 0 {
 			c["image"] = image

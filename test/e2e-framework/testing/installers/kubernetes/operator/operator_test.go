@@ -38,7 +38,7 @@ func override(t *testing.T, dda map[string]interface{}, component string) map[st
 
 func TestBuildDatadogAgentPointsEveryProductAtFakeintake(t *testing.T) {
 	fi := &fakeintake.FakeintakeOutput{URL: "http://fakeintake:80"}
-	dda := buildDatadogAgent(Params{Namespace: "datadog"}, "my-cluster", fi, "{}")
+	dda := buildDatadogAgent(Params{Namespace: "datadog"}, "my-cluster", fi, "{}", "")
 
 	assert.Equal(t, "DatadogAgent", dda["kind"])
 	assert.Equal(t, "dda", dda["metadata"].(map[string]interface{})["name"])
@@ -54,7 +54,7 @@ func TestBuildDatadogAgentPointsEveryProductAtFakeintake(t *testing.T) {
 }
 
 func TestBuildDatadogAgentWithoutFakeintakeSetsNoEnv(t *testing.T) {
-	dda := buildDatadogAgent(Params{Namespace: "datadog"}, "my-cluster", nil, "")
+	dda := buildDatadogAgent(Params{Namespace: "datadog"}, "my-cluster", nil, "", "")
 	assert.NotContains(t, override(t, dda, "nodeAgent"), "env")
 }
 
@@ -63,13 +63,13 @@ func TestBuildDatadogAgentImages(t *testing.T) {
 		Namespace:         "datadog",
 		AgentImage:        Image{Repository: "registry.datadoghq.com/agent", Tag: "7.86.0", PullPolicy: "Never"},
 		ClusterAgentImage: Image{Tag: "7.86.0"},
-	}, "c", nil, "")
+	}, "c", nil, "", "")
 	// With a tag, the operator takes the name as is, instead of prefixing it with its registry.
 	assert.Equal(t, map[string]interface{}{"name": "registry.datadoghq.com/agent:7.86.0", "pullPolicy": "Never"}, override(t, dda, "nodeAgent")["image"])
 	assert.Equal(t, map[string]interface{}{"tag": "7.86.0"}, override(t, dda, "clusterAgent")["image"])
 
 	// No image: the operator's default.
-	dda = buildDatadogAgent(Params{Namespace: "datadog"}, "c", nil, "")
+	dda = buildDatadogAgent(Params{Namespace: "datadog"}, "c", nil, "", "")
 	assert.NotContains(t, override(t, dda, "nodeAgent"), "image")
 }
 
@@ -90,7 +90,7 @@ func TestBuildDatadogAgentOverlayAddsToEnv(t *testing.T) {
 				},
 			},
 		},
-	}, "c", fi, "{}")
+	}, "c", fi, "{}", "")
 
 	env := envValues(t, override(t, dda, "nodeAgent"))
 	assert.Equal(t, "debug", env["DD_LOG_LEVEL"], "the overlay's variable is added")
@@ -126,7 +126,7 @@ func TestBuildDatadogAgentOverlayTagWins(t *testing.T) {
 		DatadogAgent: map[string]interface{}{"spec": map[string]interface{}{"override": map[string]interface{}{
 			"nodeAgent": map[string]interface{}{"image": map[string]interface{}{"tag": "7.86.0"}},
 		}}},
-	}, "c", nil, "")
+	}, "c", nil, "", "")
 	assert.Equal(t, map[string]interface{}{"name": "registry.datadoghq.com/agent:7.86.0"}, override(t, dda, "nodeAgent")["image"])
 }
 
@@ -150,18 +150,18 @@ func TestResolveImage(t *testing.T) {
 }
 
 func TestExpectedWorkloads(t *testing.T) {
-	dda := buildDatadogAgent(Params{Namespace: "datadog"}, "c", nil, "")
+	dda := buildDatadogAgent(Params{Namespace: "datadog"}, "c", nil, "", "")
 	assert.Equal(t, workloads{agent: "dda-agent", clusterAgent: "dda-cluster-agent"}, expectedWorkloads(dda))
 
-	dda = buildDatadogAgent(Params{Namespace: "datadog", AgentImage: Image{Repository: "registry.datadoghq.com/agent", Tag: "7.86.0"}}, "c", nil, "")
+	dda = buildDatadogAgent(Params{Namespace: "datadog", AgentImage: Image{Repository: "registry.datadoghq.com/agent", Tag: "7.86.0"}}, "c", nil, "", "")
 	assert.Equal(t, "registry.datadoghq.com/agent:7.86.0", expectedWorkloads(dda).agentImage, "a full image is checked on the DaemonSet")
-	dda = buildDatadogAgent(Params{Namespace: "datadog", AgentImage: Image{Tag: "7.86.0"}}, "c", nil, "")
+	dda = buildDatadogAgent(Params{Namespace: "datadog", AgentImage: Image{Tag: "7.86.0"}}, "c", nil, "", "")
 	assert.Empty(t, expectedWorkloads(dda).agentImage, "the operator builds the name of a tag alone")
 
 	dda = buildDatadogAgent(Params{Namespace: "datadog", DatadogAgent: map[string]interface{}{"spec": map[string]interface{}{"override": map[string]interface{}{
 		"nodeAgent":    map[string]interface{}{"name": "my-agent"},
 		"clusterAgent": map[string]interface{}{"disabled": true},
-	}}}}, "c", nil, "")
+	}}}}, "c", nil, "", "")
 	assert.Equal(t, workloads{agent: "my-agent"}, expectedWorkloads(dda))
 }
 
@@ -176,7 +176,7 @@ func TestBuildDatadogAgentOverlayReplacingOverride(t *testing.T) {
 	// The API server rejects it: building it must not panic.
 	dda := buildDatadogAgent(Params{Namespace: "datadog", DatadogAgent: map[string]interface{}{
 		"spec": map[string]interface{}{"override": nil},
-	}}, "c", nil, "")
+	}}, "c", nil, "", "")
 	assert.Nil(t, dda["spec"].(map[string]interface{})["override"])
 	assert.Equal(t, workloads{agent: "dda-agent", clusterAgent: "dda-cluster-agent"}, expectedWorkloads(dda))
 }
@@ -187,4 +187,13 @@ func TestRunsImage(t *testing.T) {
 	assert.True(t, runsImage(ds, "a:2"))
 	assert.False(t, runsImage(ds, "a:1"), "the previous image")
 	assert.True(t, runsImage(ds, ""), "nothing to check")
+}
+
+func TestBuildDatadogAgentPullSecret(t *testing.T) {
+	dda := buildDatadogAgent(Params{Namespace: "datadog"}, "c", nil, "", "registry-credentials")
+	want := []interface{}{map[string]interface{}{"name": "registry-credentials"}}
+	for _, component := range []string{"nodeAgent", "clusterAgent"} {
+		image := override(t, dda, component)["image"].(map[string]interface{})
+		assert.Equal(t, want, image["pullSecrets"], component)
+	}
 }

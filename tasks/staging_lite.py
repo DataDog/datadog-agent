@@ -49,10 +49,38 @@ def _forget_dead_vm(ctx, name: str) -> None:
     staging_lite_stack.forget_dead_vm(ctx, stack)
 
 
+def _image_pull_env(ctx, flags: str) -> dict[str, str]:
+    """
+    The registry credentials of the internal ECRs the flags' images come from, like `new-e2e-tests.run`
+    passes them: the installers make them an image pull Secret, and the VM logs in with them to pull an
+    --overlay-base. Only minted when an image lives there, as minting needs that account's SSO profile.
+    """
+    from tasks.e2e_framework.image_pull import (
+        AGENT_QA_ECR,
+        agent_qa_ecr_credential,
+        agent_sandbox_ecr_credential,
+    )
+
+    images = [arg.split("=", 1)[-1] for arg in shlex.split(flags)]
+    creds = [agent_sandbox_ecr_credential(ctx, *images)]
+    if any(image.startswith(f"{AGENT_QA_ECR}/") for image in images):
+        creds.insert(0, agent_qa_ecr_credential(ctx))
+    creds = [c for c in creds if c]
+    if not creds:
+        return {}
+    return {
+        "E2E_IMAGE_PULL_REGISTRY": ",".join(c[0] for c in creds),
+        "E2E_IMAGE_PULL_USERNAME": ",".join(c[1] for c in creds),
+        "E2E_IMAGE_PULL_PASSWORD": ",".join(c[2] for c in creds),
+    }
+
+
 def _run(ctx, subcommand: str, name: str, flags: str, rebuild: bool = True):
     from tasks.e2e_framework import tool as e2e_tool
 
     env_vars = e2e_tool.pulumi_env()
+    if subcommand in ("deploy", "iterate"):
+        env_vars.update(_image_pull_env(ctx, flags))
     # The binary drives the Automation API, which runs the pinned CLI installed in the Pulumi home.
     e2e_tool.install_pulumi()
     bin_path = _binary(ctx, rebuild)

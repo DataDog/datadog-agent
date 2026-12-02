@@ -98,3 +98,15 @@ func TestMergeMapsAddsToEnv(t *testing.T) {
 		map[string]interface{}{"name": "DD_LOG_LEVEL", "value": "debug"},
 	}, dst["datadog"].(map[string]interface{})["env"])
 }
+
+func TestBuildValuesPullSecret(t *testing.T) {
+	values := buildValues(chartParams{PullSecret: "registry-credentials"}, "c", nil, "token")
+	want := []interface{}{map[string]interface{}{"name": "registry-credentials"}}
+	for _, section := range []string{"agents", "clusterAgent", "clusterChecksRunner", "otelAgentGateway"} {
+		image := values[section].(map[string]interface{})["image"].(map[string]interface{})
+		assert.Equal(t, want, image["pullSecrets"], section)
+	}
+
+	values = buildValues(chartParams{}, "c", nil, "token")
+	assert.NotContains(t, values["agents"].(map[string]interface{})["image"], "pullSecrets", "no Secret without credentials")
+}

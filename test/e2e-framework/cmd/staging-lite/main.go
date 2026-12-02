@@ -24,13 +24,16 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
 
+	"github.com/DataDog/datadog-agent/test/e2e-framework/common/utils"
 	"github.com/DataDog/datadog-agent/test/e2e-framework/components/datadog/agent"
 	"github.com/DataDog/datadog-agent/test/e2e-framework/components/datadog/fakeintake"
 	"github.com/DataDog/datadog-agent/test/e2e-framework/components/kubernetes"
@@ -45,6 +48,7 @@ import (
 	operatorinstaller "github.com/DataDog/datadog-agent/test/e2e-framework/testing/installers/kubernetes/operator"
 	"github.com/DataDog/datadog-agent/test/e2e-framework/testing/provisioners"
 	"github.com/DataDog/datadog-agent/test/e2e-framework/testing/runner"
+	"github.com/DataDog/datadog-agent/test/e2e-framework/testing/runner/parameters"
 	"github.com/DataDog/datadog-agent/test/e2e-framework/testing/standalone"
 	"github.com/DataDog/datadog-agent/test/e2e-framework/testing/utils/infra"
 
@@ -53,9 +57,10 @@ import (
 )
 
 const (
-	// Public registries that need no credentials: the kind nodes have none for the agent-qa
-	// ECR caches, which the Helm installer, unlike the Pulumi Agent component, gives no pull
-	// secret for. public.ecr.aws mirrors Docker Hub's official images without its rate limits.
+	// Public registries that need no credentials by default: an image of the internal ECRs only
+	// gets an image pull Secret when the tasks mint a token for it (`_image_pull_env` in
+	// tasks/staging_lite.py). public.ecr.aws mirrors Docker Hub's official images without its
+	// rate limits.
 	defaultRegistry  = "registry.datadoghq.com"
 	defaultBusybox   = "public.ecr.aws/docker/library/busybox:1.36"
 	defaultOverlayFS = "registry.datadoghq.com/agent:latest"
@@ -469,17 +474,19 @@ func deploy(env *sandboxEnv, d deployFlags) (map[string]float64, error) {
 	}
 	timings["remove_other_installer"] = time.Since(start).Seconds()
 	agentImage := map[string]any{"repository": repo, "tag": tag, "pullPolicy": pullPolicy}
-	if pullPolicy == "Never" {
-		// The chart derives some defaults from the Agent version in the tag, which a local
-		// tag doesn't carry. A released version keeps the chart's own logic, since an
-		// regression can depend on it.
+	if !isVersionTag(tag) {
+		// The chart derives some defaults from the Agent version in the tag, which a local or a
+		// CI tag (agent-qa:<pipeline-id>-<sha8>) doesn't carry, and refuses one it can't parse.
+		// A released version keeps the chart's own logic, since a regression can depend on it.
 		agentImage["doNotCheckTag"] = true
 	}
+	clusterAgentImage := map[string]any{"repository": caRepo, "tag": caTag}
+	if !isVersionTag(caTag) {
+		clusterAgentImage["doNotCheckTag"] = true
+	}
 	values := map[string]any{
-		"agents": map[string]any{"image": agentImage},
-		"clusterAgent": map[string]any{
-			"image": map[string]any{"repository": caRepo, "tag": caTag},
-		},
+		"agents":       map[string]any{"image": agentImage},
+		"clusterAgent": map[string]any{"image": clusterAgentImage},
 		"datadog": map[string]any{
 			"clusterName": agentClusterName(infra.StackName(d.name)),
 			"logs":        map[string]any{"enabled": true, "containerCollectAll": true},
@@ -568,11 +575,49 @@ func copyToVM(env *sandboxEnv, src, dst string) (err error) {
 	return nil
 }
 
+// versionTag matches the tags the datadog chart reads an Agent version from: 7.86.0, 7.86.0-rc.2,
+// 7.86.0-jmx, and the floating latest, 7 and 7-jmx.
+var versionTag = regexp.MustCompile(`^(latest|\d+(-jmx)?|\d+\.\d+\.\d+([-.].*)?)$`)
+
+func isVersionTag(tag string) bool { return versionTag.MatchString(tag) }
+
+// registryCredential returns the runner profile's credential for the registry of image, if it has one
+// (see `_image_pull_env` in tasks/staging_lite.py), e.g. for an --overlay-base built by CI.
+func registryCredential(image string) (*utils.ImagePullCredential, error) {
+	store := runner.GetProfile().ParamStore()
+	registry, err := store.GetWithDefault(parameters.ImagePullRegistry, "")
+	if err != nil || registry == "" {
+		return nil, err
+	}
+	username, err := store.GetWithDefault(parameters.ImagePullUsername, "")
+	if err != nil {
+		return nil, err
+	}
+	password, err := store.Get(parameters.ImagePullPassword)
+	if err != nil {
+		return nil, fmt.Errorf("resolving the image pull password: %w", err)
+	}
+	credentials, err := utils.ParseImagePullCredentials(registry, username, password)
+	if err != nil {
+		return nil, err
+	}
+	for _, c := range credentials {
+		if strings.HasPrefix(image, c.Registry+"/") {
+			return &c, nil
+		}
+	}
+	return nil, nil
+}
+
 // remoteOverlay copies the overlaid files to the kind VM, builds `FROM base` + those files
 // there, imports the result into every kind node and returns the image name.
 func remoteOverlay(env *sandboxEnv, base string, overlays []string) (string, error) {
 	if env.RemoteHost == nil {
 		return "", errors.New("the environment state has no remote host: recreate it with `staging-lite up`")
+	}
+	credential, err := registryCredential(base)
+	if err != nil {
+		return "", err
 	}
 	stamp := strconv.FormatInt(time.Now().Unix(), 10)
 	dir := "/tmp/staging-lite-overlay-" + stamp
@@ -604,16 +649,40 @@ func remoteOverlay(env *sandboxEnv, base string, overlays []string) (string, err
 		return "", err
 	}
 	image := "staging-lite/agent:overlay-" + stamp
+	// A Docker config of its own for the build, outside the build context, so that a registry token
+	// it logs in with never outlives the build.
+	dockerConfig := dir + "-docker"
+	login, password := "", ""
+	if credential != nil {
+		// The password comes on stdin, never on a command line.
+		login = fmt.Sprintf("sudo env DOCKER_CONFIG=%s docker login --username %s --password-stdin %s >/dev/null\n",
+			shellQuote(dockerConfig), shellQuote(credential.Username), shellQuote(credential.Registry))
+		password = credential.Password
+	}
 	script := fmt.Sprintf(`set -e
-trap 'rm -rf %[2]s' EXIT
-sudo docker build -q -t %[1]s %[2]s
+exec 2>&1
+trap 'sudo rm -rf %[2]s %[4]s' EXIT
+%[5]ssudo env DOCKER_CONFIG=%[4]s docker build -q -t %[1]s %[2]s
 for node in $(sudo docker ps -q --filter label=io.x-k8s.kind.cluster=%[3]s); do
   sudo docker save %[1]s | sudo docker exec -i "$node" ctr -n k8s.io images import --all-platforms -
-done`, shellQuote(image), shellQuote(dir), shellQuote(env.KubernetesCluster.ClusterName))
-	if out, err := env.RemoteHost.Execute(script); err != nil {
+done`, shellQuote(image), shellQuote(dir), shellQuote(env.KubernetesCluster.ClusterName), shellQuote(dockerConfig), login)
+	if out, err := runWithStdin(env, script, password); err != nil {
 		return "", fmt.Errorf("building %s on the kind VM: %w\n%s", image, err, out)
 	}
 	return image, nil
+}
+
+// runWithStdin runs script on the kind VM with input on its stdin, and returns its output.
+func runWithStdin(env *sandboxEnv, script, input string) (string, error) {
+	session, stdin, stdout, err := env.RemoteHost.Start(script)
+	if err != nil {
+		return "", err
+	}
+	defer session.Close()
+	_, werr := io.WriteString(stdin, input)
+	stdin.Close()
+	out, rerr := io.ReadAll(stdout)
+	return string(out), errors.Join(werr, rerr, session.Wait())
 }
 
 // sideLoad copies a local image to the kind VM and imports it into every kind node's containerd.
