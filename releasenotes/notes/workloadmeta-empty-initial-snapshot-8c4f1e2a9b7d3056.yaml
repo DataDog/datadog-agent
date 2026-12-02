@@ -1,7 +1,6 @@
 ---
 fixes:
   - |
-    Send the ``InitialSnapshotComplete`` signal immediately for remote
-    Workloadmeta gRPC streams when the store or subscription filter matches
-    no entities, instead of waiting for a later live entity update and
-    mislabeling that live batch as the initial snapshot.
+    ``process-agent``, ``security-agent``, and ``system-probe`` no longer keep
+    stale workload data after reconnecting to a core Agent that has no
+    workloads matching their subscription.

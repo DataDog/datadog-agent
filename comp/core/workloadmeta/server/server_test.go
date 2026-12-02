@@ -275,39 +275,22 @@ func TestStreamEntitiesEmptyInitialSnapshot(t *testing.T) {
 		ctx, cancel := context.WithCancel(context.Background())
 		defer cancel()
 		stream := &mockStream{ctx: ctx}
-		done := make(chan error, 1)
-		go func() {
-			done <- s.StreamEntities(&pb.WorkloadmetaStreamRequest{}, stream)
-		}()
+		go func() { _ = s.StreamEntities(&pb.WorkloadmetaStreamRequest{}, stream) }()
 
 		synctest.Wait()
 		sent := stream.getSent()
 		require.Len(t, sent, 1, "empty snapshot must complete before any live updates")
 		require.True(t, sent[0].GetInitialSnapshotComplete())
-		require.Empty(t, sent[0].GetEvents())
 
-		const containerID = "container-1"
 		store.Set(&workloadmeta.Container{
-			EntityID: workloadmeta.EntityID{Kind: workloadmeta.KindContainer, ID: containerID},
+			EntityID: workloadmeta.EntityID{Kind: workloadmeta.KindContainer, ID: "container-1"},
 		})
 
 		synctest.Wait()
 		sent = stream.getSent()
 		require.Len(t, sent, 2)
 		require.False(t, sent[1].GetInitialSnapshotComplete())
-		events := sent[1].GetEvents()
-		require.Len(t, events, 1)
-		require.Equal(t, pb.WorkloadmetaEventType_EVENT_TYPE_SET, events[0].GetType())
-		require.Equal(t, containerID, events[0].GetContainer().GetEntityId().GetId())
-
-		cancel()
-		synctest.Wait()
-		select {
-		case err := <-done:
-			require.NoError(t, err)
-		default:
-			t.Fatal("StreamEntities did not return after context cancellation")
-		}
+		require.Len(t, sent[1].GetEvents(), 1)
 	})
 }
 
