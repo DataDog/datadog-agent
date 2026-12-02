@@ -52,10 +52,12 @@ var packetSourceTelemetry = struct {
 	processed *telemetrydef.StatCounterWrapper
 	captured  *telemetrydef.StatCounterWrapper
 	dropped   *telemetrydef.StatCounterWrapper
+	truncated *telemetrydef.StatCounterWrapper
 }{
 	telemetrydef.NewStatCounterWrapper(telemetryimpl.GetCompatComponent(), telemetryModuleName, "processed_packets", []string{}, "Counter measuring the number of processed packets"),
 	telemetrydef.NewStatCounterWrapper(telemetryimpl.GetCompatComponent(), telemetryModuleName, "captured_packets", []string{}, "Counter measuring the number of captured packets"),
 	telemetrydef.NewStatCounterWrapper(telemetryimpl.GetCompatComponent(), telemetryModuleName, "dropped_packets", []string{}, "Counter measuring the number of dropped packets"),
+	telemetrydef.NewStatCounterWrapper(telemetryimpl.GetCompatComponent(), telemetryModuleName, "truncated_packets", []string{}, "Counter measuring the number of captured packets truncated to the snapshot length"),
 }
 
 // packetWithInfo wraps copied packet data with metadata
@@ -117,8 +119,9 @@ type LibpcapSource struct {
 
 	// bufPool reuses packet copy buffers of exactly snapLen bytes to reduce
 	// GC pressure. The pool is initialized in NewLibpcapSource with the
-	// configured snapLen so that buf[:len(data)] is always safe (libpcap
-	// truncates captured data to snapLen).
+	// configured snapLen. copyPacket bounds every copy to that capacity,
+	// because libpcap does not guarantee that captures are truncated to
+	// snapLen on every macOS interface.
 	bufPool *ddsync.TypedPool[[]byte]
 }
 
@@ -214,6 +217,7 @@ func isEligibleInterface(iface net.Interface) bool {
 		"stf",    // 6to4 IPv6 transition tunnel — rarely used
 		"anpi",   // Apple Network Processing Interconnect (Thunderbolt internal)
 		"vmenet", // virtualization network interfaces
+		"pktap",  // packet tap pseudo-interface (DLT_PKTAP): mirrors other interfaces with non-Ethernet framing
 	} {
 		if strings.HasPrefix(name, prefix) {
 			return false
@@ -394,6 +398,21 @@ func (p *LibpcapSource) putBuffer(buf []byte) {
 	p.bufPool.Put(&buf)
 }
 
+// copyPacket copies data into buf, truncating to cap(buf). libpcap does not
+// guarantee that the captured length is bounded by the requested snapLen on
+// every macOS interface (e.g. pktap pseudo-interfaces), so the bound must be
+// enforced here: slicing past cap(buf) panics and takes down system-probe.
+func copyPacket(buf, data []byte) (out []byte, truncated bool) {
+	n := len(data)
+	if n > cap(buf) {
+		n = cap(buf)
+		truncated = true
+	}
+	out = buf[:n]
+	copy(out, data)
+	return out, truncated
+}
+
 // VisitPackets reads packets from the persistent channel and invokes the visitor
 // callback for each. The data slice and PacketInfo pointer passed to the visitor
 // are only valid for the duration of the call and must not be retained.
@@ -489,9 +508,10 @@ func (p *LibpcapSource) readPacketsFromInterface(ih *interfaceHandle) {
 
 		// Copy data to a pooled buffer immediately (before the zero-copy
 		// buffer is reused by the next ZeroCopyReadPacketData call).
-		buf := p.getBuffer()
-		buf = buf[:len(data)]
-		copy(buf, data)
+		buf, truncated := copyPacket(p.getBuffer(), data)
+		if truncated {
+			packetSourceTelemetry.truncated.Add(1)
+		}
 
 		select {
 		case p.packetChan <- packetWithInfo{
@@ -500,7 +520,7 @@ func (p *LibpcapSource) readPacketsFromInterface(ih *interfaceHandle) {
 			direction:   direction,
 			layerType:   ih.goPacketLayerType,
 			originalLen: ci.Length,
-			capturedLen: ci.CaptureLength,
+			capturedLen: len(buf),
 		}:
 		case <-p.exit:
 			p.putBuffer(buf)
