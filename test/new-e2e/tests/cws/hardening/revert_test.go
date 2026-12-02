@@ -6,10 +6,13 @@
 package hardening
 
 import (
+	"slices"
 	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	appsv1 "k8s.io/api/apps/v1"
+	corev1 "k8s.io/api/core/v1"
 )
 
 // A control that crashes a container at startup is rolled back while the old
@@ -21,39 +24,64 @@ func (s *hardeningSuite) TestACrashIsRevertedWhileTheOldPodsServe() {
 // A control that keeps a running container from becoming ready stalls the
 // rollout, which the leader rolls back at its progress deadline.
 func (s *hardeningSuite) TestAStalledRolloutIsRevertedWhileTheOldPodsServe() {
-	s.revertedWhileServing(capsStalls, policyCaps)
+	marked, reverted := s.revertedWhileServing(capsStalls, policyCaps)
+	deadline := time.Duration(*s.fixtures[capsStalls].Spec.ProgressDeadlineSeconds) * time.Second
+	s.GreaterOrEqual(reverted.Sub(marked), deadline, "the leader reverted the stalled rollout before its progress deadline")
 }
 
-// revertedWhileServing checks that the leader reverted name for policy, that
-// name never lost a replica, and that its original pods still run, unchanged.
-func (s *hardeningSuite) revertedWhileServing(name, policy string) {
-	d, e := s.waitRevertedServing(name, policy)
+// revertedWhileServing checks that the leader reverted name for policy, and
+// that name's original pods served all along, unchanged. The fixtures roll
+// out from SetupSuite on, so this reads the history of the original pods and
+// the Deployment's availability, rather than watching them. It returns when
+// the leader marked and reverted name.
+func (s *hardeningSuite) revertedWhileServing(name, policy string) (marked, reverted time.Time) {
+	d, e := s.waitExcluded(name, policy, "rolled_back")
 	s.Empty(marks(d)[policy], "the revert left the mark")
 	s.Equal([]string{"main"}, e.Containers)
-	marked := changed(d)[policy]
+	marked = changed(d)[policy]
 	s.Require().False(marked.IsZero(), "the leader did not record when it marked %s", name)
 	s.eventually(func(c *assert.CollectT) {
 		d := s.get(c, name)
 		require.False(c, rolloutInProgress(d), "the revert has not finished")
 		require.Equal(c, s.oldestReplicaSet(c, d).Name, s.currentReplicaSet(c, d).Name, "the revert did not return to the original ReplicaSet")
+		requireAvailableSince(c, d, marked)
 		pods := s.pods(c, d)
 		require.Len(c, pods, int(replicas(d)))
 		for _, pod := range pods {
-			require.True(c, pod.CreationTimestamp.Time.Before(marked), "pod %s replaced an original pod", pod.Name)
-			require.NotEmpty(c, pod.Status.ContainerStatuses, "pod %s has no container status", pod.Name)
-			require.Zero(c, pod.Status.ContainerStatuses[0].RestartCount, "original pod %s restarted", pod.Name)
+			requireOriginalPod(c, &pod, marked)
 		}
 	}, 3*time.Minute, "the original pods did not keep serving")
+	return marked, e.At
+}
+
+// requireAvailableSince checks that d kept every replica available since t:
+// its Available condition, true, last changed before.
+func requireAvailableSince(c require.TestingT, d *appsv1.Deployment, t time.Time) {
+	i := slices.IndexFunc(d.Status.Conditions, func(cond appsv1.DeploymentCondition) bool { return cond.Type == appsv1.DeploymentAvailable })
+	require.GreaterOrEqual(c, i, 0, "%s has no Available condition", d.Name)
+	cond := d.Status.Conditions[i]
+	require.Equal(c, corev1.ConditionTrue, cond.Status, "%s is not available", d.Name)
+	require.True(c, cond.LastTransitionTime.Time.Before(t), "%s lost availability after the mark, at %s", d.Name, cond.LastTransitionTime)
+}
+
+// requireOriginalPod checks that pod existed and was ready before t, and
+// neither restarted nor lost readiness since.
+func requireOriginalPod(c require.TestingT, pod *corev1.Pod, t time.Time) {
+	require.True(c, pod.CreationTimestamp.Time.Before(t), "pod %s replaced an original pod", pod.Name)
+	require.NotEmpty(c, pod.Status.ContainerStatuses, "pod %s has no container status", pod.Name)
+	require.Zero(c, pod.Status.ContainerStatuses[0].RestartCount, "original pod %s restarted", pod.Name)
+	i := slices.IndexFunc(pod.Status.Conditions, func(cond corev1.PodCondition) bool { return cond.Type == corev1.PodReady })
+	require.GreaterOrEqual(c, i, 0, "pod %s has no Ready condition", pod.Name)
+	ready := pod.Status.Conditions[i]
+	require.Equal(c, corev1.ConditionTrue, ready.Status, "pod %s is not ready", pod.Name)
+	require.True(c, ready.LastTransitionTime.Time.Before(t), "pod %s lost readiness after the mark, at %s", pod.Name, ready.LastTransitionTime)
 }
 
 // The kubelet's refusal to start a non-root container whose image runs as
 // root is reverted at the next pass, long before the default 600 s deadline.
 func (s *hardeningSuite) TestANonRootRefusalIsRevertedBeforeTheDeadline() {
-	d, e := s.waitRevertedServing(nonRootRefused, policyNonRoot)
-	marked, ok := changed(d)[policyNonRoot]
-	s.Require().True(ok, "the leader did not record when it marked %s", nonRootRefused)
-	s.Less(e.At.Sub(marked), 3*time.Minute, "the revert waited for the progress deadline")
-	s.Empty(marks(d)[policyNonRoot])
+	marked, reverted := s.revertedWhileServing(nonRootRefused, policyNonRoot)
+	s.Less(reverted.Sub(marked), 3*time.Minute, "the revert waited for the progress deadline")
 }
 
 // Pre-flight rejects what a failing control could take down, or never report.

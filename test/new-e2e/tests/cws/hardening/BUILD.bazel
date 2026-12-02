@@ -37,6 +37,7 @@ dd_agent_go_test(
         "@io_k8s_apimachinery//pkg/labels",
         "@io_k8s_apimachinery//pkg/types",
         "@io_k8s_apimachinery//pkg/util/intstr",
+        "@io_k8s_apimachinery//pkg/util/strategicpatch",
         "@io_k8s_client_go//kubernetes",
     ],
 )

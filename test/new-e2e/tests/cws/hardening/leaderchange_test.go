@@ -31,12 +31,14 @@ func (s *hardeningSuite) TestALeaderChangeDuringABatch() {
 	// Registered after the configs' restore, so it runs first: the shared
 	// policies cover ns again only once its Deployments are gone.
 	s.T().Cleanup(func() { s.deleteNamespaceAndWait(ns) })
-	s.createPacedDeployments(ns)
-
-	first := s.waitFirstBatch(ns, id)
-	s.Require().True(rolloutInProgress(s.getIn(s.T(), ns, first)), "the first batch finished before the leader change")
-	oldLeader, page := s.leader(s.T())
-	s.Require().Equal(1, page.policy(id).Leader.ChangesLastHour)
+	// The first Deployment alone, so the first batch is it, whichever
+	// Deployment would finish its first rollout first.
+	first := s.createPaced(ns, 0, heldOnceHardened)
+	s.waitFirstBatch(ns, id, first)
+	for i := 1; i < pacedDeployments; i++ {
+		s.createPaced(ns, i, "")
+	}
+	oldLeader := s.waitLeaderChanges(id, 1)
 	s.Require().NoError(s.client.CoreV1().Pods(s.dca.namespace).Delete(s.T().Context(), oldLeader, metav1.DeleteOptions{}))
 
 	s.waitNewLeaderWaits(oldLeader, id)
@@ -71,30 +73,36 @@ func (s *hardeningSuite) pacedPolicy(ns string) string {
 	return id
 }
 
-// createPacedDeployments creates the Deployments of ns. The leader marks the
-// first by name; its hardened pods wait for release, so its rollout lasts
-// until the test says.
-func (s *hardeningSuite) createPacedDeployments(ns string) {
-	for i := range pacedDeployments {
-		w := workload{name: fmt.Sprintf("paced-%d", i)}
-		if i == 0 {
-			w.command = heldOnceHardened
-		}
-		_, err := s.client.AppsV1().Deployments(ns).Create(s.T().Context(), s.deployment(ns, w), metav1.CreateOptions{})
-		s.Require().NoError(err)
-	}
+// createPaced creates the i-th Deployment of ns, running command, and returns its name.
+func (s *hardeningSuite) createPaced(ns string, i int, command string) string {
+	w := workload{name: fmt.Sprintf("paced-%d", i), command: command}
+	_, err := s.client.AppsV1().Deployments(ns).Create(s.T().Context(), s.deployment(ns, w), metav1.CreateOptions{})
+	s.Require().NoError(err)
+	return w.name
 }
 
-// waitFirstBatch waits until the leader marked the first Deployment, and
-// returns its name.
-func (s *hardeningSuite) waitFirstBatch(ns, id string) string {
-	var first string
+// waitFirstBatch waits until the leader marked first, whose hardened pods its
+// rollout holds.
+func (s *hardeningSuite) waitFirstBatch(ns, id, first string) {
 	s.eventually(func(c *assert.CollectT) {
-		marked := s.marked(c, ns, id)
-		require.Len(c, marked, 1, "the first batch is not marked yet")
-		first = marked[0]
+		require.Equal(c, []string{first}, s.marked(c, ns, id), "the first batch is not marked yet")
+		require.True(c, rolloutInProgress(s.getIn(c, ns, first)), "the rollout of %s has not started", first)
 	}, 4*time.Minute, "the leader did not start the first batch")
-	return first
+}
+
+// waitLeaderChanges waits until the leader published changes for policy in the
+// last hour, and returns its pod.
+func (s *hardeningSuite) waitLeaderChanges(policy string, changes int) string {
+	var leader string
+	s.eventually(func(c *assert.CollectT) {
+		pod, page := s.leader(c)
+		st := page.policy(policy)
+		require.NotNil(c, st, "the leader has not loaded %s", policy)
+		require.NotNil(c, st.Leader, "the leader has not passed over %s", policy)
+		require.Equal(c, changes, st.Leader.ChangesLastHour)
+		leader = pod
+	}, 2*time.Minute, "the leader did not publish its changes")
+	return leader
 }
 
 // waitNewLeaderWaits waits until another replica leads, completed a pass that

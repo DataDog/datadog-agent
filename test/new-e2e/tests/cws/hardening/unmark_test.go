@@ -19,12 +19,21 @@ func (s *hardeningSuite) TestAnEmergencyStopUnmarksAtOnceAndAnExceptionAtThePace
 	s.waitHardened(stopped, policyCaps)
 	_, page := s.leader(s.T())
 	spent := page.policy(policyCaps).Leader.ChangesLastHour
+	s.Require().Positive(spent, "the leader counts no change for %s", policyCaps)
 	s.updateConfigs(func(f *configsFile) {
 		caps := f.policy(policyCaps)
-		caps.limits.HourlyCap = spent
+		// A valid policy's first batch fits in its hourly cap.
+		caps.limits.FirstBatch, caps.limits.HourlyCap = spent, spent
 		caps.exempt = append(caps.exempt, excepted)
 		caps.stopped = append(caps.stopped, stopped)
 	})
+	s.eventually(func(c *assert.CollectT) {
+		_, page := s.leader(c)
+		st := page.policy(policyCaps).Leader
+		require.NotNil(c, st, "the leader has not passed over %s", policyCaps)
+		require.Equal(c, spent, st.HourlyCap, "the leader does not use the new cap yet")
+		require.GreaterOrEqual(c, st.ChangesLastHour, spent, "the hourly cap is not spent")
+	}, 2*time.Minute, "the leader did not spend its hourly cap")
 
 	s.waitUnmarked(stopped)
 	s.Equal([]string{"main"}, marks(s.get(s.T(), excepted))[policyCaps], "the exception did not wait for the hourly cap")

@@ -95,6 +95,8 @@ type workload struct {
 	deadline    int32
 	labels      map[string]string
 	annotations map[string]string
+	// kubectlApply creates it as kubectl apply does, with the manifest it applied.
+	kubectlApply bool
 }
 
 func (s *hardeningSuite) deployment(namespace string, w workload) *appsv1.Deployment {
@@ -180,7 +182,7 @@ func fixtures() []workload {
 		{name: undo},
 		{name: optOut},
 		{name: newImage},
-		{name: applyReplace},
+		{name: applyReplace, kubectlApply: true},
 		{name: copied, labels: map[string]string{enabledLabel: "true"}, annotations: map[string]string{
 			policiesAnnotation: `{"` + policyCaps + `":["main"],"` + policyElsewhere + `":["main"],"` + policyUnknown + `":["main"]}`,
 		}},
@@ -200,14 +202,18 @@ func fixtures() []workload {
 // to the control its test is about.
 func (s *hardeningSuite) createFixtures() map[string]*appsv1.Deployment {
 	s.updateSuiteExceptions()
-	created := map[string]*appsv1.Deployment{}
+	manifests := map[string]*appsv1.Deployment{}
 	for _, w := range fixtures() {
 		d := s.deployment(s.namespace, w)
-		_, err := s.client.AppsV1().Deployments(s.namespace).Create(s.T().Context(), d, metav1.CreateOptions{})
+		created := d
+		if w.kubectlApply {
+			created = withLastApplied(s.T(), d)
+		}
+		_, err := s.client.AppsV1().Deployments(s.namespace).Create(s.T().Context(), created, metav1.CreateOptions{})
 		require.NoError(s.T(), err)
-		created[w.name] = d
+		manifests[w.name] = d
 	}
-	return created
+	return manifests
 }
 
 // updateSuiteExceptions keeps non_root off the Deployments that test a

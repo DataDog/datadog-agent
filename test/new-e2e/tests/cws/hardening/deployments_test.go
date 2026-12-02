@@ -18,7 +18,11 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
+	"k8s.io/apimachinery/pkg/util/strategicpatch"
 )
+
+// lastAppliedAnnotation holds the manifest kubectl apply last applied.
+const lastAppliedAnnotation = "kubectl.kubernetes.io/last-applied-configuration"
 
 func (s *hardeningSuite) get(c require.TestingT, name string) *appsv1.Deployment {
 	return s.getIn(c, s.namespace, name)
@@ -195,25 +199,6 @@ func (s *hardeningSuite) waitExcluded(name, policy, reason string) (*appsv1.Depl
 	return d, e
 }
 
-// waitRevertedServing waits until the leader reverts name for policy, and
-// checks at each poll that name kept every replica available meanwhile.
-func (s *hardeningSuite) waitRevertedServing(name, policy string) (*appsv1.Deployment, *exclusion) {
-	s.T().Helper()
-	var d *appsv1.Deployment
-	var e *exclusion
-	var lost []string
-	s.eventually(func(c *assert.CollectT) {
-		d = s.get(c, name)
-		if d.Status.AvailableReplicas < replicas(d) {
-			lost = append(lost, time.Now().Format(time.TimeOnly))
-		}
-		e = excluded(d, policy, "rolled_back")
-		require.NotNil(c, e, "%s is not reverted yet: %s", name, d.Annotations[excludedAnnotation])
-	}, 6*time.Minute, name+" was not reverted")
-	s.Empty(lost, "%s lost availability while the leader watched its rollout", name)
-	return d, e
-}
-
 // rolloutUndo rolls name back to the template of revision, as kubectl rollout undo does.
 func (s *hardeningSuite) rolloutUndo(name string, rev int) {
 	s.T().Helper()
@@ -231,22 +216,41 @@ func (s *hardeningSuite) rolloutUndo(name string, rev int) {
 // kubectl apply --server-side does.
 func (s *hardeningSuite) serverSideApply(name string, change func(*appsv1.Deployment)) {
 	s.T().Helper()
-	s.patch(name, types.ApplyPatchType, s.manifest(name, change), metav1.PatchOptions{FieldManager: "kubectl", Force: pointer(true)})
+	d := s.fixtures[name].DeepCopy()
+	change(d)
+	s.patch(name, types.ApplyPatchType, manifest(s.T(), d), metav1.PatchOptions{FieldManager: "kubectl", Force: pointer(true)})
 }
 
 // clientSideApply applies the manifest name was created from, with change, as
-// kubectl apply does for an object it didn't create: a strategic merge patch
-// of the manifest, recorded as the last applied configuration.
+// kubectl apply does: a three-way merge of the manifest it last applied, the
+// new one, and the live object.
 func (s *hardeningSuite) clientSideApply(name string, change func(*appsv1.Deployment)) {
 	s.T().Helper()
-	manifest := s.manifest(name, change)
-	patch := map[string]any{}
-	require.NoError(s.T(), json.Unmarshal(manifest, &patch))
-	metadata := patch["metadata"].(map[string]any)
-	metadata["annotations"] = map[string]string{"kubectl.kubernetes.io/last-applied-configuration": string(manifest)}
-	body, err := json.Marshal(patch)
+	live := s.get(s.T(), name)
+	original := live.Annotations[lastAppliedAnnotation]
+	require.NotEmpty(s.T(), original, "%s was not created by kubectl apply", name)
+	d := s.fixtures[name].DeepCopy()
+	change(d)
+	current, err := json.Marshal(live)
 	require.NoError(s.T(), err)
-	s.patch(name, types.StrategicMergePatchType, body, metav1.PatchOptions{FieldManager: "kubectl-client-side-apply"})
+	schema, err := strategicpatch.NewPatchMetaFromStruct(&appsv1.Deployment{})
+	require.NoError(s.T(), err)
+	patch, err := strategicpatch.CreateThreeWayMergePatch([]byte(original), manifest(s.T(), withLastApplied(s.T(), d)), current, schema, true)
+	require.NoError(s.T(), err)
+	s.patch(name, types.StrategicMergePatchType, patch, metav1.PatchOptions{FieldManager: "kubectl-client-side-apply"})
+}
+
+// withLastApplied records d as the manifest kubectl last applied, as kubectl
+// apply does on the objects it writes.
+func withLastApplied(t require.TestingT, d *appsv1.Deployment) *appsv1.Deployment {
+	d = d.DeepCopy()
+	delete(d.Annotations, lastAppliedAnnotation)
+	last := string(manifest(t, d))
+	if d.Annotations == nil {
+		d.Annotations = map[string]string{}
+	}
+	d.Annotations[lastAppliedAnnotation] = last
+	return d
 }
 
 // replace replaces name with the manifest it was created from, with change, as
@@ -260,12 +264,17 @@ func (s *hardeningSuite) replace(name string, change func(*appsv1.Deployment)) {
 	require.NoError(s.T(), err)
 }
 
-func (s *hardeningSuite) manifest(name string, change func(*appsv1.Deployment)) []byte {
-	d := s.fixtures[name].DeepCopy()
-	change(d)
-	manifest, err := json.Marshal(d)
-	require.NoError(s.T(), err)
-	return manifest
+// manifest returns d as a manifest file holds it: without status or creation time.
+func manifest(t require.TestingT, d *appsv1.Deployment) []byte {
+	raw, err := json.Marshal(d)
+	require.NoError(t, err)
+	var m map[string]any
+	require.NoError(t, json.Unmarshal(raw, &m))
+	delete(m, "status")
+	delete(m["metadata"].(map[string]any), "creationTimestamp")
+	raw, err = json.Marshal(m)
+	require.NoError(t, err)
+	return raw
 }
 
 func (s *hardeningSuite) annotate(name, key, value string) {
