@@ -64,10 +64,8 @@ func TestRemoteStorageForwarderPersist(t *testing.T) {
 		b, err := p.Encode(request.Format)
 		require.NoError(t, err)
 		require.NotPanics(t, func() { err = storage.Persist(request, p, b) })
-		require.NoError(t, err)
+		require.ErrorIs(t, err, ErrUnresolvedWorkloadSelector)
 
-		assert.Equal(t, 1, handler.calls)
-		assert.Empty(t, handler.imageName)
-		assert.Empty(t, handler.imageTag)
+		assert.Zero(t, handler.calls)
 	})
 }

@@ -117,6 +117,9 @@ func profileNameFromFile(filename string) string {
 	return strings.TrimSuffix(filename, filepath.Ext(filename))
 }
 
+// ErrUnresolvedWorkloadSelector is returned when a profile has container or cgroup metadata but no image name or service tag
+var ErrUnresolvedWorkloadSelector = errors.New("workload selector not resolved: missing image_name or service tag")
+
 type profileFile struct {
 	path  string
 	mTime time.Time
@@ -223,6 +226,10 @@ func (d *Directory) Persist(request config.StorageRequest, p *profile.Profile, r
 	if err := ValidateProfileName(p.Metadata.Name); err != nil {
 		return err
 	}
+	selector := p.GetWorkloadSelector()
+	if selector == nil {
+		return ErrUnresolvedWorkloadSelector
+	}
 
 	filename := fmt.Sprintf("%s.%s", p.Metadata.Name, request.Format.String())
 
@@ -277,7 +284,7 @@ func (d *Directory) Persist(request config.StorageRequest, p *profile.Profile, r
 		entry.filePaths = append(entry.filePaths, filePath)
 	} else if !ok {
 		d.profiles.Add(p.Metadata.Name, &profileEntry{
-			selector:   workloadSelectorOrEmpty(p),
+			selector:   *selector,
 			shortImage: shortImage,
 			filePaths:  []string{filePath},
 		})
@@ -288,14 +295,6 @@ func (d *Directory) Persist(request config.StorageRequest, p *profile.Profile, r
 	d.profilesLock.Unlock()
 
 	return nil
-}
-
-// workloadSelectorOrEmpty returns the empty selector when none resolves (container ID without image tags)
-func workloadSelectorOrEmpty(p *profile.Profile) cgroupModel.WorkloadSelector {
-	if selector := p.GetWorkloadSelector(); selector != nil {
-		return *selector
-	}
-	return cgroupModel.WorkloadSelector{}
 }
 
 // Load loads the profile for the provided selector if it exists

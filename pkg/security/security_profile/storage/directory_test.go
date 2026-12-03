@@ -299,16 +299,9 @@ func TestDirectoryPersistWithoutImageTags(t *testing.T) {
 	b, err := p.Encode(request.Format)
 	require.NoError(t, err)
 	require.NotPanics(t, func() { err = d.Persist(request, p, b) })
-	require.NoError(t, err)
+	require.ErrorIs(t, err, ErrUnresolvedWorkloadSelector)
 
 	_, err = os.Stat(filepath.Join(d.directoryPath, "no-image-tags."+request.Format.String()))
-	require.NoError(t, err)
-
-	entry, ok := d.profiles.Get("no-image-tags")
-	require.True(t, ok)
-	assert.Equal(t, cgroupModel.WorkloadSelector{}, entry.selector)
-
-	found, err := d.Load(&cgroupModel.WorkloadSelector{Image: "image", Tag: "tag"}, profile.New())
-	require.NoError(t, err)
-	assert.False(t, found)
+	assert.ErrorIs(t, err, os.ErrNotExist)
+	assert.Zero(t, d.profiles.Len())
 }
