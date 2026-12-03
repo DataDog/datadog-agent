@@ -103,7 +103,7 @@ Where it sits next to neighboring categories:
 
 ### Harness (`rules_itest`)
 
-Binary tests use `rules_itest` as the agreed Bazel harness, replacing per-binary setups such as the legacy <<<repo("cmd/trace-agent/test")>>> harness (`trace_agent_integration_tests`) with one mechanism for all Agent binaries as it rolls out through the phases below. For each test, its wrapper runner starts the declared processes (`fakeintake` and the Agent binaries under test, which `rules_itest` calls "services") as child processes on free ports in dependency order, waits for their health checks, and stops them at the end.
+Binary tests use `rules_itest` as the agreed Bazel harness, providing one shared mechanism for all Agent binaries as it rolls out through the phases below (unlike single-binary harnesses such as <<<repo("cmd/trace-agent/test")>>>, which runs as `trace_agent_integration_tests`). For each test, its wrapper runner starts the declared processes (`fakeintake` and the Agent binaries under test, which `rules_itest` calls "services") as child processes on free ports in dependency order, waits for their health checks, and stops them at the end.
 
 The harness has three parts:
 
