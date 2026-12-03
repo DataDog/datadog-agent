@@ -106,6 +106,7 @@ def build(
         check_deadcode=getenv("DEPLOY_AGENT") == "true",
         env=env,
         fips_backend=fips_backend,
+        install_path=install_path,
     )
 
 

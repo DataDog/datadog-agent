@@ -3,6 +3,8 @@ import sys
 import unittest
 from unittest.mock import MagicMock, patch
 
+from invoke.exceptions import Exit
+
 from tasks.flavor import FipsBackend
 from tasks.libs.common.go import _with_msgo_embedded_lib_rpath, _with_pdb_extldflag, go_build
 from tasks.libs.common.utils import join_command
@@ -71,8 +73,13 @@ class TestGoBuild(unittest.TestCase):
 
     @patch.dict("os.environ", {"GOOS": "linux"})
     def test_msgo_linux(self):
-        os.environ.pop("INSTALL_DIR", None)  # restored by patch.dict
-        go_build(self.ctx_mock, "main.go", env={"CGO_ENABLED": "0"}, fips_backend=FipsBackend.msgo)
+        go_build(
+            self.ctx_mock,
+            "main.go",
+            env={"CGO_ENABLED": "0"},
+            fips_backend=FipsBackend.msgo,
+            install_path="/opt/datadog-agent",
+        )
 
         self.bazel_mock.assert_called_once_with(
             "run",
@@ -88,6 +95,12 @@ class TestGoBuild(unittest.TestCase):
             env={"CGO_ENABLED": "0", "GOEXPERIMENT": "ms_nocgo_opensslcrypto"},
             fips_backend=FipsBackend.msgo,
         )
+
+    @patch.dict("os.environ", {"GOOS": "linux"})
+    def test_msgo_linux_requires_install_path(self):
+        with self.assertRaises(Exit):
+            go_build(self.ctx_mock, "main.go", fips_backend=FipsBackend.msgo)
+        self.bazel_mock.assert_not_called()
 
     @patch.dict("os.environ", {"GOOS": "windows"})
     def test_msgo_windows(self):
