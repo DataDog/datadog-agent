@@ -114,8 +114,11 @@ type Controller struct {
 	firstSeen map[string]time.Time
 	// ponytail: pacing, rejections and statuses are in memory, so a new
 	// leader starts from a small batch and re-checks every Deployment.
-	pacing   map[string]*pacing
-	rejected map[rejectionKey]int64
+	pacing map[string]*pacing
+	// rejected holds the target containers a dry run refused, and carried
+	// those whose pods carried the control from another admission controller.
+	rejected map[rejectionKey]dryRunRefusal
+	carried  map[rejectionKey]checkedTargets
 	status   map[statusKey]string
 	// decided maps a marked Deployment to how the watch rejected it for a
 	// policy, or left it to its next rollout, so that it reads the API server
@@ -132,6 +135,33 @@ type rejectionKey struct {
 	deployment types.UID
 }
 
+// checkedTargets are target containers the leader checked through the API
+// server, at a Deployment's generation.
+type checkedTargets struct {
+	generation int64
+	containers []string
+	expiresAt  time.Time
+}
+
+// dryRunRefusal is a dry run's refusal of targets, and what it reported.
+type dryRunRefusal struct {
+	targets   checkedTargets
+	rejection rejection
+}
+
+// covers reports whether ct checked every one of d's target containers, at d's generation.
+func (ct checkedTargets) covers(d *appsv1.Deployment, containers []string, now time.Time) bool {
+	return now.Before(ct.expiresAt) && ct.generation == d.Generation && !slices.ContainsFunc(containers, func(ctr string) bool {
+		return !slices.Contains(ct.containers, ctr)
+	})
+}
+
+// same reports whether ct checked exactly d's target containers, at d's
+// generation: a dry run refused for some containers may pass for fewer.
+func (ct checkedTargets) same(d *appsv1.Deployment, containers []string, now time.Time) bool {
+	return now.Before(ct.expiresAt) && ct.generation == d.Generation && slices.Equal(ct.containers, containers)
+}
+
 // NewController returns a Controller.
 func NewController(client kubernetes.Interface, deployments appslisters.DeploymentLister, pods corelisters.PodLister, store *Store, isLeader func() bool) *Controller {
 	return &Controller{
@@ -144,7 +174,8 @@ func NewController(client kubernetes.Interface, deployments appslisters.Deployme
 		syncWait:    replicaSyncWait,
 		firstSeen:   map[string]time.Time{},
 		pacing:      map[string]*pacing{},
-		rejected:    map[rejectionKey]int64{},
+		rejected:    map[rejectionKey]dryRunRefusal{},
+		carried:     map[rejectionKey]checkedTargets{},
 		decided:     map[rejectionKey]decision{},
 		status:      map[statusKey]string{},
 		events:      newStatusEvents(Reporting{}),
@@ -218,34 +249,46 @@ func (c *Controller) reconcilePolicy(ctx context.Context, p *Policy, deployments
 	}
 	exc, _ := c.store.Exceptions(p.Control, p.MinExceptionsGeneration)
 	var candidates []*appsv1.Deployment
-	sum := passSummary{}
+	sum := passSummary{requeued: map[types.UID]bool{}}
 	for _, d := range deployments {
-		if touched[d.UID] || optedOut(d) {
+		if optedOut(d) {
 			continue
 		}
 		containers := ParseMarks(d.Spec.Template.Annotations[PoliciesAnnotation])[p.ID]
 		if len(containers) == 0 {
-			candidates = append(candidates, d)
+			if c.markable(p, exc, d) {
+				candidates = append(candidates, d)
+			}
+			continue
+		}
+		if touched[d.UID] {
 			continue
 		}
 		failing, err := c.watch(ctx, p, pc, exc, d, containers, touched, &sum, now)
 		if err != nil {
 			return err
 		}
-		if exc != nil && !touched[d.UID] && !failing && c.hasNewTargets(p, exc, d, containers) {
+		if preflightable(p, exc) && !touched[d.UID] && !failing && c.markable(p, exc, d) {
 			candidates = append(candidates, d)
 		}
 	}
 	c.settle(p, pc, deployments)
-	if reason := c.markWait(p, pc, exc, &sum, deployments, candidates, now); reason != "" {
-		log.Debugf("hardening policy %s: not marking: %s", p.ID, reason)
-		c.setProgress(p, exc, deployments, pc, sum.requeued)
-		return nil
-	}
-	if err := c.markBatch(ctx, p, pc, exc, candidates, touched, now); err != nil {
+	if err := c.reconcileCandidates(ctx, p, pc, exc, &sum, deployments, candidates, touched, now); err != nil {
 		return err
 	}
 	c.setProgress(p, exc, deployments, pc, sum.requeued)
+	return nil
+}
+
+func (c *Controller) reconcileCandidates(ctx context.Context, p *Policy, pc *pacing, exc *ExceptionSet, sum *passSummary, deployments, candidates []*appsv1.Deployment, touched map[types.UID]bool, now time.Time) error {
+	reason := c.markWait(p, pc, exc, sum, deployments, candidates, now)
+	if reason == "" {
+		return c.markBatch(ctx, p, pc, exc, candidates, touched, now)
+	}
+	log.Debugf("hardening policy %s: not marking: %s", p.ID, reason)
+	if _, paused := c.events.pauses[p.ID]; paused && preflightable(p, exc) {
+		return c.checkPausedCandidates(ctx, p, pc, exc, candidates, touched, now)
+	}
 	return nil
 }
 

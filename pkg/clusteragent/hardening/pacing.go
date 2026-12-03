@@ -30,6 +30,8 @@ type pacing struct {
 	reverted bool
 	// changed holds when the leader changed a template for the policy, over the last hour.
 	changed []time.Time
+	// lastEligibilityCheck is the Deployment key where the paused scan stopped.
+	lastEligibilityCheck string
 	// requeued is set when the leader unmarked a Deployment whose rollout ran
 	// without the control, since the last batch ended. requeuedAt is when it
 	// last did, which lastRequeue describes.
@@ -65,9 +67,9 @@ type passSummary struct {
 	// reverts counts the rollouts reverted during the pass, which the
 	// Deployments it started from do not record yet.
 	reverts int
-	// requeued counts the Deployments requeued during the pass, which the
+	// requeued tracks the Deployments requeued during the pass, which the
 	// listed copies still show marked.
-	requeued int
+	requeued map[types.UID]bool
 }
 
 func (c *Controller) pacingFor(p *Policy) *pacing {
@@ -159,7 +161,7 @@ func (c *Controller) settle(p *Policy, pc *pacing, deployments []*appsv1.Deploym
 // markWait returns why the leader marks no new Deployment for p with exc
 // now, or "".
 func (c *Controller) markWait(p *Policy, pc *pacing, exc *ExceptionSet, sum *passSummary, deployments, candidates []*appsv1.Deployment, now time.Time) string {
-	if len(candidates) == 0 && sum.requeued == 0 {
+	if len(candidates) == 0 && len(sum.requeued) == 0 {
 		c.setPaused(p, "")
 		return "no Deployment left to mark"
 	}
