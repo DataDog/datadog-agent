@@ -1,7 +1,9 @@
 load("@bazel_lib//lib:run_binary.bzl", "run_binary")
+load("@bazel_lib//lib:transitions.bzl", "platform_transition_filegroup")
 load("@bazel_skylib//rules:copy_file.bzl", "copy_file")
 load("@rules_go//go:def.bzl", "go_library", "go_test")
 load("@rules_python//python:py_binary.bzl", "py_binary")
+load("@rules_python//python:py_test.bzl", "py_test")
 
 # strip the leading _ solely meant to prevent `go mod tidy` from adding @gazelle deps to the root go.mod
 copy_file(
@@ -14,6 +16,72 @@ py_binary(
     name = "build_std_tool",
     srcs = ["build_std_tool.py"],
     visibility = ["//visibility:public"],
+)
+
+platform_transition_filegroup(
+    name = "test2json_linux_amd64",
+    testonly = True,
+    srcs = ["//internal/tools:test2json"],
+    target_platform = "//bazel/platforms:linux_x86_64",
+    visibility = ["//visibility:private"],
+)
+
+copy_file(
+    name = "test2json_linux_amd64_bin",
+    testonly = True,
+    src = ":test2json_linux_amd64",
+    out = "test2json_linux_amd64.bin",
+    visibility = ["//visibility:private"],
+)
+
+platform_transition_filegroup(
+    name = "test2json_linux_arm64",
+    testonly = True,
+    srcs = ["//internal/tools:test2json"],
+    target_platform = "//bazel/platforms:linux_arm64",
+    visibility = ["//visibility:private"],
+)
+
+copy_file(
+    name = "test2json_linux_arm64_bin",
+    testonly = True,
+    src = ":test2json_linux_arm64",
+    out = "test2json_linux_arm64.bin",
+    visibility = ["//visibility:private"],
+)
+
+platform_transition_filegroup(
+    name = "test2json_windows_amd64",
+    testonly = True,
+    srcs = ["//internal/tools:test2json"],
+    target_platform = "//bazel/platforms:windows_x86_64",
+    visibility = ["//visibility:private"],
+)
+
+copy_file(
+    name = "test2json_windows_amd64_bin",
+    testonly = True,
+    src = ":test2json_windows_amd64",
+    out = "test2json_windows_amd64.exe",
+    visibility = ["//visibility:private"],
+)
+
+py_test(
+    name = "go_std_tool_test",
+    srcs = ["go_std_tool_test.py"],
+    data = [
+        ":test2json_linux_amd64_bin",
+        ":test2json_linux_arm64_bin",
+        ":test2json_windows_amd64_bin",
+        "//internal/tools:test2json",
+    ],
+    env = {
+        "LINUX_AMD64_TEST2JSON": "$(rlocationpath :test2json_linux_amd64_bin)",
+        "LINUX_ARM64_TEST2JSON": "$(rlocationpath :test2json_linux_arm64_bin)",
+        "NATIVE_TEST2JSON": "$(rlocationpath //internal/tools:test2json)",
+        "WINDOWS_AMD64_TEST2JSON": "$(rlocationpath :test2json_windows_amd64_bin)",
+    },
+    deps = ["@rules_python//python/runfiles"],
 )
 
 py_binary(
