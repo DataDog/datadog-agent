@@ -347,16 +347,6 @@ http_archive(
 )
 
 http_archive(
-    name = "libpgpr",
-    build_file = "//deps:libpgpr.BUILD.bazel",
-    sha256 = "b894a18f7f7b607d4ceb1e2e09b8eb15e06fc4ab4d9087ef85249e8218392055",
-    strip_prefix = "libpgpr-1.3",
-    urls = [
-        "https://github.com/rpm-software-management/libpgpr/archive/refs/tags/1.3.tar.gz",
-    ],
-)
-
-http_archive(
     name = "rpm",
     files = {
         "BUILD.bazel": "//deps:rpm/rpm.BUILD.bazel",
