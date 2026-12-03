@@ -8,7 +8,10 @@
 package testutil
 
 import (
+	"errors"
 	"path/filepath"
+	"runtime"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -19,11 +22,16 @@ func TestResolveCurDir(t *testing.T) {
 		staging = "/opt/kmt-ramfs/system-probe-tests"
 		pkgDir  = staging + "/pkg/discovery/module"
 	)
+	getwdErr := func() (string, error) {
+		return "", errors.New("getwd should not be called")
+	}
+
 	tests := []struct {
 		name       string
 		caller     string
 		executable string
 		cwd        string
+		getwd      func() (string, error)
 		srcDir     string
 		workspace  string
 		want       string
@@ -32,7 +40,7 @@ func TestResolveCurDir(t *testing.T) {
 			name:       "trimpath basename uses the staged test binary",
 			caller:     "impl_linux_test.go",
 			executable: pkgDir + "/testsuite",
-			cwd:        staging,
+			getwd:      getwdErr,
 			want:       pkgDir,
 		},
 		{
@@ -50,6 +58,13 @@ func TestResolveCurDir(t *testing.T) {
 			want:       staging,
 		},
 		{
+			name:       "repo-relative trimpath caller path is relocated onto the working tree",
+			caller:     "pkg/discovery/module/impl_linux_test.go",
+			executable: "/tmp/go-build/test.test",
+			cwd:        staging,
+			want:       pkgDir,
+		},
+		{
 			name:       "full caller path is relocated onto the working tree",
 			caller:     "/repo/pkg/discovery/module/impl_linux_test.go",
 			executable: "/tmp/go-build/test.test",
@@ -59,18 +74,41 @@ func TestResolveCurDir(t *testing.T) {
 		{
 			name:      "bazel runfiles",
 			caller:    "/repo/pkg/discovery/module/impl_linux_test.go",
-			cwd:       staging,
+			getwd:     getwdErr,
 			srcDir:    "/tmp/runfiles",
 			workspace: "datadog-agent",
 			want:      "/tmp/runfiles/datadog-agent/pkg/discovery/module",
 		},
+		{
+			name:       "bazel runfiles takes precedence over pkg executable and does not call getwd",
+			caller:     "pkg/discovery/module/impl_linux_test.go",
+			executable: pkgDir + "/testsuite",
+			getwd:      getwdErr,
+			srcDir:     "/tmp/runfiles",
+			workspace:  "datadog-agent",
+			want:       "/tmp/runfiles/datadog-agent/pkg/discovery/module",
+		},
+		{
+			name:       "bazel runfiles takes precedence over pkg executable even with basename caller",
+			caller:     "impl_linux_test.go",
+			executable: pkgDir + "/testsuite",
+			getwd:      getwdErr,
+			srcDir:     "/tmp/runfiles",
+			workspace:  "datadog-agent",
+			want:       "/tmp/runfiles/datadog-agent",
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
+			getwd := tt.getwd
+			if getwd == nil {
+				cwd := filepath.FromSlash(tt.cwd)
+				getwd = func() (string, error) { return cwd, nil }
+			}
 			got, err := resolveCurDir(
 				filepath.FromSlash(tt.caller),
 				filepath.FromSlash(tt.executable),
-				filepath.FromSlash(tt.cwd),
+				getwd,
 				filepath.FromSlash(tt.srcDir),
 				tt.workspace,
 			)
@@ -78,4 +116,16 @@ func TestResolveCurDir(t *testing.T) {
 			require.Equal(t, filepath.FromSlash(tt.want), got)
 		})
 	}
+}
+
+func TestCurDir(t *testing.T) {
+	_, callerFile, _, ok := runtime.Caller(0)
+	require.True(t, ok)
+
+	got, err := CurDir()
+	require.NoError(t, err)
+	t.Logf("runtime.Caller(0)=%q CurDir()=%q", callerFile, got)
+
+	wantSuffix := filepath.FromSlash("pkg/network/protocols/http/testutil")
+	require.True(t, strings.HasSuffix(got, wantSuffix), "CurDir() = %q, want suffix %q", got, wantSuffix)
 }

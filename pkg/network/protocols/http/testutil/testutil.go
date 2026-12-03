@@ -195,32 +195,33 @@ func CurDir() (string, error) {
 		return "", errors.New("unable to get current file build path")
 	}
 	exe, _ := os.Executable()
-	cwd, err := os.Getwd()
-	if err != nil {
-		return "", err
-	}
-	return resolveCurDir(file, exe, cwd, os.Getenv("TEST_SRCDIR"), os.Getenv("TEST_WORKSPACE"))
+	return resolveCurDir(file, exe, os.Getwd, os.Getenv("TEST_SRCDIR"), os.Getenv("TEST_WORKSPACE"))
 }
 
 // resolveCurDir locates the caller's package directory.
 //
-// rules_go -trimpath records only the source basename, so the caller path has
-// no `pkg` segment and cannot be relocated onto the KMT tree. The staged test
-// binary is <staging>/<package>/testsuite; a `go test` binary under a temp dir
-// still carries the full caller path and uses that instead.
-func resolveCurDir(callerFile, executable, cwd, testSrcDir, testWorkspace string) (string, error) {
+// Under Bazel (TEST_SRCDIR set), data dependencies live in the runfiles tree,
+// so runfiles resolution takes precedence and does not depend on os.Getwd.
+//
+// Outside Bazel, rules_go -trimpath can record only the source basename, so
+// the caller path has no `pkg` segment and cannot be relocated onto the KMT
+// tree. The staged test binary is <staging>/<package>/testsuite; a `go test`
+// binary under a temp dir still carries the full caller path and uses that
+// instead.
+func resolveCurDir(callerFile, executable string, getwd func() (string, error), testSrcDir, testWorkspace string) (string, error) {
 	buildDir := filepath.Dir(callerFile)
-	if rootDir(buildDir) == buildDir && executable != "" {
-		exeDir := filepath.Dir(executable)
-		if rootDir(exeDir) != exeDir {
-			return exeDir, nil
-		}
-	}
-
 	buildRoot := rootDir(buildDir)
-	relPath, err := filepath.Rel(buildRoot, buildDir)
-	if err != nil {
-		return "", err
+
+	var relPath string
+	if buildRoot == "" {
+		// Repo-relative caller path starting with pkg/... (or rooted at /pkg/...).
+		relPath = strings.TrimPrefix(buildDir, string(filepath.Separator))
+	} else {
+		var err error
+		relPath, err = filepath.Rel(buildRoot, buildDir)
+		if err != nil {
+			return "", err
+		}
 	}
 
 	// Under Bazel, the test runs from the sandbox execroot and its data
@@ -229,6 +230,18 @@ func resolveCurDir(callerFile, executable, cwd, testSrcDir, testWorkspace string
 	// `data`-declared testdata is found.
 	if testSrcDir != "" {
 		return filepath.Join(testSrcDir, testWorkspace, relPath), nil
+	}
+
+	if buildRoot == buildDir && executable != "" {
+		exeDir := filepath.Dir(executable)
+		if rootDir(exeDir) != exeDir {
+			return exeDir, nil
+		}
+	}
+
+	cwd, err := getwd()
+	if err != nil {
+		return "", err
 	}
 	return filepath.Join(rootDir(cwd), relPath), nil
 }
