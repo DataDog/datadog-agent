@@ -92,7 +92,7 @@ func (c *startChecker) markUnavailable(err error) {
 	c.startTime = time.Now()
 	c.startedCh = make(chan struct{})
 	if c.shouldWarn() {
-		log.Warnf("system-probe became unreachable, retrying quietly for %s: %v", c.startupTimeout, err)
+		log.Warnf("system-probe became unreachable, checks that need it are skipped quietly until it is back: %v", err)
 	} else {
 		log.Debugf("system-probe became unreachable: %v", err)
 	}
