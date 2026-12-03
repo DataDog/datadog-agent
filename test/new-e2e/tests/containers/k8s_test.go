@@ -327,14 +327,17 @@ func (suite *k8sSuite) testAgentCLI() {
 	})
 
 	suite.Run("agent workload-list", func() {
-		stdout, stderr, err := suite.Env().KubernetesCluster.KubernetesClient.PodExec("datadog", pod.Items[0].Name, "agent", []string{"agent", "workload-list", "-v"})
-		suite.Require().NoError(err)
-		suite.Empty(stderr, "Standard error of `agent workload-list` should be empty")
-		suite.Contains(stdout, "=== Entity container sources(merged):[node_orchestrator runtime] id: ")
-		suite.Contains(stdout, "=== Entity kubernetes_pod sources(merged):[cluster_orchestrator node_orchestrator] id: ")
-		if suite.T().Failed() {
-			suite.T().Log(stdout)
-		}
+		// Retry, as the exec stream of this multi-megabyte output can come back truncated
+		subtestCtx := suite.T().Context()
+		suite.EventuallyWithT(func(c *assert.CollectT) {
+			ctx, cancel := context.WithTimeout(subtestCtx, time.Minute)
+			defer cancel()
+			stdout, stderr, err := suite.Env().KubernetesCluster.KubernetesClient.PodExecWithContext(ctx, "datadog", pod.Items[0].Name, "agent", []string{"agent", "workload-list", "-v"})
+			require.NoError(c, err)
+			require.Contains(c, stdout, "=== Entity container sources(merged):[node_orchestrator runtime] id: ")
+			require.Contains(c, stdout, "=== Entity kubernetes_pod sources(merged):[cluster_orchestrator node_orchestrator] id: ")
+			require.Empty(c, stderr, "Standard error of `agent workload-list` should be empty")
+		}, 2*time.Minute, 10*time.Second)
 	})
 
 	suite.Run("agent workload-list --json", func() {
@@ -524,14 +527,17 @@ func (suite *k8sSuite) testClusterAgentCLI() {
 	})
 
 	suite.Run("cluster-agent checkconfig", func() {
-		stdout, stderr, err := suite.Env().KubernetesCluster.KubernetesClient.PodExec("datadog", leaderDcaPodName, "cluster-agent", []string{"datadog-cluster-agent", "checkconfig"})
-		suite.Require().NoError(err)
-		suite.Empty(stderr, "Standard error of `datadog-cluster-agent checkconfig` should be empty")
-		suite.Contains(stdout, "=== kubernetes_apiserver check ===")
-		suite.Contains(stdout, "Config for instance ID: kubernetes_apiserver:")
-		if suite.T().Failed() {
-			suite.T().Log(stdout)
-		}
+		// Retry, as the exec stream can come back empty when the control plane is briefly unavailable
+		subtestCtx := suite.T().Context()
+		suite.EventuallyWithT(func(c *assert.CollectT) {
+			ctx, cancel := context.WithTimeout(subtestCtx, time.Minute)
+			defer cancel()
+			stdout, stderr, err := suite.Env().KubernetesCluster.KubernetesClient.PodExecWithContext(ctx, "datadog", leaderDcaPodName, "cluster-agent", []string{"datadog-cluster-agent", "checkconfig"})
+			require.NoError(c, err)
+			require.Contains(c, stdout, "=== kubernetes_apiserver check ===")
+			require.Contains(c, stdout, "Config for instance ID: kubernetes_apiserver:")
+			require.Empty(c, stderr, "Standard error of `datadog-cluster-agent checkconfig` should be empty")
+		}, 2*time.Minute, 10*time.Second)
 	})
 
 	suite.Run("cluster-agent clusterchecks", func() {
