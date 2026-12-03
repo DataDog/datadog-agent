@@ -87,7 +87,9 @@ func NewParams(options ...Option) (*Params, error) {
 
 // WithChartRepository overrides the OCI repository of the Kueue chart, e.g. to pull it through a
 // mirror of registry.k8s.io. When the repository is on one of the imagePull registries, the chart
-// is pulled with their credentials.
+// is pulled with their credentials. Only the chart is mirrored: the controller image it deploys is
+// still pulled from registry.k8s.io by the cluster nodes, which need internet access
+// (kindvm.WithInternetAccess) until it is mirrored too.
 func WithChartRepository(repository string) Option {
 	return func(p *Params) error {
 		p.ChartRepository = repository
