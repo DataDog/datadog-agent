@@ -1,0 +1,5 @@
+---
+fixes:
+  - |
+    Include the Kubernetes cluster ID in Cloud Workload Security activity dumps
+    when the Agent can resolve it, even if the container tags omit it.

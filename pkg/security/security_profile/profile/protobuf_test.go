@@ -12,10 +12,10 @@ import (
 	"testing"
 	"time"
 
+	adprotov1 "github.com/DataDog/agent-payload/v5/cws/dumpsv1"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	adprotov1 "github.com/DataDog/agent-payload/v5/cws/dumpsv1"
 	activity_tree "github.com/DataDog/datadog-agent/pkg/security/security_profile/activity_tree"
 )
 
@@ -100,4 +100,33 @@ func TestProfileDumpTagsOrchClusterID(t *testing.T) {
 		}
 		assert.Equal(t, 1, count)
 	})
+	t.Run("retains cluster ID when reloading a profile", func(t *testing.T) {
+		dst := newProfileWithSelector(t)
+		dst.SetOrchClusterID(clusterID)
+		src := newProfileWithSelector(t)
+		dst.LoadFromNewProfile(src)
+		assert.Equal(t, []string{"orch_cluster_id:" + clusterID}, dst.GetDumpTags())
+
+		src = newProfileWithSelector(t)
+		src.SetOrchClusterID("source-id")
+		dst.LoadFromNewProfile(src)
+		assert.Equal(t, []string{"orch_cluster_id:source-id"}, dst.GetDumpTags())
+	})
+
+	t.Run("preserves the original cluster ID when transcoding a JSON dump", func(t *testing.T) {
+		src := newProfileWithSelector(t)
+		src.SetOrchClusterID(clusterID)
+		encoded, err := src.EncodeJSON("")
+		require.NoError(t, err)
+
+		dst := newProfileWithSelector(t)
+		require.NoError(t, dst.DecodeJSON(encoded))
+		dst.SetOrchClusterID("local-id")
+		encoded, err = dst.EncodeSecDumpProtobuf()
+		require.NoError(t, err)
+		var decoded adprotov1.SecDump
+		require.NoError(t, decoded.UnmarshalVT(encoded.Bytes()))
+		assert.Equal(t, []string{"orch_cluster_id:" + clusterID}, decoded.Tags)
+	})
+
 }

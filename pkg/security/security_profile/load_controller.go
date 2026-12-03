@@ -10,6 +10,7 @@ package securityprofile
 
 import (
 	"strconv"
+	"sync"
 	"time"
 
 	"github.com/DataDog/datadog-agent/pkg/security/metrics"
@@ -101,33 +102,24 @@ func (m *Manager) getOverweightDumps() []*dump.ActivityDump {
 }
 
 func (m *Manager) triggerLoadController() {
+	resolveClusterID := sync.OnceValue(m.resolveClusterID)
+	for _, ad := range m.rotateOverweightDumps() {
+		m.persistActivityDump(ad, resolveClusterID)
+	}
+}
+
+func (m *Manager) rotateOverweightDumps() []*dump.ActivityDump {
 	m.m.Lock()
 	defer m.m.Unlock()
 
-	// handle overweight dumps
-	for _, ad := range m.getOverweightDumps() {
+	dumps := m.getOverweightDumps()
+	for _, ad := range dumps {
 		// restart a new dump for the same workload
 		newDump := m.nextPartialDump(ad)
 
 		// stop the dump but do not release the cgroup
 		m.finalizeKernelEventCollection(ad, false)
 		seclog.Infof("tracing paused for [%s]", ad.GetSelectorStr())
-
-		// persist dump if not empty
-		if !ad.Profile.IsEmpty() && ad.Profile.GetWorkloadSelector() != nil {
-			if err := m.persist(ad.Profile, m.configuredStorageRequests); err != nil {
-				seclog.Errorf("couldn't persist dump [%s]: %v", ad.GetSelectorStr(), err)
-			} else if m.config.RuntimeSecurity.SecurityProfileEnabled {
-				select {
-				case m.newProfiles <- ad.Profile:
-				default:
-					// drop the profile and log error if the channel is full
-					seclog.Warnf("couldn't send new profile to the manager: channel is full")
-				}
-			}
-		} else {
-			m.emptyDropped.Inc()
-		}
 
 		if err := m.insertActivityDump(newDump); err != nil {
 			seclog.Errorf("couldn't resume tracing [%s]: %v", newDump.GetSelectorStr(), err)
@@ -136,4 +128,5 @@ func (m *Manager) triggerLoadController() {
 		// remove container ID from the map of ignored container IDs for the snapshot
 		delete(m.ignoreFromSnapshot, ad.Profile.Metadata.CGroupContext.CGroupPathKey.Inode)
 	}
+	return dumps
 }

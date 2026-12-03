@@ -10,8 +10,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
+	taggertags "github.com/DataDog/datadog-agent/comp/core/tagger/tags"
 	"github.com/DataDog/datadog-agent/comp/core/tagger/types"
 	"github.com/DataDog/datadog-agent/pkg/security/secl/containerutils"
 	"github.com/DataDog/datadog-agent/pkg/security/seclog"
@@ -126,6 +128,23 @@ func (t *DefaultResolver) GlobalTags() ([]string, error) {
 		return nil, nil
 	}
 	return t.tagger.GlobalTags(types.OrchestratorCardinality)
+}
+
+// OrchClusterIDFromTags picks the lexicographically first non-blank ID so
+// conflicting cluster tags resolve consistently regardless of tag order.
+func OrchClusterIDFromTags(tags []string) string {
+	var clusterID string
+	for _, tag := range tags {
+		id, found := strings.CutPrefix(tag, taggertags.OrchClusterID+":")
+		if !found {
+			continue
+		}
+		id = strings.TrimSpace(id)
+		if id != "" && (clusterID == "" || id < clusterID) {
+			clusterID = id
+		}
+	}
+	return clusterID
 }
 
 // Start the resolver

@@ -19,6 +19,11 @@ import (
 
 // EncodeJSON encodes an activity dump in the ProtoJSON format
 func (p *Profile) EncodeJSON(indent string) (*bytes.Buffer, error) {
+	raw, _, err := p.encodeJSON(indent)
+	return raw, err
+}
+
+func (p *Profile) encodeJSON(indent string) (*bytes.Buffer, []string, error) {
 	p.Lock()
 	defer p.Unlock()
 
@@ -33,9 +38,11 @@ func (p *Profile) EncodeJSON(indent string) (*bytes.Buffer, error) {
 
 	raw, err := opts.Marshal(pad)
 	if err != nil {
-		return nil, fmt.Errorf("couldn't encode in json: %v", err)
+		return nil, nil, fmt.Errorf("couldn't encode in json: %v", err)
 	}
-	return bytes.NewBuffer(raw), nil
+	tags := pad.Tags
+	pad.Tags = nil
+	return bytes.NewBuffer(raw), tags, nil
 }
 
 // DecodeJSON decodes JSON to an activity dump
