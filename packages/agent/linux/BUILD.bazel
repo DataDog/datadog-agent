@@ -202,7 +202,6 @@ pkg_mkdirs(
     name = "dirs",
     attributes = pkg_attributes(mode = "755"),
     dirs = [
-        "opt/datadog-packages",
         "opt/datadog-packages/datadog-agent",
         "opt/datadog-packages/run",
         "opt/datadog-packages/run/datadog-agent",
