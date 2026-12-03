@@ -31,10 +31,76 @@ var defaultGenericResource = []k8sCollectors.GenericResource{
 	},
 }
 
-// getGenericCollectorVersions returns a list of collector versions for the default generic resources.
-func getGenericCollectorVersions() []collectors.CollectorVersions {
-	cvs := make([]collectors.CollectorVersions, 0, len(defaultGenericResource))
+// gatewayAPIGenericResources are the Gateway API resources collected as manifests only.
+// Their stability is set from orchestrator_explorer.gateway_api.enabled.
+var gatewayAPIGenericResources = []k8sCollectors.GenericResource{
+	{
+		Name:     "gatewayclasses",
+		Kind:     "GatewayClass",
+		Group:    "gateway.networking.k8s.io",
+		Version:  "v1",
+		NodeType: orchestrator.K8sGatewayClass,
+	},
+	{
+		Name:     "gateways",
+		Kind:     "Gateway",
+		Group:    "gateway.networking.k8s.io",
+		Version:  "v1",
+		NodeType: orchestrator.K8sGateway,
+	},
+	{
+		Name:     "httproutes",
+		Kind:     "HTTPRoute",
+		Group:    "gateway.networking.k8s.io",
+		Version:  "v1",
+		NodeType: orchestrator.K8sHTTPRoute,
+	},
+	{
+		Name:     "grpcroutes",
+		Kind:     "GRPCRoute",
+		Group:    "gateway.networking.k8s.io",
+		Version:  "v1",
+		NodeType: orchestrator.K8sGRPCRoute,
+	},
+	{
+		Name:     "tcproutes",
+		Kind:     "TCPRoute",
+		Group:    "gateway.networking.k8s.io",
+		Version:  "v1alpha2",
+		NodeType: orchestrator.K8sTCPRoute,
+	},
+	{
+		Name:     "tlsroutes",
+		Kind:     "TLSRoute",
+		Group:    "gateway.networking.k8s.io",
+		Version:  "v1alpha2",
+		NodeType: orchestrator.K8sTLSRoute,
+	},
+	{
+		Name:     "udproutes",
+		Kind:     "UDPRoute",
+		Group:    "gateway.networking.k8s.io",
+		Version:  "v1alpha2",
+		NodeType: orchestrator.K8sUDPRoute,
+	},
+	{
+		Name:     "referencegrants",
+		Kind:     "ReferenceGrant",
+		Group:    "gateway.networking.k8s.io",
+		Version:  "v1beta1",
+		NodeType: orchestrator.K8sReferenceGrant,
+	},
+}
+
+// getGenericCollectorVersions returns a list of collector versions for the generic resources.
+func getGenericCollectorVersions(cfg config.Component) []collectors.CollectorVersions {
+	cvs := make([]collectors.CollectorVersions, 0, len(defaultGenericResource)+len(gatewayAPIGenericResources))
 	for _, resource := range defaultGenericResource {
+		cvs = append(cvs, resource.NewCollectorVersions())
+	}
+	isGatewayAPIEnabled := cfg.GetBool("orchestrator_explorer.gateway_api.enabled")
+	for _, resource := range gatewayAPIGenericResources {
+		resource.Stable = isGatewayAPIEnabled
 		cvs = append(cvs, resource.NewCollectorVersions())
 	}
 	return cvs
@@ -80,7 +146,7 @@ func NewCollectorInventory(cfg config.Component, store workloadmeta.Component, t
 			k8sCollectors.NewUnassignedPodCollectorVersions(cfg, store, tagger),
 			k8sCollectors.NewTerminatedPodCollectorVersions(cfg, store, tagger),
 			k8sCollectors.NewVerticalPodAutoscalerCollectorVersions(tagger),
-		}, getGenericCollectorVersions()...),
+		}, getGenericCollectorVersions(cfg)...),
 	}
 }
 
