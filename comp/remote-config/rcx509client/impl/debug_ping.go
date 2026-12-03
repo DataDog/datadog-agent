@@ -15,7 +15,9 @@ import (
 	"google.golang.org/protobuf/types/known/timestamppb"
 )
 
-func newDebugPingHandler(logger log.Component) func(context.Context, uint64, []byte) ([]byte, error) {
+// NewDebugPingHandler returns the handler for the x509 DebugService/Ping
+// method, used for manual staging validation.
+func NewDebugPingHandler(logger log.Component) func(context.Context, uint64, []byte) ([]byte, error) {
 	return func(_ context.Context, correlationID uint64, payload []byte) ([]byte, error) {
 		var request remoteconfigv1.PingRequest
 		if err := proto.Unmarshal(payload, &request); err != nil {

@@ -3,9 +3,9 @@
 // This product includes software developed at Datadog (https://www.datadoghq.com/).
 // Copyright 2026-present Datadog, Inc.
 
-//go:build rc_x509
+//go:build rc_x509 && (linux || darwin || windows)
 
-package rcx509clientimpl
+package fx
 
 import (
 	"fmt"
@@ -13,15 +13,16 @@ import (
 
 	log "github.com/DataDog/datadog-agent/comp/core/log/def"
 	rcx509client "github.com/DataDog/datadog-agent/comp/remote-config/rcx509client/def"
+	rcx509clientimpl "github.com/DataDog/datadog-agent/comp/remote-config/rcx509client/impl"
 	"github.com/DataDog/libdd-rc/ffi-hosts/go/rcx509"
 )
 
 const debugServicePingURI = "rc.x509.magic_tunnel.remote_config.v1.DebugService/Ping"
 
-// NewClientFactory returns the production adapter for the public libdd-rc Go
-// client. Keeping this boundary injectable lets the component test lifecycle
-// behavior without initializing the native x509 subsystem.
-func NewClientFactory(logger log.Component) rcx509client.ClientFactory {
+// newClientFactory returns the adapter for the public libdd-rc Go client. It
+// lives here, next to the module, so that the component's implementation and
+// its tests never import the native client; the tests inject a fake factory.
+func newClientFactory(logger log.Component) rcx509client.ClientFactory {
 	// libdd-rc's handler registry is shared by every client in the process, so
 	// the Debug Ping handler is registered once, by the first client, and
 	// serves every client created after it (e.g. when the org status turns the
@@ -43,7 +44,7 @@ func NewClientFactory(logger log.Component) rcx509client.ClientFactory {
 
 		if config.DebugPingEnabled {
 			registerPing.Do(func() {
-				registerPingErr = client.RegisterHandler(debugServicePingURI, newDebugPingHandler(logger))
+				registerPingErr = client.RegisterHandler(debugServicePingURI, rcx509clientimpl.NewDebugPingHandler(logger))
 				if registerPingErr == nil {
 					logger.Info("remote config x509 debug ping handler enabled for manual staging validation")
 				}

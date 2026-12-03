@@ -1,14 +1,12 @@
 load("@rules_go//go:def.bzl", "go_library")
 load("//bazel/rules/go:dd_agent_go_test.bzl", "dd_agent_go_test")
 
-# gazelle:resolve go github.com/DataDog/libdd-rc/ffi-hosts/go/rcx509 @libdd_rc_source//:rcx509
 # gazelle:resolve go github.com/DataDog/libdd-rc/ffi-hosts/go/rcproto/magic_tunnel/remote_config @libdd_rc_source//:remote_config_go_proto
 
 go_library(
     name = "impl",
     srcs = [
         "debug_ping.go",
-        "factory.go",
         "rcx509client.go",
     ],
     importpath = "github.com/DataDog/datadog-agent/comp/remote-config/rcx509client/impl",
@@ -31,7 +29,6 @@ go_library(
         "//pkg/util/flavor",
         "//pkg/util/option",
         "//pkg/version",
-        "@libdd_rc_source//:rcx509",
         "@libdd_rc_source//:remote_config_go_proto",
         "@org_golang_google_protobuf//proto",
         "@org_golang_google_protobuf//types/known/timestamppb",
