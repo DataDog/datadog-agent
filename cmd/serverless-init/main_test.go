@@ -295,3 +295,22 @@ func TestLoadEarlyConfigAppliesEnvProxy(t *testing.T) {
 	require.NoError(t, err)
 	assert.Nil(t, proxyURL, "hosts in DD_PROXY_NO_PROXY must bypass the proxy")
 }
+
+func TestWithUnifiedServiceTags(t *testing.T) {
+	base := map[string]string{"env": "prod", "service": "svc", "version": "1.0"}
+
+	t.Run("adds env, service, and version from base tags", func(t *testing.T) {
+		got := withUnifiedServiceTags([]string{"team:sre"}, base)
+		assert.ElementsMatch(t, []string{"team:sre", "env:prod", "service:svc", "version:1.0"}, got)
+	})
+
+	t.Run("configured tags take precedence", func(t *testing.T) {
+		got := withUnifiedServiceTags([]string{"env:staging", "team:sre"}, base)
+		assert.ElementsMatch(t, []string{"env:staging", "team:sre", "service:svc", "version:1.0"}, got)
+	})
+
+	t.Run("nothing to add", func(t *testing.T) {
+		got := withUnifiedServiceTags([]string{"team:sre"}, map[string]string{})
+		assert.Equal(t, []string{"team:sre"}, got)
+	})
+}

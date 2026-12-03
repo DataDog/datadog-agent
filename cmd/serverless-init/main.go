@@ -10,6 +10,7 @@ package main
 import (
 	"context"
 	"os"
+	"slices"
 	"strings"
 	"time"
 
@@ -698,6 +699,24 @@ var serverlessProfileTags = []string{
 	"_dd.origin",
 }
 
+// withUnifiedServiceTags appends env, service, and version from DD_ENV, DD_SERVICE, and
+// DD_VERSION to the configured tags, unless DD_TAGS or DD_EXTRA_TAGS already set that key.
+// Usage attribution reads these as function tags, so without this a DD_ENV-only setup
+// shows up as untagged.
+func withUnifiedServiceTags(configuredTags []string, baseTags map[string]string) []string {
+	result := slices.Clone(configuredTags)
+	configuredMap := serverlessTag.ArrayToMap(configuredTags)
+	for _, key := range unifiedServiceTagKeys {
+		if _, ok := configuredMap[key]; ok {
+			continue
+		}
+		if value, ok := baseTags[key]; ok {
+			result = append(result, key+":"+value)
+		}
+	}
+	return result
+}
+
 func setupTraceAgent(tags map[string]string, configuredTags []string, tagger tagger.Component, origin string) trace.ServerlessTraceAgent {
 	profileTags := make(map[string]string)
 	for _, serverlessProfileTag := range serverlessProfileTags {
@@ -723,7 +742,7 @@ func setupTraceAgent(tags map[string]string, configuredTags []string, tagger tag
 	// rather than here because the AAS extension shares the same gate but doesn't go
 	// through StartServerlessTraceAgent. Treat that block as serverless-only despite
 	// its location in shared trace-agent config code.
-	functionTags := strings.Join(configuredTags, ",")
+	functionTags := strings.Join(withUnifiedServiceTags(configuredTags, serverlessInitTag.GetBaseTagsMap()), ",")
 	traceAgent := trace.StartServerlessTraceAgent(trace.StartServerlessTraceAgentArgs{
 		Enabled:               pkgconfigsetup.Datadog().GetBool("apm_config.enabled"),
 		LoadConfig:            &trace.LoadConfig{Path: datadogConfigPath, Tagger: tagger},
