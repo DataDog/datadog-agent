@@ -125,7 +125,7 @@ scanning_rules:
             config: RootRuleConfig::new(RegexRuleConfig {
                 pattern: r"\d{16}".to_string(),
                 proximity_keywords: None,
-                validator: Some(SecondaryValidator::LuhnChecksum),
+                validator: Some(SecondaryValidator::LuhnChecksum.into()),
                 labels: Labels::empty(),
                 pattern_capture_groups: None,
             }),
