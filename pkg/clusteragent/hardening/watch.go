@@ -105,22 +105,42 @@ func (c *Controller) onUnhardened(ctx context.Context, p *Policy, pc *pacing, d 
 	if err != nil || history == nil {
 		return err
 	}
-	switch {
-	case cov.refused != "":
+	if miss := rolloutMiss(history, p, pc, d, containers, cov); miss != "" {
+		c.withdrawApplied(p, d)
+		if pc.hourlyLeft(p, now) > 0 {
+			return c.requeue(ctx, p, pc, d, miss, touched, sum, now)
+		}
+		return nil
+	}
+	if cov.refused != "" {
 		delete(pc.members, d.UID)
-		c.decided[k] = decision{d.Generation, cov.refusedOn}
 		c.reportContainers(p.ID, d, cov.refusedOn, "rejected", fmt.Sprintf("the webhook did not apply the control to %v: %s", cov.refusedOn, cov.refused))
+	} else if cov.missed != "" {
+		c.withdrawApplied(p, d)
+	} else {
 		return nil
-	case cov.missed == "" || pc.hourlyLeft(p, now) == 0:
-		return nil
-	case pc.members[d.UID]:
-		return c.requeue(ctx, p, pc, d, cov.missed, touched, sum, now)
 	}
-	if _, byPolicy := policyRollout(history, p, d, containers); byPolicy && !cov.hardened && cov.missedByRollout != "" {
-		return c.requeue(ctx, p, pc, d, cov.missedByRollout, touched, sum, now)
-	}
-	c.decided[k] = decision{generation: d.Generation}
+	c.decided[k] = decision{generation: d.Generation, refusedOn: cov.refusedOn, missed: cov.missed != ""}
 	return nil
+}
+
+func rolloutMiss(history []appsv1.ReplicaSet, p *Policy, pc *pacing, d *appsv1.Deployment, containers []string, cov podCoverage) string {
+	if cov.missed == "" || pc.members[d.UID] {
+		return cov.missed
+	}
+	if _, byPolicy := policyRollout(history, p, d, containers); byPolicy && !cov.hardened {
+		return cov.missedByRollout
+	}
+	return ""
+}
+
+const webhookMissedReason = "the webhook missed the rollout"
+
+func (c *Controller) withdrawApplied(p *Policy, d *appsv1.Deployment) {
+	k := statusKey{p.ID, key(d)}
+	if e := c.events.deployments[k]; e != nil && e.DeploymentUID == d.UID && e.Status == "applied" {
+		c.report(p.ID, d, ReasonRemoved, webhookMissedReason)
+	}
 }
 
 // decision is how the watch decided about a marked Deployment's pods that
@@ -129,12 +149,13 @@ type decision struct {
 	generation int64
 	// refusedOn are the containers it reported the webhook refused.
 	refusedOn []string
+	missed    bool
 }
 
 // covers reports whether the decision still holds for d, whose pods the
 // informer shows as seen: the same rollout, with the same containers refused.
 func (dec decision) covers(d *appsv1.Deployment, seen podCoverage) bool {
-	return dec.generation == d.Generation && slices.Equal(seen.refusedOn, dec.refusedOn)
+	return dec.generation == d.Generation && dec.missed == (seen.missed != "") && slices.Equal(seen.refusedOn, dec.refusedOn)
 }
 
 // pruneDecisions forgets the decisions about Deployments that are gone, and
@@ -182,7 +203,11 @@ func (c *Controller) requeue(ctx context.Context, p *Policy, pc *pacing, d *apps
 	sum.requeued++
 	pc.changed = append(pc.changed, now)
 	pc.onMiss(p, d, why, now)
-	c.clearStatus(p.ID, d)
+	k := statusKey{p.ID, key(d)}
+	if e := c.events.deployments[k]; e == nil || e.Reason != webhookMissedReason {
+		c.clearStatus(p.ID, d)
+	}
+	delete(c.decided, rejectionKey{p.ID, d.UID})
 	log.Infof("hardening policy %s on %s: will mark it again: %s", p.ID, key(d), why)
 	return nil
 }
@@ -209,7 +234,7 @@ func coverage(d *appsv1.Deployment, p *Policy, containers []string, current *app
 	refused := map[string]bool{}
 	done, _ := completedAt(d)
 	for _, pod := range pods {
-		if (current != nil && !sameHash(pod, current)) || len(ParseMarks(pod.Annotations[PoliciesAnnotation])[p.ID]) == 0 {
+		if (current != nil && !ownedByReplicaSet(pod, current)) || len(ParseMarks(pod.Annotations[PoliciesAnnotation])[p.ID]) == 0 {
 			continue
 		}
 		results := appliedResults(pod)
@@ -230,11 +255,6 @@ func coverage(d *appsv1.Deployment, p *Policy, containers []string, current *app
 	}
 	cov.refusedOn = slices.DeleteFunc(slices.Clone(containers), func(ctr string) bool { return !refused[ctr] })
 	return cov
-}
-
-// sameHash reports whether rs runs pod.
-func sameHash(pod *corev1.Pod, rs *appsv1.ReplicaSet) bool {
-	return pod.Labels[appsv1.DefaultDeploymentUniqueLabelKey] == rs.Labels[appsv1.DefaultDeploymentUniqueLabelKey]
 }
 
 // withoutControl says that a container of pod runs without the control, with

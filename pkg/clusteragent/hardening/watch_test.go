@@ -337,6 +337,7 @@ func TestLeavesAlonePodsThatReplacedTheRolloutsWithoutTheControl(t *testing.T) {
 	hardened := hardenedPod(rs, corev1.ContainerStatus{})
 	hardened.CreationTimestamp = metav1.NewTime(done.Add(-time.Minute))
 	h := newHarness(t, d, replicaSet(d, testDeployment("web").Spec.Template, 1), rs, hardened)
+	f := withEvents(h)
 	setRC(t, h.store, testPolicy(StateEnforce, testAddedAt), testExceptions(""))
 	h.reconcile()
 	require.Equal(t, "applied", h.c.status[statusKey{"hp-caps", "shop/web"}])
@@ -345,7 +346,12 @@ func TestLeavesAlonePodsThatReplacedTheRolloutsWithoutTheControl(t *testing.T) {
 	drained := podWithResult(rs, "2", AppliedUnknown)
 	drained.CreationTimestamp = metav1.NewTime(done) // the same second, as timestamps have no finer precision
 	h.addPod(drained)
+	f.events = nil
 	h.reconcile()
+	events := f.ofType(eventTypeDeployment)
+	require.Len(t, events, 1)
+	assert.Equal(t, ReasonRemoved, events[0]["status"])
+	assert.Equal(t, webhookMissedReason, events[0]["reason"])
 	assert.Equal(t, []string{"app"}, h.marks("web")["hp-caps"], "the rollout hardened its pods; a node drain while the webhook was down replaced them")
 }
 
@@ -451,7 +457,7 @@ func TestRequeuesAfterALeaderChangeWhenNoPodHardens(t *testing.T) {
 	h.reconcile()
 	assert.Equal(t, Marks{"hp-caps": {}}, h.marks("web"), "the leader's own rollout left no pod hardened")
 	assert.Empty(t, h.exclusions("web"))
-	assert.NotContains(t, h.c.status, statusKey{"hp-caps", "shop/web"}, "a requeued Deployment has no status")
+	assert.Equal(t, ReasonRemoved+": "+webhookMissedReason, h.c.status[statusKey{"hp-caps", "shop/web"}])
 
 	*now = now.Add(requeueWait)
 	h.reconcile()
@@ -840,4 +846,25 @@ func TestForgetsItsDecisionsAboutADeletedDeployment(t *testing.T) {
 	require.NoError(t, h.client.AppsV1().Deployments("shop").Delete(context.Background(), "web", metav1.DeleteOptions{}))
 	h.reconcile()
 	assert.Empty(t, h.c.decided)
+}
+
+func TestBatchMemberWithRefusedAndMissedPodsIsRequeued(t *testing.T) {
+	h := newHarness(t, testDeployment("web"))
+	f := withEvents(h)
+	setRC(t, h.store, testPolicy(StateEnforce, testAddedAt), testExceptions(""))
+	h.reconcile()
+	rs := h.history("web")
+	d, err := h.client.AppsV1().Deployments("shop").Get(context.Background(), "web", metav1.GetOptions{})
+	require.NoError(t, err)
+	h.c.report("hp-caps", d, "applied", "")
+	f.events = nil
+	h.addPod(podWithResult(rs, "1", "skipped: container is privileged"))
+	h.addPod(podWithResult(rs, "2", AppliedUnknown))
+	h.reconcile()
+
+	assert.Equal(t, Marks{"hp-caps": {}}, h.marks("web"))
+	assert.True(t, h.c.pacing["hp-caps"].missesFor(h.store.Policies()[0]).previous)
+	require.Len(t, f.ofType(eventTypeDeployment), 1)
+	assert.Equal(t, ReasonRemoved, f.ofType(eventTypeDeployment)[0]["status"])
+	assert.Empty(t, h.exclusions("web"))
 }
