@@ -204,8 +204,6 @@ func TestRetryLogic_Error(t *testing.T) {
 					t.Errorf("unexpected result received %v", res)
 				case <-time.After(time.Second):
 				}
-				cancel()
-				synctest.Wait()
 			})
 		})
 	}
@@ -424,6 +422,8 @@ func TestRetryLogic_ImageDeleted(t *testing.T) {
 				quiet = true
 			}
 		}
+		// Stop the scanner now rather than through the deferred cancel, which only
+		// runs at the end of the test: Shutdown is checked right below.
 		cancel()
 		// Ensure the collector is stopped
 		synctest.Wait()
@@ -528,7 +528,6 @@ func TestRetryLogic_ContainerStopped(t *testing.T) {
 
 		scanner := NewScanner(cfg, map[string]collectors.Collector{collName: mockCollector}, option.New[workloadmeta.Component](workloadmetaStore))
 		ctx, cancel := context.WithCancel(context.Background())
-		defer cancel() // also stops the scanner if an assertion below fails early
 		scanner.Start(ctx)
 
 		for _, id := range []string{"missing", "stopped", "running"} {
@@ -615,7 +614,6 @@ func TestRetryChannelFull(t *testing.T) {
 		// Create a scanner and start it
 		scanner := NewScanner(cfg, map[string]collectors.Collector{collName: mockCollector}, option.New[workloadmeta.Component](workloadmetaStore))
 		ctx, cancel := context.WithCancel(context.Background())
-		defer cancel() // also stops the scanner if an assertion below fails early
 		scanner.Start(ctx)
 
 		// Enqueue a scan request for container images
@@ -786,12 +784,12 @@ func TestImageScanPublishedSBOM(t *testing.T) {
 				}
 				store.Set(image(tt.published))
 
-				var scans atomic.Int32
+				scanned := make(chan struct{}, 16) // one signal per scan attempt
 				resultCh := make(chan sbom.ScanResult, 10)
 				mockCollector := collectors.NewMockCollector()
 				mockCollector.On("Options").Return(sbom.ScanOptions{})
 				mockCollector.On("Scan", mock.Anything, mock.Anything).Return(tt.result).Run(func(mock.Arguments) {
-					scans.Add(1)
+					scanned <- struct{}{}
 					if tt.overtaken {
 						store.Set(image(full))
 					}
@@ -817,7 +815,13 @@ func TestImageScanPublishedSBOM(t *testing.T) {
 					}
 				}
 				if tt.wantScans > 1 {
-					assert.Eventually(t, func() bool { return int(scans.Load()) >= tt.wantScans }, 5*time.Second, 50*time.Millisecond, "the scan was not retried")
+					for range tt.wantScans {
+						select {
+						case <-scanned:
+						case <-time.After(5 * time.Second):
+							t.Fatal("the scan was not retried")
+						}
+					}
 				}
 
 				select {
@@ -826,7 +830,7 @@ func TestImageScanPublishedSBOM(t *testing.T) {
 				case <-time.After(time.Second):
 				}
 				if tt.wantScans <= 1 {
-					assert.Equal(t, tt.wantScans, int(scans.Load()), "scans")
+					assert.Len(t, scanned, tt.wantScans, "scans")
 				}
 			})
 		})

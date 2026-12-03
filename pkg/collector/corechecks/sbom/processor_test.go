@@ -1546,14 +1546,12 @@ func receiveSBOM(t *testing.T, sent <-chan *model.SBOMEntity) *model.SBOMEntity 
 
 func assertNoSBOM(t *testing.T, sent <-chan *model.SBOMEntity) {
 	t.Helper()
-	// Let the retention time of the queue elapse, and the queue goroutine
-	// process everything it was given.
-	time.Sleep(200 * time.Millisecond)
-	synctest.Wait()
+	// Wait for the retention time of the queue to elapse, on the bubble's fake
+	// clock: the test fails as soon as an SBOM goes out.
 	select {
 	case entity := <-sent:
 		t.Fatalf("SBOM %s went out", entity.GetId())
-	default:
+	case <-time.After(200 * time.Millisecond):
 	}
 }
 
