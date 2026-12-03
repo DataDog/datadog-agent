@@ -55,6 +55,7 @@
       - E2E_MSI_TEST: TestUpgradeRollbackFromBeforeProcmgr
       - E2E_MSI_TEST: TestUpgradeRollbackWithoutCWS
       - E2E_MSI_TEST: TestUpgradeChangeUser
+      - E2E_MSI_TEST: TestUpgradeStoredUserNotServiceUser
       - E2E_MSI_TEST: TestUpgradeFromV5
       - E2E_MSI_TEST: TestAgentUser/user_only
       - E2E_MSI_TEST: TestAgentUser/dotslash_user

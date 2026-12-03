@@ -47,6 +47,13 @@ bazel:package:linux-amd64:
     BAZEL_PACKAGE_TARGETS: "//packages/agent/linux:debian //packages/agent/linux:debian_dbg //packages/agent/linux:rpm //packages/agent/linux:rpm_dbg"
     BAZEL_PACKAGE_REQUIRED_FILES: test/required_files/agent
 
+bazel:package:fips:linux-amd64:
+  extends: [.bazel:runner:linux-amd64, .bazel:package]
+  variables:
+    BAZEL_PACKAGE_FLAGS: "--platforms=//bazel/platforms:linux_x86_64_fips"
+    BAZEL_PACKAGE_TARGETS: "//packages/agent/linux:debian //packages/agent/linux:debian_dbg //packages/agent/linux:rpm //packages/agent/linux:rpm_dbg"
+    BAZEL_PACKAGE_REQUIRED_FILES: test/required_files/agent
+
 .bazel:package:iot:
   extends: .bazel:package
   variables:
