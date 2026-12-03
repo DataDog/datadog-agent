@@ -420,7 +420,6 @@ class TestHealthViews(unittest.TestCase):
             'lowest_minimum highest_minimum pass_count total_count'
         ).split()
         db = sqlite3.connect(':memory:')
-        db.row_factory = sqlite3.Row
         db.create_function('TO_TIMESTAMP', 1, lambda value: value)
         db.execute('CREATE TABLE events (' + ','.join(f'{column} TEXT' for column in columns) + ')')
         rows = [
@@ -554,7 +553,10 @@ class TestHealthViews(unittest.TestCase):
             ],
         ]
         db.executemany('INSERT INTO events VALUES (' + ','.join('?' for _ in columns) + ')', rows)
-        results = {row['test_name'] + '/' + row['pr_number']: dict(row) for row in db.execute('WITH ' + reduction)}
+        cursor = db.execute('WITH ' + reduction)
+        result_columns = [column[0] for column in cursor.description]
+        result_rows = [dict(zip(result_columns, row, strict=True)) for row in cursor]
+        results = {row['test_name'] + '/' + row['pr_number']: row for row in result_rows}
         self.assertEqual(len(results), 4)
         memory = results['bounds::rss/43']
         self.assertEqual((memory['unit'], memory['configured_upper_limit']), ('MiB', 1))
