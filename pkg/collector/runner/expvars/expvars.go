@@ -157,6 +157,9 @@ func RemoveCheckStats(checkID checkid.ID) {
 		return
 	}
 
+	if s, ok := stats[checkID]; ok {
+		s.RemoveTelemetry()
+	}
 	delete(stats, checkID)
 
 	if len(stats) == 0 {

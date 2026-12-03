@@ -14,6 +14,7 @@ import (
 	"github.com/go-viper/mapstructure/v2"
 	"github.com/mohae/deepcopy"
 
+	telemetry "github.com/DataDog/datadog-agent/comp/core/telemetry/def"
 	telemetryimpl "github.com/DataDog/datadog-agent/comp/core/telemetry/impl"
 	haagent "github.com/DataDog/datadog-agent/comp/haagent/def"
 	checkid "github.com/DataDog/datadog-agent/pkg/collector/check/id"
@@ -54,10 +55,6 @@ var (
 		[]string{"check_name"}, "Service checks count")
 	tlmHistogramBuckets = telemetryimpl.GetCompatComponent().NewCounter("checks", "histogram_buckets",
 		[]string{"check_name"}, "Histogram buckets count")
-	tlmExecutionTime = telemetryimpl.GetCompatComponent().NewGauge("checks", "execution_time",
-		[]string{"check_name", "check_loader", "check_id"}, "Check execution time")
-	tlmFirstExecutionTime = telemetryimpl.GetCompatComponent().NewGauge("checks", "first_execution_time",
-		[]string{"check_name", "check_loader", "check_id"}, "Check first execution time")
 	tlmCheckDelay = telemetryimpl.GetCompatComponent().NewGauge("checks",
 		"delay",
 		[]string{"check_name"},
@@ -69,6 +66,46 @@ var (
 		"Tracks number of HA integrations runs.",
 	)
 )
+
+// The execution time gauges are created on first use rather than at package init, because
+// whether they carry a check_id label depends on telemetry.checks_instance_id, which isn't
+// loaded yet when package variables are initialized. A gauge's label set can't change once
+// it's registered, so the setting is read once per process.
+var (
+	execTimeTelemetryOnce sync.Once
+	tlmTagCheckID         bool
+	tlmExecutionTime      telemetry.Gauge
+	tlmFirstExecutionTime telemetry.Gauge
+)
+
+func initExecutionTimeTelemetry() {
+	initExecutionTimeTelemetryWith(pkgconfigsetup.Datadog().GetBool("telemetry.checks_instance_id"))
+}
+
+func initExecutionTimeTelemetryWith(tagCheckID bool) {
+	execTimeTelemetryOnce.Do(func() {
+		tlmTagCheckID = tagCheckID
+		tags := executionTimeTagNames(tagCheckID)
+		tlmExecutionTime = telemetryimpl.GetCompatComponent().NewGauge("checks", "execution_time",
+			tags, "Check execution time")
+		tlmFirstExecutionTime = telemetryimpl.GetCompatComponent().NewGauge("checks", "first_execution_time",
+			tags, "Check first execution time")
+	})
+}
+
+func executionTimeTagNames(tagCheckID bool) []string {
+	if tagCheckID {
+		return []string{"check_name", "check_loader", "check_id"}
+	}
+	return []string{"check_name", "check_loader"}
+}
+
+func (cs *Stats) executionTimeTagValues(tagCheckID bool) []string {
+	if tagCheckID {
+		return []string{cs.CheckName, cs.CheckLoader, string(cs.CheckID)}
+	}
+	return []string{cs.CheckName, cs.CheckLoader}
+}
 
 // SenderStats contains statistics showing the count of various types of telemetry sent by a check sender
 type SenderStats struct {
@@ -179,12 +216,29 @@ func NewStats(c StatsCheck) *Stats {
 
 	// We are interested in a check's run state values even when they are 0 so we
 	// initialize them here explicitly
+	if cs.Telemetry {
+		initExecutionTimeTelemetry()
+	}
+
 	if cs.Telemetry && utils.IsTelemetryEnabled(pkgconfigsetup.Datadog()) {
 		tlmRuns.InitializeToZero(cs.CheckName, runCheckFailureTag)
 		tlmRuns.InitializeToZero(cs.CheckName, runCheckSuccessTag)
 	}
 
 	return cs
+}
+
+// RemoveTelemetry deletes the telemetry series tagged with this check instance's ID, so a
+// stopped instance doesn't keep reporting its last value. It's a noop unless
+// telemetry.checks_instance_id is enabled: without check_id, the series are shared by every
+// instance of the check and must outlive any single one.
+func (cs *Stats) RemoveTelemetry() {
+	if !cs.Telemetry || !tlmTagCheckID {
+		return
+	}
+	tags := cs.executionTimeTagValues(true)
+	tlmExecutionTime.Delete(tags...)
+	tlmFirstExecutionTime.Delete(tags...)
 }
 
 // Add tracks a new execution time
@@ -206,10 +260,10 @@ func (cs *Stats) Add(t time.Duration, err error, warnings []error, metricStats S
 	if cs.TotalRuns == 1 {
 		cs.FirstExecutionTime = tms
 		if cs.Telemetry {
-			tlmFirstExecutionTime.Set(float64(tms), cs.CheckName, cs.CheckLoader, string(cs.CheckID))
+			tlmFirstExecutionTime.Set(float64(tms), cs.executionTimeTagValues(tlmTagCheckID)...)
 		}
 	} else if cs.Telemetry {
-		tlmExecutionTime.Set(float64(tms), cs.CheckName, cs.CheckLoader, string(cs.CheckID))
+		tlmExecutionTime.Set(float64(tms), cs.executionTimeTagValues(tlmTagCheckID)...)
 	}
 	var totalExecutionTime int64
 	ringSize := min(cs.TotalRuns, uint64(len(cs.ExecutionTimes)))
