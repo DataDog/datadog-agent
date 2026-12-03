@@ -576,7 +576,7 @@ func convertOTelSpanFull(
 
 // TagSpanIfContainsExceptionEvent tags spans that contain at least on exception span event.
 func TagSpanIfContainsExceptionEvent(otelspan ptrace.Span, ddspan *pb.Span) {
-	tagSpanIfContainsExceptionEvent(otelspan, mapMetaSink(ddspan.Meta))
+	tagSpanIfContainsExceptionEvent(otelspan, (*pbSpanSink)(ddspan))
 }
 
 func tagSpanIfContainsExceptionEvent(otelspan ptrace.Span, ddspan metaSink) {
@@ -748,36 +748,7 @@ func SetMetaOTLP(s *pb.Span, k, v string) {
 
 // SetMetaOTLPIfEmpty sets the k/v OTLP attribute pair as a tag on span s, if the corresponding value hasn't been set already.
 func SetMetaOTLPIfEmpty(s *pb.Span, k, v string) {
-	switch k {
-	case "operation.name":
-		if s.Name == "" {
-			s.Name = v
-		}
-	case "service.name":
-		if s.Service == "" {
-			s.Service = v
-		}
-	case "resource.name":
-		if s.Resource == "" {
-			s.Resource = v
-		}
-	case "span.type":
-		if s.Type == "" {
-			s.Type = v
-		}
-	case "analytics.event":
-		if v, err := strconv.ParseBool(v); err == nil {
-			if _, ok := s.Metrics[sampler.KeySamplingRateEventExtraction]; !ok {
-				if v {
-					s.Metrics[sampler.KeySamplingRateEventExtraction] = 1
-				} else {
-					s.Metrics[sampler.KeySamplingRateEventExtraction] = 0
-				}
-			}
-		}
-	default:
-		s.Meta[k] = v
-	}
+	setMetaOTLPIfEmpty((*pbSpanSink)(s), k, v)
 }
 
 // setMetaOTLPIfEmpty is SetMetaOTLPIfEmpty over a spanSink.
@@ -826,16 +797,7 @@ func SetMetricOTLP(s *pb.Span, k string, v float64) {
 
 // SetMetricOTLPIfEmpty sets the k/v OTLP attribute pair as a metric on span s, if the corresponding value hasn't been set already.
 func SetMetricOTLPIfEmpty(s *pb.Span, k string, v float64) {
-	var key string
-	switch k {
-	case "sampling.priority":
-		key = "_sampling_priority_v1"
-	default:
-		key = k
-	}
-	if _, ok := s.Metrics[key]; !ok {
-		s.Metrics[key] = v
-	}
+	setMetricOTLPIfEmpty((*pbSpanSink)(s), k, v)
 }
 
 // setMetricOTLPIfEmpty is SetMetricOTLPIfEmpty over a spanSink.

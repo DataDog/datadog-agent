@@ -202,8 +202,7 @@ func obfuscateValkeySpan(o *obfuscate.Obfuscator, span obfuscateSpan, removeAllA
 	span.SetStringAttribute(tagValkeyRawCommand, o.ObfuscateRedisString(v))
 }
 
-func (a *Agent) obfuscateSpanInternal(span obfuscateSpan) {
-	o := a.lazyInitObfuscator()
+func (a *Agent) obfuscateSpanInternal(o *obfuscate.Obfuscator, span obfuscateSpan) {
 	if a.conf.Obfuscation != nil && a.conf.Obfuscation.CreditCards.Enabled {
 		span.MapFilteredAttributes(o.ShouldObfuscateCCKey, func(k, v string) string {
 			newV := o.ObfuscateCreditCardNumber(v)
@@ -272,11 +271,11 @@ func (a *Agent) obfuscateSpanInternal(span obfuscateSpan) {
 }
 
 func (a *Agent) ObfuscateSpan(span *pb.Span) {
-	a.lazyInitObfuscator()
+	o := a.lazyInitObfuscator()
 	for _, spanEvent := range span.SpanEvents {
 		a.obfuscateSpanEvent(spanEvent)
 	}
-	a.obfuscateSpanInternal(&obfuscateSpanV0{span: span})
+	a.obfuscateSpanInternal(o, &obfuscateSpanV0{span: span})
 }
 
 // obfuscateSpanEvent uses the pre-configured agent obfuscator to do limited obfuscation of span events
@@ -339,46 +338,37 @@ func (a *Agent) ccObfuscateAttributeArray(v *pb.AttributeAnyValue) {
 // obfuscateSpanV1 is the V1 counterpart of ObfuscateSpan: it credit-card
 // obfuscates the span events, then obfuscates the span itself.
 func (a *Agent) obfuscateSpanV1(span *idx.InternalSpan) {
-	a.lazyInitObfuscator()
+	o := a.lazyInitObfuscator()
 	if a.conf.Obfuscation != nil && a.conf.Obfuscation.CreditCards.Enabled {
 		for _, spanEvent := range span.Events() {
-			a.ccObfuscateSpanEventV1(spanEvent)
+			ccObfuscateSpanEventV1(o, spanEvent)
 		}
 	}
-	a.obfuscateSpanInternal(span)
+	a.obfuscateSpanInternal(o, span)
 }
 
 // ccObfuscateSpanEventV1 credit-card obfuscates the attributes of a V1 span
-// event with the same semantics as obfuscateSpanEvent: numbers are checked in
-// their string form, an obfuscated value becomes the string "?", booleans are
-// skipped and arrays are obfuscated element-wise.
-func (a *Agent) ccObfuscateSpanEventV1(spanEvent *idx.InternalSpanEvent) {
+// event: strings, bytes, and numbers are checked in their string form, an
+// obfuscated value becomes the string "?", booleans are skipped, and arrays and
+// key-value lists are obfuscated recursively using copy-on-write so shared
+// values are never mutated in place.
+func ccObfuscateSpanEventV1(o *obfuscate.Obfuscator, spanEvent *idx.InternalSpanEvent) {
 	attrs := spanEvent.Attributes()
 	for k, v := range attrs {
-		if v == nil || !a.obfuscator.ShouldObfuscateCCKey(spanEvent.Strings.Get(k)) {
+		if v == nil || !o.ShouldObfuscateCCKey(spanEvent.Strings.Get(k)) {
 			continue
 		}
-		if arr, ok := v.Value.(*idx.AnyValue_ArrayValue); ok {
-			if arr.ArrayValue == nil {
-				continue
-			}
-			for i, elem := range arr.ArrayValue.Values {
-				if newElem := a.ccObfuscateScalarV1(elem, spanEvent.Strings); newElem != nil {
-					arr.ArrayValue.Values[i] = newElem
-				}
-			}
-			continue
-		}
-		if newV := a.ccObfuscateScalarV1(v, spanEvent.Strings); newV != nil {
+		if newV := ccObfuscateAnyValueV1(o, v, spanEvent.Strings); newV != nil {
 			attrs[k] = newV
 		}
 	}
 }
 
-// ccObfuscateScalarV1 returns the obfuscated replacement for a string or
-// numeric value that looks like a credit card number, or nil to keep it.
-// Values are replaced rather than mutated, since they may be shared.
-func (a *Agent) ccObfuscateScalarV1(v *idx.AnyValue, strTable *idx.StringTable) *idx.AnyValue {
+// ccObfuscateAnyValueV1 returns the obfuscated replacement for a value that
+// contains a credit card number, or nil to keep it unchanged. Values and
+// containers are replaced via copy-on-write rather than mutated, since they may
+// be shared.
+func ccObfuscateAnyValueV1(o *obfuscate.Obfuscator, v *idx.AnyValue, strTable *idx.StringTable) *idx.AnyValue {
 	if v == nil {
 		return nil
 	}
@@ -390,10 +380,51 @@ func (a *Agent) ccObfuscateScalarV1(v *idx.AnyValue, strTable *idx.StringTable) 
 		strValue = strconv.FormatFloat(val.DoubleValue, 'f', -1, 64)
 	case *idx.AnyValue_IntValue:
 		strValue = strconv.FormatInt(val.IntValue, 10)
+	case *idx.AnyValue_BytesValue:
+		strValue = string(val.BytesValue)
+	case *idx.AnyValue_ArrayValue:
+		if val.ArrayValue == nil {
+			return nil
+		}
+		var cloned []*idx.AnyValue
+		for i, elem := range val.ArrayValue.Values {
+			if newElem := ccObfuscateAnyValueV1(o, elem, strTable); newElem != nil {
+				if cloned == nil {
+					cloned = make([]*idx.AnyValue, len(val.ArrayValue.Values))
+					copy(cloned, val.ArrayValue.Values)
+				}
+				cloned[i] = newElem
+			}
+		}
+		if cloned == nil {
+			return nil
+		}
+		return &idx.AnyValue{Value: &idx.AnyValue_ArrayValue{ArrayValue: &idx.ArrayValue{Values: cloned}}}
+	case *idx.AnyValue_KeyValueList:
+		if val.KeyValueList == nil {
+			return nil
+		}
+		var cloned []*idx.KeyValue
+		for i, kv := range val.KeyValueList.KeyValues {
+			if kv == nil || !o.ShouldObfuscateCCKey(strTable.Get(kv.Key)) {
+				continue
+			}
+			if newVal := ccObfuscateAnyValueV1(o, kv.Value, strTable); newVal != nil {
+				if cloned == nil {
+					cloned = make([]*idx.KeyValue, len(val.KeyValueList.KeyValues))
+					copy(cloned, val.KeyValueList.KeyValues)
+				}
+				cloned[i] = &idx.KeyValue{Key: kv.Key, Value: newVal}
+			}
+		}
+		if cloned == nil {
+			return nil
+		}
+		return &idx.AnyValue{Value: &idx.AnyValue_KeyValueList{KeyValueList: &idx.KeyValueList{KeyValues: cloned}}}
 	default:
-		return nil // Booleans can't be credit cards; pb events have no other scalar types
+		return nil // Booleans can't be credit cards
 	}
-	newVal := a.obfuscator.ObfuscateCreditCardNumber(strValue)
+	newVal := o.ObfuscateCreditCardNumber(strValue)
 	if newVal == strValue {
 		return nil
 	}

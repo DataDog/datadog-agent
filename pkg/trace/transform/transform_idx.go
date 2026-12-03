@@ -52,9 +52,12 @@ type IdxSpanSamplingTags struct {
 // trace API's pb-to-idx conversion does for each span of a chunk: the sampling priority of the span
 // replaces fields.SamplingPriority when the span has one, and the env, app version, hostname, git
 // commit SHA, sampling mechanism, APM mode and origin are only set if fields doesn't have them yet.
-// The trace ID fields and the root sampling priority merge are left to the caller. It also returns
-// the sampling tags of the span. traceIDHex is the hex-encoded trace ID of otelspan, which callers
-// converting several spans of a trace can compute once, or empty to have it computed.
+// Intended for internal trace-agent use: when fields is non-nil, callers must initialize it with
+// idx.NewSpanConvertedFields() (not a zero value, whose SamplingPriority 0 means PriorityAutoDrop)
+// and reconcile root sampling priority after each span via idx.RootSamplingMergeState. The trace ID
+// fields are also left to the caller. It also returns the sampling tags of the span. traceIDHex is
+// the hex-encoded trace ID of otelspan, which callers converting several spans of a trace can
+// compute once, or empty to have it computed.
 func OtelSpanToIdxSpanWithConvertedFields(
 	otelspan ptrace.Span,
 	otelres pcommon.Resource,
@@ -209,22 +212,22 @@ func (s *idxSpanSink) spanType() string     { return s.typeVal }
 func (s *idxSpanSink) setSpanType(v string) { s.typeVal = v }
 func (s *idxSpanSink) setError(v int32)     { s.err = v }
 
-// lookup returns the attribute of k, without adding k to the string table.
-func (s *idxSpanSink) lookup(k string) (*idx.AnyValue, bool) {
+// lookup returns the string-table ref and attribute of k, without adding k to the string table.
+func (s *idxSpanSink) lookup(k string) (uint32, *idx.AnyValue, bool) {
 	ref := s.strings.Lookup(k)
 	s.lastKey, s.lastRef = k, ref
 	if ref == 0 && k != "" {
-		return nil, false
+		return 0, nil, false
 	}
 	v, ok := s.span.Attributes[ref]
-	return v, ok
+	return ref, v, ok
 }
 
 func (s *idxSpanSink) meta(k string) (string, bool) {
 	if i := promotedIndex(k); i >= 0 {
 		return s.promoted[i].value, s.promoted[i].ok
 	}
-	v, ok := s.lookup(k)
+	_, v, ok := s.lookup(k)
 	if !ok {
 		return "", false
 	}
@@ -262,7 +265,7 @@ func (s *idxSpanSink) metric(k string) (float64, bool) {
 	if i := promotedIndex(k); i >= 0 {
 		return 0, s.promotedMetrics[i]
 	}
-	v, ok := s.lookup(k)
+	_, v, ok := s.lookup(k)
 	if !ok {
 		return 0, false
 	}
@@ -309,10 +312,10 @@ func (s *idxSpanSink) setMetaStruct(k string, v []byte) {
 		s.promoted[i] = promotedMeta{}
 		return
 	}
-	if cur, ok := s.lookup(k); ok {
+	if ref, cur, ok := s.lookup(k); ok {
 		switch cur.Value.(type) {
 		case *idx.AnyValue_StringValueRef:
-			delete(s.span.Attributes, s.lastRef)
+			delete(s.span.Attributes, ref)
 		case *idx.AnyValue_DoubleValue:
 			delete(s.shadowMeta, k)
 		}

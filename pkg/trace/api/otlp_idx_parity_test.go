@@ -67,6 +67,9 @@ type parityDiff struct {
 	// span is the input OTel span of a span-level difference, if hasSpan.
 	span    ptrace.Span
 	hasSpan bool
+	// chunkPriorityConflict is true when the enclosing chunk has a reconciled priority
+	// whose keep/drop decision disagrees with the legacy int8 last-span priority.
+	chunkPriorityConflict bool
 }
 
 func (d parityDiff) String() string {
@@ -140,6 +143,20 @@ var otlpIdxParityExceptions = []parityException{
 			slices.Sort(ot)
 			slices.Sort(nt)
 			return slices.Equal(ot, nt)
+		},
+	},
+	{
+		name: "conflicting-root-child-sampling-priority",
+		reason: "receiveResourceSpansV2 decides _dd.p.dm from the last span's int8-truncated priority before " +
+			"ConvertToIdx reconciles root priority onto chunk.Priority, which can stamp _dd.p.dm on a dropped " +
+			"chunk or omit it on a kept chunk; native receiveResourceSpansV2Idx uses the reconciled chunk priority " +
+			"consistently for _dd.p.dm and chunk.SamplingMechanism",
+		match: func(d parityDiff) bool {
+			if !d.chunkPriorityConflict {
+				return false
+			}
+			return d.field == "chunk.sampling_mechanism" ||
+				(d.field == "span.attribute" && strings.HasSuffix(d.path, `.spans[0].attributes["_dd.p.dm"]`))
 		},
 	},
 }
@@ -479,6 +496,23 @@ func (d *parityDiffer) chunk(path string, o, n chunkView, inputs []ptrace.Span) 
 	}
 	check(d, path+".trace_id", "chunk.trace_id", o.TraceID, n.TraceID, first, hasFirst)
 	check(d, path+".priority", "chunk.priority", o.Priority, n.Priority, none, false)
+	var rootP, lastP int32
+	hasRootP, hasLastP := false, false
+	for _, sp := range n.Spans {
+		if pv, ok := sp.Attributes["_sampling_priority_v1"]; ok && pv.Kind == "double" {
+			p := int32(math.Float64frombits(pv.Bits))
+			if sp.ParentID == 0 {
+				rootP, hasRootP = p, true
+			}
+			lastP, hasLastP = p, true
+		}
+	}
+	effectiveP := lastP
+	if hasRootP {
+		effectiveP = rootP
+	}
+	priorityConflict := hasLastP && ((effectiveP > 0) != sampler.SamplingPriority(lastP).IsKeep())
+	startDiffs := len(d.diffs)
 	check(d, path+".sampling_mechanism", "chunk.sampling_mechanism", o.SamplingMechanism, n.SamplingMechanism, none, false)
 	check(d, path+".origin", "chunk.origin", o.Origin, n.Origin, none, false)
 	check(d, path+".dropped_trace", "chunk.dropped_trace", o.DroppedTrace, n.DroppedTrace, none, false)
@@ -490,6 +524,11 @@ func (d *parityDiffer) chunk(path string, o, n chunkView, inputs []ptrace.Span) 
 			in, hasSpan = inputs[i], true
 		}
 		d.span(fmt.Sprintf("%s.spans[%d]", path, i), o.Spans[i], n.Spans[i], in, hasSpan)
+	}
+	if priorityConflict {
+		for i := startDiffs; i < len(d.diffs); i++ {
+			d.diffs[i].chunkPriorityConflict = true
+		}
 	}
 }
 
@@ -954,6 +993,12 @@ func handWrittenParityCases() []parityCase {
 		addParitySpan(ss, parityTraceID(0, 5820), 5822, 5821, map[string]any{"_dd.p.dm": "-99999999999"})
 		addParitySpan(ss, parityTraceID(0, 5830), 5831, 0, map[string]any{"_dd.p.dm": "-0", "sampling.priority": 1})
 		addParitySpan(ss, parityTraceID(0, 5830), 5832, 5831, map[string]any{"_dd.p.dm": "5"})
+		// Span 0 has a minus-less numeric _dd.p.dm that createChunksIdx overwrites with "-0".
+		addParitySpan(ss, parityTraceID(0, 5840), 5841, 0, map[string]any{"_dd.p.dm": "5", "sampling.priority": 1})
+		addParitySpan(ss, parityTraceID(0, 5840), 5842, 5841, map[string]any{"_dd.p.dm": "-0"})
+		addParitySpan(ss, parityTraceID(0, 5850), 5851, 0, map[string]any{"_dd.p.dm": "5", "sampling.priority": 1})
+		addParitySpan(ss, parityTraceID(0, 5850), 5852, 5851, map[string]any{"_dd.p.dm": "-0"})
+		addParitySpan(ss, parityTraceID(0, 5850), 5853, 5851, map[string]any{"_dd.p.dm": "7"})
 		add("decision makers", rs)
 	}
 	{ // Sample rates, measured, analytics events.

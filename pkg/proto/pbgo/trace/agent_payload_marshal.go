@@ -430,7 +430,7 @@ func MarshalAgentPayloadPrepared(ap *AgentPayload, prepared []*PreparedTracerPay
 	// Calculate total size for better allocation
 	size := sizeAgentPayloadBase(ap)
 	for _, p := range prepared {
-		if p != nil {
+		if p != nil && p.payload != nil {
 			size += sizeTag(fieldIdxTracerPayloads, wireLengthDelim)
 			size += sizeVarint(uint64(p.Size))
 			size += p.Size
@@ -638,6 +638,9 @@ func SizeAgentPayload(ap *AgentPayload) int {
 	// Field 11: idxTracerPayloads (repeated idx.TracerPayload)
 	// Use compacting size calculation for accurate size
 	for _, tp := range ap.IdxTracerPayloads {
+		if tp == nil {
+			continue
+		}
 		compactor := newStringCompactor(tp)
 		payloadSize := sizeTracerPayloadCompacting(tp, compactor, nil)
 		size += sizeTag(fieldIdxTracerPayloads, wireLengthDelim)
@@ -807,8 +810,11 @@ func sizeTracerPayloadCompacting(tp *idx.TracerPayload, c *stringCompactor, rec 
 
 	// Field 11: chunks
 	for _, chunk := range tp.Chunks {
+		if chunk == nil {
+			continue
+		}
 		chunkSize := sizeTraceChunkCompacting(chunk, c, rec)
-		if rec != nil && chunk != nil {
+		if rec != nil {
 			rec.chunks = append(rec.chunks, uint32(chunkSize))
 		}
 		size += sizeTag(fieldTPChunks, wireLengthDelim)
@@ -847,8 +853,11 @@ func sizeTraceChunkCompacting(chunk *idx.TraceChunk, c *stringCompactor, rec *si
 	size += sizeIdxAttributesCompacting(fieldTCAttributes, chunk.Attributes, c)
 
 	for _, span := range chunk.Spans {
+		if span == nil {
+			continue
+		}
 		spanSize := sizeIdxSpanCompacting(span, c)
-		if rec != nil && span != nil {
+		if rec != nil {
 			rec.spans = append(rec.spans, uint32(spanSize))
 		}
 		size += sizeTag(fieldTCSpans, wireLengthDelim)
@@ -918,6 +927,9 @@ func sizeIdxSpanCompacting(span *idx.Span, c *stringCompactor) int {
 	}
 
 	for _, link := range span.Links {
+		if link == nil {
+			continue
+		}
 		linkSize := sizeSpanLinkCompacting(link, c)
 		size += sizeTag(fieldSpanLinks, wireLengthDelim)
 		size += sizeVarint(uint64(linkSize))
@@ -925,6 +937,9 @@ func sizeIdxSpanCompacting(span *idx.Span, c *stringCompactor) int {
 	}
 
 	for _, event := range span.Events {
+		if event == nil {
+			continue
+		}
 		eventSize := sizeSpanEventCompacting(event, c)
 		size += sizeTag(fieldSpanEvents, wireLengthDelim)
 		size += sizeVarint(uint64(eventSize))

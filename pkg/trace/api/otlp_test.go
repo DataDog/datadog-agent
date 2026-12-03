@@ -303,9 +303,9 @@ func testOTLPNameRemapping(enableReceiveResourceSpansV2 bool, t *testing.T) {
 
 // TestOTLPSampleRateFromTracestate verifies that a head-based sampling
 // probability encoded in the W3C tracestate (ot=th:8 → 50%) is decoded during
-// OTLP ingestion and set as _sample_rate=0.5 on the emitted pb.Span, so the
-// downstream Concentrator scales APM stats by the head-sampling weight. Covers
-// the V2 (transform.OtelSpanToDDSpan) receiver path.
+// OTLP ingestion and set as _sample_rate=0.5 on the emitted idx.InternalSpan,
+// so the downstream Concentrator scales APM stats by the head-sampling weight.
+// Covers the V2 (transform.OtelSpanToIdxSpanWithConvertedFields) receiver path.
 func TestOTLPSampleRateFromTracestate(t *testing.T) {
 	cfg := NewTestConfig(t)
 	out := make(chan *PayloadV1, 1)
@@ -517,9 +517,9 @@ func testOTLPSpanNameV2(enableReceiveResourceSpansV2 bool, t *testing.T) {
 				},
 			},
 			fn: func(out *idx.InternalTracerPayload) {
-				// V2 goes through transform.OtelSpanToDDSpan, which normalizes the
-				// name (dashes become underscores); V1 uses the legacy convertSpan
-				// path, which does not.
+				// V2 goes through transform.OtelSpanToIdxSpanWithConvertedFields, which
+				// normalizes the name (dashes become underscores); V1 uses the legacy
+				// convertSpan path, which does not.
 				if enableReceiveResourceSpansV2 {
 					require.Equal("aws_api.server.request", out.Chunks[0].Spans[0].Name())
 				} else {

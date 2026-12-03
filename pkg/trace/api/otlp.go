@@ -88,7 +88,8 @@ type OTLPReceiver struct {
 }
 
 // NewOTLPReceiverV1 returns a new OTLPReceiver which sends any incoming traces down the out channel,
-// encoded as V1 (string-indexed) payloads and processed by the V1 trace pipeline.
+// encoded as V1 (string-indexed) payloads and processed by the V1 trace pipeline. It always emits
+// V1 payloads regardless of the disable-convert-traces feature flag.
 func NewOTLPReceiverV1(out chan<- *PayloadV1, cfg *config.AgentConfig, statsd statsd.ClientInterface, timing timing.Reporter) *OTLPReceiver {
 	return NewOTLPReceiverWithLegacyOut(out, nil, cfg, statsd, timing)
 }
@@ -106,6 +107,9 @@ func NewOTLPReceiver(out chan<- *Payload, cfg *config.AgentConfig, statsd statsd
 // NewOTLPReceiverWithLegacyOut returns a new OTLPReceiver which sends any incoming traces down the
 // out channel. When the disable-convert-traces feature is set and legacyOut is not nil, the traces
 // are instead sent down legacyOut, to be processed by the legacy (non-V1) trace pipeline.
+//
+// This is a temporary transition helper for trace-agent while the disable-convert-traces opt-out
+// exists and will be removed with it. External callers should use NewOTLPReceiverV1.
 func NewOTLPReceiverWithLegacyOut(out chan<- *PayloadV1, legacyOut chan<- *Payload, cfg *config.AgentConfig, statsd statsd.ClientInterface, timing timing.Reporter) *OTLPReceiver {
 	operationAndResourceNamesV2GateEnabled := !cfg.HasFeature("disable_operation_and_resource_name_logic_v2")
 	operationAndResourceNamesV2GateEnabledVal := 0.0
@@ -418,7 +422,8 @@ func (o *OTLPReceiver) resourceV2(ctx context.Context, rspans ptrace.ResourceSpa
 	var builder *strings.Builder
 	if !o.conf.HasFeature("disable_otlp_container_tags_v2") {
 		// As part of extracting container tags, we remove some of the corresponding resource attributes
-		// from otelres so that OtelSpanToDDSpan does not duplicate them as span attributes.
+		// from otelres so that span conversion (OtelSpanToIdxSpanWithConvertedFields / OtelSpanToDDSpan)
+		// does not duplicate them as span attributes.
 		// Because otelres is immutable when this function is called from the Datadog exporter,
 		// ConsumeContainerTagsFromResource will make a copy instead of modifying it in-place.
 		var containerTagsMap map[string]string
@@ -540,9 +545,11 @@ type idxChunkBuilder struct {
 	traceIDHex   string
 	fields       idx.SpanConvertedFields
 	rootSampling idx.RootSamplingMergeState
-	// priority is the sampling priority of the last span of the trace that has one, if hasPriority.
-	priority    sampler.SamplingPriority
+	// hasPriority reports whether any span in the trace carried a sampling priority metric.
 	hasPriority bool
+	// tailSamplingMechanism is the first non-zero sampling mechanism from spans after spans[0],
+	// used if createChunksIdx overwrites spans[0]'s _dd.p.dm with "-0".
+	tailSamplingMechanism uint32
 }
 
 // receiveResourceSpansV2Idx converts rspans into a V1 payload, converting the OTel spans directly
@@ -590,9 +597,14 @@ func (o *OTLPReceiver) receiveResourceSpansV2Idx(ctx context.Context, rspans ptr
 			}
 			span, samplingTags := transform.OtelSpanToIdxSpanWithConvertedFields(otelspan, otelres, libspans.Scope(), o.conf, strs, &b.fields, traceIDHex)
 			b.rootSampling.ReconcileSamplingPriorityAfterChunkSpan(&b.fields, span.ParentID())
-			if p, ok := idxDoubleAttribute(span, string(semantics.ConceptSamplingPriority)); ok {
-				b.priority = sampler.SamplingPriority(p)
+			if _, ok := idxDoubleAttribute(span, string(semantics.ConceptSamplingPriority)); ok {
 				b.hasPriority = true
+			}
+			if len(b.spans) > 0 && b.tailSamplingMechanism == 0 && samplingTags.DecisionMaker != "" {
+				dm, _ := strings.CutPrefix(samplingTags.DecisionMaker, "-")
+				if m, err := strconv.ParseUint(dm, 10, 32); err == nil && m != 0 {
+					b.tailSamplingMechanism = uint32(m)
+				}
 			}
 			b.spans = append(b.spans, span)
 			if !b.hasTracerDM {
@@ -647,43 +659,32 @@ func (o *OTLPReceiver) createChunksIdx(builders []*idxChunkBuilder, strs *idx.St
 			Attributes: map[uint32]*idx.AnyValue{srKeyRef: {Value: &idx.AnyValue_StringValueRef{StringValueRef: rateRef}}},
 			Spans:      b.spans,
 		}
-		decided := sampler.PriorityNone
+		decided := int32(sampler.PriorityNone)
 		if !o.conf.ProbabilisticSamplerEnabled {
 			// Otherwise SamplingPriority is not related to the decision of ProbabilisticSampler and
 			// ErrorsSampler, and making a sampling decision is skipped at this point: either
 			// ProbabilisticSampler enabled by this config or ErrorsSampler will decide.
 			var decisionMaker string
-			if b.hasPriority {
-				decided = b.priority
-				if dm, ok := b.tracerDecisionMaker(); ok {
-					// the sampling decision was made upstream by a Datadog SDK exporting OTLP
-					// (e.g. remote or adaptive sampling rules); preserve its decision maker.
-					decisionMaker = dm
-				} else {
-					// a manual decision has been made by the user
-					decisionMaker = "-4"
-				}
-			} else {
-				// we use the probabilistic sampler to decide
-				decided = o.sample(b.fields.TraceIDLower)
-				decisionMaker = "-9"
-			}
+			decided, decisionMaker = o.decideChunkSampling(b.fields.TraceIDLower, b.hasPriority, b.fields.SamplingPriority, b.tracerDecisionMaker)
 			// `_dd.p.dm` must not be set even if a drop decision is applied to the trace here.
 			// Traces with a drop decision by the OTLPReceiver's probabilistic sampler are re-evaluated by ErrorsSampler later.
-			if decided.IsKeep() {
+			if decided > 0 {
 				setIdxDecisionMaker(b.spans[0], decisionMaker)
 				// The first span of the chunk now has a decision maker, so it is the one promoted to
 				// the chunk sampling mechanism, unless it is the "-0" fallback (indistinguishable from unset).
-				dm, _ := strings.CutPrefix(decisionMaker, "-")
-				if samplingMechanism, _ := strconv.ParseUint(dm, 10, 32); samplingMechanism != 0 {
-					b.fields.SamplingMechanism = uint32(samplingMechanism)
+				if samplingMechanism, ok := decisionMakerMechanism(decisionMaker); ok {
+					if samplingMechanism != 0 {
+						b.fields.SamplingMechanism = uint32(samplingMechanism)
+					} else {
+						b.fields.SamplingMechanism = b.tailSamplingMechanism
+					}
 				}
 			}
 		}
 		chunk.ApplyPromotedFields(&b.fields, chunkConvertedFields)
-		if decided != sampler.PriorityNone && chunk.Priority == int32(sampler.PriorityNone) {
+		if decided != int32(sampler.PriorityNone) && chunk.Priority == int32(sampler.PriorityNone) {
 			// If no span has a sampling priority, the priority decided here applies.
-			chunk.Priority = int32(decided)
+			chunk.Priority = decided
 		}
 		chunks = append(chunks, chunk)
 	}
@@ -714,7 +715,7 @@ func setIdxDecisionMaker(span *idx.InternalSpan, dm string) {
 	span.SetStringAttribute("_dd.p.dm", dm)
 }
 
-// tracerDecisionMaker is tracerDecisionMaker for the sampling tags of the idx spans of the trace:
+// tracerDecisionMaker returns the upstream sampling decision maker for the idx spans of the trace:
 // the first valid _dd.p.dm tag of its spans with a non-zero mechanism, else the first such
 // decision maker found in their w3c.tracestate tags. "-0", the tracer's startup fallback, is
 // returned only when no other decision maker is present, preferring a _dd.p.dm tag.
@@ -930,32 +931,35 @@ func (o *OTLPReceiver) createChunksInOrder(order []uint64, tracesByID map[uint64
 			traceChunks = append(traceChunks, chunk)
 			continue
 		}
-		var samplingPriorty sampler.SamplingPriority
-		var decisionMaker string
-		if p, ok := prioritiesByID[k]; ok {
-			samplingPriorty = p
-			if dm, ok := tracerDecisionMaker(spans); ok {
-				// the sampling decision was made upstream by a Datadog SDK exporting OTLP
-				// (e.g. remote or adaptive sampling rules); preserve its decision maker.
-				decisionMaker = dm
-			} else {
-				// a manual decision has been made by the user
-				decisionMaker = "-4"
-			}
-		} else {
-			// we use the probabilistic sampler to decide
-			samplingPriorty = o.sample(k)
-			decisionMaker = "-9"
-		}
+		p, hasPriority := prioritiesByID[k]
+		decided, decisionMaker := o.decideChunkSampling(k, hasPriority, int32(p), func() (string, bool) {
+			return tracerDecisionMaker(spans)
+		})
 		// `_dd.p.dm` must not be set even if a drop decision is applied to the trace here.
 		// Traces with a drop decision by the OTLPReceiver's probabilistic sampler are re-evaluated by ErrorsSampler later.
-		if samplingPriorty.IsKeep() {
+		if decided > 0 {
 			traceutil.SetMeta(spans[0], string(semantics.ConceptDDDecisionMaker), decisionMaker)
 		}
-		chunk.Priority = int32(samplingPriorty)
+		chunk.Priority = decided
 		traceChunks = append(traceChunks, chunk)
 	}
 	return traceChunks
+}
+
+// decideChunkSampling determines the sampling priority and decision maker for an OTLP trace chunk
+// when ProbabilisticSamplerEnabled is false.
+func (o *OTLPReceiver) decideChunkSampling(traceID uint64, hasPriority bool, priority int32, tracerDM func() (string, bool)) (int32, string) {
+	if hasPriority {
+		if dm, ok := tracerDM(); ok {
+			// the sampling decision was made upstream by a Datadog SDK exporting OTLP
+			// (e.g. remote or adaptive sampling rules); preserve its decision maker.
+			return priority, dm
+		}
+		// a manual decision has been made by the user
+		return priority, "-4"
+	}
+	// we use the probabilistic sampler to decide
+	return int32(o.sample(traceID)), "-9"
 }
 
 // tracerDecisionMaker returns the sampling decision maker set upstream by the tracer on

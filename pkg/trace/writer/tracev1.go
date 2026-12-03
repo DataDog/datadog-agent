@@ -211,11 +211,11 @@ func (w *TraceWriterV1) appendChunksV1(pkg *SampledChunksV1) [][]*pb.PreparedTra
 
 	var toFlush [][]*pb.PreparedTracerPayload
 	w.mu.Lock()
-	defer w.mu.Unlock()
 
 	if size+w.bufferedSizeV1 <= MaxPayloadSize {
 		w.preparedPayloadsV1 = append(w.preparedPayloadsV1, prepared)
 		w.bufferedSizeV1 += size
+		w.mu.Unlock()
 		return nil
 	}
 
@@ -228,8 +228,10 @@ func (w *TraceWriterV1) appendChunksV1(pkg *SampledChunksV1) [][]*pb.PreparedTra
 	if size <= MaxPayloadSize {
 		w.preparedPayloadsV1 = append(w.preparedPayloadsV1, prepared)
 		w.bufferedSizeV1 = size
+		w.mu.Unlock()
 		return toFlush
 	}
+	w.mu.Unlock()
 
 	log.Debugf("Writer: payload with %d chunks and size %d exceeds %d bytes, splitting it", len(pbTracerPayload.Chunks), size, MaxPayloadSize)
 	for _, p := range splitPreparedBySize(pbTracerPayload, prepared, 0, len(pbTracerPayload.Chunks)) {

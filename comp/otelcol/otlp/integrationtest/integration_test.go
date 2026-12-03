@@ -273,13 +273,8 @@ func TestIntegration(t *testing.T) {
 			require.NoError(t, zr.Close())
 			var traces pb.AgentPayload
 			require.NoError(t, proto.Unmarshal(slurp, &traces))
-			for _, tps := range traces.TracerPayloads {
-				for _, chunks := range tps.Chunks {
-					for _, span := range chunks.Spans {
-						spans = append(spans, span.Resource)
-					}
-				}
-			}
+			assert.Empty(t, traces.TracerPayloads, "expected OTLP traces to be emitted as v1 (idx) payloads by default")
+			assert.NotEmpty(t, traces.IdxTracerPayloads, "expected OTLP traces to be emitted as v1 (idx) payloads by default")
 			for _, tps := range traces.IdxTracerPayloads {
 				for _, chunks := range tps.Chunks {
 					for _, span := range chunks.Spans {

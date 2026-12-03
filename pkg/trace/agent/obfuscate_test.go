@@ -663,7 +663,7 @@ func TestObfuscateSQLSpanDBAttributes(t *testing.T) {
 			for k, v := range tt.meta {
 				span.SetStringAttribute(k, v)
 			}
-			agnt.obfuscateSpanInternal(span)
+			agnt.obfuscateSpanInternal(agnt.lazyInitObfuscator(), span)
 			assertSpan(t, span)
 		})
 		stop()
@@ -811,17 +811,26 @@ func TestObfuscateSpanV1CreditCards(t *testing.T) {
 			Events: []*idx.SpanEvent{{
 				NameRef: st.Add("evt"),
 				Attributes: map[uint32]*idx.AnyValue{
-					st.Add("str"):    str(card),
-					st.Add("int"):    {Value: &idx.AnyValue_IntValue{IntValue: 5105105105105100}},
-					st.Add("double"): {Value: &idx.AnyValue_DoubleValue{DoubleValue: 5105105105105100}},
-					st.Add("bool"):   {Value: &idx.AnyValue_BoolValue{BoolValue: true}},
-					st.Add("plain"):  str("hello"),
-					st.Add("error"):  str(card), // excluded by ShouldObfuscateCCKey
+					st.Add("str"):      str(card),
+					st.Add("int"):      {Value: &idx.AnyValue_IntValue{IntValue: 5105105105105100}},
+					st.Add("double"):   {Value: &idx.AnyValue_DoubleValue{DoubleValue: 5105105105105100}},
+					st.Add("bytes"):    {Value: &idx.AnyValue_BytesValue{BytesValue: []byte(card)}},
+					st.Add("bool"):     {Value: &idx.AnyValue_BoolValue{BoolValue: true}},
+					st.Add("plain"):    str("hello"),
+					st.Add("error"):    str(card), // excluded by ShouldObfuscateCCKey
+					st.Add("nil-attr"): nil,
 					st.Add("array"): {Value: &idx.AnyValue_ArrayValue{ArrayValue: &idx.ArrayValue{Values: []*idx.AnyValue{
 						str(card),
 						{Value: &idx.AnyValue_IntValue{IntValue: 5105105105105100}},
+						{Value: &idx.AnyValue_DoubleValue{DoubleValue: 5105105105105100}},
 						{Value: &idx.AnyValue_BoolValue{BoolValue: false}},
 						str("hello"),
+						nil,
+						{Value: &idx.AnyValue_ArrayValue{ArrayValue: &idx.ArrayValue{Values: []*idx.AnyValue{str(card)}}}},
+					}}}},
+					st.Add("kvlist"): {Value: &idx.AnyValue_KeyValueList{KeyValueList: &idx.KeyValueList{KeyValues: []*idx.KeyValue{
+						{Key: st.Add("card"), Value: str(card)},
+						{Key: st.Add("error"), Value: str(card)}, // excluded by ShouldObfuscateCCKey
 					}}}},
 					st.Add("nil-array"): {Value: &idx.AnyValue_ArrayValue{}},
 				},
@@ -840,11 +849,13 @@ func TestObfuscateSpanV1CreditCards(t *testing.T) {
 
 	t.Run("enabled", func(t *testing.T) {
 		span := newSpan()
+		origArr := get(t, span, "array").GetArrayValue()
+		origElem0 := origArr.Values[0]
 		newAgent(t, true).obfuscateSpanV1(span)
 
 		cc, _ := span.GetAttributeAsString("card.number")
 		assert.Equal(t, "?", cc)
-		for _, k := range []string{"str", "int", "double"} {
+		for _, k := range []string{"str", "int", "double", "bytes"} {
 			v := get(t, span, k)
 			assert.IsType(t, &idx.AnyValue_StringValueRef{}, v.Value, k)
 			assert.Equal(t, "?", asString(span, v), k)
@@ -852,7 +863,23 @@ func TestObfuscateSpanV1CreditCards(t *testing.T) {
 		assert.Equal(t, &idx.AnyValue_BoolValue{BoolValue: true}, get(t, span, "bool").Value)
 		assert.Equal(t, "hello", asString(span, get(t, span, "plain")))
 		assert.Equal(t, card, asString(span, get(t, span, "error")))
-		assert.Equal(t, "[?,?,false,hello]", asString(span, get(t, span, "array")))
+		arr := get(t, span, "array").GetArrayValue()
+		require.NotNil(t, arr)
+		require.Len(t, arr.Values, 7)
+		assert.Equal(t, "?", asString(span, arr.Values[0]))
+		assert.Equal(t, "?", asString(span, arr.Values[1]))
+		assert.Equal(t, "?", asString(span, arr.Values[2]))
+		assert.Equal(t, &idx.AnyValue_BoolValue{BoolValue: false}, arr.Values[3].Value)
+		assert.Equal(t, "hello", asString(span, arr.Values[4]))
+		assert.Nil(t, arr.Values[5])
+		assert.Equal(t, "[?]", asString(span, arr.Values[6]))
+		// Copy-on-write: the original shared ArrayValue slice must not be mutated.
+		assert.Equal(t, origElem0, origArr.Values[0])
+		kvl := get(t, span, "kvlist").GetKeyValueList()
+		require.NotNil(t, kvl)
+		require.Len(t, kvl.KeyValues, 2)
+		assert.Equal(t, "?", asString(span, kvl.KeyValues[0].Value))
+		assert.Equal(t, card, asString(span, kvl.KeyValues[1].Value))
 		assert.Nil(t, get(t, span, "nil-array").GetArrayValue())
 	})
 
@@ -862,7 +889,14 @@ func TestObfuscateSpanV1CreditCards(t *testing.T) {
 
 		assert.Equal(t, card, asString(span, get(t, span, "str")))
 		assert.Equal(t, &idx.AnyValue_IntValue{IntValue: 5105105105105100}, get(t, span, "int").Value)
-		assert.Equal(t, "["+card+",5105105105105100,false,hello]", asString(span, get(t, span, "array")))
+		arr := get(t, span, "array").GetArrayValue()
+		require.NotNil(t, arr)
+		require.Len(t, arr.Values, 7)
+		assert.Equal(t, card, asString(span, arr.Values[0]))
+		assert.Equal(t, &idx.AnyValue_IntValue{IntValue: 5105105105105100}, arr.Values[1].Value)
+		assert.Equal(t, &idx.AnyValue_DoubleValue{DoubleValue: 5105105105105100}, arr.Values[2].Value)
+		assert.Nil(t, arr.Values[5])
+		assert.Equal(t, "["+card+"]", asString(span, arr.Values[6]))
 	})
 }
 

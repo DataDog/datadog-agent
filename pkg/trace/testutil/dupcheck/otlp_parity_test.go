@@ -779,11 +779,11 @@ var otlpPipelineParityExceptions = []otlpPipelineParityException{
 				}
 				root, _ := rootSpan(w)
 				rootOrigin := strings.TrimPrefix(root.attributes["_dd.origin"], "s:")
-				if w.origin != rootOrigin {
+				if w.origin != rootOrigin || g.origin == "" {
 					return
 				}
 				for _, s := range g.spans {
-					if strings.TrimPrefix(s.attributes["_dd.origin"], "s:") == g.origin {
+					if v, ok := s.attributes["_dd.origin"]; ok && strings.TrimPrefix(v, "s:") == g.origin {
 						w.origin = g.origin
 						return
 					}
@@ -923,10 +923,10 @@ func compareOTLPParityStats(t *testing.T, want, got *pb.StatsPayload, spanGits [
 				csp.Hostname, csp.Env, csp.Version, csp.ContainerID, csp.Tags, csp.ImageTag, csp.Lang, csp.TracerVersion, csp.ProcessTags)
 			for _, b := range csp.Stats {
 				for _, g := range b.Stats {
-					okSummary := len(g.OkSummary)
-					errSummary := len(g.ErrorSummary)
-					out = append(out, fmt.Sprintf("%s start=%d dur=%d svc=%s name=%s res=%s type=%s http=%d kind=%s peer=%v synth=%v toplevel=%d hits=%d errors=%d duration=%d trace_root=%v grpc=%s method=%s endpoint=%s ok_sketch=%d err_sketch=%d",
-						header, b.Start, b.Duration, g.Service, g.Name, g.Resource, g.Type, g.HTTPStatusCode, mapKind(g.SpanKind), g.PeerTags, g.Synthetics, g.TopLevelHits, g.Hits, g.Errors, g.Duration, g.IsTraceRoot, g.GRPCStatusCode, g.HTTPMethod, g.HTTPEndpoint, okSummary, errSummary))
+					okSummary := hex.EncodeToString(g.OkSummary)
+					errSummary := hex.EncodeToString(g.ErrorSummary)
+					out = append(out, fmt.Sprintf("%s start=%d dur=%d svc=%s name=%s res=%s type=%s http=%d kind=%s peer=%v synth=%v toplevel=%d hits=%d errors=%d duration=%d trace_root=%v grpc=%s method=%s endpoint=%s svc_src=%s add_tags=%v ok_sketch=%s err_sketch=%s",
+						header, b.Start, b.Duration, g.Service, g.Name, g.Resource, g.Type, g.HTTPStatusCode, mapKind(g.SpanKind), g.PeerTags, g.Synthetics, g.TopLevelHits, g.Hits, g.Errors, g.Duration, g.IsTraceRoot, g.GRPCStatusCode, g.HTTPMethod, g.HTTPEndpoint, g.ServiceSource, g.AdditionalMetricTags, okSummary, errSummary))
 				}
 			}
 		}

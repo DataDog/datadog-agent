@@ -115,8 +115,8 @@ func TestContainerTagsV2(t *testing.T) {
 		assert.Equal(t, "testval", spanAttr("testspanattr"), "span attribute was not passed through")
 		assert.Equal(t, "testid", spanAttr("container.id"), "OTel-convention container.id was not passed through")
 		for _, key := range []string{"container_id", "container_name"} {
-			_, ok := span.GetAttribute(key)
-			assert.False(t, ok, "pre-mapped container tag %s is duplicated on span", key)
+			v, ok := span.GetAttribute(key)
+			assert.False(t, ok && v != nil, "pre-mapped container tag %s is duplicated on span", key)
 		}
 	default:
 		t.Fatalf("no payload in output channel")

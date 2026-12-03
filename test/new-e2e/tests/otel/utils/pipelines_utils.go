@@ -100,21 +100,21 @@ func TestTraces(s OTelTestSuite, iaParams IAParams) {
 			return
 		}
 		tps := fakeintake.LegacyTracerPayloads(traces[0].AgentPayload)
-		if !assert.NotEmpty(s.T(), tps) {
+		if !assert.NotEmpty(c, tps) {
 			return
 		}
 		tp := tps[0]
-		if !assert.NotEmpty(s.T(), tp.Chunks) {
+		if !assert.NotEmpty(c, tp.Chunks) {
 			return
 		}
-		if !assert.NotEmpty(s.T(), tp.Chunks[0].Spans) {
+		if !assert.NotEmpty(c, tp.Chunks[0].Spans) {
 			return
 		}
-		assert.Equal(s.T(), CalendarService, tp.Chunks[0].Spans[0].Service)
+		assert.Equal(c, CalendarService, tp.Chunks[0].Spans[0].Service)
 		if iaParams.InfraAttributes {
-			ctags, ok := getContainerTags(s.T(), tp)
-			assert.True(s.T(), ok)
-			assert.NotNil(s.T(), ctags["kube_ownerref_kind"])
+			ctags, ok := getContainerTags(c, tp)
+			assert.True(c, ok)
+			assert.NotNil(c, ctags["kube_ownerref_kind"])
 		}
 	}, 5*time.Minute, 10*time.Second)
 	require.NotEmpty(s.T(), traces)
@@ -171,17 +171,17 @@ func TestTracesWithSpanReceiverV2(s OTelTestSuite) {
 			return
 		}
 		tps := fakeintake.LegacyTracerPayloads(traces[0].AgentPayload)
-		if !assert.NotEmpty(s.T(), tps) {
+		if !assert.NotEmpty(c, tps) {
 			return
 		}
 		tp := tps[0]
-		if !assert.NotEmpty(s.T(), tp.Chunks) {
+		if !assert.NotEmpty(c, tp.Chunks) {
 			return
 		}
-		if !assert.NotEmpty(s.T(), tp.Chunks[0].Spans) {
+		if !assert.NotEmpty(c, tp.Chunks[0].Spans) {
 			return
 		}
-		assert.Equal(s.T(), CalendarService, tp.Chunks[0].Spans[0].Service)
+		assert.Equal(c, CalendarService, tp.Chunks[0].Spans[0].Service)
 	}, 5*time.Minute, 10*time.Second)
 	require.NotEmpty(s.T(), traces)
 	s.T().Log("Got traces", s.T().Name(), traces)
@@ -252,17 +252,17 @@ func TestTracesWithOperationAndResourceName(
 			return
 		}
 		tps := fakeintake.LegacyTracerPayloads(traces[0].AgentPayload)
-		if !assert.NotEmpty(s.T(), tps) {
+		if !assert.NotEmpty(c, tps) {
 			return
 		}
 		tp := tps[0]
-		if !assert.NotEmpty(s.T(), tp.Chunks) {
+		if !assert.NotEmpty(c, tp.Chunks) {
 			return
 		}
-		if !assert.NotEmpty(s.T(), tp.Chunks[0].Spans) {
+		if !assert.NotEmpty(c, tp.Chunks[0].Spans) {
 			return
 		}
-		assert.Equal(s.T(), CalendarService, tp.Chunks[0].Spans[0].Service)
+		assert.Equal(c, CalendarService, tp.Chunks[0].Spans[0].Service)
 	}, 5*time.Minute, 10*time.Second)
 	require.NotEmpty(s.T(), traces)
 	s.T().Log("Got traces", s.T().Name(), traces)
@@ -1083,7 +1083,7 @@ func testCustomLabelAsTag(t *testing.T, log *aggregator.Log, logsTagsAsDDTags bo
 	assert.Equal(t, customLabelValue, fmt.Sprint(attrs[customLabelTag]))
 }
 
-func getContainerTags(t *testing.T, tp *trace.TracerPayload) (map[string]string, bool) {
+func getContainerTags(t assert.TestingT, tp *trace.TracerPayload) (map[string]string, bool) {
 	ctags, ok := tp.Tags["_dd.tags.container"]
 	if !ok {
 		return nil, false

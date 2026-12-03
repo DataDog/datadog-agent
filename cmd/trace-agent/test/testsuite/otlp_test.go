@@ -410,8 +410,7 @@ apm_config:
 				// "SpanID: <id>, Service: <service>, ..."; the legacy normalizer
 				// (convert-traces disabled) logs the pb.Span string form.
 				agentLog := r.AgentLog()
-				if duplicateSpanIDV1Log.MatchString(agentLog) ||
-					strings.Contains(agentLog, `Found malformed trace with duplicate span ID (reason:duplicate_span_id): service:"pylons"`) {
+				if duplicateSpanIDV1Log.MatchString(agentLog) {
 					break loop
 				}
 			}
@@ -420,6 +419,8 @@ apm_config:
 
 	// topLevelSpansAgentFn checks that the given agent payload matches with the testSpans input
 	topLevelSpansAgentFn := func(v *pb.AgentPayload) {
+		assert.Empty(t, v.TracerPayloads)
+		assert.NotEmpty(t, v.IdxTracerPayloads)
 		var serverSpan, internalSpan, clientSpan, producerSpan bool
 		tps := otlpSpanStrAttrs(v, "name")
 		if !assert.Len(t, tps, 1) {

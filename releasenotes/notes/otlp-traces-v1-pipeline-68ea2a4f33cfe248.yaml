@@ -24,9 +24,11 @@ deprecations:
     ``disable-convert-traces`` is also set.
   - |
     APM: The ``datadog.EnableReceiveResourceSpansV2`` feature gate of the
-    OpenTelemetry Collector Datadog connector, which controls the same OTLP
-    receiver, is deprecated too. Turning it off no longer changes the format of
-    the traces: it only routes them through an extra legacy conversion.
+    OpenTelemetry Collector Datadog connector, which sets the deprecated
+    ``disable_receive_resource_spans_v2`` flag, is deprecated too. In the
+    connector it only controls legacy span-type derivation for APM stats; where
+    wired to the OTLP receiver, turning it off no longer changes the format of
+    traces and only routes them through an extra legacy conversion.
   - |
     APM: The ``api.NewOTLPReceiver`` constructor of the trace-agent OTLP receiver
     is deprecated, because the receiver now emits the string-indexed "v1.0" trace

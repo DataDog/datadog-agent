@@ -228,10 +228,15 @@ func idxStringAttrs(strs []string, attrs map[uint32]*idx.AnyValue) map[string]st
 // idxChunkTraceIDUpper returns the high 64 bits of a chunk's 128-bit trace ID.
 func idxChunkTraceIDUpper(chunk *idx.TraceChunk) uint64 {
 	tid := chunk.GetTraceID()
-	if len(tid) < 16 {
+	if len(tid) <= 8 {
 		return 0
 	}
-	return binary.BigEndian.Uint64(tid[:8])
+	var padded [16]byte
+	if len(tid) > len(padded) {
+		tid = tid[len(tid)-len(padded):]
+	}
+	copy(padded[len(padded)-len(tid):], tid)
+	return binary.BigEndian.Uint64(padded[:8])
 }
 
 // idxSpanKindName returns the legacy "span.kind" value for an indexed span kind, or
