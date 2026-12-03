@@ -443,9 +443,10 @@ func TestReconcileTCPStatsFallback(t *testing.T) {
 	var zero uint32
 	require.NoError(t, fallbackLen.Put(&zero, int64(5)))
 
-	deleted, err := reconcileTCPStatsFallback(fallback, fallbackLen, ttl)
+	deleted, left, err := reconcileTCPStatsFallback(fallback, fallbackLen, ttl)
 	require.NoError(t, err)
 	assert.Equal(t, 1, deleted)
+	assert.Equal(t, int64(1), left, "entries left, reported by the tcp_stats_fallback_entries gauge")
 	var val netebpf.TCPStatsFallback
 	assert.ErrorIs(t, fallback.Lookup(&stale, &val), ebpf.ErrKeyNotExist, "idle entry not expired")
 	assert.NoError(t, fallback.Lookup(&fresh, &val), "recently written entry expired")
@@ -455,9 +456,10 @@ func TestReconcileTCPStatsFallback(t *testing.T) {
 
 	// Once the last entry is gone, the count must drop to 0 so the eBPF paths stop checking the map.
 	require.NoError(t, fallback.Put(&fresh, &netebpf.TCPStatsFallback{Updated: uint64(now - 2*ttl.Nanoseconds())}))
-	deleted, err = reconcileTCPStatsFallback(fallback, fallbackLen, ttl)
+	deleted, left, err = reconcileTCPStatsFallback(fallback, fallbackLen, ttl)
 	require.NoError(t, err)
 	assert.Equal(t, 1, deleted)
+	assert.Equal(t, int64(0), left)
 	require.NoError(t, fallbackLen.Lookup(&zero, &count))
 	assert.Equal(t, int64(0), count)
 }

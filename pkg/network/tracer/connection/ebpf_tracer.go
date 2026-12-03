@@ -78,6 +78,7 @@ type EbpfTracerTelemetryData struct {
 	tcpSynRetransmit            *prometheus.Desc
 	ongoingConnectPidCleaned    telemetryComponent.Counter
 	tcpStatsFallbackExpired     telemetryComponent.Counter
+	tcpStatsFallbackEntries     telemetryComponent.Gauge
 	PidCollisions               *telemetryComponent.StatCounterWrapper
 	iterationDups               telemetryComponent.Counter
 	iterationAborts             telemetryComponent.Counter
@@ -102,6 +103,7 @@ var EbpfTracerTelemetry = EbpfTracerTelemetryData{
 	prometheus.NewDesc(connTracerModuleName+"__tcp_syn_retransmit", "Counter measuring the number of tcp retransmits of syn packets", nil, nil),
 	telemetryimpl.GetCompatComponent().NewCounter(connTracerModuleName, "ongoing_connect_pid_cleaned", []string{}, "Counter measuring the number of tcp_ongoing_connect_pid entries cleaned in userspace"),
 	telemetryimpl.GetCompatComponent().NewCounter(connTracerModuleName, "tcp_stats_fallback_expired", []string{}, "Counter measuring the number of idle tcp_stats_fallback entries deleted in userspace"),
+	telemetryimpl.GetCompatComponent().NewGauge(connTracerModuleName, "tcp_stats_fallback_entries", []string{}, "Gauge measuring the number of tcp_stats_fallback entries in use, after idle ones are deleted"),
 	telemetryComponent.NewStatCounterWrapper(telemetryimpl.GetCompatComponent(), connTracerModuleName, "pid_collisions", []string{}, "Counter measuring number of process collisions"),
 	telemetryimpl.GetCompatComponent().NewCounter(connTracerModuleName, "iteration_dups", []string{}, "Counter measuring the number of connections iterated more than once"),
 	telemetryimpl.GetCompatComponent().NewCounter(connTracerModuleName, "iteration_aborts", []string{}, "Counter measuring how many times ebpf iteration of connection map was aborted"),
@@ -1138,9 +1140,11 @@ func (t *ebpfTracer) setupTCPStatsFallbackReconciler(m *manager.Manager) {
 			case <-done:
 				return
 			case <-ticker.C:
-				expired, err := reconcileTCPStatsFallback(fallback, fallbackLen, ttl)
+				expired, entries, err := reconcileTCPStatsFallback(fallback, fallbackLen, ttl)
 				if err != nil {
 					log.Debugf("error expiring %v entries: %s", probes.TCPStatsFallbackMap, err)
+				} else {
+					EbpfTracerTelemetry.tcpStatsFallbackEntries.Set(float64(entries))
 				}
 				EbpfTracerTelemetry.tcpStatsFallbackExpired.Add(float64(expired))
 			}
@@ -1157,16 +1161,16 @@ func (t *ebpfTracer) setupTCPStatsFallbackReconciler(m *manager.Manager) {
 // left, so that stranded entries don't keep the eBPF paths checking tcp_stats_fallback. It leaves the count alone if
 // eBPF changed it during the scan: the scan may then not match the map, and while conn_stats keeps overflowing the
 // count is above 0 anyway. A count that ends up too high only costs lookups until the next run. It returns the number
-// of entries it deleted.
-func reconcileTCPStatsFallback(fallback, fallbackLen *ebpf.Map, ttl time.Duration) (int, error) {
+// of entries it deleted and the number left.
+func reconcileTCPStatsFallback(fallback, fallbackLen *ebpf.Map, ttl time.Duration) (deleted int, left int64, err error) {
 	now, err := ddebpf.NowNanoseconds()
 	if err != nil {
-		return 0, err
+		return 0, 0, err
 	}
 	var zero uint32
 	var before int64
 	if err := fallbackLen.Lookup(&zero, &before); err != nil {
-		return 0, err
+		return 0, 0, err
 	}
 
 	var key netebpf.ConnTuple
@@ -1182,10 +1186,9 @@ func reconcileTCPStatsFallback(fallback, fallbackLen *ebpf.Map, ttl time.Duratio
 		}
 	}
 	if err := it.Err(); err != nil {
-		return 0, err
+		return 0, 0, err
 	}
 
-	deleted := 0
 	for i := range idle {
 		err := fallback.Delete(&idle[i])
 		switch {
@@ -1198,14 +1201,14 @@ func reconcileTCPStatsFallback(fallback, fallbackLen *ebpf.Map, ttl time.Duratio
 
 	var after int64
 	if err := fallbackLen.Lookup(&zero, &after); err != nil {
-		return deleted, err
+		return deleted, kept, err
 	}
 	if after == before && after != kept {
 		if err := fallbackLen.Update(&zero, &kept, ebpf.UpdateAny); err != nil {
-			return deleted, err
+			return deleted, kept, err
 		}
 	}
-	return deleted, nil
+	return deleted, kept, nil
 }
 
 // setupOngoingConnectMapCleaner sets up a map cleaner for the tcp_ongoing_connect_pid map
