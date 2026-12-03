@@ -821,10 +821,11 @@ func (p *Profile) GetGlobalEventTypeState(et model.EventType) model.EventFilteri
 }
 
 // PrepareNewVersion creates a version context or refreshes its last seen timestamp, and
-// adds to it the tags it doesn't hold yet.
+// adds to it the tags it doesn't hold yet (tags and extraTags). extraTags lets callers add a few tags
+// without building a combined slice; neither slice is retained.
 // It evicts the least recently seen versions to enforce maxImageTags, retaining at
 // least one version and never evicting the version being observed.
-func (p *Profile) PrepareNewVersion(imageTag string, tags []string, maxImageTags int, nowTimestamp uint64) []string {
+func (p *Profile) PrepareNewVersion(imageTag string, tags []string, maxImageTags int, nowTimestamp uint64, extraTags ...string) []string {
 	p.Lock()
 	defer p.Unlock()
 
@@ -837,7 +838,9 @@ func (p *Profile) PrepareNewVersion(imageTag string, tags []string, maxImageTags
 		p.versionContexts[imageTag] = ctx
 	}
 	ctx.AddTags(tags)
+	ctx.AddTags(extraTags)
 	p.learnShortImage(tags)
+	p.learnShortImage(extraTags)
 	ctx.LastSeenNano = nowTimestamp
 
 	// Also trim profiles loaded from disk with more versions than the current limit.
