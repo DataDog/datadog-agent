@@ -2402,6 +2402,8 @@ func (p *EBPFProbe) handleEarlyReturnEvents(event *model.Event, offset int, data
 			return false
 		}
 
+		p.Resolvers.DentryResolver.DelCacheEntriesForMountID(event.MountReleased.MountID)
+
 		// Delete new mount point from cache
 		if err = p.Resolvers.MountResolver.Delete(event.MountReleased.MountID, event.MountReleased.MountIDUnique); err != nil {
 			seclog.Tracef("failed to delete mount point %d from cache: %s", event.MountReleased.MountID, err)
@@ -3080,12 +3082,14 @@ func (p *EBPFProbe) handleNewMount(ev *model.Event, m *model.Mount) error {
 		// Moved mounts resolve their mount point in InsertMoved
 		if ev.GetEventType() != model.FileMoveMountEventType && ev.GetEventType() != model.PivotRootEventType {
 			if err := p.Resolvers.PathResolver.SetMountPoint(ev, m); err != nil {
+				_ = p.Resolvers.MountResolver.Delete(m.MountID, 0)
 				return fmt.Errorf("failed to set mount point: %w", err)
 			}
 		}
 
 		// Resolve root
 		if err := p.Resolvers.PathResolver.SetMountRoot(ev, m); err != nil {
+			_ = p.Resolvers.MountResolver.Delete(m.MountID, 0)
 			return fmt.Errorf("failed to set mount root: %w", err)
 		}
 	}
