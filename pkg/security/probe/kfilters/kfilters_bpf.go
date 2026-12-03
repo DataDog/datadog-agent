@@ -254,6 +254,9 @@ func (e *basenameKFilter) GetTableName() string {
 }
 
 func (e *basenameKFilter) GetApproverType() string {
+	if e.tableKey.isAncestor() {
+		return AncestorApproverType
+	}
 	return BasenameApproverType
 }
 
@@ -295,6 +298,9 @@ func (e *basenameFlagsKFilter) GetTableName() string {
 }
 
 func (e *basenameFlagsKFilter) GetApproverType() string {
+	if e.tableKey.isAncestor() {
+		return AncestorFlagsApproverType
+	}
 	return BasenameFlagsApproverType
 }
 

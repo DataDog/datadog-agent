@@ -55,7 +55,7 @@ func basenameKFilters(t *testing.T, approvers rules.Approvers) ([]basenameApprov
 		}
 	}
 	slices.SortFunc(keys, func(a, b basenameApprover) int {
-		return cmp.Or(cmp.Compare(a.kind, b.kind), cmp.Compare(a.value, b.value))
+		return cmp.Or(cmp.Compare(a.kind, b.kind), cmp.Compare(a.depth, b.depth), cmp.Compare(a.value, b.value))
 	})
 	return keys, flags
 }
@@ -103,11 +103,12 @@ func TestApproverBasenameSuffix(t *testing.T) {
 		assert.Equal(t, map[basenameApprover]basenameFlagsKFilter{key: {tableKey: key, flags: unix.O_CREAT, rdonly: false}}, basenameFlagsKFilters(t, approvers))
 	})
 
-	t.Run("short-suffix-falls-back-to-flags", func(t *testing.T) {
+	t.Run("short-suffix-falls-back-to-ancestor", func(t *testing.T) {
 		approvers := openApprovers(t, `open.file.path =~ "/home/*/*rc" && open.flags & O_CREAT > 0`)
 
-		assert.NotContains(t, approvers, "open.file.path")
-		assert.Contains(t, approvers, "open.flags")
+		assert.NotContains(t, approvers, "open.flags")
+		key := basenameApprover{kind: ancestorBasename, depth: 1, value: "home"}
+		assert.Equal(t, map[basenameApprover]basenameFlagsKFilter{key: {tableKey: key, flags: unix.O_CREAT}}, basenameFlagsKFilters(t, approvers))
 	})
 
 	t.Run("suffix-after-last-star", func(t *testing.T) {

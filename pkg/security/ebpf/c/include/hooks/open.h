@@ -76,37 +76,7 @@ HOOK_SYSCALL_ENTRY4(openat2, int, dirfd, const char *, filename, struct openat2_
     return trace__sys_openat(ctx, filename, how.flags, how.mode);
 }
 
-static __always_inline int handle_open(ctx_t *ctx, struct path *path) {
-    struct syscall_cache_t *syscall = peek_syscall(EVENT_OPEN);
-    if (!syscall || syscall->open.dentry) {
-        return 0;
-    }
-
-    struct dentry *dentry = get_path_dentry(path);
-    if (!dentry || is_non_mountable_dentry(dentry)) {
-        return 0;
-    }
-
-    // Skip opens the filesystem performs on its own private mounts
-    if (is_internal_mount(get_path_vfsmount(path))) {
-        return 0;
-    }
-
-    struct path_key_t path_key = get_dentry_key_path(dentry, path);
-    if (path_key.ino == 0) {
-        return 0;
-    }
-
-    syscall->open.dentry = dentry;
-    syscall->open.file.path_key = path_key;
-
-    set_file_inode(dentry, &syscall->open.file, PATH_ID_INVALIDATE_TYPE_NONE);
-
-    approve_syscall(syscall, open_approvers);
-    if (syscall->policy.mode == ACCEPT && approve_open_sample(syscall->open.dentry, &syscall->open.file, syscall) == SAMPLED) {
-        syscall->resolver.flags |= RESOLVER_FLAG_SAMPLED;
-    }
-
+static __always_inline int handle_open_resolve(ctx_t *ctx, struct syscall_cache_t *syscall) {
     // the runtime itself opens cgroupfs paths during cgroup resolution; those reads
     // must not be promoted to INTERNAL events or they would feed the resolver in a loop.
     u8 is_cgroupfs = is_cgroup2fs(syscall->open.dentry) && !is_runtime_request();
@@ -135,6 +105,78 @@ static __always_inline int handle_open(ctx_t *ctx, struct path *path) {
     pop_syscall(EVENT_OPEN);
 
     return 0;
+}
+
+// handle_open_approved completes the approval of an open once all its approvers were tested:
+// a rejected open can still be sampled or saved by an activity dump, which an approved one
+// mustn't be marked as
+static __always_inline int handle_open_approved(ctx_t *ctx, struct syscall_cache_t *syscall) {
+    if (syscall->policy.mode == DENY) {
+        if (syscall->state == DISCARDED && approve_open_sample(syscall->open.dentry, &syscall->open.file, syscall) == SAMPLED) {
+            syscall->state = SAMPLED;
+        }
+        u32 tgid = bpf_get_current_pid_tgid() >> 32;
+        approved_syscall_with_tgid(tgid, syscall);
+    } else if (syscall->policy.mode == ACCEPT && approve_open_sample(syscall->open.dentry, &syscall->open.file, syscall) == SAMPLED) {
+        syscall->resolver.flags |= RESOLVER_FLAG_SAMPLED;
+    }
+
+    return handle_open_resolve(ctx, syscall);
+}
+
+static __always_inline int handle_open(ctx_t *ctx, struct path *path) {
+    struct syscall_cache_t *syscall = peek_syscall(EVENT_OPEN);
+    if (!syscall || syscall->open.dentry) {
+        return 0;
+    }
+
+    struct dentry *dentry = get_path_dentry(path);
+    if (!dentry || is_non_mountable_dentry(dentry)) {
+        return 0;
+    }
+
+    // Skip opens the filesystem performs on its own private mounts
+    if (is_internal_mount(get_path_vfsmount(path))) {
+        return 0;
+    }
+
+    struct path_key_t path_key = get_dentry_key_path(dentry, path);
+    if (path_key.ino == 0) {
+        return 0;
+    }
+
+    syscall->open.dentry = dentry;
+    syscall->open.path = path;
+    syscall->open.file.path_key = path_key;
+
+    set_file_inode(dentry, &syscall->open.file, PATH_ID_INVALIDATE_TYPE_NONE);
+
+    if (syscall->policy.mode != DENY) {
+        monitor_event_approved(EVENT_OPEN, POLICY_APPROVER_TYPE);
+        syscall->state = APPROVED;
+    } else {
+        syscall->state = open_approvers(syscall);
+        if (syscall->state == DISCARDED && has_ancestor_approvers()) {
+            // the walk of the ancestor approvers doesn't fit in the instruction budget of this program
+            bpf_tail_call_compat(ctx, &open_ancestor_progs, 0);
+            // the tail call failed: the open could be one of an ancestor
+            monitor_event_approved(EVENT_OPEN, ANCESTOR_FALLBACK_APPROVER_TYPE);
+            syscall->state = APPROVED;
+        }
+    }
+
+    return handle_open_approved(ctx, syscall);
+}
+
+// open_ancestor_approver tests the ancestor approvers on an open the other approvers rejected
+TAIL_CALL_FNC(open_ancestor_approver, ctx_t *ctx) {
+    struct syscall_cache_t *syscall = peek_syscall(EVENT_OPEN);
+    if (!syscall) {
+        return 0;
+    }
+
+    syscall->state = approve_open_by_ancestor(syscall->open.path, syscall->open.flags);
+    return handle_open_approved(ctx, syscall);
 }
 
 static __always_inline int handle_truncate_path(ctx_t *ctx, struct path *path) {

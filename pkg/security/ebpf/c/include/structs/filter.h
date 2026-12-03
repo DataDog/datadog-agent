@@ -19,6 +19,9 @@ struct approver_stats_t {
     u64 event_approved_by_auid;
     u64 event_approved_by_in_upper_layer;
     u64 event_approved_by_basename_flags;
+    u64 event_approved_by_ancestor;
+    u64 event_approved_by_ancestor_flags;
+    u64 event_approved_by_ancestor_fallback;
 };
 
 struct event_sample_stats_t {
@@ -33,6 +36,7 @@ struct event_sample_stats_t {
 
 struct basename_t {
     u8 type; // enum BASENAME_APPROVER_TYPE
+    u8 depth; // depth of the folder from the root for the ancestor types, 0 for the others
     char value[BASENAME_FILTER_SIZE]; // including \0
 };
 

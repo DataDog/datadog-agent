@@ -10,6 +10,7 @@ package kfilters
 
 import (
 	"fmt"
+	"math"
 	"path"
 	"strings"
 
@@ -34,6 +35,12 @@ const (
 	BasenameApproverType = "basename"
 	// BasenameFlagsApproverType is the type of basename approver also testing the flags of an open
 	BasenameFlagsApproverType = "basename_flags"
+	// AncestorApproverType is the type of approver of the opens on a folder of the path of their file
+	AncestorApproverType = "ancestor"
+	// AncestorFlagsApproverType is the type of ancestor approver also testing the flags of an open
+	AncestorFlagsApproverType = "ancestor_flags"
+	// AncestorFallbackApproverType is the type of the opens approved because their ancestry couldn't be read
+	AncestorFallbackApproverType = "ancestor_fallback"
 	// FlagApproverType is the type of flags approver
 	FlagApproverType = "flag"
 	// AUIDApproverType is the type of auid approver
@@ -48,6 +55,9 @@ const (
 	minParentBasenameSize = 3
 
 	openFlagsApproversTable = "open_flags_approvers"
+	// ancestorMaxDepthTable holds the depth of the deepest folder of the ancestor approvers,
+	// 0 disabling their walk
+	ancestorMaxDepthTable = "ancestor_approvers_max_depth"
 
 	auidApproversTable      = "auid_approvers"
 	auidRangeApproversTable = "auid_range_approvers"
@@ -66,28 +76,40 @@ const (
 	// leafBasenameSuffix matches the last patternAffixSize bytes of the event's basename
 	// (used for wildcard rules whose leaf is `*<suffix>`, like `*.php`).
 	leafBasenameSuffix
+	// ancestorBasename matches the name of a folder of the path of an open's file at a depth
+	// from the root: /etc/pam.d/** is approved on "pam.d" at depth 2.
+	ancestorBasename
+	// ancestorBasenamePrefix matches the first patternAffixSize bytes of the name of a folder
+	// of the path of an open's file at a depth from the root: /etc/cron.*/** on "cro" at depth 2.
+	ancestorBasenamePrefix
 )
 
-// basenameApprover is the userspace form of struct basename_t: a one-byte type tag followed by
-// a fixed-length, NUL-padded value. MarshalBinary produces a byte-for-byte match with the kernel
-// struct so it can be used as a map key.
+// basenameApprover is the userspace form of struct basename_t: a one-byte type tag and a one-byte
+// depth followed by a fixed-length, NUL-padded value. MarshalBinary produces a byte-for-byte match
+// with the kernel struct so it can be used as a map key.
 type basenameApprover struct {
 	kind  uint8
+	depth uint8 // of the folder from the root for the ancestor kinds, 0 for the others
 	value string
 }
 
-// MarshalBinary serialises basenameApprover as `[type][value padded to BasenameFilterSize]`.
+// MarshalBinary serialises basenameApprover as `[type][depth][value padded to BasenameFilterSize]`.
 func (ba *basenameApprover) MarshalBinary() ([]byte, error) {
-	b := make([]byte, 1+BasenameFilterSize)
+	b := make([]byte, 2+BasenameFilterSize)
 	b[0] = ba.kind
+	b[1] = ba.depth
 
 	n := BasenameFilterSize - 1 // leave room for trailing \0
 	if len(ba.value) < n {
 		n = len(ba.value)
 	}
-	copy(b[1:], ba.value[:n])
+	copy(b[2:], ba.value[:n])
 
 	return b, nil
+}
+
+func (ba *basenameApprover) isAncestor() bool {
+	return ba.kind == ancestorBasename || ba.kind == ancestorBasenamePrefix
 }
 
 // The kernel approvers, one type per test of the kernel.
@@ -99,10 +121,14 @@ type basename struct {
 }
 
 // a parent-basename approver approves the files of every directory of that
-// name, it is weighed below the flags approvers
+// name, it is weighed below the flags approvers. An ancestor approver approves
+// the files of a directory at a depth, it is weighed between the two.
 func (a basename) Weight() int {
-	if a.key.kind == parentBasename {
+	switch a.key.kind {
+	case parentBasename:
 		return 20
+	case ancestorBasename, ancestorBasenamePrefix:
+		return 30
 	}
 	return 300
 }
@@ -287,6 +313,35 @@ func Basename(parent bool) rules.ApproverModel {
 	})
 }
 
+// Ancestor approves the paths of the files on a folder of their path at a depth from the root:
+// the deepest folder ahead of the leaf and of any `**`, with a name, or a prefix, long enough.
+// The kernel tests it on the opens only.
+var Ancestor = rules.ApproverModel(func(c rules.Comparison) ([]rules.Approver, bool) {
+	pattern, ok := c.Glob()
+	if !ok || !strings.HasPrefix(pattern, "/") {
+		return nil, false
+	}
+
+	folders := strings.Split(pattern[1:], "/")
+	var key *basenameApprover
+	for i, folder := range folders[:len(folders)-1] {
+		// the depth of the folders after `**` isn't fixed
+		if strings.Contains(folder, "**") || i+1 > math.MaxUint8 {
+			break
+		}
+		depth := uint8(i + 1)
+		if prefix, _, isPattern := strings.Cut(folder, "*"); !isPattern && len(folder) >= minParentBasenameSize {
+			key = &basenameApprover{kind: ancestorBasename, depth: depth, value: folder}
+		} else if isPattern && len(prefix) >= patternAffixSize {
+			key = &basenameApprover{kind: ancestorBasenamePrefix, depth: depth, value: prefix[:patternAffixSize]}
+		}
+	}
+	if key == nil {
+		return nil, false
+	}
+	return approvers(basename{key: *key})
+})
+
 // Bits approves the flags having one of some bits set. With zero, it approves
 // the flags having none set, `field == 0`.
 func Bits(table string, weight int, zero bool) rules.ApproverModel {
@@ -381,14 +436,22 @@ func NewKFilters(eventType eval.EventType, approvers rules.Approvers) (KFilters,
 		inetFamilys = []int{unix.AF_INET, unix.AF_INET6}
 		// the flags of the opens approved on a basename, of all the rules
 		openFlags = make(map[basenameApprover]*basenameFlagsKFilter)
+		// the deepest folder of the ancestor approvers
+		maxAncestorDepth uint8
 	)
 
 	for _, values := range approvers {
 		for _, value := range values {
 			switch a := value.Approver.(type) {
 			case basename:
+				if a.key.isAncestor() {
+					maxAncestorDepth = max(maxAncestorDepth, a.key.depth)
+				}
 				kfilters.Add(&basenameKFilter{tableKey: a.key, eventMask: eventMask})
 			case basenameFlags:
+				if a.key.isAncestor() {
+					maxAncestorDepth = max(maxAncestorDepth, a.key.depth)
+				}
 				kfilter, exists := openFlags[a.key]
 				if !exists {
 					kfilter = &basenameFlagsKFilter{tableKey: a.key}
@@ -432,6 +495,10 @@ func NewKFilters(eventType eval.EventType, approvers rules.Approvers) (KFilters,
 	}
 	for key, bitmask := range enums {
 		kfilters.Add(&arrayKFilter{approverType: FlagApproverType, tableName: key.table, index: key.index, value: ebpf.NewUint64FlagsMapItem(bitmask), zeroValue: ebpf.Uint64FlagsZeroMapItem})
+	}
+	if maxAncestorDepth > 0 {
+		// the depth bounds the walk of the ancestor approvers, it isn't an approver of its own
+		kfilters.Add(&arrayKFilter{tableName: ancestorMaxDepthTable, index: uint32(0), value: ebpf.Uint32MapItem(maxAncestorDepth), zeroValue: ebpf.Uint32MapItem(0)})
 	}
 	if auids != nil {
 		kfilters.Add(&hashKFilter{approverType: AUIDApproverType, tableName: auidRangeApproversTable, tableKey: event, value: ebpf.NewUInt32RangeMapItem(uint32(auids.Min), uint32(auids.Max))})

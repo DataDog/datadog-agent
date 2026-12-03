@@ -50,6 +50,7 @@ BPF_ARRAY_MAP(otel_span_attrs, struct otel_span_attrs_t, OTEL_SPAN_ATTRS_MAX_ENT
 BPF_ARRAY_MAP(global_rate_limiters, struct rate_limiter_ctx, 5)
 BPF_ARRAY_MAP(filtered_dns_rcodes, u16, 1)
 BPF_ARRAY_MAP(in_upper_layer_approvers, struct event_mask_filter_t, 1)
+BPF_ARRAY_MAP(ancestor_approvers_max_depth, u32, 1) // deepest folder of the ancestor approvers of the opens, 0 without any
 BPF_ARRAY_MAP(syscall_usage_ticker_sent, u64, 1)
 
 BPF_HASH_MAP(activity_dump_config_defaults, u32, struct activity_dump_config, 1)
@@ -172,6 +173,7 @@ BPF_PROG_ARRAY(raw_packet_classifier_router_0, 32)
 BPF_PROG_ARRAY(raw_packet_classifier_router_1, 32)
 BPF_PROG_ARRAY(flush_network_stats_progs, 2)
 BPF_PROG_ARRAY(open_ret_progs, 1)
+BPF_PROG_ARRAY(open_ancestor_progs, 1)
 BPF_PROG_ARRAY(cache_syscall_progs, 1)
 // Targets for the deferred span-context fill + send.
 BPF_PROG_ARRAY(span_fill_progs, 3)

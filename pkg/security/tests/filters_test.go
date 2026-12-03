@@ -32,6 +32,7 @@ import (
 	"github.com/DataDog/datadog-agent/pkg/security/ebpf/kernel"
 	"github.com/DataDog/datadog-agent/pkg/security/metrics"
 	"github.com/DataDog/datadog-agent/pkg/security/probe"
+	"github.com/DataDog/datadog-agent/pkg/security/probe/kfilters"
 	"github.com/DataDog/datadog-agent/pkg/security/secl/compiler/eval"
 	"github.com/DataDog/datadog-agent/pkg/security/secl/model"
 	"github.com/DataDog/datadog-agent/pkg/security/secl/rules"
@@ -267,6 +268,9 @@ func TestFilterOpenBasenameSuffixApprover(t *testing.T) {
 	}
 }
 
+// TestFilterOpenParentBasenameApprover checks that an open is approved on the basename of the
+// parent directory of its file. The pattern isn't anchored at the root: an ancestor approver
+// would be preferred.
 func TestFilterOpenParentBasenameApprover(t *testing.T) {
 	SkipIfNotAvailable(t)
 
@@ -274,7 +278,7 @@ func TestFilterOpenParentBasenameApprover(t *testing.T) {
 	basename := strings.Repeat("a", model.MaxSegmentLength)
 	rule := &rules.RuleDefinition{
 		ID:         "test_rule",
-		Expression: `open.file.path =~ "{{.Root}}/test/*"`,
+		Expression: `open.file.path =~ "*/test/*"`,
 	}
 
 	test, err := newTestModule(t, nil, []*rules.RuleDefinition{rule}, withDynamicOpts(dynamicTestOpts{disableBundledRules: true}))
@@ -468,6 +472,168 @@ func TestFilterOpenBasenameFlagsParentApprover(t *testing.T) {
 	}, testFile); err != nil {
 		t.Fatal(err)
 	}
+}
+
+// TestFilterOpenAncestorApprover checks that an open is approved on a folder of the path of its
+// file, deeper than its parent, combined with the flags of the rule.
+func TestFilterOpenAncestorApprover(t *testing.T) {
+	SkipIfNotAvailable(t)
+
+	rule := &rules.RuleDefinition{
+		ID:         "test_rule",
+		Expression: `open.file.path =~ "{{.Root}}/test-oaa/**" && open.flags & O_CREAT > 0`,
+	}
+
+	test, err := newTestModule(t, nil, []*rules.RuleDefinition{rule}, withDynamicOpts(dynamicTestOpts{disableBundledRules: true}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer test.CloseTest()
+
+	dir, _, err := test.Path("test-oaa/a/b")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	defer os.RemoveAll(filepath.Dir(filepath.Dir(dir)))
+	testFile := filepath.Join(dir, "test-oaa-1")
+
+	open := func(testFile string, flags int) func() error {
+		return func() error {
+			fd, err := openTestFile(test, testFile, flags)
+			if err != nil {
+				return err
+			}
+			return syscall.Close(fd)
+		}
+	}
+
+	if err := waitForOpenProbeEvent(test, open(testFile, syscall.O_CREAT), testFile); err != nil {
+		t.Fatal(err)
+	}
+
+	err = retry(t, func() error {
+		test.eventMonitor.SendStats()
+		defer test.statsdClient.Flush()
+		if count := test.statsdClient.Get(metrics.MetricEventApproved + ":approver_type:" + kfilters.AncestorFlagsApproverType); count == 0 {
+			return fmt.Errorf("expected metrics not found: %+v", test.statsdClient.GetByPrefix(metrics.MetricEventApproved))
+		}
+		return nil
+	}, backoff.WithBackOff(backoff.NewConstantBackOff(1*time.Second)), backoff.WithMaxTries(5))
+	assert.NoError(t, err)
+
+	if err := waitForOpenProbeEvent(test, open(testFile, syscall.O_RDONLY), testFile); err == nil {
+		t.Error("shouldn't get an event: the flags don't match")
+	}
+}
+
+// TestFilterOpenAncestorAfterLongerFolderApprover checks that the name of a folder is looked up
+// alone when a deeper folder with a longer name was read before it.
+func TestFilterOpenAncestorAfterLongerFolderApprover(t *testing.T) {
+	SkipIfNotAvailable(t)
+
+	ruleDefs := []*rules.RuleDefinition{
+		{
+			ID:         "test_rule",
+			Expression: `open.file.path =~ "{{.Root}}/test-oal/**"`,
+		},
+		{
+			// the folders of the files of the first rule are read down to the depth of this one
+			ID:         "test_rule_deeper",
+			Expression: `open.file.path =~ "{{.Root}}/test-oal-other/aaa/bbb/ccc/**"`,
+		},
+	}
+
+	test, err := newTestModule(t, nil, ruleDefs, withDynamicOpts(dynamicTestOpts{disableBundledRules: true}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer test.CloseTest()
+
+	dir, _, err := test.Path("test-oal/a-folder-longer-than-test-oal")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	defer os.RemoveAll(filepath.Dir(dir))
+	testFile := filepath.Join(dir, "test-oal-1")
+
+	if err := waitForOpenProbeEvent(test, func() error {
+		fd, err := openTestFile(test, testFile, syscall.O_CREAT)
+		if err != nil {
+			return err
+		}
+		return syscall.Close(fd)
+	}, testFile); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// TestFilterOpenAncestorBindMountApprover checks that the folders of the path of a file are
+// read across a bind mount: below it, the dentries are the ones of the source of the mount.
+func TestFilterOpenAncestorBindMountApprover(t *testing.T) {
+	SkipIfNotAvailable(t)
+
+	rule := &rules.RuleDefinition{
+		ID:         "test_rule",
+		Expression: `open.file.path =~ "{{.Root}}/test-oab/mnt/**"`,
+	}
+
+	test, err := newTestModule(t, nil, []*rules.RuleDefinition{rule}, withDynamicOpts(dynamicTestOpts{disableBundledRules: true}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer test.CloseTest()
+
+	source, _, err := test.Path("test-oab-source/sub")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(source, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	defer os.RemoveAll(filepath.Dir(source))
+
+	mountPoint, _, err := test.Path("test-oab/mnt")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(mountPoint, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	defer os.RemoveAll(filepath.Dir(mountPoint))
+
+	if err := unix.Mount(filepath.Dir(source), mountPoint, "", unix.MS_BIND, ""); err != nil {
+		t.Fatal(err)
+	}
+	defer unix.Unmount(mountPoint, unix.MNT_DETACH)
+
+	testFile := filepath.Join(mountPoint, "sub", "test-oab-1")
+	open := func() error {
+		fd, err := openTestFile(test, testFile, syscall.O_CREAT)
+		if err != nil {
+			return err
+		}
+		return syscall.Close(fd)
+	}
+
+	if err := waitForOpenProbeEvent(test, open, testFile); err != nil {
+		t.Fatal(err)
+	}
+
+	err = retry(t, func() error {
+		test.eventMonitor.SendStats()
+		defer test.statsdClient.Flush()
+		if count := test.statsdClient.Get(metrics.MetricEventApproved + ":approver_type:" + kfilters.AncestorApproverType); count == 0 {
+			return fmt.Errorf("expected metrics not found: %+v", test.statsdClient.GetByPrefix(metrics.MetricEventApproved))
+		}
+		return nil
+	}, backoff.WithBackOff(backoff.NewConstantBackOff(1*time.Second)), backoff.WithMaxTries(5))
+	assert.NoError(t, err)
 }
 
 // TestFilterLinkParentBasename checks that the links into the directory of a link rule are
@@ -1035,10 +1201,11 @@ func TestFilterOpenSampleRefreshWorkloadProfile(t *testing.T) {
 
 func testFilterOpenParentDiscarder(t *testing.T, parents ...string) {
 	// We need to write a rule with no approver on the file path, and that won't match the real opened file (so that
-	// a discarder is created).
+	// a discarder is created). The prefix of the folder is too short for an ancestor approver: the open is approved
+	// on a folder of the root of the test.
 	rule := &rules.RuleDefinition{
 		ID:         "test_rule",
-		Expression: `open.file.path =~ "{{.Root}}/no-parent-*/*-no-approver-*" && open.flags & (O_CREAT | O_SYNC) > 0`,
+		Expression: `open.file.path =~ "{{.Root}}/no*/*-no-approver-*" && open.flags & (O_CREAT | O_SYNC) > 0`,
 	}
 
 	test, err := newTestModule(t, nil, []*rules.RuleDefinition{rule})
@@ -1903,10 +2070,11 @@ func TestFilterDiscarderRetention(t *testing.T) {
 	SkipIfNotAvailable(t)
 
 	// We need to write a rule with no approver on the file path, and that won't match the real opened file (so that
-	// a discarder is created).
+	// a discarder is created). The prefix of the folder is too short for an ancestor approver: the open is approved
+	// on a folder of the root of the test.
 	rule := &rules.RuleDefinition{
 		ID:         "test_rule",
-		Expression: `open.file.path =~ "{{.Root}}/parent*/*-no-approver-*" && open.flags & (O_CREAT | O_SYNC) > 0`,
+		Expression: `open.file.path =~ "{{.Root}}/pa*/*-no-approver-*" && open.flags & (O_CREAT | O_SYNC) > 0`,
 	}
 
 	testDrive, err := newTestDrive(t, "xfs", nil, "")
