@@ -184,7 +184,6 @@
   "pkg/util/http/client_test.go": 2,
   "pkg/util/http/helpers_test.go": 1,
   "pkg/util/kubernetes/apiserver/resourcetypes_test.go": 1,
-  "pkg/util/kubernetes/kubelet/deviceplugin_test.go": 1,
   "pkg/util/kubernetes/kubelet/kubelet_test.go": 1,
   "pkg/util/log/log_limit_test.go": 1,
   "pkg/util/log/slog/handlers/async_test.go": 2,
