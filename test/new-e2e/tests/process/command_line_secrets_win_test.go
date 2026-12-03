@@ -7,6 +7,7 @@ package process
 
 import (
 	"crypto/rand"
+	_ "embed"
 	"encoding/json"
 	"fmt"
 	"strings"
@@ -23,6 +24,9 @@ import (
 	"github.com/DataDog/datadog-agent/test/e2e-framework/testing/environments"
 	awshost "github.com/DataDog/datadog-agent/test/e2e-framework/testing/provisioners/aws/host"
 )
+
+//go:embed fixtures/stop_process_tree.ps1
+var stopProcessTreeScript string
 
 // Keep this regression independent of the Defender, Chocolatey, and DiskSpd
 // setup used by windowsTestSuite: it needs only the Agent and fakeintake.
@@ -70,7 +74,7 @@ func (s *windowsCommandLineSecretsSuite) TestCommandLineSecretsNotLogged() {
 	require.Positive(t, created.ProcessID)
 	pid := created.ProcessID
 	t.Cleanup(func() {
-		_, err := host.Execute(fmt.Sprintf(`taskkill /PID %d /T /F`, pid))
+		_, err := host.Execute(fmt.Sprintf(`& { %s } -RootProcessId %d`, stopProcessTreeScript, pid))
 		assert.NoError(t, err)
 	})
 	observed := host.MustExecute(fmt.Sprintf(`(Get-CimInstance Win32_Process -Filter 'ProcessId=%d').CommandLine`, pid))
