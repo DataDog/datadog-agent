@@ -133,6 +133,10 @@ func TestCurDir(t *testing.T) {
 		return
 	}
 
+	cwd, err := os.Getwd()
+	require.NoError(t, err)
+	require.Equal(t, filepath.Join(rootDir(cwd), pkgRel), got)
+
 	_, err = os.Stat(filepath.Join(got, "testutil.go"))
 	require.NoError(t, err)
 }
