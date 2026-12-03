@@ -1747,30 +1747,36 @@ func TestImageSBOMWaitsForUsage(t *testing.T) {
 	})
 
 	t.Run("an SBOM goes out at once while usage cannot come", func(t *testing.T) {
-		p, store, sent := newImageGraceProcessor(t)
-		p.usageStream.Unserved()
-		runGraceImage(store)
+		ensureBubbleGlobals(t)
+		synctest.Test(t, func(t *testing.T) {
+			p, store, sent := newImageGraceProcessor(t)
+			p.usageStream.Unserved()
+			runGraceImage(store)
 
-		notify(p, store, set(graceImage(t, workloadmeta.Success, debPackage())))
-		entity := receiveSBOM(t, sent)
-		assert.True(t, entity.GetInUse())
-		assert.False(t, sbom.IsEnriched(entity.GetCyclonedx()))
+			notify(p, store, set(graceImage(t, workloadmeta.Success, debPackage())))
+			entity := receiveSBOM(t, sent)
+			assert.True(t, entity.GetInUse())
+			assert.False(t, sbom.IsEnriched(entity.GetCyclonedx()))
+		})
 	})
 
 	t.Run("a waiting SBOM goes out once usage cannot come", func(t *testing.T) {
-		p, store, sent := newImageGraceProcessor(t)
-		runGraceImage(store)
+		ensureBubbleGlobals(t)
+		synctest.Test(t, func(t *testing.T) {
+			p, store, sent := newImageGraceProcessor(t)
+			runGraceImage(store)
 
-		notify(p, store, set(graceImage(t, workloadmeta.Success, debPackage())))
-		assertNoSBOM(t, sent)
+			notify(p, store, set(graceImage(t, workloadmeta.Success, debPackage())))
+			assertNoSBOM(t, sent)
 
-		// The stream has failed to open for the whole grace period.
-		now := time.Now()
-		p.usageStream.OpenFailed(now.Add(-usageGracePeriod))
-		p.releaseExpiredHolds(now)
-		entity := receiveSBOM(t, sent)
-		assert.True(t, entity.GetInUse())
-		assert.False(t, sbom.IsEnriched(entity.GetCyclonedx()))
+			// The stream has failed to open for the whole grace period.
+			now := time.Now()
+			p.usageStream.OpenFailed(now.Add(-usageGracePeriod))
+			p.releaseExpiredHolds(now)
+			entity := receiveSBOM(t, sent)
+			assert.True(t, entity.GetInUse())
+			assert.False(t, sbom.IsEnriched(entity.GetCyclonedx()))
+		})
 	})
 
 	for _, tt := range []struct {
