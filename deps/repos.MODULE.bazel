@@ -404,18 +404,6 @@ http_archive(
     ],
 )
 
-http_archive(
-    name = "systemd",
-    files = {
-        "BUILD.bazel": "//deps:systemd/systemd.BUILD.bazel",
-    },
-    sha256 = "acbd86d42ebc2b443722cb469ad215a140f504689c7a9133ecf91b235275a491",
-    strip_prefix = "systemd-253",
-    urls = [
-        "https://github.com/systemd/systemd/archive/refs/tags/v253.tar.gz",
-    ],
-)
-
 # Static glibc (and libgcc_eh) for -static Linux links: hermetic-llvm ships shared-object glibc stubs only.
 # Same tarballs as the crosstool-NG GCC toolchains: glibc 2.17 on x86_64, 2.23 on aarch64.
 http_archive(
