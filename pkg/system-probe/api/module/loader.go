@@ -221,6 +221,8 @@ func (l *loader) createWhenHostnameResolves(factory *Factory, cfg *sysconfigtype
 		l.Unlock()
 
 		log.Infof("module %s started once the hostname resolved", factory.Name)
+		// Register's postRegister already ran: free what this module loaded (e.g. BTF) again.
+		postLateRegister(factory)
 		go updateModuleStats(factory.Name, module)
 		return
 	}

@@ -55,6 +55,7 @@ dd_agent_go_test(
     name = "module_test",
     srcs = [
         "loader_hostname_test.go",
+        "loader_late_btf_test.go",
         "router_test.go",
     ],
     embed = [":module"],

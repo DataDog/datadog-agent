@@ -84,6 +84,16 @@ func TestCMDServerUnixSocket(t *testing.T) {
 		assert.Equal(t, http.StatusNotFound, resp.StatusCode)
 	})
 
+	t.Run("tcp handshake error is logged without racing the socket server", func(t *testing.T) {
+		// A failed TLS handshake makes the TCP server read srv.ErrorLog; with -race this
+		// catches a second listener setup writing it concurrently.
+		conn, err := net.Dial("tcp", deps.API.CMDServerAddress().String())
+		require.NoError(t, err)
+		_, _ = conn.Write([]byte("not a TLS client hello\r\n\r\n"))
+		_, _ = io.ReadAll(conn)
+		conn.Close()
+	})
+
 	t.Run("tcp listener still serves", func(t *testing.T) {
 		require.NotNil(t, deps.API.CMDServerAddress())
 		assert.Equal(t, "tcp", deps.API.CMDServerAddress().Network())
