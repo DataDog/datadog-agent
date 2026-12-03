@@ -542,3 +542,24 @@ func TestPlanServiceLeafFixedWhenSnapshotHoldsService(t *testing.T) {
 		assert.Equal(t, c.match, rs.match(o, "") != nil, "%+v", c)
 	}
 }
+
+func TestEvalTableMatchesTree(t *testing.T) {
+	rng := rand.New(rand.NewPCG(7, 8))
+	scopes := []string{
+		"k0:v OR k1:v OR k2:v OR k3:v OR k4:v OR k5:v OR k6:v OR k7:v OR k8:v OR k9:v",
+		"(k0:v AND NOT k1:v) OR (k2:v AND (k3:v OR NOT k4:v)) OR (k5:v AND k6:v AND NOT (k7:v OR k8:v)) OR k9:v",
+	}
+	for range 500 {
+		scopes = append(scopes, randomScope(rng, 3))
+	}
+	for _, s := range scopes {
+		x, err := compileExpr([]string{s})
+		if err != nil {
+			continue
+		}
+		require.NotNil(t, x.table, s)
+		for m := range uint16(1) << len(x.leaves) {
+			require.Equal(t, x.root.eval(m), x.eval(m), "%s, mask %b", s, m)
+		}
+	}
+}

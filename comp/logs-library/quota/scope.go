@@ -410,6 +410,8 @@ type expr struct {
 	leaves []string
 	// required has bit i set if the expression cannot hold without leaves[i].
 	required uint16
+	// table has bit m set if the expression holds when present == m, or is nil past maxTerms leaves.
+	table []uint64
 }
 
 func compileExpr(elements []string) (*expr, error) {
@@ -460,6 +462,14 @@ func newExpr(root *scopeNode) *expr {
 		}
 	}
 	walk(root)
+	if len(x.leaves) <= maxTerms {
+		x.table = make([]uint64, (1<<len(x.leaves)+63)/64)
+		for m := range 1 << len(x.leaves) {
+			if root.eval(uint16(m)) {
+				x.table[m/64] |= 1 << (m % 64)
+			}
+		}
+	}
 	switch root.op {
 	case opLeaf:
 		x.required = 1 << root.leaf
@@ -495,7 +505,10 @@ func (x *expr) positiveLeaves() []string {
 
 // eval reports whether the expression holds when bit i of present is set iff leaves[i] is present.
 func (x *expr) eval(present uint16) bool {
-	return x.root.eval(present)
+	if x.table == nil {
+		return x.root.eval(present)
+	}
+	return x.table[present/64]>>(present%64)&1 != 0
 }
 
 func (n *scopeNode) eval(present uint16) bool {
