@@ -47,6 +47,9 @@ func (storage *ActivityDumpRemoteStorageForwarder) Persist(request config.Storag
 // PersistWithDumpTags forwards the dump using the tags captured during encoding.
 func (storage *ActivityDumpRemoteStorageForwarder) PersistWithDumpTags(request config.StorageRequest, p *profile.Profile, raw *bytes.Buffer, dumpTags []string) error {
 	selector := p.GetWorkloadSelector()
+	if selector == nil {
+		return ErrUnresolvedWorkloadSelector
+	}
 	tags := strings.Join(dumpTags, ",")
 
 	p.Lock()

@@ -660,6 +660,8 @@ func (p *Profile) GetWorkloadSelector() *cgroupModel.WorkloadSelector {
 		if err != nil {
 			return nil
 		}
+	} else {
+		return nil
 	}
 
 	p.selector = selector
