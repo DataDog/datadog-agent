@@ -10,7 +10,8 @@ fixes:
   - |
     Fix privileged logs rejecting valid UTF-8 log files with ``not a text file``
     when the first 128 bytes of the file end partway through a multi-byte
-    character, which was common with Japanese and other CJK text. A character
-    cut off at byte 128 is now ignored when the file continues past it. Files
-    with invalid UTF-8 in their first 128 bytes are still rejected, as are
-    files of 128 bytes or less that end partway through a character.
+    character, which was common with Japanese and other CJK text. The
+    character that crosses byte 128 is now read in full and accepted when it
+    is valid. Files with invalid UTF-8 in their first 128 bytes or in that
+    character are still rejected, as are files that end partway through a
+    character.

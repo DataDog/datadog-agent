@@ -57,12 +57,14 @@ const textSampleSize = 128
 //
 // When the file is longer than the sample, the sample can end partway through
 // a multi-byte character (common with CJK text, where most characters are 3
-// bytes).  Such a trailing partial character is ignored; invalid bytes anywhere
-// else still make the file count as binary.  When the whole file fits in the
-// sample, it is validated as is: its last bytes really are the end of the file.
+// bytes).  The character that crosses the end of the sample is then read in
+// full and must be valid; invalid bytes anywhere else still make the file count
+// as binary.  When the whole file fits in the sample, it is validated as is:
+// its last bytes really are the end of the file.
 func isTextFile(file *os.File) bool {
-	// Read one byte past the sample to tell whether the file continues after it.
-	buf := make([]byte, textSampleSize+1)
+	// Read enough bytes past the sample to complete a character that crosses
+	// its end.
+	buf := make([]byte, textSampleSize+utf8.UTFMax-1)
 	// ReadAt ensures that the file offset is not modified.
 	n, err := file.ReadAt(buf, 0)
 	if err != nil && err != io.EOF {
@@ -71,7 +73,18 @@ func isTextFile(file *os.File) bool {
 	if n <= textSampleSize {
 		return utf8.Valid(buf[:n])
 	}
-	return utf8.Valid(trimIncompleteRune(buf[:textSampleSize]))
+
+	sample := trimIncompleteRune(buf[:textSampleSize])
+	if len(sample) < textSampleSize {
+		// A character starts in the sample and ends after it: it must
+		// decode as one complete, valid character from the bytes read.
+		// DecodeRune reports both an invalid sequence and one cut off by the
+		// end of the file as (RuneError, 1).
+		if r, size := utf8.DecodeRune(buf[len(sample):n]); r == utf8.RuneError && size == 1 {
+			return false
+		}
+	}
+	return utf8.Valid(sample)
 }
 
 // trimIncompleteRune drops a trailing incomplete UTF-8 sequence from b, if any.

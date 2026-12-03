@@ -57,6 +57,14 @@ func TestIsTextFile(t *testing.T) {
 		{"stray continuation byte as last sample byte", padTo(textSampleSize-1, "\x80 more text"), false},
 		{"lead byte followed by ASCII at sample end", padTo(textSampleSize-2, "\xe3a more text"), false},
 		{"overlong lead byte at sample end", padTo(textSampleSize-2, "\xf0\x80 more text"), false},
+		// The character crossing the sample end must be valid past it too.
+		{"2-byte lead at sample end, ASCII after it", padTo(textSampleSize-1, "\xc3A more text"), false},
+		{"3-byte lead at sample end, ASCII after it", padTo(textSampleSize-1, "\xe3A more text"), false},
+		{"3-byte rune cut at sample end, ASCII as its last byte", padTo(textSampleSize-2, "\xe3\x81A more text"), false},
+		{"4-byte rune cut at sample end, bad continuation after it", padTo(textSampleSize-1, "\xf0\x9f\x98A more text"), false},
+		{"file ending one byte past the sample, mid 3-byte character", padTo(textSampleSize-1, "\xe3\x81"), false},
+		{"file ending two bytes past the sample, mid 4-byte character", padTo(textSampleSize-1, "\xf0\x9f\x98"), false},
+		{"file ending right after a character crossing the sample end", padTo(textSampleSize-1, "あ"), true},
 		{"binary", binary, false},
 
 		// Files shorter than the sample.
