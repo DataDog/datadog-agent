@@ -64,6 +64,10 @@ func (e *Environment) DatadogDevRegistry() string {
 	return "registry.datadoghq.com"
 }
 
+func (e *Environment) PullThroughCacheRegistry() string {
+	return ""
+}
+
 func (e *Environment) InternalRegistryImageTagExists(_, _ string) (bool, error) {
 	return true, nil
 }

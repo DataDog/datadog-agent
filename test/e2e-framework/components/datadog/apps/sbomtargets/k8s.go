@@ -148,8 +148,8 @@ func K8sAppDefinition(e config.Env, kubeProvider *kubernetes.Provider, opts ...p
 // the ubi images on registry.access.redhat.com) are left unchanged, as are runs
 // with no configured registry (local, where the mirror is not reachable).
 func mirroredImage(e config.Env, image string) string {
-	reg := strings.SplitN(e.ImagePullRegistry(), ",", 2)[0]
-	if !strings.Contains(reg, ".dkr.ecr.") {
+	reg := e.PullThroughCacheRegistry()
+	if reg == "" {
 		return image
 	}
 	// A component before the first "/" that contains "." or ":" is a registry

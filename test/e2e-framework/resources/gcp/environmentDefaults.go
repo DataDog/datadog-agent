@@ -28,8 +28,9 @@ type ddInfra struct {
 	defaultGKENodeCount     int
 	defaultNetworkName      string
 	defaultSubnetName       string
-	defaultInternalRegistry string
-	defaultVMServiceAccount string
+	defaultInternalRegistry         string
+	defaultPullThroughCacheRegistry string
+	defaultVMServiceAccount         string
 	gke                     ddInfraGKE
 	openshift               ddInfraOpenShift
 }
