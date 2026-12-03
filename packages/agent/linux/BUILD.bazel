@@ -74,6 +74,8 @@ pkg_filegroup(
     srcs = [
         ":everything_checked",
         ":license_files",
+        "//packages:third_party_license_texts",
+        "//packages/install_dir:install_root",
     ],
     package_variables = ":variables",
     prefix = "$(install_dir)",
@@ -201,7 +203,6 @@ pkg_mkdirs(
     name = "dirs",
     attributes = pkg_attributes(mode = "755"),
     dirs = [
-        "opt/datadog-packages",
         "opt/datadog-packages/datadog-agent",
         "opt/datadog-packages/run",
         "opt/datadog-packages/run/datadog-agent",
