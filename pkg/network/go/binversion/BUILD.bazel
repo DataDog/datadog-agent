@@ -16,4 +16,9 @@ dd_agent_go_test(
     name = "binversion_test",
     srcs = ["buildinfo_test.go"],
     embed = [":binversion"],
+    deps = [
+        "//pkg/util/safeelf",
+        "@com_github_stretchr_testify//assert",
+        "@com_github_stretchr_testify//require",
+    ],
 )
