@@ -17,6 +17,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/DataDog/datadog-agent/comp/api/api/apiimpl/observability"
+	telemetry "github.com/DataDog/datadog-agent/comp/core/telemetry/def"
+	mocktelemetry "github.com/DataDog/datadog-agent/comp/core/telemetry/mock"
+	"github.com/DataDog/datadog-agent/pkg/util/fxutil"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -28,21 +32,27 @@ func Test_guiHTTPFlow(t *testing.T) {
 		address:      "localhost:5002",
 	}
 
+	registry := fxutil.Test[telemetry.Mock](t, mocktelemetry.Module())
+	recorder := observability.NewTelemetryMiddlewareFactory(registry, func(*http.Request) string { return "token" })
 	publicRouter := http.NewServeMux()
-	publicRouter.HandleFunc("GET /{$}", func(w http.ResponseWriter, _ *http.Request) {
+	publicRouter.Handle("GET /{$}", observability.WithRouteTemplate("/", http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusOK)
-	})
-	publicRouter.HandleFunc("GET /auth", g.getAccessToken)
+	})))
+	observability.WrapWithRouteTemplate(publicRouter, "GET", "/auth", http.HandlerFunc(g.getAccessToken))
+	publicRouter.Handle("/view/", observability.WithRouteTemplate("/view/", http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) })))
 
 	agentMux := http.NewServeMux()
-	agentMux.HandleFunc("POST /ping", func(w http.ResponseWriter, _ *http.Request) {
+	observability.WrapWithRouteTemplate(agentMux, "POST", "/ping", http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		ping(w, time.Now().Unix())
-	})
+	}))
+	checkMux := http.NewServeMux()
+	observability.WrapWithRouteTemplate(checkMux, "POST", "/getConfig/{fileName}", http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) }))
+	observability.WrapWithRouteTemplate(checkMux, "POST", "/getConfig/{checkFolder}/{fileName}", http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) }))
 	securedMux := http.NewServeMux()
-	securedMux.Handle("/agent/", http.StripPrefix("/agent", agentMux))
-	publicRouter.Handle("/", g.authMiddleware(securedMux))
-
-	server := httptest.NewServer(publicRouter)
+	securedMux.Handle("/agent/", observability.MountWithPrefix("/agent", agentMux))
+	securedMux.Handle("/checks/", observability.MountWithPrefix("/checks", checkMux))
+	publicRouter.Handle("/", observability.WithRouteTemplate("unknown", g.authMiddleware(securedMux)))
+	server := httptest.NewServer(recorder.Middleware("GUI")(publicRouter))
 	defer server.Close()
 	jar, err := cookiejar.New(nil)
 	require.NoError(t, err)
@@ -109,6 +119,69 @@ func Test_guiHTTPFlow(t *testing.T) {
 		require.NoError(t, err)
 		assert.Equal(t, "invalid origin\n", string(body))
 	})
+
+	// Like CMD and IPC, requests rejected before reaching a matched handler
+	// have an unknown path, never a user-provided filename.
+	resp, err := http.Post(server.URL+"/checks/getConfig/private.yaml", "", nil)
+	require.NoError(t, err)
+	resp.Body.Close()
+	assert.Equal(t, http.StatusUnauthorized, resp.StatusCode)
+
+	metrics, err := registry.GetHistogramMetric(observability.MetricSubsystem, observability.MetricName)
+	require.NoError(t, err)
+	foundRejected := false
+	for _, metric := range metrics {
+		if metric.Tags()["path"] == "unknown" && metric.Tags()["status_code"] == "401" && metric.Tags()["method"] == "POST" {
+			foundRejected = true
+		}
+		assert.NotEqual(t, "/checks/getConfig/private.yaml", metric.Tags()["path"])
+	}
+	assert.True(t, foundRejected, "requests rejected by auth should use the unknown path label")
+
+	// A single observation per request, including rejected and unmatched traffic.
+	count := func() uint64 {
+		families, err := registry.GetRegistry().Gather()
+		require.NoError(t, err)
+		var total uint64
+		for _, family := range families {
+			if family.GetName() == "api_server__request_duration_seconds" {
+				for _, metric := range family.GetMetric() {
+					total += metric.GetHistogram().GetSampleCount()
+				}
+			}
+		}
+		return total
+	}
+	for _, tc := range []struct {
+		method, path, template string
+		status                 int
+	}{
+		{"GET", "/", "/", 200},
+		{"GET", "/view/private.js", "/view/", 200},
+		{"POST", "/checks/getConfig/secret.yaml", "/checks/getConfig/{fileName}", 200},
+		{"POST", "/checks/getConfig/example.d/other.yaml", "/checks/getConfig/{checkFolder}/{fileName}", 200},
+		{"GET", "/no-such-route", "unknown", 404},
+	} {
+		before := count()
+		req, err := http.NewRequest(tc.method, server.URL+tc.path, nil)
+		require.NoError(t, err)
+		resp, err := client.Do(req)
+		require.NoError(t, err)
+		resp.Body.Close()
+		assert.Equal(t, before+1, count(), "one observation per request")
+		metrics, err := registry.GetHistogramMetric(observability.MetricSubsystem, observability.MetricName)
+		require.NoError(t, err)
+		found := false
+		for _, metric := range metrics {
+			tags := metric.Tags()
+			if tags["path"] == tc.template && tags["method"] == tc.method && tags["status_code"] == strconv.Itoa(tc.status) {
+				found = true
+				assert.Equal(t, "GUI", tags["servername"])
+				assert.Equal(t, "token", tags["auth"])
+			}
+		}
+		assert.True(t, found, "%s %s", tc.method, tc.path)
+	}
 }
 
 func Test_getAccessToken_intentTokenExpiry(t *testing.T) {
