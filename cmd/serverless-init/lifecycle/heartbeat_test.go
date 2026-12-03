@@ -94,9 +94,11 @@ func TestHeartbeat_EmitsImmediatelyOnStart(t *testing.T) {
 		hb.Start()
 		defer hb.Stop()
 
-		require.Eventually(t, func() bool {
-			return countOfMetric(emitter, activeInstancesMetricName) >= 1
-		}, 500*time.Millisecond, time.Millisecond, "must emit once immediately, without waiting for the ticker")
+		// Wait for the heartbeat goroutine to go quiet: it emits once before
+		// blocking on its ticker, so quiescence proves the immediate emission.
+		synctest.Wait()
+		assert.Equal(t, 1, countOfMetric(emitter, activeInstancesMetricName),
+			"must emit once immediately, without waiting for the ticker")
 	})
 }
 
@@ -105,16 +107,21 @@ func TestHeartbeat_EmitsImmediatelyOnStart(t *testing.T) {
 func TestHeartbeat_EmitsAtInterval(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		const interval = 20 * time.Millisecond
+		const ticks = 2
 		hb, emitter := newTestHeartbeat(interval)
 		hb.Start()
 		defer hb.Stop()
 
-		// Wait long enough for at least 3 ticks. Allow generous slack so a slow
-		// CI runner doesn't flake.
-		require.Eventually(t, func() bool {
-			return countOfMetric(emitter, activeInstancesMetricName) >= 3
-		}, 2*time.Second, 5*time.Millisecond, "expected at least 3 heartbeat emissions")
+		// The first emission is immediate; each virtual interval then produces
+		// exactly one more.
+		synctest.Wait()
+		for range ticks {
+			time.Sleep(interval) // advance virtual time to the next tick
+			synctest.Wait()
+		}
 
+		assert.Equal(t, 1+ticks, countOfMetric(emitter, activeInstancesMetricName),
+			"expected one immediate emission plus one per tick")
 		for _, name := range emitter.getEmitted() {
 			assert.Equal(t, activeInstancesMetricName, name,
 				"unexpected metric name from heartbeat goroutine: %s", name)
