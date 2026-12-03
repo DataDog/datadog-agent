@@ -66,7 +66,7 @@
         - deps/openssl.BUILD.bazel
         - deps/openssl/**/*
         - deps/pcre2.BUILD.bazel
-        - deps/popt.BUILD.bazel
+        - deps/popt/**/*
         - deps/repos.MODULE.bazel
         - deps/rpm/**/*
         - deps/sqlite3.BUILD.bazel
