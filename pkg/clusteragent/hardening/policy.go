@@ -18,6 +18,7 @@ import (
 	"fmt"
 	"regexp"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/distribution/reference"
@@ -85,9 +86,16 @@ type Policy struct {
 	// MinExceptionsGeneration is the oldest exceptions generation the leader
 	// may start rollouts with.
 	MinExceptionsGeneration int64 `json:"min_exceptions_generation"`
+	// Requires names the features a Cluster Agent must know to act on the
+	// policy. One that does not know them all refuses the policy: its leader
+	// marks no new Deployment, but keeps watching, reverting and unmarking
+	// those it marked, and its webhook keeps hardening their pods.
+	Requires []string `json:"requires,omitempty"`
 
 	// cluster is this cluster's entry in Clusters, nil when it is not listed.
 	cluster *Cluster
+	// refused is why this Cluster Agent refuses the policy, or nil.
+	refused error
 }
 
 // Listed reports whether the policy covers this cluster.
@@ -140,14 +148,17 @@ func (m *Matcher) matches(namespace, name, container, image string) bool {
 
 // Stop is an emergency stop: the leader removes the policy from what it
 // matches at once, without pacing. No cluster means every cluster, and an
-// empty matcher means every container.
+// empty matcher means every container. An unreadable stop matches nothing,
+// because a field this Cluster Agent cannot read might narrow its scope.
 type Stop struct {
 	Matcher
 	Clusters []string `json:"clusters,omitempty"`
+
+	unknownFields bool
 }
 
 func (s *Stop) matches(clusterID, namespace, name, container, image string) bool {
-	if len(s.Clusters) > 0 && !slices.Contains(s.Clusters, clusterID) {
+	if s.unknownFields || (len(s.Clusters) > 0 && !slices.Contains(s.Clusters, clusterID)) {
 		return false
 	}
 	return s.Matcher.empty() || s.Matcher.matches(namespace, name, container, image)
@@ -162,13 +173,65 @@ type Exceptions struct {
 	Shards     int     `json:"shards"`
 	Matcher
 	EmergencyStops []Stop `json:"emergency_stops,omitempty"`
+	// Requires is as for a Policy. The leader marks no new Deployment with a
+	// refused generation, but still removes the policy from what its
+	// exceptions match, as far as this Cluster Agent can read them, and from
+	// what the stops it can read in full match.
+	Requires []string `json:"requires,omitempty"`
+
+	// refused is why this Cluster Agent refuses the shard, or nil.
+	refused error
+}
+
+// knownFeatures are the features a config's requires may name for this
+// Cluster Agent to act on it. cws-api requires a feature only for new fields
+// that change what gets hardened: add it here with the code that reads them.
+var knownFeatures = []string{}
+
+var featureNamePattern = regexp.MustCompile(`^[a-z][a-z0-9_]*$`)
+
+func validateRequires(requires []string) error {
+	seen := make(map[string]struct{}, len(requires))
+	for _, feature := range requires {
+		if !featureNamePattern.MatchString(feature) {
+			return fmt.Errorf("invalid feature name %q in requires", feature)
+		}
+		if _, duplicate := seen[feature]; duplicate {
+			return fmt.Errorf("duplicate feature %q in requires", feature)
+		}
+		seen[feature] = struct{}{}
+	}
+	return nil
+}
+
+// unknownFeatures returns the features of requires this Cluster Agent does not know.
+func unknownFeatures(requires []string) []string {
+	return slices.DeleteFunc(slices.Clone(requires), func(f string) bool { return slices.Contains(knownFeatures, f) })
+}
+
+// refuse returns why this Cluster Agent refuses a config that requires the
+// unknown features, or nil.
+func refuse(unknown []string) error {
+	if len(unknown) == 0 {
+		return nil
+	}
+	return fmt.Errorf("refused: requires features this Cluster Agent does not know (%s)", strings.Join(unknown, ", "))
+}
+
+// explainInvalid adds to why a config is invalid the unknown features it
+// requires, which likely explain it.
+func explainInvalid(err error, unknown []string) error {
+	if len(unknown) == 0 {
+		return err
+	}
+	return fmt.Errorf("%w; it also requires features this Cluster Agent does not know (%s)", err, strings.Join(unknown, ", "))
 }
 
 var policyIDPattern = regexp.MustCompile(`^[A-Za-z0-9._-]{1,128}$`)
 
-// parseConfig decodes one policy or exceptions config. Unknown fields are
-// rejected so that a payload this version does not understand is never
-// half-applied.
+// parseConfig decodes one policy or exceptions config. It ignores the fields
+// it does not know: cws-api gates those that change what gets hardened on a
+// feature in requires.
 func parseConfig(raw []byte, clusterID string) (*Policy, *Exceptions, error) {
 	var head struct {
 		Type string `json:"type"`
@@ -187,50 +250,72 @@ func parseConfig(raw []byte, clusterID string) (*Policy, *Exceptions, error) {
 	return nil, nil, fmt.Errorf("unknown config type %q", head.Type)
 }
 
-func decodeStrict(raw []byte, v any) error {
-	dec := json.NewDecoder(bytes.NewReader(raw))
-	dec.DisallowUnknownFields()
-	return dec.Decode(v)
-}
-
 func parsePolicy(raw []byte, clusterID string) (*Policy, error) {
 	var p Policy
-	if err := decodeStrict(raw, &p); err != nil {
+	if err := json.Unmarshal(raw, &p); err != nil {
 		return nil, fmt.Errorf("invalid policy: %w", err)
 	}
-	if !policyIDPattern.MatchString(p.ID) {
-		return nil, fmt.Errorf("invalid policy id %q", p.ID)
+	if err := validateRequires(p.Requires); err != nil {
+		return nil, err
 	}
-	if !p.Control.valid() {
-		return nil, fmt.Errorf("policy %s: unknown control %q", p.ID, p.Control)
+	unknown := unknownFeatures(p.Requires)
+	if err := p.validate(); err != nil {
+		return nil, explainInvalid(err, unknown)
 	}
-	if p.State != StateEnforce && p.State != StateStopped {
-		return nil, fmt.Errorf("policy %s: unknown state %q", p.ID, p.State)
-	}
-	if l := p.Limits; l.FirstBatch < 1 || l.HourlyCap < l.FirstBatch || l.PauseThreshold < 1 {
-		return nil, fmt.Errorf("policy %s: invalid limits %+v", p.ID, l)
-	}
-	for i, c := range p.Clusters {
-		if c.ID == "" || c.AddedAt.IsZero() {
-			return nil, fmt.Errorf("policy %s: a cluster has no id or added_at", p.ID)
-		}
-		if c.ID == clusterID {
+	for i := range p.Clusters {
+		if p.Clusters[i].ID == clusterID {
 			p.cluster = &p.Clusters[i]
 		}
 	}
+	p.refused = refuse(unknown)
 	return &p, nil
+}
+
+func (p *Policy) validate() error {
+	if !policyIDPattern.MatchString(p.ID) {
+		return fmt.Errorf("invalid policy id %q", p.ID)
+	}
+	if !p.Control.valid() {
+		return fmt.Errorf("policy %s: unknown control %q", p.ID, p.Control)
+	}
+	if p.State != StateEnforce && p.State != StateStopped {
+		return fmt.Errorf("policy %s: unknown state %q", p.ID, p.State)
+	}
+	if l := p.Limits; l.FirstBatch < 1 || l.HourlyCap < l.FirstBatch || l.PauseThreshold < 1 {
+		return fmt.Errorf("policy %s: invalid limits %+v", p.ID, l)
+	}
+	for _, c := range p.Clusters {
+		if c.ID == "" || c.AddedAt.IsZero() {
+			return fmt.Errorf("policy %s: a cluster has no id or added_at", p.ID)
+		}
+	}
+	return nil
 }
 
 func parseExceptions(raw []byte) (*Exceptions, error) {
 	var e Exceptions
-	if err := decodeStrict(raw, &e); err != nil {
+	if err := json.Unmarshal(raw, &e); err != nil {
 		return nil, fmt.Errorf("invalid exceptions: %w", err)
 	}
+	if err := validateRequires(e.Requires); err != nil {
+		return nil, err
+	}
+	unknown := unknownFeatures(e.Requires)
+	if err := e.validate(); err != nil {
+		return nil, explainInvalid(err, unknown)
+	}
+	e.refused = refuse(unknown)
+	flagUnknownStopFields(raw, &e)
+	return &e, nil
+}
+
+// validate checks e's fields, and normalizes its image repositories.
+func (e *Exceptions) validate() error {
 	if !e.Control.valid() {
-		return nil, fmt.Errorf("exceptions: unknown control %q", e.Control)
+		return fmt.Errorf("exceptions: unknown control %q", e.Control)
 	}
 	if e.Generation < 1 || e.Shards < 1 || e.Shard < 0 || e.Shard >= e.Shards {
-		return nil, fmt.Errorf("exceptions for %s: invalid generation %d or shard %d of %d", e.Control, e.Generation, e.Shard, e.Shards)
+		return fmt.Errorf("exceptions for %s: invalid generation %d or shard %d of %d", e.Control, e.Generation, e.Shard, e.Shards)
 	}
 	matchers := []*Matcher{&e.Matcher}
 	for i := range e.EmergencyStops {
@@ -238,10 +323,40 @@ func parseExceptions(raw []byte) (*Exceptions, error) {
 	}
 	for _, m := range matchers {
 		if err := normalizeMatcher(m); err != nil {
-			return nil, fmt.Errorf("exceptions for %s: %w", e.Control, err)
+			return fmt.Errorf("exceptions for %s: %w", e.Control, err)
 		}
 	}
-	return &e, nil
+	return nil
+}
+
+// flagUnknownStopFields sets unknownFields on the stops of e, decoded from
+// raw, that this Cluster Agent cannot read as stop objects in full.
+func flagUnknownStopFields(raw []byte, e *Exceptions) {
+	var shard struct {
+		EmergencyStops []json.RawMessage `json:"emergency_stops"`
+	}
+	// raw already decoded into e, so this cannot fail.
+	_ = json.Unmarshal(raw, &shard)
+	for i, stop := range shard.EmergencyStops {
+		dec := json.NewDecoder(bytes.NewReader(stop))
+		dec.DisallowUnknownFields()
+		e.EmergencyStops[i].unknownFields = dec.Decode(&Stop{}) != nil || stopContainsNull(stop)
+	}
+}
+
+func stopContainsNull(raw json.RawMessage) bool {
+	// Go decodes null as an absent selector or a zero-value stop, which
+	// could turn a malformed matcher into a wildcard.
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	for {
+		token, err := dec.Token()
+		if err != nil {
+			return false // raw already decoded successfully
+		}
+		if token == nil {
+			return true
+		}
+	}
 }
 
 func normalizeMatcher(m *Matcher) error {
@@ -275,11 +390,17 @@ type ExceptionSet struct {
 	Generation int64
 	Matcher
 	EmergencyStops []Stop
+
+	// refused is why this Cluster Agent refuses one of the shards, or nil.
+	refused error
 }
 
 func mergeShards(shards []*Exceptions) *ExceptionSet {
 	set := &ExceptionSet{Generation: shards[0].Generation}
 	for _, s := range shards {
+		if set.refused == nil {
+			set.refused = s.refused
+		}
 		set.Namespaces = append(set.Namespaces, s.Namespaces...)
 		set.ImageRepositories = append(set.ImageRepositories, s.ImageRepositories...)
 		set.Workloads = append(set.Workloads, s.Workloads...)

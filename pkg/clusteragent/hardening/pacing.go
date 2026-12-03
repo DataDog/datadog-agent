@@ -96,8 +96,9 @@ func (c *Controller) settle(p *Policy, pc *pacing, deployments []*appsv1.Deploym
 	pc.inBatch, pc.reverted = false, false
 }
 
-// markWait returns why the leader marks no new Deployment for p now, or "".
-func (c *Controller) markWait(p *Policy, pc *pacing, ready bool, sum *passSummary, deployments, candidates []*appsv1.Deployment, now time.Time) string {
+// markWait returns why the leader marks no new Deployment for p with exc
+// now, or "".
+func (c *Controller) markWait(p *Policy, pc *pacing, exc *ExceptionSet, sum *passSummary, deployments, candidates []*appsv1.Deployment, now time.Time) string {
 	if len(candidates) == 0 {
 		c.setPaused(p, "")
 		return "no Deployment left to mark"
@@ -107,8 +108,12 @@ func (c *Controller) markWait(p *Policy, pc *pacing, ready bool, sum *passSummar
 	switch {
 	case paused != "":
 		return "paused: " + paused
-	case !ready:
+	case p.refused != nil:
+		return p.refused.Error()
+	case exc == nil:
 		return fmt.Sprintf("every shard of an exceptions generation of at least %d", p.MinExceptionsGeneration)
+	case exc.refused != nil:
+		return exc.refused.Error()
 	case now.Sub(c.firstSeen[p.ID]) < c.syncWait:
 		return "every Cluster Agent replica to load the policy"
 	case len(pc.members) > 0:

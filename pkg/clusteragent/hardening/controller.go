@@ -193,7 +193,7 @@ func (c *Controller) reconcilePolicy(ctx context.Context, p *Policy, deployments
 	if _, ok := c.firstSeen[p.ID]; !ok {
 		c.firstSeen[p.ID] = now
 	}
-	exc, ready := c.store.Exceptions(p.Control, p.MinExceptionsGeneration)
+	exc, _ := c.store.Exceptions(p.Control, p.MinExceptionsGeneration)
 	var candidates []*appsv1.Deployment
 	sum := passSummary{}
 	for _, d := range deployments {
@@ -214,7 +214,7 @@ func (c *Controller) reconcilePolicy(ctx context.Context, p *Policy, deployments
 		}
 	}
 	c.settle(p, pc, deployments)
-	if reason := c.markWait(p, pc, ready, &sum, deployments, candidates, now); reason != "" {
+	if reason := c.markWait(p, pc, exc, &sum, deployments, candidates, now); reason != "" {
 		log.Debugf("hardening policy %s: not marking: %s", p.ID, reason)
 		return nil
 	}

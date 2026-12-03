@@ -12,6 +12,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"sort"
 	"sync"
@@ -49,6 +50,22 @@ func (c configs) add(p *Policy, e *Exceptions) bool {
 		c.exceptions[exceptionsKey{e.Control, e.Generation, e.Shard}] = e
 	}
 	return true
+}
+
+// load parses raw and adds it to c. It returns why the config is ignored, or
+// why this Cluster Agent refuses it. A refused config is added all the same,
+// for the leader to keep watching what it hardened.
+func (c configs) load(raw []byte, clusterID string) error {
+	p, e, err := parseConfig(raw, clusterID)
+	switch {
+	case err != nil:
+		return fmt.Errorf("ignored: %w", err)
+	case !c.add(p, e):
+		return fmt.Errorf("ignored: %w", errDuplicatePolicy)
+	case p != nil:
+		return p.refused
+	}
+	return e.refused
 }
 
 // Store holds the hardening configs known to this Cluster Agent replica. Every
@@ -171,12 +188,8 @@ func (s *Store) OnRCUpdate(updates map[string]state.RawConfig, applyStateCallbac
 	}
 	sort.Strings(paths)
 	for _, path := range paths {
-		p, e, err := parseConfig(updates[path].Config, s.clusterID)
-		if err == nil && !c.add(p, e) {
-			err = errDuplicatePolicy
-		}
-		if err != nil {
-			log.Warnf("hardening: ignoring remote config %s: %v", path, err)
+		if err := c.load(updates[path].Config, s.clusterID); err != nil {
+			log.Warnf("hardening: remote config %s: %v", path, err)
 			applyStateCallback(path, state.ApplyStatus{State: state.ApplyStateError, Error: err.Error()})
 			continue
 		}
@@ -188,20 +201,17 @@ func (s *Store) OnRCUpdate(updates map[string]state.RawConfig, applyStateCallbac
 var errDuplicatePolicy = errors.New("another config already holds the policy of this control")
 
 // setFileConfigs replaces the file configs with data, a JSON array of
-// configs. Invalid entries are skipped; invalid JSON keeps the previous set.
+// configs. Invalid entries are skipped, and refused ones kept as from Remote
+// Config; invalid JSON keeps the previous set.
 func (s *Store) setFileConfigs(data []byte) error {
 	var raws []json.RawMessage
 	if err := json.Unmarshal(data, &raws); err != nil {
 		return err
 	}
 	c := newConfigs()
-	for _, raw := range raws {
-		p, e, err := parseConfig(raw, s.clusterID)
-		if err == nil && !c.add(p, e) {
-			err = errDuplicatePolicy
-		}
-		if err != nil {
-			log.Warnf("hardening: ignoring entry in the configs file: %v", err)
+	for i, raw := range raws {
+		if err := c.load(raw, s.clusterID); err != nil {
+			log.Warnf("hardening: configs file entry %d: %v", i, err)
 		}
 	}
 	s.set(false, c)
