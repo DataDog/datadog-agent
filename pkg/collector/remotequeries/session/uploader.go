@@ -8,7 +8,6 @@ package session
 import (
 	"bytes"
 	"context"
-	"encoding/csv"
 	"fmt"
 	"strconv"
 
@@ -78,18 +77,16 @@ func (u *Uploader) Register(ctx context.Context) error {
 // Add appends one row. It uploads the current page first when the row would take its
 // result file past the size target.
 func (u *Uploader) Add(ctx context.Context, cells []Cell) error {
-	bound := u.page.rowBound(cells)
-	if bound > u.delivery.Limits.MaxRowBytes {
+	if lineBytes(cells) > u.delivery.Limits.MaxRowBytes {
 		return Fail(CodeRowTooLarge, "a result row is larger than the row size limit of "+strconv.FormatInt(u.delivery.Limits.MaxRowBytes, 10)+" bytes")
 	}
+	bound := u.page.rowBound(cells)
 	if !u.page.empty() && u.page.fileBound(len(u.page.ends))+bound+1 > u.target {
 		if err := u.flush(ctx); err != nil {
 			return err
 		}
 	}
-	if err := u.page.add(cells, bound); err != nil {
-		return Fail(CodeInternalError, "a page record could not be encoded")
-	}
+	u.page.add(cells, bound)
 	return nil
 }
 
@@ -150,22 +147,28 @@ func (u *Uploader) flush(ctx context.Context) error {
 	}
 }
 
-// pageBuffer holds the CSV records of one page and the bound on the result file that
+// lineBytes is the size of a row's line in a page: its cells' tokens, the commas between
+// them, the brackets, and the LF. The row size limit applies to it (intake INPUT-08).
+func lineBytes(cells []Cell) int64 {
+	n := int64(3 + max(len(cells)-1, 0)) // [ ] LF and the commas
+	for _, c := range cells {
+		n += int64(len(c.Token))
+	}
+	return n
+}
+
+// pageBuffer holds the row lines of one page and the bound on the result file that
 // intake derives from them.
 type pageBuffer struct {
 	nameBytes []int
 	overhead  int
 	body      bytes.Buffer
-	writer    *csv.Writer
-	ends      []int   // body offset after each record
+	ends      []int   // body offset after each row line
 	bounds    []int64 // each row's bound
 	total     int64   // sum of bounds
-	fields    []string
 }
 
 func (p *pageBuffer) init(columns []Column, includeSchema bool, d *Delivery, hostToken string) {
-	p.fields = make([]string, len(columns))
-	p.writer = csv.NewWriter(&p.body)
 	for _, c := range columns {
 		token, _ := jsonString(c.Name)
 		p.nameBytes = append(p.nameBytes, len(token)+1)
@@ -207,21 +210,19 @@ func (p *pageBuffer) fileBound(n int) int64 {
 	return bound
 }
 
-func (p *pageBuffer) add(cells []Cell, bound int64) error {
+// add appends a row as one line: its tokens as they are, in a JSON array.
+func (p *pageBuffer) add(cells []Cell, bound int64) {
+	p.body.WriteByte('[')
 	for i, c := range cells {
-		p.fields[i] = c.Token
+		if i > 0 {
+			p.body.WriteByte(',')
+		}
+		p.body.WriteString(c.Token)
 	}
-	if err := p.writer.Write(p.fields); err != nil {
-		return err
-	}
-	p.writer.Flush()
-	if err := p.writer.Error(); err != nil {
-		return err
-	}
+	p.body.WriteString("]\n")
 	p.ends = append(p.ends, p.body.Len())
 	p.bounds = append(p.bounds, bound)
 	p.total += bound
-	return nil
 }
 
 func (p *pageBuffer) empty() bool { return len(p.ends) == 0 }

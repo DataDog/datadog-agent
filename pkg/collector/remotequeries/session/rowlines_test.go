@@ -14,7 +14,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// Cells follow intake INPUT-01 and INPUT-07.
+// Cells are scalar JSON tokens (intake INPUT-08, INPUT-10); a decimal keeps its exact text (INPUT-07).
 func TestCellsHoldOneJSONValue(t *testing.T) {
 	for _, ok := range []string{"0", "-0", "7", "-12", "0.5", "12345678901234567890.123456789012345678", "1E+25", "1e-7", strings.Repeat("9", 126)} {
 		assert.True(t, ValidJSONNumber(ok), ok)

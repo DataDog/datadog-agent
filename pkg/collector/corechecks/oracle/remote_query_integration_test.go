@@ -9,7 +9,6 @@ package oracle
 
 import (
 	"context"
-	"encoding/csv"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -128,9 +127,19 @@ func pageRecords(t *testing.T, intake *stubIntake) ([][]string, []recordedReques
 			continue
 		}
 		pages = append(pages, r)
-		records, err := csv.NewReader(strings.NewReader(string(r.Body))).ReadAll()
-		require.NoError(t, err)
-		all = append(all, records...)
+		for _, line := range strings.SplitAfter(string(r.Body), "\n") {
+			if line == "" {
+				continue
+			}
+			require.True(t, strings.HasSuffix(line, "\n"), "every line ends with LF")
+			var cells []json.RawMessage
+			require.NoError(t, json.Unmarshal([]byte(line), &cells), line)
+			tokens := make([]string, len(cells))
+			for i, c := range cells {
+				tokens[i] = string(c)
+			}
+			all = append(all, tokens)
+		}
 	}
 	return all, pages
 }

@@ -6,8 +6,8 @@ go_library(
     srcs = [
         "answer.go",
         "intake.go",
-        "jsoncell.go",
         "request.go",
+        "rowlines.go",
         "uploader.go",
     ],
     importpath = "github.com/DataDog/datadog-agent/pkg/collector/remotequeries/session",
@@ -23,8 +23,8 @@ dd_agent_go_test(
     name = "session_test",
     srcs = [
         "intake_test.go",
-        "jsoncell_test.go",
         "request_test.go",
+        "rowlines_test.go",
     ],
     embed = [":session"],
     deps = [

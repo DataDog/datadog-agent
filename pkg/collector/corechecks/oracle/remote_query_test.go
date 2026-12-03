@@ -12,7 +12,6 @@ import (
 	"compress/gzip"
 	"context"
 	"database/sql"
-	"encoding/csv"
 	"encoding/json"
 	"errors"
 	"io"
@@ -332,9 +331,7 @@ func TestQUERY01_ConnectAsTheCheckOnARunConnection(t *testing.T) {
 	assert.Greater(t, f.lastTime, 50*time.Second, "the driver's read timeout follows the run's database time")
 	assert.Equal(t, []string{"POST /descriptor", "PUT /pages/0", "POST /finalize"}, f.intake.sequence())
 	page := f.intake.recorded()[1]
-	records, err := csv.NewReader(strings.NewReader(string(page.Body))).ReadAll()
-	require.NoError(t, err)
-	assert.Equal(t, [][]string{{`1`, `"alpha"`}, {`12345678901234567890.123456789012345678`, `"he said \"hi\"\nthen ✓"`}, {`null`, `null`}}, records)
+	assert.Equal(t, "[1,\"alpha\"]\n[12345678901234567890.123456789012345678,\"he said \\\"hi\\\"\\nthen ✓\"]\n[null,null]\n", string(page.Body))
 
 	// A query that is not SELECT or WITH never reaches the database.
 	for _, q := range []string{"CREATE TABLE t (n NUMBER)", "BEGIN NULL; END;", "WITH FUNCTION f RETURN NUMBER IS BEGIN RETURN 1; END; SELECT f FROM dual"} {

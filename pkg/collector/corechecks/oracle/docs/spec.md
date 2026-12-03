@@ -2,7 +2,7 @@
 
 ## Purpose
 
-The Oracle Agent integration runs Remote Queries for its loaded checks. When the Agent asks, a check says whether it serves the requested database. When the Agent hands it a query, the check runs the query in a read-only transaction on a connection of its own, encodes each row in intake's JSON-cell upload format, and uploads the rows, split into pages, to `its-agent-intake`, which converts the pages into JSON result files. The check then finalizes the upload, or aborts it when the run fails, and answers the Agent with success or an error.
+The Oracle Agent integration runs Remote Queries for its loaded checks. When the Agent asks, a check says whether it serves the requested database. When the Agent hands it a query, the check runs the query in a read-only transaction on a connection of its own, encodes each row as a JSON row line, the upload format of intake, and uploads the rows, split into pages, to `its-agent-intake`, which converts the pages into JSON result files. The check then finalizes the upload, or aborts it when the run fails, and answers the Agent with success or an error.
 
 The integration does not choose which Agent or check runs a query (the [Agent](https://dd-quick.us1.staging.dog/datadog-agent-spec/) and the `its-agent` worker do), validate SQL beyond its statement kind (QUERY-02), write result files or scan for sensitive data (intake does), or report run status to ITS (the worker does). Its only caller is the core Agent.
 
@@ -14,7 +14,7 @@ The integration does not choose which Agent or check runs a query (the [Agent](h
 - **Intake:** `its-agent-intake`, which receives pages and stores the result files.
 - **Upload session, descriptor, page, result file, page index, record offset:** as defined in the [intake spec](https://dd-quick.us1.staging.dog/its-agent-intake-spec/).
 - **Direct connection:** a check configuration that the check connects to with the go-ora driver: it has no `tns_alias`, and `oracle_client` is off. It uses `server`, `port`, and `service_name`, with TCPS and a wallet when `protocol` is `TCPS`.
-- **Cell:** one field of a page: exactly one JSON value (intake INPUT-01).
+- **Row line, cell:** one row of a page: an LF-terminated line holding one JSON array of the row's cells, in result order. A cell is exactly one scalar JSON value, a string, a number, `true`, `false`, or `null`, never an array or object (intake INPUT-08, INPUT-10).
 - **Result file size target:** the result file size in the delivery instructions, capped at the page memory limit. The integration aims for it when it builds pages (SIZE-01), on a best-effort basis; intake, not the integration, enforces any hard cap.
 - **Row size limit, page count limit, total result size limit, column limit, schema size limit:** the limits in the delivery instructions, which intake returned when it created the session.
 - **Run time limit:** the query time limit in the delivery instructions (its-agent TIME-03).
@@ -130,7 +130,7 @@ Before uploading anything, the integration fails the query when its result:
 
 ### DESC-04 — Register the descriptor before reading rows
 
-The integration registers the descriptor with intake before it reads the first row. The descriptor gives the JSON-cell upload format, the schema choice, the Agent's hostname as the Agent reports it, and the columns in result order with their names, database type names, and logical types.
+The integration registers the descriptor with intake before it reads the first row. The descriptor gives the row-line upload format (format version `csv-json-cell-v1`), the schema choice, the Agent's hostname as the Agent reports it, and the columns in result order with their names, database type names, and logical types.
 
 ## Encoding rows
 
@@ -152,11 +152,11 @@ When intake reports that a page's result file exceeds its cap (intake PAGE-05), 
 
 ### SIZE-03 — Keep rows whole and in order
 
-A page holds complete rows, each one CSV record of cells, in result order.
+A page holds complete rows in result order, each one row line: `[`, the row's cell tokens joined by `,`, `]`, and LF. The integration writes the tokens ORA-02 produces as they are, without decoding or encoding them again.
 
 ### SIZE-04 — Bound each row
 
-When a row's estimated size in the result file is larger than the row size limit, the run fails as a row too large.
+When a row's line, counting its brackets, commas, and LF, is larger than the row size limit, the run fails as a row too large.
 
 ### SIZE-05 — Represent an empty result
 

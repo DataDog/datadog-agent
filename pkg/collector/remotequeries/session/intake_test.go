@@ -9,7 +9,6 @@ import (
 	"bytes"
 	"compress/gzip"
 	"context"
-	"encoding/csv"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -158,6 +157,22 @@ func upload(t *testing.T, s *stubIntake, d *Delivery, includeSchema bool, rows i
 	return u.Finish(context.Background())
 }
 
+// rowLines splits a page into its lines and each line into its cells' raw tokens.
+func rowLines(t *testing.T, body []byte) [][]json.RawMessage {
+	t.Helper()
+	if len(body) == 0 {
+		return nil
+	}
+	require.True(t, bytes.HasSuffix(body, []byte("\n")), "every line ends with LF")
+	var out [][]json.RawMessage
+	for _, line := range strings.Split(strings.TrimSuffix(string(body), "\n"), "\n") {
+		var cells []json.RawMessage
+		require.NoError(t, json.Unmarshal([]byte(line), &cells), line)
+		out = append(out, cells)
+	}
+	return out
+}
+
 func pages(s *stubIntake) []recorded {
 	var out []recorded
 	for _, r := range s.recorded() {
@@ -172,10 +187,8 @@ func pages(s *stubIntake) []recorded {
 // size bound.
 func resultFile(t *testing.T, includeSchema bool, offset int64, body []byte) []byte {
 	t.Helper()
-	records, err := csv.NewReader(bytes.NewReader(body)).ReadAll()
-	require.NoError(t, err)
 	var rows []string
-	for _, rec := range records {
+	for _, rec := range rowLines(t, body) {
 		// A decimal column is stored as a string of its exact text.
 		rows = append(rows, fmt.Sprintf(`{"ID":"%s","LABEL":%s}`, rec[0], rec[1]))
 	}
@@ -200,10 +213,11 @@ func TestUPLOAD01_UploadPagesInOrderAndFinalize(t *testing.T) {
 	assert.Equal(t, "3", page.Header.Get("X-DD-Source-Page-Rows"))
 	assert.Equal(t, "0", page.Header.Get("X-DD-Record-Offset"))
 	assert.Equal(t, strconv.Itoa(len(page.Body)), page.Header.Get("X-DD-Source-Page-Bytes"))
-	records, err := csv.NewReader(bytes.NewReader(page.Body)).ReadAll()
-	require.NoError(t, err)
-	require.Len(t, records, 3)
-	assert.Equal(t, []string{"1", `"he said \"hi\", then\nleft ✓"`}, records[0], "each field holds one JSON value")
+	token := `"he said \"hi\", then\nleft ✓"`
+	assert.Equal(t, "[1,"+token+"]\n[2,"+token+"]\n[3,"+token+"]\n", string(page.Body), "a row is one line of its tokens")
+	lines := rowLines(t, page.Body)
+	require.Len(t, lines, 3)
+	assert.Equal(t, []json.RawMessage{json.RawMessage("1"), json.RawMessage(token)}, lines[0], "each cell holds one JSON value")
 	assert.JSONEq(t, `{"expected_page_count":1}`, string(reqs[2].Body))
 }
 
@@ -243,6 +257,25 @@ func TestSIZE01_SizeEachPageByItsResultFile(t *testing.T) {
 		require.ErrorAs(t, err, &f, name)
 		assert.Equal(t, tc.code, f.Code, name)
 		assert.NotContains(t, s.sequence(), "POST /finalize", name)
+	}
+}
+
+// SIZE-04: the row size limit counts the whole line, brackets, commas and LF included.
+func TestSIZE04_BoundARowByItsLine(t *testing.T) {
+	line := "[1,\"xxxxxxxxxx\"]\n"
+	for limit, ok := range map[int64]bool{int64(len(line)): true, int64(len(line)) - 1: false} {
+		s := newStubIntake(t)
+		d := s.delivery()
+		d.Limits.MaxRowBytes = limit
+		err := upload(t, s, d, false, 1, "xxxxxxxxxx")
+		if ok {
+			require.NoError(t, err)
+			assert.Equal(t, line, string(pages(s)[0].Body))
+			continue
+		}
+		var f *Failure
+		require.ErrorAs(t, err, &f)
+		assert.Equal(t, CodeRowTooLarge, f.Code)
 	}
 }
 

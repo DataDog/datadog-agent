@@ -13,9 +13,11 @@ import (
 	"unicode/utf8"
 )
 
-// FormatJSONCell is intake's JSON-cell upload format: each CSV field holds exactly one
-// JSON value (intake INPUT-01).
-const FormatJSONCell = "csv-json-cell-v1"
+// FormatRowLines is the format ID of intake's row-line upload format: a page is
+// LF-terminated lines, each one JSON array holding one scalar cell per column, in column
+// order (intake INPUT-08). The ID keeps the value it had before the format became row
+// lines.
+const FormatRowLines = "csv-json-cell-v1"
 
 // Logical types a column can have (intake DESC-02).
 const (
@@ -48,8 +50,8 @@ type Column struct {
 	LogicalType  string
 }
 
-// Cell is one encoded field: its JSON token and a bound on the bytes the value can take
-// in the result file.
+// Cell is one encoded value of a row line: its scalar JSON token, which a page carries
+// as is, and a bound on the bytes the value can take in the result file.
 type Cell struct {
 	Token string
 	Bound int
@@ -189,7 +191,7 @@ type descriptorColumn struct {
 }
 
 func descriptorJSON(columns []Column, includeSchema bool, hostname string) ([]byte, error) {
-	d := descriptor{FormatVersion: FormatJSONCell, IncludeSchema: includeSchema, AgentHostname: hostname}
+	d := descriptor{FormatVersion: FormatRowLines, IncludeSchema: includeSchema, AgentHostname: hostname}
 	for _, c := range columns {
 		d.Columns = append(d.Columns, descriptorColumn{Name: c.Name, VendorType: c.DatabaseType, LogicalType: c.LogicalType})
 	}

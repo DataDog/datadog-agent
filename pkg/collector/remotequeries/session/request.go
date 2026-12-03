@@ -5,7 +5,7 @@
 
 // Package session is the integration side of a Remote Queries run for checks written
 // in Go. It parses the core Agent's call into the check, uploads results to
-// its-agent-intake in the JSON-cell format (descriptor, pages, finalize or abort), and
+// its-agent-intake as row lines (descriptor, pages, finalize or abort), and
 // encodes the check's answer. The database work stays in the check.
 package session
 
