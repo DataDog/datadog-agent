@@ -69,13 +69,18 @@ func TestMain(m *testing.M) {
 }
 
 // linkCLI hard-links cli into bin, as Pulumi fails to run through a symbolic link on Windows, or
-// copies it across volumes.
+// copies it across volumes. It follows the symbolic links with os.Readlink rather than
+// filepath.EvalSymlinks, which fails on Windows across the junction Bazel makes of external repositories.
 func linkCLI(cli, bin string) (string, error) {
 	target := cli
 	for {
 		t, err := os.Readlink(target)
 		if err != nil {
 			break
+		}
+		// A relative target is relative to its link's directory, not the working directory.
+		if !filepath.IsAbs(t) {
+			t = filepath.Join(filepath.Dir(target), t)
 		}
 		target = t
 	}
