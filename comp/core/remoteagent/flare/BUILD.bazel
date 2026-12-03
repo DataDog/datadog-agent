@@ -21,6 +21,6 @@ dd_agent_go_test(
     deps = [
         "//comp/core/flare/helpers",
         "//comp/core/flare/types",
-        "//comp/core/log/mock",
+        "//comp/core/log/def",
     ],
 )

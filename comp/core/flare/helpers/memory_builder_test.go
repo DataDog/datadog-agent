@@ -8,8 +8,12 @@ package helpers
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 
 	"github.com/DataDog/datadog-agent/comp/core/flare/types"
 )
@@ -76,10 +80,15 @@ func TestMemoryFlareBuilderCopyFile(t *testing.T) {
 	}
 
 	files := fb.Files()
-	for _, name := range []string{"etc/source.yaml", "source.yaml", "sub/source.yaml", "sub/nested.txt"} {
-		if got := string(files[name]); strings.Contains(got, "0123456789abcdef") {
-			t.Errorf("%s was not scrubbed, got:\n%s", name, got)
-		}
+	for _, name := range []string{
+		filepath.Join("etc", "source.yaml"),
+		"source.yaml",
+		filepath.Join("sub", "source.yaml"),
+		filepath.Join("sub", "nested.txt"),
+	} {
+		content, ok := files[name]
+		require.True(t, ok, "expected %q in the flare files, got %v", name, files)
+		assert.NotContains(t, string(content), "0123456789abcdef", "%q was not scrubbed", name)
 	}
 }
 
@@ -89,7 +98,11 @@ func TestMemoryFlareBuilderLogsAndPerms(t *testing.T) {
 	if err := fb.Logf("some log entry: %d", 42); err != nil {
 		t.Fatalf("Logf returned an error: %v", err)
 	}
-	fb.RegisterFilePerm("memory_builder.go")
+	registered := filepath.Join(t.TempDir(), "registered.yaml")
+	if err := os.WriteFile(registered, []byte("some: content\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	fb.RegisterFilePerm(registered)
 
 	files := fb.Files()
 	log, ok := files[creationLogFileName]
@@ -104,12 +117,13 @@ func TestMemoryFlareBuilderLogsAndPerms(t *testing.T) {
 	if !ok {
 		t.Fatalf("expected a %s file, got %v", permissionsFileName, files)
 	}
-	// Same table format as the on-disk flare's permissions.log.
-	if !strings.Contains(string(perms), "File path") || !strings.Contains(string(perms), "owner") {
-		t.Errorf("permissions.log is not in the expected format, got:\n%s", perms)
-	}
-	if !strings.Contains(string(perms), "memory_builder.go") {
-		t.Errorf("permissions.log is missing the file entry, got:\n%s", perms)
+	// Same format as the on-disk flare's permissions.log: a Unix-style table or
+	// Windows ACL entries.
+	if runtime.GOOS == "windows" {
+		assert.Contains(t, string(perms), "File: "+registered)
+	} else {
+		assert.Contains(t, string(perms), "File path", "permissions.log is not in the Unix table format, got:\n%s", perms)
+		assert.Contains(t, string(perms), registered)
 	}
 }
 

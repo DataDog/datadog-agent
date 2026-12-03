@@ -322,8 +322,15 @@ type testRemoteAgentServer struct {
 	telemetryErr error
 	// telemetryBlock, when set, holds GetTelemetry until it is closed. Set it with withTelemetryBlock.
 	telemetryBlock chan struct{}
-	responseDelay  time.Duration
-	ConfigEvents   chan *pb.ConfigEvent
+	// flareBlockOnCtx, when set, holds GetFlareFiles until its context is done,
+	// and records that the cancellation was observed. Set it with withFlareBlockOnCtx.
+	flareBlockOnCtx  bool
+	flareCtxCanceled atomic.Bool
+	// flareCalled, when set, is closed when GetFlareFiles is entered. Set it
+	// with withFlareCalled.
+	flareCalled   chan struct{}
+	responseDelay time.Duration
+	ConfigEvents  chan *pb.ConfigEvent
 
 	// promText is the telemetry served by GetTelemetry. It is guarded by sessionMu, like the session ID fields:
 	// tests change it while the server is serving. Use setPromText and getPromText.
@@ -363,7 +370,14 @@ func (t *testRemoteAgentServer) GetStatusDetails(context.Context, *pb.GetStatusD
 	}, nil
 }
 
-func (t *testRemoteAgentServer) GetFlareFiles(context.Context, *pb.GetFlareFilesRequest) (*pb.GetFlareFilesResponse, error) {
+func (t *testRemoteAgentServer) GetFlareFiles(ctx context.Context, _ *pb.GetFlareFilesRequest) (*pb.GetFlareFilesResponse, error) {
+	if t.flareCalled != nil {
+		close(t.flareCalled)
+	}
+	if t.flareBlockOnCtx {
+		<-ctx.Done()
+		t.flareCtxCanceled.Store(true)
+	}
 	return &pb.GetFlareFilesResponse{
 		Files: t.flareFiles,
 	}, nil
@@ -465,6 +479,18 @@ func withTelemetryBlock(block chan struct{}) func(*grpc.Server, *testRemoteAgent
 func withDelay(delay time.Duration) func(*grpc.Server, *testRemoteAgentServer) {
 	return func(_ *grpc.Server, tras *testRemoteAgentServer) {
 		tras.responseDelay = delay
+	}
+}
+
+func withFlareBlockOnCtx() func(*grpc.Server, *testRemoteAgentServer) {
+	return func(_ *grpc.Server, tras *testRemoteAgentServer) {
+		tras.flareBlockOnCtx = true
+	}
+}
+
+func withFlareCalled(called chan struct{}) func(*grpc.Server, *testRemoteAgentServer) {
+	return func(_ *grpc.Server, tras *testRemoteAgentServer) {
+		tras.flareCalled = called
 	}
 }
 
