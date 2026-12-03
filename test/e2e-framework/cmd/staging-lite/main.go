@@ -25,6 +25,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -61,11 +62,10 @@ const (
 	// gets an image pull Secret when the tasks mint a token for it (`_image_pull_env` in
 	// tasks/staging_lite.py). public.ecr.aws mirrors Docker Hub's official images without its
 	// rate limits.
-	defaultRegistry  = "registry.datadoghq.com"
-	defaultBusybox   = "public.ecr.aws/docker/library/busybox:1.36"
-	defaultOverlayFS = "registry.datadoghq.com/agent:latest"
-	agentNamespace   = "datadog"
-	defaultName      = "staging-lite"
+	defaultRegistry = "registry.datadoghq.com"
+	defaultBusybox  = "public.ecr.aws/docker/library/busybox:1.36"
+	agentNamespace  = "datadog"
+	defaultName     = "staging-lite"
 	// One kind node: enough for regressions that depend on conditions, not size.
 	defaultInstanceType = "t3.xlarge"
 )
@@ -346,11 +346,11 @@ func (m *multiFlag) Set(v string) error { *m = append(*m, v); return nil }
 
 func (d *deployFlags) register(fs *flag.FlagSet) {
 	d.commonFlags.register(fs)
-	fs.StringVar(&d.agentImage, "agent-image", defaultRegistry+"/agent:latest", "Agent image to deploy, pulled by the cluster")
+	fs.StringVar(&d.agentImage, "agent-image", "", "Agent image to deploy, pulled by the cluster (default: the latest nightly of main, "+nightlyRepository+":"+nightlyTag+", by the tag that names its commit)")
 	fs.StringVar(&d.clusterAgentImage, "cluster-agent-image", defaultRegistry+"/cluster-agent:latest", "Cluster Agent image, pulled by the cluster")
 	fs.StringVar(&d.localImage, "local-image", "", "Local Docker image to side-load into kind and deploy as the Agent, instead of --agent-image")
 	fs.Var(&d.overlay, "overlay", "src=dst: copy a local file into --overlay-base at dst, build that image on the kind VM and load it into kind (repeatable), e.g. ./bin/agent/agent=/opt/datadog-agent/bin/agent/agent")
-	fs.StringVar(&d.overlayBase, "overlay-base", defaultOverlayFS, "Base image of --overlay, pulled by the kind VM")
+	fs.StringVar(&d.overlayBase, "overlay-base", "", "Base image of --overlay, pulled by the kind VM (default: the latest nightly of main, like --agent-image)")
 	fs.StringVar(&d.installer, "installer", installerHelm, "How to install the Agent: "+installerHelm+" (the datadog chart) or "+installerOperator+" (the Datadog Operator and a DatadogAgent); deploying with one removes the Agent the other installed")
 	fs.StringVar(&d.values, "values", "", "Extra Helm values file, deep-merged over the defaults (--installer helm)")
 	fs.StringVar(&d.chartVersion, "chart-version", "", "datadog Helm chart version to install (empty: the latest; --installer helm)")
@@ -422,6 +422,23 @@ func deploy(env *sandboxEnv, d deployFlags) (map[string]float64, error) {
 		var err error
 		if extra, err = readValues(path); err != nil {
 			return nil, err
+		}
+	}
+	// The latest nightly of main by default, the closest image to a change on main, unlike a release:
+	// as the Agent image when none is given, or as the base of an overlay. Looked up only then, so that
+	// a registry outage doesn't block a deploy that names its image.
+	needAgentImage := d.agentImage == "" && len(d.overlay) == 0 && d.localImage == ""
+	needOverlayBase := len(d.overlay) > 0 && d.overlayBase == ""
+	if needAgentImage || needOverlayBase {
+		nightly, err := latestNightly(context.Background(), http.DefaultClient)
+		if err != nil {
+			return nil, err
+		}
+		if needAgentImage {
+			d.agentImage = nightly
+		}
+		if needOverlayBase {
+			d.overlayBase = nightly
 		}
 	}
 	image := d.agentImage
