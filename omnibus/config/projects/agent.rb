@@ -279,15 +279,14 @@ exclude 'bundler\/git'
 exclude "embedded/include/systemd"
 
 if windows_target?
-  FORBIDDEN_SYMBOLS = [
+  FORBIDDEN_MODULES = [
     "github.com/golang/glog"
   ]
 
-  raise_if_forbidden_symbol_found = Proc.new { |symbols|
-    FORBIDDEN_SYMBOLS.each do |fs|
-      count = symbols.scan(fs).count()
-      if count > 0
-        raise ForbiddenSymbolsFoundError.new("#{fs} should not be present in the Agent binary but #{count} was found")
+  raise_if_forbidden_module_found = Proc.new { |build_info|
+    FORBIDDEN_MODULES.each do |m|
+      if build_info.match?(/^\s+dep\s+#{Regexp.escape(m)}\s/)
+        raise ForbiddenSymbolsFoundError.new("#{m} should not be linked in the Agent binary")
       end
     end
   }
@@ -319,8 +318,8 @@ if windows_target?
   }
 
   GO_BINARIES.each do |bin|
-    # Check the exported symbols from the binary
-    inspect_binary(bin, &raise_if_forbidden_symbol_found)
+    # Check the modules linked in the binary
+    inspect_binary(bin, go_command: "version -m", &raise_if_forbidden_module_found)
 
     if fips_mode?
       # Check that CNG symbols are present
@@ -348,8 +347,8 @@ if windows_target?
   OPENSSL_BINARIES = [
     "#{python_3_embedded}\\DLLs\\libcrypto-3-x64.dll",
     "#{python_3_embedded}\\DLLs\\libssl-3-x64.dll",
-    "#{python_3_embedded}\\bin\\openssl.exe",
   ] + (fips_mode? ? [
+    "#{python_3_embedded}\\bin\\openssl.exe",
     "#{python_3_embedded}\\bin\\libcrypto-3-x64.dll",
     "#{python_3_embedded}\\bin\\libssl-3-x64.dll",
     "#{python_3_embedded}\\lib\\engines-3\\capi.dll",
