@@ -58,6 +58,10 @@ func newNetworkDeviceConfigImpl(
 // at the same time that the NCM check tries to fetch the config.
 const deviceTimeout = time.Second * 30
 
+// checkTimeout is the maximum time to wait across every step of an entire
+// config check.
+const checkTimeout = time.Minute * 5
+
 type networkDeviceConfigImpl struct {
 	log    log.Component
 	store  ncmstore.ConfigStore
@@ -107,6 +111,8 @@ func (n *networkDeviceConfigImpl) SetMaxReportInterval(interval time.Duration) {
 func (n *networkDeviceConfigImpl) ReportConfig(ctx context.Context, deviceID string, baseSender sender.Sender) error {
 	var log log.Component = NewLogWrapper(n.log, fmt.Sprintf("ncm[%s]: ", deviceID))
 	log.Debug("Running config check.")
+	ctx, cancel := context.WithTimeout(ctx, checkTimeout)
+	defer cancel()
 	ctx = WithLogger(ctx, log)
 	dc, err := n.devices.GetAndLock(ctx, deviceID)
 	if err != nil {

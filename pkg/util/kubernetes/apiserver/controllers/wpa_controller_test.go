@@ -172,6 +172,7 @@ func TestUpdateWPA(t *testing.T) {
 func newFakeWPAController(t *testing.T, kubeClient kubernetes.Interface, client dynamic.Interface, isLeaderFunc func() bool, dcl datadogclientmock.Component) (*autoscalersController, wpa_informers.DynamicSharedInformerFactory) {
 	eventBroadcaster := record.NewBroadcaster()
 	eventBroadcaster.StartLogging(t.Logf)
+	t.Cleanup(eventBroadcaster.Shutdown)
 
 	// need to fake wpa_client.
 	inf := wpa_informers.NewDynamicSharedInformerFactory(client, 0)

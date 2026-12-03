@@ -1459,6 +1459,11 @@ logs_config:
 		require.NoError(t, os.WriteFile(filepath.Join(tmpDir, "conf.d", "nginx.d", "conf.yaml"), []byte(`
 init_config:
   timeout: 10
+instances:
+  - first: a
+  - second: b
+  - third: c
+empty: []
 `), 0644))
 		return tmpDir
 	}
@@ -1493,6 +1498,36 @@ init_config:
 		got := readYAML(t, filepath.Join(tmpDir, "datadog.yaml"))
 		assert.NotContains(t, got, "log_level")
 		assert.NotContains(t, got, "foo")
+	})
+
+	t.Run("restores values inside lists by index", func(t *testing.T) {
+		tmpDir := setup(t)
+		ops := Operations{FileOperations: []FileOperation{
+			{FileOperationType: FileOperationMergePatch, FilePath: "/conf.d/nginx.d/conf.yaml", Patch: []byte(`{"instances": [{"first": "x"}, {"second": "y"}]}`)},
+			{FileOperationType: FileOperationMergePatch, FilePath: "/datadog.yaml", Patch: []byte(`{
+				"second": "RES[/conf.d/nginx.d/conf.yaml:instances.1.second]",
+				"instance": "RES[/conf.d/nginx.d/conf.yaml:instances.2]",
+				"tag": "RES[logs_config.tags.0]",
+				"past_end": "RES[logs_config.tags.2]",
+				"far_past_end": "RES[logs_config.tags.99]",
+				"nested_past_end": "RES[/conf.d/nginx.d/conf.yaml:instances.5.third]",
+				"empty_list": "RES[/conf.d/nginx.d/conf.yaml:empty.0]",
+				"negative": "RES[logs_config.tags.-1]",
+				"not_an_index": "RES[logs_config.tags.first]",
+				"wrong_element_key": "RES[/conf.d/nginx.d/conf.yaml:instances.0.second]"
+			}`)},
+		}}
+		require.NoError(t, ops.Apply(t.Context(), tmpDir))
+		got := readYAML(t, filepath.Join(tmpDir, "datadog.yaml"))
+		assert.Equal(t, "b", got["second"])
+		assert.Equal(t, map[string]any{"third": "c"}, got["instance"])
+		assert.Equal(t, "a", got["tag"])
+		assert.Equal(t, "b", got["past_end"])
+		assert.Equal(t, "b", got["far_past_end"])
+		assert.Equal(t, "c", got["nested_past_end"])
+		for _, key := range []string{"empty_list", "negative", "not_an_index", "wrong_element_key"} {
+			assert.NotContains(t, got, key)
+		}
 	})
 
 	t.Run("restore in jq arguments", func(t *testing.T) {

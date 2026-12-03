@@ -122,10 +122,10 @@ func newRemoteAgentServer() *remoteAgentServer {
 }
 
 // registerWithAgent handles the registration logic with the Core Agent
-func registerWithAgent(agentIpcAddress, agentAuthToken, agentFlavor, displayName, listenAddr string, refreshTicker *time.Ticker, cert tls.Certificate) (string, pbcore.RemoteAgentClient, error) {
+func registerWithAgent(agentIpcAddress, agentFlavor, displayName, listenAddr string, refreshTicker *time.Ticker, cert tls.Certificate) (string, pbcore.RemoteAgentClient, error) {
 	log.Println("Session ID is empty, entering registration loop")
 
-	agentClient, err := newRemoteAgentClient(agentIpcAddress, agentAuthToken, cert)
+	agentClient, err := newRemoteAgentClient(agentIpcAddress, cert)
 	if err != nil {
 		log.Printf("failed to create agent client: %v", err)
 		return "", nil, err
@@ -170,7 +170,7 @@ func refreshRegistration(agentClient pbcore.RemoteAgentClient, sessionID string)
 
 // streamConfigEvents subscribes to the Core Agent config stream and logs received events.
 // It runs until ctx is cancelled or the stream closes/errors.
-func streamConfigEvents(ctx context.Context, agentIpcAddress, agentAuthToken, agentFlavor, sessionID string, cert tls.Certificate) {
+func streamConfigEvents(ctx context.Context, agentIpcAddress, agentFlavor, sessionID string, cert tls.Certificate) {
 	tlsCreds := credentials.NewTLS(&tls.Config{
 		Certificates: []tls.Certificate{cert},
 		// Test client: no server name verification needed.
@@ -178,7 +178,6 @@ func streamConfigEvents(ctx context.Context, agentIpcAddress, agentAuthToken, ag
 	})
 	conn, err := grpc.NewClient(agentIpcAddress,
 		grpc.WithTransportCredentials(tlsCreds),
-		grpc.WithPerRPCCredentials(grpcutil.NewBearerTokenAuth(agentAuthToken)),
 	)
 	if err != nil {
 		log.Printf("config stream: failed to connect: %v", err)
@@ -275,13 +274,13 @@ func main() {
 				streamCancel = nil
 			}
 			var err error
-			sessionID, agentClient, err = registerWithAgent(agentIpcAddress, agentAuthToken, agentFlavor, displayName, listenAddr, refreshTicker, tlsCert)
+			sessionID, agentClient, err = registerWithAgent(agentIpcAddress, agentFlavor, displayName, listenAddr, refreshTicker, tlsCert)
 			if err != nil {
 				continue
 			}
 			var streamCtx context.Context
 			streamCtx, streamCancel = context.WithCancel(context.Background())
-			go streamConfigEvents(streamCtx, agentIpcAddress, agentAuthToken, agentFlavor, sessionID, tlsCert)
+			go streamConfigEvents(streamCtx, agentIpcAddress, agentFlavor, sessionID, tlsCert)
 		} else {
 			err := refreshRegistration(agentClient, sessionID)
 			if err != nil {
@@ -360,7 +359,7 @@ func buildAndSpawnGrpcServer(listenAddr string, server *remoteAgentServer, authT
 	return nil
 }
 
-func newRemoteAgentClient(ipcAddress string, agentAuthToken string, cert tls.Certificate) (pbcore.RemoteAgentClient, error) {
+func newRemoteAgentClient(ipcAddress string, cert tls.Certificate) (pbcore.RemoteAgentClient, error) {
 	tlsCreds := credentials.NewTLS(&tls.Config{
 		Certificates: []tls.Certificate{cert},
 		// We don't need to verify the certificate for this test client
@@ -369,7 +368,6 @@ func newRemoteAgentClient(ipcAddress string, agentAuthToken string, cert tls.Cer
 
 	conn, err := grpc.NewClient(ipcAddress,
 		grpc.WithTransportCredentials(tlsCreds),
-		grpc.WithPerRPCCredentials(grpcutil.NewBearerTokenAuth(agentAuthToken)),
 	)
 	if err != nil {
 		return nil, err

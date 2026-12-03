@@ -878,6 +878,67 @@ func TestFeatureGPUMonitoringEnabledFromCoreConfig(t *testing.T) {
 	assert.True(t, ia.Get()["feature_gpu_monitoring_enabled"].(bool))
 }
 
+func TestRemoteConfigurationEnabledMetadata(t *testing.T) {
+	fipsEnabled, err := fips.Enabled()
+	require.NoError(t, err)
+
+	for _, tt := range []struct {
+		name       string
+		overrides  map[string]any
+		want       bool
+		skipOnFIPS bool
+	}{
+		{
+			name:       "commercial default",
+			overrides:  map[string]any{"site": "datadoghq.com"},
+			want:       true,
+			skipOnFIPS: true,
+		},
+		{
+			name:      "commercial explicitly disabled",
+			overrides: map[string]any{"site": "datadoghq.com", "remote_configuration.enabled": false},
+			want:      false,
+		},
+		{
+			name:      "gov default",
+			overrides: map[string]any{"site": "ddog-gov.com"},
+			want:      false,
+		},
+		{
+			name:      "gov explicitly enabled",
+			overrides: map[string]any{"site": "ddog-gov.com", "remote_configuration.enabled": true},
+			want:      true,
+		},
+		{
+			name:      "gov explicitly disabled",
+			overrides: map[string]any{"site": "ddog-gov.com", "remote_configuration.enabled": false},
+			want:      false,
+		},
+		{
+			name:      "fips default",
+			overrides: map[string]any{"site": "datadoghq.com", "fips.enabled": true},
+			want:      false,
+		},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			if tt.skipOnFIPS && fipsEnabled {
+				t.Skip("A FIPS build requires explicit RC enablement on commercial sites too")
+			}
+			ia := getTestInventoryPayload(t, tt.overrides, nil)
+			ia.fetchCoreAgentMetadata()
+
+			raw, err := ia.data.GetPayload(nil, "test-uuid").MarshalJSON()
+			require.NoError(t, err)
+			var payload struct {
+				Metadata map[string]any `json:"agent_metadata"`
+			}
+			require.NoError(t, json.Unmarshal(raw, &payload))
+			require.Contains(t, payload.Metadata, "feature_remote_configuration_enabled")
+			assert.Equal(t, tt.want, payload.Metadata["feature_remote_configuration_enabled"])
+		})
+	}
+}
+
 func TestFeatureInfraAndAutoscalingDefaults(t *testing.T) {
 	ia := getTestInventoryPayload(t, nil, nil)
 	ia.fetchCoreAgentMetadata()

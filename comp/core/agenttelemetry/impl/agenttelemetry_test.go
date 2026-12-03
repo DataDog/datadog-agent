@@ -3086,7 +3086,7 @@ func TestHealthPlatformMetricsInChecksProfile(t *testing.T) {
 		metrics[metric.Name] = metric.PreserveTags
 	}
 	for name, tags := range map[string][]string{
-		"health_platform.active_issues": {"issue_type"},
+		"health_platform.active_issues": {"issue_type", "severity"},
 	} {
 		require.Contains(t, metrics, name)
 		assert.ElementsMatch(t, tags, metrics[name], name)
@@ -3097,7 +3097,7 @@ func TestHealthPlatformMetricsInChecksProfile(t *testing.T) {
 
 func TestDefaultProfilesExportHealthPlatformMetrics(t *testing.T) {
 	tel := makeTelMock(t)
-	tel.NewGauge("health_platform", "active_issues", []string{"issue_type"}, "").Set(2, "test_issue")
+	tel.NewGauge("health_platform", "active_issues", []string{"issue_type", "severity"}, "").Set(2, "test_issue", "ISSUE_SEVERITY_HIGH")
 	// Register the removed counters with nonzero values: the profile must still
 	// export only active_issues, so this fails if they are re-added to the profile.
 	tel.NewCounter("health_platform", "reports_sent", []string{"status", "error_type"}, "").Inc("error", "http_4xx")
@@ -3119,11 +3119,31 @@ func TestDefaultProfilesExportHealthPlatformMetrics(t *testing.T) {
 		switch payload.name {
 		case "health_platform.active_issues":
 			assert.Equal(t, 2.0, metric.GetGauge().GetValue())
+			labels = map[string]string{"issue_type": "test_issue", "severity": "ISSUE_SEVERITY_HIGH", "emitter": "agent"}
 		default:
 			t.Fatalf("unexpected metric: %s", payload.name)
 		}
 		assert.Equal(t, labels, metricLabels(metric), payload.name)
 	}
+}
+
+func TestDefaultProfilesExportAppsecInjectorEnabledGauge(t *testing.T) {
+	tel := makeTelMock(t)
+	tel.NewGauge("appsec_injector", "enabled", []string{"proxy_type", "mode"}, "").Set(1, "envoy-gateway", "sidecar")
+
+	sender := &senderMock{}
+	runner := newRunnerMock(t.Context())
+	a := getTestAtel(t, tel, getCommonYAMLConfig(true, ""), sender, nil, runner)
+	require.True(t, a.enabled)
+	a.start()
+	runner.(*runnerMock).run()
+
+	require.Len(t, sender.sentMetrics, 1)
+	require.Equal(t, "appsec_injector.enabled", sender.sentMetrics[0].name)
+	require.Len(t, sender.sentMetrics[0].metrics, 1)
+	metric := sender.sentMetrics[0].metrics[0]
+	assert.Equal(t, 1.0, metric.GetGauge().GetValue())
+	assert.Equal(t, map[string]string{"proxy_type": "envoy-gateway", "mode": "sidecar", "emitter": "agent"}, metricLabels(metric))
 }
 
 func TestDefaultProfilesExportAppsecInjectorWatchedChangesReasons(t *testing.T) {
