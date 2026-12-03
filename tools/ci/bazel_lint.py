@@ -532,6 +532,50 @@ def combine_gazelle_steps(
     )
 
 
+def resolve_runfiles_cwd(exe: str, execroot: str, workspace: str) -> str:
+    """Resolve the runfiles working directory for a detached Bazel executable.
+
+    Avoids hardcoding Bazel's canonical repo directory name ('_main'):
+    1. Reads the target executable's entry from Bazel's runfiles MANIFEST metadata
+       (<exe>.runfiles/MANIFEST or <exe>.runfiles_manifest) to get its repo subdir.
+    2. Falls back to the basename of execroot (Bazel's canonical main repo dir).
+    3. Falls back to <exe>.runfiles or workspace if no repo subdir exists, so
+       spawning the subprocess never fails on cwd before the linter runs.
+    """
+    runfiles_dir = f"{exe}.runfiles"
+    real_exe = os.path.realpath(exe)
+
+    for manifest in (Path(runfiles_dir) / "MANIFEST", Path(f"{exe}.runfiles_manifest")):
+        if not manifest.is_file():
+            continue
+        try:
+            with manifest.open("r", encoding="utf-8", errors="replace") as f:
+                for raw_line in f:
+                    line = raw_line.rstrip("\r\n")
+                    if " " not in line:
+                        continue
+                    rel_path, target_path = line.split(" ", 1)
+                    if target_path == exe or os.path.realpath(target_path) == real_exe:
+                        repo_dir = rel_path.split("/", 1)[0]
+                        if repo_dir:
+                            candidate = os.path.join(runfiles_dir, repo_dir)
+                            if os.path.isdir(candidate):
+                                return candidate
+                        break
+        except OSError:
+            continue
+
+    execroot_repo = os.path.basename(execroot.rstrip(os.sep))
+    if execroot_repo:
+        candidate = os.path.join(runfiles_dir, execroot_repo)
+        if os.path.isdir(candidate):
+            return candidate
+
+    if os.path.isdir(runfiles_dir):
+        return runfiles_dir
+    return workspace
+
+
 def run_detached_binary(
     exe: str,
     args: Sequence[str],
@@ -542,7 +586,7 @@ def run_detached_binary(
     diff_paths: Sequence[str] | None = None,
 ) -> int:
     runfiles_dir = f"{exe}.runfiles"
-    cwd = os.path.join(runfiles_dir, "_main")
+    cwd = resolve_runfiles_cwd(exe, execroot, workspace)
     env = detached_env(os.environ, workspace, execroot, runfiles_dir)
     cmd = [exe, *args]
     if diff_paths:

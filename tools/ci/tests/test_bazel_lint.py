@@ -649,5 +649,88 @@ class LinuxCpuAffinityTests(unittest.TestCase):
             self.assertEqual(applied, [])
 
 
+class RunfilesCwdResolutionTests(unittest.TestCase):
+    def test_resolves_non_main_repo_dir_from_manifest_and_runs_detached_binary(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="bazel-lint-runfiles-") as tmp:
+            root = Path(tmp)
+            workspace = root / "workspace"
+            workspace.mkdir()
+            execroot = root / "execroot" / "custom_repo"
+            exe = _write_executable(
+                execroot / "bin" / "fake_linter",
+                "#!/usr/bin/env bash\npwd\nexit 0\n",
+            )
+            runfiles = Path(f"{exe}.runfiles")
+            repo_dir = runfiles / "custom_repo"
+            repo_dir.mkdir(parents=True)
+            (runfiles / "MANIFEST").write_text(
+                f"custom_repo/bin/fake_linter {exe}\n",
+                encoding="utf-8",
+            )
+
+            resolved = bazel_lint.resolve_runfiles_cwd(str(exe), str(execroot), str(workspace))
+            self.assertEqual(resolved, str(repo_dir))
+
+            log_path = root / "tool.log"
+            with log_path.open("w", encoding="utf-8") as log_file:
+                rc = bazel_lint.run_detached_binary(
+                    str(exe),
+                    (),
+                    workspace=str(workspace),
+                    execroot=str(execroot),
+                    log_file=log_file,
+                )
+            self.assertEqual(rc, 0)
+            self.assertEqual(
+                os.path.realpath(log_path.read_text(encoding="utf-8").strip()),
+                os.path.realpath(str(repo_dir)),
+            )
+
+    def test_resolves_from_sibling_runfiles_manifest_and_fallbacks(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="bazel-lint-runfiles-fb-") as tmp:
+            root = Path(tmp)
+            workspace = root / "workspace"
+            workspace.mkdir()
+
+            # 1. Sibling <exe>.runfiles_manifest when <exe>.runfiles/MANIFEST is absent.
+            execroot_a = root / "execroot_a" / "different_name"
+            exe_a = _write_executable(execroot_a / "bin" / "tool_a", "#!/usr/bin/env bash\nexit 0\n")
+            repo_a = Path(f"{exe_a}.runfiles") / "manifest_repo"
+            repo_a.mkdir(parents=True)
+            Path(f"{exe_a}.runfiles_manifest").write_text(
+                f"manifest_repo/bin/tool_a {exe_a}\n",
+                encoding="utf-8",
+            )
+            self.assertEqual(
+                bazel_lint.resolve_runfiles_cwd(str(exe_a), str(execroot_a), str(workspace)),
+                str(repo_a),
+            )
+
+            # 2. Execroot basename fallback when no manifest exists.
+            execroot_b = root / "execroot_b" / "dd_agent_repo"
+            exe_b = _write_executable(execroot_b / "bin" / "tool_b", "#!/usr/bin/env bash\nexit 0\n")
+            repo_b = Path(f"{exe_b}.runfiles") / "dd_agent_repo"
+            repo_b.mkdir(parents=True)
+            self.assertEqual(
+                bazel_lint.resolve_runfiles_cwd(str(exe_b), str(execroot_b), str(workspace)),
+                str(repo_b),
+            )
+
+            # 3. Fallback to runfiles_dir (and workspace when runfiles_dir is absent) never fails cwd.
+            execroot_c = root / "execroot_c" / "other"
+            exe_c = _write_executable(execroot_c / "bin" / "tool_c", "#!/usr/bin/env bash\nexit 0\n")
+            rf_c = Path(f"{exe_c}.runfiles")
+            rf_c.mkdir(parents=True)
+            self.assertEqual(
+                bazel_lint.resolve_runfiles_cwd(str(exe_c), str(execroot_c), str(workspace)),
+                str(rf_c),
+            )
+            rf_c.rmdir()
+            self.assertEqual(
+                bazel_lint.resolve_runfiles_cwd(str(exe_c), str(execroot_c), str(workspace)),
+                str(workspace),
+            )
+
+
 if __name__ == "__main__":
     unittest.main()
