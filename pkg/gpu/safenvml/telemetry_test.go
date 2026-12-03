@@ -8,6 +8,7 @@
 package safenvml
 
 import (
+	"sync"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -175,6 +176,11 @@ func TestNvmlStateTelemetry_StartStop(t *testing.T) {
 
 		// Start the tracker
 		tracker.Start()
+		// A failed assertion must not leave the tracker goroutine alive: it
+		// would keep the synctest bubble from exiting. Stop is not idempotent,
+		// so guard it.
+		stop := sync.OnceFunc(tracker.Stop)
+		t.Cleanup(stop)
 
 		// Wait for a few checks to occur
 		time.Sleep(350 * time.Millisecond)
@@ -189,7 +195,7 @@ func TestNvmlStateTelemetry_StartStop(t *testing.T) {
 		assert.LessOrEqual(t, errorCount, float64(5), "Expected no more than 5 checks in 350ms with 100ms interval")
 
 		// Stop should cleanly shut down
-		tracker.Stop()
+		stop()
 
 		// After stop, no more checks should occur
 		errorMetrics, err = telemetryMock.GetCountMetric("gpu__nvml", "init_errors")
