@@ -1,5 +1,6 @@
 import os
 import subprocess
+import tempfile
 import unittest
 from dataclasses import replace
 from pathlib import Path
@@ -77,6 +78,21 @@ class TestBazelParity(unittest.TestCase):
         self.assertEqual(items['field_version']['status'], 'done')
         self.assertEqual(items['field_signature']['status'], 'done')
         self.assertEqual(items['field_postinst']['status'], 'done')
+
+    def test_find_packages_selects_native_arch(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            names = [
+                'datadog-agent_7.80.0-1_amd64.deb',
+                'datadog-agent_7.80.0-1_arm64.deb',
+                'datadog-agent-dbg_7.80.0-1_arm64.deb',
+                'datadog-agent-7.80.0-1.x86_64.rpm',
+                'datadog-agent-7.80.0-1.aarch64.rpm',
+            ]
+            for name in names:
+                Path(tmp, name).touch()
+            self.assertEqual(parity.find_packages(tmp, 'datadog-agent', 'deb', 'arm64').name, names[1])
+            self.assertEqual(parity.find_packages(tmp, 'datadog-agent', 'rpm', 'arm64').name, names[4])
+            self.assertEqual(parity.find_packages(tmp, 'datadog-agent', 'rpm', 'amd64').name, names[3])
 
     def test_bazel_targets(self):
         self.assertEqual(product('both').bazel_targets('amd64'), ['//both:debian', '//both:rpm'])
