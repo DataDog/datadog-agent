@@ -64,9 +64,6 @@ RC_X509_INSTALL_PLATFORMS = {
     ("darwin", "x86_64"): "macos_x86_64",
     ("win32", "x86_64"): "windows_x86_64",
 }
-# The flavors whose Agent includes the rc-x509 module: IoT doesn't import it,
-# and FIPS builds exclude it.
-RC_X509_FLAVORS = {AgentFlavor.base, AgentFlavor.heroku}
 
 
 def rc_x509_install_target(target_platform, arch):
@@ -93,7 +90,9 @@ def needs_rc_x509_build_files(flavor, target_platform, arch, enable_bazel):
     Elsewhere the module's no-op variant is built, which links nothing.
     """
     return (
-        flavor in RC_X509_FLAVORS
+        # IoT doesn't import the module, and FIPS builds get its no-op variant.
+        not flavor.is_iot()
+        and not flavor.is_fips()
         and (target_platform, arch.bazel_cpu) in RC_X509_INSTALL_PLATFORMS
         and not enable_bazel
     )

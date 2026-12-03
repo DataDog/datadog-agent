@@ -64,7 +64,7 @@ class TestRCX509BuildInputs(unittest.TestCase):
         bazel.assert_not_called()
 
     def test_needs_build_files_for_the_agent_flavors_on_supported_targets(self, _local):
-        for flavor in (AgentFlavor.base, AgentFlavor.heroku):
+        for flavor in (AgentFlavor.base, AgentFlavor.heroku, AgentFlavor.recorder):
             for target_platform, arch in (
                 ("linux", ARCH_AMD64),
                 ("linux", ARCH_ARM64),
