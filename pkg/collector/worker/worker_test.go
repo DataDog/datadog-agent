@@ -572,12 +572,38 @@ func TestWorkerConcurrentCheckScheduling(t *testing.T) {
 	worker, err := NewWorker(aggregator.NewNoOpSenderManager(), haagentmock.NewMockHaAgent(), 100, 200, pendingChecksChan, checksTracker, mockShouldAddStatsFunc, 0)
 	require.Nil(t, err)
 
+	before := skippedAlreadyRunningCount(t, testCheck.String())
+
 	worker.Run(context.Background())
 
 	assert.Equal(t, 0, testCheck.RunCount())
 	assert.Equal(t, 0, int(expvars.GetRunsCount()))
 	assert.Equal(t, 0, int(expvars.GetErrorsCount()))
 	assert.Equal(t, 0, int(expvars.GetWarningsCount()))
+	assert.Equal(t, before+1, skippedAlreadyRunningCount(t, testCheck.String()))
+}
+
+// skippedAlreadyRunningCount returns the current value of the
+// checks.skipped_already_running counter for the given check name.
+func skippedAlreadyRunningCount(t *testing.T, checkName string) float64 {
+	t.Helper()
+
+	families, err := telemetryimpl.GetCompatComponent().Gather(telemetry.NoFilter)
+	require.NoError(t, err)
+
+	for _, family := range families {
+		if family.GetName() != "checks__skipped_already_running" {
+			continue
+		}
+		for _, metric := range family.GetMetric() {
+			for _, label := range metric.GetLabel() {
+				if label.GetName() == "check_name" && label.GetValue() == checkName {
+					return metric.GetCounter().GetValue()
+				}
+			}
+		}
+	}
+	return 0
 }
 
 func TestWorkerStatsAddition(t *testing.T) {
