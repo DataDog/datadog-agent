@@ -57,6 +57,11 @@ func (s *TagSnapshot) All() iter.Seq[string] {
 	}
 }
 
+// HasService reports whether the snapshot holds its source's service, so Origin.TagSnapshot reports no message service.
+func (s *TagSnapshot) HasService() bool {
+	return s.service != ""
+}
+
 // Cached returns the value last stored with SetCached, or nil.
 func (s *TagSnapshot) Cached() any {
 	if v := s.cache.Load(); v != nil {

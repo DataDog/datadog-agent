@@ -428,6 +428,11 @@ func BenchmarkCheckExpression(b *testing.B) {
 		scase[i] = []string{fmt.Sprintf("scase:s%02d AND (team:x OR stream:stderr) AND NOT env:dev", i)}
 	}
 	cases = append(cases, benchCase{"scase=22/miss", scase})
+	noreq := make([][]string, 15)
+	for i := range noreq {
+		noreq[i] = []string{fmt.Sprintf("(team:e%d OR team:f%d) AND NOT tier:canary", i, i)}
+	}
+	cases = append(cases, benchCase{"noreq=15/miss", noreq})
 	for _, c := range cases {
 		e := NewEnforcer()
 		if len(c.quotas) > 0 {
@@ -484,5 +489,56 @@ func TestPlanSkipsExpressionWithFilteredRequiredLeaf(t *testing.T) {
 		snap, _, _, _ := src.msg(nil, nil).Origin.TagSnapshot()
 		f, _ := src.source.TagFilter()
 		assert.Len(t, rs.planFor(snap, f, false).exprs, want, exclude)
+	}
+}
+
+func TestPlanFixesExpressionsMessagesCannotChange(t *testing.T) {
+	rs := ruleSetOf(t, []string{"team:x OR stream:stderr"}, []string{"source:nginx OR team:y"}, []string{"team:a OR team:b"})
+	src := newSnapshotSource(nil, []string{"team:b"}, "")
+	msg := func(source string, msgTags ...string) *message.Origin {
+		o := src.msg(nil, msgTags).Origin
+		o.SetSource(source)
+		return o
+	}
+	snap, _, _, _ := msg("").TagSnapshot()
+	p := rs.planFor(snap, nil, false)
+	assert.Equal(t, 2, p.exprFixed)
+	require.Len(t, p.exprAttr, 1)
+	assert.Equal(t, 1, p.exprAttr[0].i)
+
+	for _, c := range []struct {
+		source  string
+		msgTags []string
+		want    int
+	}{
+		{"apache", nil, 2},
+		{"nginx", nil, 1},
+		{"NGINX", nil, 1},
+		{"apache", []string{"stream:stdout"}, 2},
+		{"apache", []string{"stream:stderr"}, 0},
+		{"apache", []string{"Stream:STDERR"}, 0},
+	} {
+		assert.Same(t, rs.quotas[c.want], rs.match(msg(c.source, c.msgTags...), ""), "source %q tags %v", c.source, c.msgTags)
+	}
+}
+
+func TestPlanServiceLeafFixedWhenSnapshotHoldsService(t *testing.T) {
+	rs := ruleSetOf(t, []string{"service:web OR team:x"})
+	for _, c := range []struct {
+		configService, msgService string
+		attr                      int
+		match                     bool
+	}{
+		{"", "web", 1, true},
+		{"", "api", 1, false},
+		{"web", "", 0, true},
+		{"api", "web", 0, false},
+	} {
+		src := newServiceSource(nil, nil, "", c.configService)
+		src.msgService = c.msgService
+		o := src.msg(nil, nil).Origin
+		snap, _, _, _ := o.TagSnapshot()
+		assert.Len(t, rs.planFor(snap, nil, false).exprAttr, c.attr, "%+v", c)
+		assert.Equal(t, c.match, rs.match(o, "") != nil, "%+v", c)
 	}
 }
