@@ -89,12 +89,14 @@ same applies to doubles: a number beyond the double range is an evaluation error
 when read directly, and reads as positive or negative infinity inside a parent.
 
 Rules evaluate invalid UTF-8 bytes in a record as U+FFFD, as the encoder
-replaces them before sending. Only evaluation and edited output see the
-replacement: `body` and a message that nothing rewrites keep their original
-bytes, while a record that a JSON field mask rewrites is written with U+FFFD in
-place of the invalid bytes. An unpaired surrogate escape such as `\ud800` is an
-evaluation error, because decoding it could merge distinct keys. Duplicate keys
-use the last value; shadowed values are ignored.
+replaces them before sending, and a raw control character inside a string, such
+as a tab, as if it were escaped: strict JSON forbids those characters, but some
+producers write them. Only evaluation and edited output see these repairs:
+`body` and a message that nothing rewrites keep their original bytes, while a
+record that a JSON field mask rewrites is written with U+FFFD in place of the
+invalid bytes and with the control characters escaped. An unpaired surrogate
+escape such as `\ud800` is an evaluation error, because decoding it could merge
+distinct keys. Duplicate keys use the last value; shadowed values are ignored.
 
 The registered converters are `IsMatch`, `HasPrefix`, `HasSuffix`, `IsString`,
 `IsInt`, `IsDouble`, `IsBool`, `IsMap`, `IsList`, `Len`, `Int`, `Double`, and
@@ -261,3 +263,58 @@ includes log content.
 Shared configuration parsing checks names, rule types, required fields, and regular expressions. The logs runtime compiles OTTL separately: global rules are checked when the logs agent or synchronous sender starts, and source rules are checked before the source is delivered to a launcher. `agent analyze-logs` uses the same full validation. Invalid global OTTL prevents logs startup; an invalid source remains visible with its rule name and parser error in Agent status and is not tailed. A structural config check alone does not validate OTTL syntax.
 
 Compilation happens during setup, once for each rule definition. Compiled rules are shared by processing pipelines and inherited container sources. Global and source rules still share a pooled context and a lazy JSON parse per message. The shared config package only knows a small execution interface; it does not import OTTL, its parser, or its supported functions. This keeps those dependencies out of binaries that only consume logs configuration.
+
+## What OTTL rules support
+
+**Agents.** OTTL rules run where the logs pipeline is built with the OTTL
+runtime: the Agent on Linux, Windows, and macOS, the FIPS Agent, the Heroku
+Agent, serverless, and the DDOT logs pipeline (global rules). The IoT Agent
+doesn't include it, so any OTTL rule is a configuration error there: a global
+one prevents logs startup and a source one keeps that source from being tailed.
+Rules are never skipped silently.
+
+**Get pod logs.** The private action runner's Kubernetes "Get pod logs" action
+applies the global `mask_sequences` rules of the process that runs it, such as
+the cluster agent, to the logs it returns. It doesn't run OTTL, so a single
+global OTTL mask, even a body-only one such as
+`replace_pattern(body, "password=[^ ]+", "password=***")`, makes **every** Get
+pod logs request fail with an error rather than return logs that might be
+unmasked. The runner logs a warning naming the rule when it starts. Write global
+masks for that process as regex `pattern` rules; regex masks keep working, and
+filters don't affect the action.
+
+**Rule types.** `ottl` is accepted on `include_at_match`, `exclude_at_match`, and
+`mask_sequences`. It is a configuration error on `multi_line`,
+`exclude_truncated`, and `remap_source`, together with `pattern`, or together
+with `replace_placeholder`.
+
+**Log sources.** Rules see the log content after decoding and multiline
+aggregation: a file or socket line, a container's log line without the runtime's
+envelope, or, by default (`process_raw_message: true`), the whole journald entry
+or Windows event as JSON. Agent tags, `service`, `source`, and host metadata are
+not part of `attributes`.
+
+| Content | Filters on `attributes` | Masks on `attributes` | Rules on `body` |
+| --- | --- | --- | --- |
+| JSON object | Evaluated | Applied | Evaluated or applied |
+| JSON array or scalar, plain text, broken JSON | Skipped; the log is kept | The log is dropped | Evaluated or applied |
+| Invalid UTF-8 bytes | Evaluated as if they were U+FFFD | Applied as if they were U+FFFD; an edited record is written with U+FFFD | Evaluated or applied on the original bytes |
+| Raw control characters, such as a tab, inside a string | Evaluated as if escaped | Applied as if escaped; an edited record is written with the escape | Evaluated or applied on the original bytes |
+
+**Language.** Paths are `attributes[...]` (nested keys and array indexes),
+`body`, and the aliases `log.attributes` and `log.body`. Conditions, in filters
+and in a mask's `where`, can use the 13 converters listed under
+[Available data](#available-data). Masks use one `set`, `replace_pattern`, or
+`replace_match` statement.
+
+Not supported:
+
+- other OTTL functions, such as `ParseJSON`, `Concat`, `delete_key`,
+  `keep_keys`, or `merge_maps`;
+- resource, scope, or instrumentation paths;
+- assigning objects or arrays, creating missing parents, or deleting fields;
+- computed replacements, and the optional function and format arguments of
+  `replace_pattern` and `replace_match`;
+- more than one statement per rule;
+- a configurable error mode. Filters always pass a log through on an error, and
+  masks always drop it.
