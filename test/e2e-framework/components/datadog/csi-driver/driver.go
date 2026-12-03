@@ -41,9 +41,10 @@ func NewDatadogCSIDriver(e config.Env, kubeProvider *kubernetes.Provider, csiDri
 			return err
 		}
 		opts = append(opts, utils.PulumiDependsOn(imgPullSecret))
-		reg := strings.SplitN(e.ImagePullRegistry(), ",", 2)[0]
-		csiRepo = reg + "/dockerhub/datadog/csi-driver"
-		registrarRepo = reg + "/sig-storage/csi-node-driver-registrar"
+		if reg := strings.SplitN(e.ImagePullRegistry(), ",", 2)[0]; strings.Contains(reg, ".dkr.ecr.") {
+			csiRepo = reg + "/dockerhub/datadog/csi-driver"
+			registrarRepo = reg + "/sig-storage/csi-node-driver-registrar"
+		}
 	}
 
 	imageMap := pulumi.Map{
