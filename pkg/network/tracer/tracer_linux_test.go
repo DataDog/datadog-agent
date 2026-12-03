@@ -2582,6 +2582,17 @@ func (s *TracerSuite) TestPreexistingConnectionDirection() {
 
 	// Enable BPF-based system probe
 	tr := setupTracer(t, testConfig())
+
+	// Byte counts aren't checked:
+	//   - in eBPF-less, which misses the first packets of a connection that existed before it
+	//     started, while the connection is still in connStatAttempted;
+	//   - where the fentry tracer may undercount bytes (see fentryMayUndercountBytes).
+	// The direction and ports don't depend on byte counting.
+	checkBytes := !tr.config.EnableEbpfless && !fentryMayUndercountBytes(tr)
+	if !checkBytes {
+		t.Logf("not checking byte counts for the %s tracer on this kernel", ebpftest.GetBuildMode())
+	}
+
 	// Write more data so that the tracer will notice the connection
 	_, err = c.Write(genPayload(clientMessageSize))
 	require.NoError(t, err)
@@ -2608,12 +2619,11 @@ func (s *TracerSuite) TestPreexistingConnectionDirection() {
 		require.True(collect, incoming != nil && outgoing != nil)
 
 		m := outgoing.Monotonic
-		// skip byte counts in ebpfless: for ebpfless pre-existing connections,
-		// byte counts will miss the first couple packets while in connStatAttempted.
-		if !tr.config.EnableEbpfless {
+		if checkBytes {
 			assert.Equal(collect, clientMessageSize, int(m.SentBytes))
 			assert.InDelta(collect, serverMessageSize, int(m.RecvBytes), 1)
-
+		}
+		if !tr.config.EnableEbpfless {
 			assert.Equal(collect, os.Getpid(), int(outgoing.Pid))
 		}
 		assert.Equal(collect, addrPort(server.Address()), int(outgoing.DPort))
@@ -2621,12 +2631,11 @@ func (s *TracerSuite) TestPreexistingConnectionDirection() {
 		assert.Equal(collect, network.OUTGOING, outgoing.Direction)
 
 		m = incoming.Monotonic
-		// skip byte counts in ebpfless: for ebpfless pre-existing connections,
-		// byte counts will miss the first couple packets while in connStatAttempted.
-		if !tr.config.EnableEbpfless {
+		if checkBytes {
 			assert.InDelta(collect, clientMessageSize, int(m.RecvBytes), 1)
 			assert.Equal(collect, serverMessageSize, int(m.SentBytes))
-
+		}
+		if !tr.config.EnableEbpfless {
 			assert.Equal(collect, os.Getpid(), int(incoming.Pid))
 		}
 		assert.Equal(collect, addrPort(server.Address()), int(incoming.SPort))
@@ -2634,6 +2643,18 @@ func (s *TracerSuite) TestPreexistingConnectionDirection() {
 		assert.Equal(collect, network.INCOMING, incoming.Direction)
 	}, 3*time.Second, 100*time.Millisecond, "could not find connection incoming and outgoing connections")
 
+}
+
+// fentryMayUndercountBytes reports whether the fentry tracer can report short byte counts for any
+// connection: on 7.0+ kernels (always preemptible on x86-64 and arm64), the kernel skips a
+// fentry/fexit program when an earlier run of it on the same CPU was preempted, and the bytes
+// of the skipped call are lost.
+func fentryMayUndercountBytes(tr *Tracer) bool {
+	if tr.ebpfTracer.Type() != connection.TracerTypeFentry {
+		return false
+	}
+	kv, err := kernel.HostVersion()
+	return err == nil && kv >= kernel.VersionCode(7, 0, 0)
 }
 
 func (s *TracerSuite) TestPreexistingEmptyIncomingConnectionDirection() {
