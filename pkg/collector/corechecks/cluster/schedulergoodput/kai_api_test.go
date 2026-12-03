@@ -11,7 +11,9 @@ import (
 	"context"
 	"errors"
 	"sync"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -21,18 +23,25 @@ import (
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/kubernetes/fake"
+	k8stesting "k8s.io/client-go/testing"
 
 	workloadmeta "github.com/DataDog/datadog-agent/comp/core/workloadmeta/def"
 )
 
 func newFakeInformerPods(pods ...corev1.Pod) *informerPods {
+	p, _ := newFakeInformerPodsWithClient(pods...)
+	return p
+}
+
+func newFakeInformerPodsWithClient(pods ...corev1.Pod) (*informerPods, *fake.Clientset) {
 	objects := make([]runtime.Object, 0, len(pods))
 	for i := range pods {
 		objects = append(objects, &pods[i])
 	}
+	client := fake.NewSimpleClientset(objects...)
 	p := newInformerPods("kai-scheduler")
-	p.newClient = func() (kubernetes.Interface, error) { return fake.NewSimpleClientset(objects...), nil }
-	return p
+	p.newClient = func() (kubernetes.Interface, error) { return client, nil }
+	return p, client
 }
 
 // listWhenSynced lists the pods: the list that starts the informer waits for
@@ -168,4 +177,47 @@ func TestInformerPodsListAgainAfterLosingAccess(t *testing.T) {
 
 	p.onWatchError(stopCh, synced, forbidden)
 	assert.Len(t, listWhenSynced(t, p), 1, "an error of the stopped informer is ignored")
+}
+
+func TestInformerPodsStopCountingWhenTheAPIServerStaysUnreachable(t *testing.T) {
+	p, client := newFakeInformerPodsWithClient(kaiPod("pg", 0, "1"))
+	t.Cleanup(p.close)
+	now := start
+	p.now = func() time.Time { return now }
+	var unreachable atomic.Bool
+	client.PrependReactor("list", "pods", func(k8stesting.Action) (bool, runtime.Object, error) {
+		if unreachable.Load() {
+			return true, nil, errors.New("the API server is unreachable")
+		}
+		return false, nil, nil
+	})
+	require.Len(t, listWhenSynced(t, p), 1)
+
+	// A short outage keeps the cache: the probe fails, but within the grace period.
+	unreachable.Store(true)
+	now = at(61)
+	assert.Len(t, listWhenSynced(t, p), 1, "the first failed probe is within the grace period")
+	unreachable.Store(false)
+	now = at(122)
+	assert.Len(t, listWhenSynced(t, p), 1, "the probe succeeds again")
+
+	// A lasting one stops the informer once the grace period is over.
+	unreachable.Store(true)
+	now = at(183)
+	assert.Len(t, listWhenSynced(t, p), 1)
+	now = at(244)
+	_, err := p.list(context.Background())
+	assert.ErrorIs(t, err, errPodsNotSynced, "the cache is not trusted after the grace period")
+	assert.Nil(t, p.stopCh, "the informer is stopped")
+
+	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
+	defer cancel()
+	_, err = p.list(ctx)
+	assert.ErrorIs(t, err, errPodsNotSynced, "the pods cannot be listed again yet")
+
+	unreachable.Store(false)
+	assert.Eventually(t, func() bool {
+		pods, err := p.list(context.Background())
+		return err == nil && len(pods) == 1
+	}, 10*time.Second, 50*time.Millisecond, "counting resumes once the pods are listed again")
 }
