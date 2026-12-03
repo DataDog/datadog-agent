@@ -769,10 +769,37 @@ exit 0
             )
             self.assertIsNone(bazel_lint.resolve_runfiles_cwd(str(exe_4), str(execroot_4)))
 
+            # Case 5: Partially populated tree where launcher and first entry of every repo
+            # ARE materialized, but a second required entry (inner_tool) in MANIFEST is missing.
+            execroot_5 = root / "execroot_5" / "custom_repo"
+            exe_5 = self._make_go_shim_launcher(execroot_5 / "bin" / "go_mod_tidy_all.sh")
+            rf_5 = Path(f"{exe_5}.runfiles")
+            link_5 = rf_5 / "custom_repo" / "bin" / "go_mod_tidy_all.sh"
+            link_5.parent.mkdir(parents=True)
+            link_5.symlink_to(exe_5)
+            fake_go_5 = _write_executable(
+                rf_5 / "ext_go_sdk" / "bin" / "fake_go",
+                "#!/usr/bin/env bash\necho go1.25\n",
+            )
+            missing_inner_tool = execroot_5 / "tools" / "inner_tool"
+            (rf_5 / "MANIFEST").write_text(
+                f"custom_repo/bin/go_mod_tidy_all.sh {exe_5}\n"
+                f"ext_go_sdk/bin/fake_go {fake_go_5}\n"
+                f"custom_repo/tools/inner_tool {missing_inner_tool}\n",
+                encoding="utf-8",
+            )
+            self.assertIsNone(bazel_lint.resolve_runfiles_cwd(str(exe_5), str(execroot_5)))
+
             # Every broken layout must fall back to bazel run instead of detaching and failing exit 127.
             with mock.patch.dict(os.environ, patched_env, clear=True):
                 for idx, (exe, execroot) in enumerate(
-                    ((exe_1, execroot_1), (exe_2, execroot_2), (exe_3, execroot_3), (exe_4, execroot_4)),
+                    (
+                        (exe_1, execroot_1),
+                        (exe_2, execroot_2),
+                        (exe_3, execroot_3),
+                        (exe_4, execroot_4),
+                        (exe_5, execroot_5),
+                    ),
                     start=1,
                 ):
                     log_path = root / f"case_{idx}.log"
@@ -789,7 +816,7 @@ exit 0
                     self.assertIn("falling back to bazel run //:go_mod_tidy_all", log_path.read_text(encoding="utf-8"))
 
             invocations = bazel_invocations.read_text(encoding="utf-8").splitlines()
-            self.assertEqual(invocations, ["BAZEL_FALLBACK:run //:go_mod_tidy_all -- -diff"] * 4)
+            self.assertEqual(invocations, ["BAZEL_FALLBACK:run //:go_mod_tidy_all -- -diff"] * 5)
 
     def test_run_all_checks_falls_back_to_serialized_bazel_run_without_deadlock(self) -> None:
         with tempfile.TemporaryDirectory(prefix="bazel-lint-all-fb-") as tmp:

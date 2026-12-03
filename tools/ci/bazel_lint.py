@@ -552,7 +552,6 @@ def resolve_runfiles_cwd(exe: str, execroot: str) -> str | None:
             continue
         manifest_found = True
         exe_rel_path: str | None = None
-        repo_samples: dict[str, str] = {}
         try:
             with manifest.open("r", encoding="utf-8", errors="replace") as f:
                 for raw_line in f:
@@ -560,10 +559,10 @@ def resolve_runfiles_cwd(exe: str, execroot: str) -> str | None:
                     if " " not in line:
                         continue
                     rel_path, target_path = line.split(" ", 1)
-                    if "/" in rel_path and target_path:
-                        repo = rel_path.split("/", 1)[0]
-                        if repo and repo not in repo_samples:
-                            repo_samples[repo] = rel_path
+                    # Verify every mapped entry in MANIFEST exists in the runfiles tree so a
+                    # partially populated tree never detaches and exits 127 on a missing binary.
+                    if not rel_path or not os.path.exists(os.path.join(runfiles_dir, rel_path)):
+                        return None
                     if exe_rel_path is None and (target_path == exe or os.path.realpath(target_path) == real_exe):
                         exe_rel_path = rel_path
         except OSError:
@@ -575,13 +574,6 @@ def resolve_runfiles_cwd(exe: str, execroot: str) -> str | None:
         candidate = os.path.join(runfiles_dir, repo_dir)
         if not os.path.isdir(candidate):
             return None
-        # Verify the executable link and each referenced repo subtree exist on disk
-        # (catches manifest-only layouts and empty or partial .runfiles trees).
-        if not os.path.exists(os.path.join(runfiles_dir, exe_rel_path)):
-            return None
-        for sample_rel in repo_samples.values():
-            if not os.path.exists(os.path.join(runfiles_dir, sample_rel)):
-                return None
         return candidate
 
     if manifest_found:
