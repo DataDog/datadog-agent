@@ -237,16 +237,46 @@ func TestParseNodeList(t *testing.T) {
 }
 
 func TestNUMANodesWithCPUs(t *testing.T) {
-	root := t.TempDir()
-	_, err := numaNodesWithCPUs(root)
-	require.Error(t, err, "no sysfs file")
+	// writeSysfs makes a sysfs root, with has_cpu set to hasCPU unless it is empty
+	writeSysfs := func(t *testing.T, hasCPU string) string {
+		root := t.TempDir()
+		require.NoError(t, os.MkdirAll(filepath.Join(root, "fs", "cgroup"), 0o755))
+		if hasCPU != "" {
+			dir := filepath.Join(root, "devices", "system", "node")
+			require.NoError(t, os.MkdirAll(dir, 0o755))
+			require.NoError(t, os.WriteFile(filepath.Join(dir, "has_cpu"), []byte(hasCPU), 0o644))
+		}
+		return root
+	}
 
-	dir := filepath.Join(root, "devices", "system", "node")
-	require.NoError(t, os.MkdirAll(dir, 0o755))
-	require.NoError(t, os.WriteFile(filepath.Join(dir, "has_cpu"), []byte("0-1\n"), 0o644))
-	nodes, err := numaNodesWithCPUs(root)
-	require.NoError(t, err)
-	assert.Equal(t, []int{0, 1}, nodes)
+	t.Run("host sysfs", func(t *testing.T) {
+		nodes, err := numaNodesWithCPUs(writeSysfs(t, "0-1\n"), writeSysfs(t, "0\n"))
+		require.NoError(t, err)
+		assert.Equal(t, []int{0, 1}, nodes, "the first root that lists nodes wins")
+	})
+
+	t.Run("HOST_SYS holds only the cgroup mount", func(t *testing.T) {
+		// the Helm chart mounts the host's /sys/fs/cgroup at /host/sys/fs/cgroup; the container's own /sys has the
+		// host's device tree
+		nodes, err := numaNodesWithCPUs(writeSysfs(t, ""), writeSysfs(t, "0-1\n"))
+		require.NoError(t, err)
+		assert.Equal(t, []int{0, 1}, nodes)
+	})
+
+	t.Run("an invalid list falls through", func(t *testing.T) {
+		nodes, err := numaNodesWithCPUs(writeSysfs(t, "garbage\n"), writeSysfs(t, "0,2\n"))
+		require.NoError(t, err)
+		assert.Equal(t, []int{0, 2}, nodes)
+	})
+
+	t.Run("no root lists nodes", func(t *testing.T) {
+		hostSys := writeSysfs(t, "")
+		_, err := numaNodesWithCPUs(hostSys, hostSys, writeSysfs(t, ""))
+		assert.ErrorIs(t, err, errNUMADetection)
+		assert.ErrorIs(t, err, os.ErrNotExist)
+		_, err = numaNodesWithCPUs()
+		assert.ErrorIs(t, err, errNUMADetection)
+	})
 }
 
 func TestPlanNUMAMaps(t *testing.T) {

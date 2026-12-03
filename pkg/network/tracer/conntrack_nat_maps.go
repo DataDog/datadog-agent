@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -109,14 +110,36 @@ func (ms natMaps) deleteTranslation(key, scratch *netebpf.ConntrackTuple) delete
 	return res
 }
 
-// numaNodesWithCPUs returns the IDs of the NUMA nodes that have CPUs, from sysfs. Nodes without CPUs, such as
-// memory-only CXL nodes, never run the conntrack probes, so they get no map.
-func numaNodesWithCPUs(sysRoot string) ([]int, error) {
-	content, err := os.ReadFile(sysRoot + "/devices/system/node/has_cpu")
-	if err != nil {
-		return nil, err
+// errNUMADetection wraps failures to find the host's NUMA nodes, as opposed to a host whose nodes don't suit the
+// per-node maps
+var errNUMADetection = errors.New("could not list NUMA nodes")
+
+// numaNodesWithCPUs returns the IDs of the NUMA nodes that have CPUs, from the first of the sysfs roots that lists
+// them. Nodes without CPUs, such as memory-only CXL nodes, never run the conntrack probes, so they get no map.
+//
+// Callers pass the host's sysfs (kernel.HostSys()) first, then /sys: the device tree isn't namespaced, so a container's
+// own /sys has the host's nodes, while a deployment's HOST_SYS mount can hold only part of the host's sysfs, such as
+// /host/sys/fs/cgroup in the Helm chart.
+func numaNodesWithCPUs(sysRoots ...string) ([]int, error) {
+	var errs []error
+	for _, root := range slices.Compact(slices.Clone(sysRoots)) {
+		path := filepath.Join(root, "devices", "system", "node", "has_cpu")
+		content, err := os.ReadFile(path)
+		if err != nil {
+			errs = append(errs, err)
+			continue
+		}
+		nodes, err := parseNodeList(strings.TrimSpace(string(content)))
+		if err != nil {
+			errs = append(errs, fmt.Errorf("%s: %w", path, err))
+			continue
+		}
+		return nodes, nil
 	}
-	return parseNodeList(strings.TrimSpace(string(content)))
+	if len(errs) == 0 {
+		errs = append(errs, errors.New("no sysfs root"))
+	}
+	return nil, fmt.Errorf("%w: %w", errNUMADetection, errors.Join(errs...))
 }
 
 // parseNodeList parses the kernel's list format for node and CPU masks, such as "0", "0-1" or "0,2-3"

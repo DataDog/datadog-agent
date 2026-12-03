@@ -65,6 +65,7 @@ var conntrackerTelemetry = struct {
 	unregistersTotal    telemetryComp.Counter
 	registersTotal      *prometheus.Desc
 	numaMapEntries      *prometheus.Desc
+	numaMapsActive      *prometheus.Desc
 }{
 	telemetryimpl.GetCompatComponent().NewHistogram(ebpfConntrackerModuleName, "gets_duration_nanoseconds", []string{}, "Histogram measuring the time spent retrieving connection tuples from the EBPF map", defaultBuckets),
 	telemetryimpl.GetCompatComponent().NewHistogram(ebpfConntrackerModuleName, "unregisters_duration_nanoseconds", []string{}, "Histogram measuring the time spent deleting connection tuples from the EBPF map", defaultBuckets),
@@ -72,6 +73,7 @@ var conntrackerTelemetry = struct {
 	telemetryimpl.GetCompatComponent().NewCounter(ebpfConntrackerModuleName, "unregisters_total", []string{}, "Counter measuring the total number of attempts to delete connection tuples from the EBPF map"),
 	prometheus.NewDesc(ebpfConntrackerModuleName+"__registers_total", "Counter measuring the total number of attempts to update/create connection tuples in the EBPF map", nil, nil),
 	prometheus.NewDesc(ebpfConntrackerModuleName+"__numa_map_entries", "Gauge of the entries in each per-NUMA-node NAT map, by node, with network_config.conntrack_numa_local_maps", []string{"node"}, nil),
+	prometheus.NewDesc(ebpfConntrackerModuleName+"__numa_maps_active", "Gauge, 1 when the eBPF conntracker uses per-NUMA-node NAT maps, else 0", nil, nil),
 }
 
 type ebpfConntracker struct {
@@ -104,7 +106,12 @@ func NewEBPFConntracker(cfg *config.Config, telemetrycomp telemetryComp.Componen
 	if cfg.ConntrackNUMALocalMaps {
 		var err error
 		if numaMaps, err = newConntrackNUMAMaps(cfg.ConntrackMaxStateSize); err != nil {
-			log.Infof("ebpf conntracker using a single NAT map: per-NUMA-node maps unavailable: %s", err)
+			if errors.Is(err, errNUMADetection) {
+				// the host may well have several nodes: the setting is on, and silently does nothing
+				log.Warnf("ebpf conntracker using a single NAT map: network_config.conntrack_numa_local_maps is on, but %s", err)
+			} else {
+				log.Infof("ebpf conntracker using a single NAT map: per-NUMA-node maps unavailable: %s", err)
+			}
 		} else {
 			log.Infof("ebpf conntracker using per-NUMA-node NAT maps for nodes %v, %d entries each", numaMaps.nodes, numaMaps.nodeMaps[0].Map().MaxEntries())
 		}
@@ -456,6 +463,7 @@ func dumpNATMap(ctx context.Context, ctMap *maps.GenericMap[netebpf.ConntrackTup
 func (e *ebpfConntracker) Describe(ch chan<- *prometheus.Desc) {
 	ch <- conntrackerTelemetry.registersTotal
 	ch <- conntrackerTelemetry.numaMapEntries
+	ch <- conntrackerTelemetry.numaMapsActive
 }
 
 // Collect returns the current state of all metrics of the collector. The eBPF
@@ -468,6 +476,11 @@ func (e *ebpfConntracker) Collect(ch chan<- prometheus.Metric) {
 	} else {
 		ch <- prometheus.MustNewConstMetric(conntrackerTelemetry.registersTotal, prometheus.CounterValue, float64(ebpfTelemetry.Registers))
 	}
+	active := 0.0
+	if e.numaMaps != nil {
+		active = 1
+	}
+	ch <- prometheus.MustNewConstMetric(conntrackerTelemetry.numaMapsActive, prometheus.GaugeValue, active)
 	if e.numaMaps != nil {
 		// shows a node map filling, and evicting, before the others: packet processing pinned to its node
 		for i, n := range e.numaMaps.entries() {

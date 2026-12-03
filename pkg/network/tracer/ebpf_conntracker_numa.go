@@ -47,8 +47,8 @@ func newConntrackNUMAMaps(maxStateSize int) (*conntrackNUMAMaps, error) {
 	nodes := numaNodesOverride
 	if nodes == nil {
 		var err error
-		if nodes, err = numaNodesWithCPUs(kernel.HostSys()); err != nil {
-			return nil, fmt.Errorf("could not list NUMA nodes: %w", err)
+		if nodes, err = numaNodesWithCPUs(kernel.HostSys(), "/sys"); err != nil {
+			return nil, err
 		}
 	}
 	layout, err := planNUMAMaps(nodes, maxStateSize)
