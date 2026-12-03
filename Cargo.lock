@@ -889,7 +889,7 @@ dependencies = [
 [[package]]
 name = "datadog-agent-commons"
 version = "0.1.0"
-source = "git+https://github.com/DataDog/saluki?tag=1.9.1#7009e839d708fc6bb6600f4902f0670fc66883cc"
+source = "git+https://github.com/DataDog/saluki?tag=1.9.2#bae4589982cd3672023f293589c262378332b06c"
 dependencies = [
  "backon",
  "bytes",
@@ -916,7 +916,7 @@ dependencies = [
 [[package]]
 name = "datadog-protos"
 version = "0.1.0"
-source = "git+https://github.com/DataDog/saluki?tag=1.9.1#7009e839d708fc6bb6600f4902f0670fc66883cc"
+source = "git+https://github.com/DataDog/saluki?tag=1.9.2#bae4589982cd3672023f293589c262378332b06c"
 dependencies = [
  "bytes",
  "piecemeal",
@@ -1048,7 +1048,7 @@ dependencies = [
 [[package]]
 name = "ddsketch"
 version = "0.1.0"
-source = "git+https://github.com/DataDog/saluki?tag=1.9.1#7009e839d708fc6bb6600f4902f0670fc66883cc"
+source = "git+https://github.com/DataDog/saluki?tag=1.9.2#bae4589982cd3672023f293589c262378332b06c"
 dependencies = [
  "datadog-protos",
  "float-cmp",
@@ -3015,7 +3015,7 @@ dependencies = [
 [[package]]
 name = "process-memory"
 version = "0.1.0"
-source = "git+https://github.com/DataDog/saluki?tag=1.9.1#7009e839d708fc6bb6600f4902f0670fc66883cc"
+source = "git+https://github.com/DataDog/saluki?tag=1.9.2#bae4589982cd3672023f293589c262378332b06c"
 dependencies = [
  "libc",
  "mach2",
@@ -3026,7 +3026,7 @@ dependencies = [
 [[package]]
 name = "prometheus-exposition"
 version = "0.1.0"
-source = "git+https://github.com/DataDog/saluki?tag=1.9.1#7009e839d708fc6bb6600f4902f0670fc66883cc"
+source = "git+https://github.com/DataDog/saluki?tag=1.9.2#bae4589982cd3672023f293589c262378332b06c"
 
 [[package]]
 name = "prost"
@@ -3658,12 +3658,12 @@ checksum = "9774ba4a74de5f7b1c1451ed6cd5285a32eddb5cccb8cc655a4e50009e06477f"
 [[package]]
 name = "saluki-antithesis"
 version = "0.1.0"
-source = "git+https://github.com/DataDog/saluki?tag=1.9.1#7009e839d708fc6bb6600f4902f0670fc66883cc"
+source = "git+https://github.com/DataDog/saluki?tag=1.9.2#bae4589982cd3672023f293589c262378332b06c"
 
 [[package]]
 name = "saluki-api"
 version = "0.1.0"
-source = "git+https://github.com/DataDog/saluki?tag=1.9.1#7009e839d708fc6bb6600f4902f0670fc66883cc"
+source = "git+https://github.com/DataDog/saluki?tag=1.9.2#bae4589982cd3672023f293589c262378332b06c"
 dependencies = [
  "axum",
  "axum-extra",
@@ -3674,7 +3674,7 @@ dependencies = [
 [[package]]
 name = "saluki-common"
 version = "0.1.0"
-source = "git+https://github.com/DataDog/saluki?tag=1.9.1#7009e839d708fc6bb6600f4902f0670fc66883cc"
+source = "git+https://github.com/DataDog/saluki?tag=1.9.2#bae4589982cd3672023f293589c262378332b06c"
 dependencies = [
  "arc-swap",
  "bytes",
@@ -3704,7 +3704,7 @@ dependencies = [
 [[package]]
 name = "saluki-core"
 version = "0.1.0"
-source = "git+https://github.com/DataDog/saluki?tag=1.9.1#7009e839d708fc6bb6600f4902f0670fc66883cc"
+source = "git+https://github.com/DataDog/saluki?tag=1.9.2#bae4589982cd3672023f293589c262378332b06c"
 dependencies = [
  "anymap3",
  "async-trait",
@@ -3743,7 +3743,7 @@ dependencies = [
 [[package]]
 name = "saluki-error"
 version = "0.1.0"
-source = "git+https://github.com/DataDog/saluki?tag=1.9.1#7009e839d708fc6bb6600f4902f0670fc66883cc"
+source = "git+https://github.com/DataDog/saluki?tag=1.9.2#bae4589982cd3672023f293589c262378332b06c"
 dependencies = [
  "anyhow",
 ]
@@ -3751,7 +3751,7 @@ dependencies = [
 [[package]]
 name = "saluki-io"
 version = "0.1.0"
-source = "git+https://github.com/DataDog/saluki?tag=1.9.1#7009e839d708fc6bb6600f4902f0670fc66883cc"
+source = "git+https://github.com/DataDog/saluki?tag=1.9.2#bae4589982cd3672023f293589c262378332b06c"
 dependencies = [
  "async-compression",
  "async-trait",
@@ -3802,7 +3802,7 @@ dependencies = [
 [[package]]
 name = "saluki-metadata"
 version = "0.1.0"
-source = "git+https://github.com/DataDog/saluki?tag=1.9.1#7009e839d708fc6bb6600f4902f0670fc66883cc"
+source = "git+https://github.com/DataDog/saluki?tag=1.9.2#bae4589982cd3672023f293589c262378332b06c"
 dependencies = [
  "serde",
 ]
@@ -3810,7 +3810,7 @@ dependencies = [
 [[package]]
 name = "saluki-metrics"
 version = "0.1.0"
-source = "git+https://github.com/DataDog/saluki?tag=1.9.1#7009e839d708fc6bb6600f4902f0670fc66883cc"
+source = "git+https://github.com/DataDog/saluki?tag=1.9.2#bae4589982cd3672023f293589c262378332b06c"
 dependencies = [
  "metrics",
  "papaya",
@@ -3820,7 +3820,7 @@ dependencies = [
 [[package]]
 name = "saluki-metrics-macros"
 version = "0.1.0"
-source = "git+https://github.com/DataDog/saluki?tag=1.9.1#7009e839d708fc6bb6600f4902f0670fc66883cc"
+source = "git+https://github.com/DataDog/saluki?tag=1.9.2#bae4589982cd3672023f293589c262378332b06c"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -3830,7 +3830,7 @@ dependencies = [
 [[package]]
 name = "saluki-tls"
 version = "0.1.0"
-source = "git+https://github.com/DataDog/saluki?tag=1.9.1#7009e839d708fc6bb6600f4902f0670fc66883cc"
+source = "git+https://github.com/DataDog/saluki?tag=1.9.2#bae4589982cd3672023f293589c262378332b06c"
 dependencies = [
  "rustls",
  "rustls-cng-crypto",
@@ -4311,7 +4311,7 @@ dependencies = [
 [[package]]
 name = "stringtheory"
 version = "0.1.0"
-source = "git+https://github.com/DataDog/saluki?tag=1.9.1#7009e839d708fc6bb6600f4902f0670fc66883cc"
+source = "git+https://github.com/DataDog/saluki?tag=1.9.2#bae4589982cd3672023f293589c262378332b06c"
 dependencies = [
  "foldhash 0.2.0",
  "protobuf",
