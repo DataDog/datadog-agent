@@ -1305,17 +1305,45 @@ func TestReplacedReportIsCountedAndLatestApplies(t *testing.T) {
 	assert.Equal(t, 2.0, h.metrics.issuesCounter.WithValues("t", "ISSUE_SEVERITY_UNSPECIFIED").Get())
 }
 
-// TestInvalidIssueNameDoesNotPanicCaller verifies that an IssueName Prometheus rejects as a label value can't panic the
-// reporter: the store counts reports on the worker, which recovers.
-func TestInvalidIssueNameDoesNotPanicCaller(t *testing.T) {
+// TestInvalidUTF8IssueIsRejected verifies that an issue with a string that isn't valid UTF-8 is rejected when
+// reported: egress could not serialize it, so it would fail every later health report, and its names would panic the
+// telemetry labels taken from them.
+func TestInvalidUTF8IssueIsRejected(t *testing.T) {
 	h := newTestStore(t)
-	assert.NotPanics(t, func() {
-		_ = h.ReportIssue(&healthplatformpayload.Issue{Id: "bad:1", IssueName: "\xff"})
-		_ = h.ReportIssue(&healthplatformpayload.Issue{Id: "bad:1", IssueName: "\xff"})
-	})
+	for name, issue := range map[string]*healthplatformpayload.Issue{
+		"IssueName": {Id: "bad:name", IssueName: "\xff"},
+		"IssueType": {Id: "bad:type", IssueName: "t", IssueType: "\xff"},
+		"Title":     {Id: "bad:title", IssueName: "t", Title: "\xff"},
+	} {
+		err := h.ReportIssue(issue)
+		require.Error(t, err, name)
+		assert.NotErrorIs(t, err, storedef.ErrQueueFull, name)
+	}
 	require.NoError(t, h.ReportIssue(&healthplatformpayload.Issue{Id: "t:after", IssueName: "t"}))
 	flush(t, h)
+	count, _ := h.GetAllIssues()
+	assert.Equal(t, 1, count, "only the valid issue is stored")
 	assert.NotNil(t, h.GetIssue("t:after"), "the worker must keep running")
+}
+
+// TestPanicWhileStoringReleasesIssuesLock verifies that a panic while storing an issue, which the worker recovers,
+// doesn't leave issuesMux locked: every later change and read would block on it for the Agent's lifetime. Prometheus
+// panics on a label that isn't valid UTF-8, as the issue's name is; ReportIssue rejects such issues, so this stores
+// one directly.
+func TestPanicWhileStoringReleasesIssuesLock(t *testing.T) {
+	h := newUnstartedTestStore(t)
+	h.apply(func() { h.storeIssue("\xff", &healthplatformpayload.Issue{Id: "bad:1", IssueName: "\xff"}) })
+
+	read := make(chan struct{})
+	go func() {
+		defer close(read)
+		h.GetAllIssues()
+	}()
+	select {
+	case <-read:
+	case <-time.After(5 * time.Second):
+		t.Fatal("issuesMux is still locked after the panic")
+	}
 }
 
 // TestRepeatedResolutionResendsIt verifies that resolving an issue already resolved notifies observers again, as it

@@ -559,8 +559,9 @@ func (h *healthPlatformImpl) notifyResolved(resolved *healthplatform.Issue) {
 // issue-type key for telemetry and persistence.
 //
 // It only validates and records the issue: the worker enriches and stores it
-// shortly after. An error means either the issue is invalid (nil, empty ID, or
-// missing IssueName) or, with ErrQueueFull, that the report was dropped: the
+// shortly after. An error means either the issue is invalid (nil, empty ID,
+// missing IssueName, or a string that isn't valid UTF-8) or, with ErrQueueFull,
+// that the report was dropped: the
 // store is stopping, or the issue is new to it and its IssueName, or the store,
 // has too many new issues pending. A report of an issue the store holds is
 // only dropped when the store is stopping.
@@ -573,6 +574,12 @@ func (h *healthPlatformImpl) ReportIssue(issue *healthplatform.Issue) error {
 	}
 	if issue.IssueName == "" {
 		return errors.New("issue name cannot be empty")
+	}
+
+	// Reject what egress could not send: proto3 refuses to serialize a string that isn't valid UTF-8, so one such
+	// issue would fail every later health report. It would also panic the telemetry labels taken from it.
+	if _, err := proto.Marshal(issue); err != nil {
+		return fmt.Errorf("invalid issue %q: %w", issue.Id, err)
 	}
 
 	// Clone so the worker owns its copy: reporters may reuse the same *Issue.
@@ -894,7 +901,10 @@ func (h *healthPlatformImpl) enrichWithClusterIdentity(issue *healthplatform.Iss
 // issueType is the template identifier, used for telemetry tagging and persistence.
 // It takes ownership of issue. Runs on the worker.
 func (h *healthPlatformImpl) storeIssue(issueType string, issue *healthplatform.Issue) {
+	// Deferred, so that a panic while the lock is held, which apply recovers, can't leave it locked: every later
+	// change and read would block on it, for the Agent's lifetime.
 	h.issuesMux.Lock()
+	defer h.issuesMux.Unlock()
 
 	issueID := issue.Id
 	now := time.Now().Format(time.RFC3339)
@@ -963,9 +973,6 @@ func (h *healthPlatformImpl) storeIssue(issueType string, issue *healthplatform.
 	issue.PersistedIssue = persistedIssueToProto(h.persistedIssues[issueID])
 	si.issue = issue
 	h.issues[issueID] = si
-
-	h.issuesMux.Unlock()
-
 	h.unsavedChanges.Store(true)
 }
 
