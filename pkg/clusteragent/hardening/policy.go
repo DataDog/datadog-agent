@@ -148,9 +148,8 @@ func (m *Matcher) matches(namespace, name, container, image string) bool {
 
 // Stop is an emergency stop: the leader removes the policy from what it
 // matches at once, without pacing. No cluster means every cluster, and an
-// empty matcher means every container. A stop of a refused shard with a
-// field this Cluster Agent does not know matches nothing, as that field may
-// widen or narrow what it matches.
+// empty matcher means every container. An unreadable stop matches nothing,
+// because a field this Cluster Agent cannot read might narrow its scope.
 type Stop struct {
 	Matcher
 	Clusters []string `json:"clusters,omitempty"`
@@ -188,6 +187,22 @@ type Exceptions struct {
 // Cluster Agent to act on it. cws-api requires a feature only for new fields
 // that change what gets hardened: add it here with the code that reads them.
 var knownFeatures = []string{}
+
+var featureNamePattern = regexp.MustCompile(`^[a-z][a-z0-9_]*$`)
+
+func validateRequires(requires []string) error {
+	seen := make(map[string]struct{}, len(requires))
+	for _, feature := range requires {
+		if !featureNamePattern.MatchString(feature) {
+			return fmt.Errorf("invalid feature name %q in requires", feature)
+		}
+		if _, duplicate := seen[feature]; duplicate {
+			return fmt.Errorf("duplicate feature %q in requires", feature)
+		}
+		seen[feature] = struct{}{}
+	}
+	return nil
+}
 
 // unknownFeatures returns the features of requires this Cluster Agent does not know.
 func unknownFeatures(requires []string) []string {
@@ -240,6 +255,9 @@ func parsePolicy(raw []byte, clusterID string) (*Policy, error) {
 	if err := json.Unmarshal(raw, &p); err != nil {
 		return nil, fmt.Errorf("invalid policy: %w", err)
 	}
+	if err := validateRequires(p.Requires); err != nil {
+		return nil, err
+	}
 	unknown := unknownFeatures(p.Requires)
 	if err := p.validate(); err != nil {
 		return nil, explainInvalid(err, unknown)
@@ -279,13 +297,15 @@ func parseExceptions(raw []byte) (*Exceptions, error) {
 	if err := json.Unmarshal(raw, &e); err != nil {
 		return nil, fmt.Errorf("invalid exceptions: %w", err)
 	}
+	if err := validateRequires(e.Requires); err != nil {
+		return nil, err
+	}
 	unknown := unknownFeatures(e.Requires)
 	if err := e.validate(); err != nil {
 		return nil, explainInvalid(err, unknown)
 	}
-	if e.refused = refuse(unknown); e.refused != nil {
-		flagUnknownStopFields(raw, &e)
-	}
+	e.refused = refuse(unknown)
+	flagUnknownStopFields(raw, &e)
 	return &e, nil
 }
 
@@ -310,7 +330,7 @@ func (e *Exceptions) validate() error {
 }
 
 // flagUnknownStopFields sets unknownFields on the stops of e, decoded from
-// raw, that have a field this Cluster Agent does not know.
+// raw, that this Cluster Agent cannot read as stop objects in full.
 func flagUnknownStopFields(raw []byte, e *Exceptions) {
 	var shard struct {
 		EmergencyStops []json.RawMessage `json:"emergency_stops"`
@@ -320,7 +340,22 @@ func flagUnknownStopFields(raw []byte, e *Exceptions) {
 	for i, stop := range shard.EmergencyStops {
 		dec := json.NewDecoder(bytes.NewReader(stop))
 		dec.DisallowUnknownFields()
-		e.EmergencyStops[i].unknownFields = dec.Decode(&Stop{}) != nil
+		e.EmergencyStops[i].unknownFields = dec.Decode(&Stop{}) != nil || stopContainsNull(stop)
+	}
+}
+
+func stopContainsNull(raw json.RawMessage) bool {
+	// Go decodes null as an absent selector or a zero-value stop, which
+	// could turn a malformed matcher into a wildcard.
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	for {
+		token, err := dec.Token()
+		if err != nil {
+			return false // raw already decoded successfully
+		}
+		if token == nil {
+			return true
+		}
 	}
 }
 

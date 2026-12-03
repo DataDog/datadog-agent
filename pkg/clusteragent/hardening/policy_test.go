@@ -157,8 +157,8 @@ func TestStoreAppliesConfigsWithUnknownFields(t *testing.T) {
 	assert.Equal(t, 2, p.Limits.PauseThreshold)
 	set, ok := s.Exceptions(ControlCapabilities, 1)
 	require.True(t, ok)
-	assert.True(t, set.Stops(testCluster, "pay", "api", "c", "api:1"))
-	assert.True(t, set.Stops("other", "shop", "api", "c", "api:1"), "a stop with no matcher covers its whole cluster")
+	assert.False(t, set.Stops(testCluster, "pay", "api", "c", "api:1"), "an unknown field may narrow a known matcher")
+	assert.False(t, set.Stops("other", "shop", "api", "c", "api:1"), "an unknown field cannot become a cluster-wide stop")
 }
 
 // captureLogs sends the warnings to a buffer, and returns a function that reads it.
@@ -215,6 +215,56 @@ func TestRefusedStopsApplyOnlyWhenReadInFull(t *testing.T) {
 	assert.False(t, set.Stops(testCluster, "pay", "ledger", "app", "ledger:1"), "an unknown field may narrow a known matcher")
 	assert.True(t, set.Stops(testCluster, "ops", "api", "app", "api:1"))
 	assert.True(t, set.Stops("other", "shop", "web", "app", "web:1"), "a stop with no matcher still covers its whole cluster")
+}
+
+func TestUnreadableStopsCannotMatch(t *testing.T) {
+	_, e, err := parseConfig(testExceptions(`"emergency_stops": [
+		null,
+		{"namespaces": null},
+		{"clusters": null, "namespaces": ["pay"]},
+		{"workloads": [{"kind":"Deployment","namespace":"shop","name":"api","container":null}]},
+		{"namespaces": ["ops", "null"]}
+	]`), testCluster)
+	require.NoError(t, err)
+	set := mergeShards([]*Exceptions{e})
+	assert.False(t, set.Stops(testCluster, "shop", "api", "app", "api:1"))
+	assert.False(t, set.Stops(testCluster, "pay", "api", "app", "api:1"))
+	assert.True(t, set.Stops(testCluster, "ops", "api", "app", "api:1"))
+	assert.True(t, set.Stops(testCluster, "null", "api", "app", "api:1"))
+
+	for _, entry := range []string{`"malformed"`, `[]`, `42`, `true`} {
+		_, _, err := parseConfig(testExceptions(`"emergency_stops": [`+entry+`]`), testCluster)
+		assert.Error(t, err, "invalid stop %s", entry)
+	}
+}
+
+func TestConfigsFileValidatesRequires(t *testing.T) {
+	for name, requires := range map[string]string{
+		"uppercase": `["Future"]`,
+		"hyphen":    `["future-feature"]`,
+		"digit":     `["2future"]`,
+		"empty":     `[""]`,
+		"null item": `[null]`,
+		"duplicate": `["future_2","future_2"]`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			s := NewStore(testCluster)
+			field := `"requires": ` + requires
+			policy := withFields(testPolicy(StateEnforce, testAddedAt), field)
+			require.NoError(t, s.setFileConfigs([]byte("["+string(policy)+","+string(testExceptions(field))+"]")))
+
+			_, hasPolicy := s.Policy("hp-caps")
+			assert.False(t, hasPolicy)
+			_, hasExceptions := s.Exceptions(ControlCapabilities, 1)
+			assert.False(t, hasExceptions)
+		})
+	}
+
+	s := NewStore(testCluster)
+	require.NoError(t, s.setFileConfigs([]byte("["+string(testExceptions(`"requires": ["future_2"]`))+"]")))
+	set, ok := s.Exceptions(ControlCapabilities, 1)
+	require.True(t, ok)
+	assert.ErrorContains(t, set.refused, "future_2")
 }
 
 func TestInvalidConfigNamesTheFeaturesItRequires(t *testing.T) {
