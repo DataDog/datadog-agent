@@ -117,8 +117,8 @@ func profileNameFromFile(filename string) string {
 	return strings.TrimSuffix(filename, filepath.Ext(filename))
 }
 
-// ErrUnresolvedWorkloadSelector is returned when a profile has container or cgroup metadata but no image name or service tag
-var ErrUnresolvedWorkloadSelector = errors.New("workload selector not resolved: missing image_name or service tag")
+// ErrUnresolvedWorkloadSelector is returned when a profile has no container or cgroup ID, or lacks the matching image_name or service tag
+var ErrUnresolvedWorkloadSelector = errors.New("workload selector not resolved")
 
 type profileFile struct {
 	path  string
