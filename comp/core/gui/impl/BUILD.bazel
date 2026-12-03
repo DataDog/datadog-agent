@@ -113,7 +113,6 @@ dd_agent_go_test(
         "//comp/core/telemetry/def",
         "//comp/core/telemetry/mock",
         "//comp/def",
-        "//pkg/config/mock",
         "//pkg/util/fxutil",
         "@com_github_stretchr_testify//assert",
         "@com_github_stretchr_testify//require",
