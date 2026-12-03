@@ -15,6 +15,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	adprotov1 "github.com/DataDog/agent-payload/v5/cws/dumpsv1"
 	activity_tree "github.com/DataDog/datadog-agent/pkg/security/security_profile/activity_tree"
 )
 
@@ -59,5 +60,44 @@ func TestUnattributedActivityRoundtrip(t *testing.T) {
 		out := newProfileWithSelector(t)
 		require.NoError(t, out.DecodeSecurityProfileProtobuf(bytes.NewReader(buf.Bytes())))
 		assertDecoded(t, out)
+	})
+}
+
+func TestProfileDumpTagsOrchClusterID(t *testing.T) {
+	const clusterID = "87654321-4321-4321-4321-210987654321"
+
+	t.Run("attaches orch_cluster_id when missing from version contexts", func(t *testing.T) {
+		p := newProfileWithSelector(t)
+		p.PrepareNewVersion("v1", []string{"image_name:nginx", "image_tag:v1"}, 2, 1)
+		p.SetOrchClusterID(clusterID)
+
+		assert.ElementsMatch(t, []string{
+			"image_name:nginx",
+			"image_tag:v1",
+			"orch_cluster_id:" + clusterID,
+		}, p.GetDumpTags())
+
+		buf, err := p.EncodeSecDumpProtobuf()
+		require.NoError(t, err)
+		var decoded adprotov1.SecDump
+		require.NoError(t, decoded.UnmarshalVT(buf.Bytes()))
+		assert.Contains(t, decoded.Tags, "orch_cluster_id:"+clusterID)
+	})
+
+	t.Run("does not emit empty orch_cluster_id or duplicate existing one", func(t *testing.T) {
+		p := newProfileWithSelector(t)
+		p.PrepareNewVersion("v1", []string{"image_name:nginx", "image_tag:v1"}, 2, 1)
+		p.SetOrchClusterID("")
+		assert.ElementsMatch(t, []string{"image_name:nginx", "image_tag:v1"}, p.GetDumpTags())
+
+		p.PrepareNewVersion("v1", []string{"orch_cluster_id:" + clusterID}, 2, 2)
+		p.SetOrchClusterID(clusterID)
+		count := 0
+		for _, tag := range p.GetDumpTags() {
+			if tag == "orch_cluster_id:"+clusterID {
+				count++
+			}
+		}
+		assert.Equal(t, 1, count)
 	})
 }

@@ -24,6 +24,7 @@ import (
 	"github.com/DataDog/datadog-go/v5/statsd"
 	"go.uber.org/atomic"
 
+	taggertags "github.com/DataDog/datadog-agent/comp/core/tagger/tags"
 	"github.com/DataDog/datadog-agent/pkg/security/config"
 	"github.com/DataDog/datadog-agent/pkg/security/resolvers"
 	cgroupModel "github.com/DataDog/datadog-agent/pkg/security/resolvers/cgroup/model"
@@ -95,6 +96,7 @@ type Profile struct {
 	SecurityContexts map[securitycontext.Key]*securitycontext.SecurityContext
 	selector         cgroupModel.WorkloadSelector
 	tags             []string
+	orchClusterID    string
 
 	versionContexts map[string]*VersionContext
 	// shortImage is the first workload short_image learned from version-context tags.
@@ -557,6 +559,18 @@ func (p *Profile) GetTags() []string {
 	return tags
 }
 
+// SetOrchClusterID records the cluster ID attached to dumps of this profile.
+// Empty values are ignored so a non-Kubernetes host never emits an empty tag.
+func (p *Profile) SetOrchClusterID(clusterID string) {
+	if clusterID == "" {
+		return
+	}
+	p.Lock()
+	defer p.Unlock()
+
+	p.orchClusterID = clusterID
+}
+
 // GetDumpTags returns the tags sent with a dump of the profile: the tags of each version
 // context, each distinct tag once.
 func (p *Profile) GetDumpTags() []string {
@@ -570,6 +584,9 @@ func (p *Profile) getDumpTags() []string {
 	var tags []string
 	for _, ctx := range p.getTimeOrderedVersionContexts() {
 		tags = appendMissingTags(tags, ctx.Tags)
+	}
+	if p.orchClusterID != "" && utils.GetTagValue(taggertags.OrchClusterID, tags) == "" {
+		tags = append(tags, taggertags.OrchClusterID+":"+p.orchClusterID)
 	}
 	return tags
 }
@@ -906,6 +923,9 @@ func (p *Profile) LoadFromNewProfile(newProfile *Profile) {
 	p.ActivityTree.KeepUnattributedActivity = p.treeOpts.unattributedActivity
 	p.Header = newProfile.Header
 	p.tags = newProfile.tags
+	if newProfile.orchClusterID != "" {
+		p.orchClusterID = newProfile.orchClusterID
+	}
 	p.versionContexts = newProfile.versionContexts
 
 	p.LoadedInKernel.Store(false)

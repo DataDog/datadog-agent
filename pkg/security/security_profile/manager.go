@@ -602,6 +602,14 @@ func (m *Manager) persistProfile(p *profile.Profile) error {
 }
 
 func (m *Manager) persist(p *profile.Profile, formatsRequests map[config.StorageFormat][]config.StorageRequest) error {
+	var tagsResolver *tags.LinuxResolver
+	if m.resolvers != nil {
+		tagsResolver = m.resolvers.TagsResolver
+	}
+	if id := resolveOrchClusterID(nil, tagsResolver); id != "" {
+		p.SetOrchClusterID(id)
+	}
+
 	for format, requests := range formatsRequests {
 		p.Metadata.Serialization = format.String()
 

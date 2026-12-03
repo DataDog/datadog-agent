@@ -120,6 +120,14 @@ func (t *DefaultResolver) GetValue(id containerutils.WorkloadID, tag string) str
 	return utils.GetTagValue(tag, t.Resolve(id))
 }
 
+// GlobalTags returns the global tags from the underlying tagger
+func (t *DefaultResolver) GlobalTags() ([]string, error) {
+	if t == nil || t.tagger == nil {
+		return nil, nil
+	}
+	return t.tagger.GlobalTags(types.OrchestratorCardinality)
+}
+
 // Start the resolver
 func (t *DefaultResolver) Start(_ context.Context) error {
 	return nil

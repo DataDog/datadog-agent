@@ -23,6 +23,7 @@ go_library(
     visibility = ["//visibility:public"],
     deps = select({
         "@rules_go//go/platform:android": [
+            "//comp/core/tagger/tags",
             "//comp/core/workloadfilter/def",
             "//pkg/config/setup",
             "//pkg/config/utils",
@@ -49,6 +50,7 @@ go_library(
             "//pkg/security/security_profile/storage/backend",
             "//pkg/security/utils",
             "//pkg/util/ktime",
+            "//pkg/util/kubernetes/clustername",
             "//pkg/version",
             "@com_github_cilium_ebpf//:ebpf",
             "@com_github_datadog_datadog_go_v5//statsd",
@@ -60,6 +62,7 @@ go_library(
             "@org_uber_go_atomic//:atomic",
         ],
         "@rules_go//go/platform:linux": [
+            "//comp/core/tagger/tags",
             "//comp/core/workloadfilter/def",
             "//pkg/config/setup",
             "//pkg/config/utils",
@@ -86,6 +89,7 @@ go_library(
             "//pkg/security/security_profile/storage/backend",
             "//pkg/security/utils",
             "//pkg/util/ktime",
+            "//pkg/util/kubernetes/clustername",
             "//pkg/version",
             "@com_github_cilium_ebpf//:ebpf",
             "@com_github_datadog_datadog_go_v5//statsd",
@@ -129,6 +133,7 @@ dd_agent_go_test(
             "//pkg/security/security_profile/storage",
             "//pkg/util/ktime",
             "@com_github_cilium_ebpf//:ebpf",
+            "@com_github_datadog_agent_payload_v5//cws/dumpsv1",
             "@com_github_datadog_datadog_go_v5//statsd",
             "@com_github_hashicorp_golang_lru_v2//:golang-lru",
             "@com_github_stretchr_testify//assert",
@@ -157,6 +162,7 @@ dd_agent_go_test(
             "//pkg/security/security_profile/storage",
             "//pkg/util/ktime",
             "@com_github_cilium_ebpf//:ebpf",
+            "@com_github_datadog_agent_payload_v5//cws/dumpsv1",
             "@com_github_datadog_datadog_go_v5//statsd",
             "@com_github_hashicorp_golang_lru_v2//:golang-lru",
             "@com_github_stretchr_testify//assert",

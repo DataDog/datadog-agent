@@ -10,6 +10,7 @@ package securityprofile
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net"
@@ -20,6 +21,7 @@ import (
 	"testing"
 	"time"
 
+	adprotov1 "github.com/DataDog/agent-payload/v5/cws/dumpsv1"
 	"github.com/DataDog/datadog-go/v5/statsd"
 	"github.com/cilium/ebpf"
 	lru "github.com/hashicorp/golang-lru/v2"
@@ -2384,13 +2386,17 @@ func TestManagerV2_ProcessEventDrainsWhenTagsResolveDuringInitialQueue(t *testin
 type fakeActivityDumpHandler struct {
 	err       error
 	persisted int
+	headers   [][]byte
+	dumps     [][]byte
 }
 
-func (f *fakeActivityDumpHandler) HandleActivityDump(_ string, _ string, _ []byte, _ []byte) error {
+func (f *fakeActivityDumpHandler) HandleActivityDump(_ string, _ string, header []byte, data []byte) error {
 	if f.err != nil {
 		return f.err
 	}
 	f.persisted++
+	f.headers = append(f.headers, append([]byte(nil), header...))
+	f.dumps = append(f.dumps, append([]byte(nil), data...))
 	return nil
 }
 
@@ -2682,4 +2688,137 @@ func TestManagerV2_cooldownExpiryHeap(t *testing.T) {
 		require.Len(t, m.cooldownExpiryHeap, 2)
 		assert.Same(t, other, m.cooldownExpiryHeap[0].node)
 	})
+}
+
+type forwardedDumpHeader struct {
+	DDTags string `json:"ddtags,omitempty"`
+}
+
+func decodeForwardedDump(t *testing.T, handler *fakeActivityDumpHandler, idx int) (forwardedDumpHeader, adprotov1.SecDump) {
+	t.Helper()
+	require.Greater(t, len(handler.headers), idx)
+	require.Greater(t, len(handler.dumps), idx)
+
+	var header forwardedDumpHeader
+	require.NoError(t, json.Unmarshal(handler.headers[idx], &header))
+
+	var dump adprotov1.SecDump
+	require.NoError(t, dump.UnmarshalVT(handler.dumps[idx]))
+	return header, dump
+}
+
+func TestManagerV2_orchClusterIDOnDumps(t *testing.T) {
+	const clusterID = "87654321-4321-4321-4321-210987654321"
+
+	newRemoteManager := func(t *testing.T) (*ManagerV2, *fakeActivityDumpHandler) {
+		t.Helper()
+		m, _ := newInsertionTestManagerV2(t)
+		handler := &fakeActivityDumpHandler{}
+		remoteStorage, err := storage.NewActivityDumpRemoteStorageForwarder(handler)
+		require.NoError(t, err)
+		m.remoteStorage = remoteStorage
+		m.configuredStorageRequests = perFormatStorageRequests([]config.StorageRequest{
+			config.NewStorageRequest(config.RemoteStorage, config.Protobuf, true, ""),
+		})
+		return m, handler
+	}
+
+	t.Run("attaches orch_cluster_id when container tags omit it", func(t *testing.T) {
+		m, handler := newRemoteManager(t)
+		m.clusterIDResolver = func() string { return clusterID }
+
+		p, inserted, _ := m.insertEventIntoProfile(newTestEventV2(model.ExecEventType, "v1", "known"))
+		require.True(t, inserted)
+		require.NotNil(t, p)
+
+		require.NoError(t, m.persistProfile(p))
+
+		header, dump := decodeForwardedDump(t, handler, 0)
+		assert.Contains(t, strings.Split(header.DDTags, ","), "orch_cluster_id:"+clusterID)
+		assert.Contains(t, dump.Tags, "orch_cluster_id:"+clusterID)
+	})
+
+	t.Run("resolves late cluster ID on subsequent flush without new events", func(t *testing.T) {
+		m, handler := newRemoteManager(t)
+		var availableClusterID string
+		m.clusterIDResolver = func() string { return availableClusterID }
+
+		p, inserted, _ := m.insertEventIntoProfile(newTestEventV2(model.ExecEventType, "v1", "known"))
+		require.True(t, inserted)
+		require.NotNil(t, p)
+
+		// First flush happens before Cluster Agent / host cluster ID is ready: must not cache empty or emit "orch_cluster_id:".
+		require.NoError(t, m.persistProfile(p))
+		header0, dump0 := decodeForwardedDump(t, handler, 0)
+		for _, tag := range append(strings.Split(header0.DDTags, ","), dump0.Tags...) {
+			assert.False(t, strings.HasPrefix(tag, "orch_cluster_id:"), "unexpected empty cluster ID tag: %s", tag)
+		}
+
+		// Cluster ID arrives late; next flush attaches it even with no new events on the profile.
+		availableClusterID = clusterID
+		require.NoError(t, m.persistProfile(p))
+		header1, dump1 := decodeForwardedDump(t, handler, 1)
+		assert.Contains(t, strings.Split(header1.DDTags, ","), "orch_cluster_id:"+clusterID)
+		assert.Contains(t, dump1.Tags, "orch_cluster_id:"+clusterID)
+	})
+
+	t.Run("falls back to tagger GlobalTags when cluster ID arrives late there", func(t *testing.T) {
+		m, handler := newRemoteManager(t)
+		m.clusterIDResolver = func() string { return "" }
+		tagger := &lateGlobalTagger{
+			containerTags: []string{"image_name:" + testImageName, "image_tag:v1"},
+		}
+		m.resolvers.TagsResolver = tags.NewResolver(0, tagger, m.resolvers.CGroupResolver, nil)
+
+		p, inserted, _ := m.insertEventIntoProfile(newTestEventV2(model.ExecEventType, "v1", "known"))
+		require.True(t, inserted)
+		require.NoError(t, m.persistProfile(p))
+
+		header0, dump0 := decodeForwardedDump(t, handler, 0)
+		assert.NotContains(t, strings.Split(header0.DDTags, ","), "orch_cluster_id:"+clusterID)
+		assert.NotContains(t, dump0.Tags, "orch_cluster_id:"+clusterID)
+
+		tagger.setGlobalTags([]string{"orch_cluster_id:" + clusterID})
+		require.NoError(t, m.persistProfile(p))
+
+		header1, dump1 := decodeForwardedDump(t, handler, 1)
+		assert.Contains(t, strings.Split(header1.DDTags, ","), "orch_cluster_id:"+clusterID)
+		assert.Contains(t, dump1.Tags, "orch_cluster_id:"+clusterID)
+	})
+
+	t.Run("non-kubernetes host does not attach orch_cluster_id", func(t *testing.T) {
+		m, handler := newRemoteManager(t)
+		m.clusterIDResolver = func() string { return "" }
+
+		p, inserted, _ := m.insertEventIntoProfile(newTestEventV2(model.ExecEventType, "v1", "known"))
+		require.True(t, inserted)
+		require.NoError(t, m.persistProfile(p))
+
+		header, dump := decodeForwardedDump(t, handler, 0)
+		for _, tag := range append(strings.Split(header.DDTags, ","), dump.Tags...) {
+			assert.False(t, strings.HasPrefix(tag, "orch_cluster_id:"), "unexpected cluster ID tag: %s", tag)
+		}
+	})
+}
+
+type lateGlobalTagger struct {
+	mu            sync.Mutex
+	containerTags []string
+	globalTags    []string
+}
+
+func (l *lateGlobalTagger) Tag(_ types.EntityID, _ types.TagCardinality) ([]string, error) {
+	return l.containerTags, nil
+}
+
+func (l *lateGlobalTagger) GlobalTags(_ types.TagCardinality) ([]string, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return append([]string(nil), l.globalTags...), nil
+}
+
+func (l *lateGlobalTagger) setGlobalTags(tags []string) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.globalTags = append([]string(nil), tags...)
 }

@@ -26,6 +26,7 @@ import (
 	lru "github.com/hashicorp/golang-lru/v2"
 	"go.uber.org/atomic"
 
+	taggertags "github.com/DataDog/datadog-agent/comp/core/tagger/tags"
 	workloadfilter "github.com/DataDog/datadog-agent/comp/core/workloadfilter/def"
 	"github.com/DataDog/datadog-agent/pkg/security/config"
 	"github.com/DataDog/datadog-agent/pkg/security/ebpf/kernel"
@@ -47,6 +48,7 @@ import (
 	"github.com/DataDog/datadog-agent/pkg/security/security_profile/storage"
 	"github.com/DataDog/datadog-agent/pkg/security/security_profile/storage/backend"
 	"github.com/DataDog/datadog-agent/pkg/security/utils"
+	"github.com/DataDog/datadog-agent/pkg/util/kubernetes/clustername"
 	"github.com/DataDog/datadog-agent/pkg/version"
 )
 
@@ -159,7 +161,9 @@ type ManagerV2 struct {
 	// of its anomaly emission. Nil outside tests.
 	beforeAnomalyClaim func()
 
-	hostname string
+	hostname          string
+	clusterIDResolver func() string
+	orchClusterID     atomic.String
 
 	startTimeMono int64
 
@@ -762,6 +766,47 @@ func (m *ManagerV2) persistProfile(p *profile.Profile) error {
 	return m.persistProfileWithOptions(p, false, true)
 }
 
+func resolveOrchClusterID(customResolver func() string, tagsResolver *tags.LinuxResolver) string {
+	if customResolver != nil {
+		if id := customResolver(); id != "" {
+			return id
+		}
+	} else if id, err := clustername.GetClusterID(); err == nil && id != "" {
+		return id
+	}
+	if tagsResolver != nil {
+		if globalTags, err := tagsResolver.GlobalTags(); err == nil {
+			return utils.GetTagValue(taggertags.OrchClusterID, globalTags)
+		}
+	}
+	return ""
+}
+
+func (m *ManagerV2) resolveClusterID() string {
+	if id := m.orchClusterID.Load(); id != "" {
+		return id
+	}
+	var tagsResolver *tags.LinuxResolver
+	if m.resolvers != nil {
+		tagsResolver = m.resolvers.TagsResolver
+	}
+	// Only cache non-empty IDs so late Cluster Agent / tagger startup is picked up on later flushes.
+	if id := resolveOrchClusterID(m.clusterIDResolver, tagsResolver); id != "" {
+		m.orchClusterID.Store(id)
+		return id
+	}
+	return ""
+}
+
+func (m *ManagerV2) ensureProfileClusterID(p *profile.Profile) {
+	if p == nil {
+		return
+	}
+	if id := m.resolveClusterID(); id != "" {
+		p.SetOrchClusterID(id)
+	}
+}
+
 func (m *ManagerV2) persistProfileWithOptions(p *profile.Profile, localOnly bool, markSent bool) error {
 	enabled := p.IsEnabled()
 
@@ -773,6 +818,8 @@ func (m *ManagerV2) persistProfileWithOptions(p *profile.Profile, localOnly bool
 		m.retargetSampleCookies(p, p.ActivityTree.Stats.TakeMovedNodes())
 	}
 	p.Unlock()
+
+	m.ensureProfileClusterID(p)
 
 	var errs error
 	persistedAny := false
@@ -2160,6 +2207,7 @@ func (m *ManagerV2) createNewProfile(selector cgroupModel.WorkloadSelector, even
 		End:               eventTime,
 	}
 	m.resolveAndSaveSecurityContext(secprof, event.ProcessContext.Process.ContainerContext.ContainerID)
+	m.ensureProfileClusterID(secprof)
 	secprof.Header.Host = m.hostname
 	secprof.Header.Source = ActivityDumpSource
 
@@ -2193,6 +2241,9 @@ func (m *ManagerV2) resolveAndSaveSecurityContext(secprof *profile.Profile, id c
 // ensureVersionContext creates or refreshes a version context and evicts surplus versions.
 // The tags of the workload that the version context doesn't hold yet are added to it.
 func (m *ManagerV2) ensureVersionContext(secprof *profile.Profile, tag string, workloadTags []string) {
+	if id := m.orchClusterID.Load(); id != "" {
+		secprof.SetOrchClusterID(id)
+	}
 	nowNano := uint64(m.resolvers.TimeResolver.ComputeMonotonicTimestamp(time.Now()))
 	evictedVersions := secprof.PrepareNewVersion(tag, workloadTags, m.config.RuntimeSecurity.SecurityProfileMaxImageTags, nowNano)
 	if len(evictedVersions) > 0 {
@@ -2586,12 +2637,17 @@ func (m *ManagerV2) ListActivityDumps(_ *api.ActivityDumpListParams) (*api.Activ
 		}, ErrSecurityProfileManagerDisabled
 	}
 
+	clusterID := m.resolveClusterID()
+
 	m.profilesLock.Lock()
 	defer m.profilesLock.Unlock()
 
 	timeout := m.config.RuntimeSecurity.ActivityDumpCgroupDumpTimeout
 	var dumps []*api.ActivityDumpMessage
 	for _, p := range m.profiles {
+		if clusterID != "" {
+			p.SetOrchClusterID(clusterID)
+		}
 		dumps = append(dumps, p.ToSecurityActivityDumpMessage(timeout, m.configuredStorageRequests))
 	}
 	return &api.ActivityDumpListMessage{
