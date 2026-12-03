@@ -28,6 +28,7 @@ dd_agent_go_test(
     name = "ottl_test",
     srcs = [
         "admission_test.go",
+        "compile_noottl_test.go",
         "invalid_utf8_test.go",
         "json_compat_test.go",
         "processing_rules_ottl_bench_test.go",
@@ -38,7 +39,6 @@ dd_agent_go_test(
     ],
     embed = [":ottl"],
     gotags_sets = [["otlp"]],
-    include_default = False,
     deps = [
         "//comp/core/config",
         "//comp/logs/agent/config",
