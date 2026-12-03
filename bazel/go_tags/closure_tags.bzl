@@ -1379,7 +1379,7 @@ CLOSURE_TAGS = {
     "github.com/DataDog/datadog-agent/pkg/gpu/probe/cuda/testutil": ["test"],
     "github.com/DataDog/datadog-agent/pkg/gpu/probe/testutil": ["bpf", "clusterchecks", "functionaltests", "goexperiment.systemcrypto", "grpcnotrace", "requirefips", "serverless", "test"],
     "github.com/DataDog/datadog-agent/pkg/gpu/probe/testutil/event-viewer": ["bpf", "clusterchecks", "functionaltests", "goexperiment.systemcrypto", "grpcnotrace", "requirefips", "serverless", "test"],
-    "github.com/DataDog/datadog-agent/pkg/gpu/resources": ["clusterchecks", "functionaltests", "goexperiment.systemcrypto", "nvml", "requirefips", "serverless", "test"],
+    "github.com/DataDog/datadog-agent/pkg/gpu/resources": ["cel", "clusterchecks", "docker", "ec2", "fargateprocess", "functionaltests", "goexperiment.systemcrypto", "grpcnotrace", "kubeapiserver", "kubelet", "nvml", "requirefips", "serverless", "test"],
     "github.com/DataDog/datadog-agent/pkg/gpu/safenvml": ["clusterchecks", "functionaltests", "goexperiment.systemcrypto", "nvml", "requirefips", "serverless", "test"],
     "github.com/DataDog/datadog-agent/pkg/gpu/safenvml/testutil": ["bpf", "clusterchecks", "functionaltests", "goexperiment.systemcrypto", "grpcnotrace", "kubeapiserver", "kubelet", "nvml", "requirefips", "serverless", "test", "trivy"],
     "github.com/DataDog/datadog-agent/pkg/gpu/tags": ["clusterchecks", "functionaltests", "goexperiment.systemcrypto", "requirefips", "serverless", "test"],
