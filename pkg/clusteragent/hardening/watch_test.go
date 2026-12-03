@@ -192,3 +192,72 @@ func TestARestartAfterResumePausesDespiteAnOlderStall(t *testing.T) {
 	assert.Contains(t, h.c.status[statusKey{policy: "hp-caps"}], "paused", "the restart came after the cluster was added again")
 	assert.Empty(t, h.marks("next"))
 }
+
+func TestRolloutFailureUsesCurrentReplicaSetAndNewMarks(t *testing.T) {
+	before := marked(testDeployment("web"))
+	before.Spec.Template.Spec.Containers = append(before.Spec.Template.Spec.Containers,
+		corev1.Container{Name: "sidecar", Image: "web:1", ReadinessProbe: &corev1.Probe{}})
+	d := before.DeepCopy()
+	d.Spec.Template.Annotations[PoliciesAnnotation] = `{"hp-caps":["app","sidecar"]}`
+	d.Status.UpdatedReplicas, d.Status.Replicas = 1, 3
+	d.Status.Conditions = []appsv1.DeploymentCondition{progressing("ReplicaSetUpdated", testAddedAt)}
+
+	previous := replicaSet(d, before.Spec.Template, 2)
+	current := replicaSet(d, d.Spec.Template, 3)
+	crash := restartedAt(testAddedAt.Add(time.Hour))
+	oldPod := hardenedPod(previous, corev1.ContainerStatus{})
+	oldPod.Status.ContainerStatuses = []corev1.ContainerStatus{crash}
+	oldPod.Status.ContainerStatuses[0].Name = "sidecar"
+	oldPod.Annotations[AppliedAnnotation] = `{"hp-caps/sidecar":"applied"}`
+	currentPod := hardenedPod(current, crash)
+	currentPod.Annotations[AppliedAnnotation] = `{"hp-caps/app":"applied","hp-caps/sidecar":"applied"}`
+	foreignPod := oldPod.DeepCopy()
+	foreignPod.Name = current.Name + "-foreign"
+	foreignPod.OwnerReferences[0].Name = current.Name
+	foreignPod.OwnerReferences[0].UID = "different-replicaset-uid"
+
+	h := newHarness(t, d, previous, current, oldPod, currentPod, foreignPod)
+	setRC(t, h.store, testPolicy(StateEnforce, testAddedAt), testExceptions(""))
+	h.reconcile()
+	require.ElementsMatch(t, []string{"app", "sidecar"}, h.marks("web")["hp-caps"])
+	require.Empty(t, h.exclusions("web"))
+
+	failed := currentPod.DeepCopy()
+	crash.Name = "sidecar"
+	failed.Status.ContainerStatuses = append(failed.Status.ContainerStatuses, crash)
+	require.NoError(t, h.pods.Update(failed))
+	h.reconcile()
+
+	assert.Equal(t, []string{"app"}, h.marks("web")["hp-caps"])
+	require.Len(t, h.exclusions("web"), 1)
+	assert.Equal(t, []string{"sidecar"}, h.exclusions("web")[0].Containers)
+	assert.Contains(t, h.c.status[statusKey{"hp-caps", "shop/web"}], "rolled_back: container sidecar")
+}
+
+func TestDeploymentFailurePrefersNewestCondition(t *testing.T) {
+	older := testAddedAt.Add(time.Hour)
+	newer := older.Add(time.Hour)
+	for name, tc := range map[string]struct {
+		stalled, unavailable time.Time
+		want                 string
+	}{
+		"progress":     {newer, older, "ProgressDeadlineExceeded"},
+		"availability": {older, newer, "Available=False"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			d := testDeployment("web")
+			d.Annotations = map[string]string{"deployment.kubernetes.io/revision": "2"}
+			progress := progressing("ProgressDeadlineExceeded", tc.stalled)
+			available := appsv1.DeploymentCondition{
+				Type: appsv1.DeploymentAvailable, Status: corev1.ConditionFalse,
+				LastTransitionTime: metav1.NewTime(tc.unavailable), LastUpdateTime: metav1.NewTime(newer.Add(time.Hour)),
+			}
+			for _, conditions := range [][]appsv1.DeploymentCondition{{progress, available}, {available, progress}} {
+				d.Status.Conditions = conditions
+				reason, at := deploymentFailure(d)
+				assert.Contains(t, reason, tc.want)
+				assert.Equal(t, newer, at)
+			}
+		})
+	}
+}

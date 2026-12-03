@@ -22,8 +22,6 @@ import (
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/apimachinery/pkg/util/intstr"
 	"k8s.io/utils/ptr"
-
-	kubeutil "github.com/DataDog/datadog-agent/pkg/util/kubernetes"
 )
 
 // markBatch marks the next batch of candidates, within the hourly cap.
@@ -60,11 +58,11 @@ func (c *Controller) tryMark(ctx context.Context, p *Policy, exc *ExceptionSet, 
 	}
 	marks := ParseMarks(d.Spec.Template.Annotations[PoliciesAnnotation])
 	existing, hasEntry := marks[p.ID]
+	history, err := c.replicaSets(ctx, d)
+	if err != nil {
+		return false, err
+	}
 	if !hasEntry {
-		history, err := c.replicaSets(ctx, d)
-		if err != nil {
-			return false, err
-		}
 		exclusions := parseExclusions(d.Annotations[ExcludedAnnotation])
 		prior := slices.DeleteFunc(slices.Clone(lastMarked(history, p.ID)), func(ctr string) bool {
 			return excludes(exclusions, p.ID, ctr)
@@ -79,7 +77,7 @@ func (c *Controller) tryMark(ctx context.Context, p *Policy, exc *ExceptionSet, 
 	if len(added) == 0 {
 		return false, nil
 	}
-	added, err := c.withoutCarried(ctx, p, d, added)
+	added, err = c.withoutCarried(ctx, p, d, currentReplicaSet(history, d), added)
 	if err != nil || len(added) == 0 {
 		return false, err
 	}
@@ -235,12 +233,15 @@ func lastMarked(history []appsv1.ReplicaSet, policy string) []string {
 
 // withoutCarried drops the containers whose running pods already carry the
 // control, from another admission controller.
-func (c *Controller) withoutCarried(ctx context.Context, p *Policy, d *appsv1.Deployment, containers []string) ([]string, error) {
+func (c *Controller) withoutCarried(ctx context.Context, p *Policy, d *appsv1.Deployment, current *appsv1.ReplicaSet, containers []string) ([]string, error) {
+	if current == nil {
+		return containers, nil
+	}
 	list, err := c.client.CoreV1().Pods(d.Namespace).List(ctx, metav1.ListOptions{LabelSelector: selector(d)})
 	if err != nil {
 		return nil, err
 	}
-	pods := slices.DeleteFunc(list.Items, func(pod corev1.Pod) bool { return !ownedBy(&pod, d) })
+	pods := slices.DeleteFunc(list.Items, func(pod corev1.Pod) bool { return !ownedByReplicaSet(&pod, current) })
 	if len(pods) == 0 {
 		return containers, nil
 	}
@@ -301,8 +302,7 @@ func selector(d *appsv1.Deployment) string {
 	return sel.String()
 }
 
-// ownedBy reports whether pod belongs to d, through one of its ReplicaSets.
-func ownedBy(pod *corev1.Pod, d *appsv1.Deployment) bool {
+func ownedByReplicaSet(pod *corev1.Pod, rs *appsv1.ReplicaSet) bool {
 	ref := metav1.GetControllerOf(pod)
-	return ref != nil && ref.Kind == "ReplicaSet" && kubeutil.ParseDeploymentForReplicaSet(ref.Name) == d.Name
+	return ref != nil && ref.Kind == "ReplicaSet" && ref.UID == rs.UID
 }
