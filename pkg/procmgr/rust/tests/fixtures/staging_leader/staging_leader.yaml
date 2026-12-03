@@ -1,0 +1,8 @@
+command: {{python}}
+args:
+  - {{script}}
+  - {{root}}
+  # Must match STAGING_NAME in tests/e2e/daemon.rs.
+  - procmgr-processes.d.probe01
+# The leader exits cleanly on purpose, so it must not be restarted.
+restart: on-failure
