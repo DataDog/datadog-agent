@@ -97,7 +97,6 @@ func TestHeartbeat_EmitsImmediatelyOnStart(t *testing.T) {
 		require.Eventually(t, func() bool {
 			return countOfMetric(emitter, activeInstancesMetricName) >= 1
 		}, 500*time.Millisecond, time.Millisecond, "must emit once immediately, without waiting for the ticker")
-
 	})
 }
 
@@ -120,7 +119,6 @@ func TestHeartbeat_EmitsAtInterval(t *testing.T) {
 			assert.Equal(t, activeInstancesMetricName, name,
 				"unexpected metric name from heartbeat goroutine: %s", name)
 		}
-
 	})
 }
 
@@ -131,7 +129,8 @@ func TestHeartbeat_StartIsIdempotent_NoDoubleEmission(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		hb, emitter := newTestHeartbeat(50 * time.Millisecond)
 		hb.Start()
-		hb.Start() // duplicate call
+		defer hb.Stop() // a live goroutine would keep the synctest bubble from exiting on a failed assertion
+		hb.Start()      // duplicate call
 
 		// Wait deterministically for at least 3 emissions (1 immediate + 2 ticks),
 		// then stop to freeze the count before checking the upper bound.
@@ -144,7 +143,6 @@ func TestHeartbeat_StartIsIdempotent_NoDoubleEmission(t *testing.T) {
 		count := countOfMetric(emitter, activeInstancesMetricName)
 		assert.GreaterOrEqual(t, count, 3, "should have emitted at least 3 times (1 immediate + 2 ticks)")
 		assert.LessOrEqual(t, count, 5, "double-Start must not double the emission rate")
-
 	})
 }
 
@@ -171,6 +169,7 @@ func TestHeartbeat_RestartAfterStopWorks(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		hb, emitter := newTestHeartbeat(20 * time.Millisecond)
 		hb.Start()
+		defer hb.Stop()
 		require.Eventually(t, func() bool {
 			return countOfMetric(emitter, activeInstancesMetricName) >= 1
 		}, 500*time.Millisecond, 5*time.Millisecond)
@@ -182,7 +181,6 @@ func TestHeartbeat_RestartAfterStopWorks(t *testing.T) {
 		require.Eventually(t, func() bool {
 			return countOfMetric(emitter, activeInstancesMetricName) > beforeRestart+1
 		}, 500*time.Millisecond, 5*time.Millisecond, "heartbeat must resume emissions after restart")
-
 	})
 }
 
@@ -216,6 +214,12 @@ func TestHeartbeat_StopIsUnblockedWhenEmitterStuck(t *testing.T) {
 		blocker := &blockingMetricEmitter{block: block}
 		hb := NewHeartbeat(time.Millisecond /* fire immediately */, blocker, metrics.MetricSourceAWSMicroVMEnhanced, nil)
 		hb.Start()
+		// A failed assertion must not leave the heartbeat goroutine blocked in the
+		// emitter: it would keep the synctest bubble from exiting.
+		t.Cleanup(func() {
+			blocker.release()
+			hb.Stop()
+		})
 
 		// Wait until the goroutine is blocked inside AddEnhancedMetric.
 		require.Eventually(t, func() bool { return blocker.isBlocked() }, time.Second, time.Millisecond)
@@ -230,7 +234,7 @@ func TestHeartbeat_StopIsUnblockedWhenEmitterStuck(t *testing.T) {
 		// Unblock the emitter. The stuck goroutine exits AddEnhancedMetric, sees the
 		// cancelled context, and self-cleans. Because Stop cleared wantRunning, the
 		// cleanup must NOT relaunch.
-		close(block)
+		blocker.release()
 		require.Eventually(t, func() bool {
 			hb.mu.Lock()
 			defer hb.mu.Unlock()
@@ -248,7 +252,6 @@ func TestHeartbeat_StopIsUnblockedWhenEmitterStuck(t *testing.T) {
 		assert.False(t, hb.wantRunning, "Stop must leave wantRunning false")
 		assert.Nil(t, hb.cancel, "no goroutine should be running")
 		hb.mu.Unlock()
-
 	})
 }
 
@@ -264,6 +267,13 @@ func TestHeartbeat_ResumeDuringStuckStopRestartsHeartbeat(t *testing.T) {
 		blocker := &blockingMetricEmitter{block: block}
 		hb := NewHeartbeat(time.Millisecond /* fire immediately */, blocker, metrics.MetricSourceAWSMicroVMEnhanced, nil)
 		hb.Start()
+		// A failed assertion must not leave a heartbeat goroutine blocked in the
+		// emitter or relaunched behind it: either would keep the synctest bubble
+		// from exiting.
+		t.Cleanup(func() {
+			blocker.release()
+			hb.Stop()
+		})
 
 		require.Eventually(t, func() bool { return blocker.isBlocked() }, time.Second, time.Millisecond)
 
@@ -287,14 +297,13 @@ func TestHeartbeat_ResumeDuringStuckStopRestartsHeartbeat(t *testing.T) {
 
 		// Unblock the stuck goroutine. It drains and, because wantRunning is set,
 		// its cleanup relaunches a fresh goroutine that resumes emitting.
-		close(block)
+		blocker.release()
 		require.Eventually(t, func() bool {
 			return blocker.callCount() > countAtResume
 		}, 2*time.Second, time.Millisecond,
 			"heartbeat must relaunch and resume emitting after the stuck goroutine drains")
 
 		hb.Stop() // clean up the relaunched goroutine
-
 	})
 }
 
@@ -353,7 +362,6 @@ func TestHeartbeat_EmittedMetric_CarriesARNTag(t *testing.T) {
 		require.NotNil(t, hbMetric)
 		assert.Contains(t, hbMetric.extraTags, "microvm_image_arn:my-image-arn",
 			"ARN from resourceName must appear in the emitted heartbeat metric tags")
-
 	})
 }
 
@@ -399,7 +407,6 @@ func TestHeartbeat_SetMicroVMID_VisibleOnNextTick(t *testing.T) {
 		last := emitter.lastTags()
 		require.NotNil(t, last)
 		assert.Contains(t, last, "lambda_microvm_id:mvm-after-start")
-
 	})
 }
 
@@ -426,7 +433,6 @@ func TestHeartbeat_EmittedMetricsCarryCurrentTimestamp(t *testing.T) {
 			assert.GreaterOrEqual(t, m.timestamp, before, "timestamp must be at or after pre-start time")
 			assert.LessOrEqual(t, m.timestamp, after, "timestamp must be at or before observation time")
 		}
-
 	})
 }
 
@@ -446,10 +452,11 @@ func countOfMetric(m *mockMetricEmitter, metricName string) int {
 // blockingMetricEmitter blocks inside AddEnhancedMetric until its block
 // channel is closed. Used to simulate a full metric-agent samples channel.
 type blockingMetricEmitter struct {
-	mu      sync.Mutex
-	blocked bool
-	count   int
-	block   chan struct{}
+	mu          sync.Mutex
+	blocked     bool
+	count       int
+	block       chan struct{}
+	releaseOnce sync.Once
 }
 
 func (b *blockingMetricEmitter) AddEnhancedMetric(_ string, _ float64, _ metrics.MetricSource, _ float64, _ ...string) {
@@ -467,6 +474,12 @@ func (b *blockingMetricEmitter) isBlocked() bool {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	return b.blocked
+}
+
+// release unblocks a call stuck in AddEnhancedMetric. It is idempotent, so
+// tests can register it as a cleanup alongside the explicit unblock.
+func (b *blockingMetricEmitter) release() {
+	b.releaseOnce.Do(func() { close(b.block) })
 }
 
 func (b *blockingMetricEmitter) callCount() int {
