@@ -7,6 +7,7 @@ go_library(
         "cloudfoundry.go",
         "cloudfoundry_nop.go",
         "clusterchecks.go",
+        "clusterchecks_test_helpers.go",
         "common.go",
         "config_reader.go",
         "consul.go",

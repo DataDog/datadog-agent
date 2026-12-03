@@ -77,11 +77,11 @@ The `def` packages (`runner/def`, `store/def`, etc.) contain only interfaces and
 
 The `checks` COAT profile exports one metric every 900 seconds:
 
-- `health_platform.active_issues{issue_type}`: active instance count, including restored issues; update under `issuesMux` after store and lifecycle mutations.
+- `health_platform.active_issues{issue_type,severity}`: active instance count, including restored issues; update under `issuesMux` after store and lifecycle mutations. `severity` is the `IssueSeverity` enum name (for example `ISSUE_SEVERITY_HIGH`), and is persisted with each issue so restored issues keep it.
 
 Use proto `IssueType` (`PersistedIssue.ProtoIssueType`) for the `issue_type` tag; `issuesByName` and the legacy `PersistedIssue.IssueType` hold display names. COAT drops zero-valued metrics.
 
-Count active instances from persisted state by proto type, excluding records without a display name as restoration does. Empty proto types from older state or unregistered issues share one series; refresh the previous label when re-reporting changes the proto type so its gauge cannot remain stale.
+Count active instances from persisted state by proto type, excluding records without a display name as restoration does. Empty proto types from older state or unregistered issues share one series, and records restored without a severity (from state written before severity was persisted, or from the Agent Health API, which returns none) count as `ISSUE_SEVERITY_UNSPECIFIED`, in the same series as issues reported without one; refresh the previous labels when re-reporting changes the proto type or severity so their gauge cannot remain stale.
 
 ## Module file layout
 

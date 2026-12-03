@@ -140,11 +140,11 @@ The `checks` COAT profile sends this `health_platform` metric every 900 seconds:
 
 | Metric | Tags | Meaning |
 |---|---|---|
-| `active_issues` | `issue_type` | Gauge of active issue instances, including restored issues |
+| `active_issues` | `issue_type`, `severity` | Gauge of active issue instances, including restored issues |
 
 The exported metric uses the caller-defined proto `IssueType` identifier, not the legacy display-name key in `issuesByName` / `PersistedIssue.IssueType`. Issues reported without an `IssueType` are tagged `issue_type:unknown`.
 
-The gauge counts active persisted instances by proto type, including an empty type for older restored records or unregistered issues. Re-reporting a restored instance with its proto type populated moves its count to that label.
+The gauge counts active persisted instances by proto type and severity, including an empty type for older restored records or unregistered issues. `severity` uses the `IssueSeverity` enum names (for example `ISSUE_SEVERITY_HIGH`); issues reported without a severity are tagged `ISSUE_SEVERITY_UNSPECIFIED`, and so are records restored from state written before severity was persisted and issues restored from the Agent Health API (`persist_remotely_on_kubernetes`), whose response has no severity, until their check reports them again. Re-reporting an instance moves its count to its current proto type and severity.
 
 COAT excludes zero-valued metrics, so resolved types with an active count of zero are omitted.
 
