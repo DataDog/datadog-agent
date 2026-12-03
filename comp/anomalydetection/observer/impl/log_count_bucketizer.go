@@ -179,6 +179,7 @@ func (b *materializedLogCountBucketizer) flush(storage *timeSeriesStorage, upTo 
 					state.seriesKey,
 					pkgmetrics.CountType,
 					b.config.BucketSeconds,
+					false,
 				)
 				// Delete evicted schedules before the map iterator can visit them.
 				// Otherwise a synthetic zero can resurrect a series and evict
@@ -190,7 +191,7 @@ func (b *materializedLogCountBucketizer) flush(storage *timeSeriesStorage, upTo 
 				}
 				if result.Ref >= 0 {
 					state.storageRef = result.Ref
-					storage.SetSupportedAggregations(result.Ref, observerdef.AggregateAverage)
+					storage.SetSupportedAggregations(result.Ref, observerdef.AggregateAverage, observerdef.AggregateSum)
 					storage.SetSeriesRetention(result.Ref, b.config.RetentionSeconds)
 					storage.SetSeriesActivityTimestamp(result.Ref, state.lastObserved)
 				}
