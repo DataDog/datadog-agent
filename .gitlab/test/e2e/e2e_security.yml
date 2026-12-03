@@ -69,7 +69,7 @@
         - deps/popt.BUILD.bazel
         - deps/repos.MODULE.bazel
         - deps/rpm/**/*
-        - deps/sqlite3.BUILD.bazel
+        - deps/sqlite3/**/*
         - deps/util-linux.BUILD.bazel
         - deps/util-linux/**/*
         - deps/xmlsec/**/*

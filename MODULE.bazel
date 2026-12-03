@@ -646,6 +646,9 @@ include("//deps/setuptools:setuptools.MODULE.bazel")
 include("//deps/snmp_traps:snmp_traps.MODULE.bazel")
 
 # buildifier: leave-alone
+include("//deps/sqlite3:sqlite3.MODULE.bazel")
+
+# buildifier: leave-alone
 include("//deps/windows:drivers.MODULE.bazel")
 
 # buildifier: leave-alone
