@@ -1414,8 +1414,11 @@ metrics:
       metric_type: gauge
       unit: byte
       description: >-
-        Memory used by the nvidia-fs driver's shadow (staging) buffers. Staying
-        above zero means IO is not taking the direct path.
+        Host memory of the nvidia-fs driver's shadow buffers: the pages the
+        driver maps to registered GPU buffers so the kernel IO stack can address
+        them. Direct GPUDirect Storage IO uses them, so a nonzero value is
+        expected while GDS is in use and does not indicate a fallback to the CPU
+        path.
       aggregation: absolute_usage
     tagsets: []
     optional: true
