@@ -52,13 +52,16 @@ func TestStreamServerRequiresClientCert(t *testing.T) {
 	defer srv.Stop()
 
 	// No client certificate.
+	// No client certificate.
 	noCertConfig := ipcMock.GetTLSClientConfig()
 	noCertConfig.Certificates = nil
 	noCertCC, err := grpc.NewClient(srv.addr.String(), grpc.WithTransportCredentials(credentials.NewTLS(noCertConfig)))
 	require.NoError(t, err)
 	defer noCertCC.Close()
 
-	_, err = pbgo.NewProcessEntityStreamClient(noCertCC).StreamEntities(context.Background(), &pbgo.ProcessStreamEntitiesRequest{})
+	noCertCtx, cancelNoCert := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancelNoCert()
+	_, err = pbgo.NewProcessEntityStreamClient(noCertCC).StreamEntities(noCertCtx, &pbgo.ProcessStreamEntitiesRequest{})
 	require.Error(t, err, "the stream would be created without the client-certificate requirement")
 
 	// A certificate from an unrelated CA, presented via GetClientCertificate
@@ -74,7 +77,9 @@ func TestStreamServerRequiresClientCert(t *testing.T) {
 	require.NoError(t, err)
 	defer foreignCC.Close()
 
-	_, err = pbgo.NewProcessEntityStreamClient(foreignCC).StreamEntities(context.Background(), &pbgo.ProcessStreamEntitiesRequest{})
+	foreignCtx, cancelForeign := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancelForeign()
+	_, err = pbgo.NewProcessEntityStreamClient(foreignCC).StreamEntities(foreignCtx, &pbgo.ProcessStreamEntitiesRequest{})
 	require.Error(t, err, "the stream would be created without client-certificate verification")
 
 	// A client presenting the IPC certificate is served.
@@ -82,7 +87,9 @@ func TestStreamServerRequiresClientCert(t *testing.T) {
 	require.NoError(t, err)
 	defer cc.Close()
 
-	stream, err := pbgo.NewProcessEntityStreamClient(cc).StreamEntities(context.Background(), &pbgo.ProcessStreamEntitiesRequest{})
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	stream, err := pbgo.NewProcessEntityStreamClient(cc).StreamEntities(ctx, &pbgo.ProcessStreamEntitiesRequest{})
 	require.NoError(t, err)
 	defer stream.CloseSend()
 
