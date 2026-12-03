@@ -214,6 +214,7 @@ func (le *LeaderEngine) onStoppedLeading() {
 	if le.leaderIdentity == le.HolderIdentity {
 		le.leaderIdentity = ""
 	}
+	le.leadershipEpoch++
 	le.leaderIdentityMutex.Unlock()
 
 	le.reportLeaderMetric(false)

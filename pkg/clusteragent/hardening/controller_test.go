@@ -142,7 +142,7 @@ func newHarness(t *testing.T, objs ...runtime.Object) *harness {
 			require.NoError(t, h.pods.Add(p))
 		}
 	}
-	h.c = NewController(client, appslisters.NewDeploymentLister(h.deployments), corelisters.NewPodLister(h.pods), h.store, func() bool { return true })
+	h.c = NewController(client, appslisters.NewDeploymentLister(h.deployments), corelisters.NewPodLister(h.pods), h.store, func() (bool, uint64) { return true, 0 })
 	h.c.syncWait = 0
 	h.c.now = func() time.Time { return testAddedAt.Add(24 * time.Hour) }
 	return h
@@ -673,7 +673,7 @@ func TestRegainedLeadershipChecksTheCarryingPodsAgain(t *testing.T) {
 	rs := replicaSet(d, d.Spec.Template, 1)
 	h := newHarness(t, d, rs, plainPod(rs, corev1.Container{Name: "app", SecurityContext: dropsAll()}))
 	leading := true
-	h.c.isLeader = func() bool { return leading }
+	h.c.leadership = func() (bool, uint64) { return leading, 0 }
 	setRC(t, h.store, testPolicy(StateEnforce, testAddedAt), testExceptions(""))
 	h.reconcile()
 	require.Equal(t, 1, h.podLists())

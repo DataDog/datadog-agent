@@ -10,6 +10,7 @@ package hardening
 import (
 	"cmp"
 	"fmt"
+	"maps"
 	"slices"
 	"time"
 
@@ -28,10 +29,22 @@ type pacing struct {
 	inBatch bool
 	// reverted is set when the leader reverted a Deployment during the batch.
 	reverted bool
-	// changed holds when the leader changed a template for the policy, over the last hour.
+	// changed holds when leaders changed a template for the policy over the
+	// last hour: each change this leader made, and the last change of each
+	// Deployment that another leader recorded on it.
 	changed []time.Time
 	// lastEligibilityCheck is the Deployment key where the paused scan stopped.
 	lastEligibilityCheck string
+	// known maps a Deployment to the time of its last change that changed
+	// holds, so that a change is counted once.
+	known map[types.UID]time.Time
+	// adopted are the members of another leader's batch.
+	adopted map[types.UID]bool
+	// warmUntil is when a new pacing may change templates: until then, the
+	// Deployment informer may not show another leader's last changes yet.
+	warmUntil time.Time
+	// addedAt is the cluster's added_at that the pacing started from.
+	addedAt time.Time
 	// requeued is set when the leader unmarked a Deployment whose rollout ran
 	// without the control, since the last batch ended. requeuedAt is when it
 	// last did, which lastRequeue describes.
@@ -72,17 +85,78 @@ type passSummary struct {
 	requeued map[types.UID]bool
 }
 
-func (c *Controller) pacingFor(p *Policy) *pacing {
-	pc, ok := c.pacing[p.ID]
-	if !ok {
-		pc = &pacing{batch: p.Limits.FirstBatch, members: map[types.UID]bool{}}
-		c.pacing[p.ID] = pc
+// pacingFor returns p's pacing, with the changes other leaders recorded on
+// deployments adopted. A new leader starts from the first batch, and so does
+// the team adding the cluster again.
+func (c *Controller) pacingFor(p *Policy, deployments []*appsv1.Deployment, now time.Time) *pacing {
+	var addedAt time.Time
+	if p.Listed() {
+		addedAt = p.cluster.AddedAt
 	}
+	pc, ok := c.pacing[p.ID]
+	switch {
+	case !ok:
+		pc = &pacing{
+			batch: p.Limits.FirstBatch, members: map[types.UID]bool{}, known: map[types.UID]time.Time{}, adopted: map[types.UID]bool{},
+			warmUntil: now.Add(c.syncWait), addedAt: addedAt,
+		}
+		c.pacing[p.ID] = pc
+	case !pc.addedAt.Equal(addedAt):
+		pc.resume(p, addedAt)
+	}
+	pc.adopt(p, deployments, now)
 	return pc
+}
+
+// resume starts again from the first batch, once the batch in flight ends.
+// That batch is then like another leader's: its misses count toward no pause.
+func (pc *pacing) resume(p *Policy, addedAt time.Time) {
+	pc.addedAt = addedAt
+	pc.batch = p.Limits.FirstBatch
+	pc.inBatch, pc.reverted, pc.requeued = false, false, false
+	for uid := range pc.members {
+		pc.adopted[uid] = true
+	}
+}
+
+// adopt counts the changes for p that deployments record over the last hour
+// and that this leader neither made nor adopted: another leader made them. It
+// takes those that p marks as members, of another leader's batch, which
+// settle drops once their rollout has finished. It adopts them on every pass,
+// as the Deployment informer may lag behind a leader change. A person who
+// pauses a rollout releases it from that batch, since it would hold it until
+// they resume it.
+func (pc *pacing) adopt(p *Policy, deployments []*appsv1.Deployment, now time.Time) {
+	maps.DeleteFunc(pc.known, func(_ types.UID, at time.Time) bool { return now.Sub(at) >= time.Hour })
+	maps.DeleteFunc(pc.adopted, func(uid types.UID, _ bool) bool { return !pc.members[uid] })
+	for _, d := range deployments {
+		if pc.adopted[d.UID] && d.Spec.Paused {
+			delete(pc.members, d.UID)
+			delete(pc.adopted, d.UID)
+		}
+		at, ok := parseChanged(d.Annotations[ChangedAnnotation])[p.ID]
+		if !ok || now.Sub(at) >= time.Hour || !at.After(pc.known[d.UID]) {
+			continue
+		}
+		pc.known[d.UID] = at
+		pc.changed = append(pc.changed, at)
+		if !d.Spec.Paused && len(ParseMarks(d.Spec.Template.Annotations[PoliciesAnnotation])[p.ID]) > 0 {
+			pc.members[d.UID], pc.adopted[d.UID] = true, true
+		}
+	}
+}
+
+// count counts a change this leader made to d now toward the hourly cap.
+func (pc *pacing) count(d *appsv1.Deployment, now time.Time) {
+	pc.changed = append(pc.changed, now)
+	pc.known[d.UID] = now
 }
 
 // hourlyLeft returns how many more templates the leader may change this hour.
 func (pc *pacing) hourlyLeft(p *Policy, now time.Time) int {
+	if now.Before(pc.warmUntil) {
+		return 0
+	}
 	pc.changed = slices.DeleteFunc(pc.changed, func(t time.Time) bool { return now.Sub(t) >= time.Hour })
 	return max(0, p.Limits.HourlyCap-len(pc.changed))
 }
@@ -96,10 +170,11 @@ func (pc *pacing) onRevert(p *Policy, d *appsv1.Deployment) {
 
 // onMiss sends the leader back to small batches after it requeued d, whose
 // rollout ran without the control, and holds marking for requeueWait.
-// Only a member of the current batch counts toward the pause: the leader
-// cannot tell which batch, if any, another Deployment's rollout came from.
+// Only a member of the leader's own current batch counts toward the pause:
+// the leader cannot tell which batch, if any, another Deployment's rollout
+// came from, and the streak of misses stays with the leader that saw it.
 func (pc *pacing) onMiss(p *Policy, d *appsv1.Deployment, why string, now time.Time) {
-	if pc.members[d.UID] {
+	if pc.members[d.UID] && !pc.adopted[d.UID] {
 		pc.missesFor(p).batch = true
 	}
 	pc.requeued, pc.requeuedAt = true, now
@@ -178,6 +253,8 @@ func (c *Controller) markWait(p *Policy, pc *pacing, exc *ExceptionSet, sum *pas
 		return exc.refused.Error()
 	case now.Sub(c.firstSeen[p.ID]) < c.syncWait:
 		return "every Cluster Agent replica to load the policy"
+	case now.Before(pc.warmUntil):
+		return "the Deployments to show the changes of the previous leader"
 	case now.Sub(pc.requeuedAt) < requeueWait:
 		return "the webhook to recover, after " + pc.lastRequeue
 	case len(pc.members) > 0:

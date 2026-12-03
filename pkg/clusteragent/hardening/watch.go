@@ -37,14 +37,13 @@ func (c *Controller) watch(ctx context.Context, p *Policy, pc *pacing, exc *Exce
 	if stopped := covered(containers, d, func(ctr *corev1.Container) bool {
 		return exc != nil && exc.Stops(c.store.ClusterID(), d.Namespace, d.Name, ctr.Name, ctr.Image)
 	}); len(stopped) > 0 {
-		return false, c.exempt(ctx, p, d, containers, stopped, touched, "an emergency stop")
+		return false, c.exempt(ctx, p, nil, d, containers, stopped, touched, "an emergency stop", now)
 	}
 	// Before failures: exempting a degraded Deployment is how a team clears its pause.
 	if exempt := covered(containers, d, func(ctr *corev1.Container) bool {
 		return exc != nil && exc.Exempts(d.Namespace, d.Name, ctr.Name, ctr.Image)
 	}); len(exempt) > 0 && pc.hourlyLeft(p, now) > 0 {
-		pc.changed = append(pc.changed, now)
-		return false, c.exempt(ctx, p, d, containers, exempt, touched, "an exception")
+		return false, c.exempt(ctx, p, pc, d, containers, exempt, touched, "an exception", now)
 	}
 	history, err := c.replicaSets(ctx, d)
 	if err != nil {
@@ -70,6 +69,7 @@ func (c *Controller) watch(ctx context.Context, p *Policy, pc *pacing, exc *Exce
 				sum.reverts++
 				return true, c.revert(ctx, p, d, containers, failureTargets, problem, touched, now)
 			}
+			delete(pc.members, d.UID)
 			c.reportDegraded(p, d, problem, at, sum)
 			return true, nil
 		}
@@ -98,9 +98,11 @@ func (c *Controller) settleRollout(ctx context.Context, p *Policy, pc *pacing, d
 // rewrote the securityContext it set, d is rejected and releases the batch.
 // If the webhook missed the pod, the control was never tested on d when d is
 // a batch member, or when p's own rollout left no pod with it: d is requeued.
-// Otherwise d is left to its next rollout: the control ran on a pod of the
-// template, the pods that miss it replaced the rollout's, or the rollout is a
-// team's release.
+// A member of another leader's batch is requeued only when p's own rollout
+// created such a pod.
+// Otherwise d is left to its next rollout, and released from the batch: the
+// control ran on a pod of the template, the pods that miss it replaced the
+// rollout's, or the rollout is a team's release.
 // It reads the API server only once the pod informer shows such a pod, and
 // then once per rollout of d, unless it waits for the hourly cap.
 func (c *Controller) onUnhardened(ctx context.Context, p *Policy, pc *pacing, d *appsv1.Deployment, containers []string, pods []*corev1.Pod, touched map[types.UID]bool, sum *passSummary, now time.Time) error {
@@ -124,6 +126,7 @@ func (c *Controller) onUnhardened(ctx context.Context, p *Policy, pc *pacing, d 
 		delete(pc.members, d.UID)
 		c.reportContainers(p.ID, d, cov.refusedOn, "rejected", fmt.Sprintf("the control does not run on %v: %s", cov.refusedOn, cov.refused))
 	} else if cov.missed != "" {
+		delete(pc.members, d.UID)
 		c.withdrawApplied(p, d)
 	} else {
 		return nil
@@ -133,10 +136,10 @@ func (c *Controller) onUnhardened(ctx context.Context, p *Policy, pc *pacing, d 
 }
 
 func rolloutMiss(history []appsv1.ReplicaSet, p *Policy, pc *pacing, d *appsv1.Deployment, containers []string, cov podCoverage) string {
-	if cov.missed == "" || pc.members[d.UID] {
+	if cov.missed == "" || (pc.members[d.UID] && !pc.adopted[d.UID]) {
 		return cov.missed
 	}
-	if _, byPolicy := policyRollout(history, p, d, containers); byPolicy && !cov.hardened {
+	if _, byPolicy := policyRollout(history, p, d, containers); byPolicy && (pc.members[d.UID] || !cov.hardened) {
 		return cov.missedByRollout
 	}
 	return ""
@@ -205,12 +208,11 @@ func (c *Controller) liveCoverage(ctx context.Context, d *appsv1.Deployment, p *
 func (c *Controller) requeue(ctx context.Context, p *Policy, pc *pacing, d *appsv1.Deployment, why string, touched map[types.UID]bool, sum *passSummary, now time.Time) error {
 	marks := ParseMarks(d.Spec.Template.Annotations[PoliciesAnnotation])
 	marks[p.ID] = []string{}
-	if err := c.patchMarks(ctx, d, marks, nil); err != nil {
+	if err := c.patchPaced(ctx, p, pc, d, marks, now); err != nil {
 		return err
 	}
 	touched[d.UID] = true
 	sum.requeued[d.UID] = true
-	pc.changed = append(pc.changed, now)
 	pc.onMiss(p, d, why, now)
 	k := statusKey{p.ID, key(d)}
 	if e := c.events.deployments[k]; e == nil || e.Reason != webhookMissedReason {
@@ -297,11 +299,18 @@ func covered(containers []string, d *appsv1.Deployment, match func(*corev1.Conta
 }
 
 // exempt removes containers from p's mark on d, leaving an empty entry when
-// none is left, so the removal is told apart from someone else's.
-func (c *Controller) exempt(ctx context.Context, p *Policy, d *appsv1.Deployment, containers, removed []string, touched map[types.UID]bool, by string) error {
+// none is left, so the removal is told apart from someone else's. The change
+// counts toward pc's hourly cap, unless pc is nil.
+func (c *Controller) exempt(ctx context.Context, p *Policy, pc *pacing, d *appsv1.Deployment, containers, removed []string, touched map[types.UID]bool, by string, now time.Time) error {
 	marks := ParseMarks(d.Spec.Template.Annotations[PoliciesAnnotation])
 	marks[p.ID] = slices.DeleteFunc(slices.Clone(containers), func(ctr string) bool { return slices.Contains(removed, ctr) })
-	if err := c.patchMarks(ctx, d, marks, nil); err != nil {
+	var err error
+	if pc != nil {
+		err = c.patchPaced(ctx, p, pc, d, marks, now)
+	} else {
+		err = c.patchMarks(ctx, d, marks, nil)
+	}
+	if err != nil {
 		return err
 	}
 	touched[d.UID] = true
@@ -350,10 +359,9 @@ func (c *Controller) unmarkInactive(ctx context.Context, p *Policy, pc *pacing, 
 			return nil
 		}
 		marks[p.ID] = []string{}
-		if err := c.patchMarks(ctx, d, marks, nil); err != nil {
+		if err := c.patchPaced(ctx, p, pc, d, marks, now); err != nil {
 			return err
 		}
-		pc.changed = append(pc.changed, now)
 		touched[d.UID] = true
 		c.clearStatus(p.ID, d)
 	}

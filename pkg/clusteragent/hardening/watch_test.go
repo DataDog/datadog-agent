@@ -684,7 +684,7 @@ func TestReadsTheAPIServerOncePerRolloutItLeavesAlone(t *testing.T) {
 	rs := replicaSet(d, d.Spec.Template, 3)
 	h := newHarness(t, d, replicaSet(d, testDeployment("web").Spec.Template, 1), replicaSet(d, ours.Spec.Template, 2), rs, podWithResult(rs, "1", AppliedUnknown))
 	leading := true
-	h.c.isLeader = func() bool { return leading }
+	h.c.leadership = func() (bool, uint64) { return leading, 0 }
 	setRC(t, h.store, testPolicy(StateEnforce, testAddedAt), testExceptions(""))
 	h.reconcile()
 	require.Positive(t, h.podLists(), "the first pass decides from the API server")

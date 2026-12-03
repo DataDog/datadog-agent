@@ -73,7 +73,8 @@ type LeaderEngine struct {
 	lockType            string
 
 	// leaderIdentity is the HolderIdentity of the current leader.
-	leaderIdentity string
+	leaderIdentity  string
+	leadershipEpoch uint64
 
 	// leaderMetric indicates whether this instance is leader
 	leaderMetric telemetry.Gauge
@@ -333,6 +334,14 @@ func (le *LeaderEngine) getLeaderIPFromEndpointSlices(leaderName string) (string
 // IsLeader returns true if the last observed leader was this client else returns false.
 func (le *LeaderEngine) IsLeader() bool {
 	return le.GetLeader() == le.HolderIdentity
+}
+
+// Leadership returns the current leadership state and an epoch that changes
+// whenever this process's leader elector stops, even if it then leads again.
+func (le *LeaderEngine) Leadership() (bool, uint64) {
+	le.leaderIdentityMutex.RLock()
+	defer le.leaderIdentityMutex.RUnlock()
+	return le.leaderIdentity == le.HolderIdentity, le.leadershipEpoch
 }
 
 // Subscribe allows any component to receive a notification when leadership state of the current
