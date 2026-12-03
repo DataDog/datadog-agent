@@ -12,7 +12,6 @@ import (
 
 	"github.com/stretchr/testify/assert"
 
-	taggertypes "github.com/DataDog/datadog-agent/comp/core/tagger/types"
 	workloadmeta "github.com/DataDog/datadog-agent/comp/core/workloadmeta/def"
 )
 
@@ -118,70 +117,70 @@ func BenchmarkGenerateKubeMetadataEntityID(b *testing.B) {
 	}
 }
 
-func TestBuildKubernetesTaggerEntityID(t *testing.T) {
+func TestKubernetesObjectEntityID(t *testing.T) {
 	for _, tc := range []struct {
 		name                                           string
 		group, kind, resource, namespace, objName, uid string
-		expected                                       taggertypes.EntityID
+		expected                                       workloadmeta.EntityID
 	}{
 		{
 			name: "pod",
 			kind: "Pod", resource: "pods", namespace: "default", objName: "web", uid: "uid",
-			expected: taggertypes.NewEntityID(taggertypes.KubernetesPodUID, "uid"),
+			expected: workloadmeta.EntityID{Kind: workloadmeta.KindKubernetesPod, ID: "uid"},
 		},
 		{
 			name:  "deployment",
 			group: "apps", kind: "Deployment", resource: "deployments", namespace: "default", objName: "web",
-			expected: taggertypes.NewEntityID(taggertypes.KubernetesDeployment, "default/web"),
+			expected: workloadmeta.EntityID{Kind: workloadmeta.KindKubernetesDeployment, ID: "default/web"},
 		},
 		{
 			name: "node",
 			kind: "Node", resource: "nodes", objName: "node-1",
-			expected: taggertypes.NewEntityID(taggertypes.KubernetesNode, "node-1"),
+			expected: workloadmeta.EntityID{Kind: workloadmeta.KindKubernetesNode, ID: "node-1"},
 		},
 		{
 			name:  "namespaced resource",
 			group: "rbac.authorization.k8s.io", kind: "Role", resource: "roles", namespace: "default", objName: "reader",
-			expected: taggertypes.NewEntityID(taggertypes.KubernetesMetadata, "rbac.authorization.k8s.io/roles/default/reader"),
+			expected: workloadmeta.EntityID{Kind: workloadmeta.KindKubernetesMetadata, ID: "rbac.authorization.k8s.io/roles/default/reader"},
 		},
 		{
 			name: "deployment without an API version",
 			kind: "Deployment", namespace: "default", objName: "web",
-			expected: taggertypes.NewEntityID(taggertypes.KubernetesDeployment, "default/web"),
+			expected: workloadmeta.EntityID{Kind: workloadmeta.KindKubernetesDeployment, ID: "default/web"},
 		},
 		{
 			name:  "custom resource with the kind of a node",
 			group: "infra.example.com", kind: "Node", resource: "nodes", objName: "node-1",
-			expected: taggertypes.NewEntityID(taggertypes.KubernetesMetadata, "infra.example.com/nodes//node-1"),
+			expected: workloadmeta.EntityID{Kind: workloadmeta.KindKubernetesMetadata, ID: "infra.example.com/nodes//node-1"},
 		},
 		{
 			name:  "custom resource with the kind of a deployment",
 			group: "example.com", kind: "Deployment", resource: "deployments", namespace: "default", objName: "web",
-			expected: taggertypes.NewEntityID(taggertypes.KubernetesMetadata, "example.com/deployments/default/web"),
+			expected: workloadmeta.EntityID{Kind: workloadmeta.KindKubernetesMetadata, ID: "example.com/deployments/default/web"},
 		},
 		{
 			name:  "legacy extensions deployment",
 			group: "extensions", kind: "Deployment", resource: "deployments", namespace: "default", objName: "web",
-			expected: taggertypes.NewEntityID(taggertypes.KubernetesDeployment, "default/web"),
+			expected: workloadmeta.EntityID{Kind: workloadmeta.KindKubernetesDeployment, ID: "default/web"},
 		},
 		{
 			name:  "kueue workload",
 			group: "kueue.x-k8s.io", kind: "Workload", resource: "workloads", namespace: "team-a", objName: "job-1",
-			expected: taggertypes.NewEntityID(taggertypes.KubernetesMetadata, "kueue.x-k8s.io/workloads/team-a/job-1"),
+			expected: workloadmeta.EntityID{Kind: workloadmeta.KindKubernetesMetadata, ID: "kueue.x-k8s.io/workloads/team-a/job-1"},
 		},
 		{
 			name: "cluster-scoped resource",
 			kind: "Namespace", resource: "namespaces", objName: "default",
-			expected: taggertypes.NewEntityID(taggertypes.KubernetesMetadata, "/namespaces//default"),
+			expected: workloadmeta.EntityID{Kind: workloadmeta.KindKubernetesMetadata, ID: "/namespaces//default"},
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			assert.Equal(t, tc.expected, BuildKubernetesTaggerEntityID(tc.group, tc.kind, tc.resource, tc.namespace, tc.objName, tc.uid))
+			assert.Equal(t, tc.expected, KubernetesObjectEntityID(tc.group, tc.kind, tc.resource, tc.namespace, tc.objName, tc.uid))
 		})
 	}
 }
 
-func TestHasDedicatedTaggerEntity(t *testing.T) {
+func TestHasDedicatedEntityKind(t *testing.T) {
 	type object struct{ group, kind string }
 	expected := map[object]bool{
 		{"", "Pod"}:                           true,
@@ -195,7 +194,7 @@ func TestHasDedicatedTaggerEntity(t *testing.T) {
 	}
 	actual := make(map[object]bool, len(expected))
 	for o := range expected {
-		actual[o] = HasDedicatedTaggerEntity(o.group, o.kind)
+		actual[o] = HasDedicatedEntityKind(o.group, o.kind)
 	}
 	assert.Equal(t, expected, actual)
 }
