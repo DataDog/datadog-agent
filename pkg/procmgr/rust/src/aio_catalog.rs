@@ -846,11 +846,45 @@ fn procmgr_all_in_one_entrypoint_runs_cont_init_then_dd_procmgrd() {
         !script.contains("procmgr-cont-init.d.*"),
         "a glob would delete another container's live staging directory on a shared mount"
     );
+    assert!(
+        !script.contains("procmgr-processes.d.*"),
+        "a glob would delete another container's live custom-service directory on a shared mount"
+    );
+    // A failed exec must return so the EXIT trap can remove the staging directory.
+    let expected_tail = [
+        "set +e",
+        "shopt -s execfail",
+        "exec /opt/datadog-agent/embedded/bin/dd-procmgrd",
+        "status=$?",
+        r#"exit "$status""#,
+    ];
+    assert_eq!(
+        &code_lines[code_lines.len() - expected_tail.len()..],
+        &expected_tail[..],
+        "the script must end with set +e, execfail, exec, status, exit"
+    );
     assert!(script.contains(r#"[[ -L "$1" ]] || chmod -R u+rwX -- "$1" 2>/dev/null || true"#));
     assert!(script.contains("DD_PM_CONFIG_DIR=/opt/datadog-agent/processes.d/aio"));
     assert!(script.contains(
         r#"DD_PM_SOCKET_PATH="${DD_PM_SOCKET_PATH:-/opt/datadog-agent/run/dd-procmgrd.sock}""#
     ));
+    let cleanup_block = [
+        "unset DD_PM_CLEANUP_DIR",
+        "unset DD_PM_CLEANUP_TOKEN",
+        r#"if [[ -n "$cleanup_dir" ]]; then"#,
+        "token=$(cat /proc/sys/kernel/random/uuid)",
+        r#"(umask 077 && printf '%s\n' "$token" >"$cleanup_dir/.dd-procmgr-cleanup")"#,
+        r#"chmod 0600 "$cleanup_dir/.dd-procmgr-cleanup""#,
+        "export DD_PM_CLEANUP_DIR=$cleanup_dir",
+        "export DD_PM_CLEANUP_TOKEN=$token",
+        "fi",
+    ];
+    let cleanup_at = pos(cleanup_block[0]);
+    assert_eq!(
+        &code_lines[cleanup_at..cleanup_at + cleanup_block.len()],
+        &cleanup_block[..],
+        "unset both variables before the cleanup check, and export both only inside it"
+    );
     assert!(
         !script.contains("IPC_CERT_FILE_PATH"),
         "an exported DD_IPC_CERT_FILE_PATH would override ipc_cert_file_path in datadog.yaml, \
@@ -872,6 +906,218 @@ fn split_entrypoint_leaves_the_ipc_cert_path_to_dd_procmgrd() {
     );
     assert!(script.contains(r#"export DD_PM_CONFIG_DIR="${processes_dir}""#));
     assert!(script.contains(r#"exec "${procmgrd}""#));
+}
+
+#[test]
+fn procmgr_all_in_one_keeps_shipped_down_markers() {
+    let script = ENTRYPOINT_PROCMGR_ALL_IN_ONE;
+    // The staged catalog copy is the only place a shipped down marker can take effect.
+    assert!(script.contains("shipped_down+=(\"$service_name\")"));
+    assert!(script.contains("${#shipped_down[@]} -gt 0"));
+    assert!(script.contains("trace) echo datadog-agent-trace.yaml ;;"));
+    assert!(script.contains(
+        "privateactionrunner) echo \"datadog-agent-par.yaml datadog-agent-par-control.yaml\" ;;"
+    ));
+    assert!(script.contains(r#"outcome=$(disable_auto_start "$target") || status=$?"#));
+    // The Agent cannot be stopped this way, so its marker is ignored with a warning.
+    assert!(script.contains("ignoring /etc/services.d/agent/down"));
+}
+
+/// Runs `disable_auto_start` from the real script on `file`, under the entrypoint's shell options
+/// and with its status-capture pattern, after `prelude` (shell that may replace a command).
+/// Returns its exit code and stdout.
+#[cfg(unix)]
+fn run_disable_auto_start_on(prelude: &str, file: &Path) -> (i32, String) {
+    let script = ENTRYPOINT_PROCMGR_ALL_IN_ONE;
+    let start = script
+        .find("disable_auto_start() {\n")
+        .expect("the entrypoint defines disable_auto_start");
+    let end = start + script[start..].find("\n}\n").expect("function end") + 3;
+    let output = std::process::Command::new("bash")
+        .arg("-c")
+        .arg(format!(
+            "set -euo pipefail\n{prelude}\n{}\nstatus=0\noutcome=$(disable_auto_start \"$1\") || status=$?\n\
+             [ -n \"$outcome\" ] && echo \"$outcome\"\nexit \"$status\"",
+            &script[start..end]
+        ))
+        .arg("bash")
+        .arg(file)
+        .output()
+        .expect("bash runs");
+    (
+        output.status.code().expect("bash exits normally"),
+        String::from_utf8_lossy(&output.stdout).trim().to_string(),
+    )
+}
+
+/// The same on a fresh file with the given content. Also returns the file afterwards.
+#[cfg(unix)]
+fn run_disable_auto_start(prelude: &str, content: &str) -> (i32, String, String) {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let file = dir.path().join("catalog.yaml");
+    fs::write(&file, content).unwrap();
+    let (code, out) = run_disable_auto_start_on(prelude, &file);
+    (code, out, fs::read_to_string(&file).unwrap())
+}
+
+#[cfg(unix)]
+#[test]
+fn procmgr_all_in_one_down_marker_on_an_already_stopped_process_is_a_no_op() {
+    for content in [
+        "name: x\nauto_start: false\n",
+        "name: x\nauto_start: false # held\n",
+        "name: x\nauto_start:  false\r\n",
+        "name: x\nauto_start: FALSE # x\n",
+        "name: x\nauto_start: False\n",
+    ] {
+        let (code, out, after) = run_disable_auto_start("", content);
+        assert_eq!(code, 0, "{content:?} must not abort startup");
+        assert_eq!(out, "already starts stopped");
+        assert_eq!(after, content);
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn procmgr_all_in_one_down_marker_fails_on_a_file_it_cannot_edit() {
+    for content in [
+        "name: x\n",
+        "auto_start: yes\n",
+        "auto_start: true#x\n",
+        "auto_start: falsey\n",
+        "auto_start: tRue\n",
+        "  auto_start: true\n",
+    ] {
+        let (code, out, after) = run_disable_auto_start("", content);
+        assert_eq!(
+            code, 1,
+            "{content:?} must fail instead of starting the process"
+        );
+        assert_eq!(out, "");
+        assert_eq!(after, content, "a failed edit must not touch the file");
+    }
+}
+
+/// A failed rewrite must not be reported as a held process. The entrypoint calls the function
+/// where errexit is off, so the function has to return the failure itself. A `sed` that exits 0
+/// without editing is caught by the re-check.
+#[cfg(unix)]
+#[test]
+fn procmgr_all_in_one_down_marker_reports_a_failed_rewrite() {
+    let content = "name: x\nauto_start: true\n";
+    for stub in ["sed() { return 1; }", "sed() { :; }"] {
+        let (code, out, after) = run_disable_auto_start(stub, content);
+        assert_eq!(code, 2, "{stub}");
+        assert_eq!(
+            out, "",
+            "{stub}: a failed rewrite must not print a success outcome"
+        );
+        assert_eq!(after, content, "{stub}");
+    }
+}
+
+/// A file the script cannot read is an I/O failure, not a catalog without an `auto_start` line.
+#[cfg(unix)]
+#[test]
+fn procmgr_all_in_one_down_marker_reports_an_unreadable_file() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let (code, out) = run_disable_auto_start_on("", &dir.path().join("missing.yaml"));
+    assert_eq!(code, 2);
+    assert_eq!(out, "");
+}
+
+// The image has GNU sed, whose `-i` takes no suffix argument. BSD sed needs one.
+#[cfg(target_os = "linux")]
+#[test]
+fn procmgr_all_in_one_down_marker_disables_a_started_process() {
+    for (content, expected) in [
+        (
+            "name: x\nauto_start: true\n",
+            "name: x\nauto_start: false\n",
+        ),
+        (
+            "name: x\nauto_start: true # keep\n",
+            "name: x\nauto_start: false # keep\n",
+        ),
+        (
+            "name: x\nauto_start:  true\r\n",
+            "name: x\nauto_start:  false\r\n",
+        ),
+        (
+            "name: x\nauto_start: True\n",
+            "name: x\nauto_start: false\n",
+        ),
+    ] {
+        let (code, out, after) = run_disable_auto_start("", content);
+        assert_eq!(code, 0, "{content:?}");
+        assert_eq!(out, "starts stopped");
+        assert_eq!(after, expected);
+    }
+}
+
+#[test]
+fn procmgr_all_in_one_shipped_down_mappings_match_catalog() {
+    let script = ENTRYPOINT_PROCMGR_ALL_IN_ONE;
+    let shipped = script
+        .lines()
+        .find_map(|line| {
+            line.strip_prefix("shipped_s6_services=\" ")?
+                .strip_suffix('"')
+        })
+        .expect("shipped_s6_services is defined");
+    // Each shipped service except the Agent needs an arm, and each mapped file needs one plain auto_start line.
+    for name in shipped.split_whitespace().filter(|name| *name != "agent") {
+        let arm = script
+            .lines()
+            .map(str::trim_start)
+            .find_map(|line| line.strip_prefix(&format!("{name}) echo ")))
+            .unwrap_or_else(|| panic!("no shipped_catalog_files arm for {name}"));
+        let files = arm.trim_end_matches(";;").trim().trim_matches('"');
+        for file in files.split_whitespace() {
+            let (_, yaml) = CATALOG
+                .iter()
+                .find(|(catalog_name, _)| *catalog_name == file)
+                .unwrap_or_else(|| panic!("{file} is mapped for {name} but not in CATALOG"));
+            let count = yaml
+                .lines()
+                .filter(|line| *line == "auto_start: true")
+                .count();
+            assert_eq!(
+                count, 1,
+                "{file} needs exactly one plain `auto_start: true` line for the down edit"
+            );
+        }
+    }
+    // The other direction: a catalog file no arm maps would ignore its service's down marker.
+    // The Agent cannot be stopped this way, and the action executor ships stopped.
+    let mapped: Vec<&str> = shipped
+        .split_whitespace()
+        .filter(|name| *name != "agent")
+        .flat_map(|name| {
+            let arm = script
+                .lines()
+                .map(str::trim_start)
+                .find_map(|line| line.strip_prefix(&format!("{name}) echo ")))
+                .expect("arm checked above");
+            arm.trim_end_matches(";;")
+                .trim()
+                .trim_matches('"')
+                .split_whitespace()
+                .collect::<Vec<_>>()
+        })
+        .collect();
+    for (file, _) in CATALOG.iter() {
+        if matches!(
+            *file,
+            "datadog-agent.yaml" | "datadog-agent-action-executor.yaml"
+        ) {
+            continue;
+        }
+        assert!(
+            mapped.contains(file),
+            "{file} is shipped but no shipped_catalog_files arm maps it, so a down marker would skip it"
+        );
+    }
 }
 
 #[test]
