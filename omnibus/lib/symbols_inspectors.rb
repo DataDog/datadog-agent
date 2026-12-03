@@ -73,14 +73,15 @@ class GoSymbolsInspector
   include Omnibus::Logging
   include Omnibus::Util
 
-  def initialize(omnibazel_flags, binary, &block)
+  def initialize(omnibazel_flags, binary, go_command = "tool nm", &block)
     @omnibazel_flags = omnibazel_flags
     @binary = binary
+    @go_command = go_command
     @block = block
   end
 
   def inspect()
     log.info(self.class.name) { "Inspecting binary #{@binary}" }
-    @block.call(shellout!("bazel run #{@omnibazel_flags} @rules_go//go tool nm #{@binary}").stdout)
+    @block.call(shellout!("bazel run #{@omnibazel_flags} @rules_go//go -- #{@go_command} #{@binary}").stdout)
   end
 end
