@@ -3,6 +3,9 @@
 // This product includes software developed at Datadog (https://www.datadoghq.com/).
 // Copyright 2016-present Datadog, Inc.
 
+//go:build test
+
+// Package ddflareextensionimpl defines the OpenTelemetry Extension implementation.
 package ddflareextensionimpl
 
 import (
@@ -73,13 +76,15 @@ func TestFlareServerRequiresClientCertificate(t *testing.T) {
 
 	// Untrusted certificate: handshake rejected. The callback is required to
 	// present it: the static Certificates list drops certificates whose CA is
-	// not among the server's AcceptableCAs.
+	// not among the server's AcceptableCAs. The certificate is generated up
+	// front because the callback runs on a transport goroutine, where testify
+	// must not be used.
+	untrustedCert := generateUntrustedClientCert(t)
 	untrusted := &http.Client{Transport: &http.Transport{
 		TLSClientConfig: &tls.Config{
 			InsecureSkipVerify: true, //nolint:gosec // test server certificate is self-signed
 			GetClientCertificate: func(*tls.CertificateRequestInfo) (*tls.Certificate, error) {
-				cert := generateUntrustedClientCert(t)
-				return &cert, nil
+				return &untrustedCert, nil
 			},
 		},
 	}}
