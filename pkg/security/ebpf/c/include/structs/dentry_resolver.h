@@ -25,6 +25,8 @@ struct path_leaf_t {
 
 // path_key_tag mixes all fields of a path_key_t into a 32-bit tail tag so readers can
 // detect concurrent BPF_MAP_TYPE_LRU_HASH slot reuse even across partial or backward copies.
+// Note: eRPC readers use a compiler barrier only (no portable smp_rmb() on older eBPF kernels),
+// so mid-copy tear detection relies on x86 TSO and is best-effort on arm64.
 static __always_inline u32 path_key_tag(struct path_key_t key) {
     return ((u32)key.ino ^ (u32)(key.ino >> 32)) ^
            (key.mount_id * 2246822519U) ^

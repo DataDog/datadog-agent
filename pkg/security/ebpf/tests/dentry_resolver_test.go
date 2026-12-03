@@ -77,6 +77,7 @@ func TestDentryResolverERPC(t *testing.T) {
 		{"write-user/valid-path", "test/dentry_erpc_write_user_valid_path"},
 		{"write-user/recycled-lru-slot", "test/dentry_erpc_write_user_recycled_lru_slot"},
 		{"write-user/torn-tail-tag", "test/dentry_erpc_write_user_torn_tail_tag"},
+		{"write-user/buffer-bounds", "test/dentry_erpc_write_user_buffer_bounds"},
 		{"resolve-dentry/populates-key-and-tag", "test/resolve_dentry_populates_key_and_tag"},
 		{"resolve-dentry/max-tail-call-sentinel", "test/resolve_dentry_max_tail_call_sentinel"},
 	}

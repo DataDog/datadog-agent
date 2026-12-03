@@ -54,6 +54,11 @@ static __always_inline int run_erpc_test(struct path_key_t start_key, u32 challe
     assert_not_null(mismatch_stats, "dr_erpc_stats_fb key_mismatch lookup failed");
     mismatch_stats->count = 0;
 
+    u32 buf_err_key = DR_ERPC_BUFFER_SIZE;
+    struct dr_erpc_stats_t *buf_err_stats = bpf_map_lookup_elem(&dr_erpc_stats_fb, &buf_err_key);
+    assert_not_null(buf_err_stats, "dr_erpc_stats_fb buffer_size lookup failed");
+    buf_err_stats->count = 0;
+
     state->userspace_buffer = buf;
     state->key = start_key;
     state->buffer_size = DR_ERPC_BUFFER_LENGTH;
@@ -258,6 +263,46 @@ int test_dentry_erpc_write_user_torn_tail_tag() {
     return run_torn_tail_tag_case("test/run_erpc_write_user");
 }
 
+SEC("test/dentry_erpc_write_user_buffer_bounds")
+int test_dentry_erpc_write_user_buffer_bounds() {
+    const u32 mount_id = 76;
+    const u32 high_id = 0x00010000;
+    struct path_key_t root_key = { .ino = 128, .mount_id = mount_id, .path_id = high_id };
+    struct path_key_t zero_key = {};
+    char s_root[] = "/";
+
+    insert_test_leaf(root_key, root_key, zero_key, s_root, sizeof(s_root), path_key_tag(root_key));
+
+    u32 zero = 0;
+    struct dr_erpc_state_t *state = bpf_map_lookup_elem(&dr_erpc_state, &zero);
+    assert_not_null(state, "dr_erpc_state lookup failed");
+
+    char *buf = bpf_map_lookup_elem(&dr_erpc_buffer, &zero);
+    assert_not_null(buf, "dr_erpc_buffer lookup failed");
+
+    u32 buf_err_key = DR_ERPC_BUFFER_SIZE;
+    struct dr_erpc_stats_t *buf_err_stats = bpf_map_lookup_elem(&dr_erpc_stats_fb, &buf_err_key);
+    assert_not_null(buf_err_stats, "dr_erpc_stats_fb buffer_size lookup failed");
+    buf_err_stats->count = 0;
+
+    // Buffer has room for sizeof(key) + len (16 + 2 = 18 < 64), but NOT for the fixed
+    // (DR_MAX_SEGMENT_LENGTH + 1)-byte name copy (16 + 256 = 272 > 64).
+    state->userspace_buffer = buf;
+    state->key = root_key;
+    state->buffer_size = 64;
+    state->challenge = 0x3456789a;
+    state->cursor = 0;
+    state->iteration = 0;
+    state->ret = 0;
+
+    struct baloum_ctx bctx = {};
+    baloum_call(&bctx, "test/run_erpc_write_user");
+
+    assert_equals(buf_err_stats->count, 1, "short buffer must report DR_ERPC_BUFFER_SIZE instead of overflowing");
+    assert_equals(state->cursor, 0, "cursor must not advance on buffer size rejection");
+    return 1;
+}
+
 // Synthetic kernel layout matching the constants rewritten by newDentryVM in Go:
 // dentry_d_parent_offset=0, dentry_d_inode_offset=8, dentry_d_name_offset=16, qstr_name_offset=0, inode_ino_offset=0.
 struct test_fake_inode_t {
@@ -333,9 +378,14 @@ int test_resolve_dentry_populates_key_and_tag() {
 
     struct path_leaf_t *leaf = bpf_map_lookup_elem(&pathnames, &file_key);
     assert_not_null(leaf, "file_key missing from pathnames");
+    // Cross-language golden value shared with TestPathLeafLayoutAndMarshal in Go.
+    assert_equals(leaf->key_tag, 0x75c00635U, "file_key tag must match Go PathKeyTag golden value");
     assert_equals(path_leaf_matches_key(leaf, &file_key, path_key_tag(file_key)), 1, "file_key leaf key/tag mismatch");
     assert_equals(leaf->parent.ino, 1004, "file_key parent ino mismatch");
     assert_equals(leaf->parent.path_id, high_id, "file_key parent path_id should mask low bits");
+
+    struct path_key_t key64 = { .ino = 0x0102030405060708ULL, .mount_id = mount_id, .path_id = 0x00010002 };
+    assert_equals(path_key_tag(key64), 0x6b913a9bU, "64-bit inode tag must match Go PathKeyTag golden value");
 
     leaf = bpf_map_lookup_elem(&pathnames, &opt_key);
     assert_not_null(leaf, "opt_key missing from pathnames");

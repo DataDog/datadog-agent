@@ -754,6 +754,11 @@ func TestPathLeafLayoutAndMarshal(t *testing.T) {
 	assert.Equal(t, uint16(len("passwd")+1), binary.NativeEndian.Uint16(raw[288:290]))
 	assert.Equal(t, model.PathKeyTag(key), binary.NativeEndian.Uint32(raw[292:296]))
 
+	// Cross-language golden values shared with test_resolve_dentry_populates_key_and_tag in C
+	// so Go PathKeyTag and eBPF path_key_tag cannot silently drift.
+	assert.Equal(t, uint32(0x6b913a9b), model.PathKeyTag(key))
+	assert.Equal(t, uint32(0x75c00635), model.PathKeyTag(model.PathKey{Inode: 1001, MountID: 76, PathID: 0x00020005}))
+
 	// Consecutive inodes with consecutive low path_ids must not collide on the tail tag.
 	k1 := model.PathKey{Inode: 128, MountID: 76, PathID: 0x00010001}
 	k2 := model.PathKey{Inode: 129, MountID: 76, PathID: 0x00010000}

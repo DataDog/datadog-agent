@@ -951,12 +951,12 @@ func NewResolver(config *config.Config, statsdClient statsd.ClientInterface, e *
 	}
 
 	return &Resolver{
-		config:        config,
-		statsdClient:  statsdClient,
-		cache:         cache,
-		erpc:          requester,
-		erpcRequest:   erpc.NewERPCRequest(0),
-		erpcStatsZero: make([]eRPCStats, numCPU),
+		config:         config,
+		statsdClient:   statsdClient,
+		cache:          cache,
+		erpc:           requester,
+		erpcRequest:    erpc.NewERPCRequest(0),
+		erpcStatsZero:  make([]eRPCStats, numCPU),
 		hitsCounters:   hitsCounters,
 		missCounters:   missCounters,
 		mapKeyMismatch: atomic.NewInt64(0),

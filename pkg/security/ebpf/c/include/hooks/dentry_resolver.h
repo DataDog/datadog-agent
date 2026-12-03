@@ -251,6 +251,9 @@ static __always_inline int dentry_resolver_erpc_write_user(void *ctx, enum TAIL_
         // BPF_MAP_TYPE_LRU_HASH reuses evicted slots in-place without waiting for an RCU grace period.
         // Snapshot len/parent and copy name first, then verify the embedded head key + tail tag
         // before stamping state->challenge so userspace rejects any concurrently recycled slot.
+        // Note: asm volatile("" ::: "memory") below is a compiler barrier only (portable smp_rmb() is
+        // unavailable on older eBPF kernels), so mid-copy tear detection relies on x86 TSO and is
+        // best-effort on weakly ordered architectures such as arm64.
         u16 len = *(volatile u16 *)&map_value->len;
         struct path_key_t parent = {};
         parent.ino = *(volatile u64 *)&map_value->parent.ino;
@@ -261,9 +264,9 @@ static __always_inline int dentry_resolver_erpc_write_user(void *ctx, enum TAIL_
             goto exit;
         }
 
-        // make sure we do not write outside of the provided buffer
+        // make sure the fixed (DR_MAX_SEGMENT_LENGTH + 1)-byte name copy stays within buffer_size
         u32 name_cursor = state->cursor + sizeof(state->key);
-        if (name_cursor >= state->buffer_size || name_cursor + len >= state->buffer_size) {
+        if (name_cursor >= state->buffer_size || name_cursor + DR_MAX_SEGMENT_LENGTH + 1 > state->buffer_size) {
             resolution_err = DR_ERPC_BUFFER_SIZE;
             goto exit;
         }
@@ -341,6 +344,9 @@ static __always_inline int dentry_resolver_erpc_mmap(void *ctx, enum TAIL_CALL_P
         // BPF_MAP_TYPE_LRU_HASH reuses evicted slots in-place without waiting for an RCU grace period.
         // Snapshot len/parent and copy name first, then verify the embedded head key + tail tag
         // before stamping state->challenge so userspace rejects any concurrently recycled slot.
+        // Note: asm volatile("" ::: "memory") below is a compiler barrier only (portable smp_rmb() is
+        // unavailable on older eBPF kernels), so mid-copy tear detection relies on x86 TSO and is
+        // best-effort on weakly ordered architectures such as arm64.
         u16 len = *(volatile u16 *)&map_value->len;
         struct path_key_t parent = {};
         parent.ino = *(volatile u64 *)&map_value->parent.ino;
@@ -351,9 +357,9 @@ static __always_inline int dentry_resolver_erpc_mmap(void *ctx, enum TAIL_CALL_P
             goto exit;
         }
 
-        // make sure we do not write outside of the provided buffer
+        // make sure the fixed (DR_MAX_SEGMENT_LENGTH + 1)-byte name copy stays within buffer_size
         u32 name_cursor = state->cursor + sizeof(state->key);
-        if (name_cursor >= state->buffer_size || name_cursor + len >= state->buffer_size) {
+        if (name_cursor >= state->buffer_size || name_cursor + DR_MAX_SEGMENT_LENGTH + 1 > state->buffer_size) {
             resolution_err = DR_ERPC_BUFFER_SIZE;
             goto exit;
         }
