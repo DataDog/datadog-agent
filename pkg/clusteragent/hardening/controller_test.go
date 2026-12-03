@@ -399,6 +399,10 @@ func TestLiftingAPartialExemptionMarksOnlyNewlyEligibleContainers(t *testing.T) 
 			}
 			h := newHarness(t, d)
 			policy := testPolicy(StateEnforce, testAddedAt)
+			setRC(t, h.store, policy)
+			h.reconcile()
+			require.ElementsMatch(t, []string{"app", "sidecar"}, h.marks("web")["hp-caps"])
+
 			match := fmt.Sprintf(matcher, `{"kind":"Deployment","namespace":"shop","name":"web","container":"sidecar","reason":"user"}`)
 			setRC(t, h.store, policy, testExceptions(match))
 			h.reconcile()

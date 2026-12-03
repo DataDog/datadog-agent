@@ -209,7 +209,7 @@ func (c *Controller) reconcilePolicy(ctx context.Context, p *Policy, deployments
 		if err != nil {
 			return err
 		}
-		if !touched[d.UID] && !failing && c.hasNewTargets(p, exc, d, containers) {
+		if exc != nil && !touched[d.UID] && !failing && c.hasNewTargets(p, exc, d, containers) {
 			candidates = append(candidates, d)
 		}
 	}
