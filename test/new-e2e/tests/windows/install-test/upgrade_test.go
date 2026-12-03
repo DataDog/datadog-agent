@@ -6,7 +6,9 @@
 package installtest
 
 import (
+	"crypto/rand"
 	"fmt"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -412,6 +414,71 @@ func (s *testUpgradeChangeUserSuite) TestUpgradeChangeUser() {
 	})
 
 	s.uninstallAgentAndRunUninstallTests(t)
+}
+
+// TestUpgradeStoredUserNotServiceUser tests that an upgrade without DDAGENTUSER_NAME stops, and changes
+// neither account, when the account recorded in the registry is not the account the Agent service runs as.
+func TestUpgradeStoredUserNotServiceUser(t *testing.T) {
+	s := &testUpgradeStoredUserNotServiceUserSuite{}
+	Run(t, s)
+}
+
+type testUpgradeStoredUserNotServiceUserSuite struct {
+	baseAgentMSISuite
+}
+
+func (s *testUpgradeStoredUserNotServiceUserSuite) TestUpgradeStoredUserNotServiceUser() {
+	host := s.Env().RemoteHost
+	otherUserName := "otheragentuser"
+
+	previousAgentPackage := s.installAndTestLastStable(host)
+
+	_, err := host.Execute(fmt.Sprintf(`New-LocalUser -Name '%s' -Password (ConvertTo-SecureString 'Dd1!%s' -AsPlainText -Force)`, otherUserName, rand.Text()))
+	s.Require().NoError(err, "should create %s", otherUserName)
+	s.T().Cleanup(func() {
+		_ = windowsCommon.RemoveLocalUser(host, otherUserName)
+	})
+	passwordLastSet := func() string {
+		out, err := host.Execute(fmt.Sprintf(`(Get-LocalUser -Name '%s').PasswordLastSet.ToFileTimeUtc()`, otherUserName))
+		s.Require().NoError(err)
+		return strings.TrimSpace(out)
+	}
+	otherPasswordLastSet := passwordLastSet()
+	serviceBefore, err := windowsCommon.GetServiceConfig(host, "datadogagent")
+	s.Require().NoError(err)
+
+	err = windowsCommon.SetTypedRegistryValue(host, windowsAgent.RegistryKeyPath, "installedUser", otherUserName, "String")
+	s.Require().NoError(err)
+
+	logFile := filepath.Join(s.SessionOutputDir(), "upgrade.log")
+	_, err = s.InstallAgent(host,
+		windowsAgent.WithPackage(s.AgentPackage),
+		windowsAgent.WithInstallLogFile(logFile),
+	)
+	s.Require().Error(err, "upgrade without DDAGENTUSER_NAME should fail")
+
+	s.Run("reports the accounts to choose from", func() {
+		contents, err := os.ReadFile(logFile)
+		s.Require().NoError(err)
+		contents, err = windowsCommon.ConvertUTF16ToUTF8(contents)
+		s.Require().NoError(err)
+		// Not assert.Contains, it prints the whole log on failure
+		s.Assert().True(strings.Contains(string(contents), "recorded by the previous installation is not the account the Datadog Agent service runs as"),
+			"the log should report the account mismatch")
+	})
+
+	s.Run("changes neither account", func() {
+		serviceAfter, err := windowsCommon.GetServiceConfig(host, "datadogagent")
+		s.Require().NoError(err)
+		s.Assert().Equal(serviceBefore.UserSID, serviceAfter.UserSID, "service account should not change")
+		s.Assert().Equal(otherPasswordLastSet, passwordLastSet(), "%s password should not be reset", otherUserName)
+	})
+
+	RequireAgentVersionRunningWithNoErrors(s.T(), s.NewTestClientForHost(host), previousAgentPackage.AgentVersion())
+
+	err = windowsCommon.SetTypedRegistryValue(host, windowsAgent.RegistryKeyPath, "installedUser", windowsAgent.DefaultAgentUserName, "String")
+	s.Require().NoError(err)
+	s.uninstallAgent()
 }
 
 // TestUpgradeFromV5 tests upgrading from Agent 5 to CURRENT_AGENT_VERSION
