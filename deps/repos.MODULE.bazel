@@ -190,20 +190,6 @@ http_archive(
 )
 
 http_archive(
-    name = "gpg-error",
-    files = {
-        "config-linux-x86_64.h": "//deps:gpg-error/config-linux-x86_64.h",
-        "config-linux-aarch64.h": "//deps:gpg-error/config-linux-aarch64.h",
-        "BUILD.bazel": "//deps:gpg-error/gpg-error.BUILD.bazel",
-    },
-    sha256 = "7a85413f2bc354f4f8aa832b718af122e48965e9e0eb9012ee659c13c6385c93",
-    strip_prefix = "libgpg-error-1.61",
-    urls = [
-        "https://www.gnupg.org/ftp/gcrypt/libgpg-error/libgpg-error-1.61.tar.bz2",
-    ],
-)
-
-http_archive(
     name = "gcrypt",
     files = {
         "config-linux-x86_64.h": "//deps:gcrypt/config-linux-x86_64.h",
@@ -249,22 +235,6 @@ http_archive(
     strip_prefix = "libxslt-1.1.45",
     urls = [
         "https://download.gnome.org/sources/libxslt/1.1/libxslt-1.1.45.tar.xz",
-    ],
-)
-
-http_archive(
-    name = "dbus",
-    files = {
-        # TODO(agent-build): ensure all the macros defined in these headers are actually needed
-        # Once cleaned, replace install dir occurences with a placeholder for replacement.
-        "config-linux-x86_64.h": "//deps:dbus/config-linux-x86_64.h",
-        "config-linux-arm64.h": "//deps:dbus/config-linux-arm64.h",
-        "BUILD.bazel": "//deps:dbus/dbus.BUILD.bazel",
-    },
-    sha256 = "0ba2a1a4b16afe7bceb2c07e9ce99a8c2c3508e5dec290dbb643384bd6beb7e2",
-    strip_prefix = "dbus-1.16.2",
-    urls = [
-        "https://dbus.freedesktop.org/releases/dbus/dbus-1.16.2.tar.xz",
     ],
 )
 
