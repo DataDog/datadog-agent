@@ -18,6 +18,10 @@ single_machine_performance-kjob:
   stage: functional_test
   image: registry.ddbuild.io/ci/datadog-agent-buildimages/docker_x64$CI_IMAGE_DOCKER_X64_SUFFIX:$CI_IMAGE_DOCKER_X64
   tags: ["arch:amd64", "specific:true"]
+  # The trigger jobs in the parent pipeline select the run, so the jobs of this file always run.
+  rules:
+    - when: on_success
+  needs: []
   id_tokens:
     DDOCTOSTS_ID_TOKEN:
       aud: dd-octo-sts
@@ -205,6 +209,8 @@ single_machine_performance-kjob-pr-comment:
     entrypoint: [""] # disable entrypoint script for the pr-commenter image
   tags: ["arch:amd64", "specific:true"]
   # The KJob job has allow_failure, so this on_success job also runs after a failed KJob job.
+  rules:
+    - when: on_success
   needs:
     - job: single_machine_performance-kjob
       artifacts: true
