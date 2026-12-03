@@ -1148,3 +1148,79 @@ func TestConnectionsCheckHostTags(t *testing.T) {
 	env.SetFeatures(t, env.ECSFargate)
 	assert.Equal(t, []string{"cluster_name:cluster", taskARNTag}, c.hostTags())
 }
+
+func TestBatchConnectionsWithMesh(t *testing.T) {
+	ex := parser.NewServiceExtractor(false, false, false)
+
+	makeTunnels := func(n int) []*model.ProxyTunnel {
+		out := make([]*model.ProxyTunnel, n)
+		for i := range n {
+			out[i] = &model.ProxyTunnel{
+				Laddr:             &model.Addr{Ip: "100.64.69.250", Port: 48406},
+				Raddr:             &model.Addr{Ip: "100.64.132.19", Port: 15008},
+				StreamId:          uint32(2*i + 1),
+				TunnelDestination: "172.20.24.198:8080",
+			}
+		}
+		return out
+	}
+	makeL7 := func(n int) []*model.ProxyL7Request {
+		out := make([]*model.ProxyL7Request, n)
+		for i := range n {
+			out[i] = &model.ProxyL7Request{
+				Laddr:  &model.Addr{Ip: "100.64.6.4", Port: 51870},
+				Raddr:  &model.Addr{Ip: "100.64.1.68", Port: 8080},
+				Method: "GET",
+				Path:   "/echo",
+			}
+		}
+		return out
+	}
+
+	t.Run("zero connections with tunnels and L7 emits batches", func(t *testing.T) {
+		chunks := batchConnectionsWithMesh(
+			&HostInfo{HostName: "node1"}, nil, nil, nil, 2, 7,
+			nil, nil, "nid", nil, nil, model.KernelHeaderFetchResult_FetchNotAttempted,
+			nil, nil, nil, nil, nil, nil, ex, nil, nil, nil, nil, nil, nil,
+			makeTunnels(3), makeL7(2),
+		)
+		require.Len(t, chunks, 2)
+		var totalTunnels, totalL7 int
+		for _, ch := range chunks {
+			cc := ch.(*model.CollectorConnections)
+			assert.Equal(t, int32(7), cc.GroupId)
+			assert.Equal(t, int32(2), cc.GroupSize)
+			assert.Empty(t, cc.Connections)
+			totalTunnels += len(cc.ProxyTunnels)
+			totalL7 += len(cc.ProxyL7Requests)
+		}
+		assert.Equal(t, 3, totalTunnels)
+		assert.Equal(t, 2, totalL7)
+	})
+
+	t.Run("tunnels exceeding connection count extend groupSize", func(t *testing.T) {
+		c := makeConnection(1)
+		c.RouteIdx = -1
+		chunks := batchConnectionsWithMesh(
+			&HostInfo{HostName: "node1"}, nil, nil, nil, 2, 11,
+			[]*model.Connection{c}, nil, "nid", nil, nil, model.KernelHeaderFetchResult_FetchNotAttempted,
+			nil, nil, nil, nil, nil, nil, ex, nil, nil, nil, nil, nil, nil,
+			makeTunnels(5), makeL7(3),
+		)
+		require.Len(t, chunks, 3)
+		var totalConns, totalTunnels, totalL7 int
+		for _, ch := range chunks {
+			cc := ch.(*model.CollectorConnections)
+			assert.Equal(t, int32(11), cc.GroupId)
+			assert.Equal(t, int32(3), cc.GroupSize)
+			assert.LessOrEqual(t, len(cc.ProxyTunnels), 2)
+			assert.LessOrEqual(t, len(cc.ProxyL7Requests), 2)
+			totalConns += len(cc.Connections)
+			totalTunnels += len(cc.ProxyTunnels)
+			totalL7 += len(cc.ProxyL7Requests)
+		}
+		assert.Equal(t, 1, totalConns)
+		assert.Equal(t, 5, totalTunnels)
+		assert.Equal(t, 3, totalL7)
+	})
+}

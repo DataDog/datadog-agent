@@ -216,7 +216,7 @@ func (c *ConnectionsCheck) Run(nextGroupID func() int32, _ *RunOptions) (RunResu
 	addConnectionListeners(listeners, conns.Conns, netnsReattributed)
 
 	groupID := nextGroupID()
-	messages := batchConnections(c.hostInfo, c.hostTags(), getContainersCB, getProcessTagsCB, c.maxConnsPerMessage, groupID, conns.Conns, conns.Dns, c.networkID, conns.ConnTelemetryMap, conns.CompilationTelemetryByAsset, conns.KernelHeaderFetchResult, conns.CORETelemetryByAsset, conns.PrebuiltEBPFAssets, conns.Domains, conns.Routes, conns.Tags, conns.AgentConfiguration, c.serviceExtractor, c.processNameExtractor, conns.ResolvConfs, iisTags, procCacheTags, listeners, netnsReattributed)
+	messages := batchConnectionsWithMesh(c.hostInfo, c.hostTags(), getContainersCB, getProcessTagsCB, c.maxConnsPerMessage, groupID, conns.Conns, conns.Dns, c.networkID, conns.ConnTelemetryMap, conns.CompilationTelemetryByAsset, conns.KernelHeaderFetchResult, conns.CORETelemetryByAsset, conns.PrebuiltEBPFAssets, conns.Domains, conns.Routes, conns.Tags, conns.AgentConfiguration, c.serviceExtractor, c.processNameExtractor, conns.ResolvConfs, iisTags, procCacheTags, listeners, netnsReattributed, conns.ProxyTunnels, conns.ProxyL7Requests)
 	return StandardRunResult(messages), nil
 }
 
@@ -489,8 +489,50 @@ func batchConnections(
 	listeners map[remoteservice.ListenKey]int32,
 	netnsReattributed map[*model.Connection]string,
 ) []model.MessageBody {
-	groupSize := groupSize(len(cxs), maxConnsPerMessage)
-	batches := make([]model.MessageBody, 0, groupSize)
+	return batchConnectionsWithMesh(
+		hostInfo, hostTags, containerTagProvider, processTagProvider,
+		maxConnsPerMessage, groupID, cxs, dns, networkID, connTelemetryMap,
+		compilationTelemetry, kernelHeaderFetchResult, coreTelemetry, prebuiltAssets,
+		domains, routes, tags, agentCfg, serviceExtractor, processNameExtractor,
+		resolvConfs, iisTags, procCacheTags, listeners, netnsReattributed, nil, nil,
+	)
+}
+
+func batchConnectionsWithMesh(
+	hostInfo *HostInfo,
+	hostTags []string,
+	containerTagProvider func(string) ([]string, error),
+	processTagProvider func(int32) ([]string, error),
+	maxConnsPerMessage int,
+	groupID int32,
+	cxs []*model.Connection,
+	dns map[string]*model.DNSEntry,
+	networkID string,
+	connTelemetryMap map[string]int64,
+	compilationTelemetry map[string]*model.RuntimeCompilationTelemetry,
+	kernelHeaderFetchResult model.KernelHeaderFetchResult,
+	coreTelemetry map[string]model.COREResult,
+	prebuiltAssets []string,
+	domains []string,
+	routes []*model.Route,
+	tags []string,
+	agentCfg *model.AgentConfiguration,
+	serviceExtractor *parser.ServiceExtractor,
+	processNameExtractor *parser.ProcessNameExtractor,
+	resolvConfs []string,
+	iisTags map[string][]string,
+	procCacheTags map[uint32][]string,
+	listeners map[remoteservice.ListenKey]int32,
+	netnsReattributed map[*model.Connection]string,
+	proxyTunnels []*model.ProxyTunnel,
+	proxyL7Requests []*model.ProxyL7Request,
+) []model.MessageBody {
+	totalBatches := max(
+		groupSize(len(cxs), maxConnsPerMessage),
+		groupSize(len(proxyTunnels), maxConnsPerMessage),
+		groupSize(len(proxyL7Requests), maxConnsPerMessage),
+	)
+	batches := make([]model.MessageBody, 0, totalBatches)
 
 	dnsEncoder := model.NewV2DNSEncoder()
 
@@ -522,9 +564,13 @@ func batchConnections(
 		})
 	}
 
-	for len(cxs) > 0 {
+	for len(cxs) > 0 || len(proxyTunnels) > 0 || len(proxyL7Requests) > 0 {
 		batchSize := min(maxConnsPerMessage, len(cxs))
 		batchConns := cxs[:batchSize] // Connections for this particular batch
+		tunnelBatchSize := min(maxConnsPerMessage, len(proxyTunnels))
+		batchTunnels := proxyTunnels[:tunnelBatchSize]
+		l7BatchSize := min(maxConnsPerMessage, len(proxyL7Requests))
+		batchL7 := proxyL7Requests[:l7BatchSize]
 
 		ctrIDForPID := make(map[int32]string)
 		batchDNS := make(map[string]*model.DNSDatabaseEntry)
@@ -682,8 +728,10 @@ func batchConnections(
 			HostName:               hostInfo.HostName,
 			NetworkId:              networkID,
 			Connections:            batchConns,
+			ProxyTunnels:           batchTunnels,
+			ProxyL7Requests:        batchL7,
 			GroupId:                groupID,
-			GroupSize:              groupSize,
+			GroupSize:              totalBatches,
 			ContainerForPid:        ctrIDForPID,
 			EncodedDomainDatabase:  encodedNameDb,
 			EncodedDnsLookups:      mappedDNSLookups,
@@ -714,6 +762,8 @@ func batchConnections(
 		batches = append(batches, cc)
 
 		cxs = cxs[batchSize:]
+		proxyTunnels = proxyTunnels[tunnelBatchSize:]
+		proxyL7Requests = proxyL7Requests[l7BatchSize:]
 	}
 	return batches
 }

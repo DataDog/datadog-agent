@@ -615,6 +615,15 @@ go_deps.module_override(
     path = "github.com/google/gopacket",
 )
 
+# Temporary local override for unreleased agent-payload branch sam.atkinson/uprobe-hbone-port
+# (adds ProxyTunnel and ProxyL7Request to CollectorConnections/Connections).
+# Remove once agent-payload is tagged and bumped in go.mod.
+go_deps.module_override(
+    patch_strip = 1,
+    patches = ["//bazel/patches:agent-payload-mesh-stitching.patch"],
+    path = "github.com/DataDog/agent-payload/v5",
+)
+
 inject_repo(go_deps, "systemd", "libpcap")
 
 use_repo_rule("//bazel/rules/go_fast:repo.bzl", "go_fast")(name = "go_fast")

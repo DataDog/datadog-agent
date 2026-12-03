@@ -602,6 +602,9 @@ func (t *Tracer) GetActiveConnections(clientID string) (*network.Connections, fu
 	conns.KernelHeaderFetchResult = int32(headers.HeaderProvider.GetResult())
 	conns.CORETelemetryByAsset = ddebpf.GetCORETelemetryByAsset()
 	conns.PrebuiltAssets = netebpf.GetModulesInUse()
+	if t.meshStitcher != nil {
+		t.meshStitcher.DrainInto(conns)
+	}
 	t.lastCheck.Store(time.Now().Unix())
 
 	return conns, cleanup, nil
