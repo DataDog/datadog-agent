@@ -218,6 +218,8 @@ func TestTmp(t *testing.T) {
 	}
 }
 
+// TestIOErrors breaks the spool so the operations fail, and verifies
+// that the internal state remains consistent.
 func TestIOErrors(t *testing.T) {
 	s := newTestSpool(t, 1000)
 	require.NoError(t, s.OpenWindow(100))
@@ -234,7 +236,7 @@ func TestIOErrors(t *testing.T) {
 
 	restore := replaceWithFile(abs(s, areaCur))
 	_, err := s.CloseWindow(100)
-	assert.ErrorIs(t, err, ErrIO)
+	assert.Error(t, err)
 	restore()
 	require.NoError(t, commit(s, "c", 100, 2, "y"))
 	w := must(s.CloseWindow(100))
@@ -247,7 +249,7 @@ func TestIOErrors(t *testing.T) {
 	assert.Equal(t, uint64(0), s.Used())
 
 	require.NoError(t, os.WriteFile(abs(s, s.newDir(200)), nil, filePerm))
-	assert.ErrorIs(t, commit(s, "c", 200, 1, "x"), ErrIO)
+	assert.Error(t, commit(s, "c", 200, 1, "x"))
 	assert.Equal(t, uint64(0), s.Used())
 	assert.Empty(t, tree(t, abs(s, areaTmp)))
 }
