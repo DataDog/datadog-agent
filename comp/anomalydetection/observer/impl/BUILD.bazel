@@ -90,6 +90,7 @@ dd_agent_go_test(
         "component_test.go",
         "context_key_test.go",
         "correlation_emitter_test.go",
+        "counter_test.go",
         "engine_stepadvance_test.go",
         "events_test.go",
         "filter_rules_test.go",
