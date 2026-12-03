@@ -1,5 +1,6 @@
 import os
 import subprocess
+import tempfile
 import unittest
 from dataclasses import replace
 from pathlib import Path
@@ -15,7 +16,8 @@ from tasks.static_quality_gates.experimental_gates import FileInfo
 
 
 def product(name, **kwargs):
-    return parity.Product(name, f'//{name}', bazel_job=f'{name}-bazel', omnibus_jobs=(f'{name}-omnibus',), **kwargs)
+    build = parity.Build(f'{name}-bazel', (f'{name}-omnibus',), **kwargs)
+    return parity.Product(name, f'//{name}', builds={'amd64': build})
 
 
 class TestBazelParity(unittest.TestCase):
@@ -77,9 +79,24 @@ class TestBazelParity(unittest.TestCase):
         self.assertEqual(items['field_signature']['status'], 'done')
         self.assertEqual(items['field_postinst']['status'], 'done')
 
+    def test_find_packages_selects_native_arch(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            names = [
+                'datadog-agent_7.80.0-1_amd64.deb',
+                'datadog-agent_7.80.0-1_arm64.deb',
+                'datadog-agent-dbg_7.80.0-1_arm64.deb',
+                'datadog-agent-7.80.0-1.x86_64.rpm',
+                'datadog-agent-7.80.0-1.aarch64.rpm',
+            ]
+            for name in names:
+                Path(tmp, name).touch()
+            self.assertEqual(parity.find_packages(tmp, 'datadog-agent', 'deb', 'arm64').name, names[1])
+            self.assertEqual(parity.find_packages(tmp, 'datadog-agent', 'rpm', 'arm64').name, names[4])
+            self.assertEqual(parity.find_packages(tmp, 'datadog-agent', 'rpm', 'amd64').name, names[3])
+
     def test_bazel_targets(self):
-        self.assertEqual(product('both').bazel_targets(), ['//both:debian', '//both:rpm'])
-        self.assertEqual(product('rpm-only', formats=('rpm',)).bazel_targets(), ['//rpm-only:rpm'])
+        self.assertEqual(product('both').bazel_targets('amd64'), ['//both:debian', '//both:rpm'])
+        self.assertEqual(product('rpm-only', formats=('rpm',)).bazel_targets('amd64'), ['//rpm-only:rpm'])
 
     def test_package_jobs_build_every_registered_target(self):
         ci_file = Path(__file__).parents[2] / '.gitlab/build/bazel/package.yml'
@@ -95,8 +112,9 @@ class TestBazelParity(unittest.TestCase):
             return resolved | job.get('variables', {})
 
         for registered in parity.PRODUCTS.values():
-            targets = variables(registered.bazel_job)['BAZEL_PACKAGE_TARGETS'].split()
-            self.assertLessEqual(set(registered.bazel_targets()), set(targets), registered.bazel_job)
+            for arch, build in registered.builds.items():
+                targets = variables(build.bazel_job)['BAZEL_PACKAGE_TARGETS'].split()
+                self.assertLessEqual(set(registered.bazel_targets(arch)), set(targets), build.bazel_job)
 
     def test_parity_job_needs_every_registered_package_job(self):
         ci_file = Path(__file__).parents[2] / '.gitlab/test/functional_test/bazel_parity_check.yml'
@@ -104,8 +122,9 @@ class TestBazelParity(unittest.TestCase):
         needs = yaml.safe_load(ci_file.read_text())['bazel_parity_check']['needs']
         expected = set()
         for registered in parity.PRODUCTS.values():
-            expected.add(registered.bazel_job)
-            expected.update(registered.omnibus_jobs)
+            for build in registered.builds.values():
+                expected.add(build.bazel_job)
+                expected.update(build.omnibus_jobs)
         self.assertEqual(sorted(needs), sorted(expected))
 
     def test_metric_tags_and_submission_gating(self):

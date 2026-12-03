@@ -337,11 +337,15 @@ build do
         "embedded/bin/system-probe",
         "embedded/bin/installer",
         "embedded/bin/secret-generic-connector",
+        "embedded/bin/trace-loader",
       ]
 
       LINUX_BINARIES.each do |bin|
         fips_check_binary_for_expected_symbol(File.join(install_dir, bin))
       end
+
+      # cws-instrumentation is stripped at build time, so only its build tags can be checked.
+      fips_check_binary_build_tags(File.join(install_dir, "embedded/bin/cws-instrumentation"))
     end
   end
 end

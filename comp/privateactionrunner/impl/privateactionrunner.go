@@ -348,8 +348,8 @@ func (p *PrivateActionRunner) startExecutor(ctx context.Context) error {
 
 	p.executorDone = make(chan struct{})
 	drainTimeout := 60 * time.Second
-	if cfg != nil && cfg.TaskTimeoutSeconds != nil {
-		drainTimeout = time.Duration(*cfg.TaskTimeoutSeconds) * time.Second
+	if cfg != nil && cfg.MaxTaskTimeoutSeconds != nil {
+		drainTimeout = time.Duration(*cfg.MaxTaskTimeoutSeconds) * time.Second
 	}
 	idleTimeout := executorIdleTimeout(p.coreConfig.GetInt(par.IdleTimeoutSeconds))
 	if cfg == nil {

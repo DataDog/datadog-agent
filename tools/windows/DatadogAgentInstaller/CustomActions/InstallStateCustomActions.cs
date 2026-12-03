@@ -99,8 +99,10 @@ namespace Datadog.CustomActions
         /// Preference is given to creds provided on the command line and the agent user dialog.
         /// For UI installs it ensures that the agent user dialog is pre-populated.
         /// </remarks>
-        protected void LoadAgentUserProperty(IRegistryKey subkey)
+        /// <returns>The name assigned to DDAGENTUSER_NAME from the registry, or null if it was not assigned.</returns>
+        protected string LoadAgentUserProperty(IRegistryKey subkey)
         {
+            string loadedName = null;
             // handle user input property
             RegistryProperty(_session, "DDAGENTUSER_NAME",
                 () =>
@@ -109,7 +111,8 @@ namespace Datadog.CustomActions
                     var user = subkey.GetValue("installedUser")?.ToString();
                     if (!string.IsNullOrEmpty(domain) && !string.IsNullOrEmpty(user))
                     {
-                        return $"{domain}\\{user}";
+                        loadedName = $"{domain}\\{user}";
+                        return loadedName;
                     }
 
                     return string.Empty;
@@ -117,6 +120,7 @@ namespace Datadog.CustomActions
             // also separately store the registry values for use in rollback
             RegistryValueProperty(_session, "DDAGENT_installedDomain", subkey, "installedDomain");
             RegistryValueProperty(_session, "DDAGENT_installedUser", subkey, "installedUser");
+            return loadedName;
         }
 
         protected void StoreAgentUserInRegistry(IRegistryKey subkey)

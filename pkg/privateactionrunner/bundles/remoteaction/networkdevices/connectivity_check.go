@@ -50,6 +50,11 @@ func NewConnectivityCheckHandler(encryptionStore *encryptioncontext.Store, ipcCl
 	return &ConnectivityCheckHandler{encryptionStore: encryptionStore, ipcClient: ipcClient}
 }
 
+// CustomTimeoutSeconds allows larger scans while retaining the operator's ceiling.
+func (*ConnectivityCheckHandler) CustomTimeoutSeconds() int32 {
+	return 600
+}
+
 func (h *ConnectivityCheckHandler) Run(ctx context.Context, task *types.Task, _ *privateconnection.PrivateCredentials) (interface{}, error) {
 	if h.ipcClient == nil {
 		return nil, errors.New("IPC client is not available")

@@ -23,6 +23,7 @@ package_name_variables(
 pkg_filegroup(
     name = "agent_components",
     srcs = [
+        "//packages:third_party_license_texts",
         "//packages/agent/dependencies:all_files",
         "//packages/agent/product:all_files",
         "//packages/install_dir:embedded",

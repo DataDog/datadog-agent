@@ -65,9 +65,6 @@ cleanup_aix-ppc64                     @DataDog/agent-devx
 deploy_packages_aix-ppc64             @DataDog/agent-delivery
 deploy_aix_install_script             @DataDog/agent-delivery
 
-# Package deps build
-generate_minimized_btfs_*            @DataDog/ebpf-platform
-
 # Package build
 *agent_dmg*                          @DataDog/agent-build
 bazel:*                              @DataDog/agent-build
@@ -223,7 +220,6 @@ e2e_pre_test*                     @DataDog/agent-devx
 new-e2e*                          @DataDog/agent-devx
 # --- E2E framework / infra ---
 new-e2e-base*                           @DataDog/agent-devx
-new-e2e-unit-tests                      @DataDog/agent-devx
 new-e2e-cleanup-on-failure              @DataDog/agent-devx
 # --- Agent core ---
 new-e2e-agent-configuration*            @DataDog/fleet-automation
