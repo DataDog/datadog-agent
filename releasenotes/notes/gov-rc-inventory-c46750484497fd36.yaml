@@ -1,0 +1,5 @@
+fixes:
+  - |
+    Fix Agent inventory reporting Remote Configuration as enabled on GovCloud and
+    FIPS Agents when it has not been explicitly enabled. Fleet Automation can now
+    identify these Agents as having Remote Configuration disabled.

@@ -472,6 +472,7 @@ func cloneMetricData(metric recorderdef.MetricData) recorderdef.MetricData {
 
 func cloneLogData(entry recorderdef.LogData) recorderdef.LogData {
 	entry.Source = strings.Clone(entry.Source)
+	entry.Service = strings.Clone(entry.Service)
 	entry.Content = append([]byte(nil), entry.Content...)
 	entry.Status = strings.Clone(entry.Status)
 	entry.Hostname = strings.Clone(entry.Hostname)
@@ -759,6 +760,10 @@ func streamLogsFromRecordV1(rec arrow.Record, fn func(recorderdef.LogData) error
 	if err != nil {
 		return err
 	}
+	serviceCol, err := getString("service")
+	if err != nil {
+		return err
+	}
 
 	var contentCol *array.Binary
 	if idx := findCol(schema, "content"); idx >= 0 {
@@ -795,6 +800,9 @@ func streamLogsFromRecordV1(rec arrow.Record, fn func(recorderdef.LogData) error
 		}
 		if hostnameCol != nil && !hostnameCol.IsNull(i) {
 			entry.Hostname = hostnameCol.Value(i)
+		}
+		if serviceCol != nil && !serviceCol.IsNull(i) {
+			entry.Service = serviceCol.Value(i)
 		}
 		if tagsCol != nil {
 			entry.Tags = readStringList(tagsCol, i)
@@ -903,6 +911,7 @@ func readLogParquetFile(filePath string, logs *[]recorderdef.LogData) {
 		contentCol := getBin("Content")
 		statusCol := getStr("Status")
 		hostnameCol := getStr("Hostname")
+		serviceCol := getStr("Service")
 		tagsCol := getLst("Tags")
 
 		for i := 0; i < n; i++ {
@@ -923,6 +932,9 @@ func readLogParquetFile(filePath string, logs *[]recorderdef.LogData) {
 			}
 			if hostnameCol != nil {
 				entry.Hostname = hostnameCol.Value(i)
+			}
+			if serviceCol != nil && !serviceCol.IsNull(i) {
+				entry.Service = serviceCol.Value(i)
 			}
 			if tagsCol != nil {
 				entry.Tags = readStringList(tagsCol, i)
