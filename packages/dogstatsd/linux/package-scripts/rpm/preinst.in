@@ -4,7 +4,7 @@
 #
 # .rpm: STEP 2 of 6
 
-INSTALL_DIR=/opt/datadog-dogstatsd
+INSTALL_DIR={install_dir}
 SERVICE_NAME=datadog-dogstatsd
 
 # Linux installation
