@@ -67,7 +67,6 @@ func TestHandleProvider(t *testing.T) {
 		// either the provider call wg.Done() or the test will fail as a timeout
 		wg.Wait()
 		assert.NoError(t, r.stop())
-
 	})
 }
 
@@ -130,7 +129,6 @@ func TestHandleProviderLongTimeout(t *testing.T) {
 		case <-time.After(1 * time.Second):
 			require.Fail(t, "timeout waiting for stop")
 		}
-
 	})
 }
 
@@ -163,6 +161,5 @@ func TestRunnerCreation(t *testing.T) {
 		wg.Wait()
 
 		assert.NoError(t, lc.Stop(ctx))
-
 	})
 }
