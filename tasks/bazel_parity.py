@@ -42,6 +42,12 @@ PRODUCTS = {
         bazel_job='bazel:package:linux-amd64',
         omnibus_jobs=('agent_deb-x64-a7', 'agent_rpm-x64-a7'),
     ),
+    'fips': Product(
+        'datadog-fips-agent',
+        '//packages/agent/linux',
+        bazel_job='bazel:package:fips:linux-amd64',
+        omnibus_jobs=('agent_deb-x64-a7-fips', 'agent_rpm-x64-a7-fips'),
+    ),
     'iot': Product(
         'datadog-iot-agent',
         '//packages/iot',
