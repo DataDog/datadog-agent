@@ -89,6 +89,47 @@ func (s *testUpgradeSuite) TestUpgrade() {
 	s.uninstallAgentAndRunUninstallTests(t)
 }
 
+func TestUpgradeWithSecretAPIKey(t *testing.T) {
+	Run(t, &testUpgradeWithSecretAPIKeySuite{})
+}
+
+type testUpgradeWithSecretAPIKeySuite struct {
+	baseAgentMSISuite
+}
+
+func (s *testUpgradeWithSecretAPIKeySuite) TestUpgradePreservesSecretAPIKey() {
+	vm := s.Env().RemoteHost
+	s.installAndTestLastStable(vm)
+
+	configRoot, err := windowsAgent.GetConfigRootFromRegistry(vm)
+	s.Require().NoError(err)
+	config, err := s.readAgentConfig(vm)
+	s.Require().NoError(err)
+	// No secret backend is needed: this tests the MSI preserving the reference on disk.
+	const apiKeyReference = "ENC[msi-upgrade-test;api_key]"
+	config["api_key"] = apiKeyReference
+	s.Require().NoError(s.writeYamlConfig(vm, filepath.Join(configRoot, "datadog.yaml"), config))
+
+	versionBefore, err := windowsAgent.GetDatadogProductVersion(vm)
+	s.Require().NoError(err)
+	// Deliberately omit APIKEY so the MSI imports it from the existing YAML.
+	_, err = s.InstallAgent(vm,
+		windowsAgent.WithPackage(s.AgentPackage),
+		windowsAgent.WithInstallLogFile(filepath.Join(s.SessionOutputDir(), "upgrade.log")),
+	)
+	s.Require().NoError(err, "should upgrade without an API key override")
+
+	versionAfter, err := windowsAgent.GetDatadogProductVersion(vm)
+	s.Require().NoError(err)
+	s.Require().NotEqual(versionBefore, versionAfter, "should perform a real upgrade")
+	config, err = s.readAgentConfig(vm)
+	s.Require().NoError(err)
+	s.Require().Equal(apiKeyReference, config["api_key"], "upgrade must preserve the complete secret reference")
+	windowsCommon.AssertServiceState(s.T(), vm, "datadogagent", "Running")
+
+	s.uninstallAgentAndRunUninstallTests(s.newTester(vm))
+}
+
 // Windows MSI first included procmgr in 7.80.0 (PR #49719, commit 48038ecbf7b).
 // Pin a preceding 7.x release so this scenario does not change with last stable.
 func packageBeforeProcmgr(t *testing.T) *windowsAgent.Package {
