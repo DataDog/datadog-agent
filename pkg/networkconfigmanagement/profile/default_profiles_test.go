@@ -156,6 +156,10 @@ func Test_PanOSRedaction(t *testing.T) {
 		{"<community>trap-secret</community>\n", "<community><secret hidden></community>"},
 		{"                community trap-secret;\n", "                community <secret hidden>;"},
 		{"                community \"trap secret\";\n", "                community <secret hidden>;"},
+		// Quoted values with escaped quotes and whitespace.
+		{"                community \"trap\\\" secret\";\n", "                community <secret hidden>;"},
+		{"      snmp-community-string \"ops \\\"team\\\" secret\";\n", "      snmp-community-string <secret hidden>;"},
+		{"        phash \"$5$a\\\" b\";\n", "        phash <secret hidden>;"},
 		// Not secrets: the SNMP community key, and BGP community blocks.
 		{"      snmp-community-string <secret hidden>;\n", "      snmp-community-string <secret hidden>;"},
 		{"            community {\n", "            community {"},

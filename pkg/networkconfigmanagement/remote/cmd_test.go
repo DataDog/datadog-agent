@@ -537,7 +537,7 @@ func TestInteractiveCommand_StallKeepsPartialOutputOutOfError(t *testing.T) {
 	start := time.Now()
 	result, err := ExecuteCommand(t.Context(), conn, cmd)
 	assert.Less(t, time.Since(start), 5*time.Second)
-	assert.ErrorContains(t, err, `no pan-os prompt after "show config running"`)
+	require.ErrorContains(t, err, `no pan-os prompt after "show config running"`)
 	assert.ErrorContains(t, err, "bytes received")
 	assert.NotContains(t, err.Error(), "secret")
 	require.NotNil(t, result)
