@@ -10,6 +10,7 @@ import importlib.util
 import io
 import json
 import os
+import shutil
 import socket
 import stat
 import subprocess
@@ -894,6 +895,210 @@ exit 0
             self.assertIn("run //:gazelle -- -mode=diff", invocations)
             self.assertIn("run //:go_mod_tidy_all -- -diff", invocations)
             self.assertIn("run //tasks:write_go_tag_manifest", invocations)
+
+
+class RealBuildifierIntegrationTests(unittest.TestCase):
+    """End-to-end integration test executing tools/ci/bazel_lint.py with the real Buildifier binary."""
+
+    repo_root: Path
+    real_execroot: str
+    real_buildifier_rel: str
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        if shutil.which("bazel") is None:
+            raise unittest.SkipTest("bazel is not installed on PATH")
+        cls.repo_root = Path(__file__).resolve().parents[3]
+        if not (cls.repo_root / "bazel" / "buildifier" / "BUILD.bazel").is_file():
+            raise unittest.SkipTest("repository root with //bazel/buildifier:test not found")
+
+        build = subprocess.run(
+            ["bazel", "build", "--build_runfile_links", "//bazel/buildifier:test"],
+            cwd=cls.repo_root,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            check=False,
+        )
+        if build.returncode != 0:
+            raise AssertionError(
+                f"Failed to build real //bazel/buildifier:test (rc={build.returncode}):\n{build.stdout}\n{build.stderr}"
+            )
+
+        info = subprocess.run(
+            ["bazel", "info", "execution_root"],
+            cwd=cls.repo_root,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            check=True,
+        )
+        cls.real_execroot = info.stdout.strip()
+
+        cquery = subprocess.run(
+            [
+                "bazel",
+                "cquery",
+                "//bazel/buildifier:test",
+                "--output=starlark",
+                "--starlark:expr=target.files_to_run.executable.path",
+            ],
+            cwd=cls.repo_root,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            check=True,
+        )
+        rel_lines = [line.strip() for line in cquery.stdout.splitlines() if line.strip()]
+        if not rel_lines:
+            raise AssertionError(f"cquery returned no executable path for //bazel/buildifier:test: {cquery.stderr}")
+        cls.real_buildifier_rel = rel_lines[-1]
+
+    def test_entrypoint_catches_misformatted_build_bazel_with_real_buildifier(self) -> None:
+        real_exe = os.path.join(self.real_execroot, self.real_buildifier_rel)
+        self.assertTrue(os.path.exists(real_exe), f"missing built executable: {real_exe}")
+        self.assertIsNotNone(
+            bazel_lint.resolve_runfiles_cwd(real_exe),
+            f"real //bazel/buildifier:test lacks a verified runfiles tree: {real_exe}",
+        )
+
+        with tempfile.TemporaryDirectory(prefix="bazel-lint-real-buildifier-") as tmp:
+            root = Path(tmp)
+            fixture_ws = root / "fixture_workspace"
+            git_env = os.environ | {
+                "GIT_CONFIG_GLOBAL": os.devnull,
+                "GIT_CONFIG_NOSYSTEM": "1",
+                "GIT_AUTHOR_NAME": "Test",
+                "GIT_AUTHOR_EMAIL": "test@example.invalid",
+                "GIT_COMMITTER_NAME": "Test",
+                "GIT_COMMITTER_EMAIL": "test@example.invalid",
+            }
+            fixture_ws.mkdir()
+            subprocess.run(["git", "init", "-b", "main"], cwd=fixture_ws, env=git_env, check=True, capture_output=True)
+            (fixture_ws / "MODULE.bazel").write_text('module(name = "fixture")\n', encoding="utf-8")
+            (fixture_ws / "MODULE.bazel.lock").write_text("{}\n", encoding="utf-8")
+            (fixture_ws / "test/new-e2e/tests").mkdir(parents=True)
+            (fixture_ws / "test/new-e2e/tests/test_binaries.bzl").write_text(
+                '"""Fixture test binaries."""\n\nTEST_BINARIES = {}\n',
+                encoding="utf-8",
+            )
+            (fixture_ws / "bazel/go_tags").mkdir(parents=True)
+            (fixture_ws / "bazel/go_tags/closure_tags.bzl").write_text(
+                '"""Fixture closure tags."""\n\nCLOSURE_TAGS = {}\n',
+                encoding="utf-8",
+            )
+            # Deliberately misformatted BUILD.bazel (single-line, missing spaces, unsorted srcs).
+            (fixture_ws / "BUILD.bazel").write_text(
+                'filegroup(name="misformatted",srcs=["b.txt","a.txt"])\n',
+                encoding="utf-8",
+            )
+            subprocess.run(["git", "add", "."], cwd=fixture_ws, env=git_env, check=True, capture_output=True)
+            subprocess.run(
+                ["git", "commit", "-m", "init"], cwd=fixture_ws, env=git_env, check=True, capture_output=True
+            )
+
+            # Lightweight passing stubs for the non-Buildifier tools so only real Buildifier
+            # inspects the fixture workspace while exercising the real bazel_lint.py entry point.
+            stub_dir = root / "stubs"
+            stub_bins: dict[str, str] = {}
+            for target, rel in (
+                ("//:gazelle", "bin/gazelle"),
+                ("//:go_mod_tidy_all", "bin/go_mod_tidy_all"),
+                ("//tasks:write_go_tag_manifest", "bin/write_go_tag_manifest"),
+            ):
+                stub_exe = _write_executable(stub_dir / rel, "#!/usr/bin/env bash\nexit 0\n")
+                _populate_runfiles_tree(stub_exe, rel)
+                stub_bins[target] = str(stub_exe)
+
+            bep_lines = [
+                json.dumps({"id": {"targetCompleted": {"label": t}}, "completed": {"success": True}})
+                for t in bazel_lint.TOOL_TARGETS
+            ]
+            cquery_lines = [
+                f"@@//bazel/buildifier:test\t{self.real_buildifier_rel}",
+                *(f"@@{t}\t{p}" for t, p in stub_bins.items()),
+            ]
+            fake_bin = root / "fake_bin"
+            _write_executable(fake_bin / "dda", "#!/usr/bin/env bash\nexit 0\n")
+            _write_executable(
+                fake_bin / "bazel",
+                f"""#!{sys.executable}
+import sys
+from pathlib import Path
+
+args = sys.argv[1:]
+cmd = args[0] if args else ""
+if cmd == "build":
+    for a in args:
+        if a.startswith("--build_event_json_file="):
+            Path(a.split("=", 1)[1]).write_text({(chr(10).join(bep_lines) + chr(10))!r}, encoding="utf-8")
+    sys.exit(0)
+if cmd == "info":
+    print({self.real_execroot!r})
+    sys.exit(0)
+if cmd == "cquery":
+    for line in {cquery_lines!r}:
+        print(line)
+    sys.exit(0)
+if cmd == "run":
+    print(f"ERROR: unexpected bazel run fallback: {{args}}", file=sys.stderr)
+    sys.exit(97)
+sys.exit(0)
+""",
+            )
+
+            patched_env = git_env | {"PATH": f"{fake_bin}:{os.environ['PATH']}"}
+
+            # Negative control: misformatted BUILD.bazel must fail via real detached Buildifier.
+            fail_proc = subprocess.run(
+                [sys.executable, str(SCRIPT)],
+                cwd=fixture_ws,
+                env=patched_env,
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                check=False,
+            )
+            self.assertNotEqual(
+                fail_proc.returncode,
+                0,
+                f"Expected nonzero exit for misformatted BUILD.bazel:\n{fail_proc.stdout}\n{fail_proc.stderr}",
+            )
+            self.assertNotIn("falling back to bazel run", fail_proc.stdout)
+            self.assertIn(":bazel_run_buildifier_test\n", fail_proc.stdout)
+            self.assertNotIn(":bazel_run_buildifier_test[collapsed=true]", fail_proc.stdout)
+            self.assertIn("FAIL bazel:run-buildifier-test", fail_proc.stdout)
+            self.assertIn("./BUILD.bazel", fail_proc.stdout)
+            self.assertIn('name = "misformatted"', fail_proc.stdout)
+            self.assertIn("bazel run //bazel/buildifier", fail_proc.stdout)
+
+            # Positive control: fixing BUILD.bazel formatting makes the same entry point pass.
+            (fixture_ws / "BUILD.bazel").write_text(
+                'filegroup(\n    name = "misformatted",\n    srcs = [\n        "a.txt",\n        "b.txt",\n    ],\n)\n',
+                encoding="utf-8",
+            )
+            pass_proc = subprocess.run(
+                [sys.executable, str(SCRIPT)],
+                cwd=fixture_ws,
+                env=patched_env,
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                check=False,
+            )
+            self.assertEqual(
+                pass_proc.returncode,
+                0,
+                f"Expected exit 0 for properly formatted BUILD.bazel:\n{pass_proc.stdout}\n{pass_proc.stderr}",
+            )
+            self.assertNotIn("falling back to bazel run", pass_proc.stdout)
+            self.assertIn("bazel_run_buildifier_test[collapsed=true]", pass_proc.stdout)
+            self.assertIn("7/7 passed, 0 failed", pass_proc.stdout)
 
 
 if __name__ == "__main__":
