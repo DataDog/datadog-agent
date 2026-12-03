@@ -592,7 +592,13 @@ include("//deps/acl:acl.MODULE.bazel")
 include("//deps/agent_data_plane:agent_data_plane.MODULE.bazel")
 
 # buildifier: leave-alone
+include("//deps/attr:attr.MODULE.bazel")
+
+# buildifier: leave-alone
 include("//deps/btfhub:btfhub.MODULE.bazel")
+
+# buildifier: leave-alone
+include("//deps/bzip2:bzip2.MODULE.bazel")
 
 # buildifier: leave-alone
 include("//deps/cacerts:cacerts.MODULE.bazel")
@@ -619,6 +625,9 @@ include("//deps/jemalloc:jemalloc.MODULE.bazel")
 include("//deps/krb5:krb5.MODULE.bazel")
 
 # buildifier: leave-alone
+include("//deps/libseccomp:libseccomp.MODULE.bazel")
+
+# buildifier: leave-alone
 include("//deps/maven:maven.MODULE.bazel")
 
 # buildifier: leave-alone
@@ -637,6 +646,9 @@ include("//deps/libpcap:libpcap.MODULE.bazel")
 include("//deps/libxml2:libxml2.MODULE.bazel")
 
 # buildifier: leave-alone
+include("//deps/rpm:rpm.MODULE.bazel")
+
+# buildifier: leave-alone
 include("//deps/s6_overlay:s6_overlay.MODULE.bazel")
 
 # buildifier: leave-alone
@@ -647,6 +659,9 @@ include("//deps/setuptools:setuptools.MODULE.bazel")
 
 # buildifier: leave-alone
 include("//deps/snmp_traps:snmp_traps.MODULE.bazel")
+
+# buildifier: leave-alone
+include("//deps/systemd:systemd.MODULE.bazel")
 
 # buildifier: leave-alone
 include("//deps/windows:drivers.MODULE.bazel")
@@ -673,3 +688,14 @@ register_toolchains(
 )
 
 use_extension("//bazel/tools:bazelisk_check.bzl", "bazelisk_check")
+
+# Standard third-party license texts for LICENSE-3rdparty.csv.
+third_party_licenses = use_repo_rule(
+    "//compliance:third_party_licenses.bzl",
+    "third_party_licenses_repository",
+)
+
+third_party_licenses(
+    name = "third_party_licenses",
+    manifest = "//compliance:LICENSE-3rdparty-names.txt",
+)
