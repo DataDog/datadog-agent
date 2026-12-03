@@ -607,6 +607,9 @@ include("//deps/cpython:cpython.MODULE.bazel")
 include("//deps/curl:curl.MODULE.bazel")
 
 # buildifier: leave-alone
+include("//deps/dbus:dbus.MODULE.bazel")
+
+# buildifier: leave-alone
 include("//deps/freetds:freetds.MODULE.bazel")
 
 # buildifier: leave-alone
