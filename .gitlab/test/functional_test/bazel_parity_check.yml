@@ -12,14 +12,20 @@ bazel_parity_check:
   needs:
     - agent_deb-x64-a7
     - agent_rpm-x64-a7
+    - agent_deb-arm64-a7
+    - agent_rpm-arm64-a7
     - agent_deb-x64-a7-fips
     - agent_rpm-x64-a7-fips
     - agent_heroku_deb-x64-a7
     - bazel:package:linux-amd64
+    - bazel:package:linux-arm64
     - bazel:package:fips:linux-amd64
     - iot_agent_deb-x64
     - iot_agent_rpm-x64
+    - iot_agent_deb-arm64
+    - iot_agent_rpm-arm64
     - bazel:package:iot:linux-amd64
+    - bazel:package:iot:linux-arm64
     - bazel:package:heroku:linux-amd64
   script:
     - |

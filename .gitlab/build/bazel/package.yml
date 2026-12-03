@@ -41,18 +41,22 @@
     paths:
       - $BAZEL_PACKAGE_DIR/
 
-bazel:package:linux-amd64:
-  extends: [.bazel:runner:linux-amd64, .bazel:package]
+.bazel:package:agent:
+  extends: .bazel:package
   variables:
     BAZEL_PACKAGE_TARGETS: "//packages/agent/linux:debian //packages/agent/linux:debian_dbg //packages/agent/linux:rpm //packages/agent/linux:rpm_dbg"
     BAZEL_PACKAGE_REQUIRED_FILES: test/required_files/agent
 
+bazel:package:linux-amd64:
+  extends: [.bazel:runner:linux-amd64, .bazel:package:agent]
+
+bazel:package:linux-arm64:
+  extends: [.bazel:runner:linux-arm64, .bazel:package:agent]
+
 bazel:package:fips:linux-amd64:
-  extends: [.bazel:runner:linux-amd64, .bazel:package]
+  extends: [.bazel:runner:linux-amd64, .bazel:package:agent]
   variables:
     BAZEL_PACKAGE_FLAGS: "--platforms=//bazel/platforms:linux_x86_64_fips"
-    BAZEL_PACKAGE_TARGETS: "//packages/agent/linux:debian //packages/agent/linux:debian_dbg //packages/agent/linux:rpm //packages/agent/linux:rpm_dbg"
-    BAZEL_PACKAGE_REQUIRED_FILES: test/required_files/agent
 
 .bazel:package:iot:
   extends: .bazel:package
@@ -66,7 +70,6 @@ bazel:package:iot:linux-amd64:
 
 bazel:package:iot:linux-arm64:
   extends: [.bazel:runner:linux-arm64, .bazel:package:iot]
-  allow_failure: true
 
 bazel:package:iot:linux-armhf:
   extends: [.bazel:runner:linux-arm64, .bazel:package:iot]
