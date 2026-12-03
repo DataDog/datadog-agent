@@ -3351,3 +3351,34 @@ func checkOverrideResult(t assert.TestingT, expected map[eval.RuleID]*Rule, got 
 	}
 	return true
 }
+
+func TestPolicyLoader_LoadPoliciesSkipsNilPolicy(t *testing.T) {
+	providerErr := multierror.Append(nil, errors.New("unable to load policy"))
+	p := &PolicyLoader{
+		Providers: []PolicyProvider{
+			dummyRCProvider{
+				dummyLoadPoliciesFunc: func() ([]*Policy, *multierror.Error) {
+					policies, _ := testPoliciesToPolicies([]*testPolicyDef{{
+						name:       "myRC.policy",
+						source:     PolicyProviderTypeRC,
+						policyType: CustomPolicyType,
+						def: PolicyDef{
+							Rules: []*RuleDefinition{{ID: "foo", Expression: "open.file.path == \"/etc/foo\""}},
+						},
+					}})
+					return append([]*Policy{nil}, policies...), providerErr
+				},
+			},
+		},
+	}
+
+	var (
+		policies []*Policy
+		errs     *multierror.Error
+	)
+	assert.NotPanics(t, func() { policies, errs = p.LoadPolicies(PolicyLoaderOpts{}) })
+	if assert.Len(t, policies, 1) {
+		assert.Equal(t, "myRC.policy", policies[0].Info.Name)
+	}
+	assert.Error(t, errs.ErrorOrNil())
+}

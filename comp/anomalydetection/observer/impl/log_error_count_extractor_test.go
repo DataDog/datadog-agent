@@ -377,6 +377,49 @@ func TestLogErrorCountEvictionAndReplayReset(t *testing.T) {
 	require.Equal(t, []observerdef.Point{{Timestamp: 104, Value: 1}}, errorCountTestSeries(e, "api").Points)
 }
 
+func TestLogErrorCountServicePrecedenceAndAnomalyContext(t *testing.T) {
+	// GetService takes precedence over service: tags and sets MetricContext.Service without mutating tags.
+	out := (&LogErrorCountExtractor{}).ProcessLog(&logObs{
+		source:  "containerd",
+		service: "checkout",
+		content: `{"level":"error"}`,
+		tags:    []string{"service:legacy", "env:prod", "container_id:123"},
+	})
+	require.Len(t, out.Metrics, 1)
+	require.True(t, out.Metrics[0].HasContext)
+	require.Equal(t, LogErrorCountExtractorName, out.Metrics[0].Context.Source)
+	require.Equal(t, "checkout", out.Metrics[0].Context.Service)
+	require.True(t, out.Metrics[0].Tags.Find(func(tag string) bool { return tag == "env:prod" }))
+	require.False(t, out.Metrics[0].Tags.Find(func(tag string) bool { return tag == "service:legacy" }))
+
+	// Distinct GetService values without service: tags stay isolated and propagate Service onto log_failure anomalies.
+	e := newErrorCountTestEngine(NewLogFailureDetector())
+	for _, ts := range []int64{100_000, 101_000, 105_000} {
+		e.IngestLog("logs", &logObs{
+			source:      "containerd",
+			service:     "checkout",
+			timestampMs: ts,
+			content:     `{"level":"error"}`,
+			tags:        []string{"env:prod"},
+		})
+	}
+	for _, ts := range []int64{100_000, 105_000} {
+		e.IngestLog("logs", &logObs{
+			source:      "containerd",
+			service:     "payments",
+			timestampMs: ts,
+			content:     `{"level":"error"}`,
+			tags:        []string{"env:prod"},
+		})
+	}
+	res := e.Advance(109)
+	require.Len(t, e.storage.AllSeries(LogErrorCountExtractorName, observerdef.AggregateAverage), 2)
+	require.Len(t, res.anomalies, 1)
+	require.Equal(t, LogFailureDetectorName, res.anomalies[0].DetectorAlgorithm())
+	require.Equal(t, "checkout", res.anomalies[0].Context.Service)
+	require.Equal(t, LogErrorCountExtractorName, res.anomalies[0].Context.Source)
+}
+
 func BenchmarkLogErrorCountIngest(b *testing.B) {
 	e := newErrorCountTestEngine()
 	l := &logObs{source: "datadog-agent", status: "error", tags: []string{"service:api", "container_id:123"}}

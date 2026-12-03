@@ -44,11 +44,11 @@ Run `uname -sm` first. Results only hold for the OS, kernel, and architecture th
      suite.
    - `kmt.build` and `kmt.test` compile inside a Docker container (`tasks/kernel_matrix_testing/compiler.py`),
      so Docker must be running.
-   - **KMT builds one self-contained clone.** The compiler container bind-mounts the clone it was
-     started from and is reused per architecture, so run KMT from a single clone, or run
-     `kmt.start-compiler` after switching. That clone's `.git` must be a directory holding all its
-     objects: git worktrees are refused, and `--reference` or `--shared` clones fail with
-     `error obtaining VCS status`.
+   - **KMT builds one checkout at a time.** The compiler container bind-mounts the checkout it was
+     started from and is reused per architecture; building from another checkout fails until you
+     run `kmt.start-compiler` there. Clones, git worktrees, and `--reference` or `--shared` clones
+     all work, as long as the worktree's `gitdir:` and any `objects/info/alternates` entries are
+     absolute paths (`git worktree repair --no-relative-paths` fixes a relative `gitdir:`).
    - On macOS, `kmt.init` needs `sudo` (libvirt and virtlogd services, bootpd, NFS, IP forwarding), so
      a person must run it in a terminal first; until then, local VMs are `blocked`. Pass
      `--skip-ssh-setup` when only local VMs are needed. After `kmt.init`, the loop

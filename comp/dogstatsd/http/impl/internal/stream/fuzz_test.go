@@ -1,0 +1,61 @@
+// Unless explicitly stated otherwise all files in this repository are licensed
+// under the Apache License Version 2.0.
+// This product includes software developed at Datadog (https://www.datadoghq.com/).
+// Copyright 2016-present Datadog, Inc.
+
+package stream
+
+import (
+	"fmt"
+	"testing"
+
+	"github.com/stretchr/testify/require"
+)
+
+// FuzzReader checks that decoding never panics, and that a reused Reader
+// decodes each message like a new one.
+func FuzzReader(f *testing.F) {
+	full := encode(f, fullMetricData(), fullTaggerTagRefs())
+	minimal := encode(f, minimalMetricData(), nil)
+	series := encode(f, seriesMetricData(), nil)
+	f.Add(full, minimal)
+	f.Add(minimal, series)
+	f.Add(series, full)
+	f.Add([]byte{}, full)
+
+	f.Fuzz(func(t *testing.T, a, b []byte) {
+		var reused Reader
+		for _, data := range [][]byte{a, b} {
+			var fresh Reader
+			want, wantErr := decodeAll(&fresh, data)
+			got, gotErr := decodeAll(&reused, data)
+			require.Equal(t, wantErr, gotErr)
+			// formatted, so that NaN values compare equal
+			require.Equal(t, fmt.Sprintf("%#v", want), fmt.Sprintf("%#v", got))
+		}
+	})
+}
+
+// decodeAll decodes data with r, calling every accessor, and returns the
+// metrics and the error that stopped decoding.
+func decodeAll(r *Reader, data []byte) ([]metric, string) {
+	if err := load(r, data); err != nil {
+		return nil, err.Error()
+	}
+	var metrics []metric
+	for r.NextMetric() {
+		metrics = append(metrics, snapshot(r))
+		for _, ref := range []uint32{r.ClientTagsRef(), r.TaggerTagsRef()} {
+			for _, id := range r.DictTagset(ref) {
+				_ = r.DictTag(id)
+			}
+		}
+		_ = r.DictName(r.NameRef())
+		_ = r.DictResources(r.ResourcesRef())
+		_ = r.DictSourceTypeName(r.SourceTypeNameRef())
+	}
+	if err := r.Err(); err != nil {
+		return metrics, err.Error()
+	}
+	return metrics, ""
+}

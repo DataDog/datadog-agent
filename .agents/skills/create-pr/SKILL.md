@@ -45,7 +45,7 @@ Create a pull request for the current branch following the Datadog Agent contrib
 9. **Check for a needed backport**: for a bug fix, security fix or CI/build resilience fix, follow [references/backport.md](references/backport.md) to decide whether a still-supported release needs it too, and propose the matching `backport/<version>.x` label(s). A new feature or refactor usually doesn't need one, so skip the reference unless the user asks.
 10. **Labels**: Choose appropriate labels (plus any additional labels passed as $ARGUMENTS):
    - If the PR only changes tests, docs, CI config, or developer tooling (no Agent binary code changes), use `changelog/no-changelog` and `qa/no-code-change`
-   - If the PR changes Agent binary code: `qa/done` when QA was done before merge, or `qa/rc-required` when it can only be validated on the release candidate. If you don't know which, ask the user.
+   - If the PR changes Agent binary code: `qa/done` when the change was validated before merge, or `qa/rc-required` when it can only be validated on the release candidate. If you don't know which, ask the user. Never use another `qa/*` label: only these three exist, the `skip-qa-check` CI job rejects anything else.
    - A reno release note is only expected for **customer-facing changes** — not for every PR that touches Agent binary code. See "Release Notes" below for what qualifies; if the change isn't customer-facing, use `changelog/no-changelog`
    - Add any `backport/<branch-name>` labels identified in step 9, or if the user explicitly asks for a specific backport
 11. **PR body**: Fill in the PR template sections:
