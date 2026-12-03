@@ -13,6 +13,7 @@ failing checks expanded last), followed by a summary and remediation commands.
 from __future__ import annotations
 
 import bisect
+import contextlib
 import json
 import math
 import os
@@ -532,22 +533,26 @@ def combine_gazelle_steps(
     )
 
 
-def resolve_runfiles_cwd(exe: str, execroot: str, workspace: str) -> str:
-    """Resolve the runfiles working directory for a detached Bazel executable.
+def resolve_runfiles_cwd(exe: str, execroot: str) -> str | None:
+    """Resolve and verify a usable runfiles repository subtree for a detached Bazel executable.
 
-    Avoids hardcoding Bazel's canonical repo directory name ('_main'):
-    1. Reads the target executable's entry from Bazel's runfiles MANIFEST metadata
-       (<exe>.runfiles/MANIFEST or <exe>.runfiles_manifest) to get its repo subdir.
-    2. Falls back to the basename of execroot (Bazel's canonical main repo dir).
-    3. Falls back to <exe>.runfiles or workspace if no repo subdir exists, so
-       spawning the subprocess never fails on cwd before the linter runs.
+    Returns <exe>.runfiles/<repo_dir> only when the materialized runfiles tree is
+    present and usable (never falling back to bare .runfiles or the workspace checkout,
+    which breaks launchers like bazel/rules/go_shim/template.sh that resolve relative
+    paths from $OLDPWD). Returns None when the caller should fall back to bazel run.
     """
     runfiles_dir = f"{exe}.runfiles"
+    if not os.path.isdir(runfiles_dir):
+        return None
     real_exe = os.path.realpath(exe)
 
+    manifest_found = False
     for manifest in (Path(runfiles_dir) / "MANIFEST", Path(f"{exe}.runfiles_manifest")):
         if not manifest.is_file():
             continue
+        manifest_found = True
+        exe_rel_path: str | None = None
+        repo_samples: dict[str, str] = {}
         try:
             with manifest.open("r", encoding="utf-8", errors="replace") as f:
                 for raw_line in f:
@@ -555,25 +560,68 @@ def resolve_runfiles_cwd(exe: str, execroot: str, workspace: str) -> str:
                     if " " not in line:
                         continue
                     rel_path, target_path = line.split(" ", 1)
-                    if target_path == exe or os.path.realpath(target_path) == real_exe:
-                        repo_dir = rel_path.split("/", 1)[0]
-                        if repo_dir:
-                            candidate = os.path.join(runfiles_dir, repo_dir)
-                            if os.path.isdir(candidate):
-                                return candidate
-                        break
+                    if "/" in rel_path and target_path:
+                        repo = rel_path.split("/", 1)[0]
+                        if repo and repo not in repo_samples:
+                            repo_samples[repo] = rel_path
+                    if exe_rel_path is None and (target_path == exe or os.path.realpath(target_path) == real_exe):
+                        exe_rel_path = rel_path
         except OSError:
-            continue
+            return None
+
+        if not exe_rel_path or "/" not in exe_rel_path:
+            return None
+        repo_dir = exe_rel_path.split("/", 1)[0]
+        candidate = os.path.join(runfiles_dir, repo_dir)
+        if not os.path.isdir(candidate):
+            return None
+        # Verify the executable link and each referenced repo subtree exist on disk
+        # (catches manifest-only layouts and empty or partial .runfiles trees).
+        if not os.path.exists(os.path.join(runfiles_dir, exe_rel_path)):
+            return None
+        for sample_rel in repo_samples.values():
+            if not os.path.exists(os.path.join(runfiles_dir, sample_rel)):
+                return None
+        return candidate
+
+    if manifest_found:
+        return None
 
     execroot_repo = os.path.basename(execroot.rstrip(os.sep))
     if execroot_repo:
         candidate = os.path.join(runfiles_dir, execroot_repo)
         if os.path.isdir(candidate):
-            return candidate
+            try:
+                if any(os.scandir(candidate)):
+                    return candidate
+            except OSError:
+                return None
+    return None
 
-    if os.path.isdir(runfiles_dir):
-        return runfiles_dir
-    return workspace
+
+def _run_bazel_fallback(
+    target: str,
+    args: Sequence[str],
+    *,
+    workspace: str,
+    log_file: TextIO,
+    diff_paths: Sequence[str] | None = None,
+    bazel_lock: threading.Lock | None = None,
+) -> int:
+    cmd = ["bazel", "run", target]
+    if args:
+        cmd.extend(["--", *args])
+    lock_ctx = bazel_lock if bazel_lock is not None else contextlib.nullcontext()
+    with lock_ctx:
+        rc = run_cmd(cmd, cwd=workspace, env=None, log_file=log_file)
+    if rc != 0 or not diff_paths:
+        return rc
+    return run_cmd(
+        ["git", "diff", "--exit-code", "--", *diff_paths],
+        cwd=workspace,
+        env=None,
+        log_file=log_file,
+    )
 
 
 def run_detached_binary(
@@ -584,9 +632,24 @@ def run_detached_binary(
     execroot: str,
     log_file: TextIO,
     diff_paths: Sequence[str] | None = None,
+    target: str | None = None,
+    bazel_lock: threading.Lock | None = None,
 ) -> int:
     runfiles_dir = f"{exe}.runfiles"
-    cwd = resolve_runfiles_cwd(exe, execroot, workspace)
+    cwd = resolve_runfiles_cwd(exe, execroot)
+    if cwd is None:
+        if target is None:
+            log_file.write(f"ERROR: usable runfiles tree not found for {exe} and no Bazel fallback target provided.\n")
+            return 1
+        log_file.write(f"INFO: usable runfiles tree not found for {exe}; falling back to bazel run {target}.\n")
+        return _run_bazel_fallback(
+            target,
+            args,
+            workspace=workspace,
+            log_file=log_file,
+            diff_paths=diff_paths,
+            bazel_lock=bazel_lock,
+        )
     env = detached_env(os.environ, workspace, execroot, runfiles_dir)
     cmd = [exe, *args]
     if diff_paths:
@@ -630,6 +693,8 @@ def run_all_checks(
 ) -> list[CheckResult]:
     """Execute all 7 Bazel lint checks with safe in-pod parallelism."""
     buildifier_done = threading.Event()
+    # Serializes Bazel server access if any detached tool falls back to bazel run.
+    bazel_lock = threading.Lock()
     results_by_name: dict[str, CheckResult] = {}
 
     def _run_tool_step(
@@ -638,22 +703,37 @@ def run_all_checks(
         log_name: str,
         *,
         diff_paths: Sequence[str] | None = None,
+        uses_bazel_server: bool = False,
     ) -> _StepRun:
         log_path = tmp_dir / log_name
         exe = executables.get(target)
         if not exe:
             return _build_failed_step(target, log_path, build_rc)
-        return run_step(
-            log_path,
-            lambda log_file: run_detached_binary(
+
+        def _invoke(log_file: TextIO) -> int:
+            if uses_bazel_server:
+                with bazel_lock:
+                    return run_detached_binary(
+                        exe,
+                        args,
+                        workspace=workspace,
+                        execroot=execroot,
+                        log_file=log_file,
+                        diff_paths=diff_paths,
+                        target=target,
+                    )
+            return run_detached_binary(
                 exe,
                 args,
                 workspace=workspace,
                 execroot=execroot,
                 log_file=log_file,
                 diff_paths=diff_paths,
-            ),
-        )
+                target=target,
+                bazel_lock=bazel_lock,
+            )
+
+        return run_step(log_path, _invoke)
 
     def _run_buildifier() -> CheckResult:
         try:
@@ -679,10 +759,21 @@ def run_all_checks(
         """
         lane_results: dict[str, CheckResult] = {}
 
-        # 1. Read-only query: safe to run concurrently with buildifier:test.
+        def _with_bazel_lock(fn: Callable[[TextIO], int]) -> Callable[[TextIO], int]:
+            def _wrapped(log_file: TextIO) -> int:
+                with bazel_lock:
+                    return fn(log_file)
+
+            return _wrapped
+
+        # 1. Read-only query: safe to run concurrently with detached buildifier:test.
+        # Release bazel_lock before buildifier_done.wait() so a bazel-run fallback for
+        # buildifier:test cannot deadlock against this lane.
         step = run_step(
             tmp_dir / "bazel_query_missing_manual_tags.log",
-            lambda log_file: run_query_missing_manual_tags(workspace=workspace, env=None, log_file=log_file),
+            _with_bazel_lock(
+                lambda log_file: run_query_missing_manual_tags(workspace=workspace, env=None, log_file=log_file)
+            ),
         )
         lane_results["bazel:query-missing-manual-tags"] = _to_result("bazel:query-missing-manual-tags", step)
 
@@ -692,12 +783,14 @@ def run_all_checks(
         # 2. test_binaries.bzl generator (runs `bazel query` internally).
         step = run_step(
             tmp_dir / "bazel_write_test_binaries_bzl.log",
-            lambda log_file: run_cmd_and_diff(
-                ["dda", "inv", "--", "-e", "new-e2e-tests.write-test-binaries-bzl"],
-                ["test/new-e2e/tests/test_binaries.bzl"],
-                cwd=workspace,
-                env=None,
-                log_file=log_file,
+            _with_bazel_lock(
+                lambda log_file: run_cmd_and_diff(
+                    ["dda", "inv", "--", "-e", "new-e2e-tests.write-test-binaries-bzl"],
+                    ["test/new-e2e/tests/test_binaries.bzl"],
+                    cwd=workspace,
+                    env=None,
+                    log_file=log_file,
+                )
             ),
         )
         lane_results["bazel:write-test-binaries-bzl"] = _to_result("bazel:write-test-binaries-bzl", step)
@@ -708,6 +801,7 @@ def run_all_checks(
             (),
             "write_tag_manifest.log",
             diff_paths=("bazel/go_tags/closure_tags.bzl",),
+            uses_bazel_server=True,
         )
 
         # 4. bazel:mod-deps
@@ -720,12 +814,14 @@ def run_all_checks(
         # 2. use `git diff --exit-code` scoped to MODULE.bazel.lock to still fail while printing them exhaustively.
         step = run_step(
             tmp_dir / "bazel_mod_deps.log",
-            lambda log_file: run_cmd_and_diff(
-                ["bazel", "mod", "deps", "--lockfile_mode=refresh"],
-                ["MODULE.bazel.lock"],
-                cwd=workspace,
-                env=None,
-                log_file=log_file,
+            _with_bazel_lock(
+                lambda log_file: run_cmd_and_diff(
+                    ["bazel", "mod", "deps", "--lockfile_mode=refresh"],
+                    ["MODULE.bazel.lock"],
+                    cwd=workspace,
+                    env=None,
+                    log_file=log_file,
+                )
             ),
         )
         lane_results["bazel:mod-deps"] = _to_result("bazel:mod-deps", step)
@@ -733,12 +829,14 @@ def run_all_checks(
         # 5. bazel:mod-tidy (sequential after mod-deps; --lockfile_mode=off never touches MODULE.bazel.lock).
         step = run_step(
             tmp_dir / "bazel_mod_tidy.log",
-            lambda log_file: run_cmd_and_diff(
-                ["bazel", "mod", "tidy", "--lockfile_mode=off"],
-                ["MODULE.bazel", ":(glob)**/*.MODULE.bazel"],
-                cwd=workspace,
-                env=None,
-                log_file=log_file,
+            _with_bazel_lock(
+                lambda log_file: run_cmd_and_diff(
+                    ["bazel", "mod", "tidy", "--lockfile_mode=off"],
+                    ["MODULE.bazel", ":(glob)**/*.MODULE.bazel"],
+                    cwd=workspace,
+                    env=None,
+                    log_file=log_file,
+                )
             ),
         )
         lane_results["bazel:mod-tidy"] = _to_result("bazel:mod-tidy", step)

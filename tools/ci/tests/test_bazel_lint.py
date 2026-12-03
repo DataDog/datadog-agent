@@ -42,6 +42,17 @@ def _write_executable(path: Path, body: str) -> Path:
     return path
 
 
+def _populate_runfiles_tree(exe: Path, rel: str, repo_name: str = "_main") -> Path:
+    """Create a materialized runfiles tree and MANIFEST matching Bazel's --build_runfile_links layout."""
+    runfiles = Path(f"{exe}.runfiles")
+    link = runfiles / repo_name / rel
+    link.parent.mkdir(parents=True, exist_ok=True)
+    if not link.exists():
+        link.symlink_to(exe)
+    (runfiles / "MANIFEST").write_text(f"{repo_name}/{rel} {exe}\n", encoding="utf-8")
+    return runfiles / repo_name
+
+
 class ReportFormattingTests(unittest.TestCase):
     def test_passing_collapsed_before_failing_expanded_and_remediations(self) -> None:
         with tempfile.TemporaryDirectory(prefix="bazel-lint-report-") as tmp:
@@ -312,7 +323,7 @@ with socket.create_connection(("127.0.0.1", {rendezvous_port}), timeout=5) as so
 
             def make_tool(rel: str, body: str) -> str:
                 exe = _write_executable(execroot / rel, body)
-                (Path(f"{exe}.runfiles") / "_main").mkdir(parents=True, exist_ok=True)
+                _populate_runfiles_tree(exe, rel)
                 return str(exe)
 
             executables = {
@@ -461,7 +472,7 @@ class ToolBuildFailureTests(unittest.TestCase):
                     execroot / rel,
                     f'#!/usr/bin/env bash\necho "tool_ran:{target}" >> "{events_log}"\nexit 0\n',
                 )
-                (Path(f"{exe}.runfiles") / "_main").mkdir(parents=True, exist_ok=True)
+                _populate_runfiles_tree(exe, rel)
 
             bep_lines = [
                 json.dumps({"id": {"targetCompleted": {"label": t}}, "completed": {"success": t in succeeded_targets}})
@@ -650,86 +661,209 @@ class LinuxCpuAffinityTests(unittest.TestCase):
 
 
 class RunfilesCwdResolutionTests(unittest.TestCase):
-    def test_resolves_non_main_repo_dir_from_manifest_and_runs_detached_binary(self) -> None:
+    def _make_go_shim_launcher(self, path: Path) -> Path:
+        """Create a launcher mirroring bazel/rules/go_shim/template.sh relative $OLDPWD resolution."""
+        return _write_executable(
+            path,
+            """#!/usr/bin/env bash
+set -euo pipefail
+cd "$BUILD_WORKING_DIRECTORY"
+GOROOT="$OLDPWD/../ext_go_sdk" PATH="$OLDPWD/../ext_go_sdk/bin:$PATH" exec "$OLDPWD/tools/inner_tool" "$@"
+""",
+        )
+
+    def test_valid_non_main_runfiles_tree_runs_go_shim_detached(self) -> None:
         with tempfile.TemporaryDirectory(prefix="bazel-lint-runfiles-") as tmp:
             root = Path(tmp)
             workspace = root / "workspace"
             workspace.mkdir()
             execroot = root / "execroot" / "custom_repo"
-            exe = _write_executable(
-                execroot / "bin" / "fake_linter",
-                "#!/usr/bin/env bash\npwd\nexit 0\n",
-            )
+            exe = self._make_go_shim_launcher(execroot / "bin" / "go_mod_tidy_all.sh")
+
             runfiles = Path(f"{exe}.runfiles")
             repo_dir = runfiles / "custom_repo"
-            repo_dir.mkdir(parents=True)
+            # Materialize main repo executable, inner tool, and external Go SDK relative to repo_dir.
+            exe_link = repo_dir / "bin" / "go_mod_tidy_all.sh"
+            exe_link.parent.mkdir(parents=True)
+            exe_link.symlink_to(exe)
+            inner_tool = _write_executable(
+                repo_dir / "tools" / "inner_tool",
+                '#!/usr/bin/env bash\nset -euo pipefail\ngo_out=$(fake_go)\necho "DETACHED:$go_out:$*:$PWD"\n',
+            )
+            fake_go = _write_executable(
+                runfiles / "ext_go_sdk" / "bin" / "fake_go",
+                "#!/usr/bin/env bash\necho go1.25\n",
+            )
             (runfiles / "MANIFEST").write_text(
-                f"custom_repo/bin/fake_linter {exe}\n",
+                f"custom_repo/bin/go_mod_tidy_all.sh {exe}\n"
+                f"custom_repo/tools/inner_tool {inner_tool}\n"
+                f"ext_go_sdk/bin/fake_go {fake_go}\n",
                 encoding="utf-8",
             )
 
-            resolved = bazel_lint.resolve_runfiles_cwd(str(exe), str(execroot), str(workspace))
+            resolved = bazel_lint.resolve_runfiles_cwd(str(exe), str(execroot))
             self.assertEqual(resolved, str(repo_dir))
 
             log_path = root / "tool.log"
             with log_path.open("w", encoding="utf-8") as log_file:
                 rc = bazel_lint.run_detached_binary(
                     str(exe),
-                    (),
+                    ("-diff",),
                     workspace=str(workspace),
                     execroot=str(execroot),
                     log_file=log_file,
+                    target="//:go_mod_tidy_all",
                 )
             self.assertEqual(rc, 0)
-            self.assertEqual(
-                os.path.realpath(log_path.read_text(encoding="utf-8").strip()),
-                os.path.realpath(str(repo_dir)),
-            )
+            output = log_path.read_text(encoding="utf-8").strip()
+            self.assertTrue(output.startswith("DETACHED:go1.25:-diff:"), output)
+            self.assertEqual(os.path.realpath(output.split(":")[-1]), os.path.realpath(str(workspace)))
 
-    def test_resolves_from_sibling_runfiles_manifest_and_fallbacks(self) -> None:
+    def test_manifest_only_and_empty_or_incomplete_trees_fall_back_to_bazel_run(self) -> None:
         with tempfile.TemporaryDirectory(prefix="bazel-lint-runfiles-fb-") as tmp:
             root = Path(tmp)
             workspace = root / "workspace"
             workspace.mkdir()
+            bazel_invocations = root / "bazel_invocations.log"
+            fake_bin = root / "fake_bin"
+            _write_executable(
+                fake_bin / "bazel",
+                f"""#!/usr/bin/env bash
+echo "BAZEL_FALLBACK:$*" >> "{bazel_invocations}"
+exit 0
+""",
+            )
+            patched_env = os.environ | {"PATH": f"{fake_bin}:{os.environ['PATH']}"}
 
-            # 1. Sibling <exe>.runfiles_manifest when <exe>.runfiles/MANIFEST is absent.
-            execroot_a = root / "execroot_a" / "different_name"
-            exe_a = _write_executable(execroot_a / "bin" / "tool_a", "#!/usr/bin/env bash\nexit 0\n")
-            repo_a = Path(f"{exe_a}.runfiles") / "manifest_repo"
-            repo_a.mkdir(parents=True)
-            Path(f"{exe_a}.runfiles_manifest").write_text(
-                f"manifest_repo/bin/tool_a {exe_a}\n",
+            # Case 1: Manifest-only layout (no .runfiles directory, only .runfiles_manifest).
+            execroot_1 = root / "execroot_1" / "_main"
+            exe_1 = self._make_go_shim_launcher(execroot_1 / "bin" / "go_mod_tidy_all.sh")
+            Path(f"{exe_1}.runfiles_manifest").write_text(
+                f"_main/bin/go_mod_tidy_all.sh {exe_1}\n",
                 encoding="utf-8",
             )
-            self.assertEqual(
-                bazel_lint.resolve_runfiles_cwd(str(exe_a), str(execroot_a), str(workspace)),
-                str(repo_a),
+            self.assertIsNone(bazel_lint.resolve_runfiles_cwd(str(exe_1), str(execroot_1)))
+
+            # Case 2: Empty .runfiles directory (no repo subtree).
+            execroot_2 = root / "execroot_2" / "_main"
+            exe_2 = self._make_go_shim_launcher(execroot_2 / "bin" / "go_mod_tidy_all.sh")
+            Path(f"{exe_2}.runfiles").mkdir(parents=True)
+            self.assertIsNone(bazel_lint.resolve_runfiles_cwd(str(exe_2), str(execroot_2)))
+
+            # Case 3: Empty repo subtree inside .runfiles (neither manifest entries nor files present).
+            execroot_3 = root / "execroot_3" / "_main"
+            exe_3 = self._make_go_shim_launcher(execroot_3 / "bin" / "go_mod_tidy_all.sh")
+            (Path(f"{exe_3}.runfiles") / "_main").mkdir(parents=True)
+            self.assertIsNone(bazel_lint.resolve_runfiles_cwd(str(exe_3), str(execroot_3)))
+
+            # Case 4: Manifest references external repo that is not materialized in .runfiles.
+            execroot_4 = root / "execroot_4" / "custom_repo"
+            exe_4 = self._make_go_shim_launcher(execroot_4 / "bin" / "go_mod_tidy_all.sh")
+            rf_4 = Path(f"{exe_4}.runfiles")
+            link_4 = rf_4 / "custom_repo" / "bin" / "go_mod_tidy_all.sh"
+            link_4.parent.mkdir(parents=True)
+            link_4.symlink_to(exe_4)
+            (rf_4 / "MANIFEST").write_text(
+                f"custom_repo/bin/go_mod_tidy_all.sh {exe_4}\next_go_sdk/bin/fake_go /nonexistent/fake_go\n",
+                encoding="utf-8",
+            )
+            self.assertIsNone(bazel_lint.resolve_runfiles_cwd(str(exe_4), str(execroot_4)))
+
+            # Every broken layout must fall back to bazel run instead of detaching and failing exit 127.
+            with mock.patch.dict(os.environ, patched_env, clear=True):
+                for idx, (exe, execroot) in enumerate(
+                    ((exe_1, execroot_1), (exe_2, execroot_2), (exe_3, execroot_3), (exe_4, execroot_4)),
+                    start=1,
+                ):
+                    log_path = root / f"case_{idx}.log"
+                    with log_path.open("w", encoding="utf-8") as log_file:
+                        rc = bazel_lint.run_detached_binary(
+                            str(exe),
+                            ("-diff",),
+                            workspace=str(workspace),
+                            execroot=str(execroot),
+                            log_file=log_file,
+                            target="//:go_mod_tidy_all",
+                        )
+                    self.assertEqual(rc, 0, f"case {idx} failed: {log_path.read_text(encoding='utf-8')}")
+                    self.assertIn("falling back to bazel run //:go_mod_tidy_all", log_path.read_text(encoding="utf-8"))
+
+            invocations = bazel_invocations.read_text(encoding="utf-8").splitlines()
+            self.assertEqual(invocations, ["BAZEL_FALLBACK:run //:go_mod_tidy_all -- -diff"] * 4)
+
+    def test_run_all_checks_falls_back_to_serialized_bazel_run_without_deadlock(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="bazel-lint-all-fb-") as tmp:
+            root = Path(tmp)
+            repo = root / "repo"
+            git_env = os.environ | {
+                "GIT_CONFIG_GLOBAL": os.devnull,
+                "GIT_CONFIG_NOSYSTEM": "1",
+                "GIT_AUTHOR_NAME": "Test",
+                "GIT_AUTHOR_EMAIL": "test@example.invalid",
+                "GIT_COMMITTER_NAME": "Test",
+                "GIT_COMMITTER_EMAIL": "test@example.invalid",
+            }
+            repo.mkdir()
+            subprocess.run(["git", "init", "-b", "main"], cwd=repo, env=git_env, check=True, capture_output=True)
+            (repo / "MODULE.bazel").write_text("# mod\n", encoding="utf-8")
+            (repo / "MODULE.bazel.lock").write_text("{}\n", encoding="utf-8")
+            (repo / "test/new-e2e/tests").mkdir(parents=True)
+            (repo / "test/new-e2e/tests/test_binaries.bzl").write_text("TEST_BINARIES = {}\n", encoding="utf-8")
+            (repo / "bazel/go_tags").mkdir(parents=True)
+            (repo / "bazel/go_tags/closure_tags.bzl").write_text("CLOSURE_TAGS = {}\n", encoding="utf-8")
+            subprocess.run(["git", "add", "."], cwd=repo, env=git_env, check=True, capture_output=True)
+            subprocess.run(["git", "commit", "-m", "init"], cwd=repo, env=git_env, check=True, capture_output=True)
+
+            execroot = root / "execroot" / "_main"
+            # All 4 binaries have empty .runfiles directories and would exit 127 if detached.
+            executables = {}
+            for target, rel in (
+                ("//bazel/buildifier:test", "bin/buildifier_test"),
+                ("//:gazelle", "bin/gazelle"),
+                ("//:go_mod_tidy_all", "bin/go_mod_tidy_all.sh"),
+                ("//tasks:write_go_tag_manifest", "bin/write_go_tag_manifest"),
+            ):
+                exe = self._make_go_shim_launcher(execroot / rel)
+                Path(f"{exe}.runfiles").mkdir(parents=True)
+                executables[target] = str(exe)
+
+            bazel_log = root / "bazel.log"
+            buildifier_marker = root / "buildifier.done"
+            fake_bin = root / "fake_bin"
+            _write_executable(
+                fake_bin / "dda",
+                f"""#!/usr/bin/env bash
+if [[ ! -f "{buildifier_marker}" ]]; then
+  echo "ERROR: dda ran before buildifier fallback finished" >&2
+  exit 99
+fi
+exit 0
+""",
+            )
+            _write_executable(
+                fake_bin / "bazel",
+                f"""#!/usr/bin/env bash
+echo "$*" >> "{bazel_log}"
+if [[ "$1" == "run" && "$2" == "//bazel/buildifier:test" ]]; then
+  touch "{buildifier_marker}"
+fi
+exit 0
+""",
             )
 
-            # 2. Execroot basename fallback when no manifest exists.
-            execroot_b = root / "execroot_b" / "dd_agent_repo"
-            exe_b = _write_executable(execroot_b / "bin" / "tool_b", "#!/usr/bin/env bash\nexit 0\n")
-            repo_b = Path(f"{exe_b}.runfiles") / "dd_agent_repo"
-            repo_b.mkdir(parents=True)
-            self.assertEqual(
-                bazel_lint.resolve_runfiles_cwd(str(exe_b), str(execroot_b), str(workspace)),
-                str(repo_b),
-            )
+            patched_env = git_env | {"PATH": f"{fake_bin}:{os.environ['PATH']}"}
+            logs_dir = root / "logs"
+            logs_dir.mkdir()
+            with mock.patch.dict(os.environ, patched_env, clear=True):
+                results = bazel_lint.run_all_checks(str(repo), str(execroot), executables, logs_dir)
 
-            # 3. Fallback to runfiles_dir (and workspace when runfiles_dir is absent) never fails cwd.
-            execroot_c = root / "execroot_c" / "other"
-            exe_c = _write_executable(execroot_c / "bin" / "tool_c", "#!/usr/bin/env bash\nexit 0\n")
-            rf_c = Path(f"{exe_c}.runfiles")
-            rf_c.mkdir(parents=True)
-            self.assertEqual(
-                bazel_lint.resolve_runfiles_cwd(str(exe_c), str(execroot_c), str(workspace)),
-                str(rf_c),
-            )
-            rf_c.rmdir()
-            self.assertEqual(
-                bazel_lint.resolve_runfiles_cwd(str(exe_c), str(execroot_c), str(workspace)),
-                str(workspace),
-            )
+            self.assertEqual([r.name for r in results], list(bazel_lint.CHECK_ORDER))
+            self.assertTrue(all(r.passed for r in results), [(r.name, r.returncode) for r in results])
+            invocations = bazel_log.read_text(encoding="utf-8").splitlines()
+            self.assertIn("run //bazel/buildifier:test", invocations)
+            self.assertIn("run //:gazelle -- -mode=diff", invocations)
+            self.assertIn("run //:go_mod_tidy_all -- -diff", invocations)
+            self.assertIn("run //tasks:write_go_tag_manifest", invocations)
 
 
 if __name__ == "__main__":
