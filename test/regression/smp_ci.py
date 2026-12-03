@@ -234,17 +234,6 @@ def render_report(smp: Path, template: Path, report_path: Path, output: Path, ex
     return result.stdout
 
 
-def render_comment_payload(commit: str, markdown_text: str, output: Path) -> None:
-    payload = {
-        "org": "DataDog",
-        "repo": "datadog-agent",
-        "commit": commit,
-        "header": "Regression Detector",
-        "message": markdown_text,
-    }
-    output.write_text(json.dumps(payload), encoding="utf-8")
-
-
 def render_decision(report: ReportData) -> DecisionResult:
     """Compute CI tags and the structured verdict displayed by the template."""
     regressions_failed = False
@@ -306,13 +295,9 @@ def render_decision(report: ReportData) -> DecisionResult:
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(description="Render an SMP v1 report and compute the Agent CI decision.")
     parser.add_argument("--smp", type=Path, required=True, help="Path to the SMP executable.")
-    parser.add_argument("--commit", required=True, help="Commit SHA consumed by the PR-comment service.")
     parser.add_argument("--template", type=Path, required=True, help="Path to the Jinja report template.")
     parser.add_argument("--report", type=Path, required=True, help="Path to report.v1.json.")
     parser.add_argument("--output-report-md", type=Path, required=True, help="Where to write the Markdown report.")
-    parser.add_argument(
-        "--output-pr-comment", type=Path, required=True, help="Where to write the PR-comment JSON payload."
-    )
     parser.add_argument("--output-decision", type=Path, required=True, help="Where to write the decision JSON.")
     parser.add_argument(
         "--output-failure-mark", type=Path, required=True, help="Marker present when the job decision fails."
@@ -326,13 +311,12 @@ def main(argv: list[str] | None = None) -> int:
         report_data: ReportData = json.loads(args.report.read_text(encoding="utf-8"))
         result = render_decision(report_data)
         extra = build_extra(report_data, result.verdict)
-        markdown_text = render_report(args.smp, args.template, args.report, args.output_report_md, extra)
+        render_report(args.smp, args.template, args.report, args.output_report_md, extra)
         args.output_decision.write_text(json.dumps(result.decision), encoding="utf-8")
         if result.decision["job"] == "failed":
             args.output_failure_mark.write_bytes(b"")
         else:
             args.output_failure_mark.unlink(missing_ok=True)
-        render_comment_payload(args.commit, markdown_text, args.output_pr_comment)
     except (OSError, ValueError, subprocess.CalledProcessError) as error:
         print(f"error: {error}", file=sys.stderr)
         return 1

@@ -340,6 +340,7 @@ def pr_commenter(
     force_delete: bool = False,
     echo: bool = False,
     fail_on_pr_missing: bool = False,
+    head_sha: str = '',
 ):
     """
     Will comment or update current comment posted on the PR with the new data.
@@ -351,9 +352,16 @@ def pr_commenter(
     - force_delete: Won't throw error if the comment to delete is not found.
     - echo: Print comment content to stdout.
     - fail_on_pr_missing: If True, will raise an error if the PR is not found. Only a warning is printed otherwise.
+    - head_sha: If set, the comment is left unchanged when the head of the PR is another commit, e.g. for the results of
+      a pipeline that a later push superseded.
 
     Inspired by the pr-commenter binary from <https://github.com/DataDog/devtools>
+
+    The comment is the latest one with the `## <title>` line. When the token can't update it (HTTP 403), e.g. because
+    another GitHub app posted it, a new comment is created. A deletion that fails still raises.
     """
+
+    from github import GithubException, RateLimitExceededException
 
     from tasks.libs.ciproviders.github_api import GithubAPI
 
@@ -386,6 +394,13 @@ def pr_commenter(
         else:
             pr = github.get_pr(pr_id)
 
+    if head_sha and pr.head.sha != head_sha:
+        if verbose:
+            print(
+                f'{color_message("Warning", Color.ORANGE)}: The head of PR #{pr.number} is now {pr.head.sha[:8]}, not {head_sha[:8]}: leaving the comment unchanged'
+            )
+        return
+
     # Created / updated / deleted comment
     action = ''
     header = f'## {title}'
@@ -398,8 +413,21 @@ def pr_commenter(
             comment.delete()
             action = 'Deleted'
         else:
-            comment.edit(content)
-            action = 'Updated'
+            try:
+                comment.edit(content)
+                action = 'Updated'
+            except GithubException as e:
+                # The token can't edit the comment of another author, e.g. one posted by another GitHub app: post a new
+                # one. A 403 for any other reason, e.g. a lost repository access, makes the new comment fail too.
+                # GitHub also answers 403 to secondary rate limits, which aren't about the author.
+                if e.status != 403 or isinstance(e, RateLimitExceededException):
+                    raise
+                author = comment.user.login if comment.user else 'unknown'
+                print(
+                    f'{color_message("Warning", Color.ORANGE)}: Can\'t update the comment of {author} on PR #{pr.number}, posting a new one: {e}'
+                )
+                github.publish_comment(pr, content)
+                action = 'Created'
     else:
         if delete and force_delete:
             if verbose:

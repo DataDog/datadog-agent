@@ -43,6 +43,5 @@ The CI job (`.gitlab/childs/smp-regression-child-pipeline.yml`) produces:
 | `outputs/report.v1.json` | server artifact, used for all local reporting |
 | `outputs/report.md` | rendered Markdown, including the Agent CI decision |
 | `outputs/decision.json` | three `passed` / `failed` values for tags and job control |
-| `outputs/pr_report_comment.json` | complete PR-comment JSON payload; its message equals the Markdown exactly |
 | `outputs/smp-failed-flag` | zero-byte marker when `decision.job` is `failed`; not uploaded |
 | `outputs/junit.xml` | direct SMP built-in render, uploaded with `datadog-ci junit upload` |
