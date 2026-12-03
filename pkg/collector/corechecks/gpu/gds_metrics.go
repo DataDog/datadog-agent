@@ -43,6 +43,9 @@ var gdsStatsPath = filepath.Join("driver", "nvidia-fs", "stats")
 
 var gdsLogLimit = log.NewLogLimit(5, 10*time.Minute)
 
+// gdsWarnf logs GDS collection warnings; tests replace it to assert them.
+var gdsWarnf = log.Warnf
+
 // defaultProcRoot returns the procfs root (HOST_PROC, /host/proc in containers).
 // Tests replace it so that they never read the real host's driver stats.
 var defaultProcRoot = kernel.ProcFSRoot
@@ -122,7 +125,7 @@ func (c *Check) emitGDSMetrics(snd sender.Sender) {
 		if r := recover(); r != nil {
 			c.countGDSReadError("panic")
 			if gdsLogLimit.ShouldLog() {
-				log.Warnf("recovered from a panic while collecting GPUDirect Storage metrics: %v", r)
+				_ = gdsWarnf("recovered from a panic while collecting GPUDirect Storage metrics: %v", r)
 			}
 		}
 	}()
@@ -137,7 +140,7 @@ func (c *Check) emitGDSMetrics(snd sender.Sender) {
 		// nvidia-fs is loaded but its stats are unreadable (permissions, IO
 		// error): warn, rate-limited, so the missing gpu.gds metrics are explained.
 		if gdsLogLimit.ShouldLog() {
-			log.Warnf("unable to read GPUDirect Storage driver stats, gpu.gds metrics are not reported: %v", err)
+			_ = gdsWarnf("unable to read GPUDirect Storage driver stats, gpu.gds metrics are not reported: %v", err)
 		}
 		return
 	}
@@ -226,10 +229,10 @@ func (c *Check) sendGDSMetrics(snd sender.Sender, stats *gds.Stats) {
 			continue
 		}
 		tags := c.gdsGPUTags(gpu.UUID)
-		if v, ok := gpu.FirstField("Registered_MiB", "pinned_MB"); ok {
+		if v, ok := gpu.FirstField("Registered_MiB", "Registered_MB", "pinned_MB"); ok {
 			gauge("memory.registered", float64(v*bytesPerMiB), tags)
 		}
-		if v, ok := gpu.FirstField("Cache_MiB", "cache_MB"); ok {
+		if v, ok := gpu.FirstField("Cache_MiB", "Cache_MB", "cache_MB"); ok {
 			gauge("memory.bounce_buffer", float64(v*bytesPerMiB), tags)
 		}
 		if v, ok := gpu.FirstField("max_pinned_MiB", "max_pinned_MB"); ok {

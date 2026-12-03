@@ -8,11 +8,13 @@
 package gpu
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/mock"
@@ -26,6 +28,7 @@ import (
 	gpuspec "github.com/DataDog/datadog-agent/pkg/collector/corechecks/gpu/spec"
 	gpuconfig "github.com/DataDog/datadog-agent/pkg/gpu/config"
 	"github.com/DataDog/datadog-agent/pkg/gpu/testutil"
+	"github.com/DataDog/datadog-agent/pkg/util/log"
 )
 
 const gdsTestGPUUUID = "GPU-b9d836e2-27b9-2749-e00e-794cd8c80451"
@@ -162,28 +165,109 @@ func TestGDSMetricsOldSpelling(t *testing.T) {
 	snd.AssertMetric(t, "MonotonicCount", "gpu.gds.write.bytes", 6*bytesPerMiB, "", nil)
 	snd.AssertMetric(t, "Gauge", "gpu.gds.memory.registered", 8*bytesPerMiB, "", nil)
 	snd.AssertMetric(t, "Gauge", "gpu.gds.memory.max_pinned", 16*bytesPerMiB, "", nil)
+	snd.AssertMetric(t, "Gauge", "gpu.gds.memory.registered", 5*bytesPerMiB, "", []string{"gpu_uuid:gpu-11223344-5566-7788-99aa-bbccddeeff00"})
+	snd.AssertMetric(t, "Gauge", "gpu.gds.memory.bounce_buffer", 1*bytesPerMiB, "", []string{"gpu_uuid:gpu-11223344-5566-7788-99aa-bbccddeeff00"})
+	snd.AssertMetric(t, "Gauge", "gpu.gds.shadow_buffer.memory", 3*bytesPerMiB, "", nil)
+	snd.AssertMetric(t, "Gauge", "gpu.gds.driver.info", 1, "", []string{"nvfs_driver_version:2.7.47"})
+}
+
+// Every counter has a distinct value, so a mapping to the wrong metric or tag fails.
+func TestGDSMetricsCounterMapping(t *testing.T) {
+	root := t.TempDir()
+	dir := filepath.Join(root, "driver", "nvidia-fs")
+	require.NoError(t, os.MkdirAll(dir, 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "stats"), []byte(`GDS Version: 1.20.0.109
+NVFS statistics(ver: 4.0)
+NVFS Driver(version: 2.31.5)
+IO stats: Enabled, peer IO stats: Enabled
+Active Shadow-Buffer (MiB): 40
+Active Process: 41
+Batches				: n=33 ok=34 err=35 Avg-Submit-Latency(usec)=99
+Reads				: n=27 ok=28 err=1 readMiB=29 io_state_err=2
+Reads				: Bandwidth(MiB/s)=99 Avg-Latency(usec)=99
+Sparse Reads		        : n=8 io=9 holes=10 pages=11
+Writes				: n=30 ok=31 err=3 writeMiB=32 io_state_err=4 pg-cache=5 pg-cache-fail=6 pg-cache-eio=7
+Writes				: Bandwidth(MiB/s)=99 Avg-Latency(usec)=99
+Mmap				: n=12 ok=13 err=14 munmap=15
+Bar1-map			: n=16 ok=17 err=18 free=19 callbacks=20 active=21 delay-frees=22
+Error				: cpu-gpu-pages=23 sg-ext=24 dma-map=25 dma-ref=26
+Ops				: Read=36 Write=37 BatchIO=38
+GPU 0000:31:00.0  uuid:b9d836e2-27b9-2749-e00e-794cd8c80451 : Registered_MiB=42 Cache_MiB=43 max_pinned_MiB=44 cross_root_port(%)=45
+`), 0o444))
+	c := &Check{procRoot: root}
+	snd := newGDSTestSender(t)
+
+	c.emitGDSMetrics(snd)
+
+	counts := map[string]float64{
+		"read.errors": 1, "read.io_state_errors": 2, "write.errors": 3, "write.io_state_errors": 4,
+		"write.page_cache.hits": 5, "write.page_cache.failures": 6, "write.page_cache.eio": 7,
+		"sparse_read.count": 8, "sparse_read.io": 9, "sparse_read.holes": 10, "sparse_read.pages": 11,
+		"mmap.count": 12, "mmap.ok": 13, "mmap.errors": 14, "munmap.count": 15,
+		"bar1.map.count": 16, "bar1.map.ok": 17, "bar1.map.errors": 18, "bar1.unmap.count": 19,
+		"bar1.callbacks": 20, "bar1.delayed_frees": 22,
+		"read.count": 27, "read.ok": 28, "read.bytes": 29 * bytesPerMiB,
+		"write.count": 30, "write.ok": 31, "write.bytes": 32 * bytesPerMiB,
+		"batch.count": 33, "batch.ok": 34, "batch.errors": 35,
+	}
+	for metric, value := range counts {
+		snd.AssertMetricOnce(t, "MonotonicCount", "gpu.gds."+metric, value, "", nil)
+	}
+	for errorType, value := range map[string]float64{"cpu_gpu_pages": 23, "sg_ext": 24, "dma_map": 25, "dma_ref": 26} {
+		snd.AssertMetric(t, "MonotonicCount", "gpu.gds.dma.errors", value, "", []string{"gds_error_type:" + errorType})
+	}
+	for op, value := range map[string]float64{"read": 36, "write": 37, "batch": 38} {
+		snd.AssertMetric(t, "Gauge", "gpu.gds.ops.in_flight", value, "", []string{"gds_op:" + op})
+	}
+	gpuTags := []string{"gpu_uuid:" + strings.ToLower(gdsTestGPUUUID)}
+	snd.AssertMetricOnce(t, "Gauge", "gpu.gds.bar1.active_maps", 21, "", nil)
+	snd.AssertMetricOnce(t, "Gauge", "gpu.gds.shadow_buffer.memory", 40*bytesPerMiB, "", nil)
+	snd.AssertMetricOnce(t, "Gauge", "gpu.gds.processes.active", 41, "", nil)
+	snd.AssertMetricOnce(t, "Gauge", "gpu.gds.memory.registered", 42*bytesPerMiB, "", gpuTags)
+	snd.AssertMetricOnce(t, "Gauge", "gpu.gds.memory.bounce_buffer", 43*bytesPerMiB, "", gpuTags)
+	snd.AssertMetricOnce(t, "Gauge", "gpu.gds.memory.max_pinned", 44*bytesPerMiB, "", gpuTags)
+	snd.AssertMetricOnce(t, "Gauge", "gpu.gds.cross_root_port.ratio", 0.45, "", gpuTags)
+}
+
+// captureGDSWarnings records the GDS warnings logged during the test.
+func captureGDSWarnings(t *testing.T) *[]string {
+	t.Helper()
+	var warnings []string
+	previousWarnf, previousLimit := gdsWarnf, gdsLogLimit
+	gdsWarnf = func(format string, params ...interface{}) error {
+		warnings = append(warnings, fmt.Sprintf(format, params...))
+		return nil
+	}
+	gdsLogLimit = log.NewLogLimit(5, 10*time.Minute)
+	t.Cleanup(func() { gdsWarnf, gdsLogLimit = previousWarnf, previousLimit })
+	return &warnings
 }
 
 // Without nvidia-fs, nothing is emitted and nothing fails.
 func TestGDSMetricsMissingDriverIsSilent(t *testing.T) {
+	warnings := captureGDSWarnings(t)
 	c := &Check{procRoot: t.TempDir()}
 	snd := newGDSTestSender(t)
 
 	c.emitGDSMetrics(snd)
 
 	assertNoGDSMetrics(t, snd)
+	assert.Empty(t, *warnings, "a host without nvidia-fs must not log anything")
 }
 
 func TestGDSMetricsUnreadableStats(t *testing.T) {
 	root := t.TempDir()
 	// A directory where the stats file should be: opening works, reading fails.
 	require.NoError(t, os.MkdirAll(filepath.Join(root, "driver", "nvidia-fs", "stats"), 0o755))
+	warnings := captureGDSWarnings(t)
 	c := &Check{procRoot: root}
 	snd := newGDSTestSender(t)
 
 	c.emitGDSMetrics(snd)
 
 	assertNoGDSMetrics(t, snd)
+	require.Len(t, *warnings, 1, "an unreadable stats file is reported")
+	assert.Contains(t, (*warnings)[0], "unable to read GPUDirect Storage driver stats")
 }
 
 func TestGDSMetricsDisabledCollector(t *testing.T) {
@@ -288,7 +372,7 @@ func TestGDSMetricsFollowSpec(t *testing.T) {
 	deviceTags := []string{"gpu_uuid:" + strings.ToLower(gdsTestGPUUUID), "gpu_device:nvidia_l4", "gpu_vendor:nvidia"}
 	specTypes := map[string]string{"Gauge": "gauge", "MonotonicCount": "count"}
 	emitted := map[string]bool{}
-	for _, fixture := range []string{"v2.30-short-idle.txt", "v2.31-long-active.txt", "batchio-underflow.txt"} {
+	for _, fixture := range []string{"v2.30-short-idle.txt", "v2.31-long-active.txt", "batchio-underflow.txt", "old-format.txt"} {
 		c := &Check{procRoot: gdsProcRoot(t, fixture), tagger: gdsFakeTagger(t, deviceTags)}
 		snd := newGDSTestSender(t)
 		c.emitGDSMetrics(snd)

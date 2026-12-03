@@ -146,10 +146,18 @@ func TestParseOldSpelling(t *testing.T) {
 	require.True(t, ok)
 	assert.Equal(t, uint64(20), v)
 
-	require.Len(t, s.GPUs, 1)
-	v, ok = s.GPUs[0].FirstField("Registered_MiB", "pinned_MB")
+	// Colon-separated driver version and "(MB)" shadow buffer of older drivers.
+	assert.Equal(t, "2.7.47", s.DriverVersion)
+	assert.True(t, s.HasShadowBuffer)
+	assert.Equal(t, uint64(3), s.ShadowBufferMiB)
+
+	require.Len(t, s.GPUs, 2)
+	v, ok = s.GPUs[0].FirstField("Registered_MiB", "Registered_MB", "pinned_MB")
 	require.True(t, ok)
 	assert.Equal(t, uint64(8), v)
+	v, ok = s.GPUs[1].FirstField("Registered_MiB", "Registered_MB", "pinned_MB")
+	require.True(t, ok)
+	assert.Equal(t, uint64(5), v)
 }
 
 func TestParseEmpty(t *testing.T) {

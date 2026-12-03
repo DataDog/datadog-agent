@@ -40,6 +40,7 @@ type Stats struct {
 	// StatsVersion is the "NVFS statistics(ver: X)" header, e.g. "4.0".
 	StatsVersion string
 	// DriverVersion is the "NVFS Driver(version: X)" header, e.g. "2.31.5".
+	// Older drivers print it colon-separated ("2:7:47"); it is normalized to dots.
 	DriverVersion string
 
 	// RWStatsEnabled reports whether the driver counts read/write/batch IO
@@ -54,7 +55,7 @@ type Stats struct {
 	// header was present. Without it, RWStatsEnabled is inferred from the data.
 	IOStatsHeaderFound bool
 
-	// ShadowBufferMiB is "Active Shadow-Buffer (MiB)".
+	// ShadowBufferMiB is "Active Shadow-Buffer (MiB)" ("(MB)" on older drivers).
 	ShadowBufferMiB uint64
 	// HasShadowBuffer is true when ShadowBufferMiB was present.
 	HasShadowBuffer bool
@@ -156,7 +157,7 @@ func parseLine(stats *Stats, line string) {
 		stats.StatsVersion = parenthesizedValue(line, "NVFS statistics(ver:")
 		return
 	case strings.HasPrefix(line, "NVFS Driver(version:"):
-		stats.DriverVersion = parenthesizedValue(line, "NVFS Driver(version:")
+		stats.DriverVersion = strings.ReplaceAll(parenthesizedValue(line, "NVFS Driver(version:"), ":", ".")
 		return
 	case strings.HasPrefix(line, "IO stats:"):
 		parseIOStatsHeader(stats, line)
@@ -173,7 +174,7 @@ func parseLine(stats *Stats, line string) {
 	if !strings.Contains(rest, "=") {
 		// "Key: value" header line.
 		switch name {
-		case "Active Shadow-Buffer (MiB)":
+		case "Active Shadow-Buffer (MiB)", "Active Shadow-Buffer (MB)":
 			if v, err := strconv.ParseUint(rest, 10, 64); err == nil {
 				stats.ShadowBufferMiB, stats.HasShadowBuffer = v, true
 			}
