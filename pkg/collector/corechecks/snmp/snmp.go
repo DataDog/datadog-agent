@@ -14,8 +14,10 @@ import (
 	"go.uber.org/atomic"
 
 	"github.com/DataDog/datadog-agent/comp/core/autodiscovery/integration"
+	"github.com/DataDog/datadog-agent/comp/core/autodiscovery/providers/names"
 	"github.com/DataDog/datadog-agent/comp/core/config"
 	diagnose "github.com/DataDog/datadog-agent/comp/core/diagnose/def"
+	ndmrcconfig "github.com/DataDog/datadog-agent/comp/ndm/rcconfig/def"
 	rcclient "github.com/DataDog/datadog-agent/comp/remote-config/rcclient/def"
 	snmpscanmanager "github.com/DataDog/datadog-agent/comp/snmpscanmanager/def"
 	"github.com/DataDog/datadog-agent/pkg/aggregator/sender"
@@ -49,6 +51,9 @@ type Check struct {
 	workerRunDeviceCheckErrors *atomic.Uint64
 	agentConfig                config.Component
 	scanManager                snmpscanmanager.Component
+	rcDevices                  ndmrcconfig.Component
+	provider                   string
+	pausedDevices              int
 }
 
 // Run executes the check
@@ -71,8 +76,13 @@ func (c *Check) Run() error {
 			go c.runCheckDeviceWorker(w, &wg, jobs)
 		}
 
+		paused := 0
 		for i := range discoveredDevices {
 			deviceCk := discoveredDevices[i]
+			if c.managedByRC(deviceCk.GetIPAddress()) {
+				paused++
+				continue
+			}
 			hostname, err := deviceCk.GetDeviceHostname()
 			if err != nil {
 				log.Warnf("error getting hostname for device %s: %s", deviceCk.GetIPAddress(), err)
@@ -84,11 +94,15 @@ func (c *Check) Run() error {
 		}
 		close(jobs)
 		wg.Wait() // wait for all workers to finish
+		c.reportPausedDevices(paused)
 
 		tags := append(c.config.GetStaticTags(), "network:"+c.config.Network)
 		tags = append(tags, c.config.GetNetworkTags()...)
 		sender.Gauge("snmp.discovered_devices_count", float64(len(discoveredDevices)), "", tags)
+	} else if c.managedByRC(c.singleDeviceCk.GetIPAddress()) {
+		c.reportPausedDevices(1)
 	} else {
+		c.reportPausedDevices(0)
 		hostname, err := c.singleDeviceCk.GetDeviceHostname()
 		if err != nil {
 			return err
@@ -101,6 +115,23 @@ func (c *Check) Run() error {
 	sender.Commit()
 
 	return checkErr
+}
+
+// managedByRC reports whether a check from another source must leave ip to NDM Remote Configuration.
+func (c *Check) managedByRC(ip string) bool {
+	return c.rcDevices != nil && c.provider != names.NDMRemoteConfig && c.rcDevices.IsManaged(ip)
+}
+
+func (c *Check) reportPausedDevices(paused int) {
+	if paused == c.pausedDevices {
+		return
+	}
+	c.pausedDevices = paused
+	if paused == 0 {
+		log.Infof("SNMP check %s: devices are no longer managed by Device Enrollment, collection resumed", c.ID())
+		return
+	}
+	_ = c.Warnf("%d device(s) of this instance are managed by Device Enrollment and are not collected by it", paused)
 }
 
 func (c *Check) runCheckDeviceWorker(workerID int, wg *sync.WaitGroup, jobs <-chan *devicecheck.DeviceCheck) {
@@ -128,6 +159,7 @@ func (c *Check) runCheckDevice(deviceCk *devicecheck.DeviceCheck) error {
 // Configure configures the snmp checks
 func (c *Check) Configure(senderManager sender.SenderManager, integrationConfigDigest uint64, rawInstance integration.Data, rawInitConfig integration.Data, source string, provider string) error {
 	var err error
+	c.provider = provider
 	c.config, err = checkconfig.NewCheckConfig(rawInstance, rawInitConfig, c.rcClient)
 	if err != nil {
 		return fmt.Errorf("build config failed: %s", err)
@@ -214,9 +246,12 @@ func (c *Check) IsHASupported() bool {
 }
 
 // Factory creates a new check factory
-func Factory(agentConfig config.Component, rcClient rcclient.Component, scanManager snmpscanmanager.Component) option.Option[func() check.Check] {
+func Factory(agentConfig config.Component, rcClient rcclient.Component, scanManager snmpscanmanager.Component, rcDevices option.Option[ndmrcconfig.Component]) option.Option[func() check.Check] {
+	devices, _ := rcDevices.Get()
 	return option.New(func() check.Check {
-		return newCheck(agentConfig, rcClient, scanManager)
+		ck := newCheck(agentConfig, rcClient, scanManager).(*Check)
+		ck.rcDevices = devices
+		return ck
 	})
 }
 
