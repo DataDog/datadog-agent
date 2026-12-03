@@ -5,10 +5,11 @@ upgrade:
     stops with an error when the Agent account recorded by the previous
     installation is not the account the Datadog Agent service runs as. This
     affects hosts where the service account was changed outside the installer,
-    for example with ``sc.exe config datadogagent obj= LocalSystem``. Hosts
-    renamed after installation, such as clones of an image, also stop because
-    the recorded account no longer exists. Pass ``DDAGENTUSER_NAME`` on the
-    ``msiexec`` command line with the account the service should run as.
+    for example with ``sc.exe config datadogagent obj= LocalSystem``.
+    Pass ``DDAGENTUSER_NAME`` on the ``msiexec`` command line with the account
+    the service should run as. For hosts whose recorded account contains an
+    old computer name, the error now identifies a possible rename and suggests
+    which ``DDAGENTUSER_NAME`` to pass.
     Fleet Automation upgrades are not affected.
 fixes:
   - |
