@@ -81,7 +81,8 @@ restrictions and authoritative aggregation selection. Empty aggregations select
 average then count; explicit selections keep order, skipping duplicates and invalid
 values. Kind/type values and nil presence must stay constant per instance,
 including resets; namespace exclusions are also fixed across calls. Equal-valued
-replacement pointers are allowed. Aggregations may vary per call. Empty means
+replacement pointers are allowed. Aggregations may vary per call. An optional `MetricAggregations` map selects input
+types and their per-series aggregate; the policy stays fixed per instance. Empty means
 unrestricted workload detection; telemetry is always excluded. Filtering neither
 advances excluded state nor removes it; callers own reset/transition cleanup.
 Catalog registrations bind one filter per detector instance; no configuration
@@ -268,6 +269,17 @@ After reactivation to a supported kind, only anomalies after the cutoff are
 emitted; suppressed candidates are not retained. Direct `UNSET` assignments are
 not gated. Engine resets clear kinds, and series eviction clears pipeline state.
 
+The stable pipeline uses one detector for `GaugeType`, `CountType`, `CounterType`,
+and `MonotonicCountType`, with a type-to-aggregation policy and one registration per kind.
+Classification and detection read gauge averages and counter sums;
+`AggregateCount` counts submissions rather than event values. Other types remain unrouted.
+
+With the pipeline enabled, storage converts `MonotonicCount` to increments before
+bucketing. First readings and resets seed a baseline without a point; unchanged
+totals emit zero. Conversion state belongs to the series, survives analysis resets,
+and is removed on eviction. Older readings cannot rewind it. Unequal reporting
+intervals and DogStatsD sampling probabilities are not corrected.
+
 The stable registration runs a `StablePipeline` plus a relative-change
 gate (`anomaly_detection.metric_pipeline.stable.min_relative_change`, default
 5%, `0` disables it). Select the detector with `stable.scanmw` (default),
@@ -278,7 +290,7 @@ by less than the threshold without touching detector state. `detections.gated` c
 these mutes; kind emission counters stay downstream of dedup.
 Accepted anomalies are scored from relative change (≤6%, ≤10%, ≤20%, ≤50%
 bands) and gain one level when detector confidence is High or XHigh.
-The dispatch ticker publishes kind transitions, per-kind gauge-series counts and
+The dispatch ticker publishes kind transitions, per-kind routable-series counts and
 mean detector call durations every second. Timings cover registered detectors or
 composed pipelines, excluding outer `MetricPipeline` overhead; legacy calls use `unset`.
 `detections.kind_emissions` adds kind attribution after baseline/muting/dedup;

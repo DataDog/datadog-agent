@@ -1,0 +1,5 @@
+# A list reused with !reference.
+.needs_base:
+  - go_deps
+  - job: optional_job
+    optional: true
