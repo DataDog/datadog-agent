@@ -9,6 +9,7 @@
 package tests
 
 import (
+	"net/http"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -77,4 +78,39 @@ func TestGitAncestorOnMain(t *testing.T) {
 			assert.Equal(t, tc.want, gitAncestorOnMain())
 		})
 	}
+}
+
+type roundTripFunc func(*http.Request) (*http.Response, error)
+
+func (f roundTripFunc) RoundTrip(req *http.Request) (*http.Response, error) {
+	return f(req)
+}
+
+func TestResolveUpstreamEventSchemaUsesEnvRef(t *testing.T) {
+	orig := GitAncestorOnMain
+	t.Cleanup(func() {
+		GitAncestorOnMain = orig
+	})
+
+	GitAncestorOnMain = "2222222222222222222222222222222222222222"
+	t.Setenv("DD_CWS_GIT_ANCESTOR_ON_MAIN", "1111111111111111111111111111111111111111")
+
+	wantURL := "https://raw.githubusercontent.com/DataDog/datadog-agent/1111111111111111111111111111111111111111/docs/cloud-workload-security/backend_linux.schema.json"
+	var probedMethod, probedURL string
+	client := &http.Client{
+		Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
+			probedMethod = req.Method
+			probedURL = req.URL.String()
+			return &http.Response{
+				StatusCode: http.StatusOK,
+				Body:       http.NoBody,
+				Header:     make(http.Header),
+			}, nil
+		}),
+	}
+
+	got := resolveUpstreamEventSchemaWithClient(client)
+	assert.Equal(t, http.MethodHead, probedMethod)
+	assert.Equal(t, wantURL, probedURL)
+	assert.Equal(t, wantURL, got)
 }
