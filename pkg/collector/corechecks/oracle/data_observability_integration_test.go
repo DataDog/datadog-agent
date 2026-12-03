@@ -49,22 +49,24 @@ func TestDataObservabilityAgainstDatabase(t *testing.T) {
 		dataObservabilityTestQuery(c.getFullPDBName(pdb), "ALTER SESSION SET NLS_DATE_FORMAT = 'YYYY-MM-DD'"),
 		dataObservabilityTestQuery(c.getFullPDBName(pdb), "SELECT 1 FROM dual"),
 	}
-	var results []dataObservabilityQueryResult
-	c.dataObservabilityQueries = newDataObservabilityScheduledQueries(queries)
+	scheduled := newDataObservabilityScheduledQueries(queries)
+	results := make(map[*dataObservabilityScheduledQuery]dataObservabilityQueryResult)
+	c.dataObservabilityQueries = scheduled
 	c.dataObservabilityEmitter = func(due dataObservabilityDueQuery, result dataObservabilityQueryResult) {
+		require.NotContains(t, results, due.scheduledQuery)
 		if due.scheduledQuery.query.Query == dataObservabilityCurrentContainerQuery {
 			require.Nil(t, result.Error)
 			require.Equal(t, [][]any{{containers[due.scheduledQuery.query.DBName]}}, result.Rows)
 		}
-		results = append(results, result)
+		results[due.scheduledQuery] = result
 	}
 	require.NoError(t, c.collectDataObservability(context.Background()))
 	require.Len(t, results, len(queries))
-	assert.Equal(t, dataObservabilityMaxResultRows, results[2].RowCount)
-	assert.Equal(t, "error", results[3].Status)
-	require.NotNil(t, results[4].Error)
-	assert.Contains(t, *results[4].Error, "only SELECT statements are supported")
-	assert.Equal(t, "success", results[5].Status)
+	assert.Equal(t, dataObservabilityMaxResultRows, results[scheduled[2]].RowCount)
+	assert.Equal(t, "error", results[scheduled[3]].Status)
+	require.NotNil(t, results[scheduled[4]].Error)
+	assert.Contains(t, *results[scheduled[4]].Error, "only SELECT statements are supported")
+	assert.Equal(t, "success", results[scheduled[5]].Status)
 	var regularContainer string
 	require.NoError(t, c.db.Get(&regularContainer, dataObservabilityCurrentContainerQuery))
 	assert.Equal(t, initialContainer, regularContainer)

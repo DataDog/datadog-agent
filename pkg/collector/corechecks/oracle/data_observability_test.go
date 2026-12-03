@@ -271,7 +271,7 @@ func TestDataObservabilityLobFetching(t *testing.T) {
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			reader := &borrowedTestLob{Reader: tt.reader, size: tt.size, sizeErr: tt.sizeErr}
-			got, err := readDataObservabilityLob(context.Background(), &godror.Lob{Reader: reader, IsClob: tt.isClob}, nil)
+			got, err := readDataObservabilityLob(context.Background(), &godror.Lob{Reader: reader, IsClob: tt.isClob})
 			require.ErrorIs(t, err, tt.wantErr)
 			assert.Equal(t, tt.want, got)
 			assert.False(t, reader.closed)
@@ -288,10 +288,12 @@ func TestDataObservabilityLobCancellation(t *testing.T) {
 		defer writer.Close()
 		done := make(chan error, 1)
 		go func() {
-			lob := &godror.Lob{Reader: &borrowedTestLob{Reader: reader, size: 1}}
-			_, err := readDataObservabilityLob(ctx, lob, func() error {
+			stop := watchDataObservabilityFetch(ctx, func() error {
 				return writer.CloseWithError(ctx.Err())
 			})
+			lob := &godror.Lob{Reader: &borrowedTestLob{Reader: reader, size: 1}}
+			_, err := readDataObservabilityLob(ctx, lob)
+			stop()
 			done <- err
 		}()
 		synctest.Wait()
@@ -466,6 +468,13 @@ func TestDataObservabilityQueryResults(t *testing.T) {
 		{"empty", sqlmock.NewRows([]string{"N"}), nil, "", 0},
 		{"values", sqlmock.NewRows([]string{"N", "TEXT", "BYTES", "NULL", "DATE"}).AddRow(42, "value", []byte{1, 2}, nil, time.Unix(0, 0)), nil, "", 1},
 		{"no result set", sqlmock.NewRows(nil), nil, "only SELECT statements are supported", 0},
+		{"object column", sqlmock.NewRowsWithColumnDefinition(
+			sqlmock.NewColumn("N").OfType("NUMBER", 0),
+			sqlmock.NewColumn("O").OfType("OBJECT", nil),
+		).AddRow(1, nil).RowError(0, errors.New("unexpected fetch")), nil, `unsupported Oracle result column "O" of type OBJECT`, 0},
+		{"empty cursor column", sqlmock.NewRowsWithColumnDefinition(
+			sqlmock.NewColumn("C").OfType("SYS_REFCURSOR", nil),
+		), nil, `unsupported Oracle result column "C" of type SYS_REFCURSOR`, 0},
 		{"query error", nil, errors.New("ORA-00942: table or view does not exist"), "ORA-00942", 0},
 		{"partial fetch error", sqlmock.NewRows([]string{"N"}).AddRow(1).AddRow(2).RowError(1, errors.New("fetch failed")), nil, "fetch failed", 0},
 	} {

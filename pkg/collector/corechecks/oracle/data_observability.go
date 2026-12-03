@@ -321,7 +321,12 @@ func (c *Check) executeDataObservabilityQuery(ctx context.Context, query config.
 		}
 	}
 	var options []any
+	var driverConn godror.Conn
 	if c.dataObservabilityDB.DriverName() == common.Godror {
+		driverConn, err = godror.DriverConn(queryCtx, c.dataObservabilityConn)
+		if err != nil {
+			return result, err
+		}
 		// String fetching makes NULL and empty CLOBs indistinguishable.
 		options = append(options, godror.LobAsReader())
 	}
@@ -341,6 +346,18 @@ func (c *Check) executeDataObservabilityQuery(ctx context.Context, query config.
 	if err != nil {
 		return result, err
 	}
+	// godror creates owned handles for these columns in Next, even if a later column fails.
+	for _, column := range result.columnTypes {
+		switch typ := column.DatabaseTypeName(); typ {
+		case "OBJECT", "SYS_REFCURSOR":
+			return result, fmt.Errorf("unsupported Oracle result column %q of type %s", column.Name(), typ)
+		}
+	}
+	if driverConn != nil {
+		// godror stops watching for cancellation after the statement executes.
+		stop := watchDataObservabilityFetch(queryCtx, driverConn.Break)
+		defer stop()
+	}
 	for len(result.Rows) < dataObservabilityMaxResultRows && rows.Next() {
 		if err := queryCtx.Err(); err != nil {
 			return result, err
@@ -354,8 +371,8 @@ func (c *Check) executeDataObservabilityQuery(ctx context.Context, query config.
 				// Hold the driver connection so cancellation cannot close the rows
 				// and free their LOB locator while OCI is reading it.
 				var readErr error
-				err = godror.Raw(queryCtx, c.dataObservabilityConn, func(conn godror.Conn) error {
-					values[i], readErr = readDataObservabilityLob(queryCtx, lob, conn.Break)
+				err = godror.Raw(queryCtx, c.dataObservabilityConn, func(godror.Conn) error {
+					values[i], readErr = readDataObservabilityLob(queryCtx, lob)
 					return nil
 				})
 				err = errors.Join(err, readErr)
@@ -381,20 +398,23 @@ func (r dataObservabilityLobReader) Read(p []byte) (int, error) {
 	return r.Reader.Read(p)
 }
 
-func readDataObservabilityLob(ctx context.Context, lob *godror.Lob, interrupt func() error) (any, error) {
-	if lob == nil || lob.Reader == nil {
-		return nil, nil
-	}
+func watchDataObservabilityFetch(ctx context.Context, interrupt func() error) func() {
 	done := make(chan struct{})
 	stop := context.AfterFunc(ctx, func() {
 		defer close(done)
 		_ = interrupt()
 	})
-	defer func() {
+	return func() {
 		if !stop() {
 			<-done
 		}
-	}()
+	}
+}
+
+func readDataObservabilityLob(ctx context.Context, lob *godror.Lob) (any, error) {
+	if lob == nil || lob.Reader == nil {
+		return nil, nil
+	}
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
