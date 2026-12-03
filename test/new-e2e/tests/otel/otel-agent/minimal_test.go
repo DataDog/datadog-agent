@@ -8,6 +8,10 @@ package otelagent
 
 import (
 	_ "embed"
+	"fmt"
+	"maps"
+	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -55,9 +59,7 @@ agents:
   containers:
     otelAgent:
       env:
-        - name: DD_APM_FEATURES
-          value: 'disable_operation_and_resource_name_logic_v2'
-`
+` + helmEnv(minimalFlareEnvironment.Kept) + helmEnv(minimalFlareEnvironment.Dropped)
 	t.Parallel()
 	e2e.Run(t, &minimalTestSuite{},
 		e2e.WithProvisioner(provkindvm.Provisioner(
@@ -72,6 +74,36 @@ agents:
 			),
 		)),
 	)
+}
+
+// minimalFlareEnvironment are environment variables of the otel-agent container that the OTel part of the core Agent
+// flare must keep or leave out. The values of Dropped are recognized by no scrubber, so only the filter of the
+// environment keeps them out of the flare.
+var minimalFlareEnvironment = utils.FlareEnvironmentCheck{
+	Kept: map[string]string{
+		// Bound to a setting of the Datadog configuration
+		"DD_APM_FEATURES": "disable_operation_and_resource_name_logic_v2",
+		// Not bound to a setting, but kept by name
+		"GOTRACEBACK": "all",
+	},
+	Dropped: map[string]string{
+		// Unknown names, which could hold anything
+		"E2E_FLARE_SESSION_COOKIE": "e2e-cookie-4b9d2f7a",
+		"E2E_FLARE_DB_PASSWORD":    "e2e-password-8c1e6a3d",
+		"E2E_FLARE_UNKNOWN":        "e2e-unknown-7a3c1d9b",
+		// Credential by its name
+		"E2E_FLARE_ACCESS_KEY": "e2e-access-key-2f5b9c0e",
+	},
+}
+
+// helmEnv renders vars as the env list of a container in Helm values, sorted so that the values don't change
+// between runs.
+func helmEnv(vars map[string]string) string {
+	var b strings.Builder
+	for _, name := range slices.Sorted(maps.Keys(vars)) {
+		fmt.Fprintf(&b, "        - name: %s\n          value: '%s'\n", name, vars[name])
+	}
+	return b.String()
 }
 
 var minimalParams = utils.IAParams{
@@ -114,6 +146,10 @@ func (s *minimalTestSuite) TestOTelAgentInstalled() {
 
 func (s *minimalTestSuite) TestOTelFlareExtensionResponse() {
 	utils.TestOTelFlareExtensionResponse(s, minimalProvidedConfig, minimalFullConfig, sources)
+}
+
+func (s *minimalTestSuite) TestOTelFlareEnvironment() {
+	utils.TestOTelFlareEnvironment(s, minimalFlareEnvironment)
 }
 
 func (s *minimalTestSuite) TestOTelFlareFiles() {

@@ -33,7 +33,7 @@ The provided collector configs can be found in `otel/otel-flare/customer.cfg` an
 
 ### Environment variables
 
-The flare will collect all environment variables, and these can be found in `otel/otel-flare/environment.json`.
+The flare collects the environment variables that are safe to share, and these can be found in `otel/otel-flare/environment.json`: the ones bound to a setting of the Datadog configuration, except sensitive ones, and a few others that change how the collector runs, such as proxy and Go runtime settings. Other variables are left out, since they could hold secrets. See `FilterEnvironment` in `pkg/flare/common/environment.go`.
 
 ### Extension data
 

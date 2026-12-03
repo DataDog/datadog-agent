@@ -54,6 +54,7 @@ import (
 	extensiontypes "github.com/DataDog/datadog-agent/comp/otelcol/ddflareextension/types"
 	pkgconfigmodel "github.com/DataDog/datadog-agent/pkg/config/model"
 	pkgconfigsetup "github.com/DataDog/datadog-agent/pkg/config/setup"
+	flarecommon "github.com/DataDog/datadog-agent/pkg/flare/common"
 	"github.com/DataDog/datadog-agent/pkg/util/fxutil"
 	"github.com/DataDog/datadog-agent/pkg/util/input"
 	"github.com/DataDog/datadog-agent/pkg/util/option"
@@ -262,7 +263,7 @@ func createOTelFlare(params *subcommands.GlobalParams, cfg pkgconfigmodel.Reader
 	if err != nil {
 		return "", fmt.Errorf("failed to collect OTel data: %w", err)
 	}
-	data.Environment = filterEnvironment(data.Environment, cfg)
+	data.Environment = flarecommon.FilterEnvironment(data.Environment, cfg)
 	// Scrub the data before serializing it: once embedded in JSON, secrets are out of reach of the
 	// text scrubber applied to every file of the archive.
 	data, err = scrubResponse(data)

@@ -11,20 +11,25 @@ package pipelineimpl
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strconv"
 	"sync"
 	"testing"
 	"text/template"
 
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"github.com/DataDog/datadog-agent/comp/core/config"
 	"github.com/DataDog/datadog-agent/comp/core/flare/helpers"
 	ipcmock "github.com/DataDog/datadog-agent/comp/core/ipc/mock"
 	compdef "github.com/DataDog/datadog-agent/comp/def"
+	extensiontypes "github.com/DataDog/datadog-agent/comp/otelcol/ddflareextension/types"
 	pkgconfigmodel "github.com/DataDog/datadog-agent/pkg/config/model"
 )
 
@@ -71,9 +76,15 @@ var overrideConfig = map[string]string{
 var cmdline = "./otel-agent a b c"
 
 var environment = map[string]string{
-	"DD_KEY7": "value7",
-	"DD_KEY8": "value8",
-	"DD_KEY9": "value9",
+	"DD_SITE":        "datadoghq.eu",
+	"DD_API_KEY":     "value7",
+	"SESSION_COOKIE": "value8",
+	"MY_DB_PASSWORD": "value9",
+}
+
+// expectedEnvironment is environment once filtered: only the variables safe to put in a flare are kept
+var expectedEnvironment = map[string]string{
+	"DD_SITE": "datadoghq.eu",
 }
 
 func TestOTelExtFlareBuilder(t *testing.T) {
@@ -154,6 +165,54 @@ func TestOTelExtFlareBuilder(t *testing.T) {
 
 	f.AssertFileContent(strconv.Quote(toJSON(customerConfig)), "otel/otel-flare/customer.cfg")
 	f.AssertFileContent(strconv.Quote(toJSON(overrideConfig)), "otel/otel-flare/runtime_override.cfg")
-	f.AssertFileContent(toJSON(environment), "otel/otel-flare/environment.json")
+	f.AssertFileContent(toJSON(expectedEnvironment), "otel/otel-flare/environment.json")
+	rawResponse, err := os.ReadFile(filepath.Join(f.Root, "otel", "otel-response.json"))
+	require.NoError(t, err)
+	for _, secret := range []string{"value7", "value8", "value9"} {
+		assert.NotContains(t, string(rawResponse), secret)
+	}
 	f.AssertFileContent(cmdline, "otel/otel-flare/command.txt")
+}
+
+// TestOTelExtFlareResponseKeepsFieldsAfterAScrubbedLine checks that otel-response.json, written from the filtered
+// response, keeps the format of the ddflare extension: the scrubber masks some keys up to the end of the line, so
+// on a single line it would mask every field after the first match. The masked line itself still breaks the JSON,
+// as it does with the response of the extension.
+func TestOTelExtFlareResponseKeepsFieldsAfterAScrubbedLine(t *testing.T) {
+	collectorConfig := "receivers:\n  postgresql:\n    password: hunter2\n"
+	response := extensiontypes.Response{
+		BuildInfoResponse: extensiontypes.BuildInfoResponse{AgentCommand: "otel-agent"},
+		ConfigResponse: extensiontypes.ConfigResponse{
+			CustomerConfig: collectorConfig,
+			RuntimeConfig:  collectorConfig,
+		},
+		Environment: environment,
+	}
+	// Same format as the ddflare extension
+	responseBytes, err := json.MarshalIndent(response, "", "  ")
+	require.NoError(t, err)
+	overrideConfigResponse = string(responseBytes)
+	defer func() { overrideConfigResponse = "" }()
+
+	cfg := config.NewMock(t)
+	cfg.Set("otelcollector.enabled", true, pkgconfigmodel.SourceAgentRuntime)
+	cfg.Set("otelcollector.extension_url", "https://localhost:7777", pkgconfigmodel.SourceAgentRuntime)
+	provs, _ := NewComponent(Requires{
+		Lc:     compdef.NewTestLifecycle(t),
+		Config: cfg,
+		Client: ipcmock.New(t).GetClient(),
+	})
+	col := provs.Comp.(*collectorImpl)
+
+	f := helpers.NewFlareBuilderMock(t, false)
+	require.NoError(t, col.fillFlare(context.Background(), f))
+
+	content, err := os.ReadFile(filepath.Join(f.Root, "otel", "otel-response.json"))
+	require.NoError(t, err)
+	assert.NotContains(t, string(content), "hunter2")
+	// The environment comes after the configurations, and only the filtered one is there
+	assert.Contains(t, string(content), `"DD_SITE": "datadoghq.eu"`)
+	for _, secret := range []string{"value7", "value8", "value9"} {
+		assert.NotContains(t, string(content), secret)
+	}
 }
