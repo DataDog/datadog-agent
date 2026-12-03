@@ -45,8 +45,10 @@ Report "patch is incorrect" when the PR:
    config setting, CLI output, API response) with no test asserting it in any
    category.
 3. Changes something only the E2E category catches, with no E2E test covering
-   it and neither the `qa/rc-required` label nor a QA plan in the PR description
-   that exercises the installed Agent.
+   it and no local validation or QA plan in the PR description that exercises
+   the installed Agent (see the `qa/done` / `qa/rc-required` definitions in
+   `doc/guidelines/contributing.md`: `qa/rc-required` marks exactly the case
+   where such validation could not be done locally).
 4. Adds an E2E test as the only coverage of an assertion that a unit or
    integration test could catch. A binary-test candidate is not such an
    assertion while binary tests have no harness. When a PR creates a new E2E
@@ -70,7 +72,12 @@ not on PR branches. Be extra careful reviewing:
 - Agent startup/shutdown sequences
 - Cross-component communication (e.g. system-probe ↔ agent)
 
-These changes are likely to need the `qa/rc-required` label.
+These changes need the `qa/rc-required` label only when the PR did not
+validate the changed behavior locally; when the author did (the `qa/done`
+label), don't ask for `qa/rc-required` — the two are mutually exclusive.
+What the branch-conditional CI gap changes for the review is the evidence
+bar: for these changes, look for local validation or a QA plan in the PR
+description, and flag their absence rather than assuming PR-green is enough.
 
 ### Multi-platform divergence
 The agent ships on Linux, Windows, and macOS. Platform-specific code paths (via
