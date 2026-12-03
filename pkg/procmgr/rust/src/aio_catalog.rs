@@ -863,8 +863,26 @@ fn procmgr_all_in_one_entrypoint_runs_cont_init_then_dd_procmgrd() {
         &expected_tail[..],
         "the script must end with set +e, execfail, exec, status, exit"
     );
+    assert!(
+        script.contains(r#"cp -RH -- "$service_dir" "$stage""#),
+        "a custom service runs from a staged copy of its directory that keeps inner links"
+    );
+    assert!(
+        script.contains(r#"cp -L -- "$service_dir/run" "$stage/run""#),
+        "run is a real copy, so its chmod never follows a link into the source"
+    );
     assert!(script.contains(r#"[[ -L "$1" ]] || chmod -R u+rwX -- "$1" 2>/dev/null || true"#));
     assert!(script.contains("DD_PM_CONFIG_DIR=/opt/datadog-agent/processes.d/aio"));
+    assert!(
+        script.contains(
+            "shipped_s6_services=\" agent data-plane otel privateactionrunner process security sysprobe trace \""
+        ),
+        "custom /etc/services.d directories are started, and these shipped ones are already in the catalog"
+    );
+    assert!(
+        script.contains("restart: always") && script.contains("restart_sec: 1"),
+        "a custom service restarts one second after it exits, so a failing run cannot spin"
+    );
     assert!(script.contains(
         r#"DD_PM_SOCKET_PATH="${DD_PM_SOCKET_PATH:-/opt/datadog-agent/run/dd-procmgrd.sock}""#
     ));
@@ -906,6 +924,119 @@ fn split_entrypoint_leaves_the_ipc_cert_path_to_dd_procmgrd() {
     );
     assert!(script.contains(r#"export DD_PM_CONFIG_DIR="${processes_dir}""#));
     assert!(script.contains(r#"exec "${procmgrd}""#));
+}
+
+#[test]
+fn procmgr_all_in_one_custom_services_keep_the_config_dir_placeholder() {
+    let script = ENTRYPOINT_PROCMGR_ALL_IN_ONE;
+    // The heredoc is unquoted, so the backslash keeps the placeholder literal in the file.
+    assert!(
+        script.contains(r"command: '\${DD_PM_CONFIG_DIR}/services/$service_name/run'"),
+        "the generated command must keep the escaped placeholder"
+    );
+    assert!(
+        script.contains(r"working_dir: '\${DD_PM_CONFIG_DIR}/services/$service_name'"),
+        "the generated working_dir must keep the escaped placeholder"
+    );
+    assert!(
+        !script.contains("command_path") && !script.contains("workdir_path"),
+        "the staging path must not be written into the generated YAML"
+    );
+    // A quoted heredoc would keep the backslash and leave $service_name unexpanded.
+    assert!(
+        script.contains(r#"cat >"$processes_dir/$service_name.yaml" <<EOF"#),
+        "the custom-service heredoc must stay unquoted"
+    );
+    assert!(
+        script.contains(
+            r#"for catalog_yaml in /opt/datadog-agent/processes.d/aio/*.yaml /opt/datadog-agent/processes.d/aio/*.yml; do"#
+        ),
+        "staging must copy both catalog extensions"
+    );
+    assert!(
+        script.contains(r#"[[ -e "$catalog_yaml" ]] || continue"#),
+        "an unmatched *.yml glob must not abort startup"
+    );
+    assert!(
+        script.contains(
+            r#"[[ -e "$processes_dir/$service_name.yaml" || -e "$processes_dir/$service_name.yml" ]]"#
+        ),
+        "a custom service must not replace a .yml catalog process of the same name"
+    );
+    // A relative TMPDIR gives a relative path, so resolve it physically right after mktemp. The
+    // raw path is registered for cleanup first, so a signal during the resolve cannot leak it,
+    // and the absolute one replaces it afterwards, since the daemon only accepts absolute paths.
+    // The cont-init loop has the same lines earlier, so search from this loop's mktemp on.
+    let mktemp = script
+        .find(r#"mktemp -d -- "$parent/procmgr-processes.d.XXXXXX""#)
+        .expect("missing the custom-service mktemp");
+    let after = &script[mktemp..];
+    let at = |needle: &str, from: usize| {
+        from + after[from..]
+            .find(needle)
+            .unwrap_or_else(|| panic!("missing `{needle}` in the custom-service loop"))
+    };
+    let first_track = at("cleanup_dir=$candidate", 0);
+    let resolve = at(
+        r#"if ! candidate_abs=$(CDPATH='' cd -P -- "$candidate" 2>/dev/null && pwd -P); then"#,
+        first_track,
+    );
+    let adopt = at("candidate=$candidate_abs", resolve);
+    let second_track = at("cleanup_dir=$candidate", adopt);
+    assert!(
+        first_track < resolve && resolve < adopt && adopt < second_track,
+        "register the raw path, resolve it, then register the absolute path"
+    );
+    assert!(
+        after[resolve..adopt].contains("cleanup_dir=\"\""),
+        "a failed resolve must clear cleanup_dir after removing the directory"
+    );
+    // Set S6_KEEP_ENV on the service only. An export before dd-procmgrd affects every process.
+    assert!(
+        script.contains("stderr: inherit\nenv:\n  S6_KEEP_ENV: \"1\"\nEOF\n"),
+        "the generated custom-service YAML must set S6_KEEP_ENV to the string \"1\""
+    );
+    assert!(
+        !script.contains("export S6_KEEP_ENV"),
+        "S6_KEEP_ENV must stay out of the supervisor environment"
+    );
+}
+
+#[test]
+fn procmgr_all_in_one_custom_service_dir_is_unique_per_launch() {
+    let script = ENTRYPOINT_PROCMGR_ALL_IN_ONE;
+    // The directory stays in use until the daemon exits, since restarts and reloads read it.
+    // A fixed name on a shared /var/run/s6 would let a second container wipe the first one's.
+    assert!(
+        !script.contains("/var/run/s6/procmgr-processes.d"),
+        "the custom-service directory must not have a fixed name on the /var/run/s6 volume"
+    );
+    assert!(
+        !script.contains("processes_primary"),
+        "no fixed primary directory: every candidate comes from mktemp"
+    );
+    // The cont-init loop has the same header, so look at the custom-service section only.
+    let header = r#"for parent in "${TMPDIR:-/tmp}" /var/run/s6 /opt/datadog-agent/run; do"#;
+    assert_eq!(
+        script.matches(header).count(),
+        2,
+        "cont-init and custom services both try ${{TMPDIR:-/tmp}} first, and --read-only falls back to /var/run/s6"
+    );
+    let custom = &script[script
+        .find("    processes_dir=\n")
+        .expect("the custom-service section")..];
+    assert!(
+        custom.contains(header),
+        "the custom-service directory tries ${{TMPDIR:-/tmp}} first, so a SIGKILL leaves no leftover on a shared volume"
+    );
+    assert!(
+        custom.contains(r#"if chmod 0755 -- "$candidate" && stage_for_configs "$candidate"; then"#),
+        "mktemp makes the directory 0700, and a service that drops privileges must still search it"
+    );
+    assert!(
+        custom.contains(r#"mkdir -m 0755 "$processes_dir/services""#),
+        "the services directory must stay searchable under a restrictive umask"
+    );
 }
 
 #[test]

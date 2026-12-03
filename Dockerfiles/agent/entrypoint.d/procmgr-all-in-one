@@ -182,34 +182,45 @@ disable_auto_start() {
         return 1
     fi
 }
-# The staged catalog only holds YAML, so a writable directory is enough. It need not allow exec.
-stage_writable() {
-    local probe="$1/.procmgr-write-probe"
-    printf '' >"$probe" && rm -f "$probe"
+# Custom services run the scripts copied into the staged directory, so it must allow exec.
+# Shipped down markers only write YAML there, so a writable directory is enough for them.
+stage_for_configs() {
+    [[ ${#custom_services[@]} -eq 0 ]] || stage_executes "$1"
 }
 
+custom_services=()
 shipped_down=()
 if [[ -d /etc/services.d ]]; then
     for service_dir in /etc/services.d/*; do
         [[ -d "$service_dir" ]] || continue
         service_name=${service_dir##*/}
-        [[ "$shipped_s6_services" == *" $service_name "* && -e "$service_dir/down" ]] || continue
-        if [[ "$service_name" == agent ]]; then
-            echo "ignoring /etc/services.d/agent/down: the core Agent always starts" >&2
-        else
-            shipped_down+=("$service_name")
+        if [[ "$shipped_s6_services" == *" $service_name "* ]]; then
+            if [[ -e "$service_dir/down" ]]; then
+                if [[ "$service_name" == agent ]]; then
+                    echo "ignoring /etc/services.d/agent/down: the core Agent always starts" >&2
+                else
+                    shipped_down+=("$service_name")
+                fi
+            fi
+            continue
         fi
+        [[ -f "$service_dir/run" ]] || continue
+        if [[ ! "$service_name" =~ ^[A-Za-z0-9][A-Za-z0-9_.-]*$ ]]; then
+            echo "skipping /etc/services.d/$service_name: the name cannot be a process name" >&2
+            continue
+        fi
+        custom_services+=("$service_name")
     done
 fi
 
 export DD_PM_CONFIG_DIR=/opt/datadog-agent/processes.d/aio
-if [[ ${#shipped_down[@]} -gt 0 ]]; then
+if [[ ${#custom_services[@]} -gt 0 || ${#shipped_down[@]} -gt 0 ]]; then
     processes_dir=
     # dd-procmgrd reads this directory until it exits, since a restart or reload re-reads the
     # catalog. Every launch therefore gets its own mktemp directory, so containers sharing a
     # /var/run/s6 volume cannot remove each other's. The daemon removes it on a graceful stop
     # through cleanup_dir. After a SIGKILL it stays on the volume.
-    for parent in /var/run/s6 "${TMPDIR:-/tmp}" /opt/datadog-agent/run; do
+    for parent in "${TMPDIR:-/tmp}" /var/run/s6 /opt/datadog-agent/run; do
         if ! candidate=$(mktemp -d -- "$parent/procmgr-processes.d.XXXXXX" 2>/dev/null); then
             continue
         fi
@@ -223,8 +234,8 @@ if [[ ${#shipped_down[@]} -gt 0 ]]; then
         fi
         candidate=$candidate_abs
         cleanup_dir=$candidate
-        # mktemp creates the directory 0700. The daemon runs as a user that must search it.
-        if chmod 0755 -- "$candidate" && stage_writable "$candidate"; then
+        # mktemp creates the directory 0700. A service that drops privileges needs to search it.
+        if chmod 0755 -- "$candidate" && stage_for_configs "$candidate"; then
             processes_dir=$candidate
             break
         fi
@@ -232,7 +243,7 @@ if [[ ${#shipped_down[@]} -gt 0 ]]; then
         cleanup_dir=""
     done
     if [[ -z "$processes_dir" ]]; then
-        echo "cannot stage /etc/services.d overrides: no writable directory in /var/run/s6, ${TMPDIR:-/tmp}, or /opt/datadog-agent/run" >&2
+        echo "cannot stage /etc/services.d overrides: no writable directory in ${TMPDIR:-/tmp}, /var/run/s6, or /opt/datadog-agent/run" >&2
         exit 1
     fi
     # load_configs reads .yaml and .yml. An unmatched *.yml is the literal pattern, and cp
@@ -256,6 +267,49 @@ if [[ ${#shipped_down[@]} -gt 0 ]]; then
             fi
             printf '===== /etc/services.d/%s/down: %s %s =====\n' "$shipped" "$catalog_file" "$outcome"
         done
+    done
+    mkdir -m 0755 "$processes_dir/services"
+    for service_name in "${custom_services[@]}"; do
+        service_dir=/etc/services.d/$service_name
+        if [[ -e "$processes_dir/$service_name.yaml" || -e "$processes_dir/$service_name.yml" ]]; then
+            echo "skipping /etc/services.d/$service_name: $service_name is already a catalog process" >&2
+            continue
+        fi
+        stage="$processes_dir/services/$service_name"
+        # Links inside the service are kept as links, so one pointing at a large or stalled tree
+        # is not copied. -H still follows a service directory that is itself a link. A read-only
+        # source can be mode 0555, and chmod -R skips links, so it never reaches the source. run
+        # alone is then copied through its link, so the chmod 0755 below does not either.
+        if ! cp -RH -- "$service_dir" "$stage" || ! chmod -R u+rwX "$stage" \
+            || ! rm -f "$stage/run" || ! cp -L -- "$service_dir/run" "$stage/run"; then
+            echo "skipping /etc/services.d/$service_name: copy failed" >&2
+            remove_tree "$stage" 2>/dev/null || true
+            continue
+        fi
+        chmod 0755 "$stage/run"
+        auto_start=true
+        if [[ -e "$service_dir/down" ]]; then
+            auto_start=false
+        fi
+        if [[ -f "$service_dir/finish" ]]; then
+            echo "/etc/services.d/$service_name/finish is not run. ENTRYPOINT=s6-all-in-one runs it." >&2
+        fi
+        printf '===== ADDING custom service /etc/services.d/%s =====\n' "$service_name"
+        # The escaped placeholders stay literal in the file. dd-procmgrd expands them at spawn.
+        cat >"$processes_dir/$service_name.yaml" <<EOF
+description: Custom service /etc/services.d/$service_name
+command: '\${DD_PM_CONFIG_DIR}/services/$service_name/run'
+working_dir: '\${DD_PM_CONFIG_DIR}/services/$service_name'
+auto_start: $auto_start
+restart: always
+restart_sec: 1
+restart_max_delay_sec: 1
+start_limit_interval_sec: 0
+stdout: inherit
+stderr: inherit
+env:
+  S6_KEEP_ENV: "1"
+EOF
     done
     export DD_PM_CONFIG_DIR=$processes_dir
 fi
