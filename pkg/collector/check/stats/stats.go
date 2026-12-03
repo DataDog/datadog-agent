@@ -8,6 +8,7 @@ package stats
 
 import (
 	"maps"
+	"strings"
 	"sync"
 	"time"
 
@@ -102,9 +103,32 @@ func executionTimeTagNames(tagCheckID bool) []string {
 
 func (cs *Stats) executionTimeTagValues(tagCheckID bool) []string {
 	if tagCheckID {
-		return []string{cs.CheckName, cs.CheckLoader, string(cs.CheckID)}
+		return []string{cs.CheckName, cs.CheckLoader, checkIDTagValue(cs.CheckID)}
 	}
 	return []string{cs.CheckName, cs.CheckLoader}
+}
+
+// shadowCheckIDSuffix mirrors the suffix check.ShadowID appends to a shadow check's source ID.
+// It's duplicated here because pkg/collector/check imports this package.
+const shadowCheckIDSuffix = ":shadow"
+
+// checkIDTagValue returns the opaque part of a check ID to use as the check_id tag. IDs built by
+// checkid.BuildID end with a digest of the instance configuration, but may also contain the
+// instance's configured name or namespace (check:name:digest), which must not be sent in
+// telemetry. Only the digest is kept, plus the shadow suffix for shadow checks so they don't
+// share a series with each other. IDs without a digest are a constant check name, which is
+// returned as is.
+func checkIDTagValue(id checkid.ID) string {
+	s := string(id)
+	shadow := strings.HasSuffix(s, shadowCheckIDSuffix)
+	s = strings.TrimSuffix(s, shadowCheckIDSuffix)
+	if i := strings.LastIndexByte(s, ':'); i >= 0 {
+		s = s[i+1:]
+	}
+	if shadow {
+		s += shadowCheckIDSuffix
+	}
+	return s
 }
 
 // SenderStats contains statistics showing the count of various types of telemetry sent by a check sender

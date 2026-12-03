@@ -3786,18 +3786,18 @@ func collectChecksExecutionTime(t *testing.T, tel telemetry.Component) map[strin
 	return collected
 }
 
-// With telemetry.checks_instance_id enabled, the checks execution time gauges carry check_id
-// (pkg/collector/check/stats). The shipped checks profile must preserve it so instances of the
+// With telemetry.checks_instance_id enabled, the checks execution time gauges carry check_id, the
+// opaque digest of the check instance's configuration (pkg/collector/check/stats). The shipped checks profile must preserve it so instances of the
 // same check are reported separately instead of having their gauges summed.
 func TestShippedChecksProfilePreservesCheckID(t *testing.T) {
 	tel := makeTelMock(t)
 	labels := []string{"check_name", "check_loader", "check_id"}
 	execTime := tel.NewGauge("checks", "execution_time", labels, "")
 	firstExecTime := tel.NewGauge("checks", "first_execution_time", labels, "")
-	execTime.Set(100, "kubernetes_state_core", "core", "kubernetes_state_core:aaaa")
-	execTime.Set(200, "kubernetes_state_core", "core", "kubernetes_state_core:bbbb")
-	firstExecTime.Set(300, "kubernetes_state_core", "core", "kubernetes_state_core:aaaa")
-	firstExecTime.Set(400, "kubernetes_state_core", "core", "kubernetes_state_core:bbbb")
+	execTime.Set(100, "kubernetes_state_core", "core", "9103e3e11e2837aa")
+	execTime.Set(200, "kubernetes_state_core", "core", "20c3d42f7b231654")
+	firstExecTime.Set(300, "kubernetes_state_core", "core", "9103e3e11e2837aa")
+	firstExecTime.Set(400, "kubernetes_state_core", "core", "20c3d42f7b231654")
 
 	collected := collectChecksExecutionTime(t, tel)
 
@@ -3808,12 +3808,12 @@ func TestShippedChecksProfilePreservesCheckID(t *testing.T) {
 		}
 	}
 	assert.ElementsMatch(t, []checksExecutionTimeSeries{
-		instance("kubernetes_state_core:aaaa", 100),
-		instance("kubernetes_state_core:bbbb", 200),
+		instance("9103e3e11e2837aa", 100),
+		instance("20c3d42f7b231654", 200),
 	}, collected["checks.execution_time"])
 	assert.ElementsMatch(t, []checksExecutionTimeSeries{
-		instance("kubernetes_state_core:aaaa", 300),
-		instance("kubernetes_state_core:bbbb", 400),
+		instance("9103e3e11e2837aa", 300),
+		instance("20c3d42f7b231654", 400),
 	}, collected["checks.first_execution_time"])
 }
 
