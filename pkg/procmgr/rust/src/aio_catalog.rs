@@ -12,8 +12,6 @@ use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-const PATH_ENV: &str = "/opt/datadog-agent/bin/agent:/opt/datadog-agent/embedded/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin";
-
 const AGENT_BIN: &str = "/opt/datadog-agent/bin/agent/agent";
 const TRACE_LOADER: &str = "/opt/datadog-agent/embedded/bin/trace-loader";
 const TRACE_AGENT: &str = "/opt/datadog-agent/embedded/bin/trace-agent";
@@ -132,7 +130,6 @@ fn load_shipped_catalog() -> HashMap<String, ProcessConfig> {
 fn assert_shared_stdio(config: &ProcessConfig) {
     assert_eq!(config.stdout, "inherit");
     assert_eq!(config.stderr, "inherit");
-    assert_eq!(config.env.get("PATH").map(String::as_str), Some(PATH_ENV));
     assert!(config.after.is_empty(), "after: {:?}", config.after);
     assert!(config.before.is_empty(), "before: {:?}", config.before);
     assert_eq!(config.stop_timeout, None);
@@ -567,6 +564,13 @@ fn aio_directory_keeps_par_beside_the_new_catalog() {
 
     let catalog = load_configs(aio_dir.path()).expect("aio directory parses");
     assert!(catalog.invalid.is_empty());
+    for process in &catalog.processes {
+        assert!(
+            !process.config.env.contains_key("PATH"),
+            "{} inherits the container PATH",
+            process.name
+        );
+    }
     let mut names: Vec<_> = catalog
         .processes
         .iter()
@@ -630,8 +634,7 @@ fn aio_directory_keeps_par_beside_the_new_catalog() {
 fn procmgr_all_in_one_entrypoint_runs_cont_init_then_dd_procmgrd() {
     let script = ENTRYPOINT_PROCMGR_ALL_IN_ONE;
     assert!(script.contains("set -euo pipefail"));
-    // s6 runs every regular file by its shebang. The entrypoint stages executable
-    // copies because shipped and customer scripts are mode 0644.
+    // The entrypoint stages executable copies, since shipped scripts are mode 0644.
     assert!(
         !script.contains("/etc/cont-init.d/*.sh"),
         "a .sh-only glob skips customer scripts that have another suffix"
@@ -665,12 +668,9 @@ fn procmgr_all_in_one_entrypoint_runs_cont_init_then_dd_procmgrd() {
         [mapfile_line],
         "LC_ALL is only the sort prefix, so dd-procmgrd does not inherit it"
     );
-    // The loops are compared as one contiguous slice, so the generic fi and done lines
-    // stay attached to the bodies they close.
-    let staging_cleanup =
-        r#"if [[ "$copy_dir" != "$primary" ]]; then rm -rf "$copy_dir"; trap - EXIT TERM INT; fi"#;
-    // Unique lines only: pos() returns the first match, so a repeated `fi` would not
-    // prove order.
+    // Compare each loop as one contiguous slice, so generic `fi` and `done` lines stay attached.
+    let staging_cleanup = [r#"remove_tree "$copy_dir""#, r#"cleanup_dir="""#];
+    // Use unique lines only: pos() returns the first match.
     let steps = [
         "stage_executes() {",
         r#"local probe="$1/.procmgr-exec-probe" status=1"#,
@@ -678,22 +678,15 @@ fn procmgr_all_in_one_entrypoint_runs_cont_init_then_dd_procmgrd() {
         "status=0",
         r#"rm -f "$probe""#,
         r#"return "$status""#,
+        "cont_init_pid=",
+        "launching=",
+        "stop_requested=",
+        "cleanup_dir=",
+        "on_term() {",
+        "trap on_term TERM INT",
+        r#"trap 'if [[ -n "$cleanup_dir" ]]; then remove_tree "$cleanup_dir" 2>/dev/null || true; fi' EXIT"#,
         "copy_dir=",
-        "primary=/var/run/s6/procmgr-cont-init.d",
-        r#"if rm -rf "$primary" 2>/dev/null && mkdir "$primary" 2>/dev/null && stage_executes "$primary"; then"#,
-        "copy_dir=$primary",
-        r#"rm -rf "$primary" 2>/dev/null || true"#,
-        r#"for parent in "${TMPDIR:-/tmp}" /opt/datadog-agent/run; do"#,
-        r#"if ! candidate=$(mktemp -d "$parent/procmgr-cont-init.d.XXXXXX" 2>/dev/null); then"#,
-        "continue",
-        "copy_dir=$candidate",
-        r#"trap 'rm -rf "$copy_dir"' EXIT"#,
-        r#"trap 'rm -rf "$copy_dir"; exit 143' TERM INT"#,
-        r#"if stage_executes "$candidate"; then"#,
-        "break",
-        r#"rm -rf "$candidate""#,
-        "trap - EXIT TERM INT",
-        r#"copy_dir="""#,
+        r#"for parent in /var/run/s6 "${TMPDIR:-/tmp}" /opt/datadog-agent/run; do"#,
         r#"echo "cannot stage /etc/cont-init.d: no writable executable directory in /var/run/s6, ${TMPDIR:-/tmp}, or /opt/datadog-agent/run" >&2"#,
         "exit 1",
         r#"printf '===== STAGING cont-init in %s =====\n' "$copy_dir""#,
@@ -710,6 +703,66 @@ fn procmgr_all_in_one_entrypoint_runs_cont_init_then_dd_procmgrd() {
             steps[index + 1]
         );
     }
+    // The staging loop is one slice too, since `continue`, `fi` and `cleanup_dir=` repeat in it.
+    let staging_loop = [
+        r#"for parent in /var/run/s6 "${TMPDIR:-/tmp}" /opt/datadog-agent/run; do"#,
+        r#"if ! candidate=$(mktemp -d -- "$parent/procmgr-cont-init.d.XXXXXX" 2>/dev/null); then"#,
+        "continue",
+        "fi",
+        "cleanup_dir=$candidate",
+        r#"if ! candidate_abs=$(CDPATH='' cd -P -- "$candidate" 2>/dev/null && pwd -P); then"#,
+        r#"remove_tree "$candidate" 2>/dev/null || true"#,
+        r#"cleanup_dir="""#,
+        "continue",
+        "fi",
+        "candidate=$candidate_abs",
+        "cleanup_dir=$candidate",
+        "copy_dir=$candidate",
+        r#"if chmod 0755 -- "$candidate" && stage_executes "$candidate"; then"#,
+        "break",
+        "fi",
+        r#"remove_tree "$candidate""#,
+        r#"cleanup_dir="""#,
+        r#"copy_dir="""#,
+        "done",
+    ];
+    let staging_loop_at = pos(staging_loop[0]);
+    assert_eq!(
+        &code_lines[staging_loop_at..staging_loop_at + staging_loop.len()],
+        &staging_loop[..],
+        "cont-init gets its own directory per launch, resolved to an absolute path and registered for cleanup first"
+    );
+    // The handler is one slice, since its `fi` and `)` lines are not unique.
+    let on_term_block = [
+        "on_term() {",
+        r#"if [[ -n "$launching" ]]; then"#,
+        "stop_requested=1",
+        "return",
+        "fi",
+        r#"if [[ -n "$cont_init_pid" ]]; then"#,
+        r#"trap "" TERM INT"#,
+        r#"kill -TERM -"$cont_init_pid" 2>/dev/null || kill -TERM "$cont_init_pid" 2>/dev/null || true"#,
+        "(",
+        "sleep 5",
+        r#"kill -KILL -"$cont_init_pid" 2>/dev/null || kill -KILL "$cont_init_pid" 2>/dev/null || true"#,
+        r#") </dev/null >/dev/null 2>&1 &"#,
+        "watchdog=$!",
+        r#"wait "$cont_init_pid" 2>/dev/null || true"#,
+        r#"while kill -0 -"$cont_init_pid" 2>/dev/null; do"#,
+        "sleep 0.2",
+        "done",
+        r#"kill -KILL "$watchdog" 2>/dev/null || true"#,
+        r#"wait "$watchdog" 2>/dev/null || true"#,
+        "fi",
+        "exit 143",
+        "}",
+    ];
+    let on_term_at = pos(on_term_block[0]);
+    assert_eq!(
+        &code_lines[on_term_at..on_term_at + on_term_block.len()],
+        &on_term_block[..],
+        "the TERM handler is compared as one block, so its generic lines stay in place"
+    );
     let loops = [
         r#"for init in "${inits[@]}"; do"#,
         r#"if [[ -f "$init" ]]; then"#,
@@ -721,7 +774,15 @@ fn procmgr_all_in_one_entrypoint_runs_cont_init_then_dd_procmgrd() {
         "done",
         r#"for init in "${selected[@]}"; do"#,
         r#"printf '===== RUNNING %s =====\n' "$init""#,
-        r#""$copy_dir/${init##*/}""#,
+        "launching=1",
+        r#"S6_KEEP_ENV=1 setsid "$copy_dir/${init##*/}" <&0 &"#,
+        "cont_init_pid=$!",
+        "launching=",
+        r#"if [[ -n "$stop_requested" ]]; then"#,
+        "on_term",
+        "fi",
+        r#"wait "$cont_init_pid""#,
+        "cont_init_pid=",
         "done",
     ];
     let stage_at = pos(loops[0]);
@@ -736,8 +797,13 @@ fn procmgr_all_in_one_entrypoint_runs_cont_init_then_dd_procmgrd() {
         "the copy loop, including fi and done, must finish before the run loop"
     );
     assert_eq!(
-        code_lines[loops_end], staging_cleanup,
-        "remove the fallback copy dir right after the run loop, because exec skips the EXIT trap"
+        &code_lines[loops_end..loops_end + staging_cleanup.len()],
+        &staging_cleanup[..],
+        "remove the cont-init copy dir right after the run loop, because exec skips the EXIT trap"
+    );
+    assert!(
+        !script.contains("/var/run/s6/procmgr-cont-init.d") && !script.contains("primary="),
+        "the cont-init directory must not have a fixed name on the /var/run/s6 volume"
     );
     assert!(
         loops_end < pos("exec /opt/datadog-agent/embedded/bin/dd-procmgrd"),
@@ -751,10 +817,63 @@ fn procmgr_all_in_one_entrypoint_runs_cont_init_then_dd_procmgrd() {
         !script.contains("procmgr-cont-init.d.*"),
         "a glob would delete another container's live staging directory on a shared mount"
     );
+    assert!(
+        !script.contains("procmgr-processes.d.*"),
+        "a glob would delete another container's live custom-service directory on a shared mount"
+    );
+    // A failed exec must return so the EXIT trap can remove the staging directory.
+    let expected_tail = [
+        "set +e",
+        "shopt -s execfail",
+        "exec /opt/datadog-agent/embedded/bin/dd-procmgrd",
+        "status=$?",
+        r#"exit "$status""#,
+    ];
+    assert_eq!(
+        &code_lines[code_lines.len() - expected_tail.len()..],
+        &expected_tail[..],
+        "the script must end with set +e, execfail, exec, status, exit"
+    );
+    assert!(
+        script.contains(r#"cp -RH -- "$service_dir" "$stage""#),
+        "a custom service runs from a staged copy of its directory that keeps inner links"
+    );
+    assert!(
+        script.contains(r#"cp -L -- "$service_dir/run" "$stage/run""#),
+        "run is a real copy, so its chmod never follows a link into the source"
+    );
+    assert!(script.contains(r#"[[ -L "$1" ]] || chmod -R u+rwX -- "$1" 2>/dev/null || true"#));
     assert!(script.contains("DD_PM_CONFIG_DIR=/opt/datadog-agent/processes.d/aio"));
+    assert!(
+        script.contains(
+            "shipped_s6_services=\" agent data-plane otel privateactionrunner process security sysprobe trace \""
+        ),
+        "custom /etc/services.d directories are started, and these shipped ones are already in the catalog"
+    );
+    assert!(
+        script.contains("restart: always") && script.contains("restart_sec: 1"),
+        "a custom service restarts one second after it exits, so a failing run cannot spin"
+    );
     assert!(script.contains(
         r#"DD_PM_SOCKET_PATH="${DD_PM_SOCKET_PATH:-/opt/datadog-agent/run/dd-procmgrd.sock}""#
     ));
+    let cleanup_block = [
+        "unset DD_PM_CLEANUP_DIR",
+        "unset DD_PM_CLEANUP_TOKEN",
+        r#"if [[ -n "$cleanup_dir" ]]; then"#,
+        "token=$(cat /proc/sys/kernel/random/uuid)",
+        r#"(umask 077 && printf '%s\n' "$token" >"$cleanup_dir/.dd-procmgr-cleanup")"#,
+        r#"chmod 0600 "$cleanup_dir/.dd-procmgr-cleanup""#,
+        "export DD_PM_CLEANUP_DIR=$cleanup_dir",
+        "export DD_PM_CLEANUP_TOKEN=$token",
+        "fi",
+    ];
+    let cleanup_at = pos(cleanup_block[0]);
+    assert_eq!(
+        &code_lines[cleanup_at..cleanup_at + cleanup_block.len()],
+        &cleanup_block[..],
+        "unset both variables before the cleanup check, and export both only inside it"
+    );
     assert!(
         !script.contains("IPC_CERT_FILE_PATH"),
         "an exported DD_IPC_CERT_FILE_PATH would override ipc_cert_file_path in datadog.yaml, \
@@ -763,6 +882,119 @@ fn procmgr_all_in_one_entrypoint_runs_cont_init_then_dd_procmgrd() {
     assert!(
         !script.contains("DD_PM_INHERIT_ENV"),
         "the entrypoint must not set DD_PM_INHERIT_ENV"
+    );
+}
+
+#[test]
+fn procmgr_all_in_one_custom_services_keep_the_config_dir_placeholder() {
+    let script = ENTRYPOINT_PROCMGR_ALL_IN_ONE;
+    // The heredoc is unquoted, so the backslash keeps the placeholder literal in the file.
+    assert!(
+        script.contains(r"command: '\${DD_PM_CONFIG_DIR}/services/$service_name/run'"),
+        "the generated command must keep the escaped placeholder"
+    );
+    assert!(
+        script.contains(r"working_dir: '\${DD_PM_CONFIG_DIR}/services/$service_name'"),
+        "the generated working_dir must keep the escaped placeholder"
+    );
+    assert!(
+        !script.contains("command_path") && !script.contains("workdir_path"),
+        "the staging path must not be written into the generated YAML"
+    );
+    // A quoted heredoc would keep the backslash and leave $service_name unexpanded.
+    assert!(
+        script.contains(r#"cat >"$processes_dir/$service_name.yaml" <<EOF"#),
+        "the custom-service heredoc must stay unquoted"
+    );
+    assert!(
+        script.contains(
+            r#"for catalog_yaml in /opt/datadog-agent/processes.d/aio/*.yaml /opt/datadog-agent/processes.d/aio/*.yml; do"#
+        ),
+        "staging must copy both catalog extensions"
+    );
+    assert!(
+        script.contains(r#"[[ -e "$catalog_yaml" ]] || continue"#),
+        "an unmatched *.yml glob must not abort startup"
+    );
+    assert!(
+        script.contains(
+            r#"[[ -e "$processes_dir/$service_name.yaml" || -e "$processes_dir/$service_name.yml" ]]"#
+        ),
+        "a custom service must not replace a .yml catalog process of the same name"
+    );
+    // A relative TMPDIR gives a relative path, so resolve it physically right after mktemp. The
+    // raw path is registered for cleanup first, so a signal during the resolve cannot leak it,
+    // and the absolute one replaces it afterwards, since the daemon only accepts absolute paths.
+    // The cont-init loop has the same lines earlier, so search from this loop's mktemp on.
+    let mktemp = script
+        .find(r#"mktemp -d -- "$parent/procmgr-processes.d.XXXXXX""#)
+        .expect("missing the custom-service mktemp");
+    let after = &script[mktemp..];
+    let at = |needle: &str, from: usize| {
+        from + after[from..]
+            .find(needle)
+            .unwrap_or_else(|| panic!("missing `{needle}` in the custom-service loop"))
+    };
+    let first_track = at("cleanup_dir=$candidate", 0);
+    let resolve = at(
+        r#"if ! candidate_abs=$(CDPATH='' cd -P -- "$candidate" 2>/dev/null && pwd -P); then"#,
+        first_track,
+    );
+    let adopt = at("candidate=$candidate_abs", resolve);
+    let second_track = at("cleanup_dir=$candidate", adopt);
+    assert!(
+        first_track < resolve && resolve < adopt && adopt < second_track,
+        "register the raw path, resolve it, then register the absolute path"
+    );
+    assert!(
+        after[resolve..adopt].contains("cleanup_dir=\"\""),
+        "a failed resolve must clear cleanup_dir after removing the directory"
+    );
+    // Set S6_KEEP_ENV on the service only. An export before dd-procmgrd affects every process.
+    assert!(
+        script.contains("stderr: inherit\nenv:\n  S6_KEEP_ENV: \"1\"\nEOF\n"),
+        "the generated custom-service YAML must set S6_KEEP_ENV to the string \"1\""
+    );
+    assert!(
+        !script.contains("export S6_KEEP_ENV"),
+        "S6_KEEP_ENV must stay out of the supervisor environment"
+    );
+}
+
+#[test]
+fn procmgr_all_in_one_custom_service_dir_is_unique_per_launch() {
+    let script = ENTRYPOINT_PROCMGR_ALL_IN_ONE;
+    // The directory stays in use until the daemon exits, since restarts and reloads read it.
+    // A fixed name on a shared /var/run/s6 would let a second container wipe the first one's.
+    assert!(
+        !script.contains("/var/run/s6/procmgr-processes.d"),
+        "the custom-service directory must not have a fixed name on the /var/run/s6 volume"
+    );
+    assert!(
+        !script.contains("processes_primary"),
+        "no fixed primary directory: every candidate comes from mktemp"
+    );
+    // The cont-init loop has the same header, so look at the custom-service section only.
+    let header = r#"for parent in /var/run/s6 "${TMPDIR:-/tmp}" /opt/datadog-agent/run; do"#;
+    assert_eq!(
+        script.matches(header).count(),
+        2,
+        "cont-init and custom services both try /var/run/s6 first, so --read-only still works"
+    );
+    let custom = &script[script
+        .find("    processes_dir=\n")
+        .expect("the custom-service section")..];
+    assert!(
+        custom.contains(header),
+        "the custom-service directory tries /var/run/s6 first"
+    );
+    assert!(
+        custom.contains(r#"if chmod 0755 -- "$candidate" && stage_for_configs "$candidate"; then"#),
+        "mktemp makes the directory 0700, and a service that drops privileges must still search it"
+    );
+    assert!(
+        custom.contains(r#"mkdir -m 0755 "$processes_dir/services""#),
+        "the services directory must stay searchable under a restrictive umask"
     );
 }
 
@@ -776,6 +1008,218 @@ fn split_entrypoint_leaves_the_ipc_cert_path_to_dd_procmgrd() {
     );
     assert!(script.contains(r#"export DD_PM_CONFIG_DIR="${processes_dir}""#));
     assert!(script.contains(r#"exec "${procmgrd}""#));
+}
+
+#[test]
+fn procmgr_all_in_one_keeps_shipped_down_markers() {
+    let script = ENTRYPOINT_PROCMGR_ALL_IN_ONE;
+    // The staged catalog copy is the only place a shipped down marker can take effect.
+    assert!(script.contains("shipped_down+=(\"$service_name\")"));
+    assert!(script.contains("${#shipped_down[@]} -gt 0"));
+    assert!(script.contains("trace) echo datadog-agent-trace.yaml ;;"));
+    assert!(script.contains(
+        "privateactionrunner) echo \"datadog-agent-par.yaml datadog-agent-par-control.yaml\" ;;"
+    ));
+    assert!(script.contains(r#"outcome=$(disable_auto_start "$target") || status=$?"#));
+    // The Agent cannot be stopped this way, so its marker is ignored with a warning.
+    assert!(script.contains("ignoring /etc/services.d/agent/down"));
+}
+
+/// Runs `disable_auto_start` from the real script on `file`, under the entrypoint's shell options
+/// and with its status-capture pattern, after `prelude` (shell that may replace a command).
+/// Returns its exit code and stdout.
+#[cfg(unix)]
+fn run_disable_auto_start_on(prelude: &str, file: &Path) -> (i32, String) {
+    let script = ENTRYPOINT_PROCMGR_ALL_IN_ONE;
+    let start = script
+        .find("disable_auto_start() {\n")
+        .expect("the entrypoint defines disable_auto_start");
+    let end = start + script[start..].find("\n}\n").expect("function end") + 3;
+    let output = std::process::Command::new("bash")
+        .arg("-c")
+        .arg(format!(
+            "set -euo pipefail\n{prelude}\n{}\nstatus=0\noutcome=$(disable_auto_start \"$1\") || status=$?\n\
+             [ -n \"$outcome\" ] && echo \"$outcome\"\nexit \"$status\"",
+            &script[start..end]
+        ))
+        .arg("bash")
+        .arg(file)
+        .output()
+        .expect("bash runs");
+    (
+        output.status.code().expect("bash exits normally"),
+        String::from_utf8_lossy(&output.stdout).trim().to_string(),
+    )
+}
+
+/// The same on a fresh file with the given content. Also returns the file afterwards.
+#[cfg(unix)]
+fn run_disable_auto_start(prelude: &str, content: &str) -> (i32, String, String) {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let file = dir.path().join("catalog.yaml");
+    fs::write(&file, content).unwrap();
+    let (code, out) = run_disable_auto_start_on(prelude, &file);
+    (code, out, fs::read_to_string(&file).unwrap())
+}
+
+#[cfg(unix)]
+#[test]
+fn procmgr_all_in_one_down_marker_on_an_already_stopped_process_is_a_no_op() {
+    for content in [
+        "name: x\nauto_start: false\n",
+        "name: x\nauto_start: false # held\n",
+        "name: x\nauto_start:  false\r\n",
+        "name: x\nauto_start: FALSE # x\n",
+        "name: x\nauto_start: False\n",
+    ] {
+        let (code, out, after) = run_disable_auto_start("", content);
+        assert_eq!(code, 0, "{content:?} must not abort startup");
+        assert_eq!(out, "already starts stopped");
+        assert_eq!(after, content);
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn procmgr_all_in_one_down_marker_fails_on_a_file_it_cannot_edit() {
+    for content in [
+        "name: x\n",
+        "auto_start: yes\n",
+        "auto_start: true#x\n",
+        "auto_start: falsey\n",
+        "auto_start: tRue\n",
+        "  auto_start: true\n",
+    ] {
+        let (code, out, after) = run_disable_auto_start("", content);
+        assert_eq!(
+            code, 1,
+            "{content:?} must fail instead of starting the process"
+        );
+        assert_eq!(out, "");
+        assert_eq!(after, content, "a failed edit must not touch the file");
+    }
+}
+
+/// A failed rewrite must not be reported as a held process. The entrypoint calls the function
+/// where errexit is off, so the function has to return the failure itself. A `sed` that exits 0
+/// without editing is caught by the re-check.
+#[cfg(unix)]
+#[test]
+fn procmgr_all_in_one_down_marker_reports_a_failed_rewrite() {
+    let content = "name: x\nauto_start: true\n";
+    for stub in ["sed() { return 1; }", "sed() { :; }"] {
+        let (code, out, after) = run_disable_auto_start(stub, content);
+        assert_eq!(code, 2, "{stub}");
+        assert_eq!(
+            out, "",
+            "{stub}: a failed rewrite must not print a success outcome"
+        );
+        assert_eq!(after, content, "{stub}");
+    }
+}
+
+/// A file the script cannot read is an I/O failure, not a catalog without an `auto_start` line.
+#[cfg(unix)]
+#[test]
+fn procmgr_all_in_one_down_marker_reports_an_unreadable_file() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let (code, out) = run_disable_auto_start_on("", &dir.path().join("missing.yaml"));
+    assert_eq!(code, 2);
+    assert_eq!(out, "");
+}
+
+// The image has GNU sed, whose `-i` takes no suffix argument. BSD sed needs one.
+#[cfg(target_os = "linux")]
+#[test]
+fn procmgr_all_in_one_down_marker_disables_a_started_process() {
+    for (content, expected) in [
+        (
+            "name: x\nauto_start: true\n",
+            "name: x\nauto_start: false\n",
+        ),
+        (
+            "name: x\nauto_start: true # keep\n",
+            "name: x\nauto_start: false # keep\n",
+        ),
+        (
+            "name: x\nauto_start:  true\r\n",
+            "name: x\nauto_start:  false\r\n",
+        ),
+        (
+            "name: x\nauto_start: True\n",
+            "name: x\nauto_start: false\n",
+        ),
+    ] {
+        let (code, out, after) = run_disable_auto_start("", content);
+        assert_eq!(code, 0, "{content:?}");
+        assert_eq!(out, "starts stopped");
+        assert_eq!(after, expected);
+    }
+}
+
+#[test]
+fn procmgr_all_in_one_shipped_down_mappings_match_catalog() {
+    let script = ENTRYPOINT_PROCMGR_ALL_IN_ONE;
+    let shipped = script
+        .lines()
+        .find_map(|line| {
+            line.strip_prefix("shipped_s6_services=\" ")?
+                .strip_suffix('"')
+        })
+        .expect("shipped_s6_services is defined");
+    // Each shipped service except the Agent needs an arm, and each mapped file needs one plain auto_start line.
+    for name in shipped.split_whitespace().filter(|name| *name != "agent") {
+        let arm = script
+            .lines()
+            .map(str::trim_start)
+            .find_map(|line| line.strip_prefix(&format!("{name}) echo ")))
+            .unwrap_or_else(|| panic!("no shipped_catalog_files arm for {name}"));
+        let files = arm.trim_end_matches(";;").trim().trim_matches('"');
+        for file in files.split_whitespace() {
+            let (_, yaml) = CATALOG
+                .iter()
+                .find(|(catalog_name, _)| *catalog_name == file)
+                .unwrap_or_else(|| panic!("{file} is mapped for {name} but not in CATALOG"));
+            let count = yaml
+                .lines()
+                .filter(|line| *line == "auto_start: true")
+                .count();
+            assert_eq!(
+                count, 1,
+                "{file} needs exactly one plain `auto_start: true` line for the down edit"
+            );
+        }
+    }
+    // The other direction: a catalog file no arm maps would ignore its service's down marker.
+    // The Agent cannot be stopped this way, and the action executor ships stopped.
+    let mapped: Vec<&str> = shipped
+        .split_whitespace()
+        .filter(|name| *name != "agent")
+        .flat_map(|name| {
+            let arm = script
+                .lines()
+                .map(str::trim_start)
+                .find_map(|line| line.strip_prefix(&format!("{name}) echo ")))
+                .expect("arm checked above");
+            arm.trim_end_matches(";;")
+                .trim()
+                .trim_matches('"')
+                .split_whitespace()
+                .collect::<Vec<_>>()
+        })
+        .collect();
+    for (file, _) in CATALOG.iter() {
+        if matches!(
+            *file,
+            "datadog-agent.yaml" | "datadog-agent-action-executor.yaml"
+        ) {
+            continue;
+        }
+        assert!(
+            mapped.contains(file),
+            "{file} is shipped but no shipped_catalog_files arm maps it, so a down marker would skip it"
+        );
+    }
 }
 
 #[test]
@@ -802,6 +1246,11 @@ fn procmgr_all_in_one_entrypoint_is_installed_executable() {
         AGENT_DOCKERFILE
             .lines()
             .any(|line| { line.trim() == "COPY --chmod=755 entrypoint.d /opt/entrypoints" })
+    );
+    assert!(
+        AGENT_DOCKERFILE
+            .contains("find /opt/datadog-agent/processes.d -type d -exec chmod 0755 {} +"),
+        "COPY --chmod=644 leaves processes.d directories mode 0644, which a non-root user cannot traverse"
     );
     assert!(
         AGENT_DOCKERFILE.lines().any(|line| {
