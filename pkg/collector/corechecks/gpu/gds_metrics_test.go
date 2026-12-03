@@ -25,8 +25,11 @@ import (
 	taggermock "github.com/DataDog/datadog-agent/comp/core/tagger/mock"
 	taggertypes "github.com/DataDog/datadog-agent/comp/core/tagger/types"
 	"github.com/DataDog/datadog-agent/pkg/aggregator/mocksender"
+	"github.com/DataDog/datadog-agent/pkg/collector/corechecks/gpu/model"
 	gpuspec "github.com/DataDog/datadog-agent/pkg/collector/corechecks/gpu/spec"
 	gpuconfig "github.com/DataDog/datadog-agent/pkg/gpu/config"
+	ddnvml "github.com/DataDog/datadog-agent/pkg/gpu/safenvml"
+	nvmltestutil "github.com/DataDog/datadog-agent/pkg/gpu/safenvml/testutil"
 	"github.com/DataDog/datadog-agent/pkg/gpu/testutil"
 	"github.com/DataDog/datadog-agent/pkg/util/log"
 )
@@ -36,13 +39,24 @@ const gdsTestGPUUUID = "GPU-b9d836e2-27b9-2749-e00e-794cd8c80451"
 // gdsProcRoot returns a procfs root holding the given stats fixture from gds/testdata.
 func gdsProcRoot(t *testing.T, fixture string) string {
 	t.Helper()
-	data, err := os.ReadFile(filepath.Join("gds", "testdata", fixture))
-	require.NoError(t, err)
+	return gdsProcRootWithContent(t, gdsFixture(t, fixture))
+}
+
+// gdsProcRootWithContent returns a procfs root whose nvidia-fs stats file holds content.
+func gdsProcRootWithContent(t *testing.T, content []byte) string {
+	t.Helper()
 	root := t.TempDir()
 	dir := filepath.Join(root, "driver", "nvidia-fs")
 	require.NoError(t, os.MkdirAll(dir, 0o755))
-	require.NoError(t, os.WriteFile(filepath.Join(dir, "stats"), data, 0o444))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "stats"), content, 0o444))
 	return root
+}
+
+func gdsFixture(t *testing.T, fixture string) []byte {
+	t.Helper()
+	data, err := os.ReadFile(filepath.Join("gds", "testdata", fixture))
+	require.NoError(t, err)
+	return data
 }
 
 func newGDSTestSender(t *testing.T) *mocksender.MockSender {
@@ -145,17 +159,15 @@ func TestGDSMetricsDropsUnderflowedInFlight(t *testing.T) {
 	snd.AssertMetric(t, "MonotonicCount", "gpu.gds.batch.count", 3, "", nil)
 }
 
-// Per-GPU series carry the device tagset, which only the tagger provides: a GPU
-// the tagger does not know yet is skipped, and reported once it is known.
-func TestGDSMetricsPerGPUWaitsForTagger(t *testing.T) {
+// Per-GPU series use the tagger's GPU tags, and fall back to the lowercase
+// gpu_uuid alone until the tagger knows the GPU, as the check's other metrics do.
+func TestGDSMetricsPerGPUTags(t *testing.T) {
 	procRoot := gdsProcRoot(t, "v2.31-long-active.txt")
 
 	unknown := &Check{procRoot: procRoot, tagger: gdsFakeTaggerFor(t, nil)}
 	snd := newGDSTestSender(t)
 	unknown.emitGDSMetrics(snd)
-	snd.AssertNotCalled(t, "Gauge", "gpu.gds.memory.registered", mock.Anything, mock.Anything, mock.Anything)
-	snd.AssertNotCalled(t, "Gauge", "gpu.gds.cross_root_port.ratio", mock.Anything, mock.Anything, mock.Anything)
-	snd.AssertMetric(t, "MonotonicCount", "gpu.gds.read.count", 654694, "", nil)
+	snd.AssertMetric(t, "Gauge", "gpu.gds.memory.registered", 4*bytesPerMiB, "", []string{"gpu_uuid:" + strings.ToLower(gdsTestGPUUUID)})
 
 	deviceTags := []string{"gpu_uuid:" + strings.ToLower(gdsTestGPUUUID), "gpu_device:nvidia_l4"}
 	known := &Check{procRoot: procRoot, tagger: gdsFakeTagger(t, deviceTags)}
@@ -192,10 +204,7 @@ func TestGDSMetricsOldSpelling(t *testing.T) {
 
 // Every counter has a distinct value, so a mapping to the wrong metric or tag fails.
 func TestGDSMetricsCounterMapping(t *testing.T) {
-	root := t.TempDir()
-	dir := filepath.Join(root, "driver", "nvidia-fs")
-	require.NoError(t, os.MkdirAll(dir, 0o755))
-	require.NoError(t, os.WriteFile(filepath.Join(dir, "stats"), []byte(`GDS Version: 1.20.0.109
+	root := gdsProcRootWithContent(t, []byte(`GDS Version: 1.20.0.109
 NVFS statistics(ver: 4.0)
 NVFS Driver(version: 2.31.5)
 IO stats: Enabled, peer IO stats: Enabled
@@ -212,7 +221,7 @@ Bar1-map			: n=16 ok=17 err=18 free=19 callbacks=20 active=21 delay-frees=22
 Error				: cpu-gpu-pages=23 sg-ext=24 dma-map=25 dma-ref=26
 Ops				: Read=36 Write=37 BatchIO=38
 GPU 0000:31:00.0  uuid:b9d836e2-27b9-2749-e00e-794cd8c80451 : Registered_MiB=42 Cache_MiB=43 max_pinned_MiB=44 cross_root_port(%)=45
-`), 0o444))
+`))
 	gpuTags := []string{"gpu_uuid:" + strings.ToLower(gdsTestGPUUUID)}
 	c := &Check{procRoot: root, tagger: gdsFakeTagger(t, gpuTags)}
 	snd := newGDSTestSender(t)
@@ -250,14 +259,8 @@ GPU 0000:31:00.0  uuid:b9d836e2-27b9-2749-e00e-794cd8c80451 : Registered_MiB=42 
 
 // A cross-root-port percentage above 100 (racy driver read) is dropped.
 func TestGDSMetricsDropsCrossRootPortAbove100(t *testing.T) {
-	data, err := os.ReadFile(filepath.Join("gds", "testdata", "v2.31-long-active.txt"))
-	require.NoError(t, err)
-	root := t.TempDir()
-	dir := filepath.Join(root, "driver", "nvidia-fs")
-	require.NoError(t, os.MkdirAll(dir, 0o755))
-	content := strings.Replace(string(data), "cross_root_port(%)=100", "cross_root_port(%)=101", 1)
-	require.NoError(t, os.WriteFile(filepath.Join(dir, "stats"), []byte(content), 0o444))
-	c := &Check{procRoot: root, tagger: gdsFakeTagger(t, []string{"gpu_uuid:" + strings.ToLower(gdsTestGPUUUID)})}
+	content := strings.Replace(string(gdsFixture(t, "v2.31-long-active.txt")), "cross_root_port(%)=100", "cross_root_port(%)=101", 1)
+	c := &Check{procRoot: gdsProcRootWithContent(t, []byte(content)), tagger: gdsFakeTagger(t, []string{"gpu_uuid:" + strings.ToLower(gdsTestGPUUUID)})}
 	snd := newGDSTestSender(t)
 
 	c.emitGDSMetrics(snd)
@@ -371,6 +374,8 @@ func TestGDSMetricsNotCollectedOnAMDOnlyHost(t *testing.T) {
 func TestGDSMetricsSkipExcludedDevices(t *testing.T) {
 	c := &Check{
 		procRoot: gdsProcRoot(t, "v2.31-long-active.txt"),
+		// The tagger knows the GPU, so only the exclusion can drop its series.
+		tagger: gdsFakeTagger(t, []string{"gpu_uuid:" + strings.ToLower(gdsTestGPUUUID)}),
 		// gpu.excluded_devices entries are stored lowercased.
 		excludedDeviceUUIDs: map[string]struct{}{strings.ToLower(gdsTestGPUUUID): {}},
 	}
@@ -399,78 +404,71 @@ func TestGDSReadErrorsAreCounted(t *testing.T) {
 	assert.Equal(t, map[string]string{"reason": "read"}, metrics[0].Tags())
 }
 
-// Every GDS metric the check can emit is declared in the GPU spec, with the
-// same type, the device tagset for the per-GPU metrics only, and tags that
-// tags.yaml declares and accepts. And every gds.* spec entry is emitted.
+// Every GDS metric the check can emit passes the shared spec validation (type,
+// required tags, tag values, value range), and every gds.* spec entry is emitted.
 func TestGDSMetricsFollowSpec(t *testing.T) {
 	specs, err := gpuspec.LoadSpecs()
 	require.NoError(t, err)
+	var config gpuspec.GPUConfig
+	for _, known := range gpuspec.KnownGPUConfigs(specs) {
+		if known.DeviceMode == gpuspec.DeviceModePhysical {
+			config = known
+			break
+		}
+	}
+	require.NotEmpty(t, config.Architecture)
 
-	deviceTags := []string{"gpu_uuid:" + strings.ToLower(gdsTestGPUUUID), "gpu_device:nvidia_l4", "gpu_vendor:nvidia"}
-	specTypes := map[string]string{"Gauge": "gauge", "MonotonicCount": "count"}
-	emitted := map[string]bool{}
+	emitted := map[string][]gpuspec.MetricObservation{}
 	for _, fixture := range []string{"v2.30-short-idle.txt", "v2.31-long-active.txt", "batchio-underflow.txt", "old-format.txt"} {
-		c := &Check{procRoot: gdsProcRoot(t, fixture), tagger: gdsFakeTagger(t, deviceTags)}
+		c := &Check{procRoot: gdsProcRoot(t, fixture), tagger: gdsFakeTagger(t, []string{"gpu_uuid:" + strings.ToLower(gdsTestGPUUUID)})}
 		snd := newGDSTestSender(t)
 		c.emitGDSMetrics(snd)
-
-		for _, call := range snd.Calls {
-			if len(call.Arguments) < 4 {
-				continue
-			}
-			prefixed, ok := call.Arguments.Get(0).(string)
-			if !ok || !strings.HasPrefix(prefixed, "gpu.gds.") {
-				continue
-			}
-			name := strings.TrimPrefix(prefixed, "gpu.")
-			emitted[name] = true
-
-			metricSpec, ok := specs.Metrics.Metrics[name]
-			if !assert.Truef(t, ok, "metric %s is not declared in spec/gpu_metrics.yaml", name) {
-				continue
-			}
-			assert.Truef(t, metricSpec.Optional, "metric %s must be optional: only hosts with nvidia-fs report it", name)
-			require.NotNil(t, metricSpec.Metadata, name)
-			assert.Equalf(t, specTypes[call.Method], metricSpec.Metadata.MetricType, "metric %s type", name)
-
-			tags, _ := call.Arguments.Get(3).([]string)
-			hasDeviceTags := slices.ContainsFunc(tags, func(tag string) bool { return strings.HasPrefix(tag, "gpu_uuid:") })
-			assert.Equalf(t, slices.Contains(metricSpec.Tagsets, "device"), hasDeviceTags, "metric %s device tags", name)
-
-			if metricSpec.Validator != nil {
-				value, _ := call.Arguments.Get(1).(float64)
-				assert.NoErrorf(t, metricSpec.Validator.ValidateStaticValue(value), "metric %s value", name)
-			}
-
-			expectedTags, _, err := gpuspec.ExpectedTagsForMetric(specs.Tags, metricSpec)
-			require.NoError(t, err, name)
-			observed := gpuspec.TagsToKeyValues(tags)
-			for tagName, tagSpec := range expectedTags {
-				// Device tags come from the tagger; the GDS code owns the others.
-				if tagSpec.Optional || (slices.Contains(metricSpec.Tagsets, "device") && !slices.Contains(metricSpec.CustomTags, tagName)) {
-					continue
-				}
-				assert.Containsf(t, observed, tagName, "metric %s misses required tag %s", name, tagName)
-			}
-			for tagName, values := range observed {
-				tagSpec, ok := expectedTags[tagName]
-				if !assert.Truef(t, ok, "metric %s has undeclared tag %s", name, tagName) {
-					continue
-				}
-				for _, value := range values {
-					if tagSpec.Regex != nil {
-						assert.Regexpf(t, tagSpec.Regex, value, "metric %s tag %s", name, tagName)
-					}
-				}
+		for name, observations := range GetEmittedGPUMetrics(snd) {
+			for _, observation := range observations {
+				// The device tags of per-GPU series come from the tagger, which
+				// the fake only partially fills: don't count them as missing.
+				observation.TagsArePartial = slices.Contains(specs.Metrics.Metrics[name].Tagsets, "device")
+				emitted[name] = append(emitted[name], observation)
 			}
 		}
 	}
 	require.NotEmpty(t, emitted)
-	for name := range specs.Metrics.Metrics {
-		if strings.HasPrefix(name, "gds.") {
-			assert.Truef(t, emitted[name], "spec metric %s is never emitted", name)
+
+	results, err := gpuspec.ValidateEmittedMetricsAgainstSpec(specs, config, emitted, nil, gpuspec.ValidationOptions{})
+	require.NoError(t, err)
+	for name, status := range results.Metrics {
+		if !strings.HasPrefix(name, "gds.") {
+			continue // the rest of the spec is not emitted here
+		}
+		assert.Zerof(t, status.Missing+status.Unknown+status.Unsupported+status.WrongType+status.InvalidValue, "metric %s: %+v", name, status)
+		for tag, tagResult := range status.TagResults {
+			assert.Zerof(t, tagResult.Missing+tagResult.Unknown+tagResult.InvalidValue, "metric %s tag %s: %+v", name, tag, tagResult)
 		}
 	}
+	for name := range specs.Metrics.Metrics {
+		if strings.HasPrefix(name, "gds.") {
+			assert.Containsf(t, emitted, name, "spec metric %s is never emitted", name)
+		}
+	}
+}
+
+// GDS needs no NVML: during an NVML release window (a GPU reset), when the
+// check skips NVML collection, the driver stats are still reported.
+func TestGDSMetricsCollectedDuringNVMLReleaseWindow(t *testing.T) {
+	nvmltestutil.SetupMockNVML(t, testutil.WithMockAllFunctions())
+	senderManager := mocksender.CreateDefaultDemultiplexer(t)
+	check := newConfiguredGPUCheck(t, taggerfxmock.SetupFakeTagger(t), testutil.GetWorkloadMetaMock(t), senderManager, nil, nil)
+	check.procRoot = gdsProcRoot(t, "v2.30-short-idle.txt")
+	check.nodeInfo = mockNodeLabels{migConfigStateLabel: "pending"}
+	check.sysprobeNvmlState = func(model.NvmlState, time.Duration) error { return nil }
+	snd := mocksender.NewMockSenderWithSenderManager(check.ID(), senderManager)
+	snd.SetupAcceptAll()
+
+	require.NoError(t, check.Run())
+
+	require.True(t, ddnvml.IsNVMLReleased(), "the release window is open")
+	snd.AssertMetric(t, "Gauge", "gpu.gds.driver.info", 1, "", []string{"nvfs_driver_version:2.30.2"})
+	snd.AssertNumberOfCalls(t, "Commit", 1)
 }
 
 // gdsFakeTagger returns a tagger that knows the test GPU with the given tags.

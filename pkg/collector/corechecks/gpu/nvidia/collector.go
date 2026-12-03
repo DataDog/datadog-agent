@@ -52,25 +52,11 @@ const (
 	stateChanges    CollectorName = "state_changes"
 )
 
-// GDSCollectorName is the name of the host-level GPUDirect Storage driver
-// stats collection. It is not a per-device collector built by the factory, but
-// it can be listed in gpu.disabled_collectors like the device collectors.
-const GDSCollectorName CollectorName = "gds"
-
-// hostLevelCollectors are valid gpu.disabled_collectors entries that are not
-// per-device collectors, so the factory does not know them.
-var hostLevelCollectors = map[CollectorName]struct{}{
-	GDSCollectorName: {},
-}
-
-// isKnownCollectorName reports whether name is a valid gpu.disabled_collectors
-// entry: a device collector of the factory or a host-level collection.
-func isKnownCollectorName(builders map[CollectorName]subsystemBuilder, name CollectorName) bool {
-	if _, ok := builders[name]; ok {
-		return true
-	}
-	_, hostLevel := hostLevelCollectors[name]
-	return hostLevel
+// IsCollectorName reports whether name is a per-device collector that
+// gpu.disabled_collectors can list.
+func IsCollectorName(name string) bool {
+	_, ok := factory[CollectorName(name)]
+	return ok
 }
 
 // subsystemBuilder is a function that creates a new subsystem Collector. device the device it should collect metrics from. It also receives
@@ -180,14 +166,6 @@ func (b *CollectorBuilder) Build(devices []ddnvml.Device, deps *CollectorDepende
 	}
 
 	builders := b.builders
-
-	// Check that the disabled collectors are valid
-	for _, disabled := range deps.Config.DisabledCollectors {
-		if !isKnownCollectorName(builders, CollectorName(disabled)) {
-			log.Warnf("invalid disabled collector: %s", disabled)
-			continue
-		}
-	}
 
 	var collectors []Collector
 

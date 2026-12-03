@@ -40,11 +40,10 @@ func TestParseShortFormV230(t *testing.T) {
 	assert.Equal(t, "1.19.1.25", s.GDSVersion, "trailing space must be trimmed")
 	assert.Equal(t, "4.0", s.StatsVersion)
 	assert.Equal(t, "2.30.2", s.DriverVersion)
-	assert.True(t, s.IOStatsHeaderFound)
 	assert.False(t, s.RWStatsEnabled)
-	assert.False(t, s.PeerStatsEnabled)
-	assert.True(t, s.HasShadowBuffer)
-	assert.True(t, s.HasActiveProcesses)
+	assertPeerStats(t, s, false)
+	require.NotNil(t, s.ShadowBufferMiB)
+	require.NotNil(t, s.ActiveProcesses)
 
 	// Short form: Reads/Writes only carry error counters, no Batches line.
 	_, hasN := s.Value(SectionReads, "n")
@@ -69,7 +68,7 @@ func TestParseShortFormV231(t *testing.T) {
 func TestParseLongFormIdle(t *testing.T) {
 	s := parseFixture(t, "v2.31-long-idle.txt")
 	assert.True(t, s.RWStatsEnabled)
-	assert.True(t, s.PeerStatsEnabled)
+	assertPeerStats(t, s, true)
 	assert.Equal(t, uint64(0), value(t, s, SectionBatches, "n"))
 	assert.Equal(t, uint64(0), value(t, s, SectionReads, "n"))
 }
@@ -79,9 +78,11 @@ func TestParseLongFormActive(t *testing.T) {
 	s := parseFixture(t, "v2.31-long-active.txt")
 
 	assert.True(t, s.RWStatsEnabled)
-	assert.True(t, s.PeerStatsEnabled)
-	assert.Equal(t, uint64(4), s.ShadowBufferMiB)
-	assert.Equal(t, uint64(1), s.ActiveProcesses)
+	assertPeerStats(t, s, true)
+	require.NotNil(t, s.ShadowBufferMiB)
+	assert.Equal(t, uint64(4), *s.ShadowBufferMiB)
+	require.NotNil(t, s.ActiveProcesses)
+	assert.Equal(t, uint64(1), *s.ActiveProcesses)
 
 	// The two Reads lines are merged.
 	assert.Equal(t, uint64(654694), value(t, s, SectionReads, "n"))
@@ -116,7 +117,7 @@ func TestParseBatchIOUnderflow(t *testing.T) {
 	assert.Equal(t, uint64(4294967295), value(t, s, SectionOps, "BatchIO"))
 	assert.Equal(t, uint64(7), value(t, s, SectionBatches, "Avg-Submit-Latency(usec)"))
 	assert.True(t, s.RWStatsEnabled)
-	assert.False(t, s.PeerStatsEnabled)
+	assertPeerStats(t, s, false)
 }
 
 func TestParseUnknownContentIsSkipped(t *testing.T) {
@@ -140,25 +141,23 @@ func TestParseOldSpelling(t *testing.T) {
 	s := parseFixture(t, "old-format.txt")
 	// No "IO stats:" header: rw stats are inferred from the presence of "n",
 	// peer stats from the GPU lines, which have no cross_root_port(%).
-	assert.False(t, s.IOStatsHeaderFound)
 	assert.True(t, s.RWStatsEnabled)
-	assert.True(t, s.PeerStatsKnown)
-	assert.False(t, s.PeerStatsEnabled)
+	assertPeerStats(t, s, false)
 
-	v, ok := s.FirstValue(SectionReads, "readMiB", "readmb")
+	v, ok := s.Value(SectionReads, "readMiB", "readmb")
 	require.True(t, ok)
 	assert.Equal(t, uint64(20), v)
 
 	// Colon-separated driver version and "(MB)" shadow buffer of older drivers.
 	assert.Equal(t, "2.7.47", s.DriverVersion)
-	assert.True(t, s.HasShadowBuffer)
-	assert.Equal(t, uint64(3), s.ShadowBufferMiB)
+	require.NotNil(t, s.ShadowBufferMiB)
+	assert.Equal(t, uint64(3), *s.ShadowBufferMiB)
 
 	require.Len(t, s.GPUs, 2)
-	v, ok = s.GPUs[0].FirstField("Registered_MiB", "Registered_MB", "pinned_MB")
+	v, ok = s.GPUs[0].Value("Registered_MiB", "Registered_MB", "pinned_MB")
 	require.True(t, ok)
 	assert.Equal(t, uint64(8), v)
-	v, ok = s.GPUs[1].FirstField("Registered_MiB", "Registered_MB", "pinned_MB")
+	v, ok = s.GPUs[1].Value("Registered_MiB", "Registered_MB", "pinned_MB")
 	require.True(t, ok)
 	assert.Equal(t, uint64(5), v)
 }
@@ -166,13 +165,32 @@ func TestParseOldSpelling(t *testing.T) {
 func TestParseInfersPeerStatsWithoutHeader(t *testing.T) {
 	s, err := Parse(strings.NewReader("GPU 0000:41:00.0  uuid:aabbccdd-0011-2233-4455-66778899aabb : Registered_MiB=1 cross_root_port(%)=7\n"))
 	require.NoError(t, err)
-	assert.True(t, s.PeerStatsKnown)
-	assert.True(t, s.PeerStatsEnabled)
+	assertPeerStats(t, s, true)
 
 	s, err = Parse(strings.NewReader("Reads : err=0 io_state_err=0\n"))
 	require.NoError(t, err)
-	assert.False(t, s.PeerStatsKnown, "no header and no GPU line: unknown")
+	assert.Nil(t, s.PeerStatsEnabled, "no header and no GPU line: unknown")
 	assert.False(t, s.RWStatsEnabled)
+}
+
+// A header without the "peer IO stats:" part leaves peer stats to the GPU lines.
+func TestParseHeaderWithoutPeerPart(t *testing.T) {
+	s, err := Parse(strings.NewReader("IO stats: Enabled\nReads : n=1 ok=1 err=0 readMiB=0 io_state_err=0\n" +
+		"GPU 0000:41:00.0  uuid:aabbccdd-0011-2233-4455-66778899aabb : Registered_MiB=1 cross_root_port(%)=7\n"))
+	require.NoError(t, err)
+	assert.True(t, s.RWStatsEnabled)
+	assertPeerStats(t, s, true)
+
+	s, err = Parse(strings.NewReader("IO stats: Disabled\n"))
+	require.NoError(t, err)
+	assert.False(t, s.RWStatsEnabled)
+	assert.Nil(t, s.PeerStatsEnabled, "no peer part and no GPU line: unknown")
+}
+
+func assertPeerStats(t *testing.T, s *Stats, enabled bool) {
+	t.Helper()
+	require.NotNil(t, s.PeerStatsEnabled, "peer stats should be known")
+	assert.Equal(t, enabled, *s.PeerStatsEnabled)
 }
 
 func TestParseEmpty(t *testing.T) {

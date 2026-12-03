@@ -45,27 +45,19 @@ type Stats struct {
 
 	// RWStatsEnabled reports whether the driver counts read/write/batch IO
 	// (module parameter rw_stats_enabled). When it is off, the Reads/Writes
-	// lines only carry error counters and the Batches line is absent.
+	// lines only carry error counters and the Batches line is absent. It comes
+	// from the "IO stats:" header, or is inferred from the data without it.
 	RWStatsEnabled bool
-	// PeerStatsEnabled reports whether the driver tracks peer traffic
-	// (module parameter peer_stats_enabled), which adds cross_root_port(%) to
-	// the per-GPU lines.
-	PeerStatsEnabled bool
-	// IOStatsHeaderFound is true when the "IO stats: ..., peer IO stats: ..."
-	// header was present. Without it, both settings are inferred from the data.
-	IOStatsHeaderFound bool
-	// PeerStatsKnown is false when PeerStatsEnabled cannot be determined: no
-	// "IO stats" header and no GPU line to infer it from.
-	PeerStatsKnown bool
+	// PeerStatsEnabled reports whether the driver tracks peer traffic (module
+	// parameter peer_stats_enabled), which adds cross_root_port(%) to the
+	// per-GPU lines. It comes from the "peer IO stats:" header part, or is
+	// inferred from the GPU lines without it; nil when neither tells.
+	PeerStatsEnabled *bool
 
-	// ShadowBufferMiB is "Active Shadow-Buffer (MiB)" ("(MB)" on older drivers).
-	ShadowBufferMiB uint64
-	// HasShadowBuffer is true when ShadowBufferMiB was present.
-	HasShadowBuffer bool
-	// ActiveProcesses is "Active Process".
-	ActiveProcesses uint64
-	// HasActiveProcesses is true when ActiveProcesses was present.
-	HasActiveProcesses bool
+	// ShadowBufferMiB is "Active Shadow-Buffer (MiB)" ("(MB)" on older drivers), nil when absent.
+	ShadowBufferMiB *uint64
+	// ActiveProcesses is "Active Process", nil when absent.
+	ActiveProcesses *uint64
 
 	// Sections maps a section name (see the Section* constants) to its
 	// key=value counters. Sections printed on two lines (Reads and Writes when
@@ -88,31 +80,20 @@ type GPU struct {
 	Fields map[string]uint64
 }
 
-// Value returns a section counter and whether it was present.
-func (s *Stats) Value(section, key string) (uint64, bool) {
-	fields, ok := s.Sections[section]
-	if !ok {
-		return 0, false
-	}
-	v, ok := fields[key]
-	return v, ok
+// Value returns the first present key of a section, and whether there was one.
+// Several keys accept spelling variants across driver versions.
+func (s *Stats) Value(section string, keys ...string) (uint64, bool) {
+	return firstValue(s.Sections[section], keys)
 }
 
-// FirstValue returns the first present key of a section, to accept spelling
-// variants across driver versions.
-func (s *Stats) FirstValue(section string, keys ...string) (uint64, bool) {
-	for _, key := range keys {
-		if v, ok := s.Value(section, key); ok {
-			return v, true
-		}
-	}
-	return 0, false
+// Value returns the first present key of a GPU line, and whether there was one.
+func (g *GPU) Value(keys ...string) (uint64, bool) {
+	return firstValue(g.Fields, keys)
 }
 
-// FirstField returns the first present key of a GPU line.
-func (g *GPU) FirstField(keys ...string) (uint64, bool) {
+func firstValue(fields map[string]uint64, keys []string) (uint64, bool) {
 	for _, key := range keys {
-		if v, ok := g.Fields[key]; ok {
+		if v, ok := fields[key]; ok {
 			return v, true
 		}
 	}
@@ -123,6 +104,7 @@ func (g *GPU) FirstField(keys ...string) (uint64, bool) {
 // fails; malformed or unknown content is skipped.
 func Parse(r io.Reader) (*Stats, error) {
 	stats := &Stats{Sections: make(map[string]map[string]uint64)}
+	rwFromHeader := false
 
 	scanner := bufio.NewScanner(r)
 	for scanner.Scan() {
@@ -130,55 +112,55 @@ func Parse(r io.Reader) (*Stats, error) {
 		if line == "" {
 			continue
 		}
-		parseLine(stats, line)
+		if parseLine(stats, line) {
+			rwFromHeader = true
+		}
 	}
 	if err := scanner.Err(); err != nil {
 		return nil, err
 	}
 
-	if stats.IOStatsHeaderFound {
-		stats.PeerStatsKnown = true
-	} else {
-		// Older or unknown layouts: the request count is only printed when
-		// read/write stats are enabled, and cross_root_port(%) only when peer
-		// stats are, which a GPU line tells.
+	// Older or unknown layouts lack (part of) the "IO stats:" header: the
+	// request count is only printed when read/write stats are enabled, and
+	// cross_root_port(%) only when peer stats are, which any GPU line tells.
+	if !rwFromHeader {
 		_, stats.RWStatsEnabled = stats.Value(SectionReads, "n")
-		for i := range stats.GPUs {
-			stats.PeerStatsKnown = true
-			if _, ok := stats.GPUs[i].Fields["cross_root_port(%)"]; ok {
-				stats.PeerStatsEnabled = true
-			}
-		}
+	}
+	if stats.PeerStatsEnabled == nil && len(stats.GPUs) > 0 {
+		_, enabled := stats.GPUs[0].Value("cross_root_port(%)")
+		stats.PeerStatsEnabled = &enabled
 	}
 	return stats, nil
 }
 
-func parseLine(stats *Stats, line string) {
+// parseLine parses one line into stats. It reports whether the line was the
+// "IO stats:" header, which sets RWStatsEnabled.
+func parseLine(stats *Stats, line string) bool {
 	if strings.HasPrefix(line, "GPU ") {
 		if gpu, ok := parseGPULine(line); ok {
 			stats.GPUs = append(stats.GPUs, gpu)
 		}
-		return
+		return false
 	}
 
 	switch {
 	case strings.HasPrefix(line, "GDS Version:"):
 		stats.GDSVersion = strings.TrimSpace(strings.TrimPrefix(line, "GDS Version:"))
-		return
+		return false
 	case strings.HasPrefix(line, "NVFS statistics(ver:"):
 		stats.StatsVersion = parenthesizedValue(line, "NVFS statistics(ver:")
-		return
+		return false
 	case strings.HasPrefix(line, "NVFS Driver(version:"):
 		stats.DriverVersion = strings.ReplaceAll(parenthesizedValue(line, "NVFS Driver(version:"), ":", ".")
-		return
+		return false
 	case strings.HasPrefix(line, "IO stats:"):
 		parseIOStatsHeader(stats, line)
-		return
+		return true
 	}
 
 	name, rest, found := strings.Cut(line, ":")
 	if !found {
-		return
+		return false
 	}
 	name = strings.TrimSpace(name)
 	rest = strings.TrimSpace(rest)
@@ -188,14 +170,14 @@ func parseLine(stats *Stats, line string) {
 		switch name {
 		case "Active Shadow-Buffer (MiB)", "Active Shadow-Buffer (MB)":
 			if v, err := strconv.ParseUint(rest, 10, 64); err == nil {
-				stats.ShadowBufferMiB, stats.HasShadowBuffer = v, true
+				stats.ShadowBufferMiB = &v
 			}
 		case "Active Process":
 			if v, err := strconv.ParseUint(rest, 10, 64); err == nil {
-				stats.ActiveProcesses, stats.HasActiveProcesses = v, true
+				stats.ActiveProcesses = &v
 			}
 		}
-		return
+		return false
 	}
 
 	fields := stats.Sections[name]
@@ -204,6 +186,7 @@ func parseLine(stats *Stats, line string) {
 		stats.Sections[name] = fields
 	}
 	parseKeyValues(fields, rest)
+	return false
 }
 
 // parseGPULine parses
@@ -243,12 +226,14 @@ func parseKeyValues(into map[string]uint64, s string) {
 }
 
 // parseIOStatsHeader parses "IO stats: Enabled, peer IO stats: Disabled".
+// The peer part is optional: without it, PeerStatsEnabled stays unset, to be
+// inferred from the GPU lines.
 func parseIOStatsHeader(stats *Stats, line string) {
-	stats.IOStatsHeaderFound = true
-	rw, peer, _ := strings.Cut(strings.TrimPrefix(line, "IO stats:"), ",")
+	rw, rest, _ := strings.Cut(strings.TrimPrefix(line, "IO stats:"), ",")
 	stats.RWStatsEnabled = strings.EqualFold(strings.TrimSpace(rw), "Enabled")
-	if _, value, found := strings.Cut(peer, ":"); found {
-		stats.PeerStatsEnabled = strings.EqualFold(strings.TrimSpace(value), "Enabled")
+	if value, found := strings.CutPrefix(strings.TrimSpace(rest), "peer IO stats:"); found {
+		enabled := strings.EqualFold(strings.TrimSpace(value), "Enabled")
+		stats.PeerStatsEnabled = &enabled
 	}
 }
 

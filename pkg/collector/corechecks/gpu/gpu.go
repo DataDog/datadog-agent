@@ -219,6 +219,10 @@ func (c *Check) Configure(senderManager sender.SenderManager, _ uint64, config, 
 		return err
 	}
 	for _, collectorName := range c.gpuConfig.DisabledCollectors {
+		if collectorName != gdsCollectorName && !nvidia.IsCollectorName(collectorName) {
+			log.Warnf("invalid disabled collector: %s", collectorName)
+			continue
+		}
 		log.Infof("Collector %s is disabled by configuration", collectorName)
 	}
 	c.excludedDeviceUUIDs = make(map[string]struct{})
@@ -424,6 +428,17 @@ func (c *Check) Run() error {
 		return nil
 	}
 
+	// GPUDirect Storage driver stats do not depend on NVML, so they are
+	// collected before the NVML release window and NVML failures below, keeping
+	// their series continuous through a GPU reset. AMD/TPU-only hosts (returned
+	// above) have no nvidia-fs. Reading the procfs file never blocks on NVML.
+	snd, sndErr := c.GetSender()
+	if sndErr == nil {
+		// Commit the metrics even in case of an error
+		defer snd.Commit()
+		c.emitGDSMetrics(snd)
+	}
+
 	// While an NVML release window is active, release NVML and skip
 	// collection so a GPU reset can proceed; re-acquire when the signals clear.
 	if c.shouldReleaseNVML() {
@@ -488,18 +503,9 @@ func (c *Check) Run() error {
 		}
 	}
 
-	snd, err := c.GetSender()
-	if err != nil {
-		return fmt.Errorf("get metric sender: %w", err)
+	if sndErr != nil {
+		return fmt.Errorf("get metric sender: %w", sndErr)
 	}
-	// Commit the metrics even in case of an error
-	defer snd.Commit()
-
-	// GPUDirect Storage driver stats do not depend on NVML: collect them before
-	// the NVML device cache refresh, so they are still reported when NVML fails.
-	// They are skipped on AMD/TPU-only hosts and during NVML release windows
-	// (returned above), where there is either no nvidia-fs or no collection.
-	c.emitGDSMetrics(snd)
 
 	if err := c.deviceCache.Refresh(); err != nil {
 		return fmt.Errorf("failed to refresh device cache: %w", err)

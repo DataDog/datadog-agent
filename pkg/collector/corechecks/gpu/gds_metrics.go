@@ -16,19 +16,21 @@ import (
 	"path/filepath"
 	"slices"
 	"strconv"
+	"strings"
 	"time"
 
 	taggertypes "github.com/DataDog/datadog-agent/comp/core/tagger/types"
 	"github.com/DataDog/datadog-agent/pkg/aggregator/sender"
 	"github.com/DataDog/datadog-agent/pkg/collector/corechecks/gpu/gds"
-	"github.com/DataDog/datadog-agent/pkg/collector/corechecks/gpu/nvidia"
 	"github.com/DataDog/datadog-agent/pkg/util/kernel"
 	"github.com/DataDog/datadog-agent/pkg/util/log"
 )
 
 const (
-	gdsMetricPrefix = "gpu.gds."
-	bytesPerMiB     = 1 << 20
+	// gdsCollectorName is the gpu.disabled_collectors entry that turns GDS collection off.
+	gdsCollectorName = "gds"
+	gdsMetricPrefix  = "gpu.gds."
+	bytesPerMiB      = 1 << 20
 	// The driver's in-flight and active map counters are 32-bit. A stats reset
 	// zeroes the in-flight batch counter while batches are pending, so their
 	// completion makes it underflow to ~4.29e9 (and it stays low by the number
@@ -109,7 +111,7 @@ var gdsInFlight = []struct{ key, op string }{
 
 // gdsDisabled reports whether GDS collection is disabled with gpu.disabled_collectors.
 func (c *Check) gdsDisabled() bool {
-	return c.gpuConfig != nil && slices.Contains(c.gpuConfig.DisabledCollectors, string(nvidia.GDSCollectorName))
+	return c.gpuConfig != nil && slices.Contains(c.gpuConfig.DisabledCollectors, gdsCollectorName)
 }
 
 // emitGDSMetrics reads the GPUDirect Storage driver statistics and emits them.
@@ -192,11 +194,11 @@ func (c *Check) sendGDSMetrics(snd sender.Sender, stats *gds.Stats) {
 	if v, ok := stats.Value(gds.SectionBar1Map, "active"); ok && v <= gdsMaxInFlight {
 		gauge("bar1.active_maps", float64(v), nil)
 	}
-	if stats.HasShadowBuffer {
-		gauge("shadow_buffer.memory", float64(stats.ShadowBufferMiB*bytesPerMiB), nil)
+	if stats.ShadowBufferMiB != nil {
+		gauge("shadow_buffer.memory", float64(*stats.ShadowBufferMiB*bytesPerMiB), nil)
 	}
-	if stats.HasActiveProcesses {
-		gauge("processes.active", float64(stats.ActiveProcesses), nil)
+	if stats.ActiveProcesses != nil {
+		gauge("processes.active", float64(*stats.ActiveProcesses), nil)
 	}
 
 	if stats.RWStatsEnabled {
@@ -209,10 +211,10 @@ func (c *Check) sendGDSMetrics(snd sender.Sender, stats *gds.Stats) {
 				monotonic(counter.metric, v, nil)
 			}
 		}
-		if v, ok := stats.FirstValue(gds.SectionReads, "readMiB", "readmb"); ok {
+		if v, ok := stats.Value(gds.SectionReads, "readMiB", "readmb"); ok {
 			monotonic("read.bytes", v*bytesPerMiB, nil)
 		}
-		if v, ok := stats.FirstValue(gds.SectionWrites, "writeMiB", "writemb"); ok {
+		if v, ok := stats.Value(gds.SectionWrites, "writeMiB", "writemb"); ok {
 			monotonic("write.bytes", v*bytesPerMiB, nil)
 		}
 		for _, inFlight := range gdsInFlight {
@@ -227,25 +229,19 @@ func (c *Check) sendGDSMetrics(snd sender.Sender, stats *gds.Stats) {
 		if c.isDeviceExcluded("GPU-" + gpu.UUID) {
 			continue
 		}
-		tags, known := c.gdsGPUTags(gpu.UUID)
-		if !known {
-			// The per-GPU metrics carry the device tagset, which only the
-			// tagger provides: skip the GPU until it knows it (the first runs
-			// after the Agent starts) rather than emit a UUID-only series.
-			continue
-		}
-		if v, ok := gpu.FirstField("Registered_MiB", "Registered_MB", "pinned_MB"); ok {
+		tags := c.gdsGPUTags(gpu.UUID)
+		if v, ok := gpu.Value("Registered_MiB", "Registered_MB", "pinned_MB"); ok {
 			gauge("memory.registered", float64(v*bytesPerMiB), tags)
 		}
-		if v, ok := gpu.FirstField("Cache_MiB", "Cache_MB", "cache_MB"); ok {
+		if v, ok := gpu.Value("Cache_MiB", "Cache_MB", "cache_MB"); ok {
 			gauge("memory.bounce_buffer", float64(v*bytesPerMiB), tags)
 		}
-		if v, ok := gpu.FirstField("max_pinned_MiB", "max_pinned_MB"); ok {
+		if v, ok := gpu.Value("max_pinned_MiB", "max_pinned_MB"); ok {
 			gauge("memory.max_pinned", float64(v*bytesPerMiB), tags)
 		}
 		// The driver reads its total and cross-root-port counters separately,
 		// so a concurrent IO can briefly make the percentage exceed 100.
-		if v, ok := gpu.Fields["cross_root_port(%)"]; ok && v <= 100 {
+		if v, ok := gpu.Value("cross_root_port(%)"); ok && v <= 100 {
 			gauge("cross_root_port.ratio", float64(v)/100, tags)
 		}
 	}
@@ -253,8 +249,8 @@ func (c *Check) sendGDSMetrics(snd sender.Sender, stats *gds.Stats) {
 
 func gdsDriverInfoTags(stats *gds.Stats) []string {
 	tags := []string{"rw_stats_enabled:" + strconv.FormatBool(stats.RWStatsEnabled)}
-	if stats.PeerStatsKnown {
-		tags = append(tags, "peer_stats_enabled:"+strconv.FormatBool(stats.PeerStatsEnabled))
+	if stats.PeerStatsEnabled != nil {
+		tags = append(tags, "peer_stats_enabled:"+strconv.FormatBool(*stats.PeerStatsEnabled))
 	}
 	if stats.GDSVersion != "" {
 		tags = append(tags, "gds_version:"+stats.GDSVersion)
@@ -268,16 +264,23 @@ func gdsDriverInfoTags(stats *gds.Stats) []string {
 	return tags
 }
 
-// gdsGPUTags returns the tagger's tags of a GPU from its nvidia-fs UUID
-// (lowercase, without the "GPU-" prefix NVML uses), looked up on every run, and
-// whether the tagger knows the GPU.
-func (c *Check) gdsGPUTags(driverUUID string) ([]string, bool) {
-	if c.tagger == nil {
-		return nil, false
+// gdsGPUTags returns the tags of a GPU from its nvidia-fs UUID (lowercase,
+// without the "GPU-" prefix NVML uses), looked up in the tagger on every run.
+// Until the tagger knows the GPU (e.g. with `agent check gpu`, or when the
+// workloadmeta NVML collector is off or failing), it falls back to the UUID
+// alone, as nvidia.GetDeviceTagsMapping does for the check's other metrics.
+// The fallback is not cached.
+func (c *Check) gdsGPUTags(driverUUID string) []string {
+	uuid := "GPU-" + driverUUID
+	if c.tagger != nil {
+		tags, err := c.tagger.Tag(taggertypes.NewEntityID(taggertypes.GPU, uuid), taggertypes.ChecksConfigCardinality)
+		if err == nil && len(tags) > 0 {
+			return tags
+		}
 	}
-	tags, err := c.tagger.Tag(taggertypes.NewEntityID(taggertypes.GPU, "GPU-"+driverUUID), taggertypes.ChecksConfigCardinality)
-	if err != nil || len(tags) == 0 {
-		return nil, false
+	if gdsLogLimit.ShouldLog() {
+		log.Debugf("GPU %s is not known to the tagger yet: its GPUDirect Storage metrics only carry the gpu_uuid tag", uuid)
 	}
-	return tags, true
+	// Lowercase, like the tagger's gpu_uuid tag.
+	return []string{"gpu_uuid:" + strings.ToLower(uuid)}
 }

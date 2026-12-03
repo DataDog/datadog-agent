@@ -352,12 +352,9 @@ func removeFromList(list []string, items ...string) []string {
 	})
 }
 
-// gds is a valid gpu.disabled_collectors entry, so it must not be reported as
-// an invalid disabled collector.
-func TestIsKnownCollectorName(t *testing.T) {
-	require.True(t, isKnownCollectorName(factory, "gpm"))
-	require.True(t, isKnownCollectorName(factory, GDSCollectorName))
-	require.False(t, isKnownCollectorName(factory, "non_existent"))
+func TestIsCollectorName(t *testing.T) {
+	require.True(t, IsCollectorName("gpm"))
+	require.False(t, IsCollectorName("non_existent"))
 }
 
 func TestDisabledCollectors(t *testing.T) {
@@ -412,13 +409,6 @@ func TestDisabledCollectors(t *testing.T) {
 			disabledCollectors:     allCollectorNames,
 			expectedCollectorCount: 0,
 			expectedCollectorNames: []string{},
-		},
-		{
-			// gds is the host-level GPUDirect Storage collection, not a device collector.
-			name:                   "disable host-level gds collection",
-			disabledCollectors:     []string{string(GDSCollectorName)},
-			expectedCollectorCount: numCollectors,
-			expectedCollectorNames: slices.Clone(allCollectorNames),
 		},
 		{
 			name:                   "disable non-existent collector",
