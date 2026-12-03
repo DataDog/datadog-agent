@@ -117,6 +117,9 @@ func profileNameFromFile(filename string) string {
 	return strings.TrimSuffix(filename, filepath.Ext(filename))
 }
 
+// ErrUnresolvedWorkloadSelector is returned when a profile has no container or cgroup ID, or lacks the matching image_name or service tag
+var ErrUnresolvedWorkloadSelector = errors.New("workload selector not resolved")
+
 type profileFile struct {
 	path  string
 	mTime time.Time
@@ -218,6 +221,10 @@ func (d *Directory) Persist(request config.StorageRequest, p *profile.Profile, r
 	if err := ValidateProfileName(p.Metadata.Name); err != nil {
 		return err
 	}
+	selector := p.GetWorkloadSelector()
+	if selector == nil {
+		return ErrUnresolvedWorkloadSelector
+	}
 
 	filename := fmt.Sprintf("%s.%s", p.Metadata.Name, request.Format.String())
 
@@ -272,7 +279,7 @@ func (d *Directory) Persist(request config.StorageRequest, p *profile.Profile, r
 		entry.filePaths = append(entry.filePaths, filePath)
 	} else if !ok {
 		d.profiles.Add(p.Metadata.Name, &profileEntry{
-			selector:   *p.GetWorkloadSelector(),
+			selector:   *selector,
 			shortImage: shortImage,
 			filePaths:  []string{filePath},
 		})
