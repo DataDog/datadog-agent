@@ -1070,6 +1070,7 @@ func deepCopyMountEvent(fieldToCopy MountEvent, c deepCopyContext) MountEvent {
 }
 func deepCopyMount(fieldToCopy Mount, c deepCopyContext) Mount {
 	copied := Mount{}
+	copied.BindMountOverflow = fieldToCopy.BindMountOverflow
 	copied.BindSrcMountID = fieldToCopy.BindSrcMountID
 	copied.BindSrcMountIDUnique = fieldToCopy.BindSrcMountIDUnique
 	copied.Children = deepCopyuint32Arr(fieldToCopy.Children, c)

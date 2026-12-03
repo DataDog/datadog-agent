@@ -93,3 +93,16 @@ func (mr *NoOpResolver) IterateNamespace(_ uint32, _ uint32, _ func(*model.Mount
 
 // SetPidMntNs sets the pid mount namespace in the cache
 func (mr *NoOpResolver) SetPidMntNs(_ uint32, _ uint32) {}
+
+// IsMountDangling reports whether mountID or any of its ancestors is waiting for a missing parent mount.
+func (mr *NoOpResolver) IsMountDangling(_ uint32) bool {
+	return false
+}
+
+// GetMountNamespaceInode returns the cached NamespaceInode for mountID if present.
+func (mr *NoOpResolver) GetMountNamespaceInode(_ uint32) uint32 {
+	return 0
+}
+
+// SyncNamespace snapshots the mounts for the given namespace using pid as a fallback.
+func (mr *NoOpResolver) SyncNamespace(_ uint32, _ uint32) {}

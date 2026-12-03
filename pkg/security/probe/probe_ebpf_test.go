@@ -1433,3 +1433,81 @@ func TestVerifyEnvironmentTCX(t *testing.T) {
 		})
 	}
 }
+
+func TestPendingMountEventsDeferredAndDropped(t *testing.T) {
+	mr, err := mount.NewResolver(&statsd.NoOpClient{}, nil, mount.ResolverOpts{})
+	require.NoError(t, err)
+
+	const targetNS = uint32(4026532201)
+	require.NoError(t, mr.Insert(model.Mount{
+		MountID:        1,
+		NamespaceInode: targetNS,
+		MountPointStr:  "/",
+		RootStr:        "/",
+		Origin:         model.MountOriginProcfs,
+	}))
+
+	p := newTestEBPFProbe()
+	p.Resolvers = &resolvers.EBPFResolvers{
+		MountResolver: mr,
+	}
+
+	// Submount 302 arrives before its parent 301.
+	require.NoError(t, mr.Insert(model.Mount{
+		MountID:       302,
+		ParentPathKey: model.PathKey{MountID: 301},
+		MountPointStr: "/sub1",
+		RootStr:       "/",
+		Origin:        model.MountOriginEvent,
+	}))
+
+	subEv := &model.Event{
+		BaseEvent: model.BaseEvent{Type: uint32(model.FileMountEventType)},
+		Mount: model.MountEvent{
+			Mount: model.Mount{
+				MountID:       302,
+				ParentPathKey: model.PathKey{MountID: 301},
+			},
+		},
+	}
+	require.True(t, p.shouldDeferMountEvent(subEv))
+	p.enqueuePendingMountEvent(subEv)
+	require.Len(t, p.pendingMountEvents, 1)
+
+	// Submount 304 is rolled back via MountReleased before its parent arrives.
+	require.NoError(t, mr.Insert(model.Mount{
+		MountID:       304,
+		MountIDUnique: 9004,
+		ParentPathKey: model.PathKey{MountID: 301},
+		MountPointStr: "/sub2",
+		RootStr:       "/",
+		Origin:        model.MountOriginEvent,
+	}))
+	rolledBackEv := &model.Event{
+		BaseEvent: model.BaseEvent{Type: uint32(model.FileMountEventType)},
+		Mount: model.MountEvent{
+			Mount: model.Mount{
+				MountID:       304,
+				MountIDUnique: 9004,
+				ParentPathKey: model.PathKey{MountID: 301},
+			},
+		},
+	}
+	p.enqueuePendingMountEvent(rolledBackEv)
+	require.Len(t, p.pendingMountEvents, 2)
+
+	p.dropPendingMountEvent(304, 9004)
+	require.Len(t, p.pendingMountEvents, 1)
+	assert.Equal(t, uint32(302), p.pendingMountEvents[0].Mount.MountID)
+
+	// Parent 301 arrives and resolves submount 302.
+	require.NoError(t, mr.Insert(model.Mount{
+		MountID:       301,
+		ParentPathKey: model.PathKey{MountID: 1},
+		MountPointStr: "/mnt",
+		RootStr:       "/",
+		Origin:        model.MountOriginEvent,
+	}))
+	assert.False(t, p.Resolvers.MountResolver.IsMountDangling(302))
+	assert.Equal(t, targetNS, p.Resolvers.MountResolver.GetMountNamespaceInode(302))
+}

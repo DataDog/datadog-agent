@@ -647,6 +647,7 @@ type Mount struct {
 	Visible              bool     `field:"visible"`  // SECLDoc[visible] Definition:`Mount is visible in the VFS`
 	NamespaceInode       uint32   `field:"-"`
 	MountFlags           uint32   `field:"flags"` // SECLDoc[flags] Definition:`Per-mount attributes represented as a bitmask using the canonical MOUNT_ATTR_* layout`
+	BindMountOverflow    bool     `field:"-"`
 }
 
 // MountEvent represents a mount event

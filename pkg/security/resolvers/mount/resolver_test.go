@@ -621,6 +621,65 @@ func TestTrimMountRoot(t *testing.T) {
 	}
 }
 
+func TestRecursiveCopyTreeDanglingAndNamespaceInheritance(t *testing.T) {
+	mr, err := NewResolver(nil, nil, ResolverOpts{})
+	require.NoError(t, err)
+
+	const targetNS = uint32(4026532200)
+
+	// Root "/" mount of the namespace
+	require.NoError(t, mr.Insert(model.Mount{
+		MountID:        1,
+		NamespaceInode: targetNS,
+		MountPointStr:  "/",
+		RootStr:        "/",
+		Origin:         model.MountOriginProcfs,
+	}))
+
+	// In copy_tree, submounts (302, 303) are attached to the cloned tree root (301)
+	// before 301 is attached to "/" (1), and their NamespaceInode is 0.
+	require.NoError(t, mr.Insert(model.Mount{
+		MountID:       302,
+		ParentPathKey: model.PathKey{MountID: 301},
+		MountPointStr: "/sub1",
+		RootStr:       "/",
+		Origin:        model.MountOriginEvent,
+	}))
+	assert.True(t, mr.IsMountDangling(302))
+	assert.Zero(t, mr.GetMountNamespaceInode(302))
+
+	require.NoError(t, mr.Insert(model.Mount{
+		MountID:       303,
+		ParentPathKey: model.PathKey{MountID: 302},
+		MountPointStr: "/sub2",
+		RootStr:       "/",
+		Origin:        model.MountOriginEvent,
+	}))
+	assert.True(t, mr.IsMountDangling(303))
+	assert.Zero(t, mr.GetMountNamespaceInode(303))
+
+	// Now the cloned tree root (301) is attached to "/" (1).
+	require.NoError(t, mr.Insert(model.Mount{
+		MountID:       301,
+		ParentPathKey: model.PathKey{MountID: 1},
+		MountPointStr: "/mnt",
+		RootStr:       "/",
+		Origin:        model.MountOriginEvent,
+	}))
+
+	assert.False(t, mr.IsMountDangling(301))
+	assert.False(t, mr.IsMountDangling(302))
+	assert.False(t, mr.IsMountDangling(303))
+
+	assert.Equal(t, targetNS, mr.GetMountNamespaceInode(301))
+	assert.Equal(t, targetNS, mr.GetMountNamespaceInode(302))
+	assert.Equal(t, targetNS, mr.GetMountNamespaceInode(303))
+
+	path303, _, _, err := mr.ResolveMountPath(303, 0)
+	require.NoError(t, err)
+	assert.Equal(t, "/mnt/sub1/sub2", path303)
+}
+
 func BenchmarkGetParentPath(b *testing.B) {
 	// Create mount resolver
 	mr, _ := NewResolver(nil, nil, ResolverOpts{})

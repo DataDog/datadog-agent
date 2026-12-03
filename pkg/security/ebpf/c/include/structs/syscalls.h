@@ -45,6 +45,15 @@ struct syscall_table_key_t {
     u64 syscall_key;
 };
 
+#define MAX_PENDING_CLONE_MNTS 4
+#define MAX_MOUNTS_PER_SYSCALL 16
+
+struct clone_mount_info_t {
+    u64 bind_src_mount_id_unique;
+    u32 mount_id;
+    u32 bind_src_mount_id;
+};
+
 struct syscall_cache_t {
     struct policy_t policy;
     u64 type;
@@ -129,21 +138,28 @@ struct syscall_cache_t {
             struct mount *newmnt;
             struct mount *parent;
             struct dentry *mountpoint_dentry;
-            u32 bind_src_mount_id;
             u64 mount_id_unique;
             u64 parent_mount_id_unique;
             u64 bind_src_mount_id_unique;
+            u64 pending_bind_src_mount_id_unique;
 
             // populated from collected
             const char *fstype;
+            u64 unshare_flags;
             struct path_key_t root_key;
             struct path_key_t mountpoint_key;
             dev_t device;
-            int clone_mnt_ctr;
-            int source;
-            u64 ns_inum;
-            u64 unshare_flags;
             u32 mnt_flags;
+            u32 bind_src_mount_id;
+            u32 pending_bind_src_mount_id;
+            u32 ns_inum;
+            u16 clone_mnt_ctr;
+            u16 mount_ctr;
+            u8 seen_idx;
+            u8 overflow;
+            u8 pop_on_completion;
+            struct clone_mount_info_t clone_mounts[MAX_PENDING_CLONE_MNTS];
+            u32 seen_mount_ids[MAX_MOUNTS_PER_SYSCALL];
         } mount;
 
         struct {

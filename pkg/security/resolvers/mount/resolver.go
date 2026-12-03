@@ -306,6 +306,9 @@ func (mr *Resolver) insertMoved(mount *model.Mount) {
 
 	// Update the mount path for all the children
 	mr.walkMountSubtree(mount, func(child *model.Mount) {
+		if mount.NamespaceInode != 0 {
+			child.NamespaceInode = mount.NamespaceInode
+		}
 		child.Path = ""
 		_, _, _, _ = mr.getMountPath(child.MountID, 0)
 	})
@@ -454,6 +457,9 @@ func (mr *Resolver) insert(m *model.Mount) {
 	// Update the list of children of the parent
 	parent, ok := mr.mounts.Get(m.ParentPathKey.MountID)
 	if ok {
+		if m.NamespaceInode == 0 && parent.NamespaceInode != 0 {
+			m.NamespaceInode = parent.NamespaceInode
+		}
 		if !slices.Contains(parent.Children, m.MountID) {
 			parent.Children = append(parent.Children, m.MountID)
 		}
@@ -481,6 +487,12 @@ func (mr *Resolver) insert(m *model.Mount) {
 		for i := start; i < len(m.Children); i++ {
 			mr.dangling.Remove(m.Children[i])
 		}
+	}
+
+	if m.NamespaceInode != 0 {
+		mr.walkMountSubtree(m, func(child *model.Mount) {
+			child.NamespaceInode = m.NamespaceInode
+		})
 	}
 
 	mr.mounts.Add(m.MountID, m)
@@ -754,6 +766,50 @@ func (mr *Resolver) IterateNamespace(nsInode uint32, pid uint32, cb func(*model.
 			cb(mount)
 		}
 	}
+}
+
+// IsMountDangling reports whether mountID or any of its ancestors is waiting for a missing parent mount.
+func (mr *Resolver) IsMountDangling(mountID uint32) bool {
+	mr.lock.RLock()
+	defer mr.lock.RUnlock()
+
+	currID := mountID
+	for range maxMountPathDepth {
+		if currID == 0 {
+			return false
+		}
+		if mr.dangling.Contains(currID) {
+			return true
+		}
+		mnt, ok := mr.mounts.Peek(currID)
+		if !ok || mnt == nil {
+			return true
+		}
+		if mnt.Detached || mnt.MountPointStr == "/" || len(mnt.Path) > 0 {
+			return false
+		}
+		currID = mnt.ParentPathKey.MountID
+	}
+	return false
+}
+
+// GetMountNamespaceInode returns the cached NamespaceInode for mountID if present.
+func (mr *Resolver) GetMountNamespaceInode(mountID uint32) uint32 {
+	mr.lock.RLock()
+	defer mr.lock.RUnlock()
+
+	if mnt, ok := mr.mounts.Peek(mountID); ok && mnt != nil {
+		return mnt.NamespaceInode
+	}
+	return 0
+}
+
+// SyncNamespace snapshots the mounts for the given namespace using pid as a fallback.
+func (mr *Resolver) SyncNamespace(nsInode uint32, pid uint32) {
+	mr.lock.Lock()
+	defer mr.lock.Unlock()
+
+	_ = mr.syncNamespaceLocked(nsInode, pid)
 }
 
 // NewResolver instantiates a new mount resolver

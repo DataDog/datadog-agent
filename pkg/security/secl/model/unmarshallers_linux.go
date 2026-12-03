@@ -491,7 +491,7 @@ func (m *Mount) UnmarshalBinary(data []byte) (int, error) {
 
 	m.NamespaceInode = binary.NativeEndian.Uint32(data[52:56])
 	m.MountFlags = NormalizeMountFlagsFromVFS(binary.NativeEndian.Uint32(data[56:60]))
-	// data[60:64] - padding
+	m.BindMountOverflow = binary.NativeEndian.Uint32(data[60:64]) != 0
 	return 96, nil
 }
 
@@ -530,6 +530,10 @@ func (e *UnshareMountNSEvent) UnmarshalBinary(data []byte) (int, error) {
 		return 0, err
 	}
 	e.Origin = MountOriginUnshare
+	if e.Detached {
+		e.RootStr = "/"
+		e.MountPointStr = "/"
+	}
 
 	return n, nil
 }

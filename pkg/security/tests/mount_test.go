@@ -17,6 +17,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"syscall"
 	"testing"
@@ -255,11 +256,39 @@ func TestMountPropagated(t *testing.T) {
 		withFlags(syscall.MS_BIND|syscall.MS_REC),
 	)
 
-	if err := bindMnt.mount(); err != nil {
-		t.Fatal(err)
+	var seenMountPaths []string
+	var seenMountsMu sync.Mutex
+	testPropagatedDrivePath := path.Join(dir1BindMntPath, "test-drive")
+
+	if !ebpfLessEnabled {
+		test.DrainProbeEvents()
+		_ = test.GetProbeEvent(func() error {
+			if err := bindMnt.mount(); err != nil {
+				t.Fatal(err)
+			}
+			return nil
+		}, func(event *model.Event) bool {
+			if event.GetType() != "mount" {
+				return false
+			}
+			mountpointPath := event.GetMountMountpointPath()
+			if mountpointPath != dir1BindMntPath && mountpointPath != testPropagatedDrivePath {
+				return false
+			}
+			assert.NotEqual(t, uint32(0), event.Mount.NamespaceInode, "Mount namespace inode not captured")
+			assert.NotEqual(t, uint32(0), event.Mount.BindSrcMountID, "Bind source mount ID not captured")
+			seenMountsMu.Lock()
+			seenMountPaths = append(seenMountPaths, mountpointPath)
+			done := len(seenMountPaths) == 2
+			seenMountsMu.Unlock()
+			return done
+		}, 5*time.Second, model.FileMountEventType)
+	} else {
+		if err := bindMnt.mount(); err != nil {
+			t.Fatal(err)
+		}
 	}
 	defer func() {
-		testPropagatedDrivePath := path.Join(dir1BindMntPath, "test-drive")
 		if err := syscall.Unmount(testPropagatedDrivePath, syscall.MNT_FORCE); err != nil {
 			t.Logf("Failed to unmount %s", testPropagatedDrivePath)
 		}
@@ -268,6 +297,26 @@ func TestMountPropagated(t *testing.T) {
 			t.Logf("Failed to umount %s", bindMnt.target)
 		}
 	}()
+
+	if !ebpfLessEnabled {
+		seenMountsMu.Lock()
+		assert.Equal(t, []string{dir1BindMntPath, testPropagatedDrivePath}, seenMountPaths)
+		seenMountsMu.Unlock()
+
+		if p, ok := test.probe.PlatformProbe.(*sprobe.EBPFProbe); ok {
+			subMountID, err := getMountID(testPropagatedDrivePath)
+			if assert.NoError(t, err) {
+				resolvedPath, _, _, err := p.Resolvers.MountResolver.ResolveMountPath(subMountID, 0)
+				assert.NoError(t, err)
+				assert.Equal(t, testPropagatedDrivePath, resolvedPath)
+				subMnt, _, subOrigin, err := p.Resolvers.MountResolver.ResolveMount(subMountID, 0)
+				if assert.NoError(t, err) && assert.NotNil(t, subMnt) {
+					assert.Equal(t, model.MountOriginEvent, subOrigin)
+					assert.NotZero(t, subMnt.NamespaceInode)
+				}
+			}
+		}
+	}
 
 	file, _, err := test.Path("dir1-bind-mounted/test-drive/test-file")
 	if err != nil {

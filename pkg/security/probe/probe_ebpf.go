@@ -220,9 +220,10 @@ type EBPFProbe struct {
 	// onNewPCE / onCgroupUpdate are stored as function values rather than declared as
 	// methods because a `p.method` expression allocates a fresh method value on every
 	// call; binding them once at probe init keeps the per-event hot path allocation-free.
-	relatedEvents  []*model.Event
-	onNewPCE       func(*model.ProcessCacheEntry, error)
-	onCgroupUpdate func(*model.ProcessCacheEntry)
+	relatedEvents      []*model.Event
+	pendingMountEvents []*model.Event
+	onNewPCE           func(*model.ProcessCacheEntry, error)
+	onCgroupUpdate     func(*model.ProcessCacheEntry)
 
 	// kernelTracksCGroupID mirrors get_current_cgroup_id() in ebpf/c/include/helpers/cgroup.h:
 	// the kernel only refreshes proc_cache's cgroup inode when bpf_get_current_cgroup_id() is
@@ -1745,6 +1746,12 @@ func (p *EBPFProbe) handleEvent(CPU int, data []byte) {
 	}
 	offset += read
 
+	if len(p.pendingMountEvents) > 0 &&
+		(event.PIDContext.Pid != p.pendingMountEvents[0].PIDContext.Pid ||
+			(eventType != model.FileMountEventType && eventType != model.FileMoveMountEventType && eventType != model.PivotRootEventType)) {
+		p.flushAllPendingMountEvents()
+	}
+
 	// save netns handle if applicable
 	p.Resolvers.NamespaceResolver.PushNetworkNamespaceHandleRequest(event.PIDContext.NetNS, event.PIDContext.Pid)
 
@@ -1773,7 +1780,15 @@ func (p *EBPFProbe) handleEvent(CPU int, data []byte) {
 		p.DispatchEvent(relatedEvent, true)
 	}
 
+	if p.shouldDeferMountEvent(event) {
+		p.enqueuePendingMountEvent(event)
+		return
+	}
+
 	p.DispatchEvent(event, true)
+	if eventType == model.FileMountEventType || eventType == model.FileMoveMountEventType || eventType == model.PivotRootEventType {
+		p.flushReadyPendingMountEvents()
+	}
 
 	// applyPostDispatchProcessUpdates runs after the event has been dispatched,
 	// so a rule is evaluated against the process state that preceded the event.
@@ -1831,15 +1846,8 @@ func (p *EBPFProbe) handleRegularEvent(event *model.Event, offset int, dataLen u
 			return false
 		}
 
-		// TODO: this should be moved in the resolver itself in order to handle the fallbacks
-		if event.Mount.GetFSType() == "nsfs" {
-			nsid := uint32(event.Mount.RootPathKey.Inode)
-			mountPath, _, _, err := p.Resolvers.MountResolver.ResolveMountPath(event.Mount.MountID, event.PIDContext.Pid)
-			if err != nil {
-				seclog.Debugf("failed to get mount path: %v", err)
-			} else {
-				p.Resolvers.NamespaceResolver.PushNetworkNamespaceMountRequest(nsid, event.PIDContext.Pid, mountPath)
-			}
+		if !p.shouldDeferMountEvent(event) {
+			p.resolveNSFS(event)
 		}
 
 	case model.FileUmountEventType:
@@ -2401,6 +2409,8 @@ func (p *EBPFProbe) handleEarlyReturnEvents(event *model.Event, offset int, data
 		if !p.regularUnmarshalEvent(&event.MountReleased, eventType, offset, dataLen, data) {
 			return false
 		}
+
+		p.dropPendingMountEvent(event.MountReleased.MountID, event.MountReleased.MountIDUnique)
 
 		// Delete new mount point from cache
 		if err = p.Resolvers.MountResolver.Delete(event.MountReleased.MountID, event.MountReleased.MountIDUnique); err != nil {
@@ -3101,7 +3111,99 @@ func (p *EBPFProbe) handleNewMount(ev *model.Event, m *model.Mount) error {
 		return fmt.Errorf("failed to insert mount event: %w", err)
 	}
 
+	if m.NamespaceInode == 0 {
+		m.NamespaceInode = p.Resolvers.MountResolver.GetMountNamespaceInode(m.MountID)
+	}
+
+	if m.BindMountOverflow {
+		p.Resolvers.MountResolver.SyncNamespace(m.NamespaceInode, ev.PIDContext.Pid)
+	}
+
 	return nil
+}
+
+const maxPendingMountEvents = 16
+
+func (p *EBPFProbe) resolveNSFS(event *model.Event) {
+	// TODO: this should be moved in the resolver itself in order to handle the fallbacks
+	if event.Mount.GetFSType() == "nsfs" {
+		nsid := uint32(event.Mount.RootPathKey.Inode)
+		mountPath, _, _, err := p.Resolvers.MountResolver.ResolveMountPath(event.Mount.MountID, event.PIDContext.Pid)
+		if err != nil {
+			seclog.Debugf("failed to get mount path: %v", err)
+		} else {
+			p.Resolvers.NamespaceResolver.PushNetworkNamespaceMountRequest(nsid, event.PIDContext.Pid, mountPath)
+		}
+	}
+}
+
+func (p *EBPFProbe) shouldDeferMountEvent(event *model.Event) bool {
+	eventType := event.GetEventType()
+	if eventType != model.FileMountEventType && eventType != model.FileMoveMountEventType {
+		return false
+	}
+	if event.Mount.Detached || len(p.pendingMountEvents) >= maxPendingMountEvents {
+		return false
+	}
+	return p.Resolvers.MountResolver.IsMountDangling(event.Mount.MountID)
+}
+
+func (p *EBPFProbe) enqueuePendingMountEvent(event *model.Event) {
+	pending := p.getPoolEvent()
+	*pending = *event
+	if pending.ProcessCacheEntry != nil {
+		pending.ProcessContext = &pending.ProcessCacheEntry.ProcessContext
+	}
+	p.pendingMountEvents = append(p.pendingMountEvents, pending)
+}
+
+func (p *EBPFProbe) dispatchPendingMountEvent(pending *model.Event) {
+	if pending.Mount.NamespaceInode == 0 {
+		pending.Mount.NamespaceInode = p.Resolvers.MountResolver.GetMountNamespaceInode(pending.Mount.MountID)
+	}
+	p.resolveNSFS(pending)
+	p.DispatchEvent(pending, true)
+	p.putBackPoolEvent(pending)
+}
+
+func (p *EBPFProbe) flushReadyPendingMountEvents() {
+	if len(p.pendingMountEvents) == 0 {
+		return
+	}
+	kept := p.pendingMountEvents[:0]
+	for i, pending := range p.pendingMountEvents {
+		p.pendingMountEvents[i] = nil
+		if !p.Resolvers.MountResolver.IsMountDangling(pending.Mount.MountID) {
+			p.dispatchPendingMountEvent(pending)
+		} else {
+			kept = append(kept, pending)
+		}
+	}
+	p.pendingMountEvents = kept
+}
+
+func (p *EBPFProbe) flushAllPendingMountEvents() {
+	for i, pending := range p.pendingMountEvents {
+		p.pendingMountEvents[i] = nil
+		p.dispatchPendingMountEvent(pending)
+	}
+	p.pendingMountEvents = p.pendingMountEvents[:0]
+}
+
+func (p *EBPFProbe) dropPendingMountEvent(mountID uint32, mountIDUnique uint64) {
+	if len(p.pendingMountEvents) == 0 {
+		return
+	}
+	kept := p.pendingMountEvents[:0]
+	for i, pending := range p.pendingMountEvents {
+		p.pendingMountEvents[i] = nil
+		if pending.Mount.MountID == mountID && (pending.Mount.MountIDUnique == 0 || mountIDUnique == 0 || pending.Mount.MountIDUnique == mountIDUnique) {
+			p.putBackPoolEvent(pending)
+		} else {
+			kept = append(kept, pending)
+		}
+	}
+	p.pendingMountEvents = kept
 }
 
 func (p *EBPFProbe) applyDefaultFilterPolicies() {

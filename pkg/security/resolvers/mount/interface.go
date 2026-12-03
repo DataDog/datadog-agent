@@ -28,4 +28,7 @@ type ResolverInterface interface {
 	ToJSON() ([]byte, error)
 	Iterate(cb func(*model.Mount))
 	IterateNamespace(nsInode uint32, pid uint32, cb func(*model.Mount))
+	IsMountDangling(mountID uint32) bool
+	GetMountNamespaceInode(mountID uint32) uint32
+	SyncNamespace(nsInode uint32, pid uint32)
 }

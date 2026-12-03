@@ -375,14 +375,8 @@ func TestMoveMountRecursivePropagation(t *testing.T) {
 
 		p, _ := test.probe.PlatformProbe.(*sprobe.EBPFProbe)
 		for _, i := range mountIDs {
-			path, _, _, _ := p.Resolvers.MountResolver.ResolveMountPath(i, 0)
-
-			if len(path) == 0 || !strings.Contains(path, "tmp1") && !strings.Contains(path, "tmp2") {
-				// Some paths aren't being fully resolved due to missing mounts in the chain
-				// Need to figure out what are these mount points and why they aren't to be found anywhere
-				continue
-			}
-
+			path, _, _, err := p.Resolvers.MountResolver.ResolveMountPath(i, 0)
+			assert.NoError(t, err)
 			assert.True(t, strings.Contains(path, te.submountDirDst), fmt.Sprintf("Path %s wasn't moved. Destination=%s", path, te.submountDirDst))
 		}
 	})
