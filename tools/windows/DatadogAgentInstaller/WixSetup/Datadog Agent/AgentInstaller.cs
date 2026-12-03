@@ -82,6 +82,11 @@ namespace WixSetup.Datadog_Agent
                 {
                     AttributesDefinition = "Secure=yes"
                 },
+                // Set by ReadInstallState, which may run in the UI sequence
+                new Property("DDAGENTUSER_NAME_FROM_REGISTRY")
+                {
+                    AttributesDefinition = "Secure=yes"
+                },
                 // User provided password property
                 new Property("DDAGENTUSER_PASSWORD")
                 {
