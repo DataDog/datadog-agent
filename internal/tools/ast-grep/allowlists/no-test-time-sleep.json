@@ -94,7 +94,6 @@
   "pkg/gpu/safenvml/telemetry_test.go": 3,
   "pkg/inventory/software/collector_test.go": 1,
   "pkg/languagedetection/privileged/privileged_detector_test.go": 2,
-  "pkg/logs/launchers/container/tailerfactory/tailers/tailer_test.go": 4,
   "pkg/logs/launchers/listener/tcp_test.go": 8,
   "pkg/logs/tailers/file/tailer_test.go": 2,
   "pkg/logs/tailers/file/tailer_windows_test.go": 2,
