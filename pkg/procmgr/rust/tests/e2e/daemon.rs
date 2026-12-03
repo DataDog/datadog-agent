@@ -234,3 +234,41 @@ fn staging_dir_is_left_alone_without_the_opt_in() {
             .is_file()
     );
 }
+
+/// The path alone is not an opt-in. Without the token the daemon must not remove the directory,
+/// even though `DD_PM_CLEANUP_DIR` names it.
+#[cfg(unix)]
+#[test]
+fn staging_dir_is_left_alone_when_only_the_path_is_set() {
+    let env = TestEnv::new().with_process("staging_probe");
+    let staging = make_staging_dir(&env);
+    let staging_str = staging.display().to_string();
+    let mut procmgr = env
+        .with_daemon_env(&[("DD_PM_CLEANUP_DIR", staging_str.as_str())])
+        .start();
+    procmgr
+        .wait_for_process_running("staging_probe")
+        .expect("staging_probe should be running");
+    wait_for_probe_ready(&procmgr);
+
+    let status = procmgr.stop_daemon();
+    assert_eq!(
+        status.code(),
+        Some(0),
+        "daemon should exit cleanly: {status:?}"
+    );
+    assert_eq!(read_probe_record(&procmgr), "at_stop=true after_wait=true");
+    procmgr.assert_daemon_log_line_contains(&["no cleanup token", staging_str.as_str()]);
+    assert!(
+        // The name must match STAGING_TOKEN_FILE in src/platform/staging.rs.
+        staging.join(".dd-procmgr-cleanup").is_file(),
+        "without DD_PM_CLEANUP_TOKEN the staging directory must stay in place"
+    );
+    assert!(
+        staging
+            .join("services")
+            .join("custom")
+            .join("run")
+            .is_file()
+    );
+}

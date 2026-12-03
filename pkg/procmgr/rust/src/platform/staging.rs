@@ -31,6 +31,15 @@ const STAGING_TOKEN_MAX_LEN: u64 = 128;
 /// The deepest directory nesting that is removed. A deeper tree is left in place.
 const STAGING_MAX_DEPTH: usize = 256;
 
+/// The most entries one directory may hold and still be removed. A larger directory is left in
+/// place, so the names kept in memory during a removal stay bounded.
+const STAGING_MAX_ENTRIES: usize = 1024;
+
+/// The most names that may be held at once across the whole walk, sixteen full directories' worth.
+/// A directory whose listing would pass it is left in place, so memory stays bounded for a deep
+/// tree as well as a wide one.
+const STAGING_MAX_HELD_ENTRIES: usize = 16_384;
+
 /// How long shutdown waits for the staging directory to go. A filesystem that stops answering
 /// must not hold PID 1 past the container's stop grace period. The removal keeps running on
 /// its helper thread, which the process exit ends.
@@ -482,7 +491,8 @@ fn remove_dir_contents(
     depth: usize,
     max_depth: usize,
 ) -> Result<(), String> {
-    remove_dir_contents_with(dir, root, depth, max_depth, &mut |_| {})
+    let mut held = 0;
+    remove_dir_contents_with(dir, root, depth, max_depth, &mut held, &mut |_| {})
 }
 
 /// `remove_dir_contents`, with `before_unlink` run for each nested directory after it is emptied
@@ -498,9 +508,31 @@ fn remove_dir_contents_with(
     root: Mount,
     depth: usize,
     max_depth: usize,
+    held: &mut usize,
     before_unlink: &mut dyn FnMut(&CStr),
 ) -> Result<(), String> {
-    let names = list_dir(dir).map_err(|err| format!("directory could not be listed: {err}"))?;
+    // The listing stops at the smaller of the per-directory cap and what the walk may still hold,
+    // so a refused directory never keeps a name past the total.
+    let allowance = STAGING_MAX_HELD_ENTRIES.saturating_sub(*held);
+    let limit = STAGING_MAX_ENTRIES.min(allowance);
+    let names = match list_dir(dir, limit) {
+        Ok(names) => names,
+        Err(ListError::TooMany) if limit < STAGING_MAX_ENTRIES => {
+            return Err(format!(
+                "directory could not be listed: more than {STAGING_MAX_HELD_ENTRIES} entries are held at once"
+            ));
+        }
+        Err(ListError::TooMany) => {
+            return Err(format!(
+                "directory could not be listed: more than {STAGING_MAX_ENTRIES} entries"
+            ));
+        }
+        Err(ListError::Io(err)) => {
+            return Err(format!("directory could not be listed: {err}"));
+        }
+    };
+    let count = names.len();
+    *held += count;
     let mut first_error: Option<String> = None;
     let mut note = |what: String| {
         first_error.get_or_insert(what);
@@ -563,7 +595,7 @@ fn remove_dir_contents_with(
         };
         make_owner_accessible(child.as_raw_fd(), &opened);
         if let Err(err) =
-            remove_dir_contents_with(&child, root, depth + 1, max_depth, before_unlink)
+            remove_dir_contents_with(&child, root, depth + 1, max_depth, held, before_unlink)
         {
             note(format!("{shown}/{err}"));
         }
@@ -586,6 +618,7 @@ fn remove_dir_contents_with(
             note(format!("{shown}: {err}"));
         }
     }
+    *held -= count;
     first_error.map_or(Ok(()), Err)
 }
 
@@ -603,9 +636,18 @@ fn unlink_entry(dirfd: RawFd, name: &CStr, flags: libc::c_int) -> io::Result<()>
     }
 }
 
-/// The entry names of an open directory, without `.` and `..`.
-fn list_dir(dir: &OwnedFd) -> io::Result<Vec<CString>> {
-    let dup = dir.try_clone()?;
+/// Why a directory could not be listed.
+#[derive(Debug)]
+enum ListError {
+    /// The directory holds more names than the limit allows.
+    TooMany,
+    Io(io::Error),
+}
+
+/// The entry names of an open directory, without `.` and `..`. A directory with more names than
+/// `limit` is refused before the name past the limit is kept.
+fn list_dir(dir: &OwnedFd, limit: usize) -> Result<Vec<CString>, ListError> {
+    let dup = dir.try_clone().map_err(ListError::Io)?;
     let raw = dup.into_raw_fd();
     // SAFETY: `raw` is an open directory descriptor. `fdopendir` owns it on success.
     let stream = unsafe { libc::fdopendir(raw) };
@@ -613,13 +655,14 @@ fn list_dir(dir: &OwnedFd) -> io::Result<Vec<CString>> {
         let err = io::Error::last_os_error();
         // SAFETY: `fdopendir` failed, so `raw` is still ours to close.
         unsafe { libc::close(raw) };
-        return Err(err);
+        return Err(ListError::Io(err));
     }
     // The duplicate shares its offset with `dir`, so start from the beginning.
     // SAFETY: `stream` is a valid open directory stream.
     unsafe { libc::rewinddir(stream) };
     let mut names = Vec::new();
     let mut failure = None;
+    let mut too_many = false;
     loop {
         // A null return is either the end or an error, and only errno tells them apart.
         nix::errno::Errno::clear();
@@ -637,16 +680,23 @@ fn list_dir(dir: &OwnedFd) -> io::Result<Vec<CString>> {
         // SAFETY: `d_name` is a NUL-terminated name inside the entry that `readdir` returned.
         let name = unsafe { CStr::from_ptr((*entry).d_name.as_ptr()) };
         if name.to_bytes() != b"." && name.to_bytes() != b".." {
+            if names.len() == limit {
+                too_many = true;
+                break;
+            }
             names.push(name.to_owned());
         }
     }
     // SAFETY: `stream` is open, and this also closes the duplicated descriptor.
     let closed = unsafe { libc::closedir(stream) };
     if let Some(err) = failure {
-        return Err(err);
+        return Err(ListError::Io(err));
+    }
+    if too_many {
+        return Err(ListError::TooMany);
     }
     if closed != 0 {
-        return Err(io::Error::last_os_error());
+        return Err(ListError::Io(io::Error::last_os_error()));
     }
     Ok(names)
 }
@@ -705,13 +755,14 @@ fn unlink_staging_dir_with(
 #[cfg(all(test, unix))]
 mod startup_staging_tests {
     use super::{
-        Mount, STAGING_MAX_DEPTH, STAGING_TOKEN_FILE, STARTUP_STAGING_PREFIX,
-        check_startup_staging_dir, fstat, open_staging_dir, remove_checked_staging_dir,
-        remove_dir_contents, remove_dir_contents_with, remove_staging_dir_contents,
-        remove_staging_dir_within, require_known_mount_id, unlink_staging_dir_with,
+        ListError, Mount, STAGING_MAX_DEPTH, STAGING_MAX_ENTRIES, STAGING_MAX_HELD_ENTRIES,
+        STAGING_TOKEN_FILE, STARTUP_STAGING_PREFIX, check_startup_staging_dir, fstat, list_dir,
+        open_staging_dir, remove_checked_staging_dir, remove_dir_contents,
+        remove_dir_contents_with, remove_staging_dir_contents, remove_staging_dir_within,
+        require_known_mount_id, unlink_staging_dir_with,
     };
     use std::fs;
-    use std::os::fd::AsRawFd;
+    use std::os::fd::{AsRawFd, OwnedFd};
     use std::os::unix::fs::PermissionsExt;
     use std::path::Path;
 
@@ -727,10 +778,11 @@ mod startup_staging_tests {
     /// directory is left in place.
     #[test]
     fn a_stalled_removal_is_abandoned_at_the_deadline() {
-        let root =
-            std::env::temp_dir().join(format!("procmgr-staging-stall-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&root);
-        make_private_root(&root);
+        // `tempdir` takes its mode from the umask, so make the root private before the parent
+        // check sees it. The directory is removed when the test ends.
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        make_private_root(root);
         let ours = root.join(staging_name());
         fs::create_dir_all(&ours).unwrap();
         let token = "0123456789abcdef0123456789abcdef";
@@ -759,7 +811,6 @@ mod startup_staging_tests {
         helper_done
             .recv_timeout(std::time::Duration::from_secs(5))
             .expect("the helper thread ends once released");
-        fs::remove_dir_all(&root).unwrap();
     }
 
     fn staging_name() -> String {
@@ -773,18 +824,14 @@ mod startup_staging_tests {
 
     #[test]
     fn removes_only_the_named_staging_directory() {
-        let root =
-            std::env::temp_dir().join(format!("procmgr-staging-test-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&root);
-        make_private_root(&root);
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        make_private_root(root);
         let ours = root.join(staging_name());
         let nested = ours.join("services").join("custom");
         fs::create_dir_all(&nested).unwrap();
         fs::write(nested.join("run"), b"#!/bin/sh\n").unwrap();
-        #[cfg(unix)]
-        {
-            fs::set_permissions(&nested, fs::Permissions::from_mode(0o555)).unwrap();
-        }
+        fs::set_permissions(&nested, fs::Permissions::from_mode(0o555)).unwrap();
         let other = root.join("procmgr-processes.d");
         fs::create_dir_all(&other).unwrap();
 
@@ -798,7 +845,6 @@ mod startup_staging_tests {
         assert!(
             check_startup_staging_dir(&root.join("procmgr-processes.d.abcdef").join("..")).is_err()
         );
-        let _ = fs::remove_dir_all(&root);
     }
 
     /// Unlinking a file needs write and search access on its directory, not on the file. A file
@@ -806,13 +852,10 @@ mod startup_staging_tests {
     /// the original too.
     #[test]
     fn removal_leaves_file_modes_and_hard_linked_files_alone() {
-        use std::os::unix::fs::{MetadataExt, PermissionsExt};
-        let root = std::env::temp_dir().join(format!(
-            "procmgr-staging-hardlink-test-{}",
-            std::process::id()
-        ));
-        let _ = fs::remove_dir_all(&root);
-        make_private_root(&root);
+        use std::os::unix::fs::MetadataExt;
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        make_private_root(root);
         let outside = root.join("outside");
         fs::write(&outside, b"x").unwrap();
         fs::set_permissions(&outside, fs::Permissions::from_mode(0o444)).unwrap();
@@ -847,15 +890,13 @@ mod startup_staging_tests {
         );
         assert!(outside_dir.exists(), "removal must not follow the link");
         fs::set_permissions(&outside_dir, fs::Permissions::from_mode(0o755)).unwrap();
-        let _ = fs::remove_dir_all(&root);
     }
 
     #[test]
     fn refuses_symlink_named_as_staging_dir_even_with_trailing_separator() {
-        let root =
-            std::env::temp_dir().join(format!("procmgr-staging-link-test-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&root);
-        make_private_root(&root);
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        make_private_root(root);
         let target = root.join("target");
         fs::create_dir_all(&target).unwrap();
         fs::write(target.join("keep"), b"x").unwrap();
@@ -880,7 +921,6 @@ mod startup_staging_tests {
         }
         assert!(target.join("keep").exists());
         assert!(target.join(STAGING_TOKEN_FILE).exists());
-        let _ = fs::remove_dir_all(&root);
     }
 
     /// The checks and the removal act on the directory that was opened, not on the path. A path
@@ -888,14 +928,11 @@ mod startup_staging_tests {
     /// and the swapped-in name must survive the final unlink.
     #[test]
     fn removal_follows_the_opened_directory_not_the_path() {
-        use std::os::unix::fs::{MetadataExt, PermissionsExt};
+        use std::os::unix::fs::MetadataExt;
         for replacement_is_link in [true, false] {
-            let root = std::env::temp_dir().join(format!(
-                "procmgr-staging-swap-test-{}-{replacement_is_link}",
-                std::process::id()
-            ));
-            let _ = fs::remove_dir_all(&root);
-            make_private_root(&root);
+            let tmp = tempfile::tempdir().unwrap();
+            let root = tmp.path();
+            make_private_root(root);
             let outside = root.join("outside");
             fs::create_dir_all(outside.join("inner")).unwrap();
             fs::write(outside.join("precious"), b"x").unwrap();
@@ -954,7 +991,6 @@ mod startup_staging_tests {
                 assert!(ours.join("other").join("keep").exists());
             }
             fs::set_permissions(outside.join("inner"), fs::Permissions::from_mode(0o755)).unwrap();
-            let _ = fs::remove_dir_all(&root);
         }
     }
 
@@ -962,12 +998,9 @@ mod startup_staging_tests {
     /// failure is reported.
     #[test]
     fn a_blocked_entry_is_reported_and_the_rest_is_removed() {
-        let root = std::env::temp_dir().join(format!(
-            "procmgr-staging-blocked-test-{}",
-            std::process::id()
-        ));
-        let _ = fs::remove_dir_all(&root);
-        make_private_root(&root);
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        make_private_root(root);
         let ours = root.join(staging_name());
         let blocked = ours.join("blocked");
         fs::create_dir_all(&blocked).unwrap();
@@ -997,17 +1030,15 @@ mod startup_staging_tests {
 
         // Root removed it, so there may be nothing left to repair.
         let _ = fs::set_permissions(&blocked, fs::Permissions::from_mode(0o755));
-        let _ = fs::remove_dir_all(&root);
     }
 
     /// A tree nested past the limit is reported and left in place. The walk holds one descriptor
     /// per level, so the test uses a small limit and does not depend on the fd limit.
     #[test]
     fn a_tree_nested_past_the_limit_is_reported_and_left_in_place() {
-        let root =
-            std::env::temp_dir().join(format!("procmgr-staging-deep-test-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&root);
-        make_private_root(&root);
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        make_private_root(root);
         let ours = root.join(staging_name());
         let deep = ours.join(["d"; 10].join("/"));
         fs::create_dir_all(&deep).unwrap();
@@ -1022,7 +1053,121 @@ mod startup_staging_tests {
         // Within the limit, the same tree is removed.
         remove_dir_contents(&opened.dir, mount, 0, 16).unwrap();
         assert!(!ours.join("d").exists());
-        let _ = fs::remove_dir_all(&root);
+    }
+
+    fn fill_dir(dir: &Path, entries: usize) {
+        fs::create_dir_all(dir).unwrap();
+        for i in 0..entries {
+            fs::write(dir.join(format!("f{i}")), b"").unwrap();
+        }
+    }
+
+    /// A directory at the entry cap is listed, and one more entry is refused before the name past
+    /// the limit is kept, so the walk never holds more than the cap for one directory.
+    #[test]
+    fn a_directory_with_too_many_entries_is_not_listed() {
+        let tmp = tempfile::tempdir().unwrap();
+        let at_cap = tmp.path().join("at-cap");
+        fill_dir(&at_cap, STAGING_MAX_ENTRIES);
+        let at_cap_fd = OwnedFd::from(fs::File::open(&at_cap).unwrap());
+        assert_eq!(
+            list_dir(&at_cap_fd, STAGING_MAX_ENTRIES).unwrap().len(),
+            STAGING_MAX_ENTRIES
+        );
+        // A smaller limit (the walk's remaining allowance) refuses the same directory.
+        assert!(matches!(
+            list_dir(&at_cap_fd, STAGING_MAX_ENTRIES - 1),
+            Err(ListError::TooMany)
+        ));
+
+        let over = tmp.path().join("over");
+        fill_dir(&over, STAGING_MAX_ENTRIES + 1);
+        let over_fd = OwnedFd::from(fs::File::open(&over).unwrap());
+        assert!(matches!(
+            list_dir(&over_fd, STAGING_MAX_ENTRIES),
+            Err(ListError::TooMany)
+        ));
+    }
+
+    /// A nested directory over the entry cap is reported and left in place, and the rest of the
+    /// staging directory is still walked.
+    #[test]
+    fn a_nested_directory_over_the_entry_cap_is_left_in_place() {
+        let tmp = tempfile::tempdir().unwrap();
+        make_private_root(tmp.path());
+        let ours = tmp.path().join(staging_name());
+        fs::create_dir(&ours).unwrap();
+        let wide = ours.join("wide");
+        fill_dir(&wide, STAGING_MAX_ENTRIES + 1);
+        fs::create_dir(ours.join("narrow")).unwrap();
+
+        let opened = open_staging_dir(&ours).unwrap();
+        let st = fstat(opened.dir.as_raw_fd()).unwrap();
+        let mount = Mount::of(&opened.dir, &st).unwrap();
+
+        let err = remove_dir_contents(&opened.dir, mount, 0, STAGING_MAX_DEPTH).unwrap_err();
+        assert!(err.contains("could not be listed"), "{err}");
+        assert!(
+            wide.join("f0").exists(),
+            "the oversized directory is left in place"
+        );
+        assert!(
+            !ours.join("narrow").exists(),
+            "the other directory is still removed"
+        );
+    }
+
+    /// The names held across the walk are bounded in total, not only per directory. Each level
+    /// is under the per-directory cap, but the ancestors together would pass the total, so the
+    /// deepest directory is left in place with its contents.
+    #[test]
+    fn a_chain_holding_too_many_names_at_once_is_left_in_place() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        make_private_root(root);
+        let ours = root.join(staging_name());
+        fs::create_dir(&ours).unwrap();
+        // Every level but the last holds `STAGING_MAX_ENTRIES` names: its files plus one subdirectory.
+        let levels = STAGING_MAX_HELD_ENTRIES / STAGING_MAX_ENTRIES + 2;
+        let mut dir = ours.clone();
+        for level in 0..levels {
+            for i in 0..STAGING_MAX_ENTRIES - 1 {
+                fs::write(dir.join(format!("f{i}")), b"").unwrap();
+            }
+            dir = dir.join(format!("d{level}"));
+            fs::create_dir(&dir).unwrap();
+        }
+
+        let opened = open_staging_dir(&ours).unwrap();
+        let st = fstat(opened.dir.as_raw_fd()).unwrap();
+        let mount = Mount::of(&opened.dir, &st).unwrap();
+
+        let err = remove_dir_contents(&opened.dir, mount, 0, STAGING_MAX_DEPTH).unwrap_err();
+        assert!(err.contains("held at once"), "{err}");
+        // The directories above `refused_level` hold `STAGING_MAX_HELD_ENTRIES` names between
+        // them (16 directories of `STAGING_MAX_ENTRIES` each), so the next one is the first that
+        // would pass the total.
+        let refused_level = STAGING_MAX_HELD_ENTRIES / STAGING_MAX_ENTRIES - 1;
+        let mut refused = ours.clone();
+        for level in 0..=refused_level {
+            refused = refused.join(format!("d{level}"));
+        }
+        assert!(
+            refused.join("f0").exists(),
+            "the directory that would pass the total is left in place"
+        );
+    }
+
+    /// Skips a bind-mount test. Set `PROCMGR_REQUIRE_BIND_MOUNT_TESTS=1` where bind mounts are
+    /// permitted (for example a `--privileged` container), so a skip there fails instead.
+    #[cfg(target_os = "linux")]
+    fn skip_bind_mount_test(reason: &str) {
+        if std::env::var_os("PROCMGR_REQUIRE_BIND_MOUNT_TESTS").is_some_and(|v| v == "1") {
+            panic!(
+                "PROCMGR_REQUIRE_BIND_MOUNT_TESTS=1 but the bind-mount test cannot run: {reason}"
+            );
+        }
+        eprintln!("skipped: {reason}");
     }
 
     /// Unmounts a bind mount when dropped, so a failed assertion does not leave it behind.
@@ -1034,7 +1179,7 @@ mod startup_staging_tests {
 
     #[cfg(target_os = "linux")]
     impl BindMount {
-        fn new(source: &Path, target: &Path) -> Option<Self> {
+        fn new(source: &Path, target: &Path) -> std::io::Result<Self> {
             use std::os::unix::ffi::OsStrExt;
             let source = std::ffi::CString::new(source.as_os_str().as_bytes()).unwrap();
             let target = std::ffi::CString::new(target.as_os_str().as_bytes()).unwrap();
@@ -1048,20 +1193,22 @@ mod startup_staging_tests {
                     std::ptr::null(),
                 )
             };
-            (rc == 0).then_some(Self {
+            if rc != 0 {
+                return Err(std::io::Error::last_os_error());
+            }
+            Ok(Self {
                 target,
                 mounted: true,
             })
         }
 
-        /// Whether the mount is gone.
-        fn release(&mut self) -> bool {
+        /// Unmounts the target now. A failed unmount leaves `mounted` set, so `Drop` retries it.
+        fn release(&mut self) {
             if self.mounted {
                 // SAFETY: `target` is NUL-terminated.
                 let rc = unsafe { nix::libc::umount2(self.target.as_ptr(), nix::libc::MNT_DETACH) };
                 self.mounted = rc != 0;
             }
-            !self.mounted
         }
     }
 
@@ -1078,13 +1225,12 @@ mod startup_staging_tests {
     #[test]
     fn a_bind_mount_inside_the_tree_is_not_entered() {
         if !nix::unistd::Uid::effective().is_root() {
-            eprintln!("skipped: needs root to bind mount");
+            skip_bind_mount_test("needs root to bind mount");
             return;
         }
-        let root =
-            std::env::temp_dir().join(format!("procmgr-staging-bind-test-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&root);
-        make_private_root(&root);
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        make_private_root(root);
         let outside = root.join("outside");
         fs::create_dir_all(&outside).unwrap();
         fs::write(outside.join("precious"), b"x").unwrap();
@@ -1092,15 +1238,17 @@ mod startup_staging_tests {
         let mounted = ours.join("mounted");
         fs::create_dir_all(&mounted).unwrap();
         fs::write(ours.join("sibling"), b"x").unwrap();
-        let Some(mut bind) = BindMount::new(&outside, &mounted) else {
-            eprintln!("skipped: bind mounts are not permitted here");
-            let _ = fs::remove_dir_all(&root);
-            return;
+        let mut bind = match BindMount::new(&outside, &mounted) {
+            Ok(bind) => bind,
+            Err(err) => {
+                skip_bind_mount_test(&format!("bind mount failed: {err}"));
+                return;
+            }
         };
 
         let opened = open_staging_dir(&ours).unwrap();
         let result = remove_staging_dir_contents(&opened.dir);
-        let released = bind.release();
+        bind.release();
 
         let err = result.unwrap_err();
         assert!(err.contains("mount point"), "{err}");
@@ -1109,9 +1257,6 @@ mod startup_staging_tests {
             "the bind-mounted directory must not be emptied"
         );
         assert!(!ours.join("sibling").exists());
-        if released {
-            let _ = fs::remove_dir_all(&root);
-        }
     }
 
     /// A bind mount placed exactly at the staging path is not the staging directory, so its
@@ -1120,15 +1265,12 @@ mod startup_staging_tests {
     #[test]
     fn a_bind_mount_at_the_staging_path_is_not_emptied() {
         if !nix::unistd::Uid::effective().is_root() {
-            eprintln!("skipped: needs root to bind mount");
+            skip_bind_mount_test("needs root to bind mount");
             return;
         }
-        let root = std::env::temp_dir().join(format!(
-            "procmgr-staging-bind-root-test-{}",
-            std::process::id()
-        ));
-        let _ = fs::remove_dir_all(&root);
-        make_private_root(&root);
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        make_private_root(root);
         let outside = root.join("outside");
         fs::create_dir_all(&outside).unwrap();
         fs::write(outside.join("precious"), b"x").unwrap();
@@ -1136,14 +1278,16 @@ mod startup_staging_tests {
         fs::write(outside.join(STAGING_TOKEN_FILE), format!("{token}\n")).unwrap();
         let ours = root.join(staging_name());
         fs::create_dir_all(&ours).unwrap();
-        let Some(mut bind) = BindMount::new(&outside, &ours) else {
-            eprintln!("skipped: bind mounts are not permitted here");
-            let _ = fs::remove_dir_all(&root);
-            return;
+        let mut bind = match BindMount::new(&outside, &ours) {
+            Ok(bind) => bind,
+            Err(err) => {
+                skip_bind_mount_test(&format!("bind mount failed: {err}"));
+                return;
+            }
         };
 
         let result = remove_checked_staging_dir(&ours, token);
-        let released = bind.release();
+        bind.release();
 
         let err = result.unwrap_err();
         assert!(err.contains("mount point"), "{err}");
@@ -1151,36 +1295,57 @@ mod startup_staging_tests {
             outside.join("precious").exists(),
             "a mount at the staging path must not be emptied"
         );
-        if released {
-            let _ = fs::remove_dir_all(&root);
-        }
     }
 
     /// A parent that other users can write to can have the staging name replaced. A sticky
     /// parent keeps other users from replacing an entry that this user owns.
-    #[cfg(unix)]
     #[test]
     fn a_parent_writable_by_others_is_refused_unless_sticky() {
-        let root = std::env::temp_dir().join(format!(
-            "procmgr-staging-parent-test-{}",
-            std::process::id()
-        ));
-        let _ = fs::remove_dir_all(&root);
-        make_private_root(&root);
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        make_private_root(root);
         let ours = root.join(staging_name());
         fs::create_dir_all(&ours).unwrap();
         let token = "0123456789abcdef0123456789abcdef";
         fs::write(ours.join(STAGING_TOKEN_FILE), format!("{token}\n")).unwrap();
 
-        fs::set_permissions(&root, fs::Permissions::from_mode(0o777)).unwrap();
+        // Group-writable is refused too, not only world-writable.
+        fs::set_permissions(root, fs::Permissions::from_mode(0o775)).unwrap();
         let err = remove_checked_staging_dir(&ours, token).unwrap_err();
         assert!(err.contains("writable by other users"), "{err}");
         assert!(ours.exists());
 
-        fs::set_permissions(&root, fs::Permissions::from_mode(0o1777)).unwrap();
+        fs::set_permissions(root, fs::Permissions::from_mode(0o777)).unwrap();
+        let err = remove_checked_staging_dir(&ours, token).unwrap_err();
+        assert!(err.contains("writable by other users"), "{err}");
+        assert!(ours.exists());
+
+        fs::set_permissions(root, fs::Permissions::from_mode(0o1777)).unwrap();
         remove_checked_staging_dir(&ours, token).unwrap();
         assert!(!ours.exists());
-        let _ = fs::remove_dir_all(&root);
+    }
+
+    /// The total budget is given back as each directory is finished, so siblings that would pass
+    /// the total if their names were all held at once are each removed in turn.
+    #[test]
+    fn siblings_that_together_pass_the_total_are_all_removed() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        make_private_root(root);
+        let ours = root.join(staging_name());
+        fs::create_dir(&ours).unwrap();
+        // Seventeen siblings of 1023 names is more than the total, but only one is held at a time.
+        let siblings = STAGING_MAX_HELD_ENTRIES / (STAGING_MAX_ENTRIES - 1) + 1;
+        for i in 0..siblings {
+            fill_dir(&ours.join(format!("s{i}")), STAGING_MAX_ENTRIES - 1);
+        }
+
+        let opened = open_staging_dir(&ours).unwrap();
+        let st = fstat(opened.dir.as_raw_fd()).unwrap();
+        let mount = Mount::of(&opened.dir, &st).unwrap();
+
+        remove_dir_contents(&opened.dir, mount, 0, STAGING_MAX_DEPTH).unwrap();
+        assert_eq!(fs::read_dir(&ours).unwrap().count(), 0);
     }
 
     /// On Linux a mount id that cannot be read refuses the walk. Elsewhere there are no mount ids,
@@ -1197,12 +1362,9 @@ mod startup_staging_tests {
 
     #[test]
     fn refuses_an_oversized_token_file() {
-        let root = std::env::temp_dir().join(format!(
-            "procmgr-staging-bigtoken-test-{}",
-            std::process::id()
-        ));
-        let _ = fs::remove_dir_all(&root);
-        make_private_root(&root);
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        make_private_root(root);
         let ours = root.join(staging_name());
         fs::create_dir_all(&ours).unwrap();
         let token = "0123456789abcdef0123456789abcdef";
@@ -1217,15 +1379,13 @@ mod startup_staging_tests {
             "cleanup token file is too large"
         );
         assert!(ours.exists());
-        let _ = fs::remove_dir_all(&root);
     }
 
     #[test]
     fn refuses_a_directory_without_this_launch_token() {
-        let root =
-            std::env::temp_dir().join(format!("procmgr-staging-token-test-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&root);
-        make_private_root(&root);
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        make_private_root(root);
         let ours = root.join(staging_name());
         fs::create_dir_all(&ours).unwrap();
         let token = "0123456789abcdef0123456789abcdef";
@@ -1260,7 +1420,6 @@ mod startup_staging_tests {
             "cleanup token file is not a regular file"
         );
         assert!(ours.exists());
-        let _ = fs::remove_dir_all(&root);
     }
 
     /// A nested directory that is replaced after it was emptied must survive the unlink. The
@@ -1281,13 +1440,19 @@ mod startup_staging_tests {
         let st = fstat(opened.dir.as_raw_fd()).unwrap();
         let mount = Mount::of(&opened.dir, &st).unwrap();
         let (victim_in, moved_in) = (victim.clone(), moved.clone());
-        let result =
-            remove_dir_contents_with(&opened.dir, mount, 0, STAGING_MAX_DEPTH, &mut |name| {
+        let result = remove_dir_contents_with(
+            &opened.dir,
+            mount,
+            0,
+            STAGING_MAX_DEPTH,
+            &mut 0,
+            &mut |name| {
                 if name.to_bytes() == b"victim" {
                     fs::rename(&victim_in, &moved_in).unwrap();
                     fs::create_dir(&victim_in).unwrap();
                 }
-            });
+            },
+        );
 
         let err = result.unwrap_err();
         assert!(err.contains("replaced"), "{err}");
