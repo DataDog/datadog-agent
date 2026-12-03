@@ -272,18 +272,6 @@ http_archive(
 )
 
 http_archive(
-    name = "jemalloc",
-    files = {
-        "BUILD.bazel": "//deps/jemalloc:overlay.BUILD.bazel",
-    },
-    sha256 = "3826bc80232f22ed5c4662f3034f799ca316e819103bdc7bb99018a421706f92",
-    strip_prefix = "jemalloc-5.3.1",
-    urls = [
-        "https://github.com/jemalloc/jemalloc/releases/download/5.3.1/jemalloc-5.3.1.tar.bz2",
-    ],
-)
-
-http_archive(
     name = "openssl",
     build_file = "//deps:openssl.BUILD.bazel",
     patch_strip = 1,

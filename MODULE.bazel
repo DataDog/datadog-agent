@@ -627,6 +627,9 @@ include("//deps/gpg-error:gpg-error.MODULE.bazel")
 include("//deps/gstatus:gstatus.MODULE.bazel")
 
 # buildifier: leave-alone
+include("//deps/jemalloc:jemalloc.MODULE.bazel")
+
+# buildifier: leave-alone
 include("//deps/krb5:krb5.MODULE.bazel")
 
 # buildifier: leave-alone
