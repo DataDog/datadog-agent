@@ -14,6 +14,7 @@ import (
 	"time"
 
 	e2eos "github.com/DataDog/datadog-agent/test/e2e-framework/components/os"
+	"github.com/cenkalti/backoff/v7"
 	"github.com/stretchr/testify/require"
 
 	"github.com/DataDog/datadog-agent/test/e2e-framework/testing/runner"
@@ -39,8 +40,6 @@ var transientInstallScriptErrorMarkers = []string{
 	"curl: (35)",
 	"curl: (56)",
 }
-
-var installScriptRetryDelays = []time.Duration{10 * time.Second, 30 * time.Second}
 
 // InstallOption is an optional function parameter type for InstallParams options
 type InstallOption func(*installParams)
@@ -171,7 +170,7 @@ func (a *Agent) NativePackageVersion() (string, error) {
 	case e2eos.WindowsFamily:
 		return a.PackageVersion()
 	case e2eos.LinuxFamily:
-		debian := a.isDebianFamily()
+		debian := a.host.RemoteHost.OSFlavor == e2eos.Debian || a.host.RemoteHost.OSFlavor == e2eos.Ubuntu
 		command := `rpm -q --qf '%{VERSION}-%{RELEASE}' datadog-agent`
 		if debian {
 			command = `dpkg-query -W -f='${Version}' datadog-agent`
@@ -184,10 +183,6 @@ func (a *Agent) NativePackageVersion() (string, error) {
 	default:
 		return "", fmt.Errorf("unsupported OS family: %v", a.host.RemoteHost.OSFamily)
 	}
-}
-
-func (a *Agent) isDebianFamily() bool {
-	return a.host.RemoteHost.OSFlavor == e2eos.Debian || a.host.RemoteHost.OSFlavor == e2eos.Ubuntu
 }
 
 func normalizeNativePackageVersion(version string, debian bool) string {
@@ -259,30 +254,22 @@ func (a *Agent) installLinuxInstallScript(params *installParams) error {
 		env[name] = value
 	}
 	installCommand := fmt.Sprintf(`bash -c "$(curl -L %s)"`, linuxInstallScriptURL)
-	for attempt := 0; ; attempt++ {
-		_, err = a.host.RemoteHost.Execute(installCommand, client.WithEnvVariables(env))
-		if err == nil || attempt == len(installScriptRetryDelays) {
-			return err
+	_, err = backoff.Retry(a.t().Context(), func() (struct{}, error) {
+		_, err := a.host.RemoteHost.Execute(installCommand, client.WithEnvVariables(env))
+		if err == nil {
+			return struct{}{}, nil
 		}
 		marker, transient := transientInstallScriptErrorMarker(err)
 		if !transient {
-			return err
+			return struct{}{}, backoff.Permanent(err)
 		}
-		delay := installScriptRetryDelays[attempt]
-		a.t().Logf("install script attempt %d/%d failed with transient error %q, retrying in %s", attempt+1, len(installScriptRetryDelays)+1, marker, delay)
-		time.Sleep(delay)
-		if a.isDebianFamily() {
-			if _, cleanErr := a.host.RemoteHost.Execute("sudo rm -rf /var/lib/apt/lists/* && sudo apt-get clean"); cleanErr != nil {
-				a.t().Logf("clearing apt lists before retrying the install script failed: %v", cleanErr)
-			}
-		}
-	}
+		a.t().Logf("install script failed with transient error %q", marker)
+		return struct{}{}, err
+	}, backoff.WithMaxTries(3), backoff.WithBackOff(backoff.NewConstantBackOff(30*time.Second)))
+	return err
 }
 
 func transientInstallScriptErrorMarker(err error) (string, bool) {
-	if err == nil {
-		return "", false
-	}
 	message := err.Error()
 	for _, marker := range transientInstallScriptErrorMarkers {
 		if strings.Contains(message, marker) {
