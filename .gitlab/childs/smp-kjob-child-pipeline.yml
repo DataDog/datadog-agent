@@ -217,10 +217,10 @@ single_machine_performance-kjob-pr-comment:
           exit 0
       fi
     # The pr-commenter service updates the comment with the same header, and
-    # ignores a commit that has no PR.
+    # ignores a commit that has no PR. On an HTTP error, curl fails but still writes the body.
     - |
       set +e
-      out=$(curl https://pr-commenter.us1.ddbuild.io/internal/cit/pr-comment \
+      out=$(curl --fail-with-body https://pr-commenter.us1.ddbuild.io/internal/cit/pr-comment \
           -H "$(authanywhere)" \
           -H "X-DdOrigin: curl" \
           -X PATCH \
