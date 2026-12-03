@@ -136,7 +136,7 @@ func (suite *kindSuite) TestKubeAIInferenceTagsOnContainerMetric() {
 		// eventually timeout s
 		timeout := time.Minute
 
-		// wait 2 * timeout to give eventally enough time to delete the CRD
+		// wait 2 * timeout to give eventually enough time to delete the CRD
 		ctx, cancel := context.WithTimeout(context.Background(), 2*timeout)
 		defer cancel()
 
@@ -196,7 +196,7 @@ func (suite *kindSuite) TestKubeAIInferenceTagsOnContainerMetric() {
 		// eventually timeout
 		timeout := time.Minute
 
-		// wait 2 * timeout to give eventally enough time to delete the pod
+		// wait 2 * timeout to give eventually enough time to delete the pod
 		ctx, cancel := context.WithTimeout(context.Background(), 2*timeout)
 		defer cancel()
 
