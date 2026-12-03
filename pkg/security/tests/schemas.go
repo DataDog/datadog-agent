@@ -35,8 +35,9 @@ func upstreamEventSchemaURL(ref string) string {
 // commit doesn't exist on the public repository (e.g. a mirror whose history has internal-only commits), it
 // falls back to the schema at the tip of the public main branch instead of failing every test with a 404.
 var resolveUpstreamEventSchema = sync.OnceValue(func() string {
-	pinned := upstreamEventSchemaURL(GitAncestorOnMain)
-	if GitAncestorOnMain == "main" {
+	ref := gitAncestorOnMain()
+	pinned := upstreamEventSchemaURL(ref)
+	if ref == defaultGitAncestorOnMain {
 		return pinned
 	}
 
@@ -52,7 +53,7 @@ var resolveUpstreamEventSchema = sync.OnceValue(func() string {
 		if resp.StatusCode != http.StatusNotFound {
 			return pinned
 		}
-		fallback := upstreamEventSchemaURL("main")
+		fallback := upstreamEventSchemaURL(defaultGitAncestorOnMain)
 		fmt.Printf("Upstream schema not found at %s, falling back to %s\n", pinned, fallback)
 		return fallback
 	}
