@@ -23,8 +23,6 @@ omnibus/
 ├── package-scripts/ ← Pre/post install shell scripts for deb and rpm packages
 │   ├── agent-deb/  (preinst, postinst, prerm, postrm)
 │   ├── agent-rpm/  (preinst, posttrans, prerm)
-│   ├── dogstatsd-deb/
-│   ├── dogstatsd-rpm/
 │   ├── ddot-deb/
 │   ├── ddot-rpm/
 │   ├── installer-deb/

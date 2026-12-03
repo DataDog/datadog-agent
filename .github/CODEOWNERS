@@ -53,10 +53,12 @@
 /.agents/skills/review-pr-comments/             @DataDog/agent-devx
 /.agents/skills/run-e2e/                        @DataDog/agent-devx
 /.agents/skills/run-jira/                       @DataDog/agent-devx
+/.agents/skills/run-macos-e2e/                  @DataDog/windows-products
 /.agents/skills/run-windows-e2e/                @DataDog/windows-products
 /.agents/skills/update-3rd-party-libs           @DataDog/agent-build
 /.agents/skills/update-otel-deps/               @DataDog/opentelemetry-agent
 /.agents/skills/write-e2e/                      @DataDog/agent-devx
+/.agents/skills/write-test/                     @DataDog/agent-devx
 /.agents/skills/locate-config-setting/          @DataDog/fleet-automation
 # changing the config of mockery will regenerate the mocks, so owners will have to review anyway
 /.mockery.yaml                                  # do not notify anyone
@@ -130,6 +132,7 @@
 /.github/workflows/collector-generate-and-update.yml @DataDog/opentelemetry-agent @DataDog/agent-devx
 /.github/workflows/update-kubernetes-versions.yml    @DataDog/container-integrations @DataDog/agent-devx
 /.github/workflows/update-changelog.yml              @DataDog/agent-delivery @DataDog/agent-devx
+/.github/workflows/update-generatedsettings.yml      @DataDog/agent-delivery @DataDog/fleet-automation @DataDog/agent-devx
 
 # Gitlab files
 # Files containing job contents are owned by teams in charge of the jobs + agent-devx or agent-delivery or agent-build
@@ -167,7 +170,6 @@
 /.gitlab/test/integration_test/otel.yml                                   @DataDog/agent-devx @DataDog/opentelemetry-agent
 /.gitlab/deploy/internal_image_deploy/internal_image_deploy.yml           @DataDog/agent-delivery
 /.gitlab/deploy/internal_kubernetes_deploy/internal_kubernetes_deploy.yml @DataDog/agent-delivery
-/.gitlab/build/package_deps_build/package_deps_build.yml                  @DataDog/agent-devx @DataDog/ebpf-platform
 /.gitlab/build/source_test/golang_deps_diff.yml                           @DataDog/agent-runtimes
 /.gitlab/build/source_test/*                                              @DataDog/agent-devx
 /.gitlab/build/source_test/linux.yml                                      @DataDog/agent-devx @Datadog/agent-build
@@ -1258,6 +1260,7 @@
 /test/regression/container/logs/                                  @DataDog/agent-log-pipelines
 /test/regression/container/metrics/                               @DataDog/agent-metric-pipelines
 /test/regression/container/agent-metric-pipelines/                @DataDog/agent-metric-pipelines
+/test/regression/container/anomalydetection/                      @DataDog/agent-anomaly-detection
 /test/regression/container/openmetrics/                         @DataDog/single-machine-performance @DataDog/agent-integrations
 
 /tools/                                                              @DataDog/agent-devx

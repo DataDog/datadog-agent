@@ -96,7 +96,8 @@ Descriptors resolve through `resources/aws/platforms.json` via `aws.GetAMI`. See
 `scenarios/aws/ec2/host_selection.go`. It runs on every provisioning, so `UpdateEnv` keeps the
 choice. Resolution order, first match wins:
 
-1. macOS and Windows hosts are never changed.
+1. macOS and Windows hosts set by the suite are never changed. A suite that sets no OS can still get
+   one from `ddinfra:osDescriptor` (`dda inv aws.create-vm --os-family windows-server` relies on it).
 2. Suites that set their own AMI (`WithAMI`) are not changed.
 3. Suites that set their own OS or architecture (`WithOS`, `WithOSArch`) keep it, except that an
    explicit `ddinfra:osArch` still sets the architecture of their Linux host, so running a suite
@@ -108,7 +109,9 @@ choice. Resolution order, first match wins:
    architecture of that package (from its file name).
 
 When the architecture changes, an explicit instance type is mapped to the same size in it
-(`t3.xlarge` → `t4g.xlarge`), or the run fails if there is none.
+(`t3.xlarge` → `t4g.xlarge`), or the run fails if there is none. A selection that amounts to the
+default host (e.g. the amd64 packages of an x64 CI job) leaves the suite's options untouched, apart
+from an explicit instance type of the other architecture.
 
 A combination without an AMI in `platforms.json` fails before provisioning, and the error lists the
 available versions. `ubuntu:22-04` has no arm64 AMI, so add `-c ddinfra:osDescriptor=ubuntu:24-04`
@@ -334,13 +337,14 @@ Existing macOS suites: `tests/agent-platform/tests/macos_install_test.go`
 
 ## Default image registry
 
-Two `config.Env` accessors decide where an image comes from; never hardcode a registry
+Three `config.Env` accessors decide where an image comes from; never hardcode a registry
 host in a component or scenario.
 
 | Accessor | Use for | AWS | GCP / Azure / local |
 |----------|---------|-----|---------------------|
 | `DatadogPublicRegistry()` | publicly released Datadog images (agent, cluster-agent, ddot-collector, operator, dogstatsd, fakeintake) | `<internal ECR>/ecr-public/datadog` | `registry.datadoghq.com` |
-| `InternalDockerhubMirror()` | anything published to Docker Hub, including the unstable `agent-dev` images behind the FIPS and OTel variants | `<internal ECR>/dockerhub` | `registry-1.docker.io` |
+| `InternalDockerhubMirror()` | anything published to Docker Hub, including the unstable `agent-dev` FIPS images | `<internal ECR>/dockerhub` | `registry-1.docker.io` |
+| `DatadogDevRegistry()` | the default `agent-dev` image of the `-full` flavor (Agent with embedded DDOT collector); never an anonymous Docker Hub pull | `<internal ECR>/dockerhub/datadog` (tse-playground: `registry.datadoghq.com`) | `registry.datadoghq.com` |
 
 On AWS both are pull-through cache prefixes, so the pull stays inside the account. The AWS
 value is per-environment (`resources/aws/environmentDefaults.go`) and overridable through
@@ -348,7 +352,7 @@ value is per-environment (`resources/aws/environmentDefaults.go`) and overridabl
 
 `components/datadog/agent/docker_image.go` owns the resolution order: an explicit image tag
 > `ddagent:fullImagePath` > pipeline + SHA (`<InternalRegistry()>/agent-qa:<id>-<sha>`) >
-the OTel/FIPS dev repository > the default repository above. Only the last branch is
+the `-full`/FIPS dev repository > the default repository above. Only the last branch is
 registry-dependent, so a test targeting a pipeline is unaffected by any of this.
 
 Two deliberate exceptions, commented where they occur:
