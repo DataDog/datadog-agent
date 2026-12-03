@@ -12,6 +12,7 @@ from invoke.context import Context
 AGENT_QA_ECR = "669783387624.dkr.ecr.us-east-1.amazonaws.com"
 AGENT_SANDBOX_ECR = "376334461865.dkr.ecr.us-east-1.amazonaws.com"
 AGENT_SANDBOX_ECR_PROFILE = "sso-agent-sandbox-account-admin-8h"
+AGENT_QA_GAR = "us-central1-docker.pkg.dev"
 
 # (registry, username, password)
 Credential = tuple[str, str, str]
@@ -44,3 +45,17 @@ def agent_sandbox_ecr_credential(ctx: Context, *images: str | None) -> Credentia
         hide=True,
     ).stdout.strip()
     return AGENT_SANDBOX_ECR, "AWS", password
+
+
+def agent_qa_gar_credential(ctx: Context) -> Credential | None:
+    """Mint a GCP Artifact Registry OAuth access token, or warn and return None when gcloud can't."""
+    for cmd in ("gcloud auth print-access-token --quiet", "gcloud auth application-default print-access-token --quiet"):
+        res = ctx.run(cmd, hide=True, warn=True)
+        if res and res.exited == 0 and res.stdout.strip():
+            return AGENT_QA_GAR, "oauth2accesstoken", res.stdout.strip()
+    print(
+        "WARNING: Could not get GCP access token for Artifact Registry. "
+        "Run `gcloud auth login` or `gcloud auth application-default login`. "
+        "Workloads pulling images from datadog-agent-qa Artifact Registry may fail."
+    )
+    return None

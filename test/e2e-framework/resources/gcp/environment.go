@@ -56,6 +56,7 @@ const (
 	DDInfraDefaultSubnetNameParamName      = "gcp/defaultSubnet"
 	DDInfraDefaultRegionNameParamName      = "gcp/defaultRegion"
 	DDInfraDefaultZoneNameParamName        = "gcp/defaultZone"
+	DDInfraDefaultInternalRegistry         = "gcp/defaultInternalRegistry"
 	DDInfraDefautVMServiceAccountParamName = "gcp/defaultVMServiceAccount"
 	DDInfraGKEEnableAutopilot              = "gcp/gke/enableAutopilot"
 	DDInfraGKENodeCountParamName           = "gcp/gke/nodeCount"
@@ -159,7 +160,7 @@ func logIn(ctx *pulumi.Context) {
 // Cross Cloud Provider config
 
 func (e *Environment) InternalRegistry() string {
-	return "us-central1-docker.pkg.dev/datadog-agent-qa/agent-qa"
+	return e.GetStringWithDefault(e.InfraConfig, DDInfraDefaultInternalRegistry, e.envDefault.ddInfra.defaultInternalRegistry)
 }
 
 func (e *Environment) InternalDockerhubMirror() string {

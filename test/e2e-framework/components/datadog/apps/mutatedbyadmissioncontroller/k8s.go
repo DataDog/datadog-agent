@@ -209,8 +209,8 @@ func k8sDeploymentWithLibInjection(e config.Env, namespace string, name string, 
 	}
 
 	pythonImage := "python:3.12-slim"
-	if e.ImagePullRegistry() != "" {
-		pythonImage = strings.SplitN(e.ImagePullRegistry(), ",", 2)[0] + "/dockerhub/library/python:3.12-slim"
+	if reg := strings.SplitN(e.ImagePullRegistry(), ",", 2)[0]; strings.Contains(reg, ".dkr.ecr.") {
+		pythonImage = reg + "/dockerhub/library/python:3.12-slim"
 	}
 
 	if _, err := appsv1.NewDeployment(e.Ctx(), name, &appsv1.DeploymentArgs{

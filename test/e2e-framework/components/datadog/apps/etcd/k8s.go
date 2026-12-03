@@ -122,7 +122,9 @@ func K8sAppDefinition(e config.Env, kubeProvider *kubernetes.Provider, opts ...p
 		imagePullSecrets = append(imagePullSecrets, corev1.LocalObjectReferenceArgs{
 			Name: imgPullSecret.Metadata.Name(),
 		})
-		etcdImage = strings.SplitN(e.ImagePullRegistry(), ",", 2)[0] + "/quay/coreos/etcd:v3.5.1"
+		if reg := strings.SplitN(e.ImagePullRegistry(), ",", 2)[0]; strings.Contains(reg, ".dkr.ecr.") {
+			etcdImage = reg + "/quay/coreos/etcd:v3.5.1"
+		}
 	}
 
 	_, err = appsv1.NewDeployment(e.Ctx(), "etcd", &appsv1.DeploymentArgs{

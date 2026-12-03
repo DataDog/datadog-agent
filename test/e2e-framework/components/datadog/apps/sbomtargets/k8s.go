@@ -149,7 +149,7 @@ func K8sAppDefinition(e config.Env, kubeProvider *kubernetes.Provider, opts ...p
 // with no configured registry (local, where the mirror is not reachable).
 func mirroredImage(e config.Env, image string) string {
 	reg := strings.SplitN(e.ImagePullRegistry(), ",", 2)[0]
-	if reg == "" {
+	if !strings.Contains(reg, ".dkr.ecr.") {
 		return image
 	}
 	// A component before the first "/" that contains "." or ":" is a registry
