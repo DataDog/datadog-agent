@@ -130,8 +130,8 @@ github.com/DataDog/netlink v1.0.1-0.20240223195320-c7a4f832a3d1 h1:HnvrdC79xJ+RP
 github.com/DataDog/netlink v1.0.1-0.20240223195320-c7a4f832a3d1/go.mod h1:whJevzBpTrid75eZy99s3DqCmy05NfibNaF2Ol5Ox5A=
 github.com/DataDog/opa v0.0.0-20251126100856-d2e1e78e0816 h1:8diKw2aLYE6LsjWfYxDEqx0ZmcyMMmqB+qapRJrGtys=
 github.com/DataDog/opa v0.0.0-20251126100856-d2e1e78e0816/go.mod h1:7cPuErOAt7k/oVWAVJnxqAC6mwArrAazkvk0RXiih2A=
-github.com/DataDog/opentelemetry-ebpf-profiler v0.0.0-20261125130437-6aac10b0c867 h1:6H5wEIn5D2QvaEiiP4Bb6m4XPHBWHa9E5Ef6fyVzajU=
-github.com/DataDog/opentelemetry-ebpf-profiler v0.0.0-20261125130437-6aac10b0c867/go.mod h1:Wi0XdJCdQE/Hs04PqpHFAuzICXohDe8s0XvQpr+7Zbk=
+github.com/DataDog/opentelemetry-ebpf-profiler v0.0.0-20261203002709-767bbcb81cfa h1:uHGLTcIKk4SeAIq7KGm5hfScN5GpqLCkgRKJurV1+so=
+github.com/DataDog/opentelemetry-ebpf-profiler v0.0.0-20261203002709-767bbcb81cfa/go.mod h1:oydBi4hFz50z4zBurFxHPx5FBH18M5yiviT4o5KVWjQ=
 github.com/DataDog/sketches-go v1.4.8 h1:pFk9BNn+Rzv8IMIoPUttoOpOr3bJOqU3P6EP5wK+Lv8=
 github.com/DataDog/sketches-go v1.4.8/go.mod h1:a/wjRUqzqtGS8qRHRPDCs4EAQfmvPDZGDlMIF5mxXOE=
 github.com/DataDog/trivy v0.76.3-0.20261120175539-df87a6225efc h1:MAmxWkgcbVr6H0R3u5UTfQKZOFWaE8pz0YLWIb4re64=
@@ -1339,8 +1339,8 @@ github.com/open-telemetry/opentelemetry-collector-contrib/receiver/sqlserverrece
 github.com/open-telemetry/opentelemetry-collector-contrib/receiver/sqlserverreceiver v0.165.1/go.mod h1:DpuuCWJPWlqty+gOjR+5xMgJq1lo9HdbaN22C+VfKTM=
 github.com/open-telemetry/opentelemetry-collector-contrib/receiver/zipkinreceiver v0.165.1 h1:H6xdC68ZLCaT63aHir6sP6v1/dYpufEBJYyLa74vPPo=
 github.com/open-telemetry/opentelemetry-collector-contrib/receiver/zipkinreceiver v0.165.1/go.mod h1:dhcc6OJ4l3scJba7ZJauSFVVuMICa8CW9KGUY2vOayc=
-github.com/open-telemetry/sig-profiling/profcheck v0.0.0-20261124133540-a052b66d5ecd h1:teV8nZqX+G5JN7uy5afbba4p1EXFzqGlXxOP459jXuo=
-github.com/open-telemetry/sig-profiling/profcheck v0.0.0-20261124133540-a052b66d5ecd/go.mod h1:bBexo6j/xoGobNPWudLt67wD37u16C/Vvbrm5XiQqtY=
+github.com/open-telemetry/sig-profiling/profcheck v0.0.0-20261120131622-f16d8cb17149 h1:wpnjuDhzJ5w2iXp1yuaK7LZgfgvNDCYgpvTpPhdSbQ0=
+github.com/open-telemetry/sig-profiling/profcheck v0.0.0-20261120131622-f16d8cb17149/go.mod h1:bBexo6j/xoGobNPWudLt67wD37u16C/Vvbrm5XiQqtY=
 github.com/opencontainers/go-digest v1.0.0 h1:apOUWs51W5PlhuyGyz9FCeeBIOUDA/6nW8Oi/yOhh5U=
 github.com/opencontainers/go-digest v1.0.0/go.mod h1:0JzlMkj0TRzQZfJkVvzbP0HBR3IKzErnv2BNG4W4MAM=
 github.com/opencontainers/image-spec v1.1.1 h1:y0fUlFfIZhPF1W537XOLg0/fcx6zcHCJwooC2xJA040=
