@@ -157,12 +157,13 @@ func failedJob(seconds float64) *batchv1.Job {
 // kaiRun is a KAI collector driven by the test clock.
 type kaiRun struct {
 	*kaiGoodput
+	t   *testing.T
 	api *fakeKAI
 	now time.Time
 }
 
-func newKAIRun() *kaiRun {
-	r := &kaiRun{api: &fakeKAI{jobs: map[string]*batchv1.Job{}}}
+func newKAIRun(t *testing.T) *kaiRun {
+	r := &kaiRun{t: t, api: &fakeKAI{jobs: map[string]*batchv1.Job{}}}
 	r.kaiGoodput = newKAIGoodput(r.api, r.api)
 	return r
 }
@@ -171,7 +172,7 @@ func newKAIRun() *kaiRun {
 func (r *kaiRun) run(seconds float64, podGroups []*workloadmeta.KubernetesKAIPodGroup, pods ...corev1.Pod) []contribution {
 	r.now = at(seconds)
 	r.api.pods = pods
-	return r.collect(context.Background(), podGroups, r.now)
+	return r.collect(r.t.Context(), podGroups, r.now)
 }
 
 func pgs(podGroups ...*workloadmeta.KubernetesKAIPodGroup) []*workloadmeta.KubernetesKAIPodGroup {
@@ -242,7 +243,7 @@ func TestKAICause(t *testing.T) {
 }
 
 func TestKAINormalWorkload(t *testing.T) {
-	r := newKAIRun()
+	r := newKAIRun(t)
 	pg := pgs(newKAIPodGroup("pg", ownedByJob))
 	assert.Empty(t, r.run(0, pg, kaiPod("pg", 0, "2", phase(corev1.PodPending))), "the first run is a baseline")
 	assert.Equal(t, map[string]float64{"badput/startup_or_system": 30}, gpuSeconds(r.run(15, pg, kaiPod("pg", 0, "2"))))
@@ -261,7 +262,7 @@ func TestKAINormalWorkload(t *testing.T) {
 func TestKAIPartialSchedulingCountsTheWholeRequestAsBadput(t *testing.T) {
 	// KAI allocated the PodGroup, but one of its pods is still pending: the
 	// allocation alone does not end the badput.
-	r := newKAIRun()
+	r := newKAIRun(t)
 	pg := pgs(newKAIPodGroup("pg", started(0)))
 	partial := []corev1.Pod{kaiPod("pg", 0, "3"), kaiPod("pg", 1, "3", phase(corev1.PodPending))}
 	r.run(0, pg, partial...)
@@ -276,7 +277,7 @@ func TestKAIPartialSchedulingCountsTheWholeRequestAsBadput(t *testing.T) {
 }
 
 func TestKAIPreemptedPodGroupKeepsItsRequestUntilTheJobGivesUp(t *testing.T) {
-	r := newKAIRun()
+	r := newKAIRun(t)
 	r.api.jobs["ns/train"] = activeJob()
 	r.run(0, pgs(newKAIPodGroup("pg", ownedByJob, started(0))), kaiPod("pg", 0, "2"))
 	evictedPG := pgs(newKAIPodGroup("pg", ownedByJob, started(0), evicted(5)))
@@ -301,7 +302,7 @@ func TestKAIPreemptedPodGroupKeepsItsRequestUntilTheJobGivesUp(t *testing.T) {
 func TestKAIPodGroupWithoutPodsAndUnknownOwnerIsNotCounted(t *testing.T) {
 	// Such as a PodGroup left behind by another controller: nothing says it
 	// waits for GPUs, so it must not accrue badput.
-	r := newKAIRun()
+	r := newKAIRun(t)
 	pg := pgs(newKAIPodGroup("pg"))
 	r.run(0, pg, kaiPod("pg", 0, "2"))
 	assert.Equal(t, map[string]float64{"fully_admitted": 30}, gpuSeconds(r.run(15, pg)))
@@ -312,7 +313,7 @@ func TestKAIJobFailureTimeClosesTheLastRetryWait(t *testing.T) {
 	// The pods failed and the Job waited to retry, then failed: the wait lasts
 	// until the Job failure. The pods of the failed attempts do not inflate the
 	// request: the PodGroup still needs 2 GPUs, not 6.
-	r := newKAIRun()
+	r := newKAIRun(t)
 	r.api.jobs["ns/train"] = activeJob()
 	pg := pgs(newKAIPodGroup("pg", ownedByJob))
 	r.run(0, pg, kaiPod("pg", 0, "2"))
@@ -327,7 +328,7 @@ func TestKAIJobFailureTimeClosesTheLastRetryWait(t *testing.T) {
 }
 
 func TestKAIFailedPodOfAnEarlierAttemptDoesNotEndTheRunningRetry(t *testing.T) {
-	r := newKAIRun()
+	r := newKAIRun(t)
 	r.api.jobs["ns/train"] = activeJob()
 	pg := pgs(newKAIPodGroup("pg", ownedByJob))
 	oldFailure := kaiPod("pg", 0, "2", phase(corev1.PodFailed), terminatedAt(5))
@@ -339,7 +340,7 @@ func TestKAIFailedPodOfAnEarlierAttemptDoesNotEndTheRunningRetry(t *testing.T) {
 }
 
 func TestKAICPUPodsCountNoGPUTime(t *testing.T) {
-	r := newKAIRun()
+	r := newKAIRun(t)
 	podGroups := pgs(newKAIPodGroup("pg"), newKAIPodGroup("cpu"))
 	r.run(0, podGroups, kaiPod("pg", 0, "2"), kaiPod("pg", 1, "0"), kaiPod("cpu", 0, "0"))
 	tail := []corev1.Pod{kaiPod("pg", 0, "2", phase(corev1.PodSucceeded)), kaiPod("pg", 1, "0"), kaiPod("cpu", 0, "0")}
@@ -353,7 +354,7 @@ func TestKAICPUPodsCountNoGPUTime(t *testing.T) {
 }
 
 func TestKAIFailedInitContainerClosesTheLastInterval(t *testing.T) {
-	r := newKAIRun()
+	r := newKAIRun(t)
 	pg := pgs(newKAIPodGroup("pg"))
 	r.run(0, pg, kaiPod("pg", 0, "2", phase(corev1.PodPending)))
 	failed := kaiPod("pg", 0, "2", phase(corev1.PodFailed))
@@ -364,7 +365,7 @@ func TestKAIFailedInitContainerClosesTheLastInterval(t *testing.T) {
 }
 
 func TestKAIGPUFractionIsCounted(t *testing.T) {
-	r := newKAIRun()
+	r := newKAIRun(t)
 	pg := pgs(newKAIPodGroup("pg"))
 	shared := kaiPod("pg", 0, "0")
 	shared.Annotations[kaiGPUFractionAnnotation] = "0.5"
@@ -378,7 +379,7 @@ func TestKAIGPUFractionIsCounted(t *testing.T) {
 }
 
 func TestKAIGPUTypeFollowsTheModelTheActivePodsRequire(t *testing.T) {
-	r := newKAIRun()
+	r := newKAIRun(t)
 	r.api.jobs["ns/train"] = activeJob()
 	pg := pgs(newKAIPodGroup("pg", ownedByJob))
 	a100 := kaiPod("pg", 0, "1", phase(corev1.PodPending), modelSelector("NVIDIA-A100-SXM4-80GB"))
@@ -397,7 +398,7 @@ func TestKAIGPUTypeFollowsTheModelTheActivePodsRequire(t *testing.T) {
 }
 
 func TestKAIAPIFailureResetsTheBaseline(t *testing.T) {
-	r := newKAIRun()
+	r := newKAIRun(t)
 	pg := pgs(newKAIPodGroup("pg"))
 	r.run(0, pg, kaiPod("pg", 0, "1"))
 	r.api.podsErr = errors.New("forbidden")
@@ -409,7 +410,7 @@ func TestKAIAPIFailureResetsTheBaseline(t *testing.T) {
 
 func TestKAIOwnerJobReads(t *testing.T) {
 	t.Run("an active Job is read again only after the TTL", func(t *testing.T) {
-		r := newKAIRun()
+		r := newKAIRun(t)
 		r.api.jobs["ns/train"] = activeJob()
 		pg := pgs(newKAIPodGroup("pg", ownedByJob))
 		r.run(0, pg, kaiPod("pg", 0, "1", phase(corev1.PodPending)))
@@ -420,7 +421,7 @@ func TestKAIOwnerJobReads(t *testing.T) {
 		assert.Equal(t, 2, r.api.jobReads)
 	})
 	t.Run("the Job is read again after a retry ran", func(t *testing.T) {
-		r := newKAIRun()
+		r := newKAIRun(t)
 		r.api.jobs["ns/train"] = activeJob()
 		pg := pgs(newKAIPodGroup("pg", ownedByJob))
 		r.run(0, pg, kaiPod("pg", 0, "1", phase(corev1.PodPending)))
@@ -430,7 +431,7 @@ func TestKAIOwnerJobReads(t *testing.T) {
 		assert.Equal(t, 2, r.api.jobReads)
 	})
 	t.Run("the first read right after the pods stop running is not reused", func(t *testing.T) {
-		r := newKAIRun()
+		r := newKAIRun(t)
 		r.api.jobs["ns/train"] = activeJob()
 		pg := pgs(newKAIPodGroup("pg", ownedByJob))
 		r.run(0, pg, kaiPod("pg", 0, "1"))
@@ -439,7 +440,7 @@ func TestKAIOwnerJobReads(t *testing.T) {
 		assert.Equal(t, 2, r.api.jobReads)
 	})
 	t.Run("a Job that keeps failing falls back to an unknown owner", func(t *testing.T) {
-		r := newKAIRun()
+		r := newKAIRun(t)
 		r.api.jobErr = errors.New("timeout")
 		pg := pgs(newKAIPodGroup("pg", ownedByJob))
 		r.run(0, pg, kaiPod("pg", 0, "1", phase(corev1.PodPending)))
@@ -452,12 +453,12 @@ func TestKAIOwnerJobReads(t *testing.T) {
 		assert.Empty(t, r.run(40, pg))
 	})
 	t.Run("reads stopped by the run deadline are not Job failures", func(t *testing.T) {
-		r := newKAIRun()
+		r := newKAIRun(t)
 		pg := pgs(newKAIPodGroup("pg", ownedByJob))
 		r.run(0, pg, kaiPod("pg", 0, "1", phase(corev1.PodPending)))
 		r.api.jobErr = context.DeadlineExceeded
 		for _, seconds := range []float64{10, 20, 30, 40} {
-			ctx, cancel := context.WithCancel(context.Background())
+			ctx, cancel := context.WithCancel(t.Context())
 			r.api.onJobRead = cancel
 			r.now, r.api.pods = at(seconds), nil
 			assert.Empty(t, r.collect(ctx, pg, r.now))
@@ -467,7 +468,7 @@ func TestKAIOwnerJobReads(t *testing.T) {
 		assert.False(t, r.jobLookupsFailing)
 	})
 	t.Run("a Forbidden error falls back to an unknown owner at once", func(t *testing.T) {
-		r := newKAIRun()
+		r := newKAIRun(t)
 		r.api.jobErr = apierrors.NewForbidden(schema.GroupResource{Group: "batch", Resource: "jobs"}, "train", errors.New("no RBAC"))
 		pg := pgs(newKAIPodGroup("pg", ownedByJob))
 		r.run(0, pg, kaiPod("pg", 0, "2", phase(corev1.PodPending)))
@@ -477,7 +478,7 @@ func TestKAIOwnerJobReads(t *testing.T) {
 		assert.Empty(t, r.run(20, pg, failed), "a finished PodGroup is not tracked any longer")
 	})
 	t.Run("the Jobs of PodGroups that were running are read first", func(t *testing.T) {
-		r := newKAIRun()
+		r := newKAIRun(t)
 		var podGroups []*workloadmeta.KubernetesKAIPodGroup
 		var first []corev1.Pod
 		for i := 0; i < maxJobReadsPerRun; i++ {
@@ -517,13 +518,13 @@ func TestJobStatus(t *testing.T) {
 }
 
 func TestKAIDoesNotReadPodsWithoutPodGroups(t *testing.T) {
-	r := newKAIRun()
+	r := newKAIRun(t)
 	assert.Empty(t, r.run(0, nil, kaiPod("pg", 0, "1")))
 	assert.Zero(t, r.api.lists)
 }
 
 func TestKAIReadsAtMostSomeJobsPerRun(t *testing.T) {
-	r := newKAIRun()
+	r := newKAIRun(t)
 	var podGroups []*workloadmeta.KubernetesKAIPodGroup
 	var pending []corev1.Pod
 	for i := 0; i < maxJobReadsPerRun+5; i++ {
@@ -569,7 +570,7 @@ func TestSlimPodKeepsWhatTheGoodputReads(t *testing.T) {
 
 func TestKAIPodGroupWhoseJobWasNotReadKeepsItsPreviousObservation(t *testing.T) {
 	t.Run("a retry wait goes on", func(t *testing.T) {
-		r := newKAIRun()
+		r := newKAIRun(t)
 		pg := pgs(newKAIPodGroup("pg", ownedByJob))
 		failed := kaiPod("pg", 0, "2", phase(corev1.PodFailed), terminatedAt(5))
 		r.run(0, pg, kaiPod("pg", 0, "2", phase(corev1.PodPending)))
@@ -583,7 +584,7 @@ func TestKAIPodGroupWhoseJobWasNotReadKeepsItsPreviousObservation(t *testing.T) 
 		assert.Equal(t, map[string]float64{"badput/startup_or_system": 20}, gpuSeconds(r.run(30, pg, failed)))
 	})
 	t.Run("a PodGroup that was running counts until its last pod, then stops", func(t *testing.T) {
-		r := newKAIRun()
+		r := newKAIRun(t)
 		pg := pgs(newKAIPodGroup("pg", ownedByJob))
 		r.run(0, pg, kaiPod("pg", 0, "2"))
 		r.api.jobErr = errors.New("timeout")
@@ -605,7 +606,7 @@ func TestKAIJobCreatedAgainUnderTheSameNameIsNotTheOwner(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			r := newKAIRun()
+			r := newKAIRun(t)
 			job := activeJob()
 			job.UID = types.UID(tt.jobUID)
 			r.api.jobs["ns/train"] = job

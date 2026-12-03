@@ -48,7 +48,7 @@ func newFakeInformerPodsWithClient(pods ...corev1.Pod) (*informerPods, *fake.Cli
 // its first sync.
 func listWhenSynced(t *testing.T, p *informerPods) []*corev1.Pod {
 	t.Helper()
-	pods, err := p.list(context.Background())
+	pods, err := p.list(t.Context())
 	require.NoError(t, err)
 	return pods
 }
@@ -65,7 +65,7 @@ func TestInformerPodsStartStopAndRestart(t *testing.T) {
 	assert.Len(t, listWhenSynced(t, p), 1, "the next list starts it again")
 
 	p.close()
-	_, err := p.list(context.Background())
+	_, err := p.list(t.Context())
 	assert.ErrorIs(t, err, errPodSourceClosed, "a closed source does not start again")
 	assert.Nil(t, p.stopCh)
 }
@@ -138,7 +138,7 @@ func (b *blockingPods) close() {
 // collector may. Run it with -race.
 func TestCancelDuringARun(t *testing.T) {
 	c, sender, _ := newTestCheck(t, func() (bool, error) { return true, nil })
-	c.ctx, c.cancel = context.WithCancel(context.Background())
+	c.ctx, c.cancel = context.WithCancel(t.Context())
 	source := &blockingPods{listing: make(chan struct{}), release: make(chan struct{})}
 	c.kai = newKAIGoodput(source, &fakeKAI{})
 	c.apply(workloadmeta.Event{Type: workloadmeta.EventTypeSet, Entity: newKAIPodGroup("pg")})
@@ -170,7 +170,7 @@ func TestInformerPodsListAgainAfterLosingAccess(t *testing.T) {
 	assert.Len(t, listWhenSynced(t, p), 1, "the informer retries a disconnection with its cache")
 
 	p.onWatchError(stopCh, synced, forbidden)
-	_, err := p.list(context.Background())
+	_, err := p.list(t.Context())
 	assert.ErrorIs(t, err, errPodsNotSynced, "the cache from before the access was lost is not counted")
 	assert.Nil(t, p.stopCh, "the informer is stopped")
 	assert.Len(t, listWhenSynced(t, p), 1, "the next list starts it again")
@@ -206,18 +206,18 @@ func TestInformerPodsStopCountingWhenTheAPIServerStaysUnreachable(t *testing.T) 
 	now = at(183)
 	assert.Len(t, listWhenSynced(t, p), 1)
 	now = at(244)
-	_, err := p.list(context.Background())
+	_, err := p.list(t.Context())
 	assert.ErrorIs(t, err, errPodsNotSynced, "the cache is not trusted after the grace period")
 	assert.Nil(t, p.stopCh, "the informer is stopped")
 
-	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
+	ctx, cancel := context.WithTimeout(t.Context(), 100*time.Millisecond)
 	defer cancel()
 	_, err = p.list(ctx)
 	assert.ErrorIs(t, err, errPodsNotSynced, "the pods cannot be listed again yet")
 
 	unreachable.Store(false)
 	assert.Eventually(t, func() bool {
-		pods, err := p.list(context.Background())
+		pods, err := p.list(t.Context())
 		return err == nil && len(pods) == 1
 	}, 10*time.Second, 50*time.Millisecond, "counting resumes once the pods are listed again")
 }
