@@ -448,20 +448,22 @@
   "new-e2e-fleet-extensions: [linux, --run \"TestFleetExtensions$\"]": [
     "TestFleetExtensions"
   ],
-  "new-e2e-fleet-extensions: [windows, --run \"TestFleetExtensions$\" --skip \"TestFleetExtensions$/.+/(TestExtensionInstallAndRemove|TestExtensionSurvivesExperiment|TestExtensionSurvivesExperimentManagedByProcmgr)$\"]": [
+  "new-e2e-fleet-extensions: [windows, --run \"TestFleetExtensions$\" --skip \"TestFleetExtensions$/.+/(TestExtensionInstallAndRemove|TestExtensionSurvivesExperiment)$\"]": [
     "TestFleetExtensions"
   ],
-  "new-e2e-fleet-extensions: [windows, --run \"TestFleetExtensions$/.+/(TestExtensionInstallAndRemove|TestExtensionSurvivesExperiment|TestExtensionSurvivesExperimentManagedByProcmgr)$\"]": [
+  "new-e2e-fleet-extensions: [windows, --run \"TestFleetExtensions$/.+/(TestExtensionInstallAndRemove|TestExtensionSurvivesExperiment)$\"]": [
     "TestFleetExtensions"
   ],
-  "new-e2e-fleet-upgrade: [linux, --run \"TestFleetUpgrade$|TestFleetIntegrationPreservation$\"]": [
-    "TestFleetIntegrationPreservation",
+  "new-e2e-fleet-upgrade: [linux, --run \"TestFleetIntegrationPreservation$\"]": [
+    "TestFleetIntegrationPreservation"
+  ],
+  "new-e2e-fleet-upgrade: [linux, --run \"TestFleetUpgrade$\"]": [
     "TestFleetUpgrade"
   ],
-  "new-e2e-fleet-upgrade: [windows, --run \"TestFleetUpgrade$\" --skip \"TestFleetUpgrade$/.+/(TestUpgrade|TestIntegrationPreservationDebToOCI|TestUpgradeFailureHealth)$\"]": [
+  "new-e2e-fleet-upgrade: [windows, --run \"TestFleetUpgrade$\" --skip \"TestFleetUpgrade$/.+/(TestUpgrade|TestIntegrationPreservationDebToOCI|TestUpgradeFailureHealth|TestPARScriptConfigPreservedOnUpgrade)$\"]": [
     "TestFleetUpgrade"
   ],
-  "new-e2e-fleet-upgrade: [windows, --run \"TestFleetUpgrade$/.+/(TestUpgrade|TestIntegrationPreservationDebToOCI|TestUpgradeFailureHealth)$\"]": [
+  "new-e2e-fleet-upgrade: [windows, --run \"TestFleetUpgrade$/.+/(TestUpgrade|TestIntegrationPreservationDebToOCI|TestUpgradeFailureHealth|TestPARScriptConfigPreservedOnUpgrade)$\"]": [
     "TestFleetUpgrade"
   ],
   "new-e2e-gpu: [--run TestGPUHostSuiteUbuntu1804Driver430]": [
