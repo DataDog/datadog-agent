@@ -167,6 +167,10 @@ func Test_guiHTTPFlow(t *testing.T) {
 		{"GET", "/view/private.js", "/view/", 404},
 		{"POST", "/checks/getConfig/secret.yaml", "/checks/getConfig/{fileName}", 200},
 		{"POST", "/checks/getConfig/example.d/other.yaml", "/checks/getConfig/{checkFolder}/{fileName}", 200},
+		{"GET", "/checks/no-such-route", "unknown", 404},
+		{"GET", "/agent/no-such-route", "unknown", 404},
+		{"GET", "/checks/getConfig/secret.yaml", "unknown", 405},
+		{"GET", "/agent/ping", "unknown", 405},
 		{"GET", "/no-such-route", "unknown", 404},
 	} {
 		before := count()

@@ -152,8 +152,8 @@ func NewComponent(deps Requires) Provides {
 	securedMux := http.NewServeMux()
 	securedMux.Handle("/agent/", observability.MountWithPrefix("/agent", agentMux))
 	securedMux.Handle("/checks/", observability.MountWithPrefix("/checks", checkMux))
-	// The catch-all is not an endpoint: rejected requests have an unknown path label.
-	publicRouter.Handle("/", observability.WithRouteTemplate("unknown", g.authMiddleware(securedMux)))
+	// The catch-all is not an endpoint: only unmatched requests use an unknown path label.
+	publicRouter.Handle("/", observability.WithFallbackRouteTemplate("unknown", g.authMiddleware(securedMux)))
 	g.router = deps.Recorder.Middleware("GUI")(publicRouter)
 
 	deps.Lc.Append(compdef.Hook{
