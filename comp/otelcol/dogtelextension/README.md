@@ -213,7 +213,7 @@ FX-injected components:
 The tagger server is a minimal implementation of `pb.AgentSecureServer` that:
 1. Wraps `comp/core/tagger/server.Server`
 2. Implements only tagger methods (`TaggerStreamEntities`, `TaggerFetchEntity`)
-3. Uses IPC component for authentication and TLS
+3. Uses mTLS via the IPC component: connections must present a certificate signed by the IPC CA
 4. Starts in a goroutine during `Start()`
 5. Gracefully stops during `Shutdown()`
 
@@ -351,7 +351,7 @@ DD_OTEL_STANDALONE=true ./bin/otel-agent/otel-agent \
 - **First:** Ensure `DD_OTEL_STANDALONE=true` is set
 - Check that `enable_tagger_server: true` in extension config
 - Verify port is not in use: `lsof -i :<port>`
-- Check logs for TLS/authentication errors
+- Check logs for TLS errors; a client without the IPC certificate is rejected at the TLS handshake
 - Ensure IPC component is properly initialized
 
 ### Host Aliases Not Sent

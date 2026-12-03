@@ -64,7 +64,7 @@ mkdir -p "$EMBEDDED_DESTDIR/share"
 #
 ZLIB_VERSION="1.3.2"
 BZIP2_VERSION="1.0.8"
-OPENSSL_VERSION="3.5.9"
+OPENSSL_VERSION="3.5.10"
 XZ_VERSION="5.8.4"
 LIBXML2_VERSION="2.15.4"    # built from source (AIX Toolbox also available but we build)
 LIBXML2_CONFIGURE_FLAGS="--without-python --with-schematron --disable-static"
