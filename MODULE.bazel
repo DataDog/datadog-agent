@@ -633,6 +633,9 @@ include("//deps/jemalloc:jemalloc.MODULE.bazel")
 include("//deps/krb5:krb5.MODULE.bazel")
 
 # buildifier: leave-alone
+include("//deps/libffi:libffi.MODULE.bazel")
+
+# buildifier: leave-alone
 include("//deps/libseccomp:libseccomp.MODULE.bazel")
 
 # buildifier: leave-alone
