@@ -14,7 +14,7 @@ from dataclasses import dataclass
 
 import yaml
 
-from tasks.libs.common.constants import GITHUB_REPO_NAME
+from tasks.libs.common import constants
 from tasks.libs.common.utils import join_command
 from tasks.libs.linter.releasenotes import RENO_SECTIONS
 
@@ -54,8 +54,10 @@ def strip_pr_number(subject: str) -> str:
 
 def pr_link(subject: str) -> str:
     """Returns the markdown link to the PR of a commit, or an empty string if it has none"""
+    # The notes are published on the public repository, so their links must not follow
+    # the org the repository is checked out from (constants.GITHUB_ORG)
     number = pr_number(subject)
-    return f'[#{number}](https://github.com/{GITHUB_REPO_NAME}/pull/{number})' if number else ''
+    return f'[#{number}](https://github.com/{constants.PUBLIC_GITHUB_REPO_NAME}/pull/{number})' if number else ''
 
 
 def rst_to_markdown(text: str) -> str:
@@ -90,7 +92,7 @@ def format_section(version: str | None, bullets: list[str]) -> str:
     if version:
         lines += [
             f'## {version}',
-            f'[Agent Tag](https://github.com/{GITHUB_REPO_NAME}/releases/tag/serverless-init-{version})',
+            f'[Agent Tag](https://github.com/{constants.PUBLIC_GITHUB_REPO_NAME}/releases/tag/serverless-init-{version})',
             '',
         ]
     return '\n'.join(lines + bullets) + '\n'

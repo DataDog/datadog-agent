@@ -1,0 +1,15 @@
+# Each section from every release note are combined when the
+# CHANGELOG.rst is rendered. So the text needs to be worded so that
+# it does not depend on any information only available in another
+# section. This may mean repeating some details, but each section
+# must be readable independently of the other.
+#
+# Each section note must be formatted as reStructuredText.
+---
+fixes:
+  - |
+    The ``endpointschecks`` config provider is now registered even if the
+    node name can't be resolved when the Agent starts, for example because
+    the kubelet isn't reachable yet. It retries until the node name is known.
+    Previously, the Agent never loaded the endpoint checks dispatched to that
+    node until it was restarted.

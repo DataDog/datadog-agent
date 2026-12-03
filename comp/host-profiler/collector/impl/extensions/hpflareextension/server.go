@@ -29,7 +29,9 @@ func newServer(endpoint string, handler http.Handler, ipcComp ipc.Component) (*s
 		Handler: ipcComp.HTTPMiddleware(r),
 	}
 
+	// mTLS: clients must present the IPC certificate
 	s.TLSConfig = ipcComp.GetTLSServerConfig()
+	s.TLSConfig.ClientAuth = tls.RequireAndVerifyClientCert
 
 	listener, err := net.Listen("tcp", endpoint)
 	if err != nil {

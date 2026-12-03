@@ -4,7 +4,7 @@ from invoke.tasks import task
 
 from tasks.build_tags import get_default_build_tags
 from tasks.devcontainer import run_on_devcontainer
-from tasks.flavor import AgentFlavor, FipsBackend
+from tasks.flavor import FipsBackend
 from tasks.libs.build.bazel import build_binary_with_bazel
 from tasks.libs.common.constants import REPO_PATH
 from tasks.libs.common.go import go_build
@@ -35,7 +35,7 @@ def build(
         return
 
     ldflags, gcflags, env = get_build_flags(ctx, install_path=install_path)
-    build_tags = get_default_build_tags(build="loader", flavor=AgentFlavor.base)
+    build_tags = get_default_build_tags(build="loader", flavor=fips_backend.agent_flavor())
     go_build(
         ctx,
         f"{REPO_PATH}/cmd/loader",

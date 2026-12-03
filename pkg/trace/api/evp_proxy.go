@@ -213,7 +213,11 @@ func (t *evpProxyTransport) RoundTrip(req *http.Request) (rresp *http.Response, 
 	}
 	defer func() {
 		_ = t.statsd.Count("datadog.trace_agent.evp_proxy.request", 1, tags, 1)
-		_ = t.statsd.Count("datadog.trace_agent.evp_proxy.request_bytes", req.ContentLength, tags, 1)
+		// A chunked upload has no Content-Length and reports -1; counting that
+		// would subtract a byte from the metric instead of adding to it.
+		if req.ContentLength >= 0 {
+			_ = t.statsd.Count("datadog.trace_agent.evp_proxy.request_bytes", req.ContentLength, tags, 1)
+		}
 		_ = t.statsd.Timing("datadog.trace_agent.evp_proxy.request_duration_ms", time.Since(start), tags, 1)
 		if rerr != nil {
 			_ = t.statsd.Count("datadog.trace_agent.evp_proxy.request_error", 1, tags, 1)

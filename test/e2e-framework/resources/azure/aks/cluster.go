@@ -125,7 +125,10 @@ func NewCluster(e azure.Environment, name string, kataNodePoolEnabled bool, opts
 			},
 		},
 		Tags: e.ResourcesTags(),
-	}, append(opts, pulumi.DependsOn([]pulumi.Resource{nwcontributorRoleAssignment, managedKubeletIdentityAssignment}))...)
+	}, append(opts,
+		pulumi.DependsOn([]pulumi.Resource{nwcontributorRoleAssignment, managedKubeletIdentityAssignment}),
+		pulumi.Timeouts(&pulumi.CustomTimeouts{Create: "20m"}), // healthy stacks are up in 5-7 min, stuck ones last 39-50 min
+	)...)
 	if err != nil {
 		return nil, pulumi.StringOutput{}, err
 	}

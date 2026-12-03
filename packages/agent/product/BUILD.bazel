@@ -346,6 +346,17 @@ pkg_files(
     prefix = "embedded/share/system-probe/ebpf/runtime",
 )
 
+# Temporary during omnibus migration.
+pkg_install(
+    name = "install_system_probe_ebpf",
+    srcs = [
+        ":system_probe_co_re_objects",
+        ":system_probe_ebpf_objects",
+        ":system_probe_runtime_sources",
+    ],
+    target_compatible_with = ["@platforms//os:linux"],
+)
+
 dd_strip_symbols(
     name = "clang_bpf_stripped",
     src = select({

@@ -31,22 +31,42 @@ type LogErrorCountExtractor struct{}
 // Name returns the extractor's storage namespace and catalog identifier.
 func (*LogErrorCountExtractor) Name() string { return LogErrorCountExtractorName }
 
-// ProcessLog preserves only service and environment tags. Host and Observer
-// ingress source are supplied by the engine. Pattern, container, filename and
-// severity tags must not split the aggregate's baseline.
+// ProcessLog resolves service from GetService (falling back to service: tags),
+// sets MetricContext.Service, and preserves only matching service and env tags.
 func (*LogErrorCountExtractor) ProcessLog(log observerdef.LogView) observerdef.LogMetricsExtractorOutput {
 	severity, known := applicationLogSeverity(log)
 	if !known || logsfilter.BucketForStatus(severity) < logsfilter.ErrorPriority {
 		return observerdef.LogMetricsExtractorOutput{}
 	}
+	originService := log.GetService()
 	tags := make([]string, 0, 2)
+	var tagService string
 	for _, tag := range log.Tags() {
-		if strings.HasPrefix(tag, "service:") || strings.HasPrefix(tag, "env:") {
+		if value, ok := strings.CutPrefix(tag, "service:"); ok {
+			if tagService == "" {
+				tagService = value
+			}
+			if originService == "" || originService == value {
+				tags = append(tags, tag)
+			}
+		} else if strings.HasPrefix(tag, "env:") {
 			tags = append(tags, tag)
 		}
 	}
+	service := originService
+	if service == "" {
+		service = tagService
+	}
 	return observerdef.LogMetricsExtractorOutput{Metrics: []observerdef.MetricOutput{{
-		Name: logErrorCountMetric, Value: 1, Tags: tagset.CompositeTagsFromSlice(tags), MetricType: metrics.CountType,
+		Name:       logErrorCountMetric,
+		Value:      1,
+		Tags:       tagset.CompositeTagsFromSlice(tags),
+		MetricType: metrics.CountType,
+		HasContext: true,
+		Context: observerdef.MetricContext{
+			Source:  LogErrorCountExtractorName,
+			Service: service,
+		},
 	}}}
 }
 

@@ -328,15 +328,13 @@ filegroup(
 # MSBuild).
 pkg_files(
     name = "_openssl_bin_win",
-    # openssl.exe ships on every flavor; the FIPS runtime DLLs ship alongside
-    # it only on FIPS.
-    srcs = [":openssl_binary"] + select({
-        ":fips_windows": [
-            ":libcrypto_shared_file",
-            ":libssl_shared_file",
-        ],
-        "//conditions:default": [],
-    }),
+    # FIPS-only: openssl.exe (used for fipsinstall) and the FIPS runtime DLLs
+    # alongside it ship only on FIPS Windows.
+    srcs = [
+        ":libcrypto_shared_file",
+        ":libssl_shared_file",
+        ":openssl_binary",
+    ],
     attributes = pkg_attributes(mode = "0755"),
     prefix = "embedded3/bin",
     target_compatible_with = ["@platforms//os:windows"],
@@ -359,9 +357,10 @@ pkg_files(
 
 pkg_filegroup(
     name = "windows_pkg",
-    srcs = [":_openssl_bin_win"] + select({
+    srcs = select({
         ":fips_windows": [
             ":_fips_extra_files",
+            ":_openssl_bin_win",
             ":_openssl_files",
             ":_openssl_lib_win",
         ],

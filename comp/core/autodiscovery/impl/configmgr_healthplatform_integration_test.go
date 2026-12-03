@@ -23,6 +23,7 @@ import (
 	log "github.com/DataDog/datadog-agent/comp/core/log/def"
 	logmock "github.com/DataDog/datadog-agent/comp/core/log/mock"
 	telemetrymock "github.com/DataDog/datadog-agent/comp/core/telemetry/mock"
+	"github.com/DataDog/datadog-agent/comp/healthplatform/issueregistry/utils/selfident"
 	admisconfig "github.com/DataDog/datadog-agent/comp/healthplatform/issues/ad-misconfiguration"
 	healthplatformdef "github.com/DataDog/datadog-agent/comp/healthplatform/store/def"
 	storefx "github.com/DataDog/datadog-agent/comp/healthplatform/store/fx"
@@ -52,6 +53,7 @@ func TestTemplateFailuresDoNotHoldConfigLockOnSlowHealthPlatform(t *testing.T) {
 		store := fxutil.Test[healthplatformdef.Component](t,
 			storefx.Module(),
 			remotenoopfx.Module(),
+			fx.Provide(func() *selfident.SelfIdent { return selfident.New(nil) }),
 			fx.Provide(func() log.Component { return logmock.New(t) }),
 			fx.Provide(func() config.Component {
 				cfg := config.NewMock(t)
