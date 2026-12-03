@@ -11,6 +11,12 @@ copy_file(
 )
 
 py_binary(
+    name = "build_std_tool",
+    srcs = ["build_std_tool.py"],
+    visibility = ["//visibility:public"],
+)
+
+py_binary(
     name = "gen_tags_go",
     srcs = ["gen_tags_go.py"],
     visibility = ["//visibility:private"],

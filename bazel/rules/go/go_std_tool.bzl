@@ -12,91 +12,47 @@ def _go_std_tool_impl(ctx):
         out_name += ".exe"
     out = ctx.actions.declare_file(out_name)
 
-    sdk_inputs = depset(
-        [go.sdk.root_file],
-        transitive = [
-            go.sdk.srcs,
-            go.sdk.headers,
-            go.sdk.libs,
-        ],
-    )
-    sdk_tools = depset(
-        [go.sdk.go],
-        transitive = [go.sdk.tools],
-    )
-    env = {
-        "CGO_ENABLED": "0",
-        "GO111MODULE": "off",
-        "GOARCH": go.mode.goarch,
-        "GOENV": "off",
-        "GOEXPERIMENT": go.sdk.experiments,
-        "GOOS": go.mode.goos,
-        "GOTELEMETRY": "off",
-        "GOTOOLCHAIN": "local",
-        "GOWORK": "off",
-    }
-    progress_message = "Building Go stdlib tool cmd/%s (%s/%s)" % (
-        ctx.attr.tool,
-        go.mode.goos,
-        go.mode.goarch,
-    )
+    args = ctx.actions.args()
+    args.add("--go", go.sdk.go)
+    args.add("--goroot", go.sdk.root_file.dirname)
+    args.add("--out", out)
+    args.add("--tool", ctx.attr.tool)
 
-    # go build requires absolute GOROOT and GOCACHE paths at execution time,
-    # so we wrap the invocation in a minimal native script per execution OS.
-    if go.sdk.goos == "windows":
-        gotmp = ctx.actions.declare_directory(ctx.label.name + "_gotmp")
-        bat = ctx.actions.declare_file(ctx.label.name + "_build.bat")
-        gotmp_win = gotmp.path.replace("/", "\\")
-        ctx.actions.write(
-            output = bat,
-            is_executable = True,
-            content = "\r\n".join([
-                "@echo off",
-                "setlocal",
-                "set GOROOT=%cd%\\" + go.sdk.root_file.dirname.replace("/", "\\"),
-                "set GOCACHE=%cd%\\" + gotmp_win + "\\gocache",
-                "set GOPATH=%cd%\\" + gotmp_win + "\\gopath",
-                "set HOME=%cd%\\" + gotmp_win,
-                '"{go}" build -trimpath "-ldflags=-buildid= -s -w" -o "{out}" cmd/{tool}'.format(
-                    go = go.sdk.go.path.replace("/", "\\"),
-                    out = out.path.replace("/", "\\"),
-                    tool = ctx.attr.tool,
-                ),
-                "set GO_EXIT=%ERRORLEVEL%",
-                'rmdir /s /q "{gotmp}" 2>nul'.format(gotmp = gotmp_win),
-                'mkdir "{gotmp}"'.format(gotmp = gotmp_win),
-                "exit /b %GO_EXIT%",
-                "",
-            ]),
-        )
-        ctx.actions.run(
-            executable = bat,
-            inputs = sdk_inputs,
-            tools = sdk_tools,
-            outputs = [out, gotmp],
-            env = env,
-            mnemonic = "GoStdTool",
-            progress_message = progress_message,
-            toolchain = _GO_TOOLCHAIN,
-        )
-    else:
-        ctx.actions.run_shell(
-            inputs = sdk_inputs,
-            tools = sdk_tools,
-            outputs = [out],
-            command = """\
-set -eu
-tmp=$(mktemp -d)
-trap 'rm -rf "$tmp"' EXIT
-export GOROOT="$PWD/$1" GOCACHE="$tmp/gocache" GOPATH="$tmp/gopath" HOME="$tmp"
-"$2" build -trimpath "-ldflags=-buildid= -s -w" -o "$3" "cmd/$4"
-""",
-            arguments = [go.sdk.root_file.dirname, go.sdk.go.path, out.path, ctx.attr.tool],
-            env = env,
-            mnemonic = "GoStdTool",
-            progress_message = progress_message,
-            toolchain = _GO_TOOLCHAIN,
-        )
+    ctx.actions.run(
+        executable = ctx.executable._launcher,
+        arguments = [args],
+        inputs = depset(
+            [go.sdk.root_file],
+            transitive = [
+                go.sdk.srcs,
+                go.sdk.headers,
+                go.sdk.libs,
+            ],
+        ),
+        tools = depset(
+            [go.sdk.go],
+            transitive = [go.sdk.tools],
+        ),
+        outputs = [out],
+        env = {
+            "CGO_ENABLED": "0",
+            "GO111MODULE": "off",
+            "GOARCH": go.mode.goarch,
+            "GOENV": "off",
+            "GOEXPERIMENT": go.sdk.experiments,
+            "GOOS": go.mode.goos,
+            "GOTELEMETRY": "off",
+            "GOTOOLCHAIN": "local",
+            "GOWORK": "off",
+        },
+        mnemonic = "GoStdTool",
+        progress_message = "Building Go stdlib tool cmd/%s (%s/%s)" % (
+            ctx.attr.tool,
+            go.mode.goos,
+            go.mode.goarch,
+        ),
+        toolchain = _GO_TOOLCHAIN,
+    )
 
     return [DefaultInfo(
         files = depset([out]),
@@ -110,6 +66,11 @@ go_std_tool = rule(
         "tool": attr.string(
             mandatory = True,
             doc = "Name of the standard library tool under cmd/ to build (e.g. 'test2json').",
+        ),
+        "_launcher": attr.label(
+            default = Label("//bazel/rules/go:build_std_tool"),
+            executable = True,
+            cfg = "exec",
         ),
     },
     executable = True,
