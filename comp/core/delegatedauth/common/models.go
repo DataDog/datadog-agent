@@ -12,6 +12,9 @@ import (
 	pkgconfigmodel "github.com/DataDog/datadog-agent/pkg/config/model"
 )
 
+// OIDCProofPrefix marks a custom OIDC proof, whose workload JWT is a replayable bearer credential.
+const OIDCProofPrefix = "oidc-"
+
 // AuthConfig provides cloud provider based authentication configuration.
 type AuthConfig struct {
 	OrgUUID string
