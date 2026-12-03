@@ -184,6 +184,18 @@ func (c *startChecker) ensureStartedWarn(ctx context.Context, client *http.Clien
 			// error logs from the check infrastructure.
 			return ErrNotStartedYet
 		}
+		if warn && isDialError(err) {
+			// Past the grace period, a system-probe that still refuses connections or has no
+			// socket (e.g. its own pod in CrashLoopBackOff) stays a quiet condition for check
+			// requests: a rate-limited warning instead of one check error per run. Errors from
+			// a live system-probe, and WaitForStartup (warn false), keep the cutoff.
+			if c.shouldWarn() {
+				log.Warnf("system-probe is still unreachable, checks that need it are skipped until it is back: %v", err)
+			} else {
+				log.Debugf("system-probe is still unreachable: %v", err)
+			}
+			return ErrNotStartedYet
+		}
 		return err
 	}
 }

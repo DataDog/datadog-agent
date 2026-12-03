@@ -80,10 +80,49 @@ func TestCheckClientMidLifeOutage(t *testing.T) {
 	assert.True(t, checker.started)
 }
 
-func TestNotStartedWarningIsRateLimited(t *testing.T) {
-	checker := &startChecker{warnLimit: log.NewLogLimit(notStartedWarnLimitCount, notStartedWarnLimitInterval)}
-	assert.True(t, checker.shouldWarn())
-	for range 10 {
-		assert.False(t, checker.shouldWarn())
+// TestCheckClientOutageLongerThanGracePeriod covers a system-probe that stays down longer than
+// check_system_probe_startup_time (e.g. CrashLoopBackOff): dial errors stay ErrNotStartedYet,
+// so checks never turn them into one error per run, and the warning goes through the limiter.
+func TestCheckClientOutageLongerThanGracePeriod(t *testing.T) {
+	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/debug/stats", "/outage/check":
+			_, _ = w.Write([]byte(`{"Str": "ok"}`))
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	})
+	socketPath := testutil.SystemProbeSocketPath(t, "longoutage")
+	server, err := testutil.NewSystemProbeTestServer(handler, socketPath)
+	require.NoError(t, err)
+	server.Start()
+
+	checker := &startChecker{
+		startTime: time.Now(),
+		// Any outage outlasts this grace period.
+		startupTimeout: time.Nanosecond,
+		startedCh:      make(chan struct{}),
+		warnLimit:      log.NewLogLimit(notStartedWarnLimitCount, notStartedWarnLimitInterval),
 	}
+	client := GetCheckClient(WithSocketPath(socketPath))
+	client.startupChecker = checker
+
+	_, err = GetCheck[testData](client, "outage")
+	require.NoError(t, err)
+
+	server.Close()
+	for range 5 {
+		_, err = GetCheck[testData](client, "outage")
+		require.ErrorIs(t, err, ErrNotStartedYet)
+		require.NoError(t, IgnoreStartupError(err), "checks must not report an error")
+	}
+	assert.False(t, checker.shouldWarn(), "the outage warnings must have gone through the limiter")
+
+	server, err = testutil.NewSystemProbeTestServer(handler, socketPath)
+	require.NoError(t, err)
+	server.Start()
+	t.Cleanup(server.Close)
+	resp, err := GetCheck[testData](client, "outage")
+	require.NoError(t, err)
+	assert.Equal(t, "ok", resp.Str)
 }

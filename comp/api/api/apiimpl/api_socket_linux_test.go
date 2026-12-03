@@ -91,9 +91,14 @@ func TestCMDServerUnixSocket(t *testing.T) {
 }
 
 func TestCMDServerNoUnixSocketByDefault(t *testing.T) {
+	socketPath := shortSocketPath(t)
 	deps := getAPIServer(t, map[string]interface{}{
 		"cmd_port":       0,
 		"agent_ipc.port": 0,
 	})
-	assert.Nil(t, deps.API.(*apiServer).cmdSocketAddr)
+	require.NotNil(t, deps.API.CMDServerAddress())
+	_, err := os.Stat(socketPath)
+	assert.True(t, os.IsNotExist(err), "no CMD socket unless cmd_socket_path is set")
+	// Nothing else to listen on: only the TCP server runs.
+	assert.Equal(t, "tcp", deps.API.CMDServerAddress().Network())
 }

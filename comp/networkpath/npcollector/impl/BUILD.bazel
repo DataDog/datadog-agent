@@ -60,6 +60,7 @@ dd_agent_go_test(
         "npcollector_test.go",
         "npcollector_testutils_test.go",
         "remote_config_test.go",
+        "sysprobe_down_test.go",
     ],
     embed = [":impl"],
     deps = [

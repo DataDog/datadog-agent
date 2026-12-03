@@ -224,8 +224,9 @@ func TestCollection(t *testing.T) {
 		CollectorID: "generic-test-collector",
 		Catalog:     workloadmeta.Remote,
 		StreamHandler: &streamHandler{
-			port: port,
-			ipc:  ipcComp,
+			port:   port,
+			ipc:    ipcComp,
+			Reader: configmock.New(t),
 		},
 		Config: configmock.New(t),
 		IPC:    ipcComp,

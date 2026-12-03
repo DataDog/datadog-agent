@@ -146,10 +146,6 @@ func (s *streamHandler) Address() string {
 // SocketPath returns the core agent CMD unix socket, if any. Address() is kept as the dial
 // target so that the :authority and TLS server name are those of the TCP endpoint.
 func (s *streamHandler) SocketPath() string {
-	if s.port != 0 {
-		// tests use a TCP port
-		return ""
-	}
 	return s.Reader.GetString("cmd_socket_path")
 }
 

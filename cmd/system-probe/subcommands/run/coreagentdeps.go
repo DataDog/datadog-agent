@@ -23,12 +23,12 @@ func configSyncParams() configsync.Params {
 	return params
 }
 
-// statsdAddr returns the DogStatsD address for system-probe's own metrics: the DogStatsD unix
-// socket when dogstatsd_socket is explicitly configured (DogStatsD may run in another pod), else
-// the bind host and dogstatsd_port. The platform default of dogstatsd_socket is ignored so that
-// installs that don't set it keep sending over UDP as before.
+// statsdAddr returns the DogStatsD address for system-probe's own metrics. In split mode
+// (cmd_socket_path set: system-probe runs in its own pod, so localhost is not DogStatsD) it is
+// the DogStatsD unix socket when dogstatsd_socket is explicitly configured. Otherwise it is the
+// bind host and dogstatsd_port, as before, whatever dogstatsd_socket says.
 func statsdAddr(cfg model.Reader) string {
-	if cfg.IsConfigured("dogstatsd_socket") {
+	if cfg.GetString("cmd_socket_path") != "" && cfg.IsConfigured("dogstatsd_socket") {
 		if socket := cfg.GetString("dogstatsd_socket"); socket != "" {
 			return "unix://" + socket
 		}

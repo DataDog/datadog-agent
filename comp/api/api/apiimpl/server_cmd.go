@@ -77,7 +77,6 @@ func (server *apiServer) startCMDServer(
 			server.cmdServer = nil
 			return fmt.Errorf("unable to listen to CMD socket %s: %v", socketPath, err)
 		}
-		server.cmdSocketAddr = socketListener.Addr()
 		startServer(socketListener, srv, cmdSocketServerName)
 	}
 

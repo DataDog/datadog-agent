@@ -22,10 +22,21 @@ func TestConfigSyncParamsNonFatal(t *testing.T) {
 }
 
 func TestStatsdAddr(t *testing.T) {
+	const cmdSocket = "/var/run/datadog-system-probe/ipc/cmd.socket"
 	cfg := configmock.New(t)
 	// On Linux dogstatsd_socket has a non-empty platform default: it must not switch to UDS.
 	assert.Equal(t, "localhost:8125", statsdAddr(cfg), "default unchanged: bind host and dogstatsd_port")
 
+	// Split mode without an explicit dogstatsd_socket: the platform default is not used.
+	cfg.SetInTest("cmd_socket_path", cmdSocket)
+	assert.Equal(t, "localhost:8125", statsdAddr(cfg))
+
+	// dogstatsd_socket set outside split mode (e.g. a host install with UDS): unchanged, UDP.
+	cfg.SetInTest("cmd_socket_path", "")
 	cfg.SetInTest("dogstatsd_socket", "/var/run/datadog/dsd.socket")
+	assert.Equal(t, "localhost:8125", statsdAddr(cfg))
+
+	// Split mode with an explicit dogstatsd_socket: the DogStatsD socket.
+	cfg.SetInTest("cmd_socket_path", cmdSocket)
 	assert.Equal(t, "unix:///var/run/datadog/dsd.socket", statsdAddr(cfg))
 }

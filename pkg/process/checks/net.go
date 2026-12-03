@@ -75,9 +75,11 @@ type ConnectionsCheck struct {
 	maxConnsPerMessage     int
 	networkID              string
 	notInitializedLogLimit *log.Limit
-	// networkIDRetryAfter is when a missing network ID is fetched again; networkIDFinal is set
-	// once it is known (or known to be unsupported) and never needs fetching again.
+	// When the network ID is missing at Init only because system-probe was unreachable, it is
+	// fetched again from Run at networkIDRetryAfter, at most maxNetworkIDRetries times.
+	// networkIDFinal means it is never fetched again (known, or missing for another reason).
 	networkIDRetryAfter time.Time
+	networkIDRetries    int
 	networkIDFinal      bool
 
 	dockerFilter         *parser.DockerProxy
@@ -128,7 +130,9 @@ func (c *ConnectionsCheck) Init(syscfg *SysProbeConfig, hostInfo *HostInfo, _ bo
 		log.Infof("no network ID detected: %s", err)
 	}
 	c.networkID = networkID
-	c.networkIDFinal = err == nil || errors.Is(err, network.ErrCloudProviderUnsupported)
+	// Only a system-probe that was not up yet is worth retrying: other failures (e.g. a
+	// non-cloud host) would fail again, so the lookup stays Init-only as before.
+	c.networkIDFinal = err == nil || !isSystemProbeUnreachable(err)
 	c.networkIDRetryAfter = time.Now().Add(networkIDRetryInterval)
 	c.processData = NewProcessData(c.config)
 	c.dockerFilter = parser.NewDockerProxy()
@@ -759,19 +763,30 @@ func convertAndEnrichWithServiceCtx(tags []string, tagOffsets []uint32, serviceC
 	return tagsStr
 }
 
-// networkIDRetryInterval is how often a missing network ID is fetched again from Run.
-const networkIDRetryInterval = 5 * time.Minute
+const (
+	// networkIDRetryInterval is the first delay before a missing network ID is fetched again
+	// from Run; it doubles after each failed retry.
+	networkIDRetryInterval = 5 * time.Minute
+	// maxNetworkIDRetries bounds the retries from Run.
+	maxNetworkIDRetries = 3
+)
 
-// refreshNetworkID fetches the network ID again, at most once per networkIDRetryInterval,
-// while it is missing for a reason that may go away (e.g. system-probe was down at Init).
+// getNetworkIDFunc is getNetworkID, replaced in tests.
+var getNetworkIDFunc = getNetworkID
+
+// refreshNetworkID fetches the network ID again when it was missing at Init because
+// system-probe was unreachable (e.g. it starts after process-agent in another pod). It retries
+// at most maxNetworkIDRetries times, with a doubling delay, and stops at the first failure
+// that is not "system-probe unreachable".
 func (c *ConnectionsCheck) refreshNetworkID(now time.Time) {
 	if c.networkIDFinal || now.Before(c.networkIDRetryAfter) {
 		return
 	}
-	c.networkIDRetryAfter = now.Add(networkIDRetryInterval)
-	networkID, err := getNetworkID(c.sysprobeClient)
+	c.networkIDRetries++
+	networkID, err := getNetworkIDFunc(c.sysprobeClient)
 	if err != nil {
-		c.networkIDFinal = errors.Is(err, network.ErrCloudProviderUnsupported)
+		c.networkIDFinal = !isSystemProbeUnreachable(err) || c.networkIDRetries >= maxNetworkIDRetries
+		c.networkIDRetryAfter = now.Add(networkIDRetryInterval << c.networkIDRetries)
 		log.Debugf("still no network ID detected: %s", err)
 		return
 	}
