@@ -51,19 +51,9 @@ oracle:
   before_script:
     - source /root/.bashrc
     - !reference [.retrieve_linux_go_deps]
-    - apt-get update && apt-get install -y --no-install-recommends libaio1t64
   script:
-    - client_tmp="/tmp/oracle-client-${CI_JOB_ID}"
-    - mkdir "$client_tmp"
-    - curl -fsSL --retry 3 -o "$client_tmp/basiclite.zip" https://download.oracle.com/otn_software/linux/instantclient/2124000/instantclient-basiclite-linux.x64-21.24.0.0.0dbru.zip
-    - echo "e2dab4f541e223df015ae86cde929776e79257b2c52b133c182d6be37cdee963  $client_tmp/basiclite.zip" | sha256sum --check -
-    - unzip -q "$client_tmp/basiclite.zip" -d "$client_tmp"
-    - client_dir="$client_tmp/instantclient_21_24"
-    # Instant Client still needs the old libaio name on Ubuntu Noble.
-    - ln -s /usr/lib/x86_64-linux-gnu/libaio.so.1t64 "$client_dir/libaio.so.1"
-    - ORACLE_TEST_GODROR=1 LD_LIBRARY_PATH="$client_dir${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" dda inv -- oracle.test --coverage
+    - dda inv -- oracle.test --coverage
   after_script:
-    - rm -rf "/tmp/oracle-client-${CI_JOB_ID}"
     - !reference [.upload_coverage_datadog]
   artifacts:
     paths:
