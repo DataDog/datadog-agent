@@ -1,0 +1,3 @@
+# No `needs:`: the job waits for every earlier stage.
+job:
+  script: [true]
