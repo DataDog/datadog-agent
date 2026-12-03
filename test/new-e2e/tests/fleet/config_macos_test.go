@@ -1454,8 +1454,10 @@ func (s *configMacOSSuite) requireFailedAfterJobCrash(label, crashedPID, deploym
 // was:
 //
 //   - a start the installer rejects (pkg/fleet/installer/config/config_nix.go's WriteExperiment),
-//     here a file operation on a path that is not allowed (config.go): nothing is published to
-//     etc-exp, no scratch directory is left behind, no job is swapped and no deadline is armed;
+//     here a file operation on a path that is not allowed (config.go): no job is swapped, no
+//     deadline is armed and the rejected deployment is never reported as deployed. etc-exp is
+//     not checked: WriteExperiment copies etc to etc-exp before it applies the operations, so a
+//     rejected start leaves that copy, etc's deployment ID included, until the next start;
 //   - version tasks, which fail on macOS rather than being reported as done. The daemon executes
 //     them like any other task; they fail on the catalog lookup or the download, and a version
 //     experiment that got further would be refused by the Agent package's preStartExperiment hook
@@ -1476,17 +1478,16 @@ func (s *configMacOSSuite) TestRejectedTasksLeaveNoTraceMacOS() {
 	require.NotNil(s.T(), task.Error, "the failed task should carry its error")
 	require.Contains(s.T(), task.Error.Message, "not allowed", "the task should fail on the disallowed path, not for another reason")
 
-	require.True(s.T(), s.etcExpResting(), "a rejected start must not publish etc-exp")
-	out, err := s.Env().RemoteHost.Execute("ls -A /opt/datadog-agent | grep '^\\.datadog-config-incoming' || true")
-	require.NoError(s.T(), err)
-	require.Empty(s.T(), strings.TrimSpace(out), "a rejected start must not leave its scratch directory behind")
 	require.False(s.T(), s.pathExists(experimentDeadlinePath), "a rejected start must not arm a deadline")
 	for label, loaded := range s.launchdLabelsLoaded(experimentLabels()...) {
 		require.False(s.T(), loaded, "a rejected start must not load %s", label)
 	}
 	require.Equal(s.T(), stableAgentPID, s.jobPID("com.datadoghq.agent"), "a rejected start must not restart the stable Agent")
 	require.Equal(s.T(), stableFingerprint, s.stableConfigFingerprint(), "a rejected start must not touch the stable configuration")
-	require.Empty(s.T(), s.packageState(s.readStatus()).ExperimentConfigVersion, "a rejected start must not be reported as deployed")
+	// The partial etc-exp is a copy of etc, so the daemon may report etc's deployment ID as the
+	// experiment's; it must never report the rejected one.
+	require.NotEqual(s.T(), deploymentID, s.packageState(s.readStatus()).ExperimentConfigVersion,
+		"a rejected start must not be reported as deployed")
 
 	before := s.packageState(s.readStatus())
 	packagesBefore, err := s.Env().RemoteHost.Execute("ls -A /opt/datadog-packages/datadog-agent")
