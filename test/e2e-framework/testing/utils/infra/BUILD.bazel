@@ -31,7 +31,6 @@ dd_agent_go_test(
     name = "infra_test",
     size = "medium",
     srcs = ["stack_manager_test.go"],
-    data = ["@pulumi//:cli"],
     embed = [":infra"],
     env = {
         # The runner's local profile, with fake keys for its unused Datadog client.
@@ -39,10 +38,9 @@ dd_agent_go_test(
         "E2E_PROFILE": "local",
         "E2E_API_KEY": "fake-api-key",
         "E2E_APP_KEY": "fake-app-key",
-        # Pulumi's, the rest depending on TEST_TMPDIR being set up by TestMain.
-        "PULUMI_CLI": "$(rlocationpath @pulumi//:cli)",
         "PULUMI_CONFIG_PASSPHRASE": "",
     },
+    pulumi = True,
     deps = [
         "//test/e2e-framework/testing/utils/common",
         "@com_github_datadog_datadog_api_client_go_v2//api/datadogV1",

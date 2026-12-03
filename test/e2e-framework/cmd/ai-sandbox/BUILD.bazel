@@ -21,3 +21,10 @@ go_binary(
     embed = [":ai-sandbox_lib"],
     visibility = ["//visibility:public"],
 )
+
+go_binary(
+    name = "run",
+    data = [":ai-sandbox"],
+    embed = ["//deps/pulumi/launcher:launcher_lib"],
+    x_defs = {"main.program": "$(rlocationpath :ai-sandbox)"},
+)

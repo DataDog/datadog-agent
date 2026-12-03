@@ -1,7 +1,8 @@
 """Shim to run a tool with the hermetic Go SDK's `go` first in $PATH, from the current working directory.
 
 A (thin) wrapper is unavoidable because prepending to the inherited PATH cannot be expressed declaratively.
-The environment the tool declares for `bazel run` (`RunEnvironmentInfo`), e.g. through `native_binary`'s `env`, is kept.
+The environment the tool declares for `bazel run` (`RunEnvironmentInfo`), e.g. through `native_binary`'s `env`, is kept,
+and `RUNFILES_DIR` set, for the tool to find its runfiles from another directory.
 The SDK's `go` is used over @rules_go//go, because the latter changes the current directory again, breaking subcommands.
 
 References:

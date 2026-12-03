@@ -1,5 +1,4 @@
 import contextlib
-import functools
 import getpass
 import json
 import os
@@ -272,7 +271,6 @@ def run_pulumi(
     omits it (for commands that aren't project scoped, such as `login` or `version`), and
     a path uses that directory.
     """
-    install_pulumi()
     cmd_args = []
     if project_dir is True:
         cmd_args += get_pulumi_dir_flag()
@@ -483,17 +481,6 @@ def _get_root_path() -> str:
 
 def get_pulumi_run_folder() -> str:
     return os.path.join(_get_root_path(), "test", "e2e-framework", "run")
-
-
-@functools.cache
-def install_pulumi() -> None:
-    """Install the Pulumi CLI and plugins where Pulumi looks for them, once per process."""
-    bazel(
-        "run",
-        "@pulumi//:install",
-        "--",
-        f"--destdir={os.environ.get('PULUMI_HOME') or os.path.expanduser('~/.pulumi')}",
-    )
 
 
 class RemoteHost:
