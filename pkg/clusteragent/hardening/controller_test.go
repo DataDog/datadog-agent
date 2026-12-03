@@ -63,7 +63,7 @@ func marked(d *appsv1.Deployment) *appsv1.Deployment {
 
 // replicaSet returns d's ReplicaSet running template at revision rev.
 func replicaSet(d *appsv1.Deployment, template corev1.PodTemplateSpec, rev int) *appsv1.ReplicaSet {
-	name := fmt.Sprintf("%s-%d00", d.Name, rev) // a suffix ParseDeploymentForReplicaSet accepts
+	name := fmt.Sprintf("%s-%d00", d.Name, rev)
 	return &appsv1.ReplicaSet{
 		ObjectMeta: metav1.ObjectMeta{
 			Name: name, Namespace: d.Namespace, UID: types.UID("uid-" + name), Labels: d.Spec.Selector.MatchLabels,
@@ -433,6 +433,7 @@ func TestBatchGrowsOnceItsPodsCarryTheControl(t *testing.T) {
 	h.reconcile()
 	for _, name := range []string{"a", "b"} {
 		rs := replicaSet(h.get(name), h.get(name).Spec.Template, 2)
+		require.NoError(t, h.client.Tracker().Add(rs))
 		require.NoError(t, h.pods.Add(hardenedPod(rs, corev1.ContainerStatus{})))
 	}
 	h.reconcile()

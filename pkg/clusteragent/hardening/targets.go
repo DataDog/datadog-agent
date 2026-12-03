@@ -10,6 +10,7 @@ package hardening
 import (
 	"context"
 	"fmt"
+	"math"
 	"slices"
 	"strings"
 	"time"
@@ -21,8 +22,6 @@ import (
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/apimachinery/pkg/util/intstr"
 	"k8s.io/utils/ptr"
-
-	kubeutil "github.com/DataDog/datadog-agent/pkg/util/kubernetes"
 )
 
 // markBatch marks the next batch of candidates, within the hourly cap.
@@ -59,11 +58,11 @@ func (c *Controller) tryMark(ctx context.Context, p *Policy, exc *ExceptionSet, 
 	}
 	marks := ParseMarks(d.Spec.Template.Annotations[PoliciesAnnotation])
 	existing, hasEntry := marks[p.ID]
+	history, err := c.replicaSets(ctx, d)
+	if err != nil {
+		return false, err
+	}
 	if !hasEntry {
-		history, err := c.replicaSets(ctx, d)
-		if err != nil {
-			return false, err
-		}
 		exclusions := parseExclusions(d.Annotations[ExcludedAnnotation])
 		prior := slices.DeleteFunc(slices.Clone(lastMarked(history, p.ID)), func(ctr string) bool {
 			return excludes(exclusions, p.ID, ctr)
@@ -78,7 +77,7 @@ func (c *Controller) tryMark(ctx context.Context, p *Policy, exc *ExceptionSet, 
 	if len(added) == 0 {
 		return false, nil
 	}
-	added, err := c.withoutCarried(ctx, p, d, added)
+	added, err = c.withoutCarried(ctx, p, d, currentReplicaSet(history, d), added)
 	if err != nil || len(added) == 0 {
 		return false, err
 	}
@@ -149,7 +148,7 @@ func (c *Controller) targets(p *Policy, exc *ExceptionSet, d *appsv1.Deployment)
 }
 
 // deploymentSafety reports why d's rollout cannot catch a control that breaks
-// its pods, or "". Recreate tears down every replica first, and a
+// its pods in time, or "". Recreate tears down every replica first, and a
 // maxUnavailable that covers every replica does the same in effect.
 func deploymentSafety(d *appsv1.Deployment) string {
 	if ptr.Deref(d.Spec.RevisionHistoryLimit, 1) == 0 {
@@ -157,6 +156,9 @@ func deploymentSafety(d *appsv1.Deployment) string {
 	}
 	if d.Spec.Strategy.Type == appsv1.RecreateDeploymentStrategyType {
 		return "deployment uses the Recreate strategy, so a failing control would take every pod down"
+	}
+	if reason := progressDeadline(d); reason != "" {
+		return reason
 	}
 	replicas := int(ptr.Deref(d.Spec.Replicas, 1))
 	if replicas == 0 {
@@ -173,6 +175,31 @@ func deploymentSafety(d *appsv1.Deployment) string {
 	}
 	if n >= replicas {
 		return "maxUnavailable allows every pod to be down"
+	}
+	return ""
+}
+
+const (
+	// maxProgressDeadline is the longest progressDeadlineSeconds pre-flight
+	// accepts: how long a rollout the leader started may go without progress,
+	// holding its batch, when its pods neither restart nor say why they cannot
+	// start.
+	maxProgressDeadline = 30 * time.Minute
+	// defaultProgressDeadlineSeconds is the API server's default.
+	defaultProgressDeadlineSeconds = 600
+)
+
+// progressDeadline reports why d's rollout could stall for longer than
+// maxProgressDeadline before Kubernetes reports it, or "". At MaxInt32 the
+// Deployment controller drops the Progressing condition, so neither a stall
+// nor a completed rollout would ever be reported.
+func progressDeadline(d *appsv1.Deployment) string {
+	seconds := ptr.Deref(d.Spec.ProgressDeadlineSeconds, defaultProgressDeadlineSeconds)
+	if seconds == math.MaxInt32 {
+		return "progressDeadlineSeconds disables the progress deadline, so a stalled rollout would never be reported"
+	}
+	if time.Duration(seconds)*time.Second > maxProgressDeadline {
+		return fmt.Sprintf("progressDeadlineSeconds is %d, above %d, so a stalled rollout would hold its batch that long before Kubernetes reports it", seconds, int(maxProgressDeadline.Seconds()))
 	}
 	return ""
 }
@@ -206,12 +233,15 @@ func lastMarked(history []appsv1.ReplicaSet, policy string) []string {
 
 // withoutCarried drops the containers whose running pods already carry the
 // control, from another admission controller.
-func (c *Controller) withoutCarried(ctx context.Context, p *Policy, d *appsv1.Deployment, containers []string) ([]string, error) {
+func (c *Controller) withoutCarried(ctx context.Context, p *Policy, d *appsv1.Deployment, current *appsv1.ReplicaSet, containers []string) ([]string, error) {
+	if current == nil {
+		return containers, nil
+	}
 	list, err := c.client.CoreV1().Pods(d.Namespace).List(ctx, metav1.ListOptions{LabelSelector: selector(d)})
 	if err != nil {
 		return nil, err
 	}
-	pods := slices.DeleteFunc(list.Items, func(pod corev1.Pod) bool { return !ownedBy(&pod, d) })
+	pods := slices.DeleteFunc(list.Items, func(pod corev1.Pod) bool { return !ownedByReplicaSet(&pod, current) })
 	if len(pods) == 0 {
 		return containers, nil
 	}
@@ -272,8 +302,7 @@ func selector(d *appsv1.Deployment) string {
 	return sel.String()
 }
 
-// ownedBy reports whether pod belongs to d, through one of its ReplicaSets.
-func ownedBy(pod *corev1.Pod, d *appsv1.Deployment) bool {
+func ownedByReplicaSet(pod *corev1.Pod, rs *appsv1.ReplicaSet) bool {
 	ref := metav1.GetControllerOf(pod)
-	return ref != nil && ref.Kind == "ReplicaSet" && kubeutil.ParseDeploymentForReplicaSet(ref.Name) == d.Name
+	return ref != nil && ref.Kind == "ReplicaSet" && ref.UID == rs.UID
 }

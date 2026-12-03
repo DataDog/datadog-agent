@@ -10,6 +10,7 @@ package hardening
 import (
 	"context"
 	"fmt"
+	"regexp"
 	"slices"
 	"sort"
 	"strconv"
@@ -41,10 +42,37 @@ func (c *Controller) watch(ctx context.Context, p *Policy, pc *pacing, exc *Exce
 		pc.changed = append(pc.changed, now)
 		return false, c.exempt(ctx, p, d, containers, exempt, touched, "an exception")
 	}
-	if problem, at := c.failure(d, p, containers); problem != "" {
-		return true, c.onFailure(ctx, p, pc, d, containers, problem, at, touched, sum, now)
+	history, err := c.replicaSets(ctx, d)
+	if err != nil {
+		return false, err
 	}
-	if !rolloutInProgress(d) && c.unhardened(d, p, containers) == "" {
+	current := currentReplicaSet(history, d)
+	pods := c.podsOf(d, current)
+	applied := !rolloutInProgress(d) && unhardened(d, p, containers, pods) == ""
+	if applied {
+		delete(pc.members, d.UID)
+	}
+
+	previous := leaderRolloutBase(history, d, current)
+	failureTargets := containers
+	if previous != nil {
+		marked := ParseMarks(previous.Annotations[PoliciesAnnotation])[p.ID]
+		failureTargets = slices.DeleteFunc(slices.Clone(containers), func(ctr string) bool {
+			return slices.Contains(marked, ctr)
+		})
+	}
+	if len(failureTargets) > 0 {
+		if problem, at := failure(d, p, failureTargets, pods, now); problem != "" {
+			if previous != nil {
+				pc.onRevert(p, d)
+				sum.reverts++
+				return true, c.revert(ctx, p, d, containers, failureTargets, problem, touched, now)
+			}
+			c.reportDegraded(p, d, problem, at, sum)
+			return true, nil
+		}
+	}
+	if applied {
 		c.report(p.ID, d, "applied", "")
 	}
 	return false, nil
@@ -71,35 +99,11 @@ func (c *Controller) exempt(ctx context.Context, p *Policy, d *appsv1.Deployment
 	return nil
 }
 
-// onFailure reverts d if the failing rollout is the one the leader started
-// and has not succeeded yet. Otherwise only a person removes the control, so
-// it reports d degraded, which pauses the cluster if it failed since the team
-// added it.
-func (c *Controller) onFailure(ctx context.Context, p *Policy, pc *pacing, d *appsv1.Deployment, containers []string, problem string, at time.Time, touched map[types.UID]bool, sum *passSummary, now time.Time) error {
-	if !succeeded(d) {
-		history, err := c.replicaSets(ctx, d)
-		if err != nil {
-			return err
-		}
-		if prev := leaderRolloutBase(history, d); prev != nil {
-			prevContainers := ParseMarks(prev.Annotations[PoliciesAnnotation])[p.ID]
-			added := slices.DeleteFunc(slices.Clone(containers), func(ctr string) bool {
-				return slices.Contains(prevContainers, ctr)
-			})
-			if len(added) == 0 {
-				// This change did not introduce any of this policy's controls.
-				return nil
-			}
-			pc.onRevert(p, d)
-			sum.reverts++
-			return c.revert(ctx, p, d, containers, added, problem, touched, now)
-		}
-	}
+func (c *Controller) reportDegraded(p *Policy, d *appsv1.Deployment, problem string, at time.Time, sum *passSummary) {
 	c.report(p.ID, d, "degraded", problem)
 	if sum.degraded == "" && at.After(p.cluster.AddedAt) {
 		sum.degraded = fmt.Sprintf("%s is degraded: %s", key(d), problem)
 	}
-	return nil
 }
 
 // revert removes p's newly added marks from d, restoring any previously
@@ -166,51 +170,109 @@ func hadAvailability(d *appsv1.Deployment) bool {
 	return succeeded(d) || (d.Status.UpdatedReplicas > 0 && rev != "" && rev != "1")
 }
 
-// leaderRolloutBase returns the template d's current rollout replaced, when
-// the rollout comes from a template change to the hardening keys alone, which
-// only the leader makes, or nil.
-func leaderRolloutBase(history []appsv1.ReplicaSet, d *appsv1.Deployment) *corev1.PodTemplateSpec {
-	cur := slices.IndexFunc(history, func(rs appsv1.ReplicaSet) bool {
-		return sameTemplate(&rs.Spec.Template, &d.Spec.Template, false)
-	})
+// currentReplicaSet finds the latest revision that runs the Deployment's template.
+func currentReplicaSet(history []appsv1.ReplicaSet, d *appsv1.Deployment) *appsv1.ReplicaSet {
+	for i := len(history) - 1; i >= 0; i-- {
+		if sameTemplate(&history[i].Spec.Template, &d.Spec.Template, false) {
+			return &history[i]
+		}
+	}
+	return nil
+}
+
+// leaderRolloutBase returns the previous template of an unfinished rollout
+// started by a change to only the hardening keys.
+func leaderRolloutBase(history []appsv1.ReplicaSet, d *appsv1.Deployment, current *appsv1.ReplicaSet) *corev1.PodTemplateSpec {
+	if current == nil || succeeded(d) {
+		return nil
+	}
+	cur := slices.IndexFunc(history, func(rs appsv1.ReplicaSet) bool { return rs.UID == current.UID })
 	if cur <= 0 || !sameTemplate(&history[cur-1].Spec.Template, &d.Spec.Template, true) {
 		return nil
 	}
 	return &history[cur-1].Spec.Template
 }
 
-// failure returns the first sign that the pods p hardens on d fail, and when
-// it happened, or "".
-func (c *Controller) failure(d *appsv1.Deployment, p *Policy, containers []string) (string, time.Time) {
-	if d.Status.ObservedGeneration >= d.Generation {
-		for _, cond := range d.Status.Conditions {
-			switch {
-			case cond.Type == appsv1.DeploymentProgressing && cond.Reason == "ProgressDeadlineExceeded":
-				return "the rollout stalled (ProgressDeadlineExceeded)", cond.LastUpdateTime.Time
-			case cond.Type == appsv1.DeploymentAvailable && cond.Status == corev1.ConditionFalse && hadAvailability(d):
-				return "the Deployment lost availability (Available=False)", cond.LastTransitionTime.Time
+// failure returns the latest sign that the pods p hardens on d fail, and when
+// it happened, or "". The latest, since a Deployment condition keeps the time
+// it was first set while its pods may still be failing.
+func failure(d *appsv1.Deployment, p *Policy, containers []string, pods []*corev1.Pod, now time.Time) (string, time.Time) {
+	problem, at := deploymentFailure(d)
+	for _, pod := range pods {
+		results := appliedResults(pod)
+		for _, s := range pod.Status.ContainerStatuses {
+			if !slices.Contains(containers, s.Name) || results[AppliedKey(p.ID, s.Name)] != AppliedOK {
+				continue
+			}
+			if why, when := containerFailure(p.Control, pod, &s, now); why != "" && (problem == "" || when.After(at)) {
+				problem, at = why, when
 			}
 		}
 	}
-	for _, pod := range c.podsOf(d) {
-		results := appliedResults(pod)
-		for _, s := range pod.Status.ContainerStatuses {
-			t := s.LastTerminationState.Terminated
-			// An OOM kill says nothing about the control.
-			if !slices.Contains(containers, s.Name) || results[AppliedKey(p.ID, s.Name)] != AppliedOK || s.RestartCount == 0 || t == nil || t.Reason == "OOMKilled" {
-				continue
-			}
-			return fmt.Sprintf("container %s of pod %s restarted (%s, exit code %d)", s.Name, pod.Name, t.Reason, t.ExitCode), t.FinishedAt.Time
+	return problem, at
+}
+
+// deploymentFailure returns how d's conditions report its rollout failing,
+// and since when, or "".
+func deploymentFailure(d *appsv1.Deployment) (string, time.Time) {
+	if d.Status.ObservedGeneration < d.Generation {
+		return "", time.Time{}
+	}
+	var problem string
+	var at time.Time
+	for _, cond := range d.Status.Conditions {
+		var reason string
+		var when time.Time
+		switch {
+		case cond.Type == appsv1.DeploymentProgressing && cond.Reason == "ProgressDeadlineExceeded":
+			reason, when = "the rollout stalled (ProgressDeadlineExceeded)", cond.LastUpdateTime.Time
+		case cond.Type == appsv1.DeploymentAvailable && cond.Status == corev1.ConditionFalse && hadAvailability(d):
+			reason, when = "the Deployment lost availability (Available=False)", cond.LastTransitionTime.Time
+		default:
+			continue
 		}
+		if problem == "" || when.After(at) {
+			problem, at = reason, when
+		}
+	}
+	return problem, at
+}
+
+// containerFailure returns how a hardened container fails, and when, or "".
+// An OOM kill says nothing about the control. A container the kubelet refuses
+// to create never restarts, so only its waiting state shows it, and the
+// kubelet keeps refusing it until it is replaced: it fails now.
+func containerFailure(control Control, pod *corev1.Pod, s *corev1.ContainerStatus, now time.Time) (string, time.Time) {
+	if w := s.State.Waiting; w != nil && refusedAsRoot(control, w) {
+		return fmt.Sprintf("container %s of pod %s cannot start (%s: %s)", s.Name, pod.Name, w.Reason, w.Message), now
+	}
+	if t := s.LastTerminationState.Terminated; s.RestartCount > 0 && t != nil && t.Reason != "OOMKilled" {
+		return fmt.Sprintf("container %s of pod %s restarted (%s, exit code %d)", s.Name, pod.Name, t.Reason, t.ExitCode), t.FinishedAt.Time
 	}
 	return "", time.Time{}
 }
 
+// kubeletNonRootRefusal matches the start of the Linux kubelet's message when
+// it refuses to create a container whose user breaks runAsNonRoot. The
+// message is the kubelet's own error, so anchoring it leaves out the
+// user-controlled text other CreateContainerConfigErrors quote.
+var kubeletNonRootRefusal = regexp.MustCompile(`^container(` +
+	` has runAsNonRoot and image (will run as root|has non-numeric user|has an invalid user id)` +
+	`|'s runAsUser breaks non-root policy)`)
+
+// refusedAsRoot reports whether the kubelet refused to create a container
+// because of non_root, which it checks against the image's user, out of
+// pre-flight's sight. CreateContainerConfigError has other causes, such as a
+// missing ConfigMap, hence the message.
+func refusedAsRoot(control Control, w *corev1.ContainerStateWaiting) bool {
+	return control == ControlNonRoot && w.Reason == "CreateContainerConfigError" && kubeletNonRootRefusal.MatchString(w.Message)
+}
+
 // unhardened returns why a pod of p's marked template on d runs without the
 // control, or "".
-func (c *Controller) unhardened(d *appsv1.Deployment, p *Policy, containers []string) string {
+func unhardened(d *appsv1.Deployment, p *Policy, containers []string, pods []*corev1.Pod) string {
 	seen := false
-	for _, pod := range c.podsOf(d) {
+	for _, pod := range pods {
 		podMarks := ParseMarks(pod.Annotations[PoliciesAnnotation])[p.ID]
 		if len(podMarks) == 0 || slices.ContainsFunc(containers, func(ctr string) bool { return !slices.Contains(podMarks, ctr) }) {
 			continue // a pod of an older template
@@ -229,14 +291,17 @@ func (c *Controller) unhardened(d *appsv1.Deployment, p *Policy, containers []st
 	return ""
 }
 
-// podsOf returns d's pods of marked templates, from the informer.
-func (c *Controller) podsOf(d *appsv1.Deployment) []*corev1.Pod {
+// podsOf returns the current ReplicaSet's pods from the marked-pod informer.
+func (c *Controller) podsOf(d *appsv1.Deployment, current *appsv1.ReplicaSet) []*corev1.Pod {
+	if current == nil {
+		return nil
+	}
 	sel, err := metav1.LabelSelectorAsSelector(d.Spec.Selector)
 	if err != nil {
 		sel = labels.Everything()
 	}
 	pods, _ := c.pods.Pods(d.Namespace).List(sel)
-	return slices.DeleteFunc(pods, func(pod *corev1.Pod) bool { return !ownedBy(pod, d) })
+	return slices.DeleteFunc(pods, func(pod *corev1.Pod) bool { return !ownedByReplicaSet(pod, current) })
 }
 
 // replicaSets returns d's ReplicaSets, oldest revision first: its history.
@@ -247,7 +312,7 @@ func (c *Controller) replicaSets(ctx context.Context, d *appsv1.Deployment) ([]a
 	}
 	history := slices.DeleteFunc(list.Items, func(rs appsv1.ReplicaSet) bool {
 		ref := metav1.GetControllerOf(&rs)
-		return ref == nil || ref.UID != d.UID
+		return ref == nil || ref.Kind != "Deployment" || ref.UID != d.UID
 	})
 	sort.SliceStable(history, func(i, j int) bool { return revision(&history[i]) < revision(&history[j]) })
 	return history, nil

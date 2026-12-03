@@ -63,16 +63,15 @@ func (pc *pacing) onRevert(p *Policy, d *appsv1.Deployment) {
 	delete(pc.members, d.UID)
 }
 
-// settle drops the batch members whose rollout finished with the control on
-// every pod, or that the policy no longer marks. Once none is left, the next
-// batch grows, unless one was reverted.
+// settle drops batch members that are gone or no longer marked. Once none is
+// left, the next batch grows, unless one was reverted.
 func (c *Controller) settle(p *Policy, pc *pacing, deployments []*appsv1.Deployment) {
 	for _, d := range deployments {
 		if !pc.members[d.UID] {
 			continue
 		}
 		containers := ParseMarks(d.Spec.Template.Annotations[PoliciesAnnotation])[p.ID]
-		if len(containers) == 0 || (!rolloutInProgress(d) && c.unhardened(d, p, containers) == "") {
+		if len(containers) == 0 {
 			delete(pc.members, d.UID)
 		}
 	}
