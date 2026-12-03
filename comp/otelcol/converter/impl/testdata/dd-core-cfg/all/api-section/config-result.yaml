@@ -27,6 +27,9 @@ extensions:
     endpoint: "localhost:55679"
   ddflare/user-defined:
   datadog/user-defined:
+    api:
+      key: "ggggg77777"
+      site: "datadoghq.eu"
 
 
 service:

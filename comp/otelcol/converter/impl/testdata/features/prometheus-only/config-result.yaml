@@ -26,6 +26,8 @@ extensions:
     endpoint: "localhost:55679"
   ddflare/user-defined:
   datadog/user-defined:
+    api:
+      site: "datadoghq.com"
 
 processors:
   infraattributes/user-defined:

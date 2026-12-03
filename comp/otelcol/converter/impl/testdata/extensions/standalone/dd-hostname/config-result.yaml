@@ -8,11 +8,13 @@ extensions:
   datadog:
     api:
       key: ggggg77777
+      site: "datadoghq.com"
     deployment_type: daemonset
     hostname: test-host
   datadog/explicit:
     api:
       key: ggggg77777
+      site: "datadoghq.com"
     hostname: user-host
   dogtel/dd-autoconfigured:
 

@@ -1,31 +1,12 @@
 from __future__ import annotations
 
-import json
 import sys
 import unittest
 from unittest.mock import MagicMock, patch
 
-from gitlab.v4.objects import ProjectJob
 from invoke import MockContext
 
 from tasks import notify
-from tasks.libs.pipeline.notifications import load_and_validate
-
-
-def get_fake_jobs() -> list[ProjectJob]:
-    with open("tasks/unit_tests/testdata/jobs.json") as f:
-        jobs = json.load(f)
-
-    return [ProjectJob(MagicMock(), attrs=job) for job in jobs]
-
-
-def get_github_slack_map():
-    return load_and_validate(
-        "tasks/unit_tests/testdata/github_slack_map.yaml",
-        "DEFAULT_SLACK_CHANNEL",
-        '#channel-everything',
-        relpath=False,
-    )
 
 
 class TestJobOwners(unittest.TestCase):

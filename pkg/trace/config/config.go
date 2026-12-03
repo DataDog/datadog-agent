@@ -473,6 +473,11 @@ type AgentConfig struct {
 	MaxConnections          int           // specifies the maximum number of concurrent incoming connections allowed.
 	DecoderTimeout          int           // specifies the maximum time in milliseconds that the decoders will wait for a turn to accept a payload before returning 429
 
+	// OnReceiverServing, if set, is called at the end of the receiver's Start
+	// once at least one listener is serving. It is not called if the receiver
+	// is disabled or no listener could be started. It must not block.
+	OnReceiverServing func() `json:"-"`
+
 	WindowsPipeName        string
 	PipeBufferSize         int
 	PipeSecurityDescriptor string
