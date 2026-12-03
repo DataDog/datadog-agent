@@ -792,9 +792,19 @@ func genTestConfigs(t testing.TB, cfgDir string, opts testOpts) (*emconfig.Confi
 		runtimeSecurityEnabled = false
 	}
 
+	workloadProfileStorageDir := opts.workloadProfileStorageDir
+	if workloadProfileStorageDir == "" {
+		var err error
+		workloadProfileStorageDir, err = os.MkdirTemp(cfgDir, "profiles-*")
+		if err != nil {
+			return nil, nil, err
+		}
+	}
+
 	buffer := new(bytes.Buffer)
 	if err := tmpl.Execute(buffer, map[string]interface{}{
 		"TestPoliciesDir":                         cfgDir,
+		"DisableFilters":                          opts.disableFilters,
 		"DisableApprovers":                        opts.disableApprovers,
 		"DisableDiscarders":                       opts.disableDiscarders,
 		"EnableSecurityProfile":                   opts.enableSecurityProfile,
@@ -803,13 +813,15 @@ func genTestConfigs(t testing.TB, cfgDir string, opts testOpts) (*emconfig.Confi
 		"SecurityProfileSampleRefreshPeriod":      opts.securityProfileSampleRefreshPeriod,
 		"SecurityProfileMaxImageTags":             opts.securityProfileMaxImageTags,
 		"EnableAnomalyDetection":                  opts.enableAnomalyDetection,
-		"WorkloadProfileStorageDir":               opts.workloadProfileStorageDir,
+		"AnomalyDetectionEventCooldown":           opts.anomalyDetectionEventCooldown,
+		"WorkloadProfileStorageDir":               workloadProfileStorageDir,
 		"WorkloadProfilePersistencePeriod":        opts.workloadProfilePersistencePeriod,
 		"WorkloadProfileEventTypes":               opts.workloadProfileEventTypes,
 		"WorkloadProfileDifferentiateArgs":        opts.workloadProfileDifferentiateArgs,
 		"ProfilingStartupDelay":                   opts.profilingStartupDelay,
 		"ProfileReportingWaitPersistence":         opts.profileReportingWaitPersistence,
 		"EventSamplingOpenRateUnlimited":          opts.eventSamplingOpenRateUnlimited,
+		"DisableEventSampling":                    opts.disableEventSampling,
 		"ErpcDentryResolutionEnabled":             erpcDentryResolutionEnabled,
 		"MapDentryResolutionEnabled":              mapDentryResolutionEnabled,
 		"LogPatterns":                             logPatterns,
@@ -822,6 +834,7 @@ func genTestConfigs(t testing.TB, cfgDir string, opts testOpts) (*emconfig.Confi
 		"FIMEnabled":                              opts.enableFIM, // should only be enabled/disabled on windows
 		"NetworkIngressEnabled":                   opts.networkIngressEnabled,
 		"NetworkRawPacketEnabled":                 opts.networkRawPacketEnabled,
+		"NetworkTCXEnabled":                       opts.networkTCXEnabled,
 		"OnDemandRateLimiterEnabled":              !opts.disableOnDemandRateLimiter,
 		"EnforcementExcludeBinary":                opts.enforcementExcludeBinary,
 		"EnforcementDisarmerContainerEnabled":     opts.enforcementDisarmerContainerEnabled,

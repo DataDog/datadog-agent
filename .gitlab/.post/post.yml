@@ -1,32 +1,4 @@
 ---
-new-e2e-cleanup-on-failure:
-  image: registry.ddbuild.io/ci/datadog-agent-buildimages/linux$CI_IMAGE_LINUX_SUFFIX:$CI_IMAGE_LINUX
-  tags: ["arch:amd64", "specific:true"]
-  stage: .post
-  dependencies: [go_e2e_deps]
-  script:
-    # Setup AWS Credentials
-    - mkdir -p ~/.aws
-    - $CI_PROJECT_DIR/tools/ci/fetch_secret.sh $AGENT_QA_E2E profile >> ~/.aws/config || exit $?
-    - export AWS_PROFILE=agent-qa-ci
-    # Now all `aws` commands target the agent-qa profile
-    - $CI_PROJECT_DIR/tools/ci/fetch_secret.sh $AGENT_QA_E2E ssh_public_key_rsa > $E2E_PUBLIC_KEY_PATH || exit $?
-    - touch $E2E_PRIVATE_KEY_PATH && chmod 600 $E2E_PRIVATE_KEY_PATH && $CI_PROJECT_DIR/tools/ci/fetch_secret.sh $AGENT_QA_E2E ssh_key_rsa > $E2E_PRIVATE_KEY_PATH || exit $?
-    # Use S3 backend
-    - PULUMI_CONFIG_PASSPHRASE=$($CI_PROJECT_DIR/tools/ci/fetch_secret.sh $AGENT_QA_E2E pulumi_passphrase) || exit $?; export PULUMI_CONFIG_PASSPHRASE
-    - pulumi login "s3://dd-pulumi-state?region=us-east-1&awssdk=v2&profile=$AWS_PROFILE"
-    - STACK_REGEX="ci-init-$CI_PIPELINE_ID-.*"
-    - dda inv -- -e new-e2e-tests.cleanup-remote-stacks --stack-regex "$STACK_REGEX" 
-  variables:
-    E2E_PUBLIC_KEY_PATH: /tmp/agent-qa-ssh-key.pub
-    E2E_PRIVATE_KEY_PATH: /tmp/agent-qa-ssh-key
-    E2E_PIPELINE_ID: $CI_PIPELINE_ID
-    REMOTE_STACK_CLEANING: "true"
-  rules:
-    - !reference [.except_light_pipeline]
-    - when: always
-  allow_failure: true
-
 do-not-merge:
   stage: check_merge
   image: registry.ddbuild.io/ci/datadog-agent-buildimages/linux$CI_IMAGE_LINUX_SUFFIX:$CI_IMAGE_LINUX
@@ -37,8 +9,7 @@ do-not-merge:
   needs: []
   script:
     - |
-      if [ -n "$CI_IMAGE_BTF_GEN_SUFFIX" ] ||
-         [ -n "$CI_IMAGE_DEB_X64_SUFFIX" ] ||
+      if [ -n "$CI_IMAGE_DEB_X64_SUFFIX" ] ||
          [ -n "$CI_IMAGE_DEB_ARM64_SUFFIX" ] ||
          [ -n "$CI_IMAGE_DEB_ARMHF_SUFFIX" ] ||
          [ -n "$CI_IMAGE_DOCKER_X64_SUFFIX" ] ||
@@ -59,11 +30,6 @@ do-not-merge:
 # notify stage
 # Contains jobs which send notifications depending on pipeline status.
 
-.notify_setup:
-  - SLACK_DATADOG_AGENT_BOT_TOKEN=$($CI_PROJECT_DIR/tools/ci/fetch_secret.sh $SLACK_AGENT token) || exit $?; export SLACK_DATADOG_AGENT_BOT_TOKEN
-  - DD_API_KEY=$($CI_PROJECT_DIR/tools/ci/fetch_secret.sh $AGENT_API_KEY_ORG2 token) || exit $?; export DD_API_KEY
-  - dda self dep sync -f legacy-tasks -f legacy-notifications
-
 # Notify jobs are allowed to fail but are monitored by https://app.datadoghq.com/monitors/132367692
 .notify-job:
   stage: .post
@@ -82,29 +48,6 @@ notify-on-tagged-success:
     dda self dep sync -f legacy-tasks -f legacy-notifications
     SLACK_DATADOG_AGENT_BOT_TOKEN=$($CI_PROJECT_DIR/tools/ci/fetch_secret.sh $SLACK_AGENT token) || exit $?; export SLACK_DATADOG_AGENT_BOT_TOKEN
     dda inv notify.post-message -c "#agent-release-sync-ops" -m "$MESSAGE_TEXT"
-
-notify:
-  extends: .notify-job
-  stage: .post
-  image: registry.ddbuild.io/ci/datadog-agent-buildimages/linux$CI_IMAGE_LINUX_SUFFIX:$CI_IMAGE_LINUX
-  rules: !reference [.on_main_or_release_branch_or_deploy_always]
-  dependencies: []
-  tags: ["arch:arm64", "specific:true"]
-  resource_group: notification
-  timeout: 15 minutes # Added to prevent a stuck job blocking the resource_group defined above
-  script:
-    - !reference [.notify_setup]
-    - dda inv -- -e notify.check-consistent-failures -p $CI_PIPELINE_ID
-
-send_pipeline_stats:
-  extends: .notify-job
-  image: registry.ddbuild.io/ci/datadog-agent-buildimages/linux$CI_IMAGE_LINUX_SUFFIX:$CI_IMAGE_LINUX
-  tags: ["arch:amd64", "specific:true"]
-  when: always
-  dependencies: []
-  script:
-    - !reference [.notify_setup]
-    - dda inv -- -e notify.send-stats
 
 notify_gitlab_ci_changes:
   image: registry.ddbuild.io/ci/datadog-agent-buildimages/linux$CI_IMAGE_LINUX_SUFFIX:$CI_IMAGE_LINUX

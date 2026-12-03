@@ -128,11 +128,22 @@ eBPF programs, runtime-compilation bundles, and cgo godefs are built with Bazel 
 
 ## Testing Strategy
 
+Put each assertion in the cheapest test category that still catches the failure it exists for:
+a unit test, then an integration test (real components wired with fx, a local fakeintake),
+and E2E only when the installed Agent or its real environment is part of the behavior.
+A kernel-specific failure is an integration test run on the kernel matrix, and an assertion that
+needs only the built binaries on one machine stays E2E until binary tests have an agreed home.
+The criteria are in `doc/guidelines/testing/test-categories.md`: read it before choosing where a
+test goes. To choose the level and write the test, use the `/write-test` skill.
+
 ### Unit Tests
 Go tests run via `dda inv test --targets=<package>` (see the `dda inv` table above) or `bazel test //pkg/... //comp/...`; Python checks use pytest.
 Both go through Bazel, so a new package has no test target until `bazel run //:gazelle -- <dir>` generates its `BUILD.bazel`.
 Run the same command after adding, removing, or renaming a `.go` file (tests included) or changing imports in an existing package, and commit the `BUILD.bazel` diff with it; otherwise the `bazel:run-gazelle` CI job fails.
 After adding a package or changing imports or build constraints, also run `dda inv go.write-tag-manifest` and commit the generated `bazel/go_tags/closure_tags.bzl` diff. A stale manifest can drop required build tags and cause duplicate-package linker errors; see `bazel/AGENTS.md` for details.
+
+### System-probe and eBPF Tests
+Kernel code needs a Linux kernel to test, and results hold only for the build modes and kernels that ran; see `pkg/ebpf/AGENTS.md` before testing or claiming a system-probe or eBPF change works.
 
 ### End-to-End Tests
 - E2E tests live in `test/new-e2e/tests/` and use the framework in `test/e2e-framework/`
@@ -169,6 +180,7 @@ derives the keypair name from the container username; use the host instead.
 
 ### Linting
 - Go: `dda inv linter.go` (see the `dda inv` table above)
+- AST rules (`ast-grep`): `dda inv linter.ast-grep` (hermetic binary: `//internal/tools:ast-grep`; rule tests: `bazel test //internal/tools/ast-grep:ast_grep_rules_test`; legacy ceilings: `internal/tools/ast-grep/allowlists/`)
 - Python: various linters via `dda inv linter.python`
 - YAML: yamllint
 - Shell: shellcheck
@@ -228,10 +240,13 @@ a branch, PR, or commit whose DDCI run failed—use the
 
 #### Fetching CI job logs locally
 
-Use `ddgl` for this: it can be found either in a `dda` dev env (`dda env dev ...`) or installed from [the repo](https://github.com/DataDog/ddgl-cli) using uv:
+Use `ddgl` for this: it can be found either in a `dda` dev env (`dda env dev ...`) or set up locally with:
 ```bash
-uv tool install git+https://github.com/DataDog/ddgl-cli
+dda tools ddgl setup
 ```
+This installs [`ddgl`](https://github.com/DataDog/ddgl-cli) with uv and writes its config file (`gitlab.ddbuild.io` as the GitLab host, the project taken from the git remote, and short-lived tokens from `ddtool auth gitlab token`). It needs `ddtool`; run `ddtool auth gitlab login` once if you have never logged in to GitLab with it.
+
+Installing `ddgl` directly with `uv tool install` (from PyPI or from git) is not enough: without that config, `ddgl` defaults to `gitlab.com` and has no token. If `ddgl` is already installed, `dda tools ddgl setup` refuses to run unless you pass `--force`, which reinstalls it and overwrites its config. To only upgrade it, use `dda tools ddgl update`.
 
 For example:
  - `ddgl logs --name <pattern>` will fetch all logs for jobs in the current ref's latest pipeline that match the pattern
@@ -297,7 +312,7 @@ Ships on Linux (amd64, arm64), Windows (amd64), and macOS (amd64, arm64), plus c
 
 ## Review guidelines
 
-See `codereview_guideline.md` in this directory for the full project-specific review checklist (E2E coverage, CI blind spots, multi-platform divergence, concurrency, graceful degradation, stale docs, Go-specific rules). Load it when reviewing any PR against this repo.
+See `codereview_guideline.md` in this directory for the full project-specific review checklist (test coverage, CI blind spots, multi-platform divergence, concurrency, graceful degradation, stale docs, Go-specific rules). Load it when reviewing any PR against this repo, and self-check your own diff against it before pushing.
 
 ## Keeping AI context accurate
 
@@ -314,6 +329,7 @@ AGENTS.md                          ← repo-wide: architecture, workflow, review
 ├── test/e2e-framework/AGENTS.md   ← E2E framework: environments, provisioners, agentparams
 ├── test/new-e2e/AGENTS.md         ← E2E test tree: layout, suite naming, build tags
 ├── test/fakeintake/AGENTS.md      ← fakeintake: endpoints, client API, extension guide
+├── pkg/ebpf/AGENTS.md             ← testing system-probe and eBPF changes: KMT workflow, build modes, evidence
 ├── pkg/.../AGENTS.md              ← package-level: structure, patterns, pitfalls
 └── .agents/skills/*/SKILL.md      ← task-specific: step-by-step procedures
 ```
@@ -333,6 +349,14 @@ right level; don't duplicate repo-wide rules in sub-project files.
 Keep rules generalizable. A good guideline covers a class of bugs, not a single
 incident. Think bias/variance: too specific and it only catches one bug; too
 generic and it's noise.
+
+### Mechanical enforcement before prose
+
+- **Prefer deterministic checks over prose:** When a recurring review rule is syntactic (such as `require.NoError` vs `assert.NoError` or `time.Sleep` in `*_test.go`), graduate it into a deterministic linter and trim only the covered cases from `codereview_guideline.md` in the same PR. Retain review guidance for cases the new check does not enforce (such as aliased imports, helper-hidden calls, or uncovered platforms/build tags) and for judgment calls that linters cannot decide.
+- **Fix diagnostics rather than suppressing them:** Do not add bare `//nolint` directives or append new files to legacy exclusion lists (such as `pkgconfigusage` in `.golangci.yml`). When an exemption is genuinely required, name the specific linter and explain why.
+- **Fail-closed checkers with negative controls:** Every new linter or CI check must exit non-zero on missing, unreadable, or invalid inputs and include positive (accepted) and negative (planted violation rejected) tests exercising its real entry point—a clean repository scan alone does not prove a rule works.
+- **Keep allowlists monotone:** Legacy allowlists and exclusion lists are ceilings, never growth buckets. Remove entries when fixed or deleted.
+- **Verify defect sensitivity and avoid sleeps in tests:** For bug fixes, verify the focused regression test fails with the defect present and passes with the fix. Do not use real `time.Sleep` polling in tests; prefer `testing/synctest` or `clock.Mock`.
 
 ### Self-improvement expectation
 

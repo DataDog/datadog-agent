@@ -14,6 +14,7 @@ import (
 	"time"
 
 	e2eos "github.com/DataDog/datadog-agent/test/e2e-framework/components/os"
+	"github.com/cenkalti/backoff/v7"
 	"github.com/stretchr/testify/require"
 
 	"github.com/DataDog/datadog-agent/test/e2e-framework/testing/runner"
@@ -26,6 +27,19 @@ const (
 	linuxInstallScriptURL     = "https://s3.amazonaws.com/dd-agent/scripts/install_script_agent7.sh"
 	windowsInstallerLatestURL = "https://s3.amazonaws.com/dd-agent/datadog-installer-x86_64.exe"
 )
+
+var transientInstallScriptErrorMarkers = []string{
+	"Hash Sum mismatch",
+	"Connection reset by peer",
+	"Failed to download one or more APT GPG keys",
+	"Could not resolve host",
+	"Temporary failure resolving",
+	"curl: (6)",
+	"curl: (7)",
+	"curl: (28)",
+	"curl: (35)",
+	"curl: (56)",
+}
 
 // InstallOption is an optional function parameter type for InstallParams options
 type InstallOption func(*installParams)
@@ -227,9 +241,9 @@ func (a *Agent) installLinuxInstallScript(params *installParams) error {
 		env["TESTING_YUM_URL"] = "s3.amazonaws.com/yumtesting.datad0g.com"
 		env["TESTING_YUM_VERSION_PATH"] = fmt.Sprintf("testing/pipeline-%s-a7/7", params.pipelineID)
 		env["DD_APM_INSTRUMENTATION_PIPELINE_ID"] = params.pipelineID
-		env["DD_INSTALLER_REGISTRY_URL_AGENT_PACKAGE"] = "installtesting.datad0g.com.internal.dda-testing.com"
+		env["DD_INSTALLER_REGISTRY_URL_AGENT_PACKAGE"] = "installtesting.datad0g.com"
 		env["DD_INSTALLER_DEFAULT_PKG_VERSION_DATADOG_AGENT"] = "pipeline-" + params.pipelineID
-		env["DD_INSTALLER_REGISTRY_URL"] = "installtesting.datad0g.com.internal.dda-testing.com"
+		env["DD_INSTALLER_REGISTRY_URL"] = "installtesting.datad0g.com"
 	} else if params.stagingPackages != "" {
 		env["DD_REPO_URL"] = "datad0g.com"
 		env["DD_AGENT_MAJOR_VERSION"] = "7"
@@ -239,8 +253,30 @@ func (a *Agent) installLinuxInstallScript(params *installParams) error {
 	for name, value := range params.pinnedStableEnvironment() {
 		env[name] = value
 	}
-	_, err = a.host.RemoteHost.Execute(fmt.Sprintf(`bash -c "$(curl -L %s)"`, linuxInstallScriptURL), client.WithEnvVariables(env))
+	installCommand := fmt.Sprintf(`bash -c "$(curl -L %s)"`, linuxInstallScriptURL)
+	_, err = backoff.Retry(a.t().Context(), func() (struct{}, error) {
+		_, err := a.host.RemoteHost.Execute(installCommand, client.WithEnvVariables(env))
+		if err == nil {
+			return struct{}{}, nil
+		}
+		marker, transient := transientInstallScriptErrorMarker(err)
+		if !transient {
+			return struct{}{}, backoff.Permanent(err)
+		}
+		a.t().Logf("install script failed with transient error %q", marker)
+		return struct{}{}, err
+	}, backoff.WithMaxTries(3), backoff.WithBackOff(backoff.NewConstantBackOff(30*time.Second)))
 	return err
+}
+
+func transientInstallScriptErrorMarker(err error) (string, bool) {
+	message := err.Error()
+	for _, marker := range transientInstallScriptErrorMarkers {
+		if strings.Contains(message, marker) {
+			return marker, true
+		}
+	}
+	return "", false
 }
 
 func (a *Agent) installWindowsInstallExe(params *installParams) error {
@@ -265,12 +301,12 @@ func (a *Agent) installWindowsInstallExe(params *installParams) error {
 		installerURL = artifactURL
 		env["DD_SITE"] = "datad0g.com"
 		env["DD_INSTALLER_DEFAULT_PKG_VERSION_DATADOG_AGENT"] = "pipeline-" + params.pipelineID
-		env["DD_INSTALLER_REGISTRY_URL_AGENT_PACKAGE"] = "installtesting.datad0g.com.internal.dda-testing.com"
+		env["DD_INSTALLER_REGISTRY_URL_AGENT_PACKAGE"] = "installtesting.datad0g.com"
 	} else if params.stagingPackages != "" {
 		env["DD_SITE"] = "datad0g.com"
 		installerURL = fmt.Sprintf("https://install.datad0g.com/builds/beta/datadog-installer-%s-1-x86_64.exe", strings.ReplaceAll(params.stagingPackages, "~", "-"))
 		env["DD_INSTALLER_DEFAULT_PKG_VERSION_DATADOG_AGENT"] = strings.ReplaceAll(params.stagingPackages, "~", "-") + "-1"
-		env["DD_INSTALLER_REGISTRY_URL_AGENT_PACKAGE"] = "install.datad0g.com.internal.dda-testing.com"
+		env["DD_INSTALLER_REGISTRY_URL_AGENT_PACKAGE"] = "install.datad0g.com"
 	}
 	for name, value := range params.pinnedStableEnvironment() {
 		env[name] = value

@@ -55,20 +55,6 @@ http_archive(
     ],
 )
 
-http_archive(
-    name = "bzip2",
-    files = {
-        "BUILD.bazel": "//deps/bzip2:overlay.BUILD.bazel",
-    },
-    sha256 = "ab5a03176ee106d3f0fa90e381da478ddae405918153cca248e682cd0c4a2269",
-    strip_prefix = "bzip2-1.0.8",
-    # The canonical source is in https://sourceware.org/pub/bzip2/, but the Bazel
-    # team mirror is more reliable.
-    urls = [
-        "https://mirror.bazel.build/sourceware.org/pub/bzip2/bzip2-1.0.8.tar.gz",
-    ],
-)
-
 register_toolchains(
     "@rules_foreign_cc//toolchains:preinstalled_cmake_toolchain",
     "@rules_foreign_cc//toolchains:preinstalled_make_toolchain",
@@ -371,35 +357,6 @@ http_archive(
 )
 
 http_archive(
-    name = "krb5",
-    files = {
-        "BUILD.bazel": "//deps/krb5:krb5.BUILD.bazel",
-        "autoconf-linux-arm64.h": "//deps/krb5:autoconf-linux-arm64.h",
-        "autoconf-linux-x86_64.h": "//deps/krb5:autoconf-linux-x86_64.h",
-        "src/clients/kinit/BUILD.bazel": "//deps/krb5:src_clients_kinit.BUILD.bazel",
-        "src/lib/BUILD.bazel": "//deps/krb5:src_lib.BUILD.bazel",
-        "src/lib/crypto/BUILD.bazel": "//deps/krb5:src_lib_crypto.BUILD.bazel",
-        "src/lib/gssapi/BUILD.bazel": "//deps/krb5:src_lib_gssapi.BUILD.bazel",
-        "src/lib/krb5/BUILD.bazel": "//deps/krb5:src_lib_krb5.BUILD.bazel",
-        "src/plugins/BUILD.bazel": "//deps/krb5:src_plugins.BUILD.bazel",
-        "src/util/BUILD.bazel": "//deps/krb5:src_util.BUILD.bazel",
-    },
-    patch_strip = 1,
-    patches = [
-        "//deps/krb5:0001-Fix-two-NegoEx-parsing-vulnerabilities.patch",
-        "//deps/krb5:0002-Avoid-null-dereference-in-krb5_rd_cred.patch",
-        "//deps/krb5:0003-Avoid-another-null-dereference-in-krb5_rd_cred.patch",
-        "//deps/krb5:0004-compile_et-allow-overriding-the-name-in-file-header.patch",
-        "//deps/krb5:0005-Resolve-LIBDIR-token-from-the-loaded-library-on-Unix.patch",
-    ],
-    sha256 = "3243ffbc8ea4d4ac22ddc7dd2a1dc54c57874c40648b60ff97009763554eaf13",
-    strip_prefix = "krb5-1.22.2",
-    urls = [
-        "https://kerberos.org/dist/krb5/1.22/krb5-1.22.2.tar.gz",
-    ],
-)
-
-http_archive(
     name = "jemalloc",
     files = {
         "BUILD.bazel": "//deps/jemalloc:overlay.BUILD.bazel",
@@ -420,11 +377,11 @@ http_archive(
         "//deps/openssl:0002-Strip-the-build-root-from-the-embedded-compiler-flags.patch",
         "//deps/openssl:0003-Resolve-the-default-directories-relative-to-the-install-prefix.patch",
     ],
-    sha256 = "603f5602e2eef00d77fbd429d34dcd5822bb301757a1bc9cdb24c670f1eb859a",
-    strip_prefix = "openssl-3.5.9",
+    sha256 = "809c73022dfbda5dc7c6c6908cb838d59cbbace61c02f4e6b5cbf0b3c456ca03",
+    strip_prefix = "openssl-3.5.10",
     urls = [
-        "https://github.com/openssl/openssl/releases/download/openssl-3.5.9/openssl-3.5.9.tar.gz",
-        "https://www.openssl.org/source/openssl-3.5.9.tar.gz",
+        "https://github.com/openssl/openssl/releases/download/openssl-3.5.10/openssl-3.5.10.tar.gz",
+        "https://www.openssl.org/source/openssl-3.5.10.tar.gz",
     ],
 )
 
@@ -447,18 +404,6 @@ http_archive(
     ],
 )
 
-http_archive(
-    name = "systemd",
-    files = {
-        "BUILD.bazel": "//deps:systemd/systemd.BUILD.bazel",
-    },
-    sha256 = "acbd86d42ebc2b443722cb469ad215a140f504689c7a9133ecf91b235275a491",
-    strip_prefix = "systemd-253",
-    urls = [
-        "https://github.com/systemd/systemd/archive/refs/tags/v253.tar.gz",
-    ],
-)
-
 # Static glibc (and libgcc_eh) for -static Linux links: hermetic-llvm ships shared-object glibc stubs only.
 # Same tarballs as the crosstool-NG GCC toolchains: glibc 2.17 on x86_64, 2.23 on aarch64.
 http_archive(
@@ -475,7 +420,7 @@ http_archive(
     urls = ["https://dd-agent-build-artifacts.s3.amazonaws.com/toolchains/main/3857f6dd078bb69ceb53e37536fa0e90eb7f3c2eefa1454f5f43376f02d8c9cc/aarch64/aarch64-linux-gnu-gcc.tar.xz"],
 )
 
-temurin_jre_version = "11.0.33+10"
+temurin_jre_version = "11.0.33.1+1"
 
 http_archive(
     name = "temurin_jre_windows_x64",
@@ -494,7 +439,7 @@ pkg_install(
     srcs = [":files"],
 )
 """,
-    sha256 = "d07c70035f7462924cd385912d76d50622baa17b15e5260df8facabcf2fff998",
+    sha256 = "030d00896d3f2c1078e9f7e958b8e5c98c3334d3f4c50276fced97f43e65db19",
     strip_prefix = "jdk-{}-jre".format(temurin_jre_version),
     urls = ["https://github.com/adoptium/temurin11-binaries/releases/download/jdk-{}/OpenJDK11U-jre_x64_windows_hotspot_{}.zip".format(
         temurin_jre_version.replace("+", "%2B"),
