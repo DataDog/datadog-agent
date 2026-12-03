@@ -16,6 +16,7 @@ import (
 	"github.com/DataDog/go-tuf/data"
 	"github.com/DataDog/go-tuf/pkg/keys"
 	"github.com/DataDog/go-tuf/sign"
+	"github.com/DataDog/go-tuf/verify"
 	"github.com/stretchr/testify/assert"
 
 	configmock "github.com/DataDog/datadog-agent/pkg/config/mock"
@@ -363,6 +364,46 @@ func TestRollbackRejected(t *testing.T) {
 	assert.Error(t, err) // Update() fails when validating the incoming timestamp meta's version. It is lower than the last-known-good, and is rejected.
 }
 
+// TestConfigTargetsVersionSkipAccepted asserts that the config repository
+// top-level targets version does not need to increase by exactly one.
+func TestConfigTargetsVersionSkipAccepted(t *testing.T) {
+	repo := newTestRepository(2, 1, nil, nil, nil)
+	ts := getTestTransactionalStore(t)
+	client, err := newTestClient(ts, newTestConfig(t, repo))
+	assert.NoError(t, err)
+	assert.NoError(t, client.Update(repo.toUpdate()))
+
+	state, err := client.State()
+	assert.NoError(t, err)
+	assertMetaVersion(t, state.ConfigState, "targets.json", 101)
+
+	repo = repo.withConfigTargetsVersion(158)
+	assert.NoError(t, client.Update(repo.toUpdate()))
+
+	state, err = client.State()
+	assert.NoError(t, err)
+	assertMetaVersion(t, state.ConfigState, "targets.json", 158)
+}
+
+// TestConfigTargetsVersionDecreaseRejected asserts that a lower config
+// repository top-level targets version is rejected as a rollback.
+func TestConfigTargetsVersionDecreaseRejected(t *testing.T) {
+	repo := newTestRepository(2, 1, nil, nil, nil)
+	ts := getTestTransactionalStore(t)
+	client, err := newTestClient(ts, newTestConfig(t, repo))
+	assert.NoError(t, err)
+	assert.NoError(t, client.Update(repo.toUpdate()))
+
+	current := repo.configTargetsVersion
+	repo = repo.withConfigTargetsVersion(current - 1)
+	var lowVersion verify.ErrLowVersion
+	assert.ErrorAs(t, client.Update(repo.toUpdate()), &lowVersion)
+
+	state, err := client.State()
+	assert.NoError(t, err)
+	assertMetaVersion(t, state.ConfigState, "targets.json", uint64(current))
+}
+
 // TestKeyRotationRollback asserts that we can rotate signing keys to recover from a fast-forward attack
 func TestKeyRotationRollback(t *testing.T) {
 	target1content, target1 := generateTarget()
@@ -466,6 +507,19 @@ func (r testRepositories) incrementalChange(configTargetFiles data.TargetFiles, 
 	r.directorTimestamp = generateTimestamp(r.directorTimestampKey, r.directorTimestampVersion, r.directorSnapshotVersion, r.directorSnapshot, expires)
 
 	r.targetFiles = targetFiles
+	return r
+}
+
+// withConfigTargetsVersion re-signs the config repository top-level targets at
+// the given version, keeping the director repository unchanged.
+func (r testRepositories) withConfigTargetsVersion(version int64) testRepositories {
+	r.configTimestampVersion++
+	r.configSnapshotVersion++
+	r.configTargetsVersion = version
+
+	r.configTargets = generateTargets(r.configTargetsKey, r.configTargetsVersion, nil, nil)
+	r.configSnapshot = generateSnapshot(r.snapshotOrgID, r.configSnapshotKey, r.configSnapshotVersion, r.configTargetsVersion, nil)
+	r.configTimestamp = generateTimestamp(r.configTimestampKey, r.configTimestampVersion, r.configSnapshotVersion, r.configSnapshot, nil)
 	return r
 }
 
