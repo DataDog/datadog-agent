@@ -372,23 +372,19 @@ class TestPlan(unittest.TestCase):
         self.assertEqual(doc["jobs"][0]["native_id"], "3")
 
 
-def load_config(files):
-    return GitlabConfig.load(lambda path: files.get(path), lambda: sorted(files))
+FIXTURES = Path(__file__).resolve().parent / "testdata" / "ci_trigger"
+
+
+def load_fixture(case, entry_point="ci.yml"):
+    """Load the configuration of `testdata/ci_trigger/<case>/`, a directory laid out like a repository."""
+    root = FIXTURES / case
+    files = sorted(str(path.relative_to(root)) for path in root.rglob("*") if path.is_file())
+    return GitlabConfig.load(file_reader(root), lambda: files, entry_point=entry_point)
 
 
 class TestGitlabConfig(unittest.TestCase):
     def test_includes_extends_and_references(self):
-        config = load_config(
-            {
-                ".gitlab-ci.yml": "include:\n  - local: .gitlab/**.yml\n  - .gitlab/top.yml\nvariables:\n  A: '1'\n",
-                ".gitlab/top.yml": ".needs_base:\n  - go_deps\n  - job: optional_job\n    optional: true\n",
-                ".gitlab/test/e2e.yml": (
-                    ".tmpl:\n  stage: e2e\n  variables: {X: a, Y: b}\n  needs: [nope]\n"
-                    "e2e-job:\n  extends: .tmpl\n  variables: {Y: c}\n"
-                    "  needs:\n    - !reference [.needs_base]\n    - build\n"
-                ),
-            }
-        )
+        config = load_fixture("includes_extends_references")
         self.assertEqual(config.job_names, ["e2e-job"])
         job = config.job("e2e-job")
         self.assertEqual(job["stage"], "e2e")
@@ -400,34 +396,23 @@ class TestGitlabConfig(unittest.TestCase):
 
     def test_repeated_include_last_one_wins(self):
         """GitLab: "The last time the configuration is included overrides any previous times"."""
-        config = load_config(
-            {
-                ".gitlab-ci.yml": "include: [a.yml, b.yml, a.yml]\n",
-                "a.yml": "job:\n  needs: [from_a]\n",
-                "b.yml": "job:\n  needs: [from_b]\n",
-            }
-        )
-        self.assertEqual([n.job for n in config.needs("job")], ["from_a"])
+        self.assertEqual([n.job for n in load_fixture("repeated_include").needs("job")], ["from_a"])
 
     def test_include_cycle(self):
         with self.assertRaisesRegex(GitlabConfigError, "include cycle"):
-            load_config({".gitlab-ci.yml": "include: a.yml\n", "a.yml": "include: .gitlab-ci.yml\n"})
+            load_fixture("include_cycle")
 
     def test_include_globs_follow_gitlab(self):
         """`dir/**/*.yml` only matches subfolders; `dir/**.yml` matches both levels (GitLab's include docs)."""
-        files = {"conf/top.yml": "top:\n  script: [true]\n", "conf/sub/nested.yml": "nested:\n  script: [true]\n"}
-        only_sub = load_config({".gitlab-ci.yml": "include: conf/**/*.yml\n", **files})
-        self.assertEqual(only_sub.job_names, ["nested"])
-        both = load_config({".gitlab-ci.yml": "include: conf/**.yml\n", **files})
-        self.assertEqual(both.job_names, ["nested", "top"])
+        self.assertEqual(load_fixture("include_globs", "ci-subfolders.yml").job_names, ["nested"])
+        self.assertEqual(load_fixture("include_globs", "ci-all-levels.yml").job_names, ["nested", "top"])
 
     def test_missing_include(self):
-        with self.assertRaises(GitlabConfigError):
-            load_config({".gitlab-ci.yml": "include: missing.yml\n"})
+        with self.assertRaisesRegex(GitlabConfigError, "missing.yml"):
+            load_fixture("missing_include")
 
     def test_no_needs(self):
-        config = load_config({".gitlab-ci.yml": "job:\n  script: [true]\n"})
-        self.assertIsNone(config.needs("job"))
+        self.assertIsNone(load_fixture("no_needs").needs("job"))
 
     def test_repository_configuration_resolves(self):
         """Every job of this repository's configuration resolves, so `needs` can be read for any selected job."""
