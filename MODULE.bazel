@@ -616,6 +616,9 @@ include("//deps/gstatus:gstatus.MODULE.bazel")
 include("//deps/krb5:krb5.MODULE.bazel")
 
 # buildifier: leave-alone
+include("//deps/libffi:libffi.MODULE.bazel")
+
+# buildifier: leave-alone
 include("//deps/maven:maven.MODULE.bazel")
 
 # buildifier: leave-alone
