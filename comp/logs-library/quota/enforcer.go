@@ -52,6 +52,7 @@ type ruleSet struct {
 	hostTag     string
 	usesSource  bool
 	usesPayload bool // a quota names host: or source:
+	exprLeaves  map[string]bool
 }
 
 // hostView is what local logs must still carry for each quota once the host's tags are removed.
@@ -74,6 +75,12 @@ func newRuleSet(quotas []*quota, now time.Time, hostname string, hostTags []stri
 		if q.expr != nil {
 			rs.exprIdx = append(rs.exprIdx, len(rs.quotas))
 			tags = q.expr.leaves
+			if rs.exprLeaves == nil {
+				rs.exprLeaves = map[string]bool{}
+			}
+			for _, l := range tags {
+				rs.exprLeaves[l] = true
+			}
 		}
 		for _, t := range tags {
 			source := strings.HasPrefix(t, "source:")
@@ -109,6 +116,16 @@ func (rs *ruleSet) payloadTag(o *message.Origin, t string) bool {
 	case 's':
 		if v, ok := strings.CutPrefix(t, "source:"); ok && v != "" {
 			return equalFold(v, o.Source())
+		}
+	}
+	return false
+}
+
+// namesLeaf reports whether any of tags is a leaf of an expression quota.
+func (rs *ruleSet) namesLeaf(tags []string) bool {
+	for _, t := range tags {
+		if lookupLower(rs.exprLeaves, t) {
+			return true
 		}
 	}
 	return false

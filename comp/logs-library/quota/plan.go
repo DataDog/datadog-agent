@@ -32,6 +32,10 @@ type plan struct {
 	// sourceAnchors holds the anchors on source:<value> keyed by value; the source can change per message.
 	sourceAnchors map[string][]int
 	exprs         []exprPlan
+	// exprFixed is the first expression quota the snapshot and host satisfy for messages whose tags name no leaf, or len(rs.quotas).
+	exprFixed int
+	// exprAttr holds the expressions that such messages can still match through their service or source.
+	exprAttr []exprPlan
 }
 
 // exprPlan splits an expression quota's leaves into those the snapshot or host already supplies and
@@ -42,6 +46,8 @@ type exprPlan struct {
 	check uint16
 	// need is the part of check the expression requires; matchExpr tests it first.
 	need uint16
+	// attr is the part of check the message's service or source can supply.
+	attr uint16
 }
 
 func newPlan(rs *ruleSet, snap *message.TagSnapshot, f sources.TagFilter, local bool) *plan {
@@ -52,7 +58,7 @@ func newPlan(rs *ruleSet, snap *message.TagSnapshot, f sources.TagFilter, local 
 	if rs.hostTag != "" {
 		have[rs.hostTag] = struct{}{}
 	}
-	p := &plan{rs: rs, filter: f, local: local, full: len(rs.quotas), anchors: map[string][]int{}}
+	p := &plan{rs: rs, filter: f, local: local, full: len(rs.quotas), anchors: map[string][]int{}, exprFixed: len(rs.quotas)}
 	var flat []string
 	for i, q := range rs.quotas {
 		if q.expr != nil {
@@ -117,7 +123,20 @@ func newPlan(rs *ruleSet, snap *message.TagSnapshot, f sources.TagFilter, local 
 			continue
 		}
 		ep.need = ep.check & x.required
+		for c := ep.check; c != 0; c &= c - 1 {
+			b := bits.TrailingZeros16(c)
+			if l := x.leaves[b]; strings.HasPrefix(l, "source:") || (!snap.HasService() && strings.HasPrefix(l, "service:")) {
+				ep.attr |= 1 << b
+			}
+		}
 		p.exprs = append(p.exprs, ep)
+		switch {
+		case ep.need&^ep.attr != 0:
+		case ep.attr != 0:
+			p.exprAttr = append(p.exprAttr, ep)
+		case p.exprFixed == len(rs.quotas) && x.eval(ep.known):
+			p.exprFixed = i
+		}
 	}
 	return p
 }
@@ -129,6 +148,9 @@ func hasKey(m map[string]struct{}, k string) bool {
 
 // matchExpr returns the first expression quota before best that the snapshot plus msgTags, service and source match, or best.
 func (p *plan) matchExpr(best int, msgTags []string, service, source string) int {
+	if !p.rs.namesLeaf(msgTags) {
+		return p.matchAttr(best, service, source)
+	}
 next:
 	for _, ep := range p.exprs {
 		if ep.i >= best {
@@ -145,6 +167,31 @@ next:
 			b := bits.TrailingZeros16(c)
 			if l := x.leaves[b]; msgHas(msgTags, service, source, l) {
 				mask |= 1 << b
+			}
+		}
+		if x.eval(mask) {
+			return ep.i
+		}
+	}
+	return best
+}
+
+// matchAttr is matchExpr for messages whose tags name no expression leaf, so only their service and source vary.
+func (p *plan) matchAttr(best int, service, source string) int {
+	best = min(best, p.exprFixed)
+next:
+	for _, ep := range p.exprAttr {
+		if ep.i >= best {
+			break
+		}
+		x := p.rs.quotas[ep.i].expr
+		mask := ep.known
+		for c := ep.attr; c != 0; c &= c - 1 {
+			b := bits.TrailingZeros16(c)
+			if l := x.leaves[b]; isValue(l, "service:", service) || isValue(l, "source:", source) {
+				mask |= 1 << b
+			} else if ep.need&(1<<b) != 0 {
+				continue next
 			}
 		}
 		if x.eval(mask) {
@@ -244,7 +291,7 @@ func isValue(tag, prefix, value string) bool {
 }
 
 // lookupLower returns m[asciiLower(k)], folding short keys on the stack instead of allocating.
-func lookupLower(m map[string][]int, k string) []int {
+func lookupLower[V any](m map[string]V, k string) V {
 	var buf [128]byte
 	if len(k) > len(buf) {
 		return m[asciiLower(k)]

@@ -33,9 +33,11 @@ func TestTagSnapshotterReuse(t *testing.T) {
 	assert.NotSame(t, last, s.Get(source, static, nil))
 
 	last = s.Get(source, static, nil)
+	assert.False(t, last.HasService())
 	source.Config.Service = "web"
 	withService := s.Get(source, static, nil)
 	assert.NotSame(t, last, withService)
+	assert.True(t, withService.HasService())
 	assert.Contains(t, slices.Collect(withService.All()), "service:web")
 
 	o := NewOrigin(source)
