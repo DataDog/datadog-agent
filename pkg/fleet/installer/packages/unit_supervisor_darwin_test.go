@@ -625,8 +625,11 @@ func TestSupervisorHandsTheDaemonOverAsSoonAsTheCommandExits(t *testing.T) {
 		finished, _ := superviseUnitsStep(context.Background(), &pendingSince)
 		done <- finished
 	}()
-	time.Sleep(200 * time.Millisecond)
-	assert.True(t, l.isRunning(installerJob), "the daemon running the command must not be stopped")
+	// The step retries the lock every installerLockRetry; for a few of them, the daemon running the
+	// command must keep running. (Not a synctest bubble: its clock starts in 2000, so the deadline
+	// written on the real clock would read as too far ahead and end the experiment.)
+	assert.Never(t, func() bool { return !l.isRunning(installerJob) }, 200*time.Millisecond, 10*time.Millisecond,
+		"the daemon running the command must not be stopped")
 	released := time.Now()
 	release()
 	select {
