@@ -9,6 +9,7 @@ package netlink
 
 import (
 	"context"
+	"errors"
 	"net"
 	"os"
 	"testing"
@@ -16,6 +17,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"github.com/vishvananda/netns"
 	"golang.org/x/sys/unix"
 
 	"github.com/DataDog/datadog-agent/pkg/ebpf"
@@ -176,8 +178,11 @@ func TestConsumerStopInterruptsBlockedReceive(t *testing.T) {
 		close(returned)
 	}()
 
-	// give the receive time to block on the socket before interrupting it
-	time.Sleep(100 * time.Millisecond)
+	// wait until the receive is running, so Stop interrupts a blocked read
+	// rather than a receive that has not started yet
+	require.Eventually(t, func() bool { return c.discardRecvRunning.Load() }, 5*time.Second, 5*time.Millisecond,
+		"receive should be running before it is interrupted")
+
 	c.Stop()
 
 	select {
@@ -185,6 +190,118 @@ func TestConsumerStopInterruptsBlockedReceive(t *testing.T) {
 	case <-time.After(time.Second):
 		t.Fatal("receive did not return within 1s of Stop")
 	}
+}
+
+// TestConsumerDumpWatcherDoesNotCloseNextDumpSocket checks that the context
+// watcher of a finished dump cannot close the socket of the dump that took the
+// slot over: the watcher can outlive its dump, and the dump's outcome frees the
+// slot before the caller starts the next dump, so a late cancellation of the
+// previous context must leave the new dump's socket alone.
+func TestConsumerDumpWatcherDoesNotCloseNextDumpSocket(t *testing.T) {
+	cfg := &config.Config{
+		Config: ebpf.Config{
+			ProcRoot: "/proc",
+		},
+		ConntrackRateLimit:           -1,
+		ConntrackRateLimitInterval:   3 * time.Second,
+		EnableRootNetNs:              true,
+		EnableConntrackAllNamespaces: false,
+	}
+	c, err := NewConsumer(cfg, nil)
+	require.NoError(t, err)
+	require.NotNil(t, c)
+	t.Cleanup(c.Stop)
+
+	previousExited := make(chan struct{})
+	currentExited := make(chan struct{})
+
+	sock, err := NewSocket(c.rootNetNs)
+	require.NoError(t, err)
+
+	// the current dump holds the slot and registered its socket; the previous
+	// dump already finished
+	c.dumpMu.Lock()
+	c.dumpExited = currentExited
+	c.dumpSocket = sock
+	c.dumpMu.Unlock()
+
+	// the previous dump's watcher fires once its context is cancelled, after
+	// the previous dump exited and the current one took the slot over
+	c.closeDumpSocketOf(previousExited)
+	_, statErr := sock.File().Stat()
+	assert.NoError(t, statErr, "the previous dump's cancellation must not close the current dump's socket")
+
+	// the current dump's own cancellation does close its socket
+	c.closeDumpSocketOf(currentExited)
+	_, statErr = sock.File().Stat()
+	assert.ErrorIs(t, statErr, os.ErrClosed, "the current dump's cancellation should close its socket")
+
+	// drop the fake registration, so the deferred Stop does not wait for a
+	// dump slot that no dump will ever close
+	c.clearDumpSocket(sock)
+	c.clearDumpSlot(currentExited)
+}
+
+// TestConsumerRunDumpCompletion checks which errors make a dump report an
+// incomplete outcome: only an abort does. A namespace whose dump fails with an
+// ordinary error is skipped and the entries already read stay usable, like on
+// the streaming path, where a failed dump is logged and the consumer keeps
+// running.
+func TestConsumerRunDumpCompletion(t *testing.T) {
+	cfg := &config.Config{
+		Config: ebpf.Config{
+			ProcRoot: "/proc",
+		},
+		ConntrackRateLimit:           -1,
+		ConntrackRateLimitInterval:   3 * time.Second,
+		EnableRootNetNs:              true,
+		EnableConntrackAllNamespaces: false,
+	}
+	newConsumer := func(t *testing.T) *Consumer {
+		c, err := NewConsumer(cfg, nil)
+		require.NoError(t, err)
+		require.NotNil(t, c)
+		return c
+	}
+
+	// no namespaces are listed, so no peer lookups run and no connection is
+	// needed: the injected dump function decides the outcome of the root dump
+	rootDump := func(err error) func(context.Context, uint8, netns.NsHandle) error {
+		return func(_ context.Context, _ uint8, _ netns.NsHandle) error {
+			return err
+		}
+	}
+
+	t.Run("root namespace error", func(t *testing.T) {
+		c := newConsumer(t)
+		t.Cleanup(c.Stop)
+		completed := c.runDump(context.Background(), nil, unix.AF_INET, nil, rootDump(errors.New("could not open netlink socket")))
+		assert.True(t, completed, "an ordinary namespace error must not mark the dump incomplete")
+	})
+
+	t.Run("aborted root dump", func(t *testing.T) {
+		c := newConsumer(t)
+		t.Cleanup(c.Stop)
+		completed := c.runDump(context.Background(), nil, unix.AF_INET, nil, rootDump(ErrDumpAborted))
+		assert.False(t, completed, "an aborted dump must be reported incomplete")
+	})
+
+	t.Run("cancelled context", func(t *testing.T) {
+		c := newConsumer(t)
+		t.Cleanup(c.Stop)
+		ctx, cancel := context.WithCancel(context.Background())
+		cancel()
+		completed := c.runDump(ctx, nil, unix.AF_INET, nil, rootDump(nil))
+		assert.False(t, completed, "a dump whose context is cancelled must be reported incomplete")
+	})
+
+	t.Run("stopped consumer", func(t *testing.T) {
+		c := newConsumer(t)
+		t.Cleanup(c.Stop)
+		c.stopDump()
+		completed := c.runDump(context.Background(), nil, unix.AF_INET, nil, rootDump(nil))
+		assert.False(t, completed, "a dump on a stopped consumer must be reported incomplete")
+	})
 }
 
 // lateCancelContext reads as a live context the first time Err is checked and
