@@ -24,34 +24,55 @@ from tasks.static_quality_gates.experimental_gates import FileInfo, FileUtilitie
 
 
 @dataclass(frozen=True)
-class Product:
-    package: str
-    bazel_package: str
+class Build:
     bazel_job: str
     omnibus_jobs: tuple[str, ...]
     formats: tuple[str, ...] = ('deb', 'rpm')
-    debug_package: bool = False
 
-    def bazel_targets(self) -> list[str]:
-        targets = []
-        for package_format in self.formats:
-            target = f'{self.bazel_package}:{BAZEL_TARGETS[package_format]}'
-            targets.append(target)
-            if self.debug_package:
-                targets.append(f'{target}_dbg')
-        return targets
+
+@dataclass(frozen=True)
+class Product:
+    package: str
+    bazel_package: str
+    builds: dict[str, Build]
+
+    def bazel_targets(self, arch: str) -> list[str]:
+        return [f'{self.bazel_package}:{BAZEL_TARGETS[package_format]}' for package_format in self.builds[arch].formats]
 
 
 PRODUCTS = {
     'agent': Product(
         'datadog-agent',
         '//packages/agent/linux',
-        bazel_job='bazel:package:linux-amd64',
-        omnibus_jobs=('agent_deb-x64-a7', 'agent_rpm-x64-a7'),
-        debug_package=True,
+        builds={
+            'amd64': Build('bazel:package:linux-amd64', ('agent_deb-x64-a7', 'agent_rpm-x64-a7')),
+            'arm64': Build('bazel:package:linux-arm64', ('agent_deb-arm64-a7', 'agent_rpm-arm64-a7')),
+        },
+    ),
+    'fips': Product(
+        'datadog-fips-agent',
+        '//packages/agent/linux',
+        builds={
+            'amd64': Build('bazel:package:fips:linux-amd64', ('agent_deb-x64-a7-fips', 'agent_rpm-x64-a7-fips')),
+        },
+    ),
+    'iot': Product(
+        'datadog-iot-agent',
+        '//packages/iot',
+        builds={
+            'amd64': Build('bazel:package:iot:linux-amd64', ('iot_agent_deb-x64', 'iot_agent_rpm-x64')),
+            'arm64': Build('bazel:package:iot:linux-arm64', ('iot_agent_deb-arm64', 'iot_agent_rpm-arm64')),
+        },
+    ),
+    'heroku': Product(
+        'datadog-heroku-agent',
+        '//packages/heroku',
+        builds={
+            'amd64': Build('bazel:package:heroku:linux-amd64', ('agent_heroku_deb-x64-a7',), formats=('deb',)),
+        },
     ),
 }
-ARCHITECTURES = {'amd64': {'deb': 'amd64', 'rpm': 'x86_64'}}
+ARCHITECTURES = {'amd64': {'deb': 'amd64', 'rpm': 'x86_64'}, 'arm64': {'deb': 'arm64', 'rpm': 'aarch64'}}
 FORMATS = {'deb': read_deb_metadata, 'rpm': read_rpm_metadata}
 BAZEL_TARGETS = {'deb': 'debian', 'rpm': 'rpm'}
 LOG_PREFIX = 'BAZEL_PARITY'
@@ -251,9 +272,9 @@ def metadata_differs(field: str, old_value: str, new_value: str) -> bool:
 def build_report(ctx, omnibus_dir: str, bazel_dir: str, readelf: str) -> dict:
     report: dict[str, Any] = {'packages': [], 'tasks': []}
     for product in PRODUCTS.values():
-        for package_format in product.formats:
-            reader = FORMATS[package_format]
-            for arch in ARCHITECTURES:
+        for arch, build in product.builds.items():
+            for package_format in build.formats:
+                reader = FORMATS[package_format]
                 scope = {'product': product.package, 'format': package_format, 'arch': arch}
                 package = {**scope}
                 report['packages'].append(package)
@@ -362,11 +383,3 @@ def check(ctx, omnibus_dir, bazel_dir, readelf):
     failed = [package for package in report['packages'] if 'error' in package]
     if failed:
         raise Exit(f'{len(failed)} packages could not be compared', code=1)
-
-
-@task(help={'product': f'Registered product to print the targets of: {", ".join(PRODUCTS)}'})
-def targets(_, product):
-    """Print a product's Bazel package targets to build for the parity check, debug packages included."""
-    if product not in PRODUCTS:
-        raise Exit(f'Unknown product {product}, expected one of: {", ".join(PRODUCTS)}', code=1)
-    print(' '.join(PRODUCTS[product].bazel_targets()))
