@@ -12,7 +12,11 @@ failing checks expanded last), followed by a summary and remediation commands.
 
 from __future__ import annotations
 
+import bisect
+import json
+import math
 import os
+import platform
 import re
 import subprocess
 import sys
@@ -178,6 +182,94 @@ def emit_report(stream: TextIO, results: Sequence[CheckResult], total_wall_s: fl
     return 0 if not failed else 1
 
 
+def parse_cpu_limit(limit: str) -> int | None:
+    """Parse KUBERNETES_CPU_LIMIT (e.g. '16', '8000m', '1500m') into a positive CPU count."""
+    value = limit.strip()
+    if not value:
+        return None
+    try:
+        cpus = float(value[:-1]) / 1000 if value.endswith("m") else float(value)
+    except ValueError:
+        return None
+    return max(1, math.ceil(cpus)) if cpus > 0 else None
+
+
+def compute_linux_cpu_affinity(
+    limit: str | None,
+    allowed_cpus: Sequence[int],
+    pivot_cpu: int,
+    cgroup_cpu_max: str | None,
+) -> list[int] | None:
+    """Match tools/bazel CPU pinning when Kubernetes cgroup quota is disabled on Linux.
+
+    Returns the rotated CPU list to pin to, or None if pinning should not be applied.
+    """
+    if not limit or not allowed_cpus:
+        return None
+    quota = (cgroup_cpu_max or "max").split()[0] if (cgroup_cpu_max or "").strip() else "max"
+    if quota != "max":
+        return None
+    max_cpus = parse_cpu_limit(limit)
+    if max_cpus is None:
+        return None
+    allowed = sorted(allowed_cpus)
+    idx = bisect.bisect_left(allowed, pivot_cpu)
+    return (allowed[idx:] + allowed[:idx])[:max_cpus]
+
+
+def _read_current_cpu() -> int:
+    """Return this process's last executed CPU from /proc/self/stat (field 39), or 0."""
+    try:
+        stat_text = Path("/proc/self/stat").read_text(encoding="utf-8")
+        # Field 2 (comm) may contain spaces/parentheses; everything after the last ')' starts at field 3.
+        after_comm = stat_text.rsplit(")", 1)[1].split()
+        # Field 39 (1-indexed processor) is index 36 relative to field 3.
+        return int(after_comm[36])
+    except (OSError, IndexError, ValueError):
+        return 0
+
+
+def apply_linux_cpu_affinity(
+    *,
+    system: str | None = None,
+    env: Mapping[str, str] | None = None,
+    cgroup_path: Path = Path("/sys/fs/cgroup/cpu.max"),
+    get_affinity: Callable[[int], set[int]] | None = None,
+    set_affinity: Callable[[int, Sequence[int]], None] | None = None,
+    get_pivot_cpu: Callable[[], int] = _read_current_cpu,
+) -> list[int] | None:
+    """Pin this process (and inherited child processes) to KUBERNETES_CPU_LIMIT CPUs on Linux.
+
+    Mirrors tools/bazel so detached binaries (buildifier, gazelle, go_mod_tidy_all)
+    respect the same CPU cap on Datadog's k8s runners where cgroup cpu.max is 'max'.
+    """
+    if (system if system is not None else platform.system()) != "Linux":
+        return None
+    env_map = os.environ if env is None else env
+    limit = env_map.get("KUBERNETES_CPU_LIMIT")
+    if not limit:
+        return None
+    get_aff = get_affinity if get_affinity is not None else getattr(os, "sched_getaffinity", None)
+    set_aff = set_affinity if set_affinity is not None else getattr(os, "sched_setaffinity", None)
+    if get_aff is None or set_aff is None:
+        return None
+
+    try:
+        cgroup_cpu_max: str | None = cgroup_path.read_text(encoding="utf-8")
+    except OSError:
+        cgroup_cpu_max = "max"
+
+    selected = compute_linux_cpu_affinity(limit, sorted(get_aff(0)), get_pivot_cpu(), cgroup_cpu_max)
+    if selected is None:
+        return None
+    try:
+        set_aff(0, selected)
+    except OSError as exc:
+        print(f"WARNING: failed to apply Linux CPU affinity ({selected}): {exc}", file=sys.stderr, flush=True)
+        return None
+    return selected
+
+
 def detached_env(
     base_env: Mapping[str, str],
     workspace: str,
@@ -288,25 +380,64 @@ def run_query_missing_manual_tags(
     return 0
 
 
+def parse_bep_succeeded_targets(bep_path: Path) -> set[str]:
+    """Return normalized labels of targets that reported completed.success=true in BEP JSON."""
+    succeeded: set[str] = set()
+    if not bep_path.exists():
+        return succeeded
+    try:
+        with bep_path.open("r", encoding="utf-8", errors="replace") as f:
+            for line in f:
+                line = line.strip()
+                if not line:
+                    continue
+                try:
+                    event = json.loads(line)
+                except ValueError:
+                    continue
+                target_id = event.get("id", {}).get("targetCompleted")
+                if target_id and event.get("completed", {}).get("success") is True:
+                    label = target_id.get("label", "")
+                    if label:
+                        succeeded.add(label.lstrip("@"))
+    except OSError:
+        return set()
+    return succeeded
+
+
 def build_and_resolve_tools(
     workspace: str,
     log_path: Path,
     targets: Sequence[str] = TOOL_TARGETS,
 ) -> tuple[str, dict[str, str], _StepRun]:
-    """Batch-build runnable tool targets and resolve their execroot executable paths."""
+    """Batch-build runnable tool targets with --keep_going and resolve whichever targets built cleanly."""
     execroot = ""
     executables: dict[str, str] = {}
+    bep_path = log_path.with_suffix(".bep.json")
 
     def _build(log_file: TextIO) -> int:
         nonlocal execroot, executables
-        rc = run_cmd(
-            ["bazel", "build", "--build_runfile_links", *targets],
+        build_rc = run_cmd(
+            [
+                "bazel",
+                "build",
+                "--keep_going",
+                "--build_runfile_links",
+                f"--build_event_json_file={bep_path}",
+                *targets,
+            ],
             cwd=workspace,
             env=None,
             log_file=log_file,
         )
-        if rc != 0:
-            return rc
+
+        # When build_rc == 0 every requested target succeeded; on partial failure use BEP
+        # so we only resolve targets that actually succeeded in this build (never stale outputs).
+        built_targets = (
+            list(targets) if build_rc == 0 else [t for t in targets if t in parse_bep_succeeded_targets(bep_path)]
+        )
+        if not built_targets:
+            return build_rc or 1
 
         info = subprocess.run(
             ["bazel", "info", "execution_root"],
@@ -320,14 +451,15 @@ def build_and_resolve_tools(
         if info.stderr:
             log_file.write(info.stderr)
         if info.returncode != 0:
-            return info.returncode
+            return build_rc or info.returncode
         execroot = info.stdout.strip()
 
-        query_expr = "set(" + " ".join(targets) + ")"
+        query_expr = "set(" + " ".join(built_targets) + ")"
         cquery = subprocess.run(
             [
                 "bazel",
                 "cquery",
+                "--keep_going",
                 query_expr,
                 "--output=starlark",
                 '--starlark:expr="{}\t{}".format(target.label, target.files_to_run.executable.path)',
@@ -341,23 +473,26 @@ def build_and_resolve_tools(
         )
         if cquery.stderr:
             log_file.write(cquery.stderr)
-        if cquery.returncode != 0:
+        if cquery.returncode not in (0, 3):
             if cquery.stdout:
                 log_file.write(cquery.stdout)
-            return cquery.returncode
+            return build_rc or cquery.returncode
 
+        built_set = set(built_targets)
         for line in cquery.stdout.splitlines():
             if "\t" not in line:
                 continue
             label, rel_path = line.split("\t", 1)
             normalized = label.lstrip("@")
-            executables[normalized] = os.path.join(execroot, rel_path)
+            candidate = os.path.join(execroot, rel_path)
+            if normalized in built_set and os.path.exists(candidate):
+                executables[normalized] = candidate
 
-        missing = [t for t in targets if t not in executables or not os.path.exists(executables[t])]
+        missing = [t for t in targets if t not in executables]
         if missing:
-            log_file.write(f"ERROR: failed to resolve built executables for: {', '.join(missing)}\n")
-            return 1
-        return 0
+            log_file.write(f"ERROR: failed to build or resolve executables for: {', '.join(missing)}\n")
+            return build_rc or 1
+        return build_rc
 
     step = run_step(log_path, _build)
     return execroot, executables, step
@@ -427,55 +562,74 @@ def _to_result(name: str, step: _StepRun) -> CheckResult:
     )
 
 
+def _build_failed_step(
+    target: str,
+    log_path: Path,
+    build_log: Path | None,
+    build_rc: int,
+) -> _StepRun:
+    """Record a failed step when its Bazel tool target did not build."""
+    now = int(time.time())
+    with log_path.open("w", encoding="utf-8", errors="replace") as out:
+        out.write(f"ERROR: tool target {target} failed to build; see bazel_build_tools section above.\n")
+        if build_log and build_log.exists():
+            content = build_log.read_text(encoding="utf-8", errors="replace")
+            if content:
+                out.write("\n--- build output ---\n")
+                out.write(content)
+                if not content.endswith("\n"):
+                    out.write("\n")
+    return _StepRun(returncode=build_rc or 1, duration_s=0.0, start_ts=now, end_ts=now, log_path=log_path)
+
+
 def run_all_checks(
     workspace: str,
     execroot: str,
     executables: Mapping[str, str],
     tmp_dir: Path,
+    *,
+    build_log: Path | None = None,
+    build_rc: int = 0,
 ) -> list[CheckResult]:
     """Execute all 7 Bazel lint checks with safe in-pod parallelism."""
     buildifier_done = threading.Event()
     results_by_name: dict[str, CheckResult] = {}
 
+    def _run_tool_step(
+        target: str,
+        args: Sequence[str],
+        log_name: str,
+        *,
+        diff_paths: Sequence[str] | None = None,
+    ) -> _StepRun:
+        log_path = tmp_dir / log_name
+        exe = executables.get(target)
+        if not exe:
+            return _build_failed_step(target, log_path, build_log, build_rc)
+        return run_step(
+            log_path,
+            lambda log_file: run_detached_binary(
+                exe,
+                args,
+                workspace=workspace,
+                execroot=execroot,
+                log_file=log_file,
+                diff_paths=diff_paths,
+            ),
+        )
+
     def _run_buildifier() -> CheckResult:
         try:
-            step = run_step(
-                tmp_dir / "bazel_run_buildifier_test.log",
-                lambda log_file: run_detached_binary(
-                    executables["//bazel/buildifier:test"],
-                    (),
-                    workspace=workspace,
-                    execroot=execroot,
-                    log_file=log_file,
-                ),
-            )
+            step = _run_tool_step("//bazel/buildifier:test", (), "bazel_run_buildifier_test.log")
         finally:
             buildifier_done.set()
         return _to_result("bazel:run-buildifier-test", step)
 
     def _run_gazelle_diff() -> _StepRun:
-        return run_step(
-            tmp_dir / "gazelle_diff.log",
-            lambda log_file: run_detached_binary(
-                executables["//:gazelle"],
-                ("-mode=diff",),
-                workspace=workspace,
-                execroot=execroot,
-                log_file=log_file,
-            ),
-        )
+        return _run_tool_step("//:gazelle", ("-mode=diff",), "gazelle_diff.log")
 
     def _run_go_mod_tidy() -> CheckResult:
-        step = run_step(
-            tmp_dir / "bazel_run_go_mod_tidy.log",
-            lambda log_file: run_detached_binary(
-                executables["//:go_mod_tidy_all"],
-                ("-diff",),
-                workspace=workspace,
-                execroot=execroot,
-                log_file=log_file,
-            ),
-        )
+        step = _run_tool_step("//:go_mod_tidy_all", ("-diff",), "bazel_run_go_mod_tidy.log")
         return _to_result("bazel:run-go-mod-tidy", step)
 
     def _run_bazel_server_lane() -> tuple[dict[str, CheckResult], _StepRun]:
@@ -512,16 +666,11 @@ def run_all_checks(
         lane_results["bazel:write-test-binaries-bzl"] = _to_result("bazel:write-test-binaries-bzl", step)
 
         # 3. Go tag manifest generator (runs `bazel query` internally; combined with gazelle -mode=diff).
-        tag_manifest_step = run_step(
-            tmp_dir / "write_tag_manifest.log",
-            lambda log_file: run_detached_binary(
-                executables["//tasks:write_go_tag_manifest"],
-                (),
-                workspace=workspace,
-                execroot=execroot,
-                log_file=log_file,
-                diff_paths=("bazel/go_tags/closure_tags.bzl",),
-            ),
+        tag_manifest_step = _run_tool_step(
+            "//tasks:write_go_tag_manifest",
+            (),
+            "write_tag_manifest.log",
+            diff_paths=("bazel/go_tags/closure_tags.bzl",),
         )
 
         # 4. bazel:mod-deps
@@ -581,6 +730,7 @@ def run_all_checks(
 
 
 def main() -> int:
+    apply_linux_cpu_affinity()
     workspace = os.getcwd()
     wall_start = time.monotonic()
 
@@ -600,14 +750,19 @@ def main() -> int:
             build_step.end_ts,
             collapsed=build_step.returncode == 0,
         )
-        if build_step.returncode != 0:
-            print("Failed to build Bazel lint tools; aborting lint checks.", file=sys.stderr, flush=True)
-            return build_step.returncode
 
         print(f"Running {len(CHECK_ORDER)} Bazel lint checks in parallel...", flush=True)
-        results = run_all_checks(workspace, execroot, executables, tmp_dir)
+        results = run_all_checks(
+            workspace,
+            execroot,
+            executables,
+            tmp_dir,
+            build_log=build_log,
+            build_rc=build_step.returncode,
+        )
         total_wall_s = time.monotonic() - wall_start
-        return emit_report(sys.stdout, results, total_wall_s)
+        report_rc = emit_report(sys.stdout, results, total_wall_s)
+        return report_rc if report_rc != 0 else (1 if build_step.returncode != 0 else 0)
 
 
 if __name__ == "__main__":

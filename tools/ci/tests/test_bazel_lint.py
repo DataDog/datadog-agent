@@ -5,13 +5,17 @@ Run: python3 -m unittest discover -s tools/ci/tests -p 'test_bazel_lint.py' -v
 
 from __future__ import annotations
 
+import contextlib
 import importlib.util
 import io
+import json
 import os
+import socket
 import stat
 import subprocess
 import sys
 import tempfile
+import threading
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -265,8 +269,46 @@ esac
             execroot = root / "execroot"
             marker = root / "buildifier.done"
             events_log = root / "events.log"
-            sync_fifo = root / "query_started.fifo"
-            os.mkfifo(sync_fifo)
+
+            # Bounded 5s loopback rendezvous: both buildifier:test and bazel query must
+            # connect concurrently; if a regression serializes them, the socket times out
+            # cleanly instead of deadlocking the test suite.
+            rendezvous = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+            rendezvous.bind(("127.0.0.1", 0))
+            rendezvous.listen(2)
+            rendezvous.settimeout(5.0)
+            rendezvous_port = rendezvous.getsockname()[1]
+
+            def _serve_rendezvous() -> None:
+                clients: list[socket.socket] = []
+                try:
+                    for _ in range(2):
+                        conn, _ = rendezvous.accept()
+                        clients.append(conn)
+                    for conn in clients:
+                        conn.sendall(b"ok")
+                except TimeoutError:
+                    for conn in clients:
+                        conn.sendall(b"timeout")
+                finally:
+                    for conn in clients:
+                        conn.close()
+                    rendezvous.close()
+
+            rendezvous_thread = threading.Thread(target=_serve_rendezvous, daemon=True)
+            rendezvous_thread.start()
+
+            rendezvous_client = _write_executable(
+                root / "rendezvous_client.py",
+                f"""#!{sys.executable}
+import socket
+import sys
+
+with socket.create_connection(("127.0.0.1", {rendezvous_port}), timeout=5) as sock:
+    sock.settimeout(5)
+    sys.exit(0 if sock.recv(16) == b"ok" else 98)
+""",
+            )
 
             def make_tool(rel: str, body: str) -> str:
                 exe = _write_executable(execroot / rel, body)
@@ -277,8 +319,8 @@ esac
                 "//bazel/buildifier:test": make_tool(
                     "bin/buildifier_test",
                     f"""#!/usr/bin/env bash
-# Blocks until bazel query runs concurrently, proving both lanes overlap before the barrier.
-read -r _ < "{sync_fifo}"
+# Blocks (max 5s) until bazel query connects concurrently, proving both lanes overlap.
+{rendezvous_client} || {{ echo "TIMEOUT: bazel query did not run concurrently" >&2; exit 98; }}
 echo "buildifier_finished" >> "{events_log}"
 touch "{marker}"
 echo "formatting diff found" >&2
@@ -323,7 +365,7 @@ exit 0
                 f"""#!/usr/bin/env bash
 echo "bazel_ran:$1:$2" >> "{events_log}"
 if [[ "$1" == "query" ]]; then
-  echo "started" > "{sync_fifo}"
+  {rendezvous_client} || {{ echo "TIMEOUT: buildifier did not run concurrently" >&2; exit 98; }}
   exit 0
 fi
 if [[ "$1" == "mod" && "$2" == "deps" ]]; then
@@ -345,6 +387,7 @@ exit 0
                 results = bazel_lint.run_all_checks(str(repo), str(execroot), executables, logs_dir)
                 buf = io.StringIO()
                 rc = bazel_lint.emit_report(buf, results, total_wall_s=1.0)
+            rendezvous_thread.join(timeout=5.0)
 
             out = buf.getvalue()
             by_name = {r.name: r for r in results}
@@ -368,6 +411,210 @@ exit 0
             self.assertIn("bazel run //bazel/buildifier", out)
             self.assertIn("bazel mod deps", out)
             self.assertNotIn("bazel mod tidy", out)
+
+
+class ToolBuildFailureTests(unittest.TestCase):
+    def _init_repo(self, repo: Path, git_env: dict[str, str]) -> None:
+        repo.mkdir()
+        subprocess.run(["git", "init", "-b", "main"], cwd=repo, env=git_env, check=True, capture_output=True)
+        (repo / "MODULE.bazel").write_text("# mod\n", encoding="utf-8")
+        (repo / "MODULE.bazel.lock").write_text("{}\n", encoding="utf-8")
+        (repo / "test/new-e2e/tests").mkdir(parents=True)
+        (repo / "test/new-e2e/tests/test_binaries.bzl").write_text("TEST_BINARIES = {}\n", encoding="utf-8")
+        (repo / "bazel/go_tags").mkdir(parents=True)
+        (repo / "bazel/go_tags/closure_tags.bzl").write_text("CLOSURE_TAGS = {}\n", encoding="utf-8")
+        subprocess.run(["git", "add", "."], cwd=repo, env=git_env, check=True, capture_output=True)
+        subprocess.run(["git", "commit", "-m", "init"], cwd=repo, env=git_env, check=True, capture_output=True)
+
+    def _run_main_with_build_outcomes(self, succeeded_targets: list[str]) -> tuple[int, str, str]:
+        with tempfile.TemporaryDirectory(prefix="bazel-lint-buildfail-") as tmp:
+            root = Path(tmp)
+            repo = root / "repo"
+            git_env = os.environ | {
+                "GIT_CONFIG_GLOBAL": os.devnull,
+                "GIT_CONFIG_NOSYSTEM": "1",
+                "GIT_AUTHOR_NAME": "Test",
+                "GIT_AUTHOR_EMAIL": "test@example.invalid",
+                "GIT_COMMITTER_NAME": "Test",
+                "GIT_COMMITTER_EMAIL": "test@example.invalid",
+            }
+            self._init_repo(repo, git_env)
+
+            execroot = root / "execroot"
+            events_log = root / "events.log"
+            target_bins = {
+                "//bazel/buildifier:test": "bin/buildifier_test",
+                "//:gazelle": "bin/gazelle",
+                "//:go_mod_tidy_all": "bin/go_mod_tidy_all",
+                "//tasks:write_go_tag_manifest": "bin/write_go_tag_manifest",
+            }
+            for target in succeeded_targets:
+                rel = target_bins[target]
+                exe = _write_executable(
+                    execroot / rel,
+                    f'#!/usr/bin/env bash\necho "tool_ran:{target}" >> "{events_log}"\nexit 0\n',
+                )
+                (Path(f"{exe}.runfiles") / "_main").mkdir(parents=True, exist_ok=True)
+
+            bep_lines = [
+                json.dumps({"id": {"targetCompleted": {"label": t}}, "completed": {"success": t in succeeded_targets}})
+                for t in target_bins
+            ]
+            cquery_lines = [f"@@{t}\t{target_bins[t]}" for t in succeeded_targets]
+
+            fake_bin = root / "fake_bin"
+            _write_executable(
+                fake_bin / "dda",
+                f'#!/usr/bin/env bash\necho "dda_ran" >> "{events_log}"\nexit 0\n',
+            )
+            _write_executable(
+                fake_bin / "bazel",
+                f"""#!{sys.executable}
+import sys
+from pathlib import Path
+
+args = sys.argv[1:]
+cmd = args[0]
+if cmd == "build":
+    assert "--keep_going" in args, f"missing --keep_going in {{args}}"
+    for a in args:
+        if a.startswith("--build_event_json_file="):
+            Path(a.split("=", 1)[1]).write_text({(chr(10).join(bep_lines) + chr(10))!r}, encoding="utf-8")
+    print("ERROR: broken target //:gazelle", file=sys.stderr)
+    sys.exit(1)
+if cmd == "info":
+    print({str(execroot)!r})
+    sys.exit(0)
+if cmd == "cquery":
+    for line in {cquery_lines!r}:
+        print(line)
+    sys.exit(0)
+with open({str(events_log)!r}, "a", encoding="utf-8") as f:
+    print(f"bazel_ran:{{cmd}}:{{args[1] if len(args) > 1 else ''}}", file=f)
+sys.exit(0)
+""",
+            )
+
+            patched_env = git_env | {"PATH": f"{fake_bin}:{os.environ['PATH']}"}
+            stdout = io.StringIO()
+            old_cwd = os.getcwd()
+            try:
+                os.chdir(repo)
+                with (
+                    mock.patch.dict(os.environ, patched_env, clear=True),
+                    contextlib.redirect_stdout(stdout),
+                ):
+                    rc = bazel_lint.main()
+            finally:
+                os.chdir(old_cwd)
+            events = events_log.read_text(encoding="utf-8") if events_log.exists() else ""
+            return rc, stdout.getvalue(), events
+
+    def test_partial_tool_build_failure_runs_built_and_independent_checks(self) -> None:
+        rc, out, events = self._run_main_with_build_outcomes(
+            ["//bazel/buildifier:test", "//:go_mod_tidy_all", "//tasks:write_go_tag_manifest"]
+        )
+        self.assertEqual(rc, 1)
+        # Other built tools and all 4 independent checks still executed.
+        self.assertIn("tool_ran://bazel/buildifier:test", events)
+        self.assertIn("tool_ran://:go_mod_tidy_all", events)
+        self.assertIn("tool_ran://tasks:write_go_tag_manifest", events)
+        self.assertIn("dda_ran", events)
+        self.assertIn("bazel_ran:mod:deps", events)
+        self.assertIn("bazel_ran:mod:tidy", events)
+        self.assertIn("bazel_ran:query:", events)
+        # Summary and remediation are still emitted, and only bazel:run-gazelle failed.
+        self.assertIn("Bazel Lint Summary", out)
+        self.assertIn("6/7 passed, 1 failed", out)
+        self.assertIn("ERROR: tool target //:gazelle failed to build", out)
+        self.assertIn("ERROR: broken target //:gazelle", out)
+        self.assertIn("bazel run //:gazelle && dda inv go.write-tag-manifest", out)
+
+    def test_complete_tool_build_failure_still_runs_independent_checks(self) -> None:
+        rc, out, events = self._run_main_with_build_outcomes([])
+        self.assertEqual(rc, 1)
+        # All 4 independent checks still ran despite 0 tools building.
+        self.assertIn("dda_ran", events)
+        self.assertIn("bazel_ran:mod:deps", events)
+        self.assertIn("bazel_ran:mod:tidy", events)
+        self.assertIn("bazel_ran:query:", events)
+        self.assertIn("Bazel Lint Summary", out)
+        self.assertIn("4/7 passed, 3 failed", out)
+        self.assertIn("bazel run //bazel/buildifier", out)
+        self.assertIn("bazel run //:gazelle && dda inv go.write-tag-manifest", out)
+        self.assertIn("bazel run //:go_mod_tidy_all", out)
+
+
+class LinuxCpuAffinityTests(unittest.TestCase):
+    def test_compute_linux_cpu_affinity_rotates_and_parses_limits(self) -> None:
+        allowed = [0, 1, 2, 3, 4, 5, 6, 7]
+        self.assertEqual(bazel_lint.compute_linux_cpu_affinity("4", allowed, 3, "max 100000\n"), [3, 4, 5, 6])
+        # Wrap around from pivot near end.
+        self.assertEqual(bazel_lint.compute_linux_cpu_affinity("4", allowed, 6, "max 100000\n"), [6, 7, 0, 1])
+        # Millicores round up (1500m -> 2 CPUs).
+        self.assertEqual(bazel_lint.compute_linux_cpu_affinity("1500m", allowed, 2, "max\n"), [2, 3])
+        # Numeric cgroup quota means kernel already enforces CPU limit; do not pin.
+        self.assertIsNone(bazel_lint.compute_linux_cpu_affinity("4", allowed, 0, "400000 100000\n"))
+        self.assertIsNone(bazel_lint.compute_linux_cpu_affinity(None, allowed, 0, "max 100000\n"))
+
+    def test_apply_linux_cpu_affinity_env_cgroup_and_platform(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="bazel-lint-cpu-") as tmp:
+            cgroup = Path(tmp) / "cpu.max"
+            cgroup.write_text("max 100000\n", encoding="utf-8")
+
+            applied: list[tuple[int, list[int]]] = []
+            selected = bazel_lint.apply_linux_cpu_affinity(
+                system="Linux",
+                env={"KUBERNETES_CPU_LIMIT": "4"},
+                cgroup_path=cgroup,
+                get_affinity=lambda _pid: {0, 1, 2, 3, 4, 5},
+                set_affinity=lambda pid, cpus: applied.append((pid, list(cpus))),
+                get_pivot_cpu=lambda: 4,
+            )
+            self.assertEqual(selected, [4, 5, 0, 1])
+            self.assertEqual(applied, [(0, [4, 5, 0, 1])])
+
+            # Missing cgroup file falls back to "max" (matching tools/bazel).
+            applied.clear()
+            selected_missing = bazel_lint.apply_linux_cpu_affinity(
+                system="Linux",
+                env={"KUBERNETES_CPU_LIMIT": "2000m"},
+                cgroup_path=Path(tmp) / "nonexistent",
+                get_affinity=lambda _pid: {0, 1, 2, 3},
+                set_affinity=lambda pid, cpus: applied.append((pid, list(cpus))),
+                get_pivot_cpu=lambda: 1,
+            )
+            self.assertEqual(selected_missing, [1, 2])
+            self.assertEqual(applied, [(0, [1, 2])])
+
+            # Active cgroup quota skips pinning.
+            cgroup.write_text("400000 100000\n", encoding="utf-8")
+            applied.clear()
+            self.assertIsNone(
+                bazel_lint.apply_linux_cpu_affinity(
+                    system="Linux",
+                    env={"KUBERNETES_CPU_LIMIT": "4"},
+                    cgroup_path=cgroup,
+                    get_affinity=lambda _pid: {0, 1, 2, 3},
+                    set_affinity=lambda pid, cpus: applied.append((pid, list(cpus))),
+                    get_pivot_cpu=lambda: 0,
+                )
+            )
+            self.assertEqual(applied, [])
+
+            # Non-Linux skips pinning.
+            cgroup.write_text("max 100000\n", encoding="utf-8")
+            self.assertIsNone(
+                bazel_lint.apply_linux_cpu_affinity(
+                    system="Darwin",
+                    env={"KUBERNETES_CPU_LIMIT": "4"},
+                    cgroup_path=cgroup,
+                    get_affinity=lambda _pid: {0, 1, 2, 3},
+                    set_affinity=lambda pid, cpus: applied.append((pid, list(cpus))),
+                    get_pivot_cpu=lambda: 0,
+                )
+            )
+            self.assertEqual(applied, [])
 
 
 if __name__ == "__main__":
