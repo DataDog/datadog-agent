@@ -8,8 +8,10 @@ package queryactionsimpl
 import (
 	"encoding/json"
 	"fmt"
+	"math"
 	"strconv"
 	"testing"
+	"time"
 
 	autodiscovery "github.com/DataDog/datadog-agent/comp/core/autodiscovery/def"
 	"github.com/DataDog/datadog-agent/comp/core/autodiscovery/integration"
@@ -2116,6 +2118,63 @@ global_custom_queries:
 	}
 }
 
+func oracleTestQuery(dbname string) QuerySpec {
+	return QuerySpec{DBName: dbname, Query: "SELECT 1 FROM dual", IntervalSeconds: 60, TimeoutSeconds: 10}
+}
+
+func TestOracleInvalidUpdatePreservesActiveQueries(t *testing.T) {
+	valid := oracleTestQuery("orcl.SALES")
+	c := newTestComponentWithAC(t, []integration.Config{oracleTestConfig()})
+	update := func(queries []QuerySpec) (map[string]state.ApplyStatus, integration.ConfigChanges) {
+		return collectStatuses(c, map[string]state.RawConfig{
+			"path": {Config: buildPayloadJSON(t, "do-oracle-test", "db:1521/sales", queries)},
+		})
+	}
+	statuses, changes := update([]QuerySpec{valid})
+	require.Equal(t, state.ApplyStateAcknowledged, statuses["path"].State)
+	applyOracleTestChanges(c, changes)
+	active := c.activeConfigs["do-oracle-test"]
+
+	cases := []struct {
+		field  string
+		change func(*QuerySpec)
+	}{
+		{"dbname", func(q *QuerySpec) { q.DBName = " " }},
+		{"query", func(q *QuerySpec) { q.Query = "\n" }},
+		{"timeout_seconds", func(q *QuerySpec) { q.TimeoutSeconds = 0 }},
+		{"schedule", func(q *QuerySpec) { q.Schedule = "@daily" }},
+	}
+	for _, tc := range cases {
+		t.Run(tc.field, func(t *testing.T) {
+			invalid := valid
+			tc.change(&invalid)
+			statuses, changes := update([]QuerySpec{valid, invalid})
+			require.Equal(t, state.ApplyStateError, statuses["path"].State)
+			assert.Contains(t, statuses["path"].Error, tc.field)
+			assert.Empty(t, changes.Schedule)
+			assert.Empty(t, changes.Unschedule)
+			assert.Equal(t, active, c.activeConfigs["do-oracle-test"])
+		})
+	}
+}
+
+func TestOracleQueryDurationBounds(t *testing.T) {
+	if strconv.IntSize < 64 {
+		t.Skip("all positive int32 seconds fit in a duration")
+	}
+	maxSeconds := math.MaxInt64 / int64(time.Second)
+	q := oracleTestQuery("orcl.SALES")
+	q.IntervalSeconds = int(maxSeconds)
+	q.TimeoutSeconds = int(maxSeconds)
+	require.NoError(t, validateOracleQueries([]QuerySpec{q}))
+	q.IntervalSeconds++
+	require.ErrorContains(t, validateOracleQueries([]QuerySpec{q}), "interval_seconds")
+	q.Schedule = "0 1 * * *"
+	require.NoError(t, validateOracleQueries([]QuerySpec{q}))
+	q.TimeoutSeconds++
+	require.ErrorContains(t, validateOracleQueries([]QuerySpec{q}), "timeout_seconds")
+}
+
 func TestOracleMatchingScopeAndOptIn(t *testing.T) {
 	base := oracleTestConfig()
 	disabled := base
@@ -2137,6 +2196,67 @@ func TestOracleMatchingScopeAndOptIn(t *testing.T) {
 	cfg, _, _, err = c.findMatchingConfig("do-test", &DBIdentifier{Host: "db:1521/sales"}, nil)
 	require.NoError(t, err)
 	assert.Equal(t, postgres, *cfg)
+}
+
+func TestOracleRemoteConfigRejectsAmbiguousEndpoint(t *testing.T) {
+	base := oracleTestConfig()
+	second := base
+	second.Source = "file:reporting.yaml"
+	second.Instances = []integration.Data{integration.Data("server: db\nservice_name: sales\nusername: reporting\ndata_observability:\n  enabled: true\n")}
+	combined := base
+	combined.Instances = append(combined.Instances, second.Instances...)
+	updates := map[string]state.RawConfig{
+		"sales": {Config: buildPayloadJSON(t, "do-oracle-sales", "db:1521/sales", []QuerySpec{oracleTestQuery("orcl.SALES")})},
+	}
+	for name, configs := range map[string][]integration.Config{
+		"same file":      {combined},
+		"separate files": {base, second},
+	} {
+		t.Run(name, func(t *testing.T) {
+			c := newTestComponentWithAC(t, configs)
+			statuses, changes := collectStatuses(c, updates)
+			require.Equal(t, state.ApplyStateError, statuses["sales"].State)
+			assert.Contains(t, statuses["sales"].Error, "ambiguous Oracle instance match")
+			assert.True(t, changes.IsEmpty())
+		})
+	}
+
+	t.Run("second file added after scheduling", func(t *testing.T) {
+		c := newTestComponentWithAC(t, []integration.Config{base})
+		statuses, changes := collectStatuses(c, updates)
+		require.Equal(t, state.ApplyStateAcknowledged, statuses["sales"].State)
+		applyOracleTestChanges(c, changes)
+		ac := c.ac.(*mockAutodiscovery)
+		ac.configs = append(ac.configs, second)
+		statuses, changes = collectStatuses(c, updates)
+		require.Equal(t, state.ApplyStateError, statuses["sales"].State)
+		assert.Contains(t, statuses["sales"].Error, "ambiguous Oracle instance match")
+		applyOracleTestChanges(c, changes)
+		assert.ElementsMatch(t, []integration.Config{base, second}, ac.configs)
+	})
+}
+
+func TestOracleUnscopedConfigKeepsMatchedIntegration(t *testing.T) {
+	oracle := integration.Config{Name: "oracle", Instances: []integration.Data{integration.Data("tns_alias: sales\ndata_observability:\n  enabled: true\n")}}
+	postgres := integration.Config{Name: "postgres", Instances: []integration.Data{integration.Data("host: sales\ndata_observability:\n  enabled: true\n")}}
+	c := newTestComponentWithAC(t, []integration.Config{oracle})
+	updates := map[string]state.RawConfig{
+		"manual": {Config: buildPayloadJSON(t, "manual-sales", "sales", []QuerySpec{oracleTestQuery("orcl.SALES")})},
+	}
+	statuses, changes := collectStatuses(c, updates)
+	require.Equal(t, state.ApplyStateAcknowledged, statuses["manual"].State)
+	applyOracleTestChanges(c, changes)
+	ac := c.ac.(*mockAutodiscovery)
+	ac.configs = append(ac.configs, postgres)
+	updates["postgres"] = state.RawConfig{Config: buildPayloadJSON(t, "do-postgres", "sales", singleQuery)}
+	statuses, changes = collectStatuses(c, updates)
+	require.Equal(t, state.ApplyStateAcknowledged, statuses["postgres"].State)
+	applyOracleTestChanges(c, changes)
+	require.Len(t, c.managedBases, 2)
+	require.Equal(t, oracle, c.baseConfigs("manual-sales")[0])
+	statuses, _ = collectStatuses(c, updates)
+	require.Equal(t, state.ApplyStateAcknowledged, statuses["manual"].State)
+	assert.Equal(t, "oracle", c.activeConfigs["manual-sales"].checkConfig.Name)
 }
 
 func applyOracleTestChanges(c *component, changes integration.ConfigChanges) {
@@ -2238,10 +2358,14 @@ func TestOracleRemoteConfigMultipleTargets(t *testing.T) {
 	base := oracleTestConfig()
 	c := newTestComponentWithAC(t, []integration.Config{base})
 	updates := map[string]state.RawConfig{
-		"sales": {Config: buildPayloadJSON(t, "do-oracle-sales", "db:1521/sales", singleQuery)},
-		"hr":    {Config: buildPayloadJSON(t, "do-oracle-hr", "db:1521/hr", singleQuery)},
+		"sales": {Config: buildPayloadJSON(t, "do-oracle-sales", "db:1521/sales", []QuerySpec{oracleTestQuery("orcl.SALES")})},
+		"hr":    {Config: buildPayloadJSON(t, "do-oracle-hr", "db:1521/hr", []QuerySpec{oracleTestQuery("orcl.HR")})},
 	}
-	statuses, changes := collectStatuses(c, updates)
+	statuses, changes := collectStatuses(c, map[string]state.RawConfig{"sales": updates["sales"]})
+	require.Equal(t, state.ApplyStateAcknowledged, statuses["sales"].State)
+	applyOracleTestChanges(c, changes)
+
+	statuses, changes = collectStatuses(c, updates)
 	require.Equal(t, state.ApplyStateAcknowledged, statuses["sales"].State)
 	require.Equal(t, state.ApplyStateAcknowledged, statuses["hr"].State)
 	applyOracleTestChanges(c, changes)

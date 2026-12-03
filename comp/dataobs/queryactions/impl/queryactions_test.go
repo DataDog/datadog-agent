@@ -337,7 +337,7 @@ func TestOracleStreamDeliversRemoteConfig(t *testing.T) {
 	<-out
 	trigger := waitSubscribe(t, rc)
 	trigger(map[string]state.RawConfig{
-		"path": {Config: buildPayloadJSON(t, "do-oracle-test", "db:1521/sales", singleQuery)},
+		"path": {Config: buildPayloadJSON(t, "do-oracle-test", "db:1521/sales", []QuerySpec{oracleTestQuery("orcl.SALES")})},
 	}, func(_ string, status state.ApplyStatus) { assert.Equal(t, state.ApplyStateAcknowledged, status.State) })
 	select {
 	case changes := <-out:
