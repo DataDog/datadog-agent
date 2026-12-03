@@ -508,8 +508,19 @@ func (e *engine) IngestMetric(source string, m *metricObs) []advanceRequest {
 // detectors should advance. Returns advance requests that the caller should execute.
 func (e *engine) IngestLog(source string, l *logObs) []advanceRequest {
 	sourceTag := e.sourceTagForIngest(source)
+	var group TagGroupByKey
+	var groupReady bool
 	for _, extractor := range e.extractors {
-		out := extractor.ProcessLog(l)
+		var out observerdef.LogMetricsExtractorOutput
+		if grouped, ok := extractor.(groupedLogExtractor); ok {
+			if !groupReady {
+				group = resolveLogGroup(l)
+				groupReady = true
+			}
+			out = grouped.processLogWithGroup(l, group)
+		} else {
+			out = extractor.ProcessLog(l)
+		}
 		e.removeEvictedMetricSeries(extractor.Name(), out.EvictedMetricNames)
 		for _, m := range out.Metrics {
 			if !e.isMetricTypeAllowed(m.MetricType) {
