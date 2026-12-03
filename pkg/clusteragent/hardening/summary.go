@@ -11,6 +11,7 @@ import (
 	"slices"
 
 	appsv1 "k8s.io/api/apps/v1"
+	"k8s.io/apimachinery/pkg/types"
 )
 
 // snapshotPolicies returns the policies for a pass to reconcile, and reports
@@ -35,29 +36,33 @@ func (c *Controller) listedPolicies() map[string]*Policy {
 // completed: the Deployments left to harden, including the requeued ones
 // that the listed copies still show marked, the exceptions generation it
 // used, and why this Cluster Agent refuses the policy or that generation.
-func (c *Controller) setProgress(p *Policy, exc *ExceptionSet, deployments []*appsv1.Deployment, pc *pacing, requeued int) {
-	pr := progress{completedAt: c.now(), left: c.leftToHarden(p, exc, deployments, pc) + requeued, refused: errorString(p.refused)}
+func (c *Controller) setProgress(p *Policy, exc *ExceptionSet, deployments []*appsv1.Deployment, pc *pacing, requeued map[types.UID]bool) {
+	pr := progress{completedAt: c.now(), left: c.leftToHarden(p, exc, deployments, pc, requeued), refused: errorString(p.refused)}
 	if exc != nil {
 		pr.generation = exc.Generation
 		if pr.refused == "" {
 			pr.refused = errorString(exc.refused)
 		}
 	}
+	if pr.left == 0 {
+		c.setPaused(p, "")
+	}
 	c.events.progress[p.ID] = pr
 }
 
-// leftToHarden counts the Deployments that p neither marks nor has in its
-// batch, and that are still candidates with a container p would harden. It
-// reads p's own outcomes, not which Deployments another policy changed during
-// the pass. While pre-flight cannot tell, it counts every unmarked Deployment.
-func (c *Controller) leftToHarden(p *Policy, exc *ExceptionSet, deployments []*appsv1.Deployment, pc *pacing) int {
-	n := 0
+// leftToHarden counts remaining candidates outside the policy's current batch,
+// including Deployments it just requeued and candidates touched by other policies.
+// While preflight cannot tell, every unmarked Deployment is a candidate.
+func (c *Controller) leftToHarden(p *Policy, exc *ExceptionSet, deployments []*appsv1.Deployment, pc *pacing, requeued map[types.UID]bool) int {
+	n := len(requeued)
 	for _, d := range deployments {
-		if optedOut(d) || pc.members[d.UID] || len(ParseMarks(d.Spec.Template.Annotations[PoliciesAnnotation])[p.ID]) > 0 {
+		if optedOut(d) || pc.members[d.UID] || requeued[d.UID] {
 			continue
 		}
 		if !preflightable(p, exc) {
-			n++
+			if len(ParseMarks(d.Spec.Template.Annotations[PoliciesAnnotation])[p.ID]) == 0 {
+				n++
+			}
 			continue
 		}
 		if containers, _ := c.candidateTargets(p, exc, d); len(c.withoutNewlyExcluded(p, d, containers)) > 0 {
@@ -117,7 +122,8 @@ func (c *Controller) sendClusterEvents(hourly bool) {
 func clusterStatusChanged(previous, current *clusterEvent) bool {
 	return previous == nil || previous.policyRef != current.policyRef || previous.State != current.State ||
 		previous.ExceptionsGeneration != current.ExceptionsGeneration || previous.Refused != current.Refused ||
-		previous.Paused != current.Paused || previous.PauseReason != current.PauseReason
+		previous.Paused != current.Paused || previous.PauseReason != current.PauseReason ||
+		(previous.LeftToHarden == 0) != (current.LeftToHarden == 0)
 }
 
 func (c *Controller) clusterEvent(p *Policy, pr progress) *clusterEvent {

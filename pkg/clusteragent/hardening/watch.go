@@ -209,7 +209,7 @@ func (c *Controller) requeue(ctx context.Context, p *Policy, pc *pacing, d *apps
 		return err
 	}
 	touched[d.UID] = true
-	sum.requeued++
+	sum.requeued[d.UID] = true
 	pc.changed = append(pc.changed, now)
 	pc.onMiss(p, d, why, now)
 	k := statusKey{p.ID, key(d)}

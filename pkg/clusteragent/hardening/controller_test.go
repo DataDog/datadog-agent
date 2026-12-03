@@ -846,3 +846,95 @@ func TestForgetsWhatItCheckedAboutDeletedDeployments(t *testing.T) {
 	assert.Empty(t, h.c.carried)
 	assert.Empty(t, h.c.rejected)
 }
+
+func TestPausedEligibilityChecksAreBoundedAndClearClusterStatus(t *testing.T) {
+	web := marked(testDeployment("web"))
+	rs := replicaSet(web, web.Spec.Template, 2)
+	objects := []runtime.Object{web, rs, hardenedPod(rs, restartedAt(testAddedAt.Add(time.Hour)))}
+	for i := 0; i <= pausedEligibilityBatch; i++ {
+		objects = append(objects, testDeployment(fmt.Sprintf("candidate-%02d", i)))
+	}
+	h := newHarness(t, objects...)
+	f := withEvents(h)
+	h.refuseDryRunsOf("app")
+	setRC(t, h.store, testPolicy(StateEnforce, testAddedAt), testExceptions(""))
+	h.reconcile()
+
+	assert.Equal(t, 2*pausedEligibilityBatch, h.dryRuns())
+	clusters := f.ofType(eventTypeCluster)
+	require.Len(t, clusters, 1)
+	assert.Equal(t, true, clusters[0]["paused"])
+	assert.Equal(t, float64(1), clusters[0]["left_to_harden"])
+
+	h.reconcile()
+	clusters = f.ofType(eventTypeCluster)
+	require.Len(t, clusters, 2)
+	assert.Equal(t, false, clusters[1]["paused"])
+	assert.Equal(t, float64(0), clusters[1]["left_to_harden"])
+	assert.Equal(t, 2*(pausedEligibilityBatch+1), h.dryRuns())
+	assert.Empty(t, h.c.pacing["hp-caps"].changed)
+}
+
+func TestPausedEligibilityChecksDoNotMarkEligibleDeployments(t *testing.T) {
+	web := marked(testDeployment("web"))
+	rs := replicaSet(web, web.Spec.Template, 2)
+	h := newHarness(t, web, rs, hardenedPod(rs, restartedAt(testAddedAt.Add(time.Hour))), testDeployment("next"))
+	setRC(t, h.store, testPolicy(StateEnforce, testAddedAt), testExceptions(""))
+	h.reconcile()
+
+	assert.Equal(t, 2, h.dryRuns())
+	assert.Empty(t, h.marks("next"))
+	assert.Contains(t, h.c.status[statusKey{policy: "hp-caps"}], "paused")
+}
+
+func TestCarriedControlCacheExpiresAfterPodReplacement(t *testing.T) {
+	web := testDeployment("web")
+	rs := replicaSet(web, web.Spec.Template, 1)
+	pod := plainPod(rs, corev1.Container{Name: "app", SecurityContext: dropsAll()})
+	h := newHarness(t, web, rs, pod)
+	now := h.clock()
+	setRC(t, h.store, testPolicy(StateEnforce, testAddedAt), testExceptions(""))
+	h.reconcile()
+	h.deletePod(pod)
+	h.addPod(plainPod(rs, corev1.Container{Name: "app"}))
+
+	*now = now.Add(eligibilityCacheTTL - time.Second)
+	h.reconcile()
+	assert.Equal(t, 1, h.podLists())
+	assert.Empty(t, h.marks("web"))
+	assert.Equal(t, web.Generation, h.get("web").Generation)
+
+	*now = now.Add(time.Second)
+	h.reconcile()
+	assert.Equal(t, 2, h.podLists())
+	assert.Equal(t, []string{"app"}, h.marks("web")["hp-caps"])
+}
+
+func TestDryRunRefusalCacheExpiresAfterPermissionsRecover(t *testing.T) {
+	web := testDeployment("web")
+	h := newHarness(t, web)
+	now := h.clock()
+	forbidden := true
+	h.client.PrependReactor("patch", "deployments", func(a k8stesting.Action) (bool, runtime.Object, error) {
+		patch := a.(k8stesting.PatchActionImpl)
+		if forbidden && len(patch.PatchOptions.DryRun) > 0 {
+			return true, nil, apierrors.NewForbidden(deploymentsGVR.GroupResource(), patch.Name, fmt.Errorf("missing patch permission"))
+		}
+		return false, nil, nil
+	})
+	setRC(t, h.store, testPolicy(StateEnforce, testAddedAt), testExceptions(""))
+	h.reconcile()
+	assert.Equal(t, 1, h.dryRuns())
+	forbidden = false
+
+	*now = now.Add(eligibilityCacheTTL - time.Second)
+	h.reconcile()
+	assert.Equal(t, 1, h.dryRuns())
+	assert.Empty(t, h.marks("web"))
+	assert.Equal(t, web.Generation, h.get("web").Generation)
+
+	*now = now.Add(time.Second)
+	h.reconcile()
+	assert.Equal(t, 3, h.dryRuns())
+	assert.Equal(t, []string{"app"}, h.marks("web")["hp-caps"])
+}

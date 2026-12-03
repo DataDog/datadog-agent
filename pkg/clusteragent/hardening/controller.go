@@ -140,6 +140,7 @@ type rejectionKey struct {
 type checkedTargets struct {
 	generation int64
 	containers []string
+	expiresAt  time.Time
 }
 
 // dryRunRefusal is a dry run's refusal of targets, and what it reported.
@@ -149,16 +150,16 @@ type dryRunRefusal struct {
 }
 
 // covers reports whether ct checked every one of d's target containers, at d's generation.
-func (ct checkedTargets) covers(d *appsv1.Deployment, containers []string) bool {
-	return ct.generation == d.Generation && !slices.ContainsFunc(containers, func(ctr string) bool {
+func (ct checkedTargets) covers(d *appsv1.Deployment, containers []string, now time.Time) bool {
+	return now.Before(ct.expiresAt) && ct.generation == d.Generation && !slices.ContainsFunc(containers, func(ctr string) bool {
 		return !slices.Contains(ct.containers, ctr)
 	})
 }
 
 // same reports whether ct checked exactly d's target containers, at d's
 // generation: a dry run refused for some containers may pass for fewer.
-func (ct checkedTargets) same(d *appsv1.Deployment, containers []string) bool {
-	return ct.generation == d.Generation && slices.Equal(ct.containers, containers)
+func (ct checkedTargets) same(d *appsv1.Deployment, containers []string, now time.Time) bool {
+	return now.Before(ct.expiresAt) && ct.generation == d.Generation && slices.Equal(ct.containers, containers)
 }
 
 // NewController returns a Controller.
@@ -248,7 +249,7 @@ func (c *Controller) reconcilePolicy(ctx context.Context, p *Policy, deployments
 	}
 	exc, _ := c.store.Exceptions(p.Control, p.MinExceptionsGeneration)
 	var candidates []*appsv1.Deployment
-	sum := passSummary{}
+	sum := passSummary{requeued: map[types.UID]bool{}}
 	for _, d := range deployments {
 		if optedOut(d) {
 			continue
@@ -272,15 +273,22 @@ func (c *Controller) reconcilePolicy(ctx context.Context, p *Policy, deployments
 		}
 	}
 	c.settle(p, pc, deployments)
-	if reason := c.markWait(p, pc, exc, &sum, deployments, candidates, now); reason != "" {
-		log.Debugf("hardening policy %s: not marking: %s", p.ID, reason)
-		c.setProgress(p, exc, deployments, pc, sum.requeued)
-		return nil
-	}
-	if err := c.markBatch(ctx, p, pc, exc, candidates, touched, now); err != nil {
+	if err := c.reconcileCandidates(ctx, p, pc, exc, &sum, deployments, candidates, touched, now); err != nil {
 		return err
 	}
 	c.setProgress(p, exc, deployments, pc, sum.requeued)
+	return nil
+}
+
+func (c *Controller) reconcileCandidates(ctx context.Context, p *Policy, pc *pacing, exc *ExceptionSet, sum *passSummary, deployments, candidates []*appsv1.Deployment, touched map[types.UID]bool, now time.Time) error {
+	reason := c.markWait(p, pc, exc, sum, deployments, candidates, now)
+	if reason == "" {
+		return c.markBatch(ctx, p, pc, exc, candidates, touched, now)
+	}
+	log.Debugf("hardening policy %s: not marking: %s", p.ID, reason)
+	if _, paused := c.events.pauses[p.ID]; paused && preflightable(p, exc) {
+		return c.checkPausedCandidates(ctx, p, pc, exc, candidates, touched, now)
+	}
 	return nil
 }
 
