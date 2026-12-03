@@ -3,6 +3,8 @@
 // This product includes software developed at Datadog (https://www.datadoghq.com/).
 // Copyright 2016-present Datadog, Inc.
 
+//go:build !functionaltests
+
 // Package tests holds tests related files
 package tests
 
@@ -16,6 +18,12 @@ func TestGitAncestorOnMain(t *testing.T) {
 	orig := GitAncestorOnMain
 	t.Cleanup(func() {
 		GitAncestorOnMain = orig
+	})
+
+	t.Run("default is main when env is empty", func(t *testing.T) {
+		t.Setenv("DD_CWS_GIT_ANCESTOR_ON_MAIN", "")
+		assert.Equal(t, "main", GitAncestorOnMain)
+		assert.Equal(t, "main", gitAncestorOnMain())
 	})
 
 	testCases := []struct {
@@ -33,7 +41,7 @@ func TestGitAncestorOnMain(t *testing.T) {
 		{
 			name:     "env overrides default main",
 			env:      "1111111111111111111111111111111111111111",
-			compiled: defaultGitAncestorOnMain,
+			compiled: "main",
 			want:     "1111111111111111111111111111111111111111",
 		},
 		{
@@ -49,12 +57,6 @@ func TestGitAncestorOnMain(t *testing.T) {
 			want:     "2222222222222222222222222222222222222222",
 		},
 		{
-			name:     "default is main when env is empty",
-			env:      "",
-			compiled: defaultGitAncestorOnMain,
-			want:     "main",
-		},
-		{
 			name:     "falls back to main when both env and compiled variable are empty",
 			env:      "",
 			compiled: "",
@@ -65,7 +67,7 @@ func TestGitAncestorOnMain(t *testing.T) {
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
 			GitAncestorOnMain = tc.compiled
-			t.Setenv(gitAncestorOnMainEnvVar, tc.env)
+			t.Setenv("DD_CWS_GIT_ANCESTOR_ON_MAIN", tc.env)
 			assert.Equal(t, tc.want, gitAncestorOnMain())
 		})
 	}
