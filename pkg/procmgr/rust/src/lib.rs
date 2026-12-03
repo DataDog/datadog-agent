@@ -6,6 +6,7 @@
 pub mod agent_yaml;
 #[cfg(test)]
 mod aio_catalog;
+mod clock;
 pub mod command;
 pub mod config;
 pub mod config_gate;
@@ -35,6 +36,7 @@ pub mod service;
 pub mod shutdown;
 mod spawn;
 pub mod state;
+mod stop;
 #[cfg(any(test, feature = "test-helpers"))]
 pub mod test_helpers;
 pub mod transport;
