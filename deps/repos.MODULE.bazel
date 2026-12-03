@@ -255,20 +255,6 @@ http_archive(
 )
 
 http_archive(
-    name = "gcrypt",
-    files = {
-        "config-linux-x86_64.h": "//deps:gcrypt/config-linux-x86_64.h",
-        "config-linux-aarch64.h": "//deps:gcrypt/config-linux-aarch64.h",
-        "BUILD.bazel": "//deps:gcrypt/gcrypt.BUILD.bazel",
-    },
-    sha256 = "d77f68f48879510e79a2f65977ccc68981781ea0923e5bdffac2a193ea3d660e",
-    strip_prefix = "libgcrypt-1.12.4",
-    urls = [
-        "https://gnupg.org/ftp/gcrypt/libgcrypt/libgcrypt-1.12.4.tar.bz2",
-    ],
-)
-
-http_archive(
     name = "unixodbc",
     build_file = "//deps:unixodbc.BUILD.bazel",
     files = {
