@@ -9,9 +9,9 @@ package testutil
 
 import (
 	"errors"
+	"os"
 	"path/filepath"
 	"runtime"
-	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -126,6 +126,13 @@ func TestCurDir(t *testing.T) {
 	require.NoError(t, err)
 	t.Logf("runtime.Caller(0)=%q CurDir()=%q", callerFile, got)
 
-	wantSuffix := filepath.FromSlash("pkg/network/protocols/http/testutil")
-	require.True(t, strings.HasSuffix(got, wantSuffix), "CurDir() = %q, want suffix %q", got, wantSuffix)
+	pkgRel := filepath.FromSlash("pkg/network/protocols/http/testutil")
+	if srcDir := os.Getenv("TEST_SRCDIR"); srcDir != "" {
+		want := filepath.Join(srcDir, os.Getenv("TEST_WORKSPACE"), pkgRel)
+		require.Equal(t, want, got)
+		return
+	}
+
+	_, err = os.Stat(filepath.Join(got, "testutil.go"))
+	require.NoError(t, err)
 }

@@ -212,16 +212,9 @@ func resolveCurDir(callerFile, executable string, getwd func() (string, error), 
 	buildDir := filepath.Dir(callerFile)
 	buildRoot := rootDir(buildDir)
 
-	var relPath string
-	if buildRoot == "" {
-		// Repo-relative caller path starting with pkg/... (or rooted at /pkg/...).
-		relPath = strings.TrimPrefix(buildDir, string(filepath.Separator))
-	} else {
-		var err error
-		relPath, err = filepath.Rel(buildRoot, buildDir)
-		if err != nil {
-			return "", err
-		}
+	relPath, err := filepath.Rel(buildRoot, buildDir)
+	if err != nil {
+		return "", err
 	}
 
 	// Under Bazel, the test runs from the sandbox execroot and its data
