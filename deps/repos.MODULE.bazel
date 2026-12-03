@@ -129,19 +129,6 @@ http_archive(
 )
 
 http_archive(
-    name = "libseccomp",
-    files = {
-        "BUILD.bazel": "//deps/libseccomp:overlay.BUILD.bazel",
-        "src/configure.h": "//deps/libseccomp:configure.h",
-    },
-    sha256 = "83b6085232d1588c379dc9b9cae47bb37407cf262e6e74993c61ba72d2a784dc",
-    strip_prefix = "libseccomp-2.6.0",
-    urls = [
-        "https://github.com/seccomp/libseccomp/releases/download/v2.6.0/libseccomp-2.6.0.tar.gz",
-    ],
-)
-
-http_archive(
     name = "checkpolicy",
     build_file = "//deps:checkpolicy.BUILD.bazel",
     sha256 = "9b81bfceef7fa9d02f9872e56a786f343dc58ef4b5713dce0d5c416e5b84cefa",
