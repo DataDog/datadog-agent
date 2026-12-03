@@ -15,21 +15,42 @@ import (
 )
 
 func TestRegistrationTargetsUseSnapshot(t *testing.T) {
-	code := "{6FD3BC04-9BEC-488B-B9C9-7426B52F00D2}"
+	const code = "{6FD3BC04-9BEC-488B-B9C9-7426B52F00D2}"
 	snapshot := agentRegistrationSnapshot{
 		classesProduct:   &namedRegistrationKey{target: agentRegistryTarget{path: "classes-product", identityKey: "ProductName", allowMissingName: true}, name: "Datadog Agent"},
 		uninstallEntries: []namedRegistrationKey{{target: agentRegistryTarget{path: "uninstall-entry", identityKey: "DisplayName", allowMissingName: true}}},
 		userDataEntries:  []namedRegistrationKey{{target: agentRegistryTarget{path: "user-data-product", populatedUserData: true}}},
 	}
-	targets, err := agentRegistrationTargetsFromSnapshot(code, "Datadog Agent", snapshot)
-	require.NoError(t, err)
+	targets, reason := agentRegistrationTargetsFromSnapshot(code, "Datadog Agent", snapshot)
+	require.Empty(t, reason)
 	require.Len(t, targets, 3)
 	require.Equal(t, []string{"uninstall-entry", "user-data-product", "classes-product"}, []string{targets[0].path, targets[1].path, targets[2].path})
 	require.Equal(t, "Datadog Agent", targets[0].identityValue)
 	require.Equal(t, "Datadog Agent", targets[1].identityValue)
 	snapshot.userDataEntries[0].name = "Another Product"
-	_, err = agentRegistrationTargetsFromSnapshot(code, "Datadog Agent", snapshot)
-	require.ErrorContains(t, err, "conflicting product data name")
+	_, reason = agentRegistrationTargetsFromSnapshot(code, "Datadog Agent", snapshot)
+	require.Equal(t, "conflicting_user_data_name", reason)
+}
+
+func TestNamedRegistrationRefusals(t *testing.T) {
+	const name = "Datadog Agent"
+	for _, tc := range []struct {
+		name     string
+		snapshot agentRegistrationSnapshot
+		reason   string
+	}{
+		{"conflicting product", agentRegistrationSnapshot{classesProduct: &namedRegistrationKey{name: "Other Product"}}, "conflicting_product_name"},
+		{"conflicting uninstall", agentRegistrationSnapshot{uninstallEntries: []namedRegistrationKey{{name: "Other Product"}}}, "conflicting_uninstall_name"},
+		{"conflicting user data", agentRegistrationSnapshot{userDataEntries: []namedRegistrationKey{{name: "Other Product"}}}, "conflicting_user_data_name"},
+		{"no Agent name", agentRegistrationSnapshot{}, "agent_ownership_unconfirmed"},
+		{"unverified mapping", agentRegistrationSnapshot{classesProduct: &namedRegistrationKey{name: name}, upgradeMappings: []agentRegistryTarget{{path: "missing", value: "packed-code"}}}, "unverified_upgrade_mapping"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			targets, reason := agentRegistrationTargetsFromSnapshot("{6FD3BC04-9BEC-488B-B9C9-7426B52F00D2}", name, tc.snapshot)
+			require.Empty(t, targets)
+			require.Equal(t, tc.reason, reason)
+		})
+	}
 }
 
 func TestOrphanedUpgradeMappingRefusals(t *testing.T) {

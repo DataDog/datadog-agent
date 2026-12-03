@@ -91,54 +91,54 @@ func CleanAgentRegistration(ctx context.Context, fipsMode bool) (result Registra
 		result.Phase = "no_candidate"
 		return result, nil
 	}
-	// Step 2: Plan and validate *all* named product entries before any deletion.
-	// An upgrade-mapping-only code may remove its mapping, not P/A/UserData.
-	targets, code, err := planAgentRegistrationCleanup(ctx, name, upgrade, namedCodes, mappings, versions)
-	if err != nil {
-		refusedCode = code
-		return result, err
-	}
-	result.Detected = len(targets)
-	byCode := make(map[string][]agentRegistryTarget)
-	for _, entry := range targets {
-		byCode[entry.code] = append(byCode[entry.code], entry.target)
-	}
+	// Step 2: Plan each code before any deletion. A refused code is left alone;
+	// an upgrade-mapping-only code may remove its mapping, not P/A/UserData.
+	plans := planAgentRegistrationCleanup(name, upgrade, namedCodes, mappings, versions)
 
-	// Step 3: For each Agent-attributed product, discover exact component
-	// references. Remove those first so a failed or interrupted cleanup still
-	// leaves a name-bearing product registration or upgrade mapping that a retry
-	// can use to rediscover the remaining components. Back up the whole product
-	// (components and registration) before deleting any of its entries.
-	for _, code := range sortedAgentCodes(namedCodes) {
-		packed, packErr := packMSIGUID(code)
-		if packErr != nil {
-			refusedCode = code
-			return result, packErr
+	// Step 3: For each plan, report a refusal or clean exactly its allowed
+	// targets. Only validated Agent-named plans may remove product registration
+	// (including components); mapping-only plans may remove only mapping values.
+	// Remove components first so a retry can rediscover remaining registration.
+	for _, plan := range plans {
+		if plan.skipReason != "" {
+			recordAgentRegistrationSkip(ctx, name, plan.code, plan.skipReason, plan.skipErr)
+			continue
 		}
-		components, scanErr := agentComponentTargets(packed)
-		if scanErr != nil {
-			refusedCode = code
-			return result, scanErr
+		// If a named entry, discover its component references.
+		var components []agentRegistryTarget
+		if plan.named {
+			packed, packErr := packMSIGUID(plan.code)
+			if packErr != nil {
+				recordAgentRegistrationSkip(ctx, name, plan.code, "invalid_product_code", packErr)
+				continue
+			}
+			var scanErr error
+			components, scanErr = agentComponentTargets(packed)
+			if scanErr != nil {
+				recordAgentRegistrationSkip(ctx, name, plan.code, "components_unavailable", scanErr)
+				continue
+			}
 		}
-		byCode[code] = append(components, byCode[code]...)
-		result.Detected += len(components)
-	}
-	codes := make(map[string]bool, len(byCode))
-	for code := range byCode {
-		codes[code] = true
-	}
-	for _, code := range sortedAgentCodes(codes) {
+		// Back up both sets together, with components first for safe removal.
+		targets := append(components, plan.targets...)
+		result.Detected += len(targets)
 		result.Phase = "backup"
-		checked, filename, backupErr := writeRegistrationBackup(code, byCode[code])
+		checked, filename, backupErr := writeRegistrationBackup(plan.code, targets)
 		if filename != "" {
 			result.BackupPaths = append(result.BackupPaths, filename)
 		}
 		if backupErr != nil {
-			refusedCode = code
-			return result, fmt.Errorf("back up Agent MSI registration for %s: %w", code, backupErr)
+			refusedCode = plan.code
+			return result, fmt.Errorf("back up Agent MSI registration for %s: %w", plan.code, backupErr)
 		}
-		for i, target := range byCode[code] {
-			if err := cleanAgentRegistrationEntry(ctx, code, name, versions[code], checked.Entries[i], target, filename, &result); err != nil {
+		if len(components) > 0 {
+			if err := cleanAgentRegistrationEntries(ctx, plan.code, name, versions[plan.code], "components", checked.Entries[:len(components)], components, filename, &result); err != nil {
+				entryFailed = true
+				return result, err
+			}
+		}
+		for i, target := range plan.targets {
+			if err := cleanAgentRegistrationEntries(ctx, plan.code, name, versions[plan.code], agentRegistryTargetKind(target), checked.Entries[len(components)+i:len(components)+i+1], plan.targets[i:i+1], filename, &result); err != nil {
 				entryFailed = true
 				return result, err
 			}
@@ -169,22 +169,29 @@ func recordAgentCleanupBoundaryFailure(ctx context.Context, name, phase, code, v
 	span.Finish(fmt.Errorf("Agent MSI cleanup failed during %s", phase))
 }
 
-type agentCleanupEntry struct {
-	code   string
-	target agentRegistryTarget
+// A mapping-only plan contains only UpgradeCode mapping values, never keys.
+// All product registration keys and component references require a validated
+// Agent name for the same ProductCode.
+type agentCleanupPlan struct {
+	code       string
+	named      bool
+	targets    []agentRegistryTarget
+	skipReason string
+	skipErr    error // Local diagnostics only; never sent as telemetry.
 }
 
 // planAgentRegistrationCleanup builds a deletion plan without changing the registry:
 //  1. For each ProductCode, read its Installer product key, Uninstall entries
-//     (both views), LocalSystem UserData product keys, Features, component
-//     references, and upgrade mappings.
-//  2. If an Agent name identified the code, reject conflicting names; plan
-//     its existing per-product registration and exact component references.
+//     (both views), LocalSystem UserData product keys, Features, and upgrade
+//     mappings. Component references are scanned after planning.
+//  2. If an Agent name identified the code, reject conflicting names; only
+//     validated Agent-named codes may plan product registration keys or add
+//     component references.
 //  3. If only the Agent UpgradeCode identified the code, plan only its verified
-//     mapping values; skip that code if it cannot safely be attributed.
-//  4. Return no targets on any other error. Backup/removal starts only after
-//     every code has passed these checks.
-func planAgentRegistrationCleanup(ctx context.Context, name, upgrade string, namedCodes, mappings map[string]bool, versions map[string]string) ([]agentCleanupEntry, string, error) {
+//     mapping values; never plan any product registration keys or components.
+//  4. Mark codes whose snapshot or ownership cannot be validated as skipped.
+//     The caller reports skips and cleans valid plans independently.
+func planAgentRegistrationCleanup(name, upgrade string, namedCodes, mappings map[string]bool, versions map[string]string) []agentCleanupPlan {
 	codes := make(map[string]bool, len(namedCodes)+len(mappings))
 	for code := range namedCodes {
 		codes[code] = true
@@ -192,52 +199,53 @@ func planAgentRegistrationCleanup(ctx context.Context, name, upgrade string, nam
 	for code := range mappings {
 		codes[code] = true
 	}
-	var targets []agentCleanupEntry
+	var plans []agentCleanupPlan
 	for _, code := range sortedAgentCodes(codes) {
 		// Read all registry locations for this ProductCode once. None of the
 		// planned entries are removed until every candidate passes preflight.
+		plan := agentCleanupPlan{code: code, named: namedCodes[code]}
 		snapshot, err := inspectAgentRegistration(code, upgrade)
 		if err != nil {
-			return nil, code, err
+			plan.skipReason, plan.skipErr = "snapshot_unavailable", err
+			plans = append(plans, plan)
+			continue
 		}
-		var entries []agentRegistryTarget
 		if mappings[code] && !namedCodes[code] {
 			// An UpgradeCode-only discovery may remove its verified mapping
 			// values, never product data or an Uninstall entry.
-			var reason string
-			entries, reason = orphanedUpgradeMappingTargetsFromSnapshot(snapshot)
-			if reason != "" {
-				log.Warnf("Skipping unattributed Agent MSI registration %s: %s", code, reason)
-				span, _ := telemetry.StartSpanFromContext(ctx, "agent_msi_registration_cleanup")
-				span.SetTag("product_name", name)
-				span.SetTag("product_code", code)
-				span.SetTag("phase", "inventory")
-				span.SetTag("outcome", "skipped")
-				span.SetTag("reason", reason)
-				span.Finish(nil)
-				continue
-			}
+			plan.targets, plan.skipReason = orphanedUpgradeMappingTargetsFromSnapshot(snapshot)
 		} else {
 			if version, infoErr := winutil.GetMsiProductInfo("VersionString", windows.StringToUTF16(code)); infoErr == nil && version != "" {
 				versions[code] = version // MSI version takes precedence over ARP.
 			}
-			entries, err = agentRegistrationTargetsFromSnapshot(code, name, snapshot)
-			if err != nil {
-				return nil, code, err
-			}
+			plan.targets, plan.skipReason = agentRegistrationTargetsFromSnapshot(code, name, snapshot)
 		}
-		for _, entry := range entries {
-			targets = append(targets, agentCleanupEntry{code: code, target: entry})
-		}
+		plans = append(plans, plan)
 	}
-	return targets, "", nil
+	return plans
 }
 
-// cleanAgentRegistrationEntry records each actionable entry in a searchable
-// cleanup span with separate kind and product identity tags. Backup paths and
-// UserData SIDs stay in local recovery logs.
-func cleanAgentRegistrationEntry(ctx context.Context, code, name, version string, saved registrationBackupEntry, target agentRegistryTarget, backup string, result *RegistrationRepairResult) (err error) {
-	kind := agentRegistryTargetKind(target)
+// Refusals are safe to log locally, but registry data and read errors must not
+// be sent as telemetry tags. Only fixed reason labels leave the host.
+func recordAgentRegistrationSkip(ctx context.Context, name, code, reason string, cause error) {
+	if cause != nil {
+		log.Warnf("Skipping Agent MSI registration %s (%s): %v", code, reason, cause)
+	} else {
+		log.Warnf("Skipping Agent MSI registration %s (%s)", code, reason)
+	}
+	span, _ := telemetry.StartSpanFromContext(ctx, "agent_msi_registration_cleanup")
+	span.SetTag("product_name", name)
+	span.SetTag("product_code", code)
+	span.SetTag("phase", "inventory")
+	span.SetTag("outcome", "skipped")
+	span.SetTag("reason", reason)
+	span.Finish(nil)
+}
+
+// cleanAgentRegistrationEntries emits one span for a batch of components, or
+// one span for an individual non-component entry. Every target is still removed
+// and verified independently using the matching entry in the product backup.
+func cleanAgentRegistrationEntries(ctx context.Context, code, name, version, kind string, saved []registrationBackupEntry, targets []agentRegistryTarget, backup string, result *RegistrationRepairResult) (err error) {
 	span, ctx := telemetry.StartSpanFromContext(ctx, "agent_msi_registration_cleanup")
 	span.SetTag("entry_kind", kind)
 	span.SetTag("product_code", code)
@@ -245,30 +253,47 @@ func cleanAgentRegistrationEntry(ctx context.Context, code, name, version string
 	if version != "" {
 		span.SetTag("product_version", version)
 	}
+	if kind == "components" {
+		clients, products := 0, 0
+		for _, target := range targets {
+			if target.componentClient {
+				clients++
+			} else if target.componentProduct {
+				products++
+			}
+		}
+		span.SetTag("component_client_count", clients)
+		span.SetTag("component_product_count", products)
+		span.SetTag("entries_detected", len(targets))
+	}
+	repaired := 0
 	defer func() {
+		if kind == "components" {
+			span.SetTag("entries_repaired", repaired)
+		}
 		span.SetTag("phase", result.Phase)
 		if err != nil {
-			if result.Phase == "removal" {
-				span.SetTag("outcome", "removal_unconfirmed") // A failed registry command may have partially changed state.
-			} else {
-				span.SetTag("outcome", "not_removed")
-			}
+			span.SetTag("outcome", "removal_unconfirmed")
 			var winErr windows.Errno
 			if errors.As(err, &winErr) {
 				span.SetTag("win32_error_code", uint32(winErr))
 			}
-			span.Finish(fmt.Errorf("Agent MSI %s cleanup failed during %s", kind, result.Phase))
+			// Backup paths and registry contents stay in local recovery logs.
+			span.Finish(fmt.Errorf("Agent MSI %s cleanup failed during removal", kind))
 		} else {
 			span.SetTag("outcome", "verified_removed")
 			span.Finish(nil)
 		}
 	}()
 
-	result.Phase = "removal"
-	if err = removeBackedUpEntry(ctx, saved, target); err != nil {
-		return fmt.Errorf("remove %s (backup: %s): %w", target.path, backup, err)
+	for i, target := range targets {
+		result.Phase = "removal"
+		if err = removeBackedUpEntry(ctx, saved[i], target); err != nil {
+			return fmt.Errorf("remove %s (backup: %s): %w", target.path, backup, err)
+		}
+		result.Repaired++
+		repaired++
 	}
-	result.Repaired++
 	return nil
 }
 
@@ -381,49 +406,49 @@ func (t agentRegistryTarget) verify() error {
 	return nil
 }
 
-func agentRegistrationTargetsFromSnapshot(code, name string, snapshot agentRegistrationSnapshot) ([]agentRegistryTarget, error) {
+func agentRegistrationTargetsFromSnapshot(code, name string, snapshot agentRegistrationSnapshot) ([]agentRegistryTarget, string) {
 	// Preflight 1: one name-bearing location must identify the Agent; any
 	// explicitly conflicting name at another location is a refusal. Collect
 	// Uninstall and UserData targets, but do not remove anything yet.
 	var targets []agentRegistryTarget
 	owned := false
-	checkName := func(source, found string) error {
+	checkName := func(found string) bool {
 		if found != "" && found != name {
-			return fmt.Errorf("conflicting %s name %q for %s (expected %s)", source, found, code, name)
+			return false
 		}
 		if found == name {
 			owned = true
 		}
-		return nil
+		return true
 	}
 	if snapshot.classesProduct != nil {
-		if err := checkName("product registration", snapshot.classesProduct.name); err != nil {
-			return nil, err
+		if !checkName(snapshot.classesProduct.name) {
+			return nil, "conflicting_product_name"
 		}
 	}
 	for _, entry := range snapshot.uninstallEntries {
-		if err := checkName("Uninstall registration", entry.name); err != nil {
-			return nil, err
+		if !checkName(entry.name) {
+			return nil, "conflicting_uninstall_name"
 		}
 		target := entry.target
 		target.identityValue = name
 		targets = append(targets, target)
 	}
 	for _, entry := range snapshot.userDataEntries {
-		if err := checkName("product data", entry.name); err != nil {
-			return nil, err
+		if !checkName(entry.name) {
+			return nil, "conflicting_user_data_name"
 		}
 		target := entry.target
 		target.identityValue = name
 		targets = append(targets, target)
 	}
 	if productName, infoErr := winutil.GetMsiProductInfo("ProductName", windows.StringToUTF16(code)); infoErr == nil {
-		if err := checkName("MSI product", productName); err != nil {
-			return nil, err
+		if !checkName(productName) {
+			return nil, "conflicting_msi_product_name"
 		}
 	}
 	if !owned {
-		return nil, fmt.Errorf("cannot establish %s ownership of MSI code %s", name, code)
+		return nil, "agent_ownership_unconfirmed"
 	}
 	// Preflight 2: include exact product-specific Features.
 	if snapshot.features != nil {
@@ -433,7 +458,7 @@ func agentRegistrationTargetsFromSnapshot(code, name string, snapshot agentRegis
 	// key last so its name remains available until the other entries are gone.
 	for _, mapping := range snapshot.upgradeMappings {
 		if err := mapping.verify(); err != nil {
-			return nil, err
+			return nil, "unverified_upgrade_mapping"
 		}
 		targets = append(targets, mapping)
 	}
@@ -442,7 +467,7 @@ func agentRegistrationTargetsFromSnapshot(code, name string, snapshot agentRegis
 		target.identityValue = name
 		targets = append(targets, target) // Preserve the name-bearing anchor until last.
 	}
-	return targets, nil
+	return targets, ""
 }
 
 func (t agentRegistryTarget) physicalPath() string {
