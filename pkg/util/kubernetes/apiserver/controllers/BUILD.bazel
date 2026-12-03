@@ -59,6 +59,7 @@ go_library(
 dd_agent_go_test(
     name = "controllers_test",
     srcs = [
+        "controllers_shutdown_test.go",
         "hpa_controller_test.go",
         "metadata_controller_test.go",
         "store_test.go",
