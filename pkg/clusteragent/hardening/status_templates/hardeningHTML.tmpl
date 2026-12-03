@@ -1,0 +1,47 @@
+<div class="stat">
+  <span class="stat_title">Workload Hardening</span>
+  <span class="stat_data">
+  {{- with .workloadHardening }}
+  {{- if not .Started }}
+    Workload hardening has not started.
+  {{- else }}
+    Leader: {{ if not .Leader }}no, only the leader knows the pauses and the pacing{{ else if .Passed }}yes{{ else if .Synced }}yes, its first pass as leader has not completed yet{{ else }}yes, waiting for its Deployment and pod informers to sync before its first pass{{ end }}
+    {{- range .Ignored }}
+    <br>Ignored config: {{ .Source }} {{ .Config }}: {{ .Error }}
+    {{- end }}
+    {{- if not .Policies }}
+    <br>No policy loaded.
+    {{- end }}
+    {{- range .Policies }}
+    <br>
+    <br>Policy {{ .ID }}
+    <br>&nbsp;&nbsp;Control: {{ .Control }}
+    <br>&nbsp;&nbsp;State: {{ .State }}, from {{ if eq .Source "file" }}the configs file{{ else }}Remote Config version {{ .Version }}{{ end }}{{ if .Refused }}; {{ .Refused }}{{ end }}
+    <br>&nbsp;&nbsp;This cluster: {{ if .Listed }}listed, added at {{ .AddedAt }}{{ else }}not listed{{ end }}
+    <br>&nbsp;&nbsp;Exceptions generation in use: {{ if .ExceptionsInUse }}{{ .ExceptionsInUse }}{{ else }}none{{ end }} (at least {{ .MinExceptionsGeneration }})
+    {{- range .Exceptions }}
+    <br>&nbsp;&nbsp;&nbsp;&nbsp;Generation {{ .Generation }}: {{ .Loaded }} of {{ .Shards }} shards loaded{{ if .Refused }}; {{ .Refused }}{{ end }}
+    {{- end }}
+    {{- with .Leader }}
+    <br>&nbsp;&nbsp;Paused: {{ if .Paused }}yes, {{ .PauseReason }}{{ else }}no{{ end }}
+    <br>&nbsp;&nbsp;Left to harden: {{ .LeftToHarden }}
+    {{- if .NotMarking }}
+    <br>&nbsp;&nbsp;Not marking: {{ .NotMarking }}
+    {{- end }}
+    <br>&nbsp;&nbsp;Pacing: next batch of {{ .BatchSize }}, {{ .Members }} in the current batch, {{ .ChangesLastHour }} of {{ .HourlyCap }} changes in the last hour
+    {{- end }}
+    {{- if .PendingPass }}
+    <br>&nbsp;&nbsp;Pacing: the leader has not completed a pass since the configs changed
+    {{- end }}
+    {{- end }}
+    {{- range .Unclaimed }}
+    <br>
+    <br>Exceptions for {{ .Control }} from {{ if eq .Source "file" }}the configs file{{ else }}Remote Config{{ end }}, which no policy uses
+    {{- range .Generations }}
+    <br>&nbsp;&nbsp;&nbsp;&nbsp;Generation {{ .Generation }}: {{ .Loaded }} of {{ .Shards }} shards loaded{{ if .Refused }}; {{ .Refused }}{{ end }}
+    {{- end }}
+    {{- end }}
+  {{- end }}
+  {{- end }}
+  </span>
+</div>

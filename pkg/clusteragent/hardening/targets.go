@@ -8,6 +8,7 @@
 package hardening
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"math"
@@ -47,6 +48,7 @@ func (c *Controller) markBatch(ctx context.Context, p *Policy, pc *pacing, exc *
 			return err
 		}
 		touched[d.UID] = true
+		c.metrics.marks.count(p, "")
 		pc.members[d.UID] = true
 		delete(pc.adopted, d.UID)
 		pc.inBatch = true
@@ -162,24 +164,26 @@ func (c *Controller) eligibleMarks(ctx context.Context, p *Policy, exc *Exceptio
 	combined := append(kept, added...)
 	marks[p.ID] = combined
 	if reason, err := c.dryRun(ctx, p, d, marks, added); reason != "" || err != nil {
-		c.refuse(p, d, targets, rejection{added, reason}, now)
+		c.refuse(p, d, targets, rejection{added, reason, rejectDryRun}, now)
 		return nil, err
 	}
 	return marks, nil
 }
 
-// rejection is why pre-flight or a dry run rejects containers of a
-// Deployment. An empty reason means there is nothing to harden, which is not
-// a rejection.
+// rejection is why pre-flight, a dry run or the watch rejects containers of a
+// Deployment, and the reason's category. An empty reason means there is
+// nothing to harden, which is not a rejection.
 type rejection struct {
 	containers []string
 	reason     string
+	category   string
 }
 
-// reject reports d rejected for p, about r's containers.
+// reject reports d rejected for p, about r's containers, and counts it when
+// the status changed: pre-flight rejects d again on every pass.
 func (c *Controller) reject(p *Policy, d *appsv1.Deployment, r rejection) {
-	if r.reason != "" {
-		c.reportContainers(p.ID, d, r.containers, "rejected", r.reason)
+	if r.reason != "" && c.reportContainers(p.ID, d, r.containers, "rejected", r.reason) {
+		c.metrics.rejections.count(p, r.category)
 	}
 }
 
@@ -206,6 +210,7 @@ func (c *Controller) targets(p *Policy, exc *ExceptionSet, d *appsv1.Deployment)
 	spec := &d.Spec.Template.Spec
 	exclusions := parseExclusions(d.Annotations[ExcludedAnnotation])
 	var targets, refusedOn, refused []string
+	var category string
 	for i := range spec.Containers {
 		ctr := &spec.Containers[i]
 		if exc.Exempts(d.Namespace, d.Name, ctr.Name, ctr.Image) ||
@@ -214,29 +219,31 @@ func (c *Controller) targets(p *Policy, exc *ExceptionSet, d *appsv1.Deployment)
 			SetsControl(p.Control, ctr.Name, spec) {
 			continue
 		}
-		if reason := containerRefusal(p.Control, ctr, spec); reason != "" {
+		if reason, cat := containerRefusal(p.Control, ctr, spec); reason != "" {
 			refusedOn = append(refusedOn, ctr.Name)
 			refused = append(refused, ctr.Name+": "+reason)
+			category = cmp.Or(category, cat)
 			continue
 		}
 		targets = append(targets, ctr.Name)
 	}
 	if len(targets) == 0 {
-		return nil, rejection{refusedOn, strings.Join(refused, "; ")}
+		return nil, rejection{refusedOn, strings.Join(refused, "; "), category}
 	}
 	if reason := deploymentSafety(d); reason != "" {
-		return nil, rejection{targets, reason}
+		return nil, rejection{targets, reason, rejectRolloutSafety}
 	}
 	return targets, rejection{}
 }
 
-// containerRefusal returns why pre-flight refuses to harden ctr with control, or "".
-func containerRefusal(control Control, ctr *corev1.Container, spec *corev1.PodSpec) string {
+// containerRefusal returns why pre-flight refuses to harden ctr with control,
+// and the reason's category, or "".
+func containerRefusal(control Control, ctr *corev1.Container, spec *corev1.PodSpec) (reason, category string) {
 	if ctr.ReadinessProbe == nil && ctr.StartupProbe == nil {
-		return "no readiness or startup probe, so pods that crash at start could replace every replica"
+		return "no readiness or startup probe, so pods that crash at start could replace every replica", rejectNoProbe
 	}
-	_, reason := Render(control, ctr.Name, spec)
-	return reason
+	_, reason = Render(control, ctr.Name, spec)
+	return reason, rejectManifest
 }
 
 // deploymentSafety reports why d's rollout cannot catch a control that breaks
@@ -391,6 +398,7 @@ func (c *Controller) withoutCarried(ctx context.Context, p *Policy, d *appsv1.De
 	}
 	list, err := c.client.CoreV1().Pods(d.Namespace).List(ctx, metav1.ListOptions{LabelSelector: selector(d)})
 	if err != nil {
+		c.metrics.countAPIError(opListPods, err)
 		return nil, err
 	}
 	pods := slices.DeleteFunc(list.Items, func(pod corev1.Pod) bool { return !active(&pod) || !ownedByReplicaSet(&pod, current) })
@@ -406,7 +414,7 @@ func (c *Controller) withoutCarried(ctx context.Context, p *Policy, d *appsv1.De
 // securityContexts, and persists neither. It returns the reason when one is refused.
 func (c *Controller) dryRun(ctx context.Context, p *Policy, d *appsv1.Deployment, marks Marks, containers []string) (string, error) {
 	if err := c.patchMarksWith(ctx, d, marks, nil, true); err != nil {
-		return refusal("dry run of the template change failed", err)
+		return c.dryRunRefusal("dry run of the template change failed", err)
 	}
 	patched := make([]any, 0, len(containers))
 	for _, ctr := range containers {
@@ -417,9 +425,17 @@ func (c *Controller) dryRun(ctx context.Context, p *Policy, d *appsv1.Deployment
 		"spec": map[string]any{"template": map[string]any{"spec": map[string]any{"containers": patched}}},
 	}, true)
 	if err != nil {
-		return refusal("dry run of the securityContext failed", err)
+		return c.dryRunRefusal("dry run of the securityContext failed", err)
 	}
 	return "", nil
+}
+
+// dryRunRefusal is refusal, and counts the dry run's error when it is not a
+// refusal: one rejects the Deployment, as the API server did its job.
+func (c *Controller) dryRunRefusal(what string, err error) (string, error) {
+	reason, err := refusal(what, err)
+	c.metrics.countAPIError(opDryRunDeployment, err)
+	return reason, err
 }
 
 // refusal returns err as a rejection reason when the API server or the
@@ -427,10 +443,16 @@ func (c *Controller) dryRun(ctx context.Context, p *Policy, d *appsv1.Deployment
 // Every other error says nothing about the Deployment, so it is returned for
 // reconcile to retry.
 func refusal(what string, err error) (string, error) {
-	if apierrors.IsInvalid(err) || apierrors.IsForbidden(err) || apierrors.IsBadRequest(err) {
+	if refuses(err) {
 		return fmt.Sprintf("%s: %v", what, err), nil
 	}
 	return "", err
+}
+
+// refuses reports whether err is the API server or the cluster's policy
+// refusing a patch: invalid, forbidden, or a bad request.
+func refuses(err error) bool {
+	return apierrors.IsInvalid(err) || apierrors.IsForbidden(err) || apierrors.IsBadRequest(err)
 }
 
 // rolloutInProgress reports whether d has not finished rolling out its

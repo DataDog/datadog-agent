@@ -257,9 +257,9 @@ func TestDeploymentFailurePrefersNewestCondition(t *testing.T) {
 			}
 			for _, conditions := range [][]appsv1.DeploymentCondition{{progress, available}, {available, progress}} {
 				d.Status.Conditions = conditions
-				reason, at := deploymentFailure(d)
-				assert.Contains(t, reason, tc.want)
-				assert.Equal(t, newer, at)
+				sign := deploymentFailure(d)
+				assert.Contains(t, sign.problem, tc.want)
+				assert.Equal(t, newer, sign.at)
 			}
 		})
 	}

@@ -13,6 +13,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	appsv1 "k8s.io/api/apps/v1"
@@ -71,6 +72,9 @@ func Start(ctx context.Context, configsFile, clusterID string, client, informerC
 	c := NewController(client, deployments.Lister(), pods.Lister(), store, leadership)
 	c.self = selfDeployment()
 	c.events = newStatusEvents(reporting)
+	c.metrics.countWatchErrors(deployments.Informer(), opWatchDeployments)
+	c.metrics.countWatchErrors(pods.Informer(), opWatchPods)
+	registerStatusPage(store, c)
 	go c.runReadiness(ctx)
 	synced := []cache.InformerSynced{deployments.Informer().HasSynced, pods.Informer().HasSynced}
 	go func() {
@@ -79,6 +83,7 @@ func Start(ctx context.Context, configsFile, clusterID string, client, informerC
 		if !cache.WaitForCacheSync(ctx.Done(), synced...) {
 			return
 		}
+		c.synced.Store(true)
 		c.Run(ctx)
 	}()
 	return store, nil
@@ -137,6 +142,11 @@ type Controller struct {
 	wasLeader       bool
 	leadershipEpoch uint64
 	events          *statusEvents
+	metrics         *metrics
+	// view is what the status page shows of the leader's last pass, and
+	// synced whether the informers synced, which the passes wait for.
+	view   leaderView
+	synced atomic.Bool
 }
 
 type rejectionKey struct {
@@ -190,6 +200,7 @@ func NewController(client kubernetes.Interface, deployments appslisters.Deployme
 		decided:     map[rejectionKey]decision{},
 		status:      map[statusKey]string{},
 		events:      newStatusEvents(Reporting{}),
+		metrics:     defaultMetrics,
 	}
 }
 
@@ -220,6 +231,7 @@ func (c *Controller) reconcile(ctx context.Context) {
 	}
 	c.wasLeader, c.leadershipEpoch = leader, epoch
 	if !leader {
+		c.publish(nil)
 		return
 	}
 	now := c.now()
@@ -241,14 +253,17 @@ func (c *Controller) reconcile(ctx context.Context) {
 		}
 	}
 	for _, p := range policies {
+		start := time.Now()
 		if err := c.reconcilePolicy(ctx, p, deployments, touched, now); err != nil {
 			log.Warnf("hardening policy %s: will retry: %v", p.ID, err)
 		}
+		c.metrics.passDuration.Observe(time.Since(start).Seconds(), p.ID, string(p.Control))
 		if ctx.Err() != nil {
 			return
 		}
 	}
 	c.heartbeat(deployments, now)
+	c.publish(c.leaderStatuses())
 }
 
 func (c *Controller) reconcilePolicy(ctx context.Context, p *Policy, deployments []*appsv1.Deployment, touched map[types.UID]bool, now time.Time) error {
@@ -272,23 +287,24 @@ func (c *Controller) reconcilePolicy(ctx context.Context, p *Policy, deployments
 		return err
 	}
 	c.settle(p, pc, deployments)
-	if err := c.reconcileCandidates(ctx, p, pc, exc, &sum, deployments, candidates, touched, now); err != nil {
+	reason, err := c.reconcileCandidates(ctx, p, pc, exc, &sum, deployments, candidates, touched, now)
+	if err != nil {
 		return err
 	}
-	c.setProgress(p, exc, deployments, pc, sum.requeued)
+	c.setProgress(p, exc, deployments, pc, sum.requeued, reason)
 	return nil
 }
 
-func (c *Controller) reconcileCandidates(ctx context.Context, p *Policy, pc *pacing, exc *ExceptionSet, sum *passSummary, deployments, candidates []*appsv1.Deployment, touched map[types.UID]bool, now time.Time) error {
+func (c *Controller) reconcileCandidates(ctx context.Context, p *Policy, pc *pacing, exc *ExceptionSet, sum *passSummary, deployments, candidates []*appsv1.Deployment, touched map[types.UID]bool, now time.Time) (string, error) {
 	reason := c.markWait(p, pc, exc, sum, deployments, candidates, now)
 	if reason == "" {
-		return c.markBatch(ctx, p, pc, exc, candidates, touched, now)
+		return reason, c.markBatch(ctx, p, pc, exc, candidates, touched, now)
 	}
 	log.Debugf("hardening policy %s: not marking: %s", p.ID, reason)
 	if _, paused := c.events.pauses[p.ID]; paused && preflightable(p, exc) {
-		return c.checkPausedCandidates(ctx, p, pc, exc, candidates, touched, now)
+		return reason, c.checkPausedCandidates(ctx, p, pc, exc, candidates, touched, now)
 	}
-	return nil
+	return reason, nil
 }
 
 // watchAll watches the Deployments p marks, and returns the candidates among
@@ -362,8 +378,20 @@ func (c *Controller) optOut(ctx context.Context, d *appsv1.Deployment, touched m
 	touched[d.UID] = true
 	for _, id := range removed {
 		c.report(id, d, "removed", "the Deployment was opted out")
+		c.countOptOut(id)
 	}
 	return nil
+}
+
+// countOptOut counts the removal of policy id's mark from a Deployment opted
+// out. A mark of a policy the leader does not hold counts under one tag, so
+// that marks people write cannot grow the metric.
+func (c *Controller) countOptOut(id string) {
+	ref := c.refFor(id)
+	if ref.Control == "" {
+		ref.PolicyID = unknownPolicy
+	}
+	c.metrics.unmarks.inc([3]string{ref.PolicyID, string(ref.Control), unmarkOptOut})
 }
 
 func key(d *appsv1.Deployment) string {

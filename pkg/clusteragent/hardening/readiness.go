@@ -99,6 +99,7 @@ func (c *Controller) permissions(ctx context.Context) []permission {
 		res, err := c.client.AuthorizationV1().SelfSubjectAccessReviews().Create(ctx, review, metav1.CreateOptions{})
 		switch {
 		case err != nil:
+			c.metrics.countAPIError(opAccessReview, err)
 			p.Error = err.Error()
 		case !res.Status.Allowed && res.Status.EvaluationError != "":
 			// The authorizer could not decide, which is not a denial.

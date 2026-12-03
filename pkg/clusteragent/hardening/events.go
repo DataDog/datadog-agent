@@ -98,16 +98,30 @@ type readinessEvent struct {
 // progress is what the leader's last complete pass over a policy found.
 type progress struct {
 	completedAt time.Time
+	configs     uint64
 	left        int
 	generation  int64
 	refused     string
+	// notMarking is why the pass marked no new Deployment, or "".
+	notMarking string
+	// pacing is the policy's pause and pacing at the end of the pass.
+	pacing pacingProgress
+}
+
+// pacingProgress is a policy's pause and pacing at the end of a pass.
+type pacingProgress struct {
+	paused                          bool
+	pauseReason                     string
+	batch, members, changesLastHour int
 }
 
 // statusEvents sends the leader's status events, and holds what it sends again every hour.
 type statusEvents struct {
 	Reporting
-	// policies is the snapshot of the policies the current pass reconciles.
+	// policies is the snapshot of the policies the current pass reconciles,
+	// and configs the Store update it comes from.
 	policies []*Policy
+	configs  uint64
 	// deployments holds the last event of each Deployment status.
 	deployments map[statusKey]*deploymentEvent
 	// history holds the older Exclusions of a restored status, sent with it.
@@ -193,21 +207,22 @@ func (e *statusEvents) hold(k statusKey, status *deploymentEvent, history []*dep
 
 // update gives k's unchanged live status the policy and containers the pass
 // sees, and sends it at once when its containers changed.
-func (e *statusEvents) update(k statusKey, ref policyRef, containers []string, now time.Time) {
+func (e *statusEvents) update(k statusKey, ref policyRef, containers []string, now time.Time) bool {
 	status, ok := e.deployments[k]
 	if !ok || status.restored {
-		return
+		return false
 	}
 	status.policyRef = ref
 	if containers == nil {
 		containers = []string{}
 	}
 	if slices.Equal(status.Containers, containers) {
-		return
+		return false
 	}
 	status.Containers = containers
 	e.fresh[k] = true
 	e.sendKey(k, now)
+	return true
 }
 
 // refresh points k's held events at ref, the policy as the pass reads it.

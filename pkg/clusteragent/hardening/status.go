@@ -29,18 +29,18 @@ func (c *Controller) report(policy string, d *appsv1.Deployment, status, reason 
 	c.reportContainers(policy, d, ParseMarks(d.Spec.Template.Annotations[PoliciesAnnotation])[policy], status, reason)
 }
 
-// reportContainers is report, about containers.
-func (c *Controller) reportContainers(policy string, d *appsv1.Deployment, containers []string, status, reason string) {
+// reportContainers is report, about containers. It reports whether the status changed.
+func (c *Controller) reportContainers(policy string, d *appsv1.Deployment, containers []string, status, reason string) bool {
 	k := statusKey{policy, key(d)}
 	if e, ok := c.events.deployments[k]; ok && e.DeploymentUID != d.UID {
 		c.forget(k)
 	}
 	ref, now := c.refFor(policy), c.now()
 	if !c.record(k, status, reason) {
-		c.events.update(k, ref, containers, now)
-		return
+		return c.events.update(k, ref, containers, now)
 	}
 	c.events.put(k, c.newDeploymentEvent(ref, d, containers, status, reason, now), now)
+	return true
 }
 
 // setPaused reports the cluster paused for p, or resumed once reason is empty.
@@ -54,7 +54,11 @@ func (c *Controller) setPaused(p *Policy, reason string) {
 		}
 		return
 	}
+	_, wasPaused := c.events.pauses[p.ID]
 	if c.record(k, "paused", reason) {
+		if !wasPaused {
+			c.metrics.pauses.count(p, "")
+		}
 		c.events.setPause(p.ID, reason)
 	}
 }

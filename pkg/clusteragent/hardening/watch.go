@@ -37,13 +37,13 @@ func (c *Controller) watch(ctx context.Context, p *Policy, pc *pacing, exc *Exce
 	if stopped := covered(containers, d, func(ctr *corev1.Container) bool {
 		return exc != nil && exc.Stops(c.store.ClusterID(), d.Namespace, d.Name, ctr.Name, ctr.Image)
 	}); len(stopped) > 0 {
-		return false, c.exempt(ctx, p, nil, d, containers, stopped, touched, "an emergency stop", now)
+		return false, c.exempt(ctx, p, nil, d, containers, stopped, touched, byEmergencyStop, now)
 	}
 	// Before failures: exempting a degraded Deployment is how a team clears its pause.
 	if exempt := covered(containers, d, func(ctr *corev1.Container) bool {
 		return exc != nil && exc.Exempts(d.Namespace, d.Name, ctr.Name, ctr.Image)
 	}); len(exempt) > 0 && pc.hourlyLeft(p, now) > 0 {
-		return false, c.exempt(ctx, p, pc, d, containers, exempt, touched, "an exception", now)
+		return false, c.exempt(ctx, p, pc, d, containers, exempt, touched, byException, now)
 	}
 	history, err := c.replicaSets(ctx, d)
 	if err != nil {
@@ -66,14 +66,14 @@ func (c *Controller) watch(ctx context.Context, p *Policy, pc *pacing, exc *Exce
 		})
 	}
 	if len(failureTargets) > 0 {
-		if problem, at := failure(d, p, failureTargets, pods, now); problem != "" {
+		if sign := failure(d, p, failureTargets, pods, now); sign.problem != "" {
 			if previous != nil {
 				pc.onRevert(p, d)
 				sum.reverts++
-				return true, c.revert(ctx, p, d, containers, failureTargets, problem, touched, now)
+				return true, c.revert(ctx, p, d, containers, failureTargets, sign, touched, now)
 			}
 			delete(pc.members, d.UID)
-			c.reportDegraded(p, d, problem, at, sum)
+			c.reportDegraded(p, d, sign.problem, sign.at, sum)
 			return true, nil
 		}
 	}
@@ -127,7 +127,7 @@ func (c *Controller) onUnhardened(ctx context.Context, p *Policy, pc *pacing, d 
 	}
 	if cov.refused != "" {
 		delete(pc.members, d.UID)
-		c.reportContainers(p.ID, d, cov.refusedOn, "rejected", fmt.Sprintf("the control does not run on %v: %s", cov.refusedOn, cov.refused))
+		c.reject(p, d, rejection{cov.refusedOn, fmt.Sprintf("the control does not run on %v: %s", cov.refusedOn, cov.refused), cov.category})
 	} else if cov.missed != "" {
 		delete(pc.members, d.UID)
 		c.withdrawApplied(p, d)
@@ -217,6 +217,7 @@ func (c *Controller) requeue(ctx context.Context, p *Policy, pc *pacing, d *apps
 	}
 	touched[d.UID] = true
 	sum.requeued[d.UID] = true
+	c.metrics.requeues.count(p, "")
 	pc.onMiss(p, d, why, now)
 	k := statusKey{p.ID, key(d)}
 	if e := c.events.deployments[k]; e == nil || e.Reason != webhookMissedReason {
@@ -240,6 +241,9 @@ type podCoverage struct {
 	missed, missedByRollout, refused string
 	// refusedOn are the containers refused lists, in the template's order.
 	refusedOn []string
+	// category is the rejection category of refused: the webhook's refusal
+	// when there is one.
+	category string
 }
 
 // coverage classifies the webhook's result for p on each of pods, of those
@@ -274,6 +278,12 @@ func coverage(d *appsv1.Deployment, p *Policy, containers []string, current *app
 	}
 	cov.refused = strings.Join(slices.DeleteFunc([]string{refusal, rewrite}, func(s string) bool { return s == "" }), "; ")
 	cov.refusedOn = slices.DeleteFunc(slices.Clone(containers), func(ctr string) bool { return !refused[ctr] })
+	switch {
+	case refusal != "":
+		cov.category = rejectWebhook
+	case rewrite != "":
+		cov.category = rejectRewritten
+	}
 	return cov
 }
 
@@ -302,10 +312,21 @@ func covered(containers []string, d *appsv1.Deployment, match func(*corev1.Conta
 	})
 }
 
+// exemption is what removes containers from a policy's mark: how statuses
+// name it, and its unmarks tag.
+type exemption struct {
+	by, tag string
+}
+
+var (
+	byEmergencyStop = exemption{"an emergency stop", unmarkEmergencyStop}
+	byException     = exemption{"an exception", unmarkException}
+)
+
 // exempt removes containers from p's mark on d, leaving an empty entry when
 // none is left, so the removal is told apart from someone else's. The change
 // counts toward pc's hourly cap, unless pc is nil.
-func (c *Controller) exempt(ctx context.Context, p *Policy, pc *pacing, d *appsv1.Deployment, containers, removed []string, touched map[types.UID]bool, by string, now time.Time) error {
+func (c *Controller) exempt(ctx context.Context, p *Policy, pc *pacing, d *appsv1.Deployment, containers, removed []string, touched map[types.UID]bool, by exemption, now time.Time) error {
 	marks := ParseMarks(d.Spec.Template.Annotations[PoliciesAnnotation])
 	marks[p.ID] = slices.DeleteFunc(slices.Clone(containers), func(ctr string) bool { return slices.Contains(removed, ctr) })
 	var err error
@@ -318,8 +339,17 @@ func (c *Controller) exempt(ctx context.Context, p *Policy, pc *pacing, d *appsv
 		return err
 	}
 	touched[d.UID] = true
-	c.reportContainers(p.ID, d, removed, "exempted", fmt.Sprintf("%s covers %v", by, removed))
+	c.metrics.unmarks.count(p, by.tag)
+	c.reportContainers(p.ID, d, removed, "exempted", fmt.Sprintf("%s covers %v", by.by, removed))
 	return nil
+}
+
+// failureSign is a sign that the pods a policy hardens on a Deployment fail:
+// what it is, when it happened, and the revert trigger it counts as.
+type failureSign struct {
+	problem string
+	at      time.Time
+	trigger string
 }
 
 func (c *Controller) reportDegraded(p *Policy, d *appsv1.Deployment, problem string, at time.Time, sum *passSummary) {
@@ -331,7 +361,7 @@ func (c *Controller) reportDegraded(p *Policy, d *appsv1.Deployment, problem str
 
 // revert removes p's newly added marks from d, restoring any previously
 // marked containers, and excludes the reverted containers from p in this cluster.
-func (c *Controller) revert(ctx context.Context, p *Policy, d *appsv1.Deployment, containers, added []string, problem string, touched map[types.UID]bool, now time.Time) error {
+func (c *Controller) revert(ctx context.Context, p *Policy, d *appsv1.Deployment, containers, added []string, sign failureSign, touched map[types.UID]bool, now time.Time) error {
 	marks := ParseMarks(d.Spec.Template.Annotations[PoliciesAnnotation])
 	kept := slices.DeleteFunc(slices.Clone(containers), func(ctr string) bool {
 		return slices.Contains(added, ctr)
@@ -344,10 +374,12 @@ func (c *Controller) revert(ctx context.Context, p *Policy, d *appsv1.Deployment
 	exclusions := append(parseExclusions(d.Annotations[ExcludedAnnotation]),
 		Exclusion{Policy: p.ID, Containers: added, Reason: ReasonRolledBack, At: now})
 	if err := c.patchMarks(ctx, d, marks, exclusions); err != nil {
+		c.metrics.revertFailures.count(p, "")
 		return err
 	}
 	touched[d.UID] = true
-	c.report(p.ID, d, "rolled_back", problem)
+	c.metrics.reverts.count(p, sign.trigger)
+	c.report(p.ID, d, "rolled_back", sign.problem)
 	return nil
 }
 
@@ -367,6 +399,7 @@ func (c *Controller) unmarkInactive(ctx context.Context, p *Policy, pc *pacing, 
 			return err
 		}
 		touched[d.UID] = true
+		c.metrics.unmarks.count(p, unmarkInactive)
 		c.clearStatus(p.ID, d)
 	}
 	return nil
@@ -426,11 +459,11 @@ func leaderRolloutBase(history []appsv1.ReplicaSet, d *appsv1.Deployment, curren
 	return &history[cur-1].Spec.Template
 }
 
-// failure returns the latest sign that the pods p hardens on d fail, and when
-// it happened, or "". The latest, since a Deployment condition keeps the time
-// it was first set while its pods may still be failing.
-func failure(d *appsv1.Deployment, p *Policy, containers []string, pods []*corev1.Pod, now time.Time) (string, time.Time) {
-	problem, at := deploymentFailure(d)
+// failure returns the latest sign that the pods p hardens on d fail, or none.
+// The latest, since a Deployment condition keeps the time it was first set
+// while its pods may still be failing.
+func failure(d *appsv1.Deployment, p *Policy, containers []string, pods []*corev1.Pod, now time.Time) failureSign {
+	sign := deploymentFailure(d)
 	for _, pod := range pods {
 		results := appliedResults(pod)
 		for _, s := range pod.Status.ContainerStatuses {
@@ -439,52 +472,50 @@ func failure(d *appsv1.Deployment, p *Policy, containers []string, pods []*corev
 			if !slices.Contains(containers, s.Name) || results[AppliedKey(p.ID, s.Name)] != AppliedOK || !SetsControl(p.Control, s.Name, &pod.Spec) {
 				continue
 			}
-			if why, when := containerFailure(p.Control, pod, &s, now); why != "" && (problem == "" || when.After(at)) {
-				problem, at = why, when
+			if f := containerFailure(p.Control, pod, &s, now); f.problem != "" && (sign.problem == "" || f.at.After(sign.at)) {
+				sign = f
 			}
 		}
 	}
-	return problem, at
+	return sign
 }
 
 // deploymentFailure returns how d's conditions report its rollout failing,
-// and since when, or "".
-func deploymentFailure(d *appsv1.Deployment) (string, time.Time) {
+// and since when, or none.
+func deploymentFailure(d *appsv1.Deployment) failureSign {
 	if d.Status.ObservedGeneration < d.Generation {
-		return "", time.Time{}
+		return failureSign{}
 	}
-	var problem string
-	var at time.Time
+	var sign failureSign
 	for _, cond := range d.Status.Conditions {
-		var reason string
-		var when time.Time
+		var failure failureSign
 		switch {
 		case cond.Type == appsv1.DeploymentProgressing && cond.Reason == "ProgressDeadlineExceeded":
-			reason, when = "the rollout stalled (ProgressDeadlineExceeded)", cond.LastUpdateTime.Time
+			failure = failureSign{"the rollout stalled (ProgressDeadlineExceeded)", cond.LastUpdateTime.Time, triggerProgressDeadline}
 		case cond.Type == appsv1.DeploymentAvailable && cond.Status == corev1.ConditionFalse && hadAvailability(d):
-			reason, when = "the Deployment lost availability (Available=False)", cond.LastTransitionTime.Time
+			failure = failureSign{"the Deployment lost availability (Available=False)", cond.LastTransitionTime.Time, triggerUnavailable}
 		default:
 			continue
 		}
-		if problem == "" || when.After(at) {
-			problem, at = reason, when
+		if sign.problem == "" || failure.at.After(sign.at) {
+			sign = failure
 		}
 	}
-	return problem, at
+	return sign
 }
 
-// containerFailure returns how a hardened container fails, and when, or "".
+// containerFailure returns how a hardened container fails, and when, or none.
 // An OOM kill says nothing about the control. A container the kubelet refuses
 // to create never restarts, so only its waiting state shows it, and the
 // kubelet keeps refusing it until it is replaced: it fails now.
-func containerFailure(control Control, pod *corev1.Pod, s *corev1.ContainerStatus, now time.Time) (string, time.Time) {
+func containerFailure(control Control, pod *corev1.Pod, s *corev1.ContainerStatus, now time.Time) failureSign {
 	if w := s.State.Waiting; w != nil && refusedAsRoot(control, w) {
-		return fmt.Sprintf("container %s of pod %s cannot start (%s: %s)", s.Name, pod.Name, w.Reason, w.Message), now
+		return failureSign{fmt.Sprintf("container %s of pod %s cannot start (%s: %s)", s.Name, pod.Name, w.Reason, w.Message), now, triggerNonRootRefused}
 	}
 	if t := s.LastTerminationState.Terminated; s.RestartCount > 0 && t != nil && t.Reason != "OOMKilled" {
-		return fmt.Sprintf("container %s of pod %s restarted (%s, exit code %d)", s.Name, pod.Name, t.Reason, t.ExitCode), t.FinishedAt.Time
+		return failureSign{fmt.Sprintf("container %s of pod %s restarted (%s, exit code %d)", s.Name, pod.Name, t.Reason, t.ExitCode), t.FinishedAt.Time, triggerRestart}
 	}
-	return "", time.Time{}
+	return failureSign{}
 }
 
 // kubeletNonRootRefusal matches the start of the Linux kubelet's message when
@@ -536,6 +567,7 @@ func (c *Controller) podsOf(d *appsv1.Deployment, current *appsv1.ReplicaSet) []
 func (c *Controller) livePods(ctx context.Context, d *appsv1.Deployment) ([]*corev1.Pod, error) {
 	list, err := c.client.CoreV1().Pods(d.Namespace).List(ctx, metav1.ListOptions{LabelSelector: selector(d)})
 	if err != nil {
+		c.metrics.countAPIError(opListPods, err)
 		return nil, err
 	}
 	var pods []*corev1.Pod
@@ -565,6 +597,7 @@ func byName(pods []*corev1.Pod) []*corev1.Pod {
 func (c *Controller) replicaSets(ctx context.Context, d *appsv1.Deployment) ([]appsv1.ReplicaSet, error) {
 	list, err := c.client.AppsV1().ReplicaSets(d.Namespace).List(ctx, metav1.ListOptions{LabelSelector: selector(d)})
 	if err != nil {
+		c.metrics.countAPIError(opListReplicaSets, err)
 		return nil, err
 	}
 	history := slices.DeleteFunc(list.Items, func(rs appsv1.ReplicaSet) bool {
