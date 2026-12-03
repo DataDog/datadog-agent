@@ -85,6 +85,11 @@ type passSummary struct {
 	requeued map[types.UID]bool
 }
 
+// removalChecksPerPass bounds the ReplicaSet histories that a pass over a
+// policy reads to find removed marks, failed reads included, as a rollback
+// leaves nothing else to tell them by.
+const removalChecksPerPass = 20
+
 // pacingFor returns p's pacing, with the changes other leaders recorded on
 // deployments adopted. A new leader starts from the first batch, and so does
 // the team adding the cluster again.

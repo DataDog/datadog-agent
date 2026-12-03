@@ -10,6 +10,7 @@ package hardening
 import (
 	"context"
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"time"
@@ -120,7 +121,13 @@ type Controller struct {
 	// those whose pods carried the control from another admission controller.
 	rejected map[rejectionKey]dryRunRefusal
 	carried  map[rejectionKey]checkedTargets
-	status   map[statusKey]string
+	// noRemoval holds the generation at which the ReplicaSet history of a
+	// Deployment with no entry for a policy showed no removal to record, and
+	// removalFrom, per policy, the last Deployment whose history a pass read.
+	noRemoval          map[rejectionKey]int64
+	removalFrom        map[string]string
+	removalReplicaSets map[types.UID]*appsv1.ReplicaSet
+	status             map[statusKey]string
 	// decided maps a marked Deployment to how the watch rejected it for a
 	// policy, or left it to its next rollout, so that it reads the API server
 	// about it again only once that no longer holds.
@@ -178,6 +185,8 @@ func NewController(client kubernetes.Interface, deployments appslisters.Deployme
 		pacing:      map[string]*pacing{},
 		rejected:    map[rejectionKey]dryRunRefusal{},
 		carried:     map[rejectionKey]checkedTargets{},
+		noRemoval:   map[rejectionKey]int64{},
+		removalFrom: map[string]string{},
 		decided:     map[rejectionKey]decision{},
 		status:      map[statusKey]string{},
 		events:      newStatusEvents(Reporting{}),
@@ -224,6 +233,8 @@ func (c *Controller) reconcile(ctx context.Context) {
 	slices.SortFunc(deployments, func(a, b *appsv1.Deployment) int { return strings.Compare(key(a), key(b)) })
 	// A Deployment changes at most once per pass: the listed copies are stale after a patch.
 	touched := map[types.UID]bool{}
+	c.removalReplicaSets = map[types.UID]*appsv1.ReplicaSet{}
+	defer func() { c.removalReplicaSets = nil }()
 	for _, d := range deployments {
 		if err := c.optOut(ctx, d, touched, now); err != nil {
 			log.Warnf("hardening: %s: will retry: %v", key(d), err)
@@ -255,29 +266,10 @@ func (c *Controller) reconcilePolicy(ctx context.Context, p *Policy, deployments
 		c.firstSeen[p.ID] = now
 	}
 	exc, _ := c.store.Exceptions(p.Control, p.MinExceptionsGeneration)
-	var candidates []*appsv1.Deployment
 	sum := passSummary{requeued: map[types.UID]bool{}}
-	for _, d := range deployments {
-		if optedOut(d) {
-			continue
-		}
-		containers := ParseMarks(d.Spec.Template.Annotations[PoliciesAnnotation])[p.ID]
-		if len(containers) == 0 {
-			if c.markable(p, exc, d) {
-				candidates = append(candidates, d)
-			}
-			continue
-		}
-		if touched[d.UID] {
-			continue
-		}
-		failing, err := c.watch(ctx, p, pc, exc, d, containers, touched, &sum, now)
-		if err != nil {
-			return err
-		}
-		if preflightable(p, exc) && !touched[d.UID] && !failing && c.markable(p, exc, d) {
-			candidates = append(candidates, d)
-		}
+	candidates, err := c.watchAll(ctx, p, pc, exc, deployments, touched, &sum, now)
+	if err != nil {
+		return err
 	}
 	c.settle(p, pc, deployments)
 	if err := c.reconcileCandidates(ctx, p, pc, exc, &sum, deployments, candidates, touched, now); err != nil {
@@ -297,6 +289,51 @@ func (c *Controller) reconcileCandidates(ctx context.Context, p *Policy, pc *pac
 		return c.checkPausedCandidates(ctx, p, pc, exc, candidates, touched, now)
 	}
 	return nil
+}
+
+// watchAll watches the Deployments p marks, and returns the candidates among
+// the others. An error about one Deployment holds marking back for the pass,
+// but not the watch of the others.
+func (c *Controller) watchAll(ctx context.Context, p *Policy, pc *pacing, exc *ExceptionSet, deployments []*appsv1.Deployment, touched map[types.UID]bool, sum *passSummary, now time.Time) ([]*appsv1.Deployment, error) {
+	var candidates []*appsv1.Deployment
+	var errs []error
+	checks := c.removalChecks(p, deployments)
+	for _, d := range deployments {
+		if optedOut(d) {
+			continue
+		}
+		containers := ParseMarks(d.Spec.Template.Annotations[PoliciesAnnotation])[p.ID]
+		switch {
+		case len(containers) == 0:
+			if c.unmarked(ctx, p, exc, d, touched, checks, now) {
+				candidates = append(candidates, d)
+			}
+		case !touched[d.UID]:
+			failing, err := c.watch(ctx, p, pc, exc, d, containers, touched, sum, now)
+			if err != nil {
+				errs = append(errs, fmt.Errorf("%s: %w", key(d), err))
+				continue
+			}
+			if preflightable(p, exc) && !touched[d.UID] && !failing && c.markable(p, exc, d) {
+				candidates = append(candidates, d)
+			}
+		}
+	}
+	return candidates, errors.Join(errs...)
+}
+
+// unmarked records a removal of p's mark from d, which p does not mark, or
+// reports whether d is a candidate. A removal it cannot record waits for a
+// later pass, with d, without holding back the other Deployments.
+func (c *Controller) unmarked(ctx context.Context, p *Policy, exc *ExceptionSet, d *appsv1.Deployment, touched, checks map[types.UID]bool, now time.Time) bool {
+	recorded, err := c.watchRemoval(ctx, p, d, touched, checks, now)
+	if err != nil {
+		log.Warnf("hardening policy %s on %s: will look for a removed mark again: %v", p.ID, key(d), err)
+		return false
+	}
+	// One that another policy changed during the pass is still left to
+	// harden: tryMark leaves it to a later pass.
+	return !recorded && c.markable(p, exc, d)
 }
 
 // optedOut reports whether a person set the opt-out annotation on d.

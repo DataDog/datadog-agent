@@ -55,6 +55,7 @@ dd_agent_go_test(
         "controller_test.go",
         "pacing_test.go",
         "policy_test.go",
+        "removal_test.go",
         "render_test.go",
         "status_test.go",
         "targets_test.go",
