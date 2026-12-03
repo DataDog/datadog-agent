@@ -384,12 +384,15 @@ func applyProcessingRules(msg *message.Message, processingRules []*config.Proces
 					switch rule.Type {
 					case config.ExcludeAtMatch:
 						// Keep the message on evaluation errors; subsequent rules still apply.
-						if err == nil && result {
+						if err != nil {
+							recordOTTLFailure(msg, rule, err, ottlOutcomeSkipped)
+						} else if result {
 							msg.RecordProcessingRule(rule.Type, rule.Name)
 							return false, nil
 						}
 					case config.IncludeAtMatch:
 						if err != nil {
+							recordOTTLFailure(msg, rule, err, ottlOutcomeSkipped)
 							continue
 						}
 						if !result {
@@ -399,7 +402,7 @@ func applyProcessingRules(msg *message.Message, processingRules []*config.Proces
 					case config.MaskSequences:
 						if err != nil {
 							// Masking is fail-closed: never forward a message that failed to mask.
-							msg.RecordProcessingRule(rule.Type, rule.Name)
+							recordOTTLFailure(msg, rule, err, ottlOutcomeDropped)
 							return false, nil
 						}
 						if result {

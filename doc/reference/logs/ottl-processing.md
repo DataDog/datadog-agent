@@ -156,7 +156,8 @@ directly read number outside the double range, invalid parent types or array ind
 unsupported computed assignment types. Missing or non-string targets for
 `replace_pattern` and `replace_match` are no-ops. A false `where`
 condition leaves the message unchanged. Body-only statements can mask plain text
-without parsing it as JSON.
+without parsing it as JSON. Verbose Agent status and the Agent log report each
+drop; see [Global rules and non-JSON logs](#global-rules-and-non-json-logs).
 
 One exception to a false `where` leaving the message unchanged: a statement that
 targets a JSON field normalizes duplicate object keys to their last value
@@ -223,6 +224,37 @@ drops a message stops processing. Keep these interactions in mind:
   be evaluated, such as plain text, is kept, because filter errors pass the
   message through. Use a regex `include_at_match` when non-JSON input must be
   dropped.
+
+### Global rules and non-JSON logs
+
+A global rule runs on every source, including sources that don't write JSON. A
+rule that reads `attributes` can't run on a log that isn't a JSON object, such
+as `failed login bob`, a line truncated at the size limit, or a bare array. An
+OTTL filter skips that log, and an OTTL mask drops it. To keep a global mask from
+dropping plain text:
+
+- **Put JSON-field rules on the sources that emit JSON**, in their
+  `log_processing_rules`, instead of in `logs_config.processing_rules`.
+- **Use `body` in global rules.** `replace_pattern(body, "password=[^ ]+", "password=***")`
+  works on any text.
+- **Or guard the rule with `where HasPrefix(body, "{")`**, which reads the text
+  without parsing it. A line that starts with `{` but isn't valid JSON still
+  fails. A guard such as `where IsMap(attributes["credentials"])` does not help,
+  because reading `attributes` is what fails.
+
+Verbose Agent status (`agent status -v`) lists these failures under the source's
+Processing Rules, apart from the rules that were applied; plain `agent status`
+doesn't show per-source rules:
+
+```text
+Rule [mask_sequences:redact_password] could not run on 45 log(s): not JSON (dropped)
+```
+
+The reason is `not JSON`, or `evaluation error` for any other error, such as an
+array index past the end. The outcome is `dropped` for masks and `skipped` for
+filters. When a mask drops a log, the Agent log also warns, once for each rule,
+then at most every 10 minutes; a filter that can't run is only counted. Neither
+includes log content.
 
 ### Validation and compilation
 

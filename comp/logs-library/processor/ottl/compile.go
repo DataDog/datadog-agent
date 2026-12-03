@@ -11,15 +11,30 @@ package ottl
 import (
 	"context"
 	"fmt"
+	"time"
 
 	"github.com/DataDog/datadog-agent/comp/logs/agent/config"
 	pkgconfigmodel "github.com/DataDog/datadog-agent/pkg/config/model"
 	"github.com/DataDog/datadog-agent/pkg/logs/sources"
+	"github.com/DataDog/datadog-agent/pkg/util/log"
 )
+
+// dropWarningInterval spaces out the Agent-log warning about a mask that drops
+// logs: the first drop is reported, then at most one per interval.
+const dropWarningInterval = 10 * time.Minute
 
 type compiledRule struct {
 	condition *OTTLCondition
 	statement *OTTLStatement
+	// dropWarning rate-limits the Agent-log warning when this mask drops a log.
+	// It belongs to the compiled rule, so a global rule warns as one rule across
+	// every source, and a source's rules go away with the source.
+	dropWarning *log.Limit
+}
+
+// ShouldWarnDrop reports whether a log this mask dropped is due in the Agent log.
+func (r *compiledRule) ShouldWarnDrop() bool {
+	return r.dropWarning != nil && r.dropWarning.ShouldLog()
 }
 
 func (*compiledRule) NewContext(content []byte) config.OTTLContext {
@@ -66,7 +81,7 @@ func compileOTTLRules(rules []*config.ProcessingRule) error {
 			if err != nil {
 				return fmt.Errorf("invalid OTTL masking statement for processing rule %q: %w", rule.Name, err)
 			}
-			rule.OTTLProgram = &compiledRule{statement: statement}
+			rule.OTTLProgram = &compiledRule{statement: statement, dropWarning: log.NewLogLimit(1, dropWarningInterval)}
 		default:
 			return fmt.Errorf("ottl is not supported for processing rule type %s: %s", rule.Type, rule.Name)
 		}
