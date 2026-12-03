@@ -23,7 +23,9 @@ filegroup(
         "cudarate.c",
         "cudasample.c",
         "pytorch_batched_kernels.ndjson",
-        ":cudasample",
-    ],
+    ] + select({
+        "@platforms//os:linux": [":cudasample"],
+        "//conditions:default": [],
+    }),
     visibility = ["//pkg/gpu/probe:__pkg__"],
 )
