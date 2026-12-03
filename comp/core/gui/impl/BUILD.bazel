@@ -108,8 +108,11 @@ dd_agent_go_test(
     deps = [
         "//comp/api/api/apiimpl/observability",
         "//comp/core/config",
+        "//comp/core/ipc/def",
+        "//comp/core/sysprobeconfig/def",
         "//comp/core/telemetry/def",
         "//comp/core/telemetry/mock",
+        "//comp/def",
         "//pkg/config/mock",
         "//pkg/util/fxutil",
         "@com_github_stretchr_testify//assert",

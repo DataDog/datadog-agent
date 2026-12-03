@@ -14,45 +14,52 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/DataDog/datadog-agent/comp/api/api/apiimpl/observability"
+	"github.com/DataDog/datadog-agent/comp/core/config"
+	ipc "github.com/DataDog/datadog-agent/comp/core/ipc/def"
+	sysprobeconfig "github.com/DataDog/datadog-agent/comp/core/sysprobeconfig/def"
 	telemetry "github.com/DataDog/datadog-agent/comp/core/telemetry/def"
 	mocktelemetry "github.com/DataDog/datadog-agent/comp/core/telemetry/mock"
+	compdef "github.com/DataDog/datadog-agent/comp/def"
 	"github.com/DataDog/datadog-agent/pkg/util/fxutil"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
+type guiTestIPC struct{ ipc.Component }
+
+func (guiTestIPC) GetAuthToken() string { return "test-ipc-token" }
+
+type guiTestSysprobeConfig struct{ sysprobeconfig.Component }
+
+func (guiTestSysprobeConfig) GetString(string) string { return "" }
+func (guiTestSysprobeConfig) GetBool(string) bool     { return false }
+
 func Test_guiHTTPFlow(t *testing.T) {
-	g := &gui{
-		auth:         newAuthenticator("test-auth-token", time.Hour),
-		intentTokens: map[string]time.Time{},
-		address:      "localhost:5002",
-	}
+	tokenFile := filepath.Join(t.TempDir(), "auth_token")
+	require.NoError(t, os.WriteFile(tokenFile, []byte(strings.Repeat("a", 64)), 0600))
 
 	registry := fxutil.Test[telemetry.Mock](t, mocktelemetry.Module())
-	recorder := observability.NewTelemetryMiddlewareFactory(registry, func(*http.Request) string { return "token" })
-	publicRouter := http.NewServeMux()
-	publicRouter.Handle("GET /{$}", observability.WithRouteTemplate("/", http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		w.WriteHeader(http.StatusOK)
-	})))
-	observability.WrapWithRouteTemplate(publicRouter, "GET", "/auth", http.HandlerFunc(g.getAccessToken))
-	publicRouter.Handle("/view/", observability.WithRouteTemplate("/view/", http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) })))
-
-	agentMux := http.NewServeMux()
-	observability.WrapWithRouteTemplate(agentMux, "POST", "/ping", http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		ping(w, time.Now().Unix())
-	}))
-	checkMux := http.NewServeMux()
-	observability.WrapWithRouteTemplate(checkMux, "POST", "/getConfig/{fileName}", http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) }))
-	observability.WrapWithRouteTemplate(checkMux, "POST", "/getConfig/{checkFolder}/{fileName}", http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) }))
-	securedMux := http.NewServeMux()
-	securedMux.Handle("/agent/", observability.MountWithPrefix("/agent", agentMux))
-	securedMux.Handle("/checks/", observability.MountWithPrefix("/checks", checkMux))
-	publicRouter.Handle("/", observability.WithRouteTemplate("unknown", g.authMiddleware(securedMux)))
-	server := httptest.NewServer(recorder.Middleware("GUI")(publicRouter))
+	component := NewComponent(Requires{
+		Config: config.NewMockWithOverrides(t, map[string]interface{}{
+			"GUI_host":               "localhost",
+			"GUI_port":               "0",
+			"auth_token_file_path":   tokenFile,
+			"GUI_session_expiration": time.Hour,
+		}),
+		Ipc:            guiTestIPC{},
+		SysprobeConfig: guiTestSysprobeConfig{},
+		Lc:             compdef.NewTestLifecycle(t),
+		Recorder:       observability.NewTelemetryMiddlewareFactory(registry, func(*http.Request) string { return "token" }),
+	})
+	value, ok := component.Comp.Get()
+	require.True(t, ok, "GUI component must be enabled")
+	g := value.(*gui)
+	server := httptest.NewServer(g.router)
 	defer server.Close()
 	jar, err := cookiejar.New(nil)
 	require.NoError(t, err)
@@ -157,7 +164,7 @@ func Test_guiHTTPFlow(t *testing.T) {
 		status                 int
 	}{
 		{"GET", "/", "/", 200},
-		{"GET", "/view/private.js", "/view/", 200},
+		{"GET", "/view/private.js", "/view/", 404},
 		{"POST", "/checks/getConfig/secret.yaml", "/checks/getConfig/{fileName}", 200},
 		{"POST", "/checks/getConfig/example.d/other.yaml", "/checks/getConfig/{checkFolder}/{fileName}", 200},
 		{"GET", "/no-such-route", "unknown", 404},
