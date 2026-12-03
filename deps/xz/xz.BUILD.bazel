@@ -8,6 +8,7 @@ load("@package_metadata//rules:package_metadata.bzl", "package_metadata")
 load("@rules_cc//cc:defs.bzl", "cc_binary", "cc_library", "cc_shared_library")
 load("@rules_license//rules:license.bzl", "license")
 load("@rules_pkg//pkg:mappings.bzl", "pkg_filegroup", "pkg_files")
+load("@xz_constants//:constants.bzl", "URL", "VERSION")
 
 package(
     default_package_metadata = [":package_metadata"],
@@ -19,15 +20,13 @@ alias(
     actual = "@xz//:liblzma",
 )
 
-VERSION = "5.8.4"
-
 package_metadata(
     name = "package_metadata",
     attributes = [
         ":license",
     ],
     purl = purl_for_generic(
-        download_url = "https://github.com/tukaani-project/xz/releases/download/v{version}/xz-{version}.tar.gz",
+        download_url = URL,
         package = "xz",
         version = VERSION,
     ),
