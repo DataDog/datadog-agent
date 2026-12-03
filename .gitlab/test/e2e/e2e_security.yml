@@ -76,7 +76,7 @@
         - deps/xz.BUILD.bazel
         - deps/xz/**/*
         - deps/zlib.BUILD.bazel
-        - deps/zstd.BUILD.bazel
+        - deps/zstd/**/*
       compare_to: $COMPARE_TO_BRANCH
     when: on_success
 
