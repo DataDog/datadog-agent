@@ -1,7 +1,7 @@
 bazel_parity_check:
   stage: functional_test
   rules:
-    - !reference [.except_mergequeue]
+    - !reference [.except_light_pipeline]
     - when: on_success
   extends: .bazel:runner:linux-amd64
   variables:
