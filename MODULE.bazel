@@ -595,6 +595,9 @@ include("//deps/agent_data_plane:agent_data_plane.MODULE.bazel")
 include("//deps/btfhub:btfhub.MODULE.bazel")
 
 # buildifier: leave-alone
+include("//deps/bzip2:bzip2.MODULE.bazel")
+
+# buildifier: leave-alone
 include("//deps/cacerts:cacerts.MODULE.bazel")
 
 # buildifier: leave-alone
