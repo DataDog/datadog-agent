@@ -13,6 +13,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -288,7 +289,7 @@ func TestRun(t *testing.T) {
 				require.NoError(t, err)
 
 				synctest.Wait() // Wait until the events are processed
-				require.Equal(t, len(test.expectedTags), len(check.store.getAll(k8sSecrets))+len(check.store.getAll(k8sConfigmaps)))
+				require.Len(t, slices.Concat(check.store.getAll(k8sSecrets), check.store.getAll(k8sConfigmaps)), len(test.expectedTags))
 
 				err = check.Run()
 				require.NoError(t, err)
