@@ -33,6 +33,7 @@ filegroup(
         "//pkg/procmgr/rust/tests/fixtures/sleeper",
         "//pkg/procmgr/rust/tests/fixtures/sleeper_idle",
         "//pkg/procmgr/rust/tests/fixtures/sleeper_long",
+        "//pkg/procmgr/rust/tests/fixtures/staging_leader",
         "//pkg/procmgr/rust/tests/fixtures/staging_probe",
     ],
     visibility = ["//pkg/procmgr/rust:__pkg__"],
