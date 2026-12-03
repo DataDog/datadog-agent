@@ -133,6 +133,13 @@ func TestCurDir(t *testing.T) {
 		return
 	}
 
+	exe, err := os.Executable()
+	require.NoError(t, err)
+	if exeDir := filepath.Dir(exe); filepath.Base(exe) == "testsuite" && rootDir(exeDir) != exeDir {
+		require.Equal(t, exeDir, got)
+		return
+	}
+
 	cwd, err := os.Getwd()
 	require.NoError(t, err)
 	require.Equal(t, filepath.Join(rootDir(cwd), pkgRel), got)
