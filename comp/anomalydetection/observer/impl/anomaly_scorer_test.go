@@ -7,6 +7,7 @@ package observerimpl
 
 import (
 	"encoding/json"
+	"fmt"
 	"math"
 	"testing"
 	"time"
@@ -1075,6 +1076,147 @@ func TestReplayDiscoversHighInCatchupAtCurrentTick(t *testing.T) {
 	require.Equal(t, severityeventsdef.SeverityLow, listener.events[len(listener.events)-1].ToLevel)
 }
 
+func mediumTestAnomaly(ts int64, name string) observer.Anomaly {
+	anomaly := makeAnomaly("scanmw", ts, scorePtr(9))
+	anomaly.Source.Name = name
+	return anomaly
+}
+
+func TestReplayDiscoversEndedMediumAtCurrentTick(t *testing.T) {
+	cfg := highDiscoveryConfig()
+	s := NewAnomalyScorer(cfg).(*anomalyScorer)
+	listener := &collectingListener{}
+	mustSubscribeSeverityEvents(t, s, severityeventsdef.SeverityEventsConfiguration{}, listener)
+
+	s.Advance(1000)
+	s.ProcessAnomaly(mediumTestAnomaly(1000, "weak"))
+	s.Advance(1010)
+
+	require.Len(t, listener.events, 1)
+	require.Equal(t, severityeventsdef.SeverityMedium, listener.events[0].ToLevel)
+	require.EqualValues(t, 1010, listener.events[0].Timestamp)
+	require.EqualValues(t, 1000, listener.events[0].HistoricalTimestamp)
+
+	s.Advance(1011)
+	require.Len(t, listener.events, 2)
+	require.Equal(t, severityeventsdef.SeverityLow, listener.events[1].ToLevel)
+}
+
+func TestReplayDistinctMediumRenewsHoldWithoutRepeat(t *testing.T) {
+	cfg := highDiscoveryConfig()
+	cfg.CooldownSecs = 5
+	s := NewAnomalyScorer(cfg).(*anomalyScorer)
+	listener := &collectingListener{}
+	mustSubscribeSeverityEvents(t, s, severityeventsdef.SeverityEventsConfiguration{CooldownSecs: 5}, listener)
+
+	s.Advance(999)
+	s.ProcessAnomaly(mediumTestAnomaly(1000, "first"))
+	s.Advance(1000)
+	require.Len(t, listener.events, 1)
+
+	s.Advance(1001)
+	require.Len(t, listener.events, 1, "the first Medium hold must block Low")
+	s.ProcessAnomaly(mediumTestAnomaly(1002, "second"))
+	s.Advance(1002)
+	require.Len(t, listener.events, 1, "a distinct Medium period must renew without a second event")
+
+	s.Advance(1006)
+	require.Len(t, listener.events, 1, "the renewed Medium hold must still block Low")
+	s.Advance(1007)
+	require.Len(t, listener.events, 2)
+	require.Equal(t, severityeventsdef.SeverityLow, listener.events[1].ToLevel)
+}
+
+func TestReplayMediumExtendingIntoCatchupIsNotDuplicated(t *testing.T) {
+	cfg := highDiscoveryConfig()
+	s := NewAnomalyScorer(cfg).(*anomalyScorer)
+	listener := &collectingListener{}
+	mustSubscribeSeverityEvents(t, s, severityeventsdef.SeverityEventsConfiguration{}, listener)
+
+	s.Advance(1000)
+	s.ProcessAnomaly(mediumTestAnomaly(1000, "late"))
+	s.ProcessAnomaly(mediumTestAnomaly(1001, "forward"))
+	s.Advance(1010)
+
+	require.Len(t, listener.events, 1)
+	require.Equal(t, severityeventsdef.SeverityMedium, listener.events[0].ToLevel)
+	require.EqualValues(t, 1010, listener.events[0].Timestamp)
+	require.EqualValues(t, 1000, listener.events[0].HistoricalTimestamp)
+}
+
+func TestReplayMediumExtensionDoesNotRenew(t *testing.T) {
+	cfg := highDiscoveryConfig()
+	cfg.WindowSecs = 3
+	cfg.CooldownSecs = 5
+	s := NewAnomalyScorer(cfg).(*anomalyScorer)
+	listener := &collectingListener{}
+	mustSubscribeSeverityEvents(t, s, severityeventsdef.SeverityEventsConfiguration{CooldownSecs: 5}, listener)
+
+	s.Advance(999)
+	s.ProcessAnomaly(mediumTestAnomaly(1000, "first"))
+	s.Advance(1000)
+	require.Len(t, listener.events, 1)
+
+	s.Advance(1001)
+	s.ProcessAnomaly(mediumTestAnomaly(1002, "first"))
+	s.Advance(1002)
+	require.Len(t, listener.events, 1, "extending the known Medium period must not renew")
+
+	s.Advance(1005)
+	require.Len(t, listener.events, 2, "the original hold expires at its original time")
+	require.Equal(t, severityeventsdef.SeverityLow, listener.events[1].ToLevel)
+}
+
+func TestReplayMediumUpgradeProducesHigh(t *testing.T) {
+	cfg := highDiscoveryConfig()
+	cfg.WindowSecs = 3
+	s := NewAnomalyScorer(cfg).(*anomalyScorer)
+	listener := &collectingListener{}
+	mustSubscribeSeverityEvents(t, s, severityeventsdef.SeverityEventsConfiguration{}, listener)
+
+	s.Advance(999)
+	s.ProcessAnomaly(mediumTestAnomaly(1000, "weak"))
+	s.Advance(1000)
+	require.Len(t, listener.events, 1)
+	require.Equal(t, severityeventsdef.SeverityMedium, listener.events[0].ToLevel)
+
+	strong := makeAnomaly("scanmw", 1000, scorePtr(20))
+	strong.Source.Name = "weak"
+	s.ProcessAnomaly(strong)
+	s.Advance(1001)
+
+	require.Len(t, listener.events, 2)
+	require.Equal(t, severityeventsdef.SeverityHigh, listener.events[1].ToLevel)
+	require.EqualValues(t, 1001, listener.events[1].Timestamp)
+	require.EqualValues(t, 1000, listener.events[1].HistoricalTimestamp)
+}
+
+func TestReplayPrefersHighOverMediumDiscovery(t *testing.T) {
+	cfg := highDiscoveryConfig()
+	cfg.CooldownSecs = 3
+	s := NewAnomalyScorer(cfg).(*anomalyScorer)
+	listener := &collectingListener{}
+	mustSubscribeSeverityEvents(t, s, severityeventsdef.SeverityEventsConfiguration{CooldownSecs: 3}, listener)
+
+	s.Advance(1000)
+	s.ProcessAnomaly(mediumTestAnomaly(998, "medium"))
+	strong := makeAnomaly("bocpd", 1000, nil)
+	strong.Source.Name = "high"
+	s.ProcessAnomaly(strong)
+	s.Advance(1010)
+
+	require.Len(t, listener.events, 1)
+	require.Equal(t, severityeventsdef.SeverityHigh, listener.events[0].ToLevel)
+	require.EqualValues(t, 1010, listener.events[0].Timestamp)
+	require.EqualValues(t, 1000, listener.events[0].HistoricalTimestamp)
+
+	s.Advance(1011)
+	require.Len(t, listener.events, 1, "the High hold must block Low")
+	s.Advance(1013)
+	require.Len(t, listener.events, 2, "the suppressed Medium must not reappear")
+	require.Equal(t, severityeventsdef.SeverityLow, listener.events[1].ToLevel)
+}
+
 func TestClampCatchupDoesNotDeliverProvisionalHigh(t *testing.T) {
 	cfg := highDiscoveryConfig()
 	cfg.ReorderingWindowSecs = 3
@@ -1094,7 +1236,7 @@ func TestClampCatchupDoesNotDeliverProvisionalHigh(t *testing.T) {
 	// Clamping the weaker inputs to 1005 lowers the score below High.
 	slot := replaySlot(1005, len(s.replay.checkpoints))
 	require.Equal(t, severityeventsdef.SeverityMedium, s.replay.checkpoints[slot].state.level)
-	require.False(t, s.replay.recognizedHighAt(1005))
+	require.False(t, s.replay.recognizedAt(1005, severityeventsdef.SeverityHigh))
 	for _, evt := range listener.events {
 		require.NotEqual(t, severityeventsdef.SeverityHigh, evt.ToLevel)
 	}
@@ -1201,7 +1343,7 @@ func TestScorerChronologicalBaseline(t *testing.T) {
 
 	// Zero cooldown exposes the raw severity transitions, including hysteresis.
 	require.Equal(t, []severityeventsdef.SeverityEvent{
-		{Timestamp: 1000, FromLevel: severityeventsdef.SeverityLow, ToLevel: severityeventsdef.SeverityMedium, Direction: severityeventsdef.SeverityEventEscalation},
+		{Timestamp: 1000, HistoricalTimestamp: 1000, FromLevel: severityeventsdef.SeverityLow, ToLevel: severityeventsdef.SeverityMedium, Direction: severityeventsdef.SeverityEventEscalation},
 		{Timestamp: 1001, HistoricalTimestamp: 1001, FromLevel: severityeventsdef.SeverityMedium, ToLevel: severityeventsdef.SeverityHigh, Direction: severityeventsdef.SeverityEventEscalation},
 		{Timestamp: 1003, FromLevel: severityeventsdef.SeverityHigh, ToLevel: severityeventsdef.SeverityMedium, Direction: severityeventsdef.SeverityEventDeescalation},
 		{Timestamp: 1006, FromLevel: severityeventsdef.SeverityMedium, ToLevel: severityeventsdef.SeverityLow, Direction: severityeventsdef.SeverityEventDeescalation},
@@ -2190,6 +2332,81 @@ func TestPendingEvents_EpisodeStartedIncludesContributors(t *testing.T) {
 	}
 }
 
+func TestPendingEventsHistoricalMediumThreshold(t *testing.T) {
+	cfg := episodeTestCfg()
+	cfg.CorrelationEvents = true
+	cfg.CorrelationEventThreshold = "medium"
+	cfg.ReorderingWindowSecs = 600
+	s := newScorerWithTelemetry(cfg)
+
+	s.Advance(1000)
+	s.ProcessAnomaly(mediumTestAnomaly(1000, "historical"))
+	s.Advance(1010)
+
+	events := s.PendingEvents()
+	require.Len(t, events, 1)
+	require.Equal(t, observer.CorrelatorEventEpisodeStarted, events[0].Kind)
+	require.Equal(t, severityeventsdef.SeverityMedium, events[0].ToLevel)
+	require.EqualValues(t, 1010, events[0].Timestamp)
+	require.EqualValues(t, 1000, events[0].HistoricalTimestamp)
+	require.Len(t, s.ActiveCorrelations(), 1)
+
+	s.Advance(1011)
+	events = s.PendingEvents()
+	require.Len(t, events, 1)
+	require.Equal(t, observer.CorrelatorEventEpisodeEnded, events[0].Kind)
+	require.Empty(t, s.ActiveCorrelations())
+}
+
+func TestHistoricalMediumUpgradeDoesNotReopenMediumEpisode(t *testing.T) {
+	cfg := episodeTestCfg()
+	cfg.CorrelationEvents = true
+	cfg.CorrelationEventThreshold = "medium"
+	cfg.ReorderingWindowSecs = 600
+	s := newScorerWithTelemetry(cfg)
+
+	s.Advance(1000)
+	s.ProcessAnomaly(mediumTestAnomaly(1000, "historical"))
+	s.Advance(1010)
+	require.Len(t, s.PendingEvents(), 1)
+	require.Len(t, s.ActiveCorrelations(), 1)
+
+	strong := makeAnomaly("scanmw", 1000, scorePtr(20))
+	strong.Source.Name = "historical"
+	s.ProcessAnomaly(strong)
+	s.Advance(1011)
+	require.Empty(t, s.PendingEvents(), "Medium to High must not open a second episode")
+	require.Len(t, s.ActiveCorrelations(), 1)
+
+	s.Advance(1012)
+	events := s.PendingEvents()
+	require.Len(t, events, 1)
+	require.Equal(t, observer.CorrelatorEventEpisodeEnded, events[0].Kind)
+	require.Equal(t, severityeventsdef.SeverityHigh, events[0].FromLevel)
+}
+
+func TestHistoricalMediumReaderAndRenewal(t *testing.T) {
+	cfg := episodeTestCfg()
+	cfg.ReorderingWindowSecs = 600
+	cfg.CooldownSecs = 5
+	s := newScorerWithTelemetry(cfg)
+	readerSub, err := s.SubscribeSeverityEventsReader(severityeventsdef.SeverityEventsConfiguration{
+		CooldownSecs: cfg.CooldownSecs,
+	})
+	require.NoError(t, err)
+	defer readerSub.Unsubscribe()
+
+	s.Advance(999)
+	s.ProcessAnomaly(mediumTestAnomaly(1000, "first"))
+	s.Advance(1000)
+	require.Equal(t, severityeventsdef.SeverityMedium, readerSub.Reader.GetSeverity())
+
+	s.Advance(1001)
+	s.ProcessAnomaly(mediumTestAnomaly(1002, "second"))
+	s.Advance(1002)
+	require.Equal(t, severityeventsdef.SeverityMedium, readerSub.Reader.GetSeverity())
+}
+
 // TestPendingEvents_EpisodeEnded verifies that PendingEvents returns an EpisodeEnded
 // event on the advance that drops out of High severity.
 func TestPendingEvents_EpisodeEnded(t *testing.T) {
@@ -2247,5 +2464,137 @@ func TestPendingEvents_ResetClearsPending(t *testing.T) {
 	s.Reset()
 	if got := s.PendingEvents(); got != nil {
 		t.Fatalf("expected nil PendingEvents after Reset(), got %v", got)
+	}
+}
+
+func TestOpenHighDurationContinuesAfterExampleCap(t *testing.T) {
+	cfg := episodeTestCfg()
+	cfg.CorrelationEvents = true
+	cfg.MaxEpisodeAnomalies = 1
+	cfg.WindowSecs = 30
+	s := newScorerWithTelemetry(cfg)
+	seedAndCrossHighThreshold(s, 1000)
+	for sec := int64(1010); sec < 1020; sec++ {
+		s.ProcessAnomaly(makeAnomaly("bocpd", sec, nil))
+		s.Advance(sec)
+	}
+	correlations := s.ActiveCorrelations()
+	require.Len(t, correlations, 1)
+	require.Len(t, correlations[0].Anomalies, 1)
+	require.Equal(t, int64(1019), correlations[0].LastUpdated, "example cap must not freeze the active period end")
+	s.Advance(1020)
+	require.Equal(t, int64(1020), s.ActiveCorrelations()[0].LastUpdated, "time advances even without another anomaly")
+}
+
+func TestEpisodeListsRepeatedFailureEvidenceOnce(t *testing.T) {
+	cfg := episodeTestCfg()
+	cfg.CorrelationEvents = true
+	cfg.WindowSecs = 30
+	s := newScorerWithTelemetry(cfg)
+	seedAndCrossHighThreshold(s, 1000)
+	failure := func(ref observer.SeriesRef, ts int64) observer.Anomaly {
+		a := makeAnomaly(LogFailureDetectorName, ts, nil)
+		a.Evidence = observer.EvidenceFailure
+		a.SourceRef = &observer.QueryHandle{Ref: ref, Aggregate: observer.AggregateAverage}
+		return a
+	}
+	for sec := int64(1005); sec <= 1030; sec += 5 {
+		s.ProcessAnomaly(failure(7, sec))
+		s.Advance(sec)
+	}
+	s.ProcessAnomaly(failure(8, 1031))
+	s.ProcessAnomaly(makeAnomaly("bocpd", 1031, nil))
+	s.Advance(1031)
+
+	correlations := s.ActiveCorrelations()
+	require.Len(t, correlations, 1)
+	var detectors []string
+	for _, a := range correlations[0].Anomalies {
+		detectors = append(detectors, a.DetectorName)
+	}
+	require.Equal(t, []string{LogFailureDetectorName, LogFailureDetectorName, "bocpd"}, detectors,
+		"each failure series is listed once, leaving room for other detectors")
+	require.Equal(t, int64(1031), correlations[0].LastUpdated)
+}
+
+func failureAnomaly(detector string, ref observer.SeriesRef, ts int64, weight float64) observer.Anomaly {
+	a := makeAnomaly(detector, ts, nil)
+	a.Source.Name = fmt.Sprintf("series-%d", ref)
+	a.Evidence = observer.EvidenceFailure
+	a.FailureWeight = weight
+	a.SourceRef = &observer.QueryHandle{Ref: ref, Aggregate: observer.AggregateAverage}
+	return a
+}
+
+func TestFailureWeightFloorsInputWhileEvidenceIsFresh(t *testing.T) {
+	cfg := DefaultAnomalyScorerConfig()
+	cfg.Alpha = 0.999999 // the EWMA tracks the per-second input
+	inputs := func(anomalies map[int64][]observer.Anomaly, secs ...int64) []float64 {
+		s := newAnomalyScorerBase(cfg)
+		s.Advance(999)
+		var scores []float64
+		for _, sec := range secs {
+			for _, a := range anomalies[sec] {
+				s.ProcessAnomaly(a)
+			}
+			s.Advance(sec)
+			scores = append(scores, s.LastScore())
+		}
+		return scores
+	}
+	medium := 1 - math.Exp(-1.0/5)
+	at := func(a ...observer.Anomaly) map[int64][]observer.Anomaly { return map[int64][]observer.Anomaly{1000: a} }
+	last := 1000 + cfg.WindowSecs - 1
+
+	boosted := inputs(at(failureAnomaly(LogFailureDetectorName, 1, 1000, 3)), 1000, last, last+1)
+	require.InDelta(t, 3*medium, boosted[0], 1e-4, "fresh failure evidence is floored at its weight")
+	require.Greater(t, boosted[0], cfg.HighThreshold, "the default weight floors above the High threshold")
+	require.InDelta(t, 3*medium, boosted[1], 1e-4, "the floor lasts while the evidence is in the window")
+	require.InDelta(t, 0, boosted[2], 1e-4, "the floor ends once the evidence leaves the window")
+
+	require.InDelta(t, medium, inputs(at(failureAnomaly(LogFailureDetectorName, 1, 1000, 0)), 1000)[0], 1e-4,
+		"zero weight keeps the ordinary Medium contribution")
+	require.InDelta(t, 3*medium, inputs(at(failureAnomaly(LogFailureDetectorName, 1, 1000, 3), failureAnomaly(LogFailureDetectorName, 2, 1000, 3)), 1000)[0], 1e-4,
+		"more failing series cannot raise the floor")
+	require.InDelta(t, medium, inputs(at(makeAnomaly("bocpd", 1000, nil)), 1000)[0], 1e-4, "statistical evidence is not boosted")
+
+	// Each failure detector carries its own weight; the largest fresh one applies.
+	mixed := inputs(map[int64][]observer.Anomaly{
+		1000: {failureAnomaly("metric_failure", 1, 1000, 6)},
+		1005: {failureAnomaly(LogFailureDetectorName, 2, 1005, 3)},
+	}, 1000, 1005, 1000+cfg.WindowSecs)
+	require.InDelta(t, 6*medium, mixed[1], 1e-4, "the larger fresh weight applies")
+	require.InDelta(t, 3*medium, mixed[2], 1e-4, "the smaller weight applies once the larger evidence expires")
+}
+
+// TestFailureWeightFloorSurvivesLateReplay checks that re-scoring seconds for
+// late failure evidence applies its floor, as chronological scoring does.
+func TestFailureWeightFloorSurvivesLateReplay(t *testing.T) {
+	cfg := DefaultAnomalyScorerConfig()
+	cfg.Alpha = 0.999999 // the EWMA tracks the per-second input
+	cfg.ReorderingWindowSecs = 5
+	scores := func(s *anomalyScorer) map[int64]float64 {
+		out := make(map[int64]float64)
+		for _, bucket := range s.buckets {
+			out[bucket.Second] = bucket.Ewma
+		}
+		return out
+	}
+	chronological, late := newAnomalyScorerBase(cfg), newAnomalyScorerBase(cfg)
+	for _, s := range []*anomalyScorer{chronological, late} {
+		s.ProcessAnomaly(makeAnomaly("bocpd", 1000, nil))
+		s.Advance(1001)
+	}
+	chronological.ProcessAnomaly(failureAnomaly(LogFailureDetectorName, 1, 1002, 3))
+	late.Advance(1002)
+	late.ProcessAnomaly(failureAnomaly(LogFailureDetectorName, 1, 1002, 3)) // replays from 1002
+	chronological.Advance(1004)
+	late.Advance(1004)
+
+	want := scores(chronological)
+	require.InDelta(t, 3*(1-math.Exp(-1.0/5)), want[1003], 1e-4, "the floor is active")
+	got := scores(late)
+	for sec := int64(1000); sec <= 1004; sec++ {
+		require.InDelta(t, want[sec], got[sec], 1e-12, "second %d", sec)
 	}
 }

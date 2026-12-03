@@ -310,10 +310,10 @@ func (router *scopedAnomalyScorer) entryIsIdle(entry *scopedScorerEntry) bool {
 // Advance implements observerdef.Correlator.
 func (router *scopedAnomalyScorer) Advance(dataTime int64) {
 	type advanceEntry struct {
-		entry       *scopedScorerEntry
-		states      []secState
-		missedHigh  int64
-		dispatchers []*scopedChildDispatcher
+		entry           *scopedScorerEntry
+		states          []secState
+		missedDiscovery severityDiscovery
+		dispatchers     []*scopedChildDispatcher
 	}
 
 	router.mu.Lock()
@@ -331,7 +331,7 @@ func (router *scopedAnomalyScorer) Advance(dataTime int64) {
 	router.mu.Unlock()
 
 	for idx := range snapshot {
-		snapshot[idx].states, snapshot[idx].missedHigh = snapshot[idx].entry.scorer.advanceStates(dataTime)
+		snapshot[idx].states, snapshot[idx].missedDiscovery = snapshot[idx].entry.scorer.advanceStates(dataTime)
 	}
 
 	router.mu.Lock()
@@ -351,7 +351,7 @@ func (router *scopedAnomalyScorer) Advance(dataTime int64) {
 			child.sub.mu.Lock()
 			if !child.sub.unsubscribed.Load() {
 				for _, st := range item.states {
-					feedDispatcherState(child.dispatcher, dataTime, st, item.missedHigh)
+					feedDispatcherState(child.dispatcher, dataTime, st, item.missedDiscovery)
 				}
 			}
 			child.sub.mu.Unlock()

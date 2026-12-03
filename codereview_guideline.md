@@ -3,7 +3,7 @@ Focus on issues that impact correctness, performance, security, maintainability,
 Flag only actionable issues introduced by the pull request.
 When you flag an issue, provide a short, direct explanation and cite the affected file and line range.
 Prioritize severe issues and avoid nit-level comments unless they block understanding of the diff.
-After listing findings, produce an overall correctness verdict ("patch is correct" or "patch is incorrect") with a concise justification.
+After listing findings, produce an overall correctness verdict ("patch is correct" or "patch is incorrect") with a concise justification. Missing test coverage counts toward this verdict as described in "Test requirements (blocking)".
 Ensure that file citations and line numbers are exactly correct using the tools available; if they are incorrect your comments will be rejected.
 
 ## Project-specific review checklist
@@ -12,16 +12,56 @@ The following are areas of particular concern for this codebase. They highlight
 project-specific risks that have led to production bugs in the Datadog Agent.
 Apply them in addition to the general review guidance above.
 
-### E2E coverage with fakeintake
-The E2E framework (`test/new-e2e/`) uses fakeintake, a mock Datadog intake that
-captures metrics, logs, traces, and check runs. When a change affects
-user-visible behavior (new metrics, changed log output, modified payloads),
-check whether an E2E test asserts the expected data arrives in fakeintake. Unit
-tests alone are not sufficient for validating the agent's end-to-end data
-pipeline.
+### Test requirements (blocking)
+A change that alters Agent behavior is incomplete without a test that would
+fail if that behavior broke. An unmet requirement below is a correctness
+finding: report it and give the verdict "patch is incorrect".
 
-When a PR creates a new E2E test, use the `e2e-audit` skill to verify that its
-assertions require the deployed Agent or its real environment.
+For each behavior the PR adds or changes, name the failure a test must catch
+and the cheapest test category that still catches it. The criteria are in
+`doc/guidelines/testing/test-categories.md`; read it before deciding. In short:
+
+- **Unit**: isolated logic (parsing, validation, encoding, defaults, error
+  handling).
+- **Integration**: our components wired for real with `fxutil.Test`, or our
+  code against a real local dependency, including a local fakeintake. Kernel-only
+  failures are integration tests on the kernel matrix.
+- **Binary test**: the built binaries misbehaving as programs on one machine.
+  No harness is agreed yet, so such an assertion stays in E2E unless an
+  integration test catches the same failure.
+- **E2E** (`test/new-e2e/`): the installed Agent or its real environment is part
+  of the behavior: packaging, installation, permissions, the service manager,
+  distro differences, cloud or orchestrator behavior.
+
+For a data-pipeline change (new metrics, changed log output, modified
+payloads), a unit test alone is not enough: a test must assert the expected data
+arrives in fakeintake, in an integration test with a local fakeintake unless the
+installed Agent is part of the behavior.
+
+Report "patch is incorrect" when the PR:
+
+1. Fixes a bug without a test that fails before the fix and passes after it.
+2. Adds or changes observable behavior (a metric, tag, log line, payload field,
+   config setting, CLI output, API response) with no test asserting it in any
+   category.
+3. Changes something only the E2E category catches, with no E2E test covering
+   it and neither the `qa/rc-required` label nor a QA plan in the PR description
+   that exercises the installed Agent.
+4. Adds an E2E test as the only coverage of an assertion that a unit or
+   integration test could catch. A binary-test candidate is not such an
+   assertion while binary tests have no harness. When a PR creates a new E2E
+   test, use the `e2e-audit` skill to check its assertions if it is available.
+
+Existing tests count: if a test already on the base branch would fail when the
+changed behavior breaks, say which one and do not require another. No test is
+required for changes with no behavior change: refactors already covered by
+tests, docs, comments, CI configuration that does not affect packaging, test
+code, and generated code. Questions owned by other checks, such as package size
+or performance, are not test requirements.
+
+Each finding names the untested behavior, the failure it would miss, the
+category required, and where the test belongs (package or test file). Do not
+ask for a more expensive category than that failure needs.
 
 ### Branch-conditional CI creates blind spots
 Most E2E tests only run on `main`, release branches (`N.N.x`), and RC tags —
@@ -57,6 +97,15 @@ If a PR changes behavior but doesn't update the corresponding docs, comments,
 or doc strings, flag it. Stale docs lead to bugs: contributors build on
 incorrect assumptions.
 
+### Linters, allowlists, and suppressions
+Flag changes that weaken mechanical checks:
+- New linters or CI checks that accept missing, unreadable, or invalid inputs,
+  or lack either a positive test or a planted-violation negative test exercising
+  the real entry point.
+- New entries appended to legacy exclusion/allowlist ceilings (such as
+  `pkgconfigusage` in `.golangci.yml`).
+- Bare `//nolint` directives without a named linter and brief justification.
+
 ## Go-specific guidelines
 
 Apply these when the PR touches Go code.
@@ -69,8 +118,12 @@ when assertions are independent. Flag new tests that use `assert.NoError` on
 errors that are then immediately dereferenced.
 
 ### Testing: avoid time-dependent tests
-Flag tests that sleep (`time.Sleep`, ticker-based waits) to wait for background
-work. These are a primary source of flakes and slow CI. Two patterns fix this:
+Newly added direct `time.Sleep` calls in `*_test.go` are checked mechanically by
+`dda inv linter.ast-grep` (`lint_ast_grep`, with per-file legacy ceilings in
+`internal/tools/ast-grep/allowlists/no-test-time-sleep.json`). Still flag
+ticker-based waits, helper-hidden sleeps, or sleeps via aliased/dot `time`
+imports or function values (e.g. `f := time.Sleep`) in tests. These are a
+primary source of flakes and slow CI. Two patterns fix this:
 
 - **`testing/synctest`** (stdlib), preferred for new tests — timers inside a
   `synctest.Test` bubble fire on virtual time, so the code under test keeps
