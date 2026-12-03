@@ -196,14 +196,8 @@ func (c *collector) Pull(ctx context.Context) error {
 	var missing []missingContainer
 	c.handleContainersMut.Lock()
 	for id, tracked := range c.knownContainers {
-		if tracked.lastSet > revision {
-			continue
-		}
-		if _, found := live[id]; !found {
+		if _, found := live[id]; !found && tracked.lastSet <= revision {
 			missing = append(missing, missingContainer{id: id})
-		} else if tracked.missedInspect {
-			tracked.missedInspect = false
-			c.knownContainers[id] = tracked
 		}
 	}
 	c.handleContainersMut.Unlock()
@@ -219,9 +213,6 @@ func (c *collector) Pull(ctx context.Context) error {
 			pullErr = err
 		}
 		if pullErr != nil {
-			if err == nil {
-				i++ // Include the inspection that completed before cancellation.
-			}
 			missing = missing[:i]
 			break
 		}
@@ -239,10 +230,6 @@ func (c *collector) Pull(ctx context.Context) error {
 		var state workloadmeta.ContainerState
 		if result.state != nil {
 			if result.state.Running {
-				if tracked.missedInspect {
-					tracked.missedInspect = false
-					c.knownContainers[result.id] = tracked
-				}
 				continue
 			}
 			state.FinishedAt = parseFinishedAt(result.id, result.state.FinishedAt)
