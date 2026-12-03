@@ -21,7 +21,6 @@ import (
 	"github.com/DataDog/datadog-agent/comp/core/autodiscovery/providers/types"
 	actelemetry "github.com/DataDog/datadog-agent/comp/core/autodiscovery/telemetry"
 	secrets "github.com/DataDog/datadog-agent/comp/core/secrets/def"
-	workloadfilter "github.com/DataDog/datadog-agent/comp/core/workloadfilter/def"
 	"github.com/DataDog/datadog-agent/comp/healthplatform/issues/ad-misconfiguration"
 	healthplatformdef "github.com/DataDog/datadog-agent/comp/healthplatform/store/def"
 	checkid "github.com/DataDog/datadog-agent/pkg/collector/check/id"
@@ -191,25 +190,9 @@ func (cm *reconcilingConfigManager) processUpdatedService(old, svc listeners.Ser
 	cm.m.Lock()
 	defer cm.m.Unlock()
 
-	// The schedulers key configs by a digest that leaves out the exclusion
-	// flags, so one batch that only flips them would be dropped as a no-op.
-	// Publish the change like a service that was removed and added again,
-	// which the schedulers can still coalesce: an exclusion change needs
-	// scheduler support to reliably take effect.
-	if exclusionChanged(old, svc) {
-		cm.publish(cm.removeService(old), nil)
-		cm.publish(cm.addService(svc), nil)
-		return
-	}
-
 	changes := cm.removeService(old)
 	changes.Merge(cm.addService(svc))
 	cm.publish(changes, nil)
-}
-
-func exclusionChanged(old, svc listeners.Service) bool {
-	return old.HasFilter(workloadfilter.MetricsFilter) != svc.HasFilter(workloadfilter.MetricsFilter) ||
-		old.HasFilter(workloadfilter.LogsFilter) != svc.HasFilter(workloadfilter.LogsFilter)
 }
 
 // addService tracks a new service and returns the resulting changes. It must
