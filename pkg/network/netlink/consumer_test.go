@@ -187,6 +187,23 @@ func TestConsumerStopInterruptsBlockedReceive(t *testing.T) {
 	}
 }
 
+// lateCancelContext reads as a live context the first time Err is checked and
+// as a cancelled one on every later check. A dump run under it passes its
+// initial abort check, sends its netlink request, and is then aborted before
+// receiving the reply, so the abort lands mid-dump instead of up front.
+type lateCancelContext struct {
+	context.Context
+	errChecks int
+}
+
+func (c *lateCancelContext) Err() error {
+	c.errChecks++
+	if c.errChecks > 1 {
+		return context.Canceled
+	}
+	return nil
+}
+
 // TestConsumerDumpReportsAborted checks that a conntrack dump aborted by its
 // context or by Stop reports an aborted outcome on its result channel, and that
 // the dump goroutine has exited once the result is delivered.
@@ -261,6 +278,20 @@ func TestConsumerDumpReportsAborted(t *testing.T) {
 		require.Eventually(t, func() bool { return dumpGone(c) }, 5*time.Second, 10*time.Millisecond,
 			"dump goroutine should exit once its result is delivered")
 	})
+
+	// a dump whose context expires after it started must report aborted too,
+	// not just one that was cancelled before it began: the dump below sends its
+	// netlink request and is aborted by setDumpSocket before receiving the reply
+	t.Run("context cancelled mid-dump", func(t *testing.T) {
+		c := newConsumer(t)
+		t.Cleanup(c.Stop)
+
+		done, err := c.DumpAndDiscardTable(&lateCancelContext{Context: context.Background()}, unix.AF_INET)
+		require.NoError(t, err)
+		assert.False(t, waitResult(t, done), "dump aborted after it started should report aborted")
+		require.Eventually(t, func() bool { return dumpGone(c) }, 5*time.Second, 10*time.Millisecond,
+			"dump goroutine should exit once its result is delivered")
+	})
 }
 
 // TestConsumerDumpAbortsDuringSetup checks that a dump aborted after it sent
@@ -268,7 +299,10 @@ func TestConsumerDumpReportsAborted(t *testing.T) {
 // instead of reading the reply: setDumpSocket refuses to register a socket once
 // the consumer is stopped or the dump's context expired, and closes it. The
 // test holds dumpMu to park the dump exactly at that point, so the abort lands
-// deterministically mid-dump rather than racing the kernel's reply.
+// deterministically mid-dump rather than racing the kernel's reply. The kernel
+// was already asked for the table, so its reply holds at least the end-of-dump
+// message: a message count of zero proves the dump received nothing, which
+// only closing the socket before the receive guarantees.
 func TestConsumerDumpAbortsDuringSetup(t *testing.T) {
 	cfg := &config.Config{
 		Config: ebpf.Config{
@@ -309,6 +343,16 @@ func TestConsumerDumpAbortsDuringSetup(t *testing.T) {
 		case <-time.After(5 * time.Second):
 			t.Fatal("dump did not return after being aborted mid-setup")
 		}
+
+		// the socket was closed before the dump could receive on it: the
+		// kernel reply already held at least the end-of-dump message, so a
+		// single message read would mean the dump received on a socket it
+		// should not have. Nothing may stay registered either.
+		entries, _ := c.InitialDumpStats()
+		assert.Zero(t, entries, "dump aborted mid-setup should not receive any message")
+		c.dumpMu.Lock()
+		assert.Nil(t, c.dumpSocket, "dump aborted mid-setup should not leave a socket registered")
+		c.dumpMu.Unlock()
 	}
 
 	t.Run("stopped consumer", func(t *testing.T) {

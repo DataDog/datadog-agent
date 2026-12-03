@@ -96,9 +96,10 @@ type Consumer struct {
 	// dumpStopped, once set, aborts an in-flight DumpAndDiscardTable: the dump
 	// skips the remaining namespaces and stops reading its socket. dumpSocket is
 	// the socket the dump is currently receiving on, so Stop can close it and
-	// interrupt a receive blocked on it. dumpExited is closed when the dump
-	// goroutine finishes, and only cleared once it has fully exited, so Stop can
-	// wait for it before closing rootNetNs. dumpMu guards all three fields.
+	// interrupt a receive blocked on it. dumpExited is closed once the dump
+	// goroutine has released everything it used, and cleared right after, so
+	// Stop can wait for it before closing rootNetNs and a dump can be refused
+	// only while another one is really running. dumpMu guards all three fields.
 	dumpMu      sync.Mutex
 	dumpStopped bool
 	dumpSocket  *Socket
@@ -407,8 +408,10 @@ func LoadNfConntrackKernelModule(cfg *config.Config) error {
 
 // DumpAndDiscardTable sends a message to netlink to dump all entries present in the Conntrack table.
 // It returns a channel on which the dump's outcome is sent once, after every socket and network
-// namespace handle the dump used is closed: true when the whole table was dumped, false when the
-// dump was aborted by cancelling ctx or by calling Stop.
+// namespace handle the dump used is closed and the dump slot was freed: true when the whole table
+// was dumped, false when the dump was aborted by cancelling ctx or by calling Stop. The slot is
+// freed before the outcome is delivered, so the caller can start its next dump as soon as it
+// receives the outcome of the previous one without being refused.
 // Because the dumped conntrack entries are read & processed in kernelspace, the messages received
 // from netlink here are immediately discarded.
 // This method is meant to be used once during the process initialization of system-probe when the ebpf
@@ -434,6 +437,10 @@ func (c *Consumer) DumpAndDiscardTable(ctx context.Context, family uint8) (<-cha
 	if c.listenAllNamespaces {
 		nss, err = netnsutil.GetNetNamespaces(c.procRoot)
 		if err != nil {
+			// no dump goroutine was started, so the exit signal is closed here:
+			// a Stop waiting for the dump to exit must not block on a signal
+			// that would never be closed otherwise
+			close(exited)
 			c.clearDumpSlot(exited)
 			return nil, fmt.Errorf("error dumping conntrack table, could not get network namespaces: %w", err)
 		}
@@ -444,6 +451,8 @@ func (c *Consumer) DumpAndDiscardTable(ctx context.Context, family uint8) (<-cha
 		for _, ns := range nss {
 			_ = ns.Close()
 		}
+		// same as above: no dump goroutine was started to close the exit signal
+		close(exited)
 		c.clearDumpSlot(exited)
 		return nil, fmt.Errorf("error dumping conntrack table, could not open netlink socket: %w", err)
 	}
@@ -464,12 +473,15 @@ func (c *Consumer) DumpAndDiscardTable(ctx context.Context, family uint8) (<-cha
 
 			_ = conn.Close()
 
-			// report the outcome once every handle the dump used is closed,
-			// then signal that the dump goroutine has exited and free the dump
-			// slot last, so that a nil slot means the dump fully exited
-			done <- completed
+			// once every handle the dump used is closed, signal that the dump
+			// goroutine has exited and free the dump slot before reporting the
+			// outcome: the caller may start its next dump as soon as it receives
+			// the outcome, and it must not be refused by a slot the finished
+			// dump still holds. The outcome channel is buffered, so the send
+			// cannot block.
 			close(exited)
 			c.clearDumpSlot(exited)
+			done <- completed
 		}()
 
 		aborted := func() bool {
