@@ -1,15 +1,12 @@
-"""Unit tests for tools/ci/bazel_lint.py.
-
-Run: python3 -m unittest discover -s tools/ci/tests -p 'test_bazel_lint.py' -v
-"""
+"""Unit tests for tools/ci/bazel_lint.py."""
 
 from __future__ import annotations
 
 import contextlib
 import importlib.util
 import io
-import json
 import os
+import shlex
 import shutil
 import socket
 import stat
@@ -18,22 +15,16 @@ import sys
 import tempfile
 import threading
 import unittest
+from collections.abc import Sequence
 from pathlib import Path
 from unittest import mock
 
 SCRIPT = Path(__file__).resolve().parents[1] / "bazel_lint.py"
-
-
-def _load_module():
-    spec = importlib.util.spec_from_file_location("bazel_lint", SCRIPT)
-    assert spec is not None and spec.loader is not None
-    module = importlib.util.module_from_spec(spec)
-    sys.modules[spec.name] = module
-    spec.loader.exec_module(module)
-    return module
-
-
-bazel_lint = _load_module()
+_SPEC = importlib.util.spec_from_file_location("bazel_lint", SCRIPT)
+assert _SPEC is not None and _SPEC.loader is not None
+bazel_lint = importlib.util.module_from_spec(_SPEC)
+sys.modules["bazel_lint"] = bazel_lint
+_SPEC.loader.exec_module(bazel_lint)
 
 
 def _write_executable(path: Path, body: str) -> Path:
@@ -43,25 +34,60 @@ def _write_executable(path: Path, body: str) -> Path:
     return path
 
 
-def _populate_runfiles_tree(exe: Path, rel: str, repo_name: str = "_main") -> Path:
-    """Create a materialized runfiles tree and MANIFEST matching Bazel's --build_runfile_links layout."""
-    runfiles = Path(f"{exe}.runfiles")
-    link = runfiles / repo_name / rel
-    link.parent.mkdir(parents=True, exist_ok=True)
-    if not link.exists():
-        link.symlink_to(exe)
-    (runfiles / "MANIFEST").write_text(f"{repo_name}/{rel} {exe}\n", encoding="utf-8")
-    return runfiles / repo_name
+def _init_git_repo(repo: Path) -> dict[str, str]:
+    git_env = os.environ | {
+        "GIT_CONFIG_GLOBAL": os.devnull,
+        "GIT_CONFIG_NOSYSTEM": "1",
+        "GIT_AUTHOR_NAME": "Test",
+        "GIT_AUTHOR_EMAIL": "test@example.invalid",
+        "GIT_COMMITTER_NAME": "Test",
+        "GIT_COMMITTER_EMAIL": "test@example.invalid",
+    }
+    repo.mkdir(parents=True, exist_ok=True)
+    subprocess.run(["git", "init", "-b", "main"], cwd=repo, env=git_env, check=True, capture_output=True)
+    (repo / "MODULE.bazel").write_text("# mod\n", encoding="utf-8")
+    (repo / "MODULE.bazel.lock").write_text("{}\n", encoding="utf-8")
+    (repo / "test/new-e2e/tests").mkdir(parents=True, exist_ok=True)
+    (repo / "test/new-e2e/tests/test_binaries.bzl").write_text("TEST_BINARIES = {}\n", encoding="utf-8")
+    (repo / "bazel/go_tags").mkdir(parents=True, exist_ok=True)
+    (repo / "bazel/go_tags/closure_tags.bzl").write_text("CLOSURE_TAGS = {}\n", encoding="utf-8")
+    (repo / "pkg/sub").mkdir(parents=True, exist_ok=True)
+    (repo / "pkg/sub/deps.MODULE.bazel").write_text("# sub\n", encoding="utf-8")
+    (repo / "tracked_unrelated.txt").write_text("initial\n", encoding="utf-8")
+    subprocess.run(["git", "add", "."], cwd=repo, env=git_env, check=True, capture_output=True)
+    subprocess.run(["git", "commit", "-m", "init"], cwd=repo, env=git_env, check=True, capture_output=True)
+    return git_env
+
+
+class ChecksRegistryTests(unittest.TestCase):
+    def test_single_ordered_checks_dict_defines_all_seven_checks(self) -> None:
+        self.assertEqual(
+            list(bazel_lint.CHECKS),
+            [
+                "bazel:mod-deps",
+                "bazel:mod-tidy",
+                "bazel:query-missing-manual-tags",
+                "bazel:run-buildifier-test",
+                "bazel:run-gazelle",
+                "bazel:run-go-mod-tidy",
+                "bazel:write-test-binaries-bzl",
+            ],
+        )
+        self.assertFalse(hasattr(bazel_lint, "CHECK_ORDER"))
+        self.assertFalse(hasattr(bazel_lint, "REMEDIATIONS"))
+        for name, check in bazel_lint.CHECKS.items():
+            self.assertTrue(callable(check.run), name)
+            self.assertTrue(check.remediation.strip(), name)
 
 
 class ReportFormattingTests(unittest.TestCase):
     def test_passing_collapsed_before_failing_expanded_and_remediations(self) -> None:
-        with tempfile.TemporaryDirectory(prefix="bazel-lint-report-") as tmp:
+        with tempfile.TemporaryDirectory() as tmp:
             tmp_dir = Path(tmp)
             pass_log = tmp_dir / "pass.log"
-            pass_log.write_text("all good without trailing newline", encoding="utf-8")
             fail_log = tmp_dir / "fail.log"
-            fail_log.write_text("diff --git a/BUILD.bazel b/BUILD.bazel\n+broken\n", encoding="utf-8")
+            pass_log.write_text("all clean\n", encoding="utf-8")
+            fail_log.write_text("diff --git a/MODULE.bazel.lock b/MODULE.bazel.lock", encoding="utf-8")
 
             results = [
                 bazel_lint.CheckResult(
@@ -85,32 +111,24 @@ class ReportFormattingTests(unittest.TestCase):
             ]
 
             buf = io.StringIO()
-            rc = bazel_lint.emit_report(buf, results, total_wall_s=6.7)
+            rc = bazel_lint.emit_report(buf, results, total_wall_s=5.0)
             out = buf.getvalue()
 
         self.assertEqual(rc, 1)
         pass_start = "\x1b[0Ksection_start:100:bazel_run_buildifier_test[collapsed=true]\r\x1b[0KPASS bazel:run-buildifier-test (2.5s)\n"
-        pass_end = "\x1b[0Ksection_end:103:bazel_run_buildifier_test\r\x1b[0K\n"
         fail_start = "\x1b[0Ksection_start:100:bazel_mod_deps\r\x1b[0KFAIL bazel:mod-deps (4.2s) [exit 1]\n"
-        fail_end = "\x1b[0Ksection_end:104:bazel_mod_deps\r\x1b[0K\n"
-
         self.assertIn(pass_start, out)
-        # Missing trailing newline in pass_log must be repaired so section_end starts on a new line.
-        self.assertIn("all good without trailing newline\n" + pass_end, out)
         self.assertIn(fail_start, out)
-        self.assertIn(fail_end, out)
-        self.assertNotIn("bazel_mod_deps[collapsed=true]", out)
-
-        # Passing sections appear before failing sections so failures sit at the bottom.
-        self.assertLess(out.index(pass_end), out.index(fail_start))
-        self.assertIn("1/2 passed, 1 failed (wall-clock: 6.7s)", out)
-        self.assertIn("bazel mod deps", out)
+        self.assertLess(out.index(pass_start), out.index(fail_start))
+        self.assertIn("diff --git a/MODULE.bazel.lock b/MODULE.bazel.lock\n\x1b[0Ksection_end:104:bazel_mod_deps", out)
+        self.assertIn("1/2 passed, 1 failed (wall-clock: 5.0s)", out)
+        self.assertIn("  - bazel:mod-deps:\n      bazel mod deps\n", out)
         self.assertNotIn("bazel run //bazel/buildifier", out)
 
     def test_all_passing_returns_zero_and_omits_remediation(self) -> None:
-        with tempfile.TemporaryDirectory(prefix="bazel-lint-pass-") as tmp:
+        with tempfile.TemporaryDirectory() as tmp:
             log = Path(tmp) / "ok.log"
-            log.write_text("ok\n", encoding="utf-8")
+            log.write_text("", encoding="utf-8")
             results = [
                 bazel_lint.CheckResult(
                     name="bazel:mod-tidy",
@@ -123,799 +141,484 @@ class ReportFormattingTests(unittest.TestCase):
                 ),
             ]
             buf = io.StringIO()
-            rc = bazel_lint.emit_report(buf, results, total_wall_s=1.0)
+            rc = bazel_lint.emit_report(buf, results, total_wall_s=1.2)
             out = buf.getvalue()
 
         self.assertEqual(rc, 0)
-        self.assertIn("1/1 passed, 0 failed", out)
+        self.assertIn("1/1 passed, 0 failed (wall-clock: 1.2s)", out)
         self.assertNotIn("remediation", out)
 
 
 class GitDiffAndEnvTests(unittest.TestCase):
-    def setUp(self) -> None:
-        self.tmp = tempfile.TemporaryDirectory(prefix="bazel-lint-git-")
-        self.addCleanup(self.tmp.cleanup)
-        self.repo = Path(self.tmp.name)
-        self.git_env = os.environ | {
-            "GIT_CONFIG_GLOBAL": os.devnull,
-            "GIT_CONFIG_NOSYSTEM": "1",
-            "GIT_AUTHOR_NAME": "Test",
-            "GIT_AUTHOR_EMAIL": "test@example.invalid",
-            "GIT_COMMITTER_NAME": "Test",
-            "GIT_COMMITTER_EMAIL": "test@example.invalid",
-        }
-        self._git("init", "-b", "main")
-        (self.repo / "MODULE.bazel").write_text("# module\n", encoding="utf-8")
-        (self.repo / "MODULE.bazel.lock").write_text("{}\n", encoding="utf-8")
-        (self.repo / "deps").mkdir()
-        (self.repo / "deps" / "foo.MODULE.bazel").write_text("# foo\n", encoding="utf-8")
-        self._git("add", ".")
-        self._git("commit", "-m", "init")
+    def test_configure_go_cache_env_mirrors_tools_bazel(self) -> None:
+        env: dict[str, str] = {"XDG_CACHE_HOME": "/tmp/ci-cache"}
+        bazel_lint.configure_go_cache_env(env)
+        self.assertEqual(env["GOCACHE"], "/tmp/ci-cache/go-build")
+        self.assertEqual(env["GOMODCACHE"], "/tmp/ci-cache/go/mod")
 
-    def _git(self, *args: str) -> None:
-        subprocess.run(["git", *args], cwd=self.repo, env=self.git_env, check=True, capture_output=True)
+        env2: dict[str, str] = {"XDG_CACHE_HOME": "/tmp/ci-cache", "GOCACHE": "/custom/go-build"}
+        bazel_lint.configure_go_cache_env(env2)
+        self.assertEqual(env2["GOCACHE"], "/custom/go-build")
+        self.assertEqual(env2["GOMODCACHE"], "/tmp/ci-cache/go/mod")
+
+    def test_to_exclude_pathspec_handles_plain_and_glob_magic(self) -> None:
+        self.assertEqual(bazel_lint._to_exclude_pathspec("MODULE.bazel.lock"), ":(exclude)MODULE.bazel.lock")
+        self.assertEqual(
+            bazel_lint._to_exclude_pathspec(":(glob)**/*.MODULE.bazel"),
+            ":(exclude,glob)**/*.MODULE.bazel",
+        )
 
     def test_scoped_diff_ignores_unrelated_dirty_files_and_catches_glob_matches(self) -> None:
-        # Dirty MODULE.bazel.lock (owned by mod-deps), then verify mod-tidy's scoped diff still passes.
-        (self.repo / "MODULE.bazel.lock").write_text('{"dirty": true}\n', encoding="utf-8")
-        log_path = self.repo / "check.log"
-        with log_path.open("w", encoding="utf-8") as log_file:
-            rc_clean = bazel_lint.run_cmd_and_diff(
-                ["true"],
-                ["MODULE.bazel", ":(glob)**/*.MODULE.bazel"],
-                cwd=str(self.repo),
-                env=self.git_env,
-                log_file=log_file,
-            )
-        self.assertEqual(rc_clean, 0)
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp)
+            _init_git_repo(repo)
+            (repo / "MODULE.bazel.lock").write_text('{"dirty": true}\n', encoding="utf-8")
 
-        # Now modify a nested .MODULE.bazel file and verify the glob catches it.
-        (self.repo / "deps" / "foo.MODULE.bazel").write_text("# changed\n", encoding="utf-8")
-        with log_path.open("w", encoding="utf-8") as log_file:
-            rc_dirty = bazel_lint.run_cmd_and_diff(
-                ["true"],
-                ["MODULE.bazel", ":(glob)**/*.MODULE.bazel"],
-                cwd=str(self.repo),
-                env=self.git_env,
-                log_file=log_file,
-            )
-        self.assertNotEqual(rc_dirty, 0)
-        self.assertIn("deps/foo.MODULE.bazel", log_path.read_text(encoding="utf-8"))
+            log_path = repo / ".clean.log"
+            with log_path.open("w", encoding="utf-8") as log:
+                rc_clean = bazel_lint.run_cmd_and_diff(
+                    ["true"],
+                    ["MODULE.bazel", ":(glob)**/*.MODULE.bazel"],
+                    cwd=str(repo),
+                    env=None,
+                    log_file=log,
+                )
+            self.assertEqual(rc_clean, 0)
+
+            (repo / "pkg/sub/deps.MODULE.bazel").write_text("# changed\n", encoding="utf-8")
+            log2_path = repo / ".dirty.log"
+            with log2_path.open("w", encoding="utf-8") as log2:
+                rc_dirty = bazel_lint.run_cmd_and_diff(
+                    ["true"],
+                    ["MODULE.bazel", ":(glob)**/*.MODULE.bazel"],
+                    cwd=str(repo),
+                    env=None,
+                    log_file=log2,
+                )
+            self.assertNotEqual(rc_dirty, 0)
+            self.assertIn("pkg/sub/deps.MODULE.bazel", log2_path.read_text(encoding="utf-8"))
 
     def test_command_failure_is_not_masked_by_clean_diff(self) -> None:
-        log_path = self.repo / "fail.log"
-        with log_path.open("w", encoding="utf-8") as log_file:
-            rc = bazel_lint.run_cmd_and_diff(
-                ["false"],
-                ["MODULE.bazel.lock"],
-                cwd=str(self.repo),
-                env=self.git_env,
-                log_file=log_file,
-            )
-        self.assertNotEqual(rc, 0)
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp)
+            _init_git_repo(repo)
+            log_path = repo / ".fail.log"
+            with log_path.open("w", encoding="utf-8") as log:
+                rc = bazel_lint.run_cmd_and_diff(
+                    ["false"],
+                    ["MODULE.bazel"],
+                    cwd=str(repo),
+                    env=None,
+                    log_file=log,
+                )
+            self.assertNotEqual(rc, 0)
 
-    def test_detached_env_sets_required_vars_and_clears_conflicts(self) -> None:
-        env = bazel_lint.detached_env(
-            {
-                "PATH": "/usr/bin",
-                "TEST_WORKSPACE": "_main",
-                "BAZEL_REAL": "/usr/bin/bazel-real",
-                "BAZELISK_SKIP_WRAPPER": "true",
-                "XDG_CACHE_HOME": "/ci/.cache",
-                "GOMODCACHE": "/image/go/pkg/mod",
-            },
-            workspace="/ws",
-            execroot="/exec",
-            runfiles_dir="/exec/bin.runfiles",
-        )
-        self.assertNotIn("TEST_WORKSPACE", env)
-        self.assertNotIn("BAZEL_REAL", env)
-        self.assertNotIn("BAZELISK_SKIP_WRAPPER", env)
-        self.assertEqual(env["BUILD_WORKSPACE_DIRECTORY"], "/ws")
-        self.assertEqual(env["BUILD_WORKING_DIRECTORY"], "/ws")
-        self.assertEqual(env["BUILD_EXECROOT"], "/exec")
-        self.assertEqual(env["RUNFILES_DIR"], "/exec/bin.runfiles")
-        self.assertEqual(env["GOTOOLCHAIN"], "local")
-        self.assertEqual(env["RULES_PYTHON_ADDITIONAL_INTERPRETER_ARGS"], "-I")
-        self.assertEqual(env["GOCACHE"], "/ci/.cache/go-build")
-        self.assertEqual(env["GOMODCACHE"], "/ci/.cache/go/mod")
+
+class UnscopedGitDiffGuardTests(unittest.TestCase):
+    def test_unexpected_tracked_file_edit_fails_runner_even_when_all_scoped_diffs_pass(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            repo = root / "repo"
+            _init_git_repo(repo)
+
+            launchers = {
+                spec.target: _write_executable(root / "scripts" / spec.script_name, "#!/usr/bin/env bash\nexit 0\n")
+                for spec in bazel_lint.TOOL_SPECS
+            }
+            fake_bin = root / "bin"
+            _write_executable(fake_bin / "dda", "#!/usr/bin/env bash\nexit 0\n")
+            _write_executable(
+                fake_bin / "bazel",
+                f"""#!/usr/bin/env bash
+if [ "$1" = "mod" ] && [ "$2" = "deps" ]; then
+  echo "unexpected modification" >> {shlex.quote(str(repo / "tracked_unrelated.txt"))}
+  exit 0
+fi
+exit 0
+""",
+            )
+
+            logs_dir = root / "logs"
+            logs_dir.mkdir()
+            with mock.patch.dict(os.environ, {"PATH": f"{fake_bin}:{os.environ['PATH']}"}):
+                results = bazel_lint.run_all_checks(str(repo), launchers, logs_dir)
+
+            by_name = {r.name: r for r in results}
+            for check_name in bazel_lint.CHECKS:
+                self.assertTrue(by_name[check_name].passed, f"{check_name} should pass its scoped check")
+            self.assertIn("git:diff-clean", by_name)
+            self.assertFalse(by_name["git:diff-clean"].passed)
+            diff_output = by_name["git:diff-clean"].log_path.read_text(encoding="utf-8")
+            self.assertIn("tracked_unrelated.txt", diff_output)
+            self.assertIn("unexpected modification", diff_output)
+
+            report_buf = io.StringIO()
+            report_rc = bazel_lint.emit_report(report_buf, results, total_wall_s=1.0)
+            self.assertEqual(report_rc, 1)
+            self.assertIn("FAIL git:diff-clean", report_buf.getvalue())
+
+    def test_already_reported_scoped_glob_diff_is_not_duplicated_but_extra_file_is_caught(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            repo = root / "repo"
+            _init_git_repo(repo)
+
+            (repo / "pkg/sub/deps.MODULE.bazel").write_text("# mod-tidy dirty\n", encoding="utf-8")
+            dummy_log = root / "dummy.log"
+            dummy_log.write_text("", encoding="utf-8")
+            failed_mod_tidy = [
+                bazel_lint.CheckResult(
+                    name="bazel:mod-tidy",
+                    remediation="bazel mod tidy",
+                    returncode=1,
+                    duration_s=1.0,
+                    start_ts=1,
+                    end_ts=2,
+                    log_path=dummy_log,
+                ),
+            ]
+            self.assertIsNone(bazel_lint.check_unscoped_git_diff(str(repo), root, failed_mod_tidy))
+
+            (repo / "tracked_unrelated.txt").write_text("unexpected\n", encoding="utf-8")
+            guard_result = bazel_lint.check_unscoped_git_diff(str(repo), root, failed_mod_tidy)
+            self.assertIsNotNone(guard_result)
+            assert guard_result is not None
+            self.assertFalse(guard_result.passed)
+            guard_log = guard_result.log_path.read_text(encoding="utf-8")
+            self.assertIn("tracked_unrelated.txt", guard_log)
+            self.assertNotIn("pkg/sub/deps.MODULE.bazel", guard_log)
 
 
 class QueryAndParallelExecutionTests(unittest.TestCase):
     def test_query_missing_manual_tags_outcomes(self) -> None:
-        with tempfile.TemporaryDirectory(prefix="bazel-lint-query-") as tmp:
-            root = Path(tmp)
-            fake_bin = root / "bin"
-            fake_bazel = _write_executable(
-                fake_bin / "bazel",
-                """#!/usr/bin/env bash
-echo "INFO: Loading..." >&2
-case "$FAKE_MODE" in
-  clean) exit 0 ;;
-  missing) echo "test/new-e2e/tests/foo/BUILD.bazel:10:1: go_test rule //test/new-e2e/tests/foo:foo_test"; exit 0 ;;
-  error) echo "ERROR: query failed" >&2; exit 2 ;;
-esac
-""",
-            )
-            self.assertTrue(fake_bazel.exists())
-            base_env = os.environ | {"PATH": f"{fake_bin}:{os.environ['PATH']}"}
+        with tempfile.TemporaryDirectory() as tmp:
+            fake_bin = Path(tmp) / "bin"
+            ctx = bazel_lint.CheckContext(workspace=tmp, launchers={}, launcher_errors={})
 
-            for mode, expected_rc, expected_text in [
-                ("clean", 0, "INFO: Loading..."),
-                ("missing", 1, 'Found missing "manual" tags in e2e test targets:'),
-                ("error", 2, "ERROR: query failed"),
-            ]:
-                log_path = root / f"{mode}.log"
-                with log_path.open("w", encoding="utf-8") as log_file:
-                    rc = bazel_lint.run_query_missing_manual_tags(
-                        workspace=str(root),
-                        env=base_env | {"FAKE_MODE": mode},
-                        log_file=log_file,
-                    )
-                self.assertEqual(rc, expected_rc, mode)
-                self.assertIn(expected_text, log_path.read_text(encoding="utf-8"))
+            _write_executable(fake_bin / "bazel", "#!/usr/bin/env bash\nexit 0\n")
+            with mock.patch.dict(os.environ, {"PATH": f"{fake_bin}:{os.environ['PATH']}"}):
+                log = io.StringIO()
+                self.assertEqual(bazel_lint.run_query_missing_manual_tags(ctx, log), 0)
+
+            _write_executable(
+                fake_bin / "bazel",
+                "#!/usr/bin/env bash\necho '/repo/test/new-e2e/foo/BUILD.bazel:10:1: go_test rule'\nexit 0\n",
+            )
+            with mock.patch.dict(os.environ, {"PATH": f"{fake_bin}:{os.environ['PATH']}"}):
+                log = io.StringIO()
+                rc = bazel_lint.run_query_missing_manual_tags(ctx, log)
+                self.assertEqual(rc, 1)
+                self.assertIn('Found missing "manual" tags in e2e test targets:', log.getvalue())
+                self.assertIn("/repo/test/new-e2e/foo/BUILD.bazel:10:1", log.getvalue())
+
+            _write_executable(fake_bin / "bazel", "#!/usr/bin/env bash\necho 'query syntax error' >&2\nexit 7\n")
+            with mock.patch.dict(os.environ, {"PATH": f"{fake_bin}:{os.environ['PATH']}"}):
+                log = io.StringIO()
+                rc = bazel_lint.run_query_missing_manual_tags(ctx, log)
+                self.assertEqual(rc, 7)
+                self.assertIn("query syntax error", log.getvalue())
 
     def test_run_all_checks_runs_all_to_completion_and_respects_buildifier_barrier(self) -> None:
-        with tempfile.TemporaryDirectory(prefix="bazel-lint-e2e-") as tmp:
+        with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             repo = root / "repo"
-            repo.mkdir()
-            git_env = os.environ | {
-                "GIT_CONFIG_GLOBAL": os.devnull,
-                "GIT_CONFIG_NOSYSTEM": "1",
-                "GIT_AUTHOR_NAME": "Test",
-                "GIT_AUTHOR_EMAIL": "test@example.invalid",
-                "GIT_COMMITTER_NAME": "Test",
-                "GIT_COMMITTER_EMAIL": "test@example.invalid",
-            }
-            subprocess.run(["git", "init", "-b", "main"], cwd=repo, env=git_env, check=True, capture_output=True)
-            (repo / "MODULE.bazel").write_text("# mod\n", encoding="utf-8")
-            (repo / "MODULE.bazel.lock").write_text("{}\n", encoding="utf-8")
-            (repo / "test/new-e2e/tests").mkdir(parents=True)
-            (repo / "test/new-e2e/tests/test_binaries.bzl").write_text("TEST_BINARIES = {}\n", encoding="utf-8")
-            (repo / "bazel/go_tags").mkdir(parents=True)
-            (repo / "bazel/go_tags/closure_tags.bzl").write_text("CLOSURE_TAGS = {}\n", encoding="utf-8")
-            subprocess.run(["git", "add", "."], cwd=repo, env=git_env, check=True, capture_output=True)
-            subprocess.run(["git", "commit", "-m", "init"], cwd=repo, env=git_env, check=True, capture_output=True)
-
-            execroot = root / "execroot"
-            marker = root / "buildifier.done"
+            _init_git_repo(repo)
             events_log = root / "events.log"
+            fake_bin = root / "bin"
 
-            # Bounded 5s loopback rendezvous: both buildifier:test and bazel query must
-            # connect concurrently; if a regression serializes them, the socket times out
-            # cleanly instead of deadlocking the test suite.
-            rendezvous = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-            rendezvous.bind(("127.0.0.1", 0))
-            rendezvous.listen(2)
-            rendezvous.settimeout(5.0)
-            rendezvous_port = rendezvous.getsockname()[1]
+            rendezvous_sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+            rendezvous_sock.bind(("127.0.0.1", 0))
+            rendezvous_sock.listen(1)
+            rendezvous_sock.settimeout(5.0)
+            rendezvous_port = rendezvous_sock.getsockname()[1]
+            rendezvous_error: list[BaseException] = []
 
-            def _serve_rendezvous() -> None:
-                clients: list[socket.socket] = []
+            def _rendezvous_server() -> None:
                 try:
-                    for _ in range(2):
-                        conn, _ = rendezvous.accept()
-                        clients.append(conn)
-                    for conn in clients:
-                        conn.sendall(b"ok")
-                except TimeoutError:
-                    for conn in clients:
-                        conn.sendall(b"timeout")
-                finally:
-                    for conn in clients:
-                        conn.close()
-                    rendezvous.close()
+                    with rendezvous_sock:
+                        conn, _ = rendezvous_sock.accept()
+                        with conn:
+                            conn.settimeout(5.0)
+                            if conn.recv(64) == b"query_ready":
+                                conn.sendall(b"go")
+                except BaseException as exc:
+                    rendezvous_error.append(exc)
 
-            rendezvous_thread = threading.Thread(target=_serve_rendezvous, daemon=True)
+            rendezvous_thread = threading.Thread(target=_rendezvous_server, daemon=True)
             rendezvous_thread.start()
 
-            rendezvous_client = _write_executable(
-                root / "rendezvous_client.py",
-                f"""#!{sys.executable}
-import socket
-import sys
+            launchers = {
+                "//bazel/buildifier:test": _write_executable(
+                    root / "scripts" / "buildifier_test.sh",
+                    f"""#!{sys.executable}
+import socket, sys
 
-with socket.create_connection(("127.0.0.1", {rendezvous_port}), timeout=5) as sock:
-    sock.settimeout(5)
-    sys.exit(0 if sock.recv(16) == b"ok" else 98)
-""",
-            )
-
-            def make_tool(rel: str, body: str) -> str:
-                exe = _write_executable(execroot / rel, body)
-                _populate_runfiles_tree(exe, rel)
-                return str(exe)
-
-            executables = {
-                "//bazel/buildifier:test": make_tool(
-                    "bin/buildifier_test",
-                    f"""#!/usr/bin/env bash
-# Blocks (max 5s) until bazel query connects concurrently, proving both lanes overlap.
-{rendezvous_client} || {{ echo "TIMEOUT: bazel query did not run concurrently" >&2; exit 98; }}
-echo "buildifier_finished" >> "{events_log}"
-touch "{marker}"
-echo "formatting diff found" >&2
-exit 1
+with open({str(events_log)!r}, "a", encoding="utf-8") as f:
+    f.write("buildifier:start\\n")
+with socket.create_connection(("127.0.0.1", {rendezvous_port}), timeout=5.0) as sock:
+    sock.settimeout(5.0)
+    sock.sendall(b"query_ready")
+    assert sock.recv(64) == b"go"
+with open({str(events_log)!r}, "a", encoding="utf-8") as f:
+    f.write("buildifier:end\\n")
+print("simulated buildifier diff")
+sys.exit(4)
 """,
                 ),
-                "//:gazelle": make_tool(
-                    "bin/gazelle",
+                "//:gazelle": _write_executable(
+                    root / "scripts" / "gazelle_diff.sh",
                     f"""#!/usr/bin/env bash
-echo "gazelle_ran:$*" >> "{events_log}"
+echo "gazelle:run" >> {shlex.quote(str(events_log))}
 exit 0
 """,
                 ),
-                "//:go_mod_tidy_all": make_tool(
-                    "bin/go_mod_tidy_all",
+                "//:go_mod_tidy_all": _write_executable(
+                    root / "scripts" / "go_mod_tidy_all.sh",
                     f"""#!/usr/bin/env bash
-echo "go_mod_tidy_ran:$*" >> "{events_log}"
+echo "go_mod_tidy:run" >> {shlex.quote(str(events_log))}
 exit 0
 """,
                 ),
-                "//tasks:write_go_tag_manifest": make_tool(
-                    "bin/write_go_tag_manifest",
+                "//tasks:write_go_tag_manifest": _write_executable(
+                    root / "scripts" / "write_go_tag_manifest.sh",
                     f"""#!/usr/bin/env bash
-test -f "{marker}" || {{ echo "RACE: write_go_tag_manifest ran before buildifier finished" >&2; exit 99; }}
-echo "write_tag_manifest_ran" >> "{events_log}"
+echo "tag_manifest:run" >> {shlex.quote(str(events_log))}
 exit 0
 """,
                 ),
             }
 
-            fake_bin = root / "fake_bin"
             _write_executable(
                 fake_bin / "dda",
                 f"""#!/usr/bin/env bash
-test -f "{marker}" || {{ echo "RACE: write-test-binaries-bzl ran before buildifier finished" >&2; exit 99; }}
-echo "dda_ran:$*" >> "{events_log}"
+echo "write_test_binaries:run" >> {shlex.quote(str(events_log))}
 exit 0
 """,
             )
             _write_executable(
                 fake_bin / "bazel",
                 f"""#!/usr/bin/env bash
-echo "bazel_ran:$1:$2" >> "{events_log}"
-if [[ "$1" == "query" ]]; then
-  {rendezvous_client} || {{ echo "TIMEOUT: buildifier did not run concurrently" >&2; exit 98; }}
-  exit 0
-fi
-if [[ "$1" == "mod" && "$2" == "deps" ]]; then
-  echo '{{"stale": true}}' > "{repo}/MODULE.bazel.lock"
-  exit 0
-fi
-if [[ "$1" == "mod" && "$2" == "tidy" ]]; then
-  test -f "{marker}" || {{ echo "RACE: mod-tidy ran before buildifier finished" >&2; exit 99; }}
-  exit 0
-fi
+case "$1" in
+  query)
+    echo "query:run" >> {shlex.quote(str(events_log))}
+    exit 0
+    ;;
+  mod)
+    echo "mod_$2:run" >> {shlex.quote(str(events_log))}
+    if [ "$2" = "deps" ]; then
+      echo '{{"updated": true}}' > {shlex.quote(str(repo / "MODULE.bazel.lock"))}
+    fi
+    exit 0
+    ;;
+esac
 exit 0
 """,
             )
 
             logs_dir = root / "logs"
             logs_dir.mkdir()
-            patched_env = git_env | {"PATH": f"{fake_bin}:{os.environ['PATH']}"}
-            with mock.patch.dict(os.environ, patched_env, clear=True):
-                results = bazel_lint.run_all_checks(str(repo), str(execroot), executables, logs_dir)
-                buf = io.StringIO()
-                rc = bazel_lint.emit_report(buf, results, total_wall_s=1.0)
-            rendezvous_thread.join(timeout=5.0)
+            try:
+                with mock.patch.dict(os.environ, {"PATH": f"{fake_bin}:{os.environ['PATH']}"}):
+                    results = bazel_lint.run_all_checks(str(repo), launchers, logs_dir)
+            finally:
+                rendezvous_thread.join(timeout=6.0)
+                rendezvous_sock.close()
 
-            out = buf.getvalue()
+            self.assertFalse(rendezvous_error, f"Concurrency rendezvous failed: {rendezvous_error}")
+
             by_name = {r.name: r for r in results}
-            self.assertEqual(rc, 1)
-            self.assertEqual(len(results), 7)
-            # Only buildifier:test and mod-deps failed; dirty MODULE.bazel.lock did not break mod-tidy.
+            self.assertEqual([r.name for r in results], list(bazel_lint.CHECKS))
             self.assertEqual(
-                {name for name, r in by_name.items() if not r.passed},
+                {r.name for r in results if not r.passed},
                 {"bazel:run-buildifier-test", "bazel:mod-deps"},
             )
-            # Every check ran to completion despite failures.
-            events = events_log.read_text(encoding="utf-8")
-            self.assertIn("gazelle_ran:-mode=diff", events)
-            self.assertIn("go_mod_tidy_ran:-diff", events)
-            self.assertIn("write_tag_manifest_ran", events)
-            self.assertIn("dda_ran:inv -- -e new-e2e-tests.write-test-binaries-bzl", events)
-            self.assertIn("bazel_ran:mod:deps", events)
-            self.assertIn("bazel_ran:mod:tidy", events)
-            # Failing sections appear after passing sections and remediation lists both failures only.
-            self.assertIn("5/7 passed, 2 failed", out)
-            self.assertIn("bazel run //bazel/buildifier", out)
-            self.assertIn("bazel mod deps", out)
-            self.assertNotIn("bazel mod tidy", out)
+            self.assertEqual(by_name["bazel:run-buildifier-test"].returncode, 4)
+            self.assertEqual(by_name["bazel:mod-deps"].returncode, 1)
+            self.assertTrue(by_name["bazel:mod-tidy"].passed)
+            self.assertTrue(by_name["bazel:run-gazelle"].passed)
+
+            events = events_log.read_text(encoding="utf-8").splitlines()
+            buildifier_end_idx = events.index("buildifier:end")
+            for writer in ("write_test_binaries:run", "tag_manifest:run", "mod_deps:run", "mod_tidy:run"):
+                self.assertGreater(events.index(writer), buildifier_end_idx)
+            self.assertLess(events.index("mod_deps:run"), events.index("mod_tidy:run"))
 
 
-class ToolBuildFailureTests(unittest.TestCase):
-    def _init_repo(self, repo: Path, git_env: dict[str, str]) -> None:
-        repo.mkdir()
-        subprocess.run(["git", "init", "-b", "main"], cwd=repo, env=git_env, check=True, capture_output=True)
-        (repo / "MODULE.bazel").write_text("# mod\n", encoding="utf-8")
-        (repo / "MODULE.bazel.lock").write_text("{}\n", encoding="utf-8")
-        (repo / "test/new-e2e/tests").mkdir(parents=True)
-        (repo / "test/new-e2e/tests/test_binaries.bzl").write_text("TEST_BINARIES = {}\n", encoding="utf-8")
-        (repo / "bazel/go_tags").mkdir(parents=True)
-        (repo / "bazel/go_tags/closure_tags.bzl").write_text("CLOSURE_TAGS = {}\n", encoding="utf-8")
-        subprocess.run(["git", "add", "."], cwd=repo, env=git_env, check=True, capture_output=True)
-        subprocess.run(["git", "commit", "-m", "init"], cwd=repo, env=git_env, check=True, capture_output=True)
-
-    def _run_main_with_build_outcomes(
-        self,
-        succeeded_targets: list[str],
-        *,
-        extra_bep_events: list[dict] | None = None,
-        stale_targets_on_disk: list[str] | None = None,
-    ) -> tuple[int, str, str]:
-        with tempfile.TemporaryDirectory(prefix="bazel-lint-buildfail-") as tmp:
+class LauncherGenerationFailureTests(unittest.TestCase):
+    def _run_main_with_script_path_outcomes(self, succeeding_targets: Sequence[str]) -> tuple[int, str, list[str]]:
+        succeeding = set(succeeding_targets)
+        with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             repo = root / "repo"
-            git_env = os.environ | {
-                "GIT_CONFIG_GLOBAL": os.devnull,
-                "GIT_CONFIG_NOSYSTEM": "1",
-                "GIT_AUTHOR_NAME": "Test",
-                "GIT_AUTHOR_EMAIL": "test@example.invalid",
-                "GIT_COMMITTER_NAME": "Test",
-                "GIT_COMMITTER_EMAIL": "test@example.invalid",
-            }
-            self._init_repo(repo, git_env)
-
-            execroot = root / "execroot"
+            _init_git_repo(repo)
             events_log = root / "events.log"
-            target_bins = {
-                "//bazel/buildifier:test": "bin/buildifier_test",
-                "//:gazelle": "bin/gazelle",
-                "//:go_mod_tidy_all": "bin/go_mod_tidy_all",
-                "//tasks:write_go_tag_manifest": "bin/write_go_tag_manifest",
-            }
-            on_disk = set(succeeded_targets) | set(stale_targets_on_disk or ())
-            for target in on_disk:
-                rel = target_bins[target]
-                exe = _write_executable(
-                    execroot / rel,
-                    f'#!/usr/bin/env bash\necho "tool_ran:{target}" >> "{events_log}"\nexit 0\n',
-                )
-                _populate_runfiles_tree(exe, rel)
+            fake_bin = root / "bin"
 
-            bep_lines = [
-                json.dumps({"id": {"targetCompleted": {"label": t}}, "completed": {"success": t in succeeded_targets}})
-                for t in target_bins
-            ] + [json.dumps(ev) for ev in (extra_bep_events or ())]
-            # Return cquery lines for every target present on disk so a stale binary would
-            # be resolved if BEP filtering mistakenly accepted it.
-            cquery_lines = [f"@@{t}\t{target_bins[t]}" for t in on_disk]
-
-            fake_bin = root / "fake_bin"
             _write_executable(
                 fake_bin / "dda",
-                f'#!/usr/bin/env bash\necho "dda_ran" >> "{events_log}"\nexit 0\n',
+                f"""#!/usr/bin/env bash
+echo "write_test_binaries:run" >> {shlex.quote(str(events_log))}
+exit 0
+""",
             )
             _write_executable(
                 fake_bin / "bazel",
                 f"""#!{sys.executable}
-import sys
+import stat, sys
 from pathlib import Path
 
 args = sys.argv[1:]
-cmd = args[0]
-if cmd == "build":
-    assert "--keep_going" in args, f"missing --keep_going in {{args}}"
-    for a in args:
-        if a.startswith("--build_event_json_file="):
-            Path(a.split("=", 1)[1]).write_text({(chr(10).join(bep_lines) + chr(10))!r}, encoding="utf-8")
-    print("ERROR: broken target //:gazelle", file=sys.stderr)
+cmd = args[0] if args else ""
+events = Path({str(events_log)!r})
+succeeding = {succeeding!r}
+
+if cmd == "run":
+    script_path = None
+    target = None
+    for a in args[1:]:
+        if a.startswith("--script_path="):
+            script_path = Path(a.split("=", 1)[1])
+        elif a.startswith("//"):
+            target = a
+            break
+    if target in succeeding and script_path is not None:
+        script_path.write_text(
+            f"#!/usr/bin/env bash\\necho 'tool:{{target}}' >> {str(events_log)!r}\\nexit 0\\n",
+            encoding="utf-8",
+        )
+        script_path.chmod(script_path.stat().st_mode | stat.S_IXUSR)
+        sys.exit(0)
+    print(f"ERROR: build failed for {{target}}", file=sys.stderr)
     sys.exit(1)
-if cmd == "info":
-    print({str(execroot)!r})
+if cmd == "query":
+    with events.open("a", encoding="utf-8") as f:
+        f.write("query:run\\n")
     sys.exit(0)
-if cmd == "cquery":
-    for line in {cquery_lines!r}:
-        print(line)
+if cmd == "mod":
+    with events.open("a", encoding="utf-8") as f:
+        f.write(f"mod_{{args[1]}}:run\\n")
     sys.exit(0)
-with open({str(events_log)!r}, "a", encoding="utf-8") as f:
-    print(f"bazel_ran:{{cmd}}:{{args[1] if len(args) > 1 else ''}}", file=f)
 sys.exit(0)
 """,
             )
 
-            patched_env = git_env | {"PATH": f"{fake_bin}:{os.environ['PATH']}"}
-            stdout = io.StringIO()
+            buf = io.StringIO()
             old_cwd = os.getcwd()
             try:
                 os.chdir(repo)
                 with (
-                    mock.patch.dict(os.environ, patched_env, clear=True),
-                    contextlib.redirect_stdout(stdout),
+                    mock.patch.dict(os.environ, {"PATH": f"{fake_bin}:{os.environ['PATH']}"}),
+                    contextlib.redirect_stdout(buf),
                 ):
                     rc = bazel_lint.main()
             finally:
                 os.chdir(old_cwd)
-            events = events_log.read_text(encoding="utf-8") if events_log.exists() else ""
-            return rc, stdout.getvalue(), events
 
-    def test_partial_tool_build_failure_runs_built_and_independent_checks(self) -> None:
-        rc, out, events = self._run_main_with_build_outcomes(
+            events = events_log.read_text(encoding="utf-8").splitlines() if events_log.exists() else []
+            return rc, buf.getvalue(), events
+
+    def test_partial_launcher_failure_runs_built_and_independent_checks(self) -> None:
+        rc, out, events = self._run_main_with_script_path_outcomes(
             ["//bazel/buildifier:test", "//:go_mod_tidy_all", "//tasks:write_go_tag_manifest"]
         )
         self.assertEqual(rc, 1)
-        # Other built tools and all 4 independent checks still executed.
-        self.assertIn("tool_ran://bazel/buildifier:test", events)
-        self.assertIn("tool_ran://:go_mod_tidy_all", events)
-        self.assertIn("tool_ran://tasks:write_go_tag_manifest", events)
-        self.assertIn("dda_ran", events)
-        self.assertIn("bazel_ran:mod:deps", events)
-        self.assertIn("bazel_ran:mod:tidy", events)
-        self.assertIn("bazel_ran:query:", events)
-        # Summary and remediation are still emitted, and only bazel:run-gazelle failed.
-        self.assertIn("Bazel Lint Summary", out)
+        self.assertIn("tool://bazel/buildifier:test", events)
+        self.assertIn("tool://:go_mod_tidy_all", events)
+        self.assertIn("tool://tasks:write_go_tag_manifest", events)
+        self.assertNotIn("tool://:gazelle", events)
+        for independent in ("query:run", "write_test_binaries:run", "mod_deps:run", "mod_tidy:run"):
+            self.assertIn(independent, events)
         self.assertIn("6/7 passed, 1 failed", out)
-        self.assertIn("Blocked: failed to build //:gazelle.", out)
-        self.assertEqual(out.count("ERROR: broken target //:gazelle"), 1)
         self.assertIn("bazel run //:gazelle && dda inv go.write-tag-manifest", out)
+        self.assertIn("Blocked: failed to prepare //:gazelle.", out)
 
-    def test_aspect_completion_does_not_authorize_stale_binary(self) -> None:
-        # Base target //:gazelle fails while an aspect for //:gazelle succeeds and a
-        # stale binary already exists in execroot; the runner must treat it as failed.
-        rc, out, events = self._run_main_with_build_outcomes(
-            ["//bazel/buildifier:test", "//:go_mod_tidy_all", "//tasks:write_go_tag_manifest"],
-            extra_bep_events=[
-                {
-                    "id": {"targetCompleted": {"label": "//:gazelle", "aspect": "//tools:info.bzl%info_aspect"}},
-                    "completed": {"success": True},
-                }
-            ],
-            stale_targets_on_disk=["//:gazelle"],
-        )
+    def test_complete_launcher_failure_still_runs_independent_checks(self) -> None:
+        rc, out, events = self._run_main_with_script_path_outcomes([])
         self.assertEqual(rc, 1)
-        self.assertNotIn("tool_ran://:gazelle", events)
-        self.assertIn("Blocked: failed to build //:gazelle.", out)
-        self.assertIn("6/7 passed, 1 failed", out)
-
-    def test_complete_tool_build_failure_still_runs_independent_checks(self) -> None:
-        rc, out, events = self._run_main_with_build_outcomes([])
-        self.assertEqual(rc, 1)
-        # All 4 independent checks still ran despite 0 tools building.
-        self.assertIn("dda_ran", events)
-        self.assertIn("bazel_ran:mod:deps", events)
-        self.assertIn("bazel_ran:mod:tidy", events)
-        self.assertIn("bazel_ran:query:", events)
-        self.assertIn("Bazel Lint Summary", out)
+        for independent in ("query:run", "write_test_binaries:run", "mod_deps:run", "mod_tidy:run"):
+            self.assertIn(independent, events)
         self.assertIn("4/7 passed, 3 failed", out)
-        # Build diagnostics appear only once (in bazel_build_tools), not duplicated per blocked check.
-        self.assertEqual(out.count("ERROR: broken target //:gazelle"), 1)
-        self.assertIn("Blocked: failed to build //bazel/buildifier:test.", out)
-        self.assertIn("Blocked: failed to build //:gazelle.", out)
-        self.assertIn("Blocked: failed to build //:go_mod_tidy_all.", out)
-        self.assertIn("bazel run //bazel/buildifier", out)
-        self.assertIn("bazel run //:gazelle && dda inv go.write-tag-manifest", out)
-        self.assertIn("bazel run //:go_mod_tidy_all", out)
+        self.assertIn("Blocked: failed to prepare //bazel/buildifier:test.", out)
+        self.assertIn("Blocked: failed to prepare //:gazelle.", out)
+        self.assertIn("Blocked: failed to prepare //:go_mod_tidy_all.", out)
 
 
 class LinuxCpuAffinityTests(unittest.TestCase):
     def test_compute_linux_cpu_affinity_rotates_and_parses_limits(self) -> None:
-        allowed = [0, 1, 2, 3, 4, 5, 6, 7]
-        self.assertEqual(bazel_lint.compute_linux_cpu_affinity("4", allowed, 3, "max 100000\n"), [3, 4, 5, 6])
-        # Wrap around from pivot near end.
-        self.assertEqual(bazel_lint.compute_linux_cpu_affinity("4", allowed, 6, "max 100000\n"), [6, 7, 0, 1])
-        # Millicores round up (1500m -> 2 CPUs).
-        self.assertEqual(bazel_lint.compute_linux_cpu_affinity("1500m", allowed, 2, "max\n"), [2, 3])
-        # Numeric cgroup quota means kernel already enforces CPU limit; do not pin.
-        self.assertIsNone(bazel_lint.compute_linux_cpu_affinity("4", allowed, 0, "400000 100000\n"))
-        self.assertIsNone(bazel_lint.compute_linux_cpu_affinity(None, allowed, 0, "max 100000\n"))
+        self.assertEqual(
+            bazel_lint.compute_linux_cpu_affinity("4", [0, 1, 2, 3, 4, 5, 6, 7], pivot_cpu=5), {5, 6, 7, 0}
+        )
+        self.assertEqual(bazel_lint.compute_linux_cpu_affinity("1500m", [0, 2, 4, 6], pivot_cpu=3), {4, 6})
+        self.assertEqual(bazel_lint.compute_linux_cpu_affinity("16", [0, 1, 2, 3], pivot_cpu=2), {0, 1, 2, 3})
+        self.assertIsNone(bazel_lint.compute_linux_cpu_affinity("0", [0, 1]))
+        self.assertIsNone(bazel_lint.compute_linux_cpu_affinity("not-a-number", [0, 1]))
+        self.assertIsNone(bazel_lint.compute_linux_cpu_affinity("nan", [0, 1]))
 
     def test_apply_linux_cpu_affinity_env_cgroup_and_platform(self) -> None:
-        with tempfile.TemporaryDirectory(prefix="bazel-lint-cpu-") as tmp:
-            cgroup = Path(tmp) / "cpu.max"
-            cgroup.write_text("max 100000\n", encoding="utf-8")
+        with tempfile.TemporaryDirectory() as tmp:
+            cpu_max = Path(tmp) / "cpu.max"
+            cpu_max.write_text("max 100000\n", encoding="utf-8")
 
-            applied: list[tuple[int, list[int]]] = []
-            selected = bazel_lint.apply_linux_cpu_affinity(
-                system="Linux",
-                env={"KUBERNETES_CPU_LIMIT": "4"},
-                cgroup_path=cgroup,
-                get_affinity=lambda _pid: {0, 1, 2, 3, 4, 5},
-                set_affinity=lambda pid, cpus: applied.append((pid, list(cpus))),
-                get_pivot_cpu=lambda: 4,
-            )
-            self.assertEqual(selected, [4, 5, 0, 1])
-            self.assertEqual(applied, [(0, [4, 5, 0, 1])])
+            set_calls: list[tuple[int, set[int]]] = []
 
-            # Missing cgroup file falls back to "max" (matching tools/bazel).
-            applied.clear()
-            selected_missing = bazel_lint.apply_linux_cpu_affinity(
-                system="Linux",
-                env={"KUBERNETES_CPU_LIMIT": "2000m"},
-                cgroup_path=Path(tmp) / "nonexistent",
-                get_affinity=lambda _pid: {0, 1, 2, 3},
-                set_affinity=lambda pid, cpus: applied.append((pid, list(cpus))),
-                get_pivot_cpu=lambda: 1,
-            )
-            self.assertEqual(selected_missing, [1, 2])
-            self.assertEqual(applied, [(0, [1, 2])])
+            def fake_get(_pid: int) -> set[int]:
+                return set(range(8))
 
-            # Active cgroup quota skips pinning.
-            cgroup.write_text("400000 100000\n", encoding="utf-8")
-            applied.clear()
-            self.assertIsNone(
-                bazel_lint.apply_linux_cpu_affinity(
-                    system="Linux",
-                    env={"KUBERNETES_CPU_LIMIT": "4"},
-                    cgroup_path=cgroup,
-                    get_affinity=lambda _pid: {0, 1, 2, 3},
-                    set_affinity=lambda pid, cpus: applied.append((pid, list(cpus))),
-                    get_pivot_cpu=lambda: 0,
-                )
-            )
-            self.assertEqual(applied, [])
+            def fake_set(pid: int, cpus: set[int]) -> None:
+                set_calls.append((pid, set(cpus)))
 
-            # Non-Linux skips pinning.
-            cgroup.write_text("max 100000\n", encoding="utf-8")
-            self.assertIsNone(
-                bazel_lint.apply_linux_cpu_affinity(
-                    system="Darwin",
-                    env={"KUBERNETES_CPU_LIMIT": "4"},
-                    cgroup_path=cgroup,
-                    get_affinity=lambda _pid: {0, 1, 2, 3},
-                    set_affinity=lambda pid, cpus: applied.append((pid, list(cpus))),
-                    get_pivot_cpu=lambda: 0,
-                )
-            )
-            self.assertEqual(applied, [])
-
-
-class RunfilesCwdResolutionTests(unittest.TestCase):
-    def _make_go_shim_launcher(self, path: Path) -> Path:
-        """Create a launcher mirroring bazel/rules/go_shim/template.sh relative $OLDPWD resolution."""
-        return _write_executable(
-            path,
-            """#!/usr/bin/env bash
-set -euo pipefail
-cd "$BUILD_WORKING_DIRECTORY"
-GOROOT="$OLDPWD/../ext_go_sdk" PATH="$OLDPWD/../ext_go_sdk/bin:$PATH" exec "$OLDPWD/tools/inner_tool" "$@"
-""",
-        )
-
-    def test_valid_non_main_runfiles_tree_runs_go_shim_detached(self) -> None:
-        with tempfile.TemporaryDirectory(prefix="bazel-lint-runfiles-") as tmp:
-            root = Path(tmp)
-            workspace = root / "workspace"
-            workspace.mkdir()
-            execroot = root / "execroot" / "custom_repo"
-            exe = self._make_go_shim_launcher(execroot / "bin" / "go_mod_tidy_all.sh")
-
-            runfiles = Path(f"{exe}.runfiles")
-            repo_dir = runfiles / "custom_repo"
-            # Materialize main repo executable, inner tool, and external Go SDK relative to repo_dir.
-            exe_link = repo_dir / "bin" / "go_mod_tidy_all.sh"
-            exe_link.parent.mkdir(parents=True)
-            exe_link.symlink_to(exe)
-            inner_tool = _write_executable(
-                repo_dir / "tools" / "inner_tool",
-                '#!/usr/bin/env bash\nset -euo pipefail\ngo_out=$(fake_go)\necho "DETACHED:$go_out:$*:$PWD"\n',
-            )
-            fake_go = _write_executable(
-                runfiles / "ext_go_sdk" / "bin" / "fake_go",
-                "#!/usr/bin/env bash\necho go1.25\n",
-            )
-            (runfiles / "MANIFEST").write_text(
-                f"custom_repo/bin/go_mod_tidy_all.sh {exe}\n"
-                f"custom_repo/tools/inner_tool {inner_tool}\n"
-                f"ext_go_sdk/bin/fake_go {fake_go}\n",
-                encoding="utf-8",
-            )
-
-            resolved = bazel_lint.resolve_runfiles_cwd(str(exe))
-            self.assertEqual(resolved, str(repo_dir))
-
-            log_path = root / "tool.log"
-            with log_path.open("w", encoding="utf-8") as log_file:
-                rc = bazel_lint.run_detached_binary(
-                    str(exe),
-                    ("-diff",),
-                    workspace=str(workspace),
-                    execroot=str(execroot),
-                    log_file=log_file,
-                    target="//:go_mod_tidy_all",
-                )
-            self.assertEqual(rc, 0)
-            output = log_path.read_text(encoding="utf-8").strip()
-            self.assertTrue(output.startswith("DETACHED:go1.25:-diff:"), output)
-            self.assertEqual(os.path.realpath(output.split(":")[-1]), os.path.realpath(str(workspace)))
-
-    def test_manifest_only_and_empty_or_incomplete_trees_fall_back_to_bazel_run(self) -> None:
-        with tempfile.TemporaryDirectory(prefix="bazel-lint-runfiles-fb-") as tmp:
-            root = Path(tmp)
-            workspace = root / "workspace"
-            workspace.mkdir()
-            bazel_invocations = root / "bazel_invocations.log"
-            fake_bin = root / "fake_bin"
-            _write_executable(
-                fake_bin / "bazel",
-                f"""#!/usr/bin/env bash
-echo "BAZEL_FALLBACK:$*" >> "{bazel_invocations}"
-exit 0
-""",
-            )
-            patched_env = os.environ | {"PATH": f"{fake_bin}:{os.environ['PATH']}"}
-
-            # Case 1: Manifest-only layout (no .runfiles directory, only .runfiles_manifest).
-            execroot_1 = root / "execroot_1" / "_main"
-            exe_1 = self._make_go_shim_launcher(execroot_1 / "bin" / "go_mod_tidy_all.sh")
-            Path(f"{exe_1}.runfiles_manifest").write_text(
-                f"_main/bin/go_mod_tidy_all.sh {exe_1}\n",
-                encoding="utf-8",
-            )
-            self.assertIsNone(bazel_lint.resolve_runfiles_cwd(str(exe_1)))
-
-            # Case 2: Empty .runfiles directory (no repo subtree, no manifest).
-            execroot_2 = root / "execroot_2" / "_main"
-            exe_2 = self._make_go_shim_launcher(execroot_2 / "bin" / "go_mod_tidy_all.sh")
-            Path(f"{exe_2}.runfiles").mkdir(parents=True)
-            self.assertIsNone(bazel_lint.resolve_runfiles_cwd(str(exe_2)))
-
-            # Case 3: Non-empty but incomplete repo subtree inside .runfiles with no manifest
-            # (launcher link exists, inner_tool is missing — detaching would exit 127).
-            execroot_3 = root / "execroot_3" / "_main"
-            exe_3 = self._make_go_shim_launcher(execroot_3 / "bin" / "go_mod_tidy_all.sh")
-            link_3 = Path(f"{exe_3}.runfiles") / "_main" / "bin" / "go_mod_tidy_all.sh"
-            link_3.parent.mkdir(parents=True)
-            link_3.symlink_to(exe_3)
-            self.assertIsNone(bazel_lint.resolve_runfiles_cwd(str(exe_3)))
-
-            # Case 4: Manifest references external repo that is not materialized in .runfiles.
-            execroot_4 = root / "execroot_4" / "custom_repo"
-            exe_4 = self._make_go_shim_launcher(execroot_4 / "bin" / "go_mod_tidy_all.sh")
-            rf_4 = Path(f"{exe_4}.runfiles")
-            link_4 = rf_4 / "custom_repo" / "bin" / "go_mod_tidy_all.sh"
-            link_4.parent.mkdir(parents=True)
-            link_4.symlink_to(exe_4)
-            (rf_4 / "MANIFEST").write_text(
-                f"custom_repo/bin/go_mod_tidy_all.sh {exe_4}\next_go_sdk/bin/fake_go /nonexistent/fake_go\n",
-                encoding="utf-8",
-            )
-            self.assertIsNone(bazel_lint.resolve_runfiles_cwd(str(exe_4)))
-
-            # Case 5: Partially populated tree where launcher and first entry of every repo
-            # ARE materialized, but a second required entry (inner_tool) in MANIFEST is missing.
-            execroot_5 = root / "execroot_5" / "custom_repo"
-            exe_5 = self._make_go_shim_launcher(execroot_5 / "bin" / "go_mod_tidy_all.sh")
-            rf_5 = Path(f"{exe_5}.runfiles")
-            link_5 = rf_5 / "custom_repo" / "bin" / "go_mod_tidy_all.sh"
-            link_5.parent.mkdir(parents=True)
-            link_5.symlink_to(exe_5)
-            fake_go_5 = _write_executable(
-                rf_5 / "ext_go_sdk" / "bin" / "fake_go",
-                "#!/usr/bin/env bash\necho go1.25\n",
-            )
-            missing_inner_tool = execroot_5 / "tools" / "inner_tool"
-            (rf_5 / "MANIFEST").write_text(
-                f"custom_repo/bin/go_mod_tidy_all.sh {exe_5}\n"
-                f"ext_go_sdk/bin/fake_go {fake_go_5}\n"
-                f"custom_repo/tools/inner_tool {missing_inner_tool}\n",
-                encoding="utf-8",
-            )
-            self.assertIsNone(bazel_lint.resolve_runfiles_cwd(str(exe_5)))
-
-            # Every broken layout must fall back to bazel run instead of detaching and failing exit 127.
-            with mock.patch.dict(os.environ, patched_env, clear=True):
-                for idx, (exe, execroot) in enumerate(
-                    (
-                        (exe_1, execroot_1),
-                        (exe_2, execroot_2),
-                        (exe_3, execroot_3),
-                        (exe_4, execroot_4),
-                        (exe_5, execroot_5),
-                    ),
-                    start=1,
-                ):
-                    log_path = root / f"case_{idx}.log"
-                    with log_path.open("w", encoding="utf-8") as log_file:
-                        rc = bazel_lint.run_detached_binary(
-                            str(exe),
-                            ("-diff",),
-                            workspace=str(workspace),
-                            execroot=str(execroot),
-                            log_file=log_file,
-                            target="//:go_mod_tidy_all",
-                        )
-                    self.assertEqual(rc, 0, f"case {idx} failed: {log_path.read_text(encoding='utf-8')}")
-                    self.assertIn("falling back to bazel run //:go_mod_tidy_all", log_path.read_text(encoding="utf-8"))
-
-            invocations = bazel_invocations.read_text(encoding="utf-8").splitlines()
-            self.assertEqual(invocations, ["BAZEL_FALLBACK:run //:go_mod_tidy_all -- -diff"] * 5)
-
-    def test_run_all_checks_falls_back_to_serialized_bazel_run_without_deadlock(self) -> None:
-        with tempfile.TemporaryDirectory(prefix="bazel-lint-all-fb-") as tmp:
-            root = Path(tmp)
-            repo = root / "repo"
-            git_env = os.environ | {
-                "GIT_CONFIG_GLOBAL": os.devnull,
-                "GIT_CONFIG_NOSYSTEM": "1",
-                "GIT_AUTHOR_NAME": "Test",
-                "GIT_AUTHOR_EMAIL": "test@example.invalid",
-                "GIT_COMMITTER_NAME": "Test",
-                "GIT_COMMITTER_EMAIL": "test@example.invalid",
-            }
-            repo.mkdir()
-            subprocess.run(["git", "init", "-b", "main"], cwd=repo, env=git_env, check=True, capture_output=True)
-            (repo / "MODULE.bazel").write_text("# mod\n", encoding="utf-8")
-            (repo / "MODULE.bazel.lock").write_text("{}\n", encoding="utf-8")
-            (repo / "test/new-e2e/tests").mkdir(parents=True)
-            (repo / "test/new-e2e/tests/test_binaries.bzl").write_text("TEST_BINARIES = {}\n", encoding="utf-8")
-            (repo / "bazel/go_tags").mkdir(parents=True)
-            (repo / "bazel/go_tags/closure_tags.bzl").write_text("CLOSURE_TAGS = {}\n", encoding="utf-8")
-            subprocess.run(["git", "add", "."], cwd=repo, env=git_env, check=True, capture_output=True)
-            subprocess.run(["git", "commit", "-m", "init"], cwd=repo, env=git_env, check=True, capture_output=True)
-
-            execroot = root / "execroot" / "_main"
-            # All 4 binaries have empty .runfiles directories and would exit 127 if detached.
-            executables = {}
-            for target, rel in (
-                ("//bazel/buildifier:test", "bin/buildifier_test"),
-                ("//:gazelle", "bin/gazelle"),
-                ("//:go_mod_tidy_all", "bin/go_mod_tidy_all.sh"),
-                ("//tasks:write_go_tag_manifest", "bin/write_go_tag_manifest"),
+            with (
+                mock.patch.object(os, "sched_getaffinity", fake_get, create=True),
+                mock.patch.object(os, "sched_setaffinity", fake_set, create=True),
+                mock.patch.object(
+                    subprocess,
+                    "run",
+                    return_value=subprocess.CompletedProcess(["ps"], 0, stdout="3\n", stderr=""),
+                ),
             ):
-                exe = self._make_go_shim_launcher(execroot / rel)
-                Path(f"{exe}.runfiles").mkdir(parents=True)
-                executables[target] = str(exe)
+                pinned = bazel_lint.apply_linux_cpu_affinity(
+                    {"KUBERNETES_CPU_LIMIT": "4"},
+                    system="Linux",
+                    cgroup_cpu_max=cpu_max,
+                )
+                self.assertEqual(pinned, {3, 4, 5, 6})
+                self.assertEqual(set_calls, [(0, {3, 4, 5, 6})])
 
-            bazel_log = root / "bazel.log"
-            buildifier_marker = root / "buildifier.done"
-            fake_bin = root / "fake_bin"
-            _write_executable(
-                fake_bin / "dda",
-                f"""#!/usr/bin/env bash
-if [[ ! -f "{buildifier_marker}" ]]; then
-  echo "ERROR: dda ran before buildifier fallback finished" >&2
-  exit 99
-fi
-exit 0
-""",
-            )
-            _write_executable(
-                fake_bin / "bazel",
-                f"""#!/usr/bin/env bash
-echo "$*" >> "{bazel_log}"
-if [[ "$1" == "run" && "$2" == "//bazel/buildifier:test" ]]; then
-  touch "{buildifier_marker}"
-fi
-exit 0
-""",
-            )
+                self.assertIsNone(
+                    bazel_lint.apply_linux_cpu_affinity(
+                        {"KUBERNETES_CPU_LIMIT": "4"},
+                        system="Darwin",
+                        cgroup_cpu_max=cpu_max,
+                    )
+                )
 
-            patched_env = git_env | {"PATH": f"{fake_bin}:{os.environ['PATH']}"}
-            logs_dir = root / "logs"
-            logs_dir.mkdir()
-            with mock.patch.dict(os.environ, patched_env, clear=True):
-                results = bazel_lint.run_all_checks(str(repo), str(execroot), executables, logs_dir)
-
-            self.assertEqual([r.name for r in results], list(bazel_lint.CHECK_ORDER))
-            self.assertTrue(all(r.passed for r in results), [(r.name, r.returncode) for r in results])
-            invocations = bazel_log.read_text(encoding="utf-8").splitlines()
-            self.assertIn("run //bazel/buildifier:test", invocations)
-            self.assertIn("run //:gazelle -- -mode=diff", invocations)
-            self.assertIn("run //:go_mod_tidy_all -- -diff", invocations)
-            self.assertIn("run //tasks:write_go_tag_manifest", invocations)
+                cpu_max.write_text("800000 100000\n", encoding="utf-8")
+                self.assertIsNone(
+                    bazel_lint.apply_linux_cpu_affinity(
+                        {"KUBERNETES_CPU_LIMIT": "4"},
+                        system="Linux",
+                        cgroup_cpu_max=cpu_max,
+                    )
+                )
 
 
-def _discover_prebuilt_buildifier(repo_root: Path) -> tuple[str, str] | None:
-    """Locate a prebuilt //bazel/buildifier:test binary and its verified runfiles tree without invoking Bazel."""
+def _discover_prebuilt_buildifier(repo_root: Path) -> tuple[Path, Path] | None:
+    """Locate a prebuilt //bazel/buildifier:test executable and its runfiles dir without invoking Bazel."""
     bin_dir = repo_root / "bazel-bin" / "bazel" / "buildifier"
     for name in ("test.bash", "test", "test.exe"):
         candidate = bin_dir / name
         if not candidate.is_file():
             continue
         real_exe = Path(os.path.realpath(candidate))
-        if not real_exe.is_file() or bazel_lint.resolve_runfiles_cwd(str(real_exe)) is None:
+        runfiles_dir = Path(f"{real_exe}.runfiles")
+        if not real_exe.is_file() or not runfiles_dir.is_dir():
             continue
-        if "bazel-out" in real_exe.parts:
-            idx = real_exe.parts.index("bazel-out")
-            return str(Path(*real_exe.parts[:idx])), str(Path(*real_exe.parts[idx:]))
-        return str(real_exe.parent), str(real_exe)
+        return real_exe, runfiles_dir
     return None
 
 
-def _resolve_buildifier_for_integration(repo_root: Path) -> tuple[str, str]:
-    """Return (execroot, buildifier_rel_or_abs_path) offline when prebuilt, or build only on explicit opt-in."""
+def _resolve_buildifier_for_integration(repo_root: Path) -> tuple[Path, Path]:
+    """Return (real_exe, runfiles_dir) offline when prebuilt, or build only on explicit opt-in."""
     prebuilt = _discover_prebuilt_buildifier(repo_root)
     if prebuilt is not None:
         return prebuilt
@@ -944,39 +647,10 @@ def _resolve_buildifier_for_integration(repo_root: Path) -> tuple[str, str]:
         raise AssertionError(
             f"Failed to build real //bazel/buildifier:test (rc={build.returncode}):\n{build.stdout}\n{build.stderr}"
         )
-
-    info = subprocess.run(
-        ["bazel", "info", "execution_root"],
-        cwd=repo_root,
-        capture_output=True,
-        text=True,
-        encoding="utf-8",
-        errors="replace",
-        timeout=build_timeout_s,
-        check=True,
-    )
-    real_execroot = info.stdout.strip()
-
-    cquery = subprocess.run(
-        [
-            "bazel",
-            "cquery",
-            "//bazel/buildifier:test",
-            "--output=starlark",
-            "--starlark:expr=target.files_to_run.executable.path",
-        ],
-        cwd=repo_root,
-        capture_output=True,
-        text=True,
-        encoding="utf-8",
-        errors="replace",
-        timeout=build_timeout_s,
-        check=True,
-    )
-    rel_lines = [line.strip() for line in cquery.stdout.splitlines() if line.strip()]
-    if not rel_lines:
-        raise AssertionError(f"cquery returned no executable path for //bazel/buildifier:test: {cquery.stderr}")
-    return real_execroot, rel_lines[-1]
+    resolved = _discover_prebuilt_buildifier(repo_root)
+    if resolved is None:
+        raise AssertionError("Built //bazel/buildifier:test but could not locate prebuilt executable + runfiles")
+    return resolved
 
 
 class RealBuildifierDiscoveryTests(unittest.TestCase):
@@ -997,110 +671,87 @@ class RealBuildifierIntegrationTests(unittest.TestCase):
     """End-to-end integration test executing tools/ci/bazel_lint.py with the real Buildifier binary."""
 
     repo_root: Path
-    real_execroot: str
-    real_buildifier_rel: str
+    real_buildifier_exe: Path
+    real_buildifier_runfiles: Path
 
     @classmethod
     def setUpClass(cls) -> None:
         cls.repo_root = Path(__file__).resolve().parents[3]
-        cls.real_execroot, cls.real_buildifier_rel = _resolve_buildifier_for_integration(cls.repo_root)
+        cls.real_buildifier_exe, cls.real_buildifier_runfiles = _resolve_buildifier_for_integration(cls.repo_root)
 
     def test_entrypoint_catches_misformatted_build_bazel_with_real_buildifier(self) -> None:
-        real_exe = os.path.join(self.real_execroot, self.real_buildifier_rel)
-        self.assertTrue(os.path.exists(real_exe), f"missing built executable: {real_exe}")
-        self.assertIsNotNone(
-            bazel_lint.resolve_runfiles_cwd(real_exe),
-            f"real //bazel/buildifier:test lacks a verified runfiles tree: {real_exe}",
-        )
+        self.assertTrue(self.real_buildifier_exe.is_file())
+        self.assertTrue(self.real_buildifier_runfiles.is_dir())
 
         with tempfile.TemporaryDirectory(prefix="bazel-lint-real-buildifier-") as tmp:
             root = Path(tmp)
             fixture_ws = root / "fixture_workspace"
-            git_env = os.environ | {
-                "GIT_CONFIG_GLOBAL": os.devnull,
-                "GIT_CONFIG_NOSYSTEM": "1",
-                "GIT_AUTHOR_NAME": "Test",
-                "GIT_AUTHOR_EMAIL": "test@example.invalid",
-                "GIT_COMMITTER_NAME": "Test",
-                "GIT_COMMITTER_EMAIL": "test@example.invalid",
-            }
-            fixture_ws.mkdir()
-            subprocess.run(["git", "init", "-b", "main"], cwd=fixture_ws, env=git_env, check=True, capture_output=True)
+            git_env = _init_git_repo(fixture_ws)
             (fixture_ws / "MODULE.bazel").write_text('module(name = "fixture")\n', encoding="utf-8")
-            (fixture_ws / "MODULE.bazel.lock").write_text("{}\n", encoding="utf-8")
-            (fixture_ws / "test/new-e2e/tests").mkdir(parents=True)
+            (fixture_ws / "pkg/sub/deps.MODULE.bazel").write_text('"""Submodule."""\n', encoding="utf-8")
             (fixture_ws / "test/new-e2e/tests/test_binaries.bzl").write_text(
                 '"""Fixture test binaries."""\n\nTEST_BINARIES = {}\n',
                 encoding="utf-8",
             )
-            (fixture_ws / "bazel/go_tags").mkdir(parents=True)
             (fixture_ws / "bazel/go_tags/closure_tags.bzl").write_text(
                 '"""Fixture closure tags."""\n\nCLOSURE_TAGS = {}\n',
                 encoding="utf-8",
             )
-            # Deliberately misformatted BUILD.bazel (single-line, missing spaces, unsorted srcs).
             (fixture_ws / "BUILD.bazel").write_text(
                 'filegroup(name="misformatted",srcs=["b.txt","a.txt"])\n',
                 encoding="utf-8",
             )
             subprocess.run(["git", "add", "."], cwd=fixture_ws, env=git_env, check=True, capture_output=True)
             subprocess.run(
-                ["git", "commit", "-m", "init"], cwd=fixture_ws, env=git_env, check=True, capture_output=True
+                ["git", "commit", "-m", "add fixture files"],
+                cwd=fixture_ws,
+                env=git_env,
+                check=True,
+                capture_output=True,
             )
 
-            # Lightweight passing stubs for the non-Buildifier tools so only real Buildifier
-            # inspects the fixture workspace while exercising the real bazel_lint.py entry point.
-            stub_dir = root / "stubs"
-            stub_bins: dict[str, str] = {}
-            for target, rel in (
-                ("//:gazelle", "bin/gazelle"),
-                ("//:go_mod_tidy_all", "bin/go_mod_tidy_all"),
-                ("//tasks:write_go_tag_manifest", "bin/write_go_tag_manifest"),
-            ):
-                stub_exe = _write_executable(stub_dir / rel, "#!/usr/bin/env bash\nexit 0\n")
-                _populate_runfiles_tree(stub_exe, rel)
-                stub_bins[target] = str(stub_exe)
-
-            bep_lines = [
-                json.dumps({"id": {"targetCompleted": {"label": t}}, "completed": {"success": True}})
-                for t in bazel_lint.TOOL_TARGETS
-            ]
-            cquery_lines = [
-                f"@@//bazel/buildifier:test\t{self.real_buildifier_rel}",
-                *(f"@@{t}\t{p}" for t, p in stub_bins.items()),
-            ]
             fake_bin = root / "fake_bin"
             _write_executable(fake_bin / "dda", "#!/usr/bin/env bash\nexit 0\n")
             _write_executable(
                 fake_bin / "bazel",
                 f"""#!{sys.executable}
-import sys
+import shlex, stat, sys
 from pathlib import Path
 
 args = sys.argv[1:]
 cmd = args[0] if args else ""
-if cmd == "build":
-    for a in args:
-        if a.startswith("--build_event_json_file="):
-            Path(a.split("=", 1)[1]).write_text({(chr(10).join(bep_lines) + chr(10))!r}, encoding="utf-8")
-    sys.exit(0)
-if cmd == "info":
-    print({self.real_execroot!r})
-    sys.exit(0)
-if cmd == "cquery":
-    for line in {cquery_lines!r}:
-        print(line)
-    sys.exit(0)
 if cmd == "run":
-    print(f"ERROR: unexpected bazel run fallback: {{args}}", file=sys.stderr)
-    sys.exit(97)
+    script_path = None
+    target = None
+    for a in args[1:]:
+        if a.startswith("--script_path="):
+            script_path = Path(a.split("=", 1)[1])
+        elif a.startswith("//"):
+            target = a
+            break
+    if script_path is None:
+        sys.exit(97)
+    if target == "//bazel/buildifier:test":
+        body = (
+            "#!/usr/bin/env bash\\n"
+            f"cd {shlex.quote(str(self.real_buildifier_runfiles / '_main'))} && exec env "
+            "-u TEST_WORKSPACE "
+            f"BUILD_WORKSPACE_DIRECTORY={shlex.quote(str(fixture_ws))} "
+            f"BUILD_WORKING_DIRECTORY={shlex.quote(str(fixture_ws))} "
+            f"RUNFILES_DIR={shlex.quote(str(self.real_buildifier_runfiles))} "
+            f"{shlex.quote(str(self.real_buildifier_exe))}\\n"
+        )
+    else:
+        body = "#!/usr/bin/env bash\\nexit 0\\n"
+    script_path.write_text(body, encoding="utf-8")
+    script_path.chmod(script_path.stat().st_mode | stat.S_IXUSR)
+    sys.exit(0)
 sys.exit(0)
 """,
             )
 
             patched_env = git_env | {"PATH": f"{fake_bin}:{os.environ['PATH']}"}
 
-            # Negative control: misformatted BUILD.bazel must fail via real detached Buildifier.
             fail_proc = subprocess.run(
                 [sys.executable, str(SCRIPT)],
                 cwd=fixture_ws,
@@ -1116,7 +767,6 @@ sys.exit(0)
                 0,
                 f"Expected nonzero exit for misformatted BUILD.bazel:\n{fail_proc.stdout}\n{fail_proc.stderr}",
             )
-            self.assertNotIn("falling back to bazel run", fail_proc.stdout)
             self.assertIn(":bazel_run_buildifier_test\n", fail_proc.stdout)
             self.assertNotIn(":bazel_run_buildifier_test[collapsed=true]", fail_proc.stdout)
             self.assertIn("FAIL bazel:run-buildifier-test", fail_proc.stdout)
@@ -1124,10 +774,17 @@ sys.exit(0)
             self.assertIn('name = "misformatted"', fail_proc.stdout)
             self.assertIn("bazel run //bazel/buildifier", fail_proc.stdout)
 
-            # Positive control: fixing BUILD.bazel formatting makes the same entry point pass.
             (fixture_ws / "BUILD.bazel").write_text(
                 'filegroup(\n    name = "misformatted",\n    srcs = [\n        "a.txt",\n        "b.txt",\n    ],\n)\n',
                 encoding="utf-8",
+            )
+            subprocess.run(["git", "add", "BUILD.bazel"], cwd=fixture_ws, env=git_env, check=True, capture_output=True)
+            subprocess.run(
+                ["git", "commit", "-m", "format BUILD.bazel"],
+                cwd=fixture_ws,
+                env=git_env,
+                check=True,
+                capture_output=True,
             )
             pass_proc = subprocess.run(
                 [sys.executable, str(SCRIPT)],
@@ -1144,7 +801,6 @@ sys.exit(0)
                 0,
                 f"Expected exit 0 for properly formatted BUILD.bazel:\n{pass_proc.stdout}\n{pass_proc.stderr}",
             )
-            self.assertNotIn("falling back to bazel run", pass_proc.stdout)
             self.assertIn("bazel_run_buildifier_test[collapsed=true]", pass_proc.stdout)
             self.assertIn("7/7 passed, 0 failed", pass_proc.stdout)
 

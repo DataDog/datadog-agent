@@ -1,20 +1,21 @@
 #!/usr/bin/env python3
 """Run all Bazel lint checks in one CI job with in-pod parallelism.
 
-Builds the runnable Bazel tool targets once, invokes the detached binaries in
-parallel outside the Bazel server lock, and runs Bazel-server checks
-sequentially on the single warm server concurrently with those binaries.
+Generates per-tool launcher scripts with `bazel run --script_path` on a single
+warm Bazel server, executes the detached launchers in parallel outside the Bazel
+server lock, and runs Bazel-server checks sequentially concurrently with those
+launchers.
 
-All 7 checks run to completion; output is buffered per check and emitted at the
-end inside GitLab collapsible log sections (passing checks collapsed first,
-failing checks expanded last), followed by a summary and remediation commands.
+All 7 checks run to completion, followed by a final unscoped `git diff --exit-code`
+guard to catch any tracked file modified outside a check's scoped diff paths.
+Output is buffered per check and emitted at the end inside GitLab collapsible
+log sections (passing checks collapsed first, failing checks expanded last),
+followed by a summary and remediation commands.
 """
 
 from __future__ import annotations
 
 import bisect
-import contextlib
-import json
 import math
 import os
 import platform
@@ -30,40 +31,37 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TextIO
 
-TOOL_TARGETS = (
-    "//bazel/buildifier:test",
-    "//:gazelle",
-    "//:go_mod_tidy_all",
-    "//tasks:write_go_tag_manifest",
-)
-
 MISSING_MANUAL_TAGS_QUERY = (
     'kind("go_test", rdeps(//test/new-e2e/..., //test/e2e-framework/testing/e2e, 1)) '
     "except attr(tags, manual, //test/new-e2e/...)"
 )
 
-REMEDIATIONS = {
-    "bazel:mod-deps": "bazel mod deps",
-    "bazel:mod-tidy": "bazel mod tidy",
-    "bazel:query-missing-manual-tags": 'Add "manual" tags to each of the above locations',
-    "bazel:run-buildifier-test": "bazel run //bazel/buildifier",
-    "bazel:run-gazelle": "bazel run //:gazelle && dda inv go.write-tag-manifest",
-    "bazel:run-go-mod-tidy": "bazel run //:go_mod_tidy_all",
-    "bazel:write-test-binaries-bzl": "dda inv new-e2e-tests.write-test-binaries-bzl",
-}
-
-CHECK_ORDER = (
-    "bazel:mod-deps",
-    "bazel:mod-tidy",
-    "bazel:query-missing-manual-tags",
-    "bazel:run-buildifier-test",
-    "bazel:run-gazelle",
-    "bazel:run-go-mod-tidy",
-    "bazel:write-test-binaries-bzl",
-)
-
 _SECTION_ID_RE = re.compile(r"[^A-Za-z0-9_]+")
 _ESC = "\x1b"
+
+
+@dataclass(frozen=True)
+class ToolSpec:
+    target: str
+    args: tuple[str, ...] = ()
+    script_name: str = ""
+
+
+TOOL_SPECS: tuple[ToolSpec, ...] = (
+    ToolSpec("//bazel/buildifier:test", (), "buildifier_test.sh"),
+    ToolSpec("//:gazelle", ("-mode=diff",), "gazelle_diff.sh"),
+    ToolSpec("//:go_mod_tidy_all", ("-diff",), "go_mod_tidy_all.sh"),
+    ToolSpec("//tasks:write_go_tag_manifest", (), "write_go_tag_manifest.sh"),
+)
+
+# Scoped diff paths owned by each generator check, used for per-check diagnostics
+# and to distinguish already-reported diffs from unexpected tracked-file edits.
+SCOPED_DIFF_PATHS: Mapping[str, tuple[str, ...]] = {
+    "bazel:mod-deps": ("MODULE.bazel.lock",),
+    "bazel:mod-tidy": ("MODULE.bazel", ":(glob)**/*.MODULE.bazel"),
+    "bazel:run-gazelle": ("bazel/go_tags/closure_tags.bzl",),
+    "bazel:write-test-binaries-bzl": ("test/new-e2e/tests/test_binaries.bzl",),
+}
 
 
 @dataclass(frozen=True)
@@ -92,6 +90,19 @@ class _StepRun:
     start_ts: int
     end_ts: int
     log_path: Path
+
+
+@dataclass(frozen=True)
+class CheckContext:
+    workspace: str
+    launchers: Mapping[str, Path]
+    launcher_errors: Mapping[str, int]
+
+
+@dataclass(frozen=True)
+class Check:
+    run: Callable[[CheckContext, TextIO], int]
+    remediation: str
 
 
 def section_id_for(name: str) -> str:
@@ -164,157 +175,139 @@ def emit_report(stream: TextIO, results: Sequence[CheckResult], total_wall_s: fl
             collapsed=False,
         )
 
-    stream.write("\n==================== Bazel Lint Summary ====================\n")
     name_width = max((len(r.name) for r in results), default=0)
+    stream.write("\n==================== Bazel Lint Summary ====================\n")
     for result in results:
         status = "PASS" if result.passed else "FAIL"
-        suffix = "" if result.passed else f" [exit {result.returncode}]"
-        stream.write(f"  {status}  {result.name:<{name_width}}  ({result.duration_s:5.1f}s){suffix}\n")
+        exit_note = "" if result.passed else f" [exit {result.returncode}]"
+        stream.write(f"  {status}  {result.name:<{name_width}}  ({result.duration_s:5.1f}s){exit_note}\n")
     stream.write("------------------------------------------------------------\n")
     stream.write(f"{len(passed)}/{len(results)} passed, {len(failed)} failed (wall-clock: {total_wall_s:.1f}s)\n")
 
     if failed:
         stream.write("\n💡 To fix the above problem(s), please consider applying the following remediation:\n")
         for result in failed:
-            stream.write(f"  - {result.name}:\n")
-            stream.write(f"      {result.remediation}\n")
+            stream.write(f"  - {result.name}:\n      {result.remediation}\n")
+        stream.write("\n")
+        stream.flush()
+        return 1
 
     stream.flush()
-    return 0 if not failed else 1
-
-
-def parse_cpu_limit(limit: str) -> int | None:
-    """Parse KUBERNETES_CPU_LIMIT (e.g. '16', '8000m', '1500m') into a positive CPU count."""
-    value = limit.strip()
-    if not value:
-        return None
-    try:
-        cpus = float(value[:-1]) / 1000 if value.endswith("m") else float(value)
-    except ValueError:
-        return None
-    return max(1, math.ceil(cpus)) if cpus > 0 else None
+    return 0
 
 
 def compute_linux_cpu_affinity(
-    limit: str | None,
+    limit: str,
     allowed_cpus: Sequence[int],
-    pivot_cpu: int,
-    cgroup_cpu_max: str | None,
-) -> list[int] | None:
-    """Match tools/bazel CPU pinning when Kubernetes cgroup quota is disabled on Linux.
-
-    Returns the rotated CPU list to pin to, or None if pinning should not be applied.
-    """
-    if not limit or not allowed_cpus:
+    pivot_cpu: int | None = None,
+) -> set[int] | None:
+    """Compute the CPU affinity mask matching tools/bazel's KUBERNETES_CPU_LIMIT pinning."""
+    raw = limit.strip()
+    if not raw or not allowed_cpus:
         return None
-    quota = (cgroup_cpu_max or "max").split()[0] if (cgroup_cpu_max or "").strip() else "max"
-    if quota != "max":
-        return None
-    max_cpus = parse_cpu_limit(limit)
-    if max_cpus is None:
-        return None
-    allowed = sorted(allowed_cpus)
-    idx = bisect.bisect_left(allowed, pivot_cpu)
-    return (allowed[idx:] + allowed[:idx])[:max_cpus]
-
-
-def _read_current_cpu() -> int:
-    """Return this process's last executed CPU from /proc/self/stat (field 39), or 0."""
     try:
-        stat_text = Path("/proc/self/stat").read_text(encoding="utf-8")
-        # Field 2 (comm) may contain spaces/parentheses; everything after the last ')' starts at field 3.
-        after_comm = stat_text.rsplit(")", 1)[1].split()
-        # Field 39 (1-indexed processor) is index 36 relative to field 3.
-        return int(after_comm[36])
-    except (OSError, IndexError, ValueError):
-        return 0
+        cores = float(raw[:-1]) / 1000.0 if raw.endswith("m") else float(raw)
+    except ValueError:
+        return None
+    if not math.isfinite(cores) or cores <= 0:
+        return None
+    max_cpus = math.ceil(cores)
+    ordered = sorted(set(allowed_cpus))
+    if max_cpus >= len(ordered):
+        return set(ordered)
+    pivot = ordered[0] if pivot_cpu is None else pivot_cpu
+    idx = bisect.bisect_left(ordered, pivot)
+    rotated = ordered[idx:] + ordered[:idx]
+    return set(rotated[:max_cpus])
 
 
 def apply_linux_cpu_affinity(
+    env: Mapping[str, str] | None = None,
     *,
     system: str | None = None,
-    env: Mapping[str, str] | None = None,
-    cgroup_path: Path = Path("/sys/fs/cgroup/cpu.max"),
-    get_affinity: Callable[[int], set[int]] | None = None,
-    set_affinity: Callable[[int, Sequence[int]], None] | None = None,
-    get_pivot_cpu: Callable[[], int] = _read_current_cpu,
-) -> list[int] | None:
-    """Pin this process (and inherited child processes) to KUBERNETES_CPU_LIMIT CPUs on Linux.
+    cgroup_cpu_max: Path = Path("/sys/fs/cgroup/cpu.max"),
+) -> set[int] | None:
+    """Pin this process (and detached child tools) to KUBERNETES_CPU_LIMIT CPUs on Linux.
 
-    Mirrors tools/bazel so detached binaries (buildifier, gazelle, go_mod_tidy_all)
-    respect the same CPU cap on Datadog's k8s runners where cgroup cpu.max is 'max'.
+    Mirrors tools/bazel so detached binaries invoked outside tools/bazel still respect
+    the pod's KUBERNETES_CPU_LIMIT when cgroup cpu.max is unthrottled ("max").
     """
-    if (system if system is not None else platform.system()) != "Linux":
-        return None
     env_map = os.environ if env is None else env
-    limit = env_map.get("KUBERNETES_CPU_LIMIT")
-    if not limit:
+    limit = env_map.get("KUBERNETES_CPU_LIMIT", "").strip()
+    if not limit or (system or platform.system()) != "Linux":
         return None
-    get_aff = get_affinity if get_affinity is not None else getattr(os, "sched_getaffinity", None)
-    set_aff = set_affinity if set_affinity is not None else getattr(os, "sched_setaffinity", None)
-    if get_aff is None or set_aff is None:
+    sched_getaffinity = getattr(os, "sched_getaffinity", None)
+    sched_setaffinity = getattr(os, "sched_setaffinity", None)
+    if sched_getaffinity is None or sched_setaffinity is None:
         return None
 
+    cpu_quota = "max"
     try:
-        cgroup_cpu_max: str | None = cgroup_path.read_text(encoding="utf-8")
+        tokens = cgroup_cpu_max.read_text(encoding="utf-8").split()
+        if tokens:
+            cpu_quota = tokens[0]
     except OSError:
-        cgroup_cpu_max = "max"
+        cpu_quota = "max"
 
-    selected = compute_linux_cpu_affinity(limit, sorted(get_aff(0)), get_pivot_cpu(), cgroup_cpu_max)
-    if selected is None:
+    if cpu_quota != "max":
+        return None
+
+    try:
+        allowed = sorted(sched_getaffinity(0))
+    except OSError:
+        return None
+
+    pivot_cpu: int | None = None
+    try:
+        proc = subprocess.run(
+            ["ps", "-o", "psr=", "-p", str(os.getpid())],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        if proc.returncode == 0 and proc.stdout.strip().isdigit():
+            pivot_cpu = int(proc.stdout.strip())
+    except OSError:
+        pivot_cpu = None
+
+    target_cpus = compute_linux_cpu_affinity(limit, allowed, pivot_cpu=pivot_cpu)
+    if not target_cpus:
         return None
     try:
-        set_aff(0, selected)
-    except OSError as exc:
-        print(f"WARNING: failed to apply Linux CPU affinity ({selected}): {exc}", file=sys.stderr, flush=True)
+        sched_setaffinity(0, target_cpus)
+    except OSError:
         return None
-    return selected
+    return target_cpus
 
 
-def detached_env(
-    base_env: Mapping[str, str],
-    workspace: str,
-    execroot: str,
-    runfiles_dir: str,
-) -> dict[str, str]:
-    """Build the environment expected by a Bazel-built executable run outside `bazel run`."""
-    env = dict(base_env)
-    # buildifier_test switches to sandbox-test mode if TEST_WORKSPACE is set.
-    env.pop("TEST_WORKSPACE", None)
-    # Match tools/bazel so detached nested Bazel calls re-enter tools/bazel cleanly.
-    env.pop("BAZEL_REAL", None)
-    env.pop("BAZELISK_SKIP_WRAPPER", None)
+def configure_go_cache_env(env: dict[str, str]) -> None:
+    """Mirror tools/bazel's Go cache defaults when XDG_CACHE_HOME is set.
 
-    env["BUILD_WORKSPACE_DIRECTORY"] = workspace
-    env["BUILD_WORKING_DIRECTORY"] = workspace
-    env["BUILD_EXECROOT"] = execroot
-    env["RUNFILES_DIR"] = runfiles_dir
-    # Mirror .bazelrc --run_env entries since we bypass `bazel run`.
-    env["GOTOOLCHAIN"] = "local"
-    env["RULES_PYTHON_ADDITIONAL_INTERPRETER_ARGS"] = "-I"
-
-    # Mirror tools/bazel Go cache setup so go_mod_tidy_all hits the CI cache.
-    xdg_cache = env.get("XDG_CACHE_HOME")
-    if xdg_cache:
-        env["GOCACHE"] = os.path.join(xdg_cache, "go-build")
-        env["GOMODCACHE"] = os.path.join(xdg_cache, "go", "mod")
-
-    return env
+    Launcher scripts generated by `bazel run --script_path` inherit the caller's
+    environment rather than going through `tools/bazel`, so setting GOCACHE and
+    GOMODCACHE from XDG_CACHE_HOME keeps detached Go tools hitting the CI cache.
+    """
+    xdg_cache_home = env.get("XDG_CACHE_HOME", "").strip()
+    if xdg_cache_home:
+        env.setdefault("GOCACHE", os.path.join(xdg_cache_home, "go-build"))
+        env.setdefault("GOMODCACHE", os.path.join(xdg_cache_home, "go", "mod"))
 
 
 def run_step(log_path: Path, fn: Callable[[TextIO], int]) -> _StepRun:
-    """Execute one step, buffering its output to `log_path` and recording timing."""
+    """Run a function with an open buffered log file and capture timing and exit code."""
     start_ts = int(time.time())
     t0 = time.monotonic()
     with log_path.open("w", encoding="utf-8", errors="replace") as log_file:
-        try:
-            rc = fn(log_file)
-        except Exception as exc:
-            log_file.write(f"ERROR: unhandled exception: {exc}\n")
-            rc = 1
+        rc = fn(log_file)
     duration_s = time.monotonic() - t0
-    end_ts = max(start_ts, int(time.time()))
-    return _StepRun(returncode=rc, duration_s=duration_s, start_ts=start_ts, end_ts=end_ts, log_path=log_path)
+    end_ts = start_ts + round(duration_s)
+    return _StepRun(
+        returncode=rc,
+        duration_s=duration_s,
+        start_ts=start_ts,
+        end_ts=end_ts,
+        log_path=log_path,
+    )
 
 
 def run_cmd(
@@ -324,8 +317,15 @@ def run_cmd(
     env: Mapping[str, str] | None,
     log_file: TextIO,
 ) -> int:
+    proc = subprocess.run(
+        cmd,
+        cwd=cwd,
+        env=env,
+        stdout=log_file,
+        stderr=subprocess.STDOUT,
+        check=False,
+    )
     log_file.flush()
-    proc = subprocess.run(cmd, cwd=cwd, env=env, stdout=log_file, stderr=subprocess.STDOUT, check=False)
     return proc.returncode
 
 
@@ -338,29 +338,44 @@ def run_cmd_and_diff(
     log_file: TextIO,
     git_cwd: str | None = None,
 ) -> int:
-    """Run a generator command, then fail if `git diff --exit-code` finds changes in `diff_paths`."""
+    """Run a generator command, then assert git diff --exit-code on its owned paths."""
     rc = run_cmd(cmd, cwd=cwd, env=env, log_file=log_file)
     if rc != 0:
         return rc
     return run_cmd(
         ["git", "diff", "--exit-code", "--", *diff_paths],
         cwd=git_cwd or cwd,
-        env=env,
+        env=None,
         log_file=log_file,
     )
 
 
-def run_query_missing_manual_tags(
-    *,
-    workspace: str,
-    env: Mapping[str, str] | None,
+def run_launcher(
+    ctx: CheckContext,
+    target: str,
     log_file: TextIO,
+    *,
+    diff_paths: Sequence[str] | None = None,
 ) -> int:
-    """Fail if any e2e go_test target is missing the `manual` tag."""
+    """Execute a launcher generated by `bazel run --script_path`."""
+    script = ctx.launchers.get(target)
+    if script is None:
+        rc = ctx.launcher_errors.get(target, 1)
+        log_file.write(
+            f"Blocked: failed to prepare {target}. See the 'bazel_build_tools' section above for build diagnostics.\n"
+        )
+        return rc or 1
+    cmd = [str(script)]
+    if diff_paths:
+        return run_cmd_and_diff(cmd, diff_paths, cwd=ctx.workspace, env=None, log_file=log_file)
+    return run_cmd(cmd, cwd=ctx.workspace, env=None, log_file=log_file)
+
+
+def run_query_missing_manual_tags(ctx: CheckContext, log_file: TextIO) -> int:
+    """Check that all e2e go_test targets in //test/new-e2e/... carry the 'manual' tag."""
     proc = subprocess.run(
         ["bazel", "query", MISSING_MANUAL_TAGS_QUERY, "--output=location"],
-        cwd=workspace,
-        env=env,
+        cwd=ctx.workspace,
         capture_output=True,
         text=True,
         encoding="utf-8",
@@ -381,122 +396,142 @@ def run_query_missing_manual_tags(
     return 0
 
 
-def parse_bep_succeeded_targets(bep_path: Path) -> set[str]:
-    """Return normalized labels of targets that reported completed.success=true in BEP JSON."""
-    succeeded: set[str] = set()
-    if not bep_path.exists():
-        return succeeded
-    try:
-        with bep_path.open("r", encoding="utf-8", errors="replace") as f:
-            for line in f:
-                line = line.strip()
-                if not line:
-                    continue
-                try:
-                    event = json.loads(line)
-                except ValueError:
-                    continue
-                target_id = event.get("id", {}).get("targetCompleted")
-                if target_id and not target_id.get("aspect") and event.get("completed", {}).get("success") is True:
-                    label = target_id.get("label", "")
-                    if label:
-                        succeeded.add(label.lstrip("@"))
-    except OSError:
-        return set()
-    return succeeded
+def run_buildifier_test(ctx: CheckContext, log_file: TextIO) -> int:
+    return run_launcher(ctx, "//bazel/buildifier:test", log_file)
 
 
-def build_and_resolve_tools(
+def run_go_mod_tidy(ctx: CheckContext, log_file: TextIO) -> int:
+    return run_launcher(ctx, "//:go_mod_tidy_all", log_file)
+
+
+def run_gazelle_diff(ctx: CheckContext, log_file: TextIO) -> int:
+    return run_launcher(ctx, "//:gazelle", log_file)
+
+
+def run_write_tag_manifest(ctx: CheckContext, log_file: TextIO) -> int:
+    return run_launcher(
+        ctx,
+        "//tasks:write_go_tag_manifest",
+        log_file,
+        diff_paths=SCOPED_DIFF_PATHS["bazel:run-gazelle"],
+    )
+
+
+def run_gazelle(ctx: CheckContext, log_file: TextIO) -> int:
+    """Run gazelle -mode=diff and write_go_tag_manifest sequentially (for direct invocation)."""
+    rc_gazelle = run_gazelle_diff(ctx, log_file)
+    rc_manifest = run_write_tag_manifest(ctx, log_file)
+    return rc_gazelle if rc_gazelle != 0 else rc_manifest
+
+
+def run_write_test_binaries_bzl(ctx: CheckContext, log_file: TextIO) -> int:
+    return run_cmd_and_diff(
+        ["dda", "inv", "--", "-e", "new-e2e-tests.write-test-binaries-bzl"],
+        SCOPED_DIFF_PATHS["bazel:write-test-binaries-bzl"],
+        cwd=ctx.workspace,
+        env=None,
+        log_file=log_file,
+    )
+
+
+def run_mod_deps(ctx: CheckContext, log_file: TextIO) -> int:
+    # Why not `bazel mod deps --lockfile_mode=error`:
+    # 1. `bazel` servers on persistent runners cache non-local repository rules, causing stale checks (#incident-46079),
+    # 2. `--lockfile_mode=error` doesn't print discrepancies exhaustively, especially on rules_* lock files.
+    #
+    # Instead:
+    # 1. use `--lockfile_mode=refresh` to forcibly re-evaluate non-local repository rules,
+    # 2. use `git diff --exit-code` scoped to MODULE.bazel.lock for per-check diagnostics (with a final unscoped guard).
+    return run_cmd_and_diff(
+        ["bazel", "mod", "deps", "--lockfile_mode=refresh"],
+        SCOPED_DIFF_PATHS["bazel:mod-deps"],
+        cwd=ctx.workspace,
+        env=None,
+        log_file=log_file,
+    )
+
+
+def run_mod_tidy(ctx: CheckContext, log_file: TextIO) -> int:
+    return run_cmd_and_diff(
+        ["bazel", "mod", "tidy", "--lockfile_mode=off"],
+        SCOPED_DIFF_PATHS["bazel:mod-tidy"],
+        cwd=ctx.workspace,
+        env=None,
+        log_file=log_file,
+    )
+
+
+# Ordered check registry: insertion order defines report order and keeps each
+# check's runner and remediation command in one place.
+CHECKS: dict[str, Check] = {
+    "bazel:mod-deps": Check(
+        run=run_mod_deps,
+        remediation="bazel mod deps",
+    ),
+    "bazel:mod-tidy": Check(
+        run=run_mod_tidy,
+        remediation="bazel mod tidy",
+    ),
+    "bazel:query-missing-manual-tags": Check(
+        run=run_query_missing_manual_tags,
+        remediation='Add "manual" tags to each of the above locations',
+    ),
+    "bazel:run-buildifier-test": Check(
+        run=run_buildifier_test,
+        remediation="bazel run //bazel/buildifier",
+    ),
+    "bazel:run-gazelle": Check(
+        run=run_gazelle,
+        remediation="bazel run //:gazelle && dda inv go.write-tag-manifest",
+    ),
+    "bazel:run-go-mod-tidy": Check(
+        run=run_go_mod_tidy,
+        remediation="bazel run //:go_mod_tidy_all",
+    ),
+    "bazel:write-test-binaries-bzl": Check(
+        run=run_write_test_binaries_bzl,
+        remediation="dda inv new-e2e-tests.write-test-binaries-bzl",
+    ),
+}
+
+
+def generate_launchers(
     workspace: str,
+    tmp_dir: Path,
     log_path: Path,
-    targets: Sequence[str] = TOOL_TARGETS,
-) -> tuple[str, dict[str, str], _StepRun]:
-    """Batch-build runnable tool targets with --keep_going and resolve whichever targets built cleanly."""
-    execroot = ""
-    executables: dict[str, str] = {}
-    bep_path = log_path.with_suffix(".bep.json")
+    specs: Sequence[ToolSpec] = TOOL_SPECS,
+) -> tuple[dict[str, Path], dict[str, int], _StepRun]:
+    """Generate per-tool launcher scripts via `bazel run --script_path` on one warm Bazel server.
 
-    def _build(log_file: TextIO) -> int:
-        nonlocal execroot, executables
-        build_rc = run_cmd(
-            [
-                "bazel",
-                "build",
-                "--keep_going",
-                "--build_runfile_links",
-                f"--build_event_json_file={bep_path}",
-                *targets,
-            ],
-            cwd=workspace,
-            env=None,
-            log_file=log_file,
-        )
+    Continues past per-target failures so every cleanly built tool still gets a launcher
+    and independent checks still run.
+    """
+    launchers: dict[str, Path] = {}
+    errors: dict[str, int] = {}
 
-        # When build_rc == 0 every requested target succeeded; on partial failure use BEP
-        # so we only resolve targets that actually succeeded in this build (never stale outputs).
-        built_targets = (
-            list(targets) if build_rc == 0 else [t for t in targets if t in parse_bep_succeeded_targets(bep_path)]
-        )
-        if not built_targets:
-            return build_rc or 1
+    def _generate(log_file: TextIO) -> int:
+        overall_rc = 0
+        for spec in specs:
+            script_path = tmp_dir / (spec.script_name or f"{section_id_for(spec.target)}.sh")
+            cmd = ["bazel", "run", f"--script_path={script_path}", spec.target]
+            if spec.args:
+                cmd.extend(["--", *spec.args])
+            log_file.write(f"=== bazel run --script_path {spec.target} ===\n")
+            log_file.flush()
+            rc = run_cmd(cmd, cwd=workspace, env=None, log_file=log_file)
+            if rc == 0 and script_path.is_file():
+                launchers[spec.target] = script_path
+            else:
+                fail_rc = rc or 1
+                if rc == 0:
+                    log_file.write(f"ERROR: bazel run --script_path did not create {script_path}\n")
+                errors[spec.target] = fail_rc
+                if overall_rc == 0:
+                    overall_rc = fail_rc
+        return overall_rc
 
-        info = subprocess.run(
-            ["bazel", "info", "execution_root"],
-            cwd=workspace,
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            errors="replace",
-            check=False,
-        )
-        if info.stderr:
-            log_file.write(info.stderr)
-        if info.returncode != 0:
-            return build_rc or info.returncode
-        execroot = info.stdout.strip()
-
-        query_expr = "set(" + " ".join(built_targets) + ")"
-        cquery = subprocess.run(
-            [
-                "bazel",
-                "cquery",
-                "--keep_going",
-                query_expr,
-                "--output=starlark",
-                '--starlark:expr="{}\t{}".format(target.label, target.files_to_run.executable.path)',
-            ],
-            cwd=workspace,
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            errors="replace",
-            check=False,
-        )
-        if cquery.stderr:
-            log_file.write(cquery.stderr)
-        if cquery.returncode not in (0, 3):
-            if cquery.stdout:
-                log_file.write(cquery.stdout)
-            return build_rc or cquery.returncode
-
-        built_set = set(built_targets)
-        for line in cquery.stdout.splitlines():
-            if "\t" not in line:
-                continue
-            label, rel_path = line.split("\t", 1)
-            normalized = label.lstrip("@")
-            candidate = os.path.join(execroot, rel_path)
-            if normalized in built_set and os.path.exists(candidate):
-                executables[normalized] = candidate
-
-        missing = [t for t in targets if t not in executables]
-        if missing:
-            log_file.write(f"ERROR: failed to build or resolve executables for: {', '.join(missing)}\n")
-            return build_rc or 1
-        return build_rc
-
-    step = run_step(log_path, _build)
-    return execroot, executables, step
+    step = run_step(log_path, _generate)
+    return launchers, errors, step
 
 
 def combine_gazelle_steps(
@@ -524,7 +559,7 @@ def combine_gazelle_steps(
     rc = gazelle_step.returncode if gazelle_step.returncode != 0 else tag_manifest_step.returncode
     return CheckResult(
         name="bazel:run-gazelle",
-        remediation=REMEDIATIONS["bazel:run-gazelle"],
+        remediation=CHECKS["bazel:run-gazelle"].remediation,
         returncode=rc,
         duration_s=duration_s,
         start_ts=start_ts,
@@ -533,113 +568,10 @@ def combine_gazelle_steps(
     )
 
 
-def resolve_runfiles_cwd(exe: str) -> str | None:
-    """Resolve and verify a usable runfiles repository subtree for a detached Bazel executable.
-
-    Requires a Bazel runfiles manifest (<exe>.runfiles/MANIFEST or <exe>.runfiles_manifest)
-    and verifies every mapped entry exists inside <exe>.runfiles before returning
-    <exe>.runfiles/<repo_dir>. Without a manifest, tree completeness cannot be verified, so
-    this returns None and the caller falls back cleanly to serialized bazel run (avoiding
-    exit 127 from shims like bazel/rules/go_shim/template.sh that resolve relative $OLDPWD paths).
-    """
-    runfiles_dir = f"{exe}.runfiles"
-    if not os.path.isdir(runfiles_dir):
-        return None
-    real_exe = os.path.realpath(exe)
-
-    for manifest in (Path(runfiles_dir) / "MANIFEST", Path(f"{exe}.runfiles_manifest")):
-        if not manifest.is_file():
-            continue
-        exe_rel_path: str | None = None
-        try:
-            with manifest.open("r", encoding="utf-8", errors="replace") as f:
-                for raw_line in f:
-                    line = raw_line.rstrip("\r\n")
-                    if " " not in line:
-                        continue
-                    rel_path, target_path = line.split(" ", 1)
-                    # Verify every mapped entry in MANIFEST exists in the runfiles tree so a
-                    # partially populated tree never detaches and exits 127 on a missing binary.
-                    if not rel_path or not os.path.exists(os.path.join(runfiles_dir, rel_path)):
-                        return None
-                    if exe_rel_path is None and (target_path == exe or os.path.realpath(target_path) == real_exe):
-                        exe_rel_path = rel_path
-        except OSError:
-            return None
-
-        if not exe_rel_path or "/" not in exe_rel_path:
-            return None
-        repo_dir = exe_rel_path.split("/", 1)[0]
-        candidate = os.path.join(runfiles_dir, repo_dir)
-        if not os.path.isdir(candidate):
-            return None
-        return candidate
-
-    return None
-
-
-def _run_bazel_fallback(
-    target: str,
-    args: Sequence[str],
-    *,
-    workspace: str,
-    log_file: TextIO,
-    diff_paths: Sequence[str] | None = None,
-    bazel_lock: threading.Lock | None = None,
-) -> int:
-    cmd = ["bazel", "run", target]
-    if args:
-        cmd.extend(["--", *args])
-    lock_ctx = bazel_lock if bazel_lock is not None else contextlib.nullcontext()
-    with lock_ctx:
-        rc = run_cmd(cmd, cwd=workspace, env=None, log_file=log_file)
-    if rc != 0 or not diff_paths:
-        return rc
-    return run_cmd(
-        ["git", "diff", "--exit-code", "--", *diff_paths],
-        cwd=workspace,
-        env=None,
-        log_file=log_file,
-    )
-
-
-def run_detached_binary(
-    exe: str,
-    args: Sequence[str],
-    *,
-    workspace: str,
-    execroot: str,
-    log_file: TextIO,
-    diff_paths: Sequence[str] | None = None,
-    target: str | None = None,
-    bazel_lock: threading.Lock | None = None,
-) -> int:
-    runfiles_dir = f"{exe}.runfiles"
-    cwd = resolve_runfiles_cwd(exe)
-    if cwd is None:
-        if target is None:
-            log_file.write(f"ERROR: usable runfiles tree not found for {exe} and no Bazel fallback target provided.\n")
-            return 1
-        log_file.write(f"INFO: usable runfiles tree not found for {exe}; falling back to bazel run {target}.\n")
-        return _run_bazel_fallback(
-            target,
-            args,
-            workspace=workspace,
-            log_file=log_file,
-            diff_paths=diff_paths,
-            bazel_lock=bazel_lock,
-        )
-    env = detached_env(os.environ, workspace, execroot, runfiles_dir)
-    cmd = [exe, *args]
-    if diff_paths:
-        return run_cmd_and_diff(cmd, diff_paths, cwd=cwd, env=env, log_file=log_file, git_cwd=workspace)
-    return run_cmd(cmd, cwd=cwd, env=env, log_file=log_file)
-
-
 def _to_result(name: str, step: _StepRun) -> CheckResult:
     return CheckResult(
         name=name,
-        remediation=REMEDIATIONS[name],
+        remediation=CHECKS[name].remediation,
         returncode=step.returncode,
         duration_s=step.duration_s,
         start_ts=step.start_ts,
@@ -648,85 +580,106 @@ def _to_result(name: str, step: _StepRun) -> CheckResult:
     )
 
 
-def _build_failed_step(
-    target: str,
-    log_path: Path,
-    build_rc: int,
-) -> _StepRun:
-    """Record a failed step with a pointer to the build section (without duplicating build logs)."""
-    now = int(time.time())
-    with log_path.open("w", encoding="utf-8", errors="replace") as out:
-        out.write(
-            f"Blocked: failed to build {target}. See the 'bazel_build_tools' section above for build diagnostics.\n"
+def _to_exclude_pathspec(path: str) -> str:
+    """Convert a git pathspec (including :(glob)...) into an exclude pathspec."""
+    if path.startswith(":(") and ")" in path:
+        magic, rest = path[2:].split(")", 1)
+        return f":(exclude,{magic}){rest}"
+    return f":(exclude){path}"
+
+
+def check_unscoped_git_diff(
+    workspace: str,
+    tmp_dir: Path,
+    results: Sequence[CheckResult],
+) -> CheckResult | None:
+    """Run a final unscoped `git diff --exit-code` guard after all generators complete.
+
+    Catches any tracked file modified outside a generator's scoped diff paths (for
+    example, `bazel mod deps` touching a file other than `MODULE.bazel.lock`).
+    Returns a failing CheckResult only when unexpected diffs exist beyond paths
+    already reported by failed scoped checks.
+    """
+    log_path = tmp_dir / "git_diff_unscoped.log"
+    already_reported_excludes = [
+        _to_exclude_pathspec(path)
+        for result in results
+        if not result.passed
+        for path in SCOPED_DIFF_PATHS.get(result.name, ())
+    ]
+
+    def _run_guard(log_file: TextIO) -> int:
+        rc = run_cmd(["git", "diff", "--exit-code"], cwd=workspace, env=None, log_file=log_file)
+        if rc == 0:
+            return 0
+        if not already_reported_excludes:
+            return rc
+        # Some scoped check(s) already failed; verify whether any tracked file outside
+        # those already-reported paths was also modified.
+        extra = subprocess.run(
+            ["git", "diff", "--exit-code", "--", ".", *already_reported_excludes],
+            cwd=workspace,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            check=False,
         )
-    return _StepRun(returncode=build_rc or 1, duration_s=0.0, start_ts=now, end_ts=now, log_path=log_path)
+        if extra.returncode == 0:
+            return 0
+        log_file.seek(0)
+        log_file.truncate()
+        log_file.write("Unexpected tracked file modifications outside failed scoped check paths:\n")
+        if extra.stdout:
+            log_file.write(extra.stdout)
+        if extra.stderr:
+            log_file.write(extra.stderr)
+        log_file.flush()
+        return extra.returncode
+
+    step = run_step(log_path, _run_guard)
+    if step.returncode == 0:
+        return None
+    return CheckResult(
+        name="git:diff-clean",
+        remediation="Inspect the unexpected git diff above and commit or fix the generator output",
+        returncode=step.returncode,
+        duration_s=step.duration_s,
+        start_ts=step.start_ts,
+        end_ts=step.end_ts,
+        log_path=step.log_path,
+    )
 
 
 def run_all_checks(
     workspace: str,
-    execroot: str,
-    executables: Mapping[str, str],
+    launchers: Mapping[str, Path],
     tmp_dir: Path,
     *,
-    build_rc: int = 0,
+    launcher_errors: Mapping[str, int] | None = None,
 ) -> list[CheckResult]:
-    """Execute all 7 Bazel lint checks with safe in-pod parallelism."""
+    """Execute all 7 Bazel lint checks with safe in-pod parallelism, then an unscoped git diff guard."""
+    ctx = CheckContext(
+        workspace=workspace,
+        launchers=launchers,
+        launcher_errors=launcher_errors or {},
+    )
     buildifier_done = threading.Event()
-    # Serializes Bazel server access if any detached tool falls back to bazel run.
-    bazel_lock = threading.Lock()
     results_by_name: dict[str, CheckResult] = {}
 
-    def _run_tool_step(
-        target: str,
-        args: Sequence[str],
-        log_name: str,
-        *,
-        diff_paths: Sequence[str] | None = None,
-        uses_bazel_server: bool = False,
-    ) -> _StepRun:
-        log_path = tmp_dir / log_name
-        exe = executables.get(target)
-        if not exe:
-            return _build_failed_step(target, log_path, build_rc)
-
-        def _invoke(log_file: TextIO) -> int:
-            if uses_bazel_server:
-                with bazel_lock:
-                    return run_detached_binary(
-                        exe,
-                        args,
-                        workspace=workspace,
-                        execroot=execroot,
-                        log_file=log_file,
-                        diff_paths=diff_paths,
-                        target=target,
-                    )
-            return run_detached_binary(
-                exe,
-                args,
-                workspace=workspace,
-                execroot=execroot,
-                log_file=log_file,
-                diff_paths=diff_paths,
-                target=target,
-                bazel_lock=bazel_lock,
-            )
-
-        return run_step(log_path, _invoke)
+    def _run_named(name: str) -> CheckResult:
+        log_path = tmp_dir / f"{section_id_for(name)}.log"
+        step = run_step(log_path, lambda log_file: CHECKS[name].run(ctx, log_file))
+        return _to_result(name, step)
 
     def _run_buildifier() -> CheckResult:
         try:
-            step = _run_tool_step("//bazel/buildifier:test", (), "bazel_run_buildifier_test.log")
+            return _run_named("bazel:run-buildifier-test")
         finally:
             buildifier_done.set()
-        return _to_result("bazel:run-buildifier-test", step)
 
-    def _run_gazelle_diff() -> _StepRun:
-        return _run_tool_step("//:gazelle", ("-mode=diff",), "gazelle_diff.log")
-
-    def _run_go_mod_tidy() -> CheckResult:
-        step = _run_tool_step("//:go_mod_tidy_all", ("-diff",), "bazel_run_go_mod_tidy.log")
-        return _to_result("bazel:run-go-mod-tidy", step)
+    def _run_gazelle_detached() -> _StepRun:
+        return run_step(tmp_dir / "gazelle_diff.log", lambda log_file: run_gazelle_diff(ctx, log_file))
 
     def _run_bazel_server_lane() -> tuple[dict[str, CheckResult], _StepRun]:
         """Run all Bazel-server commands sequentially on the single warm server.
@@ -738,94 +691,33 @@ def run_all_checks(
         """
         lane_results: dict[str, CheckResult] = {}
 
-        def _with_bazel_lock(fn: Callable[[TextIO], int]) -> Callable[[TextIO], int]:
-            def _wrapped(log_file: TextIO) -> int:
-                with bazel_lock:
-                    return fn(log_file)
-
-            return _wrapped
-
         # 1. Read-only query: safe to run concurrently with detached buildifier:test.
-        # Release bazel_lock before buildifier_done.wait() so a bazel-run fallback for
-        # buildifier:test cannot deadlock against this lane.
-        step = run_step(
-            tmp_dir / "bazel_query_missing_manual_tags.log",
-            _with_bazel_lock(
-                lambda log_file: run_query_missing_manual_tags(workspace=workspace, env=None, log_file=log_file)
-            ),
-        )
-        lane_results["bazel:query-missing-manual-tags"] = _to_result("bazel:query-missing-manual-tags", step)
+        lane_results["bazel:query-missing-manual-tags"] = _run_named("bazel:query-missing-manual-tags")
 
         # Wait for buildifier:test before any check writes .bzl / .MODULE.bazel files.
         buildifier_done.wait()
 
         # 2. test_binaries.bzl generator (runs `bazel query` internally).
-        step = run_step(
-            tmp_dir / "bazel_write_test_binaries_bzl.log",
-            _with_bazel_lock(
-                lambda log_file: run_cmd_and_diff(
-                    ["dda", "inv", "--", "-e", "new-e2e-tests.write-test-binaries-bzl"],
-                    ["test/new-e2e/tests/test_binaries.bzl"],
-                    cwd=workspace,
-                    env=None,
-                    log_file=log_file,
-                )
-            ),
-        )
-        lane_results["bazel:write-test-binaries-bzl"] = _to_result("bazel:write-test-binaries-bzl", step)
+        lane_results["bazel:write-test-binaries-bzl"] = _run_named("bazel:write-test-binaries-bzl")
 
         # 3. Go tag manifest generator (runs `bazel query` internally; combined with gazelle -mode=diff).
-        tag_manifest_step = _run_tool_step(
-            "//tasks:write_go_tag_manifest",
-            (),
-            "write_tag_manifest.log",
-            diff_paths=("bazel/go_tags/closure_tags.bzl",),
-            uses_bazel_server=True,
+        tag_manifest_step = run_step(
+            tmp_dir / "write_tag_manifest.log",
+            lambda log_file: run_write_tag_manifest(ctx, log_file),
         )
 
         # 4. bazel:mod-deps
-        # Why not `bazel mod deps --lockfile_mode=error`:
-        # 1. `bazel` servers on persistent runners cache non-local repository rules, causing stale checks (#incident-46079),
-        # 2. `--lockfile_mode=error` doesn't print discrepancies exhaustively, especially on rules_* lock files.
-        #
-        # Instead:
-        # 1. use `--lockfile_mode=refresh` to forcibly re-evaluate non-local repository rules,
-        # 2. use `git diff --exit-code` scoped to MODULE.bazel.lock to still fail while printing them exhaustively.
-        step = run_step(
-            tmp_dir / "bazel_mod_deps.log",
-            _with_bazel_lock(
-                lambda log_file: run_cmd_and_diff(
-                    ["bazel", "mod", "deps", "--lockfile_mode=refresh"],
-                    ["MODULE.bazel.lock"],
-                    cwd=workspace,
-                    env=None,
-                    log_file=log_file,
-                )
-            ),
-        )
-        lane_results["bazel:mod-deps"] = _to_result("bazel:mod-deps", step)
+        lane_results["bazel:mod-deps"] = _run_named("bazel:mod-deps")
 
         # 5. bazel:mod-tidy (sequential after mod-deps; --lockfile_mode=off never touches MODULE.bazel.lock).
-        step = run_step(
-            tmp_dir / "bazel_mod_tidy.log",
-            _with_bazel_lock(
-                lambda log_file: run_cmd_and_diff(
-                    ["bazel", "mod", "tidy", "--lockfile_mode=off"],
-                    ["MODULE.bazel", ":(glob)**/*.MODULE.bazel"],
-                    cwd=workspace,
-                    env=None,
-                    log_file=log_file,
-                )
-            ),
-        )
-        lane_results["bazel:mod-tidy"] = _to_result("bazel:mod-tidy", step)
+        lane_results["bazel:mod-tidy"] = _run_named("bazel:mod-tidy")
 
         return lane_results, tag_manifest_step
 
     with ThreadPoolExecutor(max_workers=4) as pool:
         f_buildifier: Future[CheckResult] = pool.submit(_run_buildifier)
-        f_gazelle: Future[_StepRun] = pool.submit(_run_gazelle_diff)
-        f_go_mod_tidy: Future[CheckResult] = pool.submit(_run_go_mod_tidy)
+        f_gazelle: Future[_StepRun] = pool.submit(_run_gazelle_detached)
+        f_go_mod_tidy: Future[CheckResult] = pool.submit(_run_named, "bazel:run-go-mod-tidy")
         f_bazel_lane: Future[tuple[dict[str, CheckResult], _StepRun]] = pool.submit(_run_bazel_server_lane)
 
         results_by_name["bazel:run-buildifier-test"] = f_buildifier.result()
@@ -840,38 +732,42 @@ def run_all_checks(
         tmp_dir / "bazel_run_gazelle.log",
     )
 
-    return [results_by_name[name] for name in CHECK_ORDER]
+    ordered_results = [results_by_name[name] for name in CHECKS]
+    unexpected_diff = check_unscoped_git_diff(workspace, tmp_dir, ordered_results)
+    if unexpected_diff is not None:
+        ordered_results.append(unexpected_diff)
+    return ordered_results
 
 
 def main() -> int:
     apply_linux_cpu_affinity()
+    configure_go_cache_env(os.environ)
     workspace = os.getcwd()
     wall_start = time.monotonic()
 
     with tempfile.TemporaryDirectory(prefix="bazel-lint-") as tmp:
         tmp_dir = Path(tmp)
         build_log = tmp_dir / "bazel_build_tools.log"
-        print("Building Bazel lint tools...", flush=True)
-        execroot, executables, build_step = build_and_resolve_tools(workspace, build_log)
+        print("Preparing Bazel lint tool launchers...", flush=True)
+        launchers, launcher_errors, build_step = generate_launchers(workspace, tmp_dir, build_log)
 
         build_status = "PASS" if build_step.returncode == 0 else f"FAIL [exit {build_step.returncode}]"
         emit_section(
             sys.stdout,
             "bazel_build_tools",
-            f"{build_status} build Bazel lint tools ({build_step.duration_s:.1f}s)",
+            f"{build_status} prepare Bazel lint tools ({build_step.duration_s:.1f}s)",
             build_log,
             build_step.start_ts,
             build_step.end_ts,
             collapsed=build_step.returncode == 0,
         )
 
-        print(f"Running {len(CHECK_ORDER)} Bazel lint checks in parallel...", flush=True)
+        print(f"Running {len(CHECKS)} Bazel lint checks in parallel...", flush=True)
         results = run_all_checks(
             workspace,
-            execroot,
-            executables,
+            launchers,
             tmp_dir,
-            build_rc=build_step.returncode,
+            launcher_errors=launcher_errors,
         )
         total_wall_s = time.monotonic() - wall_start
         report_rc = emit_report(sys.stdout, results, total_wall_s)
