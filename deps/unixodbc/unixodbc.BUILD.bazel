@@ -5,13 +5,12 @@ load("@package_metadata//rules:package_metadata.bzl", "package_metadata")
 load("@rules_cc//cc:defs.bzl", "cc_library", "cc_shared_library")
 load("@rules_license//rules:license.bzl", "license")
 load("@rules_pkg//pkg:mappings.bzl", "pkg_filegroup", "pkg_files")
+load("@unixodbc_constants//:constants.bzl", "URL", "VERSION")
 
 package(
     default_package_metadata = [":package_metadata"],
     default_visibility = ["//packages:__subpackages__"],
 )
-
-VERSION = "2.3.14"
 
 package_metadata(
     name = "package_metadata",
@@ -19,7 +18,7 @@ package_metadata(
         ":license",
     ],
     purl = purl_for_generic(
-        download_url = "https://www.unixodbc.org/unixODBC-{version}.tar.gz",
+        download_url = URL,
         package = "unixodbc",
         version = VERSION,
     ),

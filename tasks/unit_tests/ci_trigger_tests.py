@@ -12,6 +12,13 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / ".dda" / "extend" /
 
 from ci_trigger.ddci import DdciClient, DdciRequest, ManualJob, ManualJobList  # noqa: E402
 from ci_trigger.gitlab import GitlabClient, JobStarter  # noqa: E402
+from ci_trigger.gitlab_config import (  # noqa: E402
+    GitlabConfig,
+    GitlabConfigError,
+    base_job_name,
+    file_lister,
+    file_reader,
+)
 from ci_trigger.http import CiApiError, CiAuthError, ddtool_token, urllib_transport  # noqa: E402
 from ci_trigger.plan import ExitCode, Selector, build_plan, execute_plan  # noqa: E402
 from ci_trigger.pr import PullRequestError, parse_pr_reference, resolve_pull_request  # noqa: E402
@@ -363,6 +370,65 @@ class TestPlan(unittest.TestCase):
         json.dumps(doc)
         self.assertEqual(doc["exit_code"], 0)
         self.assertEqual(doc["jobs"][0]["native_id"], "3")
+
+
+FIXTURES = Path(__file__).resolve().parent / "testdata" / "ci_trigger"
+
+
+def load_fixture(case, entry_point="ci.yml"):
+    """Load the configuration of `testdata/ci_trigger/<case>/`, a directory laid out like a repository."""
+    root = FIXTURES / case
+    files = sorted(str(path.relative_to(root)) for path in root.rglob("*") if path.is_file())
+    return GitlabConfig.load(file_reader(root), lambda: files, entry_point=entry_point)
+
+
+class TestGitlabConfig(unittest.TestCase):
+    def test_includes_extends_and_references(self):
+        config = load_fixture("includes_extends_references")
+        self.assertEqual(config.job_names, ["e2e-job"])
+        job = config.job("e2e-job")
+        self.assertEqual(job["stage"], "e2e")
+        self.assertEqual(job["variables"], {"X": "a", "Y": "c"})
+        self.assertEqual(
+            [(n.job, n.optional) for n in config.needs("e2e-job")],
+            [("go_deps", False), ("optional_job", True), ("build", False)],
+        )
+
+    def test_repeated_include_last_one_wins(self):
+        """GitLab: "The last time the configuration is included overrides any previous times"."""
+        self.assertEqual([n.job for n in load_fixture("repeated_include").needs("job")], ["from_a"])
+
+    def test_include_cycle(self):
+        with self.assertRaisesRegex(GitlabConfigError, "include cycle"):
+            load_fixture("include_cycle")
+
+    def test_include_globs_follow_gitlab(self):
+        """`dir/**/*.yml` only matches subfolders; `dir/**.yml` matches both levels (GitLab's include docs)."""
+        self.assertEqual(load_fixture("include_globs", "ci-subfolders.yml").job_names, ["nested"])
+        self.assertEqual(load_fixture("include_globs", "ci-all-levels.yml").job_names, ["nested", "top"])
+
+    def test_missing_include(self):
+        with self.assertRaisesRegex(GitlabConfigError, "missing.yml"):
+            load_fixture("missing_include")
+
+    def test_no_needs(self):
+        self.assertIsNone(load_fixture("no_needs").needs("job"))
+
+    def test_repository_configuration_resolves(self):
+        """Every job of this repository's configuration resolves, so `needs` can be read for any selected job."""
+        root = Path(__file__).resolve().parents[2]
+        config = GitlabConfig.load(file_reader(root), file_lister(root))
+        self.assertGreater(len(config.job_names), 100)
+        for name in config.job_names:
+            config.needs(name)
+            config.job(name).get("rules")
+
+    def test_base_job_name(self):
+        self.assertEqual(
+            base_job_name("kmt_run_sysprobe_tests_x64: [ubuntu_22.04, only_usm]"), "kmt_run_sysprobe_tests_x64"
+        )
+        self.assertEqual(base_job_name("tests_deb 2/3"), "tests_deb")
+        self.assertEqual(base_job_name("new-e2e-process"), "new-e2e-process")
 
 
 if __name__ == "__main__":
