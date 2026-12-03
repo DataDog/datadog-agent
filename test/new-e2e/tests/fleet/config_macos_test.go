@@ -416,22 +416,34 @@ func (s *configMacOSSuite) pushTaskUntil(method string, params *experimentTaskPa
 	require.FailNow(s.T(), description+": the daemon never applied the task")
 }
 
+// pollUntil calls done every interval until it reports true, and reports whether it did before
+// timeout. It does not fail the test on a timeout, so callers decide what a timeout means; done may
+// fail it with require. The suite polls a real remote host, so its waits are on the wall clock.
+func pollUntil(timeout, interval time.Duration, done func() bool) bool {
+	ticker := time.NewTicker(interval)
+	defer ticker.Stop()
+	end := time.Now().Add(timeout)
+	for {
+		if done() {
+			return true
+		}
+		if !time.Now().Before(end) {
+			return false
+		}
+		<-ticker.C
+	}
+}
+
 // waitForPackageState polls the daemon's /status until applied accepts the package state, and
 // reports whether it did. It is deliberately non-fatal: pushTaskUntil treats a timeout as a reason
 // to push again, not as a test failure.
 func (s *configMacOSSuite) waitForPackageState(applied func(backend.RemoteConfigStatePackage) bool, timeout time.Duration) bool {
-	deadline := time.Now().Add(timeout)
-	for {
+	return pollUntil(timeout, 2*time.Second, func() bool {
 		// /status is read straight through rather than via packageState, whose require.Len would turn
 		// a transient read into a failure in the middle of a poll loop.
-		if status, err := s.tryReadStatus(); err == nil && len(status.Packages) == 1 && applied(status.Packages[0]) {
-			return true
-		}
-		if time.Now().After(deadline) {
-			return false
-		}
-		time.Sleep(2 * time.Second)
-	}
+		status, err := s.tryReadStatus()
+		return err == nil && len(status.Packages) == 1 && applied(status.Packages[0])
+	})
 }
 
 // startConfigExperimentRC pushes the INSTALLER_CONFIG carrying fileOps under deploymentID, then a
@@ -1366,11 +1378,11 @@ func (s *configMacOSSuite) TestExperimentJobCrashRevertsMacOS() {
 		require.NoError(s.T(), err)
 
 		// Until the revert removes the job, launchd must not have started another process for it.
-		for range 5 {
+		pollUntil(5*time.Second, time.Second, func() bool {
 			pid := s.jobPID("com.datadoghq.agent-exp")
 			require.True(s.T(), pid == "" || pid == crashedPID, "launchd relaunched the crashed experiment Agent as pid %s", pid)
-			time.Sleep(time.Second)
-		}
+			return false
+		})
 
 		s.requireFailedOnHost(deploymentID)
 		require.False(s.T(), s.pathExists(experimentPlistPath("com.datadoghq.agent")), "the revert should remove the experiment job definitions")
@@ -1439,11 +1451,11 @@ func (s *configMacOSSuite) TestExperimentJobCrashRevertsMacOS() {
 func (s *configMacOSSuite) requireFailedAfterJobCrash(label, crashedPID, deploymentID string) {
 	experimentLabel := label + "-exp"
 	// Until the revert removes the job, launchd must not have started another process for it.
-	for range 5 {
+	pollUntil(5*time.Second, time.Second, func() bool {
 		pid := s.jobPID(experimentLabel)
 		require.True(s.T(), pid == "" || pid == crashedPID, "%s was relaunched as pid %s", experimentLabel, pid)
-		time.Sleep(time.Second)
-	}
+		return false
+	})
 	s.requireFailedOnHost(deploymentID)
 	require.False(s.T(), s.pathExists(experimentPlistPath(label)), "the revert should remove the %s job definition", experimentLabel)
 	s.requireSupervisorExits("failed the experiment after " + experimentLabel + " crashed")
@@ -1705,10 +1717,9 @@ func (s *configMacOSSuite) simulateGracefulShutdown() {
 		bootouts.String(), detachedProcessPattern))
 	require.NoError(s.T(), err, "shutting the Agent's jobs down should succeed")
 
-	deadline := time.Now().Add(processGrace)
-	for time.Now().Before(deadline) && s.remoteCount("pgrep -f '"+detachedProcessPattern+"' | wc -l") > 0 {
-		time.Sleep(time.Second)
-	}
+	pollUntil(processGrace, time.Second, func() bool {
+		return s.remoteCount("pgrep -f '"+detachedProcessPattern+"' | wc -l") == 0
+	})
 	_, _ = s.Env().RemoteHost.Execute("sudo pkill -KILL -f '" + detachedProcessPattern + "' || true")
 	_, err = s.Env().RemoteHost.Execute("sudo sh -c '" + bootouts.String() + " wait; true'")
 	require.NoError(s.T(), err, "taking down the jobs loaded during the grace should succeed")
@@ -1928,11 +1939,8 @@ func (s *configMacOSSuite) pushStopUntilRequested() {
 	const attempts, perTry = 3, 25 * time.Second
 	for attempt := 1; attempt <= attempts; attempt++ {
 		s.pushTask("stop_experiment_config", s.currentExpectedState(), nil)
-		requested := func() bool { return !s.pathExists(experimentDeadlinePath) }
-		for end := time.Now().Add(perTry); time.Now().Before(end); time.Sleep(time.Second) {
-			if requested() {
-				return
-			}
+		if pollUntil(perTry, time.Second, func() bool { return !s.pathExists(experimentDeadlinePath) }) {
+			return
 		}
 		s.T().Logf("stop_experiment_config: the daemon did not run the stop within %s (attempt %d/%d); pushing it again under a new id",
 			perTry, attempt, attempts)
@@ -2023,11 +2031,12 @@ func (s *configMacOSSuite) requireExperimentStillDeployed(window time.Duration) 
 	require.EventuallyWithT(s.T(), func(c *assert.CollectT) {
 		assert.NotEmpty(c, s.jobPID("com.datadoghq.agent"), "the stable Agent should be back without waiting for the installer command")
 	}, window, time.Second)
-	for end := time.Now().Add(window); time.Now().Before(end); time.Sleep(3 * time.Second) {
+	pollUntil(window, 3*time.Second, func() bool {
 		require.True(s.T(), s.pathExists(experimentDeadlinePath), "the unit supervisor cleared the deadline while an installer command held the lock")
 		require.False(s.T(), s.etcExpResting(), "the unit supervisor discarded the experiment while an installer command held the lock")
 		require.True(s.T(), s.pathExists(experimentPlistPath(installerDaemonLabel)), "the unit supervisor removed the experiment daemon while an installer command held the lock")
-	}
+		return false
+	})
 }
 
 // requireConfigurationIntact requires the end state every serialized outcome shares: nothing
