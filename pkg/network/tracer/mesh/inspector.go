@@ -14,8 +14,6 @@ import (
 	"runtime"
 	"strings"
 
-	manager "github.com/DataDog/ebpf-manager"
-
 	"github.com/DataDog/datadog-agent/pkg/ebpf/uprobes"
 	"github.com/DataDog/datadog-agent/pkg/network/go/bininspect"
 	"github.com/DataDog/datadog-agent/pkg/network/usm/utils"
@@ -162,9 +160,7 @@ func resolveSymbols(elfFile *safeelf.File, exactWanted, wantAEAD map[string]stru
 }
 
 func symbolToFuncMetadata(elfFile *safeelf.File, sym safeelf.Symbol) (*bininspect.FunctionMetadata, error) {
-	syms := []safeelf.Symbol{sym}
-	manager.SanitizeUprobeAddresses(elfFile.File, syms)
-	offset, err := bininspect.SymbolToOffset(elfFile, syms[0])
+	offset, err := bininspect.SymbolToOffset(elfFile, sym)
 	if err != nil {
 		return nil, err
 	}

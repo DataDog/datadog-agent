@@ -8,9 +8,16 @@
 package mesh
 
 import (
+	"os"
+	"os/exec"
+	"path/filepath"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/DataDog/datadog-agent/pkg/ebpf/uprobes"
+	usmutils "github.com/DataDog/datadog-agent/pkg/network/usm/utils"
 )
 
 func TestMatchCanonicalSymbol(t *testing.T) {
@@ -101,4 +108,47 @@ func TestMatchCanonicalSymbol(t *testing.T) {
 			assert.Equal(t, tc.wantCanon, canon)
 		})
 	}
+}
+
+// TestBinaryInspectorOffsetMatchesNativeOnSeparateCodePIE guards against
+// double-subtracting (p_vaddr - p_offset) on PIE binaries with separate code
+// segments (where .text section Addr != Offset, as in Envoy and ztunnel).
+func TestBinaryInspectorOffsetMatchesNativeOnSeparateCodePIE(t *testing.T) {
+	if _, err := exec.LookPath("cc"); err != nil {
+		t.Skip("C compiler (cc) not available")
+	}
+	dir := t.TempDir()
+	srcPath := filepath.Join(dir, "pie.c")
+	binPath := filepath.Join(dir, "pie")
+	src := `
+__attribute__((noinline)) int SSL_read(void *ssl, void *buf, int n) { (void)ssl; (void)buf; return n; }
+__attribute__((noinline)) int aws_lc_0_46_0_EVP_AEAD_CTX_seal(void *ctx) { (void)ctx; return 1; }
+int main(void) { return SSL_read(0, 0, 0) + aws_lc_0_46_0_EVP_AEAD_CTX_seal(0); }
+`
+	require.NoError(t, os.WriteFile(srcPath, []byte(src), 0o600))
+	cmd := exec.Command("cc", "-O1", "-fPIE", "-pie", "-Wl,-z,separate-code", "-o", binPath, srcPath)
+	out, err := cmd.CombinedOutput()
+	require.NoError(t, err, "compile PIE test binary: %s", string(out))
+
+	fpath := usmutils.FilePath{HostPath: binPath}
+	reqs := map[int][]uprobes.SymbolRequest{
+		0: {{Name: "SSL_read"}},
+	}
+
+	nativeRes, err := (&uprobes.NativeBinaryInspector{}).Inspect(fpath, reqs)
+	require.NoError(t, err)
+	require.NoError(t, nativeRes[0].Error)
+
+	meshRes, err := (&BinaryInspector{}).Inspect(fpath, map[int][]uprobes.SymbolRequest{
+		0: {
+			{Name: "SSL_read"},
+			{Name: "EVP_AEAD_CTX_seal"},
+		},
+	})
+	require.NoError(t, err)
+	require.NoError(t, meshRes[0].Error)
+
+	assert.Equal(t, nativeRes[0].SymbolMap["SSL_read"].EntryLocation, meshRes[0].SymbolMap["SSL_read"].EntryLocation,
+		"BinaryInspector must match NativeBinaryInspector file offset on separate-code PIE binaries")
+	assert.NotZero(t, meshRes[0].SymbolMap["EVP_AEAD_CTX_seal"].EntryLocation)
 }
