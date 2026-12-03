@@ -61,7 +61,6 @@
   "pkg/clusteragent/autoscaling/cluster/spot/scheduler_test.go": 1,
   "pkg/clusteragent/autoscaling/workload/profile/autoscaler_syncer_test.go": 1,
   "pkg/clusteragent/metricsstore/writer_test.go": 1,
-  "pkg/collector/corechecks/cluster/ksm/customresources/rollout_tracker_test.go": 10,
   "pkg/collector/corechecks/gpu/gpu_test.go": 1,
   "pkg/collector/corechecks/gpu/integrationtests/mig_setup_test.go": 2,
   "pkg/collector/corechecks/gpu/integrationtests/system_probe_test.go": 1,
