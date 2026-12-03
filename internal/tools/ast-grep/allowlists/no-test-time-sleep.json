@@ -91,7 +91,6 @@
   "pkg/gohai/filesystem/filesystem_test.go": 1,
   "pkg/gpu/probe/cuda/kernel_cache_test.go": 1,
   "pkg/gpu/probe/stream_test.go": 1,
-  "pkg/gpu/safenvml/telemetry_test.go": 3,
   "pkg/inventory/software/collector_test.go": 1,
   "pkg/languagedetection/privileged/privileged_detector_test.go": 2,
   "pkg/logs/launchers/container/tailerfactory/tailers/tailer_test.go": 4,
