@@ -29,23 +29,6 @@ http_file(
 )
 
 http_archive(
-    name = "xz",
-    build_file = "//deps:xz.BUILD.bazel",
-    files = {
-        "config.lzma-linux-arm64.h": "//deps/xz:config.lzma-linux-arm64.h",
-        "config.lzma-linux-x86_64.h": "//deps/xz:config.lzma-linux-x86_64.h",
-        "config.lzma-osx-arm64.h": "//deps/xz:config.lzma-osx-arm64.h",
-        "config.lzma-osx-x86_64.h": "//deps/xz:config.lzma-osx-x86_64.h",
-        "config.lzma-windows.h": "//deps/xz:config.lzma-windows.h",
-    },
-    sha256 = "0014c7886930454fe8bd4228665b51af55eeae560ea135c9c4cd33f55b2591d9",
-    strip_prefix = "xz-5.8.4",
-    urls = [
-        "https://github.com/tukaani-project/xz/releases/download/v5.8.4/xz-5.8.4.tar.gz",
-    ],
-)
-
-http_archive(
     name = "zlib",
     build_file = "//deps:zlib.BUILD.bazel",
     sha256 = "bb329a0a2cd0274d05519d61c667c062e06990d72e125ee2dfa8de64f0119d16",
@@ -166,16 +149,6 @@ http_archive(
     # Fedora's lookaside serves this exact tarball (sha256 above) on a DigiCert chain.
     urls = [
         "https://src.fedoraproject.org/repo/pkgs/rpms/popt/popt-1.19.tar.gz/sha512/5d1b6a15337e4cd5991817c1957f97fc4ed98659870017c08f26f754e34add31d639d55ee77ca31f29bb631c0b53368c1893bd96cf76422d257f7997a11f6466/popt-1.19.tar.gz",
-    ],
-)
-
-http_archive(
-    name = "libyaml",
-    build_file = "//deps:libyaml.BUILD.bazel",
-    sha256 = "c642ae9b75fee120b2d96c712538bd2cf283228d2337df2cf2988e3c02678ef4",
-    strip_prefix = "yaml-0.2.5",
-    urls = [
-        "https://pyyaml.org/download/libyaml/yaml-0.2.5.tar.gz",
     ],
 )
 
