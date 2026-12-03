@@ -50,7 +50,10 @@ exports_files(glob(
     allow_empty = True,
 ))
 
-exports_files(["go.mod"])
+exports_files([
+    "go.mod",
+    "LICENSE-3rdparty.csv",
+])
 
 # Inputs for //compliance:go_licenses.bzl.
 filegroup(

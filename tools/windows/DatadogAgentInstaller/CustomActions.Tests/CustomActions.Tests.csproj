@@ -75,6 +75,7 @@
   <ItemGroup>
     <Compile Include="APM\ApmConfigTests.cs" />
     <Compile Include="ConfigTrustTests.cs" />
+    <Compile Include="InstallOciPackagesTests.cs" />
     <Compile Include="ConfigureUserCustomActions\ConfigureUserAccountRightsTests.cs" />
     <Compile Include="ConfigureUserCustomActions\ConfigureUserCustomActionsTestSetup.cs" />
     <Compile Include="ConfigureUserCustomActions\ConfigureUserGroupsTests.cs" />

@@ -2,8 +2,13 @@
 
 load(
     "@rules_pkg//pkg:mappings.bzl",
+    "pkg_attributes",
     "pkg_filegroup",
+    "pkg_mkdirs",
 )
+load("//bazel/rules/dd_packaging:agent_binary.bzl", "agent_binary_for_package")
+load("//bazel/rules/dd_strip:get_debug_symbols.bzl", "get_debug_symbols")
+load("//bazel/tools/healthcheck:gate.bzl", "healthcheck_gate")
 load("//compliance:package_licenses.bzl", "package_licenses")
 load("//packages/rules:dd_pkg_deb.bzl", "dd_pkg_deb")
 load("//packages/rules:dd_pkg_rpm.bzl", "dd_pkg_rpm")
@@ -16,40 +21,80 @@ package_name_variables(
     product_name = "datadog-dogstatsd",
 )
 
-# TODO: Add the dogstatsd binary and component targets here, analogous to
-# //packages/agent/dependencies:all_files and //packages/install_dir:embedded.
-# The main build dependency from dogstatsd.rb is 'datadog-dogstatsd'.
-pkg_filegroup(
-    name = "dogstatsd_components",
-    srcs = [
-        # TODO: //packages/dogstatsd/dependencies:all_files
-        # TODO: //packages/install_dir:embedded (dogstatsd-specific variant)
+config_setting(
+    name = "dogstatsd_build",
+    flag_values = {
+        "//:install_dir": "/opt/datadog-dogstatsd",
+        "//packages/agent:flavor": "dogstatsd",
+    },
+)
+
+agent_binary_for_package(
+    name = "dogstatsd_binary",
+    prefix = "bin",
+    target = "//cmd/dogstatsd",
+    target_compatible_with = select({
+        ":dogstatsd_build": [],
+        "//conditions:default": ["@platforms//:incompatible"],
+    }),
+)
+
+pkg_mkdirs(
+    name = "dirs",
+    attributes = pkg_attributes(mode = "755"),
+    dirs = [
+        "bin",
+        "embedded/bin",
+        "embedded/etc",
+        "embedded/lib",
+        "run",
+        "scripts",
     ],
 )
 
-# This is an intermediate node to collect all dependencies so we can walk
-# the aspect to gather OSS licenses.
 pkg_filegroup(
-    name = "everything",
+    name = "all_files",
     srcs = [
-        ":dogstatsd_components",
+        ":dirs",
+        ":dogstatsd_binary",
     ],
 )
 
 # Gather licenses for all pieces of the distribution.
 package_licenses(
     name = "license_files",
-    src = ":everything",
+    src = ":all_files",
+)
+
+healthcheck_gate(
+    name = "all_files_checked",
+    srcs = ":all_files",
+    target_compatible_with = ["@platforms//os:linux"],
 )
 
 pkg_filegroup(
-    name = "whole_distro",
+    name = "everything",
     srcs = [
-        ":everything",
+        ":all_files_checked",
         ":license_files",
     ],
-    prefix = "/opt/datadog-dogstatsd",
+    package_variables = ":variables",
+    prefix = "$(install_dir)",
 )
+
+get_debug_symbols(
+    name = "debug_symbols",
+    srcs = [":everything"],
+    prefix = "{install_dir}/.debug",
+    tags = ["manual"],
+)
+
+# Packages needed during the rpm's %pre scriptlet (from dogstatsd.rb
+# runtime_script_dependency), common to RHEL and SUSE.
+_RPM_PRE_DEPS_COMMON = [
+    "coreutils",
+    "grep",
+]
 
 _DESCRIPTION = """Datadog dogstatsd agent
 Dogstatsd is a lightweight process that will receive dogstatsd packet, aggregate
@@ -63,18 +108,22 @@ See http://www.datadoghq.com/ for more information
 
 dd_pkg_deb(
     name = "debian",
-    srcs = [":whole_distro"],
+    srcs = [
+        ":everything",
+        "//packages/dogstatsd/linux:debian_files",
+    ],
     out = "debian.deb",
+    debug_symbols = ":debug_symbols",
     description = _DESCRIPTION,
     homepage = "http://www.datadoghq.com",
     # epoch 1
     license = "Apache License Version 2.0",
     maintainer = "Datadog Packages <package@datadoghq.com>",
     package_file_name = "{product_name}_{version}-1_{arch_deb}.deb",
-    postinst = "//omnibus:package-scripts/dogstatsd-deb/postinst",
-    postrm = "//omnibus:package-scripts/dogstatsd-deb/postrm",
-    preinst = "//omnibus:package-scripts/dogstatsd-deb/preinst",
-    prerm = "//omnibus:package-scripts/dogstatsd-deb/prerm",
+    postinst = "//packages/dogstatsd/linux:deb_postinst",
+    postrm = "//packages/dogstatsd/linux:deb_postrm",
+    preinst = "//packages/dogstatsd/linux:package-scripts/deb/preinst",
+    prerm = "//packages/dogstatsd/linux:package-scripts/deb/prerm",
     priority = "extra",
     product_name = "datadog-dogstatsd",
     recommends = ["datadog-signing-keys (>= 1:1.4.0)"],
@@ -85,31 +134,33 @@ dd_pkg_deb(
 dd_pkg_rpm(
     name = "rpm",
     package_name = "{product_name}",
-    srcs = [":whole_distro"],
+    srcs = [
+        ":everything",
+        "//packages/dogstatsd/linux:redhat_files",
+    ],
+    debug_symbols = ":debug_symbols",
     description = _DESCRIPTION,
     epoch = "1",
     group = "System Environment/Daemons",
     license = "Apache License Version 2.0",
     package_file_name = "{product_name}-{version}-1.{arch_rpm}.rpm",
     package_variables = ":variables",
-    post_scriptlet_file = "//omnibus:package-scripts/dogstatsd-rpm/postinst",
-    posttrans_scriptlet_file = "//omnibus:package-scripts/dogstatsd-rpm/posttrans",
-    postun_scriptlet_file = "//omnibus:package-scripts/dogstatsd-rpm/postrm",
-    pre_scriptlet_file = "//omnibus:package-scripts/dogstatsd-rpm/preinst",
-    preun_scriptlet_file = "//omnibus:package-scripts/dogstatsd-rpm/prerm",
+    post_scriptlet_file = "//packages/dogstatsd/linux:rpm_postinst",
+    posttrans_scriptlet_file = "//packages/dogstatsd/linux:rpm_posttrans",
+    postun_scriptlet_file = "//packages/dogstatsd/linux:package-scripts/rpm/postrm",
+    pre_scriptlet_file = "//packages/dogstatsd/linux:rpm_preinst",
+    preun_scriptlet_file = "//packages/dogstatsd/linux:package-scripts/rpm/prerm",
     release = "1",
-    # Packages needed during %pre scriptlet execution (from dogstatsd.rb ).
-    # coreutils and grep are common to RHEL and SUSE.
-    # glibc-common and shadow-utils are RHEL-specific; SUSE uses glibc and shadow.
-    # TODO: use select() when a RHEL vs SUSE constraint is defined.
-    requires_contextual = {
-        "pre": [
-            "coreutils",
+    requires_contextual = select({
+        "//packages/agent:distribution_suse": {"pre": _RPM_PRE_DEPS_COMMON + [
+            "glibc",
+            "shadow",
+        ]},
+        "//conditions:default": {"pre": _RPM_PRE_DEPS_COMMON + [
             "glibc-common",
-            "grep",
             "shadow-utils",
-        ],
-    },
+        ]},
+    }),
     summary = "Datadog dogstatsd agent",
     url = "http://www.datadoghq.com",
     version = make_version(),

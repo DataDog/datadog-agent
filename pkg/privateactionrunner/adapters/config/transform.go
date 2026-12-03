@@ -69,9 +69,13 @@ func FromDDConfig(config config.Component, metricsClient statsd.ClientInterface)
 		runnerID = urnParts.RunnerID
 	}
 
-	var taskTimeoutSeconds *int32
-	if v := config.GetInt32(par.TaskTimeoutSeconds); v != 0 {
-		taskTimeoutSeconds = &v
+	var maxTaskTimeoutSeconds *int32
+	if v := config.GetInt32(par.MaxTaskTimeoutSeconds); v != 0 {
+		maxTaskTimeoutSeconds = &v
+	}
+	taskTimeoutSeconds := config.GetInt32(par.TaskTimeoutSeconds)
+	if taskTimeoutSeconds <= 0 {
+		return nil, fmt.Errorf("%s must be positive", par.TaskTimeoutSeconds)
 	}
 
 	httpTimeout := defaultHTTPClientTimeout
@@ -94,6 +98,7 @@ func FromDDConfig(config config.Component, metricsClient statsd.ClientInterface)
 		HttpServerReadTimeout:              defaultHTTPServerReadTimeout,
 		HttpServerWriteTimeout:             defaultHTTPServerWriteTimeout,
 		HTTPTimeout:                        httpTimeout,
+		MaxTaskTimeoutSeconds:              maxTaskTimeoutSeconds,
 		TaskTimeoutSeconds:                 taskTimeoutSeconds,
 		RunnerAccessTokenHeader:            runnerAccessTokenHeader,
 		RunnerAccessTokenIdHeader:          runnerAccessTokenIDHeader,

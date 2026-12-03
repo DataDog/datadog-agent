@@ -212,6 +212,11 @@ func (m *Manager) GenerateTranscoding(params *api.TranscodingRequestParams) (*ap
 		return &api.TranscodingRequestMessage{Error: err.Error()}, err
 	}
 
+	if ad.Profile.GetWorkloadSelector() == nil {
+		err := fmt.Errorf("couldn't transcode input file %s: %w", params.GetActivityDumpFile(), storage.ErrUnresolvedWorkloadSelector)
+		return &api.TranscodingRequestMessage{Error: err.Error()}, err
+	}
+
 	// add transcoding requests
 	storageRequests, err := config.ParseStorageRequests(params.GetStorage())
 	if err != nil {

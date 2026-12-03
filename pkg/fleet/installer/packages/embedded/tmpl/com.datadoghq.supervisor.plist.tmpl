@@ -1,0 +1,54 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+    <dict>
+        <key>Label</key>
+        <string>com.datadoghq.supervisor</string>
+{{- /* The unit supervisor gives the configuration experiment's jobs the semantics of their Linux
+       units (unit_supervisor_darwin.go). It does not start at load. launchd keeps it running while
+       there is an experiment to supervise or to wind down: while the deadline exists, from a start
+       until a stop or a promote, or the experiment installer daemon's definition does, which the
+       supervisor removes last. A supervisor killed in between, even by SIGKILL, is started again,
+       and resumes from the same facts. After a reboot mid-experiment it starts again too, finds no
+       experiment running, and finishes bringing the host back to its stable jobs, which launchd
+       already loaded. KeepAlive Crashed restarts it after a crash. */}}
+        <key>RunAtLoad</key>
+        <false/>
+        <key>KeepAlive</key>
+        <dict>
+            <key>Crashed</key>
+            <true/>
+            <key>PathState</key>
+            <dict>
+                <key>/opt/datadog-packages/run/experiment-deadline</key>
+                <true/>
+                <key>/Library/LaunchDaemons/com.datadoghq.installer-exp.plist</key>
+                <true/>
+            </dict>
+        </dict>
+        <key>EnvironmentVariables</key>
+        <dict>
+            <key>DD_LOG_TO_CONSOLE</key>
+            <string>false</string>
+            <key>GOTRACEBACK</key>
+            <string>crash</string>
+        </dict>
+        <key>ProgramArguments</key>
+        <array>
+            <string>{{.InstallDir}}/embedded/bin/installer</string>
+            <string>package-command</string>
+            <string>datadog-agent</string>
+            <string>superviseUnits</string>
+        </array>
+        <key>StandardOutPath</key>
+        <string>{{.InstallDir}}/logs/launchd_supervisor.log</string>
+        <key>StandardErrorPath</key>
+        <string>{{.InstallDir}}/logs/launchd_supervisor.log</string>
+        <key>ExitTimeOut</key>
+        <integer>10</integer>
+        <key>UserName</key>
+        <string>root</string>
+        <key>GroupName</key>
+        <string>admin</string>
+    </dict>
+</plist>

@@ -4,7 +4,10 @@ exporters:
             key: abc123
             site: us1.datadoghq.com
 extensions:
-    datadog/user-defined: null
+    datadog/user-defined:
+        api:
+            key: ggggg77777
+            site: datadoghq.eu
     ddflare/user-defined: null
     health_check/user-defined: null
     pprof/user-defined: null
