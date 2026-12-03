@@ -701,7 +701,7 @@ GOROOT="$OLDPWD/../ext_go_sdk" PATH="$OLDPWD/../ext_go_sdk/bin:$PATH" exec "$OLD
                 encoding="utf-8",
             )
 
-            resolved = bazel_lint.resolve_runfiles_cwd(str(exe), str(execroot))
+            resolved = bazel_lint.resolve_runfiles_cwd(str(exe))
             self.assertEqual(resolved, str(repo_dir))
 
             log_path = root / "tool.log"
@@ -742,19 +742,22 @@ exit 0
                 f"_main/bin/go_mod_tidy_all.sh {exe_1}\n",
                 encoding="utf-8",
             )
-            self.assertIsNone(bazel_lint.resolve_runfiles_cwd(str(exe_1), str(execroot_1)))
+            self.assertIsNone(bazel_lint.resolve_runfiles_cwd(str(exe_1)))
 
-            # Case 2: Empty .runfiles directory (no repo subtree).
+            # Case 2: Empty .runfiles directory (no repo subtree, no manifest).
             execroot_2 = root / "execroot_2" / "_main"
             exe_2 = self._make_go_shim_launcher(execroot_2 / "bin" / "go_mod_tidy_all.sh")
             Path(f"{exe_2}.runfiles").mkdir(parents=True)
-            self.assertIsNone(bazel_lint.resolve_runfiles_cwd(str(exe_2), str(execroot_2)))
+            self.assertIsNone(bazel_lint.resolve_runfiles_cwd(str(exe_2)))
 
-            # Case 3: Empty repo subtree inside .runfiles (neither manifest entries nor files present).
+            # Case 3: Non-empty but incomplete repo subtree inside .runfiles with no manifest
+            # (launcher link exists, inner_tool is missing — detaching would exit 127).
             execroot_3 = root / "execroot_3" / "_main"
             exe_3 = self._make_go_shim_launcher(execroot_3 / "bin" / "go_mod_tidy_all.sh")
-            (Path(f"{exe_3}.runfiles") / "_main").mkdir(parents=True)
-            self.assertIsNone(bazel_lint.resolve_runfiles_cwd(str(exe_3), str(execroot_3)))
+            link_3 = Path(f"{exe_3}.runfiles") / "_main" / "bin" / "go_mod_tidy_all.sh"
+            link_3.parent.mkdir(parents=True)
+            link_3.symlink_to(exe_3)
+            self.assertIsNone(bazel_lint.resolve_runfiles_cwd(str(exe_3)))
 
             # Case 4: Manifest references external repo that is not materialized in .runfiles.
             execroot_4 = root / "execroot_4" / "custom_repo"
@@ -767,7 +770,7 @@ exit 0
                 f"custom_repo/bin/go_mod_tidy_all.sh {exe_4}\next_go_sdk/bin/fake_go /nonexistent/fake_go\n",
                 encoding="utf-8",
             )
-            self.assertIsNone(bazel_lint.resolve_runfiles_cwd(str(exe_4), str(execroot_4)))
+            self.assertIsNone(bazel_lint.resolve_runfiles_cwd(str(exe_4)))
 
             # Case 5: Partially populated tree where launcher and first entry of every repo
             # ARE materialized, but a second required entry (inner_tool) in MANIFEST is missing.
@@ -788,7 +791,7 @@ exit 0
                 f"custom_repo/tools/inner_tool {missing_inner_tool}\n",
                 encoding="utf-8",
             )
-            self.assertIsNone(bazel_lint.resolve_runfiles_cwd(str(exe_5), str(execroot_5)))
+            self.assertIsNone(bazel_lint.resolve_runfiles_cwd(str(exe_5)))
 
             # Every broken layout must fall back to bazel run instead of detaching and failing exit 127.
             with mock.patch.dict(os.environ, patched_env, clear=True):

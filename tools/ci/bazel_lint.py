@@ -533,24 +533,23 @@ def combine_gazelle_steps(
     )
 
 
-def resolve_runfiles_cwd(exe: str, execroot: str) -> str | None:
+def resolve_runfiles_cwd(exe: str) -> str | None:
     """Resolve and verify a usable runfiles repository subtree for a detached Bazel executable.
 
-    Returns <exe>.runfiles/<repo_dir> only when the materialized runfiles tree is
-    present and usable (never falling back to bare .runfiles or the workspace checkout,
-    which breaks launchers like bazel/rules/go_shim/template.sh that resolve relative
-    paths from $OLDPWD). Returns None when the caller should fall back to bazel run.
+    Requires a Bazel runfiles manifest (<exe>.runfiles/MANIFEST or <exe>.runfiles_manifest)
+    and verifies every mapped entry exists inside <exe>.runfiles before returning
+    <exe>.runfiles/<repo_dir>. Without a manifest, tree completeness cannot be verified, so
+    this returns None and the caller falls back cleanly to serialized bazel run (avoiding
+    exit 127 from shims like bazel/rules/go_shim/template.sh that resolve relative $OLDPWD paths).
     """
     runfiles_dir = f"{exe}.runfiles"
     if not os.path.isdir(runfiles_dir):
         return None
     real_exe = os.path.realpath(exe)
 
-    manifest_found = False
     for manifest in (Path(runfiles_dir) / "MANIFEST", Path(f"{exe}.runfiles_manifest")):
         if not manifest.is_file():
             continue
-        manifest_found = True
         exe_rel_path: str | None = None
         try:
             with manifest.open("r", encoding="utf-8", errors="replace") as f:
@@ -576,18 +575,6 @@ def resolve_runfiles_cwd(exe: str, execroot: str) -> str | None:
             return None
         return candidate
 
-    if manifest_found:
-        return None
-
-    execroot_repo = os.path.basename(execroot.rstrip(os.sep))
-    if execroot_repo:
-        candidate = os.path.join(runfiles_dir, execroot_repo)
-        if os.path.isdir(candidate):
-            try:
-                if any(os.scandir(candidate)):
-                    return candidate
-            except OSError:
-                return None
     return None
 
 
@@ -628,7 +615,7 @@ def run_detached_binary(
     bazel_lock: threading.Lock | None = None,
 ) -> int:
     runfiles_dir = f"{exe}.runfiles"
-    cwd = resolve_runfiles_cwd(exe, execroot)
+    cwd = resolve_runfiles_cwd(exe)
     if cwd is None:
         if target is None:
             log_file.write(f"ERROR: usable runfiles tree not found for {exe} and no Bazel fallback target provided.\n")
