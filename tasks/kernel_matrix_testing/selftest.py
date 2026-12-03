@@ -9,7 +9,6 @@ from invoke.context import Context
 from tasks.kernel_matrix_testing.platforms import get_platforms
 from tasks.kernel_matrix_testing.tool import error, get_binary_target_arch, info, warn
 from tasks.kernel_matrix_testing.vars import KMT_SUPPORTED_ARCHS, KMTPaths
-from tasks.libs.build.bazel import bazel
 from tasks.libs.types.arch import ARCH_AMD64, ARCH_ARM64, Arch
 from tasks.system_probe import get_ebpf_build_dir
 
@@ -17,13 +16,6 @@ if TYPE_CHECKING:
     from tasks.kernel_matrix_testing.types import Component
 
     SelftestResult = tuple[bool | None, str]
-
-
-def selftest_pulumi(ctx: Context, _: bool) -> SelftestResult:
-    """Tests that pulumi is installed and can be run."""
-    if bazel("run", "@pulumi", "--", "--non-interactive", "plugin", "ls", ignore_errors=True).returncode != 0:
-        return False, "Cannot run pulumi, check installation"
-    return True, "pulumi is installed"
 
 
 def selftest_platforms_json(ctx: Context, _: bool) -> SelftestResult:
@@ -147,7 +139,6 @@ def selftest(ctx: Context, allow_infra_changes: bool = False, filter: str | None
     :param filter: If set, only run selftests that match the regex filter
     """
     all_selftests = [
-        ("pulumi", selftest_pulumi),
         ("platforms.json", selftest_platforms_json),
         ("sysprobe-prepare", functools.partial(selftest_prepare, component="system-probe", cross_compile=False)),
         ("secagent-prepare", functools.partial(selftest_prepare, component="security-agent", cross_compile=False)),

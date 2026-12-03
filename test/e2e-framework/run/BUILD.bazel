@@ -1,4 +1,5 @@
 load("@rules_go//go:def.bzl", "go_binary", "go_library")
+load("//test/e2e-framework/pulumi:defs.bzl", "pulumi_project")
 
 go_library(
     name = "run_lib",
@@ -11,5 +12,11 @@ go_library(
 go_binary(
     name = "run",
     embed = [":run_lib"],
-    visibility = ["//visibility:public"],
+    visibility = ["//visibility:private"],
+)
+
+pulumi_project(
+    name = "e2elocal",
+    binary = ":run",
+    description = "Generic scenario (check scenario variable)",
 )

@@ -15,9 +15,6 @@ venv
 # Dependency directories (remove the comment below to include it)
 # vendor/
 
-# Pulumi stack files
-Pulumi.*.yaml
-
 # Vim swap files
 *.swp
 

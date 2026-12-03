@@ -1,1 +1,28 @@
-# gazelle:ignore
+load("@rules_go//go:def.bzl", "go_binary", "go_library")
+load("//test/e2e-framework/pulumi:defs.bzl", "pulumi_project")
+
+go_library(
+    name = "run_lib",
+    srcs = [
+        "main.go",
+        "scenarios_import_gen.go",
+    ],
+    importpath = "github.com/DataDog/datadog-agent/test/new-e2e/run",
+    visibility = ["//visibility:private"],
+    deps = [
+        "//test/e2e-framework/registry",
+        "//test/new-e2e/tests/agent-health",
+    ],
+)
+
+go_binary(
+    name = "run",
+    embed = [":run_lib"],
+    visibility = ["//visibility:private"],
+)
+
+pulumi_project(
+    name = "demolab",
+    binary = ":run",
+    description = "Demo lab scenario runner",
+)

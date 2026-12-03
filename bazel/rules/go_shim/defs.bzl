@@ -3,6 +3,7 @@
 A (thin) wrapper is unavoidable because prepending to the inherited PATH cannot be expressed declaratively.
 The environment the tool declares for `bazel run` (`RunEnvironmentInfo`), e.g. through `native_binary`'s `env`, is kept.
 The SDK's `go` is used over @rules_go//go, because the latter changes the current directory again, breaking subcommands.
+`RUNFILES_DIR` points the tool at the shim's runfiles, as it has none of its own.
 
 References:
 - https://github.com/bazel-contrib/bazel-lib/blob/main/lib/private/bats.bzl (is_windows)

@@ -2077,6 +2077,7 @@ CLOSURE_TAGS = {
     "github.com/DataDog/datadog-agent/test/e2e-framework/testing/utils/infra": ["grpcnotrace", "test"],
     "github.com/DataDog/datadog-agent/test/fakeintake/cmd/server": ["grpcnotrace"],
     "github.com/DataDog/datadog-agent/test/fakeintake/server": ["grpcnotrace"],
+    "github.com/DataDog/datadog-agent/test/new-e2e/run": ["grpcnotrace", "test"],
     "github.com/DataDog/datadog-agent/test/new-e2e/scenarios/system-probe": ["grpcnotrace", "test"],
     "github.com/DataDog/datadog-agent/test/new-e2e/system-probe": ["grpcnotrace", "test"],
     "github.com/DataDog/datadog-agent/test/new-e2e/system-probe/test-json-review": ["test"],
