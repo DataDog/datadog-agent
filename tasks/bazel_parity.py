@@ -71,6 +71,14 @@ PRODUCTS = {
             'amd64': Build('bazel:package:heroku:linux-amd64', ('agent_heroku_deb-x64-a7',), formats=('deb',)),
         },
     ),
+    'dogstatsd': Product(
+        'datadog-dogstatsd',
+        '//packages/dogstatsd',
+        builds={
+            'amd64': Build('bazel:package:dogstatsd:linux-amd64', ('dogstatsd_deb-x64', 'dogstatsd_rpm-x64')),
+            'arm64': Build('bazel:package:dogstatsd:linux-arm64', ('dogstatsd_deb-arm64',), formats=('deb',)),
+        },
+    ),
 }
 ARCHITECTURES = {'amd64': {'deb': 'amd64', 'rpm': 'x86_64'}, 'arm64': {'deb': 'arm64', 'rpm': 'aarch64'}}
 FORMATS = {'deb': read_deb_metadata, 'rpm': read_rpm_metadata}
