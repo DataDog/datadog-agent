@@ -897,6 +897,102 @@ exit 0
             self.assertIn("run //tasks:write_go_tag_manifest", invocations)
 
 
+def _discover_prebuilt_buildifier(repo_root: Path) -> tuple[str, str] | None:
+    """Locate a prebuilt //bazel/buildifier:test binary and its verified runfiles tree without invoking Bazel."""
+    bin_dir = repo_root / "bazel-bin" / "bazel" / "buildifier"
+    for name in ("test.bash", "test", "test.exe"):
+        candidate = bin_dir / name
+        if not candidate.is_file():
+            continue
+        real_exe = Path(os.path.realpath(candidate))
+        if not real_exe.is_file() or bazel_lint.resolve_runfiles_cwd(str(real_exe)) is None:
+            continue
+        if "bazel-out" in real_exe.parts:
+            idx = real_exe.parts.index("bazel-out")
+            return str(Path(*real_exe.parts[:idx])), str(Path(*real_exe.parts[idx:]))
+        return str(real_exe.parent), str(real_exe)
+    return None
+
+
+def _resolve_buildifier_for_integration(repo_root: Path) -> tuple[str, str]:
+    """Return (execroot, buildifier_rel_or_abs_path) offline when prebuilt, or build only on explicit opt-in."""
+    prebuilt = _discover_prebuilt_buildifier(repo_root)
+    if prebuilt is not None:
+        return prebuilt
+
+    if os.environ.get("BAZEL_LINT_TEST_BUILD_BUILDIFIER") != "1":
+        raise unittest.SkipTest(
+            "Prebuilt //bazel/buildifier:test not found; set BAZEL_LINT_TEST_BUILD_BUILDIFIER=1 to build it"
+        )
+    if shutil.which("bazel") is None:
+        raise unittest.SkipTest("bazel is not installed on PATH")
+    if not (repo_root / "bazel" / "buildifier" / "BUILD.bazel").is_file():
+        raise unittest.SkipTest("repository root with //bazel/buildifier:test not found")
+
+    build_timeout_s = 120
+    build = subprocess.run(
+        ["bazel", "build", "--build_runfile_links", "//bazel/buildifier:test"],
+        cwd=repo_root,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        timeout=build_timeout_s,
+        check=False,
+    )
+    if build.returncode != 0:
+        raise AssertionError(
+            f"Failed to build real //bazel/buildifier:test (rc={build.returncode}):\n{build.stdout}\n{build.stderr}"
+        )
+
+    info = subprocess.run(
+        ["bazel", "info", "execution_root"],
+        cwd=repo_root,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        timeout=build_timeout_s,
+        check=True,
+    )
+    real_execroot = info.stdout.strip()
+
+    cquery = subprocess.run(
+        [
+            "bazel",
+            "cquery",
+            "//bazel/buildifier:test",
+            "--output=starlark",
+            "--starlark:expr=target.files_to_run.executable.path",
+        ],
+        cwd=repo_root,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        timeout=build_timeout_s,
+        check=True,
+    )
+    rel_lines = [line.strip() for line in cquery.stdout.splitlines() if line.strip()]
+    if not rel_lines:
+        raise AssertionError(f"cquery returned no executable path for //bazel/buildifier:test: {cquery.stderr}")
+    return real_execroot, rel_lines[-1]
+
+
+class RealBuildifierDiscoveryTests(unittest.TestCase):
+    def test_unbuilt_checkout_skips_offline_without_invoking_bazel(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="bazel-lint-unbuilt-") as tmp:
+            empty_repo = Path(tmp)
+            env_without_opt_in = {k: v for k, v in os.environ.items() if k != "BAZEL_LINT_TEST_BUILD_BUILDIFIER"}
+            with (
+                mock.patch.dict(os.environ, env_without_opt_in, clear=True),
+                mock.patch.object(subprocess, "run", side_effect=AssertionError("must not invoke subprocess/bazel")),
+                self.assertRaises(unittest.SkipTest) as ctx,
+            ):
+                _resolve_buildifier_for_integration(empty_repo)
+            self.assertIn("BAZEL_LINT_TEST_BUILD_BUILDIFIER=1", str(ctx.exception))
+
+
 class RealBuildifierIntegrationTests(unittest.TestCase):
     """End-to-end integration test executing tools/ci/bazel_lint.py with the real Buildifier binary."""
 
@@ -906,56 +1002,8 @@ class RealBuildifierIntegrationTests(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls) -> None:
-        if shutil.which("bazel") is None:
-            raise unittest.SkipTest("bazel is not installed on PATH")
         cls.repo_root = Path(__file__).resolve().parents[3]
-        if not (cls.repo_root / "bazel" / "buildifier" / "BUILD.bazel").is_file():
-            raise unittest.SkipTest("repository root with //bazel/buildifier:test not found")
-
-        build = subprocess.run(
-            ["bazel", "build", "--build_runfile_links", "//bazel/buildifier:test"],
-            cwd=cls.repo_root,
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            errors="replace",
-            check=False,
-        )
-        if build.returncode != 0:
-            raise AssertionError(
-                f"Failed to build real //bazel/buildifier:test (rc={build.returncode}):\n{build.stdout}\n{build.stderr}"
-            )
-
-        info = subprocess.run(
-            ["bazel", "info", "execution_root"],
-            cwd=cls.repo_root,
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            errors="replace",
-            check=True,
-        )
-        cls.real_execroot = info.stdout.strip()
-
-        cquery = subprocess.run(
-            [
-                "bazel",
-                "cquery",
-                "//bazel/buildifier:test",
-                "--output=starlark",
-                "--starlark:expr=target.files_to_run.executable.path",
-            ],
-            cwd=cls.repo_root,
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            errors="replace",
-            check=True,
-        )
-        rel_lines = [line.strip() for line in cquery.stdout.splitlines() if line.strip()]
-        if not rel_lines:
-            raise AssertionError(f"cquery returned no executable path for //bazel/buildifier:test: {cquery.stderr}")
-        cls.real_buildifier_rel = rel_lines[-1]
+        cls.real_execroot, cls.real_buildifier_rel = _resolve_buildifier_for_integration(cls.repo_root)
 
     def test_entrypoint_catches_misformatted_build_bazel_with_real_buildifier(self) -> None:
         real_exe = os.path.join(self.real_execroot, self.real_buildifier_rel)
