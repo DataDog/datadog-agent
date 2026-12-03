@@ -42,8 +42,8 @@ High-signal gaps worth a brief summary note:
 **Skip test-coverage notes for:**
 - Changes already covered by an existing test on the base branch.
 - Build system and Bazel targets/rules (`BUILD.bazel`, `*.bzl`), internal/dev
-  tooling (`internal/tools/`, `tasks/`), and CI config that does not affect
-  packaging.
+  tooling (`internal/tools/`, `tasks/`), and CI config, unless they change
+  packaging or shipped Agent artifacts.
 - Test code, test helpers, refactors with no behavior change, docs, comments,
   and generated code.
 - Concerns owned by other checks (such as package size or performance).
