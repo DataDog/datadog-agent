@@ -32,6 +32,8 @@ const (
 	PolicyApproverType = "policy"
 	// BasenameApproverType is the type of basename approver
 	BasenameApproverType = "basename"
+	// BasenameFlagsApproverType is the type of basename approver also testing the flags of an open
+	BasenameFlagsApproverType = "basename_flags"
 	// FlagApproverType is the type of flags approver
 	FlagApproverType = "flag"
 	// AUIDApproverType is the type of auid approver
@@ -44,6 +46,8 @@ const (
 	// (e.g. "a"), which would match files in any same-named directory across the filesystem and make the
 	// kernel approver too coarse to filter anything useful.
 	minParentBasenameSize = 3
+
+	openFlagsApproversTable = "open_flags_approvers"
 
 	auidApproversTable      = "auid_approvers"
 	auidRangeApproversTable = "auid_range_approvers"
@@ -102,6 +106,32 @@ func (a basename) Weight() int {
 	}
 	return 300
 }
+
+// Intersect intersects the basename of an open with its flags, the kernel
+// testing them both on the basename approvers.
+func (a basename) Intersect(other rules.Approver) ([]rules.Approver, bool) {
+	switch o := other.(type) {
+	case bits:
+		if o.table == openFlagsApproversTable && o.bits != 0 {
+			return approvers(basenameFlags{key: a.key, flags: o.bits, weight: a.Weight() + o.Weight()})
+		}
+	case rdonly:
+		return approvers(basenameFlags{key: a.key, rdonly: true, weight: a.Weight() + o.Weight()})
+	}
+	return nil, false
+}
+
+// basenameFlags approves the opens of the files on their basename, as basename
+// does, when their flags have one of some bits set or, with rdonly, when they
+// are read-only.
+type basenameFlags struct {
+	key    basenameApprover
+	flags  int
+	rdonly bool
+	weight int
+}
+
+func (a basenameFlags) Weight() int { return a.weight }
 
 // bits approves the events whose flags have one of some bits set, the bits of a
 // table being ORed. No bits approves the events with no flags set.
@@ -201,14 +231,15 @@ func (upperLayer) Weight() int { return 50 }
 
 // the events approved on their audit uid bypass the discarders
 
-func (basename) ApproverOnly() bool   { return false }
-func (bits) ApproverOnly() bool       { return false }
-func (rdonly) ApproverOnly() bool     { return false }
-func (enum) ApproverOnly() bool       { return false }
-func (inetFamily) ApproverOnly() bool { return false }
-func (auid) ApproverOnly() bool       { return true }
-func (auidRange) ApproverOnly() bool  { return true }
-func (upperLayer) ApproverOnly() bool { return false }
+func (basename) ApproverOnly() bool      { return false }
+func (basenameFlags) ApproverOnly() bool { return false }
+func (bits) ApproverOnly() bool          { return false }
+func (rdonly) ApproverOnly() bool        { return false }
+func (enum) ApproverOnly() bool          { return false }
+func (inetFamily) ApproverOnly() bool    { return false }
+func (auid) ApproverOnly() bool          { return true }
+func (auidRange) ApproverOnly() bool     { return true }
+func (upperLayer) ApproverOnly() bool    { return false }
 
 // The approver models, a comparison having the approvers of the kernel tests it
 // implies.
@@ -348,13 +379,24 @@ func NewKFilters(eventType eval.EventType, approvers rules.Approvers) (KFilters,
 		enums       = make(map[enumKey]uint64)
 		auids       *rules.RangeFilterValue
 		inetFamilys = []int{unix.AF_INET, unix.AF_INET6}
+		// the flags of the opens approved on a basename, of all the rules
+		openFlags = make(map[basenameApprover]*basenameFlagsKFilter)
 	)
 
 	for _, values := range approvers {
 		for _, value := range values {
 			switch a := value.Approver.(type) {
 			case basename:
-				kfilters.Add(&eventMaskKFilter{approverType: BasenameApproverType, tableName: BasenameApproverKernelMapName, tableKey: &a.key, eventMask: eventMask})
+				kfilters.Add(&basenameKFilter{tableKey: a.key, eventMask: eventMask})
+			case basenameFlags:
+				kfilter, exists := openFlags[a.key]
+				if !exists {
+					kfilter = &basenameFlagsKFilter{tableKey: a.key}
+					openFlags[a.key] = kfilter
+					kfilters.Add(kfilter)
+				}
+				kfilter.flags |= uint32(a.flags)
+				kfilter.rdonly = kfilter.rdonly || a.rdonly
 			case bits:
 				flags[a.table] |= a.bits
 				noFlags[a.table] = noFlags[a.table] || a.bits == 0

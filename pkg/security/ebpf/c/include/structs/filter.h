@@ -18,6 +18,7 @@ struct approver_stats_t {
     u64 event_approved_by_flag;
     u64 event_approved_by_auid;
     u64 event_approved_by_in_upper_layer;
+    u64 event_approved_by_basename_flags;
 };
 
 struct event_sample_stats_t {
@@ -37,6 +38,14 @@ struct basename_t {
 
 struct event_mask_filter_t {
     u64 event_mask;
+};
+
+// has to be in sync with basenameFilter on the userspace side
+struct basename_filter_t {
+    u64 event_mask; // event types approved on the basename alone
+    u32 open_flags; // an open is also approved if it has one of these flags
+    u8 open_rdonly; // an open is also approved if it is read-only
+    u8 padding[3];
 };
 
 struct u32_flags_filter_t {

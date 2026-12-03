@@ -36,6 +36,8 @@ static void __attribute__((always_inline)) monitor_event_approved(u64 event_type
         __sync_fetch_and_add(&stats->event_approved_by_auid, 1);
     } else if (approver_type == IN_UPPER_LAYER_APPROVER_TYPE) {
         __sync_fetch_and_add(&stats->event_approved_by_in_upper_layer, 1);
+    } else if (approver_type == BASENAME_FLAGS_APPROVER_TYPE) {
+        __sync_fetch_and_add(&stats->event_approved_by_basename_flags, 1);
     }
 }
 
@@ -276,19 +278,38 @@ static enum SYSCALL_STATE __attribute__((always_inline)) flag_approver (struct u
     return DISCARDED;
 }
 
-static int __attribute__((always_inline)) is_basename_in_map(struct basename_t *basename, u64 event_type) {
-    struct event_mask_filter_t *filter = bpf_map_lookup_elem(&basename_approvers, basename);
-    return filter && filter->event_mask & (1 << (event_type - 1));
+// basename_filter_approves returns the approver type approving an event on the value of
+// a basename approver, 0 if none does. open_flags are the flags of an open, unused for the
+// other event types.
+static u32 __attribute__((always_inline)) basename_filter_approves(struct basename_filter_t *filter, u64 event_type, u32 open_flags) {
+    if (filter == NULL) {
+        return 0;
+    }
+    if (filter->event_mask & (1 << (event_type - 1))) {
+        return BASENAME_APPROVER_TYPE;
+    }
+    if (event_type == EVENT_OPEN && ((open_flags & filter->open_flags) || (filter->open_rdonly && (open_flags & O_ACCMODE) == O_RDONLY))) {
+        return BASENAME_FLAGS_APPROVER_TYPE;
+    }
+    return 0;
 }
 
-static enum SYSCALL_STATE __attribute__((always_inline)) approve_by_basename(struct dentry *dentry, u64 event_type) {
+static u32 __attribute__((always_inline)) basename_approves(struct basename_t *basename, u64 event_type, u32 open_flags) {
+    return basename_filter_approves(bpf_map_lookup_elem(&basename_approvers, basename), event_type, open_flags);
+}
+
+// approve_by_basename_and_flags approves an event on the basename of its file, or of the
+// parent directory of its file. A basename may approve an open only on its flags: when they
+// don't match, the next basename is tested, another rule may approve the open on it.
+static enum SYSCALL_STATE __attribute__((always_inline)) approve_by_basename_and_flags(struct dentry *dentry, u64 event_type, u32 open_flags) {
     struct basename_t basename = {
         .type = LEAF_BASENAME,
     };
     get_dentry_name(dentry, basename.value, sizeof(basename.value));
 
-    if (is_basename_in_map(&basename, event_type)) {
-        monitor_event_approved(event_type, BASENAME_APPROVER_TYPE);
+    u32 approver_type = basename_approves(&basename, event_type, open_flags);
+    if (approver_type) {
+        monitor_event_approved(event_type, approver_type);
         return APPROVED;
     }
 
@@ -309,8 +330,9 @@ static enum SYSCALL_STATE __attribute__((always_inline)) approve_by_basename(str
         affix.value[i] = basename.value[i];
     }
 
-    if (is_basename_in_map(&affix, event_type)) {
-        monitor_event_approved(event_type, BASENAME_APPROVER_TYPE);
+    approver_type = basename_approves(&affix, event_type, open_flags);
+    if (approver_type) {
+        monitor_event_approved(event_type, approver_type);
         return APPROVED;
     }
 
@@ -324,8 +346,9 @@ static enum SYSCALL_STATE __attribute__((always_inline)) approve_by_basename(str
         const char *name = get_dentry_name_ptr(dentry);
         bpf_probe_read(affix.value, PATTERN_AFFIX_SIZE, (void *)name + len - PATTERN_AFFIX_SIZE);
 
-        if (is_basename_in_map(&affix, event_type)) {
-            monitor_event_approved(event_type, BASENAME_APPROVER_TYPE);
+        approver_type = basename_approves(&affix, event_type, open_flags);
+        if (approver_type) {
+            monitor_event_approved(event_type, approver_type);
             return APPROVED;
         }
     }
@@ -337,13 +360,18 @@ static enum SYSCALL_STATE __attribute__((always_inline)) approve_by_basename(str
             .type = PARENT_BASENAME,
         };
         get_dentry_name(d_parent, parent_basename.value, sizeof(parent_basename.value));
-        if (is_basename_in_map(&parent_basename, event_type)) {
-            monitor_event_approved(event_type, BASENAME_APPROVER_TYPE);
+        approver_type = basename_approves(&parent_basename, event_type, open_flags);
+        if (approver_type) {
+            monitor_event_approved(event_type, approver_type);
             return APPROVED;
         }
     }
 
     return DISCARDED;
+}
+
+static enum SYSCALL_STATE __attribute__((always_inline)) approve_by_basename(struct dentry *dentry, u64 event_type) {
+    return approve_by_basename_and_flags(dentry, event_type, 0);
 }
 
 static enum SYSCALL_STATE __attribute__((always_inline)) approve_by_in_upper_layer(u64 event_type, struct file_t *file) {
@@ -617,7 +645,7 @@ static enum SYSCALL_STATE __attribute__((always_inline)) approve_open_sample(str
 
 
 static enum SYSCALL_STATE __attribute__((always_inline)) open_approvers(struct syscall_cache_t *syscall) {
-    enum SYSCALL_STATE state = approve_by_basename(syscall->open.dentry, EVENT_OPEN);
+    enum SYSCALL_STATE state = approve_by_basename_and_flags(syscall->open.dentry, EVENT_OPEN, syscall->open.flags);
     if (state == DISCARDED) {
         state = approve_open_by_flags(syscall);
     }

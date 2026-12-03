@@ -9,7 +9,9 @@
 package rules
 
 import (
+	"fmt"
 	"math"
+	"strings"
 	"syscall"
 	"testing"
 
@@ -187,4 +189,84 @@ func testModel(caps ...testCap) ApproverModel {
 		}
 		return nil, false
 	})
+}
+
+// testPathApprover approves a path, and intersects with an approver of another
+// field into the approver of both.
+type testPathApprover struct {
+	testApprover
+}
+
+type testPathAndApprover struct {
+	path, other Approver
+}
+
+func (a testPathAndApprover) Weight() int        { return a.path.Weight() + a.other.Weight() }
+func (a testPathAndApprover) ApproverOnly() bool { return false }
+
+func (a testPathApprover) Intersect(other Approver) ([]Approver, bool) {
+	if o, ok := other.(testApprover); ok {
+		return []Approver{testPathAndApprover{path: a, other: o}}, true
+	}
+	return nil, false
+}
+
+// The approvers of two fields are intersected into the approvers of the field
+// of the approver intersecting them, whatever their side of the conjunction.
+func TestApproversIntersectFields(t *testing.T) {
+	flags := testModel(testCap{Field: "open.flags", Types: eval.ScalarValueType | eval.BitmaskValueType, Weight: 100})
+	model := Any(
+		ApproverModel(func(c Comparison) ([]Approver, bool) {
+			if value, ok := c.Equal(); ok && c.Field == "open.file.path" {
+				return []Approver{testPathApprover{testApprover{value: value, weight: 300}}}, true
+			}
+			return nil, false
+		}),
+		flags,
+	)
+
+	pathsIn := func(n int) string {
+		paths := make([]string, n)
+		for i := range paths {
+			paths[i] = fmt.Sprintf(`"/file-%d"`, i)
+		}
+		return "open.file.path in [" + strings.Join(paths, ", ") + "]"
+	}
+
+	for _, tc := range []struct {
+		expr string
+		// intersected is the number of intersected approvers, 0 for none
+		intersected int
+	}{
+		{expr: `open.file.path == "/a" && open.flags & O_CREAT > 0`, intersected: 1},
+		{expr: `open.flags & O_CREAT > 0 && open.file.path == "/a"`, intersected: 1},
+		{expr: `open.file.path in ["/a", "/b"] && (open.flags & O_CREAT > 0 || open.flags & O_EXCL > 0)`, intersected: 4},
+		{expr: pathsIn(maxIntersectionApprovers) + ` && open.flags & O_CREAT > 0`, intersected: maxIntersectionApprovers},
+		// too many approvers, the most selective side is kept
+		{expr: pathsIn(maxIntersectionApprovers+1) + ` && open.flags & O_CREAT > 0`},
+		// two approvers neither of which intersects
+		{expr: `open.flags & O_EXCL > 0 && open.flags & O_CREAT > 0`},
+	} {
+		t.Run(tc.expr, func(t *testing.T) {
+			rs := newRuleSet()
+			AddTestRuleExpr(t, rs, tc.expr)
+
+			approvers, _, _, err := rs.GetEventTypeApprovers("open", model)
+			require.NoError(t, err)
+
+			var intersected int
+			for field, values := range approvers {
+				for _, value := range values {
+					if _, ok := value.Approver.(testPathAndApprover); ok {
+						require.Equal(t, eval.Field("open.file.path"), field)
+						intersected++
+					}
+				}
+			}
+			require.Equal(t, tc.intersected, intersected)
+			if tc.intersected > 0 {
+				require.NotContains(t, approvers, "open.flags")
+			}
+		})
+	}
 }

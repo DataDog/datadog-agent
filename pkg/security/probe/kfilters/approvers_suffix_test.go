@@ -8,7 +8,11 @@
 package kfilters
 
 import (
+	"cmp"
+	"slices"
 	"testing"
+
+	"golang.org/x/sys/unix"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -30,22 +34,46 @@ func openApprovers(t *testing.T, exprs ...string) rules.Approvers {
 	return approvers
 }
 
-// basenameKeys returns the basename map keys the open kfilters getter would push to the kernel.
-func basenameKeys(t *testing.T, approvers rules.Approvers) []basenameApprover {
+// basenameKFilters returns the basename kfilters of open: the basenames approving the opens alone,
+// and the basenames approving them on their flags.
+func basenameKFilters(t *testing.T, approvers rules.Approvers) ([]basenameApprover, map[basenameApprover]basenameFlagsKFilter) {
 	t.Helper()
 
 	kfilters, err := NewKFilters("open", approvers)
 	require.NoError(t, err)
 
-	var keys []basenameApprover
+	var (
+		keys  []basenameApprover
+		flags = make(map[basenameApprover]basenameFlagsKFilter)
+	)
 	for _, kfilter := range kfilters {
-		if f, ok := kfilter.(*eventMaskKFilter); ok {
-			if key, ok := f.tableKey.(*basenameApprover); ok {
-				keys = append(keys, *key)
-			}
+		switch f := kfilter.(type) {
+		case *basenameKFilter:
+			keys = append(keys, f.tableKey)
+		case *basenameFlagsKFilter:
+			flags[f.tableKey] = *f
 		}
 	}
+	slices.SortFunc(keys, func(a, b basenameApprover) int {
+		return cmp.Or(cmp.Compare(a.kind, b.kind), cmp.Compare(a.value, b.value))
+	})
+	return keys, flags
+}
+
+// basenameKeys returns the basenames approving the opens alone.
+func basenameKeys(t *testing.T, approvers rules.Approvers) []basenameApprover {
+	t.Helper()
+
+	keys, _ := basenameKFilters(t, approvers)
 	return keys
+}
+
+// basenameFlagsKFilters returns the basenames approving the opens on their flags.
+func basenameFlagsKFilters(t *testing.T, approvers rules.Approvers) map[basenameApprover]basenameFlagsKFilter {
+	t.Helper()
+
+	_, flags := basenameKFilters(t, approvers)
+	return flags
 }
 
 func TestApproverBasenameSuffix(t *testing.T) {
@@ -53,20 +81,26 @@ func TestApproverBasenameSuffix(t *testing.T) {
 		approvers := openApprovers(t, `open.file.name =~ "*.php" && (open.flags & O_ACCMODE == O_RDONLY || open.flags & O_ACCMODE == O_RDWR)`)
 
 		assert.NotContains(t, approvers, "open.flags")
-		assert.Equal(t, []basenameApprover{{kind: leafBasenameSuffix, value: "php"}}, basenameKeys(t, approvers))
+		assert.Empty(t, basenameKeys(t, approvers))
+		key := basenameApprover{kind: leafBasenameSuffix, value: "php"}
+		assert.Equal(t, map[basenameApprover]basenameFlagsKFilter{key: {tableKey: key, flags: unix.O_RDWR, rdonly: true}}, basenameFlagsKFilters(t, approvers))
 	})
 
 	t.Run("path-leaf-suffix", func(t *testing.T) {
 		approvers := openApprovers(t, `open.file.path =~ "/etc/systemd/system/*.service" && open.flags & O_CREAT > 0`)
 
 		assert.NotContains(t, approvers, "open.flags")
-		assert.Equal(t, []basenameApprover{{kind: leafBasenameSuffix, value: "ice"}}, basenameKeys(t, approvers))
+		assert.Empty(t, basenameKeys(t, approvers))
+		key := basenameApprover{kind: leafBasenameSuffix, value: "ice"}
+		assert.Equal(t, map[basenameApprover]basenameFlagsKFilter{key: {tableKey: key, flags: unix.O_CREAT, rdonly: false}}, basenameFlagsKFilters(t, approvers))
 	})
 
 	t.Run("prefix-still-preferred", func(t *testing.T) {
 		approvers := openApprovers(t, `open.file.name =~ "libdd*.so" && open.flags & O_CREAT > 0`)
 
-		assert.Equal(t, []basenameApprover{{kind: leafBasenamePrefix, value: "lib"}}, basenameKeys(t, approvers))
+		assert.Empty(t, basenameKeys(t, approvers))
+		key := basenameApprover{kind: leafBasenamePrefix, value: "lib"}
+		assert.Equal(t, map[basenameApprover]basenameFlagsKFilter{key: {tableKey: key, flags: unix.O_CREAT, rdonly: false}}, basenameFlagsKFilters(t, approvers))
 	})
 
 	t.Run("short-suffix-falls-back-to-flags", func(t *testing.T) {
@@ -80,7 +114,9 @@ func TestApproverBasenameSuffix(t *testing.T) {
 		approvers := openApprovers(t, `open.file.name =~ "ab*.php" && open.flags & O_CREAT > 0`)
 
 		assert.NotContains(t, approvers, "open.flags")
-		assert.Equal(t, []basenameApprover{{kind: leafBasenameSuffix, value: "php"}}, basenameKeys(t, approvers))
+		assert.Empty(t, basenameKeys(t, approvers))
+		key := basenameApprover{kind: leafBasenameSuffix, value: "php"}
+		assert.Equal(t, map[basenameApprover]basenameFlagsKFilter{key: {tableKey: key, flags: unix.O_CREAT, rdonly: false}}, basenameFlagsKFilters(t, approvers))
 	})
 
 	t.Run("suffix-pattern", func(t *testing.T) {
@@ -101,6 +137,8 @@ open.flags & O_PATH == 0 &&
 process.file.name in [~"php*", ~"lsphp*", "apache2", "httpd", "frankenphp"]`)
 
 		assert.NotContains(t, approvers, "open.flags")
-		assert.Equal(t, []basenameApprover{{kind: leafBasenameSuffix, value: "php"}}, basenameKeys(t, approvers))
+		assert.Empty(t, basenameKeys(t, approvers))
+		key := basenameApprover{kind: leafBasenameSuffix, value: "php"}
+		assert.Equal(t, map[basenameApprover]basenameFlagsKFilter{key: {tableKey: key, flags: unix.O_RDWR, rdonly: true}}, basenameFlagsKFilters(t, approvers))
 	})
 }

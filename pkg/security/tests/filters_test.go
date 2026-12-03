@@ -353,6 +353,123 @@ func TestFilterOpenParentBasenameApprover(t *testing.T) {
 	}
 }
 
+// TestFilterOpenBasenameFlagsApprover checks that an open is approved on the basename of its
+// file and its flags together: neither the flags of an open of another file, nor another open
+// of the file, are approved.
+func TestFilterOpenBasenameFlagsApprover(t *testing.T) {
+	SkipIfNotAvailable(t)
+
+	rule := &rules.RuleDefinition{
+		ID:         "test_rule",
+		Expression: `open.file.path == "{{.Root}}/test-obfa-1" && open.flags & O_CREAT > 0`,
+	}
+
+	test, err := newTestModule(t, nil, []*rules.RuleDefinition{rule}, withDynamicOpts(dynamicTestOpts{disableBundledRules: true}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer test.CloseTest()
+
+	testFile1, _, err := test.Path("test-obfa-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer os.Remove(testFile1)
+
+	testFile2, _, err := test.Path("test-obfa-2")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer os.Remove(testFile2)
+
+	open := func(testFile string, flags int) func() error {
+		return func() error {
+			fd, err := openTestFile(test, testFile, flags)
+			if err != nil {
+				return err
+			}
+			return syscall.Close(fd)
+		}
+	}
+
+	if err := waitForOpenProbeEvent(test, open(testFile1, syscall.O_CREAT), testFile1); err != nil {
+		t.Fatal(err)
+	}
+
+	err = retry(t, func() error {
+		test.eventMonitor.SendStats()
+		defer test.statsdClient.Flush()
+		if count := test.statsdClient.Get(metrics.MetricEventApproved + ":approver_type:basename_flags"); count == 0 {
+			return fmt.Errorf("expected metrics not found: %+v", test.statsdClient.GetByPrefix(metrics.MetricEventApproved))
+		}
+		return nil
+	}, backoff.WithBackOff(backoff.NewConstantBackOff(1*time.Second)), backoff.WithMaxTries(5))
+	assert.NoError(t, err)
+
+	if err := waitForOpenProbeEvent(test, open(testFile1, syscall.O_RDONLY), testFile1); err == nil {
+		t.Error("shouldn't get an event: the flags don't match")
+	}
+
+	if err := waitForOpenProbeEvent(test, open(testFile2, syscall.O_CREAT), testFile2); err == nil {
+		t.Error("shouldn't get an event: the basename doesn't match")
+	}
+}
+
+// TestFilterOpenBasenameFlagsParentApprover checks that an open whose basename is approved on
+// other flags is still approved on the basename of its parent directory.
+func TestFilterOpenBasenameFlagsParentApprover(t *testing.T) {
+	SkipIfNotAvailable(t)
+
+	ruleDefs := []*rules.RuleDefinition{
+		{
+			ID:         "test_rule_flags",
+			Expression: `open.file.path == "{{.Root}}/test-obfp/test-obfp-1" && open.flags & O_CREAT > 0`,
+		},
+		{
+			ID:         "test_rule_parent",
+			Expression: `open.file.path =~ "{{.Root}}/test-obfp/*"`,
+		},
+	}
+
+	test, err := newTestModule(t, nil, ruleDefs, withDynamicOpts(dynamicTestOpts{disableBundledRules: true}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer test.CloseTest()
+
+	testFile, _, err := test.Path("test-obfp/test-obfp-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer os.RemoveAll(filepath.Dir(testFile))
+
+	// the file is created out of the directory, and moved in: an approved open creating it
+	// could be reported late, as if it were the read-only open
+	tmpFile, _, err := test.Path("test-obfp-tmp")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(tmpFile, nil, 0644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Dir(testFile), 0777); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(tmpFile, testFile); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := waitForOpenProbeEvent(test, func() error {
+		fd, err := openTestFile(test, testFile, syscall.O_RDONLY)
+		if err != nil {
+			return err
+		}
+		return syscall.Close(fd)
+	}, testFile); err != nil {
+		t.Fatal(err)
+	}
+}
+
 // TestFilterLinkParentBasename checks that the links into the directory of a link rule are
 // reported, from either side of the link, when its glob has no usable basename.
 func TestFilterLinkParentBasename(t *testing.T) {

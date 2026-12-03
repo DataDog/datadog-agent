@@ -42,4 +42,34 @@ int test_flag_approver() {
     return 1;
 }
 
+SEC("test/basename_filter_approver")
+int test_basename_filter_approver() {
+    assert_zero(basename_filter_approves(NULL, EVENT_OPEN, O_RDONLY), "no basename should approve nothing");
+
+    // approved on the basename alone, whatever the flags
+    struct basename_filter_t filter = {
+        .event_mask = 1 << (EVENT_OPEN - 1),
+    };
+    assert_equals(basename_filter_approves(&filter, EVENT_OPEN, O_RDWR), BASENAME_APPROVER_TYPE, "open should be approved on the basename");
+    assert_equals(basename_filter_approves(&filter, EVENT_OPEN, O_RDONLY), BASENAME_APPROVER_TYPE, "read-only open should be approved on the basename");
+    assert_zero(basename_filter_approves(&filter, EVENT_CHMOD, 0), "chmod shouldn't be approved");
+
+    // approved on the basename and the flags only
+    filter.event_mask = 1 << (EVENT_CHMOD - 1);
+    filter.open_flags = O_WRONLY;
+    assert_equals(basename_filter_approves(&filter, EVENT_OPEN, O_WRONLY | O_CLOEXEC), BASENAME_FLAGS_APPROVER_TYPE, "write open should be approved on the flags");
+    assert_zero(basename_filter_approves(&filter, EVENT_OPEN, O_RDWR), "read-write open shouldn't be approved");
+    assert_zero(basename_filter_approves(&filter, EVENT_OPEN, O_RDONLY), "read-only open shouldn't be approved");
+    assert_equals(basename_filter_approves(&filter, EVENT_CHMOD, 0), BASENAME_APPROVER_TYPE, "chmod should be approved on the basename");
+    assert_zero(basename_filter_approves(&filter, EVENT_MKDIR, O_WRONLY), "the flags shouldn't approve another event type");
+
+    // approved on the basename when read-only
+    filter.open_flags = 0;
+    filter.open_rdonly = 1;
+    assert_equals(basename_filter_approves(&filter, EVENT_OPEN, O_RDONLY | O_CLOEXEC), BASENAME_FLAGS_APPROVER_TYPE, "read-only open should be approved");
+    assert_zero(basename_filter_approves(&filter, EVENT_OPEN, O_RDWR), "read-write open shouldn't be approved");
+
+    return 1;
+}
+
 #endif

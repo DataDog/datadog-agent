@@ -43,6 +43,7 @@ go_library(
 dd_agent_go_test(
     name = "kfilters_test",
     srcs = [
+        "approvers_basename_flags_test.go",
         "approvers_suffix_test.go",
         "approvers_test.go",
         "report_test.go",
