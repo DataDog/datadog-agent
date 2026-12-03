@@ -176,6 +176,53 @@ func TestRemoveTelemetry(t *testing.T) {
 	assert.Contains(t, tlmData, `checks__runs{check_name="checkString",state="ok"}`)
 }
 
+func TestCheckIDTagValue(t *testing.T) {
+	for id, want := range map[checkid.ID]string{
+		"redisdb:806f0e6954df9d75":                        "806f0e6954df9d75",
+		"openmetrics:datadog.agent:483e10f8240862f5":      "483e10f8240862f5",
+		"postgres:prod:payments:db:0123456789abcdef":      "0123456789abcdef",
+		"kubernetes_state_core:9103e3e11e2837aa":          "9103e3e11e2837aa",
+		"kubelet":                                         "kubelet",
+		"APM_AGENT":                                       "APM_AGENT",
+		"custom_name_with:colon_in_name:fedcba9876543210": "fedcba9876543210",
+		// shadow checks (check.ShadowID) keep their suffix so they don't collide
+		"redisdb:806f0e6954df9d75:shadow":                   "806f0e6954df9d75:shadow",
+		"openmetrics:datadog.agent:483e10f8240862f5:shadow": "483e10f8240862f5:shadow",
+		"kubelet:shadow": "kubelet:shadow",
+	} {
+		assert.Equal(t, want, checkIDTagValue(id), string(id))
+	}
+}
+
+// The check_id tag must not carry the instance's configured name or namespace, and removal must
+// use the same value as publication.
+func TestCheckIDTagOmitsInstanceName(t *testing.T) {
+	mockConfig := configmock.New(t)
+	mockConfig.SetInTest("telemetry.checks", []string{"*"})
+
+	stats := NewStats(&mockCheck{
+		id:         "namedcheck:prod-payments-db:483e10f8240862f5",
+		stringVal:  "namedcheck",
+		loaderName: "mockLoader",
+		interval:   15 * time.Second,
+	})
+	haagent := haagentmock.NewMockHaAgent()
+	stats.Add(100*time.Millisecond, nil, []error{}, SenderStats{}, haagent)
+	stats.Add(50*time.Millisecond, nil, []error{}, SenderStats{}, haagent)
+
+	tlmData, err := getTelemetryData()
+	require.NoError(t, err)
+	assert.Contains(t, tlmData,
+		`checks__execution_time{check_id="483e10f8240862f5",check_loader="mockLoader",check_name="namedcheck"} 50`)
+	assert.NotContains(t, tlmData, "prod-payments-db")
+
+	stats.RemoveTelemetry()
+
+	tlmData, err = getTelemetryData()
+	require.NoError(t, err)
+	assert.NotContains(t, tlmData, `check_id="483e10f8240862f5"`)
+}
+
 func TestRemoveTelemetryNoopWithoutCheckID(t *testing.T) {
 	mockConfig := configmock.New(t)
 	mockConfig.SetInTest("telemetry.checks", []string{"*"})
