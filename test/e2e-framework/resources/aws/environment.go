@@ -50,6 +50,7 @@ const (
 	DDInfraDefaultInternalRegistry               = "aws/defaultInternalRegistry"
 	DDInfraDefaultInternalDockerhubMirror        = "aws/defaultInternalDockerhubMirror"
 	DDInfraDefaultDatadogPublicRegistry          = "aws/defaultDatadogPublicRegistry"
+	DDInfraDefaultPullThroughCacheRegistry       = "aws/defaultPullThroughCacheRegistry"
 	DDInfraUseMacosCompatibleSubnets             = "aws/useMacosCompatibleSubnets"
 	DDInfraDefaultLeaseBucket                    = "aws/defaultLeaseBucket"
 	DDInfraTrackSSHActivity                      = "aws/trackSSHActivity"
@@ -191,6 +192,12 @@ func (e *Environment) InternalDockerhubMirror() string {
 // inside the account.
 func (e *Environment) DatadogPublicRegistry() string {
 	return e.GetStringWithDefault(e.InfraConfig, DDInfraDefaultDatadogPublicRegistry, e.envDefault.ddInfra.defaultDatadogPublicRegistry)
+}
+
+// PullThroughCacheRegistry returns the ECR registry hosting upstream pull-through caches,
+// or "" on accounts without a cache.
+func (e *Environment) PullThroughCacheRegistry() string {
+	return e.GetStringWithDefault(e.InfraConfig, DDInfraDefaultPullThroughCacheRegistry, e.envDefault.ddInfra.defaultPullThroughCacheRegistry)
 }
 
 // IsAWS reports that this environment provisions resources on AWS.

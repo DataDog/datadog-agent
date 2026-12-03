@@ -57,6 +57,7 @@ const (
 	DDInfraDefaultRegionNameParamName      = "gcp/defaultRegion"
 	DDInfraDefaultZoneNameParamName        = "gcp/defaultZone"
 	DDInfraDefaultInternalRegistry         = "gcp/defaultInternalRegistry"
+	DDInfraDefaultPullThroughCacheRegistry = "gcp/defaultPullThroughCacheRegistry"
 	DDInfraDefautVMServiceAccountParamName = "gcp/defaultVMServiceAccount"
 	DDInfraGKEEnableAutopilot              = "gcp/gke/enableAutopilot"
 	DDInfraGKENodeCountParamName           = "gcp/gke/nodeCount"
@@ -170,6 +171,12 @@ func (e *Environment) InternalDockerhubMirror() string {
 // DatadogPublicRegistry returns registry.datadoghq.com: the official Datadog registry (backed by Google Artifact Registry).
 func (e *Environment) DatadogPublicRegistry() string {
 	return "registry.datadoghq.com"
+}
+
+// PullThroughCacheRegistry returns the base registry hosting upstream pull-through caches,
+// or "" when no pull-through cache is configured.
+func (e *Environment) PullThroughCacheRegistry() string {
+	return e.GetStringWithDefault(e.InfraConfig, DDInfraDefaultPullThroughCacheRegistry, e.envDefault.ddInfra.defaultPullThroughCacheRegistry)
 }
 
 func (e *Environment) InternalRegistryImageTagExists(_, _ string) (bool, error) {

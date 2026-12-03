@@ -66,6 +66,11 @@ func (e *Environment) DatadogPublicRegistry() string {
 	return "registry.datadoghq.com"
 }
 
+// PullThroughCacheRegistry returns "" as no pull-through cache is available locally.
+func (e *Environment) PullThroughCacheRegistry() string {
+	return ""
+}
+
 // InternalRegistryImageTagExists returns true if the image tag exists in the internal registry.
 func (e *Environment) InternalRegistryImageTagExists(_, _ string) (bool, error) {
 	return true, nil
