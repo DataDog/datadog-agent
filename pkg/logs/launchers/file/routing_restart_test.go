@@ -6,7 +6,6 @@
 package file
 
 import (
-	"context"
 	"io"
 	"os"
 	"path/filepath"
