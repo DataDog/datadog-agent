@@ -176,7 +176,7 @@ func TestUnmarshalStreamingStringUTF8Duplicates(t *testing.T) {
 		}{
 			{"invalid string re-sent", []string{"bad\x80", "bad\x80"}, "duplicate streaming string at index 2 (first seen at index 1)"},
 			{"invalid string re-sent after a collision", []string{"bad\x80", "bad\x81", "bad\x81"}, "duplicate streaming string at index 3 (first seen at index 2)"},
-			{"valid string re-sent after repaired copy", []string{"bad\x80", "bad\uFFFD", "bad\uFFFD"}, "duplicate streaming string at index 3 (first seen at index 1)"},
+			{"valid string re-sent after repaired copy", []string{"bad\x80", "bad\uFFFD", "bad\uFFFD"}, "duplicate streaming string at index 3 (first seen at index 2)"},
 			{"valid string re-sent around repaired copy", []string{"bad\uFFFD", "bad\x80", "bad\uFFFD"}, "duplicate streaming string at index 3 (first seen at index 1)"},
 		} {
 			t.Run(decoder.name+"/"+tc.name, func(t *testing.T) {

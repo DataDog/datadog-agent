@@ -36,9 +36,11 @@ type StringTable struct {
 	// changed to the wire index it took, so a re-sent invalid string is still
 	// caught as a duplicate. It is nil unless a decoded payload needed repair.
 	repairedRaw map[string]uint32
-	// repairedOnly holds repaired values the payload has not also sent as valid
-	// UTF-8. The first valid copy of such a value is a collision, not a re-send.
-	repairedOnly map[string]struct{}
+	// repairedFirst holds values whose first copy was repaired, mapped to the
+	// wire index of their first valid copy, or 0 if the payload has not sent
+	// one yet. The first valid copy is a collision, not a re-send. Repair never
+	// produces "", the only string at index 0, so 0 is free to mean "none".
+	repairedFirst map[string]uint32
 }
 
 // NewStringTable creates a new string table, always starts with an empty string at index 0
@@ -97,7 +99,7 @@ func (s *StringTable) Clone() *StringTable {
 	maps.Copy(clone.lookup, s.lookup)
 	clone.aliases = maps.Clone(s.aliases)
 	clone.repairedRaw = maps.Clone(s.repairedRaw)
-	clone.repairedOnly = maps.Clone(s.repairedOnly)
+	clone.repairedFirst = maps.Clone(s.repairedFirst)
 	return clone
 }
 
@@ -145,18 +147,23 @@ func (s *StringTable) addStreaming(raw string) (uint32, error) {
 	first, ok := s.lookup[str]
 	if !ok {
 		if repaired {
-			if s.repairedOnly == nil {
-				s.repairedOnly = make(map[string]struct{})
+			if s.repairedFirst == nil {
+				s.repairedFirst = make(map[string]uint32)
 			}
-			s.repairedOnly[str] = struct{}{}
+			s.repairedFirst[str] = 0
 		}
 		return s.addUnchecked(str), nil
 	}
 	if !repaired {
-		if _, ok := s.repairedOnly[str]; !ok {
+		valid, ok := s.repairedFirst[str]
+		if !ok {
+			// The first copy was valid, so this is a re-send of it.
 			return 0, duplicateStreamingString(wire, first)
 		}
-		delete(s.repairedOnly, str)
+		if valid != 0 {
+			return 0, duplicateStreamingString(wire, valid)
+		}
+		s.repairedFirst[str] = wire
 	}
 	s.strings = append(s.strings, str)
 	if s.aliases == nil {
