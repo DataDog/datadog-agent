@@ -15,6 +15,7 @@ GPU e2e tests are located in `test/new-e2e/tests/gpu/` and verify GPU monitoring
 - `TestGPUK8sSuiteUbuntu2204`: Tests GPU monitoring in Kubernetes on Ubuntu 22.04
 - `TestGPUMokkaK8sSuite`: Tests GPU monitoring in Kubernetes on a CPU-only kind cluster, with two NVIDIA T4 GPUs simulated by Mokka (see [Mokka (simulated GPUs)](#mokka-simulated-gpus))
 - `TestGPUMokkaTimeSlicingK8sSuite`: Tests GPU time-slicing detection on a CPU-only kind cluster, with one NVIDIA T4 GPU simulated by Mokka and shared into 4 replicas by the NVIDIA GPU Operator's device plugin
+- `TestGPUMokkaKAISuite`: Tests the KAI Scheduler integration (`job_scheduler*` and `kai_*` tags on container and allocated-GPU metrics; needs an Agent with #60168) on the same Mokka setup, with KAI installed by `kindvm.WithKAIScheduler`
 
 ## Key Components
 
@@ -24,6 +25,7 @@ GPU e2e tests are located in `test/new-e2e/tests/gpu/` and verify GPU monitoring
 - `capabilities.go`: Environment-specific capabilities (host vs k8s)
 - `mokka_provisioner.go`, `mokka_test.go`: Mokka suite (simulated GPUs)
 - `mokka_timeslicing_test.go`: Mokka time-slicing suite
+- `mokka_kai_test.go`: KAI Scheduler suite on Mokka
 
 ### Test Cases
 
