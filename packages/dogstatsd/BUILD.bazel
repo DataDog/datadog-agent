@@ -21,12 +21,20 @@ package_name_variables(
     product_name = "datadog-dogstatsd",
 )
 
+config_setting(
+    name = "dogstatsd_build",
+    flag_values = {
+        "//:install_dir": "/opt/datadog-dogstatsd",
+        "//packages/agent:flavor": "dogstatsd",
+    },
+)
+
 agent_binary_for_package(
     name = "dogstatsd_binary",
     prefix = "bin",
     target = "//cmd/dogstatsd",
     target_compatible_with = select({
-        "//packages/agent:dogstatsd_flavor": [],
+        ":dogstatsd_build": [],
         "//conditions:default": ["@platforms//:incompatible"],
     }),
 )
