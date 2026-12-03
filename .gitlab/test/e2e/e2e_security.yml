@@ -59,7 +59,7 @@
         - deps/libsepol.BUILD.bazel
         - deps/libxml2/**/*
         - deps/libxslt/**/*
-        - deps/libyaml.BUILD.bazel
+        - deps/libyaml/**/*
         - deps/lua/**/*
         - deps/nghttp2/**/*
         - deps/openscap/**/*
