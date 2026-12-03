@@ -5,7 +5,7 @@
 #
 # .rpm: STEP 3 of 6
 
-INSTALL_DIR=/opt/datadog-dogstatsd
+INSTALL_DIR={install_dir}
 LOG_DIR=/var/log/datadog
 CONFIG_DIR=/etc/datadog-dogstatsd
 
