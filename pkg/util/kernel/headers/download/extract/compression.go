@@ -13,8 +13,8 @@ import (
 	"fmt"
 	"io"
 
+	"github.com/ulikunitz/xz"
 	"github.com/ulikunitz/xz/lzma"
-	"github.com/xi2/xz"
 
 	"github.com/DataDog/datadog-agent/pkg/zstd"
 )
@@ -40,7 +40,7 @@ func openCompressed(reader io.Reader, format compressionFormat) (io.ReadCloser, 
 	case compressionBzip2:
 		return io.NopCloser(bzip2.NewReader(reader)), nil
 	case compressionXZ:
-		r, err := xz.NewReader(reader, 0)
+		r, err := xz.NewReader(reader)
 		if err != nil {
 			return nil, err
 		}

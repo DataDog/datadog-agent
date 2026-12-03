@@ -377,7 +377,6 @@ use_repo(
     "com_github_weppos_publicsuffix_go",
     "com_github_wi2l_jsondiff",
     "com_github_xeipuuv_gojsonschema",
-    "com_github_xi2_xz",
     "com_github_xor_gate_ar",
     "com_github_yusufpapurcu_wmi",
     "com_gitlab_gitlab_org_api_client_go_v3",
