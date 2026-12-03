@@ -639,6 +639,9 @@ include("//deps/libffi:libffi.MODULE.bazel")
 include("//deps/libseccomp:libseccomp.MODULE.bazel")
 
 # buildifier: leave-alone
+include("//deps/lua:lua.MODULE.bazel")
+
+# buildifier: leave-alone
 include("//deps/maven:maven.MODULE.bazel")
 
 # buildifier: leave-alone
