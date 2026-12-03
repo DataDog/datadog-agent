@@ -16,6 +16,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"google.golang.org/protobuf/types/known/structpb"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
@@ -63,10 +64,7 @@ func TestAdmissionProbeSuite(t *testing.T) {
 	)
 }
 
-// TestAdmissionProbeIssueLifecycle tests the full lifecycle:
-//  1. Probe is healthy (no issue)
-//  2. Block port 8000 with iptables → probe fails → health issue reported to fakeintake
-//  3. Unblock port → probe succeeds → health issue absent from subsequent reports
+// TestAdmissionProbeIssueLifecycle verifies detection and recovery for a blocked admission webhook.
 func (suite *admissionProbeSuite) TestAdmissionProbeIssueLifecycle() {
 	ctx := context.Background()
 	fakeIntake := suite.Env().FakeIntake.Client()
@@ -86,10 +84,10 @@ func (suite *admissionProbeSuite) TestAdmissionProbeIssueLifecycle() {
 			clusterAgentNamespace, clusterAgentPod.Name, "cluster-agent",
 			[]string{"env", "DD_LOG_LEVEL=off", "datadog-cluster-agent", "status", "--json"},
 		)
-		assert.NoError(ct, err)
+		require.NoError(ct, err)
 
 		var status map[string]any
-		assert.NoError(ct, json.Unmarshal([]byte(stdout), &status))
+		require.NoError(ct, json.Unmarshal([]byte(stdout), &status))
 
 		webhook, ok := status["admissionWebhook"].(map[string]any)
 		if !assert.True(ct, ok, "admissionWebhook section not found in status") {
@@ -102,57 +100,23 @@ func (suite *admissionProbeSuite) TestAdmissionProbeIssueLifecycle() {
 		assert.Equal(ct, true, probeSection["LastExecutionSuccess"])
 	}, 3*time.Minute, 15*time.Second, "Probe has not completed a successful execution")
 
-	suite.T().Run("IssueDetection", func(t *testing.T) {
-		suite.blockWebhookFromAPIServer(t)
+	t := suite.T()
+	want := issueExpectation{
+		id: admissionProbeIssueID, resourceType: "cluster", resourceID: suite.remotePersistenceStartup.clusterResourceID,
+		name: "Admission Controller Unreachable", issueType: "admission_controller_unreachable", category: "availability",
+		severity: healthplatform.IssueSeverity_ISSUE_SEVERITY_HIGH, source: "cluster-agent", location: "admission-controller",
+		matchesExtra: func(extra *structpb.Struct) bool {
+			return extra.GetFields()["impact"].GetStringValue() != ""
+		},
+	}
 
-		require.NoError(t, fakeIntake.FlushServerAndResetAggregators())
+	injectedAt := time.Now()
+	suite.blockWebhookFromAPIServer(t)
+	want.waitFor(t, fakeIntake.GetAgentHealth, injectedAt, healthplatform.IssueState_ISSUE_STATE_ACTIVE)
 
-		var detectedIssue *healthplatform.Issue
-		require.EventuallyWithT(t, func(ct *assert.CollectT) {
-			payloads, err := fakeIntake.GetAgentHealth()
-			assert.NoError(ct, err)
-			for _, p := range payloads {
-				for _, iss := range findIssuesByID(t, p, admissionProbeIssueID) {
-					if iss.PersistedIssue != nil &&
-						(iss.PersistedIssue.State == healthplatform.IssueState_ISSUE_STATE_ACTIVE) {
-						detectedIssue = iss
-						return
-					}
-				}
-			}
-			assert.Fail(ct, "admission probe issue not found as ACTIVE in fakeintake")
-		}, defaultIssueTimeout, defaultIssuePollInterval, "admission probe issue not detected in fakeintake")
-
-		require.NotNil(t, detectedIssue)
-		assert.Equal(t, admissionProbeIssueID, detectedIssue.Id)
-		assert.Equal(t, "Admission Controller Unreachable", detectedIssue.IssueName)
-		assert.Equal(t, "admission_controller_unreachable", detectedIssue.IssueType)
-		assert.Equal(t, "availability", detectedIssue.Category)
-		assert.Equal(t, healthplatform.IssueSeverity_ISSUE_SEVERITY_HIGH, detectedIssue.Severity)
-		assert.Equal(t, "cluster-agent", detectedIssue.Source)
-		assert.NotNil(t, detectedIssue.Remediation)
-		assert.NotEmpty(t, detectedIssue.Remediation.Steps)
-		require.NotNil(t, detectedIssue.PersistedIssue)
-		assert.Equal(t, healthplatform.IssueState_ISSUE_STATE_ACTIVE, detectedIssue.PersistedIssue.State)
-	})
-
-	suite.unblockWebhookFromAPIServer(suite.T())
-
-	suite.T().Run("Resolution", func(t *testing.T) {
-		require.EventuallyWithT(t, func(ct *assert.CollectT) {
-			payloads, err := fakeIntake.GetAgentHealth()
-			assert.NoError(ct, err)
-			for _, p := range payloads {
-				for _, iss := range findIssuesByID(t, p, admissionProbeIssueID) {
-					if iss.PersistedIssue != nil && iss.PersistedIssue.State == healthplatform.IssueState_ISSUE_STATE_RESOLVED {
-						return
-					}
-				}
-			}
-			assert.Fail(ct, "no payload found with the issue in RESOLVED state")
-		}, defaultIssueTimeout, defaultIssuePollInterval, "admission probe issue never transitioned to RESOLVED")
-	})
-
+	fixedAt := time.Now()
+	suite.unblockWebhookFromAPIServer(t)
+	want.waitFor(t, fakeIntake.GetAgentHealth, fixedAt, healthplatform.IssueState_ISSUE_STATE_RESOLVED)
 }
 
 // ============================================================================

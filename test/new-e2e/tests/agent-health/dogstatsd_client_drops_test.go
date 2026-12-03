@@ -8,11 +8,13 @@ package agenthealth
 import (
 	_ "embed"
 	"fmt"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"google.golang.org/protobuf/types/known/structpb"
 
 	"github.com/DataDog/agent-payload/v5/healthplatform"
 
@@ -27,7 +29,7 @@ import (
 var dogstatsdClientTelemetryScript string
 
 const (
-	dogstatsdClientDropsIssueIDPrefix = "dogstatsd-go-uds-client-payload-drops:uds:"
+	dogstatsdClientDropsIssueIDPrefix = "dogstatsd-go-uds-client-payload-drops:uds"
 	dogstatsdSocketPath               = "/var/run/datadog/dsd.socket"
 	dogstatsdClientTelemetryPath      = "/tmp/dogstatsd_client_telemetry.py"
 	dogstatsdClientTelemetryPIDPath   = "/tmp/dogstatsd_client_telemetry.pid"
@@ -66,63 +68,34 @@ func TestDogStatsDClientDropsSuite(t *testing.T) {
 }
 
 func (suite *dogstatsdClientDropsSuite) TestDogStatsDClientDropsIssueLifecycle() {
+	t := suite.T()
 	fakeIntake := suite.Env().FakeIntake.Client()
-	suite.T().Cleanup(suite.stopDogStatsDClient)
+	hostname := suite.Env().Agent.Client.Hostname()
+	want := issueExpectation{
+		idPrefix: dogstatsdClientDropsIssueIDPrefix, resourceType: "host", resourceID: hostname,
+		name: "DogStatsD Go UDS Client Payload Drops", issueType: "dogstatsd_go_uds_client_payload_drops", category: "dogstatsd",
+		severity: healthplatform.IssueSeverity_ISSUE_SEVERITY_HIGH, location: "dogstatsd", source: "dogstatsd",
+		tags: []string{"client:go", "client_transport:uds"},
+		matchesScope: func(scope string) bool {
+			uuid, ok := strings.CutPrefix(scope, "uuid:")
+			return (ok && uuid != "") || scope == "hostname:"+hostname
+		},
+		matchesExtra: func(extra *structpb.Struct) bool {
+			fields := extra.GetFields()
+			return fields["client_library"].GetStringValue() == "go" && fields["client_transport"].GetStringValue() == "uds" &&
+				fields["agent_hostname"].GetStringValue() == hostname && fields["bytes_dropped_writer"].GetNumberValue() > 0
+		},
+	}
+	t.Cleanup(suite.stopDogStatsDClient)
 
-	require.NoError(suite.T(), fakeIntake.FlushServerAndResetAggregators())
+	injectedAt := time.Now()
 	suite.startDogStatsDClient(dogstatsdClientUnhealthyMode)
+	want.waitFor(t, fakeIntake.GetAgentHealth, injectedAt, healthplatform.IssueState_ISSUE_STATE_ACTIVE)
 
-	var detectedIssue *healthplatform.Issue
-	require.EventuallyWithT(suite.T(), func(ct *assert.CollectT) {
-		detectedIssue = nil
-		payloads, err := fakeIntake.GetAgentHealth()
-		assert.NoError(ct, err)
-		for _, payload := range payloads {
-			for _, issue := range findIssuesByPrefix(payload, dogstatsdClientDropsIssueIDPrefix) {
-				if issue.PersistedIssue != nil && issue.PersistedIssue.State == healthplatform.IssueState_ISSUE_STATE_ACTIVE {
-					detectedIssue = issue
-					return
-				}
-			}
-		}
-		assert.Fail(ct, "DogStatsD client drops issue not found as ACTIVE in fakeintake")
-	}, defaultIssueTimeout, defaultIssuePollInterval, "DogStatsD client drops issue not detected in fakeintake")
-
-	require.NotNil(suite.T(), detectedIssue)
-	detectedIssueID := detectedIssue.GetId()
-	require.NotEmpty(suite.T(), detectedIssueID)
-	assert.Equal(suite.T(), "DogStatsD Go UDS Client Payload Drops", detectedIssue.IssueName)
-	assert.Equal(suite.T(), "dogstatsd_go_uds_client_payload_drops", detectedIssue.IssueType)
-	assert.Equal(suite.T(), "dogstatsd", detectedIssue.Category)
-	assert.Equal(suite.T(), "dogstatsd", detectedIssue.Location)
-	assert.Equal(suite.T(), "dogstatsd", detectedIssue.Source)
-	assert.Equal(suite.T(), healthplatform.IssueSeverity_ISSUE_SEVERITY_HIGH, detectedIssue.Severity)
-	assert.Contains(suite.T(), detectedIssue.Tags, "client:go")
-	assert.Contains(suite.T(), detectedIssue.Tags, "client_transport:uds")
-	require.NotNil(suite.T(), detectedIssue.Extra)
-	extra := detectedIssue.Extra.GetFields()
-	assert.Equal(suite.T(), "go", extra["client_library"].GetStringValue())
-	assert.Equal(suite.T(), "uds", extra["client_transport"].GetStringValue())
-	assert.NotEmpty(suite.T(), extra["agent_hostname"].GetStringValue())
-	require.NotNil(suite.T(), detectedIssue.Remediation)
-	assert.NotEmpty(suite.T(), detectedIssue.Remediation.Steps)
-
+	fixedAt := time.Now()
 	suite.stopDogStatsDClient()
-	require.NoError(suite.T(), fakeIntake.FlushServerAndResetAggregators())
 	suite.startDogStatsDClient(dogstatsdClientHealthyMode)
-
-	require.EventuallyWithT(suite.T(), func(ct *assert.CollectT) {
-		payloads, err := fakeIntake.GetAgentHealth()
-		assert.NoError(ct, err)
-		for _, payload := range payloads {
-			for _, issue := range findIssuesByID(suite.T(), payload, detectedIssueID) {
-				if issue.PersistedIssue != nil && issue.PersistedIssue.State == healthplatform.IssueState_ISSUE_STATE_RESOLVED {
-					return
-				}
-			}
-		}
-		assert.Fail(ct, "DogStatsD client drops issue not found as RESOLVED in fakeintake")
-	}, defaultIssueTimeout, defaultIssuePollInterval, "DogStatsD client drops issue never transitioned to RESOLVED")
+	want.waitFor(t, fakeIntake.GetAgentHealth, fixedAt, healthplatform.IssueState_ISSUE_STATE_RESOLVED)
 }
 
 func (suite *dogstatsdClientDropsSuite) startDogStatsDClient(mode string) {
