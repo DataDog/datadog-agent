@@ -200,20 +200,6 @@ http_archive(
 )
 
 http_archive(
-    name = "gpg-error",
-    files = {
-        "config-linux-x86_64.h": "//deps:gpg-error/config-linux-x86_64.h",
-        "config-linux-aarch64.h": "//deps:gpg-error/config-linux-aarch64.h",
-        "BUILD.bazel": "//deps:gpg-error/gpg-error.BUILD.bazel",
-    },
-    sha256 = "7a85413f2bc354f4f8aa832b718af122e48965e9e0eb9012ee659c13c6385c93",
-    strip_prefix = "libgpg-error-1.61",
-    urls = [
-        "https://www.gnupg.org/ftp/gcrypt/libgpg-error/libgpg-error-1.61.tar.bz2",
-    ],
-)
-
-http_archive(
     name = "gcrypt",
     files = {
         "config-linux-x86_64.h": "//deps:gcrypt/config-linux-x86_64.h",
