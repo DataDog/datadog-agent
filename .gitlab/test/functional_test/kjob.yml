@@ -16,7 +16,6 @@
   trigger:
     include:
       - local: .gitlab/childs/smp-kjob-child-pipeline.yml
-    # No strategy: depend. The parent pipeline does not wait for the child pipeline.
 
 single_machine_performance-kjob-trigger:
   extends: .single_machine_performance-kjob-trigger

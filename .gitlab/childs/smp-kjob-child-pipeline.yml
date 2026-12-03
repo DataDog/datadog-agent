@@ -208,9 +208,6 @@ single_machine_performance-kjob-pr-comment:
   needs:
     - job: single_machine_performance-kjob
       artifacts: true
-  variables:
-    # Not using the entrypoint script for the pr-commenter image
-    FF_KUBERNETES_HONOR_ENTRYPOINT: false
   allow_failure: true # a comment-service failure must not change the KJob result
   script:
     - |

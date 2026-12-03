@@ -1,4 +1,4 @@
-# The minimum resources that the Cluster Agent needs to run alone, with no Node Agent.
+# The resources that the Cluster Agent uses to run alone, with no Node Agent.
 # The Cluster Agent uses the default ServiceAccount of the namespace.
 # Read access for the Kubernetes metadata, the events and the kubernetes_apiserver check.
 apiVersion: rbac.authorization.k8s.io/v1
