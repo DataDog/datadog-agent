@@ -3,6 +3,7 @@
 // This product includes software developed at Datadog (https://www.datadoghq.com/).
 // Copyright 2026-present Datadog, Inc.
 
+mod group;
 mod reaper;
 mod spawn;
 
@@ -12,6 +13,7 @@ use nix::unistd::Pid;
 use std::os::unix::process::ExitStatusExt;
 use std::path::PathBuf;
 
+pub(crate) use group::{GroupLedger, process_groups_exited};
 pub use reaper::{Reaper, start as start_reaper};
 pub(crate) use reaper::{SupervisedPid, spawn_registered};
 

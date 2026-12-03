@@ -58,6 +58,9 @@ pub struct ProcessManager {
     uuid_gen: Arc<dyn UuidGenerator>,
     shutting_down: Arc<AtomicBool>,
     supervisor_exit: Arc<Mutex<Option<i32>>>,
+    /// Process groups of every child launched, for shutdown to wait on before staged files are
+    /// removed. It belongs to the manager so that no removal path can drop a group.
+    launched_groups: Arc<platform::GroupLedger>,
 }
 
 impl ProcessManager {
@@ -83,6 +86,7 @@ impl ProcessManager {
             uuid_gen,
             shutting_down: Arc::new(AtomicBool::new(false)),
             supervisor_exit: Arc::new(Mutex::new(None)),
+            launched_groups: Arc::new(platform::GroupLedger::default()),
         }
     }
 
@@ -125,7 +129,14 @@ impl ProcessManager {
             .into());
         }
         match proc.spawn(exit_tx.clone()) {
-            Ok(()) => Ok(()),
+            Ok(pid) => {
+                // The ledger only matters when shutdown may wait on the groups. When cleanup is
+                // off, skip the bookkeeping so startup does not probe every recorded group.
+                if let Some(pid) = pid.filter(|_| platform::staging_cleanup_requested()) {
+                    self.launched_groups.record(pid);
+                }
+                Ok(())
+            }
             Err(e) => {
                 // A stop that refused the spawn is not a start failure.
                 if proc.config().exit_with_supervisor && !crate::stop::is_stop_refusal(&e) {
@@ -255,12 +266,39 @@ impl ProcessManager {
             }
         };
 
+        // Only when staging cleanup is requested, take the groups the manager has launched. The
+        // ledger belongs to the manager, not to each process, so a config reload that removed a
+        // process cannot drop its group. A group's ID is its leader's PID, so a descendant that
+        // stays in the group after its leader exits keeps the group, and the staged files it may
+        // still read, alive.
+        let cleanup = platform::staging_cleanup_requested();
         self.shutdown().await;
-        // Children have stopped, so their staged copies can go. The path is the one directory
-        // this start created, never a glob of the volume. The removal waits up to its deadline
-        // on a helper thread, so keep that wait off the runtime workers. It is best effort: a
-        // panic in it must not stop the shutdown.
-        let _ = tokio::task::spawn_blocking(platform::remove_startup_staging_dir).await;
+        // Taken after shutdown, so the groups are the ones still busy once every child has stopped.
+        // No child is launched during shutdown, so nothing is missed.
+        let groups: Vec<u32> = if cleanup {
+            self.launched_groups.snapshot()
+        } else {
+            Vec::new()
+        };
+        if cleanup {
+            // The path is the one directory this start created, never a glob of the volume. The
+            // wait and the removal can block for their deadlines, so keep them off the runtime
+            // workers. It is best effort: a panic in them must not stop the shutdown.
+            let _ = tokio::task::spawn_blocking(move || {
+                info!(
+                    "staging cleanup waiting for {} process group(s) to empty",
+                    groups.len()
+                );
+                if platform::process_groups_exited(&groups) {
+                    platform::remove_startup_staging_dir();
+                } else {
+                    warn!(
+                        "staging cleanup skipped: a child's process group still had members after shutdown"
+                    );
+                }
+            })
+            .await;
+        }
         if let Some(cleanup) = socket_cleanup {
             cleanup.wait().await;
         }
