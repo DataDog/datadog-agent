@@ -46,8 +46,17 @@ func newTestPublisher(t *testing.T) *Publisher {
 	return p
 }
 
-func gpuSub(devices ...Device) submission {
-	return newSubmission(TypeGPUDevice, devices, true)
+func newTestTypePublisher(t *testing.T, resourceType string, opts Options) *TypePublisher {
+	t.Helper()
+	tp, err := NewTypePublisher(resourceType, opts)
+	require.NoError(t, err)
+	return tp
+}
+
+type providerFunc func(now time.Time, sender Submitter) (bool, error)
+
+func (f providerFunc) Publish(now time.Time, sender Submitter) (bool, error) {
+	return f(now, sender)
 }
 
 type stubResource struct {
@@ -58,23 +67,16 @@ type stubResource struct {
 
 func (s *stubResource) ResourceKey() string { return strings.ToLower(s.Key) }
 
-func publishSubs(t *testing.T, p *Publisher, now time.Time, sender Submitter, subs ...submission) error {
-	t.Helper()
-	for _, sub := range subs {
-		if err := p.submit(sub); err != nil {
-			return err
-		}
-	}
-	return p.Publish(now, sender)
-}
-
 func TestPublisherEnvelopeAndRefresh(t *testing.T) {
 	p := newTestPublisher(t)
+	tp := newTestTypePublisher(t, TypeGPUDevice, p.Options())
+	p.RegisterProvider(PriorityGPUDevice, providerFunc(tp.PublishNext))
 	sender := &recordingSender{}
 	now := time.Unix(1700000000, 123).UTC()
 	clique := uint32(0)
 	device := Device{Hostname: "canonical-host", UUID: strings.ToLower(testUUID), Model: "tesla_t4", FabricCliqueID: &clique}
-	require.NoError(t, publishSubs(t, p, now, sender, gpuSub(device)))
+	require.NoError(t, SubmitTyped(tp, []Device{device}, true))
+	require.NoError(t, p.Publish(now, sender))
 	require.Len(t, sender.payloads, 1)
 	event, fields := decodeEvent(t, sender.payloads[0])
 	require.Equal(t, "integrations-core", event.Source)
@@ -89,11 +91,11 @@ func TestPublisherEnvelopeAndRefresh(t *testing.T) {
 	require.Equal(t, now, event.Resource.SeenAt.AsTime())
 	require.Equal(t, now.Add(15*time.Minute), event.Resource.ExpireAt.AsTime())
 	// Before minimum jittered refresh (0.9 * 3m45s = 3m22.5s): no republish.
-	require.NoError(t, publishSubs(t, p, now.Add(3*time.Minute), sender, gpuSub(device)))
+	require.NoError(t, p.Publish(now.Add(3*time.Minute), sender))
 	require.Len(t, sender.payloads, 1)
 	// After maximum jittered refresh (1.1 * 3m45s = 4m7.5s): republished.
 	refreshAt := now.Add(5 * time.Minute)
-	require.NoError(t, publishSubs(t, p, refreshAt, sender, gpuSub(device)))
+	require.NoError(t, p.Publish(refreshAt, sender))
 	require.Len(t, sender.payloads, 2)
 	refreshed, _ := decodeEvent(t, sender.payloads[1])
 	require.Equal(t, refreshAt, refreshed.Resource.SeenAt.AsTime())
@@ -101,31 +103,44 @@ func TestPublisherEnvelopeAndRefresh(t *testing.T) {
 
 func TestPublisherChangesAndDroppedFields(t *testing.T) {
 	p := newTestPublisher(t)
+	tp := newTestTypePublisher(t, TypeGPUDevice, p.Options())
+	p.RegisterProvider(PriorityGPUDevice, providerFunc(tp.PublishNext))
 	sender := &recordingSender{}
 	now := time.Unix(1700000000, 0)
 	d := Device{Hostname: "host", UUID: strings.ToLower(testUUID), Model: "tesla_t4", DriverVersion: "580.1"}
-	require.NoError(t, publishSubs(t, p, now, sender, gpuSub(d)))
+	require.NoError(t, SubmitTyped(tp, []Device{d}, true))
+	require.NoError(t, p.Publish(now, sender))
+
 	d.DriverVersion = ""
-	require.NoError(t, publishSubs(t, p, now.Add(time.Second), sender, gpuSub(d)))
+	require.NoError(t, SubmitTyped(tp, []Device{d}, true))
+	require.NoError(t, p.Publish(now.Add(time.Second), sender))
 	require.Len(t, sender.payloads, 2, "a dropped field is a change")
 	_, fields := decodeEvent(t, sender.payloads[1])
 	require.NotContains(t, fields, "gpu_driver_version")
 	require.Equal(t, "tesla_t4", fields["gpu_device"])
+
 	d.Model = "new_model"
-	require.NoError(t, publishSubs(t, p, now.Add(2*time.Second), sender, gpuSub(d)))
+	require.NoError(t, SubmitTyped(tp, []Device{d}, true))
+	require.NoError(t, p.Publish(now.Add(2*time.Second), sender))
 	_, fields = decodeEvent(t, sender.payloads[2])
 	require.Equal(t, "new_model", fields["gpu_device"])
+
 	d.Hostname = "new-host"
-	require.NoError(t, publishSubs(t, p, now.Add(3*time.Second), sender, gpuSub(d)))
+	require.NoError(t, SubmitTyped(tp, []Device{d}, true))
+	require.NoError(t, p.Publish(now.Add(3*time.Second), sender))
 	_, fields = decodeEvent(t, sender.payloads[3])
 	require.Equal(t, "new-host", fields["hostname"])
-	require.NoError(t, publishSubs(t, p, now.Add(4*time.Second), sender, gpuSub()))
-	require.Empty(t, p.last)
+
+	require.NoError(t, SubmitTyped(tp, []Device(nil), true))
+	require.NoError(t, p.Publish(now.Add(4*time.Second), sender))
+	require.Empty(t, tp.last)
 	require.Len(t, sender.payloads, 4, "disappearance must not emit a tombstone")
 }
 
 func TestPublisherClearsFabricFieldsWhenDeviceLeavesPartition(t *testing.T) {
 	p := newTestPublisher(t)
+	tp := newTestTypePublisher(t, TypeGPUDevice, p.Options())
+	p.RegisterProvider(PriorityGPUDevice, providerFunc(tp.PublishNext))
 	sender := &recordingSender{}
 	now := time.Unix(1700000000, 0)
 	clique := uint32(3)
@@ -133,13 +148,15 @@ func TestPublisherClearsFabricFieldsWhenDeviceLeavesPartition(t *testing.T) {
 		Hostname: "host", UUID: strings.ToLower(testUUID), Model: "h100",
 		FabricClusterUUID: "cluster-1", FabricCliqueID: &clique, NVLinkPartition: "cluster-1:3",
 	}
-	require.NoError(t, publishSubs(t, p, now, sender, gpuSub(d)))
+	require.NoError(t, SubmitTyped(tp, []Device{d}, true))
+	require.NoError(t, p.Publish(now, sender))
 	_, fields := decodeEvent(t, sender.payloads[0])
 	require.Equal(t, "cluster-1:3", fields["gpu_nvlink_partition"])
 	require.NotContains(t, fields, "nvlink_domain")
 
 	d.FabricClusterUUID, d.FabricCliqueID, d.NVLinkPartition = "", nil, ""
-	require.NoError(t, publishSubs(t, p, now.Add(time.Second), sender, gpuSub(d)))
+	require.NoError(t, SubmitTyped(tp, []Device{d}, true))
+	require.NoError(t, p.Publish(now.Add(time.Second), sender))
 	require.Len(t, sender.payloads, 2)
 	_, fields = decodeEvent(t, sender.payloads[1])
 	require.NotContains(t, fields, "gpu_fabric_cluster_uuid")
@@ -153,23 +170,30 @@ func TestPublisherReportsPayloadFailures(t *testing.T) {
 	now := time.Unix(1700000000, 0)
 	sender := &recordingSender{}
 	p := newTestPublisher(t)
-	err := publishSubs(t, p, now, sender, gpuSub(Device{Hostname: "host", UUID: testUUID, Model: strings.Repeat("x", maxFieldsBytes)}))
+	tp := newTestTypePublisher(t, TypeGPUDevice, p.Options())
+	p.RegisterProvider(PriorityGPUDevice, providerFunc(tp.PublishNext))
+	require.NoError(t, SubmitTyped(tp, []Device{{Hostname: "host", UUID: testUUID, Model: strings.Repeat("x", maxFieldsBytes)}}, true))
+	err := p.Publish(now, sender)
 	require.ErrorContains(t, err, strings.ToLower(testUUID))
 	require.ErrorContains(t, err, "exceeding limit")
 	require.Empty(t, sender.payloads)
-	require.NoError(t, publishSubs(t, p, now, sender, gpuSub(Device{Hostname: "host", UUID: testUUID})))
+	require.NoError(t, SubmitTyped(tp, []Device{{Hostname: "host", UUID: testUUID}}, true))
+	require.NoError(t, p.Publish(now, sender))
 	require.Len(t, sender.payloads, 1, "failure must not mark the resource submitted")
 }
 
 func TestPublisherJoinsFailuresAndContinues(t *testing.T) {
 	sender := &recordingSender{}
 	p := newTestPublisher(t)
+	tp := newTestTypePublisher(t, TypeGPUDevice, p.Options())
+	p.RegisterProvider(PriorityGPUDevice, providerFunc(tp.PublishNext))
 	oversized := strings.Repeat("x", maxFieldsBytes)
-	err := publishSubs(t, p, time.Unix(1700000000, 0), sender, gpuSub(
-		Device{Hostname: "host", UUID: "gpu-a", Model: oversized},
-		Device{Hostname: "host", UUID: "gpu-b", Model: oversized},
-		Device{Hostname: "host", UUID: "gpu-c"},
-	))
+	require.NoError(t, SubmitTyped(tp, []Device{
+		{Hostname: "host", UUID: "gpu-a", Model: oversized},
+		{Hostname: "host", UUID: "gpu-b", Model: oversized},
+		{Hostname: "host", UUID: "gpu-c"},
+	}, true))
+	err := p.Publish(time.Unix(1700000000, 0), sender)
 	require.ErrorContains(t, err, "gpu_device gpu-a:")
 	require.ErrorContains(t, err, "gpu_device gpu-b:")
 	require.Len(t, sender.payloads, 1)
@@ -188,19 +212,25 @@ func TestPublisherTimingOptions(t *testing.T) {
 	}
 	p, err := NewPublisher(Options{TTL: 8 * time.Minute, RefreshInterval: time.Minute, MaxPerRun: 2})
 	require.NoError(t, err)
+	tp := newTestTypePublisher(t, TypeGPUDevice, p.Options())
+	p.RegisterProvider(PriorityGPUDevice, providerFunc(tp.PublishNext))
 	sender := &recordingSender{}
 	now := time.Unix(1700000000, 0)
 	devices := []Device{{Hostname: "host", UUID: "gpu-1"}, {Hostname: "host", UUID: "gpu-2"}, {Hostname: "host", UUID: "gpu-3"}}
-	require.NoError(t, publishSubs(t, p, now, sender, gpuSub(devices...)))
+	require.NoError(t, SubmitTyped(tp, devices, true))
+	require.NoError(t, p.Publish(now, sender))
 	require.Len(t, sender.payloads, 2)
 	event, _ := decodeEvent(t, sender.payloads[0])
 	require.Equal(t, 8*time.Minute, event.Resource.ExpireAt.AsTime().Sub(event.Resource.SeenAt.AsTime()))
-	require.NoError(t, publishSubs(t, p, now.Add(2*time.Minute), sender, gpuSub(devices[:2]...)))
+	require.NoError(t, SubmitTyped(tp, devices[:2], true))
+	require.NoError(t, p.Publish(now.Add(2*time.Minute), sender))
 	require.Len(t, sender.payloads, 4)
 }
 
 func TestPublisherBoundsSubmissionsWithoutStarvingDevices(t *testing.T) {
 	p := newTestPublisher(t)
+	tp := newTestTypePublisher(t, TypeGPUDevice, p.Options())
+	p.RegisterProvider(PriorityGPUDevice, providerFunc(tp.PublishNext))
 	sender := &recordingSender{}
 	devices := make([]Device, 64+7)
 	for i := range devices {
@@ -208,7 +238,8 @@ func TestPublisherBoundsSubmissionsWithoutStarvingDevices(t *testing.T) {
 		devices[i].UUID = fmt.Sprintf("GPU-12345678-1234-5678-1234-%012d", i+1)
 	}
 	now := time.Unix(1700000000, 0)
-	require.NoError(t, publishSubs(t, p, now, sender, gpuSub(devices...)))
+	require.NoError(t, SubmitTyped(tp, devices, true))
+	require.NoError(t, p.Publish(now, sender))
 	require.Len(t, sender.payloads, 64)
 	require.NoError(t, p.Publish(now.Add(time.Second), sender))
 	require.Len(t, sender.payloads, len(devices))
@@ -220,85 +251,66 @@ func TestPublisherBoundsSubmissionsWithoutStarvingDevices(t *testing.T) {
 	}
 }
 
-func TestPublisherMultiTypeDedup(t *testing.T) {
+func TestPublisherMultiTypeDedupAndPruning(t *testing.T) {
 	p := newTestPublisher(t)
+	gpuTP := newTestTypePublisher(t, TypeGPUDevice, p.Options())
+	nicTP := newTestTypePublisher(t, "gpu_rdma_nic", p.Options())
+	p.RegisterProvider(100, providerFunc(gpuTP.PublishNext))
+	p.RegisterProvider(50, providerFunc(nicTP.PublishNext))
 	sender := &recordingSender{}
 	now := time.Unix(1700000000, 0)
 
 	nic := &stubResource{Key: "shared-key", Hostname: "host", Payload: "v1"}
-	sw := &stubResource{Key: "shared-key", Hostname: "host", Payload: "v1"}
-
-	subs := []submission{
-		{Type: "gpu_rdma_nic", Items: []resource{nic}, Complete: true},
-		{Type: "gpu_nvswitch", Items: []resource{sw}, Complete: true},
-	}
-	require.NoError(t, publishSubs(t, p, now, sender, subs...))
+	require.NoError(t, SubmitTyped(gpuTP, []Device{{Hostname: "host", UUID: "shared-key"}}, true))
+	require.NoError(t, nicTP.Submit([]Resource{nic}, true))
+	require.NoError(t, p.Publish(now, sender))
 	require.Len(t, sender.payloads, 2)
-	// Same key across different types must be tracked independently.
+
+	// Unchanged: deduped.
 	require.NoError(t, p.Publish(now.Add(time.Second), sender))
 	require.Len(t, sender.payloads, 2)
 
-	// Changing one type republishes only that type.
+	// Pruning gpu_device leaves gpu_rdma_nic untouched.
+	require.NoError(t, SubmitTyped(gpuTP, []Device(nil), true))
+	require.NoError(t, p.Publish(now.Add(2*time.Second), sender))
+	require.Empty(t, gpuTP.last)
+	require.Contains(t, nicTP.last, "shared-key")
+
+	// Changing nic republishes only nic.
 	nic.Payload = "v2"
-	require.NoError(t, publishSubs(t, p, now.Add(2*time.Second), sender, subs...))
+	require.NoError(t, nicTP.Submit([]Resource{nic}, true))
+	require.NoError(t, p.Publish(now.Add(3*time.Second), sender))
 	require.Len(t, sender.payloads, 3)
 	ev, fields := decodeEvent(t, sender.payloads[2])
 	require.Equal(t, "gpu_rdma_nic", ev.Resource.Type)
 	require.Equal(t, "v2", fields["payload"])
 }
 
-func TestPublisherStoredSubmissionsAndPerTypePruning(t *testing.T) {
-	p := newTestPublisher(t)
-	sender := &recordingSender{}
-	now := time.Unix(1700000000, 0)
-
-	nic := &stubResource{Key: "nic-1", Hostname: "host", Payload: "v1"}
-	require.NoError(t, publishSubs(t, p, now, sender,
-		gpuSub(Device{Hostname: "host", UUID: "gpu-1"}),
-		submission{Type: "gpu_rdma_nic", Items: []resource{nic}, Complete: true},
-	))
-	require.Len(t, sender.payloads, 2)
-
-	// Submitting only gpu_device (with gpu-1 removed) prunes gpu-1, but keeps gpu_rdma_nic stored and in p.last.
-	require.NoError(t, publishSubs(t, p, now.Add(time.Second), sender, gpuSub()))
-	require.Len(t, sender.payloads, 2)
-	require.Contains(t, p.last, resourceID{resourceType: "gpu_rdma_nic", key: "nic-1"})
-	require.NotContains(t, p.last, resourceID{resourceType: TypeGPUDevice, key: "gpu-1"})
-
-	// Stored gpu_rdma_nic automatically refreshes once its refresh interval passes, without re-submitting.
-	require.NoError(t, p.Publish(now.Add(5*time.Minute), sender))
-	require.Len(t, sender.payloads, 3)
-	ev, _ := decodeEvent(t, sender.payloads[2])
-	require.Equal(t, "gpu_rdma_nic", ev.Resource.Type)
-	require.Equal(t, "nic-1", ev.Resource.Key)
-}
-
-func TestPublisherIncompleteSubmissionKeepsStateAndCursor(t *testing.T) {
+func TestTypePublisherIncompleteSubmissionKeepsStateAndCursor(t *testing.T) {
 	p, err := NewPublisher(Options{TTL: 15 * time.Minute, MaxPerRun: 1})
 	require.NoError(t, err)
+	nicTP := newTestTypePublisher(t, "gpu_rdma_nic", p.Options())
+	p.RegisterProvider(50, providerFunc(nicTP.PublishNext))
 	sender := &recordingSender{}
 	now := time.Unix(1700000000, 0)
 
 	nic1 := &stubResource{Key: "nic-1", Hostname: "host"}
 	nic2 := &stubResource{Key: "nic-2", Hostname: "host"}
-	require.NoError(t, publishSubs(t, p, now, sender,
-		submission{Type: "gpu_rdma_nic", Items: []resource{nic1, nic2}, Complete: true},
-	))
+	require.NoError(t, nicTP.Submit([]Resource{nic1, nic2}, true))
+	require.NoError(t, p.Publish(now, sender))
 	require.Len(t, sender.payloads, 1)
-	cursorBefore := p.cursors["gpu_rdma_nic"]
+	cursorBefore := nicTP.cursor
 
 	// Complete: false skips send, prune, and cursor movement.
-	require.NoError(t, publishSubs(t, p, now.Add(time.Second), sender,
-		submission{Type: "gpu_rdma_nic", Items: nil, Complete: false},
-	))
+	require.NoError(t, nicTP.Submit(nil, false))
+	require.NoError(t, p.Publish(now.Add(time.Second), sender))
 	require.Len(t, sender.payloads, 1)
-	require.Contains(t, p.last, resourceID{resourceType: "gpu_rdma_nic", key: "nic-1"})
-	require.Equal(t, cursorBefore, p.cursors["gpu_rdma_nic"])
+	require.Contains(t, nicTP.last, "nic-1")
+	require.Equal(t, cursorBefore, nicTP.cursor)
 
 	// When complete again, nic-1 is still deduped and nic-2 is sent next.
-	require.NoError(t, publishSubs(t, p, now.Add(2*time.Second), sender,
-		submission{Type: "gpu_rdma_nic", Items: []resource{nic1, nic2}, Complete: true},
-	))
+	require.NoError(t, nicTP.Submit([]Resource{nic1, nic2}, true))
+	require.NoError(t, p.Publish(now.Add(2*time.Second), sender))
 	require.Len(t, sender.payloads, 2)
 	ev, _ := decodeEvent(t, sender.payloads[1])
 	require.Equal(t, "nic-2", ev.Resource.Key)
@@ -307,28 +319,28 @@ func TestPublisherIncompleteSubmissionKeepsStateAndCursor(t *testing.T) {
 func TestPublisherPriorityDrainsHigherPriorityFirst(t *testing.T) {
 	p, err := NewPublisher(Options{TTL: 15 * time.Minute, MaxPerRun: 3})
 	require.NoError(t, err)
+	gpuTP := newTestTypePublisher(t, TypeGPUDevice, p.Options())
+	swTP := newTestTypePublisher(t, "gpu_nvswitch", p.Options())
+	nicTP := newTestTypePublisher(t, "gpu_rdma_nic", p.Options())
+	// Register out of order to prove priority controls drain order.
+	p.RegisterProvider(0, providerFunc(nicTP.PublishNext))
+	p.RegisterProvider(50, providerFunc(swTP.PublishNext))
+	p.RegisterProvider(100, providerFunc(gpuTP.PublishNext))
+
+	require.NoError(t, SubmitTyped(gpuTP, []Device{{Hostname: "host", UUID: "gpu-1"}, {Hostname: "host", UUID: "gpu-2"}}, true))
+	require.NoError(t, swTP.Submit([]Resource{
+		&stubResource{Key: "sw-1", Hostname: "host"},
+		&stubResource{Key: "sw-2", Hostname: "host"},
+	}, true))
+	require.NoError(t, nicTP.Submit([]Resource{
+		&stubResource{Key: "nic-1", Hostname: "host"},
+		&stubResource{Key: "nic-2", Hostname: "host"},
+	}, true))
+
 	sender := &recordingSender{}
 	now := time.Unix(1700000000, 0)
 
-	require.NoError(t, p.submit(submission{
-		Type: TypeGPURDMANIC,
-		Items: []resource{
-			&stubResource{Key: "nic-1", Hostname: "host"},
-			&stubResource{Key: "nic-2", Hostname: "host"},
-		},
-		Complete: true,
-	}))
-	require.NoError(t, p.submit(submission{
-		Type: TypeGPUNVSwitch,
-		Items: []resource{
-			&stubResource{Key: "sw-1", Hostname: "host"},
-			&stubResource{Key: "sw-2", Hostname: "host"},
-		},
-		Complete: true,
-	}))
-	require.NoError(t, p.SubmitGPU([]Device{{Hostname: "host", UUID: "gpu-1"}, {Hostname: "host", UUID: "gpu-2"}}, true))
-
-	// Run 1 (budget 3): all 2 gpu_device + 1 gpu_nvswitch.
+	// Run 1 (budget 3): both gpu_device + 1 gpu_nvswitch.
 	require.NoError(t, p.Publish(now, sender))
 	require.Len(t, sender.payloads, 3)
 
@@ -339,10 +351,10 @@ func TestPublisherPriorityDrainsHigherPriorityFirst(t *testing.T) {
 	expectedOrder := []struct{ typ, key string }{
 		{TypeGPUDevice, "gpu-1"},
 		{TypeGPUDevice, "gpu-2"},
-		{TypeGPUNVSwitch, "sw-1"},
-		{TypeGPUNVSwitch, "sw-2"},
-		{TypeGPURDMANIC, "nic-1"},
-		{TypeGPURDMANIC, "nic-2"},
+		{"gpu_nvswitch", "sw-1"},
+		{"gpu_nvswitch", "sw-2"},
+		{"gpu_rdma_nic", "nic-1"},
+		{"gpu_rdma_nic", "nic-2"},
 	}
 	for i, exp := range expectedOrder {
 		ev, _ := decodeEvent(t, sender.payloads[i])
@@ -358,9 +370,9 @@ func TestPublisherRefreshJitterBoundsAndDeterminism(t *testing.T) {
 
 	seen := make(map[time.Duration]struct{})
 	for i := range 32 {
-		id := resourceID{resourceType: "gpu_rdma_nic", key: fmt.Sprintf("nic-%02d", i)}
-		j1 := refreshJitter(id, interval)
-		j2 := refreshJitter(id, interval)
+		key := fmt.Sprintf("nic-%02d", i)
+		j1 := refreshJitter("gpu_rdma_nic", key, interval)
+		j2 := refreshJitter("gpu_rdma_nic", key, interval)
 		require.Equal(t, j1, j2, "jitter must be deterministic for a key")
 		actual := interval + j1
 		require.GreaterOrEqual(t, actual, minAllowed)
@@ -370,20 +382,19 @@ func TestPublisherRefreshJitterBoundsAndDeterminism(t *testing.T) {
 	require.Greater(t, len(seen), 1, "jitter should spread keys rather than refresh in lockstep")
 }
 
-func TestPublisherValidationErrors(t *testing.T) {
+func TestTypePublisherValidationErrors(t *testing.T) {
+	_, err := NewTypePublisher("", Options{TTL: time.Minute})
+	require.ErrorContains(t, err, "empty")
+
 	p := newTestPublisher(t)
+	tp := newTestTypePublisher(t, TypeGPUDevice, p.Options())
+	p.RegisterProvider(PriorityGPUDevice, providerFunc(tp.PublishNext))
 	sender := &recordingSender{}
 	now := time.Unix(1700000000, 0)
 
-	require.ErrorContains(t, p.submit(submission{Complete: true}), "unknown resource type")
-	require.ErrorContains(t, p.submit(submission{Type: "unknown_type", Complete: true}), "unknown resource type")
-	require.ErrorContains(t, p.submit(submission{
-		Type: TypeGPUDevice, Items: []resource{nil}, Complete: true,
-	}), "nil resource")
+	require.ErrorContains(t, tp.Submit([]Resource{nil}, true), "nil resource")
 	var typedNil *Device
-	err := p.submit(submission{
-		Type: TypeGPUDevice, Items: []resource{typedNil, Device{Hostname: "host", UUID: testUUID}}, Complete: true,
-	})
+	err = tp.Submit([]Resource{typedNil, Device{Hostname: "host", UUID: testUUID}}, true)
 	require.ErrorContains(t, err, "nil resource")
 	require.NoError(t, p.Publish(now, sender))
 	require.Len(t, sender.payloads, 1, "valid resources in the batch should still be published")

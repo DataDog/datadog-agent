@@ -15,6 +15,7 @@ import (
 	configmock "github.com/DataDog/datadog-agent/pkg/config/mock"
 	gpuconfig "github.com/DataDog/datadog-agent/pkg/gpu/config"
 	gpuresources "github.com/DataDog/datadog-agent/pkg/gpu/resources"
+	ddnvml "github.com/DataDog/datadog-agent/pkg/gpu/safenvml"
 	"github.com/DataDog/datadog-agent/pkg/proto/pbgo/genresources"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/protobuf/proto"
@@ -30,7 +31,7 @@ func TestConfigureGPUResourcesFeatureGate(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			cfg := configmock.New(t)
 			cfg.SetInTest("gpu.resources.enabled", tc.enabled)
-			check := &Check{CheckBase: core.NewCheckBase(CheckName), gpuConfig: gpuconfig.New()}
+			check := &Check{CheckBase: core.NewCheckBase(CheckName), gpuConfig: gpuconfig.New(), deviceCache: ddnvml.NewDeviceCache()}
 			require.NoError(t, check.configureResources())
 			require.Equal(t, tc.enabled, check.resourcePublisher != nil)
 		})
@@ -56,10 +57,11 @@ func TestConfigureGPUResourceTiming(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			cfg := configmock.New(t)
+			cfg.SetInTest("hostname", "test-host")
 			cfg.SetInTest("gpu.resources.enabled", true)
 			cfg.SetInTest("gpu.collection_interval_override", int(tc.interval/time.Second))
 			cfg.SetInTest("gpu.resources.ttl", tc.ttl)
-			check := &Check{CheckBase: core.NewCheckBase(CheckName), gpuConfig: gpuconfig.New()}
+			check := &Check{CheckBase: core.NewCheckBase(CheckName), gpuConfig: gpuconfig.New(), deviceCache: ddnvml.NewDeviceCache()}
 			err := check.configureResources()
 			if tc.wantError {
 				require.Error(t, err)
@@ -77,13 +79,22 @@ func TestConfigureGPUResourceTiming(t *testing.T) {
 			}
 			recorder := &resourceRecorder{}
 			now := time.Unix(1700000000, 0)
-			require.NoError(t, check.resourcePublisher.SubmitGPU(
-				[]gpuresources.Device{{Hostname: "host", UUID: "gpu-device"}}, true,
-			))
-			require.NoError(t, check.resourcePublisher.Publish(now, recorder))
+			pub, err := gpuresources.NewPublisher(check.resourcePublisher.Options())
+			require.NoError(t, err)
+			tp, err := gpuresources.NewTypePublisher(gpuresources.TypeGPUDevice, pub.Options())
+			require.NoError(t, err)
+			require.NoError(t, gpuresources.SubmitTyped(tp, []gpuresources.Device{{Hostname: "host", UUID: "gpu-device"}}, true))
+			pub.RegisterProvider(gpuresources.PriorityGPUDevice, providerFunc(tp.PublishNext))
+			require.NoError(t, pub.Publish(now, recorder))
 			var event genresources.GenericResourceEvent
 			require.NoError(t, proto.Unmarshal(recorder.payload, &event))
 			require.Equal(t, tc.expectedTTL, event.Resource.ExpireAt.AsTime().Sub(event.Resource.SeenAt.AsTime()))
 		})
 	}
+}
+
+type providerFunc func(now time.Time, sender gpuresources.Submitter) (bool, error)
+
+func (f providerFunc) Publish(now time.Time, sender gpuresources.Submitter) (bool, error) {
+	return f(now, sender)
 }
