@@ -26,17 +26,21 @@ and the cheapest test category that still catches it. The criteria are in
 - **Integration**: our components wired for real with `fxutil.Test`, or our
   code against a real local dependency, including a local fakeintake. Kernel-only
   failures are integration tests on the kernel matrix.
-- **Binary test**: the built binaries misbehaving as programs on one machine.
-  No harness is agreed yet, so such an assertion stays in E2E unless an
-  integration test catches the same failure.
+- **Binary test**: the built binaries misbehaving as programs on one machine
+  with a local configuration and `fakeintake`, run via the agreed `rules_itest`
+  Bazel harness (rolling out in phases per
+  `doc/guidelines/testing/test-categories.md#rollout`).
 - **E2E** (`test/new-e2e/`): the installed Agent or its real environment is part
   of the behavior: packaging, installation, permissions, the service manager,
   distro differences, cloud or orchestrator behavior.
 
 For a data-pipeline change (new metrics, changed log output, modified
 payloads), a unit test alone is not enough: a test must assert the expected data
-arrives in fakeintake, in an integration test with a local fakeintake unless the
-installed Agent is part of the behavior.
+arrives in fakeintake — in an integration test with an in-process fakeintake, a
+binary test (`rules_itest` Bazel test with the `fakeintake` service) when the
+built binaries running on one machine are the boundary, or an E2E test when the
+installed Agent or its real environment is part of the behavior (or temporarily
+while the binary-test rollout does not yet cover those binaries).
 
 Report "patch is incorrect" when the PR:
 
@@ -49,10 +53,12 @@ Report "patch is incorrect" when the PR:
    the installed Agent (see the `qa/done` / `qa/rc-required` definitions in
    `doc/guidelines/contributing.md`: `qa/rc-required` marks exactly the case
    where such validation could not be done locally).
-4. Adds an E2E test as the only coverage of an assertion that a unit or
-   integration test could catch. A binary-test candidate is not such an
-   assertion while binary tests have no harness. When a PR creates a new E2E
-   test, use the `e2e-audit` skill to check its assertions if it is available.
+4. Adds an E2E test as the only coverage of an assertion that a unit,
+   integration, or binary test could catch (when the `rules_itest` harness
+   supports the binaries involved per
+   `doc/guidelines/testing/test-categories.md#rollout`). When a PR creates a new
+   E2E test, use the `e2e-audit` skill to check its assertions if it is
+   available.
 
 Existing tests count: if a test already on the base branch would fail when the
 changed behavior breaks, say which one and do not require another. No test is
