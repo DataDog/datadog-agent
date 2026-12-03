@@ -115,6 +115,19 @@ returns to 2 seconds after a run of at least 1 second. A process that exits 0 st
 
 `DD_PM_*` variables are not passed to the processes, except `DD_PM_SOCKET_PATH`.
 
+### Shipped down files
+
+A `down` file in a shipped directory under `/etc/services.d/` holds its catalog process
+stopped at start. The entrypoint stages a copy of the catalog in a directory for each launch,
+sets `auto_start` to `false` in the copy, and gives that copy to `dd-procmgrd`. Only
+`dd-procmgr start <process>` runs the process. The directories are `data-plane`, `otel`,
+`privateactionrunner`, `process`, `security`, `sysprobe`, and `trace`. `privateactionrunner`
+covers `datadog-agent-par` and `datadog-agent-par-control`. The `agent` down file is ignored
+with a warning, because the core Agent always starts. A catalog file replaced in a derived
+image must keep a top-level `auto_start: true` or `auto_start: false` line (a YAML boolean,
+optionally followed by a `#` comment), or startup stops with an error when its `down` file is
+present.
+
 ### Cont-init scripts
 
 Before `dd-procmgrd` starts, the entrypoint copies each regular file in `/etc/cont-init.d/`
