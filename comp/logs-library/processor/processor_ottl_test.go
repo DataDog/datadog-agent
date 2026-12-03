@@ -8,15 +8,21 @@
 package processor
 
 import (
+	"bufio"
+	"bytes"
 	"encoding/json"
 	"fmt"
+	"strconv"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
 
 	"github.com/DataDog/datadog-agent/comp/logs-library/processor/ottl"
 	"github.com/DataDog/datadog-agent/comp/logs/agent/config"
+	"github.com/DataDog/datadog-agent/pkg/logs/message"
 	"github.com/DataDog/datadog-agent/pkg/logs/sources"
+	"github.com/DataDog/datadog-agent/pkg/util/log"
 )
 
 func TestOTTLProcessingRules(t *testing.T) {
@@ -107,6 +113,25 @@ func BenchmarkOTTLProcessor(b *testing.B) {
 					}
 				}
 			})
+		}
+	}
+}
+
+// BenchmarkOTTLProcessorFailure measures a plain-text log that reaches a global
+// JSON-field mask: the mask cannot run, the log is dropped, and the failure is
+// recorded for the status and rate-limited for the Agent log.
+func BenchmarkOTTLProcessorFailure(b *testing.B) {
+	rules := []*config.ProcessingRule{{Type: config.MaskSequences, Name: "mask", OTTL: `set(attributes["secret"], "***")`}}
+	if err := ottl.CompileProcessingRules(rules); err != nil {
+		b.Fatal(err)
+	}
+	p := &Processor{processingRules: rules}
+	source := sources.NewLogSource("bench", &config.LogsConfig{})
+	msg := newMessage([]byte("failed login for bob from 10.0.0.1: invalid password"), source, "")
+	b.ReportAllocs()
+	for b.Loop() {
+		if p.applyRedactingRules(msg) {
+			b.Fatal("unexpectedly kept message")
 		}
 	}
 }
@@ -225,17 +250,21 @@ func TestSourceRegexMaskRunsBeforeGlobalOTTLFilter(t *testing.T) {
 func TestOTTLMaskProcessingErrors(t *testing.T) {
 	for _, test := range []struct {
 		name, pattern, input, output string
-		keep, recorded               bool
+		keep, applied                bool
+		// failure is the reason shown when the mask could not run. The log is dropped then,
+		// and the mask does not count as applied.
+		failure string
 	}{
-		{"malformed JSON drops", `set(attributes["password"], "***")`, "not JSON", "", false, true},
-		{"failed where drops", `set(body, "***") where attributes["env"] == "prod"`, "not JSON", "", false, true},
-		{"invalid array index drops", `set(attributes["items"][1], "***")`, `{"items":[]}`, "", false, true},
-		{"unrelated nested overflow still masks", `set(attributes["m"], "***") where IsMap(attributes)`, `{"n":{"x":1e400},"m":"s"}`, `{"n":{"x":1e400},"m":"***"}`, true, true},
-		{"unpaired surrogate drops", `set(attributes["m"], "***")`, `{"m":"\ud800x"}`, "", false, true},
-		{"invalid UTF-8 is replaced, not dropped", `set(attributes["m"], "***")`, "{\"n\":\"caf\xe9\",\"m\":\"s\"}", "{\"n\":\"caf\uFFFD\",\"m\":\"***\"}", true, true},
-		{"raw body masks", `replace_pattern(body, "secret", "***")`, "secret text", "*** text", true, true},
-		{"no match", `replace_pattern(attributes["message"], "secret", "***")`, ` { "message": "safe" } `, ` { "message": "safe" } `, true, false},
-		{"false condition", `set(attributes["message"], "***") where false`, ` { "message": "secret" } `, ` { "message": "secret" } `, true, false},
+		{"malformed JSON drops", `set(attributes["password"], "***")`, "not JSON", "", false, false, "not JSON"},
+		{"failed where drops", `set(body, "***") where attributes["env"] == "prod"`, "not JSON", "", false, false, "not JSON"},
+		{"invalid array index drops", `set(attributes["items"][1], "***")`, `{"items":[]}`, "", false, false, "evaluation error"},
+		{"unrelated nested overflow still masks", `set(attributes["m"], "***") where IsMap(attributes)`, `{"n":{"x":1e400},"m":"s"}`, `{"n":{"x":1e400},"m":"***"}`, true, true, ""},
+		{"unpaired surrogate drops", `set(attributes["m"], "***")`, `{"m":"\ud800x"}`, "", false, false, "not JSON"},
+		{"non-object JSON drops", `set(attributes["m"], "***")`, `[1,2]`, "", false, false, "not JSON"},
+		{"invalid UTF-8 is replaced, not dropped", `set(attributes["m"], "***")`, "{\"n\":\"caf\xe9\",\"m\":\"s\"}", "{\"n\":\"caf\uFFFD\",\"m\":\"***\"}", true, true, ""},
+		{"raw body masks", `replace_pattern(body, "secret", "***")`, "secret text", "*** text", true, true, ""},
+		{"no match", `replace_pattern(attributes["message"], "secret", "***")`, ` { "message": "safe" } `, ` { "message": "safe" } `, true, false, ""},
+		{"false condition", `set(attributes["message"], "***") where false`, ` { "message": "secret" } `, ` { "message": "secret" } `, true, false, ""},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			rules := []*config.ProcessingRule{{Name: "mask", Type: config.MaskSequences, OTTL: test.pattern}}
@@ -258,14 +287,224 @@ func TestOTTLMaskProcessingErrors(t *testing.T) {
 						require.Equal(t, test.output, string(msg.GetContent()))
 					}
 				}
-				expected := 0
-				if test.recorded {
-					expected = 1
+				applied := 0
+				if test.applied {
+					applied = 1
 				}
-				require.EqualValues(t, expected, source.ProcessingInfo.GetCount(config.MaskSequences+":mask"))
+				require.EqualValues(t, applied, source.ProcessingInfo.GetCount(config.MaskSequences+":mask"))
+				for _, reason := range []string{"not JSON", "evaluation error"} {
+					failures := 0
+					if reason == test.failure {
+						failures = 1
+					}
+					require.EqualValues(t, failures, source.ProcessingInfo.GetFailureCount(config.MaskSequences+":mask", reason, "dropped"), reason)
+					// A mask never counts as skipped.
+					require.Zero(t, source.ProcessingInfo.GetFailureCount(config.MaskSequences+":mask", reason, "skipped"), reason)
+				}
 			}
 		})
 	}
+}
+
+// A global rule that reads attributes runs on every source. On a log that is not a
+// JSON object the mask cannot run and the log is dropped. The status must say so,
+// instead of counting the rule as applied.
+func TestOTTLMaskFailureIsReportedInStatus(t *testing.T) {
+	global := []*config.ProcessingRule{{Type: config.MaskSequences, Name: "mask_secret", OTTL: `set(attributes["secret"], "***")`}}
+	require.NoError(t, ottl.CompileProcessingRules(global))
+	source := sources.NewLogSource("status_source", &config.LogsConfig{})
+	p := &Processor{processingRules: global}
+
+	for range 3 {
+		require.False(t, p.applyRedactingRules(newMessage([]byte("failed login bob password=hunter2"), source, "")))
+	}
+	require.True(t, p.applyRedactingRules(newMessage([]byte(`{"secret":"x"}`), source, "")))
+
+	require.EqualValues(t, 3, source.ProcessingInfo.GetFailureCount("mask_sequences:mask_secret", "not JSON", "dropped"))
+	require.EqualValues(t, 1, source.ProcessingInfo.GetCount("mask_sequences:mask_secret"), "only the JSON log was masked")
+	require.Equal(t, []string{
+		"Rule [mask_sequences:mask_secret] applied to 1 log(s)",
+		"Rule [mask_sequences:mask_secret] could not run on 3 log(s): not JSON (dropped)",
+	}, source.ProcessingInfo.Info())
+}
+
+// The ways the docs suggest to run a global rule that touches JSON fields without
+// dropping plain-text logs, and the guard that looks safe but is not.
+func TestOTTLGlobalMaskOnNonJSONLogs(t *testing.T) {
+	for _, test := range []struct {
+		name, pattern, input, output string
+		keep                         bool
+	}{
+		{"unguarded drops plain text", `set(attributes["password"], "***")`, "failed login", "", false},
+		{"body guard keeps plain text", `set(attributes["password"], "***") where HasPrefix(body, "{")`, "failed login", "failed login", true},
+		{"body guard still masks JSON", `set(attributes["password"], "***") where HasPrefix(body, "{")`, `{"password":"p"}`, `{"password":"***"}`, true},
+		{"body guard does not cover truncated JSON", `set(attributes["password"], "***") where HasPrefix(body, "{")`, `{"password":"p"`, "", false},
+		{"IsMap on attributes does not guard", `set(attributes["password"], "***") where IsMap(attributes["credentials"])`, "failed login", "", false},
+		{"body rule works on any text", `replace_pattern(body, "password=[^ ]+", "password=***")`, "failed login password=hunter2", "failed login password=***", true},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			rules := []*config.ProcessingRule{{Type: config.MaskSequences, Name: "mask", OTTL: test.pattern}}
+			require.NoError(t, ottl.CompileProcessingRules(rules))
+			source := sources.NewLogSource("guard_source", &config.LogsConfig{})
+			msg := newMessage([]byte(test.input), source, "")
+
+			require.Equal(t, test.keep, (&Processor{processingRules: rules}).applyRedactingRules(msg))
+			failures := int64(0)
+			if !test.keep {
+				failures = 1
+				require.Equal(t, test.input, string(msg.GetContent()), "a dropped log is not modified")
+			} else {
+				require.Equal(t, test.output, string(msg.GetContent()))
+			}
+			require.Equal(t, failures, source.ProcessingInfo.GetFailureCount("mask_sequences:mask", "not JSON", "dropped"))
+		})
+	}
+}
+
+// Filters that cannot run let the log through, so the status calls them skipped.
+func TestOTTLFilterFailureIsReportedAsSkipped(t *testing.T) {
+	for _, ruleType := range []string{config.ExcludeAtMatch, config.IncludeAtMatch} {
+		for _, test := range []struct{ name, pattern, input, reason string }{
+			{"plain text", `attributes["level"] == "debug"`, "plain text", "not JSON"},
+			{"array index past the end", `attributes["items"][5] == "debug"`, `{"items":["a"]}`, "evaluation error"},
+		} {
+			t.Run(ruleType+"/"+test.name, func(t *testing.T) {
+				rules := []*config.ProcessingRule{{Type: ruleType, Name: "level", OTTL: test.pattern}}
+				require.NoError(t, ottl.CompileProcessingRules(rules))
+				source := sources.NewLogSource("filter_source", &config.LogsConfig{})
+				msg := newMessage([]byte(test.input), source, "")
+
+				require.True(t, (&Processor{processingRules: rules}).applyRedactingRules(msg))
+				require.Equal(t, test.input, string(msg.GetContent()))
+				require.EqualValues(t, 1, source.ProcessingInfo.GetFailureCount(ruleType+":level", test.reason, "skipped"))
+				require.Zero(t, source.ProcessingInfo.GetCount(ruleType+":level"))
+				require.Equal(t, []string{"Rule [" + ruleType + ":level] could not run on 1 log(s): " + test.reason + " (skipped)"}, source.ProcessingInfo.Info())
+			})
+		}
+	}
+}
+
+// The Agent log explains a rule that cannot run once per source, rule, reason and
+// outcome, and never repeats the log or the error text, which can quote it.
+func TestOTTLFailureWarning(t *testing.T) {
+	rules := []*config.ProcessingRule{
+		{Type: config.MaskSequences, Name: "mask_secret", OTTL: `set(attributes["secret"], "***")`},
+		{Type: config.ExcludeAtMatch, Name: "drop_debug", OTTL: `attributes["level"] == "debug"`},
+	}
+	require.NoError(t, ottl.CompileProcessingRules(rules))
+	p := &Processor{processingRules: rules[1:]}
+	masking := &Processor{processingRules: rules[:1]}
+	plain := []byte("failed login bob password=hunter2")
+
+	source := sources.NewLogSource("warn_source", &config.LogsConfig{})
+	other := sources.NewLogSource("warn_other_source", &config.LogsConfig{})
+	// The limiters are process-wide, so earlier tests, or an earlier run with -count, may have used them.
+	resetOTTLFailureWarnings(t)
+	logs := captureAgentLog(t, func() {
+		for range 4 {
+			masking.applyRedactingRules(newMessage(plain, source, ""))
+		}
+		p.applyRedactingRules(newMessage(plain, source, ""))
+		p.applyRedactingRules(newMessage(plain, source, ""))
+		masking.applyRedactingRules(newMessage(plain, other, ""))
+	})
+
+	require.Equal(t, []string{
+		`logs source "warn_source": OTTL mask_sequences rule "mask_secret" could not run (not JSON); the log was dropped; 1 log(s) affected so far`,
+		`logs source "warn_source": OTTL exclude_at_match rule "drop_debug" could not run (not JSON); the rule was skipped for the log; 1 log(s) affected so far`,
+		`logs source "warn_other_source": OTTL mask_sequences rule "mask_secret" could not run (not JSON); the log was dropped; 1 log(s) affected so far`,
+	}, warnings(logs))
+	for _, leaked := range []string{"hunter2", "login", "bob", "OTTL attributes require"} {
+		require.NotContains(t, logs, leaked)
+	}
+	// The warnings are rate-limited, not the counts.
+	require.EqualValues(t, 4, source.ProcessingInfo.GetFailureCount("mask_sequences:mask_secret", "not JSON", "dropped"))
+	require.EqualValues(t, 2, source.ProcessingInfo.GetFailureCount("exclude_at_match:drop_debug", "not JSON", "skipped"))
+}
+
+func TestOTTLFailureLimiters(t *testing.T) {
+	var limiters ottlFailureLimiters
+	key := ottlFailureKey{source: "nginx", ruleType: config.MaskSequences, ruleName: "mask", reason: "not JSON", outcome: "dropped"}
+	require.True(t, limiters.shouldLog(key), "the first failure of a kind is reported")
+	require.False(t, limiters.shouldLog(key), "the next ones wait for the interval")
+	require.False(t, limiters.shouldLog(key))
+
+	// Each source, rule, reason and outcome has its own limiter.
+	for _, other := range []ottlFailureKey{
+		{source: "redis", ruleType: key.ruleType, ruleName: key.ruleName, reason: key.reason, outcome: key.outcome},
+		{source: key.source, ruleType: key.ruleType, ruleName: "other", reason: key.reason, outcome: key.outcome},
+		{source: key.source, ruleType: key.ruleType, ruleName: key.ruleName, reason: "evaluation error", outcome: key.outcome},
+		{source: key.source, ruleType: config.ExcludeAtMatch, ruleName: key.ruleName, reason: key.reason, outcome: "skipped"},
+	} {
+		require.True(t, limiters.shouldLog(other), "%+v", other)
+		require.False(t, limiters.shouldLog(other), "%+v", other)
+	}
+}
+
+// Sources named after short-lived entities must not grow the registry without bound.
+func TestOTTLFailureLimitersAreBounded(t *testing.T) {
+	var limiters ottlFailureLimiters
+	for i := range maxOTTLFailureLimiters {
+		require.True(t, limiters.shouldLog(ottlFailureKey{source: strconv.Itoa(i)}))
+	}
+	// Past the bound, new kinds share one limiter.
+	require.True(t, limiters.shouldLog(ottlFailureKey{source: "extra-1"}))
+	require.False(t, limiters.shouldLog(ottlFailureKey{source: "extra-2"}))
+	require.False(t, limiters.shouldLog(ottlFailureKey{source: "extra-3"}))
+	require.EqualValues(t, maxOTTLFailureLimiters+1, limiters.size.Load())
+	// Registered kinds keep their own limiter.
+	require.False(t, limiters.shouldLog(ottlFailureKey{source: "0"}))
+}
+
+// A message without a source has nowhere to record the failure, but must still be
+// dropped by a mask that could not run.
+func TestOTTLFailureWithoutSource(t *testing.T) {
+	rules := []*config.ProcessingRule{{Type: config.MaskSequences, Name: "mask_secret", OTTL: `set(attributes["secret"], "***")`}}
+	require.NoError(t, ottl.CompileProcessingRules(rules))
+	for _, msg := range []*message.Message{
+		message.NewMessage([]byte("plain text"), nil, "", 0),
+		message.NewMessageWithSource([]byte("plain text"), "", nil, 0),
+	} {
+		keep := true
+		require.NotPanics(t, func() { keep = (&Processor{processingRules: rules}).applyRedactingRules(msg) })
+		require.False(t, keep)
+	}
+}
+
+func resetOTTLFailureWarnings(t *testing.T) {
+	t.Helper()
+	reset := func() {
+		ottlFailureWarnings.limiters.Clear()
+		ottlFailureWarnings.size.Store(0)
+	}
+	reset()
+	t.Cleanup(reset)
+}
+
+// captureAgentLog returns what fn wrote to the Agent log at warning level or above.
+func captureAgentLog(t *testing.T, fn func()) string {
+	t.Helper()
+	var buffer bytes.Buffer
+	writer := bufio.NewWriter(&buffer)
+	logger, err := log.LoggerFromWriterWithMinLevelAndMsgFormat(writer, log.WarnLvl)
+	require.NoError(t, err)
+	previous := log.Default()
+	t.Cleanup(func() { log.SetupLogger(previous, "debug") })
+	log.SetupLogger(logger, "warn")
+	fn()
+	require.NoError(t, writer.Flush())
+	return buffer.String()
+}
+
+// warnings returns the non-empty lines of a captured Agent log.
+func warnings(logs string) []string {
+	var lines []string
+	for line := range strings.SplitSeq(logs, "\n") {
+		if line != "" {
+			lines = append(lines, line)
+		}
+	}
+	return lines
 }
 
 func TestUncompiledOTTLRulesCannotBypassProcessing(t *testing.T) {
