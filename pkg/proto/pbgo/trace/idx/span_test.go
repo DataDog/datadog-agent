@@ -600,19 +600,29 @@ func TestUnmarshalSpanUnknownFieldMapStrings(t *testing.T) {
 }
 
 // TestUnmarshalSpanUnknownFieldDuplicateString verifies that a string already in
-// the table is rejected when it is re-sent inline inside an unknown field.
+// the table is rejected when it is re-sent inline inside an unknown field. This
+// includes "", which the table holds at index 0.
 func TestUnmarshalSpanUnknownFieldDuplicateString(t *testing.T) {
-	var bts []byte
-	bts = msgp.AppendMapHeader(bts, 2)
-	bts = msgp.AppendUint32(bts, 1)
-	bts = msgp.AppendString(bts, "svc") // service -> string index 1
-	bts = msgp.AppendUint32(bts, 99)
-	bts = msgp.AppendArrayHeader(bts, 1)
-	bts = msgp.AppendString(bts, "svc") // unknown field re-sends "svc" inline
-	span := &InternalSpan{Strings: NewStringTable()}
-	_, err := span.UnmarshalMsg(bts)
-	assert.ErrorIs(t, err, ErrDuplicateStreamingString)
-	assert.ErrorContains(t, err, "duplicate streaming string at index 2 (first seen at index 1)")
+	for _, tc := range []struct {
+		name, resent, wantErr string
+	}{
+		{"re-sent string", "svc", "duplicate streaming string at index 2 (first seen at index 1)"},
+		{"empty string", "", "duplicate streaming string at index 2 (first seen at index 0)"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var bts []byte
+			bts = msgp.AppendMapHeader(bts, 2)
+			bts = msgp.AppendUint32(bts, 1)
+			bts = msgp.AppendString(bts, "svc") // service -> string index 1
+			bts = msgp.AppendUint32(bts, 99)
+			bts = msgp.AppendArrayHeader(bts, 1)
+			bts = msgp.AppendString(bts, tc.resent) // unknown field sends tc.resent inline
+			span := &InternalSpan{Strings: NewStringTable()}
+			_, err := span.UnmarshalMsg(bts)
+			assert.ErrorIs(t, err, ErrDuplicateStreamingString)
+			assert.ErrorContains(t, err, tc.wantErr)
+		})
+	}
 }
 
 // TestUnmarshalSpanListUnknownFieldSharedTable verifies harvesting keeps the

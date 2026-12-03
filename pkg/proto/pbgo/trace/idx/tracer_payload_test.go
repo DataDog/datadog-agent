@@ -468,6 +468,49 @@ func TestUnmarshalTracerPayloadStringTable(t *testing.T) {
 	}
 }
 
+// TestUnmarshalTracerPayloadDuplicateAcrossSources verifies that the duplicate
+// check spans the explicit string table (field 1) and inline strings sent later:
+// re-sending a table entry inline is rejected, while a valid string that only
+// matches a table entry after UTF-8 repair is accepted and resolves to it.
+func TestUnmarshalTracerPayloadDuplicateAcrossSources(t *testing.T) {
+	table := []string{"", "a", "b\x80"} // "b\x80" is repaired to "b\uFFFD" at index 2
+	for _, tc := range []struct {
+		name    string
+		inline  string
+		wantErr string
+	}{
+		{name: "valid table entry re-sent inline", inline: "a", wantErr: "duplicate streaming string at index 3 (first seen at index 1)"},
+		{name: "invalid table entry re-sent inline", inline: "b\x80", wantErr: "duplicate streaming string at index 3 (first seen at index 2)"},
+		{name: "repair collision with a table entry", inline: "b\uFFFD"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var bts []byte
+			bts = msgp.AppendMapHeader(bts, 3)
+			bts = msgp.AppendUint32(bts, 1) // strings
+			bts = msgp.AppendArrayHeader(bts, uint32(len(table)))
+			for _, s := range table {
+				bts = msgp.AppendString(bts, s)
+			}
+			bts = msgp.AppendUint32(bts, 2) // containerID: inline string, wire index 3
+			bts = msgp.AppendString(bts, tc.inline)
+			bts = msgp.AppendUint32(bts, 3) // languageName: ref to wire index 3
+			bts = msgp.AppendUint32(bts, 3)
+
+			tp := &InternalTracerPayload{Strings: NewStringTable()}
+			_, err := tp.UnmarshalMsg(bts)
+			if tc.wantErr != "" {
+				assert.ErrorIs(t, err, ErrDuplicateStreamingString)
+				assert.ErrorContains(t, err, tc.wantErr)
+				return
+			}
+			require.NoError(t, err)
+			assert.Equal(t, uint32(2), tp.containerIDRef, "inline collision stores the table entry's index")
+			assert.Equal(t, uint32(2), tp.languageNameRef, "reference to the collision resolves to the table entry")
+			assert.Equal(t, "b\uFFFD", tp.Strings.Get(tp.containerIDRef))
+		})
+	}
+}
+
 // TestUnmarshalTraceChunkUnknownField verifies InternalTraceChunk.UnmarshalMsg
 // skips an unknown field and harvests its inline string so a later known
 // field's index reference resolves. Layout:
