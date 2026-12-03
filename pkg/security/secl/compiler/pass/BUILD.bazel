@@ -5,7 +5,6 @@ go_library(
     name = "pass",
     srcs = [
         "bools.go",
-        "depth.go",
         "fields.go",
         "idents.go",
         "nnf.go",
@@ -24,6 +23,7 @@ dd_agent_go_test(
         "fields_test.go",
         "idents_test.go",
         "nnf_test.go",
+        "pass_test.go",
         "project_test.go",
     ],
     embed = [":pass"],
