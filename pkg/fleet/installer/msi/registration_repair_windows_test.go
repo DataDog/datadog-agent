@@ -32,6 +32,28 @@ func TestRegistrationTargetsUseSnapshot(t *testing.T) {
 	require.ErrorContains(t, err, "conflicting product data name")
 }
 
+func TestOrphanedUpgradeMappingRefusals(t *testing.T) {
+	mapping := agentRegistryTarget{path: "mapping", value: "packed-code"}
+	for _, tc := range []struct {
+		name     string
+		snapshot agentRegistrationSnapshot
+		reason   string
+	}{
+		{"mapping disappeared", agentRegistrationSnapshot{}, "no_upgrade_mapping"},
+		{"features without Agent name", agentRegistrationSnapshot{upgradeMappings: []agentRegistryTarget{mapping}, features: &agentRegistryTarget{}}, "unattributed_product_registration"},
+		{"product without Agent name", agentRegistrationSnapshot{upgradeMappings: []agentRegistryTarget{mapping}, classesProduct: &namedRegistrationKey{}}, "unattributed_product_registration"},
+		{"uninstall without Agent name", agentRegistrationSnapshot{upgradeMappings: []agentRegistryTarget{mapping}, uninstallEntries: []namedRegistrationKey{{}}}, "unattributed_product_registration"},
+		{"user data without Agent name", agentRegistrationSnapshot{upgradeMappings: []agentRegistryTarget{mapping}, userDataEntries: []namedRegistrationKey{{}}}, "unattributed_product_registration"},
+		{"mapping cannot be verified", agentRegistrationSnapshot{upgradeMappings: []agentRegistryTarget{mapping}}, "unverified_upgrade_mapping"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			targets, reason := orphanedUpgradeMappingTargetsFromSnapshot(tc.snapshot)
+			require.Empty(t, targets)
+			require.Equal(t, tc.reason, reason)
+		})
+	}
+}
+
 func TestAgentRegistryTargetPaths(t *testing.T) {
 	path := uninstallRegistryPath + `\{5FB6A849-C515-4C16-A32A-553CD5C106E1}`
 	base := agentRegistryTarget{path: path, view: registry.WOW64_64KEY}

@@ -20,6 +20,7 @@ import (
 
 	"github.com/DataDog/datadog-agent/pkg/fleet/installer/paths"
 	"github.com/DataDog/datadog-agent/pkg/fleet/installer/telemetry"
+	"github.com/DataDog/datadog-agent/pkg/util/log"
 	"github.com/DataDog/datadog-agent/pkg/util/winutil"
 	"golang.org/x/sys/windows"
 	"golang.org/x/sys/windows/registry"
@@ -92,7 +93,7 @@ func CleanAgentRegistration(ctx context.Context, fipsMode bool) (result Registra
 	}
 	// Step 2: Plan and validate *all* named product entries before any deletion.
 	// An upgrade-mapping-only code may remove its mapping, not P/A/UserData.
-	targets, code, err := planAgentRegistrationCleanup(name, upgrade, namedCodes, mappings, versions)
+	targets, code, err := planAgentRegistrationCleanup(ctx, name, upgrade, namedCodes, mappings, versions)
 	if err != nil {
 		refusedCode = code
 		return result, err
@@ -179,11 +180,11 @@ type agentCleanupEntry struct {
 //     references, and upgrade mappings.
 //  2. If an Agent name identified the code, reject conflicting names; plan
 //     its existing per-product registration and exact component references.
-//  3. If only the Agent UpgradeCode identified the code, require no other
-//     registration; plan only its verified mapping values.
-//  4. Return no targets on any error. Backup/removal starts only after every
-//     code has passed these checks.
-func planAgentRegistrationCleanup(name, upgrade string, namedCodes, mappings map[string]bool, versions map[string]string) ([]agentCleanupEntry, string, error) {
+//  3. If only the Agent UpgradeCode identified the code, plan only its verified
+//     mapping values; skip that code if it cannot safely be attributed.
+//  4. Return no targets on any other error. Backup/removal starts only after
+//     every code has passed these checks.
+func planAgentRegistrationCleanup(ctx context.Context, name, upgrade string, namedCodes, mappings map[string]bool, versions map[string]string) ([]agentCleanupEntry, string, error) {
 	codes := make(map[string]bool, len(namedCodes)+len(mappings))
 	for code := range namedCodes {
 		codes[code] = true
@@ -203,9 +204,18 @@ func planAgentRegistrationCleanup(name, upgrade string, namedCodes, mappings map
 		if mappings[code] && !namedCodes[code] {
 			// An UpgradeCode-only discovery may remove its verified mapping
 			// values, never product data or an Uninstall entry.
-			entries, err = orphanedUpgradeMappingTargetsFromSnapshot(code, snapshot)
-			if err != nil {
-				return nil, code, err
+			var reason string
+			entries, reason = orphanedUpgradeMappingTargetsFromSnapshot(snapshot)
+			if reason != "" {
+				log.Warnf("Skipping unattributed Agent MSI registration %s: %s", code, reason)
+				span, _ := telemetry.StartSpanFromContext(ctx, "agent_msi_registration_cleanup")
+				span.SetTag("product_name", name)
+				span.SetTag("product_code", code)
+				span.SetTag("phase", "inventory")
+				span.SetTag("outcome", "skipped")
+				span.SetTag("reason", reason)
+				span.Finish(nil)
+				continue
 			}
 		} else {
 			if version, infoErr := winutil.GetMsiProductInfo("VersionString", windows.StringToUTF16(code)); infoErr == nil && version != "" {
@@ -263,20 +273,21 @@ func cleanAgentRegistrationEntry(ctx context.Context, code, name, version string
 }
 
 // orphanedUpgradeMappingTargetsFromSnapshot accepts only ProductCode mapping
-// values with no product, Uninstall, UserData, Features or component registration.
-func orphanedUpgradeMappingTargetsFromSnapshot(code string, snapshot agentRegistrationSnapshot) ([]agentRegistryTarget, error) {
+// values with no product, Uninstall, UserData or Features registration. A refusal
+// skips this code without preventing cleanup of other codes or the next install.
+func orphanedUpgradeMappingTargetsFromSnapshot(snapshot agentRegistrationSnapshot) ([]agentRegistryTarget, string) {
 	if len(snapshot.upgradeMappings) == 0 {
-		return nil, fmt.Errorf("no upgrade mapping for %s", code)
+		return nil, "no_upgrade_mapping"
+	}
+	if snapshot.classesProduct != nil || len(snapshot.uninstallEntries) != 0 || len(snapshot.userDataEntries) != 0 || snapshot.features != nil {
+		return nil, "unattributed_product_registration"
 	}
 	for _, mapping := range snapshot.upgradeMappings {
 		if err := mapping.verify(); err != nil {
-			return nil, err
+			return nil, "unverified_upgrade_mapping"
 		}
 	}
-	if snapshot.classesProduct != nil || len(snapshot.uninstallEntries) != 0 || len(snapshot.userDataEntries) != 0 || snapshot.features != nil {
-		return nil, fmt.Errorf("cannot clean upgrade mapping %s: other product registration exists without Agent name", code)
-	}
-	return snapshot.upgradeMappings, nil
+	return snapshot.upgradeMappings, ""
 }
 
 func agentRegistryTargetKind(target agentRegistryTarget) string {
