@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 
@@ -1019,6 +1020,28 @@ func TestAddStrippedKeysJSON(t *testing.T) {
 				tc.scrubber.ScrubLine(`{"value":"{\"foobar\":\"`+value+`\"}"}`))
 		})
 	}
+}
+
+func TestAddStrippedKeysKeepsReplacersOfRunningScrub(t *testing.T) {
+	t.Cleanup(func() { dynamicReplacers = []Replacer{} })
+	regexesOf := func(replacers []Replacer) []*regexp.Regexp {
+		regexes := make([]*regexp.Regexp, len(replacers))
+		for i, replacer := range replacers {
+			regexes[i] = replacer.Regex
+		}
+		return regexes
+	}
+
+	// A running scrub holds the replacers it started with. The spare capacity lets a change in place show up.
+	DefaultScrubber.singleLineReplacers = slices.Grow(DefaultScrubber.singleLineReplacers, 2)
+	runningScrubReplacers := DefaultScrubber.singleLineReplacers
+	regexesBefore := regexesOf(runningScrubReplacers)
+
+	AddStrippedKeys([]string{"foobar"})
+
+	assert.True(t, slices.Equal(regexesBefore, regexesOf(runningScrubReplacers)),
+		"AddStrippedKeys changed the replacers of a running scrub")
+	assertClean(t, `{"foobar":"baz"}`, `{"foobar":"********"}`)
 }
 
 func TestScrubCommandsEnv(t *testing.T) {

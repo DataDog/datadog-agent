@@ -808,9 +808,10 @@ func AddStrippedKeys(strippedKeys []string) {
 		)
 		jsonReplacer := matchJSONKey(replacer.jsonKey, replacer.Hints)
 		// We add the new replacers to the default scrubber and to the list of dynamicReplacers so any new
-		// scubber will inherit them. The JSON replacer goes first, see AddDefaultReplacers.
-		DefaultScrubber.AddReplacer(SingleLine, replacer)
-		DefaultScrubber.singleLineReplacers = slices.Insert(DefaultScrubber.singleLineReplacers, 0, jsonReplacer)
+		// scubber will inherit them. The JSON replacer goes first, see AddDefaultReplacers. A new slice leaves the
+		// replacers of a running scrub as they were.
+		DefaultScrubber.singleLineReplacers = slices.Concat(
+			[]Replacer{jsonReplacer}, DefaultScrubber.singleLineReplacers, []Replacer{replacer})
 		dynamicReplacersMutex.Lock()
 		dynamicReplacers = append(dynamicReplacers, replacer, jsonReplacer)
 		dynamicReplacersMutex.Unlock()
