@@ -121,7 +121,6 @@
   "pkg/network/usm/usm_grpc_monitor_test.go": 1,
   "pkg/network/usm/usm_http2_monitor_test.go": 1,
   "pkg/network/usm/usm_http_monitor_test.go": 1,
-  "pkg/networkconfigmanagement/remote/cmd_test.go": 1,
   "pkg/privateactionrunner/bundles/script/command_process_test.go": 1,
   "pkg/privateactionrunner/enrollment/k8s_secret_test.go": 2,
   "pkg/privateactionrunner/executor/server_test.go": 1,
