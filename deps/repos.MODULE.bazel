@@ -55,20 +55,6 @@ http_archive(
     ],
 )
 
-http_archive(
-    name = "bzip2",
-    files = {
-        "BUILD.bazel": "//deps/bzip2:overlay.BUILD.bazel",
-    },
-    sha256 = "ab5a03176ee106d3f0fa90e381da478ddae405918153cca248e682cd0c4a2269",
-    strip_prefix = "bzip2-1.0.8",
-    # The canonical source is in https://sourceware.org/pub/bzip2/, but the Bazel
-    # team mirror is more reliable.
-    urls = [
-        "https://mirror.bazel.build/sourceware.org/pub/bzip2/bzip2-1.0.8.tar.gz",
-    ],
-)
-
 register_toolchains(
     "@rules_foreign_cc//toolchains:preinstalled_cmake_toolchain",
     "@rules_foreign_cc//toolchains:preinstalled_make_toolchain",
@@ -125,19 +111,6 @@ http_archive(
     strip_prefix = "util-linux-2.42.4",
     urls = [
         "https://mirrors.edge.kernel.org/pub/linux/utils/util-linux/v2.42/util-linux-2.42.4.tar.gz",
-    ],
-)
-
-http_archive(
-    name = "libseccomp",
-    files = {
-        "BUILD.bazel": "//deps/libseccomp:overlay.BUILD.bazel",
-        "src/configure.h": "//deps/libseccomp:configure.h",
-    },
-    sha256 = "83b6085232d1588c379dc9b9cae47bb37407cf262e6e74993c61ba72d2a784dc",
-    strip_prefix = "libseccomp-2.6.0",
-    urls = [
-        "https://github.com/seccomp/libseccomp/releases/download/v2.6.0/libseccomp-2.6.0.tar.gz",
     ],
 )
 
@@ -213,20 +186,6 @@ http_archive(
     strip_prefix = "yaml-0.2.5",
     urls = [
         "https://pyyaml.org/download/libyaml/yaml-0.2.5.tar.gz",
-    ],
-)
-
-http_archive(
-    name = "attr",
-    files = {
-        "BUILD.bazel": "//deps:attr/attr.BUILD.bazel",
-        "config-linux-x86_64.h": "//deps:attr/config-linux-x86_64.h",
-        "config-linux-arm64.h": "//deps:attr/config-linux-arm64.h",
-    },
-    sha256 = "6c8a2148a7b85043b68492bce43316b0e2e214fc4e628c7ede078e76e216330b",
-    strip_prefix = "attr-2.6.0",
-    urls = [
-        "https://download.savannah.nongnu.org/releases/attr/attr-2.6.0.tar.xz",
     ],
 )
 
@@ -381,11 +340,11 @@ http_archive(
         "//deps/openssl:0002-Strip-the-build-root-from-the-embedded-compiler-flags.patch",
         "//deps/openssl:0003-Resolve-the-default-directories-relative-to-the-install-prefix.patch",
     ],
-    sha256 = "603f5602e2eef00d77fbd429d34dcd5822bb301757a1bc9cdb24c670f1eb859a",
-    strip_prefix = "openssl-3.5.9",
+    sha256 = "809c73022dfbda5dc7c6c6908cb838d59cbbace61c02f4e6b5cbf0b3c456ca03",
+    strip_prefix = "openssl-3.5.10",
     urls = [
-        "https://github.com/openssl/openssl/releases/download/openssl-3.5.9/openssl-3.5.9.tar.gz",
-        "https://www.openssl.org/source/openssl-3.5.9.tar.gz",
+        "https://github.com/openssl/openssl/releases/download/openssl-3.5.10/openssl-3.5.10.tar.gz",
+        "https://www.openssl.org/source/openssl-3.5.10.tar.gz",
     ],
 )
 
@@ -405,18 +364,6 @@ http_archive(
     strip_prefix = "openssl-3.1.2",
     urls = [
         "https://www.openssl.org/source/openssl-3.1.2.tar.gz",
-    ],
-)
-
-http_archive(
-    name = "systemd",
-    files = {
-        "BUILD.bazel": "//deps:systemd/systemd.BUILD.bazel",
-    },
-    sha256 = "acbd86d42ebc2b443722cb469ad215a140f504689c7a9133ecf91b235275a491",
-    strip_prefix = "systemd-253",
-    urls = [
-        "https://github.com/systemd/systemd/archive/refs/tags/v253.tar.gz",
     ],
 )
 
