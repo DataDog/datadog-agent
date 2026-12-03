@@ -26,12 +26,12 @@ func CreateTimeoutContext(ctx context.Context, timeoutSeconds *int32) (context.C
 
 // HandleTimeoutError checks if an error occurred due to context deadline exceeded,
 // logs a warning if so, and returns whether a timeout occurred along with a formatted error message.
-// This is used by both AppBuilderRunner and WorkflowRunner to handle task timeouts consistently.
+// The timeout is the selected execution budget, which may be shorter than the global ceiling.
 func HandleTimeoutError(ctx context.Context, err error, timeoutSeconds *int32, logger log.Logger) (bool, error) {
-	if err != nil && errors.Is(ctx.Err(), context.DeadlineExceeded) {
-		logger.Warn("task execution timed out due to global timeout",
+	if err != nil && timeoutSeconds != nil && *timeoutSeconds > 0 && errors.Is(ctx.Err(), context.DeadlineExceeded) {
+		logger.Warn("task execution timed out",
 			log.Int32("timeout_seconds", *timeoutSeconds))
-		return true, fmt.Errorf("task execution exceeded global timeout of %d seconds", *timeoutSeconds)
+		return true, fmt.Errorf("task execution exceeded timeout of %d seconds", *timeoutSeconds)
 	}
 	return false, nil
 }

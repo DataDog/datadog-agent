@@ -59,7 +59,8 @@ type Config struct {
 	HttpServerReadTimeout      int32
 	HttpServerWriteTimeout     int32
 	HTTPTimeout                time.Duration
-	TaskTimeoutSeconds         *int32
+	MaxTaskTimeoutSeconds      *int32
+	TaskTimeoutSeconds         int32
 	RunnerAccessTokenHeader    string
 	RunnerAccessTokenIdHeader  string
 	Port                       int32

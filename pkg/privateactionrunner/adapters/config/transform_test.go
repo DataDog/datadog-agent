@@ -211,6 +211,43 @@ func TestFromDDConfig(t *testing.T) {
 	}
 }
 
+func TestFromDDConfigActionTimeouts(t *testing.T) {
+	ptrInt32 := func(v int32) *int32 { return &v }
+	for _, tc := range []struct {
+		name           string
+		defaultTimeout *int32
+		ceiling        *int32
+		wantDefault    int32
+		wantCeiling    int32
+		wantError      bool
+	}{
+		{name: "shipped defaults", wantDefault: 60, wantCeiling: 600},
+		{name: "longer ceiling keeps ordinary default", ceiling: ptrInt32(900), wantDefault: 60, wantCeiling: 900},
+		{name: "configured default", defaultTimeout: ptrInt32(120), ceiling: ptrInt32(900), wantDefault: 120, wantCeiling: 900},
+		{name: "zero default rejected", defaultTimeout: ptrInt32(0), wantError: true},
+		{name: "negative default rejected", defaultTimeout: ptrInt32(-1), wantError: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			mockConfig := configmock.New(t)
+			if tc.defaultTimeout != nil {
+				mockConfig.SetInTest(par.TaskTimeoutSeconds, *tc.defaultTimeout)
+			}
+			if tc.ceiling != nil {
+				mockConfig.SetInTest(par.MaxTaskTimeoutSeconds, *tc.ceiling)
+			}
+			cfg, err := FromDDConfig(mockConfig, nil)
+			if tc.wantError {
+				require.ErrorContains(t, err, par.TaskTimeoutSeconds+" must be positive")
+				return
+			}
+			require.NoError(t, err)
+			require.Equal(t, tc.wantDefault, cfg.TaskTimeoutSeconds)
+			require.NotNil(t, cfg.MaxTaskTimeoutSeconds)
+			require.Equal(t, tc.wantCeiling, *cfg.MaxTaskTimeoutSeconds)
+		})
+	}
+}
+
 func TestFromDDConfigWarnsForRCWithoutPARURL(t *testing.T) {
 	t.Setenv("DD_INTERNAL_PAR_USE_DD_URL_FOR_OPMS", "false")
 	cfg := configmock.New(t)
