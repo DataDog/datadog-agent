@@ -22,6 +22,7 @@ platform_transition_filegroup(
     name = "test2json_linux_amd64",
     testonly = True,
     srcs = ["//internal/tools:test2json"],
+    tags = ["manual"],
     target_platform = "//bazel/platforms:linux_x86_64",
     visibility = ["//visibility:private"],
 )
@@ -31,6 +32,7 @@ copy_file(
     testonly = True,
     src = ":test2json_linux_amd64",
     out = "test2json_linux_amd64.bin",
+    tags = ["manual"],
     visibility = ["//visibility:private"],
 )
 
@@ -38,6 +40,7 @@ platform_transition_filegroup(
     name = "test2json_linux_arm64",
     testonly = True,
     srcs = ["//internal/tools:test2json"],
+    tags = ["manual"],
     target_platform = "//bazel/platforms:linux_arm64",
     visibility = ["//visibility:private"],
 )
@@ -47,6 +50,7 @@ copy_file(
     testonly = True,
     src = ":test2json_linux_arm64",
     out = "test2json_linux_arm64.bin",
+    tags = ["manual"],
     visibility = ["//visibility:private"],
 )
 
@@ -54,6 +58,7 @@ platform_transition_filegroup(
     name = "test2json_windows_amd64",
     testonly = True,
     srcs = ["//internal/tools:test2json"],
+    tags = ["manual"],
     target_platform = "//bazel/platforms:windows_x86_64",
     visibility = ["//visibility:private"],
 )
@@ -63,6 +68,7 @@ copy_file(
     testonly = True,
     src = ":test2json_windows_amd64",
     out = "test2json_windows_amd64.exe",
+    tags = ["manual"],
     visibility = ["//visibility:private"],
 )
 
