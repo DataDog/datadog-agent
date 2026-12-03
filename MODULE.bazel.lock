@@ -3137,13 +3137,13 @@
     "@@toolchains_msvc+//:extensions.bzl%toolchain": {
       "https://aka.ms/vs/17/release/channel": {
         "license_url": "https://go.microsoft.com/fwlink/?LinkId=2179911",
-        "manifest_sha256": "f93a7113d9eac782c68b738e4f937947df02ecf3cb30dd10103220e783103bb1",
-        "manifest_url": "https://download.visualstudio.microsoft.com/download/pr/f7f5ecbc-83ca-4cf0-bdb2-aaf70efb6d97/0d58265796664d7b69bd7b00498feea9efe0742a565dec42f3408bc3170588e9/VisualStudio.vsman"
+        "manifest_sha256": "963760b01f621ed4fa40d1cf97aeb042f7bc6e04e3176c13c38abb19d265f789",
+        "manifest_url": "https://download.visualstudio.microsoft.com/download/pr/6bd63d7f-1818-4e03-a552-9feb11496c19/4cc372d79f02e331c999a926b833a49eb74b30357d30f41ba9cffa1dc0369379/VisualStudio.vsman"
       },
       "https://aka.ms/vs/stable/channel": {
         "license_url": "https://go.microsoft.com/fwlink/?LinkId=2327714",
-        "manifest_sha256": "6e8522678632d309a7aab10883140ff42d1116f455c81e09378bd0181980c54b",
-        "manifest_url": "https://download.visualstudio.microsoft.com/download/pr/58aec969-7d60-47ab-a001-285ca0c69097/879bcae9d39b2812075ae8ce0cfb27c6755c6bced1063454425b2add533bea67/VisualStudio.vsman"
+        "manifest_sha256": "417b8d3fee577bdb0e192835692446de51b4626526e4b555162fd9c2fca7dff1",
+        "manifest_url": "https://download.visualstudio.microsoft.com/download/pr/5f474104-723f-4007-bf4c-92e42a23dcc6/6feafaf09375b7a7534a79845739c8af4a61041fa2cf4b2d86b56a764c734b7f/VisualStudio.vsman"
       }
     },
     "@@windows_support+//windows:extensions.bzl%msvc_runtime": {
