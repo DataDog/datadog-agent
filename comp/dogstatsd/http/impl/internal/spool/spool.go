@@ -22,8 +22,11 @@
 // ErrNotOpen. Every transition is a single rename, mkdir or rmdir, so a crash leaves each window
 // and each committed payload in exactly one place. New recovers from that state.
 //
-// All areas must be on one file system, and a single process owns the root. Every operation goes
-// through an os.Root, so symbolic links inside the spool cannot lead outside of it.
+// All areas must be on one file system. The spool must be the only writer of its root, both while
+// a process uses it and between processes. The spool recovers from its own crashes, but it does
+// not defend against other changes to the root, such as replacing an area with a file or a
+// symbolic link. Such changes can lose payloads or make operations fail. Every operation goes
+// through an os.Root, so even then the spool never acts outside of the root.
 //
 // # Concurrency
 //
