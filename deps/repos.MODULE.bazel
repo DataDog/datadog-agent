@@ -320,19 +320,6 @@ http_archive(
 )
 
 http_archive(
-    name = "lua",
-    files = {
-        "BUILD.bazel": "//deps:lua/lua.BUILD.bazel",
-        "license_file": "//deps:lua/license",
-    },
-    sha256 = "1c4b4068d67061f2a2231ad2b5422e77acea1487ea9890f6320af614f4373dce",
-    strip_prefix = "lua-5.5.1",
-    urls = [
-        "https://www.lua.org/ftp/lua-5.5.1.tar.gz",
-    ],
-)
-
-http_archive(
     name = "xmlsec",
     files = {
         "BUILD.bazel": "//deps:xmlsec/xmlsec.BUILD.bazel",
