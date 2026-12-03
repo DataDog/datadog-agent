@@ -8,7 +8,6 @@
 package agentimpl
 
 import (
-	"context"
 	"fmt"
 	"testing"
 	"testing/synctest"
