@@ -95,7 +95,7 @@ func (c *Controller) exempt(ctx context.Context, p *Policy, d *appsv1.Deployment
 		return err
 	}
 	touched[d.UID] = true
-	c.report(p.ID, d, "exempted", fmt.Sprintf("%s covers %v", by, removed))
+	c.reportContainers(p.ID, d, removed, "exempted", fmt.Sprintf("%s covers %v", by, removed))
 	return nil
 }
 

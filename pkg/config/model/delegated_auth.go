@@ -30,6 +30,7 @@ const (
 // pipeline sender, so each prefix's additional_endpoints setting is enrolled for delegated
 // auth. The eventplatform package pins this list against its pipeline registry in a test.
 var DelaEventPlatformEndpointsPrefixes = []string{
+	"admission_controller.hardening.forwarder.",
 	"container_image.",
 	"container_lifecycle.",
 	"config_files_discovery.forwarder.",

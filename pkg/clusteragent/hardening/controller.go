@@ -47,9 +47,10 @@ const (
 )
 
 // Start loads hardening configs from Remote Config and the configs file, and
-// runs the leader controller. It returns the Store the webhook reads. client
-// writes; informerClient, which has no request timeout, feeds the informers.
-func Start(ctx context.Context, configsFile, clusterID string, client, informerClient kubernetes.Interface, isLeader func() bool, rcClient *rcclient.Client) (*Store, error) {
+// runs the leader controller, which sends its status events through
+// reporting. It returns the Store the webhook reads. client writes;
+// informerClient, which has no request timeout, feeds the informers.
+func Start(ctx context.Context, configsFile, clusterID string, client, informerClient kubernetes.Interface, isLeader func() bool, rcClient *rcclient.Client, reporting Reporting) (*Store, error) {
 	if rcClient == nil && configsFile == "" {
 		return nil, errors.New("workload hardening needs remote config or admission_controller.hardening.configs_file")
 	}
@@ -68,6 +69,8 @@ func Start(ctx context.Context, configsFile, clusterID string, client, informerC
 	pods := podFactory.Core().V1().Pods()
 	c := NewController(client, deployments.Lister(), pods.Lister(), store, isLeader)
 	c.self = selfDeployment()
+	c.events = newStatusEvents(reporting)
+	go c.runReadiness(ctx)
 	synced := []cache.InformerSynced{deployments.Informer().HasSynced, pods.Informer().HasSynced}
 	go func() {
 		factory.Start(ctx.Done())
@@ -116,6 +119,8 @@ type Controller struct {
 	status   map[statusKey]string
 	// lastHeartbeat is when every status was last reported again.
 	lastHeartbeat time.Time
+	wasLeader     bool
+	events        *statusEvents
 }
 
 type rejectionKey struct {
@@ -137,6 +142,7 @@ func NewController(client kubernetes.Interface, deployments appslisters.Deployme
 		pacing:      map[string]*pacing{},
 		rejected:    map[rejectionKey]int64{},
 		status:      map[statusKey]string{},
+		events:      newStatusEvents(Reporting{}),
 	}
 }
 
@@ -157,14 +163,21 @@ func (c *Controller) Run(ctx context.Context) {
 
 func (c *Controller) reconcile(ctx context.Context) {
 	if !c.isLeader() {
+		if c.wasLeader {
+			c.resetLeadershipState()
+			c.wasLeader = false
+		}
 		return
 	}
+	c.wasLeader = true
 	now := c.now()
+	policies := c.snapshotPolicies()
 	deployments, err := c.deployments.List(labels.Everything())
 	if err != nil {
 		log.Warnf("hardening: cannot list Deployments: %v", err)
 		return
 	}
+	clear(c.events.progress)
 	slices.SortFunc(deployments, func(a, b *appsv1.Deployment) int { return strings.Compare(key(a), key(b)) })
 	// A Deployment changes at most once per pass: the listed copies are stale after a patch.
 	touched := map[types.UID]bool{}
@@ -173,7 +186,7 @@ func (c *Controller) reconcile(ctx context.Context) {
 			log.Warnf("hardening: %s: will retry: %v", key(d), err)
 		}
 	}
-	for _, p := range c.store.Policies() {
+	for _, p := range policies {
 		if err := c.reconcilePolicy(ctx, p, deployments, touched, now); err != nil {
 			log.Warnf("hardening policy %s: will retry: %v", p.ID, err)
 		}
@@ -181,14 +194,19 @@ func (c *Controller) reconcile(ctx context.Context) {
 			return
 		}
 	}
-	c.heartbeat(now)
+	c.heartbeat(deployments, now)
 }
 
 func (c *Controller) reconcilePolicy(ctx context.Context, p *Policy, deployments []*appsv1.Deployment, touched map[types.UID]bool, now time.Time) error {
 	pc := c.pacingFor(p)
 	if !p.Active() {
 		delete(c.firstSeen, p.ID)
-		return c.unmarkInactive(ctx, p, pc, deployments, touched, now)
+		c.setPaused(p, "")
+		if err := c.unmarkInactive(ctx, p, pc, deployments, touched, now); err != nil {
+			return err
+		}
+		c.events.progress[p.ID] = progress{completedAt: c.now(), refused: errorString(p.refused)}
+		return nil
 	}
 	if _, ok := c.firstSeen[p.ID]; !ok {
 		c.firstSeen[p.ID] = now
@@ -216,9 +234,14 @@ func (c *Controller) reconcilePolicy(ctx context.Context, p *Policy, deployments
 	c.settle(p, pc, deployments)
 	if reason := c.markWait(p, pc, exc, &sum, deployments, candidates, now); reason != "" {
 		log.Debugf("hardening policy %s: not marking: %s", p.ID, reason)
+		c.setProgress(p, exc, deployments, pc)
 		return nil
 	}
-	return c.markBatch(ctx, p, pc, exc, candidates, touched, now)
+	if err := c.markBatch(ctx, p, pc, exc, candidates, touched, now); err != nil {
+		return err
+	}
+	c.setProgress(p, exc, deployments, pc)
+	return nil
 }
 
 // optedOut reports whether a person set the opt-out annotation on d.
