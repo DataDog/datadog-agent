@@ -196,7 +196,9 @@ func (r *RCPolicyProvider) LoadPolicies(macroFilters []rules.MacroFilter, ruleFi
 		}
 		reader := bytes.NewReader(cfg)
 		policy, err := rules.LoadPolicy(pInfo, reader, macroFilters, ruleFilters)
-		policies = append(policies, policy)
+		if policy != nil {
+			policies = append(policies, policy)
+		}
 		return err
 	}
 
