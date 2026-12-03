@@ -1627,37 +1627,28 @@ func TestResetWithFullEventQueue(t *testing.T) {
 		name  string
 		reset func(*workloadmeta, []wmdef.Entity, wmdef.Source)
 	}{
-		{"Reset", (*workloadmeta).Reset},
-		{"ResetProcesses", (*workloadmeta).ResetProcesses},
+		{name: "Reset", reset: (*workloadmeta).Reset},
+		{name: "ResetProcesses", reset: (*workloadmeta).ResetProcesses},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			s := newWorkloadmetaObject(t)
 			synctest.Test(t, func(t *testing.T) {
 				s.eventCh = make(chan []wmdef.CollectorEvent, 1)
-				s.handleEvents([]wmdef.CollectorEvent{{
-					Type: wmdef.EventTypeSet, Source: fooSource,
-					Entity: &wmdef.Process{EntityID: wmdef.EntityID{Kind: wmdef.KindProcess, ID: "123"}},
-				}})
-				s.eventCh <- nil // Fill the queue so the reset blocks in Notify.
+				s.handleEvents([]wmdef.CollectorEvent{{Type: wmdef.EventTypeSet, Source: fooSource, Entity: &wmdef.Process{EntityID: wmdef.EntityID{Kind: wmdef.KindProcess, ID: "123"}}}})
+				s.eventCh <- nil // Fill the queue so the reset blocks in Notify
 
-				done := make(chan struct{})
-				go func() {
-					tc.reset(s, nil, fooSource)
-					close(done)
-				}()
+				go tc.reset(s, nil, fooSource)
 				synctest.Wait()
 
 				// handleEvents needs the write lock to drain the queue.
 				if !s.storeMut.TryLock() {
-					<-s.eventCh // Free the blocked reset before failing the test.
-					<-done
+					<-s.eventCh // Free the blocked reset before failing the test
 					t.Fatal("reset holds the store lock while waiting for the event queue to drain")
 				}
 				s.storeMut.Unlock()
 				s.handleEvents(<-s.eventCh)
 				s.handleEvents(<-s.eventCh)
-				<-done
-				require.Empty(t, s.ListProcesses())
+				assert.Empty(t, s.ListProcesses())
 			})
 		})
 	}
