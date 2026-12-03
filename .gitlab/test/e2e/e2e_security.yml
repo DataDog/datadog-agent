@@ -1,6 +1,6 @@
 ---
-# e2e stage - security owned jobs (csm-threats-agent and agent-cspm)
-# Owned by: csm-threats-agent, agent-cspm, agent-devx
+# e2e stage - security owned jobs (csm-threats-agent, agent-cspm and agent-security)
+# Owned by: csm-threats-agent, agent-cspm, agent-security, agent-devx
 
 .on_sbom_or_e2e_changes:
   - !reference [.on_e2e_main_release_or_rc]
@@ -80,6 +80,16 @@
       compare_to: $COMPARE_TO_BRANCH
     when: on_success
 
+.on_cws_hardening_or_e2e_changes:
+  - !reference [.on_e2e_main_release_or_rc]
+  - changes:
+      paths:
+        - pkg/clusteragent/admission/mutate/hardening/**/*
+        - pkg/clusteragent/hardening/**/*
+        - test/new-e2e/tests/cws/hardening/**/*
+      compare_to: $COMPARE_TO_BRANCH
+    when: on_success
+
 new-e2e-cws:
   extends: .new_e2e_template
   rules:
@@ -112,6 +122,23 @@ new-e2e-cws:
       # is safe on the FIPS pipeline.
       - EXTRA_PARAMS: --run TestVSockForwardingSuite
   allow_failure: true
+  retry: !reference [.retry_only_infra_failure, retry]
+
+# Workload hardening: the Cluster Agent's leader and webhook on a kind cluster.
+new-e2e-cws-hardening:
+  extends: .new_e2e_template
+  rules:
+    - !reference [.on_cws_hardening_or_e2e_changes]
+    - !reference [.manual]
+  needs:
+    - !reference [.needs_new_e2e_template]
+    - qa_dca
+    # The suite runs no node Agent, but the Helm installer looks the image up.
+    - qa_agent_linux
+  variables:
+    TARGETS: ./tests/cws/hardening
+    TEAM: agent-security
+    EXTRA_PARAMS: --run TestWorkloadHardeningKindSuite
   retry: !reference [.retry_only_infra_failure, retry]
 
 new-e2e-sbom:

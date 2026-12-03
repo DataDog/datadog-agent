@@ -40,6 +40,7 @@ TEST_BINARIES = {
     "//test/new-e2e/tests/autoscaling/spot:spot_test": "tests-autoscaling-spot.test",
     "//test/new-e2e/tests/containers:containers_test": "tests-containers.test",
     "//test/new-e2e/tests/cspm:cspm_test": "tests-cspm.test",
+    "//test/new-e2e/tests/cws/hardening:hardening_test": "tests-cws-hardening.test",
     "//test/new-e2e/tests/cws:cws_test": "tests-cws.test",
     "//test/new-e2e/tests/data-security:data-security_test": "tests-data-security.test",
     "//test/new-e2e/tests/ddi:ddi_test": "tests-ddi.test",
