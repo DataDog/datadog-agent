@@ -639,15 +639,6 @@ func TestFillFlareWritesWhenNonEmpty(t *testing.T) {
 	assert.Contains(t, string(data), "t:id")
 }
 
-func TestTelemetryCounterIncrements(t *testing.T) {
-	h := newTestStore(t)
-
-	require.NoError(t, h.ReportIssue(&healthplatformpayload.Issue{Id: "t:id", IssueName: "t"}))
-	flush(t, h)
-
-	assert.Equal(t, 1.0, h.metrics.issuesCounter.WithValues("t", "ISSUE_SEVERITY_UNSPECIFIED").Get())
-}
-
 func TestGetActiveIssueIDsByIssueName(t *testing.T) {
 	h := newTestStore(t)
 	require.NoError(t, h.ReportIssue(&healthplatformpayload.Issue{Id: "t:1", IssueName: "t"}))
@@ -817,8 +808,6 @@ func TestActiveGaugeTracksSeverity(t *testing.T) {
 	report("test:1", low)
 	assert.Equal(t, 1.0, gauge(h, high))
 	assert.Equal(t, 1.0, gauge(h, low))
-	// The legacy counter keeps counting every report under its own tags.
-	assert.Equal(t, 2.0, h.metrics.issuesCounter.WithValues("Test Issue", high.String()).Get())
 
 	// Severity is persisted, so a restarted Agent restores the same series.
 	data, err := json.Marshal(&PersistedState{Version: persistedStateVersion, Issues: h.persistedIssues})

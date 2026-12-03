@@ -55,20 +55,6 @@ http_archive(
     ],
 )
 
-http_archive(
-    name = "bzip2",
-    files = {
-        "BUILD.bazel": "//deps/bzip2:overlay.BUILD.bazel",
-    },
-    sha256 = "ab5a03176ee106d3f0fa90e381da478ddae405918153cca248e682cd0c4a2269",
-    strip_prefix = "bzip2-1.0.8",
-    # The canonical source is in https://sourceware.org/pub/bzip2/, but the Bazel
-    # team mirror is more reliable.
-    urls = [
-        "https://mirror.bazel.build/sourceware.org/pub/bzip2/bzip2-1.0.8.tar.gz",
-    ],
-)
-
 register_toolchains(
     "@rules_foreign_cc//toolchains:preinstalled_cmake_toolchain",
     "@rules_foreign_cc//toolchains:preinstalled_make_toolchain",
