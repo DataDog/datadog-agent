@@ -129,7 +129,6 @@ type healthPlatformImpl struct {
 }
 
 type telemetryMetrics struct {
-	issuesCounter     telemetry.Counter
 	activeIssues      telemetry.Gauge
 	issuesResolved    telemetry.Counter
 	droppedOperations telemetry.Counter
@@ -390,12 +389,6 @@ func newHealthPlatform(
 		persisterDone:   make(chan struct{}),
 
 		metrics: telemetryMetrics{
-			issuesCounter: tel.NewCounter(
-				"health_platform",
-				"issues_detected",
-				[]string{"issue_type", "severity"},
-				"Number of health issues detected",
-			),
 			activeIssues: tel.NewGauge(
 				"health_platform", "active_issues", []string{"issue_type", "severity"}, "Number of active health issue instances"),
 			issuesResolved: tel.NewCounter(
@@ -584,8 +577,8 @@ func (h *healthPlatformImpl) notifyResolved(resolved *healthplatform.Issue) {
 
 // ReportIssue records a new or ongoing issue keyed by issue.Id. The caller is
 // responsible for building the complete proto Issue (template lookup, field
-// population), including issue.IssueType. issue.IssueName is used as the
-// issue-type key for telemetry and persistence.
+// population), including issue.IssueType, which tags its telemetry.
+// issue.IssueName is the issue-type key for persistence.
 //
 // It only validates and queues the issue: the worker enriches and stores it
 // shortly after. An error means either the issue is invalid (nil, empty ID, or
@@ -928,7 +921,8 @@ func (h *healthPlatformImpl) enrichWithClusterIdentity(issue *healthplatform.Iss
 }
 
 // storeIssue stores an issue keyed by issue.Id (the unique instance key set by ReportIssue).
-// issueType is the template identifier, used for telemetry tagging and persistence.
+// issueType is the template identifier (issue.IssueName), used for persistence; telemetry is
+// tagged with issue.IssueType.
 // It takes ownership of issue. Runs on the worker.
 func (h *healthPlatformImpl) storeIssue(issueType string, issue *healthplatform.Issue) {
 	h.issuesMux.Lock()
@@ -936,7 +930,6 @@ func (h *healthPlatformImpl) storeIssue(issueType string, issue *healthplatform.
 	issueID := issue.Id
 	now := time.Now().Format(time.RFC3339)
 	issue.DetectedAt = now
-	h.metrics.issuesCounter.Add(1, issueType, issue.Severity.String())
 
 	h.issuesByName[issueType] = appendUnique(h.issuesByName[issueType], issueID)
 

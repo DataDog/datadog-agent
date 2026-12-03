@@ -45,18 +45,35 @@ agent_binary_for_package(
 )
 
 pkg_files(
-    name = "license_files",
-    srcs = [
-        ":archive_license_3rdparty",
-    ] + select({
-        condition: ["@{}//:license_files".format(repo)]
-        for condition, repo in _ARCHIVE_BY_CONDITION.items()
-    }),
-    prefix = "LICENSES",
+    name = "archive_license_3rdparty_file",
+    srcs = [":archive_license_3rdparty"],
     renames = {
         ":archive_license_3rdparty": "LICENSE-agent-data-plane-3rdparty.csv",
     },
     strip_prefix = strip_prefix.files_only(),
+)
+
+# The archive ships its own THIRD-PARTY-* license texts (the licenses
+# of the agent-data-plane dependencies). Namespace them under
+# LICENSES/agent-data-plane/ so they don't collide with the agent-wide
+# THIRD-PARTY-* texts.
+pkg_files(
+    name = "archive_licenses",
+    srcs = select({
+        condition: ["@{}//:license_files".format(repo)]
+        for condition, repo in _ARCHIVE_BY_CONDITION.items()
+    }),
+    prefix = "agent-data-plane",
+    strip_prefix = strip_prefix.files_only(),
+)
+
+pkg_filegroup(
+    name = "license_files",
+    srcs = [
+        ":archive_license_3rdparty_file",
+        ":archive_licenses",
+    ],
+    prefix = "LICENSES",
 )
 
 pkg_filegroup(

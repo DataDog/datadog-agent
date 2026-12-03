@@ -281,3 +281,27 @@ func TestNewDirectoryRemovesInvalidProfileFiles(t *testing.T) {
 	require.True(t, ok)
 	assert.Equal(t, valid.profile.Metadata.Name, loaded.Metadata.Name)
 }
+
+func TestDirectoryPersistWithoutImageTags(t *testing.T) {
+	d, err := NewDirectory(t.TempDir(), 10)
+	require.NoError(t, err)
+
+	request := config.StorageRequest{
+		Type:   config.LocalStorage,
+		Format: config.Protobuf,
+	}
+
+	p := profile.New()
+	p.Metadata.Name = "no-image-tags"
+	p.Metadata.ContainerID = "0123456789abcdef"
+	require.Nil(t, p.GetWorkloadSelector())
+
+	b, err := p.Encode(request.Format)
+	require.NoError(t, err)
+	require.NotPanics(t, func() { err = d.Persist(request, p, b) })
+	require.ErrorIs(t, err, ErrUnresolvedWorkloadSelector)
+
+	_, err = os.Stat(filepath.Join(d.directoryPath, "no-image-tags."+request.Format.String()))
+	assert.ErrorIs(t, err, os.ErrNotExist)
+	assert.Zero(t, d.profiles.Len())
+}

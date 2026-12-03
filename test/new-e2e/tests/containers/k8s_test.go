@@ -560,15 +560,6 @@ func (suite *k8sSuite) testClusterAgentCLI() {
 	})
 
 	suite.Run("cluster-agent autoscaler-list --localstore", func() {
-		// First verify the command exists and autoscaling is enabled
-		checkStdout, checkStderr, checkErr := suite.Env().KubernetesCluster.KubernetesClient.PodExec(
-			"datadog",
-			leaderDcaPodName,
-			"cluster-agent",
-			[]string{"sh", "-c", "datadog-cluster-agent autoscaler-list --localstore 2>&1 || echo 'Exit code:' $?"},
-		)
-		suite.T().Logf("Initial check - stdout: %s, stderr: %s, err: %v", checkStdout, checkStderr, checkErr)
-
 		// Wait for some workload metrics to be collected in the local store
 		suite.EventuallyWithTf(func(c *assert.CollectT) {
 			// Execute the CLI command to list workload metrics from local store
@@ -970,6 +961,24 @@ func (suite *k8sSuite) TestArgoRollout() {
 				`^kube_container_name:nginx$`,
 				`^kube_deployment:nginx-rollout$`,
 				`^kube_argo_rollout:nginx-rollout$`,
+				`^kube_namespace:workload-argo-rollout-nginx$`,
+			},
+			AcceptUnexpectedTags: true,
+		},
+	})
+
+	// rollouts-pod-template-hash is mapped to rollout_hash in labels-as-tags
+	suite.testMetric(&testMetricArgs{
+		Filter: testMetricFilterArgs{
+			Name: "kubernetes_state.pod.ready",
+			Tags: []string{
+				`^kube_namespace:workload-argo-rollout-nginx$`,
+			},
+		},
+		Expect: testMetricExpectArgs{
+			Tags: &[]string{
+				`^kube_argo_rollout:nginx-rollout$`,
+				`^rollout_hash:[[:alnum:]]+$`,
 				`^kube_namespace:workload-argo-rollout-nginx$`,
 			},
 			AcceptUnexpectedTags: true,

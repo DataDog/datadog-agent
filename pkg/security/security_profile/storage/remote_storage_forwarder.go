@@ -42,6 +42,9 @@ func (storage *ActivityDumpRemoteStorageForwarder) GetStorageType() config.Stora
 // Persist saves the provided buffer to the persistent storage
 func (storage *ActivityDumpRemoteStorageForwarder) Persist(request config.StorageRequest, p *profile.Profile, raw *bytes.Buffer) error {
 	selector := p.GetWorkloadSelector()
+	if selector == nil {
+		return ErrUnresolvedWorkloadSelector
+	}
 	tags := strings.Join(p.GetDumpTags(), ",")
 
 	p.Lock()
