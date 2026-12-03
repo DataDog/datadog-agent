@@ -59,8 +59,7 @@ ALL_TAGS = set([
     "podman",
     "python",
     "requirefips",  # used for Linux FIPS mode to avoid having to set GOFIPS
-    "rc_x509",  # includes the native Remote Config x509 client
-    "rcx509_nonfips",  # links libdd-rc's x509 client without the AWS-LC FIPS library
+    "rcx509_nonfips",  # links libdd-rc v0.1.0's x509 client without the AWS-LC FIPS library; drop with the next libdd-rc pin
     "seclmax",  # used for security agent/system-probe to compile the full feature set of secl
     "serverless",
     "sharedlibrarycheck",
@@ -119,7 +118,6 @@ AGENT_TAGS = set([
     "otlp",
     "podman",
     "python",
-    "rc_x509",
     "rcx509_nonfips",
     "sharedlibrarycheck",
     "systemd",
@@ -157,10 +155,6 @@ AGENT_HEROKU_TAGS = AGENT_TAGS.difference(
 )
 
 FIPS_TAGS = set(["goexperiment.systemcrypto", "requirefips"])
-
-# Tags always removed from FIPS builds: the Remote Config x509 client does not
-# support the FIPS flavor yet.
-FIPS_EXCLUDED_TAGS = set(["rc_x509", "rcx509_nonfips"])
 
 # CLUSTER_AGENT_TAGS lists the tags needed when building the cluster-agent
 CLUSTER_AGENT_TAGS = set([
@@ -314,10 +308,8 @@ DARWIN_EXCLUDED_TAGS = set(["docker", "containerd", "cri"])
 # Unit test build tags
 UNIT_TEST_TAGS = set(["test"])
 
-# List of tags to always remove when running unit tests. rc_x509 links a native
-# library that test builds don't provide; the component is tested with an
-# injected client factory instead.
-UNIT_TEST_EXCLUDED_TAGS = set(["datadog.no_waf", "pcap", "rc_x509", "rcx509_nonfips"])
+# List of tags to always remove when running unit tests
+UNIT_TEST_EXCLUDED_TAGS = set(["datadog.no_waf", "pcap"])
 
 # Tags that only change source selection in external dependencies. They are
 # useful for shipped binaries, but ordinary unit tests should not create a

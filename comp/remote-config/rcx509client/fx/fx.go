@@ -3,9 +3,15 @@
 // This product includes software developed at Datadog (https://www.datadoghq.com/).
 // Copyright 2026-present Datadog, Inc.
 
-//go:build rc_x509 && (linux || darwin || windows)
+//go:build cgo && !goexperiment.systemcrypto && !goexperiment.boringcrypto && !requirefips && ((linux && (amd64 || arm64)) || (darwin && (amd64 || arm64)) || (windows && amd64))
 
 // Package fx provides the Fx module for the Remote Config x509 client.
+//
+// The module links libdd-rc's native client, so it is only built with cgo, for
+// the platforms libdd-rc supports, and outside FIPS builds (mirroring
+// pkg/fips). Like rtloader's headers, libdd_rc.h reaches cgo through
+// get_build_flags in tasks/libs/common/utils.py; editors type-checking this
+// package need it on CGO_CFLAGS, e.g. after `dda inv agent.build`.
 package fx
 
 import (

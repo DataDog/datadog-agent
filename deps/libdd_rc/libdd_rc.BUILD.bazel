@@ -6,6 +6,7 @@ load("@rules_cc//cc:cc_library.bzl", "cc_library")
 load("@rules_go//go:def.bzl", "go_library")
 load("@rules_go//proto:def.bzl", "go_proto_library")
 load("@rules_license//rules:license.bzl", "license")
+load("@rules_pkg//pkg:install.bzl", "pkg_install")
 load("@rules_pkg//pkg:mappings.bzl", "pkg_files")
 load("@rules_rust//rust:defs.bzl", "rust_static_library")
 
@@ -152,6 +153,14 @@ pkg_files(
     srcs = ["include/libdd_rc.h"],
     prefix = "include",
     strip_prefix = "include",
+)
+
+# Only the header, for tasks that type-check the Go client with cgo but don't
+# link it (`dda inv linter.go`).
+pkg_install(
+    name = "install_rc_x509_ffi_header",
+    srcs = [":rc_x509_ffi_header_file"],
+    visibility = ["//visibility:public"],
 )
 
 rc_x509_ffi_pkg_install(

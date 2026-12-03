@@ -64,9 +64,9 @@ RC_X509_INSTALL_PLATFORMS = {
     ("darwin", "x86_64"): "macos_x86_64",
     ("win32", "x86_64"): "windows_x86_64",
 }
-# The rc-x509 component is only built for these target platforms; elsewhere
-# its no-op module is used and no native inputs are needed.
-RC_X509_TARGET_PLATFORMS = {"linux", "darwin", "win32"}
+# The flavors whose Agent includes the rc-x509 module: IoT doesn't import it,
+# and FIPS builds exclude it.
+RC_X509_FLAVORS = {AgentFlavor.base, AgentFlavor.heroku}
 
 
 def rc_x509_install_target(target_platform, arch):
@@ -79,8 +79,7 @@ def rc_x509_install_target(target_platform, arch):
     platform = RC_X509_INSTALL_PLATFORMS.get((target_platform, arch.bazel_cpu))
     if platform is None:
         raise Exit(
-            f"the rc-x509 client isn't available for {target_platform}/{arch.name}; "
-            "build with --build-exclude=rc_x509",
+            f"the rc-x509 client isn't available for {target_platform}/{arch.name}",
             code=1,
         )
     if target_platform == sys.platform and not arch.is_cross_compiling():
@@ -88,9 +87,16 @@ def rc_x509_install_target(target_platform, arch):
     return f"{RC_X509_INSTALL_TARGET}_{platform}"
 
 
-def needs_rc_x509_build_files(build_tags, target_platform, enable_bazel):
-    """Whether a non-Bazel Agent build must install the rc-x509 native link inputs."""
-    return "rc_x509" in build_tags and target_platform in RC_X509_TARGET_PLATFORMS and not enable_bazel
+def needs_rc_x509_build_files(flavor, target_platform, arch, enable_bazel):
+    """Whether a non-Bazel Agent build must install the rc-x509 native link inputs.
+
+    Elsewhere the module's no-op variant is built, which links nothing.
+    """
+    return (
+        flavor in RC_X509_FLAVORS
+        and (target_platform, arch.bazel_cpu) in RC_X509_INSTALL_PLATFORMS
+        and not enable_bazel
+    )
 
 
 def install_rc_x509_build_files(embedded_path, target_platform, arch):
@@ -171,12 +177,13 @@ def build(
     if not glibc:
         build_tags = list(set(build_tags).difference({"nvml"}))
 
-    include_rc_x509 = needs_rc_x509_build_files(build_tags, target_platform, enable_bazel)
+    target_arch = Arch.from_str(os.getenv("GOARCH") or "local")
+    include_rc_x509 = needs_rc_x509_build_files(flavor, target_platform, target_arch, enable_bazel)
     if include_rc_x509:
         if embedded_path is None:
             embedded_path = get_embedded_path()
         with gitlab_section("Install rc-x509 native build inputs", collapsed=True):
-            install_rc_x509_build_files(embedded_path, target_platform, Arch.from_str(os.getenv("GOARCH") or "local"))
+            install_rc_x509_build_files(embedded_path, target_platform, target_arch)
 
     if enable_bazel:
         if exclude_rtloader:

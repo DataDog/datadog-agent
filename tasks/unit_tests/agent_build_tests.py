@@ -9,6 +9,7 @@ from tasks.agent import (
     needs_rc_x509_build_files,
     rc_x509_install_target,
 )
+from tasks.flavor import AgentFlavor
 from tasks.libs.types.arch import ARCH_AMD64, ARCH_ARM64
 
 
@@ -42,7 +43,7 @@ class TestRCX509BuildInputs(unittest.TestCase):
             ("linux", SimpleNamespace(name="armv7", bazel_cpu="armv7")),
         ):
             with self.subTest(target_platform=target_platform, arch=arch.name):
-                with self.assertRaisesRegex(Exit, "--build-exclude=rc_x509"):
+                with self.assertRaisesRegex(Exit, "isn't available"):
                     rc_x509_install_target(target_platform, arch)
 
     @patch("tasks.agent.bazel")
@@ -62,21 +63,32 @@ class TestRCX509BuildInputs(unittest.TestCase):
             install_rc_x509_build_files("/opt/datadog-agent/embedded", "win32", ARCH_ARM64)
         bazel.assert_not_called()
 
-    def test_needs_build_files_when_rc_x509_tag_is_set(self, _local):
-        for target_platform in ("linux", "darwin", "win32"):
-            with self.subTest(target_platform=target_platform):
-                self.assertTrue(needs_rc_x509_build_files({"rc_x509", "zlib"}, target_platform, enable_bazel=False))
+    def test_needs_build_files_for_the_agent_flavors_on_supported_targets(self, _local):
+        for flavor in (AgentFlavor.base, AgentFlavor.heroku):
+            for target_platform, arch in (
+                ("linux", ARCH_AMD64),
+                ("linux", ARCH_ARM64),
+                ("darwin", ARCH_AMD64),
+                ("darwin", ARCH_ARM64),
+                ("win32", ARCH_AMD64),
+            ):
+                with self.subTest(flavor=flavor.name, target_platform=target_platform, arch=arch.name):
+                    self.assertTrue(needs_rc_x509_build_files(flavor, target_platform, arch, enable_bazel=False))
 
-    def test_skips_build_files_without_rc_x509_tag(self, _local):
-        # e.g. --build-exclude=rc_x509, or the IoT flavor's tag set
-        self.assertFalse(needs_rc_x509_build_files({"zlib"}, "linux", enable_bazel=False))
+    def test_skips_build_files_for_flavors_without_the_module(self, _local):
+        # IoT doesn't import the module, and FIPS builds get its no-op variant.
+        for flavor in (AgentFlavor.iot, AgentFlavor.fips):
+            with self.subTest(flavor=flavor.name):
+                self.assertFalse(needs_rc_x509_build_files(flavor, "linux", ARCH_AMD64, enable_bazel=False))
 
-    def test_skips_build_files_on_platforms_without_the_component(self, _local):
-        # The component's no-op module is used there, so nothing is linked.
-        self.assertFalse(needs_rc_x509_build_files({"rc_x509"}, "aix", enable_bazel=False))
+    def test_skips_build_files_on_unsupported_targets(self, _local):
+        # The module's no-op variant is built there, so nothing is linked.
+        for target_platform, arch in (("aix", ARCH_AMD64), ("win32", ARCH_ARM64)):
+            with self.subTest(target_platform=target_platform, arch=arch.name):
+                self.assertFalse(needs_rc_x509_build_files(AgentFlavor.base, target_platform, arch, enable_bazel=False))
 
     def test_skips_build_files_for_bazel_builds(self, _local):
-        self.assertFalse(needs_rc_x509_build_files({"rc_x509"}, "linux", enable_bazel=True))
+        self.assertFalse(needs_rc_x509_build_files(AgentFlavor.base, "linux", ARCH_AMD64, enable_bazel=True))
 
 
 if __name__ == "__main__":

@@ -46,7 +46,6 @@ AGENT_TAGS = _data.AGENT_TAGS
 AGENT_RECORDER_TAGS = _data.AGENT_RECORDER_TAGS
 AGENT_HEROKU_TAGS = _data.AGENT_HEROKU_TAGS
 FIPS_TAGS = _data.FIPS_TAGS
-FIPS_EXCLUDED_TAGS = _data.FIPS_EXCLUDED_TAGS
 CLUSTER_AGENT_TAGS = _data.CLUSTER_AGENT_TAGS
 CLUSTER_AGENT_CLOUDFOUNDRY_TAGS = _data.CLUSTER_AGENT_CLOUDFOUNDRY_TAGS
 DOGSTATSD_TAGS = _data.DOGSTATSD_TAGS
@@ -165,13 +164,6 @@ build_tags = {
         "lint": AGENT_RECORDER_TAGS.union(UNIT_TEST_TAGS).difference(UNIT_TEST_EXCLUDED_TAGS),
         "unit-tests": AGENT_RECORDER_TAGS.union(UNIT_TEST_TAGS).difference(UNIT_TEST_EXCLUDED_TAGS),
     },
-}
-
-
-# Every FIPS build drops FIPS_EXCLUDED_TAGS, so adding one of them to a tag set
-# can never enable it in the FIPS flavor.
-build_tags[AgentFlavor.fips] = {
-    build: tags.difference(FIPS_EXCLUDED_TAGS) for build, tags in build_tags[AgentFlavor.fips].items()
 }
 
 

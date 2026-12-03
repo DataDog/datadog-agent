@@ -3,7 +3,7 @@
 // This product includes software developed at Datadog (https://www.datadoghq.com/).
 // Copyright 2026-present Datadog, Inc.
 
-//go:build rc_x509 && (linux || darwin || windows)
+//go:build cgo && !goexperiment.systemcrypto && !goexperiment.boringcrypto && !requirefips && ((linux && (amd64 || arm64)) || (darwin && (amd64 || arm64)) || (windows && amd64))
 
 package fx
 
