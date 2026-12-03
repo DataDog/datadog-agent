@@ -4,7 +4,7 @@ import unittest
 from unittest.mock import MagicMock, patch
 
 from tasks.flavor import FipsBackend
-from tasks.libs.common.go import _with_pdb_extldflag, go_build
+from tasks.libs.common.go import _with_msgo_embedded_lib_rpath, _with_pdb_extldflag, go_build
 from tasks.libs.common.utils import join_command
 
 
@@ -71,6 +71,7 @@ class TestGoBuild(unittest.TestCase):
 
     @patch.dict("os.environ", {"GOOS": "linux"})
     def test_msgo_linux(self):
+        os.environ.pop("INSTALL_DIR", None)  # restored by patch.dict
         go_build(self.ctx_mock, "main.go", env={"CGO_ENABLED": "0"}, fips_backend=FipsBackend.msgo)
 
         self.bazel_mock.assert_called_once_with(
@@ -80,6 +81,7 @@ class TestGoBuild(unittest.TestCase):
             "-C",
             os.getcwd(),
             "build",
+            "-ldflags=-r /opt/datadog-agent/embedded/lib",
             "-trimpath",
             "main.go",
             capture_stderr=False,
@@ -211,3 +213,25 @@ class TestWithPDBExtldflag(unittest.TestCase):
         # depend on the linker's CWD.
         out = _with_pdb_extldflag("", "bin/agent/agent.exe")
         self.assertIn(os.path.abspath("bin/agent/agent.exe.pdb"), out)
+
+
+class TestWithMsgoEmbeddedLibRpath(unittest.TestCase):
+    """Go's linker honors only the last `-r`, so the helper merges them into one."""
+
+    def test_no_existing_ldflags(self):
+        self.assertEqual(_with_msgo_embedded_lib_rpath("", "/opt/datadog-agent"), "-r /opt/datadog-agent/embedded/lib")
+
+    def test_oci_install_dir(self):
+        out = _with_msgo_embedded_lib_rpath("-X main.foo=bar", "/opt/datadog-packages/datadog-agent/7.99.0-1")
+        self.assertEqual(
+            out,
+            "-X main.foo=bar -r /opt/datadog-packages/datadog-agent/7.99.0-1/embedded/lib"
+            ":/opt/datadog-packages/datadog-agent/stable/embedded/lib",
+        )
+
+    def test_merges_existing_rpath(self):
+        ld = "-X main.foo=bar -r /opt/datadog-agent/embedded/lib:/rtloader/lib '-extldflags=-Wl,-z,lazy ' "
+        out = _with_msgo_embedded_lib_rpath(ld, "/opt/datadog-agent")
+        self.assertEqual(out.count("-r "), 1)
+        self.assertTrue(out.endswith(" -r /opt/datadog-agent/embedded/lib:/rtloader/lib"))
+        self.assertIn("'-extldflags=-Wl,-z,lazy '", out)

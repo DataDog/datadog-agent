@@ -3,6 +3,7 @@ from __future__ import annotations
 import os
 import os.path
 import platform
+import re
 import shutil
 import subprocess
 import sys
@@ -17,7 +18,7 @@ from tasks.flavor import FipsBackend
 from tasks.libs.build.bazel import bazel
 from tasks.libs.common.color import color_message
 from tasks.libs.common.retry import run_command_with_retry
-from tasks.libs.common.utils import join_command, timed
+from tasks.libs.common.utils import join_command, msgo_embedded_lib_rpath, timed
 from tasks.schema.generate import schema_codegen
 
 
@@ -74,6 +75,29 @@ def download_go_dependencies(
             futures = [executor.submit(process_module, path) for path in paths]
             for future in as_completed(futures):
                 future.result()  # Raises if module failed
+
+
+# Where omnibus and Bazel (//:install_dir) install the Agent by default
+DEFAULT_INSTALL_DIR = "/opt/datadog-agent"
+
+
+def _with_msgo_embedded_lib_rpath(ldflags: str, install_dir: str) -> str:
+    """
+    Add the Agent's embedded lib directories to the ``-r`` of a Linux msgo binary, which dlopens OpenSSL from there.
+
+    Go's linker honors only the last ``-r``, and `get_build_flags` can already add one (rtloader), so merge every ``-r``
+    into a single one, keeping the existing directories first.
+    """
+    rpath = []
+
+    def collect(match: re.Match) -> str:
+        rpath.extend(match.group(1).split(":"))
+        return ""
+
+    ldflags = re.sub(r"(?:^|\s)-r\s+(\S+)", collect, ldflags).strip()
+    rpath.extend(msgo_embedded_lib_rpath(install_dir).split(":"))
+    merged = ":".join(dict.fromkeys(path for path in rpath if path))
+    return f"{ldflags} -r {merged}" if ldflags else f"-r {merged}"
 
 
 def _with_pdb_extldflag(ldflags: str, bin_path: str) -> str:
@@ -157,6 +181,13 @@ def go_build(
             ldflags = _with_pdb_extldflag(ldflags or "", str(bin_path))
             if sys.platform == "win32":
                 env = _with_hermetic_mingw_path(ctx, env, fips_backend)
+
+    if fips_backend == FipsBackend.msgo and target_os == "linux":
+        # Microsoft Go's OpenSSL backend dlopens libcrypto: point every binary to the Agent's embedded one, as Bazel's
+        # dd_agent_go_binary does with EMBEDDED_LIB_DIRS. Like Bazel's //:install_dir, the install directory is one
+        # value for the whole build, which omnibus sets in INSTALL_DIR.
+        install_dir = env.get("INSTALL_DIR") or os.getenv("INSTALL_DIR") or DEFAULT_INSTALL_DIR
+        ldflags = _with_msgo_embedded_lib_rpath(ldflags or "", install_dir)
 
     args = ["build"]
     if coverage:

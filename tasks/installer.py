@@ -15,7 +15,7 @@ from tasks.build_tags import (
 from tasks.flavor import FipsBackend
 from tasks.libs.build.bazel import build_binary_with_bazel
 from tasks.libs.common.go import go_build
-from tasks.libs.common.utils import REPO_PATH, bin_name, get_build_flags, msgo_embedded_lib_rpath
+from tasks.libs.common.utils import REPO_PATH, bin_name, get_build_flags
 from tasks.windows_resources import build_messagetable, build_rc, versioninfo_vars
 
 DIR_BIN = path.join(".", "bin", "installer")
@@ -87,8 +87,6 @@ def build(
 
     if no_cgo:
         env["CGO_ENABLED"] = "0"
-        if fips_backend == FipsBackend.msgo and install_path:
-            ldflags += f" -r {msgo_embedded_lib_rpath(install_path)}"
     else:
         env["CGO_ENABLED"] = "1"
 
