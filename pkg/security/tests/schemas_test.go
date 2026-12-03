@@ -45,6 +45,12 @@ func TestGitAncestorOnMain(t *testing.T) {
 			want:     "1111111111111111111111111111111111111111",
 		},
 		{
+			name:     "trims surrounding whitespace from env",
+			env:      "  1111111111111111111111111111111111111111  ",
+			compiled: "2222222222222222222222222222222222222222",
+			want:     "1111111111111111111111111111111111111111",
+		},
+		{
 			name:     "empty env falls back to compiled variable",
 			env:      "",
 			compiled: "2222222222222222222222222222222222222222",
