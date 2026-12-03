@@ -560,15 +560,6 @@ func (suite *k8sSuite) testClusterAgentCLI() {
 	})
 
 	suite.Run("cluster-agent autoscaler-list --localstore", func() {
-		// First verify the command exists and autoscaling is enabled
-		checkStdout, checkStderr, checkErr := suite.Env().KubernetesCluster.KubernetesClient.PodExec(
-			"datadog",
-			leaderDcaPodName,
-			"cluster-agent",
-			[]string{"sh", "-c", "datadog-cluster-agent autoscaler-list --localstore 2>&1 || echo 'Exit code:' $?"},
-		)
-		suite.T().Logf("Initial check - stdout: %s, stderr: %s, err: %v", checkStdout, checkStderr, checkErr)
-
 		// Wait for some workload metrics to be collected in the local store
 		suite.EventuallyWithTf(func(c *assert.CollectT) {
 			// Execute the CLI command to list workload metrics from local store

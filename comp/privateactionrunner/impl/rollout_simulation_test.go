@@ -173,6 +173,7 @@ func (c *rolloutCluster) newReplica(apiKey string, selfEnroll, isLeader bool, ex
 		"cluster_name":                      "test-cluster",
 		"private_action_runner.enabled":     true,
 		"private_action_runner.self_enroll": selfEnroll,
+		"private_action_runner.task_timeout_seconds":    coreconfig.NewMock(c.t).GetInt32("private_action_runner.task_timeout_seconds"),
 		"private_action_runner.api_key_only_enrollment": true,
 		"private_action_runner.identity_secret_name":    rolloutSecretName,
 	}
