@@ -29,7 +29,7 @@ replace (
 	// To update the Datadog/opentelemetry-ebpf-profiler dependency on latest commit on datadog branch, change the following line to:
 	// replace go.opentelemetry.io/ebpf-profiler => github.com/DataDog/opentelemetry-ebpf-profiler datadog
 	// and run `GOPROXY="" go mod tidy` then `dda inv tidy`
-	go.opentelemetry.io/ebpf-profiler => github.com/brycekahle/opentelemetry-ebpf-profiler v0.0.202646-0.20261203202227-7556e44fd001
+	go.opentelemetry.io/ebpf-profiler => github.com/brycekahle/opentelemetry-ebpf-profiler v0.0.202646-0.20261203232941-891e5bdd23c9
 )
 
 require (
