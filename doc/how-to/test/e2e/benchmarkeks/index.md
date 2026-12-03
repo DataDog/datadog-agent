@@ -32,14 +32,14 @@ The benchmark keeps an EKS cluster for about two and a half hours, so it only ru
 | Pull request changing | Benchmark | Pull request comment |
 |---|---|---|
 | The benchmark itself: its test, scenario, workload, CI jobs or baseline lookup | Runs automatically | Shows that it runs, then its results |
-| The code it measures: the container checks, KSM, workloadmeta, the tagger, Autodiscovery, cluster checks and the container, Kubernetes and Prometheus utilities | Manual | A button to run it, then that it runs and its results |
+| The code it measures: the container checks, KSM, workloadmeta, the tagger, Autodiscovery, cluster checks and the container, Kubernetes and Prometheus utilities | Manual | A link to run it, then that it runs and its results |
 | Anything else | Manual | None, unless the benchmark is run |
 
-The paths of the first two rows are in <<<repo(".gitlab/test/e2e/e2e_containers_benchmarkeks.yml", "the CI jobs", match="^\\.benchmarkeks_test_changes:")>>>. The benchmark only runs automatically, and the button is only posted, in push pipelines, not in the pipelines started from the GitLab UI or API, which would run the benchmark again, or replace its results with the button, for a commit whose push pipeline ran it. The benchmark runs automatically even before the pull request is opened, as the first push of a branch usually comes before its pull request: the comment then appears with the results, if the pull request exists by then.
+The paths of the first two rows are in <<<repo(".gitlab/test/e2e/e2e_containers_benchmarkeks.yml", "the CI jobs", match="^\\.benchmarkeks_test_changes:")>>>. The benchmark only runs automatically, and the link to run it is only posted, in push pipelines, not in the pipelines started from the GitLab UI or API, which would run the benchmark again, or replace its results with the link to run it, for a commit whose push pipeline ran it. The benchmark runs automatically even before the pull request is opened, as the first push of a branch usually comes before its pull request: the comment then appears with the results, if the pull request exists by then.
 
 The pull requests changing the code the benchmark measures also get the label `performance/benchmarkeks`, from <<<repo(".github/labeler.yml", "the same paths", match="^performance/benchmarkeks:")>>>, to find them.
 
-To run it, play the manual job `new-e2e-containers-benchmarkeks-baseline` of the pipeline, which the button of the pull request comment links to. The other jobs of the benchmark wait for it, then start on their own:
+To run it, play the manual job `new-e2e-containers-benchmarkeks-baseline` of the pipeline, which the **Run the benchmark** link of the pull request comment opens. The other jobs of the benchmark wait for it, then start on their own:
 
 ```text
 manual ▶ new-e2e-containers-benchmarkeks-baseline
@@ -59,9 +59,9 @@ manual ▶ new-e2e-containers-benchmarkeks-baseline
 
 A single comment of the pull request follows the benchmark, which its jobs update as it progresses, through <<<repo("tasks/new_e2e_tests.py", "`dda inv new-e2e-tests.benchmarkeks-comment`", match="^def benchmarkeks_comment\\(")>>>:
 
-1. `new-e2e-containers-benchmarkeks-instructions` posts a button, ▶ **Run the benchmark**, linking to the manual job, when the pull request changes the code the benchmark measures.
-2. `new-e2e-containers-benchmarkeks-baseline` turns it into ⏳ **Benchmark running** when it starts, linking to the job of the benchmark.
-3. `new-e2e-containers-benchmarkeks-pr-comment`, or `new-e2e-containers-benchmarkeks-pr-comment-on-failure` after the benchmark of a manual run failed, replaces it with the outcome, followed by the report: ✅ **No regression**, ❌ **Regression**, ⚠️ **Incomplete comparison** when a metric couldn't be compared, or ⚠️ **Benchmark failed** when the benchmark failed before comparing the versions.
+1. `new-e2e-containers-benchmarkeks-instructions` posts ⏳ **Not run yet**, with a **Run the benchmark** link to the manual job, when the pull request changes the code the benchmark measures.
+2. `new-e2e-containers-benchmarkeks-baseline` turns it into ⏳ **Running** when it starts, with a link to the job of the benchmark.
+3. `new-e2e-containers-benchmarkeks-pr-comment`, or `new-e2e-containers-benchmarkeks-pr-comment-on-failure` after the benchmark of a manual run failed, replaces it with the outcome, a line counting the regressions, improvements and metrics not compared, the links to the job, the pipeline and the dashboard of the run, then the collapsed report: ✅ **No regression**, ❌ **Regression**, ⚠️ **Incomplete comparison** when a metric couldn't be compared, or ⚠️ **Benchmark failed** when the benchmark failed before comparing the versions.
 
 Each pipeline starts the comment over, and GitHub keeps its previous versions in the history of its edits. Only the jobs of the pipeline of the head commit of the pull request update it: a push cancels the jobs of the previous pipeline that haven't started yet, and those of an older commit that still run leave the comment as it is. On a manual run, though, when the job of the benchmark doesn't run, e.g. because a build of the images of the pipeline failed, or is canceled, the comment keeps saying that the benchmark runs.
 

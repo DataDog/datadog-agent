@@ -1036,7 +1036,7 @@ def benchmarkeks_baseline(ctx: Context, output_file: str = "benchmarkeks_baselin
 def benchmarkeks_comment(ctx: Context, state: str, report_dir: str = ""):
     """
     Update the pull request comment of the benchmarkeks suite (TestBenchmarkEKSSuite) to the state of the benchmark in
-    the current pipeline: pending, with a button linking to its manual job, running, or done, with its results. A
+    the current pipeline: pending, with a link to its manual job, running, or done, with its results. A
     pipeline whose commit is no longer the head of the pull request leaves the comment to the pipeline of the head.
     """
     from tasks.github_tasks import pr_commenter
@@ -1081,7 +1081,8 @@ def benchmarkeks_comment(ctx: Context, state: str, report_dir: str = ""):
     if state == "pending":
         body = pending_comment(_pipeline_job_url(BASELINE_JOB_NAME), pipeline_url)
     else:
-        benchmark_job_url = _pipeline_job_url(BENCHMARK_JOB_NAME) or pipeline_url
+        # None when it can't be found: the comment then only links the pipeline
+        benchmark_job_url = _pipeline_job_url(BENCHMARK_JOB_NAME)
         if state == "running":
             body = running_comment(benchmark_job_url, pipeline_url, commit, datetime.datetime.now(datetime.UTC))
         else:

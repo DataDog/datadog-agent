@@ -39,7 +39,7 @@
     - tasks/libs/testing/benchmarkeks.py
   compare_to: $COMPARE_TO_BRANCH
 
-# The code measured by the benchmark: the pull requests changing it get a comment with a button to run the benchmark,
+# The code measured by the benchmark: the pull requests changing it get a comment with a link to run the benchmark,
 # and the label performance/benchmarkeks of .github/labeler.yml, which lists the same paths
 .benchmarkeks_component_changes: &benchmarkeks_component_changes
   paths:
@@ -71,8 +71,8 @@
       exit 1
     fi
 
-# Explains how to run the benchmark in the comment of the pull requests changing the code it measures, with a button
-# linking to new-e2e-containers-benchmarkeks-baseline.
+# Explains how to run the benchmark in the comment of the pull requests changing the code it measures, with a link to
+# new-e2e-containers-benchmarkeks-baseline.
 new-e2e-containers-benchmarkeks-instructions:
   stage: e2e_init
   image: registry.ddbuild.io/ci/datadog-agent-buildimages/linux$CI_IMAGE_LINUX_SUFFIX:$CI_IMAGE_LINUX
@@ -83,7 +83,7 @@ new-e2e-containers-benchmarkeks-instructions:
     # The benchmark runs automatically
     - <<: *if_benchmarkeks_automatic_run
       when: never
-    # Push pipelines only, like the automatic run, not to replace the results of a run with the button
+    # Push pipelines only, like the automatic run, not to replace the results of a run with the link to run it
     - if: $CI_PIPELINE_SOURCE == "push"
       changes: *benchmarkeks_component_changes
       when: on_success
@@ -112,7 +112,7 @@ new-e2e-containers-benchmarkeks-baseline:
       allow_failure: true
     - !reference [.manual]
   needs:
-    # Only needs images of the base branch, and waits for the comment with the button to run it, which it updates
+    # Only needs images of the base branch, and waits for the comment with the link to run it, which it updates
     - job: new-e2e-containers-benchmarkeks-instructions
       optional: true
       artifacts: false
