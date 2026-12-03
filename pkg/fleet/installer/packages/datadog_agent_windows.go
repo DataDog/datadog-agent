@@ -791,8 +791,8 @@ func recordAgentRemovalAnomaly(ctx context.Context, plan agentRemovalPlan) {
 }
 
 // removeAgentAndRecoverOnFailure plans, uninstalls and reconciles the Agent.
-// On failure, it restarts services if /x did not succeed, or reinstalls stable
-// if /x succeeded (or no Agent MSI was installed) but cleanup failed.
+// If stopping services or /x fails, it restarts services. Registration cleanup
+// is best-effort; the caller can proceed with installation or removal.
 func removeAgentAndRecoverOnFailure(ctx context.Context, windowsArgs ...string) (err error) {
 	// Capture MSI settings before uninstalling: /x can erase their registry values.
 	previousEnv := getenv()
@@ -804,26 +804,13 @@ func removeAgentAndRecoverOnFailure(ctx context.Context, windowsArgs ...string) 
 		return err
 	}
 
-	// Once services may have been stopped, every failure needs recovery.
-	// agentUninstalled becomes true after the one successful /x, or if there was
-	// no installed Agent to begin with. Another state-5 code may still remain.
-	agentUninstalled := false
+	// Service stop or /x failure needs recovery. /x should have rolled back,
+	// so restart services (including after a partial stop).
 	defer func() {
-		if err == nil {
-			return
-		}
-		if agentUninstalled {
-			// /x succeeded (or was unnecessary); restarting services cannot
-			// recover an Agent that has no MSI registration. Reinstall stable.
-			if restoreErr := installAgentPackage(ctx, previousEnv, "stable", nil, "restore_stable_after_cleanup_failure.log"); restoreErr != nil {
-				err = errors.Join(err, fmt.Errorf("failed to reinstall stable Agent after MSI registration cleanup: %w", restoreErr))
+		if err != nil {
+			if startErr := windowssvc.NewWinServiceManager().StartAgentServices(ctx); startErr != nil {
+				err = errors.Join(err, startErr)
 			}
-			return
-		}
-		// Service stop or /x failed. /x should have rolled back, so restart
-		// services (including after a partial stop).
-		if startErr := windowssvc.NewWinServiceManager().StartAgentServices(ctx); startErr != nil {
-			err = errors.Join(err, startErr)
 		}
 	}()
 
@@ -851,15 +838,16 @@ func removeAgentAndRecoverOnFailure(ctx context.Context, windowsArgs ...string) 
 			recordAgentRemovalAnomaly(ctx, plan)
 		}
 	}
-	agentUninstalled = true
-
 	// Step 4: A successful /x (or no installed Agent) is the cleanup boundary.
 	// Reconciliation may also unregister a second state-5 product: we deliberately
-	// avoid running /x twice and repeating Agent custom actions. A cleanup failure
-	// now triggers stable reinstall, not a restart of services removed by /x.
-	cleanup, err := msi.CleanAgentRegistration(ctx, plan.fipsMode)
-	if err != nil {
-		return fmt.Errorf("reconcile Agent MSI registration after uninstall: %w", err)
+	// avoid running /x twice and repeating Agent custom actions. Cleanup is
+	// best-effort: leftover entries may cause an MSI install to fail, but after
+	// removing the Agent we must run an MSI to install the experiment or restore
+	// stable anyway. For explicit removal, finish without reinstalling. Do not
+	// restart services after /x has removed them.
+	cleanup, cleanupErr := msi.CleanAgentRegistration(ctx, plan.fipsMode)
+	if cleanupErr != nil {
+		log.Warnf("Could not reconcile Agent MSI registration after uninstall: %v", cleanupErr)
 	}
 	if cleanup.Repaired > 0 {
 		log.Infof("Removed %d stale Agent MSI registration entries; retained backups at %v", cleanup.Repaired, cleanup.BackupPaths)
