@@ -45,6 +45,9 @@ import (
 const (
 	// CheckName is the name of the check
 	CheckName = "job_scheduler_goodput"
+	// globalTagsTimeout bounds the reads of the hostname and cluster name in
+	// Configure, which can query the cloud provider.
+	globalTagsTimeout = 10 * time.Second
 )
 
 var (
@@ -273,9 +276,11 @@ func (c *Check) snapshot() ([]*workloadmeta.KubernetesKueueWorkload, []*workload
 // otherwise. The cluster ID tells apart clusters whose name is unknown or
 // shared, as for the kubernetes_state_core check.
 func globalTags(cfg config.Component) []string {
+	ctx, cancel := context.WithTimeout(context.Background(), globalTagsTimeout)
+	defer cancel()
 	var out []string
-	host, _ := hostname.Get(context.TODO())
-	if name := clustername.GetClusterNameTagValue(context.TODO(), host); name != "" {
+	host, _ := hostname.Get(ctx)
+	if name := clustername.GetClusterNameTagValue(ctx, host); name != "" {
 		out = append(out, tags.KubeClusterName+":"+name)
 	}
 	if id, err := clustername.GetClusterID(); err != nil {
