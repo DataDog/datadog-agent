@@ -265,32 +265,32 @@ func TestStreamEntities(t *testing.T) {
 			t.Fatal("StreamEntities did not return after send queue timeout")
 		}
 	})
-}
 
-func TestStreamEntitiesEmptyInitialSnapshot(t *testing.T) {
-	store := newWorkloadmetaMock(t)
-	s := newTestServer(store)
+	t.Run("signals snapshot completion when no entity matches", func(t *testing.T) {
+		store := newWorkloadmetaMock(t)
+		s := newTestServer(store)
 
-	synctest.Test(t, func(t *testing.T) {
-		ctx, cancel := context.WithCancel(context.Background())
-		defer cancel()
-		stream := &mockStream{ctx: ctx}
-		go func() { _ = s.StreamEntities(&pb.WorkloadmetaStreamRequest{}, stream) }()
+		synctest.Test(t, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(context.TODO())
+			defer cancel()
+			stream := &mockStream{ctx: ctx}
+			go func() { _ = s.StreamEntities(&pb.WorkloadmetaStreamRequest{}, stream) }()
 
-		synctest.Wait()
-		sent := stream.getSent()
-		require.Len(t, sent, 1, "empty snapshot must complete before any live updates")
-		require.True(t, sent[0].GetInitialSnapshotComplete())
+			synctest.Wait()
+			sent := stream.getSent()
+			require.Len(t, sent, 1)
+			assert.True(t, sent[0].GetInitialSnapshotComplete())
 
-		store.Set(&workloadmeta.Container{
-			EntityID: workloadmeta.EntityID{Kind: workloadmeta.KindContainer, ID: "container-1"},
+			store.Set(&workloadmeta.Container{
+				EntityID: workloadmeta.EntityID{Kind: workloadmeta.KindContainer, ID: "container-1"},
+			})
+
+			synctest.Wait()
+			sent = stream.getSent()
+			require.Len(t, sent, 2)
+			assert.False(t, sent[1].GetInitialSnapshotComplete())
+			assert.Len(t, sent[1].GetEvents(), 1)
 		})
-
-		synctest.Wait()
-		sent = stream.getSent()
-		require.Len(t, sent, 2)
-		require.False(t, sent[1].GetInitialSnapshotComplete())
-		require.Len(t, sent[1].GetEvents(), 1)
 	})
 }
 
