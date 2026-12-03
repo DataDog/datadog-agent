@@ -627,7 +627,13 @@ include("//deps/gpg-error:gpg-error.MODULE.bazel")
 include("//deps/gstatus:gstatus.MODULE.bazel")
 
 # buildifier: leave-alone
+include("//deps/jemalloc:jemalloc.MODULE.bazel")
+
+# buildifier: leave-alone
 include("//deps/krb5:krb5.MODULE.bazel")
+
+# buildifier: leave-alone
+include("//deps/libffi:libffi.MODULE.bazel")
 
 # buildifier: leave-alone
 include("//deps/libseccomp:libseccomp.MODULE.bazel")
@@ -664,6 +670,9 @@ include("//deps/setuptools:setuptools.MODULE.bazel")
 
 # buildifier: leave-alone
 include("//deps/snmp_traps:snmp_traps.MODULE.bazel")
+
+# buildifier: leave-alone
+include("//deps/unixodbc:unixodbc.MODULE.bazel")
 
 # buildifier: leave-alone
 include("//deps/systemd:systemd.MODULE.bazel")
