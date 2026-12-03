@@ -186,6 +186,8 @@ func TestHasDedicatedEntityKind(t *testing.T) {
 		{"", "Pod"}:                           true,
 		{"", "Deployment"}:                    true,
 		{"apps", "Deployment"}:                true,
+		{"example.com", "Deployment"}:         false,
+		{"example.com", "Pod"}:                false,
 		{"", "Node"}:                          true,
 		{"kueue.x-k8s.io", "Workload"}:        false,
 		{"infra.example.com", "Node"}:         false,
@@ -197,4 +199,35 @@ func TestHasDedicatedEntityKind(t *testing.T) {
 		actual[o] = HasDedicatedEntityKind(o.group, o.kind)
 	}
 	assert.Equal(t, expected, actual)
+}
+
+func TestIsDedicatedResource(t *testing.T) {
+	type resource struct{ group, resource string }
+	expected := map[resource]bool{
+		{"", "pods"}:                       true,
+		{"metrics.k8s.io", "pods"}:         false,
+		{"example.com", "deployments"}:     false,
+		{"apps", "deployments"}:            true,
+		{"extensions", "deployments"}:      true,
+		{"", "deployments"}:                true,
+		{"", "nodes"}:                      true,
+		{"metrics.k8s.io", "nodes"}:        false,
+		{"policy", "poddisruptionbudgets"}: false,
+		{"storage.k8s.io", "csinodes"}:     false,
+		{"", "namespaces"}:                 false,
+	}
+	actual := make(map[resource]bool, len(expected))
+	for r := range expected {
+		actual[r] = IsDedicatedResource(r.group, r.resource)
+	}
+	assert.Equal(t, expected, actual)
+}
+
+// A listed kind without its own case would fall back to a metadata entity that workloadmeta never creates, and event
+// callers don't resolve its resource.
+func TestKubernetesObjectEntityIDCoversDedicatedResources(t *testing.T) {
+	for _, r := range dedicatedResources {
+		entityID := KubernetesObjectEntityID(r.group, r.kind, r.resource, "default", "name", "uid")
+		assert.NotEqual(t, workloadmeta.KindKubernetesMetadata, entityID.Kind, "group %q kind %q", r.group, r.kind)
+	}
 }
