@@ -9,6 +9,13 @@ package dogtelextensionimpl
 
 import (
 	"context"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	crypto_rand "crypto/rand"
+	"crypto/tls"
+	"crypto/x509"
+	"crypto/x509/pkix"
+	"math/big"
 	"net"
 	"testing"
 	"time"
@@ -16,11 +23,14 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/grpc"
+	"google.golang.org/grpc/credentials"
 	"google.golang.org/grpc/credentials/insecure"
 
 	configmock "github.com/DataDog/datadog-agent/comp/core/config"
 	ipcmock "github.com/DataDog/datadog-agent/comp/core/ipc/mock"
 	logmock "github.com/DataDog/datadog-agent/comp/core/log/mock"
+	nooptagger "github.com/DataDog/datadog-agent/comp/core/tagger/impl-noop"
+	telemetrymock "github.com/DataDog/datadog-agent/comp/core/telemetry/mock"
 	pb "github.com/DataDog/datadog-agent/pkg/proto/pbgo/core"
 	serializermock "github.com/DataDog/datadog-agent/pkg/serializer/mocks"
 )
@@ -135,6 +145,73 @@ func TestStopTaggerServer_ForcedStop(t *testing.T) {
 	assert.Nil(t, ext.taggerListener)
 }
 
+// TestTaggerServerRequiresClientCert verifies that the tagger server rejects
+// connections without a client certificate signed by the IPC CA, and serves
+// RPCs to a client presenting one.
+func TestTaggerServerRequiresClientCert(t *testing.T) {
+	ext := &dogtelExtension{
+		config: &Config{
+			TaggerServerAddr:     "127.0.0.1",
+			TaggerServerPort:     0,
+			TaggerMaxMessageSize: 4 * 1024 * 1024,
+		},
+		log:        logmock.New(t),
+		coreConfig: configmock.NewMockWithOverrides(t, nil),
+		serializer: serializermock.NewMetricSerializer(t),
+		tagger:     nooptagger.NewComponent(),
+		ipc:        ipcmock.New(t),
+		telemetry:  telemetrymock.New(t),
+	}
+
+	require.NoError(t, ext.startTaggerServer())
+	t.Cleanup(ext.stopTaggerServer)
+
+	addr := ext.taggerListener.Addr().String()
+
+	// A client that trusts the server but presents no client certificate is
+	// rejected at the TLS handshake. The request is the same valid request as the
+	// positive case, so it would succeed if the enforcement were dropped.
+	noCertConfig := ext.ipc.GetTLSClientConfig()
+	noCertConfig.Certificates = nil
+	noCertConn, err := grpc.NewClient(addr, grpc.WithTransportCredentials(credentials.NewTLS(noCertConfig)))
+	require.NoError(t, err)
+	t.Cleanup(func() { noCertConn.Close() })
+
+	_, err = pb.NewAgentSecureClient(noCertConn).TaggerFetchEntity(context.Background(), &pb.FetchEntityRequest{
+		Id: &pb.EntityId{Prefix: "container_id", Uid: "nonexistent"},
+	})
+	require.Error(t, err, "the request would succeed without the client-certificate requirement")
+
+	// A client presenting a certificate from an unrelated CA is rejected too: this
+	// is what distinguishes certificate verification from merely requiring any
+	// certificate. GetClientCertificate is needed because the TLS client skips
+	// Certificates entries that don't match the server's CA list.
+	foreignCert := generateSelfSignedCert(t)
+	foreignConfig := ext.ipc.GetTLSClientConfig()
+	foreignConfig.Certificates = nil
+	foreignConfig.GetClientCertificate = func(*tls.CertificateRequestInfo) (*tls.Certificate, error) {
+		return &foreignCert, nil
+	}
+	foreignConn, err := grpc.NewClient(addr, grpc.WithTransportCredentials(credentials.NewTLS(foreignConfig)))
+	require.NoError(t, err)
+	t.Cleanup(func() { foreignConn.Close() })
+
+	_, err = pb.NewAgentSecureClient(foreignConn).TaggerFetchEntity(context.Background(), &pb.FetchEntityRequest{
+		Id: &pb.EntityId{Prefix: "container_id", Uid: "nonexistent"},
+	})
+	require.Error(t, err, "the request would succeed without client-certificate verification")
+
+	// A client presenting the IPC certificate reaches the tagger.
+	certConn, err := grpc.NewClient(addr, grpc.WithTransportCredentials(credentials.NewTLS(ext.ipc.GetTLSClientConfig())))
+	require.NoError(t, err)
+	t.Cleanup(func() { certConn.Close() })
+
+	_, err = pb.NewAgentSecureClient(certConn).TaggerFetchEntity(context.Background(), &pb.FetchEntityRequest{
+		Id: &pb.EntityId{Prefix: "container_id", Uid: "nonexistent"},
+	})
+	require.NoError(t, err, "expected the tagger to serve the RPC")
+}
+
 // blockingTaggerServer is a pb.AgentSecureServer whose TaggerStreamEntities
 // blocks until either the done channel is closed or the stream context is
 // cancelled (which happens when the gRPC server calls Stop()).
@@ -149,4 +226,32 @@ func (b *blockingTaggerServer) TaggerStreamEntities(_ *pb.StreamTagsRequest, str
 	case <-stream.Context().Done():
 	}
 	return nil
+}
+
+// generateSelfSignedCert returns a throwaway client certificate the IPC CA does
+// not sign, to exercise the verification half of mTLS enforcement.
+func generateSelfSignedCert(t *testing.T) tls.Certificate {
+	t.Helper()
+
+	key, err := ecdsa.GenerateKey(elliptic.P256(), crypto_rand.Reader)
+	require.NoError(t, err)
+
+	template := &x509.Certificate{
+		SerialNumber: big.NewInt(1),
+		Subject:      pkix.Name{Organization: []string{"Untrusted Test Cert"}},
+		NotBefore:    time.Now(),
+		NotAfter:     time.Now().Add(time.Hour),
+		KeyUsage:     x509.KeyUsageDigitalSignature,
+		ExtKeyUsage:  []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth},
+	}
+	der, err := x509.CreateCertificate(crypto_rand.Reader, template, template, &key.PublicKey, key)
+	require.NoError(t, err)
+	leaf, err := x509.ParseCertificate(der)
+	require.NoError(t, err)
+
+	return tls.Certificate{
+		Certificate: [][]byte{der},
+		PrivateKey:  key,
+		Leaf:        leaf,
+	}
 }

@@ -1263,6 +1263,12 @@ bazel build //pkg/ebpf:debug_ebpf_programs
 bazel test //pkg/ebpf:verify_generated_files
 ```
 
+`dda inv system-probe.object-files` stages only the shipped objects and runtime
+sources into `pkg/ebpf/bytecode/build/` (`//pkg/ebpf:install_object_files`). Pass
+`--tests` to also stage the test-only ones (`install_test_object_files`), and
+`--debug` for the `-debug` variants (`install_debug_object_files`). A run without
+a flag removes the matching stale files. `system-probe.test` and KMT pass `--tests`.
+
 When a `verify_generated_files` test fails, run the corresponding
 `write_source_file` target to update the committed file:
 

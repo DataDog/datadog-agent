@@ -1,0 +1,17 @@
+# Each section from every release note are combined when the
+# CHANGELOG-DCA.rst is rendered. So the text needs to be worded so that
+# it does not depend on any information only available in another
+# section. This may mean repeating some details, but each section
+# must be readable independently of the other.
+#
+# Each section note must be formatted as reStructuredText.
+---
+fixes:
+  - |
+    The admission controller webhook server now returns the connectivity probe
+    response only for a ConfigMap creation in the Cluster Agent resources
+    namespace, on a mutating webhook, when
+    ``admission_controller.probe.enabled`` is set. Other objects labelled
+    ``admission.datadoghq.com/probe: "true"`` are now handled by the regular
+    webhook logic, and the probe annotation is added without removing the
+    object's existing annotations.

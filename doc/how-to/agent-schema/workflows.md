@@ -11,7 +11,7 @@ dda inv schema.lint
 dda inv schema.codegen
 ```
 
-`schema.codegen` writes the gitignored files in `pkg/config/setup/generatedsettings_local`. Don't run `dda inv schema.codegen-snapshot` or commit changes to `pkg/config/setup/generatedsettings`. Release automation refreshes that [committed snapshot](../../architecture/agent-schema/index.md#the-generated-settings-snapshot) after each release.
+`schema.codegen` writes the gitignored files in `pkg/config/setup/generatedsettings_local`. Don't run `dda inv schema.codegen-snapshot` or commit changes to `pkg/config/setup/generatedsettings`. Release automation regenerates that [committed snapshot](../../architecture/agent-schema/index.md#the-generated-settings-snapshot) for every RC and final version.
 
 ## Generate configuration examples
 

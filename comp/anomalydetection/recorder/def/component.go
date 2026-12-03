@@ -42,6 +42,7 @@ type MetricData struct {
 // LogData is a recorded log. TimestampMs is in Unix milliseconds.
 type LogData struct {
 	Source      string   // Source/namespace
+	Service     string   // Resolved service from LogView.GetService
 	TimestampMs int64    // Unix timestamp in milliseconds since epoch
 	Content     []byte   // Log message content (raw bytes)
 	Status      string   // Log severity level (debug, info, warn, error, etc.)

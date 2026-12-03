@@ -120,11 +120,6 @@ func ReportIgnoredEnvVars(clientName string) {
 		clientName, strings.Join(ignored, ", "))
 }
 
-// AuthTokenFilepath resolves the auth-token path via pkg/api/security's fallback rules.
-func AuthTokenFilepath() string {
-	return pkgtoken.GetAuthTokenFilepath(pkgconfigsetup.Datadog())
-}
-
 // IPCCertFilepath returns the configured ipc_cert_file_path.
 func IPCCertFilepath() string {
 	return pkgconfigsetup.Datadog().GetString("ipc_cert_file_path")

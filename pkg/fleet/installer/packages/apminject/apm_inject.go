@@ -26,6 +26,7 @@ import (
 
 	"github.com/DataDog/datadog-agent/pkg/fleet/installer/env"
 	"github.com/DataDog/datadog-agent/pkg/fleet/installer/packages/embedded"
+	"github.com/DataDog/datadog-agent/pkg/fleet/installer/packages/selinux"
 	"github.com/DataDog/datadog-agent/pkg/fleet/installer/packages/service/systemd"
 	"github.com/DataDog/datadog-agent/pkg/fleet/installer/setup/config"
 	"github.com/DataDog/datadog-agent/pkg/fleet/installer/symlink"
@@ -565,6 +566,13 @@ func (a *InjectorInstaller) InstrumentLDPreload(ctx context.Context, via LDPrelo
 	span, ctx := telemetry.StartSpanFromContext(ctx, "instrument_ld_preload")
 	defer func() { span.Finish(err) }()
 	span.SetTag("use_tmpfs_link", bool(via))
+
+	// OCI extraction leaves the payload with the parent directory label (usr_t), which
+	// confined domains cannot map. ld.so then prints an error to stderr in every confined
+	// process, which kills PAM helpers such as unix_chkpwd on some pam versions.
+	if err := selinux.RestoreContexts(ctx, a.installPath); err != nil {
+		log.Warnf("failed to restore SELinux labels on %s: %v", a.installPath, err)
+	}
 
 	// Always verify the real launcher payload (under installPath) before
 	// touching the symlink or ld.so.preload, so a broken launcher is never

@@ -66,7 +66,6 @@ func NewRCPolicyProvider(dumpPolicies bool, setEnforcementCallback func(bool), i
 	}
 
 	c, err := client.NewGRPCClient(ipcAddress, pkgconfighelper.GetIPCPort(pkgconfigsetup.Datadog()),
-		ipc.GetAuthToken(),
 		ipc.GetTLSClientConfig(),
 		client.WithAgent(agentName, agentVersion.String()),
 		client.WithProducts(state.ProductCWSDD, state.ProductCWSCustom, state.ProductCWSRemediation),
@@ -196,7 +195,9 @@ func (r *RCPolicyProvider) LoadPolicies(macroFilters []rules.MacroFilter, ruleFi
 		}
 		reader := bytes.NewReader(cfg)
 		policy, err := rules.LoadPolicy(pInfo, reader, macroFilters, ruleFilters)
-		policies = append(policies, policy)
+		if policy != nil {
+			policies = append(policies, policy)
+		}
 		return err
 	}
 

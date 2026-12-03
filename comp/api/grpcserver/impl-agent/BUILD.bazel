@@ -70,6 +70,7 @@ dd_agent_go_test(
         "//comp/core/remoteagentregistry/def",
         "//comp/core/telemetry/def",
         "//comp/core/telemetry/mock",
+        "//comp/healthplatform/issueregistry/utils/selfident",
         "//comp/healthplatform/store/def",
         "//comp/healthplatform/store/fx",
         "//comp/healthplatform/store/impl",

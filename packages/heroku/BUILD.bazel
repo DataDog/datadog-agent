@@ -41,7 +41,6 @@ dd_agent_pkg_mklink(
 
 agent_binary_for_package(
     name = "trace_agent_binary",
-    patch_rpath = True,
     prefix = "embedded/bin",
     target = "//cmd/trace-agent:trace-agent-heroku",
 )
@@ -154,6 +153,7 @@ pkg_filegroup(
     srcs = [
         ":everything_checked",
         ":license_files",
+        "//packages/install_dir:install_root",
     ],
     package_variables = ":variables",
     prefix = "$(install_dir)",
