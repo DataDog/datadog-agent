@@ -426,7 +426,13 @@ class ToolBuildFailureTests(unittest.TestCase):
         subprocess.run(["git", "add", "."], cwd=repo, env=git_env, check=True, capture_output=True)
         subprocess.run(["git", "commit", "-m", "init"], cwd=repo, env=git_env, check=True, capture_output=True)
 
-    def _run_main_with_build_outcomes(self, succeeded_targets: list[str]) -> tuple[int, str, str]:
+    def _run_main_with_build_outcomes(
+        self,
+        succeeded_targets: list[str],
+        *,
+        extra_bep_events: list[dict] | None = None,
+        stale_targets_on_disk: list[str] | None = None,
+    ) -> tuple[int, str, str]:
         with tempfile.TemporaryDirectory(prefix="bazel-lint-buildfail-") as tmp:
             root = Path(tmp)
             repo = root / "repo"
@@ -448,7 +454,8 @@ class ToolBuildFailureTests(unittest.TestCase):
                 "//:go_mod_tidy_all": "bin/go_mod_tidy_all",
                 "//tasks:write_go_tag_manifest": "bin/write_go_tag_manifest",
             }
-            for target in succeeded_targets:
+            on_disk = set(succeeded_targets) | set(stale_targets_on_disk or ())
+            for target in on_disk:
                 rel = target_bins[target]
                 exe = _write_executable(
                     execroot / rel,
@@ -459,8 +466,10 @@ class ToolBuildFailureTests(unittest.TestCase):
             bep_lines = [
                 json.dumps({"id": {"targetCompleted": {"label": t}}, "completed": {"success": t in succeeded_targets}})
                 for t in target_bins
-            ]
-            cquery_lines = [f"@@{t}\t{target_bins[t]}" for t in succeeded_targets]
+            ] + [json.dumps(ev) for ev in (extra_bep_events or ())]
+            # Return cquery lines for every target present on disk so a stale binary would
+            # be resolved if BEP filtering mistakenly accepted it.
+            cquery_lines = [f"@@{t}\t{target_bins[t]}" for t in on_disk]
 
             fake_bin = root / "fake_bin"
             _write_executable(
@@ -526,9 +535,27 @@ sys.exit(0)
         # Summary and remediation are still emitted, and only bazel:run-gazelle failed.
         self.assertIn("Bazel Lint Summary", out)
         self.assertIn("6/7 passed, 1 failed", out)
-        self.assertIn("ERROR: tool target //:gazelle failed to build", out)
-        self.assertIn("ERROR: broken target //:gazelle", out)
+        self.assertIn("Blocked: failed to build //:gazelle.", out)
+        self.assertEqual(out.count("ERROR: broken target //:gazelle"), 1)
         self.assertIn("bazel run //:gazelle && dda inv go.write-tag-manifest", out)
+
+    def test_aspect_completion_does_not_authorize_stale_binary(self) -> None:
+        # Base target //:gazelle fails while an aspect for //:gazelle succeeds and a
+        # stale binary already exists in execroot; the runner must treat it as failed.
+        rc, out, events = self._run_main_with_build_outcomes(
+            ["//bazel/buildifier:test", "//:go_mod_tidy_all", "//tasks:write_go_tag_manifest"],
+            extra_bep_events=[
+                {
+                    "id": {"targetCompleted": {"label": "//:gazelle", "aspect": "//tools:info.bzl%info_aspect"}},
+                    "completed": {"success": True},
+                }
+            ],
+            stale_targets_on_disk=["//:gazelle"],
+        )
+        self.assertEqual(rc, 1)
+        self.assertNotIn("tool_ran://:gazelle", events)
+        self.assertIn("Blocked: failed to build //:gazelle.", out)
+        self.assertIn("6/7 passed, 1 failed", out)
 
     def test_complete_tool_build_failure_still_runs_independent_checks(self) -> None:
         rc, out, events = self._run_main_with_build_outcomes([])
@@ -540,6 +567,11 @@ sys.exit(0)
         self.assertIn("bazel_ran:query:", events)
         self.assertIn("Bazel Lint Summary", out)
         self.assertIn("4/7 passed, 3 failed", out)
+        # Build diagnostics appear only once (in bazel_build_tools), not duplicated per blocked check.
+        self.assertEqual(out.count("ERROR: broken target //:gazelle"), 1)
+        self.assertIn("Blocked: failed to build //bazel/buildifier:test.", out)
+        self.assertIn("Blocked: failed to build //:gazelle.", out)
+        self.assertIn("Blocked: failed to build //:go_mod_tidy_all.", out)
         self.assertIn("bazel run //bazel/buildifier", out)
         self.assertIn("bazel run //:gazelle && dda inv go.write-tag-manifest", out)
         self.assertIn("bazel run //:go_mod_tidy_all", out)

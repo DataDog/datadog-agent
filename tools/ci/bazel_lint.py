@@ -396,7 +396,7 @@ def parse_bep_succeeded_targets(bep_path: Path) -> set[str]:
                 except ValueError:
                     continue
                 target_id = event.get("id", {}).get("targetCompleted")
-                if target_id and event.get("completed", {}).get("success") is True:
+                if target_id and not target_id.get("aspect") and event.get("completed", {}).get("success") is True:
                     label = target_id.get("label", "")
                     if label:
                         succeeded.add(label.lstrip("@"))
@@ -565,20 +565,14 @@ def _to_result(name: str, step: _StepRun) -> CheckResult:
 def _build_failed_step(
     target: str,
     log_path: Path,
-    build_log: Path | None,
     build_rc: int,
 ) -> _StepRun:
-    """Record a failed step when its Bazel tool target did not build."""
+    """Record a failed step with a pointer to the build section (without duplicating build logs)."""
     now = int(time.time())
     with log_path.open("w", encoding="utf-8", errors="replace") as out:
-        out.write(f"ERROR: tool target {target} failed to build; see bazel_build_tools section above.\n")
-        if build_log and build_log.exists():
-            content = build_log.read_text(encoding="utf-8", errors="replace")
-            if content:
-                out.write("\n--- build output ---\n")
-                out.write(content)
-                if not content.endswith("\n"):
-                    out.write("\n")
+        out.write(
+            f"Blocked: failed to build {target}. See the 'bazel_build_tools' section above for build diagnostics.\n"
+        )
     return _StepRun(returncode=build_rc or 1, duration_s=0.0, start_ts=now, end_ts=now, log_path=log_path)
 
 
@@ -588,7 +582,6 @@ def run_all_checks(
     executables: Mapping[str, str],
     tmp_dir: Path,
     *,
-    build_log: Path | None = None,
     build_rc: int = 0,
 ) -> list[CheckResult]:
     """Execute all 7 Bazel lint checks with safe in-pod parallelism."""
@@ -605,7 +598,7 @@ def run_all_checks(
         log_path = tmp_dir / log_name
         exe = executables.get(target)
         if not exe:
-            return _build_failed_step(target, log_path, build_log, build_rc)
+            return _build_failed_step(target, log_path, build_rc)
         return run_step(
             log_path,
             lambda log_file: run_detached_binary(
@@ -757,7 +750,6 @@ def main() -> int:
             execroot,
             executables,
             tmp_dir,
-            build_log=build_log,
             build_rc=build_step.returncode,
         )
         total_wall_s = time.monotonic() - wall_start
