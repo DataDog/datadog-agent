@@ -87,3 +87,23 @@ bazel:package:heroku:linux-amd64:
   extends: [.bazel:runner:linux-amd64, .bazel:package]
   variables:
     BAZEL_PACKAGE_TARGETS: "//packages/heroku:debian //packages/heroku:debian_dbg"
+
+.bazel:package:dogstatsd:
+  extends: .bazel:package
+  variables:
+    BAZEL_PACKAGE_FLAGS: "--//packages/agent:flavor=dogstatsd --//:install_dir=/opt/datadog-dogstatsd"
+    BAZEL_PACKAGE_TARGETS: "//packages/dogstatsd:debian //packages/dogstatsd:debian_dbg //packages/dogstatsd:rpm //packages/dogstatsd:rpm_dbg"
+    BAZEL_PACKAGE_REQUIRED_FILES: test/required_files/dogstatsd
+
+bazel:package:dogstatsd:linux-amd64:
+  extends: [.bazel:runner:linux-amd64, .bazel:package:dogstatsd]
+
+bazel:package:dogstatsd:linux-arm64:
+  extends: [.bazel:runner:linux-arm64, .bazel:package:dogstatsd]
+
+bazel:package:dogstatsd:suse-amd64:
+  extends: [.bazel:runner:linux-amd64, .bazel:package:dogstatsd]
+  variables:
+    BAZEL_PACKAGE_DIR: bazel-packages/suse
+    BAZEL_PACKAGE_FLAGS: "--//packages/agent:flavor=dogstatsd --//:install_dir=/opt/datadog-dogstatsd --//packages/agent:host_distribution=suse"
+    BAZEL_PACKAGE_TARGETS: "//packages/dogstatsd:rpm //packages/dogstatsd:rpm_dbg"
