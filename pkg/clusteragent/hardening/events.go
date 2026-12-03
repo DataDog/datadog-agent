@@ -97,11 +97,10 @@ type readinessEvent struct {
 
 // progress is what the leader's last complete pass over a policy found.
 type progress struct {
-	// version is the policy version the pass reconciled.
-	version    uint64
-	left       int
-	generation int64
-	refused    string
+	completedAt time.Time
+	left        int
+	generation  int64
+	refused     string
 }
 
 // statusEvents sends the leader's status events, and holds what it sends again every hour.
@@ -121,10 +120,9 @@ type statusEvents struct {
 	// pauses maps each paused policy to the pause's reason.
 	pauses   map[string]string
 	progress map[string]progress
-	// sent maps a policy to the version its last cluster event carried.
-	sent map[string]uint64
-	// pending holds the policies whose pause changed since their last cluster event.
-	pending map[string]bool
+	// completed and sent hold the latest completed and forwarded cluster snapshots.
+	completed map[string]*clusterEvent
+	sent      map[string]*clusterEvent
 
 	// mu guards the drop count, which the readiness loop updates too.
 	mu      sync.Mutex
@@ -147,8 +145,8 @@ func (e *statusEvents) reset() {
 	e.unsent = map[statusKey][]*deploymentEvent{}
 	e.pauses = map[string]string{}
 	e.progress = map[string]progress{}
-	e.sent = map[string]uint64{}
-	e.pending = map[string]bool{}
+	e.completed = map[string]*clusterEvent{}
+	e.sent = map[string]*clusterEvent{}
 }
 
 // send queues an event without blocking, and reports whether the forwarder
@@ -226,12 +224,19 @@ func (e *statusEvents) refresh(k statusKey, ref policyRef) {
 // queue is nearly full.
 func (e *statusEvents) sendKey(k statusKey, now time.Time) {
 	history := e.history[k]
+	events := make([]*deploymentEvent, len(history)+1)
 	for i, event := range history {
-		event.Date = now.Add(time.Duration(i) * time.Millisecond)
+		events[i+1] = datedDeploymentEvent(event, now.Add(time.Duration(i)*time.Millisecond))
 	}
-	status := e.deployments[k]
-	status.Date = now.Add(time.Duration(len(history)) * time.Millisecond)
-	e.sendEvents(k, append([]*deploymentEvent{status}, history...))
+	events[0] = datedDeploymentEvent(e.deployments[k], now.Add(time.Duration(len(history))*time.Millisecond))
+	e.sendEvents(k, events)
+}
+
+func datedDeploymentEvent(event *deploymentEvent, date time.Time) *deploymentEvent {
+	snapshot := *event
+	snapshot.Date = date
+	snapshot.Containers = slices.Clone(event.Containers)
+	return &snapshot
 }
 
 // sendEvents sends events of k as they are dated, and keeps those the
@@ -278,5 +283,4 @@ func (e *statusEvents) setPause(policy, reason string) {
 	} else {
 		e.pauses[policy] = reason
 	}
-	e.pending[policy] = true
 }

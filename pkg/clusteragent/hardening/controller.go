@@ -119,6 +119,7 @@ type Controller struct {
 	status   map[statusKey]string
 	// lastHeartbeat is when every status was last reported again.
 	lastHeartbeat time.Time
+	wasLeader     bool
 	events        *statusEvents
 }
 
@@ -162,9 +163,13 @@ func (c *Controller) Run(ctx context.Context) {
 
 func (c *Controller) reconcile(ctx context.Context) {
 	if !c.isLeader() {
-		c.resetStatuses()
+		if c.wasLeader {
+			c.resetLeadershipState()
+			c.wasLeader = false
+		}
 		return
 	}
+	c.wasLeader = true
 	now := c.now()
 	policies := c.snapshotPolicies()
 	deployments, err := c.deployments.List(labels.Everything())
@@ -172,6 +177,7 @@ func (c *Controller) reconcile(ctx context.Context) {
 		log.Warnf("hardening: cannot list Deployments: %v", err)
 		return
 	}
+	clear(c.events.progress)
 	slices.SortFunc(deployments, func(a, b *appsv1.Deployment) int { return strings.Compare(key(a), key(b)) })
 	// A Deployment changes at most once per pass: the listed copies are stale after a patch.
 	touched := map[types.UID]bool{}
@@ -196,7 +202,11 @@ func (c *Controller) reconcilePolicy(ctx context.Context, p *Policy, deployments
 	if !p.Active() {
 		delete(c.firstSeen, p.ID)
 		c.setPaused(p, "")
-		return c.unmarkInactive(ctx, p, pc, deployments, touched, now)
+		if err := c.unmarkInactive(ctx, p, pc, deployments, touched, now); err != nil {
+			return err
+		}
+		c.events.progress[p.ID] = progress{completedAt: c.now(), refused: errorString(p.refused)}
+		return nil
 	}
 	if _, ok := c.firstSeen[p.ID]; !ok {
 		c.firstSeen[p.ID] = now

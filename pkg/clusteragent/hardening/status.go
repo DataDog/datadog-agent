@@ -81,13 +81,9 @@ func (c *Controller) forget(k statusKey) {
 	c.events.forget(k)
 }
 
-// resetStatuses forgets every status and rejection when this replica is not
-// the leader, so that it checks and reports every Deployment again once it
-// leads: another leader may have changed them meanwhile.
-func (c *Controller) resetStatuses() {
-	if c.lastHeartbeat.IsZero() && len(c.status) == 0 && len(c.rejected) == 0 {
-		return
-	}
+func (c *Controller) resetLeadershipState() {
+	clear(c.firstSeen)
+	clear(c.pacing)
 	clear(c.status)
 	clear(c.rejected)
 	c.events.reset()
@@ -103,7 +99,7 @@ func emit(k statusKey, status string) {
 }
 
 // heartbeat ends a pass. It restores the statuses the excluded annotations
-// record, then sends a policy's cluster event when its version or its pause
+// record, then sends a policy's cluster event when its policy, exceptions, refusal, or pause
 // changed, the statuses it restored, and those the forwarder refused before.
 // Every heartbeatPeriod, starting with the leader's first pass, it sends
 // every status again and every policy's cluster event. Cluster events go
@@ -115,12 +111,12 @@ func (c *Controller) heartbeat(deployments []*appsv1.Deployment, now time.Time) 
 	if hourly {
 		c.lastHeartbeat = now
 	}
-	c.sendClusterEvents(hourly, now)
+	c.sendClusterEvents(hourly)
+	c.retryUnsent()
 	if hourly {
 		c.resendDeployments(now)
 	} else {
 		c.sendRestored(restored, now)
-		c.retryUnsent()
 	}
 	c.events.endPass()
 }
@@ -167,6 +163,7 @@ func (c *Controller) resendDeployments(now time.Time) {
 func (c *Controller) retryUnsent() {
 	for k, events := range c.events.unsent {
 		if !c.events.fresh[k] {
+			c.events.fresh[k] = true
 			c.events.sendEvents(k, events)
 		}
 	}

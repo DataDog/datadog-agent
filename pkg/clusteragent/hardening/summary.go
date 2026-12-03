@@ -9,7 +9,6 @@ package hardening
 
 import (
 	"slices"
-	"time"
 
 	appsv1 "k8s.io/api/apps/v1"
 )
@@ -36,7 +35,7 @@ func (c *Controller) listedPolicies() map[string]*Policy {
 // completed: the Deployments left to harden, the exceptions generation it
 // used, and why this Cluster Agent refuses the policy or that generation.
 func (c *Controller) setProgress(p *Policy, exc *ExceptionSet, deployments []*appsv1.Deployment, pc *pacing) {
-	pr := progress{version: p.rcVersion, left: c.leftToHarden(p, exc, deployments, pc), refused: errorString(p.refused)}
+	pr := progress{completedAt: c.now(), left: c.leftToHarden(p, exc, deployments, pc), refused: errorString(p.refused)}
 	if exc != nil {
 		pr.generation = exc.Generation
 		if pr.refused == "" {
@@ -90,9 +89,9 @@ func (c *Controller) pruneSummaries(listed map[string]*Policy) {
 			delete(c.events.sent, id)
 		}
 	}
-	for id := range c.events.pending {
+	for id := range c.events.completed {
 		if listed[id] == nil {
-			delete(c.events.pending, id)
+			delete(c.events.completed, id)
 		}
 	}
 	// A policy that lists this cluster again checks its rejected Deployments again.
@@ -103,59 +102,44 @@ func (c *Controller) pruneSummaries(listed map[string]*Policy) {
 	}
 }
 
-// sendClusterEvents sends the cluster event of each policy that lists this
-// cluster, when it is new to this leader, its version or its pause changed,
-// or hourly is set. Off the hour, it waits for a complete pass over the
-// policy's version, so as not to report it with an older pass's progress.
-// One the forwarder refuses goes again on the next pass.
-func (c *Controller) sendClusterEvents(hourly bool, now time.Time) {
+func (c *Controller) sendClusterEvents(hourly bool) {
 	for _, p := range c.events.policies {
 		if !p.Listed() {
 			continue
 		}
-		sent, ok := c.events.sent[p.ID]
-		due := hourly || !ok || sent != p.rcVersion || c.events.pending[p.ID]
-		current := c.progressCurrent(p)
-		if !due || (!hourly && !current) {
+		pr, completed := c.events.progress[p.ID]
+		if completed {
+			c.events.completed[p.ID] = c.clusterEvent(p, pr)
+		}
+		event := c.events.completed[p.ID]
+		if event == nil || (!hourly && !clusterStatusChanged(c.events.sent[p.ID], event)) {
 			continue
 		}
-		if !c.events.send(c.clusterEvent(p, now)) {
+		if c.events.send(event) {
+			c.events.sent[p.ID] = event
+		} else {
 			delete(c.events.sent, p.ID)
-			continue
-		}
-		if current {
-			c.events.sent[p.ID] = p.rcVersion
-			delete(c.events.pending, p.ID)
 		}
 	}
 }
 
-// progressCurrent reports whether p's progress comes from a complete pass over
-// its version. A policy that is not active has no progress to report.
-func (c *Controller) progressCurrent(p *Policy) bool {
-	pr, ok := c.events.progress[p.ID]
-	return !p.Active() || (ok && pr.version == p.rcVersion)
+func clusterStatusChanged(previous, current *clusterEvent) bool {
+	return previous == nil || previous.policyRef != current.policyRef || previous.State != current.State ||
+		previous.ExceptionsGeneration != current.ExceptionsGeneration || previous.Refused != current.Refused ||
+		previous.Paused != current.Paused || previous.PauseReason != current.PauseReason
 }
 
-func (c *Controller) clusterEvent(p *Policy, now time.Time) *clusterEvent {
+func (c *Controller) clusterEvent(p *Policy, pr progress) *clusterEvent {
 	statuses := map[string]int{}
 	for k, e := range c.events.deployments {
 		if k.policy == p.ID {
 			statuses[e.Status]++
 		}
 	}
-	ref := refTo(p)
-	pr := c.events.progress[p.ID]
-	if p.Active() {
-		// The version of the last complete pass, which may be older than p's.
-		ref.PolicyVersion = pr.version
-	} else {
-		pr = progress{refused: errorString(p.refused)}
-	}
 	reason, paused := c.events.pauses[p.ID]
 	return &clusterEvent{
-		eventHeader:          c.header(eventTypeCluster, now),
-		policyRef:            ref,
+		eventHeader:          c.header(eventTypeCluster, pr.completedAt),
+		policyRef:            refTo(p),
 		State:                p.State,
 		Statuses:             statuses,
 		LeftToHarden:         pr.left,

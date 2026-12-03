@@ -513,8 +513,13 @@ func TestALeaderThatLeadsAgainReportsAsANewLeader(t *testing.T) {
 	setRC(t, h.store, testPolicy(StateEnforce, testAddedAt), testExceptions(""))
 	h.reconcile()
 
+	require.NotEmpty(t, h.c.pacing)
+	require.NotEmpty(t, h.c.firstSeen)
 	leading = false
 	h.reconcile()
+	assert.Empty(t, h.c.pacing)
+	assert.Empty(t, h.c.firstSeen)
+	assert.Empty(t, h.c.events.completed)
 	leading = true
 	f.events = nil
 	h.at(testAddedAt.Add(24*time.Hour + 20*time.Minute))
@@ -567,6 +572,7 @@ func TestAClusterEventWaitsForACompletePassOverItsVersion(t *testing.T) {
 	clusters := f.ofType(eventTypeCluster)
 	require.Len(t, clusters, 1, "the hourly event goes out all the same")
 	assert.Equal(t, float64(1), clusters[0]["policy_version"], "with the version its last complete pass reconciled")
+	assert.Equal(t, testAddedAt.Add(24*time.Hour), dateOf(t, clusters[0]), "with the date of that complete pass")
 
 	failPatches = false
 	f.events = nil
@@ -847,4 +853,89 @@ func TestReadinessReportsAnInconclusiveReviewAsAnError(t *testing.T) {
 	permissions := readiness[0]["permissions"].([]any)
 	assert.Equal(t, map[string]any{"group": "", "resource": "pods", "verb": "watch", "allowed": false, "error": "the webhook authorizer is unavailable"},
 		permissions[len(permissions)-1])
+}
+
+func TestUppercaseClusterUUIDMatchesPolicyAndStops(t *testing.T) {
+	h := newHarness(t)
+	h.store = NewStore(strings.ToUpper(testCluster))
+	h.c.store = h.store
+	f := withEvents(h)
+	setRC(t, h.store, testPolicy(StateEnforce, testAddedAt),
+		testExceptions(`"emergency_stops": [{"clusters": ["`+testCluster+`"]}]`))
+	exc, ok := h.store.Exceptions(ControlCapabilities, 1)
+	require.True(t, ok)
+	assert.True(t, exc.Stops(h.store.ClusterID(), "shop", "web", "app", "web:1"))
+
+	h.reconcile()
+	clusters := f.ofType(eventTypeCluster)
+	require.Len(t, clusters, 1)
+	assert.Equal(t, testCluster, clusters[0]["cluster_id"])
+}
+
+func TestClusterStatusChangesWithExceptionsGenerationAndRefusal(t *testing.T) {
+	h := newHarness(t)
+	f := withEvents(h)
+	policy := testPolicy(StateEnforce, testAddedAt)
+	load := func(exceptions []byte) {
+		f.events = nil
+		setRCVersion(t, h.store, 1, policy, exceptions)
+		h.reconcile()
+	}
+	load(testExceptions(""))
+	generationTwo := func(fields string) []byte {
+		return []byte(strings.Replace(string(testExceptions(fields)), `"generation": 1`, `"generation": 2`, 1))
+	}
+	load(generationTwo(""))
+	clusters := f.ofType(eventTypeCluster)
+	require.Len(t, clusters, 1)
+	assert.Equal(t, float64(2), clusters[0]["exceptions_generation"])
+
+	load(generationTwo(`"requires": ["future"]`))
+	clusters = f.ofType(eventTypeCluster)
+	require.Len(t, clusters, 1)
+	assert.Contains(t, clusters[0]["refused"], "future")
+
+	load(generationTwo(""))
+	clusters = f.ofType(eventTypeCluster)
+	require.Len(t, clusters, 1)
+	assert.Empty(t, clusters[0]["refused"])
+}
+
+func TestHourlyRetryKeepsOriginalDeploymentPayload(t *testing.T) {
+	d := withExclusion(testDeployment("web"), ReasonRolledBack, rolledBackAt, "app")
+	h := newHarness(t, d)
+	f := withEvents(h)
+	f.refuseStatus = ReasonRolledBack
+	setRCVersion(t, h.store, 1, testPolicy(StateEnforce, testAddedAt), testExceptions(""))
+	h.reconcile()
+
+	f.events, f.refuseStatus = nil, ""
+	setRCVersion(t, h.store, 2, testPolicy(StateEnforce, testAddedAt), testExceptions(""))
+	h.at(testAddedAt.Add(25 * time.Hour))
+	h.reconcile()
+
+	events := f.ofType(eventTypeDeployment)
+	require.Len(t, events, 1)
+	assert.Equal(t, float64(1), events[0]["policy_version"])
+	assert.Equal(t, testAddedAt.Add(24*time.Hour), dateOf(t, events[0]))
+}
+
+func TestReplacingContainersKeepsTheQueuedSnapshotImmutable(t *testing.T) {
+	d := testDeployment("web")
+	h := newHarness(t, d)
+	f := withEvents(h)
+	f.refuse = true
+	setRCVersion(t, h.store, 1, testPolicy(StateEnforce, testAddedAt), testExceptions(""))
+	h.c.snapshotPolicies()
+	h.c.reportContainers("hp-caps", d, []string{"app"}, "applied", "")
+	k := statusKey{"hp-caps", "shop/web"}
+	require.Len(t, h.c.events.unsent[k], 1)
+	queued := h.c.events.unsent[k][0]
+
+	h.at(testAddedAt.Add(25 * time.Hour))
+	h.c.reportContainers("hp-caps", d, []string{"sidecar"}, "applied", "")
+	require.Len(t, h.c.events.unsent[k], 1)
+	assert.Equal(t, []string{"app"}, queued.Containers)
+	assert.Equal(t, testAddedAt.Add(24*time.Hour), queued.Date)
+	assert.Equal(t, []string{"sidecar"}, h.c.events.unsent[k][0].Containers)
 }

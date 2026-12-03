@@ -15,6 +15,7 @@ import (
 	"fmt"
 	"os"
 	"sort"
+	"strings"
 	"sync"
 	"time"
 
@@ -85,7 +86,7 @@ type Store struct {
 
 // NewStore returns an empty Store for the cluster whose ID is clusterID.
 func NewStore(clusterID string) *Store {
-	return &Store{clusterID: clusterID, rc: newConfigs(), file: newConfigs(), changes: make(chan struct{}, 1)}
+	return &Store{clusterID: strings.ToLower(clusterID), rc: newConfigs(), file: newConfigs(), changes: make(chan struct{}, 1)}
 }
 
 // ClusterID returns the ID of this cluster.
