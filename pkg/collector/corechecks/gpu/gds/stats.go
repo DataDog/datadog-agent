@@ -52,8 +52,11 @@ type Stats struct {
 	// the per-GPU lines.
 	PeerStatsEnabled bool
 	// IOStatsHeaderFound is true when the "IO stats: ..., peer IO stats: ..."
-	// header was present. Without it, RWStatsEnabled is inferred from the data.
+	// header was present. Without it, both settings are inferred from the data.
 	IOStatsHeaderFound bool
+	// PeerStatsKnown is false when PeerStatsEnabled cannot be determined: no
+	// "IO stats" header and no GPU line to infer it from.
+	PeerStatsKnown bool
 
 	// ShadowBufferMiB is "Active Shadow-Buffer (MiB)" ("(MB)" on older drivers).
 	ShadowBufferMiB uint64
@@ -133,10 +136,19 @@ func Parse(r io.Reader) (*Stats, error) {
 		return nil, err
 	}
 
-	if !stats.IOStatsHeaderFound {
+	if stats.IOStatsHeaderFound {
+		stats.PeerStatsKnown = true
+	} else {
 		// Older or unknown layouts: the request count is only printed when
-		// read/write stats are enabled.
+		// read/write stats are enabled, and cross_root_port(%) only when peer
+		// stats are, which a GPU line tells.
 		_, stats.RWStatsEnabled = stats.Value(SectionReads, "n")
+		for i := range stats.GPUs {
+			stats.PeerStatsKnown = true
+			if _, ok := stats.GPUs[i].Fields["cross_root_port(%)"]; ok {
+				stats.PeerStatsEnabled = true
+			}
+		}
 	}
 	return stats, nil
 }

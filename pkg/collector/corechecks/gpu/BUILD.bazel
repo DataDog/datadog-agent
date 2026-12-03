@@ -224,7 +224,7 @@ dd_agent_go_test(
         "tags_test.go",
         "tpu_host_test.go",
     ],
-    data = ["//pkg/collector/corechecks/gpu/gds:testdata"],  # keep
+    data = ["//pkg/collector/corechecks/gpu/gds:testdata"],
     embed = [":gpu"],
     gotags_sets = [["nvml"]],
     include_default = False,

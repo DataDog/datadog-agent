@@ -136,7 +136,9 @@ tags:
   rw_stats_enabled:
     regex: "^(true|false)$"
   peer_stats_enabled:
+    # Absent when it cannot be determined (no "IO stats" header and no GPU line).
     regex: "^(true|false)$"
+    optional: true
 
 tagsets:
   container:

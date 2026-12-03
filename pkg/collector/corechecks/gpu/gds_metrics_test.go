@@ -145,30 +145,49 @@ func TestGDSMetricsDropsUnderflowedInFlight(t *testing.T) {
 	snd.AssertMetric(t, "MonotonicCount", "gpu.gds.batch.count", 3, "", nil)
 }
 
-func TestGDSMetricsGPUTagFallback(t *testing.T) {
-	c := &Check{procRoot: gdsProcRoot(t, "v2.31-long-active.txt")}
+// Per-GPU series carry the device tagset, which only the tagger provides: a GPU
+// the tagger does not know yet is skipped, and reported once it is known.
+func TestGDSMetricsPerGPUWaitsForTagger(t *testing.T) {
+	procRoot := gdsProcRoot(t, "v2.31-long-active.txt")
+
+	unknown := &Check{procRoot: procRoot, tagger: gdsFakeTaggerFor(t, nil)}
 	snd := newGDSTestSender(t)
+	unknown.emitGDSMetrics(snd)
+	snd.AssertNotCalled(t, "Gauge", "gpu.gds.memory.registered", mock.Anything, mock.Anything, mock.Anything)
+	snd.AssertNotCalled(t, "Gauge", "gpu.gds.cross_root_port.ratio", mock.Anything, mock.Anything, mock.Anything)
+	snd.AssertMetric(t, "MonotonicCount", "gpu.gds.read.count", 654694, "", nil)
 
-	c.emitGDSMetrics(snd)
-
-	// No tagger: the lowercase UUID, with NVML's "GPU-" prefix, is the only tag.
-	snd.AssertMetric(t, "Gauge", "gpu.gds.memory.registered", 4*bytesPerMiB, "", []string{"gpu_uuid:" + strings.ToLower(gdsTestGPUUUID)})
+	deviceTags := []string{"gpu_uuid:" + strings.ToLower(gdsTestGPUUUID), "gpu_device:nvidia_l4"}
+	known := &Check{procRoot: procRoot, tagger: gdsFakeTagger(t, deviceTags)}
+	snd = newGDSTestSender(t)
+	known.emitGDSMetrics(snd)
+	snd.AssertMetric(t, "Gauge", "gpu.gds.memory.registered", 4*bytesPerMiB, "", deviceTags)
 }
 
 func TestGDSMetricsOldSpelling(t *testing.T) {
-	c := &Check{procRoot: gdsProcRoot(t, "old-format.txt")}
+	firstGPU := []string{"gpu_uuid:gpu-aabbccdd-0011-2233-4455-66778899aabb"}
+	secondGPU := []string{"gpu_uuid:gpu-11223344-5566-7788-99aa-bbccddeeff00"}
+	c := &Check{
+		procRoot: gdsProcRoot(t, "old-format.txt"),
+		tagger: gdsFakeTaggerFor(t, map[string][]string{
+			"GPU-aabbccdd-0011-2233-4455-66778899aabb": firstGPU,
+			"GPU-11223344-5566-7788-99aa-bbccddeeff00": secondGPU,
+		}),
+	}
 	snd := newGDSTestSender(t)
 
 	c.emitGDSMetrics(snd)
 
 	snd.AssertMetric(t, "MonotonicCount", "gpu.gds.read.bytes", 20*bytesPerMiB, "", nil)
 	snd.AssertMetric(t, "MonotonicCount", "gpu.gds.write.bytes", 6*bytesPerMiB, "", nil)
-	snd.AssertMetric(t, "Gauge", "gpu.gds.memory.registered", 8*bytesPerMiB, "", nil)
-	snd.AssertMetric(t, "Gauge", "gpu.gds.memory.max_pinned", 16*bytesPerMiB, "", nil)
-	snd.AssertMetric(t, "Gauge", "gpu.gds.memory.registered", 5*bytesPerMiB, "", []string{"gpu_uuid:gpu-11223344-5566-7788-99aa-bbccddeeff00"})
-	snd.AssertMetric(t, "Gauge", "gpu.gds.memory.bounce_buffer", 1*bytesPerMiB, "", []string{"gpu_uuid:gpu-11223344-5566-7788-99aa-bbccddeeff00"})
+	snd.AssertMetric(t, "Gauge", "gpu.gds.memory.registered", 8*bytesPerMiB, "", firstGPU)
+	snd.AssertMetric(t, "Gauge", "gpu.gds.memory.max_pinned", 16*bytesPerMiB, "", firstGPU)
+	snd.AssertMetric(t, "Gauge", "gpu.gds.memory.registered", 5*bytesPerMiB, "", secondGPU)
+	snd.AssertMetric(t, "Gauge", "gpu.gds.memory.bounce_buffer", 1*bytesPerMiB, "", secondGPU)
 	snd.AssertMetric(t, "Gauge", "gpu.gds.shadow_buffer.memory", 3*bytesPerMiB, "", nil)
-	snd.AssertMetric(t, "Gauge", "gpu.gds.driver.info", 1, "", []string{"nvfs_driver_version:2.7.47"})
+	// No "IO stats" header: rw stats inferred from the request count, peer
+	// stats from the GPU lines, which have no cross_root_port(%).
+	snd.AssertMetric(t, "Gauge", "gpu.gds.driver.info", 1, "", []string{"nvfs_driver_version:2.7.47", "rw_stats_enabled:true", "peer_stats_enabled:false"})
 }
 
 // Every counter has a distinct value, so a mapping to the wrong metric or tag fails.
@@ -194,7 +213,8 @@ Error				: cpu-gpu-pages=23 sg-ext=24 dma-map=25 dma-ref=26
 Ops				: Read=36 Write=37 BatchIO=38
 GPU 0000:31:00.0  uuid:b9d836e2-27b9-2749-e00e-794cd8c80451 : Registered_MiB=42 Cache_MiB=43 max_pinned_MiB=44 cross_root_port(%)=45
 `), 0o444))
-	c := &Check{procRoot: root}
+	gpuTags := []string{"gpu_uuid:" + strings.ToLower(gdsTestGPUUUID)}
+	c := &Check{procRoot: root, tagger: gdsFakeTagger(t, gpuTags)}
 	snd := newGDSTestSender(t)
 
 	c.emitGDSMetrics(snd)
@@ -219,7 +239,6 @@ GPU 0000:31:00.0  uuid:b9d836e2-27b9-2749-e00e-794cd8c80451 : Registered_MiB=42 
 	for op, value := range map[string]float64{"read": 36, "write": 37, "batch": 38} {
 		snd.AssertMetric(t, "Gauge", "gpu.gds.ops.in_flight", value, "", []string{"gds_op:" + op})
 	}
-	gpuTags := []string{"gpu_uuid:" + strings.ToLower(gdsTestGPUUUID)}
 	snd.AssertMetricOnce(t, "Gauge", "gpu.gds.bar1.active_maps", 21, "", nil)
 	snd.AssertMetricOnce(t, "Gauge", "gpu.gds.shadow_buffer.memory", 40*bytesPerMiB, "", nil)
 	snd.AssertMetricOnce(t, "Gauge", "gpu.gds.processes.active", 41, "", nil)
@@ -238,7 +257,7 @@ func TestGDSMetricsDropsCrossRootPortAbove100(t *testing.T) {
 	require.NoError(t, os.MkdirAll(dir, 0o755))
 	content := strings.Replace(string(data), "cross_root_port(%)=100", "cross_root_port(%)=101", 1)
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "stats"), []byte(content), 0o444))
-	c := &Check{procRoot: root}
+	c := &Check{procRoot: root, tagger: gdsFakeTagger(t, []string{"gpu_uuid:" + strings.ToLower(gdsTestGPUUUID)})}
 	snd := newGDSTestSender(t)
 
 	c.emitGDSMetrics(snd)
@@ -456,7 +475,14 @@ func TestGDSMetricsFollowSpec(t *testing.T) {
 
 // gdsFakeTagger returns a tagger that knows the test GPU with the given tags.
 func gdsFakeTagger(t *testing.T, tags []string) taggermock.Mock {
+	return gdsFakeTaggerFor(t, map[string][]string{gdsTestGPUUUID: tags})
+}
+
+// gdsFakeTaggerFor returns a tagger that knows the given GPUs (NVML UUIDs).
+func gdsFakeTaggerFor(t *testing.T, gpuTags map[string][]string) taggermock.Mock {
 	fakeTagger := taggerfxmock.SetupFakeTagger(t)
-	fakeTagger.SetTags(taggertypes.NewEntityID(taggertypes.GPU, gdsTestGPUUUID), "test", tags, nil, nil, nil)
+	for uuid, tags := range gpuTags {
+		fakeTagger.SetTags(taggertypes.NewEntityID(taggertypes.GPU, uuid), "test", tags, nil, nil, nil)
+	}
 	return fakeTagger
 }

@@ -138,9 +138,12 @@ func TestParseUnknownContentIsSkipped(t *testing.T) {
 
 func TestParseOldSpelling(t *testing.T) {
 	s := parseFixture(t, "old-format.txt")
-	// No "IO stats:" header: rw stats are inferred from the presence of "n".
+	// No "IO stats:" header: rw stats are inferred from the presence of "n",
+	// peer stats from the GPU lines, which have no cross_root_port(%).
 	assert.False(t, s.IOStatsHeaderFound)
 	assert.True(t, s.RWStatsEnabled)
+	assert.True(t, s.PeerStatsKnown)
+	assert.False(t, s.PeerStatsEnabled)
 
 	v, ok := s.FirstValue(SectionReads, "readMiB", "readmb")
 	require.True(t, ok)
@@ -158,6 +161,18 @@ func TestParseOldSpelling(t *testing.T) {
 	v, ok = s.GPUs[1].FirstField("Registered_MiB", "Registered_MB", "pinned_MB")
 	require.True(t, ok)
 	assert.Equal(t, uint64(5), v)
+}
+
+func TestParseInfersPeerStatsWithoutHeader(t *testing.T) {
+	s, err := Parse(strings.NewReader("GPU 0000:41:00.0  uuid:aabbccdd-0011-2233-4455-66778899aabb : Registered_MiB=1 cross_root_port(%)=7\n"))
+	require.NoError(t, err)
+	assert.True(t, s.PeerStatsKnown)
+	assert.True(t, s.PeerStatsEnabled)
+
+	s, err = Parse(strings.NewReader("Reads : err=0 io_state_err=0\n"))
+	require.NoError(t, err)
+	assert.False(t, s.PeerStatsKnown, "no header and no GPU line: unknown")
+	assert.False(t, s.RWStatsEnabled)
 }
 
 func TestParseEmpty(t *testing.T) {

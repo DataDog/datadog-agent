@@ -16,7 +16,6 @@ import (
 	"path/filepath"
 	"slices"
 	"strconv"
-	"strings"
 	"time"
 
 	taggertypes "github.com/DataDog/datadog-agent/comp/core/tagger/types"
@@ -228,7 +227,13 @@ func (c *Check) sendGDSMetrics(snd sender.Sender, stats *gds.Stats) {
 		if c.isDeviceExcluded("GPU-" + gpu.UUID) {
 			continue
 		}
-		tags := c.gdsGPUTags(gpu.UUID)
+		tags, known := c.gdsGPUTags(gpu.UUID)
+		if !known {
+			// The per-GPU metrics carry the device tagset, which only the
+			// tagger provides: skip the GPU until it knows it (the first runs
+			// after the Agent starts) rather than emit a UUID-only series.
+			continue
+		}
 		if v, ok := gpu.FirstField("Registered_MiB", "Registered_MB", "pinned_MB"); ok {
 			gauge("memory.registered", float64(v*bytesPerMiB), tags)
 		}
@@ -247,9 +252,9 @@ func (c *Check) sendGDSMetrics(snd sender.Sender, stats *gds.Stats) {
 }
 
 func gdsDriverInfoTags(stats *gds.Stats) []string {
-	tags := []string{
-		"rw_stats_enabled:" + strconv.FormatBool(stats.RWStatsEnabled),
-		"peer_stats_enabled:" + strconv.FormatBool(stats.PeerStatsEnabled),
+	tags := []string{"rw_stats_enabled:" + strconv.FormatBool(stats.RWStatsEnabled)}
+	if stats.PeerStatsKnown {
+		tags = append(tags, "peer_stats_enabled:"+strconv.FormatBool(stats.PeerStatsEnabled))
 	}
 	if stats.GDSVersion != "" {
 		tags = append(tags, "gds_version:"+stats.GDSVersion)
@@ -263,18 +268,16 @@ func gdsDriverInfoTags(stats *gds.Stats) []string {
 	return tags
 }
 
-// gdsGPUTags returns the tags of a GPU from its nvidia-fs UUID (lowercase,
-// without the "GPU-" prefix NVML uses). They are looked up in the tagger on
-// every run, as the check does for its device tags, and fall back to the UUID
-// alone until the tagger knows the GPU. The fallback is not cached.
-func (c *Check) gdsGPUTags(driverUUID string) []string {
-	uuid := "GPU-" + driverUUID
-	if c.tagger != nil {
-		tags, err := c.tagger.Tag(taggertypes.NewEntityID(taggertypes.GPU, uuid), taggertypes.ChecksConfigCardinality)
-		if err == nil && len(tags) > 0 {
-			return tags
-		}
+// gdsGPUTags returns the tagger's tags of a GPU from its nvidia-fs UUID
+// (lowercase, without the "GPU-" prefix NVML uses), looked up on every run, and
+// whether the tagger knows the GPU.
+func (c *Check) gdsGPUTags(driverUUID string) ([]string, bool) {
+	if c.tagger == nil {
+		return nil, false
 	}
-	// Lowercase, like the tagger's gpu_uuid tag.
-	return []string{"gpu_uuid:" + strings.ToLower(uuid)}
+	tags, err := c.tagger.Tag(taggertypes.NewEntityID(taggertypes.GPU, "GPU-"+driverUUID), taggertypes.ChecksConfigCardinality)
+	if err != nil || len(tags) == 0 {
+		return nil, false
+	}
+	return tags, true
 }
