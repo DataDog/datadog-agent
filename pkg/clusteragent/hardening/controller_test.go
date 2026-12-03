@@ -76,9 +76,18 @@ func replicaSet(d *appsv1.Deployment, template corev1.PodTemplateSpec, rev int) 
 	}
 }
 
-// hardenedPod returns a pod of rs on which the webhook applied the policy.
+// hardenedPod returns a pod of rs on which the webhook applied the policy: its
+// containers carry every control.
 func hardenedPod(rs *appsv1.ReplicaSet, status corev1.ContainerStatus) *corev1.Pod {
 	status.Name = "app"
+	spec := rs.Spec.Template.Spec.DeepCopy()
+	for i := range spec.Containers {
+		spec.Containers[i].SecurityContext = &corev1.SecurityContext{
+			Capabilities:             &corev1.Capabilities{Drop: []corev1.Capability{"ALL"}},
+			RunAsNonRoot:             ptr.To(true),
+			AllowPrivilegeEscalation: ptr.To(false),
+		}
+	}
 	annotations := map[string]string{AppliedAnnotation: `{"hp-caps/app":"applied"}`}
 	for k, v := range rs.Spec.Template.Annotations {
 		annotations[k] = v
@@ -88,6 +97,7 @@ func hardenedPod(rs *appsv1.ReplicaSet, status corev1.ContainerStatus) *corev1.P
 			Name: rs.Name + "-x", Namespace: rs.Namespace, Labels: rs.Spec.Template.Labels, Annotations: annotations,
 			OwnerReferences: []metav1.OwnerReference{{Kind: "ReplicaSet", Name: rs.Name, UID: rs.UID, Controller: ptr.To(true)}},
 		},
+		Spec:   *spec,
 		Status: corev1.PodStatus{ContainerStatuses: []corev1.ContainerStatus{status}},
 	}
 }
