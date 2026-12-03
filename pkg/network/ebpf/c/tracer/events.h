@@ -117,11 +117,13 @@ static __always_inline int cleanup_conn(void *ctx, conn_tuple_t *tup, struct soc
     }
 
     // A TCP connection with no conn_stats entry (conn_stats was full) may have its TCP stats in
-    // tcp_stats_fallback: report it with those and zeroed conn_stats. One that has a conn_stats entry can still
-    // have a fallback entry left by a race with the adoption in get_conn_stats; delete it.
+    // tcp_stats_fallback: report it with those and zeroed conn_stats. Any other connection can still have a
+    // fallback entry left by a race with adoption; just delete it. That includes one whose conn_stats entry
+    // another CPU is flushing (our delete lost): reporting the fallback entry would emit a second close.
     if (is_tcp && tcp_stats_fallback_in_use()) {
-        bool taken = take_tcp_stats_fallback(&conn.tup, flushable ? NULL : &conn.tcp_stats, false);
-        flushable = flushable || taken;
+        bool report = !cse;
+        bool taken = take_tcp_stats_fallback(&conn.tup, report ? &conn.tcp_stats : NULL, false);
+        flushable = flushable || (report && taken);
     }
 
     if (is_udp && !flushable) {
