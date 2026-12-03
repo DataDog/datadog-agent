@@ -13,6 +13,8 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"os"
+	"strconv"
 	"sync"
 	"time"
 
@@ -42,6 +44,7 @@ import (
 	"github.com/DataDog/datadog-agent/pkg/fleet/installer/telemetry"
 	par "github.com/DataDog/datadog-agent/pkg/privateactionrunner"
 	parconfig "github.com/DataDog/datadog-agent/pkg/privateactionrunner/adapters/config"
+	parconstants "github.com/DataDog/datadog-agent/pkg/privateactionrunner/adapters/constants"
 	"github.com/DataDog/datadog-agent/pkg/privateactionrunner/adapters/parversion"
 	pkgrcclient "github.com/DataDog/datadog-agent/pkg/privateactionrunner/adapters/rcclient"
 	"github.com/DataDog/datadog-agent/pkg/privateactionrunner/autoconnections"
@@ -351,7 +354,7 @@ func (p *PrivateActionRunner) startExecutor(ctx context.Context) error {
 	if cfg != nil {
 		taskTimeoutSeconds = cfg.MaxTaskTimeoutSeconds
 	}
-	drainTimeout := executorDrainTimeout(taskTimeoutSeconds)
+	drainTimeout := executorDrainTimeout(taskTimeoutSeconds, os.Getenv(parconstants.InternalDrainTimeoutSecondsEnvVar))
 	idleTimeout := executorIdleTimeout(p.coreConfig.GetInt(par.IdleTimeoutSeconds))
 	if cfg == nil {
 		idleTimeout = time.Minute
@@ -439,12 +442,17 @@ func (p *PrivateActionRunner) getKeysManager() taskverifier.KeysManager {
 // maxExecutorDrainTimeout matches par-control's drain timeout.
 const maxExecutorDrainTimeout = 60 * time.Second
 
-// executorDrainTimeout returns the task timeout capped at maxExecutorDrainTimeout.
-func executorDrainTimeout(taskTimeoutSeconds *int32) time.Duration {
-	if taskTimeoutSeconds == nil || *taskTimeoutSeconds <= 0 {
-		return maxExecutorDrainTimeout
+// executorDrainTimeout returns the task timeout capped at maxExecutorDrainTimeout,
+// or at a lower overrideSeconds when set.
+func executorDrainTimeout(taskTimeoutSeconds *int32, overrideSeconds string) time.Duration {
+	limit := maxExecutorDrainTimeout
+	if secs, err := strconv.Atoi(overrideSeconds); err == nil && secs > 0 {
+		limit = min(time.Duration(secs)*time.Second, limit)
 	}
-	return min(time.Duration(*taskTimeoutSeconds)*time.Second, maxExecutorDrainTimeout)
+	if taskTimeoutSeconds == nil || *taskTimeoutSeconds <= 0 {
+		return limit
+	}
+	return min(time.Duration(*taskTimeoutSeconds)*time.Second, limit)
 }
 
 func executorIdleTimeout(idleSeconds int) time.Duration {

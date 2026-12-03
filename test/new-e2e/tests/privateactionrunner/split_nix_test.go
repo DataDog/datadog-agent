@@ -9,6 +9,7 @@ import (
 	_ "embed"
 	"encoding/json"
 	"fmt"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -34,6 +35,9 @@ const (
 	procmgrSocket      = "/var/run/datadog-procmgrd/dd-procmgrd.sock"
 	parIdentityPath    = "/etc/datadog-agent/privateactionrunner_private_identity.json"
 	parConfigStaging   = "/tmp/par-e2e-datadog.yaml"
+	parLogFile         = "/var/log/datadog/private-action-runner.log"
+	// Lowers PAR's 60s shutdown drain through DD_INTERNAL_PAR_DRAIN_TIMEOUT_SECONDS.
+	parDrainTimeout = 10 * time.Second
 )
 
 //go:embed fixtures/self-enroll.yaml.tmpl
@@ -72,7 +76,10 @@ func TestLinuxPARSplitSuite(t *testing.T) {
 				scenec2.WithFakeIntakeOptions(awsfakeintake.WithLoadBalancer()),
 				scenec2.WithAgentOptions(
 					agentparams.WithAgentConfig(config),
-					agentparams.WithFile("/etc/datadog-agent/environment", "DD_INTERNAL_PAR_USE_DD_URL_FOR_OPMS=true\n", true),
+					agentparams.WithFile("/etc/datadog-agent/environment", fmt.Sprintf(
+						"DD_INTERNAL_PAR_USE_DD_URL_FOR_OPMS=true\nDD_INTERNAL_PAR_DRAIN_TIMEOUT_SECONDS=%d\n",
+						int(parDrainTimeout.Seconds()),
+					), true),
 				),
 			),
 		),
@@ -193,6 +200,68 @@ func (s *linuxPARSplitSuite) TestSplitControlPlaneEndToEnd() {
 	// datadog.yaml and the persisted identity file.
 	s.testBootstrapIdentityScenarios()
 
+}
+
+// TestStopInterruptsRunningAction stops par-control while an action runs and checks that par-control
+// reports it as interrupted and that the executor stops running it.
+func (s *linuxPARSplitSuite) TestStopInterruptsRunningAction() {
+	client := s.Env().FakeIntake.Client()
+	s.Require().NoError(client.FlushPAR())
+	s.resetSigningKeyState()
+	s.T().Cleanup(s.resetSigningKeyState)
+	s.T().Cleanup(func() {
+		s.startControl()
+		s.waitForProcessState(parControlProcess, "Running", 2*time.Minute)
+	})
+	s.startControl()
+	s.waitForProcessState(parControlProcess, "Running", 2*time.Minute)
+
+	logOffset := s.parLogSize()
+	setPARTaskSigningKey(s.T(), client, s.signingKey1)
+	taskID := uuid.New().String()
+	s.Require().NoError(client.EnqueuePARTask(taskID, runCommandAction, map[string]interface{}{
+		"command":         "while true; do true; done",
+		"allowedCommands": []string{"rshell:true"},
+	}))
+	s.waitForProcessState(parExecutorProcess, "Running", 2*time.Minute)
+	s.deliverSigningKeyAfterSubscription(s.signingKey1)
+	s.waitForPARLog(logOffset, "Running private action")
+	_, err := client.GetPARTaskResult(taskID, time.Second)
+	s.Require().Error(err, "the action must still be running")
+
+	start := time.Now()
+	s.Require().NoError(s.runProcmgr("stop", parControlProcess))
+	s.waitForProcessInactive(parControlProcess, 90*time.Second)
+	// par-control exits on its own after its drain, well before procmgr's 70s stop_timeout.
+	elapsed := time.Since(start)
+	s.Require().GreaterOrEqual(elapsed, parDrainTimeout, "par-control did not wait for its drain")
+	s.Require().Less(elapsed, parDrainTimeout+20*time.Second, "par-control did not exit after its drain")
+
+	result, err := client.GetPARTaskResult(taskID, 30*time.Second)
+	s.Require().NoError(err)
+	s.Require().False(result.Success, "interrupted action reported as successful: %+v", result)
+	s.Require().Equal("runner stopped before the action completed", result.ErrorDetails)
+
+	// Logged only once the action itself returns, so the cancellation reached it.
+	s.waitForPARLog(logOffset, "Private actions completed with failure")
+}
+
+// parLogSize returns the size of the PAR log, so later reads only see new lines.
+func (s *linuxPARSplitSuite) parLogSize() int {
+	output := s.Env().RemoteHost.MustExecute("sudo stat -c %s " + parLogFile + " 2>/dev/null || echo 0")
+	size, err := strconv.Atoi(strings.TrimSpace(output))
+	s.Require().NoError(err, output)
+	return size
+}
+
+// waitForPARLog waits for message in the PAR log after offset.
+func (s *linuxPARSplitSuite) waitForPARLog(offset int, message string) {
+	s.T().Helper()
+	s.Require().EventuallyWithT(func(c *assert.CollectT) {
+		output, err := s.Env().RemoteHost.Execute(fmt.Sprintf("sudo tail -c +%d %s", offset+1, parLogFile))
+		require.NoError(c, err)
+		require.Contains(c, output, message)
+	}, 2*time.Minute, 2*time.Second, "%s should log %q", parExecutorProcess, message)
 }
 
 func (s *linuxPARSplitSuite) testCoreAgentUnavailableRecovery() {

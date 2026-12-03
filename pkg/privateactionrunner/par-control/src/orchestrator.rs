@@ -17,6 +17,10 @@ use tokio::sync::{Semaphore, watch};
 /// `INTERNAL_ERROR` from the ActionPlatformErrorCode proto.
 const INTERNAL_ERROR: i32 = 1;
 
+const DRAIN_TIMEOUT: Duration = Duration::from_secs(60);
+/// Internal-only, for tests: lowers the shutdown drain. NOT intended for customer use.
+const DRAIN_TIMEOUT_ENV_VAR: &str = "DD_INTERNAL_PAR_DRAIN_TIMEOUT_SECONDS";
+
 #[derive(Clone)]
 pub struct Params {
     pub pool_size: usize,
@@ -51,8 +55,24 @@ impl Params {
             publish_max_attempts: 3,
             publish_min_backoff: Duration::from_secs(1),
             publish_max_backoff: Duration::from_secs(5),
-            drain_timeout: Duration::from_secs(60),
+            drain_timeout: drain_timeout(std::env::var(DRAIN_TIMEOUT_ENV_VAR).ok().as_deref()),
             publish_grace: Duration::from_secs(5),
+        }
+    }
+}
+
+/// Only values that lower the default are honored, so the drain always fits `stop_timeout`.
+fn drain_timeout(override_secs: Option<&str>) -> Duration {
+    let Some(value) = override_secs else {
+        return DRAIN_TIMEOUT;
+    };
+    match value.trim().parse::<u64>().map(Duration::from_secs) {
+        Ok(timeout) if !timeout.is_zero() && timeout <= DRAIN_TIMEOUT => timeout,
+        _ => {
+            warn!(
+                "ignoring {DRAIN_TIMEOUT_ENV_VAR}={value}: expected 1 to {DRAIN_TIMEOUT:?} in seconds"
+            );
+            DRAIN_TIMEOUT
         }
     }
 }
@@ -1193,6 +1213,16 @@ mod tests {
             &s.published_outcomes[0],
             Outcome::Failure { message, .. } if message == "runner stopped before the action completed"
         ));
+    }
+
+    #[test]
+    fn drain_timeout_override_only_lowers_the_default() {
+        assert_eq!(drain_timeout(None), DRAIN_TIMEOUT);
+        assert_eq!(drain_timeout(Some("10")), Duration::from_secs(10));
+        assert_eq!(drain_timeout(Some("60")), DRAIN_TIMEOUT);
+        for ignored in ["0", "61", "-1", "abc", ""] {
+            assert_eq!(drain_timeout(Some(ignored)), DRAIN_TIMEOUT, "{ignored}");
+        }
     }
 
     #[tokio::test]
