@@ -87,7 +87,6 @@ build do
     env_rpath['CGO_LDFLAGS'] = "-Wl,-rpath,#{install_dir}/embedded/lib #{env['CGO_LDFLAGS']}"
     env.delete('LD_RUN_PATH')
   end
-  env = env_rpath if fips_mode?
 
   # we assume the go deps are already installed before running omnibus
   if windows_target?
