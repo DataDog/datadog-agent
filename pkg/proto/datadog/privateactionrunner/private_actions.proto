@@ -89,6 +89,7 @@ message ConnectionTokenV2 {
   oneof source {
     PlainText plain_text = 2;
     RunnerCredential runner_credential = 5;
+    Sealed sealed = 6;
   }
 
   message PlainText {
@@ -98,6 +99,15 @@ message ConnectionTokenV2 {
   message RunnerCredential {
     // Identifier in the runner credential catalog.
     string key = 1;
+  }
+
+  // A task-scoped secret sealed to the key this runner made for the task with
+  // prepareEncryption. Same field numbers as dd-source's copy of this file.
+  message Sealed {
+    // Base64 of the sealed value.
+    string encrypted_value = 1;
+    string encryption_context_id = 2;
+    string key_type = 3;
   }
 }
 
@@ -135,4 +145,7 @@ enum CredentialsType {
   BASIC_AUTH = 2;
   OAUTH2 = 3;
   CONNECTION_TOKENS_V2 = 5;
+  // No credentials on the runner: the user's access token arrives sealed with
+  // the task, as a secret Authorization header.
+  OAUTH2_USER_TOKEN = 6;
 }

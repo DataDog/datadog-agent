@@ -13,6 +13,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"strings"
 	"time"
 
@@ -27,6 +28,7 @@ type Handler struct {
 	allowIMDSEndpoints bool
 	httpTimeout        time.Duration
 	httpClientProvider httpclient.Provider
+	isURLAllowed       func(string) bool
 }
 
 func (h *Handler) WithHttpClientProvider(httpClientProvider httpclient.Provider) *Handler {
@@ -39,6 +41,7 @@ func NewHttpRequestAction(cfg *config.Config) *Handler {
 		allowIMDSEndpoints: cfg.AllowIMDSEndpoint,
 		httpTimeout:        cfg.HTTPTimeout,
 		httpClientProvider: httpclient.NewDefaultProvider(cfg),
+		isURLAllowed:       cfg.IsURLInAllowlist,
 	}
 }
 
@@ -134,13 +137,22 @@ func (h *Handler) Run(
 		return nil, util.DefaultActionErrorWithDisplayError(err, "fail to build header")
 	}
 
-	// Validate inputs
-	if credential != nil && credential.HttpDetails.BaseURL != "" {
-		baseURL := credential.HttpDetails.BaseURL
-		if baseURL != "" && !hasSameDomain(inputs.URL, baseURL) {
-			e := errors.New("specified URL does not match base URL configured in the Connection")
-			return nil, util.DefaultActionErrorWithDisplayError(e, e.Error())
+	if credential != nil && credential.Type == privateconnection.UserOAuth2TokenAuthType {
+		if err := setUserOAuth2Authorization(headers, credential); err != nil {
+			return nil, util.DefaultActionErrorWithDisplayError(err, err.Error())
 		}
+	}
+
+	// Validate inputs. The resolver requires a base URL for a user OAuth2
+	// connection, so this check and the redirect policy keep its token on the
+	// connection's host.
+	baseURL := ""
+	if credential != nil {
+		baseURL = credential.HttpDetails.BaseURL
+	}
+	if baseURL != "" && !hasSameDomain(inputs.URL, baseURL) {
+		e := errors.New("specified URL does not match base URL configured in the Connection")
+		return nil, util.DefaultActionErrorWithDisplayError(e, e.Error())
 	}
 
 	// BUILD URL
@@ -195,6 +207,9 @@ func (h *Handler) Run(
 	client, err := h.httpClientProvider.NewClient(&httpclient.RunnerHttpClientConfig{
 		AllowIMDSEndpoints: h.allowIMDSEndpoints,
 		HTTPTimeout:        h.httpTimeout,
+		// followRedirect: false must stop before the redirect is followed, not after.
+		DisableRedirects: inputs.FollowRedirect != nil && !*inputs.FollowRedirect,
+		CheckRedirectURL: h.redirectPolicy(baseURL),
 		Transport: &httpclient.RunnerHttpTransportConfig{
 			AllowExpiredCertificate: boolValueOrDefault(inputs.AllowExpiredCertificate, false),
 		},
@@ -253,4 +268,35 @@ func (h *Handler) Run(
 		Headers: resp.Header,
 	}
 	return output, nil
+}
+
+// setUserOAuth2Authorization adds the user's token, opened from the task's
+// connection. It is added after template evaluation, so it is never rendered,
+// and nothing else may set Authorization: a plain one would let the inputs
+// carry a user's token.
+func setUserOAuth2Authorization(headers map[string]string, credential *privateconnection.PrivateCredentials) error {
+	for name := range headers {
+		if strings.EqualFold(name, "Authorization") {
+			return errors.New("a user OAuth2 connection takes Authorization only from its sealed token")
+		}
+	}
+	if credential.Authorization == "" {
+		return errors.New("the user OAuth2 connection has no token")
+	}
+	headers["Authorization"] = credential.Authorization
+	return nil
+}
+
+// redirectPolicy applies the checks made on the first URL to every redirect hop:
+// the runner allowlist, and the connection's base URL when it has one.
+func (h *Handler) redirectPolicy(baseURL string) func(*url.URL) error {
+	return func(next *url.URL) error {
+		if h.isURLAllowed != nil && !h.isURLAllowed(next.String()) {
+			return errors.New("redirect url is not allowed by runner policy: check your configuration file")
+		}
+		if baseURL != "" && !hasSameDomain(next.String(), baseURL) {
+			return errors.New("redirect url does not match base URL configured in the Connection")
+		}
+		return nil
+	}
 }

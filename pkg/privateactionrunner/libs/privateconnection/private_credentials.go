@@ -14,12 +14,18 @@ type AuthType string
 const (
 	TokenAuthType AuthType = "Token Auth"
 	BasicAuthType AuthType = "Basic Auth"
+	// UserOAuth2TokenAuthType connections hold no credentials on the runner:
+	// the user's access token arrives sealed in the task's connection.
+	UserOAuth2TokenAuthType AuthType = "User OAuth2 Token"
 )
 
 type PrivateCredentials struct {
 	Type        AuthType
 	Tokens      []PrivateCredentialsToken
 	HttpDetails HttpDetails
+	// UserOAuth2TokenAuthType only: the opened Authorization header. Kept out
+	// of Tokens so that templates in headers, URLs and bodies can't read it.
+	Authorization string
 }
 
 type PrivateCredentialsToken struct {
