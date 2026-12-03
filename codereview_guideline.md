@@ -21,19 +21,23 @@ When a PR changes **shipped Agent runtime behavior** and has a clear coverage
 gap, you may add a single brief, optional note in the top-level review summary
 (not inline comments) naming the untested behavior, the failure it could miss,
 the cheapest test category that catches it (see
-`doc/guidelines/testing/test-categories.md`), and where it belongs. Omit the
-note when coverage is already adequate or the gap is minor.
+[`doc/guidelines/testing/test-categories.md`](doc/guidelines/testing/test-categories.md)),
+and where it belongs. Omit the note when coverage is already adequate or the gap
+is minor.
 
 High-signal gaps worth a brief summary note:
 
 1. A bug fix in Agent runtime code with no regression test.
 2. A new or changed user-visible runtime behavior (metric, tag, log line,
    payload field, config setting, CLI output, API response) with no test in any
-   category — for data-pipeline changes, note when a local fakeintake
-   integration test is missing.
+   category, or a data-pipeline change with no test asserting expected data
+   arrives in fakeintake (prefer a local fakeintake integration test unless the
+   installed Agent is part of the behavior).
 3. A change only E2E catches, with no E2E test and no local validation or QA
-   plan in the PR description (`qa/done` / `qa/rc-required` in
-   `doc/guidelines/contributing.md`).
+   plan in the PR description that exercises the installed Agent (see the
+   `qa/done` / `qa/rc-required` definitions in
+   [`doc/guidelines/contributing.md`](doc/guidelines/contributing.md):
+   `qa/rc-required` marks when such validation could not be done locally).
 
 **Skip test-coverage notes for:**
 - Changes already covered by an existing test on the base branch.
@@ -46,9 +50,10 @@ High-signal gaps worth a brief summary note:
 
 **Tests added or modified by the PR (inline, non-blocking):**
 When a PR adds a new E2E test whose assertions could be caught by a unit or
-integration test (per `doc/guidelines/testing/test-categories.md`), flag that
-inline using the `e2e-audit` skill if available. Keep this non-blocking for the
-correctness verdict.
+integration test (per
+[`doc/guidelines/testing/test-categories.md`](doc/guidelines/testing/test-categories.md)),
+flag that inline using the `e2e-audit` skill if available. Keep this
+non-blocking for the correctness verdict.
 
 ### Branch-conditional CI creates blind spots
 Most E2E tests only run on `main`, release branches (`N.N.x`), and RC tags —
