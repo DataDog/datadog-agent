@@ -215,6 +215,8 @@ func (s *linuxPARSplitSuite) TestStopInterruptsRunningAction() {
 	})
 	s.startControl()
 	s.waitForProcessState(parControlProcess, "Running", 2*time.Minute)
+	// par-control's startup also boots the executor; wait until it is idle so the next run is ours.
+	s.waitForProcessState(parExecutorProcess, "Exited", 3*time.Minute)
 
 	logOffset := s.parLogSize()
 	setPARTaskSigningKey(s.T(), client, s.signingKey1)
@@ -223,6 +225,11 @@ func (s *linuxPARSplitSuite) TestStopInterruptsRunningAction() {
 		"command":         "while true; do true; done",
 		"allowedCommands": []string{"rshell:true"},
 	}))
+	s.Require().EventuallyWithT(func(c *assert.CollectT) {
+		output, err := s.Env().RemoteHost.Execute("sudo journalctl -u datadog-agent-procmgr.service --no-pager --output=cat --since=-10min")
+		require.NoError(c, err)
+		require.Contains(c, output, "dequeued task "+taskID)
+	}, 2*time.Minute, 2*time.Second, "par-control should dequeue the task")
 	s.waitForProcessState(parExecutorProcess, "Running", 2*time.Minute)
 	s.deliverSigningKeyAfterSubscription(s.signingKey1)
 	s.waitForPARLog(logOffset, "Running private action")
