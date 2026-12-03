@@ -12,8 +12,6 @@ import (
 	"fmt"
 	"net/http"
 
-	"github.com/go-jose/go-jose/v4"
-
 	"github.com/DataDog/datadog-agent/pkg/config/model"
 	"github.com/DataDog/datadog-agent/pkg/privateactionrunner/adapters/config"
 	"github.com/DataDog/datadog-agent/pkg/privateactionrunner/libs/runnerkey"
@@ -26,11 +24,22 @@ const (
 	EncryptionKeyIDClaim = "encryption_key_id"
 )
 
-// RegisterEncryptionKeyRequest is the body of the encryption key registration call.
+// RegisterEncryptionKeyRequest is the JSON:API body of the encryption key registration call.
 type RegisterEncryptionKeyRequest struct {
-	KeyID     string          `json:"keyId"`
-	KeyType   string          `json:"keyType"`
-	PublicKey jose.JSONWebKey `json:"publicKey"`
+	Data RegisterEncryptionKeyData `json:"data"`
+}
+
+// RegisterEncryptionKeyData identifies the key by its ID, the JWK thumbprint.
+type RegisterEncryptionKeyData struct {
+	Type       string                          `json:"type"`
+	ID         string                          `json:"id"`
+	Attributes RegisterEncryptionKeyAttributes `json:"attributes"`
+}
+
+// RegisterEncryptionKeyAttributes carries the public key as a JWK string.
+type RegisterEncryptionKeyAttributes struct {
+	KeyType   string `json:"key_type"`
+	PublicKey string `json:"public_key"`
 }
 
 // RegisterEncryptionKey registers the runner's encryption public key with OPMS.
@@ -41,11 +50,18 @@ func RegisterEncryptionKey(ctx context.Context, coreCfg model.Reader, cfg *confi
 }
 
 func (c *client) registerEncryptionKey(ctx context.Context, key *runnerkey.Key) error {
-	body, err := json.Marshal(RegisterEncryptionKeyRequest{
-		KeyID:     key.ID(),
-		KeyType:   runnerkey.KeyType,
-		PublicKey: key.PublicJWK(),
-	})
+	publicJWK, err := json.Marshal(key.PublicJWK())
+	if err != nil {
+		return fmt.Errorf("failed to marshal encryption public key: %w", err)
+	}
+	body, err := json.Marshal(RegisterEncryptionKeyRequest{Data: RegisterEncryptionKeyData{
+		Type: "encryption_key",
+		ID:   key.ID(),
+		Attributes: RegisterEncryptionKeyAttributes{
+			KeyType:   runnerkey.KeyType,
+			PublicKey: string(publicJWK),
+		},
+	}})
 	if err != nil {
 		return fmt.Errorf("failed to marshal encryption key registration: %w", err)
 	}
