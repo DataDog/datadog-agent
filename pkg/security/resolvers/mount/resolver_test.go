@@ -705,6 +705,177 @@ func TestProcfsOutOfOrderDanglingAndResyncCleanup(t *testing.T) {
 	assert.Equal(t, "/moved/sub", childPath)
 }
 
+func TestRecycledParentMountIDDoesNotAdoptOrCorruptChild(t *testing.T) {
+	mr, err := NewResolver(nil, nil, ResolverOpts{})
+	require.NoError(t, err)
+
+	require.NoError(t, mr.Insert(model.Mount{
+		MountID:       1,
+		MountPointStr: "/",
+	}))
+
+	// Child arrives while its real parent (MountID=76, MountIDUnique=100) has already been unmounted.
+	require.NoError(t, mr.Insert(model.Mount{
+		MountID:             77,
+		MountIDUnique:       101,
+		ParentMountIDUnique: 100,
+		ParentPathKey:       model.PathKey{MountID: 76},
+		MountPointStr:       "/opt/datadog-agent/run",
+		RootStr:             "/",
+		Origin:              model.MountOriginEvent,
+	}))
+	assert.Equal(t, 1, mr.dangling.Len())
+
+	// MountID=76 is recycled for a bind mount of /etc/passwd with MountIDUnique=200.
+	require.NoError(t, mr.Insert(model.Mount{
+		MountID:       76,
+		MountIDUnique: 200,
+		ParentPathKey: model.PathKey{MountID: 1},
+		MountPointStr: "/etc/passwd",
+		RootStr:       "/etc/passwd",
+		Origin:        model.MountOriginEvent,
+	}))
+
+	reusedParent, _, _, err := mr.ResolveMount(76, 0)
+	require.NoError(t, err)
+	assert.Empty(t, reusedParent.Children, "recycled /etc/passwd mount must not adopt dangling child of previous mount")
+
+	_, _, _, err = mr.ResolveMountPath(77, 0)
+	require.Error(t, err, "child mount must not resolve its path through recycled /etc/passwd parent mount")
+
+	// Also verify pre-6.8 kernels where MountIDUnique == 0: parent.RootStr="/etc/passwd" cannot be parent of MountPointStr="/opt/datadog-agent/run".
+	mrPre68, err := NewResolver(nil, nil, ResolverOpts{})
+	require.NoError(t, err)
+	require.NoError(t, mrPre68.Insert(model.Mount{
+		MountID:       1,
+		MountPointStr: "/",
+	}))
+	require.NoError(t, mrPre68.Insert(model.Mount{
+		MountID:       76,
+		ParentPathKey: model.PathKey{MountID: 1},
+		MountPointStr: "/etc/passwd",
+		RootStr:       "/etc/passwd",
+		Origin:        model.MountOriginEvent,
+	}))
+	require.NoError(t, mrPre68.Insert(model.Mount{
+		MountID:       77,
+		ParentPathKey: model.PathKey{MountID: 76},
+		MountPointStr: "/opt/datadog-agent/run",
+		RootStr:       "/",
+		Origin:        model.MountOriginEvent,
+	}))
+	_, _, _, err = mrPre68.ResolveMountPath(77, 0)
+	require.Error(t, err, "pre-6.8 child mount with MountPointStr outside parent.RootStr must not resolve through recycled bind mount")
+}
+
+func TestPrepareSyncMountPreservesUniqueIDAndDetachesReplacedChildren(t *testing.T) {
+	mr, err := NewResolver(nil, nil, ResolverOpts{})
+	require.NoError(t, err)
+
+	require.NoError(t, mr.Insert(model.Mount{
+		MountID:       1,
+		MountPointStr: "/",
+	}))
+	require.NoError(t, mr.Insert(model.Mount{
+		MountID:       76,
+		MountIDUnique: 500,
+		ParentPathKey: model.PathKey{MountID: 1},
+		MountPointStr: "/mnt/parent",
+		RootStr:       "/",
+		FSType:        "tmpfs",
+		Origin:        model.MountOriginEvent,
+	}))
+	require.NoError(t, mr.Insert(model.Mount{
+		MountID:             77,
+		MountIDUnique:       501,
+		ParentMountIDUnique: 500,
+		ParentPathKey:       model.PathKey{MountID: 76},
+		MountPointStr:       "/opt/datadog-agent/run",
+		RootStr:             "/",
+		FSType:              "tmpfs",
+		Origin:              model.MountOriginEvent,
+	}))
+
+	// Same mount instance synced from procfs (MountIDUnique=0) preserves MountIDUnique=500.
+	sameFromProcfs := &model.Mount{
+		MountID:       76,
+		ParentPathKey: model.PathKey{MountID: 1},
+		MountPointStr: "/mnt/parent",
+		Path:          "/mnt/parent",
+		RootStr:       "/",
+		FSType:        "tmpfs",
+		Origin:        model.MountOriginProcfs,
+	}
+	mr.prepareSyncMount(sameFromProcfs)
+	mr.insert(sameFromProcfs)
+	assert.Equal(t, uint64(500), sameFromProcfs.MountIDUnique)
+
+	// Different mount instance synced from procfs (/etc/passwd on ext4) detaches child 77.
+	replacedFromProcfs := &model.Mount{
+		MountID:       76,
+		ParentPathKey: model.PathKey{MountID: 1},
+		MountPointStr: "/etc/passwd",
+		Path:          "/etc/passwd",
+		RootStr:       "/etc/passwd",
+		FSType:        "ext4",
+		Origin:        model.MountOriginProcfs,
+	}
+	mr.prepareSyncMount(replacedFromProcfs)
+	mr.insert(replacedFromProcfs)
+
+	child, _, _, err := mr.ResolveMount(77, 0)
+	require.NoError(t, err)
+	assert.Equal(t, uint32(0), child.ParentPathKey.MountID, "child of replaced parent mount must be detached")
+	childPath, _, _, err := mr.ResolveMountPath(77, 0)
+	require.NoError(t, err)
+	assert.Equal(t, "/mnt/parent/opt/datadog-agent/run", childPath, "detached child must retain its pre-detach path and not resolve through replaced /etc/passwd mount")
+
+	assert.True(t, sameMountInstance(&model.Mount{FSType: "fuse.sshfs"}, &model.Mount{FSType: "fuse"}))
+}
+
+func TestStaleNamespaceSyncOneShotAndPreExistingCount(t *testing.T) {
+	mr, err := NewResolver(nil, nil, ResolverOpts{UseProcFS: true})
+	require.NoError(t, err)
+
+	const (
+		hostNs       = uint32(4026531840)
+		containerNs  = uint32(4026532200)
+		containerPid = uint32(999999)
+	)
+
+	require.NoError(t, mr.Insert(model.Mount{
+		MountID:        1,
+		MountPointStr:  "/",
+		Path:           "/",
+		NamespaceInode: hostNs,
+		Origin:         model.MountOriginProcfs,
+	}))
+	require.NoError(t, mr.Insert(model.Mount{
+		MountID:        42,
+		ParentPathKey:  model.PathKey{MountID: 1},
+		MountPointStr:  "/mnt/shared",
+		Path:           "/mnt/shared",
+		NamespaceInode: hostNs,
+		Origin:         model.MountOriginProcfs,
+	}))
+
+	assert.True(t, mr.hasPreExistingNamespaceMountsLocked(hostNs))
+	assert.False(t, mr.hasPreExistingNamespaceMountsLocked(containerNs))
+
+	mr.SetPidMntNs(containerPid, containerNs)
+	mnt, _ := mr.mounts.Get(42)
+	require.NotNil(t, mnt)
+
+	// First mismatch attempts sync once; subsequent lookups for the same (pidNs, mountID, mountNs) skip sync in O(1).
+	assert.True(t, mr.syncIfStaleNamespaceLocked(mnt, containerPid))
+	assert.False(t, mr.syncIfStaleNamespaceLocked(mnt, containerPid))
+
+	require.NoError(t, mr.Delete(42, 0))
+	assert.True(t, mr.hasPreExistingNamespaceMountsLocked(hostNs))
+	require.NoError(t, mr.Delete(1, 0))
+	assert.False(t, mr.hasPreExistingNamespaceMountsLocked(hostNs))
+}
+
 func BenchmarkGetParentPath(b *testing.B) {
 	// Create mount resolver
 	mr, _ := NewResolver(nil, nil, ResolverOpts{})
