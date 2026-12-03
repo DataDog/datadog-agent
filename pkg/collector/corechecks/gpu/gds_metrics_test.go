@@ -229,6 +229,24 @@ GPU 0000:31:00.0  uuid:b9d836e2-27b9-2749-e00e-794cd8c80451 : Registered_MiB=42 
 	snd.AssertMetricOnce(t, "Gauge", "gpu.gds.cross_root_port.ratio", 0.45, "", gpuTags)
 }
 
+// A cross-root-port percentage above 100 (racy driver read) is dropped.
+func TestGDSMetricsDropsCrossRootPortAbove100(t *testing.T) {
+	data, err := os.ReadFile(filepath.Join("gds", "testdata", "v2.31-long-active.txt"))
+	require.NoError(t, err)
+	root := t.TempDir()
+	dir := filepath.Join(root, "driver", "nvidia-fs")
+	require.NoError(t, os.MkdirAll(dir, 0o755))
+	content := strings.Replace(string(data), "cross_root_port(%)=100", "cross_root_port(%)=101", 1)
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "stats"), []byte(content), 0o444))
+	c := &Check{procRoot: root}
+	snd := newGDSTestSender(t)
+
+	c.emitGDSMetrics(snd)
+
+	snd.AssertNotCalled(t, "Gauge", "gpu.gds.cross_root_port.ratio", mock.Anything, mock.Anything, mock.Anything)
+	snd.AssertMetric(t, "Gauge", "gpu.gds.memory.registered", 4*bytesPerMiB, "", nil)
+}
+
 // captureGDSWarnings records the GDS warnings logged during the test.
 func captureGDSWarnings(t *testing.T) *[]string {
 	t.Helper()

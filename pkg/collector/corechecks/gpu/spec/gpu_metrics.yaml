@@ -1043,8 +1043,9 @@ metrics:
       metric_type: count
       unit: error
       description: >-
-        GPUDirect Storage reads that failed at asynchronous completion in the
-        nvidia-fs driver. Counted separately from gds.read.errors.
+        GPUDirect Storage reads whose completion reported an error in the
+        nvidia-fs driver's IO completion routine, for synchronous and
+        asynchronous IO. Counted separately from gds.read.errors.
       aggregation: interval_count
     tagsets: []
     optional: true
@@ -1076,8 +1077,9 @@ metrics:
       metric_type: count
       unit: error
       description: >-
-        GPUDirect Storage writes that failed at asynchronous completion in the
-        nvidia-fs driver. Counted separately from gds.write.errors.
+        GPUDirect Storage writes whose completion reported an error in the
+        nvidia-fs driver's IO completion routine, for synchronous and
+        asynchronous IO. Counted separately from gds.write.errors.
       aggregation: interval_count
     tagsets: []
     optional: true

@@ -238,7 +238,9 @@ func (c *Check) sendGDSMetrics(snd sender.Sender, stats *gds.Stats) {
 		if v, ok := gpu.FirstField("max_pinned_MiB", "max_pinned_MB"); ok {
 			gauge("memory.max_pinned", float64(v*bytesPerMiB), tags)
 		}
-		if v, ok := gpu.Fields["cross_root_port(%)"]; ok {
+		// The driver reads its total and cross-root-port counters separately,
+		// so a concurrent IO can briefly make the percentage exceed 100.
+		if v, ok := gpu.Fields["cross_root_port(%)"]; ok && v <= 100 {
 			gauge("cross_root_port.ratio", float64(v)/100, tags)
 		}
 	}
