@@ -49,6 +49,7 @@ import (
 	"github.com/DataDog/datadog-agent/pkg/privateactionrunner/enrollment"
 	"github.com/DataDog/datadog-agent/pkg/privateactionrunner/executor"
 	"github.com/DataDog/datadog-agent/pkg/privateactionrunner/libs/encryptioncontext"
+	"github.com/DataDog/datadog-agent/pkg/privateactionrunner/libs/runnerkey"
 	"github.com/DataDog/datadog-agent/pkg/privateactionrunner/observability"
 	"github.com/DataDog/datadog-agent/pkg/privateactionrunner/opms"
 	"github.com/DataDog/datadog-agent/pkg/privateactionrunner/runners"
@@ -259,9 +260,14 @@ func (p *PrivateActionRunner) getRunnerConfig(ctx context.Context) (*parconfig.C
 	if enrollment.ShouldReenroll(agentIdentifier, persistedIdentity, par.EnrollmentAPIKey(p.coreConfig)) {
 		persistedIdentity = nil
 	}
+	// Only identities the runner stores itself carry an encryption key: one set in
+	// config has nowhere to keep it.
+	ownsIdentity := persistedIdentity != nil
+	var storedEncryptionKey string
 	if persistedIdentity != nil {
 		p.coreConfig.Set(par.PrivateKey, persistedIdentity.PrivateKey, model.SourceAgentRuntime)
 		p.coreConfig.Set(par.URN, persistedIdentity.URN, model.SourceAgentRuntime)
+		storedEncryptionKey = persistedIdentity.EncryptionPrivateKey
 	}
 
 	cfg, err := parconfig.FromDDConfig(p.coreConfig, p.metricsClient)
@@ -279,8 +285,12 @@ func (p *PrivateActionRunner) getRunnerConfig(ctx context.Context) (*parconfig.C
 		p.coreConfig.Set(par.PrivateKey, updatedCfg.PrivateKey, model.SourceAgentRuntime)
 		p.coreConfig.Set(par.URN, updatedCfg.Urn, model.SourceAgentRuntime)
 		cfg = updatedCfg
+		ownsIdentity = true
 	} else if cfg.IdentityIsIncomplete() {
 		return nil, errors.New("identity not found and self-enrollment disabled. Please provide a valid URN and private key")
+	}
+	if ownsIdentity && cfg.EncryptionKeyring == nil {
+		p.setupEncryptionKeyring(ctx, cfg, storedEncryptionKey)
 	}
 	return cfg, nil
 }
@@ -413,6 +423,8 @@ func (p *PrivateActionRunner) configureExecutor(ctx, runCtx context.Context) (co
 	keysManager := p.getKeysManager()
 	taskVerifier := taskverifier.NewTaskVerifier(keysManager, cfg)
 	p.encryptionStore = encryptioncontext.NewStore()
+	p.encryptionStore.SetRunnerKeyring(cfg.EncryptionKeyring)
+	p.registerEncryptionKey(runCtx, cfg)
 	taskExecutor, err := runners.NewWorkflowTaskExecutor(cfg, p.coreConfig, p.rcClient, taskVerifier, p.traceroute, p.eventPlatform, p.pcapUploader, p.hostnameGetter, p.ipc.GetClient(), p.encryptionStore, p.ha, p.ka)
 	if err != nil {
 		return runCtx, nil, err
@@ -529,6 +541,7 @@ func (p *PrivateActionRunner) start(ctx context.Context) error {
 	keysManager := p.getKeysManager()
 	taskVerifier := taskverifier.NewTaskVerifier(keysManager, cfg)
 	opmsClient := opms.NewClient(p.coreConfig, cfg)
+	p.registerEncryptionKey(ctx, cfg)
 
 	p.workflowRunner, err = runners.NewWorkflowRunner(cfg, p.coreConfig, p.rcClient, keysManager, taskVerifier, opmsClient, p.traceroute, p.eventPlatform, p.pcapUploader, p.hostnameGetter, p.ipc.GetClient(), p.ha, p.ka)
 	if err != nil {
@@ -682,6 +695,12 @@ func (p *PrivateActionRunner) saveEnrollmentIdentity(ctx context.Context, cfg *p
 
 	cfg.Urn = enrollmentResult.URN
 	cfg.PrivateKey = enrollmentResult.PrivateKey
+	// Persist generated the encryption key, unless a Cluster Agent follower skipped the write.
+	if enrollmentResult.EncryptionKey != nil {
+		cfg.EncryptionKeyring = runnerkey.NewKeyring(enrollmentResult.EncryptionKey, func(ctx context.Context) (*runnerkey.Key, error) {
+			return p.identityStorage.LoadEncryptionKey(ctx, enrollmentResult.URN)
+		})
+	}
 
 	urnParts, err := util.ParseRunnerURN(enrollmentResult.URN)
 	if err != nil {

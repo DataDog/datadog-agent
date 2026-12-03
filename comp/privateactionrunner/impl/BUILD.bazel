@@ -3,7 +3,10 @@ load("//bazel/rules/go:dd_agent_go_test.bzl", "dd_agent_go_test")
 
 go_library(
     name = "impl",
-    srcs = ["privateactionrunner.go"],
+    srcs = [
+        "encryption_key.go",
+        "privateactionrunner.go",
+    ],
     importpath = "github.com/DataDog/datadog-agent/comp/privateactionrunner/impl",
     visibility = ["//visibility:public"],
     deps = [
@@ -35,6 +38,7 @@ go_library(
         "//pkg/privateactionrunner/enrollment",
         "//pkg/privateactionrunner/executor",
         "//pkg/privateactionrunner/libs/encryptioncontext",
+        "//pkg/privateactionrunner/libs/runnerkey",
         "//pkg/privateactionrunner/observability",
         "//pkg/privateactionrunner/opms",
         "//pkg/privateactionrunner/runners",
@@ -42,6 +46,7 @@ go_library(
         "//pkg/privateactionrunner/util",
         "//pkg/util/flavor",
         "//pkg/util/http",
+        "@com_github_cenkalti_backoff_v7//:backoff",
         "@com_github_datadog_datadog_go_v5//statsd",
         "@org_golang_google_grpc//:grpc",
         "@org_golang_google_grpc//credentials",

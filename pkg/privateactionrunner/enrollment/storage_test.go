@@ -6,6 +6,7 @@
 package enrollment
 
 import (
+	"context"
 	"crypto/ecdsa"
 	"path/filepath"
 	"testing"
@@ -15,6 +16,7 @@ import (
 
 	coreconfig "github.com/DataDog/datadog-agent/comp/core/config"
 	par "github.com/DataDog/datadog-agent/pkg/privateactionrunner"
+	"github.com/DataDog/datadog-agent/pkg/privateactionrunner/libs/runnerkey"
 	"github.com/DataDog/datadog-agent/pkg/privateactionrunner/util"
 	"github.com/DataDog/datadog-agent/pkg/util/flavor"
 )
@@ -90,4 +92,66 @@ func TestNewIdentityStorage(t *testing.T) {
 			assert.IsType(t, tt.wantStore, NewIdentityStorage(cfg, nil))
 		})
 	}
+}
+
+func TestFileIdentityStorage_EncryptionKey(t *testing.T) {
+	newIdentity := func(t *testing.T) (*fileIdentityStorage, *Result) {
+		cfg := coreconfig.NewMockWithOverrides(t, map[string]interface{}{
+			"private_action_runner.identity_file_path": filepath.Join(t.TempDir(), "identity.json"),
+		})
+		privateJwk, _, err := util.GenerateKeys()
+		require.NoError(t, err)
+		return &fileIdentityStorage{cfg: cfg}, &Result{
+			PrivateKey: privateJwk.Key.(*ecdsa.PrivateKey),
+			URN:        "urn:dd:runner:us1:123:test-runner",
+		}
+	}
+	ctx := context.Background()
+
+	t.Run("persisting an identity generates a key", func(t *testing.T) {
+		storage, result := newIdentity(t)
+		require.NoError(t, storage.Persist(ctx, result))
+		require.NotNil(t, result.EncryptionKey)
+
+		loaded, err := storage.LoadEncryptionKey(ctx, result.URN)
+		require.NoError(t, err)
+		require.NotNil(t, loaded)
+		assert.Equal(t, result.EncryptionKey.ID(), loaded.ID())
+	})
+
+	t.Run("backfill keeps the identity", func(t *testing.T) {
+		storage, result := newIdentity(t)
+		require.NoError(t, storage.Persist(ctx, result))
+		identity, err := storage.Load(ctx)
+		require.NoError(t, err)
+		identity.EncryptionPrivateKey = ""
+		require.NoError(t, writeIdentityFile(GetIdentityFilePath(storage.cfg), identity))
+
+		loaded, err := storage.LoadEncryptionKey(ctx, result.URN)
+		require.NoError(t, err)
+		assert.Nil(t, loaded, "an identity persisted before the key existed has none")
+
+		key, err := runnerkey.Generate()
+		require.NoError(t, err)
+		written, err := storage.PersistEncryptionKey(ctx, result.URN, key)
+		require.NoError(t, err)
+		assert.True(t, written)
+
+		reloaded, err := storage.Load(ctx)
+		require.NoError(t, err)
+		assert.Equal(t, identity.PrivateKey, reloaded.PrivateKey)
+		assert.Equal(t, identity.URN, reloaded.URN)
+		loaded, err = storage.LoadEncryptionKey(ctx, result.URN)
+		require.NoError(t, err)
+		assert.Equal(t, key.ID(), loaded.ID())
+	})
+
+	t.Run("backfill refuses another identity", func(t *testing.T) {
+		storage, result := newIdentity(t)
+		require.NoError(t, storage.Persist(ctx, result))
+		key, err := runnerkey.Generate()
+		require.NoError(t, err)
+		_, err = storage.PersistEncryptionKey(ctx, "urn:other", key)
+		assert.Error(t, err)
+	})
 }
