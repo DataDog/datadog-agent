@@ -84,7 +84,7 @@ func installIntegration(t *testing.T, client *TestClient, integration string) {
 	interval := 30 * time.Second
 	maxRetries := 30
 
-	_, err := backoff.Retry(context.Background(), func() (any, error) {
+	_, err := backoff.Retry(t.Context(), func() (any, error) {
 		_, err := client.AgentClient.IntegrationWithError(agentclient.WithArgs([]string{"install", "--unsafe-disable-verification", "-r", integration}))
 		return nil, err
 	}, backoff.WithBackOff(backoff.NewConstantBackOff(interval)), backoff.WithMaxTries(uint(maxRetries)))
