@@ -869,7 +869,7 @@ CLOSURE_TAGS = {
     "github.com/DataDog/datadog-agent/comp/rdnsquerier/fx-none": ["functionaltests", "test"],
     "github.com/DataDog/datadog-agent/comp/rdnsquerier/impl": ["bpf", "clusterchecks", "functionaltests", "goexperiment.systemcrypto", "requirefips", "serverless", "test"],
     "github.com/DataDog/datadog-agent/comp/rdnsquerier/mock": ["test"],
-    "github.com/DataDog/datadog-agent/comp/remote-config": ["clusterchecks", "functionaltests", "goexperiment.systemcrypto", "grpcnotrace", "rc_x509", "requirefips", "serverless", "test"],
+    "github.com/DataDog/datadog-agent/comp/remote-config": ["clusterchecks", "functionaltests", "goexperiment.systemcrypto", "grpcnotrace", "requirefips", "serverless", "test"],
     "github.com/DataDog/datadog-agent/comp/remote-config/rcclient/fx": ["clusterchecks", "functionaltests", "goexperiment.systemcrypto", "grpcnotrace", "requirefips", "serverless", "test"],
     "github.com/DataDog/datadog-agent/comp/remote-config/rcclient/impl": ["clusterchecks", "functionaltests", "goexperiment.systemcrypto", "grpcnotrace", "requirefips", "serverless", "test"],
     "github.com/DataDog/datadog-agent/comp/remote-config/rcclient/types": ["functionaltests", "test"],
