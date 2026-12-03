@@ -25,7 +25,7 @@ locally built image, Docker on the machine running the commands.
 dda inv staging-lite.up --name my-sbx
 
 # Install or upgrade the Agent, from one of:
-dda inv staging-lite.deploy --name my-sbx                     # the latest public image
+dda inv staging-lite.deploy --name my-sbx                     # the latest nightly of main
 dda inv staging-lite.deploy --name my-sbx --flags="--agent-image <registry>/agent:<tag>"
 dda inv staging-lite.deploy --name my-sbx --flags="--local-image my-agent:dev"
 dda inv staging-lite.deploy --name my-sbx \
@@ -47,10 +47,17 @@ in fakeintake. Run `test/e2e-framework/bin/staging-lite <command> -h` for every 
 
 ### Deploying a change without a CI pipeline
 
-`--overlay src=dst` copies your file to the kind VM, which builds `FROM --overlay-base` (default
-`registry.datadoghq.com/agent:latest`) with the file at `dst` and imports the image into the kind nodes.
-Only the overlaid files leave your machine, so a change takes about a minute to reach the cluster. Build the
-binary for Linux amd64, the architecture of the VM, first, e.g. with `dda inv agent.build`.
+Without `--agent-image`, `--local-image` or `--overlay`, `deploy` installs the latest nightly of main: `registry.datadoghq.com/agent-dev:nightly-main-py3`,
+by the tag that names its commit (`nightly-main-<sha>-py3`), so that the report and the dddev links say which commit
+runs. It's the closest image to a change on main, where a release can be months behind. The Cluster Agent stays on
+the latest release, `registry.datadoghq.com/cluster-agent:latest`, as there is no nightly of it.
+
+`--overlay src=dst` copies your file to the kind VM, which builds `FROM --overlay-base` (without one, the same
+latest nightly, by the tag that names its commit) with the file at `dst` and imports the image into the kind nodes. Only the overlaid files leave your
+machine, so a change takes about a minute to reach the cluster. Build the binary for Linux amd64, the architecture
+of the VM, first, e.g. with `dda inv agent.build` on an amd64 machine: on an arm64 one (Apple silicon, Datadog
+workspaces), `agent.build` doesn't cross-compile, so deploy the image of a CI pipeline instead (see
+[Deploying a CI build](#deploying-a-ci-build)).
 
 `--local-image` deploys an image you built yourself, by copying the whole image to the VM: expect several
 minutes for an Agent image. `--agent-image` deploys an image the cluster pulls itself, from a registry that

@@ -8,6 +8,7 @@ go_library(
         "dddev.go",
         "links.go",
         "main.go",
+        "nightly.go",
         "repro.go",
     ],
     importpath = "github.com/DataDog/datadog-agent/test/e2e-framework/cmd/staging-lite",
@@ -52,7 +53,10 @@ go_binary(
 
 dd_agent_go_test(
     name = "staging-lite_test",
-    srcs = ["main_test.go"],
+    srcs = [
+        "main_test.go",
+        "nightly_test.go",
+    ],
     embed = [":staging-lite_lib"],
     deps = ["@com_github_stretchr_testify//assert"],
 )
