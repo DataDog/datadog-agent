@@ -12,9 +12,11 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 
 	workloadmeta "github.com/DataDog/datadog-agent/comp/core/workloadmeta/def"
+	gpuutil "github.com/DataDog/datadog-agent/pkg/util/gpu"
 )
 
 func TestKueueQueueParser(t *testing.T) {
@@ -250,10 +252,10 @@ func TestKueueWorkloadParser(t *testing.T) {
 		},
 	}
 
-	parser := NewKueueWorkloadParser(true, true)
+	parser := NewKueueWorkloadParser(true, true, false)
 	assert.Equal(t, expected, parser.Parse(obj))
 
-	disabled := NewKueueWorkloadParser(false, true)
+	disabled := NewKueueWorkloadParser(false, true, false)
 	expected.PodTemplateLabels = nil
 	expected.PodTemplateAnnotations = nil
 	assert.Equal(t, expected, disabled.Parse(obj))
@@ -319,7 +321,7 @@ func TestKueueWorkloadParserDeprecatedPriorityClassName(t *testing.T) {
 		},
 	}
 
-	workload := NewKueueWorkloadParser(false, true).Parse(obj).(*workloadmeta.KubernetesKueueWorkload)
+	workload := NewKueueWorkloadParser(false, true, false).Parse(obj).(*workloadmeta.KubernetesKueueWorkload)
 
 	events := workload.SchedulerEvents.(*KueueWorkloadEvents)
 	assert.Equal(t, "legacy", events.PriorityClassName)
@@ -344,9 +346,134 @@ func TestKueueWorkloadParserWithoutEventsLeavesOutConditions(t *testing.T) {
 		},
 	}}
 
-	with := NewKueueWorkloadParser(false, true).Parse(obj).(*workloadmeta.KubernetesKueueWorkload)
+	with := NewKueueWorkloadParser(false, true, false).Parse(obj).(*workloadmeta.KubernetesKueueWorkload)
 	assert.Len(t, with.SchedulerEvents.(*KueueWorkloadEvents).Conditions, 1)
 
-	without := NewKueueWorkloadParser(false, false).Parse(obj).(*workloadmeta.KubernetesKueueWorkload)
+	without := NewKueueWorkloadParser(false, false, false).Parse(obj).(*workloadmeta.KubernetesKueueWorkload)
 	assert.Nil(t, without.SchedulerEvents)
+}
+
+func TestKueueWorkloadParserGoodput(t *testing.T) {
+	obj := &unstructured.Unstructured{Object: map[string]interface{}{
+		"metadata": map[string]interface{}{"name": "job-1", "namespace": "team-a", "uid": "uid-1"},
+		"spec": map[string]interface{}{
+			"active": false,
+			"podSets": []interface{}{
+				map[string]interface{}{
+					"name":  "workers",
+					"count": int64(4),
+					"template": map[string]interface{}{"spec": map[string]interface{}{
+						"nodeSelector": map[string]interface{}{"nvidia.com/gpu.product": "NVIDIA-A100-SXM4-80GB"},
+						"containers": []interface{}{map[string]interface{}{
+							"name":  "trainer",
+							"image": "trainer:latest",
+							"env":   []interface{}{map[string]interface{}{"name": "KEPT", "value": "no"}},
+							"resources": map[string]interface{}{
+								"limits": map[string]interface{}{"nvidia.com/gpu": "2"},
+							},
+						}},
+					}},
+				},
+				// A pod set without a count has one pod.
+				map[string]interface{}{"name": "launcher", "template": map[string]interface{}{"spec": map[string]interface{}{
+					"containers": []interface{}{map[string]interface{}{"name": "launcher"}},
+				}}},
+			},
+		},
+		"status": map[string]interface{}{
+			"admission": map[string]interface{}{"podSetAssignments": []interface{}{
+				map[string]interface{}{"name": "workers", "count": int64(3)},
+			}},
+			"reclaimablePods": []interface{}{map[string]interface{}{"name": "workers", "count": int64(1)}},
+		},
+	}}
+
+	workload := NewKueueWorkloadParser(false, false, true).Parse(obj).(*workloadmeta.KubernetesKueueWorkload)
+
+	goodput := workload.SchedulerEvents.(*KueueWorkloadEvents).Goodput
+	require.NotNil(t, goodput)
+	assert.True(t, goodput.Inactive)
+	assert.Empty(t, goodput.ParseError)
+	assert.Equal(t, map[string]int32{"workers": 3}, goodput.AdmittedCounts)
+	assert.Equal(t, map[string]int32{"workers": 1}, goodput.ReclaimablePods)
+	require.Len(t, goodput.PodSets, 2)
+	assert.Equal(t, []KueuePodSet{
+		{Name: "workers", Count: 4, GPUsPerPod: 2, GPUModel: "a100"},
+		{Name: "launcher", Count: 1},
+	}, goodput.PodSets)
+
+	withoutGoodput := NewKueueWorkloadParser(false, true, false).Parse(obj).(*workloadmeta.KubernetesKueueWorkload)
+	assert.Nil(t, withoutGoodput.SchedulerEvents.(*KueueWorkloadEvents).Goodput)
+}
+
+func TestKueueWorkloadParserGoodputReportsAnUnreadableTemplate(t *testing.T) {
+	obj := &unstructured.Unstructured{Object: map[string]interface{}{
+		"metadata": map[string]interface{}{"name": "job-1", "namespace": "team-a"},
+		"spec": map[string]interface{}{"podSets": []interface{}{map[string]interface{}{
+			"name": "main",
+			"template": map[string]interface{}{"spec": map[string]interface{}{
+				"containers": []interface{}{map[string]interface{}{
+					"resources": map[string]interface{}{"limits": map[string]interface{}{"nvidia.com/gpu": "two"}},
+				}},
+			}},
+		}}},
+	}}
+
+	goodput := NewKueueWorkloadParser(false, false, true).Parse(obj).(*workloadmeta.KubernetesKueueWorkload).SchedulerEvents.(*KueueWorkloadEvents).Goodput
+
+	assert.NotEmpty(t, goodput.ParseError)
+	assert.Empty(t, goodput.PodSets)
+}
+
+func TestTemplateGPUs(t *testing.T) {
+	container := func(gpus interface{}, restartPolicy string) interface{} {
+		c := map[string]interface{}{"resources": map[string]interface{}{"limits": map[string]interface{}{"nvidia.com/gpu": gpus}}}
+		if restartPolicy != "" {
+			c["restartPolicy"] = restartPolicy
+		}
+		return c
+	}
+	affinity := func(terms ...[]interface{}) map[string]interface{} {
+		var selectorTerms []interface{}
+		for _, values := range terms {
+			selectorTerms = append(selectorTerms, map[string]interface{}{"matchExpressions": []interface{}{
+				map[string]interface{}{"key": gpuutil.GFDProductLabel, "operator": "In", "values": values},
+			}})
+		}
+		return map[string]interface{}{"nodeAffinity": map[string]interface{}{
+			"requiredDuringSchedulingIgnoredDuringExecution": map[string]interface{}{"nodeSelectorTerms": selectorTerms},
+		}}
+	}
+	tests := []struct {
+		name      string
+		spec      map[string]interface{}
+		wantGPUs  float64
+		wantModel string
+	}{
+		{"containers add up, as strings or numbers", map[string]interface{}{"containers": []interface{}{container("2", ""), container(int64(1), "")}}, 3, ""},
+		{"request wins over the limit", map[string]interface{}{"containers": []interface{}{map[string]interface{}{"resources": map[string]interface{}{
+			"requests": map[string]interface{}{"amd.com/gpu": "1"}, "limits": map[string]interface{}{"amd.com/gpu": "1"},
+		}}}}, 1, ""},
+		{"an init container larger than the app", map[string]interface{}{
+			"initContainers": []interface{}{container("4", "")}, "containers": []interface{}{container("1", "")},
+		}, 4, ""},
+		{"sidecars run next to the app and later init containers", map[string]interface{}{
+			"initContainers": []interface{}{container("1", "Always"), container("2", "")}, "containers": []interface{}{container("1", "")},
+		}, 3, ""},
+		{"node selector", map[string]interface{}{"nodeSelector": map[string]interface{}{gpuutil.GFDProductLabel: "NVIDIA-A100-SXM4-80GB"}}, 0, "a100"},
+		{"affinity", map[string]interface{}{"affinity": affinity([]interface{}{"NVIDIA-H100-80GB-HBM3"})}, 0, "h100"},
+		{"affinity with several models", map[string]interface{}{"affinity": affinity([]interface{}{"NVIDIA-A100-SXM4-80GB", "NVIDIA-H100-80GB-HBM3"})}, 0, ""},
+		{"terms with different models", map[string]interface{}{"affinity": affinity([]interface{}{"NVIDIA-A100-SXM4-80GB"}, []interface{}{"NVIDIA-H100-80GB-HBM3"})}, 0, ""},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			gpus, model, err := templateGPUs(tt.spec)
+			require.NoError(t, err)
+			assert.Equal(t, tt.wantGPUs, gpus)
+			assert.Equal(t, tt.wantModel, model)
+		})
+	}
+
+	_, _, err := templateGPUs(map[string]interface{}{"containers": []interface{}{container("-1", "")}})
+	assert.Error(t, err, "a negative request is not counted")
 }

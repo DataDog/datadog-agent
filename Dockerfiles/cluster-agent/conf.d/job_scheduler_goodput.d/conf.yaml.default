@@ -1,0 +1,13 @@
+## The job_scheduler_goodput check sends the scheduling goodput metrics of Kueue
+## Workloads and KAI PodGroups. It is only scheduled when
+## cluster_agent.kueue.goodput.enabled (with cluster_agent.kueue.enabled) or
+## cluster_agent.kai_scheduler.goodput.enabled (with
+## cluster_agent.kai_scheduler.enabled) is set, through the
+## _job_scheduler_goodput autodiscovery identifier.
+ad_identifiers:
+  - _job_scheduler_goodput
+
+init_config:
+
+instances:
+  - {}
