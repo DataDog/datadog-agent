@@ -42,6 +42,10 @@ func (nt *networkTracer) platformRegister(httpMux *module.Router) error {
 		_, _ = io.WriteString(w, id)
 	}))
 
+	httpMux.HandleFunc("/debug/mesh_stitching", func(w http.ResponseWriter, req *http.Request) {
+		utils.WriteAsJSON(req, w, nt.tracer.DebugMeshStitching(), utils.GetPrettyPrintFromQueryParams(req))
+	})
+
 	return nil
 }
 
