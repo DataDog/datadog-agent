@@ -1,6 +1,7 @@
 load("@@//compliance/rules:purl.bzl", "purl_for_generic")
 load("@bazel_skylib//rules:copy_file.bzl", "copy_file")
 load("@bazel_skylib//rules:expand_template.bzl", "expand_template")
+load("@libffi_constants//:constants.bzl", "URL", "VERSION")
 load("@package_metadata//rules:package_metadata.bzl", "package_metadata")
 load("@rules_cc//cc:defs.bzl", "cc_library")
 load("@rules_license//rules:license.bzl", "license")
@@ -10,15 +11,13 @@ package(
     default_visibility = ["//packages:__subpackages__"],
 )
 
-VERSION = "3.4.8"
-
 package_metadata(
     name = "package_metadata",
     attributes = [
         ":license",
     ],
     purl = purl_for_generic(
-        download_url = "https://github.com/libffi/libffi/releases/download/v{version}/libffi-{version}.tar.gz",
+        download_url = URL,
         package = "libffi",
         version = VERSION,
     ),
@@ -64,15 +63,15 @@ _FFICONFIG_BASE = {
     "/* Name of package */\n#undef PACKAGE": "#define PACKAGE \"libffi\"",
     "#undef PACKAGE_BUGREPORT": "#define PACKAGE_BUGREPORT \"http://github.com/libffi/libffi/issues\"",
     "#undef PACKAGE_NAME": "#define PACKAGE_NAME \"libffi\"",
-    "#undef PACKAGE_STRING": "#define PACKAGE_STRING \"libffi 3.4.8\"",
+    "#undef PACKAGE_STRING": "#define PACKAGE_STRING \"libffi %s\"" % VERSION,
     "#undef PACKAGE_TARNAME": "#define PACKAGE_TARNAME \"libffi\"",
     "#undef PACKAGE_URL": "#define PACKAGE_URL \"\"",
-    "#undef PACKAGE_VERSION": "#define PACKAGE_VERSION \"3.4.8\"",
+    "#undef PACKAGE_VERSION": "#define PACKAGE_VERSION \"%s\"" % VERSION,
     "#undef SIZEOF_DOUBLE": "#define SIZEOF_DOUBLE 8",
     "#undef SIZEOF_SIZE_T": "#define SIZEOF_SIZE_T 8",
     "#undef STDC_HEADERS": "#define STDC_HEADERS 1",
     "#undef USING_PURIFY": "/* #undef USING_PURIFY */",
-    "#undef VERSION": "#define VERSION \"3.4.8\"",
+    "#undef VERSION": "#define VERSION \"%s\"" % VERSION,
     "#  undef WORDS_BIGENDIAN": "/* #  undef WORDS_BIGENDIAN */",
 }
 

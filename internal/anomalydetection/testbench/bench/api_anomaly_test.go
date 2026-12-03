@@ -257,7 +257,7 @@ func TestAnomalyAPIEndpointsRenderTextAndKeepSourceMetadata(t *testing.T) {
 
 func TestSeriesAPIUsesStoredMetricTypeForEverySource(t *testing.T) {
 	for _, namespace := range []string{"parquet", "check", "dogstatsd", "log_metrics_extractor"} {
-		for _, metricType := range []metrics.MetricType{observerdef.UnknownType, metrics.GaugeType, metrics.CountType} {
+		for _, metricType := range []metrics.MetricType{observerdef.UnknownType, metrics.GaugeType, metrics.CountType, metrics.CounterType, metrics.MonotonicCountType} {
 			t.Run(namespace+"/"+metricType.String(), func(t *testing.T) {
 				state := anomalyAPIStateView{meta: observerdef.SeriesMeta{
 					Ref: 42, Namespace: namespace, Name: "requests", MetricType: metricType,
@@ -267,16 +267,27 @@ func TestSeriesAPIUsesStoredMetricTypeForEverySource(t *testing.T) {
 				api.handleSeriesList(response, httptest.NewRequest(http.MethodGet, "/api/series", nil))
 				require.Equal(t, http.StatusOK, response.Code)
 				var series []struct {
+					ID          string   `json:"id"`
 					MetricTypes []string `json:"metricTypes"`
 				}
 				require.NoError(t, json.Unmarshal(response.Body.Bytes(), &series))
-				require.Len(t, series, 2) // average and count views share the input type
+				isCounter := metricType == metrics.CountType || metricType == metrics.CounterType || metricType == metrics.MonotonicCountType
+				wantViews := 2
+				if isCounter {
+					wantViews++
+				}
+				require.Len(t, series, wantViews)
+				ids := make([]string, 0, len(series))
 				want := metricType.String()
 				if metricType == observerdef.UnknownType {
 					want = "Unknown"
 				}
 				for _, entry := range series {
 					require.Equal(t, []string{want}, entry.MetricTypes)
+					ids = append(ids, entry.ID)
+				}
+				if isCounter {
+					require.Contains(t, ids, "42:sum", "counter anomalies must resolve to a catalog series")
 				}
 			})
 		}
