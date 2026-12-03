@@ -1,0 +1,49 @@
+receivers:
+    otlp:
+
+exporters:
+    nop:
+
+extensions:
+    # A DD-API-KEY header (any case) holding the handle in DD_API_KEY, which the
+    # core API key was resolved from, is replaced; another header, even with that
+    # handle, is not.
+    opamp:
+        server:
+            http:
+                endpoint: https://opamp.datadoghq.com/v1/opamp
+                headers:
+                    DD-API-KEY: "ENC[vault://dd-api-key]"
+                    X-Other-Secret: "ENC[vault://dd-api-key]"
+    opamp/ws:
+        server:
+            ws:
+                endpoint: wss://opamp.example.internal/v1/opamp
+                headers:
+                    dd-api-key: "ENC[vault://dd-api-key]"
+    # Whitespace around the handle does not prevent the match.
+    opamp/padded:
+        server:
+            http:
+                endpoint: https://opamp.datadoghq.com/v1/opamp
+                headers:
+                    DD-API-KEY: " ENC[vault://dd-api-key] "
+    # A handle to another secret is kept, whatever the endpoint.
+    opamp/custom:
+        server:
+            http:
+                endpoint: https://opamp.example.internal/v1/opamp
+                headers:
+                    DD-API-KEY: "ENC[vault://other-org-key]"
+
+service:
+    pipelines:
+        traces:
+            receivers: [nop]
+            exporters: [nop]
+        metrics:
+            receivers: [nop]
+            exporters: [nop]
+        logs:
+            receivers: [nop]
+            exporters: [nop]

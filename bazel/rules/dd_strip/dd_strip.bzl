@@ -110,17 +110,19 @@ def _dd_strip_tree(ctx, toolchain):
     debug = ctx.actions.declare_directory("strip_symbols/{}/debug/{}".format(ctx.label.name, basename))
 
     args = ctx.actions.args()
-    args.add(original.path)
-    args.add(stripped.path)
-    args.add(debug.path)
+    args.add_all(toolchain.tree_driver.args)
+    args.add("--input", original.path)
+    args.add("--output-stripped", stripped.path)
+    args.add("--output-debug", debug.path)
     ctx.actions.run(
         mnemonic = "DdStripDebugTree",
         progress_message = "Splitting debug info for %s" % original.short_path,
-        executable = toolchain.tree_driver,
+        executable = toolchain.tree_driver.executable,
         arguments = [args],
         inputs = [original],
         outputs = [stripped, debug],
         toolchain = _STRIPPER_TOOLCHAIN_TYPE,
+        tools = toolchain.tree_driver.tools,
     )
 
     # Decide on whether we want to expose the original unstripped files or the

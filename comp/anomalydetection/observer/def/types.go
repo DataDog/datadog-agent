@@ -65,6 +65,8 @@ type LogView interface {
 	// "nginx", "kubelet", or "datadog-agent") used by log processing rules.
 	// This is distinct from the observer handle namespace (such as "logs").
 	GetSource() string
+	// GetService returns the resolved log service name, or empty if unset.
+	GetService() string
 	GetContent() string
 	GetStatus() string
 	// Tags returns tags that remain immutable and valid after ObserveLog returns.
@@ -244,6 +246,13 @@ const (
 	AnomalyTypeLog AnomalyType = "log"
 )
 
+// EvidenceKind describes the meaning of a detection; it is not its confidence.
+type EvidenceKind string
+
+// EvidenceFailure marks an observed failure, such as repeated application
+// errors, rather than a statistical deviation.
+const EvidenceFailure EvidenceKind = "failure"
+
 // Anomaly is a detected anomaly event.
 // Anomalies represent a point in time where something anomalous was detected.
 type Anomaly struct {
@@ -259,6 +268,12 @@ type Anomaly struct {
 	// DetectorName identifies which detector produced this anomaly.
 	DetectorName string
 	MetricKind   MetricKind // Registration kind; legacy detectors leave UNSET.
+	// Evidence marks qualified failure evidence independently of statistical confidence.
+	Evidence EvidenceKind
+	// FailureWeight is the minimum scorer weight while this failure evidence is
+	// fresh. Failure detectors set it from their own configuration; zero leaves
+	// the ordinary contribution.
+	FailureWeight float64
 	// Context carries optional enrichment about the originating signal, such as
 	// a synthesized pattern and example source data.
 	Context   *MetricContext
@@ -294,6 +309,10 @@ type LevelChangeEvidence struct {
 
 // AnomalyDebugInfo provides detailed information about why an anomaly was detected.
 type AnomalyDebugInfo struct {
+	// Failure rule identity and window, captured for output formatting.
+	FailureRule          string `json:"-"`
+	FailureWindowSeconds int64  `json:"-"`
+	FailureMinIntervals  int    `json:"-"`
 	// Baseline statistics
 	BaselineStart  int64   // timestamp of baseline period start
 	BaselineEnd    int64   // timestamp of baseline period end
@@ -550,12 +569,13 @@ const AgentNamespace = "agent"
 
 // SeriesFilter specifies criteria for selecting series.
 type SeriesFilter struct {
-	MetricType  *metrics.MetricType // nil means any input type
-	MetricKind  *MetricKind         // nil means any inferred kind, including UNSET
-	Namespace   string              // exact match (empty = any)
-	Host        string              // exact match (empty = any)
-	NamePattern string              // prefix match (empty = any)
-	TagMatchers map[string]string   // required tag key=value pairs
+	MetricType  *metrics.MetricType  // nil means any input type
+	MetricTypes []metrics.MetricType // empty means any type; intersects MetricType
+	MetricKind  *MetricKind          // nil means any inferred kind, including UNSET
+	Namespace   string               // exact match (empty = any)
+	Host        string               // exact match (empty = any)
+	NamePattern string               // prefix match (empty = any)
+	TagMatchers map[string]string    // required tag key=value pairs
 	// ExcludeNamespaces skips series whose namespace is in this list. It is only
 	// applied when Namespace is empty (list-all mode). An explicit Namespace match
 	// ignores ExcludeNamespaces so callers can still list internal series when needed.
@@ -686,6 +706,8 @@ type MetricContext struct {
 	Example string
 	// Source identifies the originating component or data stream.
 	Source string
+	// Service identifies the resolved service (LogView.GetService takes precedence over service: tag fallback).
+	Service string
 	// SplitTags carries the tag-group key/value pairs (source, service, env, host) that
 	// scoped the sub-clusterer which produced this metric. Nil when no split tags apply.
 	SplitTags map[string]string
@@ -762,9 +784,13 @@ type StorageReader interface {
 
 // DetectionFilter is borrowed: never mutate or retain it; telemetry is excluded.
 type DetectionFilter struct {
-	MetricKind   *MetricKind         // nil: any kind; value/nil fixed across calls and resets
-	MetricType   *metrics.MetricType // nil: any type; value/nil fixed across calls and resets
-	Aggregations []Aggregate         // Valid unique values in order; empty selects Average then Count.
+	ExcludeNamespaces []string            // immutable exclusions; fixed across calls and resets
+	MetricKind        *MetricKind         // nil: any kind; value/nil fixed across calls and resets
+	MetricType        *metrics.MetricType // nil: any type; value/nil fixed across calls and resets
+	Aggregations      []Aggregate         // Valid unique values in order; empty selects Average then Count.
+	// MetricAggregations optionally selects one aggregate per supported input type.
+	// This immutable policy is fixed across calls and resets; Aggregations may narrow it.
+	MetricAggregations map[metrics.MetricType]Aggregate
 }
 
 // Detector analyzes stored series for anomalies.
