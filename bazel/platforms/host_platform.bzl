@@ -6,7 +6,7 @@ Buildbarn remote cache action keys.
 
 TODO(agent-build): We will most probably do the same for other platforms (e.g. Linux arm64,
 macOS, Windows) once we start working on RBE for them, and then apply
-`--host_platform=@host_platform//:host` unconditionally in `.bazelrc`.
+`--host_platform=//bazel/platforms:host` unconditionally in `.bazelrc`.
 """
 
 _LINUX_X86_64 = Label("//bazel/platforms:linux_x86_64")
