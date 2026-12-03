@@ -59,7 +59,7 @@
         - deps/libsepol.BUILD.bazel
         - deps/libxml2/**/*
         - deps/libxslt/**/*
-        - deps/libyaml.BUILD.bazel
+        - deps/libyaml/**/*
         - deps/lua/**/*
         - deps/nghttp2/**/*
         - deps/openscap/**/*
@@ -73,7 +73,6 @@
         - deps/util-linux.BUILD.bazel
         - deps/util-linux/**/*
         - deps/xmlsec/**/*
-        - deps/xz.BUILD.bazel
         - deps/xz/**/*
         - deps/zlib.BUILD.bazel
         - deps/zstd.BUILD.bazel
