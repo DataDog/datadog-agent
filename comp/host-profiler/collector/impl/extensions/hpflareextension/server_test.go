@@ -62,7 +62,7 @@ func TestFlareServerRequiresClientCertificate(t *testing.T) {
 	require.NoError(t, err)
 	go func() { _ = srv.start() }()
 	t.Cleanup(func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second) //nolint:usetesting
 		defer cancel()
 		_ = srv.shutdown(ctx)
 	})

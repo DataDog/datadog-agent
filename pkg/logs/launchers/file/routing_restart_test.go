@@ -69,7 +69,7 @@ func TestEndpointFilteringReplaysFileFromPersistedPrefix(t *testing.T) {
 	require.Equal(t, "third", string(third.GetContent()))
 	reserve := func(p *routing.Progress, m *message.Message, generation uint64, endpointID string) {
 		t.Helper()
-		token, err := p.Reserve(context.Background(), m, generation)
+		token, err := p.Reserve(t.Context(), m, generation)
 		require.NoError(t, err)
 		require.NoError(t, p.AttachEndpointSelection(token, []string{endpointID}, nil, false))
 	}

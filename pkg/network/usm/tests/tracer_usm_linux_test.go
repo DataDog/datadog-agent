@@ -1818,7 +1818,7 @@ func testRedisProtocolClassificationInner(t *testing.T, tr *tracer.Tracer, clien
 				client.Ping(timedContext)
 				ctx.extras["client"] = client
 			},
-			postTracerSetup: func(_ *testing.T, ctx testContext) {
+			postTracerSetup: func(t *testing.T, ctx testContext) {
 				client := ctx.extras["client"].(*redis2.Client)
 				timedContext, cancel := context.WithTimeout(t.Context(), defaultTimeout)
 				defer cancel()

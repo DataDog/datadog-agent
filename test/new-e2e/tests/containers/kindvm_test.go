@@ -133,7 +133,7 @@ func (suite *kindSuite) TestKubeAIInferenceTagsOnContainerMetric() {
 	_, err = crds.Create(ctx, &crd, metav1.CreateOptions{})
 	suite.Require().NoError(err)
 	suite.T().Cleanup(func() {
-		// eventually timeout s
+		// eventually timeout
 		timeout := time.Minute
 
 		// wait 2 * timeout to give eventually enough time to delete the CRD

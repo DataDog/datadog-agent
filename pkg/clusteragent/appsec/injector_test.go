@@ -723,7 +723,7 @@ func TestRun_reportsEnabledGaugeWhileRunning(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			// Given an injector that is not the leader, and signals when run first checks leadership
-			injector := newMockSecurityInjector(context.Background(),
+			injector := newMockSecurityInjector(t.Context(),
 				dynamicfake.NewSimpleDynamicClient(runtime.NewScheme()),
 				logmock.New(t),
 				appsecconfig.Config{},
@@ -737,7 +737,7 @@ func TestRun_reportsEnabledGaugeWhileRunning(t *testing.T) {
 					return false
 				}
 			}
-			ctx, cancel := context.WithCancel(context.Background())
+			ctx, cancel := context.WithCancel(t.Context())
 			done := make(chan struct{})
 			t.Cleanup(func() {
 				cancel()
