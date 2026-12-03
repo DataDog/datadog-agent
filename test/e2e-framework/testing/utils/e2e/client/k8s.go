@@ -52,8 +52,9 @@ func (k *KubernetesClient) PodExec(namespace, pod, container string, cmd []strin
 	return k.PodExecWithContext(context.Background(), namespace, pod, container, cmd, podOptions...)
 }
 
-// PodExecWithContext is like PodExec, but stops streaming the command output and returns ctx's error when ctx is done.
-// The command itself may keep running in the container.
+// PodExecWithContext is like PodExec, but stops streaming the command output when ctx is done.
+// As with kubectl, the connection upgrade before the stream starts is only bounded by a ctx deadline, not by its
+// cancellation. The command itself may keep running in the container.
 func (k *KubernetesClient) PodExecWithContext(ctx context.Context, namespace, pod, container string, cmd []string, podOptions ...PodExecOption) (stdout, stderr string, err error) {
 	req := k.K8sClient.CoreV1().RESTClient().Post().Resource("pods").Namespace(namespace).Name(pod).SubResource("exec")
 	option := &corev1.PodExecOptions{
