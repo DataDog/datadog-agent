@@ -120,7 +120,7 @@ static __always_inline int cleanup_conn(void *ctx, conn_tuple_t *tup, struct soc
     // tcp_stats_fallback: report it with those and zeroed conn_stats. One that has a conn_stats entry can still
     // have a fallback entry left by a race with the adoption in get_conn_stats; delete it.
     if (is_tcp && tcp_stats_fallback_in_use()) {
-        bool taken = take_tcp_stats_fallback(&conn.tup, flushable ? NULL : &conn.tcp_stats);
+        bool taken = take_tcp_stats_fallback(&conn.tup, flushable ? NULL : &conn.tcp_stats, false);
         flushable = flushable || taken;
     }
 

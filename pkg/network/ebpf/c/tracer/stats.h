@@ -114,14 +114,41 @@ static __always_inline tcp_stats_t *get_or_create_tcp_stats_fallback(conn_tuple_
     return &fb->stats;
 }
 
-// take_tcp_stats_fallback copies t's tcp_stats_fallback entry into out (if out is set) and deletes the entry.
-// It returns true if the entry existed and this call deleted it.
-static __always_inline bool take_tcp_stats_fallback(conn_tuple_t *t, tcp_stats_t *out) {
+// merge_tcp_stats merges src, TCP stats recorded while the connection had no conn_stats entry, into dst, the TCP
+// half of its new conn_stats entry, which other CPUs may already have written: state transitions are combined, RTT
+// and failure reason already set in dst are kept, and the cumulative congestion counters take the larger value.
+// retransmits and tcp_event_stats aren't merged: they live in tcp_nopid_stats until close.
+static __always_inline void merge_tcp_stats(tcp_stats_t *dst, tcp_stats_t *src) {
+    dst->state_transitions |= src->state_transitions;
+    if (dst->rtt == 0) {
+        dst->rtt = src->rtt;
+        dst->rtt_var = src->rtt_var;
+    }
+    if (dst->failure_reason == 0) {
+        dst->failure_reason = src->failure_reason;
+    }
+    if (src->reord_seen > dst->reord_seen) {
+        dst->reord_seen = src->reord_seen;
+    }
+    if (src->rcv_ooopack > dst->rcv_ooopack) {
+        dst->rcv_ooopack = src->rcv_ooopack;
+    }
+    if (src->delivered_ce > dst->delivered_ce) {
+        dst->delivered_ce = src->delivered_ce;
+    }
+    dst->ecn_negotiated |= src->ecn_negotiated;
+}
+
+// take_tcp_stats_fallback deletes t's tcp_stats_fallback entry, first copying its TCP stats into out (if out is set),
+// or merging them into out if merge is set. It returns true if the entry existed and this call deleted it.
+static __always_inline bool take_tcp_stats_fallback(conn_tuple_t *t, tcp_stats_t *out, const bool merge) {
     tcp_stats_fallback_t *fb = bpf_map_lookup_elem(&tcp_stats_fallback, t);
     if (!fb) {
         return false;
     }
-    if (out) {
+    if (out && merge) {
+        merge_tcp_stats(out, &fb->stats);
+    } else if (out) {
         *out = fb->stats;
     }
     if (bpf_map_delete_elem(&tcp_stats_fallback, t) != 0) {
@@ -134,16 +161,17 @@ static __always_inline bool take_tcp_stats_fallback(conn_tuple_t *t, tcp_stats_t
     return true;
 }
 
-// adopt_tcp_stats_fallback moves t's tcp_stats_fallback entry, if any, into the TCP half of e, a conn_stats
-// entry just created for t. A connection keeps a fallback entry only while it has no conn_stats entry.
+// adopt_tcp_stats_fallback merges t's tcp_stats_fallback entry, if any, into the TCP half of e and deletes it. Call
+// it only from the call whose insert created e, so that one CPU adopts the entry. A connection keeps a fallback entry
+// only while it has no conn_stats entry.
 static __always_inline void adopt_tcp_stats_fallback(conn_tuple_t *t, conn_stats_entry_t *e) {
     if (tcp_stats_fallback_in_use()) {
-        take_tcp_stats_fallback(t, &e->tcp_stats);
+        take_tcp_stats_fallback(t, &e->tcp_stats, true);
     }
 }
 
 // get_conn_stats returns the conn_stats entry for t, creating it if missing, with its conn_stats half set up.
-// Set tcp for a TCP connection, so that a created entry adopts the connection's tcp_stats_fallback entry.
+// Set tcp for a TCP connection, so that an entry this call creates adopts the connection's tcp_stats_fallback entry.
 static __always_inline conn_stats_entry_t *get_conn_stats(conn_tuple_t *t, struct sock *sk, const bool tcp) {
     conn_stats_entry_t *e = bpf_map_lookup_elem(&conn_stats, t);
     if (!e) {
@@ -155,12 +183,12 @@ static __always_inline conn_stats_entry_t *get_conn_stats(conn_tuple_t *t, struc
 
         // We skip EEXIST because of the use of BPF_NOEXIST flag. Emitting telemetry for EEXIST here spams metrics
         // and do not provide any useful signal since the key is expected to be present sometimes.
-        bpf_map_update_with_telemetry(conn_stats, t, &empty, BPF_NOEXIST, -EEXIST);
+        bool created = bpf_map_update_with_telemetry(conn_stats, t, &empty, BPF_NOEXIST, -EEXIST) == 0;
         e = bpf_map_lookup_elem(&conn_stats, t);
         if (!e) {
             return NULL;
         }
-        if (tcp) {
+        if (tcp && created) {
             adopt_tcp_stats_fallback(t, e);
         }
     }
@@ -355,12 +383,14 @@ static __always_inline tcp_stats_t *get_or_create_tcp_stats(conn_tuple_t *t) {
 
     // We skip EEXIST because of the use of BPF_NOEXIST flag. Emitting telemetry for EEXIST here spams metrics
     // and do not provide any useful signal since the key is expected to be present sometimes.
-    bpf_map_update_with_telemetry(conn_stats, t, &empty, BPF_NOEXIST, -EEXIST);
+    bool created = bpf_map_update_with_telemetry(conn_stats, t, &empty, BPF_NOEXIST, -EEXIST) == 0;
     e = bpf_map_lookup_elem(&conn_stats, t);
     if (!e) {
         return get_or_create_tcp_stats_fallback(t);
     }
-    adopt_tcp_stats_fallback(t, e);
+    if (created) {
+        adopt_tcp_stats_fallback(t, e);
+    }
     return &e->tcp_stats;
 }
 
