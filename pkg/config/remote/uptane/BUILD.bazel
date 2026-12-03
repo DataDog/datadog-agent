@@ -50,6 +50,7 @@ dd_agent_go_test(
         "@com_github_datadog_go_tuf//data",
         "@com_github_datadog_go_tuf//pkg/keys",
         "@com_github_datadog_go_tuf//sign",
+        "@com_github_datadog_go_tuf//verify",
         "@com_github_stretchr_testify//assert",
         "@com_github_stretchr_testify//require",
         "@io_etcd_go_bbolt//:bbolt",
