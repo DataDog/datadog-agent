@@ -16,10 +16,11 @@ BPF_HASH_MAP(conn_stats, conn_tuple_t, conn_stats_entry_t, 0)
 /* TCP stats of connections that have no conn_stats entry because conn_stats was full, keyed like conn_stats.
  * Used only when a conn_stats insert fails, so that tcp_close can still report the connection with its TCP stats.
  */
-BPF_HASH_MAP(tcp_stats_fallback, conn_tuple_t, tcp_stats_t, 0)
+BPF_HASH_MAP(tcp_stats_fallback, conn_tuple_t, tcp_stats_fallback_t, 0)
 
-/* Number of entries in tcp_stats_fallback. While it is 0, paths that found or created a conn_stats entry skip
- * tcp_stats_fallback, so it costs no hash map operation unless conn_stats has overflowed.
+/* Number of entries in tcp_stats_fallback: incremented on insert, decremented on delete from eBPF, and reset to
+ * the map's real size by userspace when it expires idle entries. While it is 0, paths that found or created a
+ * conn_stats entry skip tcp_stats_fallback, so it costs no hash map operation unless conn_stats has overflowed.
  */
 BPF_ARRAY_MAP(tcp_stats_fallback_len, __s64, 1)
 

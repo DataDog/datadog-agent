@@ -25,6 +25,7 @@ type TCPStats C.tcp_stats_t
 type ConnStats C.conn_stats_ts_t
 type Conn C.conn_t
 type ConnStatsEntry C.conn_stats_entry_t
+type TCPStatsFallback C.tcp_stats_fallback_t
 type SkpConn C.skp_conn_tuple_t
 type PidTs C.pid_ts_t
 type Telemetry C.telemetry_t

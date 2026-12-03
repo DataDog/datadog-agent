@@ -61,6 +61,10 @@ type ConnStatsEntry struct {
 	Tcp_stats  TCPStats
 	Conn_stats ConnStats
 }
+type TCPStatsFallback struct {
+	Stats   TCPStats
+	Updated uint64
+}
 type SkpConn struct {
 	Sk  uint64
 	Tup ConnTuple

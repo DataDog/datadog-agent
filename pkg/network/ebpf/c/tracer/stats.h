@@ -91,33 +91,38 @@ static __always_inline bool tcp_stats_fallback_in_use() {
     return len && *len > 0;
 }
 
-// get_or_create_tcp_stats_fallback returns t's tcp_stats_fallback entry, inserting a zeroed one if missing.
-// Call it only for a TCP connection whose conn_stats entry couldn't be created.
+// get_or_create_tcp_stats_fallback returns the TCP stats of t's tcp_stats_fallback entry, inserting a zeroed entry
+// if missing, and marks the entry as just written. Call it only for a TCP connection whose conn_stats entry couldn't
+// be created, and only to write its TCP stats.
 static __always_inline tcp_stats_t *get_or_create_tcp_stats_fallback(conn_tuple_t *t) {
-    tcp_stats_t *ts = bpf_map_lookup_elem(&tcp_stats_fallback, t);
-    if (ts) {
-        return ts;
-    }
-    tcp_stats_t empty = {};
-    bpf_memset(&empty, 0, sizeof(tcp_stats_t));
-    if (bpf_map_update_with_telemetry(tcp_stats_fallback, t, &empty, BPF_NOEXIST, -EEXIST) == 0) {
-        __s64 *len = tcp_stats_fallback_len_ptr();
-        if (len) {
-            __sync_fetch_and_add(len, 1);
+    tcp_stats_fallback_t *fb = bpf_map_lookup_elem(&tcp_stats_fallback, t);
+    if (!fb) {
+        tcp_stats_fallback_t empty = {};
+        bpf_memset(&empty, 0, sizeof(tcp_stats_fallback_t));
+        if (bpf_map_update_with_telemetry(tcp_stats_fallback, t, &empty, BPF_NOEXIST, -EEXIST) == 0) {
+            __s64 *len = tcp_stats_fallback_len_ptr();
+            if (len) {
+                __sync_fetch_and_add(len, 1);
+            }
+        }
+        fb = bpf_map_lookup_elem(&tcp_stats_fallback, t);
+        if (!fb) {
+            return NULL;
         }
     }
-    return bpf_map_lookup_elem(&tcp_stats_fallback, t);
+    fb->updated = bpf_ktime_get_ns();
+    return &fb->stats;
 }
 
 // take_tcp_stats_fallback copies t's tcp_stats_fallback entry into out (if out is set) and deletes the entry.
 // It returns true if the entry existed and this call deleted it.
 static __always_inline bool take_tcp_stats_fallback(conn_tuple_t *t, tcp_stats_t *out) {
-    tcp_stats_t *ts = bpf_map_lookup_elem(&tcp_stats_fallback, t);
-    if (!ts) {
+    tcp_stats_fallback_t *fb = bpf_map_lookup_elem(&tcp_stats_fallback, t);
+    if (!fb) {
         return false;
     }
     if (out) {
-        *out = *ts;
+        *out = fb->stats;
     }
     if (bpf_map_delete_elem(&tcp_stats_fallback, t) != 0) {
         return false;

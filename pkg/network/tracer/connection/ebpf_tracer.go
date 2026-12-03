@@ -77,6 +77,7 @@ type EbpfTracerTelemetryData struct {
 	tcpFailedConnections        *prometheus.Desc
 	tcpSynRetransmit            *prometheus.Desc
 	ongoingConnectPidCleaned    telemetryComponent.Counter
+	tcpStatsFallbackExpired     telemetryComponent.Counter
 	PidCollisions               *telemetryComponent.StatCounterWrapper
 	iterationDups               telemetryComponent.Counter
 	iterationAborts             telemetryComponent.Counter
@@ -100,6 +101,7 @@ var EbpfTracerTelemetry = EbpfTracerTelemetryData{
 	prometheus.NewDesc(connTracerModuleName+"__tcp_failed_connections", "Counter measuring the number of unsupported failed TCP connections", []string{"errno"}, nil),
 	prometheus.NewDesc(connTracerModuleName+"__tcp_syn_retransmit", "Counter measuring the number of tcp retransmits of syn packets", nil, nil),
 	telemetryimpl.GetCompatComponent().NewCounter(connTracerModuleName, "ongoing_connect_pid_cleaned", []string{}, "Counter measuring the number of tcp_ongoing_connect_pid entries cleaned in userspace"),
+	telemetryimpl.GetCompatComponent().NewCounter(connTracerModuleName, "tcp_stats_fallback_expired", []string{}, "Counter measuring the number of idle tcp_stats_fallback entries deleted in userspace"),
 	telemetryComponent.NewStatCounterWrapper(telemetryimpl.GetCompatComponent(), connTracerModuleName, "pid_collisions", []string{}, "Counter measuring number of process collisions"),
 	telemetryimpl.GetCompatComponent().NewCounter(connTracerModuleName, "iteration_dups", []string{}, "Counter measuring the number of connections iterated more than once"),
 	telemetryimpl.GetCompatComponent().NewCounter(connTracerModuleName, "iteration_aborts", []string{}, "Counter measuring how many times ebpf iteration of connection map was aborted"),
@@ -125,6 +127,8 @@ type ebpfTracer struct {
 	ongoingConnectCleaner *ddebpf.MapCleaner[netebpf.SkpConn, netebpf.PidTs]
 	// periodically clean the enhanced TLS tags map
 	TLSTagsCleaner *ddebpf.MapCleaner[netebpf.ConnTuple, netebpf.TLSTagsWrapper]
+	// stops the periodic expiry of idle tcp_stats_fallback entries
+	stopTCPStatsFallbackReconciler func()
 
 	removeTuple *netebpf.ConnTuple
 
@@ -564,6 +568,9 @@ func (t *ebpfTracer) Stop() {
 		t.closeConsumer.Stop()
 		t.ongoingConnectCleaner.Stop()
 		t.TLSTagsCleaner.Stop()
+		if t.stopTCPStatsFallbackReconciler != nil {
+			t.stopTCPStatsFallbackReconciler()
+		}
 		if t.closeTracer != nil {
 			t.closeTracer()
 		}
@@ -1096,6 +1103,109 @@ func (t *ebpfTracer) getTCPNoPIDStats(tuple *netebpf.ConnTuple, stats *netebpf.T
 func (t *ebpfTracer) setupMapCleaners(m *manager.Manager) {
 	t.setupOngoingConnectMapCleaner(m)
 	t.setupTLSTagsMapCleaner(m)
+	t.setupTCPStatsFallbackReconciler(m)
+}
+
+// tcpStatsFallbackReconcileInterval is how often idle tcp_stats_fallback entries are expired
+const tcpStatsFallbackReconcileInterval = time.Minute
+
+// setupTCPStatsFallbackReconciler periodically expires idle tcp_stats_fallback entries; see reconcileTCPStatsFallback.
+func (t *ebpfTracer) setupTCPStatsFallbackReconciler(m *manager.Manager) {
+	fallback, ok, err := m.GetMap(probes.TCPStatsFallbackMap)
+	if err != nil || !ok {
+		if err != nil {
+			log.Errorf("error getting %v map: %s", probes.TCPStatsFallbackMap, err)
+		}
+		return
+	}
+	fallbackLen, ok, err := m.GetMap(probes.TCPStatsFallbackLenMap)
+	if err != nil || !ok {
+		if err != nil {
+			log.Errorf("error getting %v map: %s", probes.TCPStatsFallbackLenMap, err)
+		}
+		return
+	}
+
+	ttl := t.config.TCPConnTimeout
+	done := make(chan struct{})
+	stopped := make(chan struct{})
+	go func() {
+		defer close(stopped)
+		ticker := time.NewTicker(tcpStatsFallbackReconcileInterval)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-done:
+				return
+			case <-ticker.C:
+				expired, err := reconcileTCPStatsFallback(fallback, fallbackLen, ttl)
+				if err != nil {
+					log.Debugf("error expiring %v entries: %s", probes.TCPStatsFallbackMap, err)
+				}
+				EbpfTracerTelemetry.tcpStatsFallbackExpired.Add(float64(expired))
+			}
+		}
+	}()
+	t.stopTCPStatsFallbackReconciler = func() {
+		close(done)
+		<-stopped
+	}
+}
+
+// reconcileTCPStatsFallback deletes the tcp_stats_fallback entries not written for ttl, whose close eBPF never
+// matched (e.g. the connection closed under another PID), and resets tcp_stats_fallback_len to the number of entries
+// left, so that stranded entries don't keep the eBPF paths checking tcp_stats_fallback. It leaves the count alone if
+// eBPF changed it during the scan: the scan may then not match the map, and while conn_stats keeps overflowing the
+// count is above 0 anyway. A count that ends up too high only costs lookups until the next run. It returns the number
+// of entries it deleted.
+func reconcileTCPStatsFallback(fallback, fallbackLen *ebpf.Map, ttl time.Duration) (int, error) {
+	now, err := ddebpf.NowNanoseconds()
+	if err != nil {
+		return 0, err
+	}
+	var zero uint32
+	var before int64
+	if err := fallbackLen.Lookup(&zero, &before); err != nil {
+		return 0, err
+	}
+
+	var key netebpf.ConnTuple
+	var val netebpf.TCPStatsFallback
+	var idle []netebpf.ConnTuple
+	var kept int64
+	it := fallback.Iterate()
+	for it.Next(&key, &val) {
+		if now-int64(val.Updated) > ttl.Nanoseconds() {
+			idle = append(idle, key)
+		} else {
+			kept++
+		}
+	}
+	if err := it.Err(); err != nil {
+		return 0, err
+	}
+
+	deleted := 0
+	for i := range idle {
+		err := fallback.Delete(&idle[i])
+		switch {
+		case err == nil:
+			deleted++
+		case !errors.Is(err, ebpf.ErrKeyNotExist):
+			kept++
+		}
+	}
+
+	var after int64
+	if err := fallbackLen.Lookup(&zero, &after); err != nil {
+		return deleted, err
+	}
+	if after == before && after != kept {
+		if err := fallbackLen.Update(&zero, &kept, ebpf.UpdateAny); err != nil {
+			return deleted, err
+		}
+	}
+	return deleted, nil
 }
 
 // setupOngoingConnectMapCleaner sets up a map cleaner for the tcp_ongoing_connect_pid map

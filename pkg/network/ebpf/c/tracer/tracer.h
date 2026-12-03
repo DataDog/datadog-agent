@@ -144,6 +144,13 @@ typedef struct {
     conn_stats_ts_t conn_stats;
 } conn_stats_entry_t;
 
+// Value of the tcp_stats_fallback map: the TCP stats of a connection that has no conn_stats entry, and the
+// last time (bpf_ktime_get_ns) they were written, so userspace can expire entries whose close was never seen.
+typedef struct {
+    tcp_stats_t stats;
+    __u64 updated;
+} tcp_stats_fallback_t;
+
 // Telemetry names
 typedef struct {
     __u64 tcp_sent_miscounts;

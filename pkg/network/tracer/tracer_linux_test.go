@@ -5414,13 +5414,13 @@ func (s *TracerSuite) TestTCPCloseReportedWhenConnStatsFull() {
 	// The client's TCP stats must be in tcp_stats_fallback, and it must have no conn_stats entry.
 	var fbKey netebpf.ConnTuple
 	require.EventuallyWithT(t, func(ct *assert.CollectT) {
-		var ts netebpf.TCPStats
+		var fb netebpf.TCPStatsFallback
 		var ok bool
-		fbKey, ok = findKey(fallback, &ts)
+		fbKey, ok = findKey(fallback, &fb)
 		if !assert.True(ct, ok, "client connection not in tcp_stats_fallback") {
 			return
 		}
-		assert.NotZero(ct, ts.Rtt, "tcp_stats_fallback entry has no RTT")
+		assert.NotZero(ct, fb.Stats.Rtt, "tcp_stats_fallback entry has no RTT")
 	}, 5*time.Second, 100*time.Millisecond)
 	var entry netebpf.ConnStatsEntry
 	_, inConnStats := findKey(connMap, &entry)
@@ -5441,8 +5441,8 @@ func (s *TracerSuite) TestTCPCloseReportedWhenConnStatsFull() {
 	assert.NotZero(t, closedConn.RTT, "closed connection lost its RTT")
 	assert.Equal(t, uint16(1), closedConn.Monotonic.TCPEstablished, "closed connection lost its established state transition")
 
-	var ts netebpf.TCPStats
-	require.ErrorIs(t, fallback.Lookup(&fbKey, &ts), ebpf.ErrKeyNotExist, "tcp_stats_fallback entry still present after close")
+	var fb netebpf.TCPStatsFallback
+	require.ErrorIs(t, fallback.Lookup(&fbKey, &fb), ebpf.ErrKeyNotExist, "tcp_stats_fallback entry still present after close")
 }
 
 // TestConnStatsTCPOnlyEntry covers a conn_stats entry that holds TCP stats but no
