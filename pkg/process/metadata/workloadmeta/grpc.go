@@ -57,14 +57,9 @@ var (
 	streamServerError   = telemetryimpl.GetCompatComponent().NewSimpleCounter(subsystem, "stream_send_errors", "The number of times the grpc server has failed to send an entity diff to the core agent.")
 )
 
-// NewGRPCServer creates a new instance of a GRPCServer.
-//
-// The server enforces mTLS: connections must present a certificate signed by the
-// IPC CA, which the only client — the Core Agent's remote process collector —
-// presents on every connection.
+// NewGRPCServer creates a new instance of a GRPCServer
 func NewGRPCServer(config pkgconfigmodel.Reader, extractor *WorkloadMetaExtractor, tlsConfig *tls.Config) *GRPCServer {
-	// Clone so the caller's configuration is not mutated: it may be reused for
-	// another listener with a different auth policy.
+	// Clone so the caller's configuration is not mutated.
 	tlsConfig = tlsConfig.Clone()
 	tlsConfig.ClientAuth = tls.RequireAndVerifyClientCert
 

@@ -36,9 +36,8 @@ import (
 	"github.com/DataDog/datadog-agent/pkg/util/fxutil"
 )
 
-// TestStreamServerRequiresClientCert verifies that connections without a client
-// certificate, or with a certificate the IPC CA does not trust, are rejected at
-// the TLS handshake, while a client presenting the IPC certificate is served.
+// TestStreamServerRequiresClientCert verifies that connections are rejected at
+// the TLS handshake unless the client presents the IPC certificate
 func TestStreamServerRequiresClientCert(t *testing.T) {
 	cfg := configmock.New(t)
 	fxutil.Test[telemetry.Mock](t, mocktelemetry.Module()).Reset()
@@ -52,8 +51,7 @@ func TestStreamServerRequiresClientCert(t *testing.T) {
 	require.NotNil(t, srv.addr)
 	defer srv.Stop()
 
-	// A client that trusts the server but presents no client certificate is
-	// rejected at the TLS handshake.
+	// No client certificate.
 	noCertConfig := ipcMock.GetTLSClientConfig()
 	noCertConfig.Certificates = nil
 	noCertCC, err := grpc.NewClient(srv.addr.String(), grpc.WithTransportCredentials(credentials.NewTLS(noCertConfig)))
@@ -63,10 +61,9 @@ func TestStreamServerRequiresClientCert(t *testing.T) {
 	_, err = pbgo.NewProcessEntityStreamClient(noCertCC).StreamEntities(context.Background(), &pbgo.ProcessStreamEntitiesRequest{})
 	require.Error(t, err, "the stream would be created without the client-certificate requirement")
 
-	// A client presenting a certificate from an unrelated CA is rejected too: this
-	// is what distinguishes certificate verification from merely requiring any
-	// certificate. GetClientCertificate is needed because the TLS client skips
-	// Certificates entries that don't match the server's CA list.
+	// A certificate from an unrelated CA, presented via GetClientCertificate
+	// because the TLS client skips Certificates that don't match the server's CA
+	// list.
 	foreignCert := generateSelfSignedCert(t)
 	foreignConfig := ipcMock.GetTLSClientConfig()
 	foreignConfig.Certificates = nil
@@ -80,8 +77,7 @@ func TestStreamServerRequiresClientCert(t *testing.T) {
 	_, err = pbgo.NewProcessEntityStreamClient(foreignCC).StreamEntities(context.Background(), &pbgo.ProcessStreamEntitiesRequest{})
 	require.Error(t, err, "the stream would be created without client-certificate verification")
 
-	// A client presenting the IPC certificate is served, like the Core Agent's
-	// remote process collector.
+	// A client presenting the IPC certificate is served.
 	cc, err := grpc.NewClient(srv.addr.String(), grpc.WithTransportCredentials(credentials.NewTLS(ipcMock.GetTLSClientConfig())))
 	require.NoError(t, err)
 	defer cc.Close()
@@ -90,14 +86,13 @@ func TestStreamServerRequiresClientCert(t *testing.T) {
 	require.NoError(t, err)
 	defer stream.CloseSend()
 
-	// The server sends the sync message for the (empty) current cache.
+	// The sync message for the (empty) cache.
 	msg, err := stream.Recv()
 	require.NoError(t, err)
 	assert.EqualValues(t, 0, msg.EventID)
 }
 
-// generateSelfSignedCert returns a throwaway client certificate the IPC CA does
-// not sign, to exercise the verification half of mTLS enforcement.
+// generateSelfSignedCert returns a client certificate the IPC CA does not sign.
 func generateSelfSignedCert(t *testing.T) tls.Certificate {
 	t.Helper()
 
