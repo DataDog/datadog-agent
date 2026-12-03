@@ -102,6 +102,7 @@ type Check struct {
 	hostname            string                           // hostname scopes health issue IDs to this host, resolved lazily; only touched from the Run goroutine
 	skipNVML            bool                             // skipNVML is set in Configure when the host has AMD GPUs but no NVIDIA GPU, or Cloud TPUs: there is nothing for NVML to collect, so Run returns before loading it
 	sysRoot             string                           // sysRoot is the sysfs root used to read the PCI inventory
+	procRoot            string                           // procRoot is the procfs root used to read the GPUDirect Storage driver stats
 	nodeUnschedulable   *nodeunschedulable.Cache         // nodeUnschedulable is the unschedulable state of the node, nil when gpu.unschedulable_nodes.enabled is false; refreshed before the collectors run
 }
 
@@ -119,6 +120,7 @@ type checkTelemetryMetrics struct {
 	missingContainerGpuMapping telemetry.Counter
 	containerMappingFailurePct telemetry.Gauge
 	deviceCount                telemetry.Gauge // emitted as a telemetry metric too in order to send it through COAT
+	gdsReadErrors              telemetry.Counter
 }
 
 // NewReadiness registers GPU readiness before the health probe server and checks start.
@@ -197,6 +199,7 @@ func newCheckTelemetryMetrics(tm telemetry.Component) *checkTelemetryMetrics {
 		missingContainerGpuMapping: tm.NewCounter(CheckName, "missing_container_gpu_mapping", []string{"container_name"}, "Number of containers with no matching GPU device"),
 		containerMappingFailurePct: tm.NewGauge(CheckName, "container_gpu_mapping_failure_pct", nil, "Percentage of GPU containers whose devices could not be fully matched in the last check run"),
 		deviceCount:                tm.NewGauge(CheckName, "device_total", append([]string{"gpu_sharing_mode"}, nvidia.DeviceTelemetryTagNames...), "Number of physical GPU devices"),
+		gdsReadErrors:              tm.NewCounter(CheckName, "gds_read_errors", []string{"reason"}, "Number of failures reading or parsing the GPUDirect Storage driver stats"),
 	}
 }
 
@@ -224,6 +227,10 @@ func (c *Check) Configure(senderManager sender.SenderManager, _ uint64, config, 
 		log.Infof("GPU device %s is excluded by configuration", deviceUUID)
 	}
 	c.parallelCollectors = pkgconfigsetup.Datadog().GetBool("gpu.parallel_collectors")
+	if c.procRoot == "" {
+		// Tests set the root before Configure; otherwise honor HOST_PROC and /host/proc in containers.
+		c.procRoot = defaultProcRoot()
+	}
 	if c.sysRoot == "" {
 		// Tests set the root before Configure; otherwise honor HOST_SYS and /host/sys in containers,
 		// falling back to /sys when that root has no devices.
@@ -487,6 +494,12 @@ func (c *Check) Run() error {
 	}
 	// Commit the metrics even in case of an error
 	defer snd.Commit()
+
+	// GPUDirect Storage driver stats do not depend on NVML: collect them before
+	// the NVML device cache refresh, so they are still reported when NVML fails.
+	// They are skipped on AMD/TPU-only hosts and during NVML release windows
+	// (returned above), where there is either no nvidia-fs or no collection.
+	c.emitGDSMetrics(snd)
 
 	if err := c.deviceCache.Refresh(); err != nil {
 		return fmt.Errorf("failed to refresh device cache: %w", err)
