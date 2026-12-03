@@ -514,7 +514,7 @@ func (e *engine) IngestLog(source string, l *logObs) []advanceRequest {
 		var out observerdef.LogMetricsExtractorOutput
 		if grouped, ok := extractor.(groupedLogExtractor); ok {
 			if !groupReady {
-				group = resolveLogGroup(l)
+				group = resolveLogGroupFn(l)
 				groupReady = true
 			}
 			out = grouped.processLogWithGroup(l, group)

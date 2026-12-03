@@ -15,6 +15,7 @@ import (
 
 type groupProbeExtractor struct {
 	name         string
+	processCalls int
 	groupedCalls int
 	groups       []TagGroupByKey
 }
@@ -22,7 +23,8 @@ type groupProbeExtractor struct {
 func (e *groupProbeExtractor) Name() string { return e.name }
 
 func (e *groupProbeExtractor) ProcessLog(log observerdef.LogView) observerdef.LogMetricsExtractorOutput {
-	return e.processLogWithGroup(log, resolveLogGroup(log))
+	e.processCalls++
+	return e.processLogWithGroup(log, resolveLogGroupFn(log))
 }
 
 func (e *groupProbeExtractor) processLogWithGroup(_ observerdef.LogView, group TagGroupByKey) observerdef.LogMetricsExtractorOutput {
@@ -32,13 +34,27 @@ func (e *groupProbeExtractor) processLogWithGroup(_ observerdef.LogView, group T
 }
 
 type plainLogExtractor struct {
-	name string
+	name         string
+	processCalls int
 }
 
 func (e *plainLogExtractor) Name() string { return e.name }
 
 func (e *plainLogExtractor) ProcessLog(observerdef.LogView) observerdef.LogMetricsExtractorOutput {
+	e.processCalls++
 	return observerdef.LogMetricsExtractorOutput{}
+}
+
+func instrumentResolveLogGroup(t *testing.T) func() int {
+	t.Helper()
+	calls := 0
+	previous := resolveLogGroupFn
+	resolveLogGroupFn = func(log observerdef.LogView) TagGroupByKey {
+		calls++
+		return previous(log)
+	}
+	t.Cleanup(func() { resolveLogGroupFn = previous })
+	return func() int { return calls }
 }
 
 func TestResolveLogGroup(t *testing.T) {
@@ -110,10 +126,14 @@ func TestIngestLogSharesGroupAcrossGroupedExtractors(t *testing.T) {
 	first := &groupProbeExtractor{name: "grouped-one"}
 	second := &groupProbeExtractor{name: "grouped-two"}
 	engine := mustNewEngine(engineConfig{extractors: []observerdef.LogMetricsExtractor{first, second}})
+	resolveCalls := instrumentResolveLogGroup(t)
 
 	engine.IngestLog("logs", log)
 
 	want := TagGroupByKey{Service: "origin-service", Env: "prod", Host: "fallback-host"}
+	assert.Equal(t, 1, resolveCalls())
+	assert.Equal(t, 0, first.processCalls)
+	assert.Equal(t, 0, second.processCalls)
 	assert.Equal(t, 1, first.groupedCalls)
 	assert.Equal(t, 1, second.groupedCalls)
 	assert.Equal(t, []TagGroupByKey{want}, first.groups)
@@ -125,8 +145,11 @@ func TestIngestLogSkipsGroupForNonGroupedExtractors(t *testing.T) {
 	first := &plainLogExtractor{name: "plain-one"}
 	second := &plainLogExtractor{name: "plain-two"}
 	engine := mustNewEngine(engineConfig{extractors: []observerdef.LogMetricsExtractor{first, second}})
+	resolveCalls := instrumentResolveLogGroup(t)
 
 	engine.IngestLog("logs", log)
 
-	assert.Len(t, engine.extractors, 2)
+	assert.Equal(t, 0, resolveCalls())
+	assert.Equal(t, 1, first.processCalls)
+	assert.Equal(t, 1, second.processCalls)
 }

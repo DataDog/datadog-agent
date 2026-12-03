@@ -11,6 +11,9 @@ import (
 	observerdef "github.com/DataDog/datadog-agent/comp/anomalydetection/observer/def"
 )
 
+// resolveLogGroupFn enables tests to instrument resolution without changing the engine.
+var resolveLogGroupFn = resolveLogGroup
+
 // groupedLogExtractor is the internal fast path for extractors that use tag grouping.
 type groupedLogExtractor interface {
 	processLogWithGroup(log observerdef.LogView, group TagGroupByKey) observerdef.LogMetricsExtractorOutput
