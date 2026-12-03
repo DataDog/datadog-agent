@@ -162,7 +162,6 @@
   "pkg/security/tests/workload_profile_dedicated_test.go": 4,
   "pkg/serverless/metrics/metric_test.go": 1,
   "pkg/system-probe/api/server/listener_unix_test.go": 1,
-  "pkg/system-probe/utils/limiter_test.go": 1,
   "pkg/trace/agent/agent_test.go": 3,
   "pkg/trace/api/api_oom_test.go": 1,
   "pkg/trace/api/api_test.go": 5,
