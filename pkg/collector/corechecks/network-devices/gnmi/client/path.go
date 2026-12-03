@@ -27,6 +27,13 @@ type CacheKey struct {
 	ElementKeys []map[string]string
 }
 
+// Identity returns a stable string that uniquely identifies the key: the path,
+// the legacy key projection and the ordered, segment-scoped element keys. Use it
+// where a comparable value is needed, for example as a map key.
+func (k CacheKey) Identity() string {
+	return k.cacheKey()
+}
+
 func (k CacheKey) cacheKey() string {
 	return strconv.Quote(k.Path) + "{" + formatQuotedKeys(k.Keys) + "}" + k.elementKeysID()
 }

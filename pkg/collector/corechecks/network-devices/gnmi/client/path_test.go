@@ -54,6 +54,31 @@ func TestCacheKeyEncodingDoesNotCollide(t *testing.T) {
 	require.NotEqual(t, combinedValue.cacheKey(), separateValues.cacheKey())
 }
 
+func TestCacheKeyIdentity(t *testing.T) {
+	base := CacheKey{
+		Path:        "/interfaces/interface/subinterfaces/subinterface/state/counters",
+		Keys:        map[string]string{"name": "eth0", "index": "1"},
+		ElementKeys: []map[string]string{{"name": "eth0"}, {"index": "1"}},
+	}
+	same := CacheKey{
+		Path:        base.Path,
+		Keys:        map[string]string{"index": "1", "name": "eth0"},
+		ElementKeys: []map[string]string{{"name": "eth0"}, {"index": "1"}},
+	}
+	require.Equal(t, base.Identity(), same.Identity(), "identity must not depend on map order")
+
+	swapped := CacheKey{
+		Path:        base.Path,
+		Keys:        base.Keys,
+		ElementKeys: []map[string]string{{"index": "1"}, {"name": "eth0"}},
+	}
+	require.NotEqual(t, base.Identity(), swapped.Identity(), "element position is part of the identity")
+
+	otherPath := base
+	otherPath.Path = "/interfaces/interface/state/counters"
+	require.NotEqual(t, base.Identity(), otherPath.Identity())
+}
+
 func TestNormalizedPathMatchesKeyedPrefix(t *testing.T) {
 	prefix := normalizedPathFromGNMIPath(&gnmipb.Path{Elem: []*gnmipb.PathElem{
 		{Name: "interfaces"},

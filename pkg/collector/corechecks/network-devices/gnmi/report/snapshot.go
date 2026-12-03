@@ -7,7 +7,6 @@ package report
 
 import (
 	"encoding/hex"
-	"encoding/json"
 	"fmt"
 	"sort"
 	"strconv"
@@ -50,12 +49,11 @@ func selectSnapshotValues(index snapshotIndex, path string) []client.CachedValue
 			}
 			// Alias buckets contain copies of the same sample. Use the entire
 			// key, including ordered ElementKeys, not its legacy tag projection.
-			// CacheKey contains only strings and string maps, so encoding cannot fail.
-			identity, _ := json.Marshal(cached.Key)
-			if seen[string(identity)] {
+			identity := cached.Key.Identity()
+			if seen[identity] {
 				continue
 			}
-			seen[string(identity)] = true
+			seen[identity] = true
 			if cached.Key.Path == selector.Path {
 				exact = append(exact, cached)
 			} else {
@@ -210,10 +208,23 @@ func sortCachedValues(entries []client.CachedValue) []client.CachedValue {
 	if len(entries) <= 1 {
 		return entries
 	}
-	sorted := append([]client.CachedValue(nil), entries...)
-	sort.Slice(sorted, func(i, j int) bool {
-		return sorted[i].Key.String() < sorted[j].Key.String()
+	// Build each sort key once: String() allocates, and a comparator would call
+	// it O(n log n) times.
+	type sortable struct {
+		name  string
+		value client.CachedValue
+	}
+	items := make([]sortable, len(entries))
+	for i, entry := range entries {
+		items[i] = sortable{name: entry.Key.String(), value: entry}
+	}
+	sort.SliceStable(items, func(i, j int) bool {
+		return items[i].name < items[j].name
 	})
+	sorted := make([]client.CachedValue, len(items))
+	for i, item := range items {
+		sorted[i] = item.value
+	}
 	return sorted
 }
 

@@ -6,6 +6,7 @@
 package report
 
 import (
+	"strconv"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -288,4 +289,32 @@ func TestSnapshotPathMatchesAliasesOnBothSides(t *testing.T) {
 	require.True(t, snapshotPathMatches(qualified, unqualified))
 	require.False(t, snapshotPathMatches("native:/interfaces/interface/state/name", qualified))
 	require.False(t, snapshotPathMatches("native:/interfaces/interface/state/name", "native:/openconfig-interfaces:interfaces/interface/state/name"))
+}
+
+// BenchmarkSelectSnapshotValues measures selector lookup over a snapshot with
+// many keyed list entries, as reported by a device with many interfaces.
+func BenchmarkSelectSnapshotValues(b *testing.B) {
+	const interfaces = 500
+	snapshot := make([]client.CachedValue, 0, interfaces)
+	for i := 0; i < interfaces; i++ {
+		name := "eth" + strconv.Itoa(i)
+		snapshot = append(snapshot, client.CachedValue{
+			Key: client.CacheKey{
+				Path:        "openconfig:/interfaces/interface/state/counters/in-octets",
+				Keys:        map[string]string{"name": name},
+				ElementKeys: []map[string]string{{"name": name}},
+			},
+			Entry: client.CacheEntry{Value: int64(i)},
+		})
+	}
+	index := indexSnapshot(snapshot)
+	path := "openconfig:/openconfig-interfaces:interfaces/interface/state/counters/in-octets"
+
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		if got := selectSnapshotValues(index, path); len(got) != interfaces {
+			b.Fatalf("selected %d values, want %d", len(got), interfaces)
+		}
+	}
 }
