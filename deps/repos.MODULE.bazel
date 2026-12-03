@@ -190,20 +190,6 @@ http_archive(
 )
 
 http_archive(
-    name = "attr",
-    files = {
-        "BUILD.bazel": "//deps:attr/attr.BUILD.bazel",
-        "config-linux-x86_64.h": "//deps:attr/config-linux-x86_64.h",
-        "config-linux-arm64.h": "//deps:attr/config-linux-arm64.h",
-    },
-    sha256 = "6c8a2148a7b85043b68492bce43316b0e2e214fc4e628c7ede078e76e216330b",
-    strip_prefix = "attr-2.6.0",
-    urls = [
-        "https://download.savannah.nongnu.org/releases/attr/attr-2.6.0.tar.xz",
-    ],
-)
-
-http_archive(
     name = "zstd",
     build_file = "//deps:zstd.BUILD.bazel",
     sha256 = "eb33e51f49a15e023950cd7825ca74a4a2b43db8354825ac24fc1b7ee09e6fa3",
