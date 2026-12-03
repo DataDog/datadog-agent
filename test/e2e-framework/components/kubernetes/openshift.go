@@ -201,7 +201,7 @@ deadline=$((SECONDS + 1200))
 while [ "$SECONDS" -lt "$deadline" ]; do
   if timeout 60 crc status -o json 2>/dev/null | grep -q '"openshiftStatus": *"Running"' &&
     timeout 60 oc get nodes --no-headers 2>/dev/null | awk '$2 != "Ready" { notReady = 1 } END { exit notReady || NR == 0 }' &&
-    curl -fsk --max-time 10 https://127.0.0.1:8443/healthz | grep -qx ok; then
+    curl -fsk --max-time 10 https://127.0.0.1:8443/readyz | grep -qx ok; then
     stable=$((stable + 1))
     if [ "$stable" -ge 6 ]; then
       echo "Cluster is stable"
@@ -216,7 +216,7 @@ done
 echo "Cluster is not stable after 20 minutes" >&2
 timeout 60 crc status >&2
 timeout 60 oc get nodes,clusteroperators >&2
-curl -sSk --max-time 10 https://127.0.0.1:8443/healthz >&2
+curl -sSk --max-time 10 https://127.0.0.1:8443/readyz >&2
 exit 1
 `),
 		}, utils.MergeOptions(opts, utils.PulumiDependsOn(kubeConfig))...)
