@@ -61,6 +61,13 @@ type startChecker struct {
 	// warnLimit rate-limits the "not started yet" warning, which every client hits at each
 	// run while system-probe is down.
 	warnLimit *log.Limit
+	// everStarted is set once system-probe has answered at least once; unlike started, it is
+	// never reset. splitMode is set when the core agent CMD API is on a unix socket
+	// (cmd_socket_path), i.e. system-probe may run in its own pod. Either one keeps dial errors
+	// quiet after the grace period; otherwise a system-probe that never started still surfaces
+	// as a check error after check_system_probe_startup_time, as before.
+	everStarted bool
+	splitMode   bool
 }
 
 const (
@@ -69,14 +76,17 @@ const (
 )
 
 // getStartChecker is a memoized function that returns the singleton startChecker.
-var getStartChecker = funcs.MemoizeNoError[*startChecker](func() *startChecker {
+var getStartChecker = funcs.MemoizeNoError[*startChecker](newStartChecker)
+
+func newStartChecker() *startChecker {
 	return &startChecker{
 		startTime:      time.Now(),
 		startupTimeout: pkgconfigsetup.Datadog().GetDuration("check_system_probe_startup_time"),
 		startedCh:      make(chan struct{}),
 		warnLimit:      log.NewLogLimit(notStartedWarnLimitCount, notStartedWarnLimitInterval),
+		splitMode:      pkgconfigsetup.Datadog().GetString("cmd_socket_path") != "",
 	}
-})
+}
 
 // markUnavailable is called when system-probe stops accepting connections after it had
 // started (e.g. it restarts, possibly in another pod). It re-opens the startup grace period,
@@ -143,6 +153,7 @@ func (c *startChecker) ensureStartedWarn(ctx context.Context, client *http.Clien
 		c.inFlight = done
 		startTime := c.startTime
 		startupTimeout := c.startupTimeout
+		quietDialErrors := c.everStarted || c.splitMode
 		c.mutex.Unlock()
 
 		req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://sysprobe/debug/stats", nil)
@@ -153,6 +164,7 @@ func (c *startChecker) ensureStartedWarn(ctx context.Context, client *http.Clien
 		c.mutex.Lock()
 		if err == nil && !c.started {
 			c.started = true
+			c.everStarted = true
 			if c.startedCh == nil {
 				c.startedCh = make(chan struct{})
 			}
@@ -184,11 +196,12 @@ func (c *startChecker) ensureStartedWarn(ctx context.Context, client *http.Clien
 			// error logs from the check infrastructure.
 			return ErrNotStartedYet
 		}
-		if warn && isDialError(err) {
-			// Past the grace period, a system-probe that still refuses connections or has no
-			// socket (e.g. its own pod in CrashLoopBackOff) stays a quiet condition for check
-			// requests: a rate-limited warning instead of one check error per run. Errors from
-			// a live system-probe, and WaitForStartup (warn false), keep the cutoff.
+		if warn && quietDialErrors && isDialError(err) {
+			// Past the grace period, a system-probe that was reachable before (or may run in its
+			// own pod) and still refuses connections or has no socket (e.g. CrashLoopBackOff)
+			// stays a quiet condition for check requests: a rate-limited warning instead of one
+			// check error per run. Errors from a live system-probe, a system-probe that never
+			// started on the default path, and WaitForStartup (warn false) keep the cutoff.
 			if c.shouldWarn() {
 				log.Warnf("system-probe is still unreachable, checks that need it are skipped until it is back: %v", err)
 			} else {

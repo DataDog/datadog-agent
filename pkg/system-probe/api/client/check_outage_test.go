@@ -15,6 +15,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	configmock "github.com/DataDog/datadog-agent/pkg/config/mock"
 	"github.com/DataDog/datadog-agent/pkg/system-probe/api/server/testutil"
 	"github.com/DataDog/datadog-agent/pkg/util/log"
 )
@@ -125,4 +126,42 @@ func TestCheckClientOutageLongerThanGracePeriod(t *testing.T) {
 	resp, err := GetCheck[testData](client, "outage")
 	require.NoError(t, err)
 	assert.Equal(t, "ok", resp.Str)
+}
+
+// TestNeverStartedSystemProbe keeps the default path unchanged: a system-probe that never
+// answered surfaces as a check error after the grace period, unless in split mode, where
+// system-probe may be crash-looping in its own pod.
+func TestNeverStartedSystemProbe(t *testing.T) {
+	newClient := func(splitMode bool) *CheckClient {
+		client := GetCheckClient(WithSocketPath(testutil.SystemProbeSocketPath(t, "never")))
+		client.startupChecker = &startChecker{
+			startTime:      time.Now(),
+			startupTimeout: time.Nanosecond,
+			startedCh:      make(chan struct{}),
+			warnLimit:      log.NewLogLimit(notStartedWarnLimitCount, notStartedWarnLimitInterval),
+			splitMode:      splitMode,
+		}
+		return client
+	}
+
+	t.Run("default path errors after the grace period", func(t *testing.T) {
+		_, err := GetCheck[testData](newClient(false), "never")
+		require.Error(t, err)
+		assert.NotErrorIs(t, err, ErrNotStartedYet)
+		assert.Error(t, IgnoreStartupError(err), "checks report it, as before")
+		assert.True(t, isDialError(err))
+	})
+
+	t.Run("split mode stays quiet", func(t *testing.T) {
+		_, err := GetCheck[testData](newClient(true), "never")
+		require.ErrorIs(t, err, ErrNotStartedYet)
+		assert.NoError(t, IgnoreStartupError(err))
+	})
+}
+
+func TestStartCheckerSplitModeFromConfig(t *testing.T) {
+	cfg := configmock.New(t)
+	assert.False(t, newStartChecker().splitMode, "default: cmd_socket_path unset")
+	cfg.SetInTest("cmd_socket_path", "/var/run/datadog-system-probe/ipc/cmd.socket")
+	assert.True(t, newStartChecker().splitMode)
 }
