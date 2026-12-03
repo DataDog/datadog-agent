@@ -247,7 +247,7 @@ For internal PRs (from people in the Datadog organization), you have few extra l
 - `community/help-wanted`: for community PRs where help is needed to finish it.
 - `community`: for community PRs.
 - `changelog/no-changelog`: for PRs that don't require a reno releasenote (useful for PRs only changing documentation or tests).
-- `qa/done` and `qa/rc-required` are mutually exclusive: pick exactly one.
+- For PRs that change Agent binary code, `qa/done` and `qa/rc-required` are mutually exclusive: pick exactly one.
 - `qa/rc-required`: for changes that can only be validated on the Release Candidate, such as those needing workloads we cannot emulate or validation on prod during RC deployment. Explain why in the PR description; these PRs generate a QA card at RC time.
 - `qa/done` or `qa/no-code-change`: used to skip the QA week:
     - `qa/done` label is recommended in case of code changes ***and*** QA done locally before opening the PR (built the binaries, ran them, exercised the changed behavior). Do not also add `qa/rc-required`.
