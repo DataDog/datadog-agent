@@ -657,6 +657,9 @@ include("//deps/libpcap:libpcap.MODULE.bazel")
 include("//deps/libxml2:libxml2.MODULE.bazel")
 
 # buildifier: leave-alone
+include("//deps/libyaml:libyaml.MODULE.bazel")
+
+# buildifier: leave-alone
 include("//deps/rpm:rpm.MODULE.bazel")
 
 # buildifier: leave-alone

@@ -170,16 +170,6 @@ http_archive(
 )
 
 http_archive(
-    name = "libyaml",
-    build_file = "//deps:libyaml.BUILD.bazel",
-    sha256 = "c642ae9b75fee120b2d96c712538bd2cf283228d2337df2cf2988e3c02678ef4",
-    strip_prefix = "yaml-0.2.5",
-    urls = [
-        "https://pyyaml.org/download/libyaml/yaml-0.2.5.tar.gz",
-    ],
-)
-
-http_archive(
     name = "zstd",
     build_file = "//deps:zstd.BUILD.bazel",
     sha256 = "eb33e51f49a15e023950cd7825ca74a4a2b43db8354825ac24fc1b7ee09e6fa3",
