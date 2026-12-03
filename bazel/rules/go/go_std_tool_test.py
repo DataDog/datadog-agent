@@ -59,15 +59,16 @@ class GoStdToolTest(unittest.TestCase):
         )
         proc = subprocess.run(
             [str(binary)],
-            input=transcript,
-            text=True,
+            input=transcript.encode("utf-8"),
             capture_output=True,
             check=False,
         )
-        self.assertEqual(proc.returncode, 0, f"test2json failed: stderr={proc.stderr!r}")
-        self.assertEqual(proc.stderr, "")
+        stderr = proc.stderr.decode("utf-8", errors="replace")
+        stdout = proc.stdout.decode("utf-8")
+        self.assertEqual(proc.returncode, 0, f"test2json failed: stderr={stderr!r}")
+        self.assertEqual(stderr, "")
 
-        events = [json.loads(line) for line in proc.stdout.splitlines() if line.strip()]
+        events = [json.loads(line) for line in stdout.splitlines() if line.strip()]
         action_pairs = [(e.get("Action"), e.get("Test")) for e in events if e.get("Action") != "output"]
         self.assertEqual(
             action_pairs,
