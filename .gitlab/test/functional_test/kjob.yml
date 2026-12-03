@@ -8,6 +8,11 @@
 .single_machine_performance-kjob-trigger:
   stage: functional_test
   allow_failure: true
+  variables:
+    # The trigger passes the global variables to the child pipeline, and they win over job
+    # variables there. The pr-commenter image of the comment job needs this value, as in
+    # trigger-single-machine-performance-regression_detector.
+    FF_KUBERNETES_HONOR_ENTRYPOINT: false
   trigger:
     include:
       - local: .gitlab/childs/smp-kjob-child-pipeline.yml
