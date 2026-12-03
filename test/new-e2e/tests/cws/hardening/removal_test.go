@@ -23,12 +23,39 @@ func (s *hardeningSuite) TestRolloutUndoRemovesTheControl() {
 	s.neverMarkedAgain(undo)
 }
 
-// opt-out=true removes every control at once, for good.
-func (s *hardeningSuite) TestOptOutRemovesTheControl() {
-	s.waitHardened(optOut, policyCaps, policyNonRoot)
+func (s *hardeningSuite) TestOptOutRemovesTheControlUntilReenabled() {
+	d := s.waitHardened(optOut, policyCaps, policyNonRoot)
+	s.Require().False(s.T().Failed())
+	old := s.currentReplicaSet(s.T(), d)
 	s.annotate(optOut, optOutAnnotation, "true")
 	s.waitRemoved(optOut, policyCaps, policyNonRoot)
+	s.Require().True(s.eventually(func(c *assert.CollectT) {
+		d := s.get(c, optOut)
+		require.Empty(c, marks(d))
+		require.False(c, rolloutInProgress(d))
+		pods := s.pods(c, d)
+		require.Len(c, pods, int(replicas(d)))
+		for _, pod := range pods {
+			require.Empty(c, applied(&pod), "pod %s", pod.Name)
+			for _, control := range []string{controlCaps, controlNoRoot} {
+				require.False(c, hasControl(control, pod.Spec.Containers[0].SecurityContext), "pod %s still has %s", pod.Name, control)
+			}
+		}
+	}, 4*time.Minute, "opt-out did not roll out unmodified pods"))
 	s.neverMarkedAgain(optOut)
+	sets := s.client.AppsV1().ReplicaSets(d.Namespace)
+	_, err := sets.Get(s.T().Context(), old.Name, metav1.GetOptions{})
+	s.Require().NoError(err, "the pre-opt-out ReplicaSet must still exist at re-enable")
+
+	reenable := `{"metadata":{"annotations":{"` + optOutAnnotation + `":null,"` + excludedAnnotation + `":null}},
+		"spec":{"template":{"spec":{"containers":[{"name":"main","env":[{"name":"RELEASE","value":"reenabled"}]}]}}}}`
+	s.patch(optOut, types.StrategicMergePatchType, []byte(reenable), metav1.PatchOptions{})
+	d = s.waitHardened(optOut, policyCaps, policyNonRoot)
+	s.Require().False(s.T().Failed())
+	s.Empty(d.Annotations[excludedAnnotation])
+	s.NotEqual(old.UID, s.currentReplicaSet(s.T(), d).UID)
+	_, err = sets.Get(s.T().Context(), old.Name, metav1.GetOptions{})
+	s.Require().NoError(err, "the old ReplicaSet must still exist after re-enable")
 }
 
 // A new image is a template change that keeps the marks, so its pods stay hardened.

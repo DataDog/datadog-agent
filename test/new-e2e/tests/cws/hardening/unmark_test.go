@@ -42,6 +42,19 @@ func (s *hardeningSuite) TestAnEmergencyStopUnmarksAtOnceAndAnExceptionAtThePace
 	s.waitUnmarked(excepted)
 }
 
+func (s *hardeningSuite) TestV1StoppedCapabilitiesPolicyUnmarksPods() {
+	s.waitHardened(excepted, policyCaps, policyNonRoot)
+	s.Require().False(s.T().Failed())
+	s.updateConfigs(func(f *configsFile) { f.policy(policyCaps).state = "stopped" })
+	for _, replica := range s.clusterAgentPods(s.T()) {
+		a := s.admit(s.T(), replica, s.markedPod(policyCaps))
+		s.Equal(appliedInactive, a.results[policyCaps+"/main"])
+		s.False(hasControl(controlCaps, a.securityContext))
+	}
+	s.waitUnmarked(excepted)
+	s.waitHardened(excepted, policyNonRoot)
+}
+
 // waitUnmarked waits until the leader removed policyCaps from name, leaving its
 // own empty mark, and name's pods run without capabilities dropped.
 func (s *hardeningSuite) waitUnmarked(name string) {

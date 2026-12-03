@@ -84,6 +84,8 @@ type (
 type policySpec struct {
 	id      string
 	control string
+	state   string
+	addedAt time.Time
 	limits  limits
 	// namespaces are excepted on top of those every policy excepts.
 	namespaces []string
@@ -146,12 +148,16 @@ func (f *configsFile) policyEntry(p *policySpec) policyConfig {
 	if p.elsewhere {
 		cluster = otherCluster
 	}
+	addedAt := p.addedAt
+	if addedAt.IsZero() {
+		addedAt = f.addedAt
+	}
 	return policyConfig{
 		Type:                    "policy",
 		ID:                      p.id,
 		Control:                 p.control,
-		State:                   "enforce",
-		Clusters:                []clusterEntry{{ID: cluster, AddedAt: f.addedAt}},
+		State:                   cmpOr(p.state, "enforce"),
+		Clusters:                []clusterEntry{{ID: cluster, AddedAt: addedAt}},
 		Limits:                  p.limits,
 		MinExceptionsGeneration: f.generation,
 	}

@@ -6,6 +6,7 @@
 package hardening
 
 import (
+	"context"
 	"regexp"
 	"slices"
 	"time"
@@ -14,6 +15,7 @@ import (
 	"github.com/stretchr/testify/require"
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
 
 // A control that crashes a container at startup is rolled back while the old
@@ -29,6 +31,46 @@ func (s *hardeningSuite) TestAStalledRolloutIsRevertedWhileTheOldPodsServe() {
 	marked, reverted := s.revertedWhileServing(capsStalls, policyCaps, `rolled_back: the rollout stalled \(ProgressDeadlineExceeded\)`)
 	deadline := time.Duration(*s.fixtures[capsStalls].Spec.ProgressDeadlineSeconds) * time.Second
 	s.GreaterOrEqual(reverted.Sub(marked), deadline, "the leader reverted the stalled rollout before its progress deadline")
+}
+
+func (s *hardeningSuite) TestAClusterResumesWithFractionalAddedAt() {
+	var latestRevert time.Time
+	for _, name := range []string{capsBreaks, capsStalls, restartRevert} {
+		_, e := s.waitExcluded(name, policyCaps, "rolled_back")
+		s.Require().NotNil(e)
+		if e.At.After(latestRevert) {
+			latestRevert = e.At
+		}
+	}
+	s.updateConfigs(func(f *configsFile) { f.policy(policyCaps).limits.PauseThreshold = 1 })
+	const name = "fractional-resume"
+	deployments := s.client.AppsV1().Deployments(s.namespace)
+	_, err := deployments.Create(s.T().Context(), s.deployment(s.namespace, workload{name: name}), metav1.CreateOptions{})
+	s.Require().NoError(err)
+	s.T().Cleanup(func() { s.NoError(deployments.Delete(context.Background(), name, metav1.DeleteOptions{})) })
+
+	s.Require().True(s.eventually(func(c *assert.CollectT) {
+		_, page := s.leader(c)
+		st := page.policy(policyCaps)
+		require.NotNil(c, st)
+		require.NotNil(c, st.Leader)
+		require.True(c, st.Leader.Paused)
+		require.Contains(c, st.Leader.PauseReason, "rollouts were reverted")
+		require.Empty(c, marks(s.get(c, name))[policyCaps])
+	}, 4*time.Minute, "the reverted rollouts did not pause capabilities"))
+
+	addedAt := latestRevert.UTC().Truncate(time.Second).Add(time.Second + 537*time.Millisecond)
+	s.configs.policy(policyCaps).addedAt = addedAt
+	s.writeConfigs()
+	s.waitHardened(name, policyCaps)
+	s.Require().True(s.eventually(func(c *assert.CollectT) {
+		_, page := s.leader(c)
+		st := page.policy(policyCaps)
+		require.NotNil(c, st)
+		require.NotNil(c, st.Leader)
+		require.False(c, st.Leader.Paused)
+		require.Equal(c, addedAt.Format(time.RFC3339Nano), st.AddedAt)
+	}, 2*time.Minute, "the leader did not report the fractional resume"))
 }
 
 // revertedWhileServing checks that the leader reverted name for policy, for

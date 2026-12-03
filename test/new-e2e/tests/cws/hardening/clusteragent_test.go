@@ -155,6 +155,7 @@ type statusPage struct {
 
 type policyStatus struct {
 	ID              string
+	AddedAt         string
 	Refused         string
 	ExceptionsInUse int64
 	Leader          *leaderStatus
