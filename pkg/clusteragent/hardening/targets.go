@@ -52,27 +52,42 @@ func (c *Controller) tryMark(ctx context.Context, p *Policy, exc *ExceptionSet, 
 	if gen, ok := c.rejected[rejectionKey{p.ID, d.UID}]; (ok && gen == d.Generation) || d.Spec.Paused || rolloutInProgress(d) {
 		return false, nil
 	}
-	containers, reason := c.targets(p, exc, d)
-	if len(containers) == 0 {
+	targets, reason := c.targets(p, exc, d)
+	if len(targets) == 0 {
 		c.reject(p, d, reason)
 		return false, nil
 	}
 	marks := ParseMarks(d.Spec.Template.Annotations[PoliciesAnnotation])
-	if _, unmarkedByLeader := marks[p.ID]; !unmarkedByLeader {
+	existing, hasEntry := marks[p.ID]
+	if !hasEntry {
 		history, err := c.replicaSets(ctx, d)
 		if err != nil {
 			return false, err
 		}
-		if prior := lastMarked(history, p.ID); len(prior) > 0 {
+		exclusions := parseExclusions(d.Annotations[ExcludedAnnotation])
+		prior := slices.DeleteFunc(slices.Clone(lastMarked(history, p.ID)), func(ctr string) bool {
+			return excludes(exclusions, p.ID, ctr)
+		})
+		if len(prior) > 0 {
 			return false, c.recordRemoval(ctx, p, d, prior, touched, now)
 		}
 	}
-	containers, err := c.withoutCarried(ctx, p, d, containers)
-	if err != nil || len(containers) == 0 {
+	added := slices.DeleteFunc(slices.Clone(targets), func(ctr string) bool {
+		return slices.Contains(existing, ctr)
+	})
+	if len(added) == 0 {
+		return false, nil
+	}
+	added, err := c.withoutCarried(ctx, p, d, added)
+	if err != nil || len(added) == 0 {
 		return false, err
 	}
-	marks[p.ID] = containers
-	if reason, err := c.dryRun(ctx, p, d, marks, containers); reason != "" || err != nil {
+	kept := slices.DeleteFunc(slices.Clone(existing), func(ctr string) bool {
+		return FindContainer(&d.Spec.Template.Spec, ctr) == nil
+	})
+	combined := append(kept, added...)
+	marks[p.ID] = combined
+	if reason, err := c.dryRun(ctx, p, d, marks, added); reason != "" || err != nil {
 		c.reject(p, d, reason)
 		return false, err
 	}
@@ -81,6 +96,11 @@ func (c *Controller) tryMark(ctx context.Context, p *Policy, exc *ExceptionSet, 
 	}
 	touched[d.UID] = true
 	return true, nil
+}
+
+func (c *Controller) hasNewTargets(p *Policy, exc *ExceptionSet, d *appsv1.Deployment, marked []string) bool {
+	targets, _ := c.targets(p, exc, d)
+	return slices.ContainsFunc(targets, func(ctr string) bool { return !slices.Contains(marked, ctr) })
 }
 
 // reject reports d rejected for p until its spec changes. An empty reason

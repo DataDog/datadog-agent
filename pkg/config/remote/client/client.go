@@ -405,7 +405,10 @@ func (c *Client) SetAgentName(agentName string) {
 func (c *Client) SubscribeAll(product string, listener Listener) {
 	c.m.Lock()
 	defer c.m.Unlock()
+	c.subscribeLocked(product, listener)
+}
 
+func (c *Client) subscribeLocked(product string, listener Listener) {
 	// Make sure the product belongs to the list of requested product
 	knownProduct := slices.Contains(c.products, product)
 	if !knownProduct {
@@ -418,6 +421,15 @@ func (c *Client) SubscribeAll(product string, listener Listener) {
 // Subscribe subscribes to config updates of a product.
 func (c *Client) Subscribe(product string, cb func(update map[string]state.RawConfig, applyStateCallback func(string, state.ApplyStatus))) {
 	c.SubscribeAll(product, NewUpdateListener(cb))
+}
+
+// SubscribeWithInitialConfig subscribes and delivers the current configs before
+// the next update can be delivered. Like live updates, cb runs under the client lock.
+func (c *Client) SubscribeWithInitialConfig(product string, cb func(update map[string]state.RawConfig, applyStateCallback func(string, state.ApplyStatus))) {
+	c.m.Lock()
+	defer c.m.Unlock()
+	c.subscribeLocked(product, NewUpdateListener(cb))
+	cb(c.state.GetConfigs(product), c.state.UpdateApplyStatus)
 }
 
 // SubscribeIgnoreExpiration subscribes to config updates of a product, but ignores the case when signatures have expired.

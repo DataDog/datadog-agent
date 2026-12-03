@@ -27,27 +27,27 @@ import (
 // watch follows a Deployment p marks. It removes the containers an emergency
 // stop covers at once, and those an exception covers at the usual pace. It
 // reverts a rollout the leader started that failed, and reports any later
-// failure as degraded.
-func (c *Controller) watch(ctx context.Context, p *Policy, pc *pacing, exc *ExceptionSet, d *appsv1.Deployment, containers []string, touched map[types.UID]bool, sum *passSummary, now time.Time) error {
+// failure as degraded. It reports whether the Deployment is currently failing.
+func (c *Controller) watch(ctx context.Context, p *Policy, pc *pacing, exc *ExceptionSet, d *appsv1.Deployment, containers []string, touched map[types.UID]bool, sum *passSummary, now time.Time) (bool, error) {
 	if stopped := covered(containers, d, func(ctr *corev1.Container) bool {
 		return exc != nil && exc.Stops(c.store.ClusterID(), d.Namespace, d.Name, ctr.Name, ctr.Image)
 	}); len(stopped) > 0 {
-		return c.exempt(ctx, p, d, containers, stopped, touched, "an emergency stop")
+		return false, c.exempt(ctx, p, d, containers, stopped, touched, "an emergency stop")
 	}
 	// Before failures: exempting a degraded Deployment is how a team clears its pause.
 	if exempt := covered(containers, d, func(ctr *corev1.Container) bool {
 		return exc != nil && exc.Exempts(d.Namespace, d.Name, ctr.Name, ctr.Image)
 	}); len(exempt) > 0 && pc.hourlyLeft(p, now) > 0 {
 		pc.changed = append(pc.changed, now)
-		return c.exempt(ctx, p, d, containers, exempt, touched, "an exception")
+		return false, c.exempt(ctx, p, d, containers, exempt, touched, "an exception")
 	}
 	if problem, at := c.failure(d, p, containers); problem != "" {
-		return c.onFailure(ctx, p, pc, d, containers, problem, at, touched, sum, now)
+		return true, c.onFailure(ctx, p, pc, d, containers, problem, at, touched, sum, now)
 	}
 	if !rolloutInProgress(d) && c.unhardened(d, p, containers) == "" {
 		c.report(p.ID, d, "applied", "")
 	}
-	return nil
+	return false, nil
 }
 
 // covered returns the marked containers of d's template that match.
@@ -82,13 +82,17 @@ func (c *Controller) onFailure(ctx context.Context, p *Policy, pc *pacing, d *ap
 			return err
 		}
 		if prev := leaderRolloutBase(history, d); prev != nil {
-			if slices.Equal(ParseMarks(prev.Annotations[PoliciesAnnotation])[p.ID], containers) {
-				// Another policy's mark started this rollout: that policy reverts it.
+			prevContainers := ParseMarks(prev.Annotations[PoliciesAnnotation])[p.ID]
+			added := slices.DeleteFunc(slices.Clone(containers), func(ctr string) bool {
+				return slices.Contains(prevContainers, ctr)
+			})
+			if len(added) == 0 {
+				// This change did not introduce any of this policy's controls.
 				return nil
 			}
 			pc.onRevert(p, d)
 			sum.reverts++
-			return c.revert(ctx, p, d, containers, problem, touched, now)
+			return c.revert(ctx, p, d, containers, added, problem, touched, now)
 		}
 	}
 	c.report(p.ID, d, "degraded", problem)
@@ -98,13 +102,20 @@ func (c *Controller) onFailure(ctx context.Context, p *Policy, pc *pacing, d *ap
 	return nil
 }
 
-// revert removes p's mark from d, which rolls it back to pods without the
-// control, and excludes the containers from p in this cluster.
-func (c *Controller) revert(ctx context.Context, p *Policy, d *appsv1.Deployment, containers []string, problem string, touched map[types.UID]bool, now time.Time) error {
+// revert removes p's newly added marks from d, restoring any previously
+// marked containers, and excludes the reverted containers from p in this cluster.
+func (c *Controller) revert(ctx context.Context, p *Policy, d *appsv1.Deployment, containers, added []string, problem string, touched map[types.UID]bool, now time.Time) error {
 	marks := ParseMarks(d.Spec.Template.Annotations[PoliciesAnnotation])
-	delete(marks, p.ID)
+	kept := slices.DeleteFunc(slices.Clone(containers), func(ctr string) bool {
+		return slices.Contains(added, ctr)
+	})
+	if len(kept) > 0 {
+		marks[p.ID] = kept
+	} else {
+		delete(marks, p.ID)
+	}
 	exclusions := append(parseExclusions(d.Annotations[ExcludedAnnotation]),
-		Exclusion{Policy: p.ID, Containers: containers, Reason: ReasonRolledBack, At: now})
+		Exclusion{Policy: p.ID, Containers: added, Reason: ReasonRolledBack, At: now})
 	if err := c.patchMarks(ctx, d, marks, exclusions); err != nil {
 		return err
 	}
@@ -200,7 +211,8 @@ func (c *Controller) failure(d *appsv1.Deployment, p *Policy, containers []strin
 func (c *Controller) unhardened(d *appsv1.Deployment, p *Policy, containers []string) string {
 	seen := false
 	for _, pod := range c.podsOf(d) {
-		if len(ParseMarks(pod.Annotations[PoliciesAnnotation])[p.ID]) == 0 {
+		podMarks := ParseMarks(pod.Annotations[PoliciesAnnotation])[p.ID]
+		if len(podMarks) == 0 || slices.ContainsFunc(containers, func(ctr string) bool { return !slices.Contains(podMarks, ctr) }) {
 			continue // a pod of an older template
 		}
 		seen = true

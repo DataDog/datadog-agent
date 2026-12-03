@@ -382,6 +382,36 @@ func TestExemptions(t *testing.T) {
 	assert.Contains(t, h.c.status[statusKey{"hp-caps", "shop/exempt"}], "exempted")
 }
 
+func TestLiftingAPartialExemptionMarksOnlyNewlyEligibleContainers(t *testing.T) {
+	for name, matcher := range map[string]string{
+		"exception": `"workloads": [%s]`,
+		"stop":      `"emergency_stops": [{"workloads": [%s]}]`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			d := marked(testDeployment("web"))
+			for _, name := range []string{"sidecar", "excluded"} {
+				d.Spec.Template.Spec.Containers = append(d.Spec.Template.Spec.Containers,
+					corev1.Container{Name: name, Image: "web:1", ReadinessProbe: &corev1.Probe{}})
+			}
+			d.Spec.Template.Annotations[PoliciesAnnotation] = `{"hp-caps":["app","sidecar"]}`
+			d.Annotations = map[string]string{
+				ExcludedAnnotation: `[{"policy":"hp-caps","containers":["excluded"],"reason":"removed"}]`,
+			}
+			h := newHarness(t, d)
+			policy := testPolicy(StateEnforce, testAddedAt)
+			match := fmt.Sprintf(matcher, `{"kind":"Deployment","namespace":"shop","name":"web","container":"sidecar","reason":"user"}`)
+			setRC(t, h.store, policy, testExceptions(match))
+			h.reconcile()
+			require.Equal(t, []string{"app"}, h.marks("web")["hp-caps"])
+
+			setRC(t, h.store, policy, testExceptions(""))
+			h.reconcile()
+			assert.ElementsMatch(t, []string{"app", "sidecar"}, h.marks("web")["hp-caps"])
+			assert.Equal(t, parseExclusions(d.Annotations[ExcludedAnnotation]), h.exclusions("web"))
+		})
+	}
+}
+
 func TestStoppedPolicyUnmarks(t *testing.T) {
 	h := newHarness(t, marked(testDeployment("web")))
 	setRC(t, h.store, testPolicy(StateStopped, testAddedAt))

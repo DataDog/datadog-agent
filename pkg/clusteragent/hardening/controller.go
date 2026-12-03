@@ -55,8 +55,7 @@ func Start(ctx context.Context, configsFile, clusterID string, client, informerC
 	}
 	store := NewStore(clusterID)
 	if rcClient != nil {
-		store.OnRCUpdate(rcClient.GetConfigs(state.ProductCWSProfiles), rcClient.UpdateApplyStatus)
-		rcClient.Subscribe(state.ProductCWSProfiles, store.OnRCUpdate)
+		rcClient.SubscribeWithInitialConfig(state.ProductCWSProfiles, store.OnRCUpdate)
 	}
 	if configsFile != "" {
 		go store.WatchFile(ctx, configsFile, filePollInterval)
@@ -206,8 +205,12 @@ func (c *Controller) reconcilePolicy(ctx context.Context, p *Policy, deployments
 			candidates = append(candidates, d)
 			continue
 		}
-		if err := c.watch(ctx, p, pc, exc, d, containers, touched, &sum, now); err != nil {
+		failing, err := c.watch(ctx, p, pc, exc, d, containers, touched, &sum, now)
+		if err != nil {
 			return err
+		}
+		if !touched[d.UID] && !failing && c.hasNewTargets(p, exc, d, containers) {
+			candidates = append(candidates, d)
 		}
 	}
 	c.settle(p, pc, deployments)

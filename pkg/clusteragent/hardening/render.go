@@ -56,6 +56,14 @@ func Render(control Control, container string, spec *corev1.PodSpec) (*corev1.Se
 		}
 		sc.RunAsNonRoot = ptr.To(true)
 	case ControlNoPrivilegeEscalation:
+		if caps := sc.Capabilities; caps != nil {
+			if hasCapability(caps.Add, "SYS_ADMIN") {
+				return nil, "container adds CAP_SYS_ADMIN"
+			}
+			if hasCapability(caps.Add, "ALL") {
+				return nil, "container adds ALL capabilities"
+			}
+		}
 		sc.AllowPrivilegeEscalation = ptr.To(false)
 	default:
 		return nil, fmt.Sprintf("unknown control %q", control)

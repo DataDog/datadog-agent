@@ -50,6 +50,21 @@ func TestRenderRefusals(t *testing.T) {
 	assert.Equal(t, "container not found", reason)
 }
 
+func TestRenderNoPrivilegeEscalationWithCapabilities(t *testing.T) {
+	for _, add := range []corev1.Capability{"CAP_SYS_ADMIN", "SYS_ADMIN", "ALL"} {
+		sc, reason := Render(ControlNoPrivilegeEscalation, "app", podSpec(&corev1.SecurityContext{
+			Capabilities: &corev1.Capabilities{Add: []corev1.Capability{add}, Drop: []corev1.Capability{"SYS_ADMIN"}},
+		}))
+		assert.Nil(t, sc)
+		assert.NotEmpty(t, reason)
+	}
+
+	caps := &corev1.Capabilities{Add: []corev1.Capability{"NET_BIND_SERVICE"}, Drop: []corev1.Capability{"SYS_ADMIN"}}
+	sc, reason := Render(ControlNoPrivilegeEscalation, "app", podSpec(&corev1.SecurityContext{Capabilities: caps}))
+	assert.Empty(t, reason)
+	assert.Equal(t, &corev1.SecurityContext{Capabilities: caps, AllowPrivilegeEscalation: ptr.To(false)}, sc)
+}
+
 func TestRenderH2Controls(t *testing.T) {
 	sc, _ := Render(ControlNonRoot, "app", podSpec(nil))
 	assert.Equal(t, &corev1.SecurityContext{RunAsNonRoot: ptr.To(true)}, sc)
