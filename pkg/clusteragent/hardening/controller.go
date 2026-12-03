@@ -117,6 +117,10 @@ type Controller struct {
 	pacing   map[string]*pacing
 	rejected map[rejectionKey]int64
 	status   map[statusKey]string
+	// decided maps a marked Deployment to how the watch rejected it for a
+	// policy, or left it to its next rollout, so that it reads the API server
+	// about it again only once that no longer holds.
+	decided map[rejectionKey]decision
 	// lastHeartbeat is when every status was last reported again.
 	lastHeartbeat time.Time
 	wasLeader     bool
@@ -141,6 +145,7 @@ func NewController(client kubernetes.Interface, deployments appslisters.Deployme
 		firstSeen:   map[string]time.Time{},
 		pacing:      map[string]*pacing{},
 		rejected:    map[rejectionKey]int64{},
+		decided:     map[rejectionKey]decision{},
 		status:      map[statusKey]string{},
 		events:      newStatusEvents(Reporting{}),
 	}
@@ -234,13 +239,13 @@ func (c *Controller) reconcilePolicy(ctx context.Context, p *Policy, deployments
 	c.settle(p, pc, deployments)
 	if reason := c.markWait(p, pc, exc, &sum, deployments, candidates, now); reason != "" {
 		log.Debugf("hardening policy %s: not marking: %s", p.ID, reason)
-		c.setProgress(p, exc, deployments, pc)
+		c.setProgress(p, exc, deployments, pc, sum.requeued)
 		return nil
 	}
 	if err := c.markBatch(ctx, p, pc, exc, candidates, touched, now); err != nil {
 		return err
 	}
-	c.setProgress(p, exc, deployments, pc)
+	c.setProgress(p, exc, deployments, pc, sum.requeued)
 	return nil
 }
 

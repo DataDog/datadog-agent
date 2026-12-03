@@ -117,8 +117,8 @@ func TestWebhookSkips(t *testing.T) {
 	results := applied(t, p)
 	assert.Equal(t, hardening.AppliedUnknown, results["hp-unknown/app"])
 	assert.Equal(t, hardening.AppliedUnknown, results["hp-gone/missing"])
-	assert.Contains(t, results["hp-stopped/app"], "skipped")
-	assert.Contains(t, results["hp-other/app"], "skipped")
+	assert.Equal(t, hardening.AppliedInactive, results["hp-stopped/app"])
+	assert.Equal(t, hardening.AppliedInactive, results["hp-other/app"])
 }
 
 func TestWebhookIgnoresUnmarkedPods(t *testing.T) {

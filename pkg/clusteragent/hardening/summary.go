@@ -32,10 +32,11 @@ func (c *Controller) listedPolicies() map[string]*Policy {
 }
 
 // setProgress records what p's pass over deployments found once it
-// completed: the Deployments left to harden, the exceptions generation it
+// completed: the Deployments left to harden, including the requeued ones
+// that the listed copies still show marked, the exceptions generation it
 // used, and why this Cluster Agent refuses the policy or that generation.
-func (c *Controller) setProgress(p *Policy, exc *ExceptionSet, deployments []*appsv1.Deployment, pc *pacing) {
-	pr := progress{completedAt: c.now(), left: c.leftToHarden(p, exc, deployments, pc), refused: errorString(p.refused)}
+func (c *Controller) setProgress(p *Policy, exc *ExceptionSet, deployments []*appsv1.Deployment, pc *pacing, requeued int) {
+	pr := progress{completedAt: c.now(), left: c.leftToHarden(p, exc, deployments, pc) + requeued, refused: errorString(p.refused)}
 	if exc != nil {
 		pr.generation = exc.Generation
 		if pr.refused == "" {
@@ -155,7 +156,7 @@ func (c *Controller) clusterEvent(p *Policy, pr progress) *clusterEvent {
 // show yet. A restored status comes from that copy, which targets reads.
 func (c *Controller) withoutNewlyExcluded(p *Policy, d *appsv1.Deployment, containers []string) []string {
 	e, ok := c.events.deployments[statusKey{p.ID, key(d)}]
-	if !ok || e.restored || e.DeploymentUID != d.UID || (e.Status != ReasonRolledBack && e.Status != ReasonRemoved) {
+	if !ok || e.restored || e.DeploymentUID != d.UID || e.Reason == webhookMissedReason || (e.Status != ReasonRolledBack && e.Status != ReasonRemoved) {
 		return containers
 	}
 	if len(e.Containers) == 0 {
