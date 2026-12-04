@@ -49,13 +49,6 @@ type PodExecOption func(*corev1.PodExecOptions)
 
 // PodExec execs into a given namespace/pod and returns the output for the given command
 func (k *KubernetesClient) PodExec(namespace, pod, container string, cmd []string, podOptions ...PodExecOption) (stdout, stderr string, err error) {
-	return k.PodExecWithContext(context.Background(), namespace, pod, container, cmd, podOptions...)
-}
-
-// PodExecWithContext is like PodExec, but stops streaming the command output when ctx is done.
-// As with kubectl, the connection upgrade before the stream starts is only bounded by a ctx deadline, not by its
-// cancellation. The command itself may keep running in the container.
-func (k *KubernetesClient) PodExecWithContext(ctx context.Context, namespace, pod, container string, cmd []string, podOptions ...PodExecOption) (stdout, stderr string, err error) {
 	req := k.K8sClient.CoreV1().RESTClient().Post().Resource("pods").Namespace(namespace).Name(pod).SubResource("exec")
 	option := &corev1.PodExecOptions{
 		Stdin:     false,
@@ -77,12 +70,7 @@ func (k *KubernetesClient) PodExecWithContext(ctx context.Context, namespace, po
 
 	// Stream over WebSocket, falling back to SPDY when the API server doesn't support it, as kubectl does
 	var stdoutSb, stderrSb strings.Builder
-	err = (&kubectlexec.DefaultRemoteExecutor{}).ExecuteWithContext(ctx, req.URL(), k.K8sConfig, nil, &stdoutSb, &stderrSb, false, nil)
-	if err != nil && ctx.Err() != nil {
-		// The stream may still be writing to the buffers
-		return "", "", err
-	}
-
+	err = (&kubectlexec.DefaultRemoteExecutor{}).Execute(req.URL(), k.K8sConfig, nil, &stdoutSb, &stderrSb, false, nil)
 	return stdoutSb.String(), suppressGoCoverWarning(stderrSb.String()), err
 }
 
@@ -120,12 +108,12 @@ func (k *KubernetesClient) DownloadFromPod(namespace, podName, container, srcPat
 
 		streamErr := (&kubectlexec.DefaultRemoteExecutor{}).ExecuteWithContext(ctx, req.URL(), k.K8sConfig, nil, outStream, &stderrSb, false, nil)
 		if streamErr != nil && !errors.Is(streamErr, context.Canceled) {
-			stderr := ""
-			if ctx.Err() == nil {
-				// When ctx is done, the stream may still be writing to stderrSb
-				stderr = stderrSb.String()
+			wrappedErr := fmt.Errorf("stream error: %w", streamErr)
+			// When ctx is done, the stream may still be writing to stderrSb
+			if ctx.Err() == nil && stderrSb.Len() > 0 {
+				wrappedErr = fmt.Errorf("%w, %s", wrappedErr, stderrSb.String())
 			}
-			_ = outStream.CloseWithError(fmt.Errorf("stream error: %w, %s", streamErr, stderr))
+			_ = outStream.CloseWithError(wrappedErr)
 			streamErrCh <- streamErr
 			return
 		}
