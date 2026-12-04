@@ -1,0 +1,63 @@
+# DDOT (otel-agent) memory on many CPUs, with jemalloc, as containers run it.
+#
+# The Agent image preloads jemalloc, whose arenas also scale with the CPU count (4 per CPU by default)
+# along with its per-thread caches: a change in how otel-agent allocates C memory, or in jemalloc's
+# settings, can raise its RSS in proportion to the CPUs, which the 4 CPUs of the other experiments
+# don't show.
+#
+# Workload: lading posts 6 MiB/s of OTLP metrics (gauges, delta and cumulative sums, 256 contexts) to
+# otel-agent's OTLP/HTTP receiver over 32 connections, so that many threads allocate at the same time;
+# otel-agent exports to lading's blackholes. The memory allotment leaves room for a regression to show
+# as one, rather than as an OOM-killed replicate.
+#
+# The allotment sets how many threads run, and allocate, at the same time (GOMAXPROCS follows it), which
+# is what makes the allocators open more arenas. Their ceilings come from the host instead: glibc counts
+# the online CPUs of the machine. So results compare across runs only on hosts of the same size.
+#
+# ddot_otlp_high_cpu_glibc and ddot_otlp_high_cpu_jemalloc share this workload and differ only in the
+# allocator: a change in retained memory under one doesn't necessarily show under the other.
+optimization_goal: memory
+erratic: false
+
+target:
+  name: datadog-agent
+  cpu_allotment: 32
+  memory_allotment: 8GiB
+
+  environment:
+    DD_API_KEY: a0000001
+    DD_HOSTNAME: smp-regression
+    DD_AUTH_TOKEN_FILE_PATH: /tmp/agent-auth-token
+    DD_OTELCOLLECTOR_ENABLED: true
+
+  profiling_environment:
+    # internal profiling
+    DD_INTERNAL_PROFILING_ENABLED: true
+    DD_APM_INTERNAL_PROFILING_ENABLED: true
+
+    # run all the time
+    DD_INTERNAL_PROFILING_PERIOD: 1m
+    DD_INTERNAL_PROFILING_CPU_DURATION: 1m
+    # destination
+    DD_INTERNAL_PROFILING_UNIX_SOCKET: /smp-host/apm.socket
+
+    # tags
+    DD_INTERNAL_PROFILING_EXTRA_TAGS: experiment:ddot_otlp_high_cpu_jemalloc
+    DD_SYSTEM_PROBE_CONFIG_INTERNAL_PROFILING_EXTRA_TAGS: experiment:ddot_otlp_high_cpu_jemalloc
+
+    DD_INTERNAL_PROFILING_BLOCK_PROFILE_RATE: 10000
+    DD_INTERNAL_PROFILING_DELTA_PROFILES: true
+    DD_INTERNAL_PROFILING_ENABLE_GOROUTINE_STACKTRACES: true
+    DD_INTERNAL_PROFILING_MUTEX_PROFILE_FRACTION: 10
+
+    # ddprof options
+    DD_PROFILING_EXECUTION_TRACE_ENABLED: true
+    DD_PROFILING_EXECUTION_TRACE_PERIOD: 1m
+    DD_PROFILING_WAIT_PROFILE: true
+
+checks:
+  - name: missed_bytes
+    description: "The workload reached otel-agent in full: a build that rejects it would use less memory and look like an improvement"
+    bounds:
+      series: missed_bytes
+      upper_bound: 0KiB
