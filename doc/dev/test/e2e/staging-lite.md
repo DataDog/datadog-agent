@@ -209,15 +209,15 @@ The catalog runs workloads modeled on what staging runs, each in a namespace of 
 data reaches fakeintake:
 
 ```bash
-dda inv staging-lite.workload --name my-sbx --action list
-dda inv staging-lite.workload --name my-sbx --action up                          # all of them
-dda inv staging-lite.workload --name my-sbx --action check --workloads "redisdb postgres"
-dda inv staging-lite.workload --name my-sbx --action down
+staging-lite workload list
+staging-lite workload up --name my-sbx all
+staging-lite workload check --name my-sbx redisdb postgres
+staging-lite workload down --name my-sbx all
 ```
 
-`check` flushes fakeintake, then waits, up to `--flags="--timeout 5m"`, until it has each workload's evidence again,
+`check` flushes fakeintake, then waits, up to `--timeout` (5 minutes by default), until it has each workload's evidence again,
 and exits with a non-zero status otherwise: with every workload running, fakeintake soon holds more series than it
-returns before its client times out. `--flags="--no-flush"` keeps what it has. The workloads keep running across `deploy`s, so the loop is to deploy a change, then
+returns before its client times out. `--no-flush` keeps what it has (`staging-lite workload -h` for every flag). The workloads keep running across `deploy`s, so the loop is to deploy a change, then
 `check`.
 
 | Workload | Category | What runs | What stands for staging |
