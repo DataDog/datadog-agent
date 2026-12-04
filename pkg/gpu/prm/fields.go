@@ -11,7 +11,8 @@ package prm
 import "github.com/NVIDIA/go-nvml/pkg/nvml"
 
 const (
-	PPCNTGroupPLR = 0x22
+	PPCNTGroupRecovery = 0x1a
+	PPCNTGroupPLR      = 0x22
 )
 
 // PLRCounterFields defines the counters returned by PPCNT group 0x22.
@@ -27,14 +28,13 @@ var PLRCounterFields = []string{
 	"nvlink.plr.tx.retry_events_within_t_sec_max",
 }
 
-// Typed PRM counter IDs for the NVLink recovery timing counters (PPCNT group 0x1A).
+// NVLink recovery metric names are shared by the PRM endpoint and the GPU check.
 const (
-	CounterIDTimeSinceLastRecovery        = int(nvml.PRM_COUNTER_ID_PPCNT_RECOVERY_CTRS_TIME_SINCE_LAST_RECOVERY)
-	CounterIDTimeBetweenLastTwoRecoveries = int(nvml.PRM_COUNTER_ID_PPCNT_RECOVERY_CTRS_TIME_BETWEEN_LAST_TWO_RECOVERIES)
+	RecoveryTimeSinceLastMetric      = "nvlink.recovery.time_since_last"
+	RecoveryTimeBetweenLastTwoMetric = "nvlink.recovery.time_between_last_two"
 )
 
-// RecoveryCounterIDs are the typed counters read for the NVLink recovery timing metrics.
-var RecoveryCounterIDs = []int{
-	CounterIDTimeSinceLastRecovery,
-	CounterIDTimeBetweenLastTwoRecoveries,
+var recoveryCounterNames = map[nvml.PRMCounterId]string{
+	nvml.PRM_COUNTER_ID_PPCNT_RECOVERY_CTRS_TIME_SINCE_LAST_RECOVERY:         RecoveryTimeSinceLastMetric,
+	nvml.PRM_COUNTER_ID_PPCNT_RECOVERY_CTRS_TIME_BETWEEN_LAST_TWO_RECOVERIES: RecoveryTimeBetweenLastTwoMetric,
 }

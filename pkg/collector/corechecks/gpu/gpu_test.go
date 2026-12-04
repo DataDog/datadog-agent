@@ -2516,8 +2516,8 @@ func setupMockCheckForMetricCollection(t *testing.T, config gpuspec.GPUConfig, a
 		check.gpuConfig.PRMEndpointEnabled = true
 		for _, uuid := range cacheDeviceUUIDs {
 			for port := 1; port <= 2; port++ {
-				prmCache.SetCountersForTest(uuid, port, testPRMCounters(uint64(port*100)))
-				prmCache.SetTypedCountersForTest(uuid, port, prm.RecoveryCounterIDs, testRecoveryCounters())
+				prmCache.SetCountersForTest(uuid, port, prm.PPCNTGroupPLR, testPRMCounters(uint64(port*100)))
+				prmCache.SetCountersForTest(uuid, port, prm.PPCNTGroupRecovery, testRecoveryCounters())
 			}
 		}
 	}
@@ -2557,8 +2557,8 @@ func setupMockCheckForMetricCollection(t *testing.T, config gpuspec.GPUConfig, a
 
 func testRecoveryCounters() map[string]uint64 {
 	return map[string]uint64{
-		prm.CounterKey(prm.CounterIDTimeSinceLastRecovery):        10,
-		prm.CounterKey(prm.CounterIDTimeBetweenLastTwoRecoveries): 2000,
+		prm.RecoveryTimeSinceLastMetric:      10,
+		prm.RecoveryTimeBetweenLastTwoMetric: 2000,
 	}
 }
 

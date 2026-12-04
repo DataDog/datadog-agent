@@ -15,6 +15,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/DataDog/datadog-agent/pkg/collector/corechecks/gpu/model"
+	"github.com/DataDog/datadog-agent/pkg/gpu/prm"
 	sysprobeclient "github.com/DataDog/datadog-agent/pkg/system-probe/api/client"
 	"github.com/DataDog/datadog-agent/pkg/system-probe/api/server/testutil"
 )
@@ -32,10 +33,10 @@ func TestPRMCacheRefresh(t *testing.T) {
 	}))
 
 	cache := NewPRMCache(sysprobeclient.GetCheckClient(sysprobeclient.WithSocketPath(socketPath)))
-	cache.RegisterRequest(model.PRMRequest{DeviceUUID: "GPU-1", Port: 1, Group: 34})
+	cache.RegisterRequest(model.PRMRequest{DeviceUUID: "GPU-1", Port: 1, Group: prm.PPCNTGroupPLR})
 
 	require.NoError(t, cache.Refresh())
-	counters, err := cache.GetCounters("GPU-1", 1)
+	counters, err := cache.GetCounters("GPU-1", 1, prm.PPCNTGroupPLR)
 	require.NoError(t, err)
 	require.Equal(t, uint64(123), counters["nvlink.plr.rx.codes"])
 }
@@ -56,11 +57,11 @@ func TestPRMCacheRefreshPartialError(t *testing.T) {
 	}))
 
 	cache := NewPRMCache(sysprobeclient.GetCheckClient(sysprobeclient.WithSocketPath(socketPath)))
-	cache.RegisterRequest(model.PRMRequest{DeviceUUID: "GPU-1", Port: 1, Group: 34})
-	cache.RegisterRequest(model.PRMRequest{DeviceUUID: "GPU-1", Port: 2, Group: 34})
+	cache.RegisterRequest(model.PRMRequest{DeviceUUID: "GPU-1", Port: 1, Group: prm.PPCNTGroupPLR})
+	cache.RegisterRequest(model.PRMRequest{DeviceUUID: "GPU-1", Port: 2, Group: prm.PPCNTGroupPLR})
 
 	require.NoError(t, cache.Refresh())
-	_, err := cache.GetCounters("GPU-1", 2)
+	_, err := cache.GetCounters("GPU-1", 2, prm.PPCNTGroupPLR)
 	require.ErrorContains(t, err, "port unavailable")
 }
 
@@ -78,11 +79,11 @@ func TestPRMCacheRefreshFailure(t *testing.T) {
 	}))
 
 	cache := NewPRMCache(sysprobeclient.GetCheckClient(sysprobeclient.WithSocketPath(socketPath)))
-	cache.RegisterRequest(model.PRMRequest{DeviceUUID: "GPU-1", Port: 1, Group: 34})
+	cache.RegisterRequest(model.PRMRequest{DeviceUUID: "GPU-1", Port: 1, Group: prm.PPCNTGroupPLR})
 
 	err := cache.Refresh()
 	require.Error(t, err)
-	_, err = cache.GetCounters("GPU-1", 1)
+	_, err = cache.GetCounters("GPU-1", 1, prm.PPCNTGroupPLR)
 	require.Error(t, err)
 }
 
@@ -97,7 +98,7 @@ func startPRMTestServer(t *testing.T, handler http.Handler) (string, *httptest.S
 	return socketPath, server
 }
 
-func TestPRMCacheTypedAndRawRequestsShareAPort(t *testing.T) {
+func TestPRMCacheGroupsShareAPort(t *testing.T) {
 	socketPath, _ := startPRMTestServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/debug/stats":
@@ -105,7 +106,7 @@ func TestPRMCacheTypedAndRawRequestsShareAPort(t *testing.T) {
 		case "/gpu/prm-metrics":
 			_, _ = w.Write([]byte(`[
 				{"request":{"device_uuid":"GPU-1","port":1,"group":34},"counters":{"nvlink.plr.rx.codes":123}},
-				{"request":{"device_uuid":"GPU-1","port":1,"group":0,"counter_ids":[102,103]},"counters":{"102":42}}
+				{"request":{"device_uuid":"GPU-1","port":1,"group":26},"counters":{"nvlink.recovery.time_since_last":42}}
 			]`))
 		default:
 			w.WriteHeader(http.StatusNotFound)
@@ -113,21 +114,21 @@ func TestPRMCacheTypedAndRawRequestsShareAPort(t *testing.T) {
 	}))
 
 	cache := NewPRMCache(sysprobeclient.GetCheckClient(sysprobeclient.WithSocketPath(socketPath)))
-	cache.RegisterRequest(model.PRMRequest{DeviceUUID: "GPU-1", Port: 1, Group: 34})
-	cache.RegisterRequest(model.PRMRequest{DeviceUUID: "GPU-1", Port: 1, CounterIDs: []int{102, 103}})
-	cache.RegisterRequest(model.PRMRequest{DeviceUUID: "GPU-1", Port: 1, CounterIDs: []int{102, 103}}) // deduplicated
+	cache.RegisterRequest(model.PRMRequest{DeviceUUID: "GPU-1", Port: 1, Group: prm.PPCNTGroupPLR})
+	cache.RegisterRequest(model.PRMRequest{DeviceUUID: "GPU-1", Port: 1, Group: prm.PPCNTGroupRecovery})
+	cache.RegisterRequest(model.PRMRequest{DeviceUUID: "GPU-1", Port: 1, Group: prm.PPCNTGroupRecovery}) // deduplicated
 	require.Len(t, cache.requests, 2)
 
 	require.NoError(t, cache.Refresh())
 
-	raw, err := cache.GetCounters("GPU-1", 1)
+	raw, err := cache.GetCounters("GPU-1", 1, prm.PPCNTGroupPLR)
 	require.NoError(t, err)
 	require.Equal(t, uint64(123), raw["nvlink.plr.rx.codes"])
 
-	typed, err := cache.GetTypedCounters("GPU-1", 1, []int{102, 103})
+	typed, err := cache.GetCounters("GPU-1", 1, prm.PPCNTGroupRecovery)
 	require.NoError(t, err)
-	require.Equal(t, map[string]uint64{"102": 42}, typed)
+	require.Equal(t, map[string]uint64{prm.RecoveryTimeSinceLastMetric: 42}, typed)
 
-	_, err = cache.GetTypedCounters("GPU-1", 2, []int{102, 103})
+	_, err = cache.GetCounters("GPU-1", 2, prm.PPCNTGroupRecovery)
 	require.Error(t, err)
 }

@@ -22,18 +22,21 @@ import (
 )
 
 type fakePRMCache struct {
-	responses      map[int]map[string]uint64
-	typedResponses map[int]map[string]uint64
-	typedErrors    map[int]error
-	errors         map[int]error
-	requests       []model.PRMRequest
+	responses         map[int]map[string]uint64
+	recoveryResponses map[int]map[string]uint64
+	recoveryErrors    map[int]error
+	errors            map[int]error
+	requests          []model.PRMRequest
 }
 
 func (f *fakePRMCache) RegisterRequest(request model.PRMRequest) {
 	f.requests = append(f.requests, request)
 }
 
-func (f *fakePRMCache) GetCounters(_ string, port int) (map[string]uint64, error) {
+func (f *fakePRMCache) GetCounters(_ string, port, group int) (map[string]uint64, error) {
+	if group == prm.PPCNTGroupRecovery {
+		return f.recoveryResponses[port], f.recoveryErrors[port]
+	}
 	if err := f.errors[port]; err != nil {
 		return nil, err
 	}
@@ -42,10 +45,6 @@ func (f *fakePRMCache) GetCounters(_ string, port int) (map[string]uint64, error
 		return nil, errors.New("missing response")
 	}
 	return counters, nil
-}
-
-func (f *fakePRMCache) GetTypedCounters(_ string, port int, _ []int) (map[string]uint64, error) {
-	return f.typedResponses[port], f.typedErrors[port]
 }
 
 func TestNVLinkPLRCollectorWithPRMCache(t *testing.T) {
