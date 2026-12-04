@@ -84,37 +84,37 @@ func TestCommandModeIgnoresSigquit(t *testing.T) {
 	pgid := wrapper.Process.Pid
 	var (
 		mu       sync.Mutex
-		reaped   bool
+		reaping  bool
 		timedOut bool
-		waitOnce sync.Once
+		reapOnce sync.Once
 		waitErr  error
 	)
 	killGroup := func() {
 		mu.Lock()
 		defer mu.Unlock()
-		if !reaped {
+		if !reaping {
 			_ = syscall.Kill(-pgid, syscall.SIGKILL)
 		}
 	}
+	watchdog := time.AfterFunc(10*time.Second, func() {
+		mu.Lock()
+		defer mu.Unlock()
+		if !reaping {
+			timedOut = true
+			_ = syscall.Kill(-pgid, syscall.SIGKILL)
+		}
+	})
 	reap := func() error {
-		waitOnce.Do(func() {
-			waitErr = wrapper.Wait()
+		reapOnce.Do(func() {
+			watchdog.Stop()
 			mu.Lock()
-			reaped = true
+			reaping = true
 			mu.Unlock()
+			waitErr = wrapper.Wait()
 		})
 		return waitErr
 	}
-	timer := time.AfterFunc(10*time.Second, func() {
-		mu.Lock()
-		timedOut = true
-		if !reaped {
-			_ = syscall.Kill(-pgid, syscall.SIGKILL)
-		}
-		mu.Unlock()
-	})
 	defer func() {
-		timer.Stop()
 		killGroup()
 		_ = reap()
 	}()
@@ -145,7 +145,6 @@ func TestCommandModeIgnoresSigquit(t *testing.T) {
 	}
 
 	waitErr = reap()
-	timer.Stop()
 	mu.Lock()
 	didTimeout := timedOut
 	mu.Unlock()
