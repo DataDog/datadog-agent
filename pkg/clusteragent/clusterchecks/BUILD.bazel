@@ -81,6 +81,7 @@ dd_agent_go_test(
         "instance_sharding_test.go",
         "ksm_sharding_test.go",
         "shard_tracker_test.go",
+        "stores_test.go",
     ],
     embed = [":clusterchecks"],
     gotags_sets = [[
