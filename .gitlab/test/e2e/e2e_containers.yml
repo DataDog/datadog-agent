@@ -185,5 +185,4 @@ new-e2e-containers-openshift:
     EXTRA_PARAMS: "--run TestOpenShiftVMSuite -c ddinfra:gcp/openshift/pullSecretPath=/tmp/crc-pull-secret.json"
     E2E_PRE_INITIALIZED: "true"
     ON_NIGHTLY_FIPS: "true"
-  allow_failure: true
   retry: !reference [.retry_only_infra_failure, retry]

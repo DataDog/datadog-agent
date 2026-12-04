@@ -10,7 +10,13 @@ from unittest import mock
 # The library lives in the dda extension path, which is not importable from invoke tasks by default.
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / ".dda" / "extend" / "pythonpath"))
 
-from ci_trigger.ddci import DdciClient, DdciRequest, ManualJob, ManualJobList  # noqa: E402
+from ci_trigger.ddci import (  # noqa: E402
+    DdciClient,
+    DdciRequest,
+    ExecutedTask,  # noqa: E402
+    ManualJob,
+    ManualJobList,
+)
 from ci_trigger.gitlab import GitlabClient, JobStarter  # noqa: E402
 from ci_trigger.gitlab_config import (  # noqa: E402
     GitlabConfig,
@@ -20,8 +26,10 @@ from ci_trigger.gitlab_config import (  # noqa: E402
     file_reader,
 )
 from ci_trigger.http import CiApiError, CiAuthError, ddtool_token, urllib_transport  # noqa: E402
-from ci_trigger.plan import ExitCode, Selector, build_plan, execute_plan  # noqa: E402
+from ci_trigger.plan import ExitCode, Selector, Snapshot, Trigger  # noqa: E402
 from ci_trigger.pr import PullRequestError, parse_pr_reference, resolve_pull_request  # noqa: E402
+from ci_trigger.selection import SelectionError, team_selector  # noqa: E402
+from utils.jobowners import JobOwners, normalize_team  # noqa: E402
 
 
 class FakeTransport:
@@ -47,7 +55,6 @@ def job(name, stage="e2e", native_id="1"):
 
 
 REQUEST_RUNNING = DdciRequest(id="42", commit="a" * 40, status="IN_PROGRESS")
-REQUEST_DONE = DdciRequest(id="42", commit="a" * 40, status="FAILED")
 
 
 class TestParsePrReference(unittest.TestCase):
@@ -281,97 +288,6 @@ class TestGitlab(unittest.TestCase):
         self.assertIn("/executions/ddci_run/8/play", ddci_transport.calls[0][1])
 
 
-class TestPlan(unittest.TestCase):
-    manual = ManualJobList(
-        jobs=[
-            job("new-e2e-process", native_id="1"),
-            job("new-e2e-process-ecs", native_id="2"),
-            job("new-e2e-language-detection", native_id="3"),
-            job("kmt_setup_env_sysprobe_x64", stage="kernel_matrix_testing_prepare", native_id="4"),
-        ]
-    )
-
-    def test_wildcards_and_union(self):
-        plan = build_plan(
-            REQUEST_RUNNING,
-            self.manual,
-            [Selector("job", "new-e2e-process*"), Selector("job", "new-e2e-process")],
-        )
-        self.assertEqual([j.name for j in plan.jobs], ["new-e2e-process", "new-e2e-process-ecs"])
-        self.assertEqual(plan.jobs[0].selected_by, ["--job new-e2e-process*", "--job new-e2e-process"])
-        self.assertEqual(plan.unmatched, [])
-        self.assertEqual(plan.exit_code(), ExitCode.OK)
-
-    def test_match_is_case_sensitive_and_exact(self):
-        plan = build_plan(REQUEST_DONE, self.manual, [Selector("job", "new-e2e-PROCESS"), Selector("job", "new-e2e")])
-        self.assertEqual(plan.jobs, [])
-        self.assertEqual(plan.exit_code(), ExitCode.NO_MATCH)
-
-    def test_brackets_are_literal(self):
-        manual = ManualJobList(
-            jobs=[job("kmt_run: [ubuntu_22.04, only_usm]", native_id="5"), job("kmt_run: [u]", native_id="6")]
-        )
-        plan = build_plan(REQUEST_RUNNING, manual, [Selector("job", "kmt_run: [ubuntu_22.04, *]")])
-        self.assertEqual([j.native_id for j in plan.jobs], ["5"])
-
-    def test_unmatched_on_running_pipeline_is_pending(self):
-        plan = build_plan(
-            REQUEST_RUNNING, self.manual, [Selector("job", "new-e2e-process"), Selector("job", "kmt_run_*")]
-        )
-        self.assertEqual(plan.unmatched, ["--job kmt_run_*"])
-        self.assertEqual(plan.exit_code(), ExitCode.PENDING)
-
-    def test_partial_list_is_unavailable_even_when_all_matched(self):
-        partial = ManualJobList(jobs=self.manual.jobs, is_partial=True)
-        plan = build_plan(REQUEST_RUNNING, partial, [Selector("job", "new-e2e-process*")])
-        self.assertEqual(plan.unmatched, [])
-        self.assertEqual(plan.exit_code(), ExitCode.UNAVAILABLE)
-
-    def test_unmatched_on_partial_list_is_unavailable(self):
-        partial = ManualJobList(jobs=self.manual.jobs, is_partial=True)
-        plan = build_plan(REQUEST_DONE, partial, [Selector("job", "kmt_run_*")])
-        self.assertEqual(plan.exit_code(), ExitCode.UNAVAILABLE)
-
-    def test_execute_records_failures_without_retry(self):
-        client, transport = client_with([(202, b""), (409, {"title": "Conflict"})])
-        plan = build_plan(REQUEST_RUNNING, self.manual, [Selector("job", "new-e2e-process*")])
-        execute_plan(client, plan)
-        self.assertEqual([j.state for j in plan.jobs], ["played", "failed"])
-        self.assertEqual(len(transport.calls), 2)
-        self.assertEqual(plan.exit_code(), ExitCode.PLAY_FAILED)
-
-    def test_execute_stops_on_auth_error(self):
-        client, transport = client_with([(401, b"")])
-        plan = build_plan(REQUEST_RUNNING, self.manual, [Selector("job", "new-e2e-process*")])
-        execute_plan(client, plan)
-        self.assertEqual(len(transport.calls), 1)
-        self.assertEqual([j.state for j in plan.jobs], ["failed", "not_attempted"])
-
-    def test_auth_error_keeps_results_and_stops(self):
-        class Starter:
-            calls = 0
-
-            def play(self, request_id, job):
-                Starter.calls += 1
-                if Starter.calls == 2:
-                    raise CiAuthError("GitLab does not allow you to start job 2")
-
-        plan = build_plan(REQUEST_RUNNING, self.manual, [Selector("job", "new-e2e-*")])
-        execute_plan(Starter(), plan)
-        self.assertEqual([j.state for j in plan.jobs], ["played", "failed", "not_attempted"])
-        self.assertEqual(Starter.calls, 2)
-        doc = plan.to_dict()
-        self.assertEqual(doc["exit_code"], ExitCode.UNAVAILABLE)
-        self.assertIn("does not allow", doc["error"])
-
-    def test_json_document(self):
-        plan = build_plan(REQUEST_RUNNING, self.manual, [Selector("job", "new-e2e-language-detection")])
-        doc = plan.to_dict()
-        json.dumps(doc)
-        self.assertEqual(doc["exit_code"], 0)
-        self.assertEqual(doc["jobs"][0]["native_id"], "3")
-
-
 FIXTURES = Path(__file__).resolve().parent / "testdata" / "ci_trigger"
 
 
@@ -380,6 +296,10 @@ def load_fixture(case, entry_point="ci.yml"):
     root = FIXTURES / case
     files = sorted(str(path.relative_to(root)) for path in root.rglob("*") if path.is_file())
     return GitlabConfig.load(file_reader(root), lambda: files, entry_point=entry_point)
+
+
+def load_config(files):
+    return GitlabConfig.load(lambda path: files.get(path), lambda: sorted(files))
 
 
 class TestGitlabConfig(unittest.TestCase):
@@ -429,6 +349,459 @@ class TestGitlabConfig(unittest.TestCase):
         )
         self.assertEqual(base_job_name("tests_deb 2/3"), "tests_deb")
         self.assertEqual(base_job_name("new-e2e-process"), "new-e2e-process")
+
+
+PIPELINE = {
+    ".gitlab-ci.yml": (
+        "build:\n  script: [true]\n"
+        "setup_env:\n  needs: [build]\n"
+        "kmt_run:\n  needs: [setup_env, build]\n  parallel:\n    matrix:\n      - TAG: [a, b]\n"
+        "new-e2e-x:\n  needs: [build]\n"
+        "new-e2e-y:\n  needs: [build]\n"
+    ),
+}
+
+
+class FakeClient:
+    def __init__(self, snapshots, fail_play=()):
+        self.snapshots = list(snapshots)
+        self.played = []
+        self.fail_play = set(fail_play)
+
+    def play(self, request_id, job):
+        if job.name in self.fail_play:
+            raise CiApiError("conflict")
+        self.played.append(job.name)
+        self.play_requests = [*getattr(self, "play_requests", []), request_id]
+
+    def next_snapshot(self):
+        return self.snapshots.pop(0) if len(self.snapshots) > 1 else self.snapshots[0]
+
+
+def snapshot(manual=(), executed=(), request=REQUEST_RUNNING, partial=False):
+    return Snapshot(
+        request=request,
+        manual=ManualJobList(jobs=[job(n, native_id=n) for n in manual], is_partial=partial),
+        executed={name: ExecutedTask(name, status) for name, status in executed},
+    )
+
+
+def run(trigger, client, *, wait=True, rounds=10):
+    trigger.snapshot = lambda request: client.next_snapshot()
+    ticks = iter(range(rounds + 1))
+    trigger.run(
+        lambda previous: REQUEST_RUNNING,
+        wait=wait,
+        timeout=rounds,
+        interval=1,
+        sleep=lambda _: None,
+        clock=lambda: next(ticks, rounds),
+    )
+
+
+class TestTrigger(unittest.TestCase):
+    config = load_config(PIPELINE)
+
+    def test_plays_manual_dependency_then_target(self):
+        client = FakeClient(
+            [
+                snapshot(manual=["setup_env"], executed=[("build", "SUCCESS")]),
+                snapshot(executed=[("build", "SUCCESS")]),  # setup_env started, not reported yet
+                snapshot(executed=[("build", "SUCCESS"), ("setup_env", "RUNNING")]),
+                snapshot(
+                    manual=["kmt_run: [a]", "kmt_run: [b]"], executed=[("build", "SUCCESS"), ("setup_env", "SUCCESS")]
+                ),
+            ]
+        )
+        trigger = Trigger(client, self.config, [Selector("job", "kmt_run")])
+        run(trigger, client)
+        self.assertEqual(client.played, ["setup_env", "kmt_run: [a]", "kmt_run: [b]"])
+        self.assertEqual(trigger.targets[0].state, "started")
+        self.assertEqual([j.role for j in trigger.started], ["dependency", "selected", "selected"])
+        self.assertEqual(trigger.exit_code(), ExitCode.OK)
+
+    def test_shared_dependency_is_started_once(self):
+        client = FakeClient(
+            [
+                snapshot(manual=["setup_env"], executed=[("build", "SUCCESS")]),
+            ]
+        )
+        config = load_config(
+            {
+                ".gitlab-ci.yml": (
+                    "build:\n  script: [true]\n"
+                    "setup_env:\n  needs: [build]\n"
+                    "test_a:\n  needs: [setup_env]\n"
+                    "test_b:\n  needs: [setup_env]\n"
+                )
+            }
+        )
+        trigger = Trigger(client, config, [Selector("job", "test_*")])
+        run(trigger, client, wait=False)
+        self.assertEqual(client.played, ["setup_env"])
+        self.assertEqual([j.name for j in trigger.started], ["setup_env"])
+
+    def test_matrix_instances_ready_at_different_polls(self):
+        client = FakeClient(
+            [
+                snapshot(manual=["kmt_run: [a]"], executed=[("build", "SUCCESS"), ("setup_env", "SUCCESS")]),
+                snapshot(executed=[("build", "SUCCESS"), ("setup_env", "SUCCESS"), ("kmt_run: [a]", "RUNNING")]),
+                snapshot(
+                    manual=["kmt_run: [b]"],
+                    executed=[("build", "SUCCESS"), ("setup_env", "SUCCESS"), ("kmt_run: [a]", "RUNNING")],
+                ),
+            ]
+        )
+        trigger = Trigger(client, self.config, [Selector("job", "kmt_run")])
+        run(trigger, client)
+        self.assertEqual(client.played, ["kmt_run: [a]", "kmt_run: [b]"])
+        self.assertEqual(trigger.targets[0].state, "started")
+
+    def test_stays_on_the_request_picked_at_start(self):
+        newer = DdciRequest(id="43", commit="a" * 40, status="IN_PROGRESS")
+        client = FakeClient(
+            [
+                snapshot(manual=["setup_env"], executed=[("build", "SUCCESS")]),
+                snapshot(
+                    manual=["kmt_run: [a]", "kmt_run: [b]"], executed=[("build", "SUCCESS"), ("setup_env", "SUCCESS")]
+                ),
+            ]
+        )
+        trigger = Trigger(client, self.config, [Selector("job", "kmt_run")])
+        seen = []
+
+        def snapshot_of(request):
+            seen.append(request.id)
+            return client.next_snapshot()
+
+        trigger.snapshot = snapshot_of
+        ticks = iter(range(20))
+        # A retry creates request 43 for the same commit while waiting: the run must stay on 42
+        trigger.run(
+            lambda previous: REQUEST_RUNNING if previous is None else previous,
+            wait=True,
+            timeout=10,
+            interval=1,
+            sleep=lambda _: None,
+            clock=lambda: next(ticks),
+        )
+        self.assertNotEqual(newer.id, REQUEST_RUNNING.id)
+        self.assertEqual(set(seen), {"42"})
+        self.assertEqual(set(client.play_requests), {"42"})
+
+    def test_matrix_instance_pattern(self):
+        client = FakeClient([snapshot(manual=["kmt_run: [a]", "kmt_run: [b]"], executed=[("build", "SUCCESS")])])
+        trigger = Trigger(client, self.config, [Selector("job", "kmt_run: [b]")])
+        self.assertEqual([t.name for t in trigger.targets], ["kmt_run"])
+        run(trigger, client)
+        self.assertEqual(client.played, ["kmt_run: [b]"])
+
+    def test_wildcard_union_and_unmatched(self):
+        client = FakeClient([snapshot(manual=["new-e2e-x", "new-e2e-y"], executed=[("build", "SUCCESS")])])
+        trigger = Trigger(client, self.config, [Selector("job", "new-e2e-*"), Selector("job", "typo*")])
+        run(trigger, client)
+        self.assertEqual(sorted(client.played), ["new-e2e-x", "new-e2e-y"])
+        self.assertEqual(trigger.unmatched, ["--job typo*"])
+        self.assertEqual(trigger.exit_code(), ExitCode.NO_MATCH)
+
+    def test_no_wait_leaves_pending(self):
+        client = FakeClient([snapshot(executed=[("build", "RUNNING")])])
+        trigger = Trigger(client, self.config, [Selector("job", "new-e2e-x")])
+        run(trigger, client, wait=False)
+        self.assertEqual(trigger.targets[0].state, "waiting")
+        self.assertEqual(trigger.exit_code(), ExitCode.PENDING)
+
+    def test_timeout_leaves_pending(self):
+        client = FakeClient([snapshot(executed=[("build", "RUNNING")])])
+        trigger = Trigger(client, self.config, [Selector("job", "new-e2e-x")])
+        run(trigger, client, rounds=3)
+        self.assertEqual(trigger.exit_code(), ExitCode.PENDING)
+
+    def test_blocked_by_failed_need(self):
+        client = FakeClient([snapshot(executed=[("build", "FAILED")])])
+        trigger = Trigger(client, self.config, [Selector("job", "new-e2e-x")])
+        run(trigger, client)
+        self.assertEqual(trigger.targets[0].state, "blocked")
+        self.assertEqual(trigger.exit_code(), ExitCode.BLOCKED)
+
+    def test_absent_when_nothing_left_to_wait_on(self):
+        client = FakeClient([snapshot(executed=[("build", "SUCCESS")])])
+        trigger = Trigger(client, self.config, [Selector("job", "new-e2e-x")])
+        run(trigger, client)
+        self.assertEqual(trigger.targets[0].state, "absent")
+        self.assertEqual(trigger.exit_code(), ExitCode.NO_MATCH)
+
+    def test_already_started(self):
+        client = FakeClient([snapshot(executed=[("build", "SUCCESS"), ("new-e2e-x", "RUNNING")])])
+        trigger = Trigger(client, self.config, [Selector("job", "new-e2e-x")])
+        run(trigger, client)
+        self.assertEqual(client.played, [])
+        self.assertEqual(trigger.exit_code(), ExitCode.OK)
+
+    def test_dry_run_plays_nothing(self):
+        client = FakeClient([snapshot(manual=["setup_env"], executed=[("build", "SUCCESS")])])
+        trigger = Trigger(client, self.config, [Selector("job", "kmt_run")], dry_run=True)
+        run(trigger, client)
+        self.assertEqual(client.played, [])
+        self.assertEqual([(j.name, j.state) for j in trigger.started], [("setup_env", "would_play")])
+        self.assertEqual(trigger.exit_code(), ExitCode.PENDING)
+
+    def test_dry_run_reports_would_start(self):
+        client = FakeClient([snapshot(manual=["new-e2e-x"], executed=[("build", "SUCCESS")])])
+        trigger = Trigger(client, self.config, [Selector("job", "new-e2e-x")], dry_run=True)
+        run(trigger, client)
+        self.assertEqual((client.played, trigger.targets[0].state), ([], "would_start"))
+        self.assertEqual(trigger.exit_code(), ExitCode.OK)
+
+    def test_play_failure_is_not_retried(self):
+        client = FakeClient([snapshot(manual=["new-e2e-x"], executed=[("build", "SUCCESS")])], fail_play={"new-e2e-x"})
+        trigger = Trigger(client, self.config, [Selector("job", "new-e2e-x")])
+        run(trigger, client)
+        self.assertEqual(trigger.targets[0].state, "failed")
+        self.assertEqual(len(trigger.started), 1)
+        self.assertEqual(trigger.exit_code(), ExitCode.PLAY_FAILED)
+
+    def test_partial_list_is_unavailable_even_when_all_started(self):
+        client = FakeClient([snapshot(manual=["new-e2e-x"], executed=[("build", "SUCCESS")], partial=True)])
+        trigger = Trigger(client, self.config, [Selector("job", "new-e2e-x")])
+        run(trigger, client)
+        self.assertEqual(trigger.targets[0].state, "started")
+        self.assertEqual(trigger.exit_code(), ExitCode.UNAVAILABLE)
+
+    def test_pipeline_still_being_created(self):
+        pending = Snapshot(
+            request=REQUEST_RUNNING,
+            manual=ManualJobList(is_partial=True, incomplete_reason="submission_pending"),
+            executed={},
+        )
+        client = FakeClient(
+            [pending, pending, pending, snapshot(manual=["new-e2e-x"], executed=[("build", "SUCCESS")])]
+        )
+        trigger = Trigger(client, self.config, [Selector("job", "new-e2e-x")])
+        run(trigger, client)
+        self.assertEqual((client.played, trigger.targets[0].state), (["new-e2e-x"], "started"))
+        self.assertEqual(trigger.exit_code(), ExitCode.OK)
+
+    def test_pipeline_still_being_created_with_no_wait(self):
+        pending = Snapshot(
+            request=REQUEST_RUNNING,
+            manual=ManualJobList(is_partial=True, incomplete_reason="submission_pending"),
+            executed={},
+        )
+        client = FakeClient([pending])
+        trigger = Trigger(client, self.config, [Selector("job", "new-e2e-x")])
+        run(trigger, client, wait=False)
+        self.assertEqual(trigger.exit_code(), ExitCode.PENDING)
+
+    def test_partial_list_is_unavailable(self):
+        client = FakeClient([snapshot(executed=[("build", "SUCCESS")], partial=True)])
+        trigger = Trigger(client, self.config, [Selector("job", "new-e2e-x")])
+        run(trigger, client)
+        self.assertEqual(trigger.exit_code(), ExitCode.UNAVAILABLE)
+
+    def test_auth_error_stops_and_keeps_results(self):
+        client = FakeClient([snapshot(manual=["new-e2e-x", "new-e2e-y"], executed=[("build", "SUCCESS")])])
+
+        def play(request_id, job):
+            if job.name == "new-e2e-y":
+                raise CiAuthError("GitLab does not allow you to start new-e2e-y")
+            client.played.append(job.name)
+
+        client.play = play
+        trigger = Trigger(client, self.config, [Selector("job", "new-e2e-*")])
+        run(trigger, client)
+        self.assertEqual(client.played, ["new-e2e-x"])
+        self.assertEqual([t.state for t in trigger.targets], ["started", "failed"])
+        doc = trigger.to_dict()
+        self.assertEqual(doc["exit_code"], ExitCode.UNAVAILABLE)
+        self.assertIn("does not allow", doc["error"])
+
+    def test_json_document(self):
+        client = FakeClient([snapshot(manual=["new-e2e-x"], executed=[("build", "SUCCESS")])])
+        trigger = Trigger(client, self.config, [Selector("job", "new-e2e-x")])
+        run(trigger, client)
+        doc = json.loads(json.dumps(trigger.to_dict()))
+        self.assertEqual(doc["exit_code"], 0)
+        self.assertEqual(doc["selected"][0]["state"], "started")
+        self.assertEqual(doc["started"][0]["role"], "selected")
+
+
+KMT_PIPELINE = {
+    ".gitlab-ci.yml": (
+        "build:\n  script: [true]\n"
+        "kmt_setup_env_sysprobe_x64:\n  needs: [build]\n"
+        "upload_sysprobe_tests_x64:\n  needs: [build]\n"
+        "kmt_run_sysprobe_tests_x64:\n  needs: [kmt_setup_env_sysprobe_x64, upload_sysprobe_tests_x64]\n"
+        "kmt_sysprobe_cleanup_x64:\n  when: always\n"
+        "  needs: [kmt_setup_env_sysprobe_x64, kmt_run_sysprobe_tests_x64, upload_sysprobe_tests_x64]\n"
+        "kmt_sysprobe_cleanup_x64_manual:\n  when: manual\n  needs: []\n"
+        "new-e2e-ssi-gke-init:\n  needs: [build]\n  variables: {E2E_INIT_ONLY: 'true'}\n"
+        "new-e2e-ssi-gke:\n  needs: [new-e2e-ssi-gke-init]\n"
+    ),
+}
+
+
+class TestProvisioning(unittest.TestCase):
+    config = load_config(KMT_PIPELINE)
+
+    def test_provisioning_jobs(self):
+        trigger = Trigger(FakeClient([snapshot()]), self.config, [])
+        self.assertTrue(trigger.provisions("kmt_setup_env_sysprobe_x64"))
+        self.assertTrue(trigger.provisions("new-e2e-ssi-gke-init"))
+        self.assertFalse(trigger.provisions("upload_sysprobe_tests_x64"))
+
+    def test_no_wait_does_not_provision(self):
+        client = FakeClient(
+            [
+                snapshot(
+                    manual=["kmt_setup_env_sysprobe_x64", "upload_sysprobe_tests_x64", "new-e2e-ssi-gke-init"],
+                    executed=[("build", "SUCCESS")],
+                )
+            ]
+        )
+        trigger = Trigger(
+            client,
+            self.config,
+            [Selector("job", "kmt_run_*"), Selector("job", "new-e2e-ssi-gke")],
+            start_provisioning=False,
+        )
+        run(trigger, client, wait=False)
+        self.assertEqual(client.played, ["upload_sysprobe_tests_x64"])
+        self.assertIn("provisions infrastructure", trigger.targets[0].reason)
+        self.assertEqual(trigger.exit_code(), ExitCode.PENDING)
+
+    def test_timeout_cleans_up_abandoned_environment(self):
+        client = FakeClient(
+            [
+                snapshot(
+                    manual=["kmt_setup_env_sysprobe_x64", "kmt_sysprobe_cleanup_x64_manual"],
+                    executed=[("build", "SUCCESS"), ("upload_sysprobe_tests_x64", "RUNNING")],
+                ),
+                snapshot(
+                    manual=["kmt_sysprobe_cleanup_x64_manual"],
+                    executed=[("build", "SUCCESS"), ("upload_sysprobe_tests_x64", "RUNNING")],
+                ),
+            ]
+        )
+        trigger = Trigger(client, self.config, [Selector("job", "kmt_run_*")])
+        run(trigger, client, rounds=3)
+        self.assertEqual(client.played, ["kmt_setup_env_sysprobe_x64", "kmt_sysprobe_cleanup_x64_manual"])
+        self.assertEqual([j.role for j in trigger.started], ["dependency", "cleanup"])
+        self.assertEqual(trigger.exit_code(), ExitCode.PENDING)
+
+    def test_blocked_target_cleans_up_its_environment(self):
+        client = FakeClient(
+            [
+                snapshot(
+                    manual=["kmt_setup_env_sysprobe_x64", "kmt_sysprobe_cleanup_x64_manual"],
+                    executed=[("build", "SUCCESS"), ("upload_sysprobe_tests_x64", "RUNNING")],
+                ),
+                snapshot(
+                    manual=["kmt_sysprobe_cleanup_x64_manual"],
+                    executed=[
+                        ("build", "SUCCESS"),
+                        ("kmt_setup_env_sysprobe_x64", "RUNNING"),
+                        ("upload_sysprobe_tests_x64", "FAILED"),
+                    ],
+                ),
+            ]
+        )
+        trigger = Trigger(client, self.config, [Selector("job", "kmt_run_*")])
+        run(trigger, client)
+        self.assertEqual(trigger.targets[0].state, "blocked")
+        self.assertEqual(client.played, ["kmt_setup_env_sysprobe_x64", "kmt_sysprobe_cleanup_x64_manual"])
+        self.assertEqual(trigger.exit_code(), ExitCode.BLOCKED)
+
+    def test_no_cleanup_when_a_started_job_uses_it(self):
+        client = FakeClient(
+            [
+                snapshot(
+                    manual=["kmt_setup_env_sysprobe_x64", "kmt_sysprobe_cleanup_x64_manual"],
+                    executed=[("build", "SUCCESS"), ("upload_sysprobe_tests_x64", "SUCCESS")],
+                ),
+                snapshot(
+                    manual=["kmt_run_sysprobe_tests_x64: [a]", "kmt_sysprobe_cleanup_x64_manual"],
+                    executed=[
+                        ("build", "SUCCESS"),
+                        ("upload_sysprobe_tests_x64", "SUCCESS"),
+                        ("kmt_setup_env_sysprobe_x64", "SUCCESS"),
+                    ],
+                ),
+            ]
+        )
+        trigger = Trigger(client, self.config, [Selector("job", "kmt_run_*")])
+        run(trigger, client)
+        self.assertEqual(client.played, ["kmt_setup_env_sysprobe_x64", "kmt_run_sysprobe_tests_x64: [a]"])
+        self.assertEqual(trigger.exit_code(), ExitCode.OK)
+
+
+TEAM_PIPELINE = {
+    ".gitlab-ci.yml": (
+        "build:\n  stage: build\n  script: [true]\n"
+        "tests_deb-x64:\n  stage: source_test\n  needs: [build]\n"
+        "new-e2e-process:\n  stage: e2e\n  needs: [build]\n"
+        "new-e2e-process-ecs:\n  stage: e2e\n  needs: [build]\n"
+        "new-e2e-ssi-gke-init:\n  stage: e2e_init\n  needs: [build]\n"
+        "kmt_setup_env_sysprobe_x64:\n  stage: kernel_matrix_testing_prepare\n  needs: [build]\n"
+        "kmt_run_sysprobe_tests_x64:\n  stage: kernel_matrix_testing_system_probe\n"
+        "  needs: [kmt_setup_env_sysprobe_x64]\n"
+    ),
+}
+JOBOWNERS = """*                       @DataDog/agent-devx
+new-e2e*                @DataDog/agent-devx
+new-e2e-process*        @DataDog/container-experiences
+new-e2e-process-ecs     @DataDog/ecs-experiences
+kmt_*                   @DataDog/ebpf-platform
+"""
+
+
+class TestTeams(unittest.TestCase):
+    config = load_config(TEAM_PIPELINE)
+    owners = JobOwners(JOBOWNERS)
+
+    def test_normalize_team(self):
+        for team in ("agent-devx", "DataDog/agent-devx", "@DataDog/agent-devx", " @datadog/Agent-DevX "):
+            self.assertEqual(normalize_team(team), "@datadog/agent-devx")
+
+    def test_last_matching_line_wins(self):
+        self.assertEqual(self.owners.owners_of("new-e2e-process"), ["@DataDog/container-experiences"])
+        self.assertEqual(self.owners.owners_of("new-e2e-process-ecs"), ["@DataDog/ecs-experiences"])
+
+    def test_team_selects_its_test_jobs_only(self):
+        self.assertEqual(team_selector("ebpf-platform", self.owners, self.config).jobs, {"kmt_run_sysprobe_tests_x64"})
+        self.assertEqual(
+            team_selector("@DataDog/container-experiences", self.owners, self.config).jobs, {"new-e2e-process"}
+        )
+        # agent-devx owns build and the init job too, which are not tests; unit tests are
+        self.assertEqual(team_selector("agent-devx", self.owners, self.config).jobs, {"tests_deb-x64"})
+
+    def test_unknown_team(self):
+        with self.assertRaisesRegex(SelectionError, "no job of .gitlab/JOBOWNERS"):
+            team_selector("not-a-team", self.owners, self.config)
+
+    def test_team_selection_starts_matrix_instances_and_dependencies(self):
+        selector = team_selector("ebpf-platform", self.owners, self.config)
+        client = FakeClient(
+            [
+                snapshot(manual=["kmt_setup_env_sysprobe_x64"], executed=[("build", "SUCCESS")]),
+                snapshot(
+                    manual=["kmt_run_sysprobe_tests_x64: [a]", "kmt_run_sysprobe_tests_x64: [b]"],
+                    executed=[("build", "SUCCESS"), ("kmt_setup_env_sysprobe_x64", "SUCCESS")],
+                ),
+            ]
+        )
+        trigger = Trigger(client, self.config, [selector])
+        run(trigger, client)
+        self.assertEqual(
+            client.played,
+            ["kmt_setup_env_sysprobe_x64", "kmt_run_sysprobe_tests_x64: [a]", "kmt_run_sysprobe_tests_x64: [b]"],
+        )
+        self.assertEqual(trigger.to_dict()["selected"][0]["selected_by"], ["--team ebpf-platform"])
+
+    def test_repository_jobowners(self):
+        root = Path(__file__).resolve().parents[2]
+        owners = JobOwners((root / ".gitlab" / "JOBOWNERS").read_text())
+        self.assertIn("@DataDog/ebpf-platform", owners.owners_of("kmt_run_sysprobe_tests_x64"))
 
 
 if __name__ == "__main__":

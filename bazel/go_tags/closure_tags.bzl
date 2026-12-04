@@ -968,6 +968,7 @@ CLOSURE_TAGS = {
     "github.com/DataDog/datadog-agent/comp/workloadselection/impl": ["clusterchecks", "functionaltests", "goexperiment.systemcrypto", "requirefips", "serverless", "test"],
     "github.com/DataDog/datadog-agent/internal/remote-agent": ["clusterchecks", "functionaltests", "goexperiment.systemcrypto", "grpcnotrace", "requirefips", "serverless", "test"],
     "github.com/DataDog/datadog-agent/internal/third_party/client-go/tools/leaderelection/resourcelock": ["kubeapiserver"],
+    "github.com/DataDog/datadog-agent/internal/tools/test2json": None,
     "github.com/DataDog/datadog-agent/pkg/aggregator": ["cel", "clusterchecks", "docker", "ec2", "fargateprocess", "functionaltests", "goexperiment.systemcrypto", "grpcnotrace", "kubeapiserver", "kubelet", "requirefips", "serverless", "test", "zlib"],
     "github.com/DataDog/datadog-agent/pkg/aggregator/internal/tags": ["functionaltests", "serverless", "test"],
     "github.com/DataDog/datadog-agent/pkg/aggregator/internal/util": ["test"],
