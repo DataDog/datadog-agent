@@ -61,6 +61,7 @@ func TestConfigureCollectionInterval(t *testing.T) {
 		{"explicit zero schedules a one-shot check", "min_collection_interval: 0", 0},
 		{"positive value is interpreted as seconds", "min_collection_interval: 15", 15 * time.Second},
 		{"unset keeps the default interval", "{}", defaults.DefaultCheckInterval},
+		{"run_once is not honored", "run_once: true", defaults.DefaultCheckInterval},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
