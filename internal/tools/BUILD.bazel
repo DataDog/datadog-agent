@@ -1,7 +1,6 @@
 load("@bazel_lib//lib:transitions.bzl", "platform_transition_filegroup")
 load("@rules_pkg//pkg:install.bzl", "pkg_install")
 load("@rules_pkg//pkg:mappings.bzl", "pkg_attributes", "pkg_files")
-load("//bazel/rules/go:go_std_tool.bzl", "go_std_tool")
 load("//bazel/rules/go_shim:defs.bzl", "go_shim")
 
 go_shim(
@@ -34,9 +33,9 @@ go_shim(
     tool = "@com_github_frapposelli_wwhrd//:wwhrd",
 )
 
-go_std_tool(
+alias(
     name = "test2json",
-    tool = "test2json",
+    actual = "//internal/tools/test2json",
     visibility = ["//visibility:public"],
 )
 
