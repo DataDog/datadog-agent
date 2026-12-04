@@ -7,6 +7,7 @@ go_library(
         "path.go",
         "payload.go",
         "process.go",
+        "rank.go",
     ],
     importpath = "github.com/DataDog/datadog-agent/comp/dogstatsd/http/impl/internal/intake",
     visibility = ["//comp/dogstatsd/http/impl:__subpackages__"],
@@ -21,6 +22,7 @@ dd_agent_go_test(
     srcs = [
         "path_test.go",
         "payload_test.go",
+        "rank_test.go",
     ],
     embed = [":intake"],
     deps = [

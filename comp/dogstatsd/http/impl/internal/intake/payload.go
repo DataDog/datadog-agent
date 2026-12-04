@@ -42,6 +42,7 @@ type sketchValue struct {
 type payload struct {
 	entries  []entry
 	sketches []sketchValue
+	tags     rankedTags
 }
 
 func (p *payload) decode(r *stream.Reader, duration uint64) error {
@@ -97,4 +98,8 @@ func (p *payload) decode(r *stream.Reader, duration uint64) error {
 
 func malformed(format string, args ...any) error {
 	return fmt.Errorf("%w: %s", stream.ErrMalformed, fmt.Sprintf(format, args...))
+}
+
+func (p *payload) rankTags(r *stream.Reader, originTags OriginTags) {
+	p.tags, _ = rankTags(r.DictTags(), originTags)
 }

@@ -17,10 +17,15 @@ import (
 type OriginTags func(card pb.TagCardinality) []string
 
 // Process handles the client payload.
-func Process(r *http.Request, reader *stream.Reader, _ OriginTags) error {
+func Process(r *http.Request, reader *stream.Reader, originTags OriginTags) error {
 	if _, err := parsePath(r); err != nil {
 		return err
 	}
 	var p payload
-	return p.decode(reader, windowDuration)
+	err := p.decode(reader, windowDuration)
+	if err != nil {
+		return err
+	}
+	p.rankTags(reader, originTags)
+	return nil
 }
