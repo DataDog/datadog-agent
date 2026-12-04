@@ -114,6 +114,27 @@ func TestIgnoreConntrackInitFailure(t *testing.T) {
 	})
 }
 
+func TestConntrackInitAsync(t *testing.T) {
+	t.Run("defaults", func(t *testing.T) {
+		mock.NewSystemProbe(t)
+		cfg := New()
+
+		assert.True(t, cfg.ConntrackInitAsync)
+		assert.Equal(t, 5*time.Minute, cfg.ConntrackInitAsyncTimeout)
+		assert.Equal(t, 10*time.Second, cfg.ConntrackInitTimeout)
+	})
+
+	t.Run("via YAML", func(t *testing.T) {
+		mockSystemProbe := mock.NewSystemProbe(t)
+		mockSystemProbe.SetInTest("network_config.conntrack_init_async", false)
+		mockSystemProbe.SetInTest("network_config.conntrack_init_async_timeout", "90s")
+		cfg := New()
+
+		assert.False(t, cfg.ConntrackInitAsync)
+		assert.Equal(t, 90*time.Second, cfg.ConntrackInitAsyncTimeout)
+	})
+}
+
 func TestEnablingDNSStatsCollection(t *testing.T) {
 	t.Run("via YAML", func(t *testing.T) {
 		mockSystemProbe := mock.NewSystemProbe(t)
