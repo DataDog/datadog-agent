@@ -87,14 +87,6 @@ func (s *agentServer) GetHostname(ctx context.Context, _ *pb.HostnameRequest) (*
 	return &pb.HostnameReply{Hostname: h}, nil
 }
 
-// AuthFuncOverride implements the `grpc_auth.ServiceAuthFuncOverride` interface which allows
-// override of the AuthFunc registered with the unary interceptor.
-//
-// see: https://godoc.org/github.com/grpc-ecosystem/go-grpc-middleware/auth#ServiceAuthFuncOverride
-func (s *agentServer) AuthFuncOverride(ctx context.Context, _ string) (context.Context, error) {
-	return ctx, nil
-}
-
 func (s *serverSecure) TaggerStreamEntities(req *pb.StreamTagsRequest, srv pb.AgentSecure_TaggerStreamEntitiesServer) error {
 	return s.taggerServer.TaggerStreamEntities(req, srv)
 }

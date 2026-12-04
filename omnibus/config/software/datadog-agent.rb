@@ -87,7 +87,6 @@ build do
     env_rpath['CGO_LDFLAGS'] = "-Wl,-rpath,#{install_dir}/embedded/lib #{env['CGO_LDFLAGS']}"
     env.delete('LD_RUN_PATH')
   end
-  env = env_rpath if fips_mode?
 
   # we assume the go deps are already installed before running omnibus
   if windows_target?
@@ -284,13 +283,13 @@ build do
   # CWS Instrumentation
   cws_inst_support = !heroku_target? && linux_target?
   if cws_inst_support
-    command "dda inv -- -e cws-instrumentation.build #{fips_args}", :env => env, :live_stream => Omnibus.logger.live_stream(:info)
+    command "dda inv -- -e cws-instrumentation.build #{fips_args} --install-path=#{install_dir}", :env => env, :live_stream => Omnibus.logger.live_stream(:info)
     copy 'bin/cws-instrumentation/cws-instrumentation', "#{install_dir}/embedded/bin"
   end
 
 # Secret Generic Connector
   if !heroku_target?
-    command "dda inv -- -e secret-generic-connector.build #{fips_args}", :env => env, :live_stream => Omnibus.logger.live_stream(:info)
+    command "dda inv -- -e secret-generic-connector.build #{fips_args} --install-path=#{install_dir}", :env => env, :live_stream => Omnibus.logger.live_stream(:info)
     if windows_target?
       copy 'bin/secret-generic-connector/secret-generic-connector.exe', "#{install_dir}/bin/agent"
     else
@@ -337,11 +336,15 @@ build do
         "embedded/bin/system-probe",
         "embedded/bin/installer",
         "embedded/bin/secret-generic-connector",
+        "embedded/bin/trace-loader",
       ]
 
       LINUX_BINARIES.each do |bin|
         fips_check_binary_for_expected_symbol(File.join(install_dir, bin))
       end
+
+      # cws-instrumentation is stripped at build time, so only its build tags can be checked.
+      fips_check_binary_build_tags(File.join(install_dir, "embedded/bin/cws-instrumentation"))
     end
   end
 end

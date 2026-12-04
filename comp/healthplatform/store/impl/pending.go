@@ -47,8 +47,6 @@ type pendingChange struct {
 	fn      func()                // pendingBarrier
 	// newName is the IssueName a report of a new issue counts under in newPerName and newTotal, and "" otherwise.
 	newName string
-	// replaced counts, by severity, the reports this report replaced, so that issues_detected still counts them.
-	replaced map[string]int
 	// unknown tells that a resolution counts in unknownResolutions.
 	unknown bool
 }
@@ -190,10 +188,6 @@ func (h *healthPlatformImpl) admitReport(issue *healthplatform.Issue) bool {
 	}
 	s := &h.pendingState
 	if last := s.last[issue.Id]; last != nil && last.kind == pendingReport && last.issue.IssueName == issue.IssueName {
-		if last.replaced == nil {
-			last.replaced = make(map[string]int)
-		}
-		last.replaced[last.issue.Severity.String()]++
 		last.issue = issue           // a repeat: the later report wins, where the earlier one was
 		delete(s.resolved, issue.Id) // reported again: a later resolution is not a retry
 		h.wakeWorker()
@@ -345,13 +339,7 @@ func (h *healthPlatformImpl) applyPending() bool {
 	for _, change := range changes {
 		switch change.kind {
 		case pendingReport:
-			h.apply(func() {
-				// Counted on the worker, whose recover catches a label Prometheus rejects.
-				for severity, n := range change.replaced {
-					h.metrics.issuesCounter.Add(float64(n), change.issue.IssueName, severity)
-				}
-				h.applyReport(change.issue)
-			})
+			h.apply(func() { h.applyReport(change.issue) })
 		case pendingResolve:
 			h.apply(func() { h.resolveIssue(change.issueID) })
 		case pendingResolveAll:

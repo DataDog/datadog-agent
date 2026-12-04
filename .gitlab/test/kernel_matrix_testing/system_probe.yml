@@ -93,7 +93,7 @@ upload_minimized_btfs_sysprobe_x64:
   extends:
     - .upload_minimized_btfs
   needs:
-    - generate_minimized_btfs_x64
+    - build_system-probe-x64
   rules: !reference [.on_system_probe_or_e2e_changes_or_manual]
   variables:
     ARCHIVE_NAME: btfs-x86_64.tar.gz
@@ -106,7 +106,7 @@ upload_minimized_btfs_sysprobe_arm64:
     - .upload_minimized_btfs
   timeout: 1h 00m
   needs:
-    - generate_minimized_btfs_arm64
+    - build_system-probe-arm64
   rules: !reference [.on_system_probe_or_e2e_changes_or_manual]
   variables:
     ARCHIVE_NAME: btfs-arm64.tar.gz
@@ -208,6 +208,18 @@ upload_sysprobe_tests_arm64:
   timeout: 1h 30m
   variables:
     TEST_COMPONENT: system-probe
+  before_script:
+    - !reference [.kmt_run_tests, before_script]
+    - |
+      # Quarantine only the environments affected by the OOMs in PR #61068.
+      # The test runner forwards job_env.txt to the test binaries.
+      if [ "$ARCH" = "arm64" ] && [ "$TEST_SET" = "no_usm" ]; then
+        case "$TAG" in
+          centos_7.9|centos_8)
+            echo "IRGEN_SKIP_ALL_PROBES_SAMPLE=1" >> "$DD_AGENT_TESTING_DIR/job_env.txt"
+            ;;
+        esac
+      fi
 
 kmt_run_sysprobe_tests_x64:
   extends:

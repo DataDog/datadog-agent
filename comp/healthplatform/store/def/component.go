@@ -68,8 +68,9 @@ type Component interface {
 
 	// ReportIssue records a new or ongoing issue keyed by issue.Id. Two calls
 	// with the same issue.Id update the same instance (state machine: new →
-	// ongoing). issue.IssueName is used as the issue-type key for telemetry
-	// and persistence. Call ResolveIssue to mark an issue as resolved.
+	// ongoing). issue.IssueName is the issue-type key for persistence, and
+	// issue.IssueType tags its telemetry. Call ResolveIssue to mark an issue as
+	// resolved.
 	//
 	// ReportIssue never blocks: it validates issue, records a copy and returns,
 	// so a query right after it may not reflect the report yet. Reports and

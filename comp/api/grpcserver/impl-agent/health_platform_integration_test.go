@@ -26,6 +26,7 @@ import (
 	log "github.com/DataDog/datadog-agent/comp/core/log/def"
 	logmock "github.com/DataDog/datadog-agent/comp/core/log/mock"
 	telemetrymock "github.com/DataDog/datadog-agent/comp/core/telemetry/mock"
+	"github.com/DataDog/datadog-agent/comp/healthplatform/issueregistry/utils/selfident"
 	healthplatformstore "github.com/DataDog/datadog-agent/comp/healthplatform/store/def"
 	storefx "github.com/DataDog/datadog-agent/comp/healthplatform/store/fx"
 	storeimpl "github.com/DataDog/datadog-agent/comp/healthplatform/store/impl"
@@ -50,6 +51,7 @@ func TestHealthIssueRPCsDoNotWaitForSlowStore(t *testing.T) {
 		store := fxutil.Test[healthplatformstore.Component](t,
 			storefx.Module(),
 			remotenoopfx.Module(),
+			fx.Provide(func() *selfident.SelfIdent { return selfident.New(nil) }),
 			fx.Provide(func() log.Component { return logmock.New(t) }),
 			fx.Provide(func() config.Component {
 				cfg := config.NewMock(t)
@@ -116,6 +118,7 @@ func TestHealthIssueRPCsUnderLoad(t *testing.T) {
 		store := fxutil.Test[healthplatformstore.Component](t,
 			storefx.Module(),
 			remotenoopfx.Module(),
+			fx.Provide(func() *selfident.SelfIdent { return selfident.New(nil) }),
 			fx.Provide(func() log.Component { return logmock.New(t) }),
 			fx.Provide(func() config.Component {
 				cfg := config.NewMock(t)

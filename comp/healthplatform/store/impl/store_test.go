@@ -480,6 +480,7 @@ func TestPersistenceRoundTrip(t *testing.T) {
 	require.NoError(t, h1.start(context.Background()))
 	require.NoError(t, h1.ReportIssue(&healthplatformpayload.Issue{
 		Id: "t:id", IssueName: "t", IssueType: "custom_type", Category: "configuration", Title: "Test Issue", Source: "test-src",
+		Severity: healthplatformpayload.IssueSeverity_ISSUE_SEVERITY_HIGH,
 	}))
 	// stop applies the queued report and saves it.
 	require.NoError(t, h1.stop(context.Background()))
@@ -500,6 +501,10 @@ func TestPersistenceRoundTrip(t *testing.T) {
 	assert.Equal(t, "configuration", persisted.Category)
 	assert.Equal(t, firstSeen, persisted.FirstSeen)
 	assert.Equal(t, IssueStateActive, persisted.State)
+	// Severity survives too, so the restored issue counts under it before its check reports it again.
+	high := healthplatformpayload.IssueSeverity_ISSUE_SEVERITY_HIGH.String()
+	assert.Equal(t, high, persisted.Severity, "severity must survive persistence round-trip")
+	assert.Equal(t, 1.0, h2.metrics.activeIssues.WithValues("custom_type", high).Get())
 
 	// Re-reporting the same issue picks up the persisted firstSeen.
 	require.NoError(t, h2.ReportIssue(&healthplatformpayload.Issue{
@@ -629,15 +634,6 @@ func TestFillFlareWritesWhenNonEmpty(t *testing.T) {
 	assert.Contains(t, string(data), "t:id")
 }
 
-func TestTelemetryCounterIncrements(t *testing.T) {
-	h := newTestStore(t)
-
-	require.NoError(t, h.ReportIssue(&healthplatformpayload.Issue{Id: "t:id", IssueName: "t"}))
-	flush(t, h)
-
-	assert.Equal(t, 1.0, h.metrics.issuesCounter.WithValues("t", "ISSUE_SEVERITY_UNSPECIFIED").Get())
-}
-
 func TestGetActiveIssueIDsByIssueName(t *testing.T) {
 	h := newTestStore(t)
 	require.NoError(t, h.ReportIssue(&healthplatformpayload.Issue{Id: "t:1", IssueName: "t"}))
@@ -668,10 +664,11 @@ func receiveResolved(t *testing.T, ch <-chan *healthplatformpayload.Issue) *heal
 func TestIssueLifecycleTelemetry(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		h := newTestStore(t)
+		unspecified := healthplatformpayload.IssueSeverity_ISSUE_SEVERITY_UNSPECIFIED.String()
 		first := &healthplatformpayload.Issue{Id: "test:1", IssueName: "Test Issue", IssueType: "test_issue"}
 		second := &healthplatformpayload.Issue{Id: "test:2", IssueName: "Test Issue", IssueType: "test_issue"}
 		other := &healthplatformpayload.Issue{Id: "other:1", IssueName: "Other Issue", IssueType: "other_issue"}
-		gauge := h.metrics.activeIssues.WithValues("test_issue")
+		gauge := h.metrics.activeIssues.WithValues("test_issue", unspecified)
 		resolved := h.metrics.issuesResolved.WithValues("test_issue")
 
 		require.NoError(t, h.ReportIssue(first))
@@ -684,7 +681,7 @@ func TestIssueLifecycleTelemetry(t *testing.T) {
 		require.NoError(t, h.ReportIssue(other))
 		flush(t, h)
 		assert.Equal(t, 2.0, gauge.Get())
-		assert.Equal(t, 1.0, h.metrics.activeIssues.WithValues("other_issue").Get())
+		assert.Equal(t, 1.0, h.metrics.activeIssues.WithValues("other_issue", unspecified).Get())
 
 		time.Sleep(time.Hour)
 		h.ResolveIssue(first.Id)
@@ -700,7 +697,7 @@ func TestIssueLifecycleTelemetry(t *testing.T) {
 		h.ResolveAllIssues()
 		flush(t, h)
 		assert.Zero(t, gauge.Get())
-		assert.Zero(t, h.metrics.activeIssues.WithValues("other_issue").Get())
+		assert.Zero(t, h.metrics.activeIssues.WithValues("other_issue", unspecified).Get())
 		assert.Equal(t, 2.0, resolved.Get())
 		assert.Equal(t, 1.0, h.metrics.issuesResolved.WithValues("other_issue").Get())
 		h.ResolveAllIssues()
@@ -718,34 +715,39 @@ func TestIssueLifecycleTelemetry(t *testing.T) {
 
 func TestRestoreActiveIssuesTelemetry(t *testing.T) {
 	h := newTestStore(t)
+	high := healthplatformpayload.IssueSeverity_ISSUE_SEVERITY_HIGH
 	require.NoError(t, h.restorePersistedState(&PersistedState{
 		Version: persistedStateVersion,
 		Issues: map[string]*PersistedIssue{
-			"test:1":     {IssueType: "Test Issue", ProtoIssueType: "test_issue", State: IssueStateActive},
-			"test:2":     {IssueType: "Test Issue", ProtoIssueType: "test_issue", State: IssueStateActive},
-			"other:1":    {IssueType: "Other Issue", ProtoIssueType: "other_issue", State: IssueStateActive},
-			"resolved:1": {IssueType: "Resolved Issue", ProtoIssueType: "resolved_issue", State: IssueStateResolved},
+			"test:1":     {IssueType: "Test Issue", ProtoIssueType: "test_issue", Severity: high.String(), State: IssueStateActive},
+			"test:2":     {IssueType: "Test Issue", ProtoIssueType: "test_issue", Severity: high.String(), State: IssueStateActive},
+			"other:1":    {IssueType: "Other Issue", ProtoIssueType: "other_issue", Severity: high.String(), State: IssueStateActive},
+			"resolved:1": {IssueType: "Resolved Issue", ProtoIssueType: "resolved_issue", Severity: high.String(), State: IssueStateResolved},
 		},
 	}))
-	assert.Equal(t, 2.0, h.metrics.activeIssues.WithValues("test_issue").Get())
-	assert.Equal(t, 1.0, h.metrics.activeIssues.WithValues("other_issue").Get())
-	assert.Zero(t, h.metrics.activeIssues.WithValues("resolved_issue").Get())
+	gauge := func(issueType string) float64 {
+		return h.metrics.activeIssues.WithValues(issueType, high.String()).Get()
+	}
+	assert.Equal(t, 2.0, gauge("test_issue"))
+	assert.Equal(t, 1.0, gauge("other_issue"))
+	assert.Zero(t, gauge("resolved_issue"))
 	assert.Zero(t, h.metrics.issuesResolved.WithValues("resolved_issue").Get())
 
-	require.NoError(t, h.ReportIssue(&healthplatformpayload.Issue{Id: "test:1", IssueName: "Test Issue", IssueType: "test_issue"}))
+	require.NoError(t, h.ReportIssue(&healthplatformpayload.Issue{Id: "test:1", IssueName: "Test Issue", IssueType: "test_issue", Severity: high}))
 	flush(t, h)
-	assert.Equal(t, 2.0, h.metrics.activeIssues.WithValues("test_issue").Get())
+	assert.Equal(t, 2.0, gauge("test_issue"))
 	h.ResolveIssue("test:2")
 	flush(t, h)
-	assert.Equal(t, 1.0, h.metrics.activeIssues.WithValues("test_issue").Get())
+	assert.Equal(t, 1.0, gauge("test_issue"))
 	h.ResolveAllIssues()
 	flush(t, h)
-	assert.Zero(t, h.metrics.activeIssues.WithValues("test_issue").Get())
-	assert.Zero(t, h.metrics.activeIssues.WithValues("other_issue").Get())
+	assert.Zero(t, gauge("test_issue"))
+	assert.Zero(t, gauge("other_issue"))
 }
 
 func TestActiveGaugeTracksProtoTypeChanges(t *testing.T) {
 	h := newTestStore(t)
+	// State written before proto types and severities were persisted.
 	require.NoError(t, h.restorePersistedState(&PersistedState{
 		Version: persistedStateVersion,
 		Issues: map[string]*PersistedIssue{
@@ -754,18 +756,21 @@ func TestActiveGaugeTracksProtoTypeChanges(t *testing.T) {
 			"missing-name:1": {State: IssueStateActive},
 		},
 	}))
-	unknown := h.metrics.activeIssues.WithValues("unknown")
+	unspecified := healthplatformpayload.IssueSeverity_ISSUE_SEVERITY_UNSPECIFIED.String()
+	// Restored records without a severity share a series with issues reported without one.
+	unknown := h.metrics.activeIssues.WithValues("unknown", unspecified)
 	assert.Equal(t, 2.0, unknown.Get())
 
 	require.NoError(t, h.ReportIssue(&healthplatformpayload.Issue{Id: "test:1", IssueName: "Test Issue", IssueType: "test_issue"}))
 	flush(t, h)
 	assert.Equal(t, 1.0, unknown.Get())
-	assert.Equal(t, 1.0, h.metrics.activeIssues.WithValues("test_issue").Get())
+	assert.Equal(t, 1.0, h.metrics.activeIssues.WithValues("test_issue", unspecified).Get())
 	require.NoError(t, h.ReportIssue(&healthplatformpayload.Issue{Id: "test:1", IssueName: "Changed Issue", IssueType: "changed_issue"}))
 	flush(t, h)
-	assert.Zero(t, h.metrics.activeIssues.WithValues("test_issue").Get())
-	assert.Equal(t, 1.0, h.metrics.activeIssues.WithValues("changed_issue").Get())
+	assert.Zero(t, h.metrics.activeIssues.WithValues("test_issue", unspecified).Get())
+	assert.Equal(t, 1.0, h.metrics.activeIssues.WithValues("changed_issue", unspecified).Get())
 
+	// The restored other:1 and the reported unknown:1 are counted together.
 	require.NoError(t, h.ReportIssue(&healthplatformpayload.Issue{Id: "unknown:1", IssueName: "Unknown Issue"}))
 	flush(t, h)
 	assert.Equal(t, 2.0, unknown.Get())
@@ -775,7 +780,44 @@ func TestActiveGaugeTracksProtoTypeChanges(t *testing.T) {
 	h.ResolveAllIssues()
 	flush(t, h)
 	assert.Zero(t, unknown.Get())
-	assert.Zero(t, h.metrics.activeIssues.WithValues("changed_issue").Get())
+	assert.Zero(t, h.metrics.activeIssues.WithValues("changed_issue", unspecified).Get())
+}
+
+func TestActiveGaugeTracksSeverity(t *testing.T) {
+	h := newTestStore(t)
+	high := healthplatformpayload.IssueSeverity_ISSUE_SEVERITY_HIGH
+	low := healthplatformpayload.IssueSeverity_ISSUE_SEVERITY_LOW
+	gauge := func(h *healthPlatformImpl, severity healthplatformpayload.IssueSeverity) float64 {
+		return h.metrics.activeIssues.WithValues("test_issue", severity.String()).Get()
+	}
+	report := func(id string, severity healthplatformpayload.IssueSeverity) {
+		require.NoError(t, h.ReportIssue(&healthplatformpayload.Issue{Id: id, IssueName: "Test Issue", IssueType: "test_issue", Severity: severity}))
+		flush(t, h)
+	}
+
+	report("test:1", high)
+	report("test:2", high)
+	assert.Equal(t, 2.0, gauge(h, high))
+
+	// A re-report with a new severity moves the instance between series.
+	report("test:1", low)
+	assert.Equal(t, 1.0, gauge(h, high))
+	assert.Equal(t, 1.0, gauge(h, low))
+
+	// Severity is persisted, so a restarted Agent restores the same series.
+	data, err := json.Marshal(&PersistedState{Version: persistedStateVersion, Issues: h.persistedIssues})
+	require.NoError(t, err)
+	var state PersistedState
+	require.NoError(t, json.Unmarshal(data, &state))
+	restarted := newTestStore(t)
+	require.NoError(t, restarted.restorePersistedState(&state))
+	assert.Equal(t, 1.0, gauge(restarted, high))
+	assert.Equal(t, 1.0, gauge(restarted, low))
+
+	h.ResolveIssue("test:1")
+	flush(t, h)
+	assert.Equal(t, 1.0, gauge(h, high))
+	assert.Zero(t, gauge(h, low))
 }
 
 func newTestObserver(resolvedSz int) storedef.IssuesObserver {
@@ -1208,23 +1250,15 @@ func TestNewIssueLimitsAreValidated(t *testing.T) {
 }
 
 // TestUnknownSeveritiesCountAsUnspecified verifies that a severity outside IssueSeverity, which proto3 accepts, is
-// stored as unspecified, so that a stalled worker can't keep a growing count per severity for one issue.
+// stored as unspecified, so that the active_issues gauge keeps a bounded set of severity series.
 func TestUnknownSeveritiesCountAsUnspecified(t *testing.T) {
-	h := newUnstartedTestStore(t) // no worker, so the reports stay pending
-	for i := range 1000 {
-		require.NoError(t, h.ReportIssue(&healthplatformpayload.Issue{
-			Id: "t:1", IssueName: "t", Severity: healthplatformpayload.IssueSeverity(100 + i),
-		}))
-	}
-	h.pendingMu.Lock()
-	require.Len(t, h.pendingState.changes, 1)
-	replaced := h.pendingState.changes[0].replaced
-	h.pendingMu.Unlock()
-	assert.Equal(t, map[string]int{"ISSUE_SEVERITY_UNSPECIFIED": 999}, replaced)
-
-	startTestStore(t, h)
+	h := newTestStore(t)
+	require.NoError(t, h.ReportIssue(&healthplatformpayload.Issue{
+		Id: "t:1", IssueName: "t", IssueType: "t", Severity: healthplatformpayload.IssueSeverity(999),
+	}))
 	flush(t, h)
 	assert.Equal(t, healthplatformpayload.IssueSeverity_ISSUE_SEVERITY_UNSPECIFIED, h.GetIssue("t:1").GetSeverity())
+	assert.Equal(t, 1.0, h.metrics.activeIssues.WithValues("t", "ISSUE_SEVERITY_UNSPECIFIED").Get())
 }
 
 // TestRepeatedReportsMerge verifies that a report with the same IssueName as the issue's pending one replaces it, as
@@ -1337,23 +1371,6 @@ func TestExpiredRetryDoesNotReopenRetryWindow(t *testing.T) {
 		assert.ErrorIs(t, h.ResolveIssue("t:1"), storedef.ErrQueueFull, "the late retry must not reopen the window")
 		gate.Release()
 	})
-}
-
-// TestMergedReportsCountUnderEachSeverity verifies that reports merged into one pending report are still counted in
-// issues_detected under the severity each was made with, not the latest one's.
-func TestMergedReportsCountUnderEachSeverity(t *testing.T) {
-	h := newUnstartedTestStore(t) // no worker, so the reports merge
-	high := healthplatformpayload.IssueSeverity_ISSUE_SEVERITY_HIGH
-	low := healthplatformpayload.IssueSeverity_ISSUE_SEVERITY_LOW
-	require.NoError(t, h.ReportIssue(&healthplatformpayload.Issue{Id: "t:1", IssueName: "t", Severity: high}))
-	require.NoError(t, h.ReportIssue(&healthplatformpayload.Issue{Id: "t:1", IssueName: "t", Severity: high}))
-	require.NoError(t, h.ReportIssue(&healthplatformpayload.Issue{Id: "t:1", IssueName: "t", Severity: low}))
-	require.Equal(t, []pendingKind{pendingReport}, pendingKinds(h))
-
-	startTestStore(t, h)
-	flush(t, h)
-	assert.Equal(t, 2.0, h.metrics.issuesCounter.WithValues("t", high.String()).Get())
-	assert.Equal(t, 1.0, h.metrics.issuesCounter.WithValues("t", low.String()).Get())
 }
 
 // TestResolveAllAndRetriesStayBounded verifies that alternating ResolveAllIssues with retries of a recently resolved
@@ -1605,9 +1622,9 @@ func TestResolveAllBeforeRestoreIsHonored(t *testing.T) {
 	assert.ErrorIs(t, h.ReportIssue(&healthplatformpayload.Issue{Id: "saved:restored", IssueName: "saved"}), storedef.ErrQueueFull)
 }
 
-// TestReplacedReportIsCountedAndLatestApplies verifies that a report replacing a pending one is still counted in
-// issues_detected, and that the worker applies the latest payload.
-func TestReplacedReportIsCountedAndLatestApplies(t *testing.T) {
+// TestReplacedReportLatestApplies verifies that the worker applies the latest payload of a report that replaced a
+// pending one.
+func TestReplacedReportLatestApplies(t *testing.T) {
 	h := newUnstartedTestStore(t)
 	require.NoError(t, h.ReportIssue(&healthplatformpayload.Issue{Id: "t:1", IssueName: "t", Title: "first"}))
 	require.NoError(t, h.ReportIssue(&healthplatformpayload.Issue{Id: "t:1", IssueName: "t", Title: "latest"}))
@@ -1616,7 +1633,6 @@ func TestReplacedReportIsCountedAndLatestApplies(t *testing.T) {
 	startTestStore(t, h)
 	flush(t, h)
 	assert.Equal(t, "latest", h.GetIssue("t:1").GetTitle())
-	assert.Equal(t, 2.0, h.metrics.issuesCounter.WithValues("t", "ISSUE_SEVERITY_UNSPECIFIED").Get())
 }
 
 // TestInvalidUTF8NamesAreRejected verifies that an issue whose IssueName or IssueType isn't valid UTF-8 is rejected

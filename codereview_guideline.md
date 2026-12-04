@@ -3,7 +3,7 @@ Focus on issues that impact correctness, performance, security, maintainability,
 Flag only actionable issues introduced by the pull request.
 When you flag an issue, provide a short, direct explanation and cite the affected file and line range.
 Prioritize severe issues and avoid nit-level comments unless they block understanding of the diff.
-After listing findings, produce an overall correctness verdict ("patch is correct" or "patch is incorrect") with a concise justification. Missing test coverage counts toward this verdict as described in "Test requirements (blocking)".
+After listing findings, produce an overall correctness verdict ("patch is correct" or "patch is incorrect") with a concise justification. Reserve "patch is incorrect" for bugs, regressions, or broken behavior in the diff — never mark a patch incorrect solely for missing test coverage.
 Ensure that file citations and line numbers are exactly correct using the tools available; if they are incorrect your comments will be rejected.
 
 ## Project-specific review checklist
@@ -12,56 +12,48 @@ The following are areas of particular concern for this codebase. They highlight
 project-specific risks that have led to production bugs in the Datadog Agent.
 Apply them in addition to the general review guidance above.
 
-### Test requirements (blocking)
-A change that alters Agent behavior is incomplete without a test that would
-fail if that behavior broke. An unmet requirement below is a correctness
-finding: report it and give the verdict "patch is incorrect".
+### Test coverage (advisory)
+Test coverage feedback is advisory: never give the verdict "patch is incorrect"
+solely because a PR lacks tests, and do not leave inline diff comments asking
+the author to add new tests.
 
-For each behavior the PR adds or changes, name the failure a test must catch
-and the cheapest test category that still catches it. The criteria are in
-`doc/guidelines/testing/test-categories.md`; read it before deciding. In short:
+When a PR changes **shipped Agent runtime behavior** and has a clear coverage
+gap, you may add a single brief, optional note in the top-level review summary
+(not inline comments) naming the untested behavior, the failure it could miss,
+the cheapest test category that catches it (see
+[`doc/guidelines/testing/test-categories.md`](doc/guidelines/testing/test-categories.md)),
+and where it belongs. Omit the note when coverage is already adequate or the gap
+is minor.
 
-- **Unit**: isolated logic (parsing, validation, encoding, defaults, error
-  handling).
-- **Integration**: our components wired for real with `fxutil.Test`, or our
-  code against a real local dependency, including a local fakeintake. Kernel-only
-  failures are integration tests on the kernel matrix.
-- **Binary test**: the built binaries misbehaving as programs on one machine.
-  No harness is agreed yet, so such an assertion stays in E2E unless an
-  integration test catches the same failure.
-- **E2E** (`test/new-e2e/`): the installed Agent or its real environment is part
-  of the behavior: packaging, installation, permissions, the service manager,
-  distro differences, cloud or orchestrator behavior.
+High-signal gaps worth a brief summary note:
 
-For a data-pipeline change (new metrics, changed log output, modified
-payloads), a unit test alone is not enough: a test must assert the expected data
-arrives in fakeintake, in an integration test with a local fakeintake unless the
-installed Agent is part of the behavior.
+1. A bug fix in Agent runtime code with no regression test.
+2. A new or changed user-visible runtime behavior (metric, tag, log line,
+   payload field, config setting, CLI output, API response) with no test in any
+   category, or a data-pipeline change with no test asserting expected data
+   arrives in fakeintake (prefer a local fakeintake integration test unless the
+   installed Agent is part of the behavior).
+3. A change only E2E catches, with no E2E test and no local validation or QA
+   plan in the PR description that exercises the installed Agent (see the
+   `qa/done` / `qa/rc-required` definitions in
+   [`doc/guidelines/contributing.md`](doc/guidelines/contributing.md):
+   `qa/rc-required` marks when such validation could not be done locally).
 
-Report "patch is incorrect" when the PR:
+**Skip test-coverage notes for:**
+- Changes already covered by an existing test on the base branch.
+- Build system and Bazel targets/rules (`BUILD.bazel`, `*.bzl`), internal/dev
+  tooling (`internal/tools/`, `tasks/`), and CI config, unless they change
+  packaging or shipped Agent artifacts.
+- Test code, test helpers, refactors with no behavior change, docs, comments,
+  and generated code.
+- Concerns owned by other checks (such as package size or performance).
 
-1. Fixes a bug without a test that fails before the fix and passes after it.
-2. Adds or changes observable behavior (a metric, tag, log line, payload field,
-   config setting, CLI output, API response) with no test asserting it in any
-   category.
-3. Changes something only the E2E category catches, with no E2E test covering
-   it and neither the `qa/rc-required` label nor a QA plan in the PR description
-   that exercises the installed Agent.
-4. Adds an E2E test as the only coverage of an assertion that a unit or
-   integration test could catch. A binary-test candidate is not such an
-   assertion while binary tests have no harness. When a PR creates a new E2E
-   test, use the `e2e-audit` skill to check its assertions if it is available.
-
-Existing tests count: if a test already on the base branch would fail when the
-changed behavior breaks, say which one and do not require another. No test is
-required for changes with no behavior change: refactors already covered by
-tests, docs, comments, CI configuration that does not affect packaging, test
-code, and generated code. Questions owned by other checks, such as package size
-or performance, are not test requirements.
-
-Each finding names the untested behavior, the failure it would miss, the
-category required, and where the test belongs (package or test file). Do not
-ask for a more expensive category than that failure needs.
+**Tests added or modified by the PR (inline, non-blocking):**
+When a PR adds a new E2E test whose assertions could be caught by a unit or
+integration test (per
+[`doc/guidelines/testing/test-categories.md`](doc/guidelines/testing/test-categories.md)),
+flag that inline using the `e2e-audit` skill if available. Keep this
+non-blocking for the correctness verdict.
 
 ### Branch-conditional CI creates blind spots
 Most E2E tests only run on `main`, release branches (`N.N.x`), and RC tags —
@@ -70,7 +62,12 @@ not on PR branches. Be extra careful reviewing:
 - Agent startup/shutdown sequences
 - Cross-component communication (e.g. system-probe ↔ agent)
 
-These changes are likely to need the `qa/rc-required` label.
+These changes need the `qa/rc-required` label only when the PR did not
+validate the changed behavior locally; when the author did (the `qa/done`
+label), don't ask for `qa/rc-required` — the two are mutually exclusive.
+What the branch-conditional CI gap changes for the review is the evidence
+bar: for these changes, look for local validation or a QA plan in the PR
+description, and flag their absence rather than assuming PR-green is enough.
 
 ### Multi-platform divergence
 The agent ships on Linux, Windows, and macOS. Platform-specific code paths (via
