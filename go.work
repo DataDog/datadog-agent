@@ -175,6 +175,7 @@ use (
 	pkg/util/hostname/validate
 	pkg/util/hostport
 	pkg/util/http
+	pkg/util/installinfo
 	pkg/util/json
 	pkg/util/jsonquery
 	pkg/util/kubernetes/apiserver/common/namespace

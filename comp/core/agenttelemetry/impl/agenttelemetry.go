@@ -53,6 +53,10 @@ type atel struct {
 
 	localEmitter string
 
+	// processRunningLabels are the tags of runtime.process_running, set by NewComponent when telemetry is enabled.
+	// The series is only reported when they are set.
+	processRunningLabels []*dto.LabelPair
+
 	lightTracer *installertelemetry.Telemetry
 
 	cancelCtx context.Context
@@ -305,6 +309,7 @@ func NewComponent(deps Requires) Provides {
 	if a.enabled {
 		handlers = append(handlers, a.newErrortrackingFlag())
 		a.followErrortrackingKey()
+		a.processRunningLabels = processRunningLabels(deps.Config)
 	}
 
 	// Register synchronously, not on start, so errors logged while the
@@ -671,6 +676,9 @@ func (a *atel) loadPayloads(profiles []*Profile) (*senderSession, error) {
 	if err != nil {
 		a.logComp.Errorf("failed to get filtered telemetry metrics: %v", err)
 		return nil, err
+	}
+	if a.processRunningLabels != nil {
+		pms = append(pms, processRunningFamily(a.processRunningLabels))
 	}
 
 	// All metrics stored in the "pms" slice above must follow the format:
