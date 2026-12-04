@@ -89,6 +89,21 @@ var expectedEnvironment = map[string]string{
 	"DD_SITE": "datadoghq.eu",
 }
 
+// fillTestFlare fills a flare with a collector that reads overrideConfigResponse instead of calling the extension
+func fillTestFlare(t *testing.T) *helpers.FlareBuilderMock {
+	cfg := config.NewMock(t)
+	cfg.Set("otelcollector.enabled", true, pkgconfigmodel.SourceAgentRuntime)
+	cfg.Set("otelcollector.extension_url", "https://localhost:7777", pkgconfigmodel.SourceAgentRuntime)
+	provs, _ := NewComponent(Requires{
+		Lc:     compdef.NewTestLifecycle(t),
+		Config: cfg,
+		Client: ipcmock.New(t).GetClient(),
+	})
+	f := helpers.NewFlareBuilderMock(t, false)
+	require.NoError(t, provs.Comp.(*collectorImpl).fillFlare(context.Background(), f))
+	return f
+}
+
 func TestOTelExtFlareBuilder(t *testing.T) {
 	localServerURL, shutdown := createFakeOTelExtensionHTTPServer()
 	defer shutdown()
@@ -141,21 +156,7 @@ func TestOTelExtFlareBuilder(t *testing.T) {
 	overrideConfigResponse = b.String()
 	defer func() { overrideConfigResponse = "" }()
 
-	cfg := config.NewMock(t)
-	cfg.Set("otelcollector.enabled", true, pkgconfigmodel.SourceAgentRuntime)
-	cfg.Set("otelcollector.extension_url", "https://localhost:7777", pkgconfigmodel.SourceAgentRuntime)
-
-	reqs := Requires{
-		Lc:     compdef.NewTestLifecycle(t),
-		Config: cfg,
-		Client: ipcmock.New(t).GetClient(),
-	}
-	provs, _ := NewComponent(reqs)
-	col := provs.Comp.(*collectorImpl)
-
-	// Fill the flare
-	f := helpers.NewFlareBuilderMock(t, false)
-	col.fillFlare(context.Background(), f)
+	f := fillTestFlare(t)
 
 	f.AssertFileExists("otel", "otel-response.json")
 
@@ -219,18 +220,7 @@ func TestOTelExtFlareResponseKeepsFieldsAfterAScrubbedLine(t *testing.T) {
 	overrideConfigResponse = string(responseBytes)
 	defer func() { overrideConfigResponse = "" }()
 
-	cfg := config.NewMock(t)
-	cfg.Set("otelcollector.enabled", true, pkgconfigmodel.SourceAgentRuntime)
-	cfg.Set("otelcollector.extension_url", "https://localhost:7777", pkgconfigmodel.SourceAgentRuntime)
-	provs, _ := NewComponent(Requires{
-		Lc:     compdef.NewTestLifecycle(t),
-		Config: cfg,
-		Client: ipcmock.New(t).GetClient(),
-	})
-	col := provs.Comp.(*collectorImpl)
-
-	f := helpers.NewFlareBuilderMock(t, false)
-	require.NoError(t, col.fillFlare(context.Background(), f))
+	f := fillTestFlare(t)
 
 	content, err := os.ReadFile(filepath.Join(f.Root, "otel", "otel-response.json"))
 	require.NoError(t, err)
@@ -245,7 +235,7 @@ func TestOTelExtFlareResponseKeepsFieldsAfterAScrubbedLine(t *testing.T) {
 // TestOTelExtFlareInvalidResponse checks that a response the Agent can't parse, which holds the whole environment
 // of the otel-agent, is neither copied into the flare nor echoed in the error.
 func TestOTelExtFlareInvalidResponse(t *testing.T) {
-	// Valid JSON that can't be read into the response: "version" is a string
+	// Valid JSON that can't be read into the response: "version" must be a string
 	overrideConfigResponse = `{
   "version": 1,
   "environment": {
@@ -254,18 +244,7 @@ func TestOTelExtFlareInvalidResponse(t *testing.T) {
 }`
 	defer func() { overrideConfigResponse = "" }()
 
-	cfg := config.NewMock(t)
-	cfg.Set("otelcollector.enabled", true, pkgconfigmodel.SourceAgentRuntime)
-	cfg.Set("otelcollector.extension_url", "https://localhost:7777", pkgconfigmodel.SourceAgentRuntime)
-	provs, _ := NewComponent(Requires{
-		Lc:     compdef.NewTestLifecycle(t),
-		Config: cfg,
-		Client: ipcmock.New(t).GetClient(),
-	})
-	col := provs.Comp.(*collectorImpl)
-
-	f := helpers.NewFlareBuilderMock(t, false)
-	require.NoError(t, col.fillFlare(context.Background(), f))
+	f := fillTestFlare(t)
 
 	f.AssertNoFileExists("otel", "otel-response.json")
 	f.AssertNoFileExists("otel", "otel-flare", "environment.json")

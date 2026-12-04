@@ -130,7 +130,7 @@ func (s *minimalTestSuite) TestOTelFlareExtensionResponse() {
 
 func (s *minimalTestSuite) TestOTelFlareEnvironment() {
 	utils.TestOTelFlareEnvironment(s, utils.FlareEnvironmentCheck{
-		Kept:    map[string]string{"DD_APM_FEATURES": flareKeptEnvValue},
+		Kept:    []string{"DD_APM_FEATURES"},
 		Dropped: map[string]string{"E2E_FLARE_SESSION_COOKIE": flareDroppedEnvValue},
 	})
 }

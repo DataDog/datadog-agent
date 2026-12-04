@@ -126,12 +126,13 @@ func TestOTelFlareExtensionResponse(s OTelTestSuite, providedCfg string, fullCfg
 	assert.JSONEq(s.T(), sources, string(srcJSONStr))
 }
 
-// FlareEnvironmentCheck lists environment variables set on the otel-agent container, with their value, that
-// TestOTelFlareEnvironment looks for in the OTel part of the core Agent flare.
+// FlareEnvironmentCheck lists environment variables set on the otel-agent container that TestOTelFlareEnvironment
+// looks for in the OTel part of the core Agent flare.
 type FlareEnvironmentCheck struct {
-	// Kept are safe to share: they must be in the flare with the value they have in the container.
-	Kept map[string]string
-	// Dropped could hold secrets: neither their name nor their value must be in the flare.
+	// Kept are the names of variables safe to share: they must be in the flare with the value they have in the
+	// container.
+	Kept []string
+	// Dropped could hold secrets, by name with their value: neither must be in the flare.
 	Dropped map[string]string
 }
 
@@ -164,8 +165,8 @@ func TestOTelFlareEnvironment(s OTelTestSuite, check FlareEnvironmentCheck) {
 	require.NoError(s.T(), json.Unmarshal([]byte(otelflares["otel/otel-response.json"]), &resp))
 	assert.Equal(s.T(), slices.Sorted(maps.Keys(environment)), slices.Sorted(maps.Keys(resp.Environment)), "otel-response.json and environment.json have different environment variables")
 
-	// Compared with the value in the container rather than check.Kept, in case the chart sets the variable too
-	for name := range check.Kept {
+	// Compared with the value in the container, in case the chart sets the variable too
+	for _, name := range check.Kept {
 		value, _, err := s.Env().KubernetesCluster.KubernetesClient.PodExec("datadog", agent.Name, "otel-agent", []string{"sh", "-c", `printf %s "$` + name + `"`})
 		require.NoError(s.T(), err, "Failed to read %s in the otel-agent container", name)
 		require.NotEmpty(s.T(), value, "%s should be set in the otel-agent container", name)
