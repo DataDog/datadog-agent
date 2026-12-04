@@ -165,42 +165,12 @@ http_archive(
 )
 
 http_archive(
-    name = "lua",
-    files = {
-        "BUILD.bazel": "//deps:lua/lua.BUILD.bazel",
-        "license_file": "//deps:lua/license",
-    },
-    sha256 = "1c4b4068d67061f2a2231ad2b5422e77acea1487ea9890f6320af614f4373dce",
-    strip_prefix = "lua-5.5.1",
-    urls = [
-        "https://www.lua.org/ftp/lua-5.5.1.tar.gz",
-    ],
-)
-
-http_archive(
     name = "libpgpr",
     build_file = "//deps:libpgpr.BUILD.bazel",
     sha256 = "b894a18f7f7b607d4ceb1e2e09b8eb15e06fc4ab4d9087ef85249e8218392055",
     strip_prefix = "libpgpr-1.3",
     urls = [
         "https://github.com/rpm-software-management/libpgpr/archive/refs/tags/1.3.tar.gz",
-    ],
-)
-
-http_archive(
-    name = "openssl",
-    build_file = "//deps:openssl.BUILD.bazel",
-    patch_strip = 1,
-    patches = [
-        "//deps/openssl:0001-Set-the-install-name-to-use-rpath-instead-of-absolut.patch",
-        "//deps/openssl:0002-Strip-the-build-root-from-the-embedded-compiler-flags.patch",
-        "//deps/openssl:0003-Resolve-the-default-directories-relative-to-the-install-prefix.patch",
-    ],
-    sha256 = "809c73022dfbda5dc7c6c6908cb838d59cbbace61c02f4e6b5cbf0b3c456ca03",
-    strip_prefix = "openssl-3.5.10",
-    urls = [
-        "https://github.com/openssl/openssl/releases/download/openssl-3.5.10/openssl-3.5.10.tar.gz",
-        "https://www.openssl.org/source/openssl-3.5.10.tar.gz",
     ],
 )
 
