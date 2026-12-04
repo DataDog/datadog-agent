@@ -116,8 +116,8 @@ func (s *packageApmInjectSuite) TestUninstall() {
 
 func (s *packageApmInjectSuite) TestDockerAdditionalFields() {
 	s.host.PrepareDocker()
-	// Broken /etc/docker/daemon.json syntax
-	s.host.SetBrokenDockerConfig()
+	// Additional fields in /etc/docker/daemon.json
+	s.host.SetBrokenDockerConfigAdditionalFields()
 	defer s.host.RemoveBrokenDockerConfig()
 	_ = s.RunInstallScriptWithError("DD_APM_INSTRUMENTATION_ENABLED=all", "DD_APM_INSTRUMENTATION_LIBRARIES=python")
 	defer s.Purge()
@@ -128,8 +128,8 @@ func (s *packageApmInjectSuite) TestDockerAdditionalFields() {
 
 func (s *packageApmInjectSuite) TestDockerBrokenJSON() {
 	s.host.PrepareDocker()
-	// Additional fields in /etc/docker/daemon.json
-	s.host.SetBrokenDockerConfigAdditionalFields()
+	// Broken /etc/docker/daemon.json syntax
+	s.host.SetBrokenDockerConfig()
 	defer s.host.RemoveBrokenDockerConfig()
 	_ = s.RunInstallScriptWithError("DD_APM_INSTRUMENTATION_ENABLED=all", "DD_APM_INSTRUMENTATION_LIBRARIES=python")
 	defer s.Purge()
