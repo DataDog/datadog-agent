@@ -261,18 +261,19 @@ The stock environments are highly customizable via provisioner options (OS,
 agent config, with/without fakeintake, etc.) — explore the `With*` options on
 each provisioner before creating a custom environment.
 
-Each fakeintake is an ECS Fargate task, so it costs one IP in the CI subnets for the whole life
-of the stack. When no assertion reads `Env().FakeIntake`, opt out with
-`ProvisionerNoFakeIntake` or the scenario's `WithoutFakeIntake()`, and use the same choice in
-every `UpdateEnv` of the suite: switching back and forth destroys and re-creates the Fargate
-task. A suite that opts out must not depend on the intake answering. Without a fakeintake the
-Agent talks to the real Datadog endpoints, which CI test VMs can't reach (`dial tcp ...:443: i/o
-timeout`), even though they can from agent-sandbox. Anything that blocks on those calls can then
-pass locally and fail in CI. For example, `datadog-agent secret refresh` rotates the API key and
-validates it synchronously: without a fakeintake it takes about 30 s in CI, so the CLI's
-`server_timeout` (30 s) expires, and the error is reported as `tls: bad record MAC`. Search the
-suite for calls that trigger outbound traffic (API key rotation, Remote Config, flares sent with
-`--send`) before you remove its fakeintake.
+Fakeintake or not:
+
+- Opt out when no assertion reads `Env().FakeIntake`, with `ProvisionerNoFakeIntake` or
+  `WithoutFakeIntake()`: each fakeintake is an ECS Fargate task holding a CI subnet IP for the life
+  of the stack.
+- Keep it when the suite waits on a call the Agent makes to its intake: without one the Agent talks
+  to the real Datadog endpoints, which CI test VMs can't reach (`dial tcp ...:443: i/o timeout`),
+  though agent-sandbox can, so that call passes locally and fails in CI.
+- Make the same choice in every `UpdateEnv`: switching destroys and re-creates the Fargate task.
+- Before opting out, search the suite for calls that trigger outbound traffic: API key rotation,
+  Remote Config, flares sent with `--send`. For example, `datadog-agent secret refresh` validates
+  the rotated key synchronously; without a fakeintake that takes about 30 s in CI, the CLI's 30 s
+  `server_timeout` expires, and the error reads `tls: bad record MAC`.
 
 When that's not enough, common advanced patterns:
 

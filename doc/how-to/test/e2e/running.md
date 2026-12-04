@@ -37,9 +37,10 @@ or for instance add it in the `go.testEnvVars` if you are using a VSCode-based I
 
 ## Test with Local Agent Packages
 
-By default a run installs the Agent from the packages of a CI pipeline for your commit, or the
-latest nightly when there is none, so code that hasn't been through CI isn't what gets tested.
-`--local-package` installs a package you built yourself instead: the framework copies it to the
+**By default, an E2E run doesn't test your local checkout.** It installs an Agent that CI built:
+the packages of a CI pipeline for your commit, or the latest nightly when there is none. To test
+local changes, build a package from your checkout and pass it with `--local-package`, which
+installs it instead: the framework copies it to the
 host and installs it with the package manager (`apt-get install ./<file>.deb`; `yum`, `dnf` or
 `zypper` for RPMs; the MSI installer on Windows). It skips the install script and package
 repositories, and it doesn't check signatures, so an unsigned local build works.
@@ -63,17 +64,9 @@ Build it on Linux (a developer environment or a workspace). With the remote cach
 minutes. Bazel builds for the machine it runs on, so an arm64 machine, such as an arm64
 workspace, produces an `arm64` package.
 
-/// admonition | Bazel package compared to the shipped package
-    type: info
-
-Release packages are still built by omnibus. The Bazel package (`//packages/agent/linux:debian`)
-installs and runs the same product, and the `bazel:package:linux-amd64` CI job builds and checks
-it, but there are known gaps: binaries aren't stripped, so it is more than twice the size of the
-omnibus package; `agent version` reports `Commit: dev`; it has no Debian/Red Hat specific
-contents yet. None of this affects functional tests, so prefer it for E2E runs. Don't use it
-to judge package size, and for packaging changes that only omnibus applies, use the
-omnibus path below or a CI pipeline.
-///
+Release packages are still built by omnibus, and the Bazel package still differs from them in a
+few ways, one of which a test can notice (`agent version` reports `Commit: dev`): see
+[Bazel package limitations](bazel-package-limitations.md).
 
 The omnibus alternative replaces the binaries in the latest nightly package with your local
 build. It only produces DEB packages, overwrites `/opt/datadog-agent` on the machine it runs on
@@ -101,12 +94,9 @@ The run log shows `Found local package to install <path>` for each host it provi
 
 ### Match the host to the package
 
-The package architecture must match the test host, and Bazel builds for the machine it runs on, so
-an arm64 machine produces an `arm64` package. For a suite that doesn't set an OS in its code, the
-EC2 host follows the architecture of the local package, with no change to the test. Pick an OS that
-has an AMI for that architecture with `-c ddinfra:osDescriptor=<flavor>:<version>`: the default
-`ubuntu:22-04` has none for arm64, so add `-c ddinfra:osDescriptor=debian:12` (or `ubuntu:24-04`)
-for an arm64 package:
+The package architecture must match the test host. A suite that doesn't set an OS in its code gets
+a host of the package's architecture. For an `arm64` package, also pick an OS that has an arm64
+AMI, since the default `ubuntu:22-04` has none:
 
 ```bash
 E2E_PIPELINE_ID="" dda inv new-e2e-tests.run \
@@ -114,20 +104,15 @@ E2E_PIPELINE_ID="" dda inv new-e2e-tests.run \
   --local-package=bin/e2e-pkg -c ddinfra:osDescriptor=debian:12
 ```
 
-The run log shows the choice for each host it provisions, `UpdateEnv` included:
+The run log shows the host chosen for each provisioning, for example
 `host OS: debian:12:arm64 (OS from ddinfra:osDescriptor, architecture from local package <file>)`.
-
-A suite that pins its OS in code keeps it, architecture included. To move its host to the
-package's architecture, pass `-c ddinfra:osArch=arm64` (or `x86_64`), which changes only the
-architecture of a Linux host, so it only works when the pinned version has an AMI for that
-architecture. Suites that set their own AMI (`WithAMI`), and Windows and macOS hosts, never change. A combination with no AMI fails before provisioning, and the error lists the
-versions available for that architecture. `test/e2e-framework/AGENTS.md` § "Choosing
-the host OS at run time" has the full rules.
+For suites that pin their OS (`-c ddinfra:osArch` moves a pinned Linux host) and the full rules, see
+`test/e2e-framework/AGENTS.md` § "Choosing the host OS at run time".
 
 ### Which tests can use a local package
 
-A local package is used by suites that let the framework install the Agent on a VM
-(`awshost.Provisioner` and the other host provisioners, with their default Agent version). That
+Suites that can use a local package include those that let the framework install the Agent on a
+VM (`awshost.Provisioner` and the other host provisioners, with their default Agent version). That
 covers most suites that test Agent behavior on a host: subcommands, configuration, checks,
 fakeintake payloads, and so on.
 

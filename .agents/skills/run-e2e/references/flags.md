@@ -1,8 +1,7 @@
 # Flags and runner variables
 
-Read this when the request needs more than a target and a test name — an image, dev mode,
-config-map overrides, retries — or when a single value from
-`~/.test_infra_config.yaml` needs overriding for one run.
+The `new-e2e-tests.run` flags grouped by purpose, and the environment variables that override one
+value of `~/.test_infra_config.yaml` for a single run.
 
 ## Test command
 

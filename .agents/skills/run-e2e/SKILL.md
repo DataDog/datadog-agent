@@ -1,12 +1,11 @@
 ---
 name: run-e2e
 description: >-
-  Run an existing new-e2e suite locally and get past the setup failures that stop it before its
-  first test, choosing where it runs and which Agent build it installs. Use it whenever asked to run
-  or try an e2e test locally, or to check a change against one before pushing: "run the flare e2e
-  test", "run the containers e2e against pipeline 12345", "test my Bazel-built deb on the status
-  suite", "my e2e run fails before any test starts". Not for Windows suites (run-windows-e2e),
-  writing tests (write-e2e), or retrying and diagnosing CI e2e jobs (follow-pr, triage-ci-failure).
+  Run a given new-e2e test or suite locally, helping the user through setup and troubleshooting
+  whatever fails before the first test. Use it when the user asks to run or try an e2e test, to
+  check a change against one before pushing, or to test a locally built Agent package: "run the
+  flare e2e test", "test my Bazel-built deb on the status suite", "my e2e run fails before any test
+  starts". Windows suites go to run-windows-e2e, and failed CI e2e jobs to triage-ci-failure.
 allowed-tools: Bash, Read, AskUserQuestion
 argument-hint: "[target, e.g. ./tests/agent-subcommands/flare] [TestName] [--host] [--pipeline-id <id> | --local-package <dir>] [--keep-stack] [--stack-name-suffix <s>]"
 ---
@@ -38,19 +37,17 @@ A target is a package path relative to `/test/new-e2e/`, like `./tests/agent-sub
 task resolves against that module, so repeating the prefix is wrong.
 
 Requests usually name a test, not a package — "run the flare e2e test" is the normal shape. Use a target
-if given, otherwise ask, offering candidates you already know. Don't pick a target from a search of
-the tree: a guessed target provisions the wrong thing, and you find out after paying for it. Once the
-user has named the suite, do read its code when step 4 needs it.
+if given. Otherwise offer candidates and ask the user to pick one: targets you already know, or the
+`TARGETS` of the `.gitlab/test/e2e/*.yml` job whose `rules: changes` paths match the change. Don't
+guess a target from the Go package tree: a wrong target provisions the wrong thing, and you find out
+after paying for it. Once the user has picked the suite, do read its code when step 4 needs it.
 
 Anchor a supplied test name (`--run '^TestFlareSuite$'`), or `TestFlare` also selects `TestFlareOpts`.
 
 ## Step 2 — Decide where it runs
 
 ```bash
-if [ -n "$WORKSPACE_NAME" ]; then echo IN_WORKSPACE
-elif grep -q '^WORKSPACE_NAME=' /etc/environment 2>/dev/null; then echo ENV_NOT_LOADED
-elif [ -f /.started ]; then echo IN_DEVENV
-else echo ON_HOST; fi
+sh .agents/skills/run-e2e/scripts/detect_route.sh
 ```
 
 | Printed | Go to | Why |
@@ -149,10 +146,11 @@ unconfigured or Windows host fails in ways the dev env does not.
 
 ### 4a — Choose the Agent build
 
-By default the run doesn't install your working tree. The task looks, among the checked-out
-branch's pipelines, for one built from your exact `HEAD` commit whose `packaging` and
-`deploy_packages` stages passed, and otherwise installs the latest nightly. That fallback is
-silent: one local commit after the push, a detached worktree or a failed packaging job each test
+**By default, an e2e run doesn't test your local checkout.** It installs an Agent that CI built:
+the packages of a pipeline for your exact `HEAD` commit, among the checked-out branch's pipelines,
+whose `packaging` and `deploy_packages` stages passed, and otherwise the latest nightly. To test
+local changes, build a package from your checkout and pass it with `--local-package`. The fallback
+is silent: one local commit after the push, a detached worktree or a failed packaging job each test
 something you didn't mean to. Choose from what the run has to exercise:
 
 | The change under test | Agent build |
@@ -240,20 +238,12 @@ read missing results as a hang. The "Monitoring a local run" section of
 - Next step:   <the single most useful action>
 ```
 
-Fill in `Agent build` the way the framework picks it, first match wins, and don't infer it from the
-pipeline lines alone: the task's pipeline lookup runs, and logs its result, even when a version or a
-local package decides what gets installed.
-
-1. `-c ddagent:version=<release>` was passed: that version.
-2. The log has `Found local package to install <path>`: that package.
-3. The log has `Using pipeline <id>` or `Auto-detected pipeline <id> for commit <sha>`: that pipeline.
-4. Otherwise: the latest nightly.
-
-Options in the suite's code change this. `agentparams.WithVersion` replaces all four.
-`WithPipeline(<id>)` replaces rules 3 and 4 with that pipeline, and `WithLatest` replaces rule 4 with
-the latest stable release, but neither overrides a local package: rule 2 still applies.
-Read the suite if it might set one. If the run failed before installing anything, write
-`not installed`.
+Fill in `Agent build` from what was installed, not from the pipeline lookup: the lookup runs, and
+logs its result, even when a version or a local package decides the build. Use `-c ddagent:version`
+if it was passed, otherwise the `Found local package to install <path>` line, otherwise a
+`Using pipeline <id>` or `Auto-detected pipeline <id>` line, otherwise the latest nightly; write
+`not installed` if the run failed first. Version options in the suite's code change this order:
+`test/e2e-framework/AGENTS.md` § "Agent configuration" has the rules.
 
 For a `SETUP FAILURE`, take the symptom to `references/troubleshooting.md` rather than reporting raw
 stderr, and report the cause and its remedy, for example:

@@ -57,22 +57,16 @@ ends with `env ...`: `<run_prefix> E2E_PIPELINE_ID= dda inv -- new-e2e-tests.run
 
 ## Match the host to the package
 
-Bazel builds for the machine it runs on: `uname -m` = `aarch64` gives an `arm64` package. Read the
-suite's provisioner calls to see whether it sets an OS (`ec2.WithOS`, `WithOSArch`, `WithAMI`):
+Follow `/doc/how-to/test/e2e/running.md` § "Match the host to the package". The call to make
+yourself: read the suite's provisioner, because a suite that sets its own OS doesn't follow the
+package and ignores `-c ddinfra:osDescriptor`.
 
-| The suite | What to pass |
-|---|---|
-| Sets no OS | Nothing for the architecture: the host follows the package. For `arm64`, add `-c ddinfra:osDescriptor=debian:12` (or `ubuntu:24-04`), since the default `ubuntu:22-04` has no arm64 AMI |
-| Pins a Linux OS of the other architecture | `-c ddinfra:osArch=arm64` (or `x86_64`), which changes only the architecture |
-| Pins an AMI (`WithAMI`), or isn't Linux | Nothing works: say the suite can't run this package, and offer a pipeline of the matching architecture |
+- Pins a Linux OS: pass `-c ddinfra:osArch=<arch>`. That only works if the pinned version has an
+  AMI for that architecture; if provisioning stops with `cannot run the host on ...`, the suite
+  can't run this package.
+- Pins an AMI (`WithAMI`), or isn't a Linux host: no flag moves it.
 
-The run log shows the choice for every provisioning, `UpdateEnv` included, for example
-`host OS: debian:12:arm64 (OS from ddinfra:osDescriptor, architecture from local package <file>)`. If no AMI exists for the
-combination, provisioning stops before creating anything, and the error lists the versions
-available. For a suite that sets no OS, pick one with `-c ddinfra:osDescriptor`. A suite that pins
-its OS ignores that flag, so its pinned version has to exist for the target architecture: if it
-doesn't, the suite can't run this package, and the fallback is a pipeline of the matching
-architecture.
+When the suite can't run the package, say so and offer a pipeline of the matching architecture.
 
 ## Confirm it was installed
 
