@@ -9,6 +9,7 @@ package testutil
 
 import (
 	"bufio"
+	"encoding/binary"
 	"net"
 	"os"
 	"strconv"
@@ -29,16 +30,16 @@ func TestStartServerTCPProbeLeavesNoSocket(t *testing.T) {
 	port := srv.(net.Listener).Addr().(*net.TCPAddr).Port
 
 	// the probe is the only connection made to srv, so only the listener may
-	// use its port once the end of the probe is processed. A TIME_WAIT end
+	// use its address once the end of the probe is processed. A TIME_WAIT end
 	// would stay for a minute
 	require.EventuallyWithT(t, func(c *assert.CollectT) {
-		assert.Empty(c, tcpSocketsOnPort(c, port))
+		assert.Empty(c, tcpSocketsOn(c, net.ParseIP("127.0.0.1"), port))
 	}, 2*time.Second, 10*time.Millisecond, "the readiness probe left a socket behind")
 }
 
-// tcpSocketsOnPort returns the /proc/net/tcp entries of the sockets, other
-// than listeners, that have port as their local or remote port.
-func tcpSocketsOnPort(t require.TestingT, port int) []string {
+// tcpSocketsOn returns the /proc/net/tcp entries of the sockets, other than
+// listeners, that have ip:port as their local or remote address.
+func tcpSocketsOn(t require.TestingT, ip net.IP, port int) []string {
 	const listenState = "0A"
 
 	f, err := os.Open("/proc/net/tcp")
@@ -56,11 +57,7 @@ func tcpSocketsOnPort(t require.TestingT, port int) []string {
 			continue
 		}
 		for _, addr := range fields[1:3] {
-			_, hexPort, ok := strings.Cut(addr, ":")
-			require.True(t, ok, "unexpected /proc/net/tcp address %q", addr)
-			p, err := strconv.ParseUint(hexPort, 16, 16)
-			require.NoError(t, err)
-			if int(p) == port {
+			if procNetTCPAddrIs(t, addr, ip, port) {
 				entries = append(entries, scanner.Text())
 				break
 			}
@@ -68,4 +65,19 @@ func tcpSocketsOnPort(t require.TestingT, port int) []string {
 	}
 	require.NoError(t, scanner.Err())
 	return entries
+}
+
+// procNetTCPAddrIs reports whether addr, an IPv4 address from /proc/net/tcp
+// (the address as a hex u32 in host byte order, a colon, and the hex port), is
+// ip:port.
+func procNetTCPAddrIs(t require.TestingT, addr string, ip net.IP, port int) bool {
+	hexIP, hexPort, ok := strings.Cut(addr, ":")
+	require.True(t, ok, "unexpected /proc/net/tcp address %q", addr)
+	p, err := strconv.ParseUint(hexPort, 16, 16)
+	require.NoError(t, err)
+	a, err := strconv.ParseUint(hexIP, 16, 32)
+	require.NoError(t, err)
+	b := make([]byte, 4)
+	binary.NativeEndian.PutUint32(b, uint32(a))
+	return int(p) == port && net.IP(b).Equal(ip)
 }

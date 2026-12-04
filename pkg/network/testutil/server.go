@@ -29,7 +29,9 @@ import (
 func StartServerTCPNs(t testing.TB, ip net.IP, port int, ns string) io.Closer {
 	h, err := netns.GetFromName(ns)
 	require.NoError(t, err)
-	defer h.Close()
+	// not deferred: on a timeout, EventuallyWithT can return while a probe
+	// attempt is still using h
+	t.Cleanup(func() { _ = h.Close() })
 
 	var closer io.Closer
 	err = netnsutil.WithNS(h, func() error {
@@ -107,17 +109,11 @@ func startServerTCP(t testing.TB, ip net.IP, port int, probeNS netns.NsHandle) i
 }
 
 // abortTCP closes conn with a RST instead of a FIN, so that neither end of the
-// connection stays in TIME_WAIT.
+// connection stays in TIME_WAIT, where a later connection with the same
+// 4-tuple could be taken for an old duplicate. StartServerTCP closes its
+// readiness probe with it.
 //
-// StartServerTCP closes its readiness probe with it. When the probe and a
-// test's client dial from the same address, for example through a DNAT rule
-// in the root namespace, the kernel can give the client the probe's source
-// port. A server end left in TIME_WAIT would then take the client's SYN for an
-// old duplicate and answer with an ACK, and the client retransmits only after
-// 1s, PingTCP's dial timeout.
-//
-// The probe has read the server's "hello" by then, so the RST can't overtake
-// data it needs.
+// PingTCP has read the server's reply by then, so the RST can't overtake it.
 func abortTCP(conn net.Conn) {
 	if tcpConn, ok := conn.(*net.TCPConn); ok {
 		_ = tcpConn.SetLinger(0)
