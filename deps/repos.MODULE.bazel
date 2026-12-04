@@ -28,16 +28,6 @@ http_file(
     )],
 )
 
-http_archive(
-    name = "zlib",
-    build_file = "//deps:zlib.BUILD.bazel",
-    sha256 = "bb329a0a2cd0274d05519d61c667c062e06990d72e125ee2dfa8de64f0119d16",
-    strip_prefix = "zlib-1.3.2",
-    urls = [
-        "https://github.com/madler/zlib/releases/download/v1.3.2/zlib-1.3.2.tar.gz",
-    ],
-)
-
 register_toolchains(
     "@rules_foreign_cc//toolchains:preinstalled_cmake_toolchain",
     "@rules_foreign_cc//toolchains:preinstalled_make_toolchain",

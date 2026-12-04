@@ -706,6 +706,9 @@ include("//deps/systemd:systemd.MODULE.bazel")
 include("//deps/windows:drivers.MODULE.bazel")
 
 # buildifier: leave-alone
+include("//deps/zlib:zlib.MODULE.bazel")
+
+# buildifier: leave-alone
 include("//deps/xz:xz.MODULE.bazel")
 
 # buildifier: leave-alone

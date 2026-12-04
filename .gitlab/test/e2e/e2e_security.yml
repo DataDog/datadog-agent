@@ -73,7 +73,7 @@
         - deps/util-linux/**/*
         - deps/xmlsec/**/*
         - deps/xz/**/*
-        - deps/zlib.BUILD.bazel
+        - deps/zlib/**/*
         - deps/zstd.BUILD.bazel
       compare_to: $COMPARE_TO_BRANCH
     when: on_success
