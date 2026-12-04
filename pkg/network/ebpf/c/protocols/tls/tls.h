@@ -173,7 +173,7 @@ static __always_inline __u32 tls_handshake_length(const tls_hello_prefix_t *pref
 // ServerKeyExchange and ServerHelloDone in one record), and the record, or a large ClientHello, can span several
 // packets. So the record is not required to fit in the packet. Instead, every byte read here must be in the packet,
 // and the hello must be consistent with the record: a hello handshake type, a message that is long enough to be a
-// hello and fits in the record, a valid hello version, and a valid session_id length.
+// hello and fits in the record, a valid hello version, and a session_id of at most 32 bytes that fits in the hello.
 static __always_inline bool is_valid_tls_hello(struct __sk_buff *skb, __u32 header_offset, __u32 data_end, const tls_record_header_t *hdr) {
     __u32 handshake_offset = header_offset + sizeof(tls_record_header_t);
     // The hello must hold its fixed fields up to the session_id length in this packet. A real first packet always does.
@@ -203,7 +203,7 @@ static __always_inline bool is_valid_tls_hello(struct __sk_buff *skb, __u32 head
     if (bpf_skb_load_bytes(skb, session_id_length_offset, &session_id_length, SESSION_ID_LENGTH) < 0) {
         return false;
     }
-    return session_id_length <= MAX_SESSION_ID_LENGTH;
+    return session_id_length <= MAX_SESSION_ID_LENGTH && handshake_length >= TLS_MIN_HELLO_LENGTH + session_id_length;
 }
 
 // is_tls checks if the packet is a TLS packet by reading and validating the TLS record header
@@ -299,7 +299,8 @@ static __always_inline tls_hello_status_t parse_supported_versions_extension(str
     }
     offset += SINGLE_BYTE_LENGTH;
     __u32 list_end = offset + list_length;
-    if (list_end > extension_end) {
+    // The list holds at least one version (RFC 8446 Section 4.2.1)
+    if (list_length < PROTOCOL_VERSION_LENGTH || list_end > extension_end) {
         return TLS_HELLO_MALFORMED;
     }
 

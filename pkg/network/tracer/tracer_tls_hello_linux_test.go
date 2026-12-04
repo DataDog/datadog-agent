@@ -159,6 +159,10 @@ func (s *TracerSuite) TestTLSHelloRecordShapes() {
 	chosenTLS13 := ddtls.VersionTags[tls.VersionTLS13]
 	tls13Versions := []uint16{tlsVersionGrease, tls.VersionTLS13, tls.VersionTLS12}
 
+	// The first extension's length, after the cipher_suites, compression_methods and extensions lengths
+	malformedExtension := clientHelloWithExtensions(4, tls13Versions)
+	binary.BigEndian.PutUint16(malformedExtension[tlsRecordHeaderLen+tlsHandshakeHeaderLen+2+32+1+32+4+2+2+2:], 0xfff0)
+
 	malformedCipherSuites := clientHelloWithExtensions(4, tls13Versions)
 	// cipher_suites_length, after the record header, handshake header, version, random, and 32-byte session_id
 	binary.BigEndian.PutUint16(malformedCipherSuites[tlsRecordHeaderLen+tlsHandshakeHeaderLen+2+32+1+32:], 0xfff0)
@@ -200,6 +204,13 @@ func (s *TracerSuite) TestTLSHelloRecordShapes() {
 			counters: []tlsTelemetryCounter{helloTruncatedCounter},
 		},
 		{
+			// supported_versions is in the first packet, before the ServerHello's other extensions.
+			name:     "TLS13-ServerHello-Split-After-Supported-Versions",
+			run:      tls13Handshake(nil, splitAfterExtension(tlsHandshakeServerHello, tlsExtSupportedVersions)),
+			validate: expectTags(tls.VersionTLS13),
+			counters: []tlsTelemetryCounter{helloLongerThanSkbCounter},
+		},
+		{
 			// Browsers shuffle their extensions and add GREASE and padding, so supported_versions can come late.
 			name:     "ClientHello-Supported-Versions-Is-32nd-Extension",
 			run:      rawClientHello(clientHelloWithExtensions(31, tls13Versions)),
@@ -207,8 +218,8 @@ func (s *TracerSuite) TestTLSHelloRecordShapes() {
 			counters: []tlsTelemetryCounter{helloParsedCounter},
 		},
 		{
-			name:     "ClientHello-Supported-Versions-Is-34th-Extension",
-			run:      rawClientHello(clientHelloWithExtensions(33, tls13Versions)),
+			name:     "ClientHello-Supported-Versions-Is-33rd-Extension",
+			run:      rawClientHello(clientHelloWithExtensions(32, tls13Versions)),
 			validate: expectTLS(nil, []string{offeredTLS12, offeredTLS13}, false),
 			counters: []tlsTelemetryCounter{helloExtLimitCounter},
 		},
@@ -233,6 +244,12 @@ func (s *TracerSuite) TestTLSHelloRecordShapes() {
 			counters: []tlsTelemetryCounter{helloParsedCounter},
 		},
 		{
+			name:     "ClientHello-Extension-Longer-Than-Extensions",
+			run:      rawClientHello(malformedExtension),
+			validate: expectTLS(nil, []string{offeredTLS12, offeredTLS13}, false),
+			counters: []tlsTelemetryCounter{helloMalformedCounter},
+		},
+		{
 			name:     "ClientHello-Cipher-Suites-Longer-Than-Hello",
 			run:      rawClientHello(malformedCipherSuites),
 			validate: expectTLS(nil, []string{offeredTLS12, offeredTLS13}, false),
@@ -243,6 +260,8 @@ func (s *TracerSuite) TestTLSHelloRecordShapes() {
 	// Data that starts like a TLS record but isn't consistent must not be classified as TLS.
 	sessionIDTooLong := make([]byte, 40)
 	sessionIDTooLong[32] = 33 // session_id length, after the random
+	sessionIDPastHello := make([]byte, 38)
+	sessionIDPastHello[32] = 32
 	for name, payload := range map[string][]byte{
 		// The record doesn't fit in the packet, and the hello version is invalid.
 		"Hello-Shaped-Invalid-Version-Longer-Than-Packet": helloShapedPayload(0x4000, 0x003ffc, 0xffff, make([]byte, 200)),
@@ -250,8 +269,12 @@ func (s *TracerSuite) TestTLSHelloRecordShapes() {
 		"Hello-Shaped-Invalid-Version": helloShapedPayload(46, 42, 0xffff, make([]byte, 40)),
 		// The hello is longer than the record that holds it.
 		"Hello-Shaped-Longer-Than-Record": helloShapedPayload(0x0040, 0x000100, tls.VersionTLS12, make([]byte, 0x40-tlsHandshakeHeaderLen-2)),
-		// The hello is too short to hold the fixed hello fields.
-		"Hello-Shaped-Too-Short": helloShapedPayload(0x4000, 0x000010, tls.VersionTLS12, make([]byte, 200)),
+		// The hello is too short to hold the fixed hello fields, and the record doesn't fit in the packet.
+		"Hello-Shaped-Too-Short-Longer-Than-Packet": helloShapedPayload(0x4000, 0x000010, tls.VersionTLS12, make([]byte, 200)),
+		// The record fits in the packet and the lengths match, but the 37-byte hello can't hold the fixed hello fields.
+		"Hello-Shaped-Too-Short": helloShapedPayload(41, 37, tls.VersionTLS12, make([]byte, 35)),
+		// The 32-byte session_id runs past the end of the 40-byte hello.
+		"Hello-Shaped-Session-ID-Past-Hello": helloShapedPayload(44, 40, tls.VersionTLS12, sessionIDPastHello),
 		// The session_id is longer than 32 bytes.
 		"Hello-Shaped-Session-ID-Too-Long": helloShapedPayload(46, 42, tls.VersionTLS12, sessionIDTooLong),
 		// Only handshake records may continue past the packet.
