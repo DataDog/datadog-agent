@@ -2583,14 +2583,16 @@ func (s *TracerSuite) TestPreexistingConnectionDirection() {
 	// Enable BPF-based system probe
 	tr := setupTracer(t, testConfig())
 
-	// Byte counts aren't checked:
+	// Byte counts are checked exactly, except:
 	//   - in eBPF-less, which misses the first packets of a connection that existed before it
-	//     started, while the connection is still in connStatAttempted;
-	//   - where the fentry tracer may undercount bytes (see fentryMayUndercountBytes).
+	//     started, while the connection is still in connStatAttempted, so they aren't checked;
+	//   - where the fentry tracer may undercount bytes (see fentryMayUndercountBytes), so only
+	//     upper bounds are checked: a skipped fexit run can only lose bytes, never add them.
 	// The direction and ports don't depend on byte counting.
-	checkBytes := !tr.config.EnableEbpfless && !fentryMayUndercountBytes(tr)
-	if !checkBytes {
-		t.Logf("not checking byte counts for the %s tracer on this kernel", ebpftest.GetBuildMode())
+	maxBytes := !tr.config.EnableEbpfless && fentryMayUndercountBytes(tr)
+	exactBytes := !tr.config.EnableEbpfless && !maxBytes
+	if maxBytes {
+		t.Logf("checking only upper bounds on byte counts for the %s tracer on this kernel", ebpftest.GetBuildMode())
 	}
 
 	// Write more data so that the tracer will notice the connection
@@ -2619,9 +2621,14 @@ func (s *TracerSuite) TestPreexistingConnectionDirection() {
 		require.True(collect, incoming != nil && outgoing != nil)
 
 		m := outgoing.Monotonic
-		if checkBytes {
+		switch {
+		case exactBytes:
 			assert.Equal(collect, clientMessageSize, int(m.SentBytes))
 			assert.InDelta(collect, serverMessageSize, int(m.RecvBytes), 1)
+		case maxBytes:
+			// The +1 allows for the FIN, as the InDelta above does.
+			assert.LessOrEqual(collect, int(m.SentBytes), clientMessageSize, "outgoing sent bytes over the client payload size")
+			assert.LessOrEqual(collect, int(m.RecvBytes), serverMessageSize+1, "outgoing received bytes over the server payload size")
 		}
 		if !tr.config.EnableEbpfless {
 			assert.Equal(collect, os.Getpid(), int(outgoing.Pid))
@@ -2631,9 +2638,13 @@ func (s *TracerSuite) TestPreexistingConnectionDirection() {
 		assert.Equal(collect, network.OUTGOING, outgoing.Direction)
 
 		m = incoming.Monotonic
-		if checkBytes {
+		switch {
+		case exactBytes:
 			assert.InDelta(collect, clientMessageSize, int(m.RecvBytes), 1)
 			assert.Equal(collect, serverMessageSize, int(m.SentBytes))
+		case maxBytes:
+			assert.LessOrEqual(collect, int(m.RecvBytes), clientMessageSize+1, "incoming received bytes over the client payload size")
+			assert.LessOrEqual(collect, int(m.SentBytes), serverMessageSize, "incoming sent bytes over the server payload size")
 		}
 		if !tr.config.EnableEbpfless {
 			assert.Equal(collect, os.Getpid(), int(incoming.Pid))
@@ -2646,9 +2657,10 @@ func (s *TracerSuite) TestPreexistingConnectionDirection() {
 }
 
 // fentryMayUndercountBytes reports whether the fentry tracer can report short byte counts for any
-// connection: on 7.0+ kernels (always preemptible on x86-64 and arm64), the kernel skips a
-// fentry/fexit program when an earlier run of it on the same CPU was preempted, and the bytes
-// of the skipped call are lost.
+// connection: on 7.0+ kernels, the kernel skips a fentry/fexit program when an earlier run of it
+// on the same CPU was preempted, and the bytes of the skipped call are lost. From 7.0, full and
+// lazy are the only preemption models on x86-64 and arm64: PREEMPT_NONE and PREEMPT_VOLUNTARY
+// can't be selected where the architecture supports lazy preemption.
 func fentryMayUndercountBytes(tr *Tracer) bool {
 	if tr.ebpfTracer.Type() != connection.TracerTypeFentry {
 		return false
