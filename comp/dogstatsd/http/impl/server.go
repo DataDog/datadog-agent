@@ -16,6 +16,7 @@ import (
 	hostname "github.com/DataDog/datadog-agent/comp/core/hostname/hostnameinterface/def"
 	log "github.com/DataDog/datadog-agent/comp/core/log/def"
 	tagger "github.com/DataDog/datadog-agent/comp/core/tagger/def"
+	"github.com/DataDog/datadog-agent/comp/dogstatsd/http/impl/internal/intake"
 	filterlist "github.com/DataDog/datadog-agent/comp/filterlist/def"
 	"github.com/DataDog/datadog-agent/pkg/metrics"
 )
@@ -68,6 +69,7 @@ func (s *server) start(ctx context.Context) error {
 	mux := &http.ServeMux{}
 	mux.Handle("POST /series", &seriesHandler{newBase("series")})
 	mux.Handle("POST /sketches", &sketchesHandler{newBase("sketches")})
+	mux.Handle(intake.URLPattern, &aggregateHandler{newBase("aggregate")})
 
 	var p http.Protocols
 	p.SetHTTP1(true)
