@@ -54,15 +54,10 @@ template, preview scripts, CI wrapper, or job configuration. This includes the
 synthetic cases in `report_preview_cases.py`. It renders all synthetic reports with
 both the base and head templates, using the real SMP CLI.
 
-CI publishes one GitHub Check per synthetic case. Open the **SMP report preview**
-PR comment and select **View rendered cases on GitHub**. Each check shows the full
-after and before reports as rendered Markdown. You can read every case in GitHub.
-
-The comment also links to an HTML gallery with reports beside their base versions
-and Markdown diffs. These artifacts remain available for two weeks.
-
-Publishing checks needs the `self.gitlab.smp-report-preview` Octo STS policy with
-`checks: write`. The policy must reach the default branch before CI can use it.
+CI updates one **SMP report preview** comment with the report and change counts.
+Select **Download report preview (.html)**, then open the downloaded `index.html`
+in your browser. This single file includes every before/after report and Markdown
+diff. It needs no other files or applications. The download remains available for two weeks.
 
 To add an outcome, add a case to `report_preview_cases.py`.
 To preview a template change locally, install SMP and `uv`, then run:
