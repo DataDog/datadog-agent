@@ -189,11 +189,16 @@ __maybe_unused static __always_inline void protocol_classifier_entrypoint(struct
     } else if (tls_upgrade_budget > 0 && !is_tls_record) {
         // The application layer is known and only TLS is still looked for. Spend one packet of the budget, and stop
         // looking once it runs out. The entry is looked up again because older verifiers lose track of a map-value
-        // pointer held across helper calls.
+        // pointer held across helper calls. The update isn't atomic (there is no atomic for a byte), so it works from
+        // the live values: a lost decrement only costs a packet, and a TLS layer another CPU set in the meantime keeps
+        // the entry open for the rest of the handshake.
         protocol_stack_wrapper_t *wrapper = bpf_map_lookup_elem(&connection_protocol, &normalized_tup);
         if (wrapper) {
-            wrapper->tls_upgrade_budget = tls_upgrade_budget - 1;
-            if (tls_upgrade_budget == 1) {
+            const __u8 budget = wrapper->tls_upgrade_budget;
+            if (budget > 0) {
+                wrapper->tls_upgrade_budget = budget - 1;
+            }
+            if (budget <= 1 && !wrapper->stack.layer_encryption) {
                 mark_as_fully_classified(&wrapper->stack);
             }
         }

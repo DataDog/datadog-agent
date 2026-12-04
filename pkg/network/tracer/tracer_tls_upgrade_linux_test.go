@@ -323,6 +323,8 @@ func dialThroughConnectProxy(t *testing.T, proxy, target string) net.Conn {
 	// The proxy sends nothing after its reply until the client does, so the reader buffers no tunnel bytes.
 	resp, err := http.ReadResponse(bufio.NewReader(conn), &http.Request{Method: http.MethodConnect})
 	require.NoError(t, err)
+	// A 2xx reply to CONNECT has no body, so closing it doesn't touch the tunnel.
+	_ = resp.Body.Close()
 	require.Equal(t, http.StatusOK, resp.StatusCode)
 	return conn
 }
