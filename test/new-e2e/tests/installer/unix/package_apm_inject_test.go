@@ -62,8 +62,8 @@ func (s *packageApmInjectSuite) SetupTest() {
 
 func (s *packageApmInjectSuite) TestInstall() {
 	s.host.PrepareDocker()
-	s.RunInstallScript("DD_APM_INSTRUMENTATION_ENABLED=all", "DD_APM_INSTRUMENTATION_LIBRARIES=python")
 	defer s.Purge()
+	s.RunInstallScript("DD_APM_INSTRUMENTATION_ENABLED=all", "DD_APM_INSTRUMENTATION_LIBRARIES=python")
 	s.host.WaitForUnitActive(s.T(), "datadog-agent.service", "datadog-agent-trace.service")
 
 	s.host.StartExamplePythonApp(s.injectionPython())
@@ -457,11 +457,11 @@ func (s *packageApmInjectSuite) TestInstrumentDockerInactive() {
 }
 
 func (s *packageApmInjectSuite) TestDefaultPackageVersion() {
+	defer s.Purge()
 	s.RunInstallScript(
 		"DD_APM_INSTRUMENTATION_ENABLED=host",
 		"DD_APM_INSTRUMENTATION_LIBRARIES=python",
 	)
-	defer s.Purge()
 	// PackagesConfig leaves python at "latest", so the installer resolves its own default major
 	// (apmPackageDefaultVersions in pkg/fleet/installer/default_packages.go).
 	s.host.AssertPackagePrefix("datadog-apm-library-python", "4.")

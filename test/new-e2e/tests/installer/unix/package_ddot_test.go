@@ -211,8 +211,8 @@ func (s *packageDDOTSuite) TestInstallDDOTWithoutDatadogYAML() {
 
 func (s *packageDDOTSuite) TestInstallDDOTSubcommand() {
 	// Install the base agent without DDOT.
-	s.RunInstallScript()
 	defer s.Purge()
+	s.RunInstallScript()
 	s.host.AssertPackageInstalledByInstaller("datadog-agent")
 	if s.host.ProcmgrEnabled() {
 		s.host.WaitForUnitActive(s.T(), agentUnit, traceUnit, procmgrUnit)

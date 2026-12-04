@@ -214,12 +214,12 @@ func (s *testExtensionsSuite) TestExtensionRestoredOnMSIRollback() {
 	// both start with RegistryOverride = "". This ensures StartExperiment successfully
 	// downloads the pipeline package from the catalog URL (installtesting.datad0g.com).
 	s.setAgentConfig("")
-	s.installPreviousAgentVersion()
 	defer func() {
 		if err := s.Installer().Uninstall(WithMSILogFile("teardown-uninstall-msi-rollback.log")); err != nil {
 			s.T().Logf("teardown: uninstall agent: %v", err)
 		}
 	}()
+	s.installPreviousAgentVersion()
 	s.installExtension(s.StableAgentVersion().OCIPackage(), "ddot")
 	s.verifyDDOTRunningSCM(s.StableAgentVersion().Version())
 

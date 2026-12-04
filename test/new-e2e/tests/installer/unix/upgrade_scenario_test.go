@@ -125,8 +125,8 @@ func (s *upgradeScenarioSuite) TestUpgradeSuccessful() {
 }
 
 func (s *upgradeScenarioSuite) TestUpgradeSuccessfulFromDebRPM() {
-	s.RunInstallScript()
 	defer s.Purge()
+	s.RunInstallScript()
 	s.host.AssertPackageInstalledByPackageManager("datadog-agent")
 	currentVersion := s.getInstallerStatus().Packages.States["datadog-agent"].Stable
 	// Assert stable symlink exists properly
@@ -220,8 +220,8 @@ func (s *upgradeScenarioSuite) TestFipsUpgradeFromDebRPM() {
 }
 
 func (s *upgradeScenarioSuite) TestBackendFailure() {
-	s.RunInstallScript("DD_REMOTE_UPDATES=true")
 	defer s.Purge()
+	s.RunInstallScript("DD_REMOTE_UPDATES=true")
 	s.host.AssertPackageInstalledByInstaller("datadog-agent")
 	s.host.WaitForUnitActive(s.T(),
 		"datadog-agent.service",
@@ -243,8 +243,8 @@ func (s *upgradeScenarioSuite) TestBackendFailure() {
 }
 
 func (s *upgradeScenarioSuite) TestExperimentFailure() {
-	s.RunInstallScript("DD_REMOTE_UPDATES=true")
 	defer s.Purge()
+	s.RunInstallScript("DD_REMOTE_UPDATES=true")
 	s.host.AssertPackageInstalledByInstaller("datadog-agent")
 	s.host.WaitForUnitActive(s.T(),
 		"datadog-agent.service",
@@ -298,8 +298,8 @@ func (s *upgradeScenarioSuite) TestExperimentCurrentVersion() {
 }
 
 func (s *upgradeScenarioSuite) TestStopWithoutExperiment() {
-	s.RunInstallScript("DD_REMOTE_UPDATES=true")
 	defer s.Purge()
+	s.RunInstallScript("DD_REMOTE_UPDATES=true")
 	s.host.AssertPackageInstalledByInstaller("datadog-agent")
 	s.host.WaitForUnitActive(s.T(),
 		"datadog-agent.service",
