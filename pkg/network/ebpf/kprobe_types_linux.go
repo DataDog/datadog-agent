@@ -77,6 +77,7 @@ type Telemetry struct {
 	Tls_hello_parsed                 uint64
 	Tls_hello_multi_message          uint64
 	Tls_hello_record_longer_than_skb uint64
+	Tls_hello_truncated              uint64
 	Tls_hello_extension_limit        uint64
 	Tls_hello_malformed              uint64
 }

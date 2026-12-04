@@ -218,14 +218,13 @@ __maybe_unused static __always_inline void protocol_classifier_entrypoint(struct
             // The packet is a TLS handshake, so trigger tail calls to extract metadata from the payload
             __u32 offset = classification_ctx->skb_info.data_off + sizeof(tls_record_header_t);
             __u32 data_end = classification_ctx->skb_info.data_end;
+            // is_tls accepts a handshake record only if it starts with a ClientHello or a ServerHello
             if (is_tls_handshake_client_hello(skb, offset, data_end)) {
                 bpf_tail_call_compat(skb, &classification_progs, CLASSIFICATION_TLS_CLIENT_PROG);
-                return;
-            }
-            if (is_tls_handshake_server_hello(skb, offset, data_end)) {
+            } else {
                 bpf_tail_call_compat(skb, &classification_progs, CLASSIFICATION_TLS_SERVER_PROG);
-                return;
             }
+            return;
         }
         return;
     }

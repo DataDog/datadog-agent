@@ -142,6 +142,7 @@ typedef struct {
     __u64 tls_hello_parsed;
     __u64 tls_hello_multi_message;
     __u64 tls_hello_record_longer_than_skb;
+    __u64 tls_hello_truncated;
     __u64 tls_hello_extension_limit;
     __u64 tls_hello_malformed;
 } telemetry_t;

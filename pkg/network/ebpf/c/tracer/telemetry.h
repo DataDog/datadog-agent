@@ -29,6 +29,7 @@ enum telemetry_counter {
     tls_hello_parsed,
     tls_hello_multi_message,
     tls_hello_record_longer_than_skb,
+    tls_hello_truncated,
     tls_hello_extension_limit,
     tls_hello_malformed,
 };
@@ -83,6 +84,9 @@ static __always_inline void __increment_telemetry_count(enum telemetry_counter c
         break;
     case tls_hello_record_longer_than_skb:
         __sync_fetch_and_add(&val->tls_hello_record_longer_than_skb, times);
+        break;
+    case tls_hello_truncated:
+        __sync_fetch_and_add(&val->tls_hello_truncated, times);
         break;
     case tls_hello_extension_limit:
         __sync_fetch_and_add(&val->tls_hello_extension_limit, times);
