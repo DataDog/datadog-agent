@@ -22,9 +22,9 @@ from pathlib import Path
 
 from cmarkgfm import github_flavored_markdown_to_html
 from cmarkgfm.cmark import Options
-from report_preview_cases import cases
+from smp_report_preview_cases import cases
 
-ROOT = Path(__file__).resolve().parents[2]
+ROOT = Path(__file__).resolve().parents[3]
 SOURCES = ("test/regression/smp_ci.py", "test/regression/report_template.md.j2")
 
 
@@ -39,13 +39,13 @@ class Structure(HTMLParser):
         self.tables = 0
         self.errors = []
 
-    def handle_starttag(self, tag, attrs):
+    def handle_starttag(self, tag, attrs):  # noqa: V105 - HTMLParser callback
         if tag == "details":
             self.details += 1
         elif tag == "table":
             self.tables += 1
 
-    def handle_endtag(self, tag):
+    def handle_endtag(self, tag):  # noqa: V105 - HTMLParser callback
         if tag == "details":
             self.details -= 1
             if self.details < 0:
