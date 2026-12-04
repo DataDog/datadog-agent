@@ -32,7 +32,7 @@ func TestEverySubscriptionCategoryUsesSameWireEncoder(t *testing.T) {
 				SampleInterval:  10 * time.Second,
 				Encoding:        config.Encoding(encoding),
 			}}
-			request, err := c.buildSubscribeRequest()
+			request, err := c.buildSubscribeRequestForSpecs(buildSubscriptionSpecs(c.cfg))
 			require.NoError(t, err)
 			list := request.GetSubscribe()
 			require.Nil(t, list.Prefix, "origin belongs to individual paths, never both places")
