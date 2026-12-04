@@ -364,7 +364,7 @@ mod tests {
     #[test]
     fn a_stalled_optional_environment_file_fails_the_spawn() {
         let path = std::path::Path::new("/unused/stalled-env");
-        crate::stop::testing::stall(path);
+        let _stalled = crate::stop::testing::stall(path);
         let config = ProcessConfig {
             environment_file: Some(format!("-{}", path.display())),
             ..Default::default()

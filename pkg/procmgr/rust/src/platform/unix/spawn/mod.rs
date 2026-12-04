@@ -163,7 +163,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let stdout = dir.path().join("out.log");
         let stderr = dir.path().join("stalled-err.log");
-        crate::stop::testing::stall(&stderr);
+        let _stalled = crate::stop::testing::stall(&stderr);
         let config = ProcessConfig {
             command: "/bin/true".to_string(),
             stdout: stdout.display().to_string(),

@@ -562,6 +562,14 @@ mod tests {
     use crate::test_helpers;
     use std::fs;
 
+    /// A regular config file whose read blocks, stalled through the `stop` test seam.
+    fn stalled_config(dir: &Path, name: &str) -> crate::stop::testing::StallGuard {
+        let path = dir.join(name);
+        fs::write(&path, "command: /usr/bin/true\n").unwrap();
+        crate::stop::testing::stall(&path)
+    }
+
+    /// A FIFO entry is invalid without being opened.
     #[cfg(unix)]
     #[test]
     fn a_fifo_entry_is_invalid_without_waiting_for_a_writer() {
@@ -663,9 +671,7 @@ mod tests {
     #[test]
     fn a_stalled_config_file_is_invalid() {
         let dir = tempfile::tempdir().unwrap();
-        let blocked = dir.path().join("blocked.yaml");
-        fs::write(&blocked, "command: /usr/bin/true\n").unwrap();
-        crate::stop::testing::stall(&blocked);
+        let _stalled = stalled_config(dir.path(), "blocked.yaml");
         fs::write(dir.path().join("good.yaml"), "command: /usr/bin/true\n").unwrap();
 
         let catalog = YamlConfigLoader {
@@ -690,7 +696,7 @@ mod tests {
     fn a_stalled_config_directory_loads_an_empty_catalog() {
         let dir = tempfile::tempdir().unwrap();
         fs::write(dir.path().join("good.yaml"), "command: /usr/bin/true\n").unwrap();
-        crate::stop::testing::stall(dir.path());
+        let _stalled = crate::stop::testing::stall(dir.path());
 
         let catalog = YamlConfigLoader {
             dir: dir.path().to_path_buf(),
@@ -707,7 +713,7 @@ mod tests {
     fn a_stalled_config_directory_fails_a_reload() {
         let dir = tempfile::tempdir().unwrap();
         fs::write(dir.path().join("good.yaml"), "command: /usr/bin/true\n").unwrap();
-        crate::stop::testing::stall(dir.path());
+        let _stalled = crate::stop::testing::stall(dir.path());
 
         let loader = YamlConfigLoader {
             dir: dir.path().to_path_buf(),
