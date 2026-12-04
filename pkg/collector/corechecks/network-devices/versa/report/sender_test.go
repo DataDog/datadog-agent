@@ -24,6 +24,25 @@ import (
 )
 
 // mockTimeNow mocks time.Now
+// syntheticNow is a clock shortly after the synthetic buckets these tests use, which start
+// at 2024-01-01T00:00:00Z, so their buckets are inside the dedupe horizon.
+var syntheticNow = time.Date(2024, 1, 1, 4, 0, 0, 0, time.UTC)
+
+// pinDedupeClock sets the shared sender's clock, which bounds the dedupe horizon, for the
+// rest of the test.
+func pinDedupeClock(t *testing.T, now time.Time) {
+	previous := ndmsender.TimeNow
+	ndmsender.TimeNow = func() time.Time { return now }
+	t.Cleanup(func() { ndmsender.TimeNow = previous })
+}
+
+// setTimeNow sets the versa report clock for the rest of the test.
+func setTimeNow(t *testing.T, now func() time.Time) {
+	previous := TimeNow
+	TimeNow = now
+	t.Cleanup(func() { TimeNow = previous })
+}
+
 var mockTimeNow = func() time.Time {
 	layout := "2006-01-02 15:04:05"
 	str := "2000-01-01 00:00:00"
@@ -1908,6 +1927,7 @@ func TestSendSLAMetricsTableData(t *testing.T) {
 }
 
 func TestSendSLAMetricsTimeseries(t *testing.T) {
+	pinDedupeClock(t, syntheticNow)
 	TimeNow = mockTimeNow
 	mockSender := mocksender.NewMockSender(t, "testID")
 	mockSender.On("GaugeWithTimestamp", mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything).Return()
@@ -2086,6 +2106,7 @@ func slaBuckets(drillKey string, firstMillis int64, count int) []client.SLAMetri
 // TestSendSLAMetricsDedupeAcrossOverlappingWindows models successive runs whose lookback
 // windows overlap: each run re-reports most buckets, and only the new ones go out.
 func TestSendSLAMetricsDedupeAcrossOverlappingWindows(t *testing.T) {
+	pinDedupeClock(t, syntheticNow)
 	TimeNow = mockTimeNow
 	mockSender := mocksender.NewMockSender(t, "testID")
 	mockSender.On("GaugeWithTimestamp", mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything).Return()
@@ -2112,6 +2133,7 @@ func TestSendSLAMetricsDedupeAcrossOverlappingWindows(t *testing.T) {
 // TestSendSLAMetricsDedupeIsTenantKeyed checks that the same drill key under two tenants
 // is tracked separately, so the second tenant is not mistaken for a resend.
 func TestSendSLAMetricsDedupeIsTenantKeyed(t *testing.T) {
+	pinDedupeClock(t, syntheticNow)
 	TimeNow = mockTimeNow
 	mockSender := mocksender.NewMockSender(t, "testID")
 	mockSender.On("GaugeWithTimestamp", mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything).Return()
@@ -2190,6 +2212,7 @@ func pathQoSTimeseriesBody(t *testing.T) []byte {
 // TestPathQoSTimeseriesPercentDropEndToEnd runs a timeseries pathcos response through the
 // client and sender and checks qos.percent_drop is computed rather than Versa's zero.
 func TestPathQoSTimeseriesPercentDropEndToEnd(t *testing.T) {
+	pinDedupeClock(t, syntheticNow)
 	mockAPI := client.SetupMockAPIServer()
 	defer mockAPI.Close()
 	body := pathQoSTimeseriesBody(t)
@@ -2229,6 +2252,7 @@ func TestPathQoSTimeseriesPercentDropEndToEnd(t *testing.T) {
 // The bandwidth senders submit timeseries entries at their bucket time and skip buckets an
 // earlier run already sent, keyed by tenant, as the SLA and QoS senders do.
 func TestSendBandwidthMetricsBucketsAndDedupe(t *testing.T) {
+	pinDedupeClock(t, syntheticNow)
 	TimeNow = mockTimeNow
 	const start = int64(1704067200000)
 	link := func(first, count int) []client.LinkUsageMetrics {
@@ -2265,6 +2289,7 @@ func TestSendBandwidthMetricsBucketsAndDedupe(t *testing.T) {
 }
 
 func TestSendLinkStatusMetricsBucketsAndDedupe(t *testing.T) {
+	pinDedupeClock(t, syntheticNow)
 	TimeNow = mockTimeNow
 	const start = int64(1704067200000)
 	status := []client.LinkStatusMetrics{
@@ -2282,6 +2307,7 @@ func TestSendLinkStatusMetricsBucketsAndDedupe(t *testing.T) {
 }
 
 func TestSendTunnelMetricsBucketsAndDedupe(t *testing.T) {
+	pinDedupeClock(t, syntheticNow)
 	TimeNow = mockTimeNow
 	const start = int64(1704067200000)
 	tunnels := []client.TunnelMetrics{
@@ -2300,6 +2326,7 @@ func TestSendTunnelMetricsBucketsAndDedupe(t *testing.T) {
 }
 
 func TestSendSiteMetricsBucketsAndDedupe(t *testing.T) {
+	pinDedupeClock(t, syntheticNow)
 	TimeNow = mockTimeNow
 	const start = int64(1704067200000)
 	sites := []client.SiteMetrics{
@@ -2335,6 +2362,7 @@ func TestSendTimeseriesFallbacks(t *testing.T) {
 // against, epoch seconds. A millisecond watermark is always newer than its six hour
 // cutoff, so no key would ever expire and every entity ever seen would stay in the map.
 func TestBucketWatermarksAreStoredInSeconds(t *testing.T) {
+	pinDedupeClock(t, syntheticNow)
 	TimeNow = mockTimeNow
 	mockSender := mocksender.NewMockSender(t, "testID")
 	mockSender.On("GaugeWithTimestamp", mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything).Return()
@@ -2365,8 +2393,11 @@ func TestDedupeWatermarksExpire(t *testing.T) {
 	previousVersaNow := TimeNow
 	TimeNow = func() time.Time { return now }
 	t.Cleanup(func() { TimeNow = previousVersaNow })
+	// clock is the shared sender's clock, which bounds the dedupe horizon and expires
+	// watermarks; the timeseries case advances it between sending and committing.
+	clock := now
 	previousNow := ndmsender.TimeNow
-	ndmsender.TimeNow = func() time.Time { return now }
+	ndmsender.TimeNow = func() time.Time { return clock }
 	t.Cleanup(func() { ndmsender.TimeNow = previousNow })
 
 	old := now.Add(-7 * time.Hour)
@@ -2378,6 +2409,10 @@ func TestDedupeWatermarksExpire(t *testing.T) {
 	s := NewSender(mockSender, "default")
 
 	t.Run("timeseries buckets", func(t *testing.T) {
+		// Buckets older than the horizon are never sent, so this one is sent 5 hours old
+		// and has aged past the expiration by the time of the Commit.
+		old := now.Add(-5 * time.Hour)
+		recent := now.Add(-time.Hour)
 		s.SendLinkUsageMetrics("tenant-1", []client.LinkUsageMetrics{
 			{DrillKey: "site-001,circuit-a", Site: "site-001", AccessCircuit: "circuit-a", Timestamp: old.UnixMilli()},
 			{DrillKey: "site-002,circuit-a", Site: "site-002", AccessCircuit: "circuit-a", Timestamp: recent.UnixMilli()},
@@ -2388,7 +2423,9 @@ func TestDedupeWatermarksExpire(t *testing.T) {
 		require.False(t, s.ShouldSendEntry(oldKey, float64(old.Unix())))
 		require.False(t, s.ShouldSendEntry(recentKey, float64(recent.Unix())))
 
+		clock = now.Add(2 * time.Hour)
 		s.Commit()
+		clock = now
 		require.True(t, s.ShouldSendEntry(oldKey, float64(old.Unix())), "the old watermark expired")
 		require.False(t, s.ShouldSendEntry(recentKey, float64(recent.Unix())), "the recent watermark is kept")
 	})
@@ -2407,4 +2444,35 @@ func TestDedupeWatermarksExpire(t *testing.T) {
 		require.True(t, s.ShouldSendEntry(oldKey, float64(old.Unix())), "the old watermark expired")
 		require.False(t, s.ShouldSendEntry(recentKey, float64(recent.Unix())), "the recent watermark is kept")
 	})
+}
+
+// A bucket older than the dedupe horizon is never submitted, so a stalled entity inside a
+// longer lookback window, such as DIA's day, is not re-sent once its watermark expires.
+// A recent bucket is sent once across two polls.
+func TestBucketsOlderThanTheDedupeHorizonAreNotSent(t *testing.T) {
+	now := time.Date(2024, 1, 1, 12, 0, 0, 0, time.UTC)
+	previousVersaNow := TimeNow
+	TimeNow = func() time.Time { return now }
+	t.Cleanup(func() { TimeNow = previousVersaNow })
+	previousNow := ndmsender.TimeNow
+	ndmsender.TimeNow = func() time.Time { return now }
+	t.Cleanup(func() { ndmsender.TimeNow = previousNow })
+
+	mockSender := mocksender.NewMockSender(t, "testID")
+	mockSender.On("GaugeWithTimestamp", mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything).Return(nil)
+	mockSender.On("Commit").Return()
+	s := NewSender(mockSender, "default")
+
+	stalled := []client.DIAMetrics{{DrillKey: "site-001,circuit-a", Site: "site-001", AccessCircuit: "circuit-a", IP: "10.0.0.1", VolumeTx: 1, Timestamp: now.Add(-7 * time.Hour).UnixMilli()}}
+	recent := []client.DIAMetrics{{DrillKey: "site-002,circuit-a", Site: "site-002", AccessCircuit: "circuit-a", IP: "10.0.0.2", VolumeTx: 2, Timestamp: now.Add(-time.Hour).UnixMilli()}}
+	for poll := 0; poll < 2; poll++ {
+		s.SendDIAMetrics("tenant-1", append(append([]client.DIAMetrics{}, stalled...), recent...), nil)
+		s.Commit()
+	}
+	for _, call := range mockSender.Calls {
+		if call.Method == "GaugeWithTimestamp" {
+			require.Equal(t, float64(now.Add(-time.Hour).Unix()), call.Arguments.Get(4), "only the recent bucket is sent")
+		}
+	}
+	mockSender.AssertNumberOfCalls(t, "GaugeWithTimestamp", 4)
 }
