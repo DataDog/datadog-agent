@@ -37,46 +37,6 @@ _TOOLCHAINS = [
 
 _ARCHS = ["amd64", "arm64"]
 
-# Linux-only POSIX /bin/sh action (no bashisms): cmd/go requires absolute
-# GOROOT, GOCACHE, GOMODCACHE, and -o paths resolved from $PWD at execution
-# time, and external-module programs unpack gomodcache.tar into a per-action
-# scratch directory.
-_BUILD_SCRIPT = """
-set -eu
-WORK="$(mktemp -d)"
-trap 'rm -rf "$WORK"' EXIT
-ABS_GOROOT="$PWD/$1"
-ABS_OUT="$PWD/$2"
-PROGS_DIR="$3"
-PROG="$4"
-GOARCH="$5"
-MODCACHE_TAR="${6:-}"
-mkdir -p "$WORK/gocache" "$WORK/gomodcache" "$WORK/gopath" "$WORK/home"
-if [ -n "$MODCACHE_TAR" ]; then
-    tar -xzf "$PWD/$MODCACHE_TAR" -C "$WORK/gomodcache"
-fi
-export GOROOT="$ABS_GOROOT"
-export GOCACHE="$WORK/gocache"
-export GOMODCACHE="$WORK/gomodcache"
-export GOPATH="$WORK/gopath"
-export HOME="$WORK/home"
-export CGO_ENABLED=0
-export GOOS=linux
-export GOARCH="$GOARCH"
-export GOTOOLCHAIN=local
-export GOWORK=off
-export GOPROXY=off
-"$ABS_GOROOT/bin/go" build \\
-    -C "$PROGS_DIR" \\
-    -o "$ABS_OUT" \\
-    -trimpath \\
-    -buildvcs=false \\
-    -mod=readonly \\
-    -tags test,bpf \\
-    "-ldflags=-extldflags '-static'" \\
-    "./$PROG"
-"""
-
 def _dyninst_testprog_binary_impl(ctx):
     out = ctx.actions.declare_file(
         "binaries/arch={},toolchain={}/{}".format(
@@ -87,19 +47,18 @@ def _dyninst_testprog_binary_impl(ctx):
     )
 
     go_bin = ctx.executable.go_bin
-    goroot_rel = go_bin.dirname.rsplit("/", 1)[0]
     progs_dir = ctx.file.go_mod.dirname
 
     direct_inputs = [ctx.file.go_mod, ctx.file.go_sum]
     args = ctx.actions.args()
-    args.add(goroot_rel)
-    args.add(out)
-    args.add(progs_dir)
-    args.add(ctx.attr.prog)
-    args.add(ctx.attr.goarch)
+    args.add("-go-bin", go_bin)
+    args.add("-out", out)
+    args.add("-progs-dir", progs_dir)
+    args.add("-prog", ctx.attr.prog)
+    args.add("-goarch", ctx.attr.goarch)
     if ctx.file.gomodcache_tar != None:
         direct_inputs.append(ctx.file.gomodcache_tar)
-        args.add(ctx.file.gomodcache_tar)
+        args.add("-gomodcache-tar", ctx.file.gomodcache_tar)
 
     inputs = depset(
         direct = direct_inputs,
@@ -110,12 +69,13 @@ def _dyninst_testprog_binary_impl(ctx):
         transitive = [ctx.attr.go_sdk_files[DefaultInfo].files],
     )
 
-    ctx.actions.run_shell(
+    ctx.actions.run(
+        executable = ctx.executable._builder,
         outputs = [out],
         inputs = inputs,
         tools = tools,
         arguments = [args],
-        command = _BUILD_SCRIPT,
+        env = {"PATH": ""},
         mnemonic = "DyninstTestprogBuild",
         progress_message = "Building dyninst testprog {} ({}, {})".format(
             ctx.attr.prog,
@@ -163,6 +123,11 @@ dyninst_testprog_binary = rule(
         ),
         "toolchain_version": attr.string(
             mandatory = True,
+        ),
+        "_builder": attr.label(
+            cfg = "exec",
+            default = "//deps/dyninst_go_sdks/build_testprog",
+            executable = True,
         ),
     },
 )
