@@ -153,6 +153,26 @@ func TestStoreReportAndResolveReachIntake(t *testing.T) {
 	})
 }
 
+// TestUnknownSeverityReachesIntakeAsUnspecified checks that an issue reported with a severity outside IssueSeverity,
+// which proto3 accepts, reaches the intake with ISSUE_SEVERITY_UNSPECIFIED: the store normalizes it, and egress sends
+// the normalized issue rather than the reported value, or nothing.
+func TestUnknownSeverityReachesIntakeAsUnspecified(t *testing.T) {
+	initProcessGlobals()
+	synctest.Test(t, func(t *testing.T) {
+		fiClient, opts := storeTestEnv(t, t.TempDir())
+		store := fxutil.Test[storedef.Component](t, opts)
+
+		issue := storeTestIssue("store-test:unknown-severity")
+		issue.Severity = healthplatformpayload.IssueSeverity(999)
+		require.NoError(t, store.ReportIssue(issue))
+		waitForReports()
+
+		versions := receivedIssues(t, fiClient, "store-test:unknown-severity")
+		require.NotEmpty(t, versions, "the issue never reached the intake")
+		assert.Equal(t, healthplatformpayload.IssueSeverity_ISSUE_SEVERITY_UNSPECIFIED, versions[len(versions)-1].GetSeverity())
+	})
+}
+
 // TestReportAndResolveBeforeApplyReachIntake checks that a new issue reported and resolved before the worker applies
 // either still reaches the intake as resolved: the store keeps both steps rather than only the resolution, which
 // would be a no-op on an issue it never stored.

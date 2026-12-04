@@ -71,10 +71,11 @@ their own, 10000, so new issues can't crowd them out. Before the store restored 
 can't tell a saved issue from an unknown one: a repeated resolution then adds nothing, and distinct
 ones count against that bound. Once it started, a repeated resolution still applies: it sends the
 resolution again in case the first one's notification was lost. A change counts against its
-bound until the worker applied it. A report over those bounds, or any change made while the
+bound until the worker applied it. A change over those bounds, or any change made while the
 store is stopping, is dropped and counted in the `health_platform.operations_dropped` telemetry
-counter, the store logs a warning, and `ReportIssue` (and, while stopping, `ResolveIssue`) returns
-`ErrQueueFull`. Nothing retries a dropped change: remote reporters get `RESOURCE_EXHAUSTED` from the
+counter, the store logs a warning, and `ReportIssue` or `ResolveIssue` returns `ErrQueueFull`:
+`ResolveIssue` only while stopping, or for a resolution that may change nothing once its bound is
+full, in which case a resolution of the issue already pending still applies. Nothing retries a dropped change: remote reporters get `RESOURCE_EXHAUSTED` from the
 `ReportHealthIssue` and `ResolveHealthIssue` RPCs, and the Python `report_issue` and `resolve_issue`
 bindings return normally. Lifecycle state is saved at
 most every 10 seconds, only when it changed, and once more on shutdown.
