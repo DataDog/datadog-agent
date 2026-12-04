@@ -68,7 +68,8 @@ new-e2e-fleet-config-macos:
     - !reference [.except_light_pipeline]
     # NOT_NIGHTLY lets the macOS pool feature flag skip these runs (see script).
     - changes:
-        paths: !reference [.fleet_config_macos_test_paths]
+        paths:
+          - test/new-e2e/tests/fleet/config_macos_test.go
         compare_to: $COMPARE_TO_BRANCH
       variables:
         NOT_NIGHTLY: "true"
