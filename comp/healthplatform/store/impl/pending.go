@@ -191,7 +191,19 @@ func (h *healthPlatformImpl) admitReport(issue *healthplatform.Issue) bool {
 	}
 	s := &h.pendingState
 	if last := s.last[issue.Id]; last != nil && last.kind == pendingReport && last.issue.IssueName == issue.IssueName {
-		last.issue = issue           // a repeat: the later report wins, where the earlier one was
+		// A repeat: the later report wins, where the earlier one was. A report of a new issue moves its charge to the
+		// IssueType it is now reported with, which must have room: it is applied, and counts, under that type.
+		if last.counted && last.newType != issue.IssueType {
+			if s.newPerType[issue.IssueType] >= s.newIssueLimit(issue.IssueType) {
+				return false
+			}
+			if s.newPerType[last.newType]--; s.newPerType[last.newType] <= 0 {
+				delete(s.newPerType, last.newType)
+			}
+			s.newPerType[issue.IssueType]++
+			last.newType = issue.IssueType
+		}
+		last.issue = issue
 		delete(s.resolved, issue.Id) // reported again: a later resolution is not a retry
 		h.wakeWorker()
 		return true

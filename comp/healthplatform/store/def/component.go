@@ -40,7 +40,7 @@ type NewIssueLimits struct {
 
 // ErrQueueFull is returned when the store dropped a change: by ReportIssue
 // and ResolveIssue when the store is stopping, by ReportIssue when the issue
-// is new to the store and too many new issues with its IssueName, or in
+// is new to the store and too many new issues with its IssueType, or in
 // total, are pending, and by ResolveIssue when the resolution may change
 // nothing, as the store neither holds the issue, nor has a pending change of
 // it, nor resolved it within the last day, or a resolution of it is already

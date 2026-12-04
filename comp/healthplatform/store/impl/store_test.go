@@ -1574,6 +1574,24 @@ func TestReportsCountUnderTheirOwnType(t *testing.T) {
 	assert.Equal(t, map[string]int{"a": 1, "b": 1}, h.pendingState.newPerType)
 }
 
+// TestRepeatChangingTypeMovesItsCharge verifies that a report replacing a pending report of a new issue with another
+// IssueType moves its charge to that type, as it is applied under it, and is refused when that type is full, so that
+// changing types on a pending report can't bypass a type's bound.
+func TestRepeatChangingTypeMovesItsCharge(t *testing.T) {
+	h := newUnstartedTestStore(t)
+	fillNewIssues(t, h, "full")
+	require.NoError(t, h.ReportIssue(&healthplatformpayload.Issue{Id: "t:1", IssueName: "n", IssueType: "a"}))
+	assert.ErrorIs(t, h.ReportIssue(&healthplatformpayload.Issue{Id: "t:1", IssueName: "n", IssueType: "full"}), storedef.ErrQueueFull,
+		"moving into a full type must be refused")
+
+	require.NoError(t, h.ReportIssue(&healthplatformpayload.Issue{Id: "t:1", IssueName: "n", IssueType: "b"}))
+	h.pendingMu.Lock()
+	defer h.pendingMu.Unlock()
+	assert.NotContains(t, h.pendingState.newPerType, "a", "the charge left its old type")
+	assert.Equal(t, 1, h.pendingState.newPerType["b"], "the charge moved to the type the report is applied under")
+	assert.Equal(t, maxPendingNewIssuesPerType, h.pendingState.newPerType["full"])
+}
+
 // TestIssuesOfOneTypeShareItsBound verifies that the issues of one IssueType count against one bound whatever their
 // IDs, as an integration reports one issue per instance, and that issues reported without an IssueType share one.
 func TestIssuesOfOneTypeShareItsBound(t *testing.T) {
