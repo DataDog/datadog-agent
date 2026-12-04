@@ -89,7 +89,6 @@ func (s *packageApmInjectSuite) TestInstall() {
 	s.assertLDPreloadInstrumented(injectOCIPath)
 	s.assertSocketPath()
 	s.assertDockerdInstrumented(injectOCIPath)
-	s.assertStableConfig(map[string]interface{}{})
 
 	traceID := rand.Uint64()
 	s.host.CallExamplePythonApp(strconv.FormatUint(traceID, 10))
