@@ -77,8 +77,8 @@ agents:
 }
 
 // minimalFlareEnvironment are environment variables of the otel-agent container that the OTel part of the core Agent
-// flare must keep or leave out. The values of Dropped are recognized by no scrubber, so only the filter of the
-// environment keeps them out of the flare.
+// flare must keep or leave out. Only the filter of the environment keeps the values of Dropped out of the flare: the
+// scrubber leaves them in environment.json, and only masks the *PASSWORD one in the indented otel-response.json.
 var minimalFlareEnvironment = utils.FlareEnvironmentCheck{
 	Kept: map[string]string{
 		// Bound to a setting of the Datadog configuration

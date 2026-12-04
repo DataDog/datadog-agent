@@ -53,9 +53,10 @@ var extraEnvVars = []string{
 }
 
 // FilterEnvironment keeps the environment variables of the OTel collector that are safe to put in a
-// flare, like the core Agent flare does: the ones bound to a setting of the Datadog configuration,
-// except the ones bound to sensitive settings, and extraEnvVars. Any other variable could hold a
-// secret that no scrubber recognizes, so it is dropped instead of scrubbed.
+// flare: the ones bound to a setting of the Datadog configuration, except the ones bound to
+// sensitive settings, and extraEnvVars. Any other variable could hold a secret that no scrubber
+// recognizes, so it is dropped instead of scrubbed. Unlike GetEnvVars, which lists the variables of
+// the core Agent for envvars.log, it drops the variables bound to sensitive settings.
 // Both the core Agent flare (otel/otel-flare/environment.json) and `otel-agent flare` use it.
 func FilterEnvironment(env map[string]string, cfg pkgconfigmodel.Reader) map[string]string {
 	allowed := map[string]struct{}{}

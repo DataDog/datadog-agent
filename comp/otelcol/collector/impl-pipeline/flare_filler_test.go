@@ -75,6 +75,8 @@ var overrideConfig = map[string]string{
 
 var cmdline = "./otel-agent a b c"
 
+// environment is what the otel-agent sends. In the indented otel-response.json the scrubber masks the value of
+// MY_DB_PASSWORD, but not value7 or value8, so only the filter keeps those out.
 var environment = map[string]string{
 	"DD_SITE":        "datadoghq.eu",
 	"DD_API_KEY":     "value7",
@@ -166,12 +168,35 @@ func TestOTelExtFlareBuilder(t *testing.T) {
 	f.AssertFileContent(strconv.Quote(toJSON(customerConfig)), "otel/otel-flare/customer.cfg")
 	f.AssertFileContent(strconv.Quote(toJSON(overrideConfig)), "otel/otel-flare/runtime_override.cfg")
 	f.AssertFileContent(toJSON(expectedEnvironment), "otel/otel-flare/environment.json")
+	f.AssertFileContent(cmdline, "otel/otel-flare/command.txt")
+
+	// otel-response.json is the whole response of the extension, with the filtered environment
 	rawResponse, err := os.ReadFile(filepath.Join(f.Root, "otel", "otel-response.json"))
 	require.NoError(t, err)
-	for _, secret := range []string{"value7", "value8", "value9"} {
+	var response extensiontypes.Response
+	require.NoError(t, json.Unmarshal(rawResponse, &response))
+	assert.Equal(t, extensiontypes.Response{
+		BuildInfoResponse: extensiontypes.BuildInfoResponse{
+			AgentVersion: "0.0.1",
+			AgentCommand: cmdline,
+		},
+		ConfigResponse: extensiontypes.ConfigResponse{
+			CustomerConfig:        toJSON(customerConfig),
+			RuntimeOverrideConfig: toJSON(overrideConfig),
+		},
+		DebugSourceResponse: extensiontypes.DebugSourceResponse{
+			Sources: map[string]extensiontypes.OTelFlareSource{
+				"prometheus":   {URLs: []string{localServerURL + "/one"}},
+				"health_check": {URLs: []string{localServerURL + "/two"}},
+				"zpages":       {URLs: []string{localServerURL + "/three"}},
+				"pprof":        {URLs: []string{localServerURL + "/four", localServerURL + "/five/six"}},
+			},
+		},
+		Environment: expectedEnvironment,
+	}, response)
+	for _, secret := range []string{"value7", "value8"} {
 		assert.NotContains(t, string(rawResponse), secret)
 	}
-	f.AssertFileContent(cmdline, "otel/otel-flare/command.txt")
 }
 
 // TestOTelExtFlareResponseKeepsFieldsAfterAScrubbedLine checks that otel-response.json, written from the filtered
@@ -212,7 +237,40 @@ func TestOTelExtFlareResponseKeepsFieldsAfterAScrubbedLine(t *testing.T) {
 	assert.NotContains(t, string(content), "hunter2")
 	// The environment comes after the configurations, and only the filtered one is there
 	assert.Contains(t, string(content), `"DD_SITE": "datadoghq.eu"`)
-	for _, secret := range []string{"value7", "value8", "value9"} {
+	for _, secret := range []string{"value7", "value8"} {
 		assert.NotContains(t, string(content), secret)
 	}
+}
+
+// TestOTelExtFlareInvalidResponse checks that a response the Agent can't parse, which holds the whole environment
+// of the otel-agent, is neither copied into the flare nor echoed in the error.
+func TestOTelExtFlareInvalidResponse(t *testing.T) {
+	// Valid JSON that can't be read into the response: "version" is a string
+	overrideConfigResponse = `{
+  "version": 1,
+  "environment": {
+    "SESSION_COOKIE": "value8"
+  }
+}`
+	defer func() { overrideConfigResponse = "" }()
+
+	cfg := config.NewMock(t)
+	cfg.Set("otelcollector.enabled", true, pkgconfigmodel.SourceAgentRuntime)
+	cfg.Set("otelcollector.extension_url", "https://localhost:7777", pkgconfigmodel.SourceAgentRuntime)
+	provs, _ := NewComponent(Requires{
+		Lc:     compdef.NewTestLifecycle(t),
+		Config: cfg,
+		Client: ipcmock.New(t).GetClient(),
+	})
+	col := provs.Comp.(*collectorImpl)
+
+	f := helpers.NewFlareBuilderMock(t, false)
+	require.NoError(t, col.fillFlare(context.Background(), f))
+
+	f.AssertNoFileExists("otel", "otel-response.json")
+	f.AssertNoFileExists("otel", "otel-flare", "environment.json")
+	content, err := os.ReadFile(filepath.Join(f.Root, "otel", "otel-agent.log"))
+	require.NoError(t, err)
+	assert.Contains(t, string(content), "could not read sources from otel-agent response")
+	assert.NotContains(t, string(content), "value8")
 }

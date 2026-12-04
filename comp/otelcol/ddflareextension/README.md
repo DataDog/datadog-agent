@@ -60,6 +60,6 @@ Contains extension (`dd-autoconfigured_debug_extensionz`), feature (`dd-autoconf
 
 The flare will collect the otel-agent logs which can be found in `logs/otel-agent.log`.
 
-### Raw data
+### Extension response
 
-The raw response can be found in `otel-response.json`. This corresponds to the data that is exposed at the datadog extensions port.
+`otel-response.json` holds the response of the extension, the data exposed at the datadog extension's port, with two differences: the environment only keeps the variables described in [Environment variables](#environment-variables), and the file is rebuilt by the Agent that writes the flare. A field this Agent's version doesn't know is left out, and a field the collector doesn't send shows its default value. The file is missing when the Agent can't parse the response.
