@@ -3,29 +3,18 @@
 def _musl_i686_cc_binary_impl(ctx):
     out = ctx.actions.declare_file(ctx.attr.name)
     args = ctx.actions.args()
-    args.add(ctx.file._toolchain_tarball)
-    args.add(out)
+    args.add("--tarball", ctx.file._toolchain_tarball)
+    args.add("--output", out)
     args.add_all(ctx.files.srcs)
 
-    # Execution is constrained to Linux x86_64 via exec_compatible_with, where
-    # POSIX /bin/sh and tar+xz unpack the Bootlin tarball on a case-sensitive
-    # filesystem (avoiding client-side extraction failures on macOS under RBE).
-    ctx.actions.run_shell(
+    # Unpack the http_file tarball and run i686-linux-gcc via a hermetic Python
+    # tool on the Linux x86_64 execution platform (case-sensitive filesystem,
+    # zero ambient host tar/xz/PATH dependencies).
+    ctx.actions.run(
+        executable = ctx.executable._compile,
+        arguments = [args],
         inputs = [ctx.file._toolchain_tarball] + ctx.files.srcs,
         outputs = [out],
-        arguments = [args],
-        command = """set -eu
-tarball=$1
-out=$2
-shift 2
-tmp=$(mktemp -d)
-trap 'rm -rf "$tmp"' EXIT
-tar -xJf "$tarball" --strip-components=1 -C "$tmp" \
-    --exclude='*/share' \
-    --exclude='*/lib/python*' \
-    --exclude='*/debug-root'
-"$tmp/bin/i686-linux-gcc" -static -o "$out" "$@"
-""",
         mnemonic = "MuslI686Compile",
         progress_message = "Compiling %{label} for i686-linux-musl",
     )
@@ -40,6 +29,11 @@ musl_i686_cc_binary = rule(
         "srcs": attr.label_list(
             allow_files = [".c"],
             mandatory = True,
+        ),
+        "_compile": attr.label(
+            default = "//pkg/security/tests/syscall_tester/c:musl_i686_compile",
+            executable = True,
+            cfg = "exec",
         ),
         "_toolchain_tarball": attr.label(
             default = "@bootlin_i686_musl//file",

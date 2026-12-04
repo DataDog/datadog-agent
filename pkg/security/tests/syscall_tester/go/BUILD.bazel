@@ -7,6 +7,7 @@ copy_file(
     name = "ebpf_probe_o",
     src = "//pkg/security/tests/syscall_tester/c:ebpf_probe",
     out = "ebpf_probe.o",
+    tags = ["manual"],
 )
 
 go_binary(
