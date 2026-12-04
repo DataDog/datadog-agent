@@ -91,8 +91,10 @@ service AgentSecure {
     // whether the issue existed or not, or that the health platform is disabled and
     // discards it. RESOURCE_EXHAUSTED means the store dropped the resolution: it was
     // stopping, or the resolution may change nothing, as the store neither holds the
-    // issue nor has a pending change of it, or a resolution of it is already pending,
-    // and too many such resolutions are pending. When a resolution of the issue was
+    // issue, nor has a pending change of it, nor resolved it within the last day, or
+    // a resolution of it is already pending, and too many such resolutions are
+    // pending. Retrying the resolution of an issue resolved within the last day is
+    // never refused for that reason. When a resolution of the issue was
     // already pending, that one still applies. Nothing retries it.
     // Registered remote agents MUST supply remote_agent_session_id (same rules as
     // ReportHealthIssue).

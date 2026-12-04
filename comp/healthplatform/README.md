@@ -69,12 +69,19 @@ the others. Most reporters have a handful of distinct issues per host. One whose
 workload, such as one per pod, declares a higher bound for its `IssueName` with a `NewIssueLimit`,
 which the bundle provides to the store's `health_platform_new_issue_limits` fx group: Autodiscovery's
 two issue names have 1000. A report under another `IssueName`
-than the issue's counts as new, as it starts a new lifecycle. Resolutions that may change nothing, of
-issues the store neither holds nor has pending or repeating a pending resolution, have a bound of
-their own, 10000, so new issues can't crowd them out. Before the store restored its saved issues it
+than the issue's counts as new, as it starts a new lifecycle. A held issue keeps at most one pending
+update, its latest report, so pending updates are bounded by the active issues; once the worker took
+a change, though, a later report of the same issue no longer merges into it, so a stalled worker
+can apply and log both. Resolutions that may change nothing, of issues the store neither holds, nor
+has pending, nor resolved within the last day, or repeating a pending resolution, have a bound of
+their own, 10000, so new issues can't crowd them out. Retrying the resolution of an issue resolved
+within the last day, to recover a lost notification, doesn't count against it. Before the store restored its saved issues it
 can't tell a saved issue from an unknown one: a repeated resolution then adds nothing, and distinct
 ones count against that bound. Once it started, a repeated resolution still applies: it sends the
-resolution again in case the first one's notification was lost. A change counts against its
+resolution again in case the first one's notification was lost. Egress, which sends resolutions to
+the intake, only learns of them through that notification: one lost while egress is busy leaves the
+intake to expire the issue on its own TTL, but the store has dropped it and stops reporting it. A
+change counts against its
 bound until the worker applied it. A change over those bounds, or any change made while the
 store is stopping, is dropped and counted in the `health_platform.operations_dropped` telemetry
 counter, the store logs a warning, and `ReportIssue` or `ResolveIssue` returns `ErrQueueFull`:

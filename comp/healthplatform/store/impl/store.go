@@ -1020,6 +1020,7 @@ func (h *healthPlatformImpl) restorePersistedState(state *PersistedState) error 
 	activeCount := 0
 	var resolvedIssues []*healthplatform.Issue
 	activeIDs := make(map[string]string)
+	resolvedIDs := make(map[string]time.Time)
 	activeTypes := make(map[string]struct{})
 
 	for issueID, persisted := range state.Issues {
@@ -1038,6 +1039,11 @@ func (h *healthPlatformImpl) restorePersistedState(state *PersistedState) error 
 		}
 
 		if persisted.State == IssueStateResolved {
+			resolvedAt, err := time.Parse(time.RFC3339, persisted.ResolvedAt)
+			if err != nil {
+				resolvedAt = time.Now()
+			}
+			resolvedIDs[issueID] = resolvedAt
 			resolvedIssues = append(resolvedIssues, &healthplatform.Issue{
 				Id:             issueID,
 				IssueName:      persisted.IssueType,
@@ -1057,7 +1063,7 @@ func (h *healthPlatformImpl) restorePersistedState(state *PersistedState) error 
 	}
 
 	h.issuesMux.Unlock()
-	h.markRestored(activeIDs)
+	h.markRestored(activeIDs, resolvedIDs)
 
 	h.log.Info(fmt.Sprintf("Loaded %d persisted issues (%d active, %d resolved pending send)",
 		len(state.Issues), activeCount, len(resolvedIssues)))

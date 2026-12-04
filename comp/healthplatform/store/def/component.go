@@ -40,9 +40,10 @@ type NewIssueLimits struct {
 // and ResolveIssue when the store is stopping, by ReportIssue when the issue
 // is new to the store and too many new issues with its IssueName, or in
 // total, are pending, and by ResolveIssue when the resolution may change
-// nothing, as the store neither holds the issue nor has a pending change of
-// it, or a resolution of it is already pending, and too many such resolutions
-// are pending; an already pending resolution still applies. Any other change
+// nothing, as the store neither holds the issue, nor has a pending change of
+// it, nor resolved it within the last day, or a resolution of it is already
+// pending, and too many such resolutions are pending; an already pending
+// resolution still applies. Any other change
 // to an issue the store holds or has pending is only dropped when the store
 // is stopping. The drop is counted
 // in the health_platform.operations_dropped telemetry counter. Nothing
@@ -103,9 +104,11 @@ type Component interface {
 	// the change and returns without waiting for it to apply. However many
 	// changes are pending, the resolution of an issue the store holds or has
 	// pending is kept: it returns ErrQueueFull only when the store is stopping,
-	// or when the resolution may change nothing, for an issue it neither holds
-	// nor has pending, or repeating a pending resolution, which still applies
-	// (see ErrQueueFull).
+	// or when the resolution may change nothing, for an issue it neither holds,
+	// nor has pending, nor resolved within the last day, or repeating a pending
+	// resolution, which still applies (see ErrQueueFull). Retrying the
+	// resolution of an issue resolved within the last day, to recover a lost
+	// notification, is never refused for that reason.
 	ResolveIssue(issueID string) error
 
 	// ResolveAllIssues marks every active issue as resolved. Like ReportIssue,

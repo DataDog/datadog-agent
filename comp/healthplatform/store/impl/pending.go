@@ -6,6 +6,8 @@
 package storeimpl
 
 import (
+	"time"
+
 	"github.com/DataDog/agent-payload/v5/healthplatform"
 
 	healthplatformdef "github.com/DataDog/datadog-agent/comp/healthplatform/store/def"
@@ -57,7 +59,8 @@ type pendingChange struct {
 //
 // Every change applies, in the order it was made, as if applied right away. A report replaces the same issue's
 // pending report when it has the same IssueName and nothing for that issue came since, as applying both would only
-// leave the later one. A change counts against its bound until the worker applied it.
+// leave the later one. Merging stops once the worker took the change: a later report is applied after it, so a
+// stalled worker can apply and log both, with the same end state. A change counts against its bound until the worker applied it.
 //
 // Resolutions and changes to issues the store holds are always admitted while the store runs, whatever the load, so
 // that a busy reporter can't leave an issue active. Only reports of issues the store doesn't hold add to it, so only
@@ -83,6 +86,12 @@ type pendingState struct {
 	// newLimits holds the IssueNames bounded otherwise than by maxPendingNewIssuesPerName. Set before the store
 	// starts, then only read.
 	newLimits map[string]int
+	// resolved maps the issues resolved within resolvedIssueTTL, like the store's tombstones, to when. A resolution
+	// of one is a retry, which notifies observers again, so it isn't counted against maxPendingUnknownResolutions:
+	// unrelated resolutions of unknown issues can't refuse the retry that recovers a lost notification.
+	resolved map[string]time.Time
+	// prunedAt is when resolved last dropped the entries older than resolvedIssueTTL.
+	prunedAt time.Time
 	// unknownResolutions counts the pending resolutions of issues the store neither holds nor has a pending change of.
 	unknownResolutions int
 }
@@ -92,6 +101,7 @@ func newPendingState() pendingState {
 		last:       make(map[string]*pendingChange),
 		known:      make(map[string]string),
 		newPerName: make(map[string]int),
+		resolved:   make(map[string]time.Time),
 	}
 }
 
@@ -120,6 +130,26 @@ func (h *healthPlatformImpl) setNewIssueLimits(limits []healthplatformdef.NewIss
 	h.pendingState.newLimits = newLimits
 }
 
+// recentlyResolved reports whether issueID was resolved within resolvedIssueTTL.
+func (s *pendingState) recentlyResolved(issueID string, now time.Time) bool {
+	at, ok := s.resolved[issueID]
+	return ok && now.Sub(at) <= resolvedIssueTTL
+}
+
+// pruneResolved drops, at most once a minute, the resolved issues older than resolvedIssueTTL, as the store prunes
+// its tombstones, so that resolved stays bounded by the resolutions of a day.
+func (s *pendingState) pruneResolved(now time.Time) {
+	if now.Sub(s.prunedAt) < time.Minute {
+		return
+	}
+	s.prunedAt = now
+	for id, at := range s.resolved {
+		if now.Sub(at) > resolvedIssueTTL {
+			delete(s.resolved, id)
+		}
+	}
+}
+
 func (s *pendingState) push(change *pendingChange) {
 	s.changes = append(s.changes, change)
 	if change.issueID != "" {
@@ -145,6 +175,7 @@ func (h *healthPlatformImpl) admitReport(issue *healthplatform.Issue) bool {
 		h.wakeWorker()
 		return true
 	}
+	delete(s.resolved, issue.Id) // reported again: a later resolution is not a retry
 	if knownName, ok := s.known[issue.Id]; !ok || knownName != issue.IssueName {
 		name := issue.IssueName
 		if s.newPerName[name] >= s.newIssueLimit(name) || s.newTotal >= maxPendingNewIssues {
@@ -165,8 +196,9 @@ func (h *healthPlatformImpl) admitReport(issue *healthplatform.Issue) bool {
 }
 
 // admitResolution records the resolution of issueID. It returns false when the store is stopping, or when the
-// resolution may change nothing, as the store neither holds the issue nor has a pending change of it, or a resolution
-// of it is already pending, and too many such resolutions are pending. An already pending resolution still applies.
+// resolution may change nothing, as the store neither holds the issue, nor has a pending change of it, nor resolved it
+// within resolvedIssueTTL, or a resolution of it is already pending, and too many such resolutions are pending. An
+// already pending resolution still applies.
 func (h *healthPlatformImpl) admitResolution(issueID string) bool {
 	h.pendingMu.Lock()
 	defer h.pendingMu.Unlock()
@@ -176,6 +208,8 @@ func (h *healthPlatformImpl) admitResolution(issueID string) bool {
 	s := &h.pendingState
 	last := s.last[issueID]
 	_, known := s.known[issueID]
+	now := time.Now()
+	retry := !known && last == nil && s.recentlyResolved(issueID, now)
 	change := &pendingChange{kind: pendingResolve, issueID: issueID}
 	repeat := last != nil && last.kind == pendingResolve
 	if !s.started && repeat {
@@ -188,12 +222,15 @@ func (h *healthPlatformImpl) admitResolution(issueID string) bool {
 	// the store restored its saved issues, known lacks them, so this includes the resolution of a saved issue: it is
 	// only refused past the bound's distinct resolutions in that short window. A repeat is still applied once the store
 	// started: it sends the resolution again in case the first one's notification was lost.
-	if (!known && last == nil) || (s.started && repeat) {
+	if (!known && last == nil && !retry) || (s.started && repeat) {
 		if s.unknownResolutions >= maxPendingUnknownResolutions {
 			return false
 		}
 		s.unknownResolutions++
 		change.unknown = true
+	}
+	if known || retry {
+		s.resolved[issueID] = now
 	}
 	delete(s.known, issueID)
 	s.push(change)
@@ -212,6 +249,10 @@ func (h *healthPlatformImpl) admitResolveAll() bool {
 	if n := len(s.changes); n == 0 || s.changes[n-1].kind != pendingResolveAll {
 		s.push(&pendingChange{kind: pendingResolveAll})
 	}
+	now := time.Now()
+	for id := range s.known {
+		s.resolved[id] = now
+	}
 	s.last = make(map[string]*pendingChange)
 	s.known = make(map[string]string) // every issue will be resolved; a later report adds it again
 	s.resolveAllPending = true
@@ -222,11 +263,20 @@ func (h *healthPlatformImpl) admitResolveAll() bool {
 // markRestored adds the active issues of a restored state to known, with their IssueName, except those with a
 // pending change, whose admission already decided whether they will be active. A pending ResolveAllIssues resolves
 // them all.
-func (h *healthPlatformImpl) markRestored(active map[string]string) {
+func (h *healthPlatformImpl) markRestored(active map[string]string, resolved map[string]time.Time) {
 	h.pendingMu.Lock()
 	defer h.pendingMu.Unlock()
 	s := &h.pendingState
+	for id, at := range resolved {
+		if s.last[id] == nil {
+			s.resolved[id] = at
+		}
+	}
 	if s.resolveAllPending {
+		now := time.Now()
+		for id := range active {
+			s.resolved[id] = now // the pending ResolveAllIssues resolves it
+		}
 		return
 	}
 	for id, name := range active {
@@ -273,6 +323,7 @@ func (h *healthPlatformImpl) applyPending() bool {
 	s.changes = nil
 	s.last = make(map[string]*pendingChange)
 	s.resolveAllPending = false
+	s.pruneResolved(time.Now())
 	h.pendingMu.Unlock()
 
 	for _, change := range changes {

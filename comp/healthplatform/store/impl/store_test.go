@@ -1241,9 +1241,24 @@ func TestRepeatedReportsMerge(t *testing.T) {
 	assert.Equal(t, []pendingKind{pendingReport, pendingResolve, pendingResolveAll}, pendingKinds(h))
 }
 
+// fillUnknownResolutions holds the worker and fills the bound on resolutions that may change nothing, so that a
+// resolution counted against it is refused until the gate is released.
+func fillUnknownResolutions(t *testing.T, h *healthPlatformImpl, gate *WorkerGate) {
+	t.Helper()
+	gate.Hold()
+	require.NoError(t, h.ReportIssue(&healthplatformpayload.Issue{Id: "parked:1", IssueName: "parked"}))
+	gate.WaitParked(t)
+	for i := range maxPendingUnknownResolutions {
+		require.NoError(t, h.ResolveIssue(fmt.Sprintf("unknown:%d", i)))
+	}
+	require.ErrorIs(t, h.ResolveIssue("unknown:fresh"), storedef.ErrQueueFull, "the bound must be full")
+}
+
 // TestRetriedResolutionRecoversLostNotification verifies that a caller retrying a resolution whose notification was
-// lost to a full observer channel notifies observers again.
+// lost to a full observer channel notifies observers again, even when unrelated resolutions of unknown issues filled
+// their bound: the issue was resolved recently, so the retry isn't counted against it.
 func TestRetriedResolutionRecoversLostNotification(t *testing.T) {
+	gate := GateWorker(t)
 	h := newTestStore(t)
 	obs := newTestObserver(1)
 	h.RegisterIssuesObserver(obs)
@@ -1253,9 +1268,46 @@ func TestRetriedResolutionRecoversLostNotification(t *testing.T) {
 	flush(t, h)
 	require.Equal(t, "filler", receiveResolved(t, obs.ResolvedCh).GetId(), "the first notification was lost")
 
-	require.NoError(t, h.ResolveIssue("t:1"))
+	fillUnknownResolutions(t, h, gate)
+	require.NoError(t, h.ResolveIssue("t:1"), "a retry must not be refused by unrelated unknown resolutions")
+	gate.Release()
 	flush(t, h)
 	assert.Equal(t, "t:1", receiveResolved(t, obs.ResolvedCh).GetId(), "the retry must notify")
+}
+
+// TestRestoredTombstoneResolutionIsARetry verifies that resolving an issue restored as resolved isn't counted
+// against the bound on resolutions that may change nothing: it is a retry of a resolution made before the restart.
+func TestRestoredTombstoneResolutionIsARetry(t *testing.T) {
+	gate := GateWorker(t)
+	h := newUnstartedTestStore(t)
+	h.persistence = &memPersistence{state: &PersistedState{
+		Version: persistedStateVersion,
+		Issues: map[string]*PersistedIssue{"saved:1": {
+			IssueType: "t", State: IssueStateResolved, ResolvedAt: time.Now().Add(-time.Hour).Format(time.RFC3339),
+		}},
+	}}
+	startTestStore(t, h)
+	fillUnknownResolutions(t, h, gate)
+	assert.NoError(t, h.ResolveIssue("saved:1"))
+	gate.Release()
+}
+
+// TestOldResolutionRetryCountsAsUnknown verifies that a resolution retried after resolvedIssueTTL, when the store
+// pruned the tombstone, counts against the bound on resolutions that may change nothing again, so the record of
+// resolved issues stays bounded.
+func TestOldResolutionRetryCountsAsUnknown(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		gate := GateWorker(t)
+		h := newTestStore(t)
+		require.NoError(t, h.ReportIssue(&healthplatformpayload.Issue{Id: "t:1", IssueName: "t"}))
+		require.NoError(t, h.ResolveIssue("t:1"))
+		flush(t, h)
+
+		time.Sleep(resolvedIssueTTL + time.Minute)
+		fillUnknownResolutions(t, h, gate)
+		assert.ErrorIs(t, h.ResolveIssue("t:1"), storedef.ErrQueueFull)
+		gate.Release()
+	})
 }
 
 // TestBoundsCountChangesUntilApplied verifies that a change counts against its bound until the worker applied it,
