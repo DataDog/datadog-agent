@@ -155,7 +155,7 @@ func newGoTLS(mgr *manager.Manager, c *config.Config) (protocols.Protocol, error
 			},
 		}},
 		ExcludeTargets:                 uprobes.ExcludeInternal,
-		PerformInitialScan:             false, // the process monitor will scan for new processes at startup
+		PerformInitialScan:             true,
 		EnablePeriodicScanNewProcesses: true,
 		ScanProcessesInterval:          scanTerminatedProcessesInterval,
 		OnSyncCallback:                 prog.cleanupDeadPids,
