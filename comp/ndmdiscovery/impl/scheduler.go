@@ -58,8 +58,7 @@ type scheduler struct {
 	log     log.Component
 	opts    schedulerOptions
 
-	newTimer        func(d time.Duration) (<-chan time.Time, func())
-	credentialRetry time.Duration
+	newTimer func(d time.Duration) (<-chan time.Time, func())
 
 	mu     sync.Mutex
 	ranges map[string]*scheduledRange
@@ -72,12 +71,11 @@ type scheduler struct {
 
 func newScheduler(sw *sweeper, logger log.Component, opts schedulerOptions) *scheduler {
 	return &scheduler{
-		sweeper:         sw,
-		log:             logger,
-		opts:            opts,
-		ranges:          map[string]*scheduledRange{},
-		cycles:          map[string]chan struct{}{},
-		credentialRetry: credentialRetryInterval,
+		sweeper: sw,
+		log:     logger,
+		opts:    opts,
+		ranges:  map[string]*scheduledRange{},
+		cycles:  map[string]chan struct{}{},
 		newTimer: func(d time.Duration) (<-chan time.Time, func()) {
 			t := time.NewTimer(d)
 			return t.C, func() { t.Stop() }
@@ -295,9 +293,9 @@ func (s *scheduler) runCycle(ctx context.Context, sr *scheduledRange, interval t
 			sr.prepared = []string{"waiting for a usable snmp credential: " + err.Error()}
 		})
 		if !held {
-			s.log.Warnf("ndmdiscovery: holding range %s until an snmp credential is usable, retrying every %s: %v", id, s.credentialRetry, err)
+			s.log.Warnf("ndmdiscovery: holding range %s until an snmp credential is usable, retrying every %s: %v", id, credentialRetryInterval, err)
 		}
-		return s.credentialRetry
+		return credentialRetryInterval
 	}
 	var released bool
 	s.locked(func() {
