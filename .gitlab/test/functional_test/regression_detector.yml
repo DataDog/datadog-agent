@@ -63,7 +63,7 @@ single_machine_performance-report-preview:
     - changes:
         paths:
           - test/regression/report_template.md.j2
-          - test/regression/report_preview*.py
+          - tasks/libs/testing/smp_report_preview*.py
           - test/regression/smp_ci.py
           - .gitlab/test/functional_test/regression_detector.yml
         compare_to: $COMPARE_TO_BRANCH
@@ -83,7 +83,7 @@ single_machine_performance-report-preview:
       SMP_REPORT_BASE_BRANCH="${GIT_BASE_BRANCH:-${CI_DEFAULT_BRANCH}}"
       git fetch origin "${SMP_REPORT_BASE_BRANCH}"
       preview_status=0
-      uv run --script test/regression/report_preview.py \
+      uv run --script tasks/libs/testing/smp_report_preview.py \
         --smp ./smp --base-ref FETCH_HEAD --output outputs/report-preview || preview_status=$?
       if [[ -s outputs/report-preview/comment.md ]]; then
         dda inv -- -e github.pr-commenter --title="SMP report preview" --body-file=outputs/report-preview/comment.md
