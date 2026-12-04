@@ -222,9 +222,8 @@ func (s *testExtensionsSuite) TestExtensionRestoredOnMSIRollback() {
 	}()
 	s.installExtension(s.StableAgentVersion().OCIPackage(), "ddot")
 	s.verifyDDOTRunningSCM(s.StableAgentVersion().Version())
-	s.setExperimentMSIArgs([]string{"WIXFAILWHENDEFERRED=1"})
 
-	// Override MSI args to include the pipeline registry URL for the experiment MSI.
+	// Include the pipeline registry URL in the experiment MSI args.
 	s.setExperimentMSIArgs([]string{"WIXFAILWHENDEFERRED=1", "DD_INSTALLER_REGISTRY_URL=" + consts.PipelineOCIRegistry})
 
 	s.WaitForDaemonToStop(func() {
