@@ -131,17 +131,25 @@ func (h *healthPlatformImpl) setNewIssueLimits(limits []healthplatformdef.NewIss
 	h.pendingState.newLimits = newLimits
 }
 
-// noteResolved records that the worker resolved issueIDs, so that a later resolution of one is taken for a retry. The
-// window starts at the first resolution: a retry doesn't extend it. Runs on the worker, without issuesMux.
-func (h *healthPlatformImpl) noteResolved(issueIDs ...string) {
+// noteResolved records when the worker found issues resolved, keyed by ID, so that a later resolution of one within
+// resolvedIssueTTL is taken for a retry. The time is the issue's ResolvedAt, which a retry leaves as it was: a retry
+// doesn't extend the window, even once it ran out, and a reopened issue resolved again gets its new lifecycle's time.
+// Runs on the worker, without issuesMux.
+func (h *healthPlatformImpl) noteResolved(resolvedAt map[string]time.Time) {
 	h.pendingMu.Lock()
 	defer h.pendingMu.Unlock()
-	now := time.Now()
-	for _, id := range issueIDs {
-		if _, ok := h.pendingState.resolved[id]; !ok {
-			h.pendingState.resolved[id] = now
-		}
+	for id, at := range resolvedAt {
+		h.pendingState.resolved[id] = at
 	}
+}
+
+// parseResolvedAt returns when a lifecycle state was resolved, or now when it doesn't say.
+func parseResolvedAt(persisted *PersistedIssue) time.Time {
+	at, err := time.Parse(time.RFC3339, persisted.ResolvedAt)
+	if err != nil {
+		return time.Now()
+	}
+	return at
 }
 
 // recentlyResolved reports whether issueID was resolved within resolvedIssueTTL.

@@ -205,6 +205,25 @@ func TestBundleRaisesAutodiscoveryNewIssueLimit(t *testing.T) {
 	})
 }
 
+// TestInvalidUTF8TitleReachesIntake checks that an issue whose title isn't valid UTF-8 still reaches the intake: the
+// store only rejects invalid names, and egress sends JSON, which replaces the invalid bytes.
+func TestInvalidUTF8TitleReachesIntake(t *testing.T) {
+	initProcessGlobals()
+	synctest.Test(t, func(t *testing.T) {
+		fiClient, opts := storeTestEnv(t, t.TempDir())
+		store := fxutil.Test[storedef.Component](t, opts)
+
+		issue := storeTestIssue("store-test:bad-title")
+		issue.Title = "disk \xff full"
+		require.NoError(t, store.ReportIssue(issue))
+		waitForReports()
+
+		versions := receivedIssues(t, fiClient, "store-test:bad-title")
+		require.NotEmpty(t, versions, "the issue never reached the intake")
+		assert.Equal(t, "disk \ufffd full", versions[len(versions)-1].GetTitle())
+	})
+}
+
 // TestReportAndResolveBeforeApplyReachIntake checks that a new issue reported and resolved before the worker applies
 // either still reaches the intake as resolved: the store keeps both steps rather than only the resolution, which
 // would be a no-op on an issue it never stored.

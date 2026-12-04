@@ -75,8 +75,8 @@ type Component interface {
 	// so a query right after it may not reflect the report yet. Reports and
 	// resolutions apply in call order. A severity outside IssueSeverity is
 	// stored as ISSUE_SEVERITY_UNSPECIFIED. Returns an error on invalid input,
-	// including a string that isn't valid UTF-8, or ErrQueueFull when the report
-	// was dropped (see ErrQueueFull).
+	// including an IssueName or IssueType that isn't valid UTF-8, or ErrQueueFull
+	// when the report was dropped (see ErrQueueFull).
 	//
 	// A report that replaces the issue's pending report, before the worker
 	// applied it, is applied in its place, so the store logs one state change,

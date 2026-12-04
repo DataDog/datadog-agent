@@ -1319,6 +1319,43 @@ func TestRetryDoesNotExtendRetryWindow(t *testing.T) {
 	})
 }
 
+// TestExpiredRetryDoesNotReopenRetryWindow verifies that a resolution retried once the window ran out, which counts
+// as unknown, doesn't open a new one when applied: the window comes from the issue's ResolvedAt, which a retry leaves
+// as it was.
+func TestExpiredRetryDoesNotReopenRetryWindow(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		gate := GateWorker(t)
+		h := newTestStore(t)
+		require.NoError(t, h.ReportIssue(&healthplatformpayload.Issue{Id: "t:1", IssueName: "t"}))
+		require.NoError(t, h.ResolveIssue("t:1"))
+		flush(t, h)
+
+		time.Sleep(resolvedIssueTTL + time.Minute)
+		require.NoError(t, h.ResolveIssue("t:1"), "a late retry is admitted, counted as unknown")
+		flush(t, h)
+		fillUnknownResolutions(t, h, gate)
+		assert.ErrorIs(t, h.ResolveIssue("t:1"), storedef.ErrQueueFull, "the late retry must not reopen the window")
+		gate.Release()
+	})
+}
+
+// TestMergedReportsCountUnderEachSeverity verifies that reports merged into one pending report are still counted in
+// issues_detected under the severity each was made with, not the latest one's.
+func TestMergedReportsCountUnderEachSeverity(t *testing.T) {
+	h := newUnstartedTestStore(t) // no worker, so the reports merge
+	high := healthplatformpayload.IssueSeverity_ISSUE_SEVERITY_HIGH
+	low := healthplatformpayload.IssueSeverity_ISSUE_SEVERITY_LOW
+	require.NoError(t, h.ReportIssue(&healthplatformpayload.Issue{Id: "t:1", IssueName: "t", Severity: high}))
+	require.NoError(t, h.ReportIssue(&healthplatformpayload.Issue{Id: "t:1", IssueName: "t", Severity: high}))
+	require.NoError(t, h.ReportIssue(&healthplatformpayload.Issue{Id: "t:1", IssueName: "t", Severity: low}))
+	require.Equal(t, []pendingKind{pendingReport}, pendingKinds(h))
+
+	startTestStore(t, h)
+	flush(t, h)
+	assert.Equal(t, 2.0, h.metrics.issuesCounter.WithValues("t", high.String()).Get())
+	assert.Equal(t, 1.0, h.metrics.issuesCounter.WithValues("t", low.String()).Get())
+}
+
 // changeLogger records the state-change messages the store logs.
 type changeLogger struct {
 	log.Component
@@ -1546,30 +1583,29 @@ func TestReplacedReportIsCountedAndLatestApplies(t *testing.T) {
 	assert.Equal(t, 2.0, h.metrics.issuesCounter.WithValues("t", "ISSUE_SEVERITY_UNSPECIFIED").Get())
 }
 
-// TestInvalidUTF8IssueIsRejected verifies that an issue with a string that isn't valid UTF-8 is rejected when
-// reported: egress could not serialize it, so it would fail every later health report, and its names would panic the
-// telemetry labels taken from them.
-func TestInvalidUTF8IssueIsRejected(t *testing.T) {
+// TestInvalidUTF8NamesAreRejected verifies that an issue whose IssueName or IssueType isn't valid UTF-8 is rejected
+// when reported, as both become telemetry labels, which panic on it, while one with another such field is stored:
+// egress sends JSON, which replaces the invalid bytes.
+func TestInvalidUTF8NamesAreRejected(t *testing.T) {
 	h := newTestStore(t)
 	for name, issue := range map[string]*healthplatformpayload.Issue{
 		"IssueName": {Id: "bad:name", IssueName: "\xff"},
 		"IssueType": {Id: "bad:type", IssueName: "t", IssueType: "\xff"},
-		"Title":     {Id: "bad:title", IssueName: "t", Title: "\xff"},
 	} {
 		err := h.ReportIssue(issue)
 		require.Error(t, err, name)
 		assert.NotErrorIs(t, err, storedef.ErrQueueFull, name)
 	}
-	require.NoError(t, h.ReportIssue(&healthplatformpayload.Issue{Id: "t:after", IssueName: "t"}))
+	require.NoError(t, h.ReportIssue(&healthplatformpayload.Issue{Id: "t:title", IssueName: "t", Title: "\xff"}))
 	flush(t, h)
 	count, _ := h.GetAllIssues()
-	assert.Equal(t, 1, count, "only the valid issue is stored")
-	assert.NotNil(t, h.GetIssue("t:after"), "the worker must keep running")
+	assert.Equal(t, 1, count, "only the issue with valid names is stored")
+	assert.NotNil(t, h.GetIssue("t:title"), "an invalid title must not drop the issue")
 }
 
 // TestPanicWhileStoringReleasesIssuesLock verifies that a panic while storing an issue, which the worker recovers,
 // doesn't leave issuesMux locked: every later change and read would block on it for the Agent's lifetime. Prometheus
-// panics on a label that isn't valid UTF-8, as the issue's name is; ReportIssue rejects such issues, so this stores
+// panics on a label that isn't valid UTF-8, as the issue's name is; ReportIssue rejects such names, so this stores
 // one directly.
 func TestPanicWhileStoringReleasesIssuesLock(t *testing.T) {
 	h := newUnstartedTestStore(t)

@@ -16,6 +16,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+	"unicode/utf8"
 
 	"github.com/DataDog/agent-payload/v5/healthplatform"
 	"google.golang.org/protobuf/proto"
@@ -563,7 +564,7 @@ func (h *healthPlatformImpl) notifyResolved(resolved *healthplatform.Issue) {
 //
 // It only validates and records the issue: the worker enriches and stores it
 // shortly after. An error means either the issue is invalid (nil, empty ID,
-// missing IssueName, or a string that isn't valid UTF-8) or, with ErrQueueFull,
+// missing IssueName, or an IssueName or IssueType that isn't valid UTF-8) or, with ErrQueueFull,
 // that the report was dropped: the
 // store is stopping, or the issue is new to it and its IssueName, or the store,
 // has too many new issues pending. A report of an issue the store holds is
@@ -579,10 +580,10 @@ func (h *healthPlatformImpl) ReportIssue(issue *healthplatform.Issue) error {
 		return errors.New("issue name cannot be empty")
 	}
 
-	// Reject what egress could not send: proto3 refuses to serialize a string that isn't valid UTF-8, so one such
-	// issue would fail every later health report. It would also panic the telemetry labels taken from it.
-	if _, err := proto.Marshal(issue); err != nil {
-		return fmt.Errorf("invalid issue %q: %w", issue.Id, err)
+	// IssueName and IssueType become telemetry labels, and Prometheus panics on a label that isn't valid UTF-8.
+	// Other fields may hold such strings: egress sends the report as JSON, which replaces the invalid bytes.
+	if !utf8.ValidString(issue.IssueName) || !utf8.ValidString(issue.IssueType) {
+		return fmt.Errorf("invalid issue %q: issue_name and issue_type must be valid UTF-8", issue.Id)
 	}
 
 	// Clone so the worker owns its copy: reporters may reuse the same *Issue.
@@ -703,6 +704,7 @@ func (h *healthPlatformImpl) resolveIssue(issueID string) {
 
 	stateChanged := false
 	var resolved *healthplatform.Issue
+	var resolvedAt time.Time
 
 	if _, ok := h.issues[issueID]; ok {
 		h.log.Info("Cleared issue: " + issueID)
@@ -719,6 +721,7 @@ func (h *healthPlatformImpl) resolveIssue(issueID string) {
 			stateChanged = true
 		}
 		h.setActiveGauge(persisted.ProtoIssueType)
+		resolvedAt = parseResolvedAt(persisted)
 
 		resolved = &healthplatform.Issue{
 			Id:             issueID,
@@ -736,7 +739,7 @@ func (h *healthPlatformImpl) resolveIssue(issueID string) {
 	}
 
 	if resolved != nil {
-		h.noteResolved(issueID)
+		h.noteResolved(map[string]time.Time{issueID: resolvedAt})
 		h.notifyResolved(resolved)
 	}
 }
@@ -779,6 +782,7 @@ func (h *healthPlatformImpl) resolveAllIssues() {
 
 	now := time.Now().Format(time.RFC3339)
 	var resolved []*healthplatform.Issue
+	resolvedAt := make(map[string]time.Time)
 	activeTypes := make(map[string]struct{})
 
 	for _, persisted := range h.persistedIssues {
@@ -786,6 +790,7 @@ func (h *healthPlatformImpl) resolveAllIssues() {
 			persisted.State = IssueStateResolved
 			persisted.ResolvedAt = now
 			h.recordResolution(persisted)
+			resolvedAt[persisted.IssueID] = parseResolvedAt(persisted)
 			activeTypes[persisted.ProtoIssueType] = struct{}{}
 			resolved = append(resolved, &healthplatform.Issue{
 				Id:             persisted.IssueID,
@@ -810,11 +815,7 @@ func (h *healthPlatformImpl) resolveAllIssues() {
 		h.unsavedChanges.Store(true)
 	}
 
-	ids := make([]string, 0, len(resolved))
-	for _, t := range resolved {
-		ids = append(ids, t.Id)
-	}
-	h.noteResolved(ids...)
+	h.noteResolved(resolvedAt)
 	for _, t := range resolved {
 		h.notifyResolved(t)
 	}
