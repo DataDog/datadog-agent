@@ -24,9 +24,9 @@ const (
 	ErrWrongHash        ErrorType = "hash_mismatch"      // the config has doesn't match what's in the store
 	ErrInvalidCommand   ErrorType = "invalid_command"    // the command block is missing, malformed, or fails validation
 	// Connection/profile errors
-	ErrCannotConnect ErrorType = "device_unreachable" // failed to connect to the device
-	ErrNoProfile     ErrorType = "no_profile"         // the device doesn't have a configured profile and no candidate matched
-	// ErrProfileNotMatched // the device DOES have an explicitly-configured profile but it doesn't agree with the Verify() method
+	ErrCannotConnect      ErrorType = "device_unreachable"     // failed to connect to the device
+	ErrNoProfile          ErrorType = "no_profile"             // the device doesn't have a configured profile and no candidate matched
+	ErrProfileNotMatched  ErrorType = "profile_not_matched"    // the device has an explicitly-configured profile but it doesn't agree with the Verify() method
 	ErrPushUnsupported    ErrorType = "rollback_not_supported" // the device's profile doesn't support pushing config
 	ErrCommandUnsupported ErrorType = "command_unsupported"    // the device's profile doesn't support the requested commands
 	ErrCommandFailed      ErrorType = "command_failed"         // the device rejected a command, or it failed to complete
