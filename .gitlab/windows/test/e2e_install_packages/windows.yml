@@ -230,7 +230,7 @@ new-e2e-windows-eudm-package-a7-x86_64:
   timeout: 45m
 
 new-e2e-installer-windows:
-  extends: .new_e2e_template
+  extends: .new-e2e_with_version
   rules:
     - !reference [.on_installer_or_e2e_changes]
     - !reference [.manual]
