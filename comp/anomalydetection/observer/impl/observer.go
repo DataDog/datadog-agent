@@ -730,6 +730,14 @@ func NewComponent(deps Requires) (Provides, error) {
 		})
 	}
 
+	allowlist, err := loadServiceAllowlist(cfg)
+	if err != nil {
+		return Provides{}, err
+	}
+	if allowlist != nil {
+		obs.setServiceAllowlist(allowlist)
+	}
+
 	// Start periodic metric dump if configured
 	dumpPath := cfg.GetString("anomaly_detection.debug.dump_path")
 	dumpInterval := cfg.GetDuration("anomaly_detection.debug.dump_interval")

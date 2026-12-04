@@ -5409,6 +5409,15 @@ properties:
     node_type: section
     type: object
     properties:
+      allowed_services:
+        node_type: setting
+        type: array
+        default: []
+        items:
+          type: string
+        description: >
+          Allowed service names for anomaly detection ingestion.
+          When empty, all services are allowed.
       anomaly_scorer:
         node_type: section
         type: object
