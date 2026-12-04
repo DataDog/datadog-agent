@@ -43,10 +43,7 @@ go_library(
 
 dd_agent_go_test(
     name = "host_test",
-    srcs = [
-        "host_test.go",
-        "package_versions_test.go",
-    ],
+    srcs = ["host_test.go"],
     embed = [":host"],
     tags = ["go_link:enormous"],
     deps = [
