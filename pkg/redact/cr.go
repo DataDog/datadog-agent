@@ -34,6 +34,12 @@ func ScrubCRManifest(r *unstructured.Unstructured, scrubber *DataScrubber) {
 
 // ScrubUnstructured scrubs the metadata and content of an unstructured object.
 func ScrubUnstructured(r *unstructured.Unstructured, scrubber *DataScrubber) {
+	scrubUnstructuredMetadata(r, scrubber)
+	scrubUnstructuredPodSpec(r, scrubber)
+	ScrubCRManifest(r, scrubber)
+}
+
+func scrubUnstructuredMetadata(r *unstructured.Unstructured, scrubber *DataScrubber) {
 	if annotations := r.GetAnnotations(); len(annotations) > 0 {
 		RemoveSensitiveAnnotationsAndLabels(annotations, nil)
 		scrubAnnotations(annotations, scrubber)
@@ -43,8 +49,6 @@ func ScrubUnstructured(r *unstructured.Unstructured, scrubber *DataScrubber) {
 		RemoveSensitiveAnnotationsAndLabels(nil, labels)
 		r.SetLabels(labels)
 	}
-	scrubUnstructuredPodSpec(r, scrubber)
-	ScrubCRManifest(r, scrubber)
 }
 
 func scrubUnstructuredPodSpec(r *unstructured.Unstructured, scrubber *DataScrubber) {
@@ -58,6 +62,10 @@ func scrubUnstructuredPodSpec(r *unstructured.Unstructured, scrubber *DataScrubb
 		"Deployment.extensions", "DaemonSet.extensions", "ReplicaSet.extensions":
 		path = []string{"spec", "template"}
 	case "CronJob.batch":
+		jobTemplate, _, err := unstructured.NestedFieldNoCopy(r.Object, "spec", "jobTemplate")
+		if jobTemplateMap, ok := jobTemplate.(map[string]interface{}); err == nil && ok {
+			scrubUnstructuredMetadata(&unstructured.Unstructured{Object: jobTemplateMap}, scrubber)
+		}
 		path = []string{"spec", "jobTemplate", "spec", "template"}
 	default:
 		return

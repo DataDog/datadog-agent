@@ -579,6 +579,48 @@ func TestScrubUnstructuredWithoutMetadata(t *testing.T) {
 	assert.Equal(t, map[string]interface{}{"spec": map[string]interface{}{"port": "8080"}}, r.Object)
 }
 
+func TestScrubUnstructuredCronJobTemplateMetadata(t *testing.T) {
+	for _, withPodSpec := range []bool{false, true} {
+		name := "without pod spec"
+		if withPodSpec {
+			name = "with pod spec"
+		}
+		t.Run(name, func(t *testing.T) {
+			jobTemplate := map[string]interface{}{
+				"metadata": map[string]interface{}{
+					"name": "job",
+					"annotations": map[string]interface{}{
+						kubectlLastAppliedConfigAnnotation: "annotation-canary",
+						"settings":                         `{"password":"annotation-canary"}`,
+					},
+					"labels":  map[string]interface{}{consulOriginalPodAnnotation: "label-canary", "app": "web"},
+					"unknown": "preserved",
+				},
+			}
+			if withPodSpec {
+				jobTemplate["spec"] = map[string]interface{}{"template": map[string]interface{}{"spec": map[string]interface{}{}}}
+			}
+			r := &unstructured.Unstructured{Object: map[string]interface{}{
+				"apiVersion": "batch/v1",
+				"kind":       "CronJob",
+				"spec":       map[string]interface{}{"jobTemplate": jobTemplate},
+			}}
+
+			ScrubUnstructured(r, NewDefaultDataScrubber())
+
+			assert.Equal(t, map[string]interface{}{
+				"name": "job",
+				"annotations": map[string]interface{}{
+					kubectlLastAppliedConfigAnnotation: redactedAnnotationValue,
+					"settings":                         `{"password":"********"}`,
+				},
+				"labels":  map[string]interface{}{consulOriginalPodAnnotation: redactedAnnotationValue, "app": "web"},
+				"unknown": "preserved",
+			}, jobTemplate["metadata"])
+		})
+	}
+}
+
 func TestScrubUnstructuredPodSpecs(t *testing.T) {
 	for _, tc := range []struct {
 		apiVersion string
