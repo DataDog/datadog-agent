@@ -4,11 +4,19 @@ VERSION = "1.8.0"
 
 SOURCE_URL_BASE = "https://binaries.ddbuild.io/saluki"
 
+# FIXME(experiment) DO NOT MERGE: Linux artifacts point to an unreleased saluki dev build
+# (pipeline 157725659, commit 3a02ffc50533035d86bc595d5334a40058882451 on
+# oscar.le.dauphin/truncate-spans-and-cache-sql-obfuscation-d53cd402).
+# darwin/windows still use the VERSION release above.
+DEV_VERSION = "v157725659-3a02ffc5"
+
+DEV_SOURCE_URL_BASE = "https://binaries.ddbuild.io/saluki/dev"
+
 HASHES = {
-    "linux-amd64": "cfc7a4c844a8541e6c8c34e63914589860c41d3fb0b7e7aad208946a443b9bd3",
-    "linux-arm64": "9a5940bea016f8b1c6f152237123f74fff0d3fdb3b1d15c02f2b35d372247a38",
-    "fips-linux-amd64": "03062dac0b90e3d0e646025f986450f48896a7b45953a17a76b229a0da262fd9",
-    "fips-linux-arm64": "757864046c97b5b0bfcc6aa1f22581c74c3fb497d16ba81e2223d342304a7747",
+    "linux-amd64": "aabe3bef2abc33a806be0a19ca2586ebff62d3560377e16122dd3970e8c8beb4",
+    "linux-arm64": "84054f5a27311cde8e2c43f51787630413d51937afdbf0d9bb8a0ce8002df040",
+    "fips-linux-amd64": "b915ff78cab14ca347e08c841ab353c3ca34841079e6a373172dba5eb2bb6114",
+    "fips-linux-arm64": "0167161fdd1cd65bbcdb3c7e1ce5b17fdb1cccef20c1157be0d5a82335e5a9fe",
     "darwin-amd64": "f9ad4e1024f8bc1ae5561a4756b50b70672e08ac2b7760753e51e4f6b8c6b6c8",
     "darwin-arm64": "7ff440748db5ac462bf3cf6934868f0e7148398da22ebc32d256e0f98f2d6f0d",
     "windows-amd64": "b6e2ec0f7fc62560b7168a9aa40f99c6f89bec58305e5c3786b6bce7dd95a9e3",
@@ -75,10 +83,10 @@ _ARTIFACTS = {
         patch_cmds = _WINDOWS_PATCH_CMDS if os == "windows" else [],
         sha256 = HASHES[hash_key],
         url = "{base}/agent-data-plane-{version}-{target}.{ext}".format(
-            base = SOURCE_URL_BASE,
+            base = DEV_SOURCE_URL_BASE if os == "linux" else SOURCE_URL_BASE,
             ext = "zip" if os == "windows" else "tar.gz",
             target = hash_key,
-            version = VERSION,
+            version = DEV_VERSION if os == "linux" else VERSION,
         ),
     )
     for hash_key, os in _ARTIFACTS.items()
