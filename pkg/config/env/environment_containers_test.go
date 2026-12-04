@@ -36,11 +36,11 @@ func TestDetectJobSchedulerEvents(t *testing.T) {
 		want       bool
 	}{
 		{"all off", true, nil, false},
-		{"kueue events without kueue", true, map[string]bool{"cluster_agent.kueue.events.enabled": true}, false},
-		{"kueue and its events", true, map[string]bool{"cluster_agent.kueue.enabled": true, "cluster_agent.kueue.events.enabled": true}, true},
-		{"kai and its events", true, map[string]bool{"cluster_agent.kai_scheduler.enabled": true, "cluster_agent.kai_scheduler.events.enabled": true}, true},
-		{"kai without its events", true, map[string]bool{"cluster_agent.kai_scheduler.enabled": true}, false},
-		{"not kubernetes", false, map[string]bool{"cluster_agent.kueue.enabled": true, "cluster_agent.kueue.events.enabled": true}, false},
+		{"kueue events without kueue", true, map[string]bool{"gpu.schedulers.kueue.events.enabled": true}, false},
+		{"kueue and its events", true, map[string]bool{"gpu.schedulers.kueue.enabled": true, "gpu.schedulers.kueue.events.enabled": true}, true},
+		{"kai and its events", true, map[string]bool{"gpu.schedulers.kai.enabled": true, "gpu.schedulers.kai.events.enabled": true}, true},
+		{"kai without its events", true, map[string]bool{"gpu.schedulers.kai.enabled": true}, false},
+		{"not kubernetes", false, map[string]bool{"gpu.schedulers.kueue.enabled": true, "gpu.schedulers.kueue.events.enabled": true}, false},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
