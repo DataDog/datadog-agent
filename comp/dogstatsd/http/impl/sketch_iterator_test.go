@@ -44,8 +44,7 @@ func TestSketchIterator(t *testing.T) {
 	origin, err := originFromHeader(header, tagger)
 	require.NoError(t, err)
 
-	it, err := newSketchIterator(payload, origin, "default", metricname.Matcher{})
-	require.NoError(t, err)
+	it := newSketchIterator(testReader(t, payload), origin, "default", metricname.Matcher{})
 	require.NotNil(t, it)
 
 	require.True(t, it.MoveNext())
@@ -119,8 +118,7 @@ func TestSketchIteratorFilterList(t *testing.T) {
 	origin, err := originFromHeader(http.Header{}, tagger)
 	require.NoError(t, err)
 
-	it, err := newSketchIterator(payload, origin, "default", metricname.NewMatcher([]string{"foo"}, false))
-	require.NoError(t, err)
+	it := newSketchIterator(testReader(t, payload), origin, "default", metricname.NewMatcher([]string{"foo"}, false))
 
 	// bar's summary and bins must not be shifted by foo's skipped points.
 	require.True(t, it.MoveNext())
@@ -171,8 +169,7 @@ func TestSketchIteratorTagMerging(t *testing.T) {
 	origin, err := originFromHeader(header, tagger)
 	require.NoError(t, err)
 
-	it, err := newSketchIterator(payload, origin, "default", metricname.Matcher{})
-	require.NoError(t, err)
+	it := newSketchIterator(testReader(t, payload), origin, "default", metricname.Matcher{})
 
 	require.True(t, it.MoveNext())
 	s := it.Current().(*dogstatsdSketchSeries)
@@ -213,8 +210,7 @@ func TestSketchIteratorHostOverride(t *testing.T) {
 	header := http.Header{}
 	origin, err := originFromHeader(header, tagger)
 	require.NoError(t, err)
-	it, err := newSketchIterator(payload, origin, "default", metricname.Matcher{})
-	require.NoError(t, err)
+	it := newSketchIterator(testReader(t, payload), origin, "default", metricname.Matcher{})
 	require.True(t, it.MoveNext())
 	s := it.Current().(*dogstatsdSketchSeries)
 	require.Equal(t, "foo", s.Name)
@@ -243,8 +239,7 @@ func TestSketchIteratorWrongType(t *testing.T) {
 	header := http.Header{}
 	origin, err := originFromHeader(header, tagger)
 	require.NoError(t, err)
-	it, err := newSketchIterator(payload, origin, "default", metricname.Matcher{})
-	require.NoError(t, err)
+	it := newSketchIterator(testReader(t, payload), origin, "default", metricname.Matcher{})
 	require.False(t, it.MoveNext())
 	require.Error(t, it.err)
 }
