@@ -54,14 +54,6 @@ TOOL_SPECS: tuple[ToolSpec, ...] = (
     ToolSpec("//tasks:write_go_tag_manifest", (), "write_go_tag_manifest.sh"),
 )
 
-# Scoped diff paths owned by each generator check, used for per-check diagnostics
-# and to distinguish already-reported diffs from unexpected tracked-file edits.
-SCOPED_DIFF_PATHS: Mapping[str, tuple[str, ...]] = {
-    "bazel:mod-deps": ("MODULE.bazel.lock",),
-    "bazel:mod-tidy": ("MODULE.bazel", ":(glob)**/*.MODULE.bazel"),
-    "bazel:run-gazelle": ("bazel/go_tags/closure_tags.bzl",),
-}
-
 
 @dataclass(frozen=True)
 class CheckResult:
@@ -116,8 +108,17 @@ class CheckContext:
 
 @dataclass(frozen=True)
 class Check:
+    """Definition of a single Bazel lint check.
+
+    Bundles the check's CI test/section name, runner callable, remediation command,
+    and owned scoped diff paths so future per-check attributes (such as non-fatal
+    reporting or exclusive execution) have a single place to live.
+    """
+
+    name: str
     run: Callable[[CheckContext, TextIO], int]
     remediation: str
+    scoped_diff_paths: tuple[str, ...] = ()
 
 
 def section_id_for(name: str) -> str:
@@ -456,7 +457,7 @@ def run_write_tag_manifest(ctx: CheckContext, log_file: TextIO) -> int:
         ctx,
         "//tasks:write_go_tag_manifest",
         log_file,
-        diff_paths=SCOPED_DIFF_PATHS["bazel:run-gazelle"],
+        diff_paths=CHECKS["bazel:run-gazelle"].scoped_diff_paths,
         check_name="bazel:run-gazelle",
     )
 
@@ -478,7 +479,7 @@ def run_mod_deps(ctx: CheckContext, log_file: TextIO) -> int:
     # 2. use `git diff --exit-code` scoped to MODULE.bazel.lock for per-check diagnostics (with a final unscoped guard).
     return run_cmd_and_diff(
         ["bazel", "mod", "deps", "--lockfile_mode=refresh"],
-        SCOPED_DIFF_PATHS["bazel:mod-deps"],
+        CHECKS["bazel:mod-deps"].scoped_diff_paths,
         cwd=ctx.workspace,
         env=None,
         log_file=log_file,
@@ -489,7 +490,7 @@ def run_mod_deps(ctx: CheckContext, log_file: TextIO) -> int:
 def run_mod_tidy(ctx: CheckContext, log_file: TextIO) -> int:
     return run_cmd_and_diff(
         ["bazel", "mod", "tidy", "--lockfile_mode=off"],
-        SCOPED_DIFF_PATHS["bazel:mod-tidy"],
+        CHECKS["bazel:mod-tidy"].scoped_diff_paths,
         cwd=ctx.workspace,
         env=None,
         log_file=log_file,
@@ -497,34 +498,44 @@ def run_mod_tidy(ctx: CheckContext, log_file: TextIO) -> int:
     )
 
 
-# Ordered check registry: insertion order defines report order and keeps each
-# check's runner and remediation command in one place.
-CHECKS: dict[str, Check] = {
-    "bazel:mod-deps": Check(
+# Ordered check definitions: list order defines report order, and CHECKS indexes
+# the same rich Check objects by CI test/section name.
+CHECK_DEFS: tuple[Check, ...] = (
+    Check(
+        name="bazel:mod-deps",
         run=run_mod_deps,
         remediation="bazel mod deps",
+        scoped_diff_paths=("MODULE.bazel.lock",),
     ),
-    "bazel:mod-tidy": Check(
+    Check(
+        name="bazel:mod-tidy",
         run=run_mod_tidy,
         remediation="bazel mod tidy",
+        scoped_diff_paths=("MODULE.bazel", ":(glob)**/*.MODULE.bazel"),
     ),
-    "bazel:query-missing-manual-tags": Check(
+    Check(
+        name="bazel:query-missing-manual-tags",
         run=run_query_missing_manual_tags,
         remediation='Add "manual" tags to each of the above locations',
     ),
-    "bazel:run-buildifier-test": Check(
+    Check(
+        name="bazel:run-buildifier-test",
         run=run_buildifier_test,
         remediation="bazel run //bazel/buildifier",
     ),
-    "bazel:run-gazelle": Check(
+    Check(
+        name="bazel:run-gazelle",
         run=run_gazelle,
         remediation="bazel run //:gazelle && dda inv go.write-tag-manifest",
+        scoped_diff_paths=("bazel/go_tags/closure_tags.bzl",),
     ),
-    "bazel:run-go-mod-tidy": Check(
+    Check(
+        name="bazel:run-go-mod-tidy",
         run=run_go_mod_tidy,
         remediation="bazel run //:go_mod_tidy_all",
     ),
-}
+)
+CHECKS: dict[str, Check] = {check.name: check for check in CHECK_DEFS}
 
 
 def generate_launchers(
@@ -640,8 +651,8 @@ def check_unscoped_git_diff(
     already_reported_excludes = [
         _to_exclude_pathspec(path)
         for result in results
-        if result.scoped_diff_reported
-        for path in SCOPED_DIFF_PATHS.get(result.name, ())
+        if result.scoped_diff_reported and result.name in CHECKS
+        for path in CHECKS[result.name].scoped_diff_paths
     ]
 
     def _run_guard(log_file: TextIO) -> int:

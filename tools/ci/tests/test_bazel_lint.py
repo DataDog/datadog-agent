@@ -70,11 +70,23 @@ class ChecksRegistryTests(unittest.TestCase):
                 "bazel:run-go-mod-tidy",
             ],
         )
+        self.assertEqual([check.name for check in bazel_lint.CHECK_DEFS], list(bazel_lint.CHECKS))
         self.assertFalse(hasattr(bazel_lint, "CHECK_ORDER"))
         self.assertFalse(hasattr(bazel_lint, "REMEDIATIONS"))
+        self.assertFalse(hasattr(bazel_lint, "SCOPED_DIFF_PATHS"))
         for name, check in bazel_lint.CHECKS.items():
+            self.assertEqual(check.name, name)
             self.assertTrue(callable(check.run), name)
             self.assertTrue(check.remediation.strip(), name)
+        self.assertEqual(bazel_lint.CHECKS["bazel:mod-deps"].scoped_diff_paths, ("MODULE.bazel.lock",))
+        self.assertEqual(
+            bazel_lint.CHECKS["bazel:mod-tidy"].scoped_diff_paths,
+            ("MODULE.bazel", ":(glob)**/*.MODULE.bazel"),
+        )
+        self.assertEqual(
+            bazel_lint.CHECKS["bazel:run-gazelle"].scoped_diff_paths,
+            ("bazel/go_tags/closure_tags.bzl",),
+        )
 
 
 class ReportFormattingTests(unittest.TestCase):
