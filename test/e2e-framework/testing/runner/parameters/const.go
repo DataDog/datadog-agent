@@ -47,10 +47,6 @@ const (
 	GCPPrivateKeyPath StoreKey = StoreKey(components.CloudProviderGCP + PrivateKeyPathSuffix)
 	//GCPPublicKeyPath public ssh key path
 	GCPPublicKeyPath StoreKey = StoreKey(components.CloudProviderGCP + PublicKeyPathSuffix)
-	//SSHPrivateKeyPassword private ssh key password, for pre-existing hosts
-	SSHPrivateKeyPassword StoreKey = StoreKey(components.CloudProviderSSH + PrivateKeyPasswordSuffix)
-	//SSHPrivateKeyPath private ssh key path, for pre-existing hosts
-	SSHPrivateKeyPath StoreKey = StoreKey(components.CloudProviderSSH + PrivateKeyPathSuffix)
 	// LocalPublicKeyPath public ssh key path
 	LocalPublicKeyPath StoreKey = "local_public_key_path"
 	// PulumiPassword config file parameter name

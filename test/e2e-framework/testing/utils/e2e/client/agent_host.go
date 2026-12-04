@@ -32,7 +32,14 @@ func newAgentHostExecutor(osFamily os.Family, host *Host, params *agentclientpar
 		baseCommand = fmt.Sprintf(`& "%s\bin\agent.exe"`, installPath)
 	case os.LinuxFamily:
 		baseCommand = "sudo datadog-agent"
-	case os.MacOSFamily, os.AIXFamily:
+	case os.MacOSFamily:
+		// Commands run over SSH use a non-interactive, non-login shell, which never sources
+		// /etc/zprofile, so PATH stays at sshd's minimal default and never picks up
+		// /usr/local/bin, where the .dmg links the binary. sudo is required for the same reason
+		// as on Linux: auth_token is only readable by root.
+		baseCommand = "sudo /usr/local/bin/datadog-agent"
+	case os.AIXFamily:
+		// /usr/bin/datadog-agent is on the default PATH and sessions run as root
 		baseCommand = "datadog-agent"
 	default:
 		panic(fmt.Sprintf("unsupported OS family: %v", osFamily))
