@@ -48,20 +48,58 @@ func TestConstructorDoesNotCollectHostname(t *testing.T) {
 	})
 }
 
-func TestBuildFieldsFunctionAppAndSlot(t *testing.T) {
+func TestBuildFieldsFunctionApp(t *testing.T) {
 	t.Setenv("FUNCTIONS_WORKER_RUNTIME", "dotnet")
-	t.Setenv("WEBSITE_SLOT_NAME", "Staging")
+	t.Setenv("WEBSITE_DEFAULT_HOSTNAME", "my-app.azurewebsites.net")
 	aasEnv(t)
 
-	fields := buildFields()
+	fields := buildFields(logmock.New(t))
 
 	require.NotNil(t, fields)
 	assert.Equal(t, "azure_function", fields["workload_type"])
-	assert.Equal(
-		t,
-		"/subscriptions/sub-123/resourcegroups/my-rg/providers/microsoft.web/sites/my-app/slots/staging",
-		fields["resource_id"],
-	)
+}
+
+func TestBuildFieldsResourceID(t *testing.T) {
+	const siteResourceID = "/subscriptions/sub-123/resourcegroups/my-rg/providers/microsoft.web/sites/my-app"
+
+	tests := []struct {
+		name            string
+		defaultHostname string
+		want            string
+	}{
+		{
+			name:            "production slot",
+			defaultHostname: "My-App.azurewebsites.net",
+			want:            siteResourceID,
+		},
+		{
+			name:            "staging slot with a classic host name",
+			defaultHostname: "My-App-Staging.azurewebsites.net",
+			want:            siteResourceID + "/slots/staging",
+		},
+		{
+			name:            "staging slot with a unique host name",
+			defaultHostname: "my-app-staging-0123456789abcdef.eastus-01.azurewebsites.net",
+			want:            siteResourceID + "/slots/staging",
+		},
+		{
+			name:            "host name that gives no slot",
+			defaultHostname: "my-app.example.com",
+			want:            siteResourceID,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			aasEnv(t)
+			t.Setenv("WEBSITE_DEFAULT_HOSTNAME", tt.defaultHostname)
+			t.Setenv("WEBSITE_SLOT_NAME", "Other")
+
+			fields := buildFields(logmock.New(t))
+
+			require.NotNil(t, fields)
+			assert.Equal(t, tt.want, fields["resource_id"])
+		})
+	}
 }
 
 func TestWorkloadTypeFunctionAppWhenRuntimeIsEmpty(t *testing.T) {
