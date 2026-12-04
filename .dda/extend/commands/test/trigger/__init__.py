@@ -15,13 +15,20 @@ if TYPE_CHECKING:
 CONFIRM_THRESHOLD = 50
 
 
-@dynamic_command(short_help="Start selected manual jobs on a PR's existing pipeline")
+@dynamic_command(short_help="Start selected manual jobs on a PR's existing pipeline", features=["codeowners"])
 @click.option(
     "--job",
     "-j",
     "jobs",
     multiple=True,
     help="Name of the job to start; `*` and `?` are wildcards (quote them). Repeatable.",
+)
+@click.option(
+    "--team",
+    "-t",
+    "teams",
+    multiple=True,
+    help="Start the test jobs this team owns in .gitlab/JOBOWNERS (e.g. agent-devx). Repeatable.",
 )
 @click.option(
     "--pr", "pr_reference", help="Pull request: number, owner/repo#N or URL. Default: the current branch's PR."
@@ -38,6 +45,7 @@ def cmd(
     app: Application,
     *,
     jobs: tuple[str, ...],
+    teams: tuple[str, ...],
     pr_reference: str | None,
     repo: str | None,
     dry_run: bool,
@@ -67,6 +75,10 @@ def cmd(
         dda test trigger --job 'new-e2e-process*' --dry-run
 
         dda test trigger --pr 12345 --job new-e2e-language-detection --json
+
+        dda test trigger --team container-experiences --dry-run
+
+    Selections can be combined; the union of what they select is started.
     """
     import json
 
@@ -76,6 +88,8 @@ def cmd(
     from ci_trigger.http import CiApiError
     from ci_trigger.plan import ExitCode, Selector, Trigger, select_request
     from ci_trigger.pr import PullRequestError, resolve_pull_request
+    from ci_trigger.selection import SelectionError, team_selector
+    from utils.jobowners import JOBOWNERS_PATH, JobOwners
 
     context: dict = {}
 
@@ -86,9 +100,8 @@ def cmd(
             app.output(json.dumps(document, indent=2), markup=False)
         app.abort(message, code=int(code))
 
-    selectors = [Selector("job", pattern) for pattern in jobs]
-    if not selectors:
-        fail("Nothing selected: pass at least one --job.", ExitCode.USAGE)
+    if not (jobs or teams):
+        fail("Nothing selected: pass at least one --job or --team.", ExitCode.USAGE)
 
     try:
         pr = resolve_pull_request(pr_reference, repo)
@@ -104,6 +117,21 @@ def cmd(
             config = GitlabConfig.load(file_reader(root, ref), file_lister(root, ref))
     except (GitlabConfigError, OSError) as e:
         fail(f"Cannot load the GitLab CI configuration: {e}", ExitCode.USAGE)
+
+    selectors = [Selector("job", pattern) for pattern in jobs]
+    try:
+        if teams:
+            if ref is None:
+                # Ownership must come from the commit the pipeline runs, not from the working tree.
+                fail("--team needs the PR's head commit locally; fetch it and re-run.", ExitCode.USAGE)
+            jobowners = file_reader(root, ref)(JOBOWNERS_PATH)
+            if jobowners is None:
+                fail(f"{JOBOWNERS_PATH} not found", ExitCode.USAGE)
+            owners = JobOwners(jobowners)
+            selectors += [team_selector(team, owners, config) for team in teams]
+    except (SelectionError, GitlabConfigError) as e:
+        # Selecting resolves every test job of the configuration: a broken template elsewhere shows up here
+        fail(str(e), ExitCode.USAGE)
 
     client = DdciClient()
 
