@@ -21,8 +21,7 @@ const (
 	CloudProviderAzure CloudProviderIdentifier = "azure"
 	CloudProviderGCP   CloudProviderIdentifier = "gcp"
 	// CloudProviderSSH identifies a pre-existing host reached over SSH
-	// directly (not provisioned through a cloud provider). It is not tied to
-	// an OS: an AIX LPAR or a plain Linux box both use it.
+	// directly (not provisioned through a cloud provider).
 	CloudProviderSSH CloudProviderIdentifier = "ssh"
 )
 
