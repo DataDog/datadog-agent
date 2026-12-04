@@ -20,3 +20,5 @@ deprecations:
 
     The environment variables follow the new names, for example
     ``DD_GPU_SCHEDULERS_KUEUE_ENABLED``.
+    If a setting is set under both its former and its new name, the former name
+    wins: remove it when you switch to the new one.
