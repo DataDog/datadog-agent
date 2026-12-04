@@ -13,6 +13,7 @@ def _exec_checked(rctx, arguments, environment, op, working_directory = ""):
             res.stdout,
             res.stderr,
         ))
+    return res
 
 def _impl(rctx):
     sdk = rctx.path(rctx.attr._go_sdk).dirname
@@ -48,6 +49,24 @@ def _impl(rctx):
         working_directory = "_work",
     )
 
+    # Pin the packer build to the host SDK's OS/arch and disable GOENV so inherited
+    # cross-compilation variables or saved `go env -w` settings cannot make `go run`
+    # produce an unexecutable binary on the repository host.
+    pack_env = dict(env)
+    pack_env["GOENV"] = "off"
+    host_res = _exec_checked(
+        rctx,
+        arguments = [go, "env", "GOHOSTOS", "GOHOSTARCH"],
+        environment = pack_env,
+        op = "query host Go SDK GOOS/GOARCH",
+    )
+    host_lines = [line.strip() for line in host_res.stdout.splitlines() if line.strip()]
+    if len(host_lines) != 2:
+        fail("unexpected output from `go env GOHOSTOS GOHOSTARCH`: {!r}".format(host_res.stdout))
+    pack_env["CGO_ENABLED"] = "0"
+    pack_env["GOOS"] = host_lines[0]
+    pack_env["GOARCH"] = host_lines[1]
+
     _exec_checked(
         rctx,
         arguments = [
@@ -57,7 +76,7 @@ def _impl(rctx):
             str(rctx.path("_gomodcache")),
             str(rctx.path("gomodcache.tar.gz")),
         ],
-        environment = env,
+        environment = pack_env,
         op = "pack dyninst testprogs gomodcache.tar.gz",
     )
 
