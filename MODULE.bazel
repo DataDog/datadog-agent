@@ -652,6 +652,9 @@ include("//deps/libffi:libffi.MODULE.bazel")
 include("//deps/libseccomp:libseccomp.MODULE.bazel")
 
 # buildifier: leave-alone
+include("//deps/libselinux:libselinux.MODULE.bazel")
+
+# buildifier: leave-alone
 include("//deps/libsepol:libsepol.MODULE.bazel")
 
 # buildifier: leave-alone
