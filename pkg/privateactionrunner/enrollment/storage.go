@@ -165,8 +165,26 @@ func writeIdentityFile(filePath string, identity *PersistedIdentity) error {
 		return fmt.Errorf("failed to marshal identity content to JSON: %w", err)
 	}
 
-	if err := os.WriteFile(filePath, jsonData, 0600); err != nil {
-		return fmt.Errorf("failed to write temporary identity file: %w", err)
+	// Write a temporary file and rename it over the identity, so a failed write never
+	// leaves a truncated identity behind. CreateTemp creates the file with mode 0600.
+	tmp, err := os.CreateTemp(filepath.Dir(filePath), filepath.Base(filePath)+".tmp-")
+	if err != nil {
+		return fmt.Errorf("failed to create temporary identity file: %w", err)
+	}
+	tmpName := tmp.Name()
+	_, err = tmp.Write(jsonData)
+	if err == nil {
+		err = tmp.Sync()
+	}
+	if closeErr := tmp.Close(); err == nil {
+		err = closeErr
+	}
+	if err == nil {
+		err = os.Rename(tmpName, filePath)
+	}
+	if err != nil {
+		os.Remove(tmpName)
+		return fmt.Errorf("failed to write identity file: %w", err)
 	}
 	return nil
 }

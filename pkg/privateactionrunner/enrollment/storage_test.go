@@ -8,7 +8,9 @@ package enrollment
 import (
 	"context"
 	"crypto/ecdsa"
+	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -144,6 +146,44 @@ func TestFileIdentityStorage_EncryptionKey(t *testing.T) {
 		loaded, err = storage.LoadEncryptionKey(ctx, result.URN)
 		require.NoError(t, err)
 		assert.Equal(t, key.ID(), loaded.ID())
+	})
+
+	t.Run("a failed backfill keeps the identity", func(t *testing.T) {
+		if runtime.GOOS == "windows" || os.Geteuid() == 0 {
+			t.Skip("needs a directory the test cannot write to")
+		}
+		storage, result := newIdentity(t)
+		require.NoError(t, storage.Persist(ctx, result))
+		filePath := GetIdentityFilePath(storage.cfg)
+		before, err := os.ReadFile(filePath)
+		require.NoError(t, err)
+
+		dir := filepath.Dir(filePath)
+		require.NoError(t, os.Chmod(dir, 0o500))
+		t.Cleanup(func() { os.Chmod(dir, 0o700) })
+		key, err := runnerkey.Generate()
+		require.NoError(t, err)
+		_, err = storage.PersistEncryptionKey(ctx, result.URN, key)
+		require.Error(t, err)
+
+		after, err := os.ReadFile(filePath)
+		require.NoError(t, err)
+		assert.Equal(t, before, after)
+	})
+
+	t.Run("writing the identity leaves no temporary file", func(t *testing.T) {
+		storage, result := newIdentity(t)
+		require.NoError(t, storage.Persist(ctx, result))
+		filePath := GetIdentityFilePath(storage.cfg)
+		entries, err := os.ReadDir(filepath.Dir(filePath))
+		require.NoError(t, err)
+		require.Len(t, entries, 1)
+		assert.Equal(t, filepath.Base(filePath), entries[0].Name())
+		if runtime.GOOS != "windows" {
+			info, err := os.Stat(filePath)
+			require.NoError(t, err)
+			assert.Equal(t, os.FileMode(0o600), info.Mode().Perm())
+		}
 	})
 
 	t.Run("backfill refuses another identity", func(t *testing.T) {

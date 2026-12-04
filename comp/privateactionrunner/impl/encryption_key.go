@@ -16,6 +16,7 @@ import (
 	parconfig "github.com/DataDog/datadog-agent/pkg/privateactionrunner/adapters/config"
 	"github.com/DataDog/datadog-agent/pkg/privateactionrunner/libs/runnerkey"
 	"github.com/DataDog/datadog-agent/pkg/privateactionrunner/opms"
+	"github.com/DataDog/datadog-agent/pkg/privateactionrunner/util"
 )
 
 // encryptionKeyRegistrationTimeout bounds the background registration retries.
@@ -113,12 +114,7 @@ func (p *PrivateActionRunner) registerEncryptionKey(ctx context.Context, cfg *pa
 		ctx, cancel := context.WithTimeout(ctx, encryptionKeyRegistrationTimeout)
 		defer cancel()
 		_, err := backoff.Retry(ctx, func() (struct{}, error) {
-			err := opms.RegisterEncryptionKey(ctx, p.coreConfig, cfg, key)
-			var httpErr *opms.HTTPError
-			if errors.As(err, &httpErr) && httpErr.StatusCode >= 400 && httpErr.StatusCode < 500 {
-				return struct{}{}, backoff.Permanent(err)
-			}
-			return struct{}{}, err
+			return struct{}{}, stopRetryingRegistration(opms.RegisterEncryptionKey(ctx, p.coreConfig, cfg, key))
 		}, backoff.WithMaxElapsedTime(encryptionKeyRegistrationTimeout))
 		var httpErr *opms.HTTPError
 		switch {
@@ -131,4 +127,14 @@ func (p *PrivateActionRunner) registerEncryptionKey(ctx context.Context, cfg *pa
 			p.logger.Warnf("Failed to register private action runner encryption key %s: %v", key.ID(), err)
 		}
 	}()
+}
+
+// stopRetryingRegistration marks a registration error as permanent when resending the
+// request cannot succeed. Throttling and other transient 4xx responses keep retrying.
+func stopRetryingRegistration(err error) error {
+	var httpErr *opms.HTTPError
+	if errors.As(err, &httpErr) && !util.IsRetryableHTTPStatus(httpErr.StatusCode) {
+		return backoff.Permanent(err)
+	}
+	return err
 }

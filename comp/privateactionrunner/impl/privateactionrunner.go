@@ -495,10 +495,21 @@ func (p *PrivateActionRunner) StopExecutor(ctx context.Context) error {
 	return stopErr
 }
 
-func (p *PrivateActionRunner) start(ctx context.Context) error {
+func (p *PrivateActionRunner) start(ctx context.Context) (err error) {
 	// Keep the parent context's deadline for the startup phase (config, enrollment, etc.)
-	// but allow Stop() to cancel as well.
-	ctx, p.cancelStart = context.WithCancel(ctx)
+	// but allow Stop() to cancel as well. runCtx outlives startup for background work
+	// that must run until Stop(), not until the fx start timeout.
+	runCtx, cancelRun := context.WithCancel(context.WithoutCancel(ctx))
+	ctx, cancelStartup := context.WithCancel(ctx)
+	p.cancelStart = func() {
+		cancelStartup()
+		cancelRun()
+	}
+	defer func() {
+		if err != nil {
+			cancelRun()
+		}
+	}()
 	defer p.logger.Flush()
 	cfg, err := p.getRunnerConfig(ctx)
 	if errors.Is(err, opms.ErrEnrollmentRejected) {
@@ -523,6 +534,7 @@ func (p *PrivateActionRunner) start(ctx context.Context) error {
 		ExtraTags:     cfg.Tags,
 	}
 	ctx = observability.AddCommonTagsToLogs(ctx, commonTags)
+	runCtx = observability.AddCommonTagsToLogs(runCtx, commonTags)
 	// Stamp runner identity (runner_id, runner_version, modes) on every PAR metric so
 	// executions are attributable to the runner that produced them. Done here because
 	// runner_id is only finalized after enrollment.
@@ -541,7 +553,7 @@ func (p *PrivateActionRunner) start(ctx context.Context) error {
 	keysManager := p.getKeysManager()
 	taskVerifier := taskverifier.NewTaskVerifier(keysManager, cfg)
 	opmsClient := opms.NewClient(p.coreConfig, cfg)
-	p.registerEncryptionKey(ctx, cfg)
+	p.registerEncryptionKey(runCtx, cfg)
 
 	p.workflowRunner, err = runners.NewWorkflowRunner(cfg, p.coreConfig, p.rcClient, keysManager, taskVerifier, opmsClient, p.traceroute, p.eventPlatform, p.pcapUploader, p.hostnameGetter, p.ipc.GetClient(), p.ha, p.ka)
 	if err != nil {
