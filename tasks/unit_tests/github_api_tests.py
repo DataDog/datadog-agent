@@ -209,3 +209,41 @@ class TestGetCiRepository(unittest.TestCase):
             from tasks.libs.ciproviders.github_api import get_ci_repository
 
             self.assertEqual(get_ci_repository(), 'DataDog/datadog-agent')
+
+    def test_missing_repository_in_github_actions_fails_closed(self):
+        with (
+            patch('os.environ', {}),
+            patch('tasks.libs.common.utils.running_in_github_actions', return_value=True),
+        ):
+            from tasks.libs.ciproviders.github_api import get_ci_repository
+
+            with self.assertRaises(RuntimeError):
+                get_ci_repository()
+
+    def test_api_url_in_github_actions_follows_the_running_instance(self):
+        with (
+            patch('os.environ', {'GITHUB_API_URL': 'https://example.github.com/api/v3'}),
+            patch('tasks.libs.common.utils.running_in_github_actions', return_value=True),
+        ):
+            from tasks.libs.ciproviders.github_api import get_ci_api_url
+
+            self.assertEqual(get_ci_api_url(), 'https://example.github.com/api/v3')
+
+    def test_api_url_outside_github_actions_uses_the_default(self):
+        with (
+            patch('os.environ', {}),
+            patch('tasks.libs.common.utils.running_in_github_actions', return_value=False),
+        ):
+            from tasks.libs.ciproviders.github_api import get_ci_api_url
+
+            self.assertEqual(get_ci_api_url(), 'https://api.github.com')
+
+    def test_missing_api_url_in_github_actions_fails_closed(self):
+        with (
+            patch('os.environ', {}),
+            patch('tasks.libs.common.utils.running_in_github_actions', return_value=True),
+        ):
+            from tasks.libs.ciproviders.github_api import get_ci_api_url
+
+            with self.assertRaises(RuntimeError):
+                get_ci_api_url()
