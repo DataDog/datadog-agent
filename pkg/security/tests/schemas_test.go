@@ -93,7 +93,7 @@ func TestResolveUpstreamEventSchemaUsesEnvRef(t *testing.T) {
 	})
 
 	GitAncestorOnMain = "2222222222222222222222222222222222222222"
-	t.Setenv("DD_CWS_GIT_ANCESTOR_ON_MAIN", "1111111111111111111111111111111111111111")
+	t.Setenv("DD_CWS_GIT_ANCESTOR_ON_MAIN", "  1111111111111111111111111111111111111111  ")
 
 	wantURL := "https://raw.githubusercontent.com/DataDog/datadog-agent/1111111111111111111111111111111111111111/docs/cloud-workload-security/backend_linux.schema.json"
 	var probedMethod, probedURL string
