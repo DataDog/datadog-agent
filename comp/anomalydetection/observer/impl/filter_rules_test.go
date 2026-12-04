@@ -1356,14 +1356,14 @@ func TestHandleFilteredMetricPublicationAtIntervalBoundary(t *testing.T) {
 	telComp := telemetryimpl.NewMock(t)
 	h := newFilteredMetricHandle(t, "kubelet", telComp)
 
-	h.pendingFilteredSource.Store(1)
-	h.pendingFilteredAgent.Store(1)
+	h.pendingFilteredShards[0].source.Store(1)
+	h.pendingFilteredShards[0].agent.Store(1)
 	h.publishFilteredMetricsIfDue(1)
 	requireCounterMetricValueBySource(t, "kubelet", 1.0, telComp)
 	requireCounterMetricValueBySource(t, observerdef.AgentNamespace, 1.0, telComp)
 
 	// The interval is half-open: one second after the first claim is due.
-	h.pendingFilteredSource.Store(2)
+	h.pendingFilteredShards[0].source.Store(2)
 	h.publishFilteredMetricsIfDue(1 + int64(filteredMetricPublishInterval))
 	requireCounterMetricValueBySource(t, "kubelet", 3.0, telComp)
 	requireCounterMetricValueBySource(t, observerdef.AgentNamespace, 1.0, telComp)
@@ -1373,8 +1373,8 @@ func TestHandleFilteredMetricRepeatedPublicationDoesNotDoubleCount(t *testing.T)
 	telComp := telemetryimpl.NewMock(t)
 	h := newFilteredMetricHandle(t, "kubelet", telComp)
 
-	h.pendingFilteredSource.Store(1)
-	h.pendingFilteredAgent.Store(2)
+	h.pendingFilteredShards[0].source.Store(1)
+	h.pendingFilteredShards[0].agent.Store(2)
 	h.publishFilteredMetricsIfDue(1)
 	publishFilteredMetricsForTest(h)
 
@@ -1406,7 +1406,7 @@ func TestHandleFilteredMetricIdleTailRemainsPending(t *testing.T) {
 	requireCounterMetricValueBySource(t, "check", 1.0, telComp)
 
 	// Simulate an idle producer tail that remains pending until the next call.
-	h.pendingFilteredSource.Store(2)
+	h.pendingFilteredShards[0].source.Store(2)
 	requireCounterMetricValueBySource(t, "check", 1.0, telComp)
 	publishFilteredMetricsForTest(h)
 	requireCounterMetricValueBySource(t, "check", 3.0, telComp)
@@ -1517,11 +1517,7 @@ func TestServiceAllowlistRunsBeforeRulesAndChannel(t *testing.T) {
 	assert.Empty(t, metricsCh)
 	h.forcePublishFilteredMetrics()
 	assert.Zero(t, h.dropCount.Load())
-	metricFamilies, err := telComp.Gather(telemetry.NoFilter)
-	require.NoError(t, err)
-	for _, family := range metricFamilies {
-		assert.NotEqual(t, "observer__"+telemetryFilteredMetrics, family.GetName())
-	}
+	requireCounterMetricValueBySource(t, "dogstatsd", 10.0, telComp)
 
 	// Allowed service metric is admitted into metricsCh without backpressure drop.
 	dropped := h.ObserveMetricAndReportDrop(&metricObs{
@@ -1558,7 +1554,7 @@ func TestServiceAllowlistBypassForLogMetricsAndSyncReplay(t *testing.T) {
 	// External metrics in synchronous replay respect the service allowlist.
 	rejected := prepareMetricIngest("check", 56, logMetric, filter)
 	assert.Nil(t, rejected.metric)
-	assert.Empty(t, rejected.source)
+	assert.Equal(t, "check", rejected.source)
 
 	allowedMetric := &metricObs{
 		name: "http.requests",
