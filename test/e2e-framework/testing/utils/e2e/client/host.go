@@ -295,13 +295,12 @@ func (h *Host) FileExists(path string) (bool, error) {
 
 // EnsureFileIsReadable add readable rights to a remote file
 func (h *Host) EnsureFileIsReadable(path string) error {
-	// nothing to do on Windows, and on AIX the session runs as root
-	if h.osFamily == oscomp.WindowsFamily || h.osFamily == oscomp.AIXFamily {
-		return nil
-	}
-	_, err := h.Execute("sudo chmod +r " + path)
-	if err != nil {
-		return fmt.Errorf("failed to make file readable: %w", err)
+	// ensure the file is readable on the remote host (AIX sessions run as root)
+	if h.osFamily != oscomp.WindowsFamily && h.osFamily != oscomp.AIXFamily {
+		_, err := h.Execute("sudo chmod +r " + path)
+		if err != nil {
+			return fmt.Errorf("failed to make file readable: %w", err)
+		}
 	}
 	return nil
 }
