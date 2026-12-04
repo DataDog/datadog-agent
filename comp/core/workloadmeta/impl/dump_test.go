@@ -307,6 +307,21 @@ func TestScrubCreatedBy(t *testing.T) {
 			expected:  "|1 GITHUB_TOKEN=******** /bin/sh -c make",
 		},
 		{
+			name:      "multiline private key ARG",
+			createdBy: "ARG SSH_PRIVATE_KEY=-----BEGIN PRIVATE KEY-----\nMIIEvQIBADANBgkqhkiG9w0BAQEFAASC\nQUJDRA==\n-----END PRIVATE KEY-----",
+			expected:  "ARG SSH_PRIVATE_KEY=********",
+		},
+		{
+			name:      "multiline private key RUN build arg",
+			createdBy: "RUN |2 SSH_PRIVATE_KEY=-----BEGIN PRIVATE KEY-----\nMIIEvQIBADANBgkqhkiG9w0BAQEFAASC\nQUJDRA==\n-----END PRIVATE KEY----- APP_VERSION=1.0 /bin/sh -c echo hi # buildkit",
+			expected:  "RUN |2 SSH_PRIVATE_KEY=******** APP_VERSION=1.0 /bin/sh -c echo hi # buildkit",
+		},
+		{
+			name:      "PEM block with a non-sensitive name",
+			createdBy: "ARG DEPLOY_KEY=-----BEGIN OPENSSH PRIVATE KEY-----\nb3BlbnNzaC1rZXktdjEAAAAA\nQUJDRA==\n-----END OPENSSH PRIVATE KEY-----",
+			expected:  "ARG DEPLOY_KEY=********",
+		},
+		{
 			name:      "sensitive variable set in the shell command",
 			createdBy: "RUN /bin/sh -c GITHUB_TOKEN=abc make build # buildkit",
 			expected:  "RUN /bin/sh -c GITHUB_TOKEN=******** make build # buildkit",

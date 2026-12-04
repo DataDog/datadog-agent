@@ -29,8 +29,13 @@ var (
 	pairListPrefix = regexp.MustCompile(`^(?:/bin/sh -c #\(nop\)\s+)?(?:ARG|ENV|LABEL)\s|^(?:RUN )?(\|\d+\s)`)
 
 	// pairKeyPattern matches a key in a KEY=value list. Builders record values
-	// unquoted, so a value runs until the next key.
-	pairKeyPattern = regexp.MustCompile(`(?:^|\s)([^\s=]+)=`)
+	// unquoted and separate pairs with a space, so a value runs until the next
+	// key. Values can span lines, such as private keys passed as build args.
+	pairKeyPattern = regexp.MustCompile(`(?:^| )([^\s=]+)=`)
+
+	// pemPattern matches PEM blocks such as private keys, which are redacted
+	// whatever the name of the variable holding them.
+	pemPattern = regexp.MustCompile(`(?s)-----BEGIN [A-Z0-9 ]+-----(?:.*?-----END [A-Z0-9 ]+-----|.*)`)
 
 	// shellPattern matches the default shells, which mark the end of the build
 	// args of a RUN step.
@@ -56,10 +61,11 @@ func scrubImageHistory(img *wmdef.ContainerImageMetadata) *wmdef.ContainerImageM
 	return &scrubbed
 }
 
-// scrubCreatedBy redacts the values of sensitive build args and ENV variables,
-// then applies the default scrubber, which also covers values whose name is not
+// scrubCreatedBy redacts PEM blocks and the values of sensitive build args and
+// ENV variables, then applies the default scrubber, which also covers values whose name is not
 // sensitive, such as credentials in PIP_INDEX_URL=https://user:pass@host.
 func scrubCreatedBy(createdBy string) string {
+	createdBy = pemPattern.ReplaceAllString(createdBy, redactedValue)
 	start, end := pairListBounds(createdBy)
 	scrubbed := scrubCommand(createdBy[:start]) + scrubPairList(createdBy[start:end]) + scrubCommand(createdBy[end:])
 	return scrubber.ScrubLine(scrubbed)
