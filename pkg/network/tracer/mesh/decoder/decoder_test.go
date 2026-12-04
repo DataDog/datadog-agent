@@ -712,6 +712,70 @@ func TestWaypointL7CrossPairing(t *testing.T) {
 	assert.Equal(t, uint64(len("HTTP/1.1 200 OK\r\nContent-Length: 4\r\n\r\nECHO")), pairedOut.ResponseBytes)
 }
 
+func TestSidecarPlaintextLeg1MultiContainerDisambiguation(t *testing.T) {
+	dec := New(DefaultConfig())
+
+	// Two containers in the SAME pod (100.64.6.6) talking to the SAME VIP:8080 over Envoy's shared mTLS socket!
+	leg1A := makeTuple("127.0.0.1", 15001, "100.64.6.6", 51774, 200) // container-A
+	leg1B := makeTuple("127.0.0.1", 15001, "100.64.6.6", 51788, 200) // container-B
+	leg2 := makeTuple("100.64.6.6", 48966, "100.64.1.68", 8080, 200) // shared upstream mTLS socket to vthl7
+
+	plaintextEv := func(tuple mesh.RawConnTuple, tid uint32, ts uint64, payload []byte) mesh.Event {
+		ev := dataEvent(tuple, mesh.ProxyTypeEnvoy, mesh.DirectionRX, 0, ts, payload, true)
+		ev.Header.Pid = 10734
+		ev.Header.Tid = tid
+		ev.Header.Flags |= mesh.FlagPlaintext
+		return ev
+	}
+	mtlsEv := func(tuple mesh.RawConnTuple, dir mesh.Direction, tid uint32, ts uint64, payload []byte) mesh.Event {
+		ev := dataEvent(tuple, mesh.ProxyTypeEnvoy, dir, 0x555, ts, payload, true)
+		ev.Header.Pid = 10734
+		ev.Header.Tid = tid
+		return ev
+	}
+
+	reqA := "GET /service-a HTTP/1.1\r\nHost: sb1-server:8080\r\n\r\n"
+	reqB := "GET /service-b HTTP/1.1\r\nHost: sb1-server:8080\r\n\r\n"
+	respOK := "HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nOK"
+
+	// Container A (port 51774) and Container B (port 51788) send plaintext to 127.0.0.1:15001
+	dec.HandleEvent(plaintextEv(leg1A, 10, 1_000_000, []byte(reqA)))
+	dec.HandleEvent(mtlsEv(leg2, mesh.DirectionTX, 10, 1_000_100, []byte(reqA)))
+	dec.HandleEvent(mtlsEv(leg2, mesh.DirectionRX, 10, 1_000_200, []byte(respOK)))
+
+	dec.HandleEvent(plaintextEv(leg1B, 20, 2_000_000, []byte(reqB)))
+	dec.HandleEvent(mtlsEv(leg2, mesh.DirectionTX, 20, 2_000_100, []byte(reqB)))
+	dec.HandleEvent(mtlsEv(leg2, mesh.DirectionRX, 20, 2_000_200, []byte(respOK)))
+
+	// Raw TCP (port 8078 socat) from container-C (port 43278) -> mTLS Leg 2 to vthl7:8078
+	leg1TCP := makeTuple("127.0.0.1", 15001, "100.64.6.6", 43278, 200)
+	leg2TCP := makeTuple("100.64.6.6", 47676, "100.64.1.68", 8078, 200)
+	dec.HandleEvent(plaintextEv(leg1TCP, 30, 3_000_000, []byte("ping 42\n")))
+	dec.HandleEvent(mtlsEv(leg2TCP, mesh.DirectionTX, 30, 3_000_100, []byte("ping 42\n")))
+	dec.HandleEvent(mtlsEv(leg2TCP, mesh.DirectionRX, 30, 3_000_200, []byte("ping 42\n")))
+
+	res := dec.Drain(4_000_000)
+	// Must NOT emit duplicate Leg 1 L7 records — only the 2 enriched Leg 2 records!
+	require.Len(t, res.L7Records, 2)
+	assert.Equal(t, "/service-a", res.L7Records[0].Path)
+	assert.Equal(t, "100.64.6.6:51774", res.L7Records[0].OriginalSource)
+	assert.Equal(t, "100.64.1.68:8080", res.L7Records[0].TunnelDestination)
+	assert.Equal(t, uint64(len(reqA)), res.L7Records[0].RequestBytes)
+	assert.Equal(t, uint64(len(respOK)), res.L7Records[0].ResponseBytes)
+
+	assert.Equal(t, "/service-b", res.L7Records[1].Path)
+	assert.Equal(t, "100.64.6.6:51788", res.L7Records[1].OriginalSource)
+	assert.Equal(t, "100.64.1.68:8080", res.L7Records[1].TunnelDestination)
+
+	// Raw TCP sidecar stream paired with exact client ephemeral port + bidirectional bytes!
+	require.Len(t, res.Tunnels, 1)
+	assert.Equal(t, "100.64.6.6:43278", res.Tunnels[0].OriginalSource)
+	assert.Equal(t, "100.64.1.68:8078", res.Tunnels[0].TunnelDestination)
+	assert.Equal(t, ProtocolOpaqueTCP, res.Tunnels[0].InnerProtocol)
+	assert.Equal(t, uint64(8), res.Tunnels[0].BytesSent)
+	assert.Equal(t, uint64(8), res.Tunnels[0].BytesReceived)
+}
+
 // TestReplayRawBin replays a recorded uprobe-hbone raw.bin capture when MESH_REPLAY_RAWBIN is set.
 func TestReplayRawBin(t *testing.T) {
 	rawPath := os.Getenv("MESH_REPLAY_RAWBIN")

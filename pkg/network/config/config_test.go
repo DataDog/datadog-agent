@@ -495,6 +495,7 @@ func TestMeshStitchingConfig(t *testing.T) {
 		assert.False(t, cfg.EnableMeshEnvoyStitching)
 		assert.False(t, cfg.EnableMeshZtunnelStitching)
 		assert.Equal(t, uint16(15008), cfg.MeshStitchingHBONEPort)
+		assert.Equal(t, uint16(15001), cfg.MeshStitchingEnvoyCapturePort)
 		assert.Equal(t, 8*1024*1024, cfg.MeshStitchingRingBufferSize)
 	})
 

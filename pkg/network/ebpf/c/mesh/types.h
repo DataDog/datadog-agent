@@ -5,7 +5,9 @@
 #include "conn_tuple.h"
 
 #define MESH_MAX_PAYLOAD 16384
+#define MESH_PLAINTEXT_CAP 1024
 #define MESH_HBONE_PORT 15008
+#define MESH_ENVOY_CAPTURE_PORT 15001
 
 // Ringbuf bucket sizes (compile-time constants for BPF verifier bounds).
 #define MESH_BUCKET_SMALL  256
@@ -34,6 +36,7 @@ typedef enum {
     MESH_FLAG_TUPLE_BOUND  = 1 << 0,
     MESH_FLAG_TRUNCATED    = 1 << 1,
     MESH_FLAG_CLOSE_NOTIFY = 1 << 2,
+    MESH_FLAG_PLAINTEXT    = 1 << 3,
 } mesh_event_flags_t;
 
 typedef enum {
@@ -119,7 +122,8 @@ typedef struct {
     __u64 buf1;
     __u64 len1;
     __u8 valid;
-    __u8 _pad[7];
+    __u8 proxy_type;
+    __u8 _pad[6];
 } mesh_tcp_recv_call_t;
 
 #endif // __MESH_TYPES_H

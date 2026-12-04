@@ -840,6 +840,10 @@ properties:
         - ztunnel
         items:
           type: string
+      mesh_stitching_envoy_capture_port:
+        node_type: setting
+        type: integer
+        default: 15001
       mesh_stitching_hbone_port:
         node_type: setting
         type: integer

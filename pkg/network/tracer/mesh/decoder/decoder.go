@@ -6,6 +6,8 @@
 package decoder
 
 import (
+	"net"
+	"strconv"
 	"strings"
 	"sync"
 
@@ -327,16 +329,34 @@ func (d *Decoder) evictOldestStreamLocked() bool {
 	return false
 }
 
+func connDstHostPort(ck mesh.ConnKey) string {
+	if !ck.DstAddr.IsValid() || ck.Dport == 0 {
+		return ""
+	}
+	return net.JoinHostPort(ck.DstAddr.String(), strconv.Itoa(int(ck.Dport)))
+}
+
 func (d *Decoder) processBoundDataLocked(ck mesh.ConnKey, hdr mesh.EventHeader, payload []byte) {
 	st := d.getOrCreateStreamLocked(ck, hdr)
+	isPlaintextLeg1 := hdr.ProxyType == mesh.ProxyTypeEnvoy && (hdr.Flags&mesh.FlagPlaintext) != 0
 
 	// Classify Envoy stream protocol on initial bytes if unknown.
 	if st.proto == ProtocolUnknown {
-		d.classifyEnvoyStreamLocked(st, ck, payload)
+		d.classifyEnvoyStreamLocked(st, ck, payload, isPlaintextLeg1)
+	}
+
+	if isPlaintextLeg1 {
+		d.processEnvoyPlaintextLeg1Locked(st, ck, hdr, payload)
+		return
 	}
 
 	switch st.proto {
 	case ProtocolOpaqueTCP:
+		// Sidecar mTLS tcp_proxy (e.g., port 8078 socat): pair Leg 2 with Leg 1 via L4 fingerprint
+		// and track exact inner plaintext byte counts in both directions.
+		if hdr.ProxyType == mesh.ProxyTypeEnvoy {
+			d.processEnvoySidecarTCPLocked(ck, hdr, payload)
+		}
 		return
 
 	case ProtocolHBONE, ProtocolHTTP2:
@@ -367,9 +387,9 @@ func (d *Decoder) processBoundDataLocked(ck mesh.ConnKey, hdr mesh.EventHeader, 
 	}
 }
 
-func (d *Decoder) classifyEnvoyStreamLocked(st *streamState, ck mesh.ConnKey, payload []byte) {
+func (d *Decoder) classifyEnvoyStreamLocked(st *streamState, ck mesh.ConnKey, payload []byte, isPlaintextLeg1 bool) {
 	// HBONE port 15008 on Envoy (waypoint) is always HTTP/2 HBONE.
-	if ck.Sport == mesh.DefaultHBONEPort || ck.Dport == mesh.DefaultHBONEPort {
+	if !isPlaintextLeg1 && (ck.Sport == mesh.DefaultHBONEPort || ck.Dport == mesh.DefaultHBONEPort) {
 		st.proto = ProtocolHBONE
 		st.h2 = newH2Stream(d.cfg.MaxStreamBufBytes)
 		return
@@ -386,16 +406,166 @@ func (d *Decoder) classifyEnvoyStreamLocked(st *streamState, ck mesh.ConnKey, pa
 		return
 	}
 
-	if looksLikeHTTP1Response(payload) {
+	if !isPlaintextLeg1 && looksLikeHTTP1Response(payload) {
 		st.proto = ProtocolHTTP1Response
+		return
+	}
+
+	// For sidecar Leg 1 plaintext or Envoy raw TCP (e.g., 7-byte "ping 0\n" on port 8078),
+	// classify immediately on non-HTTP bytes so the very first chunk is fingerprinted.
+	if isPlaintextLeg1 || len(payload) >= l4FPMinBytes {
+		st.proto = ProtocolOpaqueTCP
+		d.stats.OpaqueTCPBypassed++
 		return
 	}
 
 	st.probeBytes += len(payload)
 	if st.probeBytes >= 24 {
-		// Raw TCP (e.g., Envoy tcp_proxy / socat on port 8078): bypass permanently.
 		st.proto = ProtocolOpaqueTCP
 		d.stats.OpaqueTCPBypassed++
+	}
+}
+
+// processEnvoyPlaintextLeg1Locked indexes inbound plaintext traffic arriving at Envoy's
+// sidecar capture port (127.0.0.1:15001 -> podIP:clientPort) into the L7/L4 correlators
+// without emitting duplicate Leg 1 records.
+func (d *Decoder) processEnvoyPlaintextLeg1Locked(st *streamState, ck mesh.ConnKey, hdr mesh.EventHeader, payload []byte) {
+	origSrc := connDstHostPort(ck)
+	if origSrc == "" {
+		return
+	}
+
+	switch st.proto {
+	case ProtocolHTTP1:
+		ps := &st.http1
+		if len(ps.buf)+len(payload) > d.cfg.MaxStreamBufBytes {
+			ps.buf = ps.buf[:0]
+			ps.bodyRemaining = 0
+		}
+		ps.buf = append(ps.buf, payload...)
+		for len(ps.buf) > 0 {
+			if ps.bodyRemaining > 0 {
+				if int64(len(ps.buf)) <= ps.bodyRemaining {
+					ps.bodyRemaining -= int64(len(ps.buf))
+					ps.buf = ps.buf[:0]
+					return
+				}
+				ps.buf = append(ps.buf[:0], ps.buf[ps.bodyRemaining:]...)
+				ps.bodyRemaining = 0
+			}
+			req, hdrConsumed, needMore, invalid := parseHTTP1Request(ps.buf)
+			if needMore {
+				return
+			}
+			if invalid {
+				next := findNextHTTP1Request(ps.buf)
+				if next < 0 {
+					ps.buf = keepTail(ps.buf, 16)
+					return
+				}
+				ps.buf = append(ps.buf[:0], ps.buf[next:]...)
+				continue
+			}
+			totalConsumed := hdrConsumed
+			if req.contentLength > 0 {
+				avail := int64(len(ps.buf) - hdrConsumed)
+				if avail >= req.contentLength {
+					totalConsumed += int(req.contentLength)
+				} else {
+					totalConsumed = len(ps.buf)
+					ps.bodyRemaining = req.contentLength - avail
+				}
+			}
+			ps.buf = append(ps.buf[:0], ps.buf[totalConsumed:]...)
+			rec := &L7Record{
+				Conn:        ck,
+				Protocol:    ProtocolHTTP1,
+				Method:      req.method,
+				Host:        req.host,
+				Path:        req.path,
+				Traceparent: req.traceparent,
+				XRequestID:  req.xRequestID,
+				TsNs:        hdr.TsNs,
+			}
+			d.waypointL7.recordInbound(hdr.Pid, hdr.Tid, rec, origSrc)
+		}
+
+	case ProtocolHTTP2:
+		if st.h2 == nil {
+			st.h2 = newH2Stream(d.cfg.MaxStreamBufBytes)
+		}
+		st.h2.feed(payload, &d.stats, h2Callbacks{
+			onHeaders: func(_ uint32, fields []hpack.HeaderField, _ bool) {
+				var method, authority, path, traceparent, xReqID string
+				for _, hf := range fields {
+					switch hf.Name {
+					case ":method":
+						method = hf.Value
+					case ":authority":
+						authority = hf.Value
+					case ":path":
+						path = hf.Value
+					case "traceparent":
+						traceparent = hf.Value
+					case "x-request-id":
+						xReqID = hf.Value
+					}
+				}
+				if method == "" {
+					return
+				}
+				rec := &L7Record{
+					Conn:        ck,
+					Protocol:    ProtocolHTTP2,
+					Method:      method,
+					Host:        authority,
+					Path:        path,
+					Traceparent: traceparent,
+					XRequestID:  xReqID,
+					TsNs:        hdr.TsNs,
+				}
+				d.waypointL7.recordInbound(hdr.Pid, hdr.Tid, rec, origSrc)
+			},
+		})
+
+	case ProtocolOpaqueTCP:
+		// Wildcard dstPort=0 distinguishes sidecar Leg 1 L4 from waypoint HBONE L4 (dstPort > 0).
+		d.waypointL4.recordInbound(hdr.Pid, hdr.Tid, 0, hdr.TsNs, tunnelKey{conn: ck, streamID: 0}, &TunnelRecord{
+			OriginalSource: origSrc,
+		}, payload)
+	}
+}
+
+func (d *Decoder) processEnvoySidecarTCPLocked(ck mesh.ConnKey, hdr mesh.EventHeader, payload []byte) {
+	tk := tunnelKey{conn: ck, streamID: 0}
+	ts, exists := d.tunnels[tk]
+	if !exists && hdr.Dir == mesh.DirectionTX {
+		if matched, ok := d.waypointL4.matchOutbound(hdr.Pid, hdr.Tid, 0, hdr.TsNs, payload); ok {
+			d.openTunnelLocked(TunnelRecord{
+				Conn:              ck,
+				ProxyType:         mesh.ProxyTypeEnvoy,
+				Dir:               mesh.DirectionTX,
+				Pid:               hdr.Pid,
+				StreamID:          0,
+				TunnelDestination: connDstHostPort(ck),
+				OriginalSource:    matched.originalSource,
+				InnerProtocol:     ProtocolOpaqueTCP,
+				OpenTsNs:          hdr.TsNs,
+			})
+			d.stats.WaypointL4Pairs++
+			ts = d.tunnels[tk]
+			exists = ts != nil
+		}
+	}
+	if exists {
+		n := uint64(len(payload))
+		if hdr.Dir == mesh.DirectionTX {
+			ts.rec.BytesSent += n
+			ts.deltaSent += n
+		} else {
+			ts.rec.BytesReceived += n
+			ts.deltaReceived += n
+		}
 	}
 }
 
@@ -476,7 +646,7 @@ func (d *Decoder) onOuterH2HeadersLocked(ck mesh.ConnKey, hdr mesh.EventHeader, 
 	k := h2L7Key{conn: ck, outerStreamID: 0, streamID: streamID}
 	if method != "" {
 		reqBytes := computeH2InnerHeaderBytes(fields, false)
-		d.startH2L7Locked(k, &L7Record{
+		rec := &L7Record{
 			Conn:          ck,
 			ProxyType:     hdr.ProxyType,
 			Dir:           hdr.Dir,
@@ -492,7 +662,15 @@ func (d *Decoder) onOuterH2HeadersLocked(ck mesh.ConnKey, hdr mesh.EventHeader, 
 			TsNs:          hdr.TsNs,
 			Bytes:         reqBytes,
 			RequestBytes:  reqBytes,
-		})
+		}
+		if hdr.Dir == mesh.DirectionTX {
+			if origSrc, _, ok := d.waypointL7.matchOutbound(hdr.Pid, hdr.Tid, rec); ok {
+				rec.OriginalSource = origSrc
+				rec.TunnelDestination = connDstHostPort(ck)
+				d.stats.WaypointL7Pairs++
+			}
+		}
+		d.startH2L7Locked(k, rec)
 		return
 	}
 
@@ -819,6 +997,12 @@ func (d *Decoder) feedHTTP1RequestsLocked(ps *http1ParserState, ck mesh.ConnKey,
 			rec.OriginalSource = ts.rec.OriginalSource
 			rec.TunnelDestination = ts.rec.TunnelDestination
 			d.correlateWaypointL7Locked(ts, hdr, rec)
+		} else if hdr.ProxyType == mesh.ProxyTypeEnvoy && hdr.Dir == mesh.DirectionTX {
+			if origSrc, _, ok := d.waypointL7.matchOutbound(hdr.Pid, hdr.Tid, rec); ok {
+				rec.OriginalSource = origSrc
+				rec.TunnelDestination = connDstHostPort(ck)
+				d.stats.WaypointL7Pairs++
+			}
 		}
 
 		qk := http1QueueKey{conn: ck, outerStreamID: outerStreamID}

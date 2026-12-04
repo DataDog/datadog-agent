@@ -19,6 +19,7 @@ type CaptureConfig struct {
 	EnvoyBinaryName   string
 	ZtunnelBinaryName string
 	HBONEPort         uint16
+	EnvoyCapturePort  uint16
 	RingBufferSize    int
 	ChannelSize       int
 }

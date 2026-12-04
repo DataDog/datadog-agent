@@ -217,6 +217,15 @@ static __always_inline bool mesh_is_hbone_port(__u16 sport, __u16 dport) {
     return sport == (__u16)port || dport == (__u16)port;
 }
 
+static __always_inline bool mesh_is_envoy_capture_port(__u16 sport) {
+    __u64 port = 0;
+    LOAD_CONSTANT("envoy_capture_port", port);
+    if (port == 0) {
+        return false;
+    }
+    return sport == (__u16)port;
+}
+
 SEC("kprobe/tcp_sendmsg")
 int BPF_BYPASSABLE_KPROBE(kprobe__mesh_tcp_sendmsg, struct sock *sk, struct msghdr *msg, size_t size) {
     __u64 pid_tgid = bpf_get_current_pid_tgid();
@@ -293,7 +302,28 @@ int BPF_BYPASSABLE_KPROBE(kprobe__mesh_tcp_recvmsg, struct sock *sk, struct msgh
     }
 
     if (ptype == MESH_PROXY_ENVOY) {
-        mesh_bind_envoy_sock(sk, pid_tgid, tgid);
+        // Inside an active SSL_* call: bind SSL* -> conn_tuple_t via synchronous BIO.
+        if (bpf_map_lookup_elem(&mesh_envoy_calls, &pid_tgid) != NULL) {
+            mesh_bind_envoy_sock(sk, pid_tgid, tgid);
+            return 0;
+        }
+        // Outside SSL_* calls: capture plaintext Leg 1 inbound requests arriving on
+        // Envoy's sidecar capture listener (default 127.0.0.1:15001) so userspace can
+        // correlate client container podIP:ephemeralPort -> upstream mTLS Leg 2.
+        conn_tuple_t tuple = {};
+        if (!read_conn_tuple(&tuple, sk, pid_tgid, CONN_TYPE_TCP)) {
+            return 0;
+        }
+        if (!mesh_is_envoy_capture_port(tuple.sport)) {
+            return 0;
+        }
+        mesh_tcp_recv_call_t rc = {};
+        rc.tuple = tuple;
+        rc.proxy_type = MESH_PROXY_ENVOY;
+        if (mesh_extract_iov_spans(msg, &rc.buf0, &rc.len0, &rc.buf1, &rc.len1)) {
+            rc.valid = 1;
+            bpf_map_update_elem(&mesh_tcp_recv_calls, &pid_tgid, &rc, BPF_ANY);
+        }
         return 0;
     }
 
@@ -308,6 +338,7 @@ int BPF_BYPASSABLE_KPROBE(kprobe__mesh_tcp_recvmsg, struct sock *sk, struct msgh
 
         mesh_tcp_recv_call_t rc = {};
         rc.tuple = tuple;
+        rc.proxy_type = MESH_PROXY_ZTUNNEL;
         if (mesh_extract_iov_spans(msg, &rc.buf0, &rc.len0, &rc.buf1, &rc.len1)) {
             rc.valid = 1;
             bpf_map_update_elem(&mesh_tcp_recv_calls, &pid_tgid, &rc, BPF_ANY);
@@ -328,7 +359,39 @@ int BPF_BYPASSABLE_KRETPROBE(kretprobe__mesh_tcp_recvmsg, int ret) {
     mesh_tcp_recv_call_t local = *rc;
     bpf_map_delete_elem(&mesh_tcp_recv_calls, &pid_tgid);
 
-    if (ret < 16 || !local.valid) {
+    if (ret <= 0 || !local.valid) {
+        return 0;
+    }
+
+    if (local.proxy_type == MESH_PROXY_ENVOY) {
+        __u32 copy_len = (__u32)ret;
+        __u8 flags = MESH_FLAG_TUPLE_BOUND | MESH_FLAG_PLAINTEXT;
+        if (local.len0 > 0 && (__u64)copy_len > local.len0) {
+            copy_len = (__u32)local.len0;
+        }
+        if (copy_len > MESH_PLAINTEXT_CAP) {
+            copy_len = MESH_PLAINTEXT_CAP;
+            flags |= MESH_FLAG_TRUNCATED;
+        }
+        if (copy_len == 0 || local.buf0 == 0) {
+            return 0;
+        }
+
+        mesh_event_hdr_t hdr = {};
+        hdr.ts_ns = bpf_ktime_get_ns();
+        hdr.tuple = local.tuple;
+        hdr.pid = GET_USER_MODE_PID(pid_tgid);
+        hdr.tid = (__u32)pid_tgid;
+        hdr.len = copy_len;
+        hdr.event_type = MESH_EVENT_DATA;
+        hdr.proxy_type = MESH_PROXY_ENVOY;
+        hdr.dir = MESH_DIR_RX;
+        hdr.flags = flags;
+        mesh_emit_data_event(&hdr, (const void *)local.buf0, copy_len);
+        return 0;
+    }
+
+    if (ret < 16) {
         return 0;
     }
 

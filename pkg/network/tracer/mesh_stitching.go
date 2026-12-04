@@ -46,11 +46,12 @@ func newMeshStitcher(cfg *config.Config) (*meshStitcher, error) {
 
 	dec := meshdecoder.New(meshdecoder.DefaultConfig())
 	capture, err := mesh.NewCaptureManager(mesh.CaptureConfig{
-		EbpfConfig:     &cfg.Config,
-		EnableEnvoy:    cfg.EnableMeshEnvoyStitching,
-		EnableZtunnel:  cfg.EnableMeshZtunnelStitching,
-		HBONEPort:      cfg.MeshStitchingHBONEPort,
-		RingBufferSize: cfg.MeshStitchingRingBufferSize,
+		EbpfConfig:       &cfg.Config,
+		EnableEnvoy:      cfg.EnableMeshEnvoyStitching,
+		EnableZtunnel:    cfg.EnableMeshZtunnelStitching,
+		HBONEPort:        cfg.MeshStitchingHBONEPort,
+		EnvoyCapturePort: cfg.MeshStitchingEnvoyCapturePort,
+		RingBufferSize:   cfg.MeshStitchingRingBufferSize,
 	}, dec.HandleEvent)
 	if err != nil {
 		return nil, fmt.Errorf("initialize mesh flow stitching: %w", err)

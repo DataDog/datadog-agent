@@ -288,6 +288,9 @@ type Config struct {
 	// MeshStitchingHBONEPort is the HBONE mTLS tunnel port used by ztunnel correlation (default 15008)
 	MeshStitchingHBONEPort uint16
 
+	// MeshStitchingEnvoyCapturePort is the Envoy sidecar plaintext inbound capture port (default 15001; 0 disables)
+	MeshStitchingEnvoyCapturePort uint16
+
 	// MeshStitchingRingBufferSize is the BPF ring buffer size in bytes for mesh flow-stitching capture
 	MeshStitchingRingBufferSize int
 
@@ -394,10 +397,11 @@ func New() *Config {
 		EnableCertCollection:             cfg.GetBool(sysconfig.FullKeyPath(netNS, "enable_cert_collection")),
 		CertCollectionMapCleanerInterval: cfg.GetDuration(sysconfig.FullKeyPath(netNS, "cert_collection_map_cleaner_interval")),
 
-		EnableMeshEnvoyStitching:    cfg.GetBool(sysconfig.FullKeyPath(netNS, "enable_mesh_envoy_stitching")),
-		EnableMeshZtunnelStitching:  cfg.GetBool(sysconfig.FullKeyPath(netNS, "enable_mesh_ztunnel_stitching")),
-		MeshStitchingHBONEPort:      uint16(cfg.GetInt(sysconfig.FullKeyPath(netNS, "mesh_stitching_hbone_port"))),
-		MeshStitchingRingBufferSize: cfg.GetInt(sysconfig.FullKeyPath(netNS, "mesh_stitching_ring_buffer_size")),
+		EnableMeshEnvoyStitching:      cfg.GetBool(sysconfig.FullKeyPath(netNS, "enable_mesh_envoy_stitching")),
+		EnableMeshZtunnelStitching:    cfg.GetBool(sysconfig.FullKeyPath(netNS, "enable_mesh_ztunnel_stitching")),
+		MeshStitchingHBONEPort:        uint16(cfg.GetInt(sysconfig.FullKeyPath(netNS, "mesh_stitching_hbone_port"))),
+		MeshStitchingEnvoyCapturePort: uint16(cfg.GetInt(sysconfig.FullKeyPath(netNS, "mesh_stitching_envoy_capture_port"))),
+		MeshStitchingRingBufferSize:   cfg.GetInt(sysconfig.FullKeyPath(netNS, "mesh_stitching_ring_buffer_size")),
 
 		DirectSend: cfg.GetBool(sysconfig.FullKeyPath(netNS, "direct_send")),
 	}

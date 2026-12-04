@@ -51,7 +51,7 @@ func newWaypointL4Correlator() *waypointL4Correlator {
 }
 
 func makeL4FPKey(pid uint32, dstPort uint16, data []byte) (l4FPKey, bool) {
-	if len(data) < l4FPMinBytes || dstPort == 0 {
+	if len(data) < l4FPMinBytes {
 		return l4FPKey{}, false
 	}
 	prefix := data

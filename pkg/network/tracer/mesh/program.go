@@ -53,6 +53,7 @@ type CaptureConfig struct {
 	EnvoyBinaryName   string // basename match, default "envoy"
 	ZtunnelBinaryName string // basename match, default "ztunnel"
 	HBONEPort         uint16 // default 15008; 0 matches all ports (tests only)
+	EnvoyCapturePort  uint16 // default 15001 (0 disables Leg 1 plaintext capture)
 	RingBufferSize    int    // bytes, power of two; default 8 MiB
 	ChannelSize       int    // default 4096
 	ProcRoot          string // default kernel.ProcFSRoot()
@@ -224,7 +225,7 @@ func NewCaptureManager(cfg CaptureConfig, onEvent func(Event)) (*CaptureManager,
 		&manager.ProbeSelector{ProbeIdentificationPair: meshIDPair("kprobe__mesh_tcp_recvmsg")},
 		&manager.ProbeSelector{ProbeIdentificationPair: meshIDPair("raw_tracepoint__mesh_sched_process_exit")},
 	}
-	if cfg.EnableZtunnel {
+	if cfg.EnableZtunnel || (cfg.EnableEnvoy && cfg.EnvoyCapturePort > 0) {
 		baseProbes = append(baseProbes, &manager.Probe{
 			ProbeIdentificationPair: meshIDPair("kretprobe__mesh_tcp_recvmsg"),
 			HookFuncName:            "tcp_recvmsg",
@@ -247,6 +248,7 @@ func NewCaptureManager(cfg CaptureConfig, onEvent func(Event)) (*CaptureManager,
 			{Name: "tcpv6_enabled", Value: uint64(1)},
 			{Name: "udpv6_enabled", Value: uint64(0)},
 			{Name: "hbone_port", Value: uint64(cfg.HBONEPort)},
+			{Name: "envoy_capture_port", Value: uint64(cfg.EnvoyCapturePort)},
 		},
 		ActivatedProbes: activatedProbes,
 	}

@@ -58,6 +58,8 @@ const (
 	FlagTruncated EventFlags = 1 << 1
 	// FlagCloseNotify indicates a TLS 1.3 close_notify alert triggered the close event.
 	FlagCloseNotify EventFlags = 1 << 2
+	// FlagPlaintext indicates a plaintext Leg 1 capture on Envoy's inbound sidecar listener (e.g., port 15001).
+	FlagPlaintext EventFlags = 1 << 3
 )
 
 // MaxPayload matches MESH_MAX_PAYLOAD in pkg/network/ebpf/c/mesh/types.h.
@@ -65,6 +67,9 @@ const MaxPayload = 16384
 
 // DefaultHBONEPort is the Istio ambient HBONE mTLS tunnel port (15008).
 const DefaultHBONEPort uint16 = 15008
+
+// DefaultEnvoyCapturePort is the Istio sidecar outbound capture listener port (15001).
+const DefaultEnvoyCapturePort uint16 = 15001
 
 // Metadata bit masks matching pkg/network/ebpf/c/conn_tuple.h.
 const (
