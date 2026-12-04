@@ -1,0 +1,21 @@
+# Each section from every release note are combined when the
+# CHANGELOG.rst is rendered. So the text needs to be worded so that
+# it does not depend on any information only available in another
+# section. This may mean repeating some details, but each section
+# must be readable independently of the other.
+#
+# Each section note must be formatted as reStructuredText.
+---
+enhancements:
+  - |
+    While config streaming is disabled, the trace-agent, process-agent, security-agent and
+    system-probe now compare the core Agent's configuration with their own, without changing
+    either. They log a warning naming each setting they set to a different value than the core
+    Agent's, whatever its source, since enabling config streaming would replace it, and whether the
+    core Agent leaves it at its default. Values are never logged. Disable the comparison with
+    ``remote_agent.configstream.consumer.shadow.enabled: false``.
+  - |
+    With config streaming enabled, the remote Agents now log a warning when a setting changes on
+    the core Agent after they started and only takes effect once they restart. Their configuration
+    output already shows the new value before then. The warning about the ``DD_*`` environment
+    variables they ignore now names each variable once, with the settings it feeds.

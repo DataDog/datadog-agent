@@ -477,6 +477,30 @@ func TestEmptyEnvVarSettings(t *testing.T) {
 	assert.Equal(t, 123, cfg.GetInt("a"))
 }
 
+func TestEnvVarSettingsNamesTheVarThatSuppliedTheValue(t *testing.T) {
+	cfg := NewNodeTreeConfig("test", model.CoreSchema)
+	cfg.SetEnvPrefix("TEST")
+	cfg.BindEnvAndSetDefault("port", 0, "TEST_PREFERRED_PORT", "TEST_FALLBACK_PORT")
+	cfg.BindEnvAndSetDefault("host", "", "TEST_PREFERRED_HOST", "TEST_FALLBACK_HOST")
+	// An empty var is skipped, so the next bound one supplies the value.
+	t.Setenv("TEST_PREFERRED_PORT", "")
+	t.Setenv("TEST_FALLBACK_PORT", "8127")
+	t.Setenv("TEST_PREFERRED_HOST", "preferred")
+	t.Setenv("TEST_FALLBACK_HOST", "fallback")
+
+	cfg.BuildSchema()
+	require.Equal(t, 8127, cfg.GetInt("port"))
+	require.Equal(t, "preferred", cfg.GetString("host"))
+	control := cfg.(model.EnvVarControl)
+	require.Equal(t, map[string][]string{
+		"port": {"TEST_FALLBACK_PORT"},
+		"host": {"TEST_PREFERRED_HOST"},
+	}, control.EnvVarSettings())
+
+	control.ClearEnvVars()
+	require.Empty(t, control.EnvVarSettings())
+}
+
 func TestAllKeysLowercased(t *testing.T) {
 	cfg := NewNodeTreeConfig("test", model.CoreSchema)
 	cfg.SetEnvPrefix("TEST")

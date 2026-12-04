@@ -192,7 +192,7 @@ func Commands(globalParams *command.GlobalParams) []*cobra.Command {
 				ipcfx.ModuleReadWrite(),
 				remoteagentfx.Module(),
 				fxinstrumentation.Module(),
-				fx.Supply(configstreamconsumer.NewParams("security-agent", params.ConfigFilePaths[0])),
+				fx.Supply(configstreamconsumer.NewParams("security-agent", params.ConfigFilePaths[0], configstreamconsumer.WithLocalConfigFiles(params.ConfigFilePaths[1:]...))),
 				configstreamconsumerfx.Module(),
 				agenttelemetryfx.Module(),
 			)

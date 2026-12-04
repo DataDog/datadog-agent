@@ -154,7 +154,7 @@ func (s *service) Run(svcctx context.Context) error {
 		logscompressionfx.Module(),
 		ipcfx.ModuleReadWrite(),
 		remoteagentfx.Module(),
-		fx.Supply(configstreamconsumer.NewParams("security-agent", defaultSecurityAgentConfigFilePaths[0])),
+		fx.Supply(configstreamconsumer.NewParams("security-agent", defaultSecurityAgentConfigFilePaths[0], configstreamconsumer.WithLocalConfigFiles(defaultSecurityAgentConfigFilePaths[1:]...))),
 		configstreamconsumerfx.Module(),
 		agenttelemetryfx.Module(),
 	}

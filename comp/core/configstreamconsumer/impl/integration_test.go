@@ -16,16 +16,20 @@ import (
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"encoding/pem"
+	"errors"
 	"fmt"
 	"math/big"
 	"net"
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.uber.org/fx"
 	"google.golang.org/grpc"
@@ -37,9 +41,12 @@ import (
 
 	configstreamconsumer "github.com/DataDog/datadog-agent/comp/core/configstreamconsumer/def"
 	configstreamconsumerfx "github.com/DataDog/datadog-agent/comp/core/configstreamconsumer/fx"
+	configstreamconsumerimpl "github.com/DataDog/datadog-agent/comp/core/configstreamconsumer/impl"
 	log "github.com/DataDog/datadog-agent/comp/core/log/def"
 	logmock "github.com/DataDog/datadog-agent/comp/core/log/mock"
+	telemetry "github.com/DataDog/datadog-agent/comp/core/telemetry/def"
 	telemetryfx "github.com/DataDog/datadog-agent/comp/core/telemetry/fx"
+	telemetrymock "github.com/DataDog/datadog-agent/comp/core/telemetry/mock"
 	"github.com/DataDog/datadog-agent/pkg/api/security/cert"
 	"github.com/DataDog/datadog-agent/pkg/config/model"
 	"github.com/DataDog/datadog-agent/pkg/configstreambootstrap"
@@ -287,6 +294,7 @@ func TestRunNoopWhenConfigstreamDisabled(t *testing.T) {
 
 	// Ensure no env override re-enables.
 	t.Setenv("DD_REMOTE_AGENT_CONFIGSTREAM_CONSUMER_ENABLED", "false")
+	t.Setenv("DD_REMOTE_AGENT_CONFIGSTREAM_CONSUMER_SHADOW_ENABLED", "false")
 
 	opts := fx.Options(
 		fx.Provide(func() log.Component { return logmock.New(t) }),
@@ -911,9 +919,9 @@ func TestLocalEnvVarsAreReportedOnceStreamingStarts(t *testing.T) {
 	testRun := func(_ configstreamconsumer.Component) error {
 		// The report trails readiness, so it may land just after OneShot hands control back.
 		require.Eventually(t, func() bool {
-			return slices.Contains(configstreambootstrap.LastIgnoredEnvVarReport(), "site (DD_SITE)")
-		}, 10*time.Second, 20*time.Millisecond, "a setting set by a local env var must be reported")
-		require.Contains(t, configstreambootstrap.LastIgnoredEnvVarReport(), "log_level (DD_LOG_LEVEL)",
+			return slices.Contains(configstreambootstrap.LastIgnoredEnvVarReport(), "DD_SITE (security_agent.internal_profiling.site, site)")
+		}, 10*time.Second, 20*time.Millisecond, "a setting set by a local env var must be reported, grouped by the var")
+		require.Contains(t, configstreambootstrap.LastIgnoredEnvVarReport(), "DD_LOG_LEVEL (log_level)",
 			"setting a consumer's config from its own env is reported even where the stream happens to agree")
 		return nil
 	}
@@ -932,6 +940,187 @@ func TestLocalEnvVarsAreReportedOnceStreamingStarts(t *testing.T) {
 			},
 		},
 	}
+
+	select {
+	case err := <-done:
+		require.NoError(t, err)
+	case <-time.After(30 * time.Second):
+		t.Fatal("OneShot did not complete")
+	}
+}
+
+// TestShadowModeWaitsForThePendingRemoteAgentRegistration verifies that shadow mode, started while the
+// remoteagent component is still registering, leaves startup and the local config alone, streams once
+// that session exists without registering a session of its own, reports the local env var the core
+// Agent disagrees with, and stops with Fx.
+func TestShadowModeWaitsForThePendingRemoteAgentRegistration(t *testing.T) {
+	t.Setenv("DD_REMOTE_AGENT_CONFIGSTREAM_CONSUMER_ENABLED", "false")
+	t.Setenv("DD_APM_PROBABILISTIC_SAMPLER_ENABLED", "true")
+	configstreambootstrap.ResetGlobalConfig(t)
+	configstreambootstrap.UseDynamicSchema(t)
+
+	dir := t.TempDir()
+	addr, mock, cleanup := setupFakeCoreAgent(t, dir)
+	defer cleanup()
+	var registered atomic.Bool
+	configstreamconsumerimpl.SetProcessSessionIDFunc(t, func() (string, bool) {
+		if !registered.Load() {
+			return "", true
+		}
+		return mock.currentSessionID(), true
+	})
+
+	host, portStr, err := net.SplitHostPort(addr)
+	require.NoError(t, err)
+	port, err := strconv.Atoi(portStr)
+	require.NoError(t, err)
+	cfg := configstreambootstrap.Config()
+	for key, value := range map[string]any{
+		"cmd_host":           host,
+		"cmd_port":           port,
+		"ipc_cert_file_path": filepath.Join(dir, "ipc_cert.pem"),
+	} {
+		cfg.Set(key, value, model.SourceFile)
+		t.Cleanup(func() { cfg.UnsetForSource(key, model.SourceFile) })
+	}
+	datadogPath := filepath.Join(dir, "datadog.yaml")
+	require.NoError(t, os.WriteFile(datadogPath, []byte(""), 0600))
+
+	opts := fx.Options(
+		fx.Provide(func() log.Component { return logmock.New(t) }),
+		telemetrymock.Module(),
+		fx.Supply(configstreamconsumer.NewParams("trace-agent", datadogPath)),
+		configstreamconsumerfx.Module(),
+	)
+
+	testRun := func(consumer configstreamconsumer.Component, tel telemetry.Mock) error {
+		assert.False(t, consumer.IsActive(), "config.Component must keep loading the local config")
+		// The snapshot sits in the fake core Agent's queue until the consumer subscribes.
+		mock.events <- &pb.ConfigEvent{
+			Event: &pb.ConfigEvent_Snapshot{
+				Snapshot: &pb.ConfigSnapshot{
+					SequenceId: 1,
+					Settings: []*pb.ConfigSetting{
+						{Key: "apm_config.probabilistic_sampler.enabled", Value: mustNewValue(t, false), Source: string(model.SourceDefault)},
+					},
+				},
+			},
+		}
+		reported := func() bool {
+			metrics, err := tel.GetGaugeMetric("configstream_consumer", "shadow_config_diffs")
+			if err != nil {
+				return false
+			}
+			for _, m := range metrics {
+				if m.Tags()["setting"] == "apm_config.probabilistic_sampler.enabled" && m.Tags()["kind"] == "local_only" {
+					return true
+				}
+			}
+			return false
+		}
+		assert.Never(t, reported, 300*time.Millisecond, 20*time.Millisecond, "no stream before the remoteagent session exists")
+
+		registered.Store(true)
+		assert.Eventually(t, reported, 10*time.Second, 20*time.Millisecond, "shadow mode must stream once the session exists")
+
+		registers, refreshes := mock.counts()
+		assert.Zero(t, registers, "shadow mode must not add a second RAR entry")
+		assert.Zero(t, refreshes, "the remoteagent component keeps the shared session alive")
+		assert.True(t, cfg.GetBool("apm_config.probabilistic_sampler.enabled"), "shadow mode must never write the streamed value")
+		assert.Equal(t, model.SourceEnvVar, cfg.GetSource("apm_config.probabilistic_sampler.enabled"))
+		assert.False(t, consumer.IsActive())
+		return callbackFailure(t)
+	}
+
+	done := make(chan error, 1)
+	go func() { done <- fxutil.OneShot(testRun, opts) }()
+
+	// OneShot only returns once every OnStop hook has, so the stream loop is gone by then.
+	select {
+	case err := <-done:
+		require.NoError(t, err)
+	case <-time.After(30 * time.Second):
+		t.Fatal("OneShot did not complete: shadow mode kept running after Fx stopped")
+	}
+}
+
+// callbackFailure turns the failed assertions of an Fx callback into its error. Callbacks run off the
+// test goroutine, where a require failure would stop the worker and leave OneShot hanging.
+func callbackFailure(t *testing.T) error {
+	if t.Failed() {
+		return errors.New("assertions failed in the Fx callback")
+	}
+	return nil
+}
+
+// startupReader stands in for a component that reads its settings while it is constructed.
+type startupReader struct{}
+
+// TestRestartTrackingReportsChangesWhileComponentsAreStarting verifies that an update streamed while
+// components are still being constructed is reported as possibly needing a restart: a component may
+// already have read the setting. The value read before it is what the process runs on.
+func TestRestartTrackingReportsChangesWhileComponentsAreStarting(t *testing.T) {
+	configstreambootstrap.ResetGlobalConfig(t)
+	configstreambootstrap.UseDynamicSchema(t)
+	dir := t.TempDir()
+	addr, mock, cleanup := setupFakeCoreAgent(t, dir)
+	defer cleanup()
+	datadogPath := overrideTestConfig(t, dir, addr)
+
+	const sampler = "apm_config.probabilistic_sampler.enabled"
+	update := func(seqID int32, value bool) *pb.ConfigEvent {
+		return &pb.ConfigEvent{Event: &pb.ConfigEvent_Update{Update: &pb.ConfigUpdate{
+			SequenceId: seqID,
+			Setting:    &pb.ConfigSetting{Key: sampler, Value: mustNewValue(t, value), Source: string(model.SourceFile)},
+		}}}
+	}
+	cfg := configstreambootstrap.Config()
+	var readAtStartup atomic.Bool
+
+	opts := fx.Options(
+		fx.Provide(func() log.Component { return logmock.New(t) }),
+		telemetrymock.Module(),
+		fx.Supply(configstreamconsumer.NewParams("trace-agent", datadogPath, configstreamconsumer.WithReadyTimeout(10*time.Second))),
+		configstreamconsumerfx.Module(),
+		// Built after the consumer: it reads its setting, then the core Agent changes it.
+		fx.Provide(func(_ configstreamconsumer.Component) (startupReader, error) {
+			readAtStartup.Store(cfg.GetBool(sampler))
+			mock.events <- update(2, true)
+			if !assert.Eventually(t, func() bool { return cfg.GetBool(sampler) }, 10*time.Second, 20*time.Millisecond) {
+				return startupReader{}, errors.New("the update was not applied")
+			}
+			return startupReader{}, nil
+		}),
+	)
+
+	testRun := func(_ startupReader, tel telemetry.Mock) error {
+		restartRequired := func() []string {
+			metrics, err := tel.GetGaugeMetric("configstream_consumer", "restart_required_settings")
+			if err != nil {
+				return nil
+			}
+			settings := make([]string, 0, len(metrics))
+			for _, m := range metrics {
+				settings = append(settings, m.Tags()["setting"])
+			}
+			return settings
+		}
+		assert.False(t, readAtStartup.Load())
+		assert.Equal(t, []string{sampler}, restartRequired(), "the component may still run on the value it read")
+
+		// Back to the value read at startup: nothing left to restart for.
+		mock.events <- update(3, false)
+		assert.Eventually(t, func() bool { return len(restartRequired()) == 0 }, 10*time.Second, 20*time.Millisecond)
+		return callbackFailure(t)
+	}
+
+	done := make(chan error, 1)
+	go func() { done <- fxutil.OneShot(testRun, opts) }()
+
+	mock.events <- &pb.ConfigEvent{Event: &pb.ConfigEvent_Snapshot{Snapshot: &pb.ConfigSnapshot{
+		SequenceId: 1,
+		Settings:   []*pb.ConfigSetting{{Key: sampler, Value: mustNewValue(t, false), Source: string(model.SourceDefault)}},
+	}}}
 
 	select {
 	case err := <-done:

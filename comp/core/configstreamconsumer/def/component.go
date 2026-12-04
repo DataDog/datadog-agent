@@ -18,6 +18,8 @@ type Params struct {
 	CLIConfigPath string
 	// ReadyTimeout caps NewComponent's wait for the first snapshot. Defaults to 60s.
 	ReadyTimeout time.Duration
+	// LocalConfigFiles are merged into the config on top of the stream, so streaming keeps their settings.
+	LocalConfigFiles []string
 }
 
 // Option mutates Params.
@@ -26,6 +28,11 @@ type Option func(*Params)
 // WithReadyTimeout overrides the default first-snapshot timeout.
 func WithReadyTimeout(d time.Duration) Option {
 	return func(p *Params) { p.ReadyTimeout = d }
+}
+
+// WithLocalConfigFiles names the config files this process merges on top of the stream.
+func WithLocalConfigFiles(paths ...string) Option {
+	return func(p *Params) { p.LocalConfigFiles = paths }
 }
 
 // NewParams returns Params with the required fields set; apply Options for the rest.

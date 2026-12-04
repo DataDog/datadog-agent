@@ -177,7 +177,7 @@ func collectComplianceFiles(logger log.Component, complianceDir string, files ma
 }
 
 func (r *remoteagentImpl) GetTelemetry(_ context.Context, _ *pbcore.GetTelemetryRequest) (*pbcore.GetTelemetryResponse, error) {
-	prometheusText, err := r.telemetry.GatherText(telemetry.StaticMetricFilter(
+	metrics := []string{
 		// Metrics to forward from system-probe to core agent.
 		// The emitter tag is set to "system-probe" via metrics.SetAgentIdentity() above.
 		"logs__bytes_sent",
@@ -223,7 +223,9 @@ func (r *remoteagentImpl) GetTelemetry(_ context.Context, _ *pbcore.GetTelemetry
 		"ebpf__core_load_error",
 		"ebpf__core_remoteconfig_success",
 		"ebpf__core_remoteconfig_error",
-	))
+	}
+	metrics = append(metrics, helper.ConfigStreamConsumerMetrics...)
+	prometheusText, err := r.telemetry.GatherText(telemetry.StaticMetricFilter(metrics...))
 	if err != nil {
 		return nil, err
 	}
