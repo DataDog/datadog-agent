@@ -46,3 +46,36 @@ The CI job (`.gitlab/childs/smp-regression-child-pipeline.yml`) produces:
 | `outputs/pr_report_comment.json` | complete PR-comment JSON payload; its message equals the Markdown exactly |
 | `outputs/smp-failed-flag` | zero-byte marker when `decision.job` is `failed`; not uploaded |
 | `outputs/junit.xml` | direct SMP built-in render, uploaded with `datadog-ci junit upload` |
+
+### Preview report changes
+
+Use the report preview to review changes to the report template or CI wrapper.
+The `single_machine_performance-report-preview` CI job renders 20 synthetic outcomes
+with the real SMP CLI. It does not submit performance experiments.
+
+Download its `outputs/report-preview/` artifact and open `index.html`.
+Each case shows the base and head reports beside each other, with a Markdown diff.
+The base is the merge base with the PR target branch. This also supports stacked PRs.
+
+To generate the same preview locally, install SMP and `uv`, then run:
+
+```shell
+uv run --script test/regression/report_preview.py \
+  --smp "$(command -v smp)" --base-ref origin/main
+```
+
+The test checks CI decisions, failure markers, comment payloads, expected report
+content, details blocks, and table rendering. CI retains the gallery and JUnit
+results when a case fails. The cases cover passing and failing gates, regressions,
+improvements, missing analysis, crashes, retries, erratic results, and quantiles.
+They also cover suites without comparative analysis.
+
+The gallery uses cmark-gfm for GitHub Flavored Markdown. GitHub styling and
+post-processing can differ. Review intentional presentation changes in the gallery.
+Add a case to `report_preview_cases.py` when a bug reveals an outcome without coverage.
+Only head failures fail the preview job. Base failures remain visible for comparison,
+so a new test case can show a bug that the PR fixes.
+
+To test CI reporting without new performance experiments, start a pipeline with
+`SMP_SKIP_PERFORMANCE_TESTS=true`. This skips the detector's baseline check and
+performance pipeline triggers. The synthetic report preview still runs.
