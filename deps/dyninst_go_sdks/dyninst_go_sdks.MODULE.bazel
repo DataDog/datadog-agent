@@ -1,0 +1,83 @@
+"""Pinned Linux Go SDKs for building pkg/dyninst/testprogs/progs across historical toolchains."""
+
+http_archive = use_repo_rule("@bazel_tools//tools/build_defs/repo:http.bzl", "http_archive")
+
+http_archive(
+    name = "dyninst_go_sdk_go1_23_11_linux_amd64",
+    build_file = "//deps/dyninst_go_sdks:overlay.BUILD.bazel",
+    sha256 = "80899df77459e0b551d2eb8800ad6eb47023b99cccbf8129e7b5786770b948c5",
+    strip_prefix = "go",
+    urls = ["https://dl.google.com/go/go1.23.11.linux-amd64.tar.gz"],
+)
+
+http_archive(
+    name = "dyninst_go_sdk_go1_23_11_linux_arm64",
+    build_file = "//deps/dyninst_go_sdks:overlay.BUILD.bazel",
+    sha256 = "1085c6ff805ec1f4893fa92013d16e58f74aeac830b1b9919b6908f3ed1a85c5",
+    strip_prefix = "go",
+    urls = ["https://dl.google.com/go/go1.23.11.linux-arm64.tar.gz"],
+)
+
+http_archive(
+    name = "dyninst_go_sdk_go1_24_3_linux_amd64",
+    build_file = "//deps/dyninst_go_sdks:overlay.BUILD.bazel",
+    sha256 = "3333f6ea53afa971e9078895eaa4ac7204a8c6b5c68c10e6bc9a33e8e391bdd8",
+    strip_prefix = "go",
+    urls = ["https://dl.google.com/go/go1.24.3.linux-amd64.tar.gz"],
+)
+
+http_archive(
+    name = "dyninst_go_sdk_go1_24_3_linux_arm64",
+    build_file = "//deps/dyninst_go_sdks:overlay.BUILD.bazel",
+    sha256 = "a463cb59382bd7ae7d8f4c68846e73c4d589f223c589ac76871b66811ded7836",
+    strip_prefix = "go",
+    urls = ["https://dl.google.com/go/go1.24.3.linux-arm64.tar.gz"],
+)
+
+http_archive(
+    name = "dyninst_go_sdk_go1_25_0_linux_amd64",
+    build_file = "//deps/dyninst_go_sdks:overlay.BUILD.bazel",
+    sha256 = "2852af0cb20a13139b3448992e69b868e50ed0f8a1e5940ee1de9e19a123b613",
+    strip_prefix = "go",
+    urls = ["https://dl.google.com/go/go1.25.0.linux-amd64.tar.gz"],
+)
+
+http_archive(
+    name = "dyninst_go_sdk_go1_25_0_linux_arm64",
+    build_file = "//deps/dyninst_go_sdks:overlay.BUILD.bazel",
+    sha256 = "05de75d6994a2783699815ee553bd5a9327d8b79991de36e38b66862782f54ae",
+    strip_prefix = "go",
+    urls = ["https://dl.google.com/go/go1.25.0.linux-arm64.tar.gz"],
+)
+
+http_archive(
+    name = "dyninst_go_sdk_go1_26rc1_linux_amd64",
+    build_file = "//deps/dyninst_go_sdks:overlay.BUILD.bazel",
+    sha256 = "b395b5d51d45cf2a19e61855edd7bafaa2dfeaafaf8d9649cb3262fd8b81a96a",
+    strip_prefix = "go",
+    urls = ["https://dl.google.com/go/go1.26rc1.linux-amd64.tar.gz"],
+)
+
+http_archive(
+    name = "dyninst_go_sdk_go1_26rc1_linux_arm64",
+    build_file = "//deps/dyninst_go_sdks:overlay.BUILD.bazel",
+    sha256 = "b254925e2bc55467595e9d9b15a4f61a9102d763a92a972c853e471f0e8365a9",
+    strip_prefix = "go",
+    urls = ["https://dl.google.com/go/go1.26rc1.linux-arm64.tar.gz"],
+)
+
+http_archive(
+    name = "dyninst_go_sdk_go1_27_3_linux_amd64",
+    build_file = "//deps/dyninst_go_sdks:overlay.BUILD.bazel",
+    sha256 = "65efbc80fdc1fa2cd2631cad5b481777a68e8725f34e89f50fc6ac714e379b40",
+    strip_prefix = "go",
+    urls = ["https://dl.google.com/go/go1.27.3.linux-amd64.tar.gz"],
+)
+
+http_archive(
+    name = "dyninst_go_sdk_go1_27_3_linux_arm64",
+    build_file = "//deps/dyninst_go_sdks:overlay.BUILD.bazel",
+    sha256 = "a06e99309dbcbdca1a8ccd2282c3ee146e55930886e26b4f1193269587165f49",
+    strip_prefix = "go",
+    urls = ["https://dl.google.com/go/go1.27.3.linux-arm64.tar.gz"],
+)

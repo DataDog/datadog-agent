@@ -75,6 +75,16 @@
     "glibc_static_x86_64": "Intentionally untracked. The x86_64 crosstool-NG GCC toolchain tarball (same URL and sha256 as bazel/patches/gcc-toolchain/0001-adapt-to-our-ctng-toolchain.patch). No upstream release; bump it only when that archive is republished.",
     "glibc_static_aarch64": "Intentionally untracked. The aarch64 crosstool-NG GCC toolchain tarball, same as glibc_static_x86_64.",
     "jmxfetch_license": "Intentionally untracked. License text only, pinned to JMXFETCH_VERSION, which deps/maven/maven.MODULE.bazel keeps out of Renovate's reach so that bumps come with a release note.",
-    "jmxfetch_snapshot": "Intentionally untracked. Only declared when USE_JMXFETCH_SNAPSHOT is set for a manual test, and Maven Central deletes snapshots after 90 days, so there is no version to follow."
+    "jmxfetch_snapshot": "Intentionally untracked. Only declared when USE_JMXFETCH_SNAPSHOT is set for a manual test, and Maven Central deletes snapshots after 90 days, so there is no version to follow.",
+    "dyninst_go_sdk_go1_23_11_linux_amd64": "Intentionally untracked. Pinned historical Go 1.23.11 SDK for dyninst DWARF/runtime regression tests; must stay in sync with tasks/system_probe.py and dyninst snapshot fixtures.",
+    "dyninst_go_sdk_go1_23_11_linux_arm64": "Intentionally untracked. Pinned historical Go 1.23.11 SDK (arm64 exec host) for dyninst DWARF/runtime regression tests; must stay in sync with tasks/system_probe.py and dyninst snapshot fixtures.",
+    "dyninst_go_sdk_go1_24_3_linux_amd64": "Intentionally untracked. Pinned historical Go 1.24.3 SDK for dyninst DWARF/runtime regression tests; must stay in sync with tasks/system_probe.py and dyninst snapshot fixtures.",
+    "dyninst_go_sdk_go1_24_3_linux_arm64": "Intentionally untracked. Pinned historical Go 1.24.3 SDK (arm64 exec host) for dyninst DWARF/runtime regression tests; must stay in sync with tasks/system_probe.py and dyninst snapshot fixtures.",
+    "dyninst_go_sdk_go1_25_0_linux_amd64": "Intentionally untracked. Pinned historical Go 1.25.0 SDK for dyninst DWARF/runtime regression tests; must stay in sync with tasks/system_probe.py and dyninst snapshot fixtures.",
+    "dyninst_go_sdk_go1_25_0_linux_arm64": "Intentionally untracked. Pinned historical Go 1.25.0 SDK (arm64 exec host) for dyninst DWARF/runtime regression tests; must stay in sync with tasks/system_probe.py and dyninst snapshot fixtures.",
+    "dyninst_go_sdk_go1_26rc1_linux_amd64": "Intentionally untracked. Pinned historical Go 1.26rc1 SDK for dyninst DWARF/runtime regression tests; must stay in sync with tasks/system_probe.py and dyninst snapshot fixtures.",
+    "dyninst_go_sdk_go1_26rc1_linux_arm64": "Intentionally untracked. Pinned historical Go 1.26rc1 SDK (arm64 exec host) for dyninst DWARF/runtime regression tests; must stay in sync with tasks/system_probe.py and dyninst snapshot fixtures.",
+    "dyninst_go_sdk_go1_27_3_linux_amd64": "Intentionally untracked. Pinned historical Go 1.27.3 SDK for dyninst DWARF/runtime regression tests; must stay in sync with tasks/system_probe.py and dyninst snapshot fixtures.",
+    "dyninst_go_sdk_go1_27_3_linux_arm64": "Intentionally untracked. Pinned historical Go 1.27.3 SDK (arm64 exec host) for dyninst DWARF/runtime regression tests; must stay in sync with tasks/system_probe.py and dyninst snapshot fixtures."
   }
 }
