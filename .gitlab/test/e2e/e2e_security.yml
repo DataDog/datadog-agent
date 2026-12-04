@@ -56,7 +56,7 @@
         - deps/gpg-error/**/*
         - deps/libpgpr.BUILD.bazel
         - deps/libselinux.BUILD.bazel
-        - deps/libsepol.BUILD.bazel
+        - deps/libsepol/**/*
         - deps/libxml2/**/*
         - deps/libxslt/**/*
         - deps/libyaml/**/*
