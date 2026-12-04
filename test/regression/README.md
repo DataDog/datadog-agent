@@ -49,9 +49,10 @@ The CI job (`.gitlab/childs/smp-regression-child-pipeline.yml`) produces:
 
 ### Preview report template changes
 
-On PRs that change `test/regression/report_template.md.j2`, the
-`single_machine_performance-report-preview` job renders all synthetic reports with
-both the base and head templates. It uses the real SMP CLI.
+The `single_machine_performance-report-preview` job runs on PR changes to the report
+template, preview scripts, CI wrapper, or job configuration. This includes the
+synthetic cases in `report_preview_cases.py`. It renders all synthetic reports with
+both the base and head templates, using the real SMP CLI.
 
 CI updates one **SMP report preview** comment with the report and change counts.
 The comment links to the visual gallery and artifacts. The gallery shows each report
