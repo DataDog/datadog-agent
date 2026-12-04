@@ -71,7 +71,7 @@ func (launchdAgentService) StartExperiment(ctx HookContext) (err error) {
 	if err := ensureUnitSupervisor(ctx); err != nil {
 		return err
 	}
-	if err := (configExperiment{jobs: agentJobSet()}).Start(ctx); err != nil {
+	if err := (configExperiment{jobs: agentJobs, client: launchdClient()}).Start(ctx); err != nil {
 		return fmt.Errorf("could not start the experiment jobs: %w", err)
 	}
 	return waitForJobRunning(ctx, darwinunits.Launchd.Agent.ServiceName(true), unitsStartTimeout, true)

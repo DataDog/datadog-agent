@@ -1339,7 +1339,7 @@ CLOSURE_TAGS = {
     "github.com/DataDog/datadog-agent/pkg/fleet/installer/packages/fapolicyd": ["goexperiment.systemcrypto", "requirefips", "test"],
     "github.com/DataDog/datadog-agent/pkg/fleet/installer/packages/file": ["test"],
     "github.com/DataDog/datadog-agent/pkg/fleet/installer/packages/integrations": ["goexperiment.systemcrypto", "requirefips", "test"],
-    "github.com/DataDog/datadog-agent/pkg/fleet/installer/packages/launchd": ["goexperiment.systemcrypto", "requirefips", "test"],
+    "github.com/DataDog/datadog-agent/pkg/fleet/installer/packages/launchd": ["test"],
     "github.com/DataDog/datadog-agent/pkg/fleet/installer/packages/packagemanager": ["test"],
     "github.com/DataDog/datadog-agent/pkg/fleet/installer/packages/selinux": ["test"],
     "github.com/DataDog/datadog-agent/pkg/fleet/installer/packages/service": ["goexperiment.systemcrypto", "requirefips"],

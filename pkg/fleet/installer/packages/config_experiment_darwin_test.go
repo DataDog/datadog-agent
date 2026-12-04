@@ -101,7 +101,7 @@ func TestStartConfigExperimentHandsOverToTheExperimentSet(t *testing.T) {
 	dir := stubJobDir(t)
 	stubDeadlinePath(t)
 
-	require.NoError(t, configExperiment{jobs: agentJobSet()}.Start(testHookContext(t)))
+	require.NoError(t, configExperiment{jobs: agentJobs, client: launchdClient()}.Start(testHookContext(t)))
 
 	for _, label := range jobLabels(agentJobs) {
 		content, err := os.ReadFile(filepath.Join(dir, label+"-exp.plist"))
@@ -218,7 +218,7 @@ func TestStartConfigExperimentRollsBackWhenTheExperimentFailsToBootstrap(t *test
 	// The install wrote the stable definitions; an experiment only unloads those jobs.
 	require.NoError(t, writeJobs(agentJobs, false))
 
-	err := configExperiment{jobs: agentJobSet()}.Start(testHookContext(t))
+	err := configExperiment{jobs: agentJobs, client: launchdClient()}.Start(testHookContext(t))
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "injected failure", "expected the original bootstrap failure to be reported, since the rollback itself succeeded")
 
@@ -259,7 +259,7 @@ func TestRestoreStableRetriesBeforeGivingUp(t *testing.T) {
 	stubJobDir(t)
 	stubDeadlinePath(t)
 
-	require.NoError(t, configExperiment{jobs: agentJobSet()}.restoreStable(testHookContext(t)))
+	require.NoError(t, configExperiment{jobs: agentJobs, client: launchdClient()}.restoreStable(testHookContext(t)))
 	assert.Equal(t, len(agentJobs), attempts, "expected exactly one bootstrap attempt per job when nothing fails")
 }
 
@@ -293,7 +293,7 @@ func TestRestoreStableGivesUpAfterExhaustingRetries(t *testing.T) {
 	stubDeadlinePath(t)
 	require.NoError(t, experimentDeadline().Write(configExperimentDeadlineWindow))
 
-	err := configExperiment{jobs: agentJobSet()}.restoreStable(testHookContext(t))
+	err := configExperiment{jobs: agentJobs, client: launchdClient()}.restoreStable(testHookContext(t))
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), fmt.Sprintf("after %d attempts", configExperimentRestoreRetries))
 	assert.Equal(t, len(agentJobs)*configExperimentRestoreRetries, bootstrapAttempts, "expected every label's retries to stop at the configured bound")
@@ -320,7 +320,7 @@ func TestRestoreStableDoesNotRewriteAnUpToDateStableDefinition(t *testing.T) {
 		before[label] = info
 	}
 
-	require.NoError(t, configExperiment{jobs: agentJobSet()}.restoreStable(testHookContext(t)))
+	require.NoError(t, configExperiment{jobs: agentJobs, client: launchdClient()}.restoreStable(testHookContext(t)))
 
 	for _, label := range jobLabels(agentJobs) {
 		info, err := os.Stat(filepath.Join(dir, label+".plist"))
@@ -384,7 +384,7 @@ func TestRestoreStableRestoresEvenWhenRemovingTheExperimentFails(t *testing.T) {
 	stuck := filepath.Join(dir, jobLabels(agentJobs)[0]+"-exp.plist")
 	require.NoError(t, os.MkdirAll(filepath.Join(stuck, "child"), 0755))
 
-	err := configExperiment{jobs: agentJobSet()}.restoreStable(testHookContext(t))
+	err := configExperiment{jobs: agentJobs, client: launchdClient()}.restoreStable(testHookContext(t))
 
 	// The hand-back is done: the leftover definition is logged, and the supervisor removes it again
 	// before it exits.
@@ -412,7 +412,7 @@ func TestRestoreStableSwapsTheOtherLabelsWhenOneCannotBeUnloaded(t *testing.T) {
 	stubJobDir(t)
 	stubDeadlinePath(t)
 
-	err := configExperiment{jobs: agentJobSet()}.restoreStable(testHookContext(t))
+	err := configExperiment{jobs: agentJobs, client: launchdClient()}.restoreStable(testHookContext(t))
 
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "com.datadoghq.sysprobe")
@@ -458,7 +458,7 @@ func TestRestoreStableStopsRetryingOnceCancelled(t *testing.T) {
 	hookCtx.Context = ctx
 
 	done := make(chan error, 1)
-	go func() { done <- configExperiment{jobs: agentJobSet()}.restoreStable(hookCtx) }()
+	go func() { done <- configExperiment{jobs: agentJobs, client: launchdClient()}.restoreStable(hookCtx) }()
 	select {
 	case err := <-done:
 		require.Error(t, err)
@@ -484,7 +484,7 @@ func TestRestoreStableRetriesOnlyTheFailingLabel(t *testing.T) {
 	stubJobDir(t)
 	stubDeadlinePath(t)
 
-	require.NoError(t, configExperiment{jobs: agentJobSet()}.restoreStable(testHookContext(t)))
+	require.NoError(t, configExperiment{jobs: agentJobs, client: launchdClient()}.restoreStable(testHookContext(t)))
 
 	assert.Equal(t, map[string]int{
 		"com.datadoghq.agent":      1,
@@ -517,7 +517,7 @@ func TestStartConfigExperimentRestoresTheStableSetWhenStoppingItFails(t *testing
 	stubJobDir(t)
 	stubDeadlinePath(t)
 
-	err := configExperiment{jobs: agentJobSet()}.Start(testHookContext(t))
+	err := configExperiment{jobs: agentJobs, client: launchdClient()}.Start(testHookContext(t))
 
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "injected failure")
@@ -624,7 +624,5 @@ func TestInstallerSwapsOutwaitTheDaemonsExitTimeOut(t *testing.T) {
 	require.NoError(t, err)
 	require.Contains(t, string(definition), "<key>ExitTimeOut</key>\n        <integer>10</integer>")
 
-	for _, jobs := range []launchd.JobSet{installerJobSet(), configExperimentJobSet()} {
-		assert.Greater(t, jobs.Client.BootoutSettleTimeout, 10*time.Second)
-	}
+	assert.Greater(t, installerLaunchdClient().BootoutSettleTimeout, 10*time.Second)
 }

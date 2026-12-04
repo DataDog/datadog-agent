@@ -1642,8 +1642,8 @@ func (s *configMacOSSuite) killAllServicesSimulatingShutdown() {
 }
 
 // restartInstallerDaemon brings the installer daemon back up after killAllServicesSimulatingShutdown
-// booted it out, mirroring the bootstrap+enable+kickstart sequence launchd.JobSet.Start uses for the
-// job sets it owns: bootout leaves no cached definition behind, so a plain kickstart would fail with
+// booted it out, mirroring the bootstrap+enable+kickstart sequence startJobs uses for the
+// jobs it owns: bootout leaves no cached definition behind, so a plain kickstart would fail with
 // "no such process" until the definition is reloaded from disk.
 func (s *configMacOSSuite) restartInstallerDaemon() {
 	_, err := s.Env().RemoteHost.Execute("sudo launchctl bootstrap system " + installerDaemonPlistPath)
