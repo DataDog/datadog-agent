@@ -194,8 +194,9 @@ func TestNormalizeDataObservabilityValues(t *testing.T) {
 	}{
 		{"null", "NUMBER", nil, nil},
 		{"integer", "NUMBER", int64(42), int64(42)},
-		{"decimal godror", "NUMBER", godror.Number("42.25"), 42.25},
-		{"decimal go-ora", "NUMBER", "42.25", 42.25},
+		{"large integer godror", "NUMBER", godror.Number("9007199254740993"), json.RawMessage("9007199254740993")},
+		{"precise decimal go-ora", "NUMBER", "0.12345678901234567890123456789", json.RawMessage("0.12345678901234567890123456789")},
+		{"fraction without leading zero", "NUMBER", ".25", 0.25},
 		{"numeric text", "VARCHAR2", "42.25", "42.25"},
 		{"null varchar godror", "VARCHAR2", "", nil},
 		{"null nvarchar godror", "NVARCHAR2", "", nil},
@@ -226,7 +227,13 @@ func TestNormalizeDataObservabilityValues(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			got, err := normalizeDataObservabilityValue(tt.value, tt.databaseType)
 			require.NoError(t, err)
-			assert.Equal(t, tt.want, got)
+			if wantJSON, ok := tt.want.(json.RawMessage); ok {
+				encoded, err := json.Marshal(got)
+				require.NoError(t, err)
+				assert.Equal(t, string(wantJSON), string(encoded))
+			} else {
+				assert.Equal(t, tt.want, got)
+			}
 		})
 	}
 	for _, value := range []any{[]byte{0xff}, godror.Number("invalid"), time.Second, struct{ Value string }{"object"}} {
@@ -457,6 +464,45 @@ func TestDataObservabilityDirectPDBRejectsOtherTargets(t *testing.T) {
 	}
 }
 
+func TestDataObservabilitySelectStatements(t *testing.T) {
+	for _, tt := range []struct {
+		query string
+		valid bool
+	}{
+		{"-- monitor\n(/* summary */ SeLeCt /*+ NO_MERGE */ q'[a;b]' FROM dual)", true},
+		{`SELECT"DUMMY" FROM dual`, true},
+		{"SELECT dummy/* author's note */ FROM dual", true},
+		{"WITH a(n) AS (SELECT 1 FROM dual), b AS (SELECT n FROM a) SELECT n FROM b", true},
+		{"WITH merge AS (SELECT 1 n FROM dual) SELECT n FROM merge", true},
+		{"WITH functioné AS (SELECT 1 n FROM dual) SELECT n FROM functioné", true},
+		{`WITH"sample" AS (SELECT 1 n FROM dual) SELECT n FROM "sample"`, true},
+		{"/* monitor */ ALTER SESSION SET NLS_DATE_FORMAT = 'YYYY-MM-DD'", false},
+		{"UPDATE t SET n = 1", false},
+		{"WITH /* monitor */ FUNCTION f RETURN NUMBER IS BEGIN RETURN 1; END; SELECT f FROM dual", false},
+		{"WITH PROCEDURE", false},
+		{"/* SELECT */", false},
+	} {
+		t.Run(tt.query, func(t *testing.T) {
+			query := dataObservabilityTestQuery("orcl.SALES", tt.query)
+			c, mock := newDataObservabilityExecutionCheck(t, query)
+			c.connectedToPdb = true
+			expectDataObservabilityConnection(mock, "SALES")
+			require.NoError(t, c.connectDataObservability(context.Background()))
+			if tt.valid {
+				mock.ExpectQuery(regexp.QuoteMeta(query.Query)).WillReturnRows(sqlmock.NewRows([]string{"N"})).RowsWillBeClosed()
+			}
+			result, err := c.executeDataObservabilityQuery(context.Background(), query, "SALES")
+			if tt.valid {
+				require.NoError(t, err)
+				assert.Equal(t, "success", result.Status)
+			} else {
+				require.EqualError(t, err, "only SELECT statements are supported")
+				assert.Equal(t, "error", result.Status)
+			}
+		})
+	}
+}
+
 func TestDataObservabilityQueryResults(t *testing.T) {
 	for _, tt := range []struct {
 		name    string
@@ -480,9 +526,6 @@ func TestDataObservabilityQueryResults(t *testing.T) {
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			query := dataObservabilityTestQuery("orcl.SALES", "SELECT * FROM T")
-			if tt.name == "no result set" {
-				query.Query = "UPDATE T SET N = 1"
-			}
 			c, mock := newDataObservabilityExecutionCheck(t, query)
 			c.connectedToPdb = true
 			expectDataObservabilityConnection(mock, "SALES")

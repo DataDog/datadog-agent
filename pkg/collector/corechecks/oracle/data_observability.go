@@ -17,12 +17,14 @@ import (
 	"io"
 	"math"
 	"reflect"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
 
+	"github.com/DataDog/go-sqllexer"
 	"github.com/godror/godror"
 	"github.com/robfig/cron/v3"
 	"github.com/sijms/go-ora/v2/network"
@@ -35,6 +37,8 @@ import (
 const dataObservabilityCronStartupLookback = 300 * time.Second
 
 const dataObservabilityMaxResultRows = 10_000
+
+var dataObservabilitySQLWord = regexp.MustCompile(`^\pL[\pL\pN_$#]*`)
 
 const dataObservabilityCurrentContainerQuery = `SELECT sys_context('USERENV', 'CON_NAME') FROM dual`
 
@@ -288,6 +292,39 @@ func (c *Check) dataObservabilityContainers(ctx context.Context) (map[string]str
 	return containers, rows.Err()
 }
 
+func isDataObservabilitySelect(query string) bool {
+	lexer := sqllexer.New(query, sqllexer.WithDBMS(sqllexer.DBMSOracle))
+	var withClause bool
+	for {
+		token := lexer.Scan()
+		switch token.Type {
+		case sqllexer.SPACE, sqllexer.COMMENT, sqllexer.MULTILINE_COMMENT:
+			continue
+		case sqllexer.EOF, sqllexer.ERROR:
+			return false
+		}
+		if token.Value == "(" && !withClause {
+			continue
+		}
+		word := dataObservabilitySQLWord.FindString(token.Value)
+		if withClause {
+			return !strings.EqualFold(word, "FUNCTION") && !strings.EqualFold(word, "PROCEDURE")
+		}
+		switch strings.ToUpper(word) {
+		case "SELECT":
+			return true
+		case "WITH":
+			// The lexer can include an adjacent quoted CTE name in this token.
+			if strings.HasPrefix(token.Value[len(word):], `"`) {
+				return true
+			}
+			withClause = true
+		default:
+			return false
+		}
+	}
+}
+
 func (c *Check) executeDataObservabilityQuery(ctx context.Context, query config.DataObservabilityQuery, container string) (result dataObservabilityQueryResult, err error) {
 	start := c.clock.Now()
 	result.startedAt = start
@@ -314,6 +351,9 @@ func (c *Check) executeDataObservabilityQuery(ctx context.Context, query config.
 	}
 	if container == "" || c.cdbName == "" {
 		return result, fmt.Errorf("database %q is not reachable from this Oracle integration", query.DBName)
+	}
+	if !isDataObservabilitySelect(query.Query) {
+		return result, errors.New("only SELECT statements are supported")
 	}
 	if c.multitenant && !c.connectedToPdb {
 		if _, err := c.dataObservabilityConn.ExecContext(queryCtx, schemaSwitchContainerSQL(container)); err != nil {
@@ -522,7 +562,11 @@ func normalizeDataObservabilityValue(value any, databaseType string) (any, error
 		return v, nil
 	case string:
 		if databaseType == "NUMBER" {
-			return strconv.ParseFloat(v, 64)
+			number, err := strconv.ParseFloat(v, 64)
+			if err == nil && json.Valid([]byte(v)) {
+				return json.Number(v), nil
+			}
+			return number, err
 		}
 		if v == "" {
 			switch databaseType {
@@ -532,7 +576,7 @@ func normalizeDataObservabilityValue(value any, databaseType string) (any, error
 		}
 		return v, nil
 	case godror.Number:
-		return strconv.ParseFloat(string(v), 64)
+		return normalizeDataObservabilityValue(string(v), "NUMBER")
 	case float64:
 		// The Python integrations use orjson, which encodes non-finite floats as null.
 		if math.IsNaN(v) || math.IsInf(v, 0) {
