@@ -106,6 +106,9 @@ func snmpDockerProvisioner() provisioners.Provisioner {
 		dockerManager.Export(ctx, &env.Docker.ManagerOutput)
 
 		envVars := pulumi.StringMap{"DATA_DIR": pulumi.String(dataPath), "CONFIG_DIR": pulumi.String(configPath)}
+		if awsEnv.ImagePullRegistry() == "" {
+			envVars["DD_REGISTRY"] = pulumi.String(awsEnv.InternalRegistry() + "/dockerhub")
+		}
 		composeDependencies := []pulumi.Resource{createDataDirCommand, configCommand}
 		composeDependencies = append(composeDependencies, fileCommands...)
 		dockerAgent, err := agent.NewDockerAgent(&awsEnv, host, dockerManager,
