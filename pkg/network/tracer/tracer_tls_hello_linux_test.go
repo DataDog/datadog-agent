@@ -237,6 +237,18 @@ func (s *TracerSuite) TestTLSHelloRecordShapes() {
 			counters: []tlsTelemetryCounter{helloExtLimitCounter},
 		},
 		{
+			name:     "ClientHello-TLS13-Is-8th-Supported-Version",
+			run:      rawClientHello(clientHelloWithExtensions(4, []uint16{0x0a0a, 0x1a1a, 0x2a2a, 0x3a3a, 0x4a4a, 0x5a5a, 0x6a6a, tls.VersionTLS13})),
+			validate: expectTLS([]string{offeredTLS13}, []string{offeredTLS12}, false),
+			counters: []tlsTelemetryCounter{helloParsedCounter},
+		},
+		{
+			name:     "ClientHello-Empty-Supported-Versions",
+			run:      rawClientHello(clientHelloWithExtensions(4, nil)),
+			validate: expectTLS(nil, []string{offeredTLS12, offeredTLS13}, false),
+			counters: []tlsTelemetryCounter{helloMalformedCounter},
+		},
+		{
 			// The TLS 1.2 legacy version is not an offer when supported_versions is present.
 			name:     "ClientHello-TLS13-Only",
 			run:      rawClientHello(clientHelloWithExtensions(4, []uint16{tls.VersionTLS13})),
@@ -258,7 +270,8 @@ func (s *TracerSuite) TestTLSHelloRecordShapes() {
 	}
 
 	// Data that starts like a TLS record but isn't consistent must not be classified as TLS.
-	sessionIDTooLong := make([]byte, 40)
+	// Long enough for a 33-byte session_id, so only the 32-byte limit rejects it
+	sessionIDTooLong := make([]byte, 74)
 	sessionIDTooLong[32] = 33 // session_id length, after the random
 	sessionIDPastHello := make([]byte, 38)
 	sessionIDPastHello[32] = 32
@@ -276,7 +289,7 @@ func (s *TracerSuite) TestTLSHelloRecordShapes() {
 		// The 32-byte session_id runs past the end of the 40-byte hello.
 		"Hello-Shaped-Session-ID-Past-Hello": helloShapedPayload(44, 40, tls.VersionTLS12, sessionIDPastHello),
 		// The session_id is longer than 32 bytes.
-		"Hello-Shaped-Session-ID-Too-Long": helloShapedPayload(46, 42, tls.VersionTLS12, sessionIDTooLong),
+		"Hello-Shaped-Session-ID-Too-Long": helloShapedPayload(80, 76, tls.VersionTLS12, sessionIDTooLong),
 		// Only handshake records may continue past the packet.
 		"Application-Data-Longer-Than-Packet": append([]byte{tlsContentApplicationData, 0x03, 0x03, 0x40, 0x00}, make([]byte, 100)...),
 	} {
