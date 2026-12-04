@@ -126,5 +126,7 @@ func (d *dispatcher) resolveMissingCLCRunnersIssue() {
 	if d.healthPlatform == nil {
 		return
 	}
-	d.healthPlatform.ResolveIssue(d.missingRunnersIssueID())
+	// In-process callers ignore the queue-full error (nothing to retry); a
+	// subsequent tick re-attempts resolution if the issue is still active.
+	_ = d.healthPlatform.ResolveIssue(d.missingRunnersIssueID())
 }
