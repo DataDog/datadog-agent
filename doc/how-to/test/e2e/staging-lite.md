@@ -179,6 +179,52 @@ commands that ran on the VM over SSH at that address. `up` and `down` detect it,
 state before anything else, so that their delete scripts never run against the other instance: `up` then recreates
 the VM and the cluster. `dda inv staging-lite.recover --name my-sbx` does only that repair.
 
+## Workload catalog
+
+The catalog runs workloads modeled on what staging runs, each in a namespace of its own, and checks that their
+data reaches fakeintake:
+
+```bash
+dda inv staging-lite.workload --name my-sbx --action list
+dda inv staging-lite.workload --name my-sbx --action up                          # all of them
+dda inv staging-lite.workload --name my-sbx --action check --workloads "redisdb postgres"
+dda inv staging-lite.workload --name my-sbx --action down
+```
+
+`check` flushes fakeintake, then waits, up to `--flags="--timeout 5m"`, until it has each workload's evidence again,
+and exits with a non-zero status otherwise: with every workload running, fakeintake soon holds more series than it
+returns before its client times out. `--flags="--no-flush"` keeps what it has. The workloads keep running across `deploy`s, so the loop is to deploy a change, then
+`check`.
+
+| Workload | Category | What runs | What stands for staging |
+|---|---|---|---|
+| `traces-go` | traces | A Go service traced with dd-trace-go, over the APM socket | Go: 50% of staging's spans |
+| `traces-python` | traces | A Python service traced with ddtrace, over the APM socket | Python: 15% of staging's spans |
+| `dogstatsd-go-uds-stream` | dogstatsd | A datadog-go client sending every metric type over the Unix stream socket | Go over UDS stream: 66% of staging's DogStatsD traffic |
+| `logs-generator` | logs | JSON lines, multi-line Java stack traces (with a `multi_line` rule), and plain text | The shapes of staging's container logs |
+| `redisdb` | integrations | Redis with a client, and the redisdb check | 14 of 39 staging clusters |
+| `zookeeper` | integrations | ZooKeeper with a client, and the zk check | 8 of 39 |
+| `etcd` | integrations | etcd with a client, and the etcd check on its OpenMetrics endpoint | 8 of 39 |
+| `postgres` | integrations | PostgreSQL with pgbench, and the postgres check with a `pg_monitor` user | 7 of 39, and the third source of staging's log volume |
+
+The staging figures come from the Agents' own telemetry on staging (`datadog.trace_agent.receiver.spans_received`
+by `lang`, `datadog.dogstatsd.client.metrics` by `client` and `client_transport`, and the clusters running each
+check). The apps reach the Agent through the socket directory both installers mount from the host,
+`/var/run/datadog`: `deploy` turns on the DogStatsD stream socket there (`dsd-stream.socket`), which the Agent
+doesn't open by default.
+
+To add a workload, create `test/e2e-framework/cmd/staging-lite/workloads/<name>/` with:
+
+- `workload.yaml`: its `category`, `summary`, what it stands for on `staging`, its `source`, and its `evidence` (the
+  `metrics` fakeintake must have, a `traceService` with spans, or a `logService` with logs);
+- `manifests.yaml`: the objects `up` applies, without a namespace;
+- optionally `build/`, the context of an image built on the kind VM, tagged with a hash of its content and named
+  `${IMAGE}` in the manifests. Name Go files `.go.txt`, so that the e2e-framework module doesn't compile them.
+
+Still to come: traces of the C++ (nginx and Envoy), .NET and Rust tracers, DogStatsD from Rust over UDP and Java,
+more of the integrations staging runs (redis_sentinel, elastic, pgbouncer, gunicorn), and a large database with
+real data, restored from a snapshot.
+
 ## Reproducing regressions
 
 `repro` deploys an Agent version that has a regression, runs the workload that triggers it and checks the

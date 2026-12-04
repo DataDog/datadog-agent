@@ -1,0 +1,31 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: traces-go
+spec:
+  replicas: 1
+  selector:
+    matchLabels: {app: traces-go}
+  template:
+    metadata:
+      labels:
+        app: traces-go
+        tags.datadoghq.com/service: environment-traces-go
+        tags.datadoghq.com/env: staging-lite
+    spec:
+      containers:
+      - name: app
+        image: ${IMAGE}
+        imagePullPolicy: Never
+        env:
+        # The APM socket of both installers, in the socket directory they mount from the host.
+        - {name: DD_TRACE_AGENT_URL, value: "unix:///var/run/datadog/apm.socket"}
+        - {name: DD_SERVICE, value: environment-traces-go}
+        - {name: DD_ENV, value: staging-lite}
+        volumeMounts:
+        - {name: datadog, mountPath: /var/run/datadog, readOnly: true}
+        resources:
+          requests: {cpu: 20m, memory: 32Mi}
+      volumes:
+      - name: datadog
+        hostPath: {path: /var/run/datadog, type: Directory}

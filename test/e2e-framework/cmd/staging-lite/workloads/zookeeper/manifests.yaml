@@ -1,0 +1,41 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: zookeeper
+spec:
+  replicas: 1
+  selector:
+    matchLabels: {app: zookeeper}
+  template:
+    metadata:
+      labels: {app: zookeeper}
+      annotations:
+        ad.datadoghq.com/zookeeper.checks: |
+          {"zk": {"init_config": {}, "instances": [{"host": "%%host%%", "port": 2181}]}}
+    spec:
+      containers:
+      - name: zookeeper
+        image: public.ecr.aws/docker/library/zookeeper:3.9
+        env:
+        # The zk check reads the mntr and stat four-letter words.
+        - {name: ZOO_4LW_COMMANDS_WHITELIST, value: "mntr,stat,ruok"}
+        ports: [{containerPort: 2181}]
+        resources:
+          requests: {cpu: 50m, memory: 256Mi}
+      - name: client
+        image: public.ecr.aws/docker/library/zookeeper:3.9
+        command:
+        - sh
+        - -c
+        - |
+          # A counter rather than $RANDOM, which the image's /bin/sh doesn't have; each znode is recreated as the names cycle.
+          sleep 20; i=0
+          while true; do
+            i=$((i+1)); node=/environment-$((i % 20))
+            zkCli.sh -server 127.0.0.1:2181 deleteall "$node" >/dev/null 2>&1
+            zkCli.sh -server 127.0.0.1:2181 create "$node" "data-$i" >/dev/null 2>&1
+            zkCli.sh -server 127.0.0.1:2181 ls / >/dev/null 2>&1
+            sleep 2
+          done
+        resources:
+          requests: {cpu: 20m, memory: 128Mi}
