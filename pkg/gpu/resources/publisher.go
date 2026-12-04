@@ -48,7 +48,7 @@ type Resource interface {
 
 // Collector collects the current snapshot for a resource type.
 // Returning complete=false preserves prior refresh state and cursor.
-type Collector func(now time.Time, hostname string) (items []Resource, complete bool, err error)
+type Collector[T Resource] func(now time.Time, hostname string) (items []T, complete bool, err error)
 
 // Options controls resource retention and publication frequency.
 type Options struct {
@@ -165,12 +165,12 @@ type published struct {
 // BaseProvider implements ResourceProvider for a single REDAPL resource type,
 // managing once-per-timestamp collection, dedup, pruning, round-robin cursor,
 // jittered refresh, and protobuf encoding.
-type BaseProvider struct {
+type BaseProvider[T Resource] struct {
 	resourceType string
 	options      Options
-	collect      Collector
+	collect      Collector[T]
 	last         map[string]published
-	items        map[string]Resource
+	items        map[string]T
 	complete     bool
 	cursor       string
 	prepared     bool
@@ -179,7 +179,7 @@ type BaseProvider struct {
 
 // NewBaseProvider creates a BaseProvider for resourceType. If collect is non-nil,
 // Publish invokes it at most once per distinct timestamp.
-func NewBaseProvider(resourceType string, options Options, collect Collector) (*BaseProvider, error) {
+func NewBaseProvider[T Resource](resourceType string, options Options, collect Collector[T]) (*BaseProvider[T], error) {
 	if resourceType == "" {
 		return nil, errors.New("resource type must not be empty")
 	}
@@ -187,7 +187,7 @@ func NewBaseProvider(resourceType string, options Options, collect Collector) (*
 	if err != nil {
 		return nil, err
 	}
-	return &BaseProvider{
+	return &BaseProvider[T]{
 		resourceType: resourceType,
 		options:      normalized,
 		collect:      collect,
@@ -195,25 +195,16 @@ func NewBaseProvider(resourceType string, options Options, collect Collector) (*
 	}, nil
 }
 
-// AsResources converts a typed resource slice into []Resource.
-func AsResources[T Resource](items []T) []Resource {
-	resources := make([]Resource, len(items))
-	for i := range items {
-		resources[i] = items[i]
-	}
-	return resources
-}
-
 // Submit updates the current snapshot for this resource type. When complete is
 // false, existing refresh state and cursor are preserved and Publish emits
 // nothing until a complete submission arrives.
-func (b *BaseProvider) Submit(items []Resource, complete bool) error {
+func (b *BaseProvider[T]) Submit(items []T, complete bool) error {
 	if !complete {
 		b.complete = false
 		return nil
 	}
 	var failures []error
-	byKey := make(map[string]Resource, len(items))
+	byKey := make(map[string]T, len(items))
 	for _, item := range items {
 		if isNilResource(item) {
 			failures = append(failures, fmt.Errorf("%s: nil resource", b.resourceType))
@@ -233,7 +224,7 @@ func (b *BaseProvider) Submit(items []Resource, complete bool) error {
 
 // Publish refreshes the snapshot once per distinct timestamp (when a Collector
 // is configured) and sends the next changed or refresh-due resource.
-func (b *BaseProvider) Publish(now time.Time, hostname string, sender Submitter) (bool, error) {
+func (b *BaseProvider[T]) Publish(now time.Time, hostname string, sender Submitter) (bool, error) {
 	var prepErr error
 	if b.collect != nil && (!b.prepared || !now.Equal(b.lastPrepared)) {
 		b.lastPrepared = now
@@ -245,7 +236,7 @@ func (b *BaseProvider) Publish(now time.Time, hostname string, sender Submitter)
 	return sent, errors.Join(prepErr, pubErr)
 }
 
-func (b *BaseProvider) publishNext(now time.Time, sender Submitter) (bool, error) {
+func (b *BaseProvider[T]) publishNext(now time.Time, sender Submitter) (bool, error) {
 	if !b.complete || len(b.items) == 0 {
 		return false, nil
 	}
@@ -279,7 +270,7 @@ func (b *BaseProvider) publishNext(now time.Time, sender Submitter) (bool, error
 	return false, errors.Join(failures...)
 }
 
-func (b *BaseProvider) publishItem(now time.Time, key string, item Resource, sender Submitter) (bool, error) {
+func (b *BaseProvider[T]) publishItem(now time.Time, key string, item T, sender Submitter) (bool, error) {
 	// Each event replaces the whole resource, so the payload is exactly the
 	// resource as reported now; fields that are no longer reported are dropped.
 	encodedFields, err := json.Marshal(item)

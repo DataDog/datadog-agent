@@ -36,7 +36,7 @@ func TestDeviceProviderPublishesAndCachesPerTimestamp(t *testing.T) {
 	require.NoError(t, err)
 	collectCalls := 0
 	origCollect := dp.collect
-	dp.BaseProvider.collect = func(now time.Time, host string) ([]Resource, bool, error) {
+	dp.BaseProvider.collect = func(now time.Time, host string) ([]Device, bool, error) {
 		collectCalls++
 		return origCollect(now, host)
 	}

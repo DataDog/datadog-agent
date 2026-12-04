@@ -81,9 +81,9 @@ func TestConfigureGPUResourceTiming(t *testing.T) {
 			now := time.Unix(1700000000, 0)
 			pub, err := gpuresources.NewPublisher(check.resourcePublisher.Options())
 			require.NoError(t, err)
-			bp, err := gpuresources.NewBaseProvider(gpuresources.TypeGPUDevice, pub.Options(), nil)
+			bp, err := gpuresources.NewBaseProvider[gpuresources.Device](gpuresources.TypeGPUDevice, pub.Options(), nil)
 			require.NoError(t, err)
-			require.NoError(t, bp.Submit(gpuresources.AsResources([]gpuresources.Device{{Hostname: "host", UUID: "gpu-device"}}), true))
+			require.NoError(t, bp.Submit([]gpuresources.Device{{Hostname: "host", UUID: "gpu-device"}}, true))
 			pub.RegisterProvider(gpuresources.PriorityGPUDevice, bp)
 			require.NoError(t, pub.Publish(now, recorder))
 			var event genresources.GenericResourceEvent

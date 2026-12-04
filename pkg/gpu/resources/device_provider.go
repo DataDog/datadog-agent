@@ -18,7 +18,7 @@ import (
 // DeviceProvider collects physical GPU device and peering snapshots and
 // publishes them one resource per Publish call.
 type DeviceProvider struct {
-	*BaseProvider
+	*BaseProvider[Device]
 	deviceCache    safenvml.DeviceCache
 	peeringScanner *PeeringScanner
 }
@@ -42,11 +42,11 @@ func NewDeviceProvider(deviceCache safenvml.DeviceCache, options Options) (*Devi
 	return dp, nil
 }
 
-func (p *DeviceProvider) collect(now time.Time, hostname string) ([]Resource, bool, error) {
+func (p *DeviceProvider) collect(now time.Time, hostname string) ([]Device, bool, error) {
 	devices, err := p.deviceCache.AllPhysicalDevices()
 	if err != nil {
 		return nil, false, fmt.Errorf("GPU resource enumeration failed: %w", err)
 	}
 	peering := p.peeringScanner.Scan(now, devices)
-	return AsResources(snapshot(hostname, devices, peering)), true, nil
+	return snapshot(hostname, devices, peering), true, nil
 }
