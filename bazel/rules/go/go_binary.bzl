@@ -48,6 +48,7 @@ def dd_agent_go_binary(
         gotags = None,
         agent_version = None,
         x_defs = None,
+        disable_inlining = False,
         **kwargs):
     """Wrapper around go_binary that injects Datadog Agent version x_defs.
 
@@ -65,6 +66,9 @@ def dd_agent_go_binary(
       agent_version: overrides pkg/version.AgentVersion and AgentVersionURLSafe (URL-safe
                      encoded) instead of deriving them from PACKAGE_VERSION/release.json.
       x_defs: Additional x_defs. The values undergo variable expansion.
+      disable_inlining: If True, compile the binary and all of its transitive Go
+                        dependencies (including stdlib) with `-l` (`-gcflags=all=-l`)
+                        to reduce binary size.
       **kwargs: arguments to be forwarded to go_binary.
     """
     common = compute_version_variables()
@@ -108,7 +112,8 @@ def dd_agent_go_binary(
         "//conditions:default": sorted(COMMON_TAGS | gotags),
     })
 
-    go_binary(
+    binary_rule = _no_inline_go_binary if disable_inlining else go_binary
+    binary_rule(
         name = name,
         gc_linkopts = kwargs.pop("gc_linkopts", []) + select({
             # Set at link time, unlike the rpaths that packaging rewrites with patchelf: a pure-Go binary, from Go's
@@ -138,4 +143,11 @@ unstripped_go_binary, _unstripped_go_binary_internal = with_cfg(
 ).set(
     "strip",
     "never",
+).build()
+
+_no_inline_go_binary, _ = with_cfg(
+    go_binary,
+).set(
+    Label("@rules_go//go/config:gc_goopts"),
+    ["-l"],
 ).build()
