@@ -17,6 +17,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.yaml.in/yaml/v3"
 
 	"github.com/DataDog/datadog-agent/pkg/proto/pbgo/privateactionrunner/errorcode"
 	"github.com/DataDog/datadog-agent/test/e2e-framework/components/datadog/agentparams"
@@ -53,6 +54,38 @@ type linuxPARSplitSuite struct {
 	persistedKey   string
 	signingKey1    testSigningKey
 	signingKey2    testSigningKey
+
+	provisionedConfig string
+	configBase        map[string]interface{} // provisionedConfig without private_action_runner
+}
+
+func (s *linuxPARSplitSuite) SetupSuite() {
+	s.BaseSuite.SetupSuite()
+	s.provisionedConfig = s.Env().RemoteHost.MustExecute("sudo cat " + privateActionRunnerConfigPath)
+	s.Require().NoError(yaml.Unmarshal([]byte(s.provisionedConfig), &s.configBase))
+	s.Require().Contains(s.configBase, "dd_url", "provisioned datadog.yaml should point at fakeintake")
+	delete(s.configBase, "private_action_runner")
+}
+
+// BeforeTest resets host state that tests change over SSH, which the framework does not track.
+func (s *linuxPARSplitSuite) BeforeTest(suiteName, testName string) {
+	s.BaseSuite.BeforeTest(suiteName, testName)
+	host := s.Env().RemoteHost
+
+	_, _ = host.Execute("sudo systemctl kill --kill-who=main --signal=SIGCONT " + coreAgentServiceName)
+	_, _ = host.Execute("sudo systemctl stop " + privateActionRunnerServiceName)
+	_ = s.runProcmgr("stop", parControlProcess)
+	s.waitForProcessInactive(parControlProcess, 90*time.Second)
+	_ = s.runProcmgr("stop", parExecutorProcess)
+	s.waitForProcessInactive(parExecutorProcess, 90*time.Second)
+
+	s.Require().NoError(s.installConfig(s.provisionedConfig))
+	host.MustExecute("sudo rm -f " + parIdentityPath)
+	s.Require().NoError(s.Env().FakeIntake.Client().FlushPAR())
+	s.resetSigningKeyState()
+
+	s.startControl()
+	s.waitForProcessState(parControlProcess, "Running", 2*time.Minute)
 }
 
 func TestLinuxPARSplitSuite(t *testing.T) {
@@ -89,26 +122,11 @@ func TestLinuxPARSplitSuite(t *testing.T) {
 func (s *linuxPARSplitSuite) TestMonolithToSplitMigration() {
 	host := s.Env().RemoteHost
 	client := s.Env().FakeIntake.Client()
-	backup := privateActionRunnerConfigPath + ".migration-backup"
-	host.MustExecute("sudo cp -p " + privateActionRunnerConfigPath + " " + backup)
-	s.T().Cleanup(func() {
-		_, _ = host.Execute("sudo systemctl stop " + privateActionRunnerServiceName)
-		_ = s.runProcmgr("stop", parExecutorProcess)
-		_ = s.runProcmgr("stop", parControlProcess)
-		host.MustExecute("sudo mv " + backup + " " + privateActionRunnerConfigPath)
-		host.MustExecute("sudo rm -f " + parIdentityPath)
-		s.startControl()
-		s.waitForProcessState(parControlProcess, "Running", 2*time.Minute)
-	})
 
 	_ = s.runProcmgr("stop", parControlProcess)
 	s.waitForProcessInactive(parControlProcess, 30*time.Second)
 	_ = s.runProcmgr("stop", parExecutorProcess)
-	s.waitForProcessStates(parExecutorProcess, []string{"Created", "Skipped", "Stopped", "Exited", "Failed"}, 30*time.Second)
-	host.MustExecute("sudo rm -f " + parIdentityPath)
-	s.Require().NoError(client.FlushPAR())
-	s.resetSigningKeyState()
-	s.T().Cleanup(s.resetSigningKeyState)
+	s.waitForProcessInactive(parExecutorProcess, 30*time.Second)
 	s.Require().NoError(s.writeConfig(selfEnrollConfig(client.URL(), false)))
 	host.MustExecute("sudo systemctl restart " + privateActionRunnerServiceName)
 	s.waitForSystemdState(privateActionRunnerServiceName, "active", 2*time.Minute)
@@ -151,13 +169,11 @@ func (s *linuxPARSplitSuite) TestMonolithToSplitMigration() {
 
 func (s *linuxPARSplitSuite) TestSplitControlPlaneEndToEnd() {
 	client := s.Env().FakeIntake.Client()
-	s.Require().NoError(client.FlushPAR(), "reset PAR state so same-host retries are independent")
-	s.resetSigningKeyState()
-	s.T().Cleanup(s.resetSigningKeyState)
 	s.Require().NoError(client.RCAddConfig("", runnerKeysRCProduct, s.signingKey1.id, s.signingKey1.id, s.signingKey1.config))
 
 	s.waitForStableProcessState(parControlProcess, "Running", 5*time.Second, 2*time.Minute)
 	// Confirm the monolith exits.
+	s.Env().RemoteHost.MustExecute("sudo systemctl start " + privateActionRunnerServiceName)
 	s.waitForSystemdState(privateActionRunnerServiceName, "inactive", 2*time.Minute)
 	s.Require().EventuallyWithT(func(c *assert.CollectT) {
 		count, err := client.GetPARDequeueCount()
@@ -206,15 +222,6 @@ func (s *linuxPARSplitSuite) TestSplitControlPlaneEndToEnd() {
 // reports it as interrupted and that the executor stops running it.
 func (s *linuxPARSplitSuite) TestStopInterruptsRunningAction() {
 	client := s.Env().FakeIntake.Client()
-	s.Require().NoError(client.FlushPAR())
-	s.resetSigningKeyState()
-	s.T().Cleanup(s.resetSigningKeyState)
-	s.T().Cleanup(func() {
-		s.startControl()
-		s.waitForProcessState(parControlProcess, "Running", 2*time.Minute)
-	})
-	s.startControl()
-	s.waitForProcessState(parControlProcess, "Running", 2*time.Minute)
 	// par-control's startup also boots the executor; wait until it is idle so the next run is ours.
 	s.waitForProcessState(parExecutorProcess, "Exited", 3*time.Minute)
 
@@ -392,10 +399,6 @@ func (s *linuxPARSplitSuite) deleteSigningKey(id string) {
 
 func (s *linuxPARSplitSuite) testBootstrapIdentityScenarios() {
 	host := s.Env().RemoteHost
-
-	// Restore the provisioned inline configuration for same-host retries.
-	s.T().Cleanup(s.restoreBaseline)
-
 	client := s.Env().FakeIntake.Client()
 	selfEnrollConfig := selfEnrollConfig(client.URL(), true)
 	_, _ = host.Execute("sudo rm -f " + parIdentityPath)
@@ -455,18 +458,6 @@ func (s *linuxPARSplitSuite) testBootstrapIdentityScenarios() {
 
 }
 
-func (s *linuxPARSplitSuite) restoreBaseline() {
-	host := s.Env().RemoteHost
-	_ = s.runProcmgr("stop", parControlProcess)
-	s.waitForProcessInactive(parControlProcess, 10*time.Second)
-	_ = s.runProcmgr("stop", parExecutorProcess)
-	s.waitForProcessInactive(parExecutorProcess, 30*time.Second)
-	s.Require().NoError(s.writeConfig(s.baselineConfig))
-	_, _ = host.Execute("sudo rm -f " + parIdentityPath)
-	s.startControl()
-	s.waitForProcessState(parControlProcess, "Running", 2*time.Minute)
-}
-
 func selfEnrollConfig(fakeintakeURL string, splitEnabled bool) string {
 	return fmt.Sprintf(selfEnrollConfigTemplate, fakeintakeURL, splitEnabled, runCommandAction)
 }
@@ -507,7 +498,27 @@ func (s *linuxPARSplitSuite) startControl() {
 	}
 }
 
-func (s *linuxPARSplitSuite) writeConfig(config string) error {
+// writeConfig writes the provisioned datadog.yaml with override's top-level keys applied.
+func (s *linuxPARSplitSuite) writeConfig(override string) error {
+	var overrides map[string]interface{}
+	if err := yaml.Unmarshal([]byte(override), &overrides); err != nil {
+		return fmt.Errorf("parsing config override: %w", err)
+	}
+	merged := make(map[string]interface{}, len(s.configBase)+len(overrides))
+	for k, v := range s.configBase {
+		merged[k] = v
+	}
+	for k, v := range overrides {
+		merged[k] = v
+	}
+	config, err := yaml.Marshal(merged)
+	if err != nil {
+		return err
+	}
+	return s.installConfig(string(config))
+}
+
+func (s *linuxPARSplitSuite) installConfig(config string) error {
 	host := s.Env().RemoteHost
 	if _, err := host.WriteFile(parConfigStaging, []byte(config)); err != nil {
 		return err
