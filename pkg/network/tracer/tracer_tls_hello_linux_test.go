@@ -248,9 +248,11 @@ func (s *TracerSuite) TestTLSHelloRecordShapes() {
 		"Hello-Shaped-Invalid-Version": helloShapedPayload(46, 42, 0xffff, make([]byte, 40)),
 		// The hello is longer than the record that holds it.
 		"Hello-Shaped-Longer-Than-Record": helloShapedPayload(0x0040, 0x000100, tls.VersionTLS12, make([]byte, 0x40-tlsHandshakeHeaderLen-2)),
-		// The hello is too short to hold the fixed hello fields, and the record doesn't fit in the packet.
+		// With an empty session_id, the hello is too short to hold the fixed hello fields, and the record doesn't fit in
+		// the packet.
 		"Hello-Shaped-Too-Short-Longer-Than-Packet": helloShapedPayload(0x4000, 0x000010, tls.VersionTLS12, make([]byte, 200)),
-		// The record fits in the packet and the lengths match, but the 37-byte hello can't hold the fixed hello fields.
+		// The record fits in the packet and the lengths match, but with an empty session_id the 37-byte hello can't hold
+		// the fixed hello fields.
 		"Hello-Shaped-Too-Short": helloShapedPayload(41, 37, tls.VersionTLS12, make([]byte, 35)),
 		// The 32-byte session_id runs past the end of the 40-byte hello.
 		"Hello-Shaped-Session-ID-Past-Hello": helloShapedPayload(44, 40, tls.VersionTLS12, sessionIDPastHello),
