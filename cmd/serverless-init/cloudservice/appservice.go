@@ -118,6 +118,7 @@ func (a *AppService) GetEnhancedMetricTags(tags map[string]string) EnhancedMetri
 		"region":          tagValueOrUnknown(tags["region"]),
 		"resource_group":  tagValueOrUnknown(tags["aas.resource.group"]),
 		"subscription_id": tagValueOrUnknown(tags["aas.subscription.id"]),
+		"aas.site.slot":   tagValueOrUnknown(tags["aas.site.slot"]),
 	}
 
 	usageTags := maps.Clone(baseTags)
