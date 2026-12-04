@@ -56,7 +56,7 @@ type handlerBase struct {
 
 func (h *handlerBase) handle(
 	w http.ResponseWriter, r *http.Request,
-	processPayload func(orig origin, r *stream.Reader) (payloadStats, error),
+	processPayload func(orig origin, r *stream.Reader) error,
 ) {
 	start := time.Now()
 	defer func() {
@@ -123,9 +123,7 @@ func (h *handlerBase) handle(
 		return
 	}
 
-	stats, err := processPayload(origin, &reader)
-	stats.report(&h.tlm)
-	if err != nil {
+	if err := processPayload(origin, &reader); err != nil {
 		h.tlm.requestProcessError.Inc()
 		ctx.respond(http.StatusBadRequest, "error processing payload: %v", err)
 		return
@@ -160,7 +158,12 @@ func parsePayload(r *stream.Reader, in *bufio.Reader, maxSize int) error {
 		}
 		return err
 	}
-	// Payload without these can't be valid historic metrics payload.
+	return nil
+}
+
+// requireHistoricColumns rejects a payload without the columns of historic
+// metrics.
+func requireHistoricColumns(r *stream.Reader) error {
 	for _, c := range []stream.Column{stream.ColTimestamps, stream.ColIntervals} {
 		if !r.HasColumn(c) {
 			return fmt.Errorf("%w: missing required field %v", stream.ErrMalformed, c)
@@ -174,13 +177,17 @@ type seriesHandler struct {
 }
 
 func (h *seriesHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	h.handle(w, r, func(origin origin, reader *stream.Reader) (payloadStats, error) {
+	h.handle(w, r, func(origin origin, reader *stream.Reader) error {
+		if err := requireHistoricColumns(reader); err != nil {
+			return err
+		}
 		it := newSeriesIterator(reader, origin, h.hostname, h.filterList.GetMetricFilterList())
 		err := h.out.SendIterableSeries(it)
+		it.stats.report(&h.tlm)
 		if err == nil {
 			err = it.err
 		}
-		return it.stats, err
+		return err
 	})
 }
 
@@ -189,12 +196,16 @@ type sketchesHandler struct {
 }
 
 func (h *sketchesHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	h.handle(w, r, func(origin origin, reader *stream.Reader) (payloadStats, error) {
+	h.handle(w, r, func(origin origin, reader *stream.Reader) error {
+		if err := requireHistoricColumns(reader); err != nil {
+			return err
+		}
 		it := newSketchIterator(reader, origin, h.hostname, h.filterList.GetMetricFilterList())
 		err := h.out.SendSketch(it)
+		it.stats.report(&h.tlm)
 		if err == nil {
 			err = it.err
 		}
-		return it.stats, err
+		return err
 	})
 }
