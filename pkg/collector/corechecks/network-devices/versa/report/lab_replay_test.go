@@ -109,8 +109,16 @@ func labClient(t *testing.T, ep labEndpoint, queryType string) (*client.Client, 
 			mu.Lock()
 			counts[qt]++
 			mu.Unlock()
+			// The handler runs in the server's goroutine, where a failed require cannot
+			// stop the test, so a missing fixture is reported with t.Errorf.
+			body, err := os.ReadFile(filepath.Join("testdata", "lab", ep.name+"_"+qt+".json"))
+			if err != nil {
+				t.Errorf("read lab fixture: %v", err)
+				http.Error(w, err.Error(), http.StatusInternalServerError)
+				return
+			}
 			w.Header().Set("Content-Type", "application/json")
-			w.Write(readLab(t, ep.name+"_"+qt))
+			w.Write(body)
 			return
 		}
 		mockAPI.Config.Handler.ServeHTTP(w, r)
