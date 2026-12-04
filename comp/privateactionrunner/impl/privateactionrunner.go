@@ -439,16 +439,21 @@ func (p *PrivateActionRunner) getKeysManager() taskverifier.KeysManager {
 	return p.keysManager
 }
 
-// maxExecutorDrainTimeout matches par-control's drain timeout.
-const maxExecutorDrainTimeout = 60 * time.Second
+// parControlDrainTimeout matches par-control's drain timeout.
+const parControlDrainTimeout = 60 * time.Second
 
-// executorDrainTimeout returns the task timeout capped at maxExecutorDrainTimeout,
-// or at a lower overrideSeconds when set.
+// executorDrainMargin keeps the executor up after par-control's drain, so that par-control
+// reports the remaining actions as interrupted before the executor cancels them.
+const executorDrainMargin = 5 * time.Second
+
+// executorDrainTimeout returns the task timeout capped at par-control's drain timeout plus
+// executorDrainMargin. A positive overrideSeconds lowers par-control's drain timeout.
 func executorDrainTimeout(taskTimeoutSeconds *int32, overrideSeconds string) time.Duration {
-	limit := maxExecutorDrainTimeout
+	limit := parControlDrainTimeout
 	if secs, err := strconv.Atoi(overrideSeconds); err == nil && secs > 0 {
 		limit = min(time.Duration(secs)*time.Second, limit)
 	}
+	limit += executorDrainMargin
 	if taskTimeoutSeconds == nil || *taskTimeoutSeconds <= 0 {
 		return limit
 	}
