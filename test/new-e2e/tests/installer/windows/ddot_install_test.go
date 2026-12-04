@@ -35,7 +35,8 @@ func TestDDOTExtensionViaSubcommand(t *testing.T) {
 		))
 }
 
-func (s *testDDOTExtensionSubcommand) AfterTest(_suiteName, _testName string) {
+func (s *testDDOTExtensionSubcommand) AfterTest(suiteName, testName string) {
+	s.BaseSuite.AfterTest(suiteName, testName)
 	s.Installer().Purge()
 }
 
@@ -92,7 +93,8 @@ func TestDDOTExtensionViaSubcommandProcessManagerDisabled(t *testing.T) {
 		))
 }
 
-func (s *testDDOTExtensionProcmgrDisabledEnv) AfterTest(_suiteName, _testName string) {
+func (s *testDDOTExtensionProcmgrDisabledEnv) AfterTest(suiteName, testName string) {
+	s.BaseSuite.AfterTest(suiteName, testName)
 	s.Installer().Purge()
 }
 
@@ -150,7 +152,8 @@ func TestDDOTExtensionViaInstallScript(t *testing.T) {
 		))
 }
 
-func (s *testDDOTExtensionInstallScript) AfterTest(_suiteName, _testName string) {
+func (s *testDDOTExtensionInstallScript) AfterTest(suiteName, testName string) {
+	s.BaseSuite.AfterTest(suiteName, testName)
 	s.Installer().Purge()
 }
 
