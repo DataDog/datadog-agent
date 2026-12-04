@@ -18,6 +18,7 @@ import (
 	"github.com/cilium/ebpf/features"
 	"golang.org/x/sys/unix"
 
+	"github.com/DataDog/datadog-agent/pkg/ebpf/btf"
 	"github.com/DataDog/datadog-agent/pkg/util/funcs"
 )
 
@@ -35,6 +36,10 @@ func haveHelper(helper asm.BuiltinFunc, attachTo string, attachType ebpf.AttachT
 	if err := features.HaveProgramType(ebpf.Tracing); err != nil {
 		return err
 	}
+	kernelTypes, err := btf.GetKernelSpec()
+	if err != nil {
+		return err
+	}
 
 	spec := &ebpf.ProgramSpec{
 		AttachType: attachType,
@@ -49,7 +54,8 @@ func haveHelper(helper asm.BuiltinFunc, attachTo string, attachType ebpf.AttachT
 	}
 
 	prog, err := ebpf.NewProgramWithOptions(spec, ebpf.ProgramOptions{
-		LogLevel: 1,
+		KernelTypes: kernelTypes,
+		LogLevel:    1,
 	})
 	if err == nil {
 		prog.Close()

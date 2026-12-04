@@ -31,6 +31,7 @@ import (
 
 	"github.com/DataDog/datadog-agent/pkg/collector/corechecks/ebpf/probe/oomkill/model"
 	"github.com/DataDog/datadog-agent/pkg/ebpf"
+	ddbtf "github.com/DataDog/datadog-agent/pkg/ebpf/btf"
 	"github.com/DataDog/datadog-agent/pkg/ebpf/bytecode"
 	"github.com/DataDog/datadog-agent/pkg/ebpf/bytecode/runtime"
 	"github.com/DataDog/datadog-agent/pkg/ebpf/features"
@@ -690,6 +691,12 @@ func selectProgram(spec *bpflib.CollectionSpec) (*bpflib.ProgramSpec, error) {
 // deadcode elimination so we must ensure that callbacks are supported before attempting loads on
 // these kernels.
 func funcPointerLoadSupported() error {
+	// TODO this may be supported on kernels that do not expose native BTF, so we might need the btfLoader result.
+	kernelTypes, err := ddbtf.GetKernelSpec()
+	if err != nil {
+		return err
+	}
+
 	const callback = "callback"
 	prog, err := bpflib.NewProgramWithOptions(&bpflib.ProgramSpec{
 		Type: bpflib.SocketFilter,
@@ -707,7 +714,10 @@ func funcPointerLoadSupported() error {
 			asm.Return(),
 		},
 		License: "GPL",
-	}, bpflib.ProgramOptions{LogDisabled: true})
+	}, bpflib.ProgramOptions{
+		KernelTypes: kernelTypes,
+		LogDisabled: true,
+	})
 	if err != nil {
 		return fmt.Errorf("load test program: %w", err)
 	}
@@ -836,6 +846,11 @@ func pinningFeaturesSupported(progSpec *bpflib.ProgramSpec) bool {
 // fentryPinningSupported attaches a dummy fentry program to oom_kill_process, pins its link in a
 // temporary bpffs directory and reads the info of the link through the pin, then removes everything.
 func fentryPinningSupported() error {
+	kernelTypes, err := ddbtf.GetKernelSpec()
+	if err != nil {
+		return err
+	}
+
 	prog, err := bpflib.NewProgramWithOptions(&bpflib.ProgramSpec{
 		Type:       bpflib.Tracing,
 		AttachType: bpflib.AttachTraceFEntry,
@@ -845,7 +860,10 @@ func fentryPinningSupported() error {
 			asm.Return(),
 		},
 		License: "GPL",
-	}, bpflib.ProgramOptions{LogDisabled: true})
+	}, bpflib.ProgramOptions{
+		KernelTypes: kernelTypes,
+		LogDisabled: true,
+	})
 	if err != nil {
 		return fmt.Errorf("load test program: %w", err)
 	}
