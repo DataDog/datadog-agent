@@ -71,6 +71,7 @@ go_library(
         "@io_k8s_apimachinery//pkg/apis/meta/v1:meta",
         "@io_k8s_apimachinery//pkg/apis/meta/v1/unstructured",
         "@io_k8s_apimachinery//pkg/types",
+        "@io_k8s_apimachinery//pkg/util/wait",
         "@io_k8s_apimachinery//pkg/util/yaml",
         "@io_k8s_client_go//discovery/cached/memory",
         "@io_k8s_client_go//dynamic",
