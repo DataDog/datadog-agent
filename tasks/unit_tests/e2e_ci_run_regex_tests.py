@@ -166,6 +166,19 @@ class TestE2ECIRunRegexTask(unittest.TestCase):
             """)
         self.assert_fails("cannot be verified: the subtests of TestAgentUnresolvedSuite are computed at runtime")
 
+    def test_checks_a_shared_filter_against_each_matrix_targets(self):
+        self.write_jobs("""
+            mixed-targets:
+              extends: .new_e2e_template
+              variables:
+                EXTRA_PARAMS: --run "TestFleetConfig$"
+              parallel:
+                matrix:
+                  - TARGETS: ./tests/fleet
+                  - TARGETS: ./tests/installer/windows
+            """)
+        self.assert_fails("mixed-targets: --run 'TestFleetConfig$' matches no test")
+
     def test_rejects_unresolved_variable(self):
         self.write_jobs("""
             fleet-config:

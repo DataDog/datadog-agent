@@ -590,14 +590,15 @@ def lint(root: Path) -> Report:
         raise LintInputError("no CI job has TARGETS under ./tests/fleet or ./tests/installer")
     trees: dict[str, list[TestNode]] = {}
     report = Report()
-    seen: set[tuple[str, str, str]] = set()
+    seen: set[tuple[str, str, str, str]] = set()
     for run in runs:
         if run.targets not in trees:
             trees[run.targets] = build_test_tree(root, run.targets)
         for test_filter in parse_filters(run.extra_params):
-            if (run.job, test_filter.flag, test_filter.pattern) in seen:
+            checked = (run.job, run.targets, test_filter.flag, test_filter.pattern)
+            if checked in seen:
                 continue
-            seen.add((run.job, test_filter.flag, test_filter.pattern))
+            seen.add(checked)
             report.checked_filters += 1
             _check_filter(run.job, test_filter.flag, test_filter.pattern, trees[run.targets], report)
     report.mismatches = sorted(set(report.mismatches), key=lambda mismatch: (mismatch.key, mismatch.reason))
