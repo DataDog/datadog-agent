@@ -250,15 +250,20 @@ func (c *SSHConnection) Verify(ctx context.Context) error {
 	}
 	if cmd.Interactive {
 		r, err := c.execute(ctx, cmd)
-		if err != nil && r == nil {
-			// No result at all: the command never ran to completion.
+		var typed types.TypedError
+		if err != nil && r == nil && (ctx.Err() != nil || (errors.As(err, &typed) && typed.Type() == types.ErrCannotConnect)) {
+			// The shell couldn't be started or the context ended; this says
+			// nothing about whether the profile matches.
 			return types.WrapErrorf(types.ErrCannotConnect, "unable to run verify command on %q: %w", c.ipAddress, err)
 		}
 		return err
 	}
 	vr, ok := c.verifyCache[cmd.Command]
 	if !ok {
-		r, err := runMain(ctx, c.client, cmd)
+		r, transportErr, err := runMainDetailed(ctx, c.client, cmd)
+		if err == nil {
+			err = transportErr
+		}
 		vr = verifyResult{result: r, err: err}
 		// Don't cache context cancellation: it says nothing about the command.
 		if ctx.Err() == nil {
