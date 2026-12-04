@@ -10,6 +10,9 @@ exporters:
 
 extensions:
   datadog:
+    api:
+      key: "ggggg77777"
+      site: "datadoghq.com"
     hostname: test-host
   dogtel/dd-autoconfigured:
 

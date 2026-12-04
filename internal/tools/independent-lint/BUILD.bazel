@@ -1,4 +1,5 @@
 load("@rules_go//go:def.bzl", "go_binary", "go_library")
+load("//bazel/rules/go:dd_agent_go_test.bzl", "dd_agent_go_test")
 
 go_library(
     name = "independent-lint_lib",
@@ -15,4 +16,10 @@ go_binary(
     name = "independent-lint",
     embed = [":independent-lint_lib"],
     visibility = ["//:__subpackages__"],
+)
+
+dd_agent_go_test(
+    name = "independent-lint_test",
+    srcs = ["independent_test.go"],
+    embed = [":independent-lint_lib"],
 )

@@ -64,7 +64,7 @@ mkdir -p "$EMBEDDED_DESTDIR/share"
 #
 ZLIB_VERSION="1.3.2"
 BZIP2_VERSION="1.0.8"
-OPENSSL_VERSION="3.5.9"
+OPENSSL_VERSION="3.5.10"
 XZ_VERSION="5.8.4"
 LIBXML2_VERSION="2.15.4"    # built from source (AIX Toolbox also available but we build)
 LIBXML2_CONFIGURE_FLAGS="--without-python --with-schematron --disable-static"
@@ -268,7 +268,7 @@ else
     rm -rf "$BUILD_DIR/build/openssl-${OPENSSL_VERSION}"
     extract_gz "$TARBALL" "$BUILD_DIR/build"
     cd "$BUILD_DIR/build/openssl-${OPENSSL_VERSION}"
-    # Hardening flags match the Linux omnibus/bazel build (deps/openssl.BUILD.bazel
+    # Hardening flags match the Linux omnibus/bazel build (deps/openssl/openssl.BUILD.bazel
     # DEFAULT_CONFIG): strip legacy/weak algorithms and the GOST engine.
     # no-zlib (not zlib-dynamic like Linux, on purpose): shared zlib can't be
     # dlopen'd on AIX.
