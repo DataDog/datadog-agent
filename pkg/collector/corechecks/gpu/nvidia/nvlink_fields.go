@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"maps"
 	"math"
+	"time"
 
 	"github.com/NVIDIA/go-nvml/pkg/nvml"
 
@@ -135,6 +136,9 @@ type nvlinkFieldsCollector struct {
 	metrics map[uint32]nvlinkFieldValueMetric
 	// requests maps a port to the requests for that port.
 	requests []nvlinkFieldValueRequest
+	// recovery turns the link recovery counters into events.
+	recovery *nvlinkRecoveryTracker
+	now      func() time.Time
 }
 
 // nvlinkFieldValueRequest associates one NVML field-value query with its metric
@@ -152,7 +156,9 @@ func newNVLinkFieldsCollector(device ddnvml.Device, _ *CollectorDependencies) (C
 
 func newNVLinkFieldsCollectorWithMetrics(device ddnvml.Device, metrics map[uint32]nvlinkFieldValueMetric) (*nvlinkFieldsCollector, error) {
 	c := &nvlinkFieldsCollector{
-		device: device,
+		device:   device,
+		recovery: newNVLinkRecoveryTracker(device.GetDeviceInfo().UUID),
+		now:      time.Now,
 	}
 
 	c.metrics = maps.Clone(metrics)
@@ -202,6 +208,7 @@ func (c *nvlinkFieldsCollector) Collect() ([]Sample, error) {
 
 	var samples []Sample
 	var errs []error
+	recoveryCounters := map[int]*nvlinkRecoveryCounters{}
 	for i, val := range fields {
 		request := c.requests[i]
 		fieldValueMetric := request.metric
@@ -218,6 +225,7 @@ func (c *nvlinkFieldsCollector) Collect() ([]Sample, error) {
 		}
 
 		for _, port := range request.ports {
+			recordNVLinkRecoveryCounter(recoveryCounters, port, fieldValueMetric.fieldValueID, value)
 			samples = append(samples, &Metric{
 				baseSample:          baseSample{priority: fieldValueMetric.priority, tags: []string{nvlinkPortTag(port)}},
 				Name:                fieldValueMetric.name,
@@ -231,6 +239,9 @@ func (c *nvlinkFieldsCollector) Collect() ([]Sample, error) {
 			totals[fieldValueMetric.fieldValueID] += value
 		}
 	}
+
+	// Counters that could not be read are skipped, so a failed read doesn't report a recovery.
+	samples = append(samples, c.recovery.observe(recoveryCounters, c.now())...)
 
 	for _, metric := range c.metrics {
 		if !metric.addTotalMetric {
@@ -322,4 +333,25 @@ func (c *nvlinkFieldsCollector) addRequest(metric nvlinkFieldValueMetric, port i
 		metric: metric,
 		ports:  []int{port},
 	})
+}
+
+// recordNVLinkRecoveryCounter stores the value of a recovery counter of a port, if the field is one.
+func recordNVLinkRecoveryCounter(counters map[int]*nvlinkRecoveryCounters, port int, fieldID uint32, value float64) {
+	if _, ok := nvlinkRecoveryFieldIDs[fieldID]; !ok || value < 0 {
+		return
+	}
+	entry, ok := counters[port]
+	if !ok {
+		entry = &nvlinkRecoveryCounters{}
+		counters[port] = entry
+	}
+	v := uint64(value)
+	switch fieldID {
+	case nvml.FI_DEV_NVLINK_COUNT_LINK_RECOVERY_SUCCESSFUL_EVENTS:
+		entry.successful = &v
+	case nvml.FI_DEV_NVLINK_COUNT_LINK_RECOVERY_FAILED_EVENTS:
+		entry.failed = &v
+	case nvml.FI_DEV_NVLINK_COUNT_LINK_RECOVERY_EVENTS:
+		entry.total = &v
+	}
 }

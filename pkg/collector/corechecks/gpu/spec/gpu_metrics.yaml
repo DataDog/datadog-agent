@@ -1900,7 +1900,8 @@ metrics:
       metric_type: gauge
       description: >-
         Per-link failed NVLink recovery events for the NVLink port. The counter
-        reports the device lifetime total reported by NVML.
+        reports the device lifetime total reported by NVML. An increase is also
+        sent as a gpu_nvlink_recovery event with an error alert type.
       aggregation: lifetime_error
     tagsets:
       - device
@@ -1919,7 +1920,8 @@ metrics:
       metric_type: gauge
       description: >-
         Per-link successful NVLink recovery events for the NVLink port. The
-        counter reports the device lifetime total reported by NVML.
+        counter reports the device lifetime total reported by NVML. An increase
+        is also sent as a gpu_nvlink_recovery event with a warning alert type.
       aggregation: lifetime_error
     tagsets:
       - device
