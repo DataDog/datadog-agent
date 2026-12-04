@@ -28,6 +28,7 @@ import (
 	workloadmeta "github.com/DataDog/datadog-agent/comp/core/workloadmeta/def"
 	workloadmetaimpl "github.com/DataDog/datadog-agent/comp/core/workloadmeta/impl"
 	compdef "github.com/DataDog/datadog-agent/comp/def"
+	"github.com/DataDog/datadog-agent/comp/dogstatsd/http/impl/internal/intake"
 	"github.com/DataDog/datadog-agent/comp/dogstatsd/http/impl/internal/stream"
 	filterlistimpl "github.com/DataDog/datadog-agent/comp/filterlist/impl"
 	"github.com/DataDog/datadog-agent/pkg/metrics"
@@ -440,4 +441,142 @@ func TestParsePayload(t *testing.T) {
 			require.EqualError(t, parseBody(&r, frame(b)), "malformed metric data: missing required field "+col)
 		})
 	}
+}
+
+const aggregatePath = "/dogstatsd/aggregate/0f8fad5b-d9cb-469f-a165-70867728950e/1700000000/10/0"
+
+// aggregateTestPayload is a client payload with a count and a mergeable gauge.
+func aggregateTestPayload() *pb.Payload {
+	return &pb.Payload{
+		MetricData: &pb.MetricData{
+			DictNameStr: []byte("\x03foo\x03bar"),
+			DictTagStr:  []byte("\x01a"),
+			DictTagsets: []int64{1, 1},
+			Types:       []uint64{0x2011, 0x2018},
+			NameRefs:    []int64{1, 1},
+			TagsetRefs:  []int64{1, 0},
+			ValsSint64:  []int64{5, 7},
+			ValsUint64:  []uint64{250},
+		},
+	}
+}
+
+type aggregateFixture struct {
+	mux *http.ServeMux
+	tlm telemetry.Mock
+	sem semaphore
+}
+
+func newAggregateFixture(t *testing.T, maxPayloadSize int64) *aggregateFixture {
+	t.Helper()
+	f := &aggregateFixture{
+		mux: http.NewServeMux(),
+		tlm: telemetrymock.New(t),
+		sem: newSemaphore(1),
+	}
+	f.mux.Handle(intake.URLPattern, &aggregateHandler{handlerBase{
+		log:            logmock.New(t),
+		tagger:         newFakeTagger(t),
+		hostname:       "default",
+		filterList:     filterlistimpl.NewNoopFilterList(),
+		tlm:            newTelemetryStore(f.tlm).forEndpoint("aggregate"),
+		sem:            f.sem,
+		maxPayloadSize: maxPayloadSize,
+	}})
+	return f
+}
+
+func (f *aggregateFixture) post(path string, header http.Header, body []byte) *httptest.ResponseRecorder {
+	req := httptest.NewRequest(http.MethodPost, path, bytes.NewReader(body))
+	req.Header = header
+	w := httptest.NewRecorder()
+	f.mux.ServeHTTP(w, req)
+	return w
+}
+
+func marshal(t *testing.T, p *pb.Payload) []byte {
+	t.Helper()
+	b, err := p.MarshalVT()
+	require.NoError(t, err)
+	return b
+}
+
+func TestAggregateHandler(t *testing.T) {
+	t.Run("accepted", func(t *testing.T) {
+		f := newAggregateFixture(t, 1024)
+		w := f.post(aggregatePath, http.Header{"X-Dsd-Ld": {"123456789"}}, marshal(t, aggregateTestPayload()))
+		require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+		require.Equal(t, 1.0, requestCount(t, f.tlm, "aggregate", "ok"))
+	})
+
+	t.Run("overloaded", func(t *testing.T) {
+		f := newAggregateFixture(t, 1024)
+		require.True(t, f.sem.acquire())
+		w := f.post(aggregatePath, nil, marshal(t, aggregateTestPayload()))
+		require.Equal(t, http.StatusServiceUnavailable, w.Code)
+		require.Equal(t, 1.0, requestCount(t, f.tlm, "aggregate", "overloaded"))
+	})
+
+	timestamps := aggregateTestPayload()
+	timestamps.MetricData.Timestamps = []int64{1700000000, 0}
+	gauge := aggregateTestPayload()
+	gauge.MetricData.Types[0] = 0x2013
+
+	rejected := map[string]struct {
+		path   string
+		header http.Header
+		body   []byte
+		code   int
+		status string
+		msg    string
+	}{
+		"bad path": {
+			path: "/dogstatsd/aggregate/0f8fad5b-d9cb-469f-a165-70867728950e/1700000005/10/0",
+			body: marshal(t, aggregateTestPayload()),
+			code: http.StatusBadRequest, status: "process_error", msg: "not a multiple of 10",
+		},
+		"bad origin": {
+			header: http.Header{"X-Dsd-Ed": {"it-maybe"}},
+			code:   http.StatusBadRequest, status: "origin_error", msg: "origin detection error",
+		},
+		"empty body": {
+			code: http.StatusBadRequest, status: "read_error", msg: "error reading body: EOF",
+		},
+		"too large": {
+			body: bytes.Repeat([]byte("x"), 2048),
+			code: http.StatusRequestEntityTooLarge, status: "too_large", msg: "payload exceeds the 1024 byte limit",
+		},
+		"second message": {
+			body: append(marshal(t, aggregateTestPayload()), marshal(t, aggregateTestPayload())...),
+			code: http.StatusBadRequest, status: "parse_error", msg: "unexpected data after payload",
+		},
+		"timestamps": {
+			body: marshal(t, timestamps),
+			code: http.StatusBadRequest, status: "process_error", msg: "unexpected column timestamps",
+		},
+		"gauge": {
+			body: marshal(t, gauge),
+			code: http.StatusBadRequest, status: "process_error", msg: "metric type Gauge is not accepted",
+		},
+	}
+	for name, c := range rejected {
+		t.Run(name, func(t *testing.T) {
+			f := newAggregateFixture(t, 1024)
+			path := c.path
+			if path == "" {
+				path = aggregatePath
+			}
+			w := f.post(path, c.header, c.body)
+			require.Equal(t, c.code, w.Code)
+			require.Contains(t, w.Body.String(), c.msg)
+			require.Equal(t, 1.0, requestCount(t, f.tlm, "aggregate", c.status))
+			require.Zero(t, requestCount(t, f.tlm, "aggregate", "ok"))
+		})
+	}
+
+	t.Run("unrouted", func(t *testing.T) {
+		f := newAggregateFixture(t, 1024)
+		w := f.post("/dogstatsd/aggregate/0f8fad5b-d9cb-469f-a165-70867728950e/1700000000/10", nil, nil)
+		require.Equal(t, http.StatusNotFound, w.Code)
+	})
 }

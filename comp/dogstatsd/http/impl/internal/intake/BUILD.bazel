@@ -7,6 +7,7 @@ go_library(
         "card.go",
         "path.go",
         "payload.go",
+        "process.go",
         "rank.go",
         "sort.go",
         "tagsets.go",

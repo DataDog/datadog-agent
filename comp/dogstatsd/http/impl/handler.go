@@ -16,6 +16,7 @@ import (
 
 	log "github.com/DataDog/datadog-agent/comp/core/log/def"
 	tagger "github.com/DataDog/datadog-agent/comp/core/tagger/def"
+	"github.com/DataDog/datadog-agent/comp/dogstatsd/http/impl/internal/intake"
 	"github.com/DataDog/datadog-agent/comp/dogstatsd/http/impl/internal/stream"
 	filterlist "github.com/DataDog/datadog-agent/comp/filterlist/def"
 )
@@ -207,5 +208,17 @@ func (h *sketchesHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			err = it.err
 		}
 		return err
+	})
+}
+
+// aggregateHandler receives the payloads of the aggregation endpoint, routed
+// with intake.URLPattern.
+type aggregateHandler struct {
+	handlerBase
+}
+
+func (h *aggregateHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	h.handle(w, r, func(origin origin, reader *stream.Reader) error {
+		return intake.Process(r, reader, origin.getTagsWith)
 	})
 }
