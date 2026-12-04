@@ -324,7 +324,9 @@ func startBridgedFakeIntake(t *testing.T, user, addr string, sshPort int, remote
 
 	// fail fast when the forward does not pass traffic
 	sshCheck := exec.Command("ssh", append(append([]string{}, localVMSSHArgs(t)...), "-p", strconv.Itoa(sshPort), user+"@"+addr, "curl -s -o /dev/null --max-time 5 "+ddURL)...)
-	require.NoError(t, sshCheck.Run(), "the ssh remote forward does not pass traffic to the fakeintake")
+	if out, err := sshCheck.CombinedOutput(); err != nil {
+		require.NoError(t, err, "the ssh remote forward does not pass traffic to the fakeintake at %s: %s", ddURL, out)
+	}
 
 	return "127.0.0.1", fiPort, ddURL
 }
