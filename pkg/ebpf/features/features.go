@@ -16,18 +16,20 @@ import (
 	"github.com/cilium/ebpf/features"
 	"github.com/cilium/ebpf/link"
 
+	"github.com/DataDog/datadog-agent/pkg/ebpf/btf"
 	"github.com/DataDog/datadog-agent/pkg/ebpf/kernelbugs"
+	"github.com/DataDog/datadog-agent/pkg/util/funcs"
 )
 
 // SupportsFexit returns nil if the kernel supports fexit functions and has no known related bugs.
-func SupportsFexit(funcName string) error {
+var SupportsFexit = funcs.MemoizeArgValue(func(funcName string) error {
 	return supportFentryFexit(funcName, ebpf.AttachTraceFExit)
-}
+})
 
 // SupportsFentry returns nil if the kernel supports fentry/fexit functions and has no known related bugs.
-func SupportsFentry(funcName string) error {
+var SupportsFentry = funcs.MemoizeArgValue(func(funcName string) error {
 	return supportFentryFexit(funcName, ebpf.AttachTraceFEntry)
-}
+})
 
 func supportFentryFexit(funcName string, attachType ebpf.AttachType) error {
 	if err := features.HaveProgramType(ebpf.Tracing); err != nil {
@@ -43,7 +45,14 @@ func supportFentryFexit(funcName string, attachType ebpf.AttachType) error {
 			asm.Return(),
 		},
 	}
+	// We are assuming kernels which support fentry/fexit are also new enough to expose kernel BTF natively.
+	// Otherwise, we would want to use the result of the `btfLoader` in pkg/ebpf.
+	kernelTypes, err := btf.GetKernelSpec()
+	if err != nil {
+		return err
+	}
 	prog, err := ebpf.NewProgramWithOptions(spec, ebpf.ProgramOptions{
+		KernelTypes: kernelTypes,
 		LogDisabled: true,
 	})
 	if err != nil {
