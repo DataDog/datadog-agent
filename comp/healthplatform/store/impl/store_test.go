@@ -1167,6 +1167,26 @@ func pendingKinds(h *healthPlatformImpl) []pendingKind {
 	return kinds
 }
 
+// TestUnknownSeveritiesCountAsUnspecified verifies that a severity outside IssueSeverity, which proto3 accepts, is
+// stored as unspecified, so that a stalled worker can't keep a growing count per severity for one issue.
+func TestUnknownSeveritiesCountAsUnspecified(t *testing.T) {
+	h := newUnstartedTestStore(t) // no worker, so the reports stay pending
+	for i := range 1000 {
+		require.NoError(t, h.ReportIssue(&healthplatformpayload.Issue{
+			Id: "t:1", IssueName: "t", Severity: healthplatformpayload.IssueSeverity(100 + i),
+		}))
+	}
+	h.pendingMu.Lock()
+	require.Len(t, h.pendingState.changes, 1)
+	replaced := h.pendingState.changes[0].replaced
+	h.pendingMu.Unlock()
+	assert.Equal(t, map[string]int{"ISSUE_SEVERITY_UNSPECIFIED": 999}, replaced)
+
+	startTestStore(t, h)
+	flush(t, h)
+	assert.Equal(t, healthplatformpayload.IssueSeverity_ISSUE_SEVERITY_UNSPECIFIED, h.GetIssue("t:1").GetSeverity())
+}
+
 // TestRepeatedReportsMerge verifies that a report with the same IssueName as the issue's pending one replaces it, as
 // applying both would only leave the later one, while a repeated resolution is kept, as it sends the resolution
 // again, and a ResolveAllIssues right after another is dropped.

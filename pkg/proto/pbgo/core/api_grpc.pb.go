@@ -203,8 +203,10 @@ type AgentSecureClient interface {
 	// This is an idempotent delete: OK means the store accepted the resolution,
 	// whether the issue existed or not, or that the health platform is disabled and
 	// discards it. RESOURCE_EXHAUSTED means the store dropped the resolution: it was
-	// stopping, or it neither holds the issue nor has a pending change of it, and too
-	// many such resolutions are pending. Nothing retries it.
+	// stopping, or the resolution may change nothing, as the store neither holds the
+	// issue nor has a pending change of it, or a resolution of it is already pending,
+	// and too many such resolutions are pending. When a resolution of the issue was
+	// already pending, that one still applies. Nothing retries it.
 	// Registered remote agents MUST supply remote_agent_session_id (same rules as
 	// ReportHealthIssue).
 	ResolveHealthIssue(ctx context.Context, in *ResolveHealthIssueRequest, opts ...grpc.CallOption) (*emptypb.Empty, error)
@@ -528,8 +530,10 @@ type AgentSecureServer interface {
 	// This is an idempotent delete: OK means the store accepted the resolution,
 	// whether the issue existed or not, or that the health platform is disabled and
 	// discards it. RESOURCE_EXHAUSTED means the store dropped the resolution: it was
-	// stopping, or it neither holds the issue nor has a pending change of it, and too
-	// many such resolutions are pending. Nothing retries it.
+	// stopping, or the resolution may change nothing, as the store neither holds the
+	// issue nor has a pending change of it, or a resolution of it is already pending,
+	// and too many such resolutions are pending. When a resolution of the issue was
+	// already pending, that one still applies. Nothing retries it.
 	// Registered remote agents MUST supply remote_agent_session_id (same rules as
 	// ReportHealthIssue).
 	ResolveHealthIssue(context.Context, *ResolveHealthIssueRequest) (*emptypb.Empty, error)

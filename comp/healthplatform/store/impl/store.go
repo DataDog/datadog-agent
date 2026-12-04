@@ -584,6 +584,11 @@ func (h *healthPlatformImpl) ReportIssue(issue *healthplatform.Issue) error {
 
 	// Clone so the worker owns its copy: reporters may reuse the same *Issue.
 	issue = proto.Clone(issue).(*healthplatform.Issue)
+	// Proto3 accepts severities outside the enum. Count them as unspecified: a pending report keeps a count per
+	// severity, and telemetry a series per severity, so an open set of values would grow both without bound.
+	if _, ok := healthplatform.IssueSeverity_name[int32(issue.Severity)]; !ok {
+		issue.Severity = healthplatform.IssueSeverity_ISSUE_SEVERITY_UNSPECIFIED
+	}
 	if !h.admitReport(issue) {
 		h.countDropped("report_issue", "the store is stopping, or too many new "+issue.IssueName+" issues are pending")
 		return healthplatformdef.ErrQueueFull

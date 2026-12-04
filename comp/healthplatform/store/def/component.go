@@ -20,10 +20,12 @@ import (
 // ErrQueueFull is returned when the store dropped a change: by ReportIssue
 // and ResolveIssue when the store is stopping, by ReportIssue when the issue
 // is new to the store and too many new issues with its IssueName, or in
-// total, are pending, and by ResolveIssue when the store neither holds the
-// issue nor has a pending change of it, and too many such resolutions are
-// pending. A change to an issue the store holds or has pending, a resolution
-// included, is only dropped when the store is stopping. The drop is counted
+// total, are pending, and by ResolveIssue when the resolution may change
+// nothing, as the store neither holds the issue nor has a pending change of
+// it, or a resolution of it is already pending, and too many such resolutions
+// are pending; an already pending resolution still applies. Any other change
+// to an issue the store holds or has pending is only dropped when the store
+// is stopping. The drop is counted
 // in the health_platform.operations_dropped telemetry counter. Nothing
 // retries the change.
 var ErrQueueFull = errors.New("health platform dropped the change: the store is stopping, or too many changes of its kind are pending")
@@ -51,8 +53,15 @@ type Component interface {
 	//
 	// ReportIssue never blocks: it validates issue, records a copy and returns,
 	// so a query right after it may not reflect the report yet. Reports and
-	// resolutions apply in call order. Returns an error on invalid input, or
-	// ErrQueueFull when the report was dropped (see ErrQueueFull).
+	// resolutions apply in call order. A severity outside IssueSeverity is
+	// stored as ISSUE_SEVERITY_UNSPECIFIED. Returns an error on invalid input,
+	// including a string that isn't valid UTF-8, or ErrQueueFull when the report
+	// was dropped (see ErrQueueFull).
+	//
+	// A report that replaces the issue's pending report, before the worker
+	// applied it, is applied in its place, so the store logs one state change,
+	// from the stored issue to the latest report. A caller that needs every
+	// transition logged logs it itself.
 	ReportIssue(issue *healthplatformpayload.Issue) error
 
 	// =========================================================================
@@ -75,7 +84,9 @@ type Component interface {
 	// the change and returns without waiting for it to apply. However many
 	// changes are pending, the resolution of an issue the store holds or has
 	// pending is kept: it returns ErrQueueFull only when the store is stopping,
-	// or for an issue it neither holds nor has pending (see ErrQueueFull).
+	// or when the resolution may change nothing, for an issue it neither holds
+	// nor has pending, or repeating a pending resolution, which still applies
+	// (see ErrQueueFull).
 	ResolveIssue(issueID string) error
 
 	// ResolveAllIssues marks every active issue as resolved. Like ReportIssue,

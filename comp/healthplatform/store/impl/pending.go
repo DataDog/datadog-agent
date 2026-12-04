@@ -131,8 +131,9 @@ func (h *healthPlatformImpl) admitReport(issue *healthplatform.Issue) bool {
 	return true
 }
 
-// admitResolution records the resolution of issueID. It returns false when the store is stopping, or when the store
-// neither holds the issue nor has a pending change of it, and too many such resolutions are pending.
+// admitResolution records the resolution of issueID. It returns false when the store is stopping, or when the
+// resolution may change nothing, as the store neither holds the issue nor has a pending change of it, or a resolution
+// of it is already pending, and too many such resolutions are pending. An already pending resolution still applies.
 func (h *healthPlatformImpl) admitResolution(issueID string) bool {
 	h.pendingMu.Lock()
 	defer h.pendingMu.Unlock()
