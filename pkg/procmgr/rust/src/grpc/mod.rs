@@ -558,14 +558,22 @@ mod tests {
             .await
             .unwrap();
 
-        // Wait for fast processes to exit and events to flow
-        tokio::time::sleep(std::time::Duration::from_millis(500)).await;
-
-        let resp = client
-            .get_status(proto::GetStatusRequest {})
-            .await
-            .unwrap()
-            .into_inner();
+        // Wait for the fast processes to exit and their events to flow.
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        let resp = loop {
+            let resp = client
+                .get_status(proto::GetStatusRequest {})
+                .await
+                .unwrap()
+                .into_inner();
+            let settled = resp.running_processes == 1
+                && resp.failed_processes == 1
+                && resp.exited_processes == 1;
+            if settled || std::time::Instant::now() >= deadline {
+                break resp;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        };
 
         assert_eq!(resp.total_processes, 5);
         assert_eq!(resp.running_processes, 1);
