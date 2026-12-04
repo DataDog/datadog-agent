@@ -183,10 +183,9 @@ func (p *FileProvider) FilesToTail(ctx context.Context, validatePodContainerID b
 	p.shouldLogErrors = false // Let's log errors on first run only
 	scanKeys := make(map[string]struct{})
 	wildcardFileCounter := newWildcardFileCounter()
-	// Build the /var/log/containers symlink map at most once for the whole scan
-	// rather than once per file. The map is resolved lazily, so no directory
-	// scan happens unless a container source file is actually evaluated.
-	symlinkResolver := NewContainerLogSymlinkResolver()
+	// TEST ONLY: no shared resolver, so that ShouldIgnore scans /var/log/containers again
+	// for each file, as it did before #53006.
+	var symlinkResolver *ContainerLogSymlinkResolver
 
 	if p.selectionMode == globalSelection {
 		wildcardSources := make([]*sources.LogSource, 0, len(inputSources))
