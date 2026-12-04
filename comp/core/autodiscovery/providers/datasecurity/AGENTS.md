@@ -23,7 +23,7 @@ check configs. The check lives in `pkg/collector/sharedlibrary/rustchecks/checks
 - `rcconfig.go`: `scanTaskPayload`, the RC payload. It has no connection fields.
 - `sharedconfig.go`: `subTask` and `entity`, passed from the payload to the check unchanged.
 - `checkconfig.go`: `checkInstance` and `connection`, which mirror the Rust check's config. `toYAML`
-  emits the instance as YAML (`min_collection_interval: 0`, so it runs once). Change these types
+  emits the instance as YAML (`run_once: true`, so it runs once). Change these types
   together with the check.
 
 ## RC scenarios
