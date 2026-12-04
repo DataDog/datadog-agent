@@ -137,14 +137,15 @@ func newMountFromStatmount(sm *Statmount) *model.Mount {
 		ParentPathKey: model.PathKey{
 			MountID: sm.MntParentIDOld,
 		},
-		FSType:        sm.FsType,
-		MountPointStr: sm.MntPoint,
-		Path:          sm.MntPoint,
-		RootStr:       root,
-		Origin:        model.MountOriginListmount,
-		Visible:       true,
-		Detached:      false,
-		MountFlags:    model.NormalizeMountFlagsFromAttr(sm.MntAttr),
+		ParentMountIDUnique: sm.MntParentID,
+		FSType:              sm.FsType,
+		MountPointStr:       sm.MntPoint,
+		Path:                sm.MntPoint,
+		RootStr:             root,
+		Origin:              model.MountOriginListmount,
+		Visible:             true,
+		Detached:            false,
+		MountFlags:          model.NormalizeMountFlagsFromAttr(sm.MntAttr),
 	}
 }
 

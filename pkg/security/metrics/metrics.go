@@ -313,6 +313,9 @@ var (
 	// MetricMountResolverPidNsCacheSize is the name of the metric used to report the size of the pid namespace cache
 	// Tags: -
 	MetricMountResolverPidNsCacheSize = newRuntimeMetric(".mount_resolver.pid_ns_cache_size")
+	// MetricMountResolverStaleEvictions is the counter of stale cached mounts evicted during path resolution
+	// Tags: reason
+	MetricMountResolverStaleEvictions = newRuntimeMetric(".mount_resolver.stale_evictions")
 
 	// Activity dump metrics
 

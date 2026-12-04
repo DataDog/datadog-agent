@@ -34,11 +34,17 @@ import (
 
 const (
 	// mounts LRU limit: 100000 mounts
-	mountsLimit       = 100000
-	danglingListLimit = 2000
-	pidNsLimit        = 100000
+	mountsLimit             = 100000
+	danglingListLimit       = 2000
+	pidNsLimit              = 100000
+	staleNsSyncAttemptLimit = 4096
 	// maxMountPathDepth is the maximum depth of a mount path resolution chain
 	maxMountPathDepth = 128
+
+	// StaleMountReasonRootMismatch indicates a cached mount's root disagreed with the resolved dentry path
+	StaleMountReasonRootMismatch = "root_mismatch"
+	// StaleMountReasonUpperLayerMismatch indicates a file in overlay upper layer resolved to a non-overlay mount
+	StaleMountReasonUpperLayerMismatch = "upper_layer_fs_mismatch"
 )
 
 // ResolverOpts defines mount resolver options
@@ -49,20 +55,24 @@ type ResolverOpts struct {
 
 // Resolver represents a cache for mountpoints and the corresponding file systems
 type Resolver struct {
-	opts           ResolverOpts
-	dentryResolver *dentry.Resolver
-	statsdClient   statsd.ClientInterface
-	lock           sync.RWMutex
-	mounts         *simplelru.LRU[uint32, *model.Mount]
-	minMountID     uint32 // used to find the first userspace visible mount ID
-	dangling       *simplelru.LRU[uint32, *model.Mount]
-	pidNs          *simplelru.LRU[uint32, uint32]
+	opts                 ResolverOpts
+	dentryResolver       *dentry.Resolver
+	statsdClient         statsd.ClientInterface
+	lock                 sync.RWMutex
+	mounts               *simplelru.LRU[uint32, *model.Mount]
+	minMountID           uint32 // used to find the first userspace visible mount ID
+	dangling             *simplelru.LRU[uint32, *model.Mount]
+	pidNs                *simplelru.LRU[uint32, uint32]
+	nsPreExistingCount   map[uint32]int
+	staleNsSyncAttempted *simplelru.LRU[uint64, uint32]
 
 	// stats
-	cacheHitsStats atomic.Int64
-	cacheMissStats atomic.Int64
-	procHitsStats  atomic.Int64
-	procMissStats  atomic.Int64
+	cacheHitsStats                   atomic.Int64
+	cacheMissStats                   atomic.Int64
+	procHitsStats                    atomic.Int64
+	procMissStats                    atomic.Int64
+	staleRootMismatchEvictions       atomic.Int64
+	staleUpperLayerMismatchEvictions atomic.Int64
 }
 
 // IsMountIDValid returns whether the mountID is valid
@@ -137,7 +147,7 @@ func (mr *Resolver) syncPidProcfs(pid uint32) error {
 	mounts := []*model.Mount{}
 
 	err := GetPidProcfs(kernel.ProcFSRoot(), pid, func(sm *model.Mount) {
-		mr.mounts.Remove(sm.MountID)
+		mr.prepareSyncMount(sm)
 		mounts = append(mounts, sm)
 	})
 
@@ -156,7 +166,7 @@ func (mr *Resolver) syncPidListmount(pid uint32) error {
 	mounts := []*model.Mount{}
 
 	err := GetPidListmount(kernel.ProcFSRoot(), pid, func(sm *model.Mount) {
-		mr.mounts.Remove(sm.MountID)
+		mr.prepareSyncMount(sm)
 		mounts = append(mounts, sm)
 	})
 
@@ -168,6 +178,26 @@ func (mr *Resolver) syncPidListmount(pid uint32) error {
 		return fmt.Errorf("error synchronizing from procfs: %v", err)
 	}
 	return nil
+}
+
+// prepareSyncMount preserves unique mount IDs when procfs re-snapshots the same mount instance,
+// or detaches existing children before replacing a recycled mount ID.
+func (mr *Resolver) prepareSyncMount(sm *model.Mount) {
+	existing, ok := mr.mounts.Get(sm.MountID)
+	if !ok || existing == nil {
+		return
+	}
+	if sameMountInstance(existing, sm) {
+		if sm.MountIDUnique == 0 {
+			sm.MountIDUnique = existing.MountIDUnique
+		}
+		if sm.ParentMountIDUnique == 0 && existing.ParentPathKey.MountID == sm.ParentPathKey.MountID {
+			sm.ParentMountIDUnique = existing.ParentMountIDUnique
+		}
+	} else {
+		mr.detachChildren(existing)
+	}
+	mr.delete(existing)
 }
 
 // syncPidNamespace snapshots the namespace of the pid
@@ -234,13 +264,26 @@ func isPreExistingMount(mnt *model.Mount) bool {
 	}
 }
 
-func (mr *Resolver) hasPreExistingNamespaceMountsLocked(nsInode uint32) bool {
-	for mount := range mr.mounts.ValuesIter() {
-		if mount.NamespaceInode == nsInode && isPreExistingMount(mount) {
-			return true
-		}
+func (mr *Resolver) incNamespacePreExistingCountLocked(m *model.Mount) {
+	if m == nil || m.NamespaceInode == 0 || !isPreExistingMount(m) {
+		return
 	}
-	return false
+	mr.nsPreExistingCount[m.NamespaceInode]++
+}
+
+func (mr *Resolver) decNamespacePreExistingCountLocked(m *model.Mount) {
+	if m == nil || m.NamespaceInode == 0 || !isPreExistingMount(m) {
+		return
+	}
+	if count := mr.nsPreExistingCount[m.NamespaceInode] - 1; count > 0 {
+		mr.nsPreExistingCount[m.NamespaceInode] = count
+	} else {
+		delete(mr.nsPreExistingCount, m.NamespaceInode)
+	}
+}
+
+func (mr *Resolver) hasPreExistingNamespaceMountsLocked(nsInode uint32) bool {
+	return mr.nsPreExistingCount[nsInode] > 0
 }
 
 const maxFallbackSyncPids = 4
@@ -287,15 +330,25 @@ func (mr *Resolver) SyncCache() error {
 	return mr.syncCache()
 }
 
-func (mr *Resolver) insertMoved(mount *model.Mount) {
-	mount.MountPointStr, _ = mr.dentryResolver.Resolve(mount.ParentPathKey, false, dentry.CallerMountPoint)
+func (mr *Resolver) insertMoved(mount *model.Mount) error {
+	if mr.dentryResolver != nil {
+		var err error
+		mount.MountPointStr, err = mr.dentryResolver.Resolve(mount.ParentPathKey, false, dentry.CallerMountPoint)
+		if err != nil || len(mount.MountPointStr) == 0 {
+			if prev, ok := mr.mounts.Get(mount.MountID); ok && prev != nil {
+				mr.detachChildren(prev)
+				mr.delete(prev)
+			}
+			return nil
+		}
+	}
 
 	mr.insert(mount)
 	_, _, _, _ = mr.getMountPath(mount.MountID, 0)
 
 	// Find all the mounts that I'm the parent of
 	for mnt := range mr.mounts.ValuesIter() {
-		if mnt.ParentPathKey.MountID == mount.MountID {
+		if mnt.ParentPathKey.MountID == mount.MountID && sameParentMountInstance(mount, mnt) && mnt.MountID != mount.ParentPathKey.MountID {
 			if slices.Contains(mount.Children, mnt.MountID) {
 				continue
 			}
@@ -309,6 +362,8 @@ func (mr *Resolver) insertMoved(mount *model.Mount) {
 		child.Path = ""
 		_, _, _, _ = mr.getMountPath(child.MountID, 0)
 	})
+
+	return nil
 }
 
 func (mr *Resolver) walkMountSubtree(mount *model.Mount, cb func(*model.Mount)) {
@@ -334,6 +389,31 @@ func (mr *Resolver) walkMountSubtree(mount *model.Mount, cb func(*model.Mount)) 
 		}
 
 		cb(curr)
+	}
+}
+
+// detachChildren zeroes ParentPathKey.MountID on children belonging to mount before mount is deleted
+// or replaced, preventing a future mount that recycles mount.MountID from adopting or parenting them.
+func (mr *Resolver) detachChildren(mount *model.Mount) {
+	for _, childID := range mount.Children {
+		if child, ok := mr.mounts.Get(childID); ok && child != nil {
+			if child.ParentPathKey.MountID == mount.MountID && sameParentMountInstance(mount, child) {
+				child.ParentPathKey.MountID = 0
+			}
+		}
+		mr.dangling.Remove(childID)
+	}
+	mount.Children = nil
+
+	var staleDangling []uint32
+	for danglingElem := range mr.dangling.ValuesIter() {
+		if danglingElem.ParentPathKey.MountID == mount.MountID && sameParentMountInstance(mount, danglingElem) {
+			danglingElem.ParentPathKey.MountID = 0
+			staleDangling = append(staleDangling, danglingElem.MountID)
+		}
+	}
+	for _, id := range staleDangling {
+		mr.dangling.Remove(id)
 	}
 }
 
@@ -378,12 +458,24 @@ func (mr *Resolver) Delete(mountID uint32, mountIDUnique uint64) error {
 
 	m, exists := mr.mounts.Get(mountID)
 	if exists && (m.MountIDUnique == 0 || mountIDUnique == 0 || m.MountIDUnique == mountIDUnique) {
+		mr.detachChildren(m)
 		mr.delete(m)
-	} else {
-		return &ErrMountNotFound{MountID: mountID}
+		return nil
 	}
 
-	return nil
+	var staleDangling []uint32
+	for danglingElem := range mr.dangling.ValuesIter() {
+		if danglingElem.ParentPathKey.MountID == mountID &&
+			(mountIDUnique == 0 || danglingElem.ParentMountIDUnique == 0 || danglingElem.ParentMountIDUnique == mountIDUnique) {
+			danglingElem.ParentPathKey.MountID = 0
+			staleDangling = append(staleDangling, danglingElem.MountID)
+		}
+	}
+	for _, id := range staleDangling {
+		mr.dangling.Remove(id)
+	}
+
+	return &ErrMountNotFound{MountID: mountID}
 }
 
 // ResolveFilesystem returns the name of the filesystem
@@ -422,9 +514,55 @@ func (mr *Resolver) InsertMoved(m model.Mount) error {
 	mr.lock.Lock()
 	defer mr.lock.Unlock()
 
-	mr.insertMoved(&m)
+	return mr.insertMoved(&m)
+}
 
-	return nil
+func baseFSType(fsType string) string {
+	base, _, _ := strings.Cut(fsType, ".")
+	return base
+}
+
+// sameMountInstance reports whether a and b describe the same kernel mount.
+// Zero or empty fields mean "unknown" (e.g. MountIDUnique == 0 on procfs or pre-6.8 kernels)
+// and are skipped so the comparison falls back to the remaining populated attributes.
+func sameMountInstance(a, b *model.Mount) bool {
+	if a.MountIDUnique != 0 && b.MountIDUnique != 0 && a.MountIDUnique != b.MountIDUnique {
+		return false
+	}
+	if a.NamespaceInode != 0 && b.NamespaceInode != 0 && a.NamespaceInode != b.NamespaceInode {
+		return false
+	}
+	if a.Device != 0 && b.Device != 0 && a.Device != b.Device {
+		return false
+	}
+	if a.FSType != "" && b.FSType != "" && baseFSType(a.FSType) != baseFSType(b.FSType) {
+		return false
+	}
+	if a.RootStr != "" && b.RootStr != "" && a.RootStr != b.RootStr {
+		return false
+	}
+	return true
+}
+
+// sameParentMountInstance reports whether parent is the actual parent mount of child.
+// Zero or empty fields mean "unknown" (preserving pre-6.8 fallback when MountIDUnique is 0).
+func sameParentMountInstance(parent, child *model.Mount) bool {
+	if parent == nil || child == nil || parent.MountID == child.MountID {
+		return false
+	}
+	if parent.MountIDUnique != 0 && child.ParentMountIDUnique != 0 && parent.MountIDUnique != child.ParentMountIDUnique {
+		return false
+	}
+	if parent.NamespaceInode != 0 && child.NamespaceInode != 0 && parent.NamespaceInode != child.NamespaceInode {
+		return false
+	}
+	if child.Origin != model.MountOriginProcfs && child.Origin != model.MountOriginListmount &&
+		parent.RootStr != "" && parent.RootStr != "/" &&
+		child.MountPointStr != "" && child.MountPointStr != "/" &&
+		!IsPathConsistentWithMountRoot(child.MountPointStr, parent.RootStr) {
+		return false
+	}
+	return true
 }
 
 func (mr *Resolver) insert(m *model.Mount) {
@@ -432,18 +570,10 @@ func (mr *Resolver) insert(m *model.Mount) {
 		mr.minMountID = m.MountID
 	}
 
-	invalidateChildrenPath := false
-	// Remove the previous one if exists
-	if m.Origin != model.MountOriginProcfs {
-		if prev, ok := mr.mounts.Get(m.MountID); prev != nil && ok {
-			if prev.ParentPathKey != m.ParentPathKey {
-				invalidateChildrenPath = true
-			}
-			m.Children = prev.Children
-			prev.Children = []uint32{}
-			mr.delete(prev)
+	if m.Origin != model.MountOriginProcfs && m.Origin != model.MountOriginListmount {
+		if m.MountPointStr == "/" {
+			m.Path = "/"
 		}
-
 		// if we're inserting a mount from a kernel event (!= procfs) that isn't the root fs
 		// then remove the leading slash from the mountpoint
 		if len(m.Path) == 0 && m.MountPointStr != "/" {
@@ -451,39 +581,76 @@ func (mr *Resolver) insert(m *model.Mount) {
 		}
 	}
 
+	invalidateChildrenPath := false
+	if prev, ok := mr.mounts.Get(m.MountID); prev != nil && ok {
+		if sameMountInstance(prev, m) {
+			if m.MountIDUnique == 0 {
+				m.MountIDUnique = prev.MountIDUnique
+			}
+			if m.ParentMountIDUnique == 0 && prev.ParentPathKey.MountID == m.ParentPathKey.MountID {
+				m.ParentMountIDUnique = prev.ParentMountIDUnique
+			}
+			if m.Origin != model.MountOriginProcfs && m.Origin != model.MountOriginListmount &&
+				(prev.ParentPathKey != m.ParentPathKey || prev.MountPointStr != m.MountPointStr) {
+				invalidateChildrenPath = true
+			}
+			for _, childID := range prev.Children {
+				if childID != m.MountID && childID != m.ParentPathKey.MountID {
+					m.Children = append(m.Children, childID)
+				}
+			}
+			prev.Children = []uint32{}
+			mr.delete(prev)
+		} else {
+			mr.detachChildren(prev)
+			mr.delete(prev)
+		}
+	}
+
 	// Update the list of children of the parent
 	parent, ok := mr.mounts.Get(m.ParentPathKey.MountID)
-	if ok {
+	if ok && parent != nil && sameParentMountInstance(parent, m) {
 		if !slices.Contains(parent.Children, m.MountID) {
 			parent.Children = append(parent.Children, m.MountID)
 		}
-	} else if m.ParentPathKey.MountID != 0 {
+	} else if m.ParentPathKey.MountID != 0 && m.ParentPathKey.MountID != m.MountID {
 		// No parent found. Add to dangling list
 		mr.dangling.Add(m.MountID, m)
 	}
 
-	if invalidateChildrenPath {
-		mr.walkMountSubtree(m, func(child *model.Mount) {
-			child.Path = ""
-		})
-	}
-
 	// check if this mount has any dangling children
-	if m.Origin != model.MountOriginProcfs {
-		start := len(m.Children)
-		for danglingElem := range mr.dangling.ValuesIter() {
-			if danglingElem.ParentPathKey.MountID == m.MountID {
+	var reattached []uint32
+	for danglingElem := range mr.dangling.ValuesIter() {
+		if danglingElem.ParentPathKey.MountID == m.MountID && sameParentMountInstance(m, danglingElem) {
+			reattached = append(reattached, danglingElem.MountID)
+			if !slices.Contains(m.Children, danglingElem.MountID) {
 				m.Children = append(m.Children, danglingElem.MountID)
 			}
 		}
+	}
 
-		// remove appended from dangling list
-		for i := start; i < len(m.Children); i++ {
-			mr.dangling.Remove(m.Children[i])
-		}
+	for _, childID := range reattached {
+		mr.dangling.Remove(childID)
+	}
+	if len(reattached) > 0 {
+		invalidateChildrenPath = true
 	}
 
 	mr.mounts.Add(m.MountID, m)
+	mr.incNamespacePreExistingCountLocked(m)
+
+	if len(m.Path) == 0 {
+		_, _, _, _ = mr.getMountPath(m.MountID, 0)
+	}
+
+	if invalidateChildrenPath {
+		mr.walkMountSubtree(m, func(child *model.Mount) {
+			if child.MountID != m.MountID {
+				child.Path = ""
+				_, _, _, _ = mr.getMountPath(child.MountID, 0)
+			}
+		})
+	}
 }
 
 func (mr *Resolver) lookupByMountID(mountID uint32) *model.Mount {
@@ -520,6 +687,7 @@ func (mr *Resolver) _getMountPath(mountID uint32, pid uint32, depth int) (string
 
 	mountPointStr := mount.MountPointStr
 	if mountPointStr == "/" {
+		mount.Path = mountPointStr
 		return mountPointStr, source, mount.Origin, nil
 	}
 
@@ -529,11 +697,24 @@ func (mr *Resolver) _getMountPath(mountID uint32, pid uint32, depth int) (string
 	}
 
 	if mount.Detached {
+		mount.Path = "/"
 		return "/", source, mount.Origin, nil
+	}
+
+	if len(mountPointStr) == 0 {
+		return "", source, mount.Origin, ErrMountPathEmpty
 	}
 
 	if mount.ParentPathKey.MountID == 0 {
 		return "", source, mount.Origin, ErrParentMountUndefined
+	}
+
+	if mount.ParentPathKey.MountID == mount.MountID {
+		return "", source, mount.Origin, ErrMountLoop
+	}
+
+	if parent := mr.lookupByMountID(mount.ParentPathKey.MountID); parent != nil && !sameParentMountInstance(parent, mount) {
+		return "", source, mount.Origin, fmt.Errorf("parent mount resolution failed for mount_id=%d (parent_mount_id=%d, depth=%d): %w", mountID, mount.ParentPathKey.MountID, depth+1, &ErrMountNotFound{MountID: mount.ParentPathKey.MountID})
 	}
 
 	parentMountPath, parentSource, parentOrigin, err := mr._getMountPath(mount.ParentPathKey.MountID, pid, depth+1)
@@ -598,9 +779,33 @@ func (mr *Resolver) ResolveMountPath(mountID uint32, pid uint32) (string, model.
 	return mr.resolveMountPath(mountID, pid)
 }
 
+// syncIfStaleNamespaceLocked snapshots the pid's mount namespace at most once per (pidNs, mountID, mountNs)
+// tuple when the cached mount belongs to a different namespace, returning true if a sync was attempted.
+func (mr *Resolver) syncIfStaleNamespaceLocked(mount *model.Mount, pid uint32) bool {
+	if pid == 0 || mount == nil || mount.NamespaceInode == 0 || (!mr.opts.UseProcFS && !mr.opts.SnapshotUsingListMount) {
+		return false
+	}
+	pidNs, ok := mr.pidNs.Peek(pid)
+	if !ok || pidNs == 0 || pidNs == mount.NamespaceInode {
+		return false
+	}
+	attemptKey := (uint64(pidNs) << 32) | uint64(mount.MountID)
+	if lastMountNs, seen := mr.staleNsSyncAttempted.Peek(attemptKey); seen && lastMountNs == mount.NamespaceInode {
+		return false
+	}
+	mr.staleNsSyncAttempted.Add(attemptKey, mount.NamespaceInode)
+	_ = mr.syncPidNamespace(pid)
+	return true
+}
+
 func (mr *Resolver) resolveMountPath(mountID uint32, pid uint32) (string, model.MountSource, model.MountOrigin, error) {
 	if _, err := mr.IsMountIDValid(mountID); err != nil {
 		return "", model.MountSourceUnknown, model.MountOriginUnknown, err
+	}
+
+	synced := false
+	if mount := mr.lookupByMountID(mountID); mount != nil {
+		synced = mr.syncIfStaleNamespaceLocked(mount, pid)
 	}
 
 	path, source, origin, cacheErr := mr.getMountPath(mountID, pid)
@@ -614,8 +819,10 @@ func (mr *Resolver) resolveMountPath(mountID uint32, pid uint32) (string, model.
 		return "", model.MountSourceUnknown, model.MountOriginUnknown, cacheErr
 	}
 
-	if syncErr := mr.syncPidNamespace(pid); syncErr != nil {
-		return "", model.MountSourceUnknown, model.MountOriginUnknown, fmt.Errorf("cache lookup failed (%w) and procfs sync failed: %w", cacheErr, syncErr)
+	if !synced {
+		if syncErr := mr.syncPidNamespace(pid); syncErr != nil {
+			return "", model.MountSourceUnknown, model.MountOriginUnknown, fmt.Errorf("cache lookup failed (%w) and procfs sync failed: %w", cacheErr, syncErr)
+		}
 	}
 
 	path, source, origin, err := mr.getMountPath(mountID, pid)
@@ -641,15 +848,24 @@ func (mr *Resolver) resolveMount(mountID uint32, pid uint32) (*model.Mount, mode
 		return nil, model.MountSourceUnknown, model.MountOriginUnknown, err
 	}
 
+	synced := false
 	mount, source, origin := mr.lookupMount(mountID)
+	if mount != nil {
+		if mr.syncIfStaleNamespaceLocked(mount, pid) {
+			synced = true
+			mount, source, origin = mr.lookupMount(mountID)
+		}
+	}
 	if mount != nil {
 		mr.cacheHitsStats.Inc()
 		return mount, source, origin, nil
 	}
 	mr.cacheMissStats.Inc()
 
-	if err := mr.syncPidNamespace(pid); err != nil {
-		return nil, model.MountSourceUnknown, model.MountOriginUnknown, fmt.Errorf("mount %d not in cache and procfs sync failed: %w", mountID, err)
+	if !synced {
+		if err := mr.syncPidNamespace(pid); err != nil {
+			return nil, model.MountSourceUnknown, model.MountOriginUnknown, fmt.Errorf("mount %d not in cache and procfs sync failed: %w", mountID, err)
+		}
 	}
 
 	if mount, ok := mr.mounts.Get(mountID); mount != nil && ok {
@@ -659,6 +875,28 @@ func (mr *Resolver) resolveMount(mountID uint32, pid uint32) (*model.Mount, mode
 	mr.procMissStats.Inc()
 
 	return nil, model.MountSourceUnknown, model.MountOriginUnknown, fmt.Errorf("after procfs sync (pid=%d): %w", pid, &ErrMountNotFound{MountID: mountID})
+}
+
+// RecordStaleEviction increments the stale-mount eviction counter for the given bounded reason.
+func (mr *Resolver) RecordStaleEviction(reason string) {
+	switch reason {
+	case StaleMountReasonRootMismatch:
+		mr.staleRootMismatchEvictions.Inc()
+	case StaleMountReasonUpperLayerMismatch:
+		mr.staleUpperLayerMismatchEvictions.Inc()
+	}
+}
+
+// StaleEvictions returns the pending stale-mount eviction count for the given reason.
+func (mr *Resolver) StaleEvictions(reason string) int64 {
+	switch reason {
+	case StaleMountReasonRootMismatch:
+		return mr.staleRootMismatchEvictions.Load()
+	case StaleMountReasonUpperLayerMismatch:
+		return mr.staleUpperLayerMismatchEvictions.Load()
+	default:
+		return 0
+	}
 }
 
 // SendStats sends metrics about the current state of the mount resolver
@@ -680,6 +918,18 @@ func (mr *Resolver) SendStats() error {
 
 	if err := mr.statsdClient.Count(metrics.MetricMountResolverProcfsMiss, mr.procMissStats.Swap(0), []string{metrics.CacheTag}, 1.0); err != nil {
 		return err
+	}
+
+	if count := mr.staleRootMismatchEvictions.Swap(0); count > 0 {
+		if err := mr.statsdClient.Count(metrics.MetricMountResolverStaleEvictions, count, []string{"reason:" + StaleMountReasonRootMismatch}, 1.0); err != nil {
+			return err
+		}
+	}
+
+	if count := mr.staleUpperLayerMismatchEvictions.Swap(0); count > 0 {
+		if err := mr.statsdClient.Count(metrics.MetricMountResolverStaleEvictions, count, []string{"reason:" + StaleMountReasonUpperLayerMismatch}, 1.0); err != nil {
+			return err
+		}
 	}
 
 	if err := mr.statsdClient.Gauge(metrics.MetricMountResolverCacheSize, float64(mr.mounts.Len()), []string{}, 1.0); err != nil {
@@ -758,11 +1008,6 @@ func (mr *Resolver) IterateNamespace(nsInode uint32, pid uint32, cb func(*model.
 
 // NewResolver instantiates a new mount resolver
 func NewResolver(statsdClient statsd.ClientInterface, dentryResolver *dentry.Resolver, opts ResolverOpts) (*Resolver, error) {
-	mounts, err := simplelru.NewLRU[uint32, *model.Mount](mountsLimit, nil)
-	if err != nil {
-		return nil, err
-	}
-
 	dangling, err := simplelru.NewLRU[uint32, *model.Mount](danglingListLimit, nil)
 	if err != nil {
 		return nil, err
@@ -773,15 +1018,29 @@ func NewResolver(statsdClient statsd.ClientInterface, dentryResolver *dentry.Res
 		return nil, err
 	}
 
-	mr := &Resolver{
-		opts:           opts,
-		statsdClient:   statsdClient,
-		lock:           sync.RWMutex{},
-		mounts:         mounts,
-		dentryResolver: dentryResolver,
-		dangling:       dangling,
-		pidNs:          pidNs,
+	staleNsSyncAttempted, err := simplelru.NewLRU[uint64, uint32](staleNsSyncAttemptLimit, nil)
+	if err != nil {
+		return nil, err
 	}
+
+	mr := &Resolver{
+		opts:                 opts,
+		statsdClient:         statsdClient,
+		lock:                 sync.RWMutex{},
+		dentryResolver:       dentryResolver,
+		dangling:             dangling,
+		pidNs:                pidNs,
+		nsPreExistingCount:   make(map[uint32]int),
+		staleNsSyncAttempted: staleNsSyncAttempted,
+	}
+
+	mounts, err := simplelru.NewLRU[uint32, *model.Mount](mountsLimit, func(_ uint32, m *model.Mount) {
+		mr.decNamespacePreExistingCountLocked(m)
+	})
+	if err != nil {
+		return nil, err
+	}
+	mr.mounts = mounts
 
 	if mr.opts.SnapshotUsingListMount && !HasListMount() {
 		mr.opts.SnapshotUsingListMount = false
