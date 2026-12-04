@@ -357,9 +357,12 @@ func TestHandlerConcurrencyLimit(t *testing.T) {
 	})
 }
 
-// parseBody parses body as a request body.
+// parseBody parses body as a request body of the pass-through endpoints.
 func parseBody(r *stream.Reader, body []byte) error {
-	return parsePayload(r, bufio.NewReader(bytes.NewReader(body)), len(body))
+	if err := parsePayload(r, bufio.NewReader(bytes.NewReader(body)), len(body)); err != nil {
+		return err
+	}
+	return requireHistoricColumns(r)
 }
 
 func TestParsePayload(t *testing.T) {
