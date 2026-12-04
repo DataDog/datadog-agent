@@ -41,7 +41,9 @@ new-e2e-gpu:
 # CI runner, through the egress gateway: ghcr.io (Mokka and KAI charts) is allowed for the
 # datadog-agent CI (ddoghq/dd-source#189252, #191879). registry.k8s.io (Kueue chart) is allowed
 # (ddoghq/dd-source#197311) but redirects the chart download to us-east4-docker.pkg.dev, which the
-# gateway still blocks. E2E_GPU_CHART_MIRROR can point to a registry that mirrors them instead.
+# gateway still blocks, so TestGPUMokkaKueueSuite is left out of the matrix: add it back
+# (EXTRA_PARAMS: "--run TestGPUMokkaKueueSuite") once that host is allowed, or once
+# E2E_GPU_CHART_MIRROR points the job to a registry that mirrors registry.k8s.io.
 # The GPU Operator chart comes from nvidia.github.io, like in the TestGPUK8sSuiteUbuntu2204 suite.
 new-e2e-gpu-mokka:
   extends: .new_e2e_template_needs_container_deploy_linux
@@ -57,5 +59,4 @@ new-e2e-gpu-mokka:
       - EXTRA_PARAMS: "--run TestGPUMokkaK8sSuite"
       - EXTRA_PARAMS: "--run TestGPUMokkaTimeSlicingK8sSuite"
       - EXTRA_PARAMS: "--run TestGPUMokkaKAISuite" # KAI Scheduler tagging on GPUs simulated by Mokka
-      - EXTRA_PARAMS: "--run TestGPUMokkaKueueSuite" # Kueue tagging on GPUs simulated by Mokka
   retry: !reference [.retry_only_infra_failure, retry]
