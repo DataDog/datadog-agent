@@ -29,10 +29,11 @@ import (
 func StartServerTCPNs(t testing.TB, ip net.IP, port int, ns string) io.Closer {
 	h, err := netns.GetFromName(ns)
 	require.NoError(t, err)
+	defer h.Close()
 
 	var closer io.Closer
 	err = netnsutil.WithNS(h, func() error {
-		closer = StartServerTCP(t, ip, port)
+		closer = startServerTCP(t, ip, port, h)
 		return nil
 	})
 	require.NoError(t, err)
@@ -44,6 +45,12 @@ func StartServerTCPNs(t testing.TB, ip net.IP, port int, ns string) io.Closer {
 // It will respond to any connection with "hello" and then close the connection.
 // It returns an io.Closer that should be Close'd when you are finished with it.
 func StartServerTCP(t testing.TB, ip net.IP, port int) io.Closer {
+	return startServerTCP(t, ip, port, netns.None())
+}
+
+// startServerTCP starts the server, and probes it from probeNS, or from the
+// current namespace when probeNS is netns.None().
+func startServerTCP(t testing.TB, ip net.IP, port int, probeNS netns.NsHandle) io.Closer {
 	ch := make(chan struct{})
 	addr := fmt.Sprintf("%s:%d", ip, port)
 	network := "tcp"
@@ -81,11 +88,19 @@ func StartServerTCP(t testing.TB, ip net.IP, port int) io.Closer {
 	}()
 	<-ch
 
+	// EventuallyWithT runs each attempt in a new goroutine, which doesn't run
+	// in the namespace of the thread that created the listener, so the probe
+	// enters probeNS itself. From the root namespace it would dial from the
+	// address the test's clients use, and could share a 4-tuple with them.
 	require.EventuallyWithT(t, func(tb *assert.CollectT) {
-		conn := PingTCP(tb, ip, l.Addr().(*net.TCPAddr).Port)
-		if conn != nil {
-			abortTCP(conn)
-		}
+		err := netnsutil.WithNS(probeNS, func() error {
+			conn := PingTCP(tb, ip, l.Addr().(*net.TCPAddr).Port)
+			if conn != nil {
+				abortTCP(conn)
+			}
+			return nil
+		})
+		assert.NoError(tb, err)
 	}, 3*time.Second, 100*time.Millisecond, "timed out waiting for TCP server to come up")
 
 	return l
@@ -94,15 +109,12 @@ func StartServerTCP(t testing.TB, ip net.IP, port int) io.Closer {
 // abortTCP closes conn with a RST instead of a FIN, so that neither end of the
 // connection stays in TIME_WAIT.
 //
-// StartServerTCP closes its readiness probe with it. The probe dials from the
-// address the test's clients use, and a graceful close would leave the server
-// end of the probe in TIME_WAIT for a minute. A later connection can reach the
-// server with the same 4-tuple: when a DNAT or REDIRECT rule maps another port
-// to the server's, the kernel can give the client the probe's source port, as
-// the 4-tuple it dials differs from the probe's. If its SYN isn't newer than
-// the probe's last segment, the TIME_WAIT end takes it for an old duplicate and
-// answers with an ACK instead of a SYN-ACK. The client retransmits the SYN
-// after 1s, which is already PingTCP's dial timeout.
+// StartServerTCP closes its readiness probe with it. When the probe and a
+// test's client dial from the same address, for example through a DNAT rule
+// in the root namespace, the kernel can give the client the probe's source
+// port. A server end left in TIME_WAIT would then take the client's SYN for an
+// old duplicate and answer with an ACK, and the client retransmits only after
+// 1s, PingTCP's dial timeout.
 //
 // The probe has read the server's "hello" by then, so the RST can't overtake
 // data it needs.
