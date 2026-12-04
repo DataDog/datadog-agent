@@ -59,7 +59,8 @@ kmt_setup_env_secagent_x64:
     # copy agent tests
     - bazel run //internal/tools:install_gotestsum_linux_$ARCH -- --destdir=$CI_PROJECT_DIR/kmt-deps/ci/$ARCH/opt/testing-tools/go/bin
     - pushd $CI_PROJECT_DIR/kmt-deps/ci/$ARCH
-    - tar czvf $TEST_ARCHIVE_NAME opt
+    # TODO: switch to parallel pigz once available
+    - tar -I 'gzip -1' -cvf $TEST_ARCHIVE_NAME opt
     - popd
     # upload tests
     - !reference [.wait_for_instance]
