@@ -69,14 +69,14 @@ func point(ts int64, value interface{}) []interface{} {
 
 func TestFlattenTimeseries(t *testing.T) {
 	const name = "branch-1,hub-1,INET-1,INET-1,fc_nc"
-	rows, dropped := flattenTimeseries([]AnalyticsTimeseries{
+	rows, counts := flattenTimeseries([]AnalyticsTimeseries{
 		// Deliberately newest first, to show the output does not depend on input order.
 		series(name, "delay", point(1700001800000, 97.0), point(1700000900000, 101.0), point(1700000000000, 99.0)),
 		series(name, "fwdLossRatio", point(1700000000000, 0.0), point(1700000900000, 0.5), point(1700001800000, 0.0)),
 	}, []string{"delay", "fwdLossRatio"}, 5)
 
 	// Three buckets in, two out: the newest is held back as still filling.
-	require.Equal(t, 1, dropped)
+	require.Equal(t, 1, counts.total())
 	require.Len(t, rows, 2)
 
 	assert.Equal(t, int64(1700000000000), rows[0].timestamp)
@@ -93,13 +93,13 @@ func TestFlattenTimeseries(t *testing.T) {
 }
 
 func TestFlattenTimeseriesHoldsBackTheNewestBucket(t *testing.T) {
-	rows, dropped := flattenTimeseries([]AnalyticsTimeseries{
+	rows, counts := flattenTimeseries([]AnalyticsTimeseries{
 		series("branch-1,hub-1", "delay", point(1700000000000, 99.0), point(1700000900000, 98.0)),
 		series("branch-2,hub-1", "delay", point(1700000000000, 50.0), point(1700000900000, 51.0)),
 	}, []string{"delay"}, 2)
 
 	// Both entities reported into the filling bucket, so both have one held back.
-	require.Equal(t, 2, dropped)
+	require.Equal(t, 2, counts.total())
 	require.Len(t, rows, 2)
 	assert.Equal(t, "branch-1,hub-1", rows[0].row[0])
 	assert.Equal(t, int64(1700000000000), rows[0].timestamp)
@@ -112,7 +112,7 @@ func TestFlattenTimeseriesHoldsBackTheNewestBucket(t *testing.T) {
 // lookback window, so the holdback is by bucket time: only the bucket Versa is still
 // filling is held, and the stalled entity's final bucket is published.
 func TestFlattenTimeseriesPublishesTheFinalBucketOfAStalledEntity(t *testing.T) {
-	rows, dropped := flattenTimeseries([]AnalyticsTimeseries{
+	rows, counts := flattenTimeseries([]AnalyticsTimeseries{
 		series("branch-1,hub-1", "delay",
 			point(1700000000000, 99.0), point(1700000900000, 98.0), point(1700001800000, 97.0)),
 		// Stopped reporting two buckets ago.
@@ -120,7 +120,7 @@ func TestFlattenTimeseriesPublishesTheFinalBucketOfAStalledEntity(t *testing.T) 
 	}, []string{"delay"}, 2)
 
 	// Only branch-1's bucket at the newest time is held back.
-	require.Equal(t, 1, dropped)
+	require.Equal(t, 1, counts.total())
 	require.Len(t, rows, 3)
 	assert.Equal(t, "branch-1,hub-1", rows[0].row[0])
 	assert.Equal(t, int64(1700000000000), rows[0].timestamp)
@@ -131,7 +131,7 @@ func TestFlattenTimeseriesPublishesTheFinalBucketOfAStalledEntity(t *testing.T) 
 }
 
 func TestFlattenTimeseriesDropsIncompleteBuckets(t *testing.T) {
-	rows, dropped := flattenTimeseries([]AnalyticsTimeseries{
+	rows, counts := flattenTimeseries([]AnalyticsTimeseries{
 		series("branch-1,hub-1", "delay",
 			point(1700000000000, 99.0), point(1700000900000, 101.0), point(1700001800000, 97.0)),
 		series("branch-1,hub-1", "fwdLossRatio",
@@ -141,18 +141,18 @@ func TestFlattenTimeseriesDropsIncompleteBuckets(t *testing.T) {
 	}, []string{"delay", "fwdLossRatio"}, 2)
 
 	// The incomplete middle bucket plus the newest one held back.
-	require.Equal(t, 2, dropped)
+	require.Equal(t, 2, counts.total())
 	require.Len(t, rows, 1)
 	assert.Equal(t, int64(1700000000000), rows[0].timestamp)
 }
 
 func TestFlattenTimeseriesIgnoresUnrequestedMetrics(t *testing.T) {
-	rows, dropped := flattenTimeseries([]AnalyticsTimeseries{
+	rows, counts := flattenTimeseries([]AnalyticsTimeseries{
 		series("branch-1,hub-1", "delay", point(1700000000000, 99.0), point(1700000900000, 98.0)),
 		series("branch-1,hub-1", "somethingElse", point(1700000000000, 7.0), point(1700000900000, 7.0)),
 	}, []string{"delay"}, 2)
 
-	require.Equal(t, 1, dropped)
+	require.Equal(t, 1, counts.total())
 	require.Len(t, rows, 1)
 	assert.Equal(t, []interface{}{"branch-1,hub-1", "branch-1", "hub-1", float64(99)}, rows[0].row)
 }
@@ -160,21 +160,21 @@ func TestFlattenTimeseriesIgnoresUnrequestedMetrics(t *testing.T) {
 func TestFlattenTimeseriesDropsUnsplittableNames(t *testing.T) {
 	// The layout says three fields but the drill key only splits into two, so there is no
 	// way to tell which value belongs in which column.
-	rows, dropped := flattenTimeseries([]AnalyticsTimeseries{
+	rows, counts := flattenTimeseries([]AnalyticsTimeseries{
 		series("branch-1,hub-1", "delay", point(1700000000000, 99.0), point(1700000900000, 98.0)),
 	}, []string{"delay"}, 3)
 
 	assert.Empty(t, rows)
-	assert.Equal(t, 2, dropped)
+	assert.Equal(t, 2, counts.total())
 }
 
 func TestFlattenTimeseriesRepeatedSeriesDoesNotDoubleCount(t *testing.T) {
-	rows, dropped := flattenTimeseries([]AnalyticsTimeseries{
+	rows, counts := flattenTimeseries([]AnalyticsTimeseries{
 		series("branch-1,hub-1", "delay", point(1700000000000, 99.0), point(1700000900000, 98.0)),
 		series("branch-1,hub-1", "delay", point(1700000000000, 42.0)),
 	}, []string{"delay"}, 2)
 
-	require.Equal(t, 1, dropped)
+	require.Equal(t, 1, counts.total())
 	require.Len(t, rows, 1)
 	// The later series wins rather than widening the row or emitting it twice.
 	assert.Equal(t, float64(42), rows[0].row[3])
@@ -189,10 +189,10 @@ func TestFlattenTimeseriesRealShape(t *testing.T) {
 	metrics := []string{"delay", "fwdDelayVar", "revDelayVar", "fwdLossRatio", "revLossRatio", "pduLossRatio"}
 	require.Len(t, resp.Data, 6*len(metrics))
 
-	rows, dropped := flattenTimeseries(resp.Data, metrics, slaTimeseriesLayout.drillKeyFields)
+	rows, counts := flattenTimeseries(resp.Data, metrics, slaTimeseriesLayout.drillKeyFields)
 
 	// Six newest buckets held back (one per path) plus the bucket with the null.
-	assert.Equal(t, 7, dropped)
+	assert.Equal(t, 7, counts.total())
 	require.Len(t, rows, 6*16-7)
 
 	const newest = int64(1793966400000 + 15*900000)
@@ -227,12 +227,12 @@ func TestFlattenTimeseriesRealShape(t *testing.T) {
 // A still filling bucket can come back with only null values. It is still the response's
 // newest bucket, so it is held back and the complete bucket before it is published.
 func TestFlattenTimeseriesNullOnlyNewestBucketIsHeldBack(t *testing.T) {
-	rows, dropped := flattenTimeseries([]AnalyticsTimeseries{
+	rows, counts := flattenTimeseries([]AnalyticsTimeseries{
 		series("branch-1,hub-1", "delay", point(1700000000000, 99.0), point(1700000900000, nil)),
 		series("branch-1,hub-1", "fwdLossRatio", point(1700000000000, 0.5), point(1700000900000, nil)),
 	}, []string{"delay", "fwdLossRatio"}, 2)
 
 	require.Len(t, rows, 1)
 	assert.Equal(t, int64(1700000000000), rows[0].timestamp)
-	assert.Zero(t, dropped)
+	assert.Zero(t, counts.total())
 }

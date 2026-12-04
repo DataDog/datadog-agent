@@ -785,3 +785,51 @@ func TestFailedRequestLogOmitsURLs(t *testing.T) {
 	assert.NotContains(t, line, "secret-query")
 	assert.NotContains(t, line, server.URL)
 }
+
+// The "Dropped all" warning is for a response whose complete buckets are all missing, not
+// for one whose only bucket is the still filling one.
+func TestDroppedAllWarningOnlyForIncompleteBuckets(t *testing.T) {
+	for _, tt := range []struct {
+		name string
+		body string
+		warn bool
+	}{
+		{"only the still filling bucket", timeseriesBodyAt(t, "site-001,circuit-a,eth-1", interfaceMetricNames, []int64{1704067200000}, false), false},
+		{"an incomplete older bucket", timeseriesBodyAt(t, "site-001,circuit-a,eth-1", interfaceMetricNames, []int64{1704067200000, 1704068100000}, true), true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			logs := captureLogs(t)
+			client := bandwidthServer(t, "intfUtil(", "", tt.body, newRequestCounts())
+			rows, err := client.GetAnalyticsInterfaces("datadog")
+			require.NoError(t, err)
+			assert.Empty(t, rows)
+			out := logs()
+			if tt.warn {
+				assert.Contains(t, out, "Dropped all")
+			} else {
+				assert.NotContains(t, out, "Dropped all")
+				assert.Contains(t, out, "Held back 1 still filling and dropped 0 incomplete")
+			}
+		})
+	}
+}
+
+// timeseriesBodyAt builds a timeseries response for one entity at the given bucket times.
+// With firstIncomplete, the first metric has no value in the oldest bucket.
+func timeseriesBodyAt(t *testing.T, name string, metrics []string, times []int64, firstIncomplete bool) string {
+	var data []map[string]any
+	for m, metric := range metrics {
+		var points [][]any
+		for i, ts := range times {
+			var v any = float64(m + i)
+			if firstIncomplete && m == 0 && i == 0 {
+				v = nil
+			}
+			points = append(points, []any{float64(ts), v})
+		}
+		data = append(data, map[string]any{"name": name, "type": "data", "metric": metric, "data": points})
+	}
+	body, err := json.Marshal(map[string]any{"qTime": 1, "data": data})
+	require.NoError(t, err)
+	return string(body)
+}

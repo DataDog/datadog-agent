@@ -109,6 +109,16 @@ func rebuildDrillKeys(rows []timeseriesRow, layout *timeseriesLayout) {
 	}
 }
 
+// flattenCounts counts the buckets flattenTimeseries did not emit: those held back as the
+// response's newest, still filling bucket, and those dropped as incomplete or with a name
+// that does not split into the layout's fields.
+type flattenCounts struct {
+	heldBack   int
+	incomplete int
+}
+
+func (c flattenCounts) total() int { return c.heldBack + c.incomplete }
+
 // flattenTimeseries converts the per metric series of a timeseries response into
 // tableData shaped rows, one per entity per time bucket: the drill key, then the group by
 // fields recovered from it, then the metric values in the order they were requested.
@@ -122,8 +132,8 @@ func rebuildDrillKeys(rows []timeseriesRow, layout *timeseriesLayout) {
 // collection. The holdback is by bucket time rather than per entity, so an
 // entity that stops reporting still has its final, complete bucket published instead of
 // having it held until it leaves the lookback window and is lost. The count of buckets
-// dropped for either reason is returned so the caller can log it.
-func flattenTimeseries(series []AnalyticsTimeseries, metrics []string, groupBy int) ([]timeseriesRow, int) {
+// held back and dropped as incomplete are returned separately so the caller can log them.
+func flattenTimeseries(series []AnalyticsTimeseries, metrics []string, groupBy int) ([]timeseriesRow, flattenCounts) {
 	metricIndex := make(map[string]int, len(metrics))
 	for i, metric := range metrics {
 		metricIndex[metric] = i
@@ -188,14 +198,14 @@ func flattenTimeseries(series []AnalyticsTimeseries, metrics []string, groupBy i
 	sort.Strings(names)
 
 	var rows []timeseriesRow
-	var dropped int
+	var counts flattenCounts
 	for _, name := range names {
 		byTime := buckets[name]
 		fields := strings.Split(name, ",")
 		if len(fields) != groupBy {
 			// The drill key does not split into the fields the query asked for, so we
 			// cannot tell which value belongs to which column.
-			dropped += len(byTime)
+			counts.incomplete += len(byTime)
 			continue
 		}
 
@@ -209,12 +219,12 @@ func flattenTimeseries(series []AnalyticsTimeseries, metrics []string, groupBy i
 			if timestamp == newest {
 				// The newest bucket is still accumulating; it is published once a newer
 				// bucket appears in a later response.
-				dropped++
+				counts.heldBack++
 				continue
 			}
 			b := byTime[timestamp]
 			if b.filled != len(metrics) {
-				dropped++
+				counts.incomplete++
 				continue
 			}
 			row := make([]interface{}, 0, 1+groupBy+len(metrics))
@@ -227,5 +237,5 @@ func flattenTimeseries(series []AnalyticsTimeseries, metrics []string, groupBy i
 		}
 	}
 
-	return rows, dropped
+	return rows, counts
 }

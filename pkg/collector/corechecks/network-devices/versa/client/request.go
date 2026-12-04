@@ -487,15 +487,15 @@ func getTimeseriesAnalytics[T any](
 		log.Warnf("Timeseries query %q returned %d entities, at or above max_count %d: raise max_count, results may be truncated", query, entities, cfg.MaxCount)
 	}
 
-	rows, dropped := flattenTimeseries(resp.Data, metrics, layout.drillKeyFields)
-	if dropped > 0 {
-		if len(rows) == 0 {
-			// Every bucket was unusable. Most likely a requested metric is not returned
-			// as a series on this tenant, and the endpoint reports nothing at all.
-			log.Warnf("Dropped all %d timeseries buckets for query %q, no metrics will be reported for it", dropped, query)
-		} else {
-			log.Debugf("Dropped %d incomplete timeseries buckets for query %q", dropped, query)
-		}
+	rows, counts := flattenTimeseries(resp.Data, metrics, layout.drillKeyFields)
+	switch {
+	case len(rows) == 0 && counts.incomplete > 0:
+		// Every complete bucket is missing. Most likely a requested metric is not
+		// returned as a series on this tenant, and the endpoint reports nothing at all.
+		// A response whose only buckets are the still filling one is not this case.
+		log.Warnf("Dropped all %d timeseries buckets for query %q, no metrics will be reported for it", counts.total(), query)
+	case counts.total() > 0:
+		log.Debugf("Held back %d still filling and dropped %d incomplete timeseries buckets for query %q", counts.heldBack, counts.incomplete, query)
 	}
 
 	rebuildDrillKeys(rows, layout)
