@@ -14,6 +14,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net"
 	"strconv"
 	"strings"
@@ -88,12 +89,20 @@ func (s *TracerSuite) TestTLSHelloRecordShapes() {
 			}, 3*time.Second, 100*time.Millisecond, "couldn't find TLS connection matching: dst port %v", port)
 		}
 	}
+	// getConnections returns each closed connection only once, so the helpers below keep what earlier polls saw:
+	// otherwise a poll that rejects the connection makes every later poll report it missing.
+
 	// expectTLS checks that the connection is classified as TLS, with the present tags and without the absent ones,
 	// and with a cipher suite tag if cipher is set.
 	expectTLS := func(present, absent []string, cipher bool) func(t *testing.T, port uint16) {
 		return func(t *testing.T, port uint16) {
+			found := false
+			tags := make(map[string]struct{})
 			require.EventuallyWithT(t, func(ct *assert.CollectT) {
-				tags, found := tlsConnectionTags(ct, tr, port)
+				if connTags, ok := tlsConnectionTags(ct, tr, port); ok {
+					found = true
+					maps.Copy(tags, connTags)
+				}
 				require.True(ct, found, "couldn't find TLS connection matching: dst port %v", port)
 				for _, tag := range present {
 					require.Contains(ct, tags, tag)
@@ -108,19 +117,19 @@ func (s *TracerSuite) TestTLSHelloRecordShapes() {
 		}
 	}
 	expectNotTLS := func(t *testing.T, port uint16) {
+		found, classifiedTLS := false, false
 		require.EventuallyWithT(t, func(ct *assert.CollectT) {
 			payload, cleanup := getConnections(ct, tr)
 			defer cleanup()
-			found := false
 			for _, c := range payload.Conns {
-				if c.DPort != port {
-					continue
+				if c.DPort == port {
+					found = true
+					classifiedTLS = classifiedTLS || c.ProtocolStack.Contains(protocols.TLS)
 				}
-				found = true
-				require.False(ct, c.ProtocolStack.Contains(protocols.TLS), "data classified as TLS")
 			}
 			require.True(ct, found, "couldn't find connection matching: dst port %v", port)
 		}, 3*time.Second, 100*time.Millisecond)
+		require.False(t, classifiedTLS, "data classified as TLS")
 	}
 	rawClientHello := func(payload []byte) func(t *testing.T) uint16 {
 		return func(t *testing.T) uint16 {
