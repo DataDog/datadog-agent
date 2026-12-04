@@ -82,7 +82,8 @@ func TestStartServerTCPNsProbesFromNamespace(t *testing.T) {
 	// for a while after it ends
 	out, err := nettestutil.RunCommand(fmt.Sprintf("ip netns exec %s conntrack -L -p tcp --dport %d", ns, port))
 	require.NoError(t, err)
-	assert.Contains(t, out, "src=2.2.2.4 dst=2.2.2.4 ")
+	// the original direction of the probe's entry, from 2.2.2.4 to the server
+	assert.Regexp(t, fmt.Sprintf(`src=2\.2\.2\.4 dst=2\.2\.2\.4 sport=\d+ dport=%d `, port), out)
 	assert.NotContains(t, out, "src=2.2.2.3 ")
 }
 
