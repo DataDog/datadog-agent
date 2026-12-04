@@ -25,8 +25,8 @@ import (
 )
 
 func TestHealthProviderServiceName(t *testing.T) {
-	assert.Equal(t, "datadog.remoteagent.health.v1.HealthProvider", HealthProviderServiceName)
-	assert.Equal(t, HealthProviderServiceName, pb.HealthProvider_ServiceDesc.ServiceName)
+	assert.Equal(t, "datadog.remoteagent.health.v1.HealthPlatformProvider", HealthProviderServiceName)
+	assert.Equal(t, HealthProviderServiceName, pb.HealthPlatformProvider_ServiceDesc.ServiceName)
 }
 
 func TestCallAgentsForService(t *testing.T) {
