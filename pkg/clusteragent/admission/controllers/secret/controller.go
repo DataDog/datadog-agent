@@ -31,6 +31,8 @@ import (
 	"k8s.io/client-go/util/workqueue"
 )
 
+const certificateExpiryReportPeriod = time.Minute
+
 // Controller is responsible for creating and refreshing the Secret object
 // that contains the certificate of the Admission Webhook.
 type Controller struct {
@@ -87,6 +89,7 @@ func (c *Controller) Run(stopCh <-chan struct{}) {
 
 	go c.enqueueOnLeaderNotif(stopCh)
 	go wait.Until(c.run, time.Second, stopCh)
+	go wait.Until(c.reportCertificateExpiry, certificateExpiryReportPeriod, stopCh)
 
 	// Trigger a reconciliation to create the Secret if it doesn't exist
 	c.triggerReconciliation()
@@ -110,6 +113,23 @@ func (c *Controller) enqueueOnLeaderNotif(stop <-chan struct{}) {
 			return
 		}
 	}
+}
+
+// reportCertificateExpiry runs on every replica, not only the leader, so the
+// metric follows the certificate each replica serves instead of the value it
+// saw at its last reconciliation.
+func (c *Controller) reportCertificateExpiry() {
+	secret, err := c.secretsLister.Secrets(c.config.GetNs()).Get(c.config.GetName())
+	if err != nil {
+		metrics.CertificateDuration.Delete()
+		return
+	}
+	cert, err := certificate.GetCertFromSecret(secret.Data)
+	if err != nil {
+		metrics.CertificateDuration.Delete()
+		return
+	}
+	metrics.CertificateDuration.Set(certificate.GetDurationBeforeExpiration(cert).Hours())
 }
 
 // triggerReconciliation forces a reconciliation loop by enqueuing the secret object namespaced name.
@@ -206,7 +226,6 @@ func (c *Controller) reconcile() error {
 
 	// Check the certificate expiration date and refresh it if needed
 	durationBeforeExpiration := certificate.GetDurationBeforeExpiration(cert)
-	metrics.CertificateDuration.Set(durationBeforeExpiration.Hours())
 	if durationBeforeExpiration < c.config.GetCertExpiration() {
 		log.Infof("The certificate is expiring soon (%v), refreshing it", durationBeforeExpiration)
 		return c.updateSecret(secret)

@@ -84,22 +84,12 @@ func StartControllers(ctx ControllerContext, datadogConfig config.Component, wme
 		secretConfig,
 	)
 
-	nsSelectorEnabled, err := useNamespaceSelector(ctx.Client.Discovery())
+	features, err := discoverAPIServerFeatures(ctx.StopCh, ctx.Client.Discovery(), apiServerDiscoveryBackoff)
 	if err != nil {
 		return webhooks, err
 	}
 
-	matchConditionsSupported, err := supportsMatchConditions(ctx.Client.Discovery())
-	if err != nil {
-		return webhooks, err
-	}
-
-	v1Enabled, err := UseAdmissionV1(ctx.Client.Discovery())
-	if err != nil {
-		return webhooks, err
-	}
-
-	webhookConfig := webhook.NewConfig(v1Enabled, nsSelectorEnabled, matchConditionsSupported, datadogConfig)
+	webhookConfig := webhook.NewConfig(features.v1Enabled, features.nsSelectorEnabled, features.matchConditionsSupported, datadogConfig)
 	webhookController := webhook.NewController(
 		ctx.Client,
 		ctx.SecretInformers.Core().V1().Secrets(),
@@ -132,7 +122,7 @@ func StartControllers(ctx ControllerContext, datadogConfig config.Component, wme
 		apiserver.SecretsInformer: ctx.SecretInformers.Core().V1().Secrets().Informer(),
 	}
 
-	if v1Enabled {
+	if features.v1Enabled {
 		informers[apiserver.ValidatingWebhooksInformer] = ctx.ValidatingInformers.Admissionregistration().V1().ValidatingWebhookConfigurations().Informer()
 		informers[apiserver.MutatingWebhooksInformer] = ctx.MutatingInformers.Admissionregistration().V1().MutatingWebhookConfigurations().Informer()
 		getValidatingWebhookStatus = getValidatingWebhookStatusV1
