@@ -653,6 +653,13 @@ func (r *Reader) DictTag(id uint32) string {
 	return r.tags[id]
 }
 
+// DictTags returns the tag dictionary, by index, including the empty tag at
+// index 0. The slice is valid until the next ReadPayload or Clear, and must not
+// be modified.
+func (r *Reader) DictTags() []string {
+	return r.tags
+}
+
 // DictTagset returns the tag indices of the tagset with reference ref. The
 // slice is valid until the next ReadPayload or Clear, and must not be modified.
 func (r *Reader) DictTagset(ref uint32) []uint32 {

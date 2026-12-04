@@ -243,6 +243,7 @@ func TestReader(t *testing.T) {
 
 	assert.Equal(t, "c.sketch", r.DictName(3))
 	assert.Equal(t, "pod:1", r.DictTag(3))
+	assert.Equal(t, []string{"", "env:prod", "service:x", "pod:1"}, r.DictTags())
 	assert.Equal(t, []uint32{1, 2}, r.DictTagset(1))
 	assert.Equal(t, []uint32{3}, r.DictTagset(2))
 	assert.Empty(t, r.DictTagset(0))

@@ -18,6 +18,10 @@ import (
 // payload, in seconds.
 const windowDuration = 10
 
+// OriginTags returns the tagger tags of the origin of a request, for a tag
+// cardinality.
+type OriginTags func(card pb.TagCardinality) []string
+
 // entry is a metric of a client payload. Refs index the dictionaries of the
 // reader the payload was decoded from.
 type entry struct {
@@ -48,6 +52,7 @@ type sketchValue struct {
 type payload struct {
 	entries  []entry
 	sketches []sketchValue
+	tags     rankedTags
 }
 
 func (p *payload) decode(r *stream.Reader) error {
@@ -101,4 +106,8 @@ func (p *payload) decode(r *stream.Reader) error {
 
 func malformed(format string, args ...any) error {
 	return fmt.Errorf("%w: %s", stream.ErrMalformed, fmt.Sprintf(format, args...))
+}
+
+func (p *payload) rankTags(r *stream.Reader, originTags OriginTags) {
+	p.tags, _ = rankTags(r.DictTags(), originTags)
 }

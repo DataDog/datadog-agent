@@ -3,7 +3,10 @@ load("//bazel/rules/go:dd_agent_go_test.bzl", "dd_agent_go_test")
 
 go_library(
     name = "intake",
-    srcs = ["payload.go"],
+    srcs = [
+        "payload.go",
+        "rank.go",
+    ],
     importpath = "github.com/DataDog/datadog-agent/comp/dogstatsd/http/impl/internal/intake",
     visibility = ["//comp/dogstatsd/http/impl:__subpackages__"],
     deps = [
@@ -14,7 +17,10 @@ go_library(
 
 dd_agent_go_test(
     name = "intake_test",
-    srcs = ["payload_test.go"],
+    srcs = [
+        "payload_test.go",
+        "rank_test.go",
+    ],
     embed = [":intake"],
     deps = [
         "//comp/dogstatsd/http/impl/internal/stream",
