@@ -31,7 +31,7 @@ single_machine_performance-kjob:
   timeout: 2h
   variables:
     # The KJob services of SMP_TEAM_NAME must use the same report format as this CLI build.
-    SMP_VERSION: dev-pr4862-db3e8f21f
+    SMP_VERSION: dev-pr4862-648fc8201
     KJOB_LABEL: smp-run-k8s-experiments
     KJOB_BUILD_LABEL: smp-run-k8s-experiments-with-build
     SMP_TEAM_NAME: agent-beta
