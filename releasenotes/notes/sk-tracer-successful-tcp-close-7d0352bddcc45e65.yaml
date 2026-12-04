@@ -1,0 +1,4 @@
+fixes:
+  - |
+    Fix duplicate closed TCP connections reported by the experimental SK tracer
+    after a graceful shutdown.

@@ -3810,6 +3810,73 @@ func (s *TracerSuite) TestTCPOngoingConnectPidCleanedOnClose() {
 	}, 3*time.Second, 100*time.Millisecond)
 }
 
+func (s *TracerSuite) TestTCPDoneAfterGracefulShutdown() {
+	t := s.T()
+	if ebpftest.GetBuildMode() == ebpftest.Ebpfless {
+		t.Skip("the packet tracer reports protocol shutdown rather than tcp_close")
+	}
+
+	for _, trackFailures := range []bool{false, true} {
+		t.Run(fmt.Sprintf("track_failures=%v", trackFailures), func(t *testing.T) {
+			cfg := testConfig()
+			cfg.TCPFailedConnectionsEnabled = trackFailures
+			tr, err := connection.NewTracer(cfg, telemetryimpl.NewMock(t))
+			require.NoError(t, err)
+			t.Cleanup(tr.Stop)
+
+			// Observe the close callbacks directly: network state merges duplicate
+			// events for the same cookie if they arrive in one collection interval.
+			var mu sync.Mutex
+			var closed []network.ConnectionStats
+			require.NoError(t, tr.Start(func(c *network.ConnectionStats) {
+				mu.Lock()
+				defer mu.Unlock()
+				closed = append(closed, *c)
+			}))
+
+			// The server closes first, so the client goes through LAST_ACK when
+			// shutting down its write side. Its final ACK invokes tcp_done.
+			srv := tracertestutil.NewTCPServer(func(c net.Conn) { c.Close() })
+			require.NoError(t, srv.Run())
+			t.Cleanup(srv.Shutdown)
+			raddr := srv.Addr().(*net.TCPAddr)
+			fd := connectRawTCP(t, raddr)
+			closeFd := sync.OnceFunc(func() { require.NoError(t, unix.Close(fd)) })
+			t.Cleanup(closeFd)
+			laddr := rawTCPLocalAddr(t, fd)
+			require.NoError(t, unix.SetsockoptTimeval(fd, unix.SOL_SOCKET, unix.SO_RCVTIMEO, &unix.Timeval{Sec: 5}))
+			var buf [1]byte
+			n, err := unix.Read(fd, buf[:])
+			require.NoError(t, err)
+			require.Zero(t, n, "expected the server's FIN")
+			require.NoError(t, unix.Shutdown(fd, unix.SHUT_WR))
+			require.EventuallyWithT(t, func(ct *assert.CollectT) {
+				info, err := unix.GetsockoptTCPInfo(fd, unix.IPPROTO_TCP, unix.TCP_INFO)
+				require.NoError(ct, err)
+				require.Equal(ct, uint8(netebpf.Close), info.State, "waiting for LAST_ACK to complete")
+			}, 3*time.Second, 10*time.Millisecond)
+
+			clientClosed := func() []network.ConnectionStats {
+				tr.FlushPending()
+				mu.Lock()
+				defer mu.Unlock()
+				var conns network.Connections
+				conns.Conns = closed
+				return network.FilterConnections(&conns, network.ByTuple(laddr, raddr))
+			}
+			assert.Empty(t, clientClosed(), "successful tcp_done must leave reporting to tcp_close")
+
+			// Run tcp_close in a separate collection interval from tcp_done.
+			closeFd()
+			conns := clientClosed()
+			require.Len(t, conns, 1, "expected exactly one close event across tcp_done and tcp_close")
+			assert.Equal(t, uint16(1), conns[0].Monotonic.TCPEstablished)
+			assert.Equal(t, uint16(1), conns[0].Monotonic.TCPClosed)
+			assert.Empty(t, conns[0].TCPFailures)
+		})
+	}
+}
+
 // connectRawTCP returns a socket fd connected to addr
 func connectRawTCP(t *testing.T, addr *net.TCPAddr) int {
 	fd, err := unix.Socket(unix.AF_INET, unix.SOCK_STREAM, unix.IPPROTO_TCP)

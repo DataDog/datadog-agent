@@ -241,7 +241,11 @@ int BPF_PROG(tcp_done_entry, struct sock *sk) {
         return 0;
     }
     log_debug("tcp_done: sk=%p", sk);
-    handle_sk_tcp_failure(sk, sk_stats);
+    // tcp_done also runs after a successful LAST_ACK, possibly after tcp_close
+    // has already reported this socket. Only failures need reporting here.
+    if (!handle_sk_tcp_failure(sk, sk_stats)) {
+        return 0;
+    }
     sk_stats->state_transitions |= (1 << TCP_CLOSE);
 
     conn_t conn = {};
