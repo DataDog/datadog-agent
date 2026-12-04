@@ -105,6 +105,7 @@ common:linux --strategy=sandboxed
 # --host_platform/--platforms still win.
 # TODO(agent-build): Move to common once other platforms (Linux arm64, macOS, Windows) are mapped for RBE.
 common:linux --host_platform=//bazel/platforms:host
+# With a custom --host_platform in user.bazelrc, set --platforms or clear --platform_mappings= to target it by default.
 common:linux --platform_mappings=bazel/platforms/platform_mappings
 # Third-party C/C++ code (external/): drop -Wall and default-on warnings we don't intend to fix, but keep the ones
 # that catch wrong hand-written config.h files. The host_ variants cover tools built in the exec configuration.
