@@ -1014,33 +1014,33 @@ func (f *failingPersistence) save(state *PersistedState) error {
 	return f.memPersistence.save(state)
 }
 
-// fillNewIssues reports maxPendingNewIssuesPerName new issues named name to a store whose worker doesn't apply them,
-// so that name is at its bound.
+// fillNewIssues reports maxPendingNewIssuesPerType new issues of type name, named name, to a store whose worker doesn't
+// apply them, so that the type is at its bound.
 func fillNewIssues(t *testing.T, h *healthPlatformImpl, name string) {
 	t.Helper()
-	for i := range maxPendingNewIssuesPerName {
-		require.NoError(t, h.ReportIssue(&healthplatformpayload.Issue{Id: fmt.Sprintf("%s:%d", name, i), IssueName: name}))
+	for i := range maxPendingNewIssuesPerType {
+		require.NoError(t, h.ReportIssue(&healthplatformpayload.Issue{Id: fmt.Sprintf("%s:%d", name, i), IssueName: name, IssueType: name}))
 	}
 }
 
-// TestNewIssuesAreBoundedPerName verifies that once an IssueName has too many new issues pending, its next new issue
-// is dropped without waiting, while other IssueNames' new issues are still admitted.
-func TestNewIssuesAreBoundedPerName(t *testing.T) {
+// TestNewIssuesAreBoundedPerType verifies that once an IssueType has too many new issues pending, its next new issue
+// is dropped without waiting, while other IssueTypes' new issues are still admitted.
+func TestNewIssuesAreBoundedPerType(t *testing.T) {
 	h := newUnstartedTestStore(t) // no worker, so nothing applies the changes
 	fillNewIssues(t, h, "noisy")
 
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		assert.ErrorIs(t, h.ReportIssue(&healthplatformpayload.Issue{Id: "noisy:overflow", IssueName: "noisy"}),
+		assert.ErrorIs(t, h.ReportIssue(&healthplatformpayload.Issue{Id: "noisy:overflow", IssueName: "noisy", IssueType: "noisy"}),
 			storedef.ErrQueueFull, "a dropped report must return an error")
-		assert.NoError(t, h.ReportIssue(&healthplatformpayload.Issue{Id: "quiet:1", IssueName: "quiet"}),
-			"another IssueName must not be crowded out")
+		assert.NoError(t, h.ReportIssue(&healthplatformpayload.Issue{Id: "quiet:1", IssueName: "quiet", IssueType: "quiet"}),
+			"another IssueType must not be crowded out")
 	}()
 	select {
 	case <-done:
 	case <-time.After(5 * time.Second):
-		t.Fatal("callers blocked on a full IssueName")
+		t.Fatal("callers blocked on a full IssueType")
 	}
 	assert.Equal(t, 1.0, h.metrics.droppedOperations.WithValues("report_issue").Get())
 
@@ -1056,8 +1056,8 @@ func TestNewIssuesAreBoundedPerName(t *testing.T) {
 func TestNewIssuesAreBoundedInTotal(t *testing.T) {
 	h := newUnstartedTestStore(t)
 	for i := range maxPendingNewIssues {
-		name := fmt.Sprintf("name-%d", i/maxPendingNewIssuesPerName)
-		require.NoError(t, h.ReportIssue(&healthplatformpayload.Issue{Id: fmt.Sprintf("%s:%d", name, i), IssueName: name}))
+		name := fmt.Sprintf("name-%d", i/maxPendingNewIssuesPerType)
+		require.NoError(t, h.ReportIssue(&healthplatformpayload.Issue{Id: fmt.Sprintf("%s:%d", name, i), IssueName: name, IssueType: name}))
 	}
 	assert.ErrorIs(t, h.ReportIssue(&healthplatformpayload.Issue{Id: "fresh:1", IssueName: "fresh"}), storedef.ErrQueueFull)
 }
@@ -1075,7 +1075,7 @@ func TestChangesToHeldIssuesAreKeptUnderLoad(t *testing.T) {
 	require.NoError(t, h.ReportIssue(&healthplatformpayload.Issue{Id: "noisy:parked", IssueName: "noisy"}))
 	gate.WaitParked(t)
 	refused := false
-	for i := 0; i < 2*maxPendingNewIssuesPerName && !refused; i++ {
+	for i := 0; i < 2*maxPendingNewIssuesPerType && !refused; i++ {
 		err := h.ReportIssue(&healthplatformpayload.Issue{Id: fmt.Sprintf("noisy:%d", i), IssueName: "noisy"})
 		if err != nil {
 			require.ErrorIs(t, err, storedef.ErrQueueFull)
@@ -1184,18 +1184,18 @@ func TestAdmissionDoesNotWaitForWorker(t *testing.T) {
 }
 
 // TestReportsAfterEarlyResolutionsStayWithinBounds verifies that reports of issues resolved before the store restored
-// its saved issues still count against their IssueName's bound.
+// its saved issues still count against their IssueType's bound.
 func TestReportsAfterEarlyResolutionsStayWithinBounds(t *testing.T) {
 	h := newUnstartedTestStore(t)
-	for i := range maxPendingNewIssuesPerName + 1 {
+	for i := range maxPendingNewIssuesPerType + 1 {
 		require.NoError(t, h.ResolveIssue(fmt.Sprintf("early:%d", i)))
 	}
-	for i := range maxPendingNewIssuesPerName {
-		require.NoError(t, h.ReportIssue(&healthplatformpayload.Issue{Id: fmt.Sprintf("early:%d", i), IssueName: "early"}))
+	for i := range maxPendingNewIssuesPerType {
+		require.NoError(t, h.ReportIssue(&healthplatformpayload.Issue{Id: fmt.Sprintf("early:%d", i), IssueName: "early", IssueType: "early"}))
 	}
-	assert.ErrorIs(t, h.ReportIssue(&healthplatformpayload.Issue{Id: fmt.Sprintf("early:%d", maxPendingNewIssuesPerName), IssueName: "early"}),
+	assert.ErrorIs(t, h.ReportIssue(&healthplatformpayload.Issue{Id: fmt.Sprintf("early:%d", maxPendingNewIssuesPerType), IssueName: "early", IssueType: "early"}),
 		storedef.ErrQueueFull)
-	assert.NoError(t, h.ReportIssue(&healthplatformpayload.Issue{Id: "other:1", IssueName: "other"}), "another IssueName must not be crowded out")
+	assert.NoError(t, h.ReportIssue(&healthplatformpayload.Issue{Id: "other:1", IssueName: "other", IssueType: "other"}), "another IssueType must not be crowded out")
 }
 
 // pendingKinds returns the kinds of the changes h has pending.
@@ -1213,18 +1213,18 @@ func pendingKinds(h *healthPlatformImpl) []pendingKind {
 // issues for its IssueName only: other names keep the default.
 func TestNewIssueLimitRaisesBoundForItsName(t *testing.T) {
 	h := newUnstartedTestStore(t) // no worker, so the reports stay pending
-	h.setNewIssueLimits([]storedef.NewIssueLimit{{IssueName: "bursty", Limit: 250}})
+	h.setNewIssueLimits([]storedef.NewIssueLimit{{IssueType: "bursty", Limit: 250}})
 	report := func(name string, i int) error {
-		return h.ReportIssue(&healthplatformpayload.Issue{Id: fmt.Sprintf("%s:%d", name, i), IssueName: name})
+		return h.ReportIssue(&healthplatformpayload.Issue{Id: fmt.Sprintf("%s:%d", name, i), IssueName: name, IssueType: name})
 	}
 	for i := range 250 {
 		require.NoError(t, report("bursty", i))
 	}
 	assert.ErrorIs(t, report("bursty", 250), storedef.ErrQueueFull)
-	for i := range maxPendingNewIssuesPerName {
+	for i := range maxPendingNewIssuesPerType {
 		require.NoError(t, report("quiet", i))
 	}
-	assert.ErrorIs(t, report("quiet", maxPendingNewIssuesPerName), storedef.ErrQueueFull, "other names keep the default")
+	assert.ErrorIs(t, report("quiet", maxPendingNewIssuesPerType), storedef.ErrQueueFull, "other names keep the default")
 }
 
 // TestNewIssueLimitsAreValidated verifies that a limit that isn't positive, or has no IssueName, is ignored, that one
@@ -1232,18 +1232,18 @@ func TestNewIssueLimitRaisesBoundForItsName(t *testing.T) {
 func TestNewIssueLimitsAreValidated(t *testing.T) {
 	h := newUnstartedTestStore(t)
 	h.setNewIssueLimits([]storedef.NewIssueLimit{
-		{IssueName: "", Limit: 5},
-		{IssueName: "zero", Limit: 0},
-		{IssueName: "negative", Limit: -1},
-		{IssueName: "huge", Limit: maxPendingNewIssues * 10},
-		{IssueName: "twice", Limit: 150},
-		{IssueName: "twice", Limit: 200},
+		{IssueType: "", Limit: 5},
+		{IssueType: "zero", Limit: 0},
+		{IssueType: "negative", Limit: -1},
+		{IssueType: "huge", Limit: maxPendingNewIssues * 10},
+		{IssueType: "twice", Limit: 150},
+		{IssueType: "twice", Limit: 200},
 	})
 	h.pendingMu.Lock()
 	defer h.pendingMu.Unlock()
 	s := &h.pendingState
-	assert.Equal(t, maxPendingNewIssuesPerName, s.newIssueLimit("zero"))
-	assert.Equal(t, maxPendingNewIssuesPerName, s.newIssueLimit("negative"))
+	assert.Equal(t, maxPendingNewIssuesPerType, s.newIssueLimit("zero"))
+	assert.Equal(t, maxPendingNewIssuesPerType, s.newIssueLimit("negative"))
 	assert.Equal(t, maxPendingNewIssues, s.newIssueLimit("huge"))
 	assert.Equal(t, 200, s.newIssueLimit("twice"))
 	assert.NotContains(t, s.newLimits, "")
@@ -1298,14 +1298,14 @@ func TestRetriedResolutionRecoversLostNotification(t *testing.T) {
 	obs := newTestObserver(1)
 	h.RegisterIssuesObserver(obs)
 	obs.ResolvedCh <- &healthplatformpayload.Issue{Id: "filler"} // full: the first resolution's notification is lost
-	require.NoError(t, h.ReportIssue(&healthplatformpayload.Issue{Id: "victim:1", IssueName: "t"}))
+	require.NoError(t, h.ReportIssue(&healthplatformpayload.Issue{Id: "victim:1", IssueName: "t", IssueType: "t"}))
 	require.NoError(t, h.ResolveIssue("victim:1"))
 	flush(t, h)
 	require.Equal(t, "filler", receiveResolved(t, obs.ResolvedCh).GetId(), "the first notification was lost")
 
 	fillUnknownResolutions(t, h, gate)
 	fillNewIssues(t, h, "t")
-	require.ErrorIs(t, h.ReportIssue(&healthplatformpayload.Issue{Id: "victim:1", IssueName: "t"}), storedef.ErrQueueFull,
+	require.ErrorIs(t, h.ReportIssue(&healthplatformpayload.Issue{Id: "victim:1", IssueName: "t", IssueType: "t"}), storedef.ErrQueueFull,
 		"a refused report must not end the retry window")
 	require.NoError(t, h.ResolveIssue("victim:1"), "a retry must not be refused by unrelated unknown resolutions")
 	gate.Release()
@@ -1495,7 +1495,7 @@ func TestBoundsCountChangesUntilApplied(t *testing.T) {
 	gate.Hold()
 	fillNewIssues(t, h, "full")
 	gate.WaitParked(t) // the worker took some of them and waits before applying the first
-	assert.ErrorIs(t, h.ReportIssue(&healthplatformpayload.Issue{Id: "full:overflow", IssueName: "full"}), storedef.ErrQueueFull)
+	assert.ErrorIs(t, h.ReportIssue(&healthplatformpayload.Issue{Id: "full:overflow", IssueName: "full", IssueType: "full"}), storedef.ErrQueueFull)
 }
 
 // TestFullBoundsReopenOnceApplied verifies that every bound admits changes again once the worker applied what filled
@@ -1505,22 +1505,22 @@ func TestFullBoundsReopenOnceApplied(t *testing.T) {
 		fill  func(t *testing.T, h *healthPlatformImpl)
 		fresh func(h *healthPlatformImpl) error
 	}{
-		"new issues of one name": {
+		"new issues of one type": {
 			fill: func(t *testing.T, h *healthPlatformImpl) { fillNewIssues(t, h, "full") },
 			fresh: func(h *healthPlatformImpl) error {
-				return h.ReportIssue(&healthplatformpayload.Issue{Id: "full:fresh", IssueName: "full"})
+				return h.ReportIssue(&healthplatformpayload.Issue{Id: "full:fresh", IssueName: "full", IssueType: "full"})
 			},
 		},
 		"new issues in total": {
 			fill: func(t *testing.T, h *healthPlatformImpl) {
 				// The parked report counts until applied, so one fewer fills the total.
 				for i := range maxPendingNewIssues - 1 {
-					name := fmt.Sprintf("name-%d", i/maxPendingNewIssuesPerName)
-					require.NoError(t, h.ReportIssue(&healthplatformpayload.Issue{Id: fmt.Sprintf("%s:%d", name, i), IssueName: name}))
+					name := fmt.Sprintf("name-%d", i/maxPendingNewIssuesPerType)
+					require.NoError(t, h.ReportIssue(&healthplatformpayload.Issue{Id: fmt.Sprintf("%s:%d", name, i), IssueName: name, IssueType: name}))
 				}
 			},
 			fresh: func(h *healthPlatformImpl) error {
-				return h.ReportIssue(&healthplatformpayload.Issue{Id: "fresh:1", IssueName: "fresh"})
+				return h.ReportIssue(&healthplatformpayload.Issue{Id: "fresh:1", IssueName: "fresh", IssueType: "fresh"})
 			},
 		},
 		"resolutions that may change nothing": {
@@ -1536,7 +1536,7 @@ func TestFullBoundsReopenOnceApplied(t *testing.T) {
 			gate := GateWorker(t)
 			h := newTestStore(t)
 			gate.Hold()
-			require.NoError(t, h.ReportIssue(&healthplatformpayload.Issue{Id: "parked:1", IssueName: "parked"}))
+			require.NoError(t, h.ReportIssue(&healthplatformpayload.Issue{Id: "parked:1", IssueName: "parked", IssueType: "parked"}))
 			gate.WaitParked(t)
 			fill.fill(t, h)
 			require.ErrorIs(t, fill.fresh(h), storedef.ErrQueueFull, "the bound must be full")
@@ -1562,16 +1562,37 @@ func TestChangesApplyInCallOrder(t *testing.T) {
 	assert.Equal(t, "reopened", h.GetIssue("t:1").GetTitle())
 }
 
-// TestReportsCountUnderTheirOwnName verifies that each report of a new issue counts under the IssueName it was made
-// with, so that renaming an issue between reports can't move a charge off a full IssueName.
-func TestReportsCountUnderTheirOwnName(t *testing.T) {
+// TestReportsCountUnderTheirOwnType verifies that each report of a new issue counts under the IssueType it was made
+// with, so that changing an issue's type between reports can't move a charge off a full IssueType.
+func TestReportsCountUnderTheirOwnType(t *testing.T) {
 	h := newUnstartedTestStore(t)
-	require.NoError(t, h.ReportIssue(&healthplatformpayload.Issue{Id: "t:1", IssueName: "a"}))
+	require.NoError(t, h.ReportIssue(&healthplatformpayload.Issue{Id: "t:1", IssueName: "a", IssueType: "a"}))
 	require.NoError(t, h.ResolveIssue("t:1"))
-	require.NoError(t, h.ReportIssue(&healthplatformpayload.Issue{Id: "t:1", IssueName: "b"}))
+	require.NoError(t, h.ReportIssue(&healthplatformpayload.Issue{Id: "t:1", IssueName: "b", IssueType: "b"}))
 	h.pendingMu.Lock()
 	defer h.pendingMu.Unlock()
-	assert.Equal(t, map[string]int{"a": 1, "b": 1}, h.pendingState.newPerName)
+	assert.Equal(t, map[string]int{"a": 1, "b": 1}, h.pendingState.newPerType)
+}
+
+// TestIssuesOfOneTypeShareItsBound verifies that the issues of one IssueType count against one bound whatever their
+// IDs, as an integration reports one issue per instance, and that issues reported without an IssueType share one.
+func TestIssuesOfOneTypeShareItsBound(t *testing.T) {
+	h := newUnstartedTestStore(t)
+	for i := range maxPendingNewIssuesPerType {
+		require.NoError(t, h.ReportIssue(&healthplatformpayload.Issue{
+			Id: fmt.Sprintf("postgres_connectivity:instance-%d", i), IssueName: "Postgres Connectivity", IssueType: "postgres_connectivity",
+		}))
+	}
+	assert.ErrorIs(t, h.ReportIssue(&healthplatformpayload.Issue{
+		Id: "postgres_connectivity:instance-new", IssueName: "Postgres Connectivity", IssueType: "postgres_connectivity",
+	}), storedef.ErrQueueFull, "another instance of a full type must be refused")
+	assert.NoError(t, h.ReportIssue(&healthplatformpayload.Issue{Id: "other:1", IssueName: "Other", IssueType: "other"}))
+
+	for i := range maxPendingNewIssuesPerType {
+		require.NoError(t, h.ReportIssue(&healthplatformpayload.Issue{Id: fmt.Sprintf("untyped:%d", i), IssueName: fmt.Sprintf("name-%d", i)}))
+	}
+	assert.ErrorIs(t, h.ReportIssue(&healthplatformpayload.Issue{Id: "untyped:new", IssueName: "fresh"}), storedef.ErrQueueFull,
+		"issues without an IssueType share one bound")
 }
 
 // TestRenamingAnIssueCountsAsNew verifies that a report under another IssueName than the issue's counts as a new
@@ -1579,14 +1600,14 @@ func TestReportsCountUnderTheirOwnName(t *testing.T) {
 func TestRenamingAnIssueCountsAsNew(t *testing.T) {
 	h := newUnstartedTestStore(t)
 	fillNewIssues(t, h, "full")
-	require.NoError(t, h.ReportIssue(&healthplatformpayload.Issue{Id: "t:1", IssueName: "a"}))
-	assert.ErrorIs(t, h.ReportIssue(&healthplatformpayload.Issue{Id: "t:1", IssueName: "full"}), storedef.ErrQueueFull,
-		"a rename into a full IssueName must be refused")
+	require.NoError(t, h.ReportIssue(&healthplatformpayload.Issue{Id: "t:1", IssueName: "a", IssueType: "a"}))
+	assert.ErrorIs(t, h.ReportIssue(&healthplatformpayload.Issue{Id: "t:1", IssueName: "full", IssueType: "full"}), storedef.ErrQueueFull,
+		"a rename into a full IssueType must be refused")
 
 	refused := false
-	for i := 0; i < 3*maxPendingNewIssuesPerName && !refused; i++ {
+	for i := 0; i < 3*maxPendingNewIssuesPerType && !refused; i++ {
 		name := []string{"a", "b"}[i%2]
-		refused = h.ReportIssue(&healthplatformpayload.Issue{Id: "t:2", IssueName: name}) != nil
+		refused = h.ReportIssue(&healthplatformpayload.Issue{Id: "t:2", IssueName: name, IssueType: name}) != nil
 	}
 	assert.True(t, refused, "alternating IssueNames on one issue must reach a bound")
 }
@@ -1619,7 +1640,7 @@ func TestResolveAllBeforeRestoreIsHonored(t *testing.T) {
 		Version: persistedStateVersion,
 		Issues:  map[string]*PersistedIssue{"saved:restored": {IssueType: "saved", State: IssueStateActive}},
 	}))
-	assert.ErrorIs(t, h.ReportIssue(&healthplatformpayload.Issue{Id: "saved:restored", IssueName: "saved"}), storedef.ErrQueueFull)
+	assert.ErrorIs(t, h.ReportIssue(&healthplatformpayload.Issue{Id: "saved:restored", IssueName: "saved", IssueType: "saved"}), storedef.ErrQueueFull)
 }
 
 // TestReplacedReportLatestApplies verifies that the worker applies the latest payload of a report that replaced a
@@ -1728,8 +1749,8 @@ func TestNameChangeBetweenPendingReportsResetsLifecycle(t *testing.T) {
 func TestResolutionsBeforeRestoreAreBounded(t *testing.T) {
 	h := newUnstartedTestStore(t)
 	for i := range maxPendingNewIssues {
-		name := fmt.Sprintf("name-%d", i/maxPendingNewIssuesPerName)
-		require.NoError(t, h.ReportIssue(&healthplatformpayload.Issue{Id: fmt.Sprintf("%s:%d", name, i), IssueName: name}))
+		name := fmt.Sprintf("name-%d", i/maxPendingNewIssuesPerType)
+		require.NoError(t, h.ReportIssue(&healthplatformpayload.Issue{Id: fmt.Sprintf("%s:%d", name, i), IssueName: name, IssueType: name}))
 	}
 	require.ErrorIs(t, h.ReportIssue(&healthplatformpayload.Issue{Id: "fresh:1", IssueName: "fresh"}), storedef.ErrQueueFull)
 	before := len(pendingKinds(h))
@@ -2077,7 +2098,7 @@ func (l *blockingDropLogger) unblock() { l.releaseOnce.Do(func() { close(l.relea
 func TestStalledDropLogDoesNotHoldUpStop(t *testing.T) {
 	logger := &blockingDropLogger{Component: logmock.New(t), entered: make(chan struct{}, 1), release: make(chan struct{})}
 	h := newHealthPlatform(logger, telemetrymock.New(t), &mockHostname{name: "test-host"}, "agent", selfident.New(nil), &memPersistence{})
-	for i := range maxPendingNewIssuesPerName { // no worker yet, so nothing applies them
+	for i := range maxPendingNewIssuesPerType { // no worker yet, so nothing applies them
 		require.NoError(t, h.ReportIssue(&healthplatformpayload.Issue{Id: fmt.Sprintf("t:%d", i), IssueName: "t"}))
 	}
 

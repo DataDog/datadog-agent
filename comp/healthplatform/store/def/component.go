@@ -19,12 +19,14 @@ import (
 )
 
 // NewIssueLimit sets how many reports of issues the store doesn't hold yet
-// can be pending for one IssueName, in place of the store's small default.
-// Declare one, through NewIssueLimits, for a reporter whose number of
-// distinct issues grows with the workload, such as one issue per pod. The
-// store's total bound on new issues still applies.
+// can be pending for one IssueType, in place of the store's small default.
+// Every issue of that type counts, whatever its ID: an issue type can have
+// one issue per instance or resource on a host. Declare one, through
+// NewIssueLimits, for a reporter whose number of distinct issues grows with
+// the workload, such as one issue per pod. The store's total bound on new
+// issues still applies.
 type NewIssueLimit struct {
-	IssueName string
+	IssueType string
 	Limit     int
 }
 

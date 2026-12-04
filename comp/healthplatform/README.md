@@ -63,13 +63,15 @@ later one.
 
 Changes to issues the store holds or has pending, resolutions included, are never dropped while the
 store runs, so a busy reporter can't leave an issue active. Only reports of new issues add to the
-store, so only they are bounded: 100 pending per `IssueName` by default, and 3000 in total (about
+store, so only they are bounded: 100 pending per `IssueType` by default, and 3000 in total (about
 8 MiB with typical payloads), so that a reporter flooding the store with new issues can't crowd out
-the others. Most reporters have a handful of distinct issues per host. One whose issues grow with the
-workload, such as one per pod, declares a higher bound for its `IssueName` with a `NewIssueLimit`,
-which the bundle provides to the store's `health_platform_new_issue_limits` fx group: Autodiscovery's
-two issue names have 1000. A report under another `IssueName`
-than the issue's counts as new, as it starts a new lifecycle. A held issue keeps at most one pending
+the others. Every issue of a type counts against its bound, whatever its ID: an integration reporting
+one issue per instance, each with its own ID, shares one bound. Issues reported without an
+`IssueType` share one bound too. Most reporters have a handful of distinct issues per host. One whose
+issues grow with the workload, such as one per pod, declares a higher bound for its `IssueType` with a
+`NewIssueLimit`, which the bundle provides to the store's `health_platform_new_issue_limits` fx
+group: Autodiscovery's two issue types have 1000. A report under another `IssueName` than the issue's
+counts as new, as it starts a new lifecycle. A held issue keeps at most one pending
 update, its latest report, so pending updates are bounded by the active issues; once the worker took
 a change, though, a later report of the same issue no longer merges into it, so a stalled worker
 can apply and log both. Resolutions that may change nothing, of issues the store neither holds, nor

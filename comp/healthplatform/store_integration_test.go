@@ -175,7 +175,7 @@ func TestUnknownSeverityReachesIntakeAsUnspecified(t *testing.T) {
 }
 
 // TestBundleRaisesAutodiscoveryNewIssueLimit checks the bundle's wiring of NewIssueLimit: with the worker held,
-// Autodiscovery's issue names accept autodiscoveryNewIssueLimit pending new issues, where other names stop at the
+// Autodiscovery's issue types accept autodiscoveryNewIssueLimit pending new issues, where other types stop at the
 // store's default.
 func TestBundleRaisesAutodiscoveryNewIssueLimit(t *testing.T) {
 	initProcessGlobals()
@@ -187,18 +187,18 @@ func TestBundleRaisesAutodiscoveryNewIssueLimit(t *testing.T) {
 		gate.Hold()
 		require.NoError(t, store.ReportIssue(storeTestIssue("store-test:parked")))
 		gate.WaitParked(t)
-		accepted := func(name string) int {
+		accepted := func(name, issueType string) int {
 			for i := 0; ; i++ {
-				err := store.ReportIssue(&healthplatformpayload.Issue{Id: fmt.Sprintf("%s:%d", name, i), IssueName: name})
+				err := store.ReportIssue(&healthplatformpayload.Issue{Id: fmt.Sprintf("%s:%d", name, i), IssueName: name, IssueType: issueType})
 				if err != nil {
 					require.ErrorIs(t, err, storedef.ErrQueueFull)
 					return i
 				}
 			}
 		}
-		assert.Equal(t, autodiscoveryNewIssueLimit, accepted(admisconfig.AnnotationIssueName))
-		assert.Equal(t, autodiscoveryNewIssueLimit, accepted(admisconfig.TemplateIssueName))
-		other := accepted("Some Other Issue")
+		assert.Equal(t, autodiscoveryNewIssueLimit, accepted(admisconfig.AnnotationIssueName, admisconfig.AnnotationIssueType))
+		assert.Equal(t, autodiscoveryNewIssueLimit, accepted(admisconfig.TemplateIssueName, admisconfig.TemplateIssueType))
+		other := accepted("Some Other Issue", "some_other_issue")
 		assert.Less(t, other, autodiscoveryNewIssueLimit, "other names keep the store's smaller default")
 		assert.Positive(t, other)
 		gate.Release()
@@ -425,7 +425,7 @@ func TestSlowIssueProcessingDoesNotBlockReporters(t *testing.T) {
 
 // TestResolutionUnderLoadReachesIntake checks, through the whole pipeline, that a reporter flooding the store with new
 // issues neither loses a resolution nor crowds out other reporters: while its new issues are refused with
-// ErrQueueFull, a resolution and another IssueName's new issue are admitted, and both reach the intake once the store
+// ErrQueueFull, a resolution and another IssueType's new issue are admitted, and both reach the intake once the store
 // catches up.
 func TestResolutionUnderLoadReachesIntake(t *testing.T) {
 	initProcessGlobals()
@@ -465,7 +465,8 @@ func TestResolutionUnderLoadReachesIntake(t *testing.T) {
 		require.NoError(t, store.ResolveIssue("store-test:resolved-under-load"), "a resolution must be admitted under load")
 		other := storeTestIssue("store-test:other-name")
 		other.IssueName = "Another store integration test issue"
-		require.NoError(t, store.ReportIssue(other), "another IssueName must not be crowded out")
+		other.IssueType = "another_store_integration_test_issue"
+		require.NoError(t, store.ReportIssue(other), "another IssueType must not be crowded out")
 
 		gate.Release()
 		waitForEgress()
@@ -474,7 +475,7 @@ func TestResolutionUnderLoadReachesIntake(t *testing.T) {
 		assert.Equal(t, healthplatformpayload.IssueState_ISSUE_STATE_RESOLVED, issueState(versions[len(versions)-1]),
 			"the resolution admitted under load must reach the intake")
 		assert.Nil(t, store.GetIssue("store-test:resolved-under-load"))
-		assert.NotEmpty(t, receivedIssues(t, fiClient, "store-test:other-name"), "the other IssueName's issue never reached the intake")
+		assert.NotEmpty(t, receivedIssues(t, fiClient, "store-test:other-name"), "the other IssueType's issue never reached the intake")
 		assert.NotNil(t, store.GetIssue("store-test:filler:0"), "the admitted new issues must still apply once the worker resumes")
 	})
 }

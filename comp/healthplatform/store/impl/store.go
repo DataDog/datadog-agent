@@ -52,7 +52,7 @@ type Requires struct {
 	// single shared resolver provided by the bundle (see selfident), so the
 	// store and the issue registry share one instance per process.
 	SelfIdent *selfident.SelfIdent
-	// NewIssueLimits raise the bound on pending new issues for some IssueNames; see healthplatformdef.NewIssueLimit.
+	// NewIssueLimits raise the bound on pending new issues for some IssueTypes; see healthplatformdef.NewIssueLimit.
 	NewIssueLimits []healthplatformdef.NewIssueLimit `group:"health_platform_new_issue_limits"`
 }
 

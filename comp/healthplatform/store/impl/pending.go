@@ -14,13 +14,14 @@ import (
 )
 
 const (
-	// maxPendingNewIssuesPerName bounds, per IssueName, the pending reports of issues the store doesn't hold yet,
-	// unless a storedef.NewIssueLimit sets another bound for that IssueName. It keeps a reporter that floods the store
-	// with new issues from crowding out every other reporter. Most reporters have a handful of distinct issues per
-	// host, so it is small.
-	maxPendingNewIssuesPerName = 100
-	// maxPendingNewIssues bounds the pending reports of new issues across all IssueNames, as remote reporters can
-	// choose any IssueName. A pending report takes about 3 KB with a typical payload, so it bounds them to about
+	// maxPendingNewIssuesPerType bounds, per IssueType, the pending reports of issues the store doesn't hold yet,
+	// unless a storedef.NewIssueLimit sets another bound for that IssueType. An issue type can have many issues on a
+	// host, one per instance or resource, each with its own ID: they all count here. It keeps a reporter that floods
+	// the store with new issues from crowding out every other reporter. Most reporters have a handful of distinct
+	// issues per host, so it is small.
+	maxPendingNewIssuesPerType = 100
+	// maxPendingNewIssues bounds the pending reports of new issues across all IssueTypes, as remote reporters can
+	// choose any IssueType. A pending report takes about 3 KB with a typical payload, so it bounds them to about
 	// 8 MiB.
 	maxPendingNewIssues = 3000
 	// maxPendingUnknownResolutions bounds the pending resolutions that may change nothing: of issues the store neither
@@ -45,8 +46,9 @@ type pendingChange struct {
 	issue   *healthplatform.Issue // pendingReport
 	issueID string                // pendingReport, pendingResolve
 	fn      func()                // pendingBarrier
-	// newName is the IssueName a report of a new issue counts under in newPerName and newTotal, and "" otherwise.
-	newName string
+	// counted tells that a report of a new issue counts in newPerType, under newType, and in newTotal.
+	counted bool
+	newType string
 	// unknown tells that a resolution counts in unknownResolutions.
 	unknown bool
 }
@@ -78,10 +80,11 @@ type pendingState struct {
 	// started tells that the store restored its saved issues. Until then known lacks them, so a resolution of an
 	// unknown issue may resolve a saved one: repeats merge, and distinct ones count against the same bound.
 	started bool
-	// newPerName and newTotal count the pending reports of issues the store doesn't hold.
-	newPerName map[string]int
+	// newPerType and newTotal count the pending reports of issues the store doesn't hold, by IssueType. Issues
+	// reported without one share the "" budget.
+	newPerType map[string]int
 	newTotal   int
-	// newLimits holds the IssueNames bounded otherwise than by maxPendingNewIssuesPerName. Set before the store
+	// newLimits holds the IssueTypes bounded otherwise than by maxPendingNewIssuesPerType. Set before the store
 	// starts, then only read.
 	newLimits map[string]int
 	// resolved maps the issues the worker resolved within resolvedIssueTTL, like the store's tombstones, to when it
@@ -99,32 +102,32 @@ func newPendingState() pendingState {
 	return pendingState{
 		last:       make(map[string]*pendingChange),
 		known:      make(map[string]string),
-		newPerName: make(map[string]int),
+		newPerType: make(map[string]int),
 		resolved:   make(map[string]time.Time),
 	}
 }
 
-// newIssueLimit returns how many reports of new issues named name can be pending.
-func (s *pendingState) newIssueLimit(name string) int {
-	if limit, ok := s.newLimits[name]; ok {
+// newIssueLimit returns how many reports of new issues of issueType can be pending.
+func (s *pendingState) newIssueLimit(issueType string) int {
+	if limit, ok := s.newLimits[issueType]; ok {
 		return limit
 	}
-	return maxPendingNewIssuesPerName
+	return maxPendingNewIssuesPerType
 }
 
-// setNewIssueLimits installs the bounds declared for some IssueNames. A limit that isn't positive is ignored, one
-// above maxPendingNewIssues is lowered to it, and when an IssueName has several, the highest wins. It must be called
+// setNewIssueLimits installs the bounds declared for some IssueTypes. A limit that isn't positive is ignored, one
+// above maxPendingNewIssues is lowered to it, and when an IssueType has several, the highest wins. It must be called
 // before the store starts.
 func (h *healthPlatformImpl) setNewIssueLimits(limits []healthplatformdef.NewIssueLimit) {
 	h.pendingMu.Lock()
 	defer h.pendingMu.Unlock()
 	newLimits := make(map[string]int, len(limits))
 	for _, l := range limits {
-		if l.IssueName == "" || l.Limit <= 0 {
-			h.log.Warnf("health platform: ignoring invalid new issue limit %d for %q", l.Limit, l.IssueName)
+		if l.IssueType == "" || l.Limit <= 0 {
+			h.log.Warnf("health platform: ignoring invalid new issue limit %d for %q", l.Limit, l.IssueType)
 			continue
 		}
-		newLimits[l.IssueName] = max(newLimits[l.IssueName], min(l.Limit, maxPendingNewIssues))
+		newLimits[l.IssueType] = max(newLimits[l.IssueType], min(l.Limit, maxPendingNewIssues))
 	}
 	h.pendingState.newLimits = newLimits
 }
@@ -194,13 +197,14 @@ func (h *healthPlatformImpl) admitReport(issue *healthplatform.Issue) bool {
 		return true
 	}
 	if knownName, ok := s.known[issue.Id]; !ok || knownName != issue.IssueName {
-		name := issue.IssueName
-		if s.newPerName[name] >= s.newIssueLimit(name) || s.newTotal >= maxPendingNewIssues {
+		// New to the store, or under another IssueName, which starts a new lifecycle: it counts under its IssueType.
+		issueType := issue.IssueType
+		if s.newPerType[issueType] >= s.newIssueLimit(issueType) || s.newTotal >= maxPendingNewIssues {
 			return false
 		}
-		s.newPerName[name]++
+		s.newPerType[issueType]++
 		s.newTotal++
-		change := &pendingChange{kind: pendingReport, issue: issue, issueID: issue.Id, newName: name}
+		change := &pendingChange{kind: pendingReport, issue: issue, issueID: issue.Id, counted: true, newType: issueType}
 		s.push(change)
 		s.known[issue.Id] = issue.IssueName
 		delete(s.resolved, issue.Id) // reported again: a later resolution is not a retry
@@ -354,15 +358,15 @@ func (h *healthPlatformImpl) applyPending() bool {
 
 // release frees the bounds a change counted against, once the worker applied it.
 func (h *healthPlatformImpl) release(change *pendingChange) {
-	if change.newName == "" && !change.unknown {
+	if !change.counted && !change.unknown {
 		return
 	}
 	h.pendingMu.Lock()
 	defer h.pendingMu.Unlock()
 	s := &h.pendingState
-	if change.newName != "" {
-		if s.newPerName[change.newName]--; s.newPerName[change.newName] <= 0 {
-			delete(s.newPerName, change.newName)
+	if change.counted {
+		if s.newPerType[change.newType]--; s.newPerType[change.newType] <= 0 {
+			delete(s.newPerType, change.newType)
 		}
 		s.newTotal--
 	}
