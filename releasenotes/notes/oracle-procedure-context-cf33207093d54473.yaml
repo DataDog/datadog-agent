@@ -1,0 +1,12 @@
+---
+features:
+  - |
+    Oracle Database Monitoring now collects PL/SQL entry and current program
+    context, SQL source lines, and database-call sequence data in query activity
+    samples. Procedure metadata and obfuscated source are collected when the
+    monitoring account can read them, without requiring new grants for numeric
+    procedure attribution.
+fixes:
+  - |
+    Avoid attributing time spent executing PL/SQL without a current SQL ID to
+    the session's previously completed SQL statement.

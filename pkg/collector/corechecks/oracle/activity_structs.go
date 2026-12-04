@@ -54,18 +54,29 @@ type OracleSQLRow struct {
 
 //nolint:revive // TODO(DBM) Fix revive linter
 type OracleActivityRow struct {
-	Now           string `json:"now"`
-	UtcMs         float64
-	SessionID     uint64 `json:"sid,omitempty"`
-	SessionSerial uint64 `json:"serial,omitempty"`
-	User          string `json:"user,omitempty"`
-	Status        string `json:"status"`
-	OsUser        string `json:"os_user,omitempty"`
-	Process       string `json:"process,omitempty"`
-	Client        string `json:"client,omitempty"`
-	Port          string `json:"port,omitempty"`
-	Program       string `json:"program,omitempty"`
-	Type          string `json:"type,omitempty"`
+	ConID                  int64   `json:"con_id,omitempty"`
+	SQLExecID              *uint64 `json:"sql_exec_id,omitempty"`
+	PLSQLEntryObjectID     *uint64 `json:"plsql_entry_object_id,omitempty"`
+	PLSQLEntrySubprogramID *uint64 `json:"plsql_entry_subprogram_id,omitempty"`
+	PLSQLObjectID          *uint64 `json:"plsql_object_id,omitempty"`
+	PLSQLSubprogramID      *uint64 `json:"plsql_subprogram_id,omitempty"`
+	FixedTableSequence     *uint64 `json:"fixed_table_sequence,omitempty"`
+	SQLProgramID           *uint64 `json:"sql_program_id,omitempty"`
+	SQLProgramLine         *uint64 `json:"sql_program_line,omitempty"`
+	ProcedureName          string  `json:"procedure_name,omitempty"`
+	ProcedureSignature     string  `json:"procedure_signature,omitempty"`
+	Now                    string  `json:"now"`
+	UtcMs                  float64
+	SessionID              uint64 `json:"sid,omitempty"`
+	SessionSerial          uint64 `json:"serial,omitempty"`
+	User                   string `json:"user,omitempty"`
+	Status                 string `json:"status"`
+	OsUser                 string `json:"os_user,omitempty"`
+	Process                string `json:"process,omitempty"`
+	Client                 string `json:"client,omitempty"`
+	Port                   string `json:"port,omitempty"`
+	Program                string `json:"program,omitempty"`
+	Type                   string `json:"type,omitempty"`
 	OracleSQLRow
 	Module                string `json:"module,omitempty"`
 	Action                string `json:"action,omitempty"`
@@ -91,6 +102,16 @@ type OracleActivityRow struct {
 
 //nolint:revive // TODO(DBM) Fix revive linter
 type OracleActivityRowDB struct {
+	ConID                      int64          `db:"CON_ID"`
+	SQLExecID                  *uint64        `db:"SQL_EXEC_ID"`
+	PLSQLEntryObjectID         *uint64        `db:"PLSQL_ENTRY_OBJECT_ID"`
+	PLSQLEntrySubprogramID     *uint64        `db:"PLSQL_ENTRY_SUBPROGRAM_ID"`
+	PLSQLObjectID              *uint64        `db:"PLSQL_OBJECT_ID"`
+	PLSQLSubprogramID          *uint64        `db:"PLSQL_SUBPROGRAM_ID"`
+	FixedTableSequence         *uint64        `db:"FIXED_TABLE_SEQUENCE"`
+	SQLProgramID               *uint64        `db:"SQL_PROGRAM_ID"`
+	SQLProgramLine             *uint64        `db:"SQL_PROGRAM_LINE"`
+	PrevSQLExecID              *uint64        `db:"PREV_EXEC_ID"`
 	SampleID                   uint64         `db:"SAMPLE_ID"`
 	Now                        string         `db:"NOW"`
 	UtcMs                      float64        `db:"UTC_MS"`

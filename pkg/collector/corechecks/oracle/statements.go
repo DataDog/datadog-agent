@@ -172,10 +172,12 @@ type FQTDBMetadata struct {
 
 //nolint:revive // TODO(DBM) Fix revive linter
 type FQTDB struct {
-	Instance       string        `json:"instance"`
-	QuerySignature string        `json:"query_signature"`
-	Statement      string        `json:"statement"`
-	FQTDBMetadata  FQTDBMetadata `json:"metadata"`
+	ProcedureName      string        `json:"procedure_name,omitempty"`
+	ProcedureSignature string        `json:"procedure_signature,omitempty"`
+	Instance           string        `json:"instance"`
+	QuerySignature     string        `json:"query_signature"`
+	Statement          string        `json:"statement"`
+	FQTDBMetadata      FQTDBMetadata `json:"metadata"`
 }
 
 //nolint:revive // TODO(DBM) Fix revive linter
