@@ -12,7 +12,6 @@ import (
 
 	"github.com/DataDog/datadog-agent/comp/anomalydetection/internal/servicefilter"
 	observerdef "github.com/DataDog/datadog-agent/comp/anomalydetection/observer/def"
-	"github.com/DataDog/datadog-agent/pkg/tagset"
 )
 
 const (
@@ -24,6 +23,8 @@ const (
 	serviceCacheRejected = uint64(1)
 	serviceCacheAllowed  = uint64(2)
 )
+
+var serviceCacheEpoch = time.Now()
 
 type serviceDecisionTable struct {
 	allowlist *servicefilter.Allowlist
@@ -74,7 +75,7 @@ func (cache *serviceDecisionCache) currentNowUnix() int64 {
 	if cache.nowUnix != nil {
 		return cache.nowUnix()
 	}
-	return time.Now().Unix()
+	return int64(time.Since(serviceCacheEpoch).Seconds())
 }
 
 // setAllowlist atomically swaps the active allowlist and resets cached entries.
@@ -90,23 +91,6 @@ func (cache *serviceDecisionCache) setAllowlist(allowlist *servicefilter.Allowli
 		size = len(current.slots)
 	}
 	cache.table.Store(newServiceDecisionTable(allowlist, size, cache.currentNowUnix()))
-}
-
-// isAllowed checks whether tags match the active allowlist, using contextKey to cache decisions.
-func (cache *serviceDecisionCache) isAllowed(tags tagset.CompositeTags, contextKey uint64) bool {
-	table := cache.table.Load()
-	if table == nil {
-		return true
-	}
-	if contextKey == 0 {
-		return table.allowlist.AllowsCompositeTags(tags)
-	}
-	if allowed, hit := lookupServiceDecision(table, contextKey); hit {
-		return allowed
-	}
-	allowed := table.allowlist.AllowsCompositeTags(tags)
-	cache.storeDecision(table, contextKey, allowed)
-	return allowed
 }
 
 // isAllowedView checks whether sample's tags match the active allowlist without calling GetTags on hits or when disabled.

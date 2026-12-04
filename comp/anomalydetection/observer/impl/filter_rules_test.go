@@ -1517,6 +1517,11 @@ func TestServiceAllowlistRunsBeforeRulesAndChannel(t *testing.T) {
 	assert.Empty(t, metricsCh)
 	h.forcePublishFilteredMetrics()
 	assert.Zero(t, h.dropCount.Load())
+	metricFamilies, err := telComp.Gather(telemetry.NoFilter)
+	require.NoError(t, err)
+	for _, family := range metricFamilies {
+		assert.NotEqual(t, "observer__"+telemetryFilteredMetrics, family.GetName())
+	}
 
 	// Allowed service metric is admitted into metricsCh without backpressure drop.
 	dropped := h.ObserveMetricAndReportDrop(&metricObs{
@@ -1553,6 +1558,7 @@ func TestServiceAllowlistBypassForLogMetricsAndSyncReplay(t *testing.T) {
 	// External metrics in synchronous replay respect the service allowlist.
 	rejected := prepareMetricIngest("check", 56, logMetric, filter)
 	assert.Nil(t, rejected.metric)
+	assert.Empty(t, rejected.source)
 
 	allowedMetric := &metricObs{
 		name: "http.requests",

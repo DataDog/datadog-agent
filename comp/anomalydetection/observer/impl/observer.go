@@ -1513,7 +1513,7 @@ type metricIngestDecision struct {
 
 func prepareMetricIngest(source string, contextKey uint64, sample observerdef.MetricView, filter *metricsFilterRules) metricIngestDecision {
 	if !filter.isServiceAllowed(source, sample, contextKey) {
-		return metricIngestDecision{source: normalizeMetricSource(sample.GetName(), source)}
+		return metricIngestDecision{}
 	}
 	name := sample.GetName()
 	host := sample.GetHost()
@@ -1632,8 +1632,8 @@ func (o *observerImpl) IngestMetricSync(source string, sample observerdef.Metric
 }
 
 // handle is the lightweight observation interface passed to other components.
-// It rejects metrics using only name, source, and host before enqueueing them;
-// tag-dependent filtering and all other processing happen in the observer.
+// It enforces the service allowlist and name/source/host prechecks before enqueueing;
+// processing_rules tag matching and baseline muting happen in the observer.
 type handle struct {
 	metricsCh chan<- observation
 	logsCh    chan<- observation
@@ -1666,7 +1666,8 @@ func (h *handle) ObserveMetricAndReportDrop(sample observerdef.MetricView, conte
 }
 
 // observeMetricAndReportDrop reports whether this call was dropped by observer
-// backpressure. Tag-dependent filtering happens after enqueueing.
+// backpressure. Service-allowlist and non-tag prechecks run before enqueueing;
+// processing_rules tag matching runs after enqueueing.
 func (h *handle) observeMetricAndReportDrop(sample observerdef.MetricView, contextKey uint64) bool {
 	if !h.filter.isServiceAllowed(h.source, sample, contextKey) {
 		return false

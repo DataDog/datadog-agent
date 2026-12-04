@@ -14,15 +14,31 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/DataDog/datadog-agent/comp/anomalydetection/internal/servicefilter"
+	observerdef "github.com/DataDog/datadog-agent/comp/anomalydetection/observer/def"
 	"github.com/DataDog/datadog-agent/pkg/tagset"
 )
 
+type countingTagsMetricView struct {
+	observerdef.MetricView
+	tags      tagset.CompositeTags
+	tagReads  int
+	panicTags bool
+}
+
+func (v *countingTagsMetricView) GetTags() tagset.CompositeTags {
+	if v.panicTags {
+		panic("GetTags must not be called")
+	}
+	v.tagReads++
+	return v.tags
+}
+
 func TestServiceDecisionCacheDisabledAllowsAllZeroAllocs(t *testing.T) {
 	var cache serviceDecisionCache
-	tags := tagset.CompositeTagsFromSlice([]string{"service:other"})
-	assert.True(t, cache.isAllowed(tags, 12345))
+	sample := &metricObs{tags: tagset.CompositeTagsFromSlice([]string{"service:other"})}
+	assert.True(t, cache.isAllowedView(sample, 12345))
 	assert.Equal(t, float64(0), testing.AllocsPerRun(100, func() {
-		_ = cache.isAllowed(tags, 12345)
+		_ = cache.isAllowedView(sample, 12345)
 	}))
 }
 
@@ -30,44 +46,71 @@ func TestServiceDecisionCacheHitAndZeroKeyBypass(t *testing.T) {
 	var cache serviceDecisionCache
 	cache.setAllowlist(servicefilter.NewAllowlist([]string{"api"}))
 
-	allowedTags := tagset.CompositeTagsFromSlice([]string{"service:api"})
-	rejectedTags := tagset.CompositeTagsFromSlice([]string{"service:other"})
+	allowedSample := &metricObs{tags: tagset.CompositeTagsFromSlice([]string{"service:api"})}
+	rejectedSample := &metricObs{tags: tagset.CompositeTagsFromSlice([]string{"service:other"})}
 
 	const key uint64 = 424242
-	assert.True(t, cache.isAllowed(allowedTags, key))
+	assert.True(t, cache.isAllowedView(allowedSample, key))
 	// A hit on the same contextKey returns the cached decision without re-scanning tags.
-	assert.True(t, cache.isAllowed(rejectedTags, key))
+	assert.True(t, cache.isAllowedView(rejectedSample, key))
 
 	const rejectedKey uint64 = 999999
-	assert.False(t, cache.isAllowed(rejectedTags, rejectedKey))
-	assert.False(t, cache.isAllowed(allowedTags, rejectedKey))
+	assert.False(t, cache.isAllowedView(rejectedSample, rejectedKey))
+	assert.False(t, cache.isAllowedView(allowedSample, rejectedKey))
 
 	// contextKey == 0 bypasses the cache and always evaluates tags.
-	assert.True(t, cache.isAllowed(allowedTags, 0))
-	assert.False(t, cache.isAllowed(rejectedTags, 0))
+	assert.True(t, cache.isAllowedView(allowedSample, 0))
+	assert.False(t, cache.isAllowedView(rejectedSample, 0))
 
 	// Steady-state hit allocates nothing.
 	assert.Equal(t, float64(0), testing.AllocsPerRun(100, func() {
-		_ = cache.isAllowed(rejectedTags, key)
+		_ = cache.isAllowedView(rejectedSample, key)
 	}))
+}
+
+func TestServiceDecisionCacheLazyGetTags(t *testing.T) {
+	var cache serviceDecisionCache
+	panicView := &countingTagsMetricView{panicTags: true}
+
+	// Disabled allowlist must never call GetTags.
+	assert.True(t, cache.isAllowedView(panicView, 0))
+	assert.True(t, cache.isAllowedView(panicView, 123))
+
+	cache.setAllowlist(servicefilter.NewAllowlist([]string{"api"}))
+
+	allowedMiss := &countingTagsMetricView{tags: tagset.CompositeTagsFromSlice([]string{"service:api"})}
+	assert.True(t, cache.isAllowedView(allowedMiss, 1001))
+	assert.Equal(t, 1, allowedMiss.tagReads)
+
+	rejectedMiss := &countingTagsMetricView{tags: tagset.CompositeTagsFromSlice([]string{"service:other"})}
+	assert.False(t, cache.isAllowedView(rejectedMiss, 1002))
+	assert.Equal(t, 1, rejectedMiss.tagReads)
+
+	// Cache hits (both allowed and rejected) must not call GetTags.
+	assert.True(t, cache.isAllowedView(panicView, 1001))
+	assert.False(t, cache.isAllowedView(panicView, 1002))
+
+	// contextKey == 0 must call GetTags every time.
+	assert.True(t, cache.isAllowedView(allowedMiss, 0))
+	assert.Equal(t, 2, allowedMiss.tagReads)
 }
 
 func TestServiceDecisionCacheSlotCollisionHasNoFalseHits(t *testing.T) {
 	var cache serviceDecisionCache
 	cache.setAllowlist(servicefilter.NewAllowlist([]string{"api"}))
 
-	allowedTags := tagset.CompositeTagsFromSlice([]string{"service:api"})
-	rejectedTags := tagset.CompositeTagsFromSlice([]string{"service:other"})
+	allowedSample := &metricObs{tags: tagset.CompositeTagsFromSlice([]string{"service:api"})}
+	rejectedSample := &metricObs{tags: tagset.CompositeTagsFromSlice([]string{"service:other"})}
 
 	const key1 uint64 = 7
 	const key2 uint64 = 7 + serviceCacheMinSize
 
-	assert.True(t, cache.isAllowed(allowedTags, key1))
-	assert.False(t, cache.isAllowed(rejectedTags, key2))
+	assert.True(t, cache.isAllowedView(allowedSample, key1))
+	assert.False(t, cache.isAllowedView(rejectedSample, key2))
 	assert.Equal(t, uint64(1), cache.table.Load().conflicts.Load())
 
 	// key1 was evicted by key2 and must re-evaluate cleanly without a false hit.
-	assert.True(t, cache.isAllowed(allowedTags, key1))
+	assert.True(t, cache.isAllowedView(allowedSample, key1))
 	assert.Equal(t, uint64(2), cache.table.Load().conflicts.Load())
 }
 
@@ -77,15 +120,12 @@ func TestServiceDecisionCacheColdFillAndDuplicateMissDoNotCountConflicts(t *test
 	table := cache.table.Load()
 	require.NotNil(t, table)
 
-	rejectedTags := tagset.CompositeTagsFromSlice([]string{"service:other"})
-	assert.False(t, cache.isAllowed(rejectedTags, 100))
+	rejectedSample := &metricObs{tags: tagset.CompositeTagsFromSlice([]string{"service:other"})}
+	assert.False(t, cache.isAllowedView(rejectedSample, 100))
 	assert.Equal(t, uint64(0), table.conflicts.Load())
 
-	// Simulating a duplicate write of the same entry does not increment conflicts.
-	slotIdx := uint64(100) & table.mask
-	entry := table.slots[slotIdx].Load()
-	prev := table.slots[slotIdx].Swap(entry)
-	assert.Equal(t, entry, prev)
+	// Duplicate storeDecision on the same key and decision must not increment conflicts.
+	cache.storeDecision(table, 100, false)
 	assert.Equal(t, uint64(0), table.conflicts.Load())
 }
 
@@ -96,12 +136,12 @@ func TestServiceDecisionCacheRapidConflictsDoubleSizeAndWindowResets(t *testing.
 	cache := serviceDecisionCache{nowUnix: fakeNow.Load}
 	cache.setAllowlist(servicefilter.NewAllowlist([]string{"api"}))
 
-	rejectedTags := tagset.CompositeTagsFromSlice([]string{"service:other"})
+	rejectedSample := &metricObs{tags: tagset.CompositeTagsFromSlice([]string{"service:other"})}
 	require.Equal(t, serviceCacheMinSize, len(cache.table.Load().slots))
 
 	// Drive conflicts within < 60s to trigger 1024 -> 2048 -> 4096.
 	for idx := uint64(1); idx <= 3000; idx++ {
-		_ = cache.isAllowed(rejectedTags, idx)
+		_ = cache.isAllowedView(rejectedSample, idx)
 	}
 	assert.GreaterOrEqual(t, len(cache.table.Load().slots), serviceCacheMinSize*2)
 
@@ -132,30 +172,30 @@ func TestServiceDecisionCacheHardCapAndReset(t *testing.T) {
 	maxTable := cache.table.Load()
 	require.Equal(t, serviceCacheMaxSize, len(maxTable.slots))
 
-	rejectedTags := tagset.CompositeTagsFromSlice([]string{"service:other"})
-	assert.False(t, cache.isAllowed(rejectedTags, 1))
-	assert.False(t, cache.isAllowed(rejectedTags, 1+serviceCacheMaxSize))
+	rejectedSample := &metricObs{tags: tagset.CompositeTagsFromSlice([]string{"service:other"})}
+	assert.False(t, cache.isAllowedView(rejectedSample, 1))
+	assert.False(t, cache.isAllowedView(rejectedSample, 1+serviceCacheMaxSize))
 	assert.Equal(t, maxTable, cache.table.Load())
 	assert.Equal(t, uint64(0), maxTable.conflicts.Load())
 
 	// Swapping allowlist invalidates cached decisions while keeping table capacity.
-	otherTags := tagset.CompositeTagsFromSlice([]string{"service:other"})
+	otherSample := &metricObs{tags: tagset.CompositeTagsFromSlice([]string{"service:other"})}
 	cache.setAllowlist(servicefilter.NewAllowlist([]string{"other"}))
 	assert.Equal(t, serviceCacheMaxSize, len(cache.table.Load().slots))
-	assert.True(t, cache.isAllowed(otherTags, 1))
+	assert.True(t, cache.isAllowedView(otherSample, 1))
 
 	// Clearing allowlist frees the table and allows all.
 	cache.setAllowlist(nil)
 	assert.Nil(t, cache.table.Load())
-	assert.True(t, cache.isAllowed(rejectedTags, 1))
+	assert.True(t, cache.isAllowedView(rejectedSample, 1))
 }
 
 func TestServiceDecisionCacheConcurrentRace(t *testing.T) {
 	var cache serviceDecisionCache
 	cache.setAllowlist(servicefilter.NewAllowlist([]string{"api"}))
 
-	apiTags := tagset.CompositeTagsFromSlice([]string{"service:api"})
-	webTags := tagset.CompositeTagsFromSlice([]string{"service:web"})
+	apiSample := &metricObs{tags: tagset.CompositeTagsFromSlice([]string{"service:api"})}
+	webSample := &metricObs{tags: tagset.CompositeTagsFromSlice([]string{"service:web"})}
 
 	var stop atomic.Bool
 	var wg sync.WaitGroup
@@ -168,9 +208,9 @@ func TestServiceDecisionCacheConcurrentRace(t *testing.T) {
 			for idx := uint64(0); !stop.Load(); idx++ {
 				key := base + (idx % 4096)
 				if key%2 == 0 {
-					_ = cache.isAllowed(apiTags, key)
+					_ = cache.isAllowedView(apiSample, key)
 				} else {
-					_ = cache.isAllowed(webTags, key)
+					_ = cache.isAllowedView(webSample, key)
 				}
 			}
 		}(worker)
@@ -187,6 +227,6 @@ func TestServiceDecisionCacheConcurrentRace(t *testing.T) {
 	wg.Wait()
 
 	cache.setAllowlist(servicefilter.NewAllowlist([]string{"web"}))
-	assert.False(t, cache.isAllowed(apiTags, 10000))
-	assert.True(t, cache.isAllowed(webTags, 10001))
+	assert.False(t, cache.isAllowedView(apiSample, 10000))
+	assert.True(t, cache.isAllowedView(webSample, 10001))
 }
