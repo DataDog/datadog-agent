@@ -9,6 +9,8 @@ package kubeapiserver
 
 import (
 	"context"
+	"slices"
+	"sync/atomic"
 
 	k8serrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -128,11 +130,11 @@ func startGPUTopologyKueueStores(ctx context.Context, wlmetaStore workloadmeta.C
 				continue
 			}
 			readinessStores = append(readinessStores, store)
-			gate.AddStores(store)
+			gate.AddStores(newGateStore(store))
 			go reflector.Run(ctx.Done())
 		case kueueTopologyGroupResource:
 			reflector, store := newKueueTopologyStore(wlmetaStore, client, gvr)
-			gate.AddStores(store)
+			gate.AddStores(newGateStore(store))
 			go reflector.Run(ctx.Done())
 		}
 	}
@@ -147,7 +149,74 @@ func startGPUTopologyKueueStores(ctx context.Context, wlmetaStore workloadmeta.C
 func startGPUTopologyKAIStores(ctx context.Context, wlmetaStore workloadmeta.Component, discoveryClient discovery.DiscoveryInterface, probeClient dynamic.Interface, client dynamic.Interface, gate *gputopologygate.Gate) {
 	for _, gvr := range gpuTopologyGVRsToCollect(ctx, discoveryClient, probeClient, []schema.GroupResource{kaiTopologyGroupResource}) {
 		reflector, store := newKAITopologyStore(wlmetaStore, client, gvr)
-		gate.AddStores(store)
+		gate.AddStores(newGateStore(store))
 		go reflector.Run(ctx.Done())
 	}
+}
+
+// gateStore is a store as the GPU topology gate waits for it: synced once its
+// initial LIST is applied to workloadmeta. The reflector store is synced once
+// its initial LIST is queued with Notify, and workloadmeta applies it
+// asynchronously, so without this the check could see a node, but not yet its
+// pods, and report its GPUs as free.
+type gateStore struct {
+	store   *reflectorStore
+	applied atomic.Bool
+}
+
+func newGateStore(store *reflectorStore) *gateStore {
+	return &gateStore{store: store}
+}
+
+// HasSynced returns true once the initial LIST of the store is in workloadmeta.
+// Workloadmeta applies the events of a store in order, and a batch at once, so
+// any entity the store sent that is in workloadmeta means the initial LIST,
+// sent first, is applied too.
+func (s *gateStore) HasSynced() bool {
+	if s.applied.Load() {
+		return true
+	}
+
+	s.store.mu.Lock()
+	synced := s.store.hasSynced
+	var id workloadmeta.EntityID
+	found := false
+	for _, seenID := range s.store.seen {
+		id, found = seenID, true
+		break
+	}
+	s.store.mu.Unlock()
+
+	if !synced {
+		return false
+	}
+	// Nothing sent means there's nothing to wait for
+	if found && !entityInWorkloadmeta(s.store.wlmetaStore, id) {
+		return false
+	}
+	s.applied.Store(true)
+	return true
+}
+
+// entityInWorkloadmeta tells whether workloadmeta has the entity, for the
+// kinds the GPU topology gate waits for.
+func entityInWorkloadmeta(wlmetaStore workloadmeta.Component, id workloadmeta.EntityID) bool {
+	var err error
+	switch id.Kind {
+	case workloadmeta.KindKubernetesNode:
+		_, err = wlmetaStore.GetKubernetesNode(id.ID)
+	case workloadmeta.KindKubernetesPod:
+		_, err = wlmetaStore.GetKubernetesPod(id.ID)
+	case workloadmeta.KindKubernetesKueueResourceFlavor:
+		_, err = wlmetaStore.GetKubernetesKueueResourceFlavor(id.ID)
+	case workloadmeta.KindKubernetesKueueTopology:
+		return slices.ContainsFunc(wlmetaStore.ListKubernetesKueueTopologies(), func(t *workloadmeta.KubernetesKueueTopology) bool {
+			return t.EntityID == id
+		})
+	case workloadmeta.KindKubernetesKAITopology:
+		return slices.ContainsFunc(wlmetaStore.ListKubernetesKAITopologies(), func(t *workloadmeta.KubernetesKAITopology) bool {
+			return t.EntityID == id
+		})
+	}
+	return err == nil
 }

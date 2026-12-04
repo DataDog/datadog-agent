@@ -24,6 +24,7 @@ import (
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
+	"k8s.io/apimachinery/pkg/types"
 	fakediscovery "k8s.io/client-go/discovery/fake"
 	fakedynamic "k8s.io/client-go/dynamic/fake"
 	fakeclientset "k8s.io/client-go/kubernetes/fake"
@@ -543,5 +544,60 @@ func TestStartGPUTopologyKAIStores(t *testing.T) {
 
 		recovered.Store(true)
 		require.Eventually(t, gate.Synced, 10*time.Second, 10*time.Millisecond)
+	})
+}
+
+// queuedWorkloadmeta queues the events it's notified of until apply is called,
+// as workloadmeta applies them asynchronously.
+type queuedWorkloadmeta struct {
+	workloadmeta.Component
+	queued [][]workloadmeta.CollectorEvent
+}
+
+func (w *queuedWorkloadmeta) Notify(events []workloadmeta.CollectorEvent) {
+	w.queued = append(w.queued, events)
+}
+
+func (w *queuedWorkloadmeta) apply() {
+	for _, events := range w.queued {
+		w.Component.Notify(events)
+	}
+	w.queued = nil
+}
+
+// The gate waits for the initial LIST of a store to be in workloadmeta, not
+// only queued
+func TestGateStore(t *testing.T) {
+	node := func(name, uid string) interface{} {
+		return &corev1.Node{ObjectMeta: metav1.ObjectMeta{Name: name, UID: types.UID(uid)}}
+	}
+
+	t.Run("synced once the initial LIST is applied", func(t *testing.T) {
+		wlm := &queuedWorkloadmeta{Component: mockedWorkloadmeta(t)}
+		_, store := newNodeStore(wlm, nil, nil)
+		gateStore := newGateStore(store)
+		assert.False(t, gateStore.HasSynced(), "no LIST yet")
+
+		require.NoError(t, store.Replace([]interface{}{node("node-1", "uid-1"), node("node-2", "uid-2")}, ""))
+		require.True(t, store.HasSynced())
+		assert.False(t, gateStore.HasSynced(), "LIST queued, not applied")
+
+		wlm.apply()
+		assert.True(t, gateStore.HasSynced())
+
+		// Stays synced when the nodes are deleted
+		require.NoError(t, store.Delete(node("node-1", "uid-1")))
+		require.NoError(t, store.Delete(node("node-2", "uid-2")))
+		wlm.apply()
+		assert.True(t, gateStore.HasSynced())
+	})
+
+	t.Run("empty initial LIST", func(t *testing.T) {
+		wlm := &queuedWorkloadmeta{Component: mockedWorkloadmeta(t)}
+		_, store := newNodeStore(wlm, nil, nil)
+		gateStore := newGateStore(store)
+
+		require.NoError(t, store.Replace(nil, ""))
+		assert.True(t, gateStore.HasSynced())
 	})
 }

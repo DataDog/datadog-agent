@@ -280,7 +280,7 @@ func (c *collector) Start(ctx context.Context, wlmetaStore workloadmeta.Componen
 	warnIfGPUTopologyWithoutLeaderElection(c.config)
 	gpuTopologyEnabled := shouldHaveGPUTopologyData(c.config)
 	if gpuTopologyEnabled {
-		c.gpuTopologyGate.AddStores(nodeStore)
+		c.gpuTopologyGate.AddStores(newGateStore(nodeStore))
 	}
 
 	// gpuTopologyPodStore is set on the GPU topology gate once every other
@@ -415,7 +415,7 @@ func (c *collector) Start(ctx context.Context, wlmetaStore workloadmeta.Componen
 		// Last, once the scheduler stores, started after the RBAC probes, are
 		// registered: the gate isn't synced without a pod store, so it can't
 		// open while a store it must wait for is still missing.
-		c.gpuTopologyGate.SetPodStore(gpuTopologyPodStore)
+		c.gpuTopologyGate.SetPodStore(newGateStore(gpuTopologyPodStore))
 	}
 
 	go runStartupCheck(ctx, objectStores)
