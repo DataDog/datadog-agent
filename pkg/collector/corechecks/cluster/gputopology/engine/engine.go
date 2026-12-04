@@ -77,20 +77,28 @@ func PodRequest(containers []int, initContainers []InitContainer) int {
 	return max(req, initPeak)
 }
 
-// DomainState is the occupancy state of a domain.
+// DomainState is the occupancy state of a domain, as the scheduler sees it.
 type DomainState int
 
-// Domain states. They index StateCounts.
+// Domain states. They index StateCounts. Every domain has exactly one, so
+// free + partially_occupied + fully_occupied + unusable = total.
 const (
 	DomainFree DomainState = iota
 	DomainPartiallyOccupied
 	DomainFullyOccupied
-	DomainUnavailable // no in_topology capacity
+	// DomainUnusable is a domain where the scheduler can't place any GPU pod:
+	// none of its GPU nodes is in_topology (all are NotReady, cordoned,
+	// tainted, without GPU allocatable, or missing a level label). It is about
+	// schedulability, not occupancy or hardware health: a GPU that Datadog
+	// sees as faulty but Kubernetes still advertises keeps its domain usable,
+	// as it does for Kueue and KAI. It is named unusable, not unavailable, so
+	// it isn't read as the fleet health "unavailable" GPU count.
+	DomainUnusable
 )
 
 // DomainStates returns all domain states in reporting order.
 func DomainStates() []DomainState {
-	return []DomainState{DomainFree, DomainPartiallyOccupied, DomainFullyOccupied, DomainUnavailable}
+	return []DomainState{DomainFree, DomainPartiallyOccupied, DomainFullyOccupied, DomainUnusable}
 }
 
 func (s DomainState) String() string {
@@ -101,8 +109,8 @@ func (s DomainState) String() string {
 		return "partially_occupied"
 	case DomainFullyOccupied:
 		return "fully_occupied"
-	case DomainUnavailable:
-		return "unavailable"
+	case DomainUnusable:
+		return "unusable"
 	}
 	return "unknown"
 }
@@ -110,7 +118,7 @@ func (s DomainState) String() string {
 func stateOf(d Domain) DomainState {
 	switch {
 	case d.Allocatable == 0:
-		return DomainUnavailable
+		return DomainUnusable
 	case d.Free == 0:
 		return DomainFullyOccupied
 	case d.Allocated == 0:
@@ -215,8 +223,8 @@ type LevelResult struct {
 	LargestFreeSlots []Slots
 
 	// DegradedDomains counts, per state, the domains with usable capacity
-	// that also contain unusable nodes or unhealthy GPUs (see
-	// Domain.Degraded). The unavailable entry is always 0.
+	// that also contain nodes that aren't in_topology or unhealthy GPUs (see
+	// Domain.Degraded). The unusable entry is always 0.
 	DegradedDomains StateCounts
 
 	DomainStats []Domain // sorted by Path
@@ -283,7 +291,12 @@ func Compute(t Topology, nodes []Node, alloc Allocations) Result {
 		}
 		all = append(all, c)
 		for r, state := range c.states {
-			counts[NodeCount{State: state, GPUResource: r, GPUType: c.gpuTypes[r], SlicingMode: c.slicing, SharingMode: c.sharing}]++
+			k := NodeCount{State: state, GPUResource: r, GPUType: c.gpuTypes[r]}
+			if state == NodeUnsupported {
+				// On a mixed node, only the unsupported resource has a mode
+				k.SlicingMode, k.SharingMode = c.slicing, c.sharing
+			}
+			counts[k]++
 			if u := (unit{r, c.gpuTypes[r]}); !slices.Contains(seen, u) {
 				seen = append(seen, u)
 			}
@@ -409,7 +422,7 @@ func computeLevel(hosts []host, depth int, sizes []int) LevelResult {
 	lvl := LevelResult{Depth: depth, LargestFreeSlots: newSlots(sizes)}
 	for _, d := range byKey {
 		d.State = stateOf(*d)
-		d.Degraded = d.Degraded && d.State != DomainUnavailable
+		d.Degraded = d.Degraded && d.State != DomainUnusable
 		lvl.Domains[d.State]++
 		if d.Degraded {
 			lvl.DegradedDomains[d.State]++

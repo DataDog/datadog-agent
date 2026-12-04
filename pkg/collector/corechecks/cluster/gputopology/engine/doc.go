@@ -13,9 +13,11 @@
 // # Nodes
 //
 // Each node of the node group (the nodes a Kueue ResourceFlavor selects, or
-// the nodes of a KAI node pool) is classified once, in this precedence
-// (per attributed GPU resource; only no_gpu_allocatable can differ between
-// resources, e.g. when one vendor's device plugin is down):
+// the nodes of a KAI node pool) is classified once per attributed GPU
+// resource, in this precedence. States can differ between the resources of a
+// mixed-vendor node: one vendor's device plugin down (no_gpu_allocatable), a
+// taint keyed on one vendor's resource (tainted), or NVIDIA MIG or sharing
+// (unsupported, only for the NVIDIA resource):
 //
 //  1. unsupported: GPUs v1 doesn't model. MIG is active (any
 //     nvidia.com/mig-* capacity, or a nvidia.com/gpu.product label containing
@@ -23,15 +25,18 @@
 //     sets it to "none" on every node), or GPUs are shared by time-slicing
 //     or MPS (nvidia.com/gpu.shared in capacity, or the GFD labels
 //     nvidia.com/gpu.replicas > 1, nvidia.com/gpu.sharing-strategy
-//     time-slicing/mps, or a -SHARED product suffix).
+//     time-slicing/mps, or a -SHARED product suffix). Only the NVIDIA
+//     resource is unsupported: other vendors' GPUs on the node are counted.
 //  2. missing_labels: lacks a topology level label.
 //  3. unavailable: NotReady or cordoned.
 //  4. no_gpu_allocatable: allocatable is 0 for the resource (e.g. device
 //     plugin down).
 //  5. tainted: a NoSchedule/NoExecute taint that is not tolerated. Tolerated
-//     means: by the Kueue flavor tolerations, by Topology.AssumedTolerations, or
-//     keyed on a GPU resource name (ExtendedResourceToleration; GKE taints
-//     GPU pools nvidia.com/gpu=present:NoSchedule).
+//     means: by the Kueue flavor tolerations, by Topology.AssumedTolerations,
+//     or a NoSchedule taint keyed on the resource being counted
+//     (ExtendedResourceToleration adds that toleration to pods requesting
+//     the resource; GKE taints GPU pools nvidia.com/gpu=present:NoSchedule).
+//     It adds none for NoExecute, nor for another vendor's resource.
 //  6. in_topology.
 //
 // A node is attributed to the whole-GPU resources (nvidia.com/gpu,
@@ -85,12 +90,27 @@
 // but unsupported and missing_labels), but only in_topology nodes contribute
 // capacity (= allocatable). Free =
 // allocatable - allocated, clamped at 0 per node (overcommit is reported in
-// Result.Overcommits for logging). A domain is unavailable when it has no
-// in_topology capacity, else fully_occupied when nothing is free, free when
-// nothing is allocated, partially_occupied otherwise. Keeping unavailable
-// domains stops "% free racks" from going up when racks fail. A domain with
-// usable capacity that also contains a node that isn't in_topology or an
-// unhealthy GPU is also degraded: a rack with one cordoned host and nothing
+// Result.Overcommits for logging).
+//
+// Each domain gets one state:
+//   - unusable: no in_topology capacity, so the scheduler can't place a GPU
+//     pod there. Keeping these domains in the count stops "% free racks" from
+//     going up when racks fail, and stops a down rack from looking
+//     fully_occupied (busy) when nobody is using it.
+//   - fully_occupied: usable capacity, nothing free.
+//   - free: usable capacity, nothing allocated.
+//   - partially_occupied: otherwise.
+//
+// unusable follows the node rules Kueue TAS and KAI apply (Ready, cordon,
+// level labels, allocatable, NoSchedule/NoExecute taints), with one known
+// difference: the scheduler evaluates taints per workload or pod, the engine
+// per node group (Kueue flavor tolerations, GPU resource taints, assumed
+// tolerations). A taint only some workloads tolerate makes the node tainted
+// here. Neither scheduler reports this per domain: Kueue reports quota and
+// unadmitted workloads, KAI per-queue usage and PodGroup fit errors.
+//
+// A domain with usable capacity that also contains a node that isn't
+// in_topology or an unhealthy GPU is also degraded: a rack with one cordoned host and nothing
 // allocated is free and degraded. Each domain reports its free, allocated and
 // unschedulable GPUs and an ID (its label values joined by "/") for a
 // per-domain drill-down.

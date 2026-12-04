@@ -367,6 +367,8 @@ func TestNodeStates(t *testing.T) {
 		{"flavor toleration", []func(Node) Node{taint("flavor-taint", EffectNoSchedule)}, NodeInTopology, nvidia},
 		{"assumed toleration", []func(Node) Node{taint("assumed-taint", EffectNoSchedule)}, NodeInTopology, nvidia},
 		{"GKE nvidia.com/gpu=present taint", []func(Node) Node{taint(nvidia, EffectNoSchedule)}, NodeInTopology, nvidia},
+		{"GPU resource NoExecute taint", []func(Node) Node{taint(nvidia, EffectNoExecute)}, NodeTainted, nvidia},
+		{"other vendor's GPU taint", []func(Node) Node{taint(amd, EffectNoSchedule)}, NodeTainted, nvidia},
 		{"PreferNoSchedule ignored", []func(Node) Node{taint("other", EffectPreferNoSchedule)}, NodeInTopology, nvidia},
 		{"missing labels", []func(Node) Node{noLabels}, NodeMissingLabels, nvidia},
 		{"device plugin down", []func(Node) Node{pluginDown}, NodeNoGPUAllocatable, nvidia},
@@ -434,7 +436,7 @@ func TestNodeStates(t *testing.T) {
 			case NodeMissingLabels:
 				assert.Empty(t, rack.DomainStats, "missing_labels nodes have no domain")
 			default:
-				assert.Equal(t, StateCounts{0, 0, 0, 1}, rack.Domains, "labelled nodes without capacity make unavailable domains")
+				assert.Equal(t, StateCounts{0, 0, 0, 1}, rack.Domains, "labelled nodes without capacity make unusable domains")
 			}
 		})
 	}
@@ -474,12 +476,12 @@ func TestFullyDownRack(t *testing.T) {
 
 	rr := res.Resources[0]
 	rack, host := rr.Levels[0], rr.Levels[1]
-	assert.Equal(t, StateCounts{0, 1, 0, 1}, rack.Domains, "the down rack is unavailable, not free")
+	assert.Equal(t, StateCounts{0, 1, 0, 1}, rack.Domains, "the down rack is unusable, not free")
 	assert.Equal(t, StateCounts{2, 1, 0, 3}, host.Domains)
 	assert.Equal(t, 11, rack.LargestFreeGPUs)
 	assert.Equal(t, StateCounts{0, 11, 0, 0}, rack.FreeGPUs, "down nodes add nothing")
 	assert.Equal(t, StateCounts{0, 1, 0, 0}, rack.AllocatedGPUs)
-	assert.Equal(t, Domain{Path: []string{"rack-2"}, ID: "rack-2", Hosts: 3, Unschedulable: 12, FreeSlots: slots(0, 0, 0), State: DomainUnavailable}, rack.DomainStats[1])
+	assert.Equal(t, Domain{Path: []string{"rack-2"}, ID: "rack-2", Hosts: 3, Unschedulable: 12, FreeSlots: slots(0, 0, 0), State: DomainUnusable}, rack.DomainStats[1])
 	assert.Equal(t, 4, rr.UnschedulableGPUs[ReasonNodeUnavailable])
 	assert.Equal(t, 4, rr.UnschedulableGPUs[ReasonTainted])
 	assert.Equal(t, 4, rr.UnschedulableGPUs[ReasonNoAllocatable])
@@ -574,12 +576,17 @@ func TestTolerations(t *testing.T) {
 	assert.True(t, Toleration{Key: "k", Operator: OpExists}.tolerates(Taint{Key: "k", Effect: EffectNoExecute}), "empty effect matches all")
 	assert.False(t, Toleration{Key: "k", Operator: "Lt", Value: "v"}.tolerates(taint), "unknown operator")
 	two := []Taint{taint, {Key: "other", Effect: EffectNoSchedule}}
-	assert.False(t, tolerated(two, []Toleration{{Key: "k", Operator: OpExists}}), "every taint must be tolerated")
-	assert.True(t, tolerated(two, []Toleration{{Key: "k", Operator: OpExists}, {Key: "other", Operator: OpExists}}))
+	assert.False(t, tolerated(two, []Toleration{{Key: "k", Operator: OpExists}}, nvidia), "every taint must be tolerated")
+	assert.True(t, tolerated(two, []Toleration{{Key: "k", Operator: OpExists}, {Key: "other", Operator: OpExists}}, nvidia))
+
+	// ExtendedResourceToleration: only NoSchedule, only for the resource the pod requests
+	assert.True(t, tolerated([]Taint{{Key: nvidia, Value: "present", Effect: EffectNoSchedule}}, nil, nvidia))
+	assert.False(t, tolerated([]Taint{{Key: nvidia, Effect: EffectNoExecute}}, nil, nvidia), "no automatic NoExecute toleration")
+	assert.False(t, tolerated([]Taint{{Key: nvidia, Effect: EffectNoSchedule}}, nil, amd), "an amd pod doesn't tolerate a nvidia taint")
 }
 
 func TestStateOf(t *testing.T) {
-	assert.Equal(t, DomainUnavailable, stateOf(Domain{}))
+	assert.Equal(t, DomainUnusable, stateOf(Domain{}))
 	assert.Equal(t, DomainFullyOccupied, stateOf(Domain{Allocatable: 4, Allocated: 4}))
 	assert.Equal(t, DomainFree, stateOf(Domain{Allocatable: 4, Free: 4}))
 	assert.Equal(t, DomainPartiallyOccupied, stateOf(Domain{Allocatable: 4, Allocated: 1, Free: 3}))
@@ -655,6 +662,38 @@ func TestMixedVendors(t *testing.T) {
 	assert.Equal(t, StateCounts{1, 0, 1, 0}, n.Levels[1].Domains)
 	assert.Equal(t, slots(4, 2, 1), n.Levels[0].LargestFreeSlots)
 	assert.Empty(t, res.Overcommits)
+}
+
+// Review: MIG or sharing makes only the NVIDIA resource unsupported; other
+// vendors' GPUs on the node are still counted.
+func TestMixedVendorUnsupportedNVIDIA(t *testing.T) {
+	n := gpuNode("n", map[string]string{rackLabel: "rack-1"}, 4, nvidia)
+	n.Capacity["nvidia.com/mig-1g.5gb"] = 7
+	n.Capacity[amd], n.Allocatable[amd] = 8, 8
+	res := Compute(Topology{Levels: []string{rackLabel}}, []Node{n}, Allocations{"n": {amd: 2}})
+	assert.Equal(t, []NodeCount{
+		{State: NodeInTopology, GPUResource: amd, GPUType: GPUTypeUnknown, Count: 1},
+		{State: NodeUnsupported, GPUResource: nvidia, GPUType: GPUTypeUnknown, SlicingMode: SlicingModeMIG, Count: 1},
+	}, nonZero(res.Nodes), "the amd row has no slicing mode")
+	require.Len(t, res.Resources, 1, "unsupported nvidia isn't computed")
+	a := res.Resources[0]
+	assert.Equal(t, amd, a.Resource)
+	assert.Equal(t, StateCounts{0, 1, 0, 0}, a.Levels[0].Domains)
+	assert.Equal(t, 6, a.Levels[0].LargestFreeGPUs)
+}
+
+// Review: a taint keyed on one vendor's resource only blocks the others.
+func TestMixedVendorGPUTaint(t *testing.T) {
+	n := gpuNode("n", map[string]string{rackLabel: "rack-1"}, 4, nvidia, amd)
+	n.Taints = []Taint{{Key: nvidia, Value: "present", Effect: EffectNoSchedule}}
+	res := Compute(Topology{Levels: []string{rackLabel}}, []Node{n}, nil)
+	assert.Equal(t, []NodeCount{
+		{State: NodeInTopology, GPUResource: nvidia, GPUType: GPUTypeUnknown, Count: 1},
+		{State: NodeTainted, GPUResource: amd, GPUType: GPUTypeUnknown, Count: 1},
+	}, nonZero(res.Nodes))
+	require.Len(t, res.Resources, 2)
+	assert.Equal(t, StateCounts{0, 0, 0, 1}, res.Resources[0].Levels[0].Domains, "amd: tainted, so unusable")
+	assert.Equal(t, StateCounts{1, 0, 0, 0}, res.Resources[1].Levels[0].Domains, "nvidia")
 }
 
 func TestOneVendorPluginDown(t *testing.T) {
@@ -955,7 +994,7 @@ func TestStateStrings(t *testing.T) {
 	for _, s := range DomainStates() {
 		got = append(got, s.String())
 	}
-	assert.Equal(t, []string{"free", "partially_occupied", "fully_occupied", "unavailable"}, got)
+	assert.Equal(t, []string{"free", "partially_occupied", "fully_occupied", "unusable"}, got)
 
 	got = nil
 	for _, s := range NodeStates() {

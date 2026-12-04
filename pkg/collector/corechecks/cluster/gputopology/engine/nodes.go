@@ -46,14 +46,8 @@ var presenceLabels = []struct{ label, resource string }{
 	{"intel.feature.node.kubernetes.io/gpu", string(gpu.GpuInteli915)}, // Intel device plugins NFD rule
 }
 
-// isGPUResourceName reports whether name is any GPU extended resource,
-// modelled or not (MIG slices, shared GPUs).
-func isGPUResourceName(name string) bool {
-	return slices.Contains(wholeGPUResources, name) || gpu.IsNvidiaKubernetesResource(name)
-}
-
-// NodeState is the state of a node in the topology. Each node has exactly
-// one, see doc.go for the precedence.
+// NodeState is the state of a node in the topology, per attributed GPU
+// resource; see doc.go for the precedence.
 type NodeState int
 
 // Node states, in reporting order.
@@ -119,34 +113,37 @@ type classified struct {
 	node Node
 	// gpuTypes holds the GPU type per key of states.
 	gpuTypes map[string]string
-	// states holds the node's state per attributed resource. It only differs
+	// states holds the node's state per attributed resource. It differs
 	// between resources for no_gpu_allocatable (e.g. one vendor's plugin
-	// down). An unsupported node has a single entry.
+	// down), tainted (a taint keyed on one vendor's resource), and
+	// unsupported (NVIDIA MIG or sharing on a node with other vendors' GPUs).
 	states map[string]NodeState
-	// slicing and sharing are the modes of an unsupported node.
+	// slicing and sharing are the modes of the unsupported resource, if any.
 	slicing, sharing string
-	path             []string // label values for every level, nil if missing_labels or unsupported
+	path             []string // label values for every level, nil if missing_labels
 }
 
 // classify returns the node's states, or false for a node with no GPU at all.
 func classify(n Node, levels []string, implicit bool, tols []Toleration) (classified, bool) {
 	c := classified{node: n, states: map[string]NodeState{}, gpuTypes: map[string]string{}}
+	resources := attributedResources(n)
 	if r, slicing, sharing := unsupported(n); r != "" {
 		c.states[r] = NodeUnsupported
 		c.gpuTypes[r] = gpuType(n, r)
 		c.slicing, c.sharing = slicing, sharing
-		return c, true
+		// MIG and sharing are NVIDIA modes: other vendors' GPUs on the same
+		// node are still classified and counted.
+		resources = slices.DeleteFunc(resources, func(res string) bool { return vendorOf(res) == vendorNVIDIA })
 	}
-	resources := attributedResources(n)
 	if len(resources) == 0 {
-		return c, false
+		return c, len(c.states) > 0
 	}
 	path, labelled := nodePath(n, levels, implicit)
 	if labelled {
 		c.path = path
 	}
-	ok := tolerated(n.Taints, tols)
 	for _, r := range resources {
+		ok := tolerated(n.Taints, tols, r)
 		c.gpuTypes[r] = gpuType(n, r)
 		switch {
 		case !labelled:
@@ -389,16 +386,19 @@ func (t Toleration) tolerates(taint Taint) bool {
 	return false
 }
 
-// tolerated reports whether every NoSchedule/NoExecute taint is tolerated.
-// A taint keyed on a GPU resource name is always tolerated: the
-// ExtendedResourceToleration admission plugin adds that toleration to pods
-// requesting the resource (GKE taints GPU pools nvidia.com/gpu=present).
-func tolerated(taints []Taint, tols []Toleration) bool {
+// tolerated reports whether every NoSchedule/NoExecute taint is tolerated by
+// a pod requesting resource. A NoSchedule taint keyed on resource itself is
+// tolerated: the ExtendedResourceToleration admission plugin adds an Exists
+// NoSchedule toleration for each extended resource a pod requests (GKE taints
+// GPU pools nvidia.com/gpu=present:NoSchedule). It adds nothing for
+// NoExecute, nor for another vendor's resource: an amd.com/gpu pod doesn't
+// tolerate a nvidia.com/gpu taint.
+func tolerated(taints []Taint, tols []Toleration, resource string) bool {
 	for _, taint := range taints {
 		if taint.Effect != EffectNoSchedule && taint.Effect != EffectNoExecute {
 			continue
 		}
-		if isGPUResourceName(taint.Key) {
+		if taint.Key == resource && taint.Effect == EffectNoSchedule {
 			continue
 		}
 		if !slices.ContainsFunc(tols, func(t Toleration) bool { return t.tolerates(taint) }) {
