@@ -166,11 +166,12 @@ var TestProfiles = Map{
 			GetVersion: MkCommand("show ver"),
 		},
 	},
-	// ProfileCiscoIOS has no Verify command, so it is only used when a device
-	// explicitly selects it.
 	ProfileCiscoIOS: &NCMProfile{
 		Name: ProfileCiscoIOS,
 		Commands: CommandSet{
+			// A command no other test profile uses, so that only devices that
+			// explicitly select this profile can verify it.
+			Verify:     MkCommand("show ios", Expect(`Cisco IOS`)),
 			GetRunning: MkCommand("show running-config"),
 			GetStartup: MkCommand("show startup-config"),
 		},
