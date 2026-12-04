@@ -33,6 +33,13 @@ copy_file(
     visibility = ["//visibility:private"],
 )
 
+copy_file(
+    name = "signal_unix_test_src",
+    src = "_signal_unix_test.go",
+    out = "signal_unix_test.go",
+    visibility = ["//visibility:private"],
+)
+
 go_library(
     name = "test2json_lib",
     srcs = [
@@ -58,6 +65,9 @@ go_binary(
 
 go_test(
     name = "test2json_test",
-    srcs = [":main_test_src"],
+    srcs = [
+        ":main_test_src",
+        ":signal_unix_test_src",
+    ],
     embed = [":test2json_lib"],
 )
