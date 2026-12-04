@@ -662,8 +662,34 @@ class LinuxCpuAffinityTests(unittest.TestCase):
                 )
 
 
+def _has_complete_runfiles(real_exe: Path, runfiles_dir: Path) -> bool:
+    """Verify that a Bazel runfiles tree has _main, a non-empty MANIFEST, and every mapped entry."""
+    if not (runfiles_dir / "_main").is_dir():
+        return False
+    manifest_candidates = (runfiles_dir / "MANIFEST", Path(f"{real_exe}.runfiles_manifest"))
+    manifest = next((path for path in manifest_candidates if path.is_file()), None)
+    if manifest is None:
+        return False
+    try:
+        lines = manifest.read_text(encoding="utf-8", errors="replace").splitlines()
+    except OSError:
+        return False
+    entries = 0
+    for raw_line in lines:
+        if not raw_line.strip():
+            continue
+        if raw_line.startswith(" "):
+            rel = raw_line[1:].split(" ", 1)[0].replace(r"\s", " ").replace(r"\n", "\n").replace(r"\b", "\\")
+        else:
+            rel = raw_line.split(" ", 1)[0]
+        if not rel or not (runfiles_dir / rel).exists():
+            return False
+        entries += 1
+    return entries > 0
+
+
 def _discover_prebuilt_buildifier(repo_root: Path) -> tuple[Path, Path] | None:
-    """Locate a prebuilt //bazel/buildifier:test executable and its usable runfiles dir without invoking Bazel."""
+    """Locate a prebuilt //bazel/buildifier:test executable and its complete runfiles dir without invoking Bazel."""
     bin_dir = repo_root / "bazel-bin" / "bazel" / "buildifier"
     for name in ("test.bash", "test", "test.exe"):
         candidate = bin_dir / name
@@ -671,7 +697,7 @@ def _discover_prebuilt_buildifier(repo_root: Path) -> tuple[Path, Path] | None:
             continue
         real_exe = Path(os.path.realpath(candidate))
         runfiles_dir = Path(f"{real_exe}.runfiles")
-        if not real_exe.is_file() or not (runfiles_dir / "_main").is_dir():
+        if not real_exe.is_file() or not _has_complete_runfiles(real_exe, runfiles_dir):
             continue
         return real_exe, runfiles_dir
     return None
@@ -726,21 +752,41 @@ class RealBuildifierDiscoveryTests(unittest.TestCase):
                 _resolve_buildifier_for_integration(empty_repo)
             self.assertIn("BAZEL_LINT_TEST_BUILD_BUILDIFIER=1", str(ctx.exception))
 
+    def _assert_skips_offline(self, repo: Path) -> None:
+        self.assertIsNone(_discover_prebuilt_buildifier(repo))
+        env_without_opt_in = {k: v for k, v in os.environ.items() if k != "BAZEL_LINT_TEST_BUILD_BUILDIFIER"}
+        with (
+            mock.patch.dict(os.environ, env_without_opt_in, clear=True),
+            mock.patch.object(subprocess, "run", side_effect=AssertionError("must not invoke subprocess/bazel")),
+            self.assertRaises(unittest.SkipTest) as ctx,
+        ):
+            _resolve_buildifier_for_integration(repo)
+        self.assertIn("BAZEL_LINT_TEST_BUILD_BUILDIFIER=1", str(ctx.exception))
+
     def test_empty_runfiles_dir_skips_offline_without_invoking_bazel(self) -> None:
         with tempfile.TemporaryDirectory(prefix="bazel-lint-empty-runfiles-") as tmp:
             repo = Path(tmp)
             exe = _write_executable(repo / "bazel-bin" / "bazel" / "buildifier" / "test.bash", "#!/usr/bin/env bash\n")
             Path(f"{exe}.runfiles").mkdir()
-            self.assertIsNone(_discover_prebuilt_buildifier(repo))
+            self._assert_skips_offline(repo)
 
-            env_without_opt_in = {k: v for k, v in os.environ.items() if k != "BAZEL_LINT_TEST_BUILD_BUILDIFIER"}
-            with (
-                mock.patch.dict(os.environ, env_without_opt_in, clear=True),
-                mock.patch.object(subprocess, "run", side_effect=AssertionError("must not invoke subprocess/bazel")),
-                self.assertRaises(unittest.SkipTest) as ctx,
-            ):
-                _resolve_buildifier_for_integration(repo)
-            self.assertIn("BAZEL_LINT_TEST_BUILD_BUILDIFIER=1", str(ctx.exception))
+    def test_incomplete_runfiles_main_without_manifest_or_targets_skips_offline(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="bazel-lint-incomplete-runfiles-") as tmp:
+            repo = Path(tmp)
+            exe = _write_executable(repo / "bazel-bin" / "bazel" / "buildifier" / "test.bash", "#!/usr/bin/env bash\n")
+            runfiles_dir = Path(f"{exe}.runfiles")
+            (runfiles_dir / "_main").mkdir(parents=True)
+
+            # _main exists, but no MANIFEST is present.
+            self._assert_skips_offline(repo)
+
+            # MANIFEST exists, but a mapped runfiles entry is missing under runfiles_dir.
+            (runfiles_dir / "MANIFEST").write_text(
+                f"_main/bazel/buildifier/test.bash {exe}\n"
+                "rules_multitool++multitool+multitool/tools/buildifier/buildifier /nonexistent/buildifier\n",
+                encoding="utf-8",
+            )
+            self._assert_skips_offline(repo)
 
 
 class RealBuildifierIntegrationTests(unittest.TestCase):
