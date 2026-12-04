@@ -189,3 +189,23 @@ class TestCreateBranch(unittest.TestCase):
             with self.assertRaises(GithubException):
                 github.create_branch("changelog-update-7.86.0", "abc")
             mock_repo.get_git_ref.assert_not_called()
+
+
+class TestGetCiRepository(unittest.TestCase):
+    def test_in_github_actions_uses_the_running_repository(self):
+        with (
+            patch('os.environ', {'GITHUB_REPOSITORY': 'example/datadog-agent'}),
+            patch('tasks.libs.common.utils.running_in_github_actions', return_value=True),
+        ):
+            from tasks.libs.ciproviders.github_api import get_ci_repository
+
+            self.assertEqual(get_ci_repository(), 'example/datadog-agent')
+
+    def test_outside_github_actions_uses_the_default(self):
+        with (
+            patch('os.environ', {}),
+            patch('tasks.libs.common.utils.running_in_github_actions', return_value=False),
+        ):
+            from tasks.libs.ciproviders.github_api import get_ci_repository
+
+            self.assertEqual(get_ci_repository(), 'DataDog/datadog-agent')

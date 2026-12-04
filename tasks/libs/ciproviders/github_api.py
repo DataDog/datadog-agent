@@ -30,7 +30,23 @@ except ImportError:
     pass
 from invoke.exceptions import Exit
 
-__all__ = ["GithubAPI"]
+__all__ = ["GithubAPI", "get_ci_repository"]
+
+
+def get_ci_repository(default=GITHUB_REPO_NAME):
+    """Returns the repository the CI job is running on.
+
+    In GitHub Actions GITHUB_REPOSITORY is always set, so API lookups keyed by PR
+    numbers target the PR under review even on a private copy of this repository,
+    instead of the public repository that shares the PR numbering.
+    """
+    from tasks.libs.common.utils import running_in_github_actions
+
+    repository = os.environ.get("GITHUB_REPOSITORY")
+    if running_in_github_actions() and repository:
+        return repository
+    return default
+
 
 RELEASE_BRANCH_PATTERN = re.compile(r"^\d+\.\d+\.x$")
 
@@ -42,7 +58,8 @@ class GithubAPI:
 
     BASE_URL = "https://api.github.com"
 
-    def __init__(self, repository="DataDog/datadog-agent", public_repo=False):
+    def __init__(self, repository=None, public_repo=False):
+        repository = repository or get_ci_repository()
         self._auth = self._chose_auth(public_repo)
         self._github = Github(auth=self._auth, per_page=100)
         org = repository.split("/")
