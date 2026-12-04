@@ -1269,6 +1269,56 @@ func TestBoundsCountChangesUntilApplied(t *testing.T) {
 	assert.ErrorIs(t, h.ReportIssue(&healthplatformpayload.Issue{Id: "full:overflow", IssueName: "full"}), storedef.ErrQueueFull)
 }
 
+// TestFullBoundsReopenOnceApplied verifies that every bound admits changes again once the worker applied what filled
+// it: a change that isn't released when applied would leave the store refusing that kind of change for good.
+func TestFullBoundsReopenOnceApplied(t *testing.T) {
+	for name, fill := range map[string]struct {
+		fill  func(t *testing.T, h *healthPlatformImpl)
+		fresh func(h *healthPlatformImpl) error
+	}{
+		"new issues of one name": {
+			fill: func(t *testing.T, h *healthPlatformImpl) { fillNewIssues(t, h, "full") },
+			fresh: func(h *healthPlatformImpl) error {
+				return h.ReportIssue(&healthplatformpayload.Issue{Id: "full:fresh", IssueName: "full"})
+			},
+		},
+		"new issues in total": {
+			fill: func(t *testing.T, h *healthPlatformImpl) {
+				// The parked report counts until applied, so one fewer fills the total.
+				for i := range maxPendingNewIssues - 1 {
+					name := fmt.Sprintf("name-%d", i/maxPendingNewIssuesPerName)
+					require.NoError(t, h.ReportIssue(&healthplatformpayload.Issue{Id: fmt.Sprintf("%s:%d", name, i), IssueName: name}))
+				}
+			},
+			fresh: func(h *healthPlatformImpl) error {
+				return h.ReportIssue(&healthplatformpayload.Issue{Id: "fresh:1", IssueName: "fresh"})
+			},
+		},
+		"resolutions that may change nothing": {
+			fill: func(t *testing.T, h *healthPlatformImpl) {
+				for i := range maxPendingUnknownResolutions {
+					require.NoError(t, h.ResolveIssue(fmt.Sprintf("unknown:%d", i)))
+				}
+			},
+			fresh: func(h *healthPlatformImpl) error { return h.ResolveIssue("unknown:fresh") },
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			gate := GateWorker(t)
+			h := newTestStore(t)
+			gate.Hold()
+			require.NoError(t, h.ReportIssue(&healthplatformpayload.Issue{Id: "parked:1", IssueName: "parked"}))
+			gate.WaitParked(t)
+			fill.fill(t, h)
+			require.ErrorIs(t, fill.fresh(h), storedef.ErrQueueFull, "the bound must be full")
+
+			gate.Release()
+			flush(t, h)
+			assert.NoError(t, fill.fresh(h), "the bound must admit changes again once the worker applied them")
+		})
+	}
+}
+
 // TestChangesApplyInCallOrder verifies that alternating changes to one issue are all kept, so each applies as if
 // applied right away.
 func TestChangesApplyInCallOrder(t *testing.T) {
