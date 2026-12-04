@@ -6,7 +6,7 @@
 package aggregator
 
 import (
-	e2ezstd "github.com/DataDog/datadog-agent/pkg/zstd"
+	"github.com/DataDog/datadog-agent/pkg/zstd"
 
 	_ "embed"
 	"testing"
@@ -22,7 +22,7 @@ import (
 var genResourcesFixture []byte
 
 func TestGenResourcesAggregator(t *testing.T) {
-	compressed, err := e2ezstd.CompressLevel(nil, genResourcesFixture, e2ezstd.LevelFromInt(3))
+	compressed, err := zstd.CompressLevel(nil, genResourcesFixture, zstd.LevelFromInt(3))
 	require.NoError(t, err)
 
 	collectedTime := time.Unix(3, 0).UTC()
