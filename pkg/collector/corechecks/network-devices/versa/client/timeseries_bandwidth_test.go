@@ -806,6 +806,7 @@ func TestDroppedAllWarningOnlyForIncompleteBuckets(t *testing.T) {
 	}{
 		{"only the still filling bucket", timeseriesBodyAt(t, "site-001,circuit-a,eth-1", interfaceMetricNames, []int64{1704067200000}, false), false},
 		{"an incomplete older bucket", timeseriesBodyAt(t, "site-001,circuit-a,eth-1", interfaceMetricNames, []int64{1704067200000, 1704068100000}, true), true},
+		{"only the still filling bucket, missing a metric", timeseriesBodyAt(t, "site-001,circuit-a,eth-1", interfaceMetricNames, []int64{1704067200000}, true), true},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			logs := captureLogs(t)

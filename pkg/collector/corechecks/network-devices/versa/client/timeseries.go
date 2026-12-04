@@ -115,6 +115,9 @@ func rebuildDrillKeys(rows []timeseriesRow, layout *timeseriesLayout) {
 type flattenCounts struct {
 	heldBack   int
 	incomplete int
+	// heldBackPartial counts the held back buckets that were missing a requested
+	// metric. With nothing else to publish, it can hide a series that is never returned.
+	heldBackPartial int
 }
 
 func (c flattenCounts) total() int { return c.heldBack + c.incomplete }
@@ -220,6 +223,9 @@ func flattenTimeseries(series []AnalyticsTimeseries, metrics []string, groupBy i
 				// The newest bucket is still accumulating; it is published once a newer
 				// bucket appears in a later response.
 				counts.heldBack++
+				if byTime[timestamp].filled != len(metrics) {
+					counts.heldBackPartial++
+				}
 				continue
 			}
 			b := byTime[timestamp]

@@ -489,10 +489,10 @@ func getTimeseriesAnalytics[T any](
 
 	rows, counts := flattenTimeseries(resp.Data, metrics, layout.drillKeyFields)
 	switch {
-	case len(rows) == 0 && counts.incomplete > 0:
-		// Every complete bucket is missing. Most likely a requested metric is not
-		// returned as a series on this tenant, and the endpoint reports nothing at all.
-		// A response whose only buckets are the still filling one is not this case.
+	case len(rows) == 0 && (counts.incomplete > 0 || counts.heldBackPartial > 0):
+		// Nothing complete came out. Most likely a requested metric is not returned as
+		// a series on this tenant, and the endpoint reports nothing at all. A response
+		// whose only bucket is a complete still filling one is not this case.
 		log.Warnf("Dropped all %d timeseries buckets for query %q, no metrics will be reported for it", counts.total(), query)
 	case counts.total() > 0:
 		log.Debugf("Held back %d still filling and dropped %d incomplete timeseries buckets for query %q", counts.heldBack, counts.incomplete, query)
