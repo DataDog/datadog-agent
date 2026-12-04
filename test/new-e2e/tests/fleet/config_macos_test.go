@@ -1887,9 +1887,9 @@ func (s *configMacOSSuite) TestUpgradeMidExperimentClearsDeadlineMacOS() {
 //   - no-supervisor: the unit supervisor is killed mid-experiment. Killing it must not end the
 //     experiment, and the stop, which starts the supervisor again when none runs, still ends it;
 //   - command-dies: the experiment daemon, and the stop command it runs, die once the stop has asked
-//     the supervisor for the stable jobs. The supervisor puts every job back, starts the stable
-//     daemon in place of the dead experiment one, and the experiment is left deployed -- the
-//     installer never got to discard it -- for Fleet's next stop.
+//     the supervisor for the stable jobs. The supervisor puts every job back, starts the stable daemon
+//     in place of the dead experiment one, and the experiment is left deployed -- the installer
+//     never got to discard it -- for Fleet's next stop.
 func (s *configMacOSSuite) TestStopEdgeCasesMacOS() {
 	s.runIsolated("no-supervisor", func() {
 		s.requireResting()
@@ -1922,18 +1922,21 @@ func (s *configMacOSSuite) TestStopEdgeCasesMacOS() {
 			return pkg.ExperimentConfigVersion == deploymentID && pkg.RunningConfigVersion == deploymentID
 		}, 60*time.Second), "the experiment daemon should report the experiment as running")
 
-		// Kill the experiment daemon and its stop command as soon as the stop's hook removes the
-		// deadline, which is how it asks the unit supervisor for the stable jobs, from a background
-		// shell on the host, so the kill lands inside the stop, while the supervisor restores the
-		// Agent jobs. The shell gives up without killing anything after 120 s: a kill that fires
-		// later would hit whatever runs then.
-		_, err := s.Env().RemoteHost.Execute(`sudo sh -c 'nohup sh -c "` +
-			`end=\$((\$(date +%s) + 120)); hit=0; ` +
-			`while [ \$(date +%s) -lt \$end ]; do [ ! -e ` + experimentDeadlinePath + ` ] && hit=1 && break; sleep 0.01; done; ` +
-			`[ \$hit = 1 ] && pkill -9 -f \"installer remove-config-experiment\"; [ \$hit = 1 ] && launchctl kill SIGKILL system/` + installerDaemonExperimentLabel +
-			`" >/dev/null 2>&1 &'`)
-		require.NoError(s.T(), err)
+		// The experiment daemon runs the stop as a child command (installer remove-config-experiment),
+		// which runs the preStopConfigExperiment hook and then discards etc-exp: both are killed.
+		expDaemonPID := s.jobPID(installerDaemonExperimentLabel)
+		require.NotEmpty(s.T(), expDaemonPID, "the experiment installer daemon should be running before the stop")
+		s.startCommandDiesWatcher(expDaemonPID)
+		defer s.stopCommandDiesWatcher()
 		s.pushStopUntilRequested()
+		// The watcher's log says whether the kill landed while etc-exp was still the experiment's.
+		require.EventuallyWithT(s.T(), func(c *assert.CollectT) {
+			assert.Contains(c, s.commandDiesWatcherLog(), "killed "+expDaemonPID, "the watcher should have killed the experiment daemon")
+		}, 10*time.Second, time.Second)
+		watcherLog := s.commandDiesWatcherLog()
+		s.T().Logf("command-dies watcher:\n%s", watcherLog)
+		require.Regexp(s.T(), `killed `+expDaemonPID+` command=\[[0-9][0-9 ]*\] etc-exp=Directory`, watcherLog,
+			"the watcher should kill the stop command and the daemon before the stop discarded etc-exp")
 
 		require.EventuallyWithT(s.T(), func(c *assert.CollectT) {
 			for label, loaded := range s.launchdLabelsLoaded(experimentLabels()...) {
@@ -1977,6 +1980,74 @@ func (s *configMacOSSuite) pushStopUntilRequested() {
 			perTry, attempt, attempts)
 	}
 	require.FailNow(s.T(), "stop_experiment_config: the daemon never ran the stop")
+}
+
+const (
+	commandDiesWatcherScript = "/var/tmp/e2e-command-dies.sh"
+	commandDiesWatcherLog    = "/var/tmp/e2e-command-dies.log"
+	// commandDiesWatcherMatch matches the watcher's command line but not the one of the shell that
+	// runs pgrep or pkill with it.
+	commandDiesWatcherMatch = "'[/]var/tmp/e2e-command-dies.sh'"
+)
+
+// commandDiesWatcher kills the experiment daemon ($2) and the stop command it runs as soon as the
+// deadline ($1) is gone, which is how the stop's hook asks the unit supervisor for the stable jobs,
+// so the kill lands inside the stop, while the supervisor restores the Agent jobs. The command,
+// `installer remove-config-experiment`, a child of the daemon, is what discards etc-exp once the
+// hook returns, so it goes first; left alive, it finishes the stop on its own. The hook's own child
+// process is left to finish. It logs the state etc-exp ($3) is in right after the kill: still a
+// directory means the stop never got to discard it. It gives up without killing anything after
+// 120 s, since a kill that fires later would hit whatever runs then.
+const commandDiesWatcher = `#!/bin/sh
+echo "start $(date +%s) pid=$2 command=$(ps -p "$2" -o command= 2>/dev/null)"
+n=0
+while [ "$n" -lt 12000 ]; do
+	if [ ! -e "$1" ]; then
+		cmd=$(pgrep -P "$2" -f remove-config-experiment | tr '\n' ' ')
+		[ -n "$cmd" ] && kill -9 $cmd
+		if kill -9 "$2"; then
+			echo "killed $2 command=[${cmd% }] etc-exp=$(/usr/bin/stat -f %HT "$3") at $(date +%s)"
+		else
+			echo "kill of $2 failed, command=[${cmd% }] at $(date +%s)"
+		fi
+		exit 0
+	fi
+	n=$((n + 1))
+	sleep 0.01
+done
+echo "timeout at $(date +%s)"
+`
+
+// startCommandDiesWatcher starts commandDiesWatcher on the host for pid, and returns once it runs.
+//
+// It runs as root in a session of its own (setsid), with no standard stream tied to the ssh command
+// that starts it, so it does not depend on that command outliving its return.
+func (s *configMacOSSuite) startCommandDiesWatcher(pid string) {
+	_, err := s.Env().RemoteHost.Execute(fmt.Sprintf(`echo %s | base64 -D | sudo tee %s >/dev/null && sudo chmod 755 %[2]s`,
+		base64.StdEncoding.EncodeToString([]byte(commandDiesWatcher)), commandDiesWatcherScript))
+	require.NoError(s.T(), err, "could not write the command-dies watcher")
+	_, err = s.Env().RemoteHost.Execute(fmt.Sprintf(
+		`sudo sh -c 'rm -f %[1]s; /usr/bin/perl -MPOSIX -e "POSIX::setsid(); exec @ARGV" %[2]s %[3]s %[4]s /opt/datadog-agent/etc-exp </dev/null >%[1]s 2>&1 &'`,
+		commandDiesWatcherLog, commandDiesWatcherScript, experimentDeadlinePath, pid))
+	require.NoError(s.T(), err, "could not start the command-dies watcher")
+	require.Eventually(s.T(), func() bool {
+		_, err := s.Env().RemoteHost.Execute("pgrep -f " + commandDiesWatcherMatch)
+		return err == nil && strings.HasPrefix(s.commandDiesWatcherLog(), "start ")
+	}, 10*time.Second, 500*time.Millisecond, "the command-dies watcher should be running")
+}
+
+// commandDiesWatcherLog returns what commandDiesWatcher logged so far.
+func (s *configMacOSSuite) commandDiesWatcherLog() string {
+	out, err := s.Env().RemoteHost.Execute("sudo cat " + commandDiesWatcherLog + " 2>/dev/null || true")
+	require.NoError(s.T(), err)
+	return strings.TrimSpace(out)
+}
+
+// stopCommandDiesWatcher stops commandDiesWatcher if it still runs, and removes its files.
+func (s *configMacOSSuite) stopCommandDiesWatcher() {
+	_, err := s.Env().RemoteHost.Execute(fmt.Sprintf("sudo pkill -f %s; sudo rm -f %s %s; true",
+		commandDiesWatcherMatch, commandDiesWatcherScript, commandDiesWatcherLog))
+	assert.NoError(s.T(), err, "could not clean up the command-dies watcher")
 }
 
 // --- Set 7: supervisor revert serialized with installer commands ---------------------------------
