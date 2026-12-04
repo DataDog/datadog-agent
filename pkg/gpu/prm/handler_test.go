@@ -11,6 +11,7 @@ import (
 	"bytes"
 	"encoding/binary"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -19,6 +20,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/DataDog/datadog-agent/pkg/collector/corechecks/gpu/model"
+	"github.com/DataDog/datadog-agent/pkg/gpu/safenvml"
 )
 
 const testGPUUUID = "GPU-00000000-1234-1234-1234-123456789012"
@@ -104,23 +106,26 @@ func TestPRMMetricsEndpoint(t *testing.T) {
 		require.Equal(t, map[string]uint64{CounterKey(CounterIDTimeSinceLastRecovery): 3102}, response[0].Counters)
 	})
 
-	t.Run("typed counters call failure", func(t *testing.T) {
-		for _, ret := range []nvml.Return{nvml.ERROR_NOT_SUPPORTED, nvml.ERROR_NO_PERMISSION} {
+	for _, ret := range []nvml.Return{nvml.ERROR_NOT_SUPPORTED, nvml.ERROR_FUNCTION_NOT_FOUND, nvml.ERROR_NO_PERMISSION, nvml.ERROR_UNKNOWN} {
+		t.Run(fmt.Sprintf("typed counters call returns %d", ret), func(t *testing.T) {
 			handler, uuid := setupHandler(nvml.DEVICE_ARCH_BLACKWELL, func(device *testDevice) {
 				device.readCounters = func([]nvml.PRMCounterId, int) ([]nvml.PRMCounter_v1, error) {
-					return nil, ret
+					return nil, safenvml.NewNvmlAPIErrorOrNil("ReadPRMCounters_v1", ret)
 				}
 			})
-
 			response := performRequest(t, handler, []model.PRMRequest{
 				{DeviceUUID: uuid, Port: 1, CounterIDs: RecoveryCounterIDs},
 			})
 
 			require.Len(t, response, 1)
-			require.NotEmpty(t, response[0].Error)
+			if ret == nvml.ERROR_UNKNOWN {
+				require.NotEmpty(t, response[0].Error)
+			} else {
+				require.Empty(t, response[0].Error)
+			}
 			require.Empty(t, response[0].Counters)
-		}
-	})
+		})
+	}
 
 	t.Run("typed counters pre blackwell", func(t *testing.T) {
 		handler, uuid := setupHandler(nvml.DEVICE_ARCH_HOPPER, nil)

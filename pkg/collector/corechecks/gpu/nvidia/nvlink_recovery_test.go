@@ -9,10 +9,13 @@ package nvidia
 
 import (
 	"errors"
+	"slices"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/DataDog/datadog-agent/pkg/collector/corechecks/gpu/model"
 	gpuspec "github.com/DataDog/datadog-agent/pkg/collector/corechecks/gpu/spec"
 	"github.com/DataDog/datadog-agent/pkg/gpu/prm"
 	"github.com/DataDog/datadog-agent/pkg/gpu/testutil"
@@ -25,36 +28,38 @@ func recoveryCounters(since, between uint64) map[string]uint64 {
 	}
 }
 
-func newRecoveryCollectorForTest(t *testing.T, cache prmMetricsSource, opts ...testutil.NvmlMockOption) Collector {
+func newPLRCollectorForRecoveryTest(t *testing.T, cache prmMetricsSource) Collector {
 	t.Helper()
-	device := setupMockDevice(t, append([]testutil.NvmlMockOption{testutil.WithArchitecture("blackwell"), testutil.WithNVLinkLinkCount(2)}, opts...)...)
-	collector, err := newNVLinkRecoveryCollector(device, &CollectorDependencies{PRMCache: NewPRMCache(nil)})
+	device := setupMockDevice(t, testutil.WithArchitecture("blackwell"), testutil.WithNVLinkLinkCount(2))
+	collector, err := newNVLinkCollectorWithCacheForTest(device, cache)
 	require.NoError(t, err)
-	collector.(*nvlinkRecoveryCollector).prmCache = cache
 	return collector
 }
 
 func TestNVLinkRecoveryCollector(t *testing.T) {
 	cache := &fakePRMCache{
-		responses: map[int]map[string]uint64{
+		typedResponses: map[int]map[string]uint64{
 			1: recoveryCounters(30, 2500),
 			2: recoveryCounters(60, 500),
 		},
 		errors: map[int]error{},
 	}
-	collector := newRecoveryCollectorForTest(t, cache)
+	cache.responses = map[int]map[string]uint64{1: makeCounters(100), 2: makeCounters(200)}
+	collector := newPLRCollectorForRecoveryTest(t, cache)
 
 	samples, err := collector.Collect()
 	require.NoError(t, err)
 	got := map[string]float64{}
 	for _, m := range requireMetrics(t, samples) {
 		for _, tag := range m.Tags() {
-			got[m.Name+"|"+tag] = m.Value
+			if strings.HasPrefix(m.Name, "nvlink.recovery.") {
+				got[m.Name+"|"+tag] = m.Value
+			}
 		}
 	}
 	require.Equal(t, map[string]float64{
 		"nvlink.recovery.time_since_last|nvlink_port:1":       30,
-		"nvlink.recovery.time_between_last_two|nvlink_port:1": 2.5, // raw 2500 ms assumed
+		"nvlink.recovery.time_between_last_two|nvlink_port:1": 2.5,
 		"nvlink.recovery.time_since_last|nvlink_port:2":       60,
 		"nvlink.recovery.time_between_last_two|nvlink_port:2": 0.5,
 	}, got)
@@ -62,61 +67,58 @@ func TestNVLinkRecoveryCollector(t *testing.T) {
 
 func TestNVLinkRecoveryCollectorSkipsSentinelAndMissing(t *testing.T) {
 	cache := &fakePRMCache{
-		responses: map[int]map[string]uint64{
-			1: recoveryCounters(prm.RecoveryCounterSaturated, 0),       // 0: link never recovered, kept as 0
-			2: {prm.CounterKey(prm.CounterIDTimeSinceLastRecovery): 7}, // second counter unsupported
+		typedResponses: map[int]map[string]uint64{
+			1: recoveryCounters(65535, recoveryGapSaturated),
+			2: {prm.CounterKey(prm.CounterIDTimeSinceLastRecovery): 0}, // second counter unsupported
 		},
 		errors: map[int]error{},
 	}
-	collector := newRecoveryCollectorForTest(t, cache)
+	cache.responses = map[int]map[string]uint64{1: makeCounters(100), 2: makeCounters(200)}
+	collector := newPLRCollectorForRecoveryTest(t, cache)
 
 	samples, err := collector.Collect()
 	require.NoError(t, err)
-	metrics := requireMetrics(t, samples)
+	metrics := slices.DeleteFunc(requireMetrics(t, samples), func(m *Metric) bool {
+		return !strings.HasPrefix(m.Name, "nvlink.recovery.")
+	})
 	require.Len(t, metrics, 2)
-	require.Equal(t, "nvlink.recovery.time_between_last_two", metrics[0].Name)
-	require.Equal(t, 0.0, metrics[0].Value)
+	require.Equal(t, "nvlink.recovery.time_since_last", metrics[0].Name)
+	require.Equal(t, 65535.0, metrics[0].Value)
 	require.Equal(t, "nvlink.recovery.time_since_last", metrics[1].Name)
-	require.Equal(t, 7.0, metrics[1].Value)
+	require.Equal(t, 0.0, metrics[1].Value)
 }
 
-func TestNVLinkRecoveryCollectorCacheError(t *testing.T) {
+func TestNVLinkPLRCollectorIndependentQueries(t *testing.T) {
 	cache := &fakePRMCache{
-		responses: map[int]map[string]uint64{1: recoveryCounters(1, 1000)},
-		errors:    map[int]error{2: errors.New("not supported")},
+		responses:      map[int]map[string]uint64{1: makeCounters(100)},
+		typedResponses: map[int]map[string]uint64{2: recoveryCounters(1000, 2000)},
+		typedErrors:    map[int]error{1: errors.New("typed counters unavailable")},
 	}
-	collector := newRecoveryCollectorForTest(t, cache)
+	collector := newPLRCollectorForRecoveryTest(t, cache)
 
 	samples, err := collector.Collect()
 	require.Error(t, err)
-	require.Len(t, samples, 2)
+	require.Len(t, samples, len(prm.PLRCounterFields)+2)
+	for _, m := range requireMetrics(t, samples) {
+		if strings.HasPrefix(m.Name, "nvlink.recovery.") {
+			require.Contains(t, m.Tags(), "nvlink_port:2")
+		} else {
+			require.Contains(t, m.Tags(), "nvlink_port:1")
+		}
+	}
 }
 
-func TestNVLinkRecoveryCollectorRegistersTypedRequests(t *testing.T) {
+func TestNVLinkPLRCollectorRegistersBothRequests(t *testing.T) {
 	device := setupMockDevice(t, testutil.WithArchitecture("blackwell"), testutil.WithNVLinkLinkCount(2))
 	cache := NewPRMCache(nil)
-	_, err := newNVLinkRecoveryCollector(device, &CollectorDependencies{PRMCache: cache})
-	require.NoError(t, err)
-	require.Len(t, cache.requests, 2)
-	for _, r := range cache.requests {
-		require.Equal(t, prm.RecoveryCounterIDs, r.CounterIDs)
-	}
-
-	// A PLR registration on the same port is a distinct request and keeps its own response.
-	_, err = newNVLinkPLRCollector(device, &CollectorDependencies{PRMCache: cache})
+	_, err := newNVLinkPLRCollector(device, &CollectorDependencies{PRMCache: cache})
 	require.NoError(t, err)
 	require.Len(t, cache.requests, 4)
-}
-
-func TestNVLinkRecoveryCollectorRequiresCacheAndBlackwell(t *testing.T) {
-	device := setupMockDevice(t, testutil.WithArchitecture("blackwell"), testutil.WithNVLinkLinkCount(2))
-	_, err := newNVLinkRecoveryCollector(device, &CollectorDependencies{})
-	require.ErrorContains(t, err, "PRM cache is required")
-
-	hopper := setupMockDevice(t, testutil.WithArchitecture("hopper"), testutil.WithNVLinkLinkCount(2))
-	_, err = newNVLinkRecoveryCollector(hopper, &CollectorDependencies{PRMCache: NewPRMCache(nil)})
-	require.ErrorIs(t, err, errUnsupportedDevice)
-	require.ErrorContains(t, err, "Blackwell or newer")
+	for _, port := range []int{1, 2} {
+		uuid := device.GetDeviceInfo().UUID
+		require.Contains(t, cache.requests, model.PRMRequest{DeviceUUID: uuid, Port: port, Group: prm.PPCNTGroupPLR})
+		require.Contains(t, cache.requests, model.PRMRequest{DeviceUUID: uuid, Port: port, CounterIDs: prm.RecoveryCounterIDs})
+	}
 }
 
 func TestNVLinkRecoveryMetricSpecEntries(t *testing.T) {
