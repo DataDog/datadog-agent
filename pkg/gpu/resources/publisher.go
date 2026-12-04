@@ -6,6 +6,7 @@
 package resources
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/json"
@@ -120,7 +121,7 @@ func (p *Publisher) RegisterProvider(priority int, provider ResourceProvider) {
 		provider: provider,
 	})
 	slices.SortStableFunc(p.providers, func(a, b registeredProvider) int {
-		return b.priority - a.priority
+		return cmp.Compare(b.priority, a.priority)
 	})
 }
 
@@ -162,13 +163,14 @@ type published struct {
 
 // BaseProvider implements ResourceProvider for a single REDAPL resource type,
 // managing once-per-timestamp collection, dedup, pruning, round-robin cursor,
-// jittered refresh, and protobuf encoding.
+// fixed-interval refresh, and protobuf encoding.
 type BaseProvider[T Resource] struct {
 	resourceType string
 	options      Options
 	collect      Collector[T]
 	last         map[string]published
 	items        map[string]T
+	keys         []string
 	complete     bool
 	cursor       string
 	prepared     bool
@@ -210,7 +212,13 @@ func (b *BaseProvider[T]) Submit(items []T, complete bool) error {
 			delete(b.last, key)
 		}
 	}
+	keys := make([]string, 0, len(byKey))
+	for key := range byKey {
+		keys = append(keys, key)
+	}
+	slices.Sort(keys)
 	b.items = byKey
+	b.keys = keys
 	b.complete = true
 	return nil
 }
@@ -230,26 +238,21 @@ func (b *BaseProvider[T]) Publish(now time.Time, hostname string, sender Submitt
 }
 
 func (b *BaseProvider[T]) publishNext(now time.Time, sender Submitter) (bool, error) {
-	if !b.complete || len(b.items) == 0 {
+	if !b.complete || len(b.keys) == 0 {
 		return false, nil
 	}
-	keys := make([]string, 0, len(b.items))
-	for key := range b.items {
-		keys = append(keys, key)
-	}
-	slices.Sort(keys)
 
 	start := 0
-	for start < len(keys) && keys[start] <= b.cursor {
+	for start < len(b.keys) && b.keys[start] <= b.cursor {
 		start++
 	}
-	if start == len(keys) {
+	if start == len(b.keys) {
 		start = 0
 	}
 
 	var failures []error
-	for offset := 0; offset < len(keys); offset++ {
-		key := keys[(start+offset)%len(keys)]
+	for offset := 0; offset < len(b.keys); offset++ {
+		key := b.keys[(start+offset)%len(b.keys)]
 		b.cursor = key
 		sent, err := b.publishItem(now, key, b.items[key], sender)
 		if err != nil {
