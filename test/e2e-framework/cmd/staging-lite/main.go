@@ -612,8 +612,9 @@ func deploy(env *sandboxEnv, d deployFlags) (map[string]float64, error) {
 			"logs":        map[string]any{"enabled": true, "containerCollectAll": true},
 		},
 	}
+	// MergeValues, rather than deepMerge, adds a caller's env list to these, e.g. the DogStatsD stream socket.
 	if d.extraValues != nil {
-		values = deepMerge(values, d.extraValues)
+		helminstaller.MergeValues(values, d.extraValues)
 	}
 	if orchestratorSecret != "" {
 		envFrom := []any{map[string]any{"secretRef": map[string]any{"name": orchestratorSecret}}}
@@ -623,7 +624,7 @@ func deploy(env *sandboxEnv, d deployFlags) (map[string]float64, error) {
 		})
 	}
 	if extra != nil {
-		values = deepMerge(values, extra)
+		helminstaller.MergeValues(values, extra)
 	}
 
 	start = time.Now()
@@ -665,8 +666,9 @@ func deployWithOperator(env *sandboxEnv, d deployFlags, timings map[string]float
 		"override": map[string]any{"nodeAgent": nodeAgent, "clusterAgent": clusterAgent},
 	}
 	dda := map[string]any{"spec": spec}
+	// An env list of the overlay adds to these (the DogStatsD stream socket), as with Helm values.
 	if extra != nil {
-		dda = deepMerge(dda, extra)
+		helminstaller.MergeValues(dda, extra)
 	}
 
 	start = time.Now()
