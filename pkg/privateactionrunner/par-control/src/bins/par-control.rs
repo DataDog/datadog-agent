@@ -44,8 +44,10 @@ async fn run() -> Result<()> {
 
     if let Err(error) = dd_agent_log::init(dd_agent_log::LogConfig {
         logger_name: "PAR-CONTROL",
-        level: log::Level::Trace,
+        level: log::LevelFilter::Trace,
         log_file: None,
+        log_file_max_size: dd_agent_log::DEFAULT_LOG_FILE_MAX_SIZE,
+        log_file_max_rolls: dd_agent_log::DEFAULT_LOG_FILE_MAX_ROLLS,
     }) {
         eprintln!("par-control: could not initialize the logger: {error}");
     }

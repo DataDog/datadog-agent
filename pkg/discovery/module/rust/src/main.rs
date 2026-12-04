@@ -426,8 +426,11 @@ async fn main() -> Result<()> {
     let args = Args::parse(env::args())?;
     dd_agent_log::init(dd_agent_log::LogConfig {
         logger_name: "SYS-PROBE-LITE",
-        level: args.log_level,
+        level: args.log_level.to_level_filter(),
         log_file: args.log_file.clone(),
+        // Never rolls, so `--log-file` stays append-only as before.
+        log_file_max_size: u64::MAX,
+        log_file_max_rolls: 0,
     })?;
     info!("Starting system-probe-lite");
     for arg in &args.unknown_args {

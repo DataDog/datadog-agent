@@ -162,12 +162,7 @@ fn default_log_file() -> PathBuf {
 /// Core service logic: creates the tokio runtime, runs ProcessManager, then
 /// waits for the exit gate before reporting stopped.
 fn run_service_inner() -> Result<i32> {
-    dd_agent_log::init(dd_agent_log::LogConfig {
-        logger_name: "PROCMGR",
-        level: log::Level::Info,
-        log_file: Some(default_log_file()),
-    })
-    .context("failed to initialize logging")?;
+    crate::logging::init(Some(default_log_file()))?;
 
     info!("dd-procmgrd starting (SCM mode)");
 
@@ -239,12 +234,7 @@ pub fn run_as_service() -> Result<i32> {
 /// Fallback console mode: runs the process manager directly without SCM,
 /// useful for interactive debugging.
 fn run_console_fallback() -> Result<i32> {
-    dd_agent_log::init(dd_agent_log::LogConfig {
-        logger_name: "PROCMGR",
-        level: log::Level::Info,
-        log_file: None,
-    })
-    .context("failed to initialize logging")?;
+    crate::logging::init(None)?;
 
     info!("dd-procmgrd starting (console mode)");
 

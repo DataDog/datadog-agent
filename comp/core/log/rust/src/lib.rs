@@ -3,23 +3,71 @@
 // This product includes software developed at Datadog (https://www.datadoghq.com/).
 // Copyright 2026-present Datadog, Inc.
 
-use log::{Log, Metadata, Record};
-use std::fs::{File, OpenOptions};
+mod rolling;
+
+use log::{LevelFilter, Log, Metadata, Record};
+use rolling::RollingFile;
 use std::io::Write;
 use std::path::PathBuf;
 use std::sync::Mutex;
 use time::OffsetDateTime;
 
+/// Schema default of `log_file_max_size` (`10Mb`).
+pub const DEFAULT_LOG_FILE_MAX_SIZE: u64 = 10 << 20;
+/// Schema default of `log_file_max_rolls`.
+pub const DEFAULT_LOG_FILE_MAX_ROLLS: usize = 1;
+
 pub struct LogConfig {
     pub logger_name: &'static str,
-    pub level: log::Level,
+    pub level: LevelFilter,
     pub log_file: Option<PathBuf>,
+    /// Size at which `log_file` is rolled, like `log_file_max_size`.
+    pub log_file_max_size: u64,
+    /// Rolled files to keep, like `log_file_max_rolls`. 0 keeps all of them.
+    pub log_file_max_rolls: usize,
 }
 
 struct DdAgentLogger {
     logger_name: &'static str,
-    level: log::Level,
-    file: Mutex<Option<File>>,
+    level: LevelFilter,
+    file: Mutex<Option<RollingFile>>,
+}
+
+/// Parses an Agent `log_level` value, mirroring Go `types.ValidateLogLevel`.
+///
+/// Matching is case-insensitive and accepts the `warning` and `disabled` aliases.
+/// `critical` maps to [`LevelFilter::Error`], since `log` has no level above error.
+pub fn parse_log_level(level: &str) -> Option<LevelFilter> {
+    match level.to_lowercase().as_str() {
+        "trace" => Some(LevelFilter::Trace),
+        "debug" => Some(LevelFilter::Debug),
+        "info" => Some(LevelFilter::Info),
+        "warn" | "warning" => Some(LevelFilter::Warn),
+        "error" | "critical" => Some(LevelFilter::Error),
+        "off" | "disabled" => Some(LevelFilter::Off),
+        _ => None,
+    }
+}
+
+/// Parses an Agent size setting such as `log_file_max_size`, mirroring Go
+/// `parseSizeInBytes` in `pkg/config/nodetreemodel/helpers.go`.
+///
+/// Accepts a byte count or a number followed by a case-insensitive `KB`, `MB` or `GB`
+/// (powers of 1024). A value that does not parse yields 0, as it does in Go. Unlike Go's
+/// `cast.ToInt`, only base-10 numbers are accepted.
+pub fn parse_size_in_bytes(size: &str) -> u64 {
+    let size = size.trim();
+    let (number, multiplier) = match size.as_bytes() {
+        [.., unit, b'b' | b'B'] if size.len() > 2 => match unit.to_ascii_lowercase() {
+            b'k' => (&size[..size.len() - 2], 1 << 10),
+            b'm' => (&size[..size.len() - 2], 1 << 20),
+            b'g' => (&size[..size.len() - 2], 1 << 30),
+            _ => (&size[..size.len() - 1], 1),
+        },
+        _ => (size, 1),
+    };
+    let number = number.trim().parse::<i64>().unwrap_or(0).max(0) as u64;
+    number.saturating_mul(multiplier)
 }
 
 /// Returns the last segment of a module path (e.g. `injector` from `dd_discovery::injector`).
@@ -61,7 +109,7 @@ impl Log for DdAgentLogger {
         if let Ok(mut guard) = self.file.lock()
             && let Some(ref mut f) = *guard
         {
-            let _ = f.write_all(msg.as_bytes());
+            let _ = f.write_record(msg.as_bytes());
         }
     }
 
@@ -77,13 +125,11 @@ impl Log for DdAgentLogger {
 
 pub fn init(config: LogConfig) -> Result<(), log::SetLoggerError> {
     let file = config.log_file.and_then(|path| {
-        // Create parent directories if needed
-        if let Some(parent) = path.parent()
-            && !parent.exists()
-        {
-            let _ = std::fs::create_dir_all(parent);
-        }
-        match OpenOptions::new().append(true).create(true).open(&path) {
+        match RollingFile::open(
+            path.clone(),
+            config.log_file_max_size,
+            config.log_file_max_rolls,
+        ) {
             Ok(f) => Some(f),
             Err(e) => {
                 let _ = std::io::stderr().write_all(
@@ -105,7 +151,7 @@ pub fn init(config: LogConfig) -> Result<(), log::SetLoggerError> {
     });
 
     log::set_boxed_logger(logger)?;
-    log::set_max_level(config.level.to_level_filter());
+    log::set_max_level(config.level);
     Ok(())
 }
 
@@ -121,11 +167,13 @@ mod tests {
         assert_eq!(last_module_segment(""), "");
     }
 
-    fn make_logger(file: File, level: log::Level) -> DdAgentLogger {
+    fn make_logger(path: &std::path::Path, level: LevelFilter) -> DdAgentLogger {
         DdAgentLogger {
             logger_name: "TEST",
             level,
-            file: Mutex::new(Some(file)),
+            file: Mutex::new(Some(
+                RollingFile::open(path.to_path_buf(), u64::MAX, 0).unwrap(),
+            )),
         }
     }
 
@@ -157,8 +205,7 @@ mod tests {
     #[test]
     fn test_log_writes_to_file() {
         let tmp = tempfile::NamedTempFile::new().unwrap();
-        let file = tmp.reopen().unwrap();
-        let logger = make_logger(file, log::Level::Info);
+        let logger = make_logger(tmp.path(), LevelFilter::Info);
 
         logger.log(&log_record!(log::Level::Info, "hello world"));
 
@@ -179,8 +226,7 @@ mod tests {
     #[test]
     fn test_log_format_fields() {
         let tmp = tempfile::NamedTempFile::new().unwrap();
-        let file = tmp.reopen().unwrap();
-        let logger = make_logger(file, log::Level::Warn);
+        let logger = make_logger(tmp.path(), LevelFilter::Warn);
 
         logger.log(&log_record!(log::Level::Warn, "something bad"));
 
@@ -201,8 +247,7 @@ mod tests {
     #[test]
     fn test_log_level_filtering() {
         let tmp = tempfile::NamedTempFile::new().unwrap();
-        let file = tmp.reopen().unwrap();
-        let logger = make_logger(file, log::Level::Warn);
+        let logger = make_logger(tmp.path(), LevelFilter::Warn);
 
         // INFO is below WARN, should be filtered out
         logger.log(&log_record!(log::Level::Info, "should not appear"));
@@ -224,8 +269,10 @@ mod tests {
 
         let _ = init(LogConfig {
             logger_name: "TEST",
-            level: log::Level::Info,
+            level: LevelFilter::Info,
             log_file: Some(log_path.clone()),
+            log_file_max_size: DEFAULT_LOG_FILE_MAX_SIZE,
+            log_file_max_rolls: DEFAULT_LOG_FILE_MAX_ROLLS,
         });
         // init() may fail due to set_boxed_logger being called once per process,
         // but the directory creation happens before that call.
@@ -233,5 +280,44 @@ mod tests {
             log_path.parent().unwrap().exists(),
             "parent directories should have been created"
         );
+    }
+
+    #[test]
+    fn test_parse_log_level() {
+        for (input, expected) in [
+            ("trace", Some(LevelFilter::Trace)),
+            ("DEBUG", Some(LevelFilter::Debug)),
+            ("Info", Some(LevelFilter::Info)),
+            ("warn", Some(LevelFilter::Warn)),
+            ("warning", Some(LevelFilter::Warn)),
+            ("error", Some(LevelFilter::Error)),
+            ("critical", Some(LevelFilter::Error)),
+            ("off", Some(LevelFilter::Off)),
+            ("disabled", Some(LevelFilter::Off)),
+            ("verbose", None),
+            ("", None),
+        ] {
+            assert_eq!(parse_log_level(input), expected, "{input:?}");
+        }
+    }
+
+    #[test]
+    fn test_parse_size_in_bytes() {
+        for (input, expected) in [
+            ("10485760", 10_485_760),
+            ("10Mb", 10 << 20),
+            ("10MB", 10 << 20),
+            ("10mb", 10 << 20),
+            (" 5 KB ", 5 << 10),
+            ("2gb", 2 << 30),
+            ("100b", 100),
+            ("100B", 100),
+            ("5b", 0),
+            ("-1", 0),
+            ("ten", 0),
+            ("", 0),
+        ] {
+            assert_eq!(parse_size_in_bytes(input), expected, "{input:?}");
+        }
     }
 }
