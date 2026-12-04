@@ -58,6 +58,9 @@ new-e2e-fleet-config-macos:
         exit 0
       fi
     - !reference [.new_e2e_template, script]
+  after_script:
+    - !reference [.new_e2e_template, after_script]
+    - dda inv -- -e new-e2e-tests.release-macos-pool-leases
   rules:
     - !reference [.except_disable_e2e_tests]
     - !reference [.on_deploy]
