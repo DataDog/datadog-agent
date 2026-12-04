@@ -316,7 +316,11 @@ static __always_inline tls_hello_status_t parse_supported_versions_extension(str
         offset += PROTOCOL_VERSION_LENGTH;
     }
 
-    return TLS_HELLO_PARSED;
+    if (offset + PROTOCOL_VERSION_LENGTH <= list_end) {
+        // More than MAX_SUPPORTED_VERSIONS entries: the versions read so far may not be all of them
+        return TLS_HELLO_EXTENSION_LIMIT;
+    }
+    return offset == list_end ? TLS_HELLO_PARSED : TLS_HELLO_MALFORMED;
 }
 
 // parse_tls_extensions walks the extensions of a ClientHello or ServerHello and parses supported_versions into found
@@ -331,7 +335,8 @@ static __always_inline tls_hello_status_t parse_supported_versions_extension(str
 // The walk only reads extension headers, and always moves to the end of the current extension, so it stays aligned
 // whatever an extension contains. supported_versions is parsed once, after the walk, to keep the unrolled loop small.
 // TLS_HELLO_PARSED means supported_versions was parsed, or the walk reached the end of the extensions without it.
-static __always_inline tls_hello_status_t parse_tls_extensions(struct __sk_buff *skb, __u32 offset, __u32 extensions_end, __u32 data_end, tls_info_t *found, bool is_client_hello) {
+// supported_versions_found tells which.
+static __always_inline tls_hello_status_t parse_tls_extensions(struct __sk_buff *skb, __u32 offset, __u32 extensions_end, __u32 data_end, tls_info_t *found, bool *supported_versions_found, bool is_client_hello) {
     __u32 sv_start = 0;
     __u32 sv_end = 0;
     bool sv_found = false;
@@ -362,6 +367,7 @@ static __always_inline tls_hello_status_t parse_tls_extensions(struct __sk_buff 
         }
     }
 
+    *supported_versions_found = sv_found;
     if (sv_found) {
         return parse_supported_versions_extension(skb, sv_start, sv_end, data_end, found, is_client_hello);
     }
@@ -408,8 +414,9 @@ static __always_inline tls_read_status_t skip_random_and_session_id(struct __sk_
 // | extensions(...)            |
 // +----------------------------+
 // offset points at client_version, and hello_end is the end of the ClientHello.
-// A TLS 1.2 client_version may stand for a TLS 1.3 client, so the offered versions are published only once
-// supported_versions has been read or is known to be absent.
+// When supported_versions is present it lists the offered versions and client_version must be ignored (RFC 8446
+// Section 4.2.1), so the offered versions are published only once supported_versions has been read or is known to be
+// absent.
 static __always_inline tls_hello_status_t parse_client_hello(struct __sk_buff *skb, __u32 offset, __u32 hello_end, __u32 data_end, tls_info_t *tags) {
     tls_read_status_t status;
 
@@ -448,7 +455,7 @@ static __always_inline tls_hello_status_t parse_client_hello(struct __sk_buff *s
     offset += COMPRESSION_METHODS_LENGTH + compression_methods_length;
 
     tls_info_t found = {0};
-    set_tls_offered_version(&found, client_version);
+    bool supported_versions_found = false;
 
     // The extensions are optional
     if (offset != hello_end) {
@@ -463,12 +470,15 @@ static __always_inline tls_hello_status_t parse_client_hello(struct __sk_buff *s
             return TLS_HELLO_MALFORMED;
         }
 
-        tls_hello_status_t hello_status = parse_tls_extensions(skb, offset, extensions_end, data_end, &found, true);
+        tls_hello_status_t hello_status = parse_tls_extensions(skb, offset, extensions_end, data_end, &found, &supported_versions_found, true);
         if (hello_status != TLS_HELLO_PARSED) {
             return hello_status;
         }
     }
 
+    if (!supported_versions_found) {
+        set_tls_offered_version(&found, client_version);
+    }
     tags->offered_versions |= found.offered_versions;
     return TLS_HELLO_PARSED;
 }
@@ -503,10 +513,6 @@ static __always_inline tls_hello_status_t parse_server_hello(struct __sk_buff *s
         return tls_read_stop(status);
     }
     server_version = bpf_ntohs(server_version);
-    // TLS 1.2 is the highest version we will see in the header. Lower versions (1.0, 1.1) will not have extensions.
-    if (server_version != TLS_VERSION12) {
-        tags->chosen_version = server_version;
-    }
     offset += PROTOCOL_VERSION_LENGTH;
 
     status = skip_random_and_session_id(skb, &offset, hello_end, data_end);
@@ -519,17 +525,24 @@ static __always_inline tls_hello_status_t parse_server_hello(struct __sk_buff *s
     if (status != TLS_READ_OK) {
         return tls_read_stop(status);
     }
-    tags->cipher_suite = bpf_ntohs(cipher_suite);
-    offset += CIPHER_SUITES_LENGTH + COMPRESSION_METHODS_LENGTH;
-    if (offset > hello_end) {
-        return TLS_HELLO_MALFORMED;
-    }
+    offset += CIPHER_SUITES_LENGTH;
 
+    __u8 compression_method;
+    status = tls_read(skb, offset, &compression_method, COMPRESSION_METHODS_LENGTH, hello_end, data_end);
+    if (status != TLS_READ_OK) {
+        return tls_read_stop(status);
+    }
+    offset += COMPRESSION_METHODS_LENGTH;
+    tags->cipher_suite = bpf_ntohs(cipher_suite);
+
+    // TLS 1.2 is the highest version we will see in the header. Lower versions (1.0, 1.1) will not have extensions.
     if (server_version != TLS_VERSION12) {
+        tags->chosen_version = server_version;
         return TLS_HELLO_PARSED;
     }
 
     tls_info_t found = {0};
+    bool supported_versions_found = false;
 
     // The extensions are optional
     if (offset != hello_end) {
@@ -544,13 +557,13 @@ static __always_inline tls_hello_status_t parse_server_hello(struct __sk_buff *s
             return TLS_HELLO_MALFORMED;
         }
 
-        tls_hello_status_t hello_status = parse_tls_extensions(skb, offset, extensions_end, data_end, &found, false);
+        tls_hello_status_t hello_status = parse_tls_extensions(skb, offset, extensions_end, data_end, &found, &supported_versions_found, false);
         if (hello_status != TLS_HELLO_PARSED) {
             return hello_status;
         }
     }
 
-    tags->chosen_version = found.chosen_version ? found.chosen_version : server_version;
+    tags->chosen_version = supported_versions_found ? found.chosen_version : server_version;
     return TLS_HELLO_PARSED;
 }
 
