@@ -40,6 +40,7 @@ const (
 
 	metricProcessingRulesConfigKey = "anomaly_detection.metrics.processing_rules"
 	metricAllowedTypesConfigKey    = "anomaly_detection.metrics.allowed_types"
+	allowedServicesConfigKey       = "anomaly_detection.allowed_services"
 )
 
 // Compile-time check that observerdef.UnknownType (-1) plus all metrics.MetricType
@@ -296,6 +297,15 @@ func loadMetricFilter(cfg config.Component) (*metricsFilterRules, error) {
 		return nil, fmt.Errorf("%s: %w", metricProcessingRulesConfigKey, err)
 	}
 	filter.typeFilter = typeFilter
+
+	if cfg != nil && cfg.IsConfigured(allowedServicesConfigKey) {
+		var rawServices []string
+		if err := structure.UnmarshalKey(cfg, allowedServicesConfigKey, &rawServices, structure.EnableStringUnmarshal); err != nil {
+			return nil, fmt.Errorf("%s: decode failed: %w", allowedServicesConfigKey, err)
+		}
+		filter.setServiceAllowlist(servicefilter.NewAllowlist(rawServices))
+	}
+
 	return filter, nil
 }
 
