@@ -304,8 +304,8 @@ func startBridgedFakeIntake(t *testing.T, user, addr string, sshPort int, remote
 	require.NoError(t, fiCmd.Start(), "starting fakeintake server")
 	t.Cleanup(func() { _ = fiCmd.Process.Kill() })
 
-	fiURL, fiPort := waitFakeintakeURL(t, stderr)
-	require.True(t, isReachable(t, fiURL), "fakeintake not reachable at %s", fiURL)
+	fiPort := waitFakeintakePort(t, stderr)
+	require.True(t, isReachable(t, fmt.Sprintf("http://127.0.0.1:%d", fiPort)), "fakeintake not reachable on 127.0.0.1:%d", fiPort)
 
 	// ssh -N -R 0:...: the sshd on the VM picks a free port and the client reports it.
 	sshArgs := append(append([]string{}, localVMSSHArgs(t)...),
@@ -329,8 +329,10 @@ func startBridgedFakeIntake(t *testing.T, user, addr string, sshPort int, remote
 	return "127.0.0.1", fiPort, ddURL
 }
 
-// waitFakeintakeURL reads the server's startup line to learn the URL it bound with --port 0.
-func waitFakeintakeURL(t *testing.T, stderr io.Reader) (string, uint32) {
+// waitFakeintakePort reads the server's startup line to learn the port it bound with --port 0.
+// Only the port is used: the server binds 0.0.0.0 and the logged URL reports [::], while the
+// bridged path always talks to it on 127.0.0.1.
+func waitFakeintakePort(t *testing.T, stderr io.Reader) uint32 {
 	t.Helper()
 
 	match := waitForMatch(t, stderr, fakeintakeRunningRe, 30*time.Second, "fakeintake server did not report its URL")
@@ -338,7 +340,7 @@ func waitFakeintakeURL(t *testing.T, stderr io.Reader) (string, uint32) {
 	require.NoError(t, err, "parsing the fakeintake URL")
 	port, err := strconv.ParseUint(u.Port(), 10, 32)
 	require.NoError(t, err, "parsing the fakeintake port from %q", match[1])
-	return u.Host, uint32(port)
+	return uint32(port)
 }
 
 func waitForMatch(t *testing.T, r io.Reader, re *regexp.Regexp, timeout time.Duration, msg string) []string {
