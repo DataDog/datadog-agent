@@ -63,6 +63,9 @@ single_machine_performance-report-preview:
     - changes:
         paths:
           - test/regression/report_template.md.j2
+          - test/regression/report_preview*.py
+          - test/regression/smp_ci.py
+          - .gitlab/test/functional_test/regression_detector.yml
         compare_to: $COMPARE_TO_BRANCH
   before_script:
     - !reference [.setup_github_token_comment_pr]
