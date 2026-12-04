@@ -67,8 +67,8 @@ func warnIfGPUTopologyWithoutLeaderElection(cfg config.Reader) {
 }
 
 // gpuTopologyGVRsToCollect returns the served version of each scheduler
-// resource (Kueue or KAI Scheduler) that can be listed. Like the other Kueue
-// resources, it uses the group's preferred version, or else any version
+// resource (Kueue or KAI Scheduler) that can be listed. Like the other
+// scheduler stores, it uses the group's preferred version, or else any version
 // serving the resource (the Kueue Topology is served on v1alpha1, v1beta1 or
 // v1beta2 depending on the Kueue release). probeClient is
 // used to check RBAC: a resource that is forbidden is skipped with a single

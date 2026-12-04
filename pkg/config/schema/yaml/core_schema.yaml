@@ -1061,8 +1061,9 @@ properties:
           cluster_agent.kai_scheduler.enabled, and leader_election: only the leader reports.
         comment: |-
           Cluster Agent only. It reuses the pod store that cluster_agent.kueue.enabled or
-          cluster_agent.kai_scheduler.enabled starts, and adds the GPU requests of each container. Without leader election no replica is
-          the leader, as for the job_scheduler_events check.
+          cluster_agent.kai_scheduler.enabled starts, and adds the GPU requests of each
+          container. Without leader election no replica is the leader, as for the
+          job_scheduler_events check.
       assumed_tolerations:
         node_type: setting
         type: array
