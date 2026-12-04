@@ -7,6 +7,7 @@ require (
 	github.com/DataDog/datadog-agent/comp/core/hostname/hostnameinterface/def v0.87.0-rc.2
 	github.com/DataDog/datadog-agent/comp/core/log/def v0.87.0-rc.2
 	github.com/DataDog/datadog-agent/comp/otelcol/converter/def v0.87.0-rc.2
+	github.com/DataDog/datadog-agent/pkg/config/model v0.87.0-rc.2
 	github.com/DataDog/datadog-agent/pkg/util/hostport v0.87.0-rc.2
 	github.com/DataDog/datadog-agent/pkg/util/log v0.87.0-rc.2
 	github.com/stretchr/testify v1.12.1
@@ -35,7 +36,6 @@ require (
 	github.com/DataDog/datadog-agent/pkg/config/env v0.87.0-rc.2 // indirect
 	github.com/DataDog/datadog-agent/pkg/config/helper v0.87.0-rc.2 // indirect
 	github.com/DataDog/datadog-agent/pkg/config/mock v0.87.0-rc.2 // indirect
-	github.com/DataDog/datadog-agent/pkg/config/model v0.87.0-rc.2 // indirect
 	github.com/DataDog/datadog-agent/pkg/config/nodetreemodel v0.87.0-rc.2 // indirect
 	github.com/DataDog/datadog-agent/pkg/config/setup v0.87.0-rc.2 // indirect
 	github.com/DataDog/datadog-agent/pkg/config/setup/constants v0.87.0-rc.2 // indirect
