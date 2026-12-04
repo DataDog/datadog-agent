@@ -1574,11 +1574,28 @@ func TestServiceAllowlistBypassForLogMetricsAndSyncReplay(t *testing.T) {
 }
 
 func TestObserverImplSetServiceAllowlist(t *testing.T) {
+	tap := installAgentLogTapWithQueueSize(&captureHandle{}, "info", nil, 4)
+	defer tap.stop()
+
+	logsCh := make(chan observation, 2)
 	obs := &observerImpl{
 		metricFilter: &metricsFilterRules{},
+		logFilter:    &logAdmissionFilter{containers: newLogSourceRateState("trace", -1, -1, -1)},
+		agentLogTap:  tap,
+		logsCh:       logsCh,
 	}
 	obs.setServiceAllowlist(servicefilter.NewAllowlist([]string{"api"}))
 
 	assert.True(t, obs.metricFilter.isServiceAllowed("dogstatsd", &metricObs{tags: tagset.CompositeTagsFromSlice([]string{"service:api"})}, 1))
 	assert.False(t, obs.metricFilter.isServiceAllowed("dogstatsd", &metricObs{tags: tagset.CompositeTagsFromSlice([]string{"service:other"})}, 2))
+	assert.True(t, tap.suppressed.Load())
+
+	h := &handle{logsCh: logsCh, source: "logs", logFilter: obs.logFilter}
+	h.ObserveLog(&countingTagsLogView{source: "docker", service: "other", status: "info", content: "drop"})
+	assert.Empty(t, logsCh)
+	h.ObserveLog(&countingTagsLogView{source: "docker", service: "api", status: "info", content: "keep"})
+	assert.Len(t, logsCh, 1)
+
+	obs.setServiceAllowlist(nil)
+	assert.False(t, tap.suppressed.Load())
 }

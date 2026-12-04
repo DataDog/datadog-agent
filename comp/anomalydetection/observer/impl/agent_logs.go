@@ -41,6 +41,9 @@ type agentLogTap struct {
 	handle         observerdef.Handle
 	minBucket      logsfilter.PriorityBucket
 	onQueueDropped func(count uint64)
+	suppressed     atomic.Bool
+	// Pad to a separate 64-byte cache line to avoid false sharing with queueMu and queuedDrops.
+	_ [64]byte
 
 	queue chan queuedAgentLog
 
@@ -94,7 +97,19 @@ func installAgentLogTapWithQueueSize(
 // enqueue blocks handling of log messages, so keep this path bounded: no tag
 // construction, rule matching, rate limiter, JSON encoding, or observer call
 // is allowed here.
+// setSuppressed toggles whether agent-internal log capture is suppressed.
+func (t *agentLogTap) setSuppressed(suppressed bool) {
+	if t == nil {
+		return
+	}
+	t.suppressed.Store(suppressed)
+}
+
 func (t *agentLogTap) enqueue(level pkglog.LogLevel, message string) {
+	if t.suppressed.Load() {
+		return
+	}
+
 	// Prevent anomaly-detection's own logs from feeding back into the tap. This
 	// must happen before the asynchronous handoff because worker-side logging is
 	// no longer covered by pkg/util/log's synchronous recursion guard.

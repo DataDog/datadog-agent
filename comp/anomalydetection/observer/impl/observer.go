@@ -226,7 +226,10 @@ func (s *logSourceRateState) allowAt(bucket logsfilter.PriorityBucket, now time.
 // enqueueing; the observer dispatch goroutine runs admit before recording and
 // analysis.
 type logAdmissionFilter struct {
-	rules      *logsfilter.Rules
+	rules            *logsfilter.Rules
+	serviceAllowlist atomic.Pointer[servicefilter.Allowlist]
+	// Pad to a separate 64-byte cache line to avoid false sharing with rate limiter writes.
+	_          [64]byte
 	internal   logSourceRateState
 	kubelet    logSourceRateState
 	containers logSourceRateState
@@ -284,6 +287,22 @@ func (f *logAdmissionFilter) mayAllowSource(source string) bool {
 		return true
 	}
 	return f.rules.MayAllowSource(source)
+}
+
+// setServiceAllowlist atomically updates the log service allowlist.
+func (f *logAdmissionFilter) setServiceAllowlist(allowlist *servicefilter.Allowlist) {
+	if f == nil {
+		return
+	}
+	f.serviceAllowlist.Store(allowlist)
+}
+
+// activeServiceAllowlist returns the active log service allowlist, or nil if unset.
+func (f *logAdmissionFilter) activeServiceAllowlist() *servicefilter.Allowlist {
+	if f == nil {
+		return nil
+	}
+	return f.serviceAllowlist.Load()
 }
 
 func (f *logAdmissionFilter) minBucketForSource(logSource string) logsfilter.PriorityBucket {
@@ -702,6 +721,7 @@ func NewComponent(deps Requires) (Provides, error) {
 		agentLogTap := installAgentLogTap(agentLogsHandle, minSeverity, func(count uint64) {
 			obsTelemetry.recordObservationsDropped("logs", "internal", count)
 		})
+		obs.agentLogTap = agentLogTap
 		deps.Lifecycle.Append(compdef.Hook{
 			OnStop: func(_ context.Context) error {
 				agentLogTap.stop()
@@ -826,6 +846,7 @@ type observerImpl struct {
 	ingestMetricsEnabled bool
 	metricFilter         *metricsFilterRules
 	logFilter            *logAdmissionFilter
+	agentLogTap          *agentLogTap
 	recorder             recorderdef.Component
 	skipAnalysis         bool
 
@@ -1127,9 +1148,11 @@ func (o *observerImpl) GetHandle(name string) observerdef.Handle {
 	return o.handleFunc(name)
 }
 
-// setServiceAllowlist updates the metric service allowlist on the observer filter.
+// setServiceAllowlist updates the service allowlist across metric, log, and agent-log paths.
 func (o *observerImpl) setServiceAllowlist(allowlist *servicefilter.Allowlist) {
 	o.metricFilter.setServiceAllowlist(allowlist)
+	o.logFilter.setServiceAllowlist(allowlist)
+	o.agentLogTap.setSuppressed(allowlist != nil)
 }
 
 // innerHandle creates the base handle for a named source. When
@@ -1754,6 +1777,27 @@ func (h *handle) forcePublishFilteredMetrics() {
 
 // ObserveLog observes a log message.
 func (h *handle) ObserveLog(msg observerdef.LogView) {
+	var rawTags []string
+	hasRawTags := false
+	var service string
+	hasService := false
+
+	if allowlist := h.logFilter.activeServiceAllowlist(); allowlist != nil {
+		service = msg.GetService()
+		hasService = true
+		if service != "" {
+			if !allowlist.AllowsService(service) {
+				return
+			}
+		} else {
+			rawTags = msg.Tags()
+			hasRawTags = true
+			if !allowlist.AllowsTags(rawTags) {
+				return
+			}
+		}
+	}
+
 	rawSource := msg.GetSource()
 	if h.logFilter != nil && !h.logFilter.mayAllowSource(rawSource) {
 		if h.telemetry != nil {
@@ -1764,8 +1808,6 @@ func (h *handle) ObserveLog(msg observerdef.LogView) {
 
 	status := msg.GetStatus()
 	bucket := logsfilter.BucketForStatus(status)
-	var rawTags []string
-	hasRawTags := false
 	logSource := classifyLogSourceByOrigin(h.source, rawSource)
 	if logSource == "" {
 		if h.logFilter != nil && h.logFilter.kubelet.minBucket == h.logFilter.containers.minBucket && bucket < h.logFilter.containers.minBucket {
@@ -1773,8 +1815,10 @@ func (h *handle) ObserveLog(msg observerdef.LogView) {
 				return
 			}
 		}
-		rawTags = msg.Tags()
-		hasRawTags = true
+		if !hasRawTags {
+			rawTags = msg.Tags()
+			hasRawTags = true
+		}
 		logSource = classifyLogSource(h.source, rawTags)
 	}
 	if h.logFilter != nil && bucket < h.logFilter.minBucketForSource(logSource) {
@@ -1799,11 +1843,15 @@ func (h *handle) ObserveLog(msg observerdef.LogView) {
 		h.telemetry.incrementLogsInFlight(logSource)
 	}
 
+	if !hasService {
+		service = msg.GetService()
+	}
+
 	obs := observation{
 		source: h.source,
 		log: &logObs{
 			source:        rawSource,
-			service:       msg.GetService(),
+			service:       service,
 			logSource:     logSource,
 			content:       content,
 			status:        status,
