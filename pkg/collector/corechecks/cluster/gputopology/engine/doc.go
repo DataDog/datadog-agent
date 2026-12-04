@@ -12,7 +12,8 @@
 //
 // # Nodes
 //
-// Each node matched by the flavor is classified once, in this precedence
+// Each node of the node group (the nodes a Kueue ResourceFlavor selects, or
+// the nodes of a KAI node pool) is classified once, in this precedence
 // (per attributed GPU resource; only no_gpu_allocatable can differ between
 // resources, e.g. when one vendor's device plugin is down):
 //
@@ -28,7 +29,7 @@
 //  4. no_gpu_allocatable: allocatable is 0 for the resource (e.g. device
 //     plugin down).
 //  5. tainted: a NoSchedule/NoExecute taint that is not tolerated. Tolerated
-//     means: by the flavor tolerations, by Topology.AssumedTolerations, or
+//     means: by the Kueue flavor tolerations, by Topology.AssumedTolerations, or
 //     keyed on a GPU resource name (ExtendedResourceToleration; GKE taints
 //     GPU pools nvidia.com/gpu=present:NoSchedule).
 //  6. in_topology.
@@ -53,12 +54,12 @@
 // sharing mode. Those mode rows are non-zero only, so they disappear with the
 // last MIG or shared node; the unsupported row without a mode is always
 // there, so "no data" monitors keep working. Rows carry the GPU type. It is
-// empty when no flavor node has a GPU (e.g. a GPU pool scaled to 0), because
+// empty when no node of the group has a GPU (e.g. a GPU pool scaled to 0), because
 // no attribution is known: the check should then emit
 // gpu.scheduling.topology.nodes = 0 for every NodeState with
 // gpu_resource:none (GPUResourceNone) and gpu_type:unknown (GPUTypeUnknown),
 // so monitors see 0 rather than no data and every nodes series has the same
-// tag set. A topology with no levels is invalid (Kueue requires at least one)
+// tag set. A topology with no levels is invalid (Kueue and KAI require at least one)
 // and yields an empty Result.
 //
 // # Domains
@@ -99,9 +100,9 @@
 // PodSizes up to the largest host capacity of the resource (in any node
 // state, so the reported sizes don't change with node health), the most pods
 // of s GPUs that fit in one domain: slots(domain, s) = sum over its hosts of
-// floor(free/s), as Kueue counts. Per resource, it reports the GPUs the
-// scheduler can't use, by reason (UnschedulableReason, emitted by the check
-// under the unschedulable_reason tag): unhealthy (capacity - allocatable on
+// floor(free/s), as Kueue and KAI count. Per resource, it reports the GPUs
+// the scheduler can't use, by reason (UnschedulableReason; the check doesn't
+// emit it, as GPU health belongs to the fleet health funnel): unhealthy (capacity - allocatable on
 // in_topology nodes), or the capacity of unavailable, tainted,
 // no_gpu_allocatable and missing_labels nodes.
 package engine

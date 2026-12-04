@@ -360,7 +360,7 @@ type Taint struct {
 	Effect string
 }
 
-// Toleration is a flavor or assumed toleration.
+// Toleration is a Kueue flavor toleration or an assumed toleration.
 type Toleration struct {
 	Key      string
 	Operator string // OpExists or OpEqual (default)

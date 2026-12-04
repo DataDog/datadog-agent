@@ -114,7 +114,7 @@ func TestPodRequest(t *testing.T) {
 }
 
 func TestWorkedExamples(t *testing.T) {
-	topo := Topology{Scheduler: "kueue", Name: "default", Flavor: "tas-flavor", Levels: []string{rackLabel}}
+	topo := Topology{Scheduler: "kueue", Name: "default", NodeGroup: "tas-flavor", Levels: []string{rackLabel}}
 
 	tests := []struct {
 		name string
@@ -824,7 +824,7 @@ func TestCPUOnlyNodesNeverCreateUnknown(t *testing.T) {
 	}
 
 	res = Compute(Topology{Levels: []string{rackLabel}}, []Node{cpu}, nil)
-	assert.Empty(t, res.Nodes, "CPU-only flavor: the check emits gpu_resource:none")
+	assert.Empty(t, res.Nodes, "CPU-only node group: the check emits gpu_resource:none")
 	assert.Empty(t, res.Resources)
 }
 

@@ -18,19 +18,21 @@ const HostnameLabel = "kubernetes.io/hostname"
 // PodSizes returns the pod sizes, in GPUs, for which free slots are reported.
 func PodSizes() []int { return []int{1, 2, 4, 8} }
 
-// Topology describes a scheduler topology as seen by one resource flavor.
+// Topology describes a scheduler topology as seen by one node group: a Kueue
+// ResourceFlavor (Kueue TAS) or a KAI node pool (KAI Topology).
 type Topology struct {
-	Scheduler   string // e.g. "kueue"
-	Name        string
-	Flavor      string
+	Scheduler string // "kueue" or "kai"
+	Name      string
+	// NodeGroup is the Kueue ResourceFlavor or the KAI node pool.
+	NodeGroup   string
 	Levels      []string     // node label keys, coarsest -> finest
-	Tolerations []Toleration // flavor tolerations
-	// AssumedTolerations are tolerated on top of the flavor's (from config),
+	Tolerations []Toleration // Kueue flavor tolerations; none for KAI
+	// AssumedTolerations are tolerated on top of Tolerations (from config),
 	// for taints every workload is known to tolerate.
 	AssumedTolerations []Toleration
 }
 
-// Node is a node selected by the flavor.
+// Node is a node of the node group.
 type Node struct {
 	Name   string
 	Labels map[string]string
