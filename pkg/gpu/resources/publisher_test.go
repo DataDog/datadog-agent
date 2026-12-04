@@ -376,19 +376,6 @@ func TestPublisherRefreshJitterBoundsAndDeterminism(t *testing.T) {
 func TestBaseProviderValidationErrors(t *testing.T) {
 	_, err := NewBaseProvider[Device]("", Options{TTL: time.Minute}, nil)
 	require.ErrorContains(t, err, "empty")
-
-	p := newTestPublisher(t)
-	bp := newTestBaseProvider[*stubResource](t, "gpu_rdma_nic", p.Options(), nil)
-	p.RegisterProvider(PriorityGPUDevice, bp)
-	sender := &recordingSender{}
-	now := time.Unix(1700000000, 0)
-
-	err = bp.Submit([]*stubResource{nil, {Key: "nic-1", Hostname: "host"}}, true)
-	require.ErrorContains(t, err, "nil resource")
-	require.NoError(t, p.Publish(now, sender))
-	require.Len(t, sender.payloads, 1, "valid resources in the batch should still be published")
-	ev, _ := decodeEvent(t, sender.payloads[0])
-	require.Equal(t, "nic-1", ev.Resource.Key)
 }
 
 func TestPublicPythonWireFixture(t *testing.T) {

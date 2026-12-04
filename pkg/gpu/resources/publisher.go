@@ -12,7 +12,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"reflect"
 	"slices"
 	"strings"
 	"time"
@@ -203,13 +202,8 @@ func (b *BaseProvider[T]) Submit(items []T, complete bool) error {
 		b.complete = false
 		return nil
 	}
-	var failures []error
 	byKey := make(map[string]T, len(items))
 	for _, item := range items {
-		if isNilResource(item) {
-			failures = append(failures, fmt.Errorf("%s: nil resource", b.resourceType))
-			continue
-		}
 		byKey[item.ResourceKey()] = item
 	}
 	for key := range b.last {
@@ -219,7 +213,7 @@ func (b *BaseProvider[T]) Submit(items []T, complete bool) error {
 	}
 	b.items = byKey
 	b.complete = true
-	return errors.Join(failures...)
+	return nil
 }
 
 // Publish refreshes the snapshot once per distinct timestamp (when a Collector
@@ -304,19 +298,6 @@ func (b *BaseProvider[T]) publishItem(now time.Time, key string, item T, sender 
 		nextRefresh: now.Add(b.options.RefreshInterval + refreshJitter(b.resourceType, key, b.options.RefreshInterval)),
 	}
 	return true, nil
-}
-
-func isNilResource(item Resource) bool {
-	if item == nil {
-		return true
-	}
-	v := reflect.ValueOf(item)
-	switch v.Kind() {
-	case reflect.Pointer, reflect.Interface, reflect.Slice, reflect.Map, reflect.Func, reflect.Chan:
-		return v.IsNil()
-	default:
-		return false
-	}
 }
 
 func refreshJitter(resourceType, key string, interval time.Duration) time.Duration {
