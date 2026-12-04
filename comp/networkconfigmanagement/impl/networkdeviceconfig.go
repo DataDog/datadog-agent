@@ -248,6 +248,25 @@ func (n *networkDeviceConfigImpl) connectAndEnsureProfile(ctx context.Context, d
 	return conn, nil
 }
 
+// connectVerifiedProfile is like connectAndEnsureProfile, but also guarantees
+// that the profile's Verify command has succeeded on the device. It is meant
+// for paths that change the device or run arbitrary commands. A profile that
+// was just discovered has already been verified; a preconfigured one has not.
+func (n *networkDeviceConfigImpl) connectVerifiedProfile(ctx context.Context, dc *DeviceContext) (ncmremote.Connection, types.TypedError) {
+	preset := dc.profile != nil
+	conn, err := n.connectAndEnsureProfile(ctx, dc)
+	if err != nil {
+		return nil, err
+	}
+	if preset && dc.profile.Commands.Verify != nil {
+		if verr := conn.Verify(ctx); verr != nil {
+			_ = conn.Close()
+			return nil, types.WrapErrorf(types.ErrProfileNotMatched, "device %s does not match profile %q: %w", dc.device.DeviceID(), dc.profile.Name, verr)
+		}
+	}
+	return conn, nil
+}
+
 // findMatchingProfile tests each profile until one is successful.
 func (n *networkDeviceConfigImpl) findMatchingProfile(ctx context.Context, conn ncmremote.Connection) (*ncmprofile.NCMProfile, bool) {
 	logger := LoggerFromContext(ctx)
