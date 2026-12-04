@@ -56,6 +56,7 @@ const (
 	KindKubernetesKueueWorkload       Kind = "kubernetes_kueue_workload"
 	KindKubernetesKueueTopology       Kind = "kubernetes_kueue_topology"
 	KindKubernetesKAIPodGroup         Kind = "kubernetes_kai_pod_group"
+	KindKubernetesKAITopology         Kind = "kubernetes_kai_topology"
 	KindKubernetesAutoscaler          Kind = "kubernetes_autoscaler"
 	KindECSTask                       Kind = "ecs_task"
 	KindContainerImageMetadata        Kind = "container_image_metadata"
@@ -1816,6 +1817,58 @@ func (t KubernetesKueueTopology) String(verbose bool) string {
 }
 
 var _ Entity = &KubernetesKueueTopology{}
+
+// GenerateKAITopologyEntityID returns the workloadmeta entity ID for a KAI
+// Scheduler Topology.
+func GenerateKAITopologyEntityID(name string) string {
+	return name
+}
+
+// KubernetesKAITopology is an Entity representing a cluster-scoped KAI
+// Scheduler Topology (kai.scheduler/v1alpha1), used by topology-aware
+// scheduling. Only the Cluster Agent collects it.
+type KubernetesKAITopology struct {
+	EntityID
+	EntityMeta
+	// Levels are the node label keys of spec.levels, from the coarsest level
+	// (e.g. block) to the finest (e.g. host).
+	Levels []string
+}
+
+// GetID implements Entity#GetID.
+func (t *KubernetesKAITopology) GetID() EntityID {
+	return t.EntityID
+}
+
+// Merge implements Entity#Merge.
+func (t *KubernetesKAITopology) Merge(e Entity) error {
+	tt, ok := e.(*KubernetesKAITopology)
+	if !ok {
+		return fmt.Errorf("cannot merge KubernetesKAITopology with different kind %T", e)
+	}
+
+	return merge(t, tt)
+}
+
+// DeepCopy implements Entity#DeepCopy.
+func (t KubernetesKAITopology) DeepCopy() Entity {
+	ct := deepcopy.Copy(t).(KubernetesKAITopology)
+	return &ct
+}
+
+// String implements Entity#String.
+func (t KubernetesKAITopology) String(verbose bool) string {
+	var sb strings.Builder
+	_, _ = fmt.Fprintln(&sb, "----------- Entity ID -----------")
+	_, _ = fmt.Fprintln(&sb, t.EntityID.String(verbose))
+	_, _ = fmt.Fprintln(&sb, "----------- Entity Meta -----------")
+	_, _ = fmt.Fprint(&sb, t.EntityMeta.String(verbose))
+	_, _ = fmt.Fprintln(&sb, "----------- KAI Topology -----------")
+	_, _ = fmt.Fprintln(&sb, "Levels:", t.Levels)
+	return sb.String()
+}
+
+var _ Entity = &KubernetesKAITopology{}
 
 // GenerateKueueWorkloadEntityID returns the workloadmeta entity ID for a Kueue Workload.
 func GenerateKueueWorkloadEntityID(namespace, name string) string {

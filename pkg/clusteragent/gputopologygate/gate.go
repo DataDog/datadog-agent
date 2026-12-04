@@ -9,7 +9,8 @@
 // the workloadmeta data it reads is complete.
 //
 // The kubeapiserver workloadmeta collector registers the stores the check
-// needs: nodes, pods, Kueue ResourceFlavors and Topologies. Until the pod
+// needs: nodes, pods, Kueue ResourceFlavors and Topologies, and KAI Scheduler
+// Topologies. Until the pod
 // store's first LIST is done, every node would look free, so the check must
 // not report anything before Synced is true.
 package gputopologygate

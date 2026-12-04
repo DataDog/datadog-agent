@@ -11,6 +11,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -48,9 +49,16 @@ func TestShouldHaveGPUTopologyData(t *testing.T) {
 			cfg:  map[string]interface{}{},
 		},
 		{
-			name: "needs Kueue",
+			name: "needs Kueue or KAI",
 			cfg: map[string]interface{}{
 				"gpu_topology.enabled": true,
+			},
+		},
+		{
+			name: "schedulers without gpu_topology",
+			cfg: map[string]interface{}{
+				"cluster_agent.kueue.enabled":         true,
+				"cluster_agent.kai_scheduler.enabled": true,
 			},
 		},
 		{
@@ -61,6 +69,23 @@ func TestShouldHaveGPUTopologyData(t *testing.T) {
 			},
 			expectedData: true,
 		},
+		{
+			name: "with KAI",
+			cfg: map[string]interface{}{
+				"gpu_topology.enabled":                true,
+				"cluster_agent.kai_scheduler.enabled": true,
+			},
+			expectedData: true,
+		},
+		{
+			name: "with Kueue and KAI",
+			cfg: map[string]interface{}{
+				"gpu_topology.enabled":                true,
+				"cluster_agent.kueue.enabled":         true,
+				"cluster_agent.kai_scheduler.enabled": true,
+			},
+			expectedData: true,
+		},
 	}
 
 	for _, test := range tests {
@@ -68,14 +93,15 @@ func TestShouldHaveGPUTopologyData(t *testing.T) {
 			cfg := config.NewMockWithOverrides(t, test.cfg)
 			assert.Equal(t, test.expectedData, shouldHaveGPUTopologyData(cfg))
 			if test.expectedData {
-				// Kueue already needs every pod at startup
+				// Kueue and KAI already need every pod at startup, so the
+				// pod store isn't lazy and the gate gets it
 				assert.True(t, podsRequiredAtStartup(cfg))
 			}
 		})
 	}
 }
 
-func TestKueueGVRsToCollect(t *testing.T) {
+func TestGPUTopologyGVRsToCollect(t *testing.T) {
 	flavorGVR := schema.GroupVersionResource{Group: "kueue.x-k8s.io", Version: "v1beta2", Resource: "resourceflavors"}
 	topologyGVR := schema.GroupVersionResource{Group: "kueue.x-k8s.io", Version: "v1alpha1", Resource: "topologies"}
 
@@ -99,7 +125,7 @@ func TestKueueGVRsToCollect(t *testing.T) {
 			&metav1.APIResourceList{GroupVersion: "kueue.x-k8s.io/v1alpha1", APIResources: []metav1.APIResource{{Name: "topologies"}}},
 		)
 
-		gvrs := kueueGVRsToCollect(context.Background(), discoveryClient, newDynamicClient(), groupResources)
+		gvrs := gpuTopologyGVRsToCollect(context.Background(), discoveryClient, newDynamicClient(), groupResources)
 		assert.Equal(t, []schema.GroupVersionResource{flavorGVR, topologyGVR}, gvrs)
 	})
 
@@ -108,7 +134,7 @@ func TestKueueGVRsToCollect(t *testing.T) {
 			&metav1.APIResourceList{GroupVersion: "kueue.x-k8s.io/v1beta2", APIResources: []metav1.APIResource{{Name: "resourceflavors"}}},
 		)
 
-		gvrs := kueueGVRsToCollect(context.Background(), discoveryClient, newDynamicClient(), groupResources)
+		gvrs := gpuTopologyGVRsToCollect(context.Background(), discoveryClient, newDynamicClient(), groupResources)
 		assert.Equal(t, []schema.GroupVersionResource{flavorGVR}, gvrs)
 	})
 
@@ -122,7 +148,7 @@ func TestKueueGVRsToCollect(t *testing.T) {
 			return true, nil, k8serrors.NewForbidden(topologyGVR.GroupResource(), "", nil)
 		})
 
-		gvrs := kueueGVRsToCollect(context.Background(), discoveryClient, dynamicClient, groupResources)
+		gvrs := gpuTopologyGVRsToCollect(context.Background(), discoveryClient, dynamicClient, groupResources)
 		assert.Equal(t, []schema.GroupVersionResource{flavorGVR}, gvrs)
 	})
 
@@ -137,8 +163,54 @@ func TestKueueGVRsToCollect(t *testing.T) {
 		})
 
 		// The reflector retries it, so the resource is still collected
-		gvrs := kueueGVRsToCollect(context.Background(), discoveryClient, dynamicClient, groupResources)
+		gvrs := gpuTopologyGVRsToCollect(context.Background(), discoveryClient, dynamicClient, groupResources)
 		assert.Equal(t, []schema.GroupVersionResource{flavorGVR, topologyGVR}, gvrs)
+	})
+
+	t.Run("KAI Topology", func(t *testing.T) {
+		kaiTopologyGVR := schema.GroupVersionResource{Group: "kai.scheduler", Version: "v1alpha1", Resource: "topologies"}
+		kaiPodGroups := &metav1.APIResourceList{GroupVersion: "scheduling.run.ai/v2alpha2", APIResources: []metav1.APIResource{{Name: "podgroups"}}}
+		kaiTopologies := &metav1.APIResourceList{GroupVersion: "kai.scheduler/v1alpha1", APIResources: []metav1.APIResource{{Name: "topologies"}}}
+		kueueTopologies := &metav1.APIResourceList{GroupVersion: "kueue.x-k8s.io/v1beta2", APIResources: []metav1.APIResource{{Name: "topologies"}}}
+		newKAIDynamicClient := func() *fakedynamic.FakeDynamicClient {
+			return fakedynamic.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(), map[schema.GroupVersionResource]string{
+				kaiTopologyGVR: "TopologyList",
+			})
+		}
+		kaiGroupResources := []schema.GroupResource{kaiTopologyGroupResource}
+
+		t.Run("served", func(t *testing.T) {
+			// Kueue's topologies resource is another group, it isn't picked
+			discoveryClient := newDiscovery(kaiPodGroups, kueueTopologies, kaiTopologies)
+			gvrs := gpuTopologyGVRsToCollect(context.Background(), discoveryClient, newKAIDynamicClient(), kaiGroupResources)
+			assert.Equal(t, []schema.GroupVersionResource{kaiTopologyGVR}, gvrs)
+		})
+
+		t.Run("missing CRD", func(t *testing.T) {
+			// KAI releases without topology-aware scheduling
+			discoveryClient := newDiscovery(kaiPodGroups, kueueTopologies)
+			assert.Empty(t, gpuTopologyGVRsToCollect(context.Background(), discoveryClient, newKAIDynamicClient(), kaiGroupResources))
+		})
+
+		t.Run("missing RBAC", func(t *testing.T) {
+			discoveryClient := newDiscovery(kaiPodGroups, kaiTopologies)
+			dynamicClient := newKAIDynamicClient()
+			dynamicClient.PrependReactor("list", "topologies", func(k8stesting.Action) (bool, runtime.Object, error) {
+				return true, nil, k8serrors.NewForbidden(kaiTopologyGVR.GroupResource(), "", nil)
+			})
+			assert.Empty(t, gpuTopologyGVRsToCollect(context.Background(), discoveryClient, dynamicClient, kaiGroupResources))
+		})
+
+		t.Run("temporary error", func(t *testing.T) {
+			discoveryClient := newDiscovery(kaiPodGroups, kaiTopologies)
+			dynamicClient := newKAIDynamicClient()
+			dynamicClient.PrependReactor("list", "topologies", func(k8stesting.Action) (bool, runtime.Object, error) {
+				return true, nil, k8serrors.NewServiceUnavailable("overloaded")
+			})
+			// The reflector retries it, so the resource is still collected
+			gvrs := gpuTopologyGVRsToCollect(context.Background(), discoveryClient, dynamicClient, kaiGroupResources)
+			assert.Equal(t, []schema.GroupVersionResource{kaiTopologyGVR}, gvrs)
+		})
 	})
 }
 
@@ -170,6 +242,46 @@ func TestKueueTopologyStore(t *testing.T) {
 		"default": {"rack", "kubernetes.io/hostname"},
 		"blocks":  {"block"},
 	}, levelsByTopology())
+
+	require.NoError(t, store.Update(newTopology("default", "block", "rack")))
+	assert.Equal(t, []string{"block", "rack"}, levelsByTopology()["default"])
+
+	require.NoError(t, store.Delete(newTopology("blocks")))
+	assert.Equal(t, map[string][]string{"default": {"block", "rack"}}, levelsByTopology())
+}
+
+func TestKAITopologyStore(t *testing.T) {
+	wmeta := mockedWorkloadmeta(t)
+	_, store := newKAITopologyStore(wmeta, nil, schema.GroupVersionResource{})
+
+	newTopology := func(name string, levels ...string) *unstructured.Unstructured {
+		levelList := make([]interface{}, 0, len(levels))
+		for _, level := range levels {
+			levelList = append(levelList, map[string]interface{}{"nodeLabel": level})
+		}
+		return &unstructured.Unstructured{Object: map[string]interface{}{
+			"apiVersion": "kai.scheduler/v1alpha1",
+			"kind":       "Topology",
+			"metadata":   map[string]interface{}{"name": name, "uid": "uid-" + name},
+			"spec":       map[string]interface{}{"levels": levelList},
+		}}
+	}
+	levelsByTopology := func() map[string][]string {
+		result := map[string][]string{}
+		for _, topology := range wmeta.ListKubernetesKAITopologies() {
+			result[topology.ID] = topology.Levels
+		}
+		return result
+	}
+
+	require.NoError(t, store.Add(newTopology("default", "rack", "kubernetes.io/hostname")))
+	require.NoError(t, store.Add(newTopology("blocks", "block")))
+	assert.Equal(t, map[string][]string{
+		"default": {"rack", "kubernetes.io/hostname"},
+		"blocks":  {"block"},
+	}, levelsByTopology())
+	// Not mixed up with the Kueue Topologies of the same name
+	assert.Empty(t, wmeta.ListKubernetesKueueTopologies())
 
 	require.NoError(t, store.Update(newTopology("default", "block", "rack")))
 	assert.Equal(t, []string{"block", "rack"}, levelsByTopology()["default"])
@@ -214,6 +326,14 @@ gpu_topology:
 	assert.Equal(t, []toleration{{Key: "node.kubernetes.io/unreachable", Operator: "Exists", Effect: "NoExecute", TolerationSeconds: &seconds}}, unmarshal(cfg))
 }
 
+// gpu_topology.kai.node_pool_label is read by the gpu_topology check
+func TestKAINodePoolLabelConfig(t *testing.T) {
+	assert.Equal(t, "kai.scheduler/node-pool", configmock.New(t).GetString("gpu_topology.kai.node_pool_label"))
+
+	t.Setenv("DD_GPU_TOPOLOGY_KAI_NODE_POOL_LABEL", "example.com/pool")
+	assert.Equal(t, "example.com/pool", configmock.New(t).GetString("gpu_topology.kai.node_pool_label"))
+}
+
 // The GPU requests are only parsed when a leader can report them
 func TestPodParserOptions(t *testing.T) {
 	gpuTopology := map[string]interface{}{
@@ -227,6 +347,20 @@ func TestPodParserOptions(t *testing.T) {
 	assert.False(t, podParserOptions(config.NewMockWithOverrides(t, gpuTopology)).GPUTopology)
 
 	assert.False(t, podParserOptions(config.NewMockWithOverrides(t, map[string]interface{}{})).GPUTopology)
+
+	// KAI only
+	assert.True(t, podParserOptions(config.NewMockWithOverrides(t, map[string]interface{}{
+		"gpu_topology.enabled":                true,
+		"cluster_agent.kai_scheduler.enabled": true,
+		"leader_election":                     true,
+	})).GPUTopology)
+	// Schedulers without gpu_topology: unchanged
+	assert.False(t, podParserOptions(config.NewMockWithOverrides(t, map[string]interface{}{
+		"gpu_topology.enabled":                false,
+		"cluster_agent.kueue.enabled":         true,
+		"cluster_agent.kai_scheduler.enabled": true,
+		"leader_election":                     true,
+	})).GPUTopology)
 }
 
 // The minimal and full pod parsers fill the same GPU requests
@@ -331,4 +465,83 @@ func TestStartGPUTopologyKueueStores(t *testing.T) {
 			}
 		})
 	}
+}
+
+// The gate waits for the KAI Topology store, which never blocks the Cluster
+// Agent readiness (startGPUTopologyKAIStores returns no store for it)
+func TestStartGPUTopologyKAIStores(t *testing.T) {
+	topologyGVR := schema.GroupVersionResource{Group: "kai.scheduler", Version: "v1alpha1", Resource: "topologies"}
+
+	tests := []struct {
+		name string
+		// listError is returned by every list of KAI Topologies
+		listError    error
+		expectSynced bool
+	}{
+		{name: "synced", expectSynced: true},
+		// The reflector keeps retrying, so the check keeps waiting
+		{name: "temporary error", listError: k8serrors.NewServiceUnavailable("overloaded")},
+		// The store is skipped, so it doesn't block the check forever
+		{name: "missing RBAC", listError: k8serrors.NewForbidden(topologyGVR.GroupResource(), "", nil), expectSynced: true},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			discoveryClient := fakeclientset.NewSimpleClientset().Discovery().(*fakediscovery.FakeDiscovery)
+			discoveryClient.Resources = []*metav1.APIResourceList{
+				{GroupVersion: "kai.scheduler/v1alpha1", APIResources: []metav1.APIResource{{Name: "topologies"}}},
+			}
+			dynamicClient := fakedynamic.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(), map[schema.GroupVersionResource]string{
+				topologyGVR: "TopologyList",
+			})
+			if test.listError != nil {
+				dynamicClient.PrependReactor("list", "topologies", func(k8stesting.Action) (bool, runtime.Object, error) {
+					return true, nil, test.listError
+				})
+			}
+
+			gate := gputopologygate.New()
+			gate.SetPodStore(syncedFakeStore{})
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+
+			startGPUTopologyKAIStores(ctx, mockedWorkloadmeta(t), discoveryClient, dynamicClient, dynamicClient, gate)
+
+			if test.expectSynced {
+				require.Eventually(t, gate.Synced, 10*time.Second, 10*time.Millisecond)
+			} else {
+				assert.Never(t, gate.Synced, 200*time.Millisecond, 10*time.Millisecond)
+			}
+		})
+	}
+
+	t.Run("synced only after the KAI Topology store", func(t *testing.T) {
+		discoveryClient := fakeclientset.NewSimpleClientset().Discovery().(*fakediscovery.FakeDiscovery)
+		discoveryClient.Resources = []*metav1.APIResourceList{
+			{GroupVersion: "kai.scheduler/v1alpha1", APIResources: []metav1.APIResource{{Name: "topologies"}}},
+		}
+		dynamicClient := fakedynamic.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(), map[schema.GroupVersionResource]string{
+			topologyGVR: "TopologyList",
+		})
+		// The API server fails the LIST until it recovers
+		var recovered atomic.Bool
+		dynamicClient.PrependReactor("list", "topologies", func(k8stesting.Action) (bool, runtime.Object, error) {
+			if recovered.Load() {
+				return false, nil, nil
+			}
+			return true, nil, k8serrors.NewServiceUnavailable("overloaded")
+		})
+
+		gate := gputopologygate.New()
+		gate.SetPodStore(syncedFakeStore{})
+		gate.AddStores(syncedFakeStore{}) // nodes
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+
+		startGPUTopologyKAIStores(ctx, mockedWorkloadmeta(t), discoveryClient, dynamicClient, dynamicClient, gate)
+		assert.Never(t, gate.Synced, 200*time.Millisecond, 10*time.Millisecond)
+
+		recovered.Store(true)
+		require.Eventually(t, gate.Synced, 10*time.Second, 10*time.Millisecond)
+	})
 }

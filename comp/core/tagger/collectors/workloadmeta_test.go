@@ -7592,7 +7592,7 @@ func TestKueuePodUIDTagsPropagate(t *testing.T) {
 	}
 }
 
-func TestProcessEventsIgnoresKueueTopologies(t *testing.T) {
+func TestProcessEventsIgnoresTopologies(t *testing.T) {
 	cfg := configmock.New(t)
 	store := fxutil.Test[workloadmetamock.Mock](t, fx.Options(
 		fx.Provide(func() log.Component { return logmock.New(t) }),
@@ -7609,10 +7609,16 @@ func TestProcessEventsIgnoresKueueTopologies(t *testing.T) {
 		EntityID: workloadmeta.EntityID{Kind: workloadmeta.KindKubernetesKueueTopology, ID: "default"},
 		Levels:   []string{"kubernetes.io/hostname"},
 	}
+	kaiTopology := &workloadmeta.KubernetesKAITopology{
+		EntityID: workloadmeta.EntityID{Kind: workloadmeta.KindKubernetesKAITopology, ID: "default"},
+		Levels:   []string{"kubernetes.io/hostname"},
+	}
 	collector.processEvents(workloadmeta.EventBundle{
 		Events: []workloadmeta.Event{
 			{Type: workloadmeta.EventTypeSet, Entity: topology},
 			{Type: workloadmeta.EventTypeUnset, Entity: topology},
+			{Type: workloadmeta.EventTypeSet, Entity: kaiTopology},
+			{Type: workloadmeta.EventTypeUnset, Entity: kaiTopology},
 		},
 		Ch: make(chan struct{}),
 	})

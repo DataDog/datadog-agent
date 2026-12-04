@@ -87,6 +87,11 @@ const (
 	KAIPodGroupResourceName = "podgroups"
 	// KAIPodGroupAnnotationKey is the pod annotation key set by KAI Scheduler with the PodGroup name
 	KAIPodGroupAnnotationKey = "pod-group-name"
+	// KAITopologyGroupName is the API group of the KAI Scheduler Topology
+	// resource. It differs from KAIGroupName.
+	KAITopologyGroupName = "kai.scheduler"
+	// KAITopologyResourceName is the plural resource name for KAI Scheduler Topology objects
+	KAITopologyResourceName = "topologies"
 	// KAIQueueLabelKey is the label key used to assign a workload to a KAI Scheduler queue
 	KAIQueueLabelKey = "kai.scheduler/queue"
 	// ArgoRolloutLabelKey is the label key that is present when the resource is managed by Argo Rollouts

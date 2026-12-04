@@ -167,15 +167,16 @@ func (p kueueTopologyParser) Parse(obj interface{}) workloadmeta.Entity {
 			ID:   workloadmeta.GenerateKueueTopologyEntityID(meta.Name),
 		},
 		EntityMeta: meta,
-		Levels:     kueueTopologyLevels(u),
+		Levels:     topologyLevelNodeLabels(u),
 	}
 }
 
-// kueueTopologyLevels returns the node labels of spec.levels, in order. The
-// field is the same in v1alpha1, v1beta1 and v1beta2. A level without a node
+// topologyLevelNodeLabels returns the node labels of spec.levels, in order.
+// The field is the same in the Kueue Topology (v1alpha1, v1beta1 and v1beta2)
+// and the KAI Scheduler Topology (v1alpha1). A level without a node
 // label is malformed (the API server rejects it), so it is skipped rather
 // than kept as an empty label.
-func kueueTopologyLevels(u *unstructured.Unstructured) []string {
+func topologyLevelNodeLabels(u *unstructured.Unstructured) []string {
 	levels, found, _ := unstructured.NestedSlice(u.Object, "spec", "levels")
 	if !found {
 		return nil

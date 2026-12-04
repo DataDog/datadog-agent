@@ -33,18 +33,26 @@ var kueueResourceFlavorGroupResource = schema.GroupResource{
 	Resource: kubernetes.KueueResourceFlavorResourceName,
 }
 
-// shouldHaveGPUTopologyData returns true when the gpu_topology check needs
-// data from workloadmeta: Kueue Topologies and ResourceFlavors, nodes, and pods
-// with their GPU requests. It requires the Kueue metadata collection.
-func shouldHaveGPUTopologyData(cfg config.Reader) bool {
-	return cfg.GetBool("gpu_topology.enabled") && shouldHaveKueueMetadata(cfg)
+var kaiTopologyGroupResource = schema.GroupResource{
+	Group:    kubernetes.KAITopologyGroupName,
+	Resource: kubernetes.KAITopologyResourceName,
 }
 
-// warnIfGPUTopologyWithoutKueue logs a warning when gpu_topology is enabled
-// but can't work because the Kueue metadata collection is disabled.
-func warnIfGPUTopologyWithoutKueue(cfg config.Reader) {
-	if cfg.GetBool("gpu_topology.enabled") && !shouldHaveKueueMetadata(cfg) {
-		log.Warnf("gpu_topology.enabled requires cluster_agent.kueue.enabled, GPU topology data won't be collected")
+// shouldHaveGPUTopologyData returns true when the gpu_topology check needs
+// data from workloadmeta: nodes, pods with their GPU requests, and the
+// topologies of the enabled schedulers (Kueue Topologies and ResourceFlavors,
+// KAI Scheduler Topologies). It requires the Kueue or the KAI Scheduler
+// metadata collection, which both collect every pod at startup.
+func shouldHaveGPUTopologyData(cfg config.Reader) bool {
+	return cfg.GetBool("gpu_topology.enabled") && (shouldHaveKueueMetadata(cfg) || shouldHaveKAIMetadata(cfg))
+}
+
+// warnIfGPUTopologyWithoutScheduler logs a warning when gpu_topology is
+// enabled but can't work because neither the Kueue nor the KAI Scheduler
+// metadata collection is enabled.
+func warnIfGPUTopologyWithoutScheduler(cfg config.Reader) {
+	if cfg.GetBool("gpu_topology.enabled") && !shouldHaveGPUTopologyData(cfg) {
+		log.Warnf("gpu_topology.enabled requires cluster_agent.kueue.enabled or cluster_agent.kai_scheduler.enabled, GPU topology data won't be collected")
 	}
 }
 
@@ -58,20 +66,22 @@ func warnIfGPUTopologyWithoutLeaderElection(cfg config.Reader) {
 	}
 }
 
-// kueueGVRsToCollect returns the served version of each Kueue resource that
-// can be listed. Like the other Kueue resources, it uses the group's preferred
-// version, or else any version serving the resource (Topology is served on
-// v1alpha1, v1beta1 or v1beta2 depending on the Kueue release). probeClient is
+// gpuTopologyGVRsToCollect returns the served version of each scheduler
+// resource (Kueue or KAI Scheduler) that can be listed. Like the other Kueue
+// resources, it uses the group's preferred version, or else any version
+// serving the resource (the Kueue Topology is served on v1alpha1, v1beta1 or
+// v1beta2 depending on the Kueue release). probeClient is
 // used to check RBAC: a resource that is forbidden is skipped with a single
 // warning instead of retrying forever and blocking readiness. Other errors are
 // temporary, so the resource is still collected. It must have a
 // request timeout, because the probe blocks the collector start.
-func kueueGVRsToCollect(ctx context.Context, discoveryClient discovery.DiscoveryInterface, probeClient dynamic.Interface, groupResources []schema.GroupResource) []schema.GroupVersionResource {
+func gpuTopologyGVRsToCollect(ctx context.Context, discoveryClient discovery.DiscoveryInterface, probeClient dynamic.Interface, groupResources []schema.GroupResource) []schema.GroupVersionResource {
 	// Not using getGVRsForRequestedResources because it logs missing resources
-	// as errors, and Topologies only exist with Kueue >= 0.9.
+	// as errors, and Topologies only exist with Kueue >= 0.9 and recent KAI
+	// Scheduler releases.
 	groupResourceToVersion, err := discoverGroupResourceVersions(discoveryClient)
 	if err != nil {
-		log.Errorf("failed to discover Kueue resources for the GPU topology: %v", err)
+		log.Errorf("failed to discover scheduler resources for the GPU topology: %v", err)
 		return nil
 	}
 
@@ -91,7 +101,7 @@ func kueueGVRsToCollect(ctx context.Context, discoveryClient discovery.Discovery
 		}
 		if err != nil {
 			// Only missing RBAC is permanent: other errors (timeouts, 5xx)
-			// are retried by the reflector, like for the other Kueue stores
+			// are retried by the reflector, like for the other scheduler stores
 			log.Infof("failed to list %s, will retry: %v", groupResource, err)
 		}
 
@@ -106,10 +116,10 @@ func kueueGVRsToCollect(ctx context.Context, discoveryClient discovery.Discovery
 // without gpu_topology. The Topology store only matters to the gpu_topology
 // check, which waits for the gate, so a Topology that can't be listed (e.g.
 // the Kueue conversion webhook is down) doesn't block the Cluster Agent
-// readiness. probeClient must have a request timeout (see kueueGVRsToCollect).
+// readiness. probeClient must have a request timeout (see gpuTopologyGVRsToCollect).
 func startGPUTopologyKueueStores(ctx context.Context, wlmetaStore workloadmeta.Component, discoveryClient discovery.DiscoveryInterface, probeClient dynamic.Interface, client dynamic.Interface, gate *gputopologygate.Gate) []syncedStore {
 	var readinessStores []syncedStore
-	for _, gvr := range kueueGVRsToCollect(ctx, discoveryClient, probeClient, []schema.GroupResource{kueueResourceFlavorGroupResource, kueueTopologyGroupResource}) {
+	for _, gvr := range gpuTopologyGVRsToCollect(ctx, discoveryClient, probeClient, []schema.GroupResource{kueueResourceFlavorGroupResource, kueueTopologyGroupResource}) {
 		switch gvr.GroupResource() {
 		case kueueResourceFlavorGroupResource:
 			reflector, store, err := newKueueResourceFlavorStore(wlmetaStore, client, gvr)
@@ -127,4 +137,17 @@ func startGPUTopologyKueueStores(ctx context.Context, wlmetaStore workloadmeta.C
 		}
 	}
 	return readinessStores
+}
+
+// startGPUTopologyKAIStores starts the KAI Scheduler Topology store if it can
+// be listed, and registers it with the GPU topology gate. Like the Kueue
+// Topology store, it isn't part of the Cluster Agent readiness: only the
+// gpu_topology check waits for it. probeClient must have a request timeout
+// (see gpuTopologyGVRsToCollect).
+func startGPUTopologyKAIStores(ctx context.Context, wlmetaStore workloadmeta.Component, discoveryClient discovery.DiscoveryInterface, probeClient dynamic.Interface, client dynamic.Interface, gate *gputopologygate.Gate) {
+	for _, gvr := range gpuTopologyGVRsToCollect(ctx, discoveryClient, probeClient, []schema.GroupResource{kaiTopologyGroupResource}) {
+		reflector, store := newKAITopologyStore(wlmetaStore, client, gvr)
+		gate.AddStores(store)
+		go reflector.Run(ctx.Done())
+	}
 }

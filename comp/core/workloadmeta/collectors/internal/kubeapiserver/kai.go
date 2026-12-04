@@ -67,3 +67,36 @@ func newKAIPodGroupStore(wlmetaStore workloadmeta.Component, client dynamic.Inte
 	)
 	return reflector, store
 }
+
+func newKAITopologyStore(wlmetaStore workloadmeta.Component, client dynamic.Interface, gvr schema.GroupVersionResource) (*cache.Reflector, *reflectorStore) {
+	listerWatcher := &cache.ListWatch{
+		ListWithContextFunc: func(ctx context.Context, options metav1.ListOptions) (runtime.Object, error) {
+			obj, err := client.Resource(gvr).Namespace(metav1.NamespaceAll).List(ctx, options)
+			if err != nil {
+				return nil, fmt.Errorf("listing KAI %s: %w", gvr.Resource, err)
+			}
+			return obj, nil
+		},
+		WatchFuncWithContext: func(ctx context.Context, options metav1.ListOptions) (watch.Interface, error) {
+			watcher, err := client.Resource(gvr).Namespace(metav1.NamespaceAll).Watch(ctx, options)
+			if err != nil {
+				return nil, fmt.Errorf("watching KAI %s: %w", gvr.Resource, err)
+			}
+			return watcher, nil
+		},
+	}
+
+	store := &reflectorStore{
+		wlmetaStore: wlmetaStore,
+		seen:        make(map[string]workloadmeta.EntityID),
+		parser:      kubernetesresourceparsers.NewKAITopologyParser(),
+	}
+	reflector := cache.NewNamedReflector(
+		componentName,
+		listerWatcher,
+		&unstructured.Unstructured{},
+		store,
+		noResync,
+	)
+	return reflector, store
+}

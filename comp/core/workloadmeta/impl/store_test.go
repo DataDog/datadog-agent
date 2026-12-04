@@ -1849,6 +1849,24 @@ func TestListKubernetesMetadata(t *testing.T) {
 	assert.ElementsMatch(t, []*wmdef.KubernetesMetadata{&deploymentMetadata}, wmeta.ListKubernetesMetadata(nil))
 }
 
+func TestListKAITopologies(t *testing.T) {
+	wmeta := newWorkloadmetaObject(t)
+
+	assert.Empty(t, wmeta.ListKubernetesKAITopologies())
+
+	topology := wmdef.KubernetesKAITopology{
+		EntityID:   wmdef.EntityID{Kind: wmdef.KindKubernetesKAITopology, ID: "default"},
+		EntityMeta: wmdef.EntityMeta{Name: "default"},
+		Levels:     []string{"cloud.provider.com/topology-rack", "kubernetes.io/hostname"},
+	}
+	wmeta.handleEvents([]wmdef.CollectorEvent{
+		{Type: wmdef.EventTypeSet, Source: fooSource, Entity: &topology},
+	})
+
+	assert.ElementsMatch(t, []*wmdef.KubernetesKAITopology{&topology}, wmeta.ListKubernetesKAITopologies())
+	assert.Empty(t, wmeta.ListKubernetesKueueTopologies())
+}
+
 func TestListKueueTopologiesAndResourceFlavors(t *testing.T) {
 	wmeta := newWorkloadmetaObject(t)
 

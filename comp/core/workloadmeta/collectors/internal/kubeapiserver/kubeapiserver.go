@@ -276,7 +276,7 @@ func (c *collector) Start(ctx context.Context, wlmetaStore workloadmeta.Componen
 	objectStores = append(objectStores, nodeStore)
 	go nodeReflector.Run(ctx.Done())
 
-	warnIfGPUTopologyWithoutKueue(c.config)
+	warnIfGPUTopologyWithoutScheduler(c.config)
 	warnIfGPUTopologyWithoutLeaderElection(c.config)
 	gpuTopologyEnabled := shouldHaveGPUTopologyData(c.config)
 	if gpuTopologyEnabled {
@@ -294,7 +294,7 @@ func (c *collector) Start(ctx context.Context, wlmetaStore workloadmeta.Componen
 		} else {
 			reflector, store := newPodStore(wlmetaStore, c.config, client)
 			if gpuTopologyEnabled {
-				// Kueue already needs pods at startup, on every replica
+				// Kueue and KAI already need pods at startup, on every replica
 				c.gpuTopologyGate.SetPodStore(store)
 			}
 			objectStores = append(objectStores, store)
@@ -381,6 +381,12 @@ func (c *collector) Start(ctx context.Context, wlmetaStore workloadmeta.Componen
 				reflector, _ := newKAIPodGroupStore(wlmetaStore, apiserverClient.DynamicInformerCl, gvr, c.config)
 				go reflector.Run(ctx.Done())
 			}
+		}
+
+		if gpuTopologyEnabled {
+			// Probed first, so that missing RBAC is skipped with one warning.
+			// Only the gpu_topology check waits for it, not the readiness.
+			startGPUTopologyKAIStores(ctx, wlmetaStore, client.Discovery(), apiserverClient.DynamicCl, apiserverClient.DynamicInformerCl, c.gpuTopologyGate)
 		}
 	}
 

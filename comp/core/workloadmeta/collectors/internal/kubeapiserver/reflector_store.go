@@ -294,6 +294,11 @@ func entityFromEntityID(entityID workloadmeta.EntityID) (workloadmeta.Entity, er
 			EntityID: entityID,
 		}, nil
 
+	case workloadmeta.KindKubernetesKAITopology:
+		return &workloadmeta.KubernetesKAITopology{
+			EntityID: entityID,
+		}, nil
+
 	case workloadmeta.KindKubernetesAutoscaler:
 		return &workloadmeta.KubernetesAutoscaler{
 			EntityID: entityID,
