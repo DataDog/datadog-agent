@@ -147,7 +147,7 @@ unstripped_go_binary, _unstripped_go_binary_internal = with_cfg(
 
 _no_inline_go_binary, _ = with_cfg(
     go_binary,
-).set(
+).extend(
     Label("@rules_go//go/config:gc_goopts"),
     ["-l"],
 ).build()
