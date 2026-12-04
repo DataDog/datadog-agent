@@ -44,6 +44,7 @@ func ExecuteCommand(ctx context.Context, conn *SSHConnection, cmd *profile.Plain
 	if err != nil {
 		return nil, err
 	}
+	cmd.Validator.ValidateResult(r)
 	return r, r.FormattedError()
 }
 
@@ -121,7 +122,8 @@ func runInteractive(ctx context.Context, conn *SSHConnection, cmd *profile.Plain
 	return r, r.FormattedError()
 }
 
-// runMain runs the command, captures its output, and validates it.
+// runMain runs the command and captures its output. It does not validate the
+// output; callers apply cmd.Validator.
 func runMain(ctx context.Context, client sshClient, cmd *profile.PlainCommand) (*types.CommandResult, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
@@ -143,7 +145,6 @@ func runMain(ctx context.Context, client sshClient, cmd *profile.PlainCommand) (
 	}()
 	select {
 	case r := <-ch:
-		cmd.Validator.ValidateResult(r)
 		return r, nil
 	case <-ctx.Done():
 		return nil, ctx.Err()
