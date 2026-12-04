@@ -188,11 +188,12 @@ func NewOpenShiftCluster(env config.Env, vm *remote.Host, name string, args Open
 		// Wait for the cluster to be stable before proceeding. crc start gives up waiting for the
 		// cluster operators after 10 minutes, with a mere warning, and a cluster whose operators are
 		// still progressing can restart its API servers under the tests.
+		// crc reports OpenShift as Running once no cluster operator is progressing or degraded.
+		// Require it, all nodes to be Ready, and the API server to answer through the socat
+		// forwarding that the tests use, for 6 checks in a row, 10 seconds apart. Give up after about
+		// 20 minutes.
 		waitControlPlane, err := runner.Command(commonEnvironment.CommonNamer().ResourceName("wait-control-plane-ready"), &command.Args{
 			Create: pulumi.String(`
-# crc reports OpenShift as Running once no cluster operator is progressing or degraded.
-# Require it, all nodes to be Ready, and the API server to answer through the socat forwarding
-# that the tests use, for 6 checks in a row, 10 seconds apart, for about 20 minutes.
 ocEnv=$(crc oc-env) || exit 1
 eval "$ocEnv"
 export KUBECONFIG=~/.crc/machines/crc/kubeconfig
