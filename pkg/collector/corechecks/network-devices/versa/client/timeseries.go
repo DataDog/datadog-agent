@@ -135,6 +135,10 @@ func flattenTimeseries(series []AnalyticsTimeseries, metrics []string, groupBy i
 		filled int
 	}
 	buckets := make(map[string]map[int64]*bucket)
+	// newest is the bucket Versa is still filling. Every entity reports into the same
+	// wall clock aligned buckets, so any older bucket is closed, whichever entity it
+	// belongs to. Null points count: a still filling bucket can come back as all nulls.
+	var newest int64
 
 	for _, s := range series {
 		index, ok := metricIndex[s.Metric]
@@ -156,6 +160,9 @@ func flattenTimeseries(series []AnalyticsTimeseries, metrics []string, groupBy i
 			if !ok {
 				continue
 			}
+			if int64(millis) > newest {
+				newest = int64(millis)
+			}
 			value, ok := point[1].(float64)
 			if !ok {
 				// Versa sends null for a bucket the entity did not report in.
@@ -175,17 +182,8 @@ func flattenTimeseries(series []AnalyticsTimeseries, metrics []string, groupBy i
 	}
 
 	names := make([]string, 0, len(buckets))
-	// newest is the bucket Versa is still filling. Every entity reports into the same
-	// wall clock aligned buckets, so any older bucket is closed, whichever entity it
-	// belongs to.
-	var newest int64
-	for name, byTime := range buckets {
+	for name := range buckets {
 		names = append(names, name)
-		for timestamp := range byTime {
-			if timestamp > newest {
-				newest = timestamp
-			}
-		}
 	}
 	sort.Strings(names)
 
