@@ -133,6 +133,60 @@ func TestCommandModePass(t *testing.T) {
 	}
 }
 
+func TestFramedHelperProcess(t *testing.T) {
+	if os.Getenv("TEST2JSON_FRAMED_HELPER") == "" {
+		return
+	}
+	t.Log("framed output line")
+}
+
+func TestCommandModeRealTestV(t *testing.T) {
+	t.Setenv("TEST2JSON_FRAMED_HELPER", "1")
+	var stdout, stderr bytes.Buffer
+
+	code := run(
+		[]string{"-t", "-p", "example/framed", os.Args[0], "-test.v=test2json", "-test.run=^TestFramedHelperProcess$"},
+		strings.NewReader(""),
+		&stdout,
+		&stderr,
+	)
+	if code != 0 {
+		t.Fatalf("expected exit 0, got %d (stderr=%q, stdout=%q)", code, stderr.String(), stdout.String())
+	}
+	if stderr.Len() != 0 {
+		t.Fatalf("expected empty stderr, got %q", stderr.String())
+	}
+
+	events := decodeEvents(t, stdout.String())
+	var sawStart, sawRun, sawOutput, sawPassTest, sawPassPkg bool
+	for _, e := range events {
+		if e.Time == "" {
+			t.Errorf("expected timestamp on event %+v", e)
+		}
+		if e.Package != "example/framed" {
+			t.Errorf("expected package example/framed, got %q", e.Package)
+		}
+		switch {
+		case e.Action == "start" && e.Test == "":
+			sawStart = true
+		case e.Action == "run" && e.Test == "TestFramedHelperProcess":
+			sawRun = true
+		case e.Action == "output" && e.Test == "TestFramedHelperProcess" && strings.Contains(e.Output, "framed output line"):
+			sawOutput = true
+		case e.Action == "pass" && e.Test == "TestFramedHelperProcess":
+			sawPassTest = true
+		case e.Action == "pass" && e.Test == "":
+			sawPassPkg = true
+		}
+	}
+	if !sawStart || !sawRun || !sawOutput || !sawPassTest || !sawPassPkg {
+		t.Fatalf(
+			"missing expected events (start=%v run=%v output=%v passTest=%v passPkg=%v) in %+v",
+			sawStart, sawRun, sawOutput, sawPassTest, sawPassPkg, events,
+		)
+	}
+}
+
 func TestCommandModeFail(t *testing.T) {
 	t.Setenv("TEST2JSON_HELPER_MODE", "fail")
 	var stdout, stderr bytes.Buffer

@@ -13,6 +13,20 @@ copy_file(
 )
 
 copy_file(
+    name = "signal_unix_src",
+    src = "_signal_unix.go",
+    out = "signal_unix.go",
+    visibility = ["//visibility:private"],
+)
+
+copy_file(
+    name = "signal_notunix_src",
+    src = "_signal_notunix.go",
+    out = "signal_notunix.go",
+    visibility = ["//visibility:private"],
+)
+
+copy_file(
     name = "main_test_src",
     src = "_main_test.go",
     out = "main_test.go",
@@ -21,7 +35,11 @@ copy_file(
 
 go_library(
     name = "test2json_lib",
-    srcs = [":main_src"],
+    srcs = [
+        ":main_src",
+        ":signal_notunix_src",
+        ":signal_unix_src",
+    ],
     importpath = "github.com/DataDog/datadog-agent/internal/tools/test2json",
     visibility = ["//visibility:private"],
     deps = ["@rules_go//go/tools/bzltestutil"],
