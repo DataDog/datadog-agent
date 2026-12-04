@@ -510,17 +510,28 @@ func (s *upgradeScenarioSuite) stopExperiment(pkg packageName) (string, error) {
 
 func (s *upgradeScenarioSuite) mustStartExperiment(pkg packageName, version string) {
 	_, err := s.startExperiment(pkg, version)
-	require.NoError(s.T(), err, "Failed to start experiment: %s", s.Env().RemoteHost.MustExecute("cat /tmp/start_experiment.log"))
+	s.requireExperimentCommandSucceeded(err, "start", "/tmp/start_experiment.log")
 }
 
 func (s *upgradeScenarioSuite) mustPromoteExperiment(pkg packageName) {
 	_, err := s.promoteExperiment(pkg)
-	require.NoError(s.T(), err, "Failed to promote experiment: %s", s.Env().RemoteHost.MustExecute("cat /tmp/promote_experiment.log"))
+	s.requireExperimentCommandSucceeded(err, "promote", "/tmp/promote_experiment.log")
 }
 
 func (s *upgradeScenarioSuite) mustStopExperiment(pkg packageName) {
 	_, err := s.stopExperiment(pkg)
-	require.NoError(s.T(), err, "Failed to stop experiment: %s", s.Env().RemoteHost.MustExecute("cat /tmp/stop_experiment.log"))
+	s.requireExperimentCommandSucceeded(err, "stop", "/tmp/stop_experiment.log")
+}
+
+func (s *upgradeScenarioSuite) requireExperimentCommandSucceeded(err error, operation string, logPath string) {
+	if err == nil {
+		return
+	}
+	commandLog, logErr := s.Env().RemoteHost.Execute("cat " + logPath)
+	if logErr != nil {
+		commandLog = fmt.Sprintf("could not read %s: %v", logPath, logErr)
+	}
+	require.NoError(s.T(), err, "Failed to %s experiment: %s", operation, commandLog)
 }
 
 func (s *upgradeScenarioSuite) setCatalog(newCatalog catalog) {
