@@ -268,7 +268,7 @@ else
     rm -rf "$BUILD_DIR/build/openssl-${OPENSSL_VERSION}"
     extract_gz "$TARBALL" "$BUILD_DIR/build"
     cd "$BUILD_DIR/build/openssl-${OPENSSL_VERSION}"
-    # Hardening flags match the Linux omnibus/bazel build (deps/openssl.BUILD.bazel
+    # Hardening flags match the Linux omnibus/bazel build (deps/openssl/openssl.BUILD.bazel
     # DEFAULT_CONFIG): strip legacy/weak algorithms and the GOST engine.
     # no-zlib (not zlib-dynamic like Linux, on purpose): shared zlib can't be
     # dlopen'd on AIX.

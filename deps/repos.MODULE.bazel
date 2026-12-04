@@ -201,23 +201,6 @@ http_archive(
 )
 
 http_archive(
-    name = "openssl",
-    build_file = "//deps:openssl.BUILD.bazel",
-    patch_strip = 1,
-    patches = [
-        "//deps/openssl:0001-Set-the-install-name-to-use-rpath-instead-of-absolut.patch",
-        "//deps/openssl:0002-Strip-the-build-root-from-the-embedded-compiler-flags.patch",
-        "//deps/openssl:0003-Resolve-the-default-directories-relative-to-the-install-prefix.patch",
-    ],
-    sha256 = "809c73022dfbda5dc7c6c6908cb838d59cbbace61c02f4e6b5cbf0b3c456ca03",
-    strip_prefix = "openssl-3.5.10",
-    urls = [
-        "https://github.com/openssl/openssl/releases/download/openssl-3.5.10/openssl-3.5.10.tar.gz",
-        "https://www.openssl.org/source/openssl-3.5.10.tar.gz",
-    ],
-)
-
-http_archive(
     name = "openssl_fips",
     files = {
         "BUILD.bazel": "//deps/openssl_fips:openssl_fips.BUILD.bazel",
