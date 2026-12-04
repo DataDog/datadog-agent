@@ -22,7 +22,11 @@ new-e2e-agent-platform-install-script-suse-a7-x86_64:
     - .new-e2e_install_script
     - .new-e2e_suse_a7_x86_64
     - .new-e2e_agent_a7
-  rules: !reference [.on_install_script_tests]
+    - .new-e2e_bazel_suse_x86_64
+  rules:
+    - !reference [.on_install_script_tests]
+    - !reference [.on_bazel_package_changes]
+    - !reference [.manual]
   variables:
     FLAVOR: datadog-agent
 
@@ -32,7 +36,7 @@ new-e2e-agent-platform-install-script-suse-a7-arm64:
     - .new-e2e_install_script
     - .new-e2e_suse_a7_arm64
     - .new-e2e_agent_a7
-  rules: !reference [.on_all_install_script_tests]
+    - .new-e2e_bazel_suse_arm64
   variables:
     FLAVOR: datadog-agent
 
@@ -42,7 +46,11 @@ new-e2e-agent-platform-install-script-suse-iot-agent-a7-x86_64:
     - .new-e2e_install_script
     - .new-e2e_suse_a7_x86_64
     - .new-e2e_agent_a7
-  rules: !reference [.on_install_script_tests]
+    - .new-e2e_bazel_suse_x86_64
+  rules:
+    - !reference [.on_install_script_tests]
+    - !reference [.on_bazel_package_changes]
+    - !reference [.manual]
   variables:
     FLAVOR: datadog-iot-agent
 
@@ -52,6 +60,7 @@ new-e2e-agent-platform-install-script-suse-dogstatsd-a7-x86_64:
     - .new-e2e_install_script
     - .new-e2e_suse_a7_x86_64
     - .new-e2e_agent_a7
+    - .new-e2e_bazel_suse_x86_64
   variables:
     FLAVOR: datadog-dogstatsd
 
@@ -70,6 +79,7 @@ new-e2e-agent-platform-step-by-step-suse-a7-x86_64:
     - .new-e2e_step_by_step
     - .new-e2e_suse_a7_x86_64
     - .new-e2e_agent_a7
+    - .new-e2e_bazel_suse_x86_64
   rules:
     !reference [.on_deploy]
   variables:
@@ -81,6 +91,7 @@ new-e2e-agent-platform-step-by-step-suse-a7-arm64:
     - .new-e2e_step_by_step
     - .new-e2e_suse_a7_arm64
     - .new-e2e_agent_a7
+    - .new-e2e_bazel_suse_arm64
   rules:
     !reference [.on_deploy]
   variables:
@@ -92,6 +103,7 @@ new-e2e-agent-platform-install-script-upgrade7-suse-x86_64:
     - .new-e2e_script_upgrade7
     - .new-e2e_suse_a7_x86_64
     - .new-e2e_agent_a7
+    - .new-e2e_bazel_suse_x86_64
   variables:
     FLAVOR: datadog-agent
   parallel:
@@ -105,6 +117,7 @@ new-e2e-agent-platform-install-script-upgrade7-suse-iot-agent-x86_64:
     - .new-e2e_script_upgrade7
     - .new-e2e_suse_a7_x86_64
     - .new-e2e_agent_a7
+    - .new-e2e_bazel_suse_x86_64
   variables:
     FLAVOR: datadog-iot-agent
   parallel:

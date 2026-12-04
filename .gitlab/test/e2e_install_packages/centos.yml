@@ -31,7 +31,11 @@ new-e2e-agent-platform-install-script-centos-a7-x86_64:
     - .new-e2e_install_script
     - .new-e2e_centos_a7_x86_64
     - .new-e2e_agent_a7
-  rules: !reference [.on_install_script_tests]
+    - .new-e2e_bazel_rpm_x86_64
+  rules:
+    - !reference [.on_install_script_tests]
+    - !reference [.on_bazel_package_changes]
+    - !reference [.manual]
   variables:
     FLAVOR: datadog-agent
 
@@ -41,7 +45,11 @@ new-e2e-agent-platform-install-script-centos-iot-agent-a7-x86_64:
     - .new-e2e_install_script
     - .new-e2e_centos_a7_x86_64
     - .new-e2e_agent_a7
-  rules: !reference [.on_install_script_tests]
+    - .new-e2e_bazel_rpm_x86_64
+  rules:
+    - !reference [.on_install_script_tests]
+    - !reference [.on_bazel_package_changes]
+    - !reference [.manual]
   variables:
     FLAVOR: datadog-iot-agent
 
@@ -51,6 +59,7 @@ new-e2e-agent-platform-install-script-centos-dogstatsd-a7-x86_64:
     - .new-e2e_install_script
     - .new-e2e_centos_a7_x86_64
     - .new-e2e_agent_a7
+    - .new-e2e_bazel_rpm_x86_64
   variables:
     FLAVOR: datadog-dogstatsd
 
@@ -107,6 +116,7 @@ new-e2e-agent-platform-step-by-step-centos-a7-x86_64:
     - .new-e2e_step_by_step
     - .new-e2e_centos_a7_x86_64
     - .new-e2e_agent_a7
+    - .new-e2e_bazel_rpm_x86_64
   rules: !reference [.on_deploy]
   variables:
     FLAVOR: datadog-agent
@@ -117,6 +127,7 @@ new-e2e-agent-platform-install-script-upgrade7-centos-x86_64:
     - .new-e2e_script_upgrade7
     - .new-e2e_centos_a7_x86_64
     - .new-e2e_agent_a7
+    - .new-e2e_bazel_rpm_x86_64
   variables:
     FLAVOR: datadog-agent
 
@@ -126,6 +137,7 @@ new-e2e-platform-integrations-upgrade7-persisting-integrations-centos-x86_64:
     - .new-e2e_script_upgrade_persisting_integrations
     - .new-e2e_centos_a7_x86_64
     - .new-e2e_agent_a7
+    - .new-e2e_bazel_rpm_x86_64
   variables:
     FLAVOR: datadog-agent
 
@@ -135,6 +147,7 @@ new-e2e-agent-platform-install-script-upgrade7-centos-iot-agent-x86_64:
     - .new-e2e_script_upgrade7
     - .new-e2e_centos_a7_x86_64
     - .new-e2e_agent_a7
+    - .new-e2e_bazel_rpm_x86_64
   variables:
     FLAVOR: datadog-iot-agent
   parallel:
