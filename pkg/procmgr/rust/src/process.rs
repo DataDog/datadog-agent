@@ -239,6 +239,11 @@ impl StopWait {
     }
 }
 
+/// Source of restart timer generations. Process-wide, so a process removed and
+/// re-added under the same name never gets a generation an old timer can match.
+/// Starts at 1, so 0 is never issued.
+static NEXT_RESTART_GENERATION: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+
 pub struct ManagedProcess {
     name: String,
     uuid: String,
@@ -257,6 +262,9 @@ pub struct ManagedProcess {
     /// Set only where a respawn was skipped because a start condition was
     /// closed, and cleared in `spawn()`.
     restart_block: RestartBlock,
+    /// Generation of the live restart timer, with the exit state that queued it. A timer whose
+    /// generation no longer matches is stale and does nothing.
+    pending_restart: Option<(u64, ProcessState)>,
     origin: ProcessOrigin,
     last_exit_status: Option<std::process::ExitStatus>,
     skip_reasons: Vec<String>,
@@ -317,6 +325,7 @@ impl ManagedProcess {
             stop_requested: false,
             graceful_stop_failed: false,
             restart_block: RestartBlock::None,
+            pending_restart: None,
             origin,
             last_exit_status: None,
             skip_reasons: Vec::new(),
@@ -648,6 +657,9 @@ impl ManagedProcess {
         self.transition_to(ProcessState::Starting);
         match self.try_spawn() {
             Ok(handle) => {
+                // Only a successful spawn supersedes the queued restart: a failed manual
+                // start keeps its timer.
+                self.pending_restart = None;
                 self.start_exit_watcher(handle, exit_tx);
                 Ok(())
             }
@@ -891,21 +903,27 @@ impl ManagedProcess {
         &self.config.restart
     }
 
-    #[must_use]
-    pub fn handle_restart(&mut self) -> Option<Duration> {
+    /// Whether the restart policy restarts an exit that left the process in `exit`, or `None` when
+    /// `exit` is not an exit state.
+    pub(crate) fn policy_restarts(&self, exit: ProcessState) -> Option<bool> {
         // `Crashed` is restartable exactly like `Failed`: both are unsuccessful
         // exits, and treating them differently would silently stop supervising
         // a segfaulting child under `restart: always`.
-        let should_restart = match (self.state, &self.config.restart) {
+        match (exit, &self.config.restart) {
             (
                 ProcessState::Exited | ProcessState::Crashed | ProcessState::Failed,
                 RestartPolicy::Always,
-            ) => true,
-            (ProcessState::Crashed | ProcessState::Failed, RestartPolicy::OnFailure) => true,
-            (ProcessState::Exited, RestartPolicy::OnSuccess) => true,
-            (ProcessState::Exited | ProcessState::Crashed | ProcessState::Failed, _) => false,
-            _ => return None,
-        };
+            ) => Some(true),
+            (ProcessState::Crashed | ProcessState::Failed, RestartPolicy::OnFailure) => Some(true),
+            (ProcessState::Exited, RestartPolicy::OnSuccess) => Some(true),
+            (ProcessState::Exited | ProcessState::Crashed | ProcessState::Failed, _) => Some(false),
+            _ => None,
+        }
+    }
+
+    #[must_use]
+    pub fn handle_restart(&mut self) -> Option<(Duration, u64)> {
+        let should_restart = self.policy_restarts(self.state)?;
 
         if !should_restart {
             if self.config.restart != RestartPolicy::Never {
@@ -946,7 +964,32 @@ impl ManagedProcess {
         );
         self.restarts
             .advance_backoff(self.config.max_restart_delay());
-        Some(delay)
+        let generation = NEXT_RESTART_GENERATION.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        self.pending_restart = Some((generation, self.state));
+        Some((delay, generation))
+    }
+
+    /// Cancels the restart queued after an exit. Returns false when none is
+    /// queued or the process is not down.
+    pub(crate) fn cancel_pending_restart(&mut self) -> bool {
+        let down = matches!(
+            self.state,
+            ProcessState::Exited | ProcessState::Crashed | ProcessState::Failed
+        );
+        if !(self.pending_restart.is_some() && down) {
+            return false;
+        }
+        self.pending_restart = None;
+        true
+    }
+
+    /// Consumes the timer with this generation and returns the exit state that queued it, or
+    /// `None` when the timer is stale.
+    pub(crate) fn take_fired_restart(&mut self, generation: u64) -> Option<ProcessState> {
+        let (_, exit) = self
+            .pending_restart
+            .take_if(|(pending, _)| *pending == generation)?;
+        Some(exit)
     }
 }
 
