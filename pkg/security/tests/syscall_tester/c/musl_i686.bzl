@@ -3,14 +3,29 @@
 def _musl_i686_cc_binary_impl(ctx):
     out = ctx.actions.declare_file(ctx.attr.name)
     args = ctx.actions.args()
-    args.add("-static")
-    args.add("-o", out)
+    args.add(ctx.file._toolchain_tarball)
+    args.add(out)
     args.add_all(ctx.files.srcs)
-    ctx.actions.run(
-        executable = ctx.executable._gcc,
-        arguments = [args],
-        inputs = depset(ctx.files.srcs + ctx.files._prefix),
+
+    # Execution is constrained to Linux x86_64 via exec_compatible_with, where
+    # POSIX /bin/sh and tar+xz unpack the Bootlin tarball on a case-sensitive
+    # filesystem (avoiding client-side extraction failures on macOS under RBE).
+    ctx.actions.run_shell(
+        inputs = [ctx.file._toolchain_tarball] + ctx.files.srcs,
         outputs = [out],
+        arguments = [args],
+        command = """set -eu
+tarball=$1
+out=$2
+shift 2
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+tar -xJf "$tarball" --strip-components=1 -C "$tmp" \
+    --exclude='*/share' \
+    --exclude='*/lib/python*' \
+    --exclude='*/debug-root'
+"$tmp/bin/i686-linux-gcc" -static -o "$out" "$@"
+""",
         mnemonic = "MuslI686Compile",
         progress_message = "Compiling %{label} for i686-linux-musl",
     )
@@ -26,14 +41,9 @@ musl_i686_cc_binary = rule(
             allow_files = [".c"],
             mandatory = True,
         ),
-        "_gcc": attr.label(
-            default = "@bootlin_i686_musl//:bin/i686-linux-gcc",
+        "_toolchain_tarball": attr.label(
+            default = "@bootlin_i686_musl//file",
             allow_single_file = True,
-            executable = True,
-            cfg = "exec",
-        ),
-        "_prefix": attr.label(
-            default = "@bootlin_i686_musl//:prefix",
             cfg = "exec",
         ),
     },
