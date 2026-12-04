@@ -23,7 +23,7 @@ import (
 
 func parseNode(t *testing.T, node *corev1.Node) *workloadmeta.KubernetesNode {
 	t.Helper()
-	entity := NewNodeParser().Parse(node)
+	entity := NewNodeParser(true).Parse(node)
 	n, ok := entity.(*workloadmeta.KubernetesNode)
 	require.True(t, ok)
 	return n
@@ -174,4 +174,23 @@ func TestNodeParserSharedGPUs(t *testing.T) {
 
 	assert.Equal(t, map[string]int64{"nvidia.com/gpu.shared": 40}, n.GPUCapacity)
 	assert.Equal(t, map[string]int64{"nvidia.com/gpu.shared": 40}, n.GPUAllocatable)
+}
+
+// Without gpu_topology, the node entities are unchanged
+func TestNodeParserWithoutGPUTopology(t *testing.T) {
+	entity := NewNodeParser(false).Parse(&corev1.Node{
+		ObjectMeta: metav1.ObjectMeta{Name: "gpu-node"},
+		Spec:       corev1.NodeSpec{Taints: []corev1.Taint{{Key: "nvidia.com/gpu", Effect: corev1.TaintEffectNoSchedule}}},
+		Status: corev1.NodeStatus{
+			Capacity:    corev1.ResourceList{"nvidia.com/gpu": resource.MustParse("8"), "nvidia.com/mig-1g.5gb": resource.MustParse("7")},
+			Allocatable: corev1.ResourceList{"nvidia.com/gpu": resource.MustParse("8")},
+		},
+	})
+	n, ok := entity.(*workloadmeta.KubernetesNode)
+	require.True(t, ok)
+
+	assert.Nil(t, n.Taints)
+	assert.Nil(t, n.GPUCapacity)
+	assert.Nil(t, n.GPUAllocatable)
+	assert.Nil(t, n.MIGCapacity)
 }

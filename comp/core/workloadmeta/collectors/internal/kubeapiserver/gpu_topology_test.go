@@ -574,7 +574,7 @@ func TestGateStore(t *testing.T) {
 
 	t.Run("synced once the initial LIST is applied", func(t *testing.T) {
 		wlm := &queuedWorkloadmeta{Component: mockedWorkloadmeta(t)}
-		_, store := newNodeStore(wlm, nil, nil)
+		_, store := newNodeStore(wlm, configmock.New(t), nil)
 		gateStore := newGateStore(store)
 		assert.False(t, gateStore.HasSynced(), "no LIST yet")
 
@@ -594,7 +594,7 @@ func TestGateStore(t *testing.T) {
 
 	t.Run("empty initial LIST", func(t *testing.T) {
 		wlm := &queuedWorkloadmeta{Component: mockedWorkloadmeta(t)}
-		_, store := newNodeStore(wlm, nil, nil)
+		_, store := newNodeStore(wlm, configmock.New(t), nil)
 		gateStore := newGateStore(store)
 
 		require.NoError(t, store.Replace(nil, ""))
