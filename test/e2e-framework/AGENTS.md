@@ -191,6 +191,17 @@ Use `agentparams` to configure the agent on provisioned infrastructure:
 - `WithSystemProbeConfig(yaml)` — system-probe config
 - `WithFile(path, content, useSudo)` — place arbitrary files on the host
 
+The Agent version defaults to the latest nightly. `agentparams.NewParams` overrides that default
+from the config, in increasing precedence: `E2E_PIPELINE_ID`, `ddagent:localPackage`
+(`--local-package`), `ddagent:version`. Explicit options are applied after the defaults, but only
+change the fields they set: `WithVersion` replaces the whole version, `WithPipeline` sets only the
+pipeline, and `WithLatest` only the stable channel (keeping a `PipelineID` from the config). Both
+leave a `LocalPath` from the config in place, and `HostAgent` installs a local package whenever
+`LocalPath` is set. A local
+package goes through `HostAgent.directInstallInstallation`, which copies the file to the host and
+installs it with the package manager, skipping the install script. `GetPackagePath` picks it by
+extension, architecture and FIPS flavor.
+
 For `environments.DockerHost`, use `dockeragentparams.WithAgentServiceEnvVariable`
 or `AgentServiceEnvironment` for environment variables that must be visible
 inside the Agent container. `dockeragentparams.WithEnvironmentVariables` only
@@ -249,6 +260,20 @@ State serialization and persistence belong to the caller that owns that state.
 The stock environments are highly customizable via provisioner options (OS,
 agent config, with/without fakeintake, etc.) — explore the `With*` options on
 each provisioner before creating a custom environment.
+
+Fakeintake or not:
+
+- Opt out when no assertion reads `Env().FakeIntake`, with `ProvisionerNoFakeIntake` or
+  `WithoutFakeIntake()`: each fakeintake is an ECS Fargate task holding a CI subnet IP for the life
+  of the stack.
+- Keep it when the suite waits on a call the Agent makes to its intake: without one the Agent talks
+  to the real Datadog endpoints, which CI test VMs can't reach (`dial tcp ...:443: i/o timeout`),
+  though agent-sandbox can, so that call passes locally and fails in CI.
+- Make the same choice in every `UpdateEnv`: switching destroys and re-creates the Fargate task.
+- Before opting out, search the suite for calls that trigger outbound traffic: API key rotation,
+  Remote Config, flares sent with `--send`. For example, `datadog-agent secret refresh` validates
+  the rotated key synchronously; without a fakeintake that takes about 30 s in CI, the CLI's 30 s
+  `server_timeout` expires, and the error reads `tls: bad record MAC`.
 
 When that's not enough, common advanced patterns:
 

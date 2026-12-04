@@ -652,6 +652,9 @@ include("//deps/libffi:libffi.MODULE.bazel")
 include("//deps/libseccomp:libseccomp.MODULE.bazel")
 
 # buildifier: leave-alone
+include("//deps/libsepol:libsepol.MODULE.bazel")
+
+# buildifier: leave-alone
 include("//deps/lua:lua.MODULE.bazel")
 
 # buildifier: leave-alone
@@ -704,6 +707,9 @@ include("//deps/windows:drivers.MODULE.bazel")
 
 # buildifier: leave-alone
 include("//deps/zstd:zstd.MODULE.bazel")
+
+# buildifier: leave-alone
+include("//deps/zlib:zlib.MODULE.bazel")
 
 # buildifier: leave-alone
 include("//deps/xz:xz.MODULE.bazel")
