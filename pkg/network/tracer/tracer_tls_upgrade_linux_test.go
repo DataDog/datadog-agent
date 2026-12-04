@@ -85,9 +85,7 @@ func (s *TracerSuite) TestTLSAfterPlaintextUpgrade() {
 		}, func(t *testing.T) {
 			proxyPort := remotePort(conn)
 			require.EventuallyWithT(t, func(ct *assert.CollectT) {
-				c := findOutgoingConnection(ct, tr, proxyPort)
-				require.NotNil(ct, c)
-				require.Equal(ct, protocols.Stack{Application: protocols.HTTP, Encryption: protocols.TLS}, c.ProtocolStack)
+				c := requireOutgoingStack(ct, tr, proxyPort, protocols.Stack{Application: protocols.HTTP, Encryption: protocols.TLS})
 				requireTLSTags(ct, c, tls.VersionTLS12)
 			}, 3*time.Second, 100*time.Millisecond, "TLS through the CONNECT proxy on port %d not classified", proxyPort)
 		})
@@ -103,9 +101,7 @@ func (s *TracerSuite) TestTLSAfterPlaintextUpgrade() {
 		}, func(t *testing.T) {
 			proxyPort := remotePort(conn)
 			require.EventuallyWithT(t, func(ct *assert.CollectT) {
-				c := findOutgoingConnection(ct, tr, proxyPort)
-				require.NotNil(ct, c)
-				require.Equal(ct, protocols.Stack{Application: protocols.HTTP}, c.ProtocolStack)
+				requireOutgoingStack(ct, tr, proxyPort, protocols.Stack{Application: protocols.HTTP})
 			}, 3*time.Second, 100*time.Millisecond, "plaintext tunnel on port %d not classified as HTTP", proxyPort)
 			requireFullyClassified(t, tr, conn.LocalAddr(), conn.RemoteAddr())
 		})
@@ -144,15 +140,15 @@ func (s *TracerSuite) TestTLSAfterPlaintextUpgrade() {
 		}, func(t *testing.T) {
 			port := remotePort(conn)
 			require.EventuallyWithT(t, func(ct *assert.CollectT) {
-				c := findOutgoingConnection(ct, tr, port)
-				require.NotNil(ct, c)
-				require.Equal(ct, protocols.Stack{Application: protocols.HTTP}, c.ProtocolStack)
+				requireOutgoingStack(ct, tr, port, protocols.Stack{Application: protocols.HTTP})
 			}, 3*time.Second, 100*time.Millisecond, "HTTP on port %d not classified", port)
 			requireFullyClassified(t, tr, conn.LocalAddr(), conn.RemoteAddr())
 		})
 	})
 
-	// Each MySQL case gets its own server port, so a case can't pass on another case's connection.
+	// Both MySQL cases use port 3306: mysql.RunServer waits for the server's log line, which names the port inside the
+	// container. Their expected stacks differ (MySQL alone, MySQL with TLS), so neither can pass on the other's
+	// connection.
 	mysqlCase := func(name, port string, withTLS bool, validation func(t *testing.T, port uint16)) {
 		t.Run(name, func(t *testing.T) {
 			var client *mysql.Client
@@ -181,21 +177,17 @@ func (s *TracerSuite) TestTLSAfterPlaintextUpgrade() {
 		})
 	}
 
-	mysqlCase("MySQL-TLS", "13306", true, func(t *testing.T, port uint16) {
+	mysqlCase("MySQL-TLS", "3306", true, func(t *testing.T, port uint16) {
 		require.EventuallyWithT(t, func(ct *assert.CollectT) {
-			c := findOutgoingConnection(ct, tr, port)
-			require.NotNil(ct, c)
-			require.Equal(ct, protocols.Stack{Application: protocols.MySQL, Encryption: protocols.TLS}, c.ProtocolStack)
+			c := requireOutgoingStack(ct, tr, port, protocols.Stack{Application: protocols.MySQL, Encryption: protocols.TLS})
 			requireTLSTags(ct, c, 0)
 		}, 3*time.Second, 100*time.Millisecond, "MySQL with TLS on port %d not classified", port)
 	})
 
-	mysqlCase("MySQL-plaintext", "13307", false, func(t *testing.T, port uint16) {
+	mysqlCase("MySQL-plaintext", "3306", false, func(t *testing.T, port uint16) {
 		var c *network.ConnectionStats
 		require.EventuallyWithT(t, func(ct *assert.CollectT) {
-			c = findOutgoingConnection(ct, tr, port)
-			require.NotNil(ct, c)
-			require.Equal(ct, protocols.Stack{Application: protocols.MySQL}, c.ProtocolStack)
+			c = requireOutgoingStack(ct, tr, port, protocols.Stack{Application: protocols.MySQL})
 		}, 3*time.Second, 100*time.Millisecond, "MySQL on port %d not classified", port)
 		requireFullyClassified(t, tr,
 			&net.TCPAddr{IP: c.Source.Addr.AsSlice(), Port: int(c.SPort)},
@@ -203,15 +195,22 @@ func (s *TracerSuite) TestTLSAfterPlaintextUpgrade() {
 	})
 }
 
-// findOutgoingConnection returns an outgoing TCP connection to port that has a protocol stack, or nil.
-func findOutgoingConnection(t require.TestingT, tr *Tracer, port uint16) *network.ConnectionStats {
+// requireOutgoingStack returns the outgoing TCP connection to port whose protocol stack is want, and fails with the
+// stacks it found on that port otherwise.
+func requireOutgoingStack(t require.TestingT, tr *Tracer, port uint16, want protocols.Stack) *network.ConnectionStats {
 	payload, cleanup := getConnections(t, tr)
 	defer cleanup()
+	var seen []protocols.Stack
 	for _, c := range payload.Conns {
-		if c.Type == network.TCP && c.Direction == network.OUTGOING && c.DPort == port && !c.ProtocolStack.IsUnknown() {
+		if c.Type != network.TCP || c.Direction != network.OUTGOING || c.DPort != port {
+			continue
+		}
+		if c.ProtocolStack == want {
 			return &c
 		}
+		seen = append(seen, c.ProtocolStack)
 	}
+	require.Fail(t, "no connection with the expected protocol stack", "port %d: want %+v, found %+v", port, want, seen)
 	return nil
 }
 
