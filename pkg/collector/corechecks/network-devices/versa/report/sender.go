@@ -192,9 +192,8 @@ func (s *Sender) SendTimeseriesFallbacks(fallbacks []client.Fallback) {
 	}
 }
 
-// dedupeHorizon is how long the shared sender keeps a dedupe watermark. It mirrors
-// timestampExpiration in pkg/networkdevice/sender, which is not exported.
-const dedupeHorizon = 6 * time.Hour
+// dedupeHorizon is how long the shared sender keeps a dedupe watermark.
+const dedupeHorizon = ndmsender.TimestampExpiration
 
 // bucketTimestamp decides how one entry of a timeseries capable endpoint should be
 // submitted. A zero entry timestamp means the row came from a tableData query, which
