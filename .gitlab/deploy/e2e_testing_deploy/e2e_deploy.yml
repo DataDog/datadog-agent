@@ -113,7 +113,7 @@ deploy_deb_testing-a7_x64_bazel:
   needs: ["bazel:package:linux-amd64", "bazel:package:iot:linux-amd64", "bazel:package:heroku:linux-amd64", "bazel:package:dogstatsd:linux-amd64"]
   before_script:
     - mkdir -p $OMNIBUS_PACKAGE_DIR
-    - cp bazel-packages/datadog-agent_7*amd64.deb bazel-packages/datadog-iot-agent_7*amd64.deb bazel-packages/datadog-heroku-agent_7*amd64.deb bazel-packages/datadog-dogstatsd_7*amd64.deb $OMNIBUS_PACKAGE_DIR/
+    - cp bazel-packages/pkg/datadog-agent_7*amd64.deb bazel-packages/pkg/datadog-iot-agent_7*amd64.deb bazel-packages/pkg/datadog-heroku-agent_7*amd64.deb bazel-packages/pkg/datadog-dogstatsd_7*amd64.deb $OMNIBUS_PACKAGE_DIR/
   script: !reference [deploy_deb_testing-a7_x64, script]
 
 deploy_deb_testing-a7_arm64_bazel:
@@ -130,7 +130,7 @@ deploy_deb_testing-a7_arm64_bazel:
   needs: ["bazel:package:linux-arm64"]
   before_script:
     - mkdir -p $OMNIBUS_PACKAGE_DIR
-    - cp bazel-packages/datadog-agent_7*arm64.deb $OMNIBUS_PACKAGE_DIR/
+    - cp bazel-packages/pkg/datadog-agent_7*arm64.deb $OMNIBUS_PACKAGE_DIR/
   script: !reference [deploy_deb_testing-a7_arm64, script]
 
 .deploy_rpm_testing-a7:
@@ -177,7 +177,7 @@ deploy_rpm_testing-a7_x64_bazel:
   needs: ["bazel:package:linux-amd64", "bazel:package:iot:linux-amd64", "bazel:package:dogstatsd:linux-amd64"]
   before_script:
     - mkdir -p $OMNIBUS_PACKAGE_DIR
-    - cp bazel-packages/datadog-agent-7*x86_64.rpm bazel-packages/datadog-iot-agent-7*x86_64.rpm bazel-packages/datadog-dogstatsd-7*x86_64.rpm $OMNIBUS_PACKAGE_DIR/
+    - cp bazel-packages/pkg/datadog-agent-7*x86_64.rpm bazel-packages/pkg/datadog-iot-agent-7*x86_64.rpm bazel-packages/pkg/datadog-dogstatsd-7*x86_64.rpm $OMNIBUS_PACKAGE_DIR/
   script: !reference [deploy_rpm_testing-a7_x64, script]
 
 deploy_rpm_testing-a7_arm64_bazel:
@@ -193,7 +193,7 @@ deploy_rpm_testing-a7_arm64_bazel:
   needs: ["bazel:package:linux-arm64"]
   before_script:
     - mkdir -p $OMNIBUS_PACKAGE_DIR
-    - cp bazel-packages/datadog-agent-7*aarch64.rpm $OMNIBUS_PACKAGE_DIR/
+    - cp bazel-packages/pkg/datadog-agent-7*aarch64.rpm $OMNIBUS_PACKAGE_DIR/
   script: !reference [deploy_rpm_testing-a7_arm64, script]
 
 deploy_rpm_testing-a7_arm64:
@@ -248,7 +248,7 @@ deploy_suse_rpm_testing_x64-a7_bazel:
   needs: ["bazel:package:suse-amd64", "bazel:package:iot:suse-amd64", "bazel:package:dogstatsd:suse-amd64"]
   before_script:
     - mkdir -p $OMNIBUS_PACKAGE_DIR_SUSE
-    - cp bazel-packages/suse/datadog-agent-7*x86_64.rpm bazel-packages/suse/datadog-iot-agent-7*x86_64.rpm bazel-packages/suse/datadog-dogstatsd-7*x86_64.rpm $OMNIBUS_PACKAGE_DIR_SUSE/
+    - cp bazel-packages/suse/pkg/datadog-agent-7*x86_64.rpm bazel-packages/suse/pkg/datadog-iot-agent-7*x86_64.rpm bazel-packages/suse/pkg/datadog-dogstatsd-7*x86_64.rpm $OMNIBUS_PACKAGE_DIR_SUSE/
 
 deploy_suse_rpm_testing_arm64-a7:
   rules:
@@ -283,7 +283,7 @@ deploy_suse_rpm_testing_arm64-a7_bazel:
   needs: ["bazel:package:suse-arm64"]
   before_script:
     - mkdir -p $OMNIBUS_PACKAGE_DIR_SUSE
-    - cp bazel-packages/suse/datadog-agent-7*aarch64.rpm $OMNIBUS_PACKAGE_DIR_SUSE/
+    - cp bazel-packages/suse/pkg/datadog-agent-7*aarch64.rpm $OMNIBUS_PACKAGE_DIR_SUSE/
 
 # The install script installs datadog-fips-proxy from the same repository as the Agent, but that legacy
 # package is released from another repository, so the install script FIPS tests can only exercise the

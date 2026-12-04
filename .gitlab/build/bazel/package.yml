@@ -5,7 +5,7 @@
     - when: on_success
   needs: ["setup_agent_version"]
   variables:
-    BAZEL_PACKAGE_DIR: bazel-packages
+    BAZEL_PACKAGE_DIR: bazel-packages/pkg
     BAZEL_PACKAGE_FLAGS: ""
     BAZEL_PACKAGE_TARGETS: ""
     BAZEL_PACKAGE_REQUIRED_FILES: ""
@@ -56,7 +56,7 @@ bazel:package:linux-arm64:
 .bazel:package:agent:suse:
   extends: .bazel:package:agent
   variables:
-    BAZEL_PACKAGE_DIR: bazel-packages/suse
+    BAZEL_PACKAGE_DIR: bazel-packages/suse/pkg
     BAZEL_PACKAGE_FLAGS: "--//packages/agent:host_distribution=suse"
     BAZEL_PACKAGE_TARGETS: "//packages/agent/linux:rpm //packages/agent/linux:rpm_dbg"
 
@@ -92,7 +92,7 @@ bazel:package:iot:linux-armhf:
 bazel:package:iot:suse-amd64:
   extends: [.bazel:runner:linux-amd64, .bazel:package:iot]
   variables:
-    BAZEL_PACKAGE_DIR: bazel-packages/suse
+    BAZEL_PACKAGE_DIR: bazel-packages/suse/pkg
     BAZEL_PACKAGE_FLAGS: "--//packages/agent:flavor=iot --//packages/agent:host_distribution=suse"
     BAZEL_PACKAGE_TARGETS: "//packages/iot:rpm //packages/iot:rpm_dbg"
 
@@ -117,6 +117,6 @@ bazel:package:dogstatsd:linux-arm64:
 bazel:package:dogstatsd:suse-amd64:
   extends: [.bazel:runner:linux-amd64, .bazel:package:dogstatsd]
   variables:
-    BAZEL_PACKAGE_DIR: bazel-packages/suse
+    BAZEL_PACKAGE_DIR: bazel-packages/suse/pkg
     BAZEL_PACKAGE_FLAGS: "--//packages/agent:flavor=dogstatsd --//:install_dir=/opt/datadog-dogstatsd --//packages/agent:host_distribution=suse"
     BAZEL_PACKAGE_TARGETS: "//packages/dogstatsd:rpm //packages/dogstatsd:rpm_dbg"
