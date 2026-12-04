@@ -26,6 +26,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/types"
+	"k8s.io/apimachinery/pkg/util/wait"
 	utilyaml "k8s.io/apimachinery/pkg/util/yaml"
 	"k8s.io/client-go/discovery/cached/memory"
 	"k8s.io/client-go/dynamic"
@@ -345,13 +346,27 @@ func decodeManifests(manifests string) ([]*unstructured.Unstructured, error) {
 	}
 }
 
-// workloadDown deletes the workload's namespace, and everything in it.
+// workloadDown deletes the workload's namespace, and everything in it, and waits for it to be gone: until
+// then, an `up` would find it terminating.
 func workloadDown(ctx context.Context, env *sandboxEnv, w workload) (map[string]any, error) {
-	err := env.KubernetesCluster.Client().CoreV1().Namespaces().Delete(ctx, w.namespace(), metav1.DeleteOptions{})
-	if apierrors.IsNotFound(err) {
-		err = nil
+	res := map[string]any{"namespace": w.namespace()}
+	namespaces := env.KubernetesCluster.Client().CoreV1().Namespaces()
+	if err := namespaces.Delete(ctx, w.namespace(), metav1.DeleteOptions{}); apierrors.IsNotFound(err) {
+		return res, nil
+	} else if err != nil {
+		return res, err
 	}
-	return map[string]any{"namespace": w.namespace()}, err
+	err := wait.PollUntilContextTimeout(ctx, 2*time.Second, 5*time.Minute, true, func(ctx context.Context) (bool, error) {
+		_, err := namespaces.Get(ctx, w.namespace(), metav1.GetOptions{})
+		if apierrors.IsNotFound(err) {
+			return true, nil
+		}
+		return false, err
+	})
+	if err != nil {
+		return res, fmt.Errorf("waiting for the namespace %s to be deleted: %w", w.namespace(), err)
+	}
+	return res, nil
 }
 
 // workloadCheck waits for the workload's evidence in fakeintake.

@@ -23,17 +23,21 @@ DEFAULT_NAME = "staging-lite"
 
 
 def _stale(bin_path: str) -> bool:
-    """Whether the binary is missing or older than a file of the module it's built from, e.g. after a pull."""
+    """
+    Whether the binary is missing or older than a file of the modules it's built from, e.g. after a pull: the
+    e2e-framework module and the fakeintake one, whose client it links.
+    """
     if not os.path.exists(bin_path):
         return True
     built = os.path.getmtime(bin_path)
     bin_dir = os.path.dirname(os.path.abspath(bin_path))
-    for root, dirs, files in os.walk(E2E_FRAMEWORK_DIR):
-        # Not the binary's own directory, nor hidden ones.
-        dirs[:] = [d for d in dirs if not d.startswith(".") and os.path.abspath(os.path.join(root, d)) != bin_dir]
-        for f in files:
-            if os.path.getmtime(os.path.join(root, f)) > built:
-                return True
+    for module in (E2E_FRAMEWORK_DIR, "test/fakeintake"):
+        for root, dirs, files in os.walk(module):
+            # Not the binary's own directory, nor hidden ones.
+            dirs[:] = [d for d in dirs if not d.startswith(".") and os.path.abspath(os.path.join(root, d)) != bin_dir]
+            for f in files:
+                if os.path.getmtime(os.path.join(root, f)) > built:
+                    return True
     return False
 
 
