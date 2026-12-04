@@ -77,6 +77,29 @@ func monotonicOrTransportBytes(useMonotonicCounts bool, monotonic uint64, transp
 	return transport
 }
 
+// Offered-version bits as defined by the Windows driver ABI (ddnpmapi.h):
+// TLS_VERSION_1_2 and TLS_VERSION_1_3. Unlike the chosen version and cipher
+// suite, which the driver reports in the standard TLS encodings, the offered
+// versions use this driver-specific bitmask.
+const (
+	driverOfferedTLSVersion12 uint16 = 0x01
+	driverOfferedTLSVersion13 uint16 = 0x02
+)
+
+// offeredTLSVersions translates the driver's offered-version bitmask to the
+// bitmask shared with the Linux eBPF probe (tls.OfferedTLSVersion*). Bits the
+// driver ABI does not define are dropped.
+func offeredTLSVersions(offered uint16) uint8 {
+	var versions uint8
+	if offered&driverOfferedTLSVersion12 != 0 {
+		versions |= tls.OfferedTLSVersion12
+	}
+	if offered&driverOfferedTLSVersion13 != 0 {
+		versions |= tls.OfferedTLSVersion13
+	}
+	return versions
+}
+
 // FlowToConnStat converts a driver.PerFlowData into a ConnectionStats struct for use with the tracer
 func FlowToConnStat(cs *ConnectionStats, flow *driver.PerFlowData, enableMonotonicCounts bool) {
 	var (
@@ -119,10 +142,11 @@ func FlowToConnStat(cs *ConnectionStats, flow *driver.PerFlowData, enableMonoton
 	cs.Cookie = flow.FlowCookie
 	cs.InterfaceIndex = flow.InterfaceIndex
 
-	// cipher suite not yet supported on windows.
+	// The chosen version and cipher suite are reported by the driver in the
+	// standard TLS encodings, so they are passed through unchanged.
 	cs.TLSTags = tls.Tags{
 		ChosenVersion:   flow.Tls_version_chosen,
-		OfferedVersions: uint8(flow.Tls_versions_offered),
+		OfferedVersions: offeredTLSVersions(flow.Tls_versions_offered),
 		CipherSuite:     flow.Tls_cipher_suite,
 	}
 
