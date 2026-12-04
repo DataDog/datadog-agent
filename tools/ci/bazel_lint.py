@@ -6,7 +6,7 @@ warm Bazel server, executes the detached launchers in parallel outside the Bazel
 server lock, and runs Bazel-server checks sequentially concurrently with those
 launchers.
 
-All 7 checks run to completion, followed by a final unscoped `git diff --exit-code`
+All 6 checks run to completion, followed by a final unscoped `git diff --exit-code`
 guard to catch any tracked file modified outside a check's scoped diff paths.
 Output is buffered per check and emitted at the end inside GitLab collapsible
 log sections (passing checks collapsed first, failing checks expanded last),
@@ -60,7 +60,6 @@ SCOPED_DIFF_PATHS: Mapping[str, tuple[str, ...]] = {
     "bazel:mod-deps": ("MODULE.bazel.lock",),
     "bazel:mod-tidy": ("MODULE.bazel", ":(glob)**/*.MODULE.bazel"),
     "bazel:run-gazelle": ("bazel/go_tags/closure_tags.bzl",),
-    "bazel:write-test-binaries-bzl": ("test/new-e2e/tests/test_binaries.bzl",),
 }
 
 
@@ -424,16 +423,6 @@ def run_gazelle(ctx: CheckContext, log_file: TextIO) -> int:
     return rc_gazelle if rc_gazelle != 0 else rc_manifest
 
 
-def run_write_test_binaries_bzl(ctx: CheckContext, log_file: TextIO) -> int:
-    return run_cmd_and_diff(
-        ["dda", "inv", "--", "-e", "new-e2e-tests.write-test-binaries-bzl"],
-        SCOPED_DIFF_PATHS["bazel:write-test-binaries-bzl"],
-        cwd=ctx.workspace,
-        env=None,
-        log_file=log_file,
-    )
-
-
 def run_mod_deps(ctx: CheckContext, log_file: TextIO) -> int:
     # Why not `bazel mod deps --lockfile_mode=error`:
     # 1. `bazel` servers on persistent runners cache non-local repository rules, causing stale checks (#incident-46079),
@@ -487,10 +476,6 @@ CHECKS: dict[str, Check] = {
     "bazel:run-go-mod-tidy": Check(
         run=run_go_mod_tidy,
         remediation="bazel run //:go_mod_tidy_all",
-    ),
-    "bazel:write-test-binaries-bzl": Check(
-        run=run_write_test_binaries_bzl,
-        remediation="dda inv new-e2e-tests.write-test-binaries-bzl",
     ),
 }
 
@@ -658,7 +643,7 @@ def run_all_checks(
     *,
     launcher_errors: Mapping[str, int] | None = None,
 ) -> list[CheckResult]:
-    """Execute all 7 Bazel lint checks with safe in-pod parallelism, then an unscoped git diff guard."""
+    """Execute all 6 Bazel lint checks with safe in-pod parallelism, then an unscoped git diff guard."""
     ctx = CheckContext(
         workspace=workspace,
         launchers=launchers,
@@ -697,19 +682,16 @@ def run_all_checks(
         # Wait for buildifier:test before any check writes .bzl / .MODULE.bazel files.
         buildifier_done.wait()
 
-        # 2. test_binaries.bzl generator (runs `bazel query` internally).
-        lane_results["bazel:write-test-binaries-bzl"] = _run_named("bazel:write-test-binaries-bzl")
-
-        # 3. Go tag manifest generator (runs `bazel query` internally; combined with gazelle -mode=diff).
+        # 2. Go tag manifest generator (runs `bazel query` internally; combined with gazelle -mode=diff).
         tag_manifest_step = run_step(
             tmp_dir / "write_tag_manifest.log",
             lambda log_file: run_write_tag_manifest(ctx, log_file),
         )
 
-        # 4. bazel:mod-deps
+        # 3. bazel:mod-deps
         lane_results["bazel:mod-deps"] = _run_named("bazel:mod-deps")
 
-        # 5. bazel:mod-tidy (sequential after mod-deps; --lockfile_mode=off never touches MODULE.bazel.lock).
+        # 4. bazel:mod-tidy (sequential after mod-deps; --lockfile_mode=off never touches MODULE.bazel.lock).
         lane_results["bazel:mod-tidy"] = _run_named("bazel:mod-tidy")
 
         return lane_results, tag_manifest_step

@@ -47,8 +47,6 @@ def _init_git_repo(repo: Path) -> dict[str, str]:
     subprocess.run(["git", "init", "-b", "main"], cwd=repo, env=git_env, check=True, capture_output=True)
     (repo / "MODULE.bazel").write_text("# mod\n", encoding="utf-8")
     (repo / "MODULE.bazel.lock").write_text("{}\n", encoding="utf-8")
-    (repo / "test/new-e2e/tests").mkdir(parents=True, exist_ok=True)
-    (repo / "test/new-e2e/tests/test_binaries.bzl").write_text("TEST_BINARIES = {}\n", encoding="utf-8")
     (repo / "bazel/go_tags").mkdir(parents=True, exist_ok=True)
     (repo / "bazel/go_tags/closure_tags.bzl").write_text("CLOSURE_TAGS = {}\n", encoding="utf-8")
     (repo / "pkg/sub").mkdir(parents=True, exist_ok=True)
@@ -60,7 +58,7 @@ def _init_git_repo(repo: Path) -> dict[str, str]:
 
 
 class ChecksRegistryTests(unittest.TestCase):
-    def test_single_ordered_checks_dict_defines_all_seven_checks(self) -> None:
+    def test_single_ordered_checks_dict_defines_all_six_checks(self) -> None:
         self.assertEqual(
             list(bazel_lint.CHECKS),
             [
@@ -70,7 +68,6 @@ class ChecksRegistryTests(unittest.TestCase):
                 "bazel:run-buildifier-test",
                 "bazel:run-gazelle",
                 "bazel:run-go-mod-tidy",
-                "bazel:write-test-binaries-bzl",
             ],
         )
         self.assertFalse(hasattr(bazel_lint, "CHECK_ORDER"))
@@ -226,7 +223,6 @@ class UnscopedGitDiffGuardTests(unittest.TestCase):
                 for spec in bazel_lint.TOOL_SPECS
             }
             fake_bin = root / "bin"
-            _write_executable(fake_bin / "dda", "#!/usr/bin/env bash\nexit 0\n")
             _write_executable(
                 fake_bin / "bazel",
                 f"""#!/usr/bin/env bash
@@ -389,13 +385,6 @@ exit 0
             }
 
             _write_executable(
-                fake_bin / "dda",
-                f"""#!/usr/bin/env bash
-echo "write_test_binaries:run" >> {shlex.quote(str(events_log))}
-exit 0
-""",
-            )
-            _write_executable(
                 fake_bin / "bazel",
                 f"""#!/usr/bin/env bash
 case "$1" in
@@ -439,7 +428,7 @@ exit 0
 
             events = events_log.read_text(encoding="utf-8").splitlines()
             buildifier_end_idx = events.index("buildifier:end")
-            for writer in ("write_test_binaries:run", "tag_manifest:run", "mod_deps:run", "mod_tidy:run"):
+            for writer in ("tag_manifest:run", "mod_deps:run", "mod_tidy:run"):
                 self.assertGreater(events.index(writer), buildifier_end_idx)
             self.assertLess(events.index("mod_deps:run"), events.index("mod_tidy:run"))
 
@@ -454,13 +443,6 @@ class LauncherGenerationFailureTests(unittest.TestCase):
             events_log = root / "events.log"
             fake_bin = root / "bin"
 
-            _write_executable(
-                fake_bin / "dda",
-                f"""#!/usr/bin/env bash
-echo "write_test_binaries:run" >> {shlex.quote(str(events_log))}
-exit 0
-""",
-            )
             _write_executable(
                 fake_bin / "bazel",
                 f"""#!{sys.executable}
@@ -526,18 +508,18 @@ sys.exit(0)
         self.assertIn("tool://:go_mod_tidy_all", events)
         self.assertIn("tool://tasks:write_go_tag_manifest", events)
         self.assertNotIn("tool://:gazelle", events)
-        for independent in ("query:run", "write_test_binaries:run", "mod_deps:run", "mod_tidy:run"):
+        for independent in ("query:run", "mod_deps:run", "mod_tidy:run"):
             self.assertIn(independent, events)
-        self.assertIn("6/7 passed, 1 failed", out)
+        self.assertIn("5/6 passed, 1 failed", out)
         self.assertIn("bazel run //:gazelle && dda inv go.write-tag-manifest", out)
         self.assertIn("Blocked: failed to prepare //:gazelle.", out)
 
     def test_complete_launcher_failure_still_runs_independent_checks(self) -> None:
         rc, out, events = self._run_main_with_script_path_outcomes([])
         self.assertEqual(rc, 1)
-        for independent in ("query:run", "write_test_binaries:run", "mod_deps:run", "mod_tidy:run"):
+        for independent in ("query:run", "mod_deps:run", "mod_tidy:run"):
             self.assertIn(independent, events)
-        self.assertIn("4/7 passed, 3 failed", out)
+        self.assertIn("3/6 passed, 3 failed", out)
         self.assertIn("Blocked: failed to prepare //bazel/buildifier:test.", out)
         self.assertIn("Blocked: failed to prepare //:gazelle.", out)
         self.assertIn("Blocked: failed to prepare //:go_mod_tidy_all.", out)
@@ -689,10 +671,6 @@ class RealBuildifierIntegrationTests(unittest.TestCase):
             git_env = _init_git_repo(fixture_ws)
             (fixture_ws / "MODULE.bazel").write_text('module(name = "fixture")\n', encoding="utf-8")
             (fixture_ws / "pkg/sub/deps.MODULE.bazel").write_text('"""Submodule."""\n', encoding="utf-8")
-            (fixture_ws / "test/new-e2e/tests/test_binaries.bzl").write_text(
-                '"""Fixture test binaries."""\n\nTEST_BINARIES = {}\n',
-                encoding="utf-8",
-            )
             (fixture_ws / "bazel/go_tags/closure_tags.bzl").write_text(
                 '"""Fixture closure tags."""\n\nCLOSURE_TAGS = {}\n',
                 encoding="utf-8",
@@ -711,7 +689,6 @@ class RealBuildifierIntegrationTests(unittest.TestCase):
             )
 
             fake_bin = root / "fake_bin"
-            _write_executable(fake_bin / "dda", "#!/usr/bin/env bash\nexit 0\n")
             _write_executable(
                 fake_bin / "bazel",
                 f"""#!{sys.executable}
@@ -802,7 +779,7 @@ sys.exit(0)
                 f"Expected exit 0 for properly formatted BUILD.bazel:\n{pass_proc.stdout}\n{pass_proc.stderr}",
             )
             self.assertIn("bazel_run_buildifier_test[collapsed=true]", pass_proc.stdout)
-            self.assertIn("7/7 passed, 0 failed", pass_proc.stdout)
+            self.assertIn("6/6 passed, 0 failed", pass_proc.stdout)
 
 
 if __name__ == "__main__":
