@@ -422,7 +422,7 @@ func (h *Host) FindFiles(name string) ([]string, error) {
 		return strings.Split(out, "\n"), nil
 	case oscomp.AIXFamily:
 		// running as root on the AIX CI host, no sudo
-		out, err := h.Execute("find /opt/datadog-agent -name " + name)
+		out, err := h.Execute("find / -name " + name)
 		if err != nil {
 			return nil, err
 		}
