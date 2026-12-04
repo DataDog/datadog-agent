@@ -158,7 +158,8 @@ func tcpLongLived(tb testing.TB, rec *Recorder, ip string, rounds, size int) {
 
 	c, err := net.DialTimeout("tcp", ln.Addr().String(), ioTimeout)
 	require.NoError(tb, err)
-	tb.Cleanup(func() { c.Close() })
+	// keep it open past this subtest, until the tracers have been compared
+	rec.KeepOpen(c)
 	require.NoError(tb, c.SetDeadline(time.Now().Add(ioTimeout)))
 
 	msg, buf := payload(size), make([]byte, size)

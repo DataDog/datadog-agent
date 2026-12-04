@@ -16,6 +16,7 @@
 package workload
 
 import (
+	"io"
 	"net"
 	"net/netip"
 	"sync"
@@ -48,6 +49,7 @@ type Recorder struct {
 	mu           sync.Mutex
 	expectations []Expectation
 	ports        map[uint16]struct{}
+	open         []io.Closer
 }
 
 // NewRecorder returns an empty Recorder
@@ -80,6 +82,23 @@ func (r *Recorder) UsePorts(ports ...uint16) {
 	for _, p := range ports {
 		r.ports[p] = struct{}{}
 	}
+}
+
+// KeepOpen keeps c open until the test that called Run ends, so that the
+// connection is still active when the tracers are read and compared
+func (r *Recorder) KeepOpen(c io.Closer) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.open = append(r.open, c)
+}
+
+func (r *Recorder) closeAll() {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	for _, c := range r.open {
+		_ = c.Close()
+	}
+	r.open = nil
 }
 
 // Expectations returns the recorded expectations
@@ -125,6 +144,7 @@ func (r *Recorder) Oracle() parity.Oracle {
 // Run runs each case as a subtest and returns the populated Recorder
 func Run(t *testing.T, cases []Case) *Recorder {
 	rec := NewRecorder()
+	t.Cleanup(rec.closeAll)
 	for _, c := range cases {
 		t.Run(c.Name, func(t *testing.T) {
 			c.Run(t, rec)

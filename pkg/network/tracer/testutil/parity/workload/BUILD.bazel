@@ -5,6 +5,7 @@ go_library(
     name = "workload",
     srcs = [
         "cases.go",
+        "cases_heavy.go",
         "workload.go",
     ],
     importpath = "github.com/DataDog/datadog-agent/pkg/network/tracer/testutil/parity/workload",
