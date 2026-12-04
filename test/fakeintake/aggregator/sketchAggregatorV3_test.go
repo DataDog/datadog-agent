@@ -6,6 +6,8 @@
 package aggregator
 
 import (
+	e2ezstd "github.com/DataDog/datadog-agent/pkg/zstd"
+
 	"encoding/binary"
 	"math"
 	"testing"
@@ -252,7 +254,7 @@ func TestParseSketchPayloadV3_MixedKinds(t *testing.T) {
 
 func TestParseSketchPayloadV3_Compressed(t *testing.T) {
 	payload := payloadV3(t, exponentialSpecExample())
-	compressed, err := compressZstd(payload.Data, 3)
+	compressed, err := e2ezstd.CompressLevel(nil, payload.Data, e2ezstd.LevelFromInt(3))
 	require.NoError(t, err)
 	payload.Data = compressed
 	payload.Encoding = encodingZstd

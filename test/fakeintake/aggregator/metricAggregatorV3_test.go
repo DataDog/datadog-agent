@@ -6,6 +6,8 @@
 package aggregator
 
 import (
+	e2ezstd "github.com/DataDog/datadog-agent/pkg/zstd"
+
 	"testing"
 	"time"
 
@@ -195,7 +197,7 @@ func buildCompressedV3Payload(t *testing.T, raw []byte) []byte {
 
 func zstdCompress(t *testing.T, raw []byte) []byte {
 	t.Helper()
-	compressed, err := compressZstd(raw, 1)
+	compressed, err := e2ezstd.CompressLevel(nil, raw, e2ezstd.LevelFromInt(1))
 	require.NoError(t, err)
 	return compressed
 }
