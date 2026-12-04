@@ -1,0 +1,21 @@
+# Each section from every release note are combined when the
+# CHANGELOG.rst is rendered. So the text needs to be worded so it
+# does not depend on any information only available in another
+# section. This may mean repeating some details, but each section
+# must be readable independently of the other.
+#
+# Each section note must be formatted as reStructuredText.
+---
+enhancements:
+  - |
+    Cloud Network Monitoring: system-probe's network tracer no longer waits for
+    the eBPF conntracker's initial conntrack-table dump to finish before
+    starting. On hosts with large conntrack tables or many network namespaces
+    that dump can take minutes, which could make network monitoring fail to
+    start. The dump now runs in the background under its own deadline
+    (``network_config.conntrack_init_async_timeout``, default 5m), controlled
+    by the new ``network_config.conntrack_init_async`` setting (default
+    ``true``, set it to ``false`` to restore the previous blocking behavior).
+    Connections created before the background dump finishes lack NAT
+    translations until it completes; its state is reported in system-probe's
+    status output, and a dump that times out or fails is logged as a warning.

@@ -157,8 +157,19 @@ type Config struct {
 	// ConntrackRateLimitInterval specifies the interval at which the rate limiter is updated
 	ConntrackRateLimitInterval time.Duration
 
-	// ConntrackInitTimeout specifies how long we wait for conntrack to initialize before failing
+	// ConntrackInitTimeout specifies how long we wait for conntrack to initialize before failing.
+	// It does not bound the eBPF conntracker's initial dump when ConntrackInitAsync is enabled
+	// (the default): that dump runs in the background under ConntrackInitAsyncTimeout instead.
 	ConntrackInitTimeout time.Duration
+
+	// ConntrackInitAsync runs the eBPF conntracker's initial conntrack-table dump in the
+	// background, so the network tracer starts without waiting for it. Connections created
+	// before the dump finishes lack NAT translations until it does. (default true)
+	ConntrackInitAsync bool
+
+	// ConntrackInitAsyncTimeout is the deadline of the background initial conntrack-table
+	// dump started when ConntrackInitAsync is enabled. (default 5m)
+	ConntrackInitAsyncTimeout time.Duration
 
 	// EnableConntrackAllNamespaces enables network address translation via netlink for all namespaces that are peers of the root namespace.
 	// default is true
@@ -342,6 +353,8 @@ func New() *Config {
 		EnableConntrackAllNamespaces: cfg.GetBool(sysconfig.FullKeyPath(spNS, "enable_conntrack_all_namespaces")),
 		IgnoreConntrackInitFailure:   cfg.GetBool(sysconfig.FullKeyPath(netNS, "ignore_conntrack_init_failure")),
 		ConntrackInitTimeout:         cfg.GetDuration(sysconfig.FullKeyPath(netNS, "conntrack_init_timeout")),
+		ConntrackInitAsync:           cfg.GetBool(sysconfig.FullKeyPath(netNS, "conntrack_init_async")),
+		ConntrackInitAsyncTimeout:    cfg.GetDuration(sysconfig.FullKeyPath(netNS, "conntrack_init_async_timeout")),
 		EnableEbpfConntracker:        cfg.GetBool(sysconfig.FullKeyPath(netNS, "enable_ebpf_conntracker")),
 		EnableCiliumLBConntracker:    cfg.GetBool(sysconfig.FullKeyPath(netNS, "enable_cilium_lb_conntracker")),
 		ShareConntrackNATMap:         cfg.GetBool(sysconfig.FullKeyPath(netNS, "share_conntrack_nat_map")),

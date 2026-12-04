@@ -264,6 +264,69 @@ func setupEBPFConntracker(_ *testing.T, cfg *config.Config) (netlink.Conntracker
 	return NewEBPFConntracker(cfg, nil)
 }
 
+// TestEBPFConntrackerAsyncDumpBackfillsPreExistingNAT checks that the
+// background initial conntrack dump (network_config.conntrack_init_async)
+// backfills NAT state for a connection that existed, with its conntrack entry,
+// before the conntracker started: its translation only becomes available once
+// the dump completes.
+func TestEBPFConntrackerAsyncDumpBackfillsPreExistingNAT(t *testing.T) {
+	modes := []ebpftest.BuildMode{ebpftest.RuntimeCompiled}
+	if ebpfCOREConntrackerSupportedOnKernelT(t) {
+		modes = append([]ebpftest.BuildMode{ebpftest.CORE}, modes...)
+	}
+	if !prebuilt.IsDeprecated() && ebpfPrebuiltConntrackerSupportedOnKernelT(t) {
+		modes = append([]ebpftest.BuildMode{ebpftest.Prebuilt}, modes...)
+	}
+	ebpftest.TestBuildModes(t, modes, "", func(t *testing.T) {
+		mock.NewSystemProbe(t)
+		cfg := config.New()
+		cfg.ConntrackInitAsync = true
+
+		curNs, err := netnsutil.GetCurrentIno()
+		require.NoError(t, err)
+
+		// SetupDNAT sets up a NAT translation from 2.2.2.2 to 1.1.1.1
+		netlinktestutil.SetupDNAT(t)
+
+		// open a DNAT'd connection before the conntracker starts, and keep it
+		// established so its conntrack entry is still in the table when the
+		// background dump runs
+		srv := nettestutil.StartServerTCP(t, net.ParseIP("1.1.1.1"), 0)
+		defer srv.Close()
+		port := getPort(t, srv.(net.Listener))
+
+		conn, err := net.DialTimeout("tcp", net.JoinHostPort("2.2.2.2", strconv.Itoa(int(port))), 5*time.Second)
+		require.NoError(t, err)
+		defer conn.Close()
+		laddr := conn.LocalAddr().(*net.TCPAddr)
+
+		ct, err := NewEBPFConntracker(cfg, nil)
+		require.NoError(t, err)
+		require.NotNil(t, ct)
+		defer ct.Close()
+
+		// the conntrack entry was created before the conntracker's probes
+		// attached, so only the background dump can put its translation in the
+		// conntrack map
+		cs := network.ConnectionTuple{
+			Source: util.AddressFromNetIP(laddr.IP),
+			SPort:  uint16(laddr.Port),
+			Dest:   util.AddressFromString("2.2.2.2"),
+			DPort:  uint16(port),
+			Type:   network.TCP,
+			Family: network.AFINET,
+			NetNS:  curNs,
+		}
+		require.Eventually(t, func() bool {
+			return ct.GetTranslationForConn(&cs) != nil
+		}, 10*time.Second, 100*time.Millisecond, "timed out waiting for the background dump to backfill the NAT translation of the pre-existing connection %s", cs.String())
+
+		trans := ct.GetTranslationForConn(&cs)
+		require.NotNil(t, trans)
+		assert.Equal(t, util.AddressFromString("1.1.1.1"), trans.ReplSrcIP)
+	})
+}
+
 func setupNetlinkConntracker(_ *testing.T, cfg *config.Config) (netlink.Conntracker, error) {
 	cfg.ConntrackMaxStateSize = 100
 	cfg.ConntrackRateLimit = 500
