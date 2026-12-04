@@ -77,12 +77,14 @@ all-artifacts: # This job is used to collect all artifacts needed in the flake f
       optional: true
     - agent_rpm-x64-a7
     - agent_suse-x64-a7
+    - bazel:package:linux-amd64
   script:
     - exit 0
   artifacts:
     paths:
       - $OMNIBUS_PACKAGE_DIR
       - $OMNIBUS_PACKAGE_DIR_SUSE
+      - bazel-packages/
     expire_in: 1 day
 
 generate-flakes-finder-pipeline:

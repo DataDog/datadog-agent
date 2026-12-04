@@ -86,6 +86,7 @@
     E2E_PIPELINE_ID: $CI_PIPELINE_ID
     E2E_COMMIT_SHA: $CI_COMMIT_SHORT_SHA
     E2E_OUTPUT_DIR: $CI_PROJECT_DIR/e2e-output
+    E2E_LOCAL_PACKAGE_DIR: $CI_PROJECT_DIR/$OMNIBUS_BASE_DIR
     E2E_SKIP_WINDOWS: $SKIP_WINDOWS
     EXTERNAL_LINKS_PATH: external_links_$CI_JOB_ID.json
     E2E_LOGS_PROCESSING_TEST_DEPTH: 1
@@ -108,7 +109,11 @@
       fi
     # E2E_IMAGE_PULL_PASSWORD is a comma-separated list of passwords for the different registries
     - export E2E_IMAGE_PULL_PASSWORD=$(aws ecr get-login-password),$E2E_GCP_IMAGE_PULL_PASSWORD
-    - dda inv -- -e new-e2e-tests.run $DYNAMIC_TESTS_FLAG $MAX_RETRIES_FLAG --local-package $CI_PROJECT_DIR/$OMNIBUS_BASE_DIR --result-json $E2E_RESULT_JSON --targets $TARGETS --junit-tar junit-${CI_JOB_ID}.tgz ${EXTRA_PARAMS} --test-washer --logs-folder=$E2E_OUTPUT_DIR/logs --logs-post-processing --logs-post-processing-test-depth=$E2E_LOGS_PROCESSING_TEST_DEPTH
+    - |
+      if [ "$E2E_FIPS" = "true" ]; then
+        E2E_LOCAL_PACKAGE_DIR="$CI_PROJECT_DIR/$OMNIBUS_BASE_DIR"
+      fi
+    - dda inv -- -e new-e2e-tests.run $DYNAMIC_TESTS_FLAG $MAX_RETRIES_FLAG --local-package $E2E_LOCAL_PACKAGE_DIR --result-json $E2E_RESULT_JSON --targets $TARGETS --junit-tar junit-${CI_JOB_ID}.tgz ${EXTRA_PARAMS} --test-washer --logs-folder=$E2E_OUTPUT_DIR/logs --logs-post-processing --logs-post-processing-test-depth=$E2E_LOGS_PROCESSING_TEST_DEPTH
   after_script:
     # First, as after_script is time-bounded. The tests do not destroy their stacks in CI (REMOTE_STACK_CLEANING), this does
     - dda inv -- -e new-e2e-tests.cleanup-job-stacks
@@ -154,6 +159,10 @@
   - job: new-e2e-base-coverage
     optional: true
   - !reference [.needs_fakeintake_publish]
+
+.new_e2e_bazel_local_package:
+  variables:
+    E2E_LOCAL_PACKAGE_DIR: $CI_PROJECT_DIR/bazel-packages
 
 .new_e2e_template_needs_deb_x64:
   extends: .new_e2e_template
