@@ -1274,16 +1274,25 @@ func (s *configMacOSSuite) TestConfigOwnershipMacOS() {
 		require.False(s.T(), s.pathExists(path), "%s should not exist", path)
 	}
 
+	// auth_token, ipc_cert.pem and install.json are written after the .dmg set-up secured etc: the
+	// first two by the Agent, 0600 in its account's primary group. Stable keeps those modes until an
+	// upgrade or a reinstall re-secures etc, after which they are _dd-agent:admin 0660 like the rest
+	// of the tree, so their stable mode and group depend on the host's history. Which of the two is
+	// intended is not settled. The experiment re-secures them like every other file, so they are left
+	// out of the comparison below and checked against what that gives them instead.
+	agentWrittenFiles := []string{"auth_token", "ipc_cert.pem", "install.json"}
+
 	// One line per entry with its type, mode, uid and gid, followed by its explicit ACL entries, for
 	// every entry the experiment did not write. Timestamps and sizes are left out: a copy does not
 	// keep the former, and the comparison is about metadata rather than content. Inherited entries
 	// are left out: cp -a does not copy them, and in etc they only repeat the access the tree's owner
 	// has. The deployment ID is the experiment's own, and the check folder exists only in the
 	// experiment.
+	excluded := " ! -path ./" + strings.Join(agentWrittenFiles, " ! -path ./")
 	metadata := func(dir string) string {
 		out, err := s.Env().RemoteHost.Execute(fmt.Sprintf(`sudo sh -c 'cd %s && `+
-			`find . -mindepth 1 ! -path ./datadog.yaml ! -path ./.deployment-id ! -path ./.superseded ! -path "./conf.d/e2e_ownership.d*" | sort | while read -r f; do `+
-			`printf "%%s %%s\n" "$f" "$(stat -f "%%HT %%Lp %%u %%g" "$f")"; ls -lde "$f" | tail -n +2 | grep -v " inherited " | sed "s/^ *[0-9]*: //"; done'`, dir))
+			`find . -mindepth 1 ! -path ./datadog.yaml ! -path ./.deployment-id ! -path ./.superseded ! -path "./conf.d/e2e_ownership.d*"%s | sort | while read -r f; do `+
+			`printf "%%s %%s\n" "$f" "$(stat -f "%%HT %%Lp %%u %%g" "$f")"; ls -lde "$f" | tail -n +2 | grep -v " inherited " | sed "s/^ *[0-9]*: //"; done'`, dir, excluded))
 		require.NoError(s.T(), err)
 		return out
 	}
@@ -1291,6 +1300,28 @@ func (s *configMacOSSuite) TestConfigOwnershipMacOS() {
 	require.NotEmpty(s.T(), strings.TrimSpace(stable), "the stable configuration should hold more than datadog.yaml")
 	require.Equal(s.T(), stable, metadata("/opt/datadog-agent/etc-exp"),
 		"the experiment should keep the mode, owner, group and ACL of every entry it did not write")
+	remote := func(cmd string) string {
+		out, err := s.Env().RemoteHost.Execute(cmd)
+		require.NoError(s.T(), err, "could not run %q", cmd)
+		return strings.TrimSpace(out)
+	}
+	for _, name := range agentWrittenFiles {
+		stablePath, expPath := "/opt/datadog-agent/etc/"+name, "/opt/datadog-agent/etc-exp/"+name
+		require.Equal(s.T(), "Regular File", remote(`sudo stat -f "%HT" `+stablePath), "%s should be a regular file", stablePath)
+		perms, err = s.Host.GetFilePermissions(stablePath)
+		require.NoError(s.T(), err)
+		require.Equal(s.T(), "_dd-agent", perms.Owner, "%s should belong to the Agent's account", stablePath)
+		require.Equal(s.T(), "Regular File", remote(`sudo stat -f "%HT" `+expPath), "%s should be a regular file", expPath)
+		perms, err = s.Host.GetFilePermissions(expPath)
+		require.NoError(s.T(), err)
+		require.Equal(s.T(), [3]string{"660", "_dd-agent", "admin"}, [3]string{perms.Mode, perms.Owner, perms.Group},
+			"%s should be secured like the rest of the experiment's tree, _dd-agent:admin 0660", expPath)
+		require.Contains(s.T(), strings.Split(remote(`sudo ls -le `+expPath+` | tail -n +2 | grep -v " inherited " | sed "s/^ *[0-9]*: //"`), "\n"),
+			"user:_dd-agent allow read,write,readattr,writeattr,readextattr,writeextattr,readsecurity",
+			"%s should carry the Agent's explicit ACL entry", expPath)
+		require.Equal(s.T(), remote(`sudo shasum `+stablePath+` | cut -d" " -f1`), remote(`sudo shasum `+expPath+` | cut -d" " -f1`),
+			"%s should be a copy of %s", expPath, stablePath)
+	}
 	perms, err = s.Host.GetFilePermissions("/opt/datadog-agent/etc-exp/datadog.yaml")
 	require.NoError(s.T(), err)
 	require.Equal(s.T(), [3]string{"660", "_dd-agent", "admin"}, [3]string{perms.Mode, perms.Owner, perms.Group},
