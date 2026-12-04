@@ -8,8 +8,8 @@
 //! too.
 //!
 //! Refusals are keyed by the literal path, so a symlink to the same file is a different path.
-//! On Unix, stdio files opened for a spawn are closed through the detached discard path (or leaked
-//! if capacity is full or no thread can start), so closing them never blocks the manager thread.
+//! Stdio files opened for a spawn are closed through the detached discard path (or leaked if
+//! capacity is full or no thread can start), so closing them never blocks the manager thread.
 
 use std::io;
 use std::path::{Path, PathBuf};
@@ -22,7 +22,9 @@ use std::time::{Duration, Instant};
 
 use log::{debug, error};
 
-/// Set by the early stop handler, and on Windows by the service stop handler. Never cleared.
+/// Set by the early SIGTERM and SIGINT handler, which tokio's handler chains to (on Unix), and by
+/// the Windows service stop and console control handlers. Never cleared, so it outlives any one
+/// `ProcessManager` run.
 static STOP: AtomicBool = AtomicBool::new(false);
 
 /// The stop signal number that set `STOP`, or 0. Stored before `STOP` is set.
@@ -37,10 +39,11 @@ pub(crate) fn request_stop(signal: i32) {
     STOP.store(true, Ordering::SeqCst);
 }
 
-/// Records a stop request. Lock-free, so it is safe from the Windows service stop handler.
+/// Records a stop request and returns whether this call was the first. Only an atomic swap, so
+/// it is safe inside a service stop or console control handler.
 #[cfg(not(unix))]
-pub(crate) fn request_stop() {
-    STOP.store(true, Ordering::SeqCst);
+pub(crate) fn request_stop() -> bool {
+    !STOP.swap(true, Ordering::SeqCst)
 }
 
 /// Name of the recorded stop signal, or `None` if no stop was recorded.
@@ -657,16 +660,13 @@ pub(crate) mod testing {
     }
 
     /// Records every value this thread passes to [`drop_detached`] (including values that end
-    /// up leaked) until it drops. Thread-local, so tests running beside this
-    /// one do not add to it.
-    #[cfg(unix)]
+    /// up leaked) until it drops. Thread-local, so tests running beside this one do not add to it.
     #[must_use = "recording stops when the guard drops"]
     pub(crate) struct DetachedValues {
         previous: Option<Vec<Detached>>,
         _not_send: PhantomData<*const ()>,
     }
 
-    #[cfg(unix)]
     impl DetachedValues {
         /// Values detached so far, in order.
         pub(crate) fn values(&self) -> Vec<Detached> {
@@ -680,7 +680,6 @@ pub(crate) mod testing {
     }
 
     /// Restores whatever recording was set before, like [`ForcedStop`].
-    #[cfg(unix)]
     impl Drop for DetachedValues {
         fn drop(&mut self) {
             let previous = self.previous.take();
@@ -688,7 +687,6 @@ pub(crate) mod testing {
         }
     }
 
-    #[cfg(unix)]
     pub(crate) fn record_detached() -> DetachedValues {
         let previous = DETACHED.with(|detached| detached.borrow_mut().replace(Vec::new()));
         DetachedValues {

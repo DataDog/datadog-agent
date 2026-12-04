@@ -136,6 +136,7 @@ mod tests {
         let request = SpawnRequest::from_config("boundary", &config, true).unwrap();
         let credential = SpawnCredential::resolve_agent().unwrap();
         let job = JobObject::new().unwrap();
+        let detached = crate::stop::testing::record_detached();
 
         // Setup has passed. Nothing before `CreateProcessW` reads through `bounded`, so the stop
         // is seen by the check right before the call.
@@ -143,6 +144,12 @@ mod tests {
         let err = spawn_inherit_supervisor("boundary", &request, &credential, &job)
             .err()
             .expect("a stop before CreateProcessW must refuse it");
+        assert_eq!(
+            handed_off(&detached),
+            0,
+            "null handles close inline: {:?}",
+            detached.names()
+        );
 
         assert!(
             crate::stop::io_kinds(&err).any(|k| k == ErrorKind::Interrupted),
@@ -152,5 +159,60 @@ mod tests {
             format!("{err:#}").contains("starting the process"),
             "{err:#}"
         );
+    }
+
+    fn logging_to_files(dir: &tempfile::TempDir) -> SpawnRequest {
+        let config = ProcessConfig {
+            command: "cmd.exe".to_string(),
+            args: vec!["/C".to_string(), "exit 0".to_string()],
+            stdout: dir.path().join("out.log").display().to_string(),
+            stderr: dir.path().join("err.log").display().to_string(),
+            ..Default::default()
+        };
+        SpawnRequest::from_config("log-files", &config, true).unwrap()
+    }
+
+    fn handed_off(detached: &crate::stop::testing::DetachedValues) -> usize {
+        detached
+            .names()
+            .iter()
+            .filter(|name| name.ends_with("OpenOutcome"))
+            .count()
+    }
+
+    #[test]
+    fn a_refused_spawn_closes_its_log_files_off_thread() {
+        let dir = tempfile::tempdir().unwrap();
+        let request = logging_to_files(&dir);
+        let credential = SpawnCredential::resolve_agent().unwrap();
+        let job = JobObject::new().unwrap();
+        let detached = crate::stop::testing::record_detached();
+
+        // The stdout and stderr opens are the two checks that pass, so the stop is seen right
+        // before `CreateProcessW`, with both log files open.
+        let _stop = crate::stop::testing::stop_after(2);
+        let err = spawn_inherit_supervisor("log-files", &request, &credential, &job)
+            .err()
+            .expect("a stop before CreateProcessW must refuse it");
+
+        assert!(
+            format!("{err:#}").contains("starting the process"),
+            "{err:#}"
+        );
+        assert_eq!(handed_off(&detached), 2, "{:?}", detached.names());
+    }
+
+    #[test]
+    fn a_started_child_leaves_its_log_files_to_close_off_thread() {
+        let dir = tempfile::tempdir().unwrap();
+        let request = logging_to_files(&dir);
+        let credential = SpawnCredential::resolve_agent().unwrap();
+        let job = JobObject::new().unwrap();
+        let detached = crate::stop::testing::record_detached();
+
+        let _child = spawn_inherit_supervisor("log-files", &request, &credential, &job).unwrap();
+        let _ = job.terminate();
+
+        assert_eq!(handed_off(&detached), 2, "{:?}", detached.names());
     }
 }
