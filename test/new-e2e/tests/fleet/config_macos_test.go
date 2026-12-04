@@ -969,7 +969,7 @@ func (s *configMacOSSuite) requireDeadlineArmed(started time.Time) {
 }
 
 // requireExperimentJobDefinitions pins the experiment job set in
-// pkg/fleet/installer/packages/embedded/tmpl/gen/darwin: each -exp job runs the same program as its
+// pkg/fleet/installer/units/darwinunits/gen/launchd: each -exp job runs the same program as its
 // stable twin, under the same account, reading etc-exp instead of etc; it is never relaunched by
 // launchd (no KeepAlive) and never started at boot (RunAtLoad false); and its definition is written
 // root:wheel 0644.

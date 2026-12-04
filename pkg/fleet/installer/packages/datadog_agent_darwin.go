@@ -19,12 +19,13 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/DataDog/datadog-agent/pkg/fleet/installer/packages/embedded"
 	"github.com/DataDog/datadog-agent/pkg/fleet/installer/packages/launchd"
-	"github.com/DataDog/datadog-agent/pkg/fleet/installer/packages/processmanager"
+	"github.com/DataDog/datadog-agent/pkg/fleet/installer/packages/service"
 	"github.com/DataDog/datadog-agent/pkg/fleet/installer/paths"
 	"github.com/DataDog/datadog-agent/pkg/fleet/installer/symlink"
 	"github.com/DataDog/datadog-agent/pkg/fleet/installer/telemetry"
+	"github.com/DataDog/datadog-agent/pkg/fleet/installer/units"
+	"github.com/DataDog/datadog-agent/pkg/fleet/installer/units/darwinunits"
 	"github.com/DataDog/datadog-agent/pkg/util/log"
 	"github.com/DataDog/datadog-agent/pkg/version"
 )
@@ -51,7 +52,7 @@ type datadogAgentLaunchdJobs struct {
 }
 
 // agentJob is the core Agent's launchd job.
-const agentJob = "com.datadoghq.agent"
+var agentJob = darwinunits.Launchd.Agent.ServiceName(false)
 
 // installerJob is the root installer daemon, which drives experiments. It is loaded last, once the
 // Agent it reports on is up.
@@ -63,14 +64,14 @@ const agentJob = "com.datadoghq.agent"
 // exited, so a hook never stops the daemon it runs in. A configuration experiment never changes the
 // installer binary -- version experiments are refused on macOS (preStartExperimentDatadogAgent) --
 // so both daemons and the supervisor know the same jobs the experiment swaps.
-const installerJob = "com.datadoghq.installer"
+var installerJob = darwinunits.Launchd.Installer.ServiceName(false)
 
 // procmgrJob is the process manager. It is loaded first, so it is up before the processes it will
 // supervise. It has no experiment variant: a configuration experiment leaves it running on its
 // stable job, reading the stable configuration. When the experiment ends it is loaded again if
 // anything stopped it, and restarted on a promote so it reads the promoted configuration
 // (ensureProcmgr).
-const procmgrJob = "com.datadoghq.procmgr"
+var procmgrJob = darwinunits.Launchd.Procmgr.ServiceName(false)
 
 // stableOnlyJobs are the jobs with no experiment variant, which an experiment leaves on their
 // stable definition. They are loaded before the others.
@@ -78,7 +79,7 @@ var stableOnlyJobs = []string{procmgrJob}
 
 // agentJobs are the jobs the configuration experiment hooks swap themselves, in the order they are
 // loaded (and unloaded in reverse): every swapped job but the installer daemon.
-var agentJobs = []string{agentJob, "com.datadoghq.sysprobe", "com.datadoghq.data-plane"}
+var agentJobs = []string{agentJob, darwinunits.Launchd.Sysprobe.ServiceName(false), darwinunits.Launchd.DataPlane.ServiceName(false)}
 
 // configExperimentJobs are every job a configuration experiment swaps, in the order they are
 // loaded. The installer daemon is last, so it is the last job to come back to the stable set.
@@ -120,9 +121,33 @@ var (
 
 // Indirected so the hook tests never touch the real install root.
 var (
-	writeProcmgrCatalog  = processmanager.WriteDarwinProcmgrCatalog
-	removeProcmgrCatalog = processmanager.RemoveDarwinProcmgrCatalog
+	writeProcmgrCatalog  = writeAgentProcmgrProcesses
+	removeProcmgrCatalog = removeAgentProcmgrProcesses
 )
+
+// agentProcmgrProcesses are the processes.d entries the Agent package installs.
+var agentProcmgrProcesses = []units.Unit{darwinunits.Procmgr.Sysprobe}
+
+func writeAgentProcmgrProcesses(installRoot string) error {
+	var errs []error
+	for _, u := range agentProcmgrProcesses {
+		errs = append(errs, writeUnit(u, units.PackageTypeDMG, false))
+	}
+	// Chmod undoes the umask so processes.d is 0755 on a root install.
+	dir := service.ConfigDir(installRoot)
+	if err := os.Chmod(dir, 0o755); err != nil && !errors.Is(err, os.ErrNotExist) {
+		errs = append(errs, fmt.Errorf("failed to set the mode of %s: %w", dir, err))
+	}
+	return errors.Join(errs...)
+}
+
+func removeAgentProcmgrProcesses(_ string) error {
+	var errs []error
+	for _, u := range agentProcmgrProcesses {
+		errs = append(errs, removeUnit(u, units.PackageTypeDMG, false))
+	}
+	return errors.Join(errs...)
+}
 
 // agentJobSet is the set the hooks swap, in the system domain. It excludes the installer daemon.
 func agentJobSet() launchd.JobSet {
@@ -175,7 +200,7 @@ func installStableJobs(ctx HookContext) (err error) {
 
 // loadStableJob writes one stable job definition from the embedded copy and loads it.
 func loadStableJob(ctx context.Context, client *launchd.Client, label string) error {
-	definition, err := embedded.GetLaunchdJob(label, embedded.LaunchdStable)
+	definition, err := launchd.Definition(label, launchd.Stable)
 	if err != nil {
 		return fmt.Errorf("failed to read job definition %s: %w", label, err)
 	}
@@ -207,7 +232,7 @@ func loadStableJob(ctx context.Context, client *launchd.Client, label string) er
 // The Agent reaches macOS as a .dmg, so that is the only package type it handles.
 func postInstallDatadogAgent(ctx HookContext) error {
 	switch ctx.PackageType {
-	case PackageTypeDMG:
+	case units.PackageTypeDMG:
 		return postInstallDMG(ctx)
 	default:
 		return fmt.Errorf("unsupported package type for %s on macOS: %s", ctx.Package, ctx.PackageType)
@@ -505,20 +530,13 @@ type uninstallLayout struct {
 }
 
 var defaultUninstallLayout = uninstallLayout{
-	guiLabels: []string{
-		"com.datadoghq.gui",
-		"com.datadoghq.ai-usage-agent.desktop-monitor",
-		"com.datadoghq.ai-prompt-logger.desktop-monitor",
-	},
+	guiLabels: guiLabels(),
 	processPatterns: []string{
 		"Datadog Agent.app",
 		"ai-usage-agent-native-host.*--desktop-monitor",
 		"ai-prompt-logger-native-host.*--desktop-monitor",
 	},
-	paths: []string{
-		"/Library/LaunchAgents/com.datadoghq.gui.plist",
-		"/Library/LaunchAgents/com.datadoghq.ai-usage-agent.desktop-monitor.plist",
-		"/Library/LaunchAgents/com.datadoghq.ai-prompt-logger.desktop-monitor.plist",
+	paths: append(guiAgentPlists(defaultDmgLayout.launchAgentsDir),
 		"/Applications/Datadog Agent.app",
 		"/usr/local/bin/datadog-agent",
 		"/usr/local/bin/datadog-installer",
@@ -526,7 +544,7 @@ var defaultUninstallLayout = uninstallLayout{
 		"/private/var/root/datadog-install",
 		paths.PackagesPath,
 		filepath.Dir(paths.AgentConfigDir),
-	},
+	),
 }
 
 // hostCommand runs the system commands the install and uninstall need: launchctl, dscl, chmod,
@@ -667,4 +685,23 @@ func runDatadogAgentPackageCommand(ctx context.Context, command string) (err err
 	default:
 		return fmt.Errorf("unknown package command: %s", command)
 	}
+}
+
+// guiAgents are the per-user LaunchAgents of the Agent package.
+var guiAgents = units.Fields(darwinunits.GUI)
+
+func guiLabels() []string {
+	labels := make([]string, 0, len(guiAgents))
+	for _, u := range guiAgents {
+		labels = append(labels, u.ServiceName(false))
+	}
+	return labels
+}
+
+func guiAgentPlists(launchAgentsDir string) []string {
+	var plists []string
+	for _, label := range guiLabels() {
+		plists = append(plists, filepath.Join(launchAgentsDir, label+".plist"))
+	}
+	return plists
 }

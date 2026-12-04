@@ -22,7 +22,6 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/DataDog/datadog-agent/pkg/fleet/installer/db"
-	"github.com/DataDog/datadog-agent/pkg/fleet/installer/packages/embedded"
 	"github.com/DataDog/datadog-agent/pkg/fleet/installer/packages/launchd"
 )
 
@@ -254,7 +253,9 @@ func assertBackOnStable(t *testing.T, l *liveLaunchd) {
 // running on to the files the hooks and the supervisor write: a mismatch would let a supervisor
 // killed mid-experiment stay down.
 func TestSupervisorKeepAliveMatchesTheExperimentFiles(t *testing.T) {
-	definition := string(embedded.GetLaunchdUnitSupervisorJob())
+	content, err := launchd.Definition(unitSupervisorJob, launchd.Stable)
+	require.NoError(t, err)
+	definition := string(content)
 	assert.Contains(t, definition, "<key>"+configExperimentDeadlinePath+"</key>")
 	assert.Contains(t, definition, "<key>"+launchd.Job{Label: installerJob + "-exp", Dir: launchdJobDir}.Path()+"</key>")
 }
@@ -554,7 +555,9 @@ func TestEnsureUnitSupervisorWritesTheEmbeddedDefinition(t *testing.T) {
 	require.NoError(t, ensureUnitSupervisor(context.Background()))
 	written, err := os.ReadFile(filepath.Join(dir, unitSupervisorJob+".plist"))
 	require.NoError(t, err)
-	assert.Equal(t, embedded.GetLaunchdUnitSupervisorJob(), written)
+	definition, err := launchd.Definition(unitSupervisorJob, launchd.Stable)
+	require.NoError(t, err)
+	assert.Equal(t, definition, written)
 	assert.Contains(t, string(written), "<string>"+superviseUnitsCommand+"</string>")
 	assert.Equal(t, 1, l.count("bootstrap", filepath.Join(dir, unitSupervisorJob+".plist")))
 	assert.Equal(t, 1, l.count("kickstart", "system/"+unitSupervisorJob))

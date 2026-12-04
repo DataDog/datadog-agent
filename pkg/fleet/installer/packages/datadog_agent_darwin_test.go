@@ -24,6 +24,7 @@ import (
 
 	"github.com/DataDog/datadog-agent/pkg/fleet/installer/packages/launchd"
 	"github.com/DataDog/datadog-agent/pkg/fleet/installer/repository"
+	"github.com/DataDog/datadog-agent/pkg/fleet/installer/units"
 	"github.com/DataDog/datadog-agent/pkg/version"
 )
 
@@ -249,7 +250,7 @@ func TestLoadStableJobEnablesDisabledJobBeforeBootstrap(t *testing.T) {
 
 func testHookContext(t *testing.T) HookContext {
 	t.Helper()
-	return HookContext{Context: context.Background(), Package: agentPackage, PackageType: PackageTypeOCI}
+	return HookContext{Context: context.Background(), Package: agentPackage, PackageType: units.PackageTypeOCI}
 }
 
 // TestStableJobsAreTheAgentsOwn pins the job set the install loads: the Agent's own daemons, the
@@ -339,7 +340,7 @@ func TestPostInstallDMGLoadsTheStableSet(t *testing.T) {
 	stubInstallerState(t)
 	ctx := testHookContext(t)
 	ctx.Hook = "postInstall"
-	ctx.PackageType = PackageTypeDMG
+	ctx.PackageType = units.PackageTypeDMG
 
 	require.NoError(t, RunHook(ctx))
 
@@ -349,7 +350,7 @@ func TestPostInstallDMGLoadsTheStableSet(t *testing.T) {
 }
 
 func TestPostInstallDatadogAgentRejectsOtherPackageTypes(t *testing.T) {
-	for _, packageType := range []PackageType{PackageTypeOCI, PackageTypeDEB, PackageTypeRPM, PackageTypeMSI} {
+	for _, packageType := range []units.PackageType{units.PackageTypeOCI, units.PackageTypeDEB, units.PackageTypeRPM, units.PackageTypeMSI} {
 		calls := stubLaunchd(t)
 		ctx := testHookContext(t)
 		ctx.PackageType = packageType
@@ -366,7 +367,7 @@ func TestPostInstallDMGIsIdempotent(t *testing.T) {
 	dir := stubJobDir(t)
 	stubInstallerState(t)
 	ctx := testHookContext(t)
-	ctx.PackageType = PackageTypeDMG
+	ctx.PackageType = units.PackageTypeDMG
 
 	require.NoError(t, postInstallDMG(ctx))
 	first := map[string][]byte{}
@@ -406,7 +407,7 @@ func TestPreRemoveUnloadsTheStableSet(t *testing.T) {
 	}
 	ctx := testHookContext(t)
 	ctx.Hook = "preRemove"
-	ctx.PackageType = PackageTypeDMG
+	ctx.PackageType = units.PackageTypeDMG
 	ctx.Upgrade = true
 
 	require.NoError(t, RunHook(ctx))
@@ -521,7 +522,7 @@ func TestUninstallStopsAConfigExperimentFirst(t *testing.T) {
 		stopSurvivingHelpers = func(context.Context) error { stoppedAt = len(*calls); return nil }
 		t.Cleanup(func() { stopSurvivingHelpers = originalStop })
 		ctx := testHookContext(t)
-		ctx.PackageType = PackageTypeDMG
+		ctx.PackageType = units.PackageTypeDMG
 		ctx.Upgrade = upgrade
 
 		require.NoError(t, preRemoveDatadogAgent(ctx))
@@ -536,7 +537,7 @@ func TestUninstallStopsAConfigExperimentFirst(t *testing.T) {
 // TestPreRemoveIsIdempotent pins that the pre-remove succeeds on a host with nothing installed, and
 // behaves the same whatever the package type and whether it is an upgrade.
 func TestPreRemoveIsIdempotent(t *testing.T) {
-	for _, packageType := range []PackageType{PackageTypeDMG, PackageTypeOCI} {
+	for _, packageType := range []units.PackageType{units.PackageTypeDMG, units.PackageTypeOCI} {
 		for _, upgrade := range []bool{true, false} {
 			calls := stubLaunchd(t)
 			dir := stubJobDir(t)
@@ -626,7 +627,7 @@ func TestPostInstallDMGCollapsesALeftoverExperiment(t *testing.T) {
 		require.NoError(t, os.WriteFile(filepath.Join(dir, label+".plist"), []byte("leftover"), 0o644))
 	}
 	ctx := testHookContext(t)
-	ctx.PackageType = PackageTypeDMG
+	ctx.PackageType = units.PackageTypeDMG
 
 	require.NoError(t, postInstallDMG(ctx))
 
@@ -673,7 +674,7 @@ func TestPostInstallDMGDiscardsTheExperimentWhenTheSetUpFails(t *testing.T) {
 	// A fresh configuration with no example to start from: setUpConfig fails.
 	require.NoError(t, os.Remove(filepath.Join(layout.confDir(), "datadog.yaml.example")))
 	ctx := testHookContext(t)
-	ctx.PackageType = PackageTypeDMG
+	ctx.PackageType = units.PackageTypeDMG
 
 	require.Error(t, postInstallDMG(ctx))
 
@@ -696,7 +697,7 @@ func TestPostInstallDMGCreatesTheInstallerStateFirst(t *testing.T) {
 		return nil
 	}
 	ctx := testHookContext(t)
-	ctx.PackageType = PackageTypeDMG
+	ctx.PackageType = units.PackageTypeDMG
 
 	require.NoError(t, postInstallDMG(ctx))
 
@@ -715,7 +716,7 @@ func TestPostInstallDMGLoadsTheJobsWhenSetupFails(t *testing.T) {
 	// A file where the packages root should be makes the registration fail.
 	require.NoError(t, os.WriteFile(root, nil, 0o644))
 	ctx := testHookContext(t)
-	ctx.PackageType = PackageTypeDMG
+	ctx.PackageType = units.PackageTypeDMG
 
 	err := postInstallDMG(ctx)
 
@@ -736,7 +737,7 @@ func TestPostInstallDMGLeavesTheJobsUnloadedWithoutTheAgentsAccount(t *testing.T
 	root := stubInstallerState(t)
 	agentUserExists = func() bool { return false }
 	ctx := testHookContext(t)
-	ctx.PackageType = PackageTypeDMG
+	ctx.PackageType = units.PackageTypeDMG
 
 	err := postInstallDMG(ctx)
 
@@ -946,7 +947,7 @@ func TestUninstallRemovesTheInstall(t *testing.T) {
 	}
 
 	ctx := testHookContext(t)
-	ctx.PackageType = PackageTypeDMG
+	ctx.PackageType = units.PackageTypeDMG
 	require.NoError(t, preRemoveDatadogAgent(ctx))
 
 	for _, path := range []string{agentPlist, app, link, installRoot} {
@@ -980,7 +981,7 @@ func TestUpgradeLeavesTheInstall(t *testing.T) {
 	}
 
 	ctx := testHookContext(t)
-	ctx.PackageType = PackageTypeDMG
+	ctx.PackageType = units.PackageTypeDMG
 	ctx.Upgrade = true
 	require.NoError(t, preRemoveDatadogAgent(ctx))
 
@@ -1004,7 +1005,7 @@ func dmgHookContext(t *testing.T) HookContext {
 	t.Helper()
 	stubInstallerState(t)
 	ctx := testHookContext(t)
-	ctx.PackageType = PackageTypeDMG
+	ctx.PackageType = units.PackageTypeDMG
 	return ctx
 }
 

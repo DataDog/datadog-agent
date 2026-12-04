@@ -18,10 +18,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/DataDog/datadog-agent/pkg/fleet/installer/units"
+	"github.com/DataDog/datadog-agent/pkg/fleet/installer/units/darwinunits"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-
-	"github.com/DataDog/datadog-agent/pkg/fleet/installer/packages/embedded"
 )
 
 // swappableJobs are the agent jobs, which the tests here swap as a set. The installer daemon is
@@ -132,9 +132,9 @@ const (
 func TestTheTwoVariantsDifferInExactlyFourWays(t *testing.T) {
 	for _, label := range swappableJobs {
 		t.Run(label, func(t *testing.T) {
-			stableContent, err := embedded.GetLaunchdJob(label, Stable)
+			stableContent, err := Definition(label, Stable)
 			require.NoError(t, err)
-			experimentContent, err := embedded.GetLaunchdJob(label, Experiment)
+			experimentContent, err := Definition(label, Experiment)
 			require.NoError(t, err)
 			stable := parsePlist(t, stableContent)
 			experiment := parsePlist(t, experimentContent)
@@ -200,7 +200,7 @@ func TestTheTwoVariantsDifferInExactlyFourWays(t *testing.T) {
 // removed once postinst started installing this job from the same embedded copy Fleet uses). Any
 // change to how the data plane is invoked or which account it runs as must be deliberate.
 func TestDataPlaneJobRunsWithMacOSConfig(t *testing.T) {
-	content, err := embedded.GetLaunchdJob("com.datadoghq.data-plane", Stable)
+	content, err := Definition("com.datadoghq.data-plane", Stable)
 	require.NoError(t, err)
 	stable := parsePlist(t, content)
 
@@ -220,13 +220,17 @@ func TestDataPlaneJobRunsWithMacOSConfig(t *testing.T) {
 // TestTheInstallerHasAnExperimentVariant pins that the daemon driving an experiment is swapped
 // with the rest of the set, so it runs under the experiment configuration too.
 func TestTheInstallerHasAnExperimentVariant(t *testing.T) {
-	_, err := embedded.GetLaunchdJob("com.datadoghq.installer", Stable)
+	_, err := Definition("com.datadoghq.installer", Stable)
 	require.NoError(t, err)
-	_, err = embedded.GetLaunchdJob("com.datadoghq.installer", Experiment)
+	_, err = Definition("com.datadoghq.installer", Experiment)
 	require.NoError(t, err)
 
-	labels, err := embedded.LaunchdJobs(Experiment)
-	require.NoError(t, err)
+	var labels []string
+	for _, job := range units.Fields(darwinunits.Launchd) {
+		if _, err := Definition(job.ServiceName(false), Experiment); err == nil {
+			labels = append(labels, job.ServiceName(false))
+		}
+	}
 	assert.ElementsMatch(t, append(append([]string{}, swappableJobs...), "com.datadoghq.installer"), labels)
 }
 
