@@ -378,35 +378,43 @@ pub fn config_dir() -> PathBuf {
 /// The process name is derived from the filename (without extension).
 /// Files that fail to parse are logged and returned as invalid catalog entries.
 pub fn load_configs(dir: &Path) -> Result<LoadedCatalog> {
-    let entries = std::fs::read_dir(dir)
-        .with_context(|| format!("failed to read config directory: {}", dir.display()))?;
+    // Collect the ReadDir on the helper thread: iterating a stalled mount blocks. Only paths
+    // leave it, since a DirEntry keeps the directory stream open and its close could block here.
+    let owned = dir.to_path_buf();
+    let entries = crate::stop::bounded(dir, move || {
+        std::fs::read_dir(owned).map(|rd| {
+            rd.map(|entry| entry.map(|entry| entry.path()))
+                .collect::<Vec<_>>()
+        })
+    })
+    .and_then(|result| result)
+    .with_context(|| format!("failed to read config directory: {}", dir.display()))?;
 
     let mut yaml_files: Vec<_> = entries
+        .into_iter()
         .filter_map(|e| match e {
-            Ok(entry) => Some(entry),
+            Ok(path) => Some(path),
             Err(e) => {
                 warn!("skipping unreadable entry in {}: {e}", dir.display());
                 None
             }
         })
-        .filter(|e| {
-            let is_yaml = e
-                .path()
+        .filter(|path| {
+            let is_yaml = path
                 .extension()
                 .is_some_and(|ext| ext == "yaml" || ext == "yml");
             if !is_yaml {
-                debug!("skipping non-YAML file: {}", e.path().display());
+                debug!("skipping non-YAML file: {}", path.display());
             }
             is_yaml
         })
         .collect();
 
-    yaml_files.sort_by_key(|e| e.file_name());
+    yaml_files.sort_by(|a, b| a.file_name().cmp(&b.file_name()));
 
     let mut processes = Vec::new();
     let mut invalid = Vec::new();
-    for entry in yaml_files {
-        let path = entry.path();
+    for path in yaml_files {
         let name = path
             .file_stem()
             .and_then(|s| s.to_str())
@@ -415,7 +423,7 @@ pub fn load_configs(dir: &Path) -> Result<LoadedCatalog> {
 
         let parsed = parse_config(&path);
         if crate::stop::is_requested() {
-            // Stop reading once a stop is requested. The final check would refuse the catalog anyway.
+            // Stop reading once a stop is requested. The rest of the scan would only be refused.
             return Err(io::Error::new(
                 ErrorKind::Interrupted,
                 "stop requested while reading the config directory",
@@ -462,13 +470,83 @@ pub fn load_configs(dir: &Path) -> Result<LoadedCatalog> {
 }
 
 fn parse_config(path: &Path) -> Result<ProcessConfig> {
-    let contents =
-        std::fs::read_to_string(path).with_context(|| format!("reading {}", path.display()))?;
+    let owned = path.to_path_buf();
+    let contents = crate::stop::bounded(path, move || read_regular_file(&owned))
+        .and_then(|result| result)
+        .with_context(|| format!("reading {}", path.display()))?;
     let config: ProcessConfig =
         serde_yaml::from_str(&contents).with_context(|| format!("parsing {}", path.display()))?;
     validate_identity(&config.identity, HostOs::CURRENT)
         .with_context(|| format!("parsing {}", path.display()))?;
     Ok(config)
+}
+
+fn not_regular_file() -> io::Error {
+    io::Error::new(ErrorKind::InvalidInput, "not a regular file")
+}
+
+/// Reads `path` only when it is a regular file. A path check rejects devices and FIFOs before any
+/// open. The type is then checked again on the open handle, so replacing the file, or retargeting
+/// a symlink, between the two checks cannot bypass it.
+fn read_regular_file(path: &Path) -> io::Result<String> {
+    if !std::fs::metadata(path)?.is_file() {
+        return Err(not_regular_file());
+    }
+    read_open_file(path)
+}
+
+/// Opens `path` and reads it if the opened handle is a regular file.
+fn read_open_file(path: &Path) -> io::Result<String> {
+    use std::io::Read;
+    let mut file = open_config_file(path)?;
+    if !file.metadata()?.is_file() {
+        return Err(not_regular_file());
+    }
+    clear_nonblock(&file)?;
+    let mut contents = String::new();
+    file.read_to_string(&mut contents)?;
+    Ok(contents)
+}
+
+/// On Unix the open is nonblocking, so a FIFO that replaces the path is refused without waiting
+/// for a writer. `O_NOCTTY` stops opening a terminal from making it the daemon's controlling
+/// terminal. A file that another process holds a lease on fails this open with `EWOULDBLOCK`
+/// instead of waiting for the lease to break, so that config reads as invalid until the lease is
+/// released.
+#[cfg(unix)]
+fn open_config_file(path: &Path) -> io::Result<std::fs::File> {
+    use std::os::unix::fs::OpenOptionsExt;
+    std::fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(nix::libc::O_NONBLOCK | nix::libc::O_NOCTTY)
+        .open(path)
+}
+
+#[cfg(not(unix))]
+fn open_config_file(path: &Path) -> io::Result<std::fs::File> {
+    std::fs::File::open(path)
+}
+
+/// Clears `O_NONBLOCK` so the read blocks normally once the handle is known to be a regular file.
+#[cfg(unix)]
+fn clear_nonblock(file: &std::fs::File) -> io::Result<()> {
+    use std::os::unix::io::AsRawFd;
+    let fd = file.as_raw_fd();
+    // SAFETY: `fd` is owned by `file`, which outlives both calls.
+    let flags = unsafe { nix::libc::fcntl(fd, nix::libc::F_GETFL) };
+    if flags < 0 {
+        return Err(io::Error::last_os_error());
+    }
+    // SAFETY: as above.
+    if unsafe { nix::libc::fcntl(fd, nix::libc::F_SETFL, flags & !nix::libc::O_NONBLOCK) } < 0 {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(())
+}
+
+#[cfg(not(unix))]
+fn clear_nonblock(_file: &std::fs::File) -> io::Result<()> {
+    Ok(())
 }
 
 fn validate_identity(identity: &RequestedIdentity, os: HostOs) -> Result<()> {
@@ -480,7 +558,56 @@ fn validate_identity(identity: &RequestedIdentity, os: HostOs) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(unix)]
+    use crate::test_helpers;
     use std::fs;
+
+    #[cfg(unix)]
+    #[test]
+    fn a_fifo_entry_is_invalid_without_waiting_for_a_writer() {
+        let dir = tempfile::tempdir().unwrap();
+        let fifo = dir.path().join("blocked.yaml");
+        test_helpers::make_fifo(&fifo);
+        std::os::unix::fs::symlink(&fifo, dir.path().join("linked.yaml")).unwrap();
+        fs::write(dir.path().join("good.yaml"), "command: /usr/bin/true\n").unwrap();
+        let loader = YamlConfigLoader {
+            dir: dir.path().to_path_buf(),
+        };
+
+        let catalog = loader.load();
+        assert_eq!(catalog.processes.len(), 1, "the valid config must load");
+        let mut names: Vec<_> = catalog.invalid.iter().map(|e| e.name.as_str()).collect();
+        names.sort();
+        assert_eq!(names, ["blocked", "linked"]);
+        assert!(
+            catalog
+                .invalid
+                .iter()
+                .all(|e| e.error.contains("not a regular file")),
+            "{:?}",
+            catalog.invalid.iter().map(|e| &e.error).collect::<Vec<_>>()
+        );
+    }
+
+    /// A blocking open of a FIFO with no writer never returns, so the call runs on its own thread
+    /// and a hang fails the test instead of stalling the run.
+    #[cfg(unix)]
+    #[test]
+    fn a_fifo_is_refused_at_open_without_waiting_for_a_writer() {
+        let dir = tempfile::tempdir().unwrap();
+        let fifo = dir.path().join("replaced.yaml");
+        test_helpers::make_fifo(&fifo);
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            // Called directly so the open-and-type-check path is exercised without the path check.
+            let _ = tx.send(read_open_file(&fifo));
+        });
+        let err = rx
+            .recv_timeout(Duration::from_secs(5))
+            .expect("opening a FIFO must not wait for a writer")
+            .unwrap_err();
+        assert_eq!(err.kind(), ErrorKind::InvalidInput, "{err}");
+    }
 
     #[test]
     fn a_stop_before_an_empty_scan_refuses_the_load() {
@@ -489,8 +616,8 @@ mod tests {
             dir: dir.path().to_path_buf(),
         };
 
-        // With no files there is no check before the final one, so the stop lands on it.
-        let _stop = crate::stop::testing::force_stop();
+        // The listing is the only check before the final one, so the stop lands on the final check.
+        let _stop = crate::stop::testing::stop_after(1);
         let err = loader
             .try_load()
             .err()
@@ -515,9 +642,9 @@ mod tests {
             dir: dir.path().to_path_buf(),
         };
 
-        // The check after the first file passes and the check after the second refuses. Without
-        // per-file checks the final check would pass and return a catalog.
-        let _stop = crate::stop::testing::stop_after(1);
+        // Each check consumes one count: the directory listing, the file read, then the stop check
+        // after the read. The stop is seen by that last check, so the read itself succeeds.
+        let _stop = crate::stop::testing::stop_after(2);
         let err = loader
             .try_load()
             .err()
@@ -530,6 +657,64 @@ mod tests {
         assert!(
             format!("{err:#}").contains("stop requested while reading the config directory"),
             "{err:#}"
+        );
+    }
+
+    #[test]
+    fn a_stalled_config_file_is_invalid() {
+        let dir = tempfile::tempdir().unwrap();
+        let blocked = dir.path().join("blocked.yaml");
+        fs::write(&blocked, "command: /usr/bin/true\n").unwrap();
+        crate::stop::testing::stall(&blocked);
+        fs::write(dir.path().join("good.yaml"), "command: /usr/bin/true\n").unwrap();
+
+        let catalog = YamlConfigLoader {
+            dir: dir.path().to_path_buf(),
+        }
+        .load();
+        assert_eq!(
+            catalog.processes.len(),
+            1,
+            "the valid config must still load"
+        );
+        assert_eq!(catalog.invalid.len(), 1);
+        assert_eq!(catalog.invalid[0].name, "blocked");
+        assert!(
+            catalog.invalid[0].error.contains("no result within"),
+            "{}",
+            catalog.invalid[0].error
+        );
+    }
+
+    #[test]
+    fn a_stalled_config_directory_loads_an_empty_catalog() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::write(dir.path().join("good.yaml"), "command: /usr/bin/true\n").unwrap();
+        crate::stop::testing::stall(dir.path());
+
+        let catalog = YamlConfigLoader {
+            dir: dir.path().to_path_buf(),
+        }
+        .load();
+        assert!(
+            catalog.processes.is_empty(),
+            "the directory read must time out"
+        );
+        assert!(catalog.invalid.is_empty());
+    }
+
+    #[test]
+    fn a_stalled_config_directory_fails_a_reload() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::write(dir.path().join("good.yaml"), "command: /usr/bin/true\n").unwrap();
+        crate::stop::testing::stall(dir.path());
+
+        let loader = YamlConfigLoader {
+            dir: dir.path().to_path_buf(),
+        };
+        assert!(
+            loader.try_load().is_err(),
+            "a timed-out read must fail the reload, not read as an empty catalog"
         );
     }
 

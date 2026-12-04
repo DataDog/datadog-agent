@@ -137,8 +137,8 @@ mod tests {
         let credential = SpawnCredential::resolve_agent().unwrap();
         let job = JobObject::new().unwrap();
 
-        // Setup has passed. No other check runs before `CreateProcessW`, so the stop is seen by
-        // the check right before the call.
+        // Setup has passed. Nothing before `CreateProcessW` reads through `bounded`, so the stop
+        // is seen by the check right before the call.
         let _stop = crate::stop::testing::force_stop();
         let err = spawn_inherit_supervisor("boundary", &request, &credential, &job)
             .err()
