@@ -8,7 +8,9 @@ package workloadmetaimpl
 import (
 	"testing"
 
+	v1 "github.com/opencontainers/image-spec/specs-go/v1"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 
 	wmdef "github.com/DataDog/datadog-agent/comp/core/workloadmeta/def"
 )
@@ -216,4 +218,149 @@ Cgroup path: /default/ctr-id
 	}
 
 	assert.EqualValues(t, expectedVerbose, verboseDump)
+}
+
+func TestScrubCreatedBy(t *testing.T) {
+	tests := []struct {
+		name      string
+		createdBy string
+		expected  string
+	}{
+		{
+			name:      "non-sensitive ARG is kept",
+			createdBy: "ARG APP_VERSION=1.0",
+			expected:  "ARG APP_VERSION=1.0",
+		},
+		{
+			name:      "ARG without value is kept",
+			createdBy: "ARG AWS_SECRET_ACCESS_KEY",
+			expected:  "ARG AWS_SECRET_ACCESS_KEY",
+		},
+		{
+			name:      "access key ARG",
+			createdBy: "ARG AWS_ACCESS_KEY_ID=AKIAIOSFODNN7EXAMPLE",
+			expected:  "ARG AWS_ACCESS_KEY_ID=********",
+		},
+		{
+			name:      "secret ENV",
+			createdBy: "ENV AWS_SECRET_ACCESS_KEY=wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY",
+			expected:  "ENV AWS_SECRET_ACCESS_KEY=********",
+		},
+		{
+			name:      "token ARG",
+			createdBy: "ARG GITHUB_TOKEN=ghp_FAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKE",
+			expected:  "ARG GITHUB_TOKEN=********",
+		},
+		{
+			name:      "token ARGs",
+			createdBy: "RUN |3 AWS_SESSION_TOKEN=a GH_TOKEN=b NPM_TOKEN=c /bin/sh -c npm ci",
+			expected:  "RUN |3 AWS_SESSION_TOKEN=******** GH_TOKEN=******** NPM_TOKEN=******** /bin/sh -c npm ci",
+		},
+		{
+			name:      "name containing token but not ending with it is kept",
+			createdBy: "ENV MAX_TOKENS=1024",
+			expected:  "ENV MAX_TOKENS=1024",
+		},
+		{
+			name:      "private key ARGs",
+			createdBy: "RUN |2 SSH_PRIVATE_KEY=a GPG_PRIVATE_KEY=b /bin/sh -c make",
+			expected:  "RUN |2 SSH_PRIVATE_KEY=******** GPG_PRIVATE_KEY=******** /bin/sh -c make",
+		},
+		{
+			name:      "quoted value",
+			createdBy: `ENV DB_PASSWORD="hunter 2" APP=web`,
+			expected:  `ENV DB_PASSWORD=******** APP=web`,
+		},
+		{
+			name:      "classic builder ENV",
+			createdBy: "/bin/sh -c #(nop)  ENV NPM_TOKEN=abc123",
+			expected:  "/bin/sh -c #(nop)  ENV NPM_TOKEN=********",
+		},
+		{
+			name:      "buildkit RUN with build args keeps the command intact",
+			createdBy: `RUN |5 APP_VERSION=1.0 AWS_ACCESS_KEY_ID=AKIAIOSFODNN7EXAMPLE AWS_SECRET_ACCESS_KEY=wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY GITHUB_TOKEN=ghp_FAKE DB_PASSWORD=hunter2 /bin/sh -c echo "version ${APP_VERSION}" > /version # buildkit`,
+			expected:  `RUN |5 APP_VERSION=1.0 AWS_ACCESS_KEY_ID=******** AWS_SECRET_ACCESS_KEY=******** GITHUB_TOKEN=******** DB_PASSWORD=******** /bin/sh -c echo "version ${APP_VERSION}" > /version # buildkit`,
+		},
+		{
+			name:      "command without key-value pairs is kept",
+			createdBy: "COPY app /app # buildkit",
+			expected:  "COPY app /app # buildkit",
+		},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			assert.Equal(t, test.expected, scrubCreatedBy(test.createdBy))
+		})
+	}
+
+	t.Run("credentials in a URL with a non-sensitive name", func(t *testing.T) {
+		scrubbed := scrubCreatedBy("ENV PIP_INDEX_URL=https://user:hunter2@pypi.example.com/simple")
+		assert.NotContains(t, scrubbed, "hunter2")
+		assert.Contains(t, scrubbed, "pypi.example.com/simple")
+	})
+}
+
+func TestDumpScrubsImageHistory(t *testing.T) {
+	s := newWorkloadmetaObject(t)
+
+	const (
+		imageID     = "sha256:leaky"
+		leakyArg    = "ARG GITHUB_TOKEN=ghp_FAKE"
+		scrubbedArg = "ARG GITHUB_TOKEN=********"
+		harmlessArg = "ARG APP_VERSION=1.0"
+	)
+
+	s.handleEvents([]wmdef.CollectorEvent{
+		{
+			Type:   wmdef.EventTypeSet,
+			Source: "source1",
+			Entity: &wmdef.ContainerImageMetadata{
+				EntityID: wmdef.EntityID{Kind: wmdef.KindContainerImageMetadata, ID: imageID},
+				Layers: []wmdef.ContainerImageLayer{
+					{History: &v1.History{CreatedBy: harmlessArg, EmptyLayer: true}},
+					{History: &v1.History{CreatedBy: leakyArg, EmptyLayer: true}},
+					{History: nil},
+				},
+			},
+		},
+	})
+
+	t.Run("text dump", func(t *testing.T) {
+		dump := s.Dump(true)
+		infos := dump.Entities[string(wmdef.KindContainerImageMetadata)].Infos
+		require.Len(t, infos, 1)
+		for _, info := range infos {
+			assert.Contains(t, info, "- createdBy: "+harmlessArg)
+			assert.Contains(t, info, "- createdBy: "+scrubbedArg)
+			assert.NotContains(t, info, "ghp_FAKE")
+		}
+	})
+
+	t.Run("short text dump", func(t *testing.T) {
+		dump := s.Dump(false)
+		infos := dump.Entities[string(wmdef.KindContainerImageMetadata)].Infos
+		require.Len(t, infos, 1)
+		for _, info := range infos {
+			assert.NotContains(t, info, "ghp_FAKE")
+		}
+	})
+
+	t.Run("structured dump", func(t *testing.T) {
+		dump := s.DumpStructured()
+		entities := dump.Entities[string(wmdef.KindContainerImageMetadata)]
+		require.Len(t, entities, 1)
+		img, ok := entities[0].(*wmdef.ContainerImageMetadata)
+		require.True(t, ok)
+		require.Len(t, img.Layers, 3)
+		assert.Equal(t, harmlessArg, img.Layers[0].History.CreatedBy)
+		assert.Equal(t, scrubbedArg, img.Layers[1].History.CreatedBy)
+		assert.Nil(t, img.Layers[2].History)
+	})
+
+	t.Run("store is not modified", func(t *testing.T) {
+		img, err := s.GetImage(imageID)
+		require.NoError(t, err)
+		assert.Equal(t, leakyArg, img.Layers[1].History.CreatedBy)
+	})
 }
