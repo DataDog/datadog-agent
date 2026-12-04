@@ -23,9 +23,10 @@ When the run ends, the PR gets a `K8s Regression Detector Results` comment, and 
 
 A failed check is information for you. It does not block the PR.
 
+The bounds come from the images that CI builds. The default Node Agent image uses about 100 MiB less memory. So with `smp-run-k8s-experiments`, the `node_agent_memory_peak` checks pass with a large margin.
+
 With `smp-run-k8s-experiments-with-build`, know these effects:
 
-- The bounds come from the default images. The Node Agent image of CI is the `full` image, which uses about 100 MiB more memory. So the `node_agent_memory_peak` checks fail.
 - The pipeline builds the Node Agent image only when the PR changes Agent source or build files. Without this image, the run does not start, and the comment tells why.
 - The images of a commit stay available for 4 days. After that, push a commit to run the tests again.
 
@@ -70,7 +71,7 @@ test/regression/kjob/
    ```
 
 4. The clusters have no internet access. Send the payloads to the HTTP receivers that `experiment.yaml` declares, for example with `{{blackhole.intake}}`. Turn off the features that call Datadog, as the current cases do.
-5. Add `checks` with a high bound first, for example `10 GiB`. Then the comment shows the highest value of each check. Run the tests with `smp-run-k8s-experiments`. Set each bound from the `max` value in the comment, plus 10% and rounded to the nearest MiB. The bounds of the current cases come from 100 runs of 5 minutes.
+5. Add `checks` with a high bound first, for example `10 GiB`. Then the comment shows the highest value of each check. Run the tests with `smp-run-k8s-experiments-with-build`. Set each bound from the `max` value in the comment, plus 10% and rounded to the nearest MiB. The bounds of the current cases come from 100 runs of 5 minutes with the images that CI builds.
 
    ```yaml
    checks:

@@ -16,9 +16,9 @@ An upper bound on the peak working-set memory of the Cluster Agent container:
 
 | Container | Upper bound |
 |---|---:|
-| `cluster-agent` (Cluster Agent) | 84 MiB |
+| `cluster-agent` (Cluster Agent) | 97 MiB |
 
-The bound is the highest value from 100 replicates of 5 minutes, plus 10% and rounded to the nearest MiB.
+The bound comes from 100 replicates of 5 minutes with the Cluster Agent image that CI builds. It is the highest value, plus 10% and rounded to the nearest MiB.
 
 ## Special Considerations
 
