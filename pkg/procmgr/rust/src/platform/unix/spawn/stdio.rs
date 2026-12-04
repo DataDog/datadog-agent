@@ -14,8 +14,10 @@ use std::process::Stdio;
 
 use crate::spawn::StdioSetting;
 
-pub(crate) fn to_command_stdio(setting: &StdioSetting, inheritable: bool) -> Stdio {
-    match setting {
+/// Fails the spawn when a bounded file open times out, is refused, or is interrupted by a stop.
+/// Any other open error falls back to inherit.
+pub(crate) fn to_command_stdio(setting: &StdioSetting, inheritable: bool) -> io::Result<Stdio> {
+    Ok(match setting {
         StdioSetting::Null => Stdio::null(),
         StdioSetting::Inherit => {
             if inheritable {
@@ -24,19 +26,22 @@ pub(crate) fn to_command_stdio(setting: &StdioSetting, inheritable: bool) -> Std
                 Stdio::null()
             }
         }
-        StdioSetting::File(path) => file_to_stdio(path),
-    }
+        StdioSetting::File(path) => file_to_stdio(path)?,
+    })
 }
 
-fn file_to_stdio(path: &Path) -> Stdio {
-    match open_stdio_file(path) {
-        Ok(f) => f.into(),
+fn file_to_stdio(path: &Path) -> io::Result<Stdio> {
+    let owned = path.to_path_buf();
+    let opened = crate::stop::bounded(path, move || open_stdio_file(&owned))
+        .map_err(|e| io::Error::new(e.kind(), format!("{}: {e}", path.display())))?;
+    match opened {
+        Ok(f) => Ok(f.into()),
         Err(e) => {
             warn!(
                 "failed to open stdio file {}: {e}, falling back to inherit",
                 path.display()
             );
-            Stdio::inherit()
+            Ok(Stdio::inherit())
         }
     }
 }
@@ -108,23 +113,22 @@ mod tests {
     use crate::spawn::parse_stdio_setting;
     use crate::test_helpers;
     use std::io::Write;
-    use std::os::unix::ffi::OsStrExt;
     use std::sync::mpsc;
     use std::time::Duration;
 
     fn command_stdio(yaml: &str) -> Stdio {
-        to_command_stdio(&parse_stdio_setting(yaml), true)
+        to_command_stdio(&parse_stdio_setting(yaml), true).unwrap()
     }
 
-    fn c_string(path: &Path) -> std::ffi::CString {
-        std::ffi::CString::new(path.as_os_str().as_bytes()).unwrap()
-    }
-
-    fn make_fifo(path: &Path) {
-        let c_path = c_string(path);
-        // SAFETY: `c_path` is a NUL-terminated path and outlives the call.
-        let rc = unsafe { libc::mkfifo(c_path.as_ptr(), 0o600) };
-        assert_eq!(rc, 0, "mkfifo: {}", io::Error::last_os_error());
+    #[test]
+    fn a_stalled_stdio_open_fails_the_spawn() {
+        let path = Path::new("/unused/stalled-stdio.log");
+        crate::stop::testing::stall(path);
+        let Err(err) = to_command_stdio(&StdioSetting::File(path.to_path_buf()), true) else {
+            panic!("a stalled open must fail the spawn");
+        };
+        assert_eq!(err.kind(), io::ErrorKind::TimedOut);
+        assert!(err.to_string().contains("stalled-stdio.log"), "{err}");
     }
 
     fn assert_append_and_blocking(file: &File) {
@@ -164,7 +168,7 @@ mod tests {
 
     #[test]
     fn inherit_without_console_maps_to_null() {
-        let stdio = to_command_stdio(&StdioSetting::Inherit, false);
+        let stdio = to_command_stdio(&StdioSetting::Inherit, false).unwrap();
         let (cmd, args) = test_helpers::true_cmd();
         let status = std::process::Command::new(cmd)
             .args(&args)
@@ -304,7 +308,7 @@ mod tests {
     fn fifo_without_reader_returns_promptly() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("stdio.fifo");
-        make_fifo(&path);
+        test_helpers::make_fifo(&path);
 
         let (tx, rx) = mpsc::channel();
         let opened = path.clone();
@@ -325,7 +329,7 @@ mod tests {
     fn fifo_with_reader_is_rejected() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("stdio.fifo");
-        make_fifo(&path);
+        test_helpers::make_fifo(&path);
         let _reader = OpenOptions::new()
             .read(true)
             .custom_flags(libc::O_NONBLOCK)
