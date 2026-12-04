@@ -84,11 +84,33 @@ func StartServerTCP(t testing.TB, ip net.IP, port int) io.Closer {
 	require.EventuallyWithT(t, func(tb *assert.CollectT) {
 		conn := PingTCP(tb, ip, l.Addr().(*net.TCPAddr).Port)
 		if conn != nil {
-			conn.Close()
+			abortTCP(conn)
 		}
 	}, 3*time.Second, 100*time.Millisecond, "timed out waiting for TCP server to come up")
 
 	return l
+}
+
+// abortTCP closes conn with a RST instead of a FIN, so that neither end of the
+// connection stays in TIME_WAIT.
+//
+// StartServerTCP closes its readiness probe with it. The probe dials from the
+// address the test's clients use, and a graceful close would leave the server
+// end of the probe in TIME_WAIT for a minute. A later connection can reach the
+// server with the same 4-tuple: when a DNAT or REDIRECT rule maps another port
+// to the server's, the kernel can give the client the probe's source port, as
+// the 4-tuple it dials differs from the probe's. If its SYN isn't newer than
+// the probe's last segment, the TIME_WAIT end takes it for an old duplicate and
+// answers with an ACK instead of a SYN-ACK. The client retransmits the SYN
+// after 1s, which is already PingTCP's dial timeout.
+//
+// The probe has read the server's "hello" by then, so the RST can't overtake
+// data it needs.
+func abortTCP(conn net.Conn) {
+	if tcpConn, ok := conn.(*net.TCPConn); ok {
+		_ = tcpConn.SetLinger(0)
+	}
+	_ = conn.Close()
 }
 
 // tcpTestServer is the net.Listener returned by StartServerTCP. Closing it
