@@ -1,0 +1,18 @@
+# Each section from every release note are combined when the
+# CHANGELOG.rst is rendered. So the text needs to be worded so that
+# it does not depend on any information only available in another
+# section. This may mean repeating some details, but each section
+# must be readable independently of the other.
+#
+# Each section note must be formatted as reStructuredText.
+---
+fixes:
+  - |
+    Fix Remote Config polling blocking indefinitely when a request to the
+    Remote Config backend never receives a response on a connection that
+    stays open, for example behind a proxy that stops forwarding data.
+    Previously the agent stopped fetching updates until it was restarted, so
+    cached Remote Config data eventually expired and features that depend on
+    it stopped working, for example HA Agents remained in the ``unknown``
+    state. Remote Config HTTP requests now time out after one minute, and the
+    agent retries with its usual backoff.
