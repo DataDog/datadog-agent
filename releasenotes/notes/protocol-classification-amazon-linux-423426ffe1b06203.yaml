@@ -8,8 +8,9 @@
 ---
 fixes:
   - |
-    Cloud Network Monitoring protocol classification, and the protocol tags
-    and TLS version and cipher tags that depend on it, now work on Amazon
-    Linux 2023, Amazon Linux 2 with kernel 5.15, RHEL 9 and its derivatives
-    (such as Rocky Linux and AlmaLinux), and other RHEL-family hosts with a
-    5.14 or later kernel. It was previously turned off on all of these hosts.
+    Cloud Network Monitoring protocol classification, which provides the
+    protocol tags and the TLS version and cipher tags, is no longer disabled
+    on RHEL-family hosts with a 5.14 or later kernel. This includes Amazon
+    Linux 2023, Amazon Linux 2 with kernel 5.15, and RHEL 9 and its
+    derivatives such as Rocky Linux and AlmaLinux. It was validated on
+    Amazon Linux 2023 and Rocky Linux 9.4.
