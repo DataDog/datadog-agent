@@ -7,15 +7,20 @@ package storeimpl
 
 import (
 	"github.com/DataDog/agent-payload/v5/healthplatform"
+
+	healthplatformdef "github.com/DataDog/datadog-agent/comp/healthplatform/store/def"
 )
 
 const (
-	// maxPendingNewIssuesPerName bounds, per IssueName, the pending reports of issues the store doesn't hold yet. It
-	// keeps a reporter that floods the store with new issues from crowding out every other reporter.
-	maxPendingNewIssuesPerName = 1000
+	// maxPendingNewIssuesPerName bounds, per IssueName, the pending reports of issues the store doesn't hold yet,
+	// unless a storedef.NewIssueLimit sets another bound for that IssueName. It keeps a reporter that floods the store
+	// with new issues from crowding out every other reporter. Most reporters have a handful of distinct issues per
+	// host, so it is small.
+	maxPendingNewIssuesPerName = 100
 	// maxPendingNewIssues bounds the pending reports of new issues across all IssueNames, as remote reporters can
-	// choose any IssueName.
-	maxPendingNewIssues = 10_000
+	// choose any IssueName. A pending report takes about 3 KB with a typical payload, so it bounds them to about
+	// 8 MiB.
+	maxPendingNewIssues = 3000
 	// maxPendingUnknownResolutions bounds the pending resolutions that may change nothing: of issues the store neither
 	// holds nor has a pending change of, and repeats of a pending resolution. Most are no-ops, but some resolve an
 	// issue the store has yet to restore, or send a resolution again after its notification was lost. They have a
@@ -75,6 +80,9 @@ type pendingState struct {
 	// newPerName and newTotal count the pending reports of issues the store doesn't hold.
 	newPerName map[string]int
 	newTotal   int
+	// newLimits holds the IssueNames bounded otherwise than by maxPendingNewIssuesPerName. Set before the store
+	// starts, then only read.
+	newLimits map[string]int
 	// unknownResolutions counts the pending resolutions of issues the store neither holds nor has a pending change of.
 	unknownResolutions int
 }
@@ -85,6 +93,31 @@ func newPendingState() pendingState {
 		known:      make(map[string]string),
 		newPerName: make(map[string]int),
 	}
+}
+
+// newIssueLimit returns how many reports of new issues named name can be pending.
+func (s *pendingState) newIssueLimit(name string) int {
+	if limit, ok := s.newLimits[name]; ok {
+		return limit
+	}
+	return maxPendingNewIssuesPerName
+}
+
+// setNewIssueLimits installs the bounds declared for some IssueNames. A limit that isn't positive is ignored, one
+// above maxPendingNewIssues is lowered to it, and when an IssueName has several, the highest wins. It must be called
+// before the store starts.
+func (h *healthPlatformImpl) setNewIssueLimits(limits []healthplatformdef.NewIssueLimit) {
+	h.pendingMu.Lock()
+	defer h.pendingMu.Unlock()
+	newLimits := make(map[string]int, len(limits))
+	for _, l := range limits {
+		if l.IssueName == "" || l.Limit <= 0 {
+			h.log.Warnf("health platform: ignoring invalid new issue limit %d for %q", l.Limit, l.IssueName)
+			continue
+		}
+		newLimits[l.IssueName] = max(newLimits[l.IssueName], min(l.Limit, maxPendingNewIssues))
+	}
+	h.pendingState.newLimits = newLimits
 }
 
 func (s *pendingState) push(change *pendingChange) {
@@ -114,7 +147,7 @@ func (h *healthPlatformImpl) admitReport(issue *healthplatform.Issue) bool {
 	}
 	if knownName, ok := s.known[issue.Id]; !ok || knownName != issue.IssueName {
 		name := issue.IssueName
-		if s.newPerName[name] >= maxPendingNewIssuesPerName || s.newTotal >= maxPendingNewIssues {
+		if s.newPerName[name] >= s.newIssueLimit(name) || s.newTotal >= maxPendingNewIssues {
 			return false
 		}
 		s.newPerName[name]++

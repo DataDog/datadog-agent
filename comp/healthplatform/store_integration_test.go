@@ -31,6 +31,7 @@ import (
 	workloadmeta "github.com/DataDog/datadog-agent/comp/core/workloadmeta/def"
 	workloadmetafxmock "github.com/DataDog/datadog-agent/comp/core/workloadmeta/fx-mock"
 	forwarderimpl "github.com/DataDog/datadog-agent/comp/healthplatform/forwarder/impl"
+	admisconfig "github.com/DataDog/datadog-agent/comp/healthplatform/issues/ad-misconfiguration"
 	storedef "github.com/DataDog/datadog-agent/comp/healthplatform/store/def"
 	storeimpl "github.com/DataDog/datadog-agent/comp/healthplatform/store/impl"
 	"github.com/DataDog/datadog-agent/pkg/util/fxutil"
@@ -170,6 +171,37 @@ func TestUnknownSeverityReachesIntakeAsUnspecified(t *testing.T) {
 		versions := receivedIssues(t, fiClient, "store-test:unknown-severity")
 		require.NotEmpty(t, versions, "the issue never reached the intake")
 		assert.Equal(t, healthplatformpayload.IssueSeverity_ISSUE_SEVERITY_UNSPECIFIED, versions[len(versions)-1].GetSeverity())
+	})
+}
+
+// TestBundleRaisesAutodiscoveryNewIssueLimit checks the bundle's wiring of NewIssueLimit: with the worker held,
+// Autodiscovery's issue names accept autodiscoveryNewIssueLimit pending new issues, where other names stop at the
+// store's default.
+func TestBundleRaisesAutodiscoveryNewIssueLimit(t *testing.T) {
+	initProcessGlobals()
+	synctest.Test(t, func(t *testing.T) {
+		gate := storeimpl.GateWorker(t)
+		_, opts := storeTestEnv(t, t.TempDir())
+		store := fxutil.Test[storedef.Component](t, opts)
+
+		gate.Hold()
+		require.NoError(t, store.ReportIssue(storeTestIssue("store-test:parked")))
+		gate.WaitParked(t)
+		accepted := func(name string) int {
+			for i := 0; ; i++ {
+				err := store.ReportIssue(&healthplatformpayload.Issue{Id: fmt.Sprintf("%s:%d", name, i), IssueName: name})
+				if err != nil {
+					require.ErrorIs(t, err, storedef.ErrQueueFull)
+					return i
+				}
+			}
+		}
+		assert.Equal(t, autodiscoveryNewIssueLimit, accepted(admisconfig.AnnotationIssueName))
+		assert.Equal(t, autodiscoveryNewIssueLimit, accepted(admisconfig.TemplateIssueName))
+		other := accepted("Some Other Issue")
+		assert.Less(t, other, autodiscoveryNewIssueLimit, "other names keep the store's smaller default")
+		assert.Positive(t, other)
+		gate.Release()
 	})
 }
 

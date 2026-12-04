@@ -15,7 +15,26 @@ import (
 	"errors"
 
 	healthplatformpayload "github.com/DataDog/agent-payload/v5/healthplatform"
+	"go.uber.org/fx"
 )
+
+// NewIssueLimit sets how many reports of issues the store doesn't hold yet
+// can be pending for one IssueName, in place of the store's small default.
+// Declare one, through NewIssueLimits, for a reporter whose number of
+// distinct issues grows with the workload, such as one issue per pod. The
+// store's total bound on new issues still applies.
+type NewIssueLimit struct {
+	IssueName string
+	Limit     int
+}
+
+// NewIssueLimits provides NewIssueLimit values to the store: return it from
+// an fx constructor.
+type NewIssueLimits struct {
+	fx.Out
+
+	Limits []NewIssueLimit `group:"health_platform_new_issue_limits,flatten"`
+}
 
 // ErrQueueFull is returned when the store dropped a change: by ReportIssue
 // and ResolveIssue when the store is stopping, by ReportIssue when the issue

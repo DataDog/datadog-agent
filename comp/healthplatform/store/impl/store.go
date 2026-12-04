@@ -56,6 +56,8 @@ type Requires struct {
 	// use for. Every binary that wires this bundle happens to provide it today,
 	// so in practice it is non-nil wherever it is actually read.
 	Workloadmeta workloadmeta.Component `optional:"true"`
+	// NewIssueLimits raise the bound on pending new issues for some IssueNames; see healthplatformdef.NewIssueLimit.
+	NewIssueLimits []healthplatformdef.NewIssueLimit `group:"health_platform_new_issue_limits"`
 }
 
 // Provides defines the output of the health-platform component
@@ -331,6 +333,7 @@ func NewComponent(reqs Requires) (Provides, error) {
 
 	// Initialize the health platform implementation
 	comp := newHealthPlatform(reqs.Log, reqs.Telemetry, reqs.Hostname, agentFlavor, selfIdent, persistence)
+	comp.setNewIssueLimits(reqs.NewIssueLimits)
 	comp.config = reqs.Config
 
 	// Register lifecycle hooks for component start/stop

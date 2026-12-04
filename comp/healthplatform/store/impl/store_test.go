@@ -1167,6 +1167,46 @@ func pendingKinds(h *healthPlatformImpl) []pendingKind {
 	return kinds
 }
 
+// TestNewIssueLimitRaisesBoundForItsName verifies that a declared NewIssueLimit raises the bound on pending new
+// issues for its IssueName only: other names keep the default.
+func TestNewIssueLimitRaisesBoundForItsName(t *testing.T) {
+	h := newUnstartedTestStore(t) // no worker, so the reports stay pending
+	h.setNewIssueLimits([]storedef.NewIssueLimit{{IssueName: "bursty", Limit: 250}})
+	report := func(name string, i int) error {
+		return h.ReportIssue(&healthplatformpayload.Issue{Id: fmt.Sprintf("%s:%d", name, i), IssueName: name})
+	}
+	for i := range 250 {
+		require.NoError(t, report("bursty", i))
+	}
+	assert.ErrorIs(t, report("bursty", 250), storedef.ErrQueueFull)
+	for i := range maxPendingNewIssuesPerName {
+		require.NoError(t, report("quiet", i))
+	}
+	assert.ErrorIs(t, report("quiet", maxPendingNewIssuesPerName), storedef.ErrQueueFull, "other names keep the default")
+}
+
+// TestNewIssueLimitsAreValidated verifies that a limit that isn't positive, or has no IssueName, is ignored, that one
+// above the total bound is lowered to it, and that the highest of several limits for a name wins.
+func TestNewIssueLimitsAreValidated(t *testing.T) {
+	h := newUnstartedTestStore(t)
+	h.setNewIssueLimits([]storedef.NewIssueLimit{
+		{IssueName: "", Limit: 5},
+		{IssueName: "zero", Limit: 0},
+		{IssueName: "negative", Limit: -1},
+		{IssueName: "huge", Limit: maxPendingNewIssues * 10},
+		{IssueName: "twice", Limit: 150},
+		{IssueName: "twice", Limit: 200},
+	})
+	h.pendingMu.Lock()
+	defer h.pendingMu.Unlock()
+	s := &h.pendingState
+	assert.Equal(t, maxPendingNewIssuesPerName, s.newIssueLimit("zero"))
+	assert.Equal(t, maxPendingNewIssuesPerName, s.newIssueLimit("negative"))
+	assert.Equal(t, maxPendingNewIssues, s.newIssueLimit("huge"))
+	assert.Equal(t, 200, s.newIssueLimit("twice"))
+	assert.NotContains(t, s.newLimits, "")
+}
+
 // TestUnknownSeveritiesCountAsUnspecified verifies that a severity outside IssueSeverity, which proto3 accepts, is
 // stored as unspecified, so that a stalled worker can't keep a growing count per severity for one issue.
 func TestUnknownSeveritiesCountAsUnspecified(t *testing.T) {
