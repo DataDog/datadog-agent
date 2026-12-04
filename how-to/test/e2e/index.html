@@ -1062,6 +1062,8 @@
       
         
       
+        
+      
     
     
     
@@ -1130,6 +1132,33 @@
     
   
   Running tests
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="./bazel-package-limitations/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Bazel package limitations
 
     
   </span>
@@ -1255,7 +1284,7 @@
         
           
         
-        <input class="md-nav__toggle md-toggle md-toggle--indeterminate" type="checkbox" id="__nav_2_2_3_6" >
+        <input class="md-nav__toggle md-toggle md-toggle--indeterminate" type="checkbox" id="__nav_2_2_3_7" >
         
           
           <div class="md-nav__link md-nav__container">
@@ -1276,15 +1305,15 @@
             </a>
             
               
-              <label class="md-nav__link " for="__nav_2_2_3_6" id="__nav_2_2_3_6_label" tabindex="0">
+              <label class="md-nav__link " for="__nav_2_2_3_7" id="__nav_2_2_3_7_label" tabindex="0">
                 <span class="md-nav__icon md-icon"></span>
               </label>
             
           </div>
         
         
-          <nav class="md-nav" data-md-level="4" aria-labelledby="__nav_2_2_3_6_label" aria-expanded="false">
-            <label class="md-nav__title" for="__nav_2_2_3_6">
+          <nav class="md-nav" data-md-level="4" aria-labelledby="__nav_2_2_3_7_label" aria-expanded="false">
+            <label class="md-nav__title" for="__nav_2_2_3_7">
               <span class="md-nav__icon md-icon"></span>
               
   
@@ -4226,6 +4255,23 @@
     </span>
   </a>
   
+    <nav class="md-nav" aria-label="Workspace support">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#using-a-keypair-created-on-another-machine" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Using a keypair created on another machine
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
 </li>
         
       </ul>
@@ -4340,6 +4386,20 @@ framework activates that account for gcloud as before and skips the local CLI ch
 <li>Stacks, EC2 key pairs and SSH keys are named after <code>$REAL_USER</code> and <code>$WORKSPACE_NAME</code>, not the OS user (which is <code>bits</code> for everyone on a workspace). Two workspaces owned by the same developer therefore get their own key pair and their own stacks, and <code>dda inv aws.destroy-vm</code> only ever sees the stacks created from that workspace.</li>
 <li>Workspaces are headless, so desktop notifications and the "copy to clipboard" prompts are skipped automatically. The connection command or password is printed instead.</li>
 </ul>
+<div class="admonition warning">
+<p class="admonition-title">Processes that didn't start from an SSH login</p>
+<p>The workspace's settings (<code>REAL_USER</code>, <code>WORKSPACE_NAME</code>, <code>AWS_VAULT_BACKEND=pass</code>, …) are in <code>/etc/environment</code>, which is only loaded when you log in over SSH. A process started some other way, such as an AI agent session or an IDE task, may not have them. The <code>e2e.*</code> tasks then fail in confusing ways: keypairs and stacks are named after <code>bits</code>, which every workspace shares, and <code>aws-vault</code> fails with <code>Specified keyring backend not available</code>. Check with <code>echo $WORKSPACE_NAME</code>, and if it's empty, load the file first. It also sets a minimal <code>PATH</code>, which would hide tools such as <code>go</code>, so keep your own:</p>
+<div class="language-bash highlight"><pre><span></span><code><span id="__span-2-1"><a id="__codelineno-2-1" name="__codelineno-2-1" href="#__codelineno-2-1"></a><span class="nv">P</span><span class="o">=</span><span class="nv">$PATH</span><span class="p">;</span><span class="w"> </span><span class="nb">set</span><span class="w"> </span>-a<span class="p">;</span><span class="w"> </span>.<span class="w"> </span>/etc/environment<span class="p">;</span><span class="w"> </span><span class="nb">set</span><span class="w"> </span>+a<span class="p">;</span><span class="w"> </span><span class="nv">PATH</span><span class="o">=</span><span class="nv">$P</span>
+</span></code></pre></div>
+</div>
+<h4 id="using-a-keypair-created-on-another-machine">Using a keypair created on another machine<a class="headerlink" href="#using-a-keypair-created-on-another-machine" title="Permanent link">&para;</a></h4>
+<p>The keypair name depends on the machine you ran <code>dda inv e2e.setup</code> on. If you already have one from your laptop, you can reuse it on the workspace instead of creating a new one:</p>
+<ol>
+<li>Copy its <code>.pem</code> and <code>.pub</code> files from the laptop's <code>~/.ssh/</code> to the workspace's <code>~/.ssh/</code>.</li>
+<li>Copy <code>configParams.aws.privateKeyPassword</code> too: <code>e2e.setup</code> encrypts the private keys it creates with a random passphrase and stores it in <code>~/.test_infra_config.yaml</code>.</li>
+<li>Set <code>configParams.aws.keyPairName</code>, <code>privateKeyPath</code>, <code>publicKeyPath</code> and <code>privateKeyPassword</code> in the workspace's <code>~/.test_infra_config.yaml</code>, then run <code>dda inv e2e.setup --team=&lt;github-team&gt;</code> to fill in the rest. It reports <code>✓ AWS keypair '&lt;name&gt;' present on disk and in AWS</code>.</li>
+</ol>
+<p><code>e2e.setup</code> refuses to continue when AWS has a keypair with the expected name but its private key isn't on the machine (<code>AWS already has keypair ... local private/public key files ... are missing</code>). To check which AWS keypair a local key belongs to, compare the public keys: <code>aws ec2 describe-key-pairs --include-public-key</code> returns them.</p>
 <h2 id="see-also">See Also<a class="headerlink" href="#see-also" title="Permanent link">&para;</a></h2>
 <ul>
 <li><a href="../../../guidelines/testing/test-categories/">Test Categories</a> - Understanding different test types</li>

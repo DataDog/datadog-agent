@@ -103,6 +103,9 @@
         <loc>https://datadoghq.dev/datadog-agent/how-to/test/e2e/</loc>
       </url>
       <url>
+        <loc>https://datadoghq.dev/datadog-agent/how-to/test/e2e/bazel-package-limitations/</loc>
+      </url>
+      <url>
         <loc>https://datadoghq.dev/datadog-agent/how-to/test/e2e/benchmarkeks/</loc>
       </url>
       <url>
