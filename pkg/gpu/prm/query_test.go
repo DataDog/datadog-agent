@@ -116,16 +116,17 @@ func TestDecodeCounterValue(t *testing.T) {
 }
 
 func TestQueryTypedCountersErrorAndStatus(t *testing.T) {
-	_, err := QueryTypedCounters(&testDevice{}, RecoveryCounterIDs, 1)
+	_, err := queryTypedCounters(&testDevice{}, recoveryCounterNames, 1)
 	require.ErrorIs(t, err, nvml.ERROR_NOT_SUPPORTED)
 
-	dev := &testDevice{readCounters: func(ids []nvml.PRMCounterId, _ int) ([]nvml.PRMCounter_v1, error) {
+	dev := &testDevice{readCounters: func(_ []nvml.PRMCounterId, _ int) ([]nvml.PRMCounter_v1, error) {
 		return []nvml.PRMCounter_v1{
-			{CounterId: uint32(ids[0]), CounterValue: makeULLValue(5)},
-			{CounterId: uint32(ids[1]), CounterValue: nvml.PRMCounterValue_v1{Status: uint32(nvml.ERROR_NO_PERMISSION)}},
+			{CounterId: uint32(nvml.PRM_COUNTER_ID_PPCNT_RECOVERY_CTRS_TIME_SINCE_LAST_RECOVERY), CounterValue: makeULLValue(5)},
+			{CounterId: uint32(nvml.PRM_COUNTER_ID_PPCNT_RECOVERY_CTRS_TIME_BETWEEN_LAST_TWO_RECOVERIES), CounterValue: nvml.PRMCounterValue_v1{Status: uint32(nvml.ERROR_NO_PERMISSION)}},
+			{CounterId: uint32(nvml.PRM_COUNTER_ID_NONE), CounterValue: makeULLValue(7)},
 		}, nil
 	}}
-	got, err := QueryTypedCounters(dev, RecoveryCounterIDs, 1)
+	got, err := queryTypedCounters(dev, recoveryCounterNames, 1)
 	require.NoError(t, err)
-	require.Equal(t, map[string]uint64{CounterKey(CounterIDTimeSinceLastRecovery): 5}, got)
+	require.Equal(t, map[string]uint64{RecoveryTimeSinceLastMetric: 5}, got)
 }

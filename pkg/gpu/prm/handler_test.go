@@ -85,25 +85,30 @@ func TestPRMMetricsEndpoint(t *testing.T) {
 	t.Run("typed counters", func(t *testing.T) {
 		handler, uuid := setupHandler(nvml.DEVICE_ARCH_BLACKWELL, func(device *testDevice) {
 			device.readCounters = func(ids []nvml.PRMCounterId, port int) ([]nvml.PRMCounter_v1, error) {
+				require.ElementsMatch(t, []nvml.PRMCounterId{
+					nvml.PRM_COUNTER_ID_PPCNT_RECOVERY_CTRS_TIME_SINCE_LAST_RECOVERY,
+					nvml.PRM_COUNTER_ID_PPCNT_RECOVERY_CTRS_TIME_BETWEEN_LAST_TWO_RECOVERIES,
+				}, ids)
 				out := make([]nvml.PRMCounter_v1, len(ids))
 				for i, id := range ids {
 					out[i].CounterId = uint32(id)
 					out[i].InData.LocalPort = uint32(port)
 					out[i].CounterValue = makeULLValue(uint64(port*1000) + uint64(id))
 				}
-				// The second counter is unsupported on this device.
-				out[1].CounterValue.Status = uint32(nvml.ERROR_NOT_SUPPORTED)
 				return out, nil
 			}
 		})
 
 		response := performRequest(t, handler, []model.PRMRequest{
-			{DeviceUUID: uuid, Port: 3, CounterIDs: RecoveryCounterIDs},
+			{DeviceUUID: uuid, Port: 3, Group: PPCNTGroupRecovery},
 		})
 
 		require.Len(t, response, 1)
 		require.Empty(t, response[0].Error)
-		require.Equal(t, map[string]uint64{CounterKey(CounterIDTimeSinceLastRecovery): 3102}, response[0].Counters)
+		require.Equal(t, map[string]uint64{
+			"nvlink.recovery.time_since_last":       3102,
+			"nvlink.recovery.time_between_last_two": 3103,
+		}, response[0].Counters)
 	})
 
 	for _, ret := range []nvml.Return{nvml.ERROR_NOT_SUPPORTED, nvml.ERROR_FUNCTION_NOT_FOUND, nvml.ERROR_NO_PERMISSION, nvml.ERROR_UNKNOWN} {
@@ -114,7 +119,7 @@ func TestPRMMetricsEndpoint(t *testing.T) {
 				}
 			})
 			response := performRequest(t, handler, []model.PRMRequest{
-				{DeviceUUID: uuid, Port: 1, CounterIDs: RecoveryCounterIDs},
+				{DeviceUUID: uuid, Port: 1, Group: PPCNTGroupRecovery},
 			})
 
 			require.Len(t, response, 1)
@@ -130,7 +135,7 @@ func TestPRMMetricsEndpoint(t *testing.T) {
 	t.Run("typed counters pre blackwell", func(t *testing.T) {
 		handler, uuid := setupHandler(nvml.DEVICE_ARCH_HOPPER, nil)
 		response := performRequest(t, handler, []model.PRMRequest{
-			{DeviceUUID: uuid, Port: 1, CounterIDs: RecoveryCounterIDs},
+			{DeviceUUID: uuid, Port: 1, Group: PPCNTGroupRecovery},
 		})
 		require.Len(t, response, 1)
 		require.Contains(t, response[0].Error, "unsupported architecture")

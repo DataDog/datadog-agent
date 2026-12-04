@@ -2386,7 +2386,7 @@ metrics:
   nvlink.recovery.time_between_last_two:
     metadata:
       metric_type: gauge
-      description: Time in seconds between the last two NVLink recoveries on the port. Converts NVML PRM counter 103 from milliseconds, following NVIDIA DCGM. The counter saturates at 65.535 seconds.
+      description: Time in seconds between the last two NVLink recoveries on the port. The counter saturates at 65.535 seconds.
     tagsets:
       - device
       - nvlink
@@ -2404,7 +2404,7 @@ metrics:
   nvlink.recovery.time_since_last:
     metadata:
       metric_type: gauge
-      description: Time in seconds since the last NVLink recovery on the port. Uses NVML PRM counter 102 as seconds, following NVIDIA DCGM.
+      description: Time in seconds since the last NVLink recovery on the port.
     tagsets:
       - device
       - nvlink

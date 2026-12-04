@@ -650,8 +650,8 @@ func seedPRMCacheForDevices(t *testing.T, cache *PRMCache, devices []ddnvml.Devi
 		ports, err := getSupportedNvlinkPorts(device, portIsAlwaysSupported)
 		require.NoError(t, err)
 		for _, port := range ports {
-			cache.SetCountersForTest(device.GetDeviceInfo().UUID, port, makeCounters(uint64(port*100)))
-			cache.SetTypedCountersForTest(device.GetDeviceInfo().UUID, port, prm.RecoveryCounterIDs, recoveryCounters(10, 2000))
+			cache.SetCountersForTest(device.GetDeviceInfo().UUID, port, prm.PPCNTGroupPLR, makeCounters(uint64(port*100)))
+			cache.SetCountersForTest(device.GetDeviceInfo().UUID, port, prm.PPCNTGroupRecovery, recoveryCounters(10, 2000))
 		}
 	}
 }

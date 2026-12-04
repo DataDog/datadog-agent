@@ -9,7 +9,6 @@ package nvidia
 
 import (
 	"errors"
-	"slices"
 	"strings"
 	"testing"
 
@@ -23,8 +22,8 @@ import (
 
 func recoveryCounters(since, between uint64) map[string]uint64 {
 	return map[string]uint64{
-		prm.CounterKey(prm.CounterIDTimeSinceLastRecovery):        since,
-		prm.CounterKey(prm.CounterIDTimeBetweenLastTwoRecoveries): between,
+		prm.RecoveryTimeSinceLastMetric:      since,
+		prm.RecoveryTimeBetweenLastTwoMetric: between,
 	}
 }
 
@@ -38,7 +37,7 @@ func newPLRCollectorForRecoveryTest(t *testing.T, cache prmMetricsSource) Collec
 
 func TestNVLinkRecoveryCollector(t *testing.T) {
 	cache := &fakePRMCache{
-		typedResponses: map[int]map[string]uint64{
+		recoveryResponses: map[int]map[string]uint64{
 			1: recoveryCounters(30, 2500),
 			2: recoveryCounters(60, 500),
 		},
@@ -67,9 +66,9 @@ func TestNVLinkRecoveryCollector(t *testing.T) {
 
 func TestNVLinkRecoveryCollectorReportsSaturationAndSkipsMissing(t *testing.T) {
 	cache := &fakePRMCache{
-		typedResponses: map[int]map[string]uint64{
+		recoveryResponses: map[int]map[string]uint64{
 			1: recoveryCounters(65535, 65535),
-			2: {prm.CounterKey(prm.CounterIDTimeSinceLastRecovery): 0}, // second counter unsupported
+			2: {prm.RecoveryTimeSinceLastMetric: 0}, // second counter unsupported
 		},
 		errors: map[int]error{},
 	}
@@ -78,23 +77,25 @@ func TestNVLinkRecoveryCollectorReportsSaturationAndSkipsMissing(t *testing.T) {
 
 	samples, err := collector.Collect()
 	require.NoError(t, err)
-	metrics := slices.DeleteFunc(requireMetrics(t, samples), func(m *Metric) bool {
-		return !strings.HasPrefix(m.Name, "nvlink.recovery.")
-	})
-	require.Len(t, metrics, 3)
-	require.Equal(t, "nvlink.recovery.time_since_last", metrics[0].Name)
-	require.Equal(t, 65535.0, metrics[0].Value)
-	require.Equal(t, "nvlink.recovery.time_between_last_two", metrics[1].Name)
-	require.InDelta(t, 65.535, metrics[1].Value, 0.000001)
-	require.Equal(t, "nvlink.recovery.time_since_last", metrics[2].Name)
-	require.Equal(t, 0.0, metrics[2].Value)
+	got := map[string]float64{}
+	for _, metric := range requireMetrics(t, samples) {
+		if strings.HasPrefix(metric.Name, "nvlink.recovery.") {
+			require.Len(t, metric.Tags(), 1)
+			got[metric.Name+"|"+metric.Tags()[0]] = metric.Value
+		}
+	}
+	require.Equal(t, map[string]float64{
+		"nvlink.recovery.time_since_last|nvlink_port:1":       65535,
+		"nvlink.recovery.time_between_last_two|nvlink_port:1": 65.535,
+		"nvlink.recovery.time_since_last|nvlink_port:2":       0,
+	}, got)
 }
 
 func TestNVLinkPLRCollectorIndependentQueries(t *testing.T) {
 	cache := &fakePRMCache{
-		responses:      map[int]map[string]uint64{1: makeCounters(100)},
-		typedResponses: map[int]map[string]uint64{2: recoveryCounters(1000, 2000)},
-		typedErrors:    map[int]error{1: errors.New("typed counters unavailable")},
+		responses:         map[int]map[string]uint64{1: makeCounters(100)},
+		recoveryResponses: map[int]map[string]uint64{2: recoveryCounters(1000, 2000)},
+		recoveryErrors:    map[int]error{1: errors.New("typed counters unavailable")},
 	}
 	collector := newPLRCollectorForRecoveryTest(t, cache)
 
@@ -119,16 +120,16 @@ func TestNVLinkPLRCollectorRegistersBothRequests(t *testing.T) {
 	for _, port := range []int{1, 2} {
 		uuid := device.GetDeviceInfo().UUID
 		require.Contains(t, cache.requests, model.PRMRequest{DeviceUUID: uuid, Port: port, Group: prm.PPCNTGroupPLR})
-		require.Contains(t, cache.requests, model.PRMRequest{DeviceUUID: uuid, Port: port, CounterIDs: prm.RecoveryCounterIDs})
+		require.Contains(t, cache.requests, model.PRMRequest{DeviceUUID: uuid, Port: port, Group: prm.PPCNTGroupRecovery})
 	}
 }
 
 func TestNVLinkRecoveryMetricSpecEntries(t *testing.T) {
 	spec, err := gpuspec.LoadMetricsSpec()
 	require.NoError(t, err)
-	for _, m := range nvlinkRecoveryMetrics {
-		metricSpec, ok := spec.Metrics[m.name]
-		require.True(t, ok, "metric %s missing from spec", m.name)
+	for name := range nvlinkRecoveryMetrics {
+		metricSpec, ok := spec.Metrics[name]
+		require.True(t, ok, "metric %s missing from spec", name)
 		require.Equal(t, "gauge", metricSpec.Metadata.MetricType)
 		require.Contains(t, metricSpec.Tagsets, "nvlink")
 		require.True(t, metricSpec.SupportsDeviceMode(gpuspec.DeviceModePhysical))

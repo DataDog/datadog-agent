@@ -11,9 +11,11 @@ import (
 	"encoding/binary"
 	"fmt"
 	"math"
-	"strconv"
+	"time"
 
 	"github.com/NVIDIA/go-nvml/pkg/nvml"
+
+	"github.com/DataDog/datadog-agent/pkg/util/log"
 )
 
 // Device is the minimal GPU device interface needed for PRM queries.
@@ -25,19 +27,14 @@ type Device interface {
 	ReadPRMCounters_v1(counters []nvml.PRMCounterId, localPort int) ([]nvml.PRMCounter_v1, error)
 }
 
-// CounterKey returns the key under which a typed counter is stored in PRMResponse.Counters.
-func CounterKey(counterID int) string {
-	return strconv.Itoa(counterID)
-}
+var unexpectedCounterLog = log.NewLogLimit(10, 10*time.Minute)
 
-// QueryTypedCounters reads typed PRM counters for a port. Counters whose individual status is not
-// success, or whose value cannot be decoded as a non-negative integer, are omitted from the result so
-// that one unsupported counter does not hide the others. An error is only returned when the whole
-// call fails (for instance NOT_SUPPORTED or NO_PERMISSION).
-func QueryTypedCounters(device Device, counterIDs []int, port int) (map[string]uint64, error) {
-	ids := make([]nvml.PRMCounterId, len(counterIDs))
-	for i, id := range counterIDs {
-		ids[i] = nvml.PRMCounterId(id)
+// queryTypedCounters reads named PRM counters for a port. It omits unrequested
+// counters and counters with an unsuccessful status or an undecodable value.
+func queryTypedCounters(device Device, counterNames map[nvml.PRMCounterId]string, port int) (map[string]uint64, error) {
+	ids := make([]nvml.PRMCounterId, 0, len(counterNames))
+	for id := range counterNames {
+		ids = append(ids, id)
 	}
 
 	counters, err := device.ReadPRMCounters_v1(ids, port)
@@ -47,6 +44,13 @@ func QueryTypedCounters(device Device, counterIDs []int, port int) (map[string]u
 
 	result := make(map[string]uint64, len(counters))
 	for _, counter := range counters {
+		name, requested := counterNames[nvml.PRMCounterId(counter.CounterId)]
+		if !requested {
+			if unexpectedCounterLog.ShouldLog() {
+				log.Warnf("NVML returned unrequested PRM counter %d for port %d", counter.CounterId, port)
+			}
+			continue
+		}
 		if nvml.Return(counter.CounterValue.Status) != nvml.SUCCESS {
 			continue
 		}
@@ -54,7 +58,7 @@ func QueryTypedCounters(device Device, counterIDs []int, port int) (map[string]u
 		if !ok {
 			continue
 		}
-		result[CounterKey(int(counter.CounterId))] = value
+		result[name] = value
 	}
 	return result, nil
 }

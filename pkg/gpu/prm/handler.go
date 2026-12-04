@@ -64,12 +64,12 @@ func (h *Handler) HandlePRMMetrics(w http.ResponseWriter, req *http.Request) {
 			continue
 		}
 
-		if len(request.CounterIDs) > 0 {
-			counters, err := QueryTypedCounters(device, request.CounterIDs, request.Port)
+		if request.Group == PPCNTGroupRecovery {
+			counters, err := queryTypedCounters(device, recoveryCounterNames, request.Port)
 			if err == nil {
 				response.Counters = counters
 			} else if !safenvml.IsUnsupported(err) && !safenvml.IsNoPermission(err) {
-				response.Error = fmt.Sprintf("query typed PRM counters %v for %s port %d: %v", request.CounterIDs, request.DeviceUUID, request.Port, err)
+				response.Error = fmt.Sprintf("query NVLink recovery counters for %s port %d: %v", request.DeviceUUID, request.Port, err)
 			}
 			responses = append(responses, response)
 			continue
