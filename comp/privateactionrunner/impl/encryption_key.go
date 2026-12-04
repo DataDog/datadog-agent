@@ -21,6 +21,9 @@ import (
 // encryptionKeyRegistrationTimeout bounds the background registration retries.
 const encryptionKeyRegistrationTimeout = 5 * time.Minute
 
+// encryptionKeyRetryInterval spaces attempts to obtain a key the runner started without.
+const encryptionKeyRetryInterval = 30 * time.Second
+
 // setupEncryptionKeyring loads the runner's encryption key, generating and persisting
 // one for identities stored before the key existed. storedKey is the encoded key from
 // the persisted identity, possibly empty. Failures leave the runner without a key:
@@ -35,8 +38,8 @@ func (p *PrivateActionRunner) setupEncryptionKeyring(ctx context.Context, cfg *p
 	if storedKey != "" {
 		var err error
 		if key, err = runnerkey.Decode(storedKey); err != nil {
+			// No keyring: retrying would load the same invalid key.
 			p.logger.Warnf("Private action runner encryption key is invalid, secret inputs are unavailable: %v", err)
-			cfg.EncryptionKeyring = runnerkey.NewKeyring(nil, nil)
 			return
 		}
 	} else {
@@ -70,18 +73,43 @@ func (p *PrivateActionRunner) backfillEncryptionKey(ctx context.Context, urn str
 	return stored
 }
 
+// awaitEncryptionKey retries obtaining a key for a runner that started without one, until
+// it succeeds or ctx ends. On the Cluster Agent no replica may be leader when the runner
+// starts (during a rolling restart the old leader still holds the lease), so the replica
+// that becomes leader adds the key and the others then load it from the Secret.
+func (p *PrivateActionRunner) awaitEncryptionKey(ctx context.Context, cfg *parconfig.Config) *runnerkey.Key {
+	reload := func(ctx context.Context) (*runnerkey.Key, error) {
+		return p.identityStorage.LoadEncryptionKey(ctx, cfg.Urn)
+	}
+	ticker := time.NewTicker(encryptionKeyRetryInterval)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return nil
+		case <-ticker.C:
+		}
+		if key := p.backfillEncryptionKey(ctx, cfg.Urn, reload); key != nil {
+			return cfg.EncryptionKeyring.SetIfEmpty(key)
+		}
+	}
+}
+
 // registerEncryptionKey registers the runner's encryption public key with Datadog in
 // the background, retrying with backoff until ctx ends. Registration is idempotent,
-// so every start and every Cluster Agent replica registers the key it holds.
+// so every start and every Cluster Agent replica registers the key it holds. A runner
+// without a key first waits for one (see awaitEncryptionKey).
 func (p *PrivateActionRunner) registerEncryptionKey(ctx context.Context, cfg *parconfig.Config) {
 	if cfg.EncryptionKeyring == nil {
 		return
 	}
-	key := cfg.EncryptionKeyring.Current()
-	if key == nil {
-		return
-	}
 	go func() {
+		key := cfg.EncryptionKeyring.Current()
+		if key == nil {
+			if key = p.awaitEncryptionKey(ctx, cfg); key == nil {
+				return
+			}
+		}
 		ctx, cancel := context.WithTimeout(ctx, encryptionKeyRegistrationTimeout)
 		defer cancel()
 		_, err := backoff.Retry(ctx, func() (struct{}, error) {
