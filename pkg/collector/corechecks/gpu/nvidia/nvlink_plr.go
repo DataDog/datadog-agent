@@ -25,6 +25,23 @@ type prmMetricsSource interface {
 	GetTypedCounters(deviceUUID string, port int, counterIDs []int) (map[string]uint64, error)
 }
 
+const (
+	// mlxlink displays the saturated 16-bit recovery gap as "More than 1 min".
+	recoveryGapSaturated = 65535
+
+	nvlinkRecoveryTimeSinceLastMetricName  = "nvlink.recovery.time_since_last"
+	nvlinkRecoveryTimeBetweenLastTwoMetric = "nvlink.recovery.time_between_last_two"
+)
+
+var nvlinkRecoveryMetrics = []struct {
+	counterID      int
+	name           string
+	unitsPerSecond float64
+}{
+	{prm.CounterIDTimeSinceLastRecovery, nvlinkRecoveryTimeSinceLastMetricName, 1},
+	{prm.CounterIDTimeBetweenLastTwoRecoveries, nvlinkRecoveryTimeBetweenLastTwoMetric, 1000},
+}
+
 type nvlinkPLRCollector struct {
 	device   ddnvml.Device
 	ports    []int
@@ -57,6 +74,11 @@ func newNVLinkPLRCollector(device ddnvml.Device, deps *CollectorDependencies) (C
 			Port:       port,
 			Group:      prm.PPCNTGroupPLR,
 		})
+		c.prmCache.RegisterRequest(model.PRMRequest{
+			DeviceUUID: device.GetDeviceInfo().UUID,
+			Port:       port,
+			CounterIDs: prm.RecoveryCounterIDs,
+		})
 	}
 
 	return c, nil
@@ -79,17 +101,18 @@ func (c *nvlinkPLRCollector) Collect() ([]Sample, error) {
 
 	for _, port := range c.ports {
 		samples, err := c.getPortMetrics(port)
+		allSamples = append(allSamples, samples...)
 		if err != nil {
-			multiErr = append(multiErr, fmt.Errorf("get port metrics for port %d: %w", port, err))
+			multiErr = append(multiErr, fmt.Errorf("get PLR counters for port %d: %w", port, err))
+		}
+
+		counters, err := c.prmCache.GetTypedCounters(c.device.GetDeviceInfo().UUID, port, prm.RecoveryCounterIDs)
+		if err != nil {
+			multiErr = append(multiErr, fmt.Errorf("get recovery counters for port %d: %w", port, err))
 			continue
 		}
-		allSamples = append(allSamples, samples...)
+		allSamples = append(allSamples, recoverySamples(port, counters)...)
 	}
-
-	if len(allSamples) == 0 && len(multiErr) > 0 {
-		return nil, errors.Join(multiErr...)
-	}
-
 	return allSamples, errors.Join(multiErr...)
 }
 
@@ -119,4 +142,23 @@ func (c *nvlinkPLRCollector) getPortMetrics(port int) ([]Sample, error) {
 	}
 
 	return samples, errors.Join(multiErr...)
+}
+
+// DCGM publishes typed PRM counter 102 directly as seconds and converts
+// counter 103 from milliseconds to seconds.
+func recoverySamples(port int, counters map[string]uint64) []Sample {
+	var samples []Sample
+	for _, m := range nvlinkRecoveryMetrics {
+		value, found := counters[prm.CounterKey(m.counterID)]
+		if !found || (m.counterID == prm.CounterIDTimeBetweenLastTwoRecoveries && value == recoveryGapSaturated) {
+			continue
+		}
+		samples = append(samples, &Metric{
+			baseSample: baseSample{priority: Medium, tags: []string{nvlinkPortTag(port)}},
+			Name:       m.name,
+			Value:      float64(value) / m.unitsPerSecond,
+			Type:       metrics.GaugeType,
+		})
+	}
+	return samples
 }

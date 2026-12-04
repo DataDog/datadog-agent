@@ -38,7 +38,3 @@ var RecoveryCounterIDs = []int{
 	CounterIDTimeSinceLastRecovery,
 	CounterIDTimeBetweenLastTwoRecoveries,
 }
-
-// RecoveryCounterSaturated is the value the hardware reports when the elapsed time exceeds
-// its 16-bit range (mlxlink shows it as "More than 1 min"). It is not a real measurement.
-const RecoveryCounterSaturated = 65535

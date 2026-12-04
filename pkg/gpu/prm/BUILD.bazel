@@ -14,11 +14,13 @@ go_library(
     deps = select({
         "@rules_go//go/platform:android": [
             "//pkg/collector/corechecks/gpu/model",
+            "//pkg/gpu/safenvml",
             "//pkg/system-probe/utils",
             "@com_github_nvidia_go_nvml//pkg/nvml",
         ],
         "@rules_go//go/platform:linux": [
             "//pkg/collector/corechecks/gpu/model",
+            "//pkg/gpu/safenvml",
             "//pkg/system-probe/utils",
             "@com_github_nvidia_go_nvml//pkg/nvml",
         ],
@@ -39,11 +41,13 @@ dd_agent_go_test(
     deps = select({
         "@rules_go//go/platform:android": [
             "//pkg/collector/corechecks/gpu/model",
+            "//pkg/gpu/safenvml",
             "@com_github_nvidia_go_nvml//pkg/nvml",
             "@com_github_stretchr_testify//require",
         ],
         "@rules_go//go/platform:linux": [
             "//pkg/collector/corechecks/gpu/model",
+            "//pkg/gpu/safenvml",
             "@com_github_nvidia_go_nvml//pkg/nvml",
             "@com_github_stretchr_testify//require",
         ],

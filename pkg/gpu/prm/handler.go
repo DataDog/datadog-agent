@@ -15,6 +15,7 @@ import (
 	"github.com/NVIDIA/go-nvml/pkg/nvml"
 
 	"github.com/DataDog/datadog-agent/pkg/collector/corechecks/gpu/model"
+	"github.com/DataDog/datadog-agent/pkg/gpu/safenvml"
 	sputils "github.com/DataDog/datadog-agent/pkg/system-probe/utils"
 )
 
@@ -65,10 +66,10 @@ func (h *Handler) HandlePRMMetrics(w http.ResponseWriter, req *http.Request) {
 
 		if len(request.CounterIDs) > 0 {
 			counters, err := QueryTypedCounters(device, request.CounterIDs, request.Port)
-			if err != nil {
-				response.Error = fmt.Sprintf("query typed PRM counters %v for %s port %d: %v", request.CounterIDs, request.DeviceUUID, request.Port, err)
-			} else {
+			if err == nil {
 				response.Counters = counters
+			} else if !safenvml.IsUnsupported(err) && !safenvml.IsNoPermission(err) {
+				response.Error = fmt.Sprintf("query typed PRM counters %v for %s port %d: %v", request.CounterIDs, request.DeviceUUID, request.Port, err)
 			}
 			responses = append(responses, response)
 			continue
