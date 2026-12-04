@@ -1,7 +1,7 @@
 # Named groups of CI test jobs, for `dda test trigger --group <name>`.
 #
 # Each group lists job name patterns (`*` and `?` are wildcards; brackets are literal) matched
-# against the E2E and KMT test jobs of the pipeline. A group can also:
+# against the test jobs of the pipeline (unit, integration, E2E, KMT, ...). A group can also:
 #   - exclude patterns from what it matches (`exclude`),
 #   - include other groups (`groups`).
 # The jobs these tests need (KMT setup, E2E init, builds) are started by the command as dependencies.
