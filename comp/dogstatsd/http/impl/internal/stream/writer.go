@@ -75,7 +75,7 @@ type Writer struct {
 	// scratch buffers
 	ids []int64
 	key []byte
-	hdr []byte
+	hdr [2 * binary.MaxVarintLen64]byte
 }
 
 // ref kinds, in the order of refCols
@@ -285,7 +285,6 @@ func (w *Writer) flush() error {
 			}
 		}
 	}
-	w.hdr = h
 	w.clear()
 	if err != nil {
 		w.err = err
