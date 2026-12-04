@@ -99,7 +99,7 @@ impl SpawnRequest {
             expand_env_vars_checked(input)
                 .with_context(|| format!("[{process_name}] cannot expand the process command line"))
         };
-        Ok(Self {
+        let request = Self {
             command: expand(&config.command)?,
             args: config
                 .args
@@ -116,7 +116,12 @@ impl SpawnRequest {
                 .transpose()?,
             stdout_setting: parse_stdio_setting(&config.stdout),
             stderr_setting: parse_stdio_setting(&config.stderr),
-        })
+        };
+        // Reading environment files and looking up variables can take a while. Check once the
+        // request is built, so a stop during setup cannot reach the spawn.
+        crate::stop::refuse_if_requested("preparing the process")
+            .with_context(|| format!("[{process_name}] failed to prepare the process"))?;
+        Ok(request)
     }
 }
 
@@ -297,6 +302,29 @@ mod tests {
                 .any(|(k, v)| k == "EXIT_CODE" && v == "42"),
             "environment_file vars must be included in spawn env: {:?}",
             request.env
+        );
+    }
+
+    #[test]
+    fn a_stop_during_setup_refuses_the_request() {
+        let config = ProcessConfig {
+            command: "/bin/true".to_string(),
+            ..Default::default()
+        };
+
+        let _stop = crate::stop::testing::force_stop();
+        let result = SpawnRequest::from_config("stopped", &config, false);
+
+        let Err(err) = result else {
+            panic!("a stop during setup must refuse the spawn");
+        };
+        assert!(
+            crate::stop::io_kinds(&err).any(|k| k == std::io::ErrorKind::Interrupted),
+            "{err:#}"
+        );
+        assert!(
+            format!("{err:#}").contains("preparing the process"),
+            "{err:#}"
         );
     }
 
