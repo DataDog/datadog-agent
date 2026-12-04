@@ -124,7 +124,6 @@
   "pkg/privateactionrunner/util/http_retry_test.go": 1,
   "pkg/process/monitor/process_monitor_test.go": 1,
   "pkg/process/runner/submitter_test.go": 2,
-  "pkg/process/util/api/weighted_queue_test.go": 2,
   "pkg/remoteflags/configkey_test.go": 1,
   "pkg/remoteflags/flags_test.go": 6,
   "pkg/rshell/allowedpaths/context_file_linux_test.go": 5,
