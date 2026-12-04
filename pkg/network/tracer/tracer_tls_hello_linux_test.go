@@ -16,6 +16,7 @@ import (
 	"io"
 	"net"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -68,8 +69,9 @@ func (s *TracerSuite) TestTLSHelloRecordShapes() {
 			}, 3*time.Second, 100*time.Millisecond, "couldn't find TLS connection matching: dst port %v", port)
 		}
 	}
-	// expectTLS checks that the connection is classified as TLS, with the present tags and without the absent ones.
-	expectTLS := func(present, absent []string) func(t *testing.T, port uint16) {
+	// expectTLS checks that the connection is classified as TLS, with the present tags and without the absent ones,
+	// and with a cipher suite tag if cipher is set.
+	expectTLS := func(present, absent []string, cipher bool) func(t *testing.T, port uint16) {
 		return func(t *testing.T, port uint16) {
 			require.EventuallyWithT(t, func(ct *assert.CollectT) {
 				tags, found := tlsConnectionTags(ct, tr, port)
@@ -79,6 +81,9 @@ func (s *TracerSuite) TestTLSHelloRecordShapes() {
 				}
 				for _, tag := range absent {
 					require.NotContains(ct, tags, tag)
+				}
+				if cipher {
+					require.True(ct, hasCipherSuiteTag(tags), "no cipher suite tag in %v", tags)
 				}
 			}, 3*time.Second, 100*time.Millisecond)
 		}
@@ -162,34 +167,46 @@ func (s *TracerSuite) TestTLSHelloRecordShapes() {
 			// The legacy version alone would wrongly report a TLS 1.3-only client as offering TLS 1.2 only.
 			name:     "ClientHello-Split-Before-Supported-Versions",
 			run:      tls13Handshake(splitBeforeExtension(tlsHandshakeClientHello, tlsExtSupportedVersions), nil),
-			validate: expectTLS([]string{chosenTLS13}, []string{offeredTLS12, offeredTLS13}),
+			validate: expectTLS([]string{chosenTLS13}, []string{offeredTLS12, offeredTLS13}, false),
 		},
 		{
 			// The legacy version alone would wrongly report TLS 1.2 for a TLS 1.3 connection.
 			name:     "TLS13-ServerHello-Split-Before-Supported-Versions",
 			run:      tls13Handshake(nil, splitBeforeExtension(tlsHandshakeServerHello, tlsExtSupportedVersions)),
-			validate: expectTLS([]string{offeredTLS13}, []string{chosenTLS12, chosenTLS13}),
+			validate: expectTLS([]string{offeredTLS13}, []string{chosenTLS12, chosenTLS13}, true),
 		},
 		{
 			// Browsers shuffle their extensions and add GREASE and padding, so supported_versions can come late.
 			name:     "ClientHello-Supported-Versions-Is-32nd-Extension",
 			run:      rawClientHello(clientHelloWithExtensions(31, tls13Versions)),
-			validate: expectTLS([]string{offeredTLS12, offeredTLS13}, nil),
+			validate: expectTLS([]string{offeredTLS12, offeredTLS13}, nil, false),
 		},
 		{
 			name:     "ClientHello-Supported-Versions-Is-34th-Extension",
 			run:      rawClientHello(clientHelloWithExtensions(33, tls13Versions)),
-			validate: expectTLS(nil, []string{offeredTLS12, offeredTLS13}),
+			validate: expectTLS(nil, []string{offeredTLS12, offeredTLS13}, false),
 		},
 		{
 			name:     "ClientHello-TLS13-Is-5th-Supported-Version",
 			run:      rawClientHello(clientHelloWithExtensions(4, []uint16{0x0a0a, 0x1a1a, 0x2a2a, 0x3a3a, tls.VersionTLS13, tls.VersionTLS12})),
-			validate: expectTLS([]string{offeredTLS12, offeredTLS13}, nil),
+			validate: expectTLS([]string{offeredTLS12, offeredTLS13}, nil, false),
+		},
+		{
+			// The versions after the 8th are not read, so none are reported.
+			name:     "ClientHello-9-Supported-Versions",
+			run:      rawClientHello(clientHelloWithExtensions(4, []uint16{0x0a0a, 0x1a1a, 0x2a2a, 0x3a3a, 0x4a4a, 0x5a5a, 0x6a6a, tls.VersionTLS13, tls.VersionTLS12})),
+			validate: expectTLS(nil, []string{offeredTLS12, offeredTLS13}, false),
+		},
+		{
+			// The TLS 1.2 legacy version is not an offer when supported_versions is present.
+			name:     "ClientHello-TLS13-Only",
+			run:      rawClientHello(clientHelloWithExtensions(4, []uint16{tls.VersionTLS13})),
+			validate: expectTLS([]string{offeredTLS13}, []string{offeredTLS12}, false),
 		},
 		{
 			name:     "ClientHello-Cipher-Suites-Longer-Than-Hello",
 			run:      rawClientHello(malformedCipherSuites),
-			validate: expectTLS(nil, []string{offeredTLS12, offeredTLS13}),
+			validate: expectTLS(nil, []string{offeredTLS12, offeredTLS13}, false),
 		},
 	}
 
@@ -231,6 +248,15 @@ func (s *TracerSuite) TestTLSHelloRecordShapes() {
 			tt.validate(t, port)
 		})
 	}
+}
+
+func hasCipherSuiteTag(tags map[string]struct{}) bool {
+	for tag := range tags {
+		if strings.HasPrefix(tag, ddtls.TagTLSCipherSuiteID) {
+			return true
+		}
+	}
+	return false
 }
 
 // tlsConnectionTags returns the TLS tags of the connection to port, if it is classified as TLS.
