@@ -298,15 +298,25 @@ func loadMetricFilter(cfg config.Component) (*metricsFilterRules, error) {
 	}
 	filter.typeFilter = typeFilter
 
-	if cfg != nil && cfg.IsConfigured(allowedServicesConfigKey) {
-		var rawServices []string
-		if err := structure.UnmarshalKey(cfg, allowedServicesConfigKey, &rawServices, structure.EnableStringUnmarshal); err != nil {
-			return nil, fmt.Errorf("%s: decode failed: %w", allowedServicesConfigKey, err)
-		}
-		filter.setServiceAllowlist(servicefilter.NewAllowlist(rawServices))
+	allowlist, err := loadServiceAllowlist(cfg)
+	if err != nil {
+		return nil, err
 	}
+	filter.setServiceAllowlist(allowlist)
 
 	return filter, nil
+}
+
+// loadServiceAllowlist reads anomaly_detection.allowed_services from cfg.
+func loadServiceAllowlist(cfg config.Component) (*servicefilter.Allowlist, error) {
+	if cfg == nil || !cfg.IsConfigured(allowedServicesConfigKey) {
+		return nil, nil
+	}
+	var rawServices []string
+	if err := structure.UnmarshalKey(cfg, allowedServicesConfigKey, &rawServices, structure.EnableStringUnmarshal); err != nil {
+		return nil, fmt.Errorf("%s: decode failed: %w", allowedServicesConfigKey, err)
+	}
+	return servicefilter.NewAllowlist(rawServices), nil
 }
 
 func compileNamePattern(pattern string) (string, error) {

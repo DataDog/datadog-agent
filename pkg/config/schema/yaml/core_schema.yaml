@@ -5416,7 +5416,7 @@ properties:
         items:
           type: string
         description: >
-          Allowed service names for anomaly detection metric ingestion.
+          Allowed service names for anomaly detection ingestion.
           When empty, all services are allowed.
       anomaly_scorer:
         node_type: section
