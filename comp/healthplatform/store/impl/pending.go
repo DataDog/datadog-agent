@@ -70,7 +70,7 @@ type pendingState struct {
 	// resolveAllPending tells that a ResolveAllIssues is pending, so that restored issues aren't added to known.
 	resolveAllPending bool
 	// started tells that the store restored its saved issues. Until then known lacks them, so a resolution of an
-	// unknown issue isn't counted against its bound: it may resolve a saved issue, and the window is short.
+	// unknown issue may resolve a saved one: repeats merge, and distinct ones count against the same bound.
 	started bool
 	// newPerName and newTotal count the pending reports of issues the store doesn't hold.
 	newPerName map[string]int
@@ -144,9 +144,18 @@ func (h *healthPlatformImpl) admitResolution(issueID string) bool {
 	last := s.last[issueID]
 	_, known := s.known[issueID]
 	change := &pendingChange{kind: pendingResolve, issueID: issueID}
-	// Unknown, or repeating a pending resolution: it may change nothing, so it counts against its own bound. A repeat
-	// is still applied: it sends the resolution again in case the first one's notification was lost.
-	if s.started && ((!known && last == nil) || (last != nil && last.kind == pendingResolve)) {
+	repeat := last != nil && last.kind == pendingResolve
+	if !s.started && repeat {
+		// Before the store restored its saved issues, the pending resolution hasn't applied, so a repeat can't be
+		// reacting to its notification being lost: it would apply right after it, and adds nothing. A caller retrying
+		// after the first applied still notifies again, as resolving a resolved issue does.
+		return true
+	}
+	// Unknown, or repeating a pending resolution: it may change nothing, so it counts against its own bound. Before
+	// the store restored its saved issues, known lacks them, so this includes the resolution of a saved issue: it is
+	// only refused past the bound's distinct resolutions in that short window. A repeat is still applied once the store
+	// started: it sends the resolution again in case the first one's notification was lost.
+	if (!known && last == nil) || (s.started && repeat) {
 		if s.unknownResolutions >= maxPendingUnknownResolutions {
 			return false
 		}

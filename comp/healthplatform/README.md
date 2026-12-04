@@ -67,8 +67,10 @@ store, so only they are bounded: 1000 pending per `IssueName`, and 10000 in tota
 flooding the store with new issues can't crowd out the others. A report under another `IssueName`
 than the issue's counts as new, as it starts a new lifecycle. Resolutions that may change nothing, of
 issues the store neither holds nor has pending or repeating a pending resolution, have a bound of
-their own once the store restored its saved issues, 10000, so new issues can't crowd them out. A repeated resolution still applies: it sends
-the resolution again in case the first one's notification was lost. A change counts against its
+their own, 10000, so new issues can't crowd them out. Before the store restored its saved issues it
+can't tell a saved issue from an unknown one: a repeated resolution then adds nothing, and distinct
+ones count against that bound. Once it started, a repeated resolution still applies: it sends the
+resolution again in case the first one's notification was lost. A change counts against its
 bound until the worker applied it. A report over those bounds, or any change made while the
 store is stopping, is dropped and counted in the `health_platform.operations_dropped` telemetry
 counter, the store logs a warning, and `ReportIssue` (and, while stopping, `ResolveIssue`) returns

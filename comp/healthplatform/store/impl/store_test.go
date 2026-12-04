@@ -1188,8 +1188,8 @@ func TestUnknownSeveritiesCountAsUnspecified(t *testing.T) {
 }
 
 // TestRepeatedReportsMerge verifies that a report with the same IssueName as the issue's pending one replaces it, as
-// applying both would only leave the later one, while a repeated resolution is kept, as it sends the resolution
-// again, and a ResolveAllIssues right after another is dropped.
+// applying both would only leave the later one, and that a ResolveAllIssues right after another is dropped. Before
+// the store restored its saved issues, a repeated resolution merges too, as it would apply right after the first.
 func TestRepeatedReportsMerge(t *testing.T) {
 	h := newUnstartedTestStore(t)
 	require.NoError(t, h.ReportIssue(&healthplatformpayload.Issue{Id: "t:1", IssueName: "t", Title: "first"}))
@@ -1198,30 +1198,22 @@ func TestRepeatedReportsMerge(t *testing.T) {
 	require.NoError(t, h.ResolveIssue("t:2"))
 	h.ResolveAllIssues()
 	h.ResolveAllIssues()
-	assert.Equal(t, []pendingKind{pendingReport, pendingResolve, pendingResolve, pendingResolveAll}, pendingKinds(h))
+	assert.Equal(t, []pendingKind{pendingReport, pendingResolve, pendingResolveAll}, pendingKinds(h))
 }
 
-// TestRetriedResolutionRecoversLostNotification verifies that a resolution repeated before the worker applies the
-// first is applied too, so that it notifies observers again when the first notification was lost to a full channel.
+// TestRetriedResolutionRecoversLostNotification verifies that a caller retrying a resolution whose notification was
+// lost to a full observer channel notifies observers again.
 func TestRetriedResolutionRecoversLostNotification(t *testing.T) {
+	h := newTestStore(t)
 	obs := newTestObserver(1)
-	obs.ResolvedCh <- &healthplatformpayload.Issue{Id: "filler"} // full: the first resolution's notification is lost
-	applied := 0
-	previous := beforeApply
-	beforeApply = func() {
-		applied++
-		if applied == 3 { // before the retry: the observer caught up
-			<-obs.ResolvedCh
-		}
-	}
-	t.Cleanup(func() { beforeApply = previous })
-
-	h := newUnstartedTestStore(t)
 	h.RegisterIssuesObserver(obs)
+	obs.ResolvedCh <- &healthplatformpayload.Issue{Id: "filler"} // full: the first resolution's notification is lost
 	require.NoError(t, h.ReportIssue(&healthplatformpayload.Issue{Id: "t:1", IssueName: "t"}))
 	require.NoError(t, h.ResolveIssue("t:1"))
+	flush(t, h)
+	require.Equal(t, "filler", receiveResolved(t, obs.ResolvedCh).GetId(), "the first notification was lost")
+
 	require.NoError(t, h.ResolveIssue("t:1"))
-	startTestStore(t, h)
 	flush(t, h)
 	assert.Equal(t, "t:1", receiveResolved(t, obs.ResolvedCh).GetId(), "the retry must notify")
 }
@@ -1407,25 +1399,30 @@ func TestNameChangeBetweenPendingReportsResetsLifecycle(t *testing.T) {
 	})
 }
 
-// TestResolutionDuringStartupBurstIsAdmitted verifies that a resolution made before the store restored its saved
-// issues is admitted even when new issues filled the store's bounds: resolutions are never refused while it runs.
-// TestResolutionBeforeStartResolvesRestoredIssue covers its applying once the store restored the issue.
-func TestResolutionDuringStartupBurstIsAdmitted(t *testing.T) {
+// TestResolutionsBeforeRestoreAreBounded verifies that resolutions made before the store restored its saved issues
+// can't grow without bound: repeats of a pending resolution add nothing, and distinct ones count against the bound
+// on resolutions that may change nothing, which new issues filling their own bounds don't take from. A resolution of
+// an issue with a pending report changes it, so it is still admitted.
+// TestResolutionBeforeStartResolvesRestoredIssue covers a saved issue's resolution applying once restored.
+func TestResolutionsBeforeRestoreAreBounded(t *testing.T) {
 	h := newUnstartedTestStore(t)
 	for i := range maxPendingNewIssues {
 		name := fmt.Sprintf("name-%d", i/maxPendingNewIssuesPerName)
 		require.NoError(t, h.ReportIssue(&healthplatformpayload.Issue{Id: fmt.Sprintf("%s:%d", name, i), IssueName: name}))
 	}
 	require.ErrorIs(t, h.ReportIssue(&healthplatformpayload.Issue{Id: "fresh:1", IssueName: "fresh"}), storedef.ErrQueueFull)
-	// Before the restore, every resolution looks unknown: none counts against the bound, so none crowds out a saved
-	// issue's.
-	for i := range maxPendingUnknownResolutions {
-		require.NoError(t, h.ResolveIssue(fmt.Sprintf("unknown:%d", i)))
-	}
+	before := len(pendingKinds(h))
 
-	require.NoError(t, h.ResolveIssue("saved:1"))
+	for i := range maxPendingUnknownResolutions {
+		require.NoError(t, h.ResolveIssue(fmt.Sprintf("unknown:%d", i)), "new issues must not crowd out resolutions")
+	}
+	require.NoError(t, h.ResolveIssue("unknown:0"), "a repeat of a pending resolution is accepted")
+	assert.Equal(t, before+maxPendingUnknownResolutions, len(pendingKinds(h)), "a repeat adds nothing")
+	assert.ErrorIs(t, h.ResolveIssue("unknown:overflow"), storedef.ErrQueueFull, "distinct resolutions are bounded")
+
+	require.NoError(t, h.ResolveIssue("name-0:0"), "the resolution of an issue with a pending report changes it")
 	kinds := pendingKinds(h)
-	assert.Equal(t, pendingResolve, kinds[len(kinds)-1], "the resolution must be pending")
+	assert.Equal(t, pendingResolve, kinds[len(kinds)-1])
 }
 
 // TestResolveAllResolvesHeldIssueOnce verifies that an update of a held issue pending when ResolveAllIssues is called
