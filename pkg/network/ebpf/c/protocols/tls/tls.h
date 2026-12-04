@@ -267,7 +267,8 @@ static __always_inline tls_hello_status_t tls_read_stop(tls_read_status_t status
 }
 
 // parse_supported_versions_extension parses the supported_versions extension of a ClientHello or ServerHello into
-// found, which the caller publishes only if the whole extension could be read.
+// found. The caller publishes found if the extension was read, or if a ClientHello list was cut at
+// MAX_SUPPORTED_VERSIONS entries (TLS_HELLO_EXTENSION_LIMIT): the versions read were offered, even if others were too.
 // References:
 // - For TLS 1.3 supported_versions extension: RFC 8446 Section 4.2.1: https://tools.ietf.org/html/rfc8446#section-4.2.1
 // For ClientHello this extension contains a list of supported versions (2 bytes each) preceded by a 1-byte length.
@@ -319,7 +320,7 @@ static __always_inline tls_hello_status_t parse_supported_versions_extension(str
     }
 
     if (offset + PROTOCOL_VERSION_LENGTH <= list_end) {
-        // More than MAX_SUPPORTED_VERSIONS entries: the versions read so far may not be all of them
+        // More than MAX_SUPPORTED_VERSIONS entries: found holds only the first ones
         return TLS_HELLO_EXTENSION_LIMIT;
     }
     return offset == list_end ? TLS_HELLO_PARSED : TLS_HELLO_MALFORMED;
@@ -458,6 +459,7 @@ static __always_inline tls_hello_status_t parse_client_hello(struct __sk_buff *s
 
     tls_info_t found = {0};
     bool supported_versions_found = false;
+    tls_hello_status_t hello_status = TLS_HELLO_PARSED;
 
     // The extensions are optional
     if (offset != hello_end) {
@@ -472,8 +474,11 @@ static __always_inline tls_hello_status_t parse_client_hello(struct __sk_buff *s
             return TLS_HELLO_MALFORMED;
         }
 
-        tls_hello_status_t hello_status = parse_tls_extensions(skb, offset, extensions_end, data_end, &found, &supported_versions_found, true);
-        if (hello_status != TLS_HELLO_PARSED) {
+        hello_status = parse_tls_extensions(skb, offset, extensions_end, data_end, &found, &supported_versions_found, true);
+        // A supported_versions list longer than MAX_SUPPORTED_VERSIONS still publishes the versions read. Without
+        // supported_versions, the extension limit means it may lie past the walk, so nothing is published.
+        bool partial_versions = hello_status == TLS_HELLO_EXTENSION_LIMIT && supported_versions_found;
+        if (hello_status != TLS_HELLO_PARSED && !partial_versions) {
             return hello_status;
         }
     }
@@ -482,7 +487,7 @@ static __always_inline tls_hello_status_t parse_client_hello(struct __sk_buff *s
         set_tls_offered_version(&found, client_version);
     }
     tags->offered_versions |= found.offered_versions;
-    return TLS_HELLO_PARSED;
+    return hello_status;
 }
 
 // parse_server_hello parses the ServerHello message and populates tags

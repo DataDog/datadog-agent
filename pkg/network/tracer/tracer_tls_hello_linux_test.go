@@ -230,10 +230,22 @@ func (s *TracerSuite) TestTLSHelloRecordShapes() {
 			counters: []tlsTelemetryCounter{helloParsedCounter},
 		},
 		{
-			// The versions after the 8th are not read, so none are reported.
-			name:     "ClientHello-9-Supported-Versions",
+			// The versions after the 8th are not read, but the first 8 are still reported.
+			name:     "ClientHello-TLS13-Is-8th-Of-9-Supported-Versions",
 			run:      rawClientHello(clientHelloWithExtensions(4, []uint16{0x0a0a, 0x1a1a, 0x2a2a, 0x3a3a, 0x4a4a, 0x5a5a, 0x6a6a, tls.VersionTLS13, tls.VersionTLS12})),
+			validate: expectTLS([]string{offeredTLS13}, []string{offeredTLS12}, false),
+			counters: []tlsTelemetryCounter{helloExtLimitCounter},
+		},
+		{
+			name:     "ClientHello-TLS13-Is-9th-Supported-Version",
+			run:      rawClientHello(clientHelloWithExtensions(4, []uint16{0x0a0a, 0x1a1a, 0x2a2a, 0x3a3a, 0x4a4a, 0x5a5a, 0x6a6a, 0x7a7a, tls.VersionTLS13})),
 			validate: expectTLS(nil, []string{offeredTLS12, offeredTLS13}, false),
+			counters: []tlsTelemetryCounter{helloExtLimitCounter},
+		},
+		{
+			name:     "ClientHello-TLS13-First-Of-12-Supported-Versions",
+			run:      rawClientHello(clientHelloWithExtensions(4, []uint16{tls.VersionTLS13, tls.VersionTLS12, 0x0a0a, 0x1a1a, 0x2a2a, 0x3a3a, 0x4a4a, 0x5a5a, 0x6a6a, 0x7a7a, 0x8a8a, 0x9a9a})),
+			validate: expectTLS([]string{offeredTLS12, offeredTLS13}, nil, false),
 			counters: []tlsTelemetryCounter{helloExtLimitCounter},
 		},
 		{

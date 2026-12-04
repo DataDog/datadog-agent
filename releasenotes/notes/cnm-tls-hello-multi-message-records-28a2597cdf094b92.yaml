@@ -5,7 +5,8 @@ fixes:
     servers that send several handshake messages in one TLS record, such as Java servers using
     TLS 1.2. It also reports the client offered version tags when the ClientHello spans several
     packets and its supported_versions extension is in the first packet, and when
-    supported_versions comes after up to 31 other extensions.
+    supported_versions comes after up to 31 other extensions. It reads the first eight versions
+    listed in supported_versions, instead of four.
   - |
     Cloud Network Monitoring on Linux no longer reports TLS 1.3-only clients as offering TLS 1.2:
     when a ClientHello has a supported_versions extension, only the versions it lists are reported.

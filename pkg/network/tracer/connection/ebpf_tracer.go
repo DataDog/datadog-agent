@@ -109,7 +109,7 @@ var EbpfTracerTelemetry = EbpfTracerTelemetryData{
 	prometheus.NewDesc(connTracerModuleName+"__tls_hello_multi_message", "Counter measuring the number of TLS hellos sharing their handshake record with other handshake messages", nil, nil),
 	prometheus.NewDesc(connTracerModuleName+"__tls_hello_record_longer_than_skb", "Counter measuring the number of TLS hellos whose handshake record continues past the end of the packet", nil, nil),
 	prometheus.NewDesc(connTracerModuleName+"__tls_hello_truncated", "Counter measuring the number of TLS hellos that continue in a later packet before the socket filter could read their versions", nil, nil),
-	prometheus.NewDesc(connTracerModuleName+"__tls_hello_extension_limit", "Counter measuring the number of TLS hellos whose versions were not read because they have too many extensions before supported_versions, or too many supported versions", nil, nil),
+	prometheus.NewDesc(connTracerModuleName+"__tls_hello_extension_limit", "Counter measuring the number of TLS hellos with too many extensions before supported_versions, whose versions were not read, or with too many supported versions, whose versions read may be incomplete", nil, nil),
 	prometheus.NewDesc(connTracerModuleName+"__tls_hello_malformed", "Counter measuring the number of TLS hellos with inconsistent length fields", nil, nil),
 	telemetryimpl.GetCompatComponent().NewCounter(connTracerModuleName, "ongoing_connect_pid_cleaned", []string{}, "Counter measuring the number of tcp_ongoing_connect_pid entries cleaned in userspace"),
 	telemetryComponent.NewStatCounterWrapper(telemetryimpl.GetCompatComponent(), connTracerModuleName, "pid_collisions", []string{}, "Counter measuring number of process collisions"),
