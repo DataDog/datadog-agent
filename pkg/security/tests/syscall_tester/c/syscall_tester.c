@@ -71,7 +71,11 @@
 #endif
 
 static int set_rlimit(int resource, const struct rlimit *rlim) {
-    return (int)syscall(SYS_prlimit64, 0, resource, rlim, NULL);
+    struct rlimit64 rlim64 = {
+        .rlim_cur = rlim->rlim_cur == RLIM_INFINITY ? RLIM64_INFINITY : (rlim64_t)rlim->rlim_cur,
+        .rlim_max = rlim->rlim_max == RLIM_INFINITY ? RLIM64_INFINITY : (rlim64_t)rlim->rlim_max,
+    };
+    return (int)syscall(SYS_prlimit64, 0, resource, &rlim64, NULL);
 }
 
 static int exec_fd(int fd, char *const argv[], char *const envp[]) {
