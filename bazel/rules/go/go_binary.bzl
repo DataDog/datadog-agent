@@ -46,7 +46,6 @@ _GODEBUG_DEFAULT = "tlsmlkem=0"
 def dd_agent_go_binary(
         name,
         gotags = None,
-        exact_gotags = None,
         agent_version = None,
         x_defs = None,
         **kwargs):
@@ -63,7 +62,6 @@ def dd_agent_go_binary(
       name: target name
       gotags: Base set of gotags for this binary. COMMON tags are added, and
               per-platform adjustments are made.
-      exact_gotags: Like gotags, but if this is specified, no other tag sets are added.
       agent_version: overrides pkg/version.AgentVersion and AgentVersionURLSafe (URL-safe
                      encoded) instead of deriving them from PACKAGE_VERSION/release.json.
       x_defs: Additional x_defs. The values undergo variable expansion.
@@ -101,18 +99,14 @@ def dd_agent_go_binary(
             "//conditions:default": False,
         })
 
-    if exact_gotags:
-        # this might be select()'ed by platform. It is up to the user to sort it.
-        kwargs["gotags"] = exact_gotags
-    else:
-        gotags = gotags or set()
-        kwargs["gotags"] = select({
-            "@platforms//os:macos": sorted((COMMON_TAGS | gotags) - LINUX_ONLY_TAGS - DARWIN_EXCLUDED_TAGS),
-            "//packages/agent:linux_fips": sorted(COMMON_TAGS | gotags | FIPS_TAGS),
-            "//packages/agent:windows_x86_64_fips": sorted((COMMON_TAGS | gotags | FIPS_TAGS) - LINUX_ONLY_TAGS - WINDOWS_EXCLUDED_TAGS),
-            "//:windows_x86_64": sorted((COMMON_TAGS | gotags) - LINUX_ONLY_TAGS - WINDOWS_EXCLUDED_TAGS),
-            "//conditions:default": sorted(COMMON_TAGS | gotags),
-        })
+    gotags = gotags or set()
+    kwargs["gotags"] = select({
+        "@platforms//os:macos": sorted((COMMON_TAGS | gotags) - LINUX_ONLY_TAGS - DARWIN_EXCLUDED_TAGS),
+        "//packages/agent:linux_fips": sorted(COMMON_TAGS | gotags | FIPS_TAGS),
+        "//packages/agent:windows_x86_64_fips": sorted((COMMON_TAGS | gotags | FIPS_TAGS) - LINUX_ONLY_TAGS - WINDOWS_EXCLUDED_TAGS),
+        "//:windows_x86_64": sorted((COMMON_TAGS | gotags) - LINUX_ONLY_TAGS - WINDOWS_EXCLUDED_TAGS),
+        "//conditions:default": sorted(COMMON_TAGS | gotags),
+    })
 
     go_binary(
         name = name,
