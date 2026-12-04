@@ -70,7 +70,7 @@ func TestRun(t *testing.T) {
 	))
 	mocklogger := logmock.New(t)
 
-	ctx := context.Background()
+	ctx := t.Context()
 	lp := newMockLanguagePatcher(ctx, mockK8sClient, mockStore, mocklogger)
 
 	go lp.run(ctx)
@@ -113,10 +113,10 @@ func TestRun(t *testing.T) {
 		},
 	}
 	gvr := schema.GroupVersionResource{Group: "apps", Version: "v1", Resource: "deployments"}
-	_, err := mockK8sClient.Resource(gvr).Namespace(ns).Create(context.TODO(), deploymentObject, metav1.CreateOptions{})
+	_, err := mockK8sClient.Resource(gvr).Namespace(ns).Create(t.Context(), deploymentObject, metav1.CreateOptions{})
 	assert.NoError(t, err)
 
-	_, err = mockK8sClient.Resource(gvr).Namespace(ns).Create(context.TODO(), longContNameDeployment, metav1.CreateOptions{})
+	_, err = mockK8sClient.Resource(gvr).Namespace(ns).Create(t.Context(), longContNameDeployment, metav1.CreateOptions{})
 	assert.NoError(t, err)
 
 	////////////////////////////////
@@ -182,7 +182,7 @@ func TestRun(t *testing.T) {
 
 	checkDeploymentAnnotations := func() bool {
 		// Check the patch
-		got, err := mockK8sClient.Resource(gvr).Namespace(ns).Get(context.TODO(), deploymentName, metav1.GetOptions{})
+		got, err := mockK8sClient.Resource(gvr).Namespace(ns).Get(t.Context(), deploymentName, metav1.GetOptions{})
 		if err != nil {
 			return false
 		}
@@ -204,7 +204,7 @@ func TestRun(t *testing.T) {
 	// the first event has already been processed and its side-effect can be asserted instantly
 	assert.Truef(t, func() bool {
 		// Check the patch
-		got, err := mockK8sClient.Resource(gvr).Namespace(ns).Get(context.TODO(), longContNameDeploymentName, metav1.GetOptions{})
+		got, err := mockK8sClient.Resource(gvr).Namespace(ns).Get(t.Context(), longContNameDeploymentName, metav1.GetOptions{})
 		if err != nil {
 			return false
 		}
@@ -274,7 +274,7 @@ func TestRun(t *testing.T) {
 
 	checkDeploymentAnnotations = func() bool {
 		// Check the patch
-		got, err := mockK8sClient.Resource(gvr).Namespace(ns).Get(context.TODO(), deploymentName, metav1.GetOptions{})
+		got, err := mockK8sClient.Resource(gvr).Namespace(ns).Get(t.Context(), deploymentName, metav1.GetOptions{})
 		if err != nil {
 			return false
 		}
@@ -304,7 +304,7 @@ func TestPatcherRetriesFailedPatches(t *testing.T) {
 	))
 	mocklogger := logmock.New(t)
 
-	ctx := context.Background()
+	ctx := t.Context()
 	lp := newMockLanguagePatcher(ctx, mockK8sClient, mockStore, mocklogger)
 
 	go lp.run(ctx)
@@ -328,7 +328,7 @@ func TestPatcherRetriesFailedPatches(t *testing.T) {
 	}
 
 	gvr := schema.GroupVersionResource{Group: "apps", Version: "v1", Resource: "deployments"}
-	_, err := mockK8sClient.Resource(gvr).Namespace(ns).Create(context.TODO(), longContNameDeployment, metav1.CreateOptions{})
+	_, err := mockK8sClient.Resource(gvr).Namespace(ns).Create(t.Context(), longContNameDeployment, metav1.CreateOptions{})
 	assert.NoError(t, err)
 
 	mockDeploymentEventToFail := workloadmeta.Event{

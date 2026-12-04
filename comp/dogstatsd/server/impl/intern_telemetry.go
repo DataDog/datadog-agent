@@ -5,7 +5,7 @@
 
 package serverimpl
 
-import "github.com/DataDog/datadog-agent/comp/core/telemetry/def"
+import telemetry "github.com/DataDog/datadog-agent/comp/core/telemetry/def"
 
 type stringInternerTelemetry struct {
 	enabled bool

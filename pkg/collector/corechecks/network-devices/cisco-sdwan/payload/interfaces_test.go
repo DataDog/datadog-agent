@@ -6,8 +6,9 @@
 package payload
 
 import (
-	"github.com/DataDog/datadog-agent/pkg/collector/corechecks/network-devices/cisco-sdwan/client"
 	"testing"
+
+	"github.com/DataDog/datadog-agent/pkg/collector/corechecks/network-devices/cisco-sdwan/client"
 
 	"github.com/stretchr/testify/require"
 

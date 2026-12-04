@@ -6,7 +6,6 @@
 package com_datadoghq_remoteaction_networkdevices
 
 import (
-	"context"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -22,7 +21,7 @@ func TestTriggerDiscoveryHandlerRejectsMalformedInputs(t *testing.T) {
 	task := &types.Task{}
 	task.Data.Attributes = &types.Attributes{Inputs: map[string]any{"autodiscoveryId": []string{"not-a-string"}}}
 
-	_, err := h.Run(context.Background(), task, nil)
+	_, err := h.Run(t.Context(), task, nil)
 
 	require.ErrorContains(t, err, "failed to parse triggerNdmDiscovery inputs")
 }
@@ -30,7 +29,7 @@ func TestTriggerDiscoveryHandlerRejectsMalformedInputs(t *testing.T) {
 func TestTriggerDiscoveryHandlerNeedsAnIPCClient(t *testing.T) {
 	h := NewTriggerDiscoveryHandler(nil)
 
-	_, err := h.Run(context.Background(), &types.Task{}, nil)
+	_, err := h.Run(t.Context(), &types.Task{}, nil)
 
 	require.ErrorContains(t, err, "IPC client is not available")
 }

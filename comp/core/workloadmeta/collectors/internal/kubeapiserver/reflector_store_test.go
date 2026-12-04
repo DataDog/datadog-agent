@@ -183,7 +183,7 @@ func TestReplace(t *testing.T) {
 
 	workloadmetaComponent := mockedWorkloadmeta(t)
 
-	ctx, cancel := context.WithDeadline(context.TODO(), time.Now().Add(10*time.Second))
+	ctx, cancel := context.WithDeadline(t.Context(), time.Now().Add(10*time.Second))
 	defer cancel()
 
 	receivedInitialBundle := make(chan struct{})

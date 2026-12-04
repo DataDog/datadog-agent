@@ -7,6 +7,7 @@ package snmp
 
 import (
 	"fmt"
+
 	"github.com/DataDog/datadog-agent/pkg/snmp/snmpparse"
 )
 

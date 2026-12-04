@@ -14,7 +14,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/DataDog/datadog-agent/comp/core/hostname/hostnameinterface/def"
+	hostnameinterface "github.com/DataDog/datadog-agent/comp/core/hostname/hostnameinterface/def"
 	tagger "github.com/DataDog/datadog-agent/comp/core/tagger/def"
 	logConfig "github.com/DataDog/datadog-agent/comp/logs/agent/config"
 	logsAgent "github.com/DataDog/datadog-agent/comp/logs/agent/def"

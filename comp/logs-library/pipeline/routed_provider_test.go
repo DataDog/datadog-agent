@@ -185,7 +185,7 @@ func TestRoutedProviderStopReleasesBlockedSourceAdmission(t *testing.T) {
 		return m
 	}
 	for i := 0; i < routing.SourcePendingLimit; i++ {
-		if _, err := p.progress.Reserve(context.Background(), makeMessage(), 1); err != nil {
+		if _, err := p.progress.Reserve(t.Context(), makeMessage(), 1); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -242,7 +242,7 @@ func TestRoutedProviderFlushIncludesPriorRecord(t *testing.T) {
 	msg.Origin.Identifier = "file:flush"
 	msg.Origin.Offset = "1"
 	input <- msg
-	flushCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	flushCtx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
 	provider.Flush(flushCtx)
 	if err := flushCtx.Err(); err != nil {
@@ -327,7 +327,7 @@ func TestRoutedProviderRetiredRecordDoesNotBlockReplacement(t *testing.T) {
 	}
 	currentInput <- makeRecord("current", "new-1")
 	checkpoint("new-1")
-	if err := p.RetireSource(context.Background(), "file:test", 42); err != nil {
+	if err := p.RetireSource(t.Context(), "file:test", 42); err != nil {
 		t.Fatal(err)
 	}
 	// A retired producer cannot reopen its lane while its replacement owns the source.
@@ -357,14 +357,14 @@ func TestRoutedProviderRetirementKeepsBufferedInputBeforeStart(t *testing.T) {
 		t.Fatal(err)
 	}
 	input <- &message.Message{}
-	if err := p.RetireSource(context.Background(), "file:test", 42); !errors.Is(err, routing.ErrSourcePending) {
+	if err := p.RetireSource(t.Context(), "file:test", 42); !errors.Is(err, routing.ErrSourcePending) {
 		t.Fatalf("retirement before admission = %v, want ErrSourcePending", err)
 	}
 	if !progress.OwnsSource("file:test") {
 		t.Fatal("buffered input lost its source ownership")
 	}
 	<-input
-	if err := p.RetireSource(context.Background(), "file:test", 42); err != nil {
+	if err := p.RetireSource(t.Context(), "file:test", 42); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -382,7 +382,7 @@ func TestRoutedProviderRetirementWaitCancels(t *testing.T) {
 					t.Fatal(err)
 				}
 				defer progress.Close()
-				ctx, cancel := context.WithCancel(context.Background())
+				ctx, cancel := context.WithCancel(t.Context())
 				defer cancel()
 				p := &RoutedProvider{
 					progress: progress, ctx: ctx, stopRequested: make(chan struct{}),
@@ -394,7 +394,7 @@ func TestRoutedProviderRetirementWaitCancels(t *testing.T) {
 				}
 				p.started = true
 				retired := make(chan error, 1)
-				go func() { retired <- p.RetireSource(context.Background(), "file:test", 42) }()
+				go func() { retired <- p.RetireSource(t.Context(), "file:test", 42) }()
 				synctest.Wait()
 				select {
 				case err := <-retired:
@@ -479,7 +479,7 @@ func TestRoutedProviderRetirementWaitsForAdmission(t *testing.T) {
 					oldInput <- makeRecord("old-last")
 				}
 				retired := make(chan error, 1)
-				go func() { retired <- p.RetireSource(context.Background(), "file:test", 42) }()
+				go func() { retired <- p.RetireSource(t.Context(), "file:test", 42) }()
 				synctest.Wait()
 				// Admission now reserves before endpoint evaluation runs.
 				// Retirement may finish its admission barrier, but must refuse
@@ -494,7 +494,7 @@ func TestRoutedProviderRetirementWaitsForAdmission(t *testing.T) {
 				currentInput <- makeRecord("current")
 				close(release)
 				synctest.Wait()
-				if err := p.RetireSource(context.Background(), "file:test", 42); err != nil {
+				if err := p.RetireSource(t.Context(), "file:test", 42); err != nil {
 					t.Fatal(err)
 				}
 				select {
@@ -609,13 +609,13 @@ func TestRoutedProviderRetiresSourceWhoseFirstRecordIsInvalid(t *testing.T) {
 	msg := message.NewMessageWithSource([]byte("invalid"), "info", source, time.Now().UnixNano())
 	msg.Origin.Identifier = "file:invalid-first"
 	input <- msg
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
 	p.Flush(ctx)
 	if err := ctx.Err(); err != nil {
 		t.Fatal(err)
 	}
-	if err := p.RetireSource(context.Background(), "file:invalid-first", 1); err != nil {
+	if err := p.RetireSource(t.Context(), "file:invalid-first", 1); err != nil {
 		t.Fatalf("could not retire producer after initial invalid selection: %v", err)
 	}
 	if !p.progress.OwnsSource("file:invalid-first") || p.progress.Pending() != 1 {
@@ -684,7 +684,7 @@ func TestRoutedPendingSelectionHoldsCheckpointsAndCancelledFlush(t *testing.T) {
 		if p.progress.Pending() != 2 || len(sink.ch) != 0 || selections.Load() != 0 {
 			t.Fatal("bound lane advanced while its first selection was blocked")
 		}
-		ctx, cancel := context.WithCancel(context.Background())
+		ctx, cancel := context.WithCancel(t.Context())
 		flushed := make(chan struct{})
 		go func() { p.Flush(ctx); close(flushed) }()
 		synctest.Wait()
@@ -700,7 +700,7 @@ func TestRoutedPendingSelectionHoldsCheckpointsAndCancelledFlush(t *testing.T) {
 		}
 		close(release)
 		synctest.Wait()
-		p.Flush(context.Background())
+		p.Flush(t.Context())
 		synctest.Wait()
 		if selections.Load() != 2 || p.progress.Pending() != 0 {
 			t.Fatal("selection did not resume exactly once per record")
@@ -752,7 +752,7 @@ func TestRoutedProviderRetirementCancelsSaturatedAdmission(t *testing.T) {
 				var pending []*message.Message
 				for range routing.SourcePendingLimit {
 					m := makeRecord("old")
-					if _, err := p.progress.Reserve(context.Background(), m, 1); err != nil {
+					if _, err := p.progress.Reserve(t.Context(), m, 1); err != nil {
 						t.Fatal(err)
 					}
 					pending = append(pending, m)
@@ -765,9 +765,9 @@ func TestRoutedProviderRetirementCancelsSaturatedAdmission(t *testing.T) {
 				var ctx context.Context
 				var cancel context.CancelFunc
 				if outcome == "deadline" {
-					ctx, cancel = context.WithTimeout(context.Background(), time.Second)
+					ctx, cancel = context.WithTimeout(t.Context(), time.Second)
 				} else {
-					ctx, cancel = context.WithCancel(context.Background())
+					ctx, cancel = context.WithCancel(t.Context())
 				}
 				defer cancel()
 				retired := make(chan error, 1)
@@ -827,7 +827,7 @@ func TestRoutedProviderRetirementCancelsSaturatedAdmission(t *testing.T) {
 					p.progress.CompleteLocal(m.RoutingToken())
 				}
 				synctest.Wait()
-				retryCtx, retryCancel := context.WithTimeout(context.Background(), time.Second)
+				retryCtx, retryCancel := context.WithTimeout(t.Context(), time.Second)
 				defer retryCancel()
 				if err := p.RetireSource(retryCtx, "file:test", 1); err != nil {
 					t.Fatal(err)
@@ -887,7 +887,7 @@ func TestRoutedProviderRetirementRetriesBusyCoordinator(t *testing.T) {
 				p.sourceDispatchMu.Lock()
 				unlock = p.sourceDispatchMu.Unlock
 			}
-			err = p.RetireSource(context.Background(), "file:test", 1)
+			err = p.RetireSource(t.Context(), "file:test", 1)
 			unlock()
 			if !errors.Is(err, routing.ErrSourcePending) {
 				t.Fatalf("busy retirement = %v", err)
@@ -895,7 +895,7 @@ func TestRoutedProviderRetirementRetriesBusyCoordinator(t *testing.T) {
 			if !progress.OwnsSource("file:test") {
 				t.Fatal("busy retirement released ownership")
 			}
-			if err := p.RetireSource(context.Background(), "file:test", 1); err != nil {
+			if err := p.RetireSource(t.Context(), "file:test", 1); err != nil {
 				t.Fatal(err)
 			}
 		})
@@ -927,7 +927,7 @@ func TestRoutedProviderRetirementRetriesBlockedAuditor(t *testing.T) {
 			for i := 1; i <= count; i++ {
 				m := message.NewMessageWithSource([]byte("complete"), "info", source, 0)
 				m.Origin.Identifier, m.Origin.Offset = "file:publish", strconv.Itoa(i)
-				token, err := p.progress.Reserve(context.Background(), m, 1)
+				token, err := p.progress.Reserve(t.Context(), m, 1)
 				if err != nil {
 					published <- err
 					return
@@ -943,7 +943,7 @@ func TestRoutedProviderRetirementRetriesBlockedAuditor(t *testing.T) {
 			t.Fatalf("publication did not backpressure: %v", err)
 		default:
 		}
-		ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+		ctx, cancel := context.WithTimeout(t.Context(), time.Second)
 		defer cancel()
 		if err := p.RetireSource(ctx, "file:retire", 1); !errors.Is(err, routing.ErrSourcePending) {
 			t.Fatalf("blocked auditor retirement = %v", err)
@@ -1022,7 +1022,7 @@ func TestRoutedPressureFlushesFullSourceWindow(t *testing.T) {
 	if got := (<-requests).batchCount; got != routing.SourcePendingLimit {
 		t.Fatalf("bound window flushed %d records, want %d", got, routing.SourcePendingLimit)
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
 	p.Flush(ctx)
 	for i := 2; i <= routing.SourcePendingLimit; i++ {
@@ -1052,7 +1052,7 @@ func TestRoutedPressureFlushesAggregateCapacity(t *testing.T) {
 	// a per-source window. The final reservation must request a flush as well.
 	for range routedProgressCapacity - 1 {
 		m := message.NewMessageWithSource([]byte("pending"), "info", source, 0)
-		if _, err := p.progress.Reserve(context.Background(), m, 0); err != nil {
+		if _, err := p.progress.Reserve(t.Context(), m, 0); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -1087,7 +1087,7 @@ func TestRoutedSharedIngressRejectsCheckpointedRecord(t *testing.T) {
 		p.Start()
 		source := sources.NewLogSource("test", &config.LogsConfig{})
 		p.NextPipelineChan() <- newCheckpointedFilteringMessage(source, "file:wrong-ingress", "1", "wrong ingress", message.StatusInfo)
-		p.Flush(context.Background())
+		p.Flush(t.Context())
 		synctest.Wait()
 		select {
 		case err := <-reported:
@@ -1124,7 +1124,7 @@ func TestRoutedAnonymousBacklogDoesNotBlockCheckpointedSource(t *testing.T) {
 		record := func(identifier, endpointID string) *message.Message {
 			m := message.NewMessageWithSource([]byte("record"), "info", source, 0)
 			m.Origin.Identifier = identifier
-			token, err := p.progress.Reserve(context.Background(), m, 1)
+			token, err := p.progress.Reserve(t.Context(), m, 1)
 			if err != nil {
 				t.Fatal(err)
 			}

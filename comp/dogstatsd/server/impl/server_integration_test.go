@@ -8,7 +8,6 @@
 package serverimpl
 
 import (
-	"context"
 	"net"
 	"path/filepath"
 	"runtime"
@@ -27,10 +26,10 @@ func TestStopServer(t *testing.T) {
 	cfg["dogstatsd_port"] = listeners.RandomPortName
 
 	_, s := fulfillDepsWithInactiveServer(t, cfg)
-	s.start(context.TODO())
+	s.start(t.Context())
 	requireStart(t, s)
 
-	s.stop(context.TODO())
+	s.stop(t.Context())
 
 	// check that the port can be bound, try for 100 ms
 	address, err := net.ResolveUDPAddr("udp", s.UDPLocalAddr())
@@ -64,7 +63,7 @@ func TestUDPConn(t *testing.T) {
 
 	runConnTest(t, conn, deps)
 
-	s.stop(context.TODO())
+	s.stop(t.Context())
 
 	// check that the port can be bound, try for 100 ms
 	address, err := net.ResolveUDPAddr("udp", s.UDPLocalAddr())
@@ -144,7 +143,7 @@ func TestUDSConn(t *testing.T) {
 	runConnTest(t, conn, deps)
 
 	s := deps.Server.(*dsdServer)
-	require.NoError(t, s.stop(context.Background()))
+	require.NoError(t, s.stop(t.Context()))
 	_, err = net.Dial("unixgram", socketPath)
 	require.Error(t, err, "UDS listener should be closed")
 }

@@ -6,9 +6,10 @@
 package log
 
 import (
-	logConfig "github.com/DataDog/datadog-agent/comp/logs/agent/config"
 	"io"
 	"testing"
+
+	logConfig "github.com/DataDog/datadog-agent/comp/logs/agent/config"
 )
 
 func TestChannelWriter_Write(t *testing.T) {

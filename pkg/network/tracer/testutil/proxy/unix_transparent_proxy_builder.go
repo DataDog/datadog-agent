@@ -38,7 +38,7 @@ func newExternalUnixTransparentProxyServer(t *testing.T, unixPath, remoteAddr st
 	if useIPv6 {
 		args = append(args, "-ipv6")
 	}
-	cancelCtx, cancel := context.WithCancel(context.Background())
+	cancelCtx, cancel := context.WithCancel(t.Context())
 	c := exec.CommandContext(cancelCtx, serverBin, args...)
 	require.NoError(t, c.Start())
 	return c, func() {

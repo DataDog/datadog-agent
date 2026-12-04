@@ -6,7 +6,6 @@
 package providers
 
 import (
-	"context"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -76,7 +75,7 @@ func TestReadKubernetesSecret(t *testing.T) {
 			kubeClient := fake.NewSimpleClientset(kubeObjects...)
 
 			secretGetter := func(namespace, name string) (map[string][]byte, error) {
-				secret, err := kubeClient.CoreV1().Secrets(namespace).Get(context.TODO(), name, metav1.GetOptions{})
+				secret, err := kubeClient.CoreV1().Secrets(namespace).Get(t.Context(), name, metav1.GetOptions{})
 				if err != nil {
 					return nil, err
 				}

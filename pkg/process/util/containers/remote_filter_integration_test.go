@@ -14,6 +14,7 @@ import (
 	"strconv"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -179,8 +180,13 @@ func newRemoteFilterEnv(t *testing.T) *remoteFilterEnv {
 	lc := compdef.NewTestLifecycle(t)
 	remote, err := remoteimpl.NewComponent(remoteimpl.Requires{Lc: lc, Config: cfg, Log: logger, Telemetry: telemetrymock.New(t), IPC: ipc})
 	require.NoError(t, err)
-	require.NoError(t, lc.Start(context.Background()))
-	t.Cleanup(func() { _ = lc.Stop(context.Background()) })
+	require.NoError(t, lc.Start(t.Context()))
+	t.Cleanup(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second) //nolint:usetesting
+		defer cancel()
+
+		_ = lc.Stop(ctx)
+	})
 
 	metricsCollector := metricsmock.NewCollector("remote-filter-test")
 	metricsProvider := metricsmock.NewMetricsProvider()

@@ -8,7 +8,6 @@
 package agentimpl
 
 import (
-	"context"
 	"fmt"
 	"testing"
 	"testing/synctest"
@@ -75,7 +74,7 @@ func TestHealthIssueRPCsDoNotWaitForSlowStore(t *testing.T) {
 		for i := range reports {
 			id := fmt.Sprintf("remote:%d", i)
 			start := time.Now()
-			_, err := srv.ReportHealthIssue(context.Background(), &pb.ReportHealthIssueRequest{
+			_, err := srv.ReportHealthIssue(t.Context(), &pb.ReportHealthIssueRequest{
 				Issue: &healthplatformpayload.Issue{Id: id, IssueName: "remote-test", Title: "Remote issue " + id},
 			})
 			require.NoError(t, err)
@@ -89,7 +88,7 @@ func TestHealthIssueRPCsDoNotWaitForSlowStore(t *testing.T) {
 				}
 				// otherwise the resolution is queued right behind its report, as a remote reporter can send them
 				start = time.Now()
-				_, err = srv.ResolveHealthIssue(context.Background(), &pb.ResolveHealthIssueRequest{IssueId: id})
+				_, err = srv.ResolveHealthIssue(t.Context(), &pb.ResolveHealthIssueRequest{IssueId: id})
 				require.NoError(t, err)
 				require.Zero(t, time.Since(start), "ResolveHealthIssue for %s waited for the store", id)
 			}
@@ -132,7 +131,7 @@ func TestHealthIssueRPCsReportDroppedChanges(t *testing.T) {
 		)
 		srv := serverWithStore(store)
 
-		_, err := srv.ReportHealthIssue(context.Background(), &pb.ReportHealthIssueRequest{
+		_, err := srv.ReportHealthIssue(t.Context(), &pb.ReportHealthIssueRequest{
 			Issue: &healthplatformpayload.Issue{Id: "remote:dropped", IssueName: "remote-test"},
 		})
 		require.NoError(t, err)
@@ -141,14 +140,14 @@ func TestHealthIssueRPCsReportDroppedChanges(t *testing.T) {
 
 		// Hold the worker, wait until it is held on a change, and fill its queue through the RPC.
 		gate.Hold()
-		_, err = srv.ReportHealthIssue(context.Background(), &pb.ReportHealthIssueRequest{
+		_, err = srv.ReportHealthIssue(t.Context(), &pb.ReportHealthIssueRequest{
 			Issue: &healthplatformpayload.Issue{Id: "remote:held", IssueName: "remote-test"},
 		})
 		require.NoError(t, err)
 		gate.WaitParked(t)
 		filled := false
 		for i := 0; i < 10_000 && !filled; i++ {
-			_, err := srv.ReportHealthIssue(context.Background(), &pb.ReportHealthIssueRequest{
+			_, err := srv.ReportHealthIssue(t.Context(), &pb.ReportHealthIssueRequest{
 				Issue: &healthplatformpayload.Issue{Id: fmt.Sprintf("remote:filler:%d", i), IssueName: "remote-test"},
 			})
 			if err != nil {
@@ -158,7 +157,7 @@ func TestHealthIssueRPCsReportDroppedChanges(t *testing.T) {
 		}
 		require.True(t, filled, "the queue never filled")
 
-		_, err = srv.ResolveHealthIssue(context.Background(), &pb.ResolveHealthIssueRequest{IssueId: "remote:dropped"})
+		_, err = srv.ResolveHealthIssue(t.Context(), &pb.ResolveHealthIssueRequest{IssueId: "remote:dropped"})
 		require.Error(t, err)
 		assert.Equal(t, codes.ResourceExhausted, status.Code(err), "a resolution dropped on a full queue")
 

@@ -6,8 +6,9 @@
 package snmp
 
 import (
-	"github.com/DataDog/datadog-agent/pkg/snmp/snmpparse"
 	"testing"
+
+	"github.com/DataDog/datadog-agent/pkg/snmp/snmpparse"
 
 	"github.com/stretchr/testify/assert"
 )

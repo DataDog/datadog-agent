@@ -82,7 +82,7 @@ func TestGetConfDump(t *testing.T) {
 	extension, err := NewComponent(t.Context(), &config, componenttest.NewNopTelemetrySettings(), component.BuildInfo{}, option.New[ipc.Component](ipcmock.New(t)), true, false)
 	assert.NoError(t, err)
 	t.Cleanup(func() {
-		assert.NoError(t, extension.Shutdown(t.Context()))
+		assert.NoError(t, extension.Shutdown(context.Background())) //nolint:usetesting
 	})
 
 	ext, ok := extension.(*ddExtension)

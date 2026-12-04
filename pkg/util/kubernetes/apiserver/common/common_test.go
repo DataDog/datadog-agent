@@ -8,7 +8,6 @@
 package common
 
 import (
-	"context"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -26,7 +25,7 @@ func TestGetOrCreateClusterID(t *testing.T) {
 	// kube-system doesn't exist
 	GetOrCreateClusterID(client)
 
-	_, err := client.ConfigMaps(namespace.GetMyNamespace()).Get(context.TODO(), defaultClusterIDMap, metav1.GetOptions{})
+	_, err := client.ConfigMaps(namespace.GetMyNamespace()).Get(t.Context(), defaultClusterIDMap, metav1.GetOptions{})
 	assert.True(t, errors.IsNotFound(err))
 
 	// kube-system does exist
@@ -37,11 +36,11 @@ func TestGetOrCreateClusterID(t *testing.T) {
 			Name:            "kube-system",
 		},
 	}
-	client.Namespaces().Create(context.TODO(), &kubeNs, metav1.CreateOptions{})
+	client.Namespaces().Create(t.Context(), &kubeNs, metav1.CreateOptions{})
 
 	GetOrCreateClusterID(client)
 
-	cm, err := client.ConfigMaps(namespace.GetMyNamespace()).Get(context.TODO(), defaultClusterIDMap, metav1.GetOptions{})
+	cm, err := client.ConfigMaps(namespace.GetMyNamespace()).Get(t.Context(), defaultClusterIDMap, metav1.GetOptions{})
 	assert.Nil(t, err)
 	id, found := cm.Data["id"]
 	assert.True(t, found)
