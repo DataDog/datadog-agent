@@ -191,6 +191,7 @@ static __always_inline bool is_valid_tls_hello(struct __sk_buff *skb, __u32 head
     }
 
     __u32 handshake_length = tls_handshake_length(&prefix);
+    // The session_id check below also rejects hellos shorter than TLS_MIN_HELLO_LENGTH; checking here first skips a load.
     if (handshake_length < TLS_MIN_HELLO_LENGTH || handshake_length + TLS_HELLO_MESSAGE_HEADER_SIZE > hdr->length) {
         return false;
     }
