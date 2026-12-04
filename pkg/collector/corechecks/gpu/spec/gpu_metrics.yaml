@@ -1143,94 +1143,12 @@ metrics:
         mig_parent: true
         physical: true
         vgpu: true
-  gds.sparse_read.count:
-    metadata:
-      metric_type: count
-      unit: read
-      description: >-
-        GPUDirect Storage reads of sparse files.
-      aggregation: interval_count
-    tagsets: []
-    optional: true
-    support:
-      unsupported_architectures: []
-      device_modes:
-        mig: true
-        mig_parent: true
-        physical: true
-        vgpu: true
-  gds.sparse_read.io:
-    metadata:
-      metric_type: count
-      unit: operation
-      description: >-
-        IOs issued for GPUDirect Storage reads of sparse files.
-      aggregation: interval_count
-    tagsets: []
-    optional: true
-    support:
-      unsupported_architectures: []
-      device_modes:
-        mig: true
-        mig_parent: true
-        physical: true
-        vgpu: true
   gds.sparse_read.holes:
     metadata:
       metric_type: count
       description: >-
         Holes found by GPUDirect Storage reads of sparse files, which the driver
         fills with zeros without reading the disk.
-      aggregation: interval_count
-    tagsets: []
-    optional: true
-    support:
-      unsupported_architectures: []
-      device_modes:
-        mig: true
-        mig_parent: true
-        physical: true
-        vgpu: true
-  gds.sparse_read.pages:
-    metadata:
-      metric_type: count
-      unit: page
-      description: >-
-        Pages spanned by the holes found by GPUDirect Storage reads of sparse
-        files.
-      aggregation: interval_count
-    tagsets: []
-    optional: true
-    support:
-      unsupported_architectures: []
-      device_modes:
-        mig: true
-        mig_parent: true
-        physical: true
-        vgpu: true
-  gds.mmap.count:
-    metadata:
-      metric_type: count
-      unit: operation
-      description: >-
-        mmap calls on the nvidia-fs driver, roughly one per GPUDirect Storage
-        buffer setup.
-      aggregation: interval_count
-    tagsets: []
-    optional: true
-    support:
-      unsupported_architectures: []
-      device_modes:
-        mig: true
-        mig_parent: true
-        physical: true
-        vgpu: true
-  gds.mmap.ok:
-    metadata:
-      metric_type: count
-      unit: operation
-      description: >-
-        Successful mmap calls on the nvidia-fs driver.
       aggregation: interval_count
     tagsets: []
     optional: true
@@ -1257,47 +1175,14 @@ metrics:
         mig_parent: true
         physical: true
         vgpu: true
-  gds.munmap.count:
-    metadata:
-      metric_type: count
-      unit: operation
-      description: >-
-        munmap calls on the nvidia-fs driver.
-      aggregation: interval_count
-    tagsets: []
-    optional: true
-    support:
-      unsupported_architectures: []
-      device_modes:
-        mig: true
-        mig_parent: true
-        physical: true
-        vgpu: true
   gds.bar1.map.count:
     metadata:
       metric_type: count
       unit: operation
       description: >-
         Times GPU memory was pinned in the BAR1 window for GPUDirect Storage
-        DMA. A high rate together with gds.bar1.unmap.count means buffers are
-        registered for every IO, which is slow.
-      aggregation: interval_count
-    tagsets: []
-    optional: true
-    support:
-      unsupported_architectures: []
-      device_modes:
-        mig: true
-        mig_parent: true
-        physical: true
-        vgpu: true
-  gds.bar1.map.ok:
-    metadata:
-      metric_type: count
-      unit: operation
-      description: >-
-        Successful pinnings of GPU memory in the BAR1 window for GPUDirect
-        Storage.
+        DMA. A rate close to the IO rate means buffers are registered for
+        every IO, which is slow.
       aggregation: interval_count
     tagsets: []
     optional: true
@@ -1325,44 +1210,12 @@ metrics:
         mig_parent: true
         physical: true
         vgpu: true
-  gds.bar1.unmap.count:
-    metadata:
-      metric_type: count
-      unit: operation
-      description: >-
-        Times GPU memory pinned for GPUDirect Storage was unpinned.
-      aggregation: interval_count
-    tagsets: []
-    optional: true
-    support:
-      unsupported_architectures: []
-      device_modes:
-        mig: true
-        mig_parent: true
-        physical: true
-        vgpu: true
   gds.bar1.callbacks:
     metadata:
       metric_type: count
       description: >-
         Times the NVIDIA driver revoked a GPUDirect Storage pin, when a process
         crashed or was killed, or freed a buffer without deregistering it.
-      aggregation: interval_count
-    tagsets: []
-    optional: true
-    support:
-      unsupported_architectures: []
-      device_modes:
-        mig: true
-        mig_parent: true
-        physical: true
-        vgpu: true
-  gds.bar1.delayed_frees:
-    metadata:
-      metric_type: count
-      unit: operation
-      description: >-
-        GPUDirect Storage unpins deferred by the nvidia-fs driver.
       aggregation: interval_count
     tagsets: []
     optional: true
@@ -1462,24 +1315,6 @@ metrics:
         mig_parent: true
         physical: true
         vgpu: true
-  gds.read.ok:
-    metadata:
-      metric_type: count
-      unit: read
-      description: >-
-        Successful GPUDirect Storage read requests handled by the nvidia-fs
-        driver. Only reported when the nvidia-fs module parameter
-        rw_stats_enabled is 1.
-      aggregation: interval_count
-    tagsets: []
-    optional: true
-    support:
-      unsupported_architectures: []
-      device_modes:
-        mig: true
-        mig_parent: true
-        physical: true
-        vgpu: true
   gds.read.bytes:
     metadata:
       metric_type: count
@@ -1515,24 +1350,6 @@ metrics:
         mig_parent: true
         physical: true
         vgpu: true
-  gds.write.ok:
-    metadata:
-      metric_type: count
-      unit: write
-      description: >-
-        Successful GPUDirect Storage write requests handled by the nvidia-fs
-        driver. Only reported when the nvidia-fs module parameter
-        rw_stats_enabled is 1.
-      aggregation: interval_count
-    tagsets: []
-    optional: true
-    support:
-      unsupported_architectures: []
-      device_modes:
-        mig: true
-        mig_parent: true
-        physical: true
-        vgpu: true
   gds.write.bytes:
     metadata:
       metric_type: count
@@ -1558,23 +1375,6 @@ metrics:
       description: >-
         GPUDirect Storage batch IO submissions handled by the nvidia-fs driver.
         Only reported when the nvidia-fs module parameter rw_stats_enabled is 1.
-      aggregation: interval_count
-    tagsets: []
-    optional: true
-    support:
-      unsupported_architectures: []
-      device_modes:
-        mig: true
-        mig_parent: true
-        physical: true
-        vgpu: true
-  gds.batch.ok:
-    metadata:
-      metric_type: count
-      unit: operation
-      description: >-
-        Successful GPUDirect Storage batch IO submissions. Only reported when
-        the nvidia-fs module parameter rw_stats_enabled is 1.
       aggregation: interval_count
     tagsets: []
     optional: true

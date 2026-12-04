@@ -117,12 +117,10 @@ func TestGDSMetricsLongFormActive(t *testing.T) {
 
 	snd.AssertMetric(t, "Gauge", "gpu.gds.driver.info", 1, "", []string{"rw_stats_enabled:true", "peer_stats_enabled:true"})
 	snd.AssertMetric(t, "MonotonicCount", "gpu.gds.read.count", 654694, "", nil)
-	snd.AssertMetric(t, "MonotonicCount", "gpu.gds.read.ok", 654692, "", nil)
 	snd.AssertMetric(t, "MonotonicCount", "gpu.gds.read.bytes", 654692*bytesPerMiB, "", nil)
 	snd.AssertMetric(t, "MonotonicCount", "gpu.gds.write.io_state_errors", 4, "", nil)
 	snd.AssertMetric(t, "MonotonicCount", "gpu.gds.sparse_read.holes", 654692, "", nil)
 	snd.AssertMetric(t, "MonotonicCount", "gpu.gds.bar1.map.count", 8, "", nil)
-	snd.AssertMetric(t, "MonotonicCount", "gpu.gds.bar1.unmap.count", 4, "", nil)
 	snd.AssertMetric(t, "MonotonicCount", "gpu.gds.batch.count", 0, "", nil)
 	snd.AssertMetric(t, "Gauge", "gpu.gds.ops.in_flight", 2, "", []string{"gds_op:read"})
 	snd.AssertMetric(t, "Gauge", "gpu.gds.ops.in_flight", 0, "", []string{"gds_op:batch"})
@@ -231,16 +229,24 @@ GPU 0000:31:00.0  uuid:b9d836e2-27b9-2749-e00e-794cd8c80451 : Registered_MiB=42 
 	counts := map[string]float64{
 		"read.errors": 1, "read.io_state_errors": 2, "write.errors": 3, "write.io_state_errors": 4,
 		"write.page_cache.hits": 5, "write.page_cache.failures": 6, "write.page_cache.eio": 7,
-		"sparse_read.count": 8, "sparse_read.io": 9, "sparse_read.holes": 10, "sparse_read.pages": 11,
-		"mmap.count": 12, "mmap.ok": 13, "mmap.errors": 14, "munmap.count": 15,
-		"bar1.map.count": 16, "bar1.map.ok": 17, "bar1.map.errors": 18, "bar1.unmap.count": 19,
-		"bar1.callbacks": 20, "bar1.delayed_frees": 22,
-		"read.count": 27, "read.ok": 28, "read.bytes": 29 * bytesPerMiB,
-		"write.count": 30, "write.ok": 31, "write.bytes": 32 * bytesPerMiB,
-		"batch.count": 33, "batch.ok": 34, "batch.errors": 35,
+		"sparse_read.holes": 10,
+		"mmap.errors":       14,
+		"bar1.map.count":    16, "bar1.map.errors": 18, "bar1.callbacks": 20,
+		"read.count": 27, "read.bytes": 29 * bytesPerMiB,
+		"write.count": 30, "write.bytes": 32 * bytesPerMiB,
+		"batch.count": 33, "batch.errors": 35,
 	}
 	for metric, value := range counts {
 		snd.AssertMetricOnce(t, "MonotonicCount", "gpu.gds."+metric, value, "", nil)
+	}
+	// Driver counters deliberately not emitted: the "ok" counters include IOs
+	// that fail later, and the others duplicate a metric above.
+	for _, metric := range []string{
+		"read.ok", "write.ok", "batch.ok", "mmap.ok", "bar1.map.ok",
+		"sparse_read.count", "sparse_read.io", "sparse_read.pages",
+		"mmap.count", "munmap.count", "bar1.unmap.count", "bar1.delayed_frees",
+	} {
+		snd.AssertNotCalled(t, "MonotonicCount", "gpu.gds."+metric, mock.Anything, mock.Anything, mock.Anything)
 	}
 	for errorType, value := range map[string]float64{"cpu_gpu_pages": 23, "sg_ext": 24, "dma_map": 25, "dma_ref": 26} {
 		snd.AssertMetric(t, "MonotonicCount", "gpu.gds.dma.errors", value, "", []string{"gds_error_type:" + errorType})

@@ -59,6 +59,11 @@ type gdsCounter struct {
 }
 
 // Counters printed whenever nvidia-fs is loaded, whatever rw_stats_enabled is.
+//
+// Not every driver counter is emitted: the "ok" counters are left out because
+// the driver counts IOs that later fail with an IO state error as ok, and the
+// sparse-read, mmap and unmap counters that duplicate another metric or carry
+// no diagnostic value are left out too.
 var gdsAlwaysCounters = []gdsCounter{
 	{gds.SectionReads, "err", "read.errors"},
 	{gds.SectionReads, "io_state_err", "read.io_state_errors"},
@@ -67,30 +72,18 @@ var gdsAlwaysCounters = []gdsCounter{
 	{gds.SectionWrites, "pg-cache", "write.page_cache.hits"},
 	{gds.SectionWrites, "pg-cache-fail", "write.page_cache.failures"},
 	{gds.SectionWrites, "pg-cache-eio", "write.page_cache.eio"},
-	{gds.SectionSparseReads, "n", "sparse_read.count"},
-	{gds.SectionSparseReads, "io", "sparse_read.io"},
 	{gds.SectionSparseReads, "holes", "sparse_read.holes"},
-	{gds.SectionSparseReads, "pages", "sparse_read.pages"},
-	{gds.SectionMmap, "n", "mmap.count"},
-	{gds.SectionMmap, "ok", "mmap.ok"},
 	{gds.SectionMmap, "err", "mmap.errors"},
-	{gds.SectionMmap, "munmap", "munmap.count"},
 	{gds.SectionBar1Map, "n", "bar1.map.count"},
-	{gds.SectionBar1Map, "ok", "bar1.map.ok"},
 	{gds.SectionBar1Map, "err", "bar1.map.errors"},
-	{gds.SectionBar1Map, "free", "bar1.unmap.count"},
 	{gds.SectionBar1Map, "callbacks", "bar1.callbacks"},
-	{gds.SectionBar1Map, "delay-frees", "bar1.delayed_frees"},
 }
 
 // Counters only maintained by the driver when rw_stats_enabled=1.
 var gdsRWCounters = []gdsCounter{
 	{gds.SectionReads, "n", "read.count"},
-	{gds.SectionReads, "ok", "read.ok"},
 	{gds.SectionWrites, "n", "write.count"},
-	{gds.SectionWrites, "ok", "write.ok"},
 	{gds.SectionBatches, "n", "batch.count"},
-	{gds.SectionBatches, "ok", "batch.ok"},
 	{gds.SectionBatches, "err", "batch.errors"},
 }
 
