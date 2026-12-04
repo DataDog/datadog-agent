@@ -1,7 +1,10 @@
 # SPDX-FileCopyrightText: 2026-present Datadog, Inc. <dev@datadoghq.com>
 #
 # SPDX-License-Identifier: MIT
-"""Job ownership from `.gitlab/JOBOWNERS`, matched like CODEOWNERS (the last matching line wins)."""
+"""Job ownership from `.gitlab/JOBOWNERS`, matched like CODEOWNERS (the last matching line wins).
+
+Shared by `dda info owners jobs` and `dda test trigger --team`.
+"""
 
 from __future__ import annotations
 
@@ -18,7 +21,7 @@ def normalize_team(team: str) -> str:
 
 class JobOwners:
     def __init__(self, text: str):
-        # Same parser as `dda info owners jobs` and `tasks/libs/owners`.
+        # Same parser as `tasks/libs/owners`; the commands using this declare the `codeowners` dda feature.
         from codeowners import CodeOwners
 
         self._owners = CodeOwners(text)

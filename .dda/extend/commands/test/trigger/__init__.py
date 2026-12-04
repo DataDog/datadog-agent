@@ -28,7 +28,7 @@ CONFIRM_THRESHOLD = 50
     "-t",
     "teams",
     multiple=True,
-    help="Start the E2E and KMT test jobs this team owns in .gitlab/JOBOWNERS (e.g. agent-devx). Repeatable.",
+    help="Start the test jobs this team owns in .gitlab/JOBOWNERS (e.g. agent-devx). Repeatable.",
 )
 @click.option(
     "--pr", "pr_reference", help="Pull request: number, owner/repo#N or URL. Default: the current branch's PR."
@@ -86,10 +86,10 @@ def cmd(
     from ci_trigger.gitlab import GitlabClient, JobStarter
     from ci_trigger.gitlab_config import GitlabConfig, GitlabConfigError, file_lister, file_reader
     from ci_trigger.http import CiApiError
-    from ci_trigger.owners import JOBOWNERS_PATH, JobOwners
     from ci_trigger.plan import ExitCode, Selector, Trigger, select_request
     from ci_trigger.pr import PullRequestError, resolve_pull_request
     from ci_trigger.selection import SelectionError, team_selector
+    from utils.jobowners import JOBOWNERS_PATH, JobOwners
 
     context: dict = {}
 

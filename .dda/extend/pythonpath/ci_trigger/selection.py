@@ -5,18 +5,25 @@
 
 from __future__ import annotations
 
+from utils.jobowners import JobOwners, normalize_team
+
 from ci_trigger.gitlab_config import GitlabConfig
-from ci_trigger.owners import JobOwners, normalize_team
 from ci_trigger.plan import Selector
 
-# Stages of the test jobs. Their setup (`e2e_init`, `kernel_matrix_testing_prepare`) and cleanup jobs are
-# started as dependencies when needed, so selecting by team does not list them.
+# Stages holding test jobs, of any kind. Setup (`e2e_init`, `kernel_matrix_testing_prepare`, deploy stages) and
+# cleanup jobs are not tests: they are started as dependencies when a selected test needs them.
 TEST_STAGES = frozenset(
     {
+        "benchmarks",
         "e2e",
         "e2e_install_packages",
+        "e2e_k8s",
+        "functional_test",
+        "install_script_testing",
+        "integration_test",
         "kernel_matrix_testing_security_agent",
         "kernel_matrix_testing_system_probe",
+        "source_test",
     }
 )
 

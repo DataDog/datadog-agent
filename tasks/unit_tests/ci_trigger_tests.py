@@ -26,10 +26,10 @@ from ci_trigger.gitlab_config import (  # noqa: E402
     file_reader,
 )
 from ci_trigger.http import CiApiError, CiAuthError, ddtool_token, urllib_transport  # noqa: E402
-from ci_trigger.owners import JobOwners, normalize_team  # noqa: E402
 from ci_trigger.plan import ExitCode, Selector, Snapshot, Trigger  # noqa: E402
 from ci_trigger.pr import PullRequestError, parse_pr_reference, resolve_pull_request  # noqa: E402
 from ci_trigger.selection import SelectionError, team_selector  # noqa: E402
+from utils.jobowners import JobOwners, normalize_team  # noqa: E402
 
 
 class FakeTransport:
@@ -738,6 +738,7 @@ class TestProvisioning(unittest.TestCase):
 TEAM_PIPELINE = {
     ".gitlab-ci.yml": (
         "build:\n  stage: build\n  script: [true]\n"
+        "tests_deb-x64:\n  stage: source_test\n  needs: [build]\n"
         "new-e2e-process:\n  stage: e2e\n  needs: [build]\n"
         "new-e2e-process-ecs:\n  stage: e2e\n  needs: [build]\n"
         "new-e2e-ssi-gke-init:\n  stage: e2e_init\n  needs: [build]\n"
@@ -771,8 +772,8 @@ class TestTeams(unittest.TestCase):
         self.assertEqual(
             team_selector("@DataDog/container-experiences", self.owners, self.config).jobs, {"new-e2e-process"}
         )
-        # agent-devx owns build and the init job, which are not tests
-        self.assertEqual(team_selector("agent-devx", self.owners, self.config).jobs, frozenset())
+        # agent-devx owns build and the init job too, which are not tests; unit tests are
+        self.assertEqual(team_selector("agent-devx", self.owners, self.config).jobs, {"tests_deb-x64"})
 
     def test_unknown_team(self):
         with self.assertRaisesRegex(SelectionError, "no job of .gitlab/JOBOWNERS"):
