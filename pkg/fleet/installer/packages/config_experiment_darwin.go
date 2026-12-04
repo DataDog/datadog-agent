@@ -45,7 +45,7 @@ var configExperimentRestoreBackoff = 2 * time.Second
 
 // configExperimentDeadlinePath is where the experiment's deadline is persisted. A package-level
 // var, not a constant, so tests can point it at a temporary file instead of the real, root-owned
-// directory — the same indirection launchdJobDir uses for job definitions.
+// directory — the same indirection unitPath uses for job definitions.
 //
 // The unit supervisor and the experiment hooks act on this file, so it lives in a directory only
 // root may write to (paths.ConfigExperimentStatePath), never in the Agent's run directory.
@@ -106,7 +106,8 @@ func discardExperimentConfig(ctx context.Context) error {
 // daemon is never in the set: only the supervisor, outside both daemon jobs, swaps it (see
 // darwinunits.Launchd.Installer).
 type configExperiment struct {
-	jobs launchd.JobSet
+	jobs   []units.Unit
+	client *launchd.Client
 }
 
 // errRollbackFailed marks a start whose rollback could not restore every stable job either.
@@ -116,12 +117,12 @@ var errRollbackFailed = errors.New("could not be rolled back")
 // written and started. If that fails partway, after some of the stable jobs were already stopped,
 // the stable jobs are put back rather than left down with nothing in their place.
 func (e configExperiment) Start(ctx context.Context) error {
-	err := e.jobs.Stop(ctx, false)
+	err := stopJobs(ctx, e.client, e.jobs, false)
 	if err == nil {
-		err = writeJobs(e.jobs.Jobs, true)
+		err = writeJobs(e.jobs, true)
 	}
 	if err == nil {
-		err = e.jobs.Start(ctx, true)
+		err = startJobs(ctx, e.client, e.jobs, true)
 	}
 	if err == nil {
 		return nil
@@ -141,7 +142,7 @@ func (e configExperiment) restoreStable(ctx context.Context) error {
 	// Unloading the whole experiment set first keeps the reverse teardown order. It is best
 	// effort: restoreStableJobs unloads each experiment job again before starting its stable twin,
 	// so a job that failed to unload here is retried there rather than ending the restore.
-	if err := e.jobs.Stop(ctx, true); err != nil {
+	if err := stopJobs(ctx, e.client, e.jobs, true); err != nil {
 		log.Warnf("could not unload every experiment job, retrying label by label: %v", err)
 	}
 	if err := e.restoreStableJobs(ctx); err != nil {
@@ -149,7 +150,7 @@ func (e configExperiment) restoreStable(ctx context.Context) error {
 	}
 	// A leftover experiment definition is not loaded at boot, so failing to remove one does not
 	// undo the hand-back: it is logged, and the supervisor removes it again before it exits.
-	if err := removeJobs(e.jobs.Jobs, true); err != nil {
+	if err := removeJobs(e.jobs, true); err != nil {
 		log.Warnf("could not remove the experiment job definitions: %v", err)
 	}
 	return nil
@@ -174,8 +175,7 @@ func ensureProcmgr(ctx context.Context, restart bool) {
 	}
 	if !loaded {
 		log.Warnf("%s is not loaded after the configuration experiment, loading it", label)
-		set := launchd.JobSet{Jobs: []units.Unit{darwinunits.Launchd.Procmgr}, Dir: launchdJobDir, Client: client}
-		if err := set.Start(ctx, false); err != nil {
+		if err := startJob(ctx, client, darwinunits.Launchd.Procmgr, false); err != nil {
 			log.Warnf("could not load %s: %v", label, err)
 		}
 		return
@@ -260,7 +260,7 @@ func releaseInstallerLock(lock *os.File) {
 // stable job that already came back. A promote needs no restart either: the experiment start
 // unloaded the stable Agent jobs, so they come back on the promoted configuration.
 func (e configExperiment) restoreStableJobs(ctx context.Context) error {
-	pending := e.jobs.Jobs
+	pending := e.jobs
 	var errs []error
 	backoff := configExperimentRestoreBackoff
 	for attempt := 0; attempt < configExperimentRestoreRetries && len(pending) > 0; attempt++ {
@@ -280,7 +280,7 @@ func (e configExperiment) restoreStableJobs(ctx context.Context) error {
 			if onStable, err := e.onStableJob(ctx, job); err == nil && onStable {
 				continue
 			}
-			if err := e.jobs.Swap(ctx, job, false); err != nil {
+			if err := swapJob(ctx, e.client, job, false); err != nil {
 				failed = append(failed, job)
 				errs = append(errs, err)
 			}
@@ -297,11 +297,11 @@ func (e configExperiment) restoreStableJobs(ctx context.Context) error {
 // experiment one not. With neither loaded -- a swap that failed halfway -- the job is not on its
 // stable variant, and a hand-back still has to start it.
 func (e configExperiment) onStableJob(ctx context.Context, job units.Unit) (bool, error) {
-	experiment, err := e.jobs.Client.Loaded(ctx, job.ServiceName(true))
+	experiment, err := e.client.Loaded(ctx, job.ServiceName(true))
 	if err != nil || experiment {
 		return false, err
 	}
-	return e.jobs.Client.Loaded(ctx, job.ServiceName(false))
+	return e.client.Loaded(ctx, job.ServiceName(false))
 }
 
 func jobLabels(jobs []units.Unit) []string {

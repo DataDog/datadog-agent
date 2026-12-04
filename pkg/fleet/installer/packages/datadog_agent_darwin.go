@@ -85,11 +85,8 @@ var agentUserExists = func() bool {
 	return err == nil
 }
 
-// launchdClient and launchdJobDir are indirected so the hook tests can run without launchd.
-var (
-	launchdClient = func() *launchd.Client { return launchd.NewClient(launchd.System) }
-	launchdJobDir = launchd.System.Dir()
-)
+// launchdClient is indirected so the hook tests can run without launchd.
+var launchdClient = func() *launchd.Client { return launchd.NewClient(launchd.System) }
 
 // Indirected so the hook tests never touch the real install root.
 var (
@@ -117,42 +114,6 @@ func removeAgentProcmgrProcesses(_ string) error {
 	var errs []error
 	for _, u := range agentProcmgrProcesses {
 		errs = append(errs, removeUnit(u, units.PackageTypeDMG, false))
-	}
-	return errors.Join(errs...)
-}
-
-// agentJobSet is the set the hooks swap, in the system domain. It excludes the installer daemon.
-func agentJobSet() launchd.JobSet {
-	return launchd.JobSet{Jobs: agentJobs, Dir: launchdJobDir, Client: launchdClient()}
-}
-
-// installerJobSet is the installer daemon alone, in the system domain.
-func installerJobSet() launchd.JobSet {
-	return launchd.JobSet{Jobs: []units.Unit{darwinunits.Launchd.Installer}, Dir: launchdJobDir, Client: installerLaunchdClient()}
-}
-
-// configExperimentJobSet is every job a configuration experiment swaps, in the system domain. Only
-// a process outside the installer daemon's job may swap it: see darwinunits.Launchd.Installer.
-func configExperimentJobSet() launchd.JobSet {
-	return launchd.JobSet{Jobs: configExperimentJobs, Dir: launchdJobDir, Client: installerLaunchdClient()}
-}
-
-// writeJobs writes the definitions of jobs in the given variant. It does not load them.
-func writeJobs(jobs []units.Unit, exp bool) error {
-	for _, job := range jobs {
-		if err := writeUnit(job, units.PackageTypeDMG, exp); err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
-// removeJobs removes the definitions of jobs in the given variant. A definition that cannot be
-// removed does not stop the others from being removed.
-func removeJobs(jobs []units.Unit, exp bool) error {
-	var errs []error
-	for _, job := range jobs {
-		errs = append(errs, removeUnit(job, units.PackageTypeDMG, exp))
 	}
 	return errors.Join(errs...)
 }
@@ -193,7 +154,10 @@ func installStableJobs(ctx HookContext) (err error) {
 // loadStableJob writes one stable job definition from the embedded copy and loads it.
 func loadStableJob(ctx context.Context, client *launchd.Client, unit units.Unit) error {
 	label := unit.ServiceName(false)
-	job := launchd.Job{Label: label, Dir: launchdJobDir}
+	path, err := unitPath(unit, units.PackageTypeDMG, false)
+	if err != nil {
+		return err
+	}
 	// Unload before rewriting so the new definition is the one launchd runs: launchd caches the
 	// definition it loaded, and bootstrapping over a loaded job is a no-op. If the job can't be
 	// unloaded, leave its file untouched and fail: the file then still matches what launchd runs,
@@ -210,7 +174,7 @@ func loadStableJob(ctx context.Context, client *launchd.Client, unit units.Unit)
 	}
 	// Every job sets RunAtLoad, so bootstrapping it starts it. It is not kickstarted on top: a job
 	// launchd cannot spawn, for instance one whose account is missing, would block that call.
-	if err := client.Bootstrap(ctx, job); err != nil {
+	if err := client.Bootstrap(ctx, label, path); err != nil {
 		return fmt.Errorf("failed to load %s: %w", label, err)
 	}
 	return nil
@@ -297,7 +261,7 @@ func collapseConfigExperiment(ctx HookContext) {
 // allowed to fail: an experiment job left behind is not loaded at boot.
 func unloadExperimentJobs(ctx HookContext) {
 	unloadUnitSupervisor(ctx)
-	if err := configExperimentJobSet().Stop(ctx, true); err != nil {
+	if err := stopJobs(ctx, installerLaunchdClient(), configExperimentJobs, true); err != nil {
 		log.Warnf("could not unload the experiment jobs: %v", err)
 	}
 	if err := removeJobs(configExperimentJobs, true); err != nil {
@@ -471,7 +435,7 @@ func preRemoveDatadogAgent(ctx HookContext) error {
 	// configuration that is about to be removed. Its definitions are not loaded at boot, so a job
 	// that can't be unloaded only leaves an unused file behind.
 	unloadUnitSupervisor(ctx)
-	if err := configExperimentJobSet().Stop(ctx, true); err != nil {
+	if err := stopJobs(ctx, installerLaunchdClient(), configExperimentJobs, true); err != nil {
 		log.Warnf("failed to unload the experiment jobs: %v", err)
 		errs = append(errs, err)
 	}

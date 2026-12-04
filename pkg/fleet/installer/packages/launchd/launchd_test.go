@@ -13,6 +13,7 @@ import (
 	"strconv"
 	"testing"
 	"testing/synctest"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -238,8 +239,7 @@ func TestOperationsAreIdempotentWhenJobIsAbsent(t *testing.T) {
 			"Load failed: 5: Input/output error: service already loaded\n",
 		} {
 			rec := &recorder{outputs: [][]byte{[]byte(out)}, errs: []error{exitError(5)}}
-			job := Job{Label: "com.datadoghq.agent"}
-			assert.NoError(t, newClient(rec).Bootstrap(context.Background(), job))
+			assert.NoError(t, newClient(rec).Bootstrap(context.Background(), "com.datadoghq.agent", "/Library/LaunchDaemons/com.datadoghq.agent.plist"))
 		}
 	})
 
@@ -252,8 +252,7 @@ func TestBootstrapFailureIsAnErrorWhenTheJobIsNotLoaded(t *testing.T) {
 		outputs: [][]byte{[]byte("Bootstrap failed: 5: Input/output error\n"), []byte(notLoadedOutput)},
 		errs:    []error{exitError(5), exitError(exitServiceNotFound)},
 	}
-	job := Job{Label: "com.datadoghq.agent"}
-	assert.Error(t, newClient(rec).Bootstrap(context.Background(), job))
+	assert.Error(t, newClient(rec).Bootstrap(context.Background(), "com.datadoghq.agent", "/Library/LaunchDaemons/com.datadoghq.agent.plist"))
 }
 
 // TestNotLoadedIsReadFromTheExitStatus pins that the client never depends on launchctl's wording,
@@ -368,7 +367,6 @@ func TestBootoutReportsCancellation(t *testing.T) {
 
 func TestCommandConstruction(t *testing.T) {
 	ctx := context.Background()
-	job := Job{Label: "com.datadoghq.agent"}
 
 	tests := []struct {
 		name string
@@ -377,7 +375,9 @@ func TestCommandConstruction(t *testing.T) {
 	}{
 		{
 			name: "bootstrap names the domain and the definition path",
-			do:   func(c *Client) error { return c.Bootstrap(ctx, job) },
+			do: func(c *Client) error {
+				return c.Bootstrap(ctx, "com.datadoghq.agent", "/Library/LaunchDaemons/com.datadoghq.agent.plist")
+			},
 			want: []string{"bootstrap", "system", "/Library/LaunchDaemons/com.datadoghq.agent.plist"},
 		},
 		{
@@ -407,9 +407,28 @@ func TestCommandConstruction(t *testing.T) {
 	}
 }
 
-func TestJobPathDefaultsToTheDomainDirectory(t *testing.T) {
-	assert.Equal(t, "/Library/LaunchDaemons/com.datadoghq.installer.plist",
-		Job{Label: "com.datadoghq.installer"}.Path())
-	assert.Equal(t, "/tmp/x/com.datadoghq.installer.plist",
-		Job{Label: "com.datadoghq.installer", Dir: "/tmp/x"}.Path())
+// TestLoadEnablesDisabledJobsBeforeBootstrap pins the order Load runs launchctl in: a disabled job
+// cannot be bootstrapped, and the disabled override survives a bootout.
+func TestLoadEnablesDisabledJobsBeforeBootstrap(t *testing.T) {
+	var calls []string
+	client := NewClient(System)
+	client.BootoutSettlePollInterval = time.Millisecond
+	enabled := false
+	client.Runner = func(_ context.Context, _ string, args ...string) ([]byte, error) {
+		calls = append(calls, args[0])
+		switch args[0] {
+		case "print":
+			return []byte(notLoadedOutput), exitError(113)
+		case "enable":
+			enabled = true
+		case "bootstrap":
+			if !enabled {
+				return nil, errors.New("service is disabled")
+			}
+		}
+		return nil, nil
+	}
+
+	require.NoError(t, client.Load(context.Background(), "com.datadoghq.agent", "/Library/LaunchDaemons/com.datadoghq.agent.plist"))
+	assert.Equal(t, []string{"bootout", "print", "enable", "bootstrap"}, calls)
 }

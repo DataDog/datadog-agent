@@ -29,11 +29,11 @@ func TestSystemdLocationFollowsThePackageType(t *testing.T) {
 		PackageTypeDEB: "/lib/systemd/system",
 		PackageTypeRPM: "/usr/lib/systemd/system",
 	} {
-		dest, err := u.path(pkg, true)
+		dest, err := u.Path(pkg, true)
 		require.NoError(t, err)
 		assert.Equal(t, filepath.Join(dir, "datadog-agent-exp.service"), dest)
 	}
-	_, err := u.path(PackageTypeMSI, false)
+	_, err := u.Path(PackageTypeMSI, false)
 	assert.Error(t, err)
 }
 
@@ -57,7 +57,7 @@ func TestProcessesLiveInThePackageRoot(t *testing.T) {
 		{PackageTypeDEB, false, "/opt/datadog-agent/processes.d/datadog-agent-ddot.yaml"},
 		{PackageTypeRPM, true, "/opt/datadog-agent/processes.d/datadog-agent-ddot.yaml"},
 	} {
-		dest, err := u.path(tc.pkg, tc.exp)
+		dest, err := u.Path(tc.pkg, tc.exp)
 		require.NoError(t, err)
 		assert.Equal(t, tc.dest, dest)
 	}
@@ -65,7 +65,7 @@ func TestProcessesLiveInThePackageRoot(t *testing.T) {
 
 func TestLaunchDaemonsLiveInTheSystemDomain(t *testing.T) {
 	u := New(nil, Launchd, "com.datadoghq.agent", "")
-	dest, err := u.path(PackageTypeDMG, true)
+	dest, err := u.Path(PackageTypeDMG, true)
 	require.NoError(t, err)
 	assert.Equal(t, filepath.Join("/Library/LaunchDaemons", "com.datadoghq.agent-exp.plist"), dest)
 }

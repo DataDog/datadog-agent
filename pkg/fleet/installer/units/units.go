@@ -106,7 +106,7 @@ func (u Unit) Write(pkg PackageType, exp bool) error {
 	if err != nil {
 		return err
 	}
-	dest, err := u.path(pkg, exp)
+	dest, err := u.Path(pkg, exp)
 	if err != nil {
 		return err
 	}
@@ -116,7 +116,7 @@ func (u Unit) Write(pkg PackageType, exp bool) error {
 // Remove removes the unit file installed for pkg. A missing file is not an error, and a symlinked
 // directory is never followed.
 func (u Unit) Remove(pkg PackageType, exp bool) error {
-	dest, err := u.path(pkg, exp)
+	dest, err := u.Path(pkg, exp)
 	if err != nil {
 		return err
 	}
@@ -167,7 +167,8 @@ func ambientCapabilitiesSupported() bool {
 	return strings.Contains(string(status), "CapAmb:")
 }
 
-func (u Unit) path(pkg PackageType, exp bool) (string, error) {
+// Path returns where the unit file is installed for pkg.
+func (u Unit) Path(pkg PackageType, exp bool) (string, error) {
 	switch u.manager {
 	case Systemd:
 		switch pkg {

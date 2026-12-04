@@ -15,7 +15,6 @@ import (
 	"os"
 	"time"
 
-	"github.com/DataDog/datadog-agent/pkg/fleet/installer/packages/launchd"
 	"github.com/DataDog/datadog-agent/pkg/fleet/installer/units"
 	"github.com/DataDog/datadog-agent/pkg/fleet/installer/units/darwinunits"
 	"github.com/DataDog/datadog-agent/pkg/util/log"
@@ -82,8 +81,11 @@ var ensureUnitSupervisor = func(ctx context.Context) error {
 	// The supervisor has no experiment variant and does not start at load: launchd starts it while
 	// its KeepAlive paths exist.
 	label := darwinunits.Launchd.Supervisor.ServiceName(false)
-	job := launchd.Job{Label: label, Dir: launchdJobDir}
-	if _, err := os.Lstat(job.Path()); errors.Is(err, fs.ErrNotExist) {
+	path, err := unitPath(darwinunits.Launchd.Supervisor, units.PackageTypeDMG, false)
+	if err != nil {
+		return err
+	}
+	if _, err := os.Lstat(path); errors.Is(err, fs.ErrNotExist) {
 		if err := writeUnit(darwinunits.Launchd.Supervisor, units.PackageTypeDMG, false); err != nil {
 			return fmt.Errorf("could not write the unit supervisor's job definition: %w", err)
 		}
@@ -94,11 +96,11 @@ var ensureUnitSupervisor = func(ctx context.Context) error {
 	}
 	if !loaded {
 		// A disabled override survives a bootout and a rewritten definition, and launchd does not
-		// bootstrap a disabled job: clear it, as JobSet.start does for every other job.
+		// bootstrap a disabled job: clear it, as Client.Load does for every other job.
 		if err := client.Enable(ctx, label); err != nil {
 			return fmt.Errorf("could not enable the unit supervisor: %w", err)
 		}
-		if err := client.Bootstrap(ctx, job); err != nil {
+		if err := client.Bootstrap(ctx, label, path); err != nil {
 			return fmt.Errorf("could not load the unit supervisor: %w", err)
 		}
 	}
@@ -312,7 +314,7 @@ func convergeToStable(ctx context.Context, reason string) (bool, error) {
 	if reason != "" {
 		log.Warnf("unit supervisor: %s; starting the stable jobs", reason)
 	}
-	if err := (configExperiment{jobs: agentJobSet()}).restoreStable(ctx); err != nil {
+	if err := (configExperiment{jobs: agentJobs, client: launchdClient()}).restoreStable(ctx); err != nil {
 		return false, fmt.Errorf("could not bring the stable Agent jobs back: %w", err)
 	}
 	ensureProcmgr(ctx, false)
@@ -352,7 +354,7 @@ func convergeToStable(ctx context.Context, reason string) (bool, error) {
 	}
 	// Whatever happened to the experiment daemon, the host keeps a daemon.
 	if loaded, err := launchdClient().Loaded(ctx, darwinunits.Launchd.Installer.ServiceName(false)); err == nil && !loaded {
-		if err := installerJobSet().Start(ctx, false); err != nil {
+		if err := startJob(ctx, installerLaunchdClient(), darwinunits.Launchd.Installer, false); err != nil {
 			return false, fmt.Errorf("could not start the stable installer daemon: %w", err)
 		}
 	}
@@ -374,7 +376,7 @@ func convergeToStable(ctx context.Context, reason string) (bool, error) {
 	if err := removeJobs(agentJobs, true); err != nil {
 		return false, fmt.Errorf("could not remove the experiment job definitions: %w", err)
 	}
-	if err := removeJobs(installerJobSet().Jobs, true); err != nil {
+	if err := removeUnit(darwinunits.Launchd.Installer, units.PackageTypeDMG, true); err != nil {
 		return false, fmt.Errorf("could not remove the experiment installer daemon's job definition: %w", err)
 	}
 	log.Infof("unit supervisor: the host runs its stable jobs")
@@ -400,12 +402,12 @@ func installerCommandRunning() bool {
 // daemon. The definitions are on disk: the stable one stays there throughout, and the experiment
 // one is written with the other experiment jobs when the experiment starts.
 func swapInstallerDaemon(ctx context.Context, exp bool) error {
-	jobs := installerJobSet()
-	if err := jobs.Client.Bootout(ctx, darwinunits.Launchd.Installer.ServiceName(!exp)); err != nil {
+	client := installerLaunchdClient()
+	if err := client.Bootout(ctx, darwinunits.Launchd.Installer.ServiceName(!exp)); err != nil {
 		return fmt.Errorf("could not stop the installer daemon: %w", err)
 	}
-	if err := jobs.Start(ctx, exp); err != nil {
-		if restoreErr := jobs.Start(ctx, !exp); restoreErr != nil {
+	if err := startJob(ctx, client, darwinunits.Launchd.Installer, exp); err != nil {
+		if restoreErr := startJob(ctx, client, darwinunits.Launchd.Installer, !exp); restoreErr != nil {
 			return fmt.Errorf("could not start the installer daemon (%w), nor restore the previous one: %w", err, restoreErr)
 		}
 		return fmt.Errorf("could not start the installer daemon: %w", err)

@@ -259,7 +259,9 @@ func TestSupervisorKeepAliveMatchesTheExperimentFiles(t *testing.T) {
 	require.NoError(t, err)
 	definition := string(content)
 	assert.Contains(t, definition, "<key>"+configExperimentDeadlinePath+"</key>")
-	assert.Contains(t, definition, "<key>"+launchd.Job{Label: installerJob + "-exp", Dir: launchdJobDir}.Path()+"</key>")
+	installerExp, err := darwinunits.Launchd.Installer.Path(units.PackageTypeDMG, true)
+	require.NoError(t, err)
+	assert.Contains(t, definition, "<key>"+installerExp+"</key>")
 }
 
 // TestStartHandsTheAgentJobsOverAndTheSupervisorTheDaemon pins Conflicts: the start hook swaps the

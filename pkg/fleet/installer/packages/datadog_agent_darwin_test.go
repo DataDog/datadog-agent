@@ -136,8 +136,11 @@ func stubJobDir(t *testing.T) string {
 	t.Helper()
 
 	dir := t.TempDir()
-	original, originalWrite, originalRemove := launchdJobDir, writeUnit, removeUnit
+	original, originalWrite, originalRemove := unitPath, writeUnit, removeUnit
 	launchdJobDir = dir
+	unitPath = func(u units.Unit, _ units.PackageType, exp bool) (string, error) {
+		return filepath.Join(dir, u.ServiceName(exp)+".plist"), nil
+	}
 	writeUnit = func(u units.Unit, pkg units.PackageType, exp bool) error {
 		content, err := u.Content(pkg, exp)
 		if err != nil {
@@ -151,7 +154,7 @@ func stubJobDir(t *testing.T) string {
 		}
 		return nil
 	}
-	t.Cleanup(func() { launchdJobDir, writeUnit, removeUnit = original, originalWrite, originalRemove })
+	t.Cleanup(func() { unitPath, writeUnit, removeUnit = original, originalWrite, originalRemove })
 	return dir
 }
 
@@ -261,6 +264,9 @@ func TestLoadStableJobEnablesDisabledJobBeforeBootstrap(t *testing.T) {
 	require.NoError(t, loadStableJob(context.Background(), client, darwinunits.Launchd.Agent))
 	assert.True(t, loaded)
 }
+
+// launchdJobDir is the directory stubJobDir puts the job definitions in.
+var launchdJobDir string
 
 // The labels of the jobs the tests check launchctl calls for.
 var (

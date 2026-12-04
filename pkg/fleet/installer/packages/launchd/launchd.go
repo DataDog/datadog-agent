@@ -17,7 +17,6 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"path/filepath"
 	"regexp"
 	"strconv"
 	"strings"
@@ -31,28 +30,6 @@ type Domain string
 
 // System is the system domain: jobs run at boot, with no login session.
 const System Domain = "system"
-
-// Dir returns the directory job definitions for the domain live in.
-func (Domain) Dir() string {
-	return "/Library/LaunchDaemons"
-}
-
-// Job is a launchd job definition on disk, at <Dir>/<Label>.plist.
-type Job struct {
-	// Label is the job's launchd label, e.g. com.datadoghq.agent.
-	Label string
-	// Dir is the directory the definition lives in. Empty means the system domain's directory.
-	Dir string
-}
-
-// Path returns the path the job definition is written to.
-func (j Job) Path() string {
-	dir := j.Dir
-	if dir == "" {
-		dir = System.Dir()
-	}
-	return filepath.Join(dir, j.Label+".plist")
-}
 
 // JobStatus is what launchctl print reports about a job.
 type JobStatus struct {
@@ -121,18 +98,35 @@ func (c *Client) bootoutSettlePollInterval() time.Duration {
 }
 
 // Bootstrap loads a job definition into the domain. It succeeds when the job is already loaded.
-func (c *Client) Bootstrap(ctx context.Context, job Job) error {
-	out, err := c.launchctl(ctx, "bootstrap", c.domainTarget(), job.Path())
+func (c *Client) Bootstrap(ctx context.Context, label, path string) error {
+	out, err := c.launchctl(ctx, "bootstrap", c.domainTarget(), path)
 	if err == nil {
 		return nil
 	}
 	// launchctl's error output is free text that varies between macOS versions, so whether the
 	// job ended up loaded is asked of the domain instead: a job it reports as loaded is a
 	// successful, idempotent bootstrap.
-	if loaded, loadedErr := c.Loaded(ctx, job.Label); loadedErr == nil && loaded {
+	if loaded, loadedErr := c.Loaded(ctx, label); loadedErr == nil && loaded {
 		return nil
 	}
-	return fmt.Errorf("could not bootstrap %s: %w (%s)", job.Label, err, strings.TrimSpace(string(out)))
+	return fmt.Errorf("could not bootstrap %s: %w (%s)", label, err, strings.TrimSpace(string(out)))
+}
+
+// Load loads the job label from its definition at path, so the definition on disk is the one
+// launchd runs.
+//
+// The job is booted out first: launchd caches the definition it loaded, and bootstrapping over a
+// loaded job is a no-op. Enable is a separate step from Bootstrap because launchd's disabled
+// override survives both a bootout and a rewritten definition, and a disabled job cannot be
+// bootstrapped.
+func (c *Client) Load(ctx context.Context, label, path string) error {
+	if err := c.Bootout(ctx, label); err != nil {
+		return err
+	}
+	if err := c.Enable(ctx, label); err != nil {
+		return err
+	}
+	return c.Bootstrap(ctx, label, path)
 }
 
 // Bootout unloads a job from the domain. It succeeds when the job is not loaded.
