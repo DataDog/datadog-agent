@@ -125,7 +125,7 @@ func TestKueueResourceFlavorParser(t *testing.T) {
 		},
 	}
 
-	parser := NewKueueResourceFlavorParser()
+	parser := NewKueueResourceFlavorParser(false)
 	assert.Equal(t, expected, parser.Parse(obj))
 }
 
@@ -180,7 +180,12 @@ func TestKueueResourceFlavorParserTopologyAwareScheduling(t *testing.T) {
 		},
 	}
 
-	assert.Equal(t, expected, NewKueueResourceFlavorParser().Parse(obj))
+	assert.Equal(t, expected, NewKueueResourceFlavorParser(true).Parse(obj))
+
+	// Without gpu_topology, the ResourceFlavor entities are unchanged
+	expected.TopologyName = ""
+	expected.Tolerations = nil
+	assert.Equal(t, expected, NewKueueResourceFlavorParser(false).Parse(obj))
 }
 
 func TestKueueTopologyParser(t *testing.T) {

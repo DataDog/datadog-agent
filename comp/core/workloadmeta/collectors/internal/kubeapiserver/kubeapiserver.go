@@ -345,7 +345,7 @@ func (c *collector) Start(ctx context.Context, wlmetaStore workloadmeta.Componen
 				log.Errorf("failed to discover Kueue ResourceFlavor resources: %v", err)
 			} else {
 				for _, gvr := range gvrs {
-					reflector, store, err := newKueueResourceFlavorStore(wlmetaStore, apiserverClient.DynamicInformerCl, gvr)
+					reflector, store, err := newKueueResourceFlavorStore(wlmetaStore, apiserverClient.DynamicInformerCl, gvr, false)
 					if err != nil {
 						log.Errorf("failed to create Kueue ResourceFlavor store for %s: %v", gvr.Resource, err)
 						continue

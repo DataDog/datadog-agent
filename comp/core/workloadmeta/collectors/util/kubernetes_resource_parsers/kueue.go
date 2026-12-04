@@ -22,7 +22,9 @@ type kueueQueueParser struct {
 	queueType workloadmeta.KueueQueueType
 }
 
-type kueueResourceFlavorParser struct{}
+type kueueResourceFlavorParser struct {
+	gpuTopology bool
+}
 
 type kueueTopologyParser struct{}
 
@@ -39,9 +41,12 @@ func NewKueueQueueParser(queueType workloadmeta.KueueQueueType) (ObjectParser, e
 	return kueueQueueParser{queueType: queueType}, nil
 }
 
-// NewKueueResourceFlavorParser returns a parser for Kueue ResourceFlavor resources.
-func NewKueueResourceFlavorParser() ObjectParser {
-	return kueueResourceFlavorParser{}
+// NewKueueResourceFlavorParser returns a parser for Kueue ResourceFlavor
+// resources. gpuTopology also collects what the gpu_topology check needs: the
+// topology name and the tolerations. Off, the ResourceFlavor entities are
+// unchanged, and changes to these fields don't update them.
+func NewKueueResourceFlavorParser(gpuTopology bool) ObjectParser {
+	return kueueResourceFlavorParser{gpuTopology: gpuTopology}
 }
 
 // NewKueueTopologyParser returns a parser for Kueue Topology resources.
@@ -105,18 +110,22 @@ func (p kueueResourceFlavorParser) Parse(obj interface{}) workloadmeta.Entity {
 	}
 
 	nodeAffinityLabels, _, _ := unstructured.NestedStringMap(u.Object, "spec", "nodeLabels")
-	topologyName, _, _ := unstructured.NestedString(u.Object, "spec", "topologyName")
 
-	return &workloadmeta.KubernetesKueueResourceFlavor{
+	flavor := &workloadmeta.KubernetesKueueResourceFlavor{
 		EntityID: workloadmeta.EntityID{
 			Kind: workloadmeta.KindKubernetesKueueResourceFlavor,
 			ID:   workloadmeta.GenerateKueueResourceFlavorEntityID(meta.Name),
 		},
 		EntityMeta:         meta,
 		NodeAffinityLabels: nodeAffinityLabels,
-		TopologyName:       topologyName,
-		Tolerations:        kueueResourceFlavorTolerations(u),
 	}
+
+	if p.gpuTopology {
+		flavor.TopologyName, _, _ = unstructured.NestedString(u.Object, "spec", "topologyName")
+		flavor.Tolerations = kueueResourceFlavorTolerations(u)
+	}
+
+	return flavor
 }
 
 // kueueResourceFlavorTolerations returns spec.tolerations, which have the

@@ -87,7 +87,7 @@ func newKueueQueueStore(wlmetaStore workloadmeta.Component, client dynamic.Inter
 	return reflector, store, nil
 }
 
-func newKueueResourceFlavorStore(wlmetaStore workloadmeta.Component, client dynamic.Interface, gvr schema.GroupVersionResource) (*cache.Reflector, *reflectorStore, error) {
+func newKueueResourceFlavorStore(wlmetaStore workloadmeta.Component, client dynamic.Interface, gvr schema.GroupVersionResource, gpuTopology bool) (*cache.Reflector, *reflectorStore, error) {
 	listerWatcher := &cache.ListWatch{
 		ListWithContextFunc: func(ctx context.Context, options metav1.ListOptions) (runtime.Object, error) {
 			obj, err := client.Resource(gvr).Namespace(metav1.NamespaceAll).List(ctx, options)
@@ -108,7 +108,7 @@ func newKueueResourceFlavorStore(wlmetaStore workloadmeta.Component, client dyna
 	store := &reflectorStore{
 		wlmetaStore: wlmetaStore,
 		seen:        make(map[string]workloadmeta.EntityID),
-		parser:      kubernetesresourceparsers.NewKueueResourceFlavorParser(),
+		parser:      kubernetesresourceparsers.NewKueueResourceFlavorParser(gpuTopology),
 		filter:      nil,
 	}
 	reflector := cache.NewNamedReflector(

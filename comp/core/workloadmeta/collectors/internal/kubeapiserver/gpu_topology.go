@@ -124,7 +124,7 @@ func startGPUTopologyKueueStores(ctx context.Context, wlmetaStore workloadmeta.C
 	for _, gvr := range gpuTopologyGVRsToCollect(ctx, discoveryClient, probeClient, []schema.GroupResource{kueueResourceFlavorGroupResource, kueueTopologyGroupResource}) {
 		switch gvr.GroupResource() {
 		case kueueResourceFlavorGroupResource:
-			reflector, store, err := newKueueResourceFlavorStore(wlmetaStore, client, gvr)
+			reflector, store, err := newKueueResourceFlavorStore(wlmetaStore, client, gvr, true)
 			if err != nil {
 				log.Errorf("failed to create Kueue ResourceFlavor store for %s: %v", gvr.Resource, err)
 				continue
