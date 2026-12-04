@@ -118,16 +118,6 @@ http_archive(
 )
 
 http_archive(
-    name = "patchelf",
-    build_file = "//deps:patchelf.BUILD.bazel",
-    sha256 = "64de10e4c6b8b8379db7e87f58030f336ea747c0515f381132e810dbf84a86e7",
-    strip_prefix = "patchelf-0.18.0",
-    urls = [
-        "https://github.com/NixOS/patchelf/releases/download/0.18.0/patchelf-0.18.0.tar.gz",
-    ],
-)
-
-http_archive(
     name = "nghttp2",
     files = {
         "BUILD.bazel": "//deps:nghttp2/nghttp2.BUILD.bazel",
@@ -149,20 +139,6 @@ http_archive(
     # Fedora's lookaside serves this exact tarball (sha256 above) on a DigiCert chain.
     urls = [
         "https://src.fedoraproject.org/repo/pkgs/rpms/popt/popt-1.19.tar.gz/sha512/5d1b6a15337e4cd5991817c1957f97fc4ed98659870017c08f26f754e34add31d639d55ee77ca31f29bb631c0b53368c1893bd96cf76422d257f7997a11f6466/popt-1.19.tar.gz",
-    ],
-)
-
-http_archive(
-    name = "gcrypt",
-    files = {
-        "config-linux-x86_64.h": "//deps:gcrypt/config-linux-x86_64.h",
-        "config-linux-aarch64.h": "//deps:gcrypt/config-linux-aarch64.h",
-        "BUILD.bazel": "//deps:gcrypt/gcrypt.BUILD.bazel",
-    },
-    sha256 = "d77f68f48879510e79a2f65977ccc68981781ea0923e5bdffac2a193ea3d660e",
-    strip_prefix = "libgcrypt-1.12.4",
-    urls = [
-        "https://gnupg.org/ftp/gcrypt/libgcrypt/libgcrypt-1.12.4.tar.bz2",
     ],
 )
 
