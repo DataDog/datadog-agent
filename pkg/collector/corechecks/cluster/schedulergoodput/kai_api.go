@@ -38,9 +38,10 @@ import (
 //
 // Once synced, a broken watch keeps serving the last pods it saw while the
 // informer retries, so the goodput keeps counting their last state meanwhile.
-// That only lasts a grace period (see cacheIsStale), or until a Forbidden or
-// Unauthorized error (see onWatchError): then the informer is stopped, and the
-// goodput starts again from a new list.
+// That only lasts until the watch has received nothing for watchStaleAfter
+// (see watchStalled), or until a Forbidden or Unauthorized error (see
+// onWatchError): then the informer lists the pods again, and the goodput keeps
+// counting only from that fresh list.
 type informerPods struct {
 	schedulerName string
 	newClient     func() (kubernetes.Interface, error)
@@ -54,14 +55,12 @@ type informerPods struct {
 	synced        cache.InformerSynced
 	notSyncedRuns int
 	warned        bool
-	// client and selector are those of the informer, for the probe of
-	// cacheIsStale, which ran last at lastProbe and succeeded last at
-	// lastHealthy.
-	client      kubernetes.Interface
-	selector    string
-	lastProbe   time.Time
-	lastHealthy time.Time
-	now         func() time.Time
+	// progress is the resource version the informer last received, from an
+	// event or a bookmark. watchStalled tracks when it last changed.
+	progress     func() string
+	lastVersion  string
+	lastProgress time.Time
+	now          func() time.Time
 
 	errMu        sync.Mutex
 	lastWatchErr error
@@ -77,12 +76,11 @@ const (
 	// notSyncedWarnRuns is how many runs the informer may take to sync before
 	// a warning, such as when the Cluster Agent may not list or watch pods.
 	notSyncedWarnRuns = 4
-	// The API server is probed at most every watchProbeInterval while the
-	// informer serves its cache. Once the probe has failed for longer than
-	// watchGracePeriod, the cache is not trusted any longer.
-	watchProbeInterval = time.Minute
-	watchGracePeriod   = 2 * time.Minute
-	watchProbeTimeout  = 5 * time.Second
+	// watchStaleAfter is how long the informer may receive nothing before its
+	// cache is not trusted any longer. A working watch receives at least a
+	// bookmark about every minute, which the API server sends even when no
+	// pod changes, so this is a few missed bookmarks.
+	watchStaleAfter = 3 * time.Minute
 )
 
 var errPodSourceClosed = errors.New("the pod source is closed")
@@ -112,10 +110,14 @@ func (p *informerPods) list(ctx context.Context) ([]*corev1.Pod, error) {
 		p.stopLocked()
 		return nil, errPodsNotSynced
 	}
-	if p.lister != nil && p.synced() && p.cacheIsStale(ctx) {
-		log.Warnf("Scheduling goodput: the API server has not answered for the pods of %s for over %s, so KAI PodGroups are not counted until they are listed again", p.schedulerName, watchGracePeriod)
+	if p.lister != nil && p.synced() && p.watchStalled() {
+		// The cache may be stale, even if the API server answers lists. A new
+		// informer lists the pods again below: if that list completes in this
+		// run, counting goes on from it, and otherwise the run gets
+		// errPodsNotSynced and the goodput starts a new baseline.
+		apiErrors.Inc(kaiScheduler, "watch_pods")
+		log.Debugf("Scheduling goodput: the pod watch of %s received nothing for over %s, listing the pods again (last error: %v)", p.schedulerName, watchStaleAfter, p.watchErr())
 		p.stopLocked()
-		return nil, errPodsNotSynced
 	}
 	if p.lister == nil {
 		if err := p.start(); err != nil {
@@ -163,39 +165,26 @@ func (p *informerPods) start() error {
 	p.lister = pods.Lister()
 	p.synced = informer.HasSynced
 	p.stopCh = stopCh
-	p.client, p.selector = client, selector
-	p.lastProbe, p.lastHealthy = p.now(), p.now()
+	p.progress = informer.LastSyncResourceVersion
+	p.lastVersion, p.lastProgress = "", p.now()
 	p.notSyncedRuns, p.warned = 0, false
 	p.lostAccess.Store(false)
 	factory.Start(p.stopCh)
 	return nil
 }
 
-// cacheIsStale tells whether the API server has not answered a probe of the
-// pods for longer than watchGracePeriod. The informer retries a broken watch on
-// its own and keeps its cache meanwhile, but some errors, such as a refused
-// connection, never reach the watch error handler: the probe is what tells a
-// short disconnection, whose time is still counted, from a lasting one. It
-// lists at most one pod, at most every watchProbeInterval. p.mu must be held.
-func (p *informerPods) cacheIsStale(ctx context.Context) bool {
+// watchStalled tells whether the informer has received nothing, not even a
+// bookmark, for longer than watchStaleAfter. The informer retries a broken
+// watch on its own and keeps its cache meanwhile, and a list that succeeds does
+// not mean that the watch works again: only what the watch receives tells that
+// the cache is fresh. p.mu must be held.
+func (p *informerPods) watchStalled() bool {
 	now := p.now()
-	if now.Sub(p.lastProbe) >= watchProbeInterval {
-		p.lastProbe = now
-		probeCtx, cancel := context.WithTimeout(ctx, watchProbeTimeout)
-		_, err := p.client.CoreV1().Pods("").List(probeCtx, metav1.ListOptions{FieldSelector: p.selector, Limit: 1})
-		cancel()
-		switch {
-		case err == nil:
-			p.lastHealthy = now
-		case ctx.Err() != nil:
-			// The check stopped: this says nothing about the API server.
-			return false
-		default:
-			apiErrors.Inc(kaiScheduler, "probe_pods")
-			log.Debugf("Scheduling goodput: cannot list the pods of %s: %v", p.schedulerName, err)
-		}
+	if version := p.progress(); version != p.lastVersion {
+		p.lastVersion, p.lastProgress = version, now
+		return false
 	}
-	return now.Sub(p.lastHealthy) > watchGracePeriod
+	return now.Sub(p.lastProgress) > watchStaleAfter
 }
 
 // onWatchError records an error of the informer. The informer retries on its

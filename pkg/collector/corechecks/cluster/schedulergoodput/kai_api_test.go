@@ -10,6 +10,7 @@ package schedulergoodput
 import (
 	"context"
 	"errors"
+	"strconv"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -19,8 +20,10 @@ import (
 	"github.com/stretchr/testify/require"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
+	"k8s.io/apimachinery/pkg/watch"
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/kubernetes/fake"
 	k8stesting "k8s.io/client-go/testing"
@@ -179,12 +182,20 @@ func TestInformerPodsListAgainAfterLosingAccess(t *testing.T) {
 	assert.Len(t, listWhenSynced(t, p), 1, "an error of the stopped informer is ignored")
 }
 
-func TestInformerPodsStopCountingWhenTheAPIServerStaysUnreachable(t *testing.T) {
+// newStalledInformerPods returns a source whose watch never delivers anything,
+// as when the API server answers lists but the watch cannot be re-established,
+// and whose list fails while unreachable is set. The returned version is the
+// progress of the watch the source reports.
+func newStalledInformerPods(t *testing.T) (*informerPods, *fake.Clientset, *time.Time, *string, *atomic.Bool) {
+	t.Helper()
 	p, client := newFakeInformerPodsWithClient(kaiPod("pg", 0, "1"))
 	t.Cleanup(p.close)
 	now := start
 	p.now = func() time.Time { return now }
-	var unreachable atomic.Bool
+	client.PrependWatchReactor("pods", func(k8stesting.Action) (bool, watch.Interface, error) {
+		return true, watch.NewFake(), nil
+	})
+	unreachable := &atomic.Bool{}
 	client.PrependReactor("list", "pods", func(k8stesting.Action) (bool, runtime.Object, error) {
 		if unreachable.Load() {
 			return true, nil, errors.New("the API server is unreachable")
@@ -192,28 +203,49 @@ func TestInformerPodsStopCountingWhenTheAPIServerStaysUnreachable(t *testing.T) 
 		return false, nil, nil
 	})
 	require.Len(t, listWhenSynced(t, p), 1)
+	version := "1"
+	p.progress = func() string { return version }
+	require.Len(t, listWhenSynced(t, p), 1, "the list at start records the progress of the watch")
+	return p, client, &now, &version, unreachable
+}
 
-	// A short outage keeps the cache: the probe fails, but within the grace period.
+func TestInformerPodsKeepTheCacheWhileTheWatchReceives(t *testing.T) {
+	p, _, now, version, _ := newStalledInformerPods(t)
+	stopCh := p.stopCh
+	for i, seconds := range []float64{60, 120, 180, 240, 300} {
+		*now = at(seconds)
+		*version = strconv.Itoa(i + 2)
+		assert.Len(t, listWhenSynced(t, p), 1)
+	}
+	assert.Equal(t, stopCh, p.stopCh, "a watch that receives bookmarks keeps its informer")
+}
+
+func TestInformerPodsListAgainWhenTheWatchStalls(t *testing.T) {
+	p, client, now, _, _ := newStalledInformerPods(t)
+	stopCh := p.stopCh
+	second := kaiPod("pg", 1, "1")
+	_, err := client.CoreV1().Pods(second.Namespace).Create(t.Context(), &second, metav1.CreateOptions{})
+	require.NoError(t, err)
+
+	*now = at(60)
+	assert.Len(t, listWhenSynced(t, p), 1, "the watch does not deliver the new pod")
+	*now = at(180)
+	assert.Len(t, listWhenSynced(t, p), 1, "within watchStaleAfter of the last progress, the cache is kept")
+
+	*now = at(181)
+	assert.Len(t, listWhenSynced(t, p), 2, "a stalled watch lists the pods again, and counting goes on from that list")
+	assert.NotEqual(t, stopCh, p.stopCh, "the informer was started again")
+}
+
+func TestInformerPodsStopCountingWhenTheWatchStallsAndTheListFails(t *testing.T) {
+	p, _, now, _, unreachable := newStalledInformerPods(t)
+
 	unreachable.Store(true)
-	now = at(61)
-	assert.Len(t, listWhenSynced(t, p), 1, "the first failed probe is within the grace period")
-	unreachable.Store(false)
-	now = at(122)
-	assert.Len(t, listWhenSynced(t, p), 1, "the probe succeeds again")
-
-	// A lasting one stops the informer once the grace period is over.
-	unreachable.Store(true)
-	now = at(183)
-	assert.Len(t, listWhenSynced(t, p), 1)
-	now = at(244)
-	_, err := p.list(t.Context())
-	assert.ErrorIs(t, err, errPodsNotSynced, "the cache is not trusted after the grace period")
-	assert.Nil(t, p.stopCh, "the informer is stopped")
-
+	*now = at(181)
 	ctx, cancel := context.WithTimeout(t.Context(), 100*time.Millisecond)
 	defer cancel()
-	_, err = p.list(ctx)
-	assert.ErrorIs(t, err, errPodsNotSynced, "the pods cannot be listed again yet")
+	_, err := p.list(ctx)
+	assert.ErrorIs(t, err, errPodsNotSynced, "without a fresh list, the run starts a new baseline")
 
 	unreachable.Store(false)
 	assert.Eventually(t, func() bool {
