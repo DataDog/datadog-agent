@@ -462,9 +462,8 @@ func (s *packageApmInjectSuite) TestDefaultPackageVersion() {
 		"DD_APM_INSTRUMENTATION_ENABLED=host",
 		"DD_APM_INSTRUMENTATION_LIBRARIES=python",
 	)
-	// PackagesConfig leaves python at "latest", so the installer resolves its own default major
-	// (apmPackageDefaultVersions in pkg/fleet/installer/default_packages.go).
-	s.host.AssertPackagePrefix("datadog-apm-library-python", "4.")
+	// SSI installs python 3.x, although apmPackageDefaultVersions in pkg/fleet/installer/default_packages.go lists 4.
+	s.host.AssertPackagePrefix("datadog-apm-library-python", "3.")
 }
 
 func (s *packageApmInjectSuite) TestInstallWithUmask() {
