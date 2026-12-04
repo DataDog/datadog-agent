@@ -22,8 +22,9 @@ import (
 
 	"github.com/DataDog/datadog-agent/pkg/fleet/installer/config"
 	"github.com/DataDog/datadog-agent/pkg/fleet/installer/db"
-	"github.com/DataDog/datadog-agent/pkg/fleet/installer/packages/embedded"
 	"github.com/DataDog/datadog-agent/pkg/fleet/installer/packages/launchd"
+	"github.com/DataDog/datadog-agent/pkg/fleet/installer/units"
+	"github.com/DataDog/datadog-agent/pkg/fleet/installer/units/darwinunits"
 )
 
 // stubDeadlinePath points the deadline file at a temporary path.
@@ -167,12 +168,18 @@ func TestExperimentJobsMatchTheEmbeddedDefinitions(t *testing.T) {
 	}
 	assert.Len(t, experimentJobs, len(configExperimentJobs))
 
-	embeddedStable, err := embedded.LaunchdJobs(embedded.LaunchdStable)
-	require.NoError(t, err)
-	assert.ElementsMatch(t, embeddedStable, stableJobs)
-	embeddedExperiment, err := embedded.LaunchdJobs(embedded.LaunchdExperiment)
-	require.NoError(t, err)
-	assert.ElementsMatch(t, embeddedExperiment, configExperimentJobs)
+	var registryStable, registryExperiment []string
+	for _, job := range units.Fields(darwinunits.Launchd) {
+		if job == darwinunits.Launchd.Supervisor {
+			continue
+		}
+		registryStable = append(registryStable, job.ServiceName(false))
+		if _, err := job.Content(units.PackageTypeDMG, true); err == nil {
+			registryExperiment = append(registryExperiment, job.ServiceName(false))
+		}
+	}
+	assert.ElementsMatch(t, registryStable, stableJobs)
+	assert.ElementsMatch(t, registryExperiment, configExperimentJobs)
 }
 
 // stubLaunchdFailing behaves like stubLaunchd, but fails any call whose verb and joined
@@ -306,7 +313,7 @@ func TestRestoreStableDoesNotRewriteAnUpToDateStableDefinition(t *testing.T) {
 	dir := stubJobDir(t)
 	stubDeadlinePath(t)
 	for _, label := range agentJobs {
-		definition, err := embedded.GetLaunchdJob(label, launchd.Stable)
+		definition, err := launchd.Definition(label, launchd.Stable)
 		require.NoError(t, err)
 		require.NoError(t, launchd.Job{Label: label, Dir: dir}.Write(definition))
 	}
@@ -617,7 +624,7 @@ func TestTryInstallerLockIsTheInstallerCommandsLock(t *testing.T) {
 // length gives up just before.
 func TestInstallerSwapsOutwaitTheDaemonsExitTimeOut(t *testing.T) {
 	stubLaunchd(t)
-	definition, err := embedded.GetLaunchdJob(installerJob, embedded.LaunchdStable)
+	definition, err := launchd.Definition(installerJob, launchd.Stable)
 	require.NoError(t, err)
 	require.Contains(t, string(definition), "<key>ExitTimeOut</key>\n        <integer>10</integer>")
 

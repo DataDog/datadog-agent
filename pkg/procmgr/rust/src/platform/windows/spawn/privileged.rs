@@ -181,14 +181,14 @@ mod tests {
         ($name:literal) => {
             include_str!(concat!(
                 env!("CARGO_MANIFEST_DIR"),
-                "/../../../pkg/fleet/installer/packages/embedded/tmpl/",
+                "/../../../pkg/fleet/installer/units/generator/tmpl/windows/",
                 $name
             ))
         };
     }
 
-    const PROCESS_TEMPLATE: &str = shipped_template!("datadog-agent-process-windows.yaml.tmpl");
-    const SYSPROBE_TEMPLATE: &str = shipped_template!("datadog-agent-sysprobe-windows.yaml.tmpl");
+    const PROCESS_TEMPLATE: &str = shipped_template!("datadog-agent-process.yaml.tmpl");
+    const SYSPROBE_TEMPLATE: &str = shipped_template!("datadog-agent-sysprobe.yaml.tmpl");
 
     /// The spawn a shipped template asks for has to be one the validator accepts.
     ///

@@ -20,6 +20,7 @@ import (
 	"github.com/DataDog/datadog-agent/pkg/fleet/installer/exec"
 	"github.com/DataDog/datadog-agent/pkg/fleet/installer/repository"
 	"github.com/DataDog/datadog-agent/pkg/fleet/installer/telemetry"
+	"github.com/DataDog/datadog-agent/pkg/fleet/installer/units"
 )
 
 type packageHook func(ctx HookContext) error
@@ -48,9 +49,9 @@ type hooks struct {
 
 // Hooks is the interface for the hooks.
 type Hooks interface {
-	PreInstall(ctx context.Context, pkg string, pkgType PackageType, upgrade bool) error
-	PreRemove(ctx context.Context, pkg string, pkgType PackageType, upgrade bool, windowsArgs ...string) error
-	PostInstall(ctx context.Context, pkg string, pkgType PackageType, upgrade bool, winArgs []string) error
+	PreInstall(ctx context.Context, pkg string, pkgType units.PackageType, upgrade bool) error
+	PreRemove(ctx context.Context, pkg string, pkgType units.PackageType, upgrade bool, windowsArgs ...string) error
+	PostInstall(ctx context.Context, pkg string, pkgType units.PackageType, upgrade bool, winArgs []string) error
 
 	PreStartExperiment(ctx context.Context, pkg string) error
 	PostStartExperiment(ctx context.Context, pkg string) error
@@ -82,63 +83,63 @@ type hooksCLI struct {
 }
 
 // PreInstall calls the pre-install hook for the package.
-func (h *hooksCLI) PreInstall(ctx context.Context, pkg string, pkgType PackageType, upgrade bool) error {
+func (h *hooksCLI) PreInstall(ctx context.Context, pkg string, pkgType units.PackageType, upgrade bool) error {
 	return h.callHook(ctx, false, pkg, "preInstall", pkgType, upgrade, nil, "")
 }
 
 // PreRemove calls the pre-remove hook for the package.
-func (h *hooksCLI) PreRemove(ctx context.Context, pkg string, pkgType PackageType, upgrade bool, windowsArgs ...string) error {
+func (h *hooksCLI) PreRemove(ctx context.Context, pkg string, pkgType units.PackageType, upgrade bool, windowsArgs ...string) error {
 	return h.callHook(ctx, false, pkg, "preRemove", pkgType, upgrade, windowsArgs, "")
 }
 
 // PostInstall calls the post-install hook for the package.
-func (h *hooksCLI) PostInstall(ctx context.Context, pkg string, pkgType PackageType, upgrade bool, winArgs []string) error {
+func (h *hooksCLI) PostInstall(ctx context.Context, pkg string, pkgType units.PackageType, upgrade bool, winArgs []string) error {
 	return h.callHook(ctx, false, pkg, "postInstall", pkgType, upgrade, winArgs, "")
 }
 
 // PreStartExperiment calls the pre-start-experiment hook for the package.
 func (h *hooksCLI) PreStartExperiment(ctx context.Context, pkg string) error {
-	return h.callHook(ctx, false, pkg, "preStartExperiment", PackageTypeOCI, false, nil, "")
+	return h.callHook(ctx, false, pkg, "preStartExperiment", units.PackageTypeOCI, false, nil, "")
 }
 
 // PostStartExperiment calls the post-start-experiment hook for the package.
 func (h *hooksCLI) PostStartExperiment(ctx context.Context, pkg string) error {
-	return h.callHook(ctx, true, pkg, "postStartExperiment", PackageTypeOCI, false, nil, "")
+	return h.callHook(ctx, true, pkg, "postStartExperiment", units.PackageTypeOCI, false, nil, "")
 }
 
 // PreStopExperiment calls the pre-stop-experiment hook for the package.
 func (h *hooksCLI) PreStopExperiment(ctx context.Context, pkg string) error {
-	return h.callHook(ctx, true, pkg, "preStopExperiment", PackageTypeOCI, false, nil, "")
+	return h.callHook(ctx, true, pkg, "preStopExperiment", units.PackageTypeOCI, false, nil, "")
 }
 
 // PostStopExperiment calls the post-stop-experiment hook for the package.
 func (h *hooksCLI) PostStopExperiment(ctx context.Context, pkg string) error {
-	return h.callHook(ctx, false, pkg, "postStopExperiment", PackageTypeOCI, false, nil, "")
+	return h.callHook(ctx, false, pkg, "postStopExperiment", units.PackageTypeOCI, false, nil, "")
 }
 
 // PrePromoteExperiment calls the pre-promote-experiment hook for the package.
 func (h *hooksCLI) PrePromoteExperiment(ctx context.Context, pkg string) error {
-	return h.callHook(ctx, false, pkg, "prePromoteExperiment", PackageTypeOCI, false, nil, "")
+	return h.callHook(ctx, false, pkg, "prePromoteExperiment", units.PackageTypeOCI, false, nil, "")
 }
 
 // PostPromoteExperiment calls the post-promote-experiment hook for the package.
 func (h *hooksCLI) PostPromoteExperiment(ctx context.Context, pkg string) error {
-	return h.callHook(ctx, true, pkg, "postPromoteExperiment", PackageTypeOCI, false, nil, "")
+	return h.callHook(ctx, true, pkg, "postPromoteExperiment", units.PackageTypeOCI, false, nil, "")
 }
 
 // PostStartConfigExperiment calls the post-start-config-experiment hook for the package.
 func (h *hooksCLI) PostStartConfigExperiment(ctx context.Context, pkg string) error {
-	return h.callHook(ctx, false, pkg, "postStartConfigExperiment", PackageTypeOCI, false, nil, "")
+	return h.callHook(ctx, false, pkg, "postStartConfigExperiment", units.PackageTypeOCI, false, nil, "")
 }
 
 // PreStopConfigExperiment calls the pre-stop-config-experiment hook for the package.
 func (h *hooksCLI) PreStopConfigExperiment(ctx context.Context, pkg string) error {
-	return h.callHook(ctx, false, pkg, "preStopConfigExperiment", PackageTypeOCI, false, nil, "")
+	return h.callHook(ctx, false, pkg, "preStopConfigExperiment", units.PackageTypeOCI, false, nil, "")
 }
 
 // PostPromoteConfigExperiment calls the post-promote-config-experiment hook for the package.
 func (h *hooksCLI) PostPromoteConfigExperiment(ctx context.Context, pkg string) error {
-	return h.callHook(ctx, false, pkg, "postPromoteConfigExperiment", PackageTypeOCI, false, nil, "")
+	return h.callHook(ctx, false, pkg, "postPromoteConfigExperiment", units.PackageTypeOCI, false, nil, "")
 }
 
 // PreInstallExtension calls the pre-install-extension hook for the package.
@@ -156,32 +157,22 @@ func (h *hooksCLI) PostInstallExtension(ctx context.Context, pkg string, extensi
 	return h.callHook(ctx, isExperiment, pkg, "postInstallExtension", h.extensionPackageType(pkg), false, nil, extension)
 }
 
-// PackageType is the type of package.
-type PackageType string
-
-const (
-	// PackageTypeOCI is the type for OCI packages.
-	PackageTypeOCI PackageType = "oci"
-	// PackageTypeDEB is the type for DEB packages.
-	PackageTypeDEB PackageType = "deb"
-	// PackageTypeRPM is the type for RPM packages.
-	PackageTypeRPM PackageType = "rpm"
-	// PackageTypeMSI is the type for MSI packages.
-	PackageTypeMSI PackageType = "msi"
-	// PackageTypeDMG is the type for the macOS .dmg (and the .pkg it ships).
-	PackageTypeDMG PackageType = "dmg"
+// writeUnit and removeUnit are indirected so the hook tests never touch the real unit locations.
+var (
+	writeUnit  = units.Unit.Write
+	removeUnit = units.Unit.Remove
 )
 
 // HookContext is the context passed to hooks during install/upgrade/uninstall.
 type HookContext struct {
 	context.Context `json:"-"`
-	Package         string      `json:"package"`
-	PackageType     PackageType `json:"package_type"`
-	PackagePath     string      `json:"package_path"`
-	Hook            string      `json:"hook"`
-	Upgrade         bool        `json:"upgrade"`
-	WindowsArgs     []string    `json:"windows_args"`
-	Extension       string      `json:"extension"`
+	Package         string            `json:"package"`
+	PackageType     units.PackageType `json:"package_type"`
+	PackagePath     string            `json:"package_path"`
+	Hook            string            `json:"hook"`
+	Upgrade         bool              `json:"upgrade"`
+	WindowsArgs     []string          `json:"windows_args"`
+	Extension       string            `json:"extension"`
 }
 
 // StartSpan starts a new span with the given operation name.
@@ -196,9 +187,9 @@ func (c HookContext) StartSpan(operationName string) (*telemetry.Span, HookConte
 	return span, c
 }
 
-func (h *hooksCLI) getPath(pkg string, pkgType PackageType, experiment bool) string {
+func (h *hooksCLI) getPath(pkg string, pkgType units.PackageType, experiment bool) string {
 	switch pkgType {
-	case PackageTypeOCI, PackageTypeMSI:
+	case units.PackageTypeOCI, units.PackageTypeMSI:
 		// MSI-installed agent uses the same OCI packages directory for extensions.
 		switch experiment {
 		case false:
@@ -206,7 +197,7 @@ func (h *hooksCLI) getPath(pkg string, pkgType PackageType, experiment bool) str
 		case true:
 			return h.packages.Get(pkg).ExperimentPath()
 		}
-	case PackageTypeDEB, PackageTypeRPM:
+	case units.PackageTypeDEB, units.PackageTypeRPM:
 		if pkg == agentPackage {
 			return "/opt/datadog-agent"
 		}
@@ -216,21 +207,21 @@ func (h *hooksCLI) getPath(pkg string, pkgType PackageType, experiment bool) str
 
 // extensionPackageType detects whether the agent is OCI- or DEB/RPM-installed by checking
 // the location of the running installer binary. Extension hooks must use this rather than
-// assuming PackageTypeOCI so that the hook receives the correct PackagePath.
-// Note: on Windows this always returns PackageTypeOCI (not PackageTypeMSI). PackageTypeMSI
+// assuming units.PackageTypeOCI so that the hook receives the correct PackagePath.
+// Note: on Windows this always returns units.PackageTypeOCI (not units.PackageTypeMSI). units.PackageTypeMSI
 // is only used for direct hook dispatch from the MSI custom actions, not for CLI-driven hooks.
-func (h *hooksCLI) extensionPackageType(pkg string) PackageType {
+func (h *hooksCLI) extensionPackageType(pkg string) units.PackageType {
 	if pkg != agentPackage {
-		return PackageTypeOCI
+		return units.PackageTypeOCI
 	}
 	if runtime.GOOS != "linux" {
-		return PackageTypeOCI
+		return units.PackageTypeOCI
 	}
 	execPath, err := exec.GetExecutable()
 	if err != nil || strings.HasPrefix(execPath, "/opt/datadog-packages") {
-		return PackageTypeOCI
+		return units.PackageTypeOCI
 	}
-	return PackageTypeDEB
+	return units.PackageTypeDEB
 }
 
 // ensureAgentFIPSProvider runs fipsinstall.sh for the package tree at pkgPath so that
@@ -273,7 +264,7 @@ func ensureAgentFIPSProvider(ctx context.Context, pkgPath string) (err error) {
 	return nil
 }
 
-func (h *hooksCLI) callHook(ctx context.Context, experiment bool, pkg string, name string, packageType PackageType, upgrade bool, windowsArgs []string, extension string) error {
+func (h *hooksCLI) callHook(ctx context.Context, experiment bool, pkg string, name string, packageType units.PackageType, upgrade bool, windowsArgs []string, extension string) error {
 	hooksCLIPath, err := exec.GetExecutable()
 	if err != nil {
 		return fmt.Errorf("failed to get executable path: %w", err)

@@ -11,6 +11,7 @@ import (
 	"os"
 
 	"github.com/DataDog/datadog-agent/pkg/fleet/installer/packages"
+	"github.com/DataDog/datadog-agent/pkg/fleet/installer/units"
 	"github.com/spf13/cobra"
 )
 
@@ -119,16 +120,16 @@ func prermCommand() *cobra.Command {
 	return c
 }
 
-func parsePackageType(rawPackageType string) (packages.PackageType, error) {
+func parsePackageType(rawPackageType string) (units.PackageType, error) {
 	switch rawPackageType {
-	case string(packages.PackageTypeMSI):
-		return packages.PackageTypeMSI, nil
-	case string(packages.PackageTypeDEB):
-		return packages.PackageTypeDEB, nil
-	case string(packages.PackageTypeRPM):
-		return packages.PackageTypeRPM, nil
-	case string(packages.PackageTypeDMG):
-		return packages.PackageTypeDMG, nil
+	case string(units.PackageTypeMSI):
+		return units.PackageTypeMSI, nil
+	case string(units.PackageTypeDEB):
+		return units.PackageTypeDEB, nil
+	case string(units.PackageTypeRPM):
+		return units.PackageTypeRPM, nil
+	case string(units.PackageTypeDMG):
+		return units.PackageTypeDMG, nil
 	default:
 		return "", fmt.Errorf("unknown package type: %s", rawPackageType)
 	}

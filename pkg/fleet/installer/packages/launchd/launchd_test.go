@@ -10,7 +10,6 @@ package launchd
 import (
 	"context"
 	"errors"
-	"os"
 	"strconv"
 	"testing"
 	"testing/synctest"
@@ -411,30 +410,6 @@ func TestCommandConstruction(t *testing.T) {
 			assert.Equal(t, tt.want, rec.calls[0].args)
 		})
 	}
-}
-
-func TestJobWriteIsAtomicAndLeavesNoTemporaryFiles(t *testing.T) {
-	dir := t.TempDir()
-	job := Job{Label: "com.datadoghq.agent", Dir: dir}
-
-	require.NoError(t, job.Write([]byte("first")))
-	content, err := os.ReadFile(job.Path())
-	require.NoError(t, err)
-	assert.Equal(t, "first", string(content))
-
-	// Rewriting an existing definition is what an upgrade does.
-	require.NoError(t, job.Write([]byte("second")))
-	content, err = os.ReadFile(job.Path())
-	require.NoError(t, err)
-	assert.Equal(t, "second", string(content))
-
-	info, err := os.Stat(job.Path())
-	require.NoError(t, err)
-	assert.Equal(t, os.FileMode(0644), info.Mode().Perm())
-
-	entries, err := os.ReadDir(dir)
-	require.NoError(t, err)
-	assert.Len(t, entries, 1, "write left a temporary file behind")
 }
 
 func TestJobPathDefaultsToTheDomainDirectory(t *testing.T) {

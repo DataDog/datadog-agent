@@ -22,7 +22,6 @@ import (
 	"github.com/DataDog/datadog-agent/pkg/fleet/installer/env"
 	"github.com/DataDog/datadog-agent/pkg/fleet/installer/exec"
 	extensionsPkg "github.com/DataDog/datadog-agent/pkg/fleet/installer/packages/extensions"
-	"github.com/DataDog/datadog-agent/pkg/fleet/installer/packages/processmanager"
 	windowssvc "github.com/DataDog/datadog-agent/pkg/fleet/installer/packages/service/windows"
 	windowsuser "github.com/DataDog/datadog-agent/pkg/fleet/installer/packages/user/windows"
 	"github.com/DataDog/datadog-agent/pkg/fleet/installer/repository"
@@ -35,6 +34,8 @@ import (
 
 	"github.com/DataDog/datadog-agent/pkg/fleet/installer/msi"
 	"github.com/DataDog/datadog-agent/pkg/fleet/installer/paths"
+	"github.com/DataDog/datadog-agent/pkg/fleet/installer/units"
+	"github.com/DataDog/datadog-agent/pkg/fleet/installer/units/windowsunits"
 )
 
 // datadogAgentPackage is the package for the Datadog Agent
@@ -88,7 +89,7 @@ func getAgentPackageState() (repository.State, error) {
 
 // postInstallDatadogAgent runs post install scripts for a given package.
 func postInstallDatadogAgent(ctx HookContext) error {
-	if ctx.PackageType != PackageTypeMSI {
+	if ctx.PackageType != units.PackageTypeMSI {
 		// OCI path: Remove old agent, install via MSI
 		env := getenv()
 
@@ -148,10 +149,8 @@ func postInstallDatadogAgent(ctx HookContext) error {
 		}
 	}
 
-	for _, cfg := range procmgrConfigs {
-		if err := ensureProcmgrConfig(cfg); err != nil {
-			return fmt.Errorf("failed to write %s process manager config: %w", cfg.label, err)
-		}
+	if err := ensureAgentProcmgrConfigs(); err != nil {
+		return err
 	}
 
 	// No need to explicitly start the Agent here
@@ -177,7 +176,7 @@ func preRemoveDatadogAgent(ctx HookContext) (err error) {
 		log.Warnf("failed to remove extensions: %s", err)
 	}
 
-	if ctx.PackageType == PackageTypeMSI {
+	if ctx.PackageType == units.PackageTypeMSI {
 		// MSI custom action calling hook - done.
 		// Note: the save file written above lives in ProtectedDir which intentionally persists
 		// across MSI upgrades. It is not cleaned up on full uninstall so that a subsequent
@@ -204,35 +203,42 @@ func resolveDatadogProgramFilesInstallRoot() (string, error) {
 	return installRoot, nil
 }
 
-// procmgrConfig is a processes.d definition managed at install time.
-type procmgrConfig struct {
-	label  string
-	write  func(installRoot string) error
-	remove func(installRoot string) error
+// agentProcmgrConfigs are the processes.d entries of the Agent package, written only when the
+// binary they run, relative to the install root, is installed.
+var agentProcmgrConfigs = []struct {
+	unit   units.Unit
+	binary string
+}{
+	{windowsunits.Procmgr.DataPlane, `bin\agent\agent-data-plane.exe`},
+	{windowsunits.Procmgr.Action, `bin\agent\privateactionrunner.exe`},
+	{windowsunits.Procmgr.ActionExecutor, `bin\agent\privateactionrunner.exe`},
+	{windowsunits.Procmgr.ParControl, `bin\agent\par-control.exe`},
+	{windowsunits.Procmgr.Process, `bin\agent\process-agent.exe`},
+	{windowsunits.Procmgr.Sysprobe, `bin\agent\system-probe.exe`},
+	{windowsunits.Procmgr.Trace, `bin\agent\trace-agent.exe`},
+	{windowsunits.Procmgr.Security, `bin\agent\security-agent.exe`},
 }
 
-var procmgrConfigs = []procmgrConfig{
-	{"ADP", processmanager.WriteADPProcmgrConfig, processmanager.RemoveADPProcmgrConfig},
-	{"PAR", processmanager.WritePARProcmgrConfig, processmanager.RemovePARProcmgrConfig},
-	{"PAR executor", processmanager.WritePARExecutorProcmgrConfig, processmanager.RemovePARExecutorProcmgrConfig},
-	{"PAR control plane", processmanager.WritePARControlProcmgrConfig, processmanager.RemovePARControlProcmgrConfig},
-	{"process-agent", processmanager.WriteProcessProcmgrConfig, processmanager.RemoveProcessProcmgrConfig},
-	{"system-probe", processmanager.WriteSysprobeProcmgrConfig, processmanager.RemoveSysprobeProcmgrConfig},
-	{"trace-agent", processmanager.WriteTraceProcmgrConfig, processmanager.RemoveTraceProcmgrConfig},
-	{"security-agent", processmanager.WriteSecurityProcmgrConfig, processmanager.RemoveSecurityProcmgrConfig},
-}
-
-func ensureProcmgrConfig(cfg procmgrConfig) error {
+func ensureAgentProcmgrConfigs() error {
 	installRoot, err := resolveDatadogProgramFilesInstallRoot()
 	if err != nil {
 		return err
 	}
-
-	if env.FromEnv().ProcessManagerEnabled {
-		return cfg.write(installRoot)
-	}
-	if err := cfg.remove(installRoot); err != nil {
-		log.Warnf("%s: could not remove stale process manager config: %v", cfg.label, err)
+	for _, config := range agentProcmgrConfigs {
+		name := config.unit.ServiceName(false)
+		if !env.FromEnv().ProcessManagerEnabled {
+			if err := removeUnit(config.unit, units.PackageTypeMSI, false); err != nil {
+				log.Warnf("could not remove stale process manager config %s: %v", name, err)
+			}
+			continue
+		}
+		if _, err := os.Stat(filepath.Join(installRoot, config.binary)); err != nil {
+			log.Debugf("processes.d: skip writing %s: %v", name, err)
+			continue
+		}
+		if err := writeUnit(config.unit, units.PackageTypeMSI, false); err != nil {
+			return fmt.Errorf("failed to write %s process manager config: %w", name, err)
+		}
 	}
 	return nil
 }
@@ -451,13 +457,13 @@ func startWatchdog(_ context.Context, timeout time.Time) error {
 	}
 	defer m.Disconnect()
 
-	instService, err := winutil.OpenService(m, "Datadog Installer", windows.SERVICE_QUERY_STATUS|windows.SERVICE_START)
+	instService, err := winutil.OpenService(m, windowsunits.SCM.Installer.ServiceName(false), windows.SERVICE_QUERY_STATUS|windows.SERVICE_START)
 	if err != nil {
 		return fmt.Errorf("could not access service: %w", err)
 	}
 	defer instService.Close()
 
-	dataDogService, err := winutil.OpenService(m, "datadogagent", windows.SERVICE_QUERY_STATUS|windows.SERVICE_START)
+	dataDogService, err := winutil.OpenService(m, windowsunits.SCM.CoreAgent.ServiceName(false), windows.SERVICE_QUERY_STATUS|windows.SERVICE_START)
 	if err != nil {
 		return fmt.Errorf("could not access service: %w", err)
 	}

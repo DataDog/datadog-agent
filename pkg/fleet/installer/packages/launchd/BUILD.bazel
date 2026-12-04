@@ -12,13 +12,15 @@ go_library(
     visibility = ["//visibility:public"],
     deps = select({
         "@rules_go//go/platform:darwin": [
-            "//pkg/fleet/installer/packages/embedded",
             "//pkg/fleet/installer/telemetry",
+            "//pkg/fleet/installer/units",
+            "//pkg/fleet/installer/units/darwinunits",
             "//pkg/util/log",
         ],
         "@rules_go//go/platform:ios": [
-            "//pkg/fleet/installer/packages/embedded",
             "//pkg/fleet/installer/telemetry",
+            "//pkg/fleet/installer/units",
+            "//pkg/fleet/installer/units/darwinunits",
             "//pkg/util/log",
         ],
         "//conditions:default": [],
@@ -35,12 +37,14 @@ dd_agent_go_test(
     embed = [":launchd"],
     deps = select({
         "@rules_go//go/platform:darwin": [
-            "//pkg/fleet/installer/packages/embedded",
+            "//pkg/fleet/installer/units",
+            "//pkg/fleet/installer/units/darwinunits",
             "@com_github_stretchr_testify//assert",
             "@com_github_stretchr_testify//require",
         ],
         "@rules_go//go/platform:ios": [
-            "//pkg/fleet/installer/packages/embedded",
+            "//pkg/fleet/installer/units",
+            "//pkg/fleet/installer/units/darwinunits",
             "@com_github_stretchr_testify//assert",
             "@com_github_stretchr_testify//require",
         ],

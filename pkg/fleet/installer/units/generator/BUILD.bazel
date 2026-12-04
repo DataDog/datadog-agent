@@ -1,0 +1,76 @@
+load("@rules_go//go:def.bzl", "go_binary", "go_library")
+load("//bazel/rules/go:dd_agent_go_test.bzl", "dd_agent_go_test")
+
+exports_files(
+    glob(["tmpl/**/*.tmpl"]),
+    visibility = ["//pkg/procmgr/rust:__pkg__"],
+)
+
+go_library(
+    name = "generator_lib",
+    srcs = ["main.go"],
+    embedsrcs = [
+        "tmpl/darwin/com.datadoghq.agent.plist.tmpl",
+        "tmpl/darwin/com.datadoghq.data-plane.plist.tmpl",
+        "tmpl/darwin/com.datadoghq.installer.plist.tmpl",
+        "tmpl/darwin/com.datadoghq.procmgr.plist.tmpl",
+        "tmpl/darwin/com.datadoghq.sysprobe.plist.tmpl",
+        "tmpl/darwin/datadog-agent-sysprobe.yaml.tmpl",
+        "tmpl/linux/datadog-agent-action-executor.yaml.tmpl",
+        "tmpl/linux/datadog-agent-action.service.tmpl",
+        "tmpl/linux/datadog-agent-data-plane.service.tmpl",
+        "tmpl/linux/datadog-agent-ddot.service.tmpl",
+        "tmpl/linux/datadog-agent-ddot.yaml.tmpl",
+        "tmpl/linux/datadog-agent-installer.service.tmpl",
+        "tmpl/linux/datadog-agent-par-control.yaml.tmpl",
+        "tmpl/linux/datadog-agent-process.service.tmpl",
+        "tmpl/linux/datadog-agent-procmgr.service.tmpl",
+        "tmpl/linux/datadog-agent-rshell-privileged.service.tmpl",
+        "tmpl/linux/datadog-agent-rshell-privileged.socket.tmpl",
+        "tmpl/linux/datadog-agent-security.service.tmpl",
+        "tmpl/linux/datadog-agent-sysprobe.service.tmpl",
+        "tmpl/linux/datadog-agent-trace.service.tmpl",
+        "tmpl/linux/datadog-agent.service.tmpl",
+        "tmpl/windows/datadog-agent-action-executor.yaml.tmpl",
+        "tmpl/windows/datadog-agent-action.yaml.tmpl",
+        "tmpl/windows/datadog-agent-data-plane.yaml.tmpl",
+        "tmpl/windows/datadog-agent-ddot.yaml.tmpl",
+        "tmpl/windows/datadog-agent-par-control.yaml.tmpl",
+        "tmpl/windows/datadog-agent-process.yaml.tmpl",
+        "tmpl/windows/datadog-agent-security.yaml.tmpl",
+        "tmpl/windows/datadog-agent-sysprobe.yaml.tmpl",
+        "tmpl/windows/datadog-agent-trace.yaml.tmpl",
+        "tmpl/darwin/com.datadoghq.supervisor.plist.tmpl",
+    ],
+    importpath = "github.com/DataDog/datadog-agent/pkg/fleet/installer/units/generator",
+    visibility = ["//visibility:private"],
+    deps = [
+        "//pkg/fleet/installer/units",
+        "//pkg/fleet/installer/units/darwinunits",
+        "//pkg/fleet/installer/units/linuxunits",
+        "//pkg/fleet/installer/units/windowsunits",
+        "//pkg/template/text",
+    ],
+)
+
+go_binary(
+    name = "generator",
+    embed = [":generator_lib"],
+    visibility = ["//visibility:public"],
+)
+
+dd_agent_go_test(
+    name = "generator_test",
+    srcs = ["main_test.go"],
+    data = [
+        "//pkg/fleet/installer/units/darwinunits:gen",
+        "//pkg/fleet/installer/units/linuxunits:gen",
+        "//pkg/fleet/installer/units/windowsunits:gen",
+    ],
+    embed = [":generator_lib"],
+    deps = [
+        "//pkg/fleet/installer/fixtures",
+        "@com_github_stretchr_testify//assert",
+        "@com_github_stretchr_testify//require",
+    ],
+)

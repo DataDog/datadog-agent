@@ -15,8 +15,8 @@ import (
 	"os"
 	"time"
 
-	"github.com/DataDog/datadog-agent/pkg/fleet/installer/packages/embedded"
 	"github.com/DataDog/datadog-agent/pkg/fleet/installer/packages/launchd"
+	"github.com/DataDog/datadog-agent/pkg/fleet/installer/units/darwinunits"
 	"github.com/DataDog/datadog-agent/pkg/util/log"
 )
 
@@ -43,11 +43,11 @@ import (
 // down (KeepAlive PathState in com.datadoghq.supervisor.plist.tmpl): while the deadline or the
 // experiment installer daemon's definition exists. It removes that definition last, then exits.
 
-const (
-	// unitSupervisorJob is the supervisor's launchd job. It has no experiment variant and does not
-	// start at load; launchd starts it while its KeepAlive paths exist.
-	unitSupervisorJob = "com.datadoghq.supervisor"
+// unitSupervisorJob is the supervisor's launchd job. It has no experiment variant and does not
+// start at load; launchd starts it while its KeepAlive paths exist.
+var unitSupervisorJob = darwinunits.Launchd.Supervisor.ServiceName(false)
 
+const (
 	// superviseUnitsCommand is the package command the supervisor job runs.
 	superviseUnitsCommand = "superviseUnits"
 
@@ -85,7 +85,7 @@ var ensureUnitSupervisor = func(ctx context.Context) error {
 	set := launchd.JobSet{Labels: []string{unitSupervisorJob}, Dir: launchdJobDir, Client: client}
 	job := set.Job(unitSupervisorJob, launchd.Stable)
 	if _, err := os.Lstat(job.Path()); errors.Is(err, fs.ErrNotExist) {
-		if err := job.Write(embedded.GetLaunchdUnitSupervisorJob()); err != nil {
+		if err := set.Write(launchd.Stable); err != nil {
 			return fmt.Errorf("could not write the unit supervisor's job definition: %w", err)
 		}
 	}

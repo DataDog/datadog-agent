@@ -12,20 +12,31 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/DataDog/datadog-agent/pkg/fleet/installer/packages/embedded"
+	"github.com/DataDog/datadog-agent/pkg/fleet/installer/units"
+	"github.com/DataDog/datadog-agent/pkg/fleet/installer/units/darwinunits"
 )
 
-// Variant selects one of the two job sets a label is defined for.
-type Variant = embedded.LaunchdVariant
+// Variant selects one of the two job sets a label is defined for, by the suffix of its label.
+type Variant string
 
 const (
 	// Stable is the job set that runs normally: supervised by launchd, reading the stable
 	// configuration directory.
-	Stable = embedded.LaunchdStable
+	Stable Variant = ""
 	// Experiment is the job set a configuration experiment runs under: not respawned by launchd,
 	// reading the experiment configuration directory.
-	Experiment = embedded.LaunchdExperiment
+	Experiment Variant = "-exp"
 )
+
+// Definition returns the job definition of label in the given variant.
+func Definition(label string, variant Variant) ([]byte, error) {
+	for _, job := range units.Fields(darwinunits.Launchd) {
+		if job.ServiceName(false) == label {
+			return job.Content(units.PackageTypeDMG, variant == Experiment)
+		}
+	}
+	return nil, fmt.Errorf("no job definition for %s", label)
+}
 
 // JobSet is a group of launchd jobs that are loaded and unloaded together, in either variant.
 //
@@ -52,7 +63,7 @@ func (s JobSet) Job(label string, variant Variant) Job {
 // them.
 func (s JobSet) Write(variant Variant) error {
 	for _, label := range s.Labels {
-		definition, err := embedded.GetLaunchdJob(label, variant)
+		definition, err := Definition(label, variant)
 		if err != nil {
 			return fmt.Errorf("could not read the job definition for %s: %w", label+string(variant), err)
 		}
