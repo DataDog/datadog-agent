@@ -97,6 +97,12 @@ pub fn program_data_root() -> PathBuf {
         .unwrap_or_else(default_program_data_dir)
 }
 
+/// The Agent's `datadog.yaml` under the program data root, which is where the installer
+/// points the `condition_config_any` paths of the shipped templates too.
+pub fn agent_config_file() -> Option<PathBuf> {
+    Some(program_data_root().join("datadog.yaml"))
+}
+
 fn default_program_data_dir() -> PathBuf {
     let base = std::env::var("ProgramData").unwrap_or_else(|_| r"C:\ProgramData".to_string());
     PathBuf::from(base).join("Datadog")
