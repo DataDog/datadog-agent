@@ -86,7 +86,8 @@ type pendingState struct {
 	// newLimits holds the IssueNames bounded otherwise than by maxPendingNewIssuesPerName. Set before the store
 	// starts, then only read.
 	newLimits map[string]int
-	// resolved maps the issues resolved within resolvedIssueTTL, like the store's tombstones, to when. A resolution
+	// resolved maps the issues the worker resolved within resolvedIssueTTL, like the store's tombstones, to when it
+	// first did, and the tombstones the store restored to theirs. A report admitted for one removes it. A resolution
 	// of one is a retry, which notifies observers again, so it isn't counted against maxPendingUnknownResolutions:
 	// unrelated resolutions of unknown issues can't refuse the retry that recovers a lost notification.
 	resolved map[string]time.Time
@@ -130,6 +131,19 @@ func (h *healthPlatformImpl) setNewIssueLimits(limits []healthplatformdef.NewIss
 	h.pendingState.newLimits = newLimits
 }
 
+// noteResolved records that the worker resolved issueIDs, so that a later resolution of one is taken for a retry. The
+// window starts at the first resolution: a retry doesn't extend it. Runs on the worker, without issuesMux.
+func (h *healthPlatformImpl) noteResolved(issueIDs ...string) {
+	h.pendingMu.Lock()
+	defer h.pendingMu.Unlock()
+	now := time.Now()
+	for _, id := range issueIDs {
+		if _, ok := h.pendingState.resolved[id]; !ok {
+			h.pendingState.resolved[id] = now
+		}
+	}
+}
+
 // recentlyResolved reports whether issueID was resolved within resolvedIssueTTL.
 func (s *pendingState) recentlyResolved(issueID string, now time.Time) bool {
 	at, ok := s.resolved[issueID]
@@ -171,11 +185,11 @@ func (h *healthPlatformImpl) admitReport(issue *healthplatform.Issue) bool {
 			last.replaced = make(map[string]int)
 		}
 		last.replaced[last.issue.Severity.String()]++
-		last.issue = issue // a repeat: the later report wins, where the earlier one was
+		last.issue = issue           // a repeat: the later report wins, where the earlier one was
+		delete(s.resolved, issue.Id) // reported again: a later resolution is not a retry
 		h.wakeWorker()
 		return true
 	}
-	delete(s.resolved, issue.Id) // reported again: a later resolution is not a retry
 	if knownName, ok := s.known[issue.Id]; !ok || knownName != issue.IssueName {
 		name := issue.IssueName
 		if s.newPerName[name] >= s.newIssueLimit(name) || s.newTotal >= maxPendingNewIssues {
@@ -186,11 +200,13 @@ func (h *healthPlatformImpl) admitReport(issue *healthplatform.Issue) bool {
 		change := &pendingChange{kind: pendingReport, issue: issue, issueID: issue.Id, newName: name}
 		s.push(change)
 		s.known[issue.Id] = issue.IssueName
+		delete(s.resolved, issue.Id) // reported again: a later resolution is not a retry
 		h.wakeWorker()
 		return true
 	}
 	s.push(&pendingChange{kind: pendingReport, issue: issue, issueID: issue.Id})
 	s.known[issue.Id] = issue.IssueName
+	delete(s.resolved, issue.Id)
 	h.wakeWorker()
 	return true
 }
@@ -229,9 +245,6 @@ func (h *healthPlatformImpl) admitResolution(issueID string) bool {
 		s.unknownResolutions++
 		change.unknown = true
 	}
-	if known || retry {
-		s.resolved[issueID] = now
-	}
 	delete(s.known, issueID)
 	s.push(change)
 	h.wakeWorker()
@@ -249,10 +262,6 @@ func (h *healthPlatformImpl) admitResolveAll() bool {
 	if n := len(s.changes); n == 0 || s.changes[n-1].kind != pendingResolveAll {
 		s.push(&pendingChange{kind: pendingResolveAll})
 	}
-	now := time.Now()
-	for id := range s.known {
-		s.resolved[id] = now
-	}
 	s.last = make(map[string]*pendingChange)
 	s.known = make(map[string]string) // every issue will be resolved; a later report adds it again
 	s.resolveAllPending = true
@@ -268,15 +277,11 @@ func (h *healthPlatformImpl) markRestored(active map[string]string, resolved map
 	defer h.pendingMu.Unlock()
 	s := &h.pendingState
 	for id, at := range resolved {
-		if s.last[id] == nil {
+		if _, ok := s.resolved[id]; !ok && s.last[id] == nil {
 			s.resolved[id] = at
 		}
 	}
 	if s.resolveAllPending {
-		now := time.Now()
-		for id := range active {
-			s.resolved[id] = now // the pending ResolveAllIssues resolves it
-		}
 		return
 	}
 	for id, name := range active {

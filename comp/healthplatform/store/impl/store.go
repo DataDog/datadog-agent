@@ -736,6 +736,7 @@ func (h *healthPlatformImpl) resolveIssue(issueID string) {
 	}
 
 	if resolved != nil {
+		h.noteResolved(issueID)
 		h.notifyResolved(resolved)
 	}
 }
@@ -809,6 +810,11 @@ func (h *healthPlatformImpl) resolveAllIssues() {
 		h.unsavedChanges.Store(true)
 	}
 
+	ids := make([]string, 0, len(resolved))
+	for _, t := range resolved {
+		ids = append(ids, t.Id)
+	}
+	h.noteResolved(ids...)
 	for _, t := range resolved {
 		h.notifyResolved(t)
 	}

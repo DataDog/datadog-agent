@@ -1256,23 +1256,110 @@ func fillUnknownResolutions(t *testing.T, h *healthPlatformImpl, gate *WorkerGat
 
 // TestRetriedResolutionRecoversLostNotification verifies that a caller retrying a resolution whose notification was
 // lost to a full observer channel notifies observers again, even when unrelated resolutions of unknown issues filled
-// their bound: the issue was resolved recently, so the retry isn't counted against it.
+// their bound, and when a report of the issue was refused meanwhile: the issue was resolved recently, so the retry
+// isn't counted against that bound.
 func TestRetriedResolutionRecoversLostNotification(t *testing.T) {
 	gate := GateWorker(t)
 	h := newTestStore(t)
 	obs := newTestObserver(1)
 	h.RegisterIssuesObserver(obs)
 	obs.ResolvedCh <- &healthplatformpayload.Issue{Id: "filler"} // full: the first resolution's notification is lost
-	require.NoError(t, h.ReportIssue(&healthplatformpayload.Issue{Id: "t:1", IssueName: "t"}))
-	require.NoError(t, h.ResolveIssue("t:1"))
+	require.NoError(t, h.ReportIssue(&healthplatformpayload.Issue{Id: "victim:1", IssueName: "t"}))
+	require.NoError(t, h.ResolveIssue("victim:1"))
 	flush(t, h)
 	require.Equal(t, "filler", receiveResolved(t, obs.ResolvedCh).GetId(), "the first notification was lost")
 
 	fillUnknownResolutions(t, h, gate)
-	require.NoError(t, h.ResolveIssue("t:1"), "a retry must not be refused by unrelated unknown resolutions")
+	fillNewIssues(t, h, "t")
+	require.ErrorIs(t, h.ReportIssue(&healthplatformpayload.Issue{Id: "victim:1", IssueName: "t"}), storedef.ErrQueueFull,
+		"a refused report must not end the retry window")
+	require.NoError(t, h.ResolveIssue("victim:1"), "a retry must not be refused by unrelated unknown resolutions")
 	gate.Release()
 	flush(t, h)
-	assert.Equal(t, "t:1", receiveResolved(t, obs.ResolvedCh).GetId(), "the retry must notify")
+	assert.Equal(t, "victim:1", receiveResolved(t, obs.ResolvedCh).GetId(), "the retry must notify")
+}
+
+// TestResolutionBeforeRestoreOpensRetryWindow verifies that a resolution made before the store restored the issue it
+// resolves opens a retry window once the worker applied it: the window starts when the issue is resolved, not when
+// the resolution was admitted.
+func TestResolutionBeforeRestoreOpensRetryWindow(t *testing.T) {
+	gate := GateWorker(t)
+	h := newUnstartedTestStore(t)
+	h.persistence = &memPersistence{state: &PersistedState{
+		Version: persistedStateVersion,
+		Issues:  map[string]*PersistedIssue{"saved:1": {IssueType: "t", State: IssueStateActive}},
+	}}
+	require.NoError(t, h.ResolveIssue("saved:1"))
+	startTestStore(t, h)
+	flush(t, h)
+	require.Nil(t, h.GetIssue("saved:1"))
+
+	fillUnknownResolutions(t, h, gate)
+	assert.NoError(t, h.ResolveIssue("saved:1"), "a retry must be admitted")
+	gate.Release()
+}
+
+// TestRetryDoesNotExtendRetryWindow verifies that the retry window runs from the issue's first resolution: a retry
+// doesn't restart it, so the record of resolved issues can't be kept alive by retries.
+func TestRetryDoesNotExtendRetryWindow(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		gate := GateWorker(t)
+		h := newTestStore(t)
+		require.NoError(t, h.ReportIssue(&healthplatformpayload.Issue{Id: "t:1", IssueName: "t"}))
+		require.NoError(t, h.ResolveIssue("t:1"))
+		flush(t, h)
+
+		time.Sleep(resolvedIssueTTL - time.Hour)
+		require.NoError(t, h.ResolveIssue("t:1"))
+		flush(t, h)
+		time.Sleep(2 * time.Hour)
+		fillUnknownResolutions(t, h, gate)
+		assert.ErrorIs(t, h.ResolveIssue("t:1"), storedef.ErrQueueFull, "the window ran out a day after the first resolution")
+		gate.Release()
+	})
+}
+
+// changeLogger records the state-change messages the store logs.
+type changeLogger struct {
+	log.Component
+	mu      sync.Mutex
+	changes []string
+}
+
+func (l *changeLogger) Info(v ...interface{}) {
+	if msg := fmt.Sprint(v...); strings.Contains(msg, "issue CHANGED") {
+		l.mu.Lock()
+		l.changes = append(l.changes, msg)
+		l.mu.Unlock()
+	}
+	l.Component.Info(v...)
+}
+
+// TestMergedReportsLogOneTransition verifies the documented logging of merged reports: a report replacing a pending
+// one is applied in its place, so the store logs one transition, from the stored issue to the latest report, and
+// none for the report it replaced.
+func TestMergedReportsLogOneTransition(t *testing.T) {
+	gate := GateWorker(t)
+	logger := &changeLogger{Component: logmock.New(t)}
+	h := newHealthPlatform(logger, telemetrymock.New(t), &mockHostname{name: "test-host"}, "agent", selfident.New(nil), &memPersistence{})
+	startTestStore(t, h)
+	low := healthplatformpayload.IssueSeverity_ISSUE_SEVERITY_LOW
+	high := healthplatformpayload.IssueSeverity_ISSUE_SEVERITY_HIGH
+	require.NoError(t, h.ReportIssue(&healthplatformpayload.Issue{Id: "t:1", IssueName: "t", Severity: low}))
+	flush(t, h)
+
+	gate.Hold()
+	require.NoError(t, h.ReportIssue(&healthplatformpayload.Issue{Id: "parked:1", IssueName: "parked"}))
+	gate.WaitParked(t)
+	require.NoError(t, h.ReportIssue(&healthplatformpayload.Issue{Id: "t:1", IssueName: "t", Severity: high}))
+	require.NoError(t, h.ReportIssue(&healthplatformpayload.Issue{Id: "t:1", IssueName: "t", Severity: low}))
+	gate.Release()
+	flush(t, h)
+
+	logger.mu.Lock()
+	defer logger.mu.Unlock()
+	assert.Empty(t, logger.changes, "the replaced high-severity report must not be logged")
+	assert.Equal(t, low, h.GetIssue("t:1").GetSeverity())
 }
 
 // TestRestoredTombstoneResolutionIsARetry verifies that resolving an issue restored as resolved isn't counted
