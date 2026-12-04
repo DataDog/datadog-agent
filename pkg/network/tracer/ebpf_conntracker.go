@@ -49,8 +49,6 @@ var zero uint32
 var tuplePool = ddsync.NewDefaultTypedPool[netebpf.ConntrackTuple]()
 
 const (
-	ebpfConntrackerModuleName = "network_tracer__ebpf_conntracker"
-
 	// maxActive configures the maximum number of instances of the kretprobe-probed functions handled simultaneously.
 	maxActive = 512
 )
@@ -81,7 +79,7 @@ var conntrackerTelemetry = struct {
 	telemetryimpl.GetCompatComponent().NewHistogram(ebpfConntrackerModuleName, "init_duration_nanoseconds", []string{}, "Histogram measuring the time spent on the eBPF conntracker's initial conntrack dump", conntrackInitBuckets),
 	telemetryimpl.GetCompatComponent().NewGauge(ebpfConntrackerModuleName, "init_entries", []string{}, "Gauge measuring the number of netlink messages read during the eBPF conntracker's initial conntrack dump, including the end-of-dump message"),
 	telemetryimpl.GetCompatComponent().NewGauge(ebpfConntrackerModuleName, "init_namespaces", []string{}, "Gauge measuring the number of network namespaces dumped by the most recent initial conntrack dump"),
-	telemetryimpl.GetCompatComponent().NewCounter(ebpfConntrackerModuleName, "init_total", []string{"result"}, "Counter measuring the result of the eBPF conntracker init, including the netlink fallback taken when it fails, tagged by result: ok (eBPF conntracker initialized), timeout-ebpf (its initial dump timed out and the netlink conntracker was used), fallback-netlink (it failed otherwise and the netlink conntracker was used) or fatal (no conntracker could be initialized)"),
+	telemetryimpl.GetCompatComponent().NewCounter(ebpfConntrackerModuleName, "init_total", []string{"result"}, "Counter measuring the result of the eBPF conntracker init, including the netlink fallback taken when it fails, tagged by result: ok (eBPF conntracker initialized; with network_config.conntrack_init_async, once its probes attached, see init_backfill_total for its initial dump), timeout-ebpf (its blocking initial dump timed out and the netlink conntracker was used), fallback-netlink (it failed otherwise and the netlink conntracker was used) or fatal (no conntracker could be initialized)"),
 }
 
 type ebpfConntracker struct {
@@ -89,8 +87,10 @@ type ebpfConntracker struct {
 	ctMap        *maps.GenericMap[netebpf.ConntrackTuple, netebpf.ConntrackTuple]
 	telemetryMap *maps.GenericMap[uint32, netebpf.ConntrackTelemetry]
 	rootNS       uint32
-	// only kept around for stats purposes from initial dump
-	consumer *netlink.Consumer
+
+	// backfill runs the initial conntrack dump in the background; nil when
+	// startup waited for the dump (network_config.conntrack_init_async off)
+	backfill *conntrackBackfill
 
 	stop chan struct{}
 
@@ -101,6 +101,12 @@ var ebpfConntrackerCORECreator func(cfg *config.Config) (*manager.Manager, error
 var ebpfConntrackerRCCreator func(cfg *config.Config) (*manager.Manager, error) = getRCConntracker
 var ebpfConntrackerPrebuiltCreator func(cfg *config.Config) (*manager.Manager, error) = getPrebuiltConntracker
 var verifyKernelFuncs = ksyms.VerifyKernelFuncs
+
+// ebpfConntrackerInitialDump performs the eBPF conntracker's initial conntrack
+// dump; tests replace it to simulate a slow dump.
+var ebpfConntrackerInitialDump = func(e *ebpfConntracker, ctx context.Context, cfg *config.Config, telemetrycomp telemetryComp.Component) error {
+	return e.dumpInitialTables(ctx, cfg, telemetrycomp)
+}
 
 // NewEBPFConntracker creates a netlink.Conntracker that monitor conntrack NAT entries via eBPF
 func NewEBPFConntracker(cfg *config.Config, telemetrycomp telemetryComp.Component) (netlink.Conntracker, error) {
@@ -181,10 +187,22 @@ func NewEBPFConntracker(cfg *config.Config, telemetrycomp telemetryComp.Componen
 		isPrebuilt:   isPrebuilt,
 	}
 
+	if cfg.ConntrackInitAsync {
+		// The probes are attached, so the insert hook already captures every
+		// connection created from now on: the dump only backfills the ones
+		// that existed before, and startup doesn't wait for it. Both writers
+		// update the map with BPF_ANY, so an entry seen by both is harmless.
+		e.backfill = startConntrackBackfill(cfg.ConntrackInitAsyncTimeout, func(ctx context.Context) error {
+			return ebpfConntrackerInitialDump(e, ctx, cfg, telemetrycomp)
+		}, e.detachFillInfo)
+		log.Infof("initialized ebpf conntracker, its initial conntrack dump runs in the background")
+		return e, nil
+	}
+
 	ctx, cancel := context.WithTimeout(context.Background(), cfg.ConntrackInitTimeout)
 	defer cancel()
 
-	err = e.dumpInitialTables(ctx, cfg, telemetrycomp)
+	err = ebpfConntrackerInitialDump(e, ctx, cfg, telemetrycomp)
 	if err != nil {
 		// release the eBPF objects so no probes stay attached and no maps stay
 		// loaded once the caller falls back to the netlink conntracker
@@ -194,8 +212,28 @@ func NewEBPFConntracker(cfg *config.Config, telemetrycomp telemetryComp.Componen
 		}
 		return nil, err
 	}
+	e.detachFillInfo()
 	log.Infof("initialized ebpf conntracker")
 	return e, nil
+}
+
+// detachFillInfo detaches the ctnetlink_fill_info kprobe, which only serves
+// the initial dump: once the dump is over, any other ctnetlink dump on the
+// host (conntrack -L, for instance) must not keep writing to the map.
+func (e *ebpfConntracker) detachFillInfo() {
+	if err := e.m.DetachHook(manager.ProbeIdentificationPair{EBPFFuncName: probes.ConntrackFillInfo, UID: "conntracker"}); err != nil {
+		log.Debugf("detachHook %s : %s", probes.ConntrackFillInfo, err)
+	}
+}
+
+// initialDumpStatus reports the state of the initial conntrack dump.
+func (e *ebpfConntracker) initialDumpStatus() conntrackBackfillStatus {
+	if e.backfill == nil {
+		// startup waited for the dump, and the conntracker only exists if it
+		// completed
+		return conntrackBackfillStatus{Async: false, State: backfillComplete}
+	}
+	return e.backfill.Status()
 }
 
 // stopManager releases the eBPF objects a conntracker manager loaded: it
@@ -220,25 +258,25 @@ func (e *ebpfConntracker) dumpInitialTables(ctx context.Context, cfg *config.Con
 
 	defer func() {
 		conntrackerTelemetry.initDuration.Observe(float64(time.Since(start).Nanoseconds()))
-		if e.consumer != nil {
-			entries, namespaces := e.consumer.InitialDumpStats()
-			conntrackerTelemetry.initEntries.Set(float64(entries))
-			conntrackerTelemetry.initNamespaces.Set(float64(namespaces))
-		}
 	}()
 
-	e.consumer, err = netlink.NewConsumer(cfg, telemetrycomp)
+	consumer, err := netlink.NewConsumer(cfg, telemetrycomp)
 	if err != nil {
 		return err
 	}
+	defer func() {
+		entries, namespaces := consumer.InitialDumpStats()
+		conntrackerTelemetry.initEntries.Set(float64(entries))
+		conntrackerTelemetry.initNamespaces.Set(float64(namespaces))
+	}()
 	// Stop also interrupts the dump if it is still running when this function
 	// returns, and waits for the dump goroutine to exit, so no dump goroutine
 	// or netlink socket outlives the conntracker init
-	defer e.consumer.Stop()
+	defer consumer.Stop()
 
 	var done <-chan bool
 	for _, family := range []uint8{unix.AF_INET, unix.AF_INET6} {
-		done, err = e.consumer.DumpAndDiscardTable(ctx, family)
+		done, err = consumer.DumpAndDiscardTable(ctx, family)
 		if err != nil {
 			return err
 		}
@@ -246,9 +284,6 @@ func (e *ebpfConntracker) dumpInitialTables(ctx context.Context, cfg *config.Con
 		if err = e.processEvents(ctx, done); err != nil {
 			return err
 		}
-	}
-	if err = e.m.DetachHook(manager.ProbeIdentificationPair{EBPFFuncName: probes.ConntrackFillInfo}); err != nil {
-		log.Debugf("detachHook %s : %s", probes.ConntrackFillInfo, err)
 	}
 	return nil
 }
@@ -413,7 +448,12 @@ func (e *ebpfConntracker) GetTelemetryMap() *ebpf.Map {
 	return e.telemetryMap.Map()
 }
 
+// Close stops the conntracker. A background initial dump is cancelled first,
+// and Close waits for it to exit before releasing the eBPF objects it uses.
 func (e *ebpfConntracker) Close() {
+	if e.backfill != nil {
+		e.backfill.Stop()
+	}
 	stopManager(e.m)
 	close(e.stop)
 }

@@ -72,6 +72,70 @@ func TestConntrackers(t *testing.T) {
 	})
 }
 
+// TestEBPFConntrackerAsyncBackfillsPreexistingNAT checks that a NAT'd
+// connection opened before the eBPF conntracker starts gets its translation
+// from the background initial dump: the insert hook can't see it, so it has
+// no translation until the dump ran, and has one once the dump completed.
+func TestEBPFConntrackerAsyncBackfillsPreexistingNAT(t *testing.T) {
+	modes := []ebpftest.BuildMode{ebpftest.RuntimeCompiled}
+	if ebpfCOREConntrackerSupportedOnKernelT(t) {
+		modes = append([]ebpftest.BuildMode{ebpftest.CORE}, modes...)
+	}
+	if !prebuilt.IsDeprecated() && ebpfPrebuiltConntrackerSupportedOnKernelT(t) {
+		modes = append([]ebpftest.BuildMode{ebpftest.Prebuilt}, modes...)
+	}
+	ebpftest.TestBuildModes(t, modes, "", func(t *testing.T) {
+		mock.NewSystemProbe(t)
+		netlinktestutil.SetupDNAT(t)
+
+		serverIP, clientIP := net.ParseIP("1.1.1.1"), net.ParseIP("2.2.2.2")
+		srv := nettestutil.StartServerTCP(t, serverIP, 0)
+		t.Cleanup(func() { srv.Close() })
+		natPort := int(getPort(t, srv.(net.Listener)))
+
+		// the connection, and its conntrack entry, exist before the
+		// conntracker's probes attach
+		conn := nettestutil.MustPingTCP(t, clientIP, natPort)
+		t.Cleanup(func() { conn.Close() })
+		localAddr := conn.LocalAddr().(*net.TCPAddr)
+
+		curNs, err := netnsutil.GetCurrentIno()
+		require.NoError(t, err)
+		cs := network.ConnectionTuple{
+			Source: util.AddressFromNetIP(localAddr.IP),
+			SPort:  uint16(localAddr.Port),
+			Dest:   util.AddressFromNetIP(clientIP),
+			DPort:  uint16(natPort),
+			Type:   network.TCP,
+			Family: network.AFINET,
+			NetNS:  curNs,
+		}
+
+		// hold the dump back until the "before" lookup is done
+		started, release := gateInitialDump(t)
+
+		cfg := config.New()
+		cfg.ConntrackInitAsync = true
+		cfg.ConntrackInitAsyncTimeout = time.Minute
+		ct, err := NewEBPFConntracker(cfg, nil)
+		require.NoError(t, err)
+		t.Cleanup(ct.Close)
+		e := ct.(*ebpfConntracker)
+
+		waitClosed(t, started, 30*time.Second, "the initial dump did not start")
+		assert.Nil(t, ct.GetTranslationForConn(&cs), "a connection opened before the conntracker started has no translation until the dump ran")
+
+		close(release)
+		waitClosed(t, e.backfill.Done(), time.Minute, "the initial dump did not end")
+		status := e.initialDumpStatus()
+		require.Equal(t, backfillComplete, status.State, "reason: %s", status.Reason)
+
+		trans := ct.GetTranslationForConn(&cs)
+		require.NotNil(t, trans, "the initial dump did not backfill the translation of %s", cs.String())
+		assert.Equal(t, util.AddressFromNetIP(serverIP), trans.ReplSrcIP)
+	})
+}
+
 func runConntrackerTest(t *testing.T, name string, createFn func(*testing.T, *config.Config) (netlink.Conntracker, error)) {
 	t.Run("IPv4", func(t *testing.T) {
 		mock.NewSystemProbe(t)

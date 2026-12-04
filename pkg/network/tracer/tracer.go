@@ -341,7 +341,10 @@ func sharedConntrackNATMap(cfg *config.Config, c netlink.Conntracker, classifica
 // Results of the eBPF conntracker init, used as the result tag of its
 // init_total counter.
 const (
-	// conntrackerInitResultOK is used when the eBPF conntracker initialized
+	// conntrackerInitResultOK is used when the eBPF conntracker initialized.
+	// With network_config.conntrack_init_async, that is once its probes are
+	// attached: the outcome of its background initial dump is reported
+	// separately, by init_backfill_total
 	conntrackerInitResultOK = "ok"
 	// conntrackerInitResultTimeoutEbpf is used when the eBPF conntracker's
 	// initial conntrack dump timed out and the netlink conntracker was used
@@ -907,7 +910,28 @@ func (t *Tracer) GetStats() (map[string]any, error) {
 			"last_check": t.lastCheck.Load(),
 		},
 		"universal_service_monitoring": t.usmMonitor.GetUSMStats(),
+		"conntrack":                    conntrackerStatus(t.conntracker),
 	}, nil
+}
+
+// conntrackerStatus reports the conntracker in use and, for the eBPF
+// conntracker, the state of its initial conntrack dump, so a backfill that is
+// still running, timed out or failed shows up in the network tracer's stats.
+func conntrackerStatus(c netlink.Conntracker) map[string]any {
+	if c == nil {
+		return map[string]any{"type": ""}
+	}
+	status := map[string]any{"type": c.GetType()}
+	ctks := []netlink.Conntracker{c}
+	if chain, ok := c.(*chainConntracker); ok {
+		ctks = chain.ctks
+	}
+	for _, ctk := range ctks {
+		if ebpfCtk, ok := ctk.(*ebpfConntracker); ok {
+			status["initial_dump"] = ebpfCtk.initialDumpStatus()
+		}
+	}
+	return status
 }
 
 // DebugNetworkState returns a map with the current tracer's internal state, for debugging
