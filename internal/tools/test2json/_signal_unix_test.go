@@ -38,11 +38,31 @@ func TestSigquitChildHelper(t *testing.T) {
 	if os.Getenv("TEST2JSON_SIGQUIT_CHILD") == "" {
 		return
 	}
+	parentPID := os.Getppid()
 	ch := make(chan os.Signal, 1)
 	signal.Notify(ch, syscall.SIGTERM)
 	defer signal.Stop(ch)
 	_, _ = os.Stdout.WriteString("READY\n")
-	<-ch
+
+	// Self-terminate if the wrapper exits early (preventing an orphaned child
+	// after wrapper.Wait() reaps the wrapper) or after a bounded safety timeout.
+	// SIGQUIT remains unhandled so the Go runtime dumps stacks and exits.
+	ticker := time.NewTicker(50 * time.Millisecond)
+	defer ticker.Stop()
+	deadline := time.NewTimer(15 * time.Second)
+	defer deadline.Stop()
+	for {
+		select {
+		case <-ch:
+			return
+		case <-deadline.C:
+			return
+		case <-ticker.C:
+			if os.Getppid() != parentPID {
+				return
+			}
+		}
+	}
 }
 
 func TestCommandModeIgnoresSigquit(t *testing.T) {
