@@ -80,6 +80,57 @@ func TestPRMMetricsEndpoint(t *testing.T) {
 		require.Empty(t, response[1].Counters)
 	})
 
+	t.Run("typed counters", func(t *testing.T) {
+		handler, uuid := setupHandler(nvml.DEVICE_ARCH_BLACKWELL, func(device *testDevice) {
+			device.readCounters = func(ids []nvml.PRMCounterId, port int) ([]nvml.PRMCounter_v1, error) {
+				out := make([]nvml.PRMCounter_v1, len(ids))
+				for i, id := range ids {
+					out[i].CounterId = uint32(id)
+					out[i].InData.LocalPort = uint32(port)
+					out[i].CounterValue = makeULLValue(uint64(port*1000) + uint64(id))
+				}
+				// The second counter is unsupported on this device.
+				out[1].CounterValue.Status = uint32(nvml.ERROR_NOT_SUPPORTED)
+				return out, nil
+			}
+		})
+
+		response := performRequest(t, handler, []model.PRMRequest{
+			{DeviceUUID: uuid, Port: 3, CounterIDs: RecoveryCounterIDs},
+		})
+
+		require.Len(t, response, 1)
+		require.Empty(t, response[0].Error)
+		require.Equal(t, map[string]uint64{CounterKey(CounterIDTimeSinceLastRecovery): 3102}, response[0].Counters)
+	})
+
+	t.Run("typed counters call failure", func(t *testing.T) {
+		for _, ret := range []nvml.Return{nvml.ERROR_NOT_SUPPORTED, nvml.ERROR_NO_PERMISSION} {
+			handler, uuid := setupHandler(nvml.DEVICE_ARCH_BLACKWELL, func(device *testDevice) {
+				device.readCounters = func([]nvml.PRMCounterId, int) ([]nvml.PRMCounter_v1, error) {
+					return nil, ret
+				}
+			})
+
+			response := performRequest(t, handler, []model.PRMRequest{
+				{DeviceUUID: uuid, Port: 1, CounterIDs: RecoveryCounterIDs},
+			})
+
+			require.Len(t, response, 1)
+			require.NotEmpty(t, response[0].Error)
+			require.Empty(t, response[0].Counters)
+		}
+	})
+
+	t.Run("typed counters pre blackwell", func(t *testing.T) {
+		handler, uuid := setupHandler(nvml.DEVICE_ARCH_HOPPER, nil)
+		response := performRequest(t, handler, []model.PRMRequest{
+			{DeviceUUID: uuid, Port: 1, CounterIDs: RecoveryCounterIDs},
+		})
+		require.Len(t, response, 1)
+		require.Contains(t, response[0].Error, "unsupported architecture")
+	})
+
 	t.Run("empty request list", func(t *testing.T) {
 		handler, _ := setupHandler(nvml.DEVICE_ARCH_BLACKWELL, nil)
 		response := performRequest(t, handler, []model.PRMRequest{})
@@ -134,4 +185,10 @@ func setupHandler(arch nvml.DeviceArchitecture, customize func(device *testDevic
 		}
 		return device, nil
 	}), testGPUUUID
+}
+
+func makeULLValue(v uint64) nvml.PRMCounterValue_v1 {
+	out := nvml.PRMCounterValue_v1{Status: uint32(nvml.SUCCESS), OutputType: uint32(nvml.VALUE_TYPE_UNSIGNED_LONG_LONG)}
+	binary.NativeEndian.PutUint64(out.OutputValue[:], v)
+	return out
 }

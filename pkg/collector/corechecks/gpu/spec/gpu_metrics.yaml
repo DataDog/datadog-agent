@@ -2383,6 +2383,42 @@ metrics:
         vgpu: false
       capabilities_required:
         nvlink: 7
+  nvlink.recovery.time_between_last_two:
+    metadata:
+      metric_type: gauge
+      description: Time in seconds between the last two NVLink recoveries of the port (PPCNT recovery counter 103). Assumes the raw NVML counter is in milliseconds (unconfirmed) and converts it to seconds. Not reported when the hardware reports the saturated value 65535 or the counter is unsupported.
+    tagsets:
+      - device
+      - nvlink
+    config_required:
+      - system_probe_prm
+    support:
+      unsupported_architectures: []
+      device_modes:
+        mig: false
+        mig_parent: false
+        physical: true
+        vgpu: false
+      capabilities_required:
+        nvlink: 7
+  nvlink.recovery.time_since_last:
+    metadata:
+      metric_type: gauge
+      description: Time in seconds since the last NVLink recovery of the port (PPCNT recovery counter 102). Assumes the raw NVML counter is in seconds (unconfirmed). Not reported when the hardware reports the saturated value 65535 or the counter is unsupported.
+    tagsets:
+      - device
+      - nvlink
+    config_required:
+      - system_probe_prm
+    support:
+      unsupported_architectures: []
+      device_modes:
+        mig: false
+        mig_parent: false
+        physical: true
+        vgpu: false
+      capabilities_required:
+        nvlink: 7
   nvlink.speed:
     metadata:
       metric_type: gauge

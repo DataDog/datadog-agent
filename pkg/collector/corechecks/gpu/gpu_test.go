@@ -768,9 +768,9 @@ func TestSyncNvmlHealthIssueWithNilReporter(t *testing.T) {
 }
 
 func TestCollectorsOnDeviceChanges(t *testing.T) {
-	// eBPF is disabled by default, and PLR requires the system-probe
-	// endpoint.
-	numSupportedCollectorTypes := nvidia.NumCollectors() - 2
+	// eBPF is disabled by default, and PLR and NVLink recovery require the
+	// system-probe endpoint.
+	numSupportedCollectorTypes := nvidia.NumCollectors() - 3
 
 	// mock up device count so that we can check when check collectors are created/destroyed
 	curDeviceCount := atomic.Int32{}
@@ -882,9 +882,9 @@ func TestCollectorsRetriedAfterCreationFailure(t *testing.T) {
 }
 
 func TestCollectorsOnMIGDeviceChanges(t *testing.T) {
-	// eBPF is disabled by default, and PLR requires the system-probe
-	// endpoint.
-	parentCollectorTypes := nvidia.NumCollectors() - 2
+	// eBPF is disabled by default, and PLR and NVLink recovery require the
+	// system-probe endpoint.
+	parentCollectorTypes := nvidia.NumCollectors() - 3
 	// MIG slices have no NVLink ports, so per-port NVLink collectors are not created, and
 	// state changes are only watched on physical devices.
 	migCollectorTypes := parentCollectorTypes - 5
@@ -2118,7 +2118,7 @@ func TestNvlinkErrorCounterDedupPrefersStatelessCollector(t *testing.T) {
 
 	disabled := []string{
 		"stateless", "sampling", "fields", "gpm", "device_events", "sharing",
-		"nvlink_plr", "nvlink_fec", "nvlink_gpm", "state_changes",
+		"nvlink_plr", "nvlink_recovery", "nvlink_fec", "nvlink_gpm", "state_changes",
 	}
 	deps := &nvidia.CollectorDependencies{
 		Workloadmeta: testutil.GetWorkloadMetaMockWithDefaultGPUs(t),
@@ -2521,6 +2521,7 @@ func setupMockCheckForMetricCollection(t *testing.T, config gpuspec.GPUConfig, a
 		for _, uuid := range cacheDeviceUUIDs {
 			for port := 1; port <= 2; port++ {
 				prmCache.SetCountersForTest(uuid, port, testPRMCounters(uint64(port*100)))
+				prmCache.SetTypedCountersForTest(uuid, port, prm.RecoveryCounterIDs, testRecoveryCounters())
 			}
 		}
 	}
@@ -2555,6 +2556,13 @@ func setupMockCheckForMetricCollection(t *testing.T, config gpuspec.GPUConfig, a
 		knownTagValues: knownTagValues,
 		wmeta:          wmeta,
 		fakeTagger:     fakeTagger,
+	}
+}
+
+func testRecoveryCounters() map[string]uint64 {
+	return map[string]uint64{
+		prm.CounterKey(prm.CounterIDTimeSinceLastRecovery):        10,
+		prm.CounterKey(prm.CounterIDTimeBetweenLastTwoRecoveries): 2000,
 	}
 }
 

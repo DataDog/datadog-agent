@@ -22,6 +22,7 @@ import (
 type prmMetricsSource interface {
 	RegisterRequest(model.PRMRequest)
 	GetCounters(deviceUUID string, port int) (map[string]uint64, error)
+	GetTypedCounters(deviceUUID string, port int, counterIDs []int) (map[string]uint64, error)
 }
 
 type nvlinkPLRCollector struct {

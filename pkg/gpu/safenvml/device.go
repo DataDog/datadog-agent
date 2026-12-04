@@ -89,6 +89,10 @@ type SafeDevice interface {
 	// ReadWritePRM_v1 performs a raw PRM read or write with TLV data.
 	//nolint:revive // Maintaining consistency with go-nvml API naming
 	ReadWritePRM_v1(buffer *nvml.PRMTLV_v1) error
+	// ReadPRMCounters_v1 reads the given typed PRM counters for a local port.
+	// Individual counters carry their own status in CounterValue.Status.
+	//nolint:revive // Maintaining consistency with go-nvml API naming
+	ReadPRMCounters_v1(counters []nvml.PRMCounterId, localPort int) ([]nvml.PRMCounter_v1, error)
 	// GetGpuInstanceId returns the GPU instance ID for MIG devices
 	//nolint:revive // Maintaining consistency with go-nvml API naming
 	GetGpuInstanceId() (int, error)

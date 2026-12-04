@@ -1,0 +1,7 @@
+---
+features:
+  - |
+    The GPU check now reports ``gpu.nvlink.recovery.time_since_last`` and
+    ``gpu.nvlink.recovery.time_between_last_two`` (in seconds) for each NVLink
+    port on NVIDIA Blackwell or newer GPUs. They require the system-probe
+    ``gpu.prm_endpoint_enabled`` option, which is enabled by default.

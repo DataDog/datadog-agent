@@ -63,6 +63,17 @@ func (h *Handler) HandlePRMMetrics(w http.ResponseWriter, req *http.Request) {
 			continue
 		}
 
+		if len(request.CounterIDs) > 0 {
+			counters, err := QueryTypedCounters(device, request.CounterIDs, request.Port)
+			if err != nil {
+				response.Error = fmt.Sprintf("query typed PRM counters %v for %s port %d: %v", request.CounterIDs, request.DeviceUUID, request.Port, err)
+			} else {
+				response.Counters = counters
+			}
+			responses = append(responses, response)
+			continue
+		}
+
 		counters, err := QueryPortCounters(device, request.Group, request.Port)
 		if err != nil {
 			response.Error = fmt.Sprintf("query PRM counters for %s port %d group 0x%x: %v", request.DeviceUUID, request.Port, request.Group, err)

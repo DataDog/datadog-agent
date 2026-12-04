@@ -45,6 +45,7 @@ const (
 	deviceEvents    CollectorName = "device_events"
 	nvlinkPLR       CollectorName = "nvlink_plr"
 	nvlinkFEC       CollectorName = "nvlink_fec"
+	nvlinkRecovery  CollectorName = "nvlink_recovery"
 	nvlinkFields    CollectorName = "nvlink_fields"
 	nvlinkStateless CollectorName = "nvlink_stateless"
 	nvlinkGPM       CollectorName = "nvlink_gpm"
@@ -73,6 +74,7 @@ var factory = map[CollectorName]subsystemBuilder{
 	field:           newFieldsCollector,
 	nvlinkPLR:       newNVLinkPLRCollector,
 	nvlinkFEC:       newNVLinkFECCollector,
+	nvlinkRecovery:  newNVLinkRecoveryCollector,
 	nvlinkFields:    newNVLinkFieldsCollector,
 	nvlinkStateless: newNVLinkStatelessCollector,
 	nvlinkGPM:       newNVLinkGPMCollector,
@@ -289,7 +291,7 @@ func collectorDisabled(name CollectorName, config gpuconfig.Config) bool {
 	switch name {
 	case ebpf:
 		return !config.Enabled || !config.EnableEBPFProbes
-	case nvlinkPLR:
+	case nvlinkPLR, nvlinkRecovery:
 		return !config.Enabled || !config.PRMEndpointEnabled
 	case sharing:
 		// KAI Scheduler fractions and shared-device replicas (time-slicing,

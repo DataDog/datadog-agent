@@ -11,6 +11,8 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strconv"
+	"strings"
 
 	"github.com/DataDog/datadog-agent/pkg/collector/corechecks/gpu/model"
 	sysprobeclient "github.com/DataDog/datadog-agent/pkg/system-probe/api/client"
@@ -18,9 +20,20 @@ import (
 	"github.com/DataDog/datadog-agent/pkg/util/log"
 )
 
+// prmCacheKey identifies a response. counterIDs is empty for raw group requests and a
+// canonical comma-separated list for typed counter requests, so both kinds can share a port.
 type prmCacheKey struct {
 	deviceUUID string
 	port       int
+	counterIDs string
+}
+
+func counterIDsKey(ids []int) string {
+	parts := make([]string, len(ids))
+	for i, id := range ids {
+		parts[i] = strconv.Itoa(id)
+	}
+	return strings.Join(parts, ",")
 }
 
 type prmCacheEntry struct {
@@ -45,7 +58,10 @@ func NewPRMCache(client *sysprobeclient.CheckClient) *PRMCache {
 
 // RegisterRequest records an additional request that should be refreshed on each run.
 func (c *PRMCache) RegisterRequest(request model.PRMRequest) {
-	if !slices.Contains(c.requests, request) {
+	if !slices.ContainsFunc(c.requests, func(r model.PRMRequest) bool {
+		return r.DeviceUUID == request.DeviceUUID && r.Port == request.Port &&
+			r.Group == request.Group && slices.Equal(r.CounterIDs, request.CounterIDs)
+	}) {
 		c.requests = append(c.requests, request)
 	}
 }
@@ -72,7 +88,7 @@ func (c *PRMCache) Refresh() error {
 
 	cache := make(map[prmCacheKey]prmCacheEntry, len(responses))
 	for _, response := range responses {
-		key := prmCacheKey{deviceUUID: response.Request.DeviceUUID, port: response.Request.Port}
+		key := prmCacheKey{deviceUUID: response.Request.DeviceUUID, port: response.Request.Port, counterIDs: counterIDsKey(response.Request.CounterIDs)}
 		entry := prmCacheEntry{counters: response.Counters}
 		if response.Error != "" {
 			entry.err = errors.New(response.Error)
@@ -89,6 +105,19 @@ func (c *PRMCache) GetCounters(deviceUUID string, port int) (map[string]uint64, 
 	entry, found := c.responses[prmCacheKey{deviceUUID: deviceUUID, port: port}]
 	if !found {
 		return nil, fmt.Errorf("missing PRM response for device %s port %d", deviceUUID, port)
+	}
+	if entry.err != nil {
+		return nil, entry.err
+	}
+	return entry.counters, nil
+}
+
+// GetTypedCounters returns the cached typed counters, keyed by decimal counter ID, for the
+// device/port/counter IDs request. Counters that failed individually are absent from the map.
+func (c *PRMCache) GetTypedCounters(deviceUUID string, port int, counterIDs []int) (map[string]uint64, error) {
+	entry, found := c.responses[prmCacheKey{deviceUUID: deviceUUID, port: port, counterIDs: counterIDsKey(counterIDs)}]
+	if !found {
+		return nil, fmt.Errorf("missing typed PRM response for device %s port %d", deviceUUID, port)
 	}
 	if entry.err != nil {
 		return nil, entry.err
