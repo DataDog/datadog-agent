@@ -81,20 +81,14 @@ func TestConfigureGPUResourceTiming(t *testing.T) {
 			now := time.Unix(1700000000, 0)
 			pub, err := gpuresources.NewPublisher(check.resourcePublisher.Options())
 			require.NoError(t, err)
-			tp, err := gpuresources.NewTypePublisher(gpuresources.TypeGPUDevice, pub.Options())
+			bp, err := gpuresources.NewBaseProvider(gpuresources.TypeGPUDevice, pub.Options(), nil)
 			require.NoError(t, err)
-			require.NoError(t, gpuresources.SubmitTyped(tp, []gpuresources.Device{{Hostname: "host", UUID: "gpu-device"}}, true))
-			pub.RegisterProvider(gpuresources.PriorityGPUDevice, providerFunc(tp.PublishNext))
+			require.NoError(t, bp.Submit(gpuresources.AsResources([]gpuresources.Device{{Hostname: "host", UUID: "gpu-device"}}), true))
+			pub.RegisterProvider(gpuresources.PriorityGPUDevice, bp)
 			require.NoError(t, pub.Publish(now, recorder))
 			var event genresources.GenericResourceEvent
 			require.NoError(t, proto.Unmarshal(recorder.payload, &event))
 			require.Equal(t, tc.expectedTTL, event.Resource.ExpireAt.AsTime().Sub(event.Resource.SeenAt.AsTime()))
 		})
 	}
-}
-
-type providerFunc func(now time.Time, sender gpuresources.Submitter) (bool, error)
-
-func (f providerFunc) Publish(now time.Time, sender gpuresources.Submitter) (bool, error) {
-	return f(now, sender)
 }

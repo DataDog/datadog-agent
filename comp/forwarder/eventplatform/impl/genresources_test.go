@@ -70,12 +70,13 @@ func (suite *EventPlatformForwarderTestSuite) TestGPUResourcesProtobufHTTP() {
 	suite.T().Cleanup(func() { ctx.Stop(); f.Stop() })
 	sender := &resourceSubmitter{forwarder: f}
 	now := time.Unix(1700000000, 0).UTC()
+	suite.config.SetInTest("hostname", "canonical-host")
 	publisher, err := gpuresources.NewPublisher(gpuresources.Options{TTL: 15 * time.Minute, MaxPerRun: 64})
 	suite.Require().NoError(err)
-	tp, err := gpuresources.NewTypePublisher(gpuresources.TypeGPUDevice, publisher.Options())
+	bp, err := gpuresources.NewBaseProvider(gpuresources.TypeGPUDevice, publisher.Options(), nil)
 	suite.Require().NoError(err)
-	suite.Require().NoError(gpuresources.SubmitTyped(tp, []gpuresources.Device{{Hostname: "canonical-host", UUID: "gpu-12345678-1234-5678-1234-111111111111", Model: "tesla_t4"}}, true))
-	publisher.RegisterProvider(gpuresources.PriorityGPUDevice, testProviderFunc(tp.PublishNext))
+	suite.Require().NoError(bp.Submit(gpuresources.AsResources([]gpuresources.Device{{Hostname: "canonical-host", UUID: "gpu-12345678-1234-5678-1234-111111111111", Model: "tesla_t4"}}), true))
+	publisher.RegisterProvider(gpuresources.PriorityGPUDevice, bp)
 	suite.Require().NoError(publisher.Publish(now, sender))
 	suite.Require().NoError(sender.err)
 	select {
@@ -97,10 +98,4 @@ func (suite *EventPlatformForwarderTestSuite) TestGPUResourcesProtobufHTTP() {
 	case <-time.After(5 * time.Second):
 		suite.FailNow("timed out waiting for GPU resource HTTP request")
 	}
-}
-
-type testProviderFunc func(now time.Time, sender gpuresources.Submitter) (bool, error)
-
-func (f testProviderFunc) Publish(now time.Time, sender gpuresources.Submitter) (bool, error) {
-	return f(now, sender)
 }

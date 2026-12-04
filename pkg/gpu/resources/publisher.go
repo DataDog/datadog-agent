@@ -6,6 +6,7 @@
 package resources
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/binary"
 	"encoding/json"
@@ -13,10 +14,12 @@ import (
 	"fmt"
 	"reflect"
 	"slices"
+	"strings"
 	"time"
 
 	eventplatform "github.com/DataDog/datadog-agent/comp/forwarder/eventplatform/def"
 	"github.com/DataDog/datadog-agent/pkg/proto/pbgo/genresources"
+	"github.com/DataDog/datadog-agent/pkg/util/hostname"
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/timestamppb"
 )
@@ -35,13 +38,17 @@ type Submitter interface{ EventPlatformEvent([]byte, string) }
 
 // ResourceProvider emits at most one resource event per Publish call.
 type ResourceProvider interface {
-	Publish(now time.Time, sender Submitter) (bool, error)
+	Publish(now time.Time, hostname string, sender Submitter) (bool, error)
 }
 
 // Resource is a publishable REDAPL resource.
 type Resource interface {
 	ResourceKey() string // normalized, globally unique
 }
+
+// Collector collects the current snapshot for a resource type.
+// Returning complete=false preserves prior refresh state and cursor.
+type Collector func(now time.Time, hostname string) (items []Resource, complete bool, err error)
 
 // Options controls resource retention and publication frequency.
 type Options struct {
@@ -71,15 +78,15 @@ func normalizeOptions(options Options) (Options, error) {
 
 type registeredProvider struct {
 	priority int
-	order    int
 	provider ResourceProvider
 }
 
 // Publisher coordinates resource publication across registered providers in
 // priority order, bounding total submissions per run.
 type Publisher struct {
-	options   Options
-	providers []registeredProvider
+	options    Options
+	providers  []registeredProvider
+	hostnameFn func(context.Context) (string, error)
 }
 
 // NewPublisher creates a publisher. A zero refresh interval selects TTL/4.
@@ -88,7 +95,10 @@ func NewPublisher(options Options) (*Publisher, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &Publisher{options: normalized}, nil
+	return &Publisher{
+		options:    normalized,
+		hostnameFn: hostname.Get,
+	}, nil
 }
 
 // Options returns the normalized publisher options.
@@ -109,25 +119,29 @@ func (p *Publisher) RegisterProvider(priority int, provider ResourceProvider) {
 	}
 	p.providers = append(p.providers, registeredProvider{
 		priority: priority,
-		order:    len(p.providers),
 		provider: provider,
 	})
-	slices.SortFunc(p.providers, func(a, b registeredProvider) int {
-		if a.priority != b.priority {
-			return b.priority - a.priority
-		}
-		return a.order - b.order
+	slices.SortStableFunc(p.providers, func(a, b registeredProvider) int {
+		return b.priority - a.priority
 	})
 }
 
-// Publish drains due resources from registered providers in priority order,
-// emitting at most MaxPerRun events total. Submission does not acknowledge delivery.
+// Publish resolves the canonical Agent hostname and drains due resources from
+// registered providers in priority order, emitting at most MaxPerRun events
+// total. Submission does not acknowledge delivery.
 func (p *Publisher) Publish(now time.Time, sender Submitter) error {
+	host, err := p.hostnameFn(context.Background())
+	if err != nil {
+		return fmt.Errorf("GPU resource hostname resolution failed: %w", err)
+	}
+	if strings.TrimSpace(host) == "" {
+		return errors.New("canonical Agent hostname is empty")
+	}
 	var failures []error
 	submitted := 0
 	for _, entry := range p.providers {
 		for submitted < p.options.MaxPerRun {
-			sent, err := entry.provider.Publish(now, sender)
+			sent, err := entry.provider.Publish(now, host, sender)
 			if err != nil {
 				failures = append(failures, err)
 			}
@@ -148,19 +162,24 @@ type published struct {
 	nextRefresh time.Time
 }
 
-// TypePublisher manages dedup, pruning, round-robin cursor, jittered refresh,
-// and protobuf encoding for a single REDAPL resource type.
-type TypePublisher struct {
+// BaseProvider implements ResourceProvider for a single REDAPL resource type,
+// managing once-per-timestamp collection, dedup, pruning, round-robin cursor,
+// jittered refresh, and protobuf encoding.
+type BaseProvider struct {
 	resourceType string
 	options      Options
+	collect      Collector
 	last         map[string]published
 	items        map[string]Resource
 	complete     bool
 	cursor       string
+	prepared     bool
+	lastPrepared time.Time
 }
 
-// NewTypePublisher creates a single-type publisher.
-func NewTypePublisher(resourceType string, options Options) (*TypePublisher, error) {
+// NewBaseProvider creates a BaseProvider for resourceType. If collect is non-nil,
+// Publish invokes it at most once per distinct timestamp.
+func NewBaseProvider(resourceType string, options Options, collect Collector) (*BaseProvider, error) {
 	if resourceType == "" {
 		return nil, errors.New("resource type must not be empty")
 	}
@@ -168,64 +187,76 @@ func NewTypePublisher(resourceType string, options Options) (*TypePublisher, err
 	if err != nil {
 		return nil, err
 	}
-	return &TypePublisher{
+	return &BaseProvider{
 		resourceType: resourceType,
 		options:      normalized,
+		collect:      collect,
 		last:         make(map[string]published),
 	}, nil
 }
 
-// SubmitTyped submits a typed slice of resources to tp.
-func SubmitTyped[T Resource](tp *TypePublisher, items []T, complete bool) error {
+// AsResources converts a typed resource slice into []Resource.
+func AsResources[T Resource](items []T) []Resource {
 	resources := make([]Resource, len(items))
 	for i := range items {
 		resources[i] = items[i]
 	}
-	return tp.Submit(resources, complete)
+	return resources
 }
 
 // Submit updates the current snapshot for this resource type. When complete is
-// false, existing refresh state and cursor are preserved and PublishNext emits
+// false, existing refresh state and cursor are preserved and Publish emits
 // nothing until a complete submission arrives.
-func (tp *TypePublisher) Submit(items []Resource, complete bool) error {
+func (b *BaseProvider) Submit(items []Resource, complete bool) error {
 	if !complete {
-		tp.complete = false
+		b.complete = false
 		return nil
 	}
 	var failures []error
 	byKey := make(map[string]Resource, len(items))
 	for _, item := range items {
 		if isNilResource(item) {
-			failures = append(failures, fmt.Errorf("%s: nil resource", tp.resourceType))
+			failures = append(failures, fmt.Errorf("%s: nil resource", b.resourceType))
 			continue
 		}
 		byKey[item.ResourceKey()] = item
 	}
-	for key := range tp.last {
+	for key := range b.last {
 		if _, exists := byKey[key]; !exists {
-			delete(tp.last, key)
+			delete(b.last, key)
 		}
 	}
-	tp.items = byKey
-	tp.complete = true
+	b.items = byKey
+	b.complete = true
 	return errors.Join(failures...)
 }
 
-// PublishNext sends the next changed or refresh-due resource, advancing the
-// round-robin cursor. It returns true if an event was sent, or false when no
-// due items remain.
-func (tp *TypePublisher) PublishNext(now time.Time, sender Submitter) (bool, error) {
-	if !tp.complete || len(tp.items) == 0 {
+// Publish refreshes the snapshot once per distinct timestamp (when a Collector
+// is configured) and sends the next changed or refresh-due resource.
+func (b *BaseProvider) Publish(now time.Time, hostname string, sender Submitter) (bool, error) {
+	var prepErr error
+	if b.collect != nil && (!b.prepared || !now.Equal(b.lastPrepared)) {
+		b.lastPrepared = now
+		b.prepared = true
+		items, complete, err := b.collect(now, hostname)
+		prepErr = errors.Join(err, b.Submit(items, complete))
+	}
+	sent, pubErr := b.publishNext(now, sender)
+	return sent, errors.Join(prepErr, pubErr)
+}
+
+func (b *BaseProvider) publishNext(now time.Time, sender Submitter) (bool, error) {
+	if !b.complete || len(b.items) == 0 {
 		return false, nil
 	}
-	keys := make([]string, 0, len(tp.items))
-	for key := range tp.items {
+	keys := make([]string, 0, len(b.items))
+	for key := range b.items {
 		keys = append(keys, key)
 	}
 	slices.Sort(keys)
 
 	start := 0
-	for start < len(keys) && keys[start] <= tp.cursor {
+	for start < len(keys) && keys[start] <= b.cursor {
 		start++
 	}
 	if start == len(keys) {
@@ -235,10 +266,10 @@ func (tp *TypePublisher) PublishNext(now time.Time, sender Submitter) (bool, err
 	var failures []error
 	for offset := 0; offset < len(keys); offset++ {
 		key := keys[(start+offset)%len(keys)]
-		tp.cursor = key
-		sent, err := tp.publishItem(now, key, tp.items[key], sender)
+		b.cursor = key
+		sent, err := b.publishItem(now, key, b.items[key], sender)
 		if err != nil {
-			failures = append(failures, fmt.Errorf("%s %s: %w", tp.resourceType, key, err))
+			failures = append(failures, fmt.Errorf("%s %s: %w", b.resourceType, key, err))
 			continue
 		}
 		if sent {
@@ -248,7 +279,7 @@ func (tp *TypePublisher) PublishNext(now time.Time, sender Submitter) (bool, err
 	return false, errors.Join(failures...)
 }
 
-func (tp *TypePublisher) publishItem(now time.Time, key string, item Resource, sender Submitter) (bool, error) {
+func (b *BaseProvider) publishItem(now time.Time, key string, item Resource, sender Submitter) (bool, error) {
 	// Each event replaces the whole resource, so the payload is exactly the
 	// resource as reported now; fields that are no longer reported are dropped.
 	encodedFields, err := json.Marshal(item)
@@ -258,7 +289,7 @@ func (tp *TypePublisher) publishItem(now time.Time, key string, item Resource, s
 	if len(encodedFields) > maxFieldsBytes {
 		return false, fmt.Errorf("payload is %d bytes, exceeding limit %d", len(encodedFields), maxFieldsBytes)
 	}
-	previous, exists := tp.last[key]
+	previous, exists := b.last[key]
 	digest := sha256.Sum256(encodedFields)
 	if exists && digest == previous.digest && now.Before(previous.nextRefresh) {
 		return false, nil
@@ -268,8 +299,8 @@ func (tp *TypePublisher) publishItem(now time.Time, key string, item Resource, s
 		// Using "agent" would attribute these resources to org 0.
 		Source: "integrations-core",
 		Resource: &genresources.GenericResource{
-			Type: tp.resourceType, Key: key, FieldsJson: encodedFields,
-			SeenAt: timestamppb.New(now), ExpireAt: timestamppb.New(now.Add(tp.options.TTL)),
+			Type: b.resourceType, Key: key, FieldsJson: encodedFields,
+			SeenAt: timestamppb.New(now), ExpireAt: timestamppb.New(now.Add(b.options.TTL)),
 		},
 	}
 	encoded, err := proto.Marshal(event)
@@ -277,9 +308,9 @@ func (tp *TypePublisher) publishItem(now time.Time, key string, item Resource, s
 		return false, fmt.Errorf("encode event: %w", err)
 	}
 	sender.EventPlatformEvent(encoded, eventplatform.EventTypeGenResources)
-	tp.last[key] = published{
+	b.last[key] = published{
 		digest:      digest,
-		nextRefresh: now.Add(tp.options.RefreshInterval + refreshJitter(tp.resourceType, key, tp.options.RefreshInterval)),
+		nextRefresh: now.Add(b.options.RefreshInterval + refreshJitter(b.resourceType, key, b.options.RefreshInterval)),
 	}
 	return true, nil
 }
