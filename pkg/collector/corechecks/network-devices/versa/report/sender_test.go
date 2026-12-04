@@ -248,7 +248,7 @@ func extractDurationComponents(d time.Duration) (years, days, hours, minutes, se
 }
 
 func TestSendDeviceMetrics(t *testing.T) {
-	TimeNow = mockTimeNow
+	setTimeNow(t, mockTimeNow)
 	tests := []struct {
 		name            string
 		appliances      []client.Appliance
@@ -545,7 +545,7 @@ func TestSendDeviceMetrics(t *testing.T) {
 }
 
 func TestSendDirectorDeviceMetrics(t *testing.T) {
-	TimeNow = mockTimeNow
+	setTimeNow(t, mockTimeNow)
 	tests := []struct {
 		name            string
 		director        *client.DirectorStatus
@@ -1928,7 +1928,7 @@ func TestSendSLAMetricsTableData(t *testing.T) {
 
 func TestSendSLAMetricsTimeseries(t *testing.T) {
 	pinDedupeClock(t, syntheticNow)
-	TimeNow = mockTimeNow
+	setTimeNow(t, mockTimeNow)
 	mockSender := mocksender.NewMockSender(t, "testID")
 	mockSender.On("GaugeWithTimestamp", mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything).Return()
 
@@ -2107,7 +2107,7 @@ func slaBuckets(drillKey string, firstMillis int64, count int) []client.SLAMetri
 // windows overlap: each run re-reports most buckets, and only the new ones go out.
 func TestSendSLAMetricsDedupeAcrossOverlappingWindows(t *testing.T) {
 	pinDedupeClock(t, syntheticNow)
-	TimeNow = mockTimeNow
+	setTimeNow(t, mockTimeNow)
 	mockSender := mocksender.NewMockSender(t, "testID")
 	mockSender.On("GaugeWithTimestamp", mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything).Return()
 	s := NewSender(mockSender, "default")
@@ -2134,7 +2134,7 @@ func TestSendSLAMetricsDedupeAcrossOverlappingWindows(t *testing.T) {
 // is tracked separately, so the second tenant is not mistaken for a resend.
 func TestSendSLAMetricsDedupeIsTenantKeyed(t *testing.T) {
 	pinDedupeClock(t, syntheticNow)
-	TimeNow = mockTimeNow
+	setTimeNow(t, mockTimeNow)
 	mockSender := mocksender.NewMockSender(t, "testID")
 	mockSender.On("GaugeWithTimestamp", mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything).Return()
 	s := NewSender(mockSender, "default")
@@ -2233,7 +2233,7 @@ func TestPathQoSTimeseriesPercentDropEndToEnd(t *testing.T) {
 	// Three buckets, of which the newest is held back as still filling.
 	require.Len(t, metrics, 2)
 
-	TimeNow = mockTimeNow
+	setTimeNow(t, mockTimeNow)
 	mockSender := mocksender.NewMockSender(t, "testID")
 	mockSender.On("GaugeWithTimestamp", mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything).Return(nil)
 	s := NewSender(mockSender, "default")
@@ -2253,7 +2253,7 @@ func TestPathQoSTimeseriesPercentDropEndToEnd(t *testing.T) {
 // earlier run already sent, keyed by tenant, as the SLA and QoS senders do.
 func TestSendBandwidthMetricsBucketsAndDedupe(t *testing.T) {
 	pinDedupeClock(t, syntheticNow)
-	TimeNow = mockTimeNow
+	setTimeNow(t, mockTimeNow)
 	const start = int64(1704067200000)
 	link := func(first, count int) []client.LinkUsageMetrics {
 		var out []client.LinkUsageMetrics
@@ -2290,7 +2290,7 @@ func TestSendBandwidthMetricsBucketsAndDedupe(t *testing.T) {
 
 func TestSendLinkStatusMetricsBucketsAndDedupe(t *testing.T) {
 	pinDedupeClock(t, syntheticNow)
-	TimeNow = mockTimeNow
+	setTimeNow(t, mockTimeNow)
 	const start = int64(1704067200000)
 	status := []client.LinkStatusMetrics{
 		{DrillKey: "site-001,circuit-a", Site: "site-001", AccessCircuit: "circuit-a", Availability: 100, Timestamp: start},
@@ -2308,7 +2308,7 @@ func TestSendLinkStatusMetricsBucketsAndDedupe(t *testing.T) {
 
 func TestSendTunnelMetricsBucketsAndDedupe(t *testing.T) {
 	pinDedupeClock(t, syntheticNow)
-	TimeNow = mockTimeNow
+	setTimeNow(t, mockTimeNow)
 	const start = int64(1704067200000)
 	tunnels := []client.TunnelMetrics{
 		{DrillKey: "appliance-001,10.0.0.1", Appliance: "appliance-001", LocalIP: "10.0.0.1", RemoteIP: "10.1.0.1", VpnProfName: "profile-a", VolumeTx: 5, Timestamp: start},
@@ -2327,7 +2327,7 @@ func TestSendTunnelMetricsBucketsAndDedupe(t *testing.T) {
 
 func TestSendSiteMetricsBucketsAndDedupe(t *testing.T) {
 	pinDedupeClock(t, syntheticNow)
-	TimeNow = mockTimeNow
+	setTimeNow(t, mockTimeNow)
 	const start = int64(1704067200000)
 	sites := []client.SiteMetrics{
 		{Site: "site-001", Address: "1 Example Street", Availability: 100, Timestamp: start},
@@ -2363,7 +2363,7 @@ func TestSendTimeseriesFallbacks(t *testing.T) {
 // cutoff, so no key would ever expire and every entity ever seen would stay in the map.
 func TestBucketWatermarksAreStoredInSeconds(t *testing.T) {
 	pinDedupeClock(t, syntheticNow)
-	TimeNow = mockTimeNow
+	setTimeNow(t, mockTimeNow)
 	mockSender := mocksender.NewMockSender(t, "testID")
 	mockSender.On("GaugeWithTimestamp", mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything).Return()
 
