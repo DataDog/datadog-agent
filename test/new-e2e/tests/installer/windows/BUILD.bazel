@@ -54,6 +54,7 @@ go_library(
 )
 
 # gazelle:exclude installer_test.go
+# gazelle:exclude package_version_test.go
 dd_agent_go_test(
     name = "windows_test",
     srcs = [
@@ -129,7 +130,10 @@ dd_agent_go_test(
 
 dd_agent_go_test(
     name = "installer_test",
-    srcs = ["installer_test.go"],
+    srcs = [
+        "installer_test.go",
+        "package_version_test.go",
+    ],
     embed = [":windows"],
     deps = [
         "//test/new-e2e/tests/installer/windows/consts",
