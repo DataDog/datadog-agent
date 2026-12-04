@@ -125,7 +125,7 @@ func TestGPUTopologyGVRsToCollect(t *testing.T) {
 			&metav1.APIResourceList{GroupVersion: "kueue.x-k8s.io/v1alpha1", APIResources: []metav1.APIResource{{Name: "topologies"}}},
 		)
 
-		gvrs := gpuTopologyGVRsToCollect(context.Background(), discoveryClient, newDynamicClient(), groupResources)
+		gvrs := gpuTopologyGVRsToCollect(t.Context(), discoveryClient, newDynamicClient(), groupResources)
 		assert.Equal(t, []schema.GroupVersionResource{flavorGVR, topologyGVR}, gvrs)
 	})
 
@@ -134,7 +134,7 @@ func TestGPUTopologyGVRsToCollect(t *testing.T) {
 			&metav1.APIResourceList{GroupVersion: "kueue.x-k8s.io/v1beta2", APIResources: []metav1.APIResource{{Name: "resourceflavors"}}},
 		)
 
-		gvrs := gpuTopologyGVRsToCollect(context.Background(), discoveryClient, newDynamicClient(), groupResources)
+		gvrs := gpuTopologyGVRsToCollect(t.Context(), discoveryClient, newDynamicClient(), groupResources)
 		assert.Equal(t, []schema.GroupVersionResource{flavorGVR}, gvrs)
 	})
 
@@ -148,7 +148,7 @@ func TestGPUTopologyGVRsToCollect(t *testing.T) {
 			return true, nil, k8serrors.NewForbidden(topologyGVR.GroupResource(), "", nil)
 		})
 
-		gvrs := gpuTopologyGVRsToCollect(context.Background(), discoveryClient, dynamicClient, groupResources)
+		gvrs := gpuTopologyGVRsToCollect(t.Context(), discoveryClient, dynamicClient, groupResources)
 		assert.Equal(t, []schema.GroupVersionResource{flavorGVR}, gvrs)
 	})
 
@@ -163,7 +163,7 @@ func TestGPUTopologyGVRsToCollect(t *testing.T) {
 		})
 
 		// The reflector retries it, so the resource is still collected
-		gvrs := gpuTopologyGVRsToCollect(context.Background(), discoveryClient, dynamicClient, groupResources)
+		gvrs := gpuTopologyGVRsToCollect(t.Context(), discoveryClient, dynamicClient, groupResources)
 		assert.Equal(t, []schema.GroupVersionResource{flavorGVR, topologyGVR}, gvrs)
 	})
 
@@ -182,14 +182,14 @@ func TestGPUTopologyGVRsToCollect(t *testing.T) {
 		t.Run("served", func(t *testing.T) {
 			// Kueue's topologies resource is another group, it isn't picked
 			discoveryClient := newDiscovery(kaiPodGroups, kueueTopologies, kaiTopologies)
-			gvrs := gpuTopologyGVRsToCollect(context.Background(), discoveryClient, newKAIDynamicClient(), kaiGroupResources)
+			gvrs := gpuTopologyGVRsToCollect(t.Context(), discoveryClient, newKAIDynamicClient(), kaiGroupResources)
 			assert.Equal(t, []schema.GroupVersionResource{kaiTopologyGVR}, gvrs)
 		})
 
 		t.Run("missing CRD", func(t *testing.T) {
 			// KAI releases without topology-aware scheduling
 			discoveryClient := newDiscovery(kaiPodGroups, kueueTopologies)
-			assert.Empty(t, gpuTopologyGVRsToCollect(context.Background(), discoveryClient, newKAIDynamicClient(), kaiGroupResources))
+			assert.Empty(t, gpuTopologyGVRsToCollect(t.Context(), discoveryClient, newKAIDynamicClient(), kaiGroupResources))
 		})
 
 		t.Run("missing RBAC", func(t *testing.T) {
@@ -198,7 +198,7 @@ func TestGPUTopologyGVRsToCollect(t *testing.T) {
 			dynamicClient.PrependReactor("list", "topologies", func(k8stesting.Action) (bool, runtime.Object, error) {
 				return true, nil, k8serrors.NewForbidden(kaiTopologyGVR.GroupResource(), "", nil)
 			})
-			assert.Empty(t, gpuTopologyGVRsToCollect(context.Background(), discoveryClient, dynamicClient, kaiGroupResources))
+			assert.Empty(t, gpuTopologyGVRsToCollect(t.Context(), discoveryClient, dynamicClient, kaiGroupResources))
 		})
 
 		t.Run("temporary error", func(t *testing.T) {
@@ -208,7 +208,7 @@ func TestGPUTopologyGVRsToCollect(t *testing.T) {
 				return true, nil, k8serrors.NewServiceUnavailable("overloaded")
 			})
 			// The reflector retries it, so the resource is still collected
-			gvrs := gpuTopologyGVRsToCollect(context.Background(), discoveryClient, dynamicClient, kaiGroupResources)
+			gvrs := gpuTopologyGVRsToCollect(t.Context(), discoveryClient, dynamicClient, kaiGroupResources)
 			assert.Equal(t, []schema.GroupVersionResource{kaiTopologyGVR}, gvrs)
 		})
 	})
@@ -448,7 +448,7 @@ func TestStartGPUTopologyKueueStores(t *testing.T) {
 
 			gate := gputopologygate.New()
 			gate.SetPodStore(syncedFakeStore{})
-			ctx, cancel := context.WithCancel(context.Background())
+			ctx, cancel := context.WithCancel(t.Context())
 			defer cancel()
 
 			readinessStores := startGPUTopologyKueueStores(ctx, mockedWorkloadmeta(t), discoveryClient, dynamicClient, dynamicClient, gate)
@@ -502,7 +502,7 @@ func TestStartGPUTopologyKAIStores(t *testing.T) {
 
 			gate := gputopologygate.New()
 			gate.SetPodStore(syncedFakeStore{})
-			ctx, cancel := context.WithCancel(context.Background())
+			ctx, cancel := context.WithCancel(t.Context())
 			defer cancel()
 
 			startGPUTopologyKAIStores(ctx, mockedWorkloadmeta(t), discoveryClient, dynamicClient, dynamicClient, gate)
@@ -535,7 +535,7 @@ func TestStartGPUTopologyKAIStores(t *testing.T) {
 		gate := gputopologygate.New()
 		gate.SetPodStore(syncedFakeStore{})
 		gate.AddStores(syncedFakeStore{}) // nodes
-		ctx, cancel := context.WithCancel(context.Background())
+		ctx, cancel := context.WithCancel(t.Context())
 		defer cancel()
 
 		startGPUTopologyKAIStores(ctx, mockedWorkloadmeta(t), discoveryClient, dynamicClient, dynamicClient, gate)

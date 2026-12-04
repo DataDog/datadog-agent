@@ -7597,11 +7597,11 @@ func TestProcessEventsIgnoresTopologies(t *testing.T) {
 	store := fxutil.Test[workloadmetamock.Mock](t, fx.Options(
 		fx.Provide(func() log.Component { return logmock.New(t) }),
 		fx.Provide(func() config.Component { return cfg }),
-		fx.Supply(context.Background()),
+		fx.Supply(t.Context()),
 		workloadmetafxmock.MockModule(workloadmeta.NewParams()),
 	))
 
-	collector := NewWorkloadMetaCollector(context.Background(), cfg, store, nil)
+	collector := NewWorkloadMetaCollector(t.Context(), cfg, store, nil)
 	collectorCh := make(chan []*types.TagInfo, 2)
 	collector.tagProcessor = &fakeProcessor{collectorCh}
 
