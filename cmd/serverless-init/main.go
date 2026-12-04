@@ -694,6 +694,8 @@ var serverlessProfileTags = []string{
 	"aas.subscription.id",
 	"aas.resource.group",
 	"aas.resource.id",
+	"aas.site.name",
+	"aas.site.slot",
 	// Cloud-agnostic origin tag
 	"_dd.origin",
 }
