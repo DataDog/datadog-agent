@@ -583,10 +583,11 @@ func (v *VersaCheck) Configure(senderManager sender.SenderManager, integrationCo
 		log.Warnf("analytics_gap %q is outside the values Versa documents (1MINUTE, 1HOUR, 1DAY) and may be rejected", v.config.AnalyticsGap)
 	}
 
-	// Timeseries holds back the newest bucket of every entity, so a window that cannot
-	// hold two buckets publishes nothing. Only queries that use the configured lookback
-	// count: DIA, applications and top users always query a 1 day window. The bucket size behind a 1MINUTE gap is tenant
-	// dependent (often 15 minutes), so warn below 45 minutes.
+	// Timeseries holds back the response's newest, still filling bucket, so a window
+	// that cannot hold two buckets publishes nothing. Only queries that use the
+	// configured lookback count: DIA, applications and top users always query a 1 day
+	// window. The bucket size behind a 1MINUTE gap is tenant dependent (often 15
+	// minutes), so warn below 45 minutes.
 	// The effective window is the configured one, or the client default when it is unset.
 	lookback := v.config.LookbackTimeWindowMinutes
 	if lookback <= 0 {
