@@ -462,7 +462,7 @@ func (s *packageApmInjectSuite) TestDefaultPackageVersion() {
 		"DD_APM_INSTRUMENTATION_ENABLED=host",
 		"DD_APM_INSTRUMENTATION_LIBRARIES=python",
 	)
-	// SSI installs python 3.x, although apmPackageDefaultVersions in pkg/fleet/installer/default_packages.go lists 4.
+	// The install script pins python to major 3 (defaultLibraryVersions in pkg/fleet/installer/setup/defaultscript/default_script.go).
 	s.host.AssertPackagePrefix("datadog-apm-library-python", "3.")
 }
 
