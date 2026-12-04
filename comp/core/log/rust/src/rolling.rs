@@ -21,6 +21,8 @@ pub(crate) struct RollingFile {
     max_rolls: usize,
     file: Option<File>,
     size: u64,
+    /// Size at which the next roll is attempted: `max_size`, or later after a failed roll.
+    roll_at: u64,
 }
 
 impl RollingFile {
@@ -32,6 +34,7 @@ impl RollingFile {
             max_rolls,
             file: None,
             size: 0,
+            roll_at: max_size,
         };
         rolling.open_if_needed()?;
         Ok(rolling)
@@ -62,18 +65,22 @@ impl RollingFile {
     /// roll is retried once another `max_size` bytes have been written. On Windows a
     /// rename fails while another process holds the file without delete sharing.
     pub(crate) fn write_record(&mut self, buf: &[u8]) -> io::Result<()> {
-        if self.file.is_some()
-            && self.size >= self.max_size
-            && let Err(err) = self.roll()
-        {
-            let _ = io::stderr().write_all(
-                format!(
-                    "WARNING: could not roll log file {}: {err}\n",
-                    self.path.display()
-                )
-                .as_bytes(),
-            );
-            self.size = 0;
+        if self.file.is_some() && self.size >= self.roll_at {
+            match self.roll() {
+                Ok(()) => self.roll_at = self.max_size,
+                Err(err) => {
+                    let _ = io::stderr().write_all(
+                        format!(
+                            "WARNING: could not roll log file {}: {err}\n",
+                            self.path.display()
+                        )
+                        .as_bytes(),
+                    );
+                    // Reopen first, so the threshold counts from the length the file has.
+                    self.open_if_needed()?;
+                    self.roll_at = self.size.saturating_add(self.max_size);
+                }
+            }
         }
         self.open_if_needed()?;
         let Some(file) = self.file.as_mut() else {
@@ -234,6 +241,40 @@ mod tests {
         assert_eq!(read(&path, 0).as_deref(), Some("next"));
         assert!(dir.path().join("test.log.notanumber").exists());
         assert!(dir.path().join("other.log.9").exists());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn failed_roll_waits_for_another_max_size_bytes() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("test.log");
+        fs::write(&path, "1234").unwrap();
+        let mut rolling = RollingFile::open(path.clone(), 4, 1).unwrap();
+        // A read-only directory makes the rename fail while appends still succeed, like
+        // a Windows reader holding the file without delete sharing.
+        fs::set_permissions(dir.path(), fs::Permissions::from_mode(0o555)).unwrap();
+        if fs::write(dir.path().join("probe"), "").is_ok() {
+            // Running as root, which ignores directory permissions.
+            fs::set_permissions(dir.path(), fs::Permissions::from_mode(0o755)).unwrap();
+            return;
+        }
+
+        write_all(&mut rolling, &["a"]);
+        assert_eq!(
+            rolling.roll_at, 8,
+            "retry once another max_size bytes are written"
+        );
+        write_all(&mut rolling, &["b", "c"]);
+        assert_eq!(rolling.roll_at, 8, "no retry before the new threshold");
+
+        fs::set_permissions(dir.path(), fs::Permissions::from_mode(0o755)).unwrap();
+        write_all(&mut rolling, &["d", "e"]);
+
+        assert_eq!(read(&path, 1).as_deref(), Some("1234abcd"));
+        assert_eq!(read(&path, 0).as_deref(), Some("e"));
+        assert_eq!(rolling.roll_at, 4);
     }
 
     #[test]

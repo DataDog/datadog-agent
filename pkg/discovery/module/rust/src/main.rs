@@ -428,8 +428,9 @@ async fn main() -> Result<()> {
         logger_name: "SYS-PROBE-LITE",
         level: args.log_level.to_level_filter(),
         log_file: args.log_file.clone(),
-        log_file_max_size: dd_agent_log::DEFAULT_LOG_FILE_MAX_SIZE,
-        log_file_max_rolls: dd_agent_log::DEFAULT_LOG_FILE_MAX_ROLLS,
+        // Never rolls, so `--log-file` stays append-only as before.
+        log_file_max_size: u64::MAX,
+        log_file_max_rolls: 0,
     })?;
     info!("Starting system-probe-lite");
     for arg in &args.unknown_args {
