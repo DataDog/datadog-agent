@@ -106,7 +106,7 @@ func TestHandleRCFlareTask_SendError(t *testing.T) {
 	createDCAArchiveFunc = func(_ bool, _, _ string, _ ProfileData, _ flaretypes.FlareArgs, _ status.Component, _ diagnose.Component, _ ipc.Component) (string, error) {
 		return archivePath, nil
 	}
-	sendFlareFunc = func(_ pkgconfigmodel.Reader, _, _, _, _, _ string, _ flarehelpers.FlareSource) (string, error) {
+	sendFlareFunc = func(_ pkgconfigmodel.Reader, _, _, _, _, _, _ string, _ flarehelpers.FlareSource) (string, error) {
 		return "", errors.New("send failed")
 	}
 
@@ -143,7 +143,7 @@ func TestHandleRCFlareTask_HappyPath(t *testing.T) {
 	getClusterAgentIdentityFunc = func() (string, string, string, error) {
 		return "squirtle-b", "datadog-agent", "datadog-agent-cluster-agent-abc123", nil
 	}
-	sendFlareFunc = func(_ pkgconfigmodel.Reader, archivePath, caseID, userHandle, _, _ string, source flarehelpers.FlareSource) (string, error) {
+	sendFlareFunc = func(_ pkgconfigmodel.Reader, archivePath, caseID, userHandle, _, _, _ string, source flarehelpers.FlareSource) (string, error) {
 		capturedArchivePath = archivePath
 		capturedCaseID = caseID
 		capturedUserHandle = userHandle
@@ -200,7 +200,7 @@ func TestHandleRCFlareTask_RemovesArchiveOnSendError(t *testing.T) {
 		return "cluster", "namespace", "pod", nil
 	}
 	var sentPaths []string
-	sendFlareFunc = func(_ pkgconfigmodel.Reader, archivePath, _, _, _, _ string, _ flarehelpers.FlareSource) (string, error) {
+	sendFlareFunc = func(_ pkgconfigmodel.Reader, archivePath, _, _, _, _, _ string, _ flarehelpers.FlareSource) (string, error) {
 		require.FileExists(t, archivePath)
 		sentPaths = append(sentPaths, archivePath)
 		return "", errors.New("send failed")
@@ -244,7 +244,7 @@ func TestHandleRCFlareTask_SourceAndTagsForwarded(t *testing.T) {
 	}
 
 	var capturedSource flarehelpers.FlareSource
-	sendFlareFunc = func(_ pkgconfigmodel.Reader, _, _, _, _, _ string, src flarehelpers.FlareSource) (string, error) {
+	sendFlareFunc = func(_ pkgconfigmodel.Reader, _, _, _, _, _, _ string, src flarehelpers.FlareSource) (string, error) {
 		capturedSource = src
 		return "ok", nil
 	}
@@ -280,7 +280,7 @@ func TestHandleRCFlareTask_MalformedTagsIgnored(t *testing.T) {
 	}
 
 	var capturedSource flarehelpers.FlareSource
-	sendFlareFunc = func(_ pkgconfigmodel.Reader, _, _, _, _, _ string, src flarehelpers.FlareSource) (string, error) {
+	sendFlareFunc = func(_ pkgconfigmodel.Reader, _, _, _, _, _, _ string, src flarehelpers.FlareSource) (string, error) {
 		capturedSource = src
 		return "ok", nil
 	}
@@ -312,7 +312,7 @@ func TestHandleRCFlareTask_LogFile(t *testing.T) {
 		capturedLogFile = logFile
 		return archivePath, nil
 	}
-	sendFlareFunc = func(_ pkgconfigmodel.Reader, _, _, _, _, _ string, _ flarehelpers.FlareSource) (string, error) {
+	sendFlareFunc = func(_ pkgconfigmodel.Reader, _, _, _, _, _, _ string, _ flarehelpers.FlareSource) (string, error) {
 		return "ok", nil
 	}
 
@@ -355,7 +355,7 @@ func TestHandleRCFlareTask_ProfilingArgs(t *testing.T) {
 		capturedArgs = args
 		return archivePath, nil
 	}
-	sendFlareFunc = func(_ pkgconfigmodel.Reader, _, _, _, _, _ string, _ flarehelpers.FlareSource) (string, error) {
+	sendFlareFunc = func(_ pkgconfigmodel.Reader, _, _, _, _, _, _ string, _ flarehelpers.FlareSource) (string, error) {
 		return "ok", nil
 	}
 
