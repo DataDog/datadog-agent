@@ -1926,16 +1926,19 @@ func (s *configMacOSSuite) TestStopEdgeCasesMacOS() {
 		// which runs the preStopConfigExperiment hook and then discards etc-exp: both are killed.
 		expDaemonPID := s.jobPID(installerDaemonExperimentLabel)
 		require.NotEmpty(s.T(), expDaemonPID, "the experiment installer daemon should be running before the stop")
-		s.startCommandDiesWatcher(expDaemonPID)
-		defer s.stopCommandDiesWatcher()
+		// The cleanup is registered before the watcher starts, so a watcher left running by a failed
+		// start is stopped before runIsolated returns the host to rest.
+		watcherDir := s.newCommandDiesWatcherDir()
+		defer s.stopCommandDiesWatcher(watcherDir)
+		s.startCommandDiesWatcher(watcherDir, expDaemonPID)
 		s.pushStopUntilRequested()
 		// The watcher's log says whether the kill landed while etc-exp was still the experiment's.
 		require.EventuallyWithT(s.T(), func(c *assert.CollectT) {
-			assert.Contains(c, s.commandDiesWatcherLog(), "killed "+expDaemonPID, "the watcher should have killed the experiment daemon")
+			assert.Contains(c, s.commandDiesWatcherLog(watcherDir), "killed "+expDaemonPID, "the watcher should have killed the experiment daemon")
 		}, 10*time.Second, time.Second)
-		watcherLog := s.commandDiesWatcherLog()
+		watcherLog := s.commandDiesWatcherLog(watcherDir)
 		s.T().Logf("command-dies watcher:\n%s", watcherLog)
-		require.Regexp(s.T(), `killed `+expDaemonPID+` command=\[[0-9][0-9 ]*\] etc-exp=Directory`, watcherLog,
+		require.Regexp(s.T(), `killed `+expDaemonPID+` command=\[[0-9][0-9 ]*\] command_killed=yes etc-exp=Directory`, watcherLog,
 			"the watcher should kill the stop command and the daemon before the stop discarded etc-exp")
 
 		require.EventuallyWithT(s.T(), func(c *assert.CollectT) {
@@ -1982,13 +1985,9 @@ func (s *configMacOSSuite) pushStopUntilRequested() {
 	require.FailNow(s.T(), "stop_experiment_config: the daemon never ran the stop")
 }
 
-const (
-	commandDiesWatcherScript = "/var/tmp/e2e-command-dies.sh"
-	commandDiesWatcherLog    = "/var/tmp/e2e-command-dies.log"
-	// commandDiesWatcherMatch matches the watcher's command line but not the one of the shell that
-	// runs pgrep or pkill with it.
-	commandDiesWatcherMatch = "'[/]var/tmp/e2e-command-dies.sh'"
-)
+// commandDiesWatcherDirPrefix prefixes the directory newCommandDiesWatcherDir creates for the
+// watcher's script and log.
+const commandDiesWatcherDirPrefix = "/var/tmp/e2e-command-dies."
 
 // commandDiesWatcher kills the experiment daemon ($2) and the stop command it runs as soon as the
 // deadline ($1) is gone, which is how the stop's hook asks the unit supervisor for the stable jobs,
@@ -2004,11 +2003,14 @@ n=0
 while [ "$n" -lt 12000 ]; do
 	if [ ! -e "$1" ]; then
 		cmd=$(pgrep -P "$2" -f remove-config-experiment | tr '\n' ' ')
-		[ -n "$cmd" ] && kill -9 $cmd
+		cmdkilled=no
+		if [ -n "$cmd" ] && kill -9 $cmd; then
+			cmdkilled=yes
+		fi
 		if kill -9 "$2"; then
-			echo "killed $2 command=[${cmd% }] etc-exp=$(/usr/bin/stat -f %HT "$3") at $(date +%s)"
+			echo "killed $2 command=[${cmd% }] command_killed=$cmdkilled etc-exp=$(/usr/bin/stat -f %HT "$3") at $(date +%s)"
 		else
-			echo "kill of $2 failed, command=[${cmd% }] at $(date +%s)"
+			echo "kill of $2 failed, command=[${cmd% }] command_killed=$cmdkilled at $(date +%s)"
 		fi
 		exit 0
 	fi
@@ -2018,35 +2020,55 @@ done
 echo "timeout at $(date +%s)"
 `
 
-// startCommandDiesWatcher starts commandDiesWatcher on the host for pid, and returns once it runs.
+// newCommandDiesWatcherDir creates a new directory for the watcher's script and log, as root with
+// mode 0700 (mktemp -d), so nothing else on the host can write in it.
+func (s *configMacOSSuite) newCommandDiesWatcherDir() string {
+	out, err := s.Env().RemoteHost.Execute("sudo mktemp -d " + commandDiesWatcherDirPrefix + "XXXXXX")
+	require.NoError(s.T(), err, "could not create the command-dies watcher's directory")
+	dir := strings.TrimSpace(out)
+	require.True(s.T(), strings.HasPrefix(dir, commandDiesWatcherDirPrefix), "unexpected watcher directory %q", dir)
+	return dir
+}
+
+// commandDiesWatcherMatch matches the command line of the watcher in dir for pgrep or pkill, but not
+// the one of the shell that runs them with it.
+func commandDiesWatcherMatch(dir string) string {
+	return "'[" + dir[:1] + "]" + dir[1:] + "/watcher.sh'"
+}
+
+// startCommandDiesWatcher starts commandDiesWatcher on the host for pid, from dir, and returns once
+// it runs.
 //
 // It runs as root in a session of its own (setsid), with no standard stream tied to the ssh command
 // that starts it, so it does not depend on that command outliving its return.
-func (s *configMacOSSuite) startCommandDiesWatcher(pid string) {
-	_, err := s.Env().RemoteHost.Execute(fmt.Sprintf(`echo %s | base64 -D | sudo tee %s >/dev/null && sudo chmod 755 %[2]s`,
-		base64.StdEncoding.EncodeToString([]byte(commandDiesWatcher)), commandDiesWatcherScript))
+func (s *configMacOSSuite) startCommandDiesWatcher(dir, pid string) {
+	_, err := s.Env().RemoteHost.Execute(fmt.Sprintf(`echo %s | base64 -D | sudo tee %s/watcher.sh >/dev/null && sudo chmod 700 %[2]s/watcher.sh`,
+		base64.StdEncoding.EncodeToString([]byte(commandDiesWatcher)), dir))
 	require.NoError(s.T(), err, "could not write the command-dies watcher")
 	_, err = s.Env().RemoteHost.Execute(fmt.Sprintf(
-		`sudo sh -c 'rm -f %[1]s; /usr/bin/perl -MPOSIX -e "POSIX::setsid(); exec @ARGV" %[2]s %[3]s %[4]s /opt/datadog-agent/etc-exp </dev/null >%[1]s 2>&1 &'`,
-		commandDiesWatcherLog, commandDiesWatcherScript, experimentDeadlinePath, pid))
+		`sudo sh -c '/usr/bin/perl -MPOSIX -e "POSIX::setsid(); exec @ARGV" %[1]s/watcher.sh %[2]s %[3]s /opt/datadog-agent/etc-exp </dev/null >%[1]s/watcher.log 2>&1 &'`,
+		dir, experimentDeadlinePath, pid))
 	require.NoError(s.T(), err, "could not start the command-dies watcher")
 	require.Eventually(s.T(), func() bool {
-		_, err := s.Env().RemoteHost.Execute("pgrep -f " + commandDiesWatcherMatch)
-		return err == nil && strings.HasPrefix(s.commandDiesWatcherLog(), "start ")
+		_, err := s.Env().RemoteHost.Execute("pgrep -f " + commandDiesWatcherMatch(dir))
+		return err == nil && strings.HasPrefix(s.commandDiesWatcherLog(dir), "start ")
 	}, 10*time.Second, 500*time.Millisecond, "the command-dies watcher should be running")
 }
 
-// commandDiesWatcherLog returns what commandDiesWatcher logged so far.
-func (s *configMacOSSuite) commandDiesWatcherLog() string {
-	out, err := s.Env().RemoteHost.Execute("sudo cat " + commandDiesWatcherLog + " 2>/dev/null || true")
+// commandDiesWatcherLog returns what the watcher in dir logged so far.
+func (s *configMacOSSuite) commandDiesWatcherLog(dir string) string {
+	out, err := s.Env().RemoteHost.Execute("sudo cat " + dir + "/watcher.log 2>/dev/null || true")
 	require.NoError(s.T(), err)
 	return strings.TrimSpace(out)
 }
 
-// stopCommandDiesWatcher stops commandDiesWatcher if it still runs, and removes its files.
-func (s *configMacOSSuite) stopCommandDiesWatcher() {
-	_, err := s.Env().RemoteHost.Execute(fmt.Sprintf("sudo pkill -f %s; sudo rm -f %s %s; true",
-		commandDiesWatcherMatch, commandDiesWatcherScript, commandDiesWatcherLog))
+// stopCommandDiesWatcher stops the watcher in dir if it still runs, and removes dir. It is safe to
+// call when the watcher never started.
+func (s *configMacOSSuite) stopCommandDiesWatcher(dir string) {
+	if !strings.HasPrefix(dir, commandDiesWatcherDirPrefix) {
+		return
+	}
+	_, err := s.Env().RemoteHost.Execute(fmt.Sprintf("sudo pkill -f %s; sudo rm -rf %s; true", commandDiesWatcherMatch(dir), dir))
 	assert.NoError(s.T(), err, "could not clean up the command-dies watcher")
 }
 
