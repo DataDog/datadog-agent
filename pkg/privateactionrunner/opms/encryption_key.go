@@ -18,7 +18,7 @@ import (
 )
 
 const (
-	registerEncryptionKeyPath = "/api/v2/on-prem-management-service/runner/encryption-key"
+	registerEncryptionKeyPath = "/api/unstable/on-prem-management-service/runner/encryption-key"
 
 	// EncryptionKeyIDClaim binds the registered key to the identity-signed runner JWT.
 	EncryptionKeyIDClaim = "encryption_key_id"
