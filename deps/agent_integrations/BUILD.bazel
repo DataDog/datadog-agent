@@ -5,7 +5,7 @@ load("@rules_python//python:py_binary.bzl", "py_binary")
 load("//bazel/rules/dd_strip:dd_strip.bzl", "dd_strip_symbols")
 load("//compliance:package_licenses.bzl", "package_licenses")
 load("//packages/rules:agent_path.bzl", "conf_dir")
-load(":defs.bzl", "install_wheels")
+load(":defs.bzl", "dependency_wheels", "dependency_wheels_duplicates", "dependency_wheels_links", "install_wheels")
 load(":dependency_wheels_test.bzl", "dependency_wheels_test_suite")
 load(":source_packages_test.bzl", "source_packages_test_suite")
 
@@ -39,33 +39,13 @@ entrypoints_dirname = select({
     "//conditions:default": "bin",
 })
 
-no_dependency_wheels_error = "No integration dependency lockfile repo is configured for this target platform."
-
 install_wheels(
     name = "integrations",
     srcs = [
         "@integration_source_packages//:all_wheels",
         "@pip//file",
-    ] + select(
-        {
-            "//:linux_x86_64": ["@integration_dependency_wheels_linux_x86_64//:dependency_wheels"],
-            "//:linux_arm64": ["@integration_dependency_wheels_linux_aarch64//:dependency_wheels"],
-            "//:macos_x86_64": ["@integration_dependency_wheels_macos_x86_64//:dependency_wheels"],
-            "//:macos_arm64": ["@integration_dependency_wheels_macos_aarch64//:dependency_wheels"],
-            "//:windows_x86_64": ["@integration_dependency_wheels_windows_x86_64//:dependency_wheels"],
-        },
-        no_match_error = no_dependency_wheels_error,
-    ),
-    duplicates = select(
-        {
-            "//:linux_x86_64": "@integration_dependency_wheels_linux_x86_64//:duplicate_libs.json",
-            "//:linux_arm64": "@integration_dependency_wheels_linux_aarch64//:duplicate_libs.json",
-            "//:macos_x86_64": "@integration_dependency_wheels_macos_x86_64//:duplicate_libs.json",
-            "//:macos_arm64": "@integration_dependency_wheels_macos_aarch64//:duplicate_libs.json",
-            "//:windows_x86_64": "@integration_dependency_wheels_windows_x86_64//:duplicate_libs.json",
-        },
-        no_match_error = no_dependency_wheels_error,
-    ),
+    ] + dependency_wheels(),
+    duplicates = dependency_wheels_duplicates(),
     entrypoints_dirname = entrypoints_dirname,
     script_interpreter_relative_path = embedded_dir + select({
         "@platforms//os:windows": "/python.exe",
@@ -110,16 +90,7 @@ pkg_files(
 
 pkg_filegroup(
     name = "duplicate_lib_links",
-    srcs = select(
-        {
-            "//:linux_x86_64": ["@integration_dependency_wheels_linux_x86_64//:duplicate_lib_links"],
-            "//:linux_arm64": ["@integration_dependency_wheels_linux_aarch64//:duplicate_lib_links"],
-            "//:macos_x86_64": ["@integration_dependency_wheels_macos_x86_64//:duplicate_lib_links"],
-            "//:macos_arm64": ["@integration_dependency_wheels_macos_aarch64//:duplicate_lib_links"],
-            "//:windows_x86_64": ["@integration_dependency_wheels_windows_x86_64//:duplicate_lib_links"],
-        },
-        no_match_error = no_dependency_wheels_error,
-    ),
+    srcs = dependency_wheels_links(),
     prefix = embedded_dir,
     tags = ["manual"],
 )

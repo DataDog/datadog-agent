@@ -71,6 +71,32 @@ def _install_wheels_impl(ctx):
 def _is_windows_target(ctx):
     return ctx.target_platform_has_constraint(ctx.attr._windows_constraint[platform_common.ConstraintValueInfo])
 
+_DEPENDENCY_WHEELS_REPOS = {
+    Label("//:linux_x86_64"): "@integration_dependency_wheels_linux_x86_64",
+    Label("//:linux_arm64"): "@integration_dependency_wheels_linux_aarch64",
+    Label("//:macos_x86_64"): "@integration_dependency_wheels_macos_x86_64",
+    Label("//:macos_arm64"): "@integration_dependency_wheels_macos_aarch64",
+    Label("//:windows_x86_64"): "@integration_dependency_wheels_windows_x86_64",
+}
+
+def _dependency_wheels_select(target, as_list):
+    return select(
+        {
+            setting: [Label(repo + "//:" + target)] if as_list else Label(repo + "//:" + target)
+            for setting, repo in _DEPENDENCY_WHEELS_REPOS.items()
+        },
+        no_match_error = "No integration dependency lockfile repo is configured for this target platform.",
+    )
+
+def dependency_wheels():
+    return _dependency_wheels_select("dependency_wheels", as_list = True)
+
+def dependency_wheels_duplicates():
+    return _dependency_wheels_select("duplicate_libs.json", as_list = False)
+
+def dependency_wheels_links():
+    return _dependency_wheels_select("duplicate_lib_links", as_list = True)
+
 pyproject_wheel = rule(
     implementation = _pyproject_wheel_impl,
     attrs = {
