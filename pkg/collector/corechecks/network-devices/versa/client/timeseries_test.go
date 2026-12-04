@@ -223,3 +223,16 @@ func TestFlattenTimeseriesRealShape(t *testing.T) {
 	assert.Equal(t, 20.0, parsed[0].Delay)
 	assert.Equal(t, 22.5, parsed[0].PDULossRatio)
 }
+
+// A still filling bucket can come back with only null values. It is still the response's
+// newest bucket, so it is held back and the complete bucket before it is published.
+func TestFlattenTimeseriesNullOnlyNewestBucketIsHeldBack(t *testing.T) {
+	rows, dropped := flattenTimeseries([]AnalyticsTimeseries{
+		series("branch-1,hub-1", "delay", point(1700000000000, 99.0), point(1700000900000, nil)),
+		series("branch-1,hub-1", "fwdLossRatio", point(1700000000000, 0.5), point(1700000900000, nil)),
+	}, []string{"delay", "fwdLossRatio"}, 2)
+
+	require.Len(t, rows, 1)
+	assert.Equal(t, int64(1700000000000), rows[0].timestamp)
+	assert.Zero(t, dropped)
+}
