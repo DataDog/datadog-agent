@@ -993,8 +993,7 @@ type seriesDetectorAdapter struct {
 	windowSec int64
 
 	// Refresh on catalog or filterable metadata changes.
-	cachedRefs []observerdef.SeriesRef
-	cachedGen  uint64
+	selection detectorSeriesSelection
 
 	// Freshness is independent for each aggregation.
 	lastVisibleCount map[observerdef.QueryHandle]int
@@ -1019,8 +1018,7 @@ func (a *seriesDetectorAdapter) Ready() bool {
 // Reset clears adapter-local caches and resets the wrapped detector when supported.
 func (a *seriesDetectorAdapter) Reset() {
 	a.lastVisibleCount = make(map[observerdef.QueryHandle]int)
-	a.cachedRefs = nil
-	a.cachedGen = 0
+	a.selection = detectorSeriesSelection{}
 	if resetter, ok := a.detector.(interface{ Reset() }); ok {
 		resetter.Reset()
 	}
@@ -1034,7 +1032,7 @@ func (a *seriesDetectorAdapter) Reset() {
 // Concurrency invariant: this method runs on the single observerImpl.run()
 // goroutine that drives every other adapter callback (Detect, Reset). The
 // engine's fanOutSeriesRemoval is the only caller. Mutating lastVisibleCount
-// and cachedRefs without a lock is safe under that invariant only.
+// and the selection cache without a lock is safe under that invariant only.
 func (a *seriesDetectorAdapter) RemoveSeries(refs []observerdef.SeriesRef) {
 	if len(refs) == 0 {
 		return
@@ -1046,26 +1044,24 @@ func (a *seriesDetectorAdapter) RemoveSeries(refs []observerdef.SeriesRef) {
 			}
 		}
 	}
-	a.cachedRefs = nil
-	a.cachedGen = 0
+	a.selection = detectorSeriesSelection{}
 	if remover, ok := a.detector.(observerdef.SeriesRemover); ok {
 		remover.RemoveSeries(refs)
 	}
 }
 
 func (a *seriesDetectorAdapter) Detect(storage observerdef.StorageReader, dataTime int64, filter observerdef.DetectionFilter) observerdef.DetectionResult {
-	aggregations, numAggregations := detectorAggregations(filter.Aggregations)
-	gen := storage.SeriesGeneration()
-	if a.cachedRefs == nil || gen != a.cachedGen {
-		a.cachedRefs = listSeriesRefs(storage, detectorSeriesFilter(filter), a.cachedRefs)
-		a.cachedGen = gen
-	}
+	aggregations, numAggregations := detectorAggregationCandidates(filter)
+	a.selection.refresh(storage, filter)
 
 	var allAnomalies []observerdef.Anomaly
 
-	for _, ref := range a.cachedRefs {
+	for i, ref := range a.selection.refs {
 		visibleCount := storage.PointCountUpTo(ref, dataTime)
 		for _, agg := range aggregations[:numAggregations] {
+			if !a.selection.allows(i, agg) {
+				continue
+			}
 			if !supportsSeriesAggregate(storage, ref, agg) {
 				continue
 			}
@@ -1630,6 +1626,11 @@ func (o *observerImpl) IngestMetricSync(source string, sample observerdef.Metric
 	}
 	o.replayMu.Lock()
 	requests := o.engine.IngestMetric(decision.source, decision.metric)
+	if o.engine.normalizeCounters && decision.metric.metricType == metrics.MonotonicCountType {
+		// Seeds and resets have no increment point, but still advance replay time.
+		// This history belongs to the debug replay path, never live ingestion.
+		o.engine.storage.RecordObservationTime(decision.metric.timestamp)
+	}
 	for _, req := range requests {
 		_ = o.engine.advanceWithReason(req.upToSec, req.reason)
 		o.engine.replayAdvances.Add(1)

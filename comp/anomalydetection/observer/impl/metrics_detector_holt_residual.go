@@ -113,8 +113,7 @@ type HoltResidualDetector struct {
 	series map[holtStateKey]*holtSeriesState
 
 	// Cache refs without retaining series metadata.
-	cachedRefs []observer.SeriesRef
-	cachedGen  uint64
+	selection detectorSeriesSelection
 
 	// scratch is reused by the single-threaded detection loop for median/MAD
 	// calculations. It never aliases series state windows.
@@ -204,8 +203,7 @@ func (d *HoltResidualDetector) DetectorPointWindow() observer.DetectorPointWindo
 // Reset clears all per-series state for replay/reanalysis.
 func (d *HoltResidualDetector) Reset() {
 	d.series = make(map[holtStateKey]*holtSeriesState)
-	d.cachedRefs = nil
-	d.cachedGen = 0
+	d.selection = detectorSeriesSelection{}
 	d.scratch = d.scratch[:0]
 	d.ready = false
 }
@@ -222,28 +220,26 @@ func (d *HoltResidualDetector) RemoveSeries(refs []observer.SeriesRef) {
 			delete(d.series, holtStateKey{ref: ref, agg: agg})
 		}
 	}
-	d.cachedRefs = nil
-	d.cachedGen = 0
+	d.selection = detectorSeriesSelection{}
 }
 
 // Detect implements observer.Detector. Streams new points into per-series
 // Holt state and emits anomalies when all three gates pass.
 func (d *HoltResidualDetector) Detect(storage observer.StorageReader, dataTime int64, filter observer.DetectionFilter) observer.DetectionResult {
-	aggregations, numAggregations := detectorAggregations(filter.Aggregations)
-	gen := storage.SeriesGeneration()
-	if d.cachedRefs == nil || gen != d.cachedGen {
-		d.cachedRefs = listSeriesRefs(storage, detectorSeriesFilter(filter), d.cachedRefs)
-		d.cachedGen = gen
-	}
+	aggregations, numAggregations := detectorAggregationCandidates(filter)
+	d.selection.refresh(storage, filter)
 
-	bulkStatus := bulkSeriesStatus(storage, d.cachedRefs, dataTime)
+	bulkStatus := bulkSeriesStatus(storage, d.selection.refs, dataTime)
 
 	var allAnomalies []observer.Anomaly
 
-	for i, ref := range d.cachedRefs {
+	for i, ref := range d.selection.refs {
 		status := bulkStatus[i]
 
 		for _, agg := range aggregations[:numAggregations] {
+			if !d.selection.allows(i, agg) {
+				continue
+			}
 			if !supportsSeriesAggregate(storage, ref, agg) {
 				continue
 			}
