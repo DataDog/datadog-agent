@@ -9,6 +9,7 @@ import (
 	"fmt"
 
 	"github.com/DataDog/ebpf-manager"
+	manager "github.com/DataDog/ebpf-manager"
 	"github.com/cilium/ebpf"
 )
 
