@@ -113,6 +113,9 @@ instances:
     ## wherever the window starts. The check logs a warning when an enabled query uses
     ## timeseries and the window is below 45, including when this setting is left at its
     ## default of 30.
+    ##
+    ## Timeseries buckets older than six hours are not submitted, so a window longer than
+    ## six hours does not backfill further back.
     #
     # lookback_time_window_minutes: 30
 
@@ -152,14 +155,16 @@ instances:
     ## DIA always queries a 1 day window, so its timeseries response is large; raise
     ## max_count if the warning below is logged for it.
     ##
+    ## Timeseries buckets older than six hours, the dedupe horizon, are not submitted, so
+    ## the 1 day DIA window only backfills its last six hours.
+    ##
     ## The newest bucket in the response is held back until a newer bucket appears in a
     ## later response, which is normally the next collection, since Versa buckets are
-    ## wall-clock aligned and the current one is still filling. An entity that
-    ## stops reporting is not held back with it; its last complete bucket is published.
-    ## Expect these
-    ## metrics to lag real time by one bucket, and set lookback_time_window_minutes to at
-    ## least two buckets, or the held-back bucket is the only one there is and nothing is
-    ## published.
+    ## wall-clock aligned and the current one is still filling. An entity that stops
+    ## reporting is not held back with it: its last complete bucket is published if it is
+    ## within the last six hours. Expect these metrics to lag real time by one bucket, and
+    ## set lookback_time_window_minutes to at least two buckets, or the held-back bucket is
+    ## the only one there is and nothing is published.
     ##
     ## timeseries sends one request per endpoint rather than paging, so max_count must
     ## exceed the number of sites, paths or circuits in the tenant. A warning is logged if
