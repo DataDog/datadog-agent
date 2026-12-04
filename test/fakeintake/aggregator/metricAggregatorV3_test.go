@@ -9,7 +9,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/DataDog/zstd"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/protobuf/encoding/protowire"
@@ -196,7 +195,7 @@ func buildCompressedV3Payload(t *testing.T, raw []byte) []byte {
 
 func zstdCompress(t *testing.T, raw []byte) []byte {
 	t.Helper()
-	compressed, err := zstd.CompressLevel(nil, raw, 1)
+	compressed, err := compressZstd(raw, 1)
 	require.NoError(t, err)
 	return compressed
 }

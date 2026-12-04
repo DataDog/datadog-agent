@@ -38,6 +38,9 @@ func TestOrchManifInvalidPayload(t *testing.T) {
 }
 
 func TestOrchManifNodePayload(t *testing.T) {
+	if !cgoEnabled {
+		t.Skip("agent-payload cannot decode Zstd1xPB fixtures without cgo")
+	}
 	manifs, err := ParseOrchestratorManifestPayload(api.Payload{Data: orchManifData, Encoding: encodingDeflate})
 	require.NoError(t, err)
 	assert.Equal(t, len(manifs), 3)

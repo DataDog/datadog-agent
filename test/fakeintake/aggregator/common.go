@@ -24,8 +24,6 @@ import (
 	"sync"
 	"time"
 
-	"github.com/DataDog/zstd"
-
 	"github.com/DataDog/datadog-agent/test/fakeintake/api"
 )
 
@@ -179,7 +177,7 @@ func getReadCloserForEncoding(payload []byte, encoding string) (rc io.ReadCloser
 	case encodingDeflate:
 		rc, err = zlib.NewReader(bytes.NewReader(payload))
 	case encodingZstd:
-		rc = zstd.NewReader(bytes.NewReader(payload))
+		rc, err = newZstdReader(bytes.NewReader(payload))
 	default:
 		rc = io.NopCloser(bytes.NewReader(payload))
 	}

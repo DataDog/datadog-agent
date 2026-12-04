@@ -10,7 +10,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/DataDog/zstd"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -21,7 +20,7 @@ import (
 var genResourcesFixture []byte
 
 func TestGenResourcesAggregator(t *testing.T) {
-	compressed, err := zstd.Compress(nil, genResourcesFixture)
+	compressed, err := compressZstd(genResourcesFixture, 3)
 	require.NoError(t, err)
 
 	collectedTime := time.Unix(3, 0).UTC()

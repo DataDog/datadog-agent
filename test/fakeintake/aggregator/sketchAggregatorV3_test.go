@@ -11,7 +11,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/DataDog/zstd"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/protobuf/proto"
@@ -253,7 +252,7 @@ func TestParseSketchPayloadV3_MixedKinds(t *testing.T) {
 
 func TestParseSketchPayloadV3_Compressed(t *testing.T) {
 	payload := payloadV3(t, exponentialSpecExample())
-	compressed, err := zstd.Compress(nil, payload.Data)
+	compressed, err := compressZstd(payload.Data, 3)
 	require.NoError(t, err)
 	payload.Data = compressed
 	payload.Encoding = encodingZstd
