@@ -1,0 +1,6 @@
+# Known fleet/installer E2E CI filters that match no test, checked by `dda inv linter.e2e-ci-run-regex`.
+# This list can only shrink: the linter fails on an entry that no longer mismatches.
+- job: new-e2e-installer-windows
+  filter: --run
+  pattern: TestAPMInjectInstall/TestInstallUninstallAPMInjectPackage$
+  finding: CI-1

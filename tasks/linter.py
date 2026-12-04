@@ -1019,6 +1019,41 @@ def e2e_internet_access(_, path=None):
         raise Exit(code=1)
 
 
+@task
+def e2e_ci_run_regex(_, root=None, allowlist=None):
+    """Checks that every --run/--skip filter of the fleet and installer E2E CI jobs selects at least one test.
+
+    Args:
+        root: Repository root to check (defaults to this repository).
+        allowlist: Allowlist of known mismatches (defaults to tasks/libs/linter/e2e_ci_run_regex_allowlist.yml).
+    """
+    from tasks.libs.linter.e2e_ci_run_regex import (
+        ALLOWLIST_PATH,
+        REPO_ROOT,
+        LintInputError,
+        evaluate,
+        lint,
+        load_allowlist,
+    )
+
+    repo_root = Path(root) if root else REPO_ROOT
+    try:
+        entries = load_allowlist(Path(allowlist) if allowlist else repo_root / ALLOWLIST_PATH)
+        report = lint(repo_root)
+    except LintInputError as error:
+        raise Exit(color_message(f"e2e-ci-run-regex: {error}", Color.RED), code=1) from error
+    verdict = evaluate(report, entries)
+    print(f"Checked {report.checked_filters} --run/--skip filters of the fleet and installer E2E jobs.")
+    for mismatch in verdict.allowlisted:
+        print(color_message(f"allowlisted: {mismatch}", Color.ORANGE))
+    for warning in verdict.warnings:
+        print(color_message(f"warning: {warning}", Color.ORANGE))
+    if verdict.errors:
+        for message in verdict.errors:
+            print(color_message(message, Color.RED), file=sys.stderr)
+        raise Exit(code=1)
+
+
 @task(iterable=["path"])
 def ast_grep(_ctx, path=None):
     """Runs hermetic ast-grep rules from `internal/tools/ast-grep/sgconfig.yml`.
