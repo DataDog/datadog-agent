@@ -7,10 +7,56 @@ package workloadmetaimpl
 
 import (
 	"fmt"
+	"regexp"
 
 	wmdef "github.com/DataDog/datadog-agent/comp/core/workloadmeta/def"
+	"github.com/DataDog/datadog-agent/pkg/redact"
 	"github.com/DataDog/datadog-agent/pkg/util/log"
+	"github.com/DataDog/datadog-agent/pkg/util/scrubber"
 )
+
+const redactedValue = "********"
+
+var (
+	// imageHistoryScrubber decides which build arg and ENV names are sensitive.
+	imageHistoryScrubber = redact.NewDefaultDataScrubber()
+
+	// keyValuePattern matches the KEY=value pairs that image builders record
+	// verbatim in layer history, e.g. "ARG GITHUB_TOKEN=...", "ENV K=V" or
+	// "RUN |2 A=x B=y /bin/sh -c ...".
+	keyValuePattern = regexp.MustCompile(`(^|\s)([^\s=]+)=("[^"]*"|'[^']*'|\S*)`)
+)
+
+// scrubImageHistory returns a copy of img with sensitive values redacted from
+// its layer history. img is shared with the store and must not be modified.
+func scrubImageHistory(img *wmdef.ContainerImageMetadata) *wmdef.ContainerImageMetadata {
+	scrubbed := *img
+	scrubbed.Layers = make([]wmdef.ContainerImageLayer, len(img.Layers))
+	for i, layer := range img.Layers {
+		if layer.History != nil {
+			history := *layer.History
+			history.CreatedBy = scrubCreatedBy(history.CreatedBy)
+			layer.History = &history
+		}
+		scrubbed.Layers[i] = layer
+	}
+	return &scrubbed
+}
+
+// scrubCreatedBy redacts the values of sensitive build args and ENV variables,
+// then applies the default scrubber, which also covers values whose name is not
+// sensitive, such as credentials in PIP_INDEX_URL=https://user:pass@host.
+func scrubCreatedBy(createdBy string) string {
+	scrubbed := keyValuePattern.ReplaceAllStringFunc(createdBy, func(match string) string {
+		groups := keyValuePattern.FindStringSubmatch(match)
+		prefix, key, value := groups[1], groups[2], groups[3]
+		if value == "" || !imageHistoryScrubber.IsSensitiveEnvVarName(key) {
+			return match
+		}
+		return prefix + key + "=" + redactedValue
+	})
+	return scrubber.ScrubLine(scrubbed)
+}
 
 // Dump implements Store#Dump
 func (w *workloadmeta) Dump(verbose bool) wmdef.WorkloadDumpResponse {
@@ -28,6 +74,10 @@ func (w *workloadmeta) Dump(verbose bool) wmdef.WorkloadDumpResponse {
 		case *wmdef.ECSTask:
 			info = e.String(verbose)
 		case *wmdef.ContainerImageMetadata:
+			// Layer history is only printed in verbose mode.
+			if verbose {
+				e = scrubImageHistory(e)
+			}
 			info = e.String(verbose)
 		case *wmdef.Process:
 			info = e.String(verbose)
@@ -109,7 +159,11 @@ func (w *workloadmeta) DumpStructured() wmdef.WorkloadDumpStructuredResponse {
 		entities := make([]wmdef.Entity, 0, len(store))
 		for _, cachedEntity := range store {
 			// Always return only the merged entity
-			entities = append(entities, cachedEntity.cached)
+			entity := cachedEntity.cached
+			if img, ok := entity.(*wmdef.ContainerImageMetadata); ok {
+				entity = scrubImageHistory(img)
+			}
+			entities = append(entities, entity)
 		}
 
 		workloadList.Entities[string(kind)] = entities

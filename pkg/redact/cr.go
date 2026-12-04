@@ -87,7 +87,7 @@ func scrubEnv(env []interface{}, scrubber *DataScrubber, parentSensitive bool) {
 		if item, ok := item.(map[string]interface{}); ok {
 			if name, ok := item["name"].(string); ok {
 				if _, ok := item["value"].(string); ok {
-					if isSensitiveEnvVarName(name, scrubber) || parentSensitive {
+					if scrubber.IsSensitiveEnvVarName(name) || parentSensitive {
 						item["value"] = redactedSecret
 					}
 				}
@@ -99,13 +99,8 @@ func scrubEnv(env []interface{}, scrubber *DataScrubber, parentSensitive bool) {
 // scrubEnvMap scrubs sensitive values from map-form environment variables.
 func scrubEnvMap(env map[string]interface{}, scrubber *DataScrubber, parentSensitive bool) {
 	for name, value := range env {
-		if _, ok := value.(string); ok && (isSensitiveEnvVarName(name, scrubber) || parentSensitive) {
+		if _, ok := value.(string); ok && (scrubber.IsSensitiveEnvVarName(name) || parentSensitive) {
 			env[name] = redactedSecret
 		}
 	}
-}
-
-func isSensitiveEnvVarName(name string, scrubber *DataScrubber) bool {
-	lowerName := strings.ToLower(name)
-	return scrubber.ContainsSensitiveWord(name) || lowerName == "token" || strings.HasSuffix(lowerName, "_token")
 }
