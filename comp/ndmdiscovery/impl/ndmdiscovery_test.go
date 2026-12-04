@@ -274,3 +274,16 @@ func TestScheduleRetiresOnlyTheCursorsOfRangesOutsideTheConfiguration(t *testing
 	assert.Zero(t, cursors.get("rejected").UnscheduledAtMs, "a range still in the configuration keeps an unmarked cursor while rejected")
 	assert.Equal(t, now.UnixMilli(), cursors.get("removed").UnscheduledAtMs)
 }
+
+func TestScheduleClearsTheMarkOfARejectedRangeBackInTheConfiguration(t *testing.T) {
+	d, cursors := newStatusTestDiscovery(t, 10)
+	d.sched.start(context.Background())
+	defer d.sched.stop()
+	require.NoError(t, cursors.Save("rejected", cursorState{RunID: "rejected", UnscheduledAtMs: 1}))
+
+	errs := d.Schedule([]ndmdiscovery.Range{{ID: "rejected", NetworkAddress: "nope"}})
+
+	require.Len(t, errs, 1)
+	assert.Zero(t, cursors.get("rejected").UnscheduledAtMs)
+	assert.Equal(t, "rejected", cursors.get("rejected").RunID)
+}

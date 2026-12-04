@@ -244,6 +244,25 @@ func TestSchedulerKeepsTheCursorOfARangeBrieflyMissingAfterARestart(t *testing.T
 	assert.Empty(t, scanner.recorded(), "the range resumes its schedule instead of sweeping from scratch")
 }
 
+func TestSchedulerDoesNotRetireTheCursorOfARangeStillUnwinding(t *testing.T) {
+	s, _, _ := newTestScheduler(t, answerAll(), 10)
+	cursors := s.sweeper.cursors.(*memCursorStore)
+	start := time.UnixMilli(1700000000000)
+	clock := start
+	s.now = func() time.Time { return clock }
+	require.NoError(t, cursors.Save("gone", cursorState{RunID: "gone"}))
+	s.cycles["gone"] = make(chan struct{})
+	keep := map[string]struct{}{"kept": {}}
+
+	s.retireCursors(keep)
+	assert.Zero(t, cursors.get("gone").UnscheduledAtMs, "a canceled sweep may still save over the cursor")
+
+	delete(s.cycles, "gone")
+	clock = start.Add(time.Hour)
+	s.retireCursors(keep)
+	assert.Equal(t, clock.UnixMilli(), cursors.get("gone").UnscheduledAtMs)
+}
+
 func TestSchedulerRetiresCursorsAtMostHourly(t *testing.T) {
 	s, _, _ := newTestScheduler(t, answerAll(), 10)
 	cursors := s.sweeper.cursors.(*memCursorStore)

@@ -192,6 +192,8 @@ func (d *ndmDiscovery) Schedule(ranges []ndmdiscovery.Range) map[string]error {
 			errs[r.ID] = err
 			rejected = append(rejected, rejectedRange{ID: r.ID, NetworkAddress: r.NetworkAddress, Error: err.Error()})
 			d.log.Warnf("ndmdiscovery: rejected range %s (%s): %v", r.ID, r.NetworkAddress, err)
+			// No sweep starts for it, so its retirement mark is cleared here.
+			d.sched.sweeper.clearUnscheduled(r.ID)
 			continue
 		}
 		scheduled[cfg.AutodiscoveryID] = struct{}{}

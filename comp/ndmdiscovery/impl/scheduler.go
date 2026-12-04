@@ -248,6 +248,13 @@ func (s *scheduler) retireCursors(keep map[string]struct{}) {
 	deleted := 0
 	var firstErr error
 	for _, id := range ids {
+		s.mu.Lock()
+		_, unwinding := s.cycles[id]
+		s.mu.Unlock()
+		if unwinding {
+			// A canceled sweep may still save its progress; the next check handles it.
+			continue
+		}
 		saved, _ := cursors.Load(id)
 		switch {
 		case saved.UnscheduledAtMs == 0:
