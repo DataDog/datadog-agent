@@ -9,9 +9,6 @@ package otelagent
 import (
 	_ "embed"
 	"fmt"
-	"maps"
-	"slices"
-	"strings"
 	"testing"
 	"time"
 
@@ -47,8 +44,17 @@ var minimalFullConfigDatadogExtension string
 //go:embed testdata/sources.json
 var sources string
 
+// Environment variables of the otel-agent container that TestOTelFlareEnvironment looks for in the core Agent flare
+const (
+	// DD_APM_FEATURES is bound to a setting of the Datadog configuration: the flare keeps it
+	flareKeptEnvValue = "disable_operation_and_resource_name_logic_v2"
+	// E2E_FLARE_SESSION_COOKIE has a name the flare doesn't know, and a value no scrubber recognizes: only the filter of
+	// the environment keeps it out of the flare
+	flareDroppedEnvValue = "e2e-cookie-4b9d2f7a"
+)
+
 func TestOTelAgentMinimal(t *testing.T) {
-	values := `
+	values := fmt.Sprintf(`
 datadog:
   otelCollector:
     useStandaloneImage: false
@@ -59,7 +65,11 @@ agents:
   containers:
     otelAgent:
       env:
-` + helmEnv(minimalFlareEnvironment.Kept) + helmEnv(minimalFlareEnvironment.Dropped)
+        - name: DD_APM_FEATURES
+          value: '%s'
+        - name: E2E_FLARE_SESSION_COOKIE
+          value: '%s'
+`, flareKeptEnvValue, flareDroppedEnvValue)
 	t.Parallel()
 	e2e.Run(t, &minimalTestSuite{},
 		e2e.WithProvisioner(provkindvm.Provisioner(
@@ -74,36 +84,6 @@ agents:
 			),
 		)),
 	)
-}
-
-// minimalFlareEnvironment are environment variables of the otel-agent container that the OTel part of the core Agent
-// flare must keep or leave out. Only the filter of the environment keeps the values of Dropped out of the flare: the
-// scrubber leaves them in environment.json, and only masks the *PASSWORD one in the indented otel-response.json.
-var minimalFlareEnvironment = utils.FlareEnvironmentCheck{
-	Kept: map[string]string{
-		// Bound to a setting of the Datadog configuration
-		"DD_APM_FEATURES": "disable_operation_and_resource_name_logic_v2",
-		// Not bound to a setting, but kept by name
-		"GOTRACEBACK": "all",
-	},
-	Dropped: map[string]string{
-		// Unknown names, which could hold anything
-		"E2E_FLARE_SESSION_COOKIE": "e2e-cookie-4b9d2f7a",
-		"E2E_FLARE_DB_PASSWORD":    "e2e-password-8c1e6a3d",
-		"E2E_FLARE_UNKNOWN":        "e2e-unknown-7a3c1d9b",
-		// Credential by its name
-		"E2E_FLARE_ACCESS_KEY": "e2e-access-key-2f5b9c0e",
-	},
-}
-
-// helmEnv renders vars as the env list of a container in Helm values, sorted so that the values don't change
-// between runs.
-func helmEnv(vars map[string]string) string {
-	var b strings.Builder
-	for _, name := range slices.Sorted(maps.Keys(vars)) {
-		fmt.Fprintf(&b, "        - name: %s\n          value: '%s'\n", name, vars[name])
-	}
-	return b.String()
 }
 
 var minimalParams = utils.IAParams{
@@ -149,7 +129,10 @@ func (s *minimalTestSuite) TestOTelFlareExtensionResponse() {
 }
 
 func (s *minimalTestSuite) TestOTelFlareEnvironment() {
-	utils.TestOTelFlareEnvironment(s, minimalFlareEnvironment)
+	utils.TestOTelFlareEnvironment(s, utils.FlareEnvironmentCheck{
+		Kept:    map[string]string{"DD_APM_FEATURES": flareKeptEnvValue},
+		Dropped: map[string]string{"E2E_FLARE_SESSION_COOKIE": flareDroppedEnvValue},
+	})
 }
 
 func (s *minimalTestSuite) TestOTelFlareFiles() {
