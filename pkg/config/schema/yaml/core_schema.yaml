@@ -9558,6 +9558,16 @@ properties:
             node_type: setting
             type: boolean
             default: true
+          health_poll_interval:
+            node_type: setting
+            type: string
+            default: 30s
+            format: duration
+            description: |-
+              Minimum interval between health issue snapshots requested from remote agents.
+              Requires the remote agent registry and health reporting to be enabled.
+              Must be positive; non-positive values fall back to 30s. Polls run on the registry heartbeat.
+              RPC deadlines are controlled separately by remote_agent.registry.query_timeout.
           idle_timeout:
             node_type: setting
             type: string

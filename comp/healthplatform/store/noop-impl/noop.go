@@ -67,6 +67,11 @@ func (n *NoopHealthPlatform) GetActiveIssueIDsByIssueName(_ string) []string {
 	return nil
 }
 
+// GetActiveIssueIDsByPrefix returns nil when the health platform is disabled.
+func (n *NoopHealthPlatform) GetActiveIssueIDsByPrefix(_ string) []string {
+	return nil
+}
+
 // IssueDiscriminator returns hostID unchanged when the health platform is disabled.
 func (n *NoopHealthPlatform) IssueDiscriminator(hostID string) string {
 	return hostID

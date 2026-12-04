@@ -5,7 +5,11 @@
 
 package remoteagentregistry
 
-import "time"
+import (
+	"time"
+
+	healthplatform "github.com/DataDog/agent-payload/v5/healthplatform"
+)
 
 // RegisteredAgent contains the information about a registered remote agent
 type RegisteredAgent struct {
@@ -31,6 +35,22 @@ type StatusData struct {
 	FailureReason string
 	MainSection   StatusSection
 	NamedSections map[string]StatusSection
+}
+
+// HealthData contains a complete remote health snapshot or its retrieval failure.
+type HealthData struct {
+	RegisteredAgent
+	Issues        []*healthplatform.Issue
+	FailureReason string
+}
+
+// HealthStatus describes cached reconciliation state for a remote component owner.
+type HealthStatus struct {
+	Owner         string
+	LastAttempt   time.Time
+	LastSuccess   time.Time
+	Stale         bool
+	FailureReason string
 }
 
 // FlareData contains the flare data for a remote agent

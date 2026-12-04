@@ -12,6 +12,19 @@ No remote agents registered
 {{- end }}
 {{ end }}
 
+{{- with .remoteAgentHealth }}
+Remote health snapshots:
+{{- range . }}
+  Owner: {{ .Owner }}
+  Last attempt: {{ .LastAttempt }}
+  Last complete snapshot: {{ .LastSuccess }}
+  Stale: {{ .Stale }}
+  {{- if .FailureReason }}
+  Failure: {{ .FailureReason }}
+  {{- end }}
+{{- end }}
+{{ end }}
+
 {{- with .registeredAgentStatuses }}
 {{- range $agentStatus := . }}
 {{- with $agentStatus }}

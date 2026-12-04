@@ -103,6 +103,14 @@ func (m *mockRemoteAgentRegistry) GetRegisteredAgentStatuses() []remoteagentregi
 	return nil
 }
 
+func (m *mockRemoteAgentRegistry) GetRegisteredAgentHealth() []remoteagentregistry.HealthData {
+	return nil
+}
+
+func (m *mockRemoteAgentRegistry) GetHealthStatuses() []remoteagentregistry.HealthStatus {
+	return nil
+}
+
 func (m *mockRemoteAgentRegistry) ListCommands(_ context.Context) []*pb.CommandProvider {
 	return nil
 }

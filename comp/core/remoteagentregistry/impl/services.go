@@ -62,6 +62,29 @@ func (ra *remoteAgentRegistry) GetRegisteredAgentStatuses() []remoteagentregistr
 	return callAgentsForService(ra, StatusServiceName, client, processor)
 }
 
+func (ra *remoteAgentRegistry) GetRegisteredAgentHealth() []remoteagentregistry.HealthData {
+	return ra.getRegisteredAgentHealth(ra.ctx, nil)
+}
+
+func (ra *remoteAgentRegistry) getRegisteredAgentHealth(ctx context.Context, filter func(remoteagentregistry.RegisteredAgent) bool) []remoteagentregistry.HealthData {
+	client := func(ctx context.Context, agent *remoteAgentClient, opts ...grpc.CallOption) (*pb.GetHealthIssuesResponse, error) {
+		return agent.GetHealthIssues(ctx, &pb.GetHealthIssuesRequest{}, opts...)
+	}
+	processor := func(agent remoteagentregistry.RegisteredAgent, response *pb.GetHealthIssuesResponse, err error) remoteagentregistry.HealthData {
+		result := remoteagentregistry.HealthData{RegisteredAgent: agent}
+		switch {
+		case err != nil:
+			result.FailureReason = fmt.Sprintf("Failed to query health: %v", err)
+		case response == nil:
+			result.FailureReason = "Remote health snapshot is nil"
+		default:
+			result.Issues = response.GetIssues()
+		}
+		return result
+	}
+	return callAgentsForServiceFiltered(ctx, ra, HealthProviderServiceName, filter, client, processor)
+}
+
 func (ra *remoteAgentRegistry) fillFlare(_ context.Context, builder flarebuilder.FlareBuilder) error {
 	client := func(ctx context.Context, remoteAgent *remoteAgentClient, opts ...grpc.CallOption) (*pb.GetFlareFilesResponse, error) {
 		return remoteAgent.GetFlareFiles(ctx, &pb.GetFlareFilesRequest{}, opts...)

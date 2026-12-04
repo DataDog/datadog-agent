@@ -9,6 +9,7 @@ package status
 import (
 	"embed"
 	"io"
+	"time"
 
 	remoteagentregistry "github.com/DataDog/datadog-agent/comp/core/remoteagentregistry/def"
 	"github.com/DataDog/datadog-agent/comp/core/status"
@@ -18,6 +19,7 @@ import (
 func populateStatus(registry remoteagentregistry.Component, stats map[string]interface{}) {
 	stats["registeredAgents"] = registry.GetRegisteredAgents()
 	stats["registeredAgentStatuses"] = registry.GetRegisteredAgentStatuses()
+	stats["remoteAgentHealth"] = registry.GetHealthStatuses()
 }
 
 //go:embed status_templates
@@ -26,6 +28,21 @@ var templatesFS embed.FS
 // Provider provides the functionality to populate the status output
 type Provider struct {
 	registry remoteagentregistry.Component
+}
+
+type healthStatusView struct {
+	Owner         string
+	LastAttempt   string
+	LastSuccess   string
+	Stale         bool
+	FailureReason string
+}
+
+func formatHealthTimestamp(timestamp time.Time) string {
+	if timestamp.IsZero() {
+		return "never"
+	}
+	return timestamp.UTC().Format(time.RFC3339)
 }
 
 // GetProvider returns status.Provider
@@ -37,6 +54,18 @@ func (p Provider) getStatusInfo() map[string]interface{} {
 	stats := make(map[string]interface{})
 
 	populateStatus(p.registry, stats)
+	healthStatuses := stats["remoteAgentHealth"].([]remoteagentregistry.HealthStatus)
+	healthViews := make([]healthStatusView, 0, len(healthStatuses))
+	for _, health := range healthStatuses {
+		healthViews = append(healthViews, healthStatusView{
+			Owner:         health.Owner,
+			LastAttempt:   formatHealthTimestamp(health.LastAttempt),
+			LastSuccess:   formatHealthTimestamp(health.LastSuccess),
+			Stale:         health.Stale,
+			FailureReason: health.FailureReason,
+		})
+	}
+	stats["remoteAgentHealth"] = healthViews
 
 	return stats
 }

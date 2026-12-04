@@ -333,7 +333,7 @@ type testRemoteAgentServer struct {
 	registeredSessionID string // session ID received during registration
 	overrideSessionID   bool   // if true, send the overrideSessionID instead of the correct session ID
 	fakeSessionID       string // if overrideSessionID is true, send this instead of the correct session ID
-	// sessionMu guards the session ID fields and promText: tests can change them while the server is serving.
+	// sessionMu guards session IDs, promText, and telemetryErr while the server is serving.
 	sessionMu sync.Mutex
 	// telemetryCalls counts the GetTelemetry RPCs the server has served.
 	telemetryCalls atomic.Int64
@@ -380,8 +380,8 @@ func (t *testRemoteAgentServer) GetTelemetry(context.Context, *pb.GetTelemetryRe
 	if t.telemetryBlock != nil {
 		<-t.telemetryBlock
 	}
-	if t.telemetryErr != nil {
-		return nil, t.telemetryErr
+	if err := t.getTelemetryError(); err != nil {
+		return nil, err
 	}
 	return &pb.GetTelemetryResponse{
 		Payload: &pb.GetTelemetryResponse_PromText{
@@ -392,6 +392,18 @@ func (t *testRemoteAgentServer) GetTelemetry(context.Context, *pb.GetTelemetryRe
 
 func (t *testRemoteAgentServer) Stop() {
 	t.server.Stop()
+}
+
+func (t *testRemoteAgentServer) setTelemetryError(err error) {
+	t.sessionMu.Lock()
+	defer t.sessionMu.Unlock()
+	t.telemetryErr = err
+}
+
+func (t *testRemoteAgentServer) getTelemetryError() error {
+	t.sessionMu.Lock()
+	defer t.sessionMu.Unlock()
+	return t.telemetryErr
 }
 
 func (t *testRemoteAgentServer) setPromText(text string) {

@@ -1174,6 +1174,7 @@ func TestReadsRaceWithWorkerAndPersister(t *testing.T) {
 				h.GetAllIssues()
 				h.GetIssue(fmt.Sprintf("t:0:%d", i%10))
 				h.GetActiveIssueIDsByIssueName("t")
+				h.GetActiveIssueIDsByPrefix("t:")
 				h.getIssuesHandler(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/health-platform/issues", nil))
 				assert.NoError(t, h.fillFlare(context.Background(), newMockFlareBuilder()))
 			}

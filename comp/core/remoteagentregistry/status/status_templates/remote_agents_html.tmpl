@@ -17,6 +17,18 @@
         {{- end }}
     {{ end }}
   </span>
+    {{- with .remoteAgentHealth }}
+        <span class="stat_title">Remote health snapshots</span>
+        {{- range . }}
+            <span class="stat_subdata">
+                Owner: {{ .Owner }} <br>
+                Last attempt: {{ .LastAttempt }} <br>
+                Last complete snapshot: {{ .LastSuccess }} <br>
+                Stale: {{ .Stale }} <br>
+                {{ if .FailureReason }}Failure: {{ .FailureReason }} <br>{{ end }}
+            </span>
+        {{- end }}
+    {{- end }}
     {{- with .registeredAgentStatuses }}
         {{- range $agentStatus := . }}
             {{- with $agentStatus }}

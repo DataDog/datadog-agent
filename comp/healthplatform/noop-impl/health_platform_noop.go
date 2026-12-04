@@ -66,6 +66,10 @@ func (n *noopHealthPlatform) GetActiveIssueIDsByIssueName(_ string) []string {
 	return nil
 }
 
+func (n *noopHealthPlatform) GetActiveIssueIDsByPrefix(_ string) []string {
+	return nil
+}
+
 func (n *noopHealthPlatform) IssueDiscriminator(hostID string) string {
 	return hostID
 }

@@ -1841,7 +1841,10 @@ func TestStatusProvider(t *testing.T) {
 	err := statusProvider.Provider.JSON(false, statusData)
 	require.NoError(t, err)
 
-	require.Len(t, statusData, 2)
+	require.Len(t, statusData, 3)
+	healthStatuses, ok := statusData["remoteAgentHealth"].([]remoteagent.HealthStatus)
+	require.True(t, ok, "remoteAgentHealth is a slice of HealthStatus")
+	require.Empty(t, healthStatuses)
 
 	registeredAgents, ok := statusData["registeredAgents"].([]remoteagent.RegisteredAgent)
 	if !ok {

@@ -13,6 +13,8 @@ import (
 	"fmt"
 	"net/http"
 	"path/filepath"
+	"sort"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -824,16 +826,32 @@ func (h *healthPlatformImpl) resolveAllIssues() {
 	}
 }
 
-// GetActiveIssueIDsByIssueName returns the IDs of all currently active issues
-// with the given IssueName. Used by bundle.go to compute the initial set of
-// issue IDs for the scheduler after an agent restart.
+// GetActiveIssueIDsByIssueName returns local active IDs matching issueName, excluding the reserved remote health namespace.
 func (h *healthPlatformImpl) GetActiveIssueIDsByIssueName(issueName string) []string {
 	h.issuesMux.RLock()
 	defer h.issuesMux.RUnlock()
 	ids := h.issuesByName[issueName]
-	result := make([]string, len(ids))
-	copy(result, ids)
+	result := make([]string, 0, len(ids))
+	for _, id := range ids {
+		if !issuesmod.IsRemoteHealthIssueID(id) {
+			result = append(result, id)
+		}
+	}
 	return result
+}
+
+// GetActiveIssueIDsByPrefix includes restored lifecycle records whose detailed payloads have not been reported yet.
+func (h *healthPlatformImpl) GetActiveIssueIDsByPrefix(prefix string) []string {
+	h.issuesMux.RLock()
+	defer h.issuesMux.RUnlock()
+	var ids []string
+	for id, persisted := range h.persistedIssues {
+		if persisted != nil && persisted.IssueType != "" && persisted.State != IssueStateResolved && strings.HasPrefix(id, prefix) {
+			ids = append(ids, id)
+		}
+	}
+	sort.Strings(ids)
+	return ids
 }
 
 // IssueDiscriminator returns the identifier issue ids should be scoped by;

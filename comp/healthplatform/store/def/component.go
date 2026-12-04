@@ -77,9 +77,11 @@ type Component interface {
 	// it queues the change and returns without waiting for it to apply.
 	ResolveAllIssues()
 
-	// GetActiveIssueIDsByIssueName returns the IDs of all currently active issues
-	// with the given IssueName (e.g. "Docker Socket Permission").
+	// GetActiveIssueIDsByIssueName returns local active IDs matching issueName, excluding the reserved remote-health: namespace.
 	GetActiveIssueIDsByIssueName(issueName string) []string
+
+	// GetActiveIssueIDsByPrefix returns sorted active lifecycle IDs, including restored issues; an empty prefix includes all owners.
+	GetActiveIssueIDsByPrefix(prefix string) []string
 
 	// IssueDiscriminator returns the identifier issue ids should be scoped by:
 	// this agent's Kubernetes DaemonSet UID when resolvable, so that per-host
