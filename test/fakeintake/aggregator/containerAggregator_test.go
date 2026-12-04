@@ -16,9 +16,6 @@ import (
 )
 
 func TestContainerAggregator(t *testing.T) {
-	if !cgoEnabled {
-		t.Skip("agent-payload cannot decode Zstd1xPB fixtures without cgo")
-	}
 	payload := fixtures.CollectorContainerPayload(t)
 
 	t.Run("empty payload", func(t *testing.T) {

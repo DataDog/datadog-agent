@@ -16,9 +16,6 @@ import (
 )
 
 func TestProcessDiscoveryAggregator(t *testing.T) {
-	if !cgoEnabled {
-		t.Skip("agent-payload cannot decode Zstd1xPB fixtures without cgo")
-	}
 	payload := fixtures.CollectorProcDiscoveryPayload(t)
 
 	t.Run("empty payload", func(t *testing.T) {

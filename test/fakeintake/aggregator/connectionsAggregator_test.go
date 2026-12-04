@@ -20,9 +20,6 @@ import (
 var connectionsData []byte
 
 func TestConnections(t *testing.T) {
-	if !cgoEnabled {
-		t.Skip("agent-payload cannot decode Zstd1xPB fixtures without cgo")
-	}
 	t.Run("parseConnectionsPayload should return error on invalid data", func(t *testing.T) {
 		checks, err := ParseConnections(api.Payload{Data: []byte(""), Encoding: encodingProtobuf})
 		assert.Error(t, err)

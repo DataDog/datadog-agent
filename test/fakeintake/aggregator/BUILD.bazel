@@ -8,8 +8,6 @@ go_library(
         "agenthealthAggregator.go",
         "apmStatsAggregator.go",
         "apmTelemetryAggregator.go",
-        "cgo_cgo.go",
-        "cgo_nocgo.go",
         "checkRunAggregator.go",
         "common.go",
         "connectionsAggregator.go",

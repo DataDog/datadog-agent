@@ -37,9 +37,6 @@ func TestOrchInvalidPayload(t *testing.T) {
 }
 
 func TestOrchNodePayload(t *testing.T) {
-	if !cgoEnabled {
-		t.Skip("agent-payload cannot decode Zstd1xPB fixtures without cgo")
-	}
 	resources, err := ParseOrchestratorPayload(api.Payload{Data: orchData, Encoding: encodingDeflate})
 	require.NoError(t, err)
 	assert.Equal(t, len(resources), 1)
