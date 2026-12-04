@@ -254,7 +254,7 @@ func TestParseSketchPayloadV3_MixedKinds(t *testing.T) {
 
 func TestParseSketchPayloadV3_Compressed(t *testing.T) {
 	payload := payloadV3(t, exponentialSpecExample())
-	compressed, err := zstd.CompressLevel(nil, payload.Data, zstd.LevelFromInt(3))
+	compressed, err := zstd.Compress(nil, payload.Data)
 	require.NoError(t, err)
 	payload.Data = compressed
 	payload.Encoding = encodingZstd

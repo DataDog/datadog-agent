@@ -22,7 +22,7 @@ import (
 var genResourcesFixture []byte
 
 func TestGenResourcesAggregator(t *testing.T) {
-	compressed, err := zstd.CompressLevel(nil, genResourcesFixture, zstd.LevelFromInt(3))
+	compressed, err := zstd.Compress(nil, genResourcesFixture)
 	require.NoError(t, err)
 
 	collectedTime := time.Unix(3, 0).UTC()
