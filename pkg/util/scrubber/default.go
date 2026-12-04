@@ -866,9 +866,10 @@ func ClearStrippedKeys() {
 
 const (
 	// awsSecretKeyNames matches the names of the keys and variables that hold an AWS secret: AWS_SECRET_ACCESS_KEY,
-	// aws_secret_key, secretAccessKey, AWS_SESSION_TOKEN, AWS_SECURITY_TOKEN, fs.s3a.secret.key, ... It is lowercase
+	// aws_secret_key, secretAccessKey, AWS_SESSION_TOKEN, SessionToken, AWS_SECURITY_TOKEN, fs.s3a.secret.key, ... A
+	// session token may have no AWS prefix, as in the SessionToken field of STS and SDK credentials. It is lowercase
 	// so that it can also match the lowercased keys of data objects.
-	awsSecretKeyNames = `(?:aws[_.-]?secret[_.-]?(?:access[_.-]?)?key|secret[_.-]?access[_.-]?key|aws[_.-]?(?:session|security)[_.-]?token|s3a[_.-]secret[_.-]key)`
+	awsSecretKeyNames = `(?:aws[_.-]?secret[_.-]?(?:access[_.-]?)?key|secret[_.-]?access[_.-]?key|(?:aws[_.-]?)?session[_.-]?token|aws[_.-]?security[_.-]?token|s3a[_.-]secret[_.-]key)`
 
 	// awsAccessKeyIDPrefixes are the prefixes of AWS access key IDs: AKIA for long-term keys, ASIA for temporary ones,
 	// and the prefixes of other IAM unique IDs Kingfisher also matches

@@ -1397,6 +1397,7 @@ const (
 
 func TestAWSCredentials(t *testing.T) {
 	id, secret := awsTestAccessKeyID, awsTestSecretAccessKey
+	sessionToken := "IQoJb3JpZ2luX2VjEJr//////////wEaCXVzLWVhc3QtMSJHMEUCIQ=="
 	for _, tc := range []struct {
 		name, in, out string
 	}{
@@ -1432,8 +1433,12 @@ func TestAWSCredentials(t *testing.T) {
 			`AWS_SESSION_TOKEN=********`},
 		{"security token", `aws_security_token = some-token`, `aws_security_token = ********`},
 		{"JSON",
-			`{"accessKeyId":"` + id + `","secretAccessKey":"` + secret + `","sessionToken":null}`,
-			`{"accessKeyId":"AKIA************MPLE","secretAccessKey":"********","sessionToken":null}`},
+			`{"accessKeyId":"` + id + `","secretAccessKey":"` + secret + `","sessionToken":"` + sessionToken + `"}`,
+			`{"accessKeyId":"AKIA************MPLE","secretAccessKey":"********","sessionToken":"********"}`},
+		{"STS credentials JSON",
+			`{"Credentials":{"AccessKeyId":"ASIAIOSFODNN7EXAMPLE","SecretAccessKey":"` + secret + `","SessionToken":"` + sessionToken + `"}}`,
+			`{"Credentials":{"AccessKeyId":"ASIA************MPLE","SecretAccessKey":"********","SessionToken":"********"}}`},
+		{"session token without AWS prefix", `session_token=` + sessionToken, `session_token=********`},
 		{"JSON with spaces",
 			`{"accessKeyId" : "` + id + `", "awsSecretKey" : "` + secret + `"}`,
 			`{"accessKeyId" : "AKIA************MPLE", "awsSecretKey" : "********"}`},
@@ -1481,11 +1486,13 @@ func TestAWSCredentialsYAML(t *testing.T) {
     aws_secret_access_key: ` + awsTestSecretAccessKey + `
     secretAccessKey: ` + awsTestSecretAccessKey + `
     AWS_SESSION_TOKEN: some-token
+    SessionToken: other-token
     region: us-east-1
 `))
 	require.NoError(t, err)
 	assert.NotContains(t, string(cleaned), awsTestSecretAccessKey)
 	assert.NotContains(t, string(cleaned), "some-token")
+	assert.NotContains(t, string(cleaned), "other-token")
 	assert.NotContains(t, string(cleaned), awsTestAccessKeyID)
 	assert.Contains(t, string(cleaned), "region: us-east-1")
 }
