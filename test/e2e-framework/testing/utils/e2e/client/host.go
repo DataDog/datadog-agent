@@ -296,11 +296,22 @@ func (h *Host) FileExists(path string) (bool, error) {
 // EnsureFileIsReadable add readable rights to a remote file
 func (h *Host) EnsureFileIsReadable(path string) error {
 	// ensure the file is readable on the remote host
-	if h.osFamily != oscomp.WindowsFamily {
-		_, err := h.Execute("sudo chmod +r " + path)
+	if h.osFamily == oscomp.WindowsFamily {
+		// nothing to do, files are readable by default
+		return nil
+	}
+	if h.osFamily == oscomp.AIXFamily {
+		// SSH sessions on the AIX CI host run as root: no sudo needed (and none
+		// installed by default on AIX)
+		_, err := h.Execute("chmod +r " + path)
 		if err != nil {
 			return fmt.Errorf("failed to make file readable: %w", err)
 		}
+		return nil
+	}
+	_, err := h.Execute("sudo chmod +r " + path)
+	if err != nil {
+		return fmt.Errorf("failed to make file readable: %w", err)
 	}
 	return nil
 }
@@ -420,6 +431,13 @@ func (h *Host) FindFiles(name string) ([]string, error) {
 			return nil, err
 		}
 		return strings.Split(out, "\n"), nil
+	case oscomp.AIXFamily:
+		// running as root on the AIX CI host, no sudo
+		out, err := h.Execute("find /opt/datadog-agent -name " + name)
+		if err != nil {
+			return nil, err
+		}
+		return strings.Split(out, "\n"), nil
 	default:
 		return nil, errors.ErrUnsupported
 	}
@@ -497,7 +515,7 @@ func (h *Host) GetTmpFolder() (string, error) {
 			return out, err
 		}
 		return strings.TrimSpace(out), nil
-	case oscomp.LinuxFamily:
+	case oscomp.LinuxFamily, oscomp.MacOSFamily, oscomp.AIXFamily:
 		return "/tmp", nil
 	default:
 		return "", errors.ErrUnsupported
@@ -517,6 +535,8 @@ func (h *Host) GetAgentConfigFolder() (string, error) {
 		return "/etc/datadog-agent", nil
 	case oscomp.MacOSFamily:
 		return "/opt/datadog-agent/etc", nil
+	case oscomp.AIXFamily:
+		return "/etc/datadog-agent", nil
 	default:
 		return "", errors.ErrUnsupported
 	}
@@ -531,6 +551,8 @@ func (h *Host) GetLogsFolder() (string, error) {
 		return "/var/log/datadog/", nil
 	case oscomp.MacOSFamily:
 		return "/opt/datadog-agent/logs", nil
+	case oscomp.AIXFamily:
+		return "/var/log/datadog", nil
 	default:
 		return "", errors.ErrUnsupported
 	}

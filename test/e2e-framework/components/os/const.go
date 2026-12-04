@@ -15,6 +15,7 @@ type Architecture string
 const (
 	AMD64Arch = Architecture("x86_64")
 	ARM64Arch = Architecture("arm64")
+	PPC64Arch = Architecture("ppc64")
 )
 
 func ArchitectureFromString(archStr string) Architecture {
@@ -24,6 +25,8 @@ func ArchitectureFromString(archStr string) Architecture {
 		return AMD64Arch
 	case "arm64", "aarch64", "arm64_mac":
 		return ARM64Arch
+	case "ppc64", "powerpc64":
+		return PPC64Arch
 	default:
 		panic(fmt.Sprintf("unknown architecture: %s", archStr))
 	}
@@ -37,6 +40,7 @@ const (
 	LinuxFamily
 	WindowsFamily
 	MacOSFamily
+	AIXFamily
 )
 
 type Flavor int
@@ -62,6 +66,9 @@ const (
 	// MacOS
 	MacosOS Flavor = (1000 + iota)
 
+	// AIX (IBM AIX on ppc64). Explicit value outside the iota runs above, so
+	// adding it cannot shift any persisted value.
+	AixOS Flavor = 1500
 	// AlmaLinux is in the Red Hat family. It is given an explicit value, outside the
 	// iota run above, so that adding it does not shift the iota-derived Windows and
 	// MacOS values, which are persisted as integers in Pulumi state.
@@ -97,6 +104,8 @@ func FlavorFromString(flavorStr string) Flavor {
 		return WindowsClient
 	case "macos":
 		return MacosOS
+	case "aix":
+		return AixOS
 	default:
 		panic(fmt.Sprintf("unknown OS flavor: %s", flavorStr))
 	}
@@ -110,6 +119,8 @@ func (f Flavor) Type() Family {
 		return WindowsFamily
 	case f == MacosOS:
 		return MacOSFamily
+	case f == AixOS:
+		return AIXFamily
 	default:
 		panic("unknown OS flavor")
 	}
@@ -143,6 +154,8 @@ func (f Flavor) String() string {
 		return "windows-client"
 	case MacosOS:
 		return "macos"
+	case AixOS:
+		return "aix"
 	case Unknown:
 		fallthrough
 	default:

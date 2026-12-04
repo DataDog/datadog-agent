@@ -20,6 +20,10 @@ const (
 	CloudProviderAWS   CloudProviderIdentifier = "aws"
 	CloudProviderAzure CloudProviderIdentifier = "azure"
 	CloudProviderGCP   CloudProviderIdentifier = "gcp"
+	// CloudProviderSSH identifies a pre-existing host reached over SSH
+	// directly (not provisioned through a cloud provider). It is not tied to
+	// an OS: an AIX LPAR or a plain Linux box both use it.
+	CloudProviderSSH CloudProviderIdentifier = "ssh"
 )
 
 // Importable needs to be implemented by the fully resolved type used outside of Pulumi
