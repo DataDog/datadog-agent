@@ -1119,6 +1119,9 @@
 /tasks/components.py                                            @DataDog/agent-runtimes
 /tasks/components_templates                                     @DataDog/agent-runtimes
 /tasks/libs/ciproviders/                                        @DataDog/agent-devx
+/tasks/libs/linter/e2e_ci_run_regex*                            @DataDog/fleet
+/tasks/unit_tests/e2e_ci_run_regex_tests.py                     @DataDog/fleet
+/tasks/unit_tests/testdata/e2e_ci_run_regex/                    @DataDog/fleet
 /tasks/libs/common/omnibus.py                                   @DataDog/agent-build
 /tasks/omnibus.py                                               @DataDog/agent-build
 /tasks/release.py                                               @DataDog/agent-delivery
