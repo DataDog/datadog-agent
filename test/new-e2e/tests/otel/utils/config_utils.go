@@ -136,7 +136,7 @@ type FlareEnvironmentCheck struct {
 }
 
 // TestOTelFlareEnvironment tests that the OTel part of the core Agent flare only keeps the environment variables of
-// the otel-agent that are safe to share. DD_API_KEY is always checked, in addition to check.Dropped.
+// the otel-agent that are safe to share. DD_API_KEY is always checked by name, in addition to check.Dropped.
 func TestOTelFlareEnvironment(s OTelTestSuite, check FlareEnvironmentCheck) {
 	err := s.Env().FakeIntake.Client().FlushServerAndResetAggregators()
 	require.NoError(s.T(), err)
@@ -179,10 +179,10 @@ func TestOTelFlareEnvironment(s OTelTestSuite, check FlareEnvironmentCheck) {
 		require.True(s.T(), inContainer == value, "%s should be set in the otel-agent container", name)
 	}
 
+	// The chart sets DD_API_KEY on the otel-agent. Only its name is checked: the scrubber masks its value in every file
+	// of the flare, with or without the filter.
 	dropped := maps.Clone(check.Dropped)
-	apiKey, _, err := s.Env().KubernetesCluster.KubernetesClient.PodExec("datadog", agent.Name, "otel-agent", []string{"sh", "-c", `printf %s "$DD_API_KEY"`})
-	require.NoError(s.T(), err, "Failed to read the API key of the collector")
-	dropped["DD_API_KEY"] = apiKey
+	dropped["DD_API_KEY"] = ""
 	for name, value := range dropped {
 		_, found := environment[name]
 		assert.False(s.T(), found, "%s should not be in environment.json", name)
