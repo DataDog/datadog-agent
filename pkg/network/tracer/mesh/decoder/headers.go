@@ -7,6 +7,8 @@ package decoder
 
 import (
 	"bytes"
+	"net"
+	"strconv"
 	"strings"
 )
 
@@ -58,6 +60,61 @@ func parseBaggage(baggage string) (workload, namespace, cluster string) {
 	return workload, namespace, cluster
 }
 
+// isEnvoyMeshHeader reports whether a lower-cased HTTP header name is injected by
+// Envoy / Istio service mesh rather than the inner application, so its bytes are
+// excluded from inner RequestBytes / ResponseBytes accounting.
+func isEnvoyMeshHeader(lowerName string) bool {
+	if strings.HasPrefix(lowerName, "x-envoy-") || strings.HasPrefix(lowerName, "x-b3-") {
+		return true
+	}
+	switch lowerName {
+	case "x-forwarded-client-cert", "x-forwarded-proto", "x-request-id", "b3":
+		return true
+	}
+	return false
+}
+
+// isEnvoyMeshResponseHeader reports whether a response header was injected by Envoy/Istio.
+func isEnvoyMeshResponseHeader(lowerName, val string) bool {
+	if strings.HasPrefix(lowerName, "x-envoy-") {
+		return true
+	}
+	if lowerName == "server" {
+		lv := strings.ToLower(strings.TrimSpace(val))
+		if lv == "envoy" || lv == "istio-envoy" {
+			return true
+		}
+	}
+	return false
+}
+
+// extractPort extracts the numeric TCP port from a "host:port" or "[ipv6]:port" authority string.
+func extractPort(authority string) uint16 {
+	_, portStr, err := net.SplitHostPort(authority)
+	if err != nil {
+		return 0
+	}
+	p, err := strconv.ParseUint(portStr, 10, 16)
+	if err != nil {
+		return 0
+	}
+	return uint16(p)
+}
+
+// fnv64a computes a fast, allocation-free FNV-1a 64-bit hash.
+func fnv64a(b []byte) uint64 {
+	const (
+		offset64 = 14695981039346656037
+		prime64  = 1099511628211
+	)
+	var h uint64 = offset64
+	for _, c := range b {
+		h ^= uint64(c)
+		h *= prime64
+	}
+	return h
+}
+
 var http1Methods = [][]byte{
 	[]byte("GET "),
 	[]byte("POST "),
@@ -84,22 +141,29 @@ func looksLikeHTTP1Response(b []byte) bool {
 }
 
 type parsedHTTP1Request struct {
-	method        string
-	path          string
-	host          string
-	xForwardedFor string
-	traceparent   string
-	xRequestID    string
-	headerBytes   int
+	method           string
+	path             string
+	host             string
+	xForwardedFor    string
+	traceparent      string
+	xRequestID       string
+	innerHeaderBytes uint64
+	contentLength    int64 // >= 0 when Content-Length present; -1 otherwise
+	chunked          bool
+}
+
+type parsedHTTP1Response struct {
+	innerHeaderBytes uint64
+	contentLength    int64 // >= 0 when Content-Length present; -1 otherwise
+	chunked          bool
 }
 
 var crlfcrlf = []byte("\r\n\r\n")
 
 // parseHTTP1Request parses a single complete HTTP/1.x request header block at the
-// beginning of buf. Returns (req, consumedBytes, needMore, invalid).
-// Note: This intentionally parses only the request line and headers (skipping
-// any body bytes via subsequent resync to the next request line on pooled conns)
-// so it stays lightweight and never buffers large HTTP bodies.
+// beginning of buf. Returns (req, headerConsumedBytes, needMore, invalid).
+// innerHeaderBytes excludes Envoy-injected mesh headers so RequestBytes reflects
+// the inner application payload rather than mesh header overhead.
 func parseHTTP1Request(buf []byte) (parsedHTTP1Request, int, bool, bool) {
 	if !looksLikeHTTP1Request(buf) {
 		return parsedHTTP1Request{}, 0, false, true
@@ -107,7 +171,6 @@ func parseHTTP1Request(buf []byte) (parsedHTTP1Request, int, bool, bool) {
 
 	idx := bytes.Index(buf, crlfcrlf)
 	if idx < 0 {
-		// Incomplete header block; cap at 16 KiB to avoid unbounded buffering.
 		if len(buf) > 16384 {
 			return parsedHTTP1Request{}, 0, false, true
 		}
@@ -141,10 +204,13 @@ func parseHTTP1Request(buf []byte) (parsedHTTP1Request, int, bool, bool) {
 		return parsedHTTP1Request{}, 0, false, true
 	}
 
+	// Inner header bytes start with request-line + "\r\n" + terminating "\r\n".
+	innerBytes := uint64(len(reqLine) + 4)
+
 	req := parsedHTTP1Request{
-		method:      string(reqLine[:sp1]),
-		path:        string(reqLine[sp1+1 : sp2]),
-		headerBytes: consumed,
+		method:        string(reqLine[:sp1]),
+		path:          string(reqLine[sp1+1 : sp2]),
+		contentLength: -1,
 	}
 
 	for len(rest) > 0 {
@@ -171,19 +237,149 @@ func parseHTTP1Request(buf []byte) (parsedHTTP1Request, int, bool, bool) {
 			req.traceparent = val
 		case "x-request-id":
 			req.xRequestID = val
+		case "content-length":
+			if cl, err := strconv.ParseInt(val, 10, 64); err == nil && cl >= 0 {
+				req.contentLength = cl
+			}
+		case "transfer-encoding":
+			if strings.Contains(strings.ToLower(val), "chunked") {
+				req.chunked = true
+			}
+		}
+		if !isEnvoyMeshHeader(name) {
+			innerBytes += uint64(len(line) + 2) // header line + "\r\n"
 		}
 	}
+	req.innerHeaderBytes = innerBytes
 
 	return req, consumed, false, false
+}
+
+// parseHTTP1Response parses a single complete HTTP/1.x response status line + header block
+// at the beginning of buf. Returns (resp, headerConsumedBytes, needMore, invalid).
+func parseHTTP1Response(buf []byte) (parsedHTTP1Response, int, bool, bool) {
+	if !looksLikeHTTP1Response(buf) {
+		return parsedHTTP1Response{}, 0, false, true
+	}
+
+	idx := bytes.Index(buf, crlfcrlf)
+	if idx < 0 {
+		if len(buf) > 16384 {
+			return parsedHTTP1Response{}, 0, false, true
+		}
+		return parsedHTTP1Response{}, 0, true, false
+	}
+
+	hdrBlock := buf[:idx]
+	consumed := idx + len(crlfcrlf)
+
+	firstEOL := bytes.Index(hdrBlock, []byte("\r\n"))
+	var statusLine []byte
+	var rest []byte
+	if firstEOL < 0 {
+		statusLine = hdrBlock
+	} else {
+		statusLine = hdrBlock[:firstEOL]
+		rest = hdrBlock[firstEOL+2:]
+	}
+
+	innerBytes := uint64(len(statusLine) + 4)
+	resp := parsedHTTP1Response{contentLength: -1}
+
+	for len(rest) > 0 {
+		var line []byte
+		if nl := bytes.Index(rest, []byte("\r\n")); nl >= 0 {
+			line = rest[:nl]
+			rest = rest[nl+2:]
+		} else {
+			line = rest
+			rest = nil
+		}
+		colon := bytes.IndexByte(line, ':')
+		if colon <= 0 {
+			continue
+		}
+		name := strings.ToLower(strings.TrimSpace(string(line[:colon])))
+		val := strings.TrimSpace(string(line[colon+1:]))
+		switch name {
+		case "content-length":
+			if cl, err := strconv.ParseInt(val, 10, 64); err == nil && cl >= 0 {
+				resp.contentLength = cl
+			}
+		case "transfer-encoding":
+			if strings.Contains(strings.ToLower(val), "chunked") {
+				resp.chunked = true
+			}
+		}
+		if !isEnvoyMeshResponseHeader(name, val) {
+			innerBytes += uint64(len(line) + 2)
+		}
+	}
+	resp.innerHeaderBytes = innerBytes
+	return resp, consumed, false, false
+}
+
+// parseChunkedBody inspects a complete HTTP/1.1 chunked transfer body at the start of buf.
+// Returns (wireConsumed, decodedBodyBytes, needMore, invalid).
+func parseChunkedBody(buf []byte) (int, uint64, bool, bool) {
+	off := 0
+	var bodyBytes uint64
+	for {
+		nl := bytes.Index(buf[off:], []byte("\r\n"))
+		if nl < 0 {
+			if len(buf)-off > 64 {
+				return 0, 0, false, true
+			}
+			return 0, 0, true, false
+		}
+		sizeLine := string(buf[off : off+nl])
+		if semi := strings.IndexByte(sizeLine, ';'); semi >= 0 {
+			sizeLine = sizeLine[:semi]
+		}
+		chunkLen, err := strconv.ParseUint(strings.TrimSpace(sizeLine), 16, 64)
+		if err != nil || chunkLen > 64*1024*1024 {
+			return 0, 0, false, true
+		}
+		off += nl + 2
+		if chunkLen == 0 {
+			// Consume optional trailers ending in \r\n (or empty \r\n immediately).
+			if bytes.HasPrefix(buf[off:], []byte("\r\n")) {
+				return off + 2, bodyBytes, false, false
+			}
+			end := bytes.Index(buf[off:], crlfcrlf)
+			if end < 0 {
+				return 0, 0, true, false
+			}
+			return off + end + len(crlfcrlf), bodyBytes, false, false
+		}
+		// Need chunkLen data bytes + trailing \r\n
+		if uint64(len(buf)-off) < chunkLen+2 {
+			return 0, 0, true, false
+		}
+		bodyBytes += chunkLen
+		off += int(chunkLen) + 2
+	}
 }
 
 // findNextHTTP1Request scans buf (starting at offset 1) for the next HTTP/1.x request line.
 func findNextHTTP1Request(buf []byte) int {
 	for i := 1; i+12 <= len(buf); i++ {
 		if looksLikeHTTP1Request(buf[i:]) {
-			// Verify there is an HTTP/1. token on the same line before \r\n.
 			eol := bytes.Index(buf[i:], []byte("\r\n"))
 			if eol > 0 && eol < 4096 && bytes.Contains(buf[i:i+eol], []byte(" HTTP/1.")) {
+				return i
+			}
+		}
+	}
+	return -1
+}
+
+// findNextHTTP1Response scans buf (starting at offset 1) for the next HTTP/1.x status line.
+func findNextHTTP1Response(buf []byte) int {
+	for i := 1; i+12 <= len(buf); i++ {
+		if looksLikeHTTP1Response(buf[i:]) {
+			eol := bytes.Index(buf[i:], []byte("\r\n"))
+			if eol > 0 && eol < 256 {
 				return i
 			}
 		}

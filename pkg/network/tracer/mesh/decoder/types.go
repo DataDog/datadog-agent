@@ -39,8 +39,10 @@ const (
 	ProtocolUnknown Protocol = ""
 	// ProtocolHBONE indicates HTTP/2 CONNECT HBONE tunneling.
 	ProtocolHBONE Protocol = "hbone"
-	// ProtocolHTTP1 indicates HTTP/1.x request/response traffic.
+	// ProtocolHTTP1 indicates HTTP/1.x request traffic.
 	ProtocolHTTP1 Protocol = "http1"
+	// ProtocolHTTP1Response indicates HTTP/1.x response traffic (paired FIFO with requests on the same ConnKey).
+	ProtocolHTTP1Response Protocol = "http1_response"
 	// ProtocolHTTP2 indicates non-CONNECT HTTP/2 (e.g., gRPC or HTTP/2 web).
 	ProtocolHTTP2 Protocol = "http2"
 	// ProtocolOpaqueTCP indicates non-HTTP binary/raw TCP traffic (e.g., tcp_proxy).
@@ -98,7 +100,7 @@ type TunnelRecord struct {
 	Pid                uint32         `json:"pid"`
 	StreamID           uint32         `json:"stream_id"`
 	TunnelDestination  string         `json:"tunnel_destination"`            // :authority (e.g. podIP:port)
-	OriginalSource     string         `json:"original_source,omitempty"`     // forwarded for="ip:port"
+	OriginalSource     string         `json:"original_source,omitempty"`     // forwarded for="ip:port" (or propagated on waypoint outbound)
 	DestinationService string         `json:"destination_service,omitempty"` // forwarded host=...
 	SourceWorkload     string         `json:"source_workload,omitempty"`     // parsed k8s.workload.name from baggage
 	SourceNamespace    string         `json:"source_namespace,omitempty"`    // parsed k8s.namespace.name from baggage
@@ -111,27 +113,34 @@ type TunnelRecord struct {
 	CloseTsNs          uint64         `json:"close_ts_ns,omitempty"`
 	Closed             bool           `json:"closed"`
 	CloseReason        CloseReason    `json:"close_reason,omitempty"`
-	BytesSent          uint64         `json:"bytes_sent"`     // delta since last Drain (or total in Snapshot)
-	BytesReceived      uint64         `json:"bytes_received"` // delta since last Drain (or total in Snapshot)
+	BytesSent          uint64         `json:"bytes_sent"`                 // delta since last Drain (or total in Snapshot)
+	BytesReceived      uint64         `json:"bytes_received"`             // delta since last Drain (or total in Snapshot)
+	PeerDestination    string         `json:"peer_destination,omitempty"` // paired backend pod IP:port on inbound waypoint tunnel
+	PeerStreamID       uint32         `json:"peer_stream_id,omitempty"`   // paired opposite-side HBONE stream ID inside waypoint
 }
 
 // L7Record represents an Envoy sidecar mTLS or waypoint inner-HBONE L7 attribution record.
 type L7Record struct {
-	Conn          mesh.ConnKey   `json:"conn"`
-	ProxyType     mesh.ProxyType `json:"proxy_type"`
-	Dir           mesh.Direction `json:"dir"`
-	Pid           uint32         `json:"pid"`
-	Protocol      Protocol       `json:"protocol"`                  // http1 or http2
-	OuterStreamID uint32         `json:"outer_stream_id,omitempty"` // non-zero when carried inside an HBONE tunnel
-	StreamID      uint32         `json:"stream_id,omitempty"`       // HTTP/2 stream ID (0 for HTTP/1.1)
-	Method        string         `json:"method,omitempty"`
-	Host          string         `json:"host,omitempty"` // Host / :authority
-	Path          string         `json:"path,omitempty"`
-	XForwardedFor string         `json:"x_forwarded_for,omitempty"`
-	Traceparent   string         `json:"traceparent,omitempty"`
-	XRequestID    string         `json:"x_request_id,omitempty"`
-	TsNs          uint64         `json:"ts_ns"`
-	Bytes         uint64         `json:"bytes"`
+	Conn              mesh.ConnKey   `json:"conn"`
+	ProxyType         mesh.ProxyType `json:"proxy_type"`
+	Dir               mesh.Direction `json:"dir"`
+	Pid               uint32         `json:"pid"`
+	Protocol          Protocol       `json:"protocol"`                  // http1 or http2
+	OuterStreamID     uint32         `json:"outer_stream_id,omitempty"` // non-zero when carried inside an HBONE tunnel
+	StreamID          uint32         `json:"stream_id,omitempty"`       // HTTP/2 stream ID (0 for HTTP/1.1)
+	Method            string         `json:"method,omitempty"`
+	Host              string         `json:"host,omitempty"` // Host / :authority
+	Path              string         `json:"path,omitempty"`
+	XForwardedFor     string         `json:"x_forwarded_for,omitempty"`
+	Traceparent       string         `json:"traceparent,omitempty"`
+	XRequestID        string         `json:"x_request_id,omitempty"`
+	TsNs              uint64         `json:"ts_ns"`
+	Bytes             uint64         `json:"bytes"`                          // alias of RequestBytes for backwards compatibility
+	RequestBytes      uint64         `json:"request_bytes"`                  // inner request bytes excluding Envoy mesh headers
+	ResponseBytes     uint64         `json:"response_bytes"`                 // inner response bytes excluding Envoy mesh headers
+	OriginalSource    string         `json:"original_source,omitempty"`      // client pod IP:port from paired inbound HBONE tunnel
+	TunnelDestination string         `json:"tunnel_destination,omitempty"`   // backend pod IP:port from outer/paired outbound HBONE tunnel
+	PeerOuterStreamID uint32         `json:"peer_outer_stream_id,omitempty"` // paired opposite-side HBONE stream ID inside waypoint
 }
 
 // DrainResult is returned on each CNM collection interval (e.g. every 30s).
@@ -142,28 +151,31 @@ type DrainResult struct {
 
 // Stats tracks decoder throughput, health, and memory-cap telemetry.
 type Stats struct {
-	EventsReceived     uint64 `json:"events_received"`
-	BytesProcessed     uint64 `json:"bytes_processed"`
-	BindEvents         uint64 `json:"bind_events"`
-	PreBindBuffered    uint64 `json:"pre_bind_buffered"`
-	PreBindReplayed    uint64 `json:"pre_bind_replayed"`
-	PreBindEvicted     uint64 `json:"pre_bind_evicted"`
-	UnboundDropped     uint64 `json:"unbound_dropped"`
-	CloseEvents        uint64 `json:"close_events"`
-	H2Frames           uint64 `json:"h2_frames"`
-	H2HeadersFrames    uint64 `json:"h2_headers_frames"`
-	H2Resyncs          uint64 `json:"h2_resyncs"`
-	H2HPACKResets      uint64 `json:"h2_hpack_resets"`
-	H2StreamAbandons   uint64 `json:"h2_stream_abandons"`
-	TunnelOpens        uint64 `json:"tunnel_opens"`
-	TunnelCloses       uint64 `json:"tunnel_closes"`
-	TunnelEvictions    uint64 `json:"tunnel_evictions"`
-	StreamEvictions    uint64 `json:"stream_evictions"`
-	L7RecordsDecoded   uint64 `json:"l7_records_decoded"`
-	L7RecordsEvicted   uint64 `json:"l7_records_evicted"`
-	InnerL7Decoded     uint64 `json:"inner_l7_decoded"`
-	OpaqueTCPBypassed  uint64 `json:"opaque_tcp_bypassed"`
-	ActiveStreams      int    `json:"active_streams"`
-	ActiveTunnels      int    `json:"active_tunnels"`
-	PendingBindHandles int    `json:"pending_bind_handles"`
+	EventsReceived        uint64 `json:"events_received"`
+	BytesProcessed        uint64 `json:"bytes_processed"`
+	BindEvents            uint64 `json:"bind_events"`
+	PreBindBuffered       uint64 `json:"pre_bind_buffered"`
+	PreBindReplayed       uint64 `json:"pre_bind_replayed"`
+	PreBindEvicted        uint64 `json:"pre_bind_evicted"`
+	UnboundDropped        uint64 `json:"unbound_dropped"`
+	CloseEvents           uint64 `json:"close_events"`
+	H2Frames              uint64 `json:"h2_frames"`
+	H2HeadersFrames       uint64 `json:"h2_headers_frames"`
+	H2Resyncs             uint64 `json:"h2_resyncs"`
+	H2HPACKResets         uint64 `json:"h2_hpack_resets"`
+	H2StreamAbandons      uint64 `json:"h2_stream_abandons"`
+	TunnelOpens           uint64 `json:"tunnel_opens"`
+	TunnelCloses          uint64 `json:"tunnel_closes"`
+	TunnelEvictions       uint64 `json:"tunnel_evictions"`
+	StreamEvictions       uint64 `json:"stream_evictions"`
+	L7RecordsDecoded      uint64 `json:"l7_records_decoded"`
+	L7RecordsEvicted      uint64 `json:"l7_records_evicted"`
+	InnerL7Decoded        uint64 `json:"inner_l7_decoded"`
+	HTTP1ResponsesMatched uint64 `json:"http1_responses_matched"`
+	WaypointL4Pairs       uint64 `json:"waypoint_l4_pairs"`
+	WaypointL7Pairs       uint64 `json:"waypoint_l7_pairs"`
+	OpaqueTCPBypassed     uint64 `json:"opaque_tcp_bypassed"`
+	ActiveStreams         int    `json:"active_streams"`
+	ActiveTunnels         int    `json:"active_tunnels"`
+	PendingBindHandles    int    `json:"pending_bind_handles"`
 }

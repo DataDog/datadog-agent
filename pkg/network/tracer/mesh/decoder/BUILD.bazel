@@ -8,6 +8,7 @@ go_library(
         "h2.go",
         "headers.go",
         "types.go",
+        "waypoint_correlator.go",
     ],
     importpath = "github.com/DataDog/datadog-agent/pkg/network/tracer/mesh/decoder",
     visibility = ["//visibility:public"],

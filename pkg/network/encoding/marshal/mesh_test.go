@@ -45,30 +45,37 @@ func TestMarshalConnectionsMeshAttributionRoundTrip(t *testing.T) {
 				CloseReason:        network.ProxyTunnelCloseReasonEndStream,
 				LastBytesSent:      10126,
 				LastBytesReceived:  63246,
+				PeerDestination:    "100.64.131.20:8078",
+				PeerStreamID:       7,
 			},
 		},
 		ProxyL7Requests: []network.ProxyL7Request{
 			{
-				Source:        util.AddressFromString("100.64.132.19"),
-				Dest:          util.AddressFromString("100.64.69.250"),
-				SPort:         15008,
-				DPort:         48406,
-				Family:        network.AFINET,
-				NetNS:         4026532516,
-				Pid:           9921,
-				ProxyType:     network.ProxyTypeEnvoy,
-				Direction:     network.INCOMING,
-				Protocol:      network.ProxyL7ProtocolHTTP2,
-				OuterStreamID: 7,
-				StreamID:      1,
-				Method:        "POST",
-				Host:          "sb2-server.sb2-servers.svc.cluster.local:8079",
-				Path:          "/grpc.health.v1.Health/Check",
-				XForwardedFor: "100.64.69.250",
-				Traceparent:   "00-111-222-01",
-				XRequestID:    "req-uuid-123",
-				TimestampNs:   3000,
-				Bytes:         256,
+				Source:            util.AddressFromString("100.64.132.19"),
+				Dest:              util.AddressFromString("100.64.69.250"),
+				SPort:             15008,
+				DPort:             48406,
+				Family:            network.AFINET,
+				NetNS:             4026532516,
+				Pid:               9921,
+				ProxyType:         network.ProxyTypeEnvoy,
+				Direction:         network.INCOMING,
+				Protocol:          network.ProxyL7ProtocolHTTP2,
+				OuterStreamID:     7,
+				StreamID:          1,
+				Method:            "POST",
+				Host:              "sb2-server.sb2-servers.svc.cluster.local:8079",
+				Path:              "/grpc.health.v1.Health/Check",
+				XForwardedFor:     "100.64.69.250",
+				Traceparent:       "00-111-222-01",
+				XRequestID:        "req-uuid-123",
+				TimestampNs:       3000,
+				Bytes:             256,
+				RequestBytes:      256,
+				ResponseBytes:     640,
+				OriginalSource:    "100.64.69.242:51776",
+				TunnelDestination: "100.64.131.20:8079",
+				PeerOuterStreamID: 3,
 			},
 		},
 	}
@@ -107,6 +114,8 @@ func TestMarshalConnectionsMeshAttributionRoundTrip(t *testing.T) {
 	assert.Equal(t, model.ProxyTunnelCloseReason_tunnelCloseReasonEndStream, pt.CloseReason)
 	assert.Equal(t, uint64(10126), pt.LastBytesSent)
 	assert.Equal(t, uint64(63246), pt.LastBytesReceived)
+	assert.Equal(t, "100.64.131.20:8078", pt.PeerDestination)
+	assert.Equal(t, uint32(7), pt.PeerStreamId)
 
 	require.Len(t, decoded.ProxyL7Requests, 1)
 	l7 := decoded.ProxyL7Requests[0]
@@ -125,4 +134,9 @@ func TestMarshalConnectionsMeshAttributionRoundTrip(t *testing.T) {
 	assert.Equal(t, "00-111-222-01", l7.Traceparent)
 	assert.Equal(t, "req-uuid-123", l7.XRequestId)
 	assert.Equal(t, uint64(256), l7.Bytes)
+	assert.Equal(t, uint64(256), l7.RequestBytes)
+	assert.Equal(t, uint64(640), l7.ResponseBytes)
+	assert.Equal(t, "100.64.69.242:51776", l7.OriginalSource)
+	assert.Equal(t, "100.64.131.20:8079", l7.TunnelDestination)
+	assert.Equal(t, uint32(3), l7.PeerOuterStreamId)
 }

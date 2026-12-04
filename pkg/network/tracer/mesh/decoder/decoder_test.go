@@ -488,6 +488,230 @@ func TestEnvoyWaypointInnerHBONEL7AndRawTCP(t *testing.T) {
 	assert.Equal(t, uint64(2), dec.Stats().InnerL7Decoded)
 }
 
+func TestHTTP1InnerBytesExcludingMeshHeadersAndResponse(t *testing.T) {
+	dec := New(DefaultConfig())
+	tuple := makeTuple("100.64.6.6", 48966, "100.64.1.68", 8080, 100)
+
+	// Inner app request (122 bytes total):
+	innerReq := "GET /echo?size=512 HTTP/1.1\r\nHost: sb1-server.sb1-servers.svc.cluster.local:8080\r\nUser-Agent: fortio.org/fortio-1.68.0\r\n\r\n"
+	// Envoy injects ~350 bytes of mesh headers on the mTLS wire:
+	wireReq := "GET /echo?size=512 HTTP/1.1\r\n" +
+		"Host: sb1-server.sb1-servers.svc.cluster.local:8080\r\n" +
+		"User-Agent: fortio.org/fortio-1.68.0\r\n" +
+		"X-Envoy-Attempt-Count: 1\r\n" +
+		"X-Envoy-Peer-Metadata: CmsKDkFQUF9DT05UQUlORVJT...\r\n" +
+		"X-Forwarded-Client-Cert: By=spiffe://cluster.local/ns/sb1-servers/sa/default;URI=spiffe://cluster.local/ns/sb1-clients/sa/default\r\n" +
+		"X-Forwarded-Proto: http\r\n" +
+		"X-Request-Id: 4cde5794-bd88-4f75-9ce2-dbaf16b45dbc\r\n\r\n"
+
+	innerRespBody := string(bytes.Repeat([]byte("A"), 512))
+	innerResp := "HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Length: 512\r\n\r\n" + innerRespBody
+	wireResp := "HTTP/1.1 200 OK\r\n" +
+		"Content-Type: text/plain\r\n" +
+		"Content-Length: 512\r\n" +
+		"x-envoy-upstream-service-time: 1\r\n" +
+		"server: envoy\r\n\r\n" + innerRespBody
+
+	dec.HandleEvent(dataEvent(tuple, mesh.ProxyTypeEnvoy, mesh.DirectionTX, 0x10, 1000, []byte(wireReq), true))
+	dec.HandleEvent(dataEvent(tuple, mesh.ProxyTypeEnvoy, mesh.DirectionRX, 0x10, 2000, []byte(wireResp), true))
+
+	res := dec.Drain(3000)
+	require.Len(t, res.L7Records, 1)
+	r := res.L7Records[0]
+	assert.Equal(t, "4cde5794-bd88-4f75-9ce2-dbaf16b45dbc", r.XRequestID)
+	assert.Equal(t, uint64(len(innerReq)), r.RequestBytes, "must exclude Envoy mesh headers from RequestBytes")
+	assert.Equal(t, uint64(len(innerReq)), r.Bytes)
+	assert.Equal(t, uint64(len(innerResp)), r.ResponseBytes, "must exclude Envoy response headers and include Content-Length body")
+	assert.Equal(t, uint64(1), dec.Stats().HTTP1ResponsesMatched)
+
+	// Chunked request + chunked response
+	chunkReq := "POST /upload HTTP/1.1\r\nHost: svc:8080\r\nTransfer-Encoding: chunked\r\nX-Envoy-Attempt-Count: 1\r\n\r\n5\r\nhello\r\n6\r\n world\r\n0\r\n\r\n"
+	chunkResp := "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\nserver: istio-envoy\r\n\r\n2\r\nok\r\n0\r\n\r\n"
+	dec.HandleEvent(dataEvent(tuple, mesh.ProxyTypeEnvoy, mesh.DirectionTX, 0x10, 4000, []byte(chunkReq), true))
+	dec.HandleEvent(dataEvent(tuple, mesh.ProxyTypeEnvoy, mesh.DirectionRX, 0x10, 5000, []byte(chunkResp), true))
+
+	res2 := dec.Drain(6000)
+	require.Len(t, res2.L7Records, 1)
+	expectedChunkReq := len("POST /upload HTTP/1.1\r\nHost: svc:8080\r\nTransfer-Encoding: chunked\r\n\r\n") + len("hello world")
+	expectedChunkResp := len("HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n") + len("ok")
+	assert.Equal(t, uint64(expectedChunkReq), res2.L7Records[0].RequestBytes)
+	assert.Equal(t, uint64(expectedChunkResp), res2.L7Records[0].ResponseBytes)
+}
+
+func TestHTTP2InnerBytesRequestAndResponse(t *testing.T) {
+	dec := New(DefaultConfig())
+	tuple := makeTuple("100.64.6.6", 42892, "100.64.1.68", 8079, 100)
+
+	var hbuf bytes.Buffer
+	henc := hpack.NewEncoder(&hbuf)
+	reqHdr := encodeHPACK(t, henc, &hbuf,
+		[2]string{":method", "POST"},
+		[2]string{":authority", "sb1-server:8079"},
+		[2]string{":path", "/grpc.health.v1.Health/Check"},
+		[2]string{"x-envoy-peer-metadata", "HUGE_MESH_BLOB_IGNORED_FOR_INNER_BYTES"},
+		[2]string{"x-request-id", "grpc-req-99"},
+	)
+	txWire := append(append([]byte(nil), h2Preface...), buildH2Frames(t, func(fr *http2.Framer) {
+		require.NoError(t, fr.WriteHeaders(http2.HeadersFrameParam{StreamID: 1, BlockFragment: reqHdr, EndHeaders: true}))
+		require.NoError(t, fr.WriteData(1, true, []byte("grpc-req-payload-1234"))) // 21 bytes
+	})...)
+
+	var rbuf bytes.Buffer
+	renc := hpack.NewEncoder(&rbuf)
+	respHdr := encodeHPACK(t, renc, &rbuf,
+		[2]string{":status", "200"},
+		[2]string{"content-type", "application/grpc"},
+		[2]string{"x-envoy-upstream-service-time", "1"},
+	)
+	rxWire := buildH2Frames(t, func(fr *http2.Framer) {
+		require.NoError(t, fr.WriteHeaders(http2.HeadersFrameParam{StreamID: 1, BlockFragment: respHdr, EndHeaders: true}))
+		require.NoError(t, fr.WriteData(1, true, []byte("grpc-resp-payload-abcdefghij"))) // 28 bytes
+	})
+
+	dec.HandleEvent(dataEvent(tuple, mesh.ProxyTypeEnvoy, mesh.DirectionTX, 0x20, 1000, txWire, true))
+	dec.HandleEvent(dataEvent(tuple, mesh.ProxyTypeEnvoy, mesh.DirectionRX, 0x20, 2000, rxWire, true))
+
+	res := dec.Drain(3000)
+	require.Len(t, res.L7Records, 1)
+	r := res.L7Records[0]
+	assert.Equal(t, "grpc-req-99", r.XRequestID)
+	// RequestBytes = inner non-mesh headers (:method, :authority, :path) + 21B DATA (excludes x-envoy-peer-metadata & x-request-id!)
+	expectedReqHdr := len(":method") + len("POST") + 2 + len(":authority") + len("sb1-server:8079") + 2 + len(":path") + len("/grpc.health.v1.Health/Check") + 2
+	assert.Equal(t, uint64(expectedReqHdr+21), r.RequestBytes)
+	expectedRespHdr := len(":status") + len("200") + 2 + len("content-type") + len("application/grpc") + 2
+	assert.Equal(t, uint64(expectedRespHdr+28), r.ResponseBytes)
+}
+
+func TestWaypointL4TCPPayloadFingerprinting(t *testing.T) {
+	dec := New(DefaultConfig())
+
+	// Two concurrent inbound tcp-chat streams on sb2-waypoint (different worker TIDs, BOTH sending identical "ping 0\n"!)
+	inTuple1 := makeTuple("100.64.132.21", 15008, "100.64.69.242", 45836, 500) // st48m
+	inTuple2 := makeTuple("100.64.132.21", 15008, "100.64.69.250", 39786, 500) // trmhc
+	outTupleQgnfk := makeTuple("100.64.132.21", 56942, "100.64.131.20", 15008, 500)
+	outTupleHk8wg := makeTuple("100.64.132.21", 47348, "100.64.131.21", 15008, 500)
+
+	makeConnectAndData := func(sid uint32, auth, fwd string, payload []byte) []byte {
+		var hb bytes.Buffer
+		he := hpack.NewEncoder(&hb)
+		hdrs := [][2]string{{":method", "CONNECT"}, {":authority", auth}}
+		if fwd != "" {
+			hdrs = append(hdrs, [2]string{"forwarded", fwd})
+		}
+		block := encodeHPACK(t, he, &hb, hdrs...)
+		return append(append([]byte(nil), h2Preface...), buildH2Frames(t, func(fr *http2.Framer) {
+			require.NoError(t, fr.WriteHeaders(http2.HeadersFrameParam{StreamID: sid, BlockFragment: block, EndHeaders: true}))
+			require.NoError(t, fr.WriteData(sid, false, payload))
+		})...)
+	}
+
+	evWithTid := func(tuple mesh.RawConnTuple, dir mesh.Direction, tid uint32, ts uint64, payload []byte) mesh.Event {
+		ev := dataEvent(tuple, mesh.ProxyTypeEnvoy, dir, uint64(tid), ts, payload, true)
+		ev.Header.Pid = 9921
+		ev.Header.Tid = tid
+		return ev
+	}
+
+	// Inbound st48m (tid=10) and trmhc (tid=20) arrive at waypoint
+	dec.HandleEvent(evWithTid(inTuple1, mesh.DirectionRX, 10, 1_000_000,
+		makeConnectAndData(9, "172.20.24.198:8078", `for="100.64.69.242:54648";host=sb2-server.sb2-servers.svc.cluster.local`, []byte("ping 0\n"))))
+	dec.HandleEvent(evWithTid(inTuple2, mesh.DirectionRX, 20, 1_000_500,
+		makeConnectAndData(3, "172.20.24.198:8078", `for="100.64.69.250:33902";host=sb2-server.sb2-servers.svc.cluster.local`, []byte("ping 0\n"))))
+
+	// Outbound waypoint -> qgnfk (tid=10, NO forwarded header!) and waypoint -> hk8wg (tid=20, NO forwarded header!)
+	dec.HandleEvent(evWithTid(outTupleQgnfk, mesh.DirectionTX, 10, 1_000_200,
+		makeConnectAndData(7, "100.64.131.20:8078", "", []byte("ping 0\n"))))
+	dec.HandleEvent(evWithTid(outTupleHk8wg, mesh.DirectionTX, 20, 1_000_800,
+		makeConnectAndData(5, "100.64.131.21:8078", "", []byte("ping 0\n"))))
+
+	assert.Equal(t, uint64(2), dec.Stats().WaypointL4Pairs)
+
+	res := dec.Drain(2_000_000)
+	require.Len(t, res.Tunnels, 4)
+	byDstAndDir := map[string]TunnelRecord{}
+	for _, r := range res.Tunnels {
+		byDstAndDir[r.TunnelDestination+"|"+r.OriginalSource] = r
+	}
+
+	// Outbound to qgnfk must carry st48m's originalSource and link to inbound stream 9!
+	outQ := byDstAndDir["100.64.131.20:8078|100.64.69.242:54648"]
+	assert.Equal(t, uint32(7), outQ.StreamID)
+	assert.Equal(t, uint32(9), outQ.PeerStreamID)
+	assert.Equal(t, "sb2-server.sb2-servers.svc.cluster.local", outQ.DestinationService)
+
+	// Inbound from st48m must carry qgnfk as PeerDestination and link to outbound stream 7!
+	in1 := byDstAndDir["172.20.24.198:8078|100.64.69.242:54648"]
+	assert.Equal(t, "100.64.131.20:8078", in1.PeerDestination)
+	assert.Equal(t, uint32(7), in1.PeerStreamID)
+
+	// Outbound to hk8wg must carry trmhc's originalSource (same-TID disambiguation!)
+	outH := byDstAndDir["100.64.131.21:8078|100.64.69.250:33902"]
+	assert.Equal(t, uint32(5), outH.StreamID)
+	assert.Equal(t, uint32(3), outH.PeerStreamID)
+}
+
+func TestWaypointL7CrossPairing(t *testing.T) {
+	dec := New(DefaultConfig())
+
+	inTuple := makeTuple("100.64.132.21", 15008, "100.64.69.242", 45836, 500)
+	outTuple := makeTuple("100.64.132.21", 56942, "100.64.131.20", 15008, 500)
+
+	makeHBONE := func(sid uint32, auth, fwd string, inner []byte) []byte {
+		var hb bytes.Buffer
+		he := hpack.NewEncoder(&hb)
+		hdrs := [][2]string{{":method", "CONNECT"}, {":authority", auth}}
+		if fwd != "" {
+			hdrs = append(hdrs, [2]string{"forwarded", fwd})
+		}
+		block := encodeHPACK(t, he, &hb, hdrs...)
+		return append(append([]byte(nil), h2Preface...), buildH2Frames(t, func(fr *http2.Framer) {
+			require.NoError(t, fr.WriteHeaders(http2.HeadersFrameParam{StreamID: sid, BlockFragment: block, EndHeaders: true}))
+			require.NoError(t, fr.WriteData(sid, false, inner))
+		})...)
+	}
+
+	// Inbound HTTP/1.1 without x-request-id (just like fortio!), outbound with Envoy-generated x-request-id
+	inReq := []byte("GET /echo?size=512 HTTP/1.1\r\nHost: sb2-server:8080\r\n\r\n")
+	outReq := []byte("GET /echo?size=512 HTTP/1.1\r\nHost: sb2-server:8080\r\nX-Forwarded-Proto: http\r\nX-Request-Id: envoy-gen-1\r\n\r\n")
+	outResp := []byte("HTTP/1.1 200 OK\r\nContent-Length: 4\r\nserver: istio-envoy\r\n\r\nECHO")
+
+	evIn := dataEvent(inTuple, mesh.ProxyTypeEnvoy, mesh.DirectionRX, 0x1, 1_000_000,
+		makeHBONE(3, "172.20.24.198:8080", `for="100.64.69.242:51776";host=sb2-server.sb2-servers.svc.cluster.local`, inReq), true)
+	evIn.Header.Pid = 9921
+	evIn.Header.Tid = 15
+
+	evOut := dataEvent(outTuple, mesh.ProxyTypeEnvoy, mesh.DirectionTX, 0x2, 1_000_100,
+		makeHBONE(5, "100.64.131.20:8080", "", outReq), true)
+	evOut.Header.Pid = 9921
+	evOut.Header.Tid = 15
+
+	evOutResp := dataEvent(outTuple, mesh.ProxyTypeEnvoy, mesh.DirectionRX, 0x2, 1_000_500,
+		buildH2Frames(t, func(fr *http2.Framer) {
+			require.NoError(t, fr.WriteData(5, false, outResp))
+		}), true)
+	evOutResp.Header.Pid = 9921
+	evOutResp.Header.Tid = 15
+
+	dec.HandleEvent(evIn)
+	dec.HandleEvent(evOut)
+	dec.HandleEvent(evOutResp)
+
+	assert.Equal(t, uint64(1), dec.Stats().WaypointL7Pairs)
+	res := dec.Drain(2_000_000)
+	var pairedOut *L7Record
+	for i := range res.L7Records {
+		if res.L7Records[i].Dir == mesh.DirectionTX && res.L7Records[i].OuterStreamID == 5 {
+			pairedOut = &res.L7Records[i]
+		}
+	}
+	require.NotNil(t, pairedOut, "expected paired outbound inner-HBONE L7 record")
+	assert.Equal(t, "100.64.69.242:51776", pairedOut.OriginalSource)
+	assert.Equal(t, "100.64.131.20:8080", pairedOut.TunnelDestination)
+	assert.Equal(t, uint32(3), pairedOut.PeerOuterStreamID)
+	assert.Equal(t, uint64(len(inReq)), pairedOut.RequestBytes)
+	assert.Equal(t, uint64(len("HTTP/1.1 200 OK\r\nContent-Length: 4\r\n\r\nECHO")), pairedOut.ResponseBytes)
+}
+
 // TestReplayRawBin replays a recorded uprobe-hbone raw.bin capture when MESH_REPLAY_RAWBIN is set.
 func TestReplayRawBin(t *testing.T) {
 	rawPath := os.Getenv("MESH_REPLAY_RAWBIN")

@@ -78,28 +78,35 @@ type ProxyTunnel struct {
 	CloseReason        ProxyTunnelCloseReason
 	LastBytesSent      uint64
 	LastBytesReceived  uint64
+	PeerDestination    string
+	PeerStreamID       uint32
 }
 
 // ProxyL7Request represents an Envoy sidecar mTLS or waypoint inner-HBONE L7 attribution record.
 type ProxyL7Request struct {
-	Source        util.Address
-	Dest          util.Address
-	SPort         uint16
-	DPort         uint16
-	Family        ConnectionFamily
-	NetNS         uint32
-	Pid           uint32
-	ProxyType     ProxyType
-	Direction     ConnectionDirection
-	Protocol      ProxyL7Protocol
-	OuterStreamID uint32
-	StreamID      uint32
-	Method        string
-	Host          string
-	Path          string
-	XForwardedFor string
-	Traceparent   string
-	XRequestID    string
-	TimestampNs   uint64
-	Bytes         uint64
+	Source            util.Address
+	Dest              util.Address
+	SPort             uint16
+	DPort             uint16
+	Family            ConnectionFamily
+	NetNS             uint32
+	Pid               uint32
+	ProxyType         ProxyType
+	Direction         ConnectionDirection
+	Protocol          ProxyL7Protocol
+	OuterStreamID     uint32
+	StreamID          uint32
+	Method            string
+	Host              string
+	Path              string
+	XForwardedFor     string
+	Traceparent       string
+	XRequestID        string
+	TimestampNs       uint64
+	Bytes             uint64
+	RequestBytes      uint64
+	ResponseBytes     uint64
+	OriginalSource    string
+	TunnelDestination string
+	PeerOuterStreamID uint32
 }
