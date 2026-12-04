@@ -526,9 +526,9 @@ func (s *Launcher) launchTailers(source *sources.LogSource) {
 		return
 	}
 
-	// Reuse a single resolver so the /var/log/containers scan happens at most once
-	// across all files for this source rather than once per file.
-	symlinkResolver := fileprovider.NewContainerLogSymlinkResolver()
+	// TEST ONLY: no shared resolver, so that ShouldIgnore scans /var/log/containers again
+	// for each file, as it did before #53006.
+	var symlinkResolver *fileprovider.ContainerLogSymlinkResolver
 	reachedLimit := false
 	for _, file := range files {
 		if fileprovider.ShouldIgnore(s.validatePodContainerID, file, symlinkResolver) {
