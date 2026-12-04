@@ -319,7 +319,7 @@ func startBridgedFakeIntake(t *testing.T, user, addr string, sshPort int, remote
 	require.NoError(t, tunnel.Start(), "starting the ssh remote forward")
 	t.Cleanup(func() { _ = tunnel.Process.Kill() })
 
-	remotePort := waitForMatch(t, tunnelStderr, allocatedPortRe, 30*time.Second, "ssh did not report the allocated remote-forward port")
+	remotePort := waitForMatch(t, tunnelStderr, allocatedPortRe, 30*time.Second, "ssh did not report the allocated remote-forward port")[1]
 	ddURL := fmt.Sprintf("http://127.0.0.1:%s", remotePort)
 
 	// fail fast when the forward does not pass traffic
