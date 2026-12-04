@@ -658,6 +658,9 @@ include("//deps/lua:lua.MODULE.bazel")
 include("//deps/maven:maven.MODULE.bazel")
 
 # buildifier: leave-alone
+include("//deps/musl_i686:musl_i686.MODULE.bazel")
+
+# buildifier: leave-alone
 include("//deps/nfsiostat:nfsiostat.MODULE.bazel")
 
 # buildifier: leave-alone
