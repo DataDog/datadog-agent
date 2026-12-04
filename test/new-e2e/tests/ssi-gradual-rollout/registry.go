@@ -16,6 +16,7 @@ import (
 	"fmt"
 	"math/big"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -26,6 +27,7 @@ import (
 	"github.com/pulumi/pulumi/sdk/v3/go/pulumi"
 
 	"github.com/DataDog/datadog-agent/test/e2e-framework/common/config"
+	"github.com/DataDog/datadog-agent/test/e2e-framework/common/utils"
 )
 
 const (
@@ -207,6 +209,24 @@ func deployMockRegistry(e config.Env, kubeProvider *kubernetes.Provider) error {
 		return fmt.Errorf("failed to create mock-registry script configmap: %w", err)
 	}
 
+	// ast-grep-ignore: no-e2e-unproxied-registry-go -- local fallback when ImagePullRegistry is unset
+	mockRegistryImage := "public.ecr.aws/docker/library/python:3-slim"
+	var imagePullSecrets corev1.LocalObjectReferenceArray
+	if reg := e.ImagePullRegistry(); reg != "" {
+		mockRegistryImage = strings.SplitN(reg, ",", 2)[0] + "/dockerhub/library/python:3-slim"
+		imagePullSecret, err := utils.NewImagePullSecret(
+			e,
+			mockRegistryNamespace,
+			append(baseOpts, pulumi.DependsOn([]pulumi.Resource{mockRegistryNs}))...,
+		)
+		if err != nil {
+			return fmt.Errorf("failed to create mock-registry image pull secret: %w", err)
+		}
+		imagePullSecrets = append(imagePullSecrets, corev1.LocalObjectReferenceArgs{
+			Name: imagePullSecret.Metadata.Name(),
+		})
+	}
+
 	_, err = appsv1.NewDeployment(e.Ctx(), e.CommonNamer().ResourceName("mock-registry-deployment"), &appsv1.DeploymentArgs{
 		Metadata: &metav1.ObjectMetaArgs{
 			Name:      pulumi.String(mockRegistryName),
@@ -229,10 +249,11 @@ func deployMockRegistry(e config.Env, kubeProvider *kubernetes.Provider) error {
 					},
 				},
 				Spec: &corev1.PodSpecArgs{
+					ImagePullSecrets: imagePullSecrets,
 					Containers: corev1.ContainerArray{
 						&corev1.ContainerArgs{
 							Name:    pulumi.String(mockRegistryName),
-							Image:   pulumi.String("public.ecr.aws/docker/library/python:3-slim"),
+							Image:   pulumi.String(mockRegistryImage),
 							Command: pulumi.StringArray{pulumi.String("python"), pulumi.String("/scripts/server.py")},
 							Env: corev1.EnvVarArray{
 								&corev1.EnvVarArgs{
