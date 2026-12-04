@@ -150,11 +150,13 @@ __maybe_unused static __always_inline void protocol_classifier_entrypoint(struct
     // Snapshot the stack by value so all reads below share this one lookup. Older verifiers (e.g. 4.14) lose track
     // of a nullable map-value pointer that is held live across helper calls; a copy in our own frame has no such issue.
     // Writes still go through __get_or_create_protocol_stack.
-    protocol_stack_t *stack_entry = __get_protocol_stack_if_exists(&normalized_tup);
+    protocol_stack_wrapper_t *stack_entry = __get_protocol_stack_wrapper_if_exists(&normalized_tup);
     const bool stack_exists = stack_entry != NULL;
     protocol_stack_t stack = {0};
+    __u8 tls_upgrade_budget = 0;
     if (stack_exists) {
-        stack = *stack_entry;
+        stack = stack_entry->stack;
+        tls_upgrade_budget = stack_entry->tls_upgrade_budget;
     }
 
     if (is_fully_classified(&stack)) {
@@ -163,7 +165,10 @@ __maybe_unused static __always_inline void protocol_classifier_entrypoint(struct
 
     const bool encryption_layer_known = is_protocol_layer_known(&stack, LAYER_ENCRYPTION);
     protocol_t app_layer_proto = get_protocol_from_stack(&stack, LAYER_APPLICATION);
-    const bool app_layer_may_be_tls = app_layer_proto == PROTOCOL_UNKNOWN || app_layer_proto == PROTOCOL_POSTGRES;
+    // A budget means the application layer was classified on a plaintext exchange that TLS may follow in the same
+    // connection (an HTTP CONNECT, a MySQL server greeting).
+    const bool app_layer_may_be_tls = app_layer_proto == PROTOCOL_UNKNOWN || app_layer_proto == PROTOCOL_POSTGRES ||
+        tls_upgrade_budget > 0;
     tls_record_header_t tls_hdr = {0};
     bool is_tls_record = false;
 
@@ -181,6 +186,23 @@ __maybe_unused static __always_inline void protocol_classifier_entrypoint(struct
         if (!is_tls_record || tls_hdr.content_type != TLS_HANDSHAKE) {
             return;
         }
+    } else if (tls_upgrade_budget > 0 && !is_tls_record) {
+        // The application layer is known and only TLS is still looked for. Spend one packet of the budget, and stop
+        // looking once it runs out. The entry is looked up again because older verifiers lose track of a map-value
+        // pointer held across helper calls. The update isn't atomic (there is no atomic for a byte), so it works from
+        // the live values: a lost decrement only costs a packet, and a TLS layer another CPU set in the meantime keeps
+        // the entry open for the rest of the handshake.
+        protocol_stack_wrapper_t *wrapper = bpf_map_lookup_elem(&connection_protocol, &normalized_tup);
+        if (wrapper) {
+            const __u8 budget = wrapper->tls_upgrade_budget;
+            if (budget > 0) {
+                wrapper->tls_upgrade_budget = budget - 1;
+            }
+            if (budget <= 1 && !wrapper->stack.layer_encryption) {
+                mark_as_fully_classified(&wrapper->stack);
+            }
+        }
+        return;
     }
 
     classification_context_t *classification_ctx = classification_context_init(skb, &skb_tup, &skb_info);
@@ -239,23 +261,33 @@ __maybe_unused static __always_inline void protocol_classifier_entrypoint(struct
         goto next_program;
     }
 
+    bool http_connect = false;
     if (app_layer_proto == PROTOCOL_UNKNOWN) {
         app_layer_proto =  classify_applayer_protocols(buffer, classification_ctx->buffer.size);
+        if (app_layer_proto == PROTOCOL_UNKNOWN && is_http_connect(buffer, classification_ctx->buffer.size)) {
+            app_layer_proto = PROTOCOL_HTTP;
+            http_connect = true;
+        }
     }
 
     if (app_layer_proto != PROTOCOL_UNKNOWN) {
-        protocol_stack = __get_or_create_protocol_stack(&normalized_tup);
-        if (!protocol_stack) {
+        protocol_stack_wrapper_t *wrapper = __get_or_create_protocol_stack_wrapper(&normalized_tup);
+        if (!wrapper) {
             return;
         }
-        update_protocol_information(classification_ctx, protocol_stack, app_layer_proto);
+        update_protocol_information(classification_ctx, &wrapper->stack, app_layer_proto);
 
         if (app_layer_proto == PROTOCOL_HTTP2) {
             // If we found HTTP2, then we try to classify its content.
             goto next_program;
         }
 
-        mark_as_fully_classified(protocol_stack);
+        if (http_connect) {
+            // Once the proxy accepts the CONNECT, the client usually runs a TLS handshake through the tunnel.
+            wrapper->tls_upgrade_budget = TLS_UPGRADE_BUDGET;
+        } else {
+            mark_as_fully_classified(&wrapper->stack);
+        }
         return;
     }
 
@@ -336,13 +368,20 @@ __maybe_unused static __always_inline void protocol_classifier_entrypoint_dbs(st
         goto next_program;
     }
 
-    protocol_stack_t *protocol_stack = get_or_create_protocol_stack(&classification_ctx->tuple);
-    if (!protocol_stack) {
+    conn_tuple_t normalized_tup = classification_ctx->tuple;
+    normalize_tuple(&normalized_tup);
+    protocol_stack_wrapper_t *wrapper = __get_or_create_protocol_stack_wrapper(&normalized_tup);
+    if (!wrapper) {
         return;
     }
 
-    update_protocol_information(classification_ctx, protocol_stack, cur_fragment_protocol);
-    mark_as_fully_classified(protocol_stack);
+    update_protocol_information(classification_ctx, &wrapper->stack, cur_fragment_protocol);
+    if (cur_fragment_protocol == PROTOCOL_MYSQL && is_mysql_server_greeting(buffer, classification_ctx->buffer.size)) {
+        // The client can answer the greeting with an SSL request and a TLS handshake.
+        wrapper->tls_upgrade_budget = TLS_UPGRADE_BUDGET;
+    } else {
+        mark_as_fully_classified(&wrapper->stack);
+    }
  next_program:
     application_layer_next_program(skb, classification_ctx);
 }
