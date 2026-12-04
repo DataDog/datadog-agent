@@ -13,6 +13,7 @@ import (
 	"math/rand"
 	"slices"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -300,6 +301,9 @@ func TestStoreResetDeletesTelemetry(t *testing.T) {
 	d.addConfig(configs[1], "node1")
 	d.addConfig(configs[2], "node2")
 	d.addConfig(configs[3], "")
+	d.store.danglingConfigs[configs[3].Digest()].timeCreated = time.Now().Add(-time.Minute)
+	d.scanUnscheduledChecks()
+	require.Equal(t, 1.0, unscheduledCheck.WithValues(le.JoinLeaderValue, configs[3].Name, configs[3].Source).Get())
 	d.reset()
 
 	assert.NoError(t, checkStoreInvariants(d.store))

@@ -41,6 +41,7 @@ func newClusterStore() *clusterStore {
 
 // reset empties the store and resets all states
 func (s *clusterStore) reset() {
+	s.clearDangling()
 	for digest := range s.digestToConfig {
 		s.remove(digest)
 	}
@@ -52,7 +53,6 @@ func (s *clusterStore) reset() {
 	s.digestToConfig = make(map[string]integration.Config)
 	s.digestToNode = make(map[string]string)
 	s.nodes = make(map[string]*nodeStore)
-	s.clearDangling()
 	s.endpointsConfigs = make(map[string]map[string]integration.Config)
 	s.idToDigest = make(map[checkid.ID]string)
 }
@@ -243,8 +243,12 @@ func (s *clusterStore) unplace(digest string, config integration.Config, ids []c
 func (s *clusterStore) dropCheckIDs(digest string, keep []checkid.ID) {
 	node, assigned := s.digestToNode[digest]
 	name := s.digestToConfig[digest].Name
+	kept := make(map[checkid.ID]struct{}, len(keep))
+	for _, id := range keep {
+		kept[id] = struct{}{}
+	}
 	for _, id := range s.checkIDs(digest) {
-		if slices.Contains(keep, id) {
+		if _, found := kept[id]; found {
 			continue
 		}
 		delete(s.idToDigest, id)
@@ -265,9 +269,11 @@ func (s *clusterStore) checkIDs(digest string) []checkid.ID {
 func configCheckIDs(config integration.Config) []checkid.ID {
 	fastDigest := config.FastDigest()
 	ids := make([]checkid.ID, 0, len(config.Instances))
+	seen := make(map[checkid.ID]struct{}, len(config.Instances))
 	for _, instance := range config.Instances {
 		id := checkid.BuildID(config.Name, fastDigest, instance, config.InitConfig)
-		if !slices.Contains(ids, id) {
+		if _, found := seen[id]; !found {
+			seen[id] = struct{}{}
 			ids = append(ids, id)
 		}
 	}
