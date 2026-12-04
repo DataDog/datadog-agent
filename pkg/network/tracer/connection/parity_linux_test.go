@@ -8,19 +8,58 @@
 package connection
 
 import (
+	"os"
+	"os/exec"
+	"path/filepath"
 	"slices"
 	"sync"
 	"testing"
 	"time"
 
+	manager "github.com/DataDog/ebpf-manager"
 	"github.com/stretchr/testify/require"
 
 	"github.com/DataDog/datadog-agent/pkg/ebpf/ebpftest"
 	"github.com/DataDog/datadog-agent/pkg/network"
 	"github.com/DataDog/datadog-agent/pkg/network/config"
+	"github.com/DataDog/datadog-agent/pkg/network/tracer/connection/fentry"
 	"github.com/DataDog/datadog-agent/pkg/network/tracer/testutil/parity"
 	"github.com/DataDog/datadog-agent/pkg/network/tracer/testutil/parity/workload"
 )
+
+// parityArm describes one side of a parity comparison
+type parityArm struct {
+	label string
+	// fentry selects the fentry tracer, else the CO-RE kprobe tracer
+	fentry bool
+	// socketCounters selects the fentry tracer's TCP socket-counters mode, with
+	// the given sent_bytes and recv_bytes semantics ("" = default)
+	socketCounters bool
+	sentBytes      string
+	recvBytes      string
+}
+
+func (a parityArm) tracerType() TracerType {
+	if a.fentry {
+		return TracerTypeFentry
+	}
+	return TracerTypeKProbeCORE
+}
+
+var (
+	kprobeArm = parityArm{label: "kprobe"}
+	fentryArm = parityArm{label: "fentry", fentry: true}
+)
+
+// socketCountersArm returns the fentry socket-counters arm. PARITY_SC_SENT and
+// PARITY_SC_RECV select the byte semantics (default "app").
+func socketCountersArm() parityArm {
+	a := parityArm{label: "fentry-sc", fentry: true, socketCounters: true, sentBytes: os.Getenv("PARITY_SC_SENT"), recvBytes: os.Getenv("PARITY_SC_RECV")}
+	if a.sentBytes != "" || a.recvBytes != "" {
+		a.label += "(" + a.sentBytes + "," + a.recvBytes + ")"
+	}
+	return a
+}
 
 // parityTracer is a connection tracer plus the closed connections it delivered
 type parityTracer struct {
@@ -29,14 +68,14 @@ type parityTracer struct {
 	closed []network.ConnectionStats
 }
 
-// newParityConfig returns a CO-RE config selecting the fentry or the kprobe
-// tracer. Each tracer gets its own config, since newEbpfTracer mutates the one
-// it is given.
-func newParityConfig(fentry bool) *config.Config {
+// newParityConfig returns a CO-RE config for one arm. Each tracer gets its own
+// config, since newEbpfTracer mutates the one it is given.
+func newParityConfig(arm parityArm) *config.Config {
 	cfg := config.New()
 	cfg.EnableEbpfless = false
 	cfg.EnableSKTracer = false
-	cfg.EnableFentry = fentry
+	cfg.EnableFentry = arm.fentry
+	cfg.AllowKprobeFallback = false
 	cfg.EnableCORE = true
 	cfg.EnableCORETracer = true
 	cfg.EnableRuntimeCompiler = false
@@ -46,15 +85,24 @@ func newParityConfig(fentry bool) *config.Config {
 	// first coexistence run
 	cfg.EnableCertCollection = false
 	cfg.AttachKprobesWithKprobeEventsABI = false
+	cfg.TCPStatsSource = config.TCPStatsSourceSyscallProbes
+	if arm.socketCounters {
+		cfg.TCPStatsSource = config.TCPStatsSourceSocketCounters
+		cfg.TCPSocketCountersSentBytes = arm.sentBytes
+		cfg.TCPSocketCountersRecvBytes = arm.recvBytes
+	}
 	return cfg
 }
 
-func startParityTracer(t *testing.T, fentry bool, want TracerType) *parityTracer {
-	tr, err := NewTracer(newParityConfig(fentry), nil)
+func startParityTracer(t *testing.T, arm parityArm) *parityTracer {
+	tr, err := NewTracer(newParityConfig(arm), nil)
 	require.NoError(t, err)
 	t.Cleanup(tr.Stop)
 	// a misconfigured arm would silently load a different tracer
-	require.Equal(t, want, tr.Type(), "unexpected tracer type")
+	require.Equal(t, arm.tracerType(), tr.Type(), "unexpected tracer type for %s", arm.label)
+	if arm.fentry {
+		requireSocketCountersMode(t, tr, arm.socketCounters)
+	}
 
 	p := &parityTracer{tr: tr}
 	require.NoError(t, tr.Start(func(c *network.ConnectionStats) {
@@ -69,6 +117,18 @@ func startParityTracer(t *testing.T, fentry bool, want TracerType) *parityTracer
 		p.mu.Unlock()
 	}))
 	return p
+}
+
+// requireSocketCountersMode checks that a fentry tracer loaded the TCP programs
+// of the mode it was configured with
+func requireSocketCountersMode(t *testing.T, tr Tracer, want bool) {
+	et, ok := tr.(*ebpfTracer)
+	require.True(t, ok, "not an ebpf tracer")
+	require.Equal(t, want, et.socketCountersSync != nil, "socket counters sync iterator attached")
+	_, sendLoaded, _ := et.m.Manager.GetProgram(managerID("tcp_sendmsg_exit"))
+	require.Equal(t, !want, sendLoaded, "fexit/tcp_sendmsg loaded")
+	_, iterLoaded, _ := et.m.Manager.GetProgram(managerID(fentry.SocketCountersSyncIter))
+	require.Equal(t, want, iterLoaded, "%s loaded", fentry.SocketCountersSyncIter)
 }
 
 // snapshot returns every connection the tracer has reported that passes filter:
@@ -96,46 +156,123 @@ func hasAll(conns []network.ConnectionStats, rec *workload.Recorder) bool {
 	return seen >= len(rec.Expectations())
 }
 
-// TestKprobeFentryParity loads the kprobe and fentry connection tracers side by
-// side, runs the same workload under both, and compares what they report.
-func TestKprobeFentryParity(t *testing.T) {
+// runParity loads two tracers side by side, runs the same workload under both,
+// and compares what they report.
+//
+// Opt-in knobs, for measurements rather than CI:
+//   - PARITY_HEAVY=1 appends workload.Heavy();
+//   - PARITY_POLL=1 reads both tracers every 200 ms during the workload, like
+//     system-probe's periodic reads;
+//   - PARITY_SNAP_DIR (+ PARITY_SNAP_LABEL) saves `bpftool prog/link show -j`
+//     before and after the workload, and the report.
+func runParity(t *testing.T, armA, armB parityArm) {
 	if !slices.Contains(ebpftest.SupportedBuildModes(), ebpftest.Fentry) {
 		t.Skip("fentry not supported on this kernel (set TEST_FENTRY_OVERRIDE=true to force)")
 	}
+	if (armA.socketCounters || armB.socketCounters) && fentry.SocketCountersSupported() != nil {
+		t.Skipf("socket counters not supported on this kernel: %s", fentry.SocketCountersSupported())
+	}
 
-	kprobe := startParityTracer(t, false, TracerTypeKProbeCORE)
-	fentry := startParityTracer(t, true, TracerTypeFentry)
+	a := startParityTracer(t, armA)
+	b := startParityTracer(t, armB)
 
-	rec := workload.Run(t, workload.Default())
+	cases := workload.Default()
+	if os.Getenv("PARITY_HEAVY") != "" {
+		cases = append(cases, workload.Heavy()...)
+	}
+	paritySnap(t, "before")
+	stopPoll := make(chan struct{})
+	pollDone := make(chan struct{})
+	go func() {
+		defer close(pollDone)
+		if os.Getenv("PARITY_POLL") == "" {
+			return
+		}
+		tick := time.NewTicker(200 * time.Millisecond)
+		defer tick.Stop()
+		for {
+			select {
+			case <-stopPoll:
+				return
+			case <-tick.C:
+				for _, p := range []*parityTracer{a, b} {
+					buf := network.NewConnectionBuffer(512, 512)
+					_ = p.tr.GetConnections(buf, func(*network.ConnectionStats) bool { return true })
+				}
+			}
+		}
+	}()
+	rec := workload.Run(t, cases)
+	close(stopPoll)
+	<-pollDone
+	paritySnap(t, "after")
 	require.False(t, t.Failed(), "workload failed")
 	filter := rec.Filter()
 
 	// closed connections arrive asynchronously; wait until both tracers have
 	// reported every connection side the workload knows about
-	var a, b []network.ConnectionStats
-	deadline := time.Now().Add(10 * time.Second)
+	var ca, cb []network.ConnectionStats
+	deadline := time.Now().Add(30 * time.Second)
 	for {
-		a, b = kprobe.snapshot(t, filter), fentry.snapshot(t, filter)
-		if (hasAll(a, rec) && hasAll(b, rec)) || time.Now().After(deadline) {
+		ca, cb = a.snapshot(t, filter), b.snapshot(t, filter)
+		if (hasAll(ca, rec) && hasAll(cb, rec)) || time.Now().After(deadline) {
 			break
 		}
 		time.Sleep(200 * time.Millisecond)
 	}
 
 	// No PacketSlack: packet counts of closed connections must match exactly.
-	// That relies on the workload closing sockets with nothing in flight. The
-	// kprobe handler and the fentry trampoline read the socket's segment
-	// counters one after the other at tcp_close, so a close that races in-flight
-	// segments makes fentry report a few more packets (seen in 3/8 runs before
-	// the workload ordered its closes, never when pinned to one CPU).
-	report := parity.Compare(a, b, parity.Options{
-		LabelA:           "kprobe",
-		LabelB:           "fentry",
+	// That relies on the workload closing sockets with nothing in flight. Two
+	// tracers read the socket's segment counters one after the other at
+	// tcp_close, so a close that races in-flight segments makes the second one
+	// report a few more packets (seen in 3/8 kprobe vs fentry runs before the
+	// workload ordered its closes, never when pinned to one CPU).
+	report := parity.Compare(ca, cb, parity.Options{
+		LabelA:           armA.label,
+		LabelB:           armB.label,
 		CounterTolerance: 0.01,
 		RTTTolerance:     0.5,
 		Filter:           filter,
 		Oracle:           rec.Oracle(),
 	})
 	t.Log(report.String())
-	require.True(t, report.OK(), "kprobe and fentry tracers diverged:\n%s", report)
+	if dir := os.Getenv("PARITY_SNAP_DIR"); dir != "" {
+		_ = os.WriteFile(filepath.Join(dir, os.Getenv("PARITY_SNAP_LABEL")+".report.txt"), []byte(report.String()), 0o644)
+	}
+	require.True(t, report.OK(), "%s and %s tracers diverged:\n%s", armA.label, armB.label, report)
+}
+
+// paritySnap saves bpftool prog/link state while both tracers are loaded, for
+// per-program run and miss diffs
+func paritySnap(t *testing.T, phase string) {
+	dir := os.Getenv("PARITY_SNAP_DIR")
+	if dir == "" {
+		return
+	}
+	base := filepath.Join(dir, os.Getenv("PARITY_SNAP_LABEL")+"."+phase)
+	for suffix, args := range map[string][]string{
+		"prog.json": {"bpftool", "prog", "show", "-j"},
+		"link.json": {"bpftool", "link", "show", "-j"},
+	} {
+		out, err := exec.Command(args[0], args[1:]...).Output()
+		if err != nil {
+			t.Logf("snap %v: %v", args, err)
+		}
+		_ = os.WriteFile(base+"."+suffix, out, 0o644)
+	}
+}
+
+// TestKprobeFentryParity compares the kprobe and fentry connection tracers
+func TestKprobeFentryParity(t *testing.T) {
+	runParity(t, kprobeArm, fentryArm)
+}
+
+// TestFentrySocketCountersParity compares the fentry tracer's two TCP stats
+// sources: syscall probes and socket counters
+func TestFentrySocketCountersParity(t *testing.T) {
+	runParity(t, fentryArm, socketCountersArm())
+}
+
+func managerID(funcName string) manager.ProbeIdentificationPair {
+	return manager.ProbeIdentificationPair{EBPFFuncName: funcName, UID: "net"}
 }
