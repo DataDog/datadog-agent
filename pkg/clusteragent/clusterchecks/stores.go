@@ -146,6 +146,7 @@ func (s *clusterStore) assign(digest, node string) {
 	if current, assigned := s.digestToNode[digest]; assigned && current == node {
 		if target, found := s.nodes[node]; found {
 			target.Lock()
+			// Runners only reschedule a config whose FastDigest changed.
 			if stored := target.digestToConfig[digest]; stored.FastDigest() != config.FastDigest() {
 				target.lastConfigChange = timestampNowNano()
 			}

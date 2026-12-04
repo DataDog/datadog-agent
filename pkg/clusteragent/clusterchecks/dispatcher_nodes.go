@@ -40,15 +40,13 @@ func (d *dispatcher) getClusterCheckConfigs(nodeName string) ([]integration.Conf
 // processNodeStatus keeps the node's status in the store, and returns true
 // if the last configuration change matches the one sent by the node agent.
 func (d *dispatcher) processNodeStatus(nodeName, clientIP string, status types.NodeStatus) bool {
-	var warmingUp bool
-
+	// Hold the store lock until the heartbeat is recorded, so that expireNodes
+	// can't remove the node in between.
 	d.store.Lock()
-	if !d.store.active {
-		warmingUp = true
-	}
+	defer d.store.Unlock()
+	warmingUp := !d.store.active
 	node := d.store.getOrCreateNodeStore(nodeName, clientIP)
 	d.updateGroup(nodeName, node, status.Group)
-	d.store.Unlock()
 
 	node.Lock()
 	defer node.Unlock()
