@@ -18,10 +18,6 @@
     - aws --profile ${AWS_NAMED_PROFILE} s3 cp s3://smp-cli-releases/${SMP_VERSION}/x86_64-unknown-linux-musl/smp smp
     - chmod +x smp
 
-.smp-skip-performance-tests:
-  - if: $SMP_SKIP_PERFORMANCE_TESTS == "true"
-    when: never
-
 # Validate the container experiment tree and show the selected run set.
 # A PR context failure changes the preview, but it does not skip validation.
 single_machine_performance-experiments-resolve:
@@ -55,19 +51,21 @@ single_machine_performance-experiments-resolve:
       ./smp experiments resolve --target-config-dir "${CONFIG_DIR}" --manifest "${CONFIG_DIR}/selection.yaml" ${INVOLVED:+--involved-team "$INVOLVED"} ${LABELS:+--label "$LABELS"}
 
 single_machine_performance-report-preview:
-  extends: .smp-report-cli
+  extends:
+    - .smp-report-cli
+    - .dd_octo_sts
   timeout: 10m
   variables:
     GIT_DEPTH: 0
   rules:
     - !reference [.except_coverage_pipeline]
+    - !reference [.on_dev_branches]
     - changes:
         paths:
           - test/regression/report_template.md.j2
-          - test/regression/smp_ci.py
-          - test/regression/report_preview*.py
-          - .gitlab/test/functional_test/regression_detector.yml
         compare_to: $COMPARE_TO_BRANCH
+  before_script:
+    - !reference [.setup_github_token_comment_pr]
   artifacts:
     when: always
     expire_in: 2 weeks
@@ -79,21 +77,20 @@ single_machine_performance-report-preview:
   script:
     - !reference [.smp-report-cli, script]
     - |
-      if [[ "${CI_COMMIT_BRANCH}" == "${CI_DEFAULT_BRANCH}" ]]; then
-        SMP_REPORT_BASE="${CI_COMMIT_SHA}^"
-      else
-        SMP_REPORT_BASE_BRANCH="${GIT_BASE_BRANCH:-${CI_DEFAULT_BRANCH}}"
-        git fetch origin "${SMP_REPORT_BASE_BRANCH}"
-        SMP_REPORT_BASE=FETCH_HEAD
-      fi
+      SMP_REPORT_BASE_BRANCH="${GIT_BASE_BRANCH:-${CI_DEFAULT_BRANCH}}"
+      git fetch origin "${SMP_REPORT_BASE_BRANCH}"
+      preview_status=0
       uv run --script test/regression/report_preview.py \
-        --smp ./smp --base-ref "${SMP_REPORT_BASE}" --output outputs/report-preview
+        --smp ./smp --base-ref FETCH_HEAD --output outputs/report-preview || preview_status=$?
+      if [[ -s outputs/report-preview/comment.md ]]; then
+        dda inv -- -e github.pr-commenter --title="SMP report preview" --body-file=outputs/report-preview/comment.md
+      fi
+      exit "${preview_status}"
 
 single_machine_performance-regression_detector-merge_base_check:
   stage: functional_test
   timeout: 10m
   rules:
-    - !reference [.smp-skip-performance-tests]
     - !reference [.except_coverage_pipeline]
     # On main: wait for the agent image to land in ECR before checking for baselines.
     - if: $CI_COMMIT_BRANCH == "main"
@@ -322,7 +319,6 @@ trigger-single-machine-performance-regression_detector:
   extends:
     - .trigger-single-machine-performance-regression_detector
   rules:
-    - !reference [.smp-skip-performance-tests]
     - !reference [.except_coverage_pipeline]
     - !reference [.on_dev_branches_with_artifact_changes]  # Run when artifact-impacting files change, including on stack PRs
   allow_failure: true
@@ -334,7 +330,6 @@ trigger-single-machine-performance-regression_detector-main:
   extends:
     - .trigger-single-machine-performance-regression_detector
   rules:
-    - !reference [.smp-skip-performance-tests]
     - !reference [.except_coverage_pipeline]
     - !reference [.on_main]  # Run on every main commit
   trigger:

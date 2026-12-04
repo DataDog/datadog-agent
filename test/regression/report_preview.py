@@ -185,6 +185,19 @@ def gallery(output, rows, base, head, version):
     (output / "index.html").write_text(document, encoding="utf-8")
 
 
+def write_comment(output, rows, failures, job_url, base, head):
+    changed = sum(before[0] != after[0] for _, before, after in rows)
+    status = f"❌ {failures} render checks failed" if failures else "✅ All reports rendered"
+    body = f"{status} · {len(rows)} synthetic reports · {changed} changed.\n"
+    if job_url:
+        body += (
+            f"\n[View before/after gallery]({job_url}/artifacts/file/outputs/report-preview/index.html)"
+            f" · [Download artifacts]({job_url}/artifacts/download) · [CI job]({job_url})\n"
+        )
+    body += f"\n<sub>Base `{base[:12]}` · Head `{head[:12]}` · artifacts expire after two weeks.</sub>\n"
+    (output / "comment.md").write_text(body, encoding="utf-8")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--smp", type=Path, required=True)
@@ -242,6 +255,7 @@ def main():
     ET.ElementTree(suite).write(output / "junit.xml", encoding="utf-8", xml_declaration=True)
     (output / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
     gallery(output, rows, base, head, version)
+    write_comment(output, rows, failures, os.environ.get("CI_JOB_URL"), base, head)
     print(f"{len(suite)} render checks, {failures} failures. Gallery: {output / 'index.html'}")
     return int(bool(failures))
 
