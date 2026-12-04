@@ -16,7 +16,7 @@
       compare_to: $COMPARE_TO_BRANCH
 
 new-e2e-gpu:
-  extends: .new_e2e_template_needs_container_deploy_linux
+  extends: [.new_e2e_template_needs_container_deploy_linux, .new_e2e_bazel_local_package]
   rules:
     - !reference [.on_gpu_or_e2e_changes]
     - !reference [.manual]
@@ -27,7 +27,7 @@ new-e2e-gpu:
     ON_NIGHTLY_FIPS: "true"
   needs: # list of required jobs. By default gitlab waits for any previous jobs.
     - !reference [.new_e2e_template_needs_container_deploy_linux, needs]
-    - agent_deb-x64-a7 # agent 7 debian package
+    - bazel:package:linux-amd64 # agent 7 debian package
   parallel:
     matrix:
       - EXTRA_PARAMS: "--run TestGPUHostSuiteUbuntu2204"

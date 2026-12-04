@@ -15,14 +15,14 @@
     when: on_success
 
 new-e2e-apm:
-  extends: .new_e2e_template
+  extends: [.new_e2e_template, .new_e2e_bazel_local_package]
   rules:
     - !reference [.on_apm_or_e2e_changes]
     - !reference [.manual]
   needs:
     - !reference [.needs_new_e2e_template]
     - qa_agent_linux
-    - agent_deb-x64-a7
+    - bazel:package:linux-amd64
   variables:
     TARGETS: ./tests/apm
     TEAM: apm-agent

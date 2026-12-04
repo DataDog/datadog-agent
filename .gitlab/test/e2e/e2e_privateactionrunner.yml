@@ -54,10 +54,10 @@
     when: on_success
 
 new-e2e-privateactionrunner:
-  extends: .new_e2e_template
+  extends: [.new_e2e_template, .new_e2e_bazel_local_package]
   needs:
     - !reference [.needs_new_e2e_template]
-    - agent_deb-x64-a7
+    - bazel:package:linux-amd64
     - qa_agent_linux
     - qa_dca
   rules:

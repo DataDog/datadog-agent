@@ -50,13 +50,13 @@ new-e2e-ndm-netflow:
     ON_NIGHTLY_FIPS: "true"
 
 new-e2e-ndm-snmp:
-  extends: .new_e2e_template
+  extends: [.new_e2e_template, .new_e2e_bazel_local_package]
   rules:
     - !reference [.on_ndm_snmp_or_e2e_changes]
     - !reference [.manual]
   needs:
     - !reference [.needs_new_e2e_template]
-    - agent_deb-x64-a7
+    - bazel:package:linux-amd64
     - qa_agent_linux
   variables:
     TARGETS: ./tests/ndm/snmp

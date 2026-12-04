@@ -40,10 +40,10 @@ new-e2e-process-ecs:
     ON_NIGHTLY_FIPS: "true"
 
 new-e2e-process:
-  extends: .new_e2e_template
+  extends: [.new_e2e_template, .new_e2e_bazel_local_package]
   needs:
     - !reference [.needs_new_e2e_template]
-    - agent_deb-x64-a7
+    - bazel:package:linux-amd64
     - qa_agent_linux
     - qa_dca
   rules:
