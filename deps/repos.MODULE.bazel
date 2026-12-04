@@ -2,16 +2,6 @@
 
 http_archive = use_repo_rule("@bazel_tools//tools/build_defs/repo:http.bzl", "http_archive")
 
-http_archive(
-    name = "zlib",
-    build_file = "//deps:zlib.BUILD.bazel",
-    sha256 = "bb329a0a2cd0274d05519d61c667c062e06990d72e125ee2dfa8de64f0119d16",
-    strip_prefix = "zlib-1.3.2",
-    urls = [
-        "https://github.com/madler/zlib/releases/download/v1.3.2/zlib-1.3.2.tar.gz",
-    ],
-)
-
 register_toolchains(
     "@rules_foreign_cc//toolchains:preinstalled_cmake_toolchain",
     "@rules_foreign_cc//toolchains:preinstalled_make_toolchain",
@@ -21,16 +11,6 @@ register_toolchains(
     "@rules_foreign_cc//toolchains:preinstalled_automake_toolchain",
     "@rules_foreign_cc//toolchains:preinstalled_m4_toolchain",
     "@rules_foreign_cc//toolchains:preinstalled_pkgconfig_toolchain",
-)
-
-http_archive(
-    name = "libsepol",
-    build_file = "//deps:libsepol.BUILD.bazel",
-    sha256 = "79f3d2c88f44b7eb5cf54d9792e03232297e17f97a179163f2750099a00f164d",
-    strip_prefix = "libsepol-3.11",
-    urls = [
-        "https://github.com/SELinuxProject/selinux/releases/download/3.11/libsepol-3.11.tar.gz",
-    ],
 )
 
 # PCRE2 has native bazel support.
@@ -92,16 +72,6 @@ http_archive(
 )
 
 http_archive(
-    name = "patchelf",
-    build_file = "//deps:patchelf.BUILD.bazel",
-    sha256 = "64de10e4c6b8b8379db7e87f58030f336ea747c0515f381132e810dbf84a86e7",
-    strip_prefix = "patchelf-0.18.0",
-    urls = [
-        "https://github.com/NixOS/patchelf/releases/download/0.18.0/patchelf-0.18.0.tar.gz",
-    ],
-)
-
-http_archive(
     name = "nghttp2",
     files = {
         "BUILD.bazel": "//deps:nghttp2/nghttp2.BUILD.bazel",
@@ -133,20 +103,6 @@ http_archive(
     strip_prefix = "zstd-1.5.7",
     urls = [
         "https://github.com/facebook/zstd/releases/download/v1.5.7/zstd-1.5.7.tar.gz",
-    ],
-)
-
-http_archive(
-    name = "gcrypt",
-    files = {
-        "config-linux-x86_64.h": "//deps:gcrypt/config-linux-x86_64.h",
-        "config-linux-aarch64.h": "//deps:gcrypt/config-linux-aarch64.h",
-        "BUILD.bazel": "//deps:gcrypt/gcrypt.BUILD.bazel",
-    },
-    sha256 = "d77f68f48879510e79a2f65977ccc68981781ea0923e5bdffac2a193ea3d660e",
-    strip_prefix = "libgcrypt-1.12.4",
-    urls = [
-        "https://gnupg.org/ftp/gcrypt/libgcrypt/libgcrypt-1.12.4.tar.bz2",
     ],
 )
 

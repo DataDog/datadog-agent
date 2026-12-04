@@ -7,6 +7,13 @@ package workloadmeta
 
 import (
 	"context"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	crypto_rand "crypto/rand"
+	"crypto/tls"
+	"crypto/x509"
+	"crypto/x509/pkix"
+	"math/big"
 	"sort"
 	"testing"
 	"time"
@@ -28,6 +35,96 @@ import (
 	"github.com/DataDog/datadog-agent/pkg/trace/testutil"
 	"github.com/DataDog/datadog-agent/pkg/util/fxutil"
 )
+
+// TestStreamServerRequiresClientCert verifies that connections are rejected at
+// the TLS handshake unless the client presents the IPC certificate
+func TestStreamServerRequiresClientCert(t *testing.T) {
+	cfg := configmock.New(t)
+	fxutil.Test[telemetry.Mock](t, mocktelemetry.Module()).Reset()
+	extractor := NewWorkloadMetaExtractor(cfg)
+
+	ipcMock := ipcmock.New(t)
+	port := testutil.FreeTCPPort(t)
+	cfg.SetInTest("process_config.language_detection.grpc_port", port)
+	srv := NewGRPCServer(cfg, extractor, ipcMock.GetTLSServerConfig())
+	require.NoError(t, srv.Start())
+	require.NotNil(t, srv.addr)
+	defer srv.Stop()
+
+	// No client certificate.
+	// No client certificate.
+	noCertConfig := ipcMock.GetTLSClientConfig()
+	noCertConfig.Certificates = nil
+	noCertCC, err := grpc.NewClient(srv.addr.String(), grpc.WithTransportCredentials(credentials.NewTLS(noCertConfig)))
+	require.NoError(t, err)
+	defer noCertCC.Close()
+
+	noCertCtx, cancelNoCert := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancelNoCert()
+	_, err = pbgo.NewProcessEntityStreamClient(noCertCC).StreamEntities(noCertCtx, &pbgo.ProcessStreamEntitiesRequest{})
+	require.Error(t, err, "the stream would be created without the client-certificate requirement")
+
+	// A certificate from an unrelated CA, presented via GetClientCertificate
+	// because the TLS client skips Certificates that don't match the server's CA
+	// list.
+	foreignCert := generateSelfSignedCert(t)
+	foreignConfig := ipcMock.GetTLSClientConfig()
+	foreignConfig.Certificates = nil
+	foreignConfig.GetClientCertificate = func(*tls.CertificateRequestInfo) (*tls.Certificate, error) {
+		return &foreignCert, nil
+	}
+	foreignCC, err := grpc.NewClient(srv.addr.String(), grpc.WithTransportCredentials(credentials.NewTLS(foreignConfig)))
+	require.NoError(t, err)
+	defer foreignCC.Close()
+
+	foreignCtx, cancelForeign := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancelForeign()
+	_, err = pbgo.NewProcessEntityStreamClient(foreignCC).StreamEntities(foreignCtx, &pbgo.ProcessStreamEntitiesRequest{})
+	require.Error(t, err, "the stream would be created without client-certificate verification")
+
+	// A client presenting the IPC certificate is served.
+	cc, err := grpc.NewClient(srv.addr.String(), grpc.WithTransportCredentials(credentials.NewTLS(ipcMock.GetTLSClientConfig())))
+	require.NoError(t, err)
+	defer cc.Close()
+
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	stream, err := pbgo.NewProcessEntityStreamClient(cc).StreamEntities(ctx, &pbgo.ProcessStreamEntitiesRequest{})
+	require.NoError(t, err)
+	defer stream.CloseSend()
+
+	// The sync message for the (empty) cache.
+	msg, err := stream.Recv()
+	require.NoError(t, err)
+	assert.EqualValues(t, 0, msg.EventID)
+}
+
+// generateSelfSignedCert returns a client certificate the IPC CA does not sign.
+func generateSelfSignedCert(t *testing.T) tls.Certificate {
+	t.Helper()
+
+	key, err := ecdsa.GenerateKey(elliptic.P256(), crypto_rand.Reader)
+	require.NoError(t, err)
+
+	template := &x509.Certificate{
+		SerialNumber: big.NewInt(1),
+		Subject:      pkix.Name{Organization: []string{"Untrusted Test Cert"}},
+		NotBefore:    time.Now(),
+		NotAfter:     time.Now().Add(time.Hour),
+		KeyUsage:     x509.KeyUsageDigitalSignature,
+		ExtKeyUsage:  []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth},
+	}
+	der, err := x509.CreateCertificate(crypto_rand.Reader, template, template, &key.PublicKey, key)
+	require.NoError(t, err)
+	leaf, err := x509.ParseCertificate(der)
+	require.NoError(t, err)
+
+	return tls.Certificate{
+		Certificate: [][]byte{der},
+		PrivateKey:  key,
+		Leaf:        leaf,
+	}
+}
 
 func TestGetGRPCStreamPort(t *testing.T) {
 	t.Run("invalid port", func(t *testing.T) {
@@ -109,7 +206,7 @@ func TestStreamServer(t *testing.T) {
 	// Drop first cache diff before gRPC connection is created
 	<-extractor.ProcessCacheDiff()
 
-	cc, err := grpc.Dial(srv.addr.String(), grpc.WithTransportCredentials(credentials.NewTLS(ipcMock.GetTLSClientConfig()))) //nolint:staticcheck // TODO (ASC) fix grpc.Dial is deprecated
+	cc, err := grpc.NewClient(srv.addr.String(), grpc.WithTransportCredentials(credentials.NewTLS(ipcMock.GetTLSClientConfig())))
 	require.NoError(t, err)
 	defer cc.Close()
 	streamClient := pbgo.NewProcessEntityStreamClient(cc)
@@ -190,7 +287,7 @@ func TestStreamServerDropRedundantCacheDiff(t *testing.T) {
 		Pid2: proc2,
 	})
 
-	cc, err := grpc.Dial(srv.addr.String(), grpc.WithTransportCredentials(credentials.NewTLS(ipcMock.GetTLSClientConfig()))) //nolint:staticcheck // TODO (ASC) fix grpc.Dial is deprecated
+	cc, err := grpc.NewClient(srv.addr.String(), grpc.WithTransportCredentials(credentials.NewTLS(ipcMock.GetTLSClientConfig())))
 	require.NoError(t, err)
 	defer cc.Close()
 	streamClient := pbgo.NewProcessEntityStreamClient(cc)
