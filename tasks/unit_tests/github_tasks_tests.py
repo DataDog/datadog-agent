@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import io
 import unittest
 from dataclasses import dataclass
 from unittest.mock import MagicMock, Mock, patch
@@ -16,6 +17,7 @@ from tasks.github_tasks import (
     check_qa_labels,
     extract_test_qa_description,
     notify_community_pr,
+    pr_commenter,
     pr_merge_dd_event_sender,
 )
 from tasks.libs.pipeline.notifications import DEFAULT_SLACK_CHANNEL
@@ -799,3 +801,64 @@ class TestNotifyCommunityPR(unittest.TestCase):
     def test_skip_unmapped_team(self):
         post = self.notify(teams=['@datadog/team-b'])
         post.assert_not_called()
+
+
+class TestPrCommenter(unittest.TestCase):
+    def setUp(self):
+        from github import GithubException
+
+        self.GithubException = GithubException
+        self.pr = MagicMock(number=1, title="title")
+        self.github = MagicMock()
+        patcher = patch("tasks.libs.ciproviders.github_api.GithubAPI", return_value=self.github)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def comment(self, error=None):
+        comment = MagicMock()
+        comment.user.login = "other-app[bot]"
+        if error:
+            comment.edit.side_effect = error
+            comment.delete.side_effect = error
+        self.github.find_comment.return_value = comment
+        return comment
+
+    def test_creates(self):
+        self.github.find_comment.return_value = None
+        pr_commenter(Context(), title="Title", body="body", pr=self.pr)
+        self.github.publish_comment.assert_called_once_with(self.pr, "## Title\n\nbody")
+
+    def test_updates(self):
+        comment = self.comment()
+        pr_commenter(Context(), title="Title", body="body", pr=self.pr)
+        comment.edit.assert_called_once_with("## Title\n\nbody")
+        self.github.publish_comment.assert_not_called()
+
+    def test_creates_when_comment_of_another_app_is_forbidden(self):
+        self.comment(self.GithubException(403, {"message": "Resource not accessible by integration"}, None))
+        with patch("sys.stdout", new_callable=io.StringIO) as stdout:
+            pr_commenter(Context(), title="Title", body="body", pr=self.pr)
+        self.github.publish_comment.assert_called_once_with(self.pr, "## Title\n\nbody")
+        self.assertIn("Can't update the comment of other-app[bot] on PR #1, posting a new one", stdout.getvalue())
+        self.assertIn("Created comment on PR #1", stdout.getvalue())
+
+    def test_delete_forbidden_raises(self):
+        comment = self.comment(self.GithubException(403, {"message": "Resource not accessible by integration"}, None))
+        with self.assertRaises(self.GithubException):
+            pr_commenter(Context(), title="Title", force_delete=True, pr=self.pr)
+        comment.delete.assert_called_once()
+        self.github.publish_comment.assert_not_called()
+
+    def test_rate_limit_raises(self):
+        from github import RateLimitExceededException
+
+        self.comment(RateLimitExceededException(403, {"message": "You have exceeded a secondary rate limit"}, None))
+        with self.assertRaises(RateLimitExceededException):
+            pr_commenter(Context(), title="Title", body="body", pr=self.pr)
+        self.github.publish_comment.assert_not_called()
+
+    def test_other_errors_raise(self):
+        self.comment(self.GithubException(500, {"message": "Server error"}, None))
+        with self.assertRaises(self.GithubException):
+            pr_commenter(Context(), title="Title", body="body", pr=self.pr)
+        self.github.publish_comment.assert_not_called()

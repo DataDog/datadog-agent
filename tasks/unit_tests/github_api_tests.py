@@ -189,3 +189,25 @@ class TestCreateBranch(unittest.TestCase):
             with self.assertRaises(GithubException):
                 github.create_branch("changelog-update-7.86.0", "abc")
             mock_repo.get_git_ref.assert_not_called()
+
+
+class TestFindComment(unittest.TestCase):
+    def setUp(self):
+        with patch("tasks.libs.ciproviders.github_api.Github", autospec=True):
+            self.github = GithubAPI(repository="test", public_repo=True)
+        self.pr = MagicMock()
+
+    def comments(self, *bodies):
+        comments = [MagicMock(body=body) for body in bodies]
+        self.pr.get_issue_comments.return_value = comments
+        return comments
+
+    def test_latest_match(self):
+        comments = self.comments("## Title\n\nold", "## Other\n\nbody", "## Title\n\nnew")
+        with patch("tasks.libs.ciproviders.github_api.PullRequest.PullRequest", MagicMock):
+            self.assertIs(self.github.find_comment(self.pr, "## Title"), comments[2])
+
+    def test_whole_line_only(self):
+        self.comments("> ## Title\n\nquoted", "## Title (other)\n\nbody")
+        with patch("tasks.libs.ciproviders.github_api.PullRequest.PullRequest", MagicMock):
+            self.assertIsNone(self.github.find_comment(self.pr, "## Title"))
