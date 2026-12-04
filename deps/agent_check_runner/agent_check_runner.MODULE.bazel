@@ -1,6 +1,6 @@
 http_archive = use_repo_rule("@bazel_tools//tools/build_defs/repo:http.bzl", "http_archive")
 
-VERSION = "v157395028-ad5e5ecf"
+VERSION = "v157692882-aa687fb9"
 
 # FIXME(check-runner): the "/dev" segment is ACR's dev publish channel. ADP publishes to
 # a channel with no such segment ("/saluki"). Drop it once ACR CI promotes release
@@ -8,8 +8,8 @@ VERSION = "v157395028-ad5e5ecf"
 SOURCE_URL_BASE = "https://binaries.ddbuild.io/agent-check-runner/dev"
 
 HASHES = {
-    "linux-amd64": "2932343386a048db161f7f3e71b8bbbec5f869b54745063ef81085ab3174f0ef",
-    "linux-arm64": "012b45e42130ccce9a562a86f3f41bdb945bacc0ed3c838fe47e34dbd5078f29",
+    "linux-amd64": "db2b3cd02405bcbff9f2a5998623c06c39e5f0b76ec7eb542bc522ce80380035",
+    "linux-arm64": "15c62a202e702012a1c3c0c3755af689668f0dbdc2cb90801056744cd6217fb1",
 }
 
 # Unlike Agent Data Plane, which is a single static binary, the Agent Check Runner (ACR) ships a
