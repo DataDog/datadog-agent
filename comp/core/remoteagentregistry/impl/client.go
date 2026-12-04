@@ -36,7 +36,7 @@ type remoteAgentServiceName = string
 const StatusServiceName = "datadog.remoteagent.status.v1.StatusProvider"
 
 // HealthProviderServiceName is the service name for the remote agent health provider.
-const HealthProviderServiceName = "datadog.remoteagent.health.v1.HealthProvider"
+const HealthProviderServiceName = "datadog.remoteagent.health.v1.HealthPlatformProvider"
 
 // FlareServiceName is the service name for remote agent flare provider
 const FlareServiceName = "datadog.remoteagent.flare.v1.FlareProvider"

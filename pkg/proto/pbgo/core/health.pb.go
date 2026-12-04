@@ -110,8 +110,8 @@ const file_datadog_remoteagent_health_proto_rawDesc = "" +
 	" datadog/remoteagent/health.proto\x12\x1ddatadog.remoteagent.health.v1\x1a+datadog/healthplatform/healthplatform.proto\"\x18\n" +
 	"\x16GetHealthIssuesRequest\"P\n" +
 	"\x17GetHealthIssuesResponse\x125\n" +
-	"\x06issues\x18\x01 \x03(\v2\x1d.datadog.healthplatform.IssueR\x06issues2\x93\x01\n" +
-	"\x0eHealthProvider\x12\x80\x01\n" +
+	"\x06issues\x18\x01 \x03(\v2\x1d.datadog.healthplatform.IssueR\x06issues2\x9b\x01\n" +
+	"\x16HealthPlatformProvider\x12\x80\x01\n" +
 	"\x0fGetHealthIssues\x125.datadog.remoteagent.health.v1.GetHealthIssuesRequest\x1a6.datadog.remoteagent.health.v1.GetHealthIssuesResponseB\x15Z\x13pkg/proto/pbgo/coreb\x06proto3"
 
 var (
@@ -134,8 +134,8 @@ var file_datadog_remoteagent_health_proto_goTypes = []any{
 }
 var file_datadog_remoteagent_health_proto_depIdxs = []int32{
 	2, // 0: datadog.remoteagent.health.v1.GetHealthIssuesResponse.issues:type_name -> datadog.healthplatform.Issue
-	0, // 1: datadog.remoteagent.health.v1.HealthProvider.GetHealthIssues:input_type -> datadog.remoteagent.health.v1.GetHealthIssuesRequest
-	1, // 2: datadog.remoteagent.health.v1.HealthProvider.GetHealthIssues:output_type -> datadog.remoteagent.health.v1.GetHealthIssuesResponse
+	0, // 1: datadog.remoteagent.health.v1.HealthPlatformProvider.GetHealthIssues:input_type -> datadog.remoteagent.health.v1.GetHealthIssuesRequest
+	1, // 2: datadog.remoteagent.health.v1.HealthPlatformProvider.GetHealthIssues:output_type -> datadog.remoteagent.health.v1.GetHealthIssuesResponse
 	2, // [2:3] is the sub-list for method output_type
 	1, // [1:2] is the sub-list for method input_type
 	1, // [1:1] is the sub-list for extension type_name
