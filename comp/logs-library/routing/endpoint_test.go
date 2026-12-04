@@ -6,7 +6,6 @@
 package routing
 
 import (
-	"context"
 	"errors"
 	"strconv"
 	"testing"
@@ -133,7 +132,7 @@ func TestProgressReliableSetORAndTerminalLossSeparation(t *testing.T) {
 	origin.Offset = "10"
 	msg := message.NewMessage([]byte("msg"), origin, message.StatusNotice, 0)
 
-	token, err := p.Reserve(context.Background(), msg, 1)
+	token, err := p.Reserve(t.Context(), msg, 1)
 	require.NoError(t, err)
 	require.NoError(t, p.AttachEndpointSelection(token, []string{"r1", "r2"}, []string{"us5"}, false))
 

@@ -828,10 +828,10 @@ otelcollector:
 
 			resolver, err := newResolver(uriFromFile("extensions/standalone/opamp-secret/config.yaml"))
 			require.NoError(t, err)
-			conf, err := resolver.Resolve(context.Background())
+			conf, err := resolver.Resolve(t.Context())
 			require.NoError(t, err)
 
-			require.NoError(t, converter.Convert(context.Background(), conf))
+			require.NoError(t, converter.Convert(t.Context(), conf))
 
 			want := handle
 			if tc.replaced {
@@ -851,7 +851,7 @@ otelcollector:
 			if tc.replaced {
 				resolverResult, err := newResolver(uriFromFile("extensions/standalone/opamp-secret/config-result.yaml"))
 				require.NoError(t, err)
-				confResult, err := resolverResult.Resolve(context.Background())
+				confResult, err := resolverResult.Resolve(t.Context())
 				require.NoError(t, err)
 				assert.Equal(t, confResult.ToStringMap(), conf.ToStringMap())
 			}
