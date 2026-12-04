@@ -3,8 +3,25 @@ exports_files(
     visibility = ["//visibility:public"],
 )
 
+# Pinned external Bootlin toolchain archive with no sub-BUILD files; recursive
+# globs are scoped to the compiler, binutils, host runtime libs, and C sysroot
+# trees (excluding share/**, sysroot/usr/share/** terminfo, lib/python3.14/**,
+# C++ headers, and debug-root).
 filegroup(
     name = "prefix",
-    srcs = glob(["**"]),
+    srcs = glob([
+        "bin/*",
+        "lib/*.so*",
+        "lib/bfd-plugins/*",
+        "lib/gcc/**",
+        "libexec/gcc/**",
+        "i686-buildroot-linux-musl/bin/*",
+        "i686-buildroot-linux-musl/lib/*",
+        "i686-buildroot-linux-musl/lib/ldscripts/*",
+        "i686-buildroot-linux-musl/sysroot/lib/*",
+        "i686-buildroot-linux-musl/sysroot/usr/include/**",
+        "i686-buildroot-linux-musl/sysroot/usr/lib/*.a",
+        "i686-buildroot-linux-musl/sysroot/usr/lib/*.so*",
+    ]),
     visibility = ["//visibility:public"],
 )
