@@ -5,18 +5,20 @@
 
 //! dd-procmgrd's own logging, configured from the Agent's `datadog.yaml`.
 //!
-//! `log_level` resolves like every other Agent setting that procmgr reads (fleet policy,
-//! then `DD_*` environment, then the file; see [`crate::config_gate`]), and means what it
-//! means for the Agent:
+//! `log_level`, `log_file_max_size` and `log_file_max_rolls` resolve like every other
+//! Agent setting that procmgr reads (fleet policy, then `DD_*` environment, then the file;
+//! see [`crate::config_gate`]), and mean what they mean for the Agent:
 //!
-//! * `trace`, `debug`, `info`, `warn` (or `warning`), `error`, `critical` (procmgr has no
-//!   level above `error`, so it reads as `error`) and `off`. The Agent's per-package form
-//!   (`warn,./pkg/foo/...=debug`) is accepted, and only its bare level applies, since
-//!   procmgr has no packages to select.
+//! * `log_level`: `trace`, `debug`, `info`, `warn` (or `warning`), `error`, `critical`
+//!   (procmgr has no level above `error`, so it reads as `error`) and `off`. The Agent's
+//!   per-package form (`warn,./pkg/foo/...=debug`) is accepted, and only its bare level
+//!   applies, since procmgr has no packages to select.
+//! * `log_file_max_size`: `10Mb`, `10MB`, `1 GB`, or a byte count. Default `10Mb`.
+//! * `log_file_max_rolls`: rolled files to keep, `0` for no limit. Default `1`.
 //!
-//! The level is read once at startup. Logging is not up yet while it is read, so a value
-//! that cannot be used, and a file that cannot be read or parsed, are held and reported
-//! through the logger afterwards.
+//! The settings are read once at startup. Logging is not up yet while they are read, so a
+//! value that cannot be used, and a file that cannot be read or parsed, are held and
+//! reported through the logger afterwards.
 
 use std::path::{Path, PathBuf};
 
@@ -24,8 +26,29 @@ use log::LevelFilter;
 
 use crate::config_gate;
 
-/// The level when `log_level` is unset or unusable, as in the Agent.
-const DEFAULT_LEVEL: LevelFilter = LevelFilter::Info;
+const DEFAULT_MAX_SIZE: u64 = 10 << 20;
+const DEFAULT_MAX_ROLLS: u32 = 1;
+/// The schema's upper bound for `log_file_max_rolls`.
+const MAX_ROLLS_LIMIT: u32 = 1000;
+
+/// Logging settings resolved from the Agent configuration.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct LogSettings {
+    pub level: LevelFilter,
+    pub rotation: dd_agent_log::Rotation,
+}
+
+impl Default for LogSettings {
+    fn default() -> Self {
+        Self {
+            level: LevelFilter::Info,
+            rotation: dd_agent_log::Rotation {
+                max_size: DEFAULT_MAX_SIZE,
+                max_rolls: DEFAULT_MAX_ROLLS,
+            },
+        }
+    }
+}
 
 /// `datadog.yaml` as the Agent service on this platform reads it.
 #[cfg(windows)]
@@ -54,33 +77,55 @@ const DEFAULT_CONFIG_PATH: &str = "/opt/datadog-agent/etc/datadog.yaml";
 #[cfg(all(not(windows), not(target_os = "macos")))]
 const DEFAULT_CONFIG_PATH: &str = crate::env::AGENT_CONFIG_PATH;
 
-/// Initializes the process logger at the configured level.
+/// Initializes the process logger with the configured level and rotation.
 ///
-/// `log_file` is the file to append to besides stdout, `None` for stdout only.
+/// `log_file` is the file to append to besides stdout, `None` for stdout only. Rotation
+/// applies to that file, so it has no effect without one.
 pub fn init(log_file: Option<PathBuf>) -> Result<(), log::SetLoggerError> {
     init_from(&agent_config_path(), log_file)
 }
 
 fn init_from(config_path: &Path, log_file: Option<PathBuf>) -> Result<(), log::SetLoggerError> {
-    let (level, problems) = resolve(config_path);
+    let (settings, problems) = resolve(config_path);
+    let rotates = log_file.is_some();
     dd_agent_log::init(dd_agent_log::LogConfig {
         logger_name: "PROCMGR",
         // `log::Level` has no `Off`, so the logger passes everything it is given and the
         // global filter below decides what is logged.
         level: log::Level::Trace,
         log_file,
+        rotation: Some(settings.rotation),
     })?;
 
-    // Before the filter is lowered, so `log_level: error` does not hide a problem report
-    // that is at error level.
-    for problem in deferred_warnings(level, problems) {
+    // Before the filter is lowered, so `log_level: error` does not hide that another
+    // setting was ignored.
+    for problem in deferred_warnings(settings.level, problems) {
         log::warn!("{problem}");
     }
-    log::set_max_level(level);
+    log::set_max_level(settings.level);
 
-    // The value may come from fleet policy, the environment or the file, so this does not
+    // The values may come from fleet policy, the environment or the file, so this does not
     // name a source.
-    log::debug!("logging configured: level {level}");
+    if rotates {
+        let rotation = if settings.rotation.max_size == 0 {
+            "disabled".to_owned()
+        } else {
+            let keep = match settings.rotation.max_rolls {
+                0 => "all".to_owned(),
+                n => n.to_string(),
+            };
+            format!(
+                "at {} bytes, keeping {keep} rolled files",
+                settings.rotation.max_size
+            )
+        };
+        log::debug!(
+            "logging configured: level {}, rotation {rotation}",
+            settings.level
+        );
+    } else {
+        log::debug!("logging configured: level {}", settings.level);
+    }
     Ok(())
 }
 
@@ -93,32 +138,65 @@ fn deferred_warnings(level: LevelFilter, problems: Vec<String>) -> Vec<String> {
     }
 }
 
-/// Reads the level, with a message for an unusable value and for a config file that could
-/// not be read or parsed.
-fn resolve(config_path: &Path) -> (LevelFilter, Vec<String>) {
-    let ([level], file_problems) =
-        config_gate::resolve_agent_strings(&config_path.to_string_lossy(), ["log_level"]);
-    let (level, mut problems) = level_from(level);
+/// Reads the settings, with a message for each value that had to fall back to a default
+/// and for each config file that could not be read or parsed.
+fn resolve(config_path: &Path) -> (LogSettings, Vec<String>) {
+    let ([level, max_size, max_rolls], file_problems) = config_gate::resolve_agent_strings(
+        &config_path.to_string_lossy(),
+        ["log_level", "log_file_max_size", "log_file_max_rolls"],
+    );
+    let (settings, mut problems) = settings_from(level, max_size, max_rolls);
     problems.splice(
         0..0,
         file_problems
             .into_iter()
-            .map(|problem| format!("{problem}, so its log_level was not applied")),
+            .map(|problem| format!("{problem}, so its logging settings were not applied")),
     );
-    (level, problems)
+    (settings, problems)
 }
 
-fn level_from(text: Option<String>) -> (LevelFilter, Vec<String>) {
-    match text.filter(|text| !text.trim().is_empty()) {
-        None => (DEFAULT_LEVEL, Vec::new()),
-        Some(text) => match parse_level(&text) {
-            Some(level) => (level, Vec::new()),
-            None => (
-                DEFAULT_LEVEL,
-                vec![format!("unknown log_level {text:?}, using {DEFAULT_LEVEL}")],
-            ),
-        },
+fn settings_from(
+    level: Option<String>,
+    max_size: Option<String>,
+    max_rolls: Option<String>,
+) -> (LogSettings, Vec<String>) {
+    let mut settings = LogSettings::default();
+    let mut problems = Vec::new();
+
+    if let Some(text) = level.filter(|text| !text.trim().is_empty()) {
+        match parse_level(&text) {
+            Some(parsed) => settings.level = parsed,
+            None => problems.push(format!(
+                "unknown log_level {text:?}, using {}",
+                settings.level
+            )),
+        }
     }
+    if let Some(text) = max_size.filter(|text| !text.trim().is_empty()) {
+        match parse_size_in_bytes(&text) {
+            Some(parsed) => settings.rotation.max_size = parsed,
+            None => problems.push(format!(
+                "invalid log_file_max_size {text:?}, using {} bytes",
+                settings.rotation.max_size
+            )),
+        }
+    }
+    if let Some(text) = max_rolls.filter(|text| !text.trim().is_empty()) {
+        match text.trim().parse::<u32>() {
+            Ok(parsed) if parsed > MAX_ROLLS_LIMIT => {
+                settings.rotation.max_rolls = MAX_ROLLS_LIMIT;
+                problems.push(format!(
+                    "log_file_max_rolls {parsed} is above the maximum, using {MAX_ROLLS_LIMIT}"
+                ));
+            }
+            Ok(parsed) => settings.rotation.max_rolls = parsed,
+            Err(_) => problems.push(format!(
+                "invalid log_file_max_rolls {text:?}, using {}",
+                settings.rotation.max_rolls
+            )),
+        }
+    }
+    (settings, problems)
 }
 
 /// `ParseLevelRules` in `pkg/util/log/types`: a comma-separated list of at most one bare
@@ -148,7 +226,7 @@ fn parse_level(text: &str) -> Option<LevelFilter> {
             }
         }
     }
-    (instructions > 0).then_some(default.unwrap_or(DEFAULT_LEVEL))
+    (instructions > 0).then_some(default.unwrap_or(LevelFilter::Info))
 }
 
 /// `ValidateLogLevel` in `pkg/util/log/types`, onto the levels the `log` crate has.
@@ -162,6 +240,25 @@ fn parse_single_level(text: &str) -> Option<LevelFilter> {
         "off" | "disabled" => LevelFilter::Off,
         _ => return None,
     })
+}
+
+/// `parseSizeInBytes` in `pkg/config/nodetreemodel/helpers.go`: an optional `b`, `kb`,
+/// `mb` or `gb` suffix in any case, powers of 1024. Unlike the Agent, which reads text it
+/// cannot parse, or a negative number, as `0`, this returns `None` so the caller can say
+/// so and use the default: here `0` turns rotation off, and a typo must not do that.
+fn parse_size_in_bytes(text: &str) -> Option<u64> {
+    let text = text.trim();
+    let lower = text.to_ascii_lowercase();
+    let (digits, multiplier) = match lower.strip_suffix('b') {
+        Some(rest) => match rest.chars().last() {
+            Some('k') => (&rest[..rest.len() - 1], 1u64 << 10),
+            Some('m') => (&rest[..rest.len() - 1], 1 << 20),
+            Some('g') => (&rest[..rest.len() - 1], 1 << 30),
+            _ => (rest, 1),
+        },
+        None => (lower.as_str(), 1),
+    };
+    digits.trim().parse::<u64>().ok()?.checked_mul(multiplier)
 }
 
 #[cfg(test)]
@@ -188,28 +285,76 @@ mod tests {
     }
 
     #[test]
-    fn unset_level_is_info() {
-        let (level, problems) = level_from(None);
+    fn sizes_follow_parse_size_in_bytes() {
+        for (text, expected) in [
+            ("10Mb", Some(10 << 20)),
+            ("10MB", Some(10 << 20)),
+            ("10mb", Some(10 << 20)),
+            ("1 GB", Some(1 << 30)),
+            ("512kb", Some(512 << 10)),
+            ("10485760", Some(10 << 20)),
+            ("100b", Some(100)),
+            ("  7  ", Some(7)),
+            ("0", Some(0)),
+            ("-1", None),
+            ("-10mb", None),
+            ("-+5", None),
+            ("- 5", None),
+            ("", None),
+            ("lots", None),
+            ("Mb", None),
+            ("99999999999999999999gb", None),
+        ] {
+            assert_eq!(parse_size_in_bytes(text), expected, "{text:?}");
+        }
+    }
 
-        assert_eq!(level, LevelFilter::Info);
+    #[test]
+    fn unset_settings_use_the_agent_defaults() {
+        let (settings, problems) = settings_from(None, None, None);
+
+        assert_eq!(settings, LogSettings::default());
+        assert_eq!(settings.level, LevelFilter::Info);
+        assert_eq!(settings.rotation.max_size, 10 << 20);
+        assert_eq!(settings.rotation.max_rolls, 1);
         assert!(problems.is_empty());
     }
 
     #[test]
-    fn empty_value_counts_as_unset() {
-        let (level, problems) = level_from(Some("   ".into()));
+    fn empty_values_count_as_unset() {
+        let (settings, problems) =
+            settings_from(Some(String::new()), Some("  ".into()), Some(String::new()));
 
-        assert_eq!(level, LevelFilter::Info);
+        assert_eq!(settings, LogSettings::default());
         assert!(problems.is_empty());
     }
 
     #[test]
-    fn an_unknown_level_falls_back_to_info_and_is_reported() {
-        let (level, problems) = level_from(Some("loud".into()));
+    fn configured_values_are_used() {
+        let (settings, problems) =
+            settings_from(Some("debug".into()), Some("1MB".into()), Some("0".into()));
 
-        assert_eq!(level, LevelFilter::Info);
+        assert_eq!(settings.level, LevelFilter::Debug);
+        assert_eq!(settings.rotation.max_size, 1 << 20);
+        assert_eq!(settings.rotation.max_rolls, 0);
+        assert!(problems.is_empty());
+    }
+
+    #[test]
+    fn rolls_are_capped_at_the_schema_maximum_and_say_so() {
+        let (settings, problems) = settings_from(None, None, Some("5000".into()));
+
+        assert_eq!(settings.rotation.max_rolls, MAX_ROLLS_LIMIT);
         assert_eq!(problems.len(), 1, "{problems:?}");
-        assert!(problems[0].contains("log_level"), "{problems:?}");
+        assert!(problems[0].contains("log_file_max_rolls"));
+    }
+
+    #[test]
+    fn rolls_at_the_maximum_are_not_reported() {
+        let (settings, problems) = settings_from(None, None, Some("1000".into()));
+
+        assert_eq!(settings.rotation.max_rolls, 1000);
+        assert!(problems.is_empty());
     }
 
     #[cfg(not(windows))]
@@ -234,15 +379,44 @@ mod tests {
     }
 
     #[test]
-    fn level_resolves_from_datadog_yaml() {
+    fn invalid_values_fall_back_one_by_one_and_are_reported() {
+        let (settings, problems) =
+            settings_from(Some("loud".into()), Some("big".into()), Some("-2".into()));
+
+        assert_eq!(settings, LogSettings::default());
+        assert_eq!(problems.len(), 3, "{problems:?}");
+        assert!(problems[0].contains("log_level"));
+        assert!(problems[1].contains("log_file_max_size"));
+        assert!(problems[2].contains("log_file_max_rolls"));
+    }
+
+    #[test]
+    fn a_bad_value_does_not_discard_the_good_ones() {
+        let (settings, problems) =
+            settings_from(Some("warn".into()), Some("big".into()), Some("3".into()));
+
+        assert_eq!(settings.level, LevelFilter::Warn);
+        assert_eq!(settings.rotation.max_size, 10 << 20);
+        assert_eq!(settings.rotation.max_rolls, 3);
+        assert_eq!(problems.len(), 1);
+    }
+
+    #[test]
+    fn settings_resolve_from_datadog_yaml() {
         let _env = config_gate::test_env_guard();
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("datadog.yaml");
-        std::fs::write(&path, "log_level: debug\n").unwrap();
+        std::fs::write(
+            &path,
+            "log_level: debug\nlog_file_max_size: 2MB\nlog_file_max_rolls: 4\n",
+        )
+        .unwrap();
 
-        let (level, problems) = resolve(&path);
+        let (settings, problems) = resolve(&path);
 
-        assert_eq!(level, LevelFilter::Debug);
+        assert_eq!(settings.level, LevelFilter::Debug);
+        assert_eq!(settings.rotation.max_size, 2 << 20);
+        assert_eq!(settings.rotation.max_rolls, 4);
         assert!(problems.is_empty());
     }
 
@@ -254,32 +428,28 @@ mod tests {
         let path = dir.path().join("datadog.yaml");
         std::fs::write(&path, "log_level: \"off\"\n").unwrap();
 
-        assert_eq!(resolve(&path).0, LevelFilter::Off);
+        assert_eq!(resolve(&path).0.level, LevelFilter::Off);
     }
 
     #[test]
-    fn a_missing_or_unparseable_config_uses_the_default_level() {
+    fn a_missing_or_unparseable_config_uses_defaults() {
         let _env = config_gate::test_env_guard();
         let dir = tempfile::tempdir().unwrap();
         let broken = dir.path().join("datadog.yaml");
         std::fs::write(&broken, "log_level: [unterminated").unwrap();
 
-        let (level, problems) = resolve(&dir.path().join("absent.yaml"));
-        assert_eq!(level, DEFAULT_LEVEL);
+        let (settings, problems) = resolve(&dir.path().join("absent.yaml"));
+        assert_eq!(settings, LogSettings::default());
         assert!(
             problems.is_empty(),
             "a missing file is normal: {problems:?}"
         );
 
-        let (level, problems) = resolve(&broken);
-        assert_eq!(level, DEFAULT_LEVEL);
+        let (settings, problems) = resolve(&broken);
+        assert_eq!(settings, LogSettings::default());
         assert_eq!(problems.len(), 1, "{problems:?}");
         assert!(problems[0].starts_with("parse "), "{problems:?}");
         assert!(problems[0].contains("datadog.yaml"), "{problems:?}");
-        assert!(
-            problems[0].ends_with("so its log_level was not applied"),
-            "{problems:?}"
-        );
     }
 
     #[test]
@@ -287,15 +457,20 @@ mod tests {
         let _env = config_gate::test_env_guard();
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("datadog.yaml");
-        std::fs::write(&path, "log_level: info\n").unwrap();
+        std::fs::write(&path, "log_level: info\nlog_file_max_rolls: 2\n").unwrap();
         config_gate::set_test_agent_service_env(Some(
-            [("DD_LOG_LEVEL".to_owned(), "trace".to_owned())].into(),
+            [
+                ("DD_LOG_LEVEL".to_owned(), "trace".to_owned()),
+                ("DD_LOG_FILE_MAX_ROLLS".to_owned(), "7".to_owned()),
+            ]
+            .into(),
         ));
 
-        let (level, _) = resolve(&path);
+        let (settings, _) = resolve(&path);
         config_gate::set_test_agent_service_env(None);
 
-        assert_eq!(level, LevelFilter::Trace);
+        assert_eq!(settings.level, LevelFilter::Trace);
+        assert_eq!(settings.rotation.max_rolls, 7);
     }
 
     #[test]
@@ -307,7 +482,7 @@ mod tests {
         // SAFETY: the env guard is held, and it clears the name again on drop.
         unsafe { std::env::set_var("DD_LOG_LEVEL", "warn") };
 
-        assert_eq!(resolve(&path).0, LevelFilter::Warn);
+        assert_eq!(resolve(&path).0.level, LevelFilter::Warn);
     }
 
     #[test]
@@ -315,20 +490,29 @@ mod tests {
         let _env = config_gate::test_env_guard();
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("datadog.yaml");
-        std::fs::write(&path, "log_level: info\n").unwrap();
+        std::fs::write(&path, "log_level: info\nlog_file_max_rolls: 2\n").unwrap();
         let fleet = dir.path().join("fleet");
         std::fs::create_dir(&fleet).unwrap();
-        std::fs::write(fleet.join("datadog.yaml"), "log_level: error\n").unwrap();
+        std::fs::write(
+            fleet.join("datadog.yaml"),
+            "log_level: error\nlog_file_max_rolls: 9\n",
+        )
+        .unwrap();
         // SAFETY: the env guard is held, and it clears the name again on drop.
         unsafe { std::env::set_var("DD_FLEET_POLICIES_DIR", &fleet) };
         config_gate::set_test_agent_service_env(Some(
-            [("DD_LOG_LEVEL".to_owned(), "trace".to_owned())].into(),
+            [
+                ("DD_LOG_LEVEL".to_owned(), "trace".to_owned()),
+                ("DD_LOG_FILE_MAX_ROLLS".to_owned(), "7".to_owned()),
+            ]
+            .into(),
         ));
 
-        let (level, _) = resolve(&path);
+        let (settings, _) = resolve(&path);
         config_gate::set_test_agent_service_env(None);
 
-        assert_eq!(level, LevelFilter::Error);
+        assert_eq!(settings.level, LevelFilter::Error);
+        assert_eq!(settings.rotation.max_rolls, 9);
     }
 
     #[test]

@@ -1,0 +1,5 @@
+---
+fixes:
+  - |
+    On Windows, ``dd-procmgrd`` now rotates ``dd-procmgr.log`` according to ``log_file_max_size``
+    and ``log_file_max_rolls`` instead of letting the file grow without bound.

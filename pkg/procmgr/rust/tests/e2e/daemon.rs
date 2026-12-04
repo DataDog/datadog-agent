@@ -61,7 +61,7 @@ fn log_level_error_hides_info_but_reports_an_unreadable_config() {
 
     assert!(
         env.daemon()
-            .wait_for_log_default("so its log_level was not applied"),
+            .wait_for_log_default("so its logging settings were not applied"),
         "the unreadable config was not reported: {:?}",
         env.daemon().captured_logs()
     );
