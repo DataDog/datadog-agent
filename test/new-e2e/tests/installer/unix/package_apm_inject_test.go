@@ -463,7 +463,9 @@ func (s *packageApmInjectSuite) TestDefaultPackageVersion() {
 		"DD_APM_INSTRUMENTATION_LIBRARIES=python",
 	)
 	defer s.Purge()
-	s.host.AssertPackagePrefix("datadog-apm-library-python", "3")
+	// PackagesConfig leaves python at "latest", so the installer resolves its own default major
+	// (apmPackageDefaultVersions in pkg/fleet/installer/default_packages.go).
+	s.host.AssertPackagePrefix("datadog-apm-library-python", "4.")
 }
 
 func (s *packageApmInjectSuite) TestInstallWithUmask() {
