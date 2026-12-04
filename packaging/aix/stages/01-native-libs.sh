@@ -268,6 +268,10 @@ else
     rm -rf "$BUILD_DIR/build/openssl-${OPENSSL_VERSION}"
     extract_gz "$TARBALL" "$BUILD_DIR/build"
     cd "$BUILD_DIR/build/openssl-${OPENSSL_VERSION}"
+    # Fix the AIX regression of 3.5.10 (-binitfini breaks gcc targets and
+    # module unload tears down libcrypto). See the patch file header and
+    # openssl/openssl#34201, openssl/openssl#34188. Drop when past 3.5.10.
+    patch -p1 < "$SCRIPT_DIR/../patches/openssl-3.5.10-aix-initfini-gcc.patch"
     # Hardening flags match the Linux omnibus/bazel build (deps/openssl/openssl.BUILD.bazel
     # DEFAULT_CONFIG): strip legacy/weak algorithms and the GOST engine.
     # no-zlib (not zlib-dynamic like Linux, on purpose): shared zlib can't be
