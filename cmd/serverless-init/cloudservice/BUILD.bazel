@@ -28,6 +28,7 @@ go_library(
         "//pkg/serverless/metrics",
         "//pkg/trace/api",
         "//pkg/trace/traceutil",
+        "//pkg/util/azureserverless",
         "//pkg/util/log",
     ],
 )
