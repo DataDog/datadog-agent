@@ -44,6 +44,7 @@
       - E2E_MSI_TEST: TestProcmgrLocalSystem
       - E2E_MSI_TEST: TestRepair
       - E2E_MSI_TEST: TestUpgrade
+      - E2E_MSI_TEST: TestUpgradeWithSecretAPIKey
       - E2E_MSI_TEST: TestUpgradeFromBeforeProcmgr
       - E2E_MSI_TEST: TestUpgradeFromLatest
       - E2E_MSI_TEST: TestPersistingIntegrations
@@ -55,6 +56,7 @@
       - E2E_MSI_TEST: TestUpgradeRollbackFromBeforeProcmgr
       - E2E_MSI_TEST: TestUpgradeRollbackWithoutCWS
       - E2E_MSI_TEST: TestUpgradeChangeUser
+      - E2E_MSI_TEST: TestUpgradeStoredUserNotServiceUser
       - E2E_MSI_TEST: TestUpgradeFromV5
       - E2E_MSI_TEST: TestAgentUser/user_only
       - E2E_MSI_TEST: TestAgentUser/dotslash_user

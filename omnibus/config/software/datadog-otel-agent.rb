@@ -62,7 +62,7 @@ build do
     mkdir conf_dir
     mkdir embedded_bin_dir
 
-    command "dda inv -- -e otel-agent.build --flavor #{flavor_arg}", :env => env, :live_stream => Omnibus.logger.live_stream(:info)
+    command "dda inv -- -e otel-agent.build --flavor #{flavor_arg} --install-path=#{install_dir}", :env => env, :live_stream => Omnibus.logger.live_stream(:info)
 
     copy File.join('bin', 'otel-agent', binary_name), embedded_bin_dir
     copy File.join('bin', 'otel-agent', "#{binary_name}.pdb"), embedded_bin_dir if windows_target?

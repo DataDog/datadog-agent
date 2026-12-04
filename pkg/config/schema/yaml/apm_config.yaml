@@ -880,10 +880,12 @@ properties:
           enabled:
             node_type: setting
             type: boolean
-            default: false
+            default: true
             env_vars:
             - DD_APM_INSTRUMENTATION_APM_BASIC_ENABLED
-            description: Set to true to inject dd-trace-c into workloads opted into APM Basic.
+            description: |-
+              Enable the APM Basic target for workloads with the admission.datadoghq.com/apm-basic.enabled label.
+              Set to false to disable this target. Workloads without the opt-in label are not instrumented by it.
           tracer_versions:
             node_type: setting
             type: object
