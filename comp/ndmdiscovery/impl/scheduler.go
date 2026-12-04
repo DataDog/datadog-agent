@@ -295,6 +295,9 @@ func (s *scheduler) runCycle(ctx context.Context, sr *scheduledRange, interval t
 		if !held {
 			s.log.Warnf("ndmdiscovery: holding range %s until an snmp credential is usable, retrying every %s: %v", id, credentialRetryInterval, err)
 		}
+		if fresh {
+			s.log.Warnf("ndmdiscovery: dropping the requested sweep of range %s: no snmp credential is usable: %v", id, err)
+		}
 		return credentialRetryInterval
 	}
 	var released bool
