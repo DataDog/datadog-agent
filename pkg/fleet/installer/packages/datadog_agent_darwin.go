@@ -42,20 +42,8 @@ var datadogAgentPackage = hooks{
 	postPromoteConfigExperiment: postPromoteConfigExperimentDatadogAgent,
 }
 
-// datadogAgentLaunchdJobs are the launchd jobs of the Agent package, in the shape of
-// datadogAgentService on Linux.
-type datadogAgentLaunchdJobs struct {
-	// LaunchdMainJobStable is the core Agent's job.
-	LaunchdMainJobStable string
-	// LaunchdJobsStable are the jobs that run normally, in the order they are loaded.
-	LaunchdJobsStable []string
-}
-
-// agentJob is the core Agent's launchd job.
-var agentJob = darwinunits.Launchd.Agent.ServiceName(false)
-
-// installerJob is the root installer daemon, which drives experiments. It is loaded last, once the
-// Agent it reports on is up.
+// The installer daemon (darwinunits.Launchd.Installer) drives experiments. It is loaded last, once
+// the Agent it reports on is up.
 //
 // A configuration experiment swaps it too, so the daemon runs under the experiment configuration
 // like the Agent. It is a child of the experiment Agent, as on Linux
@@ -64,39 +52,23 @@ var agentJob = darwinunits.Launchd.Agent.ServiceName(false)
 // exited, so a hook never stops the daemon it runs in. A configuration experiment never changes the
 // installer binary -- version experiments are refused on macOS (preStartExperimentDatadogAgent) --
 // so both daemons and the supervisor know the same jobs the experiment swaps.
-var installerJob = darwinunits.Launchd.Installer.ServiceName(false)
-
-// procmgrJob is the process manager. It is loaded first, so it is up before the processes it will
-// supervise. It has no experiment variant: a configuration experiment leaves it running on its
-// stable job, reading the stable configuration. When the experiment ends it is loaded again if
-// anything stopped it, and restarted on a promote so it reads the promoted configuration
-// (ensureProcmgr).
-var procmgrJob = darwinunits.Launchd.Procmgr.ServiceName(false)
-
-// stableOnlyJobs are the jobs with no experiment variant, which an experiment leaves on their
-// stable definition. They are loaded before the others.
-var stableOnlyJobs = []string{procmgrJob}
+//
+// The process manager (darwinunits.Launchd.Procmgr) is loaded first, so it is up before the
+// processes it will supervise. It has no experiment variant: a configuration experiment leaves it
+// running on its stable job, reading the stable configuration. When the experiment ends it is
+// loaded again if anything stopped it, and restarted on a promote so it reads the promoted
+// configuration (ensureProcmgr).
 
 // agentJobs are the jobs the configuration experiment hooks swap themselves, in the order they are
 // loaded (and unloaded in reverse): every swapped job but the installer daemon.
-var agentJobs = []string{agentJob, darwinunits.Launchd.Sysprobe.ServiceName(false), darwinunits.Launchd.DataPlane.ServiceName(false)}
+var agentJobs = []units.Unit{darwinunits.Launchd.Agent, darwinunits.Launchd.Sysprobe, darwinunits.Launchd.DataPlane}
 
 // configExperimentJobs are every job a configuration experiment swaps, in the order they are
 // loaded. The installer daemon is last, so it is the last job to come back to the stable set.
-// Every job with an experiment definition in embedded/tmpl must be listed here:
-// TestExperimentJobsMatchTheEmbeddedDefinitions fails otherwise.
-var configExperimentJobs = append(slices.Clone(agentJobs), installerJob)
+var configExperimentJobs = append(slices.Clone(agentJobs), darwinunits.Launchd.Installer)
 
-// withoutJob returns labels without label, keeping the order.
-func withoutJob(labels []string, label string) []string {
-	return slices.DeleteFunc(slices.Clone(labels), func(l string) bool { return l == label })
-}
-
-// agentLaunchdJobs are the jobs the Agent package installs.
-var agentLaunchdJobs = datadogAgentLaunchdJobs{
-	LaunchdMainJobStable: agentJob,
-	LaunchdJobsStable:    append(slices.Clone(stableOnlyJobs), configExperimentJobs...),
-}
+// agentLaunchdJobs are the jobs the Agent package installs, in the order they are loaded.
+var agentLaunchdJobs = append([]units.Unit{darwinunits.Launchd.Procmgr}, configExperimentJobs...)
 
 // ensureInstallerDataDir creates the installer's root-owned state directories. Indirected so the
 // hook tests can run unprivileged.
@@ -151,18 +123,38 @@ func removeAgentProcmgrProcesses(_ string) error {
 
 // agentJobSet is the set the hooks swap, in the system domain. It excludes the installer daemon.
 func agentJobSet() launchd.JobSet {
-	return launchd.JobSet{Labels: agentJobs, Dir: launchdJobDir, Client: launchdClient()}
+	return launchd.JobSet{Jobs: agentJobs, Dir: launchdJobDir, Client: launchdClient()}
 }
 
 // installerJobSet is the installer daemon alone, in the system domain.
 func installerJobSet() launchd.JobSet {
-	return launchd.JobSet{Labels: []string{installerJob}, Dir: launchdJobDir, Client: installerLaunchdClient()}
+	return launchd.JobSet{Jobs: []units.Unit{darwinunits.Launchd.Installer}, Dir: launchdJobDir, Client: installerLaunchdClient()}
 }
 
 // configExperimentJobSet is every job a configuration experiment swaps, in the system domain. Only
-// a process outside the installer daemon's job may swap it: see installerJob.
+// a process outside the installer daemon's job may swap it: see darwinunits.Launchd.Installer.
 func configExperimentJobSet() launchd.JobSet {
-	return launchd.JobSet{Labels: configExperimentJobs, Dir: launchdJobDir, Client: installerLaunchdClient()}
+	return launchd.JobSet{Jobs: configExperimentJobs, Dir: launchdJobDir, Client: installerLaunchdClient()}
+}
+
+// writeJobs writes the definitions of jobs in the given variant. It does not load them.
+func writeJobs(jobs []units.Unit, exp bool) error {
+	for _, job := range jobs {
+		if err := writeUnit(job, units.PackageTypeDMG, exp); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// removeJobs removes the definitions of jobs in the given variant. A definition that cannot be
+// removed does not stop the others from being removed.
+func removeJobs(jobs []units.Unit, exp bool) error {
+	var errs []error
+	for _, job := range jobs {
+		errs = append(errs, removeUnit(job, units.PackageTypeDMG, exp))
+	}
+	return errors.Join(errs...)
 }
 
 // installerBootoutSettleTimeout bounds how long a bootout of the installer daemon waits for it to
@@ -190,8 +182,8 @@ func installStableJobs(ctx HookContext) (err error) {
 
 	client := launchdClient()
 	var errs []error
-	for _, label := range agentLaunchdJobs.LaunchdJobsStable {
-		if err := loadStableJob(ctx, client, label); err != nil {
+	for _, job := range agentLaunchdJobs {
+		if err := loadStableJob(ctx, client, job); err != nil {
 			errs = append(errs, err)
 		}
 	}
@@ -199,11 +191,8 @@ func installStableJobs(ctx HookContext) (err error) {
 }
 
 // loadStableJob writes one stable job definition from the embedded copy and loads it.
-func loadStableJob(ctx context.Context, client *launchd.Client, label string) error {
-	definition, err := launchd.Definition(label, launchd.Stable)
-	if err != nil {
-		return fmt.Errorf("failed to read job definition %s: %w", label, err)
-	}
+func loadStableJob(ctx context.Context, client *launchd.Client, unit units.Unit) error {
+	label := unit.ServiceName(false)
 	job := launchd.Job{Label: label, Dir: launchdJobDir}
 	// Unload before rewriting so the new definition is the one launchd runs: launchd caches the
 	// definition it loaded, and bootstrapping over a loaded job is a no-op. If the job can't be
@@ -212,7 +201,7 @@ func loadStableJob(ctx context.Context, client *launchd.Client, label string) er
 	if err := client.Bootout(ctx, label); err != nil {
 		return fmt.Errorf("failed to unload %s before reloading it: %w", label, err)
 	}
-	if err := job.Write(definition); err != nil {
+	if err := writeUnit(unit, units.PackageTypeDMG, false); err != nil {
 		return fmt.Errorf("failed to write job definition %s: %w", label, err)
 	}
 	// A persistent disabled override prevents bootstrap, not just process startup.
@@ -308,11 +297,10 @@ func collapseConfigExperiment(ctx HookContext) {
 // allowed to fail: an experiment job left behind is not loaded at boot.
 func unloadExperimentJobs(ctx HookContext) {
 	unloadUnitSupervisor(ctx)
-	jobs := configExperimentJobSet()
-	if err := jobs.Stop(ctx, launchd.Experiment); err != nil {
+	if err := configExperimentJobSet().Stop(ctx, true); err != nil {
 		log.Warnf("could not unload the experiment jobs: %v", err)
 	}
-	if err := jobs.Remove(launchd.Experiment); err != nil {
+	if err := removeJobs(configExperimentJobs, true); err != nil {
 		log.Warnf("could not remove the experiment job definitions: %v", err)
 	}
 }
@@ -483,16 +471,16 @@ func preRemoveDatadogAgent(ctx HookContext) error {
 	// configuration that is about to be removed. Its definitions are not loaded at boot, so a job
 	// that can't be unloaded only leaves an unused file behind.
 	unloadUnitSupervisor(ctx)
-	experiment := configExperimentJobSet()
-	if err := experiment.Stop(ctx, launchd.Experiment); err != nil {
+	if err := configExperimentJobSet().Stop(ctx, true); err != nil {
 		log.Warnf("failed to unload the experiment jobs: %v", err)
 		errs = append(errs, err)
 	}
-	if err := experiment.Remove(launchd.Experiment); err != nil {
+	if err := removeJobs(configExperimentJobs, true); err != nil {
 		log.Warnf("failed to remove the experiment job definitions: %v", err)
 		errs = append(errs, err)
 	}
-	for _, label := range slices.Backward(agentLaunchdJobs.LaunchdJobsStable) {
+	for _, job := range slices.Backward(agentLaunchdJobs) {
+		label := job.ServiceName(false)
 		if err := client.Bootout(ctx, label); err != nil {
 			// As in loadStableJob, a job that can't be unloaded keeps its definition, so launchd is
 			// never left running a job whose file is gone, and the postinstall script reloads it.
@@ -500,7 +488,7 @@ func preRemoveDatadogAgent(ctx HookContext) error {
 			errs = append(errs, fmt.Errorf("failed to unload %s: %w", label, err))
 			continue
 		}
-		if err := os.Remove(launchd.Job{Label: label, Dir: launchdJobDir}.Path()); err != nil && !os.IsNotExist(err) {
+		if err := removeUnit(job, units.PackageTypeDMG, false); err != nil {
 			log.Warnf("failed to remove job definition %s: %v", label, err)
 			errs = append(errs, fmt.Errorf("failed to remove job definition %s: %w", label, err))
 		}

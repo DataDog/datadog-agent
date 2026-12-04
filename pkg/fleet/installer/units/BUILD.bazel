@@ -14,18 +14,9 @@ go_library(
 
 dd_agent_go_test(
     name = "units_test",
-    srcs = [
-        "darwinunits_test.go",
-        "export_test.go",
-        "linuxunits_test.go",
-        "units_test.go",
-        "windowsunits_test.go",
-    ],
+    srcs = ["units_test.go"],
     embed = [":units"],
     deps = [
-        "//pkg/fleet/installer/units/darwinunits",
-        "//pkg/fleet/installer/units/linuxunits",
-        "//pkg/fleet/installer/units/windowsunits",
         "@com_github_stretchr_testify//assert",
         "@com_github_stretchr_testify//require",
         "@in_yaml_go_yaml_v3//:yaml",

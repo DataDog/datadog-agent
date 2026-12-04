@@ -11,7 +11,7 @@ import (
 	"context"
 	"fmt"
 
-	"github.com/DataDog/datadog-agent/pkg/fleet/installer/packages/launchd"
+	"github.com/DataDog/datadog-agent/pkg/fleet/installer/units/darwinunits"
 	"github.com/DataDog/datadog-agent/pkg/util/log"
 )
 
@@ -43,7 +43,7 @@ func (launchdAgentService) WriteExperiment(_ HookContext) error {
 	if err := experimentDeadline().Write(configExperimentDeadlineWindow); err != nil {
 		return fmt.Errorf("could not write the experiment deadline: %w", err)
 	}
-	if err := configExperimentJobSet().Write(launchd.Experiment); err != nil {
+	if err := writeJobs(configExperimentJobs, true); err != nil {
 		return fmt.Errorf("could not write the experiment job definitions: %w", err)
 	}
 	return nil
@@ -74,7 +74,7 @@ func (launchdAgentService) StartExperiment(ctx HookContext) (err error) {
 	if err := (configExperiment{jobs: agentJobSet()}).Start(ctx); err != nil {
 		return fmt.Errorf("could not start the experiment jobs: %w", err)
 	}
-	return waitForJobRunning(ctx, agentJob+string(launchd.Experiment), unitsStartTimeout, true)
+	return waitForJobRunning(ctx, darwinunits.Launchd.Agent.ServiceName(true), unitsStartTimeout, true)
 }
 
 // StopExperiment ends the experiment: the supervisor sees its deadline gone, and starts the stable
@@ -86,7 +86,7 @@ func (launchdAgentService) StopExperiment(ctx HookContext) error {
 // RemoveExperiment removes the Agent's experiment job definitions. The installer daemon's is
 // removed by the unit supervisor once it has replaced that daemon.
 func (launchdAgentService) RemoveExperiment(_ HookContext) error {
-	return agentJobSet().Remove(launchd.Experiment)
+	return removeJobs(agentJobs, true)
 }
 
 // RestartStable has the stable jobs read the promoted configuration, and stops the experiment ones.
@@ -102,7 +102,7 @@ func (launchdAgentService) RemoveExperiment(_ HookContext) error {
 func (launchdAgentService) RestartStable(ctx HookContext) error {
 	ensureProcmgr(ctx, true)
 	client := launchdClient()
-	for _, label := range agentJobs {
+	for _, label := range jobLabels(agentJobs) {
 		// A stable job that is not loaded runs nothing on the old configuration.
 		if loaded, err := client.Loaded(ctx, label); err != nil || !loaded {
 			continue
@@ -126,5 +126,5 @@ func endExperiment(ctx HookContext) error {
 	if err := ensureUnitSupervisor(ctx); err != nil {
 		return err
 	}
-	return waitForJobRunning(ctx, agentJob, unitsStopTimeout, false)
+	return waitForJobRunning(ctx, darwinunits.Launchd.Agent.ServiceName(false), unitsStopTimeout, false)
 }

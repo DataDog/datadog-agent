@@ -14,14 +14,10 @@ go_library(
         "@rules_go//go/platform:darwin": [
             "//pkg/fleet/installer/telemetry",
             "//pkg/fleet/installer/units",
-            "//pkg/fleet/installer/units/darwinunits",
-            "//pkg/util/log",
         ],
         "@rules_go//go/platform:ios": [
             "//pkg/fleet/installer/telemetry",
             "//pkg/fleet/installer/units",
-            "//pkg/fleet/installer/units/darwinunits",
-            "//pkg/util/log",
         ],
         "//conditions:default": [],
     }),
@@ -38,13 +34,11 @@ dd_agent_go_test(
     deps = select({
         "@rules_go//go/platform:darwin": [
             "//pkg/fleet/installer/units",
-            "//pkg/fleet/installer/units/darwinunits",
             "@com_github_stretchr_testify//assert",
             "@com_github_stretchr_testify//require",
         ],
         "@rules_go//go/platform:ios": [
             "//pkg/fleet/installer/units",
-            "//pkg/fleet/installer/units/darwinunits",
             "@com_github_stretchr_testify//assert",
             "@com_github_stretchr_testify//require",
         ],

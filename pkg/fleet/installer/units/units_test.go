@@ -63,6 +63,13 @@ func TestProcessesLiveInThePackageRoot(t *testing.T) {
 	}
 }
 
+func TestLaunchDaemonsLiveInTheSystemDomain(t *testing.T) {
+	u := New(nil, Launchd, "com.datadoghq.agent", "")
+	dest, err := u.path(PackageTypeDMG, true)
+	require.NoError(t, err)
+	assert.Equal(t, filepath.Join("/Library/LaunchDaemons", "com.datadoghq.agent-exp.plist"), dest)
+}
+
 func TestNameOnlyUnitsAreNotWritten(t *testing.T) {
 	assert.Error(t, New(nil, Upstart, "datadog-agent", "").Write(PackageTypeDEB, false))
 	assert.Error(t, New(nil, Systemd, "datadog-installer.service", "").Write(PackageTypeOCI, false))
@@ -70,8 +77,8 @@ func TestNameOnlyUnitsAreNotWritten(t *testing.T) {
 
 func TestWriteFileReplacesAtomically(t *testing.T) {
 	dest := filepath.Join(t.TempDir(), "processes.d", "a.yaml")
-	require.NoError(t, writeFile(dest, []byte("old")))
-	require.NoError(t, writeFile(dest, []byte("new")))
+	require.NoError(t, writeFile(dest, []byte("old"), false))
+	require.NoError(t, writeFile(dest, []byte("new"), false))
 
 	content, err := os.ReadFile(dest)
 	require.NoError(t, err)
@@ -88,7 +95,7 @@ func TestWriteFileReplacesAtomically(t *testing.T) {
 
 func TestRemoveFileKeepsTheDirectory(t *testing.T) {
 	dest := filepath.Join(t.TempDir(), "a.yaml")
-	require.NoError(t, writeFile(dest, nil))
+	require.NoError(t, writeFile(dest, nil, false))
 
 	require.NoError(t, removeFile(dest))
 	assert.NoFileExists(t, dest)
@@ -99,7 +106,7 @@ func TestRemoveFileKeepsTheDirectory(t *testing.T) {
 
 func TestRemoveFileDoesNotFollowSymlinkedDir(t *testing.T) {
 	target := t.TempDir()
-	require.NoError(t, writeFile(filepath.Join(target, "a.yaml"), nil))
+	require.NoError(t, writeFile(filepath.Join(target, "a.yaml"), nil, false))
 	link := filepath.Join(t.TempDir(), "processes.d")
 	require.NoError(t, os.Symlink(target, link))
 

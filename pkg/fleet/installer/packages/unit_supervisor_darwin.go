@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/DataDog/datadog-agent/pkg/fleet/installer/packages/launchd"
+	"github.com/DataDog/datadog-agent/pkg/fleet/installer/units"
 	"github.com/DataDog/datadog-agent/pkg/fleet/installer/units/darwinunits"
 	"github.com/DataDog/datadog-agent/pkg/util/log"
 )
@@ -42,10 +43,6 @@ import (
 // daemon. launchd keeps it running for as long as there is an experiment to supervise or to wind
 // down (KeepAlive PathState in com.datadoghq.supervisor.plist.tmpl): while the deadline or the
 // experiment installer daemon's definition exists. It removes that definition last, then exits.
-
-// unitSupervisorJob is the supervisor's launchd job. It has no experiment variant and does not
-// start at load; launchd starts it while its KeepAlive paths exist.
-var unitSupervisorJob = darwinunits.Launchd.Supervisor.ServiceName(false)
 
 const (
 	// superviseUnitsCommand is the package command the supervisor job runs.
@@ -74,7 +71,7 @@ var (
 	unitsPollInterval = 200 * time.Millisecond
 )
 
-// ensureUnitSupervisor loads the supervisor's job (embedded/tmpl/
+// ensureUnitSupervisor loads the supervisor's job (units/generator/tmpl/darwin/
 // com.datadoghq.supervisor.plist.tmpl) if it is not, and starts it. Starting a supervisor that runs
 // already does nothing: it sees the change on its next tick.
 //
@@ -82,28 +79,30 @@ var (
 // (unloadUnitSupervisor), so one on disk was written by this binary.
 var ensureUnitSupervisor = func(ctx context.Context) error {
 	client := installerLaunchdClient()
-	set := launchd.JobSet{Labels: []string{unitSupervisorJob}, Dir: launchdJobDir, Client: client}
-	job := set.Job(unitSupervisorJob, launchd.Stable)
+	// The supervisor has no experiment variant and does not start at load: launchd starts it while
+	// its KeepAlive paths exist.
+	label := darwinunits.Launchd.Supervisor.ServiceName(false)
+	job := launchd.Job{Label: label, Dir: launchdJobDir}
 	if _, err := os.Lstat(job.Path()); errors.Is(err, fs.ErrNotExist) {
-		if err := set.Write(launchd.Stable); err != nil {
+		if err := writeUnit(darwinunits.Launchd.Supervisor, units.PackageTypeDMG, false); err != nil {
 			return fmt.Errorf("could not write the unit supervisor's job definition: %w", err)
 		}
 	}
-	loaded, err := client.Loaded(ctx, unitSupervisorJob)
+	loaded, err := client.Loaded(ctx, label)
 	if err != nil {
 		return fmt.Errorf("could not tell whether the unit supervisor is loaded: %w", err)
 	}
 	if !loaded {
 		// A disabled override survives a bootout and a rewritten definition, and launchd does not
 		// bootstrap a disabled job: clear it, as JobSet.start does for every other job.
-		if err := client.Enable(ctx, unitSupervisorJob); err != nil {
+		if err := client.Enable(ctx, label); err != nil {
 			return fmt.Errorf("could not enable the unit supervisor: %w", err)
 		}
 		if err := client.Bootstrap(ctx, job); err != nil {
 			return fmt.Errorf("could not load the unit supervisor: %w", err)
 		}
 	}
-	if err := client.Kickstart(ctx, unitSupervisorJob, false); err != nil {
+	if err := client.Kickstart(ctx, label, false); err != nil {
 		return fmt.Errorf("could not start the unit supervisor: %w", err)
 	}
 	return nil
@@ -114,11 +113,10 @@ var ensureUnitSupervisor = func(ctx context.Context) error {
 // running supervisor would read the experiment jobs going away as the experiment ending, and start
 // the stable jobs on top of the install.
 func unloadUnitSupervisor(ctx context.Context) {
-	set := launchd.JobSet{Labels: []string{unitSupervisorJob}, Dir: launchdJobDir, Client: launchdClient()}
-	if err := set.Client.Bootout(ctx, unitSupervisorJob); err != nil {
+	if err := launchdClient().Bootout(ctx, darwinunits.Launchd.Supervisor.ServiceName(false)); err != nil {
 		log.Warnf("could not unload the unit supervisor: %v", err)
 	}
-	if err := set.Remove(launchd.Stable); err != nil {
+	if err := removeUnit(darwinunits.Launchd.Supervisor, units.PackageTypeDMG, false); err != nil {
 		log.Warnf("could not remove the unit supervisor's job definition: %v", err)
 	}
 }
@@ -225,7 +223,7 @@ func checkExperiment(ctx context.Context) (experimentCheck, error) {
 		return experimentCheck{state: experimentOver, reason: "the experiment timed out"}, nil
 	}
 	client := launchdClient()
-	agent, err := client.Print(ctx, agentJob+string(launchd.Experiment))
+	agent, err := client.Print(ctx, darwinunits.Launchd.Agent.ServiceName(true))
 	if err != nil {
 		return experimentCheck{}, fmt.Errorf("could not ask launchd about the experiment Agent: %w", err)
 	}
@@ -238,19 +236,23 @@ func checkExperiment(ctx context.Context) (experimentCheck, error) {
 		// runs, is given unitsStartGrace.
 		return experimentCheck{state: experimentPending, reason: "the experiment Agent is not running"}, nil
 	}
-	for _, label := range withoutJob(agentJobs, agentJob) {
-		status, err := client.Print(ctx, label+string(launchd.Experiment))
+	for _, job := range agentJobs {
+		if job == darwinunits.Launchd.Agent {
+			continue
+		}
+		label := job.ServiceName(true)
+		status, err := client.Print(ctx, label)
 		if err != nil {
-			return experimentCheck{}, fmt.Errorf("could not ask launchd about %s: %w", label+string(launchd.Experiment), err)
+			return experimentCheck{}, fmt.Errorf("could not ask launchd about %s: %w", label, err)
 		}
 		if !status.Loaded {
-			return experimentCheck{state: experimentOver, reason: label + string(launchd.Experiment) + " is not loaded"}, nil
+			return experimentCheck{state: experimentOver, reason: label + " is not loaded"}, nil
 		}
 		if status.PID == 0 && status.HasExited && status.LastExitStatus != 0 {
-			return experimentCheck{state: experimentOver, reason: fmt.Sprintf("%s exited (status %d)", label+string(launchd.Experiment), status.LastExitStatus)}, nil
+			return experimentCheck{state: experimentOver, reason: fmt.Sprintf("%s exited (status %d)", label, status.LastExitStatus)}, nil
 		}
 	}
-	daemon, err := client.Print(ctx, installerJob+string(launchd.Experiment))
+	daemon, err := client.Print(ctx, darwinunits.Launchd.Installer.ServiceName(true))
 	if err != nil {
 		return experimentCheck{}, fmt.Errorf("could not ask launchd about the experiment installer daemon: %w", err)
 	}
@@ -271,7 +273,7 @@ func startExperimentDaemon(ctx context.Context) error {
 	if idle, err := awaitNoInstallerCommand(ctx); err != nil || !idle {
 		return err
 	}
-	if err := swapInstallerDaemon(ctx, launchd.Stable, launchd.Experiment); err != nil {
+	if err := swapInstallerDaemon(ctx, true); err != nil {
 		log.Errorf("unit supervisor: %v; ending the experiment", err)
 		if err := experimentDeadline().Clear(); err != nil {
 			return fmt.Errorf("could not clear the deadline: %w", err)
@@ -332,25 +334,25 @@ func convergeToStable(ctx context.Context, reason string) (bool, error) {
 			return false, nil
 		}
 	}
-	daemon, err := launchdClient().Print(ctx, installerJob+string(launchd.Experiment))
+	daemon, err := launchdClient().Print(ctx, darwinunits.Launchd.Installer.ServiceName(true))
 	if err != nil {
 		return false, fmt.Errorf("could not ask launchd about the experiment installer daemon: %w", err)
 	}
 	switch {
 	case daemon.PID != 0:
-		if err := swapInstallerDaemon(ctx, launchd.Experiment, launchd.Stable); err != nil {
+		if err := swapInstallerDaemon(ctx, false); err != nil {
 			return false, err
 		}
 	case daemon.Loaded:
 		// Loaded without running: what launchd leaves of it after a reboot mid-experiment, or after
 		// it died.
-		if err := installerLaunchdClient().Bootout(ctx, installerJob+string(launchd.Experiment)); err != nil {
+		if err := installerLaunchdClient().Bootout(ctx, darwinunits.Launchd.Installer.ServiceName(true)); err != nil {
 			log.Warnf("unit supervisor: could not unload the idle experiment installer daemon: %v", err)
 		}
 	}
 	// Whatever happened to the experiment daemon, the host keeps a daemon.
-	if loaded, err := launchdClient().Loaded(ctx, installerJob); err == nil && !loaded {
-		if err := startInstallerDaemon(ctx, installerJobSet(), launchd.Stable); err != nil {
+	if loaded, err := launchdClient().Loaded(ctx, darwinunits.Launchd.Installer.ServiceName(false)); err == nil && !loaded {
+		if err := installerJobSet().Start(ctx, false); err != nil {
 			return false, fmt.Errorf("could not start the stable installer daemon: %w", err)
 		}
 	}
@@ -369,10 +371,10 @@ func convergeToStable(ctx context.Context, reason string) (bool, error) {
 	}
 	// A leftover experiment definition is not loaded at boot: failing to remove one only keeps the
 	// supervisor coming back to try again.
-	if err := agentJobSet().Remove(launchd.Experiment); err != nil {
+	if err := removeJobs(agentJobs, true); err != nil {
 		return false, fmt.Errorf("could not remove the experiment job definitions: %w", err)
 	}
-	if err := installerJobSet().Remove(launchd.Experiment); err != nil {
+	if err := removeJobs(installerJobSet().Jobs, true); err != nil {
 		return false, fmt.Errorf("could not remove the experiment installer daemon's job definition: %w", err)
 	}
 	log.Infof("unit supervisor: the host runs its stable jobs")
@@ -393,28 +395,22 @@ func installerCommandRunning() bool {
 	return false
 }
 
-// swapInstallerDaemon replaces the installer daemon on its from job with the one on its to job. A
-// launchd error starting the incoming daemon loads the outgoing one back, so the host is never left
-// without a daemon.
-func swapInstallerDaemon(ctx context.Context, from, to launchd.Variant) error {
+// swapInstallerDaemon replaces the installer daemon by the one of the given variant. A launchd error
+// starting the incoming daemon loads the outgoing one back, so the host is never left without a
+// daemon. The definitions are on disk: the stable one stays there throughout, and the experiment
+// one is written with the other experiment jobs when the experiment starts.
+func swapInstallerDaemon(ctx context.Context, exp bool) error {
 	jobs := installerJobSet()
-	if err := jobs.Client.Bootout(ctx, installerJob+string(from)); err != nil {
+	if err := jobs.Client.Bootout(ctx, darwinunits.Launchd.Installer.ServiceName(!exp)); err != nil {
 		return fmt.Errorf("could not stop the installer daemon: %w", err)
 	}
-	if err := startInstallerDaemon(ctx, jobs, to); err != nil {
-		if restoreErr := startInstallerDaemon(ctx, jobs, from); restoreErr != nil {
+	if err := jobs.Start(ctx, exp); err != nil {
+		if restoreErr := jobs.Start(ctx, !exp); restoreErr != nil {
 			return fmt.Errorf("could not start the installer daemon (%w), nor restore the previous one: %w", err, restoreErr)
 		}
 		return fmt.Errorf("could not start the installer daemon: %w", err)
 	}
 	return nil
-}
-
-// startInstallerDaemon loads the installer daemon in variant. Its definition is on disk: the
-// stable one stays there throughout, and the experiment one is written with the other experiment
-// jobs when the experiment starts.
-func startInstallerDaemon(ctx context.Context, jobs launchd.JobSet, variant launchd.Variant) error {
-	return jobs.Start(ctx, variant)
 }
 
 // waitForJobRunning waits for launchd to report label running, for up to timeout. With exitIsFinal,
