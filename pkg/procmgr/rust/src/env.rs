@@ -15,7 +15,7 @@ use crate::agent_yaml;
 /// children, so it cannot override `ipc_cert_file_path` the way `DD_IPC_CERT_FILE_PATH` would.
 pub const IPC_CERT_FILE_PATH_VAR: &str = "DD_PM_IPC_CERT_FILE_PATH";
 
-const AGENT_CONFIG_PATH: &str = "/etc/datadog-agent/datadog.yaml";
+pub(crate) const AGENT_CONFIG_PATH: &str = "/etc/datadog-agent/datadog.yaml";
 const IPC_CERT_FILE_NAME: &str = "ipc_cert.pem";
 
 static IPC_CERT_FILE_PATH: OnceLock<String> = OnceLock::new();

@@ -732,6 +732,10 @@ impl DaemonHandle {
         for name in dd_procmgrd::config_gate::gate_env_var_names() {
             cmd.env_remove(name);
         }
+        // The daemon reads `log_level` from the host's `datadog.yaml`, and tests wait on
+        // INFO lines. The environment outranks that file. A fleet policy would outrank the
+        // environment, but the harness has no policy directory for the daemon to find.
+        cmd.env("DD_LOG_LEVEL", "info");
         for (k, v) in extra_env {
             cmd.env(k, v);
         }
