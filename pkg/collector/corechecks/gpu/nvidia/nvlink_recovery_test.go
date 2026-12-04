@@ -65,10 +65,10 @@ func TestNVLinkRecoveryCollector(t *testing.T) {
 	}, got)
 }
 
-func TestNVLinkRecoveryCollectorSkipsSentinelAndMissing(t *testing.T) {
+func TestNVLinkRecoveryCollectorReportsSaturationAndSkipsMissing(t *testing.T) {
 	cache := &fakePRMCache{
 		typedResponses: map[int]map[string]uint64{
-			1: recoveryCounters(65535, recoveryGapSaturated),
+			1: recoveryCounters(65535, 65535),
 			2: {prm.CounterKey(prm.CounterIDTimeSinceLastRecovery): 0}, // second counter unsupported
 		},
 		errors: map[int]error{},
@@ -81,11 +81,13 @@ func TestNVLinkRecoveryCollectorSkipsSentinelAndMissing(t *testing.T) {
 	metrics := slices.DeleteFunc(requireMetrics(t, samples), func(m *Metric) bool {
 		return !strings.HasPrefix(m.Name, "nvlink.recovery.")
 	})
-	require.Len(t, metrics, 2)
+	require.Len(t, metrics, 3)
 	require.Equal(t, "nvlink.recovery.time_since_last", metrics[0].Name)
 	require.Equal(t, 65535.0, metrics[0].Value)
-	require.Equal(t, "nvlink.recovery.time_since_last", metrics[1].Name)
-	require.Equal(t, 0.0, metrics[1].Value)
+	require.Equal(t, "nvlink.recovery.time_between_last_two", metrics[1].Name)
+	require.InDelta(t, 65.535, metrics[1].Value, 0.000001)
+	require.Equal(t, "nvlink.recovery.time_since_last", metrics[2].Name)
+	require.Equal(t, 0.0, metrics[2].Value)
 }
 
 func TestNVLinkPLRCollectorIndependentQueries(t *testing.T) {

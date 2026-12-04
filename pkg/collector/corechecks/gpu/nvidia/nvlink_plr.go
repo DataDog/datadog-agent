@@ -26,9 +26,6 @@ type prmMetricsSource interface {
 }
 
 const (
-	// mlxlink displays the saturated 16-bit recovery gap as "More than 1 min".
-	recoveryGapSaturated = 65535
-
 	nvlinkRecoveryTimeSinceLastMetricName  = "nvlink.recovery.time_since_last"
 	nvlinkRecoveryTimeBetweenLastTwoMetric = "nvlink.recovery.time_between_last_two"
 )
@@ -150,7 +147,7 @@ func recoverySamples(port int, counters map[string]uint64) []Sample {
 	var samples []Sample
 	for _, m := range nvlinkRecoveryMetrics {
 		value, found := counters[prm.CounterKey(m.counterID)]
-		if !found || (m.counterID == prm.CounterIDTimeBetweenLastTwoRecoveries && value == recoveryGapSaturated) {
+		if !found {
 			continue
 		}
 		samples = append(samples, &Metric{
