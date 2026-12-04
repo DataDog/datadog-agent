@@ -127,7 +127,8 @@ impl ProcessManager {
         match proc.spawn(exit_tx.clone()) {
             Ok(()) => Ok(()),
             Err(e) => {
-                // A stop that refused the spawn is not a start failure.
+                // A stop that refused the spawn, or interrupted a bounded read during it, is not a
+                // start failure.
                 let stopped = crate::stop::is_requested()
                     && crate::stop::io_kinds(&e).any(|k| k == std::io::ErrorKind::Interrupted);
                 if proc.config().exit_with_supervisor && !stopped {
@@ -1538,7 +1539,7 @@ mod tests {
         Ok(())
     }
 
-    /// A loader whose reload read fails, as an unreadable config directory does.
+    /// A loader whose reload read fails, as a stalled or unreadable config directory does.
     struct RefusedReloads(StaticConfigLoader);
 
     impl ConfigLoader for RefusedReloads {
@@ -1547,7 +1548,7 @@ mod tests {
         }
 
         fn try_load(&self) -> anyhow::Result<LoadedCatalog> {
-            Err(anyhow::anyhow!("config directory unreadable"))
+            Err(anyhow::anyhow!("config directory stalled"))
         }
 
         fn source(&self) -> &str {

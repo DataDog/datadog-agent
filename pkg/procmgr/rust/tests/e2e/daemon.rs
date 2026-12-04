@@ -179,12 +179,7 @@ mod startup_stop {
 
     impl BlockedFifo {
         fn new(path: &Path, content: String) -> Self {
-            let status = std::process::Command::new("mkfifo").arg(path).status();
-            assert!(
-                status.is_ok_and(|s| s.success()),
-                "mkfifo {}",
-                path.display()
-            );
+            test_helpers::make_fifo(path);
             let (opened_tx, opened) = channel();
             let (release, release_rx) = channel::<()>();
             let open_path = path.to_owned();
@@ -408,29 +403,35 @@ mod startup_stop {
         );
     }
 
-    /// A SIGTERM during catalog loading starts nothing.
+    /// A SIGTERM while a critical process reads its environment file is a clean stop, not a
+    /// critical spawn failure.
     #[test]
-    fn test_cli_daemon_shutdown_during_catalog_load_starts_nothing() {
+    fn test_cli_daemon_stop_during_critical_env_file_read_exits_cleanly() {
         let env = TestEnv::new();
-        let content = format!(
-            "command: {}\nauto_start: true\n",
-            test_helpers::true_cmd().0
-        );
-        let mut fifo = BlockedFifo::new(&env.config_dir().join("blocked.yaml"), content);
+        let env_file = env.env_root().join("env.fifo");
+        let config = test_helpers::true_config_with(&format!(
+            "auto_start: true\nexit_with_supervisor: true\nenvironment_file: {}\n",
+            env_file.display()
+        ));
+        let env = env.with_config("critical", &config);
+        let fifo = BlockedFifo::new(&env_file, String::new());
         let mut daemon = start_daemon(&env);
         fifo.wait_opened(&daemon);
 
-        let status = stop_during_startup(&mut daemon, &mut fifo);
+        daemon.send_signal(Signal::SIGTERM);
+        let status = daemon
+            .wait_for_exit(TIMEOUT)
+            .expect("daemon did not exit after SIGTERM");
         assert_stopped_with(&daemon, status, 0);
         assert_eq!(
-            daemon.count_log_matches("[blocked] spawned"),
+            daemon.count_log_matches("[critical] spawned"),
             0,
-            "a process started after a stop during catalog load"
+            "critical process started after SIGTERM"
         );
         assert_eq!(
-            daemon.count_log_matches("stop requested before startup"),
-            1,
-            "the pending stop should skip the start pass"
+            daemon.count_log_matches("critical process failed to start"),
+            0,
+            "a stop is not a start failure"
         );
     }
 }
