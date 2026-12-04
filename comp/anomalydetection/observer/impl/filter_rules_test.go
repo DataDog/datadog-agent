@@ -1582,3 +1582,26 @@ func TestObserverImplSetServiceAllowlist(t *testing.T) {
 	assert.True(t, obs.metricFilter.isServiceAllowed("dogstatsd", &metricObs{tags: tagset.CompositeTagsFromSlice([]string{"service:api"})}, 1))
 	assert.False(t, obs.metricFilter.isServiceAllowed("dogstatsd", &metricObs{tags: tagset.CompositeTagsFromSlice([]string{"service:other"})}, 2))
 }
+
+func TestLoadMetricFilterAllowedServices(t *testing.T) {
+	cfg := configmock.NewFromYAML(t, `
+anomaly_detection:
+  allowed_services:
+    - api
+    - web
+`)
+	filter, err := loadMetricFilter(cfg)
+	require.NoError(t, err)
+
+	assert.True(t, filter.isServiceAllowed("dogstatsd", &metricObs{tags: tagset.CompositeTagsFromSlice([]string{"service:api"})}, 1))
+	assert.True(t, filter.isServiceAllowed("check", &metricObs{tags: tagset.CompositeTagsFromSlice([]string{"service:web"})}, 2))
+	assert.False(t, filter.isServiceAllowed("dogstatsd", &metricObs{tags: tagset.CompositeTagsFromSlice([]string{"service:other"})}, 3))
+	assert.True(t, filter.isServiceAllowed(LogMetricsExtractorName, &metricObs{tags: tagset.CompositeTagsFromSlice([]string{"service:other"})}, 4))
+
+	t.Setenv("DD_ANOMALY_DETECTION_ALLOWED_SERVICES", `["worker"]`)
+	envCfg := configmock.NewFromYAML(t, "")
+	envFilter, err := loadMetricFilter(envCfg)
+	require.NoError(t, err)
+	assert.True(t, envFilter.isServiceAllowed("dogstatsd", &metricObs{tags: tagset.CompositeTagsFromSlice([]string{"service:worker"})}, 1))
+	assert.False(t, envFilter.isServiceAllowed("dogstatsd", &metricObs{tags: tagset.CompositeTagsFromSlice([]string{"service:api"})}, 2))
+}

@@ -5417,7 +5417,9 @@ properties:
           type: string
         description: >
           Allowed service names for anomaly detection metric ingestion.
-          When empty, all services are allowed.
+          Matches service:<name> tags on external metrics; log-derived
+          virtual metrics bypass this allowlist. When empty, all services
+          are allowed.
       anomaly_scorer:
         node_type: section
         type: object
