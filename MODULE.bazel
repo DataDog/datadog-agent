@@ -667,6 +667,9 @@ include("//deps/nfsiostat:nfsiostat.MODULE.bazel")
 include("//deps/openscap:openscap.MODULE.bazel")
 
 # buildifier: leave-alone
+include("//deps/popt:popt.MODULE.bazel")
+
+# buildifier: leave-alone
 include("//deps/patchelf:patchelf.MODULE.bazel")
 
 # buildifier: leave-alone
