@@ -18,6 +18,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/mock"
@@ -173,7 +174,8 @@ func expectedBuckets(t *testing.T, raw []byte) (map[string][]int64, int) {
 		}
 		sort.Slice(all, func(i, j int) bool { return all[i] < all[j] })
 		for _, ts := range all {
-			if ts != newest && byTime[ts] == len(metricsPerEntity[name]) {
+			// Buckets older than the dedupe horizon are not submitted either.
+			if ts != newest && ts >= labNow(newest).Add(-dedupeHorizon).UnixMilli() && byTime[ts] == len(metricsPerEntity[name]) {
 				complete = append(complete, ts)
 			}
 		}
@@ -201,7 +203,8 @@ type valueKey struct {
 // submissions runs the endpoint in a query type and returns, per metric name, the sorted
 // tag sets and timestamps submitted.
 func submissions(t *testing.T, ep labEndpoint, queryType string) (map[string][]submission, []any, map[string]int) {
-	TimeNow = mockTimeNow
+	setTimeNow(t, mockTimeNow)
+	pinDedupeClock(t, labNow(newestBucket(t, readLab(t, ep.name+"_timeseries"))))
 	c, counts := labClient(t, ep, queryType)
 	ms := mocksender.NewMockSender(t, "testID")
 	ms.On("Gauge", mock.Anything, mock.Anything, mock.Anything, mock.Anything).Return()
@@ -545,4 +548,23 @@ func TestLabSiteTableData(t *testing.T) {
 	sort.Strings(want)
 	sort.Strings(got)
 	assert.Equal(t, want, got)
+}
+
+// labNow is the clock the lab replays run at: one bucket after the newest bucket of the
+// response, as when the capture was taken.
+func labNow(newestMillis int64) time.Time {
+	return time.UnixMilli(newestMillis).Add(15 * time.Minute)
+}
+
+// newestBucket returns the newest bucket time in a timeseries response, in milliseconds.
+func newestBucket(t *testing.T, raw []byte) int64 {
+	var resp client.AnalyticsTimeseriesResponse
+	require.NoError(t, json.Unmarshal(raw, &resp))
+	var newest int64
+	for _, s := range resp.Data {
+		for _, p := range s.Data {
+			newest = max(newest, int64(p[0].(float64)))
+		}
+	}
+	return newest
 }
