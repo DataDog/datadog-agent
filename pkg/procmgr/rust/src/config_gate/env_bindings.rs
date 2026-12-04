@@ -188,9 +188,11 @@ const UNBOUND_GATE_ENV_VARS: &[&str] = &[
     "DD_SYSTEM_PROBE_CONFIG_ENABLE_OOM_KILL",
     "DD_FLEET_POLICIES_DIR",
     "DD_CONF_DIR",
-    // Read by `crate::logging`, not by a gate, but a test that resolves it must not
-    // inherit the runner's value.
+    // Read by `crate::logging`, not by a gate, but a test that resolves them must not
+    // inherit the runner's values.
     "DD_LOG_LEVEL",
+    "DD_LOG_FILE_MAX_SIZE",
+    "DD_LOG_FILE_MAX_ROLLS",
     "ECS_FARGATE",
     "AWS_EXECUTION_ENV",
 ];
@@ -283,6 +285,8 @@ mod tests {
             "DD_FLEET_POLICIES_DIR",
             "DD_CONF_DIR",
             "DD_LOG_LEVEL",
+            "DD_LOG_FILE_MAX_SIZE",
+            "DD_LOG_FILE_MAX_ROLLS",
             "ECS_FARGATE",
             "AWS_EXECUTION_ENV",
         ] {
