@@ -23,6 +23,7 @@ from pathlib import Path
 from cmarkgfm import github_flavored_markdown_to_html
 from cmarkgfm.cmark import Options
 from report_preview_cases import cases
+from report_preview_checks import write_comment
 
 ROOT = Path(__file__).resolve().parents[2]
 SOURCES = ("test/regression/smp_ci.py", "test/regression/report_template.md.j2")
@@ -185,17 +186,24 @@ def gallery(output, rows, base, head, version):
     (output / "index.html").write_text(document, encoding="utf-8")
 
 
-def write_comment(output, rows, failures, job_url, base, head):
-    changed = sum(before[0] != after[0] for _, before, after in rows)
-    status = f"❌ {failures} render checks failed" if failures else "✅ All reports rendered"
-    body = f"{status} · {len(rows)} synthetic reports · {changed} changed.\n"
+def check_payload(case, before, after, head, job_url):
+    errors = "\n".join(after[2])
+    summary = f"{case.description}\n\n### After\n\n" + (after[0] or "The report did not render.")
+    if errors:
+        summary = f"{case.description}\n\n```text\n{errors}\n```\n\n### After\n\n{after[0]}"
+    text = "### Before\n\n" + (before[0] or "The base report did not render.")
+    if len(summary) > 65535 or len(text) > 65535:
+        raise ValueError(f"{case.name}: rendered case exceeds the GitHub Checks field limit.")
+    payload = {
+        "name": f"SMP report preview / {case.name}",
+        "head_sha": head.split()[0],
+        "status": "completed",
+        "conclusion": "failure" if after[2] else "success",
+        "output": {"title": case.name, "summary": summary, "text": text},
+    }
     if job_url:
-        body += (
-            f"\n[View before/after gallery]({job_url}/artifacts/file/outputs/report-preview/index.html)"
-            f" · [Download artifacts]({job_url}/artifacts/download) · [CI job]({job_url})\n"
-        )
-    body += f"\n<sub>Base `{base[:12]}` · Head `{head[:12]}` · artifacts expire after two weeks.</sub>\n"
-    (output / "comment.md").write_text(body, encoding="utf-8")
+        payload["details_url"] = job_url
+    return payload
 
 
 def main():
@@ -214,7 +222,7 @@ def main():
     version = subprocess.run([str(smp), "--version"], capture_output=True, text=True, check=True).stdout.strip()
     suite = ET.Element("testsuite", name="smp-report-preview")
     rows = []
-    manifest = {"base": base, "head": head, "smp": version, "cases": []}
+    manifest = {"base": base, "head": head, "smp": version, "job_url": os.environ.get("CI_JOB_URL"), "cases": []}
     with tempfile.TemporaryDirectory(prefix="smp-report-preview-") as temporary:
         sources = {side: Path(temporary) / side for side in ("base", "head")}
         for side, directory in sources.items():
@@ -243,6 +251,7 @@ def main():
             manifest["cases"].append(
                 {
                     "name": case.name,
+                    "changed": results[0][0] != results[1][0],
                     "expected_decision": case.decision,
                     "base_errors": results[0][2],
                     "head_errors": results[1][2],
@@ -254,8 +263,10 @@ def main():
     suite.set("skipped", str(len(suite.findall("testcase/skipped"))))
     ET.ElementTree(suite).write(output / "junit.xml", encoding="utf-8", xml_declaration=True)
     (output / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
+    checks = [check_payload(case, before, after, head, manifest["job_url"]) for case, before, after in rows]
+    (output / "checks.json").write_text(json.dumps(checks, indent=2) + "\n", encoding="utf-8")
     gallery(output, rows, base, head, version)
-    write_comment(output, rows, failures, os.environ.get("CI_JOB_URL"), base, head)
+    write_comment(output, manifest)
     print(f"{len(suite)} render checks, {failures} failures. Gallery: {output / 'index.html'}")
     return int(bool(failures))
 

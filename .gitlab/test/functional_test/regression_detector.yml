@@ -66,9 +66,8 @@ single_machine_performance-report-preview:
           - test/regression/report_preview*.py
           - test/regression/smp_ci.py
           - .gitlab/test/functional_test/regression_detector.yml
+          - .github/chainguard/self.gitlab.smp-report-preview.sts.yaml
         compare_to: $COMPARE_TO_BRANCH
-  before_script:
-    - !reference [.setup_github_token_comment_pr]
   artifacts:
     when: always
     expire_in: 2 weeks
@@ -82,10 +81,14 @@ single_machine_performance-report-preview:
     - |
       SMP_REPORT_BASE_BRANCH="${GIT_BASE_BRANCH:-${CI_DEFAULT_BRANCH}}"
       git fetch origin "${SMP_REPORT_BASE_BRANCH}"
+      python3 -m unittest discover -s test/regression -p 'report_preview*_tests.py'
       preview_status=0
       uv run --script test/regression/report_preview.py \
         --smp ./smp --base-ref FETCH_HEAD --output outputs/report-preview || preview_status=$?
       if [[ -s outputs/report-preview/comment.md ]]; then
+        GITHUB_TOKEN=$(dd-octo-sts token --scope "${CI_PROJECT_PATH}" --policy self.gitlab.smp-report-preview)
+        export GITHUB_TOKEN
+        python3 test/regression/report_preview_checks.py --output outputs/report-preview
         dda inv -- -e github.pr-commenter --title="SMP report preview" --body-file=outputs/report-preview/comment.md
       fi
       exit "${preview_status}"
