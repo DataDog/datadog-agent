@@ -7,23 +7,16 @@
 package servicefilter
 
 import (
-	"slices"
 	"strings"
 
 	"github.com/DataDog/datadog-agent/pkg/tagset"
 )
 
-const (
-	serviceTagPrefix    = "service:"
-	serviceMapThreshold = 8
-)
+const serviceTagPrefix = "service:"
 
 // Allowlist matches service names and service tags against a fixed set of allowed services.
 type Allowlist struct {
-	services      []string
-	serviceSet    map[string]struct{}
-	serviceTags   []string
-	serviceTagSet map[string]struct{}
+	serviceSet map[string]struct{}
 }
 
 // NewAllowlist builds a compiled Allowlist from services, returning nil when empty.
@@ -32,39 +25,18 @@ func NewAllowlist(services []string) *Allowlist {
 		return nil
 	}
 
-	normalized := make([]string, 0, len(services))
+	serviceSet := make(map[string]struct{}, len(services))
 	for _, raw := range services {
 		trimmed := strings.TrimSpace(raw)
 		if trimmed != "" {
-			normalized = append(normalized, trimmed)
+			serviceSet[trimmed] = struct{}{}
 		}
 	}
-	if len(normalized) == 0 {
+	if len(serviceSet) == 0 {
 		return nil
 	}
 
-	slices.Sort(normalized)
-	normalized = slices.Compact(normalized)
-
-	serviceTags := make([]string, len(normalized))
-	for idx, svc := range normalized {
-		serviceTags[idx] = serviceTagPrefix + svc
-	}
-
-	allowlist := &Allowlist{
-		services:    normalized,
-		serviceTags: serviceTags,
-	}
-	if len(normalized) > serviceMapThreshold {
-		allowlist.serviceSet = make(map[string]struct{}, len(normalized))
-		allowlist.serviceTagSet = make(map[string]struct{}, len(serviceTags))
-		for idx, svc := range normalized {
-			allowlist.serviceSet[svc] = struct{}{}
-			allowlist.serviceTagSet[serviceTags[idx]] = struct{}{}
-		}
-	}
-
-	return allowlist
+	return &Allowlist{serviceSet: serviceSet}
 }
 
 // AllowsService returns true when service is permitted by the allowlist.
@@ -75,11 +47,8 @@ func (allowlist *Allowlist) AllowsService(service string) bool {
 	if service == "" {
 		return false
 	}
-	if allowlist.serviceSet != nil {
-		_, ok := allowlist.serviceSet[service]
-		return ok
-	}
-	return slices.Contains(allowlist.services, service)
+	_, ok := allowlist.serviceSet[service]
+	return ok
 }
 
 // AllowsTags returns true when any tag in tags matches an allowed service:<name>.
@@ -91,11 +60,7 @@ func (allowlist *Allowlist) AllowsTags(tags []string) bool {
 		if len(tag) <= len(serviceTagPrefix) || tag[0] != 's' || tag[:len(serviceTagPrefix)] != serviceTagPrefix {
 			continue
 		}
-		if allowlist.serviceTagSet != nil {
-			if _, ok := allowlist.serviceTagSet[tag]; ok {
-				return true
-			}
-		} else if slices.Contains(allowlist.serviceTags, tag) {
+		if allowlist.AllowsService(tag[len(serviceTagPrefix):]) {
 			return true
 		}
 	}

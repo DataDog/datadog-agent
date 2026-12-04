@@ -46,26 +46,11 @@ type serviceDecisionCache struct {
 	nowUnix  func() int64
 }
 
-func clampServiceCacheSize(size int) int {
-	if size <= serviceCacheMinSize {
-		return serviceCacheMinSize
-	}
-	if size >= serviceCacheMaxSize {
-		return serviceCacheMaxSize
-	}
-	power := serviceCacheMinSize
-	for power < size && power < serviceCacheMaxSize {
-		power <<= 1
-	}
-	return power
-}
-
 func newServiceDecisionTable(allowlist *servicefilter.Allowlist, size int, nowSec int64) *serviceDecisionTable {
-	clamped := clampServiceCacheSize(size)
 	table := &serviceDecisionTable{
 		allowlist: allowlist,
-		mask:      uint64(clamped - 1),
-		slots:     make([]atomic.Uint64, clamped),
+		mask:      uint64(size - 1),
+		slots:     make([]atomic.Uint64, size),
 	}
 	table.windowStart.Store(nowSec)
 	return table
@@ -161,6 +146,5 @@ func (cache *serviceDecisionCache) maybeResize(table *serviceDecisionTable, thre
 		table.windowStart.Store(nowSec)
 		return
 	}
-	nextSize := min(len(table.slots)*2, serviceCacheMaxSize)
-	cache.table.Store(newServiceDecisionTable(table.allowlist, nextSize, nowSec))
+	cache.table.Store(newServiceDecisionTable(table.allowlist, len(table.slots)*2, nowSec))
 }

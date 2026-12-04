@@ -33,13 +33,10 @@ func TestNilAllowlistAllowsAll(t *testing.T) {
 func TestAllowlistTrimmingAndDeduplication(t *testing.T) {
 	allowlist := NewAllowlist([]string{" api ", "api", "", "web", "\tweb\n"})
 	require.NotNil(t, allowlist)
-	assert.Equal(t, []string{"api", "web"}, allowlist.services)
-	assert.Equal(t, []string{"service:api", "service:web"}, allowlist.serviceTags)
-	assert.Nil(t, allowlist.serviceSet)
-	assert.Nil(t, allowlist.serviceTagSet)
+	assert.Equal(t, map[string]struct{}{"api": {}, "web": {}}, allowlist.serviceSet)
 }
 
-func TestAllowlistMatchingSliceAndMapPaths(t *testing.T) {
+func TestAllowlistMatching(t *testing.T) {
 	largeServices := make([]string, 0, 10)
 	for idx := 0; idx < 10; idx++ {
 		largeServices = append(largeServices, fmt.Sprintf("svc-%d", idx))
@@ -49,24 +46,16 @@ func TestAllowlistMatchingSliceAndMapPaths(t *testing.T) {
 		name     string
 		services []string
 		allowed  string
-		expect   func(*testing.T, *Allowlist)
 	}{
 		{
-			name:     "small slice path",
+			name:     "small allowlist",
 			services: []string{"api", "worker"},
 			allowed:  "api",
-			expect: func(t *testing.T, allowlist *Allowlist) {
-				assert.Nil(t, allowlist.serviceSet)
-			},
 		},
 		{
-			name:     "large map path",
+			name:     "large allowlist",
 			services: largeServices,
 			allowed:  "svc-7",
-			expect: func(t *testing.T, allowlist *Allowlist) {
-				assert.NotNil(t, allowlist.serviceSet)
-				assert.NotNil(t, allowlist.serviceTagSet)
-			},
 		},
 	}
 
@@ -74,7 +63,6 @@ func TestAllowlistMatchingSliceAndMapPaths(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			allowlist := NewAllowlist(tc.services)
 			require.NotNil(t, allowlist)
-			tc.expect(t, allowlist)
 
 			assert.True(t, allowlist.AllowsService(tc.allowed))
 			assert.False(t, allowlist.AllowsService(""))

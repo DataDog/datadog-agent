@@ -1144,11 +1144,11 @@ func TestFilteredMetricTelemetryFlushDrainsIdleTail(t *testing.T) {
 
 	h, ok := obs.GetHandle("dogstatsd").(*handle)
 	require.True(t, ok)
-	h.recordFilteredMetric("dogstatsd")
+	h.recordFilteredMetric("dogstatsd", 0)
 	requireCounterMetricValueBySource(t, "dogstatsd", 1.0, telComp)
 
 	// A second rejection inside the interval stays pending until flush.
-	h.recordFilteredMetric("dogstatsd")
+	h.recordFilteredMetric("dogstatsd", 0)
 	requireCounterMetricValueBySource(t, "dogstatsd", 1.0, telComp)
 
 	obs.Flush()
@@ -1347,7 +1347,7 @@ func TestHandleFilteredMetricPublishesFirstRejectionImmediately(t *testing.T) {
 	telComp := telemetryimpl.NewMock(t)
 	h := newFilteredMetricHandle(t, "kubelet", telComp)
 
-	h.recordFilteredMetric("kubelet")
+	h.recordFilteredMetric("kubelet", 0)
 
 	requireCounterMetricValueBySource(t, "kubelet", 1.0, telComp)
 }
@@ -1387,10 +1387,10 @@ func TestHandleFilteredMetricArbitrarySourceAndAgentSourceRemainSeparate(t *test
 	h := newFilteredMetricHandle(t, "kubelet", telComp)
 
 	for i := 0; i < 5; i++ {
-		h.recordFilteredMetric("kubelet")
+		h.recordFilteredMetric("kubelet", 0)
 	}
 	for i := 0; i < 3; i++ {
-		h.recordFilteredMetric(observerdef.AgentNamespace)
+		h.recordFilteredMetric(observerdef.AgentNamespace, 0)
 	}
 	publishFilteredMetricsForTest(h)
 
@@ -1402,7 +1402,7 @@ func TestHandleFilteredMetricIdleTailRemainsPending(t *testing.T) {
 	telComp := telemetryimpl.NewMock(t)
 	h := newFilteredMetricHandle(t, "check", telComp)
 
-	h.recordFilteredMetric("check")
+	h.recordFilteredMetric("check", 0)
 	requireCounterMetricValueBySource(t, "check", 1.0, telComp)
 
 	// Simulate an idle producer tail that remains pending until the next call.
@@ -1415,7 +1415,7 @@ func TestHandleFilteredMetricIdleTailRemainsPending(t *testing.T) {
 func TestHandleFilteredMetricFirstAgentRejectionLeavesSourceAtZero(t *testing.T) {
 	telComp := telemetryimpl.NewMock(t)
 	h := newFilteredMetricHandle(t, "check", telComp)
-	h.recordFilteredMetric(observerdef.AgentNamespace)
+	h.recordFilteredMetric(observerdef.AgentNamespace, 0)
 
 	requireCounterMetricValueBySource(t, observerdef.AgentNamespace, 1.0, telComp)
 	requireCounterMetricValueBySource(t, "check", 0.0, telComp)
@@ -1433,8 +1433,8 @@ func TestHandleFilteredMetricAgentNamespaceHandleUsesOneSeries(t *testing.T) {
 	telComp := telemetryimpl.NewMock(t)
 	h := newFilteredMetricHandle(t, observerdef.AgentNamespace, telComp)
 
-	h.recordFilteredMetric(observerdef.AgentNamespace)
-	h.recordFilteredMetric(observerdef.AgentNamespace)
+	h.recordFilteredMetric(observerdef.AgentNamespace, 0)
+	h.recordFilteredMetric(observerdef.AgentNamespace, 0)
 	publishFilteredMetricsForTest(h)
 
 	metricFamilies, err := telComp.Gather(telemetry.NoFilter)
@@ -1471,8 +1471,8 @@ func TestHandleFilteredMetricConcurrentMixedSourcesLosesNoIncrements(t *testing.
 		go func() {
 			defer wg.Done()
 			for j := 0; j < perGoroutine; j++ {
-				h.recordFilteredMetric("check")
-				h.recordFilteredMetric(observerdef.AgentNamespace)
+				h.recordFilteredMetric("check", 0)
+				h.recordFilteredMetric(observerdef.AgentNamespace, 0)
 				// Concurrent publication may claim counts; forced publication retains the rest.
 				h.publishFilteredMetricsIfDue(
 					publishAt + int64(i)*int64(filteredMetricPublishInterval),

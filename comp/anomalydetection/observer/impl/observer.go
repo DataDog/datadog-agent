@@ -1680,7 +1680,7 @@ func (h *handle) observeMetricAndReportDrop(sample observerdef.MetricView, conte
 	if !h.filter.isServiceAllowed(h.source, sample, contextKey) {
 		if h.telemetry != nil {
 			source := normalizeMetricSource(sample.GetName(), h.source)
-			h.recordFilteredMetricShard(source, contextKey)
+			h.recordFilteredMetric(source, contextKey)
 		}
 		return false
 	}
@@ -1689,14 +1689,14 @@ func (h *handle) observeMetricAndReportDrop(sample observerdef.MetricView, conte
 	host := sample.GetHost()
 	if !h.filter.isMetricTypeAllowed(sample.GetMetricType()) {
 		if h.telemetry != nil {
-			h.recordFilteredMetricShard(source, contextKey)
+			h.recordFilteredMetric(source, contextKey)
 		}
 		return false
 	}
 	precheck := h.filter.precheck(name, source, host)
 	if precheck.reject {
 		if h.telemetry != nil {
-			h.recordFilteredMetricShard(source, contextKey)
+			h.recordFilteredMetric(source, contextKey)
 		}
 		return false
 	}
@@ -1721,11 +1721,7 @@ func (h *handle) observeMetricAndReportDrop(sample observerdef.MetricView, conte
 	}
 }
 
-func (h *handle) recordFilteredMetric(source string) {
-	h.recordFilteredMetricShard(source, 0)
-}
-
-func (h *handle) recordFilteredMetricShard(source string, contextKey uint64) {
+func (h *handle) recordFilteredMetric(source string, contextKey uint64) {
 	shard := &h.pendingFilteredShards[contextKey&(filteredMetricShards-1)]
 	if source == observerdef.AgentNamespace {
 		shard.agent.Add(1)
