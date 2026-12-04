@@ -7591,3 +7591,32 @@ func TestKueuePodUIDTagsPropagate(t *testing.T) {
 		})
 	}
 }
+
+func TestProcessEventsIgnoresKueueTopologies(t *testing.T) {
+	cfg := configmock.New(t)
+	store := fxutil.Test[workloadmetamock.Mock](t, fx.Options(
+		fx.Provide(func() log.Component { return logmock.New(t) }),
+		fx.Provide(func() config.Component { return cfg }),
+		fx.Supply(context.Background()),
+		workloadmetafxmock.MockModule(workloadmeta.NewParams()),
+	))
+
+	collector := NewWorkloadMetaCollector(context.Background(), cfg, store, nil)
+	collectorCh := make(chan []*types.TagInfo, 2)
+	collector.tagProcessor = &fakeProcessor{collectorCh}
+
+	topology := &workloadmeta.KubernetesKueueTopology{
+		EntityID: workloadmeta.EntityID{Kind: workloadmeta.KindKubernetesKueueTopology, ID: "default"},
+		Levels:   []string{"kubernetes.io/hostname"},
+	}
+	collector.processEvents(workloadmeta.EventBundle{
+		Events: []workloadmeta.Event{
+			{Type: workloadmeta.EventTypeSet, Entity: topology},
+			{Type: workloadmeta.EventTypeUnset, Entity: topology},
+		},
+		Ch: make(chan struct{}),
+	})
+
+	// Topologies have no tags, so nothing is sent to the tagger
+	assert.Empty(t, collectorCh)
+}

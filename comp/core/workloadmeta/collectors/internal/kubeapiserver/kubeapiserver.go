@@ -26,6 +26,7 @@ import (
 	kubernetesresourceparsers "github.com/DataDog/datadog-agent/comp/core/workloadmeta/collectors/util/kubernetes_resource_parsers"
 	workloadmeta "github.com/DataDog/datadog-agent/comp/core/workloadmeta/def"
 	"github.com/DataDog/datadog-agent/pkg/clusteragent/autoscaling/autoscalinggate"
+	"github.com/DataDog/datadog-agent/pkg/clusteragent/gputopologygate"
 	configutils "github.com/DataDog/datadog-agent/pkg/config/utils"
 	"github.com/DataDog/datadog-agent/pkg/status/health"
 	"github.com/DataDog/datadog-agent/pkg/util/kubernetes/apiserver"
@@ -44,6 +45,8 @@ type dependencies struct {
 
 	Config          config.Component
 	AutoscalingGate *autoscalinggate.Gate
+	// GPUTopologyGate is only provided by the Cluster Agent
+	GPUTopologyGate *gputopologygate.Gate `optional:"true"`
 }
 
 // storeGenerator returns a new store specific to a given resource
@@ -216,6 +219,7 @@ type collector struct {
 	catalog         workloadmeta.AgentType
 	config          config.Reader
 	autoscalingGate *autoscalinggate.Gate
+	gpuTopologyGate *gputopologygate.Gate
 }
 
 // NewCollector returns a kubeapiserver CollectorProvider that instantiates its colletor
@@ -226,6 +230,7 @@ func NewCollector(deps dependencies) (workloadmeta.CollectorProvider, error) {
 			catalog:         workloadmeta.ClusterAgent,
 			config:          deps.Config,
 			autoscalingGate: deps.AutoscalingGate,
+			gpuTopologyGate: deps.GPUTopologyGate,
 		},
 	}, nil
 }
@@ -271,6 +276,13 @@ func (c *collector) Start(ctx context.Context, wlmetaStore workloadmeta.Componen
 	objectStores = append(objectStores, nodeStore)
 	go nodeReflector.Run(ctx.Done())
 
+	warnIfGPUTopologyWithoutKueue(c.config)
+	warnIfGPUTopologyWithoutLeaderElection(c.config)
+	gpuTopologyEnabled := shouldHaveGPUTopologyData(c.config)
+	if gpuTopologyEnabled {
+		c.gpuTopologyGate.AddStores(nodeStore)
+	}
+
 	if shouldHavePodStore(c.config) {
 		autoscalingEnabled := c.config.GetBool("autoscaling.workload.enabled")
 		lazyStart := !podsRequiredAtStartup(c.config) && autoscalingEnabled
@@ -281,6 +293,10 @@ func (c *collector) Start(ctx context.Context, wlmetaStore workloadmeta.Componen
 			go c.startPodStoreOnGate(ctx, wlmetaStore, client, newPodStore)
 		} else {
 			reflector, store := newPodStore(wlmetaStore, c.config, client)
+			if gpuTopologyEnabled {
+				// Kueue already needs pods at startup, on every replica
+				c.gpuTopologyGate.SetPodStore(store)
+			}
 			objectStores = append(objectStores, store)
 			go reflector.Run(ctx.Done())
 			if autoscalingEnabled {
@@ -316,18 +332,24 @@ func (c *collector) Start(ctx context.Context, wlmetaStore workloadmeta.Componen
 			}
 		}
 
-		gvrs, err = getGVRsForRequestedResources(client.Discovery(), kueueResourceFlavorGVRStrings())
-		if err != nil {
-			log.Errorf("failed to discover Kueue ResourceFlavor resources: %v", err)
+		if gpuTopologyEnabled {
+			// The GPU topology needs Topologies too. Both are probed first, so
+			// that missing RBAC doesn't block readiness.
+			objectStores = append(objectStores, startGPUTopologyKueueStores(ctx, wlmetaStore, client.Discovery(), apiserverClient.DynamicCl, apiserverClient.DynamicInformerCl, c.gpuTopologyGate)...)
 		} else {
-			for _, gvr := range gvrs {
-				reflector, store, err := newKueueResourceFlavorStore(wlmetaStore, apiserverClient.DynamicInformerCl, gvr)
-				if err != nil {
-					log.Errorf("failed to create Kueue ResourceFlavor store for %s: %v", gvr.Resource, err)
-					continue
+			gvrs, err = getGVRsForRequestedResources(client.Discovery(), kueueResourceFlavorGVRStrings())
+			if err != nil {
+				log.Errorf("failed to discover Kueue ResourceFlavor resources: %v", err)
+			} else {
+				for _, gvr := range gvrs {
+					reflector, store, err := newKueueResourceFlavorStore(wlmetaStore, apiserverClient.DynamicInformerCl, gvr)
+					if err != nil {
+						log.Errorf("failed to create Kueue ResourceFlavor store for %s: %v", gvr.Resource, err)
+						continue
+					}
+					objectStores = append(objectStores, store)
+					go reflector.Run(ctx.Done())
 				}
-				objectStores = append(objectStores, store)
-				go reflector.Run(ctx.Done())
 			}
 		}
 

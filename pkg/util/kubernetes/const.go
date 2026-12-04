@@ -64,6 +64,8 @@ const (
 	KueueClusterQueueResourceName = "clusterqueues"
 	// KueueResourceFlavorResourceName is the plural resource name for Kueue ResourceFlavor objects
 	KueueResourceFlavorResourceName = "resourceflavors"
+	// KueueTopologyResourceName is the plural resource name for Kueue Topology objects
+	KueueTopologyResourceName = "topologies"
 	// KueueWorkloadResourceName is the plural resource name for Kueue Workload objects
 	KueueWorkloadResourceName = "workloads"
 	// KueueJobUIDLabelKey identifies the job (a Pod for standalone pod integration) owning a Workload.
