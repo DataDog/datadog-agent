@@ -94,7 +94,6 @@ func newTestComponent(t *testing.T, overrides map[string]any, provider *fakeProv
 
 func enabledConfig() map[string]any {
 	return map[string]any{
-		"serverless.metadata_enabled":       true,
 		"inventories_first_run_delay":       0,
 		"inventories_min_interval":          2,
 		"inventories_max_interval":          6,
@@ -211,9 +210,7 @@ func TestCollectionDisabled(t *testing.T) {
 		t.Run(key, func(t *testing.T) {
 			conf := enabledConfig()
 			provider := &fakeProvider{eligible: key != "ineligible provider"}
-			if key == "serverless.metadata_enabled" {
-				delete(conf, key)
-			} else if key != "ineligible provider" {
+			if key != "ineligible provider" {
 				conf[key] = false
 			}
 			p, s, lc := newTestComponent(t, conf, provider, serverlessdef.Params{})
