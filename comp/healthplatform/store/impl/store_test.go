@@ -1356,6 +1356,42 @@ func TestMergedReportsCountUnderEachSeverity(t *testing.T) {
 	assert.Equal(t, 1.0, h.metrics.issuesCounter.WithValues("t", low.String()).Get())
 }
 
+// TestResolveAllAndRetriesStayBounded verifies that alternating ResolveAllIssues with retries of a recently resolved
+// issue can't grow the pending changes without bound while the worker is stalled: with a ResolveAllIssues pending,
+// a retry counts against the bound on resolutions that may change nothing.
+func TestResolveAllAndRetriesStayBounded(t *testing.T) {
+	gate := GateWorker(t)
+	h := newTestStore(t)
+	require.NoError(t, h.ReportIssue(&healthplatformpayload.Issue{Id: "t:1", IssueName: "t"}))
+	require.NoError(t, h.ResolveIssue("t:1"))
+	flush(t, h)
+
+	gate.Hold()
+	require.NoError(t, h.ReportIssue(&healthplatformpayload.Issue{Id: "parked:1", IssueName: "parked"}))
+	gate.WaitParked(t)
+	for range 3 * maxPendingUnknownResolutions {
+		h.ResolveAllIssues()
+		_ = h.ResolveIssue("t:1")
+	}
+	assert.LessOrEqual(t, len(pendingKinds(h)), 2*maxPendingUnknownResolutions+1)
+	gate.Release()
+}
+
+// TestRestoredTombstoneWithoutResolvedAtIsNoRetry verifies that a tombstone restored without a valid ResolvedAt gets
+// no retry window: a fallback to the current time would renew it on every retry.
+func TestRestoredTombstoneWithoutResolvedAtIsNoRetry(t *testing.T) {
+	gate := GateWorker(t)
+	h := newUnstartedTestStore(t)
+	h.persistence = &memPersistence{state: &PersistedState{
+		Version: persistedStateVersion,
+		Issues:  map[string]*PersistedIssue{"saved:1": {IssueType: "t", State: IssueStateResolved, ResolvedAt: "not a time"}},
+	}}
+	startTestStore(t, h)
+	fillUnknownResolutions(t, h, gate)
+	assert.ErrorIs(t, h.ResolveIssue("saved:1"), storedef.ErrQueueFull)
+	gate.Release()
+}
+
 // changeLogger records the state-change messages the store logs.
 type changeLogger struct {
 	log.Component

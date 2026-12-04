@@ -1046,11 +1046,7 @@ func (h *healthPlatformImpl) restorePersistedState(state *PersistedState) error 
 		}
 
 		if persisted.State == IssueStateResolved {
-			resolvedAt, err := time.Parse(time.RFC3339, persisted.ResolvedAt)
-			if err != nil {
-				resolvedAt = time.Now()
-			}
-			resolvedIDs[issueID] = resolvedAt
+			resolvedIDs[issueID] = parseResolvedAt(persisted)
 			resolvedIssues = append(resolvedIssues, &healthplatform.Issue{
 				Id:             issueID,
 				IssueName:      persisted.IssueType,

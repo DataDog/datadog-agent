@@ -143,11 +143,12 @@ func (h *healthPlatformImpl) noteResolved(resolvedAt map[string]time.Time) {
 	}
 }
 
-// parseResolvedAt returns when a lifecycle state was resolved, or now when it doesn't say.
+// parseResolvedAt returns when a lifecycle state was resolved. When it doesn't say, it returns the zero time, which no
+// retry window covers: a stable fallback, as the current time would renew the window on every retry.
 func parseResolvedAt(persisted *PersistedIssue) time.Time {
 	at, err := time.Parse(time.RFC3339, persisted.ResolvedAt)
 	if err != nil {
-		return time.Now()
+		return time.Time{}
 	}
 	return at
 }
@@ -233,7 +234,9 @@ func (h *healthPlatformImpl) admitResolution(issueID string) bool {
 	last := s.last[issueID]
 	_, known := s.known[issueID]
 	now := time.Now()
-	retry := !known && last == nil && s.recentlyResolved(issueID, now)
+	// While a ResolveAllIssues is pending, it resolves the issue and notifies observers anyway, and it cleared last:
+	// a resolution then counts as usual, so alternating both can't grow the pending changes without bound.
+	retry := !known && last == nil && !s.resolveAllPending && s.recentlyResolved(issueID, now)
 	change := &pendingChange{kind: pendingResolve, issueID: issueID}
 	repeat := last != nil && last.kind == pendingResolve
 	if !s.started && repeat {
