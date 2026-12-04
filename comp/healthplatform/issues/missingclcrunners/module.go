@@ -4,20 +4,30 @@
 // Copyright 2016-present Datadog, Inc.
 
 // Package missingclcrunners provides an issue module reported when the Cluster
-// Agent is dispatching cluster checks but no Cluster Check Runners are
-// reporting. This module only provides remediation (no built-in check): the
-// condition is detected by the cluster-checks dispatcher, which reports and
-// resolves the issue directly.
+// Agent has cluster checks stranded with no eligible Cluster Check Runner to run
+// them. This module only provides remediation (no built-in check): the condition
+// is detected by the cluster-checks dispatcher, which reports and resolves the
+// issue directly.
 package missingclcrunners
 
 import (
 	"github.com/DataDog/agent-payload/v5/healthplatform"
+
+	compdef "github.com/DataDog/datadog-agent/comp/def"
 	"github.com/DataDog/datadog-agent/comp/healthplatform/issues"
 	runnerdef "github.com/DataDog/datadog-agent/comp/healthplatform/runner/def"
+	"github.com/DataDog/datadog-agent/pkg/util/fxutil"
 )
 
-func init() {
-	issues.RegisterModuleFactory(NewModule)
+// Provides defines the issue modules contributed to the registry.
+type Provides struct {
+	compdef.Out
+	Module issues.Module `group:"healthplatform_issue"`
+}
+
+// Module provides the issue modules to the health platform registry.
+func Module() fxutil.Module {
+	return fxutil.Component(fxutil.ProvideComponentConstructor(newModule))
 }
 
 const (
@@ -35,11 +45,8 @@ type missingCLCRunnersModule struct {
 	template *MissingCLCRunnersIssue
 }
 
-// NewModule creates a new missing cluster check runners issue module.
-func NewModule(issues.ModuleDeps) issues.Module {
-	return &missingCLCRunnersModule{
-		template: &MissingCLCRunnersIssue{},
-	}
+func newModule() Provides {
+	return Provides{Module: &missingCLCRunnersModule{template: &MissingCLCRunnersIssue{}}}
 }
 
 func (m *missingCLCRunnersModule) IssueName() string {

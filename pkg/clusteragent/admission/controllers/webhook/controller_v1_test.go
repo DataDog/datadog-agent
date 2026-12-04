@@ -394,6 +394,7 @@ func TestGenerateTemplatesV1(t *testing.T) {
 				mockConfig.SetInTest("admission_controller.mutate_unlabelled", false)
 				mockConfig.SetInTest("admission_controller.inject_tags.enabled", false)
 				mockConfig.SetInTest("admission_controller.auto_instrumentation.enabled", true)
+				mockConfig.SetInTest("apm_config.instrumentation.apm_basic.enabled", false)
 				mockConfig.SetInTest("admission_controller.cws_instrumentation.enabled", false)
 			},
 			configFunc: func(mockConfig model.Config) Config { return NewConfig(false, false, false, mockConfig) },
@@ -418,6 +419,7 @@ func TestGenerateTemplatesV1(t *testing.T) {
 				mockConfig.SetInTest("admission_controller.inject_tags.enabled", false)
 				mockConfig.SetInTest("admission_controller.auto_instrumentation.enabled", true)
 				mockConfig.SetInTest("apm_config.instrumentation.on_demand", false)
+				mockConfig.SetInTest("apm_config.instrumentation.apm_basic.enabled", false)
 				mockConfig.SetInTest("admission_controller.cws_instrumentation.enabled", false)
 			},
 			configFunc: func(mockConfig model.Config) Config { return NewConfig(false, false, false, mockConfig) },

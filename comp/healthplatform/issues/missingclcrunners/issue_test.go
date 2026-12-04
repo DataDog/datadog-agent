@@ -12,7 +12,6 @@ import (
 	"github.com/stretchr/testify/require"
 
 	healthplatform "github.com/DataDog/agent-payload/v5/healthplatform"
-	"github.com/DataDog/datadog-agent/comp/healthplatform/issues"
 )
 
 func TestBuildIssue_BasicFields(t *testing.T) {
@@ -69,7 +68,7 @@ func TestBuildIssue_Extra(t *testing.T) {
 }
 
 func TestNewModule(t *testing.T) {
-	m := NewModule(issues.ModuleDeps{})
+	m := newModule().Module
 	assert.Equal(t, IssueName, m.IssueName())
 	assert.Equal(t, IssueType, m.IssueType())
 	issue, err := m.BuildIssue(map[string]string{})

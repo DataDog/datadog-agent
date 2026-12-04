@@ -7,7 +7,11 @@
 // severityevents contract.
 package severityeventsimpl
 
-import severityeventsdef "github.com/DataDog/datadog-agent/comp/anomalydetection/severityevents/def"
+import (
+	"sync/atomic"
+
+	severityeventsdef "github.com/DataDog/datadog-agent/comp/anomalydetection/severityevents/def"
+)
 
 // Dispatcher owns one listener plus one fixed filter/cooldown state machine.
 type Dispatcher struct {
@@ -15,28 +19,34 @@ type Dispatcher struct {
 	filter       severityeventsdef.SeverityEventFilter
 	cooldownSecs int64
 
-	level   severityeventsdef.SeverityLevel
+	level   atomic.Int32
 	lastSec int64
 
-	lastStateEntryTs int64
+	cooldownStartedAt int64
 }
 
 // NewDispatcher creates a dispatcher delivering to listener, filtered/cooled
 // down per cfg.
 func NewDispatcher(cfg severityeventsdef.SeverityEventsConfiguration, listener severityeventsdef.SeverityEventListener) *Dispatcher {
-	return &Dispatcher{
+	d := &Dispatcher{
 		listener:     listener,
 		filter:       cfg.Filter,
 		cooldownSecs: cfg.CooldownSecs,
-		level:        severityeventsdef.SeverityLow,
 	}
+	d.level.Store(int32(severityeventsdef.SeverityLow))
+	return d
+}
+
+// Level returns the dispatcher's current internal severity level.
+func (d *Dispatcher) Level() severityeventsdef.SeverityLevel {
+	return severityeventsdef.SeverityLevel(d.level.Load())
 }
 
 // DeliverInitial seeds the dispatcher from the current level and may deliver a
 // synthetic snapshot event.
 func (d *Dispatcher) DeliverInitial(sec int64, level severityeventsdef.SeverityLevel) {
 	level = clampSeverityLevel(level)
-	d.level = level
+	d.level.Store(int32(level))
 	d.lastSec = sec
 	if level == severityeventsdef.SeverityLow {
 		return
@@ -48,45 +58,76 @@ func (d *Dispatcher) DeliverInitial(sec int64, level severityeventsdef.SeverityL
 		ToLevel:   level,
 		Direction: severityeventsdef.SeverityEventEscalation,
 	}
-	if eventFilterMatches(d.filter, evt) {
-		d.lastStateEntryTs = sec
+	if EventFilterMatches(d.filter, evt) {
+		d.cooldownStartedAt = sec
 		d.listener.OnSeverityTransition(evt)
 	}
 }
 
 // Advance feeds one raw severity level into the dispatcher state machine.
 func (d *Dispatcher) Advance(sec int64, level severityeventsdef.SeverityLevel) {
-	next := clampSeverityLevel(level)
-	if next == d.level {
+	d.AdvanceWithDiscovery(sec, level, severityeventsdef.SeverityLow, 0)
+}
+
+// AdvanceWithDiscovery combines raw severity with an optional discovered
+// period. The stronger level wins. A matching discovery renews the hold.
+// Medium cannot override High during its cooldown.
+func (d *Dispatcher) AdvanceWithDiscovery(
+	sec int64,
+	rawLevel severityeventsdef.SeverityLevel,
+	discoveryLevel severityeventsdef.SeverityLevel,
+	crossingSec int64,
+) {
+	raw := clampSeverityLevel(rawLevel)
+	discovery := clampSeverityLevel(discoveryLevel)
+	next := max(raw, discovery)
+	hasDiscovery := discovery != severityeventsdef.SeverityLow && next == discovery
+	historicalSec := int64(0)
+	if hasDiscovery {
+		historicalSec = crossingSec
+	}
+
+	current := d.Level()
+	if next == current {
+		if hasDiscovery && next > severityeventsdef.SeverityLow {
+			d.lastSec = sec
+			d.cooldownStartedAt = sec
+			return
+		}
 		d.lastSec = sec
 		return
 	}
 
-	if next < d.level && d.cooldownSecs > 0 && sec-d.lastStateEntryTs < d.cooldownSecs {
+	if next < current && d.cooldownSecs > 0 && sec-d.cooldownStartedAt < d.cooldownSecs {
 		d.lastSec = sec
 		return
 	}
+	d.transition(sec, next, historicalSec)
+}
 
+func (d *Dispatcher) transition(sec int64, next severityeventsdef.SeverityLevel, historicalSec int64) {
+	current := d.Level()
 	evt := severityeventsdef.SeverityEvent{
-		Timestamp: sec,
-		FromLevel: d.level,
-		ToLevel:   next,
-		Direction: eventDirection(d.level, next),
+		Timestamp:           sec,
+		HistoricalTimestamp: historicalSec,
+		FromLevel:           current,
+		ToLevel:             next,
+		Direction:           eventDirection(current, next),
 	}
-	d.level = next
+	d.level.Store(int32(next))
 	d.lastSec = sec
-	d.lastStateEntryTs = sec
+	d.cooldownStartedAt = sec
 
-	if eventFilterMatches(d.filter, evt) {
+	if EventFilterMatches(d.filter, evt) {
 		d.listener.OnSeverityTransition(evt)
 	}
 }
 
 // Reset clears delivery state and known level.
 func (d *Dispatcher) Reset() {
-	d.level = severityeventsdef.SeverityLow
+	d.level.Store(int32(severityeventsdef.SeverityLow))
 	d.lastSec = 0
-	d.lastStateEntryTs = 0
+	d.cooldownStartedAt = 0
 }
 
 func eventDirection(from, to severityeventsdef.SeverityLevel) severityeventsdef.SeverityEventDirection {
@@ -96,7 +137,8 @@ func eventDirection(from, to severityeventsdef.SeverityLevel) severityeventsdef.
 	return severityeventsdef.SeverityEventDeescalation
 }
 
-func eventFilterMatches(f severityeventsdef.SeverityEventFilter, evt severityeventsdef.SeverityEvent) bool {
+// EventFilterMatches reports whether evt matches filter.
+func EventFilterMatches(f severityeventsdef.SeverityEventFilter, evt severityeventsdef.SeverityEvent) bool {
 	if len(f.FromLevels) > 0 {
 		found := false
 		for _, l := range f.FromLevels {

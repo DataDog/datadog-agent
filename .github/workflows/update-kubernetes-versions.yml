@@ -11,7 +11,7 @@ permissions: {}
 
 jobs:
   update-k8s-versions:
-    timeout-minutes: 30
+    timeout-minutes: 5
     name: Check for new Kubernetes version
     runs-on: ubuntu-latest
     permissions:
@@ -65,7 +65,7 @@ jobs:
 
       - name: Configure AWS credentials
         if: steps.fetch-versions.outputs.has_new_versions == 'true' && steps.build-images.outputs.built_count > 0
-        uses: aws-actions/configure-aws-credentials@e1253824e5c10ff9df46874f81ed3ec929e19cfd # v6.3.0
+        uses: aws-actions/configure-aws-credentials@45666896f5d8e0f10ae255413f3a4cdd03bdc8f5 # v6.3.1
         with:
           role-to-assume: arn:aws:iam::${{ env.AWS_ACCOUNT_ID }}:role/datadog-agent-kind-image-publisher-oidc
           aws-region: us-east-1
