@@ -53,6 +53,19 @@ bazel:package:linux-amd64:
 bazel:package:linux-arm64:
   extends: [.bazel:runner:linux-arm64, .bazel:package:agent]
 
+.bazel:package:agent:suse:
+  extends: .bazel:package:agent
+  variables:
+    BAZEL_PACKAGE_DIR: bazel-packages/suse
+    BAZEL_PACKAGE_FLAGS: "--//packages/agent:host_distribution=suse"
+    BAZEL_PACKAGE_TARGETS: "//packages/agent/linux:rpm //packages/agent/linux:rpm_dbg"
+
+bazel:package:suse-amd64:
+  extends: [.bazel:runner:linux-amd64, .bazel:package:agent:suse]
+
+bazel:package:suse-arm64:
+  extends: [.bazel:runner:linux-arm64, .bazel:package:agent:suse]
+
 bazel:package:fips:linux-amd64:
   extends: [.bazel:runner:linux-amd64, .bazel:package:agent]
   variables:
