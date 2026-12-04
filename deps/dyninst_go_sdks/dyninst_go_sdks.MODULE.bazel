@@ -2,6 +2,14 @@
 
 http_archive = use_repo_rule("@bazel_tools//tools/build_defs/repo:http.bzl", "http_archive")
 
+dyninst_progs_gomodcache = use_repo_rule("//deps/dyninst_go_sdks:gomodcache.bzl", "dyninst_progs_gomodcache")
+
+dyninst_progs_gomodcache(
+    name = "dyninst_testprogs_gomodcache",
+    go_mod = "//pkg/dyninst/testprogs/progs:go.mod",
+    go_sum = "//pkg/dyninst/testprogs/progs:go.sum",
+)
+
 http_archive(
     name = "dyninst_go_sdk_go1_23_11_linux_amd64",
     build_file = "//deps/dyninst_go_sdks:overlay.BUILD.bazel",
