@@ -10,6 +10,8 @@ cc_binary(
         "common_functions.h",
         "cudasample.c",
     ],
+    # Disable optimization so stub CUDA calls in main are not inlined away from uprobes.
+    copts = ["-O0"],
     linkopts = ["-static"],
     target_compatible_with = ["@platforms//os:linux"],
     visibility = ["//visibility:public"],
