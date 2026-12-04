@@ -97,7 +97,7 @@ func TestFlowToConnStatWithIPv6TcpMonotonic(t *testing.T) {
 		ClassifyResponse:         21,
 		HttpUpgradeToH2Requested: 22,
 		HttpUpgradeToH2Accepted:  23,
-		Tls_versions_offered:     0x1 | 0x2,
+		Tls_versions_offered:     driver.TLSVersion12 | driver.TLSVersion13,
 		Tls_version_chosen:       0x0303,
 		Tls_alpn_requested:       26,
 		Tls_alpn_chosen:          27,
@@ -208,24 +208,24 @@ func TestFlowToConnStatTLSVersions(t *testing.T) {
 	}{
 		{
 			name:                "1.2 only",
-			offered:             0x01,
+			offered:             driver.TLSVersion12,
 			expectedOfferedBits: tls.OfferedTLSVersion12,
 		},
 		{
 			name:                "1.2 and 1.3",
-			offered:             0x01 | 0x02,
+			offered:             driver.TLSVersion12 | driver.TLSVersion13,
 			expectedOfferedBits: tls.OfferedTLSVersion12 | tls.OfferedTLSVersion13,
 		},
 		{
 			name:                "1.3 only",
-			offered:             0x02,
+			offered:             driver.TLSVersion13,
 			expectedOfferedBits: tls.OfferedTLSVersion13,
 		},
 		{
 			// Bits the driver ABI does not define must not leak into the
 			// agent bitmask, which would report TLS 1.0 and 1.1.
 			name:                "undefined bits dropped",
-			offered:             0x01 | 0x02 | 0x04 | 0x0100,
+			offered:             driver.TLSVersion12 | driver.TLSVersion13 | 0x04 | 0x0100,
 			expectedOfferedBits: tls.OfferedTLSVersion12 | tls.OfferedTLSVersion13,
 		},
 	}
@@ -293,7 +293,7 @@ func TestFlowToConnStatWithIPv4UdpNoMonotonicc(t *testing.T) {
 		ClassifyResponse:         21,
 		HttpUpgradeToH2Requested: 22,
 		HttpUpgradeToH2Accepted:  23,
-		Tls_versions_offered:     0x1 | 0x2,
+		Tls_versions_offered:     driver.TLSVersion12 | driver.TLSVersion13,
 		Tls_version_chosen:       0x0301,
 		Tls_alpn_requested:       26,
 		Tls_alpn_chosen:          27,
