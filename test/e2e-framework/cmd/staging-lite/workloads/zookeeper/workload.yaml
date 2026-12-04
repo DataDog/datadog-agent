@@ -1,0 +1,8 @@
+category: integrations
+summary: A ZooKeeper server with a client creating and reading znodes, monitored by the zk check through an Autodiscovery annotation.
+staging: zk runs on 8 of the 39 staging clusters.
+source: https://github.com/DataDog/integrations-core/tree/master/zk (check configuration)
+evidence:
+  metrics:
+  - zookeeper.connections
+  - zookeeper.latency.avg

@@ -1,0 +1,7 @@
+category: integrations
+summary: A single etcd member with a client putting and getting keys, monitored by the etcd check on its OpenMetrics endpoint through an Autodiscovery annotation.
+staging: etcd runs on 8 of the 39 staging clusters (outside the kind control plane's own etcd here).
+source: https://github.com/DataDog/integrations-core/tree/master/etcd (check configuration)
+evidence:
+  metrics:
+  - etcd.server.has_leader

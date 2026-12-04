@@ -1,0 +1,26 @@
+// Command traces sends a request span with a database child span every 200ms.
+package main
+
+import (
+	"math/rand"
+	"time"
+
+	"github.com/DataDog/dd-trace-go/v2/ddtrace/tracer"
+)
+
+func main() {
+	// DD_TRACE_AGENT_URL, DD_SERVICE and DD_ENV come from the manifest.
+	if err := tracer.Start(); err != nil {
+		panic(err)
+	}
+	defer tracer.Stop()
+	resources := []string{"GET /items", "GET /items/:id", "POST /items"}
+	for {
+		root := tracer.StartSpan("http.request", tracer.ResourceName(resources[rand.Intn(len(resources))]), tracer.SpanType("web"))
+		db := tracer.StartSpan("postgres.query", tracer.ChildOf(root.Context()), tracer.ResourceName("SELECT * FROM items"), tracer.SpanType("sql"))
+		time.Sleep(time.Duration(5+rand.Intn(20)) * time.Millisecond)
+		db.Finish()
+		root.Finish()
+		time.Sleep(200 * time.Millisecond)
+	}
+}
