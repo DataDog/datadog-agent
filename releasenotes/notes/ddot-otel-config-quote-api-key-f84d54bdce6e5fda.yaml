@@ -1,0 +1,8 @@
+---
+fixes:
+  - |
+    When installing the **DDOT** collector, the generated ``otel-config.yaml`` now writes the API key
+    and site as quoted YAML strings. Previously an API key made only of digits was written unquoted,
+    parsed as a number, and the OpenTelemetry Collector failed to start with
+    ``'api.key' expected type 'configopaque.String', got unconvertible type 'int'``. Existing
+    ``otel-config.yaml`` files are not rewritten; quote the ``key`` value manually if affected.
