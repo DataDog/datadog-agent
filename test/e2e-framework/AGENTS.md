@@ -96,7 +96,8 @@ Descriptors resolve through `resources/aws/platforms.json` via `aws.GetAMI`. See
 `scenarios/aws/ec2/host_selection.go`. It runs on every provisioning, so `UpdateEnv` keeps the
 choice. Resolution order, first match wins:
 
-1. macOS and Windows hosts are never changed.
+1. macOS and Windows hosts set by the suite are never changed. A suite that sets no OS can still get
+   one from `ddinfra:osDescriptor` (`dda inv aws.create-vm --os-family windows-server` relies on it).
 2. Suites that set their own AMI (`WithAMI`) are not changed.
 3. Suites that set their own OS or architecture (`WithOS`, `WithOSArch`) keep it, except that an
    explicit `ddinfra:osArch` still sets the architecture of their Linux host, so running a suite
@@ -108,7 +109,9 @@ choice. Resolution order, first match wins:
    architecture of that package (from its file name).
 
 When the architecture changes, an explicit instance type is mapped to the same size in it
-(`t3.xlarge` → `t4g.xlarge`), or the run fails if there is none.
+(`t3.xlarge` → `t4g.xlarge`), or the run fails if there is none. A selection that amounts to the
+default host (e.g. the amd64 packages of an x64 CI job) leaves the suite's options untouched, apart
+from an explicit instance type of the other architecture.
 
 A combination without an AMI in `platforms.json` fails before provisioning, and the error lists the
 available versions. `ubuntu:22-04` has no arm64 AMI, so add `-c ddinfra:osDescriptor=ubuntu:24-04`
