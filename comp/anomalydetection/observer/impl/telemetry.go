@@ -29,6 +29,7 @@ const (
 	telemetrySeriesFresh                     = "observer.series.fresh"                        // Number of non-telemetry observer series with a bucket newly visible since the previous sampled advance.
 	telemetryLogsInFlightCount               = "observer.logs.in_flight"                      // Number of logs currently queued/in flight.
 	telemetryStorageSeriesEvicted            = "observer.storage.series_evicted"              // Number of storage series evicted to enforce bounds.
+	telemetryErrorCountCapacityDropped       = "observer.log_error_count.capacity_dropped"    // Contributions dropped at the pending-state limit.
 	telemetryStorageCapacityHit              = "observer.storage.capacity_hit"                // Number of times storage capacity eviction was triggered.
 	telemetryAnomalyDedupEvicted             = "observer.anomaly_dedup.evicted"               // Number of anomaly dedup entries evicted to enforce bounds or remove stale refs.
 	telemetryAdvanceSkipped                  = "observer.scheduler.advance_skipped"           // Number of advance requests skipped as already analyzed.
@@ -122,24 +123,25 @@ type observerTelemetry struct {
 	logPatternCount        telemetry.Gauge
 	logMetricsPatternCount telemetry.Gauge
 
-	logsAcceptedBytes    telemetry.Counter
-	filteredLogs         telemetry.Counter
-	filteredMetrics      telemetry.Counter
-	seriesCount          telemetry.Gauge
-	seriesFresh          telemetry.Counter
-	logsInFlight         telemetry.Gauge
-	storageEvicted       telemetry.Counter
-	storageCapHit        telemetry.Counter
-	anomalyDedupEvicted  telemetry.Counter
-	advanceSkipped       telemetry.Counter
-	inputRateLimiterDrop telemetry.Counter
-	processingTime       telemetry.Gauge
-	detectorEmissions    telemetry.Counter
-	scorerGauges         scorerGauges
-	scopedActiveScopes   telemetry.Gauge
-	scopedEvictedScopes  telemetry.Counter
-	scopedAnomalies      telemetry.Counter
-	scopedScorerGauges   scorerGauges
+	logsAcceptedBytes         telemetry.Counter
+	filteredLogs              telemetry.Counter
+	filteredMetrics           telemetry.Counter
+	seriesCount               telemetry.Gauge
+	seriesFresh               telemetry.Counter
+	logsInFlight              telemetry.Gauge
+	storageEvicted            telemetry.Counter
+	storageCapHit             telemetry.Counter
+	errorCountCapacityDropped telemetry.Counter
+	anomalyDedupEvicted       telemetry.Counter
+	advanceSkipped            telemetry.Counter
+	inputRateLimiterDrop      telemetry.Counter
+	processingTime            telemetry.Gauge
+	detectorEmissions         telemetry.Counter
+	scorerGauges              scorerGauges
+	scopedActiveScopes        telemetry.Gauge
+	scopedEvictedScopes       telemetry.Counter
+	scopedAnomalies           telemetry.Counter
+	scopedScorerGauges        scorerGauges
 
 	inFlightInternal   atomic.Int64
 	inFlightKubelet    atomic.Int64
@@ -149,7 +151,7 @@ type observerTelemetry struct {
 func newObserverTelemetry(telemetryComp telemetry.Component) *observerTelemetry {
 	return &observerTelemetry{
 		metricKindTransitions: telemetryComp.NewCounter("observer", telemetryMetricKindTransitions, []string{"from", "to"}, "Confirmed metric kind transitions"),
-		metricKindSeriesCount: telemetryComp.NewGauge("observer", telemetryMetricKindSeriesCount, []string{"kind"}, "Non-telemetry gauge series by committed kind"),
+		metricKindSeriesCount: telemetryComp.NewGauge("observer", telemetryMetricKindSeriesCount, []string{"kind"}, "Non-telemetry routable series by committed kind"),
 		kindEmissions:         telemetryComp.NewCounter("observer", telemetryKindEmissions, []string{"detector", "kind", "severity"}, "Accepted detector emissions by registration kind and severity"),
 		gatedDetections:       telemetryComp.NewCounter("observer", telemetryGatedDetections, []string{"detector", "kind", "gate"}, "Detector candidates muted by output gates"),
 		kindProcessingTime:    telemetryComp.NewGauge("observer", telemetryKindProcessingTimeNs, []string{"detector", "kind"}, "Mean detector call duration in nanoseconds over the publication interval"),
@@ -219,6 +221,10 @@ func newObserverTelemetry(telemetryComp telemetry.Component) *observerTelemetry 
 			telemetryStorageSeriesEvicted,
 			[]string{"reason"},
 			"Number of storage series evicted by reason",
+		),
+		errorCountCapacityDropped: telemetryComp.NewCounter(
+			"observer", telemetryErrorCountCapacityDropped, nil,
+			"Error-count contributions dropped because pending series or buckets reached capacity",
 		),
 		storageCapHit: telemetryComp.NewCounter(
 			"observer",
@@ -461,4 +467,10 @@ func (t *observerTelemetry) recordScopedScorerAnomalies(status string, count uin
 		return
 	}
 	t.scopedAnomalies.Add(float64(count), status)
+}
+
+func (t *observerTelemetry) recordErrorCountCapacityHit() {
+	if t != nil {
+		t.errorCountCapacityDropped.Add(1)
+	}
 }

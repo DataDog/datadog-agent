@@ -81,6 +81,9 @@ func makeServiceLogAnomaly(seriesName string, ts int64, ctxService string, tags 
 
 func TestScopedAnomalyScorerServiceIsolation(t *testing.T) {
 	router := newScopedAnomalyScorer(fastScopedScorerConfig())
+	assert.Equal(t, defaultScopedScorerMaxScopes, router.cfg.MaxScopes)
+	assert.Equal(t, int64(defaultScopedScorerIdleEvictionSec), router.cfg.IdleEvictionSec)
+
 	listener := &collectingScopedListener{}
 	_, err := router.SubscribeScopedSeverityEvents(severityeventsdef.SeverityEventsConfiguration{}, listener)
 	require.NoError(t, err)
@@ -424,6 +427,16 @@ func TestScopedAnomalyScorerReentrantUnsubscribe(t *testing.T) {
 	assert.Equal(t, 1, calls)
 }
 
+func TestScopedAnomalyScorerInvalidConfigClampsToDefaults(t *testing.T) {
+	cfg := fastScopedScorerConfig()
+	cfg.MaxScopes = -5
+	cfg.IdleEvictionSec = -10
+	router := newScopedAnomalyScorer(cfg)
+
+	assert.Equal(t, defaultScopedScorerMaxScopes, router.cfg.MaxScopes)
+	assert.Equal(t, int64(defaultScopedScorerIdleEvictionSec), router.cfg.IdleEvictionSec)
+}
+
 func TestScopedAnomalyScorerConcurrentSubscribeRace(t *testing.T) {
 	cfg := fastScopedScorerConfig()
 	cfg.MaxScopes = 4
@@ -551,7 +564,7 @@ func TestObserverImplSubscribeScopedSeverityEventsThroughEngine(t *testing.T) {
 
 	require.Greater(t, lastScopedLevel(listener.eventsForService("checkout")), severityeventsdef.SeverityLow)
 	require.Empty(t, listener.eventsForService("billing"))
-	require.NotNil(t, svcBilling)
+	require.NotEqual(t, svcCheckout.Ref, svcBilling.Ref)
 
 	require.NoError(t, eng.ResetForReplay(nil, nil, nil, nil, StorageConfig{}, BaselineConfig{}))
 	_, err = obs.SubscribeScopedSeverityEvents(severityeventsdef.SeverityEventsConfiguration{}, listener)

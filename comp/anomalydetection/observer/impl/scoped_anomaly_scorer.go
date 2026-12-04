@@ -127,10 +127,16 @@ func newScopedAnomalyScorer(cfg ScopedAnomalyScorerConfig) *scopedAnomalyScorer 
 	cfg.Scorer.Logs = false
 	cfg.Scorer.MaxBuckets = -1
 	cfg.Scorer = newAnomalyScorerBase(cfg.Scorer).config
-	if cfg.MaxScopes <= 0 {
+	if cfg.MaxScopes < 0 {
+		logging.Warnf("scoped anomaly scorer: max_scopes must be > 0, got %d — using default %d", cfg.MaxScopes, defaultScopedScorerMaxScopes)
+		cfg.MaxScopes = defaultScopedScorerMaxScopes
+	} else if cfg.MaxScopes == 0 {
 		cfg.MaxScopes = defaultScopedScorerMaxScopes
 	}
-	if cfg.IdleEvictionSec <= 0 {
+	if cfg.IdleEvictionSec < 0 {
+		logging.Warnf("scoped anomaly scorer: idle_eviction_sec must be > 0, got %d — using default %d", cfg.IdleEvictionSec, defaultScopedScorerIdleEvictionSec)
+		cfg.IdleEvictionSec = defaultScopedScorerIdleEvictionSec
+	} else if cfg.IdleEvictionSec == 0 {
 		cfg.IdleEvictionSec = defaultScopedScorerIdleEvictionSec
 	}
 	return &scopedAnomalyScorer{
@@ -350,10 +356,10 @@ func (router *scopedAnomalyScorer) entryIsIdle(entry *scopedScorerEntry) bool {
 // Advance implements observerdef.Correlator.
 func (router *scopedAnomalyScorer) Advance(dataTime int64) {
 	type advanceEntry struct {
-		entry       *scopedScorerEntry
-		states      []secState
-		missedHigh  int64
-		dispatchers []*scopedChildDispatcher
+		entry           *scopedScorerEntry
+		states          []secState
+		missedDiscovery severityDiscovery
+		dispatchers     []*scopedChildDispatcher
 	}
 
 	router.mu.Lock()
@@ -371,7 +377,7 @@ func (router *scopedAnomalyScorer) Advance(dataTime int64) {
 	router.mu.Unlock()
 
 	for idx := range snapshot {
-		snapshot[idx].states, snapshot[idx].missedHigh = snapshot[idx].entry.scorer.advanceStates(dataTime)
+		snapshot[idx].states, snapshot[idx].missedDiscovery = snapshot[idx].entry.scorer.advanceStates(dataTime)
 	}
 
 	router.mu.Lock()
@@ -391,7 +397,7 @@ func (router *scopedAnomalyScorer) Advance(dataTime int64) {
 			child.sub.mu.Lock()
 			if !child.sub.unsubscribed.Load() {
 				for _, st := range item.states {
-					feedDispatcherState(child.dispatcher, dataTime, st, item.missedHigh)
+					feedDispatcherState(child.dispatcher, dataTime, st, item.missedDiscovery)
 				}
 			}
 			child.sub.mu.Unlock()

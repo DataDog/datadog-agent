@@ -37,9 +37,8 @@ const (
 )
 
 var (
-	defaultWorkspaceRootFolder = path.Join(os.TempDir(), "pulumi-workspace")
-	runProfile                 Profile
-	initProfile                sync.Once
+	runProfile  Profile
+	initProfile sync.Once
 )
 
 // Profile interface defines functions required by a profile
@@ -82,7 +81,7 @@ func newProfile(projectName string, environments []string, store parameters.Stor
 		projectName:             projectName,
 		environments:            environments,
 		store:                   store,
-		workspaceRootFolder:     defaultWorkspaceRootFolder,
+		workspaceRootFolder:     path.Join(os.TempDir(), "pulumi-workspace"),
 		defaultOutputRootFolder: defaultOutputRoot,
 	}
 

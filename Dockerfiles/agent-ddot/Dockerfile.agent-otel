@@ -104,8 +104,12 @@ RUN ARCH=$(dpkg --print-architecture) && \
     DDA_VERSION=${DDA_VERSION} && \
     if [ "$ARCH" = "amd64" ]; then DDA_ARCH="x86_64"; \
     elif [ "$ARCH" = "arm64" ]; then DDA_ARCH="aarch64"; fi && \
-    curl -fsSL --retry 4 "https://github.com/DataDog/datadog-agent-dev/releases/download/${DDA_VERSION}/dda-${DDA_ARCH}-unknown-linux-gnu.tar.gz" \
-    | tar -xzf - -C /usr/local/bin && \
+    for attempt in 1 2 3 4 5; do \
+      curl -fsSL -o /tmp/dda.tgz "https://github.com/DataDog/datadog-agent-dev/releases/download/${DDA_VERSION}/dda-${DDA_ARCH}-unknown-linux-gnu.tar.gz" && break; \
+      [ "$attempt" -lt 5 ]; \
+    done && \
+    tar -xzf /tmp/dda.tgz -C /usr/local/bin && \
+    rm /tmp/dda.tgz && \
     chmod +x /usr/local/bin/dda && \
     dda self dep sync -f legacy-tasks
 
