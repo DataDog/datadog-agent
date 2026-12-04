@@ -202,11 +202,10 @@ func (c *controller) update(updates map[string]state.RawConfig, applyStateCallba
 // rather than aborting the build; it errors only if no sub task can run.
 func (c *controller) buildCheckInstance(payload scanTaskPayload) (instance []byte, failed failedSubTasks, err error) {
 	inst := checkInstance{
-		// min_collection_interval: 0 runs the check once.
-		MinCollectionInterval: 0,
-		TaskID:                payload.TaskID,
-		ScanningRules:         payload.ScanningRules,
-		ScanData:              make([]checkSubTask, 0, len(payload.ScanData)),
+		RunOnce:       true,
+		TaskID:        payload.TaskID,
+		ScanningRules: payload.ScanningRules,
+		ScanData:      make([]checkSubTask, 0, len(payload.ScanData)),
 	}
 
 	for i := range payload.ScanData {
