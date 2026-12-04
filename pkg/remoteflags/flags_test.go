@@ -188,23 +188,26 @@ func TestOnUpdate_NotifiesSubscriber(t *testing.T) {
 }
 
 func TestOnUpdate_DeduplicatesSameValue(t *testing.T) {
-	client := NewClient()
-	h := newStubHandler(testFlag1)
-	require.NoError(t, client.SubscribeWithHandler(h))
+	synctest.Test(t, func(t *testing.T) {
+		client := NewClient()
+		defer client.Stop()
+		h := newStubHandler(testFlag1)
+		require.NoError(t, client.SubscribeWithHandler(h))
 
-	// First update
-	sendUpdate(client, Flag{Name: string(testFlag1), Enabled: true})
-	waitChan(t, h.onChangeCh)
+		// First update
+		sendUpdate(client, Flag{Name: string(testFlag1), Enabled: true})
+		waitChan(t, h.onChangeCh)
 
-	// Same value again: should not trigger
-	sendUpdate(client, Flag{Name: string(testFlag1), Enabled: true})
-	time.Sleep(50 * time.Millisecond)
-	assert.Empty(t, h.onChangeCh)
+		// Same value again: should not trigger
+		sendUpdate(client, Flag{Name: string(testFlag1), Enabled: true})
+		time.Sleep(50 * time.Millisecond)
+		assert.Empty(t, h.onChangeCh)
 
-	// Different value: should trigger
-	sendUpdate(client, Flag{Name: string(testFlag1), Enabled: false})
-	v := waitChan(t, h.onChangeCh)
-	assert.False(t, bool(v))
+		// Different value: should trigger
+		sendUpdate(client, Flag{Name: string(testFlag1), Enabled: false})
+		v := waitChan(t, h.onChangeCh)
+		assert.False(t, bool(v))
+	})
 }
 
 // the RF client must return an error on an invalid json received by RC
@@ -298,66 +301,71 @@ func TestGetCurrentValue_Unknown(t *testing.T) {
 
 // After SafeRecover triggers, a recovery monitor probes IsHealthy to validate recovery.
 func TestHealthMonitor_RecoveryProbeConfirmsHealthy(t *testing.T) {
-	client := NewClient().WithHealthCheckInterval(100 * time.Millisecond)
-	defer client.Stop()
+	synctest.Test(t, func(t *testing.T) {
+		client := NewClient().WithHealthCheckInterval(100 * time.Millisecond)
+		defer client.Stop()
 
-	h := newStubHandler(testFlag1)
-	h.healthy.Store(false) // Start unhealthy to trigger SafeRecover
-	require.NoError(t, client.SubscribeWithHandler(h))
+		h := newStubHandler(testFlag1)
+		h.healthy.Store(false) // Start unhealthy to trigger SafeRecover
+		require.NoError(t, client.SubscribeWithHandler(h))
 
-	sendUpdate(client, Flag{
-		Name:                             string(testFlag1),
-		Enabled:                          true,
-		HealthCheckDurationSeconds:       5,
-		HealthCheckFailuresBeforeRecover: 1,
+		sendUpdate(client, Flag{
+			Name:                             string(testFlag1),
+			Enabled:                          true,
+			HealthCheckDurationSeconds:       5,
+			HealthCheckFailuresBeforeRecover: 1,
+		})
+
+		// Wait for SafeRecover to be called
+		waitChan(t, h.recoverCh, 3*time.Second)
+
+		// Simulate recovery: component becomes healthy
+		h.healthy.Store(true)
+
+		// The recovery monitor should detect the healthy state.
+		time.Sleep(300 * time.Millisecond)
+
+		// Verify no second SafeRecover call was made.
+		select {
+		case <-h.recoverCh:
+			t.Fatal("SafeRecover should not be called again during recovery probing")
+		default:
+			// expected
+		}
 	})
-
-	// Wait for SafeRecover to be called
-	waitChan(t, h.recoverCh, 3*time.Second)
-
-	// Simulate recovery: component becomes healthy
-	h.healthy.Store(true)
-
-	// The recovery monitor should detect the healthy state.
-	time.Sleep(300 * time.Millisecond)
-
-	// Verify no second SafeRecover call was made.
-	select {
-	case <-h.recoverCh:
-		t.Fatal("SafeRecover should not be called again during recovery probing")
-	default:
-		// expected
-	}
 }
 
 // Versioned flags: a flag with a version less than or equal to the last applied
 // version must be ignored.
 func TestOnUpdate_VersionDropsOlderOrEqual(t *testing.T) {
-	client := NewClient()
-	h := newStubHandler(testFlag1)
-	require.NoError(t, client.SubscribeWithHandler(h))
+	synctest.Test(t, func(t *testing.T) {
+		client := NewClient()
+		defer client.Stop()
+		h := newStubHandler(testFlag1)
+		require.NoError(t, client.SubscribeWithHandler(h))
 
-	// Apply version 5 with value=true
-	sendUpdate(client, Flag{Name: string(testFlag1), Enabled: true, Version: 5})
-	assert.True(t, bool(waitChan(t, h.onChangeCh)))
+		// Apply version 5 with value=true
+		sendUpdate(client, Flag{Name: string(testFlag1), Enabled: true, Version: 5})
+		assert.True(t, bool(waitChan(t, h.onChangeCh)))
 
-	// Older version with a different value: must be dropped
-	sendUpdate(client, Flag{Name: string(testFlag1), Enabled: false, Version: 3})
-	time.Sleep(50 * time.Millisecond)
-	assert.Empty(t, h.onChangeCh)
-	v, _ := client.GetCurrentValue(testFlag1)
-	assert.True(t, bool(v), "current value must remain the one from the latest applied version")
+		// Older version with a different value: must be dropped
+		sendUpdate(client, Flag{Name: string(testFlag1), Enabled: false, Version: 3})
+		time.Sleep(50 * time.Millisecond)
+		assert.Empty(t, h.onChangeCh)
+		v, _ := client.GetCurrentValue(testFlag1)
+		assert.True(t, bool(v), "current value must remain the one from the latest applied version")
 
-	// Same version: also dropped
-	sendUpdate(client, Flag{Name: string(testFlag1), Enabled: false, Version: 5})
-	time.Sleep(50 * time.Millisecond)
-	assert.Empty(t, h.onChangeCh)
-	v, _ = client.GetCurrentValue(testFlag1)
-	assert.True(t, bool(v))
+		// Same version: also dropped
+		sendUpdate(client, Flag{Name: string(testFlag1), Enabled: false, Version: 5})
+		time.Sleep(50 * time.Millisecond)
+		assert.Empty(t, h.onChangeCh)
+		v, _ = client.GetCurrentValue(testFlag1)
+		assert.True(t, bool(v))
 
-	// Strictly newer version: applied
-	sendUpdate(client, Flag{Name: string(testFlag1), Enabled: false, Version: 6})
-	assert.False(t, bool(waitChan(t, h.onChangeCh)))
+		// Strictly newer version: applied
+		sendUpdate(client, Flag{Name: string(testFlag1), Enabled: false, Version: 6})
+		assert.False(t, bool(waitChan(t, h.onChangeCh)))
+	})
 }
 
 // Versioned flags: version 0 (omitted) bypasses the sequence check.
@@ -402,27 +410,30 @@ func TestOnUpdate_ConfigurationFieldMirrorsValue(t *testing.T) {
 // override_local: with the default (false), the client must not clobber a value already
 // set by a user-facing source like SourceFile, and must skip the OnChange notification.
 func TestOnUpdate_OverrideLocalFalse_RespectsLocal(t *testing.T) {
-	client := NewClient()
-	setter := newFakeConfigSetter()
-	setter.seedSource("feature.x.enabled", model.SourceFile)
-	client.WithConfigSetter(setter)
+	synctest.Test(t, func(t *testing.T) {
+		client := NewClient()
+		defer client.Stop()
+		setter := newFakeConfigSetter()
+		setter.seedSource("feature.x.enabled", model.SourceFile)
+		client.WithConfigSetter(setter)
 
-	h := newStubHandler(testFlag1)
-	require.NoError(t, client.SubscribeWithHandler(h))
+		h := newStubHandler(testFlag1)
+		require.NoError(t, client.SubscribeWithHandler(h))
 
-	sendUpdate(client, Flag{
-		Name:               string(testFlag1),
-		Enabled:            true,
-		ConfigurationField: "feature.x.enabled",
-		// OverrideLocal default false
+		sendUpdate(client, Flag{
+			Name:               string(testFlag1),
+			Enabled:            true,
+			ConfigurationField: "feature.x.enabled",
+			// OverrideLocal default false
+		})
+
+		time.Sleep(50 * time.Millisecond)
+
+		setter.mu.Lock()
+		defer setter.mu.Unlock()
+		assert.Empty(t, setter.sets, "Set must not be called when local source has precedence")
+		assert.Empty(t, h.onChangeCh, "OnChange must not fire when the flag is rejected")
 	})
-
-	time.Sleep(50 * time.Millisecond)
-
-	setter.mu.Lock()
-	defer setter.mu.Unlock()
-	assert.Empty(t, setter.sets, "Set must not be called when local source has precedence")
-	assert.Empty(t, h.onChangeCh, "OnChange must not fire when the flag is rejected")
 }
 
 // override_local: with override_local=true, even a user-facing source is overridden.
@@ -451,25 +462,28 @@ func TestOnUpdate_OverrideLocalTrue_Overrides(t *testing.T) {
 
 // override_local: SourceAgentRuntime is treated as protected (deliberate agent decision).
 func TestOnUpdate_OverrideLocalFalse_ProtectsAgentRuntime(t *testing.T) {
-	client := NewClient()
-	setter := newFakeConfigSetter()
-	setter.seedSource("feature.x.enabled", model.SourceAgentRuntime)
-	client.WithConfigSetter(setter)
+	synctest.Test(t, func(t *testing.T) {
+		client := NewClient()
+		defer client.Stop()
+		setter := newFakeConfigSetter()
+		setter.seedSource("feature.x.enabled", model.SourceAgentRuntime)
+		client.WithConfigSetter(setter)
 
-	h := newStubHandler(testFlag1)
-	require.NoError(t, client.SubscribeWithHandler(h))
+		h := newStubHandler(testFlag1)
+		require.NoError(t, client.SubscribeWithHandler(h))
 
-	sendUpdate(client, Flag{
-		Name:               string(testFlag1),
-		Enabled:            true,
-		ConfigurationField: "feature.x.enabled",
+		sendUpdate(client, Flag{
+			Name:               string(testFlag1),
+			Enabled:            true,
+			ConfigurationField: "feature.x.enabled",
+		})
+
+		time.Sleep(50 * time.Millisecond)
+
+		setter.mu.Lock()
+		defer setter.mu.Unlock()
+		assert.Empty(t, setter.sets)
 	})
-
-	time.Sleep(50 * time.Millisecond)
-
-	setter.mu.Lock()
-	defer setter.mu.Unlock()
-	assert.Empty(t, setter.sets)
 }
 
 // recover: on OnChange error, the configuration field must be unset before SafeRecover.
