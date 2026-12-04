@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/DataDog/datadog-agent/comp/anomalydetection/internal/servicefilter"
 	observerdef "github.com/DataDog/datadog-agent/comp/anomalydetection/observer/def"
 	telemetry "github.com/DataDog/datadog-agent/comp/core/telemetry/def"
 	telemetryimpl "github.com/DataDog/datadog-agent/comp/core/telemetry/impl"
@@ -1485,4 +1486,93 @@ func TestHandleFilteredMetricConcurrentMixedSourcesLosesNoIncrements(t *testing.
 
 	requireCounterMetricValueBySource(t, "check", goroutines*perGoroutine, telComp)
 	requireCounterMetricValueBySource(t, observerdef.AgentNamespace, goroutines*perGoroutine, telComp)
+}
+
+func TestServiceAllowlistRunsBeforeRulesAndChannel(t *testing.T) {
+	filter, err := newMetricsFilterRules([]metricsProcessingRule{
+		{Type: includeAtMatch, Name: "include_cpu", NamePattern: "system.cpu.*", Tags: []string{"service:other"}},
+	})
+	require.NoError(t, err)
+	filter.setServiceAllowlist(servicefilter.NewAllowlist([]string{"api"}))
+
+	telComp := telemetryimpl.NewMock(t)
+	obsTel := newObserverTelemetry(telComp)
+	metricsCh := make(chan observation, 1)
+	h := &handle{
+		metricsCh: metricsCh,
+		source:    "dogstatsd",
+		telemetry: obsTel,
+		filter:    filter,
+	}
+
+	// Non-allowed service is rejected before rules, metricsCh, and filteredMetrics telemetry.
+	for idx := uint64(1); idx <= 10; idx++ {
+		dropped := h.ObserveMetricAndReportDrop(&metricObs{
+			name:       "system.cpu.user",
+			metricType: metrics.GaugeType,
+			tags:       tagset.CompositeTagsFromSlice([]string{"service:other"}),
+		}, idx)
+		assert.False(t, dropped)
+	}
+	assert.Empty(t, metricsCh)
+	h.forcePublishFilteredMetrics()
+	assert.Zero(t, h.dropCount.Load())
+
+	// Allowed service metric is admitted into metricsCh without backpressure drop.
+	dropped := h.ObserveMetricAndReportDrop(&metricObs{
+		name:       "system.cpu.user",
+		metricType: metrics.GaugeType,
+		tags:       tagset.CompositeTagsFromSlice([]string{"service:api"}),
+	}, 100)
+	assert.False(t, dropped)
+	assert.Len(t, metricsCh, 1)
+
+	// Allowed service is still subject to allowed_types filtering.
+	filter.typeFilter = metricTypeFilter(1 << uint(metrics.CountType+1))
+	h.ObserveMetric(&metricObs{
+		name:       "system.cpu.user",
+		metricType: metrics.GaugeType,
+		tags:       tagset.CompositeTagsFromSlice([]string{"service:api"}),
+	}, 101)
+	assert.Len(t, metricsCh, 1)
+}
+
+func TestServiceAllowlistBypassForLogMetricsAndSyncReplay(t *testing.T) {
+	filter, err := newDefaultMetricsFilterRules()
+	require.NoError(t, err)
+	filter.setServiceAllowlist(servicefilter.NewAllowlist([]string{"api"}))
+
+	// Log-derived virtual metrics bypass the service allowlist.
+	logMetric := &metricObs{
+		name: "log.pattern.count",
+		tags: tagset.CompositeTagsFromSlice([]string{"service:other"}),
+	}
+	decision := prepareMetricIngest(LogMetricsExtractorName, 55, logMetric, filter)
+	assert.NotNil(t, decision.metric)
+
+	// External metrics in synchronous replay respect the service allowlist.
+	rejected := prepareMetricIngest("check", 56, logMetric, filter)
+	assert.Nil(t, rejected.metric)
+
+	allowedMetric := &metricObs{
+		name: "http.requests",
+		tags: tagset.CompositeTagsFromSlice([]string{"service:api"}),
+	}
+	accepted := prepareMetricIngest("check", 57, allowedMetric, filter)
+	assert.NotNil(t, accepted.metric)
+
+	// Live allowlist swap invalidates cached decisions.
+	filter.setServiceAllowlist(servicefilter.NewAllowlist([]string{"other"}))
+	assert.NotNil(t, prepareMetricIngest("check", 56, logMetric, filter).metric)
+	assert.Nil(t, prepareMetricIngest("check", 57, allowedMetric, filter).metric)
+}
+
+func TestObserverImplSetServiceAllowlist(t *testing.T) {
+	obs := &observerImpl{
+		metricFilter: &metricsFilterRules{},
+	}
+	obs.setServiceAllowlist(servicefilter.NewAllowlist([]string{"api"}))
+
+	assert.True(t, obs.metricFilter.isServiceAllowed("dogstatsd", &metricObs{tags: tagset.CompositeTagsFromSlice([]string{"service:api"})}, 1))
+	assert.False(t, obs.metricFilter.isServiceAllowed("dogstatsd", &metricObs{tags: tagset.CompositeTagsFromSlice([]string{"service:other"})}, 2))
 }

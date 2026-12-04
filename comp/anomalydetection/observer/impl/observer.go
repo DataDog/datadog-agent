@@ -23,6 +23,7 @@ import (
 	anomalydetectionconfig "github.com/DataDog/datadog-agent/comp/anomalydetection/config"
 	"github.com/DataDog/datadog-agent/comp/anomalydetection/internal/logging"
 	"github.com/DataDog/datadog-agent/comp/anomalydetection/internal/logsfilter"
+	"github.com/DataDog/datadog-agent/comp/anomalydetection/internal/servicefilter"
 	observerdef "github.com/DataDog/datadog-agent/comp/anomalydetection/observer/def"
 	recorderdef "github.com/DataDog/datadog-agent/comp/anomalydetection/recorder/def"
 	reporterdef "github.com/DataDog/datadog-agent/comp/anomalydetection/reporter/def"
@@ -1126,6 +1127,11 @@ func (o *observerImpl) GetHandle(name string) observerdef.Handle {
 	return o.handleFunc(name)
 }
 
+// setServiceAllowlist updates the metric service allowlist on the observer filter.
+func (o *observerImpl) setServiceAllowlist(allowlist *servicefilter.Allowlist) {
+	o.metricFilter.setServiceAllowlist(allowlist)
+}
+
 // innerHandle creates the base handle for a named source. When
 // anomaly_detection.metrics.enabled=false, the handle is wrapped with
 // metricDropHandle so external metrics are dropped at the edge, while
@@ -1506,6 +1512,9 @@ type metricIngestDecision struct {
 }
 
 func prepareMetricIngest(source string, contextKey uint64, sample observerdef.MetricView, filter *metricsFilterRules) metricIngestDecision {
+	if !filter.isServiceAllowed(source, sample, contextKey) {
+		return metricIngestDecision{source: normalizeMetricSource(sample.GetName(), source)}
+	}
 	name := sample.GetName()
 	host := sample.GetHost()
 	normalizedSource := normalizeMetricSource(name, source)
@@ -1659,6 +1668,9 @@ func (h *handle) ObserveMetricAndReportDrop(sample observerdef.MetricView, conte
 // observeMetricAndReportDrop reports whether this call was dropped by observer
 // backpressure. Tag-dependent filtering happens after enqueueing.
 func (h *handle) observeMetricAndReportDrop(sample observerdef.MetricView, contextKey uint64) bool {
+	if !h.filter.isServiceAllowed(h.source, sample, contextKey) {
+		return false
+	}
 	name := sample.GetName()
 	host := sample.GetHost()
 	source := normalizeMetricSource(name, h.source)

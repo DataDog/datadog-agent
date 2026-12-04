@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/DataDog/datadog-agent/comp/anomalydetection/internal/servicefilter"
+	observerdef "github.com/DataDog/datadog-agent/comp/anomalydetection/observer/def"
 	"github.com/DataDog/datadog-agent/pkg/tagset"
 )
 
@@ -100,18 +101,47 @@ func (cache *serviceDecisionCache) isAllowed(tags tagset.CompositeTags, contextK
 	if contextKey == 0 {
 		return table.allowlist.AllowsCompositeTags(tags)
 	}
+	if allowed, hit := lookupServiceDecision(table, contextKey); hit {
+		return allowed
+	}
+	allowed := table.allowlist.AllowsCompositeTags(tags)
+	cache.storeDecision(table, contextKey, allowed)
+	return allowed
+}
 
+// isAllowedView checks whether sample's tags match the active allowlist without calling GetTags on hits or when disabled.
+func (cache *serviceDecisionCache) isAllowedView(sample observerdef.MetricView, contextKey uint64) bool {
+	table := cache.table.Load()
+	if table == nil {
+		return true
+	}
+	if contextKey == 0 {
+		return table.allowlist.AllowsCompositeTags(sample.GetTags())
+	}
+	if allowed, hit := lookupServiceDecision(table, contextKey); hit {
+		return allowed
+	}
+	allowed := table.allowlist.AllowsCompositeTags(sample.GetTags())
+	cache.storeDecision(table, contextKey, allowed)
+	return allowed
+}
+
+func lookupServiceDecision(table *serviceDecisionTable, contextKey uint64) (bool, bool) {
 	slotIndex := contextKey & table.mask
 	keyTag := contextKey &^ table.mask
 	entry := table.slots[slotIndex].Load()
 	if entry == keyTag|serviceCacheRejected {
-		return false
+		return false, true
 	}
 	if entry == keyTag|serviceCacheAllowed {
-		return true
+		return true, true
 	}
+	return false, false
+}
 
-	allowed := table.allowlist.AllowsCompositeTags(tags)
+func (cache *serviceDecisionCache) storeDecision(table *serviceDecisionTable, contextKey uint64, allowed bool) {
+	slotIndex := contextKey & table.mask
+	keyTag := contextKey &^ table.mask
 	state := serviceCacheRejected
 	if allowed {
 		state = serviceCacheAllowed
@@ -120,7 +150,7 @@ func (cache *serviceDecisionCache) isAllowed(tags tagset.CompositeTags, contextK
 
 	if len(table.slots) >= serviceCacheMaxSize {
 		table.slots[slotIndex].Store(newEntry)
-		return allowed
+		return
 	}
 
 	prev := table.slots[slotIndex].Swap(newEntry)
@@ -130,7 +160,6 @@ func (cache *serviceDecisionCache) isAllowed(tags tagset.CompositeTags, contextK
 			cache.maybeResize(table, threshold)
 		}
 	}
-	return allowed
 }
 
 func (cache *serviceDecisionCache) maybeResize(table *serviceDecisionTable, threshold uint64) {
