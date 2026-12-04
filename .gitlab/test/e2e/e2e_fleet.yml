@@ -78,6 +78,7 @@ new-e2e-fleet-config-macos:
     TARGETS: ./tests/fleet
     EXTRA_PARAMS: --run "TestFleetConfigMacOS$"
     SHOULD_RUN_IN_FLAKES_FINDER: "false"
+    RUNNER_AFTER_SCRIPT_TIMEOUT: "15m"
 
 new-e2e-fleet-upgrade:
   extends: .new_e2e_fleet_template

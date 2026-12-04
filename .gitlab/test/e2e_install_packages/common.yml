@@ -135,3 +135,4 @@ new-e2e-agent-platform-install-script-macos-x64:
     TARGETS: ./tests/agent-platform/tests
     EXTRA_PARAMS: --run TestMacosInstallScript
     SHOULD_RUN_IN_FLAKES_FINDER: "false"
+    RUNNER_AFTER_SCRIPT_TIMEOUT: "15m"

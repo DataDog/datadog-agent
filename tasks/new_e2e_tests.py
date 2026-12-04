@@ -887,7 +887,7 @@ def cleanup_job_stacks(ctx):
         "profile": "AWS profile (defaults to agent-qa-ci in CI, or default credential chain locally)",
         "bucket": "S3 bucket holding macOS pool leases",
         "dev_mode": "Skip root volume revert when releasing",
-        "timeout": "Overall Go duration timeout for revert and release (e.g. 15m)",
+        "timeout": "Overall Go duration timeout for revert and release (e.g. 12m)",
     }
 )
 def release_macos_pool_leases(
@@ -899,7 +899,7 @@ def release_macos_pool_leases(
     profile: str = "",
     bucket: str = "datadog-agent-qa-e2e-pools",
     dev_mode: bool = False,
-    timeout: str = "15m",
+    timeout: str = "12m",
 ):
     """
     Revert and release macOS EC2 pool leases using the shared Go pool implementation.
@@ -937,7 +937,7 @@ def release_macos_pool_leases(
     if dev_mode:
         args.append("--dev-mode")
 
-    ctx.run(" ".join(args))
+    ctx.run(shlex.join(args))
 
 
 @task(
