@@ -283,6 +283,9 @@ func (c *collector) Start(ctx context.Context, wlmetaStore workloadmeta.Componen
 		c.gpuTopologyGate.AddStores(nodeStore)
 	}
 
+	// gpuTopologyPodStore is set on the GPU topology gate once every other
+	// store it waits for is registered (see gputopologygate.Gate.SetPodStore).
+	var gpuTopologyPodStore *reflectorStore
 	if shouldHavePodStore(c.config) {
 		autoscalingEnabled := c.config.GetBool("autoscaling.workload.enabled")
 		lazyStart := !podsRequiredAtStartup(c.config) && autoscalingEnabled
@@ -295,7 +298,7 @@ func (c *collector) Start(ctx context.Context, wlmetaStore workloadmeta.Componen
 			reflector, store := newPodStore(wlmetaStore, c.config, client)
 			if gpuTopologyEnabled {
 				// Kueue and KAI already need pods at startup, on every replica
-				c.gpuTopologyGate.SetPodStore(store)
+				gpuTopologyPodStore = store
 			}
 			objectStores = append(objectStores, store)
 			go reflector.Run(ctx.Done())
@@ -407,6 +410,13 @@ func (c *collector) Start(ctx context.Context, wlmetaStore workloadmeta.Componen
 		}
 	}
 	go collectKubeCapabilities(ctx, apiserverClient.Cl.Discovery(), wlmetaStore)
+
+	if gpuTopologyPodStore != nil {
+		// Last, once the scheduler stores, started after the RBAC probes, are
+		// registered: the gate isn't synced without a pod store, so it can't
+		// open while a store it must wait for is still missing.
+		c.gpuTopologyGate.SetPodStore(gpuTopologyPodStore)
+	}
 
 	go runStartupCheck(ctx, objectStores)
 

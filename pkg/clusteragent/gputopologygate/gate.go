@@ -46,7 +46,9 @@ func (g *Gate) AddStores(stores ...Store) {
 	g.stores = append(g.stores, stores...)
 }
 
-// SetPodStore sets the pod store.
+// SetPodStore sets the pod store. It must be called after every other store is
+// registered with AddStores: until then, Synced is false, so the gate can't
+// open while a store is still missing (e.g. while the scheduler RBAC is probed).
 func (g *Gate) SetPodStore(store Store) {
 	if g == nil {
 		return
