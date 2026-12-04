@@ -10,7 +10,9 @@
 //! see [`crate::config_gate`]), and mean what they mean for the Agent:
 //!
 //! * `log_level`: `trace`, `debug`, `info`, `warn` (or `warning`), `error`, `critical`
-//!   (procmgr has no level above `error`, so it reads as `error`) and `off`.
+//!   (procmgr has no level above `error`, so it reads as `error`) and `off`. The Agent's
+//!   per-package form (`warn,./pkg/foo/...=debug`) is accepted, and only its bare level
+//!   applies, since procmgr has no packages to select.
 //! * `log_file_max_size`: `10Mb`, `10MB`, `1 GB`, or a byte count. Default `10Mb`.
 //! * `log_file_max_rolls`: rolled files to keep, `0` for no limit. Default `1`.
 //!
@@ -89,38 +91,51 @@ fn init_from(config_path: &Path, log_file: Option<PathBuf>) -> Result<(), log::S
     dd_agent_log::init(dd_agent_log::LogConfig {
         logger_name: "PROCMGR",
         // `log::Level` has no `Off`, so the logger passes everything it is given and the
-        // global filter below decides what is logged. That also lets the level move at
-        // runtime without rebuilding the logger.
+        // global filter below decides what is logged.
         level: log::Level::Trace,
         log_file,
         rotation: Some(settings.rotation),
     })?;
 
     // Before the filter is lowered, so `log_level: error` does not hide that another
-    // setting was ignored. `off` asked for silence.
-    if settings.level != LevelFilter::Off {
-        for problem in problems {
-            log::warn!("{problem}");
-        }
+    // setting was ignored.
+    for problem in deferred_warnings(settings.level, problems) {
+        log::warn!("{problem}");
     }
     log::set_max_level(settings.level);
 
+    // The values may come from fleet policy, the environment or the file, so this does not
+    // name a source.
     if rotates {
+        let rotation = if settings.rotation.max_size == 0 {
+            "disabled".to_owned()
+        } else {
+            let keep = match settings.rotation.max_rolls {
+                0 => "all".to_owned(),
+                n => n.to_string(),
+            };
+            format!(
+                "at {} bytes, keeping {keep} rolled files",
+                settings.rotation.max_size
+            )
+        };
         log::debug!(
-            "logging configured from {}: level {}, rotate at {} bytes keeping {} rolled files",
-            config_path.display(),
-            settings.level,
-            settings.rotation.max_size,
-            settings.rotation.max_rolls,
-        );
-    } else {
-        log::debug!(
-            "logging configured from {}: level {}",
-            config_path.display(),
+            "logging configured: level {}, rotation {rotation}",
             settings.level
         );
+    } else {
+        log::debug!("logging configured: level {}", settings.level);
     }
     Ok(())
+}
+
+/// The messages to report once the logger is up. `off` asked for silence, so it gets none.
+fn deferred_warnings(level: LevelFilter, problems: Vec<String>) -> Vec<String> {
+    if level == LevelFilter::Off {
+        Vec::new()
+    } else {
+        problems
+    }
 }
 
 /// Reads the settings, with a message for each value that had to fall back to a default
@@ -184,8 +199,38 @@ fn settings_from(
     (settings, problems)
 }
 
-/// `ValidateLogLevel` in `pkg/util/log/types`, onto the levels the `log` crate has.
+/// `ParseLevelRules` in `pkg/util/log/types`: a comma-separated list of at most one bare
+/// level and any number of `<package pattern>=<level>` overrides, with empty entries
+/// ignored. procmgr has no packages to select, so the overrides are checked and then
+/// ignored: the bare level applies, `info` when there is none, as in the Agent.
+///
+/// `None` for anything the Agent would reject: nothing but empty entries, a second bare
+/// level, an empty pattern, or a level that is not one of the Agent's.
 fn parse_level(text: &str) -> Option<LevelFilter> {
+    let mut default = None;
+    let mut instructions = 0;
+    for instruction in text.split(',').map(str::trim).filter(|i| !i.is_empty()) {
+        instructions += 1;
+        match instruction.split_once('=') {
+            None => {
+                if default.is_some() {
+                    return None;
+                }
+                default = Some(parse_single_level(instruction)?);
+            }
+            Some((pattern, level)) => {
+                if pattern.trim().is_empty() {
+                    return None;
+                }
+                parse_single_level(level)?;
+            }
+        }
+    }
+    (instructions > 0).then_some(default.unwrap_or(LevelFilter::Info))
+}
+
+/// `ValidateLogLevel` in `pkg/util/log/types`, onto the levels the `log` crate has.
+fn parse_single_level(text: &str) -> Option<LevelFilter> {
     Some(match text.trim().to_ascii_lowercase().as_str() {
         "trace" => LevelFilter::Trace,
         "debug" => LevelFilter::Debug,
@@ -426,5 +471,95 @@ mod tests {
 
         assert_eq!(settings.level, LevelFilter::Trace);
         assert_eq!(settings.rotation.max_rolls, 7);
+    }
+
+    #[test]
+    fn the_process_environment_overrides_the_file() {
+        let _env = config_gate::test_env_guard();
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("datadog.yaml");
+        std::fs::write(&path, "log_level: info\n").unwrap();
+        // SAFETY: the env guard is held, and it clears the name again on drop.
+        unsafe { std::env::set_var("DD_LOG_LEVEL", "warn") };
+
+        assert_eq!(resolve(&path).0.level, LevelFilter::Warn);
+    }
+
+    #[test]
+    fn fleet_policy_outranks_the_environment_and_the_file() {
+        let _env = config_gate::test_env_guard();
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("datadog.yaml");
+        std::fs::write(&path, "log_level: info\nlog_file_max_rolls: 2\n").unwrap();
+        let fleet = dir.path().join("fleet");
+        std::fs::create_dir(&fleet).unwrap();
+        std::fs::write(
+            fleet.join("datadog.yaml"),
+            "log_level: error\nlog_file_max_rolls: 9\n",
+        )
+        .unwrap();
+        // SAFETY: the env guard is held, and it clears the name again on drop.
+        unsafe { std::env::set_var("DD_FLEET_POLICIES_DIR", &fleet) };
+        config_gate::set_test_agent_service_env(Some(
+            [
+                ("DD_LOG_LEVEL".to_owned(), "trace".to_owned()),
+                ("DD_LOG_FILE_MAX_ROLLS".to_owned(), "7".to_owned()),
+            ]
+            .into(),
+        ));
+
+        let (settings, _) = resolve(&path);
+        config_gate::set_test_agent_service_env(None);
+
+        assert_eq!(settings.level, LevelFilter::Error);
+        assert_eq!(settings.rotation.max_rolls, 9);
+    }
+
+    #[test]
+    fn per_package_rules_keep_the_bare_level() {
+        for (text, expected) in [
+            ("warn,./pkg/foo/...=debug", LevelFilter::Warn),
+            ("info,pkg/a=trace,pkg/b/...=error", LevelFilter::Info),
+            ("off,./x=debug", LevelFilter::Off),
+            (" debug , ,", LevelFilter::Debug),
+            // No bare level: the Agent's default.
+            ("./pkg/foo=debug", LevelFilter::Info),
+            (".=error", LevelFilter::Info),
+        ] {
+            assert_eq!(parse_level(text), Some(expected), "{text:?}");
+        }
+    }
+
+    #[test]
+    fn what_the_agent_rejects_is_rejected() {
+        for text in [
+            "",
+            " , ",
+            // Two bare levels.
+            "debug,warn",
+            // An empty pattern, or an empty or unknown level.
+            "=debug",
+            "./pkg=loud",
+            "warn,./pkg=",
+            "loud,./pkg=debug",
+        ] {
+            assert_eq!(parse_level(text), None, "{text:?}");
+        }
+    }
+
+    #[test]
+    fn off_gets_no_deferred_warnings_and_every_other_level_gets_them_all() {
+        let problems = vec!["first".to_owned(), "second".to_owned()];
+
+        assert!(deferred_warnings(LevelFilter::Off, problems.clone()).is_empty());
+        for level in [
+            LevelFilter::Error,
+            LevelFilter::Warn,
+            LevelFilter::Info,
+            LevelFilter::Debug,
+            LevelFilter::Trace,
+        ] {
+            assert_eq!(deferred_warnings(level, problems.clone()), problems);
+        }
     }
 }

@@ -19,6 +19,14 @@ use time::OffsetDateTime;
 /// rotation (the Go writer rolls on every write), and a non-empty file rolls before the write
 /// that would push it past `max_size` (the Go writer rolls after it has gone over). An empty
 /// file never rolls, so a single record larger than `max_size` is still written whole.
+///
+/// Rolls numbered above `max_rolls` (left by a run with a higher setting) are deleted when the
+/// file is opened and after every roll. A `max_size` of `0` never deletes a roll by itself:
+/// an interrupted roll left by an earlier run is still finished, under `max_rolls`.
+///
+/// A roll renames every existing roll while the logger's lock is held, so a large `max_rolls`
+/// (or `0`, which keeps them all) makes each roll slower, and logging from every thread waits
+/// until it is done.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Rotation {
     /// Size in bytes above which the file is rolled. `0` disables rotation.
@@ -70,13 +78,22 @@ impl LogFile {
     fn open(path: PathBuf, rotation: Option<Rotation>) -> std::io::Result<Self> {
         // A roll interrupted after the live file was staged leaves it as `<path>.rolling`.
         // Finish it before opening, or a fresh live file would hide it from the next roll.
-        // Best effort: when it cannot be finished the roll-time check retries it.
-        if let Some(r) = rotation
-            && r.max_size > 0
-        {
+        // Best effort: when it cannot be finished, the next roll retries it, or the next
+        // start does when rotation is off (`max_size` 0, so no roll ever runs). Finished
+        // even then: the staged file is a log that would otherwise stay there for good.
+        if let Some(r) = rotation {
             let staged = numbered_name(&path, "rolling");
             if staged.exists() {
                 finish_staged(&path, &staged, r.max_rolls);
+            } else {
+                remove_stale_parked(&path);
+            }
+            // Rolls a run with a higher `max_rolls` left behind go now, not at the next roll,
+            // which a small live file may be far from. Not while a staged file is still
+            // waiting, and not with rotation off: that never deletes a roll by itself (it
+            // does finish an interrupted one, above).
+            if r.max_size > 0 && !staged.exists() {
+                prune_rolls_above(&path, r.max_rolls);
             }
         }
         let file = open_append(&path)?;
@@ -119,12 +136,16 @@ impl LogFile {
         // Close first: Windows refuses to rename a file another handle holds open
         // without delete sharing, and the handle is replaced either way.
         self.file = None;
-        roll_files(&self.path, rotation.max_rolls);
+        let rolled = roll_files(&self.path, rotation.max_rolls);
         self.file = open_append(&self.path).ok();
-        // Also when the rename failed and the old content is still there: counting it as
-        // empty makes the next attempt come after another `max_size` bytes, not on every
-        // write.
-        self.size = 0;
+        self.size = match rolled {
+            // A new, empty live file in both cases.
+            Roll::Rolled | Roll::Fresh => 0,
+            // The old content is still there. A failure may be brief (a reader that is about
+            // to let go), so the next attempt comes after `max_size / 8` more bytes: soon
+            // enough to catch a brief one, and not on every write when it lasts.
+            Roll::Kept => rotation.max_size - rotation.max_size / 8,
+        };
     }
 }
 
@@ -136,60 +157,223 @@ impl LogFile {
 /// the file without delete sharing) leaves every roll in place. A later failure moves it
 /// back. A staging file left by an interrupted roll is finished first, and the live file
 /// is not touched when that fails.
-fn roll_files(path: &Path, max_rolls: u32) {
+///
+/// When a roll cannot be undone completely, the live file stays staged as `<path>.rolling`
+/// with the parked roll beside it, which is the state an interrupted roll leaves, and the next
+/// roll or start finishes it. Moving the live file back then would hide that state, and the
+/// next start would delete the parked roll.
+fn roll_files(path: &Path, max_rolls: u32) -> Roll {
+    roll_files_with(path, max_rolls, &|from, to| std::fs::rename(from, to))
+}
+
+/// What [`roll_files`] did to the live file.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Roll {
+    /// Rolled: the live path is free for a new, empty file.
+    Rolled,
+    /// Not rolled, and the live file is where it was.
+    Kept,
+    /// Not rolled, and the live file is staged as `<path>.rolling` (or lost with it): the live
+    /// path is free for a new, empty file.
+    Fresh,
+}
+
+fn roll_files_with(path: &Path, max_rolls: u32, rename: Rename) -> Roll {
     let staged = numbered_name(path, "rolling");
-    if staged.exists() && !finish_staged(path, &staged, max_rolls) {
-        return;
+    if staged.exists() {
+        // The live file is not touched whatever comes of it.
+        if finish_staged_with(path, &staged, max_rolls, rename) != Finish::Done {
+            return Roll::Kept;
+        }
+    } else {
+        remove_stale_parked(path);
     }
-    if std::fs::rename(path, &staged).is_err() {
-        return;
+    if rename(path, &staged).is_err() {
+        return Roll::Kept;
     }
-    if !finish_staged(path, &staged, max_rolls) {
-        // The staging file is still there if it never reached `.1`, and this puts the
-        // live file back.
-        let _ = std::fs::rename(&staged, path);
+    match finish_staged_with(path, &staged, max_rolls, rename) {
+        Finish::Done => Roll::Rolled,
+        // The staging file is still there, and this puts the live file back.
+        Finish::Undone => match rename(&staged, path) {
+            Ok(()) => Roll::Kept,
+            Err(_) => Roll::Fresh,
+        },
+        Finish::Stuck => Roll::Fresh,
     }
 }
 
+/// Removes a `<path>.parked` left by a roll that was cut short. With no `.rolling` next to it
+/// no roll is in flight, and the parked file is only ever a roll that was being dropped, so
+/// it is not put back. Best effort.
+fn remove_stale_parked(path: &Path) {
+    let _ = std::fs::remove_file(numbered_name(path, "parked"));
+}
+
+/// Indices of the rolls `<path>.N` that exist, ascending. The directory is listed rather than
+/// probed one index at a time, so a gap left by an earlier failed deletion cannot hide the
+/// rolls beyond it.
+///
+/// `None` when the directory cannot be listed completely (or the file name is not UTF-8):
+/// an empty answer would read as "no rolls exist", which is not the same thing.
+fn roll_indices(path: &Path) -> Option<Vec<u32>> {
+    let base = path.file_name().and_then(|b| b.to_str())?;
+    let dir = match path.parent() {
+        Some(p) if !p.as_os_str().is_empty() => p,
+        _ => Path::new("."),
+    };
+    let mut indices = Vec::new();
+    for entry in std::fs::read_dir(dir).ok()? {
+        let name = entry.ok()?.file_name();
+        let Some(suffix) = name
+            .to_str()
+            .and_then(|n| n.strip_prefix(base))
+            .and_then(|n| n.strip_prefix('.'))
+        else {
+            continue;
+        };
+        // Only the canonical spelling counts: `agent.log.01` is not roll 1.
+        if let Ok(n) = suffix.parse::<u32>()
+            && n >= 1
+            && n.to_string() == suffix
+        {
+            indices.push(n);
+        }
+    }
+    indices.sort_unstable();
+    Some(indices)
+}
+
+/// Deletes the rolls numbered above `max_rolls`, which a run with a higher setting left
+/// behind. `0` keeps every roll. Best effort: a directory that cannot be listed is pruned
+/// by the next roll.
+fn prune_rolls_above(path: &Path, max_rolls: u32) {
+    if max_rolls == 0 {
+        return;
+    }
+    let Some(indices) = roll_indices(path) else {
+        return;
+    };
+    for n in indices.into_iter().filter(|n| *n > max_rolls) {
+        let _ = std::fs::remove_file(numbered(path, n));
+    }
+}
+
+/// Moves the staged file onto `<path>.1`, refusing when `.1` is still there. Nothing is
+/// replaced by this step: the shift has vacated `.1`, or the roll that was there is parked.
+/// The refusal is a backstop, so a roll that is still in the way fails the roll instead of
+/// being overwritten, whatever led to it.
+fn place_staged(staged: &Path, path: &Path, rename: Rename) -> bool {
+    let first = numbered(path, 1);
+    !first.exists() && rename(staged, &first).is_ok()
+}
+
+/// How a roll renames a file. Always `std::fs::rename` outside the tests, which fail chosen
+/// calls to check what a roll that breaks halfway leaves behind.
+type Rename<'a> = &'a dyn Fn(&Path, &Path) -> std::io::Result<()>;
+
+/// How [`finish_staged_with`] ended.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Finish {
+    /// The staged file is `.1`, and the rolls beyond `max_rolls` are gone.
+    Done,
+    /// A step failed and everything was put back: the staged file and every roll, as before.
+    Undone,
+    /// A step failed and putting everything back failed too. The staged file is still staged
+    /// and the dropped roll is still parked, which the next call finishes.
+    Stuck,
+}
+
+fn finish_staged(path: &Path, staged: &Path, max_rolls: u32) -> Finish {
+    finish_staged_with(path, staged, max_rolls, &|from, to| {
+        std::fs::rename(from, to)
+    })
+}
+
 /// Moves the staged file to `<path>.1` after shifting the existing rolls up, then drops
-/// the rolls beyond `max_rolls`. Returns `false`, with the staged file in place, when a
-/// rename failed. Only the contiguous run of rolls is shifted, which keeps the work
-/// proportional to the rolls that exist rather than to `max_rolls`.
-fn finish_staged(path: &Path, staged: &Path, max_rolls: u32) -> bool {
+/// the rolls beyond `max_rolls`. When a step fails it puts the staged file and every
+/// existing roll back where they were (`Undone`), or leaves them for the next call to finish
+/// when that fails too (`Stuck`).
+///
+/// Only the unbroken run of rolls from `.1` is shifted, so a gap (or a roll that was
+/// cut short in the middle of the shift) never has a roll moved onto one that is still there:
+/// the shift is the same whether this is a roll or the recovery of one. The roll that is
+/// dropped, `<path>.<max_rolls>`, is parked first, and only when the shift really reaches
+/// it, and deleted once the staged file has reached `.1`, so a failure cannot cost it.
+///
+/// The undo stops at its first failed rename, and the parked roll is put back only when the
+/// whole undo worked: a later step would rename onto a name that was never vacated.
+fn finish_staged_with(path: &Path, staged: &Path, max_rolls: u32, rename: Rename) -> Finish {
     // `n + 1` must not overflow, so an unlimited setting stops one short of `u32::MAX`.
     let room = if max_rolls == 0 {
         u32::MAX - 1
     } else {
         max_rolls - 1
     };
-    let top = (1..=room)
-        .take_while(|n| numbered(path, *n).exists())
-        .last()
-        .unwrap_or(0);
-    for n in (1..=top).rev() {
-        if let Err(e) = std::fs::rename(numbered(path, n), numbered(path, n + 1))
-            && e.kind() != std::io::ErrorKind::NotFound
-        {
-            return false;
+    // A listing that fails says nothing about which rolls exist, and shifting on a guess
+    // could replace one. Leave everything as it is: the live file goes back.
+    let Some(existing) = roll_indices(path) else {
+        return Finish::Undone;
+    };
+    // The unbroken run from `.1`, up to `room`. Highest first when moved, so each move
+    // lands on an index that has already been vacated.
+    let mut shift: Vec<u32> = (1..=room)
+        .take_while(|n| existing.binary_search(n).is_ok())
+        .collect();
+    shift.reverse();
+
+    // The shift reaches `.max_rolls` only when every index below it is taken. (With a
+    // `max_rolls` of 1 that is the staged file itself landing on `.1`.)
+    let dropped =
+        (max_rolls > 0 && shift.len() as u32 == room && existing.binary_search(&max_rolls).is_ok())
+            .then(|| numbered(path, max_rolls));
+    let parked = numbered_name(path, "parked");
+    if let Some(old) = &dropped {
+        // What is parked is only ever a roll that was being dropped: one left by a cut-short
+        // roll goes first. When it cannot, the roll fails and everything stays as it was.
+        if parked.exists() && std::fs::remove_file(&parked).is_err() {
+            return Finish::Undone;
         }
-    }
-    // Replaces the previous `.1` on Unix and Windows alike. When `max_rolls` is 1 that is
-    // what drops the oldest roll, and only now that the staged file is safe to move.
-    if std::fs::rename(staged, numbered(path, 1)).is_err() {
-        return false;
+        if rename(old, &parked).is_err() {
+            return Finish::Undone;
+        }
     }
 
-    // Rolls beyond the limit are left by a run with a higher `max_rolls`: drop the
-    // contiguous run above it so lowering the setting frees the disk.
-    if max_rolls > 0 {
-        let excess = std::iter::successors(max_rolls.checked_add(1), |n| n.checked_add(1))
-            .map(|n| numbered(path, n))
-            .take_while(|p| p.exists());
-        for p in excess {
-            let _ = std::fs::remove_file(p);
+    let mut moved: Vec<(PathBuf, PathBuf)> = Vec::new();
+    let mut ok = true;
+    for n in shift {
+        let (from, to) = (numbered(path, n), numbered(path, n + 1));
+        match rename(&from, &to) {
+            Ok(()) => moved.push((from, to)),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(_) => {
+                ok = false;
+                break;
+            }
         }
     }
-    true
+    if ok {
+        ok = place_staged(staged, path, rename);
+    }
+    if !ok {
+        // Undo the shift newest move first, then put the parked roll back.
+        for (from, to) in moved.iter().rev() {
+            if rename(to, from).is_err() {
+                return Finish::Stuck;
+            }
+        }
+        if let Some(old) = &dropped
+            && rename(&parked, old).is_err()
+        {
+            return Finish::Stuck;
+        }
+        return Finish::Undone;
+    }
+
+    // Whether or not it was this call that parked it: what is left is a roll that was
+    // being dropped. Best effort, and the next roll or start removes it otherwise.
+    remove_stale_parked(path);
+    prune_rolls_above(path, max_rolls);
+    Finish::Done
 }
 
 /// Returns the last segment of a module path (e.g. `injector` from `dd_discovery::injector`).
@@ -527,8 +711,9 @@ mod tests {
     fn test_rotation_survives_a_failed_roll() {
         let dir = tempfile::tempdir().unwrap();
         let (logger, path) = rotated_logger(dir.path(), 1, 1);
-        // A directory in the way makes moving `agent.log` onto `agent.log.1` fail.
-        let blocker = numbered(&path, 1);
+        std::fs::write(numbered(&path, 1), b"old").unwrap();
+        // A directory in the parking spot cannot be cleared, so the roll that has to park `.1` fails.
+        let blocker = numbered_name(&path, "parked");
         std::fs::create_dir(&blocker).unwrap();
         std::fs::write(blocker.join("keep"), b"x").unwrap();
 
@@ -537,10 +722,12 @@ mod tests {
         }
 
         assert_eq!(lines(&path), 3, "no record is lost when the roll fails");
-        assert!(
-            blocker.join("keep").exists(),
+        assert_eq!(
+            std::fs::read(numbered(&path, 1)).unwrap(),
+            b"old",
             "the existing roll is untouched"
         );
+        assert!(blocker.join("keep").exists());
         assert!(
             !numbered_name(&path, "rolling").exists(),
             "the staged file went back"
@@ -623,8 +810,9 @@ mod tests {
         let path = dir.path().join("agent.log");
         std::fs::write(&path, b"live").unwrap();
         std::fs::write(numbered_name(&path, "rolling"), b"stranded").unwrap();
-        let blocker = numbered(&path, 1);
-        std::fs::create_dir(&blocker).unwrap();
+        std::fs::write(numbered(&path, 1), b"old").unwrap();
+        // A directory in the parking spot cannot be cleared, so finishing the stranded file fails.
+        std::fs::create_dir(numbered_name(&path, "parked")).unwrap();
 
         roll_files(&path, 1);
 
@@ -633,6 +821,467 @@ mod tests {
             std::fs::read(numbered_name(&path, "rolling")).unwrap(),
             b"stranded"
         );
+        assert_eq!(std::fs::read(numbered(&path, 1)).unwrap(), b"old");
+    }
+
+    #[test]
+    fn test_failed_roll_keeps_every_roll_with_max_rolls_three() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("agent.log");
+        std::fs::write(&path, b"live").unwrap();
+        for n in 1..=3 {
+            std::fs::write(numbered(&path, n), format!("roll {n}")).unwrap();
+        }
+        // A directory in the parking spot cannot be cleared, so the roll fails before anything moves.
+        std::fs::create_dir(numbered_name(&path, "parked")).unwrap();
+
+        roll_files(&path, 3);
+
+        assert_eq!(std::fs::read(&path).unwrap(), b"live");
+        for n in 1..=3 {
+            assert_eq!(
+                std::fs::read(numbered(&path, n)).unwrap(),
+                format!("roll {n}").as_bytes(),
+                "roll {n} was lost"
+            );
+        }
+    }
+
+    #[test]
+    fn test_prune_removes_rolls_past_a_gap() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("agent.log");
+        std::fs::write(&path, vec![b'a'; 4096]).unwrap();
+        std::fs::write(numbered(&path, 1), b"one").unwrap();
+        // `.2` is already gone, as after a deletion that failed partway: `.3` and `.4` must
+        // still be pruned.
+        std::fs::write(numbered(&path, 3), b"three").unwrap();
+        std::fs::write(numbered(&path, 4), b"four").unwrap();
+        let rotation = Rotation {
+            max_size: 1024,
+            max_rolls: 1,
+        };
+        let logger = make_logger(&path, log::Level::Info, Some(rotation));
+
+        logger.log(&log_record!(log::Level::Info, "fresh"));
+
+        assert_eq!(std::fs::metadata(numbered(&path, 1)).unwrap().len(), 4096);
+        for n in 2..=4 {
+            assert!(!numbered(&path, n).exists(), "roll {n} should be pruned");
+        }
+    }
+
+    /// Search and write permission without read: names still resolve and files still move,
+    /// but the directory cannot be listed, which is the failure `roll_indices` reports.
+    #[cfg(unix)]
+    #[test]
+    fn test_roll_leaves_every_roll_when_the_directory_cannot_be_listed() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("agent.log");
+        std::fs::write(&path, b"live").unwrap();
+        for n in 1..=3 {
+            std::fs::write(numbered(&path, n), format!("roll {n}")).unwrap();
+        }
+        std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(0o300)).unwrap();
+        // Permissions do not apply to root, and then there is no failure to test.
+        let listable = std::fs::read_dir(dir.path()).is_ok();
+        if !listable {
+            roll_files(&path, 3);
+        }
+        std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(0o700)).unwrap();
+        if listable {
+            eprintln!("skipped: the directory is still listable, so this runs as root");
+            return;
+        }
+
+        assert_eq!(std::fs::read(&path).unwrap(), b"live");
+        for n in 1..=3 {
+            assert_eq!(
+                std::fs::read(numbered(&path, n)).unwrap(),
+                format!("roll {n}").as_bytes(),
+                "roll {n} was lost"
+            );
+        }
+        assert!(!numbered_name(&path, "parked").exists());
+        assert!(!numbered_name(&path, "rolling").exists());
+    }
+
+    #[test]
+    fn test_open_finishes_a_staged_roll_even_when_rotation_is_now_disabled() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("agent.log");
+        let staged = numbered_name(&path, "rolling");
+        std::fs::write(&staged, b"stranded").unwrap();
+        let rotation = Rotation {
+            max_size: 0,
+            max_rolls: 1,
+        };
+
+        let _logger = make_logger(&path, log::Level::Info, Some(rotation));
+
+        assert!(!staged.exists());
+        assert_eq!(std::fs::read(numbered(&path, 1)).unwrap(), b"stranded");
+    }
+
+    #[test]
+    fn test_a_record_larger_than_max_size_is_written_whole_and_rolls_next() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("agent.log");
+        // Smaller than any one formatted record.
+        let rotation = Rotation {
+            max_size: 8,
+            max_rolls: 1,
+        };
+        let logger = make_logger(&path, log::Level::Info, Some(rotation));
+
+        logger.log(&log_record!(log::Level::Info, "first"));
+
+        assert_eq!(
+            lines(&path),
+            1,
+            "an oversized record is not split or dropped"
+        );
+        assert!(!numbered(&path, 1).exists(), "an empty file never rolls");
+
+        logger.log(&log_record!(log::Level::Info, "second"));
+
+        assert!(
+            std::fs::read_to_string(numbered(&path, 1))
+                .unwrap()
+                .contains("first")
+        );
+        assert!(std::fs::read_to_string(&path).unwrap().contains("second"));
+    }
+
+    /// Writes `agent.log` rolls and returns the contents of `agent.log.1..=n` in order, with
+    /// `None` for a roll that does not exist.
+    fn rolls(path: &Path, n: u32) -> Vec<Option<Vec<u8>>> {
+        (1..=n)
+            .map(|i| std::fs::read(numbered(path, i)).ok())
+            .collect()
+    }
+
+    fn some(text: &str) -> Option<Vec<u8>> {
+        Some(text.as_bytes().to_vec())
+    }
+
+    #[test]
+    fn test_a_gap_below_the_oldest_roll_does_not_drop_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("agent.log");
+        std::fs::write(&path, b"live").unwrap();
+        std::fs::write(numbered(&path, 1), b"A").unwrap();
+        std::fs::write(numbered(&path, 3), b"C").unwrap();
+
+        assert_eq!(roll_files(&path, 3), Roll::Rolled);
+
+        assert_eq!(
+            rolls(&path, 3),
+            vec![some("live"), some("A"), some("C")],
+            "`.3` had room and must stay"
+        );
+        assert!(!numbered_name(&path, "parked").exists());
+    }
+
+    #[test]
+    fn test_a_missing_first_roll_just_takes_the_staged_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("agent.log");
+        std::fs::write(&path, b"live").unwrap();
+        std::fs::write(numbered(&path, 2), b"B").unwrap();
+        std::fs::write(numbered(&path, 3), b"C").unwrap();
+
+        assert_eq!(roll_files(&path, 3), Roll::Rolled);
+
+        assert_eq!(rolls(&path, 3), vec![some("live"), some("B"), some("C")]);
+    }
+
+    /// A roll with `max_rolls` 3 over `.1=A .2=B .3=C` stages the live file `S`, parks `C`,
+    /// then moves `.2` and `.1` up. Cut short after each step, the next start has to
+    /// finish it to `.1=S .2=A .3=B` and not lose `B`.
+    #[test]
+    fn test_open_finishes_a_roll_cut_short_after_each_step() {
+        let after_park: [(u32, &str); 2] = [(1, "A"), (2, "B")];
+        let after_two_to_three: [(u32, &str); 2] = [(1, "A"), (3, "B")];
+        let after_one_to_two: [(u32, &str); 2] = [(2, "A"), (3, "B")];
+        for state in [after_park, after_two_to_three, after_one_to_two] {
+            let dir = tempfile::tempdir().unwrap();
+            let path = dir.path().join("agent.log");
+            std::fs::write(numbered_name(&path, "rolling"), b"S").unwrap();
+            std::fs::write(numbered_name(&path, "parked"), b"C").unwrap();
+            for (n, text) in state {
+                std::fs::write(numbered(&path, n), text).unwrap();
+            }
+            let rotation = Rotation {
+                max_size: 1024,
+                max_rolls: 3,
+            };
+
+            let _logger = make_logger(&path, log::Level::Info, Some(rotation));
+
+            assert_eq!(
+                rolls(&path, 3),
+                vec![some("S"), some("A"), some("B")],
+                "from {state:?}"
+            );
+            assert!(!numbered_name(&path, "rolling").exists(), "from {state:?}");
+            assert!(!numbered_name(&path, "parked").exists(), "from {state:?}");
+        }
+    }
+
+    #[test]
+    fn test_a_leftover_parked_file_is_removed_at_open_and_at_the_next_roll() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("agent.log");
+        let parked = numbered_name(&path, "parked");
+        let rotation = Rotation {
+            max_size: 1024,
+            max_rolls: 3,
+        };
+
+        std::fs::write(&parked, b"stale").unwrap();
+        let _logger = make_logger(&path, log::Level::Info, Some(rotation));
+        assert!(!parked.exists(), "left by a roll cut short, at open");
+
+        std::fs::write(&path, b"live").unwrap();
+        std::fs::write(&parked, b"stale").unwrap();
+        assert_eq!(roll_files(&path, 3), Roll::Rolled);
+        assert!(!parked.exists(), "left by a roll cut short, at the roll");
+        assert_eq!(rolls(&path, 1), vec![some("live")]);
+    }
+
+    #[test]
+    fn test_a_leftover_parked_file_does_not_stop_the_roll_that_has_to_park() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("agent.log");
+        std::fs::write(&path, b"live").unwrap();
+        for (n, text) in [(1, "A"), (2, "B"), (3, "C")] {
+            std::fs::write(numbered(&path, n), text).unwrap();
+        }
+        std::fs::write(numbered_name(&path, "parked"), b"stale").unwrap();
+
+        assert_eq!(roll_files(&path, 3), Roll::Rolled);
+
+        assert_eq!(rolls(&path, 3), vec![some("live"), some("A"), some("B")]);
+        assert!(!numbered_name(&path, "parked").exists());
+    }
+
+    #[test]
+    fn test_a_failed_roll_is_retried_after_a_slack_not_a_whole_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let (logger, path) = rotated_logger(dir.path(), 16, 1);
+        std::fs::write(numbered(&path, 1), b"old").unwrap();
+        // A directory in the parking spot cannot be cleared, so every roll fails.
+        let blocker = numbered_name(&path, "parked");
+        std::fs::create_dir(&blocker).unwrap();
+        std::fs::write(blocker.join("keep"), b"x").unwrap();
+
+        // The 17th record would pass `max_size`: the roll is tried, and fails.
+        for _ in 0..17 {
+            logger.log(&log_record!(log::Level::Info, "x"));
+        }
+        assert_eq!(lines(&path), 17);
+        assert_eq!(std::fs::read(numbered(&path, 1)).unwrap(), b"old");
+        std::fs::remove_dir_all(&blocker).unwrap();
+
+        // Still inside the slack of `max_size / 8` (two records): no new attempt yet.
+        logger.log(&log_record!(log::Level::Info, "x"));
+        assert_eq!(lines(&path), 18);
+        assert_eq!(std::fs::read(numbered(&path, 1)).unwrap(), b"old");
+
+        // Past it, the roll is tried again, and now works. Not 16 records later.
+        logger.log(&log_record!(log::Level::Info, "x"));
+        assert_eq!(lines(&numbered(&path, 1)), 18);
+        assert_eq!(lines(&path), 1);
+    }
+
+    /// A rename that fails on the calls numbered in `fail_at` (counting from 1) and is
+    /// `std::fs::rename` otherwise.
+    fn renaming_but_failing(
+        fail_at: &[usize],
+    ) -> impl Fn(&Path, &Path) -> std::io::Result<()> + use<'_> {
+        let calls = std::cell::Cell::new(0usize);
+        move |from: &Path, to: &Path| {
+            calls.set(calls.get() + 1);
+            if fail_at.contains(&calls.get()) {
+                Err(std::io::Error::other("injected"))
+            } else {
+                std::fs::rename(from, to)
+            }
+        }
+    }
+
+    #[test]
+    fn test_a_roll_that_fails_at_any_rename_puts_everything_back() {
+        // With rolls `A B C` and room for three, `C` is parked (rename 1), then `.2` and `.1`
+        // move up and the staged file is placed (renames 2 to 4). With `A B` there is room to
+        // spare, so nothing is parked and there are 3 renames.
+        for (rolls_before, renames) in [(vec!["A", "B", "C"], 4), (vec!["A", "B"], 3)] {
+            for fail_at in 1..=renames {
+                let dir = tempfile::tempdir().unwrap();
+                let path = dir.path().join("agent.log");
+                let staged = numbered_name(&path, "rolling");
+                std::fs::write(&staged, b"S").unwrap();
+                for (i, text) in rolls_before.iter().enumerate() {
+                    std::fs::write(numbered(&path, i as u32 + 1), text).unwrap();
+                }
+
+                assert_eq!(
+                    finish_staged_with(&path, &staged, 3, &renaming_but_failing(&[fail_at])),
+                    Finish::Undone,
+                    "{rolls_before:?}, rename {fail_at} fails"
+                );
+
+                let now = rolls(&path, 3);
+                let expected: Vec<Option<Vec<u8>>> = (0..3)
+                    .map(|i| rolls_before.get(i).map(|text| text.as_bytes().to_vec()))
+                    .collect();
+                assert_eq!(now, expected, "{rolls_before:?}, rename {fail_at} fails");
+                assert_eq!(
+                    std::fs::read(&staged).unwrap(),
+                    b"S",
+                    "{rolls_before:?}, rename {fail_at} fails"
+                );
+                assert!(
+                    !numbered_name(&path, "parked").exists(),
+                    "{rolls_before:?}, rename {fail_at} fails"
+                );
+            }
+        }
+    }
+
+    /// When the undo fails too, the roll is left as an interrupted one is: the staged file and
+    /// the parked roll stay, nothing is deleted, and finishing it afterwards loses nothing.
+    #[test]
+    fn test_a_roll_that_cannot_be_undone_is_left_for_the_next_one_to_finish() {
+        // Renames of a roll of `A B C` (max 3): 1 park `C`, 2 `.2` up, 3 `.1` up, 4 place `S`,
+        // then the undo: 5 `.2` back to `.1`, 6 `.3` back to `.2`, 7 `C` back from `.parked`.
+        // The place fails at 4 together with one undo step, or the first shift fails at 2
+        // and the restore of `C` (the next rename, 3) with it.
+        for fail_at in [vec![4, 5], vec![4, 6], vec![4, 7], vec![2, 3]] {
+            let dir = tempfile::tempdir().unwrap();
+            let path = dir.path().join("agent.log");
+            let staged = numbered_name(&path, "rolling");
+            std::fs::write(&staged, b"S").unwrap();
+            for (n, text) in [(1, "A"), (2, "B"), (3, "C")] {
+                std::fs::write(numbered(&path, n), text).unwrap();
+            }
+
+            assert_eq!(
+                finish_staged_with(&path, &staged, 3, &renaming_but_failing(&fail_at)),
+                Finish::Stuck,
+                "failing renames {fail_at:?}"
+            );
+            assert_eq!(std::fs::read(&staged).unwrap(), b"S", "{fail_at:?}");
+            assert_eq!(
+                std::fs::read(numbered_name(&path, "parked")).unwrap(),
+                b"C",
+                "{fail_at:?}"
+            );
+
+            assert_eq!(
+                finish_staged(&path, &staged, 3),
+                Finish::Done,
+                "{fail_at:?}"
+            );
+            assert_eq!(
+                rolls(&path, 3),
+                vec![some("S"), some("A"), some("B")],
+                "{fail_at:?}"
+            );
+            assert!(!staged.exists(), "{fail_at:?}");
+            assert!(!numbered_name(&path, "parked").exists(), "{fail_at:?}");
+        }
+    }
+
+    #[test]
+    fn test_a_roll_that_cannot_be_undone_does_not_move_the_live_file_back() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("agent.log");
+        std::fs::write(&path, b"live").unwrap();
+        for (n, text) in [(1, "A"), (2, "B"), (3, "C")] {
+            std::fs::write(numbered(&path, n), text).unwrap();
+        }
+        // 1 stage the live file, 2 park, 3 and 4 shift, 5 place fails, 6 the first undo fails.
+        let rename = renaming_but_failing(&[5, 6]);
+
+        assert_eq!(roll_files_with(&path, 3, &rename), Roll::Fresh);
+
+        assert!(!path.exists(), "the live path is free for a new file");
+        assert_eq!(
+            std::fs::read(numbered_name(&path, "rolling")).unwrap(),
+            b"live"
+        );
+        assert_eq!(std::fs::read(numbered_name(&path, "parked")).unwrap(), b"C");
+
+        // What the logger does next: a new live file, and the next roll finishes the old one.
+        std::fs::write(&path, b"new").unwrap();
+        assert_eq!(roll_files(&path, 3), Roll::Rolled);
+        assert_eq!(rolls(&path, 3), vec![some("new"), some("live"), some("A")]);
+    }
+
+    #[test]
+    fn test_a_small_live_file_still_prunes_the_rolls_above_a_lowered_max_rolls_at_open() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("agent.log");
+        std::fs::write(&path, b"small").unwrap();
+        for n in 1..=5 {
+            std::fs::write(numbered(&path, n), format!("roll {n}")).unwrap();
+        }
+        let rotation = Rotation {
+            max_size: 1024,
+            max_rolls: 2,
+        };
+
+        let _logger = make_logger(&path, log::Level::Info, Some(rotation));
+
+        assert_eq!(rolls(&path, 2), vec![some("roll 1"), some("roll 2")]);
+        for n in 3..=5 {
+            assert!(!numbered(&path, n).exists(), "roll {n} should be pruned");
+        }
+        assert_eq!(std::fs::read(&path).unwrap(), b"small");
+    }
+
+    #[test]
+    fn test_rotation_off_never_deletes_a_roll_at_open() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("agent.log");
+        for n in 1..=5 {
+            std::fs::write(numbered(&path, n), format!("roll {n}")).unwrap();
+        }
+        let rotation = Rotation {
+            max_size: 0,
+            max_rolls: 2,
+        };
+
+        let _logger = make_logger(&path, log::Level::Info, Some(rotation));
+
+        assert!(numbered(&path, 5).exists());
+    }
+
+    #[test]
+    fn test_place_staged_refuses_while_the_first_roll_is_there() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("agent.log");
+        let staged = numbered_name(&path, "rolling");
+        std::fs::write(&staged, b"S").unwrap();
+        std::fs::write(numbered(&path, 1), b"A").unwrap();
+
+        assert!(!place_staged(&staged, &path, &|from, to| std::fs::rename(
+            from, to
+        )));
+        assert_eq!(std::fs::read(&staged).unwrap(), b"S");
+        assert_eq!(std::fs::read(numbered(&path, 1)).unwrap(), b"A");
+
+        std::fs::remove_file(numbered(&path, 1)).unwrap();
+
+        assert!(place_staged(&staged, &path, &|from, to| std::fs::rename(
+            from, to
+        )));
+        assert!(!staged.exists());
+        assert_eq!(std::fs::read(numbered(&path, 1)).unwrap(), b"S");
     }
 
     #[test]
