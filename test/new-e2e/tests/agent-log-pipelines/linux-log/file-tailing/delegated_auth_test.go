@@ -94,8 +94,10 @@ func (s *delegatedAuthDualShippingSuite) TearDownSuite() {
 		s.Env().RemoteHost.Execute("sudo sed -i '/# dela-dual-shipping-e2e$/d' /etc/hosts")
 	}
 	if s.provider == "oidc" {
-		s.Env().RemoteHost.Execute("sudo rm -f " + delegatedTokenFile)
-		s.Env().RemoteHost.Execute(trustStoreCommand("sudo rm -f %s"))
+		_, err := s.Env().RemoteHost.Execute("sudo rm -f " + delegatedTokenFile)
+		assert.NoError(s.T(), err, "remove the OIDC token file")
+		_, err = s.Env().RemoteHost.Execute(trustStoreCommand("sudo rm -f %s"))
+		assert.NoError(s.T(), err, "remove the test CA and refresh the trust store")
 	}
 }
 
