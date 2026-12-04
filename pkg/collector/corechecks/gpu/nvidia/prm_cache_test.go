@@ -96,3 +96,38 @@ func startPRMTestServer(t *testing.T, handler http.Handler) (string, *httptest.S
 	t.Cleanup(server.Close)
 	return socketPath, server
 }
+
+func TestPRMCacheTypedAndRawRequestsShareAPort(t *testing.T) {
+	socketPath, _ := startPRMTestServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/debug/stats":
+			_, _ = w.Write([]byte(`{}`))
+		case "/gpu/prm-metrics":
+			_, _ = w.Write([]byte(`[
+				{"request":{"device_uuid":"GPU-1","port":1,"group":34},"counters":{"nvlink.plr.rx.codes":123}},
+				{"request":{"device_uuid":"GPU-1","port":1,"group":0,"counter_ids":[102,103]},"counters":{"102":42}}
+			]`))
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+
+	cache := NewPRMCache(sysprobeclient.GetCheckClient(sysprobeclient.WithSocketPath(socketPath)))
+	cache.RegisterRequest(model.PRMRequest{DeviceUUID: "GPU-1", Port: 1, Group: 34})
+	cache.RegisterRequest(model.PRMRequest{DeviceUUID: "GPU-1", Port: 1, CounterIDs: []int{102, 103}})
+	cache.RegisterRequest(model.PRMRequest{DeviceUUID: "GPU-1", Port: 1, CounterIDs: []int{102, 103}}) // deduplicated
+	require.Len(t, cache.requests, 2)
+
+	require.NoError(t, cache.Refresh())
+
+	raw, err := cache.GetCounters("GPU-1", 1)
+	require.NoError(t, err)
+	require.Equal(t, uint64(123), raw["nvlink.plr.rx.codes"])
+
+	typed, err := cache.GetTypedCounters("GPU-1", 1, []int{102, 103})
+	require.NoError(t, err)
+	require.Equal(t, map[string]uint64{"102": 42}, typed)
+
+	_, err = cache.GetTypedCounters("GPU-1", 2, []int{102, 103})
+	require.Error(t, err)
+}

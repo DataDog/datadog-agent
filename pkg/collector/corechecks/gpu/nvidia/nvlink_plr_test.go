@@ -42,6 +42,10 @@ func (f *fakePRMCache) GetCounters(_ string, port int) (map[string]uint64, error
 	return counters, nil
 }
 
+func (f *fakePRMCache) GetTypedCounters(_ string, port int, _ []int) (map[string]uint64, error) {
+	return f.GetCounters("", port)
+}
+
 func TestNVLinkPLRCollectorWithPRMCache(t *testing.T) {
 	mockDevice := setupMockDevice(t, testutil.WithNVLinkLinkCount(2))
 

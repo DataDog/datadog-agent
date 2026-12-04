@@ -9,6 +9,7 @@ package prm
 
 import (
 	"encoding/binary"
+	"math"
 	"testing"
 
 	"github.com/NVIDIA/go-nvml/pkg/nvml"
@@ -84,4 +85,47 @@ func setupMockDevice(customize func(device *testDevice)) Device {
 		customize(device)
 	}
 	return device
+}
+
+func TestDecodeCounterValue(t *testing.T) {
+	tests := []struct {
+		name  string
+		typ   nvml.ValueType
+		put   func(b []byte)
+		want  uint64
+		wantO bool
+	}{
+		{"ushort", nvml.VALUE_TYPE_UNSIGNED_SHORT, func(b []byte) { binary.NativeEndian.PutUint16(b, 65535) }, 65535, true},
+		{"uint", nvml.VALUE_TYPE_UNSIGNED_INT, func(b []byte) { binary.NativeEndian.PutUint32(b, 70000) }, 70000, true},
+		{"ull", nvml.VALUE_TYPE_UNSIGNED_LONG_LONG, func(b []byte) { binary.NativeEndian.PutUint64(b, 1<<40) }, 1 << 40, true},
+		{"negative int", nvml.VALUE_TYPE_SIGNED_INT, func(b []byte) { binary.NativeEndian.PutUint32(b, 0xFFFFFFFF) }, 0, false},
+		{"double", nvml.VALUE_TYPE_DOUBLE, func(b []byte) { binary.NativeEndian.PutUint64(b, math.Float64bits(12.0)) }, 12, true},
+		{"unknown type", nvml.ValueType(99), func([]byte) {}, 0, false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			v := nvml.PRMCounterValue_v1{OutputType: uint32(tt.typ)}
+			tt.put(v.OutputValue[:])
+			got, ok := decodeCounterValue(v)
+			require.Equal(t, tt.wantO, ok)
+			if ok {
+				require.Equal(t, tt.want, got)
+			}
+		})
+	}
+}
+
+func TestQueryTypedCountersErrorAndStatus(t *testing.T) {
+	_, err := QueryTypedCounters(&testDevice{}, RecoveryCounterIDs, 1)
+	require.ErrorIs(t, err, nvml.ERROR_NOT_SUPPORTED)
+
+	dev := &testDevice{readCounters: func(ids []nvml.PRMCounterId, _ int) ([]nvml.PRMCounter_v1, error) {
+		return []nvml.PRMCounter_v1{
+			{CounterId: uint32(ids[0]), CounterValue: makeULLValue(5)},
+			{CounterId: uint32(ids[1]), CounterValue: nvml.PRMCounterValue_v1{Status: uint32(nvml.ERROR_NO_PERMISSION)}},
+		}, nil
+	}}
+	got, err := QueryTypedCounters(dev, RecoveryCounterIDs, 1)
+	require.NoError(t, err)
+	require.Equal(t, map[string]uint64{CounterKey(CounterIDTimeSinceLastRecovery): 5}, got)
 }

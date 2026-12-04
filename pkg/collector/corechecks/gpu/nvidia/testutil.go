@@ -97,3 +97,11 @@ func NewStateChangesPollForTest(deviceCache ddnvml.DeviceCache, deps *CollectorD
 	g := NewStateChangesGatherer(deviceCache, deps)
 	return func() { g.pollAll(time.Now()) }
 }
+
+// SetTypedCountersForTest replaces the cached typed PRM counters. Intended for testing only.
+func (c *PRMCache) SetTypedCountersForTest(deviceUUID string, port int, counterIDs []int, counters map[string]uint64) {
+	if c.responses == nil {
+		c.responses = map[prmCacheKey]prmCacheEntry{}
+	}
+	c.responses[prmCacheKey{deviceUUID: deviceUUID, port: port, counterIDs: counterIDsKey(counterIDs)}] = prmCacheEntry{counters: counters}
+}
