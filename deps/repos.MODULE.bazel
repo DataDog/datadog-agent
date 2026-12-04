@@ -39,8 +39,6 @@ register_toolchains(
     "@rules_foreign_cc//toolchains:preinstalled_pkgconfig_toolchain",
 )
 
-# PCRE2 has native bazel support.
-# They expose a :pcre2 label for the main library
 http_archive(
     name = "util-linux",
     build_file = "//deps:util-linux.BUILD.bazel",
