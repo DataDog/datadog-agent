@@ -1,0 +1,6 @@
+category: traces
+summary: A Python service traced with ddtrace, sending a request and a cache span every 200ms over the APM socket.
+staging: Python is 15% of the spans the trace-agent receives on staging.
+source: ddtrace 4.17.2
+evidence:
+  traceService: environment-traces-python

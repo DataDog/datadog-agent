@@ -1,0 +1,27 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: redis
+spec:
+  replicas: 1
+  selector:
+    matchLabels: {app: redis}
+  template:
+    metadata:
+      labels: {app: redis}
+      annotations:
+        ad.datadoghq.com/redis.checks: |
+          {"redisdb": {"init_config": {}, "instances": [{"host": "%%host%%", "port": "6379"}]}}
+        ad.datadoghq.com/redis.logs: '[{"source": "redis", "service": "environment-redisdb"}]'
+    spec:
+      containers:
+      - name: redis
+        image: public.ecr.aws/docker/library/redis:7.4
+        ports: [{containerPort: 6379}]
+        resources:
+          requests: {cpu: 20m, memory: 32Mi}
+      - name: client
+        image: public.ecr.aws/docker/library/redis:7.4
+        command: [sh, -c, 'i=0; while true; do i=$((i+1)); redis-cli -h 127.0.0.1 SET key:$((i % 1000)) "value-$i" >/dev/null; redis-cli -h 127.0.0.1 GET key:$((i % 997)) >/dev/null; sleep 0.1; done']
+        resources:
+          requests: {cpu: 10m, memory: 16Mi}
