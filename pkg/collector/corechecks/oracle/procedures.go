@@ -160,7 +160,7 @@ func (c *Check) getProcedureMetadata(ctx context.Context, key procedureKey, pdb 
 		return metadata, err
 	}
 	metadata.Name = quoteProcedureIdentifier(owner) + "." + quoteProcedureIdentifier(name)
-	if objectType == "PACKAGE" || objectType == "PACKAGE BODY" || objectType == "TYPE" || objectType == "TYPE BODY" {
+	if key.SubprogramID != 0 && (objectType == "PACKAGE" || objectType == "PACKAGE BODY" || objectType == "TYPE" || objectType == "TYPE BODY") {
 		var subprogram sql.NullString
 		err := conn.QueryRowxContext(ctx, procedureSubprogramQuery, key.ObjectID, key.SubprogramID).Scan(&subprogram)
 		if err != nil || !subprogram.Valid {

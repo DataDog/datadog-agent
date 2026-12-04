@@ -6,6 +6,10 @@ features:
     samples. Procedure metadata and obfuscated source are collected when the
     monitoring account can read them, without requiring new grants for numeric
     procedure attribution.
+  - Oracle query metrics expose recorded cursor-code-origin tags while preserving
+    aggregate SQL totals and an unattributed remainder. Shared SQL counters can
+    include other procedures and callers; these tags do not represent exclusive
+    per-procedure costs or individual calls.
 fixes:
   - |
     Avoid attributing time spent executing PL/SQL without a current SQL ID to
