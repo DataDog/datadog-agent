@@ -282,6 +282,14 @@ func (s *UnimplementedRemoteAgentServer) Start() {
 }
 
 func (s *UnimplementedRemoteAgentServer) stop() {
+	// Nothing to tear down if Start() never ran (e.g. the constructor returned early on a registration error).
+	s.startMutex.Lock()
+	started := s.started
+	s.startMutex.Unlock()
+	if !started {
+		return
+	}
+
 	s.cancel()
 	s.wg.Wait()
 	if s.cleanupSocketPath != "" {
