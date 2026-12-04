@@ -40,6 +40,16 @@ func (r *Keyring) Current() *Key {
 	return r.key
 }
 
+// SetIfEmpty stores key unless the keyring already holds one, and returns the held key.
+func (r *Keyring) SetIfEmpty(key *Key) *Key {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.key == nil {
+		r.key = key
+	}
+	return r.key
+}
+
 // Lookup returns the key with the given ID, reloading from storage once if it is not held.
 func (r *Keyring) Lookup(ctx context.Context, keyID string) (*Key, error) {
 	r.mu.Lock()

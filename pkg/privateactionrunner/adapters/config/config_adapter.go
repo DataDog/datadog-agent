@@ -46,7 +46,8 @@ type Config struct {
 	Tags                               []observability.Tag
 
 	// EncryptionKeyring holds the runner's HPKE encryption key. Nil when the identity
-	// comes from config, since such runners have nowhere to store one.
+	// comes from config, since such runners have nowhere to store one, or when the
+	// stored key is invalid.
 	EncryptionKeyring *runnerkey.Keyring
 
 	// RemoteConfig related fields

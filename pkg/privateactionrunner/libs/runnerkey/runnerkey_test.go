@@ -135,3 +135,15 @@ func TestKeyringLookup(t *testing.T) {
 		assert.ErrorContains(t, err, "boom")
 	})
 }
+
+func TestKeyringSetIfEmpty(t *testing.T) {
+	first, err := Generate()
+	require.NoError(t, err)
+	second, err := Generate()
+	require.NoError(t, err)
+
+	keyring := NewKeyring(nil, nil)
+	assert.Same(t, first, keyring.SetIfEmpty(first))
+	assert.Same(t, first, keyring.SetIfEmpty(second), "a held key is kept")
+	assert.Same(t, first, keyring.Current())
+}
