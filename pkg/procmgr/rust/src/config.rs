@@ -11,7 +11,7 @@ use log::{debug, info, warn};
 use serde::Deserialize;
 use std::collections::{HashMap, HashSet};
 use std::fmt;
-use std::io::ErrorKind;
+use std::io::{self, ErrorKind};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -187,7 +187,14 @@ impl ConfigLoader for YamlConfigLoader {
 
     fn load(&self) -> LoadedCatalog {
         self.try_load().unwrap_or_else(|e| {
-            warn!("cannot read config directory {}: {e:#}", self.dir.display());
+            if crate::stop::io_kinds(&e).any(|k| k == ErrorKind::Interrupted) {
+                debug!(
+                    "stop requested while reading config directory {}",
+                    self.dir.display()
+                );
+            } else {
+                warn!("cannot read config directory {}: {e:#}", self.dir.display());
+            }
             LoadedCatalog::default()
         })
     }
@@ -419,7 +426,16 @@ where
             .unwrap_or("unknown")
             .to_string();
 
-        match parse_config(&path) {
+        let parsed = parse_config(&path);
+        if crate::stop::is_requested() {
+            // Stop reading once a stop is requested. The final check would refuse the catalog anyway.
+            return Err(io::Error::new(
+                ErrorKind::Interrupted,
+                "stop requested while reading the config directory",
+            )
+            .into());
+        }
+        match parsed {
             Ok(config) => processes.push(ProcessDefinition { name, config }),
             Err(e) => {
                 let error = truncate_config_error(&format!("{e:#}"), STORED_CONFIG_ERROR_MAX_CHARS);
@@ -446,6 +462,15 @@ where
         false
     });
 
+    // A scan that finishes after a stop was requested must not return a catalog, even one with no
+    // files left to check.
+    if crate::stop::is_requested() {
+        return Err(io::Error::new(
+            ErrorKind::Interrupted,
+            "stop requested while reading the config directory",
+        )
+        .into());
+    }
     Ok(LoadedCatalog { processes, invalid })
 }
 
@@ -469,6 +494,57 @@ fn validate_identity(identity: &RequestedIdentity, os: HostOs) -> Result<()> {
 mod tests {
     use super::*;
     use std::fs;
+
+    #[test]
+    fn a_stop_before_an_empty_scan_refuses_the_load() {
+        let dir = tempfile::tempdir().unwrap();
+        let loader = YamlConfigLoader {
+            dir: dir.path().to_path_buf(),
+        };
+
+        // With no files there is no check before the final one, so the stop lands on it.
+        let _stop = crate::stop::testing::force_stop();
+        let err = loader
+            .try_load()
+            .err()
+            .expect("a stop before an empty scan returns must refuse the reload");
+
+        assert!(
+            crate::stop::io_kinds(&err).any(|k| k == ErrorKind::Interrupted),
+            "{err:#}"
+        );
+        assert!(
+            format!("{err:#}").contains("stop requested while reading the config directory"),
+            "{err:#}"
+        );
+    }
+
+    #[test]
+    fn a_stop_during_the_scan_refuses_the_load_instead_of_a_partial_catalog() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::write(dir.path().join("first.yaml"), "command: /usr/bin/true\n").unwrap();
+        fs::write(dir.path().join("second.yaml"), "command: /usr/bin/true\n").unwrap();
+        let loader = YamlConfigLoader {
+            dir: dir.path().to_path_buf(),
+        };
+
+        // The check after the first file passes and the check after the second refuses. Without
+        // per-file checks the final check would pass and return a catalog.
+        let _stop = crate::stop::testing::stop_after(1);
+        let err = loader
+            .try_load()
+            .err()
+            .expect("a stop during the scan must refuse the reload");
+
+        assert!(
+            crate::stop::io_kinds(&err).any(|k| k == ErrorKind::Interrupted),
+            "{err:#}"
+        );
+        assert!(
+            format!("{err:#}").contains("stop requested while reading the config directory"),
+            "{err:#}"
+        );
+    }
 
     #[test]
     fn test_parse_full_config() {
