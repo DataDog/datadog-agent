@@ -1788,28 +1788,38 @@ func TestServerlessConfigInit(t *testing.T) {
 	assert.Equal(t, 2, conf.GetInt("ol_proxy_config.api_version"))
 }
 
-func TestServerlessMetadataWrappedCommandEnabled(t *testing.T) {
-	const envVar = "DD_SERVERLESS_INIT_METADATA_WRAPPED_COMMAND_ENABLED"
-	const key = "serverless.metadata_wrapped_command_enabled"
-	for _, tt := range []struct {
-		name string
-		env  string
-		want bool
+func TestServerlessMetadataEnabled(t *testing.T) {
+	for _, setting := range []struct {
+		key            string
+		envVar         string
+		defaultEnabled bool
 	}{
-		{name: "unset"},
-		{name: "disabled", env: "false"},
-		{name: "enabled", env: "true", want: true},
+		{"serverless.metadata_enabled", "DD_SERVERLESS_INIT_METADATA_ENABLED", true},
+		{"serverless.aas_extension_metadata_enabled", "DD_SERVERLESS_AAS_EXTENSION_METADATA_ENABLED", true},
+		{"serverless.metadata_wrapped_command_enabled", "DD_SERVERLESS_INIT_METADATA_WRAPPED_COMMAND_ENABLED", false},
 	} {
-		t.Run(tt.name, func(t *testing.T) {
-			t.Setenv(envVar, tt.env)
-			if tt.env == "" {
-				require.NoError(t, os.Unsetenv(envVar))
-			}
-			conf := newEmptyMockConf(t)
-			generatedsettings.InitCommonBase(conf)
+		t.Run(setting.key, func(t *testing.T) {
+			for _, tt := range []struct {
+				name string
+				env  string
+				want bool
+			}{
+				{name: "unset", want: setting.defaultEnabled},
+				{name: "disabled", env: "false"},
+				{name: "enabled", env: "true", want: true},
+			} {
+				t.Run(tt.name, func(t *testing.T) {
+					t.Setenv(setting.envVar, tt.env)
+					if tt.env == "" {
+						require.NoError(t, os.Unsetenv(setting.envVar))
+					}
+					conf := newEmptyMockConf(t)
+					generatedsettings.InitCommonBase(conf)
 
-			assert.True(t, conf.IsKnown(key))
-			assert.Equal(t, tt.want, conf.GetBool(key))
+					assert.True(t, conf.IsKnown(setting.key))
+					assert.Equal(t, tt.want, conf.GetBool(setting.key))
+				})
+			}
 		})
 	}
 }
