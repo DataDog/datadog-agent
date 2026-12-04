@@ -299,11 +299,7 @@ func loadMetricFilter(cfg config.Component) (*metricsFilterRules, error) {
 	filter.typeFilter = typeFilter
 
 	if cfg != nil && cfg.IsConfigured(allowedServicesConfigKey) {
-		var rawServices []string
-		if err := structure.UnmarshalKey(cfg, allowedServicesConfigKey, &rawServices, structure.EnableStringUnmarshal); err != nil {
-			return nil, fmt.Errorf("%s: decode failed: %w", allowedServicesConfigKey, err)
-		}
-		filter.setServiceAllowlist(servicefilter.NewAllowlist(rawServices))
+		filter.setServiceAllowlist(servicefilter.NewAllowlist(cfg.GetStringSlice(allowedServicesConfigKey)))
 	}
 
 	return filter, nil
