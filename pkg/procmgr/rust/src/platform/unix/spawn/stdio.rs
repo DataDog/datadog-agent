@@ -123,7 +123,7 @@ mod tests {
     #[test]
     fn a_stalled_stdio_open_fails_the_spawn() {
         let path = Path::new("/unused/stalled-stdio.log");
-        crate::stop::testing::stall(path);
+        let _stalled = crate::stop::testing::stall(path);
         let Err(err) = to_command_stdio(&StdioSetting::File(path.to_path_buf()), true) else {
             panic!("a stalled open must fail the spawn");
         };

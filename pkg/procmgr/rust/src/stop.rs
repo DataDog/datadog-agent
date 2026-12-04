@@ -7,7 +7,7 @@
 //! setup.
 //!
 //! These synchronous reads and opens run on helper threads so the caller can observe the deadline
-//! and stop flag. Config-gate reads are not bounded here.
+//! and stop flag. Config-gate reads and path conditions use them too.
 //!
 //! Limits: a caller waits up to [`CALL_DEADLINE`] for an admitted call. On Unix, `Command::spawn`
 //! waits on the exec pipe, so a `command` or `working_dir` on a hung mount can still block a spawn.
@@ -17,6 +17,8 @@
 
 use std::io;
 use std::path::{Path, PathBuf};
+#[cfg(test)]
+use std::sync::Condvar;
 #[cfg(unix)]
 use std::sync::atomic::AtomicI32;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -139,6 +141,9 @@ static BLOCKED: Mutex<Blocked> = Mutex::new(Blocked {
     reads: Vec::new(),
     discards: 0,
 });
+/// Signalled whenever a helper releases its read entry, so a test can wait for it without polling.
+#[cfg(test)]
+static READ_RELEASED: Condvar = Condvar::new();
 static NEXT_TICKET: AtomicU64 = AtomicU64::new(0);
 
 /// Removes the call's entry when its helper thread ends, including a panic in the call, or when
@@ -153,6 +158,8 @@ impl Drop for Release {
         lock_blocked(self.state)
             .reads
             .retain(|a| a.ticket != self.ticket);
+        #[cfg(test)]
+        READ_RELEASED.notify_all();
     }
 }
 
@@ -290,6 +297,8 @@ fn bounded_on<T: Send + 'static>(
     // Moved into the helper, so a spawn that fails drops it with the job and frees the entry.
     let release = Release { state, ticket };
 
+    #[cfg(test)]
+    testing::record_read(path);
     let (tx, rx) = mpsc::channel();
     #[cfg(test)]
     let test_path = path.to_path_buf();
@@ -474,6 +483,8 @@ pub(crate) mod testing {
     use std::marker::PhantomData;
 
     static STALLED: Mutex<Vec<PathBuf>> = Mutex::new(Vec::new());
+    static UNSTALLED: Condvar = Condvar::new();
+    static READS: Mutex<Vec<PathBuf>> = Mutex::new(Vec::new());
     static LINGERING: Mutex<Vec<(PathBuf, mpsc::Sender<()>)>> = Mutex::new(Vec::new());
     type AtDeadline = (PathBuf, Box<dyn FnOnce() + Send>);
     static AT_DEADLINE: Mutex<Vec<AtDeadline>> = Mutex::new(Vec::new());
@@ -574,21 +585,69 @@ pub(crate) mod testing {
         })
     }
 
-    pub(crate) fn stall(path: &Path) {
-        STALLED
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .push(path.to_path_buf());
+    fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+        mutex.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
+    /// Holds reads of one path as stalled until dropped, then releases the blocked readers.
+    /// The last guard for a path waits up to 10 s for readers of the path to leave the global
+    /// table and panics if any remain. Do not combine it with `linger` on the same path, since a
+    /// lingering helper keeps its entry.
+    #[must_use = "the stall holds only while the guard is alive"]
+    pub(crate) struct StallGuard(PathBuf);
+
+    /// Makes [`park_if_stalled`] block for `path` until the returned guard is dropped.
+    pub(crate) fn stall(path: &Path) -> StallGuard {
+        lock(&STALLED).push(path.to_path_buf());
+        StallGuard(path.to_path_buf())
+    }
+
+    impl Drop for StallGuard {
+        fn drop(&mut self) {
+            {
+                let mut stalled = lock(&STALLED);
+                if let Some(at) = stalled.iter().position(|p| *p == self.0) {
+                    stalled.remove(at);
+                }
+                if stalled.contains(&self.0) {
+                    return;
+                }
+                UNSTALLED.notify_all();
+            }
+            let leaked = READ_RELEASED
+                .wait_timeout_while(lock_blocked(&BLOCKED), Duration::from_secs(10), |blocked| {
+                    blocked.reads.iter().any(|a| a.path == self.0)
+                })
+                .unwrap_or_else(PoisonError::into_inner)
+                .0
+                .reads
+                .iter()
+                .any(|a| a.path == self.0);
+            assert!(
+                !leaked || thread::panicking(),
+                "a stalled read of {} did not return within 10 s and is still blocked",
+                self.0.display()
+            );
+        }
+    }
+
+    /// Number of reads of `path` recorded by [`record_read`].
+    pub(crate) fn reads_of(path: &Path) -> usize {
+        lock(&READS).iter().filter(|p| p.as_path() == path).count()
+    }
+
+    /// Records a read of `path`, on the caller's thread, before the read thread starts.
+    pub(super) fn record_read(path: &Path) {
+        lock(&READS).push(path.to_path_buf());
+    }
+
+    /// Parks the calling thread while `path` is stalled.
     pub(super) fn park_if_stalled(path: &Path) {
-        let stalled = STALLED
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .iter()
-            .any(|p| p == path);
-        if stalled {
-            park_forever();
+        let mut stalled = lock(&STALLED);
+        while stalled.iter().any(|p| p == path) {
+            stalled = UNSTALLED
+                .wait(stalled)
+                .unwrap_or_else(PoisonError::into_inner);
         }
     }
 
