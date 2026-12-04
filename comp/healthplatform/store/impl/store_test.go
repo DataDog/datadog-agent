@@ -1657,11 +1657,13 @@ func TestInvalidUTF8NamesAreRejected(t *testing.T) {
 
 // TestPanicWhileStoringReleasesIssuesLock verifies that a panic while storing an issue, which the worker recovers,
 // doesn't leave issuesMux locked: every later change and read would block on it for the Agent's lifetime. Prometheus
-// panics on a label that isn't valid UTF-8, as the issue's name is; ReportIssue rejects such names, so this stores
-// one directly.
+// panics on a label that isn't valid UTF-8, as the active_issues gauge's issue_type is when the issue's IssueType
+// isn't; ReportIssue rejects such issues, so this stores one directly.
 func TestPanicWhileStoringReleasesIssuesLock(t *testing.T) {
 	h := newUnstartedTestStore(t)
-	h.apply(func() { h.storeIssue("\xff", &healthplatformpayload.Issue{Id: "bad:1", IssueName: "\xff"}) })
+	h.apply(func() {
+		h.storeIssue("t", &healthplatformpayload.Issue{Id: "bad:1", IssueName: "t", IssueType: "\xff"})
+	})
 
 	read := make(chan struct{})
 	go func() {
@@ -1673,6 +1675,8 @@ func TestPanicWhileStoringReleasesIssuesLock(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("issuesMux is still locked after the panic")
 	}
+	// The gauge is set before the issue is added, so an absent issue shows the panic did happen.
+	assert.Nil(t, h.GetIssue("bad:1"), "storing must have panicked on the gauge label")
 }
 
 // TestRepeatedResolutionResendsIt verifies that resolving an issue already resolved notifies observers again, as it
