@@ -16,8 +16,10 @@ import (
 	"os/exec"
 	"os/signal"
 	"strings"
+	"sync"
 	"syscall"
 	"testing"
+	"time"
 )
 
 func TestSigquitWrapperHelper(t *testing.T) {
@@ -59,6 +61,44 @@ func TestCommandModeIgnoresSigquit(t *testing.T) {
 		t.Fatalf("failed to start wrapper helper: %v", err)
 	}
 
+	pgid := wrapper.Process.Pid
+	var (
+		mu       sync.Mutex
+		reaped   bool
+		timedOut bool
+		waitOnce sync.Once
+		waitErr  error
+	)
+	killGroup := func() {
+		mu.Lock()
+		defer mu.Unlock()
+		if !reaped {
+			_ = syscall.Kill(-pgid, syscall.SIGKILL)
+		}
+	}
+	reap := func() error {
+		waitOnce.Do(func() {
+			waitErr = wrapper.Wait()
+			mu.Lock()
+			reaped = true
+			mu.Unlock()
+		})
+		return waitErr
+	}
+	timer := time.AfterFunc(10*time.Second, func() {
+		mu.Lock()
+		timedOut = true
+		if !reaped {
+			_ = syscall.Kill(-pgid, syscall.SIGKILL)
+		}
+		mu.Unlock()
+	})
+	defer func() {
+		timer.Stop()
+		killGroup()
+		_ = reap()
+	}()
+
 	var events []testEvent
 	sentQuit := false
 	scanner := bufio.NewScanner(stdoutPipe)
@@ -75,7 +115,7 @@ func TestCommandModeIgnoresSigquit(t *testing.T) {
 		events = append(events, e)
 		if !sentQuit && e.Action == "output" && strings.Contains(e.Output, "READY") {
 			sentQuit = true
-			if err := syscall.Kill(-wrapper.Process.Pid, syscall.SIGQUIT); err != nil {
+			if err := syscall.Kill(-pgid, syscall.SIGQUIT); err != nil {
 				t.Fatalf("failed to send SIGQUIT to process group: %v", err)
 			}
 		}
@@ -84,7 +124,14 @@ func TestCommandModeIgnoresSigquit(t *testing.T) {
 		t.Fatalf("error reading wrapper stdout: %v", err)
 	}
 
-	waitErr := wrapper.Wait()
+	waitErr = reap()
+	timer.Stop()
+	mu.Lock()
+	didTimeout := timedOut
+	mu.Unlock()
+	if didTimeout {
+		t.Fatalf("timed out waiting for wrapper process group to exit after SIGQUIT (sentQuit=%v, stderr=%q, events=%+v)", sentQuit, stderr.String(), events)
+	}
 	if !sentQuit {
 		t.Fatalf("wrapper never emitted READY output before exiting (waitErr=%v, stderr=%q, events=%+v)", waitErr, stderr.String(), events)
 	}
