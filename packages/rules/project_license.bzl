@@ -11,7 +11,10 @@ def _project_license_impl(name, project, visibility):
         outs = ["LICENSE"],
         args = [
             "--name",
-            project,
+        ] + select({
+            "//bazel/platforms:fips": [project + "-fips"],
+            "//conditions:default": [project],
+        }) + [
             "--version",
             make_version(),
             "--license",
