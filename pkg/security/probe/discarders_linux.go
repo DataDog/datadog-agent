@@ -270,8 +270,8 @@ func canMatchBelow(node ast.Node, field eval.Field, positive bool) (func(dir, ov
 			left, right = right, left
 		}
 		literal, ok := right.(*ast.Literal)
-		if ok && positive && isFieldRef(left, field) && (n.Op == ast.ScalarEqual || n.Op == ast.ScalarMatch) {
-			return literalBelow(literal, n.Op == ast.ScalarMatch)
+		if ok && positive && isFieldRef(left, field) && n.Op == ast.ScalarEqual {
+			return literalBelow(literal)
 		}
 	case *ast.ArrayCompareExpr:
 		array, ok := n.Right.(*ast.Array)
@@ -280,7 +280,7 @@ func canMatchBelow(node ast.Node, field eval.Field, positive bool) (func(dir, ov
 		}
 		members := make([]func(dir, overlayDir string) bool, 0, len(array.Members))
 		for _, member := range array.Members {
-			below, err := literalBelow(member, false)
+			below, err := literalBelow(member)
 			if below == nil || err != nil {
 				return nil, err
 			}
@@ -301,17 +301,14 @@ func isFieldRef(node ast.Node, field eval.Field) bool {
 // literalBelow returns whether a path equal to the literal, or matching it, can
 // be below a directory. As OverlayFSPathname also compares the path relative to
 // its overlay mount point, so is the directory as overlayDir.
-func literalBelow(literal *ast.Literal, match bool) (func(dir, overlayDir string) bool, error) {
+func literalBelow(literal *ast.Literal) (func(dir, overlayDir string) bool, error) {
 	switch literal.Value.Kind() {
 	case ast.String:
-		if !match {
-			path := ast.StringVal(literal.Value)
-			return func(dir, overlayDir string) bool {
-				return strings.HasPrefix(path, dir) || strings.HasPrefix(path, overlayDir)
-			}, nil
-		}
-		fallthrough
-	case ast.Pattern:
+		path := ast.StringVal(literal.Value)
+		return func(dir, overlayDir string) bool {
+			return strings.HasPrefix(path, dir) || strings.HasPrefix(path, overlayDir)
+		}, nil
+	case ast.Pattern, ast.Glob:
 		glob, err := eval.NewGlob(ast.StringVal(literal.Value), false, false)
 		if err != nil {
 			return nil, err
