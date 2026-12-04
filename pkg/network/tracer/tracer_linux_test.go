@@ -12,6 +12,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/tls"
+	"encoding/binary"
 	"errors"
 	"fmt"
 	"io"
@@ -6381,4 +6382,91 @@ func countingProgram(t *testing.T, counters *ebpf.Map, idx int32, tail *ebpf.Map
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = prog.Close() })
 	return prog
+}
+
+// requireTCPSocketVisible fails the test unless the TCP socket from laddr to raddr is listed in
+// /proc/net/tcp or /proc/net/tcp6. Call it before closing the socket, so that a lookup that can
+// never match (wrong address format, another network namespace) fails here instead of making
+// waitForTCPSocketTeardown return at once.
+func requireTCPSocketVisible(t *testing.T, laddr, raddr net.Addr) {
+	t.Helper()
+	_, found := procNetTCPState(t, laddr.(*net.TCPAddr), raddr.(*net.TCPAddr))
+	require.True(t, found, "TCP socket %s -> %s not found in /proc/net/tcp or /proc/net/tcp6", laddr, raddr)
+}
+
+// waitForTCPSocketTeardown waits until the TCP socket from laddr to raddr is gone from
+// /proc/net/tcp{,6}. tcp_done runs before the socket is unhashed, so once it's gone, the close
+// event from tcp_done has been sent. Call requireTCPSocketVisible before closing the socket, so
+// that "gone" can't come from a lookup that never matches.
+//
+// The local side must be the passive closer: read through the peer's EOF before closing, so the
+// socket goes LAST_ACK, then CLOSE. If the local side closes first, the socket ends in TIME_WAIT,
+// which can show up before tcp_done has run and stays listed for up to a minute, so this would
+// time out.
+func waitForTCPSocketTeardown(t *testing.T, laddr, raddr net.Addr) {
+	t.Helper()
+	l, r := laddr.(*net.TCPAddr), raddr.(*net.TCPAddr)
+	require.EventuallyWithT(t, func(collect *assert.CollectT) {
+		state, found := procNetTCPState(collect, l, r)
+		assert.False(collect, found, "socket state %#02x", state)
+	}, 5*time.Second, 10*time.Millisecond, "TCP socket %s -> %s was not torn down", laddr, raddr)
+}
+
+// procNetTCPState returns the state of the TCP socket from laddr to raddr. It looks in both
+// /proc/net/tcp and /proc/net/tcp6, since an IPv4 connection on an IPv6 socket is listed in
+// /proc/net/tcp6 with v4-mapped addresses.
+func procNetTCPState(t require.TestingT, laddr, raddr *net.TCPAddr) (state int64, found bool) {
+	for _, file := range []string{"/proc/net/tcp", "/proc/net/tcp6"} {
+		v6 := file == "/proc/net/tcp6"
+		local, lok := procNetTCPAddr(laddr, v6)
+		remote, rok := procNetTCPAddr(raddr, v6)
+		if !lok || !rok {
+			continue
+		}
+		if state, found = procNetTCPFileState(t, file, local, remote); found {
+			return state, true
+		}
+	}
+	return 0, false
+}
+
+// procNetTCPFileState returns the state of the socket from local to remote in file, with both
+// addresses already in the file's format.
+func procNetTCPFileState(t require.TestingT, file, local, remote string) (state int64, found bool) {
+	f, err := os.Open(file)
+	require.NoError(t, err)
+	defer f.Close()
+
+	scanner := bufio.NewScanner(f)
+	scanner.Scan() // header
+	for scanner.Scan() {
+		fields := strings.Fields(scanner.Text())
+		if len(fields) < 4 || fields[1] != local || fields[2] != remote {
+			continue
+		}
+		state, err := strconv.ParseInt(fields[3], 16, 64)
+		require.NoError(t, err)
+		return state, true
+	}
+	require.NoError(t, scanner.Err())
+	return 0, false
+}
+
+// procNetTCPAddr formats addr the way /proc/net/tcp (v6 false) or /proc/net/tcp6 (v6 true) does:
+// each 32-bit word of the address in host byte order, then the port, all in hex. In tcp6 an IPv4
+// address is shown v4-mapped. It returns false if addr can't appear in that file.
+func procNetTCPAddr(addr *net.TCPAddr, v6 bool) (string, bool) {
+	ip := addr.IP.To4()
+	if v6 {
+		ip = addr.IP.To16()
+	}
+	if ip == nil {
+		return "", false
+	}
+	var b strings.Builder
+	for i := 0; i < len(ip); i += 4 {
+		fmt.Fprintf(&b, "%08X", binary.NativeEndian.Uint32(ip[i:i+4]))
+	}
+	fmt.Fprintf(&b, ":%04X", addr.Port)
+	return b.String(), true
 }
