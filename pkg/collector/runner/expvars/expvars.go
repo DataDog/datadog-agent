@@ -118,11 +118,45 @@ func AddCheckStats(c check.Check,
 	mStats checkstats.SenderStats,
 	haagent haagent.Component,
 ) {
-
-	var s *checkstats.Stats
-
 	checkStats.statsLock.Lock()
 	defer checkStats.statsLock.Unlock()
+
+	addCheckStatsLocked(c, execTime, err, warnings, mStats, haagent)
+}
+
+// AddCheckStatsIfScheduled adds runtime stats to the check's expvars, unless isScheduled reports
+// that the check is no longer scheduled. isScheduled is evaluated while holding the stats lock.
+// Unscheduling cancels the check's schedule before calling RemoveCheckStats, so a run that
+// finishes while its check is being unscheduled either publishes before the removal (and is
+// cleaned up by it) or sees the check unscheduled and publishes nothing. Without this, the run
+// could recreate the stats, and their check_id telemetry series, after RemoveCheckStats.
+func AddCheckStatsIfScheduled(isScheduled func(checkid.ID) bool,
+	c check.Check,
+	execTime time.Duration,
+	err error,
+	warnings []error,
+	mStats checkstats.SenderStats,
+	haagent haagent.Component,
+) {
+	checkStats.statsLock.Lock()
+	defer checkStats.statsLock.Unlock()
+
+	if !isScheduled(c.ID()) {
+		log.Tracef("Not adding stats for %s: check is no longer scheduled", string(c.ID()))
+		return
+	}
+	addCheckStatsLocked(c, execTime, err, warnings, mStats, haagent)
+}
+
+// addCheckStatsLocked must be called with checkStats.statsLock held
+func addCheckStatsLocked(c check.Check,
+	execTime time.Duration,
+	err error,
+	warnings []error,
+	mStats checkstats.SenderStats,
+	haagent haagent.Component,
+) {
+	var s *checkstats.Stats
 
 	log.Tracef("Adding stats for %s", string(c.ID()))
 
@@ -157,6 +191,9 @@ func RemoveCheckStats(checkID checkid.ID) {
 		return
 	}
 
+	if s, ok := stats[checkID]; ok {
+		s.RemoveTelemetry()
+	}
 	delete(stats, checkID)
 
 	if len(stats) == 0 {
