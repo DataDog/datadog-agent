@@ -73,6 +73,7 @@ dda inv -- schema.locate apm_config.enabled
 | `setting` | yes | A dotted config path (`api_key`, `proxy.https`, `apm_config.enabled`) **or** a pattern (see below). Positional — use `--` so invoke does not treat a leading `-` or `*` as a flag. |
 | `--target` | no | Restrict the search to a single schema: `core` or `system-probe`. |
 | `--json` | no | Emit a JSON array of `{schema, path, file, line, node}` instead of human-readable text. |
+| `--history` | no | Also print the setting's git history: the Agent version that introduced it and every commit that changed it. Exact paths only. |
 
 **Exact paths** print the full node with a `[<schema>] <file>:<line>` header. A setting inside a split section (e.g. `apm_config.enabled`) is reported in its sub-file (`pkg/config/schema/yaml/apm_config.yaml:<line>`) — the file you would edit. A bare split section is reported at its `$ref:` line in `core_schema.yaml`, with its `properties` collapsed to the sorted list of child key names.
 
@@ -87,7 +88,14 @@ dda inv -- schema.locate '*enabled'
 
 # Pattern (regex): every path under apm_config ending in "enabled", as JSON
 dda inv -- schema.locate 'apm_config\..*enabled' --json
+
+# History: the release that introduced the setting and every commit that changed it
+dda inv -- schema.locate metric_filterlist --history
 ```
+
+**History** — `--history` replays every commit that touched `pkg/config/schema` and re-resolves the setting at each one, following `$ref` sub-files, so the history survives the schema files being moved or split. It lists only the commits where the resolved node changed, with the date, the changed keys (child names for a section), and the first Agent 7 release containing the commit. That release is the final tag when one exists, else the first `-rc` tag, else `<current_milestone> (unreleased)` from `release.json`. Versions come from local tags, so run `git fetch --tags` first. A setting that was already in the first schema commit is reported as introduced in `<= 7.80.0`: it predates the schema, and the schema history cannot tell when it was really added.
+
+Renames are followed through `renamed_from`: each former name gets its own history, up to its removal. Passing a former name resolves it to the current setting, and a setting removed from the schema is still reported from history. With `--json`, each match gets a `history` field with `{introduced_in, predates_schema, commits, former_names}`.
 
 ---
 
