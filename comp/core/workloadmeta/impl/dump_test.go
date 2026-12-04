@@ -282,6 +282,36 @@ func TestScrubCreatedBy(t *testing.T) {
 			expected:  `RUN |5 APP_VERSION=1.0 AWS_ACCESS_KEY_ID=******** AWS_SECRET_ACCESS_KEY=******** GITHUB_TOKEN=******** DB_PASSWORD=******** /bin/sh -c echo "version ${APP_VERSION}" > /version # buildkit`,
 		},
 		{
+			name:      "buildkit ENV value with spaces",
+			createdBy: "ENV API_SECRET=env first second APP_MODE=web",
+			expected:  "ENV API_SECRET=******** APP_MODE=web",
+		},
+		{
+			name:      "buildkit ARG value with spaces",
+			createdBy: "ARG DB_PASSWORD=arg first second",
+			expected:  "ARG DB_PASSWORD=********",
+		},
+		{
+			name:      "buildkit RUN build args with spaces",
+			createdBy: "RUN |3 APP_VERSION=1.0 DB_PASSWORD=arg first second GITHUB_TOKEN=buildarg first second /bin/sh -c echo hi # buildkit",
+			expected:  "RUN |3 APP_VERSION=1.0 DB_PASSWORD=******** GITHUB_TOKEN=******** /bin/sh -c echo hi # buildkit",
+		},
+		{
+			name:      "buildkit exec form RUN redacts up to the end when the command start is unknown",
+			createdBy: "RUN |2 APP_VERSION=1.0 GITHUB_TOKEN=buildarg first second echo exec form # buildkit",
+			expected:  "RUN |2 APP_VERSION=1.0 GITHUB_TOKEN=********",
+		},
+		{
+			name:      "classic builder RUN build args with spaces",
+			createdBy: "|1 GITHUB_TOKEN=first second /bin/sh -c make",
+			expected:  "|1 GITHUB_TOKEN=******** /bin/sh -c make",
+		},
+		{
+			name:      "sensitive variable set in the shell command",
+			createdBy: "RUN /bin/sh -c GITHUB_TOKEN=abc make build # buildkit",
+			expected:  "RUN /bin/sh -c GITHUB_TOKEN=******** make build # buildkit",
+		},
+		{
 			name:      "command without key-value pairs is kept",
 			createdBy: "COPY app /app # buildkit",
 			expected:  "COPY app /app # buildkit",
