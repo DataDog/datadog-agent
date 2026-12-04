@@ -1,0 +1,6 @@
+category: logs
+summary: Container logs in the shapes staging's services write them, every 100ms on average - JSON lines, multi-line Java stack traces (aggregated by a multi_line rule), and plain text.
+staging: Container logs of go, java and python services, with postgres and redis, lead what the Agent collects on staging.
+source: busybox
+evidence:
+  logService: environment-logs-generator

@@ -1,0 +1,5 @@
+module traces
+
+go 1.25
+
+require github.com/DataDog/dd-trace-go/v2 v2.12.0

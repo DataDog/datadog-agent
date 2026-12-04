@@ -1,0 +1,12 @@
+category: dogstatsd
+summary: A Go client (datadog-go) sending a count, a gauge, a histogram and a distribution every 100ms over the DogStatsD Unix stream socket.
+staging: Go over UDS stream is 66% of the DogStatsD client traffic on staging; the Agent's stream socket is off by default, and staging-lite's deploy turns it on.
+source: datadog-go v5.9.1
+evidence:
+  metrics:
+  - environment.dogstatsd.requests
+  - environment.dogstatsd.queue_depth
+  - environment.dogstatsd.latency.avg
+  # The client's own tag: DogStatsD origin detection, which would add the namespace, is off by default.
+  metricTags:
+  - workload:dogstatsd-go-uds-stream

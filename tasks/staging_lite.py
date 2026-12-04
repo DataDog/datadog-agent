@@ -22,11 +22,26 @@ CLI_BIN = "bin/staging-lite"
 DEFAULT_NAME = "staging-lite"
 
 
+def _stale(bin_path: str) -> bool:
+    """Whether the binary is missing or older than a file of the module it's built from, e.g. after a pull."""
+    if not os.path.exists(bin_path):
+        return True
+    built = os.path.getmtime(bin_path)
+    bin_dir = os.path.dirname(os.path.abspath(bin_path))
+    for root, dirs, files in os.walk(E2E_FRAMEWORK_DIR):
+        # Not the binary's own directory, nor hidden ones.
+        dirs[:] = [d for d in dirs if not d.startswith(".") and os.path.abspath(os.path.join(root, d)) != bin_dir]
+        for f in files:
+            if os.path.getmtime(os.path.join(root, f)) > built:
+                return True
+    return False
+
+
 def _binary(ctx, rebuild: bool) -> str:
     from tasks.schema.generate import codegen as schema_codegen
 
     bin_path = os.path.join(E2E_FRAMEWORK_DIR, CLI_BIN)
-    if rebuild or not os.path.exists(bin_path):
+    if rebuild or _stale(bin_path):
         # bin/ is gitignored, so it may not exist in a clean checkout.
         os.makedirs(os.path.dirname(bin_path), exist_ok=True)
         # TODO: remove once Bazel is used to build the Agent
@@ -144,6 +159,28 @@ def iterate(ctx, name=DEFAULT_NAME, flags="", rebuild=False):
     Deploy then churn, and print how long each step took as JSON.
     """
     _run(ctx, "iterate", name, flags, rebuild)
+
+
+@task(
+    help={
+        "action": "list, up, check or down",
+        "workloads": "Workloads of the catalog, space-separated, or `all` (see `--action list`)",
+        "name": _NAME_HELP,
+        "flags": _FLAGS_HELP,
+        "rebuild": "Rebuild the staging-lite binary first",
+    }
+)
+def workload(ctx, action, workloads="all", name=DEFAULT_NAME, flags="", rebuild=False):
+    """
+    Run workloads of the catalog, modeled on what staging runs, and check that their data reaches fakeintake.
+
+    Examples:
+        dda inv staging-lite.workload --action list
+        dda inv staging-lite.workload --action up
+        dda inv staging-lite.workload --action check --workloads "redisdb postgres"
+    """
+    targets = "" if action == "list" else workloads
+    _run(ctx, "workload", name, f"{shlex.quote(action)} {flags} {targets}", rebuild)
 
 
 @task(help={"name": _NAME_HELP})

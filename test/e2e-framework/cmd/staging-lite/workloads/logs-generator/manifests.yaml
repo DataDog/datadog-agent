@@ -1,0 +1,41 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: logs-generator
+spec:
+  replicas: 1
+  selector:
+    matchLabels: {app: logs-generator}
+  template:
+    metadata:
+      labels: {app: logs-generator}
+      annotations:
+        ad.datadoghq.com/app.logs: |
+          [{"source": "java", "service": "environment-logs-generator",
+            "log_processing_rules": [{"type": "multi_line", "name": "stack_traces", "pattern": "\\{|\\d{4}-\\d{2}-\\d{2}|[A-Z]+ "}]}]
+    spec:
+      containers:
+      - name: app
+        image: public.ecr.aws/docker/library/busybox:1.36
+        command:
+        - sh
+        - -c
+        - |
+          i=0
+          while true; do
+            i=$((i+1)); now=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+            echo "{\"timestamp\":\"$now\",\"level\":\"info\",\"msg\":\"request served\",\"route\":\"/items\",\"duration_ms\":$((i % 97)),\"seq\":$i}"
+            echo "INFO plain text line seq=$i user=u$((i % 13))"
+            if [ $((i % 20)) -eq 0 ]; then
+              echo "$(date -u +%Y-%m-%d) $(date -u +%H:%M:%S) ERROR Unhandled exception seq=$i"
+              echo "java.lang.IllegalStateException: connection pool exhausted"
+              echo "	at com.example.db.Pool.acquire(Pool.java:142)"
+              echo "	at com.example.db.Repository.find(Repository.java:57)"
+              echo "	at com.example.web.ItemsController.get(ItemsController.java:31)"
+              echo "Caused by: java.net.SocketTimeoutException: connect timed out"
+              echo "	at java.base/java.net.Socket.connect(Socket.java:633)"
+            fi
+            usleep 200000
+          done
+        resources:
+          requests: {cpu: 10m, memory: 16Mi}

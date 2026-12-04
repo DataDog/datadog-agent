@@ -1,0 +1,6 @@
+category: traces
+summary: A Go service traced with dd-trace-go, sending a request and a database span every 200ms over the APM socket.
+staging: Go is 50% of the spans the trace-agent receives on staging.
+source: dd-trace-go v2.12.0
+evidence:
+  traceService: environment-traces-go

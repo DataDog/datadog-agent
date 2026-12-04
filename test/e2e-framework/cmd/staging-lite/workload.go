@@ -1,0 +1,440 @@
+// Unless explicitly stated otherwise all files in this repository are licensed
+// under the Apache License Version 2.0.
+// This product includes software developed at Datadog (https://www.datadoghq.com/).
+// Copyright 2016-present Datadog, Inc.
+
+package main
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"embed"
+	"encoding/hex"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"io/fs"
+	"path"
+	"sort"
+	"strings"
+	"time"
+
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	"k8s.io/apimachinery/pkg/api/meta"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/types"
+	utilyaml "k8s.io/apimachinery/pkg/util/yaml"
+	"k8s.io/client-go/discovery/cached/memory"
+	"k8s.io/client-go/dynamic"
+	"k8s.io/client-go/restmapper"
+	"sigs.k8s.io/yaml"
+
+	"github.com/DataDog/datadog-agent/test/fakeintake/aggregator"
+	fakeintakeclient "github.com/DataDog/datadog-agent/test/fakeintake/client"
+)
+
+// workloadsFS holds the catalog: one directory per workload, with a workload.yaml describing it, a
+// manifests.yaml applied in its namespace, and an optional build/ directory, the context of an image
+// built on the kind VM.
+//
+//go:embed all:workloads
+var workloadsFS embed.FS
+
+// workload describes an entry of the catalog.
+type workload struct {
+	Name string `json:"-"`
+	// Category is one of traces, dogstatsd, logs, integrations.
+	Category string `json:"category"`
+	Summary  string `json:"summary"`
+	// Staging says what of staging the workload stands for.
+	Staging string `json:"staging"`
+	// Source is where the workload, or its configuration, comes from.
+	Source   string   `json:"source"`
+	Evidence evidence `json:"evidence"`
+}
+
+// evidence is what fakeintake must receive for a workload to count as observed.
+type evidence struct {
+	// Metrics must all be in fakeintake, with MetricTags.
+	Metrics []string `json:"metrics,omitempty"`
+	// MetricTags tell the workload's metrics from another source's of the same names; by default the
+	// workload's namespace, which the Agent tags the checks it schedules with.
+	MetricTags []string `json:"metricTags,omitempty"`
+	// TraceService must have spans in fakeintake.
+	TraceService string `json:"traceService,omitempty"`
+	// LogService must have logs in fakeintake.
+	LogService string `json:"logService,omitempty"`
+}
+
+func (w workload) namespace() string { return "environment-" + w.Name }
+
+// loadCatalog reads every workload of the catalog, by name.
+func loadCatalog() (map[string]workload, error) {
+	entries, err := fs.ReadDir(workloadsFS, "workloads")
+	if err != nil {
+		return nil, err
+	}
+	catalog := map[string]workload{}
+	for _, e := range entries {
+		if !e.IsDir() {
+			continue
+		}
+		b, err := workloadsFS.ReadFile(path.Join("workloads", e.Name(), "workload.yaml"))
+		if err != nil {
+			return nil, err
+		}
+		var w workload
+		if err := yaml.UnmarshalStrict(b, &w); err != nil {
+			return nil, fmt.Errorf("workload %s: %w", e.Name(), err)
+		}
+		w.Name = e.Name()
+		if len(w.Evidence.MetricTags) == 0 {
+			w.Evidence.MetricTags = []string{"kube_namespace:" + w.namespace()}
+		}
+		if w.Evidence.TraceService == "" && w.Evidence.LogService == "" && len(w.Evidence.Metrics) == 0 {
+			return nil, fmt.Errorf("workload %s: no evidence: `workload check` couldn't tell whether it's observed", w.Name)
+		}
+		catalog[w.Name] = w
+	}
+	return catalog, nil
+}
+
+func sortedNames(catalog map[string]workload) []string {
+	names := make([]string, 0, len(catalog))
+	for n := range catalog {
+		names = append(names, n)
+	}
+	sort.Strings(names)
+	return names
+}
+
+// selectWorkloads returns the named workloads, or all of them for `all`.
+func selectWorkloads(catalog map[string]workload, names []string) ([]workload, error) {
+	if len(names) == 0 {
+		return nil, fmt.Errorf("name the workloads, or `all`: %s", strings.Join(sortedNames(catalog), ", "))
+	}
+	if len(names) == 1 && names[0] == "all" {
+		names = sortedNames(catalog)
+	}
+	var selected []workload
+	for _, n := range names {
+		w, ok := catalog[n]
+		if !ok {
+			return nil, fmt.Errorf("unknown workload %q, expected one of: all, %s", n, strings.Join(sortedNames(catalog), ", "))
+		}
+		selected = append(selected, w)
+	}
+	return selected, nil
+}
+
+func cmdWorkload(args []string) error {
+	fs := flag.NewFlagSet("workload", flag.ContinueOnError)
+	var c commonFlags
+	c.register(fs)
+	timeout := fs.Duration("timeout", 5*time.Minute, "check: how long to wait for each workload's evidence in fakeintake")
+	noFlush := fs.Bool("no-flush", false, "check: keep what fakeintake already has, instead of flushing it first")
+	// Flags may come before the action (as the tasks pass --name) and after it.
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	if fs.NArg() == 0 {
+		return errors.New("usage: staging-lite workload [flags] list|up|check|down [flags] [names|all]")
+	}
+	sub := fs.Arg(0)
+	if err := fs.Parse(fs.Args()[1:]); err != nil {
+		return err
+	}
+	catalog, err := loadCatalog()
+	if err != nil {
+		return err
+	}
+	if sub == "list" {
+		var rows []map[string]any
+		for _, n := range sortedNames(catalog) {
+			w := catalog[n]
+			rows = append(rows, map[string]any{"name": w.Name, "category": w.Category, "summary": w.Summary, "staging": w.Staging, "source": w.Source})
+		}
+		return report(map[string]any{"step": "workload list", "workloads": rows})
+	}
+	selected, err := selectWorkloads(catalog, fs.Args())
+	if err != nil {
+		return err
+	}
+	c.resolve()
+	env, err := loadEnv(c)
+	if err != nil {
+		return err
+	}
+	ctx := context.Background()
+	if sub == "check" && !*noFlush {
+		// Filtering metrics makes fakeintake return every series it holds: after a while, more than its client's
+		// timeout allows. The workloads send continuously, so their evidence comes back after a flush.
+		if err := env.FakeIntake.Client().FlushServerAndResetAggregators(); err != nil {
+			return fmt.Errorf("flushing fakeintake: %w", err)
+		}
+	}
+	results := map[string]any{}
+	var failed []string
+	for _, w := range selected {
+		start := time.Now()
+		var res map[string]any
+		switch sub {
+		case "up":
+			res, err = workloadUp(ctx, env, w)
+		case "check":
+			res, err = workloadCheck(env, w, *timeout)
+		case "down":
+			res, err = workloadDown(ctx, env, w)
+		default:
+			return fmt.Errorf("unknown workload subcommand %q: list, up, check or down", sub)
+		}
+		if res == nil {
+			res = map[string]any{}
+		}
+		res["seconds"] = time.Since(start).Seconds()
+		if err != nil {
+			res["error"] = err.Error()
+			failed = append(failed, w.Name)
+		}
+		results[w.Name] = res
+	}
+	if err := report(map[string]any{"step": "workload " + sub, "workloads": results}); err != nil {
+		return err
+	}
+	if len(failed) > 0 {
+		return fmt.Errorf("workload %s failed for: %s", sub, strings.Join(failed, ", "))
+	}
+	return nil
+}
+
+// workloadUp builds the workload's image, if it has one, and applies its manifests in its namespace.
+func workloadUp(ctx context.Context, env *sandboxEnv, w workload) (map[string]any, error) {
+	res := map[string]any{"namespace": w.namespace()}
+	image, err := buildWorkloadImage(env, w)
+	if err != nil {
+		return res, err
+	}
+	if image != "" {
+		res["image"] = image
+	}
+	manifests, err := workloadsFS.ReadFile(path.Join("workloads", w.Name, "manifests.yaml"))
+	if err != nil {
+		return res, err
+	}
+	rendered := strings.NewReplacer("${NAMESPACE}", w.namespace(), "${IMAGE}", image).Replace(string(manifests))
+	if err := ensureNamespace(env, w.namespace()); err != nil {
+		return res, err
+	}
+	applied, err := applyManifests(ctx, env, w.namespace(), rendered)
+	res["applied"] = applied
+	return res, err
+}
+
+// buildWorkloadImage builds the image of the workload's build/ directory on the kind VM, tagged with a
+// hash of its content, and returns its name, or "" when the workload has none.
+func buildWorkloadImage(env *sandboxEnv, w workload) (string, error) {
+	root := path.Join("workloads", w.Name, "build")
+	if _, err := fs.Stat(workloadsFS, root); errors.Is(err, fs.ErrNotExist) {
+		return "", nil
+	}
+	files := map[string][]byte{}
+	err := fs.WalkDir(workloadsFS, root, func(p string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
+			return err
+		}
+		b, err := workloadsFS.ReadFile(p)
+		files[strings.TrimPrefix(p, root+"/")] = b
+		return err
+	})
+	if err != nil {
+		return "", err
+	}
+	image := "staging-lite/workload-" + w.Name + ":" + contentHash(files)
+	if env.RemoteHost == nil {
+		return "", errors.New("the environment state has no remote host: recreate it with `staging-lite up`")
+	}
+	dir := "/tmp/staging-lite-workload-" + w.Name + "-" + fmt.Sprint(time.Now().Unix())
+	for name, content := range files {
+		if err := env.RemoteHost.MkdirAll(path.Dir(path.Join(dir, name))); err != nil {
+			return "", err
+		}
+		if _, err := env.RemoteHost.WriteFile(path.Join(dir, name), content); err != nil {
+			_, _ = env.RemoteHost.Execute("rm -rf " + shellQuote(dir))
+			return "", err
+		}
+	}
+	return image, buildAndImport(env, dir, image, nil)
+}
+
+// contentHash is a short hash of files, so that an unchanged build context keeps its image tag.
+func contentHash(files map[string][]byte) string {
+	names := make([]string, 0, len(files))
+	for n := range files {
+		names = append(names, n)
+	}
+	sort.Strings(names)
+	h := sha256.New()
+	for _, n := range names {
+		fmt.Fprintf(h, "%s\x00%d\x00", n, len(files[n]))
+		h.Write(files[n])
+	}
+	return hex.EncodeToString(h.Sum(nil))[:12]
+}
+
+// applyManifests applies the multi-document YAML manifests with server-side apply, in namespace for the
+// namespaced objects, and returns the kind/name of each object.
+func applyManifests(ctx context.Context, env *sandboxEnv, namespace, manifests string) ([]string, error) {
+	cfg := env.KubernetesCluster.KubernetesClient.K8sConfig
+	dyn, err := dynamic.NewForConfig(cfg)
+	if err != nil {
+		return nil, err
+	}
+	mapper := restmapper.NewDeferredDiscoveryRESTMapper(memory.NewMemCacheClient(env.KubernetesCluster.Client().Discovery()))
+	objects, err := decodeManifests(manifests)
+	if err != nil {
+		return nil, err
+	}
+	var applied []string
+	force := true
+	for _, obj := range objects {
+		gvk := obj.GroupVersionKind()
+		mapping, err := mapper.RESTMapping(gvk.GroupKind(), gvk.Version)
+		if err != nil {
+			return applied, fmt.Errorf("%s %s: %w", gvk.Kind, obj.GetName(), err)
+		}
+		resource := dyn.Resource(mapping.Resource)
+		var ri dynamic.ResourceInterface = resource
+		if mapping.Scope.Name() == meta.RESTScopeNameNamespace {
+			obj.SetNamespace(namespace)
+			ri = resource.Namespace(namespace)
+		}
+		b, err := obj.MarshalJSON()
+		if err != nil {
+			return applied, err
+		}
+		if _, err := ri.Patch(ctx, obj.GetName(), types.ApplyPatchType, b, metav1.PatchOptions{FieldManager: "staging-lite", Force: &force}); err != nil {
+			return applied, fmt.Errorf("applying %s %s: %w", gvk.Kind, obj.GetName(), err)
+		}
+		applied = append(applied, gvk.Kind+"/"+obj.GetName())
+	}
+	return applied, nil
+}
+
+// decodeManifests splits multi-document YAML into objects, skipping empty documents.
+func decodeManifests(manifests string) ([]*unstructured.Unstructured, error) {
+	decoder := utilyaml.NewYAMLOrJSONDecoder(bytes.NewReader([]byte(manifests)), 4096)
+	var objects []*unstructured.Unstructured
+	for {
+		var raw map[string]any
+		if err := decoder.Decode(&raw); errors.Is(err, io.EOF) {
+			return objects, nil
+		} else if err != nil {
+			return nil, err
+		}
+		if len(raw) == 0 {
+			continue
+		}
+		obj := &unstructured.Unstructured{Object: raw}
+		if obj.GetKind() == "" || obj.GetName() == "" {
+			return nil, fmt.Errorf("manifest without a kind or a name: %v", raw)
+		}
+		objects = append(objects, obj)
+	}
+}
+
+// workloadDown deletes the workload's namespace, and everything in it.
+func workloadDown(ctx context.Context, env *sandboxEnv, w workload) (map[string]any, error) {
+	err := env.KubernetesCluster.Client().CoreV1().Namespaces().Delete(ctx, w.namespace(), metav1.DeleteOptions{})
+	if apierrors.IsNotFound(err) {
+		err = nil
+	}
+	return map[string]any{"namespace": w.namespace()}, err
+}
+
+// workloadCheck waits for the workload's evidence in fakeintake.
+func workloadCheck(env *sandboxEnv, w workload, timeout time.Duration) (map[string]any, error) {
+	client := env.FakeIntake.Client()
+	deadline := time.Now().Add(timeout)
+	for {
+		found, missing, err := observe(client, w.Evidence)
+		if err == nil && len(missing) == 0 {
+			return map[string]any{"observed": found}, nil
+		}
+		remaining := time.Until(deadline)
+		if remaining <= 0 {
+			if err != nil {
+				return map[string]any{"observed": found, "missing": missing}, fmt.Errorf("querying fakeintake: %w", err)
+			}
+			return map[string]any{"observed": found, "missing": missing}, fmt.Errorf("not observed within %s: %s", timeout, strings.Join(missing, ", "))
+		}
+		time.Sleep(min(10*time.Second, remaining))
+	}
+}
+
+// observe returns which of the evidence fakeintake has, and which it lacks.
+func observe(client *fakeintakeclient.Client, e evidence) (found, missing []string, err error) {
+	for _, m := range e.Metrics {
+		series, err := client.FilterMetrics(m, fakeintakeclient.WithTags[*aggregator.MetricSeries](e.MetricTags))
+		if err != nil {
+			return found, missing, err
+		}
+		if len(series) > 0 {
+			found = append(found, "metric "+m)
+		} else {
+			missing = append(missing, "metric "+m+" with "+strings.Join(e.MetricTags, ","))
+		}
+	}
+	if e.TraceService != "" {
+		payloads, err := client.GetTraces()
+		if err != nil {
+			return found, missing, err
+		}
+		spans := 0
+		forEachSpan(payloads, func(service, _ string) {
+			if service == e.TraceService {
+				spans++
+			}
+		})
+		if spans > 0 {
+			found = append(found, fmt.Sprintf("%d spans of %s", spans, e.TraceService))
+		} else {
+			missing = append(missing, "spans of "+e.TraceService)
+		}
+	}
+	if e.LogService != "" {
+		logs, err := client.FilterLogs(e.LogService)
+		if err != nil {
+			return found, missing, err
+		}
+		if len(logs) > 0 {
+			found = append(found, fmt.Sprintf("%d logs of %s", len(logs), e.LogService))
+		} else {
+			missing = append(missing, "logs of "+e.LogService)
+		}
+	}
+	return found, missing, nil
+}
+
+// forEachSpan calls fn with the service and the resource of every span of payloads, whatever their
+// format: recent Agents send the string-indexed one, older ones the legacy one.
+func forEachSpan(payloads []*aggregator.TracePayload, fn func(service, resource string)) {
+	for _, p := range payloads {
+		for _, tp := range p.TracerPayloads {
+			for _, chunk := range tp.Chunks {
+				for _, span := range chunk.Spans {
+					fn(span.Service, span.Resource)
+				}
+			}
+		}
+		for _, tp := range p.IdxTracerPayloads {
+			for _, chunk := range tp.GetChunks() {
+				for _, span := range chunk.GetSpans() {
+					fn(fakeintakeclient.IdxStr(tp.GetStrings(), span.GetServiceRef()), fakeintakeclient.IdxStr(tp.GetStrings(), span.GetResourceRef()))
+				}
+			}
+		}
+	}
+}
