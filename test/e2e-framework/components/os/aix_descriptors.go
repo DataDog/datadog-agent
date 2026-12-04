@@ -5,12 +5,11 @@
 
 package os
 
-// AIX 7.x is the only supported AIX line; the minor version comes from the host
-// at provision time and may be overridden through the descriptor.
+// AixDefault carries no version: AIX hosts are not provisioned with a chosen
+// version, it is only known from the host itself.
 var AixDefault = Descriptor{
 	family:       AIXFamily,
 	Flavor:       AixOS,
-	Version:      "7.3",
 	Architecture: PPC64Arch,
 }
 

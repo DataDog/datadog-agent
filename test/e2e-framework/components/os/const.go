@@ -66,8 +66,7 @@ const (
 	// MacOS
 	MacosOS Flavor = (1000 + iota)
 
-	// AIX (IBM AIX on ppc64). Explicit value outside the iota runs above, so
-	// adding it cannot shift any persisted value.
+	// AIX
 	AixOS Flavor = 1500
 	// AlmaLinux is in the Red Hat family. It is given an explicit value, outside the
 	// iota run above, so that adding it does not shift the iota-derived Windows and

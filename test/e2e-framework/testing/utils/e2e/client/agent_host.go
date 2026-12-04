@@ -32,11 +32,7 @@ func newAgentHostExecutor(osFamily os.Family, host *Host, params *agentclientpar
 		baseCommand = fmt.Sprintf(`& "%s\bin\agent.exe"`, installPath)
 	case os.LinuxFamily:
 		baseCommand = "sudo datadog-agent"
-	case os.MacOSFamily:
-		baseCommand = "datadog-agent"
-	case os.AIXFamily:
-		// /usr/bin/datadog-agent is the wrapper script installed by the BFF
-		// package; SSH sessions run as root on the CI AIX host, so no sudo.
+	case os.MacOSFamily, os.AIXFamily:
 		baseCommand = "datadog-agent"
 	default:
 		panic(fmt.Sprintf("unsupported OS family: %v", osFamily))
@@ -63,8 +59,9 @@ func (ae agentHostExecutor) restart() error {
 	case os.WindowsFamily:
 		cmd = "Restart-Service -Name datadogagent"
 	case os.AIXFamily:
-		// The AIX agent runs under SRC (System Resource Controller)
-		cmd = "stopsrc -s datadog-agent; sleep 2; startsrc -s datadog-agent"
+		// SRC: stopsrc is asynchronous, wait for the subsystem to be down
+		// before starting it again, or startsrc refuses with "already active"
+		cmd = "stopsrc -s datadog-agent; i=0; while lssrc -s datadog-agent 2>/dev/null | tail -1 | grep -qE 'active|stopping'; do sleep 1; i=`expr $i + 1`; [ $i -gt 30 ] && break; done; startsrc -s datadog-agent"
 	default:
 		cmd = "sudo systemctl restart datadog-agent"
 	}
