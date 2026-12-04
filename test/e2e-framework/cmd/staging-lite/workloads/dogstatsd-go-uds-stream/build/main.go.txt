@@ -1,0 +1,26 @@
+// Command emitter sends DogStatsD metrics over the address in DD_DOGSTATSD_URL.
+package main
+
+import (
+	"log"
+	"math/rand"
+	"os"
+	"time"
+
+	"github.com/DataDog/datadog-go/v5/statsd"
+)
+
+func main() {
+	client, err := statsd.New(os.Getenv("DD_DOGSTATSD_URL"), statsd.WithTags([]string{"workload:dogstatsd-go-uds-stream"}))
+	if err != nil {
+		log.Fatal(err)
+	}
+	defer client.Close()
+	for {
+		_ = client.Incr("environment.dogstatsd.requests", []string{"route:/items"}, 1)
+		_ = client.Gauge("environment.dogstatsd.queue_depth", float64(rand.Intn(100)), nil, 1)
+		_ = client.Histogram("environment.dogstatsd.latency", rand.Float64()*50, nil, 1)
+		_ = client.Distribution("environment.dogstatsd.payload_size", float64(rand.Intn(4096)), nil, 1)
+		time.Sleep(100 * time.Millisecond)
+	}
+}
