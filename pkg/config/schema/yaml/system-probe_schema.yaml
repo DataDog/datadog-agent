@@ -843,6 +843,41 @@ properties:
         node_type: setting
         type: boolean
         default: true
+      tcp_socket_counters_recv_bytes:
+        node_type: setting
+        type: string
+        default: app
+        enum:
+        - app
+        - received
+        description: |-
+          Experimental. With tcp_stats_source set to socket_counters, what recv_bytes counts: "app" is
+          what the application read (as with syscall_probes), "received" is the in-order bytes the
+          kernel received, read or not.
+      tcp_socket_counters_sent_bytes:
+        node_type: setting
+        type: string
+        default: app
+        enum:
+        - app
+        - acked
+        - sent
+        description: |-
+          Experimental. With tcp_stats_source set to socket_counters, what sent_bytes counts: "app" is
+          what the application wrote (as with syscall_probes), "acked" is the bytes the peer
+          acknowledged, and "sent" is the bytes put on the wire, retransmits included.
+      tcp_stats_source:
+        node_type: setting
+        type: string
+        default: syscall_probes
+        enum:
+        - syscall_probes
+        - socket_counters
+        description: |-
+          Experimental. How the fentry tracer collects TCP byte, packet and retransmit counts.
+          "syscall_probes" hooks every TCP send and receive. "socket_counters" reads the kernel's
+          per-socket counters at each poll and at close instead. It falls back to syscall_probes when
+          the kernel doesn't support it, and it doesn't apply to the other tracers.
   service_monitoring_config:
     $ref: system-probe-usm.yaml
   ping:

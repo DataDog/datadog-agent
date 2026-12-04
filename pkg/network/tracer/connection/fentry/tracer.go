@@ -27,6 +27,7 @@ import (
 	"github.com/DataDog/datadog-agent/pkg/network/filter"
 	ssluprobes "github.com/DataDog/datadog-agent/pkg/network/tracer/connection/ssl-uprobes"
 	"github.com/DataDog/datadog-agent/pkg/network/tracer/connection/util"
+	"github.com/DataDog/datadog-agent/pkg/util/log"
 )
 
 const probeUID = "net"
@@ -136,9 +137,21 @@ func initFentryTracer(ar bytecode.AssetReader, o manager.Options, config *config
 	isClassificationSupported := ClassificationSupported(config)
 
 	// Use the config to determine what kernel probes should be enabled
-	enabledProbes, err := enabledPrograms(config, isClassificationSupported, o.MapEditors[probes.ConntrackMap] != nil)
+	socketCounters := useSocketCounters(config)
+	enabledProbes, err := enabledPrograms(config, isClassificationSupported, o.MapEditors[probes.ConntrackMap] != nil, socketCounters)
 	if err != nil {
 		return nil, fmt.Errorf("error selecting fentry programs: %w", err)
+	}
+	util.AddBoolConst(&o, "tcp_socket_counters_enabled", socketCounters)
+	if socketCounters {
+		sentMode, recvMode, err := socketCountersModes(config)
+		if err != nil {
+			return nil, err
+		}
+		o.ConstantEditors = append(o.ConstantEditors,
+			manager.ConstantEditor{Name: "tcp_socket_counters_sent_mode", Value: sentMode},
+			manager.ConstantEditor{Name: "tcp_socket_counters_recv_mode", Value: recvMode})
+		log.Infof("fentry tracer: TCP stats from socket counters (sent_bytes=%s, recv_bytes=%s)", config.TCPSocketCountersSentBytes, config.TCPSocketCountersRecvBytes)
 	}
 
 	initManager(m)
@@ -222,6 +235,10 @@ func initFentryTracer(ar bytecode.AssetReader, o manager.Options, config *config
 		}
 		if _, ok := tailCallsIdentifiersSet[pid]; ok {
 			// tail calls should be enabled (a.k.a. not excluded) but not activated.
+			continue
+		}
+		if funcName == SocketCountersSyncIter {
+			// a map iterator: the manager can't attach it, since attaching needs the map
 			continue
 		}
 		o.ActivatedProbes = append(

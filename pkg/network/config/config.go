@@ -285,6 +285,26 @@ type Config struct {
 
 	// EnableSKTracer enables to experimental sk tracer
 	EnableSKTracer bool
+
+	// TCPStatsSource selects how the fentry tracer collects TCP byte, packet and retransmit counts:
+	// TCPStatsSourceSyscallProbes or TCPStatsSourceSocketCounters
+	TCPStatsSource string
+	// TCPSocketCountersSentBytes is what sent_bytes counts with socket counters: app, acked or sent
+	TCPSocketCountersSentBytes string
+	// TCPSocketCountersRecvBytes is what recv_bytes counts with socket counters: app or received
+	TCPSocketCountersRecvBytes string
+}
+
+const (
+	// TCPStatsSourceSyscallProbes hooks every TCP send and receive
+	TCPStatsSourceSyscallProbes = "syscall_probes"
+	// TCPStatsSourceSocketCounters reads the kernel's per-socket TCP counters at each poll and at close
+	TCPStatsSourceSocketCounters = "socket_counters"
+)
+
+// TCPSocketCountersEnabled returns whether the fentry tracer should use socket counters for TCP
+func (c *Config) TCPSocketCountersEnabled() bool {
+	return c.TCPStatsSource == TCPStatsSourceSocketCounters
 }
 
 // New creates a config for the network tracer
@@ -371,6 +391,10 @@ func New() *Config {
 		EnableFentry:        cfg.GetBool(sysconfig.FullKeyPath(netNS, "enable_fentry")),
 		AllowKprobeFallback: cfg.GetBool(sysconfig.FullKeyPath(netNS, "allow_kprobe_fallback")),
 		EnableSKTracer:      cfg.GetBool(sysconfig.FullKeyPath(netNS, "enable_sk_tracer")),
+
+		TCPStatsSource:             cfg.GetString(sysconfig.FullKeyPath(netNS, "tcp_stats_source")),
+		TCPSocketCountersSentBytes: cfg.GetString(sysconfig.FullKeyPath(netNS, "tcp_socket_counters_sent_bytes")),
+		TCPSocketCountersRecvBytes: cfg.GetString(sysconfig.FullKeyPath(netNS, "tcp_socket_counters_recv_bytes")),
 
 		DarwinConnectionTracerBackend:          cfg.GetString(sysconfig.FullKeyPath(netNS, "darwin_connection_tracer_backend")),
 		DarwinConnectionTracerPacketEnabled:    cfg.GetBool(sysconfig.FullKeyPath(netNS, "darwin_connection_tracer_packet_enabled")),
