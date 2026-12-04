@@ -148,7 +148,7 @@ func (s *upgradeScenarioSuite) TestUpgradeSuccessfulFromDebRPM() {
 	s.setCatalog(s.testCatalog())
 
 	timestamp := s.host.LastJournaldTimestamp()
-	s.startExperiment(datadogAgent, s.pipelineAgentVersion)
+	s.mustStartExperiment(datadogAgent, s.pipelineAgentVersion)
 	s.assertSuccessfulAgentStartExperiment(timestamp, s.pipelineAgentVersion)
 
 	// Assert stable symlink still exists properly
@@ -157,7 +157,7 @@ func (s *upgradeScenarioSuite) TestUpgradeSuccessfulFromDebRPM() {
 	state.AssertSymlinkExists("/opt/datadog-packages/run/datadog-agent/"+currentVersion, "/opt/datadog-agent", "root", "root")
 
 	timestamp = s.host.LastJournaldTimestamp()
-	s.promoteExperiment(datadogAgent)
+	s.mustPromoteExperiment(datadogAgent)
 	s.assertSuccessfulAgentPromoteExperiment(timestamp, s.pipelineAgentVersion)
 	state = s.host.State()
 	state.AssertPathDoesNotExist("/opt/datadog-agent")
@@ -233,12 +233,12 @@ func (s *upgradeScenarioSuite) TestBackendFailure() {
 	s.setCatalog(s.testCatalog())
 
 	timestamp := s.host.LastJournaldTimestamp()
-	s.startExperiment(datadogAgent, s.pipelineAgentVersion)
+	s.mustStartExperiment(datadogAgent, s.pipelineAgentVersion)
 	s.assertSuccessfulAgentStartExperiment(timestamp, s.pipelineAgentVersion)
 
 	// Receive a failure from the backend, stops the experiment
 	timestamp = s.host.LastJournaldTimestamp()
-	s.stopExperiment(datadogAgent)
+	s.mustStopExperiment(datadogAgent)
 	s.assertSuccessfulAgentStopExperiment(timestamp)
 }
 
@@ -261,7 +261,7 @@ func (s *upgradeScenarioSuite) TestExperimentFailure() {
 
 	// Receive a failure from the experiment, stops the experiment
 	beforeStatus := s.getInstallerStatus()
-	s.stopExperiment(datadogAgent)
+	s.mustStopExperiment(datadogAgent)
 	afterStatus := s.getInstallerStatus()
 
 	require.Equal(s.T(), beforeStatus.Packages.States["datadog-agent"], afterStatus.Packages.States["datadog-agent"])
@@ -310,7 +310,7 @@ func (s *upgradeScenarioSuite) TestStopWithoutExperiment() {
 
 	s.setCatalog(s.testCatalog())
 	beforeStatus := s.getInstallerStatus()
-	s.stopExperiment(datadogAgent)
+	s.mustStopExperiment(datadogAgent)
 
 	afterStatus := s.getInstallerStatus()
 	require.Equal(s.T(), beforeStatus.Packages.States["datadog-agent"], afterStatus.Packages.States["datadog-agent"])
@@ -508,12 +508,27 @@ func (s *upgradeScenarioSuite) stopExperiment(pkg packageName) (string, error) {
 	return s.Env().RemoteHost.Execute(cmd)
 }
 
+func (s *upgradeScenarioSuite) mustStartExperiment(pkg packageName, version string) {
+	_, err := s.startExperiment(pkg, version)
+	require.NoError(s.T(), err, "Failed to start experiment: %s", s.Env().RemoteHost.MustExecute("cat /tmp/start_experiment.log"))
+}
+
+func (s *upgradeScenarioSuite) mustPromoteExperiment(pkg packageName) {
+	_, err := s.promoteExperiment(pkg)
+	require.NoError(s.T(), err, "Failed to promote experiment: %s", s.Env().RemoteHost.MustExecute("cat /tmp/promote_experiment.log"))
+}
+
+func (s *upgradeScenarioSuite) mustStopExperiment(pkg packageName) {
+	_, err := s.stopExperiment(pkg)
+	require.NoError(s.T(), err, "Failed to stop experiment: %s", s.Env().RemoteHost.MustExecute("cat /tmp/stop_experiment.log"))
+}
+
 func (s *upgradeScenarioSuite) setCatalog(newCatalog catalog) {
 	serializedCatalog, err := json.Marshal(newCatalog)
 	s.Require().NoError(err)
 	s.T().Logf("Running: daemon set-catalog '%s'", string(serializedCatalog))
 
-	assert.Eventually(s.T(), func() bool {
+	require.Eventually(s.T(), func() bool {
 		_, err := s.Env().RemoteHost.Execute(fmt.Sprintf(
 			"sudo datadog-installer daemon set-catalog '%s'", serializedCatalog),
 		)
@@ -655,11 +670,11 @@ func (s *upgradeScenarioSuite) getInstallerStatus() (status installerStatus) {
 
 func (s *upgradeScenarioSuite) executeAgentGoldenPath() {
 	timestamp := s.host.LastJournaldTimestamp()
-	s.startExperiment(datadogAgent, s.pipelineAgentVersion)
+	s.mustStartExperiment(datadogAgent, s.pipelineAgentVersion)
 	s.assertSuccessfulAgentStartExperiment(timestamp, s.pipelineAgentVersion)
 
 	timestamp = s.host.LastJournaldTimestamp()
-	s.promoteExperiment(datadogAgent)
+	s.mustPromoteExperiment(datadogAgent)
 	s.assertSuccessfulAgentPromoteExperiment(timestamp, s.pipelineAgentVersion)
 }
 
