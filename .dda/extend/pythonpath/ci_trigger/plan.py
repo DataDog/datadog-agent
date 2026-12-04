@@ -57,16 +57,23 @@ def glob_match(name: str, pattern: str) -> bool:
 
 @dataclass(frozen=True)
 class Selector:
-    """One selection criterion. `mode` is reported in the output and the telemetry."""
+    """One selection criterion. `mode` is reported in the output and the telemetry.
+
+    A `job` selector matches names with a pattern. Other modes (`team`, ...) resolve up front to the
+    configuration jobs they select, in `jobs`.
+    """
 
     mode: str
     value: str
+    jobs: frozenset[str] | None = field(default=None, compare=False)
 
     def matches_name(self, name: str) -> bool:
         """Match a pipeline job name (`job: [matrix values]`) or a configuration job name."""
+        if self.jobs is not None:
+            return base_job_name(name) in self.jobs
         if self.mode == "job":
             return glob_match(name, self.value)
-        raise ValueError(f"unsupported selection mode {self.mode!r}")
+        raise ValueError(f"selection mode {self.mode!r} needs its jobs resolved")
 
     def __str__(self) -> str:
         return f"--{self.mode} {self.value}"
