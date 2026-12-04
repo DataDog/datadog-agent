@@ -57,15 +57,24 @@ type Processor struct {
 	failoverConfig            failoverConfig
 
 	// Telemetry
-	pipelineMonitor metrics.PipelineMonitor
-	utilization     metrics.UtilizationMonitor
-	instanceID      string
+	pipelineMonitor  metrics.PipelineMonitor
+	utilization      metrics.UtilizationMonitor
+	instanceID       string
+	terminalLoss     func(*message.Message)
+	disableMRF       bool
+	selectForRouting func(*message.Message) bool
 }
 
 // New returns an initialized Processor with config support for failover notifications.
 func New(config pkgconfigmodel.Reader, inputChan, outputChan chan *message.Message, processingRules []*config.ProcessingRule,
 	tagFilters *tagfilter.Filters, encoder Encoder, diagnosticMessageReceiver diagnostic.MessageReceiver, hostname hostnameinterface.Component,
 	pipelineMonitor metrics.PipelineMonitor, instanceID string) *Processor {
+	return newProcessor(config, inputChan, outputChan, processingRules, tagFilters, encoder, diagnosticMessageReceiver, hostname, pipelineMonitor, instanceID, nil, true)
+}
+
+func newProcessor(config pkgconfigmodel.Reader, inputChan, outputChan chan *message.Message, processingRules []*config.ProcessingRule,
+	tagFilters *tagfilter.Filters, encoder Encoder, diagnosticMessageReceiver diagnostic.MessageReceiver, hostname hostnameinterface.Component,
+	pipelineMonitor metrics.PipelineMonitor, instanceID string, terminalLoss func(*message.Message), enableMRF bool) *Processor {
 
 	p := &Processor{
 		config:                    config,
@@ -81,16 +90,32 @@ func New(config pkgconfigmodel.Reader, inputChan, outputChan chan *message.Messa
 		pipelineMonitor:           pipelineMonitor,
 		utilization:               pipelineMonitor.MakeUtilizationMonitor(metrics.ProcessorTlmName, instanceID),
 		instanceID:                instanceID,
+		terminalLoss:              terminalLoss,
+		disableMRF:                !enableMRF,
 	}
 
-	// Initialize cached failover config
-	p.updateFailoverConfig()
-
-	// Register for config change notifications
-	if config != nil {
-		config.OnUpdate(p.onLogsFailoverSettingChanged)
+	if enableMRF {
+		// Initialize cached failover config and register for updates only for
+		// the existing default path. Injected endpoint selection is injected.
+		p.updateFailoverConfig()
+		if config != nil {
+			config.OnUpdate(p.onLogsFailoverSettingChanged)
+		}
 	}
 
+	return p
+}
+
+// NewForRouting keeps processing and encoding shared while leaving MRF
+// activation and allowlist classification out of injected endpoint routing.
+// selectForRouting runs once after common processing and metadata preparation,
+// before rendering destroys access to structured attributes. It must be local
+// and bounded. If it returns false, it owns the progress outcome.
+func NewForRouting(config pkgconfigmodel.Reader, inputChan, outputChan chan *message.Message, processingRules []*config.ProcessingRule,
+	tagFilters *tagfilter.Filters, encoder Encoder, diagnosticMessageReceiver diagnostic.MessageReceiver, hostname hostnameinterface.Component,
+	pipelineMonitor metrics.PipelineMonitor, instanceID string, terminalLoss func(*message.Message), selectForRouting func(*message.Message) bool) *Processor {
+	p := newProcessor(config, inputChan, outputChan, processingRules, tagFilters, encoder, diagnosticMessageReceiver, hostname, pipelineMonitor, instanceID, terminalLoss, false)
+	p.selectForRouting = selectForRouting
 	return p
 }
 
@@ -146,6 +171,9 @@ func (p *Processor) Start() {
 	go p.run()
 }
 
+// InputChan returns the processor's input for provider owned dispatch.
+func (p *Processor) InputChan() chan *message.Message { return p.inputChan }
+
 // Stop stops the Processor,
 // this call blocks until inputChan is flushed
 func (p *Processor) Stop() {
@@ -195,6 +223,16 @@ func (p *Processor) run() {
 }
 
 func (p *Processor) processMessage(msg *message.Message) {
+	if msg.RoutingBarrier() != nil {
+		p.outputChan <- msg
+		return
+	}
+	forwarded := false
+	defer func() {
+		if !forwarded && p.terminalLoss != nil {
+			p.terminalLoss(msg)
+		}
+	}()
 	p.utilization.Start()
 	defer p.utilization.Stop()
 	defer p.pipelineMonitor.ReportComponentEgress(msg, metrics.ProcessorTlmName, p.instanceID)
@@ -213,6 +251,15 @@ func (p *Processor) processMessage(msg *message.Message) {
 		metrics.LogsProcessed.Add(1)
 		metrics.TlmLogsProcessed.Inc()
 
+		if p.selectForRouting != nil {
+			// Prepare existing metadata while structured attributes are still available.
+			p.resolveTagFilter(msg)
+			if !p.selectForRouting(msg) {
+				forwarded = true // The callback owns exclusion or unresolved selection.
+				return
+			}
+		}
+
 		// render the message
 		rendered, err := msg.Render()
 		if err != nil {
@@ -226,8 +273,10 @@ func (p *Processor) processMessage(msg *message.Message) {
 		// report this message to diagnostic receivers (e.g. `stream-logs` command)
 		p.diagnosticMessageReceiver.HandleMessage(msg, rendered, "")
 
-		if p.failoverConfig.isFailoverActive {
+		if p.failoverConfig.isFailoverActive && !p.disableMRF {
 			p.filterMRFMessages(msg)
+		} else if p.disableMRF {
+			msg.IsMRFAllow = false
 		}
 
 		// encode the message to its final format, it is done in-place
@@ -238,6 +287,7 @@ func (p *Processor) processMessage(msg *message.Message) {
 
 		p.utilization.Stop() // Explicitly call stop here to avoid counting writing on the output channel as processing time
 		p.outputChan <- msg
+		forwarded = true
 		p.pipelineMonitor.ReportComponentIngress(msg, metrics.StrategyTlmName, p.instanceID)
 	}
 }

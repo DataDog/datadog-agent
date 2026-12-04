@@ -1,0 +1,238 @@
+# SPDX-FileCopyrightText: 2026-present Datadog, Inc. <dev@datadoghq.com>
+#
+# SPDX-License-Identifier: MIT
+from __future__ import annotations
+
+from typing import TYPE_CHECKING
+
+import click
+from dda.cli.base import dynamic_command, pass_app
+
+if TYPE_CHECKING:
+    from dda.cli.application import Application
+
+# Ask before playing more jobs than this, unless --yes is passed.
+CONFIRM_THRESHOLD = 50
+
+
+@dynamic_command(short_help="Start selected manual jobs on a PR's existing pipeline", features=["codeowners"])
+@click.option(
+    "--job",
+    "-j",
+    "jobs",
+    multiple=True,
+    help="Name of the job to start; `*` and `?` are wildcards (quote them). Repeatable.",
+)
+@click.option(
+    "--team",
+    "-t",
+    "teams",
+    multiple=True,
+    help="Start the test jobs this team owns in .gitlab/JOBOWNERS (e.g. agent-devx). Repeatable.",
+)
+@click.option(
+    "--pr", "pr_reference", help="Pull request: number, owner/repo#N or URL. Default: the current branch's PR."
+)
+@click.option("--repo", help="owner/repo of the pull request, when --pr is a bare number outside a checkout.")
+@click.option("--dry-run", is_flag=True, help="Show what would be started, start nothing.")
+@click.option("--wait/--no-wait", default=True, help="Wait until every selected job has started (default).")
+@click.option("--timeout", type=int, default=120, show_default=True, help="Minutes to wait at most.")
+@click.option("--interval", type=int, default=60, show_default=True, help="Seconds between checks.")
+@click.option("--yes", "-y", is_flag=True, help=f"Do not ask for confirmation above {CONFIRM_THRESHOLD} jobs.")
+@click.option("--json", "as_json", is_flag=True, help="Print one JSON document on stdout; progress goes to stderr.")
+@pass_app
+def cmd(
+    app: Application,
+    *,
+    jobs: tuple[str, ...],
+    teams: tuple[str, ...],
+    pr_reference: str | None,
+    repo: str | None,
+    dry_run: bool,
+    wait: bool,
+    timeout: int,
+    interval: int,
+    yes: bool,
+    as_json: bool,
+) -> None:
+    """
+    Start selected manual jobs on the pull request's existing pipeline.
+
+    No new pipeline is created: only jobs already on the newest DDCI request for the PR head commit
+    are started. The manual jobs they need (KMT environment setup, E2E init, ...) are started first;
+    by default the command then waits until the selected jobs can be started. With --no-wait, jobs
+    that provision infrastructure are not started; on a timeout, the KMT environments started for
+    jobs that never started are cleaned up.
+    Tokens are minted on demand by ddtool, so nothing has to be configured.
+
+    Exit codes: 0 all started; 1 usage error; 2 some jobs are not started yet (--no-wait or timeout,
+    re-run later); 3 ddtool/ddci-api unavailable or partial job list; 4 a selection matches no job,
+    or a selected job is not on this pipeline; 5 a job could not be started; 6 a job needed by
+    a selected job failed.
+
+    Examples:
+
+        dda test trigger --job 'new-e2e-process*' --dry-run
+
+        dda test trigger --pr 12345 --job new-e2e-language-detection --json
+
+        dda test trigger --team container-experiences --dry-run
+
+    Selections can be combined; the union of what they select is started.
+    """
+    import json
+
+    from ci_trigger.ddci import DdciClient
+    from ci_trigger.gitlab import GitlabClient, JobStarter
+    from ci_trigger.gitlab_config import GitlabConfig, GitlabConfigError, file_lister, file_reader
+    from ci_trigger.http import CiApiError
+    from ci_trigger.plan import ExitCode, Selector, Trigger, select_request
+    from ci_trigger.pr import PullRequestError, resolve_pull_request
+    from ci_trigger.selection import SelectionError, team_selector
+    from utils.jobowners import JOBOWNERS_PATH, JobOwners
+
+    context: dict = {}
+
+    def fail(message: str, code: int):
+        """Exit early; with --json, still print a document scripts can read."""
+        if as_json:
+            document = {"error": message, "exit_code": int(code), "dry_run": dry_run, **context}
+            app.output(json.dumps(document, indent=2), markup=False)
+        app.abort(message, code=int(code))
+
+    if not (jobs or teams):
+        fail("Nothing selected: pass at least one --job or --team.", ExitCode.USAGE)
+
+    try:
+        pr = resolve_pull_request(pr_reference, repo)
+    except PullRequestError as e:
+        fail(str(e), ExitCode.USAGE)
+    context["pull_request"] = {"url": pr.url, "number": pr.number, "head_sha": pr.head_sha}
+    if pr.state != "OPEN":
+        app.display_warning(f"{pr.url} is {pr.state.lower()}.")
+
+    root, ref = _config_location(app, pr.head_sha)
+    try:
+        with app.status(f"Loading the GitLab CI configuration at {(ref or 'the working tree')[:10]}"):
+            config = GitlabConfig.load(file_reader(root, ref), file_lister(root, ref))
+    except (GitlabConfigError, OSError) as e:
+        fail(f"Cannot load the GitLab CI configuration: {e}", ExitCode.USAGE)
+
+    selectors = [Selector("job", pattern) for pattern in jobs]
+    try:
+        if teams:
+            if ref is None:
+                # Ownership must come from the commit the pipeline runs, not from the working tree.
+                fail("--team needs the PR's head commit locally; fetch it and re-run.", ExitCode.USAGE)
+            jobowners = file_reader(root, ref)(JOBOWNERS_PATH)
+            if jobowners is None:
+                fail(f"{JOBOWNERS_PATH} not found", ExitCode.USAGE)
+            owners = JobOwners(jobowners)
+            selectors += [team_selector(team, owners, config) for team in teams]
+    except (SelectionError, GitlabConfigError) as e:
+        # Selecting resolves every test job of the configuration: a broken template elsewhere shows up here
+        fail(str(e), ExitCode.USAGE)
+
+    client = DdciClient()
+
+    def refresh_request(previous):
+        requests = client.find_requests(
+            organization=pr.owner, repository=pr.repo, commit=pr.head_sha, pull_request=pr.number
+        )
+        if previous is not None:
+            # Stay on the request picked at start: a retry creates a newer one for the same commit.
+            return next((r for r in requests if r.id == previous.id), previous)
+        request = select_request(requests)
+        if request is None:
+            fail(
+                f"No DDCI request yet for the head commit {pr.head_sha} of {pr.url}. "
+                "Push, or wait for the pipeline to be created, then re-run.",
+                code=ExitCode.PENDING,
+            )
+        return request
+
+    def on_event(kind: str, text: str) -> None:
+        if kind == "played":
+            app.display_success(f"started {text}")
+        elif kind == "would_play":
+            app.display_info(f"would start {text}")
+        elif kind == "failed":
+            app.display_error(f"failed to start {text}")
+        elif kind == "warning":
+            app.display_warning(text)
+        else:
+            app.display_waiting(text)
+
+    trigger = Trigger(
+        client,
+        config,
+        selectors,
+        dry_run=dry_run,
+        start_provisioning=wait,
+        starter=JobStarter(client, GitlabClient()),
+        on_event=on_event,
+    )
+    for selection in trigger.unmatched:
+        app.display_warning(f"{selection}: matches no job of the GitLab CI configuration.")
+    if not trigger.targets:
+        fail("Nothing to start.", ExitCode.NO_MATCH)
+    app.display_info(f"Selected {len(trigger.targets)} job(s): {', '.join(t.name for t in trigger.targets)}")
+    if (
+        not dry_run
+        and len(trigger.targets) > CONFIRM_THRESHOLD
+        and not yes
+        and not app.confirm(f"Start {len(trigger.targets)} jobs and the manual jobs they need?", default=False)
+    ):
+        fail("Aborted.", ExitCode.USAGE)
+
+    try:
+        trigger.run(refresh_request, wait=wait, timeout=timeout * 60, interval=interval)
+    except CiApiError as e:
+        app.display_error(str(e))
+        trigger.is_partial = True
+
+    if trigger.is_partial:
+        app.display_warning("ddci-api returned a partial job list: some matching jobs may be missing.")
+    elif trigger.submission_pending:
+        app.display_warning("The pipeline is still being created; re-run in a minute.")
+    if trigger.request is not None:
+        app.display_info(f"Pipeline: {trigger.request.ui_url or trigger.request.id}")
+    for target in trigger.targets:
+        line = f"{target.name}: {target.state.replace('_', ' ')}" + (f" ({target.reason})" if target.reason else "")
+        if target.state in ("started", "would_start", "already_started"):
+            app.display_success(line)
+        elif target.state == "waiting":
+            app.display_waiting(line)
+        else:
+            app.display_warning(line)
+
+    result = trigger.to_dict()
+    result["pull_request"] = {"url": pr.url, "number": pr.number, "head_sha": pr.head_sha}
+    if as_json:
+        app.output(json.dumps(result, indent=2), markup=False)
+    code = trigger.exit_code()
+    if code != ExitCode.OK:
+        app.abort(code=int(code))
+
+
+def _config_location(app: Application, sha: str):
+    """Where to read the GitLab CI configuration from: the PR head commit when it is available locally."""
+    import subprocess
+
+    from dda.utils.fs import Path
+
+    def git(*args: str) -> subprocess.CompletedProcess:
+        # Captured: git's messages must not reach stdout, which --json keeps for the result
+        return subprocess.run(["git", *args], cwd=root, capture_output=True, text=True, check=False)
+
+    root = Path.cwd()
+    toplevel = git("rev-parse", "--show-toplevel")
+    if toplevel.returncode != 0:
+        app.abort("Run this command from a datadog-agent checkout.", code=1)
+    root = Path(toplevel.stdout.strip())
+    if git("cat-file", "-e", f"{sha}^{{commit}}").returncode != 0:
+        git("fetch", "--quiet", "origin", sha)
+    if git("cat-file", "-e", f"{sha}^{{commit}}").returncode == 0:
+        return root, sha
+    app.display_warning(f"Commit {sha[:10]} is not available locally; using the GitLab CI files of the working tree.")
+    return root, None
