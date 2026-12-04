@@ -174,7 +174,6 @@ new-e2e-windows-ddot-package-a7-x86_64:
     - .new-e2e_agent_a7
   variables:
     TARGETS: ./tests/installer/windows
-    EXTRA_PARAMS: --run "TestDDOTInstalls|TestAgentMSIInstallsDDOTPackage"
     TEAM: windows-products
   needs:
     - setup_agent_version
