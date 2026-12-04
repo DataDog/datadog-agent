@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"regexp"
 	"strconv"
 	"strings"
@@ -41,6 +42,27 @@ func requestTarget(req *http.Request) string {
 	return req.URL.Path + "?" + req.URL.RawQuery
 }
 
+// requestErrorClass describes a failed request without its error text.
+func requestErrorClass(err error) string {
+	switch {
+	case errors.Is(err, context.Canceled):
+		return "canceled"
+	case errors.Is(err, context.DeadlineExceeded):
+		return "timeout"
+	}
+	var urlErr *url.Error
+	if errors.As(err, &urlErr) {
+		if urlErr.Timeout() {
+			return urlErr.Op + " timeout"
+		}
+		if urlErr.Err != nil && strings.Contains(urlErr.Err.Error(), "redirects") {
+			return urlErr.Op + " redirect limit"
+		}
+		return urlErr.Op + " transport error"
+	}
+	return "transport error"
+}
+
 // executeRequest performs an HTTP request and logs it at debug level. Every Versa API call
 // the Agent makes goes through here, so enabling debug logs yields one line per call with
 // the method, path, query parameters, response code, and how long it took.
@@ -50,7 +72,9 @@ func (client *Client) executeRequest(req *http.Request, httpClient *http.Client)
 	elapsed := timeNow().Sub(start).Round(time.Millisecond)
 
 	if err != nil {
-		log.Debugf("Versa API call %s %s failed after %s: %v", req.Method, requestTarget(req), elapsed, err)
+		// Only the path and a class of error: the error text can carry a redirect's
+		// Location URL or the request's query string.
+		log.Debugf("Versa API call %s %s failed after %s: %s", req.Method, req.URL.Path, elapsed, requestErrorClass(err))
 		return nil, err
 	}
 
