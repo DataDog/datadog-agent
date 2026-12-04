@@ -153,10 +153,20 @@ class GitDiffAndEnvTests(unittest.TestCase):
         self.assertEqual(env["GOCACHE"], "/tmp/ci-cache/go-build")
         self.assertEqual(env["GOMODCACHE"], "/tmp/ci-cache/go/mod")
 
-        env2: dict[str, str] = {"XDG_CACHE_HOME": "/tmp/ci-cache", "GOCACHE": "/custom/go-build"}
+        # Matches tools/bazel: non-empty XDG_CACHE_HOME overwrites empty and inherited Go cache vars.
+        env2: dict[str, str] = {
+            "XDG_CACHE_HOME": "/ci/.cache",
+            "GOCACHE": "",
+            "GOMODCACHE": "/image/gomod",
+        }
         bazel_lint.configure_go_cache_env(env2)
-        self.assertEqual(env2["GOCACHE"], "/custom/go-build")
-        self.assertEqual(env2["GOMODCACHE"], "/tmp/ci-cache/go/mod")
+        self.assertEqual(env2["GOCACHE"], "/ci/.cache/go-build")
+        self.assertEqual(env2["GOMODCACHE"], "/ci/.cache/go/mod")
+
+        # Without XDG_CACHE_HOME, existing values are left untouched.
+        env3: dict[str, str] = {"GOCACHE": "/custom/go-build"}
+        bazel_lint.configure_go_cache_env(env3)
+        self.assertEqual(env3, {"GOCACHE": "/custom/go-build"})
 
     def test_to_exclude_pathspec_handles_plain_and_glob_magic(self) -> None:
         self.assertEqual(bazel_lint._to_exclude_pathspec("MODULE.bazel.lock"), ":(exclude)MODULE.bazel.lock")
@@ -271,6 +281,7 @@ exit 0
                     start_ts=1,
                     end_ts=2,
                     log_path=dummy_log,
+                    scoped_diff_reported=True,
                 ),
             ]
             self.assertIsNone(bazel_lint.check_unscoped_git_diff(str(repo), root, failed_mod_tidy))
@@ -283,6 +294,44 @@ exit 0
             guard_log = guard_result.log_path.read_text(encoding="utf-8")
             self.assertIn("tracked_unrelated.txt", guard_log)
             self.assertNotIn("pkg/sub/deps.MODULE.bazel", guard_log)
+
+    def test_failed_generator_that_modified_owned_file_before_diff_is_still_caught(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            repo = root / "repo"
+            _init_git_repo(repo)
+
+            launchers = {
+                spec.target: _write_executable(root / "scripts" / spec.script_name, "#!/usr/bin/env bash\nexit 0\n")
+                for spec in bazel_lint.TOOL_SPECS
+            }
+            fake_bin = root / "bin"
+            # Simulate `bazel mod tidy` editing MODULE.bazel and exiting 2 before its scoped git diff runs.
+            _write_executable(
+                fake_bin / "bazel",
+                f"""#!/usr/bin/env bash
+if [ "$1" = "mod" ] && [ "$2" = "tidy" ]; then
+  echo "# partial edit before failure" >> {shlex.quote(str(repo / "MODULE.bazel"))}
+  echo "mod tidy failed mid-run" >&2
+  exit 2
+fi
+exit 0
+""",
+            )
+
+            logs_dir = root / "logs"
+            logs_dir.mkdir()
+            with mock.patch.dict(os.environ, {"PATH": f"{fake_bin}:{os.environ['PATH']}"}):
+                results = bazel_lint.run_all_checks(str(repo), launchers, logs_dir)
+
+            by_name = {r.name: r for r in results}
+            self.assertEqual(by_name["bazel:mod-tidy"].returncode, 2)
+            self.assertFalse(by_name["bazel:mod-tidy"].scoped_diff_reported)
+            self.assertIn("git:diff-clean", by_name)
+            self.assertFalse(by_name["git:diff-clean"].passed)
+            guard_log = by_name["git:diff-clean"].log_path.read_text(encoding="utf-8")
+            self.assertIn("MODULE.bazel", guard_log)
+            self.assertIn("partial edit before failure", guard_log)
 
 
 class QueryAndParallelExecutionTests(unittest.TestCase):
@@ -524,6 +573,35 @@ sys.exit(0)
         self.assertIn("Blocked: failed to prepare //:gazelle.", out)
         self.assertIn("Blocked: failed to prepare //:go_mod_tidy_all.", out)
 
+    def test_non_executable_launcher_records_failed_check_instead_of_crashing(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            repo = root / "repo"
+            _init_git_repo(repo)
+            fake_bin = root / "bin"
+            _write_executable(fake_bin / "bazel", "#!/usr/bin/env bash\nexit 0\n")
+
+            launchers = {
+                spec.target: _write_executable(root / "scripts" / spec.script_name, "#!/usr/bin/env bash\nexit 0\n")
+                for spec in bazel_lint.TOOL_SPECS
+            }
+            bad_launcher = launchers["//:go_mod_tidy_all"]
+            bad_launcher.chmod(0o644)
+
+            logs_dir = root / "logs"
+            logs_dir.mkdir()
+            with mock.patch.dict(os.environ, {"PATH": f"{fake_bin}:{os.environ['PATH']}"}):
+                results = bazel_lint.run_all_checks(str(repo), launchers, logs_dir)
+
+            by_name = {r.name: r for r in results}
+            self.assertEqual([r.name for r in results], list(bazel_lint.CHECKS))
+            self.assertEqual(by_name["bazel:run-go-mod-tidy"].returncode, 126)
+            log_text = by_name["bazel:run-go-mod-tidy"].log_path.read_text(encoding="utf-8")
+            self.assertIn("ERROR: failed to execute", log_text)
+            for other_name in bazel_lint.CHECKS:
+                if other_name != "bazel:run-go-mod-tidy":
+                    self.assertTrue(by_name[other_name].passed, f"{other_name} should still pass")
+
 
 class LinuxCpuAffinityTests(unittest.TestCase):
     def test_compute_linux_cpu_affinity_rotates_and_parses_limits(self) -> None:
@@ -585,7 +663,7 @@ class LinuxCpuAffinityTests(unittest.TestCase):
 
 
 def _discover_prebuilt_buildifier(repo_root: Path) -> tuple[Path, Path] | None:
-    """Locate a prebuilt //bazel/buildifier:test executable and its runfiles dir without invoking Bazel."""
+    """Locate a prebuilt //bazel/buildifier:test executable and its usable runfiles dir without invoking Bazel."""
     bin_dir = repo_root / "bazel-bin" / "bazel" / "buildifier"
     for name in ("test.bash", "test", "test.exe"):
         candidate = bin_dir / name
@@ -593,7 +671,7 @@ def _discover_prebuilt_buildifier(repo_root: Path) -> tuple[Path, Path] | None:
             continue
         real_exe = Path(os.path.realpath(candidate))
         runfiles_dir = Path(f"{real_exe}.runfiles")
-        if not real_exe.is_file() or not runfiles_dir.is_dir():
+        if not real_exe.is_file() or not (runfiles_dir / "_main").is_dir():
             continue
         return real_exe, runfiles_dir
     return None
@@ -646,6 +724,22 @@ class RealBuildifierDiscoveryTests(unittest.TestCase):
                 self.assertRaises(unittest.SkipTest) as ctx,
             ):
                 _resolve_buildifier_for_integration(empty_repo)
+            self.assertIn("BAZEL_LINT_TEST_BUILD_BUILDIFIER=1", str(ctx.exception))
+
+    def test_empty_runfiles_dir_skips_offline_without_invoking_bazel(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="bazel-lint-empty-runfiles-") as tmp:
+            repo = Path(tmp)
+            exe = _write_executable(repo / "bazel-bin" / "bazel" / "buildifier" / "test.bash", "#!/usr/bin/env bash\n")
+            Path(f"{exe}.runfiles").mkdir()
+            self.assertIsNone(_discover_prebuilt_buildifier(repo))
+
+            env_without_opt_in = {k: v for k, v in os.environ.items() if k != "BAZEL_LINT_TEST_BUILD_BUILDIFIER"}
+            with (
+                mock.patch.dict(os.environ, env_without_opt_in, clear=True),
+                mock.patch.object(subprocess, "run", side_effect=AssertionError("must not invoke subprocess/bazel")),
+                self.assertRaises(unittest.SkipTest) as ctx,
+            ):
+                _resolve_buildifier_for_integration(repo)
             self.assertIn("BAZEL_LINT_TEST_BUILD_BUILDIFIER=1", str(ctx.exception))
 
 
