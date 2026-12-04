@@ -73,7 +73,6 @@ var _ check.IssueAwareCheck = (*Check)(nil)
 type Check struct {
 	core.CheckBase
 	resourcePublisher   *gpuresources.Publisher
-	peeringScanner      *gpuresources.PeeringScanner
 	readiness           *Readiness
 	collectors          []nvidia.Collector               // collectors for NVML metrics
 	collectorBuilder    *nvidia.CollectorBuilder         // collectorBuilder builds the collectors and retries the ones that failed to be created
@@ -513,8 +512,10 @@ func (c *Check) Run() error {
 	if err := c.deviceCache.Refresh(); err != nil {
 		return fmt.Errorf("failed to refresh device cache: %w", err)
 	}
-	if err := c.publishResources(snd, currentExecutionTime); err != nil {
-		_ = c.Warnf("GPU resource publication failed: %v", err)
+	if c.resourcePublisher != nil {
+		if err := c.resourcePublisher.Publish(currentExecutionTime, snd); err != nil {
+			_ = c.Warnf("GPU resource publication failed: %v", err)
+		}
 	}
 
 	physicalDevices, err := c.deviceCache.AllPhysicalDevices()
