@@ -50,9 +50,23 @@ func (d *dispatcher) checkCLCRunnersHealth() {
 	// Recovered: every cluster check can be placed. Clear the issue only if it is
 	// currently active, so we don't re-emit a resolved tombstone on every tick.
 	activeIDs := d.healthPlatform.GetActiveIssueIDsByIssueName(missingclcrunners.IssueName)
-	if slices.Contains(activeIDs, missingclcrunners.IssueID) {
+	if slices.Contains(activeIDs, d.missingRunnersIssueID()) {
 		d.resolveMissingCLCRunnersIssue()
 	}
+}
+
+// missingRunnersIssueID returns the per-cluster-scoped issue id. The backend
+// dedups health issues by id alone (ignoring host/tags), so every cluster must
+// use a distinct id; otherwise two clusters in one org would collapse into one
+// issue and either cluster's recovery would resolve the other's ongoing outage.
+// ResourceID() is the cluster id for the Cluster Agent and is identical across
+// its replicas, so report, active-id lookup, and resolve all agree within a
+// cluster and differ across clusters. Callers must hold a non-nil healthPlatform.
+func (d *dispatcher) missingRunnersIssueID() string {
+	if rid := d.healthPlatform.ResourceID(); rid != "" {
+		return missingclcrunners.IssueID + ":" + rid
+	}
+	return missingclcrunners.IssueID
 }
 
 // strandedCheckCounts walks the dangling cluster checks that have no eligible
@@ -98,6 +112,8 @@ func (d *dispatcher) reportMissingCLCRunnersIssue(strandedChecks int) {
 		log.Warnf("Failed to build missing cluster check runners health issue: %v", err)
 		return
 	}
+	// Scope the instance id to this cluster (BuildIssue sets the bare constant).
+	issue.Id = d.missingRunnersIssueID()
 
 	if err := d.healthPlatform.ReportIssue(issue); err != nil {
 		log.Warnf("Failed to report missing cluster check runners health issue: %v", err)
@@ -110,5 +126,5 @@ func (d *dispatcher) resolveMissingCLCRunnersIssue() {
 	if d.healthPlatform == nil {
 		return
 	}
-	d.healthPlatform.ResolveIssue(missingclcrunners.IssueID)
+	d.healthPlatform.ResolveIssue(d.missingRunnersIssueID())
 }

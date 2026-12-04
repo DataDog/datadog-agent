@@ -55,6 +55,11 @@ func (t *MissingCLCRunnersIssue) BuildIssue(context map[string]string) (*healthp
 	}
 
 	return &healthplatform.Issue{
+		// Template default only. The reporter (the cluster-checks dispatcher)
+		// overrides this with a per-cluster-scoped id (IssueID + ":" + cluster id)
+		// before reporting/resolving, because the backend dedups issues by id
+		// alone and BuildIssue has no access to the cluster identity. See
+		// dispatcher.missingRunnersIssueID.
 		Id:          IssueID,
 		IssueName:   issueName,
 		IssueType:   issueType,

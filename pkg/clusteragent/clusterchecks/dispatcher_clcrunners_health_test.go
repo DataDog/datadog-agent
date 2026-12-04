@@ -23,10 +23,17 @@ import (
 	"github.com/DataDog/datadog-agent/pkg/clusteragent/clusterchecks/types"
 )
 
-// newHealthTestDispatcher returns a dispatcher wired to a mock health platform store.
+// testClusterID is the mock cluster resource id; scopedIssueID is the per-cluster
+// issue id the detector derives from it (ResourceID), used for report/lookup/resolve.
+const testClusterID = "test-cluster"
+
+var scopedIssueID = missingclcrunners.IssueID + ":" + testClusterID
+
+// newHealthTestDispatcher returns a dispatcher wired to a mock health platform store
+// that reports a stable cluster identity (so the issue id is cluster-scoped).
 func newHealthTestDispatcher(t *testing.T) (*dispatcher, *healthplatformmock.Mock) {
 	fakeTagger := taggerfxmock.SetupFakeTagger(t)
-	hp := healthplatformmock.New(t)
+	hp := healthplatformmock.New(t, healthplatformmock.WithResourceIdentity("cluster", testClusterID))
 	return newDispatcher(fakeTagger, hp), hp
 }
 
@@ -51,11 +58,39 @@ func TestCheckCLCRunnersHealth_ReportsWhenChecksStrandedNoWorkers(t *testing.T) 
 
 	d.checkCLCRunnersHealth()
 
-	issue := hp.GetIssue(missingclcrunners.IssueID)
+	issue := hp.GetIssue(scopedIssueID)
 	require.NotNil(t, issue, "expected the missing cluster check runners issue to be reported")
 	assert.Equal(t, missingclcrunners.IssueName, issue.IssueName)
 	assert.Equal(t, missingclcrunners.IssueType, issue.IssueType)
 	assert.Equal(t, "1", issue.Extra.Fields["pending_checks"].GetStringValue())
+}
+
+// TestCheckCLCRunnersHealth_IssueIDScopedPerCluster guards the cross-cluster
+// identity finding: the backend dedups health issues by id alone, so two clusters
+// in one org must report distinct ids. Each dispatcher derives its id from its
+// cluster's ResourceID, so the reported ids differ and neither cluster's recovery
+// can resolve the other's outage.
+func TestCheckCLCRunnersHealth_IssueIDScopedPerCluster(t *testing.T) {
+	newClusterDispatcher := func(clusterID string) (*dispatcher, *healthplatformmock.Mock) {
+		fakeTagger := taggerfxmock.SetupFakeTagger(t)
+		hp := healthplatformmock.New(t, healthplatformmock.WithResourceIdentity("cluster", clusterID))
+		return newDispatcher(fakeTagger, hp), hp
+	}
+
+	dA, hpA := newClusterDispatcher("cluster-a")
+	dB, hpB := newClusterDispatcher("cluster-b")
+	for _, d := range []*dispatcher{dA, dB} {
+		d.Schedule([]integration.Config{generateIntegration("cluster-check")})
+		markDanglingChecksStuck(d)
+		d.checkCLCRunnersHealth()
+	}
+
+	idA := missingclcrunners.IssueID + ":cluster-a"
+	idB := missingclcrunners.IssueID + ":cluster-b"
+	require.NotEqual(t, idA, idB)
+	assert.NotNil(t, hpA.GetIssue(idA), "cluster A must report under its own scoped id")
+	assert.NotNil(t, hpB.GetIssue(idB), "cluster B must report under its own scoped id")
+	assert.Nil(t, hpA.GetIssue(idB), "cluster A must not report under cluster B's id")
 }
 
 // TestCheckCLCRunnersHealth_NoIssueDuringStartupWindow is the debounce guarantee:
@@ -68,7 +103,7 @@ func TestCheckCLCRunnersHealth_NoIssueDuringStartupWindow(t *testing.T) {
 
 	d.checkCLCRunnersHealth()
 
-	assert.Nil(t, hp.GetIssue(missingclcrunners.IssueID),
+	assert.Nil(t, hp.GetIssue(scopedIssueID),
 		"must not report during the transient window before checks are stuck")
 }
 
@@ -82,7 +117,7 @@ func TestCheckCLCRunnersHealth_NoIssueWhenEligibleWorkerPresent(t *testing.T) {
 
 	d.checkCLCRunnersHealth()
 
-	assert.Nil(t, hp.GetIssue(missingclcrunners.IssueID))
+	assert.Nil(t, hp.GetIssue(scopedIssueID))
 }
 
 // TestCheckCLCRunnersHealth_ReportsWhenRunnerGroupHasNoRunner covers the
@@ -100,7 +135,7 @@ func TestCheckCLCRunnersHealth_ReportsWhenRunnerGroupHasNoRunner(t *testing.T) {
 
 	d.checkCLCRunnersHealth()
 
-	require.NotNil(t, hp.GetIssue(missingclcrunners.IssueID),
+	require.NotNil(t, hp.GetIssue(scopedIssueID),
 		"a grouped check with no runner in its group is stranded even with other workers present")
 }
 
@@ -110,7 +145,7 @@ func TestCheckCLCRunnersHealth_NoIssueWhenNoChecks(t *testing.T) {
 	// No workers, but also nothing to dispatch: not an incident.
 	d.checkCLCRunnersHealth()
 
-	assert.Nil(t, hp.GetIssue(missingclcrunners.IssueID))
+	assert.Nil(t, hp.GetIssue(scopedIssueID))
 }
 
 func TestCheckCLCRunnersHealth_ResolvesWhenWorkerReturns(t *testing.T) {
@@ -119,14 +154,14 @@ func TestCheckCLCRunnersHealth_ResolvesWhenWorkerReturns(t *testing.T) {
 	d.Schedule([]integration.Config{generateIntegration("cluster-check")})
 	markDanglingChecksStuck(d)
 	d.checkCLCRunnersHealth()
-	require.NotNil(t, hp.GetIssue(missingclcrunners.IssueID))
+	require.NotNil(t, hp.GetIssue(scopedIssueID))
 
 	// A worker comes back: the issue must be resolved.
 	d.processNodeStatus("runner1", "10.0.0.10", types.NodeStatus{LastChange: 1, NodeType: types.NodeTypeCLCRunner})
 	d.checkCLCRunnersHealth()
 
-	assert.Nil(t, hp.GetIssue(missingclcrunners.IssueID))
-	assert.Equal(t, []string{missingclcrunners.IssueID}, hp.ResolvedIDs())
+	assert.Nil(t, hp.GetIssue(scopedIssueID))
+	assert.Equal(t, []string{scopedIssueID}, hp.ResolvedIDs())
 }
 
 // TestCheckCLCRunnersHealth_ResolveIsEdgeTriggered guards finding 2: once the
@@ -145,7 +180,7 @@ func TestCheckCLCRunnersHealth_ResolveIsEdgeTriggered(t *testing.T) {
 	d.checkCLCRunnersHealth()
 	d.checkCLCRunnersHealth()
 
-	assert.Equal(t, []string{missingclcrunners.IssueID}, hp.ResolvedIDs(),
+	assert.Equal(t, []string{scopedIssueID}, hp.ResolvedIDs(),
 		"ResolveIssue must be called exactly once, not on every healthy tick")
 }
 
@@ -157,14 +192,17 @@ func TestCheckCLCRunnersHealth_ClearsRestoredActiveIssueOnRecovery(t *testing.T)
 	fakeTagger := taggerfxmock.SetupFakeTagger(t)
 	restored, err := (&missingclcrunners.MissingCLCRunnersIssue{}).BuildIssue(map[string]string{})
 	require.NoError(t, err)
-	hp := healthplatformmock.New(t, healthplatformmock.WithIssue(restored))
+	restored.Id = scopedIssueID
+	hp := healthplatformmock.New(t,
+		healthplatformmock.WithResourceIdentity("cluster", testClusterID),
+		healthplatformmock.WithIssue(restored))
 	d := newDispatcher(fakeTagger, hp)
 
 	// No stranded checks: runners recovered while this (now restarted) leader was down.
 	d.checkCLCRunnersHealth()
 
-	assert.Nil(t, hp.GetIssue(missingclcrunners.IssueID))
-	assert.Equal(t, []string{missingclcrunners.IssueID}, hp.ResolvedIDs(),
+	assert.Nil(t, hp.GetIssue(scopedIssueID))
+	assert.Equal(t, []string{scopedIssueID}, hp.ResolvedIDs(),
 		"a restored active issue must be cleared once, with no local prior report")
 }
 
@@ -177,7 +215,10 @@ func TestCheckCLCRunnersHealth_KeepsRestoredIssueWhileChecksPendingUnaged(t *tes
 	fakeTagger := taggerfxmock.SetupFakeTagger(t)
 	restored, err := (&missingclcrunners.MissingCLCRunnersIssue{}).BuildIssue(map[string]string{})
 	require.NoError(t, err)
-	hp := healthplatformmock.New(t, healthplatformmock.WithIssue(restored))
+	restored.Id = scopedIssueID
+	hp := healthplatformmock.New(t,
+		healthplatformmock.WithResourceIdentity("cluster", testClusterID),
+		healthplatformmock.WithIssue(restored))
 	d := newDispatcher(fakeTagger, hp)
 
 	// Replayed check: no worker, but fresh (not marked unscheduled) — the outage
@@ -186,7 +227,7 @@ func TestCheckCLCRunnersHealth_KeepsRestoredIssueWhileChecksPendingUnaged(t *tes
 
 	d.checkCLCRunnersHealth()
 
-	assert.NotNil(t, hp.GetIssue(missingclcrunners.IssueID),
+	assert.NotNil(t, hp.GetIssue(scopedIssueID),
 		"restored issue must stay active while checks are pending with no worker")
 	assert.Empty(t, hp.ResolvedIDs(), "must not resolve during the replay window")
 }
@@ -234,7 +275,7 @@ func newHealthTestHandler(t *testing.T) (*Handler, *healthplatformmock.Mock) {
 func TestRunDispatch_ResolvesIssueOnLeadershipLoss(t *testing.T) {
 	h, hp := newHealthTestHandler(t)
 	h.dispatcher.reportMissingCLCRunnersIssue(1)
-	require.NotNil(t, hp.GetIssue(missingclcrunners.IssueID))
+	require.NotNil(t, hp.GetIssue(scopedIssueID))
 
 	// Leadership loss: the dispatch context is cancelled but the handler's
 	// lifetime context is still alive.
@@ -243,9 +284,9 @@ func TestRunDispatch_ResolvesIssueOnLeadershipLoss(t *testing.T) {
 	dispatchCancel()
 	h.runDispatch(parentCtx, dispatchCtx)
 
-	assert.Nil(t, hp.GetIssue(missingclcrunners.IssueID),
+	assert.Nil(t, hp.GetIssue(scopedIssueID),
 		"former leader must resolve the issue on leadership loss")
-	assert.Equal(t, []string{missingclcrunners.IssueID}, hp.ResolvedIDs())
+	assert.Equal(t, []string{scopedIssueID}, hp.ResolvedIDs())
 }
 
 // TestRunDispatch_KeepsIssueOnAgentShutdown is the other half of the fix: on agent
@@ -255,7 +296,7 @@ func TestRunDispatch_ResolvesIssueOnLeadershipLoss(t *testing.T) {
 func TestRunDispatch_KeepsIssueOnAgentShutdown(t *testing.T) {
 	h, hp := newHealthTestHandler(t)
 	h.dispatcher.reportMissingCLCRunnersIssue(1)
-	require.NotNil(t, hp.GetIssue(missingclcrunners.IssueID))
+	require.NotNil(t, hp.GetIssue(scopedIssueID))
 
 	// Shutdown: cancelling the parent cancels the dispatch context too.
 	parentCtx, parentCancel := context.WithCancel(context.Background())
@@ -264,7 +305,7 @@ func TestRunDispatch_KeepsIssueOnAgentShutdown(t *testing.T) {
 	dispatchCancel()
 	h.runDispatch(parentCtx, dispatchCtx)
 
-	assert.NotNil(t, hp.GetIssue(missingclcrunners.IssueID),
+	assert.NotNil(t, hp.GetIssue(scopedIssueID),
 		"agent shutdown must not emit a spurious resolution")
 	assert.Empty(t, hp.ResolvedIDs())
 }
