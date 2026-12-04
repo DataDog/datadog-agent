@@ -6,11 +6,16 @@
 package traceutil
 
 import (
+	"bytes"
 	"os"
 	"runtime"
+	"sync"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/DataDog/datadog-agent/pkg/trace/log"
 )
 
 var mockAppServiceEnv = map[string]string{
@@ -26,6 +31,7 @@ var mockAppServiceEnv = map[string]string{
 
 func TestGetAppServiceTags(t *testing.T) {
 	setEnvVars(t, mockAppServiceEnv)
+	t.Setenv("WEBSITE_DEFAULT_HOSTNAME", "")
 	websiteOS := runtime.GOOS
 	// Not in a function app
 	linux := GetAppServicesTags()
@@ -44,7 +50,80 @@ func TestGetAppServiceTags(t *testing.T) {
 	assert.Equal(t, "00000000-0000-0000-0000-000000000000", linux[AASSubscriptionID])
 	assert.Equal(t, "", linux[AASFunctionRuntime])
 	assert.Equal(t, "~4", functionApp[AASFunctionRuntime])
+	assert.NotContains(t, linux, AASSiteSlot)
+}
 
+func TestGetAppServiceTagsSlot(t *testing.T) {
+	const siteID = "/subscriptions/00000000-0000-0000-0000-000000000000/resourcegroups/test-resource-group/providers/microsoft.web/sites/site-name-test"
+	for _, tt := range []struct {
+		name            string
+		defaultHostname string
+		wantSlot        string
+		wantResourceID  string
+	}{
+		{name: "production slot", defaultHostname: "site-name-test.azurewebsites.net", wantSlot: "production", wantResourceID: siteID},
+		{name: "staging slot", defaultHostname: "site-name-test-staging.azurewebsites.net", wantSlot: "staging", wantResourceID: siteID + "/slots/staging"},
+		{name: "unique host name staging slot", defaultHostname: "site-name-test-staging-bmg4ftbpbwgqgmdd.canadacentral-01.azurewebsites.net", wantSlot: "staging", wantResourceID: siteID + "/slots/staging"},
+		{name: "host name of another site", defaultHostname: "other-site.azurewebsites.net", wantResourceID: siteID},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			setEnvVars(t, mockAppServiceEnv)
+			t.Setenv("WEBSITE_DEFAULT_HOSTNAME", tt.defaultHostname)
+
+			tags := GetAppServicesTags()
+
+			assert.Equal(t, tt.wantResourceID, tags[AASResourceID])
+			if tt.wantSlot == "" {
+				assert.NotContains(t, tags, AASSiteSlot)
+			} else {
+				assert.Equal(t, tt.wantSlot, tags[AASSiteSlot])
+			}
+		})
+	}
+}
+
+func TestGetAppServiceTagsLogsUnknownSlot(t *testing.T) {
+	slotErrorOnce = sync.Once{}
+	var logs bytes.Buffer
+	old := log.SetLogger(log.NewBufferLogger(&logs))
+	defer log.SetLogger(old)
+	setEnvVars(t, mockAppServiceEnv)
+
+	t.Setenv("WEBSITE_DEFAULT_HOSTNAME", "site-name-test-staging.azurewebsites.net")
+	GetAppServicesTags()
+	assert.Empty(t, logs.String(), "a found slot logs nothing")
+
+	t.Setenv("WEBSITE_DEFAULT_HOSTNAME", "www.example.com")
+	GetAppServicesTags()
+	GetAppServicesTags()
+	assert.Equal(t, `[WARN] Error getting the Azure App Service slot: no slot for WEBSITE_DEFAULT_HOSTNAME "www.example.com" and WEBSITE_SITE_NAME "site-name-test": the host name has an unknown domain`, logs.String(),
+		"the error is logged once")
+}
+
+func TestGetAppServiceTagsSkipsSlotErrorWithoutLogger(t *testing.T) {
+	slotErrorOnce = sync.Once{}
+	setEnvVars(t, mockAppServiceEnv)
+	t.Setenv("WEBSITE_DEFAULT_HOSTNAME", "www.example.com")
+	require.False(t, log.IsSet())
+	GetAppServicesTags()
+
+	var logs bytes.Buffer
+	old := log.SetLogger(log.NewBufferLogger(&logs))
+	defer log.SetLogger(old)
+	GetAppServicesTags()
+	assert.Contains(t, logs.String(), "Error getting the Azure App Service slot", "a call without a logger does not use up the single log line")
+}
+
+func TestGetAppServiceTagsResourceIDKeepsCase(t *testing.T) {
+	setEnvVars(t, mockAppServiceEnv)
+	t.Setenv("WEBSITE_SITE_NAME", "Site-Name-Test")
+	t.Setenv("WEBSITE_RESOURCE_GROUP", "Test_Resource_Group")
+	t.Setenv("WEBSITE_DEFAULT_HOSTNAME", "site-name-test-staging.azurewebsites.net")
+
+	tags := GetAppServicesTags()
+
+	assert.Equal(t, "/subscriptions/00000000-0000-0000-0000-000000000000/resourcegroups/Test_Resource_Group/providers/microsoft.web/sites/Site-Name-Test/slots/staging", tags[AASResourceID])
+	assert.Equal(t, "staging", tags[AASSiteSlot])
 }
 
 func TestGetEnvOrUnknown(t *testing.T) {
@@ -102,20 +181,6 @@ func TestGetLinuxRuntime(t *testing.T) {
 
 	}
 }
-func TestParseAzureSubscriptionID(t *testing.T) {
-	parsedSubID := parseAzureSubscriptionID(mockAppServiceEnv["WEBSITE_OWNER_NAME"])
-	assert.Equal(t, "00000000-0000-0000-0000-000000000000", parsedSubID)
-}
-
-func TestCompileAzureResourceID(t *testing.T) {
-	subID := "00000000"
-	resourceGroup := "resource"
-	siteName := "site-name"
-
-	resourceID := compileAzureResourceID(subID, resourceGroup, siteName)
-	assert.Equal(t, "/subscriptions/00000000/resourcegroups/resource/providers/microsoft.web/sites/site-name", resourceID)
-}
-
 func setEnvVars(t *testing.T, env map[string]string) {
 	for k, v := range env {
 		t.Setenv(k, v)

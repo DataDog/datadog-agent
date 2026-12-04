@@ -6,6 +6,7 @@
 package cloudservice
 
 import (
+	"maps"
 	"os"
 	"strings"
 	"testing"
@@ -24,6 +25,7 @@ func TestGetLinuxAppServiceTags(t *testing.T) {
 	t.Setenv("WEBSITE_SITE_NAME", "test_site_name")
 	t.Setenv("REGION_NAME", "eastus")
 	t.Setenv("WEBSITE_STACK", "false")
+	t.Setenv("WEBSITE_DEFAULT_HOSTNAME", "")
 
 	tags := service.GetTags()
 	tags["aas.environment.os"] = "linux"
@@ -54,6 +56,7 @@ func TestGetWindowsAppServiceTags(t *testing.T) {
 	t.Setenv("WEBSITE_SITE_NAME", "test_site_name")
 	t.Setenv("REGION_NAME", "eastus")
 	t.Setenv("WEBSITE_APPSERVICEAPPLOGS_TRACE_ENABLED", "false")
+	t.Setenv("WEBSITE_DEFAULT_HOSTNAME", "")
 
 	tags := service.GetTags()
 	tags["aas.environment.os"] = "windows"
@@ -114,6 +117,76 @@ func TestAppServiceGetMetadata(t *testing.T) {
 			}, service.GetMetadata())
 			assert.Equal(t, armID, service.GetTags()["aas.resource.id"], "tags keep the ARM ID casing")
 			assert.True(t, service.CanCollectMetadata())
+		})
+	}
+}
+
+func TestAppServiceGetMetadataStagingSlot(t *testing.T) {
+	const slotID = "/subscriptions/Test_Subscription_ID/resourcegroups/Test_Resource_Group/providers/microsoft.web/sites/Test_Site_Name/slots/staging"
+	for _, tt := range []struct {
+		name        string
+		functionApp bool
+		resourceID  string
+	}{
+		{name: "web app", resourceID: strings.ToLower(slotID)},
+		{name: "function app", functionApp: true, resourceID: slotID},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Setenv("WEBSITE_SITE_NAME", "Test_Site_Name")
+			t.Setenv("WEBSITE_OWNER_NAME", "Test_Subscription_ID+resourcegroup-EastUSwebspace")
+			t.Setenv("WEBSITE_RESOURCE_GROUP", "Test_Resource_Group")
+			t.Setenv("WEBSITE_DEFAULT_HOSTNAME", "test_site_name-staging.azurewebsites.net")
+			t.Setenv("FUNCTIONS_WORKER_RUNTIME", "node")
+			if !tt.functionApp {
+				require.NoError(t, os.Unsetenv("FUNCTIONS_WORKER_RUNTIME"))
+			}
+			service := &AppService{}
+
+			assert.Equal(t, tt.resourceID, service.GetMetadata().ResourceID, "metadata lowercases the ARM ID of a web app only")
+			tags := service.GetTags()
+			assert.Equal(t, slotID, tags["aas.resource.id"], "tags keep the ARM ID letter case")
+			assert.Equal(t, "staging", tags["aas.site.slot"])
+		})
+	}
+}
+
+func TestAppServiceGetEnhancedMetricTags(t *testing.T) {
+	for _, tt := range []struct {
+		name     string
+		slot     string
+		wantSlot string
+	}{
+		{name: "production slot", slot: "production", wantSlot: "production"},
+		{name: "staging slot", slot: "staging", wantSlot: "staging"},
+		{name: "no slot", wantSlot: "unknown"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			tags := map[string]string{
+				"app_name":                      "test_site_name",
+				"origin":                        "appservice",
+				"region":                        "eastus",
+				"aas.resource.group":            "test_resource_group",
+				"aas.subscription.id":           "test_subscription_id",
+				"aas.environment.instance_name": "test_instance_name",
+			}
+			if tt.slot != "" {
+				tags["aas.site.slot"] = tt.slot
+			}
+
+			result := (&AppService{}).GetEnhancedMetricTags(tags)
+
+			wantBase := map[string]string{
+				"name":            "test_site_name",
+				"origin":          "appservice",
+				"region":          "eastus",
+				"resource_group":  "test_resource_group",
+				"subscription_id": "test_subscription_id",
+				"aas.site.slot":   tt.wantSlot,
+			}
+			assert.Equal(t, wantBase, result.Base)
+			wantUsage := maps.Clone(wantBase)
+			wantUsage["instance"] = "test_instance_name"
+			assert.Equal(t, wantUsage, result.Usage)
 		})
 	}
 }
