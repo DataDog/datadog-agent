@@ -191,6 +191,10 @@ func TestWarnLimiterHoldsAcrossClients(t *testing.T) {
 	})
 
 	limiter := NewWarnLimiter()
+	// Bodies are built here rather than in the handler, which runs in the server's
+	// goroutine where a failed require cannot stop the test.
+	timeseries := timeseriesBody(t, []string{"site-001,circuit-a"}, interfaceMetricNames, 1)
+	table := tableBody(t, [][]any{{"site-001,circuit-a,eth-1", "site-001", "circuit-a", "eth-1", 1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0}})
 	for run := 0; run < 2; run++ {
 		counts := newRequestCounts()
 		mock := SetupMockAPIServer()
@@ -198,9 +202,9 @@ func TestWarnLimiterHoldsAcrossClients(t *testing.T) {
 			if strings.HasPrefix(r.URL.Query().Get("q"), "intfUtil(") {
 				counts.inc(r.URL.Query().Get("qt"))
 				if r.URL.Query().Get("qt") == QueryTypeTimeseries {
-					w.Write([]byte(timeseriesBody(t, []string{"site-001,circuit-a"}, interfaceMetricNames, 1)))
+					w.Write([]byte(timeseries))
 				} else {
-					w.Write([]byte(tableBody(t, [][]any{{"site-001,circuit-a,eth-1", "site-001", "circuit-a", "eth-1", 1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0}})))
+					w.Write([]byte(table))
 				}
 				return
 			}
@@ -377,6 +381,8 @@ func TestFallbackLogsNameSamples(t *testing.T) {
 // because a handler that hijacks the connection can still be running in the server's
 // goroutine when the test reads the count.
 func timeseriesHandlerServer(t *testing.T, timeseries http.HandlerFunc, options ...ClientOptions) (*Client, func(string) int) {
+	// Built here rather than in the handler, which runs in the server's goroutine.
+	table := tableBody(t, [][]any{{"site-001,site-002,circuit-a,circuit-b,fc_ef", "site-001", "site-002", "circuit-a", "circuit-b", "fc_ef", 1.0, 2.0, 3.0, 4.0, 5.0, 6.0}})
 	var mu sync.Mutex
 	counts := map[string]int{}
 	mock := SetupMockAPIServer()
@@ -392,7 +398,7 @@ func timeseriesHandlerServer(t *testing.T, timeseries http.HandlerFunc, options 
 				return
 			}
 			w.Header().Set("Content-Type", "application/json")
-			w.Write([]byte(tableBody(t, [][]any{{"site-001,site-002,circuit-a,circuit-b,fc_ef", "site-001", "site-002", "circuit-a", "circuit-b", "fc_ef", 1.0, 2.0, 3.0, 4.0, 5.0, 6.0}})))
+			w.Write([]byte(table))
 			return
 		}
 		mock.Config.Handler.ServeHTTP(w, r)
@@ -437,7 +443,11 @@ func TestTimeseriesNonRejectionErrorsDoNotFallBack(t *testing.T) {
 		}, nil},
 		{"transport error", func(w http.ResponseWriter, _ *http.Request) {
 			conn, _, err := w.(http.Hijacker).Hijack()
-			require.NoError(t, err)
+			if err != nil {
+				t.Errorf("hijack: %v", err)
+				http.Error(w, err.Error(), http.StatusInternalServerError)
+				return
+			}
 			conn.Close()
 		}, nil},
 		{"timeout", func(_ http.ResponseWriter, r *http.Request) {
