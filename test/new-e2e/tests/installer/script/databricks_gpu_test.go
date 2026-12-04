@@ -42,6 +42,7 @@ func testDatabricksGPUScript(os e2eos.Descriptor, arch e2eos.Architecture) insta
 
 func (s *installScriptDatabricksGPUSuite) TestDatabricksGPUDriverInstallScript() {
 	s.RunInstallScript(s.url, "DB_IS_DRIVER=TRUE")
+	defer s.Purge()
 	state := s.host.State()
 	injectPath := "/opt/datadog-packages/datadog-apm-inject/" + databricksGPUApmInjectVersion
 
@@ -68,6 +69,7 @@ func (s *installScriptDatabricksGPUSuite) TestDatabricksGPUDriverInstallScript()
 
 func (s *installScriptDatabricksGPUSuite) TestDatabricksGPUPinnedVersionsInstallScript() {
 	s.RunInstallScript(s.url, "DD_AGENT_MINOR_VERSION="+pinnedAgentMinorVersion, "DD_C_TRACER_VERSION="+pinnedCTracerVersion)
+	defer s.Purge()
 	state := s.host.State()
 	agentPath := agentPackagePath + "/" + pinnedAgentVersion
 	state.AssertDirExists(agentPath, 0755, "dd-agent", "dd-agent")

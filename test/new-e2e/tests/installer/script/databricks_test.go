@@ -34,6 +34,7 @@ func testDatabricksScript(os e2eos.Descriptor, arch e2eos.Architecture) installe
 
 func (s *installScriptDatabricksSuite) TestDatabricksWorkerInstallScript() {
 	s.RunInstallScript(s.url)
+	defer s.Purge()
 	state := s.host.State()
 	agentPath := "/opt/datadog-packages/datadog-agent/" + databricksAgentVersion
 	state.AssertDirExists(agentPath, 0755, "dd-agent", "dd-agent")
@@ -44,6 +45,7 @@ func (s *installScriptDatabricksSuite) TestDatabricksWorkerInstallScript() {
 
 func (s *installScriptDatabricksSuite) TestDatabricksDriverInstallScript() {
 	s.RunInstallScript(s.url, "DB_IS_DRIVER=TRUE")
+	defer s.Purge()
 	state := s.host.State()
 	agentPath := "/opt/datadog-packages/datadog-agent/" + databricksAgentVersion
 	javaPath := "/opt/datadog-packages/datadog-apm-library-java/" + databricksApmLibraryJavaVersion
