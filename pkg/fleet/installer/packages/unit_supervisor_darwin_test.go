@@ -23,6 +23,8 @@ import (
 
 	"github.com/DataDog/datadog-agent/pkg/fleet/installer/db"
 	"github.com/DataDog/datadog-agent/pkg/fleet/installer/packages/launchd"
+	"github.com/DataDog/datadog-agent/pkg/fleet/installer/units"
+	"github.com/DataDog/datadog-agent/pkg/fleet/installer/units/darwinunits"
 )
 
 // liveLaunchd is a launchctl stand-in that tracks which labels are loaded: bootout unloads a label,
@@ -167,7 +169,7 @@ func stubSupervisorWaits(t *testing.T) {
 func supervisedHost(t *testing.T) *liveLaunchd {
 	t.Helper()
 
-	l := stubLiveLaunchd(t, append([]string{procmgrJob}, configExperimentJobs...)...)
+	l := stubLiveLaunchd(t, append([]string{procmgrJob}, jobLabels(configExperimentJobs)...)...)
 	stubJobDir(t)
 	stubDeadlinePath(t)
 	stubConfigExperimentLock(t)
@@ -241,7 +243,7 @@ func waitForSupervisor(t *testing.T, done <-chan error) {
 func assertBackOnStable(t *testing.T, l *liveLaunchd) {
 	t.Helper()
 
-	for _, label := range configExperimentJobs {
+	for _, label := range jobLabels(configExperimentJobs) {
 		assert.True(t, l.isRunning(label), "%s should run", label)
 		assert.False(t, l.isRunning(label+"-exp"), "%s should not run", label+"-exp")
 		assert.NoFileExists(t, filepath.Join(launchdJobDir, label+"-exp.plist"))
@@ -253,7 +255,7 @@ func assertBackOnStable(t *testing.T, l *liveLaunchd) {
 // running on to the files the hooks and the supervisor write: a mismatch would let a supervisor
 // killed mid-experiment stay down.
 func TestSupervisorKeepAliveMatchesTheExperimentFiles(t *testing.T) {
-	content, err := launchd.Definition(unitSupervisorJob, launchd.Stable)
+	content, err := darwinunits.Launchd.Supervisor.Content(units.PackageTypeDMG, false)
 	require.NoError(t, err)
 	definition := string(content)
 	assert.Contains(t, definition, "<key>"+configExperimentDeadlinePath+"</key>")
@@ -271,11 +273,11 @@ func TestStartHandsTheAgentJobsOverAndTheSupervisorTheDaemon(t *testing.T) {
 	require.NoError(t, postStartConfigExperimentDatadogAgent(testHookContext(t)))
 	assert.Equal(t, 1, *started)
 	assert.FileExists(t, configExperimentDeadlinePath)
-	for _, label := range agentJobs {
+	for _, label := range jobLabels(agentJobs) {
 		assert.False(t, l.isRunning(label), "%s should be stopped", label)
 		assert.True(t, l.isRunning(label+"-exp"), "%s should run", label+"-exp")
 	}
-	for _, label := range configExperimentJobs {
+	for _, label := range jobLabels(configExperimentJobs) {
 		assert.FileExists(t, filepath.Join(launchdJobDir, label+"-exp.plist"))
 	}
 
@@ -323,7 +325,7 @@ func TestPromoteAfterTheExperimentEndedRestartsTheStableJobs(t *testing.T) {
 	l := supervisedHost(t)
 
 	require.NoError(t, postPromoteConfigExperimentDatadogAgent(testHookContext(t)))
-	for _, label := range append([]string{procmgrJob}, agentJobs...) {
+	for _, label := range append([]string{procmgrJob}, jobLabels(agentJobs)...) {
 		assert.Equal(t, 1, l.count("kickstart", "system/"+label), "%s should be restarted", label)
 	}
 	assert.Zero(t, l.count("kickstart", "system/"+installerJob), "the daemon running the hook is left alone")
@@ -443,7 +445,7 @@ func TestSupervisorHandsTheAgentBackBeforeWaitingForACommand(t *testing.T) {
 func TestSupervisorFinishesAfterARebootMidExperiment(t *testing.T) {
 	l := supervisedHost(t)
 	require.NoError(t, experimentDeadline().Write(configExperimentDeadlineWindow))
-	require.NoError(t, configExperimentJobSet().Write(launchd.Experiment))
+	require.NoError(t, writeJobs(configExperimentJobs, true))
 	l.mu.Lock()
 	l.loaded["system/"+installerJob+"-exp"] = true
 	l.idle["system/"+installerJob+"-exp"] = true
@@ -451,7 +453,7 @@ func TestSupervisorFinishesAfterARebootMidExperiment(t *testing.T) {
 
 	assert.True(t, step(t))
 	assertBackOnStable(t, l)
-	for _, label := range configExperimentJobs {
+	for _, label := range jobLabels(configExperimentJobs) {
 		assert.Zero(t, l.countBootstraps(label), "%s already runs since boot", label)
 	}
 }
@@ -555,7 +557,7 @@ func TestEnsureUnitSupervisorWritesTheEmbeddedDefinition(t *testing.T) {
 	require.NoError(t, ensureUnitSupervisor(context.Background()))
 	written, err := os.ReadFile(filepath.Join(dir, unitSupervisorJob+".plist"))
 	require.NoError(t, err)
-	definition, err := launchd.Definition(unitSupervisorJob, launchd.Stable)
+	definition, err := darwinunits.Launchd.Supervisor.Content(units.PackageTypeDMG, false)
 	require.NoError(t, err)
 	assert.Equal(t, definition, written)
 	assert.Contains(t, string(written), "<string>"+superviseUnitsCommand+"</string>")
@@ -608,7 +610,7 @@ func TestPromoteRestartsStableJobsTheSupervisorAlreadyBroughtBack(t *testing.T) 
 	release()
 
 	require.NoError(t, postPromoteConfigExperimentDatadogAgent(testHookContext(t)))
-	for _, label := range agentJobs {
+	for _, label := range jobLabels(agentJobs) {
 		assert.Equal(t, 1, l.count("kickstart", "system/"+label), "%s should be restarted on the promoted configuration", label)
 	}
 }

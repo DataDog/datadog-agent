@@ -110,7 +110,7 @@ func (u Unit) Write(pkg PackageType, exp bool) error {
 	if err != nil {
 		return err
 	}
-	return writeFile(dest, content)
+	return writeFile(dest, content, u.manager == Launchd)
 }
 
 // Remove removes the unit file installed for pkg. A missing file is not an error, and a symlinked
@@ -158,7 +158,7 @@ func systemdFlavor(pkg PackageType) string {
 	return flavor
 }
 
-var ambientCapabilitiesSupported = func() bool {
+func ambientCapabilitiesSupported() bool {
 	status, err := os.ReadFile("/proc/self/status")
 	if err != nil {
 		log.Errorf("failed to check if ambient capabilities are supported: %v", err)
@@ -182,6 +182,8 @@ func (u Unit) path(pkg PackageType, exp bool) (string, error) {
 		if root := packageRoot(pkg, exp); root != "" {
 			return filepath.Join(root, "processes.d", u.name), nil
 		}
+	case Launchd:
+		return filepath.Join("/Library/LaunchDaemons", u.ServiceName(exp)+".plist"), nil
 	}
 	return "", fmt.Errorf("%s has no %s location for %s packages", u.name, u.manager, pkg)
 }
@@ -231,7 +233,9 @@ func yamlSingleQuoted(root string) string {
 	return strings.ReplaceAll(filepath.ToSlash(filepath.Clean(root)), "'", "''")
 }
 
-func writeFile(dest string, content []byte) error {
+// writeFile atomically writes dest. rootOwned asserts root:wheel ownership, which launchd expects
+// of a LaunchDaemon; failing to set it is only a warning, as it is when running unprivileged.
+func writeFile(dest string, content []byte, rootOwned bool) error {
 	dir, name := filepath.Split(dest)
 	if err := os.MkdirAll(dir, 0755); err != nil {
 		return fmt.Errorf("failed to create %s: %w", dir, err)
@@ -250,6 +254,11 @@ func writeFile(dest string, content []byte) error {
 	_, err = f.Write(content)
 	if err == nil {
 		err = f.Chmod(0644)
+	}
+	if err == nil && rootOwned {
+		if chownErr := f.Chown(0, 0); chownErr != nil {
+			log.Warnf("could not set root:wheel ownership on %s: %v", dest, chownErr)
+		}
 	}
 	if err == nil {
 		err = f.Sync()

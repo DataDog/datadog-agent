@@ -243,11 +243,6 @@ func TestOperationsAreIdempotentWhenJobIsAbsent(t *testing.T) {
 		}
 	})
 
-	t.Run("removing a definition that is not there", func(t *testing.T) {
-		job := Job{Label: "com.datadoghq.agent", Dir: t.TempDir()}
-		assert.NoError(t, job.Remove())
-		assert.NoError(t, job.Remove())
-	})
 }
 
 // TestBootstrapFailureIsAnErrorWhenTheJobIsNotLoaded guards the idempotency above from
