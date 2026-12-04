@@ -904,6 +904,134 @@ func TestEngineMetricPipelineBaseline(t *testing.T) {
 	require.Empty(t, pipeline.series)
 }
 
+type pipelineBaselineTestDetector struct {
+	baselineTestDetector
+}
+
+func (d *pipelineBaselineTestDetector) Reset() { d.ready = false }
+
+const pipelineBaselineNever = int64(1 << 62)
+
+func newTwoRouteBaselineEngine(t *testing.T, first observer.MetricKind, laterReady int64) (*engine, *pipelineBaselineTestDetector, *pipelineBaselineTestDetector) {
+	t.Helper()
+	s := newDetectorTestStorage()
+	var registrations []pipelineRegistration
+	var early, late *pipelineBaselineTestDetector
+	for i, kind := range []observer.MetricKind{observer.STABLE, observer.LINEAR} {
+		name := "stable_pipeline:scanmw"
+		if kind == observer.LINEAR {
+			name = "holt_residual"
+		}
+		detector := &pipelineBaselineTestDetector{baselineTestDetector: baselineTestDetector{
+			name: name, readyAtSec: laterReady, emitAfterSec: pipelineBaselineNever,
+		}}
+		if kind == first {
+			detector.readyAtSec = 100
+			early = detector
+		} else {
+			late = detector
+		}
+		if detector.readyAtSec != pipelineBaselineNever {
+			detector.ref = addPipelinePoints(s, uint64(i+1), 100, 100, metrics.GaugeType)
+			s.SetSeriesKind(detector.ref, kind)
+		}
+		registrations = append(registrations, pipelineRegistration{
+			kind:     kind,
+			detector: detector,
+			metricAggregations: map[metrics.MetricType]observer.Aggregate{
+				metrics.GaugeType: observer.AggregateAverage,
+			},
+		})
+	}
+	pipeline, err := newMetricPipeline(registrations, NewMetricKindMatcher(DefaultMetricKindMatcherConfig()))
+	require.NoError(t, err)
+	e := mustNewEngine(engineConfig{
+		storage: s, detectors: []detectorRegistration{{detector: pipeline}},
+		baseline: BaselineConfig{Enabled: true, DurationSec: 10, MuteNoisyMetrics: true},
+	})
+	return e, early, late
+}
+
+func TestEngineMetricPipelineIndependentBaselines(t *testing.T) {
+	for _, first := range []observer.MetricKind{observer.STABLE, observer.LINEAR} {
+		t.Run(first.String()+"_first", func(t *testing.T) {
+			e, early, late := newTwoRouteBaselineEngine(t, first, 120)
+			e.Advance(100)
+			e.Advance(110)
+			early.emitAfterSec = 111
+			result := e.Advance(111)
+			require.Len(t, result.anomalies, 1, "a qualified route must not wait for the other route")
+			require.Equal(t, early.Name(), result.anomalies[0].DetectorName)
+			early.emitAfterSec = pipelineBaselineNever
+
+			late.emitAfterSec = 120
+			require.Empty(t, e.Advance(120).anomalies, "the later route needs its own qualification window")
+			require.Len(t, e.baseline.detectors, 2)
+			earlyState := e.baseline.detectors[early.Name()]
+			lateState := e.baseline.detectors[late.Name()]
+			require.NotNil(t, earlyState)
+			require.NotNil(t, lateState)
+			require.True(t, earlyState.completed)
+			require.EqualValues(t, 100, earlyState.warmupEndSec)
+			require.EqualValues(t, 120, lateState.warmupEndSec)
+			require.EqualValues(t, 130, lateState.baselineEndSec)
+			require.Len(t, lateState.pendingHashes, 1)
+			late.emitAfterSec = pipelineBaselineNever
+			e.Advance(130)
+			require.True(t, lateState.completed)
+			require.Equal(t, 1, lateState.mutedCount)
+			require.Nil(t, e.storage.GetSeriesMeta(late.ref), "the later route must still qualify noisy series")
+			require.NotNil(t, e.storage.GetSeriesMeta(early.ref))
+			require.Contains(t, early.removed, late.ref, "muting must reclaim the series from every route")
+			require.Contains(t, late.removed, late.ref)
+		})
+	}
+}
+
+func TestEngineMetricPipelineAbsentRouteBaseline(t *testing.T) {
+	for _, first := range []observer.MetricKind{observer.STABLE, observer.LINEAR} {
+		t.Run(first.String()+"_only", func(t *testing.T) {
+			e, active, absent := newTwoRouteBaselineEngine(t, first, pipelineBaselineNever)
+			e.Advance(100)
+			e.Advance(110)
+			active.emitAfterSec = 111
+			result := e.Advance(111)
+			require.Len(t, result.anomalies, 1, "an absent kind must not prevent the active route from qualifying")
+			require.Equal(t, active.Name(), result.anomalies[0].DetectorName)
+			require.NotContains(t, e.baseline.mutedHashes, e.anomalyStorageKey(result.anomalies[0]))
+			waiting := e.baseline.detectors[absent.Name()]
+			require.NotNil(t, waiting)
+			require.False(t, waiting.ready)
+			require.False(t, waiting.completed)
+		})
+	}
+}
+
+func TestEngineMetricPipelineBaselineLifecycle(t *testing.T) {
+	for _, action := range []string{"reset", "batch_replay", "reconfigure_replay"} {
+		t.Run(action, func(t *testing.T) {
+			e, early, late := newTwoRouteBaselineEngine(t, observer.LINEAR, 120)
+			e.Advance(100)
+			switch action {
+			case "reset":
+				e.Reset()
+			case "batch_replay":
+				require.NoError(t, e.resetAnalysisState())
+			case "reconfigure_replay":
+				require.NoError(t, e.ResetForReplay(e.detectors, nil, nil, nil, DefaultStorageConfig(), DefaultBaselineConfig()))
+			}
+			require.Len(t, e.baseline.detectors, 2)
+			for _, name := range []string{early.Name(), late.Name()} {
+				state := e.baseline.detectors[name]
+				require.NotNil(t, state)
+				require.False(t, state.ready)
+				require.False(t, state.completed)
+				require.Empty(t, state.pendingHashes)
+			}
+		})
+	}
+}
+
 func TestEngineMetricWorkflowReplayParity(t *testing.T) {
 	for _, pipeline := range []bool{false, true} {
 		for _, baseline := range []struct {

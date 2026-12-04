@@ -275,6 +275,8 @@ pipeline gate; Holt's own gates apply). Each kind has one registration sharing
 the same type-to-aggregation policy for `GaugeType` (average) and `CountType`,
 `CounterType`, and `MonotonicCountType` (sum); `AggregateCount` counts
 submissions rather than event values. Other types remain unrouted.
+Each route starts baseline qualification when its own detector becomes ready;
+one route's readiness does not qualify another or wait for an absent kind.
 
 With the pipeline enabled, storage converts `MonotonicCount` to increments before
 bucketing. First readings and resets seed a baseline without a point; unchanged

@@ -151,6 +151,7 @@ func pipelineExpandWindow(window *observer.DetectorPointWindow, detector observe
 func (p *MetricPipeline) Name() string { return p.name }
 
 // Ready reports workflow readiness when any routed detector is ready.
+// Baseline qualification uses each route's readiness independently.
 func (p *MetricPipeline) Ready() bool {
 	for i := range p.registrations {
 		if p.registrations[i].detector.Ready() {
