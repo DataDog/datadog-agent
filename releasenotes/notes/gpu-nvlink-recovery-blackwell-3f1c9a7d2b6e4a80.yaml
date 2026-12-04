@@ -1,5 +1,0 @@
----
-enhancements:
-  - |
-    The GPU check now reports ``gpu.nvlink.errors.recovery`` on NVIDIA
-    Blackwell GPUs (NVLink 5.0), using the NVML link recovery events counter.
