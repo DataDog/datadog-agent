@@ -60,6 +60,8 @@ type UnimplementedRemoteAgentServer struct {
 	grpcServer      *grpc.Server
 
 	// lifecycle components
+	startMutex             sync.Mutex
+	started                bool
 	ctx                    context.Context
 	cancel                 context.CancelFunc
 	wg                     sync.WaitGroup
@@ -188,6 +190,13 @@ func NewUnimplementedRemoteAgentServer(ipcComp ipc.Component, log log.Component,
 // Start begins serving gRPC and starts the RAR registration loop. Impls must
 // call this after registering services on GetGRPCServer().
 func (s *UnimplementedRemoteAgentServer) Start() {
+	s.startMutex.Lock()
+	defer s.startMutex.Unlock()
+	if s.started {
+		return
+	}
+	s.started = true
+
 	s.ctx, s.cancel = context.WithCancel(context.Background())
 
 	// Get the services from the gRPC server

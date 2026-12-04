@@ -14,7 +14,6 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
-	"sync"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -28,6 +27,8 @@ import (
 	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/status"
 	"google.golang.org/grpc/test/bufconn"
+
+	"github.com/DataDog/agent-payload/v5/healthplatform"
 
 	ipc "github.com/DataDog/datadog-agent/comp/core/ipc/def"
 	ipcmock "github.com/DataDog/datadog-agent/comp/core/ipc/mock"
@@ -461,59 +462,50 @@ func TestCommandProviderStreamAuthSessionAndFrames(t *testing.T) {
 }
 
 func TestRegisteredServicesReported(t *testing.T) {
-	lc := compdef.NewTestLifecycle(t)
-	ipcComp := ipcmock.New(t)
-	logComp := logmock.New(t)
-	configComp := configmock.New(t)
-
-	var receivedServices []string
-	var mu sync.Mutex
-
-	// Create a mock core agent server that captures the registered services
-	mockCoreAgent := newMockCoreAgentServer(t, ipcComp, func(_ context.Context, req *pbcore.RegisterRemoteAgentRequest) (*pbcore.RegisterRemoteAgentResponse, error) {
-		mu.Lock()
-		receivedServices = req.Services
-		mu.Unlock()
-		return &pbcore.RegisterRemoteAgentResponse{
-			SessionId:                      "test-session-id",
-			RecommendedRefreshIntervalSecs: 60,
-		}, nil
-	}, nil)
-	defer mockCoreAgent.stop()
-
-	// Create the remote agent server
-	server, err := NewUnimplementedRemoteAgentServer(
-		ipcComp,
-		logComp,
-		configComp,
-		lc,
-		mockCoreAgent.address,
-		"test-agent",
-		"Test Agent",
-	)
-	require.NoError(t, err)
-
-	// Register multiple services
-	pbcore.RegisterStatusProviderServer(server.GetGRPCServer(), &mockStatusProvider{})
-	pbcore.RegisterFlareProviderServer(server.GetGRPCServer(), &mockFlareProvider{})
-	pbcore.RegisterTelemetryProviderServer(server.GetGRPCServer(), &mockTelemetryProvider{})
-
-	// Start the server (impls call this explicitly after registering services).
-	server.Start()
-	defer lc.Stop(context.Background())
-
-	// Wait for registration to complete
-	time.Sleep(600 * time.Millisecond)
-
-	// Verify that all services were reported
-	mu.Lock()
-	services := receivedServices
-	mu.Unlock()
-
-	require.NotEmpty(t, services)
-	assert.Contains(t, services, "datadog.remoteagent.status.v1.StatusProvider")
-	assert.Contains(t, services, "datadog.remoteagent.flare.v1.FlareProvider")
-	assert.Contains(t, services, "datadog.remoteagent.telemetry.v1.TelemetryProvider")
+	for _, tt := range []struct {
+		name   string
+		health bool
+	}{
+		{"without health", false},
+		{"with health", true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			server := newHealthTestServer(t)
+			server.sessionID = ""
+			receivedServices := make(chan []string, 1)
+			server.agentClient.(*fakeRemoteAgentClient).registerFunc = func(_ context.Context, req *pbcore.RegisterRemoteAgentRequest) (*pbcore.RegisterRemoteAgentResponse, error) {
+				receivedServices <- req.Services
+				return &pbcore.RegisterRemoteAgentResponse{
+					SessionId: "test-session-id", RecommendedRefreshIntervalSecs: 60,
+				}, nil
+			}
+			pbcore.RegisterStatusProviderServer(server.GetGRPCServer(), &mockStatusProvider{})
+			pbcore.RegisterFlareProviderServer(server.GetGRPCServer(), &mockFlareProvider{})
+			pbcore.RegisterTelemetryProviderServer(server.GetGRPCServer(), &mockTelemetryProvider{})
+			pbcore.RegisterRemoteCommandProviderServer(server.GetGRPCServer(), streamingCommandProvider{})
+			expected := []string{
+				"datadog.remoteagent.status.v1.StatusProvider",
+				"datadog.remoteagent.flare.v1.FlareProvider",
+				"datadog.remoteagent.telemetry.v1.TelemetryProvider",
+				"datadog.remoteagent.command.v1.RemoteCommandProvider",
+			}
+			if tt.health {
+				require.NoError(t, server.RegisterHealthPlatformProvider(func(context.Context) ([]*healthplatform.Issue, error) {
+					return nil, nil
+				}))
+				expected = append(expected, "datadog.remoteagent.health.v1.HealthPlatformProvider")
+			}
+			server.Start()
+			ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+			defer cancel()
+			select {
+			case services := <-receivedServices:
+				assert.ElementsMatch(t, expected, services)
+			case <-ctx.Done():
+				t.Fatal("remote agent did not advertise its services")
+			}
+		})
+	}
 }
 
 // TestRegistrationRefreshContention tests what happens when the core agent's
