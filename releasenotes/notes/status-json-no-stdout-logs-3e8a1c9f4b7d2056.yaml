@@ -1,0 +1,4 @@
+---
+fixes:
+  - |
+    Suppress console logging to stdout when running ``agent status --json`` or ``agent status --pretty-json`` so output remains strictly valid JSON.
