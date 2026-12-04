@@ -751,3 +751,37 @@ func TestGettersFollowTimeseriesLayouts(t *testing.T) {
 		})
 	}
 }
+
+// A request that fails, here on a redirect loop, is logged with its method, path and an
+// error class only: neither the redirect's Location URL nor the request's query string.
+func TestFailedRequestLogOmitsURLs(t *testing.T) {
+	logs := captureLogs(t)
+	var server *httptest.Server
+	server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, server.URL+"/loop?secret-location=1", http.StatusFound)
+	}))
+	defer server.Close()
+	client, err := testClient(server)
+	require.NoError(t, err)
+
+	req, err := http.NewRequest(http.MethodGet, server.URL+"/versa/analytics/thing?q=secret-query", nil)
+	require.NoError(t, err)
+	resp, err := client.executeRequest(req, client.httpClient)
+	if resp != nil {
+		resp.Body.Close()
+	}
+	require.Error(t, err)
+
+	var line string
+	for _, l := range strings.Split(logs(), "\n") {
+		if strings.Contains(l, "Versa API call GET") && strings.Contains(l, "failed after") {
+			line = l
+		}
+	}
+	require.NotEmpty(t, line)
+	assert.Contains(t, line, "/versa/analytics/thing failed after")
+	assert.Contains(t, line, "Get redirect limit")
+	assert.NotContains(t, line, "secret-location")
+	assert.NotContains(t, line, "secret-query")
+	assert.NotContains(t, line, server.URL)
+}
