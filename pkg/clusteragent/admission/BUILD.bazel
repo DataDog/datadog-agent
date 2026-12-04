@@ -38,6 +38,7 @@ go_library(
         "//pkg/util/kubernetes/certificate",
         "//pkg/util/log",
         "@io_k8s_apimachinery//pkg/apis/meta/v1:meta",
+        "@io_k8s_apimachinery//pkg/util/wait",
         "@io_k8s_apimachinery//pkg/version",
         "@io_k8s_client_go//discovery",
         "@io_k8s_client_go//dynamic/dynamicinformer",
@@ -61,6 +62,13 @@ dd_agent_go_test(
     include_default = False,
     deps = [
         "@com_github_stretchr_testify//assert",
+        "@com_github_stretchr_testify//require",
+        "@io_k8s_apimachinery//pkg/apis/meta/v1:meta",
+        "@io_k8s_apimachinery//pkg/runtime",
+        "@io_k8s_apimachinery//pkg/util/wait",
         "@io_k8s_apimachinery//pkg/version",
+        "@io_k8s_client_go//discovery/fake",
+        "@io_k8s_client_go//kubernetes/fake",
+        "@io_k8s_client_go//testing",
     ],
 )

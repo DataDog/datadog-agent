@@ -8,11 +8,13 @@
 package admission
 
 import (
+	"context"
 	"fmt"
 	"strconv"
 	"time"
 
 	"golang.org/x/mod/semver"
+	"k8s.io/apimachinery/pkg/util/wait"
 	"k8s.io/apimachinery/pkg/version"
 	"k8s.io/client-go/discovery"
 
@@ -20,6 +22,54 @@ import (
 	"github.com/DataDog/datadog-agent/pkg/util/kubernetes/apiserver/common"
 	"github.com/DataDog/datadog-agent/pkg/util/log"
 )
+
+var apiServerDiscoveryBackoff = wait.Backoff{
+	Duration: time.Second,
+	Factor:   2,
+	Jitter:   0.1,
+	Steps:    5,
+}
+
+type apiServerFeatures struct {
+	nsSelectorEnabled        bool
+	matchConditionsSupported bool
+	v1Enabled                bool
+}
+
+// discoverAPIServerFeatures retries because the admission controller is only
+// started once: a transient apiserver error here would leave this process
+// without one for its whole lifetime, even if it becomes the leader.
+func discoverAPIServerFeatures(stopCh <-chan struct{}, discoveryCl discovery.DiscoveryInterface, backoff wait.Backoff) (apiServerFeatures, error) {
+	var features apiServerFeatures
+	var lastErr error
+	err := wait.ExponentialBackoffWithContext(wait.ContextForChannel(stopCh), backoff, func(context.Context) (bool, error) {
+		features, lastErr = getAPIServerFeatures(discoveryCl)
+		if lastErr != nil {
+			log.Warnf("Cannot discover the API server features needed by the admission controller, will retry: %v", lastErr)
+			return false, nil
+		}
+		return true, nil
+	})
+	if lastErr != nil {
+		return features, lastErr
+	}
+	return features, err
+}
+
+func getAPIServerFeatures(discoveryCl discovery.DiscoveryInterface) (apiServerFeatures, error) {
+	var features apiServerFeatures
+	var err error
+	if features.nsSelectorEnabled, err = useNamespaceSelector(discoveryCl); err != nil {
+		return features, err
+	}
+	if features.matchConditionsSupported, err = supportsMatchConditions(discoveryCl); err != nil {
+		return features, err
+	}
+	if features.v1Enabled, err = UseAdmissionV1(discoveryCl); err != nil {
+		return features, err
+	}
+	return features, nil
+}
 
 // supportsMatchConditions returns whether Kubernetes server version supports match conditions.
 // Returns true if Kubernetes version is 1.28+. Otherwise, returns false.

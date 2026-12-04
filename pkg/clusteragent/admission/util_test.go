@@ -8,11 +8,64 @@
 package admission
 
 import (
+	"errors"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/util/wait"
 	"k8s.io/apimachinery/pkg/version"
+	fakediscovery "k8s.io/client-go/discovery/fake"
+	"k8s.io/client-go/kubernetes/fake"
+	k8stesting "k8s.io/client-go/testing"
 )
+
+func Test_discoverAPIServerFeatures(t *testing.T) {
+	backoff := wait.Backoff{Duration: time.Millisecond, Factor: 1, Steps: 4}
+
+	tests := []struct {
+		name        string
+		failures    int
+		wantErr     bool
+		wantAttempt int
+	}{
+		{name: "succeeds first try", failures: 0, wantAttempt: 1},
+		{name: "succeeds after transient failures", failures: 2, wantAttempt: 3},
+		{name: "fails after retries", failures: 10, wantErr: true, wantAttempt: 4},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			client := fake.NewSimpleClientset()
+			discoveryCl := client.Discovery().(*fakediscovery.FakeDiscovery)
+			discoveryCl.FakedServerVersion = &version.Info{Major: "1", Minor: "30", GitVersion: "v1.30.0"}
+			discoveryCl.Resources = []*metav1.APIResourceList{{GroupVersion: "admissionregistration.k8s.io/v1"}}
+
+			attempts := 0
+			client.PrependReactor("get", "group", func(k8stesting.Action) (bool, runtime.Object, error) {
+				attempts++
+				if attempts <= tt.failures {
+					return true, nil, errors.New("apiserver unavailable")
+				}
+				return false, nil, nil
+			})
+
+			features, err := discoverAPIServerFeatures(make(chan struct{}), discoveryCl, backoff)
+			assert.Equal(t, tt.wantAttempt, attempts)
+			if tt.wantErr {
+				require.ErrorContains(t, err, "apiserver unavailable")
+				return
+			}
+			require.NoError(t, err)
+			assert.True(t, features.v1Enabled)
+			assert.True(t, features.matchConditionsSupported)
+			assert.False(t, features.nsSelectorEnabled)
+		})
+	}
+}
 
 func Test_shouldFallback(t *testing.T) {
 	tests := []struct {
