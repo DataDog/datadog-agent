@@ -1,0 +1,8 @@
+---
+enhancements:
+  - |
+    Enable inventory metadata reporting by default for serverless-init and the
+    Azure App Service extension when metadata collection is enabled. Set
+    ``DD_SERVERLESS_INIT_METADATA_ENABLED=false`` or
+    ``DD_SERVERLESS_AAS_EXTENSION_METADATA_ENABLED=false`` to disable the
+    corresponding reporter.
