@@ -65,8 +65,8 @@ func TestFleetConfigMacOS(t *testing.T) {
 	// LOCAL_VM targets a pre-existing macOS host (a local machine or another box reachable over
 	// SSH) instead of provisioning a real AWS Dedicated Host. Its fakeintake serves Remote Config,
 	// which every state change in this suite goes through.
-	if provisioner, ok := byohost.LocalVMProvisioner(t, byohost.WithRemoteConfig(), byohost.WithDescriptorName("macos-fleet-config-byo-host.json")); ok {
-		e2e.Run(t, newConfigMacOSSuite(), e2e.WithProvisioner(provisioner))
+	if vm, ok := byohost.LocalVMProvisioner(t, byohost.WithRemoteConfig(), byohost.WithDescriptorName("macos-fleet-config-byo-host.json")); ok {
+		e2e.Run(t, newConfigMacOSSuite(), e2e.WithProvisioner(vm.Provisioner))
 		return
 	}
 
