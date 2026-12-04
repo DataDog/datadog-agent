@@ -46,8 +46,8 @@ type OriginInfo struct {
 	Product, Category, Service uint32
 }
 
-// region of a column, in bytes
-type region struct {
+// Region of a column, in bytes
+type Region struct {
 	off, len uint32
 }
 
@@ -93,7 +93,7 @@ type Reader struct {
 	sum, min, max float64 // sketch
 	cnt           int64
 	numBins       uint32
-	keys, cnts    region
+	keys, cnts    Region
 }
 
 // Clear drops the current message, and the references the reader holds to it.
@@ -418,7 +418,7 @@ func (r *Reader) nextPoint() error {
 
 	r.value, r.offset = 0, 0
 	r.sum, r.min, r.max, r.cnt, r.numBins = 0, 0, 0, 0, 0
-	r.keys, r.cnts = region{}, region{}
+	r.keys, r.cnts = Region{}, Region{}
 	switch r.metricType {
 	case pb.MetricType_MergeableGauge:
 		r.value = r.readValue()
@@ -479,10 +479,10 @@ func (r *Reader) readValue() float64 {
 }
 
 // skip skips n varints of a column, returning the region they occupy.
-func (r *Reader) skip(c Column, n uint32) region {
+func (r *Reader) skip(c Column, n uint32) Region {
 	d := &r.decoders[c]
 	off := len(r.cols[c]) - len(d.b)
-	return region{uint32(off), uint32(d.skipVarints(uint64(n)))}
+	return Region{uint32(off), uint32(d.skipVarints(uint64(n)))}
 }
 
 // maxSketchKey bounds the keys of the agent's DDSketch, which are symmetric
@@ -610,6 +610,13 @@ func (r *Reader) SketchSummary() (sum, min, max float64, cnt int64) {
 // SketchNumBins returns the number of bins of a sketch point.
 func (r *Reader) SketchNumBins() int {
 	return int(r.numBins)
+}
+
+// SketchBins returns the regions of the bin keys and bin counts of a sketch
+// point, in ColSketchBinKeys and ColSketchBinCnts. The keys are not checked
+// against the range of the agent's sketch keys.
+func (r *Reader) SketchBins() (keys, cnts Region) {
+	return r.keys, r.cnts
 }
 
 // SketchCols appends the bin keys and bin counts of a sketch point to k and n.

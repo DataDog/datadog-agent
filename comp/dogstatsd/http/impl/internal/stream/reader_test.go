@@ -456,6 +456,31 @@ func TestReaderSketchCols(t *testing.T) {
 	assert.Equal(t, []uint32{9, 1, 1}, n)
 }
 
+func TestReaderSketchBins(t *testing.T) {
+	md := &pb.MetricData{
+		DictNameStr:   dict("a"),
+		Types:         []uint64{types(sketch, pb.ValueType_Zero, 0), types(sketch, pb.ValueType_Zero, 0)},
+		NameRefs:      []int64{1, 0},
+		ValsSint64:    []int64{301, 6},
+		SketchNumBins: []uint64{2, 1},
+		// varints of 1, 2 and 1 bytes
+		SketchBinKeys: []int32{-1, 200, 7},
+		SketchBinCnts: []uint32{1, 300, 6},
+	}
+	var r Reader
+	require.NoError(t, load(&r, encode(t, md, nil)))
+	require.True(t, r.NextMetric())
+	require.True(t, r.NextPoint())
+	keys, cnts := r.SketchBins()
+	assert.Equal(t, Region{0, 3}, keys)
+	assert.Equal(t, Region{0, 3}, cnts)
+	require.True(t, r.NextMetric())
+	require.True(t, r.NextPoint())
+	keys, cnts = r.SketchBins()
+	assert.Equal(t, Region{3, 1}, keys)
+	assert.Equal(t, Region{3, 1}, cnts)
+}
+
 func TestReaderSketchKeyRange(t *testing.T) {
 	cases := map[string]struct {
 		keys []int64 // delta encoded
