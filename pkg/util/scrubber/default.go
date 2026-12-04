@@ -513,8 +513,8 @@ const (
 	// A JSON string escaped inside a JSON string, ended by `\"`. Inside it, `\\\"` is a quote, `\\\\` a backslash and
 	// `\\n` another escape of the inner JSON, while `\n` or `\u0026` is an escape added by the outer JSON.
 	jsonEscapedString = `\\"(?:[^"\\]|\\\\\\\\|\\\\\\"|\\\\[^"\\]|\\[^"\\])*\\"`
-	// jsonValue is a string, raw or escaped, a number or a boolean. Arrays and objects are left to the replacers of
-	// their own keys.
+	// jsonValue is a string, raw or escaped, a number or a boolean. Arrays are not masked, as their elements have no
+	// keys; the keys inside objects have their own replacers.
 	jsonValue = `(?:` + jsonString + `|` + jsonEscapedString + `|-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?|true|false)`
 )
 
