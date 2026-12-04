@@ -8,7 +8,6 @@ package resources
 import (
 	"context"
 	"crypto/sha256"
-	"encoding/binary"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -295,22 +294,7 @@ func (b *BaseProvider[T]) publishItem(now time.Time, key string, item T, sender 
 	sender.EventPlatformEvent(encoded, eventplatform.EventTypeGenResources)
 	b.last[key] = published{
 		digest:      digest,
-		nextRefresh: now.Add(b.options.RefreshInterval + refreshJitter(b.resourceType, key, b.options.RefreshInterval)),
+		nextRefresh: now.Add(b.options.RefreshInterval),
 	}
 	return true, nil
-}
-
-func refreshJitter(resourceType, key string, interval time.Duration) time.Duration {
-	maxJitter := interval / 10
-	if maxJitter <= 0 {
-		return 0
-	}
-	h := sha256.New()
-	_, _ = h.Write([]byte(resourceType))
-	_, _ = h.Write([]byte{0})
-	_, _ = h.Write([]byte(key))
-	sum := h.Sum(nil)
-	v := binary.BigEndian.Uint64(sum[:8])
-	span := 2*uint64(maxJitter) + 1
-	return time.Duration(int64(v%span) - int64(maxJitter))
 }

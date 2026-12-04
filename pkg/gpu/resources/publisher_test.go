@@ -86,11 +86,9 @@ func TestPublisherEnvelopeAndRefresh(t *testing.T) {
 	require.NotContains(t, fields, "memory_total_bytes")
 	require.Equal(t, now, event.Resource.SeenAt.AsTime())
 	require.Equal(t, now.Add(15*time.Minute), event.Resource.ExpireAt.AsTime())
-	// Before minimum jittered refresh (0.9 * 3m45s = 3m22.5s): no republish.
 	require.NoError(t, p.Publish(now.Add(3*time.Minute), sender))
 	require.Len(t, sender.payloads, 1)
-	// After maximum jittered refresh (1.1 * 3m45s = 4m7.5s): republished.
-	refreshAt := now.Add(5 * time.Minute)
+	refreshAt := now.Add(4 * time.Minute)
 	require.NoError(t, p.Publish(refreshAt, sender))
 	require.Len(t, sender.payloads, 2)
 	refreshed, _ := decodeEvent(t, sender.payloads[1])
@@ -352,25 +350,6 @@ func TestPublisherPriorityAndStableTieBreaker(t *testing.T) {
 		require.Equal(t, exp.typ, ev.Resource.Type)
 		require.Equal(t, exp.key, ev.Resource.Key)
 	}
-}
-
-func TestPublisherRefreshJitterBoundsAndDeterminism(t *testing.T) {
-	interval := 100 * time.Second
-	minAllowed := interval - interval/10
-	maxAllowed := interval + interval/10
-
-	seen := make(map[time.Duration]struct{})
-	for i := range 32 {
-		key := fmt.Sprintf("nic-%02d", i)
-		j1 := refreshJitter("gpu_rdma_nic", key, interval)
-		j2 := refreshJitter("gpu_rdma_nic", key, interval)
-		require.Equal(t, j1, j2, "jitter must be deterministic for a key")
-		actual := interval + j1
-		require.GreaterOrEqual(t, actual, minAllowed)
-		require.LessOrEqual(t, actual, maxAllowed)
-		seen[j1] = struct{}{}
-	}
-	require.Greater(t, len(seen), 1, "jitter should spread keys rather than refresh in lockstep")
 }
 
 func TestBaseProviderValidationErrors(t *testing.T) {
