@@ -148,7 +148,7 @@ const scanTaskPartialConfig = `{
 // scanTaskConfig once the local postgres connection has been resolved. The
 // scanning rule (with its license) is forwarded verbatim.
 const wantCheckInstance = `
-min_collection_interval: 0
+run_once: true
 task_id: task-1
 scanning_rules:
   - id: rule-1
