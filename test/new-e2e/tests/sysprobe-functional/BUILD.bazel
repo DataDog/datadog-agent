@@ -33,8 +33,6 @@ dd_agent_go_test(
     ],
 )
 
-# Left out:
-# - //pkg/ebpf/verifier:verifier_log_parser_test: compiles the same tests as :verifier_test on Windows.
 windows_testsuites(
     name = "windows_testsuites",
     files = {
