@@ -147,7 +147,7 @@ func (b *batch) addMessage(m *message.Message) (bool, error) {
 }
 
 // flushBuffer sends all of the messages that are stored in the buffer and
-// forwards them to the the next stage of the pipeline
+// forwards them to the next stage of the pipeline
 func (b *batch) flushBuffer(outputChan chan *message.Payload, reason string) {
 	if b.buffer.IsEmpty() {
 		return
