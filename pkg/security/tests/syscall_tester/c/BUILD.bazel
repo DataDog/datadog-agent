@@ -1,7 +1,6 @@
 load("@rules_cc//cc:cc_binary.bzl", "cc_binary")
 load("@rules_cc//cc:cc_library.bzl", "cc_library")
 load("@rules_cc//cc:cc_shared_library.bzl", "cc_shared_library")
-load("@rules_python//python:py_binary.bzl", "py_binary")
 load("//bazel/rules/ebpf:ebpf.bzl", "ebpf_prog")
 load(":musl_i686.bzl", "musl_i686_cc_binary")
 load(":otel_tls.bzl", "TLS_DIALECT", "otel_tls_dsos")
@@ -147,13 +146,6 @@ cc_binary(
     ],
     target_compatible_with = ["@platforms//os:linux"],
     visibility = ["//visibility:public"],
-)
-
-py_binary(
-    name = "musl_i686_compile",
-    srcs = ["musl_i686_compile.py"],
-    tags = ["manual"],
-    visibility = ["//visibility:private"],
 )
 
 # Static i686 musl binary so TestChown32 can issue SYS_chown32. Bootlin gcc is
