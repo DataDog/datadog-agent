@@ -50,6 +50,15 @@ type SSHConnection struct {
 	client    *RetryingSSHClient
 	ipAddress string
 	prof      *profile.NCMProfile
+	// verifyCache holds the raw (unvalidated) results of non-interactive verify
+	// commands, keyed by command string, so profiles that share a verify command
+	// don't re-run it on the device.
+	verifyCache map[string]verifyResult
+}
+
+type verifyResult struct {
+	result *types.CommandResult
+	err    error
 }
 
 var _ Connection = (*SSHConnection)(nil)
@@ -225,7 +234,12 @@ func (c *SSHConnection) PushConfig(ctx context.Context, rawConfig string) (*type
 	return results, nil
 }
 
-// Verify validates that the profile works as we expect it to
+// Verify validates that the profile works as we expect it to. If the device
+// couldn't be reached or the command couldn't be run, the returned error is a
+// types.TypedError of type ErrCannotConnect (a retryable failure). Any other
+// error means the device responded but the output did not match the profile.
+// The output of non-interactive verify commands is reused across calls on this
+// connection, so profiles with identical verify commands run it only once.
 func (c *SSHConnection) Verify(ctx context.Context) error {
 	if c.prof == nil {
 		return fmt.Errorf("no device type provided for %q", c.ipAddress)
@@ -234,8 +248,39 @@ func (c *SSHConnection) Verify(ctx context.Context) error {
 	if cmd == nil {
 		return fmt.Errorf("no verify command for profile %q", c.prof.Name)
 	}
-	_, err := c.execute(ctx, cmd)
-	return err
+	if cmd.Interactive {
+		r, err := c.execute(ctx, cmd)
+		var typed types.TypedError
+		if err != nil && r == nil && (ctx.Err() != nil || (errors.As(err, &typed) && typed.Type() == types.ErrCannotConnect)) {
+			// The shell couldn't be started or the context ended; this says
+			// nothing about whether the profile matches.
+			return types.WrapErrorf(types.ErrCannotConnect, "unable to run verify command on %q: %w", c.ipAddress, err)
+		}
+		return err
+	}
+	vr, ok := c.verifyCache[cmd.Command]
+	if !ok {
+		r, transportErr, err := runMainDetailed(ctx, c.client, cmd)
+		if err == nil {
+			err = transportErr
+		}
+		vr = verifyResult{result: r, err: err}
+		// Don't cache context cancellation: it says nothing about the command.
+		if ctx.Err() == nil {
+			if c.verifyCache == nil {
+				c.verifyCache = map[string]verifyResult{}
+			}
+			c.verifyCache[cmd.Command] = vr
+		}
+	}
+	if vr.err != nil {
+		return types.WrapErrorf(types.ErrCannotConnect, "unable to run verify command on %q: %w", c.ipAddress, vr.err)
+	}
+	// Validate a copy: ValidateResult records its outcome on the result, and
+	// each profile has its own validator.
+	r := *vr.result
+	cmd.Validator.ValidateResult(&r)
+	return r.FormattedError()
 }
 
 // RetrieveRunningConfig retrieves the running configuration for the device connected via SSH
