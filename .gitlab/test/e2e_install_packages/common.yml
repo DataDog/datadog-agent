@@ -3,6 +3,56 @@
   variables:
     AGENT_MAJOR_VERSION: 7
 
+.on_bazel_package_changes:
+  - changes:
+      paths:
+        - packages/**/*
+      compare_to: $COMPARE_TO_BRANCH
+
+.new-e2e_bazel_packages:
+  rules:
+    - !reference [.on_all_install_script_tests]
+    - !reference [.on_bazel_package_changes]
+    - !reference [.manual]
+  variables:
+    E2E_PIPELINE_ID: $CI_PIPELINE_ID-bazel
+
+.new-e2e_bazel_deb_x86_64:
+  extends: .new-e2e_bazel_packages
+  needs:
+    - !reference [.needs_new_e2e_template]
+    - deploy_deb_testing-a7_x64_bazel
+
+.new-e2e_bazel_rpm_x86_64:
+  extends: .new-e2e_bazel_packages
+  needs:
+    - !reference [.needs_new_e2e_template]
+    - deploy_rpm_testing-a7_x64_bazel
+
+.new-e2e_bazel_suse_x86_64:
+  extends: .new-e2e_bazel_packages
+  needs:
+    - !reference [.needs_new_e2e_template]
+    - deploy_suse_rpm_testing_x64-a7_bazel
+
+.new-e2e_bazel_deb_arm64:
+  extends: .new-e2e_bazel_packages
+  needs:
+    - !reference [.needs_new_e2e_template]
+    - deploy_deb_testing-a7_arm64_bazel
+
+.new-e2e_bazel_rpm_arm64:
+  extends: .new-e2e_bazel_packages
+  needs:
+    - !reference [.needs_new_e2e_template]
+    - deploy_rpm_testing-a7_arm64_bazel
+
+.new-e2e_bazel_suse_arm64:
+  extends: .new-e2e_bazel_packages
+  needs:
+    - !reference [.needs_new_e2e_template]
+    - deploy_suse_rpm_testing_arm64-a7_bazel
+
 .new-e2e_install_script:
   stage: e2e_install_packages
   variables:

@@ -104,6 +104,35 @@ deploy_deb_testing-a7_arm64:
     - deb-s3 upload -c "stable-arm64" -m 7 -b $DEB_TESTING_S3_BUCKET -a arm64 --sign=$GPG_TEST_KEY_ID --gpg_options="--passphrase-fd 0 --batch --digest-algo sha512" --preserve_versions --visibility public --prefix datadog-agent/pipeline-${DD_PIPELINE_ID} out/datadog-*_7*arm64.deb
     - deb-s3 upload -c "stable-arm64" -m 7 -b $DEB_TESTING_S3_BUCKET -a arm64 --sign=$GPG_TEST_KEY_ID --gpg_options="--passphrase-fd 0 --batch --digest-algo sha512" --preserve_versions --visibility public --prefix datadog-agent/pipeline-${DD_PIPELINE_ID} $OMNIBUS_PACKAGE_DIR/datadog-signing-keys_${DD_PIPELINE_ID}.deb
 
+deploy_deb_testing-a7_x64_bazel:
+  rules: !reference [deploy_deb_testing-a7_x64, rules]
+  extends:
+    - .deploy_deb_testing-a7
+  variables:
+    DD_PIPELINE_ID: $CI_PIPELINE_ID-bazel-a7
+  needs: ["bazel:package:linux-amd64", "bazel:package:iot:linux-amd64", "bazel:package:heroku:linux-amd64", "bazel:package:dogstatsd:linux-amd64"]
+  before_script:
+    - mkdir -p $OMNIBUS_PACKAGE_DIR
+    - cp bazel-packages/datadog-agent_7*amd64.deb bazel-packages/datadog-iot-agent_7*amd64.deb bazel-packages/datadog-heroku-agent_7*amd64.deb bazel-packages/datadog-dogstatsd_7*amd64.deb $OMNIBUS_PACKAGE_DIR/
+  script: !reference [deploy_deb_testing-a7_x64, script]
+
+deploy_deb_testing-a7_arm64_bazel:
+  rules:
+    - !reference [.on_all_install_script_tests]
+    - !reference [.on_installer_or_e2e_changes]
+    - !reference [.on_adp_version_bump]
+    - !reference [.on_bazel_package_changes]
+    - !reference [.manual]
+  extends:
+    - .deploy_deb_testing-a7
+  variables:
+    DD_PIPELINE_ID: $CI_PIPELINE_ID-bazel-a7
+  needs: ["bazel:package:linux-arm64"]
+  before_script:
+    - mkdir -p $OMNIBUS_PACKAGE_DIR
+    - cp bazel-packages/datadog-agent_7*arm64.deb $OMNIBUS_PACKAGE_DIR/
+  script: !reference [deploy_deb_testing-a7_arm64, script]
+
 .deploy_rpm_testing-a7:
   stage: e2e_deploy
   image: registry.ddbuild.io/ci/datadog-agent-buildimages/gitlab_agent_deploy$CI_IMAGE_GITLAB_AGENT_DEPLOY_SUFFIX:$CI_IMAGE_GITLAB_AGENT_DEPLOY
@@ -138,6 +167,34 @@ deploy_rpm_testing-a7_x64:
         tools/ci/signing/sign_rpm_package.sh "$package" $GPG_TEST_KEY_ID out/
       done
     - python2 /opt/rpm-s3/bin/rpm-s3 --verbose --visibility public-read -c "https://s3.amazonaws.com" -b $RPM_TESTING_S3_BUCKET -p "testing/pipeline-$DD_PIPELINE_ID/7/x86_64/" -a "x86_64" --sign --metadata-signing-key $GPG_TEST_KEY_ID out/datadog-*-7.*x86_64.rpm
+
+deploy_rpm_testing-a7_x64_bazel:
+  rules: !reference [deploy_rpm_testing-a7_x64, rules]
+  extends:
+    - .deploy_rpm_testing-a7
+  variables:
+    DD_PIPELINE_ID: $CI_PIPELINE_ID-bazel-a7
+  needs: ["bazel:package:linux-amd64", "bazel:package:iot:linux-amd64", "bazel:package:dogstatsd:linux-amd64"]
+  before_script:
+    - mkdir -p $OMNIBUS_PACKAGE_DIR
+    - cp bazel-packages/datadog-agent-7*x86_64.rpm bazel-packages/datadog-iot-agent-7*x86_64.rpm bazel-packages/datadog-dogstatsd-7*x86_64.rpm $OMNIBUS_PACKAGE_DIR/
+  script: !reference [deploy_rpm_testing-a7_x64, script]
+
+deploy_rpm_testing-a7_arm64_bazel:
+  rules:
+    - !reference [.on_all_install_script_tests]
+    - !reference [.on_installer_or_e2e_changes]
+    - !reference [.on_bazel_package_changes]
+    - !reference [.manual]
+  extends:
+    - .deploy_rpm_testing-a7
+  variables:
+    DD_PIPELINE_ID: $CI_PIPELINE_ID-bazel-a7
+  needs: ["bazel:package:linux-arm64"]
+  before_script:
+    - mkdir -p $OMNIBUS_PACKAGE_DIR
+    - cp bazel-packages/datadog-agent-7*aarch64.rpm $OMNIBUS_PACKAGE_DIR/
+  script: !reference [deploy_rpm_testing-a7_arm64, script]
 
 deploy_rpm_testing-a7_arm64:
   rules:
@@ -184,6 +241,15 @@ deploy_suse_rpm_testing_x64-a7:
       done
     - python2 /opt/rpm-s3/bin/rpm-s3 --verbose --visibility public-read -c "https://s3.amazonaws.com" -b $RPM_TESTING_S3_BUCKET -p "suse/testing/pipeline-$DD_PIPELINE_ID/7/x86_64/" -a "x86_64" --sign --metadata-signing-key $GPG_TEST_KEY_ID --repodata-store-public-key out/datadog-*-7.*x86_64.rpm
 
+deploy_suse_rpm_testing_x64-a7_bazel:
+  extends: deploy_suse_rpm_testing_x64-a7
+  variables:
+    DD_PIPELINE_ID: $CI_PIPELINE_ID-bazel-a7
+  needs: ["bazel:package:suse-amd64", "bazel:package:iot:suse-amd64", "bazel:package:dogstatsd:suse-amd64"]
+  before_script:
+    - mkdir -p $OMNIBUS_PACKAGE_DIR_SUSE
+    - cp bazel-packages/suse/datadog-agent-7*x86_64.rpm bazel-packages/suse/datadog-iot-agent-7*x86_64.rpm bazel-packages/suse/datadog-dogstatsd-7*x86_64.rpm $OMNIBUS_PACKAGE_DIR_SUSE/
+
 deploy_suse_rpm_testing_arm64-a7:
   rules:
     - !reference [.on_all_install_script_tests]
@@ -204,6 +270,20 @@ deploy_suse_rpm_testing_arm64-a7:
         tools/ci/signing/sign_rpm_package.sh "$package" $GPG_TEST_KEY_ID out/
       done
     - python2 /opt/rpm-s3/bin/rpm-s3 --verbose --visibility public-read -c "https://s3.amazonaws.com" -b $RPM_TESTING_S3_BUCKET -p "suse/testing/pipeline-$DD_PIPELINE_ID/7/aarch64/" -a "aarch64" --sign --metadata-signing-key $GPG_TEST_KEY_ID --repodata-store-public-key out/datadog-*-7.*aarch64.rpm
+
+deploy_suse_rpm_testing_arm64-a7_bazel:
+  extends: deploy_suse_rpm_testing_arm64-a7
+  rules:
+    - !reference [.on_all_install_script_tests]
+    - !reference [.on_installer_or_e2e_changes]
+    - !reference [.on_bazel_package_changes]
+    - !reference [.manual]
+  variables:
+    DD_PIPELINE_ID: $CI_PIPELINE_ID-bazel-a7
+  needs: ["bazel:package:suse-arm64"]
+  before_script:
+    - mkdir -p $OMNIBUS_PACKAGE_DIR_SUSE
+    - cp bazel-packages/suse/datadog-agent-7*aarch64.rpm $OMNIBUS_PACKAGE_DIR_SUSE/
 
 # The install script installs datadog-fips-proxy from the same repository as the Agent, but that legacy
 # package is released from another repository, so the install script FIPS tests can only exercise the
