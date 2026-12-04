@@ -22,6 +22,7 @@ import (
 	manager "github.com/DataDog/ebpf-manager"
 	"github.com/DataDog/ebpf-manager/tracefs"
 	"github.com/cilium/ebpf"
+	"github.com/cilium/ebpf/link"
 
 	"github.com/prometheus/client_golang/prometheus"
 	"golang.org/x/sys/unix"
@@ -168,6 +169,11 @@ type ebpfTracer struct {
 	socketDumpIter         *manager.Probe
 	initialSocketIter      *manager.Probe
 	initialPortBindingIter *manager.Probe
+
+	// fentry tracer in TCP socket-counters mode: the iterator that writes every tracked socket's
+	// counters into conn_stats before each poll, and the one that tracks pre-existing connections
+	socketCountersSync *link.Iter
+	socketCountersInit *manager.Probe
 }
 
 // loadSKOrFallbackTracer loads the SK tracer, falling back to the fentry or kprobe tracer when
@@ -417,6 +423,13 @@ func newEbpfTracer(config *config.Config, _ telemetryComponent.Component, opts o
 		log.Warn("QUIC TLS tags are enabled but not supported by this tracer or kernel, or UDP collection is off")
 	}
 
+	if tracerType == TracerTypeFentry {
+		if err := tr.setupSocketCounters(); err != nil {
+			tr.Stop()
+			return nil, err
+		}
+	}
+
 	if tracerType == TracerTypeSK {
 		var ok bool
 		tr.socketDumpIter, ok = m.Manager.GetProbe(manager.ProbeIdentificationPair{
@@ -593,6 +606,10 @@ func (t *ebpfTracer) Start(callback func(*network.ConnectionStats)) (err error) 
 		}
 	}
 
+	if err := t.trackExistingSocketCounters(); err != nil {
+		return fmt.Errorf("error tracking pre-existing TCP connections: %w", err)
+	}
+
 	ddebpf.AddProbeFDMappings(t.m.Manager)
 
 	if t.quicMonitor != nil {
@@ -604,6 +621,55 @@ func (t *ebpfTracer) Start(callback func(*network.ConnectionStats)) (err error) 
 		}
 	}
 
+	return nil
+}
+
+// setupSocketCounters attaches the socket-counters sync iterator when the fentry tracer loaded in that mode
+func (t *ebpfTracer) setupSocketCounters() error {
+	progs, found, err := t.m.Manager.GetProgram(manager.ProbeIdentificationPair{EBPFFuncName: fentry.SocketCountersSyncIter, UID: "net"})
+	if err != nil || !found || len(progs) == 0 || progs[0] == nil {
+		// excluded: syscall_probes mode
+		return nil
+	}
+	skMap, found, err := t.m.Manager.GetMap(fentry.SocketCountersMap)
+	if err != nil || !found {
+		return fmt.Errorf("error retrieving the bpf %s map: %v", fentry.SocketCountersMap, err)
+	}
+	t.socketCountersSync, err = link.AttachIter(link.IterOptions{Program: progs[0], Map: skMap})
+	if err != nil {
+		return fmt.Errorf("error attaching %s: %w", fentry.SocketCountersSyncIter, err)
+	}
+	t.socketCountersInit, _ = t.m.Manager.GetProbe(manager.ProbeIdentificationPair{EBPFFuncName: fentry.SocketCountersInitIter, UID: "net"})
+	return nil
+}
+
+// trackExistingSocketCounters starts tracking the TCP connections that predate the tracer
+func (t *ebpfTracer) trackExistingSocketCounters() error {
+	if t.socketCountersInit == nil {
+		return nil
+	}
+	it, err := t.socketCountersInit.Iterator()
+	if err != nil {
+		return err
+	}
+	defer it.Close()
+	_, err = io.Copy(io.Discard, it)
+	return err
+}
+
+// syncSocketCounters writes every tracked socket's TCP counters into the connection maps
+func (t *ebpfTracer) syncSocketCounters() error {
+	if t.socketCountersSync == nil {
+		return nil
+	}
+	it, err := t.socketCountersSync.Open()
+	if err != nil {
+		return fmt.Errorf("error opening %s: %w", fentry.SocketCountersSyncIter, err)
+	}
+	defer it.Close()
+	if _, err := io.Copy(io.Discard, it); err != nil {
+		return fmt.Errorf("error running %s: %w", fentry.SocketCountersSyncIter, err)
+	}
 	return nil
 }
 
@@ -646,6 +712,9 @@ func (t *ebpfTracer) Stop() {
 		}
 		// the QUIC monitor writes to the manager's maps, so it stops first
 		t.quicMonitor.Stop()
+		if t.socketCountersSync != nil {
+			_ = t.socketCountersSync.Close()
+		}
 		_ = t.m.Stop(manager.CleanAll)
 		t.closeConsumer.Stop()
 		t.ongoingConnectCleaner.Stop()
@@ -728,6 +797,10 @@ func (t *ebpfTracer) getConnectionsIterator(buffer *network.ConnectionBuffer, fi
 }
 
 func (t *ebpfTracer) getConnectionsHashmap(buffer *network.ConnectionBuffer, filter func(*network.ConnectionStats) bool) error {
+	if err := t.syncSocketCounters(); err != nil {
+		log.Warnf("error syncing TCP socket counters: %s", err)
+	}
+
 	// Iterate through all key-value pairs in map
 	key, stats := &netebpf.ConnTuple{}, &netebpf.ConnStats{}
 	seen := make(map[netebpf.ConnTuple]struct{})

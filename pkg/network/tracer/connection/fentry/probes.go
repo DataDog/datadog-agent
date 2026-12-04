@@ -124,6 +124,14 @@ const (
 	netDevQueueRawTracepoint = "raw_tracepoint__net__net_dev_queue"
 	// netDevQueueTPBTF is preferred over netDevQueueRawTracepoint when it loads
 	netDevQueueTPBTF = "tp_btf__net__net_dev_queue"
+
+	// SocketCountersSyncIter writes the TCP socket counters of every tracked socket into conn_stats.
+	// Userspace attaches it with the tcp_sk_counters map and runs it before each poll.
+	SocketCountersSyncIter = "sk_counters_sync_iter"
+	// SocketCountersInitIter starts tracking pre-existing TCP connections; run once at startup
+	SocketCountersInitIter = "sk_counters_init_iter"
+	// SocketCountersMap holds the per-socket tracking records of socket-counters mode
+	SocketCountersMap = "tcp_sk_counters"
 )
 
 // netDevQueueTPBTFSupported trial-loads a tp_btf program on net_dev_queue that makes a BPF_PROBE_MEM load.
@@ -180,6 +188,8 @@ var programs = map[string]struct{}{
 	// udp_recvmsg and udpv6_recvmsg without addr_len
 	udpRecvMsgNoAddrLenReturn:   {},
 	udpv6RecvMsgNoAddrLenReturn: {},
+	SocketCountersSyncIter:      {},
+	SocketCountersInitIter:      {},
 	// Protocol classification
 	protocolClassifierEntry:                      {},
 	protocolClassifierTLSClient:                  {},
@@ -212,8 +222,10 @@ func ClassificationSupported(c *config.Config) bool {
 }
 
 // enabledPrograms returns the programs to attach. With natFromConntrack, the eBPF conntracker's map supplies NAT'd
-// connections' packet tuples, so the net_dev_queue raw tracepoint isn't needed.
-func enabledPrograms(c *config.Config, isClassificationSupported, natFromConntrack bool) (map[string]struct{}, error) {
+// connections' packet tuples, so the net_dev_queue raw tracepoint isn't needed. With socketCounters, TCP byte,
+// packet and retransmit counts come from the kernel's socket counters, so the TCP send, receive and retransmit
+// programs are replaced by the socket-counters iterators.
+func enabledPrograms(c *config.Config, isClassificationSupported, natFromConntrack, socketCounters bool) (map[string]struct{}, error) {
 	enabled := make(map[string]struct{}, 0)
 	kv, err := kernel.HostVersion()
 	if err != nil {
@@ -231,8 +243,18 @@ func enabledPrograms(c *config.Config, isClassificationSupported, natFromConntra
 		if err != nil {
 			return nil, err
 		}
-		enableProgram(enabled, tcpSendMsgReturn)
-		enableProgram(enabled, tcpRecvMsgProbe)
+		if socketCounters {
+			enableProgram(enabled, SocketCountersSyncIter)
+			enableProgram(enabled, SocketCountersInitIter)
+		} else {
+			enableProgram(enabled, tcpSendMsgReturn)
+			enableProgram(enabled, tcpRecvMsgProbe)
+			enableProgram(enabled, tcpRetransmitRet)
+			enableProgram(enabled, tcpReadSockReturn)
+			if hasSendPage {
+				enableProgram(enabled, tcpSendPageReturn)
+			}
+		}
 		enableProgram(enabled, tcpClose)
 		enableProgram(enabled, tcpCloseReturn)
 		enableProgram(enabled, tcpConnect)
@@ -247,17 +269,11 @@ func enabledPrograms(c *config.Config, isClassificationSupported, natFromConntra
 		}
 		enableProgram(enabled, inetCskAcceptProbe)
 		enableProgram(enabled, inetCskListenStop)
-		enableProgram(enabled, tcpRetransmitRet)
 		enableProgram(enabled, tcpEnterLoss)
 		enableProgram(enabled, tcpEnterRecovery)
 		enableProgram(enabled, tcpSendProbe0)
 		enableProgram(enabled, tcpDone)
 		enableProgram(enabled, tcpDisconnect)
-		enableProgram(enabled, tcpReadSockReturn)
-
-		if hasSendPage {
-			enableProgram(enabled, tcpSendPageReturn)
-		}
 
 		// Protocol classification probes
 		if isClassificationSupported {

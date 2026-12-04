@@ -1,0 +1,268 @@
+#ifndef __TRACER_SK_COUNTERS_H
+#define __TRACER_SK_COUNTERS_H
+
+// TCP "socket counters" mode for the fentry tracer (network_config.tcp_stats_source: socket_counters).
+//
+// Instead of running fexit programs on every tcp_sendmsg/tcp_recvmsg/tcp_sendpage/tcp_read_sock/
+// tcp_retransmit_skb call, the tracer reads the kernel's own per-socket counters from struct tcp_sock:
+// - when a connection is created (tcp_finish_connect, inet_csk_accept, or the startup task_file walk for
+//   pre-existing sockets) it stores the connection tuple and baselines in sk_storage;
+// - before each userspace poll, an iter/bpf_sk_storage_map program walks every tracked socket and writes
+//   the current counters into the usual conn_stats / tcp_stats / tcp_retransmits entries;
+// - the close paths (tcp_close, tcp_done, tcp_disconnect) do the same right before cleanup_conn.
+//
+// Everything written is an absolute value derived from the socket, so a poll racing a close on another
+// CPU can't double count: both write the same monotonic value.
+//
+// Only included by co-re/tracer-fentry.c: every sock pointer here must be a BTF pointer.
+
+#include "ktypes.h"
+#include "bpf_helpers.h"
+#include "bpf_telemetry.h"
+#include "map-defs.h"
+
+#include "tracer/tracer.h"
+#include "tracer/maps.h"
+#include "tracer/stats.h"
+
+// sent_bytes semantics (tcp_socket_counters_sent_bytes)
+#define SK_COUNTERS_SENT_APP 0   // bytes the application wrote (write_seq), same as summing tcp_sendmsg returns
+#define SK_COUNTERS_SENT_ACKED 1 // bytes the peer acknowledged (bytes_acked)
+#define SK_COUNTERS_SENT_WIRE 2  // bytes put on the wire, retransmits included (bytes_sent), like the sk tracer
+
+// recv_bytes semantics (tcp_socket_counters_recv_bytes)
+#define SK_COUNTERS_RECV_APP 0      // bytes the application read (copied_seq), same as summing tcp_recvmsg returns
+#define SK_COUNTERS_RECV_RECEIVED 1 // in-order bytes the kernel received, read or not (bytes_received)
+
+typedef struct {
+    // conn_stats key of this connection, including the pid of the task that connected or accepted
+    conn_tuple_t tup;
+    // values of the socket counters when tracking started
+    __u64 base_bytes_acked;
+    __u64 base_bytes_received;
+    __u64 base_bytes_sent;
+    __u32 base_write_seq;
+    __u32 base_copied_seq;
+    __u32 base_total_retrans;
+    __u32 _pad;
+    // last absolute values written to conn_stats, and the offsets of the current conn_stats entry. When
+    // userspace removes the entry (idle expiry) and traffic resumes, the new entry starts from zero like
+    // it does with the syscall probes.
+    __u64 reported_sent;
+    __u64 reported_recv;
+    __u64 offset_sent;
+    __u64 offset_recv;
+} tcp_sk_counters_t;
+
+BPF_SK_STORAGE_MAP(tcp_sk_counters, tcp_sk_counters_t);
+
+static __always_inline bool sk_counters_enabled() {
+    __u64 val = 0;
+    LOAD_CONSTANT("tcp_socket_counters_enabled", val);
+    return val > 0;
+}
+
+static __always_inline __u64 sk_counters_sent_mode() {
+    __u64 val = 0;
+    LOAD_CONSTANT("tcp_socket_counters_sent_mode", val);
+    return val;
+}
+
+static __always_inline __u64 sk_counters_recv_mode() {
+    __u64 val = 0;
+    LOAD_CONSTANT("tcp_socket_counters_recv_mode", val);
+    return val;
+}
+
+// sk_counters_unwrap widens a u32 sequence-number delta to 64 bits. write_seq and copied_seq wrap every
+// 4 GiB, so they are paired with a u64 counter that moves in step with them to within a socket buffer
+// (< 2^31): bytes_acked lags the application's writes by the unacked + unsent data, and bytes_received
+// leads its reads by the unread data. The result is the value congruent to d32 mod 2^32 that is nearest
+// to ref.
+static __always_inline __u64 sk_counters_unwrap(__u32 d32, __u64 ref) {
+    __u64 half = 1ULL << 31;
+    if (ref + half < d32) {
+        return d32;
+    }
+    __u64 k = (ref + half - d32) >> 32;
+    return ((__u64)d32) + (k << 32);
+}
+
+static __always_inline bool sk_counters_fin_queued(unsigned char state) {
+    // tcp_send_fin adds one to write_seq. These are the states reached by sending a FIN; a reset in
+    // ESTABLISHED or CLOSE_WAIT goes to CLOSE without one.
+    switch (state) {
+    case TCP_FIN_WAIT1:
+    case TCP_FIN_WAIT2:
+    case TCP_CLOSING:
+    case TCP_LAST_ACK:
+        return true;
+    default:
+        return false;
+    }
+}
+
+// sk_counters_read computes the connection's absolute sent and received bytes since tracking started
+static __always_inline void sk_counters_read(struct sock *sk, struct tcp_sock *tp, tcp_sk_counters_t *sto, __u64 *sent, __u64 *recv) {
+    __u64 acked = tp->bytes_acked - sto->base_bytes_acked;
+    __u64 received = tp->bytes_received - sto->base_bytes_received;
+
+    switch (sk_counters_sent_mode()) {
+    case SK_COUNTERS_SENT_ACKED:
+        *sent = acked;
+        break;
+    case SK_COUNTERS_SENT_WIRE:
+        *sent = tp->bytes_sent - sto->base_bytes_sent;
+        break;
+    default: {
+        __u64 s = sk_counters_unwrap(tp->write_seq - sto->base_write_seq, acked);
+        if (s > 0 && sk_counters_fin_queued(sk->__sk_common.skc_state)) {
+            s--;
+        }
+        *sent = s;
+    }
+    }
+
+    if (sk_counters_recv_mode() == SK_COUNTERS_RECV_RECEIVED) {
+        *recv = received;
+    } else {
+        __u32 copied_seq = tp->copied_seq;
+        __u64 r = sk_counters_unwrap(copied_seq - sto->base_copied_seq, received);
+        // tcp_recvmsg adds one to copied_seq when it reads past a FIN (SOCK_DONE is set by tcp_fin), and
+        // rcv_nxt includes the FIN, so copied_seq == rcv_nxt means the FIN was consumed
+        if (r > 0 && (sk->__sk_common.skc_flags & (1UL << SOCK_DONE)) && copied_seq == tp->rcv_nxt) {
+            r--;
+        }
+        *recv = r;
+    }
+}
+
+// sk_counters_sync writes the socket's current counters into the conn_stats, tcp_stats and tcp_retransmits
+// entries of its connection. The tuple is copied out of sto first, since sto may be an iterator buffer.
+static __always_inline void sk_counters_sync(struct sock *sk, struct tcp_sock *tp, tcp_sk_counters_t *sto) {
+    conn_tuple_t t = sto->tup;
+    __u64 sent = 0, recv = 0;
+    sk_counters_read(sk, tp, sto, &sent, &recv);
+    bool changed = sent != sto->reported_sent || recv != sto->reported_recv;
+
+    conn_stats_ts_t *val = bpf_map_lookup_elem(&conn_stats, &t);
+    if (!val) {
+        if (!changed) {
+            return;
+        }
+        // userspace removed the entry (or it was never created): count from what it last saw
+        sto->offset_sent = sto->reported_sent;
+        sto->offset_recv = sto->reported_recv;
+        val = get_conn_stats(&t, sk);
+        if (!val) {
+            return;
+        }
+    }
+    barrier_var(val);
+
+    if (is_protocol_classification_supported()) {
+        update_protocol_classification_information(&t, val);
+    }
+
+    if (changed) {
+        val->sent_bytes = sent - sto->offset_sent;
+        val->recv_bytes = recv - sto->offset_recv;
+        val->sent_packets = tp->segs_out;
+        val->recv_packets = tp->segs_in;
+        val->timestamp = bpf_ktime_get_ns();
+        sto->reported_sent = sent;
+        sto->reported_recv = recv;
+        handle_tcp_stats_btf(&t, sk, tp, 0);
+    }
+    determine_connection_direction(&t, val);
+
+    __u32 retrans = tp->total_retrans - sto->base_total_retrans;
+    if (retrans > 0) {
+        t.pid = 0;
+        bpf_map_update_with_telemetry(tcp_retransmits, &t, &retrans, BPF_ANY);
+    }
+}
+
+// sk_counters_track starts tracking a connection whose conn_stats key is t
+static __always_inline void sk_counters_track(struct sock *sk, struct tcp_sock *tp, conn_tuple_t *t, bool passive) {
+    if (!tp) {
+        return;
+    }
+    tcp_sk_counters_t *sto = bpf_sk_storage_get_or_create(tcp_sk_counters, sk, 0);
+    if (!sto) {
+        return;
+    }
+    bpf_memset(sto, 0, sizeof(tcp_sk_counters_t));
+    sto->tup = *t;
+    sto->base_bytes_acked = tp->bytes_acked;
+    sto->base_bytes_received = tp->bytes_received;
+    sto->base_bytes_sent = tp->bytes_sent;
+    sto->base_write_seq = tp->write_seq;
+    // An accepted socket's copied_seq starts at the peer's ISN + 1, and data that arrived before accept()
+    // is still unread. At tcp_finish_connect, rcv_nxt is already the peer's ISN + 1 and nothing has been
+    // read yet.
+    sto->base_copied_seq = passive ? tp->copied_seq : tp->rcv_nxt;
+    sto->base_total_retrans = tp->total_retrans;
+}
+
+// sk_counters_track_existing starts tracking a socket found by the startup walk. It counts from now,
+// like the syscall probes do for connections that predate the tracer.
+static __always_inline void sk_counters_track_existing(struct sock *sk, __u32 tgid) {
+    unsigned char state = sk->__sk_common.skc_state;
+    if (state != TCP_ESTABLISHED && state != TCP_CLOSE_WAIT) {
+        return;
+    }
+    if (bpf_sk_storage_get(&tcp_sk_counters, sk, 0, 0)) {
+        // already tracked: shared with another fd or task, or created after the tracer started
+        return;
+    }
+    struct tcp_sock *tp = bpf_skc_to_tcp_sock(sk);
+    if (!tp) {
+        return;
+    }
+    conn_tuple_t t = {};
+    if (!read_conn_tuple_btf(&t, sk, ((__u64)tgid) << 32, CONN_TYPE_TCP)) {
+        return;
+    }
+    tcp_sk_counters_t *sto = bpf_sk_storage_get_or_create(tcp_sk_counters, sk, 0);
+    if (!sto) {
+        return;
+    }
+    bpf_memset(sto, 0, sizeof(tcp_sk_counters_t));
+    sto->tup = t;
+    sto->base_bytes_acked = tp->bytes_acked;
+    sto->base_bytes_received = tp->bytes_received;
+    sto->base_bytes_sent = tp->bytes_sent;
+    sto->base_write_seq = tp->write_seq;
+    sto->base_copied_seq = tp->copied_seq;
+    sto->base_total_retrans = tp->total_retrans;
+}
+
+// sk_counters_lookup returns the tracking record of sk, if any
+static __always_inline tcp_sk_counters_t *sk_counters_lookup(struct sock *sk) {
+    if (!sk_counters_enabled()) {
+        return NULL;
+    }
+    return bpf_sk_storage_get(&tcp_sk_counters, sk, 0, 0);
+}
+
+// sk_counters_close syncs a closing connection and returns its conn_stats key in key. Returns false
+// when the socket isn't tracked; key is then unchanged.
+static __always_inline bool sk_counters_close(struct sock *sk, conn_tuple_t *key) {
+    tcp_sk_counters_t *sto = sk_counters_lookup(sk);
+    if (!sto) {
+        return false;
+    }
+    struct tcp_sock *tp = bpf_skc_to_tcp_sock(sk);
+    if (tp) {
+        sk_counters_sync(sk, tp, sto);
+    }
+    *key = sto->tup;
+    return true;
+}
+
+static __always_inline void sk_counters_untrack(struct sock *sk) {
+    bpf_sk_storage_delete(&tcp_sk_counters, sk);
+}
+
+#endif // __TRACER_SK_COUNTERS_H
