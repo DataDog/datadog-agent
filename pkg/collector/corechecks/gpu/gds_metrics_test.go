@@ -31,24 +31,28 @@ import (
 	ddnvml "github.com/DataDog/datadog-agent/pkg/gpu/safenvml"
 	nvmltestutil "github.com/DataDog/datadog-agent/pkg/gpu/safenvml/testutil"
 	"github.com/DataDog/datadog-agent/pkg/gpu/testutil"
+	"github.com/DataDog/datadog-agent/pkg/util/kernel"
 	"github.com/DataDog/datadog-agent/pkg/util/log"
 )
 
 const gdsTestGPUUUID = "GPU-b9d836e2-27b9-2749-e00e-794cd8c80451"
 
-// gdsProcRoot returns a procfs root holding the given stats fixture from gds/testdata.
+// gdsProcRoot sets the procfs root of the test (kernel.WithFakeProcFS) to a
+// fake one holding the given stats fixture from gds/testdata, and returns it.
 func gdsProcRoot(t *testing.T, fixture string) string {
 	t.Helper()
 	return gdsProcRootWithContent(t, gdsFixture(t, fixture))
 }
 
-// gdsProcRootWithContent returns a procfs root whose nvidia-fs stats file holds content.
+// gdsProcRootWithContent sets the procfs root of the test to a fake one whose
+// nvidia-fs stats file holds content, and returns it.
 func gdsProcRootWithContent(t *testing.T, content []byte) string {
 	t.Helper()
 	root := t.TempDir()
 	dir := filepath.Join(root, "driver", "nvidia-fs")
 	require.NoError(t, os.MkdirAll(dir, 0o755))
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "stats"), content, 0o444))
+	kernel.WithFakeProcFS(t, root)
 	return root
 }
 
@@ -79,7 +83,8 @@ func assertNoGDSMetrics(t *testing.T, snd *mocksender.MockSender) {
 // Driver 2.30 on a GB200 node, default module parameters: errors and
 // pinning counters are emitted, read/write counters are not.
 func TestGDSMetricsShortForm(t *testing.T) {
-	c := &Check{procRoot: gdsProcRoot(t, "v2.30-short-idle.txt")}
+	gdsProcRoot(t, "v2.30-short-idle.txt")
+	c := &Check{}
 	snd := newGDSTestSender(t)
 
 	c.emitGDSMetrics(snd)
@@ -107,9 +112,9 @@ func TestGDSMetricsShortForm(t *testing.T) {
 // Driver 2.31 during GDS reads in nvidia-fs mode, rw and peer stats enabled.
 func TestGDSMetricsLongFormActive(t *testing.T) {
 	deviceTags := []string{"gpu_uuid:" + strings.ToLower(gdsTestGPUUUID), "gpu_device:nvidia_l4"}
+	gdsProcRoot(t, "v2.31-long-active.txt")
 	c := &Check{
-		procRoot: gdsProcRoot(t, "v2.31-long-active.txt"),
-		tagger:   gdsFakeTagger(t, deviceTags),
+		tagger: gdsFakeTagger(t, deviceTags),
 	}
 	snd := newGDSTestSender(t)
 
@@ -147,7 +152,8 @@ func TestGDSMetricsLongFormActive(t *testing.T) {
 }
 
 func TestGDSMetricsDropsUnderflowedInFlight(t *testing.T) {
-	c := &Check{procRoot: gdsProcRoot(t, "batchio-underflow.txt")}
+	gdsProcRoot(t, "batchio-underflow.txt")
+	c := &Check{}
 	snd := newGDSTestSender(t)
 
 	c.emitGDSMetrics(snd)
@@ -160,15 +166,15 @@ func TestGDSMetricsDropsUnderflowedInFlight(t *testing.T) {
 // Per-GPU series use the tagger's GPU tags, and fall back to the lowercase
 // gpu_uuid alone until the tagger knows the GPU, as the check's other metrics do.
 func TestGDSMetricsPerGPUTags(t *testing.T) {
-	procRoot := gdsProcRoot(t, "v2.31-long-active.txt")
+	gdsProcRoot(t, "v2.31-long-active.txt")
 
-	unknown := &Check{procRoot: procRoot, tagger: gdsFakeTaggerFor(t, nil)}
+	unknown := &Check{tagger: gdsFakeTaggerFor(t, nil)}
 	snd := newGDSTestSender(t)
 	unknown.emitGDSMetrics(snd)
 	snd.AssertMetric(t, "Gauge", "gpu.gds.memory.registered", 4*bytesPerMiB, "", []string{"gpu_uuid:" + strings.ToLower(gdsTestGPUUUID)})
 
 	deviceTags := []string{"gpu_uuid:" + strings.ToLower(gdsTestGPUUUID), "gpu_device:nvidia_l4"}
-	known := &Check{procRoot: procRoot, tagger: gdsFakeTagger(t, deviceTags)}
+	known := &Check{tagger: gdsFakeTagger(t, deviceTags)}
 	snd = newGDSTestSender(t)
 	known.emitGDSMetrics(snd)
 	snd.AssertMetric(t, "Gauge", "gpu.gds.memory.registered", 4*bytesPerMiB, "", deviceTags)
@@ -177,8 +183,8 @@ func TestGDSMetricsPerGPUTags(t *testing.T) {
 func TestGDSMetricsOldSpelling(t *testing.T) {
 	firstGPU := []string{"gpu_uuid:gpu-aabbccdd-0011-2233-4455-66778899aabb"}
 	secondGPU := []string{"gpu_uuid:gpu-11223344-5566-7788-99aa-bbccddeeff00"}
+	gdsProcRoot(t, "old-format.txt")
 	c := &Check{
-		procRoot: gdsProcRoot(t, "old-format.txt"),
 		tagger: gdsFakeTaggerFor(t, map[string][]string{
 			"GPU-aabbccdd-0011-2233-4455-66778899aabb": firstGPU,
 			"GPU-11223344-5566-7788-99aa-bbccddeeff00": secondGPU,
@@ -202,7 +208,7 @@ func TestGDSMetricsOldSpelling(t *testing.T) {
 
 // Every counter has a distinct value, so a mapping to the wrong metric or tag fails.
 func TestGDSMetricsCounterMapping(t *testing.T) {
-	root := gdsProcRootWithContent(t, []byte(`GDS Version: 1.20.0.109
+	gdsProcRootWithContent(t, []byte(`GDS Version: 1.20.0.109
 NVFS statistics(ver: 4.0)
 NVFS Driver(version: 2.31.5)
 IO stats: Enabled, peer IO stats: Enabled
@@ -221,7 +227,7 @@ Ops				: Read=36 Write=37 BatchIO=38
 GPU 0000:31:00.0  uuid:b9d836e2-27b9-2749-e00e-794cd8c80451 : Registered_MiB=42 Cache_MiB=43 max_pinned_MiB=44 cross_root_port(%)=45
 `))
 	gpuTags := []string{"gpu_uuid:" + strings.ToLower(gdsTestGPUUUID)}
-	c := &Check{procRoot: root, tagger: gdsFakeTagger(t, gpuTags)}
+	c := &Check{tagger: gdsFakeTagger(t, gpuTags)}
 	snd := newGDSTestSender(t)
 
 	c.emitGDSMetrics(snd)
@@ -266,7 +272,8 @@ GPU 0000:31:00.0  uuid:b9d836e2-27b9-2749-e00e-794cd8c80451 : Registered_MiB=42 
 // A cross-root-port percentage above 100 (racy driver read) is dropped.
 func TestGDSMetricsDropsCrossRootPortAbove100(t *testing.T) {
 	content := strings.Replace(string(gdsFixture(t, "v2.31-long-active.txt")), "cross_root_port(%)=100", "cross_root_port(%)=101", 1)
-	c := &Check{procRoot: gdsProcRootWithContent(t, []byte(content)), tagger: gdsFakeTagger(t, []string{"gpu_uuid:" + strings.ToLower(gdsTestGPUUUID)})}
+	gdsProcRootWithContent(t, []byte(content))
+	c := &Check{tagger: gdsFakeTagger(t, []string{"gpu_uuid:" + strings.ToLower(gdsTestGPUUUID)})}
 	snd := newGDSTestSender(t)
 
 	c.emitGDSMetrics(snd)
@@ -292,7 +299,8 @@ func captureGDSWarnings(t *testing.T) *[]string {
 // Without nvidia-fs, nothing is emitted and nothing fails.
 func TestGDSMetricsMissingDriverIsSilent(t *testing.T) {
 	warnings := captureGDSWarnings(t)
-	c := &Check{procRoot: t.TempDir()}
+	kernel.WithFakeProcFS(t, t.TempDir())
+	c := &Check{}
 	snd := newGDSTestSender(t)
 
 	c.emitGDSMetrics(snd)
@@ -306,7 +314,8 @@ func TestGDSMetricsUnreadableStats(t *testing.T) {
 	// A directory where the stats file should be: opening works, reading fails.
 	require.NoError(t, os.MkdirAll(filepath.Join(root, "driver", "nvidia-fs", "stats"), 0o755))
 	warnings := captureGDSWarnings(t)
-	c := &Check{procRoot: root}
+	kernel.WithFakeProcFS(t, root)
+	c := &Check{}
 	snd := newGDSTestSender(t)
 
 	c.emitGDSMetrics(snd)
@@ -317,8 +326,8 @@ func TestGDSMetricsUnreadableStats(t *testing.T) {
 }
 
 func TestGDSMetricsDisabledCollector(t *testing.T) {
+	gdsProcRoot(t, "v2.31-long-active.txt")
 	c := &Check{
-		procRoot:  gdsProcRoot(t, "v2.31-long-active.txt"),
 		gpuConfig: &gpuconfig.Config{DisabledCollectors: []string{"gds"}},
 	}
 	snd := newGDSTestSender(t)
@@ -339,7 +348,7 @@ func TestGDSMetricsCollectedWhenNVMLUnavailable(t *testing.T) {
 	WithGPUConfigEnabled(t)
 	check.containerProvider = newMockContainerProvider(t, map[int]string{})
 	check.sysRoot = t.TempDir() // no PCI inventory: not an AMD or TPU host
-	check.procRoot = gdsProcRoot(t, "v2.30-short-idle.txt")
+	gdsProcRoot(t, "v2.30-short-idle.txt")
 	require.NoError(t, check.Configure(senderManager, integration.FakeConfigHash, []byte{}, []byte{}, "test", "provider"))
 	t.Cleanup(func() { check.Cancel() })
 	require.False(t, check.skipNVML)
@@ -365,7 +374,7 @@ func TestGDSMetricsNotCollectedOnAMDOnlyHost(t *testing.T) {
 	applyAMDTestSettings(t, nil)
 	check.containerProvider = newMockContainerProvider(t, map[int]string{})
 	check.sysRoot = fakeAMDHost(t)
-	check.procRoot = gdsProcRoot(t, "v2.30-short-idle.txt")
+	gdsProcRoot(t, "v2.30-short-idle.txt")
 	require.NoError(t, check.Configure(senderManager, integration.FakeConfigHash, []byte{}, []byte{}, "test", "provider"))
 	t.Cleanup(func() { check.Cancel() })
 	snd := mocksender.NewMockSenderWithSenderManager(check.ID(), senderManager)
@@ -378,8 +387,8 @@ func TestGDSMetricsNotCollectedOnAMDOnlyHost(t *testing.T) {
 }
 
 func TestGDSMetricsSkipExcludedDevices(t *testing.T) {
+	gdsProcRoot(t, "v2.31-long-active.txt")
 	c := &Check{
-		procRoot: gdsProcRoot(t, "v2.31-long-active.txt"),
 		// The tagger knows the GPU, so only the exclusion can drop its series.
 		tagger: gdsFakeTagger(t, []string{"gpu_uuid:" + strings.ToLower(gdsTestGPUUUID)}),
 		// gpu.excluded_devices entries are stored lowercased.
@@ -399,7 +408,8 @@ func TestGDSReadErrorsAreCounted(t *testing.T) {
 	root := t.TempDir()
 	require.NoError(t, os.MkdirAll(filepath.Join(root, "driver", "nvidia-fs", "stats"), 0o755))
 	tm := testutil.GetTelemetryMock(t)
-	c := &Check{procRoot: root, telemetry: newCheckTelemetry(tm)}
+	kernel.WithFakeProcFS(t, root)
+	c := &Check{telemetry: newCheckTelemetry(tm)}
 
 	c.emitGDSMetrics(newGDSTestSender(t))
 
@@ -426,7 +436,8 @@ func TestGDSMetricsFollowSpec(t *testing.T) {
 
 	emitted := map[string][]gpuspec.MetricObservation{}
 	for _, fixture := range []string{"v2.30-short-idle.txt", "v2.31-long-active.txt", "batchio-underflow.txt", "old-format.txt"} {
-		c := &Check{procRoot: gdsProcRoot(t, fixture), tagger: gdsFakeTagger(t, []string{"gpu_uuid:" + strings.ToLower(gdsTestGPUUUID)})}
+		gdsProcRoot(t, fixture)
+		c := &Check{tagger: gdsFakeTagger(t, []string{"gpu_uuid:" + strings.ToLower(gdsTestGPUUUID)})}
 		snd := newGDSTestSender(t)
 		c.emitGDSMetrics(snd)
 		for name, observations := range GetEmittedGPUMetrics(snd) {
@@ -464,7 +475,7 @@ func TestGDSMetricsCollectedDuringNVMLReleaseWindow(t *testing.T) {
 	nvmltestutil.SetupMockNVML(t, testutil.WithMockAllFunctions())
 	senderManager := mocksender.CreateDefaultDemultiplexer(t)
 	check := newConfiguredGPUCheck(t, taggerfxmock.SetupFakeTagger(t), testutil.GetWorkloadMetaMock(t), senderManager, nil, nil)
-	check.procRoot = gdsProcRoot(t, "v2.30-short-idle.txt")
+	gdsProcRoot(t, "v2.30-short-idle.txt")
 	check.nodeInfo = mockNodeLabels{migConfigStateLabel: "pending"}
 	check.sysprobeNvmlState = func(model.NvmlState, time.Duration) error { return nil }
 	snd := mocksender.NewMockSenderWithSenderManager(check.ID(), senderManager)

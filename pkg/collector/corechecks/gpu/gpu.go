@@ -102,7 +102,6 @@ type Check struct {
 	hostname            string                           // hostname scopes health issue IDs to this host, resolved lazily; only touched from the Run goroutine
 	skipNVML            bool                             // skipNVML is set in Configure when the host has AMD GPUs but no NVIDIA GPU, or Cloud TPUs: there is nothing for NVML to collect, so Run returns before loading it
 	sysRoot             string                           // sysRoot is the sysfs root used to read the PCI inventory
-	procRoot            string                           // procRoot is the procfs root used to read the GPUDirect Storage driver stats
 	nodeUnschedulable   *nodeunschedulable.Cache         // nodeUnschedulable is the unschedulable state of the node, nil when gpu.unschedulable_nodes.enabled is false; refreshed before the collectors run
 }
 
@@ -231,10 +230,6 @@ func (c *Check) Configure(senderManager sender.SenderManager, _ uint64, config, 
 		log.Infof("GPU device %s is excluded by configuration", deviceUUID)
 	}
 	c.parallelCollectors = pkgconfigsetup.Datadog().GetBool("gpu.parallel_collectors")
-	if c.procRoot == "" {
-		// Tests set the root before Configure; otherwise honor HOST_PROC and /host/proc in containers.
-		c.procRoot = defaultProcRoot()
-	}
 	if c.sysRoot == "" {
 		// Tests set the root before Configure; otherwise honor HOST_SYS and /host/sys in containers,
 		// falling back to /sys when that root has no devices.

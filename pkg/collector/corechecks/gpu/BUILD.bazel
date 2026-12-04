@@ -218,7 +218,6 @@ dd_agent_go_test(
         "gds_metrics_test.go",
         "gpu_test.go",
         "node_unschedulable_test.go",
-        "procroot_test.go",
         "resources_test.go",
         "sysprobe_health_test.go",
         "tags_test.go",

@@ -47,10 +47,6 @@ var gdsLogLimit = log.NewLogLimit(5, 10*time.Minute)
 // gdsWarnf logs GDS collection warnings; tests replace it to assert them.
 var gdsWarnf = log.Warnf
 
-// defaultProcRoot returns the procfs root (HOST_PROC, /host/proc in containers).
-// Tests replace it so that they never read the real host's driver stats.
-var defaultProcRoot = kernel.ProcFSRoot
-
 // gdsCounter maps a driver counter to a monotonic count metric.
 type gdsCounter struct {
 	section string
@@ -144,7 +140,8 @@ func (c *Check) emitGDSMetrics(snd sender.Sender) {
 
 func (c *Check) readGDSStats() (*gds.Stats, error) {
 	// Read-only: any write to this file resets the driver's counters.
-	f, err := os.Open(filepath.Join(c.procRoot, gdsStatsPath))
+	// kernel.ProcFSRoot honors HOST_PROC (/host/proc in containers).
+	f, err := os.Open(filepath.Join(kernel.ProcFSRoot(), gdsStatsPath))
 	if err != nil {
 		return nil, err
 	}
