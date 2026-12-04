@@ -1,0 +1,7 @@
+---
+fixes:
+  - |
+    Cloud Network Monitoring now reports the TLS version and cipher suite tags on Linux for
+    servers that send several handshake messages in one TLS record, such as Java servers using
+    TLS 1.2, and the client offered version tags for large ClientHellos, such as ClientHellos with
+    post-quantum key shares or many extensions.

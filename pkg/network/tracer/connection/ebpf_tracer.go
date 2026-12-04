@@ -76,6 +76,11 @@ type EbpfTracerTelemetryData struct {
 	tcpCloseConnectionFlush     *prometheus.Desc
 	tcpFailedConnections        *prometheus.Desc
 	tcpSynRetransmit            *prometheus.Desc
+	tlsHelloParsed              *prometheus.Desc
+	tlsHelloMultiMessage        *prometheus.Desc
+	tlsHelloRecordLongerThanSkb *prometheus.Desc
+	tlsHelloExtensionLimit      *prometheus.Desc
+	tlsHelloMalformed           *prometheus.Desc
 	ongoingConnectPidCleaned    telemetryComponent.Counter
 	PidCollisions               *telemetryComponent.StatCounterWrapper
 	iterationDups               telemetryComponent.Counter
@@ -99,6 +104,11 @@ var EbpfTracerTelemetry = EbpfTracerTelemetryData{
 	prometheus.NewDesc(connTracerModuleName+"__tcp_close_connection_flush", "Counter measuring the number of connection flushes performed in tcp_close", nil, nil),
 	prometheus.NewDesc(connTracerModuleName+"__tcp_failed_connections", "Counter measuring the number of unsupported failed TCP connections", []string{"errno"}, nil),
 	prometheus.NewDesc(connTracerModuleName+"__tcp_syn_retransmit", "Counter measuring the number of tcp retransmits of syn packets", nil, nil),
+	prometheus.NewDesc(connTracerModuleName+"__tls_hello_parsed", "Counter measuring the number of TLS Client/Server Hellos the socket filter parsed without error, as far as the packet goes", nil, nil),
+	prometheus.NewDesc(connTracerModuleName+"__tls_hello_multi_message", "Counter measuring the number of TLS hellos sharing their handshake record with other handshake messages", nil, nil),
+	prometheus.NewDesc(connTracerModuleName+"__tls_hello_record_longer_than_skb", "Counter measuring the number of TLS hellos whose handshake record continues past the end of the packet", nil, nil),
+	prometheus.NewDesc(connTracerModuleName+"__tls_hello_extension_limit", "Counter measuring the number of TLS hellos whose extensions were not all walked because of the extension limit", nil, nil),
+	prometheus.NewDesc(connTracerModuleName+"__tls_hello_malformed", "Counter measuring the number of TLS hellos with inconsistent length fields", nil, nil),
 	telemetryimpl.GetCompatComponent().NewCounter(connTracerModuleName, "ongoing_connect_pid_cleaned", []string{}, "Counter measuring the number of tcp_ongoing_connect_pid entries cleaned in userspace"),
 	telemetryComponent.NewStatCounterWrapper(telemetryimpl.GetCompatComponent(), connTracerModuleName, "pid_collisions", []string{}, "Counter measuring number of process collisions"),
 	telemetryimpl.GetCompatComponent().NewCounter(connTracerModuleName, "iteration_dups", []string{}, "Counter measuring the number of connections iterated more than once"),
@@ -847,6 +857,11 @@ func (t *ebpfTracer) Describe(ch chan<- *prometheus.Desc) {
 	ch <- EbpfTracerTelemetry.tcpDoneConnectionFlush
 	ch <- EbpfTracerTelemetry.tcpCloseConnectionFlush
 	ch <- EbpfTracerTelemetry.tcpSynRetransmit
+	ch <- EbpfTracerTelemetry.tlsHelloParsed
+	ch <- EbpfTracerTelemetry.tlsHelloMultiMessage
+	ch <- EbpfTracerTelemetry.tlsHelloRecordLongerThanSkb
+	ch <- EbpfTracerTelemetry.tlsHelloExtensionLimit
+	ch <- EbpfTracerTelemetry.tlsHelloMalformed
 	ch <- EbpfTracerTelemetry.tcpFailedConnections
 }
 
@@ -881,6 +896,11 @@ func (t *ebpfTracer) Collect(ch chan<- prometheus.Metric) {
 		{EbpfTracerTelemetry.tcpDoneConnectionFlush, ebpfTelemetry.Tcp_done_connection_flush},
 		{EbpfTracerTelemetry.tcpCloseConnectionFlush, ebpfTelemetry.Tcp_close_connection_flush},
 		{EbpfTracerTelemetry.tcpSynRetransmit, ebpfTelemetry.Tcp_syn_retransmit},
+		{EbpfTracerTelemetry.tlsHelloParsed, ebpfTelemetry.Tls_hello_parsed},
+		{EbpfTracerTelemetry.tlsHelloMultiMessage, ebpfTelemetry.Tls_hello_multi_message},
+		{EbpfTracerTelemetry.tlsHelloRecordLongerThanSkb, ebpfTelemetry.Tls_hello_record_longer_than_skb},
+		{EbpfTracerTelemetry.tlsHelloExtensionLimit, ebpfTelemetry.Tls_hello_extension_limit},
+		{EbpfTracerTelemetry.tlsHelloMalformed, ebpfTelemetry.Tls_hello_malformed},
 	} {
 		ch <- prometheus.MustNewConstMetric(c.desc, prometheus.CounterValue, float64(c.value))
 	}
