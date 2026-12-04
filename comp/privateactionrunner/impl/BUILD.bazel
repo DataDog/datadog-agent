@@ -57,6 +57,7 @@ go_library(
 dd_agent_go_test(
     name = "impl_test",
     srcs = [
+        "encryption_key_test.go",
         "executor_config_test.go",
         "executor_telemetry_test.go",
         "executor_telemetry_unix_test.go",
@@ -98,6 +99,7 @@ dd_agent_go_test(
         "//pkg/privateactionrunner/util",
         "//pkg/util/cache",
         "//pkg/util/flavor",
+        "@com_github_cenkalti_backoff_v7//:backoff",
         "@com_github_datadog_datadog_go_v5//statsd",
         "@com_github_datadog_jsonapi//:jsonapi",
         "@com_github_stretchr_testify//assert",
