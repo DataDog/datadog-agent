@@ -5,6 +5,7 @@ go_library(
     name = "intake",
     srcs = [
         "card.go",
+        "path.go",
         "payload.go",
         "rank.go",
         "sort.go",
@@ -22,6 +23,7 @@ dd_agent_go_test(
     name = "intake_test",
     srcs = [
         "card_test.go",
+        "path_test.go",
         "payload_test.go",
         "rank_test.go",
         "sort_test.go",
