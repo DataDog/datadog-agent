@@ -7,6 +7,7 @@ package remoteagentregistryimpl
 
 import (
 	"context"
+	"crypto/tls"
 	"fmt"
 	"net"
 	"os"
@@ -18,7 +19,6 @@ import (
 	"testing"
 	"time"
 
-	grpc_auth "github.com/grpc-ecosystem/go-grpc-middleware/v2/interceptors/auth"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/grpc"
@@ -37,8 +37,6 @@ import (
 	configmock "github.com/DataDog/datadog-agent/pkg/config/mock"
 	configmodel "github.com/DataDog/datadog-agent/pkg/config/model"
 	pb "github.com/DataDog/datadog-agent/pkg/proto/pbgo/core"
-
-	grpcutil "github.com/DataDog/datadog-agent/pkg/util/grpc"
 )
 
 func TestRemoteAgentCreation(t *testing.T) {
@@ -513,26 +511,28 @@ func buildRemoteAgentOnListener(t *testing.T, ipcComp ipc.Component, listener ne
 		return handler(ctx, req)
 	}
 
-	// Chain interceptors: auth first, then session ID, then delay
-	chainedInterceptor := func(ctx context.Context, req any, info *grpc.UnaryServerInfo, handler grpc.UnaryHandler) (any, error) {
+	// Chain interceptors: session ID first, then delay
+	chainedInterceptor := func(ctx context.Context, req any, _ *grpc.UnaryServerInfo, handler grpc.UnaryHandler) (any, error) {
 		// Don't verify session ID for echo requests
 		if _, ok := req.(*echo.EchoRequest); ok {
 			return handler(ctx, req)
 		}
 
-		// First apply auth interceptor
-		authHandler := grpc_auth.UnaryServerInterceptor(grpcutil.StaticAuthInterceptor(ipcComp.GetAuthToken()))
-		return authHandler(ctx, req, info, func(ctx context.Context, req any) (any, error) {
-			// Then apply session ID interceptor
-			return sessionIDInterceptor(ctx, req, info, func(ctx context.Context, req any) (any, error) {
-				// Then apply delay interceptor
-				return delayInterceptor(ctx, req, info, handler)
-			})
+		// First apply session ID interceptor
+		return sessionIDInterceptor(ctx, req, nil, func(ctx context.Context, req any) (any, error) {
+			// Then apply delay interceptor
+			return delayInterceptor(ctx, req, nil, handler)
 		})
 	}
 
 	serverOpts := []grpc.ServerOption{
-		grpc.Creds(credentials.NewTLS(ipcComp.GetTLSServerConfig())),
+		// Require the IPC client certificate, like the remote agent helper does, so
+		// the suite fails if the registry client stops presenting one.
+		grpc.Creds(credentials.NewTLS(func() *tls.Config {
+			cfg := ipcComp.GetTLSServerConfig()
+			cfg.ClientAuth = tls.RequireAndVerifyClientCert
+			return cfg
+		}())),
 		grpc.UnaryInterceptor(chainedInterceptor),
 	}
 
