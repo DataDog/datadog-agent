@@ -218,54 +218,35 @@ func TestApproverParentWildcardBasename(t *testing.T) {
 	ruleOpts, evalOpts := rules.NewBothOpts(enabled)
 
 	rs := rules.NewRuleSet(&model.Model{}, newFakeEvent, ruleOpts, evalOpts)
-	rules.AddTestRuleExpr(t, rs, `open.file.path =~ "/var/run/test-*/*"`)
-	approverModel, exists := models["open"]
+	rules.AddTestRuleExpr(t, rs, `chmod.file.path =~ "/var/run/test-*/*"`)
+	approverModel, exists := models["chmod"]
 	if !exists {
-		t.Fatal("no approver model for open")
+		t.Fatal("no approver model for chmod")
 	}
-	approvers, _, _, err := rs.GetEventTypeApprovers("open", approverModel)
+	approvers, _, _, err := rs.GetEventTypeApprovers("chmod", approverModel)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if values, exists := approvers["open.file.path"]; exists || len(values) != 0 {
+	if values, exists := approvers["chmod.file.path"]; exists || len(values) != 0 {
 		t.Fatalf("unexpected approver found: %v", values)
 	}
 }
 
-// TestApproverParentBasenameWeightVsFlags ensures that a coarse parent-basename path
-// approver (which can only push the parent directory name to the kernel) does not shadow
-// a more selective flags approver. The path field weight is lowered to 20 via
-// FilterWeightFnc, so open.flags (weight 100) is preferred over the path field.
-func TestApproverParentBasenameWeightVsFlags(t *testing.T) {
-	enabled := map[eval.EventType]bool{"*": true}
+// TestApproverParentBasenameAndFlags ensures that a parent-basename path approver, too
+// coarse on its own, is combined with the flags approver: the kernel approves the
+// opens with O_CREAT in the directories of that name only, not every open with O_CREAT.
+// The path is relative, an absolute one would have an ancestor approver.
+func TestApproverParentBasenameAndFlags(t *testing.T) {
+	approvers := openApprovers(t, `open.file.path =~ "*/secrets/*" && open.flags & O_CREAT > 0`)
 
-	ruleOpts, evalOpts := rules.NewBothOpts(enabled)
-
-	rs := rules.NewRuleSet(&model.Model{}, newFakeEvent, ruleOpts, evalOpts)
-	rules.AddTestRuleExpr(t, rs, `open.file.path =~ "/var/run/secrets/*" && open.flags & O_CREAT > 0`)
-	approverModel, exists := models["open"]
-	if !exists {
-		t.Fatal("no approver model for open")
-	}
-	approvers, _, _, err := rs.GetEventTypeApprovers("open", approverModel)
-	if err != nil {
-		t.Fatal(err)
+	assert.NotContains(t, approvers, "open.flags")
+	if values := approvers["open.file.path"]; assert.Len(t, values, 1) {
+		assert.Equal(t, "*/secrets/*", values[0].Value)
 	}
 
-	if values, exists := approvers["open.file.path"]; exists {
-		t.Fatalf("expected no path approver, the flags approver should be preferred: %v", values)
-	}
-
-	values, exists := approvers["open.flags"]
-	if !exists || len(values) != 1 {
-		t.Fatalf("expected flags approver not found: %v", values)
-	}
-
-	valueInt, ok := values[0].Value.(int)
-	if !ok {
-		t.Fatalf("expected int value, got %v", values[0].Value)
-	}
-	assert.Equal(t, unix.O_CREAT, valueInt, "expected O_CREAT flags approver, got %d", valueInt)
+	assert.Empty(t, basenameKeys(t, approvers))
+	key := basenameApprover{kind: parentBasename, value: "secrets"}
+	assert.Equal(t, map[basenameApprover]basenameFlagsKFilter{key: {tableKey: key, flags: unix.O_CREAT}}, basenameFlagsKFilters(t, approvers))
 }
 
 // TestApproverLeafBasenameWeightVsFlags ensures that a precise leaf-basename path approver

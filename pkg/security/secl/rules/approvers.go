@@ -70,8 +70,8 @@ type reporter interface {
 	Report() (eval.FieldValueType, interface{})
 }
 
-// intersecter is an approver combining with another approver of its field into
-// the approvers of the events both approve.
+// intersecter is an approver combining with another approver, of its field or
+// of another one, into the approvers of the events both approve.
 type intersecter interface {
 	// Intersect returns the approvers of the events both approve, none if no
 	// event is, false if it can't combine with the other approver.
@@ -362,39 +362,61 @@ func allOf(left FilterValues, leftOk bool, right FilterValues, rightOk bool) (Fi
 	return left, true
 }
 
-// maxIntersections bounds the intersections of the approvers of the two sides of
-// a conjunction, their number being the product of the numbers of approvers.
-const maxIntersections = 16
+const (
+	// maxIntersectionProduct bounds the intersections computed for a
+	// conjunction, their number being the product of the numbers of approvers
+	// of its two sides.
+	maxIntersectionProduct = 4096
+	// maxIntersectionApprovers bounds the approvers of the intersection of a
+	// conjunction: as the approvers of the conjunctions nested in it are
+	// intersected again, they would otherwise grow exponentially.
+	maxIntersectionApprovers = 256
+)
 
 // intersect returns the approvers of the events approved by both sides of a
 // conjunction: the union of the intersections of the approvers of one side with
 // the approvers of the other. It returns false if two of them can't be
-// intersected, or if there are more than maxIntersections intersections.
+// intersected, or if there are too many intersections.
 func intersect(left, right FilterValues) (FilterValues, bool) {
-	if len(left)*len(right) > maxIntersections {
+	if len(left)*len(right) > maxIntersectionProduct {
 		return nil, false
 	}
 
 	var values FilterValues
 	for _, l := range left {
-		approver, ok := l.Approver.(intersecter)
-		if !ok {
-			return nil, false
-		}
 		for _, r := range right {
-			if l.Field != r.Field {
-				return nil, false
-			}
-			approvers, ok := approver.Intersect(r.Approver)
+			intersection, ok := intersectValues(l, r)
 			if !ok {
 				return nil, false
 			}
-			for _, approver := range approvers {
-				values = values.Merge(filterValue(l.Field, l.Type, l.Value, approver))
+			if values = values.Merge(intersection...); len(values) > maxIntersectionApprovers {
+				return nil, false
 			}
 		}
 	}
 	return values, true
+}
+
+// intersectValues returns the approvers of the events approved by two
+// approvers, as filter values of the field of the approver combining them.
+func intersectValues(l, r FilterValue) (FilterValues, bool) {
+	for _, pair := range [2][2]FilterValue{{l, r}, {r, l}} {
+		value, other := pair[0], pair[1]
+		approver, ok := value.Approver.(intersecter)
+		if !ok {
+			continue
+		}
+		approvers, ok := approver.Intersect(other.Approver)
+		if !ok {
+			continue
+		}
+		values := make(FilterValues, 0, len(approvers))
+		for _, approver := range approvers {
+			values = append(values, filterValue(value.Field, value.Type, value.Value, approver))
+		}
+		return values, true
+	}
+	return nil, false
 }
 
 // comparisonApprovers returns the approvers of a leaf of a boolean expression,

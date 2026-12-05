@@ -26,12 +26,16 @@ import (
 
 // Stats is used to collect kernel space metrics about approvers. Stats about added approvers are sent from userspace.
 type Stats struct {
-	EventRejected               uint64
-	EventApprovedByPolicy       uint64
-	EventApprovedByBasename     uint64
-	EventApprovedByFlag         uint64
-	EventApprovedByAUID         uint64
-	EventApprovedByInUpperLayer uint64
+	EventRejected                   uint64
+	EventApprovedByPolicy           uint64
+	EventApprovedByBasename         uint64
+	EventApprovedByFlag             uint64
+	EventApprovedByAUID             uint64
+	EventApprovedByInUpperLayer     uint64
+	EventApprovedByBasenameFlags    uint64
+	EventApprovedByAncestor         uint64
+	EventApprovedByAncestorFlags    uint64
+	EventApprovedByAncestorFallback uint64
 }
 
 // Monitor defines an approver monitor
@@ -66,6 +70,10 @@ func (d *Monitor) SendStats() error {
 			statsByEventType[eventType].EventApprovedByFlag += stat.EventApprovedByFlag
 			statsByEventType[eventType].EventApprovedByAUID += stat.EventApprovedByAUID
 			statsByEventType[eventType].EventApprovedByInUpperLayer += stat.EventApprovedByInUpperLayer
+			statsByEventType[eventType].EventApprovedByBasenameFlags += stat.EventApprovedByBasenameFlags
+			statsByEventType[eventType].EventApprovedByAncestor += stat.EventApprovedByAncestor
+			statsByEventType[eventType].EventApprovedByAncestorFlags += stat.EventApprovedByAncestorFlags
+			statsByEventType[eventType].EventApprovedByAncestorFallback += stat.EventApprovedByAncestorFallback
 		}
 	}
 
@@ -123,6 +131,29 @@ func (d *Monitor) SendStats() error {
 				categoryTag,
 			}
 			_ = d.statsdClient.Count(metrics.MetricEventApproved, int64(stats.EventApprovedByInUpperLayer), tagsForInUpperLayerApprovedEvents, 1.0)
+		}
+
+		if stats.EventApprovedByBasenameFlags != 0 {
+			tagsForBasenameFlagsApprovedEvents := []string{
+				"approver_type:" + kfilters.BasenameFlagsApproverType,
+				eventTypeTag,
+				categoryTag,
+			}
+			_ = d.statsdClient.Count(metrics.MetricEventApproved, int64(stats.EventApprovedByBasenameFlags), tagsForBasenameFlagsApprovedEvents, 1.0)
+		}
+
+		for _, approved := range []struct {
+			approverType string
+			count        uint64
+		}{
+			{kfilters.AncestorApproverType, stats.EventApprovedByAncestor},
+			{kfilters.AncestorFlagsApproverType, stats.EventApprovedByAncestorFlags},
+			{kfilters.AncestorFallbackApproverType, stats.EventApprovedByAncestorFallback},
+		} {
+			if approved.count != 0 {
+				tags := []string{"approver_type:" + approved.approverType, eventTypeTag, categoryTag}
+				_ = d.statsdClient.Count(metrics.MetricEventApproved, int64(approved.count), tags, 1.0)
+			}
 		}
 	}
 	for i := uint32(0); i <= uint32(model.LastApproverEventType); i++ {

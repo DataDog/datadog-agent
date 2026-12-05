@@ -36,6 +36,14 @@ static void __attribute__((always_inline)) monitor_event_approved(u64 event_type
         __sync_fetch_and_add(&stats->event_approved_by_auid, 1);
     } else if (approver_type == IN_UPPER_LAYER_APPROVER_TYPE) {
         __sync_fetch_and_add(&stats->event_approved_by_in_upper_layer, 1);
+    } else if (approver_type == BASENAME_FLAGS_APPROVER_TYPE) {
+        __sync_fetch_and_add(&stats->event_approved_by_basename_flags, 1);
+    } else if (approver_type == ANCESTOR_APPROVER_TYPE) {
+        __sync_fetch_and_add(&stats->event_approved_by_ancestor, 1);
+    } else if (approver_type == ANCESTOR_FLAGS_APPROVER_TYPE) {
+        __sync_fetch_and_add(&stats->event_approved_by_ancestor_flags, 1);
+    } else if (approver_type == ANCESTOR_FALLBACK_APPROVER_TYPE) {
+        __sync_fetch_and_add(&stats->event_approved_by_ancestor_fallback, 1);
     }
 }
 
@@ -276,19 +284,38 @@ static enum SYSCALL_STATE __attribute__((always_inline)) flag_approver (struct u
     return DISCARDED;
 }
 
-static int __attribute__((always_inline)) is_basename_in_map(struct basename_t *basename, u64 event_type) {
-    struct event_mask_filter_t *filter = bpf_map_lookup_elem(&basename_approvers, basename);
-    return filter && filter->event_mask & (1 << (event_type - 1));
+// basename_filter_approves returns the approver type approving an event on the value of
+// a basename approver, 0 if none does. open_flags are the flags of an open, unused for the
+// other event types.
+static u32 __attribute__((always_inline)) basename_filter_approves(struct basename_filter_t *filter, u64 event_type, u32 open_flags) {
+    if (filter == NULL) {
+        return 0;
+    }
+    if (filter->event_mask & (1 << (event_type - 1))) {
+        return BASENAME_APPROVER_TYPE;
+    }
+    if (event_type == EVENT_OPEN && ((open_flags & filter->open_flags) || (filter->open_rdonly && (open_flags & O_ACCMODE) == O_RDONLY))) {
+        return BASENAME_FLAGS_APPROVER_TYPE;
+    }
+    return 0;
 }
 
-static enum SYSCALL_STATE __attribute__((always_inline)) approve_by_basename(struct dentry *dentry, u64 event_type) {
+static u32 __attribute__((always_inline)) basename_approves(struct basename_t *basename, u64 event_type, u32 open_flags) {
+    return basename_filter_approves(bpf_map_lookup_elem(&basename_approvers, basename), event_type, open_flags);
+}
+
+// approve_by_basename_and_flags approves an event on the basename of its file, or of the
+// parent directory of its file. A basename may approve an open only on its flags: when they
+// don't match, the next basename is tested, another rule may approve the open on it.
+static enum SYSCALL_STATE __attribute__((always_inline)) approve_by_basename_and_flags(struct dentry *dentry, u64 event_type, u32 open_flags) {
     struct basename_t basename = {
         .type = LEAF_BASENAME,
     };
     get_dentry_name(dentry, basename.value, sizeof(basename.value));
 
-    if (is_basename_in_map(&basename, event_type)) {
-        monitor_event_approved(event_type, BASENAME_APPROVER_TYPE);
+    u32 approver_type = basename_approves(&basename, event_type, open_flags);
+    if (approver_type) {
+        monitor_event_approved(event_type, approver_type);
         return APPROVED;
     }
 
@@ -309,8 +336,9 @@ static enum SYSCALL_STATE __attribute__((always_inline)) approve_by_basename(str
         affix.value[i] = basename.value[i];
     }
 
-    if (is_basename_in_map(&affix, event_type)) {
-        monitor_event_approved(event_type, BASENAME_APPROVER_TYPE);
+    approver_type = basename_approves(&affix, event_type, open_flags);
+    if (approver_type) {
+        monitor_event_approved(event_type, approver_type);
         return APPROVED;
     }
 
@@ -324,8 +352,9 @@ static enum SYSCALL_STATE __attribute__((always_inline)) approve_by_basename(str
         const char *name = get_dentry_name_ptr(dentry);
         bpf_probe_read(affix.value, PATTERN_AFFIX_SIZE, (void *)name + len - PATTERN_AFFIX_SIZE);
 
-        if (is_basename_in_map(&affix, event_type)) {
-            monitor_event_approved(event_type, BASENAME_APPROVER_TYPE);
+        approver_type = basename_approves(&affix, event_type, open_flags);
+        if (approver_type) {
+            monitor_event_approved(event_type, approver_type);
             return APPROVED;
         }
     }
@@ -337,13 +366,18 @@ static enum SYSCALL_STATE __attribute__((always_inline)) approve_by_basename(str
             .type = PARENT_BASENAME,
         };
         get_dentry_name(d_parent, parent_basename.value, sizeof(parent_basename.value));
-        if (is_basename_in_map(&parent_basename, event_type)) {
-            monitor_event_approved(event_type, BASENAME_APPROVER_TYPE);
+        approver_type = basename_approves(&parent_basename, event_type, open_flags);
+        if (approver_type) {
+            monitor_event_approved(event_type, approver_type);
             return APPROVED;
         }
     }
 
     return DISCARDED;
+}
+
+static enum SYSCALL_STATE __attribute__((always_inline)) approve_by_basename(struct dentry *dentry, u64 event_type) {
+    return approve_by_basename_and_flags(dentry, event_type, 0);
 }
 
 static enum SYSCALL_STATE __attribute__((always_inline)) approve_by_in_upper_layer(u64 event_type, struct file_t *file) {
@@ -615,9 +649,188 @@ static enum SYSCALL_STATE __attribute__((always_inline)) approve_open_sample(str
     return SAMPLED;
 }
 
+// ANCESTOR_MAX_LEVELS bounds the walk of the ancestor approvers: the folders above the file
+// plus the mounts crossed. A file whose ancestry doesn't fit is approved. The kprobe walk is
+// unrolled, and its program must fit in the 4096 instructions of the kernels before 5.2.
+#ifdef USE_FENTRY
+#define ANCESTOR_MAX_LEVELS 16
+#else
+#define ANCESTOR_MAX_LEVELS 12
+#endif
+
+// the position of the ancestor walk: a dentry, and the mount it is seen through
+struct ancestor_walk_t {
+    struct dentry *dentry;
+    struct dentry *mnt_root;
+    void *mnt; // struct mount
+};
+
+enum ANCESTOR_STEP
+{
+    ANCESTOR_STEP_FOLDER, // moved to the parent folder
+    ANCESTOR_STEP_MOUNT,  // moved from the root of a mount to its mount point, the same folder
+    ANCESTOR_STEP_ROOT,   // at the root of the mount namespace, or of a detached mount
+    ANCESTOR_STEP_ERROR,  // the ancestry can't be read
+};
+
+static __always_inline int ancestor_walk_init(struct ancestor_walk_t *walk, struct path *path) {
+    struct vfsmount *vfsmount = get_path_vfsmount(path);
+    if (vfsmount == NULL) {
+        return -1;
+    }
+    walk->dentry = get_path_dentry(path);
+    walk->mnt_root = get_vfsmount_dentry(vfsmount);
+    walk->mnt = get_vfsmount_mount(vfsmount);
+    return walk->dentry == NULL || walk->mnt_root == NULL ? -1 : 0;
+}
+
+// ancestor_walk_step moves one folder up, crossing to the parent mount at the root of a
+// mount the way the kernel's d_path does, and stopping where the mount paths of userspace
+// stop: at a mount that is its own parent.
+static __always_inline int ancestor_walk_step(struct ancestor_walk_t *walk) {
+    if (walk->dentry == walk->mnt_root) {
+        void *parent = get_mount_parent(walk->mnt);
+        if (parent == NULL) {
+            return ANCESTOR_STEP_ERROR;
+        }
+        if (parent == walk->mnt) {
+            return ANCESTOR_STEP_ROOT;
+        }
+        struct dentry *mountpoint = get_mount_mountpoint_dentry(walk->mnt);
+        struct dentry *mnt_root = get_vfsmount_dentry(get_mount_vfsmount(parent));
+        if (mountpoint == NULL || mnt_root == NULL) {
+            return ANCESTOR_STEP_ERROR;
+        }
+        walk->dentry = mountpoint;
+        walk->mnt_root = mnt_root;
+        walk->mnt = parent;
+        return ANCESTOR_STEP_MOUNT;
+    }
+
+    struct dentry *d_parent = NULL;
+    read_dentry_parent(walk->dentry, &d_parent);
+    // the root of a filesystem that isn't the root of the mount: a disconnected dentry
+    if (d_parent == NULL || d_parent == walk->dentry) {
+        return ANCESTOR_STEP_ERROR;
+    }
+    walk->dentry = d_parent;
+    return ANCESTOR_STEP_FOLDER;
+}
+
+// ancestor_approves returns the type of an ancestor approving an open, 0 if none does
+static __always_inline u32 ancestor_approves(struct basename_t *key, u32 open_flags) {
+    u32 approver_type = basename_approves(key, EVENT_OPEN, open_flags);
+    if (approver_type == BASENAME_APPROVER_TYPE) {
+        return ANCESTOR_APPROVER_TYPE;
+    }
+    if (approver_type == BASENAME_FLAGS_APPROVER_TYPE) {
+        return ANCESTOR_FLAGS_APPROVER_TYPE;
+    }
+    return 0;
+}
+
+// approve_open_by_ancestor approves an open on the name of a folder of the path of its file,
+// at a depth from the root: {ANCESTOR_BASENAME, 2, "pam.d"} approves the files under /etc/pam.d.
+// A first walk counts the depth of the file, a second one looks up its folders. An open whose
+// ancestry can't be read up to the root is approved, a folder of it could be one of a rule.
+//
+// No branch depends on the value of the depth or of the distance: the verifier would track
+// their values exactly and couldn't prune the states of the walks.
+static __always_inline enum SYSCALL_STATE approve_open_by_ancestor(struct path *path, u32 open_flags) {
+    u32 zero = 0;
+    u32 *max_depth = bpf_map_lookup_elem(&ancestor_approvers_max_depth, &zero);
+    if (max_depth == NULL || path == NULL) {
+        return DISCARDED;
+    }
+
+    struct ancestor_walk_t walk = {};
+    if (ancestor_walk_init(&walk, path) < 0) {
+        goto fallback;
+    }
+
+    u32 depth = 0; // of the file
+#ifndef USE_FENTRY
+#pragma unroll
+#endif
+    for (int i = 0; i < ANCESTOR_MAX_LEVELS; i++) {
+        int step = ancestor_walk_step(&walk);
+        if (step == ANCESTOR_STEP_ROOT) {
+            goto walked;
+        }
+        if (step == ANCESTOR_STEP_ERROR) {
+            goto fallback;
+        }
+        depth += step == ANCESTOR_STEP_FOLDER;
+    }
+    goto fallback;
+
+walked:
+    if (ancestor_walk_init(&walk, path) < 0) {
+        goto fallback;
+    }
+
+    struct basename_t prefix = {};
+    u32 approver_type = 0;
+    u32 distance = 0; // from the file to the folder of the walk
+#ifndef USE_FENTRY
+#pragma unroll
+#endif
+    for (int i = 0; i < ANCESTOR_MAX_LEVELS; i++) {
+        int step = ancestor_walk_step(&walk);
+        if (step != ANCESTOR_STEP_FOLDER && step != ANCESTOR_STEP_MOUNT) {
+            break;
+        }
+        distance += step == ANCESTOR_STEP_FOLDER;
+
+        // the name of the root of a mount is the one of its mount point, read at the next step.
+        // A file mounted on its own is looked up too, a harmless approval of its name.
+        u32 folder_depth = depth - distance;
+        if (walk.dentry == walk.mnt_root || folder_depth > *max_depth) {
+            continue;
+        }
+
+        // bpf_probe_read_str doesn't clear the bytes after the name, the key of a folder
+        // read after a longer one would keep the end of its name
+        struct basename_t key = {
+            .type = ANCESTOR_BASENAME,
+            .depth = folder_depth,
+        };
+        long len = bpf_probe_read_str(key.value, sizeof(key.value), (void *)get_dentry_name_ptr(walk.dentry));
+        if (len <= 1) {
+            goto fallback;
+        }
+        approver_type = ancestor_approves(&key, open_flags);
+        if (approver_type) {
+            break;
+        }
+
+        prefix.type = ANCESTOR_BASENAME_PREFIX;
+        prefix.depth = folder_depth;
+#ifndef USE_FENTRY
+#pragma unroll
+#endif
+        for (int j = 0; j != PATTERN_AFFIX_SIZE; j++) {
+            prefix.value[j] = key.value[j];
+        }
+        approver_type = ancestor_approves(&prefix, open_flags);
+        if (approver_type) {
+            break;
+        }
+    }
+
+    if (approver_type) {
+        monitor_event_approved(EVENT_OPEN, approver_type);
+        return APPROVED;
+    }
+    return DISCARDED;
+
+fallback:
+    monitor_event_approved(EVENT_OPEN, ANCESTOR_FALLBACK_APPROVER_TYPE);
+    return APPROVED;
+}
 
 static enum SYSCALL_STATE __attribute__((always_inline)) open_approvers(struct syscall_cache_t *syscall) {
-    enum SYSCALL_STATE state = approve_by_basename(syscall->open.dentry, EVENT_OPEN);
+    enum SYSCALL_STATE state = approve_by_basename_and_flags(syscall->open.dentry, EVENT_OPEN, syscall->open.flags);
     if (state == DISCARDED) {
         state = approve_open_by_flags(syscall);
     }
@@ -627,10 +840,7 @@ static enum SYSCALL_STATE __attribute__((always_inline)) open_approvers(struct s
     if (state == DISCARDED) {
         state = approve_by_in_upper_layer(EVENT_OPEN, &syscall->open.file);
     }
-
-    if (state == DISCARDED && approve_open_sample(syscall->open.dentry, &syscall->open.file, syscall) == SAMPLED) {
-        return SAMPLED;
-    }
+    // the ancestor approvers and the sampling are tested by the open hook, after
 
     return state;
 }
@@ -871,13 +1081,8 @@ static enum SYSCALL_STATE __attribute__((always_inline)) unshare_approvers(struc
     return DISCARDED;
 }
 
-static enum SYSCALL_STATE __attribute__((always_inline)) approve_syscall_with_tgid(u32 tgid, struct syscall_cache_t *syscall, enum SYSCALL_STATE (*check_approvers)(struct syscall_cache_t *syscall)) {
-    if (syscall->policy.mode != DENY) {
-        monitor_event_approved(syscall->type, POLICY_APPROVER_TYPE);
-        return syscall->state = APPROVED;
-    }
-
-    syscall->state = check_approvers(syscall);
+// approved_syscall_with_tgid completes the state the approvers of a syscall decided
+static enum SYSCALL_STATE __attribute__((always_inline)) approved_syscall_with_tgid(u32 tgid, struct syscall_cache_t *syscall) {
     if (syscall->state == DISCARDED) {
         monitor_event_rejected(syscall->type);
     }
@@ -909,9 +1114,25 @@ static enum SYSCALL_STATE __attribute__((always_inline)) approve_syscall_with_tg
     return syscall->state;
 }
 
+static enum SYSCALL_STATE __attribute__((always_inline)) approve_syscall_with_tgid(u32 tgid, struct syscall_cache_t *syscall, enum SYSCALL_STATE (*check_approvers)(struct syscall_cache_t *syscall)) {
+    if (syscall->policy.mode != DENY) {
+        monitor_event_approved(syscall->type, POLICY_APPROVER_TYPE);
+        return syscall->state = APPROVED;
+    }
+
+    syscall->state = check_approvers(syscall);
+    return approved_syscall_with_tgid(tgid, syscall);
+}
+
 static enum SYSCALL_STATE __attribute__((always_inline)) approve_syscall(struct syscall_cache_t *syscall, enum SYSCALL_STATE (*check_approvers)(struct syscall_cache_t *syscall)) {
     u32 tgid = bpf_get_current_pid_tgid() >> 32;
     return approve_syscall_with_tgid(tgid, syscall, check_approvers);
+}
+
+static __always_inline int has_ancestor_approvers(void) {
+    u32 zero = 0;
+    u32 *max_depth = bpf_map_lookup_elem(&ancestor_approvers_max_depth, &zero);
+    return max_depth != NULL && *max_depth > 0;
 }
 
 #endif

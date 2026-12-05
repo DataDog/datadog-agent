@@ -62,6 +62,7 @@ struct syscall_cache_t {
             int flags;
             umode_t mode;
             struct dentry *dentry;
+            struct path *path;
             struct file_t file;
             u64 pid_tgid;
         } open;
