@@ -293,6 +293,9 @@ type Config struct {
 	TCPSocketCountersSentBytes string
 	// TCPSocketCountersRecvBytes is what recv_bytes counts with socket counters: app or received
 	TCPSocketCountersRecvBytes string
+	// TCPSocketCountersPid is the pid that socket-counters connections are reported under: connect (the
+	// pid that connected or accepted) or closer (moves the unreported bytes to a different closing pid)
+	TCPSocketCountersPid string
 }
 
 const (
@@ -395,6 +398,7 @@ func New() *Config {
 		TCPStatsSource:             cfg.GetString(sysconfig.FullKeyPath(netNS, "tcp_stats_source")),
 		TCPSocketCountersSentBytes: cfg.GetString(sysconfig.FullKeyPath(netNS, "tcp_socket_counters_sent_bytes")),
 		TCPSocketCountersRecvBytes: cfg.GetString(sysconfig.FullKeyPath(netNS, "tcp_socket_counters_recv_bytes")),
+		TCPSocketCountersPid:       cfg.GetString(sysconfig.FullKeyPath(netNS, "tcp_socket_counters_pid")),
 
 		DarwinConnectionTracerBackend:          cfg.GetString(sysconfig.FullKeyPath(netNS, "darwin_connection_tracer_backend")),
 		DarwinConnectionTracerPacketEnabled:    cfg.GetBool(sysconfig.FullKeyPath(netNS, "darwin_connection_tracer_packet_enabled")),

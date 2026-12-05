@@ -38,6 +38,7 @@ type parityArm struct {
 	socketCounters bool
 	sentBytes      string
 	recvBytes      string
+	pid            string
 }
 
 func (a parityArm) tracerType() TracerType {
@@ -56,11 +57,12 @@ var (
 )
 
 // socketCountersArm returns the fentry socket-counters arm. PARITY_SC_SENT and
-// PARITY_SC_RECV select the byte semantics (default "app").
+// PARITY_SC_RECV select the byte semantics (default "app"), PARITY_SC_PID the pid
+// mode (default "connect").
 func socketCountersArm() parityArm {
-	a := parityArm{label: "fentry-sc", fentry: true, socketCounters: true, sentBytes: os.Getenv("PARITY_SC_SENT"), recvBytes: os.Getenv("PARITY_SC_RECV")}
-	if a.sentBytes != "" || a.recvBytes != "" {
-		a.label += "(" + a.sentBytes + "," + a.recvBytes + ")"
+	a := parityArm{label: "fentry-sc", fentry: true, socketCounters: true, sentBytes: os.Getenv("PARITY_SC_SENT"), recvBytes: os.Getenv("PARITY_SC_RECV"), pid: os.Getenv("PARITY_SC_PID")}
+	if a.sentBytes != "" || a.recvBytes != "" || a.pid != "" {
+		a.label += "(" + a.sentBytes + "," + a.recvBytes + "," + a.pid + ")"
 	}
 	return a
 }
@@ -98,6 +100,7 @@ func newParityConfig(arm parityArm) *config.Config {
 		cfg.TCPStatsSource = config.TCPStatsSourceSocketCounters
 		cfg.TCPSocketCountersSentBytes = arm.sentBytes
 		cfg.TCPSocketCountersRecvBytes = arm.recvBytes
+		cfg.TCPSocketCountersPid = arm.pid
 	}
 	return cfg
 }

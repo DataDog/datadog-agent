@@ -843,6 +843,18 @@ properties:
         node_type: setting
         type: boolean
         default: true
+      tcp_socket_counters_pid:
+        node_type: setting
+        type: string
+        default: connect
+        enum:
+        - connect
+        - closer
+        description: |-
+          Experimental. With tcp_stats_source set to socket_counters, the pid a connection is reported
+          under: "connect" is the pid that connected or accepted it; "closer" moves the bytes not yet
+          reported to the pid that closes it when that is another process (e.g. a pre-fork server's
+          worker), closer to how syscall_probes attribute bytes to the pid that sent or received them.
       tcp_socket_counters_recv_bytes:
         node_type: setting
         type: string

@@ -148,10 +148,15 @@ func initFentryTracer(ar bytecode.AssetReader, o manager.Options, config *config
 		if err != nil {
 			return nil, err
 		}
+		pidMode, err := socketCountersPidMode(config)
+		if err != nil {
+			return nil, err
+		}
 		o.ConstantEditors = append(o.ConstantEditors,
 			manager.ConstantEditor{Name: "tcp_socket_counters_sent_mode", Value: sentMode},
-			manager.ConstantEditor{Name: "tcp_socket_counters_recv_mode", Value: recvMode})
-		log.Infof("fentry tracer: TCP stats from socket counters (sent_bytes=%s, recv_bytes=%s)", config.TCPSocketCountersSentBytes, config.TCPSocketCountersRecvBytes)
+			manager.ConstantEditor{Name: "tcp_socket_counters_recv_mode", Value: recvMode},
+			manager.ConstantEditor{Name: "tcp_socket_counters_pid_mode", Value: pidMode})
+		log.Infof("fentry tracer: TCP stats from socket counters (sent_bytes=%s, recv_bytes=%s, pid=%s)", config.TCPSocketCountersSentBytes, config.TCPSocketCountersRecvBytes, config.TCPSocketCountersPid)
 		if config.EnableCertCollection {
 			// SSL_report_cert joins a handshake to its connection through the task doing the TCP send or
 			// receive, and nothing runs in that task with socket counters
