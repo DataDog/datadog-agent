@@ -7,7 +7,6 @@
 package helpers
 
 import (
-	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -22,7 +21,6 @@ import (
 	"github.com/DataDog/datadog-agent/comp/core/flare/types"
 	"github.com/DataDog/datadog-agent/pkg/util/archive"
 	"github.com/DataDog/datadog-agent/pkg/util/filesystem"
-	"github.com/DataDog/datadog-agent/pkg/util/hostname"
 	"github.com/DataDog/datadog-agent/pkg/util/hostname/validate"
 	"github.com/DataDog/datadog-agent/pkg/util/log"
 	"github.com/DataDog/datadog-agent/pkg/util/scrubber"
@@ -93,21 +91,20 @@ func newBuilder(root string, hostname string, localFlare bool, flareArgs types.F
 
 // NewFlareBuilder returns a new FlareBuilder ready to be used. You need to call the Save method to archive all the data
 // pushed to the flare as well as cleanup the temporary directories created. Not calling 'Save' after NewFlareBuilder
-// will leave temporary directory on the file system.
-func NewFlareBuilder(localFlare bool, flareArgs types.FlareArgs) (types.FlareBuilder, error) {
+// will leave temporary directory on the file system. hostname names the flare
+// directory: pass the empty string when it could not be resolved, and
+// "unknown" is used.
+func NewFlareBuilder(hostname string, localFlare bool, flareArgs types.FlareArgs) (types.FlareBuilder, error) {
 	tmpDir, err := os.MkdirTemp("", "")
 	if err != nil {
 		return nil, fmt.Errorf("Could not create temp dir for flare: %s", err)
 	}
 
-	// Get hostname, if there's an error in getting the hostname,
-	// set the hostname to unknown
-	hostname, err := hostname.Get(context.TODO())
-	if err != nil {
+	// If the caller couldn't resolve the hostname, fall back to "unknown".
+	if hostname == "" {
 		hostname = "unknown"
 	}
 	hostname = validate.CleanHostnameDir(hostname)
-
 	fperm, err := filesystem.NewPermission()
 	if err != nil {
 		return nil, err
