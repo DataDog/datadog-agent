@@ -10,9 +10,7 @@ SQLITE3_VERSION = "3.54.1"
 SQLITE3_RELEASE_YEAR = "2026"
 
 # The amalgamation encodes X.Y.Z as XYYZZ00, e.g. 3.54.1 -> 3540100.
-SQLITE3_AMALGAMATION = "sqlite-amalgamation-{}00".format("".join(
-    SQLITE3_VERSION.split(".")[:1] + [("0" + v)[-2:] for v in SQLITE3_VERSION.split(".")[1:]],
-))
+SQLITE3_AMALGAMATION = "sqlite-amalgamation-{}00".format("".join(SQLITE3_VERSION.split(".")[:1] + [("0" + v)[-2:] for v in SQLITE3_VERSION.split(".")[1:]]))
 
 SQLITE3_URL = "https://www.sqlite.org/{}/{}.zip".format(SQLITE3_RELEASE_YEAR, SQLITE3_AMALGAMATION)
 
