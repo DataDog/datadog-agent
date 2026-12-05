@@ -47,6 +47,7 @@ from tasks import (
     go,
     go_deps,
     gpu,
+    healthplatform,
     host_profiler,
     installer,
     invoke_unit_tests,
@@ -238,6 +239,7 @@ ns.add_collection(dyntest)
 ns.add_collection(epforwarder)
 ns.add_collection(fips)
 ns.add_collection(go)
+ns.add_collection(healthplatform)
 ns.add_collection(go_deps)
 ns.add_collection(linter)
 ns.add_collection(msi)
