@@ -82,12 +82,15 @@ func TestProcessReaderRetriesFailedOpenLater(t *testing.T) {
 	h.addDevice(trn2Idle())
 	h.write(filepath.Join("class", "neuron_device", "neuron0", "dev"), "237:0")
 	r := newProcessReader(t.TempDir(), t.TempDir(), h.root) // no device node in devRoot
+	done := make(chan int, 1)
+	r.onOpenDone = func(index int) { done <- index }
 	assert.Nil(t, r.readProcesses(0, []procID{{pid: 1}}, 8), "the open starts in the background")
-	assert.Eventually(t, func() bool {
-		r.mu.Lock()
-		defer r.mu.Unlock()
-		return !r.opening[0] && !r.failedAt[0].IsZero()
-	}, 5*time.Second, 10*time.Millisecond)
+	assert.Equal(t, 0, <-done)
+	r.mu.Lock()
+	assert.False(t, r.failedAt[0].IsZero(), "the failed open is recorded")
+	r.mu.Unlock()
+	_, pending := pendingOpens.Load(0)
+	assert.False(t, pending, "no open left pending")
 	assert.Nil(t, r.readProcesses(0, []procID{{pid: 1}}, 8))
 	r.mu.Lock()
 	assert.False(t, r.opening[0], "no new open before openRetryDelay")
@@ -147,4 +150,16 @@ func TestProcessReaderClosesIdleDevices(t *testing.T) {
 	_, err := idle.Stat()
 	assert.Error(t, err, "closed")
 	r.close()
+}
+
+func TestNoSecondOpenWhileOneIsPending(t *testing.T) {
+	// An open of device 7 blocked in the driver by a previous instance of the check.
+	pendingOpens.Store(7, struct{}{})
+	t.Cleanup(func() { pendingOpens.Delete(7) })
+	r := newProcessReader(t.TempDir(), t.TempDir(), t.TempDir())
+	r.onOpenDone = func(int) { t.Error("no open should start") }
+	assert.Nil(t, r.readProcesses(7, []procID{{pid: 1}}, 8))
+	r.mu.Lock()
+	assert.False(t, r.opening[7])
+	r.mu.Unlock()
 }

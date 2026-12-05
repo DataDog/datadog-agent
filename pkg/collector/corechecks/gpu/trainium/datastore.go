@@ -53,6 +53,12 @@ const (
 	idleCloseDelay = 5 * time.Minute
 )
 
+// pendingOpens are the devices with an open in progress, across all the check's
+// instances. An open waits in the driver while the device resets, and a blocked
+// open(2) can't be cancelled: a check that is stopped and scheduled again must not
+// stack another open of the same device on it.
+var pendingOpens sync.Map // host device index → struct{}
+
 // verifiedDatastoreVersions are the datastore format versions (written by the Neuron
 // runtime in the header) whose layout was checked on hardware: Neuron runtime 2.36 on
 // Inferentia2 and Trainium2. Datastores of other versions are not decoded.
@@ -139,6 +145,7 @@ type processReader struct {
 	lastUsed   map[int]time.Time // lastUsed is when a process last used each open device
 	warnedOpen map[int]bool      // warnedOpen records the devices already logged as not openable
 	warnedFds  bool              // warnedFds records that unreadable /proc fds were logged
+	onOpenDone func(index int)   // onOpenDone is called when a background open ends, for tests
 }
 
 func newProcessReader(devRoot, procRoot, sysRoot string) *processReader {
@@ -288,6 +295,9 @@ func (r *processReader) handleLocked(index int) *os.File {
 	if r.opening[index] || time.Since(r.failedAt[index]) < openRetryDelay {
 		return nil
 	}
+	if _, pending := pendingOpens.LoadOrStore(index, struct{}{}); pending {
+		return nil // still opening from a previous instance of the check
+	}
 	r.opening[index] = true
 	go r.open(index)
 	return nil
@@ -295,8 +305,14 @@ func (r *processReader) handleLocked(index int) *os.File {
 
 func (r *processReader) open(index int) {
 	f, err := r.openDevice(index)
+	pendingOpens.Delete(index)
 	r.mu.Lock()
-	defer r.mu.Unlock()
+	defer func() {
+		r.mu.Unlock()
+		if r.onOpenDone != nil {
+			r.onOpenDone(index)
+		}
+	}()
 	delete(r.opening, index)
 	if err != nil {
 		r.failedAt[index] = time.Now()
@@ -306,7 +322,7 @@ func (r *processReader) open(index int) {
 		}
 		return
 	}
-	if r.handles == nil { // closed meanwhile
+	if r.handles == nil { // the check stopped meanwhile: release the device at once
 		f.Close()
 		return
 	}

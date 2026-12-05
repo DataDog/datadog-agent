@@ -270,8 +270,13 @@ func TestGetTagsTrainium(t *testing.T) {
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "device"), []byte("0x7364\n"), 0o644))
 
 	cfg := configmock.New(t)
+	cfg.SetInTest("gpu.enabled", true)
 	cfg.SetInTest("gpu.trainium.enabled", true)
 	assert.Equal(t, []string{"gpu_host:true"}, getTags())
 	cfg.SetInTest("gpu.trainium.enabled", false)
+	assert.Nil(t, getTags())
+	// The Trainium check only runs with GPU monitoring enabled.
+	cfg.SetInTest("gpu.enabled", false)
+	cfg.SetInTest("gpu.trainium.enabled", true)
 	assert.Nil(t, getTags())
 }

@@ -391,7 +391,7 @@ func (c *Check) gpuToContainers(byIndex map[int]deviceRef) map[string][]*workloa
 	}
 	gpuToContainers := make(map[string][]*workloadmeta.Container)
 	allocated := c.wmeta.ListContainersWithFilter(hasNeuronResource)
-	lnc := nodeLogicalCoreSize(allocated, c.chip)
+	lnc := nodeLogicalCoreSize(allocated, c.chip, byIndex)
 	for _, container := range allocated {
 		if containers.IsDatadogAgentContainer(c.wmeta, container) {
 			continue
@@ -418,22 +418,48 @@ const lncEnvVar = "NEURON_LOGICAL_NC_CONFIG"
 
 // nodeLogicalCoreSize returns the logical NeuronCore size the device plugin numbers the
 // node's cores with. The plugin numbers cores for the whole node and sets the size in
-// the containers it allocates cores to; a container can override it for its own
-// runtime, so the most common value wins. Without one, the chip default is used.
-func nodeLogicalCoreSize(allocated []*workloadmeta.Container, chip string) int {
-	votes := map[int]int{}
+// the containers it allocates cores to, but a workload can override it for its own
+// runtime. So the chip default is used unless at least two containers agree on another
+// valid size (a divisor of the physical cores of a device). The size is then lowered
+// if an allocated core ID would not exist with it.
+func nodeLogicalCoreSize(allocated []*workloadmeta.Container, chip string, byIndex map[int]deviceRef) int {
+	physical, devices := 0, len(byIndex)
+	for _, ref := range byIndex {
+		physical = max(physical, ref.cores)
+	}
+	valid := func(size int) bool { return size > 0 && physical > 0 && size <= physical && physical%size == 0 }
+
+	size := defaultLogicalCoreSize(chip)
+	votes, total, maxCoreID := map[int]int{}, 0, -1
 	for _, container := range allocated {
-		if size, err := strconv.Atoi(strings.TrimSpace(container.EnvVars[lncEnvVar])); err == nil && size > 0 {
-			votes[size]++
+		if v, err := strconv.Atoi(strings.TrimSpace(container.EnvVars[lncEnvVar])); err == nil && valid(v) {
+			votes[v]++
+			total++
+		}
+		for _, resource := range container.ResolvedAllocatedResources {
+			if gpuutil.ResourceGPU(resource.Name) == gpuutil.GpuNeuronCore {
+				if id, err := strconv.Atoi(strings.TrimSpace(resource.ID)); err == nil {
+					maxCoreID = max(maxCoreID, id)
+				}
+			}
 		}
 	}
-	best, bestVotes := defaultLogicalCoreSize(chip), 0
-	for size, n := range votes {
-		if n > bestVotes || (n == bestVotes && size == defaultLogicalCoreSize(chip)) {
-			best, bestVotes = size, n
+	for v, n := range votes {
+		if n >= 2 && 2*n > total {
+			size = v
 		}
 	}
-	return best
+	if !valid(size) {
+		size = 1
+	}
+	// Core IDs go up to devices × physical / size - 1: a larger ID means a smaller size.
+	for size > 1 && maxCoreID >= devices*physical/size {
+		size--
+		for size > 1 && !valid(size) {
+			size--
+		}
+	}
+	return size
 }
 
 // matchDevicePluginID returns the device that a Neuron device plugin ID refers to.

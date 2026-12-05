@@ -520,16 +520,32 @@ func TestMatchDevicePluginID(t *testing.T) {
 }
 
 func TestNodeLogicalCoreSize(t *testing.T) {
-	ctr := func(lnc string) *workloadmeta.Container {
-		return &workloadmeta.Container{EnvVars: map[string]string{"NEURON_LOGICAL_NC_CONFIG": lnc}}
+	trn2 := map[int]deviceRef{}
+	for i := range 16 {
+		trn2[i] = deviceRef{uuid: fmt.Sprintf("trn2-%d", i), cores: 8}
 	}
-	assert.Equal(t, 2, nodeLogicalCoreSize(nil, "trainium2"), "chip default")
-	assert.Equal(t, 1, nodeLogicalCoreSize(nil, "inferentia2"), "chip default")
-	// One pod overriding the size for its own runtime does not change the node numbering.
-	assert.Equal(t, 2, nodeLogicalCoreSize([]*workloadmeta.Container{ctr("2"), ctr("1"), ctr("2")}, "trainium2"))
-	// A tie keeps the chip default; a clear majority wins.
-	assert.Equal(t, 2, nodeLogicalCoreSize([]*workloadmeta.Container{ctr("2"), ctr("1")}, "trainium2"))
-	assert.Equal(t, 1, nodeLogicalCoreSize([]*workloadmeta.Container{ctr("1"), ctr("1"), ctr("x")}, "trainium2"))
+	inf2 := map[int]deviceRef{0: {uuid: "inf2-0", cores: 2}}
+	ctr := func(lnc string, coreIDs ...string) *workloadmeta.Container {
+		c := &workloadmeta.Container{EnvVars: map[string]string{"NEURON_LOGICAL_NC_CONFIG": lnc}}
+		for _, id := range coreIDs {
+			c.ResolvedAllocatedResources = append(c.ResolvedAllocatedResources, workloadmeta.ContainerAllocatedResource{Name: "aws.amazon.com/neuroncore", ID: id})
+		}
+		return c
+	}
+	assert.Equal(t, 2, nodeLogicalCoreSize(nil, "trainium2", trn2), "chip default")
+	assert.Equal(t, 1, nodeLogicalCoreSize(nil, "inferentia2", inf2), "chip default")
+	// A single workload overriding the size for its own runtime does not change the node numbering.
+	assert.Equal(t, 2, nodeLogicalCoreSize([]*workloadmeta.Container{ctr("1", "5")}, "trainium2", trn2))
+	assert.Equal(t, 2, nodeLogicalCoreSize([]*workloadmeta.Container{ctr("2"), ctr("1"), ctr("2")}, "trainium2", trn2))
+	// Two or more containers agreeing on a valid size, a strict majority, win.
+	assert.Equal(t, 1, nodeLogicalCoreSize([]*workloadmeta.Container{ctr("1"), ctr("1"), ctr("2")}, "trainium2", trn2))
+	// Sizes that can't exist are ignored, so they can't suppress attribution.
+	assert.Equal(t, 2, nodeLogicalCoreSize([]*workloadmeta.Container{ctr("16"), ctr("16"), ctr("x")}, "trainium2", trn2))
+	assert.Equal(t, 2, nodeLogicalCoreSize([]*workloadmeta.Container{ctr("3"), ctr("3")}, "trainium2", trn2))
+	// A core ID that only exists with smaller logical cores lowers the size: 16 trn2 devices
+	// have 64 cores with size 2, so ID 100 means size 1.
+	assert.Equal(t, 1, nodeLogicalCoreSize([]*workloadmeta.Container{ctr("2", "100")}, "trainium2", trn2))
+	assert.Equal(t, 2, nodeLogicalCoreSize([]*workloadmeta.Container{ctr("2", "63")}, "trainium2", trn2))
 }
 
 func TestDeviceMetricsCarryAllocatedContainerTags(t *testing.T) {

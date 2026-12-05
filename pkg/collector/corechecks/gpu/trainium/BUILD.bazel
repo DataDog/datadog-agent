@@ -169,7 +169,7 @@ dd_agent_go_test(
         "datastore_test.go",
         "rates_test.go",
     ],
-    data = glob(["testdata/**"]),
+    data = ["testdata/datastore_trn2_lnc2.txt"],
     embed = [":trainium"],
     gotags_sets = [["nvml"]],
     include_default = False,

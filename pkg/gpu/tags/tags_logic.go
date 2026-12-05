@@ -39,7 +39,7 @@ func getTags() []string {
 	// collection is enabled, as it is opt-in while their support is preliminary.
 	if hasNvidiaGPU() || (pkgconfigsetup.Datadog().GetBool("gpu.amd.enabled") && hasAMDGPU()) ||
 		(pkgconfigsetup.Datadog().GetBool("gpu.tpu.enabled") && tpu.HasTPU(sysfsroot.DeviceSysFSRoot())) ||
-		(pkgconfigsetup.Datadog().GetBool("gpu.trainium.enabled") && trainium.HasDevices(sysfsroot.DeviceSysFSRoot())) {
+		(pkgconfigsetup.Datadog().GetBool("gpu.enabled") && pkgconfigsetup.Datadog().GetBool("gpu.trainium.enabled") && trainium.HasDevices(sysfsroot.DeviceSysFSRoot())) {
 		return []string{"gpu_host:true"}
 	}
 
