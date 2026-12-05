@@ -6,6 +6,7 @@ go_library(
     srcs = [
         "cases.go",
         "cases_heavy.go",
+        "cases_semantics.go",
         "workload.go",
     ],
     importpath = "github.com/DataDog/datadog-agent/pkg/network/tracer/testutil/parity/workload",
@@ -19,6 +20,7 @@ go_library(
             "//pkg/util/kernel/netns",
             "@com_github_stretchr_testify//require",
             "@com_github_vishvananda_netns//:netns",
+            "@org_golang_x_sys//unix",
         ],
         "@rules_go//go/platform:linux": [
             "//pkg/network",
@@ -28,6 +30,7 @@ go_library(
             "//pkg/util/kernel/netns",
             "@com_github_stretchr_testify//require",
             "@com_github_vishvananda_netns//:netns",
+            "@org_golang_x_sys//unix",
         ],
         "//conditions:default": [],
     }),

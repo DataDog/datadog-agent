@@ -213,3 +213,17 @@ func TestFieldsCoverStatCounters(t *testing.T) {
 		assert.True(t, names[n], "StatCounters.%s is not compared", n)
 	}
 }
+
+func TestActiveSampledFields(t *testing.T) {
+	a := tcpConn(1000, 100, 100, false)
+	b := tcpConn(1000, 100, 100, false)
+	a.Monotonic.SentPackets, b.Monotonic.SentPackets = 13, 14
+	a.RTT, b.RTT = 14, 5134
+	require.False(t, Compare([]network.ConnectionStats{a}, []network.ConnectionStats{b}, Options{CounterTolerance: 0.01, RTTTolerance: 0.5}).OK())
+	opts := Options{CounterTolerance: 0.01, RTTTolerance: 0.5, ActivePacketSlack: 2, ActiveRTTTolerance: 1}
+	require.True(t, Compare([]network.ConnectionStats{a}, []network.ConnectionStats{b}, opts).OK())
+
+	// closed connections stay exact
+	a.IsClosed, b.IsClosed = true, true
+	require.False(t, Compare([]network.ConnectionStats{a}, []network.ConnectionStats{b}, opts).OK())
+}
