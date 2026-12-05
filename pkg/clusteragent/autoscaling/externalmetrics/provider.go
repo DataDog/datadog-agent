@@ -27,7 +27,6 @@ import (
 	datadogclient "github.com/DataDog/datadog-agent/comp/autoscaling/datadogclient/def"
 	pkgconfigsetup "github.com/DataDog/datadog-agent/pkg/config/setup"
 	"github.com/DataDog/datadog-agent/pkg/util/kubernetes/apiserver"
-	"github.com/DataDog/datadog-agent/pkg/util/kubernetes/apiserver/common/namespace"
 	"github.com/DataDog/datadog-agent/pkg/util/kubernetes/apiserver/leaderelection"
 	"github.com/DataDog/datadog-agent/pkg/util/kubernetes/autoscalers"
 	"github.com/DataDog/datadog-agent/pkg/util/log"
@@ -44,9 +43,8 @@ type datadogMetricProvider struct {
 	// Default implementation recommended for ListAllExternalMetrics
 	defaults.DefaultExternalMetricsProvider
 
-	apiCl            *apiserver.APIClient
-	store            DatadogMetricsInternalStore
-	autogenNamespace string
+	apiCl *apiserver.APIClient
+	store DatadogMetricsInternalStore
 }
 
 var (
@@ -73,15 +71,13 @@ func NewDatadogMetricProvider(ctx context.Context, apiCl *apiserver.APIClient, d
 	metricsMaxAge = int64(math.Max(pkgconfigsetup.Datadog().GetFloat64("external_metrics_provider.max_age"), float64(3*rollup)))
 	metricsQueryValidityPeriod = int64(pkgconfigsetup.Datadog().GetFloat64("external_metrics_provider.query_validity_period"))
 	splitBatchBackoffOnErrors := pkgconfigsetup.Datadog().GetBool("external_metrics_provider.split_batches_with_backoff")
-	autogenNamespace := namespace.GetResourcesNamespace()
 	autogenEnabled := pkgconfigsetup.Datadog().GetBool("external_metrics_provider.enable_datadogmetric_autogen")
 	wpaEnabled := pkgconfigsetup.Datadog().GetBool("external_metrics_provider.wpa_controller")
 	numWorkers := pkgconfigsetup.Datadog().GetInt("external_metrics_provider.num_workers")
 
 	provider := &datadogMetricProvider{
-		apiCl:            apiCl,
-		store:            NewDatadogMetricsInternalStore(),
-		autogenNamespace: autogenNamespace,
+		apiCl: apiCl,
+		store: NewDatadogMetricsInternalStore(),
 	}
 
 	// Start MetricsRetriever, only leader will do refresh metrics
@@ -112,7 +108,6 @@ func NewDatadogMetricProvider(ctx context.Context, apiCl *apiserver.APIClient, d
 		refreshPeriod,
 		autogenEnabled,
 		autogenExpirationPeriodHours,
-		autogenNamespace,
 		autoscalerAutogenLabelSelector,
 		hpaGVR,
 		apiCl.InformerFactory,
@@ -186,7 +181,7 @@ func (p *datadogMetricProvider) getExternalMetric(namespace string, metricSelect
 	// If the metric name is already prefixed, we can directly look up metrics in store
 	datadogMetricID, parsed, hasPrefix := metricNameToDatadogMetricID(info.Metric, namespace)
 	if !hasPrefix {
-		datadogMetricID = p.autogenNamespace + kubernetesNamespaceSep + getAutogenDatadogMetricNameFromSelector(info.Metric, metricSelector)
+		datadogMetricID = namespace + kubernetesNamespaceSep + getAutogenDatadogMetricNameFromSelector(info.Metric, metricSelector)
 		parsed = true
 	}
 	if !parsed {

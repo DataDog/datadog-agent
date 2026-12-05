@@ -25,7 +25,6 @@ go_library(
         "//pkg/config/setup",
         "//pkg/util/backoff",
         "//pkg/util/kubernetes/apiserver",
-        "//pkg/util/kubernetes/apiserver/common/namespace",
         "//pkg/util/kubernetes/apiserver/controllers",
         "//pkg/util/kubernetes/apiserver/leaderelection",
         "//pkg/util/kubernetes/apiserver/leaderelection/metrics",
