@@ -53,7 +53,8 @@ typedef struct {
     // the connection was flushed by a close path. The record is kept until the socket is freed (instead
     // of deleted) so that tcp_close can tell a flushed connection from one that was never tracked.
     __u8 flushed;
-    __u8 _pad;
+    // tcp_done recorded a failure; the next poll flushes the connection if no close path has
+    __u8 failed;
     __u64 frozen_sent;
     // last absolute values written to conn_stats, and the offsets of the current conn_stats entry. When
     // userspace removes the entry (idle expiry) and traffic resumes, the new entry starts from zero like
@@ -112,6 +113,11 @@ static __always_inline bool sk_counters_fin_queued(unsigned char state) {
     }
 }
 
+// sk_counters_delta returns now - base, or 0 if the counter went backwards (tcp_disconnect zeroes them)
+static __always_inline __u64 sk_counters_delta(__u64 now, __u64 base) {
+    return now > base ? now - base : 0;
+}
+
 static __always_inline bool sk_counters_fin_received(struct sock *sk) {
     // set by tcp_fin; a reset doesn't set it
     return sk->__sk_common.skc_flags & (1UL << SOCK_DONE);
@@ -124,14 +130,14 @@ static __always_inline __u64 sk_counters_read_sent(struct sock *sk, struct tcp_s
     }
     bool fin = sk_counters_fin_queued(sk->__sk_common.skc_state);
     // bytes_acked counts the SYN (excluded by the baseline) and the FIN once it is acknowledged
-    __u64 acked = tp->bytes_acked - sto->base_bytes_acked;
+    __u64 acked = sk_counters_delta(tp->bytes_acked, sto->base_bytes_acked);
     bool fin_acked = fin && tp->snd_una == tp->write_seq;
 
     switch (sk_counters_sent_mode()) {
     case SK_COUNTERS_SENT_ACKED:
         return (fin_acked && acked > 0) ? acked - 1 : acked;
     case SK_COUNTERS_SENT_WIRE:
-        return tp->bytes_sent - sto->base_bytes_sent;
+        return sk_counters_delta(tp->bytes_sent, sto->base_bytes_sent);
     default: {
         __u64 s = sk_counters_unwrap(tp->write_seq - sto->base_write_seq, acked);
         return (fin && s > 0) ? s - 1 : s;
@@ -153,7 +159,7 @@ static __always_inline __u64 sk_counters_read_recv(struct sock *sk, struct tcp_s
         sto->recv_base_lazy = 0;
     }
     // bytes_received counts the FIN
-    __u64 received = raw_received - sto->base_bytes_received;
+    __u64 received = sk_counters_delta(raw_received, sto->base_bytes_received);
     if (fin && received > 0) {
         received--;
     }
@@ -271,9 +277,12 @@ static __always_inline void sk_counters_track(struct sock *sk, struct tcp_sock *
     }
     bpf_memset(sto, 0, sizeof(tcp_sk_counters_t));
     sto->tup = *t;
-    sto->base_bytes_acked = tp->bytes_acked;
-    sto->base_bytes_received = tp->bytes_received;
-    sto->base_bytes_sent = tp->bytes_sent;
+    // An accepted socket's byte counters start at zero when the handshake completes, and data that
+    // arrived before accept() is the connection's own, so its counter baselines are zero. At
+    // tcp_finish_connect bytes_acked already counts the SYN.
+    sto->base_bytes_acked = passive ? 0 : tp->bytes_acked;
+    sto->base_bytes_received = passive ? 0 : tp->bytes_received;
+    sto->base_bytes_sent = passive ? 0 : tp->bytes_sent;
     sto->base_write_seq = tp->write_seq;
     // An accepted socket's copied_seq starts at the peer's ISN + 1, and data that arrived before accept()
     // is still unread. At tcp_finish_connect, rcv_nxt is already the peer's ISN + 1 and nothing has been
@@ -380,6 +389,15 @@ static __always_inline void sk_counters_untrack(struct sock *sk) {
     }
 }
 
+// sk_counters_was_flushed reports whether a close path already reported this socket's connection
+static __always_inline bool sk_counters_was_flushed(struct sock *sk) {
+    if (!sk_counters_enabled()) {
+        return false;
+    }
+    tcp_sk_counters_t *sto = bpf_sk_storage_get(&tcp_sk_counters, sk, 0, 0);
+    return sto && sto->flushed;
+}
+
 // sk_counters_recover starts tracking, at close, a connection that was never tracked, with baselines at
 // the start of the connection, so that the close sync that follows reports its whole-lifetime counters
 // under key t. A connection is never
@@ -391,6 +409,7 @@ static __always_inline void sk_counters_untrack(struct sock *sk) {
 // counts data and the FIN, rcv_nxt both plus the SYN), and snd_una - bytes_acked is this end's ISN for an
 // active open (bytes_acked counts the SYN) and its ISN + 1 for a passive one (it doesn't count the SYN-ACK).
 // A socket that predates the tracer and was missed by the startup walk gets its lifetime counts too.
+// Inlined: as a subprogram, its frame plus tcp_close's exceeds the 512-byte combined limit on 6.8.
 static __always_inline void sk_counters_recover(struct sock *sk, conn_tuple_t *t) {
     if (!sk_counters_enabled() || bpf_sk_storage_get(&tcp_sk_counters, sk, 0, 0)) {
         return;

@@ -251,6 +251,10 @@ int BPF_PROG(tcp_close, struct sock *sk, long timeout) {
     // With socket counters, the connection is keyed by the pid that connected or accepted it, not the
     // pid closing it, and its final counters are written before the flush. One that was never tracked
     // is tracked now, with its lifetime counters and the closing pid.
+    if (sk_counters_was_flushed(sk)) {
+        // already reported by tcp_done or a poll; recording the failure again would report a duplicate
+        return 0;
+    }
     sk_counters_recover(sk, &t);
     bool tracked = sk_counters_close(sk, &t);
 
@@ -346,33 +350,42 @@ int BPF_PROG(tcp_done, struct sock *sk) {
         return 0;
     }
 
-    // a socket-counters record has the same pid (both come from connect/accept)
-    if (sto) {
-        t = sto->tup;
+    if (sk_counters_enabled()) {
+        // a failed connection that was never tracked (see sk_counters_recover) is tracked now
+        if (!sto) {
+            sk_counters_recover(sk, &t);
+            sto = sk_counters_lookup(sk);
+            struct tcp_sock *tp = tcp_sk_btf(sk);
+            if (sto && tp) {
+                sk_counters_freeze_sent(sk, tp, sto);
+            }
+        }
+        if (sto) {
+            t = sto->tup;
+            unsigned char state = sk->__sk_common.skc_state;
+            if (state == TCP_SYN_SENT || state == TCP_SYN_RECV) {
+                // never established, so there is nothing to count: flush it below, now
+                sk_counters_untrack(sk);
+            } else {
+                // Record the failure under the connection's key and leave the flush to the next poll
+                // (sk_counters_sync_iter), tcp_close or the tcp_v4_destroy_sock backstop, whichever comes
+                // first: the connection is reported once, with its final counters, and this program
+                // stays within the stack limit.
+                if (handle_tcp_failure_btf(sk, &t)) {
+                    sto->failed = 1;
+                }
+                return 0;
+            }
+        }
     }
 
     if (!handle_tcp_failure_btf(sk, &t)) {
         return 0;
     }
 
-    // a failed connection that was never tracked (see sk_counters_recover) is flushed here, before close()
-    if (!sto) {
-        sk_counters_recover(sk, &t);
-        sto = sk_counters_lookup(sk);
-    }
-    if (sto) {
-        struct tcp_sock *tp = tcp_sk_btf(sk);
-        if (tp) {
-            sk_counters_sync(sk, tp, sto);
-        }
-    }
-
     clean_skb_tuple_protocol_classification(&t);
     if (cleanup_conn(ctx, &t, sk) == 0) {
         increment_telemetry_count(tcp_done_connection_flush);
-    }
-    if (sto) {
-        sk_counters_untrack(sk);
     }
 
     return 0;
@@ -751,6 +764,13 @@ int sk_counters_sync_iter(struct bpf_iter__bpf_sk_storage_map *ctx) {
         return 0;
     }
     sk_counters_sync(sk, tp, sto);
+    if (sto->failed) {
+        // flush a failed connection whose socket the application hasn't closed yet, as tcp_done does
+        // with the syscall probes
+        conn_tuple_t t = sto->tup;
+        cleanup_conn(ctx, &t, sk);
+        sto->flushed = 1;
+    }
     return 0;
 }
 
