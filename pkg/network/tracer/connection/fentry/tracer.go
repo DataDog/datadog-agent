@@ -152,6 +152,11 @@ func initFentryTracer(ar bytecode.AssetReader, o manager.Options, config *config
 			manager.ConstantEditor{Name: "tcp_socket_counters_sent_mode", Value: sentMode},
 			manager.ConstantEditor{Name: "tcp_socket_counters_recv_mode", Value: recvMode})
 		log.Infof("fentry tracer: TCP stats from socket counters (sent_bytes=%s, recv_bytes=%s)", config.TCPSocketCountersSentBytes, config.TCPSocketCountersRecvBytes)
+		if config.EnableCertCollection {
+			// SSL_report_cert joins a handshake to its connection through the task doing the TCP send or
+			// receive, and nothing runs in that task with socket counters
+			log.Warn("TLS certificate collection doesn't attach certificates to TCP connections with network_config.tcp_stats_source: socket_counters")
+		}
 	}
 
 	initManager(m)

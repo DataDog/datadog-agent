@@ -713,8 +713,6 @@ int BPF_PROG(inet6_bind_exit, struct socket *sock, struct sockaddr *uaddr, int a
     return sys_exit_bind(rc);
 }
 
-// tcp_read_sock fexit probe — fexit gives us both args and return value,
-// so no fentry entry probe is needed
 // Writes every tracked socket's counters into its connection's map entries. Userspace runs it before
 // each read of conn_stats. Attached by userspace with the tcp_sk_counters map.
 SEC("iter/bpf_sk_storage_map")
@@ -752,6 +750,8 @@ int sk_counters_init_iter(struct bpf_iter__task_file *ctx) {
     return 0;
 }
 
+// tcp_read_sock fexit probe — fexit gives us both args and return value,
+// so no fentry entry probe is needed
 SEC("fexit/tcp_read_sock")
 int BPF_PROG(tcp_read_sock_exit, struct sock *sk, read_descriptor_t *desc, sk_read_actor_t recv_actor, int recv) {
     if (recv < 0) {
