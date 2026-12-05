@@ -73,16 +73,6 @@ http_archive(
 )
 
 http_archive(
-    name = "libselinux",
-    build_file = "//deps:libselinux.BUILD.bazel",
-    sha256 = "73d419c6e20e874adaa4019372cbd097eecf4d276e13f27ec5e67d35c0bd203c",
-    strip_prefix = "libselinux-3.11",
-    urls = [
-        "https://github.com/SELinuxProject/selinux/releases/download/3.11/libselinux-3.11.tar.gz",
-    ],
-)
-
-http_archive(
     name = "nghttp2",
     files = {
         "BUILD.bazel": "//deps:nghttp2/nghttp2.BUILD.bazel",
@@ -92,18 +82,6 @@ http_archive(
     strip_prefix = "nghttp2-1.70.0",
     urls = [
         "https://github.com/nghttp2/nghttp2/releases/download/v1.70.0/nghttp2-1.70.0.tar.gz",
-    ],
-)
-
-http_archive(
-    name = "popt",
-    build_file = "//deps:popt.BUILD.bazel",
-    sha256 = "c25a4838fc8e4c1c8aacb8bd620edb3084a3d63bf8987fdad3ca2758c63240f9",
-    strip_prefix = "popt-1.19",
-    # ftp.osuosl.org chains to emSign Root CA - G1, which Bazel's JDK does not trust.
-    # Fedora's lookaside serves this exact tarball (sha256 above) on a DigiCert chain.
-    urls = [
-        "https://src.fedoraproject.org/repo/pkgs/rpms/popt/popt-1.19.tar.gz/sha512/5d1b6a15337e4cd5991817c1957f97fc4ed98659870017c08f26f754e34add31d639d55ee77ca31f29bb631c0b53368c1893bd96cf76422d257f7997a11f6466/popt-1.19.tar.gz",
     ],
 )
 
