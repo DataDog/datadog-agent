@@ -38,7 +38,7 @@ def byoc_release(ctx, version: str):
 
 
 @task
-def build(ctx, byoc=False, flavor=AgentFlavor.base.name, enable_bazel=False):
+def build(ctx, byoc=False, flavor=AgentFlavor.base.name, enable_bazel=False, install_path=None):
     """
     Build the otel agent
     """
@@ -62,6 +62,8 @@ def build(ctx, byoc=False, flavor=AgentFlavor.base.name, enable_bazel=False):
             raise NotImplementedError("--enable-bazel does not support --byoc.")
         if cross_compiling_windows:
             raise NotImplementedError("--enable-bazel does not support cross compiling.")
+        if install_path is not None:
+            raise NotImplementedError("--enable-bazel does not support --install-path.")
         build_binary_with_bazel("//cmd/otel-agent:otel-agent", bin_path=bin_path, fips_backend=flavor.fips_backend())
     else:
         ldflags, gcflags, env = get_build_flags(ctx)
@@ -92,6 +94,7 @@ def build(ctx, byoc=False, flavor=AgentFlavor.base.name, enable_bazel=False):
             coverage=os.getenv("E2E_COVERAGE_PIPELINE") == "true",
             env=env,
             fips_backend=flavor.fips_backend(),
+            install_path=install_path,
         )
 
     dist_folder = os.path.join(BIN_DIR, "dist")

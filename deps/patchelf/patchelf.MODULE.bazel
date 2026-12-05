@@ -1,0 +1,24 @@
+http_archive = use_repo_rule("@bazel_tools//tools/build_defs/repo:http.bzl", "http_archive")
+
+constants_repo = use_repo_rule("//bazel/repo:constants_repo.bzl", "constants_repo")
+
+PATCHELF_VERSION = "0.18.0"
+
+PATCHELF_URL = "https://github.com/NixOS/patchelf/releases/download/{0}/patchelf-{0}.tar.gz".format(PATCHELF_VERSION)
+
+# Read by the overlay BUILD file for the package_metadata purl.
+constants_repo(
+    name = "patchelf_constants",
+    items = {
+        "URL": PATCHELF_URL,
+        "VERSION": PATCHELF_VERSION,
+    },
+)
+
+http_archive(
+    name = "patchelf",
+    build_file = "//deps/patchelf:patchelf.BUILD.bazel",
+    sha256 = "64de10e4c6b8b8379db7e87f58030f336ea747c0515f381132e810dbf84a86e7",
+    strip_prefix = "patchelf-{}".format(PATCHELF_VERSION),
+    urls = [PATCHELF_URL],
+)

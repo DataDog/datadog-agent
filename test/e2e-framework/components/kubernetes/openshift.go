@@ -185,51 +185,40 @@ func NewOpenShiftCluster(env config.Env, vm *remote.Host, name string, args Open
 			return err
 		}
 
-		// Wait for the control plane to be fully ready before proceeding
+		// Wait for the cluster to be stable before proceeding. crc start gives up waiting for the
+		// cluster operators after 10 minutes, with a mere warning, and a cluster whose operators are
+		// still progressing can restart its API servers under the tests.
+		// crc reports OpenShift as Running once no cluster operator is progressing or degraded.
+		// Require it, all nodes to be Ready, and the API server to answer through the socat
+		// forwarding that the tests use, for 6 checks in a row, 10 seconds apart. Give up after about
+		// 20 minutes.
 		waitControlPlane, err := runner.Command(commonEnvironment.CommonNamer().ResourceName("wait-control-plane-ready"), &command.Args{
 			Create: pulumi.String(`
-# Wait for API server to be responsive
-for i in {1..30}; do
-  if curl -sk https://127.0.0.1:6443/healthz 2>/dev/null | grep -q ok; then
-    echo "API server responsive"
-    break
+ocEnv=$(crc oc-env) || exit 1
+eval "$ocEnv"
+export KUBECONFIG=~/.crc/machines/crc/kubeconfig
+stable=0
+deadline=$((SECONDS + 1200))
+while [ "$SECONDS" -lt "$deadline" ]; do
+  if timeout 60 crc status -o json 2>/dev/null | grep -q '"openshiftStatus": *"Running"' &&
+    timeout 60 oc get nodes --no-headers 2>/dev/null | awk '$2 != "Ready" { notReady = 1 } END { exit notReady || NR == 0 }' &&
+    curl -fsk --max-time 10 https://127.0.0.1:8443/readyz | grep -qx ok; then
+    stable=$((stable + 1))
+    if [ "$stable" -ge 6 ]; then
+      echo "Cluster is stable"
+      exit 0
+    fi
+  else
+    stable=0
   fi
-  echo "Waiting for API server (attempt $i/30)..."
   sleep 10
 done
 
-export KUBECONFIG=~/.crc/machines/crc/kubeconfig
-
-# Wait for nodes to be ready
-echo "Waiting for nodes to be Ready..."
-for i in {1..60}; do
-  ready_nodes=$(kubectl get nodes --no-headers 2>/dev/null | grep -c ' Ready ')
-  if [ "$ready_nodes" -gt 0 ]; then
-    echo "Found $ready_nodes Ready nodes"
-    break
-  fi
-  echo "Waiting for nodes (attempt $i/60)..."
-  sleep 5
-done
-
-# Wait for some system pods to be running
-echo "Waiting for system pods to be running..."
-for namespace in openshift-kube-apiserver openshift-kube-controller-manager; do
-  for i in {1..60}; do
-    running_pods=$(kubectl get pods -n "$namespace" --field-selector=status.phase=Running --no-headers 2>/dev/null | wc -l)
-    if [ "$running_pods" -gt 0 ]; then
-      echo "Namespace $namespace has $running_pods running pod(s)"
-      break
-    fi
-    if [ $i -lt 60 ]; then
-      echo "Waiting for $namespace pods (attempt $i/60)..."
-      sleep 5
-    fi
-  done
-done
-
-echo "Control plane is ready"
-exit 0
+echo "Cluster is not stable after 20 minutes" >&2
+timeout 60 crc status >&2
+timeout 60 oc get nodes,clusteroperators >&2
+curl -sSk --max-time 10 https://127.0.0.1:8443/readyz >&2
+exit 1
 `),
 		}, utils.MergeOptions(opts, utils.PulumiDependsOn(kubeConfig))...)
 		if err != nil {
