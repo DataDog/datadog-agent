@@ -22,7 +22,6 @@ import (
 	workloadmeta "github.com/DataDog/datadog-agent/comp/core/workloadmeta/def"
 	workloadmetafxmock "github.com/DataDog/datadog-agent/comp/core/workloadmeta/fx-mock"
 	workloadmetamock "github.com/DataDog/datadog-agent/comp/core/workloadmeta/mock"
-	"github.com/DataDog/datadog-agent/pkg/collector/corechecks/cluster/orchestrator/collectors"
 	mockconfig "github.com/DataDog/datadog-agent/pkg/config/mock"
 	"github.com/DataDog/datadog-agent/pkg/util/fxutil"
 )
@@ -81,10 +80,6 @@ func TestUnassignedPodCollector(t *testing.T) {
 		ExpectedResourcesProcessed: 1,
 		ExpectedMetadataMessages:   1,
 		ExpectedManifestMessages:   1,
-		SetupFn: func(runCfg *collectors.CollectorRunConfig) {
-			// Set up the unassigned pod informer factory
-			runCfg.OrchestratorInformerFactory.UnassignedPodInformerFactory = runCfg.OrchestratorInformerFactory.InformerFactory
-		},
 	}
 
 	RunCollectorTest(t, config, collector)

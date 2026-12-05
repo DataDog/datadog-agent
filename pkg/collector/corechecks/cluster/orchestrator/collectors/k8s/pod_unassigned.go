@@ -67,7 +67,7 @@ func (c *UnassignedPodCollector) Informer() cache.SharedInformer {
 
 // Init is used to initialize the collector.
 func (c *UnassignedPodCollector) Init(rcfg *collectors.CollectorRunConfig) {
-	c.informer = rcfg.OrchestratorInformerFactory.UnassignedPodInformerFactory.Core().V1().Pods()
+	c.informer = collectors.NewTypedInformer(rcfg.OrchestratorInformerFactory.UnassignedPodInformerFactory, c.metadata.GVR(), corev1Listers.NewPodLister)
 	c.lister = c.informer.Lister()
 }
 

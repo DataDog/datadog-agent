@@ -12,8 +12,10 @@ import (
 	"fmt"
 
 	"go.uber.org/atomic"
+	"k8s.io/apimachinery/pkg/runtime/schema"
 
 	model "github.com/DataDog/agent-payload/v5/process"
+
 	workloadmeta "github.com/DataDog/datadog-agent/comp/core/workloadmeta/def"
 	"github.com/DataDog/datadog-agent/pkg/collector/corechecks/cluster/orchestrator/processors"
 	"github.com/DataDog/datadog-agent/pkg/orchestrator/config"
@@ -88,6 +90,11 @@ func (cm CollectorMetadata) GroupVersion() string {
 		return ""
 	}
 	return cm.Group + "/" + cm.Version
+}
+
+// GVR returns the group, version and resource of the collector.
+func (cm CollectorMetadata) GVR() schema.GroupVersionResource {
+	return schema.GroupVersionResource{Group: cm.Group, Version: cm.Version, Resource: cm.Name}
 }
 
 // K8sCollectorRunConfig is the configuration used to initialize or run the kubernetes collector.
