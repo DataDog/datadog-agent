@@ -482,7 +482,12 @@ static __always_inline void sk_counters_recover(struct sock *sk, conn_tuple_t *t
     if (cs && cs->direction != CONN_DIRECTION_UNKNOWN) {
         passive = cs->direction == CONN_DIRECTION_INCOMING;
     } else {
-        port_binding_t pb = {.netns = t->netns, .port = t->sport};
+        // zero the whole key, padding included: before 6.x the verifier rejects a map key with
+        // uninitialized stack bytes, which a designated initializer leaves in the padding
+        port_binding_t pb = {};
+        bpf_memset(&pb, 0, sizeof(pb));
+        pb.netns = t->netns;
+        pb.port = t->sport;
         u32 *port_count = bpf_map_lookup_elem(&port_bindings, &pb);
         passive = port_count != NULL && *port_count > 0;
     }
