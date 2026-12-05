@@ -8,7 +8,7 @@ use std::ffi::OsString;
 use std::fs::{File, OpenOptions};
 use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
+use std::sync::{Mutex, PoisonError};
 use time::OffsetDateTime;
 
 /// Size-based rotation of the log file, for the Agent's `log_file_max_size` and
@@ -41,12 +41,17 @@ pub struct LogConfig {
     pub log_file: Option<PathBuf>,
     /// Rotation of `log_file`. `None` appends to the file without bound.
     pub rotation: Option<Rotation>,
+    /// Whether every record also goes to stdout. When `false`, stdout is skipped only for a
+    /// record the file took: with no file, a file that could not be opened, or a write that
+    /// failed, the record still goes to stdout, so turning the console off never loses one.
+    pub console: bool,
 }
 
 struct DdAgentLogger {
     logger_name: &'static str,
     level: log::Level,
     file: Mutex<Option<LogFile>>,
+    console: bool,
 }
 
 /// An append-only log file that rolls itself over when `rotation` is set.
@@ -59,6 +64,38 @@ struct LogFile {
     rotation: Option<Rotation>,
 }
 
+/// Opens `path` for appending, creating it when missing.
+///
+/// On Unix the open refuses a symbolic link and, once open, anything that is not a regular
+/// file with a single link. A daemon running as root appends to a file in a directory that
+/// the Agent's own account can write to, and without this that account could point the
+/// path at a file it does not own and have the daemon write log lines into it. The checks
+/// run on every open, including the one after a roll.
+///
+/// `O_NONBLOCK` is there for a named pipe put at the path: opening one for writing waits
+/// for a reader, which would hang the daemon at startup. With the flag the open fails at
+/// once when nobody reads it, and a pipe that is being read is refused by the file type
+/// check. It has no effect on a regular file.
+#[cfg(unix)]
+fn open_append(path: &Path) -> std::io::Result<File> {
+    use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
+
+    let file = OpenOptions::new()
+        .append(true)
+        .create(true)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+        .open(path)?;
+    let meta = file.metadata()?;
+    if !meta.is_file() || meta.nlink() != 1 {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            "refusing to log to a non-regular file or a file with several hard links",
+        ));
+    }
+    Ok(file)
+}
+
+#[cfg(not(unix))]
 fn open_append(path: &Path) -> std::io::Result<File> {
     OpenOptions::new().append(true).create(true).open(path)
 }
@@ -108,7 +145,8 @@ impl LogFile {
         })
     }
 
-    fn write(&mut self, bytes: &[u8]) {
+    /// Appends `bytes`, rolling first when that is due. Returns whether the file took them.
+    fn write(&mut self, bytes: &[u8]) -> bool {
         if let Some(rotation) = self.rotation
             && rotation.max_size > 0
             && self.size > 0
@@ -123,7 +161,9 @@ impl LogFile {
             && file.write_all(bytes).is_ok()
         {
             self.size = self.size.saturating_add(bytes.len() as u64);
+            return true;
         }
+        false
     }
 
     fn flush(&mut self) {
@@ -381,6 +421,25 @@ fn last_module_segment(module_path: &str) -> &str {
     module_path.rsplit("::").next().unwrap_or(module_path)
 }
 
+impl DdAgentLogger {
+    /// Writes one formatted record to the file and, per `console`, to `console_out`.
+    ///
+    /// `console_out` gets the record when `console` is set, and also when the file did not
+    /// take it (no file, or a failed write), so no record is lost. A poisoned lock is
+    /// recovered: a panic in another thread must not turn the file off for good.
+    fn emit(&self, msg: &[u8], console_out: &mut dyn Write) {
+        let in_file = self
+            .file
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .as_mut()
+            .is_some_and(|f| f.write(msg));
+        if self.console || !in_file {
+            let _ = console_out.write_all(msg);
+        }
+    }
+}
+
 impl Log for DdAgentLogger {
     fn enabled(&self, metadata: &Metadata<'_>) -> bool {
         metadata.level() <= self.level
@@ -410,19 +469,16 @@ impl Log for DdAgentLogger {
             record.args(),
         );
 
-        let _ = std::io::stdout().write_all(msg.as_bytes());
-
-        if let Ok(mut guard) = self.file.lock()
-            && let Some(ref mut f) = *guard
-        {
-            f.write(msg.as_bytes());
-        }
+        self.emit(msg.as_bytes(), &mut std::io::stdout());
     }
 
     fn flush(&self) {
         let _ = std::io::stdout().flush();
-        if let Ok(mut guard) = self.file.lock()
-            && let Some(ref mut f) = *guard
+        if let Some(f) = self
+            .file
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .as_mut()
         {
             f.flush();
         }
@@ -456,6 +512,7 @@ pub fn init(config: LogConfig) -> Result<(), log::SetLoggerError> {
         logger_name: config.logger_name,
         level: config.level,
         file: Mutex::new(file),
+        console: config.console,
     });
 
     log::set_boxed_logger(logger)?;
@@ -480,7 +537,198 @@ mod tests {
             logger_name: "TEST",
             level,
             file: Mutex::new(Some(LogFile::open(path.to_path_buf(), rotation).unwrap())),
+            console: true,
         }
+    }
+
+    const RECORD: &[u8] = b"a record\n";
+
+    fn console_logger(file: Option<LogFile>, console: bool) -> DdAgentLogger {
+        DdAgentLogger {
+            logger_name: "TEST",
+            level: log::Level::Info,
+            file: Mutex::new(file),
+            console,
+        }
+    }
+
+    #[test]
+    fn test_console_on_writes_the_record_to_the_file_and_the_console() {
+        let tmp = tempfile::NamedTempFile::new().unwrap();
+        let file = LogFile::open(tmp.path().to_path_buf(), None).unwrap();
+        let mut console = Vec::new();
+
+        console_logger(Some(file), true).emit(RECORD, &mut console);
+
+        assert_eq!(console, RECORD);
+        assert_eq!(std::fs::read(tmp.path()).unwrap(), RECORD);
+    }
+
+    #[test]
+    fn test_console_off_skips_the_console_when_the_file_took_the_record() {
+        let tmp = tempfile::NamedTempFile::new().unwrap();
+        let file = LogFile::open(tmp.path().to_path_buf(), None).unwrap();
+        let mut console = Vec::new();
+
+        console_logger(Some(file), false).emit(RECORD, &mut console);
+
+        assert!(console.is_empty(), "{console:?}");
+        assert_eq!(std::fs::read(tmp.path()).unwrap(), RECORD);
+    }
+
+    #[test]
+    fn test_console_off_still_writes_to_the_console_when_there_is_no_file() {
+        let mut console = Vec::new();
+
+        console_logger(None, false).emit(RECORD, &mut console);
+
+        assert_eq!(console, RECORD);
+    }
+
+    /// A file that cannot take the write must not swallow the record: with the console off it
+    /// would be the only place the record could have gone.
+    #[test]
+    fn test_console_off_still_writes_to_the_console_when_the_file_cannot_take_the_record() {
+        let tmp = tempfile::NamedTempFile::new().unwrap();
+        // A handle opened for reading only: every write to it fails.
+        let read_only = LogFile {
+            path: tmp.path().to_path_buf(),
+            file: Some(File::open(tmp.path()).unwrap()),
+            size: 0,
+            rotation: None,
+        };
+        let mut console = Vec::new();
+
+        console_logger(Some(read_only), false).emit(RECORD, &mut console);
+
+        assert_eq!(console, RECORD);
+        assert!(std::fs::read(tmp.path()).unwrap().is_empty());
+    }
+
+    #[test]
+    fn test_a_poisoned_lock_keeps_writing_to_the_file() {
+        let tmp = tempfile::NamedTempFile::new().unwrap();
+        let file = LogFile::open(tmp.path().to_path_buf(), None).unwrap();
+        let logger = console_logger(Some(file), false);
+        std::thread::scope(|s| {
+            let _ = s
+                .spawn(|| {
+                    let _guard = logger.file.lock().unwrap();
+                    panic!("poison the lock");
+                })
+                .join();
+        });
+        assert!(logger.file.is_poisoned());
+        let mut console = Vec::new();
+
+        logger.emit(RECORD, &mut console);
+
+        assert!(console.is_empty(), "{console:?}");
+        assert_eq!(std::fs::read(tmp.path()).unwrap(), RECORD);
+    }
+
+    /// The daemon may run as root in a directory the Agent's account can write to.
+    #[cfg(unix)]
+    #[test]
+    fn test_a_symlinked_log_path_is_refused_and_its_target_left_alone() {
+        let dir = tempfile::tempdir().unwrap();
+        let target = dir.path().join("target");
+        std::fs::write(&target, b"untouched\n").unwrap();
+        let link = dir.path().join("dd.log");
+        std::os::unix::fs::symlink(&target, &link).unwrap();
+
+        assert!(LogFile::open(link, None).is_err());
+
+        assert_eq!(std::fs::read(&target).unwrap(), b"untouched\n");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn test_a_hard_linked_log_file_is_refused_and_its_other_name_left_alone() {
+        let dir = tempfile::tempdir().unwrap();
+        let other = dir.path().join("other");
+        std::fs::write(&other, b"untouched\n").unwrap();
+        let log = dir.path().join("dd.log");
+        std::fs::hard_link(&other, &log).unwrap();
+
+        assert!(LogFile::open(log, None).is_err());
+
+        assert_eq!(std::fs::read(&other).unwrap(), b"untouched\n");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn test_a_symlink_planted_while_the_file_is_closed_is_refused_on_the_reopen() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("dd.log");
+        let target = dir.path().join("target");
+        std::fs::write(&target, b"untouched\n").unwrap();
+        let mut file = LogFile::open(path.clone(), None).unwrap();
+        // The state after a failed reopen: no handle, and the write reopens the path.
+        file.file = None;
+        std::fs::remove_file(&path).unwrap();
+        std::os::unix::fs::symlink(&target, &path).unwrap();
+
+        assert!(!file.write(b"after\n"));
+
+        assert_eq!(std::fs::read(&target).unwrap(), b"untouched\n");
+    }
+
+    /// A roll moves whatever is at the live name aside, a link included, and starts a fresh
+    /// file: the link's target is never written to.
+    #[cfg(unix)]
+    #[test]
+    fn test_a_symlink_planted_before_a_roll_is_moved_aside_not_followed() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("dd.log");
+        let target = dir.path().join("target");
+        std::fs::write(&target, b"untouched\n").unwrap();
+        let rotation = Some(Rotation {
+            max_size: 10,
+            max_rolls: 1,
+        });
+        let mut file = LogFile::open(path.clone(), rotation).unwrap();
+        assert!(file.write(b"0123456789"));
+        std::fs::remove_file(&path).unwrap();
+        std::os::unix::fs::symlink(&target, &path).unwrap();
+
+        assert!(file.write(b"after\n"));
+
+        assert_eq!(std::fs::read(&target).unwrap(), b"untouched\n");
+        assert_eq!(std::fs::read(&path).unwrap(), b"after\n");
+    }
+
+    /// A named pipe at the log path must not hang the daemon: with no reader the open fails.
+    #[cfg(unix)]
+    #[test]
+    fn test_a_named_pipe_at_the_log_path_is_refused_without_blocking() {
+        use std::os::unix::ffi::OsStrExt;
+        let dir = tempfile::tempdir().unwrap();
+        let fifo = dir.path().join("dd.log");
+        let c_path = std::ffi::CString::new(fifo.as_os_str().as_bytes()).unwrap();
+        // SAFETY: `c_path` is a valid NUL-terminated path.
+        assert_eq!(unsafe { libc::mkfifo(c_path.as_ptr(), 0o600) }, 0);
+
+        assert!(LogFile::open(fifo, None).is_err());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn test_a_dangling_symlink_is_refused_and_its_target_not_created() {
+        let dir = tempfile::tempdir().unwrap();
+        let target = dir.path().join("target");
+        let link = dir.path().join("dd.log");
+        std::os::unix::fs::symlink(&target, &link).unwrap();
+
+        assert!(LogFile::open(link, None).is_err());
+
+        assert!(!target.exists());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn test_a_device_is_refused() {
+        assert!(LogFile::open(PathBuf::from("/dev/null"), None).is_err());
     }
 
     macro_rules! log_record {
@@ -578,6 +826,7 @@ mod tests {
             level: log::Level::Info,
             log_file: Some(log_path.clone()),
             rotation: None,
+            console: true,
         });
         // init() may fail due to set_boxed_logger being called once per process,
         // but the directory creation happens before that call.
