@@ -29,6 +29,9 @@ const (
 
 	socketCountersRecvApp      = 0
 	socketCountersRecvReceived = 1
+
+	socketCountersPidConnect = 0
+	socketCountersPidCloser  = 1
 )
 
 // SocketCountersSupported returns nil when the kernel supports the fentry tracer's socket-counters mode:
@@ -85,6 +88,17 @@ func useSocketCounters(c *config.Config) bool {
 		return false
 	}
 	return true
+}
+
+func socketCountersPidMode(c *config.Config) (uint64, error) {
+	switch c.TCPSocketCountersPid {
+	case "", "connect":
+		return socketCountersPidConnect, nil
+	case "closer":
+		return socketCountersPidCloser, nil
+	default:
+		return 0, errors.New("invalid network_config.tcp_socket_counters_pid: " + c.TCPSocketCountersPid)
+	}
 }
 
 func socketCountersModes(c *config.Config) (sent, recv uint64, err error) {

@@ -50,6 +50,7 @@ func Semantics() []Case {
 		cases = append(cases,
 			Case{"tcp_other_pid_send_v4", func(tb testing.TB, rec *Recorder) { tcpOtherPidSend(tb, rec, "127.0.0.1", 10000) }},
 			Case{"tcp_splice_recv_v4", func(tb testing.TB, rec *Recorder) { tcpSpliceRecv(tb, rec, "127.0.0.1", 300<<10) }},
+			Case{"tcp_prefork_server_v4", func(tb testing.TB, rec *Recorder) { tcpPreforkServer(tb, rec, "127.0.0.1", 5000) }},
 		)
 	}
 	return cases
@@ -326,6 +327,50 @@ func tcpOneWay(tb testing.TB, rec *Recorder, ip string, size int) {
 	}
 	_, err = io.ReadFull(c, make([]byte, 1))
 	require.NoError(tb, err)
+	rec.ExpectPair(network.TCP, addrPort(c.LocalAddr()), addrPort(c.RemoteAddr()), tcpBytes(size, 1), tcpBytes(1, size))
+	c.Close()
+}
+
+// tcpPreforkServer: the server accepts in this process and hands the connection to a child process,
+// which reads size bytes and replies with one, while this process closes its copy right away, like a
+// pre-fork server (postgres, sshd, netserver). The syscall probes report the server side's bytes under
+// the child; socket counters under this process, or under the child with tcp_socket_counters_pid: closer.
+func tcpPreforkServer(tb testing.TB, rec *Recorder, ip string, size int) {
+	requireLoopback(tb, ip)
+	ln, err := net.Listen("tcp", net.JoinHostPort(ip, "0"))
+	require.NoError(tb, err)
+	defer ln.Close()
+	handed := make(chan error, 1)
+	go func() {
+		c, err := ln.Accept()
+		if err != nil {
+			handed <- err
+			return
+		}
+		f, err := c.(*net.TCPConn).File()
+		c.Close()
+		if err != nil {
+			handed <- err
+			return
+		}
+		cmd := exec.Command("sh", "-c", "head -c \"$0\" <&3 >/dev/null && printf x >&3", strconv.Itoa(size))
+		cmd.ExtraFiles = []*os.File{f}
+		err = cmd.Start()
+		f.Close()
+		if err == nil {
+			err = cmd.Wait()
+		}
+		handed <- err
+	}()
+
+	c, err := net.DialTimeout("tcp", ln.Addr().String(), ioTimeout)
+	require.NoError(tb, err)
+	require.NoError(tb, c.SetDeadline(time.Now().Add(ioTimeout)))
+	_, err = c.Write(payload(size))
+	require.NoError(tb, err)
+	_, err = io.ReadFull(c, make([]byte, 1))
+	require.NoError(tb, err)
+	require.NoError(tb, <-handed)
 	rec.ExpectPair(network.TCP, addrPort(c.LocalAddr()), addrPort(c.RemoteAddr()), tcpBytes(size, 1), tcpBytes(1, size))
 	c.Close()
 }
