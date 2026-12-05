@@ -7,6 +7,9 @@ package resolver
 
 import (
 	"context"
+	"crypto/ecdh"
+	"crypto/hpke"
+	"encoding/base64"
 	"fmt"
 	"testing"
 
@@ -16,6 +19,7 @@ import (
 	configmock "github.com/DataDog/datadog-agent/pkg/config/mock"
 	"github.com/DataDog/datadog-agent/pkg/config/model"
 	par "github.com/DataDog/datadog-agent/pkg/privateactionrunner"
+	"github.com/DataDog/datadog-agent/pkg/privateactionrunner/libs/encryptioncontext"
 	"github.com/DataDog/datadog-agent/pkg/privateactionrunner/libs/privateconnection"
 	"github.com/DataDog/datadog-agent/pkg/privateactionrunner/types"
 	privateactionspb "github.com/DataDog/datadog-agent/pkg/proto/pbgo/privateactionrunner/privateactions"
@@ -24,7 +28,7 @@ import (
 func TestResolveConnectionTokensV2FromConfig(t *testing.T) {
 	config := configmock.New(t)
 	config.Set(par.CredentialsValues, map[string]any{"api_token": map[string]any{"value": "secret-value"}}, model.SourceFile)
-	resolver, err := NewPrivateCredentialResolver(config)
+	resolver, err := NewPrivateCredentialResolver(config, nil)
 	require.NoError(t, err)
 	conn := &privateactionspb.ConnectionInfo{
 		CredentialsType: privateactionspb.CredentialsType_CONNECTION_TOKENS_V2,
@@ -63,7 +67,7 @@ func TestResolveConnectionTokensV2FromConfig(t *testing.T) {
 }
 
 func TestResolveConnectionTokensV2FromPlainText(t *testing.T) {
-	resolver, err := NewPrivateCredentialResolver(nil)
+	resolver, err := NewPrivateCredentialResolver(nil, nil)
 	require.NoError(t, err)
 	conn := &privateactionspb.ConnectionInfo{
 		CredentialsType: privateactionspb.CredentialsType_CONNECTION_TOKENS_V2,
@@ -101,7 +105,7 @@ func TestResolveConnectionTokensV2UsesOneSnapshot(t *testing.T) {
 	config := configmock.New(t)
 	config.Set(par.CredentialsValues, map[string]any{"api_token": map[string]any{"value": "original"}}, model.SourceFile)
 	liveConfig := &refreshOnReadConfig{Reader: config}
-	resolver, err := NewPrivateCredentialResolver(liveConfig)
+	resolver, err := NewPrivateCredentialResolver(liveConfig, nil)
 	require.NoError(t, err)
 	conn := &privateactionspb.ConnectionInfo{CredentialsType: privateactionspb.CredentialsType_CONNECTION_TOKENS_V2}
 	for _, name := range []string{"first", "second"} {
@@ -136,7 +140,7 @@ private_action_runner:
 `
 	mockConfig := configmock.NewFromYAML(t, yaml)
 
-	resolver, err := NewPrivateCredentialResolver(mockConfig)
+	resolver, err := NewPrivateCredentialResolver(mockConfig, nil)
 	require.NoError(t, err)
 	conn := &privateactionspb.ConnectionInfo{
 		CredentialsType: privateactionspb.CredentialsType_CONNECTION_TOKENS_V2,
@@ -184,7 +188,7 @@ func TestNewPrivateCredentialResolverInvalidCredentials(t *testing.T) {
 		},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			resolver, err := NewPrivateCredentialResolver(configmock.NewFromYAML(t, test.yaml))
+			resolver, err := NewPrivateCredentialResolver(configmock.NewFromYAML(t, test.yaml), nil)
 			require.Error(t, err)
 			assert.Nil(t, resolver)
 			assert.Contains(t, err.Error(), par.CredentialsValues)
@@ -248,7 +252,7 @@ func TestRunnerCredentialAllowedActions(t *testing.T) {
 			if test.policy != "" {
 				yaml += "        allowed_actions: " + test.policy + "\n"
 			}
-			resolver, err := NewPrivateCredentialResolver(configmock.NewFromYAML(t, yaml))
+			resolver, err := NewPrivateCredentialResolver(configmock.NewFromYAML(t, yaml), nil)
 			require.NoError(t, err)
 			credentials, err := resolver.ResolveCredentials(context.Background(), credentialTask(runnerCredentialConnection("password"), types.Attributes{BundleID: test.bundle, Name: test.action}))
 			if test.allowed {
@@ -273,7 +277,7 @@ func TestRunnerCredentialInvalidPolicies(t *testing.T) {
 	} {
 		t.Run(policy, func(t *testing.T) {
 			config := configmock.NewFromYAML(t, "private_action_runner:\n  credentials:\n    values:\n      password:\n        value: secret-value\n        allowed_actions: "+policy+"\n")
-			resolver, err := NewPrivateCredentialResolver(config)
+			resolver, err := NewPrivateCredentialResolver(config, nil)
 			require.Error(t, err)
 			assert.Nil(t, resolver)
 			assert.NotContains(t, err.Error(), "secret-value")
@@ -290,7 +294,7 @@ func TestRunnerCredentialPolicyRefreshAndAllOrNothing(t *testing.T) {
 		}, model.SourceSecret)
 	}
 	setPolicy([]string{"com.datadoghq.mongodb.*"})
-	resolver, err := NewPrivateCredentialResolver(config)
+	resolver, err := NewPrivateCredentialResolver(config, nil)
 	require.NoError(t, err)
 	conn := runnerCredentialConnection("username", "password")
 	action := types.Attributes{BundleID: "com.datadoghq.mongodb", Name: "find"}
@@ -329,7 +333,7 @@ func TestRunnerCredentialHTTPDomains(t *testing.T) {
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			config := configmock.NewFromYAML(t, "private_action_runner:\n  credentials:\n    values:\n      password:\n        value: secret-value\n        allowed_http_domains: "+test.domains+"\n")
-			resolver, err := NewPrivateCredentialResolver(config)
+			resolver, err := NewPrivateCredentialResolver(config, nil)
 			require.NoError(t, err)
 			conn := runnerCredentialConnection("password")
 			if test.testPath != "" {
@@ -365,7 +369,7 @@ func TestRunnerCredentialInvalidDomainPolicies(t *testing.T) {
 	for _, policy := range []string{"null", "api.example.com", "{}", "[null]", "[42]", "['https://api.example.com']", "['api.example.com:443']", "['*']"} {
 		t.Run(policy, func(t *testing.T) {
 			config := configmock.NewFromYAML(t, "private_action_runner:\n  credentials:\n    values:\n      password:\n        value: secret-value\n        allowed_http_domains: "+policy+"\n")
-			resolver, err := NewPrivateCredentialResolver(config)
+			resolver, err := NewPrivateCredentialResolver(config, nil)
 			require.Error(t, err)
 			assert.Nil(t, resolver)
 			assert.NotContains(t, err.Error(), "secret-value")
@@ -379,7 +383,7 @@ func TestRunnerCredentialHTTPDomainsRequireEveryCredential(t *testing.T) {
 		"username": map[string]any{"value": "user-value", "allowed_http_domains": []string{"*.example.com"}},
 		"password": map[string]any{"value": "secret-value", "allowed_http_domains": []string{"api.example.com"}},
 	}, model.SourceFile)
-	resolver, err := NewPrivateCredentialResolver(config)
+	resolver, err := NewPrivateCredentialResolver(config, nil)
 	require.NoError(t, err)
 	conn := runnerCredentialConnection("username", "password")
 	action := types.Attributes{BundleID: "com.datadoghq.http", Name: "request", Inputs: map[string]interface{}{"url": "https://api.example.com"}}
@@ -423,7 +427,7 @@ func TestResolveCredentialsRejectsTokensWithoutName(t *testing.T) {
 		"nil token":        nil,
 	}
 
-	resolver, err := NewPrivateCredentialResolver(nil)
+	resolver, err := NewPrivateCredentialResolver(nil, nil)
 	require.NoError(t, err)
 	for _, credentialsType := range credentialTypes {
 		for _, withV2 := range []bool{false, true} {
@@ -450,7 +454,7 @@ func TestResolveCredentialsRejectsTokensWithoutName(t *testing.T) {
 }
 
 func TestResolveCredentialsTokenAuthPlainText(t *testing.T) {
-	resolver, err := NewPrivateCredentialResolver(nil)
+	resolver, err := NewPrivateCredentialResolver(nil, nil)
 	require.NoError(t, err)
 	conn := &privateactionspb.ConnectionInfo{
 		CredentialsType: privateactionspb.CredentialsType_TOKEN_AUTH,
@@ -468,6 +472,135 @@ func TestResolveCredentialsTokenAuthPlainText(t *testing.T) {
 	require.Len(t, credentials.HttpDetails.Headers, 1)
 	assert.Equal(t, "X-Key", credentials.HttpDetails.Headers[0].Name)
 	assert.Equal(t, "header-value", credentials.HttpDetails.Headers[0].Value)
+}
+
+// sealAuthorization seals value as wf-actions-server does, to a key stored as
+// prepareEncryption would.
+func sealAuthorization(t *testing.T, store *encryptioncontext.Store, contextID, value string) *privateactionspb.ConnectionTokenV2_Sealed {
+	t.Helper()
+	privateKey, err := hpke.DHKEM(ecdh.P256()).GenerateKey()
+	require.NoError(t, err)
+	store.Set(contextID, privateKey)
+	// Same info bytes as libs/encryptioncontext.
+	sealed, err := hpke.Seal(privateKey.PublicKey(), hpke.HKDFSHA256(), hpke.AES256GCM(), []byte("dd-par-per-task-secret-input"), []byte(value))
+	require.NoError(t, err)
+	return &privateactionspb.ConnectionTokenV2_Sealed{
+		EncryptedValue:      base64.StdEncoding.EncodeToString(sealed),
+		EncryptionContextId: contextID,
+		KeyType:             encryptioncontext.KeyTypeHPKE,
+	}
+}
+
+func sealedToken(segments []string, sealed *privateactionspb.ConnectionTokenV2_Sealed) *privateactionspb.ConnectionTokenV2 {
+	return &privateactionspb.ConnectionTokenV2{NameSegments: segments, Source: &privateactionspb.ConnectionTokenV2_Sealed_{Sealed: sealed}}
+}
+
+func TestResolveUserOAuth2TokenConnection(t *testing.T) {
+	baseURL := []*privateactionspb.ConnectionToken{privateconnection.NewPlainTextToken([]string{"base_url"}, "https://mcp.internal")}
+	authorization := []string{"headers", "Authorization"}
+
+	for _, test := range []struct {
+		name     string
+		tokens   []*privateactionspb.ConnectionToken
+		tokensV2 func(*encryptioncontext.Store) []*privateactionspb.ConnectionTokenV2
+		noStore  bool
+		want     string
+	}{
+		{
+			name:   "opens the sealed Authorization header",
+			tokens: baseURL,
+			tokensV2: func(store *encryptioncontext.Store) []*privateactionspb.ConnectionTokenV2 {
+				return []*privateactionspb.ConnectionTokenV2{sealedToken(authorization, sealAuthorization(t, store, "ctx-1", "Bearer user-token"))}
+			},
+		},
+		{
+			name: "needs a base URL",
+			tokensV2: func(store *encryptioncontext.Store) []*privateactionspb.ConnectionTokenV2 {
+				return []*privateactionspb.ConnectionTokenV2{sealedToken(authorization, sealAuthorization(t, store, "ctx-1", "Bearer user-token"))}
+			},
+			want: "requires a base URL",
+		},
+		{name: "needs the sealed token", tokens: baseURL, want: "exactly one sealed headers/Authorization token"},
+		{
+			name:   "refuses a plain Authorization",
+			tokens: baseURL,
+			tokensV2: func(*encryptioncontext.Store) []*privateactionspb.ConnectionTokenV2 {
+				return []*privateactionspb.ConnectionTokenV2{{NameSegments: authorization, Source: &privateactionspb.ConnectionTokenV2_PlainText_{PlainText: &privateactionspb.ConnectionTokenV2_PlainText{Value: "Bearer plain"}}}}
+			},
+			want: "exactly one sealed headers/Authorization token",
+		},
+		{
+			name:   "refuses a sealed token under another name",
+			tokens: baseURL,
+			tokensV2: func(store *encryptioncontext.Store) []*privateactionspb.ConnectionTokenV2 {
+				return []*privateactionspb.ConnectionTokenV2{sealedToken([]string{"headers", "X-Token"}, sealAuthorization(t, store, "ctx-1", "Bearer user-token"))}
+			},
+			want: "exactly one sealed headers/Authorization token",
+		},
+		{
+			name:   "refuses a wrong encryption context",
+			tokens: baseURL,
+			tokensV2: func(store *encryptioncontext.Store) []*privateactionspb.ConnectionTokenV2 {
+				sealed := sealAuthorization(t, store, "ctx-1", "Bearer user-token")
+				sealed.EncryptionContextId = "ctx-2"
+				return []*privateactionspb.ConnectionTokenV2{sealedToken(authorization, sealed)}
+			},
+			want: "failed to open the sealed Authorization header",
+		},
+		{
+			name:    "refuses without an encryption store",
+			tokens:  baseURL,
+			noStore: true,
+			tokensV2: func(store *encryptioncontext.Store) []*privateactionspb.ConnectionTokenV2 {
+				return []*privateactionspb.ConnectionTokenV2{sealedToken(authorization, sealAuthorization(t, store, "ctx-1", "Bearer user-token"))}
+			},
+			want: "not supported by this runner",
+		},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			store := encryptioncontext.NewStore()
+			resolverStore := store
+			if test.noStore {
+				resolverStore = nil
+			}
+			resolver, err := NewPrivateCredentialResolver(nil, resolverStore)
+			require.NoError(t, err)
+			conn := &privateactionspb.ConnectionInfo{CredentialsType: privateactionspb.CredentialsType_OAUTH2_USER_TOKEN, Tokens: test.tokens}
+			if test.tokensV2 != nil {
+				conn.TokensV2 = test.tokensV2(store)
+			}
+
+			credentials, err := resolver.ResolveCredentials(context.Background(), credentialTask(conn, types.Attributes{}))
+			if test.want != "" {
+				require.ErrorContains(t, err, test.want)
+				assert.Nil(t, credentials)
+				return
+			}
+			require.NoError(t, err)
+			assert.Equal(t, privateconnection.UserOAuth2TokenAuthType, credentials.Type)
+			assert.Equal(t, "Bearer user-token", credentials.Authorization)
+			assert.Empty(t, credentials.Tokens, "the token must not be readable by templates")
+			assert.Equal(t, "https://mcp.internal", credentials.HttpDetails.BaseURL)
+
+			// The key is single use: the same task can't be resolved twice.
+			_, err = resolver.ResolveCredentials(context.Background(), credentialTask(conn, types.Attributes{}))
+			require.ErrorContains(t, err, "failed to open the sealed Authorization header")
+		})
+	}
+}
+
+func TestResolveSealedTokenOnlyForUserOAuth2(t *testing.T) {
+	store := encryptioncontext.NewStore()
+	resolver, err := NewPrivateCredentialResolver(nil, store)
+	require.NoError(t, err)
+	for _, credentialsType := range []privateactionspb.CredentialsType{privateactionspb.CredentialsType_CONNECTION_TOKENS_V2, privateactionspb.CredentialsType_BASIC_AUTH} {
+		conn := &privateactionspb.ConnectionInfo{
+			CredentialsType: credentialsType,
+			TokensV2:        []*privateactionspb.ConnectionTokenV2{sealedToken([]string{"headers", "Authorization"}, sealAuthorization(t, store, "ctx-"+credentialsType.String(), "Bearer user-token"))},
+		}
+		_, err := resolver.ResolveCredentials(context.Background(), credentialTask(conn, types.Attributes{}))
+		require.ErrorContains(t, err, "unsupported source", credentialsType.String())
+	}
 }
 
 func credentialTask(conn *privateactionspb.ConnectionInfo, attributes types.Attributes) *types.Task {
