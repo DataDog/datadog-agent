@@ -1,0 +1,22 @@
+# Each section from every release note are combined when the
+# CHANGELOG-DCA.rst is rendered. So the text needs to be worded so that
+# it does not depend on any information only available in another
+# section. This may mean repeating some details, but each section
+# must be readable independently of the other.
+#
+# Each section note must be formatted as reStructuredText.
+---
+fixes:
+  - |
+    The Cluster Agent no longer keeps running without an admission controller
+    when the admission controller fails to start. It now retries the API server
+    discovery it needs at startup. If the admission controller still can't
+    start, the Cluster Agent reports itself as not live so that Kubernetes
+    restarts it. Before, such a replica could become leader with no controller
+    to renew the webhook certificate, so the certificate expired.
+  - |
+    The ``admission_webhooks.certificate_expiry`` metric is now refreshed every
+    minute on every Cluster Agent replica, from the certificate that replica
+    serves. Before, it was only updated when the leader reconciled the secret,
+    so followers reported a stale value indefinitely. The metric is no longer
+    reported while the certificate secret is missing or can't be parsed.
