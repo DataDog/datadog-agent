@@ -47,11 +47,11 @@ func (c *SystemProbeCache) SetStatsForTest(stats *model.GPUStats) {
 }
 
 // SetCountersForTest replaces the cached PRM counters. Intended for testing only.
-func (c *PRMCache) SetCountersForTest(deviceUUID string, port int, counters map[string]uint64) {
+func (c *PRMCache) SetCountersForTest(deviceUUID string, port, group int, counters map[string]uint64) {
 	if c.responses == nil {
-		c.responses = map[prmCacheKey]prmCacheEntry{}
+		c.responses = map[model.PRMRequest]prmCacheEntry{}
 	}
-	c.responses[prmCacheKey{deviceUUID: deviceUUID, port: port}] = prmCacheEntry{counters: counters}
+	c.responses[model.PRMRequest{DeviceUUID: deviceUUID, Port: port, Group: group}] = prmCacheEntry{counters: counters}
 }
 
 // WithDeviceEventsSetWaitTimeoutForTest temporarily overrides the event wait

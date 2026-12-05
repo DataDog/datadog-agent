@@ -11,6 +11,7 @@ import (
 	"bytes"
 	"encoding/binary"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -19,6 +20,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/DataDog/datadog-agent/pkg/collector/corechecks/gpu/model"
+	"github.com/DataDog/datadog-agent/pkg/gpu/safenvml"
 )
 
 const testGPUUUID = "GPU-00000000-1234-1234-1234-123456789012"
@@ -80,6 +82,65 @@ func TestPRMMetricsEndpoint(t *testing.T) {
 		require.Empty(t, response[1].Counters)
 	})
 
+	t.Run("typed counters", func(t *testing.T) {
+		handler, uuid := setupHandler(nvml.DEVICE_ARCH_BLACKWELL, func(device *testDevice) {
+			device.readCounters = func(ids []nvml.PRMCounterId, port int) ([]nvml.PRMCounter_v1, error) {
+				require.ElementsMatch(t, []nvml.PRMCounterId{
+					nvml.PRM_COUNTER_ID_PPCNT_RECOVERY_CTRS_TIME_SINCE_LAST_RECOVERY,
+					nvml.PRM_COUNTER_ID_PPCNT_RECOVERY_CTRS_TIME_BETWEEN_LAST_TWO_RECOVERIES,
+				}, ids)
+				out := make([]nvml.PRMCounter_v1, len(ids))
+				for i, id := range ids {
+					out[i].CounterId = uint32(id)
+					out[i].InData.LocalPort = uint32(port)
+					out[i].CounterValue = makeULLValue(uint64(port*1000) + uint64(id))
+				}
+				return out, nil
+			}
+		})
+
+		response := performRequest(t, handler, []model.PRMRequest{
+			{DeviceUUID: uuid, Port: 3, Group: PPCNTGroupRecovery},
+		})
+
+		require.Len(t, response, 1)
+		require.Empty(t, response[0].Error)
+		require.Equal(t, map[string]uint64{
+			"nvlink.recovery.time_since_last":       3102,
+			"nvlink.recovery.time_between_last_two": 3103,
+		}, response[0].Counters)
+	})
+
+	for _, ret := range []nvml.Return{nvml.ERROR_NOT_SUPPORTED, nvml.ERROR_FUNCTION_NOT_FOUND, nvml.ERROR_NO_PERMISSION, nvml.ERROR_UNKNOWN} {
+		t.Run(fmt.Sprintf("typed counters call returns %d", ret), func(t *testing.T) {
+			handler, uuid := setupHandler(nvml.DEVICE_ARCH_BLACKWELL, func(device *testDevice) {
+				device.readCounters = func([]nvml.PRMCounterId, int) ([]nvml.PRMCounter_v1, error) {
+					return nil, safenvml.NewNvmlAPIErrorOrNil("ReadPRMCounters_v1", ret)
+				}
+			})
+			response := performRequest(t, handler, []model.PRMRequest{
+				{DeviceUUID: uuid, Port: 1, Group: PPCNTGroupRecovery},
+			})
+
+			require.Len(t, response, 1)
+			if ret == nvml.ERROR_UNKNOWN {
+				require.NotEmpty(t, response[0].Error)
+			} else {
+				require.Empty(t, response[0].Error)
+			}
+			require.Empty(t, response[0].Counters)
+		})
+	}
+
+	t.Run("typed counters pre blackwell", func(t *testing.T) {
+		handler, uuid := setupHandler(nvml.DEVICE_ARCH_HOPPER, nil)
+		response := performRequest(t, handler, []model.PRMRequest{
+			{DeviceUUID: uuid, Port: 1, Group: PPCNTGroupRecovery},
+		})
+		require.Len(t, response, 1)
+		require.Contains(t, response[0].Error, "unsupported architecture")
+	})
+
 	t.Run("empty request list", func(t *testing.T) {
 		handler, _ := setupHandler(nvml.DEVICE_ARCH_BLACKWELL, nil)
 		response := performRequest(t, handler, []model.PRMRequest{})
@@ -134,4 +195,10 @@ func setupHandler(arch nvml.DeviceArchitecture, customize func(device *testDevic
 		}
 		return device, nil
 	}), testGPUUUID
+}
+
+func makeULLValue(v uint64) nvml.PRMCounterValue_v1 {
+	out := nvml.PRMCounterValue_v1{Status: uint32(nvml.SUCCESS), OutputType: uint32(nvml.VALUE_TYPE_UNSIGNED_LONG_LONG)}
+	binary.NativeEndian.PutUint64(out.OutputValue[:], v)
+	return out
 }
