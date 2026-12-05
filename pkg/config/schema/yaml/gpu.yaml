@@ -209,10 +209,11 @@ properties:
               all workloads exit, and keeps the neuron kernel module in use (unload or upgrade
               it with the Agent stopped); a device is closed after 5 minutes without processes.
               To find the processes using the devices, the Agent lists the open files of all
-              processes at each run: it needs root or CAP_SYS_PTRACE on hosts (the Agent package
-              runs as dd-agent: grant the capability, for example with systemd
-              AmbientCapabilities), and the host PID namespace, the Neuron device nodes and
-              CAP_SYS_PTRACE in containers.
+              processes at each run: on hosts, it needs root, or both CAP_SYS_PTRACE and
+              CAP_DAC_READ_SEARCH (the Agent package runs as dd-agent: grant them, for example
+              with systemd AmbientCapabilities); in containers, it needs the host PID
+              namespace, the Neuron device nodes and CAP_SYS_PTRACE (root in a container
+              already has CAP_DAC_OVERRIDE by default).
   disabled_collectors:
     node_type: setting
     type: array

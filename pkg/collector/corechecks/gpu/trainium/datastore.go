@@ -214,9 +214,9 @@ func (r *processReader) devicePIDs() map[int][]procID {
 		if err != nil {
 			if errors.Is(err, os.ErrPermission) && !r.warnedFds {
 				r.warnedFds = true
-				log.Warnf("Cannot list the open files of other processes (%s): per-process metrics of Neuron devices need the Agent to run as root or with CAP_SYS_PTRACE, and with the host PID namespace in a container", err)
+				log.Warnf("Cannot list the open files of other processes (%s): per-process metrics of Neuron devices need the Agent to run as root or with CAP_SYS_PTRACE and CAP_DAC_READ_SEARCH, and with the host PID namespace in a container", err)
 			}
-			continue // exited, or not readable without CAP_SYS_PTRACE
+			continue // exited, or not readable without CAP_SYS_PTRACE and CAP_DAC_READ_SEARCH
 		}
 		seen := map[int]bool{}
 		for _, fd := range fds {
