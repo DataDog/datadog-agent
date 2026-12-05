@@ -13,21 +13,6 @@ register_toolchains(
     "@rules_foreign_cc//toolchains:preinstalled_pkgconfig_toolchain",
 )
 
-# PCRE2 has native bazel support.
-# They expose a :pcre2 label for the main library
-http_archive(
-    name = "pcre2",
-    files = {
-        # We still need to vendor the build file as long as we need .pc files
-        "BUILD.bazel": "//deps:pcre2.BUILD.bazel",
-    },
-    sha256 = "53c156e1ba416a20da8e65395daa132da0d80e76910424caca3fcdae7831d384",
-    strip_prefix = "pcre2-10.49",
-    urls = [
-        "https://github.com/PCRE2Project/pcre2/releases/download/pcre2-10.49/pcre2-10.49.tar.bz2",
-    ],
-)
-
 http_archive(
     name = "util-linux",
     build_file = "//deps:util-linux.BUILD.bazel",
@@ -62,16 +47,6 @@ http_archive(
 )
 
 http_archive(
-    name = "libselinux",
-    build_file = "//deps:libselinux.BUILD.bazel",
-    sha256 = "73d419c6e20e874adaa4019372cbd097eecf4d276e13f27ec5e67d35c0bd203c",
-    strip_prefix = "libselinux-3.11",
-    urls = [
-        "https://github.com/SELinuxProject/selinux/releases/download/3.11/libselinux-3.11.tar.gz",
-    ],
-)
-
-http_archive(
     name = "nghttp2",
     files = {
         "BUILD.bazel": "//deps:nghttp2/nghttp2.BUILD.bazel",
@@ -81,28 +56,6 @@ http_archive(
     strip_prefix = "nghttp2-1.70.0",
     urls = [
         "https://github.com/nghttp2/nghttp2/releases/download/v1.70.0/nghttp2-1.70.0.tar.gz",
-    ],
-)
-
-http_archive(
-    name = "popt",
-    build_file = "//deps:popt.BUILD.bazel",
-    sha256 = "c25a4838fc8e4c1c8aacb8bd620edb3084a3d63bf8987fdad3ca2758c63240f9",
-    strip_prefix = "popt-1.19",
-    # ftp.osuosl.org chains to emSign Root CA - G1, which Bazel's JDK does not trust.
-    # Fedora's lookaside serves this exact tarball (sha256 above) on a DigiCert chain.
-    urls = [
-        "https://src.fedoraproject.org/repo/pkgs/rpms/popt/popt-1.19.tar.gz/sha512/5d1b6a15337e4cd5991817c1957f97fc4ed98659870017c08f26f754e34add31d639d55ee77ca31f29bb631c0b53368c1893bd96cf76422d257f7997a11f6466/popt-1.19.tar.gz",
-    ],
-)
-
-http_archive(
-    name = "zstd",
-    build_file = "//deps:zstd.BUILD.bazel",
-    sha256 = "eb33e51f49a15e023950cd7825ca74a4a2b43db8354825ac24fc1b7ee09e6fa3",
-    strip_prefix = "zstd-1.5.7",
-    urls = [
-        "https://github.com/facebook/zstd/releases/download/v1.5.7/zstd-1.5.7.tar.gz",
     ],
 )
 
@@ -117,16 +70,6 @@ http_archive(
     strip_prefix = "libxslt-1.1.45",
     urls = [
         "https://download.gnome.org/sources/libxslt/1.1/libxslt-1.1.45.tar.xz",
-    ],
-)
-
-http_archive(
-    name = "libpgpr",
-    build_file = "//deps:libpgpr.BUILD.bazel",
-    sha256 = "b894a18f7f7b607d4ceb1e2e09b8eb15e06fc4ab4d9087ef85249e8218392055",
-    strip_prefix = "libpgpr-1.3",
-    urls = [
-        "https://github.com/rpm-software-management/libpgpr/archive/refs/tags/1.3.tar.gz",
     ],
 )
 

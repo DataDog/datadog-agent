@@ -652,6 +652,9 @@ include("//deps/libffi:libffi.MODULE.bazel")
 include("//deps/libseccomp:libseccomp.MODULE.bazel")
 
 # buildifier: leave-alone
+include("//deps/libselinux:libselinux.MODULE.bazel")
+
+# buildifier: leave-alone
 include("//deps/libsepol:libsepol.MODULE.bazel")
 
 # buildifier: leave-alone
@@ -667,13 +670,22 @@ include("//deps/nfsiostat:nfsiostat.MODULE.bazel")
 include("//deps/openscap:openscap.MODULE.bazel")
 
 # buildifier: leave-alone
+include("//deps/popt:popt.MODULE.bazel")
+
+# buildifier: leave-alone
 include("//deps/patchelf:patchelf.MODULE.bazel")
+
+# buildifier: leave-alone
+include("//deps/pcre2:pcre2.MODULE.bazel")
 
 # buildifier: leave-alone
 include("//deps/pulumi:pulumi.MODULE.bazel")
 
 # buildifier: leave-alone
 include("//deps/libpcap:libpcap.MODULE.bazel")
+
+# buildifier: leave-alone
+include("//deps/libpgpr:libpgpr.MODULE.bazel")
 
 # buildifier: leave-alone
 include("//deps/libxml2:libxml2.MODULE.bazel")
@@ -707,6 +719,9 @@ include("//deps/systemd:systemd.MODULE.bazel")
 
 # buildifier: leave-alone
 include("//deps/windows:drivers.MODULE.bazel")
+
+# buildifier: leave-alone
+include("//deps/zstd:zstd.MODULE.bazel")
 
 # buildifier: leave-alone
 include("//deps/zlib:zlib.MODULE.bazel")

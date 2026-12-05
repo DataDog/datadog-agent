@@ -17,9 +17,9 @@ import (
 	"github.com/NVIDIA/go-nvml/pkg/nvml"
 )
 
-// Snapshot builds resource fields from cached physical device attributes and the latest
-// PeeringScanner result, keyed by lowercase UUID.
-func Snapshot(devices []safenvml.Device, peering map[string]Peering) []Device {
+// snapshot builds resource fields from cached physical device attributes and the latest
+// PeeringScanner result, keyed by lowercase UUID and scoped to hostname.
+func snapshot(hostname string, devices []safenvml.Device, peering map[string]Peering) []Device {
 	result := make([]Device, 0, len(devices))
 	for _, device := range devices {
 		if _, physical := device.(*safenvml.PhysicalDevice); !physical {
@@ -30,6 +30,7 @@ func Snapshot(devices []safenvml.Device, peering map[string]Peering) []Device {
 			continue
 		}
 		d := Device{
+			Hostname:           hostname,
 			UUID:               strings.ToLower(info.UUID),
 			Vendor:             "nvidia",
 			Model:              gpuutil.NormalizeGPUDeviceName(info.Name),
