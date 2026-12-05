@@ -512,7 +512,6 @@ CLOSURE_TAGS = {
     "github.com/DataDog/datadog-agent/comp/dogstatsd/config": ["clusterchecks", "functionaltests", "goexperiment.systemcrypto", "requirefips", "serverless", "test"],
     "github.com/DataDog/datadog-agent/comp/dogstatsd/http/fx": ["cel", "clusterchecks", "docker", "ec2", "fargateprocess", "functionaltests", "goexperiment.systemcrypto", "grpcnotrace", "kubeapiserver", "kubelet", "requirefips", "serverless", "test", "zlib"],
     "github.com/DataDog/datadog-agent/comp/dogstatsd/http/impl": ["cel", "clusterchecks", "docker", "ec2", "fargateprocess", "functionaltests", "goexperiment.systemcrypto", "grpcnotrace", "kubeapiserver", "kubelet", "requirefips", "serverless", "test", "zlib"],
-    "github.com/DataDog/datadog-agent/comp/dogstatsd/http/impl/internal/reader": ["clusterchecks", "functionaltests", "goexperiment.systemcrypto", "requirefips", "serverless", "test"],
     "github.com/DataDog/datadog-agent/comp/dogstatsd/listeners": ["clusterchecks", "functionaltests", "goexperiment.systemcrypto", "grpcnotrace", "kubeapiserver", "kubelet", "requirefips", "serverless", "test"],
     "github.com/DataDog/datadog-agent/comp/dogstatsd/listeners/ratelimit": ["clusterchecks", "functionaltests", "serverless", "test"],
     "github.com/DataDog/datadog-agent/comp/dogstatsd/packets": ["clusterchecks", "functionaltests", "goexperiment.systemcrypto", "requirefips", "serverless", "test"],
