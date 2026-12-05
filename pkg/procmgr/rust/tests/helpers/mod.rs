@@ -732,6 +732,10 @@ impl DaemonHandle {
         for name in dd_procmgrd::config_gate::gate_env_var_names() {
             cmd.env_remove(name);
         }
+        // The cleanup variables are per-test opt-ins. Drop any inherited from the runner's shell,
+        // so a developer environment cannot make a test daemon remove a real directory.
+        cmd.env_remove("DD_PM_CLEANUP_DIR")
+            .env_remove("DD_PM_CLEANUP_TOKEN");
         for (k, v) in extra_env {
             cmd.env(k, v);
         }
