@@ -374,13 +374,11 @@ func (d *directSender) collect() {
 		defer dsc.cleanupProcesses()
 	}
 
-	d.npCollector.ScheduleNetworkPathTests(d.networkPathConnections(conns))
-
 	groupID := d.groupID.Add(1)
 
 	allBatches := result{payloads: make([]payload, 0, d.batchCount(conns))}
 	messageIndex := 0
-	for body := range d.batches(conns, groupID) {
+	for body := range d.encode(conns, groupID) {
 		extraHeaders := d.staticHeaders.Clone()
 		extraHeaders.Set(headers.TimestampHeader, strconv.Itoa(int(start.Unix())))
 		requestID := d.getRequestID(start, messageIndex)
@@ -403,7 +401,17 @@ func (d *directSender) collect() {
 	senderTelemetry.queueBytes.Set(float64(d.resultsQueue.Weight()))
 }
 
-func (d *directSender) batches(conns *network.Connections, groupID int32) iter.Seq[[]byte] {
+// encode sorts conns, schedules their Network Path tests and returns the payloads.
+// networkPaths pairs with conns.Conns by index, so nothing may reorder conns in between.
+func (d *directSender) encode(conns *network.Connections, groupID int32) iter.Seq[[]byte] {
+	sortConnections(conns.Conns)
+	networkPaths := d.npCollector.ScheduleNetworkPathTests(d.hostname, len(conns.Conns), d.networkPathConnections(conns))
+	return d.batches(conns, groupID, networkPaths)
+}
+
+// batches encodes conns, already sorted by the caller, into payloads. networkPaths, when non-nil,
+// pairs with conns.Conns by index, so conns must not be reordered after it was computed.
+func (d *directSender) batches(conns *network.Connections, groupID int32, networkPaths []model.NetworkPath) iter.Seq[[]byte] {
 	messageIndex := 0
 	numBatches := d.batchCount(conns)
 	dnsEncoder := model.NewV2DNSEncoder()
@@ -449,9 +457,6 @@ func (d *directSender) batches(conns *network.Connections, groupID int32) iter.S
 		Listeners:  listeners,
 	}
 
-	// Sort connections by remote IP/PID for more efficient resolution
-	sortConnections(conns.Conns)
-
 	builder := model.NewCollectorConnectionsBuilder(io.Discard)
 	// the same for every chunk of the group
 	hostTags := d.hostTags()
@@ -466,6 +471,7 @@ func (d *directSender) batches(conns *network.Connections, groupID int32) iter.S
 		defer d.resolver.removeDeadTagContainers()
 		defer d.trimCompressScratch()
 
+		connIndex := 0
 		for connsChunk := range slices.Chunk(conns.Conns, d.maxConnsPerMessage) {
 			d.rawBuf.Reset()
 			builder.Reset(&d.rawBuf)
@@ -489,8 +495,13 @@ func (d *directSender) batches(conns *network.Connections, groupID int32) iter.S
 
 			for i := range connsChunk {
 				nc := &connsChunk[i]
+				var networkPath *model.NetworkPath
+				if connIndex < len(networkPaths) {
+					networkPath = &networkPaths[connIndex]
+				}
+				connIndex++
 				builder.AddConnections(func(builder *model.ConnectionBuilder) {
-					d.encodeConnection(builder, nc, conns, routeSet, resolvConfSet)
+					d.encodeConnection(builder, nc, conns, routeSet, resolvConfSet, networkPath)
 					d.addContainerTags(builder, nc.ContainerID.Source, tagsEncoder, tagCache)
 					d.addRemoteServiceTags(builder, nc, remoteServiceResolver, tagsEncoder)
 					d.addTags(builder, nc, tagsSet, usmEncoders, connectionsTagsEncoder, tagCache)
