@@ -455,10 +455,6 @@ func TestNewBuiltinCRDConfigs(t *testing.T) {
 		"inference.networking.k8s.io/v1/inferencepools",
 
 		// Gateway API
-		"gateway.networking.k8s.io/v1/gateways",
-		"gateway.networking.k8s.io/v1/httproutes",
-		"gateway.networking.k8s.io/v1/grpcroutes",
-		"gateway.networking.k8s.io/v1alpha2/tlsroutes",
 		"gateway.networking.k8s.io/v1alpha1/listenersets",
 
 		// Service mesh — Istio
@@ -595,14 +591,14 @@ func TestNewBuiltinCRDConfigsPerFamilyFlags(t *testing.T) {
 		gatewayAPI          bool
 		serviceMesh         bool
 		ingressControllers  bool
-		expectedGatewayAPI  int // 5 entries
+		expectedGatewayAPI  int // 1 entry (ListenerSet)
 		expectedServiceMesh int // 11 entries (5 Istio + 6 group-level)
 		expectedIngress     int // 6 entries (2 NGINX + 1 Traefik + 3 group-level)
 	}{
 		{
 			name:                "all families enabled by default",
 			useDefaults:         true,
-			expectedGatewayAPI:  5,
+			expectedGatewayAPI:  1,
 			expectedServiceMesh: 11,
 			expectedIngress:     6,
 		},
@@ -612,7 +608,7 @@ func TestNewBuiltinCRDConfigsPerFamilyFlags(t *testing.T) {
 			gatewayAPI:          true,
 			serviceMesh:         true,
 			ingressControllers:  true,
-			expectedGatewayAPI:  5,
+			expectedGatewayAPI:  1,
 			expectedServiceMesh: 11,
 			expectedIngress:     6,
 		},
@@ -632,7 +628,7 @@ func TestNewBuiltinCRDConfigsPerFamilyFlags(t *testing.T) {
 			gatewayAPI:          true,
 			serviceMesh:         false,
 			ingressControllers:  true,
-			expectedGatewayAPI:  5,
+			expectedGatewayAPI:  1,
 			expectedServiceMesh: 0,
 			expectedIngress:     6,
 		},
@@ -642,7 +638,7 @@ func TestNewBuiltinCRDConfigsPerFamilyFlags(t *testing.T) {
 			gatewayAPI:          true,
 			serviceMesh:         true,
 			ingressControllers:  false,
-			expectedGatewayAPI:  5,
+			expectedGatewayAPI:  1,
 			expectedServiceMesh: 11,
 			expectedIngress:     0,
 		},
@@ -1630,6 +1626,40 @@ func TestImportBuiltinHelmReleaseConfigMapCollector(t *testing.T) {
 			} else {
 				assert.NotContains(t, collectorNames(cb), "v1/helm-releases-configmaps")
 			}
+		})
+	}
+}
+
+func TestGatewayAPIManifestCollectors(t *testing.T) {
+	gatewayAPICollectors := []string{
+		"gateway.networking.k8s.io/v1/gatewayclasses",
+		"gateway.networking.k8s.io/v1/gateways",
+		"gateway.networking.k8s.io/v1/grpcroutes",
+		"gateway.networking.k8s.io/v1/httproutes",
+		"gateway.networking.k8s.io/v1alpha2/tcproutes",
+		"gateway.networking.k8s.io/v1alpha2/tlsroutes",
+		"gateway.networking.k8s.io/v1alpha2/udproutes",
+		"gateway.networking.k8s.io/v1beta1/referencegrants",
+	}
+
+	for _, enabled := range []bool{true, false} {
+		t.Run(fmt.Sprintf("enabled=%t", enabled), func(t *testing.T) {
+			cfg := mockconfig.New(t)
+			cfg.SetInTest("orchestrator_explorer.gateway_api.enabled", enabled)
+
+			var stable []string
+			for _, collector := range inventory.NewCollectorInventory(cfg, nil, nil).StableCollectors() {
+				if collector.Metadata().Group == GatewayAPIGroup {
+					stable = append(stable, collector.Metadata().FullName())
+				}
+			}
+			slices.Sort(stable)
+
+			var expected []string
+			if enabled {
+				expected = gatewayAPICollectors
+			}
+			assert.Equal(t, expected, stable)
 		})
 	}
 }

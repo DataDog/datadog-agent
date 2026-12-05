@@ -94,6 +94,22 @@ const (
 	// K8sSecret represents a Kubernetes Secret. It matches the backend's
 	// K8S_SECRET resource type; 31 and 32 are backend-only resource types.
 	K8sSecret = 33
+	// K8sGatewayClass represents a Kubernetes Gateway API GatewayClass
+	K8sGatewayClass = 34
+	// K8sGateway represents a Kubernetes Gateway API Gateway
+	K8sGateway = 35
+	// K8sHTTPRoute represents a Kubernetes Gateway API HTTPRoute
+	K8sHTTPRoute = 36
+	// K8sGRPCRoute represents a Kubernetes Gateway API GRPCRoute
+	K8sGRPCRoute = 37
+	// K8sTCPRoute represents a Kubernetes Gateway API TCPRoute
+	K8sTCPRoute = 38
+	// K8sTLSRoute represents a Kubernetes Gateway API TLSRoute
+	K8sTLSRoute = 39
+	// K8sUDPRoute represents a Kubernetes Gateway API UDPRoute
+	K8sUDPRoute = 40
+	// K8sReferenceGrant represents a Kubernetes Gateway API ReferenceGrant
+	K8sReferenceGrant = 41
 	// ECSTask represents an ECS Task
 	ECSTask = 150
 )
@@ -112,6 +128,14 @@ func NodeTypes() []NodeType {
 		K8sDaemonSet,
 		K8sDeployment,
 		K8sEndpointSlice,
+		K8sGRPCRoute,
+		K8sGateway,
+		K8sGatewayClass,
+		K8sHTTPRoute,
+		K8sReferenceGrant,
+		K8sTCPRoute,
+		K8sTLSRoute,
+		K8sUDPRoute,
 		K8sKubeletConfig,
 		K8sHorizontalPodAutoscaler,
 		K8sIngress,
@@ -204,6 +228,22 @@ func (n NodeType) String() string {
 		return "EndpointSlice"
 	case K8sKubeletConfig:
 		return "KubeletConfiguration"
+	case K8sGatewayClass:
+		return "GatewayClass"
+	case K8sGateway:
+		return "Gateway"
+	case K8sHTTPRoute:
+		return "HTTPRoute"
+	case K8sGRPCRoute:
+		return "GRPCRoute"
+	case K8sTCPRoute:
+		return "TCPRoute"
+	case K8sTLSRoute:
+		return "TLSRoute"
+	case K8sUDPRoute:
+		return "UDPRoute"
+	case K8sReferenceGrant:
+		return "ReferenceGrant"
 	default:
 		_ = log.Errorf("Trying to convert unknown NodeType iota: %d", n)
 		return "Unknown"
@@ -223,6 +263,14 @@ func (n NodeType) Orchestrator() string {
 		K8sDaemonSet,
 		K8sDeployment,
 		K8sEndpointSlice,
+		K8sGRPCRoute,
+		K8sGateway,
+		K8sGatewayClass,
+		K8sHTTPRoute,
+		K8sReferenceGrant,
+		K8sTCPRoute,
+		K8sTLSRoute,
+		K8sUDPRoute,
 		K8sKubeletConfig,
 		K8sHorizontalPodAutoscaler,
 		K8sIngress,
