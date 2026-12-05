@@ -24,7 +24,7 @@ import (
 // TRACER_HOLD_STOP exists. It writes TRACER_HOLD_READY once the tracer has started, so a driver
 // script can start its workload, and logs the poll timings at the end.
 //
-//   - TRACER_HOLD_ARM: kprobe, fentry (default) or fentry-sc (PARITY_SC_SENT / PARITY_SC_RECV apply)
+//   - TRACER_HOLD_ARM: kprobe, fentry (default), fentry-sc (PARITY_SC_SENT / PARITY_SC_RECV apply) or sk
 //   - TRACER_HOLD_POLL: poll interval (default 30s, system-probe's default check interval)
 func TestTracerHold(t *testing.T) {
 	hold, err := time.ParseDuration(os.Getenv("TRACER_HOLD"))
@@ -44,6 +44,8 @@ func TestTracerHold(t *testing.T) {
 		arm = fentryArm
 	case "fentry-sc":
 		arm = socketCountersArm()
+	case "sk":
+		arm = parityArm{label: "sk", sk: true}
 	default:
 		t.Fatalf("unknown TRACER_HOLD_ARM %q", os.Getenv("TRACER_HOLD_ARM"))
 	}
