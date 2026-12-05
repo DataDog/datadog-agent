@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/DataDog/datadog-agent/comp/anomalydetection/internal/servicefilter"
 	observerdef "github.com/DataDog/datadog-agent/comp/anomalydetection/observer/def"
 	telemetry "github.com/DataDog/datadog-agent/comp/core/telemetry/def"
 	telemetryimpl "github.com/DataDog/datadog-agent/comp/core/telemetry/impl"
@@ -1143,11 +1144,11 @@ func TestFilteredMetricTelemetryFlushDrainsIdleTail(t *testing.T) {
 
 	h, ok := obs.GetHandle("dogstatsd").(*handle)
 	require.True(t, ok)
-	h.recordFilteredMetric("dogstatsd")
+	h.recordFilteredMetric("dogstatsd", 0)
 	requireCounterMetricValueBySource(t, "dogstatsd", 1.0, telComp)
 
 	// A second rejection inside the interval stays pending until flush.
-	h.recordFilteredMetric("dogstatsd")
+	h.recordFilteredMetric("dogstatsd", 0)
 	requireCounterMetricValueBySource(t, "dogstatsd", 1.0, telComp)
 
 	obs.Flush()
@@ -1346,7 +1347,7 @@ func TestHandleFilteredMetricPublishesFirstRejectionImmediately(t *testing.T) {
 	telComp := telemetryimpl.NewMock(t)
 	h := newFilteredMetricHandle(t, "kubelet", telComp)
 
-	h.recordFilteredMetric("kubelet")
+	h.recordFilteredMetric("kubelet", 0)
 
 	requireCounterMetricValueBySource(t, "kubelet", 1.0, telComp)
 }
@@ -1355,14 +1356,14 @@ func TestHandleFilteredMetricPublicationAtIntervalBoundary(t *testing.T) {
 	telComp := telemetryimpl.NewMock(t)
 	h := newFilteredMetricHandle(t, "kubelet", telComp)
 
-	h.pendingFilteredSource.Store(1)
-	h.pendingFilteredAgent.Store(1)
+	h.pendingFilteredShards[0].source.Store(1)
+	h.pendingFilteredShards[0].agent.Store(1)
 	h.publishFilteredMetricsIfDue(1)
 	requireCounterMetricValueBySource(t, "kubelet", 1.0, telComp)
 	requireCounterMetricValueBySource(t, observerdef.AgentNamespace, 1.0, telComp)
 
 	// The interval is half-open: one second after the first claim is due.
-	h.pendingFilteredSource.Store(2)
+	h.pendingFilteredShards[0].source.Store(2)
 	h.publishFilteredMetricsIfDue(1 + int64(filteredMetricPublishInterval))
 	requireCounterMetricValueBySource(t, "kubelet", 3.0, telComp)
 	requireCounterMetricValueBySource(t, observerdef.AgentNamespace, 1.0, telComp)
@@ -1372,8 +1373,8 @@ func TestHandleFilteredMetricRepeatedPublicationDoesNotDoubleCount(t *testing.T)
 	telComp := telemetryimpl.NewMock(t)
 	h := newFilteredMetricHandle(t, "kubelet", telComp)
 
-	h.pendingFilteredSource.Store(1)
-	h.pendingFilteredAgent.Store(2)
+	h.pendingFilteredShards[0].source.Store(1)
+	h.pendingFilteredShards[0].agent.Store(2)
 	h.publishFilteredMetricsIfDue(1)
 	publishFilteredMetricsForTest(h)
 
@@ -1386,10 +1387,10 @@ func TestHandleFilteredMetricArbitrarySourceAndAgentSourceRemainSeparate(t *test
 	h := newFilteredMetricHandle(t, "kubelet", telComp)
 
 	for i := 0; i < 5; i++ {
-		h.recordFilteredMetric("kubelet")
+		h.recordFilteredMetric("kubelet", 0)
 	}
 	for i := 0; i < 3; i++ {
-		h.recordFilteredMetric(observerdef.AgentNamespace)
+		h.recordFilteredMetric(observerdef.AgentNamespace, 0)
 	}
 	publishFilteredMetricsForTest(h)
 
@@ -1401,11 +1402,11 @@ func TestHandleFilteredMetricIdleTailRemainsPending(t *testing.T) {
 	telComp := telemetryimpl.NewMock(t)
 	h := newFilteredMetricHandle(t, "check", telComp)
 
-	h.recordFilteredMetric("check")
+	h.recordFilteredMetric("check", 0)
 	requireCounterMetricValueBySource(t, "check", 1.0, telComp)
 
 	// Simulate an idle producer tail that remains pending until the next call.
-	h.pendingFilteredSource.Store(2)
+	h.pendingFilteredShards[0].source.Store(2)
 	requireCounterMetricValueBySource(t, "check", 1.0, telComp)
 	publishFilteredMetricsForTest(h)
 	requireCounterMetricValueBySource(t, "check", 3.0, telComp)
@@ -1414,7 +1415,7 @@ func TestHandleFilteredMetricIdleTailRemainsPending(t *testing.T) {
 func TestHandleFilteredMetricFirstAgentRejectionLeavesSourceAtZero(t *testing.T) {
 	telComp := telemetryimpl.NewMock(t)
 	h := newFilteredMetricHandle(t, "check", telComp)
-	h.recordFilteredMetric(observerdef.AgentNamespace)
+	h.recordFilteredMetric(observerdef.AgentNamespace, 0)
 
 	requireCounterMetricValueBySource(t, observerdef.AgentNamespace, 1.0, telComp)
 	requireCounterMetricValueBySource(t, "check", 0.0, telComp)
@@ -1432,8 +1433,8 @@ func TestHandleFilteredMetricAgentNamespaceHandleUsesOneSeries(t *testing.T) {
 	telComp := telemetryimpl.NewMock(t)
 	h := newFilteredMetricHandle(t, observerdef.AgentNamespace, telComp)
 
-	h.recordFilteredMetric(observerdef.AgentNamespace)
-	h.recordFilteredMetric(observerdef.AgentNamespace)
+	h.recordFilteredMetric(observerdef.AgentNamespace, 0)
+	h.recordFilteredMetric(observerdef.AgentNamespace, 0)
 	publishFilteredMetricsForTest(h)
 
 	metricFamilies, err := telComp.Gather(telemetry.NoFilter)
@@ -1470,8 +1471,8 @@ func TestHandleFilteredMetricConcurrentMixedSourcesLosesNoIncrements(t *testing.
 		go func() {
 			defer wg.Done()
 			for j := 0; j < perGoroutine; j++ {
-				h.recordFilteredMetric("check")
-				h.recordFilteredMetric(observerdef.AgentNamespace)
+				h.recordFilteredMetric("check", 0)
+				h.recordFilteredMetric(observerdef.AgentNamespace, 0)
 				// Concurrent publication may claim counts; forced publication retains the rest.
 				h.publishFilteredMetricsIfDue(
 					publishAt + int64(i)*int64(filteredMetricPublishInterval),
@@ -1485,4 +1486,118 @@ func TestHandleFilteredMetricConcurrentMixedSourcesLosesNoIncrements(t *testing.
 
 	requireCounterMetricValueBySource(t, "check", goroutines*perGoroutine, telComp)
 	requireCounterMetricValueBySource(t, observerdef.AgentNamespace, goroutines*perGoroutine, telComp)
+}
+
+func TestServiceAllowlistRunsBeforeRulesAndChannel(t *testing.T) {
+	filter, err := newMetricsFilterRules([]metricsProcessingRule{
+		{Type: includeAtMatch, Name: "include_cpu", NamePattern: "system.cpu.*", Tags: []string{"service:other"}},
+	})
+	require.NoError(t, err)
+	filter.setServiceAllowlist(servicefilter.NewAllowlist([]string{"api"}))
+
+	telComp := telemetryimpl.NewMock(t)
+	obsTel := newObserverTelemetry(telComp)
+	metricsCh := make(chan observation, 1)
+	h := &handle{
+		metricsCh: metricsCh,
+		source:    "dogstatsd",
+		telemetry: obsTel,
+		filter:    filter,
+	}
+
+	// Non-allowed service is rejected before rules, metricsCh, and filteredMetrics telemetry.
+	for idx := uint64(1); idx <= 10; idx++ {
+		dropped := h.ObserveMetricAndReportDrop(&metricObs{
+			name:       "system.cpu.user",
+			metricType: metrics.GaugeType,
+			tags:       tagset.CompositeTagsFromSlice([]string{"service:other"}),
+		}, idx)
+		assert.False(t, dropped)
+	}
+	assert.Empty(t, metricsCh)
+	h.forcePublishFilteredMetrics()
+	assert.Zero(t, h.dropCount.Load())
+	requireCounterMetricValueBySource(t, "dogstatsd", 10.0, telComp)
+
+	// Allowed service metric is admitted into metricsCh without backpressure drop.
+	dropped := h.ObserveMetricAndReportDrop(&metricObs{
+		name:       "system.cpu.user",
+		metricType: metrics.GaugeType,
+		tags:       tagset.CompositeTagsFromSlice([]string{"service:api"}),
+	}, 100)
+	assert.False(t, dropped)
+	assert.Len(t, metricsCh, 1)
+
+	// Allowed service is still subject to allowed_types filtering.
+	filter.typeFilter = metricTypeFilter(1 << uint(metrics.CountType+1))
+	h.ObserveMetric(&metricObs{
+		name:       "system.cpu.user",
+		metricType: metrics.GaugeType,
+		tags:       tagset.CompositeTagsFromSlice([]string{"service:api"}),
+	}, 101)
+	assert.Len(t, metricsCh, 1)
+}
+
+func TestServiceAllowlistBypassForLogMetricsAndSyncReplay(t *testing.T) {
+	filter, err := newDefaultMetricsFilterRules()
+	require.NoError(t, err)
+	filter.setServiceAllowlist(servicefilter.NewAllowlist([]string{"api"}))
+
+	// Log-derived virtual metrics bypass the service allowlist.
+	logMetric := &metricObs{
+		name: "log.pattern.count",
+		tags: tagset.CompositeTagsFromSlice([]string{"service:other"}),
+	}
+	decision := prepareMetricIngest(LogMetricsExtractorName, 55, logMetric, filter)
+	assert.NotNil(t, decision.metric)
+
+	// External metrics in synchronous replay respect the service allowlist.
+	rejected := prepareMetricIngest("check", 56, logMetric, filter)
+	assert.Nil(t, rejected.metric)
+	assert.Equal(t, "check", rejected.source)
+
+	allowedMetric := &metricObs{
+		name: "http.requests",
+		tags: tagset.CompositeTagsFromSlice([]string{"service:api"}),
+	}
+	accepted := prepareMetricIngest("check", 57, allowedMetric, filter)
+	assert.NotNil(t, accepted.metric)
+
+	// Live allowlist swap invalidates cached decisions.
+	filter.setServiceAllowlist(servicefilter.NewAllowlist([]string{"other"}))
+	assert.NotNil(t, prepareMetricIngest("check", 56, logMetric, filter).metric)
+	assert.Nil(t, prepareMetricIngest("check", 57, allowedMetric, filter).metric)
+}
+
+func TestObserverImplSetServiceAllowlist(t *testing.T) {
+	obs := &observerImpl{
+		metricFilter: &metricsFilterRules{},
+	}
+	obs.setServiceAllowlist(servicefilter.NewAllowlist([]string{"api"}))
+
+	assert.True(t, obs.metricFilter.isServiceAllowed("dogstatsd", &metricObs{tags: tagset.CompositeTagsFromSlice([]string{"service:api"})}, 1))
+	assert.False(t, obs.metricFilter.isServiceAllowed("dogstatsd", &metricObs{tags: tagset.CompositeTagsFromSlice([]string{"service:other"})}, 2))
+}
+
+func TestLoadMetricFilterAllowedServices(t *testing.T) {
+	cfg := configmock.NewFromYAML(t, `
+anomaly_detection:
+  allowed_services:
+    - api
+    - web
+`)
+	filter, err := loadMetricFilter(cfg)
+	require.NoError(t, err)
+
+	assert.True(t, filter.isServiceAllowed("dogstatsd", &metricObs{tags: tagset.CompositeTagsFromSlice([]string{"service:api"})}, 1))
+	assert.True(t, filter.isServiceAllowed("check", &metricObs{tags: tagset.CompositeTagsFromSlice([]string{"service:web"})}, 2))
+	assert.False(t, filter.isServiceAllowed("dogstatsd", &metricObs{tags: tagset.CompositeTagsFromSlice([]string{"service:other"})}, 3))
+	assert.True(t, filter.isServiceAllowed(LogMetricsExtractorName, &metricObs{tags: tagset.CompositeTagsFromSlice([]string{"service:other"})}, 4))
+
+	t.Setenv("DD_ANOMALY_DETECTION_ALLOWED_SERVICES", `["worker"]`)
+	envCfg := configmock.NewFromYAML(t, "")
+	envFilter, err := loadMetricFilter(envCfg)
+	require.NoError(t, err)
+	assert.True(t, envFilter.isServiceAllowed("dogstatsd", &metricObs{tags: tagset.CompositeTagsFromSlice([]string{"service:worker"})}, 1))
+	assert.False(t, envFilter.isServiceAllowed("dogstatsd", &metricObs{tags: tagset.CompositeTagsFromSlice([]string{"service:api"})}, 2))
 }
