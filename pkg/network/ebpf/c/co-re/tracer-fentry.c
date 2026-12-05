@@ -319,6 +319,16 @@ int BPF_PROG(tcp_done, struct sock *sk) {
     log_debug("fentry/tcp_done: netns: %u, sport: %u, dport: %u", t.netns, t.sport, t.dport);
     skp_conn_tuple_t skp_conn = {.sk = sk, .tup = t};
 
+    // The socket leaves its state for TCP_CLOSE here, so freeze the socket-counters sent bytes first,
+    // even for connections this handler doesn't flush (e.g. a close that completed its FIN exchange).
+    tcp_sk_counters_t *sto = sk_counters_lookup(sk);
+    if (sto) {
+        struct tcp_sock *tp = tcp_sk_btf(sk);
+        if (tp) {
+            sk_counters_freeze_sent(sk, tp, sto);
+        }
+    }
+
     // connection timeouts will have 0 pids as they are cleaned up by an idle process.
     // resets can also have kernel pids as they are triggered by receiving an RST packet from the peer
     // get the pid from tcp_ongoing_connect_pid instead, which tcp_connect (client side) or
@@ -334,8 +344,7 @@ int BPF_PROG(tcp_done, struct sock *sk) {
         return 0;
     }
 
-    // a socket-counters record has the same pid (both come from connect/accept) and its final counters
-    tcp_sk_counters_t *sto = sk_counters_lookup(sk);
+    // a socket-counters record has the same pid (both come from connect/accept)
     if (sto) {
         t = sto->tup;
     }
@@ -543,6 +552,15 @@ int BPF_PROG(tcp_connect, struct sock *sk) {
     return 0;
 }
 
+SEC("fexit/tcp_connect")
+int BPF_PROG(sk_counters_tcp_connect_exit, struct sock *sk, int ret) {
+    if (ret != 0) {
+        return 0;
+    }
+    sk_counters_track_connect(sk, bpf_get_current_pid_tgid());
+    return 0;
+}
+
 SEC("fentry/tcp_finish_connect")
 int BPF_PROG(tcp_finish_connect, struct sock *sk, struct sk_buff *skb, int rc) {
     conn_tuple_t t = {};
@@ -562,7 +580,8 @@ int BPF_PROG(tcp_finish_connect, struct sock *sk, struct sk_buff *skb, int rc) {
     struct tcp_sock *tp = tcp_sk_btf(sk);
     handle_tcp_stats_btf(&t, sk, tp, TCP_ESTABLISHED);
     handle_message(&t, 0, 0, CONN_DIRECTION_OUTGOING, 0, 0, PACKET_COUNT_NONE, sk);
-    if (sk_counters_enabled()) {
+    // normally already tracked from tcp_connect
+    if (sk_counters_enabled() && !bpf_sk_storage_get(&tcp_sk_counters, sk, 0, 0)) {
         sk_counters_track(sk, tp, &t, false);
     }
 

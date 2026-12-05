@@ -120,6 +120,8 @@ const (
 	SocketCountersSyncIter = "sk_counters_sync_iter"
 	// SocketCountersInitIter starts tracking pre-existing TCP connections; run once at startup
 	SocketCountersInitIter = "sk_counters_init_iter"
+	// socketCountersTCPConnectReturn starts tracking active opens once tcp_connect has queued the SYN
+	socketCountersTCPConnectReturn = "sk_counters_tcp_connect_exit"
 	// SocketCountersMap holds the per-socket tracking records of socket-counters mode
 	SocketCountersMap = "tcp_sk_counters"
 )
@@ -134,49 +136,50 @@ var netDevQueueTPBTFSupported = func() bool {
 }
 
 var programs = map[string]struct{}{
-	inetBind:                   {},
-	inet6Bind:                  {},
-	inet6BindRet:               {},
-	inetBindRet:                {},
-	inetCskAcceptReturn:        {},
-	inetCskAcceptReturnPre6100: {},
-	inetCskListenStop:          {},
-	tcpRecvMsgReturn:           {},
-	tcpClose:                   {},
-	tcpCloseReturn:             {},
-	tcpConnect:                 {},
-	tcpFinishConnect:           {},
-	tcpRetransmitRet:           {},
-	tcpEnterLoss:               {},
-	tcpEnterRecovery:           {},
-	tcpSendProbe0:              {},
-	tcpSendMsgReturn:           {},
-	tcpSendPageReturn:          {},
-	tcpDone:                    {},
-	tcpDisconnect:              {},
-	tcpReadSockReturn:          {},
-	udpDestroySock:             {},
-	udpRecvMsg:                 {},
-	udpRecvMsgPre5190:          {},
-	udpRecvMsgReturn:           {},
-	udpSendMsgReturn:           {},
-	udpSendPageReturn:          {},
-	udpSendSkb:                 {},
-	udpv6RecvMsg:               {},
-	udpv6RecvMsgPre5190:        {},
-	udpv6RecvMsgReturn:         {},
-	udpv6SendMsgReturn:         {},
-	udpv6SendSkb:               {},
-	udpv6DestroySock:           {},
-	skbFreeDatagramLocked:      {},
-	__skbFreeDatagramLocked:    {},
-	skbConsumeUDP:              {},
-	tcpRecvMsgPre5190Return:    {},
-	tcpRecvMsgNoAddrLenReturn:  {},
-	udpRecvMsgPre5190Return:    {},
-	udpv6RecvMsgPre5190Return:  {},
-	SocketCountersSyncIter:     {},
-	SocketCountersInitIter:     {},
+	inetBind:                       {},
+	inet6Bind:                      {},
+	inet6BindRet:                   {},
+	inetBindRet:                    {},
+	inetCskAcceptReturn:            {},
+	inetCskAcceptReturnPre6100:     {},
+	inetCskListenStop:              {},
+	tcpRecvMsgReturn:               {},
+	tcpClose:                       {},
+	tcpCloseReturn:                 {},
+	tcpConnect:                     {},
+	tcpFinishConnect:               {},
+	tcpRetransmitRet:               {},
+	tcpEnterLoss:                   {},
+	tcpEnterRecovery:               {},
+	tcpSendProbe0:                  {},
+	tcpSendMsgReturn:               {},
+	tcpSendPageReturn:              {},
+	tcpDone:                        {},
+	tcpDisconnect:                  {},
+	tcpReadSockReturn:              {},
+	udpDestroySock:                 {},
+	udpRecvMsg:                     {},
+	udpRecvMsgPre5190:              {},
+	udpRecvMsgReturn:               {},
+	udpSendMsgReturn:               {},
+	udpSendPageReturn:              {},
+	udpSendSkb:                     {},
+	udpv6RecvMsg:                   {},
+	udpv6RecvMsgPre5190:            {},
+	udpv6RecvMsgReturn:             {},
+	udpv6SendMsgReturn:             {},
+	udpv6SendSkb:                   {},
+	udpv6DestroySock:               {},
+	skbFreeDatagramLocked:          {},
+	__skbFreeDatagramLocked:        {},
+	skbConsumeUDP:                  {},
+	tcpRecvMsgPre5190Return:        {},
+	tcpRecvMsgNoAddrLenReturn:      {},
+	udpRecvMsgPre5190Return:        {},
+	udpv6RecvMsgPre5190Return:      {},
+	SocketCountersSyncIter:         {},
+	SocketCountersInitIter:         {},
+	socketCountersTCPConnectReturn: {},
 	// Protocol classification
 	protocolClassifierEntry:     {},
 	protocolClassifierTLSClient: {},
@@ -262,6 +265,7 @@ func enabledPrograms(c *config.Config, isClassificationSupported, natFromConntra
 		if socketCounters {
 			enableProgram(enabled, SocketCountersSyncIter)
 			enableProgram(enabled, SocketCountersInitIter)
+			enableProgram(enabled, socketCountersTCPConnectReturn)
 		} else {
 			enableProgram(enabled, tcpSendMsgReturn)
 			enableProgram(enabled, tcpRecvMsgProbe)
