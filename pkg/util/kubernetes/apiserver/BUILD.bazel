@@ -7,6 +7,7 @@ go_library(
         "apiserver.go",
         "apiserver_kubelet.go",
         "apiserver_nocompile.go",
+        "apiserver_testutil.go",
         "diagnosis.go",
         "endpoints.go",
         "endpointslices.go",
@@ -82,6 +83,7 @@ go_library(
 dd_agent_go_test(
     name = "apiserver_test",
     srcs = [
+        "apiserver_testutil_test.go",
         "endpoints_test.go",
         "endpointslices_test.go",
         "event_collector_test.go",
@@ -101,6 +103,7 @@ dd_agent_go_test(
     include_default = False,
     deps = [
         "//pkg/clusteragent/api/v1:api",
+        "//pkg/config/mock",
         "//pkg/config/model",
         "//pkg/config/setup",
         "//pkg/util/cache",
@@ -116,6 +119,7 @@ dd_agent_go_test(
         "@io_k8s_apimachinery//pkg/version",
         "@io_k8s_client_go//discovery/fake",
         "@io_k8s_client_go//kubernetes/fake",
+        "@io_k8s_client_go//rest",
         "@org_uber_go_atomic//:atomic",
     ],
 )
