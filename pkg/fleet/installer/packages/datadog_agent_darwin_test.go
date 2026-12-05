@@ -24,6 +24,8 @@ import (
 
 	"github.com/DataDog/datadog-agent/pkg/fleet/installer/packages/launchd"
 	"github.com/DataDog/datadog-agent/pkg/fleet/installer/repository"
+	"github.com/DataDog/datadog-agent/pkg/fleet/installer/units"
+	"github.com/DataDog/datadog-agent/pkg/fleet/installer/units/darwinunits"
 	"github.com/DataDog/datadog-agent/pkg/version"
 )
 
@@ -134,9 +136,25 @@ func stubJobDir(t *testing.T) string {
 	t.Helper()
 
 	dir := t.TempDir()
-	original := launchdJobDir
+	original, originalWrite, originalRemove := unitPath, writeUnit, removeUnit
 	launchdJobDir = dir
-	t.Cleanup(func() { launchdJobDir = original })
+	unitPath = func(u units.Unit, _ units.PackageType, exp bool) (string, error) {
+		return filepath.Join(dir, u.ServiceName(exp)+".plist"), nil
+	}
+	writeUnit = func(u units.Unit, pkg units.PackageType, exp bool) error {
+		content, err := u.Content(pkg, exp)
+		if err != nil {
+			return err
+		}
+		return os.WriteFile(filepath.Join(dir, u.ServiceName(exp)+".plist"), content, 0o644)
+	}
+	removeUnit = func(u units.Unit, _ units.PackageType, exp bool) error {
+		if err := os.Remove(filepath.Join(dir, u.ServiceName(exp)+".plist")); err != nil && !os.IsNotExist(err) {
+			return err
+		}
+		return nil
+	}
+	t.Cleanup(func() { unitPath, writeUnit, removeUnit = original, originalWrite, originalRemove })
 	return dir
 }
 
@@ -243,13 +261,24 @@ func TestLoadStableJobEnablesDisabledJobBeforeBootstrap(t *testing.T) {
 		return nil, nil
 	}
 
-	require.NoError(t, loadStableJob(context.Background(), client, "com.datadoghq.agent"))
+	require.NoError(t, loadStableJob(context.Background(), client, darwinunits.Launchd.Agent))
 	assert.True(t, loaded)
 }
 
+// launchdJobDir is the directory stubJobDir puts the job definitions in.
+var launchdJobDir string
+
+// The labels of the jobs the tests check launchctl calls for.
+var (
+	agentJob          = darwinunits.Launchd.Agent.ServiceName(false)
+	installerJob      = darwinunits.Launchd.Installer.ServiceName(false)
+	procmgrJob        = darwinunits.Launchd.Procmgr.ServiceName(false)
+	unitSupervisorJob = darwinunits.Launchd.Supervisor.ServiceName(false)
+)
+
 func testHookContext(t *testing.T) HookContext {
 	t.Helper()
-	return HookContext{Context: context.Background(), Package: agentPackage, PackageType: PackageTypeOCI}
+	return HookContext{Context: context.Background(), Package: agentPackage, PackageType: units.PackageTypeOCI}
 }
 
 // TestStableJobsAreTheAgentsOwn pins the job set the install loads: the Agent's own daemons, the
@@ -261,9 +290,9 @@ func TestStableJobsAreTheAgentsOwn(t *testing.T) {
 		"com.datadoghq.sysprobe",
 		"com.datadoghq.data-plane",
 		"com.datadoghq.installer",
-	}, agentLaunchdJobs.LaunchdJobsStable)
-	assert.Equal(t, "com.datadoghq.agent", agentLaunchdJobs.LaunchdMainJobStable)
-	assert.Contains(t, agentLaunchdJobs.LaunchdJobsStable, agentLaunchdJobs.LaunchdMainJobStable)
+	}, jobLabels(agentLaunchdJobs))
+	assert.Equal(t, "com.datadoghq.agent", agentJob)
+	assert.Contains(t, jobLabels(agentLaunchdJobs), agentJob)
 }
 
 func TestInstallStableJobsLoadsTheStableSet(t *testing.T) {
@@ -272,7 +301,7 @@ func TestInstallStableJobsLoadsTheStableSet(t *testing.T) {
 
 	require.NoError(t, installStableJobs(testHookContext(t)))
 
-	for _, label := range agentLaunchdJobs.LaunchdJobsStable {
+	for _, label := range jobLabels(agentLaunchdJobs) {
 		path := filepath.Join(dir, label+".plist")
 		content, err := os.ReadFile(path)
 		require.NoError(t, err, "job definition %s was not written", label)
@@ -287,7 +316,7 @@ func TestInstallStableJobsLoadsTheStableSet(t *testing.T) {
 			enabled = append(enabled, args[1])
 		}
 	}
-	for _, label := range agentLaunchdJobs.LaunchdJobsStable {
+	for _, label := range jobLabels(agentLaunchdJobs) {
 		assert.Contains(t, enabled, "system/"+label)
 		assert.Contains(t, *calls, []string{"bootstrap", "system", filepath.Join(dir, label+".plist")})
 	}
@@ -300,13 +329,13 @@ func TestInstallStableJobsLoadsTheStableSet(t *testing.T) {
 	// Only the stable set is touched.
 	entries, err := os.ReadDir(dir)
 	require.NoError(t, err)
-	assert.Len(t, entries, len(agentLaunchdJobs.LaunchdJobsStable))
+	assert.Len(t, entries, len(jobLabels(agentLaunchdJobs)))
 }
 
 func TestInstallStableJobsLoadsTheRestWhenOneFails(t *testing.T) {
 	calls := stubLaunchd(t)
 	stubJobDir(t)
-	failing := agentLaunchdJobs.LaunchdJobsStable[0]
+	failing := jobLabels(agentLaunchdJobs)[0]
 	stub := launchdClient
 	launchdClient = func() *launchd.Client {
 		client := stub()
@@ -325,7 +354,7 @@ func TestInstallStableJobsLoadsTheRestWhenOneFails(t *testing.T) {
 
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), failing)
-	for _, label := range agentLaunchdJobs.LaunchdJobsStable[1:] {
+	for _, label := range jobLabels(agentLaunchdJobs)[1:] {
 		assert.Contains(t, *calls, []string{"bootstrap", "system", filepath.Join(dir, label+".plist")}, "%s was not loaded", label)
 	}
 }
@@ -339,17 +368,17 @@ func TestPostInstallDMGLoadsTheStableSet(t *testing.T) {
 	stubInstallerState(t)
 	ctx := testHookContext(t)
 	ctx.Hook = "postInstall"
-	ctx.PackageType = PackageTypeDMG
+	ctx.PackageType = units.PackageTypeDMG
 
 	require.NoError(t, RunHook(ctx))
 
-	for _, label := range agentLaunchdJobs.LaunchdJobsStable {
+	for _, label := range jobLabels(agentLaunchdJobs) {
 		assert.FileExists(t, filepath.Join(dir, label+".plist"))
 	}
 }
 
 func TestPostInstallDatadogAgentRejectsOtherPackageTypes(t *testing.T) {
-	for _, packageType := range []PackageType{PackageTypeOCI, PackageTypeDEB, PackageTypeRPM, PackageTypeMSI} {
+	for _, packageType := range []units.PackageType{units.PackageTypeOCI, units.PackageTypeDEB, units.PackageTypeRPM, units.PackageTypeMSI} {
 		calls := stubLaunchd(t)
 		ctx := testHookContext(t)
 		ctx.PackageType = packageType
@@ -366,17 +395,17 @@ func TestPostInstallDMGIsIdempotent(t *testing.T) {
 	dir := stubJobDir(t)
 	stubInstallerState(t)
 	ctx := testHookContext(t)
-	ctx.PackageType = PackageTypeDMG
+	ctx.PackageType = units.PackageTypeDMG
 
 	require.NoError(t, postInstallDMG(ctx))
 	first := map[string][]byte{}
-	for _, label := range agentLaunchdJobs.LaunchdJobsStable {
+	for _, label := range jobLabels(agentLaunchdJobs) {
 		content, err := os.ReadFile(filepath.Join(dir, label+".plist"))
 		require.NoError(t, err)
 		first[label] = content
 	}
 	require.NoError(t, postInstallDMG(ctx))
-	for _, label := range agentLaunchdJobs.LaunchdJobsStable {
+	for _, label := range jobLabels(agentLaunchdJobs) {
 		content, err := os.ReadFile(filepath.Join(dir, label+".plist"))
 		require.NoError(t, err)
 		assert.Equal(t, first[label], content)
@@ -397,16 +426,16 @@ func TestDatadogAgentPackageHasPreRemove(t *testing.T) {
 func TestPreRemoveUnloadsTheStableSet(t *testing.T) {
 	calls := stubLaunchd(t)
 	dir := stubJobDir(t)
-	for _, label := range agentLaunchdJobs.LaunchdJobsStable {
+	for _, label := range jobLabels(agentLaunchdJobs) {
 		require.NoError(t, os.WriteFile(filepath.Join(dir, label+".plist"), []byte(label), 0o644))
 	}
 	// A configuration experiment's jobs, left by an experiment running when the install started.
-	for _, label := range configExperimentJobs {
+	for _, label := range jobLabels(configExperimentJobs) {
 		require.NoError(t, os.WriteFile(filepath.Join(dir, label+"-exp.plist"), []byte(label), 0o644))
 	}
 	ctx := testHookContext(t)
 	ctx.Hook = "preRemove"
-	ctx.PackageType = PackageTypeDMG
+	ctx.PackageType = units.PackageTypeDMG
 	ctx.Upgrade = true
 
 	require.NoError(t, RunHook(ctx))
@@ -420,10 +449,10 @@ func TestPreRemoveUnloadsTheStableSet(t *testing.T) {
 	// The unit supervisor goes first, so it does not read the experiment jobs going away as a
 	// failure; then the experiment set, so no -exp job outlives the configuration it reads.
 	expected := []string{"system/" + unitSupervisorJob}
-	for _, label := range slices.Backward(configExperimentJobs) {
+	for _, label := range slices.Backward(jobLabels(configExperimentJobs)) {
 		expected = append(expected, "system/"+label+"-exp")
 	}
-	for _, label := range slices.Backward(agentLaunchdJobs.LaunchdJobsStable) {
+	for _, label := range slices.Backward(jobLabels(agentLaunchdJobs)) {
 		expected = append(expected, "system/"+label)
 	}
 	assert.Equal(t, expected, bootedOut)
@@ -462,17 +491,17 @@ func stubFailingBootout(t *testing.T, label string) {
 func TestPreRemoveKeepsTheDefinitionWhenBootoutFails(t *testing.T) {
 	stubLaunchd(t)
 	dir := stubJobDir(t)
-	for _, label := range agentLaunchdJobs.LaunchdJobsStable {
+	for _, label := range jobLabels(agentLaunchdJobs) {
 		require.NoError(t, os.WriteFile(filepath.Join(dir, label+".plist"), []byte(label), 0o644))
 	}
-	failing := agentLaunchdJobs.LaunchdJobsStable[1]
+	failing := jobLabels(agentLaunchdJobs)[1]
 	stubFailingBootout(t, failing)
 	ctx := testHookContext(t)
 	ctx.Upgrade = true
 
 	require.NoError(t, preRemoveDatadogAgent(ctx))
 
-	for _, label := range agentLaunchdJobs.LaunchdJobsStable {
+	for _, label := range jobLabels(agentLaunchdJobs) {
 		path := filepath.Join(dir, label+".plist")
 		if label == failing {
 			assert.FileExists(t, path)
@@ -488,10 +517,10 @@ func TestPreRemoveKeepsTheDefinitionWhenBootoutFails(t *testing.T) {
 func TestPreRemoveReportsAFailedBootoutOnUninstall(t *testing.T) {
 	stubLaunchd(t)
 	dir := stubJobDir(t)
-	for _, label := range agentLaunchdJobs.LaunchdJobsStable {
+	for _, label := range jobLabels(agentLaunchdJobs) {
 		require.NoError(t, os.WriteFile(filepath.Join(dir, label+".plist"), []byte(label), 0o644))
 	}
-	failing := agentLaunchdJobs.LaunchdJobsStable[1]
+	failing := jobLabels(agentLaunchdJobs)[1]
 	stubFailingBootout(t, failing)
 	installRoot := filepath.Join(t.TempDir(), "datadog-agent")
 	require.NoError(t, os.MkdirAll(installRoot, 0o755))
@@ -521,7 +550,7 @@ func TestUninstallStopsAConfigExperimentFirst(t *testing.T) {
 		stopSurvivingHelpers = func(context.Context) error { stoppedAt = len(*calls); return nil }
 		t.Cleanup(func() { stopSurvivingHelpers = originalStop })
 		ctx := testHookContext(t)
-		ctx.PackageType = PackageTypeDMG
+		ctx.PackageType = units.PackageTypeDMG
 		ctx.Upgrade = upgrade
 
 		require.NoError(t, preRemoveDatadogAgent(ctx))
@@ -536,7 +565,7 @@ func TestUninstallStopsAConfigExperimentFirst(t *testing.T) {
 // TestPreRemoveIsIdempotent pins that the pre-remove succeeds on a host with nothing installed, and
 // behaves the same whatever the package type and whether it is an upgrade.
 func TestPreRemoveIsIdempotent(t *testing.T) {
-	for _, packageType := range []PackageType{PackageTypeDMG, PackageTypeOCI} {
+	for _, packageType := range []units.PackageType{units.PackageTypeDMG, units.PackageTypeOCI} {
 		for _, upgrade := range []bool{true, false} {
 			calls := stubLaunchd(t)
 			dir := stubJobDir(t)
@@ -547,7 +576,7 @@ func TestPreRemoveIsIdempotent(t *testing.T) {
 
 			require.NoError(t, preRemoveDatadogAgent(ctx), "package type %s, upgrade %t", packageType, upgrade)
 
-			for _, label := range agentLaunchdJobs.LaunchdJobsStable {
+			for _, label := range jobLabels(agentLaunchdJobs) {
 				assert.Contains(t, *calls, []string{"bootout", "system/" + label}, "package type %s, upgrade %t", packageType, upgrade)
 			}
 			entries, err := os.ReadDir(dir)
@@ -563,8 +592,8 @@ func TestPreRemoveIsIdempotent(t *testing.T) {
 func TestLoadStableJobKeepsTheOldDefinitionWhenBootoutFails(t *testing.T) {
 	calls := stubLaunchd(t)
 	dir := stubJobDir(t)
-	label := agentLaunchdJobs.LaunchdJobsStable[0]
-	path := filepath.Join(dir, label+".plist")
+	job := agentLaunchdJobs[0]
+	path := filepath.Join(dir, job.ServiceName(false)+".plist")
 	require.NoError(t, os.WriteFile(path, []byte("old definition"), 0o644))
 	stub := launchdClient
 	launchdClient = func() *launchd.Client {
@@ -582,7 +611,7 @@ func TestLoadStableJobKeepsTheOldDefinitionWhenBootoutFails(t *testing.T) {
 		return client
 	}
 
-	err := loadStableJob(context.Background(), launchdClient(), label)
+	err := loadStableJob(context.Background(), launchdClient(), job)
 
 	require.Error(t, err)
 	content, readErr := os.ReadFile(path)
@@ -594,13 +623,13 @@ func TestLoadStableJobKeepsTheOldDefinitionWhenBootoutFails(t *testing.T) {
 }
 
 // stableJobs are the launchd jobs that run normally, in the order they are loaded.
-var stableJobs = agentLaunchdJobs.LaunchdJobsStable
+var stableJobs = jobLabels(agentLaunchdJobs)
 
 // experimentJobs are the jobs an experiment runs under, by full label.
 var experimentJobs = func() []string {
 	labels := make([]string, 0, len(configExperimentJobs))
-	for _, label := range configExperimentJobs {
-		labels = append(labels, label+string(launchd.Experiment))
+	for _, label := range jobLabels(configExperimentJobs) {
+		labels = append(labels, label+"-exp")
 	}
 	return labels
 }()
@@ -626,7 +655,7 @@ func TestPostInstallDMGCollapsesALeftoverExperiment(t *testing.T) {
 		require.NoError(t, os.WriteFile(filepath.Join(dir, label+".plist"), []byte("leftover"), 0o644))
 	}
 	ctx := testHookContext(t)
-	ctx.PackageType = PackageTypeDMG
+	ctx.PackageType = units.PackageTypeDMG
 
 	require.NoError(t, postInstallDMG(ctx))
 
@@ -673,7 +702,7 @@ func TestPostInstallDMGDiscardsTheExperimentWhenTheSetUpFails(t *testing.T) {
 	// A fresh configuration with no example to start from: setUpConfig fails.
 	require.NoError(t, os.Remove(filepath.Join(layout.confDir(), "datadog.yaml.example")))
 	ctx := testHookContext(t)
-	ctx.PackageType = PackageTypeDMG
+	ctx.PackageType = units.PackageTypeDMG
 
 	require.Error(t, postInstallDMG(ctx))
 
@@ -696,7 +725,7 @@ func TestPostInstallDMGCreatesTheInstallerStateFirst(t *testing.T) {
 		return nil
 	}
 	ctx := testHookContext(t)
-	ctx.PackageType = PackageTypeDMG
+	ctx.PackageType = units.PackageTypeDMG
 
 	require.NoError(t, postInstallDMG(ctx))
 
@@ -715,14 +744,14 @@ func TestPostInstallDMGLoadsTheJobsWhenSetupFails(t *testing.T) {
 	// A file where the packages root should be makes the registration fail.
 	require.NoError(t, os.WriteFile(root, nil, 0o644))
 	ctx := testHookContext(t)
-	ctx.PackageType = PackageTypeDMG
+	ctx.PackageType = units.PackageTypeDMG
 
 	err := postInstallDMG(ctx)
 
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "refusing to use")
 	assert.Contains(t, err.Error(), "failed to create")
-	for _, label := range agentLaunchdJobs.LaunchdJobsStable {
+	for _, label := range jobLabels(agentLaunchdJobs) {
 		assert.FileExists(t, filepath.Join(dir, label+".plist"))
 	}
 }
@@ -736,14 +765,14 @@ func TestPostInstallDMGLeavesTheJobsUnloadedWithoutTheAgentsAccount(t *testing.T
 	root := stubInstallerState(t)
 	agentUserExists = func() bool { return false }
 	ctx := testHookContext(t)
-	ctx.PackageType = PackageTypeDMG
+	ctx.PackageType = units.PackageTypeDMG
 
 	err := postInstallDMG(ctx)
 
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "_dd-agent does not exist")
 	assert.Empty(t, launchdOnlyCalls(*calls), "launchd was called without the Agent's account")
-	for _, label := range agentLaunchdJobs.LaunchdJobsStable {
+	for _, label := range jobLabels(agentLaunchdJobs) {
 		assert.NoFileExists(t, filepath.Join(dir, label+".plist"))
 	}
 	assert.DirExists(t, root)
@@ -946,7 +975,7 @@ func TestUninstallRemovesTheInstall(t *testing.T) {
 	}
 
 	ctx := testHookContext(t)
-	ctx.PackageType = PackageTypeDMG
+	ctx.PackageType = units.PackageTypeDMG
 	require.NoError(t, preRemoveDatadogAgent(ctx))
 
 	for _, path := range []string{agentPlist, app, link, installRoot} {
@@ -980,7 +1009,7 @@ func TestUpgradeLeavesTheInstall(t *testing.T) {
 	}
 
 	ctx := testHookContext(t)
-	ctx.PackageType = PackageTypeDMG
+	ctx.PackageType = units.PackageTypeDMG
 	ctx.Upgrade = true
 	require.NoError(t, preRemoveDatadogAgent(ctx))
 
@@ -1004,13 +1033,13 @@ func dmgHookContext(t *testing.T) HookContext {
 	t.Helper()
 	stubInstallerState(t)
 	ctx := testHookContext(t)
-	ctx.PackageType = PackageTypeDMG
+	ctx.PackageType = units.PackageTypeDMG
 	return ctx
 }
 
 func assertLoaded(t *testing.T, calls [][]string, dir string) {
 	t.Helper()
-	for _, label := range agentLaunchdJobs.LaunchdJobsStable {
+	for _, label := range jobLabels(agentLaunchdJobs) {
 		assert.FileExists(t, filepath.Join(dir, label+".plist"))
 		assert.Contains(t, calls, []string{"bootstrap", "system", filepath.Join(dir, label+".plist")}, "%s was not loaded", label)
 	}
@@ -1047,7 +1076,7 @@ func TestPreRemoveRemovesTheCatalogAfterTheJobs(t *testing.T) {
 
 	remove := callIndex(*calls, catalogRemoveCall, defaultDmgLayout.installDir)
 	require.NotEqual(t, -1, remove, "the catalog was not removed from %s", defaultDmgLayout.installDir)
-	for _, label := range agentLaunchdJobs.LaunchdJobsStable {
+	for _, label := range jobLabels(agentLaunchdJobs) {
 		bootout := callIndex(*calls, "bootout", "system/"+label)
 		require.NotEqual(t, -1, bootout)
 		assert.Less(t, bootout, remove, "%s was unloaded after the catalog was removed", label)
