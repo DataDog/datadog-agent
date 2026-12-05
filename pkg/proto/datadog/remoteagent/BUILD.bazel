@@ -18,6 +18,14 @@ proto_library(
 )
 
 proto_library(
+    name = "health_proto",
+    srcs = ["health.proto"],
+    strip_import_prefix = "/pkg/proto",
+    visibility = ["//visibility:public"],
+    deps = ["@com_github_datadog_agent_payload_v5//proto/healthplatform:healthplatform_proto"],
+)
+
+proto_library(
     name = "remoteagent_proto",
     srcs = ["remoteagent.proto"],
     strip_import_prefix = "/pkg/proto",
@@ -48,9 +56,11 @@ go_proto_library(
     protos = [
         ":command_proto",
         ":flare_proto",
+        ":health_proto",
         ":remoteagent_proto",
         ":status_proto",
         ":telemetry_proto",
     ],
     visibility = ["//visibility:public"],
+    deps = ["@com_github_datadog_agent_payload_v5//healthplatform"],
 )
