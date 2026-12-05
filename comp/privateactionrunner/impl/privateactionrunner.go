@@ -13,6 +13,8 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"os"
+	"strconv"
 	"sync"
 	"time"
 
@@ -42,6 +44,7 @@ import (
 	"github.com/DataDog/datadog-agent/pkg/fleet/installer/telemetry"
 	par "github.com/DataDog/datadog-agent/pkg/privateactionrunner"
 	parconfig "github.com/DataDog/datadog-agent/pkg/privateactionrunner/adapters/config"
+	parconstants "github.com/DataDog/datadog-agent/pkg/privateactionrunner/adapters/constants"
 	"github.com/DataDog/datadog-agent/pkg/privateactionrunner/adapters/parversion"
 	pkgrcclient "github.com/DataDog/datadog-agent/pkg/privateactionrunner/adapters/rcclient"
 	"github.com/DataDog/datadog-agent/pkg/privateactionrunner/autoconnections"
@@ -347,10 +350,11 @@ func (p *PrivateActionRunner) startExecutor(ctx context.Context) error {
 	p.logger.Info("Private action runner executor listening on " + socketPath)
 
 	p.executorDone = make(chan struct{})
-	drainTimeout := 60 * time.Second
-	if cfg != nil && cfg.MaxTaskTimeoutSeconds != nil {
-		drainTimeout = time.Duration(*cfg.MaxTaskTimeoutSeconds) * time.Second
+	var taskTimeoutSeconds *int32
+	if cfg != nil {
+		taskTimeoutSeconds = cfg.MaxTaskTimeoutSeconds
 	}
+	drainTimeout := executorDrainTimeout(taskTimeoutSeconds, os.Getenv(parconstants.InternalDrainTimeoutSecondsEnvVar))
 	idleTimeout := executorIdleTimeout(p.coreConfig.GetInt(par.IdleTimeoutSeconds))
 	if cfg == nil {
 		idleTimeout = time.Minute
@@ -433,6 +437,27 @@ func (p *PrivateActionRunner) getKeysManager() taskverifier.KeysManager {
 		p.keysManager = taskverifier.NewKeyManager(p.rcClient)
 	}
 	return p.keysManager
+}
+
+// parControlDrainTimeout matches par-control's drain timeout.
+const parControlDrainTimeout = 60 * time.Second
+
+// executorDrainMargin keeps the executor up after par-control's drain, so that par-control
+// reports the remaining actions as interrupted before the executor cancels them.
+const executorDrainMargin = 5 * time.Second
+
+// executorDrainTimeout returns the task timeout capped at par-control's drain timeout plus
+// executorDrainMargin. A positive overrideSeconds lowers par-control's drain timeout.
+func executorDrainTimeout(taskTimeoutSeconds *int32, overrideSeconds string) time.Duration {
+	limit := parControlDrainTimeout
+	if secs, err := strconv.Atoi(overrideSeconds); err == nil && secs > 0 {
+		limit = min(time.Duration(secs)*time.Second, limit)
+	}
+	limit += executorDrainMargin
+	if taskTimeoutSeconds == nil || *taskTimeoutSeconds <= 0 {
+		return limit
+	}
+	return min(time.Duration(*taskTimeoutSeconds)*time.Second, limit)
 }
 
 func executorIdleTimeout(idleSeconds int) time.Duration {
