@@ -180,3 +180,50 @@ func TestKAIPodGroupParserWithoutEventsLeavesOutStatusFields(t *testing.T) {
 	assert.Nil(t, without.SchedulerEvents)
 	assert.NotContains(t, without.Annotations, kaiLastStartAnnotation)
 }
+
+func TestKAITopologyParser(t *testing.T) {
+	obj := &unstructured.Unstructured{
+		Object: map[string]interface{}{
+			"apiVersion": "kai.scheduler/v1alpha1",
+			"kind":       "Topology",
+			"metadata": map[string]interface{}{
+				"name":   "gb200",
+				"labels": map[string]interface{}{"team": "ml"},
+				"uid":    "uid-gb200",
+			},
+			"spec": map[string]interface{}{
+				"levels": []interface{}{
+					map[string]interface{}{"nodeLabel": "cloud.provider.com/topology-block", "alias": "block"},
+					"not-a-map",
+					map[string]interface{}{"alias": "no-node-label"},
+					map[string]interface{}{"nodeLabel": "cloud.provider.com/topology-rack"},
+					map[string]interface{}{"nodeLabel": "kubernetes.io/hostname"},
+				},
+			},
+		},
+	}
+
+	expected := &workloadmeta.KubernetesKAITopology{
+		EntityID: workloadmeta.EntityID{
+			Kind: workloadmeta.KindKubernetesKAITopology,
+			ID:   "gb200",
+		},
+		EntityMeta: workloadmeta.EntityMeta{
+			Name:   "gb200",
+			Labels: map[string]string{"team": "ml"},
+			UID:    "uid-gb200",
+		},
+		// Coarsest first, malformed levels skipped, aliases ignored
+		Levels: []string{
+			"cloud.provider.com/topology-block",
+			"cloud.provider.com/topology-rack",
+			"kubernetes.io/hostname",
+		},
+	}
+	assert.Equal(t, expected, NewKAITopologyParser().Parse(obj))
+
+	noLevels := NewKAITopologyParser().Parse(&unstructured.Unstructured{Object: map[string]interface{}{
+		"metadata": map[string]interface{}{"name": "empty"},
+	}}).(*workloadmeta.KubernetesKAITopology)
+	assert.Nil(t, noLevels.Levels)
+}

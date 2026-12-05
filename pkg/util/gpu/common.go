@@ -8,6 +8,7 @@ package gpu
 
 import (
 	"regexp"
+	"slices"
 	"strings"
 )
 
@@ -81,6 +82,28 @@ func ExtractSimpleGPUName(gpuName ResourceGPU) (string, bool) {
 
 	// Not a GPU resource (or not recognized)
 	return "", false
+}
+
+// CountedGPUKubernetesResources are the device plugin resources whose count
+// is a number of GPUs: whole GPUs, or GPU replicas for nvidia.com/gpu.shared
+// (time-sliced or MPS GPUs renamed by the NVIDIA device plugin). MIG slices and
+// DRA drivers are not counted resources. Node GPU capacity and pod GPU
+// requests are both computed from this list, per resource, so they always use
+// the same resources. nvidia.com/gpu.shared counts replicas, not GPUs:
+// consumers must keep it apart (the gpu_topology check reports such nodes as
+// unsupported) and never add it to the GPU capacity.
+var CountedGPUKubernetesResources = []ResourceGPU{
+	GpuNvidiaGeneric,
+	GpuNvidiaGenericShared,
+	GpuAMD,
+	GpuInteli915,
+	GpuIntelXe,
+}
+
+// IsCountedGPUKubernetesResource returns true if the resource name is one of
+// CountedGPUKubernetesResources.
+func IsCountedGPUKubernetesResource(resourceName string) bool {
+	return slices.Contains(CountedGPUKubernetesResources, ResourceGPU(resourceName))
 }
 
 // IsNvidiaKubernetesResource returns true if the resource name is a Kubernetes resource

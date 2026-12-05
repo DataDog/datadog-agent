@@ -154,3 +154,36 @@ func newKueueWorkloadStore(wlmetaStore workloadmeta.Component, client dynamic.In
 	)
 	return reflector, store, nil
 }
+
+func newKueueTopologyStore(wlmetaStore workloadmeta.Component, client dynamic.Interface, gvr schema.GroupVersionResource) (*cache.Reflector, *reflectorStore) {
+	listerWatcher := &cache.ListWatch{
+		ListWithContextFunc: func(ctx context.Context, options metav1.ListOptions) (runtime.Object, error) {
+			obj, err := client.Resource(gvr).Namespace(metav1.NamespaceAll).List(ctx, options)
+			if err != nil {
+				return nil, fmt.Errorf("listing Kueue %s: %w", gvr.Resource, err)
+			}
+			return obj, nil
+		},
+		WatchFuncWithContext: func(ctx context.Context, options metav1.ListOptions) (watch.Interface, error) {
+			watcher, err := client.Resource(gvr).Namespace(metav1.NamespaceAll).Watch(ctx, options)
+			if err != nil {
+				return nil, fmt.Errorf("watching Kueue %s: %w", gvr.Resource, err)
+			}
+			return watcher, nil
+		},
+	}
+
+	store := &reflectorStore{
+		wlmetaStore: wlmetaStore,
+		seen:        make(map[string]workloadmeta.EntityID),
+		parser:      kubernetesresourceparsers.NewKueueTopologyParser(),
+	}
+	reflector := cache.NewNamedReflector(
+		componentName,
+		listerWatcher,
+		&unstructured.Unstructured{},
+		store,
+		noResync,
+	)
+	return reflector, store
+}

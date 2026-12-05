@@ -149,7 +149,9 @@ func (c *WorkloadMetaCollector) processEvents(evBundle workloadmeta.EventBundle)
 		entityID := entity.GetID()
 
 		if entityID.Kind == workloadmeta.KindKubeletMetrics ||
-			entityID.Kind == workloadmeta.KindKubelet {
+			entityID.Kind == workloadmeta.KindKubelet ||
+			entityID.Kind == workloadmeta.KindKubernetesKueueTopology ||
+			entityID.Kind == workloadmeta.KindKubernetesKAITopology {
 			// No tags. Ignore
 			continue
 		}

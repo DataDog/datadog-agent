@@ -24,6 +24,8 @@ type kueueQueueParser struct {
 
 type kueueResourceFlavorParser struct{}
 
+type kueueTopologyParser struct{}
+
 type kueueWorkloadParser struct {
 	podTemplateTags bool
 	events          bool
@@ -40,6 +42,11 @@ func NewKueueQueueParser(queueType workloadmeta.KueueQueueType) (ObjectParser, e
 // NewKueueResourceFlavorParser returns a parser for Kueue ResourceFlavor resources.
 func NewKueueResourceFlavorParser() ObjectParser {
 	return kueueResourceFlavorParser{}
+}
+
+// NewKueueTopologyParser returns a parser for Kueue Topology resources.
+func NewKueueTopologyParser() ObjectParser {
+	return kueueTopologyParser{}
 }
 
 // NewKueueWorkloadParser returns a parser for Kueue Workload resources.
@@ -98,6 +105,7 @@ func (p kueueResourceFlavorParser) Parse(obj interface{}) workloadmeta.Entity {
 	}
 
 	nodeAffinityLabels, _, _ := unstructured.NestedStringMap(u.Object, "spec", "nodeLabels")
+	topologyName, _, _ := unstructured.NestedString(u.Object, "spec", "topologyName")
 
 	return &workloadmeta.KubernetesKueueResourceFlavor{
 		EntityID: workloadmeta.EntityID{
@@ -106,7 +114,87 @@ func (p kueueResourceFlavorParser) Parse(obj interface{}) workloadmeta.Entity {
 		},
 		EntityMeta:         meta,
 		NodeAffinityLabels: nodeAffinityLabels,
+		TopologyName:       topologyName,
+		Tolerations:        kueueResourceFlavorTolerations(u),
 	}
+}
+
+// kueueResourceFlavorTolerations returns spec.tolerations, which have the
+// corev1.Toleration format.
+func kueueResourceFlavorTolerations(u *unstructured.Unstructured) []workloadmeta.KubernetesPodToleration {
+	tolerations, found, _ := unstructured.NestedSlice(u.Object, "spec", "tolerations")
+	if !found || len(tolerations) == 0 {
+		return nil
+	}
+
+	result := make([]workloadmeta.KubernetesPodToleration, 0, len(tolerations))
+	for _, toleration := range tolerations {
+		tolerationMap, ok := toleration.(map[string]interface{})
+		if !ok {
+			continue
+		}
+
+		key, _, _ := unstructured.NestedString(tolerationMap, "key")
+		operator, _, _ := unstructured.NestedString(tolerationMap, "operator")
+		value, _, _ := unstructured.NestedString(tolerationMap, "value")
+		effect, _, _ := unstructured.NestedString(tolerationMap, "effect")
+		parsed := workloadmeta.KubernetesPodToleration{
+			Key:      key,
+			Operator: operator,
+			Value:    value,
+			Effect:   effect,
+		}
+		if seconds, found, err := unstructured.NestedInt64(tolerationMap, "tolerationSeconds"); found && err == nil {
+			parsed.TolerationSeconds = &seconds
+		}
+		result = append(result, parsed)
+	}
+	return result
+}
+
+func (p kueueTopologyParser) Parse(obj interface{}) workloadmeta.Entity {
+	u := obj.(*unstructured.Unstructured)
+	meta := workloadmeta.EntityMeta{
+		Name:        u.GetName(),
+		Labels:      u.GetLabels(),
+		Annotations: u.GetAnnotations(),
+		UID:         string(u.GetUID()),
+	}
+
+	return &workloadmeta.KubernetesKueueTopology{
+		EntityID: workloadmeta.EntityID{
+			Kind: workloadmeta.KindKubernetesKueueTopology,
+			ID:   workloadmeta.GenerateKueueTopologyEntityID(meta.Name),
+		},
+		EntityMeta: meta,
+		Levels:     topologyLevelNodeLabels(u),
+	}
+}
+
+// topologyLevelNodeLabels returns the node labels of spec.levels, in order.
+// The field is the same in the Kueue Topology (v1alpha1, v1beta1 and v1beta2)
+// and the KAI Scheduler Topology (v1alpha1). A level without a node
+// label is malformed (the API server rejects it), so it is skipped rather
+// than kept as an empty label.
+func topologyLevelNodeLabels(u *unstructured.Unstructured) []string {
+	levels, found, _ := unstructured.NestedSlice(u.Object, "spec", "levels")
+	if !found {
+		return nil
+	}
+
+	nodeLabels := make([]string, 0, len(levels))
+	for _, level := range levels {
+		levelMap, ok := level.(map[string]interface{})
+		if !ok {
+			continue
+		}
+		nodeLabel, _, _ := unstructured.NestedString(levelMap, "nodeLabel")
+		if nodeLabel == "" {
+			continue
+		}
+		nodeLabels = append(nodeLabels, nodeLabel)
+	}
+	return nodeLabels
 }
 
 func (p kueueWorkloadParser) Parse(obj interface{}) workloadmeta.Entity {
