@@ -12,6 +12,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"sync"
 	"testing"
 	"time"
 
@@ -281,7 +282,9 @@ func TestEbpfConntrackerEnsureMapType(t *testing.T) {
 // TestEBPFConntrackerInitTimeoutReleasesObjects checks that a conntrack init
 // that times out releases the eBPF objects it loaded: the conntrack maps and
 // kprobe programs stay attached for the life of the process if the manager is
-// not stopped on the timeout path.
+// not stopped on the timeout path. This covers the synchronous init
+// (network_config.conntrack_init_async disabled); the background dump's paths
+// are covered by TestEBPFConntrackerInitAsync.
 func TestEBPFConntrackerInitTimeoutReleasesObjects(t *testing.T) {
 	if !ebpfPrebuiltConntrackerSupportedOnKernelT(t) && !ebpfCOREConntrackerSupportedOnKernelT(t) {
 		t.Skip("ebpf conntracker not supported on this kernel")
@@ -304,6 +307,7 @@ func TestEBPFConntrackerInitTimeoutReleasesObjects(t *testing.T) {
 		cfg.EnableRuntimeCompiler = false
 		cfg.EnableCORE = false
 	}
+	cfg.ConntrackInitAsync = false
 	// expire before the initial dump can complete
 	cfg.ConntrackInitTimeout = time.Nanosecond
 
@@ -345,4 +349,175 @@ func TestEBPFConntrackerInitTimeoutReleasesObjects(t *testing.T) {
 	if !assert.Eventually(t, objectsGone, 30*time.Second, 250*time.Millisecond) {
 		t.Fatalf("eBPF objects still loaded after a timed-out ebpf conntracker init: maps %v, programs %v", lastMaps, lastProgs)
 	}
+}
+
+// installBlockedDump replaces the per-family conntrack dump with one that
+// reports it started through the returned channel and then blocks until its
+// context is done, returning the context's error the way the real dump does.
+// It can only be ended by its deadline or by closing the conntracker, so a
+// constructor still holding on to it cannot go unnoticed.
+func installBlockedDump(t *testing.T) (started <-chan struct{}) {
+	origDump := dumpConntrackTable
+	t.Cleanup(func() { dumpConntrackTable = origDump })
+
+	startedCh := make(chan struct{})
+	var startedOnce sync.Once
+	dumpConntrackTable = func(ctx context.Context, _ *ebpfConntracker, _ uint8) error {
+		startedOnce.Do(func() { close(startedCh) })
+		<-ctx.Done()
+		return ctx.Err()
+	}
+	return startedCh
+}
+
+// installFailingDump replaces the per-family conntrack dump with one that
+// returns an error immediately.
+func installFailingDump(t *testing.T) {
+	origDump := dumpConntrackTable
+	t.Cleanup(func() { dumpConntrackTable = origDump })
+
+	dumpConntrackTable = func(context.Context, *ebpfConntracker, uint8) error {
+		return errors.New("dump failed")
+	}
+}
+
+// ebpfConntrackerTestConfig returns a config that loads the eBPF conntracker
+// in the first build mode the kernel supports, like the other tests here.
+func ebpfConntrackerTestConfig(t *testing.T) *config.Config {
+	cfg := testConfig()
+	if ebpfCOREConntrackerSupportedOnKernelT(t) {
+		cfg.EnableRuntimeCompiler = false
+		cfg.EnableCORE = true
+		cfg.AllowPrebuiltFallback = false
+	} else {
+		cfg.EnableRuntimeCompiler = false
+		cfg.EnableCORE = false
+	}
+	return cfg
+}
+
+// dumpStartWait bounds how long the tests wait for the background initial
+// dump to reach its first per-family dump. It only fires on a bug, so it is
+// generous enough that loading the eBPF objects on a busy runner cannot trip
+// it: a regression to a blocking init fails earlier, on the constructor's own
+// deadline.
+const dumpStartWait = 90 * time.Second
+
+// TestEBPFConntrackerInitAsync checks the background initial conntrack dump
+// (network_config.conntrack_init_async): the conntracker is returned without
+// waiting for the dump, a dump that exceeds its deadline is reported, and
+// closing the conntracker aborts the dump, waits for it to exit and reports it
+// as incomplete.
+func TestEBPFConntrackerInitAsync(t *testing.T) {
+	if !ebpfPrebuiltConntrackerSupportedOnKernelT(t) && !ebpfCOREConntrackerSupportedOnKernelT(t) {
+		t.Skip("ebpf conntracker not supported on this kernel")
+	}
+
+	t.Run("constructor returns while the dump is running", func(t *testing.T) {
+		started := installBlockedDump(t)
+
+		cfg := ebpfConntrackerTestConfig(t)
+		cfg.ConntrackInitAsync = true
+		// the budget a regression to a blocking init would consume before
+		// failing, so it fails on this deadline instead of the dump's
+		cfg.ConntrackInitTimeout = 30 * time.Second
+		cfg.ConntrackInitAsyncTimeout = time.Minute
+
+		ct, err := NewEBPFConntracker(cfg, nil)
+		require.NoError(t, err)
+		require.NotNil(t, ct)
+		t.Cleanup(ct.Close)
+
+		// the dump cannot finish on its own, so the constructor can only have
+		// returned before it: the dump still being in flight is the assertion
+		select {
+		case <-started:
+		case <-time.After(dumpStartWait):
+			t.Fatal("the initial dump never started")
+		}
+		e := ct.(*ebpfConntracker)
+		require.Equal(t, "running", e.BackfillState())
+	})
+
+	t.Run("close aborts the dump and reports it incomplete", func(t *testing.T) {
+		started := installBlockedDump(t)
+		// the dump goroutine must be gone once Close returns
+		defer goleak.VerifyNone(t, goleak.IgnoreCurrent())
+
+		cfg := ebpfConntrackerTestConfig(t)
+		cfg.ConntrackInitAsync = true
+		cfg.ConntrackInitAsyncTimeout = time.Minute
+
+		ct, err := NewEBPFConntracker(cfg, nil)
+		require.NoError(t, err)
+		require.NotNil(t, ct)
+		closed := false
+		t.Cleanup(func() {
+			if !closed {
+				ct.Close()
+			}
+		})
+
+		select {
+		case <-started:
+		case <-time.After(dumpStartWait):
+			t.Fatal("the initial dump never started")
+		}
+		require.Equal(t, "running", ct.(*ebpfConntracker).BackfillState())
+
+		// Close must return even though the dump is blocked, having aborted it
+		closedNow := make(chan struct{})
+		go func() {
+			ct.Close()
+			close(closedNow)
+		}()
+		select {
+		case <-closedNow:
+			closed = true
+		case <-time.After(30 * time.Second):
+			t.Fatal("Close did not return while the initial dump was running")
+		}
+
+		require.Equal(t, "cancelled", ct.(*ebpfConntracker).BackfillState())
+	})
+
+	t.Run("dump exceeding its deadline is reported", func(t *testing.T) {
+		started := installBlockedDump(t)
+
+		cfg := ebpfConntrackerTestConfig(t)
+		cfg.ConntrackInitAsync = true
+		cfg.ConntrackInitAsyncTimeout = 100 * time.Millisecond
+
+		ct, err := NewEBPFConntracker(cfg, nil)
+		require.NoError(t, err)
+		require.NotNil(t, ct)
+		t.Cleanup(ct.Close)
+
+		select {
+		case <-started:
+		case <-time.After(dumpStartWait):
+			t.Fatal("the initial dump never started")
+		}
+
+		require.Eventually(t, func() bool {
+			return ct.(*ebpfConntracker).BackfillState() == "timeout"
+		}, 10*time.Second, 50*time.Millisecond, "the dump was not reported as timed out")
+	})
+
+	t.Run("dump failure is reported", func(t *testing.T) {
+		installFailingDump(t)
+
+		cfg := ebpfConntrackerTestConfig(t)
+		cfg.ConntrackInitAsync = true
+		cfg.ConntrackInitAsyncTimeout = time.Minute
+
+		ct, err := NewEBPFConntracker(cfg, nil)
+		require.NoError(t, err)
+		require.NotNil(t, ct)
+		t.Cleanup(ct.Close)
+
+		require.Eventually(t, func() bool {
+			return ct.(*ebpfConntracker).BackfillState() == "failed"
+		}, 10*time.Second, 50*time.Millisecond, "the dump was not reported as failed")
+	})
 }

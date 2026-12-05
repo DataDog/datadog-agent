@@ -907,7 +907,33 @@ func (t *Tracer) GetStats() (map[string]any, error) {
 			"last_check": t.lastCheck.Load(),
 		},
 		"universal_service_monitoring": t.usmMonitor.GetUSMStats(),
+		"conntracker":                  conntrackerStats(t.conntracker),
 	}, nil
+}
+
+// conntrackerStats describes the conntrackers backing the tracer, for the
+// status output: each conntracker's type, plus the eBPF conntracker's initial
+// dump state -- while its background backfill runs, connections created before
+// system-probe started lack NAT translations.
+func conntrackerStats(c netlink.Conntracker) map[string]any {
+	if c == nil {
+		return nil
+	}
+
+	stats := map[string]any{
+		"type": c.GetType(),
+	}
+	switch c := c.(type) {
+	case *chainConntracker:
+		members := make([]map[string]any, 0, len(c.ctks))
+		for _, ctk := range c.ctks {
+			members = append(members, conntrackerStats(ctk))
+		}
+		stats["members"] = members
+	case *ebpfConntracker:
+		stats["initial_dump_state"] = c.BackfillState()
+	}
+	return stats
 }
 
 // DebugNetworkState returns a map with the current tracer's internal state, for debugging

@@ -19,6 +19,7 @@ import (
 	"github.com/cilium/ebpf"
 	"github.com/cilium/ebpf/features"
 	"github.com/prometheus/client_golang/prometheus"
+	"go.uber.org/atomic"
 	"golang.org/x/sys/unix"
 
 	telemetryComp "github.com/DataDog/datadog-agent/comp/core/telemetry/def"
@@ -53,6 +54,15 @@ const (
 
 	// maxActive configures the maximum number of instances of the kretprobe-probed functions handled simultaneously.
 	maxActive = 512
+
+	// defaultConntrackInitAsyncTimeout is the deadline of the background initial
+	// conntrack dump when network_config.conntrack_init_async_timeout is unset
+	// (a zero or negative value), for instance when the config was built
+	// directly instead of from the schema. The slowest dump observed so far
+	// took 87s (1.3M conntrack entries across ~176 namespaces), and startup
+	// contention slows it further, so the default leaves it an order of
+	// magnitude of headroom.
+	defaultConntrackInitAsyncTimeout = 5 * time.Minute
 )
 
 var defaultBuckets = []float64{10, 25, 50, 75, 100, 250, 500, 1000, 10000}
@@ -61,6 +71,56 @@ var defaultBuckets = []float64{10, 25, 50, 75, 100, 250, 500, 1000, 10000}
 // from a fraction of a second on quiet hosts to minutes on hosts with millions
 // of conntrack entries and many network namespaces.
 var conntrackInitBuckets = []float64{100e6, 500e6, 1e9, 2.5e9, 5e9, 10e9, 30e9, 60e9, 120e9}
+
+// States of the eBPF conntracker's initial conntrack dump, reported by
+// ebpfConntracker.BackfillState in the tracer's status output. When the dump
+// runs in the background (network_config.conntrack_init_async), connections
+// created before it finishes lack NAT translations, so the state says whether
+// the conntrack map is fully seeded yet.
+const (
+	// backfillComplete is the state of a conntracker whose initial conntrack
+	// dump seeded the conntrack map: after a synchronous dump, or once a
+	// background dump finished successfully. It is the zero value so a
+	// conntracker built before this state was introduced reports complete.
+	backfillComplete int32 = iota
+	// backfillRunning is the state while a background initial conntrack dump
+	// is still running
+	backfillRunning
+	// backfillTimeout is the state of a background initial conntrack dump that
+	// exceeded conntrack_init_async_timeout
+	backfillTimeout
+	// backfillCancelled is the state of a background initial conntrack dump
+	// aborted by closing the conntracker
+	backfillCancelled
+	// backfillFailed is the state of a background initial conntrack dump that
+	// returned an error
+	backfillFailed
+)
+
+// backfillStateNames holds the status-output name of every backfill state.
+var backfillStateNames = map[int32]string{
+	backfillComplete:  "complete",
+	backfillRunning:   "running",
+	backfillTimeout:   "timeout",
+	backfillCancelled: "cancelled",
+	backfillFailed:    "failed",
+}
+
+// Results of the eBPF conntracker's background initial conntrack dump, used as
+// the result tag of its init_backfill_total counter.
+const (
+	// backfillResultCompleted is used when the background dump finished and
+	// seeded the conntrack map
+	backfillResultCompleted = "completed"
+	// backfillResultTimeout is used when the background dump exceeded
+	// conntrack_init_async_timeout
+	backfillResultTimeout = "timeout"
+	// backfillResultCancelled is used when the background dump was aborted by
+	// closing the conntracker
+	backfillResultCancelled = "cancelled"
+	// backfillResultFailed is used when the background dump returned an error
+	backfillResultFailed = "failed"
+)
 
 var conntrackerTelemetry = struct {
 	getsDuration        telemetryComp.Histogram
@@ -72,6 +132,7 @@ var conntrackerTelemetry = struct {
 	initEntries         telemetryComp.Gauge
 	initNamespaces      telemetryComp.Gauge
 	initTotal           telemetryComp.Counter
+	initBackfillTotal   telemetryComp.Counter
 }{
 	telemetryimpl.GetCompatComponent().NewHistogram(ebpfConntrackerModuleName, "gets_duration_nanoseconds", []string{}, "Histogram measuring the time spent retrieving connection tuples from the EBPF map", defaultBuckets),
 	telemetryimpl.GetCompatComponent().NewHistogram(ebpfConntrackerModuleName, "unregisters_duration_nanoseconds", []string{}, "Histogram measuring the time spent deleting connection tuples from the EBPF map", defaultBuckets),
@@ -82,6 +143,7 @@ var conntrackerTelemetry = struct {
 	telemetryimpl.GetCompatComponent().NewGauge(ebpfConntrackerModuleName, "init_entries", []string{}, "Gauge measuring the number of netlink messages read during the eBPF conntracker's initial conntrack dump, including the end-of-dump message"),
 	telemetryimpl.GetCompatComponent().NewGauge(ebpfConntrackerModuleName, "init_namespaces", []string{}, "Gauge measuring the number of network namespaces dumped by the most recent initial conntrack dump"),
 	telemetryimpl.GetCompatComponent().NewCounter(ebpfConntrackerModuleName, "init_total", []string{"result"}, "Counter measuring the result of the eBPF conntracker init, including the netlink fallback taken when it fails, tagged by result: ok (eBPF conntracker initialized), timeout-ebpf (its initial dump timed out and the netlink conntracker was used), fallback-netlink (it failed otherwise and the netlink conntracker was used) or fatal (no conntracker could be initialized)"),
+	telemetryimpl.GetCompatComponent().NewCounter(ebpfConntrackerModuleName, "init_backfill_total", []string{"result"}, "Counter measuring the outcome of the eBPF conntracker's background initial conntrack dump (network_config.conntrack_init_async), tagged by result: completed (the conntrack map was seeded), timeout (the dump exceeded network_config.conntrack_init_async_timeout, so pre-existing NAT'd connections stay without translations), cancelled (the conntracker was closed during the dump) or failed (the dump returned an error, with the same consequence as timeout)"),
 }
 
 type ebpfConntracker struct {
@@ -91,6 +153,21 @@ type ebpfConntracker struct {
 	rootNS       uint32
 	// only kept around for stats purposes from initial dump
 	consumer *netlink.Consumer
+
+	// backfillState is the state of the initial conntrack dump: it is
+	// backfillComplete once the dump seeded the conntrack map, whether it ran
+	// synchronously before this conntracker was returned or in the background
+	// afterwards. Read through BackfillState for the status output.
+	backfillState atomic.Int32
+
+	// backfillCancel cancels the background initial dump and backfillDone is
+	// closed once that dump fully exited, releasing the ctnetlink_fill_info
+	// probe and the netlink consumer it used. Both are nil when the dump ran
+	// synchronously before the conntracker was returned. They are set before
+	// the goroutine starts and never change afterwards, so Close can read them
+	// without synchronization.
+	backfillCancel context.CancelFunc
+	backfillDone   chan struct{}
 
 	stop chan struct{}
 
@@ -181,6 +258,17 @@ func NewEBPFConntracker(cfg *config.Config, telemetrycomp telemetryComp.Componen
 		isPrebuilt:   isPrebuilt,
 	}
 
+	// Run the initial dump in the background so the tracer starts without
+	// waiting for it: the dump backfills NAT state for connections created
+	// before system-probe started (long-lived ClusterIP DNAT, SNAT egress,
+	// sidecar REDIRECT), and hosts with large conntrack tables or many network
+	// namespaces can spend minutes in it. A slow dump no longer falls back to
+	// the netlink conntracker either, which would only redo the same dump.
+	if cfg.ConntrackInitAsync {
+		e.startInitialDumpAsync(cfg, telemetrycomp)
+		return e, nil
+	}
+
 	ctx, cancel := context.WithTimeout(context.Background(), cfg.ConntrackInitTimeout)
 	defer cancel()
 
@@ -196,6 +284,64 @@ func NewEBPFConntracker(cfg *config.Config, telemetrycomp telemetryComp.Componen
 	}
 	log.Infof("initialized ebpf conntracker")
 	return e, nil
+}
+
+// startInitialDumpAsync starts the initial conntrack dump in the background,
+// under its own deadline: the blocking conntrack_init_timeout budget is far
+// too small for the hosts that need this (the slowest dump observed took 87s
+// over 1.3M entries and ~176 namespaces), so the background deadline comes
+// from conntrack_init_async_timeout instead. Connections created before the
+// dump finishes lack NAT translations until it does; connections created
+// after the probes attached are captured by the insert probes either way,
+// and both writers update the conntrack map with BPF_ANY, so a connection
+// seen by both is harmless.
+func (e *ebpfConntracker) startInitialDumpAsync(cfg *config.Config, telemetrycomp telemetryComp.Component) {
+	timeout := cfg.ConntrackInitAsyncTimeout
+	if timeout <= 0 {
+		timeout = defaultConntrackInitAsyncTimeout
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
+	e.backfillCancel = cancel
+	e.backfillDone = make(chan struct{})
+	e.backfillState.Store(backfillRunning)
+
+	go func() {
+		defer close(e.backfillDone)
+		defer cancel()
+
+		err := e.dumpInitialTables(ctx, cfg, telemetrycomp)
+		switch {
+		case err == nil:
+			e.backfillState.Store(backfillComplete)
+			conntrackerTelemetry.initBackfillTotal.Inc(backfillResultCompleted)
+			log.Infof("background initial conntrack dump completed, connections created before system-probe started now have NAT translations")
+		case errors.Is(err, context.DeadlineExceeded):
+			e.backfillState.Store(backfillTimeout)
+			conntrackerTelemetry.initBackfillTotal.Inc(backfillResultTimeout)
+			log.Warnf("background initial conntrack dump timed out after %s, connections created before system-probe started will not get NAT translations; increase network_config.conntrack_init_async_timeout if the conntrack tables are this large", timeout)
+		case errors.Is(err, context.Canceled):
+			e.backfillState.Store(backfillCancelled)
+			conntrackerTelemetry.initBackfillTotal.Inc(backfillResultCancelled)
+			log.Infof("background initial conntrack dump cancelled, connections created before system-probe started were not all dumped")
+		default:
+			e.backfillState.Store(backfillFailed)
+			conntrackerTelemetry.initBackfillTotal.Inc(backfillResultFailed)
+			log.Warnf("background initial conntrack dump failed, connections created before system-probe started will not get NAT translations: %s", err)
+		}
+	}()
+}
+
+// BackfillState returns the state of the initial conntrack dump, for the
+// tracer's status output: "running" while the background dump still seeds the
+// conntrack map, "complete" once it did, or why it stopped early ("timeout",
+// "cancelled" or "failed"). Until it completes, connections created before
+// system-probe started may lack NAT translations.
+func (e *ebpfConntracker) BackfillState() string {
+	if name, ok := backfillStateNames[e.backfillState.Load()]; ok {
+		return name
+	}
+	return "unknown"
 }
 
 // stopManager releases the eBPF objects a conntracker manager loaded: it
@@ -227,6 +373,18 @@ func (e *ebpfConntracker) dumpInitialTables(ctx context.Context, cfg *config.Con
 		}
 	}()
 
+	// the ctnetlink_fill_info probe only exists to fill the conntrack map from
+	// this dump: connections created after the probes attached are captured by
+	// the insert probes. Detach it once the dump finishes, whatever its outcome
+	// -- the background dump's failures no longer reach the caller, so the
+	// detach can't stay on the success path only. It runs after the consumer
+	// stopped, so the dump is no longer using the probe when it goes away.
+	defer func() {
+		if err := e.m.DetachHook(manager.ProbeIdentificationPair{EBPFFuncName: probes.ConntrackFillInfo}); err != nil {
+			log.Debugf("detachHook %s : %s", probes.ConntrackFillInfo, err)
+		}
+	}()
+
 	e.consumer, err = netlink.NewConsumer(cfg, telemetrycomp)
 	if err != nil {
 		return err
@@ -236,21 +394,24 @@ func (e *ebpfConntracker) dumpInitialTables(ctx context.Context, cfg *config.Con
 	// or netlink socket outlives the conntracker init
 	defer e.consumer.Stop()
 
-	var done <-chan bool
 	for _, family := range []uint8{unix.AF_INET, unix.AF_INET6} {
-		done, err = e.consumer.DumpAndDiscardTable(ctx, family)
-		if err != nil {
+		if err = dumpConntrackTable(ctx, e, family); err != nil {
 			return err
 		}
-
-		if err = e.processEvents(ctx, done); err != nil {
-			return err
-		}
-	}
-	if err = e.m.DetachHook(manager.ProbeIdentificationPair{EBPFFuncName: probes.ConntrackFillInfo}); err != nil {
-		log.Debugf("detachHook %s : %s", probes.ConntrackFillInfo, err)
 	}
 	return nil
+}
+
+// dumpConntrackTable dumps one address family of the conntrack table and waits
+// for the dump's outcome. It is a variable so tests can substitute a dump that
+// blocks, fails or completes without touching netlink or the kernel.
+var dumpConntrackTable = func(ctx context.Context, e *ebpfConntracker, family uint8) error {
+	done, err := e.consumer.DumpAndDiscardTable(ctx, family)
+	if err != nil {
+		return err
+	}
+
+	return e.processEvents(ctx, done)
 }
 
 func (e *ebpfConntracker) processEvents(ctx context.Context, done <-chan bool) error {
@@ -414,6 +575,16 @@ func (e *ebpfConntracker) GetTelemetryMap() *ebpf.Map {
 }
 
 func (e *ebpfConntracker) Close() {
+	// cancel the background initial dump, if one is running, and wait for it
+	// to exit: it holds the ctnetlink_fill_info probe attached and a netlink
+	// consumer open, both released only once it exits, and the manager must
+	// not be stopped while the dump still uses its probes and maps.
+	if e.backfillCancel != nil {
+		e.backfillCancel()
+	}
+	if e.backfillDone != nil {
+		<-e.backfillDone
+	}
 	stopManager(e.m)
 	close(e.stop)
 }

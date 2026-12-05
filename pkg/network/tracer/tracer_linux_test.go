@@ -3275,6 +3275,41 @@ func TestConntrackerFallback(t *testing.T) {
 	require.Equal(t, "netlink", conntracker.GetType())
 }
 
+// TestNewConntrackerAsyncDumpDoesNotFallBackToNetlink checks that a slow
+// initial conntrack dump does not send the tracer to the netlink conntracker:
+// with network_config.conntrack_init_async, the eBPF conntracker is kept while
+// its dump is still running. Only an eBPF conntracker that cannot load at all
+// falls back, as TestConntrackerFallback shows.
+func TestNewConntrackerAsyncDumpDoesNotFallBackToNetlink(t *testing.T) {
+	if !ebpfPrebuiltConntrackerSupportedOnKernelT(t) && !ebpfCOREConntrackerSupportedOnKernelT(t) {
+		t.Skip("ebpf conntracker not supported on this kernel")
+	}
+
+	started := installBlockedDump(t)
+
+	cfg := ebpfConntrackerTestConfig(t)
+	cfg.ConntrackInitAsync = true
+	cfg.ConntrackInitTimeout = 30 * time.Second
+	cfg.ConntrackInitAsyncTimeout = time.Minute
+	cfg.EnableCiliumLBConntracker = false
+
+	conntracker, err := newConntracker(cfg, nil)
+	require.NoError(t, err)
+	require.NotNil(t, conntracker)
+	t.Cleanup(conntracker.Close)
+
+	// the dump is still in flight, yet the eBPF conntracker was kept: a slow
+	// dump alone is not a reason to fall back to the netlink conntracker,
+	// which would only redo the same dump
+	select {
+	case <-started:
+	case <-time.After(dumpStartWait):
+		t.Fatal("the initial dump never started")
+	}
+	require.Equal(t, "ebpf", conntracker.GetType())
+	require.Equal(t, "running", conntracker.(*ebpfConntracker).BackfillState())
+}
+
 func testConfig() *config.Config {
 	cfg := config.New()
 	if ebpftest.GetBuildMode() == ebpftest.Ebpfless {

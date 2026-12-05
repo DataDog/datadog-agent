@@ -672,6 +672,25 @@ properties:
         default: true
         tags:
         - no-env
+      conntrack_init_async:
+        node_type: setting
+        type: boolean
+        default: true
+        description: |
+          Run the eBPF conntracker's initial conntrack-table dump in the
+          background, so the network tracer starts without waiting for it.
+          Connections created before the dump finishes lack NAT translations
+          until it does.
+      conntrack_init_async_timeout:
+        node_type: setting
+        type: string
+        default: 5m
+        format: duration
+        tags:
+        - golang_type:duration
+        description: |
+          Deadline for the eBPF conntracker's background initial
+          conntrack-table dump started when conntrack_init_async is enabled.
       conntrack_init_timeout:
         node_type: setting
         type: string
@@ -679,6 +698,11 @@ properties:
         format: duration
         tags:
         - golang_type:duration
+        description: |
+          How long to wait for the eBPF conntracker's or the netlink
+          conntracker's initial conntrack-table dump before failing its
+          initialization. Ignored for the eBPF conntracker when
+          conntrack_init_async is enabled.
       direct_send:
         node_type: setting
         type: boolean
