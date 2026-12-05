@@ -177,6 +177,9 @@ func SetupVethPair(tb testing.TB) (ns string) {
 		fmt.Sprintf("ip -n %s address add 2.2.2.4/24 dev veth2", ns),
 		"ip link set veth1 up",
 		fmt.Sprintf("ip -n %s link set veth2 up", ns),
+		// nettestutil.StartServerTCPNs probes its server from inside the
+		// namespace, which needs lo to reach the namespace's own address
+		fmt.Sprintf("ip -n %s link set lo up", ns),
 		fmt.Sprintf("ip netns exec %s ip route add default via 2.2.2.3", ns),
 	}
 	nettestutil.RunCommands(tb, cmds, false)
@@ -207,6 +210,7 @@ func SetupVeth6Pair(t *testing.T) (ns string) {
 		fmt.Sprintf("ip -n %s address add fd00::2/64 dev veth2", ns),
 		"ip link set veth1 up",
 		fmt.Sprintf("ip -n %s link set veth2 up", ns),
+		fmt.Sprintf("ip -n %s link set lo up", ns),
 		fmt.Sprintf("%s/testdata/wait_if.sh veth1 %s", curDir, ns),
 		fmt.Sprintf("%s/testdata/wait_if.sh veth2 %s", curDir, ns),
 		fmt.Sprintf("ip netns exec %s ip -6 route add default dev veth2", ns),
