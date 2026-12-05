@@ -24,6 +24,7 @@ import (
 	"github.com/DataDog/datadog-go/v5/statsd"
 	"go.uber.org/atomic"
 
+	taggertags "github.com/DataDog/datadog-agent/comp/core/tagger/tags"
 	"github.com/DataDog/datadog-agent/pkg/security/config"
 	"github.com/DataDog/datadog-agent/pkg/security/resolvers"
 	cgroupModel "github.com/DataDog/datadog-agent/pkg/security/resolvers/cgroup/model"
@@ -95,6 +96,7 @@ type Profile struct {
 	SecurityContexts map[securitycontext.Key]*securitycontext.SecurityContext
 	selector         cgroupModel.WorkloadSelector
 	tags             []string
+	orchClusterID    atomic.String
 
 	versionContexts map[string]*VersionContext
 	// shortImage is the first workload short_image learned from version-context tags.
@@ -320,6 +322,19 @@ func (p *Profile) Encode(format config.StorageFormat) (*bytes.Buffer, error) {
 		return p.EncodeSecurityProfileProtobuf()
 	default:
 		return nil, fmt.Errorf("couldn't encode activity dump [%s] as [%s]: unknown format", p.GetSelectorStr(), format)
+	}
+}
+
+// EncodeWithDumpTags returns the encoded dump and the tags to use in its intake header.
+func (p *Profile) EncodeWithDumpTags(format config.StorageFormat) (*bytes.Buffer, []string, error) {
+	switch format {
+	case config.JSON:
+		return p.encodeJSON("")
+	case config.Protobuf:
+		return p.encodeSecDumpProtobuf()
+	default:
+		raw, err := p.Encode(format)
+		return raw, p.GetDumpTags(), err
 	}
 }
 
@@ -557,8 +572,33 @@ func (p *Profile) GetTags() []string {
 	return tags
 }
 
-// GetDumpTags returns the tags sent with a dump of the profile: the tags of each version
-// context, each distinct tag once.
+// SetOrchClusterID records the fallback cluster ID attached to dumps of this profile.
+func (p *Profile) SetOrchClusterID(clusterID string) {
+	if id := strings.TrimSpace(clusterID); id != "" {
+		p.orchClusterID.Store(id)
+	}
+}
+
+// HasOrchClusterID reports whether a workload tag or a previously resolved ID is available.
+func (p *Profile) HasOrchClusterID() bool {
+	if p.orchClusterID.Load() != "" {
+		return true
+	}
+
+	p.Lock()
+	defer p.Unlock()
+	if tags.OrchClusterIDFromTags(p.tags) != "" {
+		return true
+	}
+	for _, ctx := range p.versionContexts {
+		if tags.OrchClusterIDFromTags(ctx.Tags) != "" {
+			return true
+		}
+	}
+	return false
+}
+
+// GetDumpTags returns the distinct tags sent with a dump, including the cluster ID if available.
 func (p *Profile) GetDumpTags() []string {
 	p.Lock()
 	defer p.Unlock()
@@ -567,11 +607,27 @@ func (p *Profile) GetDumpTags() []string {
 }
 
 func (p *Profile) getDumpTags() []string {
-	var tags []string
+	var dumpTags []string
 	for _, ctx := range p.getTimeOrderedVersionContexts() {
-		tags = appendMissingTags(tags, ctx.Tags)
+		dumpTags = appendMissingTags(dumpTags, ctx.Tags)
 	}
-	return tags
+
+	id := tags.OrchClusterIDFromTags(dumpTags)
+	clusterTagPrefix := taggertags.OrchClusterID + ":"
+	dumpTags = slices.DeleteFunc(dumpTags, func(tag string) bool {
+		return tag == taggertags.OrchClusterID || strings.HasPrefix(tag, clusterTagPrefix)
+	})
+
+	if id == "" {
+		id = tags.OrchClusterIDFromTags(p.tags)
+	}
+	if id == "" {
+		id = p.orchClusterID.Load()
+	}
+	if id != "" {
+		dumpTags = append(dumpTags, clusterTagPrefix+id)
+	}
+	return dumpTags
 }
 
 // Snapshot collects procfs data for all the processes in the activity tree
@@ -908,6 +964,7 @@ func (p *Profile) LoadFromNewProfile(newProfile *Profile) {
 	p.ActivityTree.KeepUnattributedActivity = p.treeOpts.unattributedActivity
 	p.Header = newProfile.Header
 	p.tags = newProfile.tags
+	p.SetOrchClusterID(newProfile.orchClusterID.Load())
 	p.versionContexts = newProfile.versionContexts
 
 	p.LoadedInKernel.Store(false)

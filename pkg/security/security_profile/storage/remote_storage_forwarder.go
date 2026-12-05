@@ -41,11 +41,16 @@ func (storage *ActivityDumpRemoteStorageForwarder) GetStorageType() config.Stora
 
 // Persist saves the provided buffer to the persistent storage
 func (storage *ActivityDumpRemoteStorageForwarder) Persist(request config.StorageRequest, p *profile.Profile, raw *bytes.Buffer) error {
+	return storage.PersistWithDumpTags(request, p, raw, p.GetDumpTags())
+}
+
+// PersistWithDumpTags forwards the dump using the tags captured during encoding.
+func (storage *ActivityDumpRemoteStorageForwarder) PersistWithDumpTags(request config.StorageRequest, p *profile.Profile, raw *bytes.Buffer, dumpTags []string) error {
 	selector := p.GetWorkloadSelector()
 	if selector == nil {
 		return ErrUnresolvedWorkloadSelector
 	}
-	tags := strings.Join(p.GetDumpTags(), ",")
+	tags := strings.Join(dumpTags, ",")
 
 	p.Lock()
 	// set activity dump size for current encoding

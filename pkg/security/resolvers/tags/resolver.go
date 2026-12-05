@@ -10,8 +10,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
+	taggertags "github.com/DataDog/datadog-agent/comp/core/tagger/tags"
 	"github.com/DataDog/datadog-agent/comp/core/tagger/types"
 	"github.com/DataDog/datadog-agent/pkg/security/secl/containerutils"
 	"github.com/DataDog/datadog-agent/pkg/security/seclog"
@@ -118,6 +120,31 @@ func GetTagsOfContainer(tagger Tagger, containerID containerutils.ContainerID) (
 // GetValue return the tag value for the given id and tag name
 func (t *DefaultResolver) GetValue(id containerutils.WorkloadID, tag string) string {
 	return utils.GetTagValue(tag, t.Resolve(id))
+}
+
+// GlobalTags returns the global tags from the underlying tagger
+func (t *DefaultResolver) GlobalTags() ([]string, error) {
+	if t == nil || t.tagger == nil {
+		return nil, nil
+	}
+	return t.tagger.GlobalTags(types.OrchestratorCardinality)
+}
+
+// OrchClusterIDFromTags picks the lexicographically first non-blank ID so
+// conflicting cluster tags resolve consistently regardless of tag order.
+func OrchClusterIDFromTags(tags []string) string {
+	var clusterID string
+	for _, tag := range tags {
+		id, found := strings.CutPrefix(tag, taggertags.OrchClusterID+":")
+		if !found {
+			continue
+		}
+		id = strings.TrimSpace(id)
+		if id != "" && (clusterID == "" || id < clusterID) {
+			clusterID = id
+		}
+	}
+	return clusterID
 }
 
 // Start the resolver

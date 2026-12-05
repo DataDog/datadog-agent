@@ -9,10 +9,15 @@
 package securityprofile
 
 import (
+	"compress/gzip"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -20,6 +25,7 @@ import (
 	"testing"
 	"time"
 
+	adprotov1 "github.com/DataDog/agent-payload/v5/cws/dumpsv1"
 	"github.com/DataDog/datadog-go/v5/statsd"
 	"github.com/cilium/ebpf"
 	lru "github.com/hashicorp/golang-lru/v2"
@@ -29,6 +35,7 @@ import (
 	"golang.org/x/sys/unix"
 
 	"github.com/DataDog/datadog-agent/comp/core/tagger/types"
+	configmock "github.com/DataDog/datadog-agent/pkg/config/mock"
 	"github.com/DataDog/datadog-agent/pkg/security/config"
 	"github.com/DataDog/datadog-agent/pkg/security/ebpf/kernel"
 	"github.com/DataDog/datadog-agent/pkg/security/metrics"
@@ -46,6 +53,7 @@ import (
 	mtdt "github.com/DataDog/datadog-agent/pkg/security/security_profile/activity_tree/metadata"
 	"github.com/DataDog/datadog-agent/pkg/security/security_profile/profile"
 	"github.com/DataDog/datadog-agent/pkg/security/security_profile/storage"
+	"github.com/DataDog/datadog-agent/pkg/security/security_profile/storage/backend"
 	"github.com/DataDog/datadog-agent/pkg/util/ktime"
 )
 
@@ -2682,4 +2690,218 @@ func TestManagerV2_cooldownExpiryHeap(t *testing.T) {
 		require.Len(t, m.cooldownExpiryHeap, 2)
 		assert.Same(t, other, m.cooldownExpiryHeap[0].node)
 	})
+}
+
+type intakeSecDump struct {
+	headerTags string
+	dumpTags   []string
+	err        error
+}
+
+func readIntakeSecDump(r *http.Request) (intakeSecDump, error) {
+	var received intakeSecDump
+	body, err := gzip.NewReader(r.Body)
+	if err != nil {
+		return received, err
+	}
+	defer body.Close()
+
+	r.Body = body
+	if err := r.ParseMultipartForm(1 << 20); err != nil {
+		return received, err
+	}
+	defer r.MultipartForm.RemoveAll()
+
+	var header struct {
+		DDTags string `json:"ddtags"`
+	}
+	if err := json.Unmarshal([]byte(r.FormValue("event")), &header); err != nil {
+		return received, err
+	}
+
+	dump, _, err := r.FormFile("dump")
+	if err != nil {
+		return received, err
+	}
+	defer dump.Close()
+
+	data, err := io.ReadAll(dump)
+	if err != nil {
+		return received, err
+	}
+	var decoded adprotov1.SecDump
+	if err := decoded.UnmarshalVT(data); err != nil {
+		return received, err
+	}
+	return intakeSecDump{headerTags: header.DDTags, dumpTags: decoded.Tags}, nil
+}
+
+func newSecDumpTestIntake(t *testing.T) (*storage.ActivityDumpRemoteStorageForwarder, <-chan intakeSecDump) {
+	t.Helper()
+	received := make(chan intakeSecDump, 4)
+	mux := http.NewServeMux()
+	mux.HandleFunc("POST /api/v2/secdump", func(w http.ResponseWriter, r *http.Request) {
+		dump, err := readIntakeSecDump(r)
+		dump.err = err
+		received <- dump
+		w.WriteHeader(http.StatusAccepted)
+	})
+	intake := httptest.NewServer(mux)
+	t.Cleanup(intake.Close)
+
+	cfg := configmock.New(t)
+	cfg.SetInTest("api_key", "test-key")
+	cfg.SetInTest("runtime_security_config.activity_dump.remote_storage.endpoints.logs_dd_url", intake.URL)
+	forwarder, err := backend.NewActivityDumpRemoteBackend()
+	require.NoError(t, err)
+	remoteStorage, err := storage.NewActivityDumpRemoteStorageForwarder(forwarder)
+	require.NoError(t, err)
+	return remoteStorage, received
+}
+
+func assertIntakeClusterID(t *testing.T, received <-chan intakeSecDump, id string) {
+	t.Helper()
+	var dump intakeSecDump
+	select {
+	case dump = <-received:
+	default:
+		t.Fatal("intake did not receive a SecDump")
+	}
+	require.NoError(t, dump.err)
+
+	var want []string
+	if id != "" {
+		want = []string{"orch_cluster_id:" + id}
+	}
+	for _, encodedTags := range [][]string{strings.Split(dump.headerTags, ","), dump.dumpTags} {
+		var clusterTags []string
+		for _, tag := range encodedTags {
+			if tag == "orch_cluster_id" || strings.HasPrefix(tag, "orch_cluster_id:") {
+				clusterTags = append(clusterTags, tag)
+			}
+		}
+		assert.Equal(t, want, clusterTags)
+	}
+}
+
+func TestManagerV2OrchClusterIDOnDumps(t *testing.T) {
+	const clusterID = "87654321-4321-4321-4321-210987654321"
+	const workloadClusterID = "12345678-1234-1234-1234-123456789012"
+	for _, tc := range []struct {
+		name        string
+		workloadID  string
+		hostID      string
+		lateHostID  string
+		globalID    string
+		beforeFlush string
+		afterFlush  string
+		lookupCalls int
+	}{
+		{name: "host before global", hostID: " " + clusterID + " ", globalID: workloadClusterID, beforeFlush: clusterID, afterFlush: clusterID, lookupCalls: 1},
+		{name: "workload before host", workloadID: workloadClusterID, hostID: clusterID, beforeFlush: workloadClusterID, afterFlush: workloadClusterID},
+		{name: "late host", lateHostID: clusterID, afterFlush: clusterID, lookupCalls: 2},
+		{name: "late global", hostID: " ", globalID: clusterID, afterFlush: clusterID, lookupCalls: 2},
+		{name: "no ID", hostID: " ", globalID: " ", lookupCalls: 2},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			m, _ := newInsertionTestManagerV2(t)
+			remoteStorage, received := newSecDumpTestIntake(t)
+			m.remoteStorage = remoteStorage
+			m.configuredStorageRequests = perFormatStorageRequests([]config.StorageRequest{
+				config.NewStorageRequest(config.RemoteStorage, config.Protobuf, true, ""),
+			})
+			lookupCalls := 0
+			hostID := tc.hostID
+			m.clusterIDResolver = func() string {
+				lookupCalls++
+				return hostID
+			}
+			tagger := &lateGlobalTagger{
+				containerTags: []string{"image_name:" + testImageName, "image_tag:v1", "orch_cluster_id: ", "orch_cluster_id:" + tc.workloadID},
+			}
+			if tc.beforeFlush != "" {
+				tagger.setGlobalTags([]string{"orch_cluster_id:" + tc.globalID})
+			}
+			m.resolvers.TagsResolver = tags.NewResolver(0, tagger, m.resolvers.CGroupResolver, nil)
+
+			event := newTestEventV2(model.ExecEventType, "v1", "known")
+			workloadTags, err := m.resolvers.TagsResolver.ResolveWithErr(getWorkloadIDFromEvent(event))
+			require.NoError(t, err)
+			event.ProcessContext.Process.ContainerContext.Tags = workloadTags
+			p, inserted, _ := m.insertEventIntoProfile(event)
+			require.True(t, inserted)
+			_, err = m.ListActivityDumps(&api.ActivityDumpListParams{})
+			require.NoError(t, err)
+			require.Zero(t, lookupCalls)
+
+			require.NoError(t, m.persistProfile(p))
+			assertIntakeClusterID(t, received, tc.beforeFlush)
+			hostID = tc.lateHostID
+			tagger.setGlobalTags([]string{"orch_cluster_id:", "orch_cluster_id:" + tc.globalID})
+			require.NoError(t, m.persistProfile(p))
+			assertIntakeClusterID(t, received, tc.afterFlush)
+			assert.Equal(t, tc.lookupCalls, lookupCalls)
+		})
+	}
+}
+
+func TestManagerOrchClusterIDOnDumps(t *testing.T) {
+	const clusterID = "87654321-4321-4321-4321-210987654321"
+	t.Setenv("DD_ORCHESTRATOR_CLUSTER_ID", "")
+	remoteStorage, received := newSecDumpTestIntake(t)
+	tagger := &lateGlobalTagger{}
+	m := &Manager{
+		statsdClient:  &statsd.NoOpClient{},
+		resolvers:     &resolvers.EBPFResolvers{TagsResolver: tags.NewResolver(0, tagger, nil, nil)},
+		remoteStorage: remoteStorage,
+	}
+	requests := perFormatStorageRequests([]config.StorageRequest{
+		config.NewStorageRequest(config.RemoteStorage, config.Protobuf, true, ""),
+	})
+	selector, err := cgroupModel.NewWorkloadSelector(testImageName, "v1")
+	require.NoError(t, err)
+	p := profile.New(profile.WithWorkloadSelector(selector))
+
+	require.NoError(t, m.persist(p, requests, m.resolveClusterID))
+	assertIntakeClusterID(t, received, "")
+	tagger.setGlobalTags([]string{"orch_cluster_id:" + clusterID})
+	require.NoError(t, m.persist(p, requests, m.resolveClusterID))
+	assertIntakeClusterID(t, received, clusterID)
+}
+
+func TestSecDumpIntakeHeaderUsesEncodedTags(t *testing.T) {
+	remoteStorage, received := newSecDumpTestIntake(t)
+	selector, err := cgroupModel.NewWorkloadSelector(testImageName, "v1")
+	require.NoError(t, err)
+	p := profile.New(profile.WithWorkloadSelector(selector))
+	p.SetOrchClusterID("original-id")
+	raw, dumpTags, err := p.EncodeWithDumpTags(config.Protobuf)
+	require.NoError(t, err)
+
+	p.PrepareNewVersion("v1", []string{"orch_cluster_id:new-id"}, 1, 1)
+	request := config.NewStorageRequest(config.RemoteStorage, config.Protobuf, true, "")
+	require.NoError(t, remoteStorage.PersistWithDumpTags(request, p, raw, dumpTags))
+	assertIntakeClusterID(t, received, "original-id")
+}
+
+type lateGlobalTagger struct {
+	mu            sync.Mutex
+	containerTags []string
+	globalTags    []string
+}
+
+func (l *lateGlobalTagger) Tag(_ types.EntityID, _ types.TagCardinality) ([]string, error) {
+	return l.containerTags, nil
+}
+
+func (l *lateGlobalTagger) GlobalTags(_ types.TagCardinality) ([]string, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return append([]string(nil), l.globalTags...), nil
+}
+
+func (l *lateGlobalTagger) setGlobalTags(tags []string) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.globalTags = append([]string(nil), tags...)
 }

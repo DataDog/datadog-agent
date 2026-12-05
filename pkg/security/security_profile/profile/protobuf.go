@@ -286,6 +286,11 @@ func secDumpProtoToProfile(p *Profile, ad *adprotov1.SecDump) {
 
 // EncodeSecDumpProtobuf encodes a Profile to its SecDump protobuf binary representation
 func (p *Profile) EncodeSecDumpProtobuf() (*bytes.Buffer, error) {
+	raw, _, err := p.encodeSecDumpProtobuf()
+	return raw, err
+}
+
+func (p *Profile) encodeSecDumpProtobuf() (*bytes.Buffer, []string, error) {
 	p.Lock()
 	defer p.Unlock()
 
@@ -294,9 +299,11 @@ func (p *Profile) EncodeSecDumpProtobuf() (*bytes.Buffer, error) {
 
 	raw, err := pad.MarshalVT()
 	if err != nil {
-		return nil, fmt.Errorf("couldn't encode in protobuf: %v", err)
+		return nil, nil, fmt.Errorf("couldn't encode in protobuf: %v", err)
 	}
-	return bytes.NewBuffer(raw), nil
+	tags := pad.Tags
+	pad.Tags = nil
+	return bytes.NewBuffer(raw), tags, nil
 }
 
 // DecodeSecDumpProtobuf decodes a SecDump binary representation

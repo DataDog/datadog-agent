@@ -86,6 +86,8 @@ type Manager struct {
 	kernelVersion *kernel.Version
 	newEvent      func() *model.Event
 	pathsReducer  *activity_tree.PathsReducer
+	orchClusterID atomic.String
+	clusterIDLock sync.Mutex
 
 	// fields from ActivityDumpManager
 	activityDumpLoadConfig *model.ActivityDumpLoadConfig
@@ -601,9 +603,16 @@ func (m *Manager) persistProfile(p *profile.Profile) error {
 	return nil
 }
 
-func (m *Manager) persist(p *profile.Profile, formatsRequests map[config.StorageFormat][]config.StorageRequest) error {
+func (m *Manager) resolveClusterID() string {
+	m.clusterIDLock.Lock()
+	defer m.clusterIDLock.Unlock()
+	return resolveOrchClusterID(&m.orchClusterID, nil, m.resolvers)
+}
+
+func (m *Manager) persist(p *profile.Profile, formatsRequests map[config.StorageFormat][]config.StorageRequest, resolveClusterID func() string) error {
 	for format, requests := range formatsRequests {
 		p.Metadata.Serialization = format.String()
+		enrichDumpClusterID(p, format, resolveClusterID)
 
 		// encode profile
 		data, err := p.Encode(format)
