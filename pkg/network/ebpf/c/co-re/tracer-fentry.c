@@ -249,7 +249,9 @@ int BPF_PROG(tcp_close, struct sock *sk, long timeout) {
     bpf_map_delete_elem(&tcp_ongoing_connect_pid, &skp_conn);
 
     // With socket counters, the connection is keyed by the pid that connected or accepted it, not the
-    // pid closing it, and its final counters are written before the flush.
+    // pid closing it, and its final counters are written before the flush. One that was never tracked
+    // is tracked now, with its lifetime counters and the closing pid.
+    sk_counters_recover(sk, &t);
     bool tracked = sk_counters_close(sk, &t);
 
     handle_tcp_failure_btf(sk, &t);
@@ -353,6 +355,11 @@ int BPF_PROG(tcp_done, struct sock *sk) {
         return 0;
     }
 
+    // a failed connection that was never tracked (see sk_counters_recover) is flushed here, before close()
+    if (!sto) {
+        sk_counters_recover(sk, &t);
+        sto = sk_counters_lookup(sk);
+    }
     if (sto) {
         struct tcp_sock *tp = tcp_sk_btf(sk);
         if (tp) {
@@ -552,6 +559,23 @@ int BPF_PROG(tcp_connect, struct sock *sk) {
     return 0;
 }
 
+// Backstop for socket counters: every TCP socket (IPv6 included) is destroyed through here, with its
+// counters still valid. A tracked socket still has its record only if no close path flushed it, e.g. when
+// a tcp_close run was skipped (fentry recursion guard). Without this its connection would keep the bytes
+// of the last poll, or none, and stay open until it expires.
+SEC("fentry/tcp_v4_destroy_sock")
+int BPF_PROG(sk_counters_tcp_destroy_sock, struct sock *sk) {
+    conn_tuple_t t = {};
+    if (!sk_counters_close(sk, &t)) {
+        return 0;
+    }
+    if (cleanup_conn(ctx, &t, sk) == 0) {
+        increment_telemetry_count(tcp_close_connection_flush);
+    }
+    sk_counters_untrack(sk);
+    return 0;
+}
+
 SEC("fexit/tcp_connect")
 int BPF_PROG(sk_counters_tcp_connect_exit, struct sock *sk, int ret) {
     if (ret != 0) {
@@ -581,7 +605,7 @@ int BPF_PROG(tcp_finish_connect, struct sock *sk, struct sk_buff *skb, int rc) {
     handle_tcp_stats_btf(&t, sk, tp, TCP_ESTABLISHED);
     handle_message(&t, 0, 0, CONN_DIRECTION_OUTGOING, 0, 0, PACKET_COUNT_NONE, sk);
     // normally already tracked from tcp_connect
-    if (sk_counters_enabled() && !bpf_sk_storage_get(&tcp_sk_counters, sk, 0, 0)) {
+    if (sk_counters_enabled() && !sk_counters_lookup(sk)) {
         sk_counters_track(sk, tp, &t, false);
     }
 
@@ -719,7 +743,7 @@ SEC("iter/bpf_sk_storage_map")
 int sk_counters_sync_iter(struct bpf_iter__bpf_sk_storage_map *ctx) {
     struct sock *sk = ctx->sk;
     tcp_sk_counters_t *sto = ctx->value;
-    if (!sk || !sto) {
+    if (!sk || !sto || sto->flushed) {
         return 0;
     }
     struct tcp_sock *tp = bpf_skc_to_tcp_sock(sk);

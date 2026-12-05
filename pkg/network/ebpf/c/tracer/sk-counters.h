@@ -50,7 +50,10 @@ typedef struct {
     // sent_bytes was frozen at tcp_done: after it the socket is in TCP_CLOSE, which no longer tells whether
     // write_seq includes a FIN
     __u8 sent_frozen;
-    __u16 _pad;
+    // the connection was flushed by a close path. The record is kept until the socket is freed (instead
+    // of deleted) so that tcp_close can tell a flushed connection from one that was never tracked.
+    __u8 flushed;
+    __u8 _pad;
     __u64 frozen_sent;
     // last absolute values written to conn_stats, and the offsets of the current conn_stats entry. When
     // userspace removes the entry (idle expiry) and traffic resumes, the new entry starts from zero like
@@ -185,6 +188,8 @@ static __always_inline void sk_counters_freeze_sent(struct sock *sk, struct tcp_
 
 // sk_counters_sync writes the socket's current counters into the conn_stats, tcp_stats and tcp_retransmits
 // entries of its connection. The tuple is copied out of sto first, since sto may be an iterator buffer.
+// Keep it inlined and called once per program: as a subprogram, its frame plus tcp_close's exceeds the
+// 512-byte combined stack limit on 6.8 (7.0 accepts it).
 static __always_inline void sk_counters_sync(struct sock *sk, struct tcp_sock *tp, tcp_sk_counters_t *sto) {
     conn_tuple_t t = sto->tup;
     __u64 sent = 0, recv = 0;
@@ -340,12 +345,16 @@ static __always_inline void sk_counters_track_existing(struct sock *sk, __u32 tg
     sk_counters_mark_side(&sto->tup);
 }
 
-// sk_counters_lookup returns the tracking record of sk, if any
+// sk_counters_lookup returns the tracking record of sk, if it is tracked and not yet flushed
 static __always_inline tcp_sk_counters_t *sk_counters_lookup(struct sock *sk) {
     if (!sk_counters_enabled()) {
         return NULL;
     }
-    return bpf_sk_storage_get(&tcp_sk_counters, sk, 0, 0);
+    tcp_sk_counters_t *sto = bpf_sk_storage_get(&tcp_sk_counters, sk, 0, 0);
+    if (!sto || sto->flushed) {
+        return NULL;
+    }
+    return sto;
 }
 
 // sk_counters_close syncs a closing connection and returns its conn_stats key in key. Returns false
@@ -363,8 +372,67 @@ static __always_inline bool sk_counters_close(struct sock *sk, conn_tuple_t *key
     return true;
 }
 
+// sk_counters_untrack marks a flushed connection's record
 static __always_inline void sk_counters_untrack(struct sock *sk) {
-    bpf_sk_storage_delete(&tcp_sk_counters, sk);
+    tcp_sk_counters_t *sto = bpf_sk_storage_get(&tcp_sk_counters, sk, 0, 0);
+    if (sto) {
+        sto->flushed = 1;
+    }
+}
+
+// sk_counters_recover starts tracking, at close, a connection that was never tracked, with baselines at
+// the start of the connection, so that the close sync that follows reports its whole-lifetime counters
+// under key t. A connection is never
+// tracked when the programs that start tracking it (fexit/inet_csk_accept, fexit/tcp_connect,
+// fentry/tcp_finish_connect) were skipped (fentry recursion guard) or couldn't allocate its record. The
+// syscall probes would still have counted its sends and receives.
+//
+// The lifetime counts need no baseline: rcv_nxt - bytes_received is the peer's ISN + 1 (bytes_received
+// counts data and the FIN, rcv_nxt both plus the SYN), and snd_una - bytes_acked is this end's ISN for an
+// active open (bytes_acked counts the SYN) and its ISN + 1 for a passive one (it doesn't count the SYN-ACK).
+// A socket that predates the tracer and was missed by the startup walk gets its lifetime counts too.
+static __always_inline void sk_counters_recover(struct sock *sk, conn_tuple_t *t) {
+    if (!sk_counters_enabled() || bpf_sk_storage_get(&tcp_sk_counters, sk, 0, 0)) {
+        return;
+    }
+    switch (sk->__sk_common.skc_state) {
+    case TCP_ESTABLISHED:
+    case TCP_CLOSE_WAIT:
+    case TCP_FIN_WAIT1:
+    case TCP_FIN_WAIT2:
+    case TCP_CLOSING:
+    case TCP_LAST_ACK:
+    case TCP_CLOSE:
+        break;
+    default:
+        return;
+    }
+    struct tcp_sock *tp = bpf_skc_to_tcp_sock(sk);
+    if (!tp) {
+        return;
+    }
+    // the accept hook records the direction when it ran; otherwise fall back to the listening port, which
+    // is gone if the listener closed first
+    bool passive = false;
+    conn_stats_ts_t *cs = bpf_map_lookup_elem(&conn_stats, t);
+    if (cs && cs->direction != CONN_DIRECTION_UNKNOWN) {
+        passive = cs->direction == CONN_DIRECTION_INCOMING;
+    } else {
+        port_binding_t pb = {.netns = t->netns, .port = t->sport};
+        u32 *port_count = bpf_map_lookup_elem(&port_bindings, &pb);
+        passive = port_count != NULL && *port_count > 0;
+    }
+
+    tcp_sk_counters_t *sto = bpf_sk_storage_get_or_create(tcp_sk_counters, sk, 0);
+    if (!sto) {
+        return;
+    }
+    bpf_memset(sto, 0, sizeof(tcp_sk_counters_t));
+    sto->tup = *t;
+    sto->base_bytes_acked = passive ? 0 : 1;
+    // the application's first byte is at the ISN + 1
+    sto->base_write_seq = tp->snd_una - (__u32)tp->bytes_acked + (passive ? 0 : 1);
+    sto->base_copied_seq = tp->rcv_nxt - (__u32)tp->bytes_received;
 }
 
 #endif // __TRACER_SK_COUNTERS_H
