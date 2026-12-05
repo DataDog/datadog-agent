@@ -907,7 +907,7 @@ func (t *Tracer) GetStats() (map[string]any, error) {
 			"last_check": t.lastCheck.Load(),
 		},
 		"universal_service_monitoring": t.usmMonitor.GetUSMStats(),
-		"conntracker":                 conntrackerStats(t.conntracker),
+		"conntracker":                  conntrackerStats(t.conntracker),
 	}, nil
 }
 
