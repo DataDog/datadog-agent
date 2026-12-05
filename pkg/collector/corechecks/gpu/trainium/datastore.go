@@ -1,0 +1,402 @@
+// Unless explicitly stated otherwise all files in this repository are licensed
+// under the Apache License Version 2.0.
+// This product includes software developed at Datadog (https://www.datadoghq.com/).
+// Copyright 2026-present Datadog, Inc.
+
+//go:build linux && nvml
+
+package trainium
+
+import (
+	"encoding/binary"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+	"unsafe"
+
+	"golang.org/x/sys/unix"
+
+	"github.com/DataDog/datadog-agent/pkg/util/log"
+)
+
+// The Neuron driver keeps a 128 KiB datastore per process and device, which the Neuron
+// runtime fills with per-NeuronCore counters and that monitoring tools map read-only
+// (neuron-monitor does the same). The layout below is the one of the driver's
+// share/neuron_driver_shared.h (aws-neuron-driver 2.32): a header, device counters,
+// the base counters of NeuronCores 0-3, and a section for NeuronCores 4-15.
+const (
+	// ioctlAcquireDatastore is NEURON_IOCTL_ACQUIRE_NEURON_DS: _IOR('N', 71, pointer).
+	ioctlAcquireDatastore = 0x80084e47
+
+	dsSignature        = "nds\x00"
+	dsCoreCounters     = 256 // NDS_NEURONCORE_COUNTERS_START
+	dsCoreCounterCount = 31  // NDS_NC_COUNTER_COUNT
+	dsBaseCores        = 4   // NDS_MAX_NEURONCORE_COUNT
+	dsExtCoreData      = 57984
+	dsExtCoreStride    = 96 // NDS_EXT_NEURONCORE_NC_DATA_COUNT
+	dsMaxCores         = 16
+
+	ncTimeInUse = 0  // picoseconds
+	ncMemFirst  = 22 // code, tensors, constants, scratchpad, misc device memory, in bytes
+	ncMemLast   = 26
+
+	// openRetryDelay is how long a device that could not be opened is left alone.
+	openRetryDelay = 5 * time.Minute
+	// idleCloseDelay is how long a device stays open with no process using it: while it
+	// is open, the driver's reset file does nothing and its cleanup after the last
+	// workload is delayed.
+	idleCloseDelay = 5 * time.Minute
+)
+
+// verifiedDatastoreVersions are the datastore format versions (written by the Neuron
+// runtime in the header) whose layout was checked on hardware: Neuron runtime 2.36 on
+// Inferentia2 and Trainium2. Datastores of other versions are not decoded.
+var verifiedDatastoreVersions = map[uint32]bool{100000: true}
+
+// datastoreInfo is struct neuron_ioctl_neuron_ds_info.
+type datastoreInfo struct {
+	pid        int32
+	_          [4]byte
+	mmapOffset uint64
+	size       uint32
+	_          [4]byte
+}
+
+// processCounters holds the counters a process reported for one device.
+type processCounters struct {
+	busyPS    []uint64 // busyPS is the busy time of each core of the device, in picoseconds
+	deviceMem uint64   // deviceMem is the device memory in use, in bytes
+}
+
+// procID identifies a process across runs: a pid, and the start time of the process
+// so that a reused pid is a different process.
+type procID struct {
+	pid   int
+	start uint64 // start is the start time of the process, in clock ticks after boot
+}
+
+// decodeDatastore reads the counters of the first cores NeuronCores of a datastore.
+func decodeDatastore(ds []byte, cores int) (processCounters, error) {
+	if len(ds) < dsExtCoreData+(dsMaxCores-dsBaseCores)*dsExtCoreStride*8 {
+		return processCounters{}, fmt.Errorf("datastore too small: %d bytes", len(ds))
+	}
+	if string(ds[:4]) != dsSignature {
+		return processCounters{}, errors.New("datastore not initialized by the runtime")
+	}
+	if version := binary.LittleEndian.Uint32(ds[4:8]); !verifiedDatastoreVersions[version] {
+		return processCounters{}, fmt.Errorf("unsupported datastore version %d", version)
+	}
+	if cores <= 0 || cores > dsMaxCores {
+		return processCounters{}, fmt.Errorf("unsupported core count %d", cores)
+	}
+	u64 := func(offset int) uint64 { return binary.LittleEndian.Uint64(ds[offset : offset+8]) }
+	coreCounter := func(core, counter int) uint64 {
+		if core < dsBaseCores {
+			return u64(dsCoreCounters + (core*dsCoreCounterCount+counter)*8)
+		}
+		return u64(dsExtCoreData + ((core-dsBaseCores)*dsExtCoreStride+counter)*8)
+	}
+	c := processCounters{busyPS: make([]uint64, cores)}
+	for core := 0; core < cores; core++ {
+		c.busyPS[core] = coreCounter(core, ncTimeInUse)
+		for counter := ncMemFirst; counter <= ncMemLast; counter++ {
+			c.deviceMem += coreCounter(core, counter)
+		}
+	}
+	return c, nil
+}
+
+// processSource reads per-process counters of Neuron devices.
+type processSource interface {
+	// devicePIDs returns the processes that have each device open, by host device index.
+	devicePIDs() map[int][]procID
+	// readProcesses returns the counters of the processes that have a datastore on a
+	// device. It returns nil while the device is not open yet.
+	readProcesses(index int, procs []procID, cores int) map[procID]processCounters
+	// closeIdle closes the devices that no process used for idleCloseDelay.
+	closeIdle(active map[int]bool)
+	close()
+}
+
+// processReader reads the datastores of the processes that use Neuron devices. It
+// keeps one read-write handle per device open for the life of the check, as
+// neuron-monitor does: each open takes a process slot of the device and logs a
+// kernel message, and the driver clears the datastores when its last handle closes.
+type processReader struct {
+	devRoot  string // devRoot holds the device nodes, /dev
+	procRoot string // procRoot is the host procfs, to find the processes using devices
+	sysRoot  string
+
+	mu         sync.Mutex
+	handles    map[int]*os.File // handles are the open devices, by host device index; nil once closed
+	opening    map[int]bool
+	failedAt   map[int]time.Time
+	lastUsed   map[int]time.Time // lastUsed is when a process last used each open device
+	warnedOpen map[int]bool      // warnedOpen records the devices already logged as not openable
+	warnedFds  bool              // warnedFds records that unreadable /proc fds were logged
+}
+
+func newProcessReader(devRoot, procRoot, sysRoot string) *processReader {
+	return &processReader{
+		devRoot: devRoot, procRoot: procRoot, sysRoot: sysRoot,
+		handles: map[int]*os.File{}, opening: map[int]bool{}, failedAt: map[int]time.Time{},
+		lastUsed: map[int]time.Time{}, warnedOpen: map[int]bool{},
+	}
+}
+
+// deviceNumbers returns the character device number of each Neuron device, by host
+// device index, from the sysfs dev files such as "237:3".
+func (r *processReader) deviceNumbers() map[uint64]int {
+	numbers := map[uint64]int{}
+	classDir := filepath.Join(r.sysRoot, "class", "neuron_device")
+	entries, err := os.ReadDir(classDir)
+	if err != nil {
+		return numbers
+	}
+	for _, entry := range entries {
+		if !deviceDirRegex.MatchString(entry.Name()) {
+			continue
+		}
+		index, err := strconv.Atoi(strings.TrimPrefix(entry.Name(), "neuron"))
+		if err != nil {
+			continue
+		}
+		raw, err := readString(filepath.Join(classDir, entry.Name(), "dev"))
+		if err != nil {
+			continue
+		}
+		majorStr, minorStr, _ := strings.Cut(raw, ":")
+		major, err1 := strconv.ParseUint(majorStr, 10, 32)
+		minor, err2 := strconv.ParseUint(minorStr, 10, 32)
+		if err1 == nil && err2 == nil {
+			numbers[unix.Mkdev(uint32(major), uint32(minor))] = index
+		}
+	}
+	return numbers
+}
+
+// devicePIDs returns the processes that have a Neuron device open, by host device
+// index. Processes are matched by the device number of their open files, not by path,
+// as containers see renumbered device nodes. Only files that look like Neuron device
+// nodes (a neuron* file in a dev directory: /dev/neuron0, or /host/dev/neuron3 for a
+// process chrooted into a mount of the host) are stat'ed, so that a file on a hung
+// network mount does not block the check.
+func (r *processReader) devicePIDs() map[int][]procID {
+	numbers := r.deviceNumbers()
+	if len(numbers) == 0 {
+		return nil
+	}
+	entries, err := os.ReadDir(r.procRoot)
+	if err != nil {
+		return nil
+	}
+	self := os.Getpid()
+	byDevice := map[int][]procID{}
+	for _, entry := range entries {
+		pid, err := strconv.Atoi(entry.Name())
+		if err != nil || pid == self {
+			continue
+		}
+		fdDir := filepath.Join(r.procRoot, entry.Name(), "fd")
+		fds, err := os.ReadDir(fdDir)
+		if err != nil {
+			if errors.Is(err, os.ErrPermission) && !r.warnedFds {
+				r.warnedFds = true
+				log.Warnf("Cannot list the open files of other processes (%s): per-process metrics of Neuron devices need the Agent to run as root or with CAP_SYS_PTRACE, and with the host PID namespace in a container", err)
+			}
+			continue // exited, or not readable without CAP_SYS_PTRACE
+		}
+		seen := map[int]bool{}
+		for _, fd := range fds {
+			fdPath := filepath.Join(fdDir, fd.Name())
+			if target, err := os.Readlink(fdPath); err != nil || !looksLikeNeuronNode(target) {
+				continue
+			}
+			var st unix.Stat_t
+			if unix.Stat(fdPath, &st) != nil || st.Mode&unix.S_IFMT != unix.S_IFCHR {
+				continue
+			}
+			index, ok := numbers[uint64(st.Rdev)]
+			if ok && !seen[index] {
+				seen[index] = true
+				byDevice[index] = append(byDevice[index], procID{pid: pid, start: r.startTime(entry.Name())})
+			}
+		}
+	}
+	return byDevice
+}
+
+// looksLikeNeuronNode reports whether an open file's path can be a Neuron device node.
+func looksLikeNeuronNode(path string) bool {
+	return strings.HasPrefix(filepath.Base(path), "neuron") && strings.Contains(path, "/dev/")
+}
+
+// startTime returns the start time of a process, field 22 of /proc/<pid>/stat, or 0.
+func (r *processReader) startTime(pid string) uint64 {
+	raw, err := readString(filepath.Join(r.procRoot, pid, "stat"))
+	if err != nil {
+		return 0
+	}
+	// The command name, field 2, is in parentheses and can contain spaces.
+	if i := strings.LastIndexByte(raw, ')'); i >= 0 {
+		raw = raw[i+1:]
+	}
+	fields := strings.Fields(raw) // fields[0] is field 3
+	if len(fields) < 20 {
+		return 0
+	}
+	start, _ := strconv.ParseUint(fields[19], 10, 64)
+	return start
+}
+
+// readProcesses returns the counters of the processes that have a datastore on a device.
+// The device handle is used under the lock, so that close never closes it during a read.
+func (r *processReader) readProcesses(index int, procs []procID, cores int) map[procID]processCounters {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	f := r.handleLocked(index)
+	if f == nil {
+		return nil
+	}
+	r.lastUsed[index] = time.Now()
+	out := map[procID]processCounters{}
+	for _, p := range procs {
+		counters, err := readDatastore(f, p.pid, cores)
+		if err != nil {
+			continue // no datastore: the process opened the device without running a model
+		}
+		out[p] = counters
+	}
+	return out
+}
+
+// handleLocked returns the open handle of a device, or starts opening it in the
+// background: an open waits while the device resets, so it never runs on the check
+// goroutine. A device that could not be opened is retried after openRetryDelay.
+func (r *processReader) handleLocked(index int) *os.File {
+	if r.handles == nil {
+		return nil
+	}
+	if f, ok := r.handles[index]; ok {
+		return f
+	}
+	if r.opening[index] || time.Since(r.failedAt[index]) < openRetryDelay {
+		return nil
+	}
+	r.opening[index] = true
+	go r.open(index)
+	return nil
+}
+
+func (r *processReader) open(index int) {
+	f, err := r.openDevice(index)
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	delete(r.opening, index)
+	if err != nil {
+		r.failedAt[index] = time.Now()
+		if !r.warnedOpen[index] {
+			r.warnedOpen[index] = true
+			log.Warnf("Not collecting per-process metrics of Neuron device %d, retrying every %s: %s", index, openRetryDelay, err)
+		}
+		return
+	}
+	if r.handles == nil { // closed meanwhile
+		f.Close()
+		return
+	}
+	r.handles[index] = f
+}
+
+// openDevice opens the device node of a Neuron device, found by its device number:
+// in a container, device nodes can be renumbered.
+func (r *processReader) openDevice(index int) (*os.File, error) {
+	var number uint64
+	found := false
+	for n, i := range r.deviceNumbers() {
+		if i == index {
+			number, found = n, true
+		}
+	}
+	if !found {
+		return nil, fmt.Errorf("no device number for Neuron device %d", index)
+	}
+	isDevice := func(path string) bool {
+		var st unix.Stat_t
+		return unix.Stat(path, &st) == nil && st.Mode&unix.S_IFMT == unix.S_IFCHR && uint64(st.Rdev) == number
+	}
+	path := filepath.Join(r.devRoot, "neuron"+strconv.Itoa(index))
+	if !isDevice(path) {
+		path = ""
+		entries, _ := os.ReadDir(r.devRoot)
+		for _, entry := range entries {
+			if candidate := filepath.Join(r.devRoot, entry.Name()); strings.HasPrefix(entry.Name(), "neuron") && isDevice(candidate) {
+				path = candidate
+				break
+			}
+		}
+	}
+	if path == "" {
+		return nil, fmt.Errorf("no device node under %s for Neuron device %d", r.devRoot, index)
+	}
+	return os.OpenFile(path, os.O_RDWR, 0)
+}
+
+// readDatastore returns the counters of a process on an open device.
+func readDatastore(f *os.File, pid int, cores int) (processCounters, error) {
+	if pid <= 0 {
+		// pid 0 would make the driver create a datastore for the Agent.
+		return processCounters{}, errors.New("invalid pid")
+	}
+	info := datastoreInfo{pid: int32(pid)}
+	if _, _, errno := unix.Syscall(unix.SYS_IOCTL, f.Fd(), ioctlAcquireDatastore, uintptr(unsafe.Pointer(&info))); errno != 0 {
+		return processCounters{}, errno
+	}
+	ds, err := unix.Mmap(int(f.Fd()), int64(info.mmapOffset), int(info.size), unix.PROT_READ, unix.MAP_SHARED)
+	if err != nil {
+		return processCounters{}, err
+	}
+	defer func() { _ = unix.Munmap(ds) }()
+	counters, err := decodeDatastore(ds, cores)
+	if err != nil {
+		return counters, err
+	}
+	// The driver hands an exited process's datastore to the next one: a datastore still
+	// signed after the read was not reset meanwhile.
+	if string(ds[:4]) != dsSignature {
+		return processCounters{}, errors.New("datastore reset while reading")
+	}
+	return counters, nil
+}
+
+// closeIdle closes the devices that no process used for idleCloseDelay.
+func (r *processReader) closeIdle(active map[int]bool) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	for index, f := range r.handles {
+		if active[index] {
+			r.lastUsed[index] = time.Now()
+			continue
+		}
+		if time.Since(r.lastUsed[index]) >= idleCloseDelay {
+			f.Close()
+			delete(r.handles, index)
+			delete(r.lastUsed, index)
+		}
+	}
+}
+
+// close closes the device handles. It waits for a read in progress.
+func (r *processReader) close() {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	for _, f := range r.handles {
+		f.Close()
+	}
+	r.handles = nil
+}

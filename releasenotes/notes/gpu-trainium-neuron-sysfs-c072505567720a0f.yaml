@@ -1,0 +1,35 @@
+# Each section from every release note are combined when the
+# CHANGELOG.rst is rendered. So the text needs to be worded so that
+# it does not depend on any information only available in another
+# section. This may mean repeating some details, but each section
+# must be readable independently of the other.
+#
+# Each section note must be formatted as reStructuredText.
+---
+features:
+  - |
+    GPU monitoring: add preliminary support for AWS Trainium, and Inferentia2,
+    which uses the same Neuron driver. A new ``trainium`` check reads NeuronCore
+    busy time, device memory, ECC error counters and temperature from the Neuron
+    driver's sysfs files and reports them with the GPU metric names. On
+    Kubernetes, device metrics are
+    tagged with the pods allocated ``aws.amazon.com/neuron`` or
+    ``aws.amazon.com/neuroncore`` resources. Enable it with
+    ``gpu.trainium.enabled: true`` alongside ``gpu.enabled: true``. It needs
+    Neuron driver 2.31 or later, and neither neuron-monitor, device access nor a
+    RuntimeClass. Hosts with Neuron devices get the ``gpu_host:true`` host tag
+    only when Trainium collection is enabled, and the NVIDIA GPU check stays idle
+    on them.
+  - |
+    GPU monitoring: with ``gpu.trainium.process_metrics.enabled: true``, the
+    ``trainium`` check also reports the device memory and NeuronCore activity of
+    each process using AWS Neuron devices, read from the Neuron driver like
+    neuron-monitor does. The Agent then keeps the Neuron devices open while it
+    runs, and needs the host PID namespace, the Neuron device nodes and
+    ``CAP_SYS_PTRACE`` in containers.
+enhancements:
+  - |
+    Kubernetes containers and pods that request AWS Neuron resources
+    (``aws.amazon.com/neuron``, ``aws.amazon.com/neuroncore``) are now tagged
+    with ``gpu_vendor:amazon``, as those requesting NVIDIA, AMD or Intel GPUs are
+    tagged with their vendor.

@@ -37,6 +37,7 @@ AGENT_CORECHECKS = [
     "gpu",
     "amd_gpu",
     "tpu",
+    "trainium",
     "nccl",
     "discovery",
     "versa",

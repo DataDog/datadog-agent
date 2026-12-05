@@ -177,6 +177,42 @@ properties:
           (localhost:8353) and the libtpu runtime metrics of the workload (localhost:8431),
           which needs host networking for a containerized Agent. No device access or
           RuntimeClass is required.
+  trainium:
+    node_type: section
+    type: object
+    properties:
+      enabled:
+        node_type: setting
+        type: boolean
+        default: false
+        comment: |-
+          Enables AWS Neuron device monitoring (Trainium, and Inferentia2, which uses the
+          same driver). Only applies when gpu.enabled is true. Metrics are read from the
+          Neuron driver's sysfs files (/sys/class/neuron_device), which needs driver 2.31
+          or later (aws-neuronx-dkms). No device access, RuntimeClass or neuron-monitor
+          is required.
+      process_metrics:
+        node_type: section
+        type: object
+        properties:
+          enabled:
+            node_type: setting
+            type: boolean
+            default: false
+            comment: |-
+              Collects the memory and NeuronCore activity of each process using AWS Neuron
+              devices, from the Neuron driver's per-process datastore, as neuron-monitor does.
+              Only applies when gpu.trainium.enabled is true. The Agent keeps each Neuron
+              device open (/dev/neuron*) while it runs, as neuron-monitor does. This takes one
+              of the driver's 32 process slots of the device, makes the device's sysfs reset
+              file a no-op, delays the driver's cleanup of the datastores and memory left when
+              all workloads exit, and keeps the neuron kernel module in use (unload or upgrade
+              it with the Agent stopped); a device is closed after 5 minutes without processes.
+              To find the processes using the devices, the Agent lists the open files of all
+              processes at each run: it needs root or CAP_SYS_PTRACE on hosts (the Agent package
+              runs as dd-agent: grant the capability, for example with systemd
+              AmbientCapabilities), and the host PID namespace, the Neuron device nodes and
+              CAP_SYS_PTRACE in containers.
   disabled_collectors:
     node_type: setting
     type: array
