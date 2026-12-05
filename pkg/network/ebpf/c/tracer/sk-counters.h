@@ -63,6 +63,13 @@ typedef struct {
     __u64 reported_recv;
     __u64 offset_sent;
     __u64 offset_recv;
+    // socket fields at the last sync: when none moved, nothing that a sync reports changed (data, ACKs,
+    // retransmits and FINs move the segment counters; the application's writes and reads move write_seq
+    // and copied_seq), so the poll skips the socket without the conn_stats lookup
+    __u32 last_segs_in;
+    __u32 last_segs_out;
+    __u32 last_write_seq;
+    __u32 last_copied_seq;
 } tcp_sk_counters_t;
 
 BPF_SK_STORAGE_MAP(tcp_sk_counters, tcp_sk_counters_t);
@@ -76,6 +83,17 @@ static __always_inline bool sk_counters_enabled() {
 static __always_inline __u64 sk_counters_sent_mode() {
     __u64 val = 0;
     LOAD_CONSTANT("tcp_socket_counters_sent_mode", val);
+    return val;
+}
+
+// tcp_socket_counters_pid: 0 = the pid that connected or accepted; 1 = move the bytes since the last poll to
+// the pid that closes the connection, when it differs
+#define SK_COUNTERS_PID_CONNECT 0
+#define SK_COUNTERS_PID_CLOSER 1
+
+static __always_inline __u64 sk_counters_pid_mode() {
+    __u64 val = 0;
+    LOAD_CONSTANT("tcp_socket_counters_pid_mode", val);
     return val;
 }
 
@@ -197,6 +215,16 @@ static __always_inline void sk_counters_freeze_sent(struct sock *sk, struct tcp_
 // Keep it inlined and called once per program: as a subprogram, its frame plus tcp_close's exceeds the
 // 512-byte combined stack limit on 6.8 (7.0 accepts it).
 static __always_inline void sk_counters_sync(struct sock *sk, struct tcp_sock *tp, tcp_sk_counters_t *sto) {
+    __u32 segs_in = tp->segs_in, segs_out = tp->segs_out, write_seq = tp->write_seq, copied_seq = tp->copied_seq;
+    if (segs_in == sto->last_segs_in && segs_out == sto->last_segs_out && write_seq == sto->last_write_seq &&
+        copied_seq == sto->last_copied_seq) {
+        return;
+    }
+    sto->last_segs_in = segs_in;
+    sto->last_segs_out = segs_out;
+    sto->last_write_seq = write_seq;
+    sto->last_copied_seq = copied_seq;
+
     conn_tuple_t t = sto->tup;
     __u64 sent = 0, recv = 0;
     sk_counters_read(sk, tp, sto, &sent, &recv);
@@ -372,6 +400,15 @@ static __always_inline bool sk_counters_close(struct sock *sk, conn_tuple_t *key
     tcp_sk_counters_t *sto = sk_counters_lookup(sk);
     if (!sto) {
         return false;
+    }
+    // With the closer pid mode, a connection closed by another process than the one that opened it (a
+    // pre-fork server's worker, a forked child that inherited it) is reported under the closer, with the
+    // bytes not yet reported under the opener, like the syscall probes report the bytes under the pid
+    // that sent or received them. The opener's entry keeps what it reported and expires.
+    if (sk_counters_pid_mode() == SK_COUNTERS_PID_CLOSER && key->pid != 0 && key->pid != sto->tup.pid) {
+        sto->offset_sent = sto->reported_sent;
+        sto->offset_recv = sto->reported_recv;
+        sto->tup.pid = key->pid;
     }
     struct tcp_sock *tp = bpf_skc_to_tcp_sock(sk);
     if (tp) {
