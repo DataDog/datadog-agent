@@ -1,0 +1,10 @@
+---
+enhancements:
+  - |
+    Custom OIDC delegated authentication (``delegated_auth.provider: oidc``) now
+    supports Private Action Runner (PAR) workload-token enrollment on Node Agent
+    and Cluster Agent. On each enrollment exchange, the Agent re-reads and
+    scope-checks ``delegated_auth.oidc.token_file``, sends the runner public-key
+    thumbprint for the ``par_enrollment`` grant over verified HTTPS, and uses the
+    returned workload token to enroll the runner when authorized by a matching
+    custom OIDC intake mapping with ``par_enrollment_enabled: true``.
