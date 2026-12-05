@@ -55,8 +55,8 @@
         - deps/gcrypt/**/*
         - deps/gpg-error/**/*
         - deps/libpgpr/**/*
-        - deps/libselinux.BUILD.bazel
-        - deps/libsepol.BUILD.bazel
+        - deps/libselinux/**/*
+        - deps/libsepol/**/*
         - deps/libxml2/**/*
         - deps/libxslt/**/*
         - deps/libyaml/**/*
@@ -65,7 +65,7 @@
         - deps/openscap/**/*
         - deps/openssl/**/*
         - deps/pcre2.BUILD.bazel
-        - deps/popt.BUILD.bazel
+        - deps/popt/**/*
         - deps/repos.MODULE.bazel
         - deps/rpm/**/*
         - deps/sqlite3.BUILD.bazel
@@ -73,7 +73,7 @@
         - deps/util-linux/**/*
         - deps/xmlsec/**/*
         - deps/xz/**/*
-        - deps/zlib.BUILD.bazel
+        - deps/zlib/**/*
         - deps/zstd.BUILD.bazel
       compare_to: $COMPARE_TO_BRANCH
     when: on_success
