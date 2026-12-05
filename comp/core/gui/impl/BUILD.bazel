@@ -48,6 +48,7 @@ go_library(
     importpath = "github.com/DataDog/datadog-agent/comp/core/gui/impl",
     visibility = ["//visibility:public"],
     deps = [
+        "//comp/api/api/apiimpl/observability",
         "//comp/api/api/def",
         "//comp/core/autodiscovery/impl",
         "//comp/core/autodiscovery/integration",
@@ -105,7 +106,14 @@ dd_agent_go_test(
     data = glob(["testdata/**"]),
     embed = [":impl"],
     deps = [
+        "//comp/api/api/apiimpl/observability",
         "//comp/core/config",
+        "//comp/core/ipc/def",
+        "//comp/core/sysprobeconfig/def",
+        "//comp/core/telemetry/def",
+        "//comp/core/telemetry/mock",
+        "//comp/def",
+        "//pkg/util/fxutil",
         "@com_github_stretchr_testify//assert",
         "@com_github_stretchr_testify//require",
     ] + select({
