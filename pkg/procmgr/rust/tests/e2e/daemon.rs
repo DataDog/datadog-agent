@@ -33,6 +33,109 @@ fn status_ready_without_config_dir() {
     status.assert_processes_count(StatusProcessesCount::zeros());
 }
 
+/// Writes a fleet policy `datadog.yaml` that cannot be parsed, and returns its directory for
+/// `DD_FLEET_POLICIES_DIR`. The environment supplies `log_level`, so the fleet file is only
+/// read for the problem it reports, which is held until the logger is up. (The file is never
+/// read at all when a value is set by the environment, so a broken Agent config cannot be used
+/// here.)
+fn unparseable_fleet_dir(env: &TestEnv) -> String {
+    let dir = env.env_root().join("fleet");
+    std::fs::create_dir_all(&dir).expect("failed to create fleet policy dir");
+    std::fs::write(dir.join("datadog.yaml"), "log_level: [unterminated\n")
+        .expect("failed to write fleet datadog.yaml");
+    dir.to_str().expect("temp dir is not UTF-8").to_owned()
+}
+
+/// An unreadable fleet policy file is held until the logger is up. With `log_level: error` the
+/// report still has to get through, and the INFO lines have to stay out.
+#[test]
+fn log_level_error_hides_info_but_reports_an_unreadable_config() {
+    let env = TestEnv::new();
+    let fleet_dir = unparseable_fleet_dir(&env);
+    let env = env
+        .with_daemon_env(&[
+            ("DD_FLEET_POLICIES_DIR", &fleet_dir),
+            ("DD_LOG_LEVEL", "error"),
+        ])
+        .start();
+
+    assert!(
+        env.daemon()
+            .wait_for_log_default("so its log_level was not applied"),
+        "the unreadable config was not reported: {:?}",
+        env.daemon().captured_logs()
+    );
+    assert_eq!(
+        env.daemon().count_log_matches("| INFO |"),
+        0,
+        "INFO lines at log_level error: {:?}",
+        env.daemon().captured_logs()
+    );
+}
+
+/// `off` asked for silence, so not even the report of an unreadable config is logged.
+#[test]
+fn log_level_off_silences_the_daemon() {
+    let env = TestEnv::new();
+    let fleet_dir = unparseable_fleet_dir(&env);
+    let mut env = env
+        .with_daemon_env(&[
+            ("DD_FLEET_POLICIES_DIR", &fleet_dir),
+            ("DD_LOG_LEVEL", "off"),
+        ])
+        .start();
+
+    // Everything the daemon wrote has to be captured before it is counted.
+    env.stop_daemon_and_drain_output();
+
+    assert_eq!(
+        env.daemon().count_log_matches("| PROCMGR |"),
+        0,
+        "output at log_level off: {:?}",
+        env.daemon().captured_logs()
+    );
+}
+
+/// `DD_LOG_LEVEL=debug` has the daemon log at debug, which the harness's `info` pin hides.
+#[test]
+fn log_level_debug_from_the_environment_shows_debug_lines() {
+    let env = TestEnv::new()
+        .with_daemon_env(&[("DD_LOG_LEVEL", "debug")])
+        .start();
+
+    assert!(
+        env.daemon().wait_for_log_default("| DEBUG |"),
+        "no debug line at log_level debug: {:?}",
+        env.daemon().captured_logs()
+    );
+}
+
+/// `log_level` in `datadog.yaml` is read from `DD_CONF_DIR`. Windows reads it from the
+/// ProgramData directory instead, so this runs where the variable applies.
+#[cfg(not(windows))]
+#[test]
+fn log_level_debug_from_datadog_yaml_shows_debug_lines() {
+    let env = TestEnv::new();
+    std::fs::write(env.env_root().join("datadog.yaml"), "log_level: debug\n")
+        .expect("failed to write datadog.yaml");
+    let conf_dir = env
+        .env_root()
+        .to_str()
+        .expect("temp dir is not UTF-8")
+        .to_owned();
+    // An empty `DD_LOG_LEVEL` counts as unset, which takes off the harness's `info` pin so
+    // the file decides.
+    let env = env
+        .with_daemon_env(&[("DD_CONF_DIR", &conf_dir), ("DD_LOG_LEVEL", "")])
+        .start();
+
+    assert!(
+        env.daemon().wait_for_log_default("| DEBUG |"),
+        "no debug line with log_level: debug in datadog.yaml: {:?}",
+        env.daemon().captured_logs()
+    );
+}
+
 #[test]
 fn test_cli_daemon_nonexistent_config_dir() {
     let env = TestEnv::with_missing_config_dir();
