@@ -429,6 +429,7 @@ async fn main() -> Result<()> {
         level: args.log_level,
         log_file: args.log_file.clone(),
         rotation: None,
+        console: true,
     })?;
     info!("Starting system-probe-lite");
     for arg in &args.unknown_args {

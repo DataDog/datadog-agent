@@ -5,9 +5,10 @@
 
 //! dd-procmgrd's own logging, configured from the Agent's `datadog.yaml`.
 //!
-//! `log_level`, `log_file_max_size` and `log_file_max_rolls` resolve like every other
-//! Agent setting that procmgr reads (fleet policy, then `DD_*` environment, then the file;
-//! see [`crate::config_gate`]), and mean what they mean for the Agent:
+//! `log_level`, `log_file_max_size`, `log_file_max_rolls`, `log_to_console` and
+//! `disable_file_logging` resolve like every other Agent setting that procmgr reads (fleet
+//! policy, then `DD_*` environment, then the file; see [`crate::config_gate`]), and mean what
+//! they mean for the Agent:
 //!
 //! * `log_level`: `trace`, `debug`, `info`, `warn` (or `warning`), `error`, `critical`
 //!   (procmgr has no level above `error`, so it reads as `error`) and `off`. The Agent's
@@ -15,16 +16,32 @@
 //!   applies, since procmgr has no packages to select.
 //! * `log_file_max_size`: `10Mb`, `10MB`, `1 GB`, or a byte count. Default `10Mb`.
 //! * `log_file_max_rolls`: rolled files to keep, `0` for no limit. Default `1`.
+//! * `log_to_console`: whether stdout gets the logs besides the file. Default `true`. A record
+//!   the file did not take still goes to stdout, so `false` never loses one. Unlike the
+//!   Agent, a scalar value that is not a boolean is not read as `false`: it is reported and
+//!   the default is used, since `false` would hide the logs. A value that is not a scalar (a
+//!   list or a map) is treated as unset, like for every other setting here.
+//! * `disable_file_logging`: on Linux and macOS, `true` leaves stdout as the only output, and
+//!   wins over `DD_PM_LOG_FILE`. Same reading of a bad value as `log_to_console`: reported, and
+//!   the file stays on. Windows ignores it (an invalid value is still reported there).
+//!
+//! On Linux and macOS the file is `dd-procmgr.log` in the default log directory of the Agent
+//! (see `unix_log_file`). It is a fixed path: it does not follow a custom `log_file` or
+//! `DD_COMMON_ROOT`, so a flare, which collects the directories the Agent logs to, only
+//! includes it when the Agent logs to the default one. `DD_PM_LOG_FILE` replaces the path, and
+//! an empty value turns the file off. On Windows the service passes its own path.
 //!
 //! The settings are read once at startup. Logging is not up yet while they are read, so a
 //! value that cannot be used, and a file that cannot be read or parsed, are held and
 //! reported through the logger afterwards.
 
+#[cfg(not(windows))]
+use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 
 use log::LevelFilter;
 
-use crate::config_gate;
+use crate::{agent_yaml, config_gate};
 
 const DEFAULT_MAX_SIZE: u64 = 10 << 20;
 const DEFAULT_MAX_ROLLS: u32 = 1;
@@ -36,6 +53,9 @@ const MAX_ROLLS_LIMIT: u32 = 1000;
 pub(crate) struct LogSettings {
     pub level: LevelFilter,
     pub rotation: dd_agent_log::Rotation,
+    pub console: bool,
+    /// `false` when `disable_file_logging` is set: no log file on Linux and macOS.
+    pub file_logging: bool,
 }
 
 impl Default for LogSettings {
@@ -46,6 +66,8 @@ impl Default for LogSettings {
                 max_size: DEFAULT_MAX_SIZE,
                 max_rolls: DEFAULT_MAX_ROLLS,
             },
+            console: true,
+            file_logging: true,
         }
     }
 }
@@ -77,19 +99,61 @@ const DEFAULT_CONFIG_PATH: &str = "/opt/datadog-agent/etc/datadog.yaml";
 #[cfg(all(not(windows), not(target_os = "macos")))]
 const DEFAULT_CONFIG_PATH: &str = crate::env::AGENT_CONFIG_PATH;
 
-/// Initializes the process logger with the configured level and rotation.
+/// The file dd-procmgrd appends its logs to on Linux and macOS, in the Agent's default log
+/// directory: `/var/log/datadog/dd-procmgr.log` on Linux and `<install dir>/logs/dd-procmgr.log`
+/// on macOS (the launchd plist sets `DD_INSTALL_DIR`, and `/opt/datadog-agent` is the default).
+///
+/// `DD_PM_LOG_FILE` is a supported override: it replaces the path, and an empty value turns
+/// the file off, leaving stdout only. A path that cannot be opened (or that is a symbolic link
+/// or has several hard links, which the logger refuses because the daemon can run as root) is
+/// reported on stderr and the daemon carries on with stdout only. Windows does not use this:
+/// the service names its own file.
+#[cfg(not(windows))]
+pub fn unix_log_file() -> Option<PathBuf> {
+    log_file_in(
+        std::env::var_os("DD_PM_LOG_FILE").as_deref(),
+        std::env::var_os("DD_INSTALL_DIR").as_deref(),
+    )
+}
+
+#[cfg(not(windows))]
+fn log_file_in(override_path: Option<&OsStr>, install_dir: Option<&OsStr>) -> Option<PathBuf> {
+    match override_path {
+        Some(path) if path.is_empty() => None,
+        Some(path) => Some(PathBuf::from(path)),
+        None => Some(default_log_file_in(install_dir)),
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn default_log_file_in(install_dir: Option<&OsStr>) -> PathBuf {
+    let dir = install_dir
+        .filter(|dir| !dir.is_empty())
+        .unwrap_or(OsStr::new("/opt/datadog-agent"));
+    Path::new(dir).join("logs").join("dd-procmgr.log")
+}
+
+#[cfg(all(not(windows), not(target_os = "macos")))]
+fn default_log_file_in(_install_dir: Option<&OsStr>) -> PathBuf {
+    PathBuf::from("/var/log/datadog/dd-procmgr.log")
+}
+
+/// Initializes the process logger with the configured level, rotation and console output.
 ///
 /// `log_file` is the file to append to besides stdout, `None` for stdout only. Rotation
-/// applies to that file, so it has no effect without one. At `log_level: off` the file is
-/// not opened.
+/// applies to that file, so it has no effect without one, and `log_to_console: false` has
+/// no effect either: stdout is then the only place to log to. At `log_level: off` the file
+/// is not opened.
 pub fn init(log_file: Option<PathBuf>) -> Result<(), log::SetLoggerError> {
     init_from(&agent_config_path(), log_file)
 }
 
 fn init_from(config_path: &Path, log_file: Option<PathBuf>) -> Result<(), log::SetLoggerError> {
     let (settings, problems) = resolve(config_path);
-    let log_file = log_file_for(settings.level, log_file);
-    let rotates = log_file.is_some();
+    // `disable_file_logging` is ignored on Windows, where the service names its own file.
+    let log_file = log_file_for(settings.level, log_file)
+        .filter(|_| cfg!(windows) || settings.file_logging);
+    let requested_file = log_file.as_ref().map(|path| path.display().to_string());
     dd_agent_log::init(dd_agent_log::LogConfig {
         logger_name: "PROCMGR",
         // `log::Level` has no `Off`, so the logger passes everything it is given and the
@@ -97,6 +161,7 @@ fn init_from(config_path: &Path, log_file: Option<PathBuf>) -> Result<(), log::S
         level: log::Level::Trace,
         log_file,
         rotation: Some(settings.rotation),
+        console: settings.console,
     })?;
 
     // Before the filter is lowered, so `log_level: error` does not hide that another
@@ -108,7 +173,8 @@ fn init_from(config_path: &Path, log_file: Option<PathBuf>) -> Result<(), log::S
 
     // The values may come from fleet policy, the environment or the file, so this does not
     // name a source.
-    if rotates {
+    // It says the file was asked for, not that it opened: a failure is on stderr.
+    if let Some(path) = requested_file {
         let rotation = if settings.rotation.max_size == 0 {
             "disabled".to_owned()
         } else {
@@ -121,8 +187,10 @@ fn init_from(config_path: &Path, log_file: Option<PathBuf>) -> Result<(), log::S
                 settings.rotation.max_size
             )
         };
+        let console = if settings.console { "on" } else { "off" };
         log::debug!(
-            "logging configured: level {}, rotation {rotation}",
+            "logging configured: level {}, log file {path} requested, rotation {rotation}, \
+             console {console}",
             settings.level
         );
     } else {
@@ -154,16 +222,27 @@ fn deferred_warnings(level: LevelFilter, problems: Vec<String>) -> Vec<String> {
 /// Reads the settings, with a message for each value that had to fall back to a default
 /// and for each config file that could not be read or parsed.
 fn resolve(config_path: &Path) -> (LogSettings, Vec<String>) {
-    let ([level, max_size, max_rolls], file_problems) = config_gate::resolve_agent_strings(
-        &config_path.to_string_lossy(),
-        ["log_level", "log_file_max_size", "log_file_max_rolls"],
-    );
+    let ([level, max_size, max_rolls, console, disable_file], file_problems) =
+        config_gate::resolve_agent_strings(
+            &config_path.to_string_lossy(),
+            [
+                "log_level",
+                "log_file_max_size",
+                "log_file_max_rolls",
+                "log_to_console",
+                "disable_file_logging",
+            ],
+        );
     let mut malformed = Vec::new();
     let level = setting_text("log_level", level, &mut malformed);
     let max_size = setting_text("log_file_max_size", max_size, &mut malformed);
     let max_rolls = setting_text("log_file_max_rolls", max_rolls, &mut malformed);
+    let console = setting_text("log_to_console", console, &mut malformed);
+    let disable_file = setting_text("disable_file_logging", disable_file, &mut malformed);
 
-    let (settings, problems) = settings_from(level, max_size, max_rolls);
+    let (mut settings, mut problems) = settings_from(level, max_size, max_rolls);
+    settings.console = flag("log_to_console", console, settings.console, &mut problems);
+    settings.file_logging = !flag("disable_file_logging", disable_file, false, &mut problems);
     let problems = file_problems
         .into_iter()
         .map(|problem| format!("{problem}, so its logging settings were not applied"))
@@ -190,6 +269,19 @@ fn setting_text(
             None
         }
     }
+}
+
+/// A boolean setting. Unset or empty is `default`. Text that is not a boolean is not read as
+/// `false` like the Agent does: it is reported and `default` is used, so a typo cannot turn
+/// off the console or the file by accident.
+fn flag(name: &str, text: Option<String>, default: bool, problems: &mut Vec<String>) -> bool {
+    let Some(text) = text.filter(|text| !text.trim().is_empty()) else {
+        return default;
+    };
+    agent_yaml::parse_bool_string(text.trim()).unwrap_or_else(|| {
+        problems.push(format!("invalid {name} {text:?}, using {default}"));
+        default
+    })
 }
 
 fn settings_from(
@@ -653,5 +745,218 @@ mod tests {
         ] {
             assert_eq!(deferred_warnings(level, problems.clone()), problems);
         }
+    }
+
+    #[test]
+    fn the_console_is_on_unless_log_to_console_says_otherwise() {
+        let _env = config_gate::test_env_guard();
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("datadog.yaml");
+
+        std::fs::write(&path, "log_level: info\n").unwrap();
+        assert!(resolve(&path).0.console);
+
+        for (text, expected) in [
+            ("false", false),
+            ("true", true),
+            ("\"0\"", false),
+            ("\"T\"", true),
+        ] {
+            std::fs::write(&path, format!("log_to_console: {text}\n")).unwrap();
+
+            let (settings, problems) = resolve(&path);
+
+            assert_eq!(settings.console, expected, "{text}");
+            assert!(problems.is_empty(), "{text}: {problems:?}");
+        }
+    }
+
+    #[test]
+    fn the_process_environment_overrides_log_to_console_in_the_file() {
+        let _env = config_gate::test_env_guard();
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("datadog.yaml");
+        std::fs::write(&path, "log_to_console: true\n").unwrap();
+        // SAFETY: the env guard is held, and it clears the name again on drop.
+        unsafe { std::env::set_var("DD_LOG_TO_CONSOLE", "false") };
+
+        assert!(!resolve(&path).0.console);
+    }
+
+    /// The Agent reads text that is not a boolean as `false`. Here that would hide the logs,
+    /// so the console stays on and the value is reported.
+    #[test]
+    fn an_unusable_log_to_console_keeps_the_console_on_and_is_reported() {
+        let _env = config_gate::test_env_guard();
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("datadog.yaml");
+        std::fs::write(&path, "log_to_console: sometimes\n").unwrap();
+
+        let (settings, problems) = resolve(&path);
+
+        assert!(settings.console);
+        assert_eq!(problems.len(), 1, "{problems:?}");
+        assert!(problems[0].contains("log_to_console"), "{problems:?}");
+    }
+
+    #[cfg(not(windows))]
+    #[test]
+    fn the_unix_log_file_is_next_to_the_agents_logs() {
+        #[cfg(target_os = "macos")]
+        {
+            let default = Some(PathBuf::from("/opt/datadog-agent/logs/dd-procmgr.log"));
+            assert_eq!(log_file_in(None, None), default);
+            assert_eq!(log_file_in(None, Some(OsStr::new(""))), default);
+            assert_eq!(
+                log_file_in(None, Some(OsStr::new("/Applications/datadog"))),
+                Some(PathBuf::from("/Applications/datadog/logs/dd-procmgr.log"))
+            );
+        }
+        #[cfg(not(target_os = "macos"))]
+        {
+            // Linux does not look at the install dir: the logs are under /var/log/datadog.
+            for install_dir in [None, Some(""), Some("/opt/datadog-agent")] {
+                assert_eq!(
+                    log_file_in(None, install_dir.map(OsStr::new)),
+                    Some(PathBuf::from("/var/log/datadog/dd-procmgr.log"))
+                );
+            }
+        }
+    }
+
+    #[cfg(not(windows))]
+    #[test]
+    fn dd_pm_log_file_replaces_the_default_and_an_empty_one_turns_the_file_off() {
+        let install_dir = Some(OsStr::new("/opt/datadog-agent"));
+        assert_eq!(
+            log_file_in(Some(OsStr::new("/tmp/pm.log")), install_dir),
+            Some(PathBuf::from("/tmp/pm.log"))
+        );
+        assert_eq!(log_file_in(Some(OsStr::new("")), install_dir), None);
+    }
+
+    /// A path that is not UTF-8 is still a path: it must not fall back to the default.
+    #[cfg(unix)]
+    #[test]
+    fn a_non_utf8_dd_pm_log_file_is_kept() {
+        use std::os::unix::ffi::OsStrExt;
+        let path = OsStr::from_bytes(b"/tmp/pm-\xff.log");
+
+        assert_eq!(log_file_in(Some(path), None), Some(PathBuf::from(path)));
+    }
+
+    #[test]
+    fn disable_file_logging_turns_the_file_off_and_a_bad_value_does_not() {
+        let _env = config_gate::test_env_guard();
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("datadog.yaml");
+
+        std::fs::write(&path, "log_level: info\n").unwrap();
+        assert!(resolve(&path).0.file_logging);
+
+        std::fs::write(&path, "disable_file_logging: true\n").unwrap();
+        let (settings, problems) = resolve(&path);
+        assert!(!settings.file_logging);
+        assert!(problems.is_empty(), "{problems:?}");
+
+        std::fs::write(&path, "disable_file_logging: nope\n").unwrap();
+        let (settings, problems) = resolve(&path);
+        assert!(settings.file_logging, "a typo must not turn the file off");
+        assert_eq!(problems.len(), 1, "{problems:?}");
+        assert!(problems[0].contains("disable_file_logging"), "{problems:?}");
+    }
+
+    #[test]
+    fn the_environment_turns_the_file_off_over_datadog_yaml() {
+        let _env = config_gate::test_env_guard();
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("datadog.yaml");
+        std::fs::write(&path, "disable_file_logging: false\n").unwrap();
+        // SAFETY: the env guard is held, and it clears the name again on drop.
+        unsafe { std::env::set_var("DD_DISABLE_FILE_LOGGING", "true") };
+
+        assert!(!resolve(&path).0.file_logging);
+    }
+
+    #[test]
+    fn fleet_policy_outranks_the_environment_for_log_to_console() {
+        let _env = config_gate::test_env_guard();
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("datadog.yaml");
+        std::fs::write(&path, "log_to_console: true\n").unwrap();
+        let fleet = dir.path().join("fleet");
+        std::fs::create_dir(&fleet).unwrap();
+        std::fs::write(fleet.join("datadog.yaml"), "log_to_console: false\n").unwrap();
+        // SAFETY: the env guard is held, and it clears the names again on drop.
+        unsafe {
+            std::env::set_var("DD_FLEET_POLICIES_DIR", &fleet);
+            std::env::set_var("DD_LOG_TO_CONSOLE", "true");
+        }
+
+        assert!(!resolve(&path).0.console);
+    }
+
+    #[test]
+    fn empty_and_whitespace_log_to_console_count_as_unset() {
+        let _env = config_gate::test_env_guard();
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("datadog.yaml");
+        for text in ["\"\"", "\"  \""] {
+            std::fs::write(&path, format!("log_to_console: {text}\n")).unwrap();
+
+            let (settings, problems) = resolve(&path);
+
+            assert!(settings.console, "{text}");
+            assert!(problems.is_empty(), "{text}: {problems:?}");
+        }
+    }
+
+    /// Plain `yes`, `no`, `on` and `off` are booleans to the YAML parser, as they are to the
+    /// Agent, and the quoted spellings are those of `strconv.ParseBool`. Text that is neither
+    /// is reported and keeps the console on (see the test above).
+    #[test]
+    fn log_to_console_reads_the_agents_boolean_spellings() {
+        let _env = config_gate::test_env_guard();
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("datadog.yaml");
+        for (text, expected) in [
+            ("\"1\"", true),
+            ("\"t\"", true),
+            ("\"TRUE\"", true),
+            ("\"0\"", false),
+            ("\"f\"", false),
+            ("\"False\"", false),
+            ("yes", true),
+            ("on", true),
+            ("no", false),
+            ("off", false),
+        ] {
+            std::fs::write(&path, format!("log_to_console: {text}\n")).unwrap();
+
+            let (settings, problems) = resolve(&path);
+
+            assert_eq!(settings.console, expected, "{text}");
+            assert!(problems.is_empty(), "{text}: {problems:?}");
+        }
+    }
+
+    #[test]
+    fn a_bad_log_to_console_does_not_discard_the_other_settings() {
+        let _env = config_gate::test_env_guard();
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("datadog.yaml");
+        std::fs::write(
+            &path,
+            "log_to_console: sometimes\nlog_level: debug\nlog_file_max_size: 2MB\nlog_file_max_rolls: 4\n",
+        )
+        .unwrap();
+
+        let (settings, problems) = resolve(&path);
+
+        assert!(settings.console);
+        assert_eq!(settings.level, LevelFilter::Debug);
+        assert_eq!(settings.rotation.max_size, 2 << 20);
+        assert_eq!(settings.rotation.max_rolls, 4);
+        assert_eq!(problems.len(), 1, "{problems:?}");
     }
 }
