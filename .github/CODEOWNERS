@@ -1024,6 +1024,7 @@
 /comp/core/workloadmeta/collectors/internal/process                   @DataDog/container-experiences
 /comp/core/workloadmeta/collectors/internal/remote/sbomcollector      @DataDog/agent-security
 /comp/core/workloadmeta/collectors/sbomutil                           @DataDog/agent-security
+/comp/core/workloadmeta/collectors/util/kube_object_entity*.go        @DataDog/container-platform @DataDog/container-integrations
 /comp/core/tagger/collectors                                          @DataDog/container-platform @DataDog/container-integrations
 /comp/core/tagger/types/entity_id.go                                  @DataDog/container-platform @DataDog/agent-data-plane
 /pkg/sbom/                                                            @DataDog/agent-security @DataDog/container-integrations

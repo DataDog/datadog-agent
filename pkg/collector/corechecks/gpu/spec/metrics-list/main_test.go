@@ -55,3 +55,10 @@ func TestBuildMetricRowsRejectsUnsupportedMetrics(t *testing.T) {
 	_, err = buildMetricRows(specs)
 	assert.ErrorContains(t, err, "unsupported on all known architectures")
 }
+
+func TestGranularityTags(t *testing.T) {
+	assert.Equal(t, "{gpu_uuid,host}", granularityTags(gpuspec.MetricSpec{Tagsets: []string{"device"}}))
+	assert.Equal(t, "{gpu_uuid,host,pid}", granularityTags(gpuspec.MetricSpec{Tagsets: []string{"device", "process"}}))
+	// Host-level metrics, such as GPUDirect Storage driver stats, have no per-GPU series.
+	assert.Equal(t, "{host,gds_op}", granularityTags(gpuspec.MetricSpec{Tagsets: []string{}, CustomTags: []string{"gds_op"}}))
+}

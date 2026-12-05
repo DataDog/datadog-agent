@@ -39,6 +39,12 @@ go_shim(
     tool = "@com_github_frapposelli_wwhrd//:wwhrd",
 )
 
+alias(
+    name = "test2json",
+    actual = "//internal/tools/test2json",
+    visibility = ["//visibility:public"],
+)
+
 pkg_files(
     name = "gotestsum_exe",
     srcs = ["@tools_gotest_gotestsum//:gotestsum"],

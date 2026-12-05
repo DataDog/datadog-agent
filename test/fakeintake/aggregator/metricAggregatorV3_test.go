@@ -6,10 +6,11 @@
 package aggregator
 
 import (
+	"github.com/DataDog/datadog-agent/pkg/zstd"
+
 	"testing"
 	"time"
 
-	"github.com/DataDog/zstd"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/protobuf/encoding/protowire"
@@ -196,7 +197,7 @@ func buildCompressedV3Payload(t *testing.T, raw []byte) []byte {
 
 func zstdCompress(t *testing.T, raw []byte) []byte {
 	t.Helper()
-	compressed, err := zstd.CompressLevel(nil, raw, 1)
+	compressed, err := zstd.CompressLevel(nil, raw, zstd.LevelFromInt(1))
 	require.NoError(t, err)
 	return compressed
 }

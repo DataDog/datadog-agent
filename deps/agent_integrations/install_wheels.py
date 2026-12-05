@@ -2,6 +2,8 @@
 """Install wheel files into the Agent embedded Python layout."""
 
 import argparse
+import filecmp
+import json
 import shutil
 import zipfile
 from pathlib import Path, PurePosixPath
@@ -53,8 +55,22 @@ def parse_args() -> argparse.Namespace:
         "--platform",
         choices=("posix", "windows"),
     )
+    parser.add_argument(
+        "--duplicates",
+        type=Path,
+        help="JSON object mapping installed duplicate files to the relative path of the file they duplicate.",
+    )
     parser.add_argument("wheels", nargs="+", type=Path)
     return parser.parse_args()
+
+
+def remove_duplicates(runtime_output: Path, duplicates_file: Path) -> None:
+    for duplicate, target in json.loads(duplicates_file.read_text()).items():
+        duplicate_path = runtime_output / duplicate
+        target_path = duplicate_path.parent / target
+        if not filecmp.cmp(duplicate_path, target_path, shallow=False):
+            raise ValueError(f"{duplicate} is expected to be identical to {target}")
+        duplicate_path.unlink()
 
 
 def expand_wheels(paths: list[Path]) -> list[Path]:
@@ -109,6 +125,9 @@ def main():
                 destination=destination,
                 additional_metadata={},
             )
+
+    if args.duplicates:
+        remove_duplicates(args.runtime_output, args.duplicates)
 
     # Move the scripts directory to the requested location
     if bin_path.exists():

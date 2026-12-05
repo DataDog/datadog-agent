@@ -301,6 +301,7 @@ def build_sysprobe_binary(
         coverage=os.getenv("E2E_COVERAGE_PIPELINE") == "true",
         env=env,
         fips_backend=fips_backend,
+        install_path=install_path,
     )
 
 

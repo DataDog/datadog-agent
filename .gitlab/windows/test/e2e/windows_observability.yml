@@ -61,8 +61,6 @@ new-e2e-alp-windows:
     TARGETS: ./tests/agent-log-pipelines
     TEAM: agent-log-pipelines
     EXTRA_PARAMS: --run "Windows"
-  # Temporary for #incident-44744
-  allow_failure: true
   retry: !reference [.retry_only_infra_failure, retry]
 
 new-e2e-cws-windows:

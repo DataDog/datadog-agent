@@ -1,0 +1,31 @@
+http_archive = use_repo_rule("@bazel_tools//tools/build_defs/repo:http.bzl", "http_archive")
+
+constants_repo = use_repo_rule("//bazel/repo:constants_repo.bzl", "constants_repo")
+
+PCRE2_VERSION = "10.49"
+
+PCRE2_URL = "https://github.com/PCRE2Project/pcre2/releases/download/pcre2-{0}/pcre2-{0}.tar.bz2".format(PCRE2_VERSION)
+
+# Read by pcre2.BUILD.bazel for the package_metadata purl.
+constants_repo(
+    name = "pcre2_constants",
+    items = {
+        "URL": PCRE2_URL,
+        "VERSION": PCRE2_VERSION,
+    },
+)
+
+# PCRE2 has native bazel support.
+# They expose a :pcre2 label for the main library
+http_archive(
+    name = "pcre2",
+    files = {
+        # We still need to vendor the build file as long as we need .pc files
+        "BUILD.bazel": "//deps/pcre2:pcre2.BUILD.bazel",
+    },
+    sha256 = "53c156e1ba416a20da8e65395daa132da0d80e76910424caca3fcdae7831d384",
+    strip_prefix = "pcre2-{}".format(PCRE2_VERSION),
+    urls = [
+        PCRE2_URL,
+    ],
+)
