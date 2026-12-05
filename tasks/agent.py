@@ -35,10 +35,12 @@ from tasks.libs.common.utils import (
     _resolve_target_platform,
     bin_name,
     get_build_flags,
+    get_embedded_path,
     get_version,
     gitlab_section,
 )
 from tasks.libs.releasing.version import create_version_json
+from tasks.libs.types.arch import Arch
 from tasks.rtloader import clean as rtloader_clean
 from tasks.rtloader import install as rtloader_install
 from tasks.rtloader import install_with_bazel as rtloader_install_with_bazel
@@ -51,6 +53,56 @@ from tasks.windows_resources import build_messagetable, build_rc, versioninfo_va
 BIN_DIR = os.path.join(".", "bin")
 BIN_PATH = os.path.join(BIN_DIR, "agent")
 AGENT_TAG = "datadog/agent:master"
+RC_X509_INSTALL_TARGET = "@libdd_rc_source//:install_rc_x509_ffi_build_files"
+# The (target_platform, Arch.bazel_cpu) pairs that libdd-rc's native library
+# is built for, and the Bazel platform of each cross-compiling installer. Keep
+# in sync with _PLATFORMS in deps/libdd_rc/install.bzl.
+RC_X509_INSTALL_PLATFORMS = {
+    ("linux", "arm64"): "linux_arm64",
+    ("linux", "x86_64"): "linux_x86_64",
+    ("darwin", "arm64"): "macos_arm64",
+    ("darwin", "x86_64"): "macos_x86_64",
+    ("win32", "x86_64"): "windows_x86_64",
+}
+
+
+def rc_x509_install_target(target_platform, arch):
+    """Return the install target that stages the rc-x509 build inputs for the target.
+
+    Like ebpf_install_target: native builds use the plain installer, and cross
+    builds pick the installer for the target, since --platforms would build the
+    installer for the target too, and it could not run here.
+    """
+    platform = RC_X509_INSTALL_PLATFORMS.get((target_platform, arch.bazel_cpu))
+    if platform is None:
+        raise Exit(
+            f"the rc-x509 client isn't available for {target_platform}/{arch.name}",
+            code=1,
+        )
+    if target_platform == sys.platform and not arch.is_cross_compiling():
+        return RC_X509_INSTALL_TARGET
+    return f"{RC_X509_INSTALL_TARGET}_{platform}"
+
+
+def needs_rc_x509_build_files(flavor, target_platform, arch, enable_bazel):
+    """Whether a non-Bazel Agent build must install the rc-x509 native link inputs.
+
+    Elsewhere the module's no-op variant is built, which links nothing.
+    """
+    return (
+        # IoT doesn't import the module, and FIPS builds get its no-op variant.
+        not flavor.is_iot()
+        and not flavor.is_fips()
+        and (target_platform, arch.bazel_cpu) in RC_X509_INSTALL_PLATFORMS
+        and not enable_bazel
+    )
+
+
+def install_rc_x509_build_files(embedded_path, target_platform, arch):
+    """Install the rc-x509 header and static library into embedded_path's include/ and lib/."""
+    # Resolve the target first, so an unsupported target fails before staging anything.
+    target = rc_x509_install_target(target_platform, arch)
+    bazel("run", target, "--", f"--destdir={embedded_path}")
 
 
 @task
@@ -124,6 +176,14 @@ def build(
     if not glibc:
         build_tags = list(set(build_tags).difference({"nvml"}))
 
+    target_arch = Arch.from_str(os.getenv("GOARCH") or "local")
+    include_rc_x509 = needs_rc_x509_build_files(flavor, target_platform, target_arch, enable_bazel)
+    if include_rc_x509:
+        if embedded_path is None:
+            embedded_path = get_embedded_path()
+        with gitlab_section("Install rc-x509 native build inputs", collapsed=True):
+            install_rc_x509_build_files(embedded_path, target_platform, target_arch)
+
     if enable_bazel:
         if exclude_rtloader:
             raise Exit(
@@ -172,6 +232,7 @@ def build(
         rtloader_root=rtloader_root,
         python_home_3=python_home_3,
         include_python="python" in build_tags,
+        include_rc_x509=include_rc_x509,
         target_platform=target_platform,
     )
 

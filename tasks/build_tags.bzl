@@ -59,6 +59,7 @@ ALL_TAGS = set([
     "podman",
     "python",
     "requirefips",  # used for Linux FIPS mode to avoid having to set GOFIPS
+    "rcx509_nonfips",  # links libdd-rc v0.1.0's x509 client without the AWS-LC FIPS library; drop with the next libdd-rc pin
     "seclmax",  # used for security agent/system-probe to compile the full feature set of secl
     "serverless",
     "sharedlibrarycheck",
@@ -117,6 +118,7 @@ AGENT_TAGS = set([
     "otlp",
     "podman",
     "python",
+    "rcx509_nonfips",
     "sharedlibrarycheck",
     "systemd",
     "systemprobechecks",

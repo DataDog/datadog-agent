@@ -251,6 +251,31 @@ class TestGetVersionLdflags(unittest.TestCase):
 
 class TestGetBuildFlags(unittest.TestCase):
     @mock.patch("tasks.libs.common.utils.get_version_ldflags", return_value="")
+    def test_rc_x509_adds_the_embedded_include_and_lib_directories(self, _get_version_ldflags):
+        _, _, env = get_build_flags(
+            mock.Mock(), embedded_path="/opt/agent/embedded", include_rc_x509=True, target_platform="linux"
+        )
+
+        self.assertIn("-I/opt/agent/embedded/include", env["CGO_CFLAGS"].replace("\\", "/"))
+        self.assertIn("-L/opt/agent/embedded/lib", env["CGO_LDFLAGS"].replace("\\", "/"))
+        self.assertNotIn("-static", env["CGO_LDFLAGS"])
+
+    @mock.patch("tasks.libs.common.utils.get_version_ldflags", return_value="")
+    def test_rc_x509_links_the_mingw_runtime_statically_on_windows(self, _get_version_ldflags):
+        _, _, env = get_build_flags(
+            mock.Mock(), embedded_path="/opt/agent/embedded", include_rc_x509=True, target_platform="win32"
+        )
+
+        self.assertIn("-L/opt/agent/embedded/lib -static", env["CGO_LDFLAGS"].replace("\\", "/"))
+
+    @mock.patch("tasks.libs.common.utils.get_version_ldflags", return_value="")
+    def test_rc_x509_flags_are_not_added_by_default(self, _get_version_ldflags):
+        _, _, env = get_build_flags(mock.Mock(), embedded_path="/opt/agent/embedded", target_platform="linux")
+
+        self.assertNotIn("/opt/agent/embedded/include", env["CGO_CFLAGS"].replace("\\", "/"))
+        self.assertNotIn("/opt/agent/embedded/lib", env.get("CGO_LDFLAGS", "").replace("\\", "/"))
+
+    @mock.patch("tasks.libs.common.utils.get_version_ldflags", return_value="")
     @mock.patch("tasks.libs.common.utils.get_rtloader_paths", return_value=(["/dev/embedded/lib"], "", ""))
     def test_infers_python_home_from_bazel_rtloader_path(self, _get_rtloader_paths, _get_version_ldflags):
         ldflags, _, _ = get_build_flags(mock.Mock(), embedded_path="/dev", include_python=True)
