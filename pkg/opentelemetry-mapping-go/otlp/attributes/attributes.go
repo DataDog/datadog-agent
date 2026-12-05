@@ -315,6 +315,27 @@ func OriginIDFromAttributes(attrs pcommon.Map) (originID string) {
 	return
 }
 
+// ContainerIdentityTagsFromAttributes returns the tags that identify the single
+// container a resource describes, and whether the resource identifies one.
+//
+// container.id is preferred and produces ["container_id:<id>"]. Without it,
+// the pair (k8s.pod.uid, k8s.container.name) produces
+// ["pod_uid:<uid>", "kube_container_name:<name>"]: kubeletstats sets that pair
+// on every container resource but only sets container.id when configured to.
+// Both fallback keys are required, since pod and volume resources carry the
+// pod UID alone. Empty and non-string values count as absent.
+func ContainerIdentityTagsFromAttributes(attrs pcommon.Map) ([]string, bool) {
+	if containerID := stringAttribute(attrs, string(semconv1_27.ContainerIDKey)); containerID != "" {
+		return []string{"container_id:" + containerID}, true
+	}
+	podUID := stringAttribute(attrs, string(semconv1_27.K8SPodUIDKey))
+	containerName := stringAttribute(attrs, string(semconv1_27.K8SContainerNameKey))
+	if podUID != "" && containerName != "" {
+		return []string{"pod_uid:" + podUID, "kube_container_name:" + containerName}, true
+	}
+	return nil, false
+}
+
 // ContainerTagsFromResourceAttributes extracts container tags from the given
 // set of resource attributes. Container tags are extracted via semantic
 // conventions. Customer container tags are extracted via resource attributes
