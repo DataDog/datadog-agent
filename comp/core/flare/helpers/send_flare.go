@@ -6,7 +6,6 @@
 package helpers
 
 import (
-	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -22,7 +21,6 @@ import (
 	"github.com/DataDog/datadog-agent/comp/core/config"
 	pkgconfigmodel "github.com/DataDog/datadog-agent/pkg/config/model"
 	configUtils "github.com/DataDog/datadog-agent/pkg/config/utils"
-	hostnameUtil "github.com/DataDog/datadog-agent/pkg/util/hostname"
 	httputils "github.com/DataDog/datadog-agent/pkg/util/http"
 	"github.com/DataDog/datadog-agent/pkg/util/log"
 	"github.com/DataDog/datadog-agent/pkg/util/scrubber"
@@ -312,9 +310,11 @@ func mkURL(baseURL string, caseID string) string {
 
 // SendTo sends a flare file to the backend. This is part of the "helpers" package while all the code is moved to
 // components. When possible use the "Send" method of the "flare" component instead.
-func SendTo(cfg pkgconfigmodel.Reader, archivePath, caseID, email, apiKey, url string, source FlareSource) (string, error) {
-	hostname, err := hostnameUtil.Get(context.TODO())
-	if err != nil {
+// SendTo sends the flare archive to Datadog support. hostname is reported in
+// the upload form: pass the empty string when it could not be resolved, and
+// "unknown" is used.
+func SendTo(cfg pkgconfigmodel.Reader, archivePath, caseID, email, apiKey, url string, hostname string, source FlareSource) (string, error) {
+	if hostname == "" {
 		hostname = "unknown"
 	}
 
@@ -427,6 +427,10 @@ func GetFlareEndpoint(cfg config.Reader) string {
 
 // SendFlare sends a flare and returns the message returned by the backend. This entry point is deprecated in favor of
 // the 'Send' method of the flare component.
-func SendFlare(cfg pkgconfigmodel.Reader, archivePath string, caseID string, email string, source FlareSource) (string, error) {
-	return SendTo(cfg, archivePath, caseID, email, cfg.GetString("api_key"), configUtils.GetInfraEndpoint(cfg), source)
+// SendFlare sends a flare and returns the message returned by the backend. hostname is
+// reported in the upload form: pass the empty string when it could not be resolved, and
+// "unknown" is used. This entry point is deprecated in favor of the 'Send' method of the
+// flare component.
+func SendFlare(cfg pkgconfigmodel.Reader, archivePath string, caseID string, email string, hostname string, source FlareSource) (string, error) {
+	return SendTo(cfg, archivePath, caseID, email, cfg.GetString("api_key"), configUtils.GetInfraEndpoint(cfg), hostname, source)
 }
