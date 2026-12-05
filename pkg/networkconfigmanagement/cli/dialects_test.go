@@ -53,21 +53,39 @@ func TestPrompts(t *testing.T) {
 func TestIOSErrors(t *testing.T) {
 	for _, line := range []string{
 		"% Invalid input detected at '^' marker.",
+		"% Invalid IP address",
+		"% Invalid interface type and number",
 		"% Incomplete command.",
 		`% Ambiguous command:  "sh i"`,
+		"% Unrecognized command",
 		"% Unknown command or computer name, or unable to find computer address",
+		"% Unknown VRF specified",
 		"% Bad IP address or host name",
+		"% Bad mask 0xFF000000 for address 10.0.0.1",
 		"%Error opening flash:foo (No such file or directory)",
+		"% Error in authentication.",
+		"% Cannot remove the last IP address",
+		"% Can't find interface",
+		"% Unable to open file",
+		"% Failed to write configuration",
+		"% No such file or directory",
+		"% Not enough space on device",
+		"% Insufficient memory",
 		"% 10.0.0.0 overlaps with GigabitEthernet0/1",
 		"% Command authorization failed.",
+		"% Authorization failed.",
+		"% Access denied",
+		"% Permission denied",
 	} {
 		assert.EqualError(t, IOS.CheckError("              ^\n"+line+"\n\n"), line)
 	}
 	for _, out := range []string{
+		"",
 		"% Warning: this is only a warning\n",
 		"% Note: noted\n",
 		"%SYS-5-CONFIG_I: Configured from console by admin\n",
 		"Building configuration...\n[OK]\n",
+		"description % Invalid input\n", // not at line start
 	} {
 		assert.NoError(t, IOS.CheckError(out), out)
 	}
