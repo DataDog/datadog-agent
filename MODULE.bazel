@@ -676,6 +676,9 @@ include("//deps/popt:popt.MODULE.bazel")
 include("//deps/patchelf:patchelf.MODULE.bazel")
 
 # buildifier: leave-alone
+include("//deps/pcre2:pcre2.MODULE.bazel")
+
+# buildifier: leave-alone
 include("//deps/pulumi:pulumi.MODULE.bazel")
 
 # buildifier: leave-alone

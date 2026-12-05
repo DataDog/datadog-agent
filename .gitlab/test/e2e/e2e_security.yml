@@ -64,7 +64,7 @@
         - deps/nghttp2/**/*
         - deps/openscap/**/*
         - deps/openssl/**/*
-        - deps/pcre2.BUILD.bazel
+        - deps/pcre2/**/*
         - deps/popt/**/*
         - deps/repos.MODULE.bazel
         - deps/rpm/**/*
