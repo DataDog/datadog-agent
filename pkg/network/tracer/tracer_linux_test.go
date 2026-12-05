@@ -79,6 +79,7 @@ import (
 	"github.com/DataDog/datadog-agent/pkg/network/tracer/connection/kprobe"
 	"github.com/DataDog/datadog-agent/pkg/network/tracer/connection/sk"
 	ssluprobes "github.com/DataDog/datadog-agent/pkg/network/tracer/connection/ssl-uprobes"
+	connutil "github.com/DataDog/datadog-agent/pkg/network/tracer/connection/util"
 	"github.com/DataDog/datadog-agent/pkg/network/tracer/offsetguess"
 	tracertestutil "github.com/DataDog/datadog-agent/pkg/network/tracer/testutil"
 	"github.com/DataDog/datadog-agent/pkg/network/tracer/testutil/testdns"
@@ -5316,9 +5317,9 @@ func (s *TracerSuite) TestTCPCongestionSyncOnClose() {
 		"close event should preserve reord_seen")
 }
 
-// TestTCPEventStatsSyncOnClose validates that kprobe-sourced event counters
-// from the tcp_event_stats BPF map are correctly copied into the embedded
-// tcp_stats_t at close time.
+// TestTCPEventStatsSyncOnClose validates that the kprobe-sourced counters in
+// the tcp_nopid_stats BPF map (retransmits and event counters, which share one
+// map value) are both copied into the closed connection at close time.
 func (s *TracerSuite) TestTCPEventStatsSyncOnClose() {
 	t := s.T()
 	cfg := testConfig()
@@ -5358,26 +5359,63 @@ func (s *TracerSuite) TestTCPEventStatsSyncOnClose() {
 	// A fetch only reports an active connection whose stats changed since
 	// the previous fetch, so keep the highest count seen across fetches
 	// instead of requiring the connection in the latest one.
-	var rtoCount uint32
+	var rtoCount, retransmits uint32
 	var seen bool
+	var activeTuple network.ConnectionTuple
 	require.EventuallyWithT(t, func(ct *assert.CollectT) {
 		conns, cleanup := getConnections(ct, tr)
 		defer cleanup()
 		if conn, ok := findConnection(c.LocalAddr(), c.RemoteAddr(), conns); ok {
 			seen = true
+			activeTuple = conn.ConnectionTuple
 			rtoCount = max(rtoCount, conn.Monotonic.TCPRTOCount)
+			retransmits = max(retransmits, conn.Monotonic.Retransmits)
 		}
 		if !assert.True(ct, seen, "connection not found") {
 			return
 		}
 		assert.Greater(ct, rtoCount, uint32(0), "rto_count should be > 0 while active")
+		// Every RTO retransmits, so retransmits come from the same map entry.
+		assert.Greater(ct, retransmits, uint32(0), "retransmits should be > 0 while active")
 	}, 30*time.Second, 200*time.Millisecond)
+
+	// The non-SK tracers keep these counters in the connection's zero-PID
+	// tcp_nopid_stats entry; the SK tracer keeps them in socket storage.
+	var noPIDStats *ebpf.Map
+	var key netebpf.ConnTuple
+	if tr.ebpfTracer.Type() != connection.TracerTypeSK {
+		noPIDStats, err = tr.ebpfTracer.GetMap(probes.TCPNoPIDStatsMap)
+		require.NoError(t, err)
+		connutil.ConnTupleToEBPFTuple(&activeTuple, &key)
+		key.Pid = 0
+		var val netebpf.TCPNoPIDStats
+		require.NoError(t, noPIDStats.Lookup(&key, &val), "tcp_nopid_stats entry missing before close")
+		require.Greater(t, val.Retransmits, uint32(0), "tcp_nopid_stats retransmits should be > 0 before close")
+		require.Greater(t, val.Events.Rto_count, uint32(0), "tcp_nopid_stats rto_count should be > 0 before close")
+	}
 
 	// Stop dropping packets so the connection delivers its data and closes.
 	// Remove the qdisc rather than changing it to "loss 0%": the iproute2 in
 	// older distros (e.g. 4.15 on Ubuntu 18.04) rejects a zero percentage
 	// with 'Illegal "loss percent"'.
 	env.delNetem(t)
+
+	// Wait until the server has acknowledged everything written. A
+	// retransmit after close would add the zero-PID entry back, and nothing
+	// would delete it again, so the map check below needs an empty send
+	// queue at close time.
+	rawConn, err := c.(*net.TCPConn).SyscallConn()
+	require.NoError(t, err)
+	require.Eventually(t, func() bool {
+		var outq int
+		var ioctlErr error
+		if err := rawConn.Control(func(fd uintptr) {
+			outq, ioctlErr = unix.IoctlGetInt(int(fd), unix.SIOCOUTQ)
+		}); err != nil || ioctlErr != nil {
+			return false
+		}
+		return outq == 0
+	}, 60*time.Second, 100*time.Millisecond, "send queue did not drain after removing netem")
 
 	// Close and verify that the close event preserves rto_count
 	localAddr := c.LocalAddr()
@@ -5388,12 +5426,9 @@ func (s *TracerSuite) TestTCPEventStatsSyncOnClose() {
 	require.Eventually(t, func() bool {
 		conns, cleanup := getConnections(t, tr)
 		defer cleanup()
-		// Require the closed entry: after delNetem the queued data is
-		// retransmitted, so the active entry may also be reported and
-		// carries the same monotonic rto_count. Filter on IsClosed rather
-		// than checking the first tuple match, so an active entry ahead of
-		// the closed one can't hide it. If an active entry with the same
-		// cookie lands in the same fetch, the state merge
+		// Require the closed entry, not the first tuple match, so an active
+		// entry ahead of the closed one can't hide it. If an active entry
+		// with the same cookie lands in the same fetch, the state merge
 		// (mergeConnectionStats in state.go) still sets the closed entry's
 		// counters to the max of the two, so this check can't fully rule
 		// out a broken close-event copy.
@@ -5405,6 +5440,339 @@ func (s *TracerSuite) TestTCPEventStatsSyncOnClose() {
 
 	require.GreaterOrEqual(t, closedConn.Monotonic.TCPRTOCount, rtoCount,
 		"close event should preserve rto_count")
+	// On CO-RE and runtime the close path also takes the max with the socket's
+	// total_retrans, so this can't catch a broken copy of the map's retransmit
+	// count on its own; the map check below covers that.
+	require.GreaterOrEqual(t, closedConn.Monotonic.Retransmits, retransmits,
+		"close event should preserve retransmits")
+
+	if noPIDStats == nil {
+		return
+	}
+	// The close path must consume the zero-PID entry. The send queue was
+	// empty at close, so no retransmit can add it back, and the close event
+	// above was submitted after the delete.
+	var val netebpf.TCPNoPIDStats
+	require.ErrorIs(t, noPIDStats.Lookup(&key, &val), ebpf.ErrKeyNotExist,
+		"tcp_nopid_stats entry still present after close")
+}
+
+// connStatsFiller fills conn_stats with placeholder entries, so that the next TCP connections get no conn_stats
+// entry and use tcp_stats_fallback. The placeholders have a zero duration, which marks them TCP-only, so they aren't
+// listed as connections, and a source address in TEST-NET-1 (192.0.2.0/24), so no real connection matches them.
+type connStatsFiller struct {
+	t            *testing.T
+	connMap      *ebpf.Map
+	max          int
+	placeholders []netebpf.ConnTuple
+	next         uint16
+}
+
+// setupConnStatsFull loads a tracer whose conn_stats has room for few connections, starts a TCP server that reads
+// until EOF, and fills conn_stats.
+func setupConnStatsFull(t *testing.T) (tr *Tracer, server *tracertestutil.TCPServer, filler *connStatsFiller, fallback, fallbackLen *ebpf.Map) {
+	cfg := testConfig()
+	cfg.MaxTrackedConnections = 256
+	tr = setupTracer(t, cfg)
+	switch tr.ebpfTracer.Type() {
+	case connection.TracerTypeSK, connection.TracerTypeEbpfless:
+		t.Skipf("tracer type %v has no conn_stats map", tr.ebpfTracer.Type())
+	}
+	connMap, err := tr.ebpfTracer.GetMap(probes.ConnMap)
+	require.NoError(t, err)
+	fallback, err = tr.ebpfTracer.GetMap(probes.TCPStatsFallbackMap)
+	require.NoError(t, err)
+	fallbackLen, err = tr.ebpfTracer.GetMap(probes.TCPStatsFallbackLenMap)
+	require.NoError(t, err)
+
+	server = tracertestutil.NewTCPServer(func(c net.Conn) {
+		io.Copy(io.Discard, c) //nolint:errcheck
+		c.Close()
+	})
+	t.Cleanup(server.Shutdown)
+	require.NoError(t, server.Run())
+
+	filler = &connStatsFiller{t: t, connMap: connMap, max: int(cfg.MaxTrackedConnections)}
+	t.Cleanup(func() { filler.free(len(filler.placeholders)) })
+	filler.fill()
+	return tr, server, filler, fallback, fallbackLen
+}
+
+// fill adds placeholders until conn_stats is full.
+func (f *connStatsFiller) fill() {
+	var empty netebpf.ConnStatsEntry
+	for i := 0; i <= f.max; i++ {
+		f.next++
+		key := netebpf.ConnTuple{Saddr_l: 0x000200c0, Sport: f.next, Dport: 9}
+		if err := f.connMap.Update(&key, &empty, ebpf.UpdateNoExist); err != nil {
+			require.ErrorIs(f.t, err, unix.E2BIG, "unexpected error filling conn_stats")
+			return
+		}
+		f.placeholders = append(f.placeholders, key)
+	}
+	require.Fail(f.t, "conn_stats did not fill up")
+}
+
+// free deletes n placeholders, making room for n connections.
+func (f *connStatsFiller) free(n int) {
+	for ; n > 0 && len(f.placeholders) > 0; n-- {
+		last := len(f.placeholders) - 1
+		f.connMap.Delete(&f.placeholders[last]) //nolint:errcheck
+		f.placeholders = f.placeholders[:last]
+	}
+}
+
+// findTupleByPorts returns the key in m (conn_stats or tcp_stats_fallback, whose values go into value) whose ports
+// are sport and dport.
+func findTupleByPorts(m *ebpf.Map, value any, sport, dport uint16) (netebpf.ConnTuple, bool) {
+	var key netebpf.ConnTuple
+	iter := m.Iterate()
+	for iter.Next(&key, value) {
+		if key.Sport == sport && key.Dport == dport {
+			return key, true
+		}
+	}
+	return netebpf.ConnTuple{}, false
+}
+
+func tcpStatsFallbackLen(t require.TestingT, fallbackLen *ebpf.Map) int64 {
+	var zero uint32
+	var n int64
+	require.NoError(t, fallbackLen.Lookup(&zero, &n))
+	return n
+}
+
+// requireInTCPStatsFallback requires that the TCP stats of the connection from local to remote are in
+// tcp_stats_fallback, with the established state transition, and that it has no conn_stats entry. It returns its key.
+func requireInTCPStatsFallback(t *testing.T, tr *Tracer, fallback *ebpf.Map, local, remote net.Addr) netebpf.ConnTuple {
+	sport, dport := uint16(local.(*net.TCPAddr).Port), uint16(remote.(*net.TCPAddr).Port)
+	var key netebpf.ConnTuple
+	require.EventuallyWithT(t, func(ct *assert.CollectT) {
+		var fb netebpf.TCPStatsFallback
+		var ok bool
+		key, ok = findTupleByPorts(fallback, &fb, sport, dport)
+		if !assert.True(ct, ok, "connection not in tcp_stats_fallback") {
+			return
+		}
+		assert.NotZero(ct, fb.Stats.State_transitions&(1<<netebpf.Established), "tcp_stats_fallback entry has no established transition")
+	}, 5*time.Second, 100*time.Millisecond)
+	connMap, err := tr.ebpfTracer.GetMap(probes.ConnMap)
+	require.NoError(t, err)
+	var entry netebpf.ConnStatsEntry
+	_, inConnStats := findTupleByPorts(connMap, &entry, sport, dport)
+	require.False(t, inConnStats, "connection got a conn_stats entry although conn_stats was full")
+	return key
+}
+
+// findClosedConnection waits for the closed connection from local to remote.
+func findClosedConnection(t *testing.T, tr *Tracer, local, remote net.Addr) *network.ConnectionStats {
+	var closed *network.ConnectionStats
+	require.Eventually(t, func() bool {
+		conns, cleanup := getConnections(t, tr)
+		defer cleanup()
+		closed = network.FirstConnection(conns, network.ByTuple(local, remote), func(c network.ConnectionStats) bool {
+			return c.IsClosed
+		})
+		return closed != nil
+	}, 5*time.Second, 100*time.Millisecond, "closed connection not reported")
+	return closed
+}
+
+// requireTCPStatsFallbackDrained requires that tcp_stats_fallback_len returns to 0 once the test's connections closed.
+func requireTCPStatsFallbackDrained(t *testing.T, fallback, fallbackLen *ebpf.Map) {
+	require.Eventually(t, func() bool {
+		return tcpStatsFallbackLen(t, fallbackLen) == 0
+	}, 5*time.Second, 100*time.Millisecond, func() string {
+		var key netebpf.ConnTuple
+		var val netebpf.TCPStatsFallback
+		var left []string
+		iter := fallback.Iterate()
+		for iter.Next(&key, &val) {
+			left = append(left, fmt.Sprintf("%d->%d pid %d", key.Sport, key.Dport, key.Pid))
+		}
+		return fmt.Sprintf("tcp_stats_fallback_len is %d, entries left: %v", tcpStatsFallbackLen(t, fallbackLen), left)
+	}())
+}
+
+// TestTCPCloseReportedWhenConnStatsFull checks that a TCP connection that gets no conn_stats entry, because
+// conn_stats is full, is still reported at close with its TCP stats, which tcp_stats_fallback holds meanwhile.
+func (s *TracerSuite) TestTCPCloseReportedWhenConnStatsFull() {
+	t := s.T()
+	tr, server, filler, fallback, fallbackLen := setupConnStatsFull(t)
+	// Top up just before dialing, in case another connection closed in the meantime.
+	filler.fill()
+
+	c, err := server.Dial()
+	require.NoError(t, err)
+	t.Cleanup(func() { c.Close() })
+	_, err = c.Write([]byte("ping"))
+	require.NoError(t, err)
+
+	localAddr, remoteAddr := c.LocalAddr(), c.RemoteAddr()
+	key := requireInTCPStatsFallback(t, tr, fallback, localAddr, remoteAddr)
+	require.NoError(t, c.Close())
+
+	closedConn := findClosedConnection(t, tr, localAddr, remoteAddr)
+	assert.NotZero(t, closedConn.RTT, "closed connection lost its RTT")
+	assert.Equal(t, uint16(1), closedConn.Monotonic.TCPEstablished, "closed connection lost its established state transition")
+
+	var fb netebpf.TCPStatsFallback
+	require.ErrorIs(t, fallback.Lookup(&key, &fb), ebpf.ErrKeyNotExist, "tcp_stats_fallback entry still present after close")
+	// Both ends have closed (the server closes on EOF), so the count must drop back and the eBPF paths stop
+	// checking tcp_stats_fallback.
+	requireTCPStatsFallbackDrained(t, fallback, fallbackLen)
+}
+
+// TestTCPStatsFallbackAdoption checks that a connection that started in tcp_stats_fallback, because conn_stats was
+// full, moves its TCP stats into the conn_stats entry it gets once there is room.
+func (s *TracerSuite) TestTCPStatsFallbackAdoption() {
+	t := s.T()
+	tr, server, filler, fallback, fallbackLen := setupConnStatsFull(t)
+	filler.fill()
+
+	c, err := server.Dial()
+	require.NoError(t, err)
+	t.Cleanup(func() { c.Close() })
+	_, err = c.Write([]byte("ping"))
+	require.NoError(t, err)
+	localAddr, remoteAddr := c.LocalAddr(), c.RemoteAddr()
+	key := requireInTCPStatsFallback(t, tr, fallback, localAddr, remoteAddr)
+
+	// Make room for the client and the server side, then send again: the send creates the client's conn_stats entry.
+	filler.free(4)
+	_, err = c.Write([]byte("pong"))
+	require.NoError(t, err)
+
+	connMap, err := tr.ebpfTracer.GetMap(probes.ConnMap)
+	require.NoError(t, err)
+	require.EventuallyWithT(t, func(ct *assert.CollectT) {
+		var entry netebpf.ConnStatsEntry
+		if !assert.NoError(ct, connMap.Lookup(&key, &entry), "client got no conn_stats entry after room was made") {
+			return
+		}
+		// A send records no state transition, so the established one can only come from the fallback entry.
+		assert.NotZero(ct, entry.Tcp_stats.State_transitions&(1<<netebpf.Established), "conn_stats entry did not adopt the established transition")
+		var fb netebpf.TCPStatsFallback
+		assert.ErrorIs(ct, fallback.Lookup(&key, &fb), ebpf.ErrKeyNotExist, "tcp_stats_fallback entry not deleted on adoption")
+	}, 5*time.Second, 100*time.Millisecond)
+
+	require.EventuallyWithT(t, func(ct *assert.CollectT) {
+		conns, cleanup := getConnections(ct, tr)
+		defer cleanup()
+		conn, ok := findConnection(localAddr, remoteAddr, conns)
+		if !assert.True(ct, ok, "adopted connection not listed") {
+			return
+		}
+		assert.Equal(ct, uint16(1), conn.Monotonic.TCPEstablished, "adopted connection lost its established state transition")
+	}, 5*time.Second, 100*time.Millisecond)
+
+	require.NoError(t, c.Close())
+	closedConn := findClosedConnection(t, tr, localAddr, remoteAddr)
+	assert.Equal(t, uint16(1), closedConn.Monotonic.TCPEstablished, "closed connection lost its established state transition")
+	requireTCPStatsFallbackDrained(t, fallback, fallbackLen)
+}
+
+// TestTCPFailedConnectWhenConnStatsFull checks that a failed connect is reported, with its failure, when conn_stats
+// is full: the failure is recorded in tcp_stats_fallback.
+func (s *TracerSuite) TestTCPFailedConnectWhenConnStatsFull() {
+	t := s.T()
+	if isPrebuilt(testConfig()) {
+		t.Skip("failed connections not supported on prebuilt")
+	}
+	tr, _, filler, fallback, fallbackLen := setupConnStatsFull(t)
+
+	fd, err := unix.Socket(unix.AF_INET, unix.SOCK_STREAM, 0)
+	require.NoError(t, err)
+	defer unix.Close(fd)
+	laddr := &unix.SockaddrInet4{}
+	copy(laddr.Addr[:], net.ParseIP("127.0.0.1").To4())
+	require.NoError(t, unix.Bind(fd, laddr))
+	bound, err := unix.Getsockname(fd)
+	require.NoError(t, err)
+	localAddr := &net.TCPAddr{IP: net.ParseIP("127.0.0.1"), Port: bound.(*unix.SockaddrInet4).Port}
+	// Nothing listens on port 47, so the connect gets a RST.
+	raddr := &unix.SockaddrInet4{Port: 47}
+	copy(raddr.Addr[:], net.ParseIP("127.0.0.1").To4())
+	remoteAddr := &net.TCPAddr{IP: net.ParseIP("127.0.0.1"), Port: raddr.Port}
+
+	filler.fill()
+	require.Equal(t, unix.ECONNREFUSED, unix.Connect(fd, raddr))
+
+	var conn *network.ConnectionStats
+	require.EventuallyWithT(t, func(ct *assert.CollectT) {
+		conns, cleanup := getConnections(ct, tr)
+		defer cleanup()
+		var ok bool
+		conn, ok = findConnection(localAddr, remoteAddr, conns)
+		assert.True(ct, ok, "failed connection not reported")
+	}, 5*time.Second, 100*time.Millisecond)
+	assert.Equal(t, uint32(1), conn.TCPFailures[uint16(unix.ECONNREFUSED)], "failed connection lost its failure")
+	assert.Equal(t, uint16(1), conn.Monotonic.TCPClosed)
+	requireTCPStatsFallbackDrained(t, fallback, fallbackLen)
+}
+
+// TestConnStatsTCPOnlyEntry covers a conn_stats entry that holds TCP stats but no
+// connection stats yet (zero duration), as a failed connect records before any
+// send/recv. Such an entry must not be listed as an active connection, and the
+// next send must set up its connection stats while keeping its TCP stats.
+func (s *TracerSuite) TestConnStatsTCPOnlyEntry() {
+	t := s.T()
+	cfg := testConfig()
+	tr := setupTracer(t, cfg)
+	switch tr.ebpfTracer.Type() {
+	case connection.TracerTypeSK, connection.TracerTypeEbpfless:
+		t.Skipf("tracer type %v has no conn_stats map", tr.ebpfTracer.Type())
+	}
+	connMap, err := tr.ebpfTracer.GetMap(probes.ConnMap)
+	require.NoError(t, err)
+
+	server := tracertestutil.NewTCPServer(func(c net.Conn) {
+		io.Copy(io.Discard, c)
+		c.Close()
+	})
+	t.Cleanup(server.Shutdown)
+	require.NoError(t, server.Run())
+	c, err := server.Dial()
+	require.NoError(t, err)
+	t.Cleanup(func() { c.Close() })
+	_, err = c.Write([]byte("ping"))
+	require.NoError(t, err)
+
+	var key netebpf.ConnTuple
+	require.EventuallyWithT(t, func(ct *assert.CollectT) {
+		conns, cleanup := getConnections(ct, tr)
+		defer cleanup()
+		conn, ok := findConnection(c.LocalAddr(), c.RemoteAddr(), conns)
+		if assert.True(ct, ok, "client connection not found") {
+			connutil.ConnTupleToEBPFTuple(&conn.ConnectionTuple, &key)
+		}
+	}, 3*time.Second, 100*time.Millisecond)
+
+	// Turn the client's entry into a TCP-only one. The client sends nothing until
+	// the write below, so nothing updates the entry in between.
+	var entry netebpf.ConnStatsEntry
+	entry.Tcp_stats.Failure_reason = uint16(syscall.ECONNRESET)
+	require.NoError(t, connMap.Update(&key, &entry, ebpf.UpdateExist))
+
+	conns, cleanup := getConnections(t, tr)
+	_, listed := findConnection(c.LocalAddr(), c.RemoteAddr(), conns)
+	cleanup()
+	require.False(t, listed, "TCP-only conn_stats entry listed as an active connection")
+
+	_, err = c.Write([]byte("pong"))
+	require.NoError(t, err)
+	require.EventuallyWithT(t, func(ct *assert.CollectT) {
+		conns, cleanup := getConnections(ct, tr)
+		defer cleanup()
+		conn, ok := findConnection(c.LocalAddr(), c.RemoteAddr(), conns)
+		if !assert.True(ct, ok, "connection not listed after a send on its TCP-only entry") {
+			return
+		}
+		// Only the bytes sent since the entry was reset.
+		assert.EqualValues(ct, 4, conn.Monotonic.SentBytes)
+		// The TCP half survives setting up the connection half.
+		assert.Contains(ct, conn.TCPFailures, uint16(syscall.ECONNRESET))
+	}, 3*time.Second, 100*time.Millisecond)
 }
 
 // netemTestEnv holds the resources for an isolated network namespace where

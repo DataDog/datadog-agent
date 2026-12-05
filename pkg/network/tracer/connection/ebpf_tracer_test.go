@@ -13,6 +13,7 @@ import (
 	"fmt"
 	"maps"
 	"testing"
+	"time"
 	"unsafe"
 
 	manager "github.com/DataDog/ebpf-manager"
@@ -416,4 +417,49 @@ func TestConntrackNATMapUnsharedBeforeKprobeFallback(t *testing.T) {
 			assert.Equal(t, tt.wantType, tracerType)
 		})
 	}
+}
+
+func TestReconcileTCPStatsFallback(t *testing.T) {
+	fallback, err := ebpf.NewMap(&ebpf.MapSpec{
+		Type:       ebpf.Hash,
+		KeySize:    uint32(unsafe.Sizeof(netebpf.ConnTuple{})),
+		ValueSize:  uint32(unsafe.Sizeof(netebpf.TCPStatsFallback{})),
+		MaxEntries: 8,
+	})
+	require.NoError(t, err)
+	t.Cleanup(func() { fallback.Close() })
+	fallbackLen, err := ebpf.NewMap(&ebpf.MapSpec{Type: ebpf.Array, KeySize: 4, ValueSize: 8, MaxEntries: 1})
+	require.NoError(t, err)
+	t.Cleanup(func() { fallbackLen.Close() })
+
+	const ttl = time.Minute
+	now, err := ddebpf.NowNanoseconds()
+	require.NoError(t, err)
+	stale := netebpf.ConnTuple{Sport: 1, Dport: 9}
+	fresh := netebpf.ConnTuple{Sport: 2, Dport: 9}
+	require.NoError(t, fallback.Put(&stale, &netebpf.TCPStatsFallback{Updated: uint64(now - 2*ttl.Nanoseconds())}))
+	require.NoError(t, fallback.Put(&fresh, &netebpf.TCPStatsFallback{Updated: uint64(now)}))
+	// A count that drifted above the real size, as entries stranded by a missed close or a race leave it.
+	var zero uint32
+	require.NoError(t, fallbackLen.Put(&zero, int64(5)))
+
+	deleted, left, err := reconcileTCPStatsFallback(fallback, fallbackLen, ttl)
+	require.NoError(t, err)
+	assert.Equal(t, 1, deleted)
+	assert.Equal(t, int64(1), left, "entries left, reported by the tcp_stats_fallback_entries gauge")
+	var val netebpf.TCPStatsFallback
+	assert.ErrorIs(t, fallback.Lookup(&stale, &val), ebpf.ErrKeyNotExist, "idle entry not expired")
+	assert.NoError(t, fallback.Lookup(&fresh, &val), "recently written entry expired")
+	var count int64
+	require.NoError(t, fallbackLen.Lookup(&zero, &count))
+	assert.Equal(t, int64(1), count, "count not reset to the entries left")
+
+	// Once the last entry is gone, the count must drop to 0 so the eBPF paths stop checking the map.
+	require.NoError(t, fallback.Put(&fresh, &netebpf.TCPStatsFallback{Updated: uint64(now - 2*ttl.Nanoseconds())}))
+	deleted, left, err = reconcileTCPStatsFallback(fallback, fallbackLen, ttl)
+	require.NoError(t, err)
+	assert.Equal(t, 1, deleted)
+	assert.Equal(t, int64(0), left)
+	require.NoError(t, fallbackLen.Lookup(&zero, &count))
+	assert.Equal(t, int64(0), count)
 }
