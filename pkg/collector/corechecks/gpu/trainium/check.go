@@ -230,7 +230,7 @@ func (c *Check) Run() error {
 			continue
 		}
 		names[uuid] = name
-		byIndex[d.index] = deviceRef{uuid: uuid, cores: d.cores}
+		byIndex[d.index] = deviceRef{uuid: uuid}
 		samples := deviceSamples(d, c.chip)
 		if d.busyPS != nil {
 			cur := counterSnapshot{at: now, values: d.busyPS}
@@ -291,7 +291,7 @@ func (c *Check) Run() error {
 		Telemetry:        c.emitterTelemetry,
 	}
 	tags := func(uuid string) []string { return deviceTags(uuid, names[uuid]) }
-	if err := emitter.Emit(snd, results, c.gpuToContainers(byIndex), gpuToProcesses, tags, now); err != nil && logLimitCheck.ShouldLog() {
+	if err := emitter.Emit(snd, results, c.gpuToContainers(byIndex, hostTopology(devices)), gpuToProcesses, tags, now); err != nil && logLimitCheck.ShouldLog() {
 		log.Warnf("error while sending Neuron device metrics: %s", err)
 	}
 	return nil
@@ -377,28 +377,46 @@ func (c *Check) Cancel() {
 
 // deviceRef identifies a device read in this run, by its host device index.
 type deviceRef struct {
-	uuid  string
-	cores int // cores is the number of physical NeuronCores
+	uuid string
+}
+
+// topology is the layout of all the Neuron devices of the host, including the ones
+// that are skipped or excluded from metrics: device plugin IDs number them all.
+type topology struct {
+	devices  int // devices is the number of devices, the highest index + 1
+	physical int // physical is the number of physical NeuronCores of a device
+}
+
+// hostTopology returns the topology of the devices read from sysfs. All the devices of
+// a host are the same model: the one with the most cores read gives the core count (a
+// device resetting can read none).
+func hostTopology(devices []*device) topology {
+	var t topology
+	for _, d := range devices {
+		t.devices = max(t.devices, d.index+1)
+		t.physical = max(t.physical, d.cores)
+	}
+	return t
 }
 
 // gpuToContainers returns the containers that Kubernetes allocated Neuron devices or
 // NeuronCores to, keyed by device UUID. The Neuron device plugin uses the host device
 // index as the ID of aws.amazon.com/neuron, and the global logical core index as the
 // ID of aws.amazon.com/neuroncore.
-func (c *Check) gpuToContainers(byIndex map[int]deviceRef) map[string][]*workloadmeta.Container {
+func (c *Check) gpuToContainers(byIndex map[int]deviceRef, topo topology) map[string][]*workloadmeta.Container {
 	if len(byIndex) == 0 {
 		return nil
 	}
 	gpuToContainers := make(map[string][]*workloadmeta.Container)
 	allocated := c.wmeta.ListContainersWithFilter(hasNeuronResource)
-	lnc := nodeLogicalCoreSize(allocated, c.chip, byIndex)
+	lnc := nodeLogicalCoreSize(allocated, c.chip, topo)
 	for _, container := range allocated {
 		if containers.IsDatadogAgentContainer(c.wmeta, container) {
 			continue
 		}
 		matched := make(map[string]struct{})
 		for _, resource := range container.ResolvedAllocatedResources {
-			ref, ok := matchDevicePluginID(byIndex, resource.Name, resource.ID, lnc)
+			ref, ok := matchDevicePluginID(byIndex, topo, resource.Name, resource.ID, lnc)
 			if !ok {
 				continue
 			}
@@ -412,30 +430,22 @@ func (c *Check) gpuToContainers(byIndex map[int]deviceRef) map[string][]*workloa
 	return gpuToContainers
 }
 
-// lncEnvVar is set by the Neuron device plugin in the containers it allocates
-// devices to: the number of physical cores in each logical NeuronCore.
-const lncEnvVar = "NEURON_LOGICAL_NC_CONFIG"
-
 // nodeLogicalCoreSize returns the logical NeuronCore size the device plugin numbers the
-// node's cores with. The plugin numbers cores for the whole node and sets the size in
-// the containers it allocates cores to, but a workload can override it for its own
-// runtime. So the chip default is used unless at least two containers agree on another
-// valid size (a divisor of the physical cores of a device). The size is then lowered
-// if an allocated core ID would not exist with it.
-func nodeLogicalCoreSize(allocated []*workloadmeta.Container, chip string, byIndex map[int]deviceRef) int {
-	physical, devices := 0, len(byIndex)
-	for _, ref := range byIndex {
-		physical = max(physical, ref.cores)
+// node's cores with. Device plugin 2.34 has no setting for it: it numbered the cores
+// with the instance's default size, measured on trn2 (2) and inf2 (1). The containers'
+// NEURON_LOGICAL_NC_CONFIG is not used: a workload can set it for its own runtime,
+// which does not change the plugin's numbering. The size is lowered only if an
+// allocated core ID would not exist with it.
+func nodeLogicalCoreSize(allocated []*workloadmeta.Container, chip string, topo topology) int {
+	valid := func(size int) bool {
+		return size > 0 && topo.physical > 0 && size <= topo.physical && topo.physical%size == 0
 	}
-	valid := func(size int) bool { return size > 0 && physical > 0 && size <= physical && physical%size == 0 }
-
 	size := defaultLogicalCoreSize(chip)
-	votes, total, maxCoreID := map[int]int{}, 0, -1
+	if !valid(size) {
+		size = 1
+	}
+	maxCoreID := -1
 	for _, container := range allocated {
-		if v, err := strconv.Atoi(strings.TrimSpace(container.EnvVars[lncEnvVar])); err == nil && valid(v) {
-			votes[v]++
-			total++
-		}
 		for _, resource := range container.ResolvedAllocatedResources {
 			if gpuutil.ResourceGPU(resource.Name) == gpuutil.GpuNeuronCore {
 				if id, err := strconv.Atoi(strings.TrimSpace(resource.ID)); err == nil {
@@ -444,16 +454,8 @@ func nodeLogicalCoreSize(allocated []*workloadmeta.Container, chip string, byInd
 			}
 		}
 	}
-	for v, n := range votes {
-		if n >= 2 && 2*n > total {
-			size = v
-		}
-	}
-	if !valid(size) {
-		size = 1
-	}
 	// Core IDs go up to devices × physical / size - 1: a larger ID means a smaller size.
-	for size > 1 && maxCoreID >= devices*physical/size {
+	for size > 1 && maxCoreID >= topo.devices*topo.physical/size {
 		size--
 		for size > 1 && !valid(size) {
 			size--
@@ -462,12 +464,12 @@ func nodeLogicalCoreSize(allocated []*workloadmeta.Container, chip string, byInd
 	return size
 }
 
-// matchDevicePluginID returns the device that a Neuron device plugin ID refers to.
-// NeuronCore IDs count logical cores across devices: a device has its physical cores
-// divided by the logical core size (lnc) of them, as measured with device plugin 2.34
-// (4 per Trainium2 device with lnc 2, 2 per Inferentia2 device with lnc 1). DRA
-// allocations (neuron.aws.com) are not matched yet.
-func matchDevicePluginID(byIndex map[int]deviceRef, resource, id string, lnc int) (deviceRef, bool) {
+// matchDevicePluginID returns the device that a Neuron device plugin ID refers to, if
+// it is reported. NeuronCore IDs count logical cores across all the host's devices: a
+// device has its physical cores divided by the logical core size (lnc) of them, as
+// measured with device plugin 2.34 (4 per Trainium2 device with lnc 2, 2 per
+// Inferentia2 device with lnc 1). DRA allocations (neuron.aws.com) are not matched yet.
+func matchDevicePluginID(byIndex map[int]deviceRef, topo topology, resource, id string, lnc int) (deviceRef, bool) {
 	index, err := strconv.Atoi(strings.TrimSpace(id))
 	if err != nil || index < 0 {
 		return deviceRef{}, false
@@ -477,18 +479,10 @@ func matchDevicePluginID(byIndex map[int]deviceRef, resource, id string, lnc int
 		ref, ok := byIndex[index]
 		return ref, ok
 	case gpuutil.GpuNeuronCore:
-		// All the devices of a host are the same model: the one with the most cores read
-		// gives the core counts (a device resetting can read none).
-		var model deviceRef
-		for _, ref := range byIndex {
-			if ref.cores > model.cores {
-				model = ref
-			}
-		}
 		if lnc <= 0 {
 			return deviceRef{}, false
 		}
-		perDevice := model.cores / lnc
+		perDevice := topo.physical / lnc
 		if perDevice <= 0 {
 			return deviceRef{}, false
 		}

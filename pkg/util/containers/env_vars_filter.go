@@ -34,7 +34,6 @@ var (
 		"ECS_CONTAINER_METADATA_URI",
 		"ECS_CONTAINER_METADATA_URI_V4",
 		"MESOS_TASK_ID",
-		"NEURON_LOGICAL_NC_CONFIG",   // set by the AWS Neuron device plugin: maps aws.amazon.com/neuroncore IDs to devices in GPU metrics attribution
 		"NVIDIA_DRIVER_CAPABILITIES", // used to exclude non-compute GPU containers from GPU metrics attribution (see https://docs.nvidia.com/datacenter/cloud-native/container-toolkit/latest/docker-specialized.html#driver-capabilities)
 		"NOMAD_DC",
 		"NOMAD_GROUP_NAME",

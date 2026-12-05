@@ -479,16 +479,22 @@ func TestMetricsFollowSpec(t *testing.T) {
 }
 
 func TestMatchDevicePluginID(t *testing.T) {
-	inf2 := map[int]deviceRef{}
+	inf2, inf2Topo := map[int]deviceRef{}, topology{devices: 6, physical: 2}
 	for i := range 6 {
-		inf2[i] = deviceRef{uuid: fmt.Sprintf("inf2-%d", i), cores: 2}
+		inf2[i] = deviceRef{uuid: fmt.Sprintf("inf2-%d", i)}
 	}
-	trn2 := map[int]deviceRef{}
+	trn2, trn2Topo := map[int]deviceRef{}, topology{devices: 16, physical: 8}
 	for i := range 16 {
-		trn2[i] = deviceRef{uuid: fmt.Sprintf("trn2-%d", i), cores: 8}
+		trn2[i] = deviceRef{uuid: fmt.Sprintf("trn2-%d", i)}
+	}
+	// Device 0 excluded from metrics: the IDs of the others don't change.
+	trn2Excluded := map[int]deviceRef{}
+	for i := 1; i < 16; i++ {
+		trn2Excluded[i] = trn2[i]
 	}
 	for name, tc := range map[string]struct {
 		devices  map[int]deviceRef
+		topo     topology
 		resource string
 		id       string
 		lnc      int
@@ -496,35 +502,42 @@ func TestMatchDevicePluginID(t *testing.T) {
 	}{
 		// Device plugin 2.34 on an inf2.24xlarge: device ID "2" is host /dev/neuron2,
 		// core IDs 7 and 9 are devices 3 and 4.
-		"inf2 device":        {devices: inf2, resource: "aws.amazon.com/neuron", id: "2", lnc: 1, expected: "inf2-2"},
-		"inf2 core":          {devices: inf2, resource: "aws.amazon.com/neuroncore", id: "7", lnc: 1, expected: "inf2-3"},
-		"inf2 core 9":        {devices: inf2, resource: "aws.amazon.com/neuroncore", id: "9", lnc: 1, expected: "inf2-4"},
-		"legacy device name": {devices: inf2, resource: "aws.amazon.com/neurondevice", id: "5", lnc: 1, expected: "inf2-5"},
+		"inf2 device":        {devices: inf2, topo: inf2Topo, resource: "aws.amazon.com/neuron", id: "2", lnc: 1, expected: "inf2-2"},
+		"inf2 core":          {devices: inf2, topo: inf2Topo, resource: "aws.amazon.com/neuroncore", id: "7", lnc: 1, expected: "inf2-3"},
+		"inf2 core 9":        {devices: inf2, topo: inf2Topo, resource: "aws.amazon.com/neuroncore", id: "9", lnc: 1, expected: "inf2-4"},
+		"legacy device name": {devices: inf2, topo: inf2Topo, resource: "aws.amazon.com/neurondevice", id: "5", lnc: 1, expected: "inf2-5"},
 		// On a trn2.48xlarge with lnc 2 (64 cores advertised), measured on 12 pods:
 		// core 7 is device 1, 23 is device 5, 54 is device 13.
-		"trn2 core 7":    {devices: trn2, resource: "aws.amazon.com/neuroncore", id: "7", lnc: 2, expected: "trn2-1"},
-		"trn2 core 23":   {devices: trn2, resource: "aws.amazon.com/neuroncore", id: "23", lnc: 2, expected: "trn2-5"},
-		"trn2 core 54":   {devices: trn2, resource: "aws.amazon.com/neuroncore", id: "54", lnc: 2, expected: "trn2-13"},
-		"trn2 lnc 1":     {devices: trn2, resource: "aws.amazon.com/neuroncore", id: "54", lnc: 1, expected: "trn2-6"},
-		"unknown device": {devices: inf2, resource: "aws.amazon.com/neuron", id: "6", lnc: 1},
-		"not a number":   {devices: inf2, resource: "aws.amazon.com/neuron", id: "neuron2", lnc: 1},
-		"other resource": {devices: inf2, resource: "nvidia.com/gpu", id: "0", lnc: 1},
-		"no lnc":         {devices: inf2, resource: "aws.amazon.com/neuroncore", id: "0", lnc: 0},
+		"trn2 core 7":             {devices: trn2, topo: trn2Topo, resource: "aws.amazon.com/neuroncore", id: "7", lnc: 2, expected: "trn2-1"},
+		"trn2 core 23":            {devices: trn2, topo: trn2Topo, resource: "aws.amazon.com/neuroncore", id: "23", lnc: 2, expected: "trn2-5"},
+		"trn2 core 54":            {devices: trn2, topo: trn2Topo, resource: "aws.amazon.com/neuroncore", id: "54", lnc: 2, expected: "trn2-13"},
+		"trn2 lnc 1":              {devices: trn2, topo: trn2Topo, resource: "aws.amazon.com/neuroncore", id: "54", lnc: 1, expected: "trn2-6"},
+		"trn2 excluded device":    {devices: trn2Excluded, topo: trn2Topo, resource: "aws.amazon.com/neuroncore", id: "63", lnc: 2, expected: "trn2-15"},
+		"core of excluded device": {devices: trn2Excluded, topo: trn2Topo, resource: "aws.amazon.com/neuroncore", id: "3", lnc: 2},
+		"unknown device":          {devices: inf2, topo: inf2Topo, resource: "aws.amazon.com/neuron", id: "6", lnc: 1},
+		"not a number":            {devices: inf2, topo: inf2Topo, resource: "aws.amazon.com/neuron", id: "neuron2", lnc: 1},
+		"other resource":          {devices: inf2, topo: inf2Topo, resource: "nvidia.com/gpu", id: "0", lnc: 1},
+		"no lnc":                  {devices: inf2, topo: inf2Topo, resource: "aws.amazon.com/neuroncore", id: "0", lnc: 0},
+		"no cores read":           {devices: inf2, topo: topology{devices: 6}, resource: "aws.amazon.com/neuroncore", id: "0", lnc: 1},
 	} {
 		t.Run(name, func(t *testing.T) {
-			ref, ok := matchDevicePluginID(tc.devices, tc.resource, tc.id, tc.lnc)
+			ref, ok := matchDevicePluginID(tc.devices, tc.topo, tc.resource, tc.id, tc.lnc)
 			assert.Equal(t, tc.expected != "", ok)
 			assert.Equal(t, tc.expected, ref.uuid)
 		})
 	}
 }
 
+func TestHostTopology(t *testing.T) {
+	// A device resetting reads no cores; the highest index counts, not the devices read.
+	topo := hostTopology([]*device{{index: 0, cores: 8}, {index: 1}, {index: 15, cores: 8}})
+	assert.Equal(t, topology{devices: 16, physical: 8}, topo)
+	assert.Equal(t, topology{}, hostTopology(nil))
+}
+
 func TestNodeLogicalCoreSize(t *testing.T) {
-	trn2 := map[int]deviceRef{}
-	for i := range 16 {
-		trn2[i] = deviceRef{uuid: fmt.Sprintf("trn2-%d", i), cores: 8}
-	}
-	inf2 := map[int]deviceRef{0: {uuid: "inf2-0", cores: 2}}
+	trn2 := topology{devices: 16, physical: 8}
+	inf2 := topology{devices: 1, physical: 2}
 	ctr := func(lnc string, coreIDs ...string) *workloadmeta.Container {
 		c := &workloadmeta.Container{EnvVars: map[string]string{"NEURON_LOGICAL_NC_CONFIG": lnc}}
 		for _, id := range coreIDs {
@@ -534,14 +547,10 @@ func TestNodeLogicalCoreSize(t *testing.T) {
 	}
 	assert.Equal(t, 2, nodeLogicalCoreSize(nil, "trainium2", trn2), "chip default")
 	assert.Equal(t, 1, nodeLogicalCoreSize(nil, "inferentia2", inf2), "chip default")
-	// A single workload overriding the size for its own runtime does not change the node numbering.
-	assert.Equal(t, 2, nodeLogicalCoreSize([]*workloadmeta.Container{ctr("1", "5")}, "trainium2", trn2))
-	assert.Equal(t, 2, nodeLogicalCoreSize([]*workloadmeta.Container{ctr("2"), ctr("1"), ctr("2")}, "trainium2", trn2))
-	// Two or more containers agreeing on a valid size, a strict majority, win.
-	assert.Equal(t, 1, nodeLogicalCoreSize([]*workloadmeta.Container{ctr("1"), ctr("1"), ctr("2")}, "trainium2", trn2))
-	// Sizes that can't exist are ignored, so they can't suppress attribution.
-	assert.Equal(t, 2, nodeLogicalCoreSize([]*workloadmeta.Container{ctr("16"), ctr("16"), ctr("x")}, "trainium2", trn2))
-	assert.Equal(t, 2, nodeLogicalCoreSize([]*workloadmeta.Container{ctr("3"), ctr("3")}, "trainium2", trn2))
+	assert.Equal(t, 1, nodeLogicalCoreSize(nil, "trainium2", topology{devices: 16}), "no cores read")
+	// Workloads setting their own runtime's size don't change the plugin's numbering,
+	// even when most of them do: core 5 stays on device 1.
+	assert.Equal(t, 2, nodeLogicalCoreSize([]*workloadmeta.Container{ctr("1", "5"), ctr("1"), ctr("2")}, "trainium2", trn2))
 	// A core ID that only exists with smaller logical cores lowers the size: 16 trn2 devices
 	// have 64 cores with size 2, so ID 100 means size 1.
 	assert.Equal(t, 1, nodeLogicalCoreSize([]*workloadmeta.Container{ctr("2", "100")}, "trainium2", trn2))
@@ -567,7 +576,6 @@ func TestDeviceMetricsCarryAllocatedContainerTags(t *testing.T) {
 			EntityID:                   workloadmeta.EntityID{Kind: workloadmeta.KindContainer, ID: id},
 			EntityMeta:                 workloadmeta.EntityMeta{Name: id},
 			ResolvedAllocatedResources: []workloadmeta.ContainerAllocatedResource{resource},
-			EnvVars:                    map[string]string{"NEURON_LOGICAL_NC_CONFIG": "2"},
 		})
 		fakeTagger.SetTags(taggertypes.NewEntityID(taggertypes.ContainerID, id), "fake", []string{"container_id:" + id}, nil, nil, nil)
 	}
