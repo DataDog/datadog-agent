@@ -12,6 +12,7 @@ import (
 	"errors"
 	"fmt"
 	"iter"
+	"net"
 	"net/netip"
 	"sync"
 	"time"
@@ -77,6 +78,8 @@ type npCollectorImpl struct {
 	pathtestsListenerDone chan struct{}
 	flushInterval         time.Duration
 	inputChanFullLogLimit *utillog.Limit
+	// sysprobeDownLogLimit rate-limits traceroute errors while system-probe is unreachable.
+	sysprobeDownLogLimit *utillog.Limit
 
 	traceroute traceroute.Component
 
@@ -128,6 +131,7 @@ func newNpCollectorImpl(epForwarder eventplatform.Forwarder, collectorConfigs *c
 		flushInterval:          collectorConfigs.flushInterval,
 		workers:                collectorConfigs.workers,
 		inputChanFullLogLimit:  utillog.NewLogLimit(10, time.Minute*5),
+		sysprobeDownLogLimit:   utillog.NewLogLimit(1, time.Minute*10),
 
 		networkDevicesNamespace: collectorConfigs.networkDevicesNamespace,
 		localIPs:                newLocalIPCache(discoverLocalInterfaceIPs),
@@ -473,6 +477,12 @@ func (s *npCollectorImpl) runTracerouteForPath(ptest *pathteststore.PathtestCont
 
 	path, err := s.traceroute.Run(context.TODO(), cfg)
 	if err != nil {
+		if isSystemProbeUnreachable(err) && s.sysprobeDownLogLimit != nil && !s.sysprobeDownLogLimit.ShouldLog() {
+			// Every path test fails the same way while system-probe is down (e.g. restarting
+			// in its own pod): log the first one, then only at debug level.
+			s.logger.Debugf("run traceroute error: %s", err)
+			return
+		}
 		s.logger.Errorf("run traceroute error: %s", err)
 		return
 	}
@@ -707,4 +717,11 @@ func (s *npCollectorImpl) runWorker(workerID int) {
 			}
 		}
 	}
+}
+
+// isSystemProbeUnreachable reports whether err means the system-probe socket refused the
+// connection or did not exist.
+func isSystemProbeUnreachable(err error) bool {
+	var opErr *net.OpError
+	return errors.As(err, &opErr) && opErr.Op == "dial"
 }

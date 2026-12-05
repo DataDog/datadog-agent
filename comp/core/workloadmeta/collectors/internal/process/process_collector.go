@@ -69,6 +69,11 @@ const (
 	serviceCollectionBatchSizeConfigKey              = "discovery.service_collection_batch_size"
 	serviceCollectionMaxConsecutiveTimeoutsConfigKey = "discovery.service_collection_max_consecutive_timeouts"
 	serviceCollectionMinProcessAgeConfigKey          = "discovery.service_collection_min_process_age"
+
+	// After too many consecutive request timeouts, service discovery pauses for a cooldown
+	// that doubles at each failed probe, then probes system-probe again.
+	serviceDiscoveryInitialCooldown = 5 * time.Minute
+	serviceDiscoveryMaxCooldown     = 30 * time.Minute
 )
 
 type collector struct {
@@ -89,12 +94,18 @@ type collector struct {
 	serviceCollectionBatchSize              int
 	serviceCollectionMaxConsecutiveTimeouts int
 	consecutiveServiceDiscoveryTimeouts     int
-	serviceCollectionMinProcessAge          time.Duration
-	serviceRetries                          map[int32]uint
-	ignoredPids                             core.PidSet
-	pidHeartbeats                           map[int32]time.Time
-	knownInjectionStatusPids                core.PidSet // Track PIDs whose injection status we've already reported (but have no service data yet)
-	metricDiscoveredServices                telemetry.Gauge
+	// serviceDiscoveryPausedUntil is non-zero while service discovery is paused, or probing
+	// after a pause, because of request timeouts; serviceDiscoveryCooldown is the last pause.
+	serviceDiscoveryPausedUntil time.Time
+	serviceDiscoveryCooldown    time.Duration
+	// serviceDiscoveryErrorLimit rate-limits request error logs while system-probe is unhealthy.
+	serviceDiscoveryErrorLimit     *log.Limit
+	serviceCollectionMinProcessAge time.Duration
+	serviceRetries                 map[int32]uint
+	ignoredPids                    core.PidSet
+	pidHeartbeats                  map[int32]time.Time
+	knownInjectionStatusPids       core.PidSet // Track PIDs whose injection status we've already reported (but have no service data yet)
+	metricDiscoveredServices       telemetry.Gauge
 }
 
 // EventType represents the type of collector event
@@ -140,6 +151,7 @@ func newProcessCollector(id string, catalog workloadmeta.AgentType, clock clock.
 		serviceCollectionBatchSize:              systemProbeConfig.GetInt(serviceCollectionBatchSizeConfigKey),
 		serviceCollectionMaxConsecutiveTimeouts: systemProbeConfig.GetInt(serviceCollectionMaxConsecutiveTimeoutsConfigKey),
 		serviceCollectionMinProcessAge:          systemProbeConfig.GetDuration(serviceCollectionMinProcessAgeConfigKey),
+		serviceDiscoveryErrorLimit:              log.NewLogLimit(1, 10*time.Minute),
 		serviceRetries:                          make(map[int32]uint),
 		ignoredPids:                             make(core.PidSet),
 		pidHeartbeats:                           make(map[int32]time.Time),
@@ -555,9 +567,41 @@ func isServiceDiscoveryRequestTimeout(err error) bool {
 	return errors.As(err, &netErr) && netErr.Timeout()
 }
 
-func (c *collector) serviceDiscoveryDisabledByTimeouts() bool {
-	return c.serviceCollectionMaxConsecutiveTimeouts > 0 &&
-		c.consecutiveServiceDiscoveryTimeouts >= c.serviceCollectionMaxConsecutiveTimeouts
+// serviceDiscoveryPaused reports whether service discovery requests are paused by the timeout
+// cooldown. Once the cooldown is over, the next request probes system-probe again.
+func (c *collector) serviceDiscoveryPaused() bool {
+	return !c.serviceDiscoveryPausedUntil.IsZero() && c.clock.Now().Before(c.serviceDiscoveryPausedUntil)
+}
+
+// pauseServiceDiscovery starts the next cooldown: serviceDiscoveryInitialCooldown, then twice
+// the previous one, capped at serviceDiscoveryMaxCooldown.
+func (c *collector) pauseServiceDiscovery() {
+	if c.serviceDiscoveryCooldown == 0 {
+		c.serviceDiscoveryCooldown = serviceDiscoveryInitialCooldown
+	} else {
+		c.serviceDiscoveryCooldown = min(2*c.serviceDiscoveryCooldown, serviceDiscoveryMaxCooldown)
+	}
+	c.serviceDiscoveryPausedUntil = c.clock.Now().Add(c.serviceDiscoveryCooldown)
+	c.consecutiveServiceDiscoveryTimeouts = 0
+	log.Warnf("pausing service discovery for %s after consecutive system-probe request timeouts; it will retry afterwards", c.serviceDiscoveryCooldown)
+}
+
+// serviceDiscoverySucceeded resets the timeout state after a successful request.
+func (c *collector) serviceDiscoverySucceeded() {
+	c.consecutiveServiceDiscoveryTimeouts = 0
+	if !c.serviceDiscoveryPausedUntil.IsZero() {
+		log.Infof("service discovery re-enabled: system-probe answered again")
+	}
+	c.serviceDiscoveryPausedUntil = time.Time{}
+	c.serviceDiscoveryCooldown = 0
+}
+
+func (c *collector) logServiceDiscoveryError(err error) {
+	if c.serviceDiscoveryErrorLimit == nil || c.serviceDiscoveryErrorLimit.ShouldLog() {
+		log.Errorf("%s", err)
+	} else {
+		log.Debugf("%s", err)
+	}
 }
 
 func (c *collector) handleServiceDiscoveryRequestError(err error) {
@@ -569,23 +613,22 @@ func (c *collector) handleServiceDiscoveryRequestError(err error) {
 	case errors.Is(err, errServiceDiscoveryRequestStartup):
 		return
 	case errors.Is(err, errServiceDiscoveryRequestTimeout):
-		log.Errorf("%s", err)
+		c.logServiceDiscoveryError(err)
 		if c.serviceCollectionMaxConsecutiveTimeouts <= 0 {
 			return
 		}
-		if c.serviceDiscoveryDisabledByTimeouts() {
+		if !c.serviceDiscoveryPausedUntil.IsZero() {
+			// The probe after a cooldown timed out too: pause again, for longer.
+			c.pauseServiceDiscovery()
 			return
 		}
 
 		c.consecutiveServiceDiscoveryTimeouts++
-		if c.serviceDiscoveryDisabledByTimeouts() {
-			log.Warnf(
-				"disabling service discovery after %d consecutive system-probe request timeouts; restart the Agent to re-enable it",
-				c.consecutiveServiceDiscoveryTimeouts,
-			)
+		if c.consecutiveServiceDiscoveryTimeouts >= c.serviceCollectionMaxConsecutiveTimeouts {
+			c.pauseServiceDiscovery()
 		}
 	default:
-		log.Errorf("%s", err)
+		c.logServiceDiscoveryError(err)
 		c.consecutiveServiceDiscoveryTimeouts = 0
 	}
 }
@@ -698,7 +741,7 @@ func (c *collector) getProcessEntitiesFromServices(newPids []int32, heartbeatPid
 
 // updateServices retrieves service discovery data for alive processes and returns workloadmeta entities
 func (c *collector) updateServices(ctx context.Context, alivePids core.PidSet, procs map[int32]*procutil.Process) ([]*workloadmeta.Process, core.PidSet) {
-	if c.serviceDiscoveryDisabledByTimeouts() {
+	if c.serviceDiscoveryPaused() {
 		return nil, nil
 	}
 
@@ -709,7 +752,7 @@ func (c *collector) updateServices(ctx context.Context, alivePids core.PidSet, p
 
 	resp, successfulNewPids, successfulHeartbeatPids, err := c.getDiscoveryServicesBatched(ctx, newPids, heartbeatPids)
 	if err == nil || len(successfulNewPids) > 0 || len(successfulHeartbeatPids) > 0 {
-		c.consecutiveServiceDiscoveryTimeouts = 0
+		c.serviceDiscoverySucceeded()
 	}
 	if err != nil {
 		c.handleServiceDiscoveryRequestError(err)

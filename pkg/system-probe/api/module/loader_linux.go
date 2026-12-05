@@ -65,3 +65,15 @@ func postRegister(cfg *sysconfigtypes.Config, moduleFactories []*Factory) error 
 	}
 	return nil
 }
+
+// flushBTF is ebpf.FlushBTF, replaced in tests.
+var flushBTF = ebpf.FlushBTF
+
+// postLateRegister runs after a module is created late (after Register, once the hostname
+// resolved). postRegister flushed the BTF cache before that module loaded its programs, so
+// flush it again for eBPF modules instead of keeping it resident.
+func postLateRegister(factory *Factory) {
+	if (factory.NeedsEBPF != nil && factory.NeedsEBPF()) || factory.OptionalEBPF {
+		flushBTF()
+	}
+}

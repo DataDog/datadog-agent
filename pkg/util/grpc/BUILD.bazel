@@ -47,7 +47,9 @@ dd_agent_go_test(
     srcs = ["agent_client_test.go"],
     embed = [":grpc"],
     deps = [
+        "//pkg/config/setup",
         "//pkg/util/log",
         "@com_github_stretchr_testify//assert",
+        "@com_github_stretchr_testify//require",
     ],
 )

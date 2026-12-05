@@ -148,27 +148,7 @@ func (r *remoteFilterStore) start(_ context.Context) error {
 			grpc.MaxCallRecvMsgSize(maxMsgSize),
 			grpc.MaxCallSendMsgSize(maxMsgSize),
 		),
-		grpc.WithContextDialer(func(_ context.Context, url string) (net.Conn, error) {
-			if vsockAddr := r.Config.GetString("vsock_addr"); vsockAddr != "" {
-				_, sPort, err := net.SplitHostPort(url)
-				if err != nil {
-					return nil, err
-				}
-
-				port, err := strconv.ParseUint(sPort, 10, 16)
-				if err != nil {
-					return nil, fmt.Errorf("invalid port for vsock listener: %v", err)
-				}
-
-				cid, err := socket.ParseVSockAddress(vsockAddr)
-				if err != nil {
-					return nil, err
-				}
-
-				return vsock.Dial(cid, uint32(port), &vsock.Config{})
-			}
-			return net.Dial("tcp", url)
-		}),
+		grpc.WithContextDialer(r.dial),
 	)
 	if err != nil {
 		return err
@@ -259,4 +239,32 @@ var remoteProgramConfig = []struct {
 		filterID:    workloadfilter.ProcessCELGlobal,
 		productType: workloadfilter.ProductGlobal,
 	},
+}
+
+// dial connects to the core agent: over vsock when vsock_addr is set, over the CMD unix
+// socket when cmd_socket_path is set, else over TCP. The gRPC target (and so the
+// :authority checked by TLS) is url in every case.
+func (r *remoteFilterStore) dial(_ context.Context, url string) (net.Conn, error) {
+	if vsockAddr := r.Config.GetString("vsock_addr"); vsockAddr != "" {
+		_, sPort, err := net.SplitHostPort(url)
+		if err != nil {
+			return nil, err
+		}
+
+		port, err := strconv.ParseUint(sPort, 10, 16)
+		if err != nil {
+			return nil, fmt.Errorf("invalid port for vsock listener: %v", err)
+		}
+
+		cid, err := socket.ParseVSockAddress(vsockAddr)
+		if err != nil {
+			return nil, err
+		}
+
+		return vsock.Dial(cid, uint32(port), &vsock.Config{})
+	}
+	if socketPath := r.Config.GetString("cmd_socket_path"); socketPath != "" {
+		return net.Dial("unix", socketPath)
+	}
+	return net.Dial("tcp", url)
 }

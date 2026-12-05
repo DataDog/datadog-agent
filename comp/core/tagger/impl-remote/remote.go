@@ -235,27 +235,7 @@ func start(remoteTagger *remoteTagger) error {
 			grpc.MaxCallRecvMsgSize(maxMsgSize),
 			grpc.MaxCallSendMsgSize(maxMsgSize),
 		),
-		grpc.WithContextDialer(func(_ context.Context, url string) (net.Conn, error) {
-			if vsockAddr := remoteTagger.cfg.GetString("vsock_addr"); vsockAddr != "" {
-				_, sPort, err := net.SplitHostPort(url)
-				if err != nil {
-					return nil, err
-				}
-
-				port, err := strconv.ParseUint(sPort, 10, 16)
-				if err != nil {
-					return nil, fmt.Errorf("invalid port for vsock listener: %w", err)
-				}
-
-				cid, err := socket.ParseVSockAddress(vsockAddr)
-				if err != nil {
-					return nil, err
-				}
-
-				return vsock.Dial(cid, uint32(port), &vsock.Config{})
-			}
-			return net.Dial("tcp", url)
-		}),
+		grpc.WithContextDialer(remoteTagger.dial),
 	)
 	if onStartErr != nil {
 		return onStartErr
@@ -701,4 +681,33 @@ func convertEventType(t pb.EventType) (types.EventType, error) {
 // TODO(components): verify the grpclog is initialized elsewhere and cleanup
 func init() {
 	grpclog.SetLoggerV2(grpcutil.NewLogger())
+}
+
+// dial connects to the remote tagger server: over vsock when vsock_addr is set, over the core
+// agent CMD unix socket when cmd_socket_path is set and url is the default core agent target
+// (an overridden target, e.g. the cluster agent, stays on TCP), else over TCP. The gRPC
+// target (and so the :authority checked by TLS) is url in every case.
+func (t *remoteTagger) dial(_ context.Context, url string) (net.Conn, error) {
+	if vsockAddr := t.cfg.GetString("vsock_addr"); vsockAddr != "" {
+		_, sPort, err := net.SplitHostPort(url)
+		if err != nil {
+			return nil, err
+		}
+
+		port, err := strconv.ParseUint(sPort, 10, 16)
+		if err != nil {
+			return nil, fmt.Errorf("invalid port for vsock listener: %w", err)
+		}
+
+		cid, err := socket.ParseVSockAddress(vsockAddr)
+		if err != nil {
+			return nil, err
+		}
+
+		return vsock.Dial(cid, uint32(port), &vsock.Config{})
+	}
+	if socketPath := t.cfg.GetString("cmd_socket_path"); socketPath != "" && url == fmt.Sprintf(":%d", t.cfg.GetInt("cmd_port")) {
+		return net.Dial("unix", socketPath)
+	}
+	return net.Dial("tcp", url)
 }

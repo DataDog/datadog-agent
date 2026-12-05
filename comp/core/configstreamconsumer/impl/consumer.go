@@ -88,7 +88,9 @@ type consumer struct {
 
 	addr      string
 	vsockAddr string
-	clientTLS *tls.Config
+	// cmdSocketPath, when set, is the core agent CMD unix socket to dial instead of addr.
+	cmdSocketPath string
+	clientTLS     *tls.Config
 
 	// sessionID identifies this consumer's registration with the Remote Agent Registry. It is
 	// re-minted whenever RAR drops the session, so every access takes sessionMu.
@@ -196,13 +198,14 @@ func NewComponent(reqs Requires) (Provides, error) {
 	configstreambootstrap.DisableLocalEnvLayer(reqs.Params.ClientName)
 
 	c := &consumer{
-		log:       logger,
-		telemetry: reqs.Telemetry,
-		params:    reqs.Params,
-		addr:      net.JoinHostPort(bs.CmdHost, strconv.Itoa(bs.CmdPort)),
-		vsockAddr: bs.VSockAddr,
-		clientTLS: clientTLS,
-		readyCh:   make(chan struct{}),
+		log:           logger,
+		telemetry:     reqs.Telemetry,
+		params:        reqs.Params,
+		addr:          net.JoinHostPort(bs.CmdHost, strconv.Itoa(bs.CmdPort)),
+		vsockAddr:     bs.VSockAddr,
+		cmdSocketPath: bs.CmdSocketPath,
+		clientTLS:     clientTLS,
+		readyCh:       make(chan struct{}),
 
 		sessionKick:    make(chan struct{}, 1),
 		streamedLayers: make(map[string]map[pkgconfigmodel.Source]struct{}),
@@ -328,7 +331,7 @@ func newRegistrationBackoff() *backoff.ExponentialBackOff {
 
 // registerOnce mints a new session over a short-lived connection.
 func (c *consumer) registerOnce() error {
-	client, conn, err := helper.NewAgentSecureClient(c.addr, c.clientTLS, c.vsockAddr, c.log)
+	client, conn, err := helper.NewAgentSecureClient(c.addr, c.clientTLS, c.vsockAddr, c.cmdSocketPath, c.log)
 	if err != nil {
 		return err
 	}
@@ -421,7 +424,7 @@ func (c *consumer) sessionLoop() {
 
 		if client == nil {
 			var err error
-			if client, conn, err = helper.NewAgentSecureClient(c.addr, c.clientTLS, c.vsockAddr, c.log); err != nil {
+			if client, conn, err = helper.NewAgentSecureClient(c.addr, c.clientTLS, c.vsockAddr, c.cmdSocketPath, c.log); err != nil {
 				client, conn = nil, nil
 				next := bo.NextBackOff()
 				c.log.Warnf("configstreamconsumer[%s]: failed to connect for session refresh (%v); retrying in %s", c.params.ClientName, err, next)
@@ -519,7 +522,7 @@ func (c *consumer) streamLoop() {
 }
 
 func (c *consumer) connectAndStream() error {
-	client, conn, err := helper.NewAgentSecureClient(c.addr, c.clientTLS, c.vsockAddr, c.log)
+	client, conn, err := helper.NewAgentSecureClient(c.addr, c.clientTLS, c.vsockAddr, c.cmdSocketPath, c.log)
 	if err != nil {
 		return fmt.Errorf("failed to connect to core agent: %w", err)
 	}

@@ -12,6 +12,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"sync"
 	"time"
@@ -57,16 +58,67 @@ type startChecker struct {
 	started        bool
 	startedCh      chan struct{}
 	inFlight       chan struct{}
+	// warnLimit rate-limits the "not started yet" warning, which every client hits at each
+	// run while system-probe is down.
+	warnLimit *log.Limit
+	// everStarted is set once system-probe has answered at least once; unlike started, it is
+	// never reset. splitMode is set when the core agent CMD API is on a unix socket
+	// (cmd_socket_path), i.e. system-probe may run in its own pod. Either one keeps dial errors
+	// quiet after the grace period; otherwise a system-probe that never started still surfaces
+	// as a check error after check_system_probe_startup_time, as before.
+	everStarted bool
+	splitMode   bool
 }
 
+const (
+	notStartedWarnLimitCount    = 1
+	notStartedWarnLimitInterval = 10 * time.Minute
+)
+
 // getStartChecker is a memoized function that returns the singleton startChecker.
-var getStartChecker = funcs.MemoizeNoError[*startChecker](func() *startChecker {
+var getStartChecker = funcs.MemoizeNoError[*startChecker](newStartChecker)
+
+func newStartChecker() *startChecker {
 	return &startChecker{
 		startTime:      time.Now(),
 		startupTimeout: pkgconfigsetup.Datadog().GetDuration("check_system_probe_startup_time"),
 		startedCh:      make(chan struct{}),
+		warnLimit:      log.NewLogLimit(notStartedWarnLimitCount, notStartedWarnLimitInterval),
+		splitMode:      pkgconfigsetup.Datadog().GetString("cmd_socket_path") != "",
 	}
-})
+}
+
+// markUnavailable is called when system-probe stops accepting connections after it had
+// started (e.g. it restarts, possibly in another pod). It re-opens the startup grace period,
+// so clients report ErrNotStartedYet (quiet) for check_system_probe_startup_time and recover
+// by themselves on the next successful readiness probe.
+func (c *startChecker) markUnavailable(err error) {
+	c.mutex.Lock()
+	defer c.mutex.Unlock()
+	if !c.started {
+		return
+	}
+	c.started = false
+	c.startTime = time.Now()
+	c.startedCh = make(chan struct{})
+	if c.shouldWarn() {
+		log.Warnf("system-probe became unreachable, checks that need it are skipped quietly until it is back: %v", err)
+	} else {
+		log.Debugf("system-probe became unreachable: %v", err)
+	}
+}
+
+// shouldWarn reports whether a "not started" warning may be logged now (safe for concurrent use).
+func (c *startChecker) shouldWarn() bool {
+	return c.warnLimit == nil || c.warnLimit.ShouldLog()
+}
+
+// isDialError reports whether err means system-probe refused or lacked the socket, as opposed
+// to a slow or failing request on a live system-probe.
+func isDialError(err error) bool {
+	var opErr *net.OpError
+	return errors.As(err, &opErr) && opErr.Op == "dial"
+}
 
 // ensureStarted ensures that the system-probe is started before making a
 // request. Returns an error if the system-probe is not started yet. The error
@@ -101,6 +153,7 @@ func (c *startChecker) ensureStartedWarn(ctx context.Context, client *http.Clien
 		c.inFlight = done
 		startTime := c.startTime
 		startupTimeout := c.startupTimeout
+		quietDialErrors := c.everStarted || c.splitMode
 		c.mutex.Unlock()
 
 		req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://sysprobe/debug/stats", nil)
@@ -111,6 +164,7 @@ func (c *startChecker) ensureStartedWarn(ctx context.Context, client *http.Clien
 		c.mutex.Lock()
 		if err == nil && !c.started {
 			c.started = true
+			c.everStarted = true
 			if c.startedCh == nil {
 				c.startedCh = make(chan struct{})
 			}
@@ -131,11 +185,28 @@ func (c *startChecker) ensureStartedWarn(ctx context.Context, client *http.Clien
 			// instead of reporting errors from the check, to allow a reasonable
 			// time for system-probe to become ready to serve requests
 			if warn {
-				log.Warnf("system-probe not started yet: %v", err)
+				if c.shouldWarn() {
+					log.Warnf("system-probe not started yet: %v", err)
+				} else {
+					log.Debugf("system-probe not started yet: %v", err)
+				}
 			}
 
 			// Callers should check for this error and not propagate it to avoid
 			// error logs from the check infrastructure.
+			return ErrNotStartedYet
+		}
+		if warn && quietDialErrors && isDialError(err) {
+			// Past the grace period, a system-probe that was reachable before (or may run in its
+			// own pod) and still refuses connections or has no socket (e.g. CrashLoopBackOff)
+			// stays a quiet condition for check requests: a rate-limited warning instead of one
+			// check error per run. Errors from a live system-probe, a system-probe that never
+			// started on the default path, and WaitForStartup (warn false) keep the cutoff.
+			if c.shouldWarn() {
+				log.Warnf("system-probe is still unreachable, checks that need it are skipped until it is back: %v", err)
+			} else {
+				log.Debugf("system-probe is still unreachable: %v", err)
+			}
 			return ErrNotStartedYet
 		}
 		return err
@@ -380,6 +451,11 @@ func request[T any](ctx context.Context, client *CheckClient, method string, end
 
 	body, err := doReq(client.checkClient, req, module)
 	if err != nil {
+		if isDialError(err) {
+			// system-probe went away after starting: report it like a startup, quietly.
+			client.startupChecker.markUnavailable(err)
+			return data, fmt.Errorf("%w: %w", ErrNotStartedYet, err)
+		}
 		return data, err
 	}
 
