@@ -1499,6 +1499,8 @@ CLOSURE_TAGS = {
     "github.com/DataDog/datadog-agent/pkg/network/tracer/networkfilter": ["test"],
     "github.com/DataDog/datadog-agent/pkg/network/tracer/offsetguess": ["bpf", "clusterchecks", "docker", "functionaltests", "goexperiment.systemcrypto", "grpcnotrace", "kubeapiserver", "kubelet", "requirefips", "serverless", "test"],
     "github.com/DataDog/datadog-agent/pkg/network/tracer/testutil": ["bpf", "clusterchecks", "docker", "fargateprocess", "functionaltests", "goexperiment.systemcrypto", "grpcnotrace", "kubeapiserver", "kubelet", "npm", "requirefips", "serverless", "test"],
+    "github.com/DataDog/datadog-agent/pkg/network/tracer/testutil/parity": ["bpf", "clusterchecks", "docker", "fargateprocess", "functionaltests", "goexperiment.systemcrypto", "grpcnotrace", "kubeapiserver", "kubelet", "npm", "requirefips", "serverless", "test"],
+    "github.com/DataDog/datadog-agent/pkg/network/tracer/testutil/parity/workload": ["bpf", "clusterchecks", "docker", "fargateprocess", "functionaltests", "goexperiment.systemcrypto", "grpcnotrace", "kubeapiserver", "kubelet", "npm", "requirefips", "serverless", "test"],
     "github.com/DataDog/datadog-agent/pkg/network/tracer/testutil/proxy": ["bpf", "clusterchecks", "docker", "functionaltests", "goexperiment.systemcrypto", "grpcnotrace", "kubeapiserver", "kubelet", "npm", "requirefips", "serverless", "test"],
     "github.com/DataDog/datadog-agent/pkg/network/tracer/testutil/proxy/external_unix_proxy_server": ["bpf", "clusterchecks", "docker", "functionaltests", "goexperiment.systemcrypto", "grpcnotrace", "kubeapiserver", "kubelet", "npm", "requirefips", "serverless", "test"],
     "github.com/DataDog/datadog-agent/pkg/network/tracer/testutil/testdns": ["test"],

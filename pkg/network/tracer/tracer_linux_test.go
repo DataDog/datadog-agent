@@ -4387,6 +4387,11 @@ func testNATSidesCleanup(t *testing.T, tr *Tracer, dial func(t *testing.T) (clie
 		require.NoError(t, err)
 	}
 	require.EventuallyWithT(t, func(collect *assert.CollectT) {
+		if tr.config.TCPSocketCountersEnabled() {
+			// with socket counters, the ends update their stats when the tracer is polled
+			_, cleanup := getConnections(collect, tr)
+			cleanup()
+		}
 		for name, k := range keys {
 			var got netebpf.ProtocolStackWrapper
 			if assert.NoError(collect, protoMap.Lookup(unsafe.Pointer(&k), unsafe.Pointer(&got)), "connection_protocol under the %s", name) {

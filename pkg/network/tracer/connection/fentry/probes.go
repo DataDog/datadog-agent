@@ -114,6 +114,18 @@ const (
 	netDevQueueRawTracepoint = "raw_tracepoint__net__net_dev_queue"
 	// netDevQueueTPBTF is preferred over netDevQueueRawTracepoint when it loads
 	netDevQueueTPBTF = "tp_btf__net__net_dev_queue"
+
+	// SocketCountersSyncIter writes the TCP socket counters of every tracked socket into conn_stats.
+	// Userspace attaches it with the tcp_sk_counters map and runs it before each poll.
+	SocketCountersSyncIter = "sk_counters_sync_iter"
+	// SocketCountersInitIter starts tracking pre-existing TCP connections; run once at startup
+	SocketCountersInitIter = "sk_counters_init_iter"
+	// socketCountersTCPConnectReturn starts tracking active opens once tcp_connect has queued the SYN
+	socketCountersTCPConnectReturn = "sk_counters_tcp_connect_exit"
+	// socketCountersTCPDestroySock flushes tracked connections whose close was missed
+	socketCountersTCPDestroySock = "sk_counters_tcp_destroy_sock"
+	// SocketCountersMap holds the per-socket tracking records of socket-counters mode
+	SocketCountersMap = "tcp_sk_counters"
 )
 
 // netDevQueueTPBTFSupported trial-loads a tp_btf program on net_dev_queue that makes a BPF_PROBE_MEM load.
@@ -126,47 +138,51 @@ var netDevQueueTPBTFSupported = func() bool {
 }
 
 var programs = map[string]struct{}{
-	inetBind:                   {},
-	inet6Bind:                  {},
-	inet6BindRet:               {},
-	inetBindRet:                {},
-	inetCskAcceptReturn:        {},
-	inetCskAcceptReturnPre6100: {},
-	inetCskListenStop:          {},
-	tcpRecvMsgReturn:           {},
-	tcpClose:                   {},
-	tcpCloseReturn:             {},
-	tcpConnect:                 {},
-	tcpFinishConnect:           {},
-	tcpRetransmitRet:           {},
-	tcpEnterLoss:               {},
-	tcpEnterRecovery:           {},
-	tcpSendProbe0:              {},
-	tcpSendMsgReturn:           {},
-	tcpSendPageReturn:          {},
-	tcpDone:                    {},
-	tcpDisconnect:              {},
-	tcpReadSockReturn:          {},
-	udpDestroySock:             {},
-	udpRecvMsg:                 {},
-	udpRecvMsgPre5190:          {},
-	udpRecvMsgReturn:           {},
-	udpSendMsgReturn:           {},
-	udpSendPageReturn:          {},
-	udpSendSkb:                 {},
-	udpv6RecvMsg:               {},
-	udpv6RecvMsgPre5190:        {},
-	udpv6RecvMsgReturn:         {},
-	udpv6SendMsgReturn:         {},
-	udpv6SendSkb:               {},
-	udpv6DestroySock:           {},
-	skbFreeDatagramLocked:      {},
-	__skbFreeDatagramLocked:    {},
-	skbConsumeUDP:              {},
-	tcpRecvMsgPre5190Return:    {},
-	tcpRecvMsgNoAddrLenReturn:  {},
-	udpRecvMsgPre5190Return:    {},
-	udpv6RecvMsgPre5190Return:  {},
+	inetBind:                       {},
+	inet6Bind:                      {},
+	inet6BindRet:                   {},
+	inetBindRet:                    {},
+	inetCskAcceptReturn:            {},
+	inetCskAcceptReturnPre6100:     {},
+	inetCskListenStop:              {},
+	tcpRecvMsgReturn:               {},
+	tcpClose:                       {},
+	tcpCloseReturn:                 {},
+	tcpConnect:                     {},
+	tcpFinishConnect:               {},
+	tcpRetransmitRet:               {},
+	tcpEnterLoss:                   {},
+	tcpEnterRecovery:               {},
+	tcpSendProbe0:                  {},
+	tcpSendMsgReturn:               {},
+	tcpSendPageReturn:              {},
+	tcpDone:                        {},
+	tcpDisconnect:                  {},
+	tcpReadSockReturn:              {},
+	udpDestroySock:                 {},
+	udpRecvMsg:                     {},
+	udpRecvMsgPre5190:              {},
+	udpRecvMsgReturn:               {},
+	udpSendMsgReturn:               {},
+	udpSendPageReturn:              {},
+	udpSendSkb:                     {},
+	udpv6RecvMsg:                   {},
+	udpv6RecvMsgPre5190:            {},
+	udpv6RecvMsgReturn:             {},
+	udpv6SendMsgReturn:             {},
+	udpv6SendSkb:                   {},
+	udpv6DestroySock:               {},
+	skbFreeDatagramLocked:          {},
+	__skbFreeDatagramLocked:        {},
+	skbConsumeUDP:                  {},
+	tcpRecvMsgPre5190Return:        {},
+	tcpRecvMsgNoAddrLenReturn:      {},
+	udpRecvMsgPre5190Return:        {},
+	udpv6RecvMsgPre5190Return:      {},
+	SocketCountersSyncIter:         {},
+	SocketCountersInitIter:         {},
+	socketCountersTCPConnectReturn: {},
+	socketCountersTCPDestroySock:   {},
 	// Protocol classification
 	protocolClassifierEntry:     {},
 	protocolClassifierTLSClient: {},
@@ -219,8 +235,10 @@ func ClassificationSupported(c *config.Config) bool {
 }
 
 // enabledPrograms returns the programs to attach. With natFromConntrack, the eBPF conntracker's map supplies NAT'd
-// connections' packet tuples, so the net_dev_queue raw tracepoint isn't needed.
-func enabledPrograms(c *config.Config, isClassificationSupported, natFromConntrack bool) (map[string]struct{}, error) {
+// connections' packet tuples, so the net_dev_queue raw tracepoint isn't needed. With socketCounters, TCP byte,
+// packet and retransmit counts come from the kernel's socket counters, so the TCP send, receive and retransmit
+// programs are replaced by the socket-counters iterators.
+func enabledPrograms(c *config.Config, isClassificationSupported, natFromConntrack, socketCounters bool) (map[string]struct{}, error) {
 	enabled := make(map[string]struct{}, 0)
 	kv5190 := kernel.VersionCode(5, 19, 0)
 	kv, err := kernel.HostVersion()
@@ -247,25 +265,31 @@ func enabledPrograms(c *config.Config, isClassificationSupported, natFromConntra
 		if err != nil {
 			return nil, err
 		}
-		enableProgram(enabled, tcpSendMsgReturn)
-		enableProgram(enabled, tcpRecvMsgProbe)
+		if socketCounters {
+			enableProgram(enabled, SocketCountersSyncIter)
+			enableProgram(enabled, SocketCountersInitIter)
+			enableProgram(enabled, socketCountersTCPConnectReturn)
+			enableProgram(enabled, socketCountersTCPDestroySock)
+		} else {
+			enableProgram(enabled, tcpSendMsgReturn)
+			enableProgram(enabled, tcpRecvMsgProbe)
+			enableProgram(enabled, tcpRetransmitRet)
+			enableProgram(enabled, tcpReadSockReturn)
+			if hasSendPage {
+				enableProgram(enabled, tcpSendPageReturn)
+			}
+		}
 		enableProgram(enabled, tcpClose)
 		enableProgram(enabled, tcpCloseReturn)
 		enableProgram(enabled, tcpConnect)
 		enableProgram(enabled, tcpFinishConnect)
 		enableProgram(enabled, selectVersionBasedProbe(kv, inetCskAcceptReturn, inetCskAcceptReturnPre6100, kernel.VersionCode(6, 10, 0)))
 		enableProgram(enabled, inetCskListenStop)
-		enableProgram(enabled, tcpRetransmitRet)
 		enableProgram(enabled, tcpEnterLoss)
 		enableProgram(enabled, tcpEnterRecovery)
 		enableProgram(enabled, tcpSendProbe0)
 		enableProgram(enabled, tcpDone)
 		enableProgram(enabled, tcpDisconnect)
-		enableProgram(enabled, tcpReadSockReturn)
-
-		if hasSendPage {
-			enableProgram(enabled, tcpSendPageReturn)
-		}
 
 		// Protocol classification probes
 		if isClassificationSupported {

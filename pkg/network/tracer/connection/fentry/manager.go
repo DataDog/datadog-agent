@@ -32,6 +32,7 @@ func initManager(mgr *ddebpf.Manager) {
 		{Name: probes.EnhancedTLSTagsMap},
 		{Name: probes.ConnectionTupleToSocketSKBConnMap},
 		{Name: probes.TCPFailureTelemetry},
+		{Name: SocketCountersMap},
 		// SSL cert maps
 		{Name: probes.SSLCertsStatemArgsMap},
 		{Name: probes.SSLCertsI2DX509ArgsMap},
