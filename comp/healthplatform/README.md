@@ -1,5 +1,7 @@
 # Health Platform — Developer Guide
 
+For reporting integration patterns, the enforced import boundary, and separate artifact-size and runtime-memory evidence, see [Report health issues without dependency bloat](../../doc/how-to/healthplatform/reporting-without-dependency-bloat.md). Reuse the wired `store/def` or `runner/def` interface; passing the static size gates does not establish an idle memory result.
+
 ## Issue identity fields
 
 Every health issue has four identity fields. Follow these rules when adding a new issue module.
