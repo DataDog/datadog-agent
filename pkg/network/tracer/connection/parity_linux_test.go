@@ -30,8 +30,9 @@ import (
 // parityArm describes one side of a parity comparison
 type parityArm struct {
 	label string
-	// fentry selects the fentry tracer, else the CO-RE kprobe tracer
+	// fentry selects the fentry tracer, sk the SK tracer, else the CO-RE kprobe tracer
 	fentry bool
+	sk     bool
 	// socketCounters selects the fentry tracer's TCP socket-counters mode, with
 	// the given sent_bytes and recv_bytes semantics ("" = default)
 	socketCounters bool
@@ -40,6 +41,9 @@ type parityArm struct {
 }
 
 func (a parityArm) tracerType() TracerType {
+	if a.sk {
+		return TracerTypeSK
+	}
 	if a.fentry {
 		return TracerTypeFentry
 	}
@@ -73,7 +77,11 @@ type parityTracer struct {
 func newParityConfig(arm parityArm) *config.Config {
 	cfg := config.New()
 	cfg.EnableEbpfless = false
-	cfg.EnableSKTracer = false
+	cfg.EnableSKTracer = arm.sk
+	if arm.sk {
+		// not supported by the SK tracer
+		cfg.ProtocolClassificationEnabled = false
+	}
 	cfg.EnableFentry = arm.fentry
 	cfg.AllowKprobeFallback = false
 	cfg.EnableCORE = true
