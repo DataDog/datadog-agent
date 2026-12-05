@@ -132,6 +132,8 @@ const (
 	SocketCountersInitIter = "sk_counters_init_iter"
 	// socketCountersTCPConnectReturn starts tracking active opens once tcp_connect has queued the SYN
 	socketCountersTCPConnectReturn = "sk_counters_tcp_connect_exit"
+	// socketCountersTCPDestroySock flushes tracked connections whose close was missed
+	socketCountersTCPDestroySock = "sk_counters_tcp_destroy_sock"
 	// SocketCountersMap holds the per-socket tracking records of socket-counters mode
 	SocketCountersMap = "tcp_sk_counters"
 )
@@ -190,6 +192,7 @@ var programs = map[string]struct{}{
 	SocketCountersSyncIter:         {},
 	SocketCountersInitIter:         {},
 	socketCountersTCPConnectReturn: {},
+	socketCountersTCPDestroySock:   {},
 	// udp_recvmsg and udpv6_recvmsg without addr_len
 	udpRecvMsgNoAddrLenReturn:   {},
 	udpv6RecvMsgNoAddrLenReturn: {},
@@ -250,6 +253,7 @@ func enabledPrograms(c *config.Config, isClassificationSupported, natFromConntra
 			enableProgram(enabled, SocketCountersSyncIter)
 			enableProgram(enabled, SocketCountersInitIter)
 			enableProgram(enabled, socketCountersTCPConnectReturn)
+			enableProgram(enabled, socketCountersTCPDestroySock)
 		} else {
 			enableProgram(enabled, tcpSendMsgReturn)
 			enableProgram(enabled, tcpRecvMsgProbe)
