@@ -17,9 +17,10 @@ import (
 )
 
 // OpenFileInfo describes the file the tailer has open, which is the one it reads even after its
-// path was rotated to another file. It reports false once the tailer has closed it.
+// path was rotated to another file. It reports false once the tailer has closed it or when an
+// immediate rotation stop has already cancelled further reads.
 func (t *Tailer) OpenFileInfo() (os.FileInfo, bool) {
-	if t.osFile == nil {
+	if t.osFile == nil || t.stopImmediately.Load() {
 		return nil, false
 	}
 	info, err := t.osFile.Stat()
@@ -56,12 +57,20 @@ func (t *Tailer) setup(offset int64, whence int) error {
 	return nil
 }
 
-// read lets the tailer tail the content of a file
-// until it is closed or the tailer is stopped.
+// read lets the tailer tail the content of a file until it is closed or stopped.
+// readMu ensures no read starts after StopImmediatelyAfterFileRotation returns,
+// while any read that completed before the stop preserves its old-generation
+// bytes and remains bounded by stopForward() after closeTimeout.
 func (t *Tailer) read() (int, error) {
-	// keep reading data from file
+	t.readMu.Lock()
+	if t.stopImmediately.Load() {
+		t.readMu.Unlock()
+		return 0, nil
+	}
+
 	inBuf := make([]byte, 4096)
 	n, err := t.osFile.Read(inBuf)
+	t.readMu.Unlock()
 	if err != nil && err != io.EOF {
 		// an unexpected error occurred, stop the tailor
 		t.file.Source.Status().Error(err)
