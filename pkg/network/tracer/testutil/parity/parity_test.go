@@ -188,7 +188,7 @@ func TestOracleAttribution(t *testing.T) {
 	b := []network.ConnectionStats{tcpConn(1000, 90, 40, true)}
 
 	o := opts
-	o.Oracle = func(c *network.ConnectionStats) (Expected, bool) {
+	o.Oracle = func(_ *network.ConnectionStats) (Expected, bool) {
 		// sent bytes: kprobe right; recv bytes: neither right
 		return Expected{"SentBytes": 100, "RecvBytes": 60}, true
 	}
