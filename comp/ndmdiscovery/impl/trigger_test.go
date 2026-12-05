@@ -68,7 +68,7 @@ func TestSchedulerTriggerSweepsThroughAnUnexpiredCursor(t *testing.T) {
 	// A cursor whose cycle completed moments ago: dueIn would defer the sweep
 	// for the whole interval, and clearing it is no longer what makes it due.
 	cfg := testRangeConfig("ad-1", "10.0.0.0/26")
-	opts, _ := cfg.Probes.resolve(store)
+	opts, _, _ := cfg.Probes.resolve(store)
 	cursors.Save("ad-1", cursorState{
 		RunID:        "run-completed",
 		NextChunk:    1,
@@ -106,7 +106,7 @@ func TestSchedulerTriggerRescansTheChunksAResumeWouldSkip(t *testing.T) {
 
 	// A /24 is four chunks, so a cursor can sit half way through one.
 	cfg := testRangeConfig("ad-1", "10.0.0.0/24")
-	opts, _ := cfg.Probes.resolve(store)
+	opts, _, _ := cfg.Probes.resolve(store)
 	cursors.Save("ad-1", cursorState{
 		RunID:        "run-interrupted",
 		NextChunk:    2,

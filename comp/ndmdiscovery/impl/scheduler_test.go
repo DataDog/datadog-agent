@@ -7,6 +7,8 @@ package ndmdiscoveryimpl
 
 import (
 	"context"
+	"errors"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -105,21 +107,136 @@ func TestSchedulerResolvesEveryProbeEachCycle(t *testing.T) {
 	assert.NotNil(t, opts.SNMP)
 }
 
-func TestSchedulerDropsOnlyTheProbeItCannotResolve(t *testing.T) {
+func newCredentialTestScheduler(t *testing.T, scanner *recordingScanner, cursors *memCursorStore, store *stubCredentialStore) (*scheduler, *manualTimers) {
+	t.Helper()
+	sw := newTestSweeper(t, scanner, &recordingReporter{}, cursors, 10)
+	s := newScheduler(sw, logmock.New(t), schedulerOptions{
+		MaxAddresses: 65536,
+		Defaults:     rangeDefaults{Namespace: "default", IntervalSec: 3600, MaxAddresses: 65536},
+		Credentials:  store,
+	})
+	return s, useManualTimers(s)
+}
+
+// manualTimers replaces the scheduler's timers with ones the test fires.
+type manualTimers struct {
+	armed chan time.Duration
+	tick  chan time.Time
+}
+
+func useManualTimers(s *scheduler) *manualTimers {
+	m := &manualTimers{armed: make(chan time.Duration, 8), tick: make(chan time.Time)}
+	s.newTimer = func(d time.Duration) (<-chan time.Time, func()) {
+		m.armed <- d
+		return m.tick, func() {}
+	}
+	return m
+}
+
+// awaitArmed waits for a cycle to finish and returns the wait it armed.
+func (m *manualTimers) awaitArmed(t *testing.T) time.Duration {
+	t.Helper()
+	select {
+	case d := <-m.armed:
+		return d
+	case <-time.After(5 * time.Second):
+		t.Fatal("the scheduler never finished a cycle")
+		return 0
+	}
+}
+
+func (m *manualTimers) fire() { m.tick <- time.Now() }
+
+func pingAndSNMPRange() rangeConfig {
+	cfg := testRangeConfig("ad-1", "10.0.0.0/26")
+	cfg.Probes.Ping = &pingprobe.Options{Count: 1, Interval: time.Second, Timeout: time.Second}
+	return cfg
+}
+
+func TestSchedulerHoldsARangeUntilItsSNMPCredentialsResolve(t *testing.T) {
 	scanner := answerAll()
-	s, _, _ := newTestScheduler(t, scanner, 10)
+	store := testSchedulerStore()
+	creds := store.creds
+	store.set(nil, nil)
+	cursors := newMemCursorStore()
+	s, timers := newCredentialTestScheduler(t, scanner, cursors, store)
 	s.start(context.Background())
 	defer s.stop()
 
-	cfg := testRangeConfig("ad-1", "10.0.0.0/26")
-	cfg.Probes.Ping = &pingprobe.Options{Count: 1, Interval: time.Second, Timeout: time.Second}
-	cfg.Probes.SNMP.CredIDs = []string{"cred-missing"}
-	require.NoError(t, s.set(cfg))
+	require.NoError(t, s.set(pingAndSNMPRange()))
 
-	require.Eventually(t, func() bool { return len(scanner.recorded()) == 1 }, 5*time.Second, 10*time.Millisecond)
+	assert.Equal(t, credentialRetryInterval, timers.awaitArmed(t), "a held range retries well before its interval")
+	assert.Empty(t, scanner.recorded(), "no ping-only sweep while the snmp credentials are missing")
+	cursors.mu.Lock()
+	assert.Zero(t, cursors.saves)
+	cursors.mu.Unlock()
+	require.Len(t, s.snapshot(), 1)
+	assert.Contains(t, strings.Join(s.snapshot()[0].issues, "; "), "cred-a")
+
+	timers.fire()
+	assert.Equal(t, credentialRetryInterval, timers.awaitArmed(t), "the range stays held while the credentials are missing")
+	assert.Empty(t, scanner.recorded())
+
+	store.set(creds, nil)
+	timers.fire()
+
+	assert.Equal(t, time.Hour, timers.awaitArmed(t))
+	require.Len(t, scanner.recorded(), 1)
 	opts := scanner.recorded()[0].Options
-	assert.NotNil(t, opts.Ping, "one broken probe does not stop the others")
-	assert.Nil(t, opts.SNMP)
+	assert.NotNil(t, opts.Ping)
+	assert.NotNil(t, opts.SNMP)
+	assert.Empty(t, s.snapshot()[0].issues)
+}
+
+func TestSchedulerHoldsARangeWhenTheCredentialFileFailsToLoad(t *testing.T) {
+	scanner := answerAll()
+	store := testSchedulerStore()
+	store.set(nil, errors.New("failed to parse the credentials file"))
+	s, timers := newCredentialTestScheduler(t, scanner, newMemCursorStore(), store)
+	s.start(context.Background())
+	defer s.stop()
+
+	require.NoError(t, s.set(pingAndSNMPRange()))
+
+	assert.Equal(t, credentialRetryInterval, timers.awaitArmed(t))
+	assert.Empty(t, scanner.recorded(), "no ping-only sweep while the snmp credentials are missing")
+}
+
+func TestSchedulerDoesNotResweepWhenTheCredentialsComeBack(t *testing.T) {
+	scanner := answerAll()
+	store := testSchedulerStore()
+	creds := store.creds
+	cursors := newMemCursorStore()
+
+	cfg := pingAndSNMPRange()
+	opts, _, err := cfg.Probes.resolve(store)
+	require.NoError(t, err)
+	completed := cursorState{
+		RunID:        "run-completed",
+		NextChunk:    1,
+		Scanned:      64,
+		StartedAtMs:  1700000000000,
+		EndedAtMs:    1700000000000,
+		ConfigDigest: rangeDigest(cfg, opts.Fingerprints()),
+	}
+	require.NoError(t, cursors.Save("ad-1", completed))
+
+	store.set(nil, nil)
+	s, timers := newCredentialTestScheduler(t, scanner, cursors, store)
+	s.start(context.Background())
+	defer s.stop()
+	require.NoError(t, s.set(cfg))
+	assert.Equal(t, credentialRetryInterval, timers.awaitArmed(t))
+	assert.Empty(t, scanner.recorded(), "no ping-only sweep while the snmp credentials are missing")
+
+	store.set(creds, nil)
+	timers.fire()
+
+	assert.Equal(t, time.Hour, timers.awaitArmed(t), "the recovered range waits out the interval of its last sweep")
+	assert.Empty(t, scanner.recorded())
+	saved, ok := cursors.Load("ad-1")
+	require.True(t, ok)
+	assert.Equal(t, completed, saved)
 }
 
 func TestSchedulerRejectsOversizedRange(t *testing.T) {
