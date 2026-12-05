@@ -61,6 +61,8 @@ func TestTracerHold(t *testing.T) {
 	end := time.Now().Add(hold)
 	next := time.Now().Add(poll)
 	all := func(*network.ConnectionStats) bool { return true }
+	tick := time.NewTicker(100 * time.Millisecond)
+	defer tick.Stop()
 	for time.Now().Before(end) {
 		if stop != "" {
 			if _, err := os.Stat(stop); err == nil {
@@ -68,7 +70,7 @@ func TestTracerHold(t *testing.T) {
 			}
 		}
 		if time.Now().Before(next) {
-			time.Sleep(100 * time.Millisecond)
+			<-tick.C
 			continue
 		}
 		next = next.Add(poll)

@@ -223,13 +223,20 @@ func runParity(t *testing.T, armA, armB parityArm, extra ...func(*parity.Options
 	// closed connections arrive asynchronously; wait until both tracers have
 	// reported every connection side the workload knows about
 	var ca, cb []network.ConnectionStats
-	deadline := time.Now().Add(30 * time.Second)
+	deadline := time.After(30 * time.Second)
+	retry := time.NewTicker(200 * time.Millisecond)
+	defer retry.Stop()
+waitAll:
 	for {
 		ca, cb = a.snapshot(t, filter), b.snapshot(t, filter)
-		if (hasAll(ca, rec) && hasAll(cb, rec)) || time.Now().After(deadline) {
+		if hasAll(ca, rec) && hasAll(cb, rec) {
 			break
 		}
-		time.Sleep(200 * time.Millisecond)
+		select {
+		case <-deadline:
+			break waitAll
+		case <-retry.C:
+		}
 	}
 
 	// No PacketSlack: packet counts of closed connections must match exactly.
