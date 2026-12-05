@@ -698,9 +698,9 @@ pub struct DaemonHandle {
     log_lines: Arc<Mutex<Vec<String>>>,
     stdout_reader: Option<std::thread::JoinHandle<()>>,
     stderr_reader: Option<std::thread::JoinHandle<()>>,
-    /// Empty directory `DD_CONF_DIR` and `DD_FLEET_POLICIES_DIR` point at, kept for the life
-    /// of the daemon.
-    _isolated_dir: tempfile::TempDir,
+    /// Directory `DD_CONF_DIR` and `DD_FLEET_POLICIES_DIR` point at, empty but for the
+    /// daemon's own log file, kept for the life of the daemon.
+    isolated_dir: tempfile::TempDir,
 }
 
 impl DaemonHandle {
@@ -747,6 +747,11 @@ impl DaemonHandle {
         cmd.env("DD_CONF_DIR", isolated_dir.path())
             .env("DD_FLEET_POLICIES_DIR", isolated_dir.path());
         cmd.env("DD_LOG_LEVEL", "info");
+        // On Linux and macOS the daemon logs to `/var/log/datadog` or the install dir by
+        // default, which a test must not write to. It logs to a file in the isolated directory
+        // instead, which `isolated_log_file` names. Windows ignores the variable, since the
+        // service names its own file.
+        cmd.env("DD_PM_LOG_FILE", isolated_dir.path().join("dd-procmgr.log"));
         for (k, v) in extra_env {
             cmd.env(k, v);
         }
@@ -770,8 +775,14 @@ impl DaemonHandle {
             log_lines,
             stdout_reader: Some(stdout_reader),
             stderr_reader: Some(stderr_reader),
-            _isolated_dir: isolated_dir,
+            isolated_dir,
         }
+    }
+
+    /// The file the daemon logs to unless the test set `DD_PM_LOG_FILE` itself. Only Linux and
+    /// macOS write it.
+    pub fn isolated_log_file(&self) -> std::path::PathBuf {
+        self.isolated_dir.path().join("dd-procmgr.log")
     }
 
     pub fn pid(&self) -> u32 {
@@ -818,6 +829,24 @@ impl DaemonHandle {
     /// Wait until a log line containing `pattern` appears using the default timeout.
     pub fn wait_for_log_default(&self, pattern: &str) -> bool {
         self.wait_for_log(pattern, DEFAULT_TIMEOUT)
+    }
+
+    /// Wait until the file at `path` exists and its content contains `pattern` (an empty
+    /// pattern waits for the file alone), or `DEFAULT_TIMEOUT`. Returns the content that
+    /// matched, `None` on timeout.
+    pub fn wait_for_file_containing(&self, path: &Path, pattern: &str) -> Option<String> {
+        let deadline = Instant::now() + DEFAULT_TIMEOUT;
+        loop {
+            if let Ok(content) = std::fs::read_to_string(path)
+                && content.contains(pattern)
+            {
+                return Some(content);
+            }
+            if Instant::now() >= deadline {
+                return None;
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
     }
 
     /// Count how many log lines contain `pattern`.

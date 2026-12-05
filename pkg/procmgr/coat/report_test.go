@@ -92,26 +92,33 @@ func TestReportSetsDaemonServiceStateWhenConnectFails(t *testing.T) {
 }
 
 // The notes are the only thing in the report that tells a reader where to look when a process will
-// not start, so they must not name an artifact this platform never produces. Only the Windows
-// service writes a log file the flare collects: the Unix daemon starts with no log file and its
-// systemd unit sets no StandardOutput, so its lines go to the journal, which the flare cannot read
-// as dd-agent and therefore does not ship.
+// not start, so they must not name an artifact this platform never produces. The daemon writes its
+// own log to logs/dd-procmgr.log on every platform, which the flare collects when the Agent logs to
+// its default directory. Its stdout, and the output of the processes it supervises, goes to
+// logs/launchd_procmgr.log on macOS and to the journal on Linux. The flare cannot read the journal
+// as dd-agent, so the journal is named as a command to run.
 func TestReportNotesPointAtALogThisPlatformActuallyHas(t *testing.T) {
 	notes := strings.Join(reportNotes(), "\n")
 
 	require.Contains(t, notes, daemonLogLocation(),
 		"the notes must name where the daemon log can be read on this platform")
+	assert.Contains(t, notes, "dd-procmgr.log",
+		"the daemon writes this file on every platform")
 
-	if runtime.GOOS == "windows" {
-		assert.Contains(t, notes, "dd-procmgr.log",
-			"the Windows service writes this file and the flare collects it")
-		return
+	if runtime.GOOS == "darwin" {
+		assert.Contains(t, notes, "launchd_procmgr.log",
+			"the LaunchDaemon captures the daemon's stdout, which is where the reason is if the file could not be opened")
+	} else {
+		assert.NotContains(t, notes, "launchd_procmgr.log",
+			"there is no LaunchDaemon on this platform, so pointing support at its log sends them nowhere")
 	}
-
-	assert.NotContains(t, notes, "dd-procmgr.log",
-		"nothing writes this file off Windows, so pointing support at it sends them nowhere")
-	assert.Contains(t, notes, "journalctl",
-		"the daemon logs to stdout and systemd captures it, so the journal is where the reason is")
+	if runtime.GOOS == "linux" {
+		assert.Contains(t, notes, "journalctl",
+			"systemd captures the daemon's stdout, which is where the reason is if the file could not be opened")
+	} else {
+		assert.NotContains(t, notes, "journalctl",
+			"there is no journal on this platform, so pointing support at it sends them nowhere")
+	}
 }
 
 // dd-procmgrd reports Failed both for a spawn that never produced a process and for a process that
