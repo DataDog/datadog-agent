@@ -373,6 +373,14 @@ int BPF_PROG(tcp_done, struct sock *sk) {
                 // stays within the stack limit.
                 if (handle_tcp_failure_btf(sk, &t)) {
                     sto->failed = 1;
+                    // Clean up the classification under the NAT'd tuple now, as the syscall probes do
+                    // here: the peer's flush can make userspace delete the conntrack entry that maps it
+                    // before this connection is flushed. Merge the protocol into the connection first.
+                    conn_stats_ts_t *cs = bpf_map_lookup_elem(&conn_stats, &t);
+                    if (cs && is_protocol_classification_supported()) {
+                        update_protocol_classification_information(&t, cs);
+                    }
+                    clean_skb_tuple_protocol_classification(&t);
                 }
                 return 0;
             }
@@ -767,6 +775,7 @@ int sk_counters_sync_iter(struct bpf_iter__bpf_sk_storage_map *ctx) {
     if (sto->failed) {
         // flush a failed connection whose socket the application hasn't closed yet, as tcp_done does
         // with the syscall probes
+        // (tcp_done already cleaned up the classification under the NAT'd tuple)
         conn_tuple_t t = sto->tup;
         cleanup_conn(ctx, &t, sk);
         sto->flushed = 1;
