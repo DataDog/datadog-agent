@@ -619,7 +619,7 @@ func buildWorkspace(ctx context.Context, profile runner.Profile, stackName strin
 	}
 	pulumiCommand, err := auto.NewPulumiCommand(&auto.PulumiCommandOptions{Root: pulumiHome})
 	if err != nil {
-		return nil, fmt.Errorf("%w, install it with `bazel run @pulumi//:install -- --destdir=%s`", err, pulumiHome)
+		return nil, fmt.Errorf("%w, link it into %s with `bazel run @pulumi version`", err, pulumiHome)
 	}
 
 	fmt.Printf("Creating workspace for stack: %s at %s\n", stackName, workspaceStackDir)

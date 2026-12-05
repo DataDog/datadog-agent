@@ -1,7 +1,8 @@
 """Fetches the Pulumi CLI and plugins matching the SDKs in a `go.sum`, as the `@pulumi` hub:
-- `bazel run @pulumi <args>` runs the CLI from the current directory, with the hermetic Go SDK first on the `PATH`,
-- `bazel run @pulumi//:install -- --destdir=<Pulumi home>` installs the CLI next to its bundled Go language host in
-  `bin`, where the Automation API looks for it, and the plugins in `plugins`, laid out as `pulumi plugin install` does.
+- `@pulumi//:installation` maps the CLI next to its bundled Go language host in `bin`, where the Automation API looks
+  for it, and the plugins in `plugins`, as `pulumi plugin install` lays them out, for `//deps/pulumi/launcher` to link
+  them into the Pulumi home before running a program,
+- `bazel run @pulumi <args>` runs the CLI so, from the current directory, with the hermetic Go SDK first on the `PATH`.
 
 The CLI is the GitHub release at the version of `github.com/pulumi/pulumi/sdk`, checked against the sums it publishes,
 as the CLI and the SDKs are released together under one version, and the SDK's own installer defaults to the SDK's.
@@ -18,6 +19,7 @@ npm metadata and release sums are recorded as facts in `MODULE.bazel.lock`, so t
 load("@bazel_lib//lib:base64.bzl", "base64")
 load("@bazel_lib//lib:repo_utils.bzl", "repo_utils")
 load("@bazel_lib//lib:strings.bzl", "chr")
+load("@bazel_skylib//lib:paths.bzl", "paths")
 load("@bazel_tools//tools/build_defs/repo:http.bzl", "http_archive")
 
 def _fact(mctx, facts, url, fetch):
@@ -66,42 +68,47 @@ def _plugin(mctx, package, version):
         version = version,
     )}
 
-def _hub_impl(rctx):
-    rctx.file("BUILD.bazel", """load("@bazel_skylib//rules:native_binary.bzl", "native_binary")
-load("@rules_pkg//pkg:install.bzl", "pkg_install")
-load("@@//bazel/rules/go_shim:defs.bzl", "go_shim")
+def _pulumi_installation_impl(ctx):
+    listing = ctx.actions.declare_file("{}.txt".format(ctx.label.name))
+    ctx.actions.write(listing, "".join([
+        "{}\t{}\n".format(dest, paths.normalize(paths.join(ctx.workspace_name, src.short_path)))
+        for dest, target in sorted(ctx.attr.srcs.items())
+        for src in target.files.to_list()
+    ]))
+    return [DefaultInfo(
+        files = depset([listing]),
+        runfiles = ctx.runfiles(
+            [listing],
+            transitive_files = depset(transitive = [target.files for target in ctx.attr.srcs.values()]),
+        ),
+    )]
 
-native_binary(
-    name = "cli",
-    src = "@pulumi_cli//:pulumi{ext}",
-    out = "pulumi{ext}",
-    env = {{
-        "PULUMI_IGNORE_AMBIENT_PLUGINS": "true",
-        "PULUMI_SKIP_UPDATE_CHECK": "true",
-    }},
-    # Also for tests running the CLI through the Automation API, which `go_shim`'s `bazel run` wrapper can't serve.
-    visibility = ["//visibility:public"],
+pulumi_installation = rule(
+    implementation = _pulumi_installation_impl,
+    doc = "The `srcs`, with a listing of `<destination>\\t<rlocation path>` lines, as runfiles.",
+    attrs = {"srcs": attr.string_keyed_label_dict(allow_files = True, mandatory = True)},
 )
+
+def _hub_impl(rctx):
+    rctx.file("BUILD.bazel", """load("@@//bazel/rules/go_shim:defs.bzl", "go_shim")
+load("@@//deps/pulumi:extension.bzl", "pulumi_installation")
 
 go_shim(
     name = "pulumi",
-    tool = ":cli",
+    tool = "@@//deps/pulumi/launcher:pulumi",
     visibility = ["//visibility:public"],
 )
 
-pkg_install(
-    name = "install",
-    srcs = [
-        "{assets}",
-    ],
+pulumi_installation(
+    name = "installation",
+    srcs = {{
+        {files},
+    }},
     visibility = ["//visibility:public"],
 )
-""".format(assets = '",\n        "'.join(rctx.attr.assets), ext = rctx.attr.ext))
+""".format(files = ",\n        ".join(['"{}": "{}"'.format(*item) for item in sorted(rctx.attr.files.items())])))
 
-_hub = repository_rule(implementation = _hub_impl, attrs = {
-    "assets": attr.string_list(mandatory = True),
-    "ext": attr.string(mandatory = True),
-})
+_hub = repository_rule(implementation = _hub_impl, attrs = {"files": attr.string_dict(mandatory = True)})
 
 def _impl(mctx):
     facts = {}
@@ -151,24 +158,17 @@ def _impl(mctx):
         release_url = "{}/releases/download/{}/".format(asset.repo_url, asset.version)
         http_archive(
             name = name,
-            build_file_content = """load("@rules_pkg//pkg:mappings.bzl", "pkg_attributes", "pkg_files")
-
-exports_files([{srcs}])
-
-pkg_files(
-    name = "{name}",
-    attributes = pkg_attributes(mode = "0755"),
-    prefix = "{prefix}",
-    srcs = [{srcs}],
-    visibility = ["//visibility:public"],
-)
-""".format(name = name, prefix = asset.prefix, srcs = ", ".join(['"{}{}"'.format(base, ext) for base in asset.files])),
+            build_file_content = "exports_files({})\n".format(["{}{}".format(base, ext) for base in asset.files]),
             integrity = _fact(mctx, facts, "{}{}".format(release_url, asset.checksums), _integrities)[asset.archive],
             strip_prefix = asset.strip_prefix,
             urls = ["{}{}".format(release_url, asset.archive)],
         )
     name = "pulumi"
-    _hub(name = name, assets = ["@{}".format(name) for name in sorted(assets)], ext = ext)
+    _hub(name = name, files = {
+        "{}/{}{}".format(asset.prefix, base, ext): "@{}//:{}{}".format(repo, base, ext)
+        for repo, asset in assets.items()
+        for base in asset.files
+    })
     return mctx.extension_metadata(
         facts = facts,
         reproducible = True,

@@ -1,0 +1,39 @@
+load("@rules_go//go:def.bzl", "go_binary", "go_library")
+
+go_library(
+    name = "launcher_lib",
+    srcs = [
+        "final_nix.go",
+        "final_windows.go",
+        "main.go",
+    ],
+    data = ["@pulumi//:installation"],  # keep
+    importpath = "github.com/DataDog/datadog-agent/deps/pulumi/launcher",
+    visibility = ["//visibility:public"],  # keep, for other programs to run through it
+    x_defs = {"main.installation": "$(rlocationpath @pulumi//:installation)"},  # keep
+    deps = [
+        "@rules_go//go/runfiles",
+    ] + select({
+        "@rules_go//go/platform:windows": [
+            "@org_golang_x_sys//windows",
+        ],
+        "//conditions:default": [],
+    }),
+)
+
+go_binary(
+    name = "launcher",
+    embed = [":launcher_lib"],
+    visibility = ["//visibility:public"],
+)
+
+go_binary(
+    name = "pulumi",
+    embed = [":launcher_lib"],
+    env = {
+        "PULUMI_IGNORE_AMBIENT_PLUGINS": "true",
+        "PULUMI_SKIP_UPDATE_CHECK": "true",
+    },
+    visibility = ["@pulumi//:__pkg__"],
+    x_defs = {"main.cli": "true"},
+)

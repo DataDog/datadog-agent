@@ -495,8 +495,6 @@ def run(
     # TODO: remove once Bazel is used to build the Agent
     schema_codegen(ctx)
 
-    tool.install_pulumi()
-
     # Strings can come with extra double-quotes which can break the command, remove them
     clean_run = []
     clean_skip = []

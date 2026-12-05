@@ -8,7 +8,6 @@ from typing import TYPE_CHECKING
 
 from invoke.context import Context
 
-from tasks.e2e_framework.tool import install_pulumi
 from tasks.kernel_matrix_testing.infra import (
     build_infrastructure,
     ensure_key_in_agent,
@@ -313,7 +312,6 @@ def start_microvms(
         "--provision-microvms" if provision_microvms else "",
         "--setup-gdb" if with_gdb else "",
     ]
-    install_pulumi()
     bazel(
         "run",
         *(f"--run_under={prefix}",) if prefix else (),

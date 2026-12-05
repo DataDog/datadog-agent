@@ -1,4 +1,4 @@
-load("@bazel_skylib//rules:native_binary.bzl", "native_binary")
+load("@bazel_skylib//rules:native_binary.bzl", "native_binary", "native_test")
 load("@rules_go//go:def.bzl", "go_test")
 load("@with_cfg.bzl", "with_cfg")
 load(
@@ -78,6 +78,7 @@ def dd_agent_go_test(
         name,
         gotags_sets = None,
         include_default = True,
+        pulumi = False,
         tags = None,
         target_compatible_with = None,
         **kwargs):
@@ -87,6 +88,7 @@ def dd_agent_go_test(
         name: Default target name and prefix for gotags-set variants.
         gotags_sets: Lists of Go build tags, such as [["docker", "kubelet"]].
         include_default: Whether to emit the minimally tagged default test.
+        pulumi: Whether the default test runs Pulumi, with a writable copy of `@pulumi//:home` as its home and backend.
         tags: Optional user-supplied Bazel tags.
         target_compatible_with: Optional user-supplied target_compatible_with.
         **kwargs: Remaining attrs forwarded to each go_test (srcs, embed, deps, …).
@@ -107,15 +109,19 @@ def dd_agent_go_test(
         if "manual" in user_tags:
             test_kind = _e2e_go_test
     visibility = ["//test/new-e2e/tests:__subpackages__"]  # for e2e suites running test binaries remotely
+    if pulumi and (gotags_sets or not include_default):
+        fail("{}: `pulumi` only runs the default test".format(name))
+    launched = {key: kwargs.pop(key) for key in ("env", "size") if pulumi and key in kwargs}
 
     tests = []
     if include_default:
-        _test_tag_set_check_name(name)
-        tests.append(name)
+        default = "{}_bin".format(name) if pulumi else name
+        _test_tag_set_check_name(default)
+        tests.append(default)
         test_kind(
-            name = name,
+            name = default,
             gotags = _test_tag_set_tags(),
-            tags = user_tags + ["dd_agent_go_test"],
+            tags = user_tags + (["manual"] if pulumi else ["dd_agent_go_test"]),
             target_compatible_with = user_tcw,
             visibility = visibility,
             **kwargs
@@ -135,6 +141,17 @@ def dd_agent_go_test(
             **kwargs
         )
 
+    if pulumi:
+        native_test(
+            name = name,
+            src = "//deps/pulumi/launcher",
+            args = ["$(rlocationpath :{})".format(tests[0])],
+            data = [":" + tests[0]],
+            tags = user_tags + ["dd_agent_go_test"],
+            target_compatible_with = user_tcw,
+            **launched
+        )
+
     # Transitional, for `@go_e2e` to `bazel run` E2E tests until they run through `bazel test`
     if test_kind == _e2e_go_test:
         if len(tests) != 1:
@@ -143,11 +160,12 @@ def dd_agent_go_test(
             name = "{}_command".format(name),
             testonly = True,
             src = "@go_e2e",
-            args = ["-p", importpath, "$(rootpath :{})".format(tests[0])],
-            data = [":{}".format(tests[0])],
+            args = ["-p", importpath, "$(rootpath //deps/pulumi/launcher)", "$(rlocationpath :{})".format(tests[0])],
+            data = ["//deps/pulumi/launcher", ":{}".format(tests[0])],
             env = {
                 "GO_TEST_RUN_FROM_BAZEL": "1",  # like `go test`, rules_go's test main then `chdir`s to the package
-                "TEST_SRCDIR": "..",  # relative to `_main` in the runfiles, where `bazel run` starts
+                "RUNFILES_DIR": "..",  # relative to `_main` in the runfiles, where `bazel run` starts
+                "TEST_SRCDIR": "..",
                 "TEST_WORKSPACE": "_main",
             },
             tags = ["manual"],
