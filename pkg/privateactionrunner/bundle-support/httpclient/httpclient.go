@@ -27,7 +27,13 @@ const (
 type RunnerHttpClient struct{}
 
 type RunnerHttpClientConfig struct {
-	MaxRedirect        int
+	MaxRedirect int
+	// DisableRedirects returns 3xx responses to the caller instead of following
+	// them. MaxRedirect can't express it: 0 keeps http.Client's default of 10
+	// redirects, and a positive value fails the request instead of returning the 3xx.
+	DisableRedirects bool
+	// CheckRedirectURL vets each redirect target before it is followed.
+	CheckRedirectURL   func(*url.URL) error
 	Transport          *RunnerHttpTransportConfig
 	AllowIMDSEndpoints bool
 	HTTPTimeout        time.Duration
@@ -39,6 +45,8 @@ type RunnerHttpClientConfig struct {
 
 type RunnerHttpTransportConfig struct {
 	AllowExpiredCertificate bool
+	// DisableCompression returns the response body as the server encoded it.
+	DisableCompression bool
 }
 
 func NewRunnerHttpClient(clientConfig *RunnerHttpClientConfig) (*http.Client, error) {
@@ -49,6 +57,7 @@ func NewRunnerHttpClient(clientConfig *RunnerHttpClientConfig) (*http.Client, er
 	}
 
 	if clientConfig.Transport != nil {
+		transport.DisableCompression = clientConfig.Transport.DisableCompression
 		if clientConfig.Transport.AllowExpiredCertificate {
 			// crypto/tls cannot relax only the validity-period check, so verification moves to VerifyConnection.
 			transport.TLSClientConfig.InsecureSkipVerify = true
@@ -60,7 +69,11 @@ func NewRunnerHttpClient(clientConfig *RunnerHttpClientConfig) (*http.Client, er
 		Timeout:   clientConfig.HTTPTimeout,
 		Transport: transport,
 	}
-	if clientConfig.SameOriginRedirectsOnly {
+	if clientConfig.DisableRedirects {
+		client.CheckRedirect = func(*http.Request, []*http.Request) error {
+			return http.ErrUseLastResponse
+		}
+	} else if clientConfig.SameOriginRedirectsOnly || clientConfig.MaxRedirect != 0 || clientConfig.CheckRedirectURL != nil {
 		maxRedirect := clientConfig.MaxRedirect
 		if maxRedirect == 0 {
 			maxRedirect = defaultMaxRedirects
@@ -69,15 +82,11 @@ func NewRunnerHttpClient(clientConfig *RunnerHttpClientConfig) (*http.Client, er
 			if len(via) >= maxRedirect {
 				return fmt.Errorf("stopped after %d redirects", maxRedirect)
 			}
-			if !isSameOriginRedirect(via[0].URL, req.URL) {
+			if clientConfig.SameOriginRedirectsOnly && !isSameOriginRedirect(via[0].URL, req.URL) {
 				return fmt.Errorf("refusing redirect from %s to a different origin %s", via[0].URL.Host, req.URL.Host)
 			}
-			return nil
-		}
-	} else if clientConfig.MaxRedirect != 0 {
-		client.CheckRedirect = func(req *http.Request, via []*http.Request) error {
-			if len(via) >= clientConfig.MaxRedirect {
-				return fmt.Errorf("stopped after %d redirects", clientConfig.MaxRedirect)
+			if clientConfig.CheckRedirectURL != nil {
+				return clientConfig.CheckRedirectURL(req.URL)
 			}
 			return nil
 		}

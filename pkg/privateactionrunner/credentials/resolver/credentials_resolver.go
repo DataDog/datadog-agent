@@ -24,6 +24,7 @@ import (
 	"github.com/DataDog/datadog-agent/pkg/privateactionrunner/adapters/config"
 	log "github.com/DataDog/datadog-agent/pkg/privateactionrunner/adapters/logging"
 	connlib "github.com/DataDog/datadog-agent/pkg/privateactionrunner/libs/connection"
+	"github.com/DataDog/datadog-agent/pkg/privateactionrunner/libs/encryptioncontext"
 	"github.com/DataDog/datadog-agent/pkg/privateactionrunner/libs/httpdomain"
 	"github.com/DataDog/datadog-agent/pkg/privateactionrunner/libs/privateconnection"
 	"github.com/DataDog/datadog-agent/pkg/privateactionrunner/types"
@@ -53,7 +54,8 @@ func allowsAction(task *types.Task, patterns []string) bool {
 }
 
 type privateCredentialResolver struct {
-	config model.Reader
+	config          model.Reader
+	encryptionStore *encryptioncontext.Store
 }
 
 type PrivateConnectionConfig struct {
@@ -70,14 +72,16 @@ type Credential struct {
 
 // NewPrivateCredentialResolver validates configured credentials and retains the
 // live config so subsequent tasks pick up secret refreshes. A nil config supports
-// connections that do not reference runner credentials.
-func NewPrivateCredentialResolver(config model.Reader) (PrivateCredentialResolver, error) {
+// connections that do not reference runner credentials. The encryption store
+// holds the prepareEncryption keys that open sealed connection tokens; without
+// it, they are refused.
+func NewPrivateCredentialResolver(config model.Reader, encryptionStore *encryptioncontext.Store) (PrivateCredentialResolver, error) {
 	if config != nil {
 		if _, err := readCredentialValues(config); err != nil {
 			return nil, err
 		}
 	}
-	return &privateCredentialResolver{config: config}, nil
+	return &privateCredentialResolver{config: config, encryptionStore: encryptionStore}, nil
 }
 
 func readCredentialValues(config model.Reader) (map[string]par.CredentialConfig, error) {
@@ -174,8 +178,45 @@ func (p *privateCredentialResolver) ResolveCredentials(ctx context.Context, task
 			return nil, err
 		}
 		return &privateconnection.PrivateCredentials{Tokens: credentialTokens, Type: privateconnection.TokenAuthType, HttpDetails: details}, nil
+	case privateactionspb.CredentialsType_OAUTH2_USER_TOKEN:
+		// The connection's base URL scopes where the user's token may go.
+		if details.BaseURL == "" {
+			return nil, errors.New("a user OAuth2 connection requires a base URL")
+		}
+		authorization, err := p.openUserOAuth2Authorization(connInfo.GetTokensV2())
+		if err != nil {
+			return nil, err
+		}
+		return &privateconnection.PrivateCredentials{Type: privateconnection.UserOAuth2TokenAuthType, HttpDetails: details, Authorization: authorization}, nil
 	}
 	return nil, fmt.Errorf("unsupported credential type: %s", connInfo.CredentialsType)
+}
+
+// openUserOAuth2Authorization opens the task's sealed Authorization header. Its
+// key was made for this task by prepareEncryption and is deleted once used, so
+// the sealed value can't be opened again by a replayed or another task.
+func (p *privateCredentialResolver) openUserOAuth2Authorization(tokens []*privateactionspb.ConnectionTokenV2) (string, error) {
+	errMissing := errors.New("a user OAuth2 connection requires exactly one sealed headers/Authorization token")
+	if len(tokens) != 1 {
+		return "", errMissing
+	}
+	segments := tokens[0].GetNameSegments()
+	sealed := tokens[0].GetSealed()
+	if sealed == nil || len(segments) != 2 || segments[0] != "headers" || !strings.EqualFold(segments[1], "Authorization") {
+		return "", errMissing
+	}
+	if p.encryptionStore == nil {
+		return "", errors.New("sealed connection tokens are not supported by this runner")
+	}
+	encryptionContext := encryptioncontext.EncryptionContext{KeyType: sealed.GetKeyType(), EncryptionContextID: sealed.GetEncryptionContextId()}
+	authorization, err := encryptioncontext.Decrypt(p.encryptionStore, encryptionContext, sealed.GetEncryptedValue())
+	if err != nil {
+		return "", fmt.Errorf("failed to open the sealed Authorization header: %w", err)
+	}
+	if authorization == "" {
+		return "", errors.New("the sealed Authorization header is empty")
+	}
+	return authorization, nil
 }
 
 func (p *privateCredentialResolver) resolveConnectionTokensV2(tokens []*privateactionspb.ConnectionTokenV2, task *types.Task) ([]*privateactionspb.ConnectionToken, error) {
