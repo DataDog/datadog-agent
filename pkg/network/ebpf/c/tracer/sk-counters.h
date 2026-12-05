@@ -228,11 +228,17 @@ static __always_inline void sk_counters_sync(struct sock *sk, struct tcp_sock *t
     conn_tuple_t t = sto->tup;
     __u64 sent = 0, recv = 0;
     sk_counters_read(sk, tp, sto, &sent, &recv);
+    if (sent < sto->reported_sent || recv < sto->reported_recv) {
+        // The counters only grow, so this sample is older than one already reported: a poll racing a
+        // close (the iterator doesn't take the socket lock). Writing it would report less, or, after the
+        // close's flush, recreate the entry with a negative delta.
+        return;
+    }
     bool changed = sent != sto->reported_sent || recv != sto->reported_recv;
 
     conn_stats_ts_t *val = bpf_map_lookup_elem(&conn_stats, &t);
     if (!val) {
-        if (!changed) {
+        if (!changed || sto->flushed) {
             return;
         }
         // userspace removed the entry (or it was never created): count from what it last saw
@@ -252,13 +258,15 @@ static __always_inline void sk_counters_sync(struct sock *sk, struct tcp_sock *t
     if (changed) {
         val->sent_bytes = sent - sto->offset_sent;
         val->recv_bytes = recv - sto->offset_recv;
-        val->sent_packets = tp->segs_out;
-        val->recv_packets = tp->segs_in;
         val->timestamp = bpf_ktime_get_ns();
         sto->reported_sent = sent;
         sto->reported_recv = recv;
-        handle_tcp_stats_btf(&t, sk, tp, 0);
     }
+    // Segments moved even if no application bytes did (ACKs, retransmits): refresh packets, RTT and the
+    // congestion fields. The timestamp moves with the bytes only, like with the syscall probes.
+    val->sent_packets = tp->segs_out;
+    val->recv_packets = tp->segs_in;
+    handle_tcp_stats_btf(&t, sk, tp, 0);
     determine_connection_direction(&t, val);
 
     __u32 retrans = tp->total_retrans - sto->base_total_retrans;
