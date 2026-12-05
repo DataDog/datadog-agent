@@ -198,6 +198,7 @@ dd_agent_go_test(
         "ebpfless_tracer_decode_test.go",
         "ebpfless_tracer_linux_test.go",
         "ebpfless_tracer_test.go",
+        "hold_linux_test.go",
         "nstat_qualification_darwin_test.go",
         "nstat_qualification_incomplete_darwin_test.go",
         "nstat_tracer_darwin_test.go",

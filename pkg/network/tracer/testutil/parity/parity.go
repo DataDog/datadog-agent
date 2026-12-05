@@ -97,6 +97,14 @@ type Options struct {
 	// in flight and leave this at 0; it is for traffic where that isn't
 	// possible.
 	PacketSlack uint64
+	// ActivePacketSlack and ActiveRTTTolerance replace PacketSlack and RTTTolerance for connections
+	// that are not closed on both sides, when ActiveRTTTolerance is set. A tracer that reads the
+	// kernel's socket counters when it is polled reports an active connection's packets and RTT as of
+	// the poll, while one that hooks send and receive reports them as of the last call, so the ACKs
+	// that arrive in between (and the RTT samples they carry) are seen by one side only. Closed
+	// connections are read at close by both and stay exact.
+	ActivePacketSlack  uint64
+	ActiveRTTTolerance float64
 	// Ignore lists field names (see Fields) to skip
 	Ignore []string
 	// Filter, if set, drops connections for which it returns false (on both sides)
@@ -285,6 +293,10 @@ func compareConn(a, b *network.ConnectionStats, occurrence int, ignore map[strin
 }
 
 func fieldEqual(class fieldClass, a, b any, closed bool, opts Options) bool {
+	if !closed && opts.ActiveRTTTolerance > 0 {
+		opts.PacketSlack = opts.ActivePacketSlack
+		opts.RTTTolerance = opts.ActiveRTTTolerance
+	}
 	switch class {
 	case packets:
 		if absDiff(a.(uint64), b.(uint64)) <= opts.PacketSlack {

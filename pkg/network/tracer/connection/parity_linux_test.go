@@ -165,7 +165,7 @@ func hasAll(conns []network.ConnectionStats, rec *workload.Recorder) bool {
 //     system-probe's periodic reads;
 //   - PARITY_SNAP_DIR (+ PARITY_SNAP_LABEL) saves `bpftool prog/link show -j`
 //     before and after the workload, and the report.
-func runParity(t *testing.T, armA, armB parityArm) {
+func runParity(t *testing.T, armA, armB parityArm, extra ...func(*parity.Options)) {
 	if !slices.Contains(ebpftest.SupportedBuildModes(), ebpftest.Fentry) {
 		t.Skip("fentry not supported on this kernel (set TEST_FENTRY_OVERRIDE=true to force)")
 	}
@@ -176,7 +176,7 @@ func runParity(t *testing.T, armA, armB parityArm) {
 	a := startParityTracer(t, armA)
 	b := startParityTracer(t, armB)
 
-	cases := workload.Default()
+	cases := append(workload.Default(), workload.Semantics()...)
 	if os.Getenv("PARITY_HEAVY") != "" {
 		cases = append(cases, workload.Heavy()...)
 	}
@@ -227,14 +227,18 @@ func runParity(t *testing.T, armA, armB parityArm) {
 	// tcp_close, so a close that races in-flight segments makes the second one
 	// report a few more packets (seen in 3/8 kprobe vs fentry runs before the
 	// workload ordered its closes, never when pinned to one CPU).
-	report := parity.Compare(ca, cb, parity.Options{
+	opts := parity.Options{
 		LabelA:           armA.label,
 		LabelB:           armB.label,
 		CounterTolerance: 0.01,
 		RTTTolerance:     0.5,
 		Filter:           filter,
 		Oracle:           rec.Oracle(),
-	})
+	}
+	for _, f := range extra {
+		f(&opts)
+	}
+	report := parity.Compare(ca, cb, opts)
 	t.Log(report.String())
 	if dir := os.Getenv("PARITY_SNAP_DIR"); dir != "" {
 		_ = os.WriteFile(filepath.Join(dir, os.Getenv("PARITY_SNAP_LABEL")+".report.txt"), []byte(report.String()), 0o644)
@@ -270,7 +274,12 @@ func TestKprobeFentryParity(t *testing.T) {
 // TestFentrySocketCountersParity compares the fentry tracer's two TCP stats
 // sources: syscall probes and socket counters
 func TestFentrySocketCountersParity(t *testing.T) {
-	runParity(t, fentryArm, socketCountersArm())
+	runParity(t, fentryArm, socketCountersArm(), func(o *parity.Options) {
+		// socket counters sample an active connection's packets and RTT at the poll, the syscall probes
+		// at its last send or receive
+		o.ActivePacketSlack = 2
+		o.ActiveRTTTolerance = 1
+	})
 }
 
 func managerID(funcName string) manager.ProbeIdentificationPair {
