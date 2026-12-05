@@ -10,6 +10,7 @@ go_library(
     importpath = "github.com/DataDog/datadog-agent/pkg/privateactionrunner/libs/encryptioncontext",
     visibility = ["//visibility:public"],
     deps = [
+        "//pkg/privateactionrunner/libs/runnerkey",
         "@com_github_jellydator_ttlcache_v3//:ttlcache",
     ],
 )
@@ -21,5 +22,8 @@ dd_agent_go_test(
         "store_test.go",
     ],
     embed = [":encryptioncontext"],
-    deps = ["@com_github_stretchr_testify//require"],
+    deps = [
+        "//pkg/privateactionrunner/libs/runnerkey",
+        "@com_github_stretchr_testify//require",
+    ],
 )
