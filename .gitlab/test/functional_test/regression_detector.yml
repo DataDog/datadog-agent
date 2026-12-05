@@ -1,19 +1,8 @@
-# Validate the container experiment tree and show the selected run set.
-# A PR context failure changes the preview, but it does not skip validation.
-single_machine_performance-experiments-resolve:
+.smp-report-cli:
   stage: lint
   image: registry.ddbuild.io/ci/datadog-agent-buildimages/docker_x64$CI_IMAGE_DOCKER_X64_SUFFIX:$CI_IMAGE_DOCKER_X64
   tags: ["arch:amd64", "specific:true"]
   needs: []
-  id_tokens:
-    DDOCTOSTS_ID_TOKEN:
-      aud: dd-octo-sts
-  rules:
-    - !reference [.except_coverage_pipeline]
-    - changes:
-        paths:
-          - test/regression/**/*
-        compare_to: $COMPARE_TO_BRANCH
   variables:
     SMP_VERSION: v0.30.0
     CONFIG_DIR: test/regression/container
@@ -28,6 +17,22 @@ single_machine_performance-experiments-resolve:
     - aws configure set region us-west-2 --profile ${AWS_NAMED_PROFILE}
     - aws --profile ${AWS_NAMED_PROFILE} s3 cp s3://smp-cli-releases/${SMP_VERSION}/x86_64-unknown-linux-musl/smp smp
     - chmod +x smp
+
+# Validate the container experiment tree and show the selected run set.
+# A PR context failure changes the preview, but it does not skip validation.
+single_machine_performance-experiments-resolve:
+  extends: .smp-report-cli
+  id_tokens:
+    DDOCTOSTS_ID_TOKEN:
+      aud: dd-octo-sts
+  rules:
+    - !reference [.except_coverage_pipeline]
+    - changes:
+        paths:
+          - test/regression/**/*
+        compare_to: $COMPARE_TO_BRANCH
+  script:
+    - !reference [.smp-report-cli, script]
     - |
       if [[ "${CI_COMMIT_BRANCH}" == "${CI_DEFAULT_BRANCH}" ]]; then
         echo "No pull request context is needed on ${CI_DEFAULT_BRANCH}; validating the always bucket."
@@ -44,6 +49,46 @@ single_machine_performance-experiments-resolve:
       INVOLVED=$(cat involved_teams.txt 2>/dev/null || true)
       LABELS=$(cat pr_labels.txt 2>/dev/null || true)
       ./smp experiments resolve --target-config-dir "${CONFIG_DIR}" --manifest "${CONFIG_DIR}/selection.yaml" ${INVOLVED:+--involved-team "$INVOLVED"} ${LABELS:+--label "$LABELS"}
+
+single_machine_performance-report-preview:
+  extends:
+    - .smp-report-cli
+    - .dd_octo_sts
+  timeout: 10m
+  variables:
+    GIT_DEPTH: 0
+  rules:
+    - !reference [.except_coverage_pipeline]
+    - !reference [.on_dev_branches]
+    - changes:
+        paths:
+          - test/regression/report_template.md.j2
+          - tasks/libs/testing/smp_report_preview*.py
+          - test/regression/smp_ci.py
+          - .gitlab/test/functional_test/regression_detector.yml
+        compare_to: $COMPARE_TO_BRANCH
+  before_script:
+    - !reference [.setup_github_token_comment_pr]
+  artifacts:
+    when: always
+    expire_in: 2 weeks
+    expose_as: SMP report previews
+    paths:
+      - outputs/report-preview/
+    reports:
+      junit: outputs/report-preview/junit.xml
+  script:
+    - !reference [.smp-report-cli, script]
+    - |
+      SMP_REPORT_BASE_BRANCH="${GIT_BASE_BRANCH:-${CI_DEFAULT_BRANCH}}"
+      git fetch origin "${SMP_REPORT_BASE_BRANCH}"
+      preview_status=0
+      uv run --script tasks/libs/testing/smp_report_preview.py \
+        --smp ./smp --base-ref FETCH_HEAD --output outputs/report-preview || preview_status=$?
+      if [[ -s outputs/report-preview/comment.md ]]; then
+        dda inv -- -e github.pr-commenter --title="SMP report preview" --body-file=outputs/report-preview/comment.md
+      fi
+      exit "${preview_status}"
 
 single_machine_performance-regression_detector-merge_base_check:
   stage: functional_test
