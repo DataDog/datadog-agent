@@ -9,6 +9,7 @@
 package kfilters
 
 import (
+	"fmt"
 	"maps"
 	"testing"
 
@@ -491,6 +492,35 @@ func TestApproversConnect(t *testing.T) {
 				}
 			},
 		},
+		{
+			name:            "addr-port-implies-af-inet",
+			ruleExpressions: []string{`connect.addr.port == 8080`},
+			assertionsCb: func(t *testing.T, _ *rules.RuleSet, approvers rules.Approvers) {
+				if _, exists := approvers["connect.addr.port"]; !exists {
+					t.Fatal("expected connect.addr.port approver")
+				}
+
+				kfilters, err := NewKFilters("connect", approvers)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if len(kfilters) != 1 {
+					t.Fatalf("expected a single address family kfilter, got %d", len(kfilters))
+				}
+				if kfilters[makeKFilterKey("connect_addr_family_approvers", uint32(0))] == nil {
+					t.Fatalf("expected connect_addr_family_approvers kfilter, got %+v", kfilters)
+				}
+			},
+		},
+		{
+			name:            "zero-port-matches-non-inet",
+			ruleExpressions: []string{`connect.addr.port in [0, 8080]`},
+			assertionsCb: func(t *testing.T, _ *rules.RuleSet, approvers rules.Approvers) {
+				if len(approvers) != 0 {
+					t.Fatalf("expected no approver, got %v", approvers)
+				}
+			},
+		},
 	}
 
 	for _, tc := range testCases {
@@ -540,11 +570,12 @@ func TestApproversBind(t *testing.T) {
 			},
 		},
 		{
-			name:            "addr-port-implies-af-inet",
+			name:            "addr-port-approver",
 			ruleExpressions: []string{`bind.addr.port == 8080`},
 			assertionsCb: func(t *testing.T, _ *rules.RuleSet, approvers rules.Approvers) {
-				if _, exists := approvers["bind.addr.port"]; !exists {
-					t.Fatal("expected bind.addr.port approver")
+				values, exists := approvers["bind.addr.port"]
+				if !exists || len(values) != 1 || values[0].Value != 8080 {
+					t.Fatalf("expected bind.addr.port == 8080 approver, got %v", approvers)
 				}
 
 				kfilters, err := NewKFilters("bind", approvers)
@@ -552,7 +583,80 @@ func TestApproversBind(t *testing.T) {
 					t.Fatal(err)
 				}
 				if len(kfilters) != 1 {
-					t.Fatalf("expected a single address family kfilter, got %d", len(kfilters))
+					t.Fatalf("expected a single port kfilter, got %d", len(kfilters))
+				}
+				entry := kfilters[makeKFilterKey("bind_port_approvers", ebpf.Uint16MapItem(8080))]
+				if entry == nil {
+					t.Fatalf("expected bind_port_approvers kfilter for port 8080, got %+v", kfilters)
+				}
+			},
+		},
+		{
+			name:            "addr-port-preferred-over-family",
+			ruleExpressions: []string{`bind.addr.family in [AF_INET, AF_INET6] && bind.addr.port == 3389`},
+			assertionsCb: func(t *testing.T, _ *rules.RuleSet, approvers rules.Approvers) {
+				if _, exists := approvers["bind.addr.family"]; exists {
+					t.Fatalf("expected bind.addr.port to win over bind.addr.family, got %v", approvers)
+				}
+				values, exists := approvers["bind.addr.port"]
+				if !exists || len(values) != 1 || values[0].Value != 3389 {
+					t.Fatalf("expected bind.addr.port == 3389 approver, got %v", approvers)
+				}
+
+				kfilters, err := NewKFilters("bind", approvers)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if len(kfilters) != 1 {
+					t.Fatalf("expected a single port kfilter, got %d", len(kfilters))
+				}
+				if kfilters[makeKFilterKey("bind_port_approvers", ebpf.Uint16MapItem(3389))] == nil {
+					t.Fatalf("expected bind_port_approvers kfilter for port 3389, got %+v", kfilters)
+				}
+			},
+		},
+		{
+			name:            "addr-port-list",
+			ruleExpressions: []string{`bind.addr.port in [80, 443]`},
+			assertionsCb: func(t *testing.T, _ *rules.RuleSet, approvers rules.Approvers) {
+				values, exists := approvers["bind.addr.port"]
+				if !exists || len(values) != 2 {
+					t.Fatalf("expected 2 bind.addr.port approvers, got %v", approvers)
+				}
+
+				kfilters, err := NewKFilters("bind", approvers)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if len(kfilters) != 2 {
+					t.Fatalf("expected 2 port kfilters, got %d", len(kfilters))
+				}
+				for _, p := range []uint16{80, 443} {
+					if kfilters[makeKFilterKey("bind_port_approvers", ebpf.Uint16MapItem(p))] == nil {
+						t.Fatalf("expected bind_port_approvers kfilter for port %d, got %+v", p, kfilters)
+					}
+				}
+			},
+		},
+		{
+			name: "addr-port-overflow-fallback",
+			ruleExpressions: func() []string {
+				exprs := make([]string, maxBindPortApprovers+1)
+				for i := range exprs {
+					exprs[i] = fmt.Sprintf(`bind.addr.port == %d`, 1000+i)
+				}
+				return exprs
+			}(),
+			assertionsCb: func(t *testing.T, _ *rules.RuleSet, approvers rules.Approvers) {
+				kfilters, err := NewKFilters("bind", approvers)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if len(kfilters) != 1 {
+					t.Fatalf("expected fallback to single address family kfilter, got %d", len(kfilters))
+				}
+				if kfilters[makeKFilterKey("bind_addr_family_approvers", uint32(0))] == nil {
+					t.Fatalf("expected bind_addr_family_approvers kfilter, got %+v", kfilters)
 				}
 			},
 		},
