@@ -26,7 +26,7 @@ exports_files(
     visibility = ["//pkg/ebpf:__pkg__"],
 )
 
-# Off until CI builds the BTFs: they need GitHub and minimize every BTFHub kernel.
+# Off by default: building the BTFs needs GitHub and minimizes every BTFHub kernel.
 bool_flag(
     name = "package_minimized_btfs",
     build_setting_default = False,
