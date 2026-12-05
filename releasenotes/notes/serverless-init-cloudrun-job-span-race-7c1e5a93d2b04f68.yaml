@@ -1,0 +1,7 @@
+---
+fixes:
+  - |
+    Fix a ``concurrent map read and map write`` crash in serverless-init on
+    Cloud Run Jobs. The job span was finalized and submitted while the trace
+    agent was still processing spans from the user process, so both sides
+    touched the span's tags at the same time.

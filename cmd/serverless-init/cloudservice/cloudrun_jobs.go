@@ -58,6 +58,7 @@ const (
 type CloudRunJobs struct {
 	startTime  time.Time
 	jobSpan    *pb.Span
+	modifier   *serverlessInitTrace.CloudRunJobsSpanModifier // guards jobSpan once the trace agent is running
 	traceAgent TraceAgent
 	spanTags   map[string]string // tags used for span creation (unified service tags + configured tags + cloud provider metadata)
 
@@ -267,6 +268,7 @@ func (c *CloudRunJobs) setSpanModifier() {
 	}
 
 	modifier := serverlessInitTrace.NewCloudRunJobsSpanModifier(c.jobSpan)
+	c.modifier = modifier
 	if ta, ok := c.traceAgent.(serverlessInitTrace.SpanModifierSetter); ok {
 		ta.SetSpanModifier(modifier)
 	}
@@ -278,14 +280,25 @@ func (c *CloudRunJobs) completeAndSubmitJobSpan(runErr error) {
 		return
 	}
 
-	c.jobSpan.Duration = time.Since(c.startTime).Nanoseconds()
+	finalize := func(span *pb.Span) {
+		span.Duration = time.Since(c.startTime).Nanoseconds()
 
-	if runErr != nil {
-		c.jobSpan.Error = 1
-		c.jobSpan.Meta["error.msg"] = runErr.Error()
-		exitCode := exitcode.From(runErr)
-		c.jobSpan.Meta["exit_code"] = strconv.Itoa(exitCode)
+		if runErr != nil {
+			span.Error = 1
+			span.Meta["error.msg"] = runErr.Error()
+			exitCode := exitcode.From(runErr)
+			span.Meta["exit_code"] = strconv.Itoa(exitCode)
+		}
 	}
 
-	serverlessInitTrace.SubmitSpan(c.jobSpan, CloudRunJobsOrigin, c.traceAgent)
+	// The span modifier reads the job span from the trace agent workers, so the
+	// final update has to go through it and the agent gets its own copy.
+	submitted := c.jobSpan
+	if c.modifier != nil {
+		submitted = c.modifier.UpdateJobSpan(finalize)
+	} else {
+		finalize(c.jobSpan)
+	}
+
+	serverlessInitTrace.SubmitSpan(submitted, CloudRunJobsOrigin, c.traceAgent)
 }
