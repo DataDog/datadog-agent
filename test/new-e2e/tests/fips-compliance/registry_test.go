@@ -17,6 +17,7 @@ func TestAppsRegistryFromImage(t *testing.T) {
 		image string
 		want  string
 	}{
+		// ast-grep-ignore: no-e2e-hardcoded-ecr-go -- unit test fixture asserting ECR URL parsing
 		{"internal registry", "669783387624.dkr.ecr.us-east-1.amazonaws.com/ci/datadog-agent/apps-fips-server:v0.0.10", "669783387624.dkr.ecr.us-east-1.amazonaws.com/ci/datadog-agent"},
 		{"default registry", "ghcr.io/datadog/apps-fips-server:v0.0.10", "ghcr.io/datadog"},
 		{"digest reference", "ghcr.io/datadog/apps-fips-server@sha256:abc", "ghcr.io/datadog"},
