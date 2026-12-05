@@ -682,6 +682,9 @@ include("//deps/pulumi:pulumi.MODULE.bazel")
 include("//deps/libpcap:libpcap.MODULE.bazel")
 
 # buildifier: leave-alone
+include("//deps/libpgpr:libpgpr.MODULE.bazel")
+
+# buildifier: leave-alone
 include("//deps/libxml2:libxml2.MODULE.bazel")
 
 # buildifier: leave-alone

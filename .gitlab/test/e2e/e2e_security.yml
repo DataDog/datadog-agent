@@ -54,7 +54,7 @@
         - deps/dbus/**/*
         - deps/gcrypt/**/*
         - deps/gpg-error/**/*
-        - deps/libpgpr.BUILD.bazel
+        - deps/libpgpr/**/*
         - deps/libselinux/**/*
         - deps/libsepol/**/*
         - deps/libxml2/**/*
