@@ -138,9 +138,9 @@ def assign_team_label(_, pr_id=-1):
     be deduced from the changed files.
     Removes the team/triage label if it exists.
     """
-    from tasks.libs.ciproviders.github_api import GithubAPI
+    from tasks.libs.ciproviders.github_api import GithubAPI, get_ci_repository
 
-    gh = GithubAPI('DataDog/datadog-agent')
+    gh = GithubAPI(get_ci_repository())
     # Fetch all teams first, and early return if no team is found
     teams = _get_teams(gh.get_pr_files(pr_id), best_teams_only=False)
     if teams == []:
@@ -191,10 +191,10 @@ def assign_no_shipped_change_labels(_, pr_id=-1):
     changes no file used to build an Agent package or image.
     Removes them if they were assigned by this task and the PR now changes shipped files.
     """
-    from tasks.libs.ciproviders.github_api import GithubAPI
+    from tasks.libs.ciproviders.github_api import GithubAPI, get_ci_repository
     from tasks.libs.common.shipped_files import touches_shipped_files
 
-    gh = GithubAPI('DataDog/datadog-agent')
+    gh = GithubAPI(get_ci_repository())
     pr = gh.get_pr(pr_id)
     # A file renamed out of a shipped path removes it from the deliveries
     files = gh.get_pr_files_with_previous_names(pr_id)
@@ -517,9 +517,9 @@ def assign_codereview_label(_, pr_id=-1):
     """
     Assigns a code review complexity label based on PR attributes (files changed, additions, deletions, comments)
     """
-    from tasks.libs.ciproviders.github_api import GithubAPI
+    from tasks.libs.ciproviders.github_api import GithubAPI, get_ci_repository
 
-    gh = GithubAPI('DataDog/datadog-agent')
+    gh = GithubAPI(get_ci_repository())
     complexity = gh.get_codereview_complexity(pr_id)
     gh.update_review_complexity_labels(pr_id, complexity)
 
@@ -534,9 +534,9 @@ def agenttelemetry_list_change_ack_check(_, pr_id=-1):
     https://datadoghq.atlassian.net/wiki/spaces/ASUP/pages/4340679635/Agent+Telemetry+Governance
     for details.
     """
-    from tasks.libs.ciproviders.github_api import GithubAPI
+    from tasks.libs.ciproviders.github_api import GithubAPI, get_ci_repository
 
-    gh = GithubAPI('DataDog/datadog-agent')
+    gh = GithubAPI(get_ci_repository())
 
     labels = gh.get_pr_labels(pr_id)
     files = gh.get_pr_files(pr_id)

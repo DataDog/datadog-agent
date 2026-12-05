@@ -8,6 +8,7 @@ package flare
 
 import (
 	"bytes"
+	"context"
 	"fmt"
 
 	"github.com/fatih/color"
@@ -18,6 +19,8 @@ import (
 	"github.com/DataDog/datadog-agent/comp/core"
 	"github.com/DataDog/datadog-agent/comp/core/config"
 	"github.com/DataDog/datadog-agent/comp/core/flare/helpers"
+	"github.com/DataDog/datadog-agent/comp/core/hostname/hostnameimpl"
+	"github.com/DataDog/datadog-agent/comp/core/hostname/hostnameinterface/def"
 	ipc "github.com/DataDog/datadog-agent/comp/core/ipc/def"
 	ipcfx "github.com/DataDog/datadog-agent/comp/core/ipc/fx"
 	log "github.com/DataDog/datadog-agent/comp/core/log/def"
@@ -57,6 +60,7 @@ func Commands(globalParams *command.GlobalParams) []*cobra.Command {
 					ConfigParams: config.NewSecurityAgentParams(globalParams.ConfigFilePaths, config.WithIgnoreErrors(true)),
 					LogParams:    log.ForOneShot(command.LoggerName, "off", true)}),
 				core.Bundle(core.WithSecrets()),
+				hostnameimpl.Module(),
 				ipcfx.ModuleInsecure(),
 			)
 		},
@@ -69,7 +73,7 @@ func Commands(globalParams *command.GlobalParams) []*cobra.Command {
 	return []*cobra.Command{flareCmd}
 }
 
-func requestFlare(_ log.Component, config config.Component, _ secrets.Component, client ipc.HTTPClient, params *cliParams) error {
+func requestFlare(_ log.Component, config config.Component, _ secrets.Component, client ipc.HTTPClient, hostnameComp hostnameinterface.Component, params *cliParams) error {
 	warnings := config.Warnings()
 	if len(warnings) > 0 {
 		fmt.Fprintln(color.Error, color.YellowString("Config parsing warning: %v", warnings))
@@ -117,7 +121,8 @@ func requestFlare(_ log.Component, config config.Component, _ secrets.Component,
 		}
 	}
 
-	response, e := helpers.SendFlare(config, filePath, params.caseID, params.customerEmail, helpers.NewLocalFlareSource())
+	flareHostname, _ := hostnameComp.Get(context.Background())
+	response, e := helpers.SendFlare(config, filePath, params.caseID, params.customerEmail, flareHostname, helpers.NewLocalFlareSource())
 	fmt.Println(response)
 	if e != nil {
 		return e

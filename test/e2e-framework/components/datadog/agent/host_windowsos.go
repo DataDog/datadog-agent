@@ -235,7 +235,11 @@ func getAgentURLFromPipelineID(version agentparams.PackageVersion) (string, erro
 func getPipelineArtifact(pipelineID, bucket, majorVersion string, predicate func(string) bool) (string, error) {
 	// TODO: Replace context.Background() with a Pulumi context.Context.
 	// dd-agent-mstesting is a public bucket so we can use anonymous credentials
-	config, err := awsConfig.LoadDefaultConfig(context.Background(), awsConfig.WithCredentialsProvider(aws.AnonymousCredentials{}))
+	// S3 sporadically answers 500 InternalError, which the SDK default of 3 attempts doesn't always outlast.
+	config, err := awsConfig.LoadDefaultConfig(context.Background(),
+		awsConfig.WithCredentialsProvider(aws.AnonymousCredentials{}),
+		awsConfig.WithRetryMaxAttempts(10),
+	)
 	if err != nil {
 		return "", err
 	}

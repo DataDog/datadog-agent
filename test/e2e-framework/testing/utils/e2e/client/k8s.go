@@ -20,7 +20,7 @@ import (
 	kubeClient "k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/kubernetes/scheme"
 	"k8s.io/client-go/rest"
-	"k8s.io/client-go/tools/remotecommand"
+	kubectlexec "k8s.io/kubectl/pkg/cmd/exec"
 )
 
 // KubernetesClient is a wrapper around the k8s client library and provides convenience methods for interacting with a
@@ -68,21 +68,10 @@ func (k *KubernetesClient) PodExec(namespace, pod, container string, cmd []strin
 		scheme.ParameterCodec,
 	)
 
-	exec, err := remotecommand.NewSPDYExecutor(k.K8sConfig, "POST", req.URL())
-	if err != nil {
-		return "", "", err
-	}
-
+	// Stream over WebSocket, falling back to SPDY when the API server doesn't support it, as kubectl does
 	var stdoutSb, stderrSb strings.Builder
-	err = exec.StreamWithContext(context.Background(), remotecommand.StreamOptions{
-		Stdout: &stdoutSb,
-		Stderr: &stderrSb,
-	})
-	if err != nil {
-		return stdoutSb.String(), suppressGoCoverWarning(stderrSb.String()), err
-	}
-
-	return stdoutSb.String(), suppressGoCoverWarning(stderrSb.String()), nil
+	err = (&kubectlexec.DefaultRemoteExecutor{}).Execute(req.URL(), k.K8sConfig, nil, &stdoutSb, &stderrSb, false, nil)
+	return stdoutSb.String(), suppressGoCoverWarning(stderrSb.String()), err
 }
 
 // DownloadFromPod downloads a file or folder from a pod to a local destination
@@ -110,11 +99,6 @@ func (k *KubernetesClient) DownloadFromPod(namespace, podName, container, srcPat
 
 	req.VersionedParams(options, scheme.ParameterCodec)
 
-	exec, err := remotecommand.NewSPDYExecutor(k.K8sConfig, "POST", req.URL())
-	if err != nil {
-		return err
-	}
-
 	// Capture stream errors from the goroutine
 	streamErrCh := make(chan error, 1)
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
@@ -122,13 +106,14 @@ func (k *KubernetesClient) DownloadFromPod(namespace, podName, container, srcPat
 	go func() {
 		var stderrSb strings.Builder
 
-		streamErr := exec.StreamWithContext(ctx, remotecommand.StreamOptions{
-			Stdout: outStream,
-			Stderr: &stderrSb,
-			Tty:    false,
-		})
+		streamErr := (&kubectlexec.DefaultRemoteExecutor{}).ExecuteWithContext(ctx, req.URL(), k.K8sConfig, nil, outStream, &stderrSb, false, nil)
 		if streamErr != nil && !errors.Is(streamErr, context.Canceled) {
-			_ = outStream.CloseWithError(fmt.Errorf("stream error: %w, %s", streamErr, stderrSb.String()))
+			wrappedErr := fmt.Errorf("stream error: %w", streamErr)
+			// When ctx is done, the stream may still be writing to stderrSb
+			if ctx.Err() == nil && stderrSb.Len() > 0 {
+				wrappedErr = fmt.Errorf("%w, %s", wrappedErr, stderrSb.String())
+			}
+			_ = outStream.CloseWithError(wrappedErr)
 			streamErrCh <- streamErr
 			return
 		}

@@ -17,6 +17,7 @@ go_library(
         "//comp/core/status",
         "//pkg/config/setup",
         "//pkg/flare/common",
+        "//pkg/util/hostname",
         "//pkg/util/log",
     ] + select({
         "@rules_go//go/platform:android": [

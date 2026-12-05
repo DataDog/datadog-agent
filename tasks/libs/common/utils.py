@@ -521,6 +521,23 @@ def get_version_ldflags(ctx, install_path=None):
     return ldflags
 
 
+def msgo_embedded_lib_rpath(install_path):
+    """
+    Return the -r linker argument of a Linux msgo (FIPS) binary, which dlopens OpenSSL from the embedded lib directory.
+
+    Mirrors EMBEDDED_LIB_DIRS in bazel/rules/variables/variables.bzl, so that a binary gets the same RUNPATH whichever
+    build system links it. The paths are absolute, as installed: OCI packages are built in their versioned directory,
+    <root>/datadog-packages/datadog-agent/<version>, and unpacked there, and $ORIGIN is ignored for secure-execution
+    processes, such as the FIPS installer's children. In those versioned directories, also look in the stable one:
+    upgrades run the new installer before its version is unpacked.
+    """
+    rpath = [f"{install_path}/embedded/lib"]
+    package_path = PurePosixPath(install_path).parent
+    if package_path.parent.name == "datadog-packages":
+        rpath.append(f"{package_path}/stable/embedded/lib")
+    return ":".join(rpath)
+
+
 @contextmanager
 def timed(name="", quiet=False):
     """Context manager that prints how long it took"""

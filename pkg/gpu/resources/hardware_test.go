@@ -102,7 +102,7 @@ func TestNVLinkPeersOnRealHardware(t *testing.T) {
 	peering := NewPeeringScanner(0).Scan(time.Now(), devices)
 	dump, err := json.MarshalIndent(map[string]any{
 		"nvml_raw":        raw,
-		"resource_fields": Snapshot(devices, peering),
+		"resource_fields": snapshot("", devices, peering),
 	}, "", " ")
 	require.NoError(t, err)
 	t.Logf("HWDUMP-BEGIN\n%s\nHWDUMP-END", dump)

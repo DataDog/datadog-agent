@@ -45,6 +45,7 @@ def build(
         env=env,
         bin_path=BIN_PATH,
         fips_backend=fips_backend,
+        install_path=install_path,
         mod=go_mod,
         check_deadcode=os.getenv("DEPLOY_AGENT") == "true",
     )

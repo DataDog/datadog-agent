@@ -162,12 +162,13 @@ dd_pkg_rpm(
         ":whole_distro",
         "//packages/redhat/etc:all_files",
     ],
-    # glibc-common < 2.17 conflict applies to RHEL-based distros only;
-    # TODO: use select() when a RHEL vs SUSE constraint is defined.
-    conflicts = [
-        "datadog-iot-agent",
-        "glibc-common < 2.17",
-    ],
+    conflicts = select({
+        "//packages/agent:distribution_suse": ["datadog-iot-agent"],
+        "//conditions:default": [
+            "datadog-iot-agent",
+            "glibc-common < 2.17",
+        ],
+    }),
     debug_symbols = ":debug_symbols",
     description = _DESCRIPTION,
     epoch = "1",
@@ -180,18 +181,22 @@ dd_pkg_rpm(
     preun_scriptlet_file = "//omnibus:package-scripts/agent-rpm/prerm",
     release = "1",
     # Packages needed during %pre scriptlet execution (from agent.rb runtime_script_dependency).
-    # coreutils, findutils, grep are common to RHEL and SUSE.
-    # glibc-common and shadow-utils are RHEL-specific; SUSE uses glibc and shadow.
-    # TODO: use select() when a RHEL vs SUSE constraint is defined.
-    requires_contextual = {
-        "pre": [
+    requires_contextual = select({
+        "//packages/agent:distribution_suse": {"pre": [
+            "coreutils",
+            "findutils",
+            "glibc",
+            "grep",
+            "shadow",
+        ]},
+        "//conditions:default": {"pre": [
             "coreutils",
             "findutils",
             "glibc-common",
             "grep",
             "shadow-utils",
-        ],
-    },
+        ]},
+    }),
     summary = "Datadog Monitoring Agent",
     url = "http://www.datadoghq.com",
     version = make_version(),
