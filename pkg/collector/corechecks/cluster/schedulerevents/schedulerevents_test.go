@@ -163,12 +163,12 @@ func TestConfigureSkipsInstanceWhenEventsAreOff(t *testing.T) {
 	}{
 		{"all off", map[string]interface{}{}},
 		{"events on but integration off", map[string]interface{}{
-			"cluster_agent.kueue.events.enabled":         true,
-			"cluster_agent.kai_scheduler.events.enabled": true,
+			"gpu.schedulers.kueue.events.enabled": true,
+			"gpu.schedulers.kai.events.enabled":   true,
 		}},
 		{"integration on but events off", map[string]interface{}{
-			"cluster_agent.kueue.enabled":         true,
-			"cluster_agent.kai_scheduler.enabled": true,
+			"gpu.schedulers.kueue.enabled": true,
+			"gpu.schedulers.kai.enabled":   true,
 		}},
 	}
 	for _, test := range tests {
@@ -220,8 +220,8 @@ func TestConfigureSubscribesToTheKindsWithEventsOn(t *testing.T) {
 		{
 			name: "kueue only",
 			overrides: map[string]interface{}{
-				"cluster_agent.kueue.enabled":        true,
-				"cluster_agent.kueue.events.enabled": true,
+				"gpu.schedulers.kueue.enabled":        true,
+				"gpu.schedulers.kueue.events.enabled": true,
 			},
 			kinds: []workloadmeta.Kind{workloadmeta.KindKubernetesKueueWorkload},
 			kueue: true,
@@ -229,8 +229,8 @@ func TestConfigureSubscribesToTheKindsWithEventsOn(t *testing.T) {
 		{
 			name: "kai only",
 			overrides: map[string]interface{}{
-				"cluster_agent.kai_scheduler.enabled":        true,
-				"cluster_agent.kai_scheduler.events.enabled": true,
+				"gpu.schedulers.kai.enabled":        true,
+				"gpu.schedulers.kai.events.enabled": true,
 			},
 			kinds: []workloadmeta.Kind{workloadmeta.KindKubernetesKAIPodGroup},
 			kai:   true,
@@ -238,10 +238,10 @@ func TestConfigureSubscribesToTheKindsWithEventsOn(t *testing.T) {
 		{
 			name: "both",
 			overrides: map[string]interface{}{
-				"cluster_agent.kueue.enabled":                true,
-				"cluster_agent.kueue.events.enabled":         true,
-				"cluster_agent.kai_scheduler.enabled":        true,
-				"cluster_agent.kai_scheduler.events.enabled": true,
+				"gpu.schedulers.kueue.enabled":        true,
+				"gpu.schedulers.kueue.events.enabled": true,
+				"gpu.schedulers.kai.enabled":          true,
+				"gpu.schedulers.kai.events.enabled":   true,
 			},
 			kinds: []workloadmeta.Kind{workloadmeta.KindKubernetesKueueWorkload, workloadmeta.KindKubernetesKAIPodGroup},
 			kueue: true,

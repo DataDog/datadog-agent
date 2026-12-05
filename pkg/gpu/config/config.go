@@ -226,6 +226,6 @@ func New() *Config {
 
 		GPUMonitoringEnabled:               agentCfg.GetBool("gpu.enabled"),
 		IntegrateWithWorkloadmetaProcesses: agentCfg.GetBool("gpu.integrate_with_workloadmeta_processes"),
-		KAISchedulerEnabled:                agentCfg.GetBool("gpu.kai_scheduler.enabled"),
+		KAISchedulerEnabled:                agentCfg.GetBool("gpu.schedulers.kai.gpu_sharing.enabled"),
 	}
 }
