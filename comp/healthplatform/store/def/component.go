@@ -15,13 +15,42 @@ import (
 	"errors"
 
 	healthplatformpayload "github.com/DataDog/agent-payload/v5/healthplatform"
+	"go.uber.org/fx"
 )
 
-// ErrQueueFull is returned by ReportIssue and ResolveIssue when the store's
-// mutation queue is full, or the store is stopping, and the change was
-// dropped. The drop is counted in the health_platform.operations_dropped
-// telemetry counter. Nothing retries the change.
-var ErrQueueFull = errors.New("health platform queue is full, change dropped")
+// NewIssueLimit sets how many reports of issues the store doesn't hold yet
+// can be pending for one IssueType, in place of the store's small default.
+// Every issue of that type counts, whatever its ID: an issue type can have
+// one issue per instance or resource on a host. Declare one, through
+// NewIssueLimits, for a reporter whose number of distinct issues grows with
+// the workload, such as one issue per pod. The store's total bound on new
+// issues still applies.
+type NewIssueLimit struct {
+	IssueType string
+	Limit     int
+}
+
+// NewIssueLimits provides NewIssueLimit values to the store: return it from
+// an fx constructor.
+type NewIssueLimits struct {
+	fx.Out
+
+	Limits []NewIssueLimit `group:"health_platform_new_issue_limits,flatten"`
+}
+
+// ErrQueueFull is returned when the store dropped a change: by ReportIssue
+// and ResolveIssue when the store is stopping, by ReportIssue when the issue
+// is new to the store and too many new issues with its IssueType, or in
+// total, are pending, and by ResolveIssue when the resolution may change
+// nothing, as the store neither holds the issue, nor has a pending change of
+// it, nor resolved it within the last day, or a resolution of it is already
+// pending, and too many such resolutions are pending; an already pending
+// resolution still applies. Any other change
+// to an issue the store holds or has pending is only dropped when the store
+// is stopping. The drop is counted
+// in the health_platform.operations_dropped telemetry counter. Nothing
+// retries the change.
+var ErrQueueFull = errors.New("health platform dropped the change: the store is stopping, or too many changes of its kind are pending")
 
 // IssuesObserver holds the channels the store writes issue events into.
 // It is the extension point for reactive integrations — e.g. an MCP server
@@ -45,10 +74,17 @@ type Component interface {
 	// issue.IssueType tags its telemetry. Call ResolveIssue to mark an issue as
 	// resolved.
 	//
-	// ReportIssue never blocks: it validates issue, queues a copy and returns,
+	// ReportIssue never blocks: it validates issue, records a copy and returns,
 	// so a query right after it may not reflect the report yet. Reports and
-	// resolutions apply in call order. Returns an error on invalid input, or
-	// ErrQueueFull when the queue is full and the report was dropped.
+	// resolutions apply in call order. A severity outside IssueSeverity is
+	// stored as ISSUE_SEVERITY_UNSPECIFIED. Returns an error on invalid input,
+	// including an IssueName or IssueType that isn't valid UTF-8, or ErrQueueFull
+	// when the report was dropped (see ErrQueueFull).
+	//
+	// A report that replaces the issue's pending report, before the worker
+	// applied it, is applied in its place, so the store logs one state change,
+	// from the stored issue to the latest report. A caller that needs every
+	// transition logged logs it itself.
 	ReportIssue(issue *healthplatformpayload.Issue) error
 
 	// =========================================================================
@@ -67,11 +103,15 @@ type Component interface {
 	// =========================================================================
 
 	// ResolveIssue marks the issue with the given IssueId as resolved.
-	// No-op if no such issue is currently active. Like ReportIssue, it queues
-	// the change and returns without waiting for it to apply. It returns
-	// ErrQueueFull when the queue is full, or the store is stopping, and the
-	// resolution was dropped. The resolution is not retried, so the issue stays
-	// active until it is resolved again.
+	// No-op if no such issue is currently active. Like ReportIssue, it records
+	// the change and returns without waiting for it to apply. However many
+	// changes are pending, the resolution of an issue the store holds or has
+	// pending is kept: it returns ErrQueueFull only when the store is stopping,
+	// or when the resolution may change nothing, for an issue it neither holds,
+	// nor has pending, nor resolved within the last day, or repeating a pending
+	// resolution, which still applies (see ErrQueueFull). Retrying the
+	// resolution of an issue resolved within the last day, to recover a lost
+	// notification, is never refused for that reason.
 	ResolveIssue(issueID string) error
 
 	// ResolveAllIssues marks every active issue as resolved. Like ReportIssue,

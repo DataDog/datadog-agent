@@ -353,7 +353,8 @@ func (s *serverSecure) ResolveHealthIssue(_ context.Context, in *pb.ResolveHealt
 	}
 
 	if err := s.healthPlatformStore.ResolveIssue(in.GetIssueId()); err != nil {
-		// Dropped on a full queue: tell the remote reporter rather than report success.
+		// Dropped, while the store stops or for a resolution that may change nothing once its bound is full: tell the
+		// remote reporter rather than report success.
 		if errors.Is(err, healthplatformstore.ErrQueueFull) {
 			return nil, status.Error(codes.ResourceExhausted, err.Error())
 		}
