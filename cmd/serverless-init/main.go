@@ -13,7 +13,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/DataDog/datadog-agent/cmd/serverless-init/exitcode"
 	serverlessInitLog "github.com/DataDog/datadog-agent/cmd/serverless-init/log"
 	"github.com/DataDog/datadog-agent/cmd/serverless-init/mode"
 	demultiplexer "github.com/DataDog/datadog-agent/comp/aggregator/demultiplexer/def"
@@ -399,9 +398,14 @@ func main() {
 	)
 
 	if err != nil {
-		log.Error(err)
-		exitCode := exitcode.From(err)
-		log.Debugf("propagating exit code %v", exitCode)
+		startWithoutAgent := agentlessStart{
+			sidecarMode: modeConf.SidecarMode,
+			microVM:     cloudService.GetOrigin() == cloudservice.MicroVMOrigin,
+			reportError: func(message string) { log.Error(message) },
+			runInit:     func() error { return mode.RunInit(&serverlessInitLog.Config{}, nil) },
+			runSidecar:  func() error { return mode.RunSidecar(&serverlessInitLog.Config{}) },
+		}
+		exitCode := exitCodeAfterAgentError(err, agentApplicationRun, startWithoutAgent.run)
 		log.Flush()
 		os.Exit(exitCode)
 	}
@@ -428,12 +432,15 @@ func run(
 	_ runner.Component,
 	metadata serverlessdef.Component,
 ) error {
+	agentApplicationRun.started = true
+
 	cloudService, logConfig, tracingCtx, metricAgent, logsAgent, enhancedMetricsCollector, enhancedMetricsEnabled := setup(
 		modeConf, tagger, logsCompression, hostname,
 		cloudService, tagConfig, metricTags, demux, metadata,
 	)
 
 	err := cloudService.Run(modeConf, logConfig)
+	agentApplicationRun.err = err
 
 	// Defers are LIFO. Order of execution:
 	//   1. Watchdog timer starts (debug log if shutdown exceeds the budget).
