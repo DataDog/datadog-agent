@@ -161,17 +161,19 @@ func TestStatusListsDroppedProbesAndCycleIssues(t *testing.T) {
 	}, got.Ranges[0].Issues)
 }
 
-func TestRunCycleRecordsARangeWithNoUsableProbe(t *testing.T) {
+func TestRunCycleRecordsARangeHeldForItsCredentials(t *testing.T) {
 	d, _ := newStatusTestDiscovery(t, 10)
 	cfg := testRangeConfig("ad-1", "10.0.0.0/24")
 	cfg.Probes.SNMP.CredIDs = []string{"cred-missing"}
 	sr := addStatusRange(d, cfg)
 
-	d.sched.runCycle(context.Background(), sr, time.Hour, false)
+	wait := d.sched.runCycle(context.Background(), sr, time.Hour, false)
 
+	assert.Equal(t, credentialRetryInterval, wait)
 	issues := statusAt(d, statusNowMs).Ranges[0].Issues
 	require.NotEmpty(t, issues)
-	assert.Equal(t, "skipped: it has no usable probe", issues[len(issues)-1])
+	assert.Contains(t, issues[len(issues)-1], "waiting for a usable snmp credential")
+	assert.Contains(t, issues[len(issues)-1], "cred-missing")
 }
 
 func TestAReplacedCycleDoesNotRecordIssuesOnItsReplacement(t *testing.T) {

@@ -238,8 +238,9 @@ func parseSNMP(body json.RawMessage, logger log.Component) (*snmpParams, error) 
 	}, nil
 }
 
-// resolve builds this cycle's probe options, returning a reason per dropped probe.
-func (p probeParams) resolve(store credentialStore) (probe.Options, []string) {
+// resolve builds this cycle's probe options, returning a reason per dropped
+// credential. It fails when the range asks for snmp and no credential resolves.
+func (p probeParams) resolve(store credentialStore) (probe.Options, []string, error) {
 	var (
 		opts    probe.Options
 		dropped []string
@@ -253,21 +254,20 @@ func (p probeParams) resolve(store credentialStore) (probe.Options, []string) {
 	if p.SNMP != nil {
 		creds, unusable, err := resolveSNMPCredentials(store, p.SNMP.CredIDs)
 		if err != nil {
-			dropped = append(dropped, fmt.Sprintf("skipping the snmp probe for this cycle: %v", err))
-		} else {
-			for _, reason := range unusable {
-				dropped = append(dropped, "probing without one snmp credential for this cycle: "+reason)
-			}
-			opts.SNMP = &snmpprobe.Options{
-				Port:        p.SNMP.Port,
-				Timeout:     p.SNMP.Timeout,
-				Retries:     p.SNMP.Retries,
-				Credentials: creds,
-			}
+			return probe.Options{}, nil, err
+		}
+		for _, reason := range unusable {
+			dropped = append(dropped, "probing without one snmp credential for this cycle: "+reason)
+		}
+		opts.SNMP = &snmpprobe.Options{
+			Port:        p.SNMP.Port,
+			Timeout:     p.SNMP.Timeout,
+			Retries:     p.SNMP.Retries,
+			Credentials: creds,
 		}
 	}
 
-	return opts, dropped
+	return opts, dropped, nil
 }
 
 // resolveSNMPCredentials maps a range's credential ids to credentials, in the
