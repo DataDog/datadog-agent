@@ -19,12 +19,13 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/DataDog/datadog-agent/pkg/fleet/installer/packages/embedded"
 	"github.com/DataDog/datadog-agent/pkg/fleet/installer/packages/launchd"
-	"github.com/DataDog/datadog-agent/pkg/fleet/installer/packages/processmanager"
+	"github.com/DataDog/datadog-agent/pkg/fleet/installer/packages/service"
 	"github.com/DataDog/datadog-agent/pkg/fleet/installer/paths"
 	"github.com/DataDog/datadog-agent/pkg/fleet/installer/symlink"
 	"github.com/DataDog/datadog-agent/pkg/fleet/installer/telemetry"
+	"github.com/DataDog/datadog-agent/pkg/fleet/installer/units"
+	"github.com/DataDog/datadog-agent/pkg/fleet/installer/units/darwinunits"
 	"github.com/DataDog/datadog-agent/pkg/util/log"
 	"github.com/DataDog/datadog-agent/pkg/version"
 )
@@ -41,20 +42,8 @@ var datadogAgentPackage = hooks{
 	postPromoteConfigExperiment: postPromoteConfigExperimentDatadogAgent,
 }
 
-// datadogAgentLaunchdJobs are the launchd jobs of the Agent package, in the shape of
-// datadogAgentService on Linux.
-type datadogAgentLaunchdJobs struct {
-	// LaunchdMainJobStable is the core Agent's job.
-	LaunchdMainJobStable string
-	// LaunchdJobsStable are the jobs that run normally, in the order they are loaded.
-	LaunchdJobsStable []string
-}
-
-// agentJob is the core Agent's launchd job.
-const agentJob = "com.datadoghq.agent"
-
-// installerJob is the root installer daemon, which drives experiments. It is loaded last, once the
-// Agent it reports on is up.
+// The installer daemon (darwinunits.Launchd.Installer) drives experiments. It is loaded last, once
+// the Agent it reports on is up.
 //
 // A configuration experiment swaps it too, so the daemon runs under the experiment configuration
 // like the Agent. It is a child of the experiment Agent, as on Linux
@@ -63,39 +52,23 @@ const agentJob = "com.datadoghq.agent"
 // exited, so a hook never stops the daemon it runs in. A configuration experiment never changes the
 // installer binary -- version experiments are refused on macOS (preStartExperimentDatadogAgent) --
 // so both daemons and the supervisor know the same jobs the experiment swaps.
-const installerJob = "com.datadoghq.installer"
-
-// procmgrJob is the process manager. It is loaded first, so it is up before the processes it will
-// supervise. It has no experiment variant: a configuration experiment leaves it running on its
-// stable job, reading the stable configuration. When the experiment ends it is loaded again if
-// anything stopped it, and restarted on a promote so it reads the promoted configuration
-// (ensureProcmgr).
-const procmgrJob = "com.datadoghq.procmgr"
-
-// stableOnlyJobs are the jobs with no experiment variant, which an experiment leaves on their
-// stable definition. They are loaded before the others.
-var stableOnlyJobs = []string{procmgrJob}
+//
+// The process manager (darwinunits.Launchd.Procmgr) is loaded first, so it is up before the
+// processes it will supervise. It has no experiment variant: a configuration experiment leaves it
+// running on its stable job, reading the stable configuration. When the experiment ends it is
+// loaded again if anything stopped it, and restarted on a promote so it reads the promoted
+// configuration (ensureProcmgr).
 
 // agentJobs are the jobs the configuration experiment hooks swap themselves, in the order they are
 // loaded (and unloaded in reverse): every swapped job but the installer daemon.
-var agentJobs = []string{agentJob, "com.datadoghq.sysprobe", "com.datadoghq.data-plane"}
+var agentJobs = []units.Unit{darwinunits.Launchd.Agent, darwinunits.Launchd.Sysprobe, darwinunits.Launchd.DataPlane}
 
 // configExperimentJobs are every job a configuration experiment swaps, in the order they are
 // loaded. The installer daemon is last, so it is the last job to come back to the stable set.
-// Every job with an experiment definition in embedded/tmpl must be listed here:
-// TestExperimentJobsMatchTheEmbeddedDefinitions fails otherwise.
-var configExperimentJobs = append(slices.Clone(agentJobs), installerJob)
+var configExperimentJobs = append(slices.Clone(agentJobs), darwinunits.Launchd.Installer)
 
-// withoutJob returns labels without label, keeping the order.
-func withoutJob(labels []string, label string) []string {
-	return slices.DeleteFunc(slices.Clone(labels), func(l string) bool { return l == label })
-}
-
-// agentLaunchdJobs are the jobs the Agent package installs.
-var agentLaunchdJobs = datadogAgentLaunchdJobs{
-	LaunchdMainJobStable: agentJob,
-	LaunchdJobsStable:    append(slices.Clone(stableOnlyJobs), configExperimentJobs...),
-}
+// agentLaunchdJobs are the jobs the Agent package installs, in the order they are loaded.
+var agentLaunchdJobs = append([]units.Unit{darwinunits.Launchd.Procmgr}, configExperimentJobs...)
 
 // ensureInstallerDataDir creates the installer's root-owned state directories. Indirected so the
 // hook tests can run unprivileged.
@@ -112,32 +85,37 @@ var agentUserExists = func() bool {
 	return err == nil
 }
 
-// launchdClient and launchdJobDir are indirected so the hook tests can run without launchd.
-var (
-	launchdClient = func() *launchd.Client { return launchd.NewClient(launchd.System) }
-	launchdJobDir = launchd.System.Dir()
-)
+// launchdClient is indirected so the hook tests can run without launchd.
+var launchdClient = func() *launchd.Client { return launchd.NewClient(launchd.System) }
 
 // Indirected so the hook tests never touch the real install root.
 var (
-	writeProcmgrCatalog  = processmanager.WriteDarwinProcmgrCatalog
-	removeProcmgrCatalog = processmanager.RemoveDarwinProcmgrCatalog
+	writeProcmgrCatalog  = writeAgentProcmgrProcesses
+	removeProcmgrCatalog = removeAgentProcmgrProcesses
 )
 
-// agentJobSet is the set the hooks swap, in the system domain. It excludes the installer daemon.
-func agentJobSet() launchd.JobSet {
-	return launchd.JobSet{Labels: agentJobs, Dir: launchdJobDir, Client: launchdClient()}
+// agentProcmgrProcesses are the processes.d entries the Agent package installs.
+var agentProcmgrProcesses = []units.Unit{darwinunits.Procmgr.Sysprobe}
+
+func writeAgentProcmgrProcesses(installRoot string) error {
+	var errs []error
+	for _, u := range agentProcmgrProcesses {
+		errs = append(errs, writeUnit(u, units.PackageTypeDMG, false))
+	}
+	// Chmod undoes the umask so processes.d is 0755 on a root install.
+	dir := service.ConfigDir(installRoot)
+	if err := os.Chmod(dir, 0o755); err != nil && !errors.Is(err, os.ErrNotExist) {
+		errs = append(errs, fmt.Errorf("failed to set the mode of %s: %w", dir, err))
+	}
+	return errors.Join(errs...)
 }
 
-// installerJobSet is the installer daemon alone, in the system domain.
-func installerJobSet() launchd.JobSet {
-	return launchd.JobSet{Labels: []string{installerJob}, Dir: launchdJobDir, Client: installerLaunchdClient()}
-}
-
-// configExperimentJobSet is every job a configuration experiment swaps, in the system domain. Only
-// a process outside the installer daemon's job may swap it: see installerJob.
-func configExperimentJobSet() launchd.JobSet {
-	return launchd.JobSet{Labels: configExperimentJobs, Dir: launchdJobDir, Client: installerLaunchdClient()}
+func removeAgentProcmgrProcesses(_ string) error {
+	var errs []error
+	for _, u := range agentProcmgrProcesses {
+		errs = append(errs, removeUnit(u, units.PackageTypeDMG, false))
+	}
+	return errors.Join(errs...)
 }
 
 // installerBootoutSettleTimeout bounds how long a bootout of the installer daemon waits for it to
@@ -165,8 +143,8 @@ func installStableJobs(ctx HookContext) (err error) {
 
 	client := launchdClient()
 	var errs []error
-	for _, label := range agentLaunchdJobs.LaunchdJobsStable {
-		if err := loadStableJob(ctx, client, label); err != nil {
+	for _, job := range agentLaunchdJobs {
+		if err := loadStableJob(ctx, client, job); err != nil {
 			errs = append(errs, err)
 		}
 	}
@@ -174,12 +152,12 @@ func installStableJobs(ctx HookContext) (err error) {
 }
 
 // loadStableJob writes one stable job definition from the embedded copy and loads it.
-func loadStableJob(ctx context.Context, client *launchd.Client, label string) error {
-	definition, err := embedded.GetLaunchdJob(label, embedded.LaunchdStable)
+func loadStableJob(ctx context.Context, client *launchd.Client, unit units.Unit) error {
+	label := unit.ServiceName(false)
+	path, err := unitPath(unit, units.PackageTypeDMG, false)
 	if err != nil {
-		return fmt.Errorf("failed to read job definition %s: %w", label, err)
+		return err
 	}
-	job := launchd.Job{Label: label, Dir: launchdJobDir}
 	// Unload before rewriting so the new definition is the one launchd runs: launchd caches the
 	// definition it loaded, and bootstrapping over a loaded job is a no-op. If the job can't be
 	// unloaded, leave its file untouched and fail: the file then still matches what launchd runs,
@@ -187,7 +165,7 @@ func loadStableJob(ctx context.Context, client *launchd.Client, label string) er
 	if err := client.Bootout(ctx, label); err != nil {
 		return fmt.Errorf("failed to unload %s before reloading it: %w", label, err)
 	}
-	if err := job.Write(definition); err != nil {
+	if err := writeUnit(unit, units.PackageTypeDMG, false); err != nil {
 		return fmt.Errorf("failed to write job definition %s: %w", label, err)
 	}
 	// A persistent disabled override prevents bootstrap, not just process startup.
@@ -196,7 +174,7 @@ func loadStableJob(ctx context.Context, client *launchd.Client, label string) er
 	}
 	// Every job sets RunAtLoad, so bootstrapping it starts it. It is not kickstarted on top: a job
 	// launchd cannot spawn, for instance one whose account is missing, would block that call.
-	if err := client.Bootstrap(ctx, job); err != nil {
+	if err := client.Bootstrap(ctx, label, path); err != nil {
 		return fmt.Errorf("failed to load %s: %w", label, err)
 	}
 	return nil
@@ -207,7 +185,7 @@ func loadStableJob(ctx context.Context, client *launchd.Client, label string) er
 // The Agent reaches macOS as a .dmg, so that is the only package type it handles.
 func postInstallDatadogAgent(ctx HookContext) error {
 	switch ctx.PackageType {
-	case PackageTypeDMG:
+	case units.PackageTypeDMG:
 		return postInstallDMG(ctx)
 	default:
 		return fmt.Errorf("unsupported package type for %s on macOS: %s", ctx.Package, ctx.PackageType)
@@ -283,11 +261,10 @@ func collapseConfigExperiment(ctx HookContext) {
 // allowed to fail: an experiment job left behind is not loaded at boot.
 func unloadExperimentJobs(ctx HookContext) {
 	unloadUnitSupervisor(ctx)
-	jobs := configExperimentJobSet()
-	if err := jobs.Stop(ctx, launchd.Experiment); err != nil {
+	if err := stopJobs(ctx, installerLaunchdClient(), configExperimentJobs, true); err != nil {
 		log.Warnf("could not unload the experiment jobs: %v", err)
 	}
-	if err := jobs.Remove(launchd.Experiment); err != nil {
+	if err := removeJobs(configExperimentJobs, true); err != nil {
 		log.Warnf("could not remove the experiment job definitions: %v", err)
 	}
 }
@@ -458,16 +435,16 @@ func preRemoveDatadogAgent(ctx HookContext) error {
 	// configuration that is about to be removed. Its definitions are not loaded at boot, so a job
 	// that can't be unloaded only leaves an unused file behind.
 	unloadUnitSupervisor(ctx)
-	experiment := configExperimentJobSet()
-	if err := experiment.Stop(ctx, launchd.Experiment); err != nil {
+	if err := stopJobs(ctx, installerLaunchdClient(), configExperimentJobs, true); err != nil {
 		log.Warnf("failed to unload the experiment jobs: %v", err)
 		errs = append(errs, err)
 	}
-	if err := experiment.Remove(launchd.Experiment); err != nil {
+	if err := removeJobs(configExperimentJobs, true); err != nil {
 		log.Warnf("failed to remove the experiment job definitions: %v", err)
 		errs = append(errs, err)
 	}
-	for _, label := range slices.Backward(agentLaunchdJobs.LaunchdJobsStable) {
+	for _, job := range slices.Backward(agentLaunchdJobs) {
+		label := job.ServiceName(false)
 		if err := client.Bootout(ctx, label); err != nil {
 			// As in loadStableJob, a job that can't be unloaded keeps its definition, so launchd is
 			// never left running a job whose file is gone, and the postinstall script reloads it.
@@ -475,7 +452,7 @@ func preRemoveDatadogAgent(ctx HookContext) error {
 			errs = append(errs, fmt.Errorf("failed to unload %s: %w", label, err))
 			continue
 		}
-		if err := os.Remove(launchd.Job{Label: label, Dir: launchdJobDir}.Path()); err != nil && !os.IsNotExist(err) {
+		if err := removeUnit(job, units.PackageTypeDMG, false); err != nil {
 			log.Warnf("failed to remove job definition %s: %v", label, err)
 			errs = append(errs, fmt.Errorf("failed to remove job definition %s: %w", label, err))
 		}
@@ -505,20 +482,13 @@ type uninstallLayout struct {
 }
 
 var defaultUninstallLayout = uninstallLayout{
-	guiLabels: []string{
-		"com.datadoghq.gui",
-		"com.datadoghq.ai-usage-agent.desktop-monitor",
-		"com.datadoghq.ai-prompt-logger.desktop-monitor",
-	},
+	guiLabels: guiLabels(),
 	processPatterns: []string{
 		"Datadog Agent.app",
 		"ai-usage-agent-native-host.*--desktop-monitor",
 		"ai-prompt-logger-native-host.*--desktop-monitor",
 	},
-	paths: []string{
-		"/Library/LaunchAgents/com.datadoghq.gui.plist",
-		"/Library/LaunchAgents/com.datadoghq.ai-usage-agent.desktop-monitor.plist",
-		"/Library/LaunchAgents/com.datadoghq.ai-prompt-logger.desktop-monitor.plist",
+	paths: append(guiAgentPlists(defaultDmgLayout.launchAgentsDir),
 		"/Applications/Datadog Agent.app",
 		"/usr/local/bin/datadog-agent",
 		"/usr/local/bin/datadog-installer",
@@ -526,7 +496,7 @@ var defaultUninstallLayout = uninstallLayout{
 		"/private/var/root/datadog-install",
 		paths.PackagesPath,
 		filepath.Dir(paths.AgentConfigDir),
-	},
+	),
 }
 
 // hostCommand runs the system commands the install and uninstall need: launchctl, dscl, chmod,
@@ -667,4 +637,23 @@ func runDatadogAgentPackageCommand(ctx context.Context, command string) (err err
 	default:
 		return fmt.Errorf("unknown package command: %s", command)
 	}
+}
+
+// guiAgents are the per-user LaunchAgents of the Agent package.
+var guiAgents = units.Fields(darwinunits.GUI)
+
+func guiLabels() []string {
+	labels := make([]string, 0, len(guiAgents))
+	for _, u := range guiAgents {
+		labels = append(labels, u.ServiceName(false))
+	}
+	return labels
+}
+
+func guiAgentPlists(launchAgentsDir string) []string {
+	var plists []string
+	for _, label := range guiLabels() {
+		plists = append(plists, filepath.Join(launchAgentsDir, label+".plist"))
+	}
+	return plists
 }

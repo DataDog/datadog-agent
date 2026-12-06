@@ -20,6 +20,7 @@ import (
 	"github.com/DataDog/datadog-agent/pkg/fleet/installer/config"
 	"github.com/DataDog/datadog-agent/pkg/fleet/installer/paths"
 	"github.com/DataDog/datadog-agent/pkg/fleet/installer/telemetry"
+	"github.com/DataDog/datadog-agent/pkg/fleet/installer/units"
 
 	"github.com/DataDog/datadog-agent/pkg/fleet/installer/db"
 	"github.com/DataDog/datadog-agent/pkg/fleet/installer/env"
@@ -319,12 +320,12 @@ func (i *installerImpl) doInstall(ctx context.Context, url string, args []string
 	}
 	upgrade := !errors.Is(err, db.ErrPackageNotFound) && dbPkg.Version != pkg.Version
 	if upgrade {
-		err = i.hooks.PreRemove(ctx, pkg.Name, packages.PackageTypeOCI, true)
+		err = i.hooks.PreRemove(ctx, pkg.Name, units.PackageTypeOCI, true)
 		if err != nil {
 			return fmt.Errorf("could not prepare package: %w", err)
 		}
 	}
-	err = i.hooks.PreInstall(ctx, pkg.Name, packages.PackageTypeOCI, upgrade)
+	err = i.hooks.PreInstall(ctx, pkg.Name, units.PackageTypeOCI, upgrade)
 	if err != nil {
 		return fmt.Errorf("could not prepare package: %w", err)
 	}
@@ -357,7 +358,7 @@ func (i *installerImpl) doInstall(ctx context.Context, url string, args []string
 	if err != nil {
 		return fmt.Errorf("could not create repository: %w", err)
 	}
-	err = i.hooks.PostInstall(ctx, pkg.Name, packages.PackageTypeOCI, upgrade, args)
+	err = i.hooks.PostInstall(ctx, pkg.Name, units.PackageTypeOCI, upgrade, args)
 	if err != nil {
 		return fmt.Errorf("could not setup package: %w", err)
 	}
@@ -609,7 +610,7 @@ func (i *installerImpl) Purge(ctx context.Context) {
 		if pkg.Name == packageDatadogAgent {
 			continue
 		}
-		err := i.hooks.PreRemove(ctx, pkg.Name, packages.PackageTypeOCI, false)
+		err := i.hooks.PreRemove(ctx, pkg.Name, units.PackageTypeOCI, false)
 		if err != nil {
 			log.Warnf("could not remove package %s: %v", pkg.Name, err)
 		}
@@ -639,7 +640,7 @@ func (i *installerImpl) Purge(ctx context.Context) {
 			// Keep Fleet hook suppression while requesting complete MSI service cleanup.
 			windowsArgs = []string{"FLEET_PURGE=1"}
 		}
-		err = i.hooks.PreRemove(ctx, packageDatadogAgent, packages.PackageTypeOCI, false, windowsArgs...)
+		err = i.hooks.PreRemove(ctx, packageDatadogAgent, units.PackageTypeOCI, false, windowsArgs...)
 		if err != nil {
 			log.Warnf("could not remove agent: %v", err)
 		}
@@ -647,7 +648,7 @@ func (i *installerImpl) Purge(ctx context.Context) {
 	// TODO: wont need this when Linux packages are merged
 	if runtime.GOOS != "windows" {
 		// on windows the installer package has been merged with the agent package
-		err = i.hooks.PreRemove(ctx, packageDatadogInstaller, packages.PackageTypeOCI, false)
+		err = i.hooks.PreRemove(ctx, packageDatadogInstaller, units.PackageTypeOCI, false)
 		if err != nil {
 			log.Warnf("could not remove installer: %v", err)
 		}
@@ -692,7 +693,7 @@ func (i *installerImpl) Purge(ctx context.Context) {
 func (i *installerImpl) Remove(ctx context.Context, pkg string) error {
 	i.m.Lock()
 	defer i.m.Unlock()
-	err := i.hooks.PreRemove(ctx, pkg, packages.PackageTypeOCI, false)
+	err := i.hooks.PreRemove(ctx, pkg, units.PackageTypeOCI, false)
 	if err != nil {
 		return fmt.Errorf("could not remove package: %w", err)
 	}

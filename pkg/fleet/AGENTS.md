@@ -125,7 +125,7 @@ So:
 On Linux, much of the installer logic is explicitly delegated to systemd. The Go code writes,
 enables, starts and stops units; systemd does the rest. You cannot understand (or safely
 change) the Linux installer without reading the unit templates in
-`installer/packages/embedded/tmpl/*.service.tmpl` and understanding how the units interact:
+`installer/units/generator/tmpl/linux/*.service.tmpl` and understanding how the units interact:
 
 - Every Agent unit has an `-exp` counterpart (`datadog-agent.service` /
   `datadog-agent-exp.service`, `datadog-agent-trace.service` / `datadog-agent-trace-exp.service`…).
