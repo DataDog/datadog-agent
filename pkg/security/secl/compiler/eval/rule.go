@@ -202,7 +202,7 @@ func (r *Rule) GetResolvedAst() *ast.Rule {
 // NewRuleEvaluator returns a new evaluator for a parsed rule: it runs the
 // compilation passes over the tree and compiles the result.
 func NewRuleEvaluator(rule *ast.Rule, model Model, opts *Opts) (*RuleEvaluator, error) {
-	node, err := pass.Run(rule, opts.passes()...)
+	node, err := pass.Run(rule, opts.passes(model)...)
 	if err != nil {
 		return nil, err
 	}
