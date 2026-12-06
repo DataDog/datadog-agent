@@ -78,6 +78,7 @@ func init() {
 	)
 	models["bind"] = rules.Any(
 		rules.On(Enum("bind_addr_family_approvers", 0, 50), "bind.addr.family"),
-		rules.On(InetFamily("bind_addr_family_approvers"), "bind.addr.port", "bind.addr.ip", "bind.addr.is_public"),
+		rules.On(Port("bind_port_approvers", 100), "bind.addr.port"),
+		rules.On(InetFamily("bind_addr_family_approvers"), "bind.addr.ip", "bind.addr.is_public"),
 	)
 }
