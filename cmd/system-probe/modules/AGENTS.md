@@ -25,7 +25,7 @@ func init() {
 ### Factory Fields
 
 - **Name**: Unique module identifier (type `types.ModuleName`)
-  - Defined as constant in `pkg/system-probe/config/config.go`
+  - Defined as constant in `pkg/system-probe/config/types/config.go`
   - Used to route HTTP requests to the module
 
 - **Fn**: Constructor function signature:

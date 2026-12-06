@@ -29,10 +29,10 @@ import (
 	gpuconfig "github.com/DataDog/datadog-agent/pkg/gpu/config"
 	"github.com/DataDog/datadog-agent/pkg/gpu/containers"
 	trainiumdevice "github.com/DataDog/datadog-agent/pkg/gpu/trainium"
+	"github.com/DataDog/datadog-agent/pkg/gpu/trainium/datastore"
 	"github.com/DataDog/datadog-agent/pkg/metrics"
 	proccontainers "github.com/DataDog/datadog-agent/pkg/process/util/containers"
 	gpuutil "github.com/DataDog/datadog-agent/pkg/util/gpu"
-	"github.com/DataDog/datadog-agent/pkg/util/kernel"
 	"github.com/DataDog/datadog-agent/pkg/util/log"
 	"github.com/DataDog/datadog-agent/pkg/util/option"
 )
@@ -69,21 +69,23 @@ var logLimitCheck = log.NewLogLimit(20, 10*time.Minute)
 // Neuron driver's sysfs files, and emits them with the GPU check metric names.
 type Check struct {
 	core.CheckBase
-	tagger             tagger.Component
-	wmeta              workloadmeta.Component
-	telemetryComponent telemetry.Component
-	emitterTelemetry   gpu.EmitterTelemetry
-	workloadTagCache   *gpu.WorkloadTagCache
-	rateCalculator     *nvidia.RateCalculator
-	strictIntervals    *nvidia.StrictIntervalProcessor
-	sysRoot            string              // sysRoot is the sysfs root the devices are read from
-	chip               string              // chip is the Neuron chip of the host, from the PCI device ID, e.g. trainium2
-	excludedDevices    map[string]struct{} // excludedDevices are the lowercased gpu_uuid values in gpu.excluded_devices
-	serials            map[int]string      // serials caches the serial number of each device index
-	names              map[int]string      // names caches the device name of each device index
-	warnedSkipped      map[int]bool        // warnedSkipped records the devices already logged as skipped
-	now                func() time.Time    // now returns the time of a run, which the rates divide by
-	processes          processSource       // processes reads per-process counters, when gpu.trainium.process_metrics.enabled
+	tagger              tagger.Component
+	wmeta               workloadmeta.Component
+	telemetryComponent  telemetry.Component
+	emitterTelemetry    gpu.EmitterTelemetry
+	workloadTagCache    *gpu.WorkloadTagCache
+	rateCalculator      *nvidia.RateCalculator
+	strictIntervals     *nvidia.StrictIntervalProcessor
+	sysRoot             string              // sysRoot is the sysfs root the devices are read from
+	chip                string              // chip is the Neuron chip of the host, from the PCI device ID, e.g. trainium2
+	excludedDevices     map[string]struct{} // excludedDevices are the lowercased gpu_uuid values in gpu.excluded_devices
+	serials             map[int]string      // serials caches the serial number of each device index
+	names               map[int]string      // names caches the device name of each device index
+	warnedSkipped       map[int]bool        // warnedSkipped records the devices already logged as skipped
+	now                 func() time.Time    // now returns the time of a run, which the rates divide by
+	processClock        func() time.Time    // processClock returns the time of the per-process counters, read when system-probe answers
+	processes           processSource       // processes reads per-process counters from system-probe, when gpu_monitoring.enabled
+	loggedProcessErrors map[string]bool     // loggedProcessErrors records the kinds of per-process failures already logged
 
 	// The previous counters of devices and processes, to compute rates. They are
 	// replaced at every run, so that devices and processes that are gone are forgotten.
@@ -124,6 +126,9 @@ func newCheck(tagger tagger.Component, tm telemetry.Component, wmeta workloadmet
 		names:           map[int]string{},
 		warnedSkipped:   map[int]bool{},
 		now:             time.Now,
+
+		processClock:        time.Now,
+		loggedProcessErrors: map[string]bool{},
 	}
 }
 
@@ -167,16 +172,20 @@ func (c *Check) Configure(senderManager sender.SenderManager, _ uint64, config, 
 	}
 	c.strictIntervals = nvidia.NewStrictIntervalProcessor(gpuconfig.New().StaticMetricsReportingInterval)
 
+	// Per-process metrics need root to read the Neuron driver's per-process datastores:
+	// system-probe reads them when its GPU monitoring is enabled, as for NVIDIA GPUs.
 	var containerProvider proccontainers.ContainerProvider
-	if cfg.GetBool("gpu.trainium.process_metrics.enabled") {
-		if c.processes == nil {
-			c.processes = newProcessReader("/dev", kernel.ProcFSRoot(), c.sysRoot)
-		}
+	if c.processes == nil && gpuconfig.New().Enabled {
+		c.processes = newSysprobeProcesses()
+	}
+	if c.processes != nil {
 		// As in the other GPU checks: not an error, to keep `agent check` working.
 		if containerProvider, err = proccontainers.GetSharedContainerProvider(); err != nil {
 			log.Errorf("failed to get shared container provider: %v", err)
 		}
-		log.Info("Collecting per-process metrics of AWS Neuron devices from the Neuron driver datastores")
+		log.Info("Collecting per-process metrics of AWS Neuron devices from system-probe")
+	} else {
+		log.Info("Not collecting per-process metrics of AWS Neuron devices: they need gpu_monitoring.enabled: true in system-probe.yaml")
 	}
 	workloadTagCache, err := gpu.NewWorkloadTagCacheWithSubsystem(CheckName, c.tagger, c.wmeta, containerProvider, c.telemetryComponent, cfg.GetInt("gpu.workload_tag_cache_size"))
 	if err != nil {
@@ -211,16 +220,8 @@ func (c *Check) Run() error {
 		return fmt.Errorf("read Neuron devices: %w", err)
 	}
 
-	results := make([]gpu.CollectorSamples, 0, len(devices))
-	names := make(map[string]string, len(devices))
-	byIndex := make(map[int]deviceRef, len(devices))
-	var devicePIDs map[int][]procID
-	gpuToProcesses := map[string][]int32{}
-	if c.processes != nil {
-		devicePIDs = c.processes.devicePIDs()
-	}
-	prevBusy, prevProcess := c.prevBusy, c.prevProcess
-	c.prevBusy, c.prevProcess = map[string]counterSnapshot{}, map[processKey]counterSnapshot{}
+	// A device without its serial number and name yet, or excluded, is not reported.
+	kept := make([]reported, 0, len(devices))
 	for _, d := range devices {
 		uuid, name, ok := c.identify(d)
 		if !ok {
@@ -229,6 +230,29 @@ func (c *Check) Run() error {
 		if _, excluded := c.excludedDevices[uuid]; excluded {
 			continue
 		}
+		kept = append(kept, reported{d: d, uuid: uuid, name: name})
+	}
+	devicePIDs, processesRead := c.readProcesses(kept)
+	// The per-process counters are timed when system-probe answers, which can take up to
+	// the request timeout after the sysfs reads.
+	processesAt := now
+	if processesRead {
+		processesAt = c.processClock()
+	}
+
+	results := make([]gpu.CollectorSamples, 0, len(kept))
+	names := make(map[string]string, len(kept))
+	byIndex := make(map[int]deviceRef, len(kept))
+	gpuToProcesses := map[string][]int32{}
+	prevBusy, prevProcess := c.prevBusy, c.prevProcess
+	c.prevBusy = map[string]counterSnapshot{}
+	// A run without per-process counters (system-probe busy or failing) keeps the previous
+	// ones, so that the next run still has a rate.
+	if processesRead {
+		c.prevProcess = map[processKey]counterSnapshot{}
+	}
+	for _, k := range kept {
+		d, uuid, name := k.d, k.uuid, k.name
 		names[uuid] = name
 		byIndex[d.index] = deviceRef{uuid: uuid}
 		samples := deviceSamples(d, c.chip)
@@ -240,16 +264,16 @@ func (c *Check) Run() error {
 				samples = append(samples, lowGauge("gr_engine_active", busy), lowGauge("sm_active", busy))
 			}
 		}
-		// An unreachable device's datastore is not read: the Agent waits for it in a reset.
-		if procs := devicePIDs[d.index]; len(procs) > 0 && !d.unreachable {
+		if procs := devicePIDs[d.index]; len(procs) > 0 {
 			var workloads []workloadmeta.EntityID
-			for proc, counters := range c.processes.readProcesses(d.index, procs, d.cores) {
+			for _, p := range procs {
+				proc := procID{pid: p.PID, start: p.StartTime}
 				key := processKey{uuid: uuid, proc: proc}
 				workload := workloadmeta.EntityID{Kind: workloadmeta.KindProcess, ID: strconv.Itoa(proc.pid)}
 				workloads = append(workloads, workload)
 				gpuToProcesses[uuid] = append(gpuToProcesses[uuid], int32(proc.pid))
-				samples = append(samples, nvidia.NewMetric("process.memory.usage", float64(counters.deviceMem), metrics.GaugeType, nvidia.Medium, nil, []workloadmeta.EntityID{workload}))
-				cur := counterSnapshot{at: now, values: counters.busyPS}
+				samples = append(samples, nvidia.NewMetric("process.memory.usage", float64(p.DeviceMemory), metrics.GaugeType, nvidia.Medium, nil, []workloadmeta.EntityID{workload}))
+				cur := counterSnapshot{at: processesAt, values: p.BusyPS}
 				c.prevProcess[key] = cur
 				if rate, ok := counterRate(prevProcess[key], cur, maxBusyPSPerSecond); ok {
 					busy := min(rate/(float64(d.cores)*picosecondsPerPercent), 100)
@@ -269,15 +293,8 @@ func (c *Check) Run() error {
 			Samples:       samples,
 		})
 	}
-	if c.processes != nil {
-		active := map[int]bool{}
-		for index := range devicePIDs {
-			active[index] = true
-		}
-		c.processes.closeIdle(active)
-	}
-	// The collection time covers the sysfs reads, and the /proc scan and datastore reads
-	// of per-process metrics.
+	// The collection time covers the sysfs reads, and the system-probe request of
+	// per-process metrics.
 	duration := time.Since(start)
 	for i := range results {
 		results[i].Duration = duration
@@ -295,6 +312,35 @@ func (c *Check) Run() error {
 		log.Warnf("error while sending Neuron device metrics: %s", err)
 	}
 	return nil
+}
+
+// reported is a device reported in a run, with its gpu_uuid and normalized name.
+type reported struct {
+	d          *device
+	uuid, name string
+}
+
+// readProcesses returns the processes using each reported device, by host device index,
+// from system-probe, and whether system-probe answered. Unreachable devices are not read: system-probe would wait for
+// them in a reset. system-probe is asked even with no device to read, so that it
+// closes the devices that processes stopped using.
+func (c *Check) readProcesses(kept []reported) (map[int][]datastore.Process, bool) {
+	if c.processes == nil {
+		return nil, false
+	}
+	request := []datastore.Device{}
+	for _, k := range kept {
+		if !k.d.unreachable && k.d.cores > 0 {
+			request = append(request, datastore.Device{Index: k.d.index, Cores: k.d.cores})
+		}
+	}
+	byDevice, err := c.processes.processes(request)
+	if err != nil {
+		c.logProcessesError(err)
+		return nil, false
+	}
+	clear(c.loggedProcessErrors) // a later failure is logged again
+	return byDevice, true
 }
 
 // identify returns the gpu_uuid and the normalized name of a device. The serial
@@ -365,14 +411,6 @@ func deviceSamples(d *device, chip string) []nvidia.Sample {
 		samples = append(samples, gauge("temperature", d.temperatureC))
 	}
 	return samples
-}
-
-// Cancel closes the Neuron devices kept open for per-process metrics.
-func (c *Check) Cancel() {
-	if c.processes != nil {
-		c.processes.close()
-	}
-	c.CheckBase.Cancel()
 }
 
 // deviceRef identifies a device read in this run, by its host device index.

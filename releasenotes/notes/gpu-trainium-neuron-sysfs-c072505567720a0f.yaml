@@ -21,13 +21,15 @@ features:
     only when Trainium collection is enabled, and the NVIDIA GPU check stays idle
     on them.
   - |
-    GPU monitoring: with ``gpu.trainium.process_metrics.enabled: true``, the
-    ``trainium`` check also reports the device memory and NeuronCore activity of
-    each process using AWS Neuron devices, read from the Neuron driver like
-    neuron-monitor does. The Agent then keeps the Neuron devices open while it
-    runs. It needs root, or ``CAP_SYS_PTRACE`` and ``CAP_DAC_READ_SEARCH``, on
-    hosts, and the host PID namespace, the Neuron device nodes and
-    ``CAP_SYS_PTRACE`` in containers.
+    GPU monitoring: when ``gpu_monitoring.enabled: true`` is set in
+    ``system-probe.yaml``, the ``trainium`` check also reports the device memory
+    and NeuronCore activity of each process using AWS Neuron devices. A new
+    system-probe ``neuron`` module reads them from the Neuron driver like
+    neuron-monitor does, and keeps a Neuron device open while processes use it.
+    The open device holds one of the device's 32 process slots, makes its sysfs
+    reset file a no-op, and keeps the ``neuron`` kernel module in use. With
+    ``gpu_monitoring.configure_cgroup_perms: true``, system-probe allows the
+    Neuron devices in its own device cgroup.
 enhancements:
   - |
     Kubernetes containers and pods that request AWS Neuron resources

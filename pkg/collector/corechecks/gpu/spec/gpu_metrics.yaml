@@ -3161,7 +3161,8 @@ metrics:
       description: The memory used by this process at the point the metric was given.
         Only emitted when processes are active. On AWS Neuron devices, the device
         memory (code, tensors, constants, scratchpad and runtime) that the process's
-        datastore in the Neuron driver reports, with gpu.trainium.process_metrics.enabled.
+        datastore in the Neuron driver reports, read by system-probe with
+        gpu_monitoring.enabled.
       used_in_dd_ui: true
       aggregation: absolute_usage
     workload_only: true
@@ -3186,8 +3187,8 @@ metrics:
       unit: percent
       description: Percentage of time the streaming multiprocessor was active for a
         specific process. On AWS Neuron devices, the share of the device's NeuronCore
-        time the process kept busy, from its datastore in the Neuron driver, with
-        gpu.trainium.process_metrics.enabled.
+        time the process kept busy, from its datastore in the Neuron driver, read by
+        system-probe with gpu_monitoring.enabled.
       aggregation: relative_activity
     workload_only: true
     tagsets:

@@ -3,9 +3,12 @@
 // This product includes software developed at Datadog (https://www.datadoghq.com/).
 // Copyright 2026-present Datadog, Inc.
 
-//go:build linux && nvml
+//go:build linux
 
-package trainium
+// Package datastore reads the per-process counters that the AWS Neuron driver keeps for
+// each process using a Neuron device (Trainium, Inferentia2), as neuron-monitor does.
+// Reading them needs root: system-probe serves them to the trainium check.
+package datastore
 
 import (
 	"encoding/binary"
@@ -13,6 +16,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 	"sync"
@@ -53,10 +57,10 @@ const (
 	idleCloseDelay = 5 * time.Minute
 )
 
-// pendingOpens are the devices with an open in progress, across all the check's
-// instances. An open waits in the driver while the device resets, and a blocked
-// open(2) can't be cancelled: a check that is stopped and scheduled again must not
-// stack another open of the same device on it.
+// pendingOpens are the devices with an open in progress, across all the readers. An
+// open waits in the driver while the device resets, and a blocked open(2) can't be
+// cancelled: a reader that is closed and created again must not stack another open of
+// the same device on it.
 var pendingOpens sync.Map // host device index → struct{}
 
 // verifiedDatastoreVersions are the datastore format versions (written by the Neuron
@@ -117,26 +121,15 @@ func decodeDatastore(ds []byte, cores int) (processCounters, error) {
 	return c, nil
 }
 
-// processSource reads per-process counters of Neuron devices.
-type processSource interface {
-	// devicePIDs returns the processes that have each device open, by host device index.
-	devicePIDs() map[int][]procID
-	// readProcesses returns the counters of the processes that have a datastore on a
-	// device. It returns nil while the device is not open yet.
-	readProcesses(index int, procs []procID, cores int) map[procID]processCounters
-	// closeIdle closes the devices that no process used for idleCloseDelay.
-	closeIdle(active map[int]bool)
-	close()
-}
-
 // processReader reads the datastores of the processes that use Neuron devices. It
-// keeps one read-write handle per device open for the life of the check, as
+// keeps one read-write handle per device open while processes use it, as
 // neuron-monitor does: each open takes a process slot of the device and logs a
 // kernel message, and the driver clears the datastores when its last handle closes.
 type processReader struct {
-	devRoot  string // devRoot holds the device nodes, /dev
-	procRoot string // procRoot is the host procfs, to find the processes using devices
-	sysRoot  string
+	devRoots []string // devRoots hold the device nodes, such as /dev, in the order they are searched
+	procRoot string   // procRoot is the host procfs, to find the processes using devices
+	sysRoot  string   // sysRoot is the host sysfs, to find the device numbers
+	selfPID  int      // selfPID is the PID of this process in procRoot, which is skipped
 
 	mu         sync.Mutex
 	handles    map[int]*os.File // handles are the open devices, by host device index; nil once closed
@@ -148,12 +141,23 @@ type processReader struct {
 	onOpenDone func(index int)   // onOpenDone is called when a background open ends, for tests
 }
 
-func newProcessReader(devRoot, procRoot, sysRoot string) *processReader {
+func newProcessReader(devRoots []string, procRoot, sysRoot string) *processReader {
 	return &processReader{
-		devRoot: devRoot, procRoot: procRoot, sysRoot: sysRoot,
+		devRoots: devRoots, procRoot: procRoot, sysRoot: sysRoot, selfPID: selfPID(procRoot),
 		handles: map[int]*os.File{}, opening: map[int]bool{}, failedAt: map[int]time.Time{},
 		lastUsed: map[int]time.Time{}, warnedOpen: map[int]bool{},
 	}
+}
+
+// selfPID returns the PID of this process as procRoot numbers it: procRoot can be the
+// procfs of the host PID namespace, mounted in a container that has its own.
+func selfPID(procRoot string) int {
+	if target, err := os.Readlink(filepath.Join(procRoot, "self")); err == nil {
+		if pid, err := strconv.Atoi(target); err == nil && pid > 0 {
+			return pid
+		}
+	}
+	return os.Getpid()
 }
 
 // deviceNumbers returns the character device number of each Neuron device, by host
@@ -202,11 +206,10 @@ func (r *processReader) devicePIDs() map[int][]procID {
 	if err != nil {
 		return nil
 	}
-	self := os.Getpid()
 	byDevice := map[int][]procID{}
 	for _, entry := range entries {
 		pid, err := strconv.Atoi(entry.Name())
-		if err != nil || pid == self {
+		if err != nil || pid == r.selfPID {
 			continue
 		}
 		fdDir := filepath.Join(r.procRoot, entry.Name(), "fd")
@@ -214,9 +217,9 @@ func (r *processReader) devicePIDs() map[int][]procID {
 		if err != nil {
 			if errors.Is(err, os.ErrPermission) && !r.warnedFds {
 				r.warnedFds = true
-				log.Warnf("Cannot list the open files of other processes (%s): per-process metrics of Neuron devices need the Agent to run as root or with CAP_SYS_PTRACE and CAP_DAC_READ_SEARCH, and with the host PID namespace in a container", err)
+				log.Warnf("Cannot list the open files of other processes (%s): per-process metrics of Neuron devices need system-probe to run as root, with the host PID namespace in a container", err)
 			}
-			continue // exited, or not readable without CAP_SYS_PTRACE and CAP_DAC_READ_SEARCH
+			continue // exited, or not readable without root
 		}
 		seen := map[int]bool{}
 		for _, fd := range fds {
@@ -283,7 +286,7 @@ func (r *processReader) readProcesses(index int, procs []procID, cores int) map[
 }
 
 // handleLocked returns the open handle of a device, or starts opening it in the
-// background: an open waits while the device resets, so it never runs on the check
+// background: an open waits while the device resets, so it never runs on the request
 // goroutine. A device that could not be opened is retried after openRetryDelay.
 func (r *processReader) handleLocked(index int) *os.File {
 	if r.handles == nil {
@@ -296,7 +299,7 @@ func (r *processReader) handleLocked(index int) *os.File {
 		return nil
 	}
 	if _, pending := pendingOpens.LoadOrStore(index, struct{}{}); pending {
-		return nil // still opening from a previous instance of the check
+		return nil // still opening from a previous reader
 	}
 	r.opening[index] = true
 	go r.open(index)
@@ -322,15 +325,18 @@ func (r *processReader) open(index int) {
 		}
 		return
 	}
-	if r.handles == nil { // the check stopped meanwhile: release the device at once
+	if r.handles == nil { // the reader was closed meanwhile: release the device at once
 		f.Close()
 		return
 	}
 	r.handles[index] = f
+	r.lastUsed[index] = time.Now() // not idle before the read that asked for it
 }
 
-// openDevice opens the device node of a Neuron device, found by its device number:
-// in a container, device nodes can be renumbered.
+// openDevice opens the device node of a Neuron device, found by its device number
+// under each device root in turn: in a container, device nodes can be renumbered, or
+// only be found in a mount of the host root (opening a device node does not need its
+// mount to be writable).
 func (r *processReader) openDevice(index int) (*os.File, error) {
 	var number uint64
 	found := false
@@ -342,31 +348,37 @@ func (r *processReader) openDevice(index int) (*os.File, error) {
 	if !found {
 		return nil, fmt.Errorf("no device number for Neuron device %d", index)
 	}
+	for _, root := range r.devRoots {
+		if path := findDeviceNode(root, index, number); path != "" {
+			return os.OpenFile(path, os.O_RDWR, 0)
+		}
+	}
+	return nil, fmt.Errorf("no device node under %s for Neuron device %d", strings.Join(r.devRoots, " or "), index)
+}
+
+// findDeviceNode returns the path of the character device with a device number under
+// devRoot, or "": neuron<index> first, then any neuron* node.
+func findDeviceNode(devRoot string, index int, number uint64) string {
 	isDevice := func(path string) bool {
 		var st unix.Stat_t
 		return unix.Stat(path, &st) == nil && st.Mode&unix.S_IFMT == unix.S_IFCHR && uint64(st.Rdev) == number
 	}
-	path := filepath.Join(r.devRoot, "neuron"+strconv.Itoa(index))
-	if !isDevice(path) {
-		path = ""
-		entries, _ := os.ReadDir(r.devRoot)
-		for _, entry := range entries {
-			if candidate := filepath.Join(r.devRoot, entry.Name()); strings.HasPrefix(entry.Name(), "neuron") && isDevice(candidate) {
-				path = candidate
-				break
-			}
+	if path := filepath.Join(devRoot, "neuron"+strconv.Itoa(index)); isDevice(path) {
+		return path
+	}
+	entries, _ := os.ReadDir(devRoot)
+	for _, entry := range entries {
+		if candidate := filepath.Join(devRoot, entry.Name()); strings.HasPrefix(entry.Name(), "neuron") && isDevice(candidate) {
+			return candidate
 		}
 	}
-	if path == "" {
-		return nil, fmt.Errorf("no device node under %s for Neuron device %d", r.devRoot, index)
-	}
-	return os.OpenFile(path, os.O_RDWR, 0)
+	return ""
 }
 
 // readDatastore returns the counters of a process on an open device.
 func readDatastore(f *os.File, pid int, cores int) (processCounters, error) {
 	if pid <= 0 {
-		// pid 0 would make the driver create a datastore for the Agent.
+		// pid 0 would make the driver create a datastore for the reading process.
 		return processCounters{}, errors.New("invalid pid")
 	}
 	info := datastoreInfo{pid: int32(pid)}
@@ -390,7 +402,8 @@ func readDatastore(f *os.File, pid int, cores int) (processCounters, error) {
 	return counters, nil
 }
 
-// closeIdle closes the devices that no process used for idleCloseDelay.
+// closeIdle closes the devices that were neither read nor used by a process (active)
+// for idleCloseDelay.
 func (r *processReader) closeIdle(active map[int]bool) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -415,4 +428,14 @@ func (r *processReader) close() {
 		f.Close()
 	}
 	r.handles = nil
+}
+
+var deviceDirRegex = regexp.MustCompile(`^neuron[0-9]+$`)
+
+func readString(path string) (string, error) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return "", err
+	}
+	return strings.TrimSpace(string(data)), nil
 }

@@ -8,7 +8,9 @@
 package trainium
 
 import (
+	"errors"
 	"fmt"
+	"net/http"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -32,6 +34,8 @@ import (
 	gpuspec "github.com/DataDog/datadog-agent/pkg/collector/corechecks/gpu/spec"
 	pkgconfigsetup "github.com/DataDog/datadog-agent/pkg/config/setup"
 	"github.com/DataDog/datadog-agent/pkg/gpu/testutil"
+	"github.com/DataDog/datadog-agent/pkg/gpu/trainium/datastore"
+	sysprobeclient "github.com/DataDog/datadog-agent/pkg/system-probe/api/client"
 )
 
 // Values below come from real captures with Neuron driver 2.32.6.0
@@ -177,6 +181,7 @@ func newTestCheck(t *testing.T, root string, settings map[string]any) (*Check, *
 	}
 	c.sysRoot = root
 	c.now = fakeClock()
+	c.processClock = fakeClock()
 	err := c.Configure(senderManager, integration.FakeConfigHash, []byte{}, []byte{}, "test", "provider")
 	if err != nil {
 		return c, nil, err
@@ -594,24 +599,36 @@ func TestDeviceMetricsCarryAllocatedContainerTags(t *testing.T) {
 	}
 }
 
-// fakeProcesses is a processSource with fixed processes and counters.
+// processCounters holds the counters a fake process reports for a device.
+type processCounters struct {
+	busyPS    []uint64
+	deviceMem uint64
+}
+
+// fakeProcesses is a processSource with fixed processes and counters, standing for
+// the system-probe neuron module.
 type fakeProcesses struct {
 	procs    map[int][]procID
 	counters map[procID]processCounters
+	err      error                // err is returned instead of the processes
+	requests [][]datastore.Device // requests are the devices of each call
 }
 
-func (f *fakeProcesses) devicePIDs() map[int][]procID { return f.procs }
-func (f *fakeProcesses) readProcesses(_ int, procs []procID, _ int) map[procID]processCounters {
-	out := map[procID]processCounters{}
-	for _, p := range procs {
-		if c, ok := f.counters[p]; ok {
-			out[p] = c
+func (f *fakeProcesses) processes(devices []datastore.Device) (map[int][]datastore.Process, error) {
+	f.requests = append(f.requests, devices)
+	if f.err != nil {
+		return nil, f.err
+	}
+	out := map[int][]datastore.Process{}
+	for _, d := range devices {
+		for _, p := range f.procs[d.Index] {
+			if c, ok := f.counters[p]; ok {
+				out[d.Index] = append(out[d.Index], datastore.Process{PID: p.pid, StartTime: p.start, BusyPS: c.busyPS, DeviceMemory: c.deviceMem})
+			}
 		}
 	}
-	return out
+	return out, nil
 }
-func (f *fakeProcesses) closeIdle(map[int]bool) {}
-func (f *fakeProcesses) close()                 {}
 
 func TestProcessMetrics(t *testing.T) {
 	h := newFakeHost(t, "2.32.6.0")
@@ -677,4 +694,87 @@ func TestDriverNotLoaded(t *testing.T) {
 	require.NoError(t, os.RemoveAll(filepath.Join(h.root, "class", "neuron_device")))
 	_, _, err := newTestCheck(t, h.root, nil)
 	assert.ErrorIs(t, err, check.ErrSkipCheckInstance)
+}
+
+func TestProcessesRequestSkipsUnreachableDevices(t *testing.T) {
+	h := newFakeHost(t, "2.32.6.0")
+	h.addDevice(trn2Idle())
+	unreachable := trn2Idle()
+	unreachable.index, unreachable.serial = 1, "b1f8efb5f2b98021"
+	health := "device_unreachable"
+	unreachable.health = &health
+	h.addDevice(unreachable)
+	c, _ := setupCheck(t, h.root, nil)
+	procs := &fakeProcesses{}
+	c.processes = procs
+	require.NoError(t, c.Run())
+	require.Len(t, procs.requests, 1)
+	assert.Equal(t, []datastore.Device{{Index: 0, Cores: 8}}, procs.requests[0], "an unreachable device is not read: system-probe would wait for its reset")
+}
+
+func TestProcessesErrorsKeepDeviceMetrics(t *testing.T) {
+	for name, err := range map[string]error{
+		"module not loaded": &sysprobeclient.StatusCodeError{StatusCode: http.StatusNotFound},
+		"no Neuron device":  &sysprobeclient.StatusCodeError{StatusCode: http.StatusNotImplemented},
+		"busy":              &sysprobeclient.StatusCodeError{StatusCode: http.StatusTooManyRequests},
+		"not started yet":   sysprobeclient.ErrNotStartedYet,
+		"other":             errors.New("connection refused"),
+	} {
+		t.Run(name, func(t *testing.T) {
+			h := newFakeHost(t, "2.32.6.0")
+			h.addDevice(trn2Idle())
+			c, snd := setupCheck(t, h.root, nil)
+			c.processes = &fakeProcesses{err: err}
+			require.NoError(t, c.Run())
+			require.NoError(t, c.Run())
+			g := gauges(snd)
+			assert.Contains(t, g, "gpu.device.total")
+			assert.NotContains(t, g, "gpu.process.memory.usage")
+			if !errors.Is(err, sysprobeclient.ErrNotStartedYet) {
+				assert.Len(t, c.loggedProcessErrors, 1, "logged once")
+			} else {
+				assert.Empty(t, c.loggedProcessErrors, "quiet while system-probe starts")
+			}
+		})
+	}
+}
+
+func TestFailedProcessesRunKeepsPreviousCounters(t *testing.T) {
+	h := newFakeHost(t, "2.32.6.0")
+	h.addDevice(inf2Idle())
+	c, snd := setupCheck(t, h.root, nil)
+	p := procID{pid: 2136, start: 100}
+	procs := &fakeProcesses{procs: map[int][]procID{0: {p}}, counters: map[procID]processCounters{p: {busyPS: []uint64{0, 0}, deviceMem: 1}}}
+	c.processes = procs
+	require.NoError(t, c.Run())
+
+	// system-probe busy for one run: no per-process metrics, the counters are kept.
+	procs.err = &sysprobeclient.StatusCodeError{StatusCode: http.StatusTooManyRequests}
+	snd.ResetCalls()
+	require.NoError(t, c.Run())
+	assert.NotContains(t, gauges(snd), "gpu.process.memory.usage")
+	assert.Len(t, c.prevProcess, 1, "the previous counters are kept")
+	assert.Equal(t, map[string]bool{"busy": true}, c.loggedProcessErrors)
+
+	// The next run has a rate, against the counters of the first run.
+	procs.err = nil
+	procs.counters[p] = processCounters{busyPS: []uint64{uint64(0.5 * testInterval.Seconds() * 1e12), 0}, deviceMem: 1}
+	snd.ResetCalls()
+	require.NoError(t, c.Run())
+	assert.InDelta(t, 25, value(t, gauges(snd)["gpu.process.sm_active"], "pid:2136"), 1e-6, "process counters are timed by processClock, once per answer")
+	assert.Empty(t, c.loggedProcessErrors, "a later failure is logged again")
+}
+
+func TestProcessCountersTimedAfterTheAnswer(t *testing.T) {
+	h := newFakeHost(t, "2.32.6.0")
+	h.addDevice(inf2Idle())
+	c, _ := setupCheck(t, h.root, nil)
+	procs := &fakeProcesses{}
+	c.processes = procs
+	clock := fakeClock()
+	c.processClock = func() time.Time {
+		assert.Len(t, procs.requests, 1, "timed after system-probe answered")
+		return clock()
+	}
+	require.NoError(t, c.Run())
 }

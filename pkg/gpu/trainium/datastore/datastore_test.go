@@ -3,18 +3,20 @@
 // This product includes software developed at Datadog (https://www.datadoghq.com/).
 // Copyright 2026-present Datadog, Inc.
 
-//go:build linux && nvml && test
+//go:build linux && test
 
-package trainium
+package datastore
 
 import (
 	"bufio"
 	"encoding/binary"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/stretchr/testify/assert"
@@ -44,6 +46,14 @@ func loadDatastore(t *testing.T, path string) []byte {
 	}
 	require.NoError(t, scanner.Err())
 	return ds
+}
+
+// writeDev writes the sysfs dev file of a Neuron device, such as "237:3".
+func writeDev(t *testing.T, sysRoot string, index int, dev string) {
+	t.Helper()
+	dir := filepath.Join(sysRoot, "class", "neuron_device", "neuron"+strconv.Itoa(index))
+	require.NoError(t, os.MkdirAll(dir, 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "dev"), []byte(dev+"\n"), 0o644))
 }
 
 func TestDecodeDatastore(t *testing.T) {
@@ -78,10 +88,9 @@ func TestDecodeDatastoreRejects(t *testing.T) {
 }
 
 func TestProcessReaderRetriesFailedOpenLater(t *testing.T) {
-	h := newFakeHost(t, "2.32.6.0")
-	h.addDevice(trn2Idle())
-	h.write(filepath.Join("class", "neuron_device", "neuron0", "dev"), "237:0")
-	r := newProcessReader(t.TempDir(), t.TempDir(), h.root) // no device node in devRoot
+	sysRoot := t.TempDir()
+	writeDev(t, sysRoot, 0, "237:0")
+	r := newProcessReader([]string{t.TempDir(), t.TempDir()}, t.TempDir(), sysRoot) // no device node in the dev roots
 	done := make(chan int, 1)
 	r.onOpenDone = func(index int) { done <- index }
 	assert.Nil(t, r.readProcesses(0, []procID{{pid: 1}}, 8), "the open starts in the background")
@@ -101,14 +110,14 @@ func TestProcessReaderRetriesFailedOpenLater(t *testing.T) {
 }
 
 func TestDeviceNumbers(t *testing.T) {
-	h := newFakeHost(t, "2.32.6.0")
+	sysRoot := t.TempDir()
 	for i, dev := range map[int]string{0: "237:0", 5: "237:3"} {
-		d := trn2Idle()
-		d.index = i
-		h.addDevice(d)
-		h.write(filepath.Join("class", "neuron_device", "neuron"+strconv.Itoa(i), "dev"), dev)
+		writeDev(t, sysRoot, i, dev)
 	}
-	numbers := newProcessReader("", "", h.root).deviceNumbers()
+	// Directories and files next to the devices, which are not devices.
+	require.NoError(t, os.MkdirAll(filepath.Join(sysRoot, "class", "neuron_device", "neuron_soc"), 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(sysRoot, "class", "neuron_device", "neuron_soc", "dev"), []byte("237:99\n"), 0o644))
+	numbers := newProcessReader(nil, "", sysRoot).deviceNumbers()
 	assert.Equal(t, map[uint64]int{unix.Mkdev(237, 0): 0, unix.Mkdev(237, 3): 5}, numbers, "the minor number is not assumed to be the index")
 }
 
@@ -117,8 +126,8 @@ func TestStartTime(t *testing.T) {
 	require.NoError(t, os.MkdirAll(filepath.Join(proc, "42"), 0o755))
 	stat := "42 (python (load) x) S 1 42 42 0 -1 4194560 1 0 0 0 5 1 0 0 20 0 3 0 987654 1 2 3"
 	require.NoError(t, os.WriteFile(filepath.Join(proc, "42", "stat"), []byte(stat), 0o644))
-	assert.Equal(t, uint64(987654), newProcessReader("", proc, "").startTime("42"))
-	assert.Zero(t, newProcessReader("", proc, "").startTime("43"))
+	assert.Equal(t, uint64(987654), newProcessReader(nil, proc, "").startTime("42"))
+	assert.Zero(t, newProcessReader(nil, proc, "").startTime("43"))
 }
 
 func TestLooksLikeNeuronNode(t *testing.T) {
@@ -135,7 +144,7 @@ func TestLooksLikeNeuronNode(t *testing.T) {
 }
 
 func TestProcessReaderClosesIdleDevices(t *testing.T) {
-	r := newProcessReader("", "", "")
+	r := newProcessReader(nil, "", "")
 	open := func() *os.File {
 		f, err := os.CreateTemp(t.TempDir(), "neuron")
 		require.NoError(t, err)
@@ -153,13 +162,96 @@ func TestProcessReaderClosesIdleDevices(t *testing.T) {
 }
 
 func TestNoSecondOpenWhileOneIsPending(t *testing.T) {
-	// An open of device 7 blocked in the driver by a previous instance of the check.
+	// An open of device 7 blocked in the driver by a previous reader.
 	pendingOpens.Store(7, struct{}{})
 	t.Cleanup(func() { pendingOpens.Delete(7) })
-	r := newProcessReader(t.TempDir(), t.TempDir(), t.TempDir())
+	r := newProcessReader([]string{t.TempDir()}, t.TempDir(), t.TempDir())
 	r.onOpenDone = func(int) { t.Error("no open should start") }
 	assert.Nil(t, r.readProcesses(7, []procID{{pid: 1}}, 8))
 	r.mu.Lock()
 	assert.False(t, r.opening[7])
 	r.mu.Unlock()
+}
+
+func TestOpenDeviceSearchesEachRoot(t *testing.T) {
+	// /dev/null stands for a Neuron device node: a character device on every Linux host.
+	var st unix.Stat_t
+	require.NoError(t, unix.Stat("/dev/null", &st))
+	sysRoot := t.TempDir()
+	writeDev(t, sysRoot, 0, fmt.Sprintf("%d:%d", unix.Major(uint64(st.Rdev)), unix.Minor(uint64(st.Rdev))))
+	first, second := t.TempDir(), t.TempDir()
+	r := newProcessReader([]string{first, second}, t.TempDir(), sysRoot)
+	_, err := r.openDevice(0)
+	assert.ErrorContains(t, err, first+" or "+second, "both roots are searched")
+
+	// Only in the second root, such as /host/root/dev, and renumbered.
+	require.NoError(t, os.Symlink("/dev/null", filepath.Join(second, "neuron3")))
+	f, err := r.openDevice(0)
+	require.NoError(t, err)
+	assert.Equal(t, filepath.Join(second, "neuron3"), f.Name())
+	f.Close()
+
+	// A node with another device number is not the device.
+	require.NoError(t, os.Symlink("/dev/zero", filepath.Join(first, "neuron0")))
+	assert.Equal(t, filepath.Join(second, "neuron3"), findDeviceNode(second, 0, uint64(st.Rdev)))
+	assert.Empty(t, findDeviceNode(first, 0, uint64(st.Rdev)))
+}
+
+func TestSelfPID(t *testing.T) {
+	proc := t.TempDir()
+	require.NoError(t, os.Symlink("4321", filepath.Join(proc, "self")))
+	assert.Equal(t, 4321, selfPID(proc), "the PID in the host procfs")
+	assert.Equal(t, os.Getpid(), selfPID(t.TempDir()))
+}
+
+func TestReaderProcessesSkipsDevicesWithoutProcesses(t *testing.T) {
+	sysRoot := t.TempDir()
+	writeDev(t, sysRoot, 0, "237:0")
+	r := NewReader([]string{t.TempDir()}, t.TempDir(), sysRoot)
+	defer r.Close()
+	resp := r.Processes(ProcessesRequest{Devices: []Device{{Index: 0, Cores: 8}}})
+	assert.NotNil(t, resp.Devices)
+	assert.Empty(t, resp.Devices)
+}
+
+func TestReaderClosesIdleDevicesWithoutReads(t *testing.T) {
+	f, err := os.CreateTemp(t.TempDir(), "neuron")
+	require.NoError(t, err)
+	synctest.Test(t, func(t *testing.T) {
+		r := NewReader(nil, "", "")
+		defer r.Close()
+		r.r.mu.Lock()
+		r.r.handles[0], r.r.lastUsed[0] = f, time.Now()
+		r.r.mu.Unlock()
+		isOpen := func() bool {
+			r.r.mu.Lock()
+			defer r.r.mu.Unlock()
+			_, ok := r.r.handles[0]
+			return ok
+		}
+
+		time.Sleep(idleCloseDelay - time.Second)
+		synctest.Wait()
+		assert.True(t, isOpen(), "used less than idleCloseDelay ago")
+
+		time.Sleep(idleCheckInterval + time.Second)
+		synctest.Wait()
+		assert.False(t, isOpen(), "closed with no read for idleCloseDelay")
+		_, err := f.Stat()
+		assert.Error(t, err, "closed")
+	})
+}
+
+func TestReaderCloseStopsTheIdleLoop(t *testing.T) {
+	synctest.Test(t, func(*testing.T) {
+		r := NewReader(nil, "", "")
+		r.Close()
+		r.Close() // idempotent
+		synctest.Wait()
+	})
+}
+
+func TestDevRoots(t *testing.T) {
+	assert.Equal(t, []string{"/dev"}, DevRoots("/"))
+	assert.Equal(t, []string{"/dev", "/host/dev"}, DevRoots("/host"))
 }
