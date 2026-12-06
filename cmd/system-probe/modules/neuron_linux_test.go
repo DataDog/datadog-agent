@@ -23,6 +23,7 @@ import (
 
 	gpuconfig "github.com/DataDog/datadog-agent/pkg/gpu/config"
 	"github.com/DataDog/datadog-agent/pkg/gpu/trainium/datastore"
+	secutilscgroup "github.com/DataDog/datadog-agent/pkg/security/utils/cgroup"
 )
 
 func writeTestFile(t *testing.T, path, content string) {
@@ -162,12 +163,14 @@ func TestAllowNeuronInSystemdUnit(t *testing.T) {
 	})
 }
 
-// fakeCgroupOps returns cgroup operations for a system-probe in cgroup /kubepods/pod1/ctr
-// with the given mode, and records the cgroups whose device programs are detached.
+// fakeCgroupOps returns cgroup operations for a system-probe in cgroup
+// /kubepods/pod1/cpu-ctr, and /kubepods/pod1/ctr in the cgroup v1 devices hierarchy, with
+// the given mode, and records the cgroups whose device programs are detached.
 func fakeCgroupOps(mode cgroups.CGMode, detached *[]string, detachErr error) neuronCgroupOps {
 	return neuronCgroupOps{
-		mode:       func() cgroups.CGMode { return mode },
-		cgroupPath: func(string) (string, error) { return "/kubepods/pod1/ctr", nil },
+		mode:          func() cgroups.CGMode { return mode },
+		cgroupPath:    func(string) (string, error) { return "/kubepods/pod1/cpu-ctr", nil },
+		devicesCgroup: func() (string, error) { return "/kubepods/pod1/ctr", nil },
 		detach: func(_, cgroupPath string) error {
 			*detached = append(*detached, cgroupPath)
 			return detachErr
@@ -178,7 +181,7 @@ func fakeCgroupOps(mode cgroups.CGMode, detached *[]string, detachErr error) neu
 func TestNeuronCgroupV2WithoutSystemdUnit(t *testing.T) {
 	var detached []string
 	results := fakeCgroupOps(cgroups.Unified, &detached, nil).configure(t.TempDir(), t.TempDir())
-	assert.Equal(t, []string{"/kubepods/pod1/ctr"}, detached, "detached even without a systemd unit (cgroupfs driver)")
+	assert.Equal(t, []string{"/kubepods/pod1/cpu-ctr"}, detached, "detached even without a systemd unit (cgroupfs driver)")
 	assert.Equal(t, map[string]error{"cgroup": nil, "systemd": nil, "cgroup v2": nil}, results)
 
 	detached = nil
@@ -201,6 +204,19 @@ func TestNeuronCgroupV1(t *testing.T) {
 
 	results = fakeCgroupOps(cgroups.Legacy, &detached, nil).configure(root, t.TempDir())
 	assert.Error(t, results["cgroup v1"], "no Neuron driver in /proc/devices")
+}
+
+func TestDevicesControllerPath(t *testing.T) {
+	path, err := devicesControllerPath([]secutilscgroup.ControlGroup{
+		{ID: 12, Controllers: []string{"cpu", "cpuacct"}, Path: "/system.slice/a.service"},
+		{ID: 5, Controllers: []string{"devices"}, Path: "/system.slice/sp.service"},
+		{ID: 0, Controllers: []string{""}, Path: "/"},
+	})
+	require.NoError(t, err)
+	assert.Equal(t, "/system.slice/sp.service", path)
+
+	_, err = devicesControllerPath([]secutilscgroup.ControlGroup{{ID: 0, Path: "/"}})
+	assert.Error(t, err)
 }
 
 func TestAllowNeuronInCgroupV1(t *testing.T) {

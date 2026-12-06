@@ -31,6 +31,8 @@ import (
 	gpu "github.com/DataDog/datadog-agent/pkg/gpu/probe"
 	"github.com/DataDog/datadog-agent/pkg/gpu/trainium"
 	"github.com/DataDog/datadog-agent/pkg/gpu/trainium/datastore"
+	secutils "github.com/DataDog/datadog-agent/pkg/security/utils"
+	secutilscgroup "github.com/DataDog/datadog-agent/pkg/security/utils/cgroup"
 	"github.com/DataDog/datadog-agent/pkg/system-probe/api/module"
 	sysconfigtypes "github.com/DataDog/datadog-agent/pkg/system-probe/config/types"
 	"github.com/DataDog/datadog-agent/pkg/system-probe/utils"
@@ -152,9 +154,10 @@ var errNoSystemdUnit = errors.New("no transient systemd unit")
 // neuronCgroupOps are the cgroup operations of configureNeuronCgroupPermissions,
 // replaced in tests.
 type neuronCgroupOps struct {
-	mode       func() cgroups.CGMode
-	cgroupPath func(hostRoot string) (string, error)   // cgroupPath returns the cgroup of system-probe, as seen from the host
-	detach     func(hostRoot, cgroupPath string) error // detach detaches the device programs of a cgroup v2
+	mode          func() cgroups.CGMode
+	cgroupPath    func(hostRoot string) (string, error)   // cgroupPath returns the cgroup of system-probe, as seen from the host
+	devicesCgroup func() (string, error)                  // devicesCgroup returns the cgroup v1 of system-probe in the devices hierarchy
+	detach        func(hostRoot, cgroupPath string) error // detach detaches the device programs of a cgroup v2
 }
 
 var defaultNeuronCgroupOps = neuronCgroupOps{
@@ -162,7 +165,26 @@ var defaultNeuronCgroupOps = neuronCgroupOps{
 	cgroupPath: func(hostRoot string) (string, error) {
 		return gpu.CgroupPathForProcess(gpu.SelfHostPID(), hostRoot)
 	},
+	devicesCgroup: func() (string, error) {
+		pid := gpu.SelfHostPID()
+		groups, err := secutils.GetProcControlGroups(pid, pid)
+		if err != nil {
+			return "", err
+		}
+		return devicesControllerPath(groups)
+	},
 	detach: gpu.DetachDeviceCgroupPrograms,
+}
+
+// devicesControllerPath returns the cgroup of the devices controller among the cgroups
+// of a process. In cgroup v1, each hierarchy can place the process in a different cgroup.
+func devicesControllerPath(groups []secutilscgroup.ControlGroup) (string, error) {
+	for _, g := range groups {
+		if slices.Contains(g.Controllers, "devices") {
+			return g.Path, nil
+		}
+	}
+	return "", errors.New("no devices controller in the cgroups of system-probe")
 }
 
 // configureNeuronCgroupPermissions allows the cgroup of system-probe to open the Neuron
@@ -237,9 +259,16 @@ func (o neuronCgroupOps) configure(hostRoot, procRoot string) map[string]error {
 		}
 		return results
 	}
+	// The devices hierarchy can place system-probe in another cgroup than the first
+	// hierarchy listed, which cgroupPath returns.
+	devicesPath, err := o.devicesCgroup()
+	if err != nil {
+		results["cgroup v1"] = fmt.Errorf("cannot get the system-probe devices cgroup: %w", err)
+		return results
+	}
 	major, err := neuronDeviceMajor(filepath.Join(procRoot, "devices"))
 	if err == nil {
-		err = allowNeuronInCgroupV1(hostRoot, cgroupPath, major)
+		err = allowNeuronInCgroupV1(hostRoot, devicesPath, major)
 	}
 	results["cgroup v1"] = err
 	return results
