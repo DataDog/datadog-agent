@@ -12,7 +12,9 @@ import (
 	"context"
 	"encoding/json"
 	"io"
+	"maps"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -122,6 +124,79 @@ func TestOTelFlareExtensionResponse(s OTelTestSuite, providedCfg string, fullCfg
 	srcJSONStr, err := json.Marshal(resp.Sources)
 	require.NoError(s.T(), err)
 	assert.JSONEq(s.T(), sources, string(srcJSONStr))
+}
+
+// FlareEnvironmentCheck lists environment variables set on the otel-agent container that TestOTelFlareEnvironment
+// looks for in the OTel part of the core Agent flare.
+type FlareEnvironmentCheck struct {
+	// Kept are the names of variables safe to share: they must be in the flare with the value they have in the
+	// container.
+	Kept []string
+	// Dropped could hold secrets, by name with their value: neither must be in the flare.
+	Dropped map[string]string
+}
+
+// TestOTelFlareEnvironment tests that the OTel part of the core Agent flare only keeps the environment variables of
+// the otel-agent that are safe to share. DD_API_KEY is always checked by name, in addition to check.Dropped.
+func TestOTelFlareEnvironment(s OTelTestSuite, check FlareEnvironmentCheck) {
+	err := s.Env().FakeIntake.Client().FlushServerAndResetAggregators()
+	require.NoError(s.T(), err)
+	agent := getAgentPod(s)
+
+	s.T().Log("Starting flare")
+	stdout, stderr, err := s.Env().KubernetesCluster.KubernetesClient.PodExec("datadog", agent.Name, "agent", []string{"agent", "flare", "--email", "e2e@test.com", "--send"})
+	require.NoError(s.T(), err, "Failed to execute flare")
+	require.Empty(s.T(), stderr)
+	require.NotNil(s.T(), stdout)
+
+	flare, err := s.Env().FakeIntake.Client().GetLatestFlare()
+	require.NoError(s.T(), err)
+	otelflares := fetchFromFlare(s.T(), flare)
+
+	require.Contains(s.T(), otelflares, "otel/otel-flare/environment.json")
+	var environment map[string]string
+	require.NoError(s.T(), json.Unmarshal([]byte(otelflares["otel/otel-flare/environment.json"]), &environment))
+	assert.NotEmpty(s.T(), environment, "environment.json should not be empty")
+
+	// otel-response.json holds the same variables, not the raw environment sent by the otel-agent. Only the names
+	// are compared: the scrubber may mask a value differently in the two files.
+	require.Contains(s.T(), otelflares, "otel/otel-response.json")
+	var resp extensiontypes.Response
+	require.NoError(s.T(), json.Unmarshal([]byte(otelflares["otel/otel-response.json"]), &resp))
+	assert.Equal(s.T(), slices.Sorted(maps.Keys(environment)), slices.Sorted(maps.Keys(resp.Environment)), "otel-response.json and environment.json have different environment variables")
+
+	// Compared with the value in the container, in case the chart sets the variable too
+	for _, name := range check.Kept {
+		value, _, err := s.Env().KubernetesCluster.KubernetesClient.PodExec("datadog", agent.Name, "otel-agent", []string{"sh", "-c", `printf %s "$` + name + `"`})
+		require.NoError(s.T(), err, "Failed to read %s in the otel-agent container", name)
+		require.NotEmpty(s.T(), value, "%s should be set in the otel-agent container", name)
+		assert.Equal(s.T(), value, environment[name], "%s should be in environment.json with its value", name)
+	}
+
+	// Without the variables in the container, the checks below would pass whatever the flare holds
+	for name, value := range check.Dropped {
+		inContainer, _, err := s.Env().KubernetesCluster.KubernetesClient.PodExec("datadog", agent.Name, "otel-agent", []string{"sh", "-c", `printf %s "$` + name + `"`})
+		require.NoError(s.T(), err, "Failed to read %s in the otel-agent container", name)
+		require.True(s.T(), inContainer == value, "%s should be set in the otel-agent container", name)
+	}
+
+	// The chart sets DD_API_KEY on the otel-agent. Only its name is checked: the scrubber masks its value in every file
+	// of the flare, with or without the filter.
+	dropped := maps.Clone(check.Dropped)
+	dropped["DD_API_KEY"] = ""
+	for name, value := range dropped {
+		_, found := environment[name]
+		assert.False(s.T(), found, "%s should not be in environment.json", name)
+		_, found = resp.Environment[name]
+		assert.False(s.T(), found, "%s should not be in otel-response.json", name)
+		if value == "" {
+			continue
+		}
+		for file, content := range otelflares {
+			// Not assert.NotContains: when it fails it prints the secret and the whole file in the log of the CI
+			assert.False(s.T(), strings.Contains(content, value), "value of %s found in %s", name, file)
+		}
+	}
 }
 
 // TestOTelFlareFiles tests that the OTel Agent flares contain the expected files
