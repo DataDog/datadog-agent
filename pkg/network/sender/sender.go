@@ -466,7 +466,11 @@ func (d *directSender) batches(conns *network.Connections, groupID int32) iter.S
 		defer d.resolver.removeDeadTagContainers()
 		defer d.trimCompressScratch()
 
-		for connsChunk := range slices.Chunk(conns.Conns, d.maxConnsPerMessage) {
+		for batchIdx := 0; batchIdx < int(numBatches); batchIdx++ {
+			connsChunk := sliceChunk(conns.Conns, batchIdx, d.maxConnsPerMessage)
+			tunnelsChunk := sliceChunk(conns.ProxyTunnels, batchIdx, d.maxConnsPerMessage)
+			l7Chunk := sliceChunk(conns.ProxyL7Requests, batchIdx, d.maxConnsPerMessage)
+
 			d.rawBuf.Reset()
 			builder.Reset(&d.rawBuf)
 			d.encodeConfiguration(builder)
@@ -495,6 +499,19 @@ func (d *directSender) batches(conns *network.Connections, groupID int32) iter.S
 					d.addRemoteServiceTags(builder, nc, remoteServiceResolver, tagsEncoder)
 					d.addTags(builder, nc, tagsSet, usmEncoders, connectionsTagsEncoder, tagCache)
 					d.addDNS(builder, nc, dnsSet, indexToOffset)
+				})
+			}
+
+			for i := range tunnelsChunk {
+				t := &tunnelsChunk[i]
+				builder.AddProxyTunnels(func(w *model.ProxyTunnelBuilder) {
+					marshal.FormatProxyTunnel(w, t)
+				})
+			}
+			for i := range l7Chunk {
+				r := &l7Chunk[i]
+				builder.AddProxyL7Requests(func(w *model.ProxyL7RequestBuilder) {
+					marshal.FormatProxyL7Request(w, r)
 				})
 			}
 
@@ -629,12 +646,31 @@ func (d *directSender) readResponseStatuses(responses <-chan defaultforwarder.Re
 	}
 }
 
-func (d *directSender) batchCount(conns *network.Connections) int32 {
-	numBatches := int32(len(conns.Conns) / d.maxConnsPerMessage)
-	if len(conns.Conns)%d.maxConnsPerMessage > 0 {
-		numBatches++
+func ceilDivBatch(total, chunkSize int) int32 {
+	if total <= 0 || chunkSize <= 0 {
+		return 0
 	}
-	return numBatches
+	n := int32(total / chunkSize)
+	if total%chunkSize > 0 {
+		n++
+	}
+	return n
+}
+
+func sliceChunk[T any](s []T, batchIdx, chunkSize int) []T {
+	start := batchIdx * chunkSize
+	if start >= len(s) {
+		return nil
+	}
+	end := min(start+chunkSize, len(s))
+	return s[start:end]
+}
+
+func (d *directSender) batchCount(conns *network.Connections) int32 {
+	connBatches := ceilDivBatch(len(conns.Conns), d.maxConnsPerMessage)
+	tunnelBatches := ceilDivBatch(len(conns.ProxyTunnels), d.maxConnsPerMessage)
+	l7Batches := ceilDivBatch(len(conns.ProxyL7Requests), d.maxConnsPerMessage)
+	return max(connBatches, tunnelBatches, l7Batches)
 }
 
 func (d *directSender) logCheckDuration(start time.Time) {
