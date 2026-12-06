@@ -93,6 +93,22 @@ const (
 	K8sConfigMap = pkgorchestratormodel.K8sConfigMap
 	// K8sSecret alias for pkgorchestratormodel.K8sSecret
 	K8sSecret = pkgorchestratormodel.K8sSecret
+	// K8sGatewayClass alias for pkgorchestratormodel.K8sGatewayClass
+	K8sGatewayClass = pkgorchestratormodel.K8sGatewayClass
+	// K8sGateway alias for pkgorchestratormodel.K8sGateway
+	K8sGateway = pkgorchestratormodel.K8sGateway
+	// K8sHTTPRoute alias for pkgorchestratormodel.K8sHTTPRoute
+	K8sHTTPRoute = pkgorchestratormodel.K8sHTTPRoute
+	// K8sGRPCRoute alias for pkgorchestratormodel.K8sGRPCRoute
+	K8sGRPCRoute = pkgorchestratormodel.K8sGRPCRoute
+	// K8sTCPRoute alias for pkgorchestratormodel.K8sTCPRoute
+	K8sTCPRoute = pkgorchestratormodel.K8sTCPRoute
+	// K8sTLSRoute alias for pkgorchestratormodel.K8sTLSRoute
+	K8sTLSRoute = pkgorchestratormodel.K8sTLSRoute
+	// K8sUDPRoute alias for pkgorchestratormodel.K8sUDPRoute
+	K8sUDPRoute = pkgorchestratormodel.K8sUDPRoute
+	// K8sReferenceGrant alias for pkgorchestratormodel.K8sReferenceGrant
+	K8sReferenceGrant = pkgorchestratormodel.K8sReferenceGrant
 	// ECSTask alias for pkgorchestratormodel.ECSTask
 	ECSTask = pkgorchestratormodel.ECSTask
 )

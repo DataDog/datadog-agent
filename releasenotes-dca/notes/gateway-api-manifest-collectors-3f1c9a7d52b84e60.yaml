@@ -1,0 +1,9 @@
+---
+enhancements:
+  - |
+    Orchestrator Explorer can collect Gateway API resources (``GatewayClass``,
+    ``Gateway``, ``HTTPRoute``, ``GRPCRoute``, ``TCPRoute``, ``TLSRoute``,
+    ``UDPRoute`` and ``ReferenceGrant``) as manifests. Set
+    ``orchestrator_explorer.gateway_api.enabled`` to ``true`` to enable it.
+    These resources are no longer collected as custom resources through
+    ``orchestrator_explorer.custom_resources.ootb.gateway_api``.

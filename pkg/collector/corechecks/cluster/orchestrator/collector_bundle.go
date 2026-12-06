@@ -777,11 +777,7 @@ func newBuiltinCRDConfigs() []builtinCRDConfig {
 		// Gateway API Inference Extension resources
 		newBuiltinCRDConfig(GAIEAPIGroup, "inferencepools", isOOTBCRDEnabled, "v1"),
 
-		// Gateway API resources
-		newBuiltinCRDConfig(GatewayAPIGroup, "gateways", isGatewayAPIEnabled, "v1", "v1beta1"),
-		newBuiltinCRDConfig(GatewayAPIGroup, "httproutes", isGatewayAPIEnabled, "v1", "v1beta1"),
-		newBuiltinCRDConfig(GatewayAPIGroup, "grpcroutes", isGatewayAPIEnabled, "v1", "v1alpha2"),
-		newBuiltinCRDConfig(GatewayAPIGroup, "tlsroutes", isGatewayAPIEnabled, "v1alpha2"),
+		// Gateway API resources. The other Gateway API kinds have their own manifest collectors.
 		newBuiltinCRDConfig(GatewayAPIGroup, "listenersets", isGatewayAPIEnabled, "v1alpha1"),
 
 		// Service mesh — Istio (resource-specific to avoid over-collection)
