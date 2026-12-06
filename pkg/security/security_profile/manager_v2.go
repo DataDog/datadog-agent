@@ -17,6 +17,7 @@ import (
 	"fmt"
 	"slices"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -47,6 +48,7 @@ import (
 	"github.com/DataDog/datadog-agent/pkg/security/security_profile/storage"
 	"github.com/DataDog/datadog-agent/pkg/security/security_profile/storage/backend"
 	"github.com/DataDog/datadog-agent/pkg/security/utils"
+	"github.com/DataDog/datadog-agent/pkg/util/kubernetes/clustername"
 	"github.com/DataDog/datadog-agent/pkg/version"
 )
 
@@ -159,7 +161,9 @@ type ManagerV2 struct {
 	// of its anomaly emission. Nil outside tests.
 	beforeAnomalyClaim func()
 
-	hostname string
+	hostname          string
+	clusterIDResolver func() string
+	orchClusterID     atomic.String
 
 	startTimeMono int64
 
@@ -741,8 +745,9 @@ func (m *ManagerV2) persistAllProfiles() {
 	m.persistLock.Lock()
 	defer m.persistLock.Unlock()
 
+	resolveClusterID := sync.OnceValue(m.resolveClusterID)
 	for _, p := range profiles {
-		_ = m.persistProfile(p)
+		_ = m.persistProfileWithOptions(p, false, true, resolveClusterID)
 	}
 }
 
@@ -753,16 +758,50 @@ func (m *ManagerV2) persistAllProfilesLocal() {
 	defer m.persistLock.Unlock()
 
 	for _, p := range profiles {
-		_ = m.persistProfileWithOptions(p, true, false)
+		_ = m.persistProfileWithOptions(p, true, false, m.orchClusterID.Load)
 	}
 }
 
 // persistProfile encodes and persists a single profile to all configured storage backends
 func (m *ManagerV2) persistProfile(p *profile.Profile) error {
-	return m.persistProfileWithOptions(p, false, true)
+	return m.persistProfileWithOptions(p, false, true, m.resolveClusterID)
 }
 
-func (m *ManagerV2) persistProfileWithOptions(p *profile.Profile, localOnly bool, markSent bool) error {
+func resolveOrchClusterID(cache *atomic.String, lookup func() string, resolvers *resolvers.EBPFResolvers) string {
+	if id := cache.Load(); id != "" {
+		return id
+	}
+
+	var id string
+	if lookup == nil {
+		if clusterID, err := clustername.GetClusterID(); err == nil {
+			id = strings.TrimSpace(clusterID)
+		}
+	} else {
+		id = strings.TrimSpace(lookup())
+	}
+	if id == "" && resolvers != nil && resolvers.TagsResolver != nil {
+		if globalTags, err := resolvers.TagsResolver.GlobalTags(); err == nil {
+			id = tags.OrchClusterIDFromTags(globalTags)
+		}
+	}
+	if id != "" {
+		cache.CompareAndSwap("", id)
+	}
+	return cache.Load()
+}
+
+func (m *ManagerV2) resolveClusterID() string {
+	return resolveOrchClusterID(&m.orchClusterID, m.clusterIDResolver, m.resolvers)
+}
+
+func enrichDumpClusterID(p *profile.Profile, format config.StorageFormat, resolveClusterID func() string) {
+	if resolveClusterID != nil && (format == config.Protobuf || format == config.JSON) && !p.HasOrchClusterID() {
+		p.SetOrchClusterID(resolveClusterID())
+	}
+}
+
+func (m *ManagerV2) persistProfileWithOptions(p *profile.Profile, localOnly bool, markSent bool, resolveClusterID func() string) error {
 	enabled := p.IsEnabled()
 
 	// Group sibling files into patterns before encoding, even in
@@ -776,8 +815,9 @@ func (m *ManagerV2) persistProfileWithOptions(p *profile.Profile, localOnly bool
 
 	var errs error
 	persistedAny := false
-	encoded := make(map[config.StorageFormat]*bytes.Buffer)
 	for format, requests := range m.configuredStorageRequests {
+		var data *bytes.Buffer
+		var dumpTags []string
 		for _, request := range requests {
 			if localOnly && request.Type != config.LocalStorage {
 				continue
@@ -787,19 +827,18 @@ func (m *ManagerV2) persistProfileWithOptions(p *profile.Profile, localOnly bool
 				continue
 			}
 
-			data, ok := encoded[format]
-			if !ok {
+			if data == nil {
+				enrichDumpClusterID(p, format, resolveClusterID)
 				var err error
-				data, err = p.Encode(format)
+				data, dumpTags, err = p.EncodeWithDumpTags(format)
 				if err != nil {
 					seclog.Errorf("couldn't encode profile [%s] to %s format: %v", p.GetSelectorStr(), format, err)
 					errs = errors.Join(errs, err)
 					break
 				}
-				encoded[format] = data
 			}
 
-			if err := m.persistProfileToStorage(p, request, data); err != nil {
+			if err := m.persistProfileToStorage(p, request, data, dumpTags); err != nil {
 				errs = errors.Join(errs, err)
 			} else {
 				persistedAny = true
@@ -815,20 +854,20 @@ func (m *ManagerV2) persistProfileWithOptions(p *profile.Profile, localOnly bool
 
 // persistProfileToStorage persists profile data to a specific storage backend
 // should we send profiles that have not changed ? Just setting a proper time interval should be enough ?
-func (m *ManagerV2) persistProfileToStorage(p *profile.Profile, request config.StorageRequest, data *bytes.Buffer) error {
-	var storageBackend storage.ActivityDumpStorage
+func (m *ManagerV2) persistProfileToStorage(p *profile.Profile, request config.StorageRequest, data *bytes.Buffer, dumpTags []string) error {
+	var err error
 	switch request.Type {
 	case config.LocalStorage:
-		storageBackend = m.localStorage
+		err = m.localStorage.Persist(request, p, data)
 	case config.RemoteStorage:
-		storageBackend = m.remoteStorage
+		err = m.remoteStorage.PersistWithDumpTags(request, p, data, dumpTags)
 	default:
 		err := fmt.Errorf("couldn't persist [%s]: unknown storage type: %s", p.GetSelectorStr(), request.Type)
 		seclog.Errorf("%v", err)
 		return err
 	}
 
-	if err := storageBackend.Persist(request, p, data); err != nil {
+	if err != nil {
 		seclog.Errorf("couldn't persist [%s] to %s storage: %v", p.GetSelectorStr(), request.Type, err)
 		return err
 	}
@@ -2659,7 +2698,7 @@ func (m *ManagerV2) StopActivityDump(params *api.ActivityDumpStopParams) (*api.A
 
 	if matched != nil {
 		m.persistLock.Lock()
-		err := m.persistProfileWithOptions(matched, false, false)
+		err := m.persistProfileWithOptions(matched, false, false, m.resolveClusterID)
 		m.persistLock.Unlock()
 		if err != nil {
 			return &api.ActivityDumpStopMessage{Error: err.Error()}, err

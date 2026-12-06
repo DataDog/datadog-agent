@@ -125,46 +125,13 @@ func (m *Manager) StopActivityDump(params *api.ActivityDumpStopParams) (*api.Act
 		}, ErrActivityDumpManagerDisabled
 	}
 
-	m.m.Lock()
-	defer m.m.Unlock()
-
 	if params.GetName() == "" && params.GetContainerID() == "" && params.GetCGroupID() == "" {
 		err := errors.New("you must specify one selector between name, containerID and cgroupID")
 		return &api.ActivityDumpStopMessage{Error: err.Error()}, err
 	}
 
-	toDelete := -1
-	for i, ad := range m.activeDumps {
-		if (params.GetName() != "" && ad.Profile.Metadata.Name == params.GetName()) ||
-			(params.GetContainerID() != "" && ad.Profile.Metadata.ContainerID == containerutils.ContainerID(params.GetContainerID())) ||
-			(params.GetCGroupID() != "" && ad.Profile.Metadata.CGroupContext.CGroupID == containerutils.CGroupID(params.GetCGroupID())) {
-			m.finalizeKernelEventCollection(ad, true)
-			// mark the cgroup to ignore from snapshot to prevent re-creation
-			m.ignoreFromSnapshot[ad.Profile.Metadata.CGroupContext.CGroupPathKey.Inode] = true
-			seclog.Infof("tracing stopped for [%s]", ad.GetSelectorStr())
-			toDelete = i
-
-			// persist dump if not empty
-			if !ad.Profile.IsEmpty() && ad.Profile.GetWorkloadSelector() != nil {
-				if err := m.persist(ad.Profile, m.configuredStorageRequests); err != nil {
-					seclog.Errorf("couldn't persist dump [%s]: %v", ad.GetSelectorStr(), err)
-				} else if m.config.RuntimeSecurity.SecurityProfileEnabled {
-					select {
-					case m.newProfiles <- ad.Profile:
-					default:
-						// drop the profile and log error if the channel is full
-						seclog.Warnf("couldn't send new profile to the manager: channel is full")
-					}
-				}
-			} else {
-				m.emptyDropped.Inc()
-			}
-			break
-		}
-	}
-
-	if toDelete >= 0 {
-		m.activeDumps = append(m.activeDumps[:toDelete], m.activeDumps[toDelete+1:]...)
+	if ad := m.stopActivityDump(params); ad != nil {
+		m.persistActivityDump(ad, m.resolveClusterID)
 		return &api.ActivityDumpStopMessage{}, nil
 	}
 
@@ -178,6 +145,24 @@ func (m *Manager) StopActivityDump(params *api.ActivityDumpStopParams) (*api.Act
 	}
 
 	return &api.ActivityDumpStopMessage{Error: err.Error()}, err
+}
+
+func (m *Manager) stopActivityDump(params *api.ActivityDumpStopParams) *dump.ActivityDump {
+	m.m.Lock()
+	defer m.m.Unlock()
+
+	for i, ad := range m.activeDumps {
+		if (params.GetName() != "" && ad.Profile.Metadata.Name == params.GetName()) ||
+			(params.GetContainerID() != "" && ad.Profile.Metadata.ContainerID == containerutils.ContainerID(params.GetContainerID())) ||
+			(params.GetCGroupID() != "" && ad.Profile.Metadata.CGroupContext.CGroupID == containerutils.CGroupID(params.GetCGroupID())) {
+			m.finalizeKernelEventCollection(ad, true)
+			m.ignoreFromSnapshot[ad.Profile.Metadata.CGroupContext.CGroupPathKey.Inode] = true
+			seclog.Infof("tracing stopped for [%s]", ad.GetSelectorStr())
+			m.activeDumps = append(m.activeDumps[:i], m.activeDumps[i+1:]...)
+			return ad
+		}
+	}
+	return nil
 }
 
 // GenerateTranscoding executes the requested transcoding operation
@@ -224,7 +209,7 @@ func (m *Manager) GenerateTranscoding(params *api.TranscodingRequestParams) (*ap
 		return &api.TranscodingRequestMessage{Error: err.Error()}, err
 	}
 
-	if err := m.persist(ad.Profile, perFormatStorageRequests(storageRequests)); err != nil {
+	if err := m.persist(ad.Profile, perFormatStorageRequests(storageRequests), nil); err != nil {
 		err := fmt.Errorf("couldn't persist dump [%s]: %w", ad.GetSelectorStr(), err)
 		return &api.TranscodingRequestMessage{Error: err.Error()}, err
 	}
