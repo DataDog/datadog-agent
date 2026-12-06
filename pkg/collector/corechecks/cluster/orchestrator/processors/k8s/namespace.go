@@ -25,7 +25,6 @@ func NewNamespaceHandlers(tagger tagger.Component) *NamespaceHandlers {
 		Extract: k8sTransformers.ExtractNamespace,
 		Tags:    func(m *model.Namespace) *[]string { return &m.Tags },
 		YAML:    func(m *model.Namespace) *[]byte { return &m.Yaml },
-		Entity:  common.ClusterMetadataEntity[*corev1.Namespace],
 		Message: func(h common.MessageHeader, models []*model.Namespace) model.MessageBody {
 			return &model.CollectorNamespace{
 				ClusterName:  h.ClusterName,
