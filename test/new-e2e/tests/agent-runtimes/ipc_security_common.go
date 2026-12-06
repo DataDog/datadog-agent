@@ -108,6 +108,7 @@ func assertAgentUseCert(t *assert.CollectT, host *components.RemoteHost, ipcCert
 	for _, endpoint := range []ipcEndpoint{
 		{"coreIPC", coreIPCPort},
 		{"securityAgent", securityCmdPort},
+		{"processAgent", processCmdPort},
 	} {
 		_, err := clientNoCert.Get(fmt.Sprintf("https://127.0.0.1:%d", endpoint.Port)) // nolint: bodyclose
 		require.ErrorContainsf(t, err, "certificate required", "connection to %v without a client certificate", endpoint.Name)
