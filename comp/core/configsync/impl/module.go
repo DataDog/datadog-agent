@@ -93,12 +93,18 @@ func NewComponent(deps Requires) (configsync.Component, error) {
 				break
 			}
 			if time.Now().After(deadline) {
+				if deps.SyncParams.OnInitSyncNonFatal {
+					deps.Log.Warnf("failed to sync config at startup, is the core agent listening on '%s' ? Continuing with the local configuration; it will be synced every %s once the core agent is reachable", compURL.String(), configRefreshInterval)
+					break
+				}
 				cancel()
 				return nil, deps.Log.Errorf("failed to sync config at startup, is the core agent listening on '%s' ?", compURL.String())
 			}
 			time.Sleep(2 * time.Second)
 		}
-		deps.Log.Infof("triggering configsync on init succeeded")
+		if configSync.connected {
+			deps.Log.Infof("triggering configsync on init succeeded")
+		}
 	}
 
 	// start and stop the routine in fx hooks

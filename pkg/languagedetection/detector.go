@@ -162,7 +162,13 @@ func DetectLanguage(procs []languagemodels.Process, sysprobeConfig model.Reader)
 		sysprobeClient := sysprobeclient.Get(sysprobeConfig.GetString("system_probe_config.sysprobe_socket"))
 		privilegedLangs, err := detectLanguage(sysprobeClient, unknownPids)
 		if err != nil {
-			log.Warn("[language detection] Failed to request language:", err)
+			// Rate-limited: this runs for every batch of new processes while system-probe is
+			// down (e.g. restarting in its own pod).
+			if requestErrorLogLimit.ShouldLog() {
+				log.Warn("[language detection] Failed to request language:", err)
+			} else {
+				log.Debug("[language detection] Failed to request language:", err)
+			}
 			return langs
 		}
 
@@ -215,6 +221,9 @@ func detectLanguage(client *http.Client, pids []int32) ([]languagemodels.Languag
 	}
 	return langs, nil
 }
+
+// requestErrorLogLimit rate-limits the warning for failed requests to system-probe.
+var requestErrorLogLimit = log.NewLogLimit(1, 10*time.Minute)
 
 func privilegedLanguageDetectionEnabled(sysProbeConfig model.Reader) bool {
 	if sysProbeConfig == nil {

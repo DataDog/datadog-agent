@@ -53,8 +53,30 @@ go_library(
 
 dd_agent_go_test(
     name = "module_test",
-    srcs = ["router_test.go"],
+    srcs = [
+        "loader_hostname_test.go",
+        "loader_late_btf_test.go",
+        "router_test.go",
+    ],
     embed = [":module"],
     gotags_sets = [["bpf"]],
-    deps = ["@com_github_stretchr_testify//require"],
+    deps = [
+        "@com_github_stretchr_testify//require",
+    ] + select({
+        "@rules_go//go/platform:android": [
+            "//comp/core/config",
+            "//comp/core/hostname/hostnameinterface/def",
+            "//comp/core/telemetry/impl/noops",
+            "//pkg/system-probe/config/types",
+            "@com_github_stretchr_testify//assert",
+        ],
+        "@rules_go//go/platform:linux": [
+            "//comp/core/config",
+            "//comp/core/hostname/hostnameinterface/def",
+            "//comp/core/telemetry/impl/noops",
+            "//pkg/system-probe/config/types",
+            "@com_github_stretchr_testify//assert",
+        ],
+        "//conditions:default": [],
+    }),
 )
