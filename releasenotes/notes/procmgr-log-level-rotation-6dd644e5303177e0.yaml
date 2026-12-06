@@ -1,0 +1,8 @@
+---
+fixes:
+  - |
+    The Datadog process manager (``dd-procmgrd``) now honours ``log_level``,
+    ``log_file_max_size`` and ``log_file_max_rolls`` from ``datadog.yaml`` (or their
+    ``DD_`` environment variables), like the other Agent logs. Previously it always
+    logged at ``info``, and on Windows ``dd-procmgr.log`` grew without limit. The
+    settings are read when ``dd-procmgrd`` starts.

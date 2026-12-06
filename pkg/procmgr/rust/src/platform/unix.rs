@@ -65,6 +65,14 @@ pub fn default_config_dir() -> PathBuf {
     PathBuf::from("/opt/datadog-agent/processes.d")
 }
 
+/// The Agent's `datadog.yaml`, under the `DD_CONF_DIR` the service unit or launchd plist
+/// sets. `None` when it is unset, so settings come from env and schema defaults only.
+pub fn agent_config_file() -> Option<PathBuf> {
+    std::env::var_os("DD_CONF_DIR")
+        .filter(|dir| !dir.is_empty())
+        .map(|dir| PathBuf::from(dir).join("datadog.yaml"))
+}
+
 /// Fleet policies directory to fall back on when no config source names one.
 ///
 /// Unix has no equivalent of the Windows registry hint, so config gates rely on

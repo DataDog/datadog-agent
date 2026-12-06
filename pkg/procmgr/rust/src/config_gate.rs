@@ -373,6 +373,20 @@ pub fn condition_config_summary(conditions: &[ConditionConfigFile]) -> String {
         .join(", ")
 }
 
+/// Resolves `datadog.yaml` string settings outside any gate: fleet policy, then env, then
+/// `agent_path`. With no `agent_path`, only env is consulted. `None` means no source set
+/// the key, so the caller applies the schema default.
+pub fn resolve_agent_strings<const N: usize>(
+    agent_path: Option<&str>,
+    keys: [&str; N],
+) -> [Option<String>; N] {
+    let mut yaml = YamlCache::default();
+    keys.map(|key| match agent_path {
+        Some(path) => yaml.resolve_string(path, key, AGENT_POLICY),
+        None => env_string_for_key(key),
+    })
+}
+
 impl GatedKeySpec {
     /// Resolves this key against `base_path`, following the order documented on the module.
     fn enabled(&self, base_path: &str, yaml: &mut YamlCache, os: HostOs) -> bool {
