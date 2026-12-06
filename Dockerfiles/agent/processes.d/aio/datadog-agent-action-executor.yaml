@@ -10,6 +10,7 @@ args:
   - /etc/datadog-agent/datadog.yaml
 auto_start: false
 restart: never
+stop_timeout: 70
 env:
   PATH: /opt/datadog-agent/embedded/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
   HOME: -${HOME}
