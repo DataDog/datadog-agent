@@ -378,6 +378,7 @@ CLOSURE_TAGS = {
     "github.com/DataDog/datadog-agent/comp/core/profiler/fx": ["clusterchecks", "functionaltests", "goexperiment.systemcrypto", "requirefips", "serverless", "test"],
     "github.com/DataDog/datadog-agent/comp/core/profiler/impl": ["clusterchecks", "functionaltests", "goexperiment.systemcrypto", "requirefips", "serverless", "test"],
     "github.com/DataDog/datadog-agent/comp/core/profiler/mock": ["test"],
+    "github.com/DataDog/datadog-agent/comp/core/remoteagent/flare": ["clusterchecks", "functionaltests", "goexperiment.systemcrypto", "requirefips", "serverless", "test"],
     "github.com/DataDog/datadog-agent/comp/core/remoteagent/fx-process": ["clusterchecks", "functionaltests", "goexperiment.systemcrypto", "grpcnotrace", "requirefips", "serverless", "test"],
     "github.com/DataDog/datadog-agent/comp/core/remoteagent/fx-securityagent": ["clusterchecks", "functionaltests", "goexperiment.systemcrypto", "grpcnotrace", "requirefips", "serverless", "test"],
     "github.com/DataDog/datadog-agent/comp/core/remoteagent/fx-systemprobe": ["clusterchecks", "functionaltests", "goexperiment.systemcrypto", "grpcnotrace", "requirefips", "serverless", "test"],
