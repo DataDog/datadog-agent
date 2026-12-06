@@ -11,6 +11,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"iter"
 	"slices"
 	"strconv"
 	"sync/atomic"
@@ -36,6 +37,7 @@ import (
 	workloadmetamock "github.com/DataDog/datadog-agent/comp/core/workloadmeta/mock"
 	connectionsforwardermock "github.com/DataDog/datadog-agent/comp/forwarder/connectionsforwarder/mock"
 	npcollectorimpl "github.com/DataDog/datadog-agent/comp/networkpath/npcollector/impl"
+	npmodel "github.com/DataDog/datadog-agent/comp/networkpath/npcollector/model"
 	"github.com/DataDog/datadog-agent/pkg/eventmonitor"
 	"github.com/DataDog/datadog-agent/pkg/network"
 	"github.com/DataDog/datadog-agent/pkg/network/dns"
@@ -140,7 +142,7 @@ func TestNetworkConnectionBatching(t *testing.T) {
 		d.maxConnsPerMessage = tc.maxSize
 		d.networkID = "nid"
 		conns := &network.Connections{BufferedData: network.BufferedData{Conns: tc.cur}}
-		payloads := slices.Collect(d.batches(conns, 1))
+		payloads := slices.Collect(d.batches(conns, 1, nil))
 		assert.Equal(t, tc.expectedChunks, len(payloads), "len %d", i)
 		total := 0
 		for i, payload := range payloads {
@@ -188,7 +190,7 @@ func TestNetworkConnectionBatchingWithDNS(t *testing.T) {
 			util.AddressFromString("1.1.4.1"): {dns.ToHostname("datacat.edu")},
 		},
 	}
-	payloads := slices.Collect(d.batches(conns, 1))
+	payloads := slices.Collect(d.batches(conns, 1, nil))
 	assert.Len(t, payloads, 4)
 	for i, payload := range payloads {
 		m, err := model.DecodeMessage(payload)
@@ -217,7 +219,8 @@ func TestBatchSimilarConnectionsTogether(t *testing.T) {
 	d := mockDirectSender(t, nil)
 	d.maxConnsPerMessage = 2
 	conns := &network.Connections{BufferedData: network.BufferedData{Conns: p}}
-	payloads := slices.Collect(d.batches(conns, 1))
+	sortConnections(conns.Conns)
+	payloads := slices.Collect(d.batches(conns, 1, nil))
 
 	assert.Len(t, payloads, 3)
 	for _, payload := range payloads {
@@ -257,7 +260,7 @@ func TestNetworkConnectionBatchingWithDomainsByQueryType(t *testing.T) {
 	d := mockDirectSender(t, nil)
 	d.maxConnsPerMessage = 1
 	conns := &network.Connections{BufferedData: network.BufferedData{Conns: p}}
-	payloads := slices.Collect(d.batches(conns, 1))
+	payloads := slices.Collect(d.batches(conns, 1, nil))
 
 	assert.Len(t, payloads, 4)
 	for i, payload := range payloads {
@@ -368,7 +371,7 @@ func TestNetworkConnectionBatchingWithRoutes(t *testing.T) {
 	d := mockDirectSender(t, nil)
 	d.maxConnsPerMessage = 4
 	conns := &network.Connections{BufferedData: network.BufferedData{Conns: p}}
-	payloads := slices.Collect(d.batches(conns, 1))
+	payloads := slices.Collect(d.batches(conns, 1, nil))
 	assert.Len(t, payloads, 2)
 
 	for i, payload := range payloads {
@@ -436,7 +439,7 @@ func TestNetworkConnectionTags(t *testing.T) {
 	d := mockDirectSender(t, nil)
 	d.maxConnsPerMessage = 4
 	conns := &network.Connections{BufferedData: network.BufferedData{Conns: p}}
-	payloads := slices.Collect(d.batches(conns, 1))
+	payloads := slices.Collect(d.batches(conns, 1, nil))
 
 	assert.Len(t, payloads, 2)
 	for _, p := range payloads {
@@ -493,7 +496,7 @@ func TestNetworkConnectionTagsWithService(t *testing.T) {
 
 	d.maxConnsPerMessage = 1
 	conns := &network.Connections{BufferedData: network.BufferedData{Conns: p}}
-	payloads := slices.Collect(d.batches(conns, 1))
+	payloads := slices.Collect(d.batches(conns, 1, nil))
 
 	assert.Len(t, payloads, 1)
 	m, err := model.DecodeMessage(payloads[0])
@@ -521,7 +524,7 @@ func TestNetworkConnectionProcessTags(t *testing.T) {
 	d.maxConnsPerMessage = 2
 	d.tagger = fakeTagger
 	conns := &network.Connections{BufferedData: network.BufferedData{Conns: p}}
-	payloads := slices.Collect(d.batches(conns, 1))
+	payloads := slices.Collect(d.batches(conns, 1, nil))
 	assert.Len(t, payloads, 2)
 
 	// Verify first chunk (connections 0 and 1)
@@ -574,7 +577,7 @@ func TestNetworkConnectionBatchingWithResolvConf(t *testing.T) {
 			containerID: resolvConfData,
 		},
 	}
-	payloads := slices.Collect(d.batches(conns, 1))
+	payloads := slices.Collect(d.batches(conns, 1, nil))
 	require.Len(t, payloads, 1)
 
 	m, err := model.DecodeMessage(payloads[0])
@@ -711,7 +714,7 @@ func TestNetworkConnectionNetNSReattributed(t *testing.T) {
 	d := mockDirectSender(t, nil)
 	d.maxConnsPerMessage = 10
 	d.tagger = fakeTagger
-	payloads := slices.Collect(d.batches(&network.Connections{BufferedData: network.BufferedData{Conns: p}}, 1))
+	payloads := slices.Collect(d.batches(&network.Connections{BufferedData: network.BufferedData{Conns: p}}, 1, nil))
 	require.Len(t, payloads, 1)
 	m, err := model.DecodeMessage(payloads[0])
 	require.NoError(t, err)
@@ -774,4 +777,107 @@ func TestResolveDestinationContainerIDsReattributedTunnelLegs(t *testing.T) {
 	assert.Equal(t, "pod-b", conns[0].ContainerID.Dest.Get().(string))
 	require.NotNil(t, conns[1].ContainerID.Dest)
 	assert.Equal(t, "pod-a", conns[1].ContainerID.Dest.Get().(string))
+}
+
+// keyPerDestCollector keys every connection by its own destination, so a decoded
+// connection carrying another destination's key is a pairing bug.
+type keyPerDestCollector struct{}
+
+func (keyPerDestCollector) ScheduleNetflowPathTests(iter.Seq[npmodel.NetworkPathConnection]) {}
+
+func (keyPerDestCollector) ScheduleNetworkPathTests(_ string, _ int, conns iter.Seq[npmodel.NetworkPathConnection]) []model.NetworkPath {
+	var out []model.NetworkPath
+	for conn := range conns {
+		out = append(out, model.NetworkPath{TestEligible: true, CorrelationKey: "key-" + conn.Dest.Addr().String()})
+	}
+	return out
+}
+
+func TestNetworkPathMetadataSurvivesChunking(t *testing.T) {
+	const count = 5
+
+	d := mockDirectSender(t, nil)
+	d.maxConnsPerMessage = 2
+	d.npCollector = keyPerDestCollector{}
+
+	conns := &network.Connections{BufferedData: network.BufferedData{Conns: makeConnections(count)}}
+	slices.Reverse(conns.Conns)
+
+	seen := 0
+	for _, payload := range slices.Collect(d.encode(conns, 1)) {
+		m, err := model.DecodeMessage(payload)
+		require.NoError(t, err)
+		c, ok := m.Body.(*model.CollectorConnections)
+		require.True(t, ok)
+		for _, conn := range c.Connections {
+			require.NotNilf(t, conn.NetworkPath, "connection to %s lost its metadata", conn.Raddr.Ip)
+			assert.Equalf(t, "key-"+conn.Raddr.Ip, conn.NetworkPath.CorrelationKey,
+				"connection to %s carries another flow's key", conn.Raddr.Ip)
+			seen++
+		}
+	}
+	assert.Equal(t, count, seen)
+}
+
+// decliningCollector marks only connections to an even third octet as eligible, so
+// the payload has to keep the two states apart.
+type decliningCollector struct{}
+
+func (decliningCollector) ScheduleNetflowPathTests(iter.Seq[npmodel.NetworkPathConnection]) {}
+
+func (decliningCollector) ScheduleNetworkPathTests(_ string, _ int, conns iter.Seq[npmodel.NetworkPathConnection]) []model.NetworkPath {
+	var out []model.NetworkPath
+	for conn := range conns {
+		if conn.Dest.Addr().As4()[2]%2 != 0 {
+			out = append(out, model.NetworkPath{})
+			continue
+		}
+		out = append(out, model.NetworkPath{TestEligible: true, CorrelationKey: "key-" + conn.Dest.Addr().String()})
+	}
+	return out
+}
+
+func TestNetworkPathDeclinedConnectionsAreMarkedIneligible(t *testing.T) {
+	d := mockDirectSender(t, nil)
+	d.maxConnsPerMessage = 2
+	d.npCollector = decliningCollector{}
+
+	conns := &network.Connections{BufferedData: network.BufferedData{Conns: makeConnections(5)}}
+	slices.Reverse(conns.Conns)
+
+	eligible, declined := 0, 0
+	for _, payload := range slices.Collect(d.encode(conns, 1)) {
+		m, err := model.DecodeMessage(payload)
+		require.NoError(t, err)
+		c, ok := m.Body.(*model.CollectorConnections)
+		require.True(t, ok)
+		for _, conn := range c.Connections {
+			require.NotNilf(t, conn.NetworkPath, "connection to %s lost its metadata", conn.Raddr.Ip)
+			if conn.NetworkPath.TestEligible {
+				assert.Equal(t, "key-"+conn.Raddr.Ip, conn.NetworkPath.CorrelationKey)
+				eligible++
+				continue
+			}
+			assert.Emptyf(t, conn.NetworkPath.CorrelationKey, "declined connection to %s carries a key", conn.Raddr.Ip)
+			declined++
+		}
+	}
+	assert.Equal(t, 2, eligible)
+	assert.Equal(t, 3, declined)
+}
+
+func TestNetworkPathAbsentWhenNotScheduled(t *testing.T) {
+	d := mockDirectSender(t, nil)
+	d.maxConnsPerMessage = 10
+	conns := &network.Connections{BufferedData: network.BufferedData{Conns: makeConnections(2)}}
+
+	for _, payload := range slices.Collect(d.batches(conns, 1, nil)) {
+		m, err := model.DecodeMessage(payload)
+		require.NoError(t, err)
+		c, ok := m.Body.(*model.CollectorConnections)
+		require.True(t, ok)
+		for _, conn := range c.Connections {
+			assert.Nil(t, conn.NetworkPath)
+		}
+	}
 }
