@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"maps"
 	"math"
+	"time"
 
 	"github.com/NVIDIA/go-nvml/pkg/nvml"
 
@@ -104,18 +105,21 @@ var nvlinkFieldsMetrics = map[uint32]nvlinkFieldValueMetric{
 	nvml.FI_DEV_NVLINK_RECOVERY_ERROR_COUNT_TOTAL: {name: "nvlink.errors.recovery", fieldValueID: nvml.FI_DEV_NVLINK_RECOVERY_ERROR_COUNT_TOTAL, metricType: metrics.GaugeType},
 	nvml.FI_DEV_NVLINK_REPLAY_ERROR_COUNT_TOTAL:   {name: "nvlink.errors.replay", fieldValueID: nvml.FI_DEV_NVLINK_REPLAY_ERROR_COUNT_TOTAL, metricType: metrics.GaugeType},
 	// Hopper+ per-link error counters (driver 525+). MediumLow priority selects these over legacy totals.
-	nvml.FI_DEV_NVLINK_ERROR_DL_REPLAY:                       {name: "nvlink.errors.replay", fieldValueID: nvml.FI_DEV_NVLINK_ERROR_DL_REPLAY, priority: MediumLow, metricType: metrics.GaugeType},
-	nvml.FI_DEV_NVLINK_ERROR_DL_RECOVERY:                     {name: "nvlink.errors.recovery", fieldValueID: nvml.FI_DEV_NVLINK_ERROR_DL_RECOVERY, priority: MediumLow, metricType: metrics.GaugeType},
-	nvml.FI_DEV_NVLINK_ERROR_DL_CRC:                          {name: "nvlink.errors.crc.flit", fieldValueID: nvml.FI_DEV_NVLINK_ERROR_DL_CRC, priority: MediumLow, metricType: metrics.GaugeType},
-	nvml.FI_DEV_NVLINK_COUNT_RCV_PACKETS:                     {name: "nvlink.rx.packets", fieldValueID: nvml.FI_DEV_NVLINK_COUNT_RCV_PACKETS, metricType: metrics.GaugeType},
-	nvml.FI_DEV_NVLINK_COUNT_XMIT_PACKETS:                    {name: "nvlink.tx.packets", fieldValueID: nvml.FI_DEV_NVLINK_COUNT_XMIT_PACKETS, metricType: metrics.GaugeType},
-	nvml.FI_DEV_NVLINK_COUNT_XMIT_DISCARDS:                   {name: "nvlink.tx.discards", fieldValueID: nvml.FI_DEV_NVLINK_COUNT_XMIT_DISCARDS, metricType: metrics.GaugeType},
-	nvml.FI_DEV_NVLINK_COUNT_MALFORMED_PACKET_ERRORS:         {name: "nvlink.errors.malformed.packet", fieldValueID: nvml.FI_DEV_NVLINK_COUNT_MALFORMED_PACKET_ERRORS, metricType: metrics.GaugeType},
-	nvml.FI_DEV_NVLINK_COUNT_BUFFER_OVERRUN_ERRORS:           {name: "nvlink.errors.buffer.overrun", fieldValueID: nvml.FI_DEV_NVLINK_COUNT_BUFFER_OVERRUN_ERRORS, metricType: metrics.GaugeType},
-	nvml.FI_DEV_NVLINK_COUNT_RCV_ERRORS:                      {name: "nvlink.errors.rx", fieldValueID: nvml.FI_DEV_NVLINK_COUNT_RCV_ERRORS, metricType: metrics.GaugeType},
-	nvml.FI_DEV_NVLINK_COUNT_RCV_REMOTE_ERRORS:               {name: "nvlink.errors.rx.remote", fieldValueID: nvml.FI_DEV_NVLINK_COUNT_RCV_REMOTE_ERRORS, metricType: metrics.GaugeType},
-	nvml.FI_DEV_NVLINK_COUNT_RCV_GENERAL_ERRORS:              {name: "nvlink.errors.rx.general", fieldValueID: nvml.FI_DEV_NVLINK_COUNT_RCV_GENERAL_ERRORS, metricType: metrics.GaugeType},
-	nvml.FI_DEV_NVLINK_COUNT_LOCAL_LINK_INTEGRITY_ERRORS:     {name: "nvlink.errors.local.link.integrity", fieldValueID: nvml.FI_DEV_NVLINK_COUNT_LOCAL_LINK_INTEGRITY_ERRORS, metricType: metrics.GaugeType},
+	nvml.FI_DEV_NVLINK_ERROR_DL_REPLAY:                   {name: "nvlink.errors.replay", fieldValueID: nvml.FI_DEV_NVLINK_ERROR_DL_REPLAY, priority: MediumLow, metricType: metrics.GaugeType},
+	nvml.FI_DEV_NVLINK_ERROR_DL_RECOVERY:                 {name: "nvlink.errors.recovery", fieldValueID: nvml.FI_DEV_NVLINK_ERROR_DL_RECOVERY, priority: MediumLow, metricType: metrics.GaugeType},
+	nvml.FI_DEV_NVLINK_ERROR_DL_CRC:                      {name: "nvlink.errors.crc.flit", fieldValueID: nvml.FI_DEV_NVLINK_ERROR_DL_CRC, priority: MediumLow, metricType: metrics.GaugeType},
+	nvml.FI_DEV_NVLINK_COUNT_RCV_PACKETS:                 {name: "nvlink.rx.packets", fieldValueID: nvml.FI_DEV_NVLINK_COUNT_RCV_PACKETS, metricType: metrics.GaugeType},
+	nvml.FI_DEV_NVLINK_COUNT_XMIT_PACKETS:                {name: "nvlink.tx.packets", fieldValueID: nvml.FI_DEV_NVLINK_COUNT_XMIT_PACKETS, metricType: metrics.GaugeType},
+	nvml.FI_DEV_NVLINK_COUNT_XMIT_DISCARDS:               {name: "nvlink.tx.discards", fieldValueID: nvml.FI_DEV_NVLINK_COUNT_XMIT_DISCARDS, metricType: metrics.GaugeType},
+	nvml.FI_DEV_NVLINK_COUNT_MALFORMED_PACKET_ERRORS:     {name: "nvlink.errors.malformed.packet", fieldValueID: nvml.FI_DEV_NVLINK_COUNT_MALFORMED_PACKET_ERRORS, metricType: metrics.GaugeType},
+	nvml.FI_DEV_NVLINK_COUNT_BUFFER_OVERRUN_ERRORS:       {name: "nvlink.errors.buffer.overrun", fieldValueID: nvml.FI_DEV_NVLINK_COUNT_BUFFER_OVERRUN_ERRORS, metricType: metrics.GaugeType},
+	nvml.FI_DEV_NVLINK_COUNT_RCV_ERRORS:                  {name: "nvlink.errors.rx", fieldValueID: nvml.FI_DEV_NVLINK_COUNT_RCV_ERRORS, metricType: metrics.GaugeType},
+	nvml.FI_DEV_NVLINK_COUNT_RCV_REMOTE_ERRORS:           {name: "nvlink.errors.rx.remote", fieldValueID: nvml.FI_DEV_NVLINK_COUNT_RCV_REMOTE_ERRORS, metricType: metrics.GaugeType},
+	nvml.FI_DEV_NVLINK_COUNT_RCV_GENERAL_ERRORS:          {name: "nvlink.errors.rx.general", fieldValueID: nvml.FI_DEV_NVLINK_COUNT_RCV_GENERAL_ERRORS, metricType: metrics.GaugeType},
+	nvml.FI_DEV_NVLINK_COUNT_LOCAL_LINK_INTEGRITY_ERRORS: {name: "nvlink.errors.local.link.integrity", fieldValueID: nvml.FI_DEV_NVLINK_COUNT_LOCAL_LINK_INTEGRITY_ERRORS, metricType: metrics.GaugeType},
+	// Blackwell+ (NVLink 5.0): ERROR_DL_* fields are unsupported there. Counts every Up -> recovery transition,
+	// irrespective of the result. MediumLow like the other per-link replacements of the legacy counters.
+	nvml.FI_DEV_NVLINK_COUNT_LINK_RECOVERY_EVENTS:            {name: "nvlink.errors.recovery", fieldValueID: nvml.FI_DEV_NVLINK_COUNT_LINK_RECOVERY_EVENTS, priority: MediumLow, metricType: metrics.GaugeType},
 	nvml.FI_DEV_NVLINK_COUNT_LINK_RECOVERY_SUCCESSFUL_EVENTS: {name: "nvlink.recovery.events.successful", fieldValueID: nvml.FI_DEV_NVLINK_COUNT_LINK_RECOVERY_SUCCESSFUL_EVENTS, metricType: metrics.GaugeType},
 	nvml.FI_DEV_NVLINK_COUNT_LINK_RECOVERY_FAILED_EVENTS:     {name: "nvlink.recovery.events.failed", fieldValueID: nvml.FI_DEV_NVLINK_COUNT_LINK_RECOVERY_FAILED_EVENTS, metricType: metrics.GaugeType},
 	nvml.FI_DEV_NVLINK_COUNT_EFFECTIVE_ERRORS:                {name: "nvlink.errors.effective", fieldValueID: nvml.FI_DEV_NVLINK_COUNT_EFFECTIVE_ERRORS, markUnsupportedOnInvalidArgument: true, metricType: metrics.GaugeType},
@@ -132,6 +136,9 @@ type nvlinkFieldsCollector struct {
 	metrics map[uint32]nvlinkFieldValueMetric
 	// requests maps a port to the requests for that port.
 	requests []nvlinkFieldValueRequest
+	// recovery turns the link recovery counters into events.
+	recovery *nvlinkRecoveryTracker
+	now      func() time.Time
 }
 
 // nvlinkFieldValueRequest associates one NVML field-value query with its metric
@@ -149,7 +156,9 @@ func newNVLinkFieldsCollector(device ddnvml.Device, _ *CollectorDependencies) (C
 
 func newNVLinkFieldsCollectorWithMetrics(device ddnvml.Device, metrics map[uint32]nvlinkFieldValueMetric) (*nvlinkFieldsCollector, error) {
 	c := &nvlinkFieldsCollector{
-		device: device,
+		device:   device,
+		recovery: newNVLinkRecoveryTracker(device.GetDeviceInfo().UUID),
+		now:      time.Now,
 	}
 
 	c.metrics = maps.Clone(metrics)
@@ -199,6 +208,7 @@ func (c *nvlinkFieldsCollector) Collect() ([]Sample, error) {
 
 	var samples []Sample
 	var errs []error
+	recoveryCounters := map[int]*nvlinkRecoveryCounters{}
 	for i, val := range fields {
 		request := c.requests[i]
 		fieldValueMetric := request.metric
@@ -215,6 +225,7 @@ func (c *nvlinkFieldsCollector) Collect() ([]Sample, error) {
 		}
 
 		for _, port := range request.ports {
+			recordNVLinkRecoveryCounter(recoveryCounters, port, fieldValueMetric.fieldValueID, value)
 			samples = append(samples, &Metric{
 				baseSample:          baseSample{priority: fieldValueMetric.priority, tags: []string{nvlinkPortTag(port)}},
 				Name:                fieldValueMetric.name,
@@ -228,6 +239,9 @@ func (c *nvlinkFieldsCollector) Collect() ([]Sample, error) {
 			totals[fieldValueMetric.fieldValueID] += value
 		}
 	}
+
+	// Counters that could not be read are skipped, so a failed read doesn't report a recovery.
+	samples = append(samples, c.recovery.observe(recoveryCounters, c.now())...)
 
 	for _, metric := range c.metrics {
 		if !metric.addTotalMetric {
@@ -319,4 +333,25 @@ func (c *nvlinkFieldsCollector) addRequest(metric nvlinkFieldValueMetric, port i
 		metric: metric,
 		ports:  []int{port},
 	})
+}
+
+// recordNVLinkRecoveryCounter stores the value of a recovery counter of a port, if the field is one.
+func recordNVLinkRecoveryCounter(counters map[int]*nvlinkRecoveryCounters, port int, fieldID uint32, value float64) {
+	if _, ok := nvlinkRecoveryFieldIDs[fieldID]; !ok || value < 0 {
+		return
+	}
+	entry, ok := counters[port]
+	if !ok {
+		entry = &nvlinkRecoveryCounters{}
+		counters[port] = entry
+	}
+	v := uint64(value)
+	switch fieldID {
+	case nvml.FI_DEV_NVLINK_COUNT_LINK_RECOVERY_SUCCESSFUL_EVENTS:
+		entry.successful = &v
+	case nvml.FI_DEV_NVLINK_COUNT_LINK_RECOVERY_FAILED_EVENTS:
+		entry.failed = &v
+	case nvml.FI_DEV_NVLINK_COUNT_LINK_RECOVERY_EVENTS:
+		entry.total = &v
+	}
 }
