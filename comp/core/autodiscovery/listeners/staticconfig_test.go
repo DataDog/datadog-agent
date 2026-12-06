@@ -135,3 +135,29 @@ func TestStaticConfigListenerTPURequiresGPU(t *testing.T) {
 		})
 	}
 }
+
+// The Trainium check only applies with GPU monitoring enabled, like the TPU check.
+func TestStaticConfigListenerTrainiumRequiresGPU(t *testing.T) {
+	for name, tc := range map[string]struct {
+		gpu, trainium bool
+		expected      bool
+	}{
+		"both enabled":    {gpu: true, trainium: true, expected: true},
+		"trainium only":   {trainium: true},
+		"gpu only":        {gpu: true},
+		"neither enabled": {},
+	} {
+		t.Run(name, func(t *testing.T) {
+			cfg := configmock.New(t)
+			cfg.SetInTest("gpu.enabled", tc.gpu)
+			cfg.SetInTest("gpu.trainium.enabled", tc.trainium)
+
+			ids := collectStaticConfigServices(&StaticConfigListener{})
+			if tc.expected {
+				assert.Contains(t, ids, "_gpu_trainium")
+			} else {
+				assert.NotContains(t, ids, "_gpu_trainium")
+			}
+		})
+	}
+}

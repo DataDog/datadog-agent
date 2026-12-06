@@ -371,6 +371,13 @@ func configureCgroupV1DeviceAllow(hostRoot, cgroupPath string, majorNumber int) 
 	return nil
 }
 
+// DetachDeviceCgroupPrograms detaches all the device cgroup BPF programs of a cgroup v2, as seen from the host,
+// which allows access to every device. cgroupName is the name of the cgroup, e.g. "/kubepods.slice", and hostRoot
+// is the rootfs where /sys/fs/cgroup is mounted.
+func DetachDeviceCgroupPrograms(hostRoot, cgroupName string) error {
+	return detachAllDeviceCgroupPrograms(hostRoot, cgroupName)
+}
+
 // detachAllDeviceCgroupPrograms finds and detaches all device cgroup BPF programs from a cgroup
 // cgroupName is the name of the cgroup, e.g. "/kubepods.slice"
 // hostRoot is the rootfs where /sys/fs/cgroup is mounted
