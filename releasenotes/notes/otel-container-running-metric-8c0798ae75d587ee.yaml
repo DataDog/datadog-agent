@@ -1,0 +1,16 @@
+# Each section from every release note are combined when the
+# CHANGELOG.rst is rendered. So the text needs to be worded so that
+# it does not depend on any information only available in another
+# section. This may mean repeating some details, but each section
+# must be readable independently of the other.
+#
+# Each section note must be formatted as reStructuredText.
+---
+enhancements:
+  - |
+    The OTel Datadog exporter now emits ``otel.datadog_exporter.metrics.running.container``
+    for each container it receives host-based metrics from, tagged with ``container_id`` and
+    ``host``. When a resource has no ``container.id``, the container is identified by
+    ``pod_uid`` and ``kube_container_name`` instead, built from ``k8s.pod.uid`` and
+    ``k8s.container.name``. Serverless workloads keep their existing running metrics.
+    ``otel.datadog_exporter.metrics.running{host}`` is unchanged.
