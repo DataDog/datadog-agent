@@ -440,7 +440,8 @@ func hostTopology(devices []*device) topology {
 // gpuToContainers returns the containers that Kubernetes allocated Neuron devices or
 // NeuronCores to, keyed by device UUID. The Neuron device plugin uses the host device
 // index as the ID of aws.amazon.com/neuron, and the global logical core index as the
-// ID of aws.amazon.com/neuroncore.
+// ID of aws.amazon.com/neuroncore. The Neuron DRA driver (neuron.aws.com) allocates
+// whole devices, named neuron-device-<host device index>.
 func (c *Check) gpuToContainers(byIndex map[int]deviceRef, topo topology) map[string][]*workloadmeta.Container {
 	if len(byIndex) == 0 {
 		return nil
@@ -506,8 +507,21 @@ func nodeLogicalCoreSize(allocated []*workloadmeta.Container, chip string, topo 
 // it is reported. NeuronCore IDs count logical cores across all the host's devices: a
 // device has its physical cores divided by the logical core size (lnc) of them, as
 // measured with device plugin 2.34 (4 per Trainium2 device with lnc 2, 2 per
-// Inferentia2 device with lnc 1). DRA allocations (neuron.aws.com) are not matched yet.
+// Inferentia2 device with lnc 1). The Neuron DRA driver (neuron.aws.com) names whole
+// devices neuron-device-<host device index>, as measured with DRA driver 1.4.0.
 func matchDevicePluginID(byIndex map[int]deviceRef, topo topology, resource, id string, lnc int) (deviceRef, bool) {
+	if gpuutil.ResourceGPU(resource) == gpuutil.GpuNeuronDRA {
+		suffix, ok := strings.CutPrefix(strings.TrimSpace(id), draDevicePrefix)
+		if !ok {
+			return deviceRef{}, false // not a whole device
+		}
+		index, err := strconv.Atoi(suffix)
+		if err != nil || index < 0 {
+			return deviceRef{}, false
+		}
+		ref, ok := byIndex[index]
+		return ref, ok
+	}
 	index, err := strconv.Atoi(strings.TrimSpace(id))
 	if err != nil || index < 0 {
 		return deviceRef{}, false
@@ -541,12 +555,16 @@ func defaultLogicalCoreSize(chip string) int {
 	}
 }
 
+// draDevicePrefix starts the name of a whole device in the Neuron DRA driver's
+// ResourceSlices, followed by the host device index.
+const draDevicePrefix = "neuron-device-"
+
 // hasNeuronResource reports whether Kubernetes allocated a Neuron device plugin
-// resource to the container.
+// resource or a Neuron DRA device to the container.
 func hasNeuronResource(container *workloadmeta.Container) bool {
 	for _, resource := range container.ResolvedAllocatedResources {
 		switch gpuutil.ResourceGPU(resource.Name) {
-		case gpuutil.GpuNeuron, gpuutil.GpuNeuronCore, gpuutil.GpuNeuronDevice:
+		case gpuutil.GpuNeuron, gpuutil.GpuNeuronCore, gpuutil.GpuNeuronDevice, gpuutil.GpuNeuronDRA:
 			return true
 		}
 	}

@@ -524,6 +524,15 @@ func TestMatchDevicePluginID(t *testing.T) {
 		"other resource":          {devices: inf2, topo: inf2Topo, resource: "nvidia.com/gpu", id: "0", lnc: 1},
 		"no lnc":                  {devices: inf2, topo: inf2Topo, resource: "aws.amazon.com/neuroncore", id: "0", lnc: 0},
 		"no cores read":           {devices: inf2, topo: topology{devices: 6}, resource: "aws.amazon.com/neuroncore", id: "0", lnc: 1},
+		// Neuron DRA driver 1.4.0 (measured on a trn1.32xlarge): neuron-device-1 is
+		// /dev/neuron1. The topology is not used, only the 16 device indexes.
+		"dra device":          {devices: trn2, topo: trn2Topo, resource: "neuron.aws.com", id: "neuron-device-1", expected: "trn2-1"},
+		"dra device 15":       {devices: trn2, topo: trn2Topo, resource: "neuron.aws.com", id: "neuron-device-15", expected: "trn2-15"},
+		"dra excluded device": {devices: trn2Excluded, topo: trn2Topo, resource: "neuron.aws.com", id: "neuron-device-0"},
+		"dra unknown name":    {devices: trn2, topo: trn2Topo, resource: "neuron.aws.com", id: "neuron-core-1"},
+		"dra bad index":       {devices: trn2, topo: trn2Topo, resource: "neuron.aws.com", id: "neuron-device-x"},
+		"dra plain index":     {devices: trn2, topo: trn2Topo, resource: "neuron.aws.com", id: "1"},
+		"dra out of range":    {devices: trn2, topo: trn2Topo, resource: "neuron.aws.com", id: "neuron-device-16"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			ref, ok := matchDevicePluginID(tc.devices, tc.topo, tc.resource, tc.id, tc.lnc)
@@ -576,6 +585,7 @@ func TestDeviceMetricsCarryAllocatedContainerTags(t *testing.T) {
 	for id, resource := range map[string]workloadmeta.ContainerAllocatedResource{
 		"ctr-device": {Name: "aws.amazon.com/neuron", ID: "1"},
 		"ctr-core":   {Name: "aws.amazon.com/neuroncore", ID: "5"}, // 4 logical cores per Trainium2 device: device 1
+		"ctr-dra":    {Name: "neuron.aws.com", ID: "neuron-device-1", PoolName: "node-1"},
 	} {
 		wmetaMock.Set(&workloadmeta.Container{
 			EntityID:                   workloadmeta.EntityID{Kind: workloadmeta.KindContainer, ID: id},
@@ -591,10 +601,11 @@ func TestDeviceMetricsCarryAllocatedContainerTags(t *testing.T) {
 	for _, call := range limits {
 		tags, _ := call.Arguments.Get(3).([]string)
 		if containsString(tags, "gpu_uuid:neuron-b1f8efb5f2b98021") {
-			assert.Subset(t, tags, []string{"container_id:ctr-device", "container_id:ctr-core"})
+			assert.Subset(t, tags, []string{"container_id:ctr-device", "container_id:ctr-core", "container_id:ctr-dra"})
 		} else {
 			assert.NotContains(t, tags, "container_id:ctr-device")
 			assert.NotContains(t, tags, "container_id:ctr-core")
+			assert.NotContains(t, tags, "container_id:ctr-dra")
 		}
 	}
 }

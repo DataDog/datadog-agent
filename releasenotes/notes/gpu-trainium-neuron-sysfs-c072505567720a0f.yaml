@@ -14,7 +14,9 @@ features:
     driver's sysfs files and reports them with the GPU metric names. On
     Kubernetes, device metrics are
     tagged with the pods allocated ``aws.amazon.com/neuron`` or
-    ``aws.amazon.com/neuroncore`` resources. Enable it with
+    ``aws.amazon.com/neuroncore`` resources, or whole Neuron devices through
+    Kubernetes Dynamic Resource Allocation (the ``neuron.aws.com`` driver).
+    Enable it with
     ``gpu.trainium.enabled: true`` alongside ``gpu.enabled: true``. It needs
     Neuron driver 2.31 or later, and neither neuron-monitor, device access nor a
     RuntimeClass. Hosts with Neuron devices get the ``gpu_host:true`` host tag
