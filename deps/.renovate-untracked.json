@@ -28,7 +28,7 @@
     "libxml2": "Pending tracking in Phase 2c (GitLab-tags batch).",
     "libxslt": "Pending tracking in Phase 2c (GitLab-tags batch).",
     "dbus": "Pending tracking in Phase 2c (GitLab-tags batch).",
-    "sqlite3": "Hard: the URL embeds a release-year directory (SQLITE3_RELEASE_YEAR in deps/sqlite3/sqlite3.MODULE.bazel) that a Renovate bump must update alongside SQLITE3_VERSION. Phase 3.",
+    "sqlite3": "Hard: the URL embeds a release-year directory that a bump must update alongside the version. Phase 3.",
     "bzip2": "Hard: sourceware.org tarballs; no native Renovate datasource. Needs a customDatasource. Phase 3.",
     "attr": "Hard: hosted on Savannah (savannah.nongnu.org); no native Renovate datasource. Needs a customDatasource. Phase 3.",
     "gpg-error": "Hard: hosted on gnupg.org FTP; no native Renovate datasource. Needs a customDatasource. Phase 3.",
