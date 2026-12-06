@@ -68,7 +68,7 @@ func (c *PodDisruptionBudgetCollector) Informer() cache.SharedInformer {
 
 // Init is used to initialize the collector.
 func (c *PodDisruptionBudgetCollector) Init(rcfg *collectors.CollectorRunConfig) {
-	c.informer = rcfg.OrchestratorInformerFactory.InformerFactory.Policy().V1().PodDisruptionBudgets()
+	c.informer = collectors.NewTypedInformer(rcfg.OrchestratorInformerFactory.DynamicInformerFactory, c.metadata.GVR(), v1policylister.NewPodDisruptionBudgetLister)
 	c.lister = c.informer.Lister()
 }
 

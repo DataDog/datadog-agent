@@ -8,7 +8,6 @@
 package orchestrator
 
 import (
-	"context"
 	"errors"
 	"fmt"
 	"slices"
@@ -18,7 +17,6 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	apiextensionsv1 "k8s.io/apiextensions-apiserver/pkg/apis/apiextensions/v1"
-	crdfake "k8s.io/apiextensions-apiserver/pkg/client/clientset/clientset/fake"
 	v1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
@@ -1248,7 +1246,7 @@ func TestCollectorBundleMergeCollectors(t *testing.T) {
 
 func TestCollectorBundleInitialize(t *testing.T) {
 	client := k8sfake.NewClientset()
-	apiClient := &apiserver.APIClient{Cl: client, InformerCl: client}
+	apiClient := &apiserver.APIClient{Cl: client, InformerCl: client, DynamicInformerCl: fake.NewSimpleDynamicClient(collectors.NewTypedScheme())}
 	stopCh := make(chan struct{})
 	cb := CollectorBundle{
 		collectors:            []collectors.K8sCollector{k8s.NewDeploymentCollector(nil)},
@@ -1463,8 +1461,8 @@ func TestCollectorBundleCRDChangeHandler(t *testing.T) {
 func TestCollectorBundleInitializeWatchesCRDs(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		client := k8sfake.NewClientset()
-		crdClient := crdfake.NewSimpleClientset() //nolint:staticcheck // SA1019 NewClientset has no type schema for CRDs
-		apiClient := &apiserver.APIClient{Cl: client, InformerCl: client, CRDInformerClient: crdClient}
+		dynamicClient := fake.NewSimpleDynamicClient(collectors.NewTypedScheme())
+		apiClient := &apiserver.APIClient{Cl: client, InformerCl: client, DynamicInformerCl: dynamicClient}
 		stopCh := make(chan struct{})
 
 		cb := CollectorBundle{
@@ -1497,8 +1495,7 @@ func TestCollectorBundleInitializeWatchesCRDs(t *testing.T) {
 				Conditions: []apiextensionsv1.CustomResourceDefinitionCondition{{Type: apiextensionsv1.Established, Status: apiextensionsv1.ConditionTrue}},
 			},
 		}
-		_, err := crdClient.ApiextensionsV1().CustomResourceDefinitions().Create(context.Background(), crd, v1.CreateOptions{})
-		require.NoError(t, err)
+		createObject(t, dynamicClient, apiextensionsv1.SchemeGroupVersion.WithResource("customresourcedefinitions"), crd)
 
 		// Waits until the informer delivered the event and every bubble goroutine is idle.
 		synctest.Wait()

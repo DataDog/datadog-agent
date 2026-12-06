@@ -65,7 +65,7 @@ func (c *ServiceAccountCollector) Informer() cache.SharedInformer {
 
 // Init is used to initialize the collector.
 func (c *ServiceAccountCollector) Init(rcfg *collectors.CollectorRunConfig) {
-	c.informer = rcfg.OrchestratorInformerFactory.InformerFactory.Core().V1().ServiceAccounts()
+	c.informer = collectors.NewTypedInformer(rcfg.OrchestratorInformerFactory.DynamicInformerFactory, c.metadata.GVR(), corev1Listers.NewServiceAccountLister)
 	c.lister = c.informer.Lister()
 }
 

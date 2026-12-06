@@ -65,7 +65,7 @@ func (c *DaemonSetCollector) Informer() cache.SharedInformer {
 
 // Init is used to initialize the collector.
 func (c *DaemonSetCollector) Init(rcfg *collectors.CollectorRunConfig) {
-	c.informer = rcfg.OrchestratorInformerFactory.InformerFactory.Apps().V1().DaemonSets()
+	c.informer = collectors.NewTypedInformer(rcfg.OrchestratorInformerFactory.DynamicInformerFactory, c.metadata.GVR(), appsv1Listers.NewDaemonSetLister)
 	c.lister = c.informer.Lister()
 }
 

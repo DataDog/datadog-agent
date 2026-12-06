@@ -65,7 +65,7 @@ func (c *DeploymentCollector) Informer() cache.SharedInformer {
 
 // Init is used to initialize the collector.
 func (c *DeploymentCollector) Init(rcfg *collectors.CollectorRunConfig) {
-	c.informer = rcfg.OrchestratorInformerFactory.InformerFactory.Apps().V1().Deployments()
+	c.informer = collectors.NewTypedInformer(rcfg.OrchestratorInformerFactory.DynamicInformerFactory, c.metadata.GVR(), appsv1Listers.NewDeploymentLister)
 	c.lister = c.informer.Lister()
 }
 

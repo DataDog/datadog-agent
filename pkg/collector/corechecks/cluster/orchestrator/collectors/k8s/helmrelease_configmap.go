@@ -17,7 +17,6 @@ import (
 	"github.com/DataDog/datadog-agent/pkg/orchestrator"
 	"github.com/DataDog/datadog-agent/pkg/redact"
 	"github.com/DataDog/datadog-agent/pkg/util/kubernetes"
-	"github.com/DataDog/datadog-agent/pkg/util/log"
 
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/labels"
@@ -77,10 +76,7 @@ func (c *HelmReleaseConfigMapCollector) Informer() cache.SharedInformer {
 
 // Init is used to initialize the collector.
 func (c *HelmReleaseConfigMapCollector) Init(rcfg *collectors.CollectorRunConfig) {
-	c.informer = rcfg.OrchestratorInformerFactory.HelmReleaseConfigMapInformerFactory.Core().V1().ConfigMaps()
-	if err := c.informer.Informer().SetTransform(trimHelmReleaseConfigMap); err != nil {
-		log.Debugf("Unable to set transform on the Helm release ConfigMap informer: %v", err)
-	}
+	c.informer = collectors.NewTypedInformer(rcfg.OrchestratorInformerFactory.HelmReleaseConfigMapInformerFactory, corev1.SchemeGroupVersion.WithResource("configmaps"), corev1Listers.NewConfigMapLister, trimHelmReleaseConfigMap)
 	c.lister = c.informer.Lister()
 }
 
