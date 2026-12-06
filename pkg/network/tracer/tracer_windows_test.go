@@ -8,6 +8,7 @@
 package tracer
 
 import (
+	"net"
 	"testing"
 
 	"github.com/stretchr/testify/suite"
@@ -24,6 +25,12 @@ func platformInit() {
 func httpSupported() bool {
 	return false
 }
+
+// requireTCPSocketVisible is a no-op on Windows; see the Linux version.
+func requireTCPSocketVisible(*testing.T, net.Addr, net.Addr) {}
+
+// waitForTCPSocketTeardown is a no-op on Windows; see the Linux version.
+func waitForTCPSocketTeardown(*testing.T, net.Addr, net.Addr) {}
 
 func testConfig() *config.Config {
 	cfg := config.New()
