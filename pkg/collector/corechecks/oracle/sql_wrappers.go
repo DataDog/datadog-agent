@@ -234,8 +234,8 @@ func operationError(ctx context.Context, err error) error {
 	return err
 }
 
-func execWithDeadline(c *Check, db *sqlx.DB, statement string) error {
-	ctx, cancel := context.WithTimeout(context.Background(), c.config.QueryTimeoutDuration())
+func execWithDeadline(ctx context.Context, c *Check, db sqlx.ExecerContext, statement string) error {
+	ctx, cancel := context.WithTimeout(ctx, c.config.QueryTimeoutDuration())
 	defer cancel()
 	_, err := db.ExecContext(ctx, statement)
 	return operationError(ctx, err)
