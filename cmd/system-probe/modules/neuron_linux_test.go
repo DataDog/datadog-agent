@@ -206,6 +206,20 @@ func TestNeuronCgroupV1(t *testing.T) {
 	assert.Error(t, results["cgroup v1"], "no Neuron driver in /proc/devices")
 }
 
+func TestNeuronCgroupV1SystemdUnitOfDevicesHierarchy(t *testing.T) {
+	root, proc := t.TempDir(), t.TempDir()
+	writeTestFile(t, filepath.Join(proc, "devices"), "Character devices:\n237 neuron\n")
+	writeTestFile(t, filepath.Join(root, "sys/fs/cgroup/devices/kubepods/pod1/ctr", "devices.allow"), "")
+	transient := filepath.Join(root, "run/systemd/transient")
+	require.NoError(t, os.MkdirAll(filepath.Join(transient, "ctr.d"), 0o755))
+	require.NoError(t, os.MkdirAll(filepath.Join(transient, "cpu-ctr.d"), 0o755))
+	var detached []string
+	results := fakeCgroupOps(cgroups.Legacy, &detached, nil).configure(root, proc)
+	assert.Equal(t, map[string]error{"cgroup": nil, "systemd": nil, "cgroup v1": nil}, results)
+	assert.FileExists(t, filepath.Join(transient, "ctr.d", neuronDropIn), "unit of the devices hierarchy")
+	assert.NoFileExists(t, filepath.Join(transient, "cpu-ctr.d", neuronDropIn), "not the unit of the first hierarchy")
+}
+
 func TestDevicesControllerPath(t *testing.T) {
 	path, err := devicesControllerPath([]secutilscgroup.ControlGroup{
 		{ID: 12, Controllers: []string{"cpu", "cpuacct"}, Path: "/system.slice/a.service"},

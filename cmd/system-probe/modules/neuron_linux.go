@@ -239,8 +239,18 @@ func configureNeuronCgroupPermissions(ctx context.Context, ops neuronCgroupOps, 
 //     the GPU module does for NVIDIA devices. It is done here too: the GPU module skips
 //     it when the cgroup has no systemd unit (cgroupfs driver), and is a stub in builds
 //     without NVML.
+//
+// On cgroup v1, each hierarchy can place system-probe in another cgroup: the devices
+// hierarchy gives both the systemd unit and the devices.allow file.
 func (o neuronCgroupOps) configure(hostRoot, procRoot string) map[string]error {
-	cgroupPath, err := o.cgroupPath(hostRoot)
+	unified := o.mode() == cgroups.Unified
+	var cgroupPath string
+	var err error
+	if unified {
+		cgroupPath, err = o.cgroupPath(hostRoot)
+	} else {
+		cgroupPath, err = o.devicesCgroup()
+	}
 	if err != nil {
 		return map[string]error{"cgroup": fmt.Errorf("cannot get the system-probe cgroup: %w", err)}
 	}
@@ -251,7 +261,7 @@ func (o neuronCgroupOps) configure(hostRoot, procRoot string) map[string]error {
 		err = nil
 	}
 	results["systemd"] = err
-	if o.mode() == cgroups.Unified {
+	if unified {
 		if err := o.detach(hostRoot, cgroupPath); err != nil {
 			results["cgroup v2"] = fmt.Errorf("cannot detach the device programs of cgroup %s: %w", cgroupPath, err)
 		} else {
@@ -259,16 +269,9 @@ func (o neuronCgroupOps) configure(hostRoot, procRoot string) map[string]error {
 		}
 		return results
 	}
-	// The devices hierarchy can place system-probe in another cgroup than the first
-	// hierarchy listed, which cgroupPath returns.
-	devicesPath, err := o.devicesCgroup()
-	if err != nil {
-		results["cgroup v1"] = fmt.Errorf("cannot get the system-probe devices cgroup: %w", err)
-		return results
-	}
 	major, err := neuronDeviceMajor(filepath.Join(procRoot, "devices"))
 	if err == nil {
-		err = allowNeuronInCgroupV1(hostRoot, devicesPath, major)
+		err = allowNeuronInCgroupV1(hostRoot, cgroupPath, major)
 	}
 	results["cgroup v1"] = err
 	return results
