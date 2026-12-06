@@ -193,6 +193,10 @@ const UNBOUND_GATE_ENV_VARS: &[&str] = &[
     "DD_LOG_LEVEL",
     "DD_LOG_FILE_MAX_SIZE",
     "DD_LOG_FILE_MAX_ROLLS",
+    "DD_LOG_TO_CONSOLE",
+    "DD_DISABLE_FILE_LOGGING",
+    "DD_PM_LOG_FILE",
+    "DD_INSTALL_DIR",
     "ECS_FARGATE",
     "AWS_EXECUTION_ENV",
 ];
@@ -287,6 +291,10 @@ mod tests {
             "DD_LOG_LEVEL",
             "DD_LOG_FILE_MAX_SIZE",
             "DD_LOG_FILE_MAX_ROLLS",
+            "DD_LOG_TO_CONSOLE",
+            "DD_DISABLE_FILE_LOGGING",
+            "DD_PM_LOG_FILE",
+            "DD_INSTALL_DIR",
             "ECS_FARGATE",
             "AWS_EXECUTION_ENV",
         ] {
