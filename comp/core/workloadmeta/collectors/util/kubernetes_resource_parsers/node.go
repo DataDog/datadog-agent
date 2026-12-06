@@ -31,6 +31,20 @@ func (p nodeParser) Parse(obj interface{}) workloadmeta.Entity {
 		})
 	}
 
+	var taints []workloadmeta.KubernetesNodeTaint
+	if len(node.Spec.Taints) > 0 {
+		taints = make([]workloadmeta.KubernetesNodeTaint, 0, len(node.Spec.Taints))
+		for _, taint := range node.Spec.Taints {
+			taints = append(taints, workloadmeta.KubernetesNodeTaint{
+				Key:    taint.Key,
+				Value:  taint.Value,
+				Effect: string(taint.Effect),
+			})
+		}
+	}
+
+	gpuCapacity, gpuAllocatable := NodeGPUResources(node.Status.Capacity, node.Status.Allocatable)
+
 	return &workloadmeta.KubernetesNode{
 		EntityID: workloadmeta.EntityID{
 			Kind: workloadmeta.KindKubernetesNode,
@@ -50,7 +64,11 @@ func (p nodeParser) Parse(obj interface{}) workloadmeta.Entity {
 			Architecture:            node.Status.NodeInfo.Architecture,
 			OperatingSystem:         node.Status.NodeInfo.OperatingSystem,
 		},
-		Conditions:    conditions,
-		Unschedulable: node.Spec.Unschedulable,
+		Conditions:     conditions,
+		Unschedulable:  node.Spec.Unschedulable,
+		Taints:         taints,
+		GPUCapacity:    gpuCapacity,
+		GPUAllocatable: gpuAllocatable,
+		MIGCapacity:    NodeMIGCapacity(node.Status.Capacity),
 	}
 }
