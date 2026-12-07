@@ -51,25 +51,38 @@ func (r *Keyring) SetIfEmpty(key *Key) *Key {
 }
 
 // Lookup returns the key with the given ID, reloading from storage once if it is not held.
+// The reload runs without the lock, so a slow storage read does not hold up lookups of
+// the held key.
 func (r *Keyring) Lookup(ctx context.Context, keyID string) (*Key, error) {
 	r.mu.Lock()
-	defer r.mu.Unlock()
-
 	if r.key != nil && r.key.ID() == keyID {
+		defer r.mu.Unlock()
 		return r.key, nil
 	}
-	if r.reload != nil && r.now().Sub(r.lastReload) >= minReloadInterval {
+	// Reserve the reload slot: lastReload rate limits reloads and keeps concurrent
+	// lookups from reloading at the same time.
+	shouldReload := r.reload != nil && r.now().Sub(r.lastReload) >= minReloadInterval
+	if shouldReload {
 		r.lastReload = r.now()
+	}
+	r.mu.Unlock()
+
+	if shouldReload {
 		key, err := r.reload(ctx)
 		if err != nil {
 			return nil, fmt.Errorf("failed to reload runner encryption key: %w", err)
 		}
 		if key != nil {
+			r.mu.Lock()
 			r.key = key
+			r.mu.Unlock()
 		}
-		if r.key != nil && r.key.ID() == keyID {
-			return r.key, nil
-		}
+	}
+
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.key != nil && r.key.ID() == keyID {
+		return r.key, nil
 	}
 	if r.key == nil {
 		return nil, fmt.Errorf("task was sealed to runner encryption key %q, but this runner has no encryption key", keyID)

@@ -13,6 +13,9 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"time"
+
+	"github.com/gofrs/flock"
 
 	configModel "github.com/DataDog/datadog-agent/pkg/config/model"
 	par "github.com/DataDog/datadog-agent/pkg/privateactionrunner"
@@ -71,13 +74,32 @@ func (s *fileIdentityStorage) LoadEncryptionKey(_ context.Context, urn string) (
 	return runnerkey.Decode(identity.EncryptionPrivateKey)
 }
 
-func (s *fileIdentityStorage) PersistEncryptionKey(_ context.Context, urn string, key *runnerkey.Key) (bool, error) {
+// identityLockRetryDelay spaces attempts to take the identity file lock.
+const identityLockRetryDelay = 100 * time.Millisecond
+
+func (s *fileIdentityStorage) PersistEncryptionKey(ctx context.Context, urn string, key *runnerkey.Key) (written bool, err error) {
+	// Another runner process using the same identity file (for example during an
+	// upgrade) may be adding a key too. The lock and the check below keep the first key.
+	fileLock := flock.New(GetIdentityFilePath(s.cfg) + ".lock")
+	if _, err := fileLock.TryLockContext(ctx, identityLockRetryDelay); err != nil {
+		return false, fmt.Errorf("failed to lock identity file: %w", err)
+	}
+	defer func() {
+		if unlockErr := fileLock.Unlock(); unlockErr != nil && err == nil {
+			err = fmt.Errorf("failed to unlock identity file: %w", unlockErr)
+		}
+	}()
+
 	identity, err := getIdentityFromFile(s.cfg)
 	if err != nil {
 		return false, err
 	}
 	if identity == nil || identity.URN != urn {
 		return false, errors.New("identity file does not hold the running identity")
+	}
+	if identity.EncryptionPrivateKey != "" {
+		// Another process added a key first: the caller loads that one.
+		return false, nil
 	}
 	encodedKey, err := key.Encode()
 	if err != nil {
@@ -165,6 +187,8 @@ func writeIdentityFile(filePath string, identity *PersistedIdentity) error {
 		return fmt.Errorf("failed to marshal identity content to JSON: %w", err)
 	}
 
+	filePath = resolveSymlinks(filePath)
+
 	// Write a temporary file and rename it over the identity, so a failed write never
 	// leaves a truncated identity behind. CreateTemp creates the file with mode 0600.
 	tmp, err := os.CreateTemp(filepath.Dir(filePath), filepath.Base(filePath)+".tmp-")
@@ -187,6 +211,30 @@ func writeIdentityFile(filePath string, identity *PersistedIdentity) error {
 		return fmt.Errorf("failed to write identity file: %w", err)
 	}
 	return nil
+}
+
+// maxSymlinkHops bounds symlink resolution, so a link cycle cannot loop forever.
+const maxSymlinkHops = 40
+
+// resolveSymlinks follows a symlinked identity path to its target, even one that does
+// not exist yet, so the identity is written through the link as os.WriteFile did:
+// renaming over the link itself would replace it.
+func resolveSymlinks(filePath string) string {
+	for range maxSymlinkHops {
+		info, err := os.Lstat(filePath)
+		if err != nil || info.Mode()&os.ModeSymlink == 0 {
+			return filePath
+		}
+		target, err := os.Readlink(filePath)
+		if err != nil {
+			return filePath
+		}
+		if !filepath.IsAbs(target) {
+			target = filepath.Join(filepath.Dir(filePath), target)
+		}
+		filePath = target
+	}
+	return filePath
 }
 
 // GetIdentityFilePath returns the path used to persist the runner's self-enrollment identity.
