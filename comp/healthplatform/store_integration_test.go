@@ -174,7 +174,7 @@ func TestUnknownSeverityReachesIntakeAsUnspecified(t *testing.T) {
 	})
 }
 
-// TestBundleRaisesAutodiscoveryNewIssueLimit checks the bundle's wiring of NewIssueLimit: with the worker held,
+// TestBundleRaisesAutodiscoveryNewIssueLimit checks the bundle's wiring of NewIssueLimits: with the worker held,
 // Autodiscovery's issue types accept autodiscoveryNewIssueLimit pending new issues, where other types stop at the
 // store's default.
 func TestBundleRaisesAutodiscoveryNewIssueLimit(t *testing.T) {
@@ -199,7 +199,7 @@ func TestBundleRaisesAutodiscoveryNewIssueLimit(t *testing.T) {
 		assert.Equal(t, autodiscoveryNewIssueLimit, accepted(admisconfig.AnnotationIssueName, admisconfig.AnnotationIssueType))
 		assert.Equal(t, autodiscoveryNewIssueLimit, accepted(admisconfig.TemplateIssueName, admisconfig.TemplateIssueType))
 		other := accepted("Some Other Issue", "some_other_issue")
-		assert.Less(t, other, autodiscoveryNewIssueLimit, "other names keep the store's smaller default")
+		assert.Less(t, other, autodiscoveryNewIssueLimit, "other types keep the store's smaller default")
 		assert.Positive(t, other)
 		gate.Release()
 	})

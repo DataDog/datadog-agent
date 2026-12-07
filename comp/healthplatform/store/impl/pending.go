@@ -15,7 +15,7 @@ import (
 
 const (
 	// maxPendingNewIssuesPerType bounds, per IssueType, the pending reports of issues the store doesn't hold yet,
-	// unless a storedef.NewIssueLimit sets another bound for that IssueType. An issue type can have many issues on a
+	// unless a storedef.NewIssueLimits sets another bound for that IssueType. An issue type can have many issues on a
 	// host, one per instance or resource, each with its own ID: they all count here. It keeps a reporter that floods
 	// the store with new issues from crowding out every other reporter. Most reporters have a handful of distinct
 	// issues per host, so it is small.
@@ -115,19 +115,21 @@ func (s *pendingState) newIssueLimit(issueType string) int {
 	return maxPendingNewIssuesPerType
 }
 
-// setNewIssueLimits installs the bounds declared for some IssueTypes. A limit that isn't positive is ignored, one
-// above maxPendingNewIssues is lowered to it, and when an IssueType has several, the highest wins. It must be called
-// before the store starts.
-func (h *healthPlatformImpl) setNewIssueLimits(limits []healthplatformdef.NewIssueLimit) {
+// setNewIssueLimits installs the bounds declared for some IssueTypes, one map per provider. A limit for no IssueType,
+// or that isn't positive, is ignored, one above maxPendingNewIssues is lowered to it, and when several providers set a
+// limit for one IssueType, the highest wins. It must be called before the store starts.
+func (h *healthPlatformImpl) setNewIssueLimits(limits []healthplatformdef.NewIssueLimits) {
 	h.pendingMu.Lock()
 	defer h.pendingMu.Unlock()
-	newLimits := make(map[string]int, len(limits))
-	for _, l := range limits {
-		if l.IssueType == "" || l.Limit <= 0 {
-			h.log.Warnf("health platform: ignoring invalid new issue limit %d for %q", l.Limit, l.IssueType)
-			continue
+	newLimits := make(map[string]int)
+	for _, provided := range limits {
+		for issueType, limit := range provided {
+			if issueType == "" || limit <= 0 {
+				h.log.Warnf("health platform: ignoring invalid new issue limit %d for %q", limit, issueType)
+				continue
+			}
+			newLimits[issueType] = max(newLimits[issueType], min(limit, maxPendingNewIssues))
 		}
-		newLimits[l.IssueType] = max(newLimits[l.IssueType], min(l.Limit, maxPendingNewIssues))
 	}
 	h.pendingState.newLimits = newLimits
 }

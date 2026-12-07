@@ -68,9 +68,10 @@ store, so only they are bounded: 100 pending per `IssueType` by default, and 300
 the others. Every issue of a type counts against its bound, whatever its ID: an integration reporting
 one issue per instance, each with its own ID, shares one bound. Issues reported without an
 `IssueType` share one bound too. Most reporters have a handful of distinct issues per host. One whose
-issues grow with the workload, such as one per pod, declares a higher bound for its `IssueType` with a
-`NewIssueLimit`, which the bundle provides to the store's `health_platform_new_issue_limits` fx
-group: Autodiscovery's two issue types have 1000. A report under another `IssueName` than the issue's
+issues grow with the workload, such as one per pod, declares a higher bound for its `IssueType` in a
+`NewIssueLimits` map, keyed by issue type, which the bundle provides to the store's
+`health_platform_new_issue_limits` fx group (the highest limit wins when several maps set one type):
+Autodiscovery's two issue types have 1000. A report under another `IssueName` than the issue's
 counts as new, as it starts a new lifecycle. A held issue keeps at most one pending
 update, its latest report, so pending updates are bounded by the active issues; once the worker took
 a change, though, a later report of the same issue no longer merges into it, so a stalled worker

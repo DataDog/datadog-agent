@@ -1209,11 +1209,11 @@ func pendingKinds(h *healthPlatformImpl) []pendingKind {
 	return kinds
 }
 
-// TestNewIssueLimitRaisesBoundForItsName verifies that a declared NewIssueLimit raises the bound on pending new
-// issues for its IssueName only: other names keep the default.
-func TestNewIssueLimitRaisesBoundForItsName(t *testing.T) {
+// TestNewIssueLimitRaisesBoundForItsType verifies that a declared new issue limit raises the bound on pending new
+// issues for its IssueType only: other types keep the default.
+func TestNewIssueLimitRaisesBoundForItsType(t *testing.T) {
 	h := newUnstartedTestStore(t) // no worker, so the reports stay pending
-	h.setNewIssueLimits([]storedef.NewIssueLimit{{IssueType: "bursty", Limit: 250}})
+	h.setNewIssueLimits([]storedef.NewIssueLimits{{"bursty": 250}})
 	report := func(name string, i int) error {
 		return h.ReportIssue(&healthplatformpayload.Issue{Id: fmt.Sprintf("%s:%d", name, i), IssueName: name, IssueType: name})
 	}
@@ -1224,20 +1224,16 @@ func TestNewIssueLimitRaisesBoundForItsName(t *testing.T) {
 	for i := range maxPendingNewIssuesPerType {
 		require.NoError(t, report("quiet", i))
 	}
-	assert.ErrorIs(t, report("quiet", maxPendingNewIssuesPerType), storedef.ErrQueueFull, "other names keep the default")
+	assert.ErrorIs(t, report("quiet", maxPendingNewIssuesPerType), storedef.ErrQueueFull, "other types keep the default")
 }
 
-// TestNewIssueLimitsAreValidated verifies that a limit that isn't positive, or has no IssueName, is ignored, that one
-// above the total bound is lowered to it, and that the highest of several limits for a name wins.
+// TestNewIssueLimitsAreValidated verifies that a limit that isn't positive, or has no IssueType, is ignored, that one
+// above the total bound is lowered to it, and that the highest of the limits several providers set for a type wins.
 func TestNewIssueLimitsAreValidated(t *testing.T) {
 	h := newUnstartedTestStore(t)
-	h.setNewIssueLimits([]storedef.NewIssueLimit{
-		{IssueType: "", Limit: 5},
-		{IssueType: "zero", Limit: 0},
-		{IssueType: "negative", Limit: -1},
-		{IssueType: "huge", Limit: maxPendingNewIssues * 10},
-		{IssueType: "twice", Limit: 150},
-		{IssueType: "twice", Limit: 200},
+	h.setNewIssueLimits([]storedef.NewIssueLimits{
+		{"": 5, "zero": 0, "negative": -1, "huge": maxPendingNewIssues * 10, "twice": 200},
+		{"twice": 150},
 	})
 	h.pendingMu.Lock()
 	defer h.pendingMu.Unlock()

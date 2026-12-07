@@ -18,24 +18,22 @@ import (
 	"go.uber.org/fx"
 )
 
-// NewIssueLimit sets how many reports of issues the store doesn't hold yet
-// can be pending for one IssueType, in place of the store's small default.
-// Every issue of that type counts, whatever its ID: an issue type can have
-// one issue per instance or resource on a host. Declare one, through
-// NewIssueLimits, for a reporter whose number of distinct issues grows with
-// the workload, such as one issue per pod. The store's total bound on new
-// issues still applies.
-type NewIssueLimit struct {
-	IssueType string
-	Limit     int
-}
+// NewIssueLimits maps an IssueType to how many reports of issues the store
+// doesn't hold yet can be pending for it, in place of the store's small
+// default. Every issue of that type counts, whatever its ID: an issue type
+// can have one issue per instance or resource on a host. Declare a limit,
+// through NewIssueLimitsProvider, for a reporter whose number of distinct
+// issues grows with the workload, such as one issue per pod. The store's
+// total bound on new issues still applies.
+type NewIssueLimits map[string]int
 
-// NewIssueLimits provides NewIssueLimit values to the store: return it from
-// an fx constructor.
-type NewIssueLimits struct {
+// NewIssueLimitsProvider provides NewIssueLimits to the store: return it from
+// an fx constructor. When several providers set a limit for one IssueType,
+// the highest wins.
+type NewIssueLimitsProvider struct {
 	fx.Out
 
-	Limits []NewIssueLimit `group:"health_platform_new_issue_limits,flatten"`
+	Limits NewIssueLimits `group:"health_platform_new_issue_limits"`
 }
 
 // ErrQueueFull is returned when the store dropped a change: by ReportIssue

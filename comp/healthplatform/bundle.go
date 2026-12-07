@@ -101,10 +101,10 @@ const autodiscoveryNewIssueLimit = 1000
 
 // newIssueLimits raises the store's bound on pending new issues for the reporters whose number of distinct issues
 // grows with the workload.
-func newIssueLimits() storedef.NewIssueLimits {
-	return storedef.NewIssueLimits{Limits: []storedef.NewIssueLimit{
-		{IssueType: admisconfig.AnnotationIssueType, Limit: autodiscoveryNewIssueLimit},
-		{IssueType: admisconfig.TemplateIssueType, Limit: autodiscoveryNewIssueLimit},
+func newIssueLimits() storedef.NewIssueLimitsProvider {
+	return storedef.NewIssueLimitsProvider{Limits: storedef.NewIssueLimits{
+		admisconfig.AnnotationIssueType: autodiscoveryNewIssueLimit,
+		admisconfig.TemplateIssueType:   autodiscoveryNewIssueLimit,
 	}}
 }
 
