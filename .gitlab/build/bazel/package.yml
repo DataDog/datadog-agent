@@ -12,10 +12,10 @@
   script:
     - PACKAGE_VERSION="$(dda inv -- agent.version --url-safe)" || exit $?
     - export PACKAGE_VERSION
-    - bazel build --//:install_stripped_binaries $BAZEL_PACKAGE_FLAGS $BAZEL_PACKAGE_TARGETS
+    - bazel build --//:install_stripped_binaries --//bazel/rules/ebpf:package_minimized_btfs $BAZEL_PACKAGE_FLAGS $BAZEL_PACKAGE_TARGETS
     - mkdir -p "$BAZEL_PACKAGE_DIR"
     - EXECUTION_ROOT="$(bazel info execution_root)"
-    - PACKAGE_FILES="$(bazel cquery --//:install_stripped_binaries $BAZEL_PACKAGE_FLAGS --output=files "set($BAZEL_PACKAGE_TARGETS)")" || exit $?
+    - PACKAGE_FILES="$(bazel cquery --//:install_stripped_binaries --//bazel/rules/ebpf:package_minimized_btfs $BAZEL_PACKAGE_FLAGS --output=files "set($BAZEL_PACKAGE_TARGETS)")" || exit $?
     - |
       for file in $PACKAGE_FILES; do
         case "$file" in

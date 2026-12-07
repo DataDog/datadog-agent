@@ -53,7 +53,7 @@ common --nobuild_event_json_file_path_conversion # don't fail the build on a tra
 common --remote_instance_name=ci/datadog-agent # entries missing from datadog-agent will be searched in remote-caching
 common --remote_local_fallback # best-effort on transient connection errors (no such host)
 common --remote_retries=1
-common --remote_timeout=60
+common --remote_timeout=30s
 common --repo_contents_cache_gc_max_age=7d
 common --repo_env=CI_COMMIT_SHA # Keep in sync with env_vars in MODULE.bazel
 common --repo_env=DEPLOY_AGENT # Keep in sync with env_vars in MODULE.bazel
@@ -146,6 +146,8 @@ common:windows --shell_executable=C:/tools/msys64/usr/bin/bash.exe
 # Remote cache config --------------------------------------------------------------------------------------------------
 # All platforms use the same TLS frontend endpoint.
 common:cache:frontend --remote_cache=grpcs://buildbarn-frontend-datadog-agent.us1.ddbuild.io:443
+common:cache:frontend --grpc_keepalive_time=30s # the proxy NLB drops idle TCP flows after 350 s without notice
+common:cache:frontend --grpc_keepalive_timeout=10s
 
 # Compatibility alias for existing callers; this now bypasses edge-cache.
 common:cache:edge --config=cache:frontend
