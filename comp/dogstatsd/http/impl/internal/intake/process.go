@@ -27,5 +27,6 @@ func Process(r *http.Request, reader *stream.Reader, originTags OriginTags) erro
 		return err
 	}
 	p.buildTagsets(reader, originTags)
+	p.sort(reader)
 	return nil
 }
