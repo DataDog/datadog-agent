@@ -227,10 +227,6 @@ build do
   # System-probe
   if sysprobe_enabled? || osx_target? || (windows_target? && do_windows_sysprobe != "")
     if linux_target?
-      if ENV['RUN_ALL_BUILDS'] == 'true' || ENV['DEPLOY_AGENT'] == 'true' || !ENV.fetch('DDR_WORKFLOW_ID', '').empty?
-        # RUN_ALL_BUILDS and deploy pipelines (invoke or DDR) minimize every kernel again instead of reusing remote cache results.
-        command "bazel build #{omnibazel_flags} #{host_distribution} --//bazel/rules/ebpf:package_minimized_btfs=true --noremote_accept_cached -- //pkg/ebpf:minimized_btfs", env: env, :live_stream => Omnibus.logger.live_stream(:info)
-      end
       command "bazel run #{omnibazel_flags} #{host_distribution} --//bazel/rules/ebpf:package_minimized_btfs=true -- //packages/agent/product:install_system_probe_install_dir --destdir=#{install_dir}", env: env, :live_stream => Omnibus.logger.live_stream(:info)
       # //cmd/system-probe does not yet wire E2E coverage instrumentation (-cover / e2ecoverage).
       if ENV['E2E_COVERAGE_PIPELINE'] == 'true'
