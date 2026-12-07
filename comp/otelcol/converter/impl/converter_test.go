@@ -17,6 +17,7 @@ import (
 
 	"github.com/DataDog/datadog-agent/comp/core/config"
 	"github.com/DataDog/datadog-agent/comp/core/hostname/hostnameinterface/def"
+	pkgconfigmodel "github.com/DataDog/datadog-agent/pkg/config/model"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.opentelemetry.io/collector/confmap"
@@ -143,6 +144,12 @@ func TestConvert(t *testing.T) {
 			provided:       "extensions/other-extensions/datadog-site/config.yaml",
 			expectedResult: "extensions/other-extensions/datadog-site/config-result.yaml",
 			agentConfig:    "extensions/other-extensions/datadog-site/acfg.yaml",
+		},
+		{
+			name:           "extensions/other-extensions/dd-bad-api",
+			provided:       "extensions/other-extensions/dd-bad-api/config.yaml",
+			expectedResult: "extensions/other-extensions/dd-bad-api/config-result.yaml",
+			agentConfig:    "extensions/other-extensions/dd-bad-api/acfg.yaml",
 		},
 		{
 			name:           "extensions/other-extensions/dd-wired",
@@ -477,6 +484,12 @@ func TestConvert(t *testing.T) {
 			agentConfig:    "extensions/standalone/opamp-present/acfg.yaml",
 		},
 		{
+			name:           "extensions/standalone/dd-secret",
+			provided:       "extensions/standalone/dd-secret/config.yaml",
+			expectedResult: "extensions/standalone/dd-secret/config-result.yaml",
+			agentConfig:    "extensions/standalone/dd-secret/acfg.yaml",
+		},
+		{
 			name:           "extensions/no-extensions/opamp-connected",
 			provided:       "extensions/no-extensions/opamp-connected/config.yaml",
 			expectedResult: "extensions/no-extensions/opamp-connected/config-result.yaml",
@@ -719,6 +732,131 @@ func TestConvert_APIKeyFromEnvVar(t *testing.T) {
 	assert.NoError(t, err)
 
 	assert.Equal(t, confResult.ToStringMap(), conf.ToStringMap())
+}
+
+// TestConvert_OpAMPHeaderSecretHandle covers the opamp DD-API-KEY header
+// replacement. It is not a TestConvert case because the core config must hold
+// the ENC[] handle in DD_API_KEY and the resolved key in a higher source, as
+// secret resolution leaves it, which an acfg.yaml cannot express.
+func TestConvert_OpAMPHeaderSecretHandle(t *testing.T) {
+	const handle = "ENC[vault://dd-api-key]" // the handle in the opamp headers
+	// apiKey values are written in order, so a higher source comes last.
+	type sourcedValue struct {
+		source pkgconfigmodel.Source
+		value  string
+	}
+	tests := []struct {
+		name     string
+		envKey   string // DD_API_KEY, set before the config is loaded
+		apiKey   []sourcedValue
+		replaced bool
+	}{
+		{
+			// Standalone, DD_API_KEY=ENC[...] resolved by the otel-agent itself.
+			name:     "header holds the DD_API_KEY handle the key was resolved from",
+			envKey:   handle,
+			apiKey:   []sourcedValue{{pkgconfigmodel.SourceSecret, "ggggg77777"}},
+			replaced: true,
+		},
+		{
+			// datadog.yaml holds the header's handle, but DD_API_KEY overrides it
+			// with another one, which is the one that was resolved.
+			name:     "header holds an overridden handle",
+			envKey:   "ENC[vault://current-key]",
+			apiKey:   []sourcedValue{{pkgconfigmodel.SourceFile, handle}, {pkgconfigmodel.SourceSecret, "ggggg77777"}},
+			replaced: false,
+		},
+		{
+			// The effective key is DD_API_KEY itself, an unresolved handle: it
+			// was not resolved by this process, so the header's handle below it
+			// is not trusted.
+			name:     "effective key is another unresolved handle",
+			envKey:   "ENC[vault://current-key]",
+			apiKey:   []sourcedValue{{pkgconfigmodel.SourceFile, handle}},
+			replaced: false,
+		},
+		{
+			// A secret backend that returns another handle resolved nothing.
+			name:     "resolved value is still a handle",
+			envKey:   handle,
+			apiKey:   []sourcedValue{{pkgconfigmodel.SourceSecret, "ENC[vault://still-a-handle]"}},
+			replaced: false,
+		},
+		{
+			// The otel-agent rewrites the file layer with the exporter key after
+			// secret resolution, so a handle there may not be the resolved one.
+			name:     "handle only in datadog.yaml",
+			apiKey:   []sourcedValue{{pkgconfigmodel.SourceFile, handle}, {pkgconfigmodel.SourceSecret, "ggggg77777"}},
+			replaced: false,
+		},
+		{
+			// A plain DD_API_KEY was never resolved from the handle below it.
+			name:     "plain DD_API_KEY over a handle in datadog.yaml",
+			envKey:   "ggggg77777",
+			apiKey:   []sourcedValue{{pkgconfigmodel.SourceFile, handle}},
+			replaced: false,
+		},
+		{
+			// Connected mode: the core Agent resolved the key from its own secret,
+			// which may differ from this process' DD_API_KEY.
+			name:     "key synced from the core Agent",
+			envKey:   handle,
+			apiKey:   []sourcedValue{{pkgconfigmodel.SourceLocalConfigProcess, "ggggg77777"}},
+			replaced: false,
+		},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			// Isolate from the environment: an inherited DD_API_KEY would be a
+			// config source of its own, and DD_SITE changes the opamp endpoint.
+			t.Setenv("DD_SITE", "")
+			t.Setenv("DD_API_KEY", tc.envKey)
+			if tc.envKey == "" {
+				os.Unsetenv("DD_API_KEY") // an empty env var would still be a value
+			}
+			acfg := config.NewMockFromYAML(t, `
+otel_standalone: true
+otelcollector:
+  converter:
+    features: [pprof, zpages, health_check, opamp]
+`)
+			for _, v := range tc.apiKey {
+				acfg.Set("api_key", v.value, v.source)
+			}
+			converter, err := NewComponent(Requires{Conf: acfg, Hostname: &mockHostname{hostname: "test-host"}})
+			require.NoError(t, err)
+
+			resolver, err := newResolver(uriFromFile("extensions/standalone/opamp-secret/config.yaml"))
+			require.NoError(t, err)
+			conf, err := resolver.Resolve(context.Background())
+			require.NoError(t, err)
+
+			require.NoError(t, converter.Convert(context.Background(), conf))
+
+			want := handle
+			if tc.replaced {
+				want = "ggggg77777"
+			}
+			assert.Equal(t, want, conf.Get("extensions::opamp::server::http::headers::DD-API-KEY"))
+			assert.Equal(t, want, conf.Get("extensions::opamp/ws::server::ws::headers::dd-api-key"))
+			wantPadded := " " + handle + " "
+			if tc.replaced {
+				wantPadded = want
+			}
+			assert.Equal(t, wantPadded, conf.Get("extensions::opamp/padded::server::http::headers::DD-API-KEY"))
+			// Never replaced: another header, and a handle to another secret.
+			assert.Equal(t, handle, conf.Get("extensions::opamp::server::http::headers::X-Other-Secret"))
+			assert.Equal(t, "ENC[vault://other-org-key]", conf.Get("extensions::opamp/custom::server::http::headers::DD-API-KEY"))
+
+			if tc.replaced {
+				resolverResult, err := newResolver(uriFromFile("extensions/standalone/opamp-secret/config-result.yaml"))
+				require.NoError(t, err)
+				confResult, err := resolverResult.Resolve(context.Background())
+				require.NoError(t, err)
+				assert.Equal(t, confResult.ToStringMap(), conf.ToStringMap())
+			}
+		})
+	}
 }
 
 func TestHostmetricsWarning(t *testing.T) {

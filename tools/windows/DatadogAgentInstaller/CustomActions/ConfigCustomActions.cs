@@ -38,6 +38,8 @@ namespace Datadog.CustomActions
 
         internal static ActionResult ReadConfig(ISession session)
         {
+            // Derive the source from this import, not from a caller-supplied MSI property.
+            session["APIKEY_FROM_CONFIG"] = "";
             session[PrerequisitesCustomActions.ConfigRootUntrustedProperty] = "True";
             session["DATADOGYAMLEXISTS"] = "no";
 
@@ -73,9 +75,10 @@ namespace Datadog.CustomActions
                     .Build();
 
                 var datadogConfig = deserializer.Deserialize<DatadogConfig>(input);
-                if (string.IsNullOrEmpty(session.Property("APIKEY")))
+                if (string.IsNullOrEmpty(session.Property("APIKEY")) && !string.IsNullOrEmpty(datadogConfig.ApiKey))
                 {
                     session["APIKEY"] = datadogConfig.ApiKey;
+                    session["APIKEY_FROM_CONFIG"] = "1";
                 }
 
                 if (string.IsNullOrEmpty(session.Property("SITE")))

@@ -23,6 +23,7 @@ import (
 	log "github.com/DataDog/datadog-agent/comp/core/log/def"
 	logmock "github.com/DataDog/datadog-agent/comp/core/log/mock"
 	telemetrymock "github.com/DataDog/datadog-agent/comp/core/telemetry/mock"
+	"github.com/DataDog/datadog-agent/comp/healthplatform/issueregistry/utils/selfident"
 	admisconfig "github.com/DataDog/datadog-agent/comp/healthplatform/issues/ad-misconfiguration"
 	healthplatformdef "github.com/DataDog/datadog-agent/comp/healthplatform/store/def"
 	storefx "github.com/DataDog/datadog-agent/comp/healthplatform/store/fx"
@@ -36,8 +37,8 @@ import (
 // save is still running when the next one is due
 const slowHealthPlatformSave = 30 * time.Second
 
-// TestTemplateFailuresDoNotHoldConfigLockOnSlowHealthPlatform reproduces the incident the asynchronous health platform
-// store follows up on, on the Autodiscovery side: the config manager reports a template that fails to resolve, and
+// TestTemplateFailuresDoNotHoldConfigLockOnSlowHealthPlatform checks, on the Autodiscovery side, the stall the
+// asynchronous health platform store removes: the config manager reports a template that fails to resolve, and
 // resolves the issue of one that resolves, while holding its config lock, so a slow store stalled every Autodiscovery
 // operation waiting for that lock. Against the real store, with every save taking slowHealthPlatformSave, processing a
 // service must return without waiting, whether its template fails or resolves, and the failures must be reported.
@@ -52,6 +53,7 @@ func TestTemplateFailuresDoNotHoldConfigLockOnSlowHealthPlatform(t *testing.T) {
 		store := fxutil.Test[healthplatformdef.Component](t,
 			storefx.Module(),
 			remotenoopfx.Module(),
+			fx.Provide(func() *selfident.SelfIdent { return selfident.New(nil) }),
 			fx.Provide(func() log.Component { return logmock.New(t) }),
 			fx.Provide(func() config.Component {
 				cfg := config.NewMock(t)

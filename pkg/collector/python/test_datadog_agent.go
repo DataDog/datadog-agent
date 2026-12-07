@@ -29,6 +29,7 @@ import (
 	logmock "github.com/DataDog/datadog-agent/comp/core/log/mock"
 	telemetry "github.com/DataDog/datadog-agent/comp/core/telemetry/def"
 	telemetryimpl "github.com/DataDog/datadog-agent/comp/core/telemetry/impl"
+	"github.com/DataDog/datadog-agent/comp/healthplatform/issueregistry/utils/selfident"
 	healthplatformstore "github.com/DataDog/datadog-agent/comp/healthplatform/store/def"
 	storefx "github.com/DataDog/datadog-agent/comp/healthplatform/store/fx"
 	storeimpl "github.com/DataDog/datadog-agent/comp/healthplatform/store/impl"
@@ -303,6 +304,7 @@ func testReportIssueRealStore(t *testing.T) {
 		app, store, err := fxutil.TestApp[healthplatformstore.Component](
 			storefx.Module(),
 			remotenoopfx.Module(),
+			fx.Provide(func() *selfident.SelfIdent { return selfident.New(nil) }),
 			fx.Provide(func() log.Component { return logmock.New(t) }),
 			fx.Provide(func() config.Component {
 				cfg := config.NewMock(t)
@@ -351,6 +353,39 @@ func testReportIssueRealStore(t *testing.T) {
 		ReportIssue(C.CString("py:check"), C.CString(`{"id":"after-stop","issueName":"n"}`), &errOut)
 		assert.Nil(t, errOut, "a report the store drops must not raise in the check: %s", reportIssueErrMsg(errOut))
 		assert.Nil(t, store.GetIssue("after-stop"), "the report must have been dropped")
+	})
+}
+
+func testResolveIssue(t *testing.T) {
+	t.Run("resolves", func(t *testing.T) {
+		hp := healthplatformmock.New(t, healthplatformmock.WithIssue(&healthplatformpayload.Issue{Id: "to-resolve", IssueName: "n"}))
+		SetHealthPlatform(hp)
+		t.Cleanup(func() { SetHealthPlatform(nil) })
+		var errOut *C.char
+		ResolveIssue(C.CString("to-resolve"), &errOut)
+		require.Nil(t, errOut, reportIssueErrMsg(errOut))
+		assert.Nil(t, hp.GetIssue("to-resolve"))
+	})
+
+	t.Run("queue_full_not_fatal", func(t *testing.T) {
+		hp := healthplatformmock.New(t)
+		hp.SetResolveIssueError(healthplatformstore.ErrQueueFull)
+		SetHealthPlatform(hp)
+		t.Cleanup(func() { SetHealthPlatform(nil) })
+		var errOut *C.char
+		ResolveIssue(C.CString("dropped"), &errOut)
+		assert.Nil(t, errOut, "a resolution dropped on a full queue must not raise in the check: %s", reportIssueErrMsg(errOut))
+	})
+
+	t.Run("other_store_errors_raise", func(t *testing.T) {
+		hp := healthplatformmock.New(t)
+		hp.SetResolveIssueError(errors.New("store failure"))
+		SetHealthPlatform(hp)
+		t.Cleanup(func() { SetHealthPlatform(nil) })
+		var errOut *C.char
+		ResolveIssue(C.CString("rejected"), &errOut)
+		require.NotNil(t, errOut)
+		assert.Contains(t, C.GoString(errOut), "store failure")
 	})
 }
 
