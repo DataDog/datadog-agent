@@ -255,7 +255,7 @@ func testProtocolConnectionProtocolMapCleanup(t *testing.T, tr *tracer.Tracer, c
 		go srv.Serve(lis)
 		t.Cleanup(func() {
 			// t.Context() is canceled before Cleanup functions run, so it cannot be used here.
-			timedContext, cancel := context.WithTimeout(context.Background(), defaultTimeout)
+			timedContext, cancel := context.WithTimeout(context.Background(), defaultTimeout) //nolint:usetesting
 			defer cancel()
 			_ = srv.Shutdown(timedContext)
 			_ = lis.Close()
@@ -1790,7 +1790,7 @@ func testRedisProtocolClassificationInner(t *testing.T, tr *tracer.Tracer, clien
 	redisTeardown := func(_ *testing.T, ctx testContext) {
 		if client, ok := ctx.extras["client"].(*redis2.Client); ok {
 			// t.Context() is canceled before Cleanup functions run, so it cannot be used here.
-			timedContext, cancel := context.WithTimeout(context.Background(), defaultTimeout)
+			timedContext, cancel := context.WithTimeout(context.Background(), defaultTimeout) //nolint:usetesting
 			defer cancel()
 			require.NoError(t, client.FlushDB(timedContext).Err())
 		}
@@ -2755,7 +2755,7 @@ func testRedisSketches(t *testing.T, tr *tracer.Tracer) {
 	require.NoError(t, err)
 	t.Cleanup(func() {
 		// t.Context() is canceled before Cleanup functions run, so it cannot be used here.
-		timedContext, cancel := context.WithTimeout(context.Background(), defaultTimeout)
+		timedContext, cancel := context.WithTimeout(context.Background(), defaultTimeout) //nolint:usetesting
 		defer cancel()
 		require.NoError(t, client.FlushDB(timedContext).Err())
 		require.NoError(t, client.Close())

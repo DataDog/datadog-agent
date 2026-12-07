@@ -187,10 +187,10 @@ func testHTTPProtocolClassification(t *testing.T, tr *tracer.Tracer, clientHost,
 				io.Copy(io.Discard, resp.Body)
 				resp.Body.Close()
 			},
-			teardown: func(_ *testing.T, ctx testContext) {
+			teardown: func(t *testing.T, ctx testContext) {
 				if srv, ok := ctx.extras["server"].(*nethttp.Server); ok {
 					// t.Context() is canceled before Cleanup functions run, so it cannot be used here.
-					timedContext, cancel := context.WithTimeout(context.Background(), defaultTimeout)
+					timedContext, cancel := context.WithTimeout(t.Context(), defaultTimeout)
 					defer cancel()
 					_ = srv.Shutdown(timedContext)
 				}
