@@ -9,6 +9,7 @@ package k8s
 
 import (
 	"fmt"
+	"math"
 
 	"github.com/DataDog/datadog-agent/pkg/collector/corechecks/cluster/orchestrator/collectors"
 	"github.com/DataDog/datadog-agent/pkg/collector/corechecks/cluster/orchestrator/processors"
@@ -68,14 +69,13 @@ func NewCRCollector(name string, groupVersion string) (*CRCollector, error) {
 	}, nil
 }
 
-// maximumCRDQuota returns the user-set max_count, capped at defaultMaximumCRDQuota
-// unless bypass_hard_limit is set.
+// maximumCRDQuota returns the user-set max_count, capped at defaultMaximumCRDQuota.
+// bypass_hard_limit removes every count limit, so max_count is ignored.
 func maximumCRDQuota() int {
-	maxCount := pkgconfigsetup.Datadog().GetInt("orchestrator_explorer.custom_resources.max_count")
 	if pkgconfigsetup.Datadog().GetBool("orchestrator_explorer.custom_resources.bypass_hard_limit") {
-		return maxCount
+		return math.MaxInt
 	}
-	return min(maxCount, defaultMaximumCRDQuota)
+	return min(pkgconfigsetup.Datadog().GetInt("orchestrator_explorer.custom_resources.max_count"), defaultMaximumCRDQuota)
 }
 
 // Informer returns the shared informer.

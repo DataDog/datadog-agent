@@ -8,6 +8,7 @@
 package k8s
 
 import (
+	"math"
 	"testing"
 	"time"
 
@@ -121,8 +122,7 @@ func TestCRCollectorMaximumQuota(t *testing.T) {
 	}{
 		{name: "default", maxCount: 5000, want: 5000},
 		{name: "max count above hard limit", maxCount: 20000, want: defaultMaximumCRDQuota},
-		{name: "hard limit bypassed", maxCount: 20000, bypassHardLimit: true, want: 20000},
-		{name: "hard limit bypassed below limit", maxCount: 5000, bypassHardLimit: true, want: 5000},
+		{name: "bypass ignores max count", maxCount: 5000, bypassHardLimit: true, want: math.MaxInt},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
