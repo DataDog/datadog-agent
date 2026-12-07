@@ -13,7 +13,7 @@ use crate::proto::{
 };
 
 /// The result of scanning one sub task: the matches plus the statistics
-/// reported in the result's `PostgresTable` location.
+/// reported in the result's scan location.
 #[derive(Debug, Default)]
 pub(crate) struct ScanOutcome {
     /// One entry per `(column, rule)` that matched.
@@ -46,37 +46,21 @@ pub(crate) fn build_sds_result(
     outcome: ScanOutcome,
     timing: ScanTiming,
 ) -> SdsResultPayload {
-    let entity = &sub_task.entity;
-
-    let location = proto::ScanLocation {
-        scan_location: Some(proto::scan_location::ScanLocation::PostgresTable(
-            proto::PostgresTable {
-                database_cluster_name: entity.database_cluster_name.clone(),
-                database_instance_name: entity.database_instance_name.clone(),
-                database_host_name: sub_task.connection.host.clone(),
-                database_name: entity.database.clone(),
-                schema_name: entity.schema.clone(),
-                table_name: entity.table.clone(),
-                scanned_row_count: outcome.scanned_row_count,
-                // TODO(DATASEC-354): report ignored columns alongside scanned columns.
-                scanned_columns: outcome
-                    .scanned_columns
-                    .into_iter()
-                    .map(|column| PostgresScannedColumn {
-                        name: column.name,
-                        data_type: column.data_type,
-                    })
-                    .collect(),
-                // TODO(DSEC-227): populate table_row_count if possible.
-                ..Default::default()
-            },
-        )),
-        ..Default::default()
-    };
+    let ScanOutcome {
+        matches,
+        scanned_columns,
+        scanned_row_count,
+    } = outcome;
+    // One builder per platform. Every platform, including an unknown one (its
+    // sub task fails), reports a Postgres table until another engine adds its own.
+    let (resource, location) = postgres_table(sub_task, scanned_columns, scanned_row_count);
 
     let scan_result = ScanResult {
-        table_matches: outcome.matches,
-        location: Some(location),
+        table_matches: matches,
+        location: Some(proto::ScanLocation {
+            scan_location: Some(location),
+            ..Default::default()
+        }),
         duration: timing.duration.as_millis() as i64,
         scan_metadata: Some(ScanMetadata {
             scan_task_metadata: Some(ScanTaskMetadata {
@@ -93,10 +77,7 @@ pub(crate) fn build_sds_result(
 
     SdsResultPayload {
         timestamp: now_unix_millis(),
-        resource: Some(proto::Resource {
-            r#type: "postgres_table".to_string(),
-            name: resource_name(sub_task),
-        }),
+        resource: Some(resource),
         rule_ids: config
             .scanning_rules
             .iter()
@@ -112,6 +93,43 @@ pub(crate) fn build_sds_result(
         scan_results: vec![scan_result],
         ..Default::default()
     }
+}
+
+/// Resource (type and name) and scan location of a Postgres table.
+fn postgres_table(
+    sub_task: &SubTask,
+    scanned_columns: Vec<ScannedColumn>,
+    scanned_row_count: i64,
+) -> (proto::Resource, proto::scan_location::ScanLocation) {
+    let entity = &sub_task.entity;
+    let resource = proto::Resource {
+        r#type: "postgres_table".to_string(),
+        // `<instance_name>.<database>.<schema>.<table>`
+        name: format!(
+            "{}.{}.{}.{}",
+            entity.database_instance_name, entity.database, entity.schema, entity.table
+        ),
+    };
+    let location = proto::scan_location::ScanLocation::PostgresTable(proto::PostgresTable {
+        database_cluster_name: entity.database_cluster_name.clone(),
+        database_instance_name: entity.database_instance_name.clone(),
+        database_host_name: sub_task.connection.host.clone(),
+        database_name: entity.database.clone(),
+        schema_name: entity.schema.clone(),
+        table_name: entity.table.clone(),
+        scanned_row_count,
+        // TODO(DATASEC-354): report ignored columns alongside scanned columns.
+        scanned_columns: scanned_columns
+            .into_iter()
+            .map(|column| PostgresScannedColumn {
+                name: column.name,
+                data_type: column.data_type,
+            })
+            .collect(),
+        // TODO(DSEC-227): populate table_row_count if possible.
+        ..Default::default()
+    });
+    (resource, location)
 }
 
 /// Converts to a protobuf timestamp, clamped to the Unix epoch if earlier.
@@ -130,13 +148,4 @@ fn now_unix_millis() -> i64 {
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_millis() as i64)
         .unwrap_or(0)
-}
-
-/// Resource name (`<instance_name>.<database>.<schema>.<table>`).
-fn resource_name(sub_task: &SubTask) -> String {
-    let entity = &sub_task.entity;
-    format!(
-        "{}.{}.{}.{}",
-        entity.database_instance_name, entity.database, entity.schema, entity.table
-    )
 }
