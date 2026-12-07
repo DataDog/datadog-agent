@@ -2,6 +2,7 @@ import sys
 
 from invoke.context import Context
 
+from tasks.libs.common.color import Color, color_message
 from tasks.libs.common.status import Status
 
 from ..tool import authenticate_sudo, ensure_sudo_privileges, info, is_root
@@ -96,7 +97,7 @@ def check_requirements(
     if echo:
         info("Checking requirements...")
 
-    any_fail = False
+    failed_requirements: list[tuple[str, RequirementState]] = []
 
     if not verbose:
         old_hide = ctx.config["run"]["hide"]
@@ -140,10 +141,10 @@ def check_requirements(
         state = summarize_requirement_states(result)
 
         if echo:
-            print(f"\r{name} {state}")
+            print(f"\r{name} {state}", flush=True)
 
         if state.state == Status.FAIL:
-            any_fail = True
+            failed_requirements.append((name, state))
             requirement_succeded[requirement.__class__] = False
 
             if show_flare_for_failures:
@@ -161,4 +162,9 @@ def check_requirements(
     if not verbose:
         ctx.config["run"]["hide"] = old_hide
 
-    return any_fail
+    if echo and failed_requirements:
+        print(color_message("\nSummary of failed requirements:", Color.RED), flush=True)
+        for name, state in failed_requirements:
+            print(f"- {name} {state}", flush=True)
+
+    return bool(failed_requirements)
