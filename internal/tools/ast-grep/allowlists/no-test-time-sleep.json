@@ -1,7 +1,6 @@
 {
   "cmd/serverless-init/enhanced-metrics/collector_test.go": 2,
   "cmd/serverless-init/lifecycle/forwarder_test.go": 2,
-  "cmd/serverless-init/lifecycle/heartbeat_test.go": 1,
   "cmd/serverless-init/lifecycle/server_test.go": 2,
   "cmd/serverless-init/main_test.go": 1,
   "cmd/system-probe/modules/compliance_test.go": 1,
@@ -125,7 +124,6 @@
   "pkg/process/monitor/process_monitor_test.go": 1,
   "pkg/process/runner/submitter_test.go": 2,
   "pkg/remoteflags/configkey_test.go": 1,
-  "pkg/remoteflags/flags_test.go": 6,
   "pkg/rshell/allowedpaths/context_file_linux_test.go": 5,
   "pkg/rshell/allowedpaths/context_file_test.go": 4,
   "pkg/rshell/allowedpaths/sandbox_test.go": 3,

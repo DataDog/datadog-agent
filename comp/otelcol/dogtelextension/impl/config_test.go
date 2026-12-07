@@ -71,7 +71,7 @@ func TestCreateDefaultConfig(t *testing.T) {
 	cfg := createDefaultConfig().(*Config)
 	require.NotNil(t, cfg.EnableMetadataCollection)
 	assert.True(t, *cfg.EnableMetadataCollection)
-	assert.Equal(t, 300, cfg.MetadataInterval)
+	assert.Zero(t, cfg.MetadataInterval, "the Agent's host metadata interval")
 	assert.False(t, cfg.EnableTaggerServer)
 	assert.Equal(t, 0, cfg.TaggerServerPort)
 	assert.Equal(t, "localhost", cfg.TaggerServerAddr)

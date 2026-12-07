@@ -7,6 +7,7 @@ package process
 
 import (
 	"crypto/rand"
+	_ "embed"
 	"encoding/json"
 	"fmt"
 	"strings"
@@ -23,6 +24,12 @@ import (
 	"github.com/DataDog/datadog-agent/test/e2e-framework/testing/environments"
 	awshost "github.com/DataDog/datadog-agent/test/e2e-framework/testing/provisioners/aws/host"
 )
+
+//go:embed fixtures/stop_process_tree.ps1
+var stopProcessTreeScript string
+
+//go:embed fixtures/start_process.ps1
+var startProcessScript string
 
 // Keep this regression independent of the Defender, Chocolatey, and DiskSpd
 // setup used by windowsTestSuite: it needs only the Agent and fakeintake.
@@ -60,20 +67,21 @@ func (s *windowsCommandLineSecretsSuite) TestCommandLineSecretsNotLogged() {
 	// CIM preserves the nested cmd.exe quotes and starts a process that outlives
 	// the SSH command. Keep it alive across multiple process-check runs.
 	cmdline := `cmd.exe /c ""` + scriptPath + `" --auth PAT --token ` + fakeSecret + `"`
-	out := host.MustExecute(fmt.Sprintf(`Invoke-CimMethod -ClassName Win32_Process -MethodName Create -Arguments @{CommandLine='%s'} | Select-Object ReturnValue, ProcessId | ConvertTo-Json -Compress`, cmdline))
+	out := host.MustExecute(fmt.Sprintf(`& { %s } -CommandLine '%s'`, startProcessScript, cmdline))
 	var created struct {
-		ReturnValue uint32
-		ProcessID   int32
+		ProcessID         int32
+		CreationTimeTicks int64
+		CommandLine       string
 	}
 	require.NoError(t, json.Unmarshal([]byte(out), &created))
-	require.Zero(t, created.ReturnValue, "Win32_Process.Create failed")
 	require.Positive(t, created.ProcessID)
+	require.Positive(t, created.CreationTimeTicks)
 	pid := created.ProcessID
 	t.Cleanup(func() {
-		_, err := host.Execute(fmt.Sprintf(`taskkill /PID %d /T /F`, pid))
+		_, err := host.Execute(fmt.Sprintf(`& { %s } -RootProcessId %d -RootCreationTimeTicks %d`, stopProcessTreeScript, pid, created.CreationTimeTicks))
 		assert.NoError(t, err)
 	})
-	observed := host.MustExecute(fmt.Sprintf(`(Get-CimInstance Win32_Process -Filter 'ProcessId=%d').CommandLine`, pid))
+	observed := created.CommandLine
 	t.Logf("Test process command line: %s", strings.TrimSpace(observed))
 	require.Equal(t, cmdline, strings.TrimSpace(observed))
 

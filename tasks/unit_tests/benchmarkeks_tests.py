@@ -336,6 +336,15 @@ class TestDoneComment(unittest.TestCase):
             f"Results of the benchmark of commit `a6c0b31b`, in [its pipeline]({PIPELINE_URL}).\n\nReport\n",
         )
 
+    def test_dashboard(self):
+        report_ = {**report("unchanged"), "dashboard_url": "https://dddev.datadoghq.com/dashboard/abc"}
+        comment = done_comment(JOB_URL, PIPELINE_URL, "a6c0b31b", report_, "Report\n")
+        self.assertIn(
+            f"in [its pipeline]({PIPELINE_URL}). Graphs and profiles of the run: "
+            "[dashboard](https://dddev.datadoghq.com/dashboard/abc).\n\nReport\n",
+            comment,
+        )
+
     def test_failed(self):
         comment = done_comment(JOB_URL, PIPELINE_URL, "a6c0b31b", None, None)
         self.assertTrue(comment.startswith(FAILED_BUTTON.markdown(JOB_URL) + "\n\n"))

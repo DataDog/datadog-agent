@@ -1,0 +1,26 @@
+load("@rules_go//go:def.bzl", "go_library")
+load("//bazel/rules/go:dd_agent_go_test.bzl", "dd_agent_go_test")
+
+go_library(
+    name = "flare",
+    srcs = ["runner.go"],
+    importpath = "github.com/DataDog/datadog-agent/comp/core/remoteagent/flare",
+    visibility = ["//visibility:public"],
+    deps = [
+        "//comp/core/flare/builder",
+        "//comp/core/flare/helpers",
+        "//comp/core/flare/types",
+        "//comp/core/log/def",
+    ],
+)
+
+dd_agent_go_test(
+    name = "flare_test",
+    srcs = ["runner_test.go"],
+    embed = [":flare"],
+    deps = [
+        "//comp/core/flare/helpers",
+        "//comp/core/flare/types",
+        "//comp/core/log/def",
+    ],
+)
