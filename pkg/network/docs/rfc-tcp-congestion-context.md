@@ -134,6 +134,22 @@ states mean a cwnd cut for loss-based algorithms, but not necessarily for
 model-based ones). The first backend version may use one generic reading and
 refine it per flavor later.
 
+## Increments and gating (Augustin, 2026-12-02)
+
+- **Increment 1:** congestion algorithm enum, MSS/cwnd/ssthresh (last),
+  segments and retransmits per `icsk_ca_state`.
+- **Increment 2:** `chrono_stat` limited-by times (busy/rwnd/sndbuf).
+- **Everything is off by default** behind a system-probe config option under
+  `network_config` (name TBD, e.g. `network_config.collect_tcp_congestion_context`),
+  one switch (or one per increment). When off: no `tcp_sock` reads, no
+  state-change hook attached, no map-entry growth beyond layout, fields unknown.
+- **Remote Config:** to be investigated. Initial check shows the existing
+  congestion fields are not config-gated and I found no NPM remote-config
+  plumbing in `pkg/network/config`; system-probe has some remote-config use in
+  `cmd/system-probe/subcommands/run`. Runtime toggling of an eBPF hook/constant
+  may require tracer reload (constants are set at load). Start with a static
+  config option; RC only if a live toggle is feasible.
+
 ## Unknown-name logging
 
 Kernel can only hand userspace a bounded fixed-size record. Option: on first
