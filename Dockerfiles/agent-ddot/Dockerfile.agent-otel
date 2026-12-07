@@ -130,15 +130,28 @@ ARG CI_SERVER_HOST
 ARG CI_PROJECT_PATH
 ARG PACKAGE_TYPE
 RUN --mount=type=secret,id=ci_job_token \
+    # The credential helper is set through the environment so that every git
+    # command in this step can authenticate, not only the clone: a treeless
+    # clone lazy-fetches trees and blobs during the pinned checkout below.
+    # The environment is not persisted into the image, and the remote URL stays
+    # free of credentials so the job token cannot end up in .git/config inside
+    # a layer exported to a registry cache.
+    export GIT_CONFIG_COUNT=1 \
+        GIT_CONFIG_KEY_0=credential.helper \
+        GIT_CONFIG_VALUE_0='!f() { echo username=gitlab-ci-token; echo "password=$(cat /run/secrets/ci_job_token)"; }; f' && \
+    cloned=false; \
     if [ -n "${CI_PROJECT_PATH}" ]; then \
-        # The remote URL stays free of credentials so the job token cannot end up
-        # in .git/config inside the image: it is only read from the mounted
-        # BuildKit secret, through a one-shot credential helper.
-        git -c credential.helper='!f() { echo username=gitlab-ci-token; echo "password=$(cat /run/secrets/ci_job_token)"; }; f' \
-            clone --filter=tree:0 "https://${CI_SERVER_HOST}/${CI_PROJECT_PATH}.git" datadog-agent-tmp || true; \
-        [ -d datadog-agent-tmp/.git ] && mv datadog-agent-tmp datadog-agent || rm -rf datadog-agent-tmp; \
+        # Decide on the clone's exit status, not on the presence of .git: a
+        # failed clone must fall back to the public repository (public pipelines
+        # run on a GitLab project that does not serve git), never a partial one.
+        if git clone --filter=tree:0 "https://${CI_SERVER_HOST}/${CI_PROJECT_PATH}.git" datadog-agent-tmp; then \
+            mv datadog-agent-tmp datadog-agent && cloned=true; \
+        else \
+            rm -rf datadog-agent-tmp; \
+            echo "clone of the pipeline project failed; falling back to the public GitHub repository" >&2; \
+        fi; \
     fi; \
-    if [ ! -d datadog-agent/.git ]; then \
+    if [ "${cloned}" != true ]; then \
         git clone --branch "${AGENT_GIT_REF}" --filter=tree:0 https://github.com/DataDog/datadog-agent.git datadog-agent; \
     fi && \
     if [ -n "${DD_GIT_COMMIT_SHA}" ]; then \
