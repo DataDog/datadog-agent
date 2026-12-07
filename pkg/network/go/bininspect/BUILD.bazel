@@ -55,6 +55,7 @@ unstripped_go_binary(
     pure = "on",
     race = "off",
     target_compatible_with = ["@platforms//os:linux"],
+    visibility = ["//bazel/kmt:__subpackages__"],
 )
 
 dd_agent_go_test(
