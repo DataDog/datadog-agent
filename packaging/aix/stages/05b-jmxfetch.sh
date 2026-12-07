@@ -6,7 +6,7 @@ SCRIPT_DIR=$(cd "$(dirname "$0")" && pwd)
 # shellcheck source=/dev/null
 . "$SCRIPT_DIR/../lib/env.sh"
 
-STAGE_NAME="04b-jmxfetch"
+STAGE_NAME="05b-jmxfetch"
 LOG="$BUILD_DIR/logs/$STAGE_NAME.log"
 
 # JMXFetch fat JAR from Maven Central — GitHub releases carry no artifacts.
@@ -25,28 +25,33 @@ sha256() {
 }
 
 # fetch_cached URL DEST SHA256 — download once, verify, keep in $BUILD_DIR/sources.
-# A partial download (or stale checksum) is re-downloaded once before failing.
+# A failed transfer never reaches the cache; retry the download instead.
 fetch_cached() {
     _url=$1; _dest=$2; _sum=$3
-    _try=0
-    while [ "$_try" -lt 2 ]; do
-        if [ -f "$_dest" ]; then
-            log "Using cached $(basename "$_dest")"
-        else
+    if [ ! -f "$_dest" ]; then
+        _try=0
+        while [ "$_try" -lt 2 ]; do
             log "Downloading $(basename "$_dest")"
-            curl -fSL -o "$_dest.tmp" "$_url"
-            mv "$_dest.tmp" "$_dest"
+            if curl -fSL -o "$_dest.tmp" "$_url" && mv "$_dest.tmp" "$_dest"; then
+                break
+            fi
+            rm -f "$_dest.tmp" "$_dest"
+            _try=$((_try + 1))
+        done
+        if [ ! -f "$_dest" ]; then
+            log "ERROR: download failed for $(basename "$_dest")"
+            return 1
         fi
-        ACTUAL=$(sha256 "$_dest")
-        if [ "$ACTUAL" = "$_sum" ]; then
-            return 0
-        fi
-        log "Checksum mismatch for $(basename "$_dest") (expected $_sum, got $ACTUAL) — retrying download"
+    else
+        log "Using cached $(basename "$_dest")"
+    fi
+    ACTUAL=$(sha256 "$_dest")
+    if [ "$ACTUAL" != "$_sum" ]; then
+        log "ERROR: checksum mismatch for $(basename "$_dest") (expected $_sum, got $ACTUAL)"
         rm -f "$_dest"
-        _try=$((_try + 1))
-    done
-    log "ERROR: checksum mismatch for $(basename "$_dest") after retry"
-    return 1
+        return 1
+    fi
+    return 0
 }
 
 # Redirect all output to log file (follow with: tail -f $LOG)
@@ -74,8 +79,8 @@ mkdir -p "$SOURCES"
 
 # ─── Step 1: Download jar and license ────────────────────────────────────────
 
-fetch_cached "$JMXFETCH_URL" "$SOURCES/$JMXFETCH_JAR" "$JMXFETCH_SHA256" || exit 1
-fetch_cached "$JMXFETCH_LICENSE_URL" "$SOURCES/jmxfetch-${JMXFETCH_VERSION}-LICENSE" "$JMXFETCH_LICENSE_SHA256" || exit 1
+fetch_cached "$JMXFETCH_URL" "$SOURCES/$JMXFETCH_JAR" "$JMXFETCH_SHA256"
+fetch_cached "$JMXFETCH_LICENSE_URL" "$SOURCES/jmxfetch-${JMXFETCH_VERSION}-LICENSE" "$JMXFETCH_LICENSE_SHA256"
 
 # ─── Step 2: Install into the staging tree ────────────────────────────────────
 #
