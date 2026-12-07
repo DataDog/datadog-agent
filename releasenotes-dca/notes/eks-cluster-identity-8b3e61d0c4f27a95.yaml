@@ -15,14 +15,16 @@ features:
     Cluster Agent also adds them to its own tags.
 
     This makes one outbound HTTPS call to the EKS API of the cluster's Region the first time the
-    identity is needed, then caches the result. The call honors the standard AWS settings for
+    identity is needed, or one per name tried when the first name is stale, then caches the
+    result. The call honors the standard AWS settings for
     credentials, Region, proxies, FIPS, dual-stack, and custom endpoints. The cluster name comes
     from the ``kubernetes.io/cluster/<name>`` EC2 tag of the Cluster Agent's node, or from
     ``cluster_name`` when that tag is not available. When the cluster CA mounted in the Cluster
     Agent pod can be read, the answer is used only if its certificate authority matches, so a
     stale or reused cluster name does not tag data with another cluster's ARN. If that name
-    names another cluster or no cluster, the node's other ``kubernetes.io/cluster/<name>`` tags
-    are tried, then ``cluster_name``, each with the same check. When the CA cannot be read, only
+    names another cluster, no cluster, or a cluster the Cluster Agent may not describe, the
+    node's other ``kubernetes.io/cluster/<name>`` tags are tried, then ``cluster_name``, each
+    with the same check. When the CA cannot be read, only
     the first EC2 tag name in sorted order is used, without that check.
 
     The EC2 tag and the Region fallback are read through the instance metadata service, which a
