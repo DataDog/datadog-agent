@@ -10,6 +10,7 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+	"testing/synctest"
 
 	severityeventsdef "github.com/DataDog/datadog-agent/comp/anomalydetection/severityevents/def"
 	"github.com/DataDog/datadog-agent/comp/logs/agent/config"
@@ -461,6 +462,99 @@ func TestDecoderWithInterleavedPartialStreams(t *testing.T) {
 			}
 			require.Equal(t, totalRawDataLen, outputs[len(outputs)-1].RawDataLenForCheckpoint())
 		})
+	}
+}
+
+func TestSampledDecoderPartialCheckpoints(t *testing.T) {
+	const timestamp = "2024-01-01T00:00:00.000000000Z "
+	const first = timestamp + "stdout F repeat job\n"
+	const partial = timestamp + "stderr P repeat \n"
+	const zeroDrop = timestamp + "stdout F repeat job\n"
+	const heldKeep = timestamp + "stdout F hold checkpoint\n"
+	const catchupDrop = timestamp + "stderr F job\n"
+	const last = timestamp + "stdout F last keep\n"
+	synctest.Test(t, func(t *testing.T) {
+		d := InitializeDecoderForTest(sources.NewLogSource("checkpoint-test", samplingTestConfig(false)), kubernetes.New())
+		d.Start()
+		d.InputChan() <- NewInput([]byte(first + partial + zeroDrop + heldKeep))
+		for _, want := range []struct {
+			text string
+			raw  int
+			cp   int
+		}{{"repeat job", len(first), len(first)}, {"hold checkpoint", len(heldKeep), 0}} {
+			m := <-d.OutputChan()
+			require.False(t, m.IsCheckpointOnly())
+			require.Equal(t, want.text, string(m.GetContent()))
+			require.Equal(t, want.raw, m.RawDataLen)
+			require.Equal(t, want.cp, m.RawDataLenForCheckpoint())
+		}
+		// The next completion is dropped and must emit without a later keep.
+		d.InputChan() <- NewInput([]byte(catchupDrop))
+		synctest.Wait()
+		select {
+		case m := <-d.OutputChan():
+			require.True(t, m.IsCheckpointOnly())
+			require.Equal(t, len(partial+zeroDrop+heldKeep+catchupDrop), m.RawDataLenForCheckpoint())
+		default:
+			t.Fatal("positive catch-up delta was not emitted immediately")
+		}
+		d.InputChan() <- NewInput([]byte(last))
+		m := <-d.OutputChan()
+		require.Equal(t, "last keep", string(m.GetContent()))
+		require.Equal(t, len(last), m.RawDataLenForCheckpoint())
+		d.Stop()
+		_, open := <-d.OutputChan()
+		require.False(t, open)
+		require.EqualValues(t, 6, d.GetLineCount())
+	})
+}
+
+func TestSampledDecoderShutdownCheckpoint(t *testing.T) {
+	const group = "2024-01-15 10:30:45 routine request\nrequest details\n"
+	for _, mode := range []string{"regex", "combining"} {
+		t.Run(mode, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				cfg := samplingTestConfig(mode == "combining")
+				if mode == "regex" {
+					cfg.ProcessingRules = []*config.ProcessingRule{{Type: config.MultiLine, Regex: regexp.MustCompile(`^2024-`)}}
+				}
+				d := InitializeDecoderForTest(sources.NewLogSource("checkpoint-test", cfg), noop.New())
+				d.Start()
+				d.InputChan() <- NewInput([]byte(group + group))
+				first := <-d.OutputChan()
+				require.False(t, first.IsCheckpointOnly())
+				require.Equal(t, `2024-01-15 10:30:45 routine request\nrequest details`, string(first.GetContent()))
+				require.Equal(t, len(group), first.RawDataLenForCheckpoint())
+				synctest.Wait()
+				select {
+				case m := <-d.OutputChan():
+					t.Fatalf("second group was emitted before shutdown: %+v", m)
+				default:
+				}
+				d.Stop()
+				marker, open := <-d.OutputChan()
+				require.True(t, open)
+				require.True(t, marker.IsCheckpointOnly())
+				require.Equal(t, len(group), marker.RawDataLenForCheckpoint())
+				_, open = <-d.OutputChan()
+				require.False(t, open)
+				require.EqualValues(t, 4, d.GetLineCount())
+			})
+		})
+	}
+}
+
+func samplingTestConfig(autoMultiline bool) *config.LogsConfig {
+	enabled, rate, burst, threshold := true, 0.0, 1.0, 1.0
+	return &config.LogsConfig{
+		AutoMultiLine: &autoMultiline,
+		ExperimentalAdaptiveSampling: &config.SourceAdaptiveSamplingOptions{
+			Enabled:        &enabled,
+			RateLimit:      &rate,
+			BurstSize:      &burst,
+			MatchThreshold: &threshold,
+			Include:        []*config.AdaptiveSamplingRule{{Regex: `^(?:2024-|repeat job$)`}},
+		},
 	}
 }
 
@@ -1606,8 +1700,28 @@ func TestBuildLineHandlerScopedSeverityIsolation(t *testing.T) {
 	checkoutHandler.process(NewInput([]byte("checkout request 3")))
 	billingHandler.process(NewInput([]byte("billing request 2")))
 	billingHandler.process(NewInput([]byte("billing request 3")))
-	assert.Len(t, checkoutOut, 3)
-	assert.Len(t, billingOut, 1)
+
+	countMessages := func(ch chan *message.Message) (content, checkpointOnly int) {
+		for {
+			select {
+			case msg := <-ch:
+				if msg.HasContent() {
+					content++
+				} else {
+					checkpointOnly++
+				}
+			default:
+				return content, checkpointOnly
+			}
+		}
+	}
+
+	checkoutContent, checkoutCheckpoints := countMessages(checkoutOut)
+	billingContent, billingCheckpoints := countMessages(billingOut)
+	assert.Equal(t, 3, checkoutContent)
+	assert.Equal(t, 0, checkoutCheckpoints)
+	assert.Equal(t, 1, billingContent)
+	assert.Equal(t, 2, billingCheckpoints)
 }
 
 func BenchmarkBuildSeverityProvider(b *testing.B) {

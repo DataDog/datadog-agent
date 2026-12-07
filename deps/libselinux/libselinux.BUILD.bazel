@@ -1,5 +1,6 @@
 load("@@//bazel/rules/dd_packaging:dd_cc_packaged.bzl", "dd_cc_packaged")
 load("@@//compliance/rules:purl.bzl", "purl_for_generic")
+load("@libselinux_constants//:constants.bzl", "URL", "VERSION")
 load("@package_metadata//rules:package_metadata.bzl", "package_metadata")
 load("@rules_cc//cc:defs.bzl", "cc_library", "cc_shared_library")
 load("@rules_license//rules:license.bzl", "license")
@@ -13,15 +14,13 @@ package(
     ],
 )
 
-VERSION = "3.11"
-
 package_metadata(
     name = "package_metadata",
     attributes = [
         ":license",
     ],
     purl = purl_for_generic(
-        download_url = "https://github.com/SELinuxProject/selinux/releases/download/{version}/libselinux-{version}.tar.gz",
+        download_url = URL,
         package = "libselinux",
         version = VERSION,
     ),
