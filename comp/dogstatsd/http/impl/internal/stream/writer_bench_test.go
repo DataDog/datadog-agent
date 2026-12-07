@@ -44,23 +44,29 @@ func benchMetrics(typ pb.MetricType, n int) []written {
 func BenchmarkWriter(b *testing.B) {
 	for _, typ := range []pb.MetricType{pb.MetricType_Count, pb.MetricType_MergeableGauge, pb.MetricType_Sketch} {
 		b.Run(typ.String(), func(b *testing.B) {
-			ms := benchMetrics(typ, 10000)
-			w, err := NewWriter(io.Discard, 256<<10)
-			if err != nil {
-				b.Fatal(err)
-			}
-			b.ReportAllocs()
-			for b.Loop() {
-				for i := range ms {
-					if err := ms[i].write(w); err != nil {
-						b.Fatal(err)
-					}
-				}
-				if err := w.Flush(); err != nil {
-					b.Fatal(err)
-				}
-			}
-			b.ReportMetric(float64(b.Elapsed().Nanoseconds())/float64(b.N*len(ms)), "ns/metric")
+			benchmarkWriter(b, benchMetrics(typ, 10000))
+		})
+		b.Run(typ.String()+"/tagset_ids", func(b *testing.B) {
+			benchmarkWriter(b, withTagsetIDs(benchMetrics(typ, 10000)))
 		})
 	}
+}
+
+func benchmarkWriter(b *testing.B, ms []written) {
+	w, err := NewWriter(io.Discard, 256<<10, maxTagsetID(ms))
+	if err != nil {
+		b.Fatal(err)
+	}
+	b.ReportAllocs()
+	for b.Loop() {
+		for i := range ms {
+			if err := ms[i].write(w); err != nil {
+				b.Fatal(err)
+			}
+		}
+		if err := w.Flush(); err != nil {
+			b.Fatal(err)
+		}
+	}
+	b.ReportMetric(float64(b.Elapsed().Nanoseconds())/float64(b.N*len(ms)), "ns/metric")
 }
