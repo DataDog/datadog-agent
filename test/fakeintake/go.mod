@@ -7,7 +7,7 @@ replace github.com/DataDog/datadog-agent/pkg/proto => ../../pkg/proto
 
 require (
 	github.com/DataDog/agent-payload/v5 v5.0.106
-	github.com/DataDog/datadog-agent/pkg/proto v0.53.2-rc.19.0.20261126164303-11c20760b7df
+	github.com/DataDog/datadog-agent/pkg/proto v0.53.2-rc.19.0.20261202111331-898c59135e55
 	github.com/benbjohnson/clock v1.3.5
 	github.com/cenkalti/backoff/v4 v4.2.1
 	github.com/kr/pretty v0.3.1
