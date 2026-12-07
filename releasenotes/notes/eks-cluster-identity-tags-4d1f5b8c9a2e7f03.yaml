@@ -15,6 +15,9 @@ features:
     permission. The tags are omitted when the identity is not available. If the Cluster Agent
     is not reachable when a node Agent starts, the node Agent waits for it up to 10 seconds,
     only when local data shows the node is on EKS: an EKS Fargate sidecar, or a pod service
-    account token issued by EKS. Other nodes do not wait. An EKS node without that evidence,
-    for example when the Agent pod does not mount a service account token, gets the tags in
-    its host metadata only.
+    account token issued by EKS. Other nodes do not wait. If the Cluster Agent becomes
+    reachable after those 10 seconds, host metadata gets the tags on a later refresh, but
+    container data and APM traces stay without them until the node Agent restarts. On EKS
+    Fargate, which has no host metadata, the tags stay missing until the sidecar restarts. An
+    EKS node without that evidence, for example when the Agent pod does not mount a service
+    account token, gets the tags in its host metadata only.

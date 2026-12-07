@@ -12,6 +12,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -72,7 +73,7 @@ var ErrNotDetermined = errors.New("EKS cluster identity is not determined yet")
 // Injectable for tests; production values are the real detectors.
 var (
 	detectDistribution   = cloudprovider.DCAGetDistribution
-	ec2ClusterName       = clusterNameFromEC2Tags
+	ec2ClusterNames      = clusterNamesFromEC2Tags
 	ec2Tags              = ec2tags.GetTags
 	configuredCluster    = clustername.GetClusterName
 	resolveIdentityByKey = eks.GetClusterIdentity
@@ -83,6 +84,9 @@ var (
 type discoveredName struct {
 	name    string
 	fromEC2 bool
+	// others are the node's other kubernetes.io/cluster/<name> tag names, in order. They are
+	// tried, with the CA check, when name fails it.
+	others []string
 	// timedOut is set when the EC2 tag lookup ran out of time, so the tags may hold the name.
 	timedOut bool
 	// recheck is set when an EC2 tag name failed the CA check and is only kept until the next
@@ -245,6 +249,16 @@ func resolve(ctx context.Context) (*eks.ClusterIdentity, error) {
 		clusterCA = nil
 	}
 	id, err := resolveIdentityByKey(ctx, discovered.name, clusterCA)
+	if clusterCA != nil && isOtherCluster(err) {
+		// The name may be stale: a node can carry the tag of an older cluster, and that name
+		// can sort first. Try the node's other cluster tags, then the configured name. Each is
+		// used only when it passes the CA check, which proves it is this cluster.
+		if fallback, ok := resolveOtherNames(ctx, discovered, clusterCA); ok {
+			return fallback, nil
+		} else if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+			return nil, fmt.Errorf("%w: %w", ErrNotDetermined, ctx.Err())
+		}
+	}
 	if errors.Is(err, context.DeadlineExceeded) {
 		// The resolve ran out of its own budget. pkg/util/eks remembers that for a couple of
 		// seconds only, so a node may ask again within its startup budget.
@@ -258,6 +272,50 @@ func resolve(ctx context.Context) (*eks.ClusterIdentity, error) {
 		cache.Cache.Set(cache.BuildAgentKey("eks", "cluster-name"), discovered, clusterNameRetryTTL)
 	}
 	return id, err
+}
+
+// isOtherCluster reports whether DescribeCluster showed the name is not this cluster: it names
+// a cluster with another CA, or no cluster at all. Other failures (AccessDenied, throttling, a
+// timeout) would fail the same way for any name, so they are not a reason to try another.
+func isOtherCluster(err error) bool {
+	if errors.Is(err, eks.ErrClusterMismatch) {
+		return true
+	}
+	var coded interface{ ErrorCode() string }
+	return errors.As(err, &coded) && coded.ErrorCode() == "ResourceNotFoundException"
+}
+
+// resolveOtherNames tries, after the discovered name failed, the node's other EC2 cluster tag
+// names and then the configured cluster name. clusterCA must be set: a name is used only when
+// DescribeCluster returns this cluster's CA for it. The first name that passes is cached as the
+// discovered name: for good when it is an EC2 tag name, for clusterNameRetryTTL when it is the
+// configured name, as when it is the only name.
+func resolveOtherNames(ctx context.Context, discovered discoveredName, clusterCA []byte) (*eks.ClusterIdentity, bool) {
+	candidates := slices.Clone(discovered.others)
+	if discovered.fromEC2 {
+		if configured := configuredCluster(ctx, ""); configured != "" && configured != discovered.name && !slices.Contains(candidates, configured) {
+			candidates = append(candidates, configured)
+		}
+	}
+	for _, name := range candidates {
+		if ctx.Err() != nil {
+			return nil, false
+		}
+		id, err := resolveIdentityByKey(ctx, name, clusterCA)
+		if err != nil {
+			log.Debugf("EKS cluster name %q is not this cluster either: %v", name, err)
+			continue
+		}
+		fromEC2 := slices.Contains(discovered.others, name)
+		ttl := cache.NoExpiration
+		if !fromEC2 {
+			ttl = clusterNameRetryTTL
+		}
+		log.Infof("EKS cluster name %q did not match this cluster, using %q, which does", discovered.name, name)
+		cache.Cache.Set(cache.BuildAgentKey("eks", "cluster-name"), discoveredName{name: name, fromEC2: fromEC2}, ttl)
+		return id, true
+	}
+	return nil, false
 }
 
 // containsCertificate reports whether a PEM bundle holds at least one certificate.
@@ -274,32 +332,31 @@ func containsCertificate(bundle []byte) bool {
 	}
 }
 
-// clusterNameFromEC2Tags returns the EKS cluster name from the node's kubernetes.io/cluster/<name>
-// EC2 tags. A node can carry several (a migrated node group, a tag copied from another
-// cluster) and their order is not stable, so the smallest name is picked to get the same answer
-// every time. The shared ec2tags.GetClusterName keeps its first-tag behavior, which other
-// callers (kube_cluster_name) depend on.
-func clusterNameFromEC2Tags(ctx context.Context) (string, error) {
+// clusterNamesFromEC2Tags returns the EKS cluster names from the node's
+// kubernetes.io/cluster/<name> EC2 tags, sorted and without duplicates. A node can carry several
+// (a migrated node group, a tag copied from another cluster) and their order is not stable, so
+// they are sorted to try them in the same order every time. The shared ec2tags.GetClusterName
+// keeps its first-tag behavior, which other callers (kube_cluster_name) depend on.
+func clusterNamesFromEC2Tags(ctx context.Context) ([]string, error) {
 	tags, err := ec2Tags(ctx)
 	if err != nil {
-		return "", err
+		return nil, err
 	}
 	const prefix = "kubernetes.io/cluster/"
-	name := ""
+	var names []string
 	for _, tag := range tags {
 		key, _, _ := strings.Cut(tag, ":")
 		candidate, ok := strings.CutPrefix(key, prefix)
 		if !ok || candidate == "" {
 			continue
 		}
-		if name == "" || candidate < name {
-			name = candidate
-		}
+		names = append(names, candidate)
 	}
-	if name == "" {
-		return "", errors.New("no kubernetes.io/cluster tag in the EC2 tags")
+	if len(names) == 0 {
+		return nil, errors.New("no kubernetes.io/cluster tag in the EC2 tags")
 	}
-	return name, nil
+	slices.Sort(names)
+	return slices.Compact(names), nil
 }
 
 func discoverClusterName(ctx context.Context) discoveredName {
@@ -322,11 +379,11 @@ func discoverClusterName(ctx context.Context) discoveredName {
 		lookupTimeout = min(lookupTimeout, time.Until(deadline)-describeClusterReserve)
 	}
 	lookupCtx, cancel := context.WithTimeout(ctx, lookupTimeout)
-	clusterName, err := ec2ClusterName(lookupCtx)
+	clusterNames, err := ec2ClusterNames(lookupCtx)
 	timedOut := lookupCtx.Err() != nil
 	cancel()
-	if err == nil && clusterName != "" {
-		discovered := discoveredName{name: clusterName, fromEC2: true}
+	if err == nil && len(clusterNames) > 0 && clusterNames[0] != "" {
+		discovered := discoveredName{name: clusterNames[0], fromEC2: true, others: clusterNames[1:]}
 		cache.Cache.Set(cacheKey, discovered, cache.NoExpiration)
 		return discovered
 	}
