@@ -93,6 +93,31 @@ func TestCheckCLCRunnersHealth_IssueIDScopedPerCluster(t *testing.T) {
 	assert.Nil(t, hpA.GetIssue(idB), "cluster A must not report under cluster B's id")
 }
 
+// TestCheckCLCRunnersHealth_ResolvesStaleIDAfterIdentityChange guards against a
+// mid-outage cluster-identity change: if the issue was reported under a
+// hostname-fallback id (before ResourceID resolved the cluster id), recovery must
+// still clear it. Resolution looks up active ids by issue name, so it clears the
+// stale id even though the current computed id now differs.
+func TestCheckCLCRunnersHealth_ResolvesStaleIDAfterIdentityChange(t *testing.T) {
+	fakeTagger := taggerfxmock.SetupFakeTagger(t)
+	staleID := missingclcrunners.IssueID + ":old-hostname"
+	reported, err := (&missingclcrunners.MissingCLCRunnersIssue{}).BuildIssue(map[string]string{})
+	require.NoError(t, err)
+	reported.Id = staleID
+	// Cluster identity has since resolved to a different value.
+	hp := healthplatformmock.New(t,
+		healthplatformmock.WithResourceIdentity("cluster", testClusterID),
+		healthplatformmock.WithIssue(reported))
+	d := newDispatcher(fakeTagger, hp)
+	require.NotEqual(t, staleID, d.missingRunnersIssueID())
+
+	// No stranded/pending checks: recovered.
+	d.checkCLCRunnersHealth()
+
+	assert.Nil(t, hp.GetIssue(staleID), "stale hostname-scoped issue must be resolved on recovery")
+	assert.Equal(t, []string{staleID}, hp.ResolvedIDs())
+}
+
 // TestCheckCLCRunnersHealth_NoIssueDuringStartupWindow is the debounce guarantee:
 // freshly-scheduled checks with no workers yet must NOT raise an issue until they
 // are stuck past the unscheduled-check threshold.

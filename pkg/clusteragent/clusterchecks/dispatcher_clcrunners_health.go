@@ -8,7 +8,6 @@
 package clusterchecks
 
 import (
-	"slices"
 	"strconv"
 
 	"github.com/DataDog/datadog-agent/comp/healthplatform/issues/missingclcrunners"
@@ -47,12 +46,10 @@ func (d *dispatcher) checkCLCRunnersHealth() {
 		return
 	}
 
-	// Recovered: every cluster check can be placed. Clear the issue only if it is
-	// currently active, so we don't re-emit a resolved tombstone on every tick.
-	activeIDs := d.healthPlatform.GetActiveIssueIDsByIssueName(missingclcrunners.IssueName)
-	if slices.Contains(activeIDs, d.missingRunnersIssueID()) {
-		d.resolveMissingCLCRunnersIssue()
-	}
+	// Recovered: every cluster check can be placed. Clear any active issue of this
+	// (singleton-per-cluster) type. resolveMissingCLCRunnersIssue is a no-op when
+	// none is active, so we don't re-emit a resolved tombstone on every tick.
+	d.resolveMissingCLCRunnersIssue()
 }
 
 // missingRunnersIssueID returns the per-cluster-scoped issue id. The backend
@@ -120,13 +117,16 @@ func (d *dispatcher) reportMissingCLCRunnersIssue(strandedChecks int) {
 	}
 }
 
-// resolveMissingCLCRunnersIssue clears the missing cluster check runners health
-// issue. It is safe to call when the issue is not currently active.
+// resolveMissingCLCRunnersIssue clears the active issues of this type, looked up
+// by name rather than by a recomputed id so a changed cluster identity can't
+// orphan a stale id. No-op when none is active.
 func (d *dispatcher) resolveMissingCLCRunnersIssue() {
 	if d.healthPlatform == nil {
 		return
 	}
-	// In-process callers ignore the queue-full error (nothing to retry); a
-	// subsequent tick re-attempts resolution if the issue is still active.
-	_ = d.healthPlatform.ResolveIssue(d.missingRunnersIssueID())
+	for _, id := range d.healthPlatform.GetActiveIssueIDsByIssueName(missingclcrunners.IssueName) {
+		// In-process callers ignore the queue-full error (nothing to retry); a
+		// subsequent tick re-attempts resolution if the issue is still active.
+		_ = d.healthPlatform.ResolveIssue(id)
+	}
 }
