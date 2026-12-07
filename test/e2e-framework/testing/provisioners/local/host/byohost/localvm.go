@@ -27,13 +27,16 @@ import (
 	"github.com/DataDog/datadog-agent/test/e2e-framework/testing/environments"
 	"github.com/DataDog/datadog-agent/test/e2e-framework/testing/provisioners"
 	sshutils "github.com/DataDog/datadog-agent/test/e2e-framework/testing/utils/ssh"
+	fakeintakeversion "github.com/DataDog/datadog-agent/test/fakeintake/version"
 )
 
-// localVMFakeIntakeContainer names the fakeintake Docker container on a LOCAL_VM host, so a
-// leftover from an aborted run can be removed before starting a fresh one.
+// localVMFakeIntakeContainer names the fakeintake Docker container started on a LOCAL_VM host, so
+// a leftover from a previous, aborted run can be removed before starting a fresh one. Suites that
+// share a host never run concurrently, so they share the name.
 const localVMFakeIntakeContainer = "e2e-fakeintake"
 
-// brewEnv puts Homebrew's tools (docker, colima) on PATH for a non-login ssh command.
+// brewEnv puts Homebrew's tools (docker, colima) on PATH for a non-login ssh command. Homebrew
+// lives in /opt/homebrew on Apple Silicon and /usr/local on Intel.
 const brewEnv = `eval "$( (/opt/homebrew/bin/brew shellenv || /usr/local/bin/brew shellenv) 2>/dev/null)"; `
 
 // LocalVMOption configures LocalVMProvisioner.
@@ -48,8 +51,12 @@ type localVMParams struct {
 	bridgedFakeintake bool
 }
 
-// WithRemoteConfig enables the fakeintake Remote Config endpoints, signed with the fixed key
-// every other provisioner's fakeintake uses.
+// WithRemoteConfig starts the fakeintake with Remote Config enabled, signed with the same fixed
+// key every other provisioner's fakeintake uses (fakeintake.DefaultRCSigningKeySeed). The Agent's
+// remote_configuration roots are computed from that seed at install time, before the container
+// starts, so the TUF root has to match deterministically: without the pinned key the container
+// generates a random one, and every Remote Config refresh fails with "tuf: valid signatures did
+// not meet threshold".
 func WithRemoteConfig() LocalVMOption {
 	return func(p *localVMParams) { p.remoteConfig = true }
 }
@@ -70,17 +77,18 @@ func WithSSHPort(port int) LocalVMOption {
 	return func(p *localVMParams) { p.sshPort = port }
 }
 
-// WithLocalBridgedFakeintake runs the fakeintake on the host running the test, reached from the
-// VM through an ssh remote forward, instead of a container on the VM (the default). For NATed
-// hosts and hosts without Docker.
+// WithLocalBridgedFakeintake runs the fakeintake on the host running the test instead of on the
+// VM, for NATed hosts and hosts without Docker.
 func WithLocalBridgedFakeintake() LocalVMOption {
 	return func(p *localVMParams) { p.bridgedFakeintake = true }
 }
 
 // LocalVMProvisioner returns a provisioner for the pre-existing host named by the LOCAL_VM
-// environment variable (a local machine or another box reachable over SSH), or nil, false when
-// LOCAL_VM is unset. LOCAL_USER (default $USER) and LOCAL_PORT (default 22) describe the host.
-// The SSH key comes from E2E_LOCAL_PRIVATE_KEY_PATH, else the local ssh-agent.
+// environment variable (a local machine or another box reachable over SSH), with a fakeintake
+// started on it, or nil, false when LOCAL_VM is unset. No Pulumi and no cloud provider are
+// involved. LOCAL_ARCH (default arm64, the default descriptor's architecture), LOCAL_USER
+// (default $USER) and LOCAL_PORT (default 22) describe the host; the SSH key comes from
+// E2E_LOCAL_PRIVATE_KEY_PATH, else the local ssh-agent.
 func LocalVMProvisioner(t *testing.T, opts ...LocalVMOption) (provisioners.Provisioner, bool) {
 	t.Helper()
 
@@ -136,8 +144,7 @@ type remoteVM struct {
 	user string
 }
 
-// fakeintakeStarter starts the fakeintake for a BYO host and returns the host and port it is
-// reachable at, identically from the host running the test and from the VM.
+// fakeintakeStarter starts the fakeintake, reachable identically from the test host and the VM.
 type fakeintakeStarter interface {
 	start(t *testing.T, vm remoteVM, remoteConfig bool) (string, uint32)
 }
@@ -158,7 +165,7 @@ func (fakeintakeOnVM) start(t *testing.T, vm remoteVM, remoteConfig bool) (strin
 	// best-effort: a container from an aborted run may still be around
 	_, _ = sshutils.SshRunCommand(client, brewEnv+"docker rm -f "+localVMFakeIntakeContainer, io.Discard)
 
-	args := "-d --name " + localVMFakeIntakeContainer + " -p 0:80 public.ecr.aws/datadog/fakeintake"
+	args := "-d --name " + localVMFakeIntakeContainer + " -p 0:80 public.ecr.aws/datadog/fakeintake:" + fakeintakeversion.Tag
 	if remoteConfig {
 		args += " --remoteconfig --rc-key-data=" + fakeintake.DefaultRCSigningKeySeed
 	}
@@ -173,7 +180,7 @@ func (fakeintakeOnVM) start(t *testing.T, vm remoteVM, remoteConfig bool) (strin
 }
 
 // fakeintakeBridged runs the fakeintake binary on the host running the test and forwards it to
-// the VM's loopback over SSH, on the same port on both sides: one URL for the test and the agent.
+// the VM's loopback over SSH, same port on both sides: one URL for the test and the agent.
 type fakeintakeBridged struct{}
 
 func (fakeintakeBridged) start(t *testing.T, vm remoteVM, remoteConfig bool) (string, uint32) {
@@ -201,8 +208,7 @@ func (fakeintakeBridged) start(t *testing.T, vm remoteVM, remoteConfig bool) (st
 	return "127.0.0.1", fiPort
 }
 
-// bridgeListener connects every connection accepted on the remote forward to the local
-// fakeintake port.
+// bridgeListener bridges connections accepted on the remote forward to the fakeintake.
 func bridgeListener(listener net.Listener, port uint32) {
 	for {
 		conn, err := listener.Accept()
