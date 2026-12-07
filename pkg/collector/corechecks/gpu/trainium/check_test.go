@@ -34,12 +34,15 @@ import (
 	gpuspec "github.com/DataDog/datadog-agent/pkg/collector/corechecks/gpu/spec"
 	pkgconfigsetup "github.com/DataDog/datadog-agent/pkg/config/setup"
 	"github.com/DataDog/datadog-agent/pkg/gpu/testutil"
+	trainiumdevice "github.com/DataDog/datadog-agent/pkg/gpu/trainium"
 	"github.com/DataDog/datadog-agent/pkg/gpu/trainium/datastore"
 	sysprobeclient "github.com/DataDog/datadog-agent/pkg/system-probe/api/client"
 )
 
-// Values below come from real captures with Neuron driver 2.32.6.0
-// (docs: trainium-hardware-findings.md): a trn2.48xlarge and an inf2.xlarge.
+// The serial numbers, file layouts and values below were read from the sysfs files of
+// the Neuron driver 2.32.6.0 (/sys/class/neuron_device, /sys/module/neuron and the PCI
+// devices) on a trn2.48xlarge (Trainium2) and an inf2.xlarge (Inferentia2) instance,
+// copied from the hosts while idle and while running Neuron workloads.
 const (
 	trn2Serial = "a0f8efb5f2b98020"
 	trn2UUID   = "neuron-" + trn2Serial
@@ -260,10 +263,15 @@ func TestConfigureGates(t *testing.T) {
 	_, _, err = newTestCheck(t, newFakeHost(t, "2.32.6.0").root, nil)
 	assert.ErrorIs(t, err, check.ErrSkipCheckInstance, "no Neuron device")
 
+	// A driver older than 2.31 keeps the check scheduled, without metrics, until it is
+	// upgraded.
 	old := newFakeHost(t, "2.30.2.0")
 	old.addDevice(trn2Idle())
-	_, _, err = newTestCheck(t, old.root, nil)
-	assert.ErrorIs(t, err, check.ErrSkipCheckInstance, "driver older than 2.31")
+	oldCheck, oldSender, err := newTestCheck(t, old.root, nil)
+	require.NoError(t, err)
+	require.NoError(t, oldCheck.Run())
+	assert.Empty(t, gauges(oldSender))
+	assert.Equal(t, "unsupported", oldCheck.loggedDriverState)
 
 	_, _, err = newTestCheck(t, h.root, nil)
 	assert.NoError(t, err)
@@ -453,8 +461,8 @@ func TestMetricsFollowSpec(t *testing.T) {
 	d := trn2Idle()
 	h.addDevice(d)
 	c, snd := setupCheck(t, h.root, nil)
-	p := procID{pid: 4242, start: 1}
-	procs := &fakeProcesses{procs: map[int][]procID{0: {p}}, counters: map[procID]processCounters{p: {busyPS: make([]uint64, 8), deviceMem: 1 << 20}}}
+	p := trainiumdevice.ProcID{PID: 4242, Start: 1}
+	procs := &fakeProcesses{procs: map[int][]trainiumdevice.ProcID{0: {p}}, counters: map[trainiumdevice.ProcID]processCounters{p: {busyPS: make([]uint64, 8), deviceMem: 1 << 20}}}
 	c.processes = procs
 	require.NoError(t, c.Run())
 	d.busyPS[0] = uint64(0.5 * testInterval.Seconds() * 1e12)
@@ -633,14 +641,16 @@ type processCounters struct {
 // fakeProcesses is a processSource with fixed processes and counters, standing for
 // the system-probe neuron module.
 type fakeProcesses struct {
-	procs    map[int][]procID
-	counters map[procID]processCounters
-	err      error                // err is returned instead of the processes
-	requests [][]datastore.Device // requests are the devices of each call
+	procs     map[int][]trainiumdevice.ProcID
+	counters  map[trainiumdevice.ProcID]processCounters
+	err       error                // err is returned instead of the processes
+	requests  [][]datastore.Device // requests are the devices of each call
+	intervals []time.Duration      // intervals are the collection intervals of each call
 }
 
-func (f *fakeProcesses) processes(devices []datastore.Device) (map[int][]datastore.Process, error) {
+func (f *fakeProcesses) processes(devices []datastore.Device, interval time.Duration) (map[int][]datastore.Process, error) {
 	f.requests = append(f.requests, devices)
+	f.intervals = append(f.intervals, interval)
 	if f.err != nil {
 		return nil, f.err
 	}
@@ -648,7 +658,7 @@ func (f *fakeProcesses) processes(devices []datastore.Device) (map[int][]datasto
 	for _, d := range devices {
 		for _, p := range f.procs[d.Index] {
 			if c, ok := f.counters[p]; ok {
-				out[d.Index] = append(out[d.Index], datastore.Process{PID: p.pid, StartTime: p.start, BusyPS: c.busyPS, DeviceMemory: c.deviceMem})
+				out[d.Index] = append(out[d.Index], datastore.Process{PID: p.PID, StartTime: p.Start, BusyPS: c.busyPS, DeviceMemory: c.deviceMem})
 			}
 		}
 	}
@@ -659,10 +669,10 @@ func TestProcessMetrics(t *testing.T) {
 	h := newFakeHost(t, "2.32.6.0")
 	h.addDevice(inf2Idle())
 	c, snd := setupCheck(t, h.root, nil)
-	a, b := procID{pid: 2136, start: 100}, procID{pid: 2137, start: 101}
+	a, b := trainiumdevice.ProcID{PID: 2136, Start: 100}, trainiumdevice.ProcID{PID: 2137, Start: 101}
 	procs := &fakeProcesses{
-		procs:    map[int][]procID{0: {a, b}},
-		counters: map[procID]processCounters{a: {busyPS: []uint64{0, 0}, deviceMem: 476336720}, b: {busyPS: []uint64{0, 0}, deviceMem: 476336720}},
+		procs:    map[int][]trainiumdevice.ProcID{0: {a, b}},
+		counters: map[trainiumdevice.ProcID]processCounters{a: {busyPS: []uint64{0, 0}, deviceMem: 476336720}, b: {busyPS: []uint64{0, 0}, deviceMem: 476336720}},
 	}
 	c.processes = procs
 	require.NoError(t, c.Run())
@@ -689,9 +699,9 @@ func TestProcessMetrics(t *testing.T) {
 
 	// The pid is reused by another process: no rate against the old process's counters,
 	// and the gone process's counters are forgotten.
-	reused := procID{pid: 2136, start: 999}
-	procs.procs = map[int][]procID{0: {reused}}
-	procs.counters = map[procID]processCounters{reused: {busyPS: []uint64{5, 0}, deviceMem: 1}}
+	reused := trainiumdevice.ProcID{PID: 2136, Start: 999}
+	procs.procs = map[int][]trainiumdevice.ProcID{0: {reused}}
+	procs.counters = map[trainiumdevice.ProcID]processCounters{reused: {busyPS: []uint64{5, 0}, deviceMem: 1}}
 	snd.ResetCalls()
 	require.NoError(t, c.Run())
 	assert.NotContains(t, gauges(snd), "gpu.process.sm_active")
@@ -713,12 +723,67 @@ func TestEmptyNameIsCachedLikeTheSerial(t *testing.T) {
 	assert.Contains(t, gauges(snd), "gpu.memory.limit")
 }
 
-func TestDriverNotLoaded(t *testing.T) {
+func TestDriverLoadedAfterConfigure(t *testing.T) {
 	h := newFakeHost(t, "2.32.6.0")
-	h.addPCI("0000:cc:00.0", "0x7364")
+	d := trn2Idle()
+	h.addPCI(fmt.Sprintf("0000:%02x:00.0", 0x80+d.index), d.pciDevice)
 	require.NoError(t, os.RemoveAll(filepath.Join(h.root, "class", "neuron_device")))
-	_, _, err := newTestCheck(t, h.root, nil)
-	assert.ErrorIs(t, err, check.ErrSkipCheckInstance)
+	require.NoError(t, os.RemoveAll(filepath.Join(h.root, "module", "neuron")))
+	c, snd := setupCheck(t, h.root, nil)
+	procs := &fakeProcesses{}
+	c.processes = procs
+
+	// Neuron PCI devices but no driver yet: the check stays scheduled, and reports nothing.
+	require.NoError(t, c.Run())
+	require.NoError(t, c.Run())
+	assert.Empty(t, gauges(snd))
+	assert.Empty(t, procs.requests, "system-probe is not asked before the driver is loaded")
+	assert.Equal(t, "not_loaded", c.loggedDriverState, "logged as a warning once")
+
+	// An old driver is loaded: still nothing, as its sysfs layout is not the one read.
+	h.write(filepath.Join("module", "neuron", "version"), "2.30.2.0")
+	h.setDevice(d)
+	require.NoError(t, c.Run())
+	assert.Empty(t, gauges(snd))
+	assert.Equal(t, "unsupported", c.loggedDriverState)
+
+	// The driver is upgraded: the devices are read from the next run on.
+	h.write(filepath.Join("module", "neuron", "version"), "2.32.6.0")
+	require.NoError(t, c.Run())
+	assert.Equal(t, 1.0, value(t, gauges(snd)["gpu.device.total"], "gpu_uuid:"+trn2UUID))
+	assert.True(t, c.driverReady)
+	assert.Len(t, procs.requests, 1)
+	assert.Empty(t, c.loggedDriverState, "a later state is logged as a warning again")
+}
+
+func TestDriverUnloadedAndReloaded(t *testing.T) {
+	h := newFakeHost(t, "2.32.6.0")
+	d := trn2Idle()
+	h.addDevice(d)
+	c, snd := setupCheck(t, h.root, nil)
+	require.NoError(t, c.Run())
+	require.Contains(t, gauges(snd), "gpu.device.total")
+
+	// The driver is unloaded for an upgrade: no metrics, no error, and no warning.
+	require.NoError(t, os.RemoveAll(filepath.Join(h.root, "class", "neuron_device")))
+	snd.ResetCalls()
+	require.NoError(t, c.Run())
+	require.NoError(t, c.Run())
+	assert.Empty(t, gauges(snd))
+	assert.False(t, c.driverReady)
+	assert.Equal(t, "not_loaded", c.loggedDriverState, "quiet: the driver was there before")
+
+	// It comes back too old: its version is checked again.
+	h.write(filepath.Join("module", "neuron", "version"), "2.30.2.0")
+	h.setDevice(d)
+	require.NoError(t, c.Run())
+	assert.Empty(t, gauges(snd))
+	assert.Equal(t, "unsupported", c.loggedDriverState)
+
+	// A supported driver: the devices are read again.
+	h.write(filepath.Join("module", "neuron", "version"), "2.32.6.0")
+	require.NoError(t, c.Run())
+	assert.Equal(t, 1.0, value(t, gauges(snd)["gpu.device.total"], "gpu_uuid:"+trn2UUID))
 }
 
 func TestProcessesRequestSkipsUnreachableDevices(t *testing.T) {
@@ -735,6 +800,73 @@ func TestProcessesRequestSkipsUnreachableDevices(t *testing.T) {
 	require.NoError(t, c.Run())
 	require.Len(t, procs.requests, 1)
 	assert.Equal(t, []datastore.Device{{Index: 0, Cores: 8}}, procs.requests[0], "an unreachable device is not read: system-probe would wait for its reset")
+	assert.Equal(t, []time.Duration{15 * time.Second}, procs.intervals, "the default interval of the check")
+}
+
+func TestProcessesRequestCarriesTheCollectionInterval(t *testing.T) {
+	h := newFakeHost(t, "2.32.6.0")
+	h.addDevice(trn2Idle())
+	c, _ := setupCheck(t, h.root, map[string]any{"gpu.collection_interval_override": 600})
+	procs := &fakeProcesses{}
+	c.processes = procs
+	require.NoError(t, c.Run())
+	assert.Equal(t, []time.Duration{10 * time.Minute}, procs.intervals, "system-probe keeps the devices open for 3 intervals")
+}
+
+func TestECCHeldWhenFirmwareReadFails(t *testing.T) {
+	for name, d := range map[string]fakeDevice{"inferentia2": inf2Idle(), "trainium2": trn2Idle()} {
+		t.Run(name, func(t *testing.T) {
+			h := newFakeHost(t, "2.32.6.0")
+			d.ecc = map[string]string{"mem_ecc_corrected": "7", "mem_ecc_uncorrected": "1", "sram_ecc_corrected": "0", "sram_ecc_uncorrected": "2"}
+			h.addDevice(d)
+			c, snd := setupCheck(t, h.root, nil)
+			require.NoError(t, c.Run())
+
+			// A failed firmware read: every counter reads 0, for 2 runs.
+			d.ecc = map[string]string{"mem_ecc_corrected": "0", "mem_ecc_uncorrected": "0", "sram_ecc_corrected": "0", "sram_ecc_uncorrected": "0"}
+			h.setDevice(d)
+			for range 2 {
+				snd.ResetCalls()
+				require.NoError(t, c.Run())
+				g := gauges(snd)
+				assert.Equal(t, 7.0, value(t, g["gpu.errors.ecc.corrected.total"], "memory_location:device_memory"), "the last value is kept")
+				assert.Equal(t, 1.0, value(t, g["gpu.errors.ecc.uncorrected.total"], "memory_location:device_memory"))
+				assert.Equal(t, 2.0, value(t, g["gpu.errors.ecc.uncorrected.total"], "memory_location:sram"))
+				assert.Equal(t, 0.0, value(t, g["gpu.errors.ecc.corrected.total"], "memory_location:sram"), "a counter that was 0 stays 0")
+			}
+			key := eccKey{uuid: "neuron-" + d.serial, file: "mem_ecc_corrected"}
+			assert.Equal(t, eccState{last: 7, zeros: 2, logged: true}, c.ecc[key])
+
+			// The read works again, with a new error.
+			d.ecc["mem_ecc_corrected"] = "8"
+			h.setDevice(d)
+			snd.ResetCalls()
+			require.NoError(t, c.Run())
+			assert.Equal(t, 8.0, value(t, gauges(snd)["gpu.errors.ecc.corrected.total"], "memory_location:device_memory"))
+			assert.Equal(t, eccState{last: 8}, c.ecc[key], "a later run of zeros is logged again")
+		})
+	}
+}
+
+func TestECCResetAcceptedAfterThreeZeroReads(t *testing.T) {
+	h := newFakeHost(t, "2.32.6.0")
+	d := inf2Idle()
+	d.ecc = map[string]string{"mem_ecc_corrected": "7", "mem_ecc_uncorrected": "0", "sram_ecc_corrected": "0", "sram_ecc_uncorrected": "0"}
+	h.addDevice(d)
+	c, snd := setupCheck(t, h.root, nil)
+	require.NoError(t, c.Run())
+
+	// The counter was reset (a firmware update): 0 is reported from the 4th zero read on.
+	d.ecc["mem_ecc_corrected"] = "0"
+	h.setDevice(d)
+	var reported []float64
+	for range 5 {
+		snd.ResetCalls()
+		require.NoError(t, c.Run())
+		reported = append(reported, value(t, gauges(snd)["gpu.errors.ecc.corrected.total"], "memory_location:device_memory"))
+	}
+	assert.Equal(t, []float64{7, 7, 7, 0, 0}, reported)
+	assert.Equal(t, eccState{}, c.ecc[eccKey{uuid: inf2UUID, file: "mem_ecc_corrected"}], "a later drop is held and logged again")
 }
 
 func TestProcessesErrorsKeepDeviceMetrics(t *testing.T) {
@@ -768,8 +900,8 @@ func TestFailedProcessesRunKeepsPreviousCounters(t *testing.T) {
 	h := newFakeHost(t, "2.32.6.0")
 	h.addDevice(inf2Idle())
 	c, snd := setupCheck(t, h.root, nil)
-	p := procID{pid: 2136, start: 100}
-	procs := &fakeProcesses{procs: map[int][]procID{0: {p}}, counters: map[procID]processCounters{p: {busyPS: []uint64{0, 0}, deviceMem: 1}}}
+	p := trainiumdevice.ProcID{PID: 2136, Start: 100}
+	procs := &fakeProcesses{procs: map[int][]trainiumdevice.ProcID{0: {p}}, counters: map[trainiumdevice.ProcID]processCounters{p: {busyPS: []uint64{0, 0}, deviceMem: 1}}}
 	c.processes = procs
 	require.NoError(t, c.Run())
 

@@ -16,6 +16,8 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+
+	trainiumdevice "github.com/DataDog/datadog-agent/pkg/gpu/trainium"
 )
 
 // The Neuron driver (aws-neuronx-dkms) exposes one directory per device under
@@ -25,9 +27,8 @@ import (
 // return ENODATA or EOPNOTSUPP.
 
 var (
-	deviceDirRegex = regexp.MustCompile(`^neuron[0-9]+$`)
-	coreDirRegex   = regexp.MustCompile(`^neuron_core[0-9]+$`)
-	serialRegex    = regexp.MustCompile(`^[0-9a-f]+$`)
+	coreDirRegex = regexp.MustCompile(`^neuron_core[0-9]+$`)
+	serialRegex  = regexp.MustCompile(`^[0-9a-f]+$`)
 )
 
 // minDriverVersion is the first driver with the sysfs layout read here (2.31 moved
@@ -81,7 +82,7 @@ type device struct {
 // driverVersion returns the major and minor version of the loaded Neuron driver,
 // from <sysRoot>/module/neuron/version such as "2.32.6.0".
 func driverVersion(sysRoot string) ([2]int, string, error) {
-	raw, err := readString(filepath.Join(sysRoot, "module", "neuron", "version"))
+	raw, err := trainiumdevice.ReadString(filepath.Join(sysRoot, "module", "neuron", "version"))
 	if err != nil {
 		return [2]int{}, "", err
 	}
@@ -111,12 +112,9 @@ func readDevices(sysRoot string) ([]*device, error) {
 	}
 	var devices []*device
 	for _, entry := range entries {
-		if !deviceDirRegex.MatchString(entry.Name()) {
+		index, ok := trainiumdevice.DeviceIndex(entry.Name())
+		if !ok {
 			continue // neuron_soc, platform, efa and plain files
-		}
-		index, err := strconv.Atoi(strings.TrimPrefix(entry.Name(), "neuron"))
-		if err != nil {
-			continue
 		}
 		devices = append(devices, readDevice(filepath.Join(classDir, entry.Name()), index))
 	}
@@ -127,15 +125,15 @@ func readDevices(sysRoot string) ([]*device, error) {
 // corresponding value unset.
 func readDevice(dir string, index int) *device {
 	d := &device{index: index}
-	if serial, err := readString(filepath.Join(dir, "info", "serial_number")); err == nil {
+	if serial, err := trainiumdevice.ReadString(filepath.Join(dir, "info", "serial_number")); err == nil {
 		// The serial reads as an empty line while the device resets.
 		if serial = strings.ToLower(serial); serialRegex.MatchString(serial) {
 			d.serial = serial
 		}
 	}
-	d.name, _ = readString(filepath.Join(dir, "info", "architecture", "device_name"))
+	d.name, _ = trainiumdevice.ReadString(filepath.Join(dir, "info", "architecture", "device_name"))
 
-	if health, err := readString(filepath.Join(dir, "health_status", "unhealthy_components")); err == nil {
+	if health, err := trainiumdevice.ReadString(filepath.Join(dir, "health_status", "unhealthy_components")); err == nil {
 		d.unreachable = strings.Contains(health, "device_unreachable")
 	}
 
@@ -191,7 +189,7 @@ func readDevice(dir string, index int) *device {
 // readTemperaturePercent returns the hottest die of a temperature file, which has
 // one line per die. Trainium2 and later only, with driver 2.32 or later.
 func readTemperaturePercent(path string) (int, error) {
-	raw, err := readString(path)
+	raw, err := trainiumdevice.ReadString(path)
 	if err != nil {
 		return 0, err
 	}
@@ -215,16 +213,8 @@ func temperatureCelsius(pct int) float64 {
 	return 50 + float64(pct)*0.55
 }
 
-func readString(path string) (string, error) {
-	data, err := os.ReadFile(path)
-	if err != nil {
-		return "", err
-	}
-	return strings.TrimSpace(string(data)), nil
-}
-
 func readUint(path string) (uint64, error) {
-	raw, err := readString(path)
+	raw, err := trainiumdevice.ReadString(path)
 	if err != nil {
 		return 0, err
 	}

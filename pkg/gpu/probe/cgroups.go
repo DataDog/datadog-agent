@@ -348,6 +348,13 @@ func configureSystemDAllow(rootfs, containerID string) error {
 	return nil
 }
 
+// ConfigureCgroupV1DeviceAllow allows read, write and mknod access to every character
+// device of a major number in the devices.allow file of a cgroup v1, as seen from the
+// host (hostRoot is the rootfs where /sys/fs/cgroup is mounted).
+func ConfigureCgroupV1DeviceAllow(hostRoot, cgroupPath string, majorNumber int) error {
+	return configureCgroupV1DeviceAllow(hostRoot, cgroupPath, majorNumber)
+}
+
 func configureCgroupV1DeviceAllow(hostRoot, cgroupPath string, majorNumber int) error {
 	deviceAllowPath, err := buildSafePath(hostRoot, cgroupv1DeviceControlDir, cgroupPath, cgroupv1DeviceAllowFile)
 	if err != nil {

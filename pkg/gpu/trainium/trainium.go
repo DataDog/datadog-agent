@@ -5,14 +5,17 @@
 
 //go:build linux
 
-// Package trainium detects AWS Neuron devices (Trainium and Inferentia2). It only
-// reads sysfs, so that host tags can use it without linking NVML or device access
+// Package trainium detects AWS Neuron devices (Trainium and Inferentia2), and holds the
+// sysfs helpers that the trainium check and the system-probe datastore reader share. It
+// only reads sysfs, so that host tags can use it without linking NVML or device access
 // into every binary.
 package trainium
 
 import (
 	"os"
 	"path/filepath"
+	"regexp"
+	"strconv"
 	"strings"
 )
 
@@ -60,9 +63,40 @@ func Chip(sysRoot string) string {
 
 // readPCIID returns a PCI ID file such as "0x1d0f\n" as "0x1d0f", or "" on error.
 func readPCIID(path string) string {
-	data, err := os.ReadFile(path)
+	id, err := ReadString(path)
 	if err != nil {
 		return ""
 	}
-	return strings.ToLower(strings.TrimSpace(string(data)))
+	return strings.ToLower(id)
+}
+
+// deviceDirRegex matches the device directories of /sys/class/neuron_device.
+var deviceDirRegex = regexp.MustCompile(`^neuron[0-9]+$`)
+
+// DeviceIndex returns the host device index of an entry of /sys/class/neuron_device,
+// N of neuronN, and false for the entries that are not devices (neuron_soc, platform,
+// efa and plain files).
+func DeviceIndex(name string) (int, bool) {
+	if !deviceDirRegex.MatchString(name) {
+		return 0, false
+	}
+	index, err := strconv.Atoi(strings.TrimPrefix(name, "neuron"))
+	return index, err == nil
+}
+
+// ReadString returns the content of a sysfs or procfs file, without the surrounding
+// whitespace.
+func ReadString(path string) (string, error) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return "", err
+	}
+	return strings.TrimSpace(string(data)), nil
+}
+
+// ProcID identifies a process across reads: a pid, and the start time of the process
+// so that a reused pid is a different process.
+type ProcID struct {
+	PID   int
+	Start uint64 // Start is the start time of the process, in clock ticks after boot
 }

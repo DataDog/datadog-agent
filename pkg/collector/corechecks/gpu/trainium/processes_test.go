@@ -56,9 +56,9 @@ func TestSysprobeProcessesWireFormat(t *testing.T) {
 		assert.NoError(t, json.NewDecoder(req.Body).Decode(&got))
 		_, _ = w.Write([]byte(`{"devices":[{"index":3,"processes":[{"pid":42,"start_time":7,"busy_ps":[1,2],"device_memory":1024}]}]}`))
 	})
-	byDevice, err := source.processes([]datastore.Device{{Index: 3, Cores: 2}})
+	byDevice, err := source.processes([]datastore.Device{{Index: 3, Cores: 2}}, 15*time.Second)
 	require.NoError(t, err)
-	assert.Equal(t, map[string]any{"devices": []any{map[string]any{"index": 3.0, "cores": 2.0}}}, got)
+	assert.Equal(t, map[string]any{"devices": []any{map[string]any{"index": 3.0, "cores": 2.0}}, "interval_seconds": 15.0}, got)
 	assert.Equal(t, map[int][]datastore.Process{3: {{PID: 42, StartTime: 7, BusyPS: []uint64{1, 2}, DeviceMemory: 1024}}}, byDevice)
 }
 
@@ -70,7 +70,7 @@ func TestSysprobeProcessesStatusCodes(t *testing.T) {
 		http.StatusInternalServerError: "other",
 	} {
 		source := fakeNeuronModule(t, func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(status) })
-		_, err := source.processes([]datastore.Device{{Index: 0, Cores: 8}})
+		_, err := source.processes([]datastore.Device{{Index: 0, Cores: 8}}, 15*time.Second)
 		var statusErr *sysprobeclient.StatusCodeError
 		require.True(t, errors.As(err, &statusErr), "status %d", status)
 		assert.Equal(t, status, statusErr.StatusCode)

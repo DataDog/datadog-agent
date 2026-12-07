@@ -16,7 +16,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -25,6 +25,7 @@ import (
 
 	"golang.org/x/sys/unix"
 
+	"github.com/DataDog/datadog-agent/pkg/gpu/trainium"
 	"github.com/DataDog/datadog-agent/pkg/util/log"
 )
 
@@ -51,11 +52,37 @@ const (
 
 	// openRetryDelay is how long a device that could not be opened is left alone.
 	openRetryDelay = 5 * time.Minute
-	// idleCloseDelay is how long a device stays open with no process using it: while it
-	// is open, the driver's reset file does nothing and its cleanup after the last
-	// workload is delayed.
+	// idleCloseDelay is how long a device stays open at least with no process using it:
+	// while it is open, the driver's reset file does nothing and its cleanup after the
+	// last workload is delayed.
 	idleCloseDelay = 5 * time.Minute
+	// idleIntervals is how many collection intervals of the caller a device stays open
+	// with no read, when that is longer than idleCloseDelay: a device opened by a read
+	// only has counters at the next read, which must find it still open.
+	idleIntervals = 3
+	// maxCollectionInterval bounds the collection interval of a request.
+	maxCollectionInterval = 24 * time.Hour
 )
+
+// errNoDatastore is returned when a process has no datastore to read on a device: it
+// opened the device without running a model, its runtime did not fill the datastore
+// yet, or the datastore was reset while it was read. It is not logged.
+var errNoDatastore = errors.New("no datastore")
+
+// errUnsigned is the errNoDatastore of a datastore without the runtime's signature. It
+// is logged once per device at debug level.
+var errUnsigned = fmt.Errorf("%w: datastore not initialized by the runtime", errNoDatastore)
+
+// datastoreError is a failure to read a datastore other than errNoDatastore, such as a
+// datastore format this reader does not decode or an ioctl the driver refused. It is
+// logged once per device and kind.
+type datastoreError struct {
+	kind string // kind is "ioctl", "mmap", "version" or "layout"
+	err  error
+}
+
+func (e *datastoreError) Error() string { return e.err.Error() }
+func (e *datastoreError) Unwrap() error { return e.err }
 
 // pendingOpens are the devices with an open in progress, across all the readers. An
 // open waits in the driver while the device resets, and a blocked open(2) can't be
@@ -77,32 +104,35 @@ type datastoreInfo struct {
 	_          [4]byte
 }
 
+// supportedVersions returns the datastore versions decoded, such as "100000".
+func supportedVersions() string {
+	versions := make([]string, 0, len(verifiedDatastoreVersions))
+	for v := range verifiedDatastoreVersions {
+		versions = append(versions, strconv.FormatUint(uint64(v), 10))
+	}
+	slices.Sort(versions)
+	return strings.Join(versions, ", ")
+}
+
 // processCounters holds the counters a process reported for one device.
 type processCounters struct {
 	busyPS    []uint64 // busyPS is the busy time of each core of the device, in picoseconds
 	deviceMem uint64   // deviceMem is the device memory in use, in bytes
 }
 
-// procID identifies a process across runs: a pid, and the start time of the process
-// so that a reused pid is a different process.
-type procID struct {
-	pid   int
-	start uint64 // start is the start time of the process, in clock ticks after boot
-}
-
 // decodeDatastore reads the counters of the first cores NeuronCores of a datastore.
 func decodeDatastore(ds []byte, cores int) (processCounters, error) {
 	if len(ds) < dsExtCoreData+(dsMaxCores-dsBaseCores)*dsExtCoreStride*8 {
-		return processCounters{}, fmt.Errorf("datastore too small: %d bytes", len(ds))
+		return processCounters{}, &datastoreError{kind: "layout", err: fmt.Errorf("datastore too small: %d bytes", len(ds))}
 	}
 	if string(ds[:4]) != dsSignature {
-		return processCounters{}, errors.New("datastore not initialized by the runtime")
+		return processCounters{}, errUnsigned
 	}
 	if version := binary.LittleEndian.Uint32(ds[4:8]); !verifiedDatastoreVersions[version] {
-		return processCounters{}, fmt.Errorf("unsupported datastore version %d", version)
+		return processCounters{}, &datastoreError{kind: "version", err: fmt.Errorf("unsupported datastore version %d, written by the Neuron runtime: the Agent decodes version %s", version, supportedVersions())}
 	}
 	if cores <= 0 || cores > dsMaxCores {
-		return processCounters{}, fmt.Errorf("unsupported core count %d", cores)
+		return processCounters{}, &datastoreError{kind: "layout", err: fmt.Errorf("unsupported core count %d", cores)}
 	}
 	u64 := func(offset int) uint64 { return binary.LittleEndian.Uint64(ds[offset : offset+8]) }
 	coreCounter := func(core, counter int) uint64 {
@@ -135,17 +165,27 @@ type processReader struct {
 	handles    map[int]*os.File // handles are the open devices, by host device index; nil once closed
 	opening    map[int]bool
 	failedAt   map[int]time.Time
-	lastUsed   map[int]time.Time // lastUsed is when a process last used each open device
-	warnedOpen map[int]bool      // warnedOpen records the devices already logged as not openable
-	warnedFds  bool              // warnedFds records that unreadable /proc fds were logged
-	onOpenDone func(index int)   // onOpenDone is called when a background open ends, for tests
+	lastUsed   map[int]time.Time     // lastUsed is when a process last used each open device
+	warnedOpen map[int]bool          // warnedOpen records the devices already logged as not openable
+	warnedRead map[readErrorKey]bool // warnedRead records the datastore read failures already logged
+	warnedFds  bool                  // warnedFds records that unreadable /proc fds were logged
+	interval   time.Duration         // interval is the longest collection interval of the recent requests
+	intervalAt time.Time             // intervalAt is when a request last had interval
+	onOpenDone func(index int)       // onOpenDone is called when a background open ends, for tests
+	onScan     func()                // onScan is called when /proc is scanned, for tests
+}
+
+// readErrorKey identifies a kind of datastore read failure on a device.
+type readErrorKey struct {
+	index int
+	kind  string
 }
 
 func newProcessReader(devRoots []string, procRoot, sysRoot string) *processReader {
 	return &processReader{
 		devRoots: devRoots, procRoot: procRoot, sysRoot: sysRoot, selfPID: selfPID(procRoot),
 		handles: map[int]*os.File{}, opening: map[int]bool{}, failedAt: map[int]time.Time{},
-		lastUsed: map[int]time.Time{}, warnedOpen: map[int]bool{},
+		lastUsed: map[int]time.Time{}, warnedOpen: map[int]bool{}, warnedRead: map[readErrorKey]bool{},
 	}
 }
 
@@ -170,14 +210,11 @@ func (r *processReader) deviceNumbers() map[uint64]int {
 		return numbers
 	}
 	for _, entry := range entries {
-		if !deviceDirRegex.MatchString(entry.Name()) {
+		index, ok := trainium.DeviceIndex(entry.Name())
+		if !ok {
 			continue
 		}
-		index, err := strconv.Atoi(strings.TrimPrefix(entry.Name(), "neuron"))
-		if err != nil {
-			continue
-		}
-		raw, err := readString(filepath.Join(classDir, entry.Name(), "dev"))
+		raw, err := trainium.ReadString(filepath.Join(classDir, entry.Name(), "dev"))
 		if err != nil {
 			continue
 		}
@@ -197,7 +234,10 @@ func (r *processReader) deviceNumbers() map[uint64]int {
 // nodes (a neuron* file in a dev directory: /dev/neuron0, or /host/dev/neuron3 for a
 // process chrooted into a mount of the host) are stat'ed, so that a file on a hung
 // network mount does not block the check.
-func (r *processReader) devicePIDs() map[int][]procID {
+func (r *processReader) devicePIDs() map[int][]trainium.ProcID {
+	if r.onScan != nil {
+		r.onScan()
+	}
 	numbers := r.deviceNumbers()
 	if len(numbers) == 0 {
 		return nil
@@ -206,7 +246,7 @@ func (r *processReader) devicePIDs() map[int][]procID {
 	if err != nil {
 		return nil
 	}
-	byDevice := map[int][]procID{}
+	byDevice := map[int][]trainium.ProcID{}
 	for _, entry := range entries {
 		pid, err := strconv.Atoi(entry.Name())
 		if err != nil || pid == r.selfPID {
@@ -234,7 +274,7 @@ func (r *processReader) devicePIDs() map[int][]procID {
 			index, ok := numbers[uint64(st.Rdev)]
 			if ok && !seen[index] {
 				seen[index] = true
-				byDevice[index] = append(byDevice[index], procID{pid: pid, start: r.startTime(entry.Name())})
+				byDevice[index] = append(byDevice[index], trainium.ProcID{PID: pid, Start: r.startTime(entry.Name())})
 			}
 		}
 	}
@@ -248,7 +288,7 @@ func looksLikeNeuronNode(path string) bool {
 
 // startTime returns the start time of a process, field 22 of /proc/<pid>/stat, or 0.
 func (r *processReader) startTime(pid string) uint64 {
-	raw, err := readString(filepath.Join(r.procRoot, pid, "stat"))
+	raw, err := trainium.ReadString(filepath.Join(r.procRoot, pid, "stat"))
 	if err != nil {
 		return 0
 	}
@@ -266,7 +306,7 @@ func (r *processReader) startTime(pid string) uint64 {
 
 // readProcesses returns the counters of the processes that have a datastore on a device.
 // The device handle is used under the lock, so that close never closes it during a read.
-func (r *processReader) readProcesses(index int, procs []procID, cores int) map[procID]processCounters {
+func (r *processReader) readProcesses(index int, procs []trainium.ProcID, cores int) map[trainium.ProcID]processCounters {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	f := r.handleLocked(index)
@@ -274,15 +314,77 @@ func (r *processReader) readProcesses(index int, procs []procID, cores int) map[
 		return nil
 	}
 	r.lastUsed[index] = time.Now()
-	out := map[procID]processCounters{}
+	out := map[trainium.ProcID]processCounters{}
 	for _, p := range procs {
-		counters, err := readDatastore(f, p.pid, cores)
+		counters, err := readDatastore(f, p.PID, cores)
 		if err != nil {
-			continue // no datastore: the process opened the device without running a model
+			r.logReadErrorLocked(index, p.PID, err)
+			continue
 		}
 		out[p] = counters
 	}
 	return out
+}
+
+// logReadErrorLocked logs a failure to read the datastore of a process: as a warning
+// the first time a device has this kind of failure, at debug level afterwards. An
+// unsupported datastore version is logged once for all the devices: the runtime of the
+// host writes it. A process without a datastore is not logged: it opened the device
+// without running a model, which is common (neuron-ls, a runtime starting). A datastore
+// without the runtime's signature is logged once per device, at debug level.
+func (r *processReader) logReadErrorLocked(index, pid int, err error) {
+	if errors.Is(err, errUnsigned) {
+		if key := (readErrorKey{index: index, kind: "unsigned"}); !r.warnedRead[key] {
+			r.warnedRead[key] = true
+			log.Debugf("The datastore of pid %d on Neuron device %d is not initialized by the Neuron runtime: its per-process metrics are not reported until it is", pid, index)
+		}
+		return
+	}
+	if errors.Is(err, errNoDatastore) {
+		return
+	}
+	kind := "other"
+	var dsErr *datastoreError
+	if errors.As(err, &dsErr) {
+		kind = dsErr.kind
+	}
+	key := readErrorKey{index: index, kind: kind}
+	if kind == "version" {
+		key.index = -1 // host-wide
+	}
+	if r.warnedRead[key] {
+		log.Debugf("Cannot read the per-process counters of pid %d on Neuron device %d: %s", pid, index, err)
+		return
+	}
+	r.warnedRead[key] = true
+	log.Warnf("Cannot read the per-process counters of pid %d on Neuron device %d, its per-process metrics are not reported (further failures of this kind are logged at debug level): %s", pid, index, err)
+}
+
+// noteInterval records the collection interval of a request, which keeps the devices
+// open longer than idleCloseDelay when it is long.
+func (r *processReader) noteInterval(interval time.Duration) {
+	if interval <= 0 {
+		return
+	}
+	interval = min(interval, maxCollectionInterval)
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	now := time.Now()
+	// A shorter interval only replaces the longest one when that one is no longer
+	// recent: then no request with it came for the time it keeps a device open.
+	if interval >= r.interval || now.Sub(r.intervalAt) >= idleIntervals*r.interval {
+		r.interval, r.intervalAt = interval, now
+	}
+}
+
+// idleDelayLocked returns how long a device stays open with no read and no process
+// using it: idleCloseDelay, or idleIntervals times the longest recent collection
+// interval when that is longer.
+func (r *processReader) idleDelayLocked(now time.Time) time.Duration {
+	if keep := idleIntervals * r.interval; keep > idleCloseDelay && now.Sub(r.intervalAt) < keep {
+		return keep
+	}
+	return idleCloseDelay
 }
 
 // handleLocked returns the open handle of a device, or starts opening it in the
@@ -383,11 +485,11 @@ func readDatastore(f *os.File, pid int, cores int) (processCounters, error) {
 	}
 	info := datastoreInfo{pid: int32(pid)}
 	if _, _, errno := unix.Syscall(unix.SYS_IOCTL, f.Fd(), ioctlAcquireDatastore, uintptr(unsafe.Pointer(&info))); errno != 0 {
-		return processCounters{}, errno
+		return processCounters{}, acquireError(errno)
 	}
 	ds, err := unix.Mmap(int(f.Fd()), int64(info.mmapOffset), int(info.size), unix.PROT_READ, unix.MAP_SHARED)
 	if err != nil {
-		return processCounters{}, err
+		return processCounters{}, &datastoreError{kind: "mmap", err: fmt.Errorf("cannot map the datastore: %w", err)}
 	}
 	defer func() { _ = unix.Munmap(ds) }()
 	counters, err := decodeDatastore(ds, cores)
@@ -397,22 +499,34 @@ func readDatastore(f *os.File, pid int, cores int) (processCounters, error) {
 	// The driver hands an exited process's datastore to the next one: a datastore still
 	// signed after the read was not reset meanwhile.
 	if string(ds[:4]) != dsSignature {
-		return processCounters{}, errors.New("datastore reset while reading")
+		return processCounters{}, fmt.Errorf("%w: datastore reset while reading", errNoDatastore)
 	}
 	return counters, nil
 }
 
+// acquireError returns the error of a failed NEURON_IOCTL_ACQUIRE_NEURON_DS. The driver
+// returns ENOENT when the process has no datastore on the device (driver 2.32.6,
+// neuron_ds_acquire_existing_pid).
+func acquireError(errno unix.Errno) error {
+	if errno == unix.ENOENT {
+		return fmt.Errorf("%w: %w", errNoDatastore, errno)
+	}
+	return &datastoreError{kind: "ioctl", err: fmt.Errorf("NEURON_IOCTL_ACQUIRE_NEURON_DS failed: %w", errno)}
+}
+
 // closeIdle closes the devices that were neither read nor used by a process (active)
-// for idleCloseDelay.
+// for the idle delay (see idleDelayLocked).
 func (r *processReader) closeIdle(active map[int]bool) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	now := time.Now()
+	delay := r.idleDelayLocked(now)
 	for index, f := range r.handles {
 		if active[index] {
-			r.lastUsed[index] = time.Now()
+			r.lastUsed[index] = now
 			continue
 		}
-		if time.Since(r.lastUsed[index]) >= idleCloseDelay {
+		if now.Sub(r.lastUsed[index]) >= delay {
 			f.Close()
 			delete(r.handles, index)
 			delete(r.lastUsed, index)
@@ -428,14 +542,4 @@ func (r *processReader) close() {
 		f.Close()
 	}
 	r.handles = nil
-}
-
-var deviceDirRegex = regexp.MustCompile(`^neuron[0-9]+$`)
-
-func readString(path string) (string, error) {
-	data, err := os.ReadFile(path)
-	if err != nil {
-		return "", err
-	}
-	return strings.TrimSpace(string(data)), nil
 }

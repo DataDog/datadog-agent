@@ -37,9 +37,16 @@ type Device struct {
 
 // ProcessesRequest asks for the processes of Neuron devices.
 type ProcessesRequest struct {
-	// Devices are the devices to read; unreachable devices must not be listed, as a read
-	// waits for a device in a reset.
+	// Devices are the devices to read. Unreachable devices should not be listed: the
+	// driver makes an open of a device wait while it resets, so a device that the
+	// reader does not have open yet would get an open blocked in the background (the
+	// datastore ioctl and mmap of a device already open do not wait).
 	Devices []Device `json:"devices"`
+	// IntervalSeconds is the collection interval of the caller, in seconds, or 0 when
+	// unknown (older callers). A device stays open for 3 intervals with no read when
+	// that is longer than 5 minutes, so that the read after the one that opened it
+	// still finds it open.
+	IntervalSeconds int `json:"interval_seconds,omitempty"`
 }
 
 // Process holds the counters a process reported for one device. The counters are
@@ -69,8 +76,9 @@ type ProcessesResponse struct {
 
 // Reader reads the per-process counters of Neuron devices. It keeps the devices that
 // processes use open between reads. A device is closed once it has been neither read
-// nor used by a process for 5 minutes, also when reads stop altogether: a background
-// goroutine checks every minute, until Close.
+// nor used by a process for 5 minutes, or 3 collection intervals of the caller when
+// that is longer, also when reads stop altogether: a background goroutine checks every
+// minute, until Close.
 type Reader struct {
 	mu        sync.Mutex // mu serializes the reads: the /proc scan keeps state
 	r         *processReader
@@ -104,12 +112,21 @@ func (r *Reader) closeIdleLoop() {
 	}
 }
 
-// Processes returns the counters of the processes using the requested devices.
+// Processes returns the counters of the processes using the requested devices. A
+// request without devices only closes the devices left idle: the caller sends one when
+// it has no device to read, and /proc is not scanned for it.
 func (r *Reader) Processes(req ProcessesRequest) ProcessesResponse {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	devicePIDs := r.r.devicePIDs()
+	// Clamped before the conversion, which would overflow for a huge value.
+	seconds := min(max(req.IntervalSeconds, 0), int(maxCollectionInterval/time.Second))
+	r.r.noteInterval(time.Duration(seconds) * time.Second)
 	resp := ProcessesResponse{Devices: []DeviceProcesses{}}
+	if len(req.Devices) == 0 {
+		r.r.closeIdle(nil)
+		return resp
+	}
+	devicePIDs := r.r.devicePIDs()
 	requested := make(map[int]bool, len(req.Devices))
 	for _, d := range req.Devices {
 		// devicePIDs only has the devices of the host's sysfs: other indexes, and
@@ -126,7 +143,7 @@ func (r *Reader) Processes(req ProcessesRequest) ProcessesResponse {
 		dp := DeviceProcesses{Index: d.Index, Processes: make([]Process, 0, len(counters))}
 		for _, p := range procs { // in /proc order, for a stable output
 			if c, ok := counters[p]; ok {
-				dp.Processes = append(dp.Processes, Process{PID: p.pid, StartTime: p.start, BusyPS: c.busyPS, DeviceMemory: c.deviceMem})
+				dp.Processes = append(dp.Processes, Process{PID: p.PID, StartTime: p.Start, BusyPS: c.busyPS, DeviceMemory: c.deviceMem})
 			}
 		}
 		resp.Devices = append(resp.Devices, dp)

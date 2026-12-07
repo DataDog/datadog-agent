@@ -8,6 +8,7 @@
 package modules
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -16,6 +17,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"testing/synctest"
+	"time"
 
 	"github.com/containerd/cgroups/v3"
 	"github.com/stretchr/testify/assert"
@@ -89,21 +92,21 @@ func TestAddDeviceAllow(t *testing.T) {
 	}{
 		"drop-in": {
 			content:  "[Scope]\nDeviceAllow=\nDeviceAllow=char-pts rwm\n",
-			expected: "[Scope]\nDeviceAllow=\nDeviceAllow=char-pts rwm\nDeviceAllow=char-neuron rw\n",
+			expected: "[Scope]\nDeviceAllow=\nDeviceAllow=char-pts rwm\nDeviceAllow=char-neuron rwm\n",
 			changed:  true,
 		},
 		"already allowed": {
-			content: "[Scope]\nDeviceAllow = char-neuron  rw\n",
+			content: "[Scope]\nDeviceAllow = char-neuron  rwm\n",
 			changed: false,
 		},
 		"allowed before a reset": {
-			content:  "[Scope]\nDeviceAllow=char-neuron rw\nDeviceAllow=\n",
-			expected: "[Scope]\nDeviceAllow=char-neuron rw\nDeviceAllow=\nDeviceAllow=char-neuron rw\n",
+			content:  "[Scope]\nDeviceAllow=char-neuron rwm\nDeviceAllow=\n",
+			expected: "[Scope]\nDeviceAllow=char-neuron rwm\nDeviceAllow=\nDeviceAllow=char-neuron rwm\n",
 			changed:  true,
 		},
 		"unit file with other sections": {
 			content:  "[Unit]\nDescription=x\n\n[Scope]\nDelegate=yes\n\n[Install]\nWantedBy=x\n",
-			expected: "[Unit]\nDescription=x\n\n[Scope]\nDelegate=yes\nDeviceAllow=char-neuron rw\n\n[Install]\nWantedBy=x\n",
+			expected: "[Unit]\nDescription=x\n\n[Scope]\nDelegate=yes\nDeviceAllow=char-neuron rwm\n\n[Install]\nWantedBy=x\n",
 			changed:  true,
 		},
 	} {
@@ -134,7 +137,7 @@ func TestAllowNeuronInSystemdUnit(t *testing.T) {
 		require.NoError(t, allowNeuronInSystemdUnit(root, unit))
 		content, err := os.ReadFile(filepath.Join(transient, unit+".d", neuronDropIn))
 		require.NoError(t, err)
-		assert.Equal(t, "[Scope]\nDeviceAllow=char-neuron rw\n", string(content))
+		assert.Equal(t, "[Scope]\nDeviceAllow=char-neuron rwm\n", string(content))
 		content, err = os.ReadFile(nvidia)
 		require.NoError(t, err)
 		assert.Equal(t, "[Scope]\nDeviceAllow=\n", string(content))
@@ -159,7 +162,7 @@ func TestAllowNeuronInSystemdUnit(t *testing.T) {
 		require.NoError(t, allowNeuronInSystemdUnit(root, other), "re-applied")
 		content, err := os.ReadFile(path)
 		require.NoError(t, err)
-		assert.Equal(t, "[Unit]\nDescription=x\n\n[Scope]\nDelegate=yes\nDeviceAllow=char-neuron rw\n", string(content), "added once")
+		assert.Equal(t, "[Unit]\nDescription=x\n\n[Scope]\nDelegate=yes\nDeviceAllow=char-neuron rwm\n", string(content), "added once")
 	})
 }
 
@@ -200,10 +203,42 @@ func TestNeuronCgroupV1(t *testing.T) {
 	assert.Equal(t, map[string]error{"cgroup": nil, "systemd": nil, "cgroup v1": nil}, results)
 	content, err := os.ReadFile(allow)
 	require.NoError(t, err)
-	assert.Equal(t, "c 237:* rw\n", string(content))
+	assert.Equal(t, "c 237:* rwm\n", string(content), "the line the GPU module writes for NVIDIA devices")
 
 	results = fakeCgroupOps(cgroups.Legacy, &detached, nil).configure(root, t.TempDir())
 	assert.Error(t, results["cgroup v1"], "no Neuron driver in /proc/devices")
+}
+
+func TestNeuronCgroupV1RetriedUntilTheDriverIsLoaded(t *testing.T) {
+	root, proc := t.TempDir(), t.TempDir()
+	allow := filepath.Join(root, "sys/fs/cgroup/devices/kubepods/pod1/ctr", "devices.allow")
+	writeTestFile(t, allow, "")
+	writeTestFile(t, filepath.Join(proc, "devices"), "Character devices:\n  1 mem\n195 nvidia\n")
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		var detached []string
+		// Re-applied once only, but the driver is not loaded when system-probe starts.
+		configureNeuronCgroupPermissions(ctx, fakeCgroupOps(cgroups.Legacy, &detached, nil), root, proc, time.Minute, false)
+		time.Sleep(3*time.Minute + time.Second)
+		synctest.Wait()
+		content, err := os.ReadFile(allow)
+		require.NoError(t, err)
+		assert.Empty(t, string(content), "no driver yet")
+
+		writeTestFile(t, filepath.Join(proc, "devices"), "Character devices:\n237 neuron\n")
+		time.Sleep(time.Minute)
+		synctest.Wait()
+		content, err = os.ReadFile(allow)
+		require.NoError(t, err)
+		assert.Equal(t, "c 237:* rwm\n", string(content), "applied once the driver is loaded")
+
+		time.Sleep(5 * time.Minute)
+		synctest.Wait()
+		content, err = os.ReadFile(allow)
+		require.NoError(t, err)
+		assert.Equal(t, "c 237:* rwm\n", string(content), "not re-applied afterwards")
+	})
 }
 
 func TestNeuronCgroupV1SystemdUnitOfDevicesHierarchy(t *testing.T) {
@@ -231,14 +266,4 @@ func TestDevicesControllerPath(t *testing.T) {
 
 	_, err = devicesControllerPath([]secutilscgroup.ControlGroup{{ID: 0, Path: "/"}})
 	assert.Error(t, err)
-}
-
-func TestAllowNeuronInCgroupV1(t *testing.T) {
-	root := t.TempDir()
-	allow := filepath.Join(root, "sys/fs/cgroup/devices/kubepods/pod1/ctr", "devices.allow")
-	writeTestFile(t, allow, "")
-	require.NoError(t, allowNeuronInCgroupV1(root, "/kubepods/pod1/ctr", 237))
-	content, err := os.ReadFile(allow)
-	require.NoError(t, err)
-	assert.Equal(t, "c 237:* rw\n", string(content))
 }

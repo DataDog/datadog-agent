@@ -134,9 +134,11 @@ func neuronHostRoot() string {
 	return "/"
 }
 
-// neuronSystemdDeviceAllow allows the Neuron character devices in a systemd unit. The
-// driver's major number is dynamic: systemd resolves char-neuron from /proc/devices.
-const neuronSystemdDeviceAllow = "DeviceAllow=char-neuron rw"
+// neuronSystemdDeviceAllow allows the Neuron character devices in a systemd unit, with
+// the permissions of the cgroup v1 line (read, write and mknod, as for the NVIDIA
+// devices). The driver's major number is dynamic: systemd resolves char-neuron from
+// /proc/devices.
+const neuronSystemdDeviceAllow = "DeviceAllow=char-neuron rwm"
 
 // neuronDropIn is the systemd drop-in that allows the Neuron devices, next to the
 // 50-DeviceAllow.conf that the container runtime writes and that the GPU module edits
@@ -146,6 +148,10 @@ const (
 	neuronDropIn        = "60-neuron-DeviceAllow.conf"
 	neuronDropInContent = "[Scope]\n" + neuronSystemdDeviceAllow + "\n"
 )
+
+// errNoNeuronMajor is returned when /proc/devices has no Neuron character device: the
+// Neuron driver is not loaded yet.
+var errNoNeuronMajor = errors.New("no neuron character device")
 
 // errNoSystemdUnit is returned when a cgroup has no transient systemd unit, such as a
 // container of a runtime that manages cgroups without systemd.
@@ -191,12 +197,17 @@ func devicesControllerPath(groups []secutilscgroup.ControlGroup) (string, error)
 // character devices, which a container runtime does not allow unless the container is
 // privileged or was given the devices. Like the NVIDIA permissions of the GPU module, it
 // is re-applied every reapplyInterval (once, or until ctx is done when
-// reapplyInfinitely), as systemd can rewrite the device permissions of a cgroup. Each
-// kind of failure is logged as a warning once, until it succeeds again.
+// reapplyInfinitely), as systemd can rewrite the device permissions of a cgroup. On
+// cgroup v1, it is also re-applied until the Neuron driver is loaded, which can happen
+// after system-probe starts: the devices.allow line needs the driver's major number.
+// Each kind of failure is logged as a warning once, until it succeeds again.
 func configureNeuronCgroupPermissions(ctx context.Context, ops neuronCgroupOps, hostRoot, procRoot string, reapplyInterval time.Duration, reapplyInfinitely bool) {
 	warned := map[string]bool{}
-	apply := func() {
-		for step, err := range ops.configure(hostRoot, procRoot) {
+	// apply configures the permissions, and reports whether the Neuron driver is still
+	// missing for the cgroup v1 step.
+	apply := func() bool {
+		results := ops.configure(hostRoot, procRoot)
+		for step, err := range results {
 			switch {
 			case err == nil:
 				delete(warned, step)
@@ -207,8 +218,9 @@ func configureNeuronCgroupPermissions(ctx context.Context, ops neuronCgroupOps, 
 				log.Warnf("Failed to allow the Neuron devices for system-probe (%s): %v. Per-process metrics of Neuron devices might not be collected", step, err)
 			}
 		}
+		return errors.Is(results["cgroup v1"], errNoNeuronMajor)
 	}
-	apply()
+	driverMissing := apply()
 	if reapplyInterval <= 0 {
 		return
 	}
@@ -220,8 +232,8 @@ func configureNeuronCgroupPermissions(ctx context.Context, ops neuronCgroupOps, 
 			case <-ctx.Done():
 				return
 			case <-ticker.C:
-				apply()
-				if !reapplyInfinitely {
+				driverMissing = apply()
+				if !reapplyInfinitely && !driverMissing {
 					return
 				}
 			}
@@ -271,7 +283,9 @@ func (o neuronCgroupOps) configure(hostRoot, procRoot string) map[string]error {
 	}
 	major, err := neuronDeviceMajor(filepath.Join(procRoot, "devices"))
 	if err == nil {
-		err = allowNeuronInCgroupV1(hostRoot, cgroupPath, major)
+		// The line written ("c <major>:* rwm") also allows mknod, as the GPU module
+		// writes it for the NVIDIA devices of the same cgroup.
+		err = gpu.ConfigureCgroupV1DeviceAllow(hostRoot, cgroupPath, major)
 	}
 	results["cgroup v1"] = err
 	return results
@@ -302,22 +316,7 @@ func neuronDeviceMajor(procDevices string) (int, error) {
 	if err := scanner.Err(); err != nil {
 		return 0, err
 	}
-	return 0, fmt.Errorf("no neuron character device in %s: is the Neuron driver loaded?", procDevices)
-}
-
-// allowNeuronInCgroupV1 allows read-write access to the Neuron character devices in the
-// devices.allow file of a cgroup v1, as seen from the host.
-func allowNeuronInCgroupV1(hostRoot, cgroupPath string, major int) error {
-	path := filepath.Join(hostRoot, "sys/fs/cgroup/devices", filepath.Clean("/"+cgroupPath), "devices.allow")
-	f, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0)
-	if err != nil {
-		return err
-	}
-	defer f.Close()
-	if _, err := fmt.Fprintf(f, "c %d:* rw\n", major); err != nil {
-		return fmt.Errorf("cannot write to %s: %w", path, err)
-	}
-	return nil
+	return 0, fmt.Errorf("%w in %s: is the Neuron driver loaded?", errNoNeuronMajor, procDevices)
 }
 
 // allowNeuronInSystemdUnit allows the Neuron devices in the transient systemd unit of a
@@ -420,7 +419,7 @@ func addDeviceAllow(content, line string) (string, bool, error) {
 }
 
 // normalizeUnitLine trims a systemd unit line and the whitespace around its "=" and
-// between its values: "DeviceAllow = char-neuron  rw" is "DeviceAllow=char-neuron rw".
+// between its values: "DeviceAllow = char-neuron  rwm" is "DeviceAllow=char-neuron rwm".
 func normalizeUnitLine(line string) string {
 	key, value, found := strings.Cut(strings.TrimSpace(line), "=")
 	if !found {

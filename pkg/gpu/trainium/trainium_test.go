@@ -79,3 +79,25 @@ func TestChip(t *testing.T) {
 		assert.Equal(t, chip, Chip(root), device)
 	}
 }
+
+func TestDeviceIndex(t *testing.T) {
+	for name, expected := range map[string]int{"neuron0": 0, "neuron15": 15} {
+		index, ok := DeviceIndex(name)
+		assert.True(t, ok, name)
+		assert.Equal(t, expected, index, name)
+	}
+	for _, name := range []string{"neuron_soc", "platform", "neuron", "neuron1a", "current_perf_profile", "efa0"} {
+		_, ok := DeviceIndex(name)
+		assert.False(t, ok, name)
+	}
+}
+
+func TestReadString(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "serial_number")
+	require.NoError(t, os.WriteFile(path, []byte(" a0f8efb5f2b98020\n"), 0o644))
+	s, err := ReadString(path)
+	require.NoError(t, err)
+	assert.Equal(t, "a0f8efb5f2b98020", s)
+	_, err = ReadString(filepath.Join(t.TempDir(), "missing"))
+	assert.Error(t, err)
+}

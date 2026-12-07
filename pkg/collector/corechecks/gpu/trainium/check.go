@@ -8,7 +8,9 @@
 package trainium
 
 import (
+	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -86,6 +88,9 @@ type Check struct {
 	processClock        func() time.Time    // processClock returns the time of the per-process counters, read when system-probe answers
 	processes           processSource       // processes reads per-process counters from system-probe, when gpu_monitoring.enabled
 	loggedProcessErrors map[string]bool     // loggedProcessErrors records the kinds of per-process failures already logged
+	driverReady         bool                // driverReady is set while the Neuron driver is loaded with a supported sysfs layout
+	loggedDriverState   string              // loggedDriverState is the driver state last logged as a warning
+	ecc                 map[eccKey]eccState // ecc holds the last value of each ECC counter
 
 	// The previous counters of devices and processes, to compute rates. They are
 	// replaced at every run, so that devices and processes that are gone are forgotten.
@@ -93,10 +98,27 @@ type Check struct {
 	prevProcess map[processKey]counterSnapshot
 }
 
+// eccKey identifies an ECC counter file of a device.
+type eccKey struct {
+	uuid, file string
+}
+
+// eccState is the last value reported for an ECC counter, and how many reads in a row
+// returned 0 instead.
+type eccState struct {
+	last   uint64
+	zeros  int
+	logged bool // logged is set once the current run of zeros was logged at info level
+}
+
+// maxECCZeroHolds is how many reads in a row of 0 an ECC counter that was not 0 is
+// reported with its last value. After that the 0 is reported: the counter was reset.
+const maxECCZeroHolds = 3
+
 // processKey identifies the counters of a process on a device.
 type processKey struct {
 	uuid string
-	proc procID
+	proc trainiumdevice.ProcID
 }
 
 // Factory creates a new Trainium check factory
@@ -129,6 +151,7 @@ func newCheck(tagger tagger.Component, tm telemetry.Component, wmeta workloadmet
 
 		processClock:        time.Now,
 		loggedProcessErrors: map[string]bool{},
+		ecc:                 map[eccKey]eccState{},
 	}
 }
 
@@ -144,19 +167,9 @@ func (c *Check) Configure(senderManager sender.SenderManager, _ uint64, config, 
 	if c.chip = trainiumdevice.Chip(c.sysRoot); c.chip == "" {
 		return fmt.Errorf("%w: no AWS Neuron device found on this host", check.ErrSkipCheckInstance)
 	}
-	if _, err := os.Stat(filepath.Join(c.sysRoot, "class", "neuron_device")); err != nil {
-		log.Warnf("This host has AWS Neuron devices but no Neuron driver loaded (%s): install aws-neuronx-dkms to monitor them", err)
-		return fmt.Errorf("%w: Neuron driver not loaded", check.ErrSkipCheckInstance)
-	}
-	switch version, raw, err := driverVersion(c.sysRoot); {
-	case err != nil:
-		log.Debugf("Could not read the Neuron driver version, reading the devices anyway: %s", err)
-	case !supportedDriver(version):
-		log.Warnf("Neuron driver %s is older than %d.%d, whose sysfs layout the Trainium check reads: upgrade aws-neuronx-dkms to monitor these devices", raw, minDriverVersion[0], minDriverVersion[1])
-		return fmt.Errorf("%w: unsupported Neuron driver %s", check.ErrSkipCheckInstance, raw)
-	default:
-		log.Infof("Collecting AWS Neuron device metrics from sysfs, Neuron driver %s", raw)
-	}
+	// The check stays scheduled while the driver is not loaded or too old: it is checked
+	// again at every run, as it can be loaded or upgraded after the Agent starts.
+	c.ensureDriver()
 	if err := c.CommonConfigure(senderManager, initConfig, config, source, provider); err != nil {
 		return err
 	}
@@ -195,6 +208,44 @@ func (c *Check) Configure(senderManager sender.SenderManager, _ uint64, config, 
 	return nil
 }
 
+// ensureDriver checks, until it succeeds, that the Neuron driver is loaded with a sysfs
+// layout the check reads, and reports whether the devices can be read. The driver can
+// be loaded or upgraded after the Agent starts (on a host booting, or when
+// aws-neuronx-dkms is installed or upgraded later): the check reads the devices from
+// then on. Each state is logged as a warning when it begins, at debug level while it
+// lasts.
+func (c *Check) ensureDriver() bool {
+	if c.driverReady {
+		return true
+	}
+	if _, err := os.Stat(filepath.Join(c.sysRoot, "class", "neuron_device")); err != nil {
+		c.logDriverState("not_loaded", "This host has AWS Neuron devices but no Neuron driver loaded (%s): install aws-neuronx-dkms to monitor them, they are read once the driver is loaded", err)
+		return false
+	}
+	switch version, raw, err := driverVersion(c.sysRoot); {
+	case err != nil:
+		log.Debugf("Could not read the Neuron driver version, reading the devices anyway: %s", err)
+	case !supportedDriver(version):
+		c.logDriverState("unsupported", "Neuron driver %s is older than %d.%d, whose sysfs layout the Trainium check reads: upgrade aws-neuronx-dkms to monitor these devices, they are read once it is upgraded", raw, minDriverVersion[0], minDriverVersion[1])
+		return false
+	default:
+		log.Infof("Collecting AWS Neuron device metrics from sysfs, Neuron driver %s", raw)
+	}
+	c.driverReady = true
+	c.loggedDriverState = ""
+	return true
+}
+
+// logDriverState logs a driver state that keeps the devices from being read.
+func (c *Check) logDriverState(state, format string, args ...any) {
+	if c.loggedDriverState == state {
+		log.Debugf(format, args...)
+		return
+	}
+	c.loggedDriverState = state
+	_ = log.Warnf(format, args...)
+}
+
 // Interval returns the scheduling interval of the check, which follows
 // gpu.collection_interval_override like the GPU checks.
 func (c *Check) Interval() time.Duration {
@@ -212,9 +263,21 @@ func (c *Check) Run() error {
 	}
 	defer snd.Commit()
 
+	if !c.ensureDriver() {
+		return nil // logged by ensureDriver
+	}
+
 	start := time.Now()
 	now := c.now()
 	devices, err := readDevices(c.sysRoot)
+	if errors.Is(err, fs.ErrNotExist) {
+		// The driver was unloaded, as for an upgrade: its version is checked again
+		// when it is back. Not a warning, as the driver was there before.
+		log.Debugf("The Neuron driver was unloaded (%s): reading the devices again once it is loaded", err)
+		c.driverReady = false
+		c.loggedDriverState = "not_loaded"
+		return nil
+	}
 	if err != nil {
 		c.emitterTelemetry.CollectionErrors.Inc(string(collectorName), "")
 		return fmt.Errorf("read Neuron devices: %w", err)
@@ -230,6 +293,7 @@ func (c *Check) Run() error {
 		if _, excluded := c.excludedDevices[uuid]; excluded {
 			continue
 		}
+		c.holdECC(uuid, d)
 		kept = append(kept, reported{d: d, uuid: uuid, name: name})
 	}
 	devicePIDs, processesRead := c.readProcesses(kept)
@@ -267,11 +331,11 @@ func (c *Check) Run() error {
 		if procs := devicePIDs[d.index]; len(procs) > 0 {
 			var workloads []workloadmeta.EntityID
 			for _, p := range procs {
-				proc := procID{pid: p.PID, start: p.StartTime}
+				proc := trainiumdevice.ProcID{PID: p.PID, Start: p.StartTime}
 				key := processKey{uuid: uuid, proc: proc}
-				workload := workloadmeta.EntityID{Kind: workloadmeta.KindProcess, ID: strconv.Itoa(proc.pid)}
+				workload := workloadmeta.EntityID{Kind: workloadmeta.KindProcess, ID: strconv.Itoa(proc.PID)}
 				workloads = append(workloads, workload)
-				gpuToProcesses[uuid] = append(gpuToProcesses[uuid], int32(proc.pid))
+				gpuToProcesses[uuid] = append(gpuToProcesses[uuid], int32(proc.PID))
 				samples = append(samples, nvidia.NewMetric("process.memory.usage", float64(p.DeviceMemory), metrics.GaugeType, nvidia.Medium, nil, []workloadmeta.EntityID{workload}))
 				cur := counterSnapshot{at: processesAt, values: p.BusyPS}
 				c.prevProcess[key] = cur
@@ -323,7 +387,7 @@ type reported struct {
 // readProcesses returns the processes using each reported device, by host device index,
 // from system-probe, and whether system-probe answered. Unreachable devices are not read: system-probe would wait for
 // them in a reset. system-probe is asked even with no device to read, so that it
-// closes the devices that processes stopped using.
+// closes the devices that were not read for its idle delay.
 func (c *Check) readProcesses(kept []reported) (map[int][]datastore.Process, bool) {
 	if c.processes == nil {
 		return nil, false
@@ -334,13 +398,46 @@ func (c *Check) readProcesses(kept []reported) (map[int][]datastore.Process, boo
 			request = append(request, datastore.Device{Index: k.d.index, Cores: k.d.cores})
 		}
 	}
-	byDevice, err := c.processes.processes(request)
+	byDevice, err := c.processes.processes(request, c.Interval())
 	if err != nil {
 		c.logProcessesError(err)
 		return nil, false
 	}
 	clear(c.loggedProcessErrors) // a later failure is logged again
 	return byDevice, true
+}
+
+// holdECC reports the last value of an ECC counter that reads 0 after a non-zero
+// value, for up to maxECCZeroHolds reads in a row. The driver (2.32.6) returns 0 for a
+// counter it fails to read from the device firmware (logging it), and for the firmware's
+// "unreadable" value during a device reset (without logging it), while the counters
+// count the errors of the device's lifetime. A counter still 0 after that was reset
+// (a firmware update, for example): 0 is reported from then on.
+func (c *Check) holdECC(uuid string, d *device) {
+	for i := range d.ecc {
+		e := &d.ecc[i]
+		key := eccKey{uuid: uuid, file: e.file}
+		state := c.ecc[key]
+		if e.value != 0 || state.last == 0 {
+			c.ecc[key] = eccState{last: e.value}
+			continue
+		}
+		state.zeros++
+		if state.zeros > maxECCZeroHolds {
+			log.Infof("Neuron device %d (%s): %s read 0 for %d runs after %d: reporting 0, as the counter was reset", d.index, uuid, e.file, state.zeros, state.last)
+			c.ecc[key] = eccState{}
+			continue
+		}
+		const msg = "Neuron device %d (%s): %s read 0 after %d, as when the driver cannot read the device firmware or the device resets: reporting the last value for up to %d runs"
+		if !state.logged {
+			state.logged = true
+			log.Infof(msg, d.index, uuid, e.file, state.last, maxECCZeroHolds)
+		} else {
+			log.Debugf(msg, d.index, uuid, e.file, state.last, maxECCZeroHolds)
+		}
+		c.ecc[key] = state
+		e.value = state.last
+	}
 }
 
 // identify returns the gpu_uuid and the normalized name of a device. The serial

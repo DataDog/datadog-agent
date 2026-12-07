@@ -9,8 +9,11 @@ package datastore
 
 import (
 	"bufio"
+	"bytes"
 	"encoding/binary"
+	"errors"
 	"fmt"
+	"math"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -22,13 +25,20 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"golang.org/x/sys/unix"
+
+	"github.com/DataDog/datadog-agent/pkg/gpu/trainium"
+	"github.com/DataDog/datadog-agent/pkg/util/log"
 )
 
-// loadDatastore rebuilds a datastore from a dump of its non-zero 64-bit words
-// ("raw off=<byte offset> (0x..) val=<value>"), as scripts/neuron-ds-probe.c prints them.
-// testdata/datastore_trn2_lnc2.txt is the datastore of a process running a bf16 matmul on
-// one logical core (physical cores 6 and 7) of a Trainium2 device, with driver 2.32.6.0
-// and Neuron runtime 2.36.
+// loadDatastore rebuilds a datastore from a dump of its non-zero 64-bit words, one per
+// line: "raw off=<byte offset> (0x<hex offset>) val=<value>".
+// testdata/datastore_trn2_lnc2.txt was captured on a trn2.48xlarge instance (Trainium2,
+// Neuron driver 2.32.6.0, Neuron runtime 2.36), from a process running a bf16 matmul on
+// one logical core (physical cores 6 and 7, with the default logical core size 2) of
+// neuron0. A small C program, built against the driver's installed dkms headers and run
+// as root on the host, opened /dev/neuron0 read-write, acquired the process's datastore
+// with NEURON_IOCTL_ACQUIRE_NEURON_DS, mapped its 128 KiB read-only, and printed every
+// non-zero 64-bit word in that format, as this package reads it.
 func loadDatastore(t *testing.T, path string) []byte {
 	f, err := os.Open(path)
 	require.NoError(t, err)
@@ -93,20 +103,20 @@ func TestProcessReaderRetriesFailedOpenLater(t *testing.T) {
 	r := newProcessReader([]string{t.TempDir(), t.TempDir()}, t.TempDir(), sysRoot) // no device node in the dev roots
 	done := make(chan int, 1)
 	r.onOpenDone = func(index int) { done <- index }
-	assert.Nil(t, r.readProcesses(0, []procID{{pid: 1}}, 8), "the open starts in the background")
+	assert.Nil(t, r.readProcesses(0, []trainium.ProcID{{PID: 1}}, 8), "the open starts in the background")
 	assert.Equal(t, 0, <-done)
 	r.mu.Lock()
 	assert.False(t, r.failedAt[0].IsZero(), "the failed open is recorded")
 	r.mu.Unlock()
 	_, pending := pendingOpens.Load(0)
 	assert.False(t, pending, "no open left pending")
-	assert.Nil(t, r.readProcesses(0, []procID{{pid: 1}}, 8))
+	assert.Nil(t, r.readProcesses(0, []trainium.ProcID{{PID: 1}}, 8))
 	r.mu.Lock()
 	assert.False(t, r.opening[0], "no new open before openRetryDelay")
 	r.mu.Unlock()
 	r.close()
 	r.close() // idempotent
-	assert.Nil(t, r.readProcesses(0, []procID{{pid: 1}}, 8), "closed")
+	assert.Nil(t, r.readProcesses(0, []trainium.ProcID{{PID: 1}}, 8), "closed")
 }
 
 func TestDeviceNumbers(t *testing.T) {
@@ -167,7 +177,7 @@ func TestNoSecondOpenWhileOneIsPending(t *testing.T) {
 	t.Cleanup(func() { pendingOpens.Delete(7) })
 	r := newProcessReader([]string{t.TempDir()}, t.TempDir(), t.TempDir())
 	r.onOpenDone = func(int) { t.Error("no open should start") }
-	assert.Nil(t, r.readProcesses(7, []procID{{pid: 1}}, 8))
+	assert.Nil(t, r.readProcesses(7, []trainium.ProcID{{PID: 1}}, 8))
 	r.mu.Lock()
 	assert.False(t, r.opening[7])
 	r.mu.Unlock()
@@ -254,4 +264,256 @@ func TestReaderCloseStopsTheIdleLoop(t *testing.T) {
 func TestDevRoots(t *testing.T) {
 	assert.Equal(t, []string{"/dev"}, DevRoots("/"))
 	assert.Equal(t, []string{"/dev", "/host/dev"}, DevRoots("/host"))
+}
+
+// captureLogs sends the logs to a buffer until the end of the test, and returns it.
+func captureLogs(t *testing.T) func() string {
+	var logs bytes.Buffer
+	writer := bufio.NewWriter(&logs)
+	logger, err := log.LoggerFromWriterWithMinLevelAndLvlMsgFormat(writer, log.DebugLvl)
+	require.NoError(t, err)
+	t.Cleanup(func() { log.SetupLogger(log.Default(), "info") })
+	log.SetupLogger(logger, "debug")
+	return func() string {
+		require.NoError(t, writer.Flush())
+		return logs.String()
+	}
+}
+
+func TestDatastoreErrorKinds(t *testing.T) {
+	ds := loadDatastore(t, "testdata/datastore_trn2_lnc2.txt")
+	var dsErr *datastoreError
+
+	unknownVersion := append([]byte(nil), ds...)
+	binary.LittleEndian.PutUint32(unknownVersion[4:], 100001)
+	_, err := decodeDatastore(unknownVersion, 8)
+	require.ErrorAs(t, err, &dsErr)
+	assert.Equal(t, "version", dsErr.kind)
+	assert.ErrorContains(t, err, "version 100001", "the version found is named")
+	assert.ErrorContains(t, err, "100000", "and the one decoded")
+
+	unsigned := append([]byte(nil), ds...)
+	copy(unsigned, "\x00\x00\x00\x00")
+	_, err = decodeDatastore(unsigned, 8)
+	assert.ErrorIs(t, err, errNoDatastore, "the runtime did not fill the datastore yet")
+
+	_, err = decodeDatastore(ds[:1024], 8)
+	require.ErrorAs(t, err, &dsErr)
+	assert.Equal(t, "layout", dsErr.kind)
+
+	assert.ErrorIs(t, acquireError(unix.ENOENT), errNoDatastore, "the driver has no datastore for the pid")
+	err = acquireError(unix.EPERM)
+	assert.NotErrorIs(t, err, errNoDatastore)
+	require.ErrorAs(t, err, &dsErr)
+	assert.Equal(t, "ioctl", dsErr.kind)
+	assert.ErrorIs(t, err, unix.EPERM)
+}
+
+func TestReadErrorsLoggedOncePerDeviceAndKind(t *testing.T) {
+	logs := captureLogs(t)
+	r := newProcessReader(nil, "", "")
+	versionErr := &datastoreError{kind: "version", err: errors.New("unsupported datastore version 100001")}
+	r.mu.Lock()
+	r.logReadErrorLocked(0, 10, acquireError(unix.ENOENT))
+	r.logReadErrorLocked(0, 10, fmt.Errorf("%w: datastore reset while reading", errNoDatastore))
+	r.logReadErrorLocked(0, 10, errUnsigned)
+	r.logReadErrorLocked(0, 11, errUnsigned)
+	r.logReadErrorLocked(1, 12, errUnsigned)
+	r.logReadErrorLocked(0, 10, versionErr)
+	r.logReadErrorLocked(0, 11, versionErr)
+	r.logReadErrorLocked(1, 12, versionErr)
+	r.logReadErrorLocked(0, 10, acquireError(unix.EPERM))
+	r.logReadErrorLocked(1, 12, acquireError(unix.EPERM))
+	r.logReadErrorLocked(1, 12, acquireError(unix.EPERM))
+	r.mu.Unlock()
+	out := logs()
+	assert.NotContains(t, out, "no datastore", "a process without a datastore is not logged")
+	assert.Equal(t, 2, strings.Count(out, "is not initialized by the Neuron runtime"), "once per device: "+out)
+	assert.Contains(t, out, "[DEBUG] The datastore of pid 10 on Neuron device 0 is not initialized")
+	assert.Equal(t, 1, strings.Count(out, "[WARN] Cannot read the per-process counters of pid 10 on Neuron device 0, its per-process metrics are not reported (further failures of this kind are logged at debug level): unsupported datastore version 100001"), "the version is host-wide: "+out)
+	assert.Equal(t, 3, strings.Count(out, "[DEBUG] Cannot read the per-process counters of pid 1"), "the later version failures, then the second EPERM of device 1: "+out)
+	assert.Contains(t, out, "[DEBUG] Cannot read the per-process counters of pid 12 on Neuron device 1: unsupported datastore version 100001")
+	assert.Contains(t, out, "[WARN] Cannot read the per-process counters of pid 10 on Neuron device 0, its per-process metrics are not reported (further failures of this kind are logged at debug level): NEURON_IOCTL_ACQUIRE_NEURON_DS failed: operation not permitted")
+	assert.Contains(t, out, "[WARN] Cannot read the per-process counters of pid 12 on Neuron device 1, its per-process metrics are not reported (further failures of this kind are logged at debug level): NEURON_IOCTL_ACQUIRE_NEURON_DS failed: operation not permitted", "ioctl failures are per device")
+	assert.Equal(t, 3, strings.Count(out, "[WARN]"), out)
+}
+
+func TestReadProcessesLogsIoctlErrors(t *testing.T) {
+	logs := captureLogs(t)
+	// A regular file stands for an open device: the driver's ioctl fails on it (ENOTTY).
+	f, err := os.CreateTemp(t.TempDir(), "neuron")
+	require.NoError(t, err)
+	r := newProcessReader(nil, "", "")
+	r.handles[0] = f
+	assert.Empty(t, r.readProcesses(0, []trainium.ProcID{{PID: 1}}, 8))
+	assert.Empty(t, r.readProcesses(0, []trainium.ProcID{{PID: 1}}, 8))
+	r.close()
+	out := logs()
+	assert.Equal(t, 1, strings.Count(out, "[WARN] Cannot read the per-process counters of pid 1 on Neuron device 0"), out)
+	assert.Equal(t, 1, strings.Count(out, "[DEBUG] Cannot read the per-process counters of pid 1 on Neuron device 0"), out)
+}
+
+func TestIdleDelayFollowsTheCollectionInterval(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		r := newProcessReader(nil, "", "")
+		r.mu.Lock()
+		assert.Equal(t, idleCloseDelay, r.idleDelayLocked(time.Now()), "no interval known: an older caller")
+		r.mu.Unlock()
+
+		r.noteInterval(30 * time.Second)
+		r.mu.Lock()
+		assert.Equal(t, idleCloseDelay, r.idleDelayLocked(time.Now()), "3 short intervals are less than the minimum")
+		r.mu.Unlock()
+
+		r.noteInterval(10 * time.Minute)
+		r.noteInterval(30 * time.Second) // a shorter interval does not replace a recent longer one
+		r.mu.Lock()
+		assert.Equal(t, 30*time.Minute, r.idleDelayLocked(time.Now()))
+		r.mu.Unlock()
+
+		// No request with the long interval for 3 of them: back to the minimum, and a
+		// shorter interval replaces it.
+		time.Sleep(30 * time.Minute)
+		r.mu.Lock()
+		assert.Equal(t, idleCloseDelay, r.idleDelayLocked(time.Now()))
+		r.mu.Unlock()
+		r.noteInterval(4 * time.Minute)
+		r.mu.Lock()
+		assert.Equal(t, 12*time.Minute, r.idleDelayLocked(time.Now()))
+		r.mu.Unlock()
+	})
+}
+
+func TestLongIntervalKeepsDevicesOpenBetweenReads(t *testing.T) {
+	f, err := os.CreateTemp(t.TempDir(), "neuron")
+	require.NoError(t, err)
+	synctest.Test(t, func(t *testing.T) {
+		r := NewReader(nil, "", t.TempDir())
+		defer r.Close()
+		// A caller running every 10 minutes, whose first read opened device 0.
+		r.Processes(ProcessesRequest{IntervalSeconds: 600})
+		r.r.mu.Lock()
+		r.r.handles[0], r.r.lastUsed[0] = f, time.Now()
+		r.r.mu.Unlock()
+		isOpen := func() bool {
+			r.r.mu.Lock()
+			defer r.r.mu.Unlock()
+			_, ok := r.r.handles[0]
+			return ok
+		}
+
+		time.Sleep(10*time.Minute - time.Second)
+		synctest.Wait()
+		r.Processes(ProcessesRequest{IntervalSeconds: 600})
+		assert.True(t, isOpen(), "still open at the next read, 10 minutes later")
+
+		time.Sleep(20*time.Minute + 2*idleCheckInterval)
+		synctest.Wait()
+		assert.False(t, isOpen(), "closed after 3 intervals with no read")
+	})
+}
+
+func TestEmptyRequestDoesNotScanProc(t *testing.T) {
+	sysRoot := t.TempDir()
+	writeDev(t, sysRoot, 0, "237:0")
+	r := NewReader([]string{t.TempDir()}, t.TempDir(), sysRoot)
+	defer r.Close()
+	scans := 0
+	r.r.onScan = func() { scans++ }
+	f, err := os.CreateTemp(t.TempDir(), "neuron")
+	require.NoError(t, err)
+	r.r.mu.Lock()
+	r.r.handles[0], r.r.lastUsed[0] = f, time.Now().Add(-time.Hour)
+	r.r.mu.Unlock()
+
+	resp := r.Processes(ProcessesRequest{Devices: []Device{}})
+	assert.NotNil(t, resp.Devices)
+	assert.Empty(t, resp.Devices)
+	assert.Zero(t, scans, "no device asked for: /proc is not scanned")
+	r.r.mu.Lock()
+	assert.NotContains(t, r.r.handles, 0, "the idle device is still closed")
+	r.r.mu.Unlock()
+
+	r.Processes(ProcessesRequest{Devices: []Device{{Index: 0, Cores: 8}}})
+	assert.Equal(t, 1, scans)
+}
+
+func TestReadsKeepDevicesOpenUnderALongInterval(t *testing.T) {
+	f, err := os.CreateTemp(t.TempDir(), "neuron")
+	require.NoError(t, err)
+	synctest.Test(t, func(t *testing.T) {
+		r := newProcessReader(nil, "", "")
+		r.handles[0], r.lastUsed[0] = f, time.Now()
+		isOpen := func() bool {
+			r.mu.Lock()
+			defer r.mu.Unlock()
+			_, ok := r.handles[0]
+			return ok
+		}
+		// A caller reading every 10 minutes: each read refreshes the device, which stays
+		// open across the idle checks in between.
+		for range 4 {
+			r.noteInterval(10 * time.Minute)
+			r.readProcesses(0, nil, 8)
+			for range 10 {
+				time.Sleep(time.Minute)
+				r.closeIdle(nil)
+			}
+			assert.True(t, isOpen())
+		}
+		r.mu.Lock()
+		assert.Equal(t, 10*time.Minute, time.Since(r.lastUsed[0]), "refreshed by the last read")
+		r.mu.Unlock()
+
+		// The reads stop: closed 3 intervals after the last one.
+		time.Sleep(20*time.Minute - time.Second)
+		r.closeIdle(nil)
+		assert.True(t, isOpen())
+		time.Sleep(time.Second)
+		r.closeIdle(nil)
+		assert.False(t, isOpen())
+	})
+}
+
+func TestLongIntervalExpiresOnceRequestsStop(t *testing.T) {
+	f, err := os.CreateTemp(t.TempDir(), "neuron")
+	require.NoError(t, err)
+	synctest.Test(t, func(t *testing.T) {
+		r := NewReader(nil, "", t.TempDir())
+		defer r.Close()
+		r.Processes(ProcessesRequest{IntervalSeconds: 600})
+		// No request for 3 intervals: the interval is forgotten.
+		time.Sleep(30 * time.Minute)
+		// A device opened by a caller that sends no interval (an older Agent).
+		r.Processes(ProcessesRequest{})
+		r.r.mu.Lock()
+		r.r.handles[0], r.r.lastUsed[0] = f, time.Now()
+		r.r.mu.Unlock()
+		isOpen := func() bool {
+			r.r.mu.Lock()
+			defer r.r.mu.Unlock()
+			_, ok := r.r.handles[0]
+			return ok
+		}
+		time.Sleep(idleCloseDelay - time.Second)
+		synctest.Wait()
+		assert.True(t, isOpen())
+		time.Sleep(idleCheckInterval + time.Second)
+		synctest.Wait()
+		assert.False(t, isOpen(), "closed at the 5-minute default")
+	})
+}
+
+func TestHugeIntervalIsClamped(t *testing.T) {
+	r := NewReader(nil, "", t.TempDir())
+	defer r.Close()
+	interval := func() time.Duration {
+		r.r.mu.Lock()
+		defer r.r.mu.Unlock()
+		return r.r.interval
+	}
+	r.Processes(ProcessesRequest{IntervalSeconds: -5})
+	assert.Zero(t, interval(), "a negative interval is ignored")
+	r.Processes(ProcessesRequest{IntervalSeconds: math.MaxInt})
+	assert.Equal(t, maxCollectionInterval, interval(), "no overflow into a negative duration")
 }

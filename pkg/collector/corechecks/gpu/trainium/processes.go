@@ -10,6 +10,7 @@ package trainium
 import (
 	"errors"
 	"net/http"
+	"time"
 
 	pkgconfigsetup "github.com/DataDog/datadog-agent/pkg/config/setup"
 	"github.com/DataDog/datadog-agent/pkg/gpu/trainium/datastore"
@@ -25,14 +26,9 @@ const processesEndpoint = "/processes"
 // processSource returns the per-process counters of Neuron devices.
 type processSource interface {
 	// processes returns the processes using each requested device, by host device index.
-	processes(devices []datastore.Device) (map[int][]datastore.Process, error)
-}
-
-// procID identifies a process across runs: a pid, and the start time of the process
-// so that a reused pid is a different process.
-type procID struct {
-	pid   int
-	start uint64 // start is the start time of the process, in clock ticks after boot
+	// interval is the collection interval of the check: system-probe keeps the devices
+	// open between two reads.
+	processes(devices []datastore.Device, interval time.Duration) (map[int][]datastore.Process, error)
 }
 
 // sysprobeProcesses reads the per-process counters from the system-probe neuron module,
@@ -50,8 +46,9 @@ func newSysprobeProcesses() *sysprobeProcesses {
 	)}
 }
 
-func (s *sysprobeProcesses) processes(devices []datastore.Device) (map[int][]datastore.Process, error) {
-	resp, err := sysprobeclient.Post[datastore.ProcessesResponse](s.client, processesEndpoint, datastore.ProcessesRequest{Devices: devices}, sysconfigtypes.NeuronModule)
+func (s *sysprobeProcesses) processes(devices []datastore.Device, interval time.Duration) (map[int][]datastore.Process, error) {
+	request := datastore.ProcessesRequest{Devices: devices, IntervalSeconds: int(interval / time.Second)}
+	resp, err := sysprobeclient.Post[datastore.ProcessesResponse](s.client, processesEndpoint, request, sysconfigtypes.NeuronModule)
 	if err != nil {
 		return nil, err
 	}
