@@ -960,6 +960,9 @@ func (m *ManagerV2) onTagsUpdated() {
 
 // DrainPendingEvents resolves and drains any pending profile events whose workload tags have become available
 func (m *ManagerV2) DrainPendingEvents() {
+	if !m.config.RuntimeSecurity.SecurityProfileV2Enabled {
+		return
+	}
 	if m.nopWakeupPending.Load() {
 		m.nopWakeupPending.Store(false)
 	}

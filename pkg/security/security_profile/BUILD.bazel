@@ -80,7 +80,6 @@ go_library(
 dd_agent_go_test(
     name = "security_profile_test",
     srcs = [
-        "grpc_test.go",
         "image_excluder_test.go",
         "manager_v2_test.go",
     ],

@@ -1559,6 +1559,7 @@ func TestManagerV2_DisabledIsNoOp(t *testing.T) {
 	var pm ProfileManager = m
 	pm.Start(t.Context())
 	pm.ProcessEvent(newTestEventV2(model.ExecEventType, "v1", "known"))
+	pm.DrainPendingEvents()
 	pm.HandleSampleRefresh(1)
 	assert.NoError(t, pm.SendStats())
 	_, err = pm.ListSecurityProfiles(nil)
