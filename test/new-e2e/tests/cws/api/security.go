@@ -6,6 +6,7 @@
 package api
 
 import (
+	"context"
 	"net/http"
 	"time"
 
@@ -20,10 +21,14 @@ import (
 const agentRuleConflictTimeout = 2 * time.Minute
 
 // retryOnConflict runs op until it succeeds, fails with an error other than a
-// 409 Conflict, or agentRuleConflictTimeout elapses.
-func retryOnConflict[T any](c *Client, op func() (T, *http.Response, error)) (T, error) {
-	return backoff.Retry(c.ctx, func() (T, error) {
-		res, r, err := op()
+// 409 Conflict, or agentRuleConflictTimeout elapses. op gets a context bounded by
+// agentRuleConflictTimeout, so that the timeout also cuts in-flight requests short.
+func retryOnConflict[T any](c *Client, op func(ctx context.Context) (T, *http.Response, error)) (T, error) {
+	ctx, cancel := context.WithTimeout(c.ctx, agentRuleConflictTimeout)
+	defer cancel()
+
+	return backoff.Retry(ctx, func() (T, error) {
+		res, r, err := op(ctx)
 		if r != nil {
 			_ = r.Body.Close()
 		}
@@ -139,8 +144,8 @@ func (c *Client) CreateCWSAgentRule(name string, msg string, secl string, filter
 
 	api := datadogV2.NewCSMThreatsApi(c.api)
 
-	response, err := retryOnConflict(c, func() (datadogV2.CloudWorkloadSecurityAgentRuleResponse, *http.Response, error) {
-		return api.CreateCSMThreatsAgentRule(c.ctx, body)
+	response, err := retryOnConflict(c, func(ctx context.Context) (datadogV2.CloudWorkloadSecurityAgentRuleResponse, *http.Response, error) {
+		return api.CreateCSMThreatsAgentRule(ctx, body)
 	})
 	if err != nil {
 		return nil, err
@@ -162,8 +167,8 @@ func (c *Client) DeleteSignalRule(ruleID string) error {
 // DeleteAgentRule deletes an agent rule
 func (c *Client) DeleteAgentRule(ruleID string) error {
 	api := datadogV2.NewCSMThreatsApi(c.api)
-	_, err := retryOnConflict(c, func() (struct{}, *http.Response, error) {
-		r, err := api.DeleteCSMThreatsAgentRule(c.ctx, ruleID)
+	_, err := retryOnConflict(c, func(ctx context.Context) (struct{}, *http.Response, error) {
+		r, err := api.DeleteCSMThreatsAgentRule(ctx, ruleID)
 		return struct{}{}, r, err
 	})
 	return err
