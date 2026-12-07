@@ -233,6 +233,7 @@ func (c *ntmConfig) RevertFinishedBackToBuilder() model.BuildableConfig {
 	c.Lock()
 	defer c.Unlock()
 	c.root = newInnerNode(nil) // invalidated with ready becoming false
+	c.proxies = nil
 	c.ready.Store(false)
 	return c
 }
@@ -325,6 +326,9 @@ func (c *ntmConfig) set(key string, newValue interface{}, source model.Source, u
 	} else if newTree != nil {
 		// a new node was allocated, merge it into root
 		c.root, _ = c.root.Merge(newTree)
+	}
+	if isProxyKey(key) {
+		c.proxies = nil
 	}
 
 	receivers := slices.Clone(c.notificationReceivers)
@@ -574,6 +578,9 @@ func (c *ntmConfig) UnsetForSource(key string, source model.Source) {
 				}
 			}
 		}
+		if isProxyKey(key) {
+			c.proxies = nil
+		}
 
 		// Read once the merged tree has settled, so every removal path reports the same thing: what
 		// the key resolves to now. missingLeaf reports SourceUnknown, meaning nothing is left.
@@ -767,6 +774,7 @@ func (c *ntmConfig) mergeAllLayers() error {
 		return err
 	}
 	c.root = merged
+	c.proxies = nil
 	return nil
 }
 
@@ -1128,6 +1136,7 @@ func (c *ntmConfig) MergeConfig(in io.Reader) error {
 		return err
 	}
 	c.root = merged
+	c.proxies = nil
 	return nil
 }
 
@@ -1168,6 +1177,7 @@ func (c *ntmConfig) MergeFleetPolicy(configPath string) error {
 		return err
 	}
 	c.root = merged
+	c.proxies = nil
 	return nil
 }
 
