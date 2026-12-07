@@ -172,5 +172,13 @@ dda inv test --targets=./pkg/collector/corechecks/network-devices/gnmi/...
   OpenConfig module aliases are shared by selection and cache lookup; explicit
   native origins never gain OpenConfig aliases. Flat keys remain a compatibility
   projection for tags and older, unambiguous snapshots, not canonical identity.
+- **Rejected subscriptions**: Explicit gRPC/in-band request rejections trigger
+  bounded STREAM bisection, not one permanent stream per metric. Only singleton
+  failures with an accepted control are excluded. Keep unknown/silent paths
+  enabled; authentication, transport and resource errors must not disable paths.
+  Derive rejection identity from `subscribePathFromSpec`, never cache aliases.
+  Rejections remain visible after recovery as partial collection and are eligible
+  for retry on reconnect after five minutes or when a new client is configured.
+- **Profile paths**: Paths in YAML are normalized to start with `/` internally.
 - **confd_path**: Wrong `confd_path` breaks both instance and profile loading;
   use `--conf-file` in CLI tools to avoid ambiguity during local dev.
