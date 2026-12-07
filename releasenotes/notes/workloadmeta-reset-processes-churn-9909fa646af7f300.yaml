@@ -1,6 +1,0 @@
----
-fixes:
-  - |
-    Fix the remote process collector removing and re-adding every process in
-    Workloadmeta on each resync. Unchanged processes now produce no events, and
-    changed processes are updated in place.
