@@ -110,8 +110,8 @@ func macosAWSProvisioner() e2e.SuiteOption {
 
 // macosProvisioner picks the LOCAL_VM host when LOCAL_VM is set, an AWS mac host otherwise.
 func macosProvisioner(t *testing.T) e2e.SuiteOption {
-	if vm, ok := byohost.LocalVMProvisioner(t); ok {
-		return e2e.WithProvisioner(vm.Provisioner)
+	if provisioner, ok := byohost.LocalVMProvisioner(t); ok {
+		return e2e.WithProvisioner(provisioner)
 	}
 	return macosAWSProvisioner()
 }

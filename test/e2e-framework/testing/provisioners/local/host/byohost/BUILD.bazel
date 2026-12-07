@@ -15,9 +15,9 @@ go_library(
         "//test/e2e-framework/components/remote",
         "//test/e2e-framework/testing/environments",
         "//test/e2e-framework/testing/provisioners",
-        "//test/e2e-framework/testing/runner",
-        "//test/e2e-framework/testing/runner/parameters",
-        "//test/fakeintake/version",
+        "//test/e2e-framework/testing/utils/ssh",
+        "//test/fakeintake/server",
         "@com_github_stretchr_testify//require",
+        "@org_golang_x_crypto//ssh",
     ],
 )
