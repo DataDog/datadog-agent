@@ -59,6 +59,11 @@ Select **Download report preview (.html)**, then open the downloaded `index.html
 in your browser. This single file includes every before/after report and Markdown
 diff. It needs no other files or applications. The download remains available for two weeks.
 
+The gallery shows cases with validation errors first, then changed cases, then
+unchanged cases. Each case includes a colored Markdown diff and line counts for
+both versions. Visible lines estimate nonblank content outside collapsed sections.
+Their summaries remain visible.
+
 To add an outcome, add a case to `tasks/libs/testing/smp_report_preview_cases.py`.
 To preview a template change locally, install SMP and `uv`, then run:
 
