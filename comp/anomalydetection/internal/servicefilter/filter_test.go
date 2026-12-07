@@ -321,3 +321,48 @@ func TestFilterZeroAllocs(t *testing.T) {
 		})
 	}
 }
+
+func TestLoadConfigAndBuildFilter(t *testing.T) {
+	cfg := &stubConfigReader{
+		strings: map[string]string{
+			DefaultServicePolicyConfigKey: "block",
+			UntaggedPolicyConfigKey:       "allow",
+		},
+		slices: map[string][]string{
+			AllowedServicesConfigKey: {" payments ", "", "auth", "payments"},
+		},
+	}
+
+	loaded := LoadConfig(cfg)
+	assert.Equal(t, PolicyBlock, loaded.DefaultPolicy)
+	assert.Equal(t, UntaggedAllow, loaded.UntaggedPolicy)
+	assert.Equal(t, []string{"auth", "payments"}, loaded.StaticServices)
+
+	staticOnly := loaded.BuildFilter(nil)
+	require.NotNil(t, staticOnly)
+	assert.True(t, staticOnly.AllowsService("auth"))
+	assert.True(t, staticOnly.AllowsService("payments"))
+	assert.False(t, staticOnly.AllowsService("billing"))
+	assert.True(t, staticOnly.AllowsUntagged())
+
+	withDynamic := loaded.BuildFilter([]string{"billing", "payments"})
+	require.NotNil(t, withDynamic)
+	assert.True(t, withDynamic.AllowsService("auth"))
+	assert.True(t, withDynamic.AllowsService("payments"))
+	assert.True(t, withDynamic.AllowsService("billing"))
+	assert.False(t, withDynamic.AllowsService("orders"))
+}
+
+func TestExtractServicesFromTags(t *testing.T) {
+	tags := []string{
+		"env:prod",
+		"service:",
+		"service:   ",
+		"service:payments",
+		"service:auth",
+		"service:payments",
+		"source:containerd",
+	}
+	assert.Equal(t, []string{"auth", "payments"}, ExtractServicesFromTags(tags))
+	assert.Nil(t, ExtractServicesFromTags([]string{"env:prod", "service:"}))
+}
