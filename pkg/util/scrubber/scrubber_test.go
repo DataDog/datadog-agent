@@ -7,6 +7,7 @@ package scrubber
 
 import (
 	"bytes"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -298,4 +299,67 @@ func TestComplexYAMLStructureWithByteScrubber(t *testing.T) {
 
 	assert.Equal(t, `instances:
 - password: "********"`, string(result))
+}
+
+func TestIsEncRejectsMultipleTokensOrEmbeddedSecrets(t *testing.T) {
+	assert.True(t, IsEnc("ENC[my_secret]"))
+	assert.True(t, IsEnc("  ENC[my_secret] \t"))
+	assert.True(t, IsEnc("ENC[]"))
+	assert.False(t, IsEnc("ENC[first] api_key=0123456789abcdef0123456789abcdef ENC[second]"))
+	assert.False(t, IsEnc("ENC[first] trailing]"))
+
+	s := NewWithDefaults()
+	secret := "0123456789abcdef0123456789abcdef"
+	var obj interface{} = map[string]interface{}{
+		"note": "ENC[first] api_key=" + secret + " ENC[second]",
+	}
+	s.ScrubDataObj(&obj)
+	scrubbed := obj.(map[string]interface{})["note"].(string)
+	assert.NotContains(t, scrubbed, secret)
+}
+
+func TestScrubDataObjNestedMixedMaps(t *testing.T) {
+	s := NewWithDefaults()
+	secret := "0123456789abcdef0123456789abcdef"
+
+	var ifaceOuter interface{} = map[interface{}]interface{}{
+		"outer": map[string]interface{}{
+			"api_key": secret,
+		},
+	}
+	s.ScrubDataObj(&ifaceOuter)
+	assert.NotContains(t, ifaceOuter.(map[interface{}]interface{})["outer"].(map[string]interface{})["api_key"], secret)
+
+	var strOuter interface{} = map[string]interface{}{
+		"outer": map[interface{}]interface{}{
+			"api_key": secret,
+		},
+	}
+	s.ScrubDataObj(&strOuter)
+	assert.NotContains(t, strOuter.(map[string]interface{})["outer"].(map[interface{}]interface{})["api_key"], secret)
+}
+
+func TestScrubJSONScrubsKeySecretsAndMultipleENC(t *testing.T) {
+	s := NewWithDefaults()
+	secret := "0123456789abcdef0123456789abcdef"
+
+	keyInput := []byte(`{"` + secret + `": "normal_value", "https://user:supersecret@example.com": "ok"}`)
+	out, err := s.ScrubJSON(keyInput)
+	require.NoError(t, err)
+	assert.True(t, json.Valid(out), "ScrubJSON output must remain valid JSON: %s", string(out))
+	assert.NotContains(t, string(out), secret)
+	assert.NotContains(t, string(out), "supersecret")
+
+	// Regression test: text replacers matching inside a JSON key must not corrupt JSON syntax.
+	delimInput := []byte(`{"scanning_rules pattern: example":"ok"}`)
+	out, err = s.ScrubJSON(delimInput)
+	require.NoError(t, err)
+	assert.True(t, json.Valid(out), "ScrubJSON output must remain valid JSON: %s", string(out))
+	assert.NotContains(t, string(out), "example")
+
+	encInput := []byte(`{"note": "ENC[first] api_key=` + secret + ` ENC[second]"}`)
+	out, err = s.ScrubJSON(encInput)
+	require.NoError(t, err)
+	assert.True(t, json.Valid(out), "ScrubJSON output must remain valid JSON: %s", string(out))
+	assert.NotContains(t, string(out), secret)
 }
