@@ -8,6 +8,7 @@ package workloadmetaimpl
 import (
 	"fmt"
 	"regexp"
+	"strconv"
 	"strings"
 
 	wmdef "github.com/DataDog/datadog-agent/comp/core/workloadmeta/def"
@@ -22,32 +23,31 @@ var (
 	// imageHistoryScrubber decides which build arg and ENV names are sensitive.
 	imageHistoryScrubber = redact.NewDefaultDataScrubber()
 
-	// pairListPrefix matches the start of the KEY=value list that image builders
-	// record in layer history: "ARG K=V", "ENV K=V", "LABEL K=V" (optionally
-	// after the classic builder's "/bin/sh -c #(nop) ") and the build args of
-	// "RUN |N K=V ... /bin/sh -c cmd" ("|N K=V ..." for the classic builder).
-	pairListPrefix = regexp.MustCompile(`^(?:/bin/sh -c #\(nop\)\s+)?(?:ARG|ENV|LABEL)\s|^(?:RUN )?(\|\d+\s)`)
+	// pairListPrefix matches the start of a KEY=value list in layer history:
+	// "ARG K=V", "ENV K=V", "LABEL K=V" and "RUN |N K=V ... /bin/sh -c cmd",
+	// where N is the number of build args.
+	pairListPrefix = regexp.MustCompile(`^(?:/bin/sh -c #\(nop\)\s+)?(?:ARG|ENV|LABEL)\s|^(?:RUN )?\|(\d+)\s`)
 
-	// pairKeyPattern matches a key in a KEY=value list. Builders record values
-	// unquoted and separate pairs with a space, so a value runs until the next
-	// key. Values can span lines, such as private keys passed as build args.
+	// pairKeyPattern matches a key in a KEY=value list. Values are unquoted and
+	// can contain spaces, newlines or text that looks like a key.
 	pairKeyPattern = regexp.MustCompile(`(?:^| )([^\s=]+)=`)
 
-	// pemPattern matches PEM blocks such as private keys, which are redacted
-	// whatever the name of the variable holding them.
+	// pemPattern matches PEM blocks, which are redacted whatever their name.
 	pemPattern = regexp.MustCompile(`(?s)-----BEGIN [A-Z0-9 ]+-----(?:.*?-----END [A-Z0-9 ]+-----|.*)`)
 
-	// shellPattern matches the default shells, which mark the end of the build
-	// args of a RUN step.
+	// shellPattern matches the default shells, which end the build args of a RUN step.
 	shellPattern = regexp.MustCompile(`\s(?:/bin/sh -c|cmd /S /C)\s`)
 
 	// commandKeyValuePattern matches KEY=value words in a shell command.
 	commandKeyValuePattern = regexp.MustCompile(`(^|\s)([^\s=]+)=("[^"]*"|'[^']*'|\S*)`)
 )
 
-// scrubImageHistory returns a copy of img with sensitive values redacted from
-// its layer history. img is shared with the store and must not be modified.
+// scrubImageHistory returns a copy of img with its layer history scrubbed.
+// img is shared with the store and must not be modified.
 func scrubImageHistory(img *wmdef.ContainerImageMetadata) *wmdef.ContainerImageMetadata {
+	if len(img.Layers) == 0 {
+		return img
+	}
 	scrubbed := *img
 	scrubbed.Layers = make([]wmdef.ContainerImageLayer, len(img.Layers))
 	for i, layer := range img.Layers {
@@ -61,42 +61,43 @@ func scrubImageHistory(img *wmdef.ContainerImageMetadata) *wmdef.ContainerImageM
 	return &scrubbed
 }
 
-// scrubCreatedBy redacts PEM blocks and the values of sensitive build args and
-// ENV variables, then applies the default scrubber, which also covers values whose name is not
-// sensitive, such as credentials in PIP_INDEX_URL=https://user:pass@host.
+// scrubCreatedBy redacts PEM blocks and sensitive values, then applies the
+// default scrubber for secrets under other names, such as URL credentials.
 func scrubCreatedBy(createdBy string) string {
 	createdBy = pemPattern.ReplaceAllString(createdBy, redactedValue)
-	start, end := pairListBounds(createdBy)
-	scrubbed := scrubCommand(createdBy[:start]) + scrubPairList(createdBy[start:end]) + scrubCommand(createdBy[end:])
+	start, end, pairs := pairListBounds(createdBy)
+	scrubbed := scrubCommand(createdBy[:start]) + scrubPairList(createdBy[start:end], pairs) + scrubCommand(createdBy[end:])
 	return scrubber.ScrubLine(scrubbed)
 }
 
-// pairListBounds returns the bounds of the KEY=value list in createdBy, or an
-// empty range if there is none. When the command following the build args of
-// a RUN step cannot be told apart from their values, the list runs until the
-// end so that values containing spaces are fully redacted.
-func pairListBounds(createdBy string) (int, int) {
+// pairListBounds returns the bounds of the KEY=value list in createdBy and its
+// number of pairs (0 if unknown). Without a known shell, the list runs to the end.
+func pairListBounds(createdBy string) (int, int, int) {
 	loc := pairListPrefix.FindStringSubmatchIndex(createdBy)
 	if loc == nil {
-		return 0, 0
+		return 0, 0, 0
 	}
-	start, end := loc[1], len(createdBy)
+	start, end, pairs := loc[1], len(createdBy), 0
 	if loc[2] >= 0 {
+		pairs, _ = strconv.Atoi(createdBy[loc[2]:loc[3]])
 		if shell := shellPattern.FindStringIndex(createdBy[start:]); shell != nil {
 			end = start + shell[0]
 		}
 	}
-	return start, end
+	return start, end, pairs
 }
 
-// scrubPairList redacts the values of sensitive keys in a KEY=value list.
-func scrubPairList(list string) string {
+// scrubPairList redacts sensitive values in a KEY=value list. If the keys found
+// don't match the number of pairs, everything after the first sensitive key is
+// redacted.
+func scrubPairList(list string, pairs int) string {
 	keys := pairKeyPattern.FindAllStringSubmatchIndex(list, -1)
+	ambiguous := len(keys) > 1 && len(keys) != pairs
 	var sb strings.Builder
 	last := 0
 	for i, key := range keys {
 		valueStart, valueEnd := key[1], len(list)
-		if i+1 < len(keys) {
+		if i+1 < len(keys) && !ambiguous {
 			valueEnd = keys[i+1][0]
 		}
 		if valueStart == valueEnd || !imageHistoryScrubber.IsSensitiveEnvVarName(list[key[2]:key[3]]) {
@@ -105,6 +106,9 @@ func scrubPairList(list string) string {
 		sb.WriteString(list[last:valueStart])
 		sb.WriteString(redactedValue)
 		last = valueEnd
+		if ambiguous {
+			break
+		}
 	}
 	sb.WriteString(list[last:])
 	return sb.String()

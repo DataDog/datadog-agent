@@ -268,8 +268,8 @@ func TestScrubCreatedBy(t *testing.T) {
 		},
 		{
 			name:      "quoted value",
-			createdBy: `ENV DB_PASSWORD="hunter 2" APP=web`,
-			expected:  `ENV DB_PASSWORD=******** APP=web`,
+			createdBy: `ENV DB_PASSWORD="hunter 2"`,
+			expected:  `ENV DB_PASSWORD=********`,
 		},
 		{
 			name:      "classic builder ENV",
@@ -282,9 +282,29 @@ func TestScrubCreatedBy(t *testing.T) {
 			expected:  `RUN |5 APP_VERSION=1.0 AWS_ACCESS_KEY_ID=******** AWS_SECRET_ACCESS_KEY=******** GITHUB_TOKEN=******** DB_PASSWORD=******** /bin/sh -c echo "version ${APP_VERSION}" > /version # buildkit`,
 		},
 		{
-			name:      "buildkit ENV value with spaces",
+			name:      "buildkit ENV value with spaces redacts the rest of the line",
 			createdBy: "ENV API_SECRET=env first second APP_MODE=web",
-			expected:  "ENV API_SECRET=******** APP_MODE=web",
+			expected:  "ENV API_SECRET=********",
+		},
+		{
+			name:      "ARG value that looks like a pair",
+			createdBy: "ARG GITHUB_TOKEN=abc foo=bar",
+			expected:  "ARG GITHUB_TOKEN=********",
+		},
+		{
+			name:      "ENV pairs before a sensitive value are kept",
+			createdBy: "ENV APP_MODE=web API_SECRET=abc foo=bar",
+			expected:  "ENV APP_MODE=web API_SECRET=********",
+		},
+		{
+			name:      "RUN build arg value that looks like a pair",
+			createdBy: "RUN |2 GITHUB_TOKEN=abc foo=bar APP_VERSION=1.0 /bin/sh -c make # buildkit",
+			expected:  "RUN |2 GITHUB_TOKEN=******** /bin/sh -c make # buildkit",
+		},
+		{
+			name:      "RUN build args after a sensitive one are kept when their number matches",
+			createdBy: "RUN |2 GITHUB_TOKEN=abc APP_VERSION=1.0 /bin/sh -c make # buildkit",
+			expected:  "RUN |2 GITHUB_TOKEN=******** APP_VERSION=1.0 /bin/sh -c make # buildkit",
 		},
 		{
 			name:      "buildkit ARG value with spaces",
@@ -344,6 +364,10 @@ func TestScrubCreatedBy(t *testing.T) {
 		assert.NotContains(t, scrubbed, "hunter2")
 		assert.Contains(t, scrubbed, "pypi.example.com/simple")
 	})
+}
+
+func TestScrubImageHistoryKeepsNilLayers(t *testing.T) {
+	assert.Nil(t, scrubImageHistory(&wmdef.ContainerImageMetadata{}).Layers)
 }
 
 func TestDumpScrubsImageHistory(t *testing.T) {
