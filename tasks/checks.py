@@ -23,11 +23,6 @@ ASSETS_DIR = REPO_ROOT / "cmd" / "agent" / "dist" / "assets"
 CONF_DIR = REPO_ROOT / "cmd" / "agent" / "dist" / "conf.d"
 PREAMBLE_FILE_NAME = "conf_preamble.txt"
 
-# datadog-checks-dev version used in CI (`dda inv --dep ...`). The `cli` extra
-# pulls datamodel-code-generator, required by the consumers package. Keep in sync
-# with the pin in the lint job that runs this task.
-DDEV_REQUIREMENT = "datadog-checks-dev[cli]==40.0.1"
-
 
 @dataclass
 class SyncResult:
@@ -48,16 +43,10 @@ def _render_spec_via_ddev(check: str, spec_path: Path) -> tuple[dict[str, str], 
     Returns a mapping of rendered file name (e.g. `conf.yaml.default`) to its
     expected contents, and a list of error messages (empty when the spec is valid).
     """
-    try:
-        from datadog_checks.dev.tooling.configuration import ConfigSpec
-        from datadog_checks.dev.tooling.configuration.consumers import ExampleConsumer
-    except ImportError as exc:
-        raise Exit(
-            f"Unable to import datadog-checks-dev ({DDEV_REQUIREMENT}): {exc}\n"
-            f"Install it with: pip install {DDEV_REQUIREMENT}\n"
-            f"or run this task with: dda inv --dep {DDEV_REQUIREMENT} -- -e checks.spec-sync",
-            code=1,
-        ) from exc
+    # Imported lazily: this is a task-only dependency and must not be needed to
+    # load the tasks collection.
+    from datadog_checks.dev.tooling.configuration import ConfigSpec
+    from datadog_checks.dev.tooling.configuration.consumers import ExampleConsumer
 
     try:
         contents = spec_path.read_text(encoding="utf-8")
@@ -80,6 +69,22 @@ def _render_spec_via_ddev(check: str, spec_path: Path) -> tuple[dict[str, str], 
     return rendered_files, errors
 
 
+def _preamble_or_none(preamble_path: Path) -> str | None:
+    """Return the check's preamble, or None when it has none.
+
+    Raises `ValueError` on a preamble containing anything other than whitespace or
+    YAML comments: a stray active line would either break the shipped YAML or
+    silently change the default configuration.
+    """
+    if not preamble_path.is_file():
+        return None
+    preamble = preamble_path.read_text(encoding="utf-8").rstrip("\n")
+    for line in preamble.splitlines():
+        if line.strip() and not line.lstrip().startswith("#"):
+            raise ValueError(f"{preamble_path}: preambles may only contain YAML comments, found {line!r}")
+    return preamble
+
+
 def _expected_content(check: str, assets_dir: Path, contents: str) -> str:
     """Prepend the check's preamble, if any, to the rendered contents.
 
@@ -87,11 +92,10 @@ def _expected_content(check: str, assets_dir: Path, contents: str) -> str:
     cannot be expressed in the spec format (e.g. the "This file is overwritten upon
     Agent upgrade" banner or a description of the check behavior).
     """
-    preamble_path = assets_dir / check / PREAMBLE_FILE_NAME
-    if preamble_path.is_file():
-        preamble = preamble_path.read_text(encoding="utf-8").rstrip("\n")
-        return f"{preamble}\n\n{contents}"
-    return contents
+    preamble = _preamble_or_none(assets_dir / check / PREAMBLE_FILE_NAME)
+    if preamble is None:
+        return contents
+    return f"{preamble}\n\n{contents}"
 
 
 def sync_specs(
@@ -121,24 +125,29 @@ def sync_specs(
         rendered_files, errors = render_func(check, spec_path)
         result.failures.extend(errors)
 
+        # The agent loads conf.yaml.default on every install, so whenever a check
+        # ships one the spec must render it; rendering only a conf.yaml.example
+        # would leave the active configuration unchecked.
+        if (conf_dir / f"{check}.d" / "conf.yaml.default").is_file() and "conf.yaml.default" not in rendered_files:
+            result.failures.append(
+                f"{check} ships a conf.yaml.default, but its spec does not render one."
+                f"\n    Fix: add `example_name: conf.yaml.default` to the file entry of {spec_path}"
+            )
+            # The spec's file naming is wrong: don't render anything from it
+            # (e.g. a conf.yaml.example) until it is fixed.
+            continue
+
         for rendered_name, contents in rendered_files.items():
             target = conf_dir / f"{check}.d" / rendered_name
 
-            # A spec that renders `conf.yaml.example` for a check that ships a
-            # `conf.yaml.default` would silently create a second file next to it;
-            # ask for an explicit `example_name` in the spec instead.
-            if (
-                rendered_name == "conf.yaml.example"
-                and (conf_dir / f"{check}.d" / "conf.yaml.default").is_file()
-                and not target.is_file()
-            ):
-                result.failures.append(
-                    f"{check} ships a conf.yaml.default, but its spec renders a conf.yaml.example.\n"
-                    f"    Fix: add `example_name: conf.yaml.default` to the file entry of {spec_path}"
-                )
+            try:
+                expected = _expected_content(check, assets_dir, contents)
+            except ValueError as exc:
+                result.failures.append(str(exc))
                 continue
-
-            expected = _expected_content(check, assets_dir, contents)
+            except OSError as exc:
+                result.failures.append(f"{target}: unable to read the check preamble: {exc}")
+                continue
 
             try:
                 if not target.is_file():

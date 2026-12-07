@@ -14,7 +14,7 @@ init_config:
 instances:
 
   -
-    ## @param certificate_store - string - optional - default: MY
+    ## @param certificate_store - string - optional
     ## The certificate store to query from when verifying the Windows certificates.
     ## This check can only query from local machine certificates.
     ## Enter the store name as found in `HKEY_LOCAL_MACHINE\Software\Microsoft\SystemCertificates`

@@ -23,6 +23,7 @@ files:
       value:
         type: string
         example: "MY"
+        display_default: null
       description: |
         The certificate store to query from when verifying the Windows certificates.
         This check can only query from local machine certificates.

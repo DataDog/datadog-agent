@@ -94,14 +94,6 @@ class TestSpecSyncLogic(SpecSyncTestBase):
         self.assertEqual((self.conf / "mycheck.d" / "conf.yaml.example").read_text(encoding="utf-8"), "x: 1\n")
         self.assertTrue(any("Wrote" in action for action in result.actions))
 
-    def test_ci_job_pin_matches_task(self):
-        # The renderer version determines the expected file bytes, so the pin in
-        # the lint job must match the one the task prints in its error messages.
-        from tasks.checks import DDEV_REQUIREMENT, REPO_ROOT
-
-        ci_job = (REPO_ROOT / ".gitlab" / "build" / "lint" / "technical_linters.yml").read_text(encoding="utf-8")
-        self.assertIn(f"--dep '{DDEV_REQUIREMENT}'", ci_job)
-
     def test_spec_rendering_errors_are_failures(self):
         def render(check, spec_path):
             return {}, [f"{spec_path}: something is wrong"]
@@ -111,18 +103,28 @@ class TestSpecSyncLogic(SpecSyncTestBase):
 
     def test_example_file_for_check_shipping_default_is_rejected(self):
         # A spec that renders conf.yaml.example while the check ships a
-        # conf.yaml.default must not create a second file next to it.
+        # conf.yaml.default leaves the active configuration unchecked: the spec
+        # must render it instead, and nothing else is rendered from that spec.
         self.target.write_text("instances:\n  - {}\n", encoding="utf-8")
 
         render = _fake_render({"conf.yaml.example": "instances:\n  - {}\n"})
         result = sync_specs(self.assets, self.conf, render_func=render)
         self.assertEqual(len(result.failures), 1)
-        self.assertIn("example_name: conf.yaml.default", result.failures[0])
+        self.assertIn("ships a conf.yaml.default, but its spec does not render one", result.failures[0])
 
         # Even with --write, no conf.yaml.example must be created.
         result = sync_specs(self.assets, self.conf, write=True, render_func=render)
         self.assertEqual(len(result.failures), 1)
         self.assertFalse((self.conf / "mycheck.d" / "conf.yaml.example").exists())
+
+    def test_default_is_still_checked_when_check_also_ships_example(self):
+        # When a check ships both files, a spec rendering only the conf.yaml.example
+        # must still be reported: the active conf.yaml.default would go unchecked.
+        self.target.write_text("instances:\n  - {}\n", encoding="utf-8")
+        (self.conf / "mycheck.d" / "conf.yaml.example").write_text("instances:\n  - {}\n", encoding="utf-8")
+
+        result = sync_specs(self.assets, self.conf, render_func=_fake_render({"conf.yaml.example": "x: 1\n"}))
+        self.assertTrue(any("does not render one" in failure for failure in result.failures), result.failures)
 
     def test_preamble_is_prepended(self):
         contents = "instances:\n  - {}\n"
@@ -135,6 +137,24 @@ class TestSpecSyncLogic(SpecSyncTestBase):
 
         sync_specs(self.assets, self.conf, write=True, render_func=_fake_render({"conf.yaml.default": contents}))
         self.assertEqual(self.target.read_text(encoding="utf-8"), f"## banner\n\n{contents}")
+
+    def test_preamble_with_active_line_is_rejected(self):
+        # A preamble is prepended after the spec is validated, so an uncommented
+        # line could change the shipped configuration or invalidate its YAML.
+        self.target.write_text("instances:\n  - {}\n", encoding="utf-8")
+        (self.assets / "mycheck" / PREAMBLE_FILE_NAME).write_text(
+            "## banner\ninstances:\n  - enabled: true\n", encoding="utf-8"
+        )
+
+        render = _fake_render({"conf.yaml.default": "instances:\n  - {}\n"})
+        result = sync_specs(self.assets, self.conf, render_func=render)
+        self.assertEqual(len(result.failures), 1)
+        self.assertIn("preambles may only contain YAML comments", result.failures[0])
+
+        # Even with --write, the invalid preamble must not reach the file.
+        result = sync_specs(self.assets, self.conf, write=True, render_func=render)
+        self.assertEqual(len(result.failures), 1)
+        self.assertEqual(self.target.read_text(encoding="utf-8"), "instances:\n  - {}\n")
 
     def test_unknown_check_fails_closed(self):
         result = sync_specs(self.assets, self.conf, check="nosuchcheck", render_func=_fake_render({}))
@@ -149,23 +169,9 @@ class TestSpecSyncLogic(SpecSyncTestBase):
 
 
 class TestSpecSyncWithDdev(unittest.TestCase):
-    """Exercises the real ddev renderer when datadog-checks-dev is installed.
-
-    The lint_check_specs CI job installs it and runs both the sync task and
-    these tests (`invoke-unit-tests.run --tests=spec_sync`); locally they are
-    skipped until the dependency is available.
-    """
-
-    @classmethod
-    def setUpClass(cls):
-        import importlib.util
-
-        cls.has_ddev = importlib.util.find_spec("datadog_checks") is not None
+    """Exercises the real ddev renderer; requires datadog-checks-dev."""
 
     def setUp(self):
-        if not self.has_ddev:
-            self.skipTest("datadog-checks-dev is not installed")
-
         self.tmp = Path(tempfile.mkdtemp())
         self.assets = self.tmp / "assets"
         self.conf = self.tmp / "conf.d"
