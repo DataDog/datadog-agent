@@ -141,7 +141,11 @@ properties:
       max_inflight_payloads:
         node_type: setting
         type: integer
-        default: 16
+        default: 0
+        comment: |
+          Payloads foldspace holds unacknowledged, counting its open buffers.
+          Zero sizes it to every sender's `pipeline_depth` window plus the open
+          buffers. A set value must be at least that much.
       pipeline_depth:
         node_type: setting
         type: integer
