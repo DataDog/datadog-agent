@@ -71,18 +71,16 @@ func WithSSHPort(port int) LocalVMOption {
 }
 
 // WithLocalBridgedFakeintake runs the fakeintake on the host running the test, reached from the
-// VM through an ssh remote forward, instead of a container on the VM (the default). Use it for
-// hosts whose ports are not directly reachable (NATed hosts) or without Docker.
+// VM through an ssh remote forward, instead of a container on the VM (the default). For NATed
+// hosts and hosts without Docker.
 func WithLocalBridgedFakeintake() LocalVMOption {
 	return func(p *localVMParams) { p.bridgedFakeintake = true }
 }
 
 // LocalVMProvisioner returns a provisioner for the pre-existing host named by the LOCAL_VM
 // environment variable (a local machine or another box reachable over SSH), or nil, false when
-// LOCAL_VM is unset. No Pulumi and no cloud provider are involved.
-//
-// LOCAL_USER (default $USER) and LOCAL_PORT (default 22) describe the host. The SSH key comes
-// from E2E_LOCAL_PRIVATE_KEY_PATH or the local ssh-agent (see sshutils.SshConnectToInstance).
+// LOCAL_VM is unset. LOCAL_USER (default $USER) and LOCAL_PORT (default 22) describe the host.
+// The SSH key comes from E2E_LOCAL_PRIVATE_KEY_PATH, else the local ssh-agent.
 func LocalVMProvisioner(t *testing.T, opts ...LocalVMOption) (provisioners.Provisioner, bool) {
 	t.Helper()
 
@@ -175,8 +173,7 @@ func (fakeintakeOnVM) start(t *testing.T, vm remoteVM, remoteConfig bool) (strin
 }
 
 // fakeintakeBridged runs the fakeintake binary on the host running the test and forwards it to
-// the VM's loopback over SSH, on the same port on both sides: the URL is then identical for the
-// test and for the agent on the VM. Works with NATed hosts and hosts without Docker.
+// the VM's loopback over SSH, on the same port on both sides: one URL for the test and the agent.
 type fakeintakeBridged struct{}
 
 func (fakeintakeBridged) start(t *testing.T, vm remoteVM, remoteConfig bool) (string, uint32) {
