@@ -7,7 +7,6 @@ SCRIPT_DIR=$(cd "$(dirname "$0")" && pwd)
 . "$SCRIPT_DIR/../lib/env.sh"
 
 STAGE_NAME="05b-jmxfetch"
-LOG="$BUILD_DIR/logs/$STAGE_NAME.log"
 
 # JMXFetch fat JAR from Maven Central — GitHub releases carry no artifacts.
 JMXFETCH_VERSION="0.52.1"
@@ -53,10 +52,6 @@ fetch_cached() {
     fi
     return 0
 }
-
-# Redirect all output to log file (follow with: tail -f $LOG)
-mkdir -p "$BUILD_DIR/logs"
-exec > "$LOG" 2>&1
 
 log "=== Stage: $STAGE_NAME ==="
 
