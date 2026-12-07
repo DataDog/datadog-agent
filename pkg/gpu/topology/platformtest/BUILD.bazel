@@ -7,6 +7,7 @@ go_library(
         "builder.go",
         "hgx_h100.go",
         "mokka.go",
+        "mokka_compat.go",
         "mutators.go",
         "nvml.go",
         "platform.go",
