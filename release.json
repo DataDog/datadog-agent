@@ -2,7 +2,7 @@
     "base_branch": "7.86.x",
     "current_milestone": "7.86.1",
     "dependencies": {
-        "INTEGRATIONS_CORE_VERSION": "0c7d42fa2719bfef52193cb122ca1bc4c09dc76b",
+        "INTEGRATIONS_CORE_VERSION": "aad40f87dc74c06bee1cd25998c57ef0265e1be8",
         "INTEGRATIONS_WHEELS_STORAGE": "stable",
         "JMXFETCH_HASH": "3eb735171a3e41518c4101a6aee06fee8b93092d015769c2e470eecadb4bd11b",
         "JMXFETCH_VERSION": "0.52.0",
