@@ -105,9 +105,7 @@ func TestRegisterEncryptionKeyOnceWithWIF(t *testing.T) {
 
 	assert.Equal(t, []string{"/api/unstable/on-prem-management-service/runner/encryption-key"}, paths())
 	assert.Equal(t, []string{"par_enrollment"}, request.Grants)
-	thumbprint, err := identityKeyThumbprint(cfg)
-	require.NoError(t, err)
-	assert.Equal(t, thumbprint, request.JWKThumbprint, "the token is bound to the identity key")
+	assert.Equal(t, key.ID(), request.JWKThumbprint, "the token is bound to the encryption key")
 }
 
 func TestRegisterEncryptionKeyWithoutWIFDoesNothing(t *testing.T) {

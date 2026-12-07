@@ -7,15 +7,12 @@ package privateactionrunnerimpl
 
 import (
 	"context"
-	"crypto"
-	"encoding/base64"
 	"errors"
 	"fmt"
 	"net/http"
 	"time"
 
 	"github.com/cenkalti/backoff/v7"
-	"github.com/go-jose/go-jose/v4"
 
 	"github.com/DataDog/datadog-agent/comp/core/delegatedauth/common"
 
@@ -145,33 +142,21 @@ func (p *PrivateActionRunner) registerEncryptionKey(ctx context.Context, cfg *pa
 }
 
 // registerEncryptionKeyOnce makes one registration attempt, authenticated by a WIF
-// workload token bound to the runner's identity key.
+// workload token bound to the encryption key ID. The request also carries a proof signed
+// with the identity key, which the token alone cannot provide.
 func (p *PrivateActionRunner) registerEncryptionKeyOnce(ctx context.Context, cfg *parconfig.Config, key *runnerkey.Key) error {
-	thumbprint, err := identityKeyThumbprint(cfg)
-	if err != nil {
-		return backoff.Permanent(err)
+	if cfg.PrivateKey == nil {
+		return backoff.Permanent(errors.New("runner has no identity key"))
 	}
+	// The key ID is the SHA-256 digest of the public key, base64url like a JWK thumbprint.
 	token, err := p.delegatedAuth.GetWorkloadToken(ctx, "api_key", common.WorkloadTokenRequest{
 		Grants:        []string{workloadEnrollmentGrant},
-		JWKThumbprint: thumbprint,
+		JWKThumbprint: key.ID(),
 	})
 	if err != nil {
 		return fmt.Errorf("request encryption key registration workload token: %w", err)
 	}
 	return opms.RegisterEncryptionKey(ctx, p.coreConfig, cfg, key, token)
-}
-
-// identityKeyThumbprint returns the RFC 7638 SHA-256 thumbprint of the runner's
-// identity public key, the key WIF tokens for this runner are bound to.
-func identityKeyThumbprint(cfg *parconfig.Config) (string, error) {
-	if cfg.PrivateKey == nil {
-		return "", errors.New("runner has no identity key")
-	}
-	thumbprint, err := (&jose.JSONWebKey{Key: &cfg.PrivateKey.PublicKey}).Thumbprint(crypto.SHA256)
-	if err != nil {
-		return "", fmt.Errorf("compute identity key thumbprint: %w", err)
-	}
-	return base64.RawURLEncoding.EncodeToString(thumbprint), nil
 }
 
 // stopRetryingRegistration marks a registration error as permanent when resending the
