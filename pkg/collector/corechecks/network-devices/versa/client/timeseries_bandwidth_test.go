@@ -303,6 +303,23 @@ func captureLogs(t *testing.T) func() string {
 	}
 }
 
+// The truncation warning also fires when the series count reaches max_count while the
+// entity count stays below it, since what count limits is not yet confirmed.
+func TestTimeseriesSeriesAtMaxCountWarns(t *testing.T) {
+	logs := captureLogs(t)
+	counts := newRequestCounts()
+	client := bandwidthServer(t, "slam(", "",
+		timeseriesBody(t, []string{"site-001,site-002,circuit-a,circuit-b,fc_ef"}, []string{"delay", "fwdDelayVar", "revDelayVar", "fwdLossRatio", "revLossRatio", "pduLossRatio"}, 1), counts)
+	WithEndpointConfig(EndpointSLAMetrics, EndpointConfig{MaxCount: 6, MaxPages: 1, Timeout: time.Minute})(client)
+
+	sla, err := client.GetSLAMetrics("datadog")
+	require.NoError(t, err)
+	require.Len(t, sla, 2)
+	out := logs()
+	assert.Contains(t, out, "returned 6 series for 1 entities, reaching max_count 6")
+	assert.Contains(t, out, "results may be truncated")
+}
+
 // A timeseries request Versa rejects is answered from tableData, for confirmed and
 // pending layouts alike, and the fallback is recorded with its reason.
 func TestTimeseriesHTTPErrorFallsBackToTableData(t *testing.T) {

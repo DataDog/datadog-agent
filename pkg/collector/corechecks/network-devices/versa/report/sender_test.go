@@ -249,6 +249,7 @@ func extractDurationComponents(d time.Duration) (years, days, hours, minutes, se
 
 func TestSendDeviceMetrics(t *testing.T) {
 	setTimeNow(t, mockTimeNow)
+	pinDedupeClock(t, syntheticNow)
 	tests := []struct {
 		name            string
 		appliances      []client.Appliance
@@ -2400,7 +2401,6 @@ func TestDedupeWatermarksExpire(t *testing.T) {
 	ndmsender.TimeNow = func() time.Time { return clock }
 	t.Cleanup(func() { ndmsender.TimeNow = previousNow })
 
-	old := now.Add(-7 * time.Hour)
 	recent := now.Add(-time.Hour)
 
 	mockSender := mocksender.NewMockSender(t, "testID")
@@ -2431,6 +2431,9 @@ func TestDedupeWatermarksExpire(t *testing.T) {
 	})
 
 	t.Run("hardware metrics", func(t *testing.T) {
+		// Appliances older than the horizon are never sent, so this one is sent 5 hours
+		// old and has aged past the expiration by the time of the Commit.
+		old := now.Add(-5 * time.Hour)
 		s.SendDeviceMetrics([]client.Appliance{
 			{IPAddress: "10.0.0.1", LastUpdatedTime: old.Format(versaTimestampFormat)},
 			{IPAddress: "10.0.0.2", LastUpdatedTime: recent.Format(versaTimestampFormat)},
@@ -2440,10 +2443,46 @@ func TestDedupeWatermarksExpire(t *testing.T) {
 		require.False(t, s.ShouldSendEntry(oldKey, float64(old.Unix())))
 		require.False(t, s.ShouldSendEntry(recentKey, float64(recent.Unix())))
 
+		clock = now.Add(2 * time.Hour)
 		s.Commit()
+		clock = now
 		require.True(t, s.ShouldSendEntry(oldKey, float64(old.Unix())), "the old watermark expired")
 		require.False(t, s.ShouldSendEntry(recentKey, float64(recent.Unix())), "the recent watermark is kept")
 	})
+}
+
+// An appliance last updated before the dedupe horizon is not sent, since its watermark
+// would expire and it would be re-sent every run. A recent one is sent once across two
+// runs, and an unparsable time still sends at collection time.
+func TestDeviceMetricsOlderThanTheDedupeHorizonAreNotSent(t *testing.T) {
+	now := time.Date(2024, 1, 1, 12, 0, 0, 0, time.UTC)
+	setTimeNow(t, func() time.Time { return now })
+	pinDedupeClock(t, now)
+
+	mockSender := mocksender.NewMockSender(t, "testID")
+	mockSender.On("GaugeWithTimestamp", mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything).Return(nil)
+	mockSender.On("Commit").Return()
+	s := NewSender(mockSender, "default")
+
+	appliances := []client.Appliance{
+		{IPAddress: "10.0.0.1", LastUpdatedTime: now.Add(-7 * time.Hour).Format(versaTimestampFormat), Hardware: client.Hardware{CPULoad: 1}},
+		{IPAddress: "10.0.0.2", LastUpdatedTime: now.Add(-time.Hour).Format(versaTimestampFormat), Hardware: client.Hardware{CPULoad: 2}},
+	}
+	for run := 0; run < 2; run++ {
+		s.SendDeviceMetrics(appliances)
+		s.Commit()
+	}
+	var cpu []float64
+	for _, call := range mockSender.Calls {
+		if call.Method == "GaugeWithTimestamp" && call.Arguments.String(0) == versaMetricPrefix+"cpu.usage" {
+			cpu = append(cpu, call.Arguments.Get(1).(float64))
+			require.Equal(t, float64(now.Add(-time.Hour).Unix()), call.Arguments.Get(4))
+		}
+	}
+	require.Equal(t, []float64{2}, cpu, "only the recent appliance, once")
+
+	s.SendDeviceMetrics([]client.Appliance{{IPAddress: "10.0.0.3", LastUpdatedTime: "invalid", Hardware: client.Hardware{CPULoad: 3}}})
+	mockSender.AssertCalled(t, "GaugeWithTimestamp", versaMetricPrefix+"cpu.usage", 3.0, "", mock.Anything, float64(now.Unix()))
 }
 
 // A bucket older than the dedupe horizon is never submitted, so a stalled entity inside a

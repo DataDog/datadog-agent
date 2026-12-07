@@ -70,6 +70,11 @@ func (s *Sender) SendDeviceMetrics(appliances []client.Appliance) {
 		if err != nil {
 			log.Warnf("Error parsing timestamp %s: %s. Sending device metrics...", appliance.LastUpdatedTime, err)
 			lastUpdatedTime = float64(TimeNow().UnixMilli())
+		} else if olderThanDedupeHorizon(lastUpdatedTime/1000, ndmsender.TimeNow()) {
+			// Its watermark would expire on the next Commit, so a stale appliance would
+			// be re-sent on every run.
+			log.Debugf("Skipping device metrics for %s: last updated %s, older than the %s dedupe horizon", appliance.IPAddress, appliance.LastUpdatedTime, dedupeHorizon)
+			continue
 		}
 		ts := lastUpdatedTime / 1000 // convert to seconds
 		// The watermark is stored in seconds for the same reason as in bucketTimestamp:
@@ -195,6 +200,13 @@ func (s *Sender) SendTimeseriesFallbacks(fallbacks []client.Fallback) {
 // dedupeHorizon is how long the shared sender keeps a dedupe watermark.
 const dedupeHorizon = ndmsender.TimestampExpiration
 
+// olderThanDedupeHorizon reports whether a timestamp in epoch seconds is older than the
+// dedupe horizon at now. Such an entry is not submitted: its watermark would expire on the
+// next Commit, so the same entry would be admitted again on every run.
+func olderThanDedupeHorizon(seconds float64, now time.Time) bool {
+	return seconds < float64(now.Add(-dedupeHorizon).Unix())
+}
+
 // bucketTimestamp decides how one entry of a timeseries capable endpoint should be
 // submitted. A zero entry timestamp means the row came from a tableData query, which
 // aggregates the whole lookback window and carries no bucket time, so it is sent at
@@ -219,7 +231,7 @@ func (s *Sender) bucketTimestamp(metric string, tenant string, drillKey string, 
 	// A bucket older than the dedupe horizon is not submitted: its watermark would expire
 	// on the next Commit, so a stalled entity still inside a longer lookback window (DIA
 	// queries a full day) would have the same bucket admitted again on every run.
-	if seconds < float64(ndmsender.TimeNow().Add(-dedupeHorizon).Unix()) {
+	if olderThanDedupeHorizon(seconds, ndmsender.TimeNow()) {
 		return 0, false
 	}
 	if !s.ShouldSendEntry(key, seconds) {

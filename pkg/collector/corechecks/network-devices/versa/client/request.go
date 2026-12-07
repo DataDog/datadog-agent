@@ -432,7 +432,8 @@ func getTimeseriesAnalytics[T any](
 	// is still to be confirmed against a customer Director. Paging on
 	// the wrong unit would either silently truncate the fleet or re-fetch and re-submit
 	// the same buckets on every page, so instead we ask for everything once and say so
-	// when the response looks like it was capped.
+	// when the response looks like it was capped: when either the series count or the
+	// entity count reaches max_count.
 	analyticsURL := buildAnalyticsPath(analyticsQuery{
 		tenant:      tenant,
 		feature:     feature,
@@ -475,7 +476,8 @@ func getTimeseriesAnalytics[T any](
 		}
 		return nil, fmt.Errorf("failed to get analytics timeseries: %v", err)
 	}
-	log.Debugf("Timeseries query %q returned %d series for %d entities", query, len(resp.Data), countEntities(resp.Data))
+	entities := countEntities(resp.Data)
+	log.Debugf("Timeseries query %q returned %d series for %d entities", query, len(resp.Data), entities)
 
 	if layout.strictKeyParts {
 		if name, mismatch := keyPartsMismatch(resp.Data, layout); mismatch {
@@ -483,8 +485,8 @@ func getTimeseriesAnalytics[T any](
 		}
 	}
 
-	if entities := countEntities(resp.Data); entities >= cfg.MaxCount {
-		log.Warnf("Timeseries query %q returned %d entities, at or above max_count %d: raise max_count, results may be truncated", query, entities, cfg.MaxCount)
+	if entities >= cfg.MaxCount || len(resp.Data) >= cfg.MaxCount {
+		log.Warnf("Timeseries query %q returned %d series for %d entities, reaching max_count %d. Whether count limits series or entities is not yet confirmed, so results may be truncated: raise max_count", query, len(resp.Data), entities, cfg.MaxCount)
 	}
 
 	rows, counts := flattenTimeseries(resp.Data, metrics, layout.drillKeyFields)
