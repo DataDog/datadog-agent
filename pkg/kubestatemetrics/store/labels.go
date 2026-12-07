@@ -164,7 +164,8 @@ func (ki keysInterner) intern(family string, l Labels) Labels {
 		recent = &recentKeys{}
 		ki[family] = recent
 	}
-	for _, shared := range recent.keys {
+	// Over a pointer, not to copy the array for every series
+	for _, shared := range &recent.keys {
 		if shared != nil && slices.Equal(shared, l.keys) {
 			l.keys = shared
 			return l
