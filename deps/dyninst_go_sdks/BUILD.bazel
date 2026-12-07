@@ -23,8 +23,8 @@ alias(
     name = "go1_23_11_files",
     actual = select(
         {
-            "//:linux_arm64": "@dyninst_go_sdk_go1_23_11_linux_arm64//:sdk_files",
-            "//:linux_x86_64": "@dyninst_go_sdk_go1_23_11_linux_amd64//:sdk_files",
+            "//:linux_arm64": "@dyninst_go_sdk_go1_23_11_linux_arm64//:files",
+            "//:linux_x86_64": "@dyninst_go_sdk_go1_23_11_linux_amd64//:files",
         },
         no_match_error = _NO_MATCH_ERROR,
     ),
@@ -49,8 +49,8 @@ alias(
     name = "go1_24_3_files",
     actual = select(
         {
-            "//:linux_arm64": "@dyninst_go_sdk_go1_24_3_linux_arm64//:sdk_files",
-            "//:linux_x86_64": "@dyninst_go_sdk_go1_24_3_linux_amd64//:sdk_files",
+            "//:linux_arm64": "@dyninst_go_sdk_go1_24_3_linux_arm64//:files",
+            "//:linux_x86_64": "@dyninst_go_sdk_go1_24_3_linux_amd64//:files",
         },
         no_match_error = _NO_MATCH_ERROR,
     ),
@@ -75,8 +75,8 @@ alias(
     name = "go1_25_0_files",
     actual = select(
         {
-            "//:linux_arm64": "@dyninst_go_sdk_go1_25_0_linux_arm64//:sdk_files",
-            "//:linux_x86_64": "@dyninst_go_sdk_go1_25_0_linux_amd64//:sdk_files",
+            "//:linux_arm64": "@dyninst_go_sdk_go1_25_0_linux_arm64//:files",
+            "//:linux_x86_64": "@dyninst_go_sdk_go1_25_0_linux_amd64//:files",
         },
         no_match_error = _NO_MATCH_ERROR,
     ),
@@ -101,8 +101,8 @@ alias(
     name = "go1_26rc1_files",
     actual = select(
         {
-            "//:linux_arm64": "@dyninst_go_sdk_go1_26rc1_linux_arm64//:sdk_files",
-            "//:linux_x86_64": "@dyninst_go_sdk_go1_26rc1_linux_amd64//:sdk_files",
+            "//:linux_arm64": "@dyninst_go_sdk_go1_26rc1_linux_arm64//:files",
+            "//:linux_x86_64": "@dyninst_go_sdk_go1_26rc1_linux_amd64//:files",
         },
         no_match_error = _NO_MATCH_ERROR,
     ),
@@ -127,8 +127,8 @@ alias(
     name = "go1_27_3_files",
     actual = select(
         {
-            "//:linux_arm64": "@dyninst_go_sdk_go1_27_3_linux_arm64//:sdk_files",
-            "//:linux_x86_64": "@dyninst_go_sdk_go1_27_3_linux_amd64//:sdk_files",
+            "//:linux_arm64": "@dyninst_go_sdk_go1_27_3_linux_arm64//:files",
+            "//:linux_x86_64": "@dyninst_go_sdk_go1_27_3_linux_amd64//:files",
         },
         no_match_error = _NO_MATCH_ERROR,
     ),
