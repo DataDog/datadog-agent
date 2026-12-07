@@ -20,12 +20,14 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
-	gossh "golang.org/x/crypto/ssh"
 
+	"github.com/DataDog/datadog-agent/test/e2e-framework/components"
 	"github.com/DataDog/datadog-agent/test/e2e-framework/components/datadog/fakeintake"
 	oscomp "github.com/DataDog/datadog-agent/test/e2e-framework/components/os"
 	"github.com/DataDog/datadog-agent/test/e2e-framework/testing/environments"
 	"github.com/DataDog/datadog-agent/test/e2e-framework/testing/provisioners"
+	"github.com/DataDog/datadog-agent/test/e2e-framework/testing/runner"
+	"github.com/DataDog/datadog-agent/test/e2e-framework/testing/runner/parameters"
 	sshutils "github.com/DataDog/datadog-agent/test/e2e-framework/testing/utils/ssh"
 	fakeintakeversion "github.com/DataDog/datadog-agent/test/fakeintake/version"
 )
@@ -83,12 +85,11 @@ func WithLocalBridgedFakeintake() LocalVMOption {
 	return func(p *localVMParams) { p.bridgedFakeintake = true }
 }
 
-// LocalVMProvisioner returns a provisioner for the pre-existing host named by the LOCAL_VM
+// LocalVMProvisioner returns a provisioner for the pre-existing macOS host named by the LOCAL_VM
 // environment variable (a local machine or another box reachable over SSH), with a fakeintake
-// started on it, or nil, false when LOCAL_VM is unset. No Pulumi and no cloud provider are
-// involved. LOCAL_ARCH (default arm64, the default descriptor's architecture), LOCAL_USER
-// (default $USER) and LOCAL_PORT (default 22) describe the host; the SSH key comes from
-// E2E_LOCAL_PRIVATE_KEY_PATH, else the local ssh-agent.
+// container started on it, or false when LOCAL_VM is unset. No Pulumi and no cloud provider are
+// involved. LOCAL_ARCH (default arm64) and LOCAL_USER (default $USER) describe the host; Docker
+// must already be installed and running there, e.g. through colima.
 func LocalVMProvisioner(t *testing.T, opts ...LocalVMOption) (provisioners.Provisioner, bool) {
 	t.Helper()
 
@@ -96,35 +97,39 @@ func LocalVMProvisioner(t *testing.T, opts ...LocalVMOption) (provisioners.Provi
 	if localVM == "" {
 		return nil, false
 	}
-	params := localVMParams{
-		descriptorName: "byo-host.json",
-		sshPort:        envIntDefault("LOCAL_PORT", 22),
-	}
+	params := localVMParams{descriptorName: "macos-byo-host.json", sshPort: envIntDefault("LOCAL_PORT", 22)}
 	for _, opt := range opts {
 		opt(&params)
-	}
-	if params.descriptor.Flavor == oscomp.Unknown && params.descriptor.Family() == oscomp.UnknownFamily {
-		arch := os.Getenv("LOCAL_ARCH")
-		if arch == "" {
-			arch = "arm64"
-		}
-		params.descriptor = oscomp.NewDescriptorWithArch(oscomp.MacosOS, "sonoma", oscomp.ArchitectureFromString(arch))
 	}
 
 	user := os.Getenv("LOCAL_USER")
 	if user == "" {
 		user = os.Getenv("USER")
 	}
-	vm := remoteVM{addr: localVM, port: params.sshPort, user: user}
 
-	var fi fakeintakeStarter = fakeintakeOnVM{}
-	if params.bridgedFakeintake {
-		fi = fakeintakeBridged{}
+	descriptor := params.descriptor
+	if descriptor.Flavor == oscomp.Unknown {
+		arch := os.Getenv("LOCAL_ARCH")
+		if arch == "" {
+			arch = "arm64"
+		}
+		// MacosOS is the only macOS Flavor value; the actual OS version is carried by the descriptor's
+		// Version string, and "sonoma" is the only one with a descriptor entry today
+		// (components/os/macos_descriptors.go).
+		descriptor = oscomp.NewDescriptorWithArch(oscomp.MacosOS, "sonoma", oscomp.ArchitectureFromString(arch))
 	}
-	fiHost, fiPort := fi.start(t, vm, params.remoteConfig)
+
+	var fakeIntakeHost string
+	var fakeIntakePort uint32
+	if params.bridgedFakeintake {
+		fakeIntakeHost, fakeIntakePort = startBridgedFakeIntake(t, user, localVM, params.sshPort, params.remoteConfig)
+	} else {
+		fakeIntakePort = startLocalVMFakeIntake(t, user, localVM, params.remoteConfig)
+		fakeIntakeHost = localVM
+	}
 
 	descriptorPath := filepath.Join(t.TempDir(), params.descriptorName)
-	require.NoError(t, WriteHostDescriptorWithFakeIntake(descriptorPath, vm.addr, vm.port, vm.user, params.descriptor, fiHost, fiPort))
+	require.NoError(t, WriteHostDescriptorWithFakeIntake(descriptorPath, localVM, params.sshPort, user, descriptor, fakeIntakeHost, fakeIntakePort))
 	return provisioners.NewStaticStackProvisioner[environments.Host]("", descriptorPath), true
 }
 
@@ -137,53 +142,10 @@ func envIntDefault(name string, def int) int {
 	return def
 }
 
-// remoteVM is the BYO host.
-type remoteVM struct {
-	addr string
-	port int
-	user string
-}
-
-// fakeintakeStarter starts the fakeintake, reachable identically from the test host and the VM.
-type fakeintakeStarter interface {
-	start(t *testing.T, vm remoteVM, remoteConfig bool) (string, uint32)
-}
-
-// fakeintakeOnVM runs the fakeintake as a Docker container on the VM.
-type fakeintakeOnVM struct{}
-
-func (fakeintakeOnVM) start(t *testing.T, vm remoteVM, remoteConfig bool) (string, uint32) {
-	t.Helper()
-
-	client := vm.sshClient(t)
-	run := func(cmd string) string {
-		out, err := sshutils.SshRunCommand(client, brewEnv+cmd, io.Discard)
-		require.NoError(t, err, cmd)
-		return string(out)
-	}
-
-	// best-effort: a container from an aborted run may still be around
-	_, _ = sshutils.SshRunCommand(client, brewEnv+"docker rm -f "+localVMFakeIntakeContainer, io.Discard)
-
-	args := "-d --name " + localVMFakeIntakeContainer + " -p 0:80 public.ecr.aws/datadog/fakeintake:" + fakeintakeversion.Tag
-	if remoteConfig {
-		args += " --remoteconfig --rc-key-data=" + fakeintake.DefaultRCSigningKeySeed
-	}
-	run("docker run " + args)
-
-	portOut := run("docker port " + localVMFakeIntakeContainer + " 80/tcp")
-	idx := strings.LastIndex(strings.TrimSpace(portOut), ":")
-	require.NotEqual(t, -1, idx, "unexpected `docker port` output: %q", portOut)
-	port, err := strconv.ParseUint(portOut[idx+1:], 10, 32)
-	require.NoError(t, err, "parsing fakeintake port from %q", portOut)
-	return vm.addr, uint32(port)
-}
-
-// fakeintakeBridged runs the fakeintake binary on the host running the test and forwards it to
-// the VM's loopback over SSH, same port on both sides: one URL for the test and the agent.
-type fakeintakeBridged struct{}
-
-func (fakeintakeBridged) start(t *testing.T, vm remoteVM, remoteConfig bool) (string, uint32) {
+// startBridgedFakeIntake runs the fakeintake binary on the host running the test and forwards it
+// to the VM's loopback over SSH, same port on both sides: one URL for the test and the agent.
+// For NATed hosts and hosts without Docker.
+func startBridgedFakeIntake(t *testing.T, user, addr string, port int, remoteConfig bool) (string, uint32) {
 	t.Helper()
 
 	args := []string{"--port", "0"}
@@ -198,8 +160,9 @@ func (fakeintakeBridged) start(t *testing.T, vm remoteVM, remoteConfig bool) (st
 
 	fiPort := urlPort(t, waitForLine(t, fiStderr, "Fake intake running at "))
 
-	// same port on the VM: the reverse forward's listener binds 127.0.0.1:fiPort there
-	client := vm.sshClient(t)
+	// same port on the VM: the reverse forward binds 127.0.0.1:fiPort there
+	client, err := sshutils.SshConnectToInstance(addr, strconv.Itoa(port), user)
+	require.NoError(t, err, "connecting to the LOCAL_VM host")
 	listener, err := client.Listen("tcp", fmt.Sprintf("127.0.0.1:%d", fiPort))
 	require.NoError(t, err, "requesting the fakeintake remote forward on the VM")
 	t.Cleanup(func() { _ = listener.Close(); _ = client.Close() })
@@ -228,14 +191,6 @@ func bridgeListener(listener net.Listener, port uint32) {
 			<-done
 		}(conn)
 	}
-}
-
-func (vm remoteVM) sshClient(t *testing.T) *gossh.Client {
-	t.Helper()
-
-	client, err := sshutils.SshConnectToInstance(vm.addr, strconv.Itoa(vm.port), vm.user)
-	require.NoError(t, err, "connecting to the LOCAL_VM host")
-	return client
 }
 
 // buildFakeintake builds the fakeintake server binary from the repository's copy.
@@ -278,8 +233,8 @@ func waitForLine(t *testing.T, r io.Reader, prefix string) string {
 	found := make(chan string, 1)
 	go func() {
 		for scanner.Scan() {
-			if line, ok := strings.CutPrefix(scanner.Text(), prefix); ok {
-				found <- line
+			if _, after, ok := strings.Cut(scanner.Text(), prefix); ok {
+				found <- after
 				return
 			}
 		}
@@ -300,5 +255,62 @@ func urlPort(t *testing.T, rawURL string) uint32 {
 	require.NoError(t, err, "parsing %q", rawURL)
 	port, err := strconv.ParseUint(u.Port(), 10, 32)
 	require.NoError(t, err, "parsing the port of %q", rawURL)
+	return uint32(port)
+}
+
+// localVMSSHArgs returns the ssh flags that reach a LOCAL_VM host non-interactively. The identity
+// file is the one the framework's own SSH client reads for a local host (local_private_key_path,
+// from the config file), else E2E_LOCAL_PRIVATE_KEY_PATH or E2E_AWS_PRIVATE_KEY_PATH. The
+// framework does not read either variable for a local host: it falls back to ssh-agent, so the
+// key also has to be loaded there. IdentitiesOnly stops ssh from first offering every key the
+// agent holds and being disconnected once sshd's MaxAuthTries is reached.
+func localVMSSHArgs(t *testing.T) []string {
+	t.Helper()
+
+	keyPath, err := runner.GetProfile().ParamStore().GetWithDefault(parameters.StoreKey(components.CloudProviderLocal+parameters.PrivateKeyPathSuffix), "")
+	require.NoError(t, err, "reading the local host's private key path")
+	for _, env := range []string{"E2E_LOCAL_PRIVATE_KEY_PATH", "E2E_AWS_PRIVATE_KEY_PATH"} {
+		if keyPath != "" {
+			break
+		}
+		keyPath = os.Getenv(env)
+	}
+	if keyPath == "" {
+		return nil
+	}
+	return []string{"-i", keyPath, "-o", "IdentitiesOnly=yes"}
+}
+
+// startLocalVMFakeIntake starts a fakeintake container on the LOCAL_VM host at addr over SSH and
+// returns the host port it published. It registers a t.Cleanup that removes the container.
+func startLocalVMFakeIntake(t *testing.T, user, addr string, remoteConfig bool) uint32 {
+	t.Helper()
+
+	sshTarget := user + "@" + addr
+	sshArgs := localVMSSHArgs(t)
+	sshCommand := func(remoteCmd string) *exec.Cmd {
+		return exec.Command("ssh", append(append([]string{}, sshArgs...), sshTarget, brewEnv+remoteCmd)...)
+	}
+
+	// Best-effort: a container from a previous, aborted run may still be around.
+	_ = sshCommand("docker rm -f " + localVMFakeIntakeContainer).Run()
+
+	runArgs := "docker run -d --name " + localVMFakeIntakeContainer + " -p 0:80 public.ecr.aws/datadog/fakeintake:" + fakeintakeversion.Tag
+	if remoteConfig {
+		runArgs += " --remoteconfig --rc-key-data=" + fakeintake.DefaultRCSigningKeySeed
+	}
+	out, err := sshCommand(runArgs).CombinedOutput()
+	require.NoError(t, err, "starting fakeintake container on %s: %s", addr, out)
+	t.Cleanup(func() {
+		_ = sshCommand("docker rm -f " + localVMFakeIntakeContainer).Run()
+	})
+
+	portOut, err := sshCommand("docker port " + localVMFakeIntakeContainer + " 80/tcp").Output()
+	require.NoError(t, err, "resolving fakeintake port on %s", addr)
+	portStr := strings.TrimSpace(string(portOut))
+	idx := strings.LastIndex(portStr, ":")
+	require.NotEqual(t, -1, idx, "unexpected `docker port` output: %q", portStr)
+	port, err := strconv.ParseUint(portStr[idx+1:], 10, 32)
+	require.NoError(t, err, "parsing fakeintake port from %q", portStr)
 	return uint32(port)
 }
