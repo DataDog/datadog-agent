@@ -14,7 +14,6 @@ import (
 	"github.com/cilium/ebpf/asm"
 	"github.com/cilium/ebpf/link"
 
-	"github.com/DataDog/datadog-agent/pkg/ebpf/btf"
 	"github.com/DataDog/datadog-agent/pkg/util/funcs"
 )
 
@@ -23,11 +22,6 @@ import (
 // JIT_ALWAYS_ON kernels reject when the JIT has no exception table support, even if kernel BTF exists.
 // Other kernels run such a program in the interpreter, so the trial also requires it to be JIT-compiled.
 var SupportsTPBTFProbeMem = funcs.MemoizeArgValue(func(tracepoint string) error {
-	kernelTypes, err := btf.GetKernelSpec()
-	if err != nil {
-		return err
-	}
-
 	spec := &ebpf.ProgramSpec{
 		Type:       ebpf.Tracing,
 		AttachType: ebpf.AttachTraceRawTp,
@@ -41,14 +35,11 @@ var SupportsTPBTFProbeMem = funcs.MemoizeArgValue(func(tracepoint string) error 
 		},
 		License: "GPL",
 	}
-	prog, err := ebpf.NewProgramWithOptions(spec, ebpf.ProgramOptions{
-		KernelTypes: kernelTypes,
-		LogDisabled: true,
-	})
+	prog, closer, err := FeatureCheck(spec)
 	if err != nil {
 		return err
 	}
-	defer prog.Close()
+	defer closer.Close()
 
 	if err := requireJIT(prog.Info()); err != nil {
 		return err

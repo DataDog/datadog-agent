@@ -13,7 +13,7 @@ go_library(
     deps = select({
         "@rules_go//go/platform:android": [
             "//pkg/ebpf",
-            "//pkg/ebpf/btf",
+            "//pkg/ebpf/features",
             "//pkg/ebpf/ksyms",
             "//pkg/ebpf/names",
             "//pkg/ebpf/telemetry",
@@ -28,7 +28,7 @@ go_library(
         ],
         "@rules_go//go/platform:linux": [
             "//pkg/ebpf",
-            "//pkg/ebpf/btf",
+            "//pkg/ebpf/features",
             "//pkg/ebpf/ksyms",
             "//pkg/ebpf/names",
             "//pkg/ebpf/telemetry",

@@ -691,14 +691,8 @@ func selectProgram(spec *bpflib.CollectionSpec) (*bpflib.ProgramSpec, error) {
 // deadcode elimination so we must ensure that callbacks are supported before attempting loads on
 // these kernels.
 func funcPointerLoadSupported() error {
-	// TODO this may be supported on kernels that do not expose native BTF, so we might need the btfLoader result.
-	kernelTypes, err := ddbtf.GetKernelSpec()
-	if err != nil {
-		return err
-	}
-
 	const callback = "callback"
-	prog, err := bpflib.NewProgramWithOptions(&bpflib.ProgramSpec{
+	spec := &bpflib.ProgramSpec{
 		Type: bpflib.SocketFilter,
 		Instructions: asm.Instructions{
 			asm.Mov.Imm(asm.R0, 0),
@@ -714,14 +708,14 @@ func funcPointerLoadSupported() error {
 			asm.Return(),
 		},
 		License: "GPL",
-	}, bpflib.ProgramOptions{
-		KernelTypes: kernelTypes,
-		LogDisabled: true,
-	})
+	}
+	// TODO this may be supported on kernels that do not expose native BTF, so we might need the btfLoader result.
+	_, closer, err := features.FeatureCheck(spec)
 	if err != nil {
 		return fmt.Errorf("load test program: %w", err)
 	}
-	return prog.Close()
+	defer closer.Close()
+	return nil
 }
 
 // Close releases all associated resources.

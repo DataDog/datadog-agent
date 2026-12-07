@@ -16,18 +16,12 @@ import (
 	"github.com/cilium/ebpf/link"
 	"golang.org/x/sys/unix"
 
-	"github.com/DataDog/datadog-agent/pkg/ebpf/btf"
 	"github.com/DataDog/datadog-agent/pkg/util/funcs"
 )
 
 // HaveIteratorType returns whether the named bpf iterator programs are supported
 var HaveIteratorType = funcs.MemoizeArgNoError(func(iteratorType string) error {
 	if err := features.HaveProgramType(ebpf.Tracing); err != nil {
-		return err
-	}
-
-	kernelTypes, err := btf.GetKernelSpec()
-	if err != nil {
 		return err
 	}
 
@@ -41,11 +35,7 @@ var HaveIteratorType = funcs.MemoizeArgNoError(func(iteratorType string) error {
 		},
 		License: "GPL",
 	}
-
-	prog, err := ebpf.NewProgramWithOptions(spec, ebpf.ProgramOptions{
-		KernelTypes: kernelTypes,
-		LogDisabled: true,
-	})
+	prog, closer, err := FeatureCheck(spec)
 	if err != nil {
 		switch {
 		// EINVAL occurs when attempting to create a program with an unknown type.
@@ -57,7 +47,7 @@ var HaveIteratorType = funcs.MemoizeArgNoError(func(iteratorType string) error {
 		}
 		return err
 	}
-	defer prog.Close()
+	defer closer.Close()
 
 	l, err := link.AttachIter(link.IterOptions{
 		Program: prog,

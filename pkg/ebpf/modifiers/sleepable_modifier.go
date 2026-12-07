@@ -19,7 +19,7 @@ import (
 	"golang.org/x/sys/unix"
 
 	ddebpf "github.com/DataDog/datadog-agent/pkg/ebpf"
-	"github.com/DataDog/datadog-agent/pkg/ebpf/btf"
+	"github.com/DataDog/datadog-agent/pkg/ebpf/features"
 	"github.com/DataDog/datadog-agent/pkg/ebpf/ksyms"
 	"github.com/DataDog/datadog-agent/pkg/ebpf/names"
 	"github.com/DataDog/datadog-agent/pkg/util/funcs"
@@ -64,11 +64,6 @@ var SleepableSyscallsSupported = funcs.Memoize(func() (bool, error) {
 		return false, nil
 	}
 
-	kernelTypes, err := btf.GetKernelSpec()
-	if err != nil {
-		return false, err
-	}
-
 	spec := &ebpf.ProgramSpec{
 		Type:       ebpf.Tracing,
 		AttachType: ebpf.AttachTraceFEntry,
@@ -83,14 +78,11 @@ var SleepableSyscallsSupported = funcs.Memoize(func() (bool, error) {
 		spec.AttachTo = "__arm64_sys_openat"
 	}
 
-	prog, err := ebpf.NewProgramWithOptions(spec, ebpf.ProgramOptions{
-		KernelTypes: kernelTypes,
-		LogDisabled: true,
-	})
+	prog, closer, err := features.FeatureCheck(spec)
 	if err != nil {
 		return false, err
 	}
-	defer prog.Close()
+	defer closer.Close()
 
 	l, err := link.AttachTracing(link.TracingOptions{
 		Program: prog,

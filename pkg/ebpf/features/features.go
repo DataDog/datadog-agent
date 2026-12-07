@@ -21,6 +21,28 @@ import (
 	"github.com/DataDog/datadog-agent/pkg/util/funcs"
 )
 
+type ebpfCloser interface {
+	Close()
+}
+
+// FeatureCheck loads the provided program spec while reusing the kernel BTF cache.
+// TODO this can be changed to use ebpf.NewProgramWithOptions once it takes a *btf.Cache
+func FeatureCheck(spec *ebpf.ProgramSpec) (*ebpf.Program, ebpfCloser, error) {
+	progName := "feature_check"
+	coll, err := ebpf.NewCollectionWithOptions(&ebpf.CollectionSpec{
+		Programs: map[string]*ebpf.ProgramSpec{progName: spec},
+	}, ebpf.CollectionOptions{
+		Programs: ebpf.ProgramOptions{
+			LogDisabled: true,
+		},
+		Cache: btf.Cache(),
+	})
+	if err != nil {
+		return nil, nil, err
+	}
+	return coll.Programs[progName], coll, nil
+}
+
 // SupportsFexit returns nil if the kernel supports fexit functions and has no known related bugs.
 var SupportsFexit = funcs.MemoizeArgValue(func(funcName string) error {
 	return supportFentryFexit(funcName, ebpf.AttachTraceFExit)
@@ -45,20 +67,11 @@ func supportFentryFexit(funcName string, attachType ebpf.AttachType) error {
 			asm.Return(),
 		},
 	}
-	// We are assuming kernels which support fentry/fexit are also new enough to expose kernel BTF natively.
-	// Otherwise, we would want to use the result of the `btfLoader` in pkg/ebpf.
-	kernelTypes, err := btf.GetKernelSpec()
+	prog, closer, err := FeatureCheck(spec)
 	if err != nil {
 		return err
 	}
-	prog, err := ebpf.NewProgramWithOptions(spec, ebpf.ProgramOptions{
-		KernelTypes: kernelTypes,
-		LogDisabled: true,
-	})
-	if err != nil {
-		return err
-	}
-	defer prog.Close()
+	defer closer.Close()
 
 	// deadlock check must come before attach, since deadlock is upon detach
 	hasPotentialFentryDeadlock, err := kernelbugs.HasTasksRCUExitLockSymbol()
