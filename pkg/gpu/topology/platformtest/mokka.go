@@ -63,8 +63,8 @@ func MokkaProfile(p *Platform) ([]byte, error) {
 			},
 		}
 		if gpu.ComputeCapability.Ret == nvml.SUCCESS {
-			// Mokka takes the compute capability from the device defaults
-			// only, so every GPU must share it.
+			// Workaround for Mokka: per-device compute_capability overrides are
+			// ignored, so set it once in device_defaults.
 			cc := &mokkaComputeCapability{Major: gpu.ComputeCapability.Value[0], Minor: gpu.ComputeCapability.Value[1]}
 			if profile.DeviceDefaults.ComputeCapability == nil {
 				profile.DeviceDefaults.ComputeCapability = cc
@@ -74,8 +74,9 @@ func MokkaProfile(p *Platform) ([]byte, error) {
 		}
 		profile.Devices = append(profile.Devices, device)
 
-		// An empty list rather than none: Mokka gives a GPU without a list
-		// links_per_gpu switch links when the platform has switches.
+		// Workaround for Mokka: emit an explicit empty list rather than omitting
+		// links, otherwise Mokka auto-expands links_per_gpu switch links onto
+		// disconnected GPUs.
 		links := mokkaDeviceLinks{Index: i, Links: []mokkaLink{}}
 		for port, link := range gpu.Links {
 			if link.State.Value != nvml.FEATURE_ENABLED && link.RemoteType.Ret != nvml.SUCCESS {
@@ -105,89 +106,6 @@ func MokkaProfile(p *Platform) ([]byte, error) {
 		profile.NVLink.Switches = append(profile.NVLink.Switches, mokkaSwitch{BDF: bdf})
 	}
 	return json.MarshalIndent(profile, "", "  ")
-}
-
-// MokkaAnswers returns the platform Mokka answers for the profile of p, so
-// that Mokka can be checked against SetupMockNVML replaying the same answers.
-// It differs from p where Mokka models less (§8.4 of the design):
-//   - every call answers SUCCESS: Mokka has no failing getters;
-//   - a switch's remote address is a placeholder, as on NVLink 5, so HGX
-//     switch identity is lost;
-//   - the NVLink link count is the number of active links, not of ports;
-//   - P2P is supported on every capability between GPUs that reach each
-//     other over NVLink, and on none otherwise.
-func MokkaAnswers(p *Platform) *Platform {
-	out := p.Clone()
-	// Mokka answers the profile's one generation on every port; a platform
-	// with none to render keeps its own, as MokkaProfile rejects it anyway.
-	_, version, _ := mokkaGeneration(p)
-	nvCount := make([]map[int]int, len(p.GPUs))
-	switchLinks := make([]int, len(p.GPUs))
-	index := map[string]int{}
-	for i, gpu := range p.GPUs {
-		index[BusID(gpu.PCI.Value)] = i
-	}
-	for i := range out.GPUs {
-		gpu := &out.GPUs[i]
-		gpu.UUID.Ret, gpu.Name.Ret, gpu.Architecture.Ret, gpu.PCI.Ret = nvml.SUCCESS, nvml.SUCCESS, nvml.SUCCESS, nvml.SUCCESS
-		gpu.ComputeCapability.Ret, gpu.VirtualizationMode = nvml.SUCCESS, OK(nvml.GPU_VIRTUALIZATION_MODE_NONE)
-		nvCount[i] = map[int]int{}
-		active := 0
-		for port := range gpu.Links {
-			link := &gpu.Links[port]
-			declared := link.State.Value == nvml.FEATURE_ENABLED || link.RemoteType.Ret == nvml.SUCCESS
-			enabled := link.State.Value == nvml.FEATURE_ENABLED
-			portVersion := version
-			if portVersion == 0 {
-				portVersion = link.Version.Value
-			}
-			remote := link.RemotePCI.Value
-			kind := link.RemoteType.Value
-			*link = Link{
-				State:      OK(nvml.FEATURE_DISABLED),
-				RemoteType: OK(nvml.IntNvLinkDeviceType(nvml.NVLINK_DEVICE_TYPE_UNKNOWN)),
-				Version:    OK(portVersion),
-			}
-			if !declared {
-				continue
-			}
-			switch kind {
-			case nvml.NVLINK_DEVICE_TYPE_GPU:
-				link.RemotePCI = OK(remote)
-				if peer, ok := index[BusID(remote)]; ok && enabled && peer != i {
-					nvCount[i][peer]++
-				}
-			case nvml.NVLINK_DEVICE_TYPE_SWITCH:
-				link.RemotePCI = OK(PlaceholderPCI)
-				if enabled {
-					switchLinks[i]++
-				}
-			}
-			if enabled {
-				link.State = OK(nvml.FEATURE_ENABLED)
-				link.RemoteType = OK(kind)
-				active++
-			}
-		}
-		gpu.NVLinkCount = OK(active)
-	}
-	for from := range out.GPUs {
-		for to := range out.GPUs {
-			if from == to {
-				continue
-			}
-			status := nvml.P2P_STATUS_NOT_SUPPORTED
-			if nvCount[from][to] > 0 || (switchLinks[from] > 0 && switchLinks[to] > 0) {
-				status = nvml.P2P_STATUS_OK
-			}
-			pair := Pair{P2P: map[nvml.GpuP2PCapsIndex]Answer[nvml.GpuP2PStatus]{}}
-			for _, capability := range P2PCapabilities {
-				pair.P2P[capability] = OK(status)
-			}
-			out.Pairs[PairKey{From: from, To: to}] = pair
-		}
-	}
-	return out
 }
 
 // mokkaGeneration returns the one NVLink generation Mokka declares for all
