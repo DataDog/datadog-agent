@@ -96,22 +96,33 @@ if too costly, sample cwnd only every Nth update or only when retransmits > 0.
    logs the first occurrence per distinct name at debug/info with a rate limit
    (name seen from the kernel only in userspace-visible form via a bounded
    side channel: see "Unknown-name logging").
-3. cwnd is summarized as a distribution (min, P1, P99, max), not just min/last.
+3. No cwnd histogram/sketch: collect time per congestion state instead (see below).
 
-## cwnd distribution
+## Time spent per state (replaces the cwnd histogram; Augustin, 2026-12-02)
 
-A DDSketch per connection is not possible in eBPF (no floats/allocation, map
-value size). Proposal:
-- eBPF keeps **exact min and max** cwnd plus a **fixed log-scale histogram** of
-  16 x u16 counters (~2 buckets per octave, cwnd 1..~65k pkts), 32 bytes per
-  connection, updated on each send/recv sample.
-- Userspace converts a closed interval's histogram to P1/P99 (bucket-resolution,
-  roughly +-40%; exact min/max are clamps) and sends min/P1/P99/max.
-- Across connections the backend should merge **histograms/sketches**, never
-  average percentiles.
-- Caveat: samples occur on send/recv events, so the distribution is
-  activity-weighted, not time-weighted. Must be measured against map-size and
-  per-event cost; fallback is min/max/last only.
+We want durations, not cwnd samples. Two kernel sources, both cumulative per socket:
+
+1. **Congestion state time** (`icsk_ca_state`: Open, Disorder, CWR, Recovery,
+   Loss): the kernel does not keep durations. We account on transitions: store
+   `last_ca_state` + `last_ts` in tcp_stats and, on each change, add elapsed
+   time to the previous state's counter (5 x u32 microseconds/ms; verify
+   overflow window). Transition hook: `tcp_set_ca_state` (kprobe/fentry) or the
+   `tcp:tcp_cong_state_set` tracepoint if present on target kernels (verify
+   minimum version). Transitions are rare, so this is cheaper than per-packet
+   sampling. Final open interval is accrued at each flush/close.
+   Fallback with no new hook: sample `icsk_ca_state` at the existing send/recv
+   reads and attribute the gap since last sample (coarser, activity-biased).
+2. **Limiting-factor time** (`tcp_sock.chrono_stat[]` / `chrono_type`, as in
+   `TCP_INFO` busy/rwnd-limited/sndbuf-limited times): the kernel already keeps
+   these (>= 4.10) for sender-side TCP. Read as three deltas per interval.
+   This answers "receiver-limited vs send-buffer-limited vs busy", so
+   `snd_wnd` becomes a nice-to-have, not the primary signal.
+
+Exported per interval as deltas: ms in Open/Disorder/CWR/Recovery/Loss and ms
+busy/rwnd-limited/sndbuf-limited. Zero total => unknown. Backend sums them;
+"fraction of time not in Open" is the throttling score. cwnd/ssthresh/MSS stay
+as last-value gauges (no min/histogram). Cost: 8 x u32 + 2 small fields per
+connection, plus one hook on rare transitions; measure before merge.
 
 ## Unknown-name logging
 
