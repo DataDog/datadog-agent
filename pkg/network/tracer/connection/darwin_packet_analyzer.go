@@ -315,16 +315,21 @@ func parseDarwinClientHello(body []byte) (tlstags.Tags, bool) {
 	}
 	offset += compressionLength
 
+	// The legacy version is an offer only without supported_versions (RFC 8446 Section 4.2.1): TLS 1.3 clients set it
+	// to TLS 1.2 whatever they offer.
 	tags := tlstags.Tags{OfferedVersions: offeredDarwinTLSVersion(legacyVersion)}
 	extensions, ok := darwinTLSExtensions(body, offset)
 	if !ok {
 		return tags, true
 	}
-	if supported := extensions[tlsSupportedVersion]; len(supported) >= 1 {
-		length := int(supported[0])
-		if length <= len(supported)-1 && length%2 == 0 {
-			for pos := 1; pos < 1+length; pos += 2 {
-				tags.OfferedVersions |= offeredDarwinTLSVersion(binary.BigEndian.Uint16(supported[pos : pos+2]))
+	if supported, found := extensions[tlsSupportedVersion]; found {
+		tags.OfferedVersions = 0
+		if len(supported) >= 1 {
+			length := int(supported[0])
+			if length <= len(supported)-1 && length%2 == 0 {
+				for pos := 1; pos < 1+length; pos += 2 {
+					tags.OfferedVersions |= offeredDarwinTLSVersion(binary.BigEndian.Uint16(supported[pos : pos+2]))
+				}
 			}
 		}
 	}

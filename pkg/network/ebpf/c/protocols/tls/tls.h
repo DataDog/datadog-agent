@@ -544,6 +544,48 @@ static __always_inline tls_hello_status_t parse_client_hello(struct __sk_buff *s
     return hello_status;
 }
 
+// parse_server_hello_version publishes the version a ServerHello chose. offset points at the extensions_length field,
+// or at hello_end when the hello has no extensions.
+static __always_inline tls_hello_status_t parse_server_hello_version(struct __sk_buff *skb, __u32 offset, __u32 hello_end, __u32 data_end, __u16 server_version, tls_info_t *tags) {
+    tls_read_status_t status;
+
+    // TLS 1.2 is the highest version we will see in the header. Lower versions (1.0, 1.1) will not have extensions.
+    if (server_version != TLS_VERSION12) {
+        tags->chosen_version = server_version;
+        return TLS_HELLO_PARSED;
+    }
+
+    tls_info_t found = {0};
+    bool supported_versions_found = false;
+
+    // The extensions are optional
+    if (offset != hello_end) {
+        __u16 extensions_length;
+        status = tls_read(skb, offset, &extensions_length, EXTENSION_LENGTH_FIELD, hello_end, data_end);
+        if (status != TLS_READ_OK) {
+            return tls_read_stop(status);
+        }
+        offset += EXTENSION_LENGTH_FIELD;
+        __u32 extensions_end = offset + bpf_ntohs(extensions_length);
+        if (extensions_end > hello_end) {
+            return TLS_HELLO_MALFORMED;
+        }
+
+        tls_hello_status_t hello_status = parse_tls_extensions(skb, offset, extensions_end, data_end, &found, &supported_versions_found, false);
+        // Like the cipher suite, the group is published once read, unless the hello is malformed. A
+        // HelloRetryRequest and the ServerHello that follows it carry the same group.
+        if (hello_status != TLS_HELLO_MALFORMED && found.key_exchange_group != 0) {
+            tags->key_exchange_group = found.key_exchange_group;
+        }
+        if (hello_status != TLS_HELLO_PARSED) {
+            return hello_status;
+        }
+    }
+
+    tags->chosen_version = supported_versions_found ? found.chosen_version : server_version;
+    return TLS_HELLO_PARSED;
+}
+
 // parse_server_hello parses the ServerHello message and populates tags
 // Reference: RFC 5246 Section 7.4.1.2 (Server Hello), https://tools.ietf.org/html/rfc5246
 // After the handshake header (handshake_type + length), the ServerHello fields are:
@@ -595,43 +637,13 @@ static __always_inline tls_hello_status_t parse_server_hello(struct __sk_buff *s
         return tls_read_stop(status);
     }
     offset += COMPRESSION_METHODS_LENGTH;
-    tags->cipher_suite = bpf_ntohs(cipher_suite);
 
-    // TLS 1.2 is the highest version we will see in the header. Lower versions (1.0, 1.1) will not have extensions.
-    if (server_version != TLS_VERSION12) {
-        tags->chosen_version = server_version;
-        return TLS_HELLO_PARSED;
+    tls_hello_status_t hello_status = parse_server_hello_version(skb, offset, hello_end, data_end, server_version, tags);
+    // A malformed hello publishes nothing, its cipher suite included.
+    if (hello_status != TLS_HELLO_MALFORMED) {
+        tags->cipher_suite = bpf_ntohs(cipher_suite);
     }
-
-    tls_info_t found = {0};
-    bool supported_versions_found = false;
-
-    // The extensions are optional
-    if (offset != hello_end) {
-        __u16 extensions_length;
-        status = tls_read(skb, offset, &extensions_length, EXTENSION_LENGTH_FIELD, hello_end, data_end);
-        if (status != TLS_READ_OK) {
-            return tls_read_stop(status);
-        }
-        offset += EXTENSION_LENGTH_FIELD;
-        __u32 extensions_end = offset + bpf_ntohs(extensions_length);
-        if (extensions_end > hello_end) {
-            return TLS_HELLO_MALFORMED;
-        }
-
-        tls_hello_status_t hello_status = parse_tls_extensions(skb, offset, extensions_end, data_end, &found, &supported_versions_found, false);
-        // Like the cipher suite, the group is published once read. A HelloRetryRequest and the ServerHello that
-        // follows it carry the same group.
-        if (found.key_exchange_group != 0) {
-            tags->key_exchange_group = found.key_exchange_group;
-        }
-        if (hello_status != TLS_HELLO_PARSED) {
-            return hello_status;
-        }
-    }
-
-    tags->chosen_version = supported_versions_found ? found.chosen_version : server_version;
-    return TLS_HELLO_PARSED;
+    return hello_status;
 }
 
 // parse_tls_hello parses the ClientHello or ServerHello that starts the handshake record at record_offset, which
@@ -644,6 +656,11 @@ static __always_inline void parse_tls_hello(struct __sk_buff *skb, __u32 record_
     __u32 offset = record_offset + sizeof(record_header);
     tls_hello_prefix_t prefix;
     if (bpf_skb_load_bytes(skb, offset, &prefix, sizeof(prefix)) < 0) {
+        return;
+    }
+
+    // is_tls accepts only hellos, but the type must match the program parsing it.
+    if (prefix.handshake_type != (is_client_hello ? TLS_HANDSHAKE_CLIENT_HELLO : TLS_HANDSHAKE_SERVER_HELLO)) {
         return;
     }
 
