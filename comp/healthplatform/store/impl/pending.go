@@ -64,16 +64,17 @@ type pendingChange struct {
 //
 // Resolutions and changes to issues the store holds are always admitted while the store runs, whatever the load, so
 // that a busy reporter can't leave an issue active. Only reports of issues the store doesn't hold add to it, so only
-// they are bounded, per IssueName and in total; a report under another IssueName than the issue's counts as new, as
-// it starts a new lifecycle. Resolutions that may change nothing, of unknown issues or repeating a pending one, have
-// a bound of their own.
+// they are bounded, per IssueType and in total; a report under another IssueName than the issue's counts as new, as
+// the store starts a new lifecycle when an issue's IssueName changes. Resolutions that may change nothing, of unknown
+// issues or repeating a pending one, have a bound of their own.
 type pendingState struct {
 	changes []*pendingChange
 	// last maps an issue to its latest pending change, to spot repeats. ResolveAllIssues clears it: nothing merges
 	// across it.
 	last map[string]*pendingChange
-	// known maps the issues that will be active once every pending change applies, to their IssueName: those the
-	// store restored or was reported, less those resolved since. Admission checks it instead of the store.
+	// known maps the issues that will be active once every pending change applies, to their IssueName, on which the
+	// store keys an issue's lifecycle: those the store restored or was reported, less those resolved since. Admission
+	// checks it instead of the store.
 	known map[string]string
 	// resolveAllPending tells that a ResolveAllIssues is pending, so that restored issues aren't added to known.
 	resolveAllPending bool
@@ -184,7 +185,7 @@ func (s *pendingState) push(change *pendingChange) {
 }
 
 // admitReport records the report of issue. It returns false, recording nothing, when the store is stopping, or when
-// issue is new to the store and its IssueName, or the store, has too many new issues pending.
+// issue is new to the store and its IssueType, or the store, has too many new issues pending.
 func (h *healthPlatformImpl) admitReport(issue *healthplatform.Issue) bool {
 	h.pendingMu.Lock()
 	defer h.pendingMu.Unlock()

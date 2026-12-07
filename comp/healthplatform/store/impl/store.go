@@ -555,7 +555,7 @@ func (h *healthPlatformImpl) notifyResolved(resolved *healthplatform.Issue) {
 // shortly after. An error means either the issue is invalid (nil, empty ID,
 // missing IssueName, or an IssueName or IssueType that isn't valid UTF-8) or, with ErrQueueFull,
 // that the report was dropped: the
-// store is stopping, or the issue is new to it and its IssueName, or the store,
+// store is stopping, or the issue is new to it and its IssueType, or the store,
 // has too many new issues pending. A report of an issue the store holds is
 // only dropped when the store is stopping.
 func (h *healthPlatformImpl) ReportIssue(issue *healthplatform.Issue) error {
@@ -583,7 +583,7 @@ func (h *healthPlatformImpl) ReportIssue(issue *healthplatform.Issue) error {
 		issue.Severity = healthplatform.IssueSeverity_ISSUE_SEVERITY_UNSPECIFIED
 	}
 	if !h.admitReport(issue) {
-		h.countDropped("report_issue", "the store is stopping, or too many new "+issue.IssueName+" issues are pending")
+		h.countDropped("report_issue", "the store is stopping, or too many new "+issue.IssueType+" issues are pending")
 		return healthplatformdef.ErrQueueFull
 	}
 	return nil
