@@ -48,10 +48,6 @@ const (
 	backfillResultFailed    = backfillFailed
 )
 
-// maxBackfillDeletes bounds the number of conntrack deletes recorded while the
-// background initial dump runs, to be replayed once it ends.
-const maxBackfillDeletes = 1 << 16
-
 var conntrackBackfillTelemetry = struct {
 	total   telemetryComp.Counter
 	running telemetryComp.Gauge

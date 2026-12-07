@@ -51,6 +51,10 @@ var tuplePool = ddsync.NewDefaultTypedPool[netebpf.ConntrackTuple]()
 const (
 	// maxActive configures the maximum number of instances of the kretprobe-probed functions handled simultaneously.
 	maxActive = 512
+
+	// maxBackfillDeletes bounds the number of conntrack deletes recorded while
+	// the background initial dump runs, to be replayed once it ends.
+	maxBackfillDeletes = 1 << 16
 )
 
 var defaultBuckets = []float64{10, 25, 50, 75, 100, 250, 500, 1000, 10000}
