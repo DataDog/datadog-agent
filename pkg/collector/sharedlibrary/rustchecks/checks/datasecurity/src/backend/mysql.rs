@@ -6,7 +6,7 @@
 //! MySQL scan engine.
 
 use anyhow::{Context, Result, bail};
-use mysql::consts::ColumnType;
+use mysql::consts::{ColumnFlags, ColumnType};
 use mysql::prelude::Queryable;
 use mysql::{Column, Conn, OptsBuilder, Row, Value};
 
@@ -113,7 +113,7 @@ fn scanned_columns(columns: &[Column]) -> (Vec<usize>, Vec<ScannedColumn>) {
     let mut indices = Vec::new();
     let mut scanned_columns = Vec::new();
     for (i, column) in columns.iter().enumerate() {
-        let Some(data_type) = data_type(column.column_type(), column.character_set()) else {
+        let Some(data_type) = data_type(column) else {
             continue;
         };
         indices.push(i);
@@ -126,17 +126,35 @@ fn scanned_columns(columns: &[Column]) -> (Vec<usize>, Vec<ScannedColumn>) {
 }
 
 /// SQL type name of a column the scanner can read, `None` for unsupported types.
-// shortcut: character strings only (char, varchar, text); add the other types when a
-// scan needs them.
-fn data_type(ty: ColumnType, character_set: u16) -> Option<&'static str> {
+/// Matches the Postgres engine: decimal, temporal, enum, set, bit and spatial
+/// types are skipped.
+fn data_type(column: &Column) -> Option<&'static str> {
     use ColumnType::*;
-    // Binary strings and blobs hold bytes, not text.
-    if character_set == BINARY_CHARSET {
-        return None;
-    }
-    let name = match ty {
+    // String and blob columns with the binary character set hold bytes, not text.
+    let binary = column.character_set() == BINARY_CHARSET;
+    let flags = column.flags();
+    let name = match column.column_type() {
+        MYSQL_TYPE_TINY => "tinyint",
+        MYSQL_TYPE_SHORT => "smallint",
+        MYSQL_TYPE_INT24 => "mediumint",
+        MYSQL_TYPE_LONG => "int",
+        MYSQL_TYPE_LONGLONG => "bigint",
+        MYSQL_TYPE_FLOAT => "float",
+        MYSQL_TYPE_DOUBLE => "double",
+        MYSQL_TYPE_JSON => "json",
+        // The server sends `enum` and `set` columns as strings with a flag.
+        MYSQL_TYPE_STRING if flags.intersects(ColumnFlags::ENUM_FLAG | ColumnFlags::SET_FLAG) => {
+            return None;
+        }
+        MYSQL_TYPE_VARCHAR | MYSQL_TYPE_VAR_STRING if binary => "varbinary",
         MYSQL_TYPE_VARCHAR | MYSQL_TYPE_VAR_STRING => "varchar",
+        MYSQL_TYPE_STRING if binary => "binary",
         MYSQL_TYPE_STRING => "char",
+        MYSQL_TYPE_TINY_BLOB | MYSQL_TYPE_MEDIUM_BLOB | MYSQL_TYPE_LONG_BLOB | MYSQL_TYPE_BLOB
+            if binary =>
+        {
+            "blob"
+        }
         MYSQL_TYPE_TINY_BLOB | MYSQL_TYPE_MEDIUM_BLOB | MYSQL_TYPE_LONG_BLOB | MYSQL_TYPE_BLOB => {
             "text"
         }
@@ -145,13 +163,21 @@ fn data_type(ty: ColumnType, character_set: u16) -> Option<&'static str> {
     Some(name)
 }
 
-/// Reads a string value as text, replacing invalid UTF-8. The binary protocol
-/// returns every scanned (string) column as bytes, so anything else is NULL.
+/// Reads a binary-protocol value as text (`None` when the value is NULL).
 fn cell(value: &Value) -> Option<String> {
-    match value {
-        Value::Bytes(bytes) => Some(String::from_utf8_lossy(bytes).into_owned()),
-        _ => None,
-    }
+    let text = match *value {
+        Value::NULL => return None,
+        // Strings, json, binary strings and blobs. Like Postgres `bytea`, invalid
+        // UTF-8 is replaced.
+        Value::Bytes(ref bytes) => String::from_utf8_lossy(bytes).into_owned(),
+        Value::Int(v) => v.to_string(),
+        Value::UInt(v) => v.to_string(),
+        Value::Float(v) => v.to_string(),
+        Value::Double(v) => v.to_string(),
+        // Only temporal columns return these, and they are not scanned.
+        Value::Date(..) | Value::Time(..) => return None,
+    };
+    Some(text)
 }
 
 #[cfg(test)]
@@ -184,60 +210,145 @@ mod tests {
         );
     }
 
+    const UTF8MB4: u16 = 255;
+
+    fn column(ty: ColumnType, character_set: u16) -> Column {
+        Column::new(ty)
+            .with_name(b"c")
+            .with_character_set(character_set)
+    }
+
+    /// Data type reported for `column`, and the text of `value` read from it.
+    fn scan(column: Column, value: Value) -> (String, Option<String>) {
+        let data = rows_to_scan_data(&[column], vec![vec![value]]);
+        assert_eq!(data.scanned_columns.len(), 1, "column skipped");
+        (
+            data.scanned_columns[0].data_type.clone(),
+            data.rows[0][0].clone(),
+        )
+    }
+
+    fn expect(column: Column, value: Value, data_type: &str, text: &str) {
+        assert_eq!(
+            scan(column, value),
+            (data_type.to_string(), Some(text.to_string()))
+        );
+    }
+
     #[test]
-    fn scans_character_strings_only() {
-        let utf8mb4 = 255;
-        let columns = [
-            Column::new(ColumnType::MYSQL_TYPE_VAR_STRING)
-                .with_name(b"owner")
-                .with_character_set(utf8mb4),
-            Column::new(ColumnType::MYSQL_TYPE_STRING)
-                .with_name(b"code")
-                .with_character_set(utf8mb4),
-            Column::new(ColumnType::MYSQL_TYPE_BLOB)
-                .with_name(b"notes")
-                .with_character_set(utf8mb4),
-            Column::new(ColumnType::MYSQL_TYPE_BLOB)
-                .with_name(b"raw")
-                .with_character_set(BINARY_CHARSET),
-            Column::new(ColumnType::MYSQL_TYPE_LONG)
-                .with_name(b"id")
-                .with_character_set(BINARY_CHARSET),
-            Column::new(ColumnType::MYSQL_TYPE_GEOMETRY).with_name(b"shape"),
-        ];
-        let rows = vec![
-            vec![
-                Value::Bytes(b"owner_1".to_vec()),
-                Value::Bytes(b"FR".to_vec()),
-                Value::Bytes(vec![0xff, b'a']),
-                Value::Bytes(vec![0]),
-                Value::Int(7),
-                Value::Bytes(vec![0]),
-            ],
-            vec![Value::NULL; 6],
-        ];
+    fn reads_character_strings() {
+        use ColumnType::*;
+        let bytes = |s: &str| Value::Bytes(s.as_bytes().to_vec());
+        expect(
+            column(MYSQL_TYPE_VAR_STRING, UTF8MB4),
+            bytes("owner_1"),
+            "varchar",
+            "owner_1",
+        );
+        expect(
+            column(MYSQL_TYPE_STRING, UTF8MB4),
+            bytes("FR"),
+            "char",
+            "FR",
+        );
+        expect(
+            column(MYSQL_TYPE_BLOB, UTF8MB4),
+            bytes("notes"),
+            "text",
+            "notes",
+        );
+    }
 
-        let data = rows_to_scan_data(&columns, rows);
+    #[test]
+    fn reads_numeric_types() {
+        use ColumnType::*;
+        let cases = [
+            (MYSQL_TYPE_TINY, Value::Int(-1), "tinyint", "-1"),
+            (MYSQL_TYPE_SHORT, Value::Int(300), "smallint", "300"),
+            (MYSQL_TYPE_INT24, Value::Int(70000), "mediumint", "70000"),
+            (MYSQL_TYPE_LONG, Value::Int(7), "int", "7"),
+            (
+                MYSQL_TYPE_LONGLONG,
+                Value::UInt(u64::MAX),
+                "bigint",
+                "18446744073709551615",
+            ),
+            (MYSQL_TYPE_FLOAT, Value::Float(1.5), "float", "1.5"),
+            (MYSQL_TYPE_DOUBLE, Value::Double(-0.25), "double", "-0.25"),
+        ];
+        for (ty, value, data_type, text) in cases {
+            expect(column(ty, BINARY_CHARSET), value, data_type, text);
+        }
+    }
 
-        let names: Vec<(&str, &str)> = data
+    #[test]
+    fn reads_binary_blob_and_json_as_utf8() {
+        use ColumnType::*;
+        let invalid = || Value::Bytes(vec![0xff, b'a']);
+        expect(
+            column(MYSQL_TYPE_VAR_STRING, BINARY_CHARSET),
+            invalid(),
+            "varbinary",
+            "\u{fffd}a",
+        );
+        expect(
+            column(MYSQL_TYPE_STRING, BINARY_CHARSET),
+            invalid(),
+            "binary",
+            "\u{fffd}a",
+        );
+        expect(
+            column(MYSQL_TYPE_BLOB, BINARY_CHARSET),
+            invalid(),
+            "blob",
+            "\u{fffd}a",
+        );
+        expect(
+            column(MYSQL_TYPE_JSON, BINARY_CHARSET),
+            Value::Bytes(br#"{"email":"a@b.io"}"#.to_vec()),
+            "json",
+            r#"{"email":"a@b.io"}"#,
+        );
+    }
+
+    #[test]
+    fn skips_types_postgres_skips_and_keeps_nulls() {
+        use ColumnType::*;
+        let skipped = [
+            MYSQL_TYPE_DECIMAL,
+            MYSQL_TYPE_NEWDECIMAL,
+            MYSQL_TYPE_YEAR,
+            MYSQL_TYPE_DATE,
+            MYSQL_TYPE_NEWDATE,
+            MYSQL_TYPE_TIME,
+            MYSQL_TYPE_TIME2,
+            MYSQL_TYPE_DATETIME,
+            MYSQL_TYPE_DATETIME2,
+            MYSQL_TYPE_TIMESTAMP,
+            MYSQL_TYPE_TIMESTAMP2,
+            MYSQL_TYPE_ENUM,
+            MYSQL_TYPE_SET,
+            MYSQL_TYPE_BIT,
+            MYSQL_TYPE_GEOMETRY,
+        ];
+        let mut columns: Vec<Column> = skipped
+            .iter()
+            .map(|&ty| column(ty, BINARY_CHARSET))
+            .collect();
+        // `enum` and `set` as the server sends them: strings with a flag.
+        for flag in [ColumnFlags::ENUM_FLAG, ColumnFlags::SET_FLAG] {
+            columns.push(column(MYSQL_TYPE_STRING, UTF8MB4).with_flags(flag));
+        }
+        columns.push(column(MYSQL_TYPE_LONG, BINARY_CHARSET));
+
+        let data = rows_to_scan_data(&columns, vec![vec![Value::NULL; columns.len()]]);
+
+        let types: Vec<&str> = data
             .scanned_columns
             .iter()
-            .map(|c| (c.name.as_str(), c.data_type.as_str()))
+            .map(|c| c.data_type.as_str())
             .collect();
-        assert_eq!(
-            names,
-            [("owner", "varchar"), ("code", "char"), ("notes", "text")]
-        );
-        assert_eq!(
-            data.rows,
-            [
-                vec![
-                    Some("owner_1".to_string()),
-                    Some("FR".to_string()),
-                    Some("\u{fffd}a".to_string()),
-                ],
-                vec![None, None, None],
-            ]
-        );
+        assert_eq!(types, ["int"]);
+        assert_eq!(data.rows, [vec![None]]);
     }
 }
