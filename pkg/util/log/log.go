@@ -145,10 +145,6 @@ func replayLog(logLevel LogLevel, callerPos string, v ...interface{}) {
 		_ = Error(message)
 	case CriticalLvl:
 		_ = Critical(message)
-	default:
-		// levels outside the six handled ones cannot reach the helpers; degrade
-		// visibly rather than silently dropping the entry
-		_ = Error(message)
 	}
 }
 
@@ -169,8 +165,6 @@ func replayLogContext(logLevel LogLevel, callerPos string, message string, conte
 		_ = Errorc(message, context...)
 	case CriticalLvl:
 		_ = Criticalc(message, context...)
-	default:
-		_ = Errorc(message, context...)
 	}
 }
 
