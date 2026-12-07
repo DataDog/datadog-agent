@@ -475,6 +475,36 @@ def _violations(value, schema, location="#", root=None):
     return errors
 
 
+class TestDataPlaneEnabledDefault(unittest.TestCase):
+    def test_aix_defaults_adp_on_everywhere_else_off(self):
+        """``data_plane.enabled`` is the only feature-flag default flipped per platform: ADP is on by
+        default on AIX only, and off by default everywhere else.
+
+        The default must be declared through ``platform_default`` alone. The lint only requires
+        one of ``default`` / ``platform_default``, it does not reject a node carrying both, but
+        the codegen resolves ``platform_default`` while the exported schema docs and templates
+        resolve ``default`` first: a plain ``default: false`` sitting next to this node would
+        pass every check while silently turning ADP off on AIX (or, while this setting stays
+        hidden from the templates, hiding the split from the generated docs).
+        """
+        from tasks.schema.lint import walk_nodes
+        from tasks.schema.merge_schema import resolve_schema
+
+        nodes = {
+            path: node
+            for path, node in walk_nodes(resolve_schema("pkg/config/schema/yaml/core_schema.yaml"))
+            if path == "data_plane.enabled"
+        }
+        self.assertIn("data_plane.enabled", nodes, "data_plane.enabled disappeared from the schema")
+        node = nodes["data_plane.enabled"]
+        self.assertNotIn("default", node, "data_plane.enabled must use platform_default, not a plain default")
+        self.assertEqual(
+            node.get("platform_default"),
+            {"aix": True, "other": False},
+            "ADP must be on by default on AIX only; every other platform must default to false",
+        )
+
+
 class TestPlatformDefaultsDescription(unittest.TestCase):
     def test_sentence(self):
         from tasks.schema.produce_byproduct import platform_defaults_sentence
