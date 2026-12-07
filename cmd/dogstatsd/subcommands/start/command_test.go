@@ -46,21 +46,23 @@ func TestStartCommand(t *testing.T) {
 
 func TestMetadataModulesSelectProviders(t *testing.T) {
 	for _, tc := range []struct {
-		name          string
-		extension     string
-		enabled       bool
-		wantProviders int
+		name                 string
+		extension            string
+		enabled              bool
+		wantPrimaryProviders int
+		wantRegularProviders int
 	}{
-		{"host", "0", false, 3},
-		{"host ignores AAS flag", "0", true, 3},
-		{"extension disabled", "1", false, 0},
-		{"extension enabled", "1", true, 1},
+		{"host", "0", false, 1, 2},
+		{"host ignores AAS flag", "0", true, 1, 2},
+		{"extension disabled", "1", false, 0, 0},
+		{"extension enabled", "1", true, 0, 1},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Setenv(serverlessenv.AzureAppServicesEnvVar, tc.extension)
 			var providers struct {
 				fx.In
-				Values []runner.MetadataProvider `group:"metadata_provider,soft"`
+				Primary []runner.MetadataProvider `group:"metadata_provider_primary,soft"`
+				Regular []runner.MetadataProvider `group:"metadata_provider,soft"`
 			}
 			app := fx.New(
 				fx.NopLogger,
@@ -83,7 +85,8 @@ func TestMetadataModulesSelectProviders(t *testing.T) {
 				fx.Populate(&providers),
 			)
 			require.NoError(t, app.Err())
-			require.Len(t, runner.GetAndFilterProviders(providers.Values), tc.wantProviders)
+			require.Len(t, runner.GetAndFilterProviders(providers.Primary), tc.wantPrimaryProviders)
+			require.Len(t, runner.GetAndFilterProviders(providers.Regular), tc.wantRegularProviders)
 		})
 	}
 }
