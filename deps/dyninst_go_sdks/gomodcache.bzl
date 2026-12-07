@@ -28,6 +28,7 @@ def _impl(rctx):
 
     env = {
         "GOCACHE": str(rctx.path("_gocache")),
+        "GOENV": "off",
         "GOFLAGS": "-modcacherw",
         "GOMODCACHE": str(rctx.path("_gomodcache")),
         "GOPATH": str(rctx.path("_gopath")),
@@ -49,11 +50,9 @@ def _impl(rctx):
         working_directory = "_work",
     )
 
-    # Pin the packer build to the host SDK's OS/arch and disable GOENV so inherited
-    # cross-compilation variables or saved `go env -w` settings cannot make `go run`
-    # produce an unexecutable binary on the repository host.
+    # Pin the packer build to the host SDK's OS/arch so inherited cross-compilation
+    # variables cannot make `go run` produce an unexecutable binary on the host.
     pack_env = dict(env)
-    pack_env["GOENV"] = "off"
     host_res = _exec_checked(
         rctx,
         arguments = [go, "env", "GOHOSTOS", "GOHOSTARCH"],
