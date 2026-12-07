@@ -8893,6 +8893,14 @@ properties:
       Maximum number of logs_metadata entries reported per logs source name in the
       inventory checks payload; extra entries are dropped (sources in error first) and
       counted in logs_metadata_truncated. 0 or a negative value disables the cap.
+  temporary_disable_ipc_mtls_process_agent:
+    node_type: setting
+    type: boolean
+    default: false
+    description: |-
+      [INSECURE] Disables the client certificate requirement (mTLS) on the
+      process-agent API server, which then accepts requests authenticated with
+      the auth token only. Temporary rollback lever, to be removed.
   temporary_disable_ipc_mtls_security_agent:
     node_type: setting
     type: boolean
