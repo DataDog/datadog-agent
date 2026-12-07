@@ -242,7 +242,40 @@ type StatCounters struct {
 	TCPRcvOOOPack    uint32 // out-of-order packets received (5.4+)
 	TCPDeliveredCE   uint32 // segments delivered with ECN CE mark (4.19+)
 	TCPProbe0Count   uint32 // zero-window probe events (tcp_send_probe0 invocations)
+
+	// Segments sent and retransmitted while in each TCP congestion state
+	// (collect_tcp_congestion_context). Indexed by TCPCAState*: all zero means unknown.
+	TCPSegsOutByState [TCPCAStateCount]uint32
+	TCPRetransByState [TCPCAStateCount]uint32
 }
+
+// Indexes into the per-congestion-state counters. They match agent-payload's TcpCaStateCounts.
+const (
+	TCPCAStateUnknown  = 0 // state outside the known range, or not readable
+	TCPCAStateOpen     = 1
+	TCPCAStateDisorder = 2
+	TCPCAStateCWR      = 3
+	TCPCAStateRecovery = 4
+	TCPCAStateLoss     = 5
+	TCPCAStateCount    = 6
+)
+
+// TCPCongestionControl identifies a congestion control algorithm. Values match agent-payload's
+// TcpCongestionControl enum; zero means unknown (not collected or unsupported).
+type TCPCongestionControl uint8
+
+// Known congestion control algorithms.
+const (
+	TCPCongestionControlUnknown  TCPCongestionControl = 0
+	TCPCongestionControlReno     TCPCongestionControl = 1
+	TCPCongestionControlCubic    TCPCongestionControl = 2
+	TCPCongestionControlBBR      TCPCongestionControl = 3
+	TCPCongestionControlOther    TCPCongestionControl = 4
+	TCPCongestionControlDCTCP    TCPCongestionControl = 5
+	TCPCongestionControlHTCP     TCPCongestionControl = 6
+	TCPCongestionControlVegas    TCPCongestionControl = 7
+	TCPCongestionControlWestwood TCPCongestionControl = 8
+)
 
 // TCP failure map keys use Linux/POSIX errno values on every platform because
 // they are part of the cross-platform NPM payload contract.
@@ -321,12 +354,18 @@ type ConnectionStats struct {
 	ProtocolStack   protocols.Stack
 	TLSTags         tls.Tags
 
+	// TCP congestion context (collect_tcp_congestion_context, CO-RE only). Zero means unknown.
+	TCPMSS      uint32 // bytes
+	TCPCwnd     uint32 // segments, at the last sample
+	TCPSsthresh uint32 // segments, at the last sample
+
 	// keep these fields last because they are 1 byte each and otherwise inflate the struct size due to alignment
-	SPortIsEphemeral EphemeralPortType
-	IntraHost        bool
-	IsAssured        bool
-	IsClosed         bool
-	TCPECNNegotiated bool // true if ECN was negotiated on this connection (CO-RE/runtime only; false on prebuilt)
+	TCPCongestionControl TCPCongestionControl
+	SPortIsEphemeral     EphemeralPortType
+	IntraHost            bool
+	IsAssured            bool
+	IsClosed             bool
+	TCPECNNegotiated     bool // true if ECN was negotiated on this connection (CO-RE/runtime only; false on prebuilt)
 }
 
 // Via has info about the routing decision for a flow
@@ -592,6 +631,9 @@ func (s StatCounters) Add(other StatCounters) StatCounters {
 		TCPRcvOOOPack:    s.TCPRcvOOOPack + other.TCPRcvOOOPack,
 		TCPDeliveredCE:   s.TCPDeliveredCE + other.TCPDeliveredCE,
 		TCPProbe0Count:   s.TCPProbe0Count + other.TCPProbe0Count,
+
+		TCPSegsOutByState: addStateCounts(s.TCPSegsOutByState, other.TCPSegsOutByState),
+		TCPRetransByState: addStateCounts(s.TCPRetransByState, other.TCPRetransByState),
 	}
 }
 
@@ -611,6 +653,9 @@ func (s StatCounters) Max(other StatCounters) StatCounters {
 		TCPRcvOOOPack:    max(s.TCPRcvOOOPack, other.TCPRcvOOOPack),
 		TCPDeliveredCE:   max(s.TCPDeliveredCE, other.TCPDeliveredCE),
 		TCPProbe0Count:   max(s.TCPProbe0Count, other.TCPProbe0Count),
+
+		TCPSegsOutByState: maxStateCounts(s.TCPSegsOutByState, other.TCPSegsOutByState),
+		TCPRetransByState: maxStateCounts(s.TCPRetransByState, other.TCPRetransByState),
 	}
 }
 
@@ -622,4 +667,32 @@ func (s StatCounters) Max(other StatCounters) StatCounters {
 // its an underflow
 func isUnderflow(previous, current, maxChange uint64) bool {
 	return current < previous && (current-previous) > maxChange
+}
+
+func addStateCounts(a, b [TCPCAStateCount]uint32) (out [TCPCAStateCount]uint32) {
+	for i := range out {
+		out[i] = a[i] + b[i]
+	}
+	return out
+}
+
+func maxStateCounts(a, b [TCPCAStateCount]uint32) (out [TCPCAStateCount]uint32) {
+	for i := range out {
+		out[i] = max(a[i], b[i])
+	}
+	return out
+}
+
+// subStateCounts returns a-b per state. It reports underflow when any state counter went backwards
+// (and was non-zero), matching how the other monotonic TCP counters are treated.
+func subStateCounts(a, b [TCPCAStateCount]uint32) (out [TCPCAStateCount]uint32, underflow bool) {
+	for i := range out {
+		if a[i] < b[i] && a[i] > 0 {
+			return out, true
+		}
+		if a[i] > 0 {
+			out[i] = a[i] - b[i]
+		}
+	}
+	return out, false
 }

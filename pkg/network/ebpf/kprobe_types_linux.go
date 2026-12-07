@@ -20,18 +20,26 @@ type TCPEventStats struct {
 	Probe0_count   uint32
 }
 type TCPStats struct {
-	Rtt               uint32
-	Rtt_var           uint32
-	Retransmits       uint32
-	State_transitions uint16
-	Failure_reason    uint16
-	Tcp_event_stats   TCPEventStats
-	Reord_seen        uint32
-	Rcv_ooopack       uint32
-	Delivered_ce      uint32
-	Ecn_negotiated    uint8
-	X_pad             [3]uint8
-	X_pad2            uint32
+	Rtt                uint32
+	Rtt_var            uint32
+	Retransmits        uint32
+	State_transitions  uint16
+	Failure_reason     uint16
+	Tcp_event_stats    TCPEventStats
+	Reord_seen         uint32
+	Rcv_ooopack        uint32
+	Delivered_ce       uint32
+	Ecn_negotiated     uint8
+	Ca_flavor          uint8
+	Last_ca_state      uint8
+	X_pad              uint8
+	Mss                uint32
+	Cwnd               uint32
+	Ssthresh           uint32
+	Last_segs_out      uint32
+	Last_total_retrans uint32
+	Segs_out_by_state  [6]uint32
+	Retrans_by_state   [6]uint32
 }
 type ConnStats struct {
 	Sent_bytes     uint64
@@ -158,7 +166,7 @@ const (
 	Assured ConnFlags = 0x4
 )
 
-const SizeofConn = 0xa0
+const SizeofConn = 0xe0
 
 type ClassificationProgram = uint32
 type ClassificationTLSProgram = uint32

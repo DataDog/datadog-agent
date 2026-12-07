@@ -648,6 +648,12 @@ properties:
         node_type: setting
         type: integer
         default: 0
+      collect_tcp_congestion_context:
+        node_type: setting
+        type: boolean
+        default: false
+        tags:
+        - no-env
       collect_tcp_v4:
         node_type: setting
         type: boolean

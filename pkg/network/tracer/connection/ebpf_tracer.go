@@ -257,6 +257,7 @@ func newEbpfTracer(config *config.Config, _ telemetryComponent.Component, opts o
 		RemoveRlimit:   true,
 		MapSpecEditors: map[string]manager.MapSpecEditor{},
 		ConstantEditors: []manager.ConstantEditor{
+			boolConst("tcp_congestion_context", config.CollectTCPCongestionContext),
 			boolConst("tcpv4_enabled", config.CollectTCPv4Conns),
 			boolConst("udpv4_enabled", config.CollectUDPv4Conns),
 			boolConst("tcpv6_enabled", config.CollectTCPv6Conns),
