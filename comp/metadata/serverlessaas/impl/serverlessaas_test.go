@@ -102,6 +102,21 @@ func TestBuildFieldsResourceID(t *testing.T) {
 	}
 }
 
+func TestBuildFieldsResourceIDWithSlotNameThatMayBeShortened(t *testing.T) {
+	aasEnv(t)
+	t.Setenv("WEBSITE_SITE_NAME", "hc9888-c40-classic-abcdefgh-ijklmnopqrst")
+	t.Setenv("WEBSITE_DEFAULT_HOSTNAME", "hc9888-c40-classic-abcdefgh-ijklmnopqrst-stagingxlongxslotx.azurewebsites.net")
+
+	fields := buildFields(logmock.New(t))
+
+	require.NotNil(t, fields)
+	assert.Equal(
+		t,
+		"/subscriptions/sub-123/resourcegroups/my-rg/providers/microsoft.web/sites/hc9888-c40-classic-abcdefgh-ijklmnopqrst/slots/stagingxlongxslotx",
+		fields["resource_id"],
+	)
+}
+
 func TestWorkloadTypeFunctionAppWhenRuntimeIsEmpty(t *testing.T) {
 	t.Setenv("WEBSITE_SITE_NAME", "My-App")
 	t.Setenv("FUNCTIONS_WORKER_RUNTIME", "")
