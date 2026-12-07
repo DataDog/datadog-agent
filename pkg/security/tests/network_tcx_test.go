@@ -92,7 +92,7 @@ func TestTCX(t *testing.T) {
 		assert.Equal(t, tcxSupported, p.GetUseTCX())
 		assert.Equal(t, expectedMode, p.Resolvers.TCResolver.AttachMode())
 
-		status, err := test.cws.GetStatus(context.Background())
+		status, err := test.cws.GetStatus(t.Context())
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -106,7 +106,7 @@ func TestTCX(t *testing.T) {
 	})
 
 	t.Run("dns", func(t *testing.T) {
-		testDNS(t, lookupIPAtPort(DNSPort))
+		testDNS(t, lookupIPAtPort(t.Context(), DNSPort))
 	})
 
 	t.Run("dns_response", testDNSResponse)
@@ -215,7 +215,7 @@ func testCiliumSimulation(t *testing.T) {
 
 	t.Run("dns", func(t *testing.T) {
 		test.WaitSignalFromRule(t, func() error {
-			return lookupIPAtPort(DNSPort)("cilium-simulation.test")
+			return lookupIPAtPort(t.Context(), DNSPort)("cilium-simulation.test")
 		}, func(event *model.Event, _ *rules.Rule) {
 			assert.Equal(t, "cilium-simulation.test", event.DNS.Question.Name, "wrong domain name")
 			assertFieldEqual(t, event, "network.device.ifname", "lo")
@@ -494,7 +494,7 @@ func runInTestNetns(nsPath *utils.NSPath, fn func() error) error {
 }
 
 // lookupIPAtPort returns a lookup that sends its A queries to a local port, whether or not a server answers them
-func lookupIPAtPort(port uint16) func(name string) error {
+func lookupIPAtPort(ctx context.Context, port uint16) func(name string) error {
 	resolver := &net.Resolver{
 		PreferGo: true,
 		Dial: func(ctx context.Context, _, _ string) (net.Conn, error) {
@@ -504,7 +504,7 @@ func lookupIPAtPort(port uint16) func(name string) error {
 	}
 
 	return func(name string) error {
-		ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+		ctx, cancel := context.WithTimeout(ctx, time.Second)
 		defer cancel()
 		_, _ = resolver.LookupIP(ctx, "ip4", name)
 		return nil
