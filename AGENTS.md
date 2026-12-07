@@ -134,7 +134,7 @@ Put each assertion in the cheapest test category that still catches the failure 
 a unit test, then an integration test (real components wired with fx, a local fakeintake),
 then a binary test (built binaries running locally under `rules_itest` with a local fakeintake),
 and E2E only when the installed Agent or its real environment is part of the behavior (or
-temporarily during binary-test rollout when the harness does not yet support those binaries; see
+temporarily during binary-test rollout when the harness does not yet support the required binaries, platform, build flavor, or runtime capabilities; see
 `doc/guidelines/testing/test-categories.md#rollout`).
 A kernel-specific failure is an integration test run on the kernel matrix.
 The criteria are in `doc/guidelines/testing/test-categories.md`: read it before choosing where a

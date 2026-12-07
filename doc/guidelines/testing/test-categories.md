@@ -108,7 +108,7 @@ Binary tests use `rules_itest` as the agreed Bazel harness, providing one shared
 The harness has three parts:
 
 - **Services (`itest_service`):** each binary is declared as a service — `fakeintake` (<<<repo("test/fakeintake/cmd/server")>>>, started with `-port=$${PORT}` and checked on `/fakeintake/health`), the core Agent (<<<repo("cmd/agent")>>>, depending on `fakeintake` and the setup task), and `trace-agent` (<<<repo("cmd/trace-agent")>>>), `process-agent` (<<<repo("cmd/process-agent")>>>), and `security-agent` (<<<repo("cmd/security-agent")>>>) depending on the core Agent. Ports, `$${TMPDIR}`, and peer service ports are substituted into args and env: `DD_DD_URL`, listener ports (`cmd_port`, `agent_ipc.port`, `expvar_port`, the APM receiver, DogStatsD, and the process and security cmd ports), and writable run, log, and auth-token paths.
-- **Setup task (`itest_task`):** seeds the Agent root under `$${TMPDIR}`: a `.install_root` marker so executable-relative paths in <<<repo("pkg/util/defaultpaths")>>> resolve, `conf.d` from <<<repo("cmd/agent/dist/conf.d")>>>, and a `datadog.yaml` with a fixed hostname and `cloud_provider_metadata: []`. The core Agent creates `auth_token` and the IPC certificate there, and CLI subprocesses started with the same `-c` authenticate with them.
+- **Setup task (`itest_task`):** seeds the Agent scratch root under `$${TMPDIR}`: `conf.d` from <<<repo("cmd/agent/dist/conf.d")>>> and a `datadog.yaml` with a fixed hostname and `cloud_provider_metadata: []`. On Linux, <<<repo("pkg/util/defaultpaths")>>> resolves executable-relative defaults by walking upward from the real executable directory for a `.install_root` marker (following symlinks via <<<repo("pkg/util/executable")>>>), so the harness must either stage the executable under that scratch root (with `.install_root` beside it) or pass explicit config/path overrides (`DD_CONFD_PATH`, `DD_RUN_PATH`, `DD_LOG_FILE`, and related paths). The core Agent creates `auth_token` and the IPC certificate under the scratch root, and CLI subprocesses started with the same `-c` authenticate with them.
 - **Test helpers:** a small Go package reads the assigned ports, returns a `fakeintake` client, runs CLI subcommands with the Agent's environment (returning stdout, stderr, and exit code), stops, starts, and waits on services through the `rules_itest` control API, and dumps logs on failure.
 
 A test that needs another configuration is another target rather than an in-test restart, so each scenario is cached on its own.
@@ -130,13 +130,15 @@ itest_service(
 
 itest_service(
     name = "agent",
-    exe = "//cmd/agent",
+    exe = "//cmd/agent",  # stage under $${TMPDIR} if relying on .install_root; otherwise pass explicit path overrides
     args = ["run", "-c", "$${TMPDIR}/agent"],
     named_ports = ["cmd", "ipc", "dogstatsd"],
     env = {
         "DD_DD_URL": "http://127.0.0.1:$${@@//test/binary:fakeintake}",
         "DD_CMD_PORT": "$${@@//test/binary:agent.cmd}",
+        "DD_CONFD_PATH": "$${TMPDIR}/agent/conf.d",
         "DD_RUN_PATH": "$${TMPDIR}/run",
+        "DD_LOG_FILE": "$${TMPDIR}/agent/agent.log",
     },
     health_check = "//cmd/agent",
     health_check_args = ["health", "-c", "$${TMPDIR}/agent"],
@@ -152,18 +154,18 @@ service_test(
 
 As the harness rolls out through the phases below, a shared macro such as `agent_binary_test(binaries, config, srcs)` will generate the services, setup task, and `service_test` so feature teams write only the Go test, and `bazel run` on an `itest_service_group` of the core Agent and `fakeintake` provides a local development environment.
 
-In CI, the rollout introduces a dedicated Linux `amd64` job (modeled on `trace_agent_integration_tests`) that runs `service_test` targets selected by tag on pull requests. Windows follows later, running `agent.exe` outside the OS service manager with an explicit `-c`.
+In CI, the rollout introduces a dedicated Linux `amd64` job (modeled on `trace_agent_integration_tests`) that runs `service_test` targets selected by tag on both pull requests and `main` (so `main` history can gate E2E removal). Windows follows later, running `agent.exe` outside the OS service manager with an explicit `-c`.
 
 ### Rollout
 
 | Phase | Binaries | Scope |
 | --- | --- | --- |
 | Phase 0 | `fakeintake`, `agent` | Prototype: a DogStatsD metric reaches fakeintake, and the Agent stops cleanly on `SIGTERM`. Validates health checks, writable paths, and port substitution. |
-| Phase 1 | `agent` (without Python) | `run` (already running, Ctrl-C), `health` (healthy and a 403 from intake), `config --all`, `diagnose` (ports, `cmd_port`), `hostname` over IPC, `check disk`, secret refresh, the `/agent` API routes, and a DogStatsD smoke test. |
+| Phase 1 | `agent` (Linux `amd64`, without Python) | `run` (already running, Ctrl-C), `health` (healthy and a 403 from intake), `config --all`, `diagnose` (ports, `cmd_port`), `hostname` over IPC, `check disk`, secret refresh, the `/agent` API routes, and a DogStatsD smoke test. |
 | Phase 2 | `agent`, `trace-agent`, `process-agent`, `security-agent` | Shared IPC certificate, configuration synced after a secret refresh, status sections, flare profiling, and inventory-agent features. |
 | Phase 3 | `agent` with embedded CPython (`@cpython`) | Python checks, multiprocessing, and check metadata. |
 
-While a phase covering the binaries an assertion needs has not landed yet, cover that assertion temporarily in E2E (noting the binaries involved) so changes remain tested. Remove matching assertions from E2E only once their binary-test replacements have been green on `main` for a few weeks.
+While the rollout does not yet support the binaries, platform, build flavor, or runtime capabilities (such as embedded Python) an assertion needs, cover that assertion temporarily in E2E (noting the binaries involved) so changes remain tested. Remove matching assertions from E2E only once their binary-test replacements have been green in the dedicated `main` CI job for a few weeks.
 
 **Does not catch:** the installed package, upgrade, packaging, permissions it creates, OS service-manager behavior, `system-probe` or eBPF (which need root and a kernel and stay in E2E or on the [kernel axis](#environment-axes)), cloud metadata APIs, or orchestrators. Assertions that rely on hard-coded system paths (such as `check --flare` writing to `/var/log/datadog/checks`) need a config override or stay in E2E, and root-only cases (`/etc/hosts` edits, DogStatsD replay credentials, shared-library owner checks) need root or a container. Because the `rules_itest` control API sends `SIGTERM` and `SIGKILL`, tests exercising `SIGINT` (Ctrl-C) start the process themselves unless the control API supports it.
 
