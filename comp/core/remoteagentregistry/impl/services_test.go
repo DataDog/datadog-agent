@@ -65,6 +65,83 @@ func TestFlareProvider(t *testing.T) {
 	fb.AssertFileContent("test_content", flareFilePath)
 }
 
+// TestFillFlareUsesFlareBudgetNotQueryTimeout verifies that a remote agent
+// whose GetFlareFiles takes longer than remote_agent.registry.query_timeout
+// is still collected: fillFlare budgets the query at double
+// flare_provider_timeout, not at the registry's default query timeout.
+func TestFillFlareUsesFlareBudgetNotQueryTimeout(t *testing.T) {
+	provides, _, cfg, _, ipcComp := buildComponent(t)
+	// The flare RPC takes 600ms: past the 500ms registry query timeout, well
+	// within the 2x2s flare budget.
+	cfg.SetInTest("remote_agent.registry.query_timeout", 500*time.Millisecond)
+	cfg.SetInTest("flare_provider_timeout", 2*time.Second)
+
+	component := provides.Comp
+	flareProvider := provides.FlareProvider
+
+	_ = buildAndRegisterRemoteAgent(t, ipcComp, component, "test-agent", "Test Agent", "123",
+		WithFlareProvider(map[string][]byte{
+			"test_file.yaml": []byte("test_content"),
+		}),
+		withDelay(600*time.Millisecond),
+	)
+	fb := helpers.NewFlareBuilderMock(t, false)
+	err := flareProvider.FlareFiller.Callback(context.Background(), fb)
+	require.NoError(t, err)
+
+	// The slow agent is collected rather than reported unreachable.
+	fb.AssertFileExists("test-agent/test_file.yaml")
+	fb.AssertFileContent("test_content", "test-agent/test_file.yaml")
+	fb.AssertNoFileExists("test-agent/UNREACHABLE.txt")
+}
+
+// TestFillFlareCancellationPropagates verifies that canceling the flare
+// collection context cancels the remote agent's GetFlareFiles in-flight call.
+func TestFillFlareCancellationPropagates(t *testing.T) {
+	provides, _, cfg, _, ipcComp := buildComponent(t)
+	// Cancel well within the flare budget, so only the caller's cancellation
+	// can end the collection.
+	cfg.SetInTest("flare_provider_timeout", 10*time.Second)
+
+	component := provides.Comp
+	flareProvider := provides.FlareProvider
+
+	called := make(chan struct{})
+	agent := buildAndRegisterRemoteAgent(t, ipcComp, component, "test-agent", "Test Agent", "123",
+		WithFlareProvider(map[string][]byte{
+			"test_file.yaml": []byte("test_content"),
+		}),
+		withFlareBlockOnCtx(),
+		withFlareCalled(called),
+	)
+
+	ctx, cancel := context.WithCancel(context.Background())
+	fb := helpers.NewFlareBuilderMock(t, false)
+	type result struct {
+		err     error
+		elapsed time.Duration
+	}
+	resultCh := make(chan result, 1)
+	go func() {
+		start := time.Now()
+		err := flareProvider.FlareFiller.Callback(ctx, fb)
+		resultCh <- result{err: err, elapsed: time.Since(start)}
+	}()
+
+	// Cancel once the remote agent is serving the request.
+	<-called
+	cancel()
+
+	res := <-resultCh
+	require.NoError(t, res.err)
+
+	// The collection returns with the cancellation instead of running to the
+	// flare budget, and the remote agent saw its handler context canceled.
+	require.Less(t, res.elapsed, 5*time.Second, "the flare collection outlived the caller's cancellation")
+	fb.AssertFileExists("test-agent/UNREACHABLE.txt")
+	require.Eventually(t, agent.flareCtxCanceled.Load, 5*time.Second, 10*time.Millisecond, "the remote agent's GetFlareFiles context was not canceled")
+}
+
 // TestFillFlareWritesUnreachableOnGRPCError verifies that when ADP is enabled
 // but the gRPC call to GetFlareFiles fails, fillFlare writes an UNREACHABLE.txt
 // file instead of silently dropping the failure.
