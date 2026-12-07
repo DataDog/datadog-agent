@@ -98,20 +98,48 @@ func TestServiceDecisionCacheLazyGetTags(t *testing.T) {
 func TestServiceDecisionCacheSlotCollisionHasNoFalseHits(t *testing.T) {
 	var cache serviceDecisionCache
 	cache.setFilter(servicefilter.NewFilter(servicefilter.PolicyBlock, servicefilter.UntaggedInherit, []string{"api"}))
+	table := cache.table.Load()
+	require.NotNil(t, table)
+	numBuckets := uint64(len(table.buckets))
 
-	allowedSample := &metricObs{tags: tagset.CompositeTagsFromSlice([]string{"service:api"})}
-	rejectedSample := &metricObs{tags: tagset.CompositeTagsFromSlice([]string{"service:other"})}
+	allowedTags := tagset.CompositeTagsFromSlice([]string{"service:api"})
+	rejectedTags := tagset.CompositeTagsFromSlice([]string{"service:other"})
+	allowedViews := []*countingTagsMetricView{
+		{tags: allowedTags},
+		{tags: allowedTags},
+	}
+	rejectedViews := []*countingTagsMetricView{
+		{tags: rejectedTags},
+		{tags: rejectedTags},
+		{tags: rejectedTags},
+	}
+	panicView := &countingTagsMetricView{panicTags: true}
 
-	const key1 uint64 = 7
-	const key2 uint64 = 7 + serviceCacheMinSize
+	// Four distinct keys mapping to the same bucket must stay cached with 0 conflicts.
+	const base uint64 = 7
+	k0 := base
+	k1 := base + numBuckets
+	k2 := base + 2*numBuckets
+	k3 := base + 3*numBuckets
+	k4 := base + 4*numBuckets
 
-	assert.True(t, cache.isAllowedView(allowedSample, key1))
-	assert.False(t, cache.isAllowedView(rejectedSample, key2))
-	assert.Equal(t, uint64(1), cache.table.Load().conflicts.Load())
+	assert.True(t, cache.isAllowedView(allowedViews[0], k0))
+	assert.False(t, cache.isAllowedView(rejectedViews[0], k1))
+	assert.True(t, cache.isAllowedView(allowedViews[1], k2))
+	assert.False(t, cache.isAllowedView(rejectedViews[1], k3))
+	assert.Equal(t, uint64(0), table.conflicts.Load())
 
-	// key1 was evicted by key2 and must re-evaluate cleanly without a false hit.
-	assert.True(t, cache.isAllowedView(allowedSample, key1))
-	assert.Equal(t, uint64(2), cache.table.Load().conflicts.Load())
+	// All 4 colliding keys hit without calling GetTags.
+	assert.True(t, cache.isAllowedView(panicView, k0))
+	assert.False(t, cache.isAllowedView(panicView, k1))
+	assert.True(t, cache.isAllowedView(panicView, k2))
+	assert.False(t, cache.isAllowedView(panicView, k3))
+
+	// A 5th colliding key evicts one way and increments conflicts; evicted key re-evaluates cleanly.
+	assert.False(t, cache.isAllowedView(rejectedViews[2], k4))
+	assert.Equal(t, uint64(1), table.conflicts.Load())
+	assert.True(t, cache.isAllowedView(allowedViews[0], k0))
+	assert.False(t, cache.isAllowedView(rejectedViews[0], k1))
 }
 
 func TestServiceDecisionCacheColdFillAndDuplicateMissDoNotCountConflicts(t *testing.T) {
@@ -127,6 +155,28 @@ func TestServiceDecisionCacheColdFillAndDuplicateMissDoNotCountConflicts(t *test
 	// Duplicate storeDecision on the same key and decision must not increment conflicts.
 	cache.storeDecision(table, 100, false)
 	assert.Equal(t, uint64(0), table.conflicts.Load())
+
+	// Concurrent cold misses on the same key must not duplicate the entry across multiple ways.
+	const raceKey uint64 = 555
+	var wg sync.WaitGroup
+	for worker := 0; worker < 8; worker++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			_ = cache.isAllowedView(rejectedSample, raceKey)
+		}()
+	}
+	wg.Wait()
+
+	bucket := &table.buckets[raceKey&table.mask]
+	keyTag := raceKey &^ table.mask
+	matches := 0
+	for way := range bucket.slots {
+		if bucket.slots[way].Load() == keyTag|serviceCacheRejected {
+			matches++
+		}
+	}
+	assert.Equal(t, 1, matches)
 }
 
 func TestServiceDecisionCacheRapidConflictsDoubleSizeAndWindowResets(t *testing.T) {
@@ -137,16 +187,16 @@ func TestServiceDecisionCacheRapidConflictsDoubleSizeAndWindowResets(t *testing.
 	cache.setFilter(servicefilter.NewFilter(servicefilter.PolicyBlock, servicefilter.UntaggedInherit, []string{"api"}))
 
 	rejectedSample := &metricObs{tags: tagset.CompositeTagsFromSlice([]string{"service:other"})}
-	require.Equal(t, serviceCacheMinSize, len(cache.table.Load().slots))
+	require.Equal(t, serviceCacheMinSize, cache.table.Load().totalSlots())
 
 	// Drive conflicts within < 60s to trigger 1024 -> 2048 -> 4096.
 	for idx := uint64(1); idx <= 3000; idx++ {
 		_ = cache.isAllowedView(rejectedSample, idx)
 	}
-	assert.GreaterOrEqual(t, len(cache.table.Load().slots), serviceCacheMinSize*2)
+	assert.GreaterOrEqual(t, cache.table.Load().totalSlots(), serviceCacheMinSize*2)
 
 	// Advance clock >= 60s and confirm conflicts reset without growing.
-	sizeBefore := len(cache.table.Load().slots)
+	sizeBefore := cache.table.Load().totalSlots()
 	fakeNow.Add(serviceCacheWindowSec)
 	tableBefore := cache.table.Load()
 	threshold := uint64(sizeBefore / 4)
@@ -154,7 +204,7 @@ func TestServiceDecisionCacheRapidConflictsDoubleSizeAndWindowResets(t *testing.
 	cache.maybeResize(tableBefore, threshold)
 
 	assert.Equal(t, tableBefore, cache.table.Load())
-	assert.Equal(t, sizeBefore, len(cache.table.Load().slots))
+	assert.Equal(t, sizeBefore, cache.table.Load().totalSlots())
 	assert.Equal(t, uint64(0), tableBefore.conflicts.Load())
 	assert.Equal(t, fakeNow.Load(), tableBefore.windowStart.Load())
 }
@@ -170,7 +220,7 @@ func TestServiceDecisionCacheHardCapAndReset(t *testing.T) {
 	// Jump straight to max size and verify no further growth or conflict counting.
 	cache.table.Store(newServiceDecisionTable(allowAPI, serviceCacheMaxSize, fakeNow.Load()))
 	maxTable := cache.table.Load()
-	require.Equal(t, serviceCacheMaxSize, len(maxTable.slots))
+	require.Equal(t, serviceCacheMaxSize, maxTable.totalSlots())
 
 	rejectedSample := &metricObs{tags: tagset.CompositeTagsFromSlice([]string{"service:other"})}
 	assert.False(t, cache.isAllowedView(rejectedSample, 1))
@@ -181,7 +231,7 @@ func TestServiceDecisionCacheHardCapAndReset(t *testing.T) {
 	// Swapping filter invalidates cached decisions while keeping table capacity.
 	otherSample := &metricObs{tags: tagset.CompositeTagsFromSlice([]string{"service:other"})}
 	cache.setFilter(servicefilter.NewFilter(servicefilter.PolicyBlock, servicefilter.UntaggedInherit, []string{"other"}))
-	assert.Equal(t, serviceCacheMaxSize, len(cache.table.Load().slots))
+	assert.Equal(t, serviceCacheMaxSize, cache.table.Load().totalSlots())
 	assert.True(t, cache.isAllowedView(otherSample, 1))
 
 	// Clearing filter frees the table and allows all.
@@ -196,7 +246,7 @@ func TestServiceDecisionCacheBlockAllAndPolicySwaps(t *testing.T) {
 	table := cache.table.Load()
 	require.NotNil(t, table)
 	assert.True(t, table.blockAll)
-	assert.Empty(t, table.slots)
+	assert.Empty(t, table.buckets)
 
 	panicSample := &countingTagsMetricView{panicTags: true}
 	assert.False(t, cache.isAllowedView(panicSample, 0))
@@ -205,11 +255,11 @@ func TestServiceDecisionCacheBlockAllAndPolicySwaps(t *testing.T) {
 		_ = cache.isAllowedView(panicSample, 12345)
 	}))
 
-	// Swapping from blockAll to a slotted filter initializes serviceCacheMinSize slots.
+	// Swapping from blockAll to a bucketed filter initializes serviceCacheMinSize total slots.
 	cache.setFilter(servicefilter.NewFilter(servicefilter.PolicyAllow, servicefilter.UntaggedInherit, []string{"db"}))
 	require.NotNil(t, cache.table.Load())
 	assert.False(t, cache.table.Load().blockAll)
-	assert.Equal(t, serviceCacheMinSize, len(cache.table.Load().slots))
+	assert.Equal(t, serviceCacheMinSize, cache.table.Load().totalSlots())
 
 	dbSample := &metricObs{tags: tagset.CompositeTagsFromSlice([]string{"service:db"})}
 	apiSample := &metricObs{tags: tagset.CompositeTagsFromSlice([]string{"service:api"})}

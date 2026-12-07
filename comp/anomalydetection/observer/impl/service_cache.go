@@ -15,9 +15,10 @@ import (
 )
 
 const (
-	serviceCacheMinSize   = 1 << 10
-	serviceCacheMaxSize   = 1 << 20
-	serviceCacheWindowSec = int64(60)
+	serviceCacheMinSize    = 1 << 10
+	serviceCacheMaxSize    = 1 << 20
+	serviceCacheWindowSec  = int64(60)
+	serviceCacheBucketWays = 4
 
 	serviceCacheEmpty    = uint64(0)
 	serviceCacheRejected = uint64(1)
@@ -26,16 +27,27 @@ const (
 
 var serviceCacheEpoch = time.Now()
 
+type serviceDecisionBucket struct {
+	slots [serviceCacheBucketWays]atomic.Uint64
+}
+
 type serviceDecisionTable struct {
 	filter   *servicefilter.Filter
 	blockAll bool
 	mask     uint64
-	slots    []atomic.Uint64
+	buckets  []serviceDecisionBucket
 	// Pad to a separate 64-byte cache line to avoid false sharing with writable conflict fields.
 	_ [64]byte
 
 	conflicts   atomic.Uint64
 	windowStart atomic.Int64
+}
+
+func (table *serviceDecisionTable) totalSlots() int {
+	if table == nil {
+		return 0
+	}
+	return len(table.buckets) * serviceCacheBucketWays
 }
 
 type serviceDecisionCache struct {
@@ -47,11 +59,12 @@ type serviceDecisionCache struct {
 	nowUnix  func() int64
 }
 
-func newServiceDecisionTable(filter *servicefilter.Filter, size int, nowSec int64) *serviceDecisionTable {
+func newServiceDecisionTable(filter *servicefilter.Filter, totalSlots int, nowSec int64) *serviceDecisionTable {
+	numBuckets := totalSlots / serviceCacheBucketWays
 	table := &serviceDecisionTable{
-		filter: filter,
-		mask:   uint64(size - 1),
-		slots:  make([]atomic.Uint64, size),
+		filter:  filter,
+		mask:    uint64(numBuckets - 1),
+		buckets: make([]serviceDecisionBucket, numBuckets),
 	}
 	table.windowStart.Store(nowSec)
 	return table
@@ -77,8 +90,8 @@ func (cache *serviceDecisionCache) setFilter(filter *servicefilter.Filter) {
 		return
 	}
 	size := serviceCacheMinSize
-	if current := cache.table.Load(); current != nil && len(current.slots) > 0 {
-		size = len(current.slots)
+	if current := cache.table.Load(); current != nil && current.totalSlots() > 0 {
+		size = current.totalSlots()
 	}
 	cache.table.Store(newServiceDecisionTable(filter, size, cache.currentNowUnix()))
 }
@@ -104,20 +117,25 @@ func (cache *serviceDecisionCache) isAllowedView(sample observerdef.MetricView, 
 }
 
 func lookupServiceDecision(table *serviceDecisionTable, contextKey uint64) (bool, bool) {
-	slotIndex := contextKey & table.mask
+	bucket := &table.buckets[contextKey&table.mask]
 	keyTag := contextKey &^ table.mask
-	entry := table.slots[slotIndex].Load()
-	if entry == keyTag|serviceCacheRejected {
-		return false, true
-	}
-	if entry == keyTag|serviceCacheAllowed {
-		return true, true
+	for way := range bucket.slots {
+		entry := bucket.slots[way].Load()
+		if entry == keyTag|serviceCacheRejected {
+			return false, true
+		}
+		if entry == keyTag|serviceCacheAllowed {
+			return true, true
+		}
+		if entry == serviceCacheEmpty {
+			return false, false
+		}
 	}
 	return false, false
 }
 
 func (cache *serviceDecisionCache) storeDecision(table *serviceDecisionTable, contextKey uint64, allowed bool) {
-	slotIndex := contextKey & table.mask
+	bucket := &table.buckets[contextKey&table.mask]
 	keyTag := contextKey &^ table.mask
 	state := serviceCacheRejected
 	if allowed {
@@ -125,14 +143,30 @@ func (cache *serviceDecisionCache) storeDecision(table *serviceDecisionTable, co
 	}
 	newEntry := keyTag | state
 
-	if len(table.slots) >= serviceCacheMaxSize {
-		table.slots[slotIndex].Store(newEntry)
+	for way := range bucket.slots {
+		entry := bucket.slots[way].Load()
+		if entry == newEntry {
+			return
+		}
+		if entry == serviceCacheEmpty {
+			if bucket.slots[way].CompareAndSwap(serviceCacheEmpty, newEntry) {
+				return
+			}
+			if bucket.slots[way].Load() == newEntry {
+				return
+			}
+		}
+	}
+
+	victimWay := (contextKey >> 20) & (serviceCacheBucketWays - 1)
+	if table.totalSlots() >= serviceCacheMaxSize {
+		bucket.slots[victimWay].Store(newEntry)
 		return
 	}
 
-	prev := table.slots[slotIndex].Swap(newEntry)
+	prev := bucket.slots[victimWay].Swap(newEntry)
 	if prev != serviceCacheEmpty && prev != newEntry {
-		threshold := uint64(len(table.slots) / 4)
+		threshold := uint64(table.totalSlots() / 4)
 		if table.conflicts.Add(1) >= threshold {
 			cache.maybeResize(table, threshold)
 		}
@@ -154,5 +188,5 @@ func (cache *serviceDecisionCache) maybeResize(table *serviceDecisionTable, thre
 		table.windowStart.Store(nowSec)
 		return
 	}
-	cache.table.Store(newServiceDecisionTable(table.filter, len(table.slots)*2, nowSec))
+	cache.table.Store(newServiceDecisionTable(table.filter, table.totalSlots()*2, nowSec))
 }
