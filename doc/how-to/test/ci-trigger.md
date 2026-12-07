@@ -12,7 +12,7 @@ dda test trigger --changed
 dda test trigger --job 'new-e2e-process*'
 dda test trigger --job 'kmt_run_sysprobe_tests_x64: [ubuntu_22.04, *]'
 
-# The E2E and KMT test jobs a team owns in .gitlab/JOBOWNERS
+# The test jobs a team owns in .gitlab/JOBOWNERS (unit, integration, E2E, KMT, ...)
 dda test trigger --team container-experiences
 
 # A group of test-groups.yaml (list them with --list-groups)
@@ -57,7 +57,7 @@ groups:
       - kmt-security-agent
 ```
 
-Patterns only match E2E and KMT test jobs. A unit test checks that every pattern still matches one, so a renamed job fails CI instead of silently emptying a group.
+Patterns, like `--team`, only match test jobs (unit, integration, functional, E2E, KMT, ...), not their setup, build or cleanup jobs, which are started as dependencies when needed. A unit test checks that every pattern still matches one, so a renamed job fails CI instead of silently emptying a group.
 
 ## For scripts and coding agents
 
