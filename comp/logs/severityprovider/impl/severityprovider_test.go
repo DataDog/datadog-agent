@@ -198,7 +198,6 @@ func TestNewComponentUsesGlobalWhenScopedDisabled(t *testing.T) {
 	assert.Nil(t, obs.scopedListener)
 	assert.Nil(t, comp.scoped.Load())
 }
-
 func TestLifecycleReaderHonorsSmartSeverityProfilesCooldown(t *testing.T) {
 	observer := &fakeObserverComponent{}
 	comp, lifecycle := newComponent(t, true, 10*time.Second, option.New[observerdef.Component](observer))

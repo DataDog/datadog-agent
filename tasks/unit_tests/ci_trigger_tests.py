@@ -26,8 +26,17 @@ from ci_trigger.gitlab_config import (  # noqa: E402
     file_reader,
 )
 from ci_trigger.http import CiApiError, CiAuthError, ddtool_token, urllib_transport  # noqa: E402
-from ci_trigger.plan import ExitCode, Selector, Snapshot, Trigger  # noqa: E402
+from ci_trigger.plan import ExitCode, Selector, Snapshot, Trigger, glob_match  # noqa: E402
 from ci_trigger.pr import PullRequestError, parse_pr_reference, resolve_pull_request  # noqa: E402
+from ci_trigger.selection import (  # noqa: E402
+    GROUPS_PATH,
+    Groups,
+    SelectionError,
+    group_selector,
+    select_test_jobs,
+    team_selector,
+)
+from utils.jobowners import JobOwners, normalize_team  # noqa: E402
 
 
 class FakeTransport:
@@ -731,6 +740,155 @@ class TestProvisioning(unittest.TestCase):
         run(trigger, client)
         self.assertEqual(client.played, ["kmt_setup_env_sysprobe_x64", "kmt_run_sysprobe_tests_x64: [a]"])
         self.assertEqual(trigger.exit_code(), ExitCode.OK)
+
+
+TEAM_PIPELINE = {
+    ".gitlab-ci.yml": (
+        "build:\n  stage: build\n  script: [true]\n"
+        "tests_deb-x64:\n  stage: source_test\n  needs: [build]\n"
+        "new-e2e-process:\n  stage: e2e\n  needs: [build]\n"
+        "new-e2e-process-ecs:\n  stage: e2e\n  needs: [build]\n"
+        "new-e2e-ssi-gke-init:\n  stage: e2e_init\n  needs: [build]\n"
+        "kmt_setup_env_sysprobe_x64:\n  stage: kernel_matrix_testing_prepare\n  needs: [build]\n"
+        "kmt_run_sysprobe_tests_x64:\n  stage: kernel_matrix_testing_system_probe\n"
+        "  needs: [kmt_setup_env_sysprobe_x64]\n"
+    ),
+}
+JOBOWNERS = """*                       @DataDog/agent-devx
+new-e2e*                @DataDog/agent-devx
+new-e2e-process*        @DataDog/container-experiences
+new-e2e-process-ecs     @DataDog/ecs-experiences
+kmt_*                   @DataDog/ebpf-platform
+"""
+
+
+class TestTeams(unittest.TestCase):
+    config = load_config(TEAM_PIPELINE)
+    owners = JobOwners(JOBOWNERS)
+
+    def test_normalize_team(self):
+        for team in ("agent-devx", "DataDog/agent-devx", "@DataDog/agent-devx", " @datadog/Agent-DevX "):
+            self.assertEqual(normalize_team(team), "@datadog/agent-devx")
+
+    def test_last_matching_line_wins(self):
+        self.assertEqual(self.owners.owners_of("new-e2e-process"), ["@DataDog/container-experiences"])
+        self.assertEqual(self.owners.owners_of("new-e2e-process-ecs"), ["@DataDog/ecs-experiences"])
+
+    def test_team_selects_its_test_jobs_only(self):
+        self.assertEqual(team_selector("ebpf-platform", self.owners, self.config).jobs, {"kmt_run_sysprobe_tests_x64"})
+        self.assertEqual(
+            team_selector("@DataDog/container-experiences", self.owners, self.config).jobs, {"new-e2e-process"}
+        )
+        # agent-devx owns build and the init job too, which are not tests; unit tests are
+        self.assertEqual(team_selector("agent-devx", self.owners, self.config).jobs, {"tests_deb-x64"})
+
+    def test_unknown_team(self):
+        with self.assertRaisesRegex(SelectionError, "no job of .gitlab/JOBOWNERS"):
+            team_selector("not-a-team", self.owners, self.config)
+
+    def test_team_selection_starts_matrix_instances_and_dependencies(self):
+        selector = team_selector("ebpf-platform", self.owners, self.config)
+        client = FakeClient(
+            [
+                snapshot(manual=["kmt_setup_env_sysprobe_x64"], executed=[("build", "SUCCESS")]),
+                snapshot(
+                    manual=["kmt_run_sysprobe_tests_x64: [a]", "kmt_run_sysprobe_tests_x64: [b]"],
+                    executed=[("build", "SUCCESS"), ("kmt_setup_env_sysprobe_x64", "SUCCESS")],
+                ),
+            ]
+        )
+        trigger = Trigger(client, self.config, [selector])
+        run(trigger, client)
+        self.assertEqual(
+            client.played,
+            ["kmt_setup_env_sysprobe_x64", "kmt_run_sysprobe_tests_x64: [a]", "kmt_run_sysprobe_tests_x64: [b]"],
+        )
+        self.assertEqual(trigger.to_dict()["selected"][0]["selected_by"], ["--team ebpf-platform"])
+
+    def test_repository_jobowners(self):
+        root = Path(__file__).resolve().parents[2]
+        owners = JobOwners((root / ".gitlab" / "JOBOWNERS").read_text())
+        self.assertIn("@DataDog/ebpf-platform", owners.owners_of("kmt_run_sysprobe_tests_x64"))
+
+
+GROUP_PIPELINE = {
+    ".gitlab-ci.yml": "".join(
+        f"{name}:\n  stage: {stage}\n  script: [true]\n"
+        for name, stage in [
+            ("build_windows", "build"),
+            ("new-e2e-windows-service", "e2e"),
+            ("new-e2e-agent-runtimes-windows", "e2e"),
+            ("new-e2e-containers", "e2e"),
+            ("new-e2e-containers-benchmarkeks", "e2e"),
+            ("kmt_run_sysprobe_tests_x64", "kernel_matrix_testing_system_probe"),
+            ("kmt_run_secagent_tests_x64", "kernel_matrix_testing_security_agent"),
+        ]
+    ),
+}
+GROUPS = """
+groups:
+  windows:
+    jobs: ["*windows*"]
+  containers:
+    jobs: [new-e2e-containers*]
+    exclude: [new-e2e-containers-benchmarkeks*]
+  kmt-sysprobe:
+    jobs: [kmt_run_sysprobe_tests_*]
+  kmt:
+    jobs: [kmt_run_secagent_tests_*]
+    groups: [kmt-sysprobe, containers]
+"""
+
+
+class TestGroups(unittest.TestCase):
+    config = load_config(GROUP_PIPELINE)
+    groups = Groups.parse(GROUPS)
+
+    def jobs(self, name):
+        return group_selector(name, self.groups, self.config).jobs
+
+    def test_patterns_match_test_jobs_only(self):
+        self.assertEqual(self.jobs("windows"), {"new-e2e-windows-service", "new-e2e-agent-runtimes-windows"})
+
+    def test_exclude(self):
+        self.assertEqual(self.jobs("containers"), {"new-e2e-containers"})
+
+    def test_included_groups_keep_their_own_exclusions(self):
+        self.assertEqual(
+            self.jobs("kmt"), {"kmt_run_secagent_tests_x64", "kmt_run_sysprobe_tests_x64", "new-e2e-containers"}
+        )
+
+    def test_errors(self):
+        with self.assertRaisesRegex(SelectionError, "unknown group 'nope'.*containers"):
+            group_selector("nope", self.groups, self.config)
+        with self.assertRaisesRegex(SelectionError, "group cycle a -> b -> a"):
+            Groups.parse("groups:\n  a: {groups: [b]}\n  b: {groups: [a]}\n").resolve("a", [])
+        with self.assertRaisesRegex(SelectionError, "included by a"):
+            Groups.parse("groups:\n  a: {groups: [missing]}\n").resolve("a", [])
+        with self.assertRaisesRegex(SelectionError, "unknown keys: job"):
+            Groups.parse("groups:\n  a: {job: [x]}\n")
+        with self.assertRaisesRegex(SelectionError, "top-level `groups`"):
+            Groups.parse("- a\n")
+        with self.assertRaisesRegex(SelectionError, "must be a list of strings"):
+            Groups.parse("groups:\n  a: {jobs: 'new-e2e-windows*'}\n")
+        with self.assertRaisesRegex(SelectionError, "must be a list of strings"):
+            Groups.parse("groups:\n  a: {jobs: [new-e2e-x, 3]}\n")
+        with self.assertRaisesRegex(SelectionError, "not valid YAML"):
+            Groups.parse("groups:\n  a: [unclosed\n")
+
+    def test_repository_groups(self):
+        """Every group of test-groups.yaml resolves to test jobs, and every pattern still matches one."""
+        root = Path(__file__).resolve().parents[2]
+        config = GitlabConfig.load(file_reader(root), file_lister(root))
+        groups = Groups.parse((root / GROUPS_PATH).read_text())
+        tests = select_test_jobs(config)
+        self.assertTrue(groups.groups)
+        for name, group in groups.groups.items():
+            self.assertTrue(groups.resolve(name, tests), f"group {name} selects no test job")
+            for pattern in group.jobs + group.exclude:
+                self.assertTrue(
+                    any(glob_match(job, pattern) for job in tests), f"{GROUPS_PATH}: {name}: {pattern} matches nothing"
+                )
 
 
 if __name__ == "__main__":

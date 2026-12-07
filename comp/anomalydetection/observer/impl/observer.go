@@ -505,6 +505,11 @@ func logCountBucketConfigFromAgent(cfg config.Component) LogCountBucketConfig {
 	return config
 }
 
+const (
+	scopedAnomalyScorerEnabled                    = false
+	scopedAnomalyScorerPerServiceTelemetryEnabled = false
+)
+
 // disabledObserver is the zero-overhead stub returned when config is absent.
 // It allocates nothing and starts no goroutines.
 type disabledObserver struct{}
