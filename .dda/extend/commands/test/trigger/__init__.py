@@ -31,6 +31,14 @@ CONFIRM_THRESHOLD = 50
     help="Start the test jobs this team owns in .gitlab/JOBOWNERS (e.g. agent-devx). Repeatable.",
 )
 @click.option(
+    "--group",
+    "-g",
+    "groups",
+    multiple=True,
+    help="Start the test jobs of a group defined in test-groups.yaml at the repo root. Repeatable.",
+)
+@click.option("--list-groups", is_flag=True, help="List the groups of test-groups.yaml and exit.")
+@click.option(
     "--pr", "pr_reference", help="Pull request: number, owner/repo#N or URL. Default: the current branch's PR."
 )
 @click.option("--repo", help="owner/repo of the pull request, when --pr is a bare number outside a checkout.")
@@ -46,6 +54,8 @@ def cmd(
     *,
     jobs: tuple[str, ...],
     teams: tuple[str, ...],
+    groups: tuple[str, ...],
+    list_groups: bool,
     pr_reference: str | None,
     repo: str | None,
     dry_run: bool,
@@ -78,6 +88,8 @@ def cmd(
 
         dda test trigger --team container-experiences --dry-run
 
+        dda test trigger --group kmt-system-probe --group windows
+
     Selections can be combined; the union of what they select is started.
     """
     import json
@@ -88,7 +100,7 @@ def cmd(
     from ci_trigger.http import CiApiError
     from ci_trigger.plan import ExitCode, Selector, Trigger, select_request
     from ci_trigger.pr import PullRequestError, resolve_pull_request
-    from ci_trigger.selection import SelectionError, team_selector
+    from ci_trigger.selection import GROUPS_PATH, Groups, SelectionError, group_selector, team_selector
     from utils.jobowners import JOBOWNERS_PATH, JobOwners
 
     context: dict = {}
@@ -100,8 +112,11 @@ def cmd(
             app.output(json.dumps(document, indent=2), markup=False)
         app.abort(message, code=int(code))
 
-    if not (jobs or teams):
-        fail("Nothing selected: pass at least one --job or --team.", ExitCode.USAGE)
+    if list_groups:
+        _list_groups(app, as_json)
+        return
+    if not (jobs or teams or groups):
+        fail("Nothing selected: pass at least one --job, --team or --group.", ExitCode.USAGE)
 
     try:
         pr = resolve_pull_request(pr_reference, repo)
@@ -129,8 +144,18 @@ def cmd(
                 fail(f"{JOBOWNERS_PATH} not found", ExitCode.USAGE)
             owners = JobOwners(jobowners)
             selectors += [team_selector(team, owners, config) for team in teams]
-    except (SelectionError, GitlabConfigError) as e:
-        # Selecting resolves every test job of the configuration: a broken template elsewhere shows up here
+        if groups:
+            groups_text = file_reader(root, ref)(GROUPS_PATH)
+            if groups_text is None and ref is not None:
+                # PRs branched before the file existed: groups are only lists of job names, the local copy will do.
+                groups_text = file_reader(root)(GROUPS_PATH)
+                if groups_text is not None:
+                    app.display_warning(f"{GROUPS_PATH} is not in the PR's commit; using the one of your checkout.")
+            if groups_text is None:
+                fail(f"{GROUPS_PATH} not found", ExitCode.USAGE)
+            parsed = Groups.parse(groups_text)
+            selectors += [group_selector(group, parsed, config) for group in groups]
+    except SelectionError as e:
         fail(str(e), ExitCode.USAGE)
 
     client = DdciClient()
@@ -236,3 +261,25 @@ def _config_location(app: Application, sha: str):
         return root, sha
     app.display_warning(f"Commit {sha[:10]} is not available locally; using the GitLab CI files of the working tree.")
     return root, None
+
+
+def _list_groups(app: Application, as_json: bool) -> None:
+    import json
+
+    from ci_trigger.plan import ExitCode
+    from ci_trigger.selection import GROUPS_PATH, Groups, SelectionError
+    from dda.utils.fs import Path
+
+    toplevel = app.subprocess.capture(["git", "rev-parse", "--show-toplevel"], check=False).strip()
+    path = Path(toplevel or ".") / GROUPS_PATH
+    try:
+        groups = Groups.parse(path.read_text(encoding="utf-8"))
+    except (OSError, SelectionError) as e:
+        app.abort(f"Cannot read {GROUPS_PATH}: {e}", code=ExitCode.USAGE)
+    if as_json:
+        app.output(
+            json.dumps({name: {"description": g.description} for name, g in groups.groups.items()}, indent=2),
+            markup=False,
+        )
+    else:
+        app.display_table({name: g.description for name, g in groups.groups.items()}, stderr=False)
