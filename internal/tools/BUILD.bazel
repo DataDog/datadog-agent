@@ -39,6 +39,12 @@ go_shim(
     tool = "@com_github_frapposelli_wwhrd//:wwhrd",
 )
 
+alias(
+    name = "test2json",
+    actual = "//internal/tools/test2json",
+    visibility = ["//visibility:public"],
+)
+
 pkg_files(
     name = "gotestsum_exe",
     srcs = ["@tools_gotest_gotestsum//:gotestsum"],
@@ -87,5 +93,18 @@ pkg_files(
 pkg_install(
     name = "install_gotestsum_linux_x86_64",
     srcs = [":gotestsum_linux_x86_64_exe"],
+    tags = ["manual"],
+)
+
+pkg_files(
+    name = "pigz_exe",
+    srcs = ["@pigz"],
+    attributes = pkg_attributes(mode = "0755"),
+    tags = ["manual"],
+)
+
+pkg_install(
+    name = "install_pigz",
+    srcs = [":pigz_exe"],
     tags = ["manual"],
 )

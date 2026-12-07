@@ -3,13 +3,12 @@ load("@@//compliance/rules:purl.bzl", "purl_for_generic")
 load("@package_metadata//rules:package_metadata.bzl", "package_metadata")
 load("@rules_cc//cc:defs.bzl", "cc_library", "cc_shared_library")
 load("@rules_license//rules:license.bzl", "license")
+load("@zstd_constants//:constants.bzl", "URL", "VERSION")
 
 package(
     default_package_metadata = [":package_metadata"],
     default_visibility = ["//packages:__subpackages__"],
 )
-
-_VERSION = "1.5.7"
 
 package_metadata(
     name = "package_metadata",
@@ -17,9 +16,9 @@ package_metadata(
         ":license",
     ],
     purl = purl_for_generic(
-        download_url = "https://github.com/facebook/zstd/releases/download/v{version}/zstd-{version}.tar.gz",
+        download_url = URL,
         package = "zstd",
-        version = _VERSION,
+        version = VERSION,
     ),
 )
 
@@ -101,6 +100,6 @@ cc_shared_library(
 dd_cc_packaged(
     name = "zstd_pkg",
     input = ":zstd",
-    version = _VERSION,
+    version = VERSION,
     visibility = ["//visibility:public"],
 )
