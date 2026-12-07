@@ -49,39 +49,87 @@ func (c *Scrubber) walkSlice(data []interface{}, prefix string, callback scrubCa
 }
 
 func (c *Scrubber) walkHash(data map[interface{}]interface{}, prefix string, callback scrubCallback) {
+	type keyRename struct {
+		oldKey string
+		newKey string
+		val    interface{}
+	}
+	var renames []keyRename
 	for k, v := range data {
 		keyString, isString := k.(string)
-		path := joinPath(prefix, c.scrubYamlText(fmt.Sprint(k)))
+		scrubbedKey := ""
+		if isString {
+			scrubbedKey = keyString
+			if !IsEnc(keyString) {
+				scrubbedKey = c.scrubYamlText(keyString)
+			}
+		} else {
+			scrubbedKey = c.scrubYamlText(fmt.Sprint(k))
+		}
+		path := joinPath(prefix, scrubbedKey)
+		matched := false
 		if isString {
 			if match, newValue := callback(keyString, path, v); match {
 				data[keyString] = newValue
-				continue
+				matched = true
 			}
 		}
-
-		switch v := data[k].(type) {
-		case map[interface{}]interface{}:
-			c.walkHash(v, path, callback)
-		case []interface{}:
-			c.walkSlice(v, path, callback)
+		if !matched {
+			switch v := data[k].(type) {
+			case map[interface{}]interface{}:
+				c.walkHash(v, path, callback)
+			case map[string]interface{}:
+				c.walkStringMap(v, path, callback)
+			case []interface{}:
+				c.walkSlice(v, path, callback)
+			}
 		}
+		if isString && scrubbedKey != keyString {
+			renames = append(renames, keyRename{oldKey: keyString, newKey: scrubbedKey, val: data[keyString]})
+		}
+	}
+	for _, r := range renames {
+		delete(data, r.oldKey)
+	}
+	for _, r := range renames {
+		data[r.newKey] = r.val
 	}
 }
 
 func (c *Scrubber) walkStringMap(data map[string]interface{}, prefix string, callback scrubCallback) {
+	type keyRename struct {
+		oldKey string
+		newKey string
+		val    interface{}
+	}
+	var renames []keyRename
 	for k, v := range data {
-		path := joinPath(prefix, c.scrubYamlText(k))
+		scrubbedKey := k
+		if !IsEnc(k) {
+			scrubbedKey = c.scrubYamlText(k)
+		}
+		path := joinPath(prefix, scrubbedKey)
 		if match, newValue := callback(k, path, v); match {
 			data[k] = newValue
-			continue
+		} else {
+			switch v := data[k].(type) {
+			case map[string]interface{}:
+				c.walkStringMap(v, path, callback)
+			case map[interface{}]interface{}:
+				c.walkHash(v, path, callback)
+			case []interface{}:
+				c.walkSlice(v, path, callback)
+			}
 		}
-		switch v := data[k].(type) {
-		case map[string]interface{}:
-			c.walkStringMap(v, path, callback)
-		case []interface{}:
-			c.walkSlice(v, path, callback)
+		if scrubbedKey != k {
+			renames = append(renames, keyRename{oldKey: k, newKey: scrubbedKey, val: data[k]})
 		}
-
+	}
+	for _, r := range renames {
+		delete(data, r.oldKey)
+	}
+	for _, r := range renames {
+		data[r.newKey] = r.val
 	}
 }
 

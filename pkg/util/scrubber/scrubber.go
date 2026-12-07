@@ -354,15 +354,15 @@ func containsHint(data []byte, repl Replacer, hintAnswers *[maxHintSlots]int8) b
 	return found
 }
 
-// IsEnc returns true is the string match the 'ENC[...]' format
+// IsEnc returns true if the string is a single 'ENC[...]' handle
 // Borrowed from comp/core/secrets/utils
 func IsEnc(str string) bool {
 	// trimming space and tabs
 	str = strings.Trim(str, " \t")
-	if strings.HasPrefix(str, "ENC[") && strings.HasSuffix(str, "]") {
-		return true
+	if !strings.HasPrefix(str, "ENC[") || !strings.HasSuffix(str, "]") {
+		return false
 	}
-	return false
+	return strings.IndexByte(str[4:], ']') == len(str)-5
 }
 
 var encPattern = regexp.MustCompile(`ENC\[[^\]]*\]`)
