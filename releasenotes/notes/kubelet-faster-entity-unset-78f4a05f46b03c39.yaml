@@ -1,0 +1,7 @@
+---
+enhancements:
+  - |
+    Remove deleted Kubernetes pods and containers from the workload metadata store
+    on the next kubelet poll instead of after a 15 second grace period. Workload
+    metadata subscribers, such as the container lifecycle events emitted by the
+    Agent, now reflect pod and container deletions up to 15 seconds sooner.
