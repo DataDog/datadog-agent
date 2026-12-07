@@ -2057,11 +2057,13 @@ var oracleConnectionCases = []struct {
 	target   string
 }{
 	{"default port", "server: db", "db:1521"},
+	{"null port", "server: db\nport: null", "db:1521"},
 	{"zero port", "server: db\nport: 0", "db:1521"},
 	{"embedded zero port", "server: db:0", "db"},
 	{"service", "server: db\nservice_name: sales", "db:1521/sales"},
 	{"explicit port", "server: db\nport: 1522\nservice_name: sales", "db:1522/sales"},
 	{"embedded port", "server: db:1522\nservice_name: sales", "db:1522/sales"},
+	{"embedded port with null port", "server: db:1522\nport: null", "db:1522"},
 	{"port override", "server: db:1522\nport: 1523", "db:1523"},
 	{"reported hostname", "server: db\nreported_hostname: production\nservice_name: sales", "db[production]:1521/sales"},
 	{"TNS alias", "tns_alias: SALES", "SALES"},

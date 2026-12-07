@@ -116,9 +116,10 @@ func getDueDataObservabilityQueries(queries []*dataObservabilityScheduledQuery, 
 				entry.cronInitialized = true
 			}
 			for !entry.nextTick.IsZero() && !entry.nextTick.After(cronNow) {
-				if !firstPoll || entry.nextTick.Before(cronNow) {
-					scheduled = entry.nextTick
+				if firstPoll && entry.nextTick.Equal(cronNow) {
+					break
 				}
+				scheduled = entry.nextTick
 				entry.nextTick = entry.schedule.Next(entry.nextTick)
 			}
 		} else {
@@ -501,7 +502,7 @@ func (c *Check) newDataObservabilityEmitter() (func(dataObservabilityDueQuery, d
 	return func(due dataObservabilityDueQuery, result dataObservabilityQueryResult) {
 		query := due.scheduledQuery.query
 		tags := append(slices.Clone(baseTags), fmt.Sprintf("monitor_id:%d", query.MonitorID))
-		sender.Gauge("dd.oracle.data_observability.query_execution_time", result.Duration, hostname, tags)
+		sender.Gauge("dd.oracle.data_observability.query_execution_time", result.Duration, hostname, slices.Clone(tags))
 		sender.Count("dd.oracle.data_observability.query_executions", 1, hostname, append(slices.Clone(tags), "status:"+result.Status))
 		mode := "interval"
 		if due.scheduledQuery.schedule != nil {

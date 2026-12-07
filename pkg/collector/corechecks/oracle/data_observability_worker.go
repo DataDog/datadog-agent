@@ -116,11 +116,14 @@ func (c *Check) runDataObservabilityWorker(ctx context.Context, runClock clock.C
 		if !synchronous && inactive {
 			return nil
 		}
+		started := runClock.Now()
 		err := run(ctx)
 		if synchronous {
 			return err
 		}
-		// DBMAsyncJob rate-limits after each attempt, including failed attempts.
+		if err == nil {
+			lastEvent = started
+		}
 		if !lastEvent.IsZero() {
 			if remaining := interval - runClock.Since(lastEvent); remaining > 0 && ctx.Err() == nil {
 				timer := runClock.Timer(remaining)

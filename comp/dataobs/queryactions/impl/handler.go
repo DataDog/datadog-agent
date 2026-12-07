@@ -646,7 +646,7 @@ func oracleConnectionHost(instance map[string]any) (string, bool) {
 		return "", false
 	}
 	port, ok := instancePort(instance)
-	if _, configured := instance["port"]; configured && !ok {
+	if !ok && instance["port"] != nil {
 		return "", false
 	}
 	if port == 0 {

@@ -86,16 +86,18 @@ func TestDataObservabilityWorkerDisabledOrEmpty(t *testing.T) {
 func TestDataObservabilityWorkerIndependentPolling(t *testing.T) {
 	c, clk := newDataObservabilityWorkerCheck(t)
 	calls := make(chan time.Time, 10)
+	finishFirstRun := make(chan struct{})
 	run := func(context.Context) error {
 		calls <- clk.Now()
+		<-finishFirstRun
 		return nil
 	}
-	require.NoError(t, c.runDataObservabilityJob(run))
 	start := clk.Now()
+	require.NoError(t, c.runDataObservabilityJob(run))
 	assert.Equal(t, start, <-calls)
-	assert.Equal(t, start, <-calls)
-	assert.Equal(t, 2*time.Second, <-clk.timers)
 	clk.Add(time.Second)
+	close(finishFirstRun)
+	require.Equal(t, time.Second, <-clk.timers)
 	select {
 	case <-calls:
 		t.Fatal("worker polled before the collection interval elapsed")
@@ -181,6 +183,23 @@ func TestDataObservabilityWorkerFailureAndPanicAllowRestart(t *testing.T) {
 	}
 }
 
+func TestDataObservabilityWorkerFailureUsesPreviousEvent(t *testing.T) {
+	c, clk := newDataObservabilityWorkerCheck(t)
+	c.dataObservabilityLastEvent = clk.Now().Add(-time.Second)
+	require.NoError(t, c.runDataObservabilityJob(func(context.Context) error {
+		return errors.New("connection failed")
+	}))
+	done := dataObservabilityWorkerDone(c)
+	select {
+	case delay := <-clk.timers:
+		require.Equal(t, time.Second, delay)
+	case <-done:
+		t.Fatal("worker exited before the collection interval elapsed")
+	}
+	clk.Add(time.Second)
+	waitForDataObservabilityWorker(t, done)
+}
+
 func TestDataObservabilityWorkerInactivityAndHeartbeat(t *testing.T) {
 	c, clk := newDataObservabilityWorkerCheck(t)
 	c.config.DataObservability.CollectionInterval = 10
@@ -190,7 +209,6 @@ func TestDataObservabilityWorkerInactivityAndHeartbeat(t *testing.T) {
 		return nil
 	}
 	require.NoError(t, c.runDataObservabilityJob(run))
-	<-calls
 	<-calls
 	<-clk.timers
 	done := dataObservabilityWorkerDone(c)

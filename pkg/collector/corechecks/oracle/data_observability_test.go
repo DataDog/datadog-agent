@@ -548,7 +548,7 @@ func TestDataObservabilityQueryResults(t *testing.T) {
 				assert.Equal(t, "success", result.Status)
 				assert.Nil(t, result.Error)
 			}
-			assert.Len(t, result.Rows, tt.wantLen)
+			require.Len(t, result.Rows, tt.wantLen)
 			assert.Equal(t, tt.wantLen, result.RowCount)
 			assert.NotNil(t, result.Rows)
 			if tt.name == "values" {
@@ -805,6 +805,18 @@ func TestDataObservabilityCronStartup(t *testing.T) {
 			assert.Empty(t, due)
 		})
 	}
+}
+
+func TestDataObservabilityCronStartupKeepsNextTick(t *testing.T) {
+	queries := newDataObservabilityScheduledQueries([]config.DataObservabilityQuery{{Schedule: "* * * * *"}})
+	tick := time.Date(2026, 1, 1, 12, 0, 0, 0, time.UTC)
+	due := getDueDataObservabilityQueries(queries, tick.Add(-time.Millisecond))
+	require.Len(t, due, 1)
+	assert.Equal(t, tick.Add(-time.Minute), due[0].scheduledTime)
+
+	due = getDueDataObservabilityQueries(queries, tick)
+	require.Len(t, due, 1)
+	assert.Equal(t, tick, due[0].scheduledTime)
 }
 
 func TestDataObservabilityCronCollapsesMissedTicks(t *testing.T) {
