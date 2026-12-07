@@ -8,7 +8,6 @@
 package dyninst_test
 
 import (
-	"context"
 	"encoding/json"
 	"fmt"
 	"io"
