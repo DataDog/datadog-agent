@@ -1189,3 +1189,63 @@ class TestIsQualification(unittest.TestCase):
         self.assertFalse(release.is_qualification(self.c, "6.53.x", output=True))
         print_mock.assert_called_with("false")
         assert print_mock.call_count == 1
+
+
+@patch('tasks.release._update_generatedsettings_readme')
+class TestUpdateGeneratedSettings(unittest.TestCase):
+    codegen = "dda inv -- -e schema.codegen-snapshot"
+
+    def test_invalid_version(self, readme_mock):
+        for version in ["main", "7.87.x", "7.87", "7.87.0-rc", "7.87.0-beta.1", "6.53.0", "7.87.0-rc.2/x"]:
+            with self.subTest(version=version), self.assertRaises(Exit):
+                release.update_generatedsettings(MockContext(), version)
+        readme_mock.assert_not_called()
+
+    @patch('os.path.isdir', new=MagicMock(return_value=False))
+    def test_checkout_without_snapshot(self, readme_mock):
+        c = MockContext(run={})
+        with self.assertRaises(Exit):
+            release.update_generatedsettings(c, "7.87.0-rc.2")
+        c.run.assert_not_called()
+        readme_mock.assert_not_called()
+
+    @patch('os.path.isdir', new=MagicMock(return_value=True))
+    def test_regenerates(self, readme_mock):
+        for version in ["7.87.0-rc.2", "7.87.0"]:
+            with self.subTest(version=version):
+                readme_mock.reset_mock()
+                c = MockContext(run={self.codegen: Result()})
+                release.update_generatedsettings(c, version)
+                c.run.assert_called_once_with(self.codegen)
+                readme_mock.assert_called_once_with("pkg/config/setup/generatedsettings", version)
+
+
+class TestSetGeneratedSettingsReadmeVersion(unittest.TestCase):
+    block = (
+        "<!-- agent-version:start -->\n"
+        "This snapshot was last regenerated from the config schema of Agent `7.87.0-rc.2`.\n"
+        "<!-- agent-version:end -->"
+    )
+
+    def test_replaces_block(self):
+        readme = (
+            "# generatedsettings\n\n<!-- agent-version:start -->\nThis snapshot has not been regenerated yet.\n"
+            "<!-- agent-version:end -->\n\nThis directory is a committed snapshot.\n"
+        )
+        self.assertEqual(
+            release.set_generatedsettings_readme_version(readme, "7.87.0-rc.2"),
+            f"# generatedsettings\n\n{self.block}\n\nThis directory is a committed snapshot.\n",
+        )
+
+    def test_adds_block_under_title(self):
+        # The README of release branches cut before the version block existed
+        readme = "# generatedsettings (committed snapshot)\n\nThis directory is a committed snapshot.\n"
+        self.assertEqual(
+            release.set_generatedsettings_readme_version(readme, "7.87.0-rc.2"),
+            f"# generatedsettings (committed snapshot)\n\n{self.block}\n\nThis directory is a committed snapshot.\n",
+        )
+
+    def test_idempotent(self):
+        readme = "# generatedsettings\n\nThis directory is a committed snapshot.\n"
+        once = release.set_generatedsettings_readme_version(readme, "7.87.0-rc.2")
+        self.assertEqual(release.set_generatedsettings_readme_version(once, "7.87.0-rc.2"), once)

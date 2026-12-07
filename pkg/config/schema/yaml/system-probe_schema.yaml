@@ -947,12 +947,12 @@ properties:
 
             - 'gh-[a-zA-Z0-9]+'
 
-          # @param envs_with_value - list of strings - optional - default: ["LD_PRELOAD", "LD_LIBRARY_PATH", "PATH", "HISTSIZE", "HISTFILESIZE", "GLIBC_TUNABLES", "SSH_CLIENT"]
-          # @env DD_EVENT_MONITORING_CONFIG_ENVS_WITH_VALUE - space-separated list of strings - optional - default: 'LD_PRELOAD LD_LIBRARY_PATH PATH HISTSIZE HISTFILESIZE GLIBC_TUNABLES SSH_CLIENT'
-          # @env DD_RUNTIME_SECURITY_CONFIG_ENVS_WITH_VALUE - space-separated list of strings - optional - default: 'LD_PRELOAD LD_LIBRARY_PATH PATH HISTSIZE HISTFILESIZE GLIBC_TUNABLES SSH_CLIENT'
+          # @param envs_with_value - list of strings - optional - default: ["LD_PRELOAD", "LD_LIBRARY_PATH", "PATH", "HISTSIZE", "HISTFILESIZE", "GLIBC_TUNABLES", "SSH_CLIENT", "DD_SERVICE", "OTEL_SERVICE_NAME", "CLAUDECODE", "RUNNER_TRACKING_ID", "npm_lifecycle_event", "npm_package_version", "npm_package_name", "npm_package_integrity", "npm_config_registry"]
+          # @env DD_EVENT_MONITORING_CONFIG_ENVS_WITH_VALUE - space-separated list of strings - optional - default: 'LD_PRELOAD LD_LIBRARY_PATH PATH HISTSIZE HISTFILESIZE GLIBC_TUNABLES SSH_CLIENT DD_SERVICE OTEL_SERVICE_NAME CLAUDECODE RUNNER_TRACKING_ID npm_lifecycle_event npm_package_version npm_package_name npm_package_integrity npm_config_registry'
+          # @env DD_RUNTIME_SECURITY_CONFIG_ENVS_WITH_VALUE - space-separated list of strings - optional - default: 'LD_PRELOAD LD_LIBRARY_PATH PATH HISTSIZE HISTFILESIZE GLIBC_TUNABLES SSH_CLIENT DD_SERVICE OTEL_SERVICE_NAME CLAUDECODE RUNNER_TRACKING_ID npm_lifecycle_event npm_package_version npm_package_name npm_package_integrity npm_config_registry'
           # Define your own list of non-sensitive environment variable names whose value will not be
           # concealed by the runtime security module.
-          # Default: LD_PRELOAD, LD_LIBRARY_PATH, PATH, HISTSIZE, HISTFILESIZE, GLIBC_TUNABLES, OTEL_SERVICE_NAME, DD_SERVICE
+          # Default: LD_PRELOAD, LD_LIBRARY_PATH, PATH, HISTSIZE, HISTFILESIZE, GLIBC_TUNABLES, SSH_CLIENT, DD_SERVICE, OTEL_SERVICE_NAME, CLAUDECODE, RUNNER_TRACKING_ID, npm_lifecycle_event, npm_package_version, npm_package_name, npm_package_integrity, npm_config_registry
 
           envs_with_value:
             - LD_PRELOAD
@@ -960,8 +960,17 @@ properties:
             - PATH
             - HISTSIZE
             - HISTFILESIZE
-            - OTEL_SERVICE_NAME
+            - GLIBC_TUNABLES
+            - SSH_CLIENT
             - DD_SERVICE
+            - OTEL_SERVICE_NAME
+            - CLAUDECODE
+            - RUNNER_TRACKING_ID
+            - npm_lifecycle_event
+            - npm_package_version
+            - npm_package_name
+            - npm_package_integrity
+            - npm_config_registry
       network:
         node_type: section
         type: object
@@ -1252,6 +1261,11 @@ properties:
         - OTEL_SERVICE_NAME
         - CLAUDECODE
         - RUNNER_TRACKING_ID
+        - npm_lifecycle_event
+        - npm_package_version
+        - npm_package_name
+        - npm_package_integrity
+        - npm_config_registry
         env_vars:
         - DD_EVENT_MONITORING_CONFIG_ENVS_WITH_VALUE
         - DD_RUNTIME_SECURITY_CONFIG_ENVS_WITH_VALUE
@@ -1542,6 +1556,15 @@ properties:
         node_type: setting
         type: boolean
         default: true
+      mig_gr_endpoint_enabled:
+        node_type: setting
+        type: boolean
+        default: true
+        visibility: public
+        description: |-
+          Read gpu.gr_engine_active (and its gpu.sm_active alias) of NVIDIA MIG devices
+          through system-probe, which needs CAP_SYS_ADMIN, when the core Agent lacks the
+          MIG config capability needed to read it.
       nvml_lib_path:
         node_type: setting
         type: string
