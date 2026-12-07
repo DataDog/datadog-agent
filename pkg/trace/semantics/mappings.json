@@ -559,8 +559,8 @@
         }
       ]
     },
-    "peer.aws.sqs.queue.url": {
-      "canonical": "peer.aws.sqs.queue.url",
+    "peer.aws.sqs.queue_url": {
+      "canonical": "peer.aws.sqs.queue_url",
       "fallbacks": [
         {
           "name": "aws.queue.url",
@@ -781,6 +781,12 @@
           "provider": "otel",
           "type": "string",
           "version": "1.44.0"
+        },
+        {
+          "name": "kafka.cluster.id",
+          "provider": "otel",
+          "type": "string",
+          "version": "1.45.0"
         }
       ]
     },
@@ -1098,9 +1104,9 @@
     }
   },
   "metadata": {
-    "content_hash": "sha256:4f58407dfbaaf77c98cbb475ce5e21d6d27dc7d5c52c8ca69000186c90958938",
-    "git_commit": "921ed898de4d5b503b160d6bc4f5214ae1354060",
-    "timestamp": "20261119075559"
+    "content_hash": "sha256:49e7bdef9f2b09ba58057dd63e826cd4fc9dd642b33657b84730628e8028c0ef",
+    "git_commit": "44630dbf43373fd085548aec9281567aaa651c6e",
+    "timestamp": "20261207131504"
   },
-  "version": "v20261119075559-921ed898"
+  "version": "v20261207131504-44630dbf"
 }

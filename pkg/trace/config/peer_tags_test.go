@@ -119,7 +119,7 @@ func TestPeerTagConceptKeysInOrder(t *testing.T) {
 		assert.Equal(t, []string{"db.system", "active_record.db.vendor", "db.type", "sequel.db.vendor", "db.system.name"}, names)
 	})
 
-	t.Run("peer.aws.sqs.queue.url contains queue URLs", func(t *testing.T) {
+	t.Run("peer.aws.sqs.queue_url contains queue URLs", func(t *testing.T) {
 		var names []string
 		for _, info := range r.GetAttributePrecedence(semantics.ConceptPeerAWSSQSQueueURL) {
 			names = append(names, info.Name)
@@ -136,7 +136,7 @@ func TestPeerTagConceptKeysInOrder(t *testing.T) {
 			return out
 		}
 		assert.Equal(t, []string{"gcloud.project_id"}, names(semantics.ConceptPeerGCPProjectID))
-		assert.Equal(t, []string{"messaging.kafka.cluster_id", "kafka.cluster_id", "messaging.kafka.cluster.id"}, names(semantics.ConceptPeerKafkaClusterID))
+		assert.Equal(t, []string{"messaging.kafka.cluster_id", "kafka.cluster_id", "messaging.kafka.cluster.id", "kafka.cluster.id"}, names(semantics.ConceptPeerKafkaClusterID))
 		// The Lambda extension sets region and aws_account from the function's own ARN,
 		// so on Lambda spans they describe the caller, not the peer.
 		assert.NotContains(t, basePeerTags(r), "region")

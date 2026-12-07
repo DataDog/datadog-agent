@@ -52,7 +52,7 @@ const (
 	ConceptPeerAWSDynamoDBTable          Concept = "peer.aws.dynamodb.table"
 	ConceptPeerAWSKinesisStream          Concept = "peer.aws.kinesis.stream"
 	ConceptPeerAWSARN                    Concept = "peer.aws.arn"
-	ConceptPeerAWSSQSQueueURL            Concept = "peer.aws.sqs.queue.url"
+	ConceptPeerAWSSQSQueueURL            Concept = "peer.aws.sqs.queue_url"
 	ConceptPeerGCPProjectID              Concept = "peer.gcp.project_id"
 	ConceptPeerKafkaClusterID            Concept = "peer.kafka.cluster.id"
 	ConceptPeerGCPPubSubTopicName        Concept = "peer.gcp.pubsub.topic.name"
