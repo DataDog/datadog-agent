@@ -98,9 +98,8 @@ STAGES="
 "
 
 # ── Helper: run one stage script ──────────────────────────────────────────────
-# Tees stage output to the console and $BUILD_DIR/logs/<stage>.log. The
-# stage's exit status goes through a rc file: the pipeline's own status is
-# tee's, since POSIX sh has no pipefail.
+# Tees stage output to the console and $BUILD_DIR/logs/<stage>.log.
+# The stage status goes through an rc file (POSIX sh has no pipefail).
 run_stage() {
     _script="$1"
     _stage=${_script##*/}
@@ -115,10 +114,8 @@ run_stage() {
 
     log "--- Starting stage: $_stage ---"
     rm -f "$_rc"
-    # The status is written unconditionally: a missing rc file means the
-    # subshell or the logs directory died, and the pipeline's status is tee's
-    # — neither can be trusted, so fail closed when either looks wrong.
-    ( if sh "$_script"; then echo 0 >"$_rc"; else echo $? >"$_rc"; fi ) 2>&1 | tee "$_log"
+    # Fail closed: a missing rc file or failed tee counts as a failure.
+    ( sh "$_script"; echo $? >"$_rc" ) 2>&1 | tee "$_log"
     _pipe=$?
     _status=$(cat "$_rc" 2>/dev/null || true)
     if [ "$_pipe" -ne 0 ] || [ "$_status" != "0" ]; then
