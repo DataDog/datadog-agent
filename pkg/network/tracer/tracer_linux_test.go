@@ -5423,11 +5423,15 @@ func findTupleByPorts(m *ebpf.Map, value any, sport, dport uint16) (netebpf.Conn
 	return netebpf.ConnTuple{}, false
 }
 
+// tcpStatsFallbackLen returns the number of tcp_stats_fallback entries according to tcp_stats_fallback_len: eBPF's
+// count minus userspace's.
 func tcpStatsFallbackLen(t require.TestingT, fallbackLen *ebpf.Map) int64 {
-	var zero uint32
-	var n int64
-	require.NoError(t, fallbackLen.Lookup(&zero, &n))
-	return n
+	var counts [2]int64
+	for i := range counts {
+		idx := uint32(i)
+		require.NoError(t, fallbackLen.Lookup(&idx, &counts[i]))
+	}
+	return counts[0] - counts[1]
 }
 
 // requireInTCPStatsFallback requires that the TCP stats of the connection from local to remote are in

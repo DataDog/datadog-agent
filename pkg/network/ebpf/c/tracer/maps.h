@@ -18,11 +18,12 @@ BPF_HASH_MAP(conn_stats, conn_tuple_t, conn_stats_entry_t, 0)
  */
 BPF_HASH_MAP(tcp_stats_fallback, conn_tuple_t, tcp_stats_fallback_t, 0)
 
-/* Number of entries in tcp_stats_fallback: incremented on insert, decremented on delete from eBPF, and reset to
- * the map's real size by userspace when it expires idle entries. While it is 0, paths that found or created a
- * conn_stats entry skip tcp_stats_fallback, so it costs no hash map operation unless conn_stats has overflowed.
+/* Counts of tcp_stats_fallback entries, each with a single writer: [0] is eBPF's successful inserts minus its
+ * successful deletes, [1] is userspace's successful deletes of idle entries. Their difference is the number of
+ * entries. While it is 0, paths that found or created a conn_stats entry skip tcp_stats_fallback, so it costs no hash
+ * map operation unless conn_stats has overflowed.
  */
-BPF_ARRAY_MAP(tcp_stats_fallback_len, __s64, 1)
+BPF_ARRAY_MAP(tcp_stats_fallback_len, __s64, 2)
 
 /* Per-connection TCP counters (retransmits, RTO timeouts, fast recovery, zero-window probes)
  * keyed by the zero-PID conn_tuple_t. Separate from conn_stats above because the hooks that

@@ -1157,32 +1157,25 @@ func (t *ebpfTracer) setupTCPStatsFallbackReconciler(m *manager.Manager) {
 }
 
 // reconcileTCPStatsFallback deletes the tcp_stats_fallback entries not written for ttl, whose close eBPF never
-// matched (e.g. the connection closed under another PID), and resets tcp_stats_fallback_len to the number of entries
-// left, so that stranded entries don't keep the eBPF paths checking tcp_stats_fallback. It leaves the count alone if
-// eBPF changed it during the scan: the scan may then not match the map, and while conn_stats keeps overflowing the
-// count is above 0 anyway. A count that ends up too high only costs lookups until the next run. It returns the number
-// of entries it deleted and the number left.
+// matched (e.g. the connection closed under another PID), and adds the deletions to tcp_stats_fallback_len[1], the
+// count only userspace writes. eBPF's count, [0], minus that one is the number of entries, which eBPF gates on, so
+// stranded entries stop keeping the eBPF paths checking tcp_stats_fallback once they are deleted. It returns the
+// number of entries it deleted and the number it left.
 func reconcileTCPStatsFallback(fallback, fallbackLen *ebpf.Map, ttl time.Duration) (deleted int, left int64, err error) {
 	now, err := ddebpf.NowNanoseconds()
 	if err != nil {
-		return 0, 0, err
-	}
-	var zero uint32
-	var before int64
-	if err := fallbackLen.Lookup(&zero, &before); err != nil {
 		return 0, 0, err
 	}
 
 	var key netebpf.ConnTuple
 	var val netebpf.TCPStatsFallback
 	var idle []netebpf.ConnTuple
-	var kept int64
 	it := fallback.Iterate()
 	for it.Next(&key, &val) {
 		if now-int64(val.Updated) > ttl.Nanoseconds() {
 			idle = append(idle, key)
 		} else {
-			kept++
+			left++
 		}
 	}
 	if err := it.Err(); err != nil {
@@ -1195,20 +1188,24 @@ func reconcileTCPStatsFallback(fallback, fallbackLen *ebpf.Map, ttl time.Duratio
 		case err == nil:
 			deleted++
 		case !errors.Is(err, ebpf.ErrKeyNotExist):
-			kept++
+			left++
 		}
+	}
+	if deleted == 0 {
+		return 0, left, nil
 	}
 
-	var after int64
-	if err := fallbackLen.Lookup(&zero, &after); err != nil {
-		return deleted, kept, err
+	// Only this function writes [1], so a read-modify-write can't lose an update.
+	userIdx := uint32(1)
+	var userDeleted int64
+	if err := fallbackLen.Lookup(&userIdx, &userDeleted); err != nil {
+		return deleted, left, err
 	}
-	if after == before && after != kept {
-		if err := fallbackLen.Update(&zero, &kept, ebpf.UpdateAny); err != nil {
-			return deleted, kept, err
-		}
+	userDeleted += int64(deleted)
+	if err := fallbackLen.Update(&userIdx, &userDeleted, ebpf.UpdateAny); err != nil {
+		return deleted, left, err
 	}
-	return deleted, kept, nil
+	return deleted, left, nil
 }
 
 // setupOngoingConnectMapCleaner sets up a map cleaner for the tcp_ongoing_connect_pid map

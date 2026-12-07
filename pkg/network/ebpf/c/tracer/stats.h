@@ -80,6 +80,7 @@ static __always_inline void merge_tls_info(tls_info_t *this, tls_info_t *that) {
     this->offered_versions |= that->offered_versions;
 }
 
+// tcp_stats_fallback_len_ptr returns eBPF's count in tcp_stats_fallback_len, the only one eBPF writes.
 static __always_inline __s64 *tcp_stats_fallback_len_ptr() {
     __u32 zero = 0;
     return bpf_map_lookup_elem(&tcp_stats_fallback_len, &zero);
@@ -88,7 +89,9 @@ static __always_inline __s64 *tcp_stats_fallback_len_ptr() {
 // tcp_stats_fallback_in_use returns whether tcp_stats_fallback holds any entry.
 static __always_inline bool tcp_stats_fallback_in_use() {
     __s64 *len = tcp_stats_fallback_len_ptr();
-    return len && *len > 0;
+    __u32 one = 1;
+    __s64 *expired = bpf_map_lookup_elem(&tcp_stats_fallback_len, &one);
+    return len && expired && *len - *expired > 0;
 }
 
 // get_or_create_tcp_stats_fallback returns the TCP stats of t's tcp_stats_fallback entry, inserting a zeroed entry
