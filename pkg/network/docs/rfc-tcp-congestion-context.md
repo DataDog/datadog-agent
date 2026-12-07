@@ -88,8 +88,34 @@ if too costly, sample cwnd only every Nth update or only when retransmits > 0.
   loss (tc netem) and assert min cwnd < last cwnd.
 - Layout test x86_64 vs ARM64 for `tcp_stats_t`.
 
-## Open decisions
+## Decisions (Augustin, 2026-12-02)
 
-1. Include rwnd/snd_wnd in the first increment or defer?
-2. Raw-string vs enum for `other` (proposal: enum only).
-3. Min cwnd per interval vs. last only (cost vs. signal).
+1. `snd_wnd` is **in** the first increment (cheap, same read; separates
+   receiver-limited from loss-limited).
+2. Unknown algorithm -> `unknown` enum value (never the raw string). The Agent
+   logs the first occurrence per distinct name at debug/info with a rate limit
+   (name seen from the kernel only in userspace-visible form via a bounded
+   side channel: see "Unknown-name logging").
+3. cwnd is summarized as a distribution (min, P1, P99, max), not just min/last.
+
+## cwnd distribution
+
+A DDSketch per connection is not possible in eBPF (no floats/allocation, map
+value size). Proposal:
+- eBPF keeps **exact min and max** cwnd plus a **fixed log-scale histogram** of
+  16 x u16 counters (~2 buckets per octave, cwnd 1..~65k pkts), 32 bytes per
+  connection, updated on each send/recv sample.
+- Userspace converts a closed interval's histogram to P1/P99 (bucket-resolution,
+  roughly +-40%; exact min/max are clamps) and sends min/P1/P99/max.
+- Across connections the backend should merge **histograms/sketches**, never
+  average percentiles.
+- Caveat: samples occur on send/recv events, so the distribution is
+  activity-weighted, not time-weighted. Must be measured against map-size and
+  per-event cost; fallback is min/max/last only.
+
+## Unknown-name logging
+
+Kernel can only hand userspace a bounded fixed-size record. Option: on first
+sight of a non-matching `icsk_ca_ops->name`, write the 16-byte name to a small
+LRU map keyed by name hash; userspace logs each new name once (bounded to e.g.
+32 distinct names) and exports a telemetry counter `unknown_ca_flavor`.
