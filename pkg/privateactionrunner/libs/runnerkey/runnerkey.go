@@ -90,3 +90,13 @@ func (k *Key) EncodedPublicKey() string {
 func (k *Key) HPKEPrivateKey() hpke.PrivateKey {
 	return k.hpkeKey
 }
+
+// Open decrypts an HPKE single-shot ciphertext sealed to this key with
+// HKDF-SHA256, AES-256-GCM and HPKEInfo.
+func (k *Key) Open(ciphertext []byte) ([]byte, error) {
+	plaintext, err := hpke.Open(k.hpkeKey, hpke.HKDFSHA256(), hpke.AES256GCM(), HPKEInfo, ciphertext)
+	if err != nil {
+		return nil, fmt.Errorf("failed to open secret sealed to runner encryption key %q: %w", k.id, err)
+	}
+	return plaintext, nil
+}

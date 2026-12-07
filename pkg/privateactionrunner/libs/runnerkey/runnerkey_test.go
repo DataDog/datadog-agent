@@ -57,6 +57,33 @@ func TestSealToEncodedPublicKeyOpensWithPrivateKey(t *testing.T) {
 	assert.Equal(t, "secret", string(opened))
 }
 
+func TestOpen(t *testing.T) {
+	key, err := Generate()
+	require.NoError(t, err)
+	publicKey := key.HPKEPrivateKey().PublicKey()
+
+	sealed, err := hpke.Seal(publicKey, hpke.HKDFSHA256(), hpke.AES256GCM(), HPKEInfo, []byte("secret"))
+	require.NoError(t, err)
+	opened, err := key.Open(sealed)
+	require.NoError(t, err)
+	assert.Equal(t, "secret", string(opened))
+
+	tampered := append([]byte(nil), sealed...)
+	tampered[len(tampered)-1] ^= 0xff
+	_, err = key.Open(tampered)
+	assert.Error(t, err)
+
+	otherInfo, err := hpke.Seal(publicKey, hpke.HKDFSHA256(), hpke.AES256GCM(), []byte("other-info"), []byte("secret"))
+	require.NoError(t, err)
+	_, err = key.Open(otherInfo)
+	assert.Error(t, err)
+
+	otherKey, err := Generate()
+	require.NoError(t, err)
+	_, err = otherKey.Open(sealed)
+	assert.Error(t, err)
+}
+
 func TestDecodeRejectsInvalidInput(t *testing.T) {
 	_, err := Decode("not base64!")
 	assert.Error(t, err)
