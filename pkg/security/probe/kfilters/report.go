@@ -157,12 +157,12 @@ func computeApprovers(config *config.Config, rs *rules.RuleSet) (*FilterReport, 
 			report.ModeReason = ModeReasonRulesWithoutApprovers
 			if rule := stats.AcceptModeRules[eventType]; rule != nil {
 				report.AcceptModeRules = append(report.AcceptModeRules, AcceptModeRule{
-					RuleID: rule.ID,
+					RuleID: rule.Def.ID,
 				})
 			}
 			for _, ra := range rulesApprovers {
-				if ra.approvers == nil && !slices.Contains(report.AcceptModeRules, AcceptModeRule{RuleID: ra.rule.ID}) {
-					report.AcceptModeRules = append(report.AcceptModeRules, AcceptModeRule{RuleID: ra.rule.ID})
+				if ra.approvers == nil && !slices.Contains(report.AcceptModeRules, AcceptModeRule{RuleID: ra.rule.Def.ID}) {
+					report.AcceptModeRules = append(report.AcceptModeRules, AcceptModeRule{RuleID: ra.rule.Def.ID})
 				}
 			}
 		}
