@@ -11,6 +11,7 @@ go_library(
         "crashdetect_windows.go",
         "discovery_linux.go",
         "dynamic_instrumentation.go",
+        "dynamic_instrumentation_client.go",
         "ebpf.go",
         "eventmonitor.go",
         "eventmonitor_linux.go",
@@ -48,8 +49,12 @@ go_library(
     tags = ["manual"],
     visibility = ["//visibility:public"],
     deps = [
+        "//comp/core/ipc/def",
+        "//pkg/proto/pbgo/core",
         "//pkg/system-probe/api/module",
         "//pkg/system-probe/config/types",
+        "//pkg/util/grpc",
+        "@org_golang_google_grpc//:grpc",
     ] + select({
         "@rules_go//go/platform:android": [
             "//comp/core/config",
@@ -112,7 +117,6 @@ go_library(
             "//pkg/system-probe/utils",
             "//pkg/util/ec2",
             "//pkg/util/fargate",
-            "//pkg/util/grpc",
             "//pkg/util/kernel",
             "//pkg/util/kernel/netns",
             "//pkg/util/log",
@@ -120,7 +124,6 @@ go_library(
             "@com_github_datadog_datadog_go_v5//statsd",
             "@com_github_datadog_datadog_traceroute//traceroute",
             "@com_github_nvidia_go_nvml//pkg/nvml",
-            "@org_golang_google_grpc//:grpc",
             "@org_golang_google_protobuf//proto",
         ],
         "@rules_go//go/platform:darwin": [
@@ -138,7 +141,6 @@ go_library(
             "//pkg/system-probe/utils",
             "//pkg/util/log",
             "@com_github_datadog_datadog_traceroute//traceroute",
-            "@org_golang_google_grpc//:grpc",
         ],
         "@rules_go//go/platform:ios": [
             "//comp/networkpath/traceroute/def",
@@ -155,7 +157,6 @@ go_library(
             "//pkg/system-probe/utils",
             "//pkg/util/log",
             "@com_github_datadog_datadog_traceroute//traceroute",
-            "@org_golang_google_grpc//:grpc",
         ],
         "@rules_go//go/platform:linux": [
             "//comp/core/config",
@@ -218,7 +219,6 @@ go_library(
             "//pkg/system-probe/utils",
             "//pkg/util/ec2",
             "//pkg/util/fargate",
-            "//pkg/util/grpc",
             "//pkg/util/kernel",
             "//pkg/util/kernel/netns",
             "//pkg/util/log",
@@ -226,7 +226,6 @@ go_library(
             "@com_github_datadog_datadog_go_v5//statsd",
             "@com_github_datadog_datadog_traceroute//traceroute",
             "@com_github_nvidia_go_nvml//pkg/nvml",
-            "@org_golang_google_grpc//:grpc",
             "@org_golang_google_protobuf//proto",
         ],
         "@rules_go//go/platform:windows": [
@@ -262,7 +261,6 @@ go_library(
             "//pkg/windowsdriver/ddinjector",
             "@com_github_datadog_datadog_traceroute//traceroute",
             "@com_github_prometheus_client_golang//prometheus",
-            "@org_golang_google_grpc//:grpc",
             "@org_uber_go_atomic//:atomic",
         ],
         "//conditions:default": [],
@@ -273,6 +271,7 @@ dd_agent_go_test(
     name = "modules_test",
     srcs = [
         "compliance_test.go",
+        "dynamic_instrumentation_client_test.go",
         "dynamic_instrumentation_test.go",
         "gpu_test.go",
         "language_detection_test.go",
@@ -292,11 +291,22 @@ dd_agent_go_test(
         ["npm"],
         ["pcap"],
     ],
-    deps = select({
+    deps = [
+        "//comp/core/ipc/def",
+        "//comp/core/ipc/mock",
+        "//pkg/proto/pbgo/core",
+        "//pkg/util/grpc",
+        "@com_github_grpc_ecosystem_go_grpc_middleware_v2//interceptors/auth",
+        "@com_github_stretchr_testify//require",
+        "@org_golang_google_grpc//:grpc",
+        "@org_golang_google_grpc//codes",
+        "@org_golang_google_grpc//credentials",
+        "@org_golang_google_grpc//metadata",
+        "@org_golang_google_grpc//status",
+    ] + select({
         "@rules_go//go/platform:android": [
             "//comp/core/config",
             "//comp/core/ipc/impl-none",
-            "//comp/core/ipc/mock",
             "//comp/core/sysprobeconfig/mock",
             "//pkg/compliance/dbconfig",
             "//pkg/compliance/types",
@@ -327,25 +337,21 @@ dd_agent_go_test(
             "@com_github_nvidia_go_nvml//pkg/nvml",
             "@com_github_stretchr_testify//assert",
             "@com_github_stretchr_testify//mock",
-            "@com_github_stretchr_testify//require",
             "@org_golang_google_protobuf//proto",
         ],
         "@rules_go//go/platform:darwin": [
             "//pkg/notableevents",
             "//pkg/system-probe/api/module",
             "@com_github_stretchr_testify//assert",
-            "@com_github_stretchr_testify//require",
         ],
         "@rules_go//go/platform:ios": [
             "//pkg/notableevents",
             "//pkg/system-probe/api/module",
             "@com_github_stretchr_testify//assert",
-            "@com_github_stretchr_testify//require",
         ],
         "@rules_go//go/platform:linux": [
             "//comp/core/config",
             "//comp/core/ipc/impl-none",
-            "//comp/core/ipc/mock",
             "//comp/core/sysprobeconfig/mock",
             "//pkg/compliance/dbconfig",
             "//pkg/compliance/types",
@@ -376,7 +382,6 @@ dd_agent_go_test(
             "@com_github_nvidia_go_nvml//pkg/nvml",
             "@com_github_stretchr_testify//assert",
             "@com_github_stretchr_testify//mock",
-            "@com_github_stretchr_testify//require",
             "@org_golang_google_protobuf//proto",
         ],
         "@rules_go//go/platform:windows": [
@@ -387,7 +392,6 @@ dd_agent_go_test(
             "//pkg/process/util",
             "@com_github_datadog_datadog_traceroute//traceroute",
             "@com_github_stretchr_testify//assert",
-            "@com_github_stretchr_testify//require",
         ],
         "//conditions:default": [],
     }),

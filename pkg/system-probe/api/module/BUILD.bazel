@@ -54,6 +54,8 @@ go_library(
 dd_agent_go_test(
     name = "module_test",
     srcs = [
+        "loader_factory_linux_test.go",
+        "loader_factory_others_test.go",
         "loader_linux_test.go",
         "loader_test.go",
         "router_test.go",
@@ -61,18 +63,17 @@ dd_agent_go_test(
     embed = [":module"],
     gotags_sets = [["bpf"]],
     deps = [
+        "//comp/core/telemetry/mock",
         "//pkg/system-probe/config/types",
         "@com_github_stretchr_testify//require",
     ] + select({
         "@rules_go//go/platform:android": [
             "//comp/core/telemetry/def",
-            "//comp/core/telemetry/mock",
             "//comp/remote-config/rcclient/def",
             "//pkg/ebpf",
         ],
         "@rules_go//go/platform:linux": [
             "//comp/core/telemetry/def",
-            "//comp/core/telemetry/mock",
             "//comp/remote-config/rcclient/def",
             "//pkg/ebpf",
         ],

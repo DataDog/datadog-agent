@@ -9,6 +9,10 @@ enhancements:
     ``DD_DYNAMIC_INSTRUMENTATION_ENABLED=false`` to opt out.
 fixes:
   - |
+    Go Dynamic Instrumentation no longer accumulates process-tracking requests
+    while waiting for the core Agent's initial subscription response. Once the
+    connection is ready, it tracks only processes that are still running.
+  - |
     Agent inventory reports whether Go Dynamic Instrumentation actually loaded,
     including automatic enablement, rather than inferring success from the
     explicit configuration setting. If system-probe runtime status cannot be

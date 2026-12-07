@@ -390,9 +390,6 @@ func (s *Subscriber) runStreamManager(ctx context.Context) {
 			continue
 		}
 		log.Debug("process subscriber: remote config stream opened")
-		s.withlocked(func(l *lockedSubscriber) {
-			l.mu.state.onStreamEstablished(l)
-		})
 		_, err = stream.Header()
 		if err != nil {
 			s.withlocked(func(l *lockedSubscriber) { l.mu.state.onStreamDisconnected(l) })
@@ -401,6 +398,12 @@ func (s *Subscriber) runStreamManager(ctx context.Context) {
 			continue
 		}
 
+		// An opened RPC is not ready until the Agent responds. Until then,
+		// keep only the live process set, rather than queuing process churn
+		// for a send loop that has not started yet.
+		s.withlocked(func(l *lockedSubscriber) {
+			l.mu.state.onStreamEstablished(l)
+		})
 		err = s.runConnectedStream(ctx, stream)
 		s.withlocked(func(l *lockedSubscriber) { l.mu.state.onStreamDisconnected(l) })
 		if ctx.Err() != nil {

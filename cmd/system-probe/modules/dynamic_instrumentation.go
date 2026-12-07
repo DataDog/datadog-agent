@@ -13,7 +13,6 @@ import (
 	"fmt"
 
 	ddgostatsd "github.com/DataDog/datadog-go/v5/statsd"
-	"google.golang.org/grpc"
 
 	coreconfig "github.com/DataDog/datadog-agent/comp/core/config"
 	statsdimpl "github.com/DataDog/datadog-agent/comp/dogstatsd/statsd/impl"
@@ -24,7 +23,6 @@ import (
 	"github.com/DataDog/datadog-agent/pkg/ebpf"
 	"github.com/DataDog/datadog-agent/pkg/system-probe/api/module"
 	sysconfigtypes "github.com/DataDog/datadog-agent/pkg/system-probe/config/types"
-	ddgrpc "github.com/DataDog/datadog-agent/pkg/util/grpc"
 	"github.com/DataDog/datadog-agent/pkg/util/log"
 )
 
@@ -49,12 +47,11 @@ var DynamicInstrumentation = &module.Factory{
 		if err != nil {
 			return nil, fmt.Errorf("failed to get ipc address: %w", err)
 		}
-		client, conn, err := ddgrpc.GetDDAgentSecureClientWithConn(
+		client, conn, err := newDISubscriptionClient(
 			context.Background(),
 			ipcAddress,
 			pkgconfighelper.GetIPCPort(pkgconfigsetup.Datadog()),
-			deps.Ipc.GetTLSClientConfig().Clone(),
-			grpc.WithPerRPCCredentials(ddgrpc.NewBearerTokenAuth(deps.Ipc.GetAuthToken())),
+			deps.Ipc,
 		)
 		if err != nil {
 			return nil, fmt.Errorf("failed to create gRPC client for RC subscription: %w", err)

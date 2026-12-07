@@ -7,12 +7,78 @@ package module
 
 import (
 	"errors"
+	"net/http"
+	"net/http/httptest"
 	"testing"
+	"testing/synctest"
+	"time"
 
 	"github.com/stretchr/testify/require"
 
+	telemetrymock "github.com/DataDog/datadog-agent/comp/core/telemetry/mock"
 	"github.com/DataDog/datadog-agent/pkg/system-probe/config/types"
 )
+
+func TestRegistrationFailureCleansUpAndOtherModulesStart(t *testing.T) {
+	original := l
+	t.Cleanup(func() { l = original })
+	tm := telemetrymock.New(t)
+	synctest.Test(t, func(t *testing.T) {
+		l = &loader{
+			modules: make(map[types.ModuleName]Module),
+			errors:  make(map[types.ModuleName]error),
+			routers: make(map[types.ModuleName]*Router),
+		}
+		defer func() {
+			Close()
+			<-time.After(15 * time.Second)
+			synctest.Wait()
+		}()
+		registrationErr := errors.New("endpoint registration failed")
+		failed := &registrationTestModule{registerErr: registrationErr}
+		survivor := &registrationTestModule{}
+		cfg := &types.Config{Enabled: true, EnabledModules: map[types.ModuleName]struct{}{
+			types.DynamicInstrumentationModule: {}, types.PingModule: {},
+		}}
+		mux := http.NewServeMux()
+		err := Register(cfg, mux, []*Factory{
+			newRegistrationTestFactory(types.DynamicInstrumentationModule, failed),
+			newRegistrationTestFactory(types.PingModule, survivor),
+		}, nil, FactoryDependencies{Telemetry: tm})
+		require.NoError(t, err)
+		require.ErrorIs(t, l.errors[types.DynamicInstrumentationModule], registrationErr)
+		require.Equal(t, 1, failed.closeCalls)
+		require.Zero(t, survivor.closeCalls)
+		require.False(t, IsLoaded(types.DynamicInstrumentationModule))
+		require.True(t, IsLoaded(types.PingModule))
+		for _, tc := range []struct {
+			name   types.ModuleName
+			status int
+		}{
+			{types.DynamicInstrumentationModule, http.StatusNotFound},
+			{types.PingModule, http.StatusOK},
+		} {
+			response := httptest.NewRecorder()
+			mux.ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/"+string(tc.name)+"/check", nil))
+			require.Equal(t, tc.status, response.Code)
+		}
+		Close()
+		require.Equal(t, 1, failed.closeCalls, "a failed module must not be closed twice")
+		require.Equal(t, 1, survivor.closeCalls)
+	})
+}
+
+type registrationTestModule struct {
+	registerErr error
+	closeCalls  int
+}
+
+func (m *registrationTestModule) Register(router *Router) error {
+	router.HandleFunc("GET /check", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) })
+	return m.registerErr
+}
+func (*registrationTestModule) GetStats() map[string]any { return nil }
+func (m *registrationTestModule) Close()                 { m.closeCalls++ }
 
 func TestGetStatsLoadedModules(t *testing.T) {
 	original := l

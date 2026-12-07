@@ -204,6 +204,8 @@ See `network_tracer.go` for large-scale eBPF-based network monitoring
 
 Test module startup directly with fake dependencies where possible:
 - Factory and loader tests verify prerequisite failures and startup isolation without loading eBPF.
+- Keep connection/authentication tests independent of BPF construction so they can run natively. Exercise the production client against local TLS with valid and invalid credentials; checking that credentials exist does not prove they are sent.
+- Test failed endpoint registration through the loader, not just the router helper: endpoints must be removed, the failed module closed, and other modules allowed to start.
 - DI storage-security checks apply equally to automatic and explicit enablement. Keep root-owned state outside the `dd-agent`-owned installation/run tree; only failure reporting depends on enablement mode.
 - Probe tests verify eBPF functionality on supported Linux/KMT targets
 - Integration tests verify end-to-end agent check communication

@@ -66,8 +66,9 @@ A denied target-process read or probe attachment must not stop unrelated
 system-probe modules. Probe failures are reported through existing DI diagnostics;
 automatic startup failures include an opt-out/remediation message. Core-Agent RC
 subscription failures retry asynchronously with capped backoff and at most one
-warning every five minutes. Offline process churn does not accumulate subscription
-requests: reconnecting tracks only the current live set, while retaining the last
+warning every five minutes. Process churn does not accumulate subscription
+requests while disconnected or waiting for the Agent's initial response headers:
+reconnecting tracks only the current live set, while retaining the last
 received RC definitions. They never create an independent per-process backend
 RC client. Standalone/no-credential IPC is rejected before client creation.
 
