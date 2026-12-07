@@ -12,15 +12,21 @@ import (
 	pb "github.com/DataDog/datadog-agent/pkg/proto/pbgo/dogstatsdhttp"
 )
 
-// entry is a metric of a client payload. Refs index the dictionaries of the
-// reader the payload was decoded from.
-type entry struct {
+// entryHeader is the part of an entry, a metric of a client payload, that
+// sorting compares and moves; entryValue holds the rest. Refs index the
+// dictionaries of the reader the payload was decoded from.
+type entryHeader struct {
+	nameRef      uint32
+	resourcesRef uint32
+	value        uint32 // index in payload.values
+}
+
+// entryValue is the part of an entry that sorting does not compare.
+type entryValue struct {
 	value         float64 // value of a count or mergeable gauge
-	nameRef       uint32
-	tagsetRef     uint32 // client tagset
-	resourcesRef  uint32
+	tagsetRef     uint32  // client tagset
 	originInfoRef uint32
-	sketch        uint32 // index in payload.sketches.
+	sketch        uint32 // index in payload.sketches
 	offset        uint16 // offset of a mergeable gauge
 	metricType    pb.MetricType
 	card          cardinality
@@ -35,12 +41,14 @@ type sketchValue struct {
 	keys, cnts    stream.Region
 }
 
-// payload holds every metric of a client payload. Sketches are kept apart from
-// the entries, as they are a minority of them.
+// payload holds every metric of a client payload, as a header and a value.
+// Sorting moves only the headers. Sketches are kept apart from the values, as
+// they are a minority of them.
 //
 // The zero value is ready to use, and decode reuses the memory of a payload.
 type payload struct {
-	entries  []entry
+	headers  []entryHeader
+	values   []entryValue
 	sketches []sketchValue
 	tags     rankedTags
 }
@@ -56,42 +64,46 @@ func (p *payload) decode(r *stream.Reader, duration uint64) error {
 	maxOffset := duration * 1000
 
 	for r.NextMetric() {
-		e := entry{
-			nameRef:       r.NameRef(),
+		h := entryHeader{
+			nameRef:      r.NameRef(),
+			resourcesRef: r.ResourcesRef(),
+			value:        uint32(len(p.values)),
+		}
+		v := entryValue{
 			tagsetRef:     r.ClientTagsRef(),
-			resourcesRef:  r.ResourcesRef(),
 			originInfoRef: r.OriginInfoRef(),
 			metricType:    r.Type(),
 			card:          cardFromPB(r.Cardinality()),
 		}
-		switch e.metricType {
+		switch v.metricType {
 		case pb.MetricType_Count, pb.MetricType_MergeableGauge, pb.MetricType_Sketch:
 		default:
-			return malformed("metric type %v is not accepted", e.metricType)
+			return malformed("metric type %v is not accepted", v.metricType)
 		}
 		// without numPoints, every metric has one point
 		if !r.NextPoint() {
 			return r.Err()
 		}
 
-		switch e.metricType {
+		switch v.metricType {
 		case pb.MetricType_Count:
-			e.value = r.Value()
+			v.value = r.Value()
 		case pb.MetricType_MergeableGauge:
-			e.value = r.Value()
-			e.offset = r.GaugeOffset()
-			if uint64(e.offset) >= maxOffset {
-				return malformed("gauge offset %d ms exceeds the window duration", e.offset)
+			v.value = r.Value()
+			v.offset = r.GaugeOffset()
+			if uint64(v.offset) >= maxOffset {
+				return malformed("gauge offset %d ms exceeds the window duration", v.offset)
 			}
 		case pb.MetricType_Sketch:
 			var s sketchValue
 			s.sum, s.min, s.max, s.cnt = r.SketchSummary()
 			s.numBins = r.SketchNumBins()
 			s.keys, s.cnts = r.SketchBins()
-			e.sketch = uint32(len(p.sketches))
+			v.sketch = uint32(len(p.sketches))
 			p.sketches = append(p.sketches, s)
 		}
-		p.entries = append(p.entries, e)
+		p.headers = append(p.headers, h)
+		p.values = append(p.values, v)
 	}
 	return r.Err()
 }

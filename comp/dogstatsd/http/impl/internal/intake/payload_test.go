@@ -78,15 +78,22 @@ func TestDecode(t *testing.T) {
 	var p payload
 	require.NoError(t, p.decode(r, windowDuration))
 
-	require.Equal(t, []entry{
-		{metricType: pb.MetricType_Count, card: cardLow, nameRef: 1, tagsetRef: 1, resourcesRef: 1, originInfoRef: 1, value: 5},
-		{metricType: pb.MetricType_MergeableGauge, card: cardLow, nameRef: 2, tagsetRef: 1, originInfoRef: 1, value: 1.5, offset: 250},
-		{metricType: pb.MetricType_Count, card: cardHigh, nameRef: 1, tagsetRef: 1},
-		{metricType: pb.MetricType_Sketch, card: cardHigh, nameRef: 1, tagsetRef: 2},
-	}, p.entries)
+	require.Equal(t, []entryHeader{
+		{nameRef: 1, resourcesRef: 1, value: 0},
+		{nameRef: 2, value: 1},
+		{nameRef: 1, value: 2},
+		{nameRef: 1, value: 3},
+	}, p.headers)
+	require.Equal(t, []entryValue{
+		{metricType: pb.MetricType_Count, card: cardLow, tagsetRef: 1, originInfoRef: 1, value: 5},
+		{metricType: pb.MetricType_MergeableGauge, card: cardLow, tagsetRef: 1, originInfoRef: 1, value: 1.5, offset: 250},
+		{metricType: pb.MetricType_Count, card: cardHigh, tagsetRef: 1},
+		{metricType: pb.MetricType_Sketch, card: cardHigh, tagsetRef: 2, sketch: 0},
+	}, p.values)
+
 	keys, cnts := sketchBins(t, clientPayload())
 	require.Equal(t, []sketchValue{{sum: 10, min: 1, max: 6, cnt: 3, numBins: 2, keys: keys, cnts: cnts}}, p.sketches)
-	require.Equal(t, []string{"a", "b"}, r.DictTagsetTags(p.entries[3].tagsetRef))
+	require.Equal(t, []string{"a", "b"}, r.DictTagsetTags(p.values[3].tagsetRef))
 }
 
 func TestDecodeErrors(t *testing.T) {
