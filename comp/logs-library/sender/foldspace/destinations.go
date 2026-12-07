@@ -19,7 +19,10 @@ import (
 )
 
 const (
-	defaultMaxInflight     = 16
+	// maxOpenBuffers is how many routes can accumulate a batch at once. The
+	// library counts every open buffer against max_inflight_payloads, so the
+	// Agent sets the pool itself and sizes that bound around it.
+	maxOpenBuffers         = 2
 	defaultPipelineDepth   = 8
 	defaultStateRequest    = 5 * 1024 * 1024
 	defaultShutdownTimeout = 15 * time.Second
@@ -83,16 +86,19 @@ type DestinationConfig struct {
 	BatchWait time.Duration
 }
 
-// ErrWindowing is returned when max_inflight_payloads is below S × pipeline_depth.
+// ErrWindowing is returned when max_inflight_payloads cannot hold every
+// sender's full window beside the open buffers: S × pipeline_depth + open
+// buffers.
 type ErrWindowing struct {
 	Senders       int
 	PipelineDepth int
+	OpenBuffers   int
 	MaxInflight   int
 }
 
 func (e ErrWindowing) Error() string {
-	return fmt.Sprintf("logs_config.foldspace.max_inflight_payloads (%d) must be >= sender count (%d) × pipeline_depth (%d)",
-		e.MaxInflight, e.Senders, e.PipelineDepth)
+	return fmt.Sprintf("logs_config.foldspace.max_inflight_payloads (%d) must be >= sender count (%d) × pipeline_depth (%d) + open buffers (%d)",
+		e.MaxInflight, e.Senders, e.PipelineDepth, e.OpenBuffers)
 }
 
 // BuildDestinationConfig maps Endpoints onto foldspace senders.
@@ -112,9 +118,6 @@ func BuildDestinationConfig(cfg pkgconfigmodel.Reader, endpoints *config.Endpoin
 		pipelineDepth = defaultPipelineDepth
 	}
 	maxInflight := cfg.GetInt("logs_config.foldspace.max_inflight_payloads")
-	if maxInflight <= 0 {
-		maxInflight = defaultMaxInflight
-	}
 	stateBytes := cfg.GetInt("logs_config.foldspace.state_request_bytes")
 	if stateBytes <= 0 {
 		stateBytes = defaultStateRequest
@@ -184,8 +187,14 @@ func BuildDestinationConfig(cfg pkgconfigmodel.Reader, endpoints *config.Endpoin
 	if len(senders) == 0 {
 		return nil, errors.New("foldspace requires at least one endpoint")
 	}
-	if len(senders)*pipelineDepth > maxInflight {
-		return nil, ErrWindowing{Senders: len(senders), PipelineDepth: pipelineDepth, MaxInflight: maxInflight}
+	// Unset, the bound is exactly what every sender's full window and the open
+	// buffers need. Set, it has to hold at least that much.
+	windows := len(senders)*pipelineDepth + maxOpenBuffers
+	if maxInflight <= 0 {
+		maxInflight = windows
+	}
+	if windows > maxInflight {
+		return nil, ErrWindowing{Senders: len(senders), PipelineDepth: pipelineDepth, OpenBuffers: maxOpenBuffers, MaxInflight: maxInflight}
 	}
 
 	coreEndpoints := make([]Endpoint, len(senders))
@@ -242,6 +251,7 @@ func BuildDestinationConfig(cfg pkgconfigmodel.Reader, endpoints *config.Endpoin
 		Core: Config{
 			Endpoints:              coreEndpoints,
 			MaxInflightPayloads:    maxInflight,
+			MaxOpenBuffers:         maxOpenBuffers,
 			BatchCapacity:          batchCapacity,
 			MaxPayloadBytes:        maxPayload,
 			Compression:            compression,
