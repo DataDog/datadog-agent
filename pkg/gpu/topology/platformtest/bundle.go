@@ -17,6 +17,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -184,6 +185,9 @@ func readJSON(path string, v any) error {
 	}
 	return nil
 }
+
+// platformNamePattern is what a bundle's platform name may look like.
+var platformNamePattern = regexp.MustCompile(`^[a-z0-9][a-z0-9.-]*$`)
 
 func (m *Manifest) validate() error {
 	switch {
