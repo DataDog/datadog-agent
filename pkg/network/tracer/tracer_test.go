@@ -249,6 +249,8 @@ func (s *TracerSuite) TestTCPShortLived() {
 	// Wait for the kernel to finish the socket before the first check. The SK tracer sends a close
 	// event from both tcp_close and tcp_done; if a check runs between them, the second event is
 	// reported again after the connection was already seen as closed.
+	// TODO: Remove this wait once the SK tracer sends a single close event per connection, and
+	// test the case where its close events land in different checks.
 	waitForTCPSocketTeardown(t, c.LocalAddr(), c.RemoteAddr())
 
 	require.EventuallyWithT(t, func(collect *assert.CollectT) {
