@@ -42,6 +42,7 @@ type component struct {
 	log      log.Component
 	ac       autodiscovery.Component
 	rcclient rcclient.Component
+	lifetime context.Context
 	// activeConfigs maps a DO config_id to the DO check config currently scheduled for it.
 	activeConfigs map[string]activeConfigEntry
 	// managedBases maps a base integration config Digest to the bookkeeping needed to restore it.
@@ -54,16 +55,22 @@ type component struct {
 
 // NewComponent creates a new Data Observability query actions component
 func NewComponent(reqs Requires) (Provides, error) {
+	lifetime, stop := context.WithCancel(context.Background())
 	c := &component{
 		log:           reqs.Log,
 		ac:            reqs.Ac,
 		rcclient:      reqs.RcClient,
+		lifetime:      lifetime,
 		activeConfigs: make(map[string]activeConfigEntry),
 		managedBases:  make(map[string]*managedBaseEntry),
 	}
 
 	reqs.Lc.Append(compdef.Hook{
 		OnStart: c.start,
+		OnStop: func(context.Context) error {
+			stop()
+			return nil
+		},
 	})
 
 	return Provides{Comp: c}, nil
@@ -91,8 +98,9 @@ func (c *component) GetConfigErrors() map[string]types.ErrorMsgSet {
 // providers sequentially and blocks on each streaming provider until its first message arrives,
 // before proceeding to the next provider.
 //
-// RC configs are declarative snapshots so only the latest matters. The RC callback writes to
-// outCh with replace semantics: if autodiscovery hasn't consumed the previous update yet, the
+// Oracle owner replacements are applied against the current Autodiscovery revision.
+// Other RC configs are declarative snapshots so only the latest matters. The RC callback
+// writes to outCh with replace semantics: if autodiscovery hasn't consumed the previous update yet, the
 // old entry is replaced with the latest one. Unschedule entries from the dropped update are
 // preserved to prevent check leaks. outCh is closed when ctx is cancelled so the config poller
 // goroutine can observe teardown.
@@ -101,20 +109,22 @@ func (c *component) Stream(ctx context.Context) <-chan integration.ConfigChanges
 	// Unblock autodiscovery's LoadAndRun — it blocks on <-ch until the first message arrives.
 	outCh <- integration.ConfigChanges{}
 
-	var (
-		mu     sync.Mutex
-		closed bool
-	)
+	ctx, cancel := context.WithCancel(ctx)
+	var detachLifecycle func() bool
+	if c.lifetime != nil {
+		detachLifecycle = context.AfterFunc(c.lifetime, cancel)
+	}
+	stopped := func() bool {
+		return ctx.Err() != nil || (c.lifetime != nil && c.lifetime.Err() != nil)
+	}
+
+	// Updates and owner revisions both change the desired Oracle projection.
+	var mu sync.Mutex
 
 	// sendChanges delivers changes to outCh under mu. The channel is capacity-1; when full,
 	// the old entry is drained and its Unschedule events are merged into changes to prevent
-	// check leaks. mu also guards against writing to a closed channel after shutdown.
+	// check leaks. The caller holds mu to prevent writes during shutdown.
 	sendChanges := func(changes integration.ConfigChanges) {
-		mu.Lock()
-		defer mu.Unlock()
-		if closed {
-			return
-		}
 		select {
 		case outCh <- changes:
 		default:
@@ -129,31 +139,75 @@ func (c *component) Stream(ctx context.Context) <-chan integration.ConfigChanges
 			default:
 			}
 			changes.Unschedule = append(dropped.Unschedule, changes.Unschedule...)
-			outCh <- changes // safe: mu held, closed=false, channel was just drained
+			outCh <- changes
 		}
 	}
 
-	// subscribeAndWait subscribes to the RC product and blocks until ctx is cancelled.
+	owner, ownerBound := c.ac.(autodiscovery.ProviderConfigReplacer)
+	var oracleIntents map[string]rcUpdate
 	subscribeAndWait := func() {
 		c.rcclient.Subscribe(data.ProductDOQueryActions, func(updates map[string]state.RawConfig, applyStatus func(string, state.ApplyStatus)) {
-			changes := c.onRCUpdate(updates, applyStatus)
+			mu.Lock()
+			defer mu.Unlock()
+			if stopped() {
+				return
+			}
+
+			var changes integration.ConfigChanges
+			if ownerBound {
+				result := c.applyOracleRCUpdate(ctx, owner, oracleIntents, c.decodeRCUpdates(updates))
+				if stopped() {
+					return
+				}
+				oracleIntents = result.intents
+				for path, status := range result.statuses {
+					applyStatus(path, status)
+				}
+				changes = c.applyLegacyRCUpdate(result.legacy, applyStatus)
+			} else {
+				changes = c.onRCUpdate(updates, applyStatus)
+			}
 			if !changes.IsEmpty() {
 				sendChanges(changes)
 			}
 		})
 		c.log.Info("Subscribed to RC DO_QUERY_ACTIONS product for Data Observability query actions")
-		<-ctx.Done()
+		if !ownerBound {
+			<-ctx.Done()
+			return
+		}
+
+		for !stopped() {
+			mu.Lock()
+			configs, revision := owner.GetProviderConfigs("oracle")
+			replacements := c.oracleReplacements(configs, oracleCandidates(configs), oracleIntents, nil)
+			if !stopped() {
+				owner.ApplyProviderConfigReplacements("oracle", revision, replacements)
+			}
+			mu.Unlock()
+
+			select {
+			case <-ctx.Done():
+				return
+			case <-revision:
+			}
+		}
 	}
 
 	go func() {
 		defer func() {
-			// Close outCh so the config poller goroutine can observe shutdown.
-			// mu prevents a concurrent RC callback from writing to the closed channel.
+			cancel()
+			if detachLifecycle != nil {
+				detachLifecycle()
+			}
+
 			mu.Lock()
 			defer mu.Unlock()
-			closed = true
 			close(outCh)
 		}()
+		if stopped() {
+			return
+		}
 
 		// Check immediately: the file config provider runs before this one in LoadAndRun,
 		// so a supported integration is typically already available when Stream() is called.

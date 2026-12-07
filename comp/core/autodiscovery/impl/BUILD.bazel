@@ -11,6 +11,7 @@ go_library(
         "configmgr_nodiscovery.go",
         "multimap.go",
         "preparation.go",
+        "provider_configs.go",
         "secrets.go",
         "setup.go",
         "stats.go",

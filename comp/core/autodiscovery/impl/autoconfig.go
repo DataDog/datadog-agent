@@ -144,7 +144,10 @@ func NewComponent(deps Requires) Provides {
 	}
 }
 
-var _ autodiscoverydef.Component = (*AutoConfig)(nil)
+var (
+	_ autodiscoverydef.Component              = (*AutoConfig)(nil)
+	_ autodiscoverydef.ProviderConfigReplacer = (*AutoConfig)(nil)
+)
 
 type listenerCandidate struct {
 	factory listeners.ServiceListenerFactory
@@ -506,6 +509,16 @@ func (ac *AutoConfig) loadRegisteredProviders(ctx context.Context) {
 	}
 }
 
+// GetProviderConfigs implements autodiscovery.ProviderConfigReplacer.
+func (ac *AutoConfig) GetProviderConfigs(name string) (map[uint64]integration.Config, <-chan struct{}) {
+	return ac.cfgMgr.getProviderConfigs(name)
+}
+
+// ApplyProviderConfigReplacements implements autodiscovery.ProviderConfigReplacer.
+func (ac *AutoConfig) ApplyProviderConfigReplacements(name string, revision <-chan struct{}, replacements map[uint64][]integration.Config) bool {
+	return ac.cfgMgr.applyProviderConfigReplacements(name, revision, replacements)
+}
+
 // GetAllConfigs returns all resolved and non-template configs known to
 // AutoConfig.
 func (ac *AutoConfig) GetAllConfigs() []integration.Config {
@@ -581,8 +594,14 @@ func (ac *AutoConfig) initializeConfiguration(config *integration.Config) error 
 // processNewConfig store (in template cache) and resolves a given config,
 // publishing the resulting scheduling changes.
 func (ac *AutoConfig) processNewConfig(config integration.Config) {
+	if ac.prepareConfig(&config) {
+		ac.cfgMgr.processNewConfig(config)
+	}
+}
+
+func (ac *AutoConfig) prepareConfig(config *integration.Config) bool {
 	// add default metrics to collect to JMX checks
-	if check.CollectDefaultMetrics(config) {
+	if check.CollectDefaultMetrics(*config) {
 		metrics := ac.store.getJMXMetricsForConfigName(config.Name)
 		if len(metrics) == 0 {
 			log.Infof("%s doesn't have an additional metric configuration file: not collecting default metrics", config.Name)
@@ -591,14 +610,13 @@ func (ac *AutoConfig) processNewConfig(config integration.Config) {
 		}
 	}
 
-	err := ac.initializeConfiguration(&config)
+	err := ac.initializeConfiguration(config)
 	if err != nil {
 		log.Errorf("Config %s (source %s) could not initialize: %v", config.Name, config.Source, err)
 		errorStats.setConfigError(config.Name, err.Error())
-		return
+		return false
 	}
-
-	ac.cfgMgr.processNewConfig(config)
+	return true
 }
 
 // AddListeners tries to initialise the listeners listed in the given configs. A first
@@ -792,6 +810,10 @@ func (ac *AutoConfig) processRefreshConfig(origin string) {
 	}
 
 	ac.logs.Infof("Found config '%v' using refreshed secret. Refreshing config.", rawConfig.Name)
+	if rawConfig.Name == oracleCheckName {
+		ac.cfgMgr.refreshOracleConfig(origin)
+		return
+	}
 	ac.processRemovedConfigs([]integration.Config{rawConfig})
 	ac.processNewConfig(rawConfig)
 }

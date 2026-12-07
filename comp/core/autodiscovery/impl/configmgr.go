@@ -51,6 +51,12 @@ type configManager interface {
 	// interface apply to only one config.
 	processDelConfigs(configs []integration.Config)
 
+	processProviderConfigChanges(*configPoller, []integration.Config, []preparedProviderConfig)
+	removeProviderConfigs(*configPoller)
+	getProviderConfigs(string) (map[uint64]integration.Config, <-chan struct{})
+	applyProviderConfigReplacements(string, <-chan struct{}, map[uint64][]integration.Config) bool
+	refreshOracleConfig(string)
+
 	// mapOverLoadedConfigs calls the given function with a map of all
 	// loaded configs (those which have been scheduled but not unscheduled).
 	// The call is made with the manager's lock held, so callers should perform
@@ -99,6 +105,8 @@ type reconcilingConfigManager struct {
 	// providers, keyed by its digest.  This is the "base truth" of configs --
 	// the set of new configs processed net deleted configs.
 	activeConfigs map[string]integration.Config
+
+	oracleConfigs providerConfigState
 
 	// activeServices contains an entry for each service from the listeners,
 	// keyed by its serviceID and with its AD identifiers stored separately.
@@ -150,6 +158,7 @@ func newReconcilingConfigManager(secretResolver secrets.Component, healthPlatfor
 	cm := &reconcilingConfigManager{
 		publish:                publish,
 		activeConfigs:          map[string]integration.Config{},
+		oracleConfigs:          newProviderConfigState(),
 		activeServices:         map[string]serviceAndADIDs{},
 		templatesByADID:        newMultimap(),
 		servicesByADID:         newMultimap(),
@@ -235,7 +244,10 @@ func (cm *reconcilingConfigManager) processDelService(svc listeners.Service) {
 func (cm *reconcilingConfigManager) processNewConfig(config integration.Config) {
 	cm.m.Lock()
 	defer cm.m.Unlock()
+	cm.processNewConfigLocked(config)
+}
 
+func (cm *reconcilingConfigManager) processNewConfigLocked(config integration.Config) {
 	changedIDsOfSecretsWithConfigs := make(map[checkid.ID]checkid.ID)
 
 	digest := config.Digest()
@@ -310,7 +322,10 @@ func (cm *reconcilingConfigManager) processNewConfig(config integration.Config) 
 func (cm *reconcilingConfigManager) processDelConfigs(configs []integration.Config) {
 	cm.m.Lock()
 	defer cm.m.Unlock()
+	cm.processDelConfigsLocked(configs)
+}
 
+func (cm *reconcilingConfigManager) processDelConfigsLocked(configs []integration.Config) {
 	var allChanges integration.ConfigChanges
 	// Services matching any removed template. They are reconciled once, after
 	// every template of the batch is removed: reconciling a service against a
@@ -609,16 +624,37 @@ func (cm *reconcilingConfigManager) removeStaticConfigIndex(config integration.C
 //
 // This method must be called with cm.m locked.
 func (cm *reconcilingConfigManager) applyChanges(changes integration.ConfigChanges) integration.ConfigChanges {
+	// Oracle projections can resolve to the same digest as another active config.
+	scheduledOracle := cm.oracleConfigs.scheduled
+	published := integration.ConfigChanges{
+		Unschedule: changes.Unschedule[:0],
+		Schedule:   changes.Schedule[:0],
+	}
 	for _, cfg := range changes.Unschedule {
 		digest := cfg.Digest()
+		if cfg.Name == oracleCheckName {
+			if scheduledOracle[digest] > 1 {
+				scheduledOracle[digest]--
+				continue
+			}
+			delete(scheduledOracle, digest)
+		}
 		delete(cm.scheduledConfigs, digest)
+		published.UnscheduleConfig(cfg)
 	}
 	for _, cfg := range changes.Schedule {
 		digest := cfg.Digest()
+		if cfg.Name == oracleCheckName {
+			scheduledOracle[digest]++
+			if scheduledOracle[digest] > 1 {
+				continue
+			}
+		}
 		cm.scheduledConfigs[digest] = cfg
+		published.ScheduleConfig(cfg)
 	}
 
-	return changes
+	return published
 }
 
 // changedCheckIDs returns a map with the config instance IDs that changed

@@ -354,3 +354,211 @@ func TestOracleStreamDeliversRemoteConfig(t *testing.T) {
 		t.Fatal("timed out waiting for stream shutdown")
 	}
 }
+
+type oracleOwnerTestAD struct {
+	*mockAutodiscovery
+	configs      map[uint64]integration.Config
+	revision     chan struct{}
+	replacements map[uint64][]integration.Config
+	beforeApply  func()
+}
+
+func (ac *oracleOwnerTestAD) GetProviderConfigs(string) (map[uint64]integration.Config, <-chan struct{}) {
+	return ac.configs, ac.revision
+}
+
+func (ac *oracleOwnerTestAD) ApplyProviderConfigReplacements(_ string, revision <-chan struct{}, replacements map[uint64][]integration.Config) bool {
+	if ac.beforeApply != nil {
+		ac.beforeApply()
+	}
+	if revision != ac.revision {
+		return false
+	}
+	ac.replacements = replacements
+	return true
+}
+
+func (ac *oracleOwnerTestAD) publish(configs map[uint64]integration.Config) {
+	ac.configs = configs
+	previous := ac.revision
+	ac.revision = make(chan struct{})
+	close(previous)
+}
+
+func TestOracleStreamReconcilesOwnerRevisions(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		base := oracleTestConfig()
+		changed := base
+		changed.Instances = []integration.Data{integration.Data(string(base.Instances[0]) + "after_reload: true\n"), base.Instances[1]}
+		c, rc := newStreamComponent(t, []integration.Config{base})
+		owner := &oracleOwnerTestAD{
+			mockAutodiscovery: c.ac.(*mockAutodiscovery),
+			configs:           map[uint64]integration.Config{1: base},
+			revision:          make(chan struct{}),
+		}
+		c.ac = owner
+		lifetime, stop := context.WithCancel(t.Context())
+		defer stop()
+		c.lifetime = lifetime
+		out := c.Stream(t.Context())
+		<-out
+		synctest.Wait()
+		require.Equal(t, 1, rc.Subscribers(string(data.ProductDOQueryActions)))
+
+		apply := func(payload []byte, want state.ApplyState) {
+			t.Helper()
+			count := 0
+			rc.Update(
+				string(data.ProductDOQueryActions),
+				map[string]state.RawConfig{"path": {Config: payload, Metadata: state.Metadata{ID: "remote-id"}}},
+				func(path string, status state.ApplyStatus) {
+					require.Equal(t, "path", path)
+					require.Equal(t, want, status.State, status.Error)
+					count++
+				},
+			)
+			require.Equal(t, 1, count)
+			synctest.Wait()
+			require.Equal(t, 1, count)
+			require.Empty(t, out, "Oracle changes must not use the legacy stream")
+		}
+
+		configID := "manual-oracle"
+		valid := oracleTestQuery("orcl.SALES")
+		apply(buildPayloadJSON(t, configID, "db:1521/sales", []QuerySpec{valid}), state.ApplyStateAcknowledged)
+		require.Len(t, owner.replacements[1], 2)
+		require.Equal(t, c.String(), owner.replacements[1][0].Provider)
+		require.Contains(t, string(owner.replacements[1][0].Instances[0]), "config_id: remote-id")
+		require.Equal(t, base.Instances[1:], owner.replacements[1][1].Instances)
+
+		apply([]byte("{"), state.ApplyStateError)
+		require.Empty(t, owner.replacements)
+
+		apply(buildPayloadJSON(t, configID, "db:1521/sales", []QuerySpec{valid}), state.ApplyStateAcknowledged)
+		invalid := valid
+		invalid.TimeoutSeconds = 0
+		apply(buildPayloadJSON(t, configID, "db:1521/sales", []QuerySpec{invalid}), state.ApplyStateError)
+		require.Len(t, owner.replacements[1], 2)
+
+		postgres := integration.Config{
+			Name:      "postgres",
+			Instances: []integration.Data{integration.Data("host: db:1521/sales\ndata_observability:\n  enabled: true\n")},
+		}
+		owner.mockAutodiscovery.configs = []integration.Config{postgres, changed}
+
+		owner.publish(map[uint64]integration.Config{2: changed})
+		synctest.Wait()
+		require.NotContains(t, owner.replacements, uint64(1))
+		require.Len(t, owner.replacements[2], 2)
+		require.Contains(t, string(owner.replacements[2][0].Instances[0]), "after_reload: true")
+		apply(buildPayloadJSON(t, configID, "db:1521/sales", []QuerySpec{valid}), state.ApplyStateAcknowledged)
+
+		owner.publish(map[uint64]integration.Config{1: base, 2: changed})
+		synctest.Wait()
+		require.Empty(t, owner.replacements, "two owners with the same source and endpoint are ambiguous")
+		owner.publish(map[uint64]integration.Config{2: changed})
+		synctest.Wait()
+		require.Len(t, owner.replacements[2], 2)
+
+		owner.publish(nil)
+		synctest.Wait()
+		require.Empty(t, owner.replacements)
+
+		otherQuery := oracleTestQuery("orcl.OTHER")
+		apply(buildPayloadJSON(t, configID, "db:1521/other", []QuerySpec{otherQuery}), state.ApplyStateError)
+		owner.publish(map[uint64]integration.Config{2: changed})
+		synctest.Wait()
+		require.Empty(t, owner.replacements, "a valid change to an unmatched target replaces the old intent")
+
+		other := base
+		other.Instances = []integration.Data{integration.Data("server: db\nservice_name: other\ndata_observability:\n  enabled: true\n")}
+		owner.publish(map[uint64]integration.Config{3: other})
+		synctest.Wait()
+		require.Len(t, owner.replacements[3], 1)
+		require.Contains(t, string(owner.replacements[3][0].Instances[0]), "dbname: orcl.OTHER")
+
+		owner.beforeApply = func() {
+			owner.beforeApply = nil
+			owner.publish(map[uint64]integration.Config{4: other})
+		}
+		rc.Update(string(data.ProductDOQueryActions), nil, func(string, state.ApplyStatus) {
+			t.Error("empty snapshot has no status to report")
+		})
+		synctest.Wait()
+		require.Empty(t, owner.replacements)
+		owner.publish(map[uint64]integration.Config{5: other})
+		synctest.Wait()
+		require.Empty(t, owner.replacements, "deleted intents are not replayed")
+
+		apply(buildPayloadJSON(t, configID, "db:1521/other", []QuerySpec{otherQuery}), state.ApplyStateAcknowledged)
+		warehouse := integration.Config{Name: "postgres", Instances: []integration.Data{
+			integration.Data("host: warehouse\ndata_observability:\n  enabled: true\n"),
+		}}
+		owner.mockAutodiscovery.configs = []integration.Config{warehouse, other}
+		rc.Update(string(data.ProductDOQueryActions), map[string]state.RawConfig{
+			"path": {Config: buildPayloadJSON(t, configID, "warehouse", singleQuery)},
+		}, func(_ string, status state.ApplyStatus) {
+			require.Equal(t, state.ApplyStateAcknowledged, status.State, status.Error)
+		})
+		select {
+		case changes := <-out:
+			require.Len(t, changes.Schedule, 1)
+			require.Equal(t, "postgres", changes.Schedule[0].Name)
+		default:
+			t.Fatal("explicit retarget to PostgreSQL did not produce stream changes")
+		}
+		require.Empty(t, owner.replacements)
+
+		stop()
+		_, ok := <-out
+		require.False(t, ok)
+		owner.beforeApply = func() { t.Error("watcher or RC callback ran after cancellation") }
+		owner.publish(map[uint64]integration.Config{6: other})
+		rc.Update(string(data.ProductDOQueryActions), nil, func(string, state.ApplyStatus) {
+			t.Error("canceled callback reported status")
+		})
+	})
+}
+
+func TestOracleStreamRetriesStaleRevisions(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		base := oracleTestConfig()
+		c, rc := newStreamComponent(t, []integration.Config{base})
+		owner := &oracleOwnerTestAD{
+			mockAutodiscovery: c.ac.(*mockAutodiscovery),
+			configs:           map[uint64]integration.Config{1: base},
+			revision:          make(chan struct{}),
+		}
+		c.ac = owner
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		out := c.Stream(ctx)
+		<-out
+		synctest.Wait()
+
+		var attempts uint64
+		owner.beforeApply = func() {
+			attempts++
+			owner.publish(map[uint64]integration.Config{1 + attempts: base})
+			if attempts == 3 {
+				owner.beforeApply = nil
+			}
+		}
+		statuses := make([]state.ApplyStatus, 0, 1)
+		rc.Update(
+			string(data.ProductDOQueryActions),
+			map[string]state.RawConfig{"path": {Config: buildPayloadJSON(t, "do-oracle-test", "db:1521/sales", []QuerySpec{oracleTestQuery("orcl.SALES")})}},
+			func(_ string, status state.ApplyStatus) {
+				require.Equal(t, uint64(3), attempts)
+				require.Empty(t, owner.replacements)
+				statuses = append(statuses, status)
+			},
+		)
+		require.Len(t, statuses, 1)
+		require.Equal(t, state.ApplyStateError, statuses[0].State)
+
+		synctest.Wait()
+		require.Len(t, owner.replacements[4], 2)
+		require.Len(t, statuses, 1, "the watcher replays intent without reporting RC status")
+	})
+}
