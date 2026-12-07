@@ -5705,7 +5705,8 @@ properties:
             description: >
               Service names allowed for anomaly detection ingestion when
               default_service_policy is "block". Matches service:<name> tags on
-              external metrics; log-derived virtual metrics bypass this filter.
+              external metrics and logs; log-derived virtual metrics bypass this
+              filter.
           blocked_services:
             node_type: setting
             type: array
@@ -5715,7 +5716,8 @@ properties:
             description: >
               Service names blocked from anomaly detection ingestion when
               default_service_policy is "allow". Matches service:<name> tags on
-              external metrics; log-derived virtual metrics bypass this filter.
+              external metrics and logs; log-derived virtual metrics bypass this
+              filter.
           default_service_policy:
             node_type: setting
             type: string
