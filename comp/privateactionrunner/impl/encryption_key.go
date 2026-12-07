@@ -7,11 +7,17 @@ package privateactionrunnerimpl
 
 import (
 	"context"
+	"crypto"
+	"encoding/base64"
 	"errors"
+	"fmt"
 	"net/http"
 	"time"
 
 	"github.com/cenkalti/backoff/v7"
+	"github.com/go-jose/go-jose/v4"
+
+	"github.com/DataDog/datadog-agent/comp/core/delegatedauth/common"
 
 	parconfig "github.com/DataDog/datadog-agent/pkg/privateactionrunner/adapters/config"
 	"github.com/DataDog/datadog-agent/pkg/privateactionrunner/libs/runnerkey"
@@ -21,6 +27,10 @@ import (
 
 // encryptionKeyRegistrationTimeout bounds the background registration retries.
 const encryptionKeyRegistrationTimeout = 5 * time.Minute
+
+// workloadEnrollmentGrant is the WIF grant that authorizes runner enrollment. Key
+// registration is part of setting up the runner, so it uses the same grant.
+const workloadEnrollmentGrant = "par_enrollment"
 
 // encryptionKeyRetryInterval spaces attempts to obtain a key the runner started without.
 const encryptionKeyRetryInterval = 30 * time.Second
@@ -114,7 +124,7 @@ func (p *PrivateActionRunner) registerEncryptionKey(ctx context.Context, cfg *pa
 		ctx, cancel := context.WithTimeout(ctx, encryptionKeyRegistrationTimeout)
 		defer cancel()
 		_, err := backoff.Retry(ctx, func() (struct{}, error) {
-			return struct{}{}, stopRetryingRegistration(opms.RegisterEncryptionKey(ctx, p.coreConfig, cfg, key))
+			return struct{}{}, stopRetryingRegistration(p.registerEncryptionKeyOnce(ctx, cfg, key))
 		}, backoff.WithMaxElapsedTime(encryptionKeyRegistrationTimeout))
 		var httpErr *opms.HTTPError
 		switch {
@@ -127,6 +137,46 @@ func (p *PrivateActionRunner) registerEncryptionKey(ctx context.Context, cfg *pa
 			p.logger.Warnf("Failed to register private action runner encryption key %s: %v", key.ID(), err)
 		}
 	}()
+}
+
+// registerEncryptionKeyOnce makes one registration attempt. A runner using WIF also
+// sends a workload token bound to its identity key, which Datadog requires for
+// runners enrolled through WIF. Where Datadog does not serve that route yet, it
+// registers with the runner JWT alone.
+func (p *PrivateActionRunner) registerEncryptionKeyOnce(ctx context.Context, cfg *parconfig.Config, key *runnerkey.Key) error {
+	if !p.wifEnrollmentEnabled() || p.delegatedAuth == nil {
+		return opms.RegisterEncryptionKey(ctx, p.coreConfig, cfg, key)
+	}
+	thumbprint, err := identityKeyThumbprint(cfg)
+	if err != nil {
+		return backoff.Permanent(err)
+	}
+	token, err := p.delegatedAuth.GetWorkloadToken(ctx, "api_key", common.WorkloadTokenRequest{
+		Grants:        []string{workloadEnrollmentGrant},
+		JWKThumbprint: thumbprint,
+	})
+	if err != nil {
+		return fmt.Errorf("request encryption key registration workload token: %w", err)
+	}
+	err = opms.RegisterEncryptionKeyWithWorkloadToken(ctx, p.coreConfig, cfg, key, token)
+	var httpErr *opms.HTTPError
+	if errors.As(err, &httpErr) && httpErr.StatusCode == http.StatusNotFound {
+		return opms.RegisterEncryptionKey(ctx, p.coreConfig, cfg, key)
+	}
+	return err
+}
+
+// identityKeyThumbprint returns the RFC 7638 SHA-256 thumbprint of the runner's
+// identity public key, the key WIF tokens for this runner are bound to.
+func identityKeyThumbprint(cfg *parconfig.Config) (string, error) {
+	if cfg.PrivateKey == nil {
+		return "", errors.New("runner has no identity key")
+	}
+	thumbprint, err := (&jose.JSONWebKey{Key: &cfg.PrivateKey.PublicKey}).Thumbprint(crypto.SHA256)
+	if err != nil {
+		return "", fmt.Errorf("compute identity key thumbprint: %w", err)
+	}
+	return base64.RawURLEncoding.EncodeToString(thumbprint), nil
 }
 
 // stopRetryingRegistration marks a registration error as permanent when resending the

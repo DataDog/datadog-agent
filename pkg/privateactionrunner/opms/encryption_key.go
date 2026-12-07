@@ -9,6 +9,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 
@@ -19,6 +20,9 @@ import (
 
 const (
 	registerEncryptionKeyPath = "/api/unstable/on-prem-management-service/runner/encryption-key"
+	// registerEncryptionKeyWorkloadPath also requires a WIF workload token, so the
+	// registration proves the runner still holds its cloud identity.
+	registerEncryptionKeyWorkloadPath = registerEncryptionKeyPath + "/workload_token"
 
 	// EncryptionKeyIDClaim binds the registered key to the identity-signed runner JWT.
 	EncryptionKeyIDClaim = "encryption_key_id"
@@ -46,10 +50,20 @@ type RegisterEncryptionKeyAttributes struct {
 // The call is authenticated by the runner JWT, signed with the identity key, and is
 // idempotent: registering the same key again changes nothing.
 func RegisterEncryptionKey(ctx context.Context, coreCfg model.Reader, cfg *config.Config, key *runnerkey.Key) error {
-	return NewClient(coreCfg, cfg).(*client).registerEncryptionKey(ctx, key)
+	return NewClient(coreCfg, cfg).(*client).registerEncryptionKey(ctx, key, "")
 }
 
-func (c *client) registerEncryptionKey(ctx context.Context, key *runnerkey.Key) error {
+// RegisterEncryptionKeyWithWorkloadToken registers the key like RegisterEncryptionKey,
+// and also sends workloadToken, a WIF workload token bound to the identity key.
+// OPMS requires it for runners enrolled through WIF.
+func RegisterEncryptionKeyWithWorkloadToken(ctx context.Context, coreCfg model.Reader, cfg *config.Config, key *runnerkey.Key, workloadToken string) error {
+	if workloadToken == "" {
+		return errors.New("workload token is required")
+	}
+	return NewClient(coreCfg, cfg).(*client).registerEncryptionKey(ctx, key, workloadToken)
+}
+
+func (c *client) registerEncryptionKey(ctx context.Context, key *runnerkey.Key, workloadToken string) error {
 	body, err := json.Marshal(RegisterEncryptionKeyRequest{Data: RegisterEncryptionKeyData{
 		Type: "encryption_key",
 		ID:   key.ID(),
@@ -62,13 +76,11 @@ func (c *client) registerEncryptionKey(ctx context.Context, key *runnerkey.Key) 
 		return fmt.Errorf("failed to marshal encryption key registration: %w", err)
 	}
 
-	_, _, err = c.makeRequest(
-		ctx,
-		http.MethodPost,
-		c.endpointURL(registerEncryptionKeyPath),
-		bytes.NewReader(body),
-		map[string]any{EncryptionKeyIDClaim: key.ID()},
-		http.StatusOK, http.StatusNoContent,
-	)
+	claims := map[string]any{EncryptionKeyIDClaim: key.ID()}
+	if workloadToken == "" {
+		_, _, err = c.makeRequest(ctx, http.MethodPost, c.endpointURL(registerEncryptionKeyPath), bytes.NewReader(body), claims, http.StatusOK, http.StatusNoContent)
+		return err
+	}
+	_, _, err = c.makeRequestWithWorkloadToken(ctx, http.MethodPost, c.endpointURL(registerEncryptionKeyWorkloadPath), bytes.NewReader(body), claims, workloadToken, http.StatusOK, http.StatusNoContent)
 	return err
 }

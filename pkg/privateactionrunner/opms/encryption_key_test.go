@@ -37,7 +37,7 @@ func TestRegisterEncryptionKey(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	require.NoError(t, newTestClient(t, srv).registerEncryptionKey(context.Background(), key))
+	require.NoError(t, newTestClient(t, srv).registerEncryptionKey(context.Background(), key, ""))
 
 	assert.Equal(t, registerEncryptionKeyPath, gotPath)
 	assert.Equal(t, "encryption_key", gotBody.Data.Type)
@@ -45,6 +45,50 @@ func TestRegisterEncryptionKey(t *testing.T) {
 	assert.Equal(t, runnerkey.KeyType, gotBody.Data.Attributes.KeyType)
 	assert.Equal(t, key.EncodedPublicKey(), gotBody.Data.Attributes.PublicKey)
 	assert.Equal(t, key.ID(), gotKeyIDClaim)
+}
+
+func TestRegisterEncryptionKeyWithWorkloadToken(t *testing.T) {
+	key, err := runnerkey.Generate()
+	require.NoError(t, err)
+
+	var gotPath, gotAuthorization, gotKeyIDClaim string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotPath = r.URL.Path
+		gotAuthorization = r.Header.Get("Authorization")
+		claims := jwt.MapClaims{}
+		_, _, err := jwt.NewParser().ParseUnverified(r.Header.Get(app.JwtHeaderName), claims)
+		require.NoError(t, err)
+		gotKeyIDClaim, _ = claims[EncryptionKeyIDClaim].(string)
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	defer srv.Close()
+
+	client := newTestClient(t, srv)
+	// Configured extra headers cannot replace the workload credential.
+	client.config.OpmsExtraHeaders = map[string]string{"Authorization": "Bearer other"}
+	require.NoError(t, client.registerEncryptionKey(context.Background(), key, "workload-token"))
+
+	assert.Equal(t, registerEncryptionKeyWorkloadPath, gotPath)
+	assert.Equal(t, "Bearer workload-token", gotAuthorization)
+	assert.Equal(t, key.ID(), gotKeyIDClaim, "the runner JWT is still sent")
+}
+
+func TestRegisterEncryptionKeyWithWorkloadTokenDoesNotFollowRedirects(t *testing.T) {
+	key, err := runnerkey.Generate()
+	require.NoError(t, err)
+	redirected := false
+	target := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { redirected = true }))
+	defer target.Close()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, target.URL, http.StatusTemporaryRedirect)
+	}))
+	defer srv.Close()
+
+	err = newTestClient(t, srv).registerEncryptionKey(context.Background(), key, "workload-token")
+	var httpErr *HTTPError
+	require.ErrorAs(t, err, &httpErr)
+	assert.Equal(t, http.StatusTemporaryRedirect, httpErr.StatusCode)
+	assert.False(t, redirected)
 }
 
 func TestRegisterEncryptionKeyReturnsHTTPError(t *testing.T) {
@@ -55,7 +99,7 @@ func TestRegisterEncryptionKeyReturnsHTTPError(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	err = newTestClient(t, srv).registerEncryptionKey(context.Background(), key)
+	err = newTestClient(t, srv).registerEncryptionKey(context.Background(), key, "")
 	var httpErr *HTTPError
 	require.ErrorAs(t, err, &httpErr)
 	assert.Equal(t, http.StatusNotFound, httpErr.StatusCode)

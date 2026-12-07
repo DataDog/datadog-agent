@@ -422,6 +422,33 @@ func (c *client) makeRequest(
 	extraJwtClaims map[string]any,
 	expectedStatusCodes ...int,
 ) ([]byte, http.Header, error) {
+	return c.doRequest(ctx, method, url, body, extraJwtClaims, "", expectedStatusCodes...)
+}
+
+// makeRequestWithWorkloadToken is makeRequest that also sends a WIF workload token
+// as the bearer credential. The request does not follow redirects, so the token
+// is only sent to url.
+func (c *client) makeRequestWithWorkloadToken(
+	ctx context.Context,
+	method string,
+	url string,
+	body io.Reader,
+	extraJwtClaims map[string]any,
+	workloadToken string,
+	expectedStatusCodes ...int,
+) ([]byte, http.Header, error) {
+	return c.doRequest(ctx, method, url, body, extraJwtClaims, workloadToken, expectedStatusCodes...)
+}
+
+func (c *client) doRequest(
+	ctx context.Context,
+	method string,
+	url string,
+	body io.Reader,
+	extraJwtClaims map[string]any,
+	workloadToken string,
+	expectedStatusCodes ...int,
+) ([]byte, http.Header, error) {
 	req, err := http.NewRequestWithContext(ctx, method, url, body)
 	if err != nil {
 		return nil, nil, fmt.Errorf("error creating HTTP request: %w", err)
@@ -444,7 +471,15 @@ func (c *client) makeRequest(
 	for k, v := range c.config.OpmsExtraHeaders {
 		req.Header.Set(k, v)
 	}
-	res, err := c.httpClient.Do(req)
+	httpClient := c.httpClient
+	if workloadToken != "" {
+		// Set after the extra headers, which cannot replace the workload credential.
+		req.Header.Set("Authorization", "Bearer "+workloadToken)
+		noRedirect := *c.httpClient
+		noRedirect.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+		httpClient = &noRedirect
+	}
+	res, err := httpClient.Do(req)
 	if err != nil {
 		return nil, nil, fmt.Errorf("error making HTTP request: %w", err)
 	}
