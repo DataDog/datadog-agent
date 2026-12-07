@@ -16,6 +16,7 @@ import (
 	hostname "github.com/DataDog/datadog-agent/comp/core/hostname/hostnameinterface/def"
 	log "github.com/DataDog/datadog-agent/comp/core/log/def"
 	tagger "github.com/DataDog/datadog-agent/comp/core/tagger/def"
+	"github.com/DataDog/datadog-agent/comp/dogstatsd/http/impl/internal/spool"
 	filterlist "github.com/DataDog/datadog-agent/comp/filterlist/def"
 	"github.com/DataDog/datadog-agent/pkg/metrics"
 )
@@ -28,6 +29,9 @@ type server struct {
 	filterList filterlist.Component
 	telemetry  *telemetryStore
 	out        serializer
+	// spool stores the payloads of the aggregation endpoint, which is served
+	// only with a spool.
+	spool *spool.Spool
 
 	http *http.Server
 }
@@ -68,7 +72,9 @@ func (s *server) start(ctx context.Context) error {
 	mux := &http.ServeMux{}
 	mux.Handle("POST /series", &seriesHandler{newBase("series")})
 	mux.Handle("POST /sketches", &sketchesHandler{newBase("sketches")})
-	mux.Handle(aggregateURLPattern, &aggregateHandler{newBase("aggregate")})
+	if s.spool != nil {
+		mux.Handle(aggregateURLPattern, &aggregateHandler{handlerBase: newBase("aggregate"), spool: s.spool})
+	}
 
 	var p http.Protocols
 	p.SetHTTP1(true)
