@@ -6,14 +6,18 @@
 package observerimpl
 
 import (
+	"context"
 	"fmt"
 	"strings"
 	"testing"
 
+	recorderdef "github.com/DataDog/datadog-agent/comp/anomalydetection/recorder/def"
 	telemetry "github.com/DataDog/datadog-agent/comp/core/telemetry/def"
 	telemetryimpl "github.com/DataDog/datadog-agent/comp/core/telemetry/impl"
 	compdef "github.com/DataDog/datadog-agent/comp/def"
 	configmock "github.com/DataDog/datadog-agent/pkg/config/mock"
+	"github.com/DataDog/datadog-agent/pkg/util/option"
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
@@ -298,4 +302,61 @@ func TestLogMetricsMatchingFromAgentConfig(t *testing.T) {
 			require.Equal(t, defaults.patternIdleTTLSeconds, actual.patternIdleTTLSeconds)
 		})
 	}
+}
+
+func TestNewComponentIngestLogServiceFilterStartup(t *testing.T) {
+	startObserver := func(t *testing.T, yamlCfg string) *observerImpl {
+		t.Helper()
+		cfg := configmock.NewFromYAML(t, yamlCfg)
+		lc := &testLifecycle{}
+		provides, err := NewComponent(Requires{
+			Config:    cfg,
+			Telemetry: telemetryimpl.NewMock(t),
+			Recorder:  option.None[recorderdef.Component](),
+			Lifecycle: lc,
+		})
+		require.NoError(t, err)
+		obs := provides.Comp.(*observerImpl)
+		t.Cleanup(func() {
+			for _, hook := range lc.hooks {
+				if hook.OnStop != nil {
+					_ = hook.OnStop(context.Background())
+				}
+			}
+		})
+		return obs
+	}
+
+	t.Run("block policy with empty allowed_services blocks all logs and skips agentLogTap", func(t *testing.T) {
+		obs := startObserver(t, `
+logs_config:
+  experimental_adaptive_sampling:
+    smart_severity_profiles:
+      enabled: true
+anomaly_detection:
+  ingest:
+    default_service_policy: block
+`)
+		assert.Nil(t, obs.agentLogTap)
+		h := obs.GetHandle("logs")
+		h.ObserveLog(&countingTagsLogView{source: "docker", service: "checkout", status: "info", content: "drop"})
+		assert.Empty(t, obs.logsCh)
+	})
+
+	t.Run("allow policy with untagged_policy=block skips agentLogTap and blocks untagged logs", func(t *testing.T) {
+		obs := startObserver(t, `
+logs_config:
+  experimental_adaptive_sampling:
+    smart_severity_profiles:
+      enabled: true
+anomaly_detection:
+  ingest:
+    default_service_policy: allow
+    untagged_policy: block
+`)
+		assert.Nil(t, obs.agentLogTap)
+		h := obs.GetHandle("logs")
+		h.ObserveLog(&countingTagsLogView{source: "docker", status: "info", tags: []string{"env:prod"}, content: "drop"})
+		assert.Empty(t, obs.logsCh)
+	})
 }
