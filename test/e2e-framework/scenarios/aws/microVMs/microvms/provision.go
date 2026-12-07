@@ -133,7 +133,7 @@ func setDockerDataRoot(runner command.Runner, disks []resources.DomainDisk, name
 		}
 
 		args := command.Args{
-			Create: pulumi.Sprintf("systemctl start multi-user.target && mkdir -p /etc/docker && echo -e '{\n\t\"data-root\":\"%s\"\n}' > /etc/docker/daemon.json && systemctl restart docker", d.Mountpoint),
+			Create: pulumi.Sprintf("systemctl start multi-user.target && mkdir -p /etc/docker && echo -e '{\n\t\"data-root\":\"%s\"\n}' > /etc/docker/daemon.json && { systemctl restart docker || { systemctl status --no-pager docker; journalctl --no-pager -b -u docker -u containerd; exit 1; } >&2; }", d.Mountpoint),
 		}
 		done, err := runner.Command(namer.ResourceName("set-docker-data-root"), &args, pulumi.DependsOn(depends))
 		if err != nil {
