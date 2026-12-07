@@ -1162,3 +1162,111 @@ func TestDontScrubNonMapping(t *testing.T) {
 		`- "mysql_password:password"`,
 		`- "mysql_password:password"`)
 }
+
+// The credentials are the examples of the AWS documentation
+const (
+	awsTestAccessKeyID     = "AKIAIOSFODNN7EXAMPLE"
+	awsTestSecretAccessKey = "wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY"
+)
+
+func TestAWSCredentials(t *testing.T) {
+	id, secret := awsTestAccessKeyID, awsTestSecretAccessKey
+	sessionToken := "IQoJb3JpZ2luX2VjEJr//////////wEaCXVzLWVhc3QtMSJHMEUCIQ=="
+	for _, tc := range []struct {
+		name, in, out string
+	}{
+		// Container image history, as written in workload-list.log
+		{"image history ENV",
+			`- createdBy: ENV AWS_ACCESS_KEY_ID=` + id + ` AWS_SECRET_ACCESS_KEY=` + secret,
+			`- createdBy: ENV AWS_ACCESS_KEY_ID=AKIA************MPLE AWS_SECRET_ACCESS_KEY=********`},
+		{"image history legacy ENV",
+			`- createdBy: /bin/sh -c #(nop)  ENV AWS_SECRET_ACCESS_KEY=` + secret,
+			`- createdBy: /bin/sh -c #(nop)  ENV AWS_SECRET_ACCESS_KEY=********`},
+		{"image history ENV without equal sign",
+			`- createdBy: /bin/sh -c #(nop)  ENV AWS_SECRET_ACCESS_KEY ` + secret,
+			`- createdBy: /bin/sh -c #(nop)  ENV AWS_SECRET_ACCESS_KEY ********`},
+		{"image history build args",
+			`- createdBy: RUN |2 AWS_ACCESS_KEY_ID=` + id + ` AWS_SECRET_ACCESS_KEY=` + secret + ` /bin/sh -c aws s3 cp s3://bucket/file /tmp/file # buildkit`,
+			`- createdBy: RUN |2 AWS_ACCESS_KEY_ID=AKIA************MPLE AWS_SECRET_ACCESS_KEY=******** /bin/sh -c aws s3 cp s3://bucket/file /tmp/file # buildkit`},
+		// Command lines
+		{"spark-submit",
+			`spark-submit --conf spark.hadoop.fs.s3a.access.key=` + id + ` --conf spark.hadoop.fs.s3a.secret.key=` + secret + ` app.jar`,
+			`spark-submit --conf spark.hadoop.fs.s3a.access.key=AKIA************MPLE --conf spark.hadoop.fs.s3a.secret.key=******** app.jar`},
+		{"cli flag",
+			`aws-cli --aws-secret-access-key=` + secret,
+			`aws-cli --aws-secret-access-key=********`},
+		{"cli flag with space",
+			`run --aws-secret-access-key ` + secret + ` --region us-east-1`,
+			`run --aws-secret-access-key ******** --region us-east-1`},
+		// Key names
+		{"dotted key", `foo.backup.archive.aws.secretkey=` + secret, `foo.backup.archive.aws.secretkey=********`},
+		{"short secret", `AWS_SECRET_ACCESS_KEY=short`, `AWS_SECRET_ACCESS_KEY=********`},
+		{"quoted value", `export AWS_SECRET_ACCESS_KEY="` + secret + `"`, `export AWS_SECRET_ACCESS_KEY="********"`},
+		{"session token",
+			`AWS_SESSION_TOKEN=IQoJb3JpZ2luX2VjEJr//////////wEaCXVzLWVhc3QtMSJHMEUCIQ==`,
+			`AWS_SESSION_TOKEN=********`},
+		{"security token", `aws_security_token = some-token`, `aws_security_token = ********`},
+		{"JSON",
+			`{"accessKeyId":"` + id + `","secretAccessKey":"` + secret + `","sessionToken":"` + sessionToken + `"}`,
+			`{"accessKeyId":"AKIA************MPLE","secretAccessKey":"********","sessionToken":"********"}`},
+		{"STS credentials JSON",
+			`{"Credentials":{"AccessKeyId":"ASIAIOSFODNN7EXAMPLE","SecretAccessKey":"` + secret + `","SessionToken":"` + sessionToken + `"}}`,
+			`{"Credentials":{"AccessKeyId":"ASIA************MPLE","SecretAccessKey":"********","SessionToken":"********"}}`},
+		{"session token without AWS prefix", `session_token=` + sessionToken, `session_token=********`},
+		{"JSON with spaces",
+			`{"accessKeyId" : "` + id + `", "awsSecretKey" : "` + secret + `"}`,
+			`{"accessKeyId" : "AKIA************MPLE", "awsSecretKey" : "********"}`},
+		{"escaped JSON",
+			`"{\"awsSecretKey\":\"` + secret + `\"}"`,
+			`"{\"awsSecretKey\":\"********\"}"`},
+		// Unnamed secrets close to an AWS keyword or an access key ID
+		{"after access key ID",
+			`Using AWS credentials ` + id + `:` + secret,
+			`Using AWS credentials AKIA************MPLE:********`},
+		{"after keyword", `amazon s3 key ` + secret + `, ok`, `amazon s3 key ********, ok`},
+		{"temporary access key ID", `ASIAIOSFODNN7EXAMPLE`, `ASIA************MPLE`},
+		// Left as is
+		{"region", `Using AWS region us-east-1`, `Using AWS region us-east-1`},
+		{"unset variable",
+			`AWS_SECRET_ACCESS_KEY is not set, using the instance profile`,
+			`AWS_SECRET_ACCESS_KEY is not set, using the instance profile`},
+		{"secret without AWS context", `request id ` + secret, `request id ` + secret},
+		{"secret too far from AWS context",
+			`AWS ` + strings.Repeat("x", 70) + ` ` + secret,
+			`AWS ` + strings.Repeat("x", 70) + ` ` + secret},
+		{"lowercase path", `aws s3 cp abcdefghijklmnopqrstuvwxyz/abcdefghijklm /tmp`, `aws s3 cp abcdefghijklmnopqrstuvwxyz/abcdefghijklm /tmp`},
+		{"truncated access key ID", `AKIAIOSFODNN7EXAMPL`, `AKIAIOSFODNN7EXAMPL`},
+		{"access key ID in a word", `XAKIAIOSFODNN7EXAMPLE`, `XAKIAIOSFODNN7EXAMPLE`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cleaned := ScrubLine(tc.in)
+			assert.Equal(t, tc.out, cleaned)
+			assert.Equal(t, cleaned, ScrubLine(cleaned))
+			assertClean(t, tc.in, tc.out)
+		})
+	}
+}
+
+func TestAWSCredentialsYAML(t *testing.T) {
+	assertClean(t,
+		`aws_secret_access_key: `+awsTestSecretAccessKey,
+		`aws_secret_access_key: "********"`)
+	assertClean(t,
+		`  secretAccessKey: `+awsTestSecretAccessKey,
+		`  secretAccessKey: ********`)
+
+	cleaned, err := ScrubYaml([]byte(`instances:
+  - aws_access_key_id: ` + awsTestAccessKeyID + `
+    aws_secret_access_key: ` + awsTestSecretAccessKey + `
+    secretAccessKey: ` + awsTestSecretAccessKey + `
+    AWS_SESSION_TOKEN: some-token
+    SessionToken: other-token
+    region: us-east-1
+`))
+	require.NoError(t, err)
+	assert.NotContains(t, string(cleaned), awsTestSecretAccessKey)
+	assert.NotContains(t, string(cleaned), "some-token")
+	assert.NotContains(t, string(cleaned), "other-token")
+	assert.NotContains(t, string(cleaned), awsTestAccessKeyID)
+	assert.Contains(t, string(cleaned), "region: us-east-1")
+}
