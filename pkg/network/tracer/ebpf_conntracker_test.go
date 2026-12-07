@@ -305,7 +305,8 @@ func TestEBPFConntrackerInitTimeoutReleasesObjects(t *testing.T) {
 		cfg.EnableRuntimeCompiler = false
 		cfg.EnableCORE = false
 	}
-	// expire before the initial dump can complete
+	// the blocking init, whose dump expires before it can complete
+	cfg.ConntrackInitAsync = false
 	cfg.ConntrackInitTimeout = time.Nanosecond
 
 	conntracker, err := NewEBPFConntracker(cfg, nil)
@@ -449,7 +450,11 @@ func TestEBPFConntrackerAsyncInitDoesNotWaitForDump(t *testing.T) {
 	}()
 	waitClosed(t, closeDone, 30*time.Second, "Close did not return while the initial dump was running")
 	closed = true
-	waitClosed(t, e.backfill.Done(), 0, "Close returned before the initial dump goroutine exited")
+	select {
+	case <-e.backfill.Done():
+	default:
+		t.Fatal("Close returned before the initial dump goroutine exited")
+	}
 
 	status = e.initialDumpStatus()
 	assert.Equal(t, backfillIncomplete, status.State)
