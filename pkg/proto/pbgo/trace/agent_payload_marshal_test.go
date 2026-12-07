@@ -1924,3 +1924,26 @@ func TestMarshalAgentPayloadPrepared(t *testing.T) {
 		assert.Len(t, sp.Events, 1)
 	})
 }
+
+// BenchmarkPrepared_Attributes is BenchmarkPrepared_MediumPayload with 8 string attributes
+// per span, so that attribute sorting and sizing are part of the measurement.
+func BenchmarkPrepared_Attributes(b *testing.B) {
+	template := createBenchmarkPayload(100, 0)
+	tp := template.IdxTracerPayloads[0]
+	for _, span := range tp.Chunks[0].Spans {
+		span.Attributes = make(map[uint32]*idx.AnyValue, 8)
+		for k := 0; k < 8; k++ {
+			tp.Strings = append(tp.Strings, "attr-"+string(rune('a'+k)), "value-"+string(rune('a'+k)))
+			n := uint32(len(tp.Strings))
+			span.Attributes[n-2] = &idx.AnyValue{Value: &idx.AnyValue_StringValueRef{StringValueRef: n - 1}}
+		}
+	}
+	b.ReportAllocs()
+	for b.Loop() {
+		ap := cloneAgentPayload(template)
+		prepared := []*PreparedTracerPayload{PrepareTracerPayload(ap.IdxTracerPayloads[0])}
+		if _, err := MarshalAgentPayloadPrepared(ap, prepared); err != nil {
+			b.Fatal(err)
+		}
+	}
+}
