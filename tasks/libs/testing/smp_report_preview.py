@@ -113,7 +113,6 @@ def render(smp, sources, case, report_path, directory):
     rendered = github_flavored_markdown_to_html(
         markdown, options=Options.CMARK_OPT_UNSAFE | Options.CMARK_OPT_HARDBREAKS
     )
-    (directory / "report.html").write_text(rendered, encoding="utf-8")
     return markdown, rendered, validate(markdown, rendered, case, directory)
 
 
