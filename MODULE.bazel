@@ -38,6 +38,13 @@ release_json = use_repo_rule("//bazel/repo:release_json.bzl", "release_json")
 
 release_json(name = "dd_release_json")
 
+# Select the named host platform (e.g. //bazel/platforms:linux_x86_64 on Linux x86_64)
+# so local builds and RBE builds share execution platform exec_properties and cache keys.
+# TODO(agent-build): Expand to other platforms (Linux arm64, macOS, Windows) once we start working on RBE for them.
+host_platform = use_repo_rule("//bazel/platforms:host_platform.bzl", "host_platform")
+
+host_platform(name = "host_platform")
+
 # Instead of the canonical rules_license, we use the version from supply-chain.
 # This allows mixing both old and new license rules during the multi-year
 # migration between the two styles. The rules_license overlay will never be
@@ -77,7 +84,7 @@ archive_override(
 
 bazel_dep(name = "apple_support", version = "2.13.0")  # provides --platforms=@apple_support//platforms:macos_x86_64
 bazel_dep(name = "bazel_features", version = "1.57.0")
-bazel_dep(name = "bazel_lib", version = "3.8.0")
+bazel_dep(name = "bazel_lib", version = "3.9.0")
 bazel_dep(name = "bazel_skylib", version = "1.9.2")
 bazel_dep(name = "buildozer", version = "10.1.0.bcr.1")
 bazel_dep(name = "gawk", version = "5.4.0.bcr.5")
@@ -657,6 +664,12 @@ include("//deps/libffi:libffi.MODULE.bazel")
 include("//deps/libseccomp:libseccomp.MODULE.bazel")
 
 # buildifier: leave-alone
+include("//deps/libselinux:libselinux.MODULE.bazel")
+
+# buildifier: leave-alone
+include("//deps/libsepol:libsepol.MODULE.bazel")
+
+# buildifier: leave-alone
 include("//deps/lua:lua.MODULE.bazel")
 
 # buildifier: leave-alone
@@ -669,13 +682,22 @@ include("//deps/nfsiostat:nfsiostat.MODULE.bazel")
 include("//deps/openscap:openscap.MODULE.bazel")
 
 # buildifier: leave-alone
+include("//deps/popt:popt.MODULE.bazel")
+
+# buildifier: leave-alone
 include("//deps/patchelf:patchelf.MODULE.bazel")
+
+# buildifier: leave-alone
+include("//deps/pcre2:pcre2.MODULE.bazel")
 
 # buildifier: leave-alone
 include("//deps/pulumi:pulumi.MODULE.bazel")
 
 # buildifier: leave-alone
 include("//deps/libpcap:libpcap.MODULE.bazel")
+
+# buildifier: leave-alone
+include("//deps/libpgpr:libpgpr.MODULE.bazel")
 
 # buildifier: leave-alone
 include("//deps/libxml2:libxml2.MODULE.bazel")
@@ -706,6 +728,12 @@ include("//deps/systemd:systemd.MODULE.bazel")
 
 # buildifier: leave-alone
 include("//deps/windows:drivers.MODULE.bazel")
+
+# buildifier: leave-alone
+include("//deps/zstd:zstd.MODULE.bazel")
+
+# buildifier: leave-alone
+include("//deps/zlib:zlib.MODULE.bazel")
 
 # buildifier: leave-alone
 include("//deps/xz:xz.MODULE.bazel")

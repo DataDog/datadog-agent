@@ -500,7 +500,7 @@ func collectRemoteExpvarValuesAt(ctx context.Context, ra *remoteAgentRegistry, c
 	filter := func(agent remoteagentregistry.RegisteredAgent) bool {
 		return isADPAgent(agent) && preferredSessions[remoteAgentIdentity(agent)] == agent.SessionID
 	}
-	responses := callAgentsForServiceFiltered(ctx, ra, TelemetryServiceName, filter, client, processor)
+	responses := callAgentsForServiceFiltered(ctx, ra, TelemetryServiceName, filter, ra.conf.GetDuration("remote_agent.registry.query_timeout"), client, processor)
 	successfulAgents := make(map[string]struct{})
 	activeAgents := make(map[string]struct{})
 	activeByName := make(map[string]bool)

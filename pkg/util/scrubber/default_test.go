@@ -6,8 +6,11 @@
 package scrubber
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
+	"regexp"
+	"slices"
 	"strings"
 	"testing"
 
@@ -839,6 +842,206 @@ func TestSecretBackendCredentials(t *testing.T) {
     vault_token: "********"
     vault_kubernetes_jwt: "********"
     akeyless_access_key: "********"`)
+}
+
+func TestSecretBackendCredentialsJSON(t *testing.T) {
+	// The Helm chart and the Operator set secret_backend_config as a JSON environment variable, that envvars.log
+	// lists as it is and that otel/otel-flare/environment.json holds escaped in a JSON string.
+	config := `{"vault_address":"https://vault.example.com","vault_session":{"vault_auth_type":"approle","vault_role_id":"role","vault_secret_id":"sid-1"},` +
+		`"azure_client_secret":"az-1","azure_client_certificate_password":"az-2","aws_secret_access_key":"aws-1","vault_password":"vp-1",` +
+		`"vault_ldap_password":"lp-1","vault_token":"vt-1","vault_kubernetes_jwt":"jwt-1","akeyless_access_key":"ak-1"}`
+	masked := `{"vault_address":"https://vault.example.com","vault_session":{"vault_auth_type":"approle","vault_role_id":"role","vault_secret_id":"********"},` +
+		`"azure_client_secret":"********","azure_client_certificate_password":"********","aws_secret_access_key":"********","vault_password":"********",` +
+		`"vault_ldap_password":"********","vault_token":"********","vault_kubernetes_jwt":"********","akeyless_access_key":"********"}`
+
+	assertClean(t, ` -  DD_SECRET_BACKEND_CONFIG=`+config, ` -  DD_SECRET_BACKEND_CONFIG=`+masked)
+
+	escape := func(s string) string { return strings.ReplaceAll(s, `"`, `\"`) }
+	assertClean(t,
+		`{"DD_SECRET_BACKEND_CONFIG":"`+escape(config)+`","HOSTNAME":"node-1"}`,
+		`{"DD_SECRET_BACKEND_CONFIG":"`+escape(masked)+`","HOSTNAME":"node-1"}`)
+}
+
+func TestJSONKeys(t *testing.T) {
+	tests := []struct {
+		name, in, out string
+	}{
+		{"password", `{"db_password":"s3cret","user":"bob"}`, `{"db_password":"********","user":"bob"}`},
+		{"password with a space", `{"password": "s3cret"}`, `{"password": "********"}`},
+		{"pwd number", `{"pwd":12345}`, `{"pwd":"********"}`},
+		{"token", `{"auth_token":"s3cret"}`, `{"auth_token":"********"}`},
+		{"jwt boolean", `{"jwt":true}`, `{"jwt":"********"}`},
+		{"secret", `{"client_secret":"s3cret"}`, `{"client_secret":"********"}`},
+		{"secret id", `{"vault_secret_id":"s3cret"}`, `{"vault_secret_id":"********"}`},
+		{"access key", `{"aws_secret_access_key":"s3cret"}`, `{"aws_secret_access_key":"********"}`},
+		{"private key", `{"private_key":"s3cret"}`, `{"private_key":"********"}`},
+		{"consumer key", `{"consumer_key":"s3cret","token_id":"s3cret"}`, `{"consumer_key":"********","token_id":"********"}`},
+		{"snmp", `{"community_string":"s3cret","authKey":"s3cret"}`, `{"community_string":"********","authKey":"********"}`},
+		{"header", `{"x-api-key":"s3cret","x-auth-token":"s3cret"}`, `{"x-api-key":"********","x-auth-token":"********"}`},
+		{"exact key", `{"cookie":"s3cret","session_token":"s3cret"}`, `{"cookie":"********","session_token":"********"}`},
+		{"exact key is matched as a whole", `{"cookie_name":"visible"}`, `{"cookie_name":"visible"}`},
+		{"key with a dot", `{"mysql.password":"s3cret"}`, `{"mysql.password":"********"}`},
+		{"spaces around the colon", `{"token" :  "s3cret"}`, `{"token" :  "********"}`},
+		{"escaped quote in the value", `{"password":"s3\"cret"}`, `{"password":"********"}`},
+		{"pretty printed", `    "client_secret": "s3cret",`, `    "client_secret": "********",`},
+		{"escaped", `{"value":"{\"client_secret\":\"s3cret\",\"host\":\"h\"}"}`, `{"value":"{\"client_secret\":\"********\",\"host\":\"h\"}"}`},
+		{"escaped number", `{"value":"{\"pwd\":12345}"}`, `{"value":"{\"pwd\":\"********\"}"}`},
+		{"escaped quote and backslash in an escaped value", `{"value":"{\"password\":\"a\\\"b\\\\c\\n\",\"host\":\"h\"}"}`, `{"value":"{\"password\":\"********\",\"host\":\"h\"}"}`},
+		{"value another rule would rewrite", `{"value":"{\"token_id\":\"abc,0123456789abcdef0123456789abcdef\"}"}`, `{"value":"{\"token_id\":\"********\"}"}`},
+		{"bearer token under a key", `{"Authorization":"Bearer abc","host":"h"}`, `{"Authorization":"********","host":"h"}`},
+		{"nested object is left to its keys", `{"vault_session":{"vault_secret_id":"s3cret"}}`, `{"vault_session":{"vault_secret_id":"********"}}`},
+		{"word in a value", `{"msg":"password reset for token holders"}`, `{"msg":"password reset for token holders"}`},
+		{"key that only starts like a rule", `{"tokens":"visible","secretary":"visible"}`, `{"tokens":"visible","secretary":"visible"}`},
+		{"no value", `{"token":null}`, `{"token":null}`},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			cleaned := ScrubLine(tc.in)
+			assert.Equal(t, tc.out, cleaned)
+			// scrubbing again changes nothing
+			assert.Equal(t, cleaned, ScrubLine(cleaned))
+			if json.Valid([]byte(tc.in)) {
+				assert.True(t, json.Valid([]byte(cleaned)), "the JSON is no longer valid: %s", cleaned)
+			}
+		})
+	}
+}
+
+func TestJSONKeysEscapedByTheOuterJSON(t *testing.T) {
+	// JSON written by hand, then embedded by json.Marshal, which escapes some characters with one backslash
+	for _, secret := range []string{"S3CR3T&1", "S3CR3T<2>", "S3CR3T\t3", "S3CR3T\n4"} {
+		outer, err := json.Marshal(map[string]string{"DD_SECRET_BACKEND_CONFIG": `{"vault_secret_id":"` + secret + `","host":"h"}`})
+		require.NoError(t, err)
+		cleaned := ScrubLine(string(outer))
+		assert.NotContains(t, cleaned, "S3CR3T", "in %s", outer)
+		assert.Contains(t, cleaned, `\"vault_secret_id\":\"********\",\"host\":\"h\"`)
+		assert.True(t, json.Valid([]byte(cleaned)), cleaned)
+	}
+}
+
+func TestJSONKeysKeepENC(t *testing.T) {
+	s := NewWithDefaults()
+	s.SetPreserveENC(true)
+	assert.Equal(t, `{"password":"ENC[db_password]"}`, s.ScrubLine(`{"password":"ENC[db_password]"}`))
+	assert.Equal(t, `{"password":"********"}`, s.ScrubLine(`{"password":"s3cret"}`))
+}
+
+func TestJSONKeysInYAMLString(t *testing.T) {
+	// kubelet_pods.yaml holds the JSON of a pod in an annotation, with its environment variables
+	cleaned, err := ScrubYaml([]byte(`annotations:
+  kubectl.kubernetes.io/last-applied-configuration: |
+    {"env":[{"name":"DD_SECRET_BACKEND_CONFIG","value":"{\"vault_session\":{\"vault_secret_id\":\"sid-1\"}}"}]}
+`))
+	require.NoError(t, err)
+	assert.NotContains(t, string(cleaned), "sid-1")
+	assert.Contains(t, string(cleaned), "vault_secret_id")
+}
+
+func TestJSONKeyCheckAfterAnotherReplacer(t *testing.T) {
+	// A replacer that adds a JSON key to the text, between two replacers of JSON keys: the second one has to see it
+	s := New()
+	s.AddReplacer(SingleLine, matchJSONKey(`a`, nil))
+	s.AddReplacer(SingleLine, Replacer{Regex: regexp.MustCompile(`X`), Repl: []byte(`{"k":"v"}`)})
+	s.AddReplacer(SingleLine, matchJSONKey(`k`, nil))
+	assert.Equal(t, `{"k":"********"}`, s.ScrubLine(`X`))
+}
+
+func TestHoldsJSONKey(t *testing.T) {
+	for in, want := range map[string]bool{
+		`no quote: here`:      false,
+		`a "quoted" word`:     false,
+		`ends with a quote "`: false,
+		`{"k":"v"}`:           true,
+		`"k" : "v"`:           true,
+		"\"k\"\t\t: 1":        true,
+		`{\"k\":\"v\"}`:       true,
+		`"a" "b" "c": 1`:      true,
+		`"a", "b"; c:`:        false,
+		`"`:                   false,
+		``:                    false,
+	} {
+		assert.Equal(t, want, holdsJSONKey([]byte(in)), in)
+	}
+}
+
+func TestHintSlotsShareHints(t *testing.T) {
+	// replacers of a hint slot reuse each other's hint answer, so they must have the same hints
+	hints := map[int][]string{}
+	for _, r := range DefaultScrubber.singleLineReplacers {
+		if r.hintSlot == 0 {
+			continue
+		}
+		if prev, ok := hints[r.hintSlot]; ok {
+			assert.Equal(t, prev, r.Hints, "hint slot %d", r.hintSlot)
+		}
+		hints[r.hintSlot] = r.Hints
+	}
+	assert.NotEmpty(t, hints)
+}
+
+func TestHintSlotsFit(t *testing.T) {
+	// A hint slot at or above maxHintSlots still scrubs right, but its replacers look for their hints one by one
+	for _, r := range DefaultScrubber.singleLineReplacers {
+		assert.Less(t, r.hintSlot, maxHintSlots, "raise maxHintSlots for hint slot %d (hints %v)", r.hintSlot, r.Hints)
+	}
+}
+
+func TestHintSlotCheckedAgainAfterAnotherReplacer(t *testing.T) {
+	// The first replacer of the slot finds no hint, the second replacer adds one: the last replacer of the slot has to
+	// check again
+	s := New()
+	keyRule := matchYAMLKeyEnding(`_?(token|jwt)`, []string{"token"}, []byte(`$1 "********"`))
+	keyRule.hintSlot = 1
+	s.AddReplacer(SingleLine, keyRule)
+	s.AddReplacer(SingleLine, Replacer{Regex: regexp.MustCompile(`^X$`), Repl: []byte(`token: abc`)})
+	s.AddReplacer(SingleLine, keyRule)
+	assert.Equal(t, `token: "********"`, s.ScrubLine(`X`))
+}
+
+func TestAddStrippedKeysJSON(t *testing.T) {
+	t.Cleanup(func() { dynamicReplacers = []Replacer{} })
+	AddStrippedKeys([]string{"foobar"})
+
+	assertClean(t, `{"foobar":"baz","other":"visible"}`, `{"foobar":"********","other":"visible"}`)
+	assertClean(t, `{"value":"{\"foobar\":\"baz\"}"}`, `{"value":"{\"foobar\":\"********\"}"}`)
+
+	newScrubber := NewWithDefaults()
+	assert.Equal(t, `{"foobar":"********"}`, newScrubber.ScrubLine(`{"foobar":"baz"}`))
+
+	// The API key rules add quotes after a comma, so the JSON rules of added keys mask the value before them
+	value := "abc," + strings.Repeat("a", 32)
+	for _, tc := range []struct {
+		name     string
+		scrubber *Scrubber
+	}{{"default scrubber", DefaultScrubber}, {"new scrubber", newScrubber}} {
+		t.Run(tc.name, func(t *testing.T) {
+			assert.Equal(t, `{"foobar":"********"}`, tc.scrubber.ScrubLine(`{"foobar":"`+value+`"}`))
+			assert.Equal(t, `{"value":"{\"foobar\":\"********\"}"}`,
+				tc.scrubber.ScrubLine(`{"value":"{\"foobar\":\"`+value+`\"}"}`))
+		})
+	}
+}
+
+func TestAddStrippedKeysKeepsReplacersOfRunningScrub(t *testing.T) {
+	t.Cleanup(func() { dynamicReplacers = []Replacer{} })
+	regexesOf := func(replacers []Replacer) []*regexp.Regexp {
+		regexes := make([]*regexp.Regexp, len(replacers))
+		for i, replacer := range replacers {
+			regexes[i] = replacer.Regex
+		}
+		return regexes
+	}
+
+	// A running scrub holds the replacers it started with. The spare capacity lets a change in place show up.
+	DefaultScrubber.singleLineReplacers = slices.Grow(DefaultScrubber.singleLineReplacers, 2)
+	runningScrubReplacers := DefaultScrubber.singleLineReplacers
+	regexesBefore := regexesOf(runningScrubReplacers)
+
+	AddStrippedKeys([]string{"foobar"})
+
+	assert.True(t, slices.Equal(regexesBefore, regexesOf(runningScrubReplacers)),
+		"AddStrippedKeys changed the replacers of a running scrub")
+	assertClean(t, `{"foobar":"baz"}`, `{"foobar":"********"}`)
 }
 
 func TestScrubCommandsEnv(t *testing.T) {
