@@ -186,12 +186,15 @@ __maybe_unused static __always_inline void protocol_classifier_entrypoint(struct
         if (!is_tls_record || tls_hdr.content_type != TLS_HANDSHAKE) {
             return;
         }
-    } else if (tls_upgrade_budget > 0 && !is_tls_record) {
-        // The application layer is known and only TLS is still looked for. Spend one packet of the budget, and stop
-        // looking once it runs out. The entry is looked up again because older verifiers lose track of a map-value
-        // pointer held across helper calls. The update isn't atomic (there is no atomic for a byte), so it works from
-        // the live values: a lost decrement only costs a packet, and a TLS layer another CPU set in the meantime keeps
-        // the entry open for the rest of the handshake.
+    } else if (tls_upgrade_budget > 0 && (!is_tls_record || tls_hdr.content_type != TLS_HANDSHAKE)) {
+        // The application layer is known and only a TLS handshake is still looked for. The upgrade starts with a
+        // ClientHello, so other record types are counted as plaintext: their header alone is too weak a match. Spend
+        // one packet of the budget, and stop looking once it runs out. The entry is looked up again because older
+        // verifiers lose track of a map-value pointer held across helper calls. There is no atomic for a byte, so a
+        // lost decrement can cost a packet. A ClientHello on another CPU can race with the budget running out, so
+        // this side re-reads the encryption layer after marking, and the TLS side clears the mark after setting the
+        // layer. Without atomics this narrows the race but can't close it: if the re-read runs before the other CPU's
+        // store is visible, the mark stays and only the ServerHello tags are lost.
         protocol_stack_wrapper_t *wrapper = bpf_map_lookup_elem(&connection_protocol, &normalized_tup);
         if (wrapper) {
             const __u8 budget = wrapper->tls_upgrade_budget;
@@ -200,6 +203,11 @@ __maybe_unused static __always_inline void protocol_classifier_entrypoint(struct
             }
             if (budget <= 1 && !wrapper->stack.layer_encryption) {
                 mark_as_fully_classified(&wrapper->stack);
+                // Keep the compiler from reusing the read above.
+                barrier();
+                if (wrapper->stack.layer_encryption) {
+                    unmark_as_fully_classified(&wrapper->stack);
+                }
             }
         }
         return;
@@ -228,6 +236,12 @@ __maybe_unused static __always_inline void protocol_classifier_entrypoint(struct
         }
         // TLS classification
         update_protocol_information(classification_ctx, protocol_stack, PROTOCOL_TLS);
+        if (tls_upgrade_budget > 0) {
+            // The budget may have run out on another CPU since the snapshot; keep the entry open for the ServerHello.
+            // The barrier keeps the compiler from moving this before the layer is set.
+            barrier();
+            unmark_as_fully_classified(protocol_stack);
+        }
         if (tls_hdr.content_type != TLS_HANDSHAKE) {
             // If the TLS record is not a handshake, we can stop here as we've already marked the protocol as TLS
             // and there is no need to look for additional handshake tags

@@ -107,6 +107,27 @@ func (s *TracerSuite) TestTLSAfterPlaintextUpgrade() {
 		})
 	})
 
+	t.Run("HTTP-CONNECT-TLS-shaped-plaintext", func(t *testing.T) {
+		var conn net.Conn
+		run(t, nil, func(t *testing.T) {
+			target := startTCPEchoServer(t)
+			conn = dialThroughConnectProxy(t, startConnectProxy(t), target)
+			// Plaintext whose first bytes form a valid TLS application data record header. Only a handshake record
+			// may start TLS after a CONNECT, so this must not add the TLS layer.
+			body := []byte("not tls at all")
+			msg := append([]byte{0x17, 0x03, 0x03, 0x00, byte(len(body))}, body...)
+			for i := 0; i < 2*tlsUpgradeBudget; i++ {
+				echoMessage(t, conn, msg)
+			}
+		}, func(t *testing.T) {
+			proxyPort := remotePort(conn)
+			require.EventuallyWithT(t, func(ct *assert.CollectT) {
+				requireOutgoingStack(ct, tr, proxyPort, protocols.Stack{Application: protocols.HTTP})
+			}, 3*time.Second, 100*time.Millisecond, "TLS-shaped plaintext tunnel on port %d not classified as HTTP only", proxyPort)
+			requireFullyClassified(t, tr, conn.LocalAddr(), conn.RemoteAddr())
+		})
+	})
+
 	t.Run("plain-HTTP", func(t *testing.T) {
 		var conn net.Conn
 		run(t, nil, func(t *testing.T) {
@@ -146,9 +167,6 @@ func (s *TracerSuite) TestTLSAfterPlaintextUpgrade() {
 		})
 	})
 
-	// Both MySQL cases use port 3306: mysql.RunServer waits for the server's log line, which names the port inside the
-	// container. Their expected stacks differ (MySQL alone, MySQL with TLS), so neither can pass on the other's
-	// connection.
 	mysqlCase := func(name, port string, withTLS bool, validation func(t *testing.T, port uint16)) {
 		t.Run(name, func(t *testing.T) {
 			var client *mysql.Client
@@ -177,14 +195,14 @@ func (s *TracerSuite) TestTLSAfterPlaintextUpgrade() {
 		})
 	}
 
-	mysqlCase("MySQL-TLS", "3306", true, func(t *testing.T, port uint16) {
+	mysqlCase("MySQL-TLS", "3307", true, func(t *testing.T, port uint16) {
 		require.EventuallyWithT(t, func(ct *assert.CollectT) {
 			c := requireOutgoingStack(ct, tr, port, protocols.Stack{Application: protocols.MySQL, Encryption: protocols.TLS})
 			requireTLSTags(ct, c, 0)
 		}, 3*time.Second, 100*time.Millisecond, "MySQL with TLS on port %d not classified", port)
 	})
 
-	mysqlCase("MySQL-plaintext", "3306", false, func(t *testing.T, port uint16) {
+	mysqlCase("MySQL-plaintext", "3308", false, func(t *testing.T, port uint16) {
 		var c *network.ConnectionStats
 		require.EventuallyWithT(t, func(ct *assert.CollectT) {
 			c = requireOutgoingStack(ct, tr, port, protocols.Stack{Application: protocols.MySQL})
@@ -331,12 +349,17 @@ func dialThroughConnectProxy(t *testing.T, proxy, target string) net.Conn {
 // echo sends n messages on c, one at a time, and reads each echo back.
 func echo(t *testing.T, c net.Conn, n int) {
 	t.Helper()
-	buf := make([]byte, 64)
 	for i := 0; i < n; i++ {
-		msg := []byte("ping " + strconv.Itoa(i))
-		_, err := c.Write(msg)
-		require.NoError(t, err)
-		_, err = io.ReadFull(c, buf[:len(msg)])
-		require.NoError(t, err)
+		echoMessage(t, c, []byte("ping "+strconv.Itoa(i)))
 	}
+}
+
+// echoMessage sends msg on c and reads its echo back.
+func echoMessage(t *testing.T, c net.Conn, msg []byte) {
+	t.Helper()
+	_, err := c.Write(msg)
+	require.NoError(t, err)
+	buf := make([]byte, len(msg))
+	_, err = io.ReadFull(c, buf)
+	require.NoError(t, err)
 }
