@@ -33,7 +33,7 @@ type Report struct {
 type reportOptions struct {
 	dependencies    bool
 	simplifyBomRefs bool
-	osFallback      bool // the report lists the OS packages alone because the application scan ran out of time
+	osFallback      bool // the report lists the OS packages alone because the application scan failed or ran out of time
 }
 
 func newReport(id string, report *types.Report, marshaler cyclonedx.Marshaler, opts reportOptions) (*Report, error) {
@@ -101,7 +101,7 @@ func (r *Report) ID() string {
 }
 
 // OSFallback reports whether the report lists the OS packages alone because
-// the scan with application analyzers ran out of time.
+// the scan with application analyzers failed or ran out of time.
 func (r *Report) OSFallback() bool {
 	return r != nil && r.osFallback
 }

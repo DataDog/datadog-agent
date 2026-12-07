@@ -188,6 +188,7 @@ func TestScanWithOSFallback(t *testing.T) {
 	osReport := &types.Report{ArtifactName: "os"}
 	appReport := &types.Report{ArtifactName: "app"}
 	errScan := errors.New("scan failed")
+	errOSScan := errors.New("OS scan failed")
 
 	// Each scan step plays one call to scan.
 	finish := func(report *types.Report) func(context.Context) (*types.Report, error) {
@@ -287,12 +288,21 @@ func TestScanWithOSFallback(t *testing.T) {
 			wantCalls: []call{{left: 10 * time.Minute, analyzers: app}, {left: 2 * time.Minute, analyzers: osOnly}},
 		},
 		{
-			name:      "application scan fails",
+			name:         "application scan fails",
+			analyzers:    app,
+			timeout:      12 * time.Minute,
+			scans:        []func(context.Context) (*types.Report, error){fail(errScan), finish(osReport)},
+			want:         osReport,
+			wantFallback: true,
+			wantCalls:    []call{{left: 10 * time.Minute, analyzers: app}, {left: 12 * time.Minute, analyzers: osOnly}},
+		},
+		{
+			name:      "application scan and OS rescan fail",
 			analyzers: app,
 			timeout:   12 * time.Minute,
-			scans:     []func(context.Context) (*types.Report, error){fail(errScan)},
-			wantErr:   errScan,
-			wantCalls: []call{{left: 10 * time.Minute, analyzers: app}},
+			scans:     []func(context.Context) (*types.Report, error){fail(errScan), fail(errOSScan)},
+			wantErr:   errOSScan,
+			wantCalls: []call{{left: 10 * time.Minute, analyzers: app}, {left: 12 * time.Minute, analyzers: osOnly}},
 		},
 		{
 			name:      "application scan overruns the wall",

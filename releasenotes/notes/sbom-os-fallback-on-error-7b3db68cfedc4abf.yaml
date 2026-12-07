@@ -1,0 +1,9 @@
+---
+enhancements:
+  - |
+    An SBOM scan with application analyzers, such as ``languages``, that
+    fails now reports the OS packages alone, marked with the
+    ``datadog:scan:OSFallback`` metadata property, as one that runs out of
+    time does. A host scan that hits a failing disk or a broken mount still
+    sends the OS packages of the host, and the Agent logs a warning with the
+    error.

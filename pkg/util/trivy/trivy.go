@@ -89,10 +89,10 @@ func getDefaultArtifactOption(scanOptions sbom.ScanOptions) artifact.Option {
 // application scan. Without a deadline, ddtrivy's walk and analyzer timeouts
 // bound the scan. With one, the deadline alone does. A scan with application
 // analyzers then leaves the last sbom.OSFallbackTimeout before the deadline in
-// reserve. When it runs out of its own time, scanWithOSFallback runs scan
-// again with the OS analyzers alone in the reserve, so target still gets its
-// OS packages. With the reserve or less left, as in a flare, the application
-// scan and the OS scan get half of that time each.
+// reserve. When it fails or runs out of its own time, scanWithOSFallback runs
+// scan again with the OS analyzers alone until the deadline, so target still
+// gets its OS packages. With the reserve or less left, as in a flare, the
+// application scan and the OS scan get half of that time each.
 func scanWithOSFallback(ctx context.Context, target string, scanOptions sbom.ScanOptions, scan func(context.Context, artifact.Option) (*types.Report, error)) (report *types.Report, osFallback bool, err error) {
 	deadline, ok := ctx.Deadline()
 	if !ok {
@@ -118,13 +118,17 @@ func scanWithOSFallback(ctx context.Context, target string, scanOptions sbom.Sca
 	appCtx, cancel := context.WithDeadline(ctx, deadline.Add(-reserve))
 	defer cancel()
 	report, err = scan(appCtx, deadlineOption(scanOptions))
-	// Key on the deadline: a scan cut short can fail with an error that
-	// wraps no deadline error.
-	if err == nil || appCtx.Err() != context.DeadlineExceeded || ctx.Err() != nil {
+	if err == nil || ctx.Err() != nil {
 		return report, false, err
 	}
 
-	log.Warnf("SBOM scan of %s with analyzers %v ran out of time, scanning OS packages only: %v", target, scanOptions.Analyzers, err)
+	// Key on the deadline: a scan cut short can fail with an error that
+	// wraps no deadline error.
+	failure := "failed"
+	if appCtx.Err() == context.DeadlineExceeded {
+		failure = "ran out of time"
+	}
+	log.Warnf("SBOM scan of %s with analyzers %v %s, scanning OS packages only: %v", target, scanOptions.Analyzers, failure, err)
 	osOptions := scanOptions
 	osOptions.Analyzers = []string{OSAnalyzers}
 	report, err = scan(ctx, deadlineOption(osOptions))
@@ -176,7 +180,7 @@ func GetGlobalCollector(cfg config.Component) (*Collector, error) {
 }
 
 // scanFSTrivyReport scans path and reports whether the report lists the OS
-// packages alone because the application scan ran out of time.
+// packages alone because the application scan failed or ran out of time.
 func (c *Collector) scanFSTrivyReport(ctx context.Context, path string, scanOptions sbom.ScanOptions, removeLayers bool) (*types.Report, bool, error) {
 	artifactType := ftypes.TypeContainerImage
 	if removeLayers {
@@ -240,8 +244,8 @@ func (c *Collector) scan(ctx context.Context, artifact artifact.Artifact, applie
 }
 
 // buildReport turns trivyReport into a Report with id. osFallback marks a
-// report that lists the OS packages alone because the application scan ran out
-// of time.
+// report that lists the OS packages alone because the application scan failed
+// or ran out of time.
 func (c *Collector) buildReport(trivyReport *types.Report, id string, osFallback bool) (*Report, error) {
 	log.Debugf("Found OS: %+v", trivyReport.Metadata.OS)
 	pkgCount := 0
