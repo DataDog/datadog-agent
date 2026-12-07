@@ -26,7 +26,7 @@ import (
 	"github.com/NVIDIA/go-nvml/pkg/nvml"
 )
 
-// A capture bundle is a directory written on a GPU host by the capture tool.
+// A capture snapshot is a directory written on a GPU host by the capture tool.
 // It holds raw answers only, never derived ones, and is parsed here, at import,
 // so that a field nobody parsed yet is recovered by re-importing rather than
 // re-capturing:
@@ -38,7 +38,7 @@ import (
 //	raw/proc/...         the captured subset of /proc
 //	raw/cmd/...          tool output (nvidia-smi topo -m, ...), for people only
 //
-// Bundles carry host identity and are never committed: they live in a
+// Snapshots carry host identity and are never committed: they live in a
 // directory outside the repository, named by CapturesEnv, on the machine
 // that uses them.
 const (
@@ -49,12 +49,12 @@ const (
 	ProcDir       = "raw/proc"
 	CommandsDir   = "raw/cmd"
 
-	// BundleFormat and BundleVersion identify the layout above.
-	BundleFormat  = "datadog-gpu-topology-capture"
-	BundleVersion = 1
+	// SnapshotFormat and SnapshotVersion identify the layout above.
+	SnapshotFormat  = "datadog-gpu-topology-capture"
+	SnapshotVersion = 1
 )
 
-// Manifest describes a capture. A bundle is one (platform, driver, firmware)
+// Manifest describes a capture. A snapshot is one (platform, driver, firmware)
 // tuple, so the versions are part of its identity.
 type Manifest struct {
 	Format  string `json:"format"`
@@ -135,8 +135,8 @@ type DumpPair struct {
 	Calls map[string]DumpCall `json:"calls"`
 }
 
-// Bundle is a capture loaded from disk.
-type Bundle struct {
+// Snapshot is a capture loaded from disk.
+type Snapshot struct {
 	Dir      string
 	Manifest Manifest
 	NVML     NVMLDump
@@ -145,9 +145,9 @@ type Bundle struct {
 	Proc     Tree
 }
 
-// Load reads and validates the bundle in dir.
-func Load(dir string) (*Bundle, error) {
-	b := &Bundle{Dir: dir}
+// Load reads and validates the snapshot in dir.
+func Load(dir string) (*Snapshot, error) {
+	b := &Snapshot{Dir: dir}
 	if err := readJSON(filepath.Join(dir, ManifestFile), &b.Manifest); err != nil {
 		return nil, err
 	}
@@ -168,7 +168,7 @@ func Load(dir string) (*Bundle, error) {
 		return nil, fmt.Errorf("%s: %w", ProcDir, err)
 	}
 	if err := b.Validate(); err != nil {
-		return nil, fmt.Errorf("bundle %s: %w", dir, err)
+		return nil, fmt.Errorf("snapshot %s: %w", dir, err)
 	}
 	return b, nil
 }
@@ -186,15 +186,15 @@ func readJSON(path string, v any) error {
 	return nil
 }
 
-// platformNamePattern is what a bundle's platform name may look like.
+// platformNamePattern is what a snapshot's platform name may look like.
 var platformNamePattern = regexp.MustCompile(`^[a-z0-9][a-z0-9.-]*$`)
 
 func (m *Manifest) validate() error {
 	switch {
-	case m.Format != BundleFormat:
-		return fmt.Errorf("format %q is not %q", m.Format, BundleFormat)
-	case m.Version != BundleVersion:
-		return fmt.Errorf("version %d is not supported, only %d is", m.Version, BundleVersion)
+	case m.Format != SnapshotFormat:
+		return fmt.Errorf("format %q is not %q", m.Format, SnapshotFormat)
+	case m.Version != SnapshotVersion:
+		return fmt.Errorf("version %d is not supported, only %d is", m.Version, SnapshotVersion)
 	case !platformNamePattern.MatchString(m.Platform):
 		return fmt.Errorf("platform %q must match %s", m.Platform, platformNamePattern)
 	case m.CapturedAt.IsZero():
@@ -208,7 +208,7 @@ func (m *Manifest) validate() error {
 // Validate checks that the recorded NVML answers are consistent with each
 // other, so that a truncated or hand-edited capture fails at import instead of
 // as a puzzling reader result.
-func (b *Bundle) Validate() error {
+func (b *Snapshot) Validate() error {
 	var errs []error
 	count, err := b.deviceCount()
 	if err != nil {
@@ -254,11 +254,11 @@ func (b *Bundle) Validate() error {
 // for a platform at all.
 var requiredDeviceCalls = []string{"GetUUID", "GetPciInfo", fieldKey(nvml.FI_DEV_NVLINK_LINK_COUNT)}
 
-func (b *Bundle) hasDevice(index int) bool {
+func (b *Snapshot) hasDevice(index int) bool {
 	return index >= 0 && index < len(b.NVML.Devices)
 }
 
-func (b *Bundle) deviceCount() (int, error) {
+func (b *Snapshot) deviceCount() (int, error) {
 	call, ok := b.NVML.System["DeviceGetCount"]
 	if !ok {
 		return 0, errors.New("DeviceGetCount is not recorded")
@@ -284,8 +284,8 @@ func checkReturns(where string, calls map[string]DumpCall) []error {
 	return errs
 }
 
-// Platform decodes the bundle into the model the replay serves.
-func (b *Bundle) Platform() (*Platform, error) {
+// Platform decodes the snapshot into the model the replay serves.
+func (b *Snapshot) Platform() (*Platform, error) {
 	p := &Platform{
 		Name:  b.Manifest.Platform,
 		Pairs: map[PairKey]Pair{},
@@ -499,10 +499,10 @@ func linkKeys(port int) [4]string {
 	}
 }
 
-// Export writes p as a bundle in dir, in the layout the capture tool writes.
+// Export writes p as a snapshot in dir, in the layout the capture tool writes.
 // Tests use it to round-trip the importer without a committed capture.
 func Export(p *Platform, dir string, manifest Manifest) error {
-	manifest.Format, manifest.Version, manifest.Platform = BundleFormat, BundleVersion, p.Name
+	manifest.Format, manifest.Version, manifest.Platform = SnapshotFormat, SnapshotVersion, p.Name
 	if err := manifest.validate(); err != nil {
 		return err
 	}
@@ -599,13 +599,13 @@ func sortedPairKeys(pairs map[PairKey]Pair) []PairKey {
 	return keys
 }
 
-// CapturesEnv names the directory holding local captures, one bundle per
+// CapturesEnv names the directory holding local captures, one snapshot per
 // subdirectory. It is read by the gated comparison test only.
 const CapturesEnv = "GPU_TOPOLOGY_CAPTURES"
 
-// FindBundles returns the bundle directories under root: every directory that
+// FindSnapshots returns the snapshot directories under root: every directory that
 // holds a manifest.json.
-func FindBundles(root string) ([]string, error) {
+func FindSnapshots(root string) ([]string, error) {
 	var dirs []string
 	err := filepath.WalkDir(root, func(path string, d os.DirEntry, err error) error {
 		if err != nil {
@@ -620,7 +620,7 @@ func FindBundles(root string) ([]string, error) {
 }
 
 // Import validates the capture in src and copies it, byte for byte, into
-// capturesDir/<platform>/<capture time>. It returns the new bundle directory.
+// capturesDir/<platform>/<capture time>. It returns the new snapshot directory.
 // capturesDir must be outside the repository or gitignored.
 func Import(src, capturesDir string) (string, error) {
 	b, err := Load(src)
@@ -682,7 +682,7 @@ func copyDir(src, dst string) error {
 }
 
 // IsCaptureShaped reports whether a file looks like part of a capture: a
-// bundle's own file names, an archive, or JSON in the manifest or dump format.
+// snapshot's own file names, an archive, or JSON in the manifest or dump format.
 // The testdata guard uses it, since captures carry host identity and must not
 // be committed.
 func IsCaptureShaped(name string, data []byte) bool {
@@ -707,5 +707,5 @@ func IsCaptureShaped(name string, data []byte) bool {
 	if json.Unmarshal(data, &doc) != nil {
 		return false
 	}
-	return doc.Format == BundleFormat || len(doc.Devices) > 0 || len(doc.Pairs) > 0
+	return doc.Format == SnapshotFormat || len(doc.Devices) > 0 || len(doc.Pairs) > 0
 }

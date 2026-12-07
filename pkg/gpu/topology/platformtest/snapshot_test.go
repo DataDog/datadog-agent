@@ -28,9 +28,9 @@ var testManifest = Manifest{
 	Host:       HostInfo{Arch: "amd64"},
 }
 
-// TestBundleRoundTrip exports every platform in the capture layout and imports
+// TestSnapshotRoundTrip exports every platform in the capture layout and imports
 // it back, so the importer is exercised without a committed capture.
-func TestBundleRoundTrip(t *testing.T) {
+func TestSnapshotRoundTrip(t *testing.T) {
 	for name, p := range All() {
 		t.Run(name, func(t *testing.T) {
 			dir := t.TempDir()
@@ -166,14 +166,14 @@ func TestIsCaptureShaped(t *testing.T) {
 		data string
 		want bool
 	}{
-		"manifest":      {"x/manifest.json", `{}`, true},
-		"dump name":     {"nvml.json", `{}`, true},
-		"archive":       {"host.tar.gz", ``, true},
-		"capture name":  {"p5-capture.txt", ``, true},
-		"dump content":  {"answers.json", `{"system":{},"devices":[{"index":0,"calls":{}}]}`, true},
-		"bundle format": {"m.json", `{"format":"` + BundleFormat + `"}`, true},
-		"golden":        {"expected_shape.json", `{"GPUs":[]}`, false},
-		"text":          {"README.md", `devices`, false},
+		"manifest":        {"x/manifest.json", `{}`, true},
+		"dump name":       {"nvml.json", `{}`, true},
+		"archive":         {"host.tar.gz", ``, true},
+		"capture name":    {"p5-capture.txt", ``, true},
+		"dump content":    {"answers.json", `{"system":{},"devices":[{"index":0,"calls":{}}]}`, true},
+		"snapshot format": {"m.json", `{"format":"` + SnapshotFormat + `"}`, true},
+		"golden":          {"expected_shape.json", `{"GPUs":[]}`, false},
+		"text":            {"README.md", `devices`, false},
 	} {
 		t.Run(name, func(t *testing.T) {
 			assert.Equal(t, tc.want, IsCaptureShaped(tc.file, []byte(tc.data)))
