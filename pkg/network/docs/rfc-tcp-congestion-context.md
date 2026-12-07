@@ -150,6 +150,28 @@ refine it per flavor later.
   may require tracer reload (constants are set at load). Start with a static
   config option; RC only if a live toggle is feasible.
 
+## Implementation findings (2026-12-02, code read, nothing built)
+
+- **Existing hooks:** kprobes on `tcp_enter_loss` and `tcp_enter_recovery`
+  (tracer.c, co-re/tracer-fentry.c) already count RTO/recovery entries into
+  `tcp_event_stats_t`. They do not fire on returns to Open/Disorder/CWR.
+- **`tcp_set_ca_state` is a `static inline` in `include/net/tcp.h`**, so a
+  kprobe on it is not reliable. The `tcp:tcp_cong_state_set` tracepoint is the
+  clean option but its minimum kernel is unverified (tracefs not readable on
+  the dev host, 6.8). Decision needed, in order of preference:
+  A. tracepoint where available (exact), sample-based fallback elsewhere;
+  B. reuse the existing `tcp_enter_loss`/`tcp_enter_recovery` hooks to charge
+     segments to the old state, plus charge at samples to the state observed
+     then (approximate for exits, no new hook);
+  C. samples only.
+- **Payload:** `model.ConnectionBuilder` comes from the external module
+  `github.com/DataDog/agent-payload/v5` (v5.0.217 in go.mod). New fields need a
+  change and release in that repo, then a go.mod bump here. Marshal/encoding
+  cannot be completed locally until then. Agent-side eBPF + `network.ConnectionStats`
+  work can proceed independently.
+- `tcp_stats_t` has `_pad[3]`/`_pad2` slack but the new counters (2 x 5 x u32
+  + mss/cwnd/ssthresh/flavor) exceed it: layout grows, keep it a multiple of 8.
+
 ## Unknown-name logging
 
 Kernel can only hand userspace a bounded fixed-size record. Option: on first
