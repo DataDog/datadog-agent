@@ -6,6 +6,8 @@ load(
     "pkg_attributes",
     "pkg_filegroup",
     "pkg_files",
+    "pkg_mkdirs",
+    "strip_prefix",
 )
 load("//bazel/rules:dd_agent_expand_template.bzl", "dd_agent_expand_template")
 
@@ -71,6 +73,75 @@ pkg_files(
     renames = {"//pkg/config:dogstatsd_config": "etc/datadog-dogstatsd/dogstatsd.yaml.example"},
 )
 
+pkg_mkdirs(
+    name = "config_dir",
+    attributes = pkg_attributes(mode = "0755"),
+    dirs = ["etc/datadog-dogstatsd"],
+)
+
+# ---------------------------------------------------------------------------
+# Package scripts, shared with omnibus through :install_package_scripts
+# ---------------------------------------------------------------------------
+
+exports_files([
+    "package-scripts/deb/preinst",
+    "package-scripts/deb/prerm",
+    "package-scripts/rpm/postrm",
+    "package-scripts/rpm/prerm",
+])
+
+dd_agent_expand_template(
+    name = "deb_postinst",
+    out = "package-scripts/deb/postinst",
+    template = "package-scripts/deb/postinst.in",
+)
+
+dd_agent_expand_template(
+    name = "deb_postrm",
+    out = "package-scripts/deb/postrm",
+    template = "package-scripts/deb/postrm.in",
+)
+
+dd_agent_expand_template(
+    name = "rpm_postinst",
+    out = "package-scripts/rpm/postinst",
+    template = "package-scripts/rpm/postinst.in",
+)
+
+dd_agent_expand_template(
+    name = "rpm_posttrans",
+    out = "package-scripts/rpm/posttrans",
+    template = "package-scripts/rpm/posttrans.in",
+)
+
+dd_agent_expand_template(
+    name = "rpm_preinst",
+    out = "package-scripts/rpm/preinst",
+    template = "package-scripts/rpm/preinst.in",
+)
+
+pkg_files(
+    name = "package_scripts",
+    srcs = [
+        "package-scripts/deb/preinst",
+        "package-scripts/deb/prerm",
+        "package-scripts/rpm/postrm",
+        "package-scripts/rpm/prerm",
+        ":deb_postinst",
+        ":deb_postrm",
+        ":rpm_postinst",
+        ":rpm_posttrans",
+        ":rpm_preinst",
+    ],
+    attributes = pkg_attributes(mode = "0755"),
+    strip_prefix = strip_prefix.from_pkg("package-scripts"),
+)
+
+pkg_install(
+    name = "install_package_scripts",
+    srcs = [":package_scripts"],
+)
+
 # ---------------------------------------------------------------------------
 # Per-distro aggregation and install targets
 # ---------------------------------------------------------------------------
@@ -78,6 +149,7 @@ pkg_files(
 pkg_filegroup(
     name = "debian_files",
     srcs = [
+        ":config_dir",
         ":config_example_files",
         ":systemd_service_gen",
         ":upstart_debian_files",
@@ -93,6 +165,7 @@ pkg_install(
 pkg_filegroup(
     name = "redhat_files",
     srcs = [
+        ":config_dir",
         ":config_example_files",
         ":systemd_service_gen",
         ":upstart_redhat_files",

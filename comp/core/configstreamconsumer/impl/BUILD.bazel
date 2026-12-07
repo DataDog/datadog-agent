@@ -16,7 +16,6 @@ go_library(
         "//comp/core/remoteagent/helper",
         "//comp/core/telemetry/def",
         "//comp/def",
-        "//pkg/api/security",
         "//pkg/api/security/cert",
         "//pkg/config/model",
         "//pkg/configstreambootstrap",

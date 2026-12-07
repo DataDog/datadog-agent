@@ -2582,6 +2582,19 @@ func (s *TracerSuite) TestPreexistingConnectionDirection() {
 
 	// Enable BPF-based system probe
 	tr := setupTracer(t, testConfig())
+
+	// Byte counts are checked exactly, except:
+	//   - in eBPF-less, which misses the first packets of a connection that existed before it
+	//     started, while the connection is still in connStatAttempted, so they aren't checked;
+	//   - where the fentry tracer may undercount bytes (see fentryMayUndercountBytes), so only
+	//     upper bounds are checked: a skipped fexit run can only lose bytes, never add them.
+	// The direction and ports don't depend on byte counting.
+	maxBytes := !tr.config.EnableEbpfless && fentryMayUndercountBytes(tr)
+	exactBytes := !tr.config.EnableEbpfless && !maxBytes
+	if maxBytes {
+		t.Logf("checking only upper bounds on byte counts for the %s tracer on this kernel", ebpftest.GetBuildMode())
+	}
+
 	// Write more data so that the tracer will notice the connection
 	_, err = c.Write(genPayload(clientMessageSize))
 	require.NoError(t, err)
@@ -2608,12 +2621,16 @@ func (s *TracerSuite) TestPreexistingConnectionDirection() {
 		require.True(collect, incoming != nil && outgoing != nil)
 
 		m := outgoing.Monotonic
-		// skip byte counts in ebpfless: for ebpfless pre-existing connections,
-		// byte counts will miss the first couple packets while in connStatAttempted.
-		if !tr.config.EnableEbpfless {
+		switch {
+		case exactBytes:
 			assert.Equal(collect, clientMessageSize, int(m.SentBytes))
 			assert.InDelta(collect, serverMessageSize, int(m.RecvBytes), 1)
-
+		case maxBytes:
+			// The +1 allows for the FIN, as the InDelta above does.
+			assert.LessOrEqual(collect, int(m.SentBytes), clientMessageSize, "outgoing sent bytes over the client payload size")
+			assert.LessOrEqual(collect, int(m.RecvBytes), serverMessageSize+1, "outgoing received bytes over the server payload size")
+		}
+		if !tr.config.EnableEbpfless {
 			assert.Equal(collect, os.Getpid(), int(outgoing.Pid))
 		}
 		assert.Equal(collect, addrPort(server.Address()), int(outgoing.DPort))
@@ -2621,12 +2638,15 @@ func (s *TracerSuite) TestPreexistingConnectionDirection() {
 		assert.Equal(collect, network.OUTGOING, outgoing.Direction)
 
 		m = incoming.Monotonic
-		// skip byte counts in ebpfless: for ebpfless pre-existing connections,
-		// byte counts will miss the first couple packets while in connStatAttempted.
-		if !tr.config.EnableEbpfless {
+		switch {
+		case exactBytes:
 			assert.InDelta(collect, clientMessageSize, int(m.RecvBytes), 1)
 			assert.Equal(collect, serverMessageSize, int(m.SentBytes))
-
+		case maxBytes:
+			assert.LessOrEqual(collect, int(m.RecvBytes), clientMessageSize+1, "incoming received bytes over the client payload size")
+			assert.LessOrEqual(collect, int(m.SentBytes), serverMessageSize, "incoming sent bytes over the server payload size")
+		}
+		if !tr.config.EnableEbpfless {
 			assert.Equal(collect, os.Getpid(), int(incoming.Pid))
 		}
 		assert.Equal(collect, addrPort(server.Address()), int(incoming.SPort))
@@ -2634,6 +2654,19 @@ func (s *TracerSuite) TestPreexistingConnectionDirection() {
 		assert.Equal(collect, network.INCOMING, incoming.Direction)
 	}, 3*time.Second, 100*time.Millisecond, "could not find connection incoming and outgoing connections")
 
+}
+
+// fentryMayUndercountBytes reports whether the fentry tracer can report short byte counts for any
+// connection: on 7.0+ kernels, the kernel skips a fentry/fexit program when an earlier run of it
+// on the same CPU was preempted, and the bytes of the skipped call are lost. From 7.0, full and
+// lazy are the only preemption models on x86-64 and arm64: PREEMPT_NONE and PREEMPT_VOLUNTARY
+// can't be selected where the architecture supports lazy preemption.
+func fentryMayUndercountBytes(tr *Tracer) bool {
+	if tr.ebpfTracer.Type() != connection.TracerTypeFentry {
+		return false
+	}
+	kv, err := kernel.HostVersion()
+	return err == nil && kv >= kernel.VersionCode(7, 0, 0)
 }
 
 func (s *TracerSuite) TestPreexistingEmptyIncomingConnectionDirection() {
@@ -3027,6 +3060,85 @@ func (s *TracerSuite) TestUnconnectedDualStackUDPSendSourceOverride() {
 		assert.Equal(ct, "127.0.0.2", v4[0].Source.String())
 		assert.Equal(ct, "127.0.0.1", v4[0].Dest.String())
 		assert.Equal(ct, uint64(len(payload)), v4[0].Monotonic.SentBytes, "sent bytes")
+	}, 3*time.Second, 100*time.Millisecond)
+}
+
+// TestUnconnectedUDPv6SendSourceOverride covers an unconnected AF_INET6 UDP
+// socket bound to a full IPv6 address that sends with an IPV6_PKTINFO source
+// override. The kernel sends from the override address, not the bound one, so
+// the send must land on a single IPv6 connection with the override as its source.
+func (s *TracerSuite) TestUnconnectedUDPv6SendSourceOverride() {
+	t := s.T()
+	if ebpftest.GetBuildMode() == ebpftest.SK {
+		t.Skip("SK tracer doesn't track unconnected UDP sockets per flow yet")
+	}
+	cfg := testConfig()
+	if !cfg.CollectUDPv6Conns {
+		t.Skip("UDPv6 disabled")
+	}
+
+	bound := netip.MustParseAddr("fd00:dd::1")
+	override := netip.MustParseAddr("fd00:dd::2")
+	// Adding an address that is already present fails, so the test never
+	// deletes an address it didn't add.
+	for _, addr := range []netip.Addr{bound, override} {
+		testutil.RunCommands(t, []string{fmt.Sprintf("ip -6 addr add %s/128 dev lo nodad", addr)}, false)
+		t.Cleanup(func() {
+			testutil.RunCommands(t, []string{fmt.Sprintf("ip -6 addr del %s/128 dev lo", addr)}, true)
+		})
+	}
+
+	tr := setupTracer(t, cfg)
+
+	server, err := net.ListenUDP("udp6", &net.UDPAddr{IP: bound.AsSlice()})
+	require.NoError(t, err)
+	t.Cleanup(func() { server.Close() })
+	require.NoError(t, tracertestutil.SetTestDeadline(server))
+	serverPort := server.LocalAddr().(*net.UDPAddr).Port
+
+	fd, err := unix.Socket(unix.AF_INET6, unix.SOCK_DGRAM, unix.IPPROTO_UDP)
+	require.NoError(t, err)
+	t.Cleanup(func() { unix.Close(fd) })
+	require.NoError(t, unix.SetsockoptInt(fd, unix.IPPROTO_IPV6, unix.IPV6_V6ONLY, 1))
+	require.NoError(t, unix.Bind(fd, &unix.SockaddrInet6{Addr: bound.As16()}))
+	sa, err := unix.Getsockname(fd)
+	require.NoError(t, err)
+	clientPort := sa.(*unix.SockaddrInet6).Port
+
+	payload := []byte("udpv6 send")
+	oob := unix.PktInfo6(&unix.Inet6Pktinfo{Addr: override.As16()})
+	to := &unix.SockaddrInet6{Port: serverPort, Addr: bound.As16()}
+	require.NoError(t, unix.Sendmsg(fd, payload, oob, to, 0))
+
+	buf := make([]byte, 64)
+	n, from, err := server.ReadFromUDP(buf)
+	require.NoError(t, err)
+	require.Equal(t, len(payload), n)
+	require.Equal(t, override.String(), from.IP.String(), "the kernel didn't apply the source override")
+	require.Equal(t, clientPort, from.Port)
+
+	// A connection is only reported when it has new activity, so accumulate the
+	// client-side records across polls, keeping the latest copy of each.
+	client := map[network.StatCookie]network.ConnectionStats{}
+	require.EventuallyWithT(t, func(ct *assert.CollectT) {
+		connections, cleanup := getConnections(ct, tr)
+		defer cleanup()
+		for _, c := range network.FilterConnections(connections, func(cs network.ConnectionStats) bool {
+			return cs.Type == network.UDP && cs.SPort == uint16(clientPort) && cs.DPort == uint16(serverPort)
+		}) {
+			client[c.Cookie] = c
+		}
+		var v6 []network.ConnectionStats
+		for _, c := range client {
+			if !assert.Equal(ct, network.AFINET6, c.Family, "client connection has the wrong family: %s", c) {
+				continue
+			}
+			v6 = append(v6, c)
+		}
+		require.Len(ct, v6, 1, "client connections: %v", client)
+		assert.Equal(ct, override.String(), v6[0].Source.String())
+		assert.Equal(ct, bound.String(), v6[0].Dest.String())
+		assert.Equal(ct, uint64(len(payload)), v6[0].Monotonic.SentBytes, "sent bytes")
 	}, 3*time.Second, 100*time.Millisecond)
 }
 

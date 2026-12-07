@@ -38,11 +38,11 @@ def cmd(app: Application, jobs: tuple[str, ...], *, owners_filepath: Path, json:
     """
     Gets the owners for the specified GitLab CI jobs.
     """
-    import codeowners
+    from utils.jobowners import JobOwners
 
-    owners = codeowners.CodeOwners(owners_filepath.read_text(encoding="utf-8"))
+    owners = JobOwners(owners_filepath.read_text(encoding="utf-8"))
 
-    res = {job: [owner[1] for owner in owners.of(job)] for job in jobs}
+    res = {job: owners.owners_of(job) for job in jobs}
 
     if json:
         from json import dumps

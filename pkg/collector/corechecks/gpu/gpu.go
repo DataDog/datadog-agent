@@ -13,6 +13,8 @@ import (
 	"errors"
 	"fmt"
 	"hash/fnv"
+	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -71,7 +73,6 @@ var _ check.IssueAwareCheck = (*Check)(nil)
 type Check struct {
 	core.CheckBase
 	resourcePublisher   *gpuresources.Publisher
-	peeringScanner      *gpuresources.PeeringScanner
 	readiness           *Readiness
 	collectors          []nvidia.Collector               // collectors for NVML metrics
 	collectorBuilder    *nvidia.CollectorBuilder         // collectorBuilder builds the collectors and retries the ones that failed to be created
@@ -83,6 +84,7 @@ type Check struct {
 	deviceCache         ddnvml.DeviceCache               // deviceCache is a cache of GPU devices
 	spCache             *nvidia.SystemProbeCache         // spCache holds system-probe GPU process metrics
 	prmCache            *nvidia.PRMCache                 // prmCache holds system-probe privileged NVLink metrics
+	migGrEngineActive   func(string) (float64, error)    // migGrEngineActive reads MIG GPM GRAPHICS_UTIL from system-probe
 	gpuConfig           *gpuconfig.Config                // gpuConfig is shared with the system-probe GPU module
 	deviceEvtGatherer   *nvidia.DeviceEventsGatherer     // deviceEvtGatherer asynchronously listens for device events and gathers them
 	stateChanges        *nvidia.StateChangesGatherer     // stateChanges reads the watched values every second and keeps the events of their changes
@@ -119,6 +121,7 @@ type checkTelemetryMetrics struct {
 	missingContainerGpuMapping telemetry.Counter
 	containerMappingFailurePct telemetry.Gauge
 	deviceCount                telemetry.Gauge // emitted as a telemetry metric too in order to send it through COAT
+	gdsReadErrors              telemetry.Counter
 }
 
 // NewReadiness registers GPU readiness before the health probe server and checks start.
@@ -197,6 +200,7 @@ func newCheckTelemetryMetrics(tm telemetry.Component) *checkTelemetryMetrics {
 		missingContainerGpuMapping: tm.NewCounter(CheckName, "missing_container_gpu_mapping", []string{"container_name"}, "Number of containers with no matching GPU device"),
 		containerMappingFailurePct: tm.NewGauge(CheckName, "container_gpu_mapping_failure_pct", nil, "Percentage of GPU containers whose devices could not be fully matched in the last check run"),
 		deviceCount:                tm.NewGauge(CheckName, "device_total", append([]string{"gpu_sharing_mode"}, nvidia.DeviceTelemetryTagNames...), "Number of physical GPU devices"),
+		gdsReadErrors:              tm.NewCounter(CheckName, "gds_read_errors", []string{"reason"}, "Number of failures reading or parsing the GPUDirect Storage driver stats"),
 	}
 }
 
@@ -216,6 +220,10 @@ func (c *Check) Configure(senderManager sender.SenderManager, _ uint64, config, 
 		return err
 	}
 	for _, collectorName := range c.gpuConfig.DisabledCollectors {
+		if collectorName != gdsCollectorName && !nvidia.IsCollectorName(collectorName) {
+			log.Warnf("invalid disabled collector: %s", collectorName)
+			continue
+		}
 		log.Infof("Collector %s is disabled by configuration", collectorName)
 	}
 	c.excludedDeviceUUIDs = make(map[string]struct{})
@@ -269,12 +277,16 @@ func (c *Check) Configure(senderManager sender.SenderManager, _ uint64, config, 
 
 	c.spCache = nil
 	c.prmCache = nil
+	c.migGrEngineActive = nil
 	c.driverEventsEnabled = false
 	c.sysprobeData = newSysprobeDataTracker()
 	var driverEventsSource nvidia.DriverEventsSource
 	if c.gpuConfig.Enabled {
-		if c.gpuConfig.EnableEBPFProbes || c.gpuConfig.PRMEndpointEnabled || c.gpuConfig.DriverEventsEnabled {
+		if c.gpuConfig.EnableEBPFProbes || c.gpuConfig.PRMEndpointEnabled || c.gpuConfig.DriverEventsEnabled || c.gpuConfig.MigGrEndpointEnabled {
 			client := nvidia.NewSystemProbeClient()
+			if c.gpuConfig.MigGrEndpointEnabled {
+				c.migGrEngineActive = newMigGrEngineActiveReader(client)
+			}
 			if c.gpuConfig.EnableEBPFProbes {
 				log.Info("GPU monitoring probe is enabled in system-probe, creating ebpf collectors for all devices")
 				c.spCache = nvidia.NewSystemProbeCache(client)
@@ -333,6 +345,7 @@ func (c *Check) ensureInitCollectors() error {
 		StateChangesGatherer: c.stateChanges,
 		SystemProbeCache:     c.spCache,
 		PRMCache:             c.prmCache,
+		MigGrEngineActive:    c.migGrEngineActive,
 		NodeUnschedulable:    c.nodeUnschedulable,
 		Telemetry:            c.telemetry.collectorTelemetry,
 		Workloadmeta:         c.wmeta,
@@ -417,6 +430,17 @@ func (c *Check) Run() error {
 		return nil
 	}
 
+	// GPUDirect Storage driver stats do not depend on NVML, so they are
+	// collected before the NVML release window and NVML failures below, keeping
+	// their series continuous through a GPU reset. AMD/TPU-only hosts (returned
+	// above) have no nvidia-fs. Reading the procfs file never blocks on NVML.
+	snd, sndErr := c.GetSender()
+	if sndErr == nil {
+		// Commit the metrics even in case of an error
+		defer snd.Commit()
+		c.emitGDSMetrics(snd)
+	}
+
 	// While an NVML release window is active, release NVML and skip
 	// collection so a GPU reset can proceed; re-acquire when the signals clear.
 	if c.shouldReleaseNVML() {
@@ -481,18 +505,17 @@ func (c *Check) Run() error {
 		}
 	}
 
-	snd, err := c.GetSender()
-	if err != nil {
-		return fmt.Errorf("get metric sender: %w", err)
+	if sndErr != nil {
+		return fmt.Errorf("get metric sender: %w", sndErr)
 	}
-	// Commit the metrics even in case of an error
-	defer snd.Commit()
 
 	if err := c.deviceCache.Refresh(); err != nil {
 		return fmt.Errorf("failed to refresh device cache: %w", err)
 	}
-	if err := c.publishResources(snd, currentExecutionTime); err != nil {
-		_ = c.Warnf("GPU resource publication failed: %v", err)
+	if c.resourcePublisher != nil {
+		if err := c.resourcePublisher.Publish(currentExecutionTime, snd); err != nil {
+			_ = c.Warnf("GPU resource publication failed: %v", err)
+		}
 	}
 
 	physicalDevices, err := c.deviceCache.AllPhysicalDevices()
@@ -1160,4 +1183,92 @@ func (c *Check) updateDeviceCountTelemetry(devices []ddnvml.Device) {
 		tags := append([]string{string(mode)}, nvidia.DeviceTelemetryTags(device)...)
 		c.telemetry.metrics.deviceCount.Inc(tags...)
 	}
+}
+
+// migGrRequestTimeout bounds each /mig-gr request, so that a slow system-probe delays a check run by little
+const migGrRequestTimeout = time.Second
+
+// migGrBackoff is how long the check stops asking system-probe for MIG gr_engine_active after a failed request
+const migGrBackoff = time.Minute
+
+// newMigGrEngineActiveReader returns a reader of MIG GPM GRAPHICS_UTIL from system-probe. Calls run one at a time, so
+// that with parallel collectors the timeout only covers the request itself, not the queue in system-probe, and a queued
+// call sees a pause recorded by the call before it instead of sending its own request.
+func newMigGrEngineActiveReader(client *sysprobeclient.CheckClient) func(string) (float64, error) {
+	read := newMigGrReader(func(uuid string) (float64, error) {
+		ctx, cancel := context.WithTimeout(context.Background(), migGrRequestTimeout)
+		defer cancel()
+		return sysprobeclient.GetEndpointWithContext[float64](ctx, client, "/mig-gr?uuid="+url.QueryEscape(uuid), sysconfigtypes.GPUMonitoringModule)
+	}, time.Now)
+	var mu sync.Mutex
+	return func(uuid string) (float64, error) {
+		mu.Lock()
+		defer mu.Unlock()
+		return read(uuid)
+	}
+}
+
+// errMigGrRebaselined is returned for the first value after a failure: system-probe kept its baseline meanwhile, so
+// that value can cover the missed runs rather than the check interval.
+var errMigGrRebaselined = errors.New("system-probe MIG gr_engine_active value discarded: its baseline may predate this check interval")
+
+// newMigGrReader wraps get with a backoff, so that a failing system-probe is not called for each device on each run.
+// The warm-up answer (202, baseline stored), a request too close to the previous one (429) and an NVML release window
+// in system-probe (425, during a GPU reset or MIG reconfiguration) are expected and never pause. An error about one device (404, 500) pauses that device only;
+// any other error (system-probe unreachable or not started, timeout, NVML unavailable there (503), endpoint disabled)
+// pauses every device. After a
+// failure, or when system-probe answers a value without this reader having seen it store the baseline (left by an
+// earlier Agent process or a manual check), the value is discarded, since it can cover more than the check interval.
+func newMigGrReader(get func(uuid string) (float64, error), now func() time.Time) func(string) (float64, error) {
+	var mu sync.Mutex
+	var pausedAll, failedAll time.Time
+	pausedDevice := make(map[string]time.Time)
+	failedDevice := make(map[string]time.Time)
+	// baselined is when system-probe last stored a sample of the device: with a value or with the warm-up 202
+	baselined := make(map[string]time.Time)
+	return func(uuid string) (float64, error) {
+		mu.Lock()
+		t := now()
+		paused := t.Before(pausedAll) || t.Before(pausedDevice[uuid])
+		mu.Unlock()
+		if paused {
+			return 0, errors.New("system-probe MIG gr_engine_active paused after a failed request")
+		}
+		value, err := get(uuid)
+		mu.Lock()
+		defer mu.Unlock()
+		t = now()
+		failed := maxTime(failedAll, failedDevice[uuid])
+		// Strictly after any failure recorded so far, so that the value after this new baseline is used
+		newBaseline := maxTime(t, failed.Add(time.Nanosecond))
+		if err == nil {
+			last, seen := baselined[uuid]
+			baselined[uuid] = newBaseline
+			if !seen || (!failed.IsZero() && !last.After(failed)) {
+				return 0, errMigGrRebaselined
+			}
+			return value, nil
+		}
+		var statusErr *sysprobeclient.StatusCodeError
+		isStatus := errors.As(err, &statusErr)
+		switch {
+		case isStatus && statusErr.StatusCode == http.StatusAccepted:
+			baselined[uuid] = newBaseline
+		case isStatus && (statusErr.StatusCode == http.StatusTooManyRequests || statusErr.StatusCode == http.StatusTooEarly):
+		case isStatus && (statusErr.StatusCode == http.StatusNotFound || statusErr.StatusCode == http.StatusInternalServerError):
+			pausedDevice[uuid] = t.Add(migGrBackoff)
+			failedDevice[uuid] = t
+		default:
+			pausedAll = t.Add(migGrBackoff)
+			failedAll = t
+		}
+		return value, err
+	}
+}
+
+func maxTime(a, b time.Time) time.Time {
+	if a.After(b) {
+		return a
+	}
+	return b
 }
