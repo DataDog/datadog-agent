@@ -198,3 +198,25 @@ Kernel can only hand userspace a bounded fixed-size record. Option: on first
 sight of a non-matching `icsk_ca_ops->name`, write the 16-byte name to a small
 LRU map keyed by name hash; userspace logs each new name once (bounded to e.g.
 32 distinct names) and exports a telemetry counter `unknown_ca_flavor`.
+
+## Increment 1 status (2026-12-03, local, nothing pushed)
+
+Done: config `network_config.collect_tcp_congestion_context` (default false;
+load constant for CO-RE, `-DFEATURE_TCP_CONGESTION_CONTEXT` for runtime); `tcp_stats_t`
+grows 48 -> 112 bytes (`conn_t` 0xa0 -> 0xe0); CO-RE read of algorithm enum
+(unrecognized -> other), mss, cwnd, ssthresh and sample-based per-state segment and
+retransmit counters (index 0 = unknown); `ConnectionStats`/`StatCounters` fields with
+Add/Max/Sub; unit tests; CO-RE tracer objects compile (arm64).
+
+Deviations / not done:
+- **Runtime-compiled and prebuilt tracers report unknown**: `icsk_ca_state` is a
+  bitfield and needs CO-RE relocation.
+- **`snd_wnd` omitted**: the payload (agent-payload PR 546) has no field for it.
+- **Tracepoint (`tcp_cong_state_set`, >= 5.19) not attached yet**: attribution is
+  sample-based only, so segments between two samples are charged to the later state.
+- **Marshal (`format.go`) not done**: waits for the agent-payload release + go.mod bump.
+- Not loaded into a kernel (no root here): verifier acceptance and the per-event
+  cost measurement are unverified. Counter marks are updated without atomics
+  across CPUs, so concurrent samples can rarely double count a delta.
+- `StatCounters` grows 48 bytes x 2 per connection even when off; consider a
+  pointer-to-struct if memory matters.
