@@ -41,7 +41,6 @@ dd_agent_pkg_mklink(
 
 agent_binary_for_package(
     name = "trace_agent_binary",
-    patch_rpath = True,
     prefix = "embedded/bin",
     target = "//cmd/trace-agent:trace-agent-heroku",
 )
@@ -118,10 +117,7 @@ pkg_filegroup(
         ":trace_loader",
         "//cmd/agent/dist:all_files",
         "//cmd/agent/dist:all_python_files",
-        "//deps/agent_integrations:integration_configuration_files",
-        "//deps/agent_integrations:integrations_bin_files",
-        "//deps/agent_integrations:integrations_runtime_files",
-        "//deps/agent_integrations:requirements_agent_release_file",
+        "//deps/agent_integrations:all_files",
         "//packages/agent/product:conf_dir_files",
         "//packages/agent/product:dirs",
         "//packages/agent/python-scripts:all_files",
@@ -134,7 +130,6 @@ pkg_filegroup(
         ":dependencies",
         ":product",
         "//packages/install_dir:embedded",
-        "//packages/install_dir:etc",
     ],
 )
 
@@ -154,6 +149,8 @@ pkg_filegroup(
     srcs = [
         ":everything_checked",
         ":license_files",
+        "//packages:third_party_license_texts",
+        "//packages/install_dir:install_root",
     ],
     package_variables = ":variables",
     prefix = "$(install_dir)",

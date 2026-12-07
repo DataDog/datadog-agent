@@ -66,7 +66,7 @@ func NewComponent(reqs Requires) Provides {
 	return Provides{
 		Comp:          registry,
 		ExpvarSource:  registry.getRemoteAgentExpvars,
-		FlareProvider: flaretypes.NewProvider(registry.fillFlare),
+		FlareProvider: flaretypes.NewProviderWithTimeout(registry.fillFlare, registry.flareQueryTimeout),
 		Status:        status.NewInformationProvider(remoteagentregistryStatus.GetProvider(registry)),
 	}
 }
