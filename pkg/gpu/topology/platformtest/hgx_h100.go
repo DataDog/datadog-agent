@@ -13,17 +13,13 @@ import (
 	"github.com/NVIDIA/go-nvml/pkg/nvml"
 )
 
-func init() {
-	Register("hgx-h100", hgxH100)
-}
-
-// hgxH100 is an 8-GPU HGX H100 baseboard, written from what AWS p5 answers
+// HGXH100 is an 8-GPU HGX H100 baseboard, written from what AWS p5 answers
 // (observed-behaviour catalog, HGX H100 / A100 section): two NUMA nodes of
 // four GPUs, each GPU behind its own PCIe switch with a NIC next to it, and
 // 18 NVLink 4 ports per GPU spread 5/4/4/5 over four NVSwitches that sit on
 // PCIe with real bus IDs. Every GPU reaches every other through the switches,
 // so none has a direct link.
-func hgxH100() *Platform {
+func HGXH100() *Platform {
 	b := NewBuilder("hgx-h100")
 
 	const sockets, gpusPerSocket = 2, 4
@@ -38,15 +34,15 @@ func hgxH100() *Platform {
 		gpuPort := b.Bridge(upstream, fmt.Sprintf("0000:%02x:00.0", bus+2))
 		nicPort := b.Bridge(upstream, fmt.Sprintf("0000:%02x:01.0", bus+2))
 		b.Device(nicPort, fmt.Sprintf("0000:%02x:00.0", bus+4), 0x1d0f, 0x020000)
-		gpus = append(gpus, b.GPU(gpuPort, fmt.Sprintf("0000:%02x:00.0", bus+3), GPUSpec{
-			UUID:              fmt.Sprintf("GPU-00000000-0000-0000-0000-00000000000%d", g),
-			Name:              "NVIDIA H100 80GB HBM3",
-			Architecture:      nvml.DEVICE_ARCH_HOPPER,
-			ComputeCapability: [2]int{9, 0},
-			DeviceID:          0x233010de,
-			Ports:             18,
-			NVLinkVersion:     6, // NVLink 4.0
-		}))
+		gpus = append(gpus, b.GPU(gpuPort, fmt.Sprintf("0000:%02x:00.0", bus+3),
+			WithUUID(fmt.Sprintf("GPU-00000000-0000-0000-0000-00000000000%d", g)),
+			WithName("NVIDIA H100 80GB HBM3"),
+			WithArchitecture(nvml.DEVICE_ARCH_HOPPER),
+			WithComputeCapability(9, 0),
+			WithDeviceID(0x233010de),
+			WithPorts(18),
+			WithNVLinkVersion(6), // NVLink 4.0
+		))
 	}
 
 	switchRC := b.RootComplex("0000:c0", 1)

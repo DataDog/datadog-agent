@@ -65,8 +65,7 @@ func TestPlatforms(t *testing.T) {
 // TestHGXH100 pins what the peering reader derives from the hand-written
 // platform.
 func TestHGXH100(t *testing.T) {
-	p, ok := Get("hgx-h100")
-	require.True(t, ok)
+	p := HGXH100()
 	_, devices := replayedDevices(t, p)
 	require.Len(t, devices, 8)
 
@@ -102,23 +101,61 @@ func TestRegistry(t *testing.T) {
 	a.GPUs[0].Links[0].State = Fail[nvml.EnableState](nvml.ERROR_UNKNOWN)
 	assert.NotEqual(t, a.GPUs[0].Links[0], b.GPUs[0].Links[0], "every call builds fresh platforms")
 
-	assert.Panics(t, func() { Register("hgx-h100", hgxH100) }, "a name is registered once")
-	assert.Panics(t, func() { Register("Bad Name", hgxH100) })
-	_, ok := Get("no-such-platform")
+	p, ok := Get("hgx-h100")
+	require.True(t, ok)
+	assert.Equal(t, "hgx-h100", p.Name)
+
+	_, ok = Get("no-such-platform")
 	assert.False(t, ok)
 }
 
 func TestBuilderBusIDs(t *testing.T) {
 	b := NewBuilder("bus-ids")
 	rc := b.RootComplex("0000:10", 0)
-	b.GPU(rc, "00000000:1A:00.0", GPUSpec{UUID: "GPU-0"})
-	assert.Panics(t, func() { b.GPU(rc, "0000:1b:00.1", GPUSpec{UUID: "GPU-1"}) }, "NVML devices are function 0")
+	b.GPU(rc, "00000000:1A:00.0", WithUUID("GPU-0"))
+	assert.Panics(t, func() { b.GPU(rc, "0000:1b:00.1", WithUUID("GPU-1")) }, "NVML devices are function 0")
 	p := b.Build()
 	assert.Equal(t, "0000:1a:00.0", BusID(p.GPUs[0].PCI.Value))
 	_, ok := p.Sys.Get("bus/pci/devices/0000:1a:00.0")
 	assert.True(t, ok, "the trees use the kernel's form of an NVML bus ID")
 	_, ok = p.Proc.Get("driver/nvidia/gpus/0000:1a:00.0/information")
 	assert.True(t, ok)
+}
+
+func TestBuilderOptions(t *testing.T) {
+	linked := map[nvml.GpuP2PCapsIndex]nvml.GpuP2PStatus{
+		nvml.P2P_CAPS_INDEX_READ: nvml.P2P_STATUS_OK,
+	}
+	unlinked := map[nvml.GpuP2PCapsIndex]nvml.GpuP2PStatus{
+		nvml.P2P_CAPS_INDEX_PCI: nvml.P2P_STATUS_OK,
+	}
+	b := NewBuilder("opts",
+		WithDriverVersion("550.54.15"),
+		WithLinkedP2P(linked),
+		WithUnlinkedP2P(unlinked),
+	)
+	// Mutating caller maps must not affect the builder.
+	linked[nvml.P2P_CAPS_INDEX_READ] = nvml.P2P_STATUS_NOT_SUPPORTED
+	unlinked[nvml.P2P_CAPS_INDEX_PCI] = nvml.P2P_STATUS_NOT_SUPPORTED
+
+	rc := b.RootComplex("0000:10", 0)
+	g0 := b.GPU(rc, "0000:11:00.0",
+		WithUUID("GPU-0"),
+		WithDeviceID(0x233010de),
+		WithSubsystemID(0x16c110de),
+		WithPorts(1),
+		WithNVLinkVersion(6),
+	)
+	g1 := b.GPU(rc, "0000:12:00.0", WithUUID("GPU-1"), WithPorts(1))
+	g2 := b.GPU(rc, "0000:13:00.0", WithUUID("GPU-2"))
+	b.NVLink(g0, 0, g1, 0)
+	p := b.Build()
+
+	assert.Equal(t, OK("550.54.15"), p.DriverVersion)
+	assert.Equal(t, uint32(0x233010de), p.GPUs[0].PCI.Value.PciDeviceId)
+	assert.Equal(t, uint32(0x16c110de), p.GPUs[0].PCI.Value.PciSubSystemId)
+	assert.Equal(t, OK(nvml.P2P_STATUS_OK), p.Pairs[PairKey{g0, g1}].P2P[nvml.P2P_CAPS_INDEX_READ])
+	assert.Equal(t, OK(nvml.P2P_STATUS_OK), p.Pairs[PairKey{g0, g2}].P2P[nvml.P2P_CAPS_INDEX_PCI])
 }
 
 func TestTreeWriteToRejectsSymlinkTraversal(t *testing.T) {
@@ -187,22 +224,22 @@ func TestTreeWriteToRejectsSymlinkTraversal(t *testing.T) {
 func TestReplayVGPUPreservesRecordedNVLinkAndP2P(t *testing.T) {
 	b := NewBuilder("vgpu-nvlink")
 	rc := b.RootComplex("0000:10", 0)
-	gpu0 := b.GPU(rc, "0000:11:00.0", GPUSpec{
-		UUID:          "GPU-00000000-0000-0000-0000-000000000000",
-		Name:          "NVIDIA H100 vGPU",
-		Architecture:  nvml.DEVICE_ARCH_HOPPER,
-		DeviceID:      0x233010de,
-		Ports:         1,
-		NVLinkVersion: 6,
-	})
-	gpu1 := b.GPU(rc, "0000:12:00.0", GPUSpec{
-		UUID:          "GPU-00000000-0000-0000-0000-000000000001",
-		Name:          "NVIDIA H100 vGPU",
-		Architecture:  nvml.DEVICE_ARCH_HOPPER,
-		DeviceID:      0x233010de,
-		Ports:         1,
-		NVLinkVersion: 6,
-	})
+	gpu0 := b.GPU(rc, "0000:11:00.0",
+		WithUUID("GPU-00000000-0000-0000-0000-000000000000"),
+		WithName("NVIDIA H100 vGPU"),
+		WithArchitecture(nvml.DEVICE_ARCH_HOPPER),
+		WithDeviceID(0x233010de),
+		WithPorts(1),
+		WithNVLinkVersion(6),
+	)
+	gpu1 := b.GPU(rc, "0000:12:00.0",
+		WithUUID("GPU-00000000-0000-0000-0000-000000000001"),
+		WithName("NVIDIA H100 vGPU"),
+		WithArchitecture(nvml.DEVICE_ARCH_HOPPER),
+		WithDeviceID(0x233010de),
+		WithPorts(1),
+		WithNVLinkVersion(6),
+	)
 	b.NVLink(gpu0, 0, gpu1, 0)
 	p := b.Build()
 	for i := range p.GPUs {
@@ -244,11 +281,10 @@ func TestBuilderSparseNUMANodes(t *testing.T) {
 		nodes []int
 		want  string
 	}{
-		"sparse":            {nodes: []int{0, 2}, want: "0,2\n"},
-		"single non-zero":   {nodes: []int{2}, want: "2\n"},
-		"contiguous":        {nodes: []int{0, 1, 2}, want: "0-2\n"},
-		"mixed runs":        {nodes: []int{0, 1, 3, 4, 6}, want: "0-1,3-4,6\n"},
-		"negative excluded": {nodes: []int{-1}, want: "0\n"},
+		"sparse":          {nodes: []int{0, 2}, want: "0,2\n"},
+		"single non-zero": {nodes: []int{2}, want: "2\n"},
+		"contiguous":      {nodes: []int{0, 1, 2}, want: "0-2\n"},
+		"mixed runs":      {nodes: []int{0, 1, 3, 4, 6}, want: "0-1,3-4,6\n"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			b := NewBuilder("numa")
@@ -261,6 +297,11 @@ func TestBuilderSparseNUMANodes(t *testing.T) {
 			assert.Equal(t, tc.want, string(e.Data))
 		})
 	}
+
+	t.Run("negative panics", func(t *testing.T) {
+		b := NewBuilder("numa")
+		assert.Panics(t, func() { b.RootComplex("0000:10", -1) })
+	})
 }
 
 // sysfsPCI reads a device's NUMA node and upstream bridges from the tree, the

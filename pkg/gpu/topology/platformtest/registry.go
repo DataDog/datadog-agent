@@ -7,33 +7,12 @@
 
 package platformtest
 
-import (
-	"fmt"
-	"regexp"
-	"sync"
-)
+import "fmt"
 
-// platformNamePattern is what a platform name may look like: it names bundle
-// directories and subtests.
-var platformNamePattern = regexp.MustCompile(`^[a-z0-9][a-z0-9.-]*$`)
-
-var registry = struct {
-	sync.Mutex
-	builders map[string]func() *Platform
-}{builders: map[string]func() *Platform{}}
-
-// Register adds a synthetic platform. Platform files call it from init; the
-// name must be unique and match the platform's Name.
-func Register(name string, build func() *Platform) {
-	registry.Lock()
-	defer registry.Unlock()
-	if _, ok := registry.builders[name]; ok {
-		panic(fmt.Sprintf("platformtest: platform %q registered twice", name))
+func platformBuilders() map[string]func() *Platform {
+	return map[string]func() *Platform{
+		"hgx-h100": HGXH100,
 	}
-	if !platformNamePattern.MatchString(name) {
-		panic(fmt.Sprintf("platformtest: platform name %q must match %s", name, platformNamePattern))
-	}
-	registry.builders[name] = build
 }
 
 // All returns a fresh copy of every registered platform, by name. Platform
@@ -46,13 +25,12 @@ func Register(name string, build func() *Platform) {
 // All panics when nothing is registered, so a platform test can never pass by
 // looping zero times.
 func All() map[string]*Platform {
-	registry.Lock()
-	defer registry.Unlock()
-	if len(registry.builders) == 0 {
+	builders := platformBuilders()
+	if len(builders) == 0 {
 		panic("platformtest: no platform registered")
 	}
-	all := make(map[string]*Platform, len(registry.builders))
-	for name, build := range registry.builders {
+	all := make(map[string]*Platform, len(builders))
+	for name, build := range builders {
 		p := build()
 		if p.Name != name {
 			panic(fmt.Sprintf("platformtest: platform registered as %q is named %q", name, p.Name))
@@ -64,9 +42,7 @@ func All() map[string]*Platform {
 
 // Get returns a fresh copy of one registered platform.
 func Get(name string) (*Platform, bool) {
-	registry.Lock()
-	build, ok := registry.builders[name]
-	registry.Unlock()
+	build, ok := platformBuilders()[name]
 	if !ok {
 		return nil, false
 	}
