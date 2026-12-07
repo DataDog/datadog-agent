@@ -194,10 +194,10 @@ func TestRun_EchoRedrawnPerWord(t *testing.T) {
 	pad := strings.Repeat("\x00", 12)
 	echo := "show \r\x1b[K" + pad + "admin@fw> show config \r\x1b[K" + pad + "admin@fw> show config running\r\n"
 	sh := &scriptedShell{chunks: []string{"admin@fw> ", echo + "config {\r\n}\r\n\r\nadmin@fw> "}}
-	s, err := Open(context.Background(), sh, &Dialect{Name: "test", Prompt: regexp.MustCompile(`^[\w.-]+@[\w.-]+[>#] ?$`)})
+	s, err := Open(t.Context(), sh, &Dialect{Name: "test", Prompt: regexp.MustCompile(`^[\w.-]+@[\w.-]+[>#] ?$`)})
 	require.NoError(t, err)
 
-	reply, err := s.Run(context.Background(), "show config running")
+	reply, err := s.Run(t.Context(), "show config running")
 	require.NoError(t, err)
 	assert.Equal(t, "config {\n}\n\n", reply.Output)
 	assert.Equal(t, "admin@fw> ", reply.Prompt)

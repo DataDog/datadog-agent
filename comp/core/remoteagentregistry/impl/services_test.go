@@ -86,7 +86,7 @@ func TestFillFlareUsesFlareBudgetNotQueryTimeout(t *testing.T) {
 		withDelay(600*time.Millisecond),
 	)
 	fb := helpers.NewFlareBuilderMock(t, false)
-	err := flareProvider.FlareFiller.Callback(context.Background(), fb)
+	err := flareProvider.FlareFiller.Callback(t.Context(), fb)
 	require.NoError(t, err)
 
 	// The slow agent is collected rather than reported unreachable.
@@ -115,7 +115,7 @@ func TestFillFlareCancellationPropagates(t *testing.T) {
 		withFlareCalled(called),
 	)
 
-	ctx, cancel := context.WithCancel(context.Background())
+	ctx, cancel := context.WithCancel(t.Context())
 	fb := helpers.NewFlareBuilderMock(t, false)
 	type result struct {
 		err     error

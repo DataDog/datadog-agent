@@ -185,14 +185,14 @@ func TestParsePrint(t *testing.T) {
 
 func TestPrintNotLoadedIsNotAnError(t *testing.T) {
 	rec := &recorder{outputs: [][]byte{[]byte(notLoadedOutput)}, errs: []error{exitError(113)}}
-	status, err := newClient(rec).Print(context.Background(), "com.datadoghq.agent")
+	status, err := newClient(rec).Print(t.Context(), "com.datadoghq.agent")
 	require.NoError(t, err)
 	assert.Equal(t, JobStatus{Label: "com.datadoghq.agent"}, status)
 }
 
 func TestPrintRealFailureIsAnError(t *testing.T) {
 	rec := &recorder{outputs: [][]byte{[]byte("Bad request.\nCould not talk to launchd\n")}, errs: []error{exitError(1)}}
-	_, err := newClient(rec).Print(context.Background(), "com.datadoghq.agent")
+	_, err := newClient(rec).Print(t.Context(), "com.datadoghq.agent")
 	assert.Error(t, err)
 }
 
