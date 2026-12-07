@@ -369,9 +369,10 @@ static __always_inline tls_hello_status_t parse_key_share_extension(struct __sk_
 // end of the extensions, since key_share can come before or after supported_versions: it only records where they
 // are, as stopping once both are found would let the compiler copy the unrolled loop for each combination found.
 // The extensions found are parsed once, after the walk, to keep the unrolled loop small, and even if the walk stopped
-// early: an extension found before a truncated or malformed one is still valid.
+// at an extension that continues in a later packet.
 // TLS_HELLO_PARSED means supported_versions was parsed, or the walk reached the end of the extensions without it.
-// supported_versions_found tells which. A key_share that was read is in found whatever the status.
+// supported_versions_found tells which. Unless the status is TLS_HELLO_MALFORMED, a key_share that was read is in
+// found whatever the status.
 static __always_inline tls_hello_status_t parse_tls_extensions(struct __sk_buff *skb, __u32 offset, __u32 extensions_end, __u32 data_end, tls_info_t *found, bool *supported_versions_found, bool is_client_hello) {
     // An extension ends after its header, so a zero end means the extension wasn't found.
     __u32 sv_start = 0;
@@ -420,9 +421,13 @@ static __always_inline tls_hello_status_t parse_tls_extensions(struct __sk_buff 
         walk_status = TLS_HELLO_PARSED;
     }
 
-    if (ks_end != 0) {
-        // The status doesn't matter: the group is published only if it was read.
-        parse_key_share_extension(skb, ks_start, ks_end, data_end, found);
+    // A ServerHello walk can find a malformed extension after supported_versions, and a malformed hello publishes
+    // nothing.
+    if (walk_status == TLS_HELLO_MALFORMED) {
+        return TLS_HELLO_MALFORMED;
+    }
+    if (ks_end != 0 && parse_key_share_extension(skb, ks_start, ks_end, data_end, found) == TLS_HELLO_MALFORMED) {
+        return TLS_HELLO_MALFORMED;
     }
     *supported_versions_found = sv_end != 0;
     if (sv_end != 0) {

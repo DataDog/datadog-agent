@@ -503,6 +503,8 @@ func (s *TracerSuite) TestTLSKeyExchangeGroup() {
 		name     string
 		run      func(t *testing.T) uint16
 		validate func(t *testing.T, port uint16)
+		// outcome, when set, is the only outcome counter that must grow: run sends a single hello and nothing else.
+		outcome *tlsTelemetryCounter
 	}{
 		{
 			name:     "X25519MLKEM768",
@@ -530,16 +532,19 @@ func (s *TracerSuite) TestTLSKeyExchangeGroup() {
 			name:     "HelloRetryRequest-Selected-Group",
 			run:      raw(serverHelloWithExtensions(true, supportedVersions, tlsExtension(tlsExtKeyShare, binary.BigEndian.AppendUint16(nil, uint16(tls.CurveP384))))),
 			validate: expectGroup(tls.CurveP384),
+			outcome:  &helloParsedCounter,
 		},
 		{
 			name:     "Key-Share-After-Supported-Versions",
 			run:      raw(serverHelloWithExtensions(false, supportedVersions, x25519Share)),
 			validate: expectGroup(tls.X25519),
+			outcome:  &helloParsedCounter,
 		},
 		{
 			name:     "Key-Share-Before-Supported-Versions",
 			run:      raw(serverHelloWithExtensions(false, x25519Share, supportedVersions)),
 			validate: expectGroup(tls.X25519),
+			outcome:  &helloParsedCounter,
 		},
 		{
 			// Other extensions before, between and after the two
@@ -547,24 +552,36 @@ func (s *TracerSuite) TestTLSKeyExchangeGroup() {
 			run: raw(serverHelloWithExtensions(false, tlsExtension(0x0a0a, nil), serverKeyShare(tls.X25519MLKEM768, 1120),
 				tlsExtension(0xfe00, make([]byte, 3)), supportedVersions, tlsExtension(0x1a1a, make([]byte, 1)))),
 			validate: expectGroup(tls.X25519MLKEM768),
+			outcome:  &helloParsedCounter,
 		},
 		{
-			// Reading two bytes would take the first byte of the next extension's type.
+			// Reading two bytes would take the first byte of the next extension's type. A malformed hello publishes
+			// nothing.
 			name:     "Key-Share-Shorter-Than-Group",
 			run:      raw(serverHelloWithExtensions(false, tlsExtension(tlsExtKeyShare, []byte{0x11}), supportedVersions)),
-			validate: expectGroup(0),
+			validate: expectGroupAndVersion(0, false),
+			outcome:  &helloMalformedCounter,
+		},
+		{
+			// The walk goes on past supported_versions to find key_share, so it also sees a malformed extension there.
+			name:     "Malformed-Extension-After-Supported-Versions",
+			run:      raw(serverHelloWithExtensions(false, supportedVersions, x25519Share, []byte{0xfe, 0x01, 0x00, 0xff})),
+			validate: expectGroupAndVersion(0, false),
+			outcome:  &helloMalformedCounter,
 		},
 		{
 			// Like the cipher suite, the group is reported even though supported_versions is in the next packet.
 			name:     "Split-After-Key-Share-Before-Supported-Versions",
 			run:      rawSplit(serverHelloWithExtensions(false, x25519Share, supportedVersions), tlsExtSupportedVersions),
 			validate: expectGroupAndVersion(tls.X25519, false),
+			outcome:  &helloTruncatedCounter,
 		},
 		{
 			// A PSK-only resumption has no key_share.
 			name:     "No-Key-Share",
 			run:      raw(serverHelloWithExtensions(false, supportedVersions)),
 			validate: expectGroup(0),
+			outcome:  &helloParsedCounter,
 		},
 	}
 
@@ -577,8 +594,20 @@ func (s *TracerSuite) TestTLSKeyExchangeGroup() {
 			tr.RemoveClient(clientID)
 			require.NoError(t, tr.RegisterClient(clientID))
 			require.NoError(t, tr.Resume(), "enable probes - before traffic")
+			before := readTracerTelemetry(t, tr)
 			port := tt.run(t)
+			// The counters cover the whole host, so read them before anything else can move them.
+			after := readTracerTelemetry(t, tr)
 			require.NoError(t, tr.Pause(), "disable probes - after traffic")
+			if tt.outcome != nil {
+				for _, counter := range helloOutcomeCounters {
+					if counter.name == tt.outcome.name {
+						assert.Greater(t, counter.get(after), counter.get(before), "telemetry counter %s did not grow", counter.name)
+					} else {
+						assert.Equal(t, counter.get(before), counter.get(after), "telemetry counter %s grew", counter.name)
+					}
+				}
+			}
 			tt.validate(t, port)
 		})
 	}
