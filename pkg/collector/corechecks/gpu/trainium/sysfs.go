@@ -51,6 +51,12 @@ var eccCounters = []eccCounter{
 	{file: "sram_ecc_uncorrected", location: "sram"},
 }
 
+// memRepairableUncorrected counts the uncorrected device memory (HBM) errors that the
+// hardware can repair. On Trainium2 and later, mem_ecc_uncorrected counts only the
+// unrepairable ones (driver 2.32.6, v3/neuron_dhal_v3.c): the two are summed into the
+// uncorrected device memory total. Earlier chips have the file, always reading 0.
+const memRepairableUncorrected = "mem_ecc_repairable_uncorrected"
+
 // eccValue is the value of one ECC counter.
 type eccValue struct {
 	eccCounter
@@ -166,8 +172,12 @@ func readDevice(dir string, index int) *device {
 		return d
 	}
 	hardware := filepath.Join(dir, "stats", "hardware")
+	repairable, repairableErr := readUint(filepath.Join(hardware, memRepairableUncorrected))
 	for _, counter := range eccCounters {
 		if v, err := readUint(filepath.Join(hardware, counter.file)); err == nil {
+			if counter.location == "device_memory" && !counter.corrected && repairableErr == nil {
+				v += repairable
+			}
 			d.ecc = append(d.ecc, eccValue{eccCounter: counter, value: v})
 		}
 	}

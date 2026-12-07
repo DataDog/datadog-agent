@@ -319,6 +319,20 @@ func TestTrainium2Metrics(t *testing.T) {
 	assert.Equal(t, 0.0, value(t, gauges(snd)["gpu.gr_engine_active"], ""))
 }
 
+func TestRepairableHBMErrorsCountAsUncorrected(t *testing.T) {
+	h := newFakeHost(t, "2.32.6.0")
+	d := trn2Idle()
+	d.ecc = map[string]string{"mem_ecc_corrected": "0", "mem_ecc_uncorrected": "1", "mem_ecc_repairable_uncorrected": "3", "sram_ecc_corrected": "0", "sram_ecc_uncorrected": "2"}
+	h.addDevice(d)
+	c, snd := setupCheck(t, h.root, nil)
+
+	require.NoError(t, c.Run())
+	g := gauges(snd)
+	assert.Equal(t, 4.0, value(t, g["gpu.errors.ecc.uncorrected.total"], "memory_location:device_memory"), "unrepairable + repairable")
+	assert.Equal(t, 2.0, value(t, g["gpu.errors.ecc.uncorrected.total"], "memory_location:sram"), "SRAM unchanged")
+	assert.Len(t, g["gpu.errors.ecc.uncorrected.total"], 2, "one series per memory location")
+}
+
 func TestInferentia2Metrics(t *testing.T) {
 	h := newFakeHost(t, "2.32.6.0")
 	d := inf2Idle()
