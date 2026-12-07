@@ -84,31 +84,31 @@ The job `new-e2e-containers-benchmarkeks` prints the report at the end of its lo
 - `report.json`, whenever the measurement completes, with every number of the comparison, including the means and the log ratio of each phase;
 - `report.md`, the report of the pull request comment, in the Markdown of GitHub.
 
-In the comment, the results and the versions are in collapsed sections. The summary of the results tells whether metrics regressed or improved, and the summary of the versions their commits.
+In the comment, the results, the versions and the CPU profiles are in collapsed sections. The summary of the results tells whether metrics regressed or improved, and the summary of the versions their commits.
 
 The report gives the times of every phase, then a table like this one, from a CI run comparing two builds of the same Agent code, made when the benchmark ran 2 phases of 20 minutes and [the sleeper pods](how-it-works.md#real-pods-for-the-node-agents) had only 70 containers per node:
 
 | Component | Metric | Baseline | Comparison | Change | p-value | Verdict |
 |---|---|--:|--:|--:|--:|---|
-| Node Agent | `container.cpu.usage` | 82.9 millicores | 81.9 millicores | -1.2% (-1.0 millicores) | 0.173 | ⚪ unchanged |
-| Node Agent | `container.memory.working_set` | 192.4 MiB | 185.1 MiB | -3.8% (-7.3 MiB) | 0.002 | ⚪ unchanged |
-| Node Agent | `container.memory.rss` | 187.1 MiB | 179.7 MiB | -3.9% (-7.3 MiB) | 0.002 | ⚪ unchanged |
-| Cluster Agent | `container.cpu.usage` | 79.8 millicores | 79.7 millicores | -0.2% (-0.0 millicores) | 0.736 | ⚪ unchanged |
-| Cluster Agent | `container.memory.working_set` | 257.4 MiB | 266.9 MiB | +3.7% (+9.5 MiB) | 0.011 | ⚪ unchanged |
-| Cluster Agent | `container.memory.rss` | 255.1 MiB | 264.7 MiB | +3.8% (+9.5 MiB) | 0.011 | ⚪ unchanged |
-| Cluster checks runner | `container.cpu.usage` | 275.1 millicores | 274.2 millicores | -0.3% (-0.9 millicores) | 0.475 | ⚪ unchanged |
-| Cluster checks runner | `container.memory.working_set` | 746.5 MiB | 745.0 MiB | -0.2% (-1.5 MiB) | 0.685 | ⚪ unchanged |
-| Cluster checks runner | `container.memory.rss` | 740.9 MiB | 739.3 MiB | -0.2% (-1.6 MiB) | 0.675 | ⚪ unchanged |
-| Node Agent | `kubelet` check run time | 352.1 ms | 304.8 ms | -13.4% (-47.4 ms) | 0.001 | ⚪ unchanged |
-| Cluster checks runner | `kubernetes_state_core` check run time | 1555.5 ms | 1542.1 ms | -0.9% (-13.4 ms) | 0.151 | ⚪ unchanged |
+| Node Agent | `container.cpu.usage` | 82.9 millicores | 81.9 millicores | -1.2% (-1.0 millicores) | 0.173 | ➖ unchanged |
+| Node Agent | `container.memory.working_set` | 192.4 MiB | 185.1 MiB | -3.8% (-7.3 MiB) | 0.002 | ➖ unchanged |
+| Node Agent | `container.memory.rss` | 187.1 MiB | 179.7 MiB | -3.9% (-7.3 MiB) | 0.002 | ➖ unchanged |
+| Cluster Agent | `container.cpu.usage` | 79.8 millicores | 79.7 millicores | -0.2% (-0.0 millicores) | 0.736 | ➖ unchanged |
+| Cluster Agent | `container.memory.working_set` | 257.4 MiB | 266.9 MiB | +3.7% (+9.5 MiB) | 0.011 | ➖ unchanged |
+| Cluster Agent | `container.memory.rss` | 255.1 MiB | 264.7 MiB | +3.8% (+9.5 MiB) | 0.011 | ➖ unchanged |
+| Cluster checks runner | `container.cpu.usage` | 275.1 millicores | 274.2 millicores | -0.3% (-0.9 millicores) | 0.475 | ➖ unchanged |
+| Cluster checks runner | `container.memory.working_set` | 746.5 MiB | 745.0 MiB | -0.2% (-1.5 MiB) | 0.685 | ➖ unchanged |
+| Cluster checks runner | `container.memory.rss` | 740.9 MiB | 739.3 MiB | -0.2% (-1.6 MiB) | 0.675 | ➖ unchanged |
+| Node Agent | `kubelet` check run time | 352.1 ms | 304.8 ms | -13.4% (-47.4 ms) | 0.001 | ➖ unchanged |
+| Cluster checks runner | `kubernetes_state_core` check run time | 1555.5 ms | 1542.1 ms | -0.9% (-13.4 ms) | 0.151 | ➖ unchanged |
 
-**Baseline** and **Comparison** are the averages of each version over the phases, and the value in parentheses in **Change** is their difference. The verdict is ⚪ unchanged, 🟢 improvement, 🔴 regression, or ⚠️ error when the metric couldn't be compared. The percentage comes from the ratios of both versions block by block, averaged over the phases, which [cancels out the machines](statistics.md#cancelling-out-the-machines): it can differ slightly from the ratio of the two columns. [How the test decides](statistics.md) explains the p-value and the verdict.
+**Baseline** and **Comparison** are the averages of each version over the phases, and the value in parentheses in **Change** is their difference. The verdict is ➖ unchanged, ✅ improvement, ❌ regression, or ⚠️ error when the metric couldn't be compared. The percentage comes from the ratios of both versions block by block, averaged over the phases, which [cancels out the machines](statistics.md#cancelling-out-the-machines): it can differ slightly from the ratio of the two columns. [How the test decides](statistics.md) explains the p-value and the verdict.
 
 In this run, three rows are significant, below 0.05 / 11 ≈ 0.0045, but below their thresholds: both memory metrics of the node Agents (−7.3 MiB, under 10 MiB) and the run time of the `kubelet` check (−13.4%, under 20%). Both builds run the same code: these are differences that [escape the p-value](statistics.md#limits), and that the thresholds absorb.
 
 The report then lists the images of both versions, and links, for each component, to the comparison page of dddev between the CPU profiles of the baseline (A) and of the comparison (B): the Agents upload a profile every 5 minutes throughout the run, which shows where a regression comes from. The profiles are selected by `image_tag`, that is by version as long as the images of the two versions have different tags, from the start of the first phase to the end of the last one, so that a comparison holds those of all the processes of each version, on both installations, rather than the 3 profiles a single process uploads in a phase.
 
-The report and the end of the log also link to the dashboard [E2e tests — containers — benchmarkeks](https://dddev.datadoghq.com/dashboard/bkx-svx-pjc) of dddev, set to the cluster and the time of the run. Its graphs of the Agents have a curve per `image_tag`, that is per version, as long as the images of the two versions have different tags: a version keeps its curve across the swaps, which only move it to the node pools of the other installation. The links of the metrics in the report split them by `image_tag` too. Green and orange markers show the start and the end of each phase: the test posts them to dddev as events, whose text tells which images each installation runs. Its table of profiles links to the same comparisons, for the CPU time, the allocations, the live heap and the goroutines of each component.
+The pull request comment, the `dashboard_url` of `report.json` and the end of the log also link to the dashboard [E2e tests — containers — benchmarkeks](https://dddev.datadoghq.com/dashboard/bkx-svx-pjc) of dddev, set to the cluster and the time of the run, but `report.md` itself doesn't. Its graphs of the Agents have a curve per `image_tag`, that is per version, as long as the images of the two versions have different tags: a version keeps its curve across the swaps, which only move it to the node pools of the other installation. The links of the metrics in the report split them by `image_tag` too. Green and orange markers show the start and the end of each phase: the test posts them to dddev as events, whose text tells which images each installation runs. Its table of profiles links to the same comparisons, for the CPU time, the allocations, the live heap and the goroutines of each component.
 
 ## Run it locally
 
