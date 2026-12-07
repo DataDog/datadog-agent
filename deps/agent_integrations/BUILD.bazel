@@ -139,9 +139,16 @@ pkg_files(
     tags = ["manual"],
 )
 
+filegroup(
+    name = "integrations_manifest",
+    srcs = [":integrations"],
+    output_group = "manifest",
+    tags = ["manual"],
+)
+
 pkg_installed_manifest(
     name = "installed_by_pkg",
-    src = ":integrations",
+    src = ":integrations_manifest",
     out = ".installed_by_pkg.txt",
     runtime_files = ":integrations_runtime_tree_files",
     tags = ["manual"],

@@ -73,7 +73,7 @@ def _install_wheels_impl(ctx):
     ]
 
 def _pkg_installed_manifest_impl(ctx):
-    manifest = ctx.attr.src[OutputGroupInfo].manifest.to_list()[0]
+    manifest = ctx.file.src
     dests = [dest for dest, src in ctx.attr.runtime_files[PackageFilesInfo].dest_src_map.items() if src.is_directory]
     if len(dests) != 1:
         fail("%s must map exactly one directory, found %d" % (ctx.attr.runtime_files.label, len(dests)))
@@ -201,9 +201,9 @@ pkg_installed_manifest = rule(
     implementation = _pkg_installed_manifest_impl,
     attrs = {
         "src": attr.label(
-            providers = [OutputGroupInfo],
+            allow_single_file = True,
             mandatory = True,
-            doc = "`install_wheels` target providing the `manifest` output group.",
+            doc = "Manifest written by `install_wheels`, with paths relative to the runtime directory.",
         ),
         "runtime_files": attr.label(
             providers = [PackageFilesInfo],
@@ -220,7 +220,7 @@ pkg_installed_manifest = rule(
             cfg = "exec",
         ),
     },
-    doc = """Writes the list of files installed by the package for the `src` runtime, prefixed with its install path.
+    doc = """Writes the list of files installed by the package from the `src` manifest, prefixed with the runtime install path.
 
     Provides `PackageFilesInfo` installing the list in the runtime install directory.
     """,
