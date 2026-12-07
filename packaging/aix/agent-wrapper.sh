@@ -11,4 +11,12 @@ export LIBPATH=/opt/datadog-agent/rtloader:/opt/datadog-agent/embedded/lib:/opt/
 # "Failed to find error message id") instead of the real message.
 export NLSPATH=/opt/mqm/msg/%L/%N:/opt/mqm/msg/%L/%N.cat:/usr/mqm/msg/%L/%N:/usr/mqm/msg/%L/%N.cat${NLSPATH:+:$NLSPATH}
 export PATH=/opt/datadog-agent/embedded/bin:/opt/freeware/bin:/usr/sbin:/usr/bin:/bin:"${PATH}"
+# IBM J9 Java 8 ships with AIX but isn't on the default PATH, so JMXFetch
+# can't find `java` under the SRC service. Append as fallback; override with
+# init_config.java_bin_path.
+for _javadir in /usr/java8_64/jre/bin /usr/java8_64/bin; do
+    [ -d "$_javadir" ] && PATH="$PATH:$_javadir"
+done
+unset _javadir
+export PATH
 exec /opt/datadog-agent/bin/agent/agent-bin "$@"
