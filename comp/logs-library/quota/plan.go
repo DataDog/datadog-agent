@@ -7,7 +7,6 @@ package quota
 
 import (
 	"math/bits"
-	"slices"
 	"strings"
 	"sync/atomic"
 
@@ -19,47 +18,120 @@ import (
 type plan struct {
 	rs     *ruleSet
 	filter sources.TagFilter
-	// local plans match the host view's residual tags. other caches the opposite plan for mixed local and remote streams.
-	local bool
-	other atomic.Pointer[plan]
+	// remote plans are for logs whose hostname is not the agent's, so host: is checked per message.
+	// other caches the opposite plan for snapshots shared by local and remote logs.
+	remote bool
+	other  atomic.Pointer[plan]
 	// full is the index of the first quota the snapshot satisfies alone, or len(rs.quotas).
 	full int
-	// rest[i] lists the tags quota i still needs from the message, for i < full, or nil if the filter drops one.
+	// rest[i] lists the tags quota i still needs from the message, for i < full, or nil if it can't match or is in slow.
 	rest    [][]string
 	anchors map[string][]int
-	// serviceAnchors holds the anchors on service:<value> keyed by value, for messages carrying their own service.
+	// serviceAnchors, sourceAnchors and hostAnchors hold the anchors on service:, source: and host:<value>
+	// keyed by value, for the attributes that can change per message.
 	serviceAnchors map[string][]int
-	// sourceAnchors holds the anchors on source:<value> keyed by value; the source can change per message.
-	sourceAnchors map[string][]int
-	exprs         []exprPlan
+	sourceAnchors  map[string][]int
+	hostAnchors    map[string][]int
+	// slow holds, in order, the plain quotas that need a payload attribute whose tag the filter drops.
+	slow  []slowQuota
+	exprs []exprPlan
 	// exprFixed is the first expression quota the snapshot and host satisfy for messages whose tags name no leaf, or len(rs.quotas).
 	exprFixed int
-	// exprAttr holds the expressions that such messages can still match through their service or source.
+	// exprAttr holds the expressions that such messages can still match through their service, source or hostname.
 	exprAttr []exprPlan
 }
 
+// slowQuota is a plain quota that needs an attribute the filter drops as a tag.
+type slowQuota struct {
+	i int
+	// tags can come from the message's tags or attributes; attrOnly only from its attributes.
+	tags     []string
+	attrOnly []string
+}
+
 // exprPlan splits an expression quota's leaves into those the snapshot or host already supplies and
-// those only the message tags or service can supply. Leaves the tag filter drops are in neither.
+// those only the message tags or attributes can supply. Leaves that can't be present are in neither.
 type exprPlan struct {
 	i     int
 	known uint16
 	check uint16
 	// need is the part of check the expression requires; matchExpr tests it first.
 	need uint16
-	// attr is the part of check the message's service or source can supply.
+	// attr is the part of check the message's service, source or hostname can supply.
 	attr uint16
+	// only is the part of attr the message's tags can't supply, because the filter drops the tag.
+	only uint16
 }
 
-func newPlan(rs *ruleSet, snap *message.TagSnapshot, f sources.TagFilter, local bool) *plan {
-	have := map[string]struct{}{}
+// attrs are the payload attributes a log reaches intake with. A field is empty when the plan already resolved it.
+type attrs struct {
+	service, source, host string
+}
+
+func (a attrs) has(t string) bool {
+	return isValue(t, "service:", a.service) || isValue(t, "source:", a.source) || isValue(t, "host:", a.host)
+}
+
+type leafKind uint8
+
+const (
+	leafAbsent leafKind = iota
+	leafKnown
+	// leafCheck can come from the message's tags or attributes.
+	leafCheck
+	// leafAttrOnly can only come from the message's attributes.
+	leafAttrOnly
+)
+
+type planBuilder struct {
+	rs     *ruleSet
+	snap   *message.TagSnapshot
+	filter sources.TagFilter
+	remote bool
+	have   map[string]struct{}
+}
+
+// classify reports how t can be present on logs using this plan, and whether a per-message attribute can supply it.
+// A tag counts if it survives into the transport tags, or if it names the service, source or hostname the log is sent with.
+func (b *planBuilder) classify(t string) (kind leafKind, attr bool) {
+	retained := retainedTag(b.filter, t)
+	if retained && hasKey(b.have, t) {
+		return leafKnown, false
+	}
+	switch key, value, _ := strings.Cut(t, ":"); key {
+	case "service":
+		if !b.snap.HasService() {
+			attr = true
+		} else if equalFold(value, b.snap.Service()) {
+			return leafKnown, false
+		}
+	case "source":
+		attr = true
+	case "host":
+		if b.remote {
+			attr = true
+		} else if b.rs.hostTag != "" && equalFold(t, b.rs.hostTag) {
+			return leafKnown, false
+		}
+	}
+	switch {
+	case retained:
+		return leafCheck, attr
+	case attr:
+		return leafAttrOnly, true
+	}
+	return leafAbsent, false
+}
+
+func newPlan(rs *ruleSet, snap *message.TagSnapshot, f sources.TagFilter, remote bool) *plan {
+	b := &planBuilder{rs: rs, snap: snap, filter: f, remote: remote, have: map[string]struct{}{}}
 	for t := range snap.All() {
-		have[asciiLower(t)] = struct{}{}
+		b.have[asciiLower(t)] = struct{}{}
 	}
-	if rs.hostTag != "" {
-		have[rs.hostTag] = struct{}{}
-	}
-	p := &plan{rs: rs, filter: f, local: local, full: len(rs.quotas), anchors: map[string][]int{}, exprFixed: len(rs.quotas)}
+	local := rs.local != nil && !remote
+	p := &plan{rs: rs, filter: f, remote: remote, full: len(rs.quotas), anchors: map[string][]int{}, exprFixed: len(rs.quotas)}
 	var flat []string
+quotas:
 	for i, q := range rs.quotas {
 		if q.expr != nil {
 			p.rest = append(p.rest, nil)
@@ -69,34 +141,39 @@ func newPlan(rs *ruleSet, snap *message.TagSnapshot, f sources.TagFilter, local 
 		if local {
 			tags = rs.local.residual[i]
 		}
-		if !retainedBy(f, tags) {
-			p.rest = append(p.rest, nil)
-			continue
-		}
 		start := len(flat)
+		var attrOnly []string
 		for _, t := range tags {
-			if _, ok := have[t]; !ok {
+			switch kind, _ := b.classify(t); kind {
+			case leafAbsent:
+				flat = flat[:start]
+				p.rest = append(p.rest, nil)
+				continue quotas
+			case leafCheck:
 				flat = append(flat, t)
+			case leafAttrOnly:
+				attrOnly = append(attrOnly, t)
 			}
 		}
 		rest := flat[start:len(flat):len(flat)]
+		if attrOnly != nil {
+			p.rest = append(p.rest, nil)
+			p.slow = append(p.slow, slowQuota{i: i, tags: rest, attrOnly: attrOnly})
+			continue
+		}
 		if len(rest) == 0 {
 			p.full = i
 			break
 		}
 		p.rest = append(p.rest, rest)
 		p.anchors[rest[0]] = append(p.anchors[rest[0]], i)
-		if service, ok := strings.CutPrefix(rest[0], "service:"); ok {
-			if p.serviceAnchors == nil {
-				p.serviceAnchors = map[string][]int{}
-			}
-			p.serviceAnchors[service] = append(p.serviceAnchors[service], i)
-		}
-		if source, ok := strings.CutPrefix(rest[0], "source:"); ok {
-			if p.sourceAnchors == nil {
-				p.sourceAnchors = map[string][]int{}
-			}
-			p.sourceAnchors[source] = append(p.sourceAnchors[source], i)
+		switch key, value, _ := strings.Cut(rest[0], ":"); {
+		case key == "service":
+			p.serviceAnchors = addAnchor(p.serviceAnchors, value, i)
+		case key == "source":
+			p.sourceAnchors = addAnchor(p.sourceAnchors, value, i)
+		case key == "host" && remote:
+			p.hostAnchors = addAnchor(p.hostAnchors, value, i)
 		}
 	}
 	for _, i := range rs.exprIdx {
@@ -105,30 +182,33 @@ func newPlan(rs *ruleSet, snap *message.TagSnapshot, f sources.TagFilter, local 
 		}
 		x := rs.quotas[i].expr
 		ep := exprPlan{i: i}
-		var dropped uint16
-		for b, l := range x.leaves {
-			bit := uint16(1) << b
-			switch {
-			case local && rs.local.hostMask[i]&bit != 0:
+		var absent uint16
+		for bi, l := range x.leaves {
+			bit := uint16(1) << bi
+			if local && rs.local.hostMask[i]&bit != 0 {
 				ep.known |= bit
-			case !retainedTag(f, l):
-				dropped |= bit
-			case hasKey(have, l):
+				continue
+			}
+			kind, attr := b.classify(l)
+			switch kind {
+			case leafKnown:
 				ep.known |= bit
-			default:
-				ep.check |= bit
+				continue
+			case leafAbsent:
+				absent |= bit
+				continue
+			case leafAttrOnly:
+				ep.only |= bit
+			}
+			ep.check |= bit
+			if attr {
+				ep.attr |= bit
 			}
 		}
-		if dropped&x.required != 0 {
+		if absent&x.required != 0 {
 			continue
 		}
 		ep.need = ep.check & x.required
-		for c := ep.check; c != 0; c &= c - 1 {
-			b := bits.TrailingZeros16(c)
-			if l := x.leaves[b]; strings.HasPrefix(l, "source:") || (!snap.HasService() && strings.HasPrefix(l, "service:")) {
-				ep.attr |= 1 << b
-			}
-		}
 		p.exprs = append(p.exprs, ep)
 		switch {
 		case ep.need&^ep.attr != 0:
@@ -141,31 +221,48 @@ func newPlan(rs *ruleSet, snap *message.TagSnapshot, f sources.TagFilter, local 
 	return p
 }
 
+func addAnchor(m map[string][]int, value string, i int) map[string][]int {
+	if m == nil {
+		m = map[string][]int{}
+	}
+	m[value] = append(m[value], i)
+	return m
+}
+
 func hasKey(m map[string]struct{}, k string) bool {
 	_, ok := m[k]
 	return ok
 }
 
-// matchExpr returns the first expression quota before best that the snapshot plus msgTags, service and source match, or best.
-func (p *plan) matchExpr(best int, msgTags []string, service, source string) int {
+// has reports whether leaf b of x is present on a message with msgTags and attributes a.
+func (ep *exprPlan) has(x *expr, b int, msgTags []string, a attrs) bool {
+	l := x.leaves[b]
+	if ep.only&(1<<b) != 0 {
+		return a.has(l)
+	}
+	return msgHas(msgTags, a, l)
+}
+
+// matchExpr returns the first expression quota before best that the snapshot plus msgTags and a match, or best.
+func (p *plan) matchExpr(best int, msgTags []string, a attrs) int {
 	if !p.rs.namesLeaf(msgTags) {
-		return p.matchAttr(best, service, source)
+		return p.matchAttr(best, a)
 	}
 next:
-	for _, ep := range p.exprs {
+	for i := range p.exprs {
+		ep := &p.exprs[i]
 		if ep.i >= best {
 			break
 		}
 		x := p.rs.quotas[ep.i].expr
 		for c := ep.need; c != 0; c &= c - 1 {
-			if !msgHas(msgTags, service, source, x.leaves[bits.TrailingZeros16(c)]) {
+			if !ep.has(x, bits.TrailingZeros16(c), msgTags, a) {
 				continue next
 			}
 		}
 		mask := ep.known | ep.need
 		for c := ep.check &^ ep.need; c != 0; c &= c - 1 {
-			b := bits.TrailingZeros16(c)
-			if l := x.leaves[b]; msgHas(msgTags, service, source, l) {
+			if b := bits.TrailingZeros16(c); ep.has(x, b, msgTags, a) {
 				mask |= 1 << b
 			}
 		}
@@ -176,8 +273,8 @@ next:
 	return best
 }
 
-// matchAttr is matchExpr for messages whose tags name no expression leaf, so only their service and source vary.
-func (p *plan) matchAttr(best int, service, source string) int {
+// matchAttr is matchExpr for messages whose tags name no expression leaf, so only their attributes vary.
+func (p *plan) matchAttr(best int, a attrs) int {
 	best = min(best, p.exprFixed)
 next:
 	for _, ep := range p.exprAttr {
@@ -188,7 +285,7 @@ next:
 		mask := ep.known
 		for c := ep.attr; c != 0; c &= c - 1 {
 			b := bits.TrailingZeros16(c)
-			if l := x.leaves[b]; isValue(l, "service:", service) || isValue(l, "source:", source) {
+			if a.has(x.leaves[b]) {
 				mask |= 1 << b
 			} else if ep.need&(1<<b) != 0 {
 				continue next
@@ -201,76 +298,71 @@ next:
 	return best
 }
 
-// match returns the index of the first quota matched by the snapshot plus msgTags and service, or len(rs.quotas).
-func (p *plan) match(msgTags []string, service string) int {
+// match returns the index of the first plain quota matched by the snapshot plus msgTags and a, or len(rs.quotas).
+func (p *plan) match(msgTags []string, a attrs) int {
 	best := p.full
+	for _, s := range p.slow {
+		if s.i >= best {
+			break
+		}
+		if hasAll(msgTags, a, s.tags) && hasAllAttrs(a, s.attrOnly) {
+			best = s.i
+			break
+		}
+	}
 	if len(p.anchors) == 0 {
 		return best
 	}
 	for _, t := range msgTags {
 		if candidates := lookupLower(p.anchors, t); len(candidates) > 0 {
-			best = p.first(candidates, best, msgTags, service)
+			best = p.first(candidates, best, msgTags, a)
 		}
 	}
-	if service != "" && len(p.serviceAnchors) > 0 {
-		best = p.first(lookupLower(p.serviceAnchors, service), best, msgTags, service)
+	if a.service != "" && len(p.serviceAnchors) > 0 {
+		best = p.first(lookupLower(p.serviceAnchors, a.service), best, msgTags, a)
+	}
+	if a.source != "" && len(p.sourceAnchors) > 0 {
+		best = p.first(lookupLower(p.sourceAnchors, a.source), best, msgTags, a)
+	}
+	if a.host != "" && len(p.hostAnchors) > 0 {
+		best = p.first(lookupLower(p.hostAnchors, a.host), best, msgTags, a)
 	}
 	return best
 }
 
 // first returns the earliest candidate before best whose remaining tags the message has, or best.
-func (p *plan) first(candidates []int, best int, msgTags []string, service string) int {
+func (p *plan) first(candidates []int, best int, msgTags []string, a attrs) int {
 	for _, i := range candidates {
 		if i >= best {
 			break
 		}
-		if hasAll(msgTags, service, p.rest[i][1:]) {
+		if hasAll(msgTags, a, p.rest[i][1:]) {
 			return i
 		}
 	}
 	return best
 }
 
-func hasAll(msgTags []string, service string, want []string) bool {
+func hasAll(msgTags []string, a attrs, want []string) bool {
 	for _, t := range want {
-		if !containsFold(msgTags, t) && !isValue(t, "service:", service) {
+		if !msgHas(msgTags, a, t) {
 			return false
 		}
 	}
 	return true
 }
 
-// matchSource is match for rule sets that name source:, which can change per message.
-func (p *plan) matchSource(msgTags []string, service, source string) int {
-	best := p.full
-	if len(p.anchors) == 0 {
-		return best
-	}
-	first := func(candidates []int) {
-		for _, i := range candidates {
-			if i >= best {
-				return
-			}
-			if !slices.ContainsFunc(p.rest[i][1:], func(t string) bool { return !msgHas(msgTags, service, source, t) }) {
-				best = i
-				return
-			}
+func hasAllAttrs(a attrs, want []string) bool {
+	for _, t := range want {
+		if !a.has(t) {
+			return false
 		}
 	}
-	for _, t := range msgTags {
-		first(lookupLower(p.anchors, t))
-	}
-	if service != "" {
-		first(lookupLower(p.serviceAnchors, service))
-	}
-	if source != "" {
-		first(lookupLower(p.sourceAnchors, source))
-	}
-	return best
+	return true
 }
 
-func msgHas(msgTags []string, service, source, t string) bool {
-	return containsFold(msgTags, t) || isValue(t, "service:", service) || isValue(t, "source:", source)
+func msgHas(msgTags []string, a attrs, t string) bool {
+	return containsFold(msgTags, t) || a.has(t)
 }
 
 func containsFold(tags []string, tag string) bool {
@@ -335,29 +427,32 @@ func lowerASCII(c byte) byte {
 	return c
 }
 
-func (rs *ruleSet) planFor(snap *message.TagSnapshot, f sources.TagFilter, local bool) *plan {
+func (rs *ruleSet) planFor(snap *message.TagSnapshot, f sources.TagFilter, remote bool) *plan {
 	p, _ := snap.Cached().(*plan)
 	if p == nil || p.rs != rs || p.filter != f {
-		p = newPlan(rs, snap, f, local)
+		p = newPlan(rs, snap, f, remote)
 		snap.SetCached(p)
 		return p
 	}
-	if p.local == local {
+	if p.remote == remote {
 		return p
 	}
 	if o := p.other.Load(); o != nil {
 		return o
 	}
-	o := newPlan(rs, snap, f, local)
+	o := newPlan(rs, snap, f, remote)
 	p.other.Store(o)
 	return o
 }
 
-// match returns the first quota that o matches, counting a tag as present if it survives into o's transport tags or, for local logs, comes from the host, or nil.
+// match returns the first quota that o matches, or nil. A tag counts as present if it survives into o's transport
+// tags, comes from the host for local logs, or names the service, source or hostname (the message's own, else the
+// agent's) that o is sent with.
 func (rs *ruleSet) match(o *message.Origin, hostname string) *quota {
+	remote := hostname != "" && !equalFold(hostname, rs.hostname)
 	var hv *hostView
-	if rs.local != nil {
-		if hv = rs.localView(hostname); hv != nil && hv.full == 0 {
+	if rs.local != nil && !remote {
+		if hv = rs.local; hv.full == 0 {
 			return rs.quotas[0]
 		}
 	}
@@ -366,68 +461,61 @@ func (rs *ruleSet) match(o *message.Origin, hostname string) *quota {
 		f, _ = o.LogSource.TagFilter()
 	}
 	if snap, msgTags, service, ok := o.TagSnapshot(); ok {
-		p := rs.planFor(snap, f, hv != nil)
-		var i int
-		var source string
+		// Without host leaves or host tags, remote and local logs share a plan.
+		remote = remote && (rs.usesHost || rs.local != nil)
+		p := rs.planFor(snap, f, remote)
+		a := attrs{service: service}
 		if rs.usesSource {
-			source = o.Source()
-			i = p.matchSource(msgTags, service, source)
-		} else {
-			i = p.match(msgTags, service)
+			a.source = o.Source()
 		}
+		if remote {
+			a.host = hostname
+		}
+		i := p.match(msgTags, a)
 		if len(rs.exprIdx) > 0 {
-			i = p.matchExpr(i, msgTags, service, source)
+			i = p.matchExpr(i, msgTags, a)
 		}
 		if i < len(rs.quotas) {
 			return rs.quotas[i]
 		}
 		return nil
 	}
-	if len(rs.exprIdx) > 0 || rs.usesPayload {
-		if i := rs.fallbackExpr(o, hv, f, rs.fallbackPlain(o, hv, f)); i < len(rs.quotas) {
-			return rs.quotas[i]
-		}
-		return nil
+	a := attrs{service: o.Service(), source: o.Source(), host: hostname}
+	if !remote {
+		a.host = rs.hostname
 	}
-	if hv != nil {
-		for i, tags := range hv.residual {
-			if hasTags(o, tags) && retainedBy(f, tags) {
-				return rs.quotas[i]
-			}
-		}
-		return nil
-	}
-	for _, q := range rs.quotas {
-		if hasTags(o, q.tags) && retainedBy(f, q.tags) {
-			return q
-		}
+	if i := rs.fallbackExpr(o, hv, f, a, rs.fallbackPlain(o, hv, f, a)); i < len(rs.quotas) {
+		return rs.quotas[i]
 	}
 	return nil
 }
 
-func hasTags(o *message.Origin, tags []string) bool {
-	for _, t := range tags {
-		if !o.HasTag(t) {
-			return false
-		}
-	}
-	return true
+// present reports whether t survives into o's transport tags or names one of its attributes a.
+func present(o *message.Origin, f sources.TagFilter, a attrs, t string) bool {
+	return a.has(t) || (retainedTag(f, t) && o.HasTag(t))
 }
 
-func (rs *ruleSet) fallbackPlain(o *message.Origin, hv *hostView, f sources.TagFilter) int {
+func (rs *ruleSet) fallbackPlain(o *message.Origin, hv *hostView, f sources.TagFilter, a attrs) int {
+next:
 	for i, q := range rs.quotas {
+		if q.expr != nil {
+			continue
+		}
 		tags := q.tags
 		if hv != nil {
 			tags = hv.residual[i]
 		}
-		if q.expr == nil && rs.hasTags(o, tags) && retainedBy(f, tags) {
-			return i
+		for _, t := range tags {
+			if !present(o, f, a, t) {
+				continue next
+			}
 		}
+		return i
 	}
 	return len(rs.quotas)
 }
 
-func (rs *ruleSet) fallbackExpr(o *message.Origin, hv *hostView, f sources.TagFilter, best int) int {
+func (rs *ruleSet) fallbackExpr(o *message.Origin, hv *hostView, f sources.TagFilter, a attrs, best int) int {
 	for _, i := range rs.exprIdx {
 		if i >= best {
 			break
@@ -438,7 +526,7 @@ func (rs *ruleSet) fallbackExpr(o *message.Origin, hv *hostView, f sources.TagFi
 			mask = hv.hostMask[i]
 		}
 		for b, l := range x.leaves {
-			if bit := uint16(1) << b; mask&bit == 0 && retainedTag(f, l) && rs.hasTag(o, l) {
+			if bit := uint16(1) << b; mask&bit == 0 && present(o, f, a, l) {
 				mask |= bit
 			}
 		}

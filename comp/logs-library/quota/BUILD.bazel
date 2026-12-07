@@ -14,7 +14,6 @@ go_library(
     deps = [
         "//comp/core/telemetry/def",
         "//comp/logs-library/metrics",
-        "//comp/logs-library/tagfilter",
         "//pkg/logs/message",
         "//pkg/logs/sources",
     ],

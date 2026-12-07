@@ -10,7 +10,6 @@ import (
 	"math/rand/v2"
 	"slices"
 	"strconv"
-	"strings"
 	"testing"
 	"time"
 
@@ -66,11 +65,6 @@ func setFilter(t testing.TB, src *sources.LogSource, include, exclude []string) 
 
 func transportMatch(rs *ruleSet, o *message.Origin) *quota {
 	tags := o.TransportTags()
-	for _, t := range o.Tags() {
-		if key, _, _ := strings.Cut(t, ":"); tagfilter.IsPayloadAttributeKey(key) {
-			tags = append(tags, t)
-		}
-	}
 	if service := o.Service(); service != "" {
 		tags = append(tags, "service:"+service)
 	}
@@ -162,16 +156,25 @@ func TestFilteredSnapshotTagSkipsQuota(t *testing.T) {
 }
 
 func TestPayloadAttributeTagsStillMatch(t *testing.T) {
-	rs := ruleSetOf(t, []string{"service:web", "team:a"}, []string{"Host:a"})
-	src := newSnapshotSource(nil, []string{"service:web", "team:a", "Host:a"}, "")
+	quotas, _, err := parseSnapshot(snap(t0.Add(time.Hour), []string{"service:web", "team:a"}, []string{"Host:a"}))
+	require.NoError(t, err)
+	rs := newRuleSet(quotas, t0, "a", nil)
+	src := newServiceSource(nil, []string{"service:web", "team:a", "Host:a"}, "", "web")
 	setFilter(t, src.source, nil, []string{"Service:*", "host:*"})
 	assert.Same(t, rs.quotas[0], rs.match(src.msg(nil, nil).Origin, ""))
 	assert.Same(t, rs.quotas[0], rs.match(src.fallbackMsg(nil, nil).Origin, ""))
 
-	partial := newSnapshotSource(nil, []string{"service:web", "team:a", "Host:a"}, "")
+	partial := newServiceSource(nil, []string{"service:web", "team:a", "Host:a"}, "", "web")
 	setFilter(t, partial.source, nil, []string{"service:*", "team:*"})
 	assert.Same(t, rs.quotas[1], rs.match(partial.msg(nil, nil).Origin, ""))
 	assert.Same(t, rs.quotas[1], rs.match(partial.fallbackMsg(nil, nil).Origin, ""))
+
+	// host:a matches because the log is sent with hostname a, not because of the filtered Host:a tag.
+	other := newServiceSource(nil, []string{"team:a", "Host:a"}, "", "api")
+	setFilter(t, other.source, nil, []string{"host:*"})
+	assert.Same(t, rs.quotas[1], rs.match(other.msg(nil, nil).Origin, ""))
+	assert.Nil(t, rs.match(other.msg(nil, nil).Origin, "b"))
+	assert.Nil(t, rs.match(other.fallbackMsg(nil, nil).Origin, "b"))
 }
 
 func TestTopLevelServiceMatches(t *testing.T) {
@@ -226,8 +229,8 @@ func TestPlanCachedPerFilter(t *testing.T) {
 	unfiltered := rs.planFor(snap, nil, false)
 	filtered := rs.planFor(snap, scoped, false)
 	assert.NotSame(t, unfiltered, filtered)
-	assert.Equal(t, 0, unfiltered.match(nil, ""))
-	assert.Equal(t, 1, filtered.match(nil, ""))
+	assert.Equal(t, 0, unfiltered.match(nil, attrs{}))
+	assert.Equal(t, 1, filtered.match(nil, attrs{}))
 	assert.Same(t, filtered, rs.planFor(snap, scoped, false))
 }
 
@@ -375,4 +378,77 @@ func sharedPrefixQuotas(n int, shared string, expiresAt time.Time) map[string][]
 		configs[strconv.Itoa(i)] = snap(expiresAt, []string{shared, "team:t" + strconv.Itoa(i)})
 	}
 	return configs
+}
+
+func TestQuotaMatchesMessageHostname(t *testing.T) {
+	for _, c := range []struct {
+		tags []string
+		drop bool
+	}{
+		{[]string{"host:agent-host"}, false},
+		{[]string{"host:remote-host"}, true},
+		{[]string{"NOT host:agent-host"}, true},
+		{[]string{"NOT host:remote-host"}, false},
+		{[]string{"env:prod AND host:remote-host"}, true},
+	} {
+		quotas, _, err := parseSnapshot(snap(t0.Add(time.Hour), c.tags))
+		require.NoError(t, err)
+		for _, hostTags := range [][]string{nil, {"region:us"}} {
+			rs := newRuleSet(quotas, t0, "agent-host", hostTags)
+			src := newSnapshotSource(nil, []string{"env:prod"}, "")
+			for name, m := range map[string]*message.Message{"snapshot": src.msg(nil, nil), "fallback": src.fallbackMsg(nil, nil)} {
+				assert.Equal(t, c.drop, rs.match(m.Origin, "remote-host") != nil, "%v host tags %v %s", c.tags, hostTags, name)
+				assert.Equal(t, !c.drop, rs.match(m.Origin, "") != nil, "%v host tags %v %s, agent hostname", c.tags, hostTags, name)
+			}
+		}
+	}
+}
+
+func TestRemoteHostnamesShareSnapshot(t *testing.T) {
+	quotas, _, err := parseSnapshot(snap(t0.Add(time.Hour), []string{"host:web-1"}, []string{"host:web-2 AND env:prod"}))
+	require.NoError(t, err)
+	rs := newRuleSet(quotas, t0, "agent-host", nil)
+	src := newSnapshotSource(nil, []string{"env:prod"}, "")
+	assert.Same(t, rs.quotas[0], rs.match(src.msg(nil, nil).Origin, "web-1"))
+	assert.Same(t, rs.quotas[1], rs.match(src.msg(nil, nil).Origin, "WEB-2"))
+	assert.Nil(t, rs.match(src.msg(nil, nil).Origin, "web-3"))
+	assert.Nil(t, rs.match(src.msg(nil, nil).Origin, ""))
+	assert.Same(t, rs.quotas[0], rs.match(src.msg(nil, nil).Origin, "web-1"))
+}
+
+func TestFilteredPayloadTagMatchesOnlyAttribute(t *testing.T) {
+	for _, key := range []string{"service", "source", "host"} {
+		for _, c := range []struct {
+			tag  string
+			drop bool
+		}{
+			{key + ":stale", false},
+			{key + ":actual", true},
+			{"NOT " + key + ":stale", true},
+			{"NOT " + key + ":actual", false},
+			{"env:prod AND " + key + ":stale", false},
+		} {
+			quotas, _, err := parseSnapshot(snap(t0.Add(time.Hour), []string{c.tag}))
+			require.NoError(t, err)
+			rs := newRuleSet(quotas, t0, "actual", nil)
+			for _, service := range []string{"config", "message"} {
+				cfg := &config.LogsConfig{Source: "actual"}
+				if service == "config" {
+					cfg.Service = "actual"
+				}
+				src := &snapshotSource{source: sources.NewLogSource("", cfg), static: []string{key + ":stale", "env:prod"}}
+				if service == "message" {
+					src.msgService = "actual"
+				}
+				setFilter(t, src.source, nil, []string{key + ":*"})
+				for name, m := range map[string]*message.Message{"snapshot": src.msg(nil, nil), "fallback": src.fallbackMsg(nil, nil)} {
+					require.NotContains(t, m.Origin.TransportTags(), key+":stale")
+					assert.Equal(t, c.drop, rs.match(m.Origin, "") != nil, "%s, %s service, %s", c.tag, service, name)
+				}
+				// A message tag the filter drops doesn't count either.
+				m := (&snapshotSource{source: src.source, msgService: src.msgService}).msg(nil, []string{key + ":stale", "env:prod"})
+				assert.Equal(t, c.drop, rs.match(m.Origin, "") != nil, "%s, %s service, message tag", c.tag, service)
+			}
+		}
+	}
 }

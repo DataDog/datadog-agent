@@ -6,6 +6,7 @@
 package quota
 
 import (
+	"cmp"
 	"fmt"
 	"math/rand/v2"
 	"slices"
@@ -18,7 +19,6 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/DataDog/datadog-agent/comp/logs-library/tagfilter"
 	"github.com/DataDog/datadog-agent/comp/logs/agent/config"
 	"github.com/DataDog/datadog-agent/pkg/logs/message"
 	"github.com/DataDog/datadog-agent/pkg/logs/sources"
@@ -121,18 +121,16 @@ func TestHostViewFull(t *testing.T) {
 func hostReference(rs *ruleSet, o *message.Origin, logHostname, agentHostname string, hostTags []string) *quota {
 	local := len(hostTags) > 0 && (logHostname == "" || strings.EqualFold(logHostname, agentHostname))
 	have := o.TransportTags()
-	for _, t := range o.Tags() {
-		if key, _, _ := strings.Cut(t, ":"); tagfilter.IsPayloadAttributeKey(key) {
-			have = append(have, t)
-		}
-	}
 	if service := o.Service(); service != "" {
 		have = append(have, "service:"+service)
 	}
 	if source := o.Source(); source != "" {
 		have = append(have, "source:"+source)
 	}
-	have = append(have, "host:"+agentHostname)
+	// The encoder sends the log's own hostname, else the agent's.
+	if hostname := cmp.Or(logHostname, agentHostname); hostname != "" {
+		have = append(have, "host:"+hostname)
+	}
 	for _, q := range rs.quotas {
 		if !slices.ContainsFunc(q.tags, func(t string) bool {
 			if local && slices.ContainsFunc(hostTags, func(h string) bool { return strings.EqualFold(h, t) }) {
@@ -200,11 +198,11 @@ func TestPlansCachedPerLocality(t *testing.T) {
 	assert.True(t, e.Check(local))
 	assert.False(t, e.Check(remote))
 	rs := e.active.Load()
-	lp, rp := rs.planFor(shared, nil, true), rs.planFor(shared, nil, false)
+	lp, rp := rs.planFor(shared, nil, false), rs.planFor(shared, nil, true)
 	assert.NotSame(t, lp, rp)
 	assert.True(t, e.Check(local))
-	assert.Same(t, lp, rs.planFor(shared, nil, true), "a remote log must not evict the local plan")
-	assert.Same(t, rp, rs.planFor(shared, nil, false))
+	assert.Same(t, lp, rs.planFor(shared, nil, false), "a remote log must not evict the local plan")
+	assert.Same(t, rp, rs.planFor(shared, nil, true))
 }
 
 func TestSetHostTagsRebuildsOnlyOnChange(t *testing.T) {

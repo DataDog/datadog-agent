@@ -13,7 +13,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/DataDog/datadog-agent/comp/logs-library/tagfilter"
 	"github.com/DataDog/datadog-agent/pkg/logs/sources"
 )
 
@@ -111,25 +110,13 @@ func (q *quota) expired(now time.Time) bool {
 	return !now.Before(q.deadline)
 }
 
-// retainedBy reports whether f keeps every tag, or its payload attribute, so a log carrying them all still matches.
-func retainedBy(f sources.TagFilter, tags []string) bool {
-	if f == nil {
-		return true
-	}
-	for _, t := range tags {
-		if key, value, ok := strings.Cut(t, ":"); ok && !f.RetainsTag(key, value) && !tagfilter.IsPayloadAttributeKey(key) {
-			return false
-		}
-	}
-	return true
-}
-
+// retainedTag reports whether f keeps t in the transport tags. Payload attributes are matched separately.
 func retainedTag(f sources.TagFilter, t string) bool {
 	if f == nil {
 		return true
 	}
 	key, value, ok := strings.Cut(t, ":")
-	return !ok || f.RetainsTag(key, value) || tagfilter.IsPayloadAttributeKey(key)
+	return !ok || f.RetainsTag(key, value)
 }
 
 // quotaKey identifies a quota in stats and telemetry.

@@ -48,11 +48,13 @@ type ruleSet struct {
 	exprIdx    []int
 	nextExpiry time.Time
 	local      *hostView // nil when no host tags are known
-	// hostTag is host:<hostname>, the hostname the encoder sends with every log.
-	hostTag     string
-	usesSource  bool
-	usesPayload bool // a quota names host: or source:
-	exprLeaves  map[string]bool
+	// hostname is the agent's, which the encoder sends with every log that has no hostname of its own.
+	hostname string
+	// hostTag is host:<hostname>, lowercase.
+	hostTag    string
+	usesSource bool
+	usesHost   bool // a quota names host:
+	exprLeaves map[string]bool
 }
 
 // hostView is what local logs must still carry for each quota once the host's tags are removed.
@@ -83,9 +85,8 @@ func newRuleSet(quotas []*quota, now time.Time, hostname string, hostTags []stri
 			}
 		}
 		for _, t := range tags {
-			source := strings.HasPrefix(t, "source:")
-			rs.usesSource = rs.usesSource || source
-			rs.usesPayload = rs.usesPayload || source || strings.HasPrefix(t, "host:")
+			rs.usesSource = rs.usesSource || strings.HasPrefix(t, "source:")
+			rs.usesHost = rs.usesHost || strings.HasPrefix(t, "host:")
 		}
 		rs.quotas = append(rs.quotas, q)
 		if rs.nextExpiry.IsZero() || q.deadline.Before(rs.nextExpiry) {
@@ -95,30 +96,11 @@ func newRuleSet(quotas []*quota, now time.Time, hostname string, hostTags []stri
 	if len(hostTags) > 0 {
 		rs.local = newHostView(rs.quotas, hostname, hostTags)
 	}
+	rs.hostname = hostname
 	if hostname != "" {
 		rs.hostTag = "host:" + asciiLower(hostname)
 	}
 	return rs
-}
-
-// hasTag reports whether o carries t, counting the source and hostname the encoder sends as tags.
-func (rs *ruleSet) hasTag(o *message.Origin, t string) bool {
-	return o.HasTag(t) || rs.payloadTag(o, t)
-}
-
-func (rs *ruleSet) payloadTag(o *message.Origin, t string) bool {
-	if len(t) < 6 || o == nil {
-		return false
-	}
-	switch t[0] {
-	case 'h':
-		return rs.hostTag != "" && equalFold(t, rs.hostTag)
-	case 's':
-		if v, ok := strings.CutPrefix(t, "source:"); ok && v != "" {
-			return equalFold(v, o.Source())
-		}
-	}
-	return false
 }
 
 // namesLeaf reports whether any of tags is a leaf of an expression quota.
@@ -129,15 +111,6 @@ func (rs *ruleSet) namesLeaf(tags []string) bool {
 		}
 	}
 	return false
-}
-
-func (rs *ruleSet) hasTags(o *message.Origin, tags []string) bool {
-	for _, t := range tags {
-		if !rs.hasTag(o, t) {
-			return false
-		}
-	}
-	return true
 }
 
 // newHostView expects hostTags sorted and lowercase.
@@ -172,14 +145,6 @@ func newHostView(quotas []*quota, hostname string, hostTags []string) *hostView 
 		}
 	}
 	return hv
-}
-
-// localView returns the host view if a log with this hostname comes from the agent's host, or nil.
-func (rs *ruleSet) localView(hostname string) *hostView {
-	if hv := rs.local; hv != nil && (hostname == "" || equalFold(hostname, hv.hostname)) {
-		return hv
-	}
-	return nil
 }
 
 // Enforcer holds the active quotas. Check is safe to call concurrently with Update.

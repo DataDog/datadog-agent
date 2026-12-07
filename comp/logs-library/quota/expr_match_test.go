@@ -6,6 +6,7 @@
 package quota
 
 import (
+	"cmp"
 	"fmt"
 	"math/rand/v2"
 	"slices"
@@ -17,7 +18,6 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/DataDog/datadog-agent/comp/logs-library/tagfilter"
 	"github.com/DataDog/datadog-agent/pkg/logs/message"
 )
 
@@ -252,7 +252,7 @@ func TestStatusHostTagsSkipNegatedLeaves(t *testing.T) {
 	assert.Equal(t, "team:a", configs[0].Quotas[0].HostTags)
 }
 
-var exprVocab = []string{"env:prod", "env:dev", "team:a", "team:b", "app:x", "region:us", "service:web", "service:api", "sourcecategory:cat", "source:nginx", "host:my-host"}
+var exprVocab = []string{"env:prod", "env:dev", "team:a", "team:b", "app:x", "region:us", "service:web", "service:api", "sourcecategory:cat", "source:nginx", "source:apache", "host:my-host", "host:other"}
 
 func randomScope(rng *rand.Rand, depth int) string {
 	if depth == 0 || rng.IntN(3) == 0 {
@@ -279,18 +279,16 @@ func randomScope(rng *rand.Rand, depth int) string {
 func referenceMatch(rs *ruleSet, o *message.Origin, logHostname, agentHostname string, hostTags []string) *quota {
 	local := len(hostTags) > 0 && (logHostname == "" || strings.EqualFold(logHostname, agentHostname))
 	have := o.TransportTags()
-	for _, t := range o.Tags() {
-		if key, _, _ := strings.Cut(t, ":"); tagfilter.IsPayloadAttributeKey(key) {
-			have = append(have, t)
-		}
-	}
 	if service := o.Service(); service != "" {
 		have = append(have, "service:"+service)
 	}
 	if source := o.Source(); source != "" {
 		have = append(have, "source:"+source)
 	}
-	have = append(have, "host:"+agentHostname)
+	// The encoder sends the log's own hostname, else the agent's.
+	if hostname := cmp.Or(logHostname, agentHostname); hostname != "" {
+		have = append(have, "host:"+hostname)
+	}
 	present := func(t string) bool {
 		if local && slices.ContainsFunc(hostTags, func(h string) bool { return strings.EqualFold(h, t) }) {
 			return true
@@ -319,7 +317,7 @@ func referenceMatch(rs *ruleSet, o *message.Origin, logHostname, agentHostname s
 
 func TestExpressionMatchesReference(t *testing.T) {
 	rng := rand.New(rand.NewPCG(5, 6))
-	filters := [][]string{nil, {"env:*"}, {"team:*", "app:*"}, {"region:*", "service:*"}}
+	filters := [][]string{nil, {"env:*"}, {"team:*", "app:*"}, {"region:*", "service:*"}, {"host:*", "source:*"}}
 	hostnames := []string{"", "my-host", "other"}
 	pick := func(max int) []string {
 		var out []string
