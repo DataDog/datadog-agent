@@ -98,6 +98,9 @@ pub(crate) fn build_sds_result(
     }
 }
 
+/// Schema reported for a Postgres sub task whose entity has none.
+const POSTGRES_DEFAULT_SCHEMA: &str = "public";
+
 /// Resource (type and name) and scan location of a Postgres table.
 fn postgres_table(
     sub_task: &SubTask,
@@ -105,12 +108,13 @@ fn postgres_table(
     scanned_row_count: i64,
 ) -> (proto::Resource, Option<proto::scan_location::ScanLocation>) {
     let entity = &sub_task.entity;
+    let schema = entity.schema.as_deref().unwrap_or(POSTGRES_DEFAULT_SCHEMA);
     let resource = proto::Resource {
         r#type: "postgres_table".to_string(),
         // `<instance_name>.<database>.<schema>.<table>`
         name: format!(
             "{}.{}.{}.{}",
-            entity.database_instance_name, entity.database, entity.schema, entity.table
+            entity.database_instance_name, entity.database, schema, entity.table
         ),
     };
     let location = proto::scan_location::ScanLocation::PostgresTable(proto::PostgresTable {
@@ -118,7 +122,7 @@ fn postgres_table(
         database_instance_name: entity.database_instance_name.clone(),
         database_host_name: sub_task.connection.host.clone(),
         database_name: entity.database.clone(),
-        schema_name: entity.schema.clone(),
+        schema_name: schema.to_string(),
         table_name: entity.table.clone(),
         scanned_row_count,
         // TODO(DATASEC-354): report ignored columns alongside scanned columns.
@@ -212,5 +216,37 @@ mod tests {
         assert_eq!(metadata.failure_reason.as_deref(), Some(reason));
         assert_eq!(metadata.task_id, "task-1");
         assert_eq!(metadata.sub_task_id, "sub-1");
+    }
+
+    /// Resource name and location schema reported for an entity with `schema`.
+    fn reported_schema(schema: Option<&str>) -> (String, String) {
+        let sub_task = SubTask {
+            entity: Entity {
+                platform: "postgres".to_string(),
+                database_instance_name: "inst".to_string(),
+                database: "app".to_string(),
+                schema: schema.map(str::to_string),
+                table: "users".to_string(),
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let (resource, location) = postgres_table(&sub_task, Vec::new(), 0);
+        let Some(proto::scan_location::ScanLocation::PostgresTable(table)) = location else {
+            panic!("expected a postgres table location");
+        };
+        (resource.name, table.schema_name)
+    }
+
+    #[test]
+    fn postgres_schema_defaults_to_public() {
+        assert_eq!(
+            reported_schema(None),
+            ("inst.app.public.users".to_string(), "public".to_string())
+        );
+        assert_eq!(
+            reported_schema(Some("sales")),
+            ("inst.app.sales.users".to_string(), "sales".to_string())
+        );
     }
 }

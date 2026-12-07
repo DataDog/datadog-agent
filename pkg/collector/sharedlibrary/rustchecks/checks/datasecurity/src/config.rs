@@ -61,7 +61,9 @@ pub struct Entity {
     pub database_cluster_name: String,
     pub database_instance_name: String,
     pub database: String,
-    pub schema: String,
+    /// Optional: each engine picks its default when absent (`public` for Postgres).
+    #[serde(default)]
+    pub schema: Option<String>,
     pub table: String,
 }
 
