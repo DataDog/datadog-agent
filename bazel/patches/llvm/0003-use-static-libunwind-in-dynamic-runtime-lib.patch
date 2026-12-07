@@ -1,0 +1,43 @@
+diff --git a/runtimes/cxxstdlib/BUILD.bazel b/runtimes/cxxstdlib/BUILD.bazel
+--- a/runtimes/cxxstdlib/BUILD.bazel
++++ b/runtimes/cxxstdlib/BUILD.bazel
+@@ -231,8 +231,8 @@ filegroup(
+ filegroup(
+     name = "dynamic_unwind_runtime_lib",
+     srcs = select({
+-        ":libstdcxx_linux": ["//runtimes/libunwind:libunwind.shared"],
+-        ":libcxx_linux": ["@llvm-project//libunwind:libunwind.shared"],
++        ":libstdcxx_linux": [],
++        ":libcxx_linux": [],
+         "//conditions:default": [],
+     }),
+ )
+diff --git a/toolchain/args/linux/BUILD.bazel b/toolchain/args/linux/BUILD.bazel
+--- a/toolchain/args/linux/BUILD.bazel
++++ b/toolchain/args/linux/BUILD.bazel
+@@ -132,6 +132,12 @@ cc_args(
+         # stubs' shared objects and linker scripts, resolve archives from it.
+         "-L{libc_additional_library_search_path}",
+ 
++        # Link libunwind statically on Linux GNU for both static and dynamic links
++        # (Bazel dynamic_runtime_lib drops static archives, and libunwind.so.1 is
++        # not a standard system library).
++        "{libunwind_static}",
++        "-Wl,--exclude-libs,libunwind.a",
++
+         # In prevention of when all of those can be shared libraries.
+         "-Wl,--push-state",
+         "-Wl,--as-needed",
+@@ -145,10 +151,12 @@ cc_args(
+     data = [
+         "//runtimes/glibc:glibc_library_search_directory",
+         "//runtimes/glibc:glibc_additional_library_search_directory",
++        "@llvm-project//libunwind:libunwind.static.gnu_link_name",
+     ],
+     format = {
+         "libc_library_search_path": "//runtimes/glibc:glibc_library_search_directory",
+         "libc_additional_library_search_path": "//runtimes/glibc:glibc_additional_library_search_directory",
++        "libunwind_static": "@llvm-project//libunwind:libunwind.static.gnu_link_name",
+     },
+ )
+ 
