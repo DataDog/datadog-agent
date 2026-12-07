@@ -51,6 +51,7 @@ nosys_seccomp-*                      @DataDog/agent-build @DataDog/container-int
 cluster_agent-build*                 @DataDog/container-integrations
 cluster_agent_fips-build*            @DataDog/container-integrations
 cws_instrumentation-build*           @DataDog/agent-security
+rebuild_minimized_btfs_*             @DataDog/ebpf-platform @DataDog/agent-build
 secret_generic_connector-build*      @DataDog/fleet-automation
 secret_generic_connector_fips-build* @DataDog/fleet-automation
 build_windows_container_entrypoint   @DataDog/windows-products
