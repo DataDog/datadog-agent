@@ -1,3 +1,4 @@
+import os
 import unittest
 from unittest.mock import MagicMock, patch
 
@@ -9,6 +10,7 @@ from tasks.libs.common.constants import GITHUB_ORG, GITHUB_REPO_NAME
 
 
 class TestRepositoryIdentity(unittest.TestCase):
+    @patch.dict(os.environ, {'GITHUB_REPOSITORY': GITHUB_REPO_NAME})
     @patch.object(GithubAPI, '_chose_auth')
     @patch('tasks.libs.ciproviders.github_api.Github')
     def test_default_repository_is_the_repository_constant(self, github, _auth):
@@ -25,19 +27,19 @@ class TestRepositoryIdentity(unittest.TestCase):
     @patch.object(GithubAPI, '_chose_auth')
     @patch('tasks.libs.ciproviders.github_api.Github')
     def test_branch_pr_lookup_uses_repository_organization(self, github, _auth):
-        api = GithubAPI()
+        api = GithubAPI(repository='example-org/example-repo')
         api.get_pr_for_branch('feature-x', 'main')
         github.return_value.get_repo.return_value.get_pulls.assert_called_once_with(
-            state='open', head=f'{GITHUB_ORG}:feature-x', base='main'
+            state='open', head='example-org:feature-x', base='main'
         )
 
     @patch.object(GithubAPI, '_chose_auth')
     @patch('tasks.libs.ciproviders.github_api.Github')
     def test_team_lookup_uses_repository_organization(self, _github, _auth):
-        api = GithubAPI()
+        api = GithubAPI(repository='example-org/example-repo')
         api.graphql = MagicMock(return_value={'data': {'organization': {'team': {'members': {'nodes': []}}}}})
         self.assertEqual(api.get_direct_team_members('agent-devx'), [])
-        self.assertIn(f'organization(login: "{GITHUB_ORG}")', api.graphql.call_args.args[0])
+        self.assertIn('organization(login: "example-org")', api.graphql.call_args.args[0])
 
 
 class Label:
