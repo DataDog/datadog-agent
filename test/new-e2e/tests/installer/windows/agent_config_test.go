@@ -712,7 +712,7 @@ func (s *testAgentConfigSuite) TestConfigCustomUser() {
 	s.mustPromoteConfigExperiment(config)
 
 	s.Require().Host(s.Env().RemoteHost).
-		HasARunningDatadogAgentService().RuntimeConfig("all").
+		HasARunningDatadogAgentService().RuntimeConfig("--all").
 		WithValueEqual("log_to_console", false).
 		HasDDAgentUserFileAccess(agentUser).
 		HasRegistryKey(consts.RegistryKeyPath).
@@ -763,7 +763,7 @@ func (s *testAgentConfigSuite) TestConfigCustomUserAndAltDir() {
 	s.mustPromoteConfigExperiment(config)
 
 	s.Require().Host(s.Env().RemoteHost).
-		HasARunningDatadogAgentService().RuntimeConfig("all").
+		HasARunningDatadogAgentService().RuntimeConfig("--all").
 		WithValueEqual("log_to_console", false).
 		HasDDAgentUserFileAccess(agentUser).
 		HasRegistryKey(consts.RegistryKeyPath).

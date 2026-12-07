@@ -388,14 +388,35 @@ func (p *PathKey) IsNull() bool {
 const PathKeySize = 16
 
 // PathLeafSize defines path_leaf struct size
-const PathLeafSize = PathKeySize + MaxSegmentLength + 1 + 2 + 6 // path_key + name + len + padding
+const PathLeafSize = PathKeySize + PathKeySize + MaxSegmentLength + 1 + 2 + 2 + 4 // key + parent + name + len + padding + key_tag
 
 // PathLeaf is the go representation of the eBPF path_leaf_t structure
 type PathLeaf struct {
+	Key     PathKey
 	Parent  PathKey
 	Name    [MaxSegmentLength + 1]byte
 	Len     uint16
-	Padding [6]uint8
+	Padding uint16
+	KeyTag  uint32
+}
+
+// PathKeyTag computes the tail validation tag matching path_key_tag in eBPF.
+func PathKeyTag(key PathKey) uint32 {
+	return (uint32(key.Inode) ^ uint32(key.Inode>>32)) ^
+		(key.MountID * 2246822519) ^
+		(key.PathID * 3266489917) ^
+		0x9e3779b9
+}
+
+// SetKey populates Key and KeyTag on the PathLeaf.
+func (pl *PathLeaf) SetKey(key PathKey) {
+	pl.Key = key
+	pl.KeyTag = PathKeyTag(key)
+}
+
+// MatchesKey reports whether the PathLeaf's head key and tail tag both match key.
+func (pl *PathLeaf) MatchesKey(key PathKey) bool {
+	return pl.Key == key && pl.KeyTag == PathKeyTag(key)
 }
 
 // GetName returns the path value as a string

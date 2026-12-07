@@ -136,13 +136,9 @@ CMD ["run", "--config", "file:/etc/datadog-agent/otel-config.yaml"]
 FROM release-common AS release-fips
 # Keep the FIPS connector the base image ships: never copy the one from the builder
 # stage, which is not a FIPS build when built from source.
-# The FIPS connector loads OpenSSL at runtime and, having no RPATH, gets the system
-# libcrypto, which can't enable FIPS mode on its own: the connector panics on start.
-# Point OpenSSL at the Agent's embedded configuration and FIPS provider, as the core
-# Agent does for itself when it initializes Python (pkg/collector/python/init.go), so
-# that the connector inherits them. otel-agent uses the embedded ones already.
-ENV OPENSSL_CONF=/opt/datadog-agent/embedded/ssl/openssl.cnf \
-    OPENSSL_MODULES=/opt/datadog-agent/embedded/lib/ossl-modules
+# It loads the embedded OpenSSL through its RUNPATH: this check fails if it can't enable
+# FIPS mode, as with a base image older than 7.88, which needs OPENSSL_CONF and
+# OPENSSL_MODULES to point at the embedded configuration and FIPS provider.
 RUN /opt/datadog-agent/embedded/bin/secret-generic-connector --version
 
 FROM release-common AS release
