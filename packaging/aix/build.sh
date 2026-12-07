@@ -89,6 +89,7 @@ STAGES="
 03-rtloader
 04-agent
 05-agent-data-plane
+05b-jmxfetch
 06-python-extensions
 07-pydantic
 08-checks-base
