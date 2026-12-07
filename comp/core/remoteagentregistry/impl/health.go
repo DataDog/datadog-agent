@@ -165,6 +165,12 @@ func (ra *remoteAgentRegistry) reconcileHealth(result remoteagentregistry.Health
 		return
 	}
 	if !owner.discriminatorSet {
+		// Never latch an empty discriminator: it would pin the owner permanently stale. Retry next cycle.
+		if discriminator == "" {
+			owner.status.Stale = true
+			owner.status.FailureReason = "Awaiting a usable issue discriminator"
+			return
+		}
 		owner.discriminator = discriminator
 		owner.discriminatorSet = true
 	}
