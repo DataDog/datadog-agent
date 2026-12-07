@@ -1471,8 +1471,9 @@ func TestHandleFilteredMetricConcurrentMixedSourcesLosesNoIncrements(t *testing.
 		go func() {
 			defer wg.Done()
 			for j := 0; j < perGoroutine; j++ {
-				h.recordFilteredMetric("check", 0)
-				h.recordFilteredMetric(observerdef.AgentNamespace, 0)
+				key := uint64(i*perGoroutine + j)
+				h.recordFilteredMetric("check", key)
+				h.recordFilteredMetric(observerdef.AgentNamespace, key)
 				// Concurrent publication may claim counts; forced publication retains the rest.
 				h.publishFilteredMetricsIfDue(
 					publishAt + int64(i)*int64(filteredMetricPublishInterval),
@@ -1505,7 +1506,7 @@ func TestServiceFilterRunsBeforeRulesAndChannel(t *testing.T) {
 		filter:    filter,
 	}
 
-	// Non-allowed service is rejected before rules, metricsCh, and filteredMetrics telemetry.
+	// Non-allowed service is rejected before rules and metricsCh, and is counted in filteredMetrics telemetry.
 	for idx := uint64(1); idx <= 10; idx++ {
 		dropped := h.ObserveMetricAndReportDrop(&metricObs{
 			name:       "system.cpu.user",
@@ -1567,16 +1568,6 @@ func TestServiceFilterBypassForLogMetricsAndSyncReplay(t *testing.T) {
 	filter.setServiceFilter(servicefilter.NewFilter(servicefilter.PolicyBlock, servicefilter.UntaggedInherit, []string{"other"}))
 	assert.NotNil(t, prepareMetricIngest("check", 56, logMetric, filter).metric)
 	assert.Nil(t, prepareMetricIngest("check", 57, allowedMetric, filter).metric)
-}
-
-func TestObserverImplSetServiceFilter(t *testing.T) {
-	obs := &observerImpl{
-		metricFilter: &metricsFilterRules{},
-	}
-	obs.setServiceFilter(servicefilter.NewFilter(servicefilter.PolicyBlock, servicefilter.UntaggedInherit, []string{"api"}))
-
-	assert.True(t, obs.metricFilter.isServiceAllowed("dogstatsd", &metricObs{tags: tagset.CompositeTagsFromSlice([]string{"service:api"})}, 1))
-	assert.False(t, obs.metricFilter.isServiceAllowed("dogstatsd", &metricObs{tags: tagset.CompositeTagsFromSlice([]string{"service:other"})}, 2))
 }
 
 func TestLoadMetricFilterIngestPolicies(t *testing.T) {

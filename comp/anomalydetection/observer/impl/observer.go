@@ -23,7 +23,6 @@ import (
 	anomalydetectionconfig "github.com/DataDog/datadog-agent/comp/anomalydetection/config"
 	"github.com/DataDog/datadog-agent/comp/anomalydetection/internal/logging"
 	"github.com/DataDog/datadog-agent/comp/anomalydetection/internal/logsfilter"
-	"github.com/DataDog/datadog-agent/comp/anomalydetection/internal/servicefilter"
 	observerdef "github.com/DataDog/datadog-agent/comp/anomalydetection/observer/def"
 	recorderdef "github.com/DataDog/datadog-agent/comp/anomalydetection/recorder/def"
 	reporterdef "github.com/DataDog/datadog-agent/comp/anomalydetection/reporter/def"
@@ -1127,11 +1126,6 @@ func (o *observerImpl) GetHandle(name string) observerdef.Handle {
 	return o.handleFunc(name)
 }
 
-// setServiceFilter updates the metric service filter on the observer filter.
-func (o *observerImpl) setServiceFilter(filter *servicefilter.Filter) {
-	o.metricFilter.setServiceFilter(filter)
-}
-
 // innerHandle creates the base handle for a named source. When
 // anomaly_detection.metrics.enabled=false, the handle is wrapped with
 // metricDropHandle so external metrics are dropped at the edge, while
@@ -1756,6 +1750,9 @@ func (h *handle) forcePublishFilteredMetrics() {
 }
 
 func (h *handle) publishFilteredMetricShards() {
+	if h.telemetry == nil {
+		return
+	}
 	var sourceTotal uint64
 	var agentTotal uint64
 	for idx := range h.pendingFilteredShards {

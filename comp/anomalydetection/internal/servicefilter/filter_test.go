@@ -215,6 +215,7 @@ func TestFilterMatchingPolicies(t *testing.T) {
 			assert.Equal(t, tc.expectMatch, filter.AllowsCompositeTags(tagset.NewCompositeTags([]string{"service:" + tc.service}, []string{"env:prod"})))
 			assert.Equal(t, tc.expectMatch, filter.AllowsCompositeTags(tagset.NewCompositeTags([]string{"env:prod"}, []string{"service:" + tc.service})))
 			assert.Equal(t, tc.expectMatch, filter.AllowsCompositeTags(tagset.NewCompositeTags([]string{"service:other"}, []string{"service:" + tc.service})))
+			assert.Equal(t, tc.expectOther, filter.AllowsCompositeTags(tagset.NewCompositeTags([]string{"service:other"}, []string{"env:prod"})))
 			assert.Equal(t, tc.expectNoTag, filter.AllowsCompositeTags(tagset.NewCompositeTags([]string{"env:prod"}, []string{"host:node-1"})))
 			assert.Equal(t, tc.expectNoTag, filter.AllowsCompositeTags(tagset.CompositeTags{}))
 		})
