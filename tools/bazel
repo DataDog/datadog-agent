@@ -38,7 +38,7 @@ if [ -n "${XDG_CACHE_HOME-}" ]; then
       exit 2
     fi
     extra_args+=(--config=ci)
-    if [ "$(uname -s)" = Linux ]; then
+    if [ "$(uname -s)" = Linux ] && [ -n "${GITLAB_CI-}" ]; then
       extra_args+=(--config=cache:ci)
     else
       extra_args+=(--config=cache:frontend)

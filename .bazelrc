@@ -151,7 +151,7 @@ common:cache:frontend --remote_cache=grpcs://buildbarn-frontend-datadog-agent.us
 common:cache:frontend --grpc_keepalive_time=30s # the proxy NLB drops idle TCP flows after 350 s without notice
 common:cache:frontend --grpc_keepalive_timeout=10s
 
-# Linux CI can reach the frontend directly through Fabric DNS, avoiding the shared ISP gateway.
+# Linux GitLab CI can reach the frontend directly through Fabric DNS, avoiding the shared ISP gateway.
 common:cache:ci --config=cache:frontend
 common:cache:ci --remote_cache=grpc://buildbarn-frontend-datadog-agent.buildbarn.all-clusters.local-dc.fabric.dog:443
 
