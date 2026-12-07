@@ -9,8 +9,6 @@ import (
 	"cmp"
 	"slices"
 	"strings"
-
-	pb "github.com/DataDog/datadog-agent/pkg/proto/pbgo/dogstatsdhttp"
 )
 
 // rankedTags is a shortlex sorted tags dictionary. Comparing references
@@ -26,20 +24,14 @@ type rankedTagRef uint32
 // tagRemap indexes rankedTags to quickly access the tags via the client tag ref
 // or cardinality.
 type tagRemap struct {
-	client []rankedTagRef                       // client maps client tag ref to a rank.
-	origin map[pb.TagCardinality][]rankedTagRef // sorted, distinct ranks of the origin tags.
-}
-
-// cardinalities are the tag cardinalities that add origin tags. None
-// adds no tags, and Unset is resolved to one in this list.
-var cardinalities = [...]pb.TagCardinality{
-	pb.TagCardinality_Low, pb.TagCardinality_Orch, pb.TagCardinality_High,
+	client []rankedTagRef           // client maps client tag ref to a rank.
+	origin [numCards][]rankedTagRef // sorted, distinct ranks of the origin tags.
 }
 
 type tagRef struct {
 	tag  string
-	slot uint32            // index in tagRemap.client, or 0 for an origin tag
-	card pb.TagCardinality // cardinality of an origin tag
+	slot uint32      // index in tagRemap.client, or 0 for an origin tag
+	card cardinality // cardinality of an origin tag
 }
 
 // rankTags ranks the client tags and the origin tags of a payload together.
@@ -47,15 +39,14 @@ func rankTags(clientTags []string, originTags OriginTags) (rankedTags, tagRemap)
 	numClient := len(clientTags)
 	m := tagRemap{
 		client: make([]rankedTagRef, numClient),
-		origin: make(map[pb.TagCardinality][]rankedTagRef, len(cardinalities)),
 	}
 
 	refs := make([]tagRef, 0, numClient)
 	for i := 1; i < numClient; i++ {
 		refs = append(refs, tagRef{tag: clientTags[i], slot: uint32(i)})
 	}
-	for _, card := range cardinalities {
-		tags := originTags(card)
+	for card := range numCards {
+		tags := originTags(card.pb())
 		m.origin[card] = make([]rankedTagRef, 0, len(tags))
 		for _, tag := range tags {
 			refs = append(refs, tagRef{tag: tag, card: card})

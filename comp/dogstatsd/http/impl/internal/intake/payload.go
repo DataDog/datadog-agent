@@ -19,7 +19,7 @@ import (
 const windowDuration = 10
 
 // OriginTags returns the tagger tags of the origin of a request, for a tag
-// cardinality.
+// cardinality: none for None, and those of the default cardinality for Unset.
 type OriginTags func(card pb.TagCardinality) []string
 
 // entry is a metric of a client payload. Refs index the dictionaries of the
@@ -33,7 +33,7 @@ type entry struct {
 	sketch        uint32 // index in payload.sketches.
 	offset        uint16 // offset of a mergeable gauge
 	metricType    pb.MetricType
-	card          pb.TagCardinality
+	card          cardinality
 }
 
 // sketchValue is the value of a sketch entry. Its bins are encoded in the
@@ -70,7 +70,7 @@ func (p *payload) decode(r *stream.Reader) error {
 			resourcesRef:  r.ResourcesRef(),
 			originInfoRef: r.OriginInfoRef(),
 			metricType:    r.Type(),
-			card:          r.Cardinality(),
+			card:          cardFromPB(r.Cardinality()),
 		}
 		switch e.metricType {
 		case pb.MetricType_Count, pb.MetricType_MergeableGauge, pb.MetricType_Sketch:
