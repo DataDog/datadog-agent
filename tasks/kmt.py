@@ -7,6 +7,7 @@ import itertools
 import json
 import os
 import re
+import shlex
 import shutil
 import sys
 import tarfile
@@ -61,7 +62,7 @@ from tasks.libs.ciproviders.gitlab_api import (
     resolve_gitlab_ci_configuration,
 )
 from tasks.libs.common.color import Color, color_message
-from tasks.libs.common.git import get_current_branch
+from tasks.libs.common.git import get_common_ancestor, get_current_branch
 from tasks.libs.common.utils import get_build_flags
 from tasks.libs.pipeline.tools import GitlabJobStatus, loop_status
 from tasks.libs.releasing.json import load_release_json
@@ -1374,6 +1375,7 @@ def test(
     paths = KMTPaths(stack, Arch.local())  # Arch is not relevant to the test result paths, which is what we want now
     shutil.rmtree(paths.test_results, ignore_errors=True)  # Reset test-results folder
 
+    extra_env = _build_test_extra_env(ctx, component, test_extra_env)
     run_config = build_run_config(run, pkgs)
     with tempfile.NamedTemporaryFile(mode='w') as tmp:
         json.dump(run_config, tmp)
@@ -1388,7 +1390,7 @@ def test(
             f"-run-count {run_count}",
             f"-test-root /opt/{component}-tests",
             f"-extra-params {test_extra_arguments}" if test_extra_arguments is not None else "",
-            f"-extra-env {test_extra_env}" if test_extra_env is not None else "",
+            f"-extra-env {shlex.quote(extra_env)}" if extra_env else "",
             "-test-tools /opt/testing-tools",
         ]
         for d in domains:
@@ -1406,6 +1408,15 @@ def test(
 
     info("[+] All domains finished, showing summary table of test results")
     show_last_test_results(ctx, stack)
+
+
+def _build_test_extra_env(ctx: Context, component: str, test_extra_env: str | None) -> str:
+    parts: list[str] = []
+    if component == "security-agent":
+        parts.append(f"DD_CWS_GIT_ANCESTOR_ON_MAIN={get_common_ancestor(ctx, 'HEAD')}")
+    if test_extra_env:
+        parts.append(test_extra_env)
+    return " ".join(parts)
 
 
 def build_layout(ctx, domains, layout: str, verbose: bool):

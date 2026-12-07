@@ -8,6 +8,7 @@ from unittest.mock import MagicMock, patch
 
 import invoke.exceptions as ie
 
+from tasks import kmt
 from tasks.kernel_matrix_testing import compiler, platforms, tool, vmconfig
 from tasks.kernel_matrix_testing.vars import KMT_SUPPORTED_ARCHS
 from tasks.libs.types.arch import Arch
@@ -441,3 +442,29 @@ class TestAuthenticateSudo(unittest.TestCase):
         run.side_effect = [_proc(1), _proc(1)]
         with self.assertRaises(ie.Exit):
             tool.authenticate_sudo()
+
+
+class TestBuildTestExtraEnv(unittest.TestCase):
+    @patch("tasks.kmt.get_common_ancestor", return_value="deadbeef1234567890")
+    def test_security_agent_adds_git_ancestor(self, mock_ancestor):
+        ctx = MagicMock()
+        self.assertEqual(
+            kmt._build_test_extra_env(ctx, "security-agent", None),
+            "DD_CWS_GIT_ANCESTOR_ON_MAIN=deadbeef1234567890",
+        )
+        mock_ancestor.assert_called_once_with(ctx, "HEAD")
+
+    @patch("tasks.kmt.get_common_ancestor", return_value="deadbeef1234567890")
+    def test_security_agent_preserves_user_extra_env_override(self, _mock_ancestor):
+        ctx = MagicMock()
+        self.assertEqual(
+            kmt._build_test_extra_env(ctx, "security-agent", "FOO=1 DD_CWS_GIT_ANCESTOR_ON_MAIN=custom"),
+            "DD_CWS_GIT_ANCESTOR_ON_MAIN=deadbeef1234567890 FOO=1 DD_CWS_GIT_ANCESTOR_ON_MAIN=custom",
+        )
+
+    @patch("tasks.kmt.get_common_ancestor")
+    def test_system_probe_skips_git_ancestor(self, mock_ancestor):
+        ctx = MagicMock()
+        self.assertEqual(kmt._build_test_extra_env(ctx, "system-probe", None), "")
+        self.assertEqual(kmt._build_test_extra_env(ctx, "system-probe", "FOO=1"), "FOO=1")
+        mock_ancestor.assert_not_called()
