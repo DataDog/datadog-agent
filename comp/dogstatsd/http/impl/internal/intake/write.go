@@ -20,7 +20,7 @@ const spoolChunkSize = 1 << 20
 // was decoded from.
 func (p *payload) writeTo(out io.Writer, r *stream.Reader) error {
 	buf := bufio.NewWriter(out)
-	w, err := stream.NewWriter(buf, spoolChunkSize)
+	w, err := stream.NewWriter(buf, spoolChunkSize, uint32(len(p.tagsets.tagsets)-1))
 	if err != nil {
 		return err
 	}
@@ -42,6 +42,7 @@ func (p *payload) write(r *stream.Reader, w *stream.Writer) error {
 		m.Name = r.DictName(h.nameRef)
 		m.ClientTags = p.tags.appendTagsOf(m.ClientTags[:0], p.tagsets.tagsets[c.client])
 		m.TaggerTags = p.tags.appendTagsOf(m.TaggerTags[:0], p.tagsets.tagsets[c.origin])
+		m.ClientTagset, m.TaggerTagset = c.client, c.origin
 		m.Resources = r.DictResources(h.resourcesRef)
 		m.Origin = r.DictOriginInfo(v.originInfoRef)
 		var err error
