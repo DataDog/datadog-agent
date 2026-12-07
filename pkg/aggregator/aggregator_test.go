@@ -540,12 +540,16 @@ func TestRecurrentSeries(t *testing.T) {
 		}}
 
 		// Check only the name for `datadog.agent.up` as the timestamp may not be the same.
+		// Capture the hostname up front: Stop() clears the demultiplexer's
+		// aggregator, but AssertExpectations re-evaluates this matcher against
+		// the recorded calls after Stop.
+		aggregatorHostname := demux.Aggregator().hostname
 		agentUpMatcher := mock.MatchedBy(func(m servicecheck.ServiceChecks) bool {
 			require.Equal(t, 1, len(m))
 			require.Equal(t, "datadog.agent.up", m[0].CheckName)
 			require.Equal(t, servicecheck.ServiceCheckOK, m[0].Status)
 			require.Equal(t, []string{}, m[0].Tags)
-			require.Equal(t, demux.Aggregator().hostname, m[0].Host)
+			require.Equal(t, aggregatorHostname, m[0].Host)
 
 			return true
 		})
