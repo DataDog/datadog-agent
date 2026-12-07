@@ -99,6 +99,12 @@ func (s *delegatedAuthDualShippingSuite) TearDownSuite() {
 		_, err = s.Env().RemoteHost.Execute(trustStoreCommand("sudo rm -f %s"))
 		assert.NoError(s.T(), err, "remove the test CA and refresh the trust store")
 	}
+
+	// The base teardown needs a running Agent to collect coverage.
+	_, startErr := s.Env().RemoteHost.Execute("sudo service datadog-agent start")
+	if assert.NoError(s.T(), startErr, "start the Agent before collecting coverage") {
+		s.Eventually(s.Env().Agent.Client.IsReady, time.Minute, time.Second, "Agent should be ready before collecting coverage")
+	}
 }
 
 func (s *delegatedAuthDualShippingSuite) TestResolvedCredentialShipsLogs() {
