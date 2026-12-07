@@ -113,18 +113,22 @@ run_stage() {
     fi
 
     log "--- Starting stage: $_stage ---"
-    rm -f "$_rc"
-    # Fail closed: a missing rc file or failed tee counts as a failure.
+    rm -f "$_rc" || { log "ERROR: cannot remove stale $_rc"; return 1; }
+    # Fail closed: a missing rc file or a failed tee fails the stage.
     ( sh "$_script"; echo $? >"$_rc" ) 2>&1 | tee "$_log"
     _pipe=$?
     _status=$(cat "$_rc" 2>/dev/null || true)
-    if [ "$_pipe" -ne 0 ] || [ "$_status" != "0" ]; then
-        log "ERROR: Stage failed: $_stage  (exit ${_status:-unknown})"
+    rm -f "$_rc"
+    if [ "$_pipe" -ne 0 ]; then
+        log "ERROR: Stage failed: $_stage  (tee exit $_pipe)"
         log "Check log: $_log"
-        rm -f "$_rc"
         return 1
     fi
-    rm -f "$_rc"
+    if [ "$_status" != "0" ]; then
+        log "ERROR: Stage failed: $_stage  (exit ${_status:-unknown})"
+        log "Check log: $_log"
+        return 1
+    fi
     log "--- Stage complete: $_stage ---"
 }
 
