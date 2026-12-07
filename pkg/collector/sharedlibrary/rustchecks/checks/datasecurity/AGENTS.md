@@ -36,8 +36,8 @@ section below says when the feature goes into `default` and `_FEATURES`.
 - In a development PR, add the feature to both lists and push so `new-e2e-data-security` passes on
   that head. Then push one separate commit that only removes it again. It stays off until release.
 - Turn the feature on in main in its own release PR. Once it is on in main, never turn it off again.
-- In the PR validation line, give the run with the feature on and its commit (the one before the
-  disable commit).
+- In the PR description, name the commit that ran with the feature on (the one before the disable
+  commit), since the head commit's CI runs with it off.
 
 Config comes from a static `datasecurity.d` file, or from the Remote Config provider in
 `comp/core/autodiscovery/providers/datasecurity/`. The Agent loads shared-library checks when
@@ -71,29 +71,23 @@ These rules cover this check and the autodiscovery provider in
   2. If Remote Config can't reach the behavior, a scenario in
      `test/new-e2e/tests/data-security/fixtures/scenarios/`, run by `TestDataSecurityPostgresScan`.
   3. If no scenario can exercise the path, unit tests. Say why in the PR.
-- **No local e2e runs.**
-- **Job did not run on the PR head:**
-  - no data-security path changed: the job doesn't apply, so there is nothing to report;
+- **No local e2e runs, and don't poll CI.** `new-e2e-data-security` runs on its own in the PR
+  pipeline. Don't fetch its status or logs; the reviewer and the author read the result there.
+  Only act on these cases:
   - data-security code outside the trigger list: the first commit adds the path to
     `.on_data_security_or_e2e_changes`;
-  - PR not based on main (for example, a stacked PR): the PR pipeline has no e2e jobs. Run
-    `new-e2e-data-security` manually on the PR head;
-  - otherwise, run `new-e2e-data-security` manually on the PR head. It is `allow_failure`, so read
-    the job result, not the pipeline status.
-- **Result states:** `passed` (green on the head commit and the covering test ran), `failed` (ran
-  on the head commit and a test failed), `blocked` (failed in setup or infra, or didn't start),
-  `inconclusive` (ran only on an older commit).
+  - PR not based on main (for example, a stacked PR): the light PR pipeline omits the job. Say in
+    the PR that the e2e did not run.
 - **Commit order:**
   1. If no test covers the behavior, the first commit adds one that asserts current behavior.
   2. The behavior change and its test update are in the same commit.
-  3. CI checks only the head, so write each earlier commit to pass on its own; don't wait for CI
-     on each commit.
+  3. CI checks only the head, so write each earlier commit to pass on its own.
 - **PR description:**
   - **"What does this PR do?"**: after the summary, list the PR's commits, oldest first, each as a
     linked short SHA with one line on what it does. Bold the link of the commit that changes
     behavior.
   - **"Describe how you validated your changes"**: name and link the test that proves the change
-    (`file#L` or the test name), then one line: ``- [`new-e2e-data-security`](<job URL>) passed.``
+    (`file#L` or the test name). Don't report the job result; CI shows it.
   - Optional **"Lab evidence"** under it: whenever possible, run an Agent built from the PR branch
     on a real setup and show that its behavior matches what the PR does. State what it tests and
     what it doesn't. Put the config and the outputs in `<details>` blocks, each showing the exact
