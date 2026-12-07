@@ -8,6 +8,7 @@ package observerimpl
 import (
 	"sync/atomic"
 
+	severityeventsdef "github.com/DataDog/datadog-agent/comp/anomalydetection/severityevents/def"
 	telemetry "github.com/DataDog/datadog-agent/comp/core/telemetry/def"
 )
 
@@ -28,6 +29,7 @@ const (
 	telemetrySeriesFresh                     = "observer.series.fresh"                        // Number of non-telemetry observer series with a bucket newly visible since the previous sampled advance.
 	telemetryLogsInFlightCount               = "observer.logs.in_flight"                      // Number of logs currently queued/in flight.
 	telemetryStorageSeriesEvicted            = "observer.storage.series_evicted"              // Number of storage series evicted to enforce bounds.
+	telemetryErrorCountCapacityDropped       = "observer.log_error_count.capacity_dropped"    // Contributions dropped at the pending-state limit.
 	telemetryStorageCapacityHit              = "observer.storage.capacity_hit"                // Number of times storage capacity eviction was triggered.
 	telemetryAnomalyDedupEvicted             = "observer.anomaly_dedup.evicted"               // Number of anomaly dedup entries evicted to enforce bounds or remove stale refs.
 	telemetryAdvanceSkipped                  = "observer.scheduler.advance_skipped"           // Number of advance requests skipped as already analyzed.
@@ -37,6 +39,12 @@ const (
 	telemetryScorerEWMA                      = "observer.scorer.ewma"                         // Anomaly scorer smoothed EWMA signal, updated every second.
 	telemetryScorerEWMAFinalized             = "observer.scorer.ewma_finalized"               // Anomaly scorer EWMA that is old enough not to be revised by replay.
 	telemetryScorerSeverity                  = "observer.scorer.severity"                     // Current anomaly scorer severity level (0=Low,1=Medium,2=High).
+	telemetryScopedScorerActiveScopes        = "observer.scoped_scorer.active_scopes"         // Number of active per-service child scorers.
+	telemetryScopedScorerEvictedScopes       = "observer.scoped_scorer.evicted_scopes"        // Number of per-service child scorers evicted, tagged by reason.
+	telemetryScopedScorerAnomalies           = "observer.scoped_scorer.anomalies"             // Anomalies processed by the scoped scorer, tagged by status (scoped/unscoped).
+	telemetryScopedScorerEWMA                = "observer.scoped_scorer.ewma"                  // Scoped anomaly scorer EWMA signal per service, updated every second.
+	telemetryScopedScorerEWMAFinalized       = "observer.scoped_scorer.ewma_finalized"        // Scoped anomaly scorer finalized EWMA per service after reordering window.
+	telemetryScopedScorerSeverity            = "observer.scoped_scorer.severity"              // Current scoped anomaly scorer severity level per service (0=Low,1=Medium,2=High).
 )
 
 const (
@@ -47,6 +55,61 @@ const (
 	telemetryKindProcessingTimeNs  = "observer.detector.kind_processing_time_ns"
 	telemetryKindProcessingCalls   = "observer.detector.kind_processing_calls"
 )
+
+type scorerGauges struct {
+	ewma          telemetry.Gauge
+	ewmaFinalized telemetry.Gauge
+	severity      telemetry.Gauge
+}
+
+func newScorerGauges(
+	telemetryComp telemetry.Component,
+	ewmaName, ewmaFinalizedName, severityName, tagName string,
+) scorerGauges {
+	tags := []string{tagName}
+	return scorerGauges{
+		ewma: telemetryComp.NewGauge(
+			"observer", ewmaName, tags,
+			"Anomaly scorer EWMA signal, updated every second",
+		),
+		ewmaFinalized: telemetryComp.NewGauge(
+			"observer", ewmaFinalizedName, tags,
+			"Anomaly scorer EWMA after the configured reordering window has passed",
+		),
+		severity: telemetryComp.NewGauge(
+			"observer", severityName, tags,
+			"Current anomaly scorer severity level (0=Low, 1=Medium, 2=High)",
+		),
+	}
+}
+
+func (g scorerGauges) enabled() bool {
+	return g.ewma != nil || g.ewmaFinalized != nil || g.severity != nil
+}
+
+func (g scorerGauges) record(tagValue string, ewma float64, level severityeventsdef.SeverityLevel, finalizedEWMA float64, hasFinalized bool) {
+	if g.ewma != nil {
+		g.ewma.Set(ewma, tagValue)
+	}
+	if g.ewmaFinalized != nil && hasFinalized {
+		g.ewmaFinalized.Set(finalizedEWMA, tagValue)
+	}
+	if g.severity != nil {
+		g.severity.Set(float64(level), tagValue)
+	}
+}
+
+func (g scorerGauges) deleteAll(tagValue string) {
+	if g.ewma != nil {
+		g.ewma.Delete(tagValue)
+	}
+	if g.ewmaFinalized != nil {
+		g.ewmaFinalized.Delete(tagValue)
+	}
+	if g.severity != nil {
+		g.severity.Delete(tagValue)
+	}
+}
 
 type observerTelemetry struct {
 	metricKindTransitions  telemetry.Counter
@@ -60,22 +123,25 @@ type observerTelemetry struct {
 	logPatternCount        telemetry.Gauge
 	logMetricsPatternCount telemetry.Gauge
 
-	logsAcceptedBytes    telemetry.Counter
-	filteredLogs         telemetry.Counter
-	filteredMetrics      telemetry.Counter
-	seriesCount          telemetry.Gauge
-	seriesFresh          telemetry.Counter
-	logsInFlight         telemetry.Gauge
-	storageEvicted       telemetry.Counter
-	storageCapHit        telemetry.Counter
-	anomalyDedupEvicted  telemetry.Counter
-	advanceSkipped       telemetry.Counter
-	inputRateLimiterDrop telemetry.Counter
-	processingTime       telemetry.Gauge
-	detectorEmissions    telemetry.Counter
-	scorerEwma           telemetry.Gauge
-	scorerEwmaFinalized  telemetry.Gauge
-	scorerSeverity       telemetry.Gauge
+	logsAcceptedBytes         telemetry.Counter
+	filteredLogs              telemetry.Counter
+	filteredMetrics           telemetry.Counter
+	seriesCount               telemetry.Gauge
+	seriesFresh               telemetry.Counter
+	logsInFlight              telemetry.Gauge
+	storageEvicted            telemetry.Counter
+	storageCapHit             telemetry.Counter
+	errorCountCapacityDropped telemetry.Counter
+	anomalyDedupEvicted       telemetry.Counter
+	advanceSkipped            telemetry.Counter
+	inputRateLimiterDrop      telemetry.Counter
+	processingTime            telemetry.Gauge
+	detectorEmissions         telemetry.Counter
+	scorerGauges              scorerGauges
+	scopedActiveScopes        telemetry.Gauge
+	scopedEvictedScopes       telemetry.Counter
+	scopedAnomalies           telemetry.Counter
+	scopedScorerGauges        scorerGauges
 
 	inFlightInternal   atomic.Int64
 	inFlightKubelet    atomic.Int64
@@ -85,7 +151,7 @@ type observerTelemetry struct {
 func newObserverTelemetry(telemetryComp telemetry.Component) *observerTelemetry {
 	return &observerTelemetry{
 		metricKindTransitions: telemetryComp.NewCounter("observer", telemetryMetricKindTransitions, []string{"from", "to"}, "Confirmed metric kind transitions"),
-		metricKindSeriesCount: telemetryComp.NewGauge("observer", telemetryMetricKindSeriesCount, []string{"kind"}, "Non-telemetry gauge series by committed kind"),
+		metricKindSeriesCount: telemetryComp.NewGauge("observer", telemetryMetricKindSeriesCount, []string{"kind"}, "Non-telemetry routable series by committed kind"),
 		kindEmissions:         telemetryComp.NewCounter("observer", telemetryKindEmissions, []string{"detector", "kind", "severity"}, "Accepted detector emissions by registration kind and severity"),
 		gatedDetections:       telemetryComp.NewCounter("observer", telemetryGatedDetections, []string{"detector", "kind", "gate"}, "Detector candidates muted by output gates"),
 		kindProcessingTime:    telemetryComp.NewGauge("observer", telemetryKindProcessingTimeNs, []string{"detector", "kind"}, "Mean detector call duration in nanoseconds over the publication interval"),
@@ -156,6 +222,10 @@ func newObserverTelemetry(telemetryComp telemetry.Component) *observerTelemetry 
 			[]string{"reason"},
 			"Number of storage series evicted by reason",
 		),
+		errorCountCapacityDropped: telemetryComp.NewCounter(
+			"observer", telemetryErrorCountCapacityDropped, nil,
+			"Error-count contributions dropped because pending series or buckets reached capacity",
+		),
 		storageCapHit: telemetryComp.NewCounter(
 			"observer",
 			telemetryStorageCapacityHit,
@@ -192,23 +262,33 @@ func newObserverTelemetry(telemetryComp telemetry.Component) *observerTelemetry 
 			[]string{"detector", "severity"},
 			"Deduplicated detector emissions by score severity before correlation and reporting",
 		),
-		scorerEwma: telemetryComp.NewGauge(
-			"observer",
-			telemetryScorerEWMA,
-			[]string{"scorer"},
-			"Anomaly scorer EWMA signal, updated every second",
+		scorerGauges: newScorerGauges(
+			telemetryComp, telemetryScorerEWMA, telemetryScorerEWMAFinalized, telemetryScorerSeverity, "scorer",
 		),
-		scorerEwmaFinalized: telemetryComp.NewGauge(
+		scopedActiveScopes: telemetryComp.NewGauge(
 			"observer",
-			telemetryScorerEWMAFinalized,
-			[]string{"scorer"},
-			"Anomaly scorer EWMA after the configured reordering window has passed",
+			telemetryScopedScorerActiveScopes,
+			nil,
+			"Number of active per-service child scorers",
 		),
-		scorerSeverity: telemetryComp.NewGauge(
+		scopedEvictedScopes: telemetryComp.NewCounter(
 			"observer",
-			telemetryScorerSeverity,
-			[]string{"scorer"},
-			"Current anomaly scorer severity level (0=Low, 1=Medium, 2=High)",
+			telemetryScopedScorerEvictedScopes,
+			[]string{"reason"},
+			"Number of per-service child scorers evicted, tagged by reason",
+		),
+		scopedAnomalies: telemetryComp.NewCounter(
+			"observer",
+			telemetryScopedScorerAnomalies,
+			[]string{"status"},
+			"Anomalies processed by the scoped scorer, tagged by status",
+		),
+		scopedScorerGauges: newScorerGauges(
+			telemetryComp,
+			telemetryScopedScorerEWMA,
+			telemetryScopedScorerEWMAFinalized,
+			telemetryScopedScorerSeverity,
+			"service",
 		),
 	}
 }
@@ -369,4 +449,28 @@ func (t *observerTelemetry) recordDetectorTiming(detector, kind string, meanNs f
 
 func (t *observerTelemetry) recordMetricKindTransitions(from, to string, count uint64) {
 	t.metricKindTransitions.Add(float64(count), from, to)
+}
+
+func (t *observerTelemetry) setScopedScorerActiveScopes(count int) {
+	t.scopedActiveScopes.Set(float64(count))
+}
+
+func (t *observerTelemetry) recordScopedScorerEvicted(reason string) {
+	if reason == "" {
+		return
+	}
+	t.scopedEvictedScopes.Add(1, reason)
+}
+
+func (t *observerTelemetry) recordScopedScorerAnomalies(status string, count uint64) {
+	if count == 0 {
+		return
+	}
+	t.scopedAnomalies.Add(float64(count), status)
+}
+
+func (t *observerTelemetry) recordErrorCountCapacityHit() {
+	if t != nil {
+		t.errorCountCapacityDropped.Add(1)
+	}
 }

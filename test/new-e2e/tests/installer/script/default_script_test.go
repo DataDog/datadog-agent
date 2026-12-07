@@ -55,6 +55,12 @@ func (s *installScriptDefaultSuite) TestInstall() {
 		"DD_ENV=env",
 		"DD_HOSTNAME=hostname",
 	)
+	s.host.WaitForUnitActive(s.T(),
+		"datadog-agent.service",
+		"datadog-agent-trace.service",
+		"datadog-agent-sysprobe.service",
+		"datadog-agent-security.service",
+	)
 
 	state := s.host.State()
 

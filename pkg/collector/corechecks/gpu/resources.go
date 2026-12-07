@@ -8,15 +8,12 @@
 package gpu
 
 import (
-	"context"
 	"errors"
 	"fmt"
 	"math"
 	"time"
 
-	"github.com/DataDog/datadog-agent/pkg/aggregator/sender"
 	gpuresources "github.com/DataDog/datadog-agent/pkg/gpu/resources"
-	"github.com/DataDog/datadog-agent/pkg/util/hostname"
 )
 
 func (c *Check) configureResources() error {
@@ -37,23 +34,15 @@ func (c *Check) configureResources() error {
 		_ = c.Warnf("gpu.resources.ttl increased from %s to %s to cover three collection intervals", options.TTL, minimumTTL)
 		options.TTL = minimumTTL
 	}
-	var err error
-	c.resourcePublisher, err = gpuresources.NewPublisher(options)
-	return err
-}
-
-func (c *Check) publishResources(snd sender.Sender, now time.Time) error {
-	if c.resourcePublisher == nil {
-		return nil
-	}
-	// Get reads the Agent's hostname cache, including canonical hostname updates.
-	host, err := hostname.Get(context.Background())
+	publisher, err := gpuresources.NewPublisher(options)
 	if err != nil {
-		return fmt.Errorf("GPU resource hostname resolution failed: %w", err)
+		return fmt.Errorf("create GPU resource publisher: %w", err)
 	}
-	devices, err := c.deviceCache.AllPhysicalDevices()
+	deviceProvider, err := gpuresources.NewDeviceProvider(c.deviceCache, options)
 	if err != nil {
-		return fmt.Errorf("GPU resource enumeration failed: %w", err)
+		return fmt.Errorf("create GPU device resource provider: %w", err)
 	}
-	return c.resourcePublisher.Publish(now, host, gpuresources.Snapshot(devices), snd)
+	publisher.RegisterProvider(gpuresources.PriorityGPUDevice, deviceProvider)
+	c.resourcePublisher = publisher
+	return nil
 }

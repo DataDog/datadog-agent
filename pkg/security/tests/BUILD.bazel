@@ -3,6 +3,7 @@ load("//bazel/rules/go:dd_agent_go_test.bzl", "dd_agent_go_test")
 
 # gazelle:go_canonical_test_tag_set functionaltests bpf
 # gazelle:exclude syscall_tester/go
+# gazelle:exclude schemas_test.go
 
 go_library(
     name = "tests",
@@ -10,6 +11,7 @@ go_library(
         "cmdwrapper.go",
         "fake_tags_resolver.go",
         "files_generator.go",
+        "git_ancestor.go",
         "main_linux.go",
         "main_windows.go",
         "module_tester.go",
@@ -199,6 +201,8 @@ dd_agent_go_test(
         "network_blind_hooks_test.go",
         "network_device_test.go",
         "network_foreign_tc_test.go",
+        "network_tcx_moves_test.go",
+        "network_tcx_test.go",
         "network_test.go",
         "ondemand_test.go",
         "open_test.go",
@@ -492,4 +496,11 @@ dd_agent_go_test(
         ],
         "//conditions:default": [],
     }),
+)
+
+dd_agent_go_test(
+    name = "schemas_test",
+    srcs = ["schemas_test.go"],
+    embed = [":tests"],
+    deps = ["@com_github_stretchr_testify//assert"],
 )
