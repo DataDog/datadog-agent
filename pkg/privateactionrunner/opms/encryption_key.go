@@ -9,20 +9,19 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 
 	"github.com/DataDog/datadog-agent/pkg/config/model"
 	"github.com/DataDog/datadog-agent/pkg/privateactionrunner/adapters/config"
+	app "github.com/DataDog/datadog-agent/pkg/privateactionrunner/adapters/constants"
 	"github.com/DataDog/datadog-agent/pkg/privateactionrunner/libs/runnerkey"
 )
 
-const (
-	registerEncryptionKeyPath = "/api/unstable/on-prem-management-service/runner/encryption-key"
-
-	// EncryptionKeyIDClaim binds the registered key to the identity-signed runner JWT.
-	EncryptionKeyIDClaim = "encryption_key_id"
-)
+// registerEncryptionKeyPath is authenticated only by a WIF workload token: OPMS does
+// not accept the identity-signed runner JWT for it.
+const registerEncryptionKeyPath = "/api/unstable/on-prem-management-service/runner/encryption-key"
 
 // RegisterEncryptionKeyRequest is the JSON:API body of the encryption key registration call.
 type RegisterEncryptionKeyRequest struct {
@@ -36,24 +35,30 @@ type RegisterEncryptionKeyData struct {
 	Attributes RegisterEncryptionKeyAttributes `json:"attributes"`
 }
 
-// RegisterEncryptionKeyAttributes carries the public key, encoded by runnerkey.
+// RegisterEncryptionKeyAttributes names the runner and carries the public key, encoded by runnerkey.
 type RegisterEncryptionKeyAttributes struct {
+	RunnerID  string `json:"runner_id"`
 	KeyType   string `json:"key_type"`
 	PublicKey string `json:"public_key"`
 }
 
-// RegisterEncryptionKey registers the runner's encryption public key with OPMS.
-// The call is authenticated by the runner JWT, signed with the identity key, and is
+// RegisterEncryptionKey registers the runner's encryption public key with OPMS. It is
+// authenticated only by workloadToken, a WIF workload token bound to the runner's
+// identity key, so only runners enrolled through WIF can register a key. It is
 // idempotent: registering the same key again changes nothing.
-func RegisterEncryptionKey(ctx context.Context, coreCfg model.Reader, cfg *config.Config, key *runnerkey.Key) error {
-	return NewClient(coreCfg, cfg).(*client).registerEncryptionKey(ctx, key)
+func RegisterEncryptionKey(ctx context.Context, coreCfg model.Reader, cfg *config.Config, key *runnerkey.Key, workloadToken string) error {
+	return NewClient(coreCfg, cfg).(*client).registerEncryptionKey(ctx, key, workloadToken)
 }
 
-func (c *client) registerEncryptionKey(ctx context.Context, key *runnerkey.Key) error {
+func (c *client) registerEncryptionKey(ctx context.Context, key *runnerkey.Key, workloadToken string) error {
+	if workloadToken == "" {
+		return errors.New("workload token is required")
+	}
 	body, err := json.Marshal(RegisterEncryptionKeyRequest{Data: RegisterEncryptionKeyData{
 		Type: "encryption_key",
 		ID:   key.ID(),
 		Attributes: RegisterEncryptionKeyAttributes{
+			RunnerID:  c.config.RunnerId,
 			KeyType:   runnerkey.KeyType,
 			PublicKey: key.EncodedPublicKey(),
 		},
@@ -62,13 +67,29 @@ func (c *client) registerEncryptionKey(ctx context.Context, key *runnerkey.Key) 
 		return fmt.Errorf("failed to marshal encryption key registration: %w", err)
 	}
 
-	_, _, err = c.makeRequest(
-		ctx,
-		http.MethodPost,
-		c.endpointURL(registerEncryptionKeyPath),
-		bytes.NewReader(body),
-		map[string]any{EncryptionKeyIDClaim: key.ID()},
-		http.StatusOK, http.StatusNoContent,
-	)
-	return err
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.endpointURL(registerEncryptionKeyPath), bytes.NewReader(body))
+	if err != nil {
+		return fmt.Errorf("error creating HTTP request: %w", err)
+	}
+	req.Header.Set("Accept", "application/json")
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set(app.VersionHeaderName, c.config.Version)
+	for k, v := range c.config.OpmsExtraHeaders {
+		req.Header.Set(k, v)
+	}
+	// Set after the extra headers, which cannot replace the workload credential.
+	req.Header.Set("Authorization", "Bearer "+workloadToken)
+	// A workload token must only reach this URL: do not follow redirects.
+	httpClient := *c.httpClient
+	httpClient.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	res, err := httpClient.Do(req)
+	if err != nil {
+		return fmt.Errorf("error making HTTP request: %w", err)
+	}
+	defer res.Body.Close()
+	if res.StatusCode != http.StatusOK && res.StatusCode != http.StatusNoContent {
+		// Do not echo the response body: it may reflect the request credentials.
+		return &HTTPError{StatusCode: res.StatusCode}
+	}
+	return nil
 }

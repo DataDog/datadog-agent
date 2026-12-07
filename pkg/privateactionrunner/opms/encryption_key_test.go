@@ -12,7 +12,6 @@ import (
 	"net/http/httptest"
 	"testing"
 
-	"github.com/golang-jwt/jwt/v5"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -24,27 +23,59 @@ func TestRegisterEncryptionKey(t *testing.T) {
 	key, err := runnerkey.Generate()
 	require.NoError(t, err)
 
-	var gotPath, gotKeyIDClaim string
+	var gotPath, gotAuthorization, gotRunnerJWT string
 	var gotBody RegisterEncryptionKeyRequest
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		gotPath = r.URL.Path
+		gotAuthorization = r.Header.Get("Authorization")
+		gotRunnerJWT = r.Header.Get(app.JwtHeaderName)
 		require.NoError(t, json.NewDecoder(r.Body).Decode(&gotBody))
-		claims := jwt.MapClaims{}
-		_, _, err := jwt.NewParser().ParseUnverified(r.Header.Get(app.JwtHeaderName), claims)
-		require.NoError(t, err)
-		gotKeyIDClaim, _ = claims[EncryptionKeyIDClaim].(string)
 		w.WriteHeader(http.StatusNoContent)
 	}))
 	defer srv.Close()
 
-	require.NoError(t, newTestClient(t, srv).registerEncryptionKey(context.Background(), key))
+	client := newTestClient(t, srv)
+	// Configured extra headers cannot replace the workload credential.
+	client.config.OpmsExtraHeaders = map[string]string{"Authorization": "Bearer other"}
+	require.NoError(t, client.registerEncryptionKey(context.Background(), key, "workload-token"))
 
 	assert.Equal(t, registerEncryptionKeyPath, gotPath)
+	assert.Equal(t, "Bearer workload-token", gotAuthorization)
+	assert.Empty(t, gotRunnerJWT, "the identity-signed runner JWT is not sent")
 	assert.Equal(t, "encryption_key", gotBody.Data.Type)
 	assert.Equal(t, key.ID(), gotBody.Data.ID)
+	assert.Equal(t, "test-runner", gotBody.Data.Attributes.RunnerID)
 	assert.Equal(t, runnerkey.KeyType, gotBody.Data.Attributes.KeyType)
 	assert.Equal(t, key.EncodedPublicKey(), gotBody.Data.Attributes.PublicKey)
-	assert.Equal(t, key.ID(), gotKeyIDClaim)
+}
+
+func TestRegisterEncryptionKeyRequiresWorkloadToken(t *testing.T) {
+	key, err := runnerkey.Generate()
+	require.NoError(t, err)
+	called := false
+	srv := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { called = true }))
+	defer srv.Close()
+
+	require.Error(t, newTestClient(t, srv).registerEncryptionKey(context.Background(), key, ""))
+	assert.False(t, called)
+}
+
+func TestRegisterEncryptionKeyDoesNotFollowRedirects(t *testing.T) {
+	key, err := runnerkey.Generate()
+	require.NoError(t, err)
+	redirected := false
+	target := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { redirected = true }))
+	defer target.Close()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, target.URL, http.StatusTemporaryRedirect)
+	}))
+	defer srv.Close()
+
+	err = newTestClient(t, srv).registerEncryptionKey(context.Background(), key, "workload-token")
+	var httpErr *HTTPError
+	require.ErrorAs(t, err, &httpErr)
+	assert.Equal(t, http.StatusTemporaryRedirect, httpErr.StatusCode)
+	assert.False(t, redirected)
 }
 
 func TestRegisterEncryptionKeyReturnsHTTPError(t *testing.T) {
@@ -55,7 +86,7 @@ func TestRegisterEncryptionKeyReturnsHTTPError(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	err = newTestClient(t, srv).registerEncryptionKey(context.Background(), key)
+	err = newTestClient(t, srv).registerEncryptionKey(context.Background(), key, "workload-token")
 	var httpErr *HTTPError
 	require.ErrorAs(t, err, &httpErr)
 	assert.Equal(t, http.StatusNotFound, httpErr.StatusCode)

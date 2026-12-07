@@ -11,6 +11,7 @@ go_library(
     visibility = ["//visibility:public"],
     deps = [
         "//comp/core/config",
+        "//comp/core/delegatedauth/common",
         "//comp/core/delegatedauth/def",
         "//comp/core/hostname",
         "//comp/core/hostname/hostnameinterface/def",
@@ -49,6 +50,7 @@ go_library(
         "//pkg/util/http",
         "@com_github_cenkalti_backoff_v7//:backoff",
         "@com_github_datadog_datadog_go_v5//statsd",
+        "@com_github_go_jose_go_jose_v4//:go-jose",
         "@org_golang_google_grpc//:grpc",
         "@org_golang_google_grpc//credentials",
     ],
@@ -91,6 +93,7 @@ dd_agent_go_test(
         "//pkg/privateactionrunner/enrollment",
         "//pkg/privateactionrunner/executor",
         "//pkg/privateactionrunner/libs/par",
+        "//pkg/privateactionrunner/libs/runnerkey",
         "//pkg/privateactionrunner/observability",
         "//pkg/privateactionrunner/opms",
         "//pkg/privateactionrunner/opms/testing",
