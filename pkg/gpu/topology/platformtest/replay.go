@@ -54,6 +54,9 @@ func replayFiles(tb testing.TB, p *Platform) *Replayed {
 	require.NoError(tb, p.Sys.WriteTo(r.SysRoot))
 	require.NoError(tb, p.Proc.WriteTo(r.ProcRoot))
 
+	// Register before WithFakeProcFS and Setenv so LIFO cleanup resets the
+	// caches after HOST_PROC and HOST_SYS are restored.
+	tb.Cleanup(kernel.ResetProcSysRootCachesForTest)
 	kernel.WithFakeProcFS(tb, r.ProcRoot)
 	tb.Setenv("HOST_SYS", r.SysRoot)
 	kernel.ResetProcSysRootCachesForTest()

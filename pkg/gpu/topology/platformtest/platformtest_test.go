@@ -304,6 +304,94 @@ func TestBuilderSparseNUMANodes(t *testing.T) {
 	})
 }
 
+func TestReplayNVLinkStateBoundsAndErrorValue(t *testing.T) {
+	b := NewBuilder("nvlink-state")
+	rc := b.RootComplex("0000:10", 0)
+	b.GPU(rc, "0000:11:00.0",
+		WithUUID("GPU-00000000-0000-0000-0000-000000000000"),
+		WithArchitecture(nvml.DEVICE_ARCH_HOPPER),
+		WithPorts(1),
+	)
+	p := b.Build()
+	p.GPUs[0].Links[0].State = Answer[nvml.EnableState]{
+		Value: nvml.FEATURE_ENABLED,
+		Ret:   nvml.ERROR_GPU_IS_LOST,
+	}
+
+	r := Replay(t, p)
+	dev, ret := r.NVML.DeviceGetHandleByIndex(0)
+	require.Equal(t, nvml.SUCCESS, ret)
+
+	var state nvml.EnableState
+	require.NotPanics(t, func() {
+		state, ret = dev.GetNvLinkState(-1)
+	})
+	assert.Equal(t, nvml.EnableState(0), state)
+	assert.Equal(t, nvml.ERROR_INVALID_ARGUMENT, ret)
+
+	state, ret = dev.GetNvLinkState(1)
+	assert.Equal(t, nvml.EnableState(0), state)
+	assert.Equal(t, nvml.ERROR_INVALID_ARGUMENT, ret)
+
+	state, ret = dev.GetNvLinkState(0)
+	assert.Equal(t, nvml.FEATURE_ENABLED, state)
+	assert.Equal(t, nvml.ERROR_GPU_IS_LOST, ret)
+}
+
+func TestReplayP2PStatusIndependentOfPeerUUID(t *testing.T) {
+	t.Run("peer GetUUID fails", func(t *testing.T) {
+		b := NewBuilder("p2p-peer-uuid-error")
+		rc := b.RootComplex("0000:10", 0)
+		g0 := b.GPU(rc, "0000:11:00.0", WithUUID("GPU-0"), WithPorts(1))
+		g1 := b.GPU(rc, "0000:12:00.0", WithUUID("GPU-1"), WithPorts(1))
+		b.NVLink(g0, 0, g1, 0)
+		p := b.Build()
+		p.GPUs[1].UUID = Fail[string](nvml.ERROR_GPU_IS_LOST)
+
+		r := Replay(t, p)
+		dev0, ret := r.NVML.DeviceGetHandleByIndex(0)
+		require.Equal(t, nvml.SUCCESS, ret)
+		dev1, ret := r.NVML.DeviceGetHandleByIndex(1)
+		require.Equal(t, nvml.SUCCESS, ret)
+
+		_, uuidRet := dev1.GetUUID()
+		require.Equal(t, nvml.ERROR_GPU_IS_LOST, uuidRet)
+
+		status, ret := dev0.GetP2PStatus(dev1, nvml.P2P_CAPS_INDEX_NVLINK)
+		assert.Equal(t, nvml.SUCCESS, ret)
+		assert.Equal(t, nvml.P2P_STATUS_OK, status)
+
+		_, nilRet := dev0.GetP2PStatus(nil, nvml.P2P_CAPS_INDEX_NVLINK)
+		assert.Equal(t, nvml.ERROR_INVALID_ARGUMENT, nilRet)
+	})
+
+	t.Run("peers share UUID", func(t *testing.T) {
+		b := NewBuilder("p2p-duplicate-uuid")
+		rc := b.RootComplex("0000:10", 0)
+		g0 := b.GPU(rc, "0000:11:00.0", WithUUID("GPU-0"), WithPorts(1))
+		g1 := b.GPU(rc, "0000:12:00.0", WithUUID("GPU-dup"), WithPorts(1))
+		_ = b.GPU(rc, "0000:13:00.0", WithUUID("GPU-dup"), WithPorts(1))
+		b.NVLink(g0, 0, g1, 0)
+		p := b.Build()
+
+		r := Replay(t, p)
+		dev0, ret := r.NVML.DeviceGetHandleByIndex(0)
+		require.Equal(t, nvml.SUCCESS, ret)
+		dev1, ret := r.NVML.DeviceGetHandleByIndex(1)
+		require.Equal(t, nvml.SUCCESS, ret)
+		dev2, ret := r.NVML.DeviceGetHandleByIndex(2)
+		require.Equal(t, nvml.SUCCESS, ret)
+
+		status1, ret := dev0.GetP2PStatus(dev1, nvml.P2P_CAPS_INDEX_NVLINK)
+		assert.Equal(t, nvml.SUCCESS, ret)
+		assert.Equal(t, nvml.P2P_STATUS_OK, status1)
+
+		status2, ret := dev0.GetP2PStatus(dev2, nvml.P2P_CAPS_INDEX_NVLINK)
+		assert.Equal(t, nvml.SUCCESS, ret)
+		assert.Equal(t, nvml.P2P_STATUS_NOT_SUPPORTED, status2)
+	})
+}
+
 // sysfsPCI reads a device's NUMA node and upstream bridges from the tree, the
 // way the kernel lays them out.
 func sysfsPCI(t *testing.T, sys Tree, busID string) (*int, []string) {

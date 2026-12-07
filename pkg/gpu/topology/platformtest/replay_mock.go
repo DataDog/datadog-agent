@@ -47,12 +47,12 @@ func NVMLOptions(p *Platform) []testutil.NvmlMockOption {
 		}),
 	}
 	for i := range p.GPUs {
-		opts = append(opts, testutil.WithDeviceOptions(i, deviceOptions(p, i, uuids)...))
+		opts = append(opts, testutil.WithDeviceOptions(i, deviceOptions(p, i)...))
 	}
 	return opts
 }
 
-func deviceOptions(p *Platform, index int, uuids []string) []testutil.NvmlDeviceOption {
+func deviceOptions(p *Platform, index int) []testutil.NvmlDeviceOption {
 	gpu := p.GPUs[index]
 	var opts []testutil.NvmlDeviceOption
 	if name := archName(gpu.Architecture.Value); gpu.Architecture.Ret == nvml.SUCCESS && name != "" {
@@ -63,9 +63,10 @@ func deviceOptions(p *Platform, index int, uuids []string) []testutil.NvmlDevice
 		opts = append(opts, testutil.WithDeviceFeatureMode(testutil.DeviceFeatureVGPU))
 	}
 
-	// NVLink: WithNVLinkStates answers the per-port state; the version and
-	// remote-end getters are hooked directly below so recorded answers win
-	// over mode gates such as DeviceFeatureVGPU.
+	// NVLink: WithNVLinkGeneration and WithNVLinkStates configure the mock's
+	// link count and capability gate; the per-port NVLink getters (including
+	// GetNvLinkState) are hooked directly below so recorded answers and
+	// bounds checks win over mock gates such as DeviceFeatureVGPU.
 	states := make([]nvml.EnableState, len(gpu.Links))
 	stateErrors := map[int]nvml.Return{}
 	generation := 0
@@ -97,13 +98,13 @@ func deviceOptions(p *Platform, index int, uuids []string) []testutil.NvmlDevice
 		}),
 	)
 
-	p2p := map[string]map[nvml.GpuP2PCapsIndex]Answer[nvml.GpuP2PStatus]{}
+	p2pByIndex := map[int]map[nvml.GpuP2PCapsIndex]Answer[nvml.GpuP2PStatus]{}
 	for peer := range p.GPUs {
 		pair, ok := p.Pairs[PairKey{From: index, To: peer}]
 		if !ok || peer == index {
 			continue
 		}
-		p2p[uuids[peer]] = maps.Clone(pair.P2P)
+		p2pByIndex[peer] = maps.Clone(pair.P2P)
 	}
 	if gpu.PCI.Ret == nvml.SUCCESS {
 		opts = append(opts, testutil.WithPCIInfo(gpu.PCI.Value))
@@ -123,6 +124,12 @@ func deviceOptions(p *Platform, index int, uuids []string) []testutil.NvmlDevice
 		}
 		d.GetVirtualizationModeFunc = func() (nvml.GpuVirtualizationMode, nvml.Return) {
 			return gpu.VirtualizationMode.Value, gpu.VirtualizationMode.Ret
+		}
+		d.GetNvLinkStateFunc = func(port int) (nvml.EnableState, nvml.Return) {
+			if port < 0 || port >= len(links) {
+				return 0, nvml.ERROR_INVALID_ARGUMENT
+			}
+			return links[port].State.Value, links[port].State.Ret
 		}
 		d.GetNvLinkVersionFunc = func(port int) (uint32, nvml.Return) {
 			if port < 0 || port >= len(links) {
@@ -146,11 +153,11 @@ func deviceOptions(p *Platform, index int, uuids []string) []testutil.NvmlDevice
 			if peer == nil {
 				return 0, nvml.ERROR_INVALID_ARGUMENT
 			}
-			peerUUID, ret := peer.GetUUID()
+			peerIdx, ret := peer.GetIndex()
 			if ret != nvml.SUCCESS {
 				return 0, ret
 			}
-			answer, ok := p2p[peerUUID][capIndex]
+			answer, ok := p2pByIndex[peerIdx][capIndex]
 			if !ok {
 				return 0, nvml.ERROR_NOT_SUPPORTED
 			}
