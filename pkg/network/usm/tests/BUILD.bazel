@@ -34,6 +34,11 @@ dd_agent_go_test(
         "tracer_usm_kafka_classification_linux_test.go",
         "tracer_usm_linux_test.go",
     ],
+    data = [
+        "//pkg/network/protocols/kafka:testdata",
+        "//pkg/network/protocols/postgres:testdata",
+        "//pkg/network/protocols/redis:testdata",
+    ],
     embed = [":tests"],
     gotags_sets = [
         ["bpf"],
