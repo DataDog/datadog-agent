@@ -115,16 +115,19 @@ run_stage() {
 
     log "--- Starting stage: $_stage ---"
     rm -f "$_rc"
-    # The || keeps set -e from ending the subshell before the status is
-    # written; the rc file is only created when the stage fails.
-    ( sh "$_script" || echo $? >"$_rc" ) 2>&1 | tee "$_log"
-    if [ -f "$_rc" ]; then
-        _status=$(cat "$_rc")
-        rm -f "$_rc"
-        log "ERROR: Stage failed: $_stage  (exit $_status)"
+    # The status is written unconditionally: a missing rc file means the
+    # subshell or the logs directory died, and the pipeline's status is tee's
+    # — neither can be trusted, so fail closed when either looks wrong.
+    ( if sh "$_script"; then echo 0 >"$_rc"; else echo $? >"$_rc"; fi ) 2>&1 | tee "$_log"
+    _pipe=$?
+    _status=$(cat "$_rc" 2>/dev/null || true)
+    if [ "$_pipe" -ne 0 ] || [ "$_status" != "0" ]; then
+        log "ERROR: Stage failed: $_stage  (exit ${_status:-unknown})"
         log "Check log: $_log"
+        rm -f "$_rc"
         return 1
     fi
+    rm -f "$_rc"
     log "--- Stage complete: $_stage ---"
 }
 
