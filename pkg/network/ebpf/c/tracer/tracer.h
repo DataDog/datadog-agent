@@ -37,6 +37,8 @@ typedef struct {
     __u16 chosen_version;
     __u16 cipher_suite;
     __u8  offered_versions;
+    // TLS 1.3 key exchange group from the ServerHello key_share extension
+    __u16 key_exchange_group;
 } tls_info_t;
 
 typedef struct {

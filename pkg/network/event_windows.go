@@ -119,7 +119,7 @@ func FlowToConnStat(cs *ConnectionStats, flow *driver.PerFlowData, enableMonoton
 	cs.Cookie = flow.FlowCookie
 	cs.InterfaceIndex = flow.InterfaceIndex
 
-	// cipher suite not yet supported on windows.
+	// The driver doesn't report the key exchange group yet, so it stays zero.
 	cs.TLSTags = tls.Tags{
 		ChosenVersion:   flow.Tls_version_chosen,
 		OfferedVersions: uint8(flow.Tls_versions_offered),
