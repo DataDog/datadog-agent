@@ -188,6 +188,8 @@ import %workspace%/bazel/configs/rust.bazelrc
 # Opt in with --config=release for builds meant to be released as a product. Optimizations do not depend on it (see
 # "Common options"), so CI and local builds are optimized either way.
 common:release --//:release
+build:release --stamp
+build:release --workspace_status_command=bazel/tools/workspace-status.sh
 
 # Local development options --------------------------------------------------------------------------------------------
 try-import %workspace%/user.bazelrc
