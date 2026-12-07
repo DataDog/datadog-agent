@@ -1,28 +1,46 @@
-init_config:
+## The Windows crash detection check will send an event if a system crash is
+## detected since the last time the agent ran. It will send a single event for a
+## given crash; if the system is rebooted and the crash file is still present it
+## will not send another event.
+##
+## The check uses data from the crash dump file to notify when the crash
+## occurred, and attempts to display which module caused the crash.
 
+## Every instance is scheduled independently of the others.
+#
 instances:
 
-    ## the Windows crash detection check will send an event if a system crash is detected
-    ## since the last time the agent is run.  It will send a single event for a given crash;
-    ## if the system is rebooted and the crash file is still present it will not send another event.
-    ##
-    ## The Windows crash detection check uses data from the crash dump file to notify when the 
-    ## crash occurred, and attempts to display which module caused the crash.
-    -
-
+  -
     ## @param enabled - boolean - optional - default: true
-    ## Specify if the check should report Windows system crashes
+    ## Specify if the check should report Windows system crashes.
     ## This requires system-probe.
     ## And this requires the enabled flag in the windows_crash_detection section
     ## of system-probe.yaml to be set to true.
     #
     # enabled: true
 
-    ## @param tags - list of strings following the pattern: "key:value" - optional
-    ## List of tags to attach to every metric, event, and service check emitted by this integration.
+    ## @param tags - list of strings - optional
+    ## A list of tags to attach to every metric, event, and service check emitted by this instance.
     ##
-    ## Learn more about tagging: https://docs.datadoghq.com/tagging/
+    ## Learn more about tagging at https://docs.datadoghq.com/tagging
     #
     # tags:
     #   - <KEY_1>:<VALUE_1>
     #   - <KEY_2>:<VALUE_2>
+
+## Log Section
+##
+## type - required - Type of log input source (tcp / udp / file / windows_event).
+## port / path / channel_path - required - Set port if type is tcp or udp.
+##                                         Set path if type is file.
+##                                         Set channel_path if type is windows_event.
+## source  - required - Attribute that defines which integration sent the logs.
+## encoding - optional - For file specifies the file encoding. Default is utf-8. Other
+##                       possible values are utf-16-le and utf-16-be.
+## service - optional - The name of the service that generates the log.
+##                      Overrides any `service` defined in the `init_config` section.
+## tags - optional - Add tags to the collected logs.
+##
+## Discover Datadog log collection: https://docs.datadoghq.com/logs/log_collection/
+#
+# logs: {}
