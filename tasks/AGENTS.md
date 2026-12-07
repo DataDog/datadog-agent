@@ -41,6 +41,10 @@ Key patterns:
   single source of truth. Do not hardcode tag lists in task code.
 - `libs/common/go.py` contains pure Go-related helpers (module downloading, etc.)
   that do not depend on `@task`.
+- BPF test variants are excluded from ordinary Bazel test runs. Packages containing
+  system-probe BPF regression tests must be included in `TEST_PACKAGES_LIST` in
+  `system_probe.py` to run in KMT. Even explicit KMT package filters select only
+  from that list; adding a test target alone does not wire it into CI.
 
 ### CI / Pipeline
 

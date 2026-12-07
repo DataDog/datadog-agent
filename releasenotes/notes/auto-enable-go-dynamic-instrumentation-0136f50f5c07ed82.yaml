@@ -7,3 +7,17 @@ enhancements:
     system-probe-lite deployments are unchanged. Set
     ``dynamic_instrumentation.enabled: false`` or
     ``DD_DYNAMIC_INSTRUMENTATION_ENABLED=false`` to opt out.
+fixes:
+  - |
+    Agent inventory reports whether Go Dynamic Instrumentation actually loaded,
+    including automatic enablement, rather than inferring success from the
+    explicit configuration setting. If system-probe runtime status cannot be
+    obtained, the feature is reported as disabled until a later refresh succeeds.
+  - |
+    Go Dynamic Instrumentation now validates secure writable storage before
+    initialization for both automatic and explicit enablement. Default state and
+    debug-cache storage move to
+    ``/var/lib/datadog-system-probe/dynamic-instrumentation``, outside the
+    Agent-owned run directory. Read-only deployments must mount writable,
+    root-owned storage there; custom debug-cache paths must also have trusted
+    ancestry. Files at the previous default location are not migrated.

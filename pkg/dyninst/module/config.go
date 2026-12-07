@@ -26,15 +26,12 @@ import (
 	"github.com/DataDog/datadog-agent/pkg/ebpf"
 	sysconfig "github.com/DataDog/datadog-agent/pkg/system-probe/config"
 	sysconfigtypes "github.com/DataDog/datadog-agent/pkg/system-probe/config/types"
-	"github.com/DataDog/datadog-agent/pkg/util/defaultpaths"
 	"github.com/DataDog/datadog-agent/pkg/util/log"
 )
 
 // Config is the configuration for the dynamic instrumentation module.
 type Config struct {
 	ebpf.Config
-	// Opportunistic enables prerequisite checks for automatically enabled DI.
-	Opportunistic bool
 	// The URL to upload logs (with or without snapshots) to.
 	LogUploaderURL     string
 	DiagsUploaderURL   string
@@ -88,7 +85,7 @@ type Config struct {
 }
 
 // NewConfig creates a new Config object.
-func NewConfig(agentConfig *sysconfigtypes.Config) (*Config, error) {
+func NewConfig(_ *sysconfigtypes.Config) (*Config, error) {
 	traceAgentURL := getTraceAgentURL(os.Getenv)
 	cacheConfig, cacheEnabled, err := getDebugInfoDiskCacheConfig()
 	if err != nil {
@@ -98,7 +95,6 @@ func NewConfig(agentConfig *sysconfigtypes.Config) (*Config, error) {
 	stateDir := dynamicInstrumentationStateDir()
 	c := &Config{
 		Config:                 *ebpf.NewConfig(),
-		Opportunistic:          agentConfig != nil && agentConfig.DynamicInstrumentationAutoEnabled,
 		LogUploaderURL:         withPath(traceAgentURL, logUploaderPath),
 		DiagsUploaderURL:       withPath(traceAgentURL, diagsUploaderPath),
 		SymDBUploadEnabled:     pkgconfigsetup.SystemProbe().GetBool("dynamic_instrumentation.symdb_upload_enabled"),
@@ -116,11 +112,11 @@ func NewConfig(agentConfig *sysconfigtypes.Config) (*Config, error) {
 
 // dynamicInstrumentationStateDir returns the directory under which dynamic
 // instrumentation persists its writable state (tombstone and SymDB upload
-// cache). It lives under run_path (a root-owned directory) rather than a
-// world-writable location like /tmp, so an unprivileged user cannot pre-create
-// the path or plant symlinks that root would follow when writing.
+// cache). Keep it outside the dd-agent-owned installation and run directories:
+// all existing ancestors must be trusted before root creates private storage.
+// The debug-cache default in the system-probe schema uses the same location.
 func dynamicInstrumentationStateDir() string {
-	return filepath.Join(defaultpaths.GetDefaultRunPath(), "system-probe", "dynamic-instrumentation")
+	return "/var/lib/datadog-system-probe/dynamic-instrumentation"
 }
 
 const diNS = "dynamic_instrumentation"

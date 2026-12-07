@@ -19,27 +19,32 @@ import (
 
 // Check storage before allocating BPF resources or starting any DI workers. In
 // particular, disabling the debug cache must not bypass the tombstone check.
-func prepareAutomaticStorage(cfg *Config) error {
-	dirs := []string{filepath.Dir(cfg.ProbeTombstoneFilePath)}
-	if cfg.SymDBUploadEnabled {
+// The security policy is the same for automatic and explicit enablement. Empty
+// tombstone and SymDB cache paths disable persistence and need no directory.
+func prepareStorage(cfg *Config) error {
+	var dirs []string
+	if cfg.ProbeTombstoneFilePath != "" {
+		dirs = append(dirs, filepath.Dir(cfg.ProbeTombstoneFilePath))
+	}
+	if cfg.SymDBUploadEnabled && cfg.SymDBCacheDir != "" {
 		dirs = append(dirs, cfg.SymDBCacheDir)
 	}
 	if cfg.DiskCacheEnabled {
 		dirs = append(dirs, cfg.DiskCacheConfig.DirPath)
 	}
 	for _, dir := range dirs {
-		if err := prepareAutomaticDirectory(dir); err != nil {
+		if err := prepareStorageDirectory(dir); err != nil {
 			return fmt.Errorf("%s: %w", dir, err)
 		}
 	}
 	return nil
 }
 
-func prepareAutomaticDirectory(dir string) error {
+func prepareStorageDirectory(dir string) error {
 	if !filepath.IsAbs(dir) {
 		return errors.New("a root-owned absolute directory is required")
 	}
-	if err := validateAutomaticDirectoryPath(dir); err != nil {
+	if err := validateStorageDirectoryPath(dir); err != nil {
 		return err
 	}
 	// Also validate the canonical ancestry: a trusted symlink must not hide
@@ -64,13 +69,13 @@ func prepareAutomaticDirectory(dir string) error {
 	if err != nil {
 		return err
 	}
-	if err := validateAutomaticDirectoryPath(filepath.Join(resolved, suffix)); err != nil {
+	if err := validateStorageDirectoryPath(filepath.Join(resolved, suffix)); err != nil {
 		return err
 	}
 	if err := statedir.EnsureSecure(dir); err != nil {
 		return err
 	}
-	if err := validateAutomaticDirectoryPath(dir); err != nil {
+	if err := validateStorageDirectoryPath(dir); err != nil {
 		return err
 	}
 	// A mode check alone cannot detect a read-only mount (and root can bypass
@@ -79,10 +84,11 @@ func prepareAutomaticDirectory(dir string) error {
 	if err != nil {
 		return err
 	}
-	return errors.Join(f.Close(), os.Remove(f.Name()))
+	_, writeErr := f.WriteString("DI storage write check\n")
+	return errors.Join(writeErr, f.Close(), os.Remove(f.Name()))
 }
 
-func validateAutomaticDirectoryPath(dir string) error {
+func validateStorageDirectoryPath(dir string) error {
 	// Root-owned sticky directories (e.g. /tmp) are safe only as ancestors of
 	// a private root-owned directory; never use one directly as DI storage.
 	for p := filepath.Clean(dir); ; p = filepath.Dir(p) {

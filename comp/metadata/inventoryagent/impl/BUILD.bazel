@@ -40,6 +40,8 @@ go_library(
         "//pkg/remoteflags",
         "//pkg/serializer",
         "//pkg/serializer/marshaler",
+        "//pkg/system-probe/api/client",
+        "//pkg/system-probe/config/types",
         "//pkg/util/ecs/metadata",
         "//pkg/util/http",
         "//pkg/util/option",
@@ -51,6 +53,7 @@ go_library(
 dd_agent_go_test(
     name = "impl_test",
     srcs = [
+        "dynamic_instrumentation_test.go",
         "inventoryagent_integration_test.go",
         "inventoryagent_test.go",
         "remoteflag_test.go",
@@ -84,7 +87,10 @@ dd_agent_go_test(
         "//pkg/serializer",
         "//pkg/serializer/marshaler",
         "//pkg/serializer/mocks",
+        "//pkg/system-probe/api/client",
+        "//pkg/system-probe/api/server/testutil",
         "//pkg/system-probe/config",
+        "//pkg/system-probe/config/types",
         "//pkg/util/flavor",
         "//pkg/util/fxutil",
         "//pkg/util/kernel",

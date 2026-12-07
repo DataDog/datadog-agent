@@ -12,6 +12,7 @@ import (
 	"maps"
 	"net/http"
 	"runtime/pprof"
+	"slices"
 	"sync"
 	"time"
 
@@ -172,8 +173,20 @@ func GetStats() map[string]any {
 	l.Lock()
 	defer l.Unlock()
 
-	// Copy the stats map to avoid race conditions
-	return maps.Clone(l.stats)
+	// Copy the stats map to avoid race conditions. Loaded modules come from
+	// the registry, not the asynchronously refreshed stats (which can also
+	// contain entries for failed modules).
+	stats := maps.Clone(l.stats)
+	if stats == nil {
+		stats = make(map[string]any)
+	}
+	loaded := make([]sysconfigtypes.ModuleName, 0, len(l.modules))
+	for name := range l.modules {
+		loaded = append(loaded, name)
+	}
+	slices.Sort(loaded)
+	stats["loaded_modules"] = loaded
+	return stats
 }
 
 // Close each registered module

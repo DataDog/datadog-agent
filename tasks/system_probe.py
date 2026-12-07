@@ -57,6 +57,7 @@ TEST_PACKAGES_LIST = [
     "./pkg/gpu/probe",
     "./pkg/logs/launchers/file/",
     "./pkg/privileged-logs/test/...",
+    "./pkg/system-probe/api/module/...",
     "./pkg/system-probe/config/...",
     "./comp/metadata/inventoryagent/...",
     "./pkg/util/kernel",

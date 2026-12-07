@@ -1754,7 +1754,11 @@ properties:
           dir:
             node_type: setting
             type: string
-            default: ${run_path}/system-probe/dynamic-instrumentation/decompressed-debug-info
+            default: /var/lib/datadog-system-probe/dynamic-instrumentation/decompressed-debug-info
+            description: >-
+              Directory for cached debug information. Dynamic Instrumentation requires
+              root-owned storage with trusted ancestors, not writable by group or
+              others, for both automatic and explicit enablement.
           enabled:
             node_type: setting
             type: boolean

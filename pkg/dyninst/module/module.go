@@ -96,10 +96,8 @@ func NewModule(
 	remoteConfigSubscriber procsubscribe.RemoteConfigSubscriber,
 	opts ...Option,
 ) (_ *Module, err error) {
-	if config.Opportunistic {
-		if err := prepareAutomaticStorage(config); err != nil {
-			return nil, fmt.Errorf("automatic DI requires secure writable storage: %w", err)
-		}
+	if err := prepareStorage(config); err != nil {
+		return nil, fmt.Errorf("dynamic instrumentation requires secure writable storage: %w", err)
 	}
 	var o options
 	for _, opt := range opts {

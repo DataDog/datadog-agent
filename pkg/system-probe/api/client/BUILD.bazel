@@ -9,6 +9,7 @@ go_library(
         "client_others.go",
         "client_unix.go",
         "client_windows.go",
+        "module.go",
     ],
     importpath = "github.com/DataDog/datadog-agent/pkg/system-probe/api/client",
     visibility = ["//visibility:public"],
@@ -29,10 +30,14 @@ go_library(
 
 dd_agent_go_test(
     name = "client_test",
-    srcs = ["check_test.go"],
+    srcs = [
+        "check_test.go",
+        "module_test.go",
+    ],
     embed = [":client"],
     deps = [
         "//pkg/system-probe/api/server/testutil",
+        "//pkg/system-probe/config/types",
         "@com_github_stretchr_testify//assert",
         "@com_github_stretchr_testify//require",
     ],

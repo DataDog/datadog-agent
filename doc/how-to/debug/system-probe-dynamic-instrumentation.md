@@ -33,6 +33,13 @@ dynamic_instrumentation:
 fleet-policy precedence are unchanged. The module list records the automatic
 attempt; the raw setting is not rewritten into an explicit user request.
 
+Agent inventory's `feature_dynamic_instrumentation_enabled` reports whether DI
+actually loaded, using the live `loaded_modules` registry in system-probe's
+`/debug/stats` response. It does not treat an automatic attempt or explicit
+`enabled: true` as proof of successful initialization. Unavailable runtime status
+(including older system-probe versions without the registry) reports false and is
+retried on the next inventory refresh.
+
 If shared eBPF setup fails and only automatic DI needed it, DI is skipped and the
 original modules still start. If an originally enabled module requires eBPF
 (including explicitly enabled DI), the existing fatal shared-setup behavior is
@@ -66,27 +73,36 @@ RC client. Standalone/no-credential IPC is rejected before client creation.
 
 ## Writable state and cache
 
-Automatic DI checks storage **before** allocating its BPF maps or starting workers:
+Both automatically and explicitly enabled DI check storage **before** allocating
+BPF maps or starting workers. They use the same storage-security policy:
 
 - State (including the crash tombstone) defaults to
-  `/opt/datadog-agent/run/system-probe/dynamic-instrumentation` in standard Linux
-  packages, derived from the installation's default run directory.
+  `/var/lib/datadog-system-probe/dynamic-instrumentation`, outside the
+  `dd-agent`-owned installation and run directories. Missing directories are
+  created by system-probe as root with mode `0700`.
 - Symbol-upload tracking uses the `symdb-uploads` child directory.
-- The debug cache defaults to
-  `${run_path}/system-probe/dynamic-instrumentation/decompressed-debug-info`,
+- The debug cache defaults to the `decompressed-debug-info` child directory,
   configurable with `dynamic_instrumentation.debug_info_disk_cache.dir`.
 
-Automatic DI requires root-owned directories not writable by group or others,
-trusted ancestors, and a successful private temporary-file write check. It does
-not fall back to `/tmp` or another insecure shared directory. Disabling the debug
-cache does not bypass the writable-state requirement.
+DI requires root-owned directories not writable by group or others, trusted
+ancestors, and a successful private temporary-file write check. Explicit
+enablement does not bypass these checks. A root-owned child under a
+`dd-agent`-owned parent is not sufficient: the parent owner could replace it.
+There is no fallback to `/tmp` or another insecure shared directory. Disabling
+the debug cache does not bypass the writable-state requirement.
+
+If storage is unsafe or unwritable, automatic DI skips with a warning. Explicit
+DI reports a module initialization error; unrelated modules still start. Existing
+state and debug-cache files under the old run-directory location are not migrated
+or followed. Custom cache paths must satisfy the same security policy.
 
 The checked-in `Dockerfiles/manifests/agent-only/daemonset.yaml` gives system-probe
-a read-only root filesystem without a mount for its default DI run directory.
+a read-only root filesystem without a mount for its default DI state directory.
 **Automatic DI skips gracefully in that configuration.** The manifest is not
 changed to broaden access. Operators who want DI can provide a suitably sized,
-root-owned writable volume at the required paths while retaining the existing
-read-only root filesystem. Prefer disk-backed storage for a large cache.
+root-owned writable volume at `/var/lib/datadog-system-probe` while retaining the
+existing read-only root filesystem. Its ancestors must also be trusted. Prefer
+disk-backed storage for a large cache.
 
 The debug-cache ceiling defaults to **2 GiB**, not a reservation. Its default
 free-space policy retains **512 MiB** on the underlying filesystem. These limits
@@ -116,16 +132,17 @@ Include:
 | Non-BPF module, shared eBPF setup denied | Non-BPF module starts; DI constructor is skipped |
 | Originally requested BPF module, shared setup denied | Existing startup failure remains visible |
 | Reduced BPF/perf or cross-process permissions | No unrelated-module outage; targeted DI diagnostics |
-| Read-only state/cache filesystem | Automatic DI skips without insecure fallback or BPF allocation |
+| Read-only or unsafe state/cache path | Automatic DI warns and skips; explicit DI reports an initialization error; neither allocates BPF resources |
 | IPC disabled, missing credentials, Agent absent, RC disabled | No unrelated startup blockage or repeated warning flood |
 | Process churn and permission-denied processes | Discovery remains bounded; other modules continue working |
 | Symbol-upload-only workload | Symbol uploads do not install application uprobes |
 | Valid active probes, then removal and shutdown | Targeted probes work and resources are released |
 
 The deterministic shared-setup regression test is
-`TestAutomaticDIStartupIsolation` in `pkg/system-probe/api/module`. Force the
-failure even on capable test hosts; prove the test fails with the isolation fix
-removed and passes with it restored.
+`TestAutomaticDIStartupIsolation` in `pkg/system-probe/api/module`, which is
+included in the system-probe/KMT test package list. Force the failure even on
+capable test hosts; prove the test fails with the isolation fix removed and passes
+with it restored.
 
 Measure a DI-disabled baseline against automatic DI in interleaved, warmed-up,
 repeated windows. Record kernel, architecture, build/tracer mode, process count,

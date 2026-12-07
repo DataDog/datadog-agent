@@ -87,8 +87,10 @@ func TestAutomaticDIStartupIsolation(t *testing.T) {
 					if tc.setupErr != nil || tc.diErr != nil {
 						require.Error(t, l.errors[types.DynamicInstrumentationModule])
 						require.False(t, IsLoaded(types.DynamicInstrumentationModule))
+						require.NotContains(t, GetStats()["loaded_modules"], types.DynamicInstrumentationModule)
 					} else {
 						require.True(t, IsLoaded(types.DynamicInstrumentationModule))
+						require.Contains(t, GetStats()["loaded_modules"], types.DynamicInstrumentationModule)
 					}
 				}
 				require.Equal(t, tc.wantDICalled, diCalled)
