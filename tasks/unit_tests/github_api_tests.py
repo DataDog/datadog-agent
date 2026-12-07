@@ -5,6 +5,39 @@ from github import GithubException
 from invoke.exceptions import Exit
 
 from tasks.libs.ciproviders.github_api import GithubAPI
+from tasks.libs.common.constants import GITHUB_ORG, GITHUB_REPO_NAME
+
+
+class TestRepositoryIdentity(unittest.TestCase):
+    @patch.object(GithubAPI, '_chose_auth')
+    @patch('tasks.libs.ciproviders.github_api.Github')
+    def test_default_repository_is_the_repository_constant(self, github, _auth):
+        api = GithubAPI()
+        github.return_value.get_repo.assert_called_once_with(GITHUB_REPO_NAME)
+        self.assertEqual(api._organization, GITHUB_ORG)
+
+    @patch.object(GithubAPI, '_chose_auth')
+    @patch('tasks.libs.ciproviders.github_api.Github')
+    def test_explicit_public_repository_is_preserved(self, github, _auth):
+        GithubAPI(repository='DataDog/datadog-agent', public_repo=True)
+        github.return_value.get_repo.assert_called_once_with('DataDog/datadog-agent')
+
+    @patch.object(GithubAPI, '_chose_auth')
+    @patch('tasks.libs.ciproviders.github_api.Github')
+    def test_branch_pr_lookup_uses_repository_organization(self, github, _auth):
+        api = GithubAPI()
+        api.get_pr_for_branch('feature-x', 'main')
+        github.return_value.get_repo.return_value.get_pulls.assert_called_once_with(
+            state='open', head=f'{GITHUB_ORG}:feature-x', base='main'
+        )
+
+    @patch.object(GithubAPI, '_chose_auth')
+    @patch('tasks.libs.ciproviders.github_api.Github')
+    def test_team_lookup_uses_repository_organization(self, _github, _auth):
+        api = GithubAPI()
+        api.graphql = MagicMock(return_value={'data': {'organization': {'team': {'members': {'nodes': []}}}}})
+        self.assertEqual(api.get_direct_team_members('agent-devx'), [])
+        self.assertIn(f'organization(login: "{GITHUB_ORG}")', api.graphql.call_args.args[0])
 
 
 class Label:
@@ -154,7 +187,7 @@ class TestFindAllTeams(unittest.TestCase):
 class TestCreateBranch(unittest.TestCase):
     def _github(self):
         with patch("tasks.libs.ciproviders.github_api.Github", autospec=True):
-            return GithubAPI(repository="test", public_repo=True)
+            return GithubAPI(repository="DataDog/test", public_repo=True)
 
     def test_new_branch(self):
         github = self._github()

@@ -318,7 +318,7 @@ class GithubAPI:
     def get_pr_for_branch(self, head_branch_name=None, base_branch_name=None):
         query_params = {"state": "open"}
         if head_branch_name:
-            query_params["head"] = f'DataDog:{head_branch_name}'
+            query_params["head"] = f'{self._organization}:{head_branch_name}'
         if base_branch_name:
             query_params["base"] = base_branch_name
         return self._repository.get_pulls(**query_params)
@@ -632,9 +632,9 @@ class GithubAPI:
         return actors
 
     def get_direct_team_members(self, team):
-        query = '{ organization(login: "datadog") { team(slug: "TEAM")  { members(membership: IMMEDIATE) { nodes { login } } } } }'.replace(
+        query = '{ organization(login: "ORGANIZATION") { team(slug: "TEAM")  { members(membership: IMMEDIATE) { nodes { login } } } } }'.replace(
             "TEAM", team
-        )
+        ).replace("ORGANIZATION", self._organization)
         data = self.graphql(query)
         return [member["login"] for member in data["data"]["organization"]["team"]["members"]["nodes"]]
 

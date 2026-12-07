@@ -10,6 +10,7 @@ from invoke.exceptions import Exit
 from invoke.tasks import task
 
 from tasks.libs.common.color import Color, color_message
+from tasks.libs.common.constants import GITHUB_ORG, GITHUB_REPO_NAME, REPO_NAME
 from tasks.libs.common.datadog_api import send_event
 from tasks.libs.owners.linter import (
     ai_artefacts_have_owner,
@@ -310,7 +311,7 @@ def milestone_pr_team_stats(_: Context, milestone: str, team: str):
     gh = GithubAPI()
     team_members = gh.get_team_members(team)
     authors = ' '.join("author:" + member.login for member in team_members)
-    common_query = f'repo:DataDog/datadog-agent is:pr is:merged milestone:{milestone} {authors}'
+    common_query = f'repo:{GITHUB_REPO_NAME} is:pr is:merged milestone:{milestone} {authors}'
 
     no_code_changes_query = common_query + ' label:qa/no-code-change'
     no_code_changes = gh.search_issues(no_code_changes_query).totalCount
@@ -616,9 +617,10 @@ def print_pr_state(_, id):
 
     from tasks.libs.ciproviders.github_api import GithubAPI
 
-    query = """
+    query = (
+        """
 query {
-  repository (owner: "DataDog", name: "datadog-agent") {
+  repository (owner: "ORG", name: "REPO") {
     pullRequest(number: ID) {
       reviewDecision
       state
@@ -631,7 +633,10 @@ query {
     }
   }
 }
-""".replace("ID", id)  # Use replace to avoid formatting issues with curly braces
+""".replace("ID", id)
+        .replace("ORG", GITHUB_ORG)
+        .replace("REPO", REPO_NAME)
+    )  # Use replace to avoid formatting issues with curly braces
 
     gh = GithubAPI()
     res = gh.graphql(query)
@@ -693,7 +698,7 @@ def check_permissions(
             blocks.append(markdown_block(block))
 
         if len(contributors_to_remove) > 0:
-            block = f"Non contributors to remove from <https://github.com/orgs/DataDog/teams/{contributors}|{contributors}> team:\n{','.join(contributors_to_remove)}"
+            block = f"Non contributors to remove from <https://github.com/orgs/{GITHUB_ORG}/teams/{contributors}|{contributors}> team:\n{','.join(contributors_to_remove)}"
             blocks.append(markdown_block(block))
 
         if len(membership) > 0:
