@@ -141,47 +141,20 @@
 include:
   - local: .gitlab/common/checkout.yml
   - local: .adms/**/*.yaml
-  - local: .gitlab/.pre/**.yml
-  - local: .gitlab/build/**.yml
-  - local: .gitlab/deploy/**.yml
-  - local: .gitlab/test/**.yml
-  - local: .gitlab/.post/**.yml
-  # AIX jobs
-  - local: .gitlab/aix/**.yml
-  # Installer lint has its own change rules, independent of the broader Windows gates.
-  - local: .gitlab/windows/build/lint/windows.yml
-    rules:
-      - if: $SKIP_WINDOWS == "true"
-        when: never
-      - when: always
-  # Windows jobs - set SKIP_WINDOWS=true to exclude all Windows-related jobs
-  - local: .gitlab/windows/**.yml
-    rules:
-      - if: $SKIP_WINDOWS == "true"
-        when: never
-      - <<: *if_main_branch
-      - <<: *if_release_branch
-      - <<: *if_triggered_pipeline
-      - <<: *if_light_pipeline
-      - <<: *if_deploy
-      - <<: *if_run_all_e2e_tests
-      # - !reference [.except_skip_windows] Should be the rule but it is not working so we need to explicitly write the rule. See https://gitlab.com/gitlab-org/gitlab/-/issues/434157
-      - changes:
-          paths: *windows_path
-          compare_to: main
-      - changes:
-          paths: *windows_path_2
-          compare_to: main
-      - changes:
-          paths: *windows_path_3
-          compare_to: main
-      - changes:
-          paths: *windows_path_4
-          compare_to: main
-      - changes:
-          paths: *bazel_paths
-          compare_to: main
-      - when: never
+  - local: .gitlab/.pre/ci_configuration.yml
+  - local: .gitlab/.pre/common/shared.yml
+  - local: .gitlab/.pre/deps_fetch/deps_fetch.yml
+  - local: .gitlab/.pre/setup/setup.yml
+  - local: .gitlab/.post/post.yml
+  - local: .gitlab/build/bazel/defs.yml
+  - local: .gitlab/build/binary_build/system_probe.yml
+  - local: .gitlab/build/package_deps_build/package_deps_build.yml
+  - local: .gitlab/build/source_test/common.yml
+  - local: .gitlab/build/source_test/ebpf.yml
+  - local: .gitlab/deploy/conditions.yml
+  - local: .gitlab/test/kernel_matrix_testing/common.yml
+  - local: .gitlab/test/kernel_matrix_testing/security_agent.yml
+  - local: .gitlab/test/kernel_matrix_testing/system_probe.yml
 
 default:
   retry:
@@ -1530,3 +1503,122 @@ workflow:
       - scheduler_failure
       - stale_schedule
       - data_integrity_failure
+
+# Temporary restriction: only run the jobs needed by kmt_run_secagent_tests_{x64,arm64}
+build_system-probe-arm64:
+  rules:
+    - when: never
+build_system-probe-x64:
+  rules:
+    - when: never
+cancel-prev-pipelines:
+  rules:
+    - when: never
+close_failing_tests_stale_issues:
+  rules:
+    - when: never
+compute_gitlab_ci_config:
+  rules:
+    - when: never
+do-not-merge:
+  rules:
+    - when: never
+generate_minimized_btfs_arm64:
+  rules:
+    - when: never
+generate_minimized_btfs_x64:
+  rules:
+    - when: never
+go_e2e_deps:
+  rules:
+    - when: never
+go_tools_deps:
+  rules:
+    - when: never
+go_tools_deps_arm64:
+  rules:
+    - when: never
+kmt_run_sysprobe_tests_arm64:
+  rules:
+    - when: never
+kmt_run_sysprobe_tests_x64:
+  rules:
+    - when: never
+kmt_setup_env_sysprobe_arm64:
+  rules:
+    - when: never
+kmt_setup_env_sysprobe_x64:
+  rules:
+    - when: never
+kmt_sysprobe_cleanup_arm64:
+  rules:
+    - when: never
+kmt_sysprobe_cleanup_arm64_manual:
+  rules:
+    - when: never
+kmt_sysprobe_cleanup_x64:
+  rules:
+    - when: never
+kmt_sysprobe_cleanup_x64_manual:
+  rules:
+    - when: never
+lint_github_actions_shellcheck:
+  rules:
+    - when: never
+notify:
+  rules:
+    - when: never
+notify-on-tagged-success:
+  rules:
+    - when: never
+notify_ebpf_complexity_changes:
+  rules:
+    - when: never
+notify_gitlab_ci_changes:
+  rules:
+    - when: never
+prebuild-workspace-image-check:
+  rules:
+    - when: never
+prepare_sysprobe_ebpf_functional_tests_arm64:
+  rules:
+    - when: never
+prepare_sysprobe_ebpf_functional_tests_x64:
+  rules:
+    - when: never
+skip-ci-check:
+  rules:
+    - when: never
+test_and_lint_gitlab_configuration:
+  rules:
+    - when: never
+test_ebpf_complexity_changes:
+  rules:
+    - when: never
+test_gitlab_compare_to:
+  rules:
+    - when: never
+tests_ebpf_arm64:
+  rules:
+    - when: never
+tests_ebpf_x64:
+  rules:
+    - when: never
+upload_dependencies_sysprobe_arm64:
+  rules:
+    - when: never
+upload_dependencies_sysprobe_x64:
+  rules:
+    - when: never
+upload_minimized_btfs_sysprobe_arm64:
+  rules:
+    - when: never
+upload_minimized_btfs_sysprobe_x64:
+  rules:
+    - when: never
+upload_sysprobe_tests_arm64:
+  rules:
+    - when: never
+upload_sysprobe_tests_x64:
+  rules:
+    - when: never
