@@ -29,8 +29,6 @@ ENV_PASSHTROUGH = {
     'DDA_NO_DYNAMIC_DEPS': 'Variable affecting dda behavior',
     'E2E_COVERAGE_PIPELINE': 'Used to do a special build of the agent to generate coverage data',
     'DEPLOY_AGENT': 'Used to apply higher compression level for deployed artifacts',
-    'DDR_WORKFLOW_ID': 'Set in DDR deploy pipelines; bypasses remote cache for minimized BTFs',
-    'RUN_ALL_BUILDS': 'Bypasses remote cache for minimized BTFs when rebuilding everything',
     'FORCED_PACKAGE_COMPRESSION_LEVEL': 'Used as an override for the compression level of artifacts',
     'GEM_HOME': 'rvm / Ruby stuff to make sure Omnibus itself runs correctly',
     'GEM_PATH': 'rvm / Ruby stuff to make sure Omnibus itself runs correctly',
