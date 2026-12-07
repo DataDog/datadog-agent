@@ -5,6 +5,7 @@ go_library(
     name = "bundles",
     srcs = [
         "registry.go",
+        "registry_common.go",
         "registry_kubeapiserver.go",
     ],
     importpath = "github.com/DataDog/datadog-agent/pkg/privateactionrunner/bundles",

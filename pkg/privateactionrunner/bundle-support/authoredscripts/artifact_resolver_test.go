@@ -20,6 +20,7 @@ import (
 	rcmock "github.com/DataDog/datadog-agent/pkg/config/remote/client/mock"
 	fleetcatalog "github.com/DataDog/datadog-agent/pkg/fleet/catalog"
 	"github.com/DataDog/datadog-agent/pkg/remoteconfig/state"
+	"github.com/DataDog/datadog-agent/pkg/util/flavor"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -235,6 +236,29 @@ func TestArtifactResolverEvictsLeastRecentlyUsedAfterDownload(t *testing.T) {
 	_, err = os.Stat(second.Directory)
 	require.NoError(t, err)
 	assert.Equal(t, 2, materializer.materializationCount())
+}
+
+func TestDefaultArtifactStoreRootOnClusterAgent(t *testing.T) {
+	flavor.SetTestFlavor(t, flavor.ClusterAgent)
+
+	t.Run("falls back to temp dir when HOME and XDG_CACHE_HOME are unset", func(t *testing.T) {
+		t.Setenv("XDG_CACHE_HOME", "")
+		t.Setenv("HOME", "")
+
+		root, err := defaultArtifactStoreRoot()
+		require.NoError(t, err)
+		assert.Equal(t, filepath.Join(os.TempDir(), datadogAgentCacheDirectory, authoredScriptCacheDirectory), root)
+	})
+
+	t.Run("honors explicit XDG_CACHE_HOME override", func(t *testing.T) {
+		cacheDir := t.TempDir()
+		t.Setenv("XDG_CACHE_HOME", cacheDir)
+		t.Setenv("HOME", "")
+
+		root, err := defaultArtifactStoreRoot()
+		require.NoError(t, err)
+		assert.Equal(t, filepath.Join(cacheDir, datadogAgentCacheDirectory, authoredScriptCacheDirectory), root)
+	})
 }
 
 func secondArtifactDescriptor() Descriptor {

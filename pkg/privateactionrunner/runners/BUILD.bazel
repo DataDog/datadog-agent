@@ -56,6 +56,7 @@ dd_agent_go_test(
     ]],
     deps = [
         "//comp/core/ipc/def",
+        "//pkg/config/remote/client/mock",
         "//pkg/privateactionrunner/adapters/config",
         "//pkg/privateactionrunner/adapters/logging",
         "//pkg/privateactionrunner/bundles",
@@ -69,6 +70,7 @@ dd_agent_go_test(
         "//pkg/proto/pbgo/privateactionrunner/actionsclient",
         "//pkg/proto/pbgo/privateactionrunner/errorcode",
         "//pkg/proto/pbgo/privateactionrunner/privateactions",
+        "//pkg/remoteconfig/state",
         "@com_github_datadog_datadog_go_v5//statsd",
         "@com_github_stretchr_testify//assert",
         "@com_github_stretchr_testify//require",
