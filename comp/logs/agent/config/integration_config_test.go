@@ -116,6 +116,30 @@ func TestExperimentalAdaptiveSamplingOptionsDecode(t *testing.T) {
 	assert.Equal(t, "my 456 bad log sample", cfg.ExperimentalAdaptiveSampling.Exclude[1].Sample)
 }
 
+func TestExperimentalAdaptiveSamplingSmartSeverityProfilesDecode(t *testing.T) {
+	cfg := decode(`{"experimental_adaptive_sampling":{"enabled":true,"smart_severity_profiles":{"enabled":false,"medium":{"pass_through":false,"rate_limit":5.5,"burst_size":250},"high":{"pass_through":true}}}}`)
+	require.NotNil(t, cfg.ExperimentalAdaptiveSampling)
+	require.NotNil(t, cfg.ExperimentalAdaptiveSampling.SmartSeverityProfiles)
+
+	ssp := cfg.ExperimentalAdaptiveSampling.SmartSeverityProfiles
+	require.NotNil(t, ssp.Enabled)
+	assert.False(t, *ssp.Enabled)
+
+	require.NotNil(t, ssp.Medium)
+	require.NotNil(t, ssp.Medium.PassThrough)
+	assert.False(t, *ssp.Medium.PassThrough)
+	require.NotNil(t, ssp.Medium.RateLimit)
+	assert.Equal(t, 5.5, *ssp.Medium.RateLimit)
+	require.NotNil(t, ssp.Medium.BurstSize)
+	assert.Equal(t, 250.0, *ssp.Medium.BurstSize)
+
+	require.NotNil(t, ssp.High)
+	require.NotNil(t, ssp.High.PassThrough)
+	assert.True(t, *ssp.High.PassThrough)
+	assert.Nil(t, ssp.High.RateLimit)
+	assert.Nil(t, ssp.High.BurstSize)
+}
+
 func TestExperimentalNoisyLogDetectionDecode(t *testing.T) {
 	cfg := decode(`{"experimental_noisy_log_detection":true}`)
 	require.NotNil(t, cfg.ExperimentalNoisyLogDetection)
