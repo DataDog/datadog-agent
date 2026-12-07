@@ -1,0 +1,46 @@
+load("@@//compliance/rules:purl.bzl", "purl_for_generic")
+load("@package_metadata//rules:package_metadata.bzl", "package_metadata")
+load("@patchelf_constants//:constants.bzl", "URL", "VERSION")
+load("@rules_cc//cc:defs.bzl", "cc_binary")
+load("@rules_license//rules:license.bzl", "license")
+
+package(
+    default_package_metadata = [":package_metadata"],
+)
+
+package_metadata(
+    name = "package_metadata",
+    attributes = [
+        ":license",
+    ],
+    purl = purl_for_generic(
+        download_url = URL,
+        package = "patchelf",
+        version = VERSION,
+    ),
+)
+
+license(
+    name = "license",
+    license_kinds = ["@rules_license//licenses/spdx:GPL-3.0"],
+    license_text = "COPYING",
+    visibility = ["//visibility:public"],
+)
+
+cc_binary(
+    name = "patchelf",
+    srcs = glob([
+        "src/*.cc",
+        "src/*.h",
+    ]),
+    copts = [
+        "-std=c++17",
+    ],
+    linkopts = [
+        "-lstdc++",
+    ],
+    local_defines = [
+        "D_FILE_OFFSET_BITS=64",
+    ],
+    visibility = ["//visibility:public"],
+)

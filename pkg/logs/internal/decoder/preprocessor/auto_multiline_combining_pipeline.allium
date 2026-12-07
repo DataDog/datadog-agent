@@ -125,9 +125,8 @@ surface AutoMultilineCombiningPreprocessing {
 
     @guarantee EndToEndTokenForwarding
         -- The Preprocessor contract's EndToEndTokenForwarding
-        -- invariant holds. The tokens carried on each
-        -- PreprocessorOutput.tokens are produced by the
-        -- Tokenization stage on the post-JSON-aggregation
+        -- invariant holds. For non-marker outputs, the tokens
+        -- are produced by the Tokenization stage on the post-JSON-aggregation
         -- content. The CombiningAggregator forwards them via
         -- its TokensFromAggregateLeader guarantee — for a
         -- combined emission the tokens belong to the bucket
@@ -146,6 +145,11 @@ surface AutoMultilineCombiningPreprocessing {
         -- decision is the explicit null return from
         -- DropMatchingLog (or a non-drop emission from one of
         -- the other four AdaptiveSampler rules).
+
+    @guarantee SampledCheckpointConservation
+        -- Dropped combines emit a checkpoint-only marker for
+        -- their positive aggregate checkpoint delta, including
+        -- during the flush cascade. This is not a log emission.
 
     @guarantee FlushDrainsBuffer
         -- The Preprocessor contract's FlushDrainsBuffer

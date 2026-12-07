@@ -1,0 +1,32 @@
+http_archive = use_repo_rule("@bazel_tools//tools/build_defs/repo:http.bzl", "http_archive")
+
+constants_repo = use_repo_rule("//bazel/repo:constants_repo.bzl", "constants_repo")
+
+DBUS_VERSION = "1.16.2"
+
+DBUS_URL = "https://dbus.freedesktop.org/releases/dbus/dbus-{}.tar.xz".format(DBUS_VERSION)
+
+# Read by dbus.BUILD.bazel for the package_metadata purl.
+constants_repo(
+    name = "dbus_constants",
+    items = {
+        "URL": DBUS_URL,
+        "VERSION": DBUS_VERSION,
+    },
+)
+
+http_archive(
+    name = "dbus",
+    files = {
+        # TODO(agent-build): ensure all the macros defined in these headers are actually needed
+        # Once cleaned, replace install dir occurences with a placeholder for replacement.
+        "config-linux-x86_64.h": "//deps/dbus:config-linux-x86_64.h",
+        "config-linux-arm64.h": "//deps/dbus:config-linux-arm64.h",
+        "BUILD.bazel": "//deps/dbus:dbus.BUILD.bazel",
+    },
+    sha256 = "0ba2a1a4b16afe7bceb2c07e9ce99a8c2c3508e5dec290dbb643384bd6beb7e2",
+    strip_prefix = "dbus-{}".format(DBUS_VERSION),
+    urls = [
+        DBUS_URL,
+    ],
+)
