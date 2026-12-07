@@ -8,9 +8,11 @@ package client
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"strings"
 	"time"
 
@@ -44,13 +46,13 @@ func (client *Client) do(req *http.Request, timeout time.Duration) ([]byte, int,
 	resp, err := httpClient.Do(req)
 	if err != nil {
 		if diag {
-			log.Warnf("[versa-diag] analytics request failed after %s: %s: %v", time.Since(start), req.URL.Path, err)
+			log.Warnf("[versa-diag] analytics request failed after %s: %v", time.Since(start), withoutURL(err))
 		}
 		return nil, 0, err
 	}
 	log.Tracef("Executed Versa api request %d %s %s", resp.StatusCode, req.Method, req.URL.Path)
 	if diag {
-		log.Infof("[versa-diag] analytics response status=%d content-type=%q elapsed=%s path=%s", resp.StatusCode, resp.Header.Get("Content-Type"), time.Since(start), req.URL.Path)
+		log.Infof("[versa-diag] analytics response status=%d content-type=%q elapsed=%s", resp.StatusCode, resp.Header.Get("Content-Type"), time.Since(start))
 	}
 
 	defer resp.Body.Close()
@@ -134,7 +136,10 @@ func (client *Client) get(endpoint string, params map[string]string, useSessionA
 			return bytes, nil
 		}
 		if useSessionAuth {
-			log.Warnf("[versa-diag] analytics attempt %d/%d failed: status=%d err=%v body=%s", attempts+1, client.maxAttempts, statusCode, err, truncate(bytes, diagBodyMaxBytes))
+			log.Warnf("[versa-diag] analytics attempt %d/%d failed: status=%d err=%v, %d bytes", attempts+1, client.maxAttempts, statusCode, withoutURL(err), len(bytes))
+			if log.ShouldLog(log.DebugLvl) {
+				log.Debugf("[versa-diag] analytics attempt %d/%d body=%s", attempts+1, client.maxAttempts, truncate(bytes, diagBodyMaxBytes))
+			}
 		}
 		lastErr = err
 	}
@@ -179,6 +184,15 @@ func isAnalyticsDataPath(path string) bool {
 	return strings.Contains(path, "/versa/analytics/v1.0.0/data/")
 }
 
+// withoutURL drops the request URL that net/http adds to transport errors
+func withoutURL(err error) error {
+	var urlErr *url.Error
+	if errors.As(err, &urlErr) {
+		return urlErr.Err
+	}
+	return err
+}
+
 // truncate returns b as a string, cut to at most n bytes
 func truncate(b []byte, n int) string {
 	if len(b) <= n {
@@ -212,23 +226,30 @@ func getPaginatedAnalytics[T any](
 		start := time.Now()
 		body, err := client.get(analyticsURL, nil, true, cfg.Timeout)
 		if err != nil {
-			log.Warnf("[versa-diag] analytics page %d failed after %s: %s: %v", page+1, time.Since(start), analyticsURL, err)
+			log.Warnf("[versa-diag] analytics page %d failed after %s", page+1, time.Since(start))
 			return nil, fmt.Errorf("failed to get analytics metrics page %d: %v", page+1, err)
 		}
 
 		var resp AnalyticsMetricsResponse
 		if err = json.Unmarshal(body, &resp); err != nil {
-			log.Warnf("[versa-diag] analytics page %d unmarshal failed: %v, %d bytes, body=%s", page+1, err, len(body), truncate(body, diagBodyMaxBytes))
+			log.Warnf("[versa-diag] analytics page %d unmarshal failed: %v, %d bytes", page+1, err, len(body))
+			if log.ShouldLog(log.DebugLvl) {
+				log.Debugf("[versa-diag] analytics page %d body=%s", page+1, truncate(body, diagBodyMaxBytes))
+			}
 			return nil, fmt.Errorf("failed to get analytics metrics page %d: %v", page+1, err)
 		}
 
-		// log the full body when no rows came back, otherwise only a preview
-		preview := diagBodyPreviewBytes
-		if len(resp.AaData) == 0 {
-			preview = diagBodyMaxBytes
+		log.Infof("[versa-diag] analytics page %d took %s: %d bytes, qTime=%d iTotalRecords=%d iTotalDisplayRecords=%d rows=%d",
+			page+1, time.Since(start), len(body), resp.QTime, resp.ITotalRecords, resp.ITotalDisplayRecords, len(resp.AaData))
+		// query and payload contain customer network data, so only log them at debug level
+		if log.ShouldLog(log.DebugLvl) {
+			// log the full body when no rows came back, otherwise only a preview
+			preview := diagBodyPreviewBytes
+			if len(resp.AaData) == 0 {
+				preview = diagBodyMaxBytes
+			}
+			log.Debugf("[versa-diag] analytics page %d url=%s body=%s", page+1, analyticsURL, truncate(body, preview))
 		}
-		log.Infof("[versa-diag] analytics page %d took %s: %d bytes, qTime=%d iTotalRecords=%d iTotalDisplayRecords=%d rows=%d url=%s body=%s",
-			page+1, time.Since(start), len(body), resp.QTime, resp.ITotalRecords, resp.ITotalDisplayRecords, len(resp.AaData), analyticsURL, truncate(body, preview))
 
 		metrics, err := parser(resp.AaData)
 		if err != nil {
