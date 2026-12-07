@@ -86,6 +86,7 @@ func NewNativeCore(cfg Config) (Core, error) {
 	var native C.foldspace_config
 	must(C.foldspace_default_config(&native))
 	native.max_inflight_payloads = C.uint64_t(cfg.MaxInflightPayloads)
+	native.max_open_buffers = C.uint64_t(cfg.MaxOpenBuffers)
 	native.batch_capacity = C.uint64_t(cfg.BatchCapacity)
 	native.max_payload_bytes = C.uint64_t(cfg.MaxPayloadBytes)
 	native.content_encoding = C.int(cfg.Compression)

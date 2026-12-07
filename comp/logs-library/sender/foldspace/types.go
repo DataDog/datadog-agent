@@ -200,8 +200,12 @@ type Endpoint struct {
 
 // Config describes one client.
 type Config struct {
-	Endpoints              []Endpoint
-	MaxInflightPayloads    int
+	Endpoints           []Endpoint
+	MaxInflightPayloads int
+	// MaxOpenBuffers is how many routes can accumulate a batch at once, one
+	// open buffer each. Every open buffer counts against MaxInflightPayloads,
+	// which has to be above it. Zero takes the library's default.
+	MaxOpenBuffers         int
 	BatchCapacity          int
 	MaxPayloadBytes        int
 	Compression            Compression

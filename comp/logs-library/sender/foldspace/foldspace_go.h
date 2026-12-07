@@ -280,6 +280,12 @@ typedef struct {
    past which admission refuses. Zero asks for the library's default.
    */
   uint64_t max_unresolved_records;
+  /*
+   Routes that can accumulate at once, one open buffer each. Every open
+   buffer counts against `max_inflight_payloads`, which has to be above
+   this. Zero asks for the library's default.
+   */
+  uint64_t max_open_buffers;
   uint64_t batch_capacity;
   uint64_t max_payload_bytes;
   /*
@@ -373,18 +379,17 @@ typedef struct {
  whose routes are displacing each other. The two eviction counters split by
  policy because the remedies differ: byte evictions mean `max_open_bytes`
  is too small for the workload's records, mask evictions mean more routes
- are live than `max_open_buffers` allows. Both are library-chosen through
- this ABI, so the counters read as a diagnosis of the workload rather than
- as a knob the caller turns.
+ are live than `max_open_buffers` allows. `max_open_bytes` is
+ library-chosen through this ABI, so its counter reads as a diagnosis of the
+ workload; mask evictions are the one to answer by raising
+ `max_open_buffers`, together with `max_inflight_payloads`.
 
  The rule counters account for the rules the library holds and what it has
  told each destination. `store_entries` is how many rules the store holds,
  counting patterns and dictionary entries together rather than either
  alone. `sent_entries` sums across destinations, so it is bounded by
  `store_entries` times the endpoint count. A `retired_entries` that never
- falls is a reference never given back, and `derive_fallbacks` counts
- widens sent whole because the destination could not resolve the base they
- diff against. `retractions` counts the deletes sent for rules a
+ falls is a reference never given back. `retractions` counts the deletes sent for rules a
  destination was told and the store has since dropped, summed across
  destinations.
 
@@ -408,7 +413,6 @@ typedef struct {
   uint64_t store_entries;
   uint64_t retired_entries;
   uint64_t sent_entries;
-  uint64_t derive_fallbacks;
   uint64_t retractions;
   uint64_t pattern_entries;
   uint64_t pattern_bytes;

@@ -218,6 +218,22 @@ func nativeTestConfig() Config {
 	}
 }
 
+// TestNativeOpenBuffersCountAgainstTheInflightBound checks that MaxOpenBuffers
+// reaches the library, which requires MaxInflightPayloads above it because
+// every open buffer counts against that bound.
+func TestNativeOpenBuffersCountAgainstTheInflightBound(t *testing.T) {
+	cfg := nativeTestConfig()
+	cfg.MaxInflightPayloads = 4
+	cfg.MaxOpenBuffers = 3
+	core, err := NewNativeCore(cfg)
+	require.NoError(t, err, "a bound above the open-buffer pool is accepted")
+	core.Close()
+
+	cfg.MaxOpenBuffers = 4
+	_, err = NewNativeCore(cfg)
+	require.ErrorContains(t, err, "max_inflight_payloads was not above max_open_buffers")
+}
+
 // TestNativeRefusesZeroDurations checks that a config the library refuses
 // surfaces as a construction error, naming the field it rejected, rather than
 // a core that never sends.
