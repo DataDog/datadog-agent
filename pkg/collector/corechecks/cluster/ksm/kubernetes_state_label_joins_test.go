@@ -12,6 +12,7 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 
 	ksmstore "github.com/DataDog/datadog-agent/pkg/kubestatemetrics/store"
 )
@@ -590,10 +591,82 @@ func Test_labelJoiner(t *testing.T) {
 			labelJoiner := newLabelJoiner(tt.config)
 			labelJoiner.insertFamilies(tt.families)
 			for _, expected := range tt.expected {
-				assert.ElementsMatch(t, labelJoiner.getLabelsToAdd(ksmstore.LabelsFromMap(expected.inputLabels)), expected.labelsToAdd)
+				assert.ElementsMatch(t, joinedLabels(labelJoiner, ksmstore.LabelsFromMap(expected.inputLabels)), expected.labelsToAdd)
 			}
 		})
 	}
+}
+
+// joinedLabels returns the labels that the label joins of lj add to a series of
+// inputLabels.
+func joinedLabels(lj *labelJoiner, inputLabels ksmstore.Labels) []label {
+	var labels []label
+	for _, leaf := range lj.matchingLeaves(inputLabels) {
+		labels = append(labels, leaf.labelsToAdd...)
+	}
+	return labels
+}
+
+func TestChunk(t *testing.T) {
+	var c chunk[int]
+
+	first := append(c.next(2), 1, 2)
+	first = c.done(first)
+	second := append(c.next(2), 3, 4)
+	second = c.done(second)
+	assert.Equal(t, []int{1, 2}, first)
+	assert.Equal(t, []int{3, 4}, second)
+
+	// Appending to a slice never overwrites the next ones
+	first = append(first, 5)
+	assert.Equal(t, []int{1, 2, 5}, first)
+	assert.Equal(t, []int{3, 4}, second)
+
+	// More elements than reserved, within the chunk
+	third := c.done(append(c.next(1), 6, 7, 8))
+	fourth := c.done(append(c.next(1), 9))
+	assert.Equal(t, []int{6, 7, 8}, third)
+	assert.Equal(t, []int{9}, fourth)
+
+	// More elements than the chunk has room for
+	fifth := c.next(1)
+	for i := range chunkSize {
+		fifth = append(fifth, i)
+	}
+	fifth = c.done(fifth)
+	sixth := c.done(append(c.next(1), -1))
+	require.Len(t, fifth, chunkSize)
+	assert.Equal(t, chunkSize-1, fifth[chunkSize-1])
+	assert.Equal(t, []int{-1}, sixth)
+	assert.Equal(t, []int{6, 7, 8}, third)
+	assert.Equal(t, []int{9}, fourth)
+
+	// Single elements, each in its own slot
+	one, two := c.one(), c.one()
+	*one, *two = 10, 11
+	assert.Equal(t, 10, *one)
+	assert.Equal(t, 11, *two)
+	assert.Equal(t, []int{-1}, sixth)
+}
+
+func Test_labelJoinerSecondMetricOfLeaf(t *testing.T) {
+	lj := newLabelJoiner(map[string]*joinsConfig{
+		"kube_pod_labels": {
+			labelsToMatch: []string{"pod"},
+			labelsToGet:   map[string]string{"label_app": "app"},
+		},
+	})
+	insert := func(pod, app string) {
+		lj.insertFamily(ksmstore.DDMetricsFam{Name: "kube_pod_labels", ListMetrics: []ksmstore.DDMetric{
+			{Labels: ksmstore.LabelsFromMap(map[string]string{"pod": pod, "label_app": app})},
+		}})
+	}
+	insert("pod-a", "a")
+	insert("pod-b", "b")
+	insert("pod-a", "a2")
+
+	assert.Equal(t, []label{{"app", "a"}, {"app", "a2"}}, joinedLabels(lj, ksmstore.LabelsFromMap(map[string]string{"pod": "pod-a"})))
+	assert.Equal(t, []label{{"app", "b"}}, joinedLabels(lj, ksmstore.LabelsFromMap(map[string]string{"pod": "pod-b"})))
 }
 
 func Test_resolveTag(t *testing.T) {

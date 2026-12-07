@@ -79,13 +79,117 @@ func TestLabelJoinerReusesItsBuffer(t *testing.T) {
 
 	series, err := ksmstore.NewLabels([]string{"namespace", "pod"}, []string{"default", "pod-a"})
 	require.NoError(t, err)
-	first := lj.getLabelsToAdd(series)
-	require.Equal(t, []label{{key: "node", value: "node-1"}}, first)
-	second := lj.getLabelsToAdd(series)
-	require.Equal(t, []label{{key: "node", value: "node-1"}}, second)
+	first := lj.matchingLeaves(series)
+	require.Len(t, first, 1)
+	assert.Equal(t, []label{{key: "node", value: "node-1"}}, first[0].labelsToAdd)
+	second := lj.matchingLeaves(series)
+	require.Len(t, second, 1)
 	assert.Same(t, &first[0], &second[0])
 
 	other, err := ksmstore.NewLabels([]string{"namespace", "pod"}, []string{"default", "pod-b"})
 	require.NoError(t, err)
-	assert.Empty(t, lj.getLabelsToAdd(other))
+	assert.Empty(t, lj.matchingLeaves(other))
+}
+
+func TestHostnameAndTagsCachesJoinedTags(t *testing.T) {
+	k := newKSMCheck(core.NewCheckBase(CheckName), &KSMConfig{
+		LabelsMapper: map[string]string{},
+	}, taggerfxmock.SetupFakeTagger(t), nil)
+	k.clusterNameRFC1123 = "cluster"
+
+	lj := newLabelJoiner(map[string]*joinsConfig{
+		"kube_pod_info": {
+			labelsToMatch: []string{"pod"},
+			labelsToGet: map[string]string{
+				"node":            "node",
+				"namespace":       "namespace",
+				"created_by_kind": "created_by_kind",
+				"created_by_name": "created_by_name",
+			},
+		},
+		"kube_pod_status_phase": {
+			labelsToMatch: []string{"pod"},
+			labelsToGet:   map[string]string{"phase": "phase", "qos_class": "qos_class"},
+		},
+		"kube_pod_status_reason": {
+			labelsToMatch: []string{"pod"},
+			labelsToGet:   map[string]string{"reason": "reason"},
+		},
+	})
+	info, err := ksmstore.NewLabels(
+		[]string{"pod", "node", "namespace", "created_by_kind", "created_by_name"},
+		[]string{"app-6768ddc4d-x7k2p", "node-1", "default", "ReplicaSet", "app-6768ddc4d"},
+	)
+	require.NoError(t, err)
+	phase, err := ksmstore.NewLabels([]string{"pod", "phase", "qos_class"}, []string{"app-6768ddc4d-x7k2p", "Running", "Burstable"})
+	require.NoError(t, err)
+	reason, err := ksmstore.NewLabels([]string{"pod", "reason"}, []string{"app-6768ddc4d-x7k2p", "Evicted"})
+	require.NoError(t, err)
+	lj.insertFamily(ksmstore.DDMetricsFam{Name: "kube_pod_info", ListMetrics: []ksmstore.DDMetric{{Labels: info, Val: 1}}})
+	lj.insertFamily(ksmstore.DDMetricsFam{Name: "kube_pod_status_phase", ListMetrics: []ksmstore.DDMetric{{Labels: phase, Val: 1}}})
+	lj.insertFamily(ksmstore.DDMetricsFam{Name: "kube_pod_status_reason", ListMetrics: []ksmstore.DDMetric{{Labels: reason, Val: 1}}})
+
+	containerTags := func(container string, lMapperOverride map[string]string) (string, []string) {
+		labels, err := ksmstore.NewLabels([]string{"pod", "container"}, []string{"app-6768ddc4d-x7k2p", container})
+		require.NoError(t, err)
+		return k.hostnameAndTags("kube_pod_container_info", labels, lj, lMapperOverride)
+	}
+	wantTags := func(container, phaseTag string) []string {
+		return []string{
+			"pod:app-6768ddc4d-x7k2p",
+			"container:" + container,
+			"node:node-1",
+			"namespace:default",
+			"kube_replica_set:app-6768ddc4d",
+			"kube_deployment:app",
+			phaseTag,
+			"qos_class:Burstable",
+			"reason:Evicted",
+		}
+	}
+
+	// The series that match the same objects share the tags of their labels,
+	// along with the hostname and the owner tags they lead to, from the second
+	// of them on
+	phaseLeaf := lj.metricsToJoin["kube_pod_status_phase"].tree.labelValues["app-6768ddc4d-x7k2p"].leaf
+	for i, container := range []string{"app", "sidecar", "init"} {
+		hostname, tags := containerTags(container, podLabelsMapperOverride)
+		assert.Equal(t, "node-1-cluster", hostname)
+		assert.ElementsMatch(t, wantTags(container, "pod_phase:Running"), tags)
+		if i == 0 {
+			assert.Same(t, &matchedOnce, phaseLeaf.joined)
+		} else {
+			assert.NotSame(t, &matchedOnce, phaseLeaf.joined)
+		}
+	}
+
+	// The tags of the labels depend on the labels mapper override. Those of
+	// another override take the place of the previous ones.
+	require.Len(t, phaseLeaf.joined.tags, 2)
+	phaseTags := &phaseLeaf.joined.tags[0]
+	hostname, tags := containerTags("app", nil)
+	assert.Equal(t, "node-1-cluster", hostname)
+	assert.ElementsMatch(t, wantTags("app", "phase:Running"), tags)
+	require.Len(t, phaseLeaf.joined.tags, 2)
+	assert.Same(t, phaseTags, &phaseLeaf.joined.tags[0])
+
+	// The tag of a single label isn't cached
+	assert.Nil(t, lj.metricsToJoin["kube_pod_status_reason"].tree.labelValues["app-6768ddc4d-x7k2p"].leaf.joined)
+
+	// The joined tags of the leaves that a single series matched are shared,
+	// and never written to
+	assert.Equal(t, joinedTags{}, matchedOnce)
+
+	hostname, tags = containerTags("app", podLabelsMapperOverride)
+	assert.Equal(t, "node-1-cluster", hostname)
+	assert.ElementsMatch(t, wantTags("app", "pod_phase:Running"), tags)
+}
+
+func TestSameMap(t *testing.T) {
+	a := map[string]string{"phase": "pod_phase"}
+	b := map[string]string{"phase": "pod_phase"}
+	assert.True(t, sameMap(a, a))
+	assert.True(t, sameMap(nil, nil))
+	assert.False(t, sameMap(a, b))
+	assert.False(t, sameMap(a, nil))
 }

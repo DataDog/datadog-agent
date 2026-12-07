@@ -31,10 +31,10 @@ func benchLabels(b *testing.B, keys []string, values ...string) ksmstore.Labels 
 	return labels
 }
 
-// BenchmarkHostnameAndTagsWithLabelJoins measures the tags of the container
-// series of a run, with the default label joins, and the check tags the sender
-// appends to them.
-func BenchmarkHostnameAndTagsWithLabelJoins(b *testing.B) {
+// BenchmarkLabelJoinsAndTagsOfRun measures the label joins and the tags of the
+// container series of a run, with the default label joins, and the check tags
+// the sender appends to them.
+func BenchmarkLabelJoinsAndTagsOfRun(b *testing.B) {
 	fakeTagger := taggerfxmock.SetupFakeTagger(b)
 	k := newKSMCheck(core.NewCheckBase(CheckName), &KSMConfig{
 		LabelsMapper: defaultLabelsMapper(),
@@ -75,16 +75,18 @@ func BenchmarkHostnameAndTagsWithLabelJoins(b *testing.B) {
 		}
 	}
 
-	labelJoiner := newLabelJoiner(k.instance.labelJoins)
-	labelJoiner.insertFamilies(map[string][]ksmstore.DDMetricsFam{
+	joinedFamilies := map[string][]ksmstore.DDMetricsFam{
 		"kube_pod_info":         {{Name: "kube_pod_info", ListMetrics: infos}},
 		"kube_pod_labels":       {{Name: "kube_pod_labels", ListMetrics: podLabels}},
 		"kube_pod_status_phase": {{Name: "kube_pod_status_phase", ListMetrics: phases}},
-	})
+	}
 
 	lMapperOverride := labelsMapperOverride("kube_pod_container_status_waiting_reason")
 	b.ReportAllocs()
 	for b.Loop() {
+		// As Run does on every run
+		labelJoiner := newLabelJoiner(k.instance.labelJoins)
+		labelJoiner.insertFamilies(joinedFamilies)
 		for _, labels := range series {
 			_, tags := k.hostnameAndTags("kube_pod_container_status_waiting_reason", labels, labelJoiner, lMapperOverride)
 			// The check tags the sender appends to the tags of every sample

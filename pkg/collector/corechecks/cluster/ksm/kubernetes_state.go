@@ -12,6 +12,7 @@ import (
 	"context"
 	"fmt"
 	"maps"
+	"reflect"
 	"regexp"
 	"slices"
 	"strings"
@@ -1132,8 +1133,6 @@ func (k *KSMCheck) processMetrics(sender sender.Sender, metrics map[string][]ksm
 func (k *KSMCheck) hostnameAndTags(metricName string, labels ksmstore.Labels, labelJoiner *labelJoiner, lMapperOverride map[string]string) (string, []string) {
 	hostname := ""
 
-	labelsToAdd := labelJoiner.getLabelsToAdd(labels)
-
 	// The tags are built in a buffer reused for every series, then copied into
 	// a slice of their size, so that their number doesn't have to be predicted
 	tagList := k.tagsBuffer[:0]
@@ -1143,8 +1142,23 @@ func (k *KSMCheck) hostnameAndTags(metricName string, labels ksmstore.Labels, la
 		tagList, hostname = k.appendLabelTag(tagList, hostname, &owner, key, value, lMapperOverride)
 	}
 	// apply label joins
-	for _, label := range labelsToAdd {
-		tagList, hostname = k.appendLabelTag(tagList, hostname, &owner, label.key, label.value, lMapperOverride)
+	for _, leaf := range labelJoiner.matchingLeaves(labels) {
+		joined := k.leafTags(labelJoiner, leaf, lMapperOverride)
+		if joined == nil {
+			for _, label := range leaf.labelsToAdd {
+				tagList, hostname = k.appendLabelTag(tagList, hostname, &owner, label.key, label.value, lMapperOverride)
+			}
+			continue
+		}
+		tagList = append(tagList, joined.tags...)
+		if joined.hostname != "" {
+			hostname = joined.hostname
+		}
+		if joined.hasOwnerLabels {
+			for _, label := range leaf.labelsToAdd {
+				owner.record(label.key, label.value)
+			}
+		}
 	}
 
 	tagList, deploymentName := k.appendOwnerTags(tagList, owner.kind, owner.name)
@@ -1183,29 +1197,102 @@ type seriesOwner struct {
 	isArgoRollout         bool
 }
 
+// record records the label key=value in owner if it is one of its labels. It
+// reports whether it is, and whether the label has a tag of its own: only the
+// namespace has both.
+func (owner *seriesOwner) record(key, value string) (recorded, tagged bool) {
+	switch key {
+	case createdByKindKey, ownerKindKey:
+		owner.kind = value
+	case createdByNameKey, ownerNameKey:
+		owner.name = value
+	case argoRolloutLabelName:
+		owner.isArgoRollout = value != ""
+	case namespaceKey:
+		owner.namespace = value
+		return true, true
+	default:
+		return false, true
+	}
+	// The other labels of the owner only lead to the owner tags
+	return true, false
+}
+
 // appendLabelTag appends to tagList the tag of the label key=value, unless it
 // only leads to the owner tags, and records it in owner if it is one of its
 // labels. It returns tagList along with the hostname of the series, which the
 // label sets when it is a host or a node.
 func (k *KSMCheck) appendLabelTag(tagList []string, hostname string, owner *seriesOwner, key, value string, lMapperOverride map[string]string) ([]string, string) {
-	switch key {
-	case createdByKindKey, ownerKindKey:
-		owner.kind = value
-		return tagList, hostname
-	case createdByNameKey, ownerNameKey:
-		owner.name = value
-		return tagList, hostname
-	case argoRolloutLabelName:
-		owner.isArgoRollout = value != ""
-		return tagList, hostname
-	case namespaceKey:
-		owner.namespace = value
+	if _, tagged := owner.record(key, value); tagged {
+		return k.appendTag(tagList, hostname, key, value, lMapperOverride)
 	}
+	return tagList, hostname
+}
+
+// appendTag appends to tagList the tag of the label key=value. It returns
+// tagList along with the hostname of the series, which the label sets when it
+// is a host or a node.
+func (k *KSMCheck) appendTag(tagList []string, hostname string, key, value string, lMapperOverride map[string]string) ([]string, string) {
 	tag, hostTag := k.buildTag(key, value, lMapperOverride)
 	if hostTag != "" {
 		hostname = k.hostname(hostTag)
 	}
 	return append(tagList, tag), hostname
+}
+
+// leafTags returns what the labels to add of leaf lead to, or nil when the
+// series has to build their tags itself. It is the same for all the series that
+// match leaf, so it is built once and kept in leaf: the label joiner is rebuilt
+// on every run, and all its metrics are inserted before the series are
+// processed. It is built again only for a series with another labels mapper
+// override.
+//
+// It is kept from the second series that matches leaf on: keeping the tag of a
+// single label, or the tags of a leaf that a single series matches, would take
+// more memory than it saves time.
+func (k *KSMCheck) leafTags(lj *labelJoiner, leaf *joinLeaf, lMapperOverride map[string]string) *joinedTags {
+	joined := leaf.joined
+	switch {
+	case len(leaf.labelsToAdd) <= 1:
+		return nil
+	case joined == nil:
+		leaf.joined = &matchedOnce
+		return nil
+	}
+	built := joined != &matchedOnce
+	if built && sameMap(joined.lMapperOverride, lMapperOverride) {
+		return joined
+	}
+
+	// The tags built for another override are overwritten: which labels have a
+	// tag doesn't depend on it, so the new ones take exactly their place.
+	var tags []string
+	if built {
+		tags = joined.tags[:0]
+	} else {
+		joined = lj.joined.one()
+		leaf.joined = joined
+		tags = lj.tags.next(len(leaf.labelsToAdd))
+	}
+	hostname, hasOwnerLabels := "", false
+	var owner seriesOwner
+	for _, label := range leaf.labelsToAdd {
+		recorded, tagged := owner.record(label.key, label.value)
+		hasOwnerLabels = hasOwnerLabels || recorded
+		if tagged {
+			tags, hostname = k.appendTag(tags, hostname, label.key, label.value, lMapperOverride)
+		}
+	}
+	if !built {
+		tags = lj.tags.done(tags)
+	}
+	*joined = joinedTags{lMapperOverride: lMapperOverride, tags: tags, hostname: hostname, hasOwnerLabels: hasOwnerLabels}
+	return joined
+}
+
+// sameMap reports whether a and b are the same map, rather than equal maps.
+func sameMap(a, b map[string]string) bool {
+	return reflect.ValueOf(a).UnsafePointer() == reflect.ValueOf(b).UnsafePointer()
 }
 
 // resetRunCaches drops the namespace and autoscaler tags cached for a run, and
@@ -1959,11 +2046,18 @@ var (
 	serviceLabelsMapperOverride = map[string]string{
 		"service": "kube_service",
 	}
+
+	hpaLabelsMapperOverride = map[string]string{
+		"ownerref_kind": tags.KubeOwnerRefKind,
+		"ownerref_name": tags.KubeOwnerRefName,
+	}
 )
 
 // labelsMapperOverride allows overriding the default label mapping for
 // a given metric depending on the metric family.
-// The returned map is shared and must not be modified by callers.
+// The returned map is shared and must not be modified by callers. The same map
+// is returned for all the metrics it applies to, so that hostnameAndTags
+// doesn't build the tags of the label joins again for each of them.
 // Current use-cases:
 //   - `phase` tag should be mapped to `pod_phase` on pod metrics only.
 //   - Ingress metrics have generic tag names (host/path/service_name/service_port).
@@ -1982,10 +2076,7 @@ func labelsMapperOverride(metricName string) map[string]string {
 	}
 
 	if strings.HasPrefix(metricName, "kube_horizontalpodautoscaler") {
-		return map[string]string{
-			"ownerref_kind": tags.KubeOwnerRefKind,
-			"ownerref_name": tags.KubeOwnerRefName,
-		}
+		return hpaLabelsMapperOverride
 	}
 	return nil
 }
