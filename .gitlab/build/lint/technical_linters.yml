@@ -55,7 +55,7 @@ lint_codeowners:
 lint_check_specs:
   extends: .lint
   script:
-    - pip install 'datadog-checks-dev[cli]==36.1.0'
+    - pip install 'datadog-checks-dev==36.1.0'
     - dda inv -- -e checks.spec-sync
 
 lint_components:

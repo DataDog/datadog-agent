@@ -37,16 +37,36 @@ class SyncResult:
     check_count: int = 0
 
 
+def _load_renderer() -> tuple[type, type]:
+    """Return (ConfigSpec, ExampleConsumer) from datadog-checks-dev.
+
+    Both are task-only dependencies, imported lazily so loading the tasks
+    collection never needs them. The ExampleConsumer is loaded from its module
+    file because importing the consumers package also imports the model
+    consumer, which needs the much heavier `cli` extra (datamodel-code-generator,
+    and a click pin incompatible with dda's).
+    """
+    import importlib.util
+
+    import datadog_checks.dev.tooling.configuration as configuration
+    from datadog_checks.dev.tooling.configuration import ConfigSpec
+
+    example_path = Path(configuration.__file__).parent / "consumers" / "example.py"
+    spec = importlib.util.spec_from_file_location(
+        "datadog_checks.dev.tooling.configuration.consumers.example", example_path
+    )
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return ConfigSpec, module.ExampleConsumer
+
+
 def _render_spec_via_ddev(check: str, spec_path: Path) -> tuple[dict[str, str], list[str]]:
     """Render the example configuration files of a spec.
 
     Returns a mapping of rendered file name (e.g. `conf.yaml.default`) to its
     expected contents, and a list of error messages (empty when the spec is valid).
     """
-    # Imported lazily: this is a task-only dependency and must not be needed to
-    # load the tasks collection.
-    from datadog_checks.dev.tooling.configuration import ConfigSpec
-    from datadog_checks.dev.tooling.configuration.consumers import ExampleConsumer
+    ConfigSpec, ExampleConsumer = _load_renderer()
 
     try:
         contents = spec_path.read_text(encoding="utf-8")
