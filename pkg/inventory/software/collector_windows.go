@@ -14,7 +14,7 @@ import (
 )
 
 // defaultCollectors returns the default collectors for production use
-func defaultCollectors() []Collector {
+func defaultCollectors(_ Options) []Collector {
 	return []Collector{
 		// desktopAppCollector aggregates MSI and Registry collectors
 		&desktopAppCollector{},

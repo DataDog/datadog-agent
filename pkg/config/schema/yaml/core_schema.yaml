@@ -10162,6 +10162,20 @@ properties:
     node_type: section
     type: object
     properties:
+      additional_paths:
+        node_type: setting
+        type: array
+        default: []
+        env_parser: json
+        items:
+          type: object
+          properties:
+            path:
+              type: string
+            max_depth:
+              type: integer
+          required:
+          - path
       enabled:
         node_type: setting
         type: boolean

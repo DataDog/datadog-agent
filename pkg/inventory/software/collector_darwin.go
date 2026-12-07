@@ -61,7 +61,7 @@ const plutilConvertTimeout = 10 * time.Second
 // - Homebrew packages
 // - MacPorts packages
 // - The running operating system
-func defaultCollectors() []Collector {
+func defaultCollectors(_ Options) []Collector {
 	return []Collector{
 		&applicationsCollector{},
 		&pkgReceiptsCollector{},

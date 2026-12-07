@@ -284,7 +284,17 @@ func getSoftwareInventory(collectors []Collector, timeout time.Duration) ([]*Ent
 	return allEntries, allWarnings, allErrors
 }
 
+// defaultCollectorsFn builds the platform collector list for a collection run.
+// Overridden only in tests to verify Options plumbing without running OS collectors.
+var defaultCollectorsFn = defaultCollectors
+
+// GetSoftwareInventoryWithOptions returns a list of software entries found on the
+// system using the provided collection options.
+func GetSoftwareInventoryWithOptions(opts Options) ([]*Entry, []*Warning, error) {
+	return GetSoftwareInventoryWithCollectors(defaultCollectorsFn(opts))
+}
+
 // GetSoftwareInventory returns a list of software entries found on the system
 func GetSoftwareInventory() ([]*Entry, []*Warning, error) {
-	return GetSoftwareInventoryWithCollectors(defaultCollectors())
+	return GetSoftwareInventoryWithOptions(Options{})
 }

@@ -20,6 +20,7 @@ go_library(
         "collector_windows_os.go",
         "msi_collector.go",
         "msstoreapps_collector.go",
+        "options.go",
         "registry_collector.go",
         "types.go",
         "types_common.go",
@@ -61,6 +62,7 @@ dd_agent_go_test(
         "config_test.go",
         "integration_windows_test.go",
         "main_windows_test.go",
+        "options_test.go",
         "wire_test.go",
     ],
     args = [
