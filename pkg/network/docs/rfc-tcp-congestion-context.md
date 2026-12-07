@@ -172,6 +172,26 @@ refine it per flavor later.
 - `tcp_stats_t` has `_pad[3]`/`_pad2` slack but the new counters (2 x 5 x u32
   + mss/cwnd/ssthresh/flavor) exceed it: layout grows, keep it a multiple of 8.
 
+## Hook options (verified 2026-12-02)
+
+- `tcp:tcp_cong_state_set` tracepoint: added in Linux **5.19** (commit
+  15fcdf6ae116 "tcp: Add tracepoint for tcp_set_ca_state"; family field fixed in
+  8a70ed9520c5). Fires on every `tcp_set_ca_state()` call, so it covers every
+  transition (old state = `icsk_ca_state` still unset, new state = argument).
+  Attachable with `tp_btf`/raw tracepoint, so it also works in the fentry/CO-RE
+  tracer. Web-sourced; backport to older distro kernels unverified.
+- It could replace the `tcp_enter_loss`/`tcp_enter_recovery` kprobes for state
+  accounting on >= 5.19, but those must stay for older kernels and for the
+  existing rto/recovery counters (semantics: they count entries; the tracepoint
+  also fires for same-state re-sets).
+- Kprobes on the missing transitions are fragile: Open/Disorder are set from
+  static functions (`tcp_try_to_open`, `tcp_end_cwnd_reduction`,
+  `tcp_try_undo_*`) that may be inlined or renamed (`.isra`/`.constprop`);
+  `tcp_enter_cwr` is non-static and could be hooked for CWR. fentry needs the
+  function in BTF; the repo already notes the loss/recovery functions are not.
+- Plan: tracepoint (>= 5.19) for exact accounting, existing kprobes + sample
+  attribution on older kernels (approximate).
+
 ## Unknown-name logging
 
 Kernel can only hand userspace a bounded fixed-size record. Option: on first
