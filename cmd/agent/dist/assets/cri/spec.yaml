@@ -28,7 +28,7 @@ files:
       required: false
       value:
         type: boolean
-        example: true
+        example: false
         default: false
       description: |
         Set to true to collect disk metrics (cri.disk.used, cri.disk.inodes) via the CRI socket.

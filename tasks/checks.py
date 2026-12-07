@@ -142,7 +142,17 @@ def sync_specs(
 
             try:
                 if not target.is_file():
-                    if write:
+                    if rendered_name == "conf.yaml.default":
+                        # Unlike conf.yaml.example, a conf.yaml.default is loaded by the
+                        # agent on every install, so creating one enables the check by
+                        # default. Never auto-create it, shipping a default config is a
+                        # deliberate change.
+                        result.failures.append(
+                            f"{target} is missing. A conf.yaml.default is loaded by the agent on every install,"
+                            " so the check would be enabled by default; this task does not create one."
+                            " Create the file manually if shipping a default configuration is intended."
+                        )
+                    elif write:
                         target.parent.mkdir(parents=True, exist_ok=True)
                         target.write_text(expected, encoding="utf-8")
                         result.actions.append(f"Wrote {target}")

@@ -51,11 +51,13 @@ lint_codeowners:
 
 # Keep cmd/agent/dist/assets/*/spec.yaml in sync with the rendered
 # conf.yaml.default / conf.yaml.example files (same mechanism as
-# integrations-core's `ddev validate config`).
+# integrations-core's `ddev validate config`). Also runs the spec-sync unit
+# tests, which exercise the real renderer and need the same dependency.
 lint_check_specs:
   extends: .lint
   script:
     - dda inv --dep 'datadog-checks-dev[cli]==40.0.1' -- -e checks.spec-sync
+    - dda inv --dep 'datadog-checks-dev[cli]==40.0.1' -- -e invoke-unit-tests.run --directory=tasks/unit_tests --tests=spec_sync
 
 lint_components:
   extends: .lint

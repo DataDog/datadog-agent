@@ -193,7 +193,34 @@ files:
               - https://learn.microsoft.com/en-us/windows/win32/api/wincrypt/ns-wincrypt-cert_chain_policy_para
               - https://learn.microsoft.com/en-us/windows/win32/api/wincrypt/nf-wincrypt-certverifycertificatechainpolicy
       description: |
-        Configure Certificate Chain and Certificate Chain Policy validation
+        Configure certificate chain and certificate chain policy validation.
+        `enabled`: set to `true` to enable certificate chain validation.
+        `policy_validation_flags`: policy validation flags to ignore during validation. These flags
+        suppress specific validation errors that may not be relevant to your environment or use case.
+
+        Time-related flags:
+        - `CERT_CHAIN_POLICY_IGNORE_NOT_TIME_VALID_FLAG`: Ignore certificates that are not yet valid or expired
+        - `CERT_CHAIN_POLICY_IGNORE_CTL_NOT_TIME_VALID_FLAG`: Ignore Certificate Trust Lists not time valid
+        - `CERT_CHAIN_POLICY_IGNORE_NOT_TIME_NESTED_FLAG`: Ignore certificates in the chain not time nested
+        - `CERT_CHAIN_POLICY_IGNORE_ALL_NOT_TIME_VALID_FLAGS`: Ignore all time-related validation errors
+
+        Constraint and usage flags:
+        - `CERT_CHAIN_POLICY_IGNORE_INVALID_BASIC_CONSTRAINTS_FLAG`: Ignore invalid basic constraints
+        - `CERT_CHAIN_POLICY_ALLOW_UNKNOWN_CA_FLAG`: Allow unknown Certificate Authorities
+        - `CERT_CHAIN_POLICY_IGNORE_WRONG_USAGE_FLAG`: Ignore wrong usage errors
+        - `CERT_CHAIN_POLICY_IGNORE_INVALID_NAME_FLAG`: Ignore invalid name errors
+        - `CERT_CHAIN_POLICY_IGNORE_INVALID_POLICY_FLAG`: Ignore invalid policy errors
+
+        Revocation-related flags:
+        - `CERT_CHAIN_POLICY_IGNORE_END_REV_UNKNOWN_FLAG`: Ignore end entity certificate revocation unknown errors
+        - `CERT_CHAIN_POLICY_IGNORE_CTL_SIGNER_REV_UNKNOWN_FLAG`: Ignore CTL signer revocation unknown errors
+        - `CERT_CHAIN_POLICY_IGNORE_CA_REV_UNKNOWN_FLAG`: Ignore CA certificate revocation unknown errors
+        - `CERT_CHAIN_POLICY_IGNORE_ROOT_REV_UNKNOWN_FLAG`: Ignore root certificate revocation unknown errors
+        - `CERT_CHAIN_POLICY_IGNORE_ALL_REV_UNKNOWN_FLAGS`: Ignore all revocation unknown errors
+
+        For detailed documentation, see:
+        - https://learn.microsoft.com/en-us/windows/win32/api/wincrypt/ns-wincrypt-cert_chain_policy_para
+        - https://learn.microsoft.com/en-us/windows/win32/api/wincrypt/nf-wincrypt-certverifycertificatechainpolicy
       required: false
     - name: certificate_template_tag
       fleet_configurable: true
@@ -297,6 +324,25 @@ files:
       description: |
         Each rule maps a tag key to a Go regexp pattern matched against the tag's value.
         Invalid regexp patterns cause the check to fail at configuration time.
+
+        `include`: a certificate must match ALL include rules to be reported; a certificate
+        with no tag for a given include key fails that rule and is excluded.
+        `exclude`: a certificate is dropped if ANY exclude rule matches one of its tag values.
+        When both are specified, include is evaluated first, then exclude.
+        `certificate_store` and `server` are not supported as filter keys.
+
+        Examples:
+          filters:
+            include:
+              certificate_thumbprint: "^3a7b9c"
+          filters:
+            exclude:
+              subject_CN: "internal\\.example\\.com$"
+          filters:
+            include:
+              certificate_thumbprint: "^3a7b9c"
+            exclude:
+              subject_CN: "internal\\.example\\.com$"
 
         Supported filter keys:
           certificate_thumbprint     SHA-1 hex thumbprint

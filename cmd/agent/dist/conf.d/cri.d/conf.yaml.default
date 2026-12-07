@@ -27,7 +27,7 @@ instances:
     ## This requires a CRI runtime that exposes writable-layer disk stats (e.g. containerd);
     ## it is not supported by CRI-O.
     #
-    # collect_disk: true
+    # collect_disk: false
 
     ## @param tags - list of strings - optional
     ## A list of tags to attach to every metric, event, and service check emitted by this instance.
