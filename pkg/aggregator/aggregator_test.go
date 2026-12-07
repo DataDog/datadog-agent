@@ -495,11 +495,6 @@ func TestRecurrentSeries(t *testing.T) {
 		s.On("AreSketchesEnabled").Return(true)
 		deps := createAggrDeps(t)
 		demux := deps.Demultiplexer
-		// The demultiplexer's goroutines must not outlive the bubble. Stop is
-		// not safe to call twice, so guard it for the failed-assertion path.
-		stop := sync.OnceFunc(demux.Stop)
-		t.Cleanup(stop)
-
 		demux.aggregator.serializer = s
 		demux.sharedSerializer = s
 
@@ -555,6 +550,18 @@ func TestRecurrentSeries(t *testing.T) {
 			return true
 		})
 
+		// The demultiplexer's goroutines must not outlive the bubble. Stop is
+		// not safe to call twice, so guard it for the failed-assertion path.
+		// Stop's final flush re-sends the agent-up service check: register an
+		// unbounded expectation alongside the call, so a failed assertion that
+		// aborts the test early cannot panic on the exhausted Times(1)
+		// expectations during the cleanup.
+		stop := sync.OnceFunc(func() {
+			s.On("SendServiceChecks", agentUpMatcher).Return(nil)
+			demux.Stop()
+		})
+		t.Cleanup(stop)
+
 		s.On("SendServiceChecks", agentUpMatcher).Return(nil).Times(1)
 		demux.ForceFlushToSerializer(start, true, false)
 		require.EqualValues(t, expectedSeries, s.series)
@@ -572,11 +579,8 @@ func TestRecurrentSeries(t *testing.T) {
 
 		s.AssertNotCalled(t, "SendEvents")
 		s.AssertNotCalled(t, "SendSketch")
-
 		// Stopping the demultiplexer waits for its final flush to complete, so
-		// no async sends are in flight for the expectations below. The final
-		// flush re-sends the agent-up service check, which has no Times bound.
-		s.On("SendServiceChecks", agentUpMatcher).Return(nil)
+		// no async sends are in flight for the expectations below.
 		stop()
 		s.AssertExpectations(t)
 
