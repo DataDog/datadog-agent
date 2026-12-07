@@ -6872,12 +6872,6 @@ properties:
         platform_default:
           aix: true
           other: false
-        comment: |-
-          Enabled by default on AIX only; every other platform defaults to false.
-          AIX ships ADP as a first-class SRC subsystem alongside the core Agent, and
-          the platform gate in pkg/config/setup already lists AIX as supported, so
-          AIX hosts run ADP out of the box. Explicit `data_plane.enabled: false` still
-          disables it everywhere.
       experimental:
         node_type: section
         type: object

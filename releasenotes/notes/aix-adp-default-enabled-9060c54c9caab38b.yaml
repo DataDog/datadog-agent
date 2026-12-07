@@ -1,8 +1,7 @@
 ---
-enhancements:
+upgrade:
   - |
-    Enable the Agent Data Plane (ADP) by default on AIX. AIX hosts now run
-    ``agent-data-plane`` out of the box, serving DogStatsD traffic over UDP and
-    the Unix domain socket, without any ``data_plane`` configuration. ADP remains
-    disabled by default on all other platforms, and an explicit
-    ``data_plane.enabled: false`` still disables it on AIX.
+    The Agent now runs the Agent Data Plane (ADP) by default on AIX. ADP is a new
+    process running alongside the core Agent as its own service, and serves
+    DogStatsD traffic. If you run into any issues after upgrading, reach out to
+    `Datadog support <https://www.datadoghq.com/support/>`_.
