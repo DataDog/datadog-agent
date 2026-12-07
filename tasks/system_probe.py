@@ -301,6 +301,7 @@ def build_sysprobe_binary(
         coverage=os.getenv("E2E_COVERAGE_PIPELINE") == "true",
         env=env,
         fips_backend=fips_backend,
+        install_path=install_path,
     )
 
 
@@ -352,7 +353,7 @@ def test(
         )
 
     if not skip_object_files:
-        build_object_files(ctx)
+        build_object_files(ctx, tests=True)
 
     build_tags = get_sysprobe_test_buildtags(is_windows, bundle_ebpf)
 
@@ -420,7 +421,7 @@ def test_debug(
         )
 
     if not skip_object_files:
-        build_object_files(ctx)
+        build_object_files(ctx, tests=True)
 
     build_tags = [NPM_TAG]
     build_tags.extend(UNIT_TEST_TAGS)
@@ -738,14 +739,31 @@ _EBPF_DEBUG_INSTALL_TARGET = "//pkg/ebpf:install_debug_object_files"
 # The filegroups it installs, with their directory under get_ebpf_build_dir().
 _EBPF_DEBUG_GROUPS = (("//pkg/ebpf:prebuilt_debug_objects", ""), ("//pkg/ebpf:co_re_debug_objects", "co-re"))
 
+# Test-only eBPF objects and runtime sources, installed only on request.
+_EBPF_TEST_INSTALL_TARGET = "//pkg/ebpf:install_test_object_files"
+# The object filegroups it installs, with their directory under get_ebpf_build_dir().
+_EBPF_TEST_GROUPS = (
+    ("//pkg/ebpf:prebuilt_test_objects", ""),
+    ("//pkg/ebpf:co_re_test_objects", "co-re"),
+    ("//pkg/ebpf:dyninst_debug_objects", "co-re"),
+)
+# The runtime sources it installs into get_ebpf_runtime_dir().
+_EBPF_TEST_RUNTIME_GROUP = "//pkg/ebpf:runtime_test_sources"
 
-def _staged_debug_objects() -> list[str]:
-    """Return the staging paths of the debug variants, relative to the build dir."""
+
+def _staged_objects(groups: tuple[tuple[str, str], ...]) -> list[str]:
+    """Return the staging paths of the objects in groups, relative to the build dir."""
     paths = []
-    for group, subdir in _EBPF_DEBUG_GROUPS:
+    for group, subdir in groups:
         labels = bazel("query", f"labels(srcs, {group})", capture_output=True).split()
         paths += [os.path.join(subdir, label.rsplit(":", 1)[1].removesuffix(".stripped") + ".o") for label in labels]
     return paths
+
+
+def _staged_runtime_sources(group: str) -> list[str]:
+    """Return the staging paths of the runtime sources in group, relative to the runtime dir."""
+    outs = bazel("query", f"labels(outs, labels(srcs, {group}))", capture_output=True).split()
+    return [os.path.basename(label.rsplit(":", 1)[1]) for label in outs]
 
 
 # Targets installed into their own source directory, not build_dir/co-re/
@@ -804,6 +822,7 @@ def bazel_build_ebpf(
     *,
     verify: bool = False,
     debug: bool = False,
+    tests: bool = False,
     extra_targets: list[str] | tuple[str, ...] = (),
     install_target: str = _EBPF_INSTALL_TARGET,
     fips_backend: FipsBackend = FipsBackend.none,
@@ -811,8 +830,13 @@ def bazel_build_ebpf(
     """Build all eBPF artifacts in one Bazel invocation, then install them into the repository.
 
     With debug, the <name>-debug.o variants are built and installed as well.
+    With tests, the test-only objects and runtime sources are built and installed as well.
     """
-    install_targets = [install_target, _EBPF_DEBUG_INSTALL_TARGET] if debug else [install_target]
+    install_targets = [install_target]
+    if debug:
+        install_targets.append(_EBPF_DEBUG_INSTALL_TARGET)
+    if tests:
+        install_targets.append(_EBPF_TEST_INSTALL_TARGET)
     install_targets = [ebpf_install_target(target, arch) for target in install_targets]
     targets = [*install_targets, *extra_targets]
     if verify:
@@ -881,19 +905,27 @@ def _rust_install_targets(output_dir: Path | None = None, packages: list[str] | 
 
 @task(
     aliases=["object-files"],
-    help={"debug": "Also build and stage the DEBUG=1 <name>-debug.o variants"},
+    help={
+        "debug": "Also build and stage the DEBUG=1 <name>-debug.o variants",
+        "tests": "Also build and stage the test-only objects and runtime sources, and dyninst_event-debug.o",
+    },
 )
 def build_object_files(
     ctx,
     arch: str = CURRENT_ARCH,
     debug: bool = False,
+    tests: bool = False,
     fips_backend: FipsBackend = FipsBackend.none,
 ) -> None:
     arch_obj = Arch.from_str(arch)
     build_dir = get_ebpf_build_dir(arch_obj)
     runtime_dir = get_ebpf_runtime_dir()
 
-    stale_debug = [] if debug or is_windows else _staged_debug_objects()
+    stale_objects = [] if debug or is_windows else _staged_objects(_EBPF_DEBUG_GROUPS)
+    stale_sources = []
+    if not tests and not is_windows:
+        stale_objects += _staged_objects(_EBPF_TEST_GROUPS)
+        stale_sources = _staged_runtime_sources(_EBPF_TEST_RUNTIME_GROUP)
 
     if not is_windows:
         check_for_inline(ctx)
@@ -905,10 +937,17 @@ def build_object_files(
             extra_targets.extend(t for t, _ in _rust_install_targets())
 
         bazel_build_ebpf(
-            ctx, arch_obj, verify=True, debug=debug, extra_targets=extra_targets, fips_backend=fips_backend
+            ctx,
+            arch_obj,
+            verify=True,
+            debug=debug,
+            tests=tests,
+            extra_targets=extra_targets,
+            fips_backend=fips_backend,
         )
-        for rel in stale_debug:
-            stale = os.path.join(build_dir, rel)
+        stale_paths = [os.path.join(build_dir, rel) for rel in stale_objects]
+        stale_paths += [os.path.join(runtime_dir, name) for name in stale_sources]
+        for stale in stale_paths:
             if os.path.exists(stale):
                 os.remove(stale)
 
@@ -935,9 +974,10 @@ def build_object_files(
     if not is_windows:
         sudo = "" if is_root() else "sudo"
         ctx.run(f"{sudo} mkdir -p {EMBEDDED_SHARE_DIR}")
-        if stale_debug:
-            stale = " ".join(os.path.join(EMBEDDED_SHARE_DIR, rel) for rel in stale_debug)
-            ctx.run(f"{sudo} rm -f {stale}")
+        if stale_objects or stale_sources:
+            stale_paths = [os.path.join(EMBEDDED_SHARE_DIR, rel) for rel in stale_objects]
+            stale_paths += [os.path.join(EMBEDDED_SHARE_DIR, "runtime", name) for name in stale_sources]
+            ctx.run(f"{sudo} rm -f {' '.join(stale_paths)}")
 
         if ctx.run("command -v rsync >/dev/null 2>&1", warn=True, hide=True).ok:
             rsync_filter = "--filter='+ */' --filter='+ *.o' --filter='+ *.c' --filter='- *'"
@@ -1063,83 +1103,6 @@ def check_for_ninja(ctx):
     ctx.run("ninja --version")
 
 
-# list of programs we do not want to minimize against
-no_minimize = ["lock_contention.o"]
-
-
-@task(iterable=['bpf_programs'])
-def generate_minimized_btfs(ctx, source_dir, output_dir, bpf_programs):
-    """
-    Given an input directory containing compressed full-sized BTFs, generates an identically-structured
-    output directory containing compressed minimized versions of those BTFs, tailored to the given
-    bpf program(s).
-    """
-
-    # If there are no input programs, we don't need to actually do anything; however, in order to
-    # prevent CI jobs from failing, we'll create a dummy output directory
-    if len(bpf_programs) == 0:
-        ctx.run(f"mkdir -p {output_dir}/dummy_data")
-        return
-
-    if len(bpf_programs) == 1 and os.path.isdir(bpf_programs[0]):
-        programs_dir = os.path.abspath(bpf_programs[0])
-        print(f"using all object files from directory {programs_dir}")
-        bpf_programs = glob.glob(f"{programs_dir}/*.o")
-
-    newlist = []
-    for prog_path in bpf_programs:
-        prog = os.path.basename(prog_path)
-        if prog not in no_minimize:
-            newlist.append(prog_path)
-
-    bpf_programs = newlist
-
-    ctx.run(f"mkdir -p {output_dir}")
-
-    check_for_ninja(ctx)
-
-    ninja_file_path = os.path.join(ctx.cwd, 'generate-minimized-btfs.ninja')
-    with open(ninja_file_path, 'w') as ninja_file:
-        nw = NinjaWriter(ninja_file, width=180)
-
-        nw.rule(name="decompress_btf", command="tar -xf $in -C $target_directory")
-        nw.rule(name="minimize_btf", command="bpftool gen min_core_btf $in $out $input_bpf_programs")
-
-        for root, dirs, files in os.walk(source_dir):
-            path_from_root = os.path.relpath(root, source_dir)
-
-            for d in dirs:
-                output_subdir = os.path.join(output_dir, path_from_root, d)
-                os.makedirs(output_subdir, exist_ok=True)
-
-            for file in files:
-                if not file.endswith(".btf.tar.xz"):
-                    continue
-
-                btf_filename = file.removesuffix(".tar.xz")
-                minimized_btf_path = os.path.join(output_dir, path_from_root, btf_filename)
-
-                nw.build(
-                    rule="decompress_btf",
-                    inputs=[os.path.join(root, file)],
-                    outputs=[os.path.join(root, btf_filename)],
-                    variables={
-                        "target_directory": root,
-                    },
-                )
-
-                nw.build(
-                    rule="minimize_btf",
-                    inputs=[os.path.join(root, btf_filename)],
-                    outputs=[minimized_btf_path],
-                    variables={
-                        "input_bpf_programs": bpf_programs,
-                    },
-                )
-
-    ctx.run(f"ninja -f {ninja_file_path}", env={"NINJA_STATUS": "(%r running) (%c/s) (%es) [%f/%t] "})
-
-
 def compute_go_parallelism(debug: bool = False, ci: bool | None = None) -> int:
     """
     Compute Go build parallelism.
@@ -1193,87 +1156,6 @@ def compute_go_parallelism(debug: bool = False, ci: bool | None = None) -> int:
             + " override with NINJA_GO_PARALLELISM"
         )
     return go_parallelism
-
-
-@task
-def process_btfhub_archive(ctx, branch="main"):
-    """
-    process btfhub-archive repo to only select BTF tarball files of a single architecture
-    :param ctx: invoke context
-    :param branch: branch of DataDog/btfhub-archive to clone
-    """
-    output_dir = os.getcwd()
-    with tempfile.TemporaryDirectory() as temp_dir:
-        with ctx.cd(temp_dir):
-            clone_cmd = (
-                f"git clone --depth=1 --single-branch --branch={branch} https://github.com/DataDog/btfhub-archive.git"
-            )
-            retries = 2
-            downloaded = False
-
-            while not downloaded and retries > 0:
-                res = ctx.run(clone_cmd, warn=True)
-                downloaded = res is not None and res.ok
-
-                if not downloaded:
-                    retries -= 1
-                    print(f"Failed to clone btfhub-archive. Remaining retries: {retries}")
-
-            if not downloaded:
-                raise Exit("Failed to clone btfhub-archive")
-
-            with ctx.cd("btfhub-archive"):
-                # iterate over all top-level directories, which are platforms (amzn, ubuntu, etc.)
-                with os.scandir(ctx.cwd) as pit:
-                    for pdir in pit:
-                        if not pdir.is_dir() or pdir.name.startswith("."):
-                            continue
-
-                        # iterate over second-level directories, which are release versions (2, 20.04, etc.)
-                        with os.scandir(pdir.path) as rit:
-                            for rdir in rit:
-                                if not rdir.is_dir() or rdir.is_symlink():
-                                    continue
-
-                                # iterate over arch directories
-                                with os.scandir(rdir.path) as ait:
-                                    for adir in ait:
-                                        if not adir.is_dir() or adir.name not in {"x86_64", "arm64"}:
-                                            continue
-
-                                        print(f"{pdir.name}/{rdir.name}/{adir.name}")
-                                        src_dir = adir.path
-                                        # list BTF .tar.xz files in arch dir
-                                        btf_files = os.listdir(src_dir)
-                                        for file in btf_files:
-                                            if not file.endswith(".tar.xz"):
-                                                continue
-                                            src_file = os.path.join(src_dir, file)
-
-                                            # remove release and arch from destination
-                                            btfs_dir = os.path.join(temp_dir, f"btfs-{adir.name}")
-                                            dst_dir = os.path.join(btfs_dir, pdir.name)
-                                            # ubuntu retains release version
-                                            if pdir.name == "ubuntu":
-                                                dst_dir = os.path.join(btfs_dir, pdir.name, rdir.name)
-
-                                            os.makedirs(dst_dir, exist_ok=True)
-                                            dst_file = os.path.join(dst_dir, file)
-                                            if os.path.exists(dst_file):
-                                                raise Exit(message=f"{dst_file} already exists")
-
-                                            shutil.move(src_file, dst_file)
-
-        # generate both tarballs
-        for arch in ["x86_64", "arm64"]:
-            btfs_dir = os.path.join(temp_dir, f"btfs-{arch}")
-            output_path = os.path.join(output_dir, f"btfs-{arch}.tar")
-            # at least one file needs to be moved for directory to exist
-            if os.path.exists(btfs_dir):
-                with ctx.cd(temp_dir):
-                    # include btfs-$ARCH as prefix for all paths
-                    # set modification time to zero to ensure deterministic tarball
-                    ctx.run(f"tar --mtime=@0 -cf {output_path} btfs-{arch}")
 
 
 @task

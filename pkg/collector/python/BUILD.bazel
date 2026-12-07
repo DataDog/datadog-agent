@@ -42,6 +42,7 @@ go_library(
         "version_python.go",
     ],
     cdeps = select({
+        "//packages/agent:dogstatsd_flavor": [],
         "//packages/agent:iot_flavor": [],
         "@rules_go//go/platform:windows": ["//rtloader:rtloader"],
         "//conditions:default": ["//rtloader:rtloader_dynamic"],
@@ -140,6 +141,7 @@ go_library(
         "//comp/core/telemetry/impl",
         "//comp/core/workloadfilter/def",
         "//comp/core/workloadfilter/fx-mock",
+        "//comp/healthplatform/issueregistry/utils/selfident",
         "//comp/healthplatform/store/def",
         "//comp/healthplatform/store/fx",
         "//comp/healthplatform/store/impl",

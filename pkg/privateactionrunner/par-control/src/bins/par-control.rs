@@ -46,6 +46,7 @@ async fn run() -> Result<()> {
         logger_name: "PAR-CONTROL",
         level: log::Level::Trace,
         log_file: None,
+        rotation: None,
     }) {
         eprintln!("par-control: could not initialize the logger: {error}");
     }
