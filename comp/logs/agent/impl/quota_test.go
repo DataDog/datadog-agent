@@ -35,7 +35,12 @@ var validQuota = fmt.Sprintf(`{"quotas":[{"tags":["team:a"],"expires_at":%d}]}`,
 
 func newTestQuotaManager(t *testing.T, product string) *quotaManager {
 	hostname, _ := hostnamemock.NewMock("my-host")
-	return &quotaManager{log: logmock.New(t), cfg: configmock.New(t), hostname: hostname, enforcer: quota.NewEnforcer(), product: product, clock: clock.NewMock(), stopCh: make(chan struct{})}
+	// sampleHostTags reads env, tags and extra_tags, so the test runner's values must not leak into them.
+	for _, name := range []string{"DD_ENV", "DD_TAGS", "DD_EXTRA_TAGS"} {
+		t.Setenv(name, "")
+	}
+	cfg := configmock.New(t)
+	return &quotaManager{log: logmock.New(t), cfg: cfg, hostname: hostname, enforcer: quota.NewEnforcer(), product: product, clock: clock.NewMock(), stopCh: make(chan struct{})}
 }
 
 func quotaConfig(tags string) map[string]state.RawConfig {
@@ -113,10 +118,9 @@ func TestQuotaRCEmptyTagsDropsAll(t *testing.T) {
 }
 
 func TestQuotaHostTagsFromConfig(t *testing.T) {
-	t.Setenv("DD_TAGS", "team:env-var")
-	cfg := configmock.NewFromYAML(t, "tags: [team:yaml]\nextra_tags: [extra:x]\nenv: Prod\n")
 	m := newTestQuotaManager(t, state.ProductLogsQuota)
-	m.cfg = cfg
+	t.Setenv("DD_TAGS", "team:env-var")
+	m.cfg = configmock.NewFromYAML(t, "tags: [team:yaml]\nextra_tags: [extra:x]\nenv: Prod\n")
 	m.onRCUpdate(quotaConfig(`"env:prod"`), noopApply)
 
 	hostname, tags := m.enforcer.HostTags()
@@ -199,6 +203,16 @@ func TestQuotaConcurrentPollAndRCUpdate(t *testing.T) {
 		require.Equal(t, []string{fmt.Sprintf("team:%d", i)}, tags)
 	}
 	wg.Wait()
+}
+
+func TestQuotaHostTagsIncludeEnv(t *testing.T) {
+	m := newTestQuotaManager(t, state.ProductLogsQuota)
+	cfg := m.cfg.(model.Config)
+	cfg.SetInTest("env", "prod")
+	cfg.SetInTest("tags", []string{"team:0"})
+	m.onRCUpdate(quotaConfig(`"team:x"`), noopApply)
+	_, tags := m.enforcer.HostTags()
+	assert.Equal(t, []string{"env:prod", "team:0"}, tags)
 }
 
 type fakeHostname struct {
