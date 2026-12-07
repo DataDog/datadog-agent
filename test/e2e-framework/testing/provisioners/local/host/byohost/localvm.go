@@ -6,11 +6,13 @@
 package byohost
 
 import (
+	"bufio"
 	"fmt"
 	"io"
 	"net"
 	"net/url"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -25,7 +27,6 @@ import (
 	"github.com/DataDog/datadog-agent/test/e2e-framework/testing/environments"
 	"github.com/DataDog/datadog-agent/test/e2e-framework/testing/provisioners"
 	sshutils "github.com/DataDog/datadog-agent/test/e2e-framework/testing/utils/ssh"
-	fakeintakeserver "github.com/DataDog/datadog-agent/test/fakeintake/server"
 )
 
 // localVMFakeIntakeContainer names the fakeintake Docker container on a LOCAL_VM host, so a
@@ -173,27 +174,25 @@ func (fakeintakeOnVM) start(t *testing.T, vm remoteVM, remoteConfig bool) (strin
 	return vm.addr, uint32(port)
 }
 
-// fakeintakeBridged runs the fakeintake in the test's own process and forwards it to the VM's
-// loopback over SSH, on the same port on both sides: the URL is then identical for the test and
-// for the agent on the VM. Works with NATed hosts and hosts without Docker.
+// fakeintakeBridged runs the fakeintake binary on the host running the test and forwards it to
+// the VM's loopback over SSH, on the same port on both sides: the URL is then identical for the
+// test and for the agent on the VM. Works with NATed hosts and hosts without Docker.
 type fakeintakeBridged struct{}
 
 func (fakeintakeBridged) start(t *testing.T, vm remoteVM, remoteConfig bool) (string, uint32) {
 	t.Helper()
 
-	opts := []fakeintakeserver.Option{fakeintakeserver.WithPort(0)}
+	args := []string{"--port", "0"}
 	if remoteConfig {
-		opts = append(opts,
-			fakeintakeserver.WithRemoteConfig(""),
-			fakeintakeserver.WithRemoteConfigKeyData(fakeintake.DefaultRCSigningKeySeed),
-		)
+		args = append(args, "--remoteconfig", "--rc-key-data="+fakeintake.DefaultRCSigningKeySeed)
 	}
-	fi := fakeintakeserver.NewServer(opts...)
-	fi.Start()
-	t.Cleanup(func() { _ = fi.Stop() })
-	require.Eventually(t, fi.IsRunning, 5*time.Second, 100*time.Millisecond, "fakeintake did not start")
+	fi := exec.Command(buildFakeintake(t), args...)
+	fiStderr, err := fi.StderrPipe()
+	require.NoError(t, err)
+	require.NoError(t, fi.Start(), "starting fakeintake")
+	t.Cleanup(func() { _ = fi.Process.Kill() })
 
-	fiPort := urlPort(t, fi.URL())
+	fiPort := urlPort(t, waitForLine(t, fiStderr, "Fake intake running at "))
 
 	// same port on the VM: the reverse forward's listener binds 127.0.0.1:fiPort there
 	client := vm.sshClient(t)
@@ -234,6 +233,61 @@ func (vm remoteVM) sshClient(t *testing.T) *gossh.Client {
 	client, err := sshutils.SshConnectToInstance(vm.addr, strconv.Itoa(vm.port), vm.user)
 	require.NoError(t, err, "connecting to the LOCAL_VM host")
 	return client
+}
+
+// buildFakeintake builds the fakeintake server binary from the repository's copy.
+func buildFakeintake(t *testing.T) string {
+	t.Helper()
+
+	repoRoot, err := findRepoRoot()
+	require.NoError(t, err)
+	bin := filepath.Join(t.TempDir(), "fakeintake-server")
+	build := exec.Command("go", "build", "-o", bin, "./cmd/server")
+	build.Dir = filepath.Join(repoRoot, "test", "fakeintake")
+	out, err := build.CombinedOutput()
+	require.NoError(t, err, "building fakeintake: %s", out)
+	return bin
+}
+
+// findRepoRoot walks up from the working directory to the repository root.
+func findRepoRoot() (string, error) {
+	dir, err := os.Getwd()
+	if err != nil {
+		return "", err
+	}
+	for {
+		if _, err := os.Stat(filepath.Join(dir, "test", "fakeintake", "cmd", "server")); err == nil {
+			return dir, nil
+		}
+		parent := filepath.Dir(dir)
+		if parent == dir {
+			return "", fmt.Errorf("could not find the repository root from %s", dir)
+		}
+		dir = parent
+	}
+}
+
+// waitForLine returns the part of the first log line carrying the given prefix.
+func waitForLine(t *testing.T, r io.Reader, prefix string) string {
+	t.Helper()
+
+	scanner := bufio.NewScanner(r)
+	found := make(chan string, 1)
+	go func() {
+		for scanner.Scan() {
+			if line, ok := strings.CutPrefix(scanner.Text(), prefix); ok {
+				found <- line
+				return
+			}
+		}
+	}()
+	select {
+	case line := <-found:
+		return line
+	case <-time.After(30 * time.Second):
+		t.Fatalf("fakeintake did not report its URL within 30s")
+		return ""
+	}
 }
 
 func urlPort(t *testing.T, rawURL string) uint32 {
