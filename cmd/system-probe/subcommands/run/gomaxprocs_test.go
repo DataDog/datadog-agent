@@ -9,97 +9,151 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/assert"
-
-	sysconfigtypes "github.com/DataDog/datadog-agent/pkg/system-probe/config/types"
 )
 
-// fakeMaxProcsConfig implements maxProcsConfig for a single key.
+// fakeMaxProcsConfig implements maxProcsConfig with settable keys.
 type fakeMaxProcsConfig struct {
-	value      int
-	configured bool
+	values map[string]interface{}
+}
+
+func newFakeMaxProcsConfig() *fakeMaxProcsConfig {
+	return &fakeMaxProcsConfig{values: map[string]interface{}{}}
+}
+
+func (f *fakeMaxProcsConfig) set(key string, value interface{}) {
+	f.values[key] = value
 }
 
 func (f *fakeMaxProcsConfig) GetInt(key string) int {
-	if key == maxProcsWithoutCPULimitKey {
-		return f.value
+	switch v := f.values[key].(type) {
+	case int:
+		return v
+	default:
+		return 8 // schema default
 	}
-	return 0
+}
+
+func (f *fakeMaxProcsConfig) GetBool(key string) bool {
+	v, ok := f.values[key].(bool)
+	return ok && v
 }
 
 func (f *fakeMaxProcsConfig) IsConfigured(key string) bool {
-	if key == maxProcsWithoutCPULimitKey {
-		return f.configured
-	}
-	return false
-}
-
-func sysCfgWithModules(mods ...sysconfigtypes.ModuleName) *sysconfigtypes.Config {
-	cfg := &sysconfigtypes.Config{EnabledModules: map[sysconfigtypes.ModuleName]struct{}{}}
-	for _, m := range mods {
-		cfg.EnabledModules[m] = struct{}{}
-	}
-	return cfg
+	_, ok := f.values[key]
+	return ok
 }
 
 func TestMaxProcsWithoutCPULimit(t *testing.T) {
-	const defaultCap = 8
-
 	tests := []struct {
 		name string
-		// value is what GetInt returns, i.e. the configured value or the schema
-		// default of 8 when the key is not configured.
-		value      int
-		configured bool
-		mods       []sysconfigtypes.ModuleName
-		expected   int
+		// sysConfigKeys and coreConfigKeys hold the keys set on each config.
+		sysConfigKeys  map[string]interface{}
+		coreConfigKeys map[string]interface{}
+		expectedLimit  int
+		expectedSkips  []string
 	}{
 		{
-			name:     "not configured, event monitor disabled: default cap",
-			value:    defaultCap,
-			expected: defaultCap,
+			name:          "nothing configured: default cap",
+			expectedLimit: 8,
 		},
 		{
-			name:     "not configured, event monitor enabled: no cap",
-			value:    defaultCap,
-			mods:     []sysconfigtypes.ModuleName{sysconfigtypes.EventMonitorModule},
-			expected: 0,
-		},
-		{
-			name:  "not configured, event monitor enabled alongside other modules: no cap",
-			value: defaultCap,
-			mods: []sysconfigtypes.ModuleName{
-				sysconfigtypes.NetworkTracerModule,
-				sysconfigtypes.EventMonitorModule,
+			name: "network tracer enabled (NPM, network process events): default cap",
+			sysConfigKeys: map[string]interface{}{
+				"system_probe_config.network_config.enabled": true,
 			},
-			expected: 0,
+			expectedLimit: 8,
 		},
 		{
-			// An explicit value always applies, even with the event monitor
+			name: "USM enabled (event stream defaults on): default cap",
+			sysConfigKeys: map[string]interface{}{
+				"system_probe_config.service_monitoring_config.enabled": true,
+			},
+			expectedLimit: 8,
+		},
+		{
+			name: "CWS enabled: no cap",
+			sysConfigKeys: map[string]interface{}{
+				cwsEnabledKey: true,
+			},
+			expectedLimit: 0,
+			expectedSkips: []string{"runtime security (CWS) is enabled"},
+		},
+		{
+			name: "FIM enabled: no cap",
+			sysConfigKeys: map[string]interface{}{
+				fimEnabledKey: true,
+			},
+			expectedLimit: 0,
+			expectedSkips: []string{"file integrity monitoring (FIM) is enabled"},
+		},
+		{
+			name: "runtime usage enabled: no cap",
+			coreConfigKeys: map[string]interface{}{
+				sbomUsageEnabledKey: true,
+			},
+			expectedLimit: 0,
+			expectedSkips: []string{"runtime usage (SBOM enrichment) is enabled"},
+		},
+		{
+			name: "dynamic instrumentation enabled: no cap",
+			sysConfigKeys: map[string]interface{}{
+				dynamicInstrumentationEnabledKey: true,
+			},
+			expectedLimit: 0,
+			expectedSkips: []string{"dynamic instrumentation is enabled"},
+		},
+		{
+			name: "CWS and FIM enabled: no cap, both reasons",
+			sysConfigKeys: map[string]interface{}{
+				cwsEnabledKey: true,
+				fimEnabledKey: true,
+			},
+			expectedLimit: 0,
+			expectedSkips: []string{
+				"runtime security (CWS) is enabled",
+				"file integrity monitoring (FIM) is enabled",
+			},
+		},
+		{
+			// An explicit value always applies, even with a CWS-class feature
 			// enabled: the user takes responsibility for the trade-off.
-			name:       "configured value applies with event monitor enabled",
-			value:      16,
-			configured: true,
-			mods:       []sysconfigtypes.ModuleName{sysconfigtypes.EventMonitorModule},
-			expected:   16,
+			name: "explicit value applies with CWS enabled",
+			sysConfigKeys: map[string]interface{}{
+				cwsEnabledKey:              true,
+				maxProcsWithoutCPULimitKey: 16,
+			},
+			expectedLimit: 16,
 		},
 		{
-			name:       "configured value applies with event monitor disabled",
-			value:      3,
-			configured: true,
-			expected:   3,
+			name: "explicit value applies without CWS",
+			sysConfigKeys: map[string]interface{}{
+				maxProcsWithoutCPULimitKey: 3,
+			},
+			expectedLimit: 3,
 		},
 		{
-			name:       "configured 0 disables the cap",
-			value:      0,
-			configured: true,
-			expected:   0,
+			name: "explicit 0 disables the cap",
+			sysConfigKeys: map[string]interface{}{
+				maxProcsWithoutCPULimitKey: 0,
+			},
+			expectedLimit: 0,
 		},
 	}
 
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
-			cfg := &fakeMaxProcsConfig{value: test.value, configured: test.configured}
-			assert.Equal(t, test.expected, maxProcsWithoutCPULimit(cfg, sysCfgWithModules(test.mods...)))
+			sysConfig := newFakeMaxProcsConfig()
+			for k, v := range test.sysConfigKeys {
+				sysConfig.set(k, v)
+			}
+			coreConfig := newFakeMaxProcsConfig()
+			for k, v := range test.coreConfigKeys {
+				coreConfig.set(k, v)
+			}
+
+			limit, skipReasons := maxProcsWithoutCPULimit(sysConfig, coreConfig)
+			assert.Equal(t, test.expectedLimit, limit)
+			assert.Equal(t, test.expectedSkips, skipReasons)
 		})
 	}
 }
