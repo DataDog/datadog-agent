@@ -173,7 +173,7 @@ static __always_inline void update_protocol_classification_information(conn_tupl
     conn_tuple_copy.pid = 0;
     bool flipped = normalize_tuple(&conn_tuple_copy);
 
-    // Using __get_protocol_stack_if_exists and __get_tls_enhanced_tags as `conn_tuple_copy` is already normalized.
+    // Using __get_protocol_stack_if_exists and __get_tls_enhanced_tags_wrapper as `conn_tuple_copy` is already normalized.
     protocol_stack_t *protocol_stack = __get_protocol_stack_if_exists(&conn_tuple_copy);
     set_protocol_flag(protocol_stack, FLAG_NPM_ENABLED);
     mark_protocol_direction(flipped, protocol_stack);
@@ -181,10 +181,9 @@ static __always_inline void update_protocol_classification_information(conn_tupl
 
     // A tuple's TLS tags entry holds the tags of the latest handshake on it, which a new ClientHello resets, so it
     // replaces what the connection holds: a new connection on a reused tuple must not keep the previous one's tags.
-    tls_info_t *tls_tags = __get_tls_enhanced_tags(&conn_tuple_copy);
-    const bool tls_tags_found = tls_tags != NULL;
-    if (tls_tags_found) {
-        stats->tls_tags = *tls_tags;
+    tls_info_wrapper_t *tls_wrapper = __get_tls_enhanced_tags_wrapper(&conn_tuple_copy);
+    if (tls_wrapper) {
+        stats->tls_tags = tls_wrapper->info;
     }
 
     conn_tuple_t skb_tup;
@@ -192,23 +191,28 @@ static __always_inline void update_protocol_classification_information(conn_tupl
         return;
     }
 
-    conn_tuple_copy = skb_tup;
-    // Using __get_protocol_stack_if_exists and __get_tls_enhanced_tags as `conn_tuple_copy` is already normalized.
-    protocol_stack = __get_protocol_stack_if_exists(&conn_tuple_copy);
+    // Using __get_protocol_stack_if_exists and __get_tls_enhanced_tags_wrapper as `skb_tup` is already normalized.
+    protocol_stack = __get_protocol_stack_if_exists(&skb_tup);
     set_protocol_flag(protocol_stack, FLAG_NPM_ENABLED);
     mark_protocol_direction(flipped, protocol_stack);
     merge_protocol_stacks(&stats->protocol_stack, protocol_stack);
 
-    // The NAT'd tuple is another view of the same handshake
-    tls_tags = __get_tls_enhanced_tags(&conn_tuple_copy);
-    if (!tls_tags) {
+    // The NAT'd tuple is another view of the same handshake: it fills what the socket tuple's view lacks, or replaces
+    // the connection's tags if there is no such view. Looking the socket tuple's view up again here, rather than
+    // keeping a flag from above, keeps the verifier's paths down on old kernels. The tags are merged on the stack, as
+    // old verifiers (4.4) reject the pointers into map values that clang computes for a merge of two map values.
+    tls_wrapper = __get_tls_enhanced_tags_wrapper(&skb_tup);
+    if (!tls_wrapper) {
         return;
     }
-    if (tls_tags_found) {
-        merge_tls_info(&stats->tls_tags, tls_tags);
-    } else {
-        stats->tls_tags = *tls_tags;
+    tls_info_t tls_tags = tls_wrapper->info;
+    tls_info_wrapper_t *sock_tls_wrapper = bpf_map_lookup_elem(&tls_enhanced_tags, &conn_tuple_copy);
+    if (sock_tls_wrapper) {
+        tls_info_t sock_tls_tags = sock_tls_wrapper->info;
+        merge_tls_info(&sock_tls_tags, &tls_tags);
+        tls_tags = sock_tls_tags;
     }
+    stats->tls_tags = tls_tags;
 }
 
 static __always_inline void determine_connection_direction(conn_tuple_t *t, conn_stats_ts_t *conn_stats) {
