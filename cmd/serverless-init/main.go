@@ -321,8 +321,7 @@ func main() {
 	// dogstatsd_tags in yaml don't lose their tags when the metric-agent tags
 	// are merged in. newServerCompat dedups via sort.UniqInPlace, so plain
 	// append is sufficient.
-	mergedDogstatsdTags := append(pkgconfigsetup.Datadog().GetStringSlice("dogstatsd_tags"), metricAgentTags...)
-	pkgconfigsetup.Datadog().Set("dogstatsd_tags", mergedDogstatsdTags, model.SourceAgentRuntime)
+	mergeDogstatsdTags(metricAgentTags)
 
 	// Fast-fail: if no API key is configured (via env var or yaml at this
 	// point), the dogstatsd server has no useful work — every sample it
@@ -641,6 +640,15 @@ type tagConfiguration struct {
 
 // unifiedServiceTagKeys are the Unified Service Tagging keys copied onto the enhanced usage metric.
 var unifiedServiceTagKeys = []string{"env", "service", "version"}
+
+// mergeDogstatsdTags appends the metric-agent tags to the user-configured dogstatsd_tags.
+// A comma-separated DD_DOGSTATSD_TAGS is split before the merge: once written back, the value
+// is no longer an env var and is not split again, so generated values such as
+// DD_VERSION=build,42 stay one tag.
+func mergeDogstatsdTags(metricAgentTags []string) {
+	merged := append(configUtils.GetTagsSetting(pkgconfigsetup.Datadog(), "dogstatsd_tags"), metricAgentTags...)
+	pkgconfigsetup.Datadog().Set("dogstatsd_tags", merged, model.SourceAgentRuntime)
+}
 
 func configureTags(cloudService cloudservice.CloudService) tagConfiguration {
 	configuredTags := configUtils.GetConfiguredTags(pkgconfigsetup.Datadog(), false)

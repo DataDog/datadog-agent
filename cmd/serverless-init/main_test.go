@@ -30,6 +30,7 @@ import (
 	agentmock "github.com/DataDog/datadog-agent/comp/logs/agent/mock"
 	configmock "github.com/DataDog/datadog-agent/pkg/config/mock"
 	pkgconfigsetup "github.com/DataDog/datadog-agent/pkg/config/setup"
+	configUtils "github.com/DataDog/datadog-agent/pkg/config/utils"
 	pkgmetrics "github.com/DataDog/datadog-agent/pkg/metrics"
 	"github.com/DataDog/datadog-agent/pkg/serverless/metrics"
 	"github.com/DataDog/datadog-agent/pkg/serverless/metrics/metricstest"
@@ -153,6 +154,24 @@ func TestSetupWithoutAPIKey(t *testing.T) {
 // tags configured via DD_TAGS. This documents the contract: BaseTags passed to
 // LifecycleContext must be the full startup tag slice so the lifecycle server can
 // append microvm_id to it without losing any base tags.
+func TestMergeDogstatsdTagsSplitsOnlyUserEnvVar(t *testing.T) {
+	t.Setenv("DD_TAGS_USE_COMMA_SEPARATOR", "true")
+	t.Setenv("DD_DOGSTATSD_TAGS", "team:infra,region:us")
+	t.Setenv("DD_VERSION", "build,42")
+	configmock.New(t)
+
+	modeConf = mode.DetectMode()
+	tagConfig := configureTags(&cloudservice.LocalService{})
+	mergeDogstatsdTags(serverlessTag.MapToArray(serverlessInitTag.MakeMetricAgentTags(tagConfig.Tags)))
+
+	// The DogStatsD server reads the merged value through the same helper.
+	dsdTags := configUtils.GetTagsSetting(pkgconfigsetup.Datadog(), "dogstatsd_tags")
+	assert.Contains(t, dsdTags, "team:infra")
+	assert.Contains(t, dsdTags, "region:us")
+	assert.Contains(t, dsdTags, "version:build,42")
+	assert.NotContains(t, dsdTags, "version:build")
+}
+
 func TestLogTagsBaseComputedFromTagConfigTags(t *testing.T) {
 	configmock.New(t)
 	modeConf = mode.DetectMode()

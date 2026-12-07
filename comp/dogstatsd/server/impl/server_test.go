@@ -131,6 +131,27 @@ func TestNoMappingsConfig(t *testing.T) {
 	assert.Len(t, samples, 1)
 }
 
+func TestNewServerExtraTagsEnvVarSplitsOnCommas(t *testing.T) {
+	t.Setenv("DD_TAGS_USE_COMMA_SEPARATOR", "true")
+	t.Setenv("DD_DOGSTATSD_TAGS", "hello:world2,extra:tags")
+	cfg := map[string]interface{}{"dogstatsd_port": listeners.RandomPortName}
+
+	deps := fulfillDepsWithConfigOverride(t, cfg)
+	s := deps.Server.(*dsdServer)
+	requireStart(t, s)
+	require.ElementsMatch(t, []string{"extra:tags", "hello:world2"}, s.extraTags, "comma-separated DD_DOGSTATSD_TAGS should have been split")
+}
+
+func TestNewServerExtraTagsEnvVarKeepsCommasByDefault(t *testing.T) {
+	t.Setenv("DD_DOGSTATSD_TAGS", "hello:world2,extra:tags")
+	cfg := map[string]interface{}{"dogstatsd_port": listeners.RandomPortName}
+
+	deps := fulfillDepsWithConfigOverride(t, cfg)
+	s := deps.Server.(*dsdServer)
+	requireStart(t, s)
+	require.ElementsMatch(t, []string{"hello:world2,extra:tags"}, s.extraTags, "commas should be kept unless tags_use_comma_separator is set")
+}
+
 func TestNewServerExtraTags(t *testing.T) {
 	cfg := make(map[string]interface{})
 
@@ -158,6 +179,14 @@ func TestNewServerExtraTags(t *testing.T) {
 	require.Len(s.extraTags, 2, "two tags should have been read")
 	require.Equal(s.extraTags[0], "extra:tags", "the tag extra:tags should be set")
 	require.Equal(s.extraTags[1], "hello:world2", "the tag hello:world should be set")
+
+	// a comma in a dogstatsd_tags value that isn't from an env var stays part of the tag
+	cfg["dogstatsd_tags"] = []string{"hello:world2,extra:tags"}
+	deps = fulfillDepsWithConfigOverride(t, cfg)
+	s = deps.Server.(*dsdServer)
+	requireStart(t, s)
+	require.ElementsMatch([]string{"hello:world2,extra:tags"}, s.extraTags, "comma should not split non-env tags")
+	cfg["dogstatsd_tags"] = "hello:world2 extra:tags"
 
 	// when running in fargate, "tags" and "dogstatsd_tag" configs are conjoined
 	env.SetFeatures(t, env.EKSFargate)
