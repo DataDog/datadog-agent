@@ -63,6 +63,10 @@ var (
 		"kafka.replication.unclean_leader_elections.rate": {},
 		"kafka.log.flush_rate.rate":                       {},
 	}
+	metricsWithoutUnits = map[string]struct{}{
+		// Shared with Agent checks (nanocore); kubeletstats uses {cpu}.
+		"container.cpu.usage": {},
+	}
 )
 
 // inferDeltaInterval calculates the interval for Datadog counts from OTLP delta sums.
@@ -681,7 +685,7 @@ func (t *defaultTranslator) mapToDDFormat(ctx context.Context, md pmetric.Metric
 		originSubProduct:    OriginSubProductOTLP,
 		originProductDetail: originProductDetailFromScopeName(scopeName),
 	}
-	if t.cfg.withUnits {
+	if _, skip := metricsWithoutUnits[md.Name()]; t.cfg.withUnits && !skip {
 		if unit, ok := t.unitMapper.Map(md.Unit()); ok {
 			baseDims.unit = unit
 		}

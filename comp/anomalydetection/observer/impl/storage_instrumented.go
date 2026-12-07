@@ -13,6 +13,7 @@ import (
 	"sort"
 
 	observerdef "github.com/DataDog/datadog-agent/comp/anomalydetection/observer/def"
+	"github.com/DataDog/datadog-agent/pkg/metrics"
 	"github.com/DataDog/datadog-agent/pkg/tagset"
 )
 
@@ -130,6 +131,15 @@ func (c *callHasher) mixSeriesSelection(filter observerdef.SeriesFilter) {
 	} else {
 		c.mixUint64(1)
 		c.mixInt64(int64(*filter.MetricType))
+	}
+	if len(filter.MetricTypes) > 0 {
+		types := append([]metrics.MetricType(nil), filter.MetricTypes...)
+		sort.Slice(types, func(i, j int) bool { return types[i] < types[j] })
+		c.mixString("MetricTypes")
+		c.mixInt64(int64(len(types)))
+		for _, metricType := range types {
+			c.mixInt64(int64(metricType))
+		}
 	}
 }
 
