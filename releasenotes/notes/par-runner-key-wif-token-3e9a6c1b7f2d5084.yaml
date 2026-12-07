@@ -1,0 +1,6 @@
+---
+features:
+  - |
+    A Private Action Runner that uses workload identity federation (WIF) now sends a
+    short-lived workload token, bound to its identity key, when it registers its
+    encryption key with Datadog.
