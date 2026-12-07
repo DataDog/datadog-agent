@@ -949,7 +949,7 @@ func TestSmartSeverityProfileWarningRegistry(t *testing.T) {
 
 	globalSourceDiscrepancy := sourceSmartSeverityProfileDiscrepancies(global)
 	require.Len(t, globalSourceDiscrepancy, 1)
-	assert.False(t, registry.markSourceProfile(global[severityeventsdef.SeverityLow]), "the global low-to-medium discrepancy should not be repeated for a source")
+	assert.False(t, registry.markSourceProfile(global), "the global low-to-medium discrepancy should not be repeated for a source")
 
 	burstOnly := profiles(
 		preprocessor.SamplerProfile{RateLimit: 1, BurstSize: 4},
@@ -958,8 +958,8 @@ func TestSmartSeverityProfileWarningRegistry(t *testing.T) {
 	)
 	burstDiscrepancy := sourceSmartSeverityProfileDiscrepancies(burstOnly)
 	require.Len(t, burstDiscrepancy, 1)
-	assert.True(t, registry.markSourceProfile(burstOnly[severityeventsdef.SeverityLow]), "a distinct source profile should be reported")
-	assert.False(t, registry.markSourceProfile(burstOnly[severityeventsdef.SeverityLow]), "an identical source profile should be deduplicated")
+	assert.True(t, registry.markSourceProfile(burstOnly), "a distinct source profile should be reported")
+	assert.False(t, registry.markSourceProfile(burstOnly), "an identical source profile should be deduplicated")
 
 	passThrough := profiles(
 		preprocessor.SamplerProfile{RateLimit: 10, BurstSize: 10},
