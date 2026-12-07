@@ -163,6 +163,8 @@ single_version_override(
         "//bazel/patches:rules_go-link-resource-set.patch",
         # https://github.com/bazel-contrib/rules_go/pull/4795
         "//bazel/patches:rules_go-test2json-output.patch",
+        # https://github.com/bazel-contrib/rules_go/pull/4695
+        "//bazel/patches:rules_go-stamped-vcs-buildinfo.patch",
         # Local only: loads //bazel/go_tags:transition.bzl from the main repository.
         "//bazel/patches:rules_go-project-library-tags.patch",
     ],
