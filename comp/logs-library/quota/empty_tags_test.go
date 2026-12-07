@@ -118,8 +118,8 @@ func TestEmptyTagsInOneConfigOfMany(t *testing.T) {
 func TestEmptyTagsInvalidSiblingRejectedAlone(t *testing.T) {
 	now := t0
 	e := newTestEnforcer(&now)
-	res := e.Update(map[string][]byte{"c": []byte(`{"quotas":[{"tags":[],"expires_at":` +
-		strconv.FormatInt(t0.Add(time.Hour).Unix(), 10) + `},{"tags":[]}]}`)})
+	res := e.Update(map[string][]byte{"c": []byte(`{"quotas":[{"id":"a","tag_scope_query":"","expires_at":` +
+		strconv.FormatInt(t0.Add(time.Hour).Unix(), 10) + `},{"id":"b","tag_scope_query":""}]}`)})
 	assert.ErrorContains(t, res["c"], "quotas[1]")
 	assert.True(t, e.Check(newMsg()))
 }
@@ -127,7 +127,7 @@ func TestEmptyTagsInvalidSiblingRejectedAlone(t *testing.T) {
 func TestRejectedQuotaNeverBecomesDropAll(t *testing.T) {
 	now := t0
 	e := newTestEnforcer(&now)
-	e.Update(map[string][]byte{"c": snap(t0.Add(time.Hour), []string{"team:a OR"}, []string{""}, []string{"team:pay*"})})
+	e.Update(map[string][]byte{"c": snap(t0.Add(time.Hour), []string{"team:a OR"}, []string{"  "}, []string{"team:pay*"})})
 	assert.False(t, e.Check(newMsg()))
 	assert.False(t, e.Check(newMsg("team:a")))
 }
@@ -143,9 +143,10 @@ func TestEmptyTagsStats(t *testing.T) {
 	_, configs := e.Status()
 	require.Len(t, configs, 1)
 	require.Len(t, configs[0].Quotas, 2)
-	assert.Equal(t, "team:a", configs[0].Quotas[0].Tags)
+	assert.Equal(t, "team:a", configs[0].Quotas[0].Scope)
 	assert.EqualValues(t, 1, configs[0].Quotas[0].DroppedEvents)
-	assert.Equal(t, "*", configs[0].Quotas[1].Tags)
+	assert.Equal(t, "q1", configs[0].Quotas[1].ID)
+	assert.Equal(t, "*", configs[0].Quotas[1].Scope)
 	assert.EqualValues(t, 2, configs[0].Quotas[1].DroppedEvents)
 	assert.Equal(t, "enforcing", configs[0].Quotas[1].State)
 }

@@ -213,16 +213,16 @@ func (e *Enforcer) update(configs map[string][]byte) map[string]error {
 	stats := map[string]*quotaStats{}
 	for _, path := range slices.Sorted(maps.Keys(e.configs)) {
 		for _, q := range e.configs[path].quotas {
-			if stats[q.key] == nil {
-				stats[q.key] = e.stats[q.key]
-				if stats[q.key] == nil {
-					stats[q.key] = &quotaStats{
-						tlmEvents: metrics.TlmQuotaDroppedEvents.WithValues(q.key),
-						tlmBytes:  metrics.TlmQuotaDroppedBytes.WithValues(q.key),
+			if stats[q.id] == nil {
+				stats[q.id] = e.stats[q.id]
+				if stats[q.id] == nil {
+					stats[q.id] = &quotaStats{
+						tlmEvents: metrics.TlmQuotaDroppedEvents.WithValues(q.id),
+						tlmBytes:  metrics.TlmQuotaDroppedBytes.WithValues(q.id),
 					}
 				}
 			}
-			q.stats = stats[q.key]
+			q.stats = stats[q.id]
 			quotas = append(quotas, q)
 		}
 	}
@@ -339,7 +339,8 @@ type ConfigStatus struct {
 
 // QuotaStatus describes one quota for agent status.
 type QuotaStatus struct {
-	Tags  string
+	ID    string
+	Scope string
 	Path  string
 	Error string
 	// HostTags lists the quota's tags that the agent's host tags supply for local logs.
@@ -374,7 +375,8 @@ func (e *Enforcer) Status() (lastSync string, configs []ConfigStatus) {
 				tags, path = q.expr.positiveLeaves(), "expression"
 			}
 			qs := QuotaStatus{
-				Tags:          q.key,
+				ID:            q.id,
+				Scope:         q.scope,
 				Path:          path,
 				HostTags:      strings.Join(hostCovered(tags, e.hostTags), ","),
 				State:         "enforcing",
@@ -402,7 +404,7 @@ func (e *Enforcer) Status() (lastSync string, configs []ConfigStatus) {
 }
 
 func rejectedStatus(r rejectedQuota) QuotaStatus {
-	return QuotaStatus{Tags: r.key, State: "rejected", Error: r.err.Error()}
+	return QuotaStatus{ID: r.id, Scope: r.scope, State: "rejected", Error: r.err.Error()}
 }
 
 func hostCovered(tags, hostTags []string) []string {

@@ -270,7 +270,7 @@ func TestCheckWithSnapshotExpiry(t *testing.T) {
 	e := newTestEnforcer(&now)
 	e.Update(map[string][]byte{
 		"a": snap(t0.Add(time.Minute), []string{"app:x", "env:prod"}),
-		"b": snap(t0.Add(time.Hour), []string{"env:prod"}),
+		"b": []byte(`{"quotas":[{"id":"b","tag_scope_query":"env:prod","expires_at":` + strconv.FormatInt(t0.Add(time.Hour).Unix(), 10) + `}]}`),
 	})
 	src := newSnapshotSource(nil, []string{"env:prod", "app:x"}, "")
 	require.True(t, e.Check(src.msg(nil, nil)))

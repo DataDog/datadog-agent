@@ -6,7 +6,6 @@
 package quota
 
 import (
-	"fmt"
 	"slices"
 	"strings"
 	"unicode"
@@ -400,11 +399,7 @@ func parseScope(s string) (*scopeNode, error) {
 	return n, nil
 }
 
-func isPlainElement(s string) bool {
-	return !strings.ContainsAny(s, " ()") && !isOperator(s)
-}
-
-// expr is a compiled quota: the AND of its tags elements, evaluated against a bitmask of present leaves.
+// expr is a compiled quota scope, evaluated against a bitmask of present leaves.
 type expr struct {
 	root   *scopeNode
 	leaves []string
@@ -412,37 +407,6 @@ type expr struct {
 	required uint16
 	// table has bit m set if the expression holds when present == m, or is nil past maxTerms leaves.
 	table []uint64
-}
-
-func compileExpr(elements []string) (*expr, error) {
-	total := 0
-	kids := make([]*scopeNode, 0, len(elements))
-	for _, e := range elements {
-		total += len(e)
-		if isPlainElement(e) {
-			if e == "" {
-				return nil, errScope(codeEmpty, "")
-			}
-			if strings.ContainsAny(e, "*?") {
-				return nil, fmt.Errorf("%q: %w", e, errScope(codeUnsupportedWildcard, ""))
-			}
-			kids = append(kids, &scopeNode{op: opLeaf, tag: asciiLower(e)})
-			continue
-		}
-		n, err := parseScope(e)
-		if err != nil {
-			return nil, fmt.Errorf("%q: %w", e, err)
-		}
-		kids = append(kids, n)
-	}
-	if total > maxScopeBytes {
-		return nil, errScope(codeTooLong, "longer than 2048 bytes")
-	}
-	root := normalize(&scopeNode{op: opAnd, kids: kids})
-	if err := checkLimits(root); err != nil {
-		return nil, err
-	}
-	return newExpr(root), nil
 }
 
 func newExpr(root *scopeNode) *expr {

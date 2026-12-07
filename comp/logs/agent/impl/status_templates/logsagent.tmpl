@@ -127,7 +127,8 @@
       No quotas
       {{- end }}
       {{- range .Quotas }}
-      Tags: {{ .Tags }}
+      ID: {{ .ID }}
+        Scope: {{ .Scope }}
         {{- if .Error }}
         State: {{ .State }}
         Error: {{ .Error }}

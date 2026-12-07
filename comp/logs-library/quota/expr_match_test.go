@@ -51,16 +51,19 @@ func TestExpressionMixedElements(t *testing.T) {
 	assert.False(t, e.Check(newMsg("env:prod", "team:a", "service:canary")))
 }
 
-func TestPlainElementsKeepLiteralMatching(t *testing.T) {
+func TestScopeRejectsNonFilterTerms(t *testing.T) {
+	now := t0
+	e := newTestEnforcer(&now)
 	twelve := make([]string, 12)
 	for i := range twelve {
 		twelve[i] = "k" + strconv.Itoa(i) + ":v"
 	}
-	e := exprEnforcer(t, []string{"image:nginx:1.25"}, []string{"bare"}, twelve)
-	assert.True(t, e.Check(newMsg("image:nginx:1.25")))
-	assert.True(t, e.Check(newMsg("bare")))
-	assert.True(t, e.Check(newMsg(twelve...)))
-	assert.False(t, e.Check(newMsg("k0:v")))
+	res := e.Update(map[string][]byte{"c": snap(t0.Add(time.Hour), []string{"image:nginx:1.25"}, []string{"bare"}, twelve)})
+	require.Error(t, res["c"])
+	for _, code := range []string{codeInvalidValue, codeNotKeyValue, codeTooManyTerms} {
+		assert.ErrorContains(t, res["c"], code)
+	}
+	assert.False(t, e.Check(newMsg(append(twelve, "image:nginx:1.25", "bare")...)))
 }
 
 func TestPlainWildcardRejected(t *testing.T) {
@@ -130,10 +133,10 @@ func TestBadQuotaRejectedAlone(t *testing.T) {
 	e := newTestEnforcer(&now)
 	exp := strconv.FormatInt(t0.Add(time.Hour).Unix(), 10)
 	res := e.Update(map[string][]byte{"c": []byte(`{"quotas":[` +
-		`{"tags":["team:a"],"expires_at":` + exp + `},` +
-		`{"tags":["team:b OR"],"expires_at":` + exp + `},` +
-		`{"tags":["team:c"]},` +
-		`{"tags":["team:d OR team:e"],"expires_at":` + exp + `}]}`)})
+		`{"id":"a","tag_scope_query":"team:a","expires_at":` + exp + `},` +
+		`{"id":"b","tag_scope_query":"team:b OR","expires_at":` + exp + `},` +
+		`{"id":"c","tag_scope_query":"team:c"},` +
+		`{"id":"d","tag_scope_query":"team:d OR team:e","expires_at":` + exp + `}]}`)})
 	require.Error(t, res["c"])
 	assert.Contains(t, res["c"].Error(), "quotas[1]")
 	assert.Contains(t, res["c"].Error(), "quotas[2]")
@@ -160,9 +163,9 @@ func TestWrongFieldTypeRejectsOnlyThatQuota(t *testing.T) {
 	e := newTestEnforcer(&now)
 	exp := strconv.FormatInt(t0.Add(time.Hour).Unix(), 10)
 	res := e.Update(map[string][]byte{"c": []byte(`{"quotas":[` +
-		`{"tags":["team:a"],"expires_at":` + exp + `},` +
-		`{"tags":["team:b"],"expires_at":"tomorrow"},` +
-		`{"tags":"team:c","expires_at":` + exp + `},` +
+		`{"id":"a","tag_scope_query":"team:a","expires_at":` + exp + `},` +
+		`{"id":"b","tag_scope_query":"team:b","expires_at":"tomorrow"},` +
+		`{"id":"c","tag_scope_query":["team:c"],"expires_at":` + exp + `},` +
 		`"not an object"]}`)})
 	require.Error(t, res["c"])
 	for _, i := range []string{"quotas[1]", "quotas[2]", "quotas[3]"} {
@@ -178,7 +181,7 @@ func TestWrongFieldTypeRejectsOnlyThatQuota(t *testing.T) {
 func TestUnreadableConfigStillRejectedWhole(t *testing.T) {
 	now := t0
 	e := newTestEnforcer(&now)
-	res := e.Update(map[string][]byte{"c": []byte(`{"quotas":[{"tags":["team:a"],"expires_at":1}`)})
+	res := e.Update(map[string][]byte{"c": []byte(`{"quotas":[{"id":"a","tag_scope_query":"team:a","expires_at":1}`)})
 	require.Error(t, res["c"])
 	_, configs := e.Status()
 	assert.NotEmpty(t, configs[0].Error)
@@ -189,7 +192,7 @@ func TestStatusShowsExpressionPath(t *testing.T) {
 	e := exprEnforcer(t, []string{"env:prod", "team:a OR team:b"}, []string{"env:prod"})
 	_, configs := e.Status()
 	require.Len(t, configs[0].Quotas, 2)
-	assert.Equal(t, "env:prod AND (team:a OR team:b)", configs[0].Quotas[0].Tags)
+	assert.Equal(t, "env:prod AND (team:a OR team:b)", configs[0].Quotas[0].Scope)
 	assert.Equal(t, "expression", configs[0].Quotas[0].Path)
 	assert.Equal(t, "plain", configs[0].Quotas[1].Path)
 }
@@ -235,12 +238,13 @@ func TestHostMatchesAgentHostname(t *testing.T) {
 	}
 }
 
-func TestExpressionKeyIgnoresCase(t *testing.T) {
+func TestExpressionScopeIgnoresCase(t *testing.T) {
 	e := exprEnforcer(t, []string{"Service:A OR env:b"}, []string{"service:a OR ENV:B"})
 	require.True(t, e.Check(newMsg("env:b")))
 	_, configs := e.Status()
-	assert.Equal(t, configs[0].Quotas[0].Tags, configs[0].Quotas[1].Tags)
-	assert.EqualValues(t, 1, configs[0].Quotas[1].DroppedEvents, "shares stats with the same quota")
+	assert.Equal(t, configs[0].Quotas[0].Scope, configs[0].Quotas[1].Scope)
+	assert.EqualValues(t, 1, configs[0].Quotas[0].DroppedEvents)
+	assert.EqualValues(t, 0, configs[0].Quotas[1].DroppedEvents, "stats are kept per quota id")
 }
 
 func TestStatusHostTagsSkipNegatedLeaves(t *testing.T) {
@@ -455,8 +459,8 @@ func BenchmarkCheckExpression(b *testing.B) {
 
 func TestExpressionAnchors(t *testing.T) {
 	rs := ruleSetOf(t,
-		[]string{"stream:stdout AND team:q0"},
-		[]string{"stream:stdout AND team:q1"},
+		[]string{"stream:stdout AND team:q0 AND NOT env:dev"},
+		[]string{"stream:stdout AND team:q1 AND NOT env:dev"},
 		[]string{"NOT stream:stdout AND env:prod"},
 		[]string{"stream:stdout OR team:z"},
 	)
@@ -521,7 +525,7 @@ func TestRequiredLeaves(t *testing.T) {
 		{[]string{"NOT env:dev"}, nil},
 		{[]string{"NOT (env:dev AND team:a)"}, nil},
 	} {
-		x, err := compileExpr(c.elements)
+		x, err := compileScope(andScope(c.elements...))
 		require.NoError(t, err, c.elements)
 		var got []string
 		for i, l := range x.leaves {
@@ -605,7 +609,7 @@ func TestEvalTableMatchesTree(t *testing.T) {
 		scopes = append(scopes, randomScope(rng, 3))
 	}
 	for _, s := range scopes {
-		x, err := compileExpr([]string{s})
+		x, err := compileScope(s)
 		if err != nil {
 			continue
 		}

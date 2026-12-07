@@ -118,7 +118,7 @@ func TestScopeErrorPriority(t *testing.T) {
 }
 
 func TestExprEval(t *testing.T) {
-	x, err := compileExpr([]string{"env:prod", "team:a OR team:b", "NOT service:canary"})
+	x, err := compileScope("env:prod AND (team:a OR team:b) AND NOT service:canary")
 	require.NoError(t, err)
 	require.Equal(t, []string{"env:prod", "team:a", "team:b", "service:canary"}, x.leaves)
 	for _, c := range []struct {
@@ -135,21 +135,20 @@ func TestExprEval(t *testing.T) {
 	}
 }
 
-func TestCompileExprLimitsSpanElements(t *testing.T) {
-	elems := []string{"a:1 OR a:2", "b:1 OR b:2", "c:1 OR c:2", "d:1 OR d:2", "e:1 OR e:2"}
-	_, err := compileExpr(elems)
+func TestScopeLimitsSpanGroups(t *testing.T) {
+	scope := "(a:1 OR a:2) AND (b:1 OR b:2) AND (c:1 OR c:2) AND (d:1 OR d:2) AND (e:1 OR e:2)"
+	_, err := compileScope(scope)
 	require.NoError(t, err)
-	_, err = compileExpr(append(elems, "f:1"))
+	_, err = compileScope(scope + " AND f:1")
 	assert.ErrorContains(t, err, codeTooManyTerms)
-	_, err = compileExpr([]string{"team:a OR team:b", strings.Repeat("x", 2048)})
-	assert.ErrorContains(t, err, codeTooLong)
 }
 
-func TestCompileExprKeepsPlainElementsLiteral(t *testing.T) {
-	x, err := compileExpr([]string{"image:nginx:1.25", "bare", "team:a OR team:b"})
-	require.NoError(t, err)
-	assert.Equal(t, []string{"image:nginx:1.25", "bare", "team:a", "team:b"}, x.leaves)
-	assert.True(t, x.eval(maskOf(x, []string{"image:nginx:1.25", "bare", "team:b"})))
+func compileScope(s string) (*expr, error) {
+	root, err := parseScope(s)
+	if err != nil {
+		return nil, err
+	}
+	return newExpr(root), nil
 }
 
 func maskOf(x *expr, tags []string) uint16 {

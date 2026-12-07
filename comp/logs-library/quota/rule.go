@@ -21,15 +21,17 @@ type snapshot struct {
 }
 
 type entry struct {
-	Tags      *[]string `json:"tags"`
-	ExpiresAt int64     `json:"expires_at"`
+	ID            string  `json:"id"`
+	TagScopeQuery *string `json:"tag_scope_query"`
+	ExpiresAt     int64   `json:"expires_at"`
 }
 
 // quota drops every log carrying all of its lowercase tags, or matching its expression, ignoring ASCII case, until its deadline.
 type quota struct {
+	id       string
 	tags     []string
 	expr     *expr // nil for quotas made only of plain tags
-	key      string
+	scope    string
 	index    int
 	deadline time.Time
 	stats    *quotaStats
@@ -37,7 +39,8 @@ type quota struct {
 
 type rejectedQuota struct {
 	index int
-	key   string
+	id    string
+	scope string
 	err   error
 }
 
@@ -60,11 +63,11 @@ func parseSnapshot(raw []byte) ([]*quota, []rejectedQuota, error) {
 			q, err = parseEntry(e)
 		}
 		if err != nil {
-			var key string
-			if e.Tags != nil {
-				key = strings.Join(*e.Tags, ",")
+			r := rejectedQuota{index: i, id: e.ID, err: fmt.Errorf("quotas[%d]: %w", i, err)}
+			if e.TagScopeQuery != nil {
+				r.scope = *e.TagScopeQuery
 			}
-			rejected = append(rejected, rejectedQuota{index: i, key: key, err: fmt.Errorf("quotas[%d]: %w", i, err)})
+			rejected = append(rejected, r)
 			continue
 		}
 		q.index = i
@@ -74,36 +77,50 @@ func parseSnapshot(raw []byte) ([]*quota, []rejectedQuota, error) {
 }
 
 func parseEntry(e entry) (*quota, error) {
+	if e.ID == "" {
+		return nil, errors.New("missing id")
+	}
 	if e.ExpiresAt <= 0 {
 		return nil, errors.New("missing expires_at")
 	}
-	if e.Tags == nil {
-		return nil, errors.New("missing tags")
+	if e.TagScopeQuery == nil {
+		return nil, errors.New("missing tag_scope_query")
 	}
-	q := &quota{deadline: time.Unix(e.ExpiresAt, 0)}
-	if slices.ContainsFunc(*e.Tags, func(t string) bool { return t != "" && !isPlainElement(t) }) {
-		x, err := compileExpr(*e.Tags)
-		if err != nil {
-			return nil, err
-		}
-		q.expr = x
-		q.key = x.root.String()
+	q := &quota{id: e.ID, deadline: time.Unix(e.ExpiresAt, 0)}
+	if *e.TagScopeQuery == "" {
+		q.scope = "*"
 		return q, nil
 	}
-	tags := make([]string, len(*e.Tags))
-	for j, t := range *e.Tags {
-		if t == "" {
-			return nil, errors.New("empty tag")
+	root, err := parseScope(*e.TagScopeQuery)
+	if err != nil {
+		return nil, fmt.Errorf("%q: %w", *e.TagScopeQuery, err)
+	}
+	q.scope = root.String()
+	if tags, ok := plainTags(root); ok {
+		q.tags = tags
+	} else {
+		q.expr = newExpr(root)
+	}
+	return q, nil
+}
+
+// plainTags returns the tags of a scope that is a single filter or an AND of filters.
+func plainTags(root *scopeNode) ([]string, bool) {
+	if root.op == opLeaf {
+		return []string{root.tag}, true
+	}
+	if root.op != opAnd {
+		return nil, false
+	}
+	tags := make([]string, len(root.kids))
+	for i, k := range root.kids {
+		if k.op != opLeaf {
+			return nil, false
 		}
-		if strings.ContainsAny(t, "*?") {
-			return nil, fmt.Errorf("%q: %s", t, codeUnsupportedWildcard)
-		}
-		tags[j] = asciiLower(t)
+		tags[i] = k.tag
 	}
 	slices.Sort(tags)
-	q.tags = slices.Compact(tags)
-	q.key = quotaKey(q.tags)
-	return q, nil
+	return slices.Compact(tags), true
 }
 
 func (q *quota) expired(now time.Time) bool {
@@ -117,12 +134,4 @@ func retainedTag(f sources.TagFilter, t string) bool {
 	}
 	key, value, ok := strings.Cut(t, ":")
 	return !ok || f.RetainsTag(key, value)
-}
-
-// quotaKey identifies a quota in stats and telemetry.
-func quotaKey(tags []string) string {
-	if len(tags) == 0 {
-		return "*"
-	}
-	return strings.Join(tags, ",")
 }

@@ -36,16 +36,24 @@ func newMsg(tags ...string) *message.Message {
 	return message.NewMessageWithSource([]byte("hello"), "", src, 0)
 }
 
+// snap builds a config with one quota per list, its elements ANDed into the quota's tag_scope_query.
 func snap(expiresAt time.Time, tagLists ...[]string) []byte {
 	entries := make([]string, len(tagLists))
 	for i, tags := range tagLists {
-		quoted := make([]string, len(tags))
-		for j, t := range tags {
-			quoted[j] = fmt.Sprintf("%q", t)
-		}
-		entries[i] = fmt.Sprintf(`{"tags":[%s],"expires_at":%d}`, strings.Join(quoted, ","), expiresAt.Unix())
+		entries[i] = fmt.Sprintf(`{"id":"q%d","tag_scope_query":%q,"expires_at":%d}`, i, andScope(tags...), expiresAt.Unix())
 	}
 	return []byte(`{"quotas":[` + strings.Join(entries, ",") + `]}`)
+}
+
+func andScope(elements ...string) string {
+	parts := make([]string, len(elements))
+	for i, e := range elements {
+		if strings.ContainsAny(e, " ()") {
+			e = "(" + e + ")"
+		}
+		parts[i] = e
+	}
+	return strings.Join(parts, " AND ")
 }
 
 func TestCheckNoQuotas(t *testing.T) {
@@ -90,14 +98,15 @@ func TestInvalidConfigs(t *testing.T) {
 	e := newTestEnforcer(&now)
 	exp := strconv.FormatInt(t0.Add(time.Hour).Unix(), 10)
 	res := e.Update(map[string][]byte{
-		"json":     []byte(`{`),
-		"noquotas": []byte(`{"hello":"world"}`),
-		"noexpiry": []byte(`{"quotas":[{"tags":["env:prod"]}]}`),
-		"notags":   []byte(`{"quotas":[{"tag":["env:prod"],"expires_at":` + exp + `}]}`),
-		"nulltags": []byte(`{"quotas":[{"tags":null,"expires_at":` + exp + `}]}`),
-		"emptytag": []byte(`{"quotas":[{"tags":[""],"expires_at":1}]}`),
-		"unknown":  []byte(`{"quotas":[{"tags":["env:prod"],"expires_at":` + exp + `,"future":1}],"other":true}`),
-		"oneBad":   []byte(`{"quotas":[{"tags":["team:a"],"expires_at":` + exp + `},{"tags":["team:b"]}]}`),
+		"json":      []byte(`{`),
+		"noquotas":  []byte(`{"hello":"world"}`),
+		"noexpiry":  []byte(`{"quotas":[{"id":"a","tag_scope_query":"env:prod"}]}`),
+		"noid":      []byte(`{"quotas":[{"tag_scope_query":"env:prod","expires_at":` + exp + `}]}`),
+		"noscope":   []byte(`{"quotas":[{"id":"a","tags":["env:prod"],"expires_at":` + exp + `}]}`),
+		"nullscope": []byte(`{"quotas":[{"id":"a","tag_scope_query":null,"expires_at":` + exp + `}]}`),
+		"blank":     []byte(`{"quotas":[{"id":"a","tag_scope_query":"  ","expires_at":1}]}`),
+		"unknown":   []byte(`{"quotas":[{"id":"a","tag_scope_query":"env:prod","expires_at":` + exp + `,"future":1}],"other":true}`),
+		"oneBad":    []byte(`{"quotas":[{"id":"b","tag_scope_query":"team:a","expires_at":` + exp + `},{"id":"c","tag_scope_query":"team:b"}]}`),
 	})
 	for path, err := range res {
 		if path == "unknown" {
@@ -179,12 +188,13 @@ func TestClockPrunesAndStops(t *testing.T) {
 func TestTelemetrySeriesRemovedWithQuota(t *testing.T) {
 	now := t0
 	e := newTestEnforcer(&now)
-	e.Update(map[string][]byte{"c": snap(t0.Add(time.Hour), []string{"team:tlm"})})
+	exp := strconv.FormatInt(t0.Add(time.Hour).Unix(), 10)
+	e.Update(map[string][]byte{"c": []byte(`{"quotas":[{"id":"tlm-id","tag_scope_query":"team:tlm","expires_at":` + exp + `}]}`)})
 	e.Check(newMsg("team:tlm"))
-	assert.EqualValues(t, 1, metrics.TlmQuotaDroppedEvents.WithValues("team:tlm").Get())
+	assert.EqualValues(t, 1, metrics.TlmQuotaDroppedEvents.WithValues("tlm-id").Get())
 
 	e.Update(map[string][]byte{})
-	assert.Zero(t, metrics.TlmQuotaDroppedEvents.WithValues("team:tlm").Get())
+	assert.Zero(t, metrics.TlmQuotaDroppedEvents.WithValues("tlm-id").Get())
 }
 
 func TestUpdateReplacesConfigs(t *testing.T) {
@@ -217,7 +227,8 @@ func TestStats(t *testing.T) {
 	require.Len(t, configs, 1)
 	require.Len(t, configs[0].Quotas, 1)
 	q := configs[0].Quotas[0]
-	assert.Equal(t, "env:prod,team:a", q.Tags)
+	assert.Equal(t, "q0", q.ID)
+	assert.Equal(t, "team:a AND env:prod", q.Scope)
 	assert.Equal(t, "enforcing", q.State)
 	assert.EqualValues(t, 3, q.DroppedEvents, "counts survive a re-sent config")
 	assert.EqualValues(t, 15, q.DroppedBytes)
