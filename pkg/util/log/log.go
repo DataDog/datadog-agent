@@ -638,18 +638,6 @@ func formatErrorc(message string, context ...interface{}) error {
 	return errors.New(scrubMessage(msg))
 }
 
-// The exported log functions below carry //go:noinline directives. None of
-// them are inlined today (they exceed the compiler's budget on their own);
-// the directives pin that, because follow-up refactors of the internal
-// helpers shrink these wrappers below the budget, and inlining them would
-// duplicate their closure and method-value setup at each of the ~9400 call
-// sites of the package (measured +680 KB on the agent deb, over the static
-// quality gates' per-PR threshold). Also pinned are the *cStackDepth
-// variants, which have the same closure shape. Left out: *fStackDepth, the
-// bare *StackDepth variants, the one-line *c forwarders and *Func — they
-// are either not inlined on their own, or pure one-line forwarders whose
-// inlining is free.
-
 // Trace logs at the trace level
 //
 //go:noinline
