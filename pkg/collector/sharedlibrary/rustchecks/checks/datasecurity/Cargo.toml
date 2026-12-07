@@ -34,7 +34,8 @@ openssl = { workspace = true, optional = true }
 postgres-openssl = { workspace = true, optional = true }
 postgres-protocol = { workspace = true, optional = true }
 
-# mysql engine (gated behind the `engine-mysql` feature), built without TLS.
+# mysql engine (gated behind the `engine-mysql` feature). Its `native-tls` feature
+# uses the Agent's OpenSSL on Linux, like the postgres engine.
 mysql = { workspace = true, optional = true }
 
 [build-dependencies]

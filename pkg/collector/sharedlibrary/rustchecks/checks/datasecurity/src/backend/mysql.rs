@@ -5,13 +5,15 @@
 
 //! MySQL scan engine.
 
+use std::path::PathBuf;
+
 use anyhow::{Context, Result, bail};
 use mysql::consts::{ColumnFlags, ColumnType};
 use mysql::prelude::Queryable;
-use mysql::{Column, Conn, OptsBuilder, Row, Value};
+use mysql::{Column, Conn, DriverError, Error, OptsBuilder, Row, SslOpts, Value};
 
 use crate::backend::{ScanData, ScanEngine, ScannedColumn};
-use crate::config::{SslMode, SubTask};
+use crate::config::{Connection, SslMode, SubTask};
 
 const DEFAULT_PORT: u16 = 3306;
 
@@ -53,7 +55,7 @@ fn connect(sub_task: &SubTask) -> Result<Conn> {
     if conn.host.is_empty() {
         bail!("mysql connection host is required");
     }
-    check_ssl(conn.ssl)?;
+    let ssl_opts = ssl_opts(conn)?;
     let timeout = sub_task.timeout;
 
     let opts = OptsBuilder::new()
@@ -68,7 +70,18 @@ fn connect(sub_task: &SubTask) -> Result<Conn> {
         .read_timeout(Some(timeout))
         .write_timeout(Some(timeout))
         .init(init_statements(timeout.as_millis()));
-    Conn::new(opts).context("connecting to mysql")
+    match Conn::new(opts.clone().ssl_opts(ssl_opts)) {
+        // The crate has no opportunistic mode: `ssl_opts` always requires TLS. For `allow` and
+        // `prefer` (encrypt when the server offers TLS, like postgres) reconnect in clear when
+        // the server doesn't offer it. The crate fails before sending credentials.
+        Err(Error::DriverError(DriverError::TlsNotSupported))
+            if matches!(conn.ssl, SslMode::Allow | SslMode::Prefer) =>
+        {
+            Conn::new(opts)
+        }
+        result => result,
+    }
+    .context("connecting to mysql")
 }
 
 /// Session setup run on every new connection: read-only, and `timeout_ms` per SELECT.
@@ -79,15 +92,48 @@ fn init_statements(timeout_ms: u128) -> Vec<String> {
     ]
 }
 
-/// Fails closed on any mode that asks for TLS: the engine connects in clear only.
-// shortcut: no TLS support, add it (native-tls over the Agent's OpenSSL) before customers need it.
-fn check_ssl(mode: SslMode) -> Result<()> {
-    match mode {
-        SslMode::Disable | SslMode::Allow => Ok(()),
-        SslMode::Prefer | SslMode::Require | SslMode::VerifyCa | SslMode::VerifyFull => {
-            bail!("TLS not supported for mysql (ssl: {mode:?})")
-        }
+/// TLS options for the connection's `ssl` mode, or `None` for `disable`.
+///
+/// Same modes and root certificate rules as the postgres engine, except that there is no default
+/// root certificate file (libpq's `~/.postgresql/root.crt`). native-tls adds `ssl_root_cert` to
+/// the system CA store instead of replacing it, so `verify-ca` and `verify-full` also accept
+/// certificates from public CAs. Client certificates are refused: the crate takes PKCS#12 only.
+fn ssl_opts(conn: &Connection) -> Result<Option<SslOpts>> {
+    let ssl_root_cert = conn
+        .ssl_root_cert
+        .as_deref()
+        .filter(|path| !path.is_empty());
+    let system = ssl_root_cert == Some("system");
+    if system && conn.ssl != SslMode::VerifyFull {
+        bail!("ssl_root_cert `system` requires ssl `verify-full`, as weaker modes are insecure");
     }
+    if conn.ssl == SslMode::Disable {
+        return Ok(None);
+    }
+    if conn.ssl_cert.is_some() || conn.ssl_key.is_some() {
+        bail!("ssl_cert and ssl_key are not supported for mysql");
+    }
+    let root_cert = ssl_root_cert
+        .filter(|_| !system)
+        .map(PathBuf::from)
+        .filter(|path| path.exists());
+    let opts = SslOpts::default();
+    let opts = match (conn.ssl, root_cert) {
+        (SslMode::Allow | SslMode::Prefer, _) | (SslMode::Require, None) => opts
+            .with_danger_accept_invalid_certs(true)
+            .with_danger_skip_domain_validation(true),
+        (SslMode::Require | SslMode::VerifyCa, Some(path)) => opts
+            .with_root_cert_path(Some(path))
+            .with_danger_skip_domain_validation(true),
+        (SslMode::VerifyFull, Some(path)) => opts.with_root_cert_path(Some(path)),
+        (SslMode::VerifyFull, None) if system => opts,
+        _ => bail!(
+            "root certificate file {} does not exist: set ssl_root_cert (`system` for the \
+             system CA store with verify-full) or use another ssl mode",
+            ssl_root_cert.unwrap_or("(unset)")
+        ),
+    };
+    Ok(Some(opts))
 }
 
 /// Turns query rows into scanned columns plus one `ScanRow` per result row.
@@ -183,21 +229,6 @@ fn cell(value: &Value) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn refuses_tls_modes() {
-        assert!(check_ssl(SslMode::Disable).is_ok());
-        assert!(check_ssl(SslMode::Allow).is_ok());
-        for mode in [
-            SslMode::Prefer,
-            SslMode::Require,
-            SslMode::VerifyCa,
-            SslMode::VerifyFull,
-        ] {
-            let err = check_ssl(mode).unwrap_err().to_string();
-            assert!(err.starts_with("TLS not supported for mysql"), "{err}");
-        }
-    }
 
     #[test]
     fn init_statements_set_read_only_and_timeout() {

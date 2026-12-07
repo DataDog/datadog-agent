@@ -223,6 +223,7 @@ multimap,https://github.com/havarnov/multimap,MIT OR Apache-2.0,Håvar Nøvik <h
 mysql,https://github.com/blackbeam/rust-mysql-simple,MIT OR Apache-2.0,blackbeam
 mysql_common,https://github.com/blackbeam/rust_mysql_common,MIT OR Apache-2.0,blackbeam <aikorsky@gmail.com>
 named_pipe,https://github.com/blackbeam/named_pipe,MIT OR Apache-2.0,Anatoly Ikorsky <aikorsky@gmail.com>
+native-tls,https://github.com/rust-native-tls/rust-native-tls,MIT OR Apache-2.0,Steven Fackler <sfackler@gmail.com>
 nibble_vec,https://github.com/michaelsproul/rust_nibble_vec,MIT,Michael Sproul <micsproul@gmail.com>
 nix,https://github.com/nix-rust/nix,MIT,The nix Authors
 nom,https://github.com/Geal/nom,MIT,contact@geoffroycouprie.com
