@@ -16,6 +16,7 @@ import (
 	"os/exec"
 	"slices"
 	"strconv"
+	"strings"
 	"syscall"
 	"testing"
 	"time"
@@ -873,13 +874,21 @@ func TestCGroupWriteEvent(t *testing.T) {
 	}
 
 	dockerWrapper.Run(t, "cgroup-write-event", func(t *testing.T, _ wrapperType, cmdFunc func(cmd string, args []string, envs []string) *exec.Cmd) {
-		test.WaitSignalFromRule(t, func() error {
+		err := test.getSignalFromRule(t, func() error {
 			cmd := cmdFunc("touch", []string{testFile}, nil)
 			return cmd.Run()
-		}, func(event *model.Event, rule *rules.Rule) {
+		}, func(event *model.Event, rule *rules.Rule) error {
+			path := event.FieldHandlers.ResolveFilePath(event, &event.CgroupWrite.File)
+			if event.CgroupWrite.Pid == uint32(dockerWrapper.pid) || !strings.Contains(path, dockerWrapper.containerID) {
+				return errSkipEvent
+			}
 			assertTriggeredRule(t, rule, "test_cgroup_write_rule")
 			validateProcessContext(t, event)
+			return nil
 		}, "test_cgroup_write_rule")
+		if err != nil {
+			t.Fatal(err)
+		}
 	})
 }
 
