@@ -28,10 +28,11 @@ import (
 	"github.com/godror/godror"
 	"github.com/robfig/cron/v3"
 	"github.com/sijms/go-ora/v2/network"
+	"go.yaml.in/yaml/v3"
 
+	doqueryactions "github.com/DataDog/datadog-agent/comp/dataobs/queryactions/def"
 	"github.com/DataDog/datadog-agent/pkg/collector/corechecks/oracle/common"
 	"github.com/DataDog/datadog-agent/pkg/collector/corechecks/oracle/config"
-	"github.com/DataDog/datadog-agent/pkg/config/setup/constants"
 	"github.com/DataDog/datadog-agent/pkg/util/log"
 )
 
@@ -39,7 +40,10 @@ const dataObservabilityCronStartupLookback = 300 * time.Second
 
 const dataObservabilityMaxResultRows = 10_000
 
-var errDataObservabilityResultTooLarge = fmt.Errorf("encoded monitor result exceeds %d bytes", constants.DefaultDataObservabilityBatchMaxContentSize)
+// Keep this aligned with the do-query-results forwarder batch content limit.
+const dataObservabilityMaxResultBytes = 20_000_000
+
+var errDataObservabilityResultTooLarge = fmt.Errorf("encoded monitor result exceeds %d bytes", dataObservabilityMaxResultBytes)
 
 var dataObservabilitySQLWord = regexp.MustCompile(`^\pL[\pL\pN_$#]*`)
 
@@ -88,6 +92,8 @@ type dataObservabilityEvent struct {
 }
 
 type dataObservabilityScheduledQuery struct {
+	configID        string
+	remoteCtx       context.Context
 	query           config.DataObservabilityQuery
 	schedule        cron.Schedule
 	cronInitialized bool
@@ -166,8 +172,58 @@ func (due dataObservabilityDueQuery) retry() {
 	due.scheduledQuery.pendingRetry = &due
 }
 
+func (c *Check) dataObservabilityQueryPlans() []doqueryactions.OracleQueryPlan {
+	return doqueryactions.OracleQueryPlans(c.dataObservabilityConfigDigest, c.dataObservabilityInstanceDigest)
+}
+
+func (c *Check) dataObservabilityDueQueries(plans []doqueryactions.OracleQueryPlan, now time.Time) []dataObservabilityDueQuery {
+	if !slices.EqualFunc(plans, c.dataObservabilityRemotePlans, func(a, b doqueryactions.OracleQueryPlan) bool {
+		return a.Context == b.Context
+	}) {
+		previousTimeout := c.dataObservabilitySocketQueryTimeout()
+		next := make(map[context.Context][]*dataObservabilityScheduledQuery, len(plans))
+		for _, plan := range plans {
+			entries, exists := c.dataObservabilityRemoteQueries[plan.Context]
+			if !exists {
+				var queries []config.DataObservabilityQuery
+				if err := yaml.Unmarshal([]byte(plan.QueriesYAML), &queries); err != nil {
+					log.Warnf("Unable to decode Oracle query actions for config %q: %v", plan.ConfigID, err)
+					continue
+				}
+				entries = newDataObservabilityScheduledQueries(queries)
+				for _, entry := range entries {
+					entry.configID = plan.ConfigID
+					entry.remoteCtx = plan.Context
+				}
+			}
+			next[plan.Context] = entries
+		}
+		c.dataObservabilityRemotePlans = plans
+		c.dataObservabilityRemoteQueries = next
+		if c.dataObservabilityDB != nil && c.dataObservabilitySocketQueryTimeout() > previousTimeout {
+			c.closeDataObservabilityConnection()
+		}
+	}
+
+	if len(plans) == 0 {
+		return getDueDataObservabilityQueries(c.dataObservabilityQueries, now)
+	}
+	var due []dataObservabilityDueQuery
+	for _, plan := range plans {
+		due = append(due, getDueDataObservabilityQueries(c.dataObservabilityRemoteQueries[plan.Context], now)...)
+	}
+	return due
+}
+
+func (c *Check) dataObservabilityQueryCurrent(entry *dataObservabilityScheduledQuery) bool {
+	if entry.remoteCtx != nil {
+		return entry.remoteCtx.Err() == nil
+	}
+	return len(c.dataObservabilityQueryPlans()) == 0
+}
+
 func (c *Check) collectDataObservability(ctx context.Context) error {
-	dueQueries := getDueDataObservabilityQueries(c.dataObservabilityQueries, c.clock.Now())
+	dueQueries := c.dataObservabilityDueQueries(c.dataObservabilityQueryPlans(), c.clock.Now())
 	if len(dueQueries) == 0 {
 		return nil
 	}
@@ -182,7 +238,10 @@ func (c *Check) collectDataObservability(ctx context.Context) error {
 	})
 	var containers map[string]string
 	for i, due := range dueQueries {
-		if i == 0 || c.dataObservabilityConn == nil {
+		if !c.dataObservabilityQueryCurrent(due.scheduledQuery) {
+			continue
+		}
+		if containers == nil || c.dataObservabilityConn == nil {
 			err := c.connectDataObservability(ctx)
 			if err == nil {
 				containers, err = c.dataObservabilityContainers(ctx)
@@ -195,8 +254,30 @@ func (c *Check) collectDataObservability(ctx context.Context) error {
 				return err
 			}
 		}
+		if !c.dataObservabilityQueryCurrent(due.scheduledQuery) {
+			continue
+		}
 		query := due.scheduledQuery.query
-		result, err := c.executeDataObservabilityQuery(ctx, query, containers[query.DBName])
+		planCtx := due.scheduledQuery.remoteCtx
+		runCtx := ctx
+		var cancel context.CancelFunc
+		var stop func() bool
+		if planCtx != nil {
+			runCtx, cancel = context.WithCancel(ctx)
+			stop = context.AfterFunc(planCtx, cancel)
+			if planCtx.Err() != nil {
+				cancel()
+			}
+		}
+		result, err := c.executeDataObservabilityQuery(runCtx, query, containers[query.DBName])
+		if cancel != nil {
+			stop()
+			cancel()
+			if ctx.Err() == nil && planCtx.Err() != nil {
+				c.closeDataObservabilityConnection()
+				continue
+			}
+		}
 		if ctx.Err() != nil || shouldReconnect(err) || errors.Is(err, sql.ErrConnDone) {
 			c.closeDataObservabilityConnection()
 			if ctx.Err() != nil || !isDataObservabilityQueryFailure(err) {
@@ -210,7 +291,7 @@ func (c *Check) collectDataObservability(ctx context.Context) error {
 		if err != nil {
 			log.Warnf("Query failed for monitor_id=%d (%.3fs): %v | SQL: %s", query.MonitorID, result.Duration, err, query.Query)
 		}
-		if emit != nil {
+		if emit != nil && c.dataObservabilityQueryCurrent(due.scheduledQuery) {
 			emit(due, result)
 		}
 	}
@@ -234,15 +315,25 @@ func isDataObservabilityQueryFailure(err error) bool {
 	return code == 1000 || code == 1013 || code == 3156
 }
 
+func (c *Check) dataObservabilitySocketQueryTimeout() time.Duration {
+	timeout := c.config.QueryTimeoutDuration()
+	for _, entry := range c.dataObservabilityQueries {
+		timeout = max(timeout, entry.query.QueryTimeoutDuration())
+	}
+	for _, entries := range c.dataObservabilityRemoteQueries {
+		for _, entry := range entries {
+			timeout = max(timeout, entry.query.QueryTimeoutDuration())
+		}
+	}
+	return timeout
+}
+
 func (c *Check) connectDataObservability(ctx context.Context) error {
 	if c.dataObservabilityConn != nil {
 		return nil
 	}
 	if c.dataObservabilityDB == nil {
-		timeout := c.config.QueryTimeoutDuration()
-		for _, entry := range c.dataObservabilityQueries {
-			timeout = max(timeout, entry.query.QueryTimeoutDuration())
-		}
+		timeout := c.dataObservabilitySocketQueryTimeout()
 		timeoutSeconds := int64((timeout-1)/time.Second) + 1
 		socketTimeout := min(2*timeoutSeconds, math.MaxInt64/int64(time.Second))
 		db, err := openOraclePool(c.connectionString(strconv.FormatInt(socketTimeout, 10)))
@@ -421,7 +512,7 @@ func (c *Check) executeDataObservabilityQuery(ctx context.Context, query config.
 			return result, fmt.Errorf("unsupported Oracle result column %q of type %s", column.Name(), typ)
 		}
 	}
-	remaining := constants.DefaultDataObservabilityBatchMaxContentSize - (4 + len(result.Columns) - 1) // Rows and columns array brackets and column separators.
+	remaining := dataObservabilityMaxResultBytes - (4 + len(result.Columns) - 1) // Rows and columns array brackets and column separators.
 	for _, column := range result.Columns {
 		remaining -= dataObservabilityJSONStringSize(column)
 	}
@@ -553,14 +644,14 @@ func (c *Check) newDataObservabilityEmitter() (func(dataObservabilityDueQuery, d
 			baseTags = append(baseTags, tag)
 		}
 	}
-	configID := c.config.DataObservability.ConfigID
-	if configID != "" {
-		baseTags = append(baseTags, "config_id:"+configID)
-	}
-	baseTags = append(baseTags, "db_type:oracle")
+	localConfigID := c.config.DataObservability.ConfigID
 	hostname, port, runClock := c.dbHostname, c.config.Port, c.clock
 	return func(due dataObservabilityDueQuery, result dataObservabilityQueryResult) {
 		query := due.scheduledQuery.query
+		configID := due.scheduledQuery.configID
+		if configID == "" {
+			configID = localConfigID
+		}
 		var entity any = map[string]any{}
 		if query.Entity != nil {
 			entity = query.Entity
@@ -580,7 +671,11 @@ func (c *Check) newDataObservabilityEmitter() (func(dataObservabilityDueQuery, d
 			payload, err = event.marshal()
 		}
 
-		tags := append(slices.Clone(baseTags), fmt.Sprintf("monitor_id:%d", query.MonitorID))
+		tags := slices.Clone(baseTags)
+		if configID != "" {
+			tags = append(tags, "config_id:"+configID)
+		}
+		tags = append(tags, "db_type:oracle", fmt.Sprintf("monitor_id:%d", query.MonitorID))
 		sender.Gauge("dd.oracle.data_observability.query_execution_time", result.Duration, hostname, slices.Clone(tags))
 		sender.Count("dd.oracle.data_observability.query_executions", 1, hostname, append(slices.Clone(tags), "status:"+result.Status))
 		mode := "interval"
@@ -608,7 +703,7 @@ func (e dataObservabilityEvent) marshal() ([]byte, error) {
 	if e.encodingErr != nil {
 		return nil, e.encodingErr
 	}
-	if len(e.Query)+len(e.ConfigID)+len(e.DBHost)+len(e.DBName) > constants.DefaultDataObservabilityBatchMaxContentSize-e.rowsSize {
+	if len(e.Query)+len(e.ConfigID)+len(e.DBHost)+len(e.DBName) > dataObservabilityMaxResultBytes-e.rowsSize {
 		return nil, errDataObservabilityResultTooLarge
 	}
 	envelope := e
@@ -619,7 +714,7 @@ func (e dataObservabilityEvent) marshal() ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	if e.rowsSize > constants.DefaultDataObservabilityBatchMaxContentSize-len(payload) {
+	if e.rowsSize > dataObservabilityMaxResultBytes-len(payload) {
 		return nil, errDataObservabilityResultTooLarge
 	}
 	if len(e.Rows) == 0 {
@@ -643,14 +738,14 @@ func (e dataObservabilityEvent) marshal() ([]byte, error) {
 	}
 	e.Rows = rows
 	payload, err = json.Marshal(e)
-	if len(payload) > constants.DefaultDataObservabilityBatchMaxContentSize {
+	if len(payload) > dataObservabilityMaxResultBytes {
 		return nil, errDataObservabilityResultTooLarge
 	}
 	return payload, err
 }
 
 func dataObservabilityJSONValueSize(value any, databaseType string) (int, error) {
-	if v, ok := value.([]byte); ok && len(v) > constants.DefaultDataObservabilityBatchMaxContentSize {
+	if v, ok := value.([]byte); ok && len(v) > dataObservabilityMaxResultBytes {
 		return len(v), nil
 	}
 	normalized, err := normalizeDataObservabilityValue(value, databaseType)
@@ -666,7 +761,7 @@ func dataObservabilityJSONValueSize(value any, databaseType string) (int, error)
 
 func dataObservabilityJSONStringSize(value string) int {
 	size := len(value) + 2
-	if size > constants.DefaultDataObservabilityBatchMaxContentSize {
+	if size > dataObservabilityMaxResultBytes {
 		return size
 	}
 	for i := 0; i < len(value); {

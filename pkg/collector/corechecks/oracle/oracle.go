@@ -9,6 +9,7 @@ package oracle
 
 import (
 	"context"
+	"crypto/sha256"
 	"database/sql"
 	"errors"
 	"fmt"
@@ -412,6 +413,10 @@ func (c *Check) Configure(senderManager sender.SenderManager, integrationConfigD
 	}
 	c.clock = clock.New()
 	c.dataObservabilityQueries = newDataObservabilityScheduledQueries(c.config.DataObservability.Queries)
+	c.dataObservabilityConfigDigest = integrationConfigDigest
+	c.dataObservabilityInstanceDigest = sha256.Sum256(rawInstance)
+	c.dataObservabilityRemotePlans = nil
+	c.dataObservabilityRemoteQueries = nil
 	c.dataObservabilityLastEvent = time.Time{}
 	c.dataObservabilityEmitter = nil
 

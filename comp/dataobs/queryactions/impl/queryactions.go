@@ -49,8 +49,10 @@ type component struct {
 	// A base config has an entry here while at least one DO config targets one of its instances;
 	// the entry records the original config (for restoration) and the remainder config currently
 	// scheduled in its place. See reconcileBases.
-	managedBases    map[string]*managedBaseEntry
-	activeConfigsMu sync.Mutex
+	managedBases      map[string]*managedBaseEntry
+	activeConfigsMu   sync.Mutex
+	oracle            *oracleQueryActions
+	clearOracleLookup func()
 }
 
 // NewComponent creates a new Data Observability query actions component
@@ -65,10 +67,17 @@ func NewComponent(reqs Requires) (Provides, error) {
 		managedBases:  make(map[string]*managedBaseEntry),
 	}
 
+	c.oracle = &oracleQueryActions{component: c, configs: make(map[uint64]integration.Config)}
+
 	reqs.Lc.Append(compdef.Hook{
 		OnStart: c.start,
 		OnStop: func(context.Context) error {
 			stop()
+			c.oracle.Stop()
+			if c.clearOracleLookup != nil {
+				c.clearOracleLookup()
+				c.ac.RemoveScheduler(c.String())
+			}
 			return nil
 		},
 	})
@@ -77,6 +86,8 @@ func NewComponent(reqs Requires) (Provides, error) {
 }
 
 func (c *component) start(_ context.Context) error {
+	c.ac.AddScheduler(c.String(), c.oracle, true)
+	c.clearOracleLookup = doqueryactions.SetOracleQueryPlanLookup(c.oracle.lookup)
 	c.ac.AddConfigProvider(c, false, 0)
 	c.log.Info("Data Observability query actions component started")
 	return nil
@@ -98,8 +109,7 @@ func (c *component) GetConfigErrors() map[string]types.ErrorMsgSet {
 // providers sequentially and blocks on each streaming provider until its first message arrives,
 // before proceeding to the next provider.
 //
-// Oracle owner replacements are applied against the current Autodiscovery revision.
-// Other RC configs are declarative snapshots so only the latest matters. The RC callback
+// RC configs are declarative snapshots so only the latest matters. The RC callback
 // writes to outCh with replace semantics: if autodiscovery hasn't consumed the previous update yet, the
 // old entry is replaced with the latest one. Unschedule entries from the dropped update are
 // preserved to prevent check leaks. outCh is closed when ctx is cancelled so the config poller
@@ -118,7 +128,6 @@ func (c *component) Stream(ctx context.Context) <-chan integration.ConfigChanges
 		return ctx.Err() != nil || (c.lifetime != nil && c.lifetime.Err() != nil)
 	}
 
-	// Updates and owner revisions both change the desired Oracle projection.
 	var mu sync.Mutex
 
 	// sendChanges delivers changes to outCh under mu. The channel is capacity-1; when full,
@@ -143,8 +152,6 @@ func (c *component) Stream(ctx context.Context) <-chan integration.ConfigChanges
 		}
 	}
 
-	owner, ownerBound := c.ac.(autodiscovery.ProviderConfigReplacer)
-	var oracleIntents map[string]rcUpdate
 	subscribeAndWait := func() {
 		c.rcclient.Subscribe(data.ProductDOQueryActions, func(updates map[string]state.RawConfig, applyStatus func(string, state.ApplyStatus)) {
 			mu.Lock()
@@ -153,45 +160,28 @@ func (c *component) Stream(ctx context.Context) <-chan integration.ConfigChanges
 				return
 			}
 
-			var changes integration.ConfigChanges
-			if ownerBound {
-				result := c.applyOracleRCUpdate(ctx, owner, oracleIntents, c.decodeRCUpdates(updates))
-				if stopped() {
-					return
+			decoded := c.decodeRCUpdates(updates)
+			legacyMatches := make(map[string]unscopedLegacyMatch)
+			for path, update := range decoded {
+				id := update.payload.ConfigID
+				if _, scoped := integrationForConfigID(id); !scoped && update.err == nil && len(update.payload.Queries) != 0 {
+					legacyMatches[path] = c.matchUnscopedLegacy(update)
 				}
-				oracleIntents = result.intents
-				for path, status := range result.statuses {
-					applyStatus(path, status)
-				}
-				changes = c.applyLegacyRCUpdate(result.legacy, applyStatus)
-			} else {
-				changes = c.onRCUpdate(updates, applyStatus)
 			}
+			result := c.oracle.update(decoded, legacyMatches)
+			if stopped() {
+				return
+			}
+			for path, status := range result.statuses {
+				applyStatus(path, status)
+			}
+			changes := c.applyLegacyRCUpdate(result.legacy, applyStatus)
 			if !changes.IsEmpty() {
 				sendChanges(changes)
 			}
 		})
 		c.log.Info("Subscribed to RC DO_QUERY_ACTIONS product for Data Observability query actions")
-		if !ownerBound {
-			<-ctx.Done()
-			return
-		}
-
-		for !stopped() {
-			mu.Lock()
-			configs, revision := owner.GetProviderConfigs("oracle")
-			replacements := c.oracleReplacements(configs, oracleCandidates(configs), oracleIntents, nil)
-			if !stopped() {
-				owner.ApplyProviderConfigReplacements("oracle", revision, replacements)
-			}
-			mu.Unlock()
-
-			select {
-			case <-ctx.Done():
-				return
-			case <-revision:
-			}
-		}
+		<-ctx.Done()
 	}
 
 	go func() {
@@ -237,8 +227,11 @@ func (c *component) Stream(ctx context.Context) <-chan integration.ConfigChanges
 // hasSupportedIntegration checks if any supported DB integration with
 // data_observability.enabled: true is configured in autodiscovery.
 func (c *component) hasSupportedIntegration() bool {
+	if c.oracle.hasEnabledConfig() {
+		return true
+	}
 	for _, cfg := range c.ac.GetUnresolvedConfigs() {
-		if !isSupportedIntegration(cfg.Name) {
+		if cfg.Name == "oracle" || !isSupportedIntegration(cfg.Name) {
 			continue
 		}
 		for _, instanceData := range cfg.Instances {

@@ -53,18 +53,3 @@ type Component interface {
 	// TODO (component): once cluster agent uses the API component remove this function
 	GetConfigCheck() integration.ConfigCheckResponse
 }
-
-// ProviderConfigReplacer is the optional Autodiscovery interface for Oracle
-// provider configs and the replacements derived from them.
-type ProviderConfigReplacer interface {
-	// GetProviderConfigs returns the original configs keyed by owner ID and a
-	// revision channel that closes when the originals change. Treat the config
-	// data as read-only. Unsupported check names return a nil channel.
-	GetProviderConfigs(name string) (map[uint64]integration.Config, <-chan struct{})
-
-	// ApplyProviderConfigReplacements applies the full set of replacements if
-	// the revision is still current. Omitted owners keep their originals.
-	// Derive replacement configs from the snapshot and treat their config data
-	// as read-only after applying.
-	ApplyProviderConfigReplacements(name string, revision <-chan struct{}, replacements map[uint64][]integration.Config) bool
-}

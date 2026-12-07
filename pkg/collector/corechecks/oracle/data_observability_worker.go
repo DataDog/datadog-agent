@@ -18,19 +18,27 @@ import (
 	"github.com/benbjohnson/clock"
 	"github.com/jmoiron/sqlx"
 
+	doqueryactions "github.com/DataDog/datadog-agent/comp/dataobs/queryactions/def"
 	utilcommon "github.com/DataDog/datadog-agent/pkg/util/common"
 	"github.com/DataDog/datadog-agent/pkg/util/log"
 )
 
+const dataObservabilityRemoteCollectionInterval = 10 * time.Second
+
 type dataObservabilityWorkerState struct {
 	dataObservabilityWorkerMu         sync.Mutex
 	dataObservabilityWorkerRunning    bool
+	dataObservabilityWorkerRemote     bool
 	dataObservabilityWorkerStopped    bool
 	dataObservabilityWorkerDone       chan struct{}
 	dataObservabilityWorkerCancel     context.CancelFunc
 	dataObservabilityLastCheckRun     time.Time
 	dataObservabilityLastEvent        time.Time
 	dataObservabilityQueries          []*dataObservabilityScheduledQuery
+	dataObservabilityConfigDigest     uint64
+	dataObservabilityInstanceDigest   [32]byte
+	dataObservabilityRemotePlans      []doqueryactions.OracleQueryPlan
+	dataObservabilityRemoteQueries    map[context.Context][]*dataObservabilityScheduledQuery
 	dataObservabilityDB               *sqlx.DB
 	dataObservabilityConn             *sqlx.Conn
 	dataObservabilityInitialContainer string
@@ -39,11 +47,20 @@ type dataObservabilityWorkerState struct {
 }
 
 func (c *Check) runDataObservabilityJob(run func(context.Context) error) error {
-	if !c.config.DataObservability.Enabled || len(c.dataObservabilityQueries) == 0 {
+	if !c.config.DataObservability.Enabled {
 		return nil
 	}
+	remote := len(c.dataObservabilityQueryPlans()) != 0
 	c.dataObservabilityWorkerMu.Lock()
-	if c.dataObservabilityWorkerStopped {
+	for c.dataObservabilityWorkerRunning && c.dataObservabilityWorkerRemote != remote {
+		done := c.dataObservabilityWorkerDone
+		c.dataObservabilityWorkerCancel()
+		c.dataObservabilityWorkerMu.Unlock()
+		<-done
+		remote = len(c.dataObservabilityQueryPlans()) != 0
+		c.dataObservabilityWorkerMu.Lock()
+	}
+	if c.dataObservabilityWorkerStopped || (!remote && len(c.dataObservabilityQueries) == 0) {
 		c.dataObservabilityWorkerMu.Unlock()
 		return nil
 	}
@@ -61,6 +78,10 @@ func (c *Check) runDataObservabilityJob(run func(context.Context) error) error {
 	}
 	interval := time.Duration(c.config.DataObservability.CollectionInterval * float64(time.Second))
 	synchronous := c.config.DataObservability.RunSync
+	if remote {
+		interval = dataObservabilityRemoteCollectionInterval
+		synchronous = false
+	}
 	if synchronous && !c.dataObservabilityLastEvent.IsZero() && now.Sub(c.dataObservabilityLastEvent) < interval {
 		c.dataObservabilityWorkerMu.Unlock()
 		return nil
@@ -72,6 +93,7 @@ func (c *Check) runDataObservabilityJob(run func(context.Context) error) error {
 	}
 	ctx, cancel := context.WithCancel(parent)
 	c.dataObservabilityWorkerRunning = true
+	c.dataObservabilityWorkerRemote = remote
 	c.dataObservabilityWorkerCancel = cancel
 	c.dataObservabilityWorkerDone = make(chan struct{})
 	if synchronous {

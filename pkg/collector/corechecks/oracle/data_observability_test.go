@@ -29,6 +29,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	doqueryactions "github.com/DataDog/datadog-agent/comp/dataobs/queryactions/def"
 	inventorychecksmock "github.com/DataDog/datadog-agent/comp/metadata/inventorychecks/mock"
 	"github.com/DataDog/datadog-agent/pkg/aggregator/mocksender"
 	"github.com/DataDog/datadog-agent/pkg/collector/check"
@@ -143,6 +144,84 @@ func TestDataObservabilityEventPayload(t *testing.T) {
 	}`, string(payload))
 	sender.AssertMetric(t, "Count", "dd.oracle.data_observability.query_executions", 1, "db-host", []string{"env:test", "config_id:remote-id", "db_type:oracle", "monitor_id:123", "status:success"})
 	sender.AssertNotCalled(t, "Commit")
+}
+
+func TestDataObservabilityRemotePlanChanges(t *testing.T) {
+	c, _ := newDataObservabilityWorkerCheck(t)
+	sender := newDataObservabilityTestSender(t, c)
+	emit, err := c.newDataObservabilityEmitter()
+	require.NoError(t, err)
+	now := c.clock.Now()
+	c.dataObservabilityQueries = newDataObservabilityScheduledQueries([]config.DataObservabilityQuery{{MonitorID: 9, IntervalSeconds: 60}})
+	firstCtx, cancelFirst := context.WithCancel(t.Context())
+	defer cancelFirst()
+	secondCtx, cancelSecond := context.WithCancel(t.Context())
+	defer cancelSecond()
+	plans := []doqueryactions.OracleQueryPlan{{
+		Context:     firstCtx,
+		ConfigID:    "remote-a",
+		QueriesYAML: "- monitor_id: 1\n  interval_seconds: 60\n  query_timeout: 120000\n",
+	}}
+	clearLookup := doqueryactions.SetOracleQueryPlanLookup(func(uint64, [32]byte) []doqueryactions.OracleQueryPlan {
+		return plans
+	})
+	t.Cleanup(clearLookup)
+
+	first := c.dataObservabilityDueQueries(c.dataObservabilityQueryPlans(), now)
+	require.Len(t, first, 1)
+	assert.EqualValues(t, 1, first[0].scheduledQuery.query.MonitorID)
+	assert.Equal(t, 2*time.Minute, c.dataObservabilitySocketQueryTimeout())
+	first[0].complete(now)
+	emit(first[0], dataObservabilityQueryResult{Status: "success"})
+	sender.AssertMetric(t, "Count", "dd.oracle.data_observability.query_executions", 1, "",
+		[]string{"config_id:remote-a", "db_type:oracle", "monitor_id:1", "status:success"})
+
+	plans = append(plans, doqueryactions.OracleQueryPlan{
+		Context:     secondCtx,
+		ConfigID:    "remote-b",
+		QueriesYAML: "- monitor_id: 2\n  interval_seconds: 60\n",
+	})
+	second := c.dataObservabilityDueQueries(c.dataObservabilityQueryPlans(), now.Add(time.Second))
+	require.Len(t, second, 1)
+	assert.EqualValues(t, 2, second[0].scheduledQuery.query.MonitorID)
+	assert.True(t, c.dataObservabilityQueryCurrent(first[0].scheduledQuery))
+
+	cancelFirst()
+	cancelSecond()
+	plans = nil
+	assert.False(t, c.dataObservabilityQueryCurrent(first[0].scheduledQuery))
+	fallback := c.dataObservabilityDueQueries(c.dataObservabilityQueryPlans(), now.Add(2*time.Second))
+	require.Len(t, fallback, 1)
+	assert.EqualValues(t, 9, fallback[0].scheduledQuery.query.MonitorID)
+}
+
+func TestDataObservabilityRemotePlanRemovalCancelsInFlightQuery(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		c, mock := newDataObservabilityExecutionCheck(t)
+		c.connectedToPdb = true
+		planCtx, cancelPlan := context.WithCancel(t.Context())
+		defer cancelPlan()
+		clearLookup := doqueryactions.SetOracleQueryPlanLookup(func(uint64, [32]byte) []doqueryactions.OracleQueryPlan {
+			return []doqueryactions.OracleQueryPlan{{
+				Context:     planCtx,
+				ConfigID:    "remote",
+				QueriesYAML: "- dbname: orcl.SALES\n  query: SELECT 1 FROM dual\n  interval_seconds: 60\n  query_timeout: 1000\n",
+			}}
+		})
+		t.Cleanup(clearLookup)
+		expectDataObservabilityConnection(mock, "SALES")
+		mock.ExpectQuery("SELECT 1 FROM dual").WillDelayFor(time.Minute).WillReturnRows(sqlmock.NewRows([]string{"N"}).AddRow(1))
+		mock.ExpectClose()
+		emitted := false
+		c.dataObservabilityEmitter = func(dataObservabilityDueQuery, dataObservabilityQueryResult) { emitted = true }
+		done := make(chan error, 1)
+		go func() { done <- c.collectDataObservability(t.Context()) }()
+		synctest.Wait()
+		cancelPlan()
+		require.NoError(t, <-done)
+		assert.False(t, emitted)
+		assert.Nil(t, c.dataObservabilityConn)
+	})
 }
 
 func TestDataObservabilityEventOptionalMetadataAndQueryError(t *testing.T) {
@@ -655,7 +734,7 @@ func TestDataObservabilityResultSizeLimit(t *testing.T) {
 			return sqlmock.NewRows([]string{"VALUE"}).AddRow(value).AddRow(value).AddRow("unused").RowError(2, errors.New("fetched beyond the byte limit"))
 		}},
 	} {
-		t.Run(tt.name, func(t *testing.T) {
+		run := func(t *testing.T) {
 			query := dataObservabilityTestQuery("orcl.SALES", "SELECT VALUE FROM T")
 			query.MonitorID, query.QueryTimeout = 1, 10_000
 			next := dataObservabilityTestQuery("orcl.SALES", "SELECT 1 FROM dual")
@@ -702,6 +781,9 @@ func TestDataObservabilityResultSizeLimit(t *testing.T) {
 			}
 			sender.AssertMetric(t, "Count", "dd.oracle.data_observability.query_executions", 1, "", []string{"monitor_id:1", "status:" + tt.status})
 			sender.AssertMetric(t, "Count", "dd.oracle.data_observability.query_executions", 1, "", []string{"monitor_id:2", "status:success"})
+		}
+		t.Run(tt.name, func(t *testing.T) {
+			synctest.Test(t, run)
 		})
 	}
 }
