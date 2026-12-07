@@ -3,7 +3,7 @@ GITHUB_ORG = "DataDog"
 REPO_NAME = "datadog-agent"
 GITHUB_REPO_NAME = f"{GITHUB_ORG}/{REPO_NAME}"
 PUBLIC_GITHUB_REPO_NAME = f"DataDog/{REPO_NAME}"
-# The Go module path always targets the public repository, whichever fork the code runs on.
+# Go imports and linker symbols retain the public module path.
 REPO_PATH = f"github.com/{PUBLIC_GITHUB_REPO_NAME}"
 ALLOWED_REPO_NON_NIGHTLY_BRANCHES = {"dev", "stable", "beta", "none"}
 ALLOWED_REPO_NIGHTLY_BRANCHES = {"nightly", "oldnightly"}
