@@ -42,12 +42,6 @@ func (h *captureHandle) ObserveLog(msg observerdef.LogView) {
 	})
 }
 
-func (h *captureHandle) count() int {
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	return len(h.logs)
-}
-
 func (h *captureHandle) snapshot() []observerdef.LogView {
 	h.mu.Lock()
 	defer h.mu.Unlock()
@@ -358,7 +352,6 @@ func TestAgentLogTapSuppression(t *testing.T) {
 	tap := installAgentLogTapWithQueueSize(capHandle, "info", func(count uint64) {
 		queueDrops.Add(count)
 	}, 4)
-	defer tap.stop()
 
 	tap.setSuppressed(true)
 	for range 10 {
@@ -367,10 +360,7 @@ func TestAgentLogTapSuppression(t *testing.T) {
 
 	tap.setSuppressed(false)
 	simulateLogEmit(pkglog.ErrorLvl, "active message")
-
-	require.Eventually(t, func() bool {
-		return capHandle.count() == 1
-	}, 2*time.Second, 10*time.Millisecond)
+	tap.stop()
 
 	logs := capHandle.snapshot()
 	require.Len(t, logs, 1)

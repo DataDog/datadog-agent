@@ -183,6 +183,18 @@ func (f *metricsFilterRules) setServiceFilter(filter *servicefilter.Filter) {
 	f.serviceCache.setFilter(filter)
 }
 
+// activeServiceFilter returns the active service filter, or nil if unset.
+func (f *metricsFilterRules) activeServiceFilter() *servicefilter.Filter {
+	if f == nil {
+		return nil
+	}
+	table := f.serviceCache.table.Load()
+	if table == nil {
+		return nil
+	}
+	return table.filter
+}
+
 // isServiceAllowed returns true when the metric's service is permitted or bypasses service filtering.
 func (f *metricsFilterRules) isServiceAllowed(source string, sample observerdef.MetricView, contextKey uint64) bool {
 	if f == nil || source == LogMetricsExtractorName {

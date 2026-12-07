@@ -305,30 +305,31 @@ func TestLogMetricsMatchingFromAgentConfig(t *testing.T) {
 }
 
 func TestNewComponentIngestLogServiceFilterStartup(t *testing.T) {
-	startObserver := func(t *testing.T, yamlCfg string) *observerImpl {
+	startObserver := func(t *testing.T, yamlCfg string) (*observerImpl, telemetry.Component) {
 		t.Helper()
 		cfg := configmock.NewFromYAML(t, yamlCfg)
 		lc := &testLifecycle{}
+		telComp := telemetryimpl.NewMock(t)
 		provides, err := NewComponent(Requires{
 			Config:    cfg,
-			Telemetry: telemetryimpl.NewMock(t),
+			Telemetry: telComp,
 			Recorder:  option.None[recorderdef.Component](),
 			Lifecycle: lc,
 		})
 		require.NoError(t, err)
 		obs := provides.Comp.(*observerImpl)
 		t.Cleanup(func() {
-			for _, hook := range lc.hooks {
-				if hook.OnStop != nil {
-					_ = hook.OnStop(context.Background())
+			for idx := len(lc.hooks) - 1; idx >= 0; idx-- {
+				if lc.hooks[idx].OnStop != nil {
+					_ = lc.hooks[idx].OnStop(context.Background())
 				}
 			}
 		})
-		return obs
+		return obs, telComp
 	}
 
-	t.Run("block policy with empty allowed_services blocks all logs and skips agentLogTap", func(t *testing.T) {
-		obs := startObserver(t, `
+	t.Run("block policy with empty allowed_services blocks logs and suppresses agentLogTap", func(t *testing.T) {
+		obs, telComp := startObserver(t, `
 logs_config:
   experimental_adaptive_sampling:
     smart_severity_profiles:
@@ -337,14 +338,20 @@ anomaly_detection:
   ingest:
     default_service_policy: block
 `)
-		assert.Nil(t, obs.agentLogTap)
+		require.NotNil(t, obs.agentLogTap)
+		assert.True(t, obs.agentLogTap.suppressed.Load())
 		h := obs.GetHandle("logs")
-		h.ObserveLog(&countingTagsLogView{source: "docker", service: "checkout", status: "info", content: "drop"})
-		assert.Empty(t, obs.logsCh)
+		h.ObserveLog(&countingTagsLogView{source: "docker", service: "checkout", status: "error", content: "drop"})
+		obs.Flush()
+		assert.Equal(t, 1.0, observerMetric(t, telComp, telemetryFilteredLogs, nil).GetCounter().GetValue())
+
+		// Switching to an allow-untagged filter re-enables agentLogTap.
+		obs.setServiceFilter(nil)
+		assert.False(t, obs.agentLogTap.suppressed.Load())
 	})
 
-	t.Run("allow policy with untagged_policy=block skips agentLogTap and blocks untagged logs", func(t *testing.T) {
-		obs := startObserver(t, `
+	t.Run("allow policy with untagged_policy=block suppresses agentLogTap and blocks untagged logs", func(t *testing.T) {
+		obs, telComp := startObserver(t, `
 logs_config:
   experimental_adaptive_sampling:
     smart_severity_profiles:
@@ -354,9 +361,34 @@ anomaly_detection:
     default_service_policy: allow
     untagged_policy: block
 `)
-		assert.Nil(t, obs.agentLogTap)
+		require.NotNil(t, obs.agentLogTap)
+		assert.True(t, obs.agentLogTap.suppressed.Load())
 		h := obs.GetHandle("logs")
-		h.ObserveLog(&countingTagsLogView{source: "docker", status: "info", tags: []string{"env:prod"}, content: "drop"})
-		assert.Empty(t, obs.logsCh)
+		h.ObserveLog(&countingTagsLogView{source: "docker", status: "error", tags: []string{"env:prod"}, content: "drop"})
+		obs.Flush()
+		assert.Equal(t, 1.0, observerMetric(t, telComp, telemetryFilteredLogs, nil).GetCounter().GetValue())
+	})
+
+	t.Run("block policy with allowed_services admits allowed logs and keeps untagged_policy=allow tap active", func(t *testing.T) {
+		obs, telComp := startObserver(t, `
+logs_config:
+  experimental_adaptive_sampling:
+    smart_severity_profiles:
+      enabled: true
+anomaly_detection:
+  ingest:
+    default_service_policy: block
+    untagged_policy: allow
+    allowed_services:
+      - checkout
+`)
+		require.NotNil(t, obs.agentLogTap)
+		assert.False(t, obs.agentLogTap.suppressed.Load())
+		h := obs.GetHandle("logs")
+		h.ObserveLog(&countingTagsLogView{source: "docker", service: "billing", status: "error", content: "drop"})
+		h.ObserveLog(&countingTagsLogView{source: "docker", service: "checkout", status: "error", content: "accept"})
+		obs.Flush()
+		assert.Equal(t, 1.0, observerMetric(t, telComp, telemetryFilteredLogs, nil).GetCounter().GetValue())
+		assert.Greater(t, observerMetric(t, telComp, telemetryLogsAcceptedBytes, map[string]string{"source": "containers"}).GetCounter().GetValue(), 0.0)
 	})
 }

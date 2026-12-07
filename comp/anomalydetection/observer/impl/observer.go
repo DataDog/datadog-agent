@@ -221,10 +221,10 @@ func (s *logSourceRateState) allowAt(bucket logsfilter.PriorityBucket, now time.
 	return false, tier
 }
 
-// logAdmissionFilter holds compiled log processing rules and per-source rate
-// limiters. Producers run mayAllowSource and minBucketForSource before
-// enqueueing; the observer dispatch goroutine runs admit before recording and
-// analysis.
+// logAdmissionFilter holds the log service filter, compiled processing rules,
+// and per-source rate limiters. Producers run service filtering, mayAllowSource,
+// and minBucketForSource before enqueueing; the observer dispatch goroutine
+// runs admit before recording and analysis.
 type logAdmissionFilter struct {
 	rules         *logsfilter.Rules
 	serviceFilter atomic.Pointer[servicefilter.Filter]
@@ -303,6 +303,21 @@ func (f *logAdmissionFilter) activeServiceFilter() *servicefilter.Filter {
 		return nil
 	}
 	return f.serviceFilter.Load()
+}
+
+// allowsLogView reports whether msg is permitted by the active log service filter.
+func (f *logAdmissionFilter) allowsLogView(msg observerdef.LogView) bool {
+	filter := f.activeServiceFilter()
+	if filter == nil {
+		return true
+	}
+	if filter.BlocksAll() {
+		return false
+	}
+	if service := msg.GetService(); service != "" {
+		return filter.AllowsService(service)
+	}
+	return filter.AllowsTags(msg.Tags())
 }
 
 func (f *logAdmissionFilter) minBucketForSource(logSource string) logsfilter.PriorityBucket {
@@ -633,7 +648,7 @@ func NewComponent(deps Requires) (Provides, error) {
 	recordingOnly := recorderEnabled && anomalydetectionconfig.RecordingOnly(cfg)
 	logFilter := loadLogAdmissionFilter(cfg, (observerRequired || recorderEnabled) && logsEnabled, agentLogsEnabled)
 	logFilter.admitDeclaredErrors = hasLogErrorCountExtractor(extractors)
-	serviceFilter := servicefilter.LoadFromConfig(cfg)
+	serviceFilter := compiledMetricFilter.activeServiceFilter()
 	logFilter.setServiceFilter(serviceFilter)
 
 	obs := &observerImpl{
@@ -717,12 +732,13 @@ func NewComponent(deps Requires) (Provides, error) {
 	// anomaly_detection.logs.enabled is the parent gate; without it,
 	// internal logs are also disabled. anomaly_detection.logs.internal.enabled
 	// defaults to true when unset (explicit false disables it).
-	if (observerRequired || recorderEnabled) && logsEnabled && agentLogsEnabled && (serviceFilter == nil || serviceFilter.AllowsUntagged()) {
+	if (observerRequired || recorderEnabled) && logsEnabled && agentLogsEnabled {
 		minSeverity := cfg.GetString("anomaly_detection.logs.internal.min_severity")
 		agentLogsHandle := obs.GetHandle("agent_logs")
 		agentLogTap := installAgentLogTap(agentLogsHandle, minSeverity, func(count uint64) {
 			obsTelemetry.recordObservationsDropped("logs", "internal", count)
 		})
+		agentLogTap.setSuppressed(serviceFilter != nil && !serviceFilter.AllowsUntagged())
 		obs.agentLogTap = agentLogTap
 		deps.Lifecycle.Append(compdef.Hook{
 			OnStop: func(_ context.Context) error {
@@ -848,6 +864,7 @@ type observerImpl struct {
 	ingestMetricsEnabled bool
 	metricFilter         *metricsFilterRules
 	logFilter            *logAdmissionFilter
+	serviceFilterMu      sync.Mutex
 	agentLogTap          *agentLogTap
 	recorder             recorderdef.Component
 	skipAnalysis         bool
@@ -1152,6 +1169,8 @@ func (o *observerImpl) GetHandle(name string) observerdef.Handle {
 
 // setServiceFilter updates the service filter across metric, log, and agent-log paths.
 func (o *observerImpl) setServiceFilter(filter *servicefilter.Filter) {
+	o.serviceFilterMu.Lock()
+	defer o.serviceFilterMu.Unlock()
 	o.metricFilter.setServiceFilter(filter)
 	o.logFilter.setServiceFilter(filter)
 	o.agentLogTap.setSuppressed(filter != nil && !filter.AllowsUntagged())
@@ -1472,6 +1491,12 @@ func (o *observerImpl) StorageReader() observerdef.StorageReader {
 // and log metrics are written to storage, but detector/correlator advances are
 // deferred to the subsequent ReplayStoredData call.
 func (o *observerImpl) IngestLogForReplay(source string, msg observerdef.LogView) {
+	if !o.logFilter.allowsLogView(msg) {
+		if o.telemetry != nil {
+			o.telemetry.recordFilteredLog()
+		}
+		return
+	}
 	lo := logObsFromView(msg)
 	o.replayMu.Lock()
 	// Advance requests are intentionally discarded.
@@ -1486,6 +1511,12 @@ func (o *observerImpl) IngestLogForReplay(source string, msg observerdef.LogView
 // IngestLogAndAdvance feeds a log directly into the engine and executes any
 // scheduler-triggered advances before returning. Implements DebugView.
 func (o *observerImpl) IngestLogAndAdvance(source string, msg observerdef.LogView) {
+	if !o.logFilter.allowsLogView(msg) {
+		if o.telemetry != nil {
+			o.telemetry.recordFilteredLog()
+		}
+		return
+	}
 	lo := logObsFromView(msg)
 	o.replayMu.Lock()
 	requests := o.engine.IngestLog(source, lo)

@@ -94,9 +94,6 @@ func installAgentLogTapWithQueueSize(
 	return tap
 }
 
-// enqueue blocks handling of log messages, so keep this path bounded: no tag
-// construction, rule matching, rate limiter, JSON encoding, or observer call
-// is allowed here.
 // setSuppressed toggles whether agent-internal log capture is suppressed.
 func (t *agentLogTap) setSuppressed(suppressed bool) {
 	if t == nil {
@@ -105,6 +102,9 @@ func (t *agentLogTap) setSuppressed(suppressed bool) {
 	t.suppressed.Store(suppressed)
 }
 
+// enqueue blocks handling of log messages, so keep this path bounded: no tag
+// construction, rule matching, rate limiter, JSON encoding, or observer call
+// is allowed here.
 func (t *agentLogTap) enqueue(level pkglog.LogLevel, message string) {
 	if t.suppressed.Load() {
 		return

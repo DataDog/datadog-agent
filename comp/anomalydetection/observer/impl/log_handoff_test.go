@@ -478,14 +478,16 @@ func TestLogHandoffServiceFilter(t *testing.T) {
 	assert.Equal(t, []string{"env:prod", "service:api"}, queued.log.tags)
 
 	// Allowed non-empty GetService enqueues without reading Tags during filter check.
-	h.ObserveLog(&countingTagsLogView{
+	allowedServiceView := &countingTagsLogView{
 		source:  "docker",
 		service: "api",
 		status:  "info",
 		tags:    []string{"env:prod"},
 		content: "ok",
-	})
+	}
+	h.ObserveLog(allowedServiceView)
 	require.Len(t, ch, 1)
+	assert.Equal(t, 1, allowedServiceView.tagsCalls)
 	<-ch
 
 	// Rejected log does not trigger channel-drop telemetry when logsCh is full.
@@ -526,4 +528,53 @@ func TestLogHandoffServiceBlockAllAndBlocklist(t *testing.T) {
 	h.ObserveLog(&countingTagsLogView{source: "docker", service: "checkout", status: "info", content: "ok"})
 	h.ObserveLog(&countingTagsLogView{source: "agent_logs", status: "info", tags: []string{"source:agent_logs"}, content: "ok"})
 	assert.Len(t, ch, 2)
+	<-ch
+	<-ch
+
+	// PolicyBlock with UntaggedAllow admits untagged logs and blocks unlisted services.
+	filter.setServiceFilter(servicefilter.NewFilter(servicefilter.PolicyBlock, servicefilter.UntaggedAllow, []string{"api"}))
+	h.ObserveLog(&countingTagsLogView{source: "docker", status: "info", tags: []string{"env:prod"}, content: "ok"})
+	assert.Len(t, ch, 1)
+	<-ch
+	h.ObserveLog(&servicePrecheckLogView{service: "other"})
+	assert.Empty(t, ch)
+	assert.Equal(t, 4.0, observerMetric(t, telComp, telemetryFilteredLogs, nil).GetCounter().GetValue())
+}
+
+func TestReplayLogIngestionAppliesServiceFilter(t *testing.T) {
+	cfg := configmock.NewFromYAML(t, `
+logs_config:
+  experimental_adaptive_sampling:
+    smart_severity_profiles:
+      enabled: true
+anomaly_detection:
+  ingest:
+    default_service_policy: block
+    allowed_services:
+      - checkout
+`)
+	telComp := telemetryimpl.NewMock(t)
+	lc := &testLifecycle{}
+	provides, err := NewComponent(Requires{
+		Config:    cfg,
+		Telemetry: telComp,
+		Recorder:  option.None[recorderdef.Component](),
+		Lifecycle: lc,
+	})
+	require.NoError(t, err)
+	t.Cleanup(func() {
+		for idx := len(lc.hooks) - 1; idx >= 0; idx-- {
+			if lc.hooks[idx].OnStop != nil {
+				_ = lc.hooks[idx].OnStop(context.Background())
+			}
+		}
+	})
+	obs := provides.Comp.(*observerImpl)
+
+	obs.IngestLogForReplay("docker", &countingTagsLogView{source: "docker", service: "billing", status: "error", content: "drop"})
+	obs.IngestLogAndAdvance("docker", &countingTagsLogView{source: "docker", service: "billing", status: "error", content: "drop"})
+	assert.Equal(t, 2.0, observerMetric(t, telComp, telemetryFilteredLogs, nil).GetCounter().GetValue())
+
+	obs.IngestLogForReplay("docker", &countingTagsLogView{source: "docker", service: "checkout", status: "error", content: "accept"})
+	assert.Greater(t, observerMetric(t, telComp, telemetryLogsAcceptedBytes, map[string]string{"source": "containers"}).GetCounter().GetValue(), 0.0)
 }

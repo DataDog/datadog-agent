@@ -380,16 +380,18 @@ func BenchmarkServiceAllowlist_ObserveLog(b *testing.B) {
 		for i := 0; i < b.N; i++ {
 			h.ObserveLog(rejectedServiceLog)
 		}
-		b.StopTimer()
 		close(logsCh)
 		<-done
+		b.StopTimer()
+		b.ReportMetric(float64(h.dropCount.Load())/float64(b.N), "drops/op")
 	})
 
 	b.Run("rejected_by_service", func(b *testing.B) {
 		logsCh := make(chan observation, 16)
 		filter := &logAdmissionFilter{containers: newLogSourceRateState("trace", -1, -1, -1)}
 		filter.setServiceFilter(servicefilter.NewFilter(servicefilter.PolicyBlock, servicefilter.UntaggedInherit, []string{"api"}))
-		h := &handle{logsCh: logsCh, source: "logs", logFilter: filter}
+		tel := newObserverTelemetry(telemetryimpl.NewMock(b))
+		h := &handle{logsCh: logsCh, source: "logs", telemetry: tel, logFilter: filter}
 
 		b.ReportAllocs()
 		b.ResetTimer()
@@ -402,7 +404,8 @@ func BenchmarkServiceAllowlist_ObserveLog(b *testing.B) {
 		logsCh := make(chan observation, 16)
 		filter := &logAdmissionFilter{containers: newLogSourceRateState("trace", -1, -1, -1)}
 		filter.setServiceFilter(servicefilter.NewFilter(servicefilter.PolicyBlock, servicefilter.UntaggedInherit, []string{"api"}))
-		h := &handle{logsCh: logsCh, source: "logs", logFilter: filter}
+		tel := newObserverTelemetry(telemetryimpl.NewMock(b))
+		h := &handle{logsCh: logsCh, source: "logs", telemetry: tel, logFilter: filter}
 
 		b.ReportAllocs()
 		b.ResetTimer()
@@ -428,9 +431,10 @@ func BenchmarkServiceAllowlist_ObserveLog(b *testing.B) {
 		for i := 0; i < b.N; i++ {
 			h.ObserveLog(allowedLog)
 		}
-		b.StopTimer()
 		close(logsCh)
 		<-done
+		b.StopTimer()
+		b.ReportMetric(float64(h.dropCount.Load())/float64(b.N), "drops/op")
 	})
 
 	b.Run("processing_rules_tag_filter_rejected", func(b *testing.B) {
@@ -460,8 +464,9 @@ func BenchmarkServiceAllowlist_ObserveLog(b *testing.B) {
 		for i := 0; i < b.N; i++ {
 			h.ObserveLog(rejectedServiceLog)
 		}
-		b.StopTimer()
 		close(logsCh)
 		<-done
+		b.StopTimer()
+		b.ReportMetric(float64(h.dropCount.Load())/float64(b.N), "drops/op")
 	})
 }
