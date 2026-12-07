@@ -25,20 +25,25 @@ static __always_inline __u64 offset_rtt();
 static __always_inline __u64 offset_rtt_var();
 #endif
 
-// Like get_tls_enhanced_tags, for a tuple that is already normalized.
-static __always_inline tls_info_t* __get_tls_enhanced_tags(conn_tuple_t* normalized_tup) {
+// Like get_tls_enhanced_tags_wrapper, for a tuple that is already normalized.
+static __always_inline tls_info_wrapper_t* __get_tls_enhanced_tags_wrapper(conn_tuple_t* normalized_tup) {
     tls_info_wrapper_t *wrapper = bpf_map_lookup_elem(&tls_enhanced_tags, normalized_tup);
     if (!wrapper) {
         return NULL;
     }
     wrapper->updated = bpf_ktime_get_ns();
-    return &wrapper->info;
+    return wrapper;
 }
 
-static __always_inline tls_info_t* get_tls_enhanced_tags(conn_tuple_t* tuple) {
+static __always_inline tls_info_wrapper_t* get_tls_enhanced_tags_wrapper(conn_tuple_t* tuple) {
     conn_tuple_t normalized_tup = *tuple;
     normalize_tuple(&normalized_tup);
-    return __get_tls_enhanced_tags(&normalized_tup);
+    return __get_tls_enhanced_tags_wrapper(&normalized_tup);
+}
+
+static __always_inline tls_info_t* __get_tls_enhanced_tags(conn_tuple_t* normalized_tup) {
+    tls_info_wrapper_t *wrapper = __get_tls_enhanced_tags_wrapper(normalized_tup);
+    return wrapper ? &wrapper->info : NULL;
 }
 
 // Returns the TLS tags for an already-normalized tuple, creating an empty entry if there isn't one.
@@ -60,7 +65,8 @@ static __always_inline tls_info_t* __get_or_create_tls_enhanced_tags(conn_tuple_
     return tags;
 }
 
-// merge_tls_info modifies `this` by merging it with `that`
+// merge_tls_info fills the fields of `this` that are not set with those of `that`, and adds its offered versions.
+// Only for two views of the same handshake.
 static __always_inline void merge_tls_info(tls_info_t *this, tls_info_t *that) {
     if (!this || !that) {
         return;
@@ -173,8 +179,13 @@ static __always_inline void update_protocol_classification_information(conn_tupl
     mark_protocol_direction(flipped, protocol_stack);
     merge_protocol_stacks(&stats->protocol_stack, protocol_stack);
 
+    // A tuple's TLS tags entry holds the tags of the latest handshake on it, which a new ClientHello resets, so it
+    // replaces what the connection holds: a new connection on a reused tuple must not keep the previous one's tags.
     tls_info_t *tls_tags = __get_tls_enhanced_tags(&conn_tuple_copy);
-    merge_tls_info(&stats->tls_tags, tls_tags);
+    const bool tls_tags_found = tls_tags != NULL;
+    if (tls_tags_found) {
+        stats->tls_tags = *tls_tags;
+    }
 
     conn_tuple_t skb_tup;
     if (!get_skb_tuple(t, &conn_tuple_copy, &skb_tup, &flipped)) {
@@ -188,8 +199,16 @@ static __always_inline void update_protocol_classification_information(conn_tupl
     mark_protocol_direction(flipped, protocol_stack);
     merge_protocol_stacks(&stats->protocol_stack, protocol_stack);
 
+    // The NAT'd tuple is another view of the same handshake
     tls_tags = __get_tls_enhanced_tags(&conn_tuple_copy);
-    merge_tls_info(&stats->tls_tags, tls_tags);
+    if (!tls_tags) {
+        return;
+    }
+    if (tls_tags_found) {
+        merge_tls_info(&stats->tls_tags, tls_tags);
+    } else {
+        stats->tls_tags = *tls_tags;
+    }
 }
 
 static __always_inline void determine_connection_direction(conn_tuple_t *t, conn_stats_ts_t *conn_stats) {

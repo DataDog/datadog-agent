@@ -42,6 +42,8 @@ typedef struct {
 typedef struct {
     __u64 updated;
     tls_info_t info;
+    // The last two bytes of the random of the ClientHello that started the handshake in info
+    __u16 client_random_tail;
 } tls_info_wrapper_t;
 
 typedef struct {

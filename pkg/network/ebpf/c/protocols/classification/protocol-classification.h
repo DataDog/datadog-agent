@@ -175,9 +175,8 @@ __maybe_unused static __always_inline void protocol_classifier_entrypoint(struct
     if (encryption_layer_known) {
         // The socket filter can't see past the encryption layer (USM's uprobes classify the inner protocol on
         // decrypted data in a separate program), so the only thing left to do here is extract ClientHello/ServerHello
-        // tags. Let those records through and skip everything else. Letting them through also lets a new connection
-        // that reuses a leaked connection_protocol entry's tuple get its handshake parsed, as long as the stale entry
-        // has no application layer set; otherwise the TLS block below is skipped and the stale tags remain.
+        // tags. Let those records through and skip everything else, whatever the application layer: a new connection
+        // that reuses a leaked connection_protocol entry's tuple must get its own handshake parsed.
         if (!is_tls_record || tls_hdr.content_type != TLS_HANDSHAKE) {
             return;
         }
@@ -199,7 +198,7 @@ __maybe_unused static __always_inline void protocol_classifier_entrypoint(struct
 
     protocol_stack_t *protocol_stack = NULL;
 
-    if (app_layer_may_be_tls && is_tls_record) {
+    if ((app_layer_may_be_tls || encryption_layer_known) && is_tls_record) {
         protocol_stack = __get_or_create_protocol_stack(&normalized_tup);
         if (!protocol_stack) {
             return;
@@ -267,7 +266,7 @@ __maybe_unused static __always_inline void protocol_classifier_entrypoint_tls_ha
     if (!classification_ctx) {
         return;
     }
-    tls_info_t* tls_info = get_tls_enhanced_tags(&classification_ctx->tuple);
+    tls_info_wrapper_t* tls_info = get_tls_enhanced_tags_wrapper(&classification_ctx->tuple);
     if (!tls_info) {
         return;
     }
@@ -279,7 +278,7 @@ __maybe_unused static __always_inline void protocol_classifier_entrypoint_tls_ha
     if (!classification_ctx) {
         return;
     }
-    tls_info_t* tls_info = get_tls_enhanced_tags(&classification_ctx->tuple);
+    tls_info_wrapper_t* tls_info = get_tls_enhanced_tags_wrapper(&classification_ctx->tuple);
     if (!tls_info) {
         return;
     }
