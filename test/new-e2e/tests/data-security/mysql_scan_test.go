@@ -39,7 +39,7 @@ type mysqlScanSuite struct {
 }
 
 func TestMysqlScanFixtures(t *testing.T) {
-	require.NotEmpty(t, mysqlDatasecurityCheckYAML())
+	require.NotEmpty(t, datasecurityCheckYAML(mysqlDatasecurityYAML, mysqlScanScenarios))
 	require.NotEmpty(t, mysqlScanScenarios)
 	for _, sc := range mysqlScanScenarios {
 		require.NotEmpty(t, sc.expected, sc.name)
@@ -52,7 +52,7 @@ func TestMysqlScanFixtures(t *testing.T) {
 func TestDataSecurityMysqlScan(t *testing.T) {
 	t.Parallel()
 	e2e.Run(t, &mysqlScanSuite{}, e2e.WithPulumiProvisioner(
-		mysqlScanProvisioner(agentparams.WithIntegration("datasecurity.d", mysqlDatasecurityCheckYAML())), nil))
+		mysqlScanProvisioner(agentparams.WithIntegration("datasecurity.d", datasecurityCheckYAML(mysqlDatasecurityYAML, mysqlScanScenarios))), nil))
 }
 
 // SetupSuite skips before BaseSuite.SetupSuite, so a disabled suite provisions nothing.

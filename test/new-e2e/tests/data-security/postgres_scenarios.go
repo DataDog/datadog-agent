@@ -24,7 +24,7 @@ var datasecurityYAML string
 //go:embed fixtures/scenarios/*.yaml
 var scenarioFS embed.FS
 
-type postgresScanScenario struct {
+type scanScenario struct {
 	name     string
 	scanData []map[string]any
 	expected []*sds.SdsResultPayload
@@ -36,11 +36,11 @@ type scenarioFile struct {
 	Expected []map[string]any `yaml:"expected"`
 }
 
-var postgresScanScenarios = loadPostgresScanScenarios()
+var postgresScanScenarios = loadScanScenarios(scenarioFS, "fixtures/scenarios")
 
-func datasecurityCheckYAML() string {
+func datasecurityCheckYAML(checkYAML string, scenarios []scanScenario) string {
 	scanData := make([]map[string]any, 0)
-	for _, scenario := range postgresScanScenarios {
+	for _, scenario := range scenarios {
 		scanData = append(scanData, scenario.scanData...)
 	}
 
@@ -48,7 +48,7 @@ func datasecurityCheckYAML() string {
 		InitConfig map[string]any   `yaml:"init_config"`
 		Instances  []map[string]any `yaml:"instances"`
 	}
-	if err := yaml.Unmarshal([]byte(datasecurityYAML), &doc); err != nil {
+	if err := yaml.Unmarshal([]byte(checkYAML), &doc); err != nil {
 		panic("datasecurity.yaml: " + err.Error())
 	}
 	if len(doc.Instances) != 1 {
@@ -62,15 +62,15 @@ func datasecurityCheckYAML() string {
 	return string(body)
 }
 
-func loadPostgresScanScenarios() []postgresScanScenario {
-	files := mustReadScenarioFiles()
-	scenarios := make([]postgresScanScenario, 0, len(files))
+func loadScanScenarios(fsys fs.FS, dir string) []scanScenario {
+	files := mustReadScenarioFiles(fsys, dir)
+	scenarios := make([]scanScenario, 0, len(files))
 	for _, file := range files {
 		expected := make([]*sds.SdsResultPayload, 0, len(file.Expected))
 		for _, raw := range file.Expected {
 			expected = append(expected, mustSDSResult(file.Name, raw))
 		}
-		scenarios = append(scenarios, postgresScanScenario{
+		scenarios = append(scenarios, scanScenario{
 			name:     file.Name,
 			scanData: file.ScanData,
 			expected: expected,
@@ -79,10 +79,10 @@ func loadPostgresScanScenarios() []postgresScanScenario {
 	return scenarios
 }
 
-func mustReadScenarioFiles() []scenarioFile {
-	entries, err := fs.ReadDir(scenarioFS, "fixtures/scenarios")
+func mustReadScenarioFiles(fsys fs.FS, dir string) []scenarioFile {
+	entries, err := fs.ReadDir(fsys, dir)
 	if err != nil {
-		panic("fixtures/scenarios: " + err.Error())
+		panic(dir + ": " + err.Error())
 	}
 	names := make([]string, 0, len(entries))
 	for _, entry := range entries {
@@ -95,8 +95,8 @@ func mustReadScenarioFiles() []scenarioFile {
 
 	files := make([]scenarioFile, 0, len(names))
 	for _, name := range names {
-		path := "fixtures/scenarios/" + name
-		raw, err := scenarioFS.ReadFile(path)
+		path := dir + "/" + name
+		raw, err := fs.ReadFile(fsys, path)
 		if err != nil {
 			panic(path + ": " + err.Error())
 		}
