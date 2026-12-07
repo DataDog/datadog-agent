@@ -183,15 +183,12 @@ static __always_inline u32 get_namespace_nr_from_task_struct(struct task_struct 
     return namespace_nr;
 }
 
-static __always_inline struct process_event_t *new_process_event(u8 is_fork) {
+static __always_inline struct process_event_t *new_process_event() {
     u32 key = bpf_get_current_pid_tgid() % EVENT_GEN_SIZE;
     struct process_event_t *evt = bpf_map_lookup_elem(&process_event_gen, &key);
 
     if (evt) {
         __builtin_memset(evt, 0, sizeof(*evt));
-        if (!is_fork) {
-            evt->event.flags |= EVENT_FLAGS_ACTIVITY_DUMP_SAMPLE;
-        }
     }
 
     return evt;

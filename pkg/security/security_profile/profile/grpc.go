@@ -9,18 +9,10 @@
 package profile
 
 import (
-	"errors"
-	"fmt"
-	"path/filepath"
 	"time"
 
 	"github.com/DataDog/datadog-agent/pkg/security/config"
 	"github.com/DataDog/datadog-agent/pkg/security/proto/api"
-	"github.com/DataDog/datadog-agent/pkg/security/secl/containerutils"
-	"github.com/DataDog/datadog-agent/pkg/security/secl/model"
-	mtdt "github.com/DataDog/datadog-agent/pkg/security/security_profile/activity_tree/metadata"
-	"github.com/DataDog/datadog-agent/pkg/security/utils"
-	"github.com/DataDog/datadog-agent/pkg/util/ktime"
 )
 
 // ToSecurityActivityDumpMessage returns a pointer to a SecurityActivityDumpMessage
@@ -38,7 +30,7 @@ func (p *Profile) ToSecurityActivityDumpMessage(timeout time.Duration, storageRe
 		Host:    p.Header.Host,
 		Source:  p.Header.Source,
 		Service: p.Header.Service,
-		Tags:    p.tags,
+		Tags:    p.getDumpTags(),
 		Storage: storage,
 		Metadata: &api.MetadataMessage{
 			AgentVersion:      p.Metadata.AgentVersion,
@@ -73,74 +65,8 @@ func (p *Profile) ToSecurityActivityDumpMessage(timeout time.Duration, storageRe
 	return msg
 }
 
-// NewProfileFromActivityDumpMessage returns a new Profile from a ActivityDumpMessage.
-func NewProfileFromActivityDumpMessage(msg *api.ActivityDumpMessage) (*Profile, map[config.StorageFormat][]config.StorageRequest, error) {
-	metadata := msg.GetMetadata()
-	if metadata == nil {
-		return nil, nil, errors.New("couldn't create new Profile: missing activity dump metadata")
-	}
-
-	startTime, err := time.Parse(time.RFC822, metadata.GetStart())
-	if err != nil {
-		return nil, nil, fmt.Errorf("couldn't parse start time [%s]: %w", metadata.GetStart(), err)
-	}
-	timeout, err := time.ParseDuration(metadata.GetTimeout())
-	if err != nil {
-		return nil, nil, fmt.Errorf("couldn't parse timeout [%s]: %w", metadata.GetTimeout(), err)
-	}
-
-	p := New(WithDifferentiateArgs(metadata.GetDifferentiateArgs()))
-	p.Header.Host = msg.GetHost()
-	p.Header.Service = msg.GetService()
-	p.Header.Source = msg.GetSource()
-	p.AddTags(msg.GetTags())
-	p.Metadata = mtdt.Metadata{
-		AgentVersion:      metadata.GetAgentVersion(),
-		AgentCommit:       metadata.GetAgentCommit(),
-		KernelVersion:     metadata.GetKernelVersion(),
-		LinuxDistribution: metadata.GetLinuxDistribution(),
-		Name:              metadata.GetName(),
-		ProtobufVersion:   metadata.GetProtobufVersion(),
-		DifferentiateArgs: metadata.GetDifferentiateArgs(),
-		ContainerID:       containerutils.ContainerID(metadata.GetContainerID()),
-		CGroupContext: model.CGroupContext{
-			CGroupID: containerutils.CGroupID(metadata.GetCGroupID()),
-		},
-		Start: startTime,
-		End:   startTime.Add(timeout),
-		Size:  metadata.GetSize(),
-		Arch:  metadata.GetArch(),
-	}
-	p.Header.DNSNames = utils.NewStringKeys(msg.GetDNSNames())
-
-	// parse requests from message
-	storageRequests := make(map[config.StorageFormat][]config.StorageRequest)
-	for _, request := range msg.GetStorage() {
-		storageType, err := config.ParseStorageType(request.GetType())
-		if err != nil {
-			// invalid storage type, ignore
-			continue
-		}
-		storageFormat, err := config.ParseStorageFormat(request.GetFormat())
-		if err != nil {
-			// invalid storage type, ignore
-			continue
-		}
-		storageRequests[storageFormat] = append(storageRequests[storageFormat], config.NewStorageRequest(
-			storageType,
-			storageFormat,
-			request.GetCompression(),
-			filepath.Base(request.File),
-		))
-	}
-
-	// are we missing the storage requests and the load controller config?
-
-	return p, storageRequests, nil
-}
-
 // ToSecurityProfileMessage returns a SecurityProfileMessage filled with the content of the current Security Profile
-func (p *Profile) ToSecurityProfileMessage(timeResolver *ktime.Resolver) *api.SecurityProfileMessage {
+func (p *Profile) ToSecurityProfileMessage() *api.SecurityProfileMessage {
 	p.Lock()
 	defer p.Unlock()
 
@@ -154,13 +80,10 @@ func (p *Profile) ToSecurityProfileMessage(timeResolver *ktime.Resolver) *api.Se
 	}
 
 	msg := &api.SecurityProfileMessage{
-		LoadedInKernel:          p.LoadedInKernel.Load(),
-		LoadedInKernelTimestamp: timeResolver.ResolveMonotonicTimestamp(p.LoadedNano.Load()).String(),
 		Selector: &api.WorkloadSelectorMessage{
 			Name: p.selector.Image,
 			Tag:  imageTags,
 		},
-		ProfileCookie: p.profileCookie,
 		Metadata: &api.MetadataMessage{
 			Name: p.Metadata.Name,
 		},

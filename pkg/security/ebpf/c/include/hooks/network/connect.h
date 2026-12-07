@@ -74,7 +74,7 @@ static __always_inline int sys_connect_ret_impl(void *ctx, int retval, enum TAIL
     event->family = syscall->connect.family;
     event->port = syscall->connect.port;
     event->protocol = syscall->connect.protocol;
-    event->event.flags = (syscall->resolver.flags & RESOLVER_FLAG_SAVED_BY_ACTIVITY_DUMP ? (EVENT_FLAGS_SAVED_BY_AD | EVENT_FLAGS_ACTIVITY_DUMP_SAMPLE) : 0);
+    event->event.flags = (syscall->resolver.flags & RESOLVER_FLAG_SAVED_BY_ACTIVITY_DUMP ? EVENT_FLAGS_SAVED_BY_AD : 0);
     event->sample_cookie = syscall->sample_cookie;
 
     struct proc_cache_t *entry;

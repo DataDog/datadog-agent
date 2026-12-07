@@ -31,7 +31,7 @@ func (m *ManagerV2) ListSecurityProfiles(_ *api.SecurityProfileListParams) (*api
 	defer m.profilesLock.Unlock()
 
 	for _, p := range m.profiles {
-		msg := p.ToSecurityProfileMessage(m.resolvers.TimeResolver)
+		msg := p.ToSecurityProfileMessage()
 		out.Profiles = append(out.Profiles, msg)
 	}
 

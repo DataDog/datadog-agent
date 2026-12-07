@@ -359,18 +359,6 @@ func (e *Event) AddToFlags(flag uint32) {
 	e.Flags |= flag
 }
 
-// ResetAnomalyDetectionEvent removes the anomaly detection event flag
-func (e *Event) ResetAnomalyDetectionEvent() {
-	if e.IsAnomalyDetectionEvent() {
-		e.RemoveFromFlags(EventFlagsAnomalyDetectionEvent)
-	}
-}
-
-// RemoveFromFlags remove a flag to the event
-func (e *Event) RemoveFromFlags(flag uint32) {
-	e.Flags ^= flag
-}
-
 // GetType returns the event type
 func (e *Event) GetType() string {
 	return EventType(e.Type).String()

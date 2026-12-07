@@ -610,16 +610,6 @@ func TestCollapseBucket_RewritesPathnames(t *testing.T) {
 	}
 }
 
-func TestRulePathFromProfilePath(t *testing.T) {
-	assert.Equal(t, `~"/var/job/*/out.log"`, rulePathFromProfilePath("/var/job/<num>/out.log", []bool{false, false, true, false}))
-	assert.Equal(t, `~"/tmp/sess-*"`, rulePathFromProfilePath("/tmp/sess-<alpha>", []bool{false, true}))
-	assert.Equal(t, `"/etc/passwd"`, rulePathFromProfilePath("/etc/passwd", []bool{false, false}))
-	assert.Equal(t, `~"/var/run/docker/overlay2/*/merged"`, rulePathFromProfilePath("/var/run/docker/overlay2/<container_id>/merged", []bool{false, false, false, false, true, false}))
-	assert.Equal(t, `~"/sys/fs/cgroup/kubepods-*.slice"`, rulePathFromProfilePath("/sys/fs/cgroup/kubepods-<any>.slice", []bool{false, false, false, true}))
-	// a real file named like a placeholder is not a glob
-	assert.Equal(t, `"/tmp/<any>"`, rulePathFromProfilePath("/tmp/<any>", []bool{false, false}))
-}
-
 // The PathsReducer writes placeholders, so its output is a pattern node
 // from the first event, in every tree type.
 func TestInsertFileEvent_ReducerWritesPatternNodes(t *testing.T) {
@@ -696,15 +686,6 @@ func TestInsertFileEvent_PlaceholderLikeFileNameStaysLiteral(t *testing.T) {
 	assert.False(t, tmp.Children["<any>"].IsPattern)
 	assert.True(t, insert("/tmp/other"), "nor after a reload")
 	assert.False(t, insert("/tmp/<any>"), "the literal file itself is still known")
-
-	at := &ActivityTree{Stats: stats, ProcessNodes: []*ProcessNode{pn}}
-	fimPaths, _ := at.ExtractPaths(false, true, false)
-	var rulePaths []string
-	for _, paths := range fimPaths {
-		rulePaths = append(rulePaths, paths...)
-	}
-	assert.Contains(t, rulePaths, `"/tmp/<any>"`)
-	assert.NotContains(t, rulePaths, `~"/tmp/*"`)
 }
 
 func TestMergeChildren_SkipsPlaceholderLikeNames(t *testing.T) {

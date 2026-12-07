@@ -24,7 +24,6 @@ import (
 
 	"github.com/DataDog/datadog-agent/pkg/security/resolvers"
 	sprocess "github.com/DataDog/datadog-agent/pkg/security/resolvers/process"
-	"github.com/DataDog/datadog-agent/pkg/security/secl/containerutils"
 	"github.com/DataDog/datadog-agent/pkg/security/secl/model"
 	"github.com/DataDog/datadog-agent/pkg/security/utils"
 	"github.com/DataDog/datadog-agent/pkg/security/utils/pathutils"
@@ -132,30 +131,6 @@ func newProcessInfo(p *model.Process, resolver *sprocess.EBPFResolver) ProcessIn
 		ArgsTruncated: pc.ArgsTruncated,
 		Envs:          pc.Envs,
 		EnvsTruncated: pc.EnvsTruncated,
-	}
-}
-
-// ToModelProcess rebuilds a model.Process from the slim ProcessInfo.
-func (pi *ProcessInfo) ToModelProcess(containerID containerutils.ContainerID) model.Process {
-	return model.Process{
-		PIDContext:       model.PIDContext{Pid: pi.Pid, Tid: pi.Tid, PPid: pi.PPid},
-		Cookie:           pi.Cookie,
-		IsThread:         pi.IsThread,
-		IsExecExec:       pi.IsExecExec,
-		FileEvent:        pi.FileEvent,
-		CGroup:           pi.CGroup,
-		ContainerContext: model.ContainerContext{ContainerID: containerID},
-		TTYName:          pi.TTYName,
-		Comm:             pi.Comm,
-		ForkTime:         pi.ForkTime,
-		ExitTime:         pi.ExitTime,
-		ExecTime:         pi.ExecTime,
-		Credentials:      pi.Credentials,
-		Argv0:            pi.Argv0,
-		Argv:             pi.Argv,
-		ArgsTruncated:    pi.ArgsTruncated,
-		Envs:             pi.Envs,
-		EnvsTruncated:    pi.EnvsTruncated,
 	}
 }
 
@@ -697,45 +672,6 @@ func (pn *ProcessNode) applyImageTagOnLineageIfNeeded(imageTagID uint64) {
 	for parent != nil {
 		parent.AppendImageTagID(imageTagID, pn.Process.ExecTime)
 		parent = parent.GetParent()
-	}
-}
-
-// TagAllNodes tags this process, its files/dns/socks and childrens with the given image tag
-func (pn *ProcessNode) TagAllNodes(imageTagID uint64, timestamp time.Time) {
-	if imageTagID == 0 {
-		return
-	}
-
-	pn.AppendImageTagID(imageTagID, timestamp)
-	for _, file := range pn.Files {
-		file.tagAllNodes(imageTagID, timestamp)
-	}
-	for _, dns := range pn.DNSNames {
-		dns.AppendImageTagID(imageTagID, timestamp)
-	}
-	for _, sock := range pn.Sockets {
-		sock.AppendImageTagID(imageTagID, timestamp)
-		for _, bind := range sock.Bind {
-			bind.AppendImageTagID(imageTagID, timestamp)
-		}
-		for _, conn := range sock.Connect {
-			conn.AppendImageTagID(imageTagID, timestamp)
-		}
-	}
-	for _, scall := range pn.Syscalls {
-		scall.AppendImageTagID(imageTagID, timestamp)
-	}
-	for _, imds := range pn.IMDSEvents {
-		imds.AppendImageTagID(imageTagID, timestamp)
-	}
-	for _, device := range pn.NetworkDevices {
-		device.appendImageTag(imageTagID, timestamp)
-	}
-	for _, capabilityNode := range pn.Capabilities {
-		capabilityNode.AppendImageTagID(imageTagID, timestamp)
-	}
-	for _, child := range pn.Children {
-		child.TagAllNodes(imageTagID, timestamp)
 	}
 }
 

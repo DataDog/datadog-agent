@@ -2201,35 +2201,6 @@ func (m *ManagerV2) ensureVersionContext(secprof *profile.Profile, tag string, w
 	}
 }
 
-// FillProfileContextFromWorkloadID fills the given ctx with workload id infos
-func (m *ManagerV2) FillProfileContextFromWorkloadID(id containerutils.WorkloadID, ctx *model.SecurityProfileContext, imageTag string) {
-	if !m.config.RuntimeSecurity.SecurityProfileV2Enabled {
-		return
-	}
-
-	m.profilesLock.Lock()
-	defer m.profilesLock.Unlock()
-
-	// Iterate through profiles and their instances to find matching workload
-	for _, prof := range m.profiles {
-		prof.InstancesLock.Lock()
-		for _, instance := range prof.Instances {
-			instance.Lock()
-			if instance.GetWorkloadID() == id {
-				ctx.Name = prof.Metadata.Name
-				if tags, ok := prof.GetVersionContextTags(imageTag); ok {
-					ctx.Tags = tags
-				}
-				instance.Unlock()
-				prof.InstancesLock.Unlock()
-				return
-			}
-			instance.Unlock()
-		}
-		prof.InstancesLock.Unlock()
-	}
-}
-
 // incrementInsertionError records an event error or an unexpected activity-tree insertion failure
 // for the given event type and outcome, categorizing err into a bounded error-type label.
 func (m *ManagerV2) incrementInsertionError(eventType model.EventType, err error, outcome string) {

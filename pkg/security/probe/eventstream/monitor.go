@@ -131,9 +131,6 @@ type Monitor struct {
 
 	// lastTimestamp is used to track the timestamp of the last event retrieved from the perf map
 	lastTimestamp uint64
-
-	// call that can be used to get notify when events are lost
-	onEventLost func(perfMapName string, perEvent map[string]uint64)
 }
 
 type ringBufferStatMap struct {
@@ -147,7 +144,7 @@ type statMap struct {
 }
 
 // NewEventStreamMonitor instantiates a new event statistics counter
-func NewEventStreamMonitor(config *config.Config, eRPC *erpc.ERPC, manager *manager.Manager, statsdClient statsd.ClientInterface, onEventLost func(perfMapName string, perEvent map[string]uint64), useRingBuffers bool) (*Monitor, error) {
+func NewEventStreamMonitor(config *config.Config, eRPC *erpc.ERPC, manager *manager.Manager, statsdClient statsd.ClientInterface, useRingBuffers bool) (*Monitor, error) {
 	pbm := Monitor{
 		config:              config,
 		statsdClient:        statsdClient,
@@ -162,8 +159,6 @@ func NewEventStreamMonitor(config *config.Config, eRPC *erpc.ERPC, manager *mana
 		kernelStats:       make(map[string][][model.MaxKernelEventType]MapStats),
 		readLostEvents:    make(map[string][]*atomic.Uint64),
 		invalidEventStats: make(map[string][maxInvalidEventCause]*GenericStats),
-
-		onEventLost: onEventLost,
 	}
 	numCPU, err := lib.PossibleCPU()
 	if err != nil {
@@ -595,9 +590,6 @@ func (pbm *Monitor) collectAndSendKernelStats(client statsd.ClientInterface) err
 
 	// loop through the statistics buffers of each perf map
 	for perfMapName, statsMap := range pbm.perfBufferStatsMaps {
-		// total and perEvent are used for alerting
-		var total uint64
-		perEvent := map[string]uint64{}
 		mapNameTag := "map:" + perfMapName
 		tags[1] = mapNameTag
 
@@ -624,11 +616,6 @@ func (pbm *Monitor) collectAndSendKernelStats(client statsd.ClientInterface) err
 					return nil
 				}
 
-				// make sure perEvent is properly initialized
-				if _, ok := perEvent[evtType.String()]; !ok {
-					perEvent[evtType.String()] = 0
-				}
-
 				// Update stats to avoid sending twice the same data points
 				if tmpCount = pbm.swapKernelEventBytes(evtType, perfMapName, cpu, stats.Bytes.Load()); tmpCount <= stats.Bytes.Load() {
 					stats.Bytes.Sub(tmpCount)
@@ -643,8 +630,6 @@ func (pbm *Monitor) collectAndSendKernelStats(client statsd.ClientInterface) err
 				if err := pbm.sendKernelStats(client, stats, tags); err != nil {
 					return err
 				}
-				total += stats.Lost.Load()
-				perEvent[evtType.String()] += stats.Lost.Load()
 			}
 		}
 		if err := iterator.Err(); err != nil {
@@ -662,13 +647,6 @@ func (pbm *Monitor) collectAndSendKernelStats(client statsd.ClientInterface) err
 			tags := []string{pbm.config.StatsTagsCardinality, mapNameTag, units.ToString(int64(statsMap.ebpfRingBufferMap.capacity), 1024, "", "M")}
 			if err := client.Gauge(metrics.MetricPerfBufferBytesInUse, float64(ringUsage*100/statsMap.ebpfRingBufferMap.capacity), tags, 1.0); err != nil {
 				return err
-			}
-		}
-
-		// send an alert if events were lost
-		if total > 0 {
-			if pbm.onEventLost != nil {
-				pbm.onEventLost(perfMapName, perEvent)
 			}
 		}
 	}

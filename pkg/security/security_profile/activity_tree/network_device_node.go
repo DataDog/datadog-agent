@@ -42,12 +42,6 @@ func NewNetworkDeviceNode(ctx *model.NetworkDeviceContext, generationType NodeGe
 	return node
 }
 
-func (netdevice *NetworkDeviceNode) appendImageTag(imageTagID uint64, timestamp time.Time) {
-	for _, flow := range netdevice.FlowNodes {
-		flow.AppendImageTagID(imageTagID, timestamp)
-	}
-}
-
 func (netdevice *NetworkDeviceNode) evictImageTag(imageTagID uint64) (bool, int64) {
 	var removed int64
 	for key, flow := range netdevice.FlowNodes {
