@@ -219,7 +219,10 @@ def build(
                 gcflags=gcflags,
                 ldflags=ldflags,
                 build_tags=build_tags,
-                check_deadcode=os.getenv("DEPLOY_AGENT") == "true",
+                # dumpdep produces a huge symbol-dependency dump (30MB+ for the
+                # agent); skip the dead-code check for the AIX cross build, whose
+                # log would otherwise be flooded by it on a link failure.
+                check_deadcode=os.getenv("DEPLOY_AGENT") == "true" and target_platform != "aix",
                 coverage=os.getenv("E2E_COVERAGE_PIPELINE") == "true",
                 fips_backend=flavor.fips_backend(),
                 install_path=install_path,
