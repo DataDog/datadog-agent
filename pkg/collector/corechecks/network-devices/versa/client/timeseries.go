@@ -14,7 +14,9 @@ import (
 // that the positional parser for the endpoint can consume it unchanged.
 type timeseriesRow struct {
 	timestamp int64
-	row       []interface{}
+	// closedAt is when the bucket closed: the start of the next bucket in the response.
+	closedAt int64
+	row      []interface{}
 }
 
 // timeseriesLayout describes how to rebuild tableData shaped rows from a timeseries
@@ -152,6 +154,9 @@ func flattenTimeseries(series []AnalyticsTimeseries, metrics []string, groupBy i
 	// wall clock aligned buckets, so any older bucket is closed, whichever entity it
 	// belongs to. Null points count: a still filling bucket can come back as all nulls.
 	var newest int64
+	// starts holds every bucket start in the response, null points included, so a
+	// bucket's close time is the next start after its own.
+	starts := make(map[int64]struct{})
 
 	for _, s := range series {
 		index, ok := metricIndex[s.Metric]
@@ -173,6 +178,7 @@ func flattenTimeseries(series []AnalyticsTimeseries, metrics []string, groupBy i
 			if !ok {
 				continue
 			}
+			starts[int64(millis)] = struct{}{}
 			if int64(millis) > newest {
 				newest = int64(millis)
 			}
@@ -199,6 +205,16 @@ func flattenTimeseries(series []AnalyticsTimeseries, metrics []string, groupBy i
 		names = append(names, name)
 	}
 	sort.Strings(names)
+
+	sortedStarts := make([]int64, 0, len(starts))
+	for start := range starts {
+		sortedStarts = append(sortedStarts, start)
+	}
+	sort.Slice(sortedStarts, func(i, j int) bool { return sortedStarts[i] < sortedStarts[j] })
+	closedAt := func(timestamp int64) int64 {
+		i := sort.Search(len(sortedStarts), func(i int) bool { return sortedStarts[i] > timestamp })
+		return sortedStarts[i] // a row is never the newest, so a later start exists
+	}
 
 	var rows []timeseriesRow
 	var counts flattenCounts
@@ -239,7 +255,7 @@ func flattenTimeseries(series []AnalyticsTimeseries, metrics []string, groupBy i
 				row = append(row, field)
 			}
 			row = append(row, b.values...)
-			rows = append(rows, timeseriesRow{timestamp: timestamp, row: row})
+			rows = append(rows, timeseriesRow{timestamp: timestamp, closedAt: closedAt(timestamp), row: row})
 		}
 	}
 

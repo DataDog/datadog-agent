@@ -518,7 +518,7 @@ func getTimeseriesAnalytics[T any](
 	}
 	for i := range parsed {
 		if entry, ok := any(&parsed[i]).(timestamped); ok {
-			entry.setTimestamp(rows[i].timestamp)
+			entry.setBucket(rows[i].timestamp, rows[i].closedAt)
 		}
 	}
 

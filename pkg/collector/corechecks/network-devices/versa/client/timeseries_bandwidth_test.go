@@ -121,8 +121,10 @@ func TestGetAnalyticsInterfacesTimeseries(t *testing.T) {
 	assert.Equal(t, AnalyticsInterfaceMetrics{
 		DrillKey: "site-001,circuit-a,eth-1", Site: "site-001", AccessCkt: "circuit-a", Interface: "eth-1",
 		RxUtil: 1, TxUtil: 11, VolumeRx: 21, VolumeTx: 31, Volume: 41, BandwidthRx: 51, BandwidthTx: 61, Bandwidth: 71,
-		Timestamp: bandwidthBuckets[0],
+		Timestamp: bandwidthBuckets[0], ClosedAt: bandwidthBuckets[1],
 	}, metrics[0])
+	// The last published bucket closed when the held back newest one started.
+	assert.Equal(t, bandwidthBuckets[2], metrics[1].ClosedAt)
 	assert.Equal(t, bandwidthBuckets[1], metrics[1].Timestamp)
 	assert.Equal(t, "site-002", metrics[2].Site)
 	// The layout follows the group by fields, so no tableData call is needed.

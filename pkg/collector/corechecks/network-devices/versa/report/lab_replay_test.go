@@ -576,3 +576,66 @@ func newestBucket(t *testing.T, raw []byte) int64 {
 	}
 	return newest
 }
+
+// Two runs over the same lab response, a few minutes into the newest bucket: the newest is
+// held back on both, every other complete bucket goes out on the first, and only the
+// buckets that closed when the newest started, inside the settle window, go out again.
+func TestLabReplaySettleWindow(t *testing.T) {
+	for _, ep := range labEndpoints {
+		t.Run(ep.name, func(t *testing.T) {
+			raw := readLab(t, ep.name+"_timeseries")
+			newest := newestBucket(t, raw)
+			setTimeNow(t, mockTimeNow)
+			now := time.UnixMilli(newest).Add(3 * time.Minute)
+			pinDedupeClock(t, now)
+			buckets, total := expectedBuckets(t, raw)
+			// A bucket closes when the next bucket in the response starts.
+			var resp client.AnalyticsTimeseriesResponse
+			require.NoError(t, json.Unmarshal(raw, &resp))
+			startSet := map[int64]bool{}
+			for _, s := range resp.Data {
+				for _, p := range s.Data {
+					startSet[int64(p[0].(float64))] = true
+				}
+			}
+			var starts []int64
+			for ts := range startSet {
+				starts = append(starts, ts)
+			}
+			sort.Slice(starts, func(i, j int) bool { return starts[i] < starts[j] })
+			settling := 0
+			for _, list := range buckets {
+				for _, ms := range list {
+					next := starts[sort.Search(len(starts), func(i int) bool { return starts[i] > ms })]
+					if next >= now.Add(-settleWindow).UnixMilli() {
+						settling++
+					}
+				}
+			}
+
+			c, _ := labClient(t, ep, client.QueryTypeTimeseries)
+			ms := mocksender.NewMockSender(t, "testID")
+			ms.On("GaugeWithTimestamp", mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything).Return(nil)
+			ms.On("Commit").Return()
+			s := NewSender(ms, "default")
+			gauge := versaMetricPrefix + ep.gauges[0]
+			sent := func() (n int) {
+				for _, call := range ms.Calls {
+					if call.Method == "GaugeWithTimestamp" && call.Arguments.String(0) == gauge {
+						require.NotEqual(t, float64(newest)/1000, call.Arguments.Get(4), "newest held back")
+						n++
+					}
+				}
+				return n
+			}
+			_, err := ep.collect(c, s)
+			require.NoError(t, err)
+			s.Commit()
+			require.Equal(t, total, sent())
+			_, err = ep.collect(c, s)
+			require.NoError(t, err)
+			require.Positive(t, settling)
+			require.Equal(t, total+settling, sent())
+		})
+	}
+}

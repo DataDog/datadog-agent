@@ -2113,7 +2113,8 @@ func TestSendSLAMetricsDedupeAcrossOverlappingWindows(t *testing.T) {
 	mockSender.On("GaugeWithTimestamp", mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything).Return()
 	s := NewSender(mockSender, "default")
 	const key = "site-001,hub-001,circuit-a,circuit-a,fc_ef"
-	const start = int64(1704067200000)
+	// An hour before the default start, so the newest bucket is past the settle window.
+	const start = int64(1704067200000 - 3600000)
 
 	s.SendSLAMetrics("tenant-1", slaBuckets(key, start, 15), nil)
 	mockSender.AssertNumberOfCalls(t, "GaugeWithTimestamp", 15*6)
@@ -2514,4 +2515,54 @@ func TestBucketsOlderThanTheDedupeHorizonAreNotSent(t *testing.T) {
 		}
 	}
 	mockSender.AssertNumberOfCalls(t, "GaugeWithTimestamp", 4)
+}
+
+// A closed bucket inside the settle window is re-sent on every run at the same timestamp,
+// so the later value replaces the earlier one; an older one is sent once. The watermark
+// is not moved back by a re-send.
+func TestSettleWindowResendsRecentlyClosedBuckets(t *testing.T) {
+	now := time.Date(2024, 1, 1, 12, 0, 0, 0, time.UTC)
+	setTimeNow(t, func() time.Time { return now })
+	pinDedupeClock(t, now)
+	mockSender := mocksender.NewMockSender(t, "testID")
+	mockSender.On("GaugeWithTimestamp", mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything).Return(nil)
+	mockSender.On("Commit").Return()
+	s := NewSender(mockSender, "default")
+
+	bucket := func(key string, closedAgo time.Duration, value float64) client.LinkUsageMetrics {
+		closed := now.Add(-closedAgo)
+		return client.LinkUsageMetrics{DrillKey: key, Site: key, VolumeTx: value,
+			Timestamp: closed.Add(-15 * time.Minute).UnixMilli(), ClosedAt: closed.UnixMilli()}
+	}
+	volumes := func(key string) []float64 {
+		var out []float64
+		for _, call := range mockSender.Calls {
+			if call.Method == "GaugeWithTimestamp" && call.Arguments.String(0) == versaMetricPrefix+"link.volume_tx" && strings.Contains(strings.Join(call.Arguments.Get(3).([]string), ","), "site:"+key) {
+				out = append(out, call.Arguments.Get(1).(float64))
+			}
+		}
+		return out
+	}
+
+	s.SendLinkUsageMetrics("tenant-1", []client.LinkUsageMetrics{bucket("site-001", 3*time.Minute, 1), bucket("site-002", 20*time.Minute, 1)}, nil)
+	s.Commit()
+	s.SendLinkUsageMetrics("tenant-1", []client.LinkUsageMetrics{bucket("site-001", 3*time.Minute, 2), bucket("site-002", 20*time.Minute, 2)}, nil)
+	s.Commit()
+
+	require.Equal(t, []float64{1, 2}, volumes("site-001"), "closed 3 minutes ago: re-sent with the later value")
+	require.Equal(t, []float64{1}, volumes("site-002"), "closed 20 minutes ago: sent once")
+	for _, call := range mockSender.Calls {
+		if call.Method == "GaugeWithTimestamp" && strings.Contains(strings.Join(call.Arguments.Get(3).([]string), ","), "site:site-001") {
+			require.Equal(t, float64(now.Add(-18*time.Minute).Unix()), call.Arguments.Get(4), "same bucket timestamp")
+		}
+	}
+
+	// A newer bucket advances the watermark; re-sending the older settling one after it
+	// does not move it back.
+	newer := bucket("site-001", 0, 3)
+	s.SendLinkUsageMetrics("tenant-1", []client.LinkUsageMetrics{bucket("site-001", 3*time.Minute, 4), newer}, nil)
+	key := ndmsender.GetMetricKey("link_usage_metrics", "tenant-1", "site-001")
+	require.False(t, s.ShouldSendEntry(key, float64(newer.Timestamp)/1000))
+	s.SendLinkUsageMetrics("tenant-1", []client.LinkUsageMetrics{bucket("site-001", 3*time.Minute, 5)}, nil)
+	require.False(t, s.ShouldSendEntry(key, float64(newer.Timestamp)/1000), "watermark kept")
 }

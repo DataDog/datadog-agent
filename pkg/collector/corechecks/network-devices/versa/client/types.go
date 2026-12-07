@@ -359,7 +359,7 @@ type AnalyticsTimeseries struct {
 // timeseries query. Types that do not implement it keep the tableData behavior of being
 // submitted at collection time.
 type timestamped interface {
-	setTimestamp(int64)
+	setBucket(timestamp, closedAt int64)
 }
 
 // SLAMetrics represents the columns to parse from the SLAMetricsResponse interface/API call
@@ -380,9 +380,12 @@ type SLAMetrics struct {
 	// Timestamp is the bucket time in epoch milliseconds for a timeseries query, and zero
 	// for a tableData query, which aggregates the whole lookback window into one row.
 	Timestamp int64
+	// ClosedAt is when the bucket closed, the start of the next bucket, in epoch
+	// milliseconds. Zero for a tableData query.
+	ClosedAt int64
 }
 
-func (m *SLAMetrics) setTimestamp(ts int64) { m.Timestamp = ts }
+func (m *SLAMetrics) setBucket(ts, closedAt int64) { m.Timestamp, m.ClosedAt = ts, closedAt }
 
 // IPAddress returns the first management IP address of the director
 // or an error if no management IPs are found
@@ -468,9 +471,12 @@ type LinkUsageMetrics struct {
 	// Timestamp is the bucket time in epoch milliseconds for a timeseries query, and zero
 	// for a tableData query, which aggregates the whole lookback window into one row.
 	Timestamp int64
+	// ClosedAt is when the bucket closed, the start of the next bucket, in epoch
+	// milliseconds. Zero for a tableData query.
+	ClosedAt int64
 }
 
-func (m *LinkUsageMetrics) setTimestamp(ts int64) { m.Timestamp = ts }
+func (m *LinkUsageMetrics) setBucket(ts, closedAt int64) { m.Timestamp, m.ClosedAt = ts, closedAt }
 
 // SiteMetrics represents the columns to parse from the Site metrics response
 type SiteMetrics struct {
@@ -487,9 +493,12 @@ type SiteMetrics struct {
 	// Timestamp is the bucket time in epoch milliseconds for a timeseries query, and zero
 	// for a tableData query, which aggregates the whole lookback window into one row.
 	Timestamp int64
+	// ClosedAt is when the bucket closed, the start of the next bucket, in epoch
+	// milliseconds. Zero for a tableData query.
+	ClosedAt int64
 }
 
-func (m *SiteMetrics) setTimestamp(ts int64) { m.Timestamp = ts }
+func (m *SiteMetrics) setBucket(ts, closedAt int64) { m.Timestamp, m.ClosedAt = ts, closedAt }
 
 // LinkStatusMetrics represents the columns to parse from the LinkStatusMetricsResponse
 type LinkStatusMetrics struct {
@@ -500,9 +509,12 @@ type LinkStatusMetrics struct {
 	// Timestamp is the bucket time in epoch milliseconds for a timeseries query, and zero
 	// for a tableData query, which aggregates the whole lookback window into one row.
 	Timestamp int64
+	// ClosedAt is when the bucket closed, the start of the next bucket, in epoch
+	// milliseconds. Zero for a tableData query.
+	ClosedAt int64
 }
 
-func (m *LinkStatusMetrics) setTimestamp(ts int64) { m.Timestamp = ts }
+func (m *LinkStatusMetrics) setBucket(ts, closedAt int64) { m.Timestamp, m.ClosedAt = ts, closedAt }
 
 // ApplicationsByApplianceMetrics represents the columns to parse from the ApplicationsByApplianceMetricsResponse
 type ApplicationsByApplianceMetrics struct {
@@ -542,9 +554,12 @@ type TunnelMetrics struct {
 	// Timestamp is the bucket time in epoch milliseconds for a timeseries query, and zero
 	// for a tableData query, which aggregates the whole lookback window into one row.
 	Timestamp int64
+	// ClosedAt is when the bucket closed, the start of the next bucket, in epoch
+	// milliseconds. Zero for a tableData query.
+	ClosedAt int64
 }
 
-func (m *TunnelMetrics) setTimestamp(ts int64) { m.Timestamp = ts }
+func (m *TunnelMetrics) setBucket(ts, closedAt int64) { m.Timestamp, m.ClosedAt = ts, closedAt }
 
 // QoSMetrics represents the columns to parse from the QoS (Class of Service) metrics response
 type QoSMetrics struct {
@@ -573,9 +588,12 @@ type QoSMetrics struct {
 	// Timestamp is the bucket time in epoch milliseconds for a timeseries query, and zero
 	// for a tableData query, which aggregates the whole lookback window into one row.
 	Timestamp int64
+	// ClosedAt is when the bucket closed, the start of the next bucket, in epoch
+	// milliseconds. Zero for a tableData query.
+	ClosedAt int64
 }
 
-func (m *QoSMetrics) setTimestamp(ts int64) { m.Timestamp = ts }
+func (m *QoSMetrics) setBucket(ts, closedAt int64) { m.Timestamp, m.ClosedAt = ts, closedAt }
 
 // CircuitQoSMetrics represents the columns to parse from the per access circuit QoS
 // (Class of Service) metrics response
@@ -605,9 +623,12 @@ type CircuitQoSMetrics struct {
 	// Timestamp is the bucket time in epoch milliseconds for a timeseries query, and zero
 	// for a tableData query, which aggregates the whole lookback window into one row.
 	Timestamp int64
+	// ClosedAt is when the bucket closed, the start of the next bucket, in epoch
+	// milliseconds. Zero for a tableData query.
+	ClosedAt int64
 }
 
-func (m *CircuitQoSMetrics) setTimestamp(ts int64) { m.Timestamp = ts }
+func (m *CircuitQoSMetrics) setBucket(ts, closedAt int64) { m.Timestamp, m.ClosedAt = ts, closedAt }
 
 // DIAMetrics represents the columns to parse from the DIA (Direct Internet Access) metrics response
 type DIAMetrics struct {
@@ -622,9 +643,12 @@ type DIAMetrics struct {
 	// Timestamp is the bucket time in epoch milliseconds for a timeseries query, and zero
 	// for a tableData query, which aggregates the whole lookback window into one row.
 	Timestamp int64
+	// ClosedAt is when the bucket closed, the start of the next bucket, in epoch
+	// milliseconds. Zero for a tableData query.
+	ClosedAt int64
 }
 
-func (m *DIAMetrics) setTimestamp(ts int64) { m.Timestamp = ts }
+func (m *DIAMetrics) setBucket(ts, closedAt int64) { m.Timestamp, m.ClosedAt = ts, closedAt }
 
 // AnalyticsInterfaceMetrics represents the columns to parse from the Analytics Interface metrics response
 type AnalyticsInterfaceMetrics struct {
@@ -643,6 +667,11 @@ type AnalyticsInterfaceMetrics struct {
 	// Timestamp is the bucket time in epoch milliseconds for a timeseries query, and zero
 	// for a tableData query, which aggregates the whole lookback window into one row.
 	Timestamp int64
+	// ClosedAt is when the bucket closed, the start of the next bucket, in epoch
+	// milliseconds. Zero for a tableData query.
+	ClosedAt int64
 }
 
-func (m *AnalyticsInterfaceMetrics) setTimestamp(ts int64) { m.Timestamp = ts }
+func (m *AnalyticsInterfaceMetrics) setBucket(ts, closedAt int64) {
+	m.Timestamp, m.ClosedAt = ts, closedAt
+}

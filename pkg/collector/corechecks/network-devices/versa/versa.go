@@ -33,6 +33,8 @@ import (
 const (
 	// minTimeseriesLookbackMinutes is the shortest lookback that always holds two
 	// complete buckets on a tenant with 15 minute buckets, wherever the window starts.
+	// It also covers the settle window: a bucket re-sent up to 10 minutes after it
+	// closes starts at most 25 minutes ago, behind the held back newest bucket.
 	minTimeseriesLookbackMinutes = 45
 	// CheckName is the name of the check
 	CheckName            = "versa"

@@ -1097,6 +1097,8 @@ func TestGetSLAMetricsTimeseries(t *testing.T) {
 		FwdDelayVar:         1.0,
 		RevDelayVar:         2.0,
 		Timestamp:           1793967300000,
+		// The bucket closes when the path's next bucket starts.
+		ClosedAt: slaMetrics[1].Timestamp,
 	}, slaMetrics[0])
 
 	// The spike in the middle bucket is what tableData averages away.
@@ -1162,7 +1164,10 @@ func TestGetPathQoSMetricsTimeseries(t *testing.T) {
 		PercentDrop: 10.0 / 1850.0,
 		Bandwidth:   14800.0,
 		Timestamp:   1793967300000,
+		ClosedAt:    qosMetrics[0].ClosedAt,
 	}, qosMetrics[0])
+	// It closed when the held back newest bucket started.
+	assert.Greater(t, qosMetrics[0].ClosedAt, qosMetrics[0].Timestamp)
 }
 
 func TestGetCircuitQoSMetrics(t *testing.T) {

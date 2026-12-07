@@ -168,7 +168,7 @@ func (s *Sender) SendSLAMetrics(tenant string, slaMetrics []client.SLAMetrics, d
 			tags = append(tags, s.GetDeviceTags(defaultIPTag, deviceIP)...)
 		}
 
-		ts, send := s.bucketTimestamp("sla_metrics", tenant, slaMetricsResponse.DrillKey, slaMetricsResponse.Timestamp, newTimestamps)
+		ts, send := s.bucketTimestamp("sla_metrics", tenant, slaMetricsResponse.DrillKey, slaMetricsResponse.Timestamp, slaMetricsResponse.ClosedAt, newTimestamps)
 		if !send {
 			continue
 		}
@@ -200,6 +200,13 @@ func (s *Sender) SendTimeseriesFallbacks(fallbacks []client.Fallback) {
 // dedupeHorizon is how long the shared sender keeps a dedupe watermark.
 const dedupeHorizon = ndmsender.TimestampExpiration
 
+// settleWindow is how long after a bucket closes it is re-sent on every run. Versa
+// Analytics can still add late data to a closed bucket, and a gauge re-sent at the same
+// timestamp replaces the earlier value, so the corrected value wins. It is measured from
+// the bucket's close, not its timestamp, which is the bucket's start: a 15 minute bucket's
+// timestamp is already 15 minutes old when it closes.
+const settleWindow = 10 * time.Minute
+
 // olderThanDedupeHorizon reports whether a timestamp in epoch seconds is older than the
 // dedupe horizon at now. Such an entry is not submitted: its watermark would expire on the
 // next Commit, so the same entry would be admitted again on every run.
@@ -214,7 +221,11 @@ func olderThanDedupeHorizon(seconds float64, now time.Time) bool {
 // for GaugeWithTimestamp, and the entry is skipped when that bucket has already been sent
 // by an earlier run, which happens whenever the lookback window is longer than the check
 // interval.
-func (s *Sender) bucketTimestamp(metric string, tenant string, drillKey string, timestampMillis int64, newTimestamps map[string]float64) (float64, bool) {
+//
+// A bucket that closed within the settle window is sent again even when the watermark
+// covers it. closedAtMillis is zero when the close is unknown; the bucket timestamp is
+// used instead.
+func (s *Sender) bucketTimestamp(metric string, tenant string, drillKey string, timestampMillis int64, closedAtMillis int64, newTimestamps map[string]float64) (float64, bool) {
 	if timestampMillis == 0 {
 		return 0, true
 	}
@@ -231,14 +242,23 @@ func (s *Sender) bucketTimestamp(metric string, tenant string, drillKey string, 
 	// A bucket older than the dedupe horizon is not submitted: its watermark would expire
 	// on the next Commit, so a stalled entity still inside a longer lookback window (DIA
 	// queries a full day) would have the same bucket admitted again on every run.
-	if olderThanDedupeHorizon(seconds, ndmsender.TimeNow()) {
+	now := ndmsender.TimeNow()
+	if olderThanDedupeHorizon(seconds, now) {
 		return 0, false
 	}
-	if !s.ShouldSendEntry(key, seconds) {
-		return 0, false
+	if s.ShouldSendEntry(key, seconds) {
+		ndmsender.SetNewSentTimestamp(newTimestamps, key, seconds)
+		return seconds, true
 	}
-	ndmsender.SetNewSentTimestamp(newTimestamps, key, seconds)
-	return seconds, true
+	if closedAtMillis == 0 {
+		closedAtMillis = timestampMillis
+	}
+	if closedAtMillis >= now.Add(-settleWindow).UnixMilli() {
+		// Re-sent without touching newTimestamps: UpdateTimestamps overwrites, so recording
+		// this older bucket would move the watermark back.
+		return seconds, true
+	}
+	return 0, false
 }
 
 // sendBucketGauge sends a gauge at the given bucket timestamp, or at collection time when
@@ -269,7 +289,7 @@ func (s *Sender) SendLinkUsageMetrics(tenant string, linkUsageMetrics []client.L
 			tags = append(tags, s.GetDeviceTags(defaultIPTag, deviceIP)...)
 		}
 
-		ts, send := s.bucketTimestamp("link_usage_metrics", tenant, linkMetric.DrillKey, linkMetric.Timestamp, newTimestamps)
+		ts, send := s.bucketTimestamp("link_usage_metrics", tenant, linkMetric.DrillKey, linkMetric.Timestamp, linkMetric.ClosedAt, newTimestamps)
 		if !send {
 			continue
 		}
@@ -300,7 +320,7 @@ func (s *Sender) SendSiteMetrics(tenant string, siteMetrics []client.SiteMetrics
 		}
 
 		// Site metrics have no drill key column; the site name is the entity key.
-		ts, send := s.bucketTimestamp("site_metrics", tenant, siteMetric.Site, siteMetric.Timestamp, newTimestamps)
+		ts, send := s.bucketTimestamp("site_metrics", tenant, siteMetric.Site, siteMetric.Timestamp, siteMetric.ClosedAt, newTimestamps)
 		if !send {
 			continue
 		}
@@ -327,7 +347,7 @@ func (s *Sender) SendLinkStatusMetrics(tenant string, linkStatusMetrics []client
 			tags = append(tags, s.GetDeviceTags(defaultIPTag, deviceIP)...)
 		}
 
-		ts, send := s.bucketTimestamp("link_status_metrics", tenant, linkMetric.DrillKey, linkMetric.Timestamp, newTimestamps)
+		ts, send := s.bucketTimestamp("link_status_metrics", tenant, linkMetric.DrillKey, linkMetric.Timestamp, linkMetric.ClosedAt, newTimestamps)
 		if !send {
 			continue
 		}
@@ -391,7 +411,7 @@ func (s *Sender) SendTunnelMetrics(tenant string, tunnelMetrics []client.TunnelM
 			tags = append(tags, s.GetDeviceTags(defaultIPTag, deviceIP)...)
 		}
 
-		ts, send := s.bucketTimestamp("tunnel_metrics", tenant, tunnelMetric.DrillKey, tunnelMetric.Timestamp, newTimestamps)
+		ts, send := s.bucketTimestamp("tunnel_metrics", tenant, tunnelMetric.DrillKey, tunnelMetric.Timestamp, tunnelMetric.ClosedAt, newTimestamps)
 		if !send {
 			continue
 		}
@@ -415,7 +435,7 @@ func (s *Sender) SendPathQoSMetrics(tenant string, qosMetrics []client.QoSMetric
 			tags = append(tags, s.GetDeviceTags(defaultIPTag, deviceIP)...)
 		}
 
-		ts, send := s.bucketTimestamp("path_qos_metrics", tenant, qosMetric.DrillKey, qosMetric.Timestamp, newTimestamps)
+		ts, send := s.bucketTimestamp("path_qos_metrics", tenant, qosMetric.DrillKey, qosMetric.Timestamp, qosMetric.ClosedAt, newTimestamps)
 		if !send {
 			continue
 		}
@@ -464,7 +484,7 @@ func (s *Sender) SendCircuitQoSMetrics(tenant string, qosMetrics []client.Circui
 			tags = append(tags, s.GetDeviceTags(defaultIPTag, deviceIP)...)
 		}
 
-		ts, send := s.bucketTimestamp("circuit_qos_metrics", tenant, qosMetric.DrillKey, qosMetric.Timestamp, newTimestamps)
+		ts, send := s.bucketTimestamp("circuit_qos_metrics", tenant, qosMetric.DrillKey, qosMetric.Timestamp, qosMetric.ClosedAt, newTimestamps)
 		if !send {
 			continue
 		}
@@ -511,7 +531,7 @@ func (s *Sender) SendDIAMetrics(tenant string, diaMetrics []client.DIAMetrics, d
 			tags = append(tags, s.GetDeviceTags(defaultIPTag, deviceIP)...)
 		}
 
-		ts, send := s.bucketTimestamp("dia_metrics", tenant, diaMetric.DrillKey, diaMetric.Timestamp, newTimestamps)
+		ts, send := s.bucketTimestamp("dia_metrics", tenant, diaMetric.DrillKey, diaMetric.Timestamp, diaMetric.ClosedAt, newTimestamps)
 		if !send {
 			continue
 		}
@@ -542,7 +562,7 @@ func (s *Sender) SendAnalyticsInterfaceMetrics(tenant string, analyticsInterface
 			tags = append(tags, s.GetDeviceTags(defaultIPTag, deviceIP)...)
 		}
 
-		ts, send := s.bucketTimestamp("analytics_interface_metrics", tenant, ifaceMetric.DrillKey, ifaceMetric.Timestamp, newTimestamps)
+		ts, send := s.bucketTimestamp("analytics_interface_metrics", tenant, ifaceMetric.DrillKey, ifaceMetric.Timestamp, ifaceMetric.ClosedAt, newTimestamps)
 		if !send {
 			continue
 		}
