@@ -29,11 +29,17 @@ go_binary(
     name = "test-runner",
     embed = [":test-runner_lib"],
     visibility = ["//visibility:public"],
+    x_defs = {
+        "github.com/DataDog/datadog-agent/test/new-e2e/system-probe/test-runner.bazelBuilt": "true",
+    },
 )
 
 dd_agent_go_test(
     name = "test-runner_test",
-    srcs = ["xml_test.go"],
+    srcs = [
+        "main_test.go",
+        "xml_test.go",
+    ],
     embed = [":test-runner_lib"],
 )
 
