@@ -20,6 +20,7 @@ from tasks import (
     bazel_parity,
     bench,
     buildimages,
+    checks,
     claude,
     cluster_agent,
     cluster_agent_cloudfoundry,
@@ -288,6 +289,7 @@ ns.add_collection(devcontainer)
 ns.add_collection(skaffold)
 ns.add_collection(omnibus)
 ns.add_collection(collector)
+ns.add_collection(checks)
 ns.add_collection(invoke_unit_tests)
 ns.add_collection(debug)
 ns.add_collection(winbuild)
