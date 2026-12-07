@@ -8,6 +8,7 @@ package httpimpl
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net"
 	"net/http"
@@ -29,8 +30,7 @@ type server struct {
 	filterList filterlist.Component
 	telemetry  *telemetryStore
 	out        serializer
-	// spool stores the payloads of the aggregation endpoint, which is served
-	// only with a spool.
+	// spool stores the payloads of the aggregation endpoint.
 	spool *spool.Spool
 
 	http *http.Server
@@ -50,6 +50,15 @@ func (s *server) start(ctx context.Context) error {
 	hostname, err := s.hostname.Get(ctx)
 	if err != nil {
 		return fmt.Errorf("error fetching hostname: %w", err)
+	}
+
+	capacity := s.config.GetInt64("dogstatsd_experimental_http.aggregation.spool.capacity")
+	if capacity < 0 {
+		return fmt.Errorf("dogstatsd http spool capacity %d is negative", capacity)
+	}
+	path := s.config.GetString("dogstatsd_experimental_http.aggregation.spool.path")
+	if s.spool, err = spool.New(path, spool.Options{Capacity: uint64(capacity)}); err != nil {
+		return fmt.Errorf("error opening the dogstatsd http spool at %q: %w", path, err)
 	}
 
 	// One semaphore shared by every handler, so the limit applies to the process
@@ -72,9 +81,7 @@ func (s *server) start(ctx context.Context) error {
 	mux := &http.ServeMux{}
 	mux.Handle("POST /series", &seriesHandler{newBase("series")})
 	mux.Handle("POST /sketches", &sketchesHandler{newBase("sketches")})
-	if s.spool != nil {
-		mux.Handle(aggregateURLPattern, &aggregateHandler{handlerBase: newBase("aggregate"), spool: s.spool})
-	}
+	mux.Handle(aggregateURLPattern, &aggregateHandler{handlerBase: newBase("aggregate"), spool: s.spool})
 
 	var p http.Protocols
 	p.SetHTTP1(true)
@@ -89,6 +96,8 @@ func (s *server) start(ctx context.Context) error {
 	addr := s.config.GetString("dogstatsd_experimental_http.listen_address")
 	listener, err := net.Listen("tcp", addr)
 	if err != nil {
+		_ = s.spool.Close()
+		s.http, s.spool = nil, nil
 		return fmt.Errorf("failed to create dogstatsd http server on %q: %w", addr, err)
 	}
 
@@ -110,5 +119,5 @@ func (s *server) stop(ctx context.Context) error {
 	if s.http == nil {
 		return nil
 	}
-	return s.http.Shutdown(ctx)
+	return errors.Join(s.http.Shutdown(ctx), s.spool.Close())
 }
