@@ -40,7 +40,6 @@ const (
 
 	metricProcessingRulesConfigKey = "anomaly_detection.metrics.processing_rules"
 	metricAllowedTypesConfigKey    = "anomaly_detection.metrics.allowed_types"
-	allowedServicesConfigKey       = "anomaly_detection.allowed_services"
 )
 
 // Compile-time check that observerdef.UnknownType (-1) plus all metrics.MetricType
@@ -176,12 +175,12 @@ type metricsFilterRules struct {
 	muted atomic.Pointer[map[uint64]struct{}]
 }
 
-// setServiceAllowlist atomically updates the service allowlist and resets cached metric decisions.
-func (f *metricsFilterRules) setServiceAllowlist(allowlist *servicefilter.Allowlist) {
+// setServiceFilter atomically updates the service filter and resets cached metric decisions.
+func (f *metricsFilterRules) setServiceFilter(filter *servicefilter.Filter) {
 	if f == nil {
 		return
 	}
-	f.serviceCache.setAllowlist(allowlist)
+	f.serviceCache.setFilter(filter)
 }
 
 // isServiceAllowed returns true when the metric's service is permitted or bypasses service filtering.
@@ -297,10 +296,7 @@ func loadMetricFilter(cfg config.Component) (*metricsFilterRules, error) {
 		return nil, fmt.Errorf("%s: %w", metricProcessingRulesConfigKey, err)
 	}
 	filter.typeFilter = typeFilter
-
-	if cfg != nil && cfg.IsConfigured(allowedServicesConfigKey) {
-		filter.setServiceAllowlist(servicefilter.NewAllowlist(cfg.GetStringSlice(allowedServicesConfigKey)))
-	}
+	filter.setServiceFilter(servicefilter.LoadFromConfig(cfg))
 
 	return filter, nil
 }

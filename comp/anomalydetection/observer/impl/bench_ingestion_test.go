@@ -429,7 +429,7 @@ func BenchmarkServiceAllowlist_ObserveMetric(b *testing.B) {
 		tags:      benchmarkServiceTags("api"),
 	}
 
-	b.Run("disabled_nil_allowlist", func(b *testing.B) {
+	b.Run("disabled_nil_filter", func(b *testing.B) {
 		metricsCh := make(chan observation, 1024)
 		done := make(chan struct{})
 		go func() {
@@ -453,7 +453,7 @@ func BenchmarkServiceAllowlist_ObserveMetric(b *testing.B) {
 	b.Run("rejected_cache_hit", func(b *testing.B) {
 		metricsCh := make(chan observation, 16)
 		filter := &metricsFilterRules{}
-		filter.setServiceAllowlist(servicefilter.NewAllowlist([]string{"api"}))
+		filter.setServiceFilter(servicefilter.NewFilter(servicefilter.PolicyBlock, servicefilter.UntaggedInherit, []string{"api"}))
 		h := &handle{metricsCh: metricsCh, source: "dogstatsd", filter: filter}
 		h.ObserveMetric(rejectedMetric, 4242)
 
@@ -467,7 +467,7 @@ func BenchmarkServiceAllowlist_ObserveMetric(b *testing.B) {
 	b.Run("rejected_cache_miss_no_key", func(b *testing.B) {
 		metricsCh := make(chan observation, 16)
 		filter := &metricsFilterRules{}
-		filter.setServiceAllowlist(servicefilter.NewAllowlist([]string{"api"}))
+		filter.setServiceFilter(servicefilter.NewFilter(servicefilter.PolicyBlock, servicefilter.UntaggedInherit, []string{"api"}))
 		h := &handle{metricsCh: metricsCh, source: "dogstatsd", filter: filter}
 
 		b.ReportAllocs()
@@ -480,7 +480,7 @@ func BenchmarkServiceAllowlist_ObserveMetric(b *testing.B) {
 	b.Run("rejected_high_cardinality_20k", func(b *testing.B) {
 		metricsCh := make(chan observation, 16)
 		filter := &metricsFilterRules{}
-		filter.setServiceAllowlist(servicefilter.NewAllowlist([]string{"api"}))
+		filter.setServiceFilter(servicefilter.NewFilter(servicefilter.PolicyBlock, servicefilter.UntaggedInherit, []string{"api"}))
 		h := &handle{metricsCh: metricsCh, source: "dogstatsd", filter: filter}
 
 		const cardinality = 20000
@@ -505,7 +505,7 @@ func BenchmarkServiceAllowlist_ObserveMetric(b *testing.B) {
 			}
 		}()
 		filter := &metricsFilterRules{}
-		filter.setServiceAllowlist(servicefilter.NewAllowlist([]string{"api"}))
+		filter.setServiceFilter(servicefilter.NewFilter(servicefilter.PolicyBlock, servicefilter.UntaggedInherit, []string{"api"}))
 		h := &handle{metricsCh: metricsCh, source: "dogstatsd", filter: filter}
 
 		const cardinality = 10000

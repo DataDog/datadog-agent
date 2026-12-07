@@ -1127,9 +1127,9 @@ func (o *observerImpl) GetHandle(name string) observerdef.Handle {
 	return o.handleFunc(name)
 }
 
-// setServiceAllowlist updates the metric service allowlist on the observer filter.
-func (o *observerImpl) setServiceAllowlist(allowlist *servicefilter.Allowlist) {
-	o.metricFilter.setServiceAllowlist(allowlist)
+// setServiceFilter updates the metric service filter on the observer filter.
+func (o *observerImpl) setServiceFilter(filter *servicefilter.Filter) {
+	o.metricFilter.setServiceFilter(filter)
 }
 
 // innerHandle creates the base handle for a named source. When
@@ -1641,7 +1641,7 @@ type filteredMetricShard struct {
 }
 
 // handle is the lightweight observation interface passed to other components.
-// It enforces the service allowlist and name/source/host prechecks before enqueueing;
+// It enforces the service filter and name/source/host prechecks before enqueueing;
 // processing_rules tag matching and baseline muting happen in the observer.
 type handle struct {
 	metricsCh chan<- observation
@@ -1674,7 +1674,7 @@ func (h *handle) ObserveMetricAndReportDrop(sample observerdef.MetricView, conte
 }
 
 // observeMetricAndReportDrop reports whether this call was dropped by observer
-// backpressure. Service-allowlist and non-tag prechecks run before enqueueing;
+// backpressure. Service-filter and non-tag prechecks run before enqueueing;
 // processing_rules tag matching runs after enqueueing.
 func (h *handle) observeMetricAndReportDrop(sample observerdef.MetricView, contextKey uint64) bool {
 	if !h.filter.isServiceAllowed(h.source, sample, contextKey) {

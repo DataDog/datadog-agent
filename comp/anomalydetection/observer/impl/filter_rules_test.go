@@ -1488,12 +1488,12 @@ func TestHandleFilteredMetricConcurrentMixedSourcesLosesNoIncrements(t *testing.
 	requireCounterMetricValueBySource(t, observerdef.AgentNamespace, goroutines*perGoroutine, telComp)
 }
 
-func TestServiceAllowlistRunsBeforeRulesAndChannel(t *testing.T) {
+func TestServiceFilterRunsBeforeRulesAndChannel(t *testing.T) {
 	filter, err := newMetricsFilterRules([]metricsProcessingRule{
 		{Type: includeAtMatch, Name: "include_cpu", NamePattern: "system.cpu.*", Tags: []string{"service:other"}},
 	})
 	require.NoError(t, err)
-	filter.setServiceAllowlist(servicefilter.NewAllowlist([]string{"api"}))
+	filter.setServiceFilter(servicefilter.NewFilter(servicefilter.PolicyBlock, servicefilter.UntaggedInherit, []string{"api"}))
 
 	telComp := telemetryimpl.NewMock(t)
 	obsTel := newObserverTelemetry(telComp)
@@ -1538,10 +1538,10 @@ func TestServiceAllowlistRunsBeforeRulesAndChannel(t *testing.T) {
 	assert.Len(t, metricsCh, 1)
 }
 
-func TestServiceAllowlistBypassForLogMetricsAndSyncReplay(t *testing.T) {
+func TestServiceFilterBypassForLogMetricsAndSyncReplay(t *testing.T) {
 	filter, err := newDefaultMetricsFilterRules()
 	require.NoError(t, err)
-	filter.setServiceAllowlist(servicefilter.NewAllowlist([]string{"api"}))
+	filter.setServiceFilter(servicefilter.NewFilter(servicefilter.PolicyBlock, servicefilter.UntaggedInherit, []string{"api"}))
 
 	// Log-derived virtual metrics bypass the service allowlist.
 	logMetric := &metricObs{
@@ -1563,28 +1563,30 @@ func TestServiceAllowlistBypassForLogMetricsAndSyncReplay(t *testing.T) {
 	accepted := prepareMetricIngest("check", 57, allowedMetric, filter)
 	assert.NotNil(t, accepted.metric)
 
-	// Live allowlist swap invalidates cached decisions.
-	filter.setServiceAllowlist(servicefilter.NewAllowlist([]string{"other"}))
+	// Live filter swap invalidates cached decisions.
+	filter.setServiceFilter(servicefilter.NewFilter(servicefilter.PolicyBlock, servicefilter.UntaggedInherit, []string{"other"}))
 	assert.NotNil(t, prepareMetricIngest("check", 56, logMetric, filter).metric)
 	assert.Nil(t, prepareMetricIngest("check", 57, allowedMetric, filter).metric)
 }
 
-func TestObserverImplSetServiceAllowlist(t *testing.T) {
+func TestObserverImplSetServiceFilter(t *testing.T) {
 	obs := &observerImpl{
 		metricFilter: &metricsFilterRules{},
 	}
-	obs.setServiceAllowlist(servicefilter.NewAllowlist([]string{"api"}))
+	obs.setServiceFilter(servicefilter.NewFilter(servicefilter.PolicyBlock, servicefilter.UntaggedInherit, []string{"api"}))
 
 	assert.True(t, obs.metricFilter.isServiceAllowed("dogstatsd", &metricObs{tags: tagset.CompositeTagsFromSlice([]string{"service:api"})}, 1))
 	assert.False(t, obs.metricFilter.isServiceAllowed("dogstatsd", &metricObs{tags: tagset.CompositeTagsFromSlice([]string{"service:other"})}, 2))
 }
 
-func TestLoadMetricFilterAllowedServices(t *testing.T) {
+func TestLoadMetricFilterIngestPolicies(t *testing.T) {
 	cfg := configmock.NewFromYAML(t, `
 anomaly_detection:
-  allowed_services:
-    - api
-    - web
+  ingest:
+    default_service_policy: block
+    allowed_services:
+      - api
+      - web
 `)
 	filter, err := loadMetricFilter(cfg)
 	require.NoError(t, err)
@@ -1592,12 +1594,63 @@ anomaly_detection:
 	assert.True(t, filter.isServiceAllowed("dogstatsd", &metricObs{tags: tagset.CompositeTagsFromSlice([]string{"service:api"})}, 1))
 	assert.True(t, filter.isServiceAllowed("check", &metricObs{tags: tagset.CompositeTagsFromSlice([]string{"service:web"})}, 2))
 	assert.False(t, filter.isServiceAllowed("dogstatsd", &metricObs{tags: tagset.CompositeTagsFromSlice([]string{"service:other"})}, 3))
+	assert.False(t, filter.isServiceAllowed("dogstatsd", &metricObs{tags: tagset.CompositeTagsFromSlice([]string{"env:prod"})}, 5))
 	assert.True(t, filter.isServiceAllowed(LogMetricsExtractorName, &metricObs{tags: tagset.CompositeTagsFromSlice([]string{"service:other"})}, 4))
 
-	t.Setenv("DD_ANOMALY_DETECTION_ALLOWED_SERVICES", `["worker"]`)
+	t.Setenv("DD_ANOMALY_DETECTION_INGEST_DEFAULT_SERVICE_POLICY", "block")
+	t.Setenv("DD_ANOMALY_DETECTION_INGEST_ALLOWED_SERVICES", `["worker"]`)
+	t.Setenv("DD_ANOMALY_DETECTION_INGEST_UNTAGGED_POLICY", "allow")
 	envCfg := configmock.NewFromYAML(t, "")
 	envFilter, err := loadMetricFilter(envCfg)
 	require.NoError(t, err)
 	assert.True(t, envFilter.isServiceAllowed("dogstatsd", &metricObs{tags: tagset.CompositeTagsFromSlice([]string{"service:worker"})}, 1))
+	assert.True(t, envFilter.isServiceAllowed("dogstatsd", &metricObs{tags: tagset.CompositeTagsFromSlice([]string{"env:prod"})}, 3))
 	assert.False(t, envFilter.isServiceAllowed("dogstatsd", &metricObs{tags: tagset.CompositeTagsFromSlice([]string{"service:api"})}, 2))
+}
+
+func TestLoadMetricFilterIngestAllowAndBlockAll(t *testing.T) {
+	allowCfg := configmock.NewFromYAML(t, `
+anomaly_detection:
+  ingest:
+    default_service_policy: allow
+    blocked_services:
+      - db
+    untagged_policy: block
+`)
+	allowFilter, err := loadMetricFilter(allowCfg)
+	require.NoError(t, err)
+	assert.True(t, allowFilter.isServiceAllowed("dogstatsd", &metricObs{tags: tagset.CompositeTagsFromSlice([]string{"service:api"})}, 1))
+	assert.False(t, allowFilter.isServiceAllowed("dogstatsd", &metricObs{tags: tagset.CompositeTagsFromSlice([]string{"service:db"})}, 2))
+	assert.False(t, allowFilter.isServiceAllowed("dogstatsd", &metricObs{tags: tagset.CompositeTagsFromSlice([]string{"env:prod"})}, 3))
+
+	blockAllCfg := configmock.NewFromYAML(t, `
+anomaly_detection:
+  ingest:
+    default_service_policy: block
+`)
+	blockAllFilter, err := loadMetricFilter(blockAllCfg)
+	require.NoError(t, err)
+
+	telComp := telemetryimpl.NewMock(t)
+	obsTel := newObserverTelemetry(telComp)
+	metricsCh := make(chan observation, 1)
+	h := &handle{metricsCh: metricsCh, source: "dogstatsd", telemetry: obsTel, filter: blockAllFilter}
+	h.ObserveMetric(&metricObs{name: "m1", metricType: metrics.GaugeType, tags: tagset.CompositeTagsFromSlice([]string{"service:api"})}, 10)
+	h.ObserveMetric(&metricObs{name: "m2", metricType: metrics.GaugeType, tags: tagset.CompositeTagsFromSlice([]string{"env:prod"})}, 11)
+	assert.Empty(t, metricsCh)
+	h.forcePublishFilteredMetrics()
+	requireCounterMetricValueBySource(t, "dogstatsd", 2.0, telComp)
+
+	invalidCfg := configmock.NewFromYAML(t, `
+anomaly_detection:
+  ingest:
+    default_service_policy: invalid
+    untagged_policy: bogus
+    allowed_services:
+      - api
+`)
+	fallbackFilter, err := loadMetricFilter(invalidCfg)
+	require.NoError(t, err)
+	assert.True(t, fallbackFilter.isServiceAllowed("dogstatsd", &metricObs{tags: tagset.CompositeTagsFromSlice([]string{"service:other"})}, 1))
+	assert.True(t, fallbackFilter.isServiceAllowed("dogstatsd", &metricObs{tags: tagset.CompositeTagsFromSlice([]string{"env:prod"})}, 2))
 }
