@@ -4,6 +4,7 @@ import functools
 import json
 import os
 from collections import Counter
+from string import Template
 
 from invoke.context import Context
 from invoke.exceptions import Exit
@@ -21,6 +22,25 @@ from tasks.libs.owners.linter import (
 from tasks.libs.owners.parsing import read_owners
 from tasks.libs.pipeline.notifications import DEFAULT_SLACK_CHANNEL, GITHUB_SLACK_MAP
 from tasks.libs.types.types import PermissionCheck
+
+TEMPLATED_PR_STATE_QUERY = Template(
+    """
+query {
+  repository (owner: "$organization", name: "$repository") {
+    pullRequest(number: $id) {
+      reviewDecision
+      state
+      statusCheckRollup {
+        state
+      }
+      mergeable
+      mergeStateStatus
+      locked
+    }
+  }
+}
+"""
+)
 
 ALL_TEAMS = '@datadog/agent-community-eng'
 QA_LABELS = {'qa/done', 'qa/no-code-change', 'qa/rc-required'}
@@ -617,26 +637,9 @@ def print_pr_state(_, id):
 
     from tasks.libs.ciproviders.github_api import GithubAPI
 
-    query = (
-        """
-query {
-  repository (owner: "ORG", name: "REPO") {
-    pullRequest(number: ID) {
-      reviewDecision
-      state
-      statusCheckRollup {
-        state
-      }
-      mergeable
-      mergeStateStatus
-      locked
-    }
-  }
-}
-""".replace("ID", id)
-        .replace("ORG", GITHUB_ORG)
-        .replace("REPO", REPO_NAME)
-    )  # Use replace to avoid formatting issues with curly braces
+    # Template.substitute applies in a single pass: an id containing a placeholder
+    # name cannot be rewritten by a later replace() (same for the org and repo names).
+    query = TEMPLATED_PR_STATE_QUERY.substitute(organization=GITHUB_ORG, repository=REPO_NAME, id=id)
 
     gh = GithubAPI()
     res = gh.graphql(query)

@@ -41,6 +41,17 @@ class TestRepositoryIdentity(unittest.TestCase):
         self.assertEqual(api.get_direct_team_members('agent-devx'), [])
         self.assertIn('organization(login: "example-org")', api.graphql.call_args.args[0])
 
+    @patch.object(GithubAPI, '_chose_auth')
+    @patch('tasks.libs.ciproviders.github_api.Github')
+    def test_team_lookup_interpolates_in_a_single_pass(self, _github, _auth):
+        # A team slug must not be rewritten by the organization interpolation.
+        api = GithubAPI(repository='example-org/example-repo')
+        api.graphql = MagicMock(return_value={'data': {'organization': {'team': {'members': {'nodes': []}}}}})
+        api.get_direct_team_members('example-org-tools')
+        query = api.graphql.call_args.args[0]
+        self.assertIn('organization(login: "example-org")', query)
+        self.assertIn('team(slug: "example-org-tools")', query)
+
 
 class Label:
     def __init__(self, name):
