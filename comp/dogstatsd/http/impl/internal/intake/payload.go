@@ -127,3 +127,7 @@ func (p *payload) buildTagsets(r *stream.Reader, originTags OriginTags) {
 	p.tags, remap = rankTags(r.DictTags(), originTags)
 	p.tagsets = buildTagsetDict(r.DictTagsets(), &remap, p.headers, p.values)
 }
+
+func (p *payload) sort(r *stream.Reader) {
+	sortEntries(p.headers, p.tagsets.order, resourceOrder(r.DictResourceSets()), nameOrder(r.DictNames()))
+}
