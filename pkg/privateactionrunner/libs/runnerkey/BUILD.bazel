@@ -9,7 +9,6 @@ go_library(
     ],
     importpath = "github.com/DataDog/datadog-agent/pkg/privateactionrunner/libs/runnerkey",
     visibility = ["//visibility:public"],
-    deps = ["@com_github_go_jose_go_jose_v4//:go-jose"],
 )
 
 dd_agent_go_test(

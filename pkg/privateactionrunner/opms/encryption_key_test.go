@@ -12,7 +12,6 @@ import (
 	"net/http/httptest"
 	"testing"
 
-	"github.com/go-jose/go-jose/v4"
 	"github.com/golang-jwt/jwt/v5"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -44,10 +43,7 @@ func TestRegisterEncryptionKey(t *testing.T) {
 	assert.Equal(t, "encryption_key", gotBody.Data.Type)
 	assert.Equal(t, key.ID(), gotBody.Data.ID)
 	assert.Equal(t, runnerkey.KeyType, gotBody.Data.Attributes.KeyType)
-	var publicKey jose.JSONWebKey
-	require.NoError(t, json.Unmarshal([]byte(gotBody.Data.Attributes.PublicKey), &publicKey))
-	assert.True(t, publicKey.IsPublic())
-	assert.Equal(t, key.ID(), publicKey.KeyID)
+	assert.Equal(t, key.EncodedPublicKey(), gotBody.Data.Attributes.PublicKey)
 	assert.Equal(t, key.ID(), gotKeyIDClaim)
 }
 

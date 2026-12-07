@@ -7,8 +7,6 @@ package runnerkey
 
 import (
 	"context"
-	"crypto"
-	"crypto/ecdsa"
 	"crypto/hpke"
 	"encoding/base64"
 	"errors"
@@ -36,29 +34,20 @@ func TestEncodeDecodeRoundTrip(t *testing.T) {
 	assert.Equal(t, original, roundTripped)
 }
 
-func TestIDIsPublicKeyThumbprint(t *testing.T) {
-	key, err := Generate()
+func TestIDIsPublicKeyDigest(t *testing.T) {
+	// dd-source's runnerkey test checks the same vector, so both sides derive the same ID.
+	hpkeKey, err := hpke.MLKEM768P256().DeriveKeyPair([]byte("runnerkey test vector input keying material"))
 	require.NoError(t, err)
-
-	jwk := key.PublicJWK()
-	assert.True(t, jwk.IsPublic())
-	assert.Equal(t, "enc", jwk.Use)
-	assert.Equal(t, key.ID(), jwk.KeyID)
-	thumbprint, err := jwk.Thumbprint(crypto.SHA256)
-	require.NoError(t, err)
-	assert.Equal(t, base64.RawURLEncoding.EncodeToString(thumbprint), key.ID())
+	assert.Equal(t, "Z8xg00E81YeARSaQI1qfrcSYRKS7acgGfvfKZ42tlyM", newKey(hpkeKey).ID())
 }
 
-func TestSealToPublicJWKOpensWithPrivateKey(t *testing.T) {
+func TestSealToEncodedPublicKeyOpensWithPrivateKey(t *testing.T) {
 	key, err := Generate()
 	require.NoError(t, err)
 
-	jwk := key.PublicJWK()
-	ecdsaPub, ok := jwk.Key.(*ecdsa.PublicKey)
-	require.True(t, ok)
-	ecdhPub, err := ecdsaPub.ECDH()
+	raw, err := base64.RawURLEncoding.DecodeString(key.EncodedPublicKey())
 	require.NoError(t, err)
-	publicKey, err := hpke.NewDHKEMPublicKey(ecdhPub)
+	publicKey, err := hpke.MLKEM768P256().NewPublicKey(raw)
 	require.NoError(t, err)
 
 	sealed, err := hpke.Seal(publicKey, hpke.HKDFSHA256(), hpke.AES256GCM(), HPKEInfo, []byte("secret"))
@@ -71,7 +60,8 @@ func TestSealToPublicJWKOpensWithPrivateKey(t *testing.T) {
 func TestDecodeRejectsInvalidInput(t *testing.T) {
 	_, err := Decode("not base64!")
 	assert.Error(t, err)
-	_, err = Decode(base64.RawURLEncoding.EncodeToString([]byte(`{"kty":"oct","k":"AAAA"}`)))
+	// A P-256 JWK, the format of earlier builds, is not a key of this suite.
+	_, err = Decode(base64.RawURLEncoding.EncodeToString([]byte(`{"kty":"EC","crv":"P-256"}`)))
 	assert.Error(t, err)
 }
 
