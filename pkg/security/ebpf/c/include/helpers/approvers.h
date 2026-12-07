@@ -733,11 +733,33 @@ static enum SYSCALL_STATE __attribute__((always_inline)) sysctl_approvers(struct
     return DISCARDED;
 }
 
+static enum SYSCALL_STATE __attribute__((always_inline)) approve_connect_by_port(struct syscall_cache_t *syscall) {
+    if (syscall->connect.family != AF_INET && syscall->connect.family != AF_INET6) {
+        return DISCARDED;
+    }
+
+    u16 port = ntohs(syscall->connect.port);
+    if (port == 0) {
+        return DISCARDED;
+    }
+
+    u8 *approved = bpf_map_lookup_elem(&connect_port_approvers, &port);
+    if (approved && *approved) {
+        monitor_event_approved(syscall->type, FLAG_APPROVER_TYPE);
+        return APPROVED;
+    }
+
+    return DISCARDED;
+}
+
 static enum SYSCALL_STATE __attribute__((always_inline)) connect_approvers(struct syscall_cache_t *syscall) {
     u32 key = 0;
     struct u64_flags_filter_t *filter = bpf_map_lookup_elem(&connect_addr_family_approvers, &key);
     u64 family = syscall->connect.family;
     enum SYSCALL_STATE state = flag_approver(filter, syscall->type, family);
+    if (state == DISCARDED) {
+        state = approve_connect_by_port(syscall);
+    }
 
     if (state == DISCARDED && (syscall->retval == 0 || syscall->retval == -EINPROGRESS || syscall->retval == -EAGAIN)) {
         u32 pid = bpf_get_current_pid_tgid() >> 32;
