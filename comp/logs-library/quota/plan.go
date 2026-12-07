@@ -35,6 +35,13 @@ type plan struct {
 	// slow holds, in order, the plain quotas that need a payload attribute whose tag the filter drops.
 	slow  []slowQuota
 	exprs []exprPlan
+	// exprAnchors indexes the expressions that need a leaf only message tags can supply by one such leaf,
+	// the one fewest expressions share, so a message reaches only those whose anchor it carries.
+	exprAnchors map[string][]int
+	// loose lists the other expressions, and looseLeaves the leaves message tags can supply them. A message naming none
+	// of looseLeaves evaluates them as if it had no tags, which matchAttr does without a scan.
+	loose       []int
+	looseLeaves map[string]bool
 	// exprFixed is the first expression quota the snapshot and host satisfy for messages whose tags name no leaf, or len(rs.quotas).
 	exprFixed int
 	// exprAttr holds the expressions that such messages can still match through their service, source or hostname.
@@ -218,7 +225,42 @@ quotas:
 			p.exprFixed = i
 		}
 	}
+	p.indexExprs()
 	return p
+}
+
+// indexExprs fills exprAnchors, loose and looseLeaves from exprs.
+func (p *plan) indexExprs() {
+	shared := map[string]int{}
+	for _, ep := range p.exprs {
+		x := p.rs.quotas[ep.i].expr
+		for c := ep.need &^ ep.attr; c != 0; c &= c - 1 {
+			shared[x.leaves[bits.TrailingZeros16(c)]]++
+		}
+	}
+	for k, ep := range p.exprs {
+		x := p.rs.quotas[ep.i].expr
+		if must := ep.need &^ ep.attr; must != 0 {
+			anchor := ""
+			for c := must; c != 0; c &= c - 1 {
+				if l := x.leaves[bits.TrailingZeros16(c)]; anchor == "" || shared[l] < shared[anchor] {
+					anchor = l
+				}
+			}
+			if p.exprAnchors == nil {
+				p.exprAnchors = map[string][]int{}
+			}
+			p.exprAnchors[anchor] = append(p.exprAnchors[anchor], k)
+			continue
+		}
+		p.loose = append(p.loose, k)
+		for c := ep.check &^ ep.only; c != 0; c &= c - 1 {
+			if p.looseLeaves == nil {
+				p.looseLeaves = map[string]bool{}
+			}
+			p.looseLeaves[x.leaves[bits.TrailingZeros16(c)]] = true
+		}
+	}
 }
 
 func addAnchor(m map[string][]int, value string, i int) map[string][]int {
@@ -248,9 +290,40 @@ func (p *plan) matchExpr(best int, msgTags []string, a attrs) int {
 	if !p.rs.namesLeaf(msgTags) {
 		return p.matchAttr(best, a)
 	}
+	if len(p.exprAnchors) == 0 {
+		// Scanning is cheaper than looking each tag up again when there is no index to skip through.
+		return p.firstExpr(p.loose, best, msgTags, a)
+	}
+	if p.namesLoose(msgTags) {
+		best = p.firstExpr(p.loose, best, msgTags, a)
+	} else {
+		best = p.matchAttr(best, a)
+	}
+	for _, t := range msgTags {
+		if candidates := lookupLower(p.exprAnchors, t); len(candidates) > 0 {
+			best = p.firstExpr(candidates, best, msgTags, a)
+		}
+	}
+	return best
+}
+
+func (p *plan) namesLoose(msgTags []string) bool {
+	if len(p.looseLeaves) == 0 {
+		return false
+	}
+	for _, t := range msgTags {
+		if lookupLower(p.looseLeaves, t) {
+			return true
+		}
+	}
+	return false
+}
+
+// firstExpr returns the quota of the first of p.exprs[candidates] before best that the message matches, or best.
+func (p *plan) firstExpr(candidates []int, best int, msgTags []string, a attrs) int {
 next:
-	for i := range p.exprs {
-		ep := &p.exprs[i]
+	for _, k := range candidates {
+		ep := &p.exprs[k]
 		if ep.i >= best {
 			break
 		}

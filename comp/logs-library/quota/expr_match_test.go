@@ -453,6 +453,60 @@ func BenchmarkCheckExpression(b *testing.B) {
 	}
 }
 
+func TestExpressionAnchors(t *testing.T) {
+	rs := ruleSetOf(t,
+		[]string{"stream:stdout AND team:q0"},
+		[]string{"stream:stdout AND team:q1"},
+		[]string{"NOT stream:stdout AND env:prod"},
+		[]string{"stream:stdout OR team:z"},
+	)
+	src := newSnapshotSource(nil, []string{"env:prod"}, "")
+	for _, c := range []struct {
+		msgTags []string
+		want    int
+	}{
+		{nil, 2},
+		{[]string{"stream:stderr"}, 2},
+		{[]string{"Stream:STDOUT"}, 3},
+		{[]string{"stream:stdout", "team:q1"}, 1},
+		{[]string{"team:q0", "stream:stdout"}, 0},
+		{[]string{"team:q0"}, 2},
+		{[]string{"team:z"}, 2},
+	} {
+		assert.Same(t, rs.quotas[c.want], rs.match(src.msg(nil, c.msgTags).Origin, ""), "%v", c.msgTags)
+		assert.Same(t, rs.quotas[c.want], rs.match(src.fallbackMsg(nil, c.msgTags).Origin, ""), "fallback %v", c.msgTags)
+	}
+	snap, _, _, _ := src.msg(nil, nil).Origin.TagSnapshot()
+	p := rs.planFor(snap, nil, false)
+	assert.Equal(t, map[string][]int{"team:q0": {0}, "team:q1": {1}}, p.exprAnchors)
+	assert.Len(t, p.loose, 2)
+}
+
+// BenchmarkCheckExprMessageLeaf measures expressions sharing a leaf that the message's own tags name.
+func BenchmarkCheckExprMessageLeaf(b *testing.B) {
+	src := newSnapshotSource(nil, []string{"env:prod", "app:web"}, "")
+	for _, n := range []int{50, 250, 1000} {
+		quotas := make([][]string, n)
+		for i := range quotas {
+			quotas[i] = []string{"stream:stdout AND team:q" + strconv.Itoa(i)}
+		}
+		e := NewEnforcer()
+		res := e.Update(map[string][]byte{"c": snap(time.Now().Add(time.Hour), quotas...)})
+		require.NoError(b, res["c"])
+		for _, stream := range []string{"stderr", "stdout"} {
+			msg := src.msg(nil, []string{"stream:" + stream})
+			b.Run(fmt.Sprintf("quotas=%d/%s", n, stream), func(b *testing.B) {
+				b.ReportAllocs()
+				for b.Loop() {
+					if e.Check(msg) {
+						b.Fatal("dropped")
+					}
+				}
+			})
+		}
+	}
+}
+
 func TestRequiredLeaves(t *testing.T) {
 	for _, c := range []struct {
 		elements []string
