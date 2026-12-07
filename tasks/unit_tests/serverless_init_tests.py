@@ -1,4 +1,7 @@
+import importlib.util
 import io
+import os.path
+import sys
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
 from unittest.mock import MagicMock, patch
@@ -107,6 +110,36 @@ class TestFormat(unittest.TestCase):
 
     def test_section_without_version(self):
         self.assertEqual(format_section(None, ['* A']), '* A\n')
+
+
+class TestPublicLinks(unittest.TestCase):
+    """The release notes are published on the public repository, so their links must not
+    follow GITHUB_ORG when the repository is checked out from another org."""
+
+    def test_links_point_to_the_public_repository_in_another_org_checkout(self):
+        # Load a fresh copy of the module with the alternate repository already in place,
+        # so the test fails whether the links read the constant at call time or copy it
+        # at import time.
+        path = os.path.join(os.path.dirname(__file__), os.pardir, 'libs', 'serverless_init', 'release_notes.py')
+        spec = importlib.util.spec_from_file_location('release_notes_under_test', path)
+        assert spec and spec.loader
+        with (
+            patch('tasks.libs.common.constants.GITHUB_ORG', 'example'),
+            patch('tasks.libs.common.constants.GITHUB_REPO_NAME', 'example/datadog-agent'),
+        ):
+            module = importlib.util.module_from_spec(spec)
+            sys.modules[spec.name] = module
+            try:
+                spec.loader.exec_module(module)
+                # Assert inside the patch context so the test also fails if the links
+                # read the repository at call time instead of import time.
+                self.assertEqual(module.pr_link('a fix (#1)'), '[#1](https://github.com/DataDog/datadog-agent/pull/1)')
+                self.assertIn(
+                    '[Agent Tag](https://github.com/DataDog/datadog-agent/releases/tag/serverless-init-1.11.5)',
+                    module.format_section('1.11.5', ['* A']),
+                )
+            finally:
+                del sys.modules[spec.name]
 
 
 def _ctx(stdout='', ok=True):

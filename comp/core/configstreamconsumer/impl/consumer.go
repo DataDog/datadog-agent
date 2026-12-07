@@ -36,7 +36,6 @@ import (
 	"github.com/DataDog/datadog-agent/comp/core/remoteagent/helper"
 	telemetry "github.com/DataDog/datadog-agent/comp/core/telemetry/def"
 	compdef "github.com/DataDog/datadog-agent/comp/def"
-	pkgtoken "github.com/DataDog/datadog-agent/pkg/api/security"
 	"github.com/DataDog/datadog-agent/pkg/api/security/cert"
 	pkgconfigmodel "github.com/DataDog/datadog-agent/pkg/config/model"
 	"github.com/DataDog/datadog-agent/pkg/configstreambootstrap"
@@ -89,7 +88,6 @@ type consumer struct {
 
 	addr      string
 	vsockAddr string
-	authToken string
 	clientTLS *tls.Config
 
 	// sessionID identifies this consumer's registration with the Remote Agent Registry. It is
@@ -136,32 +134,28 @@ type noopConsumer struct{}
 
 func (noopConsumer) IsActive() bool { return false }
 
-// loadIPCCredentials reads the IPC auth token and client certificate, retrying until timeout.
-// A remote agent must never mint either artifact itself, so when the core agent has not written
-// them yet — routine when both start together in a container — the only option is to wait.
+// loadIPCCert reads the IPC client certificate, retrying until timeout.
+// A remote agent must never mint it itself, so when the core agent has not written
+// it yet — routine when both start together in a container — the only option is to wait.
 // Failing immediately exits before FX startup completes, which restarts the container.
-func loadIPCCredentials(authTokenPath, certPath string, timeout, interval time.Duration, logger log.Component) (string, *tls.Config, error) {
+func loadIPCCert(certPath string, timeout, interval time.Duration, logger log.Component) (*tls.Config, error) {
 	deadline := time.Now().Add(timeout)
 	waiting := false
 
 	for {
-		authToken, err := pkgtoken.LoadAuthTokenFromPath(authTokenPath)
+		clientTLS, err := cert.LoadClientTLSConfigFromPath(certPath)
 		if err == nil {
-			var clientTLS *tls.Config
-			clientTLS, err = cert.LoadClientTLSConfigFromPath(certPath)
-			if err == nil {
-				if waiting {
-					logger.Infof("configstreamconsumer: IPC credentials are now available")
-				}
-				return authToken, clientTLS, nil
+			if waiting {
+				logger.Infof("configstreamconsumer: IPC certificate is now available")
 			}
+			return clientTLS, nil
 		}
 
 		if time.Now().After(deadline) {
-			return "", nil, fmt.Errorf("load IPC credentials: gave up after %v: %w", timeout, err)
+			return nil, fmt.Errorf("load IPC certificate: gave up after %v: %w", timeout, err)
 		}
 		if !waiting {
-			logger.Infof("configstreamconsumer: waiting up to %v for the core agent to write the IPC credentials (%v)", timeout, err)
+			logger.Infof("configstreamconsumer: waiting up to %v for the core agent to write the IPC certificate (%v)", timeout, err)
 			waiting = true
 		}
 		time.Sleep(interval)
@@ -190,8 +184,7 @@ func NewComponent(reqs Requires) (Provides, error) {
 	// in system-probe's binary (log.Component depends on config).
 	logger := pkglog.NewWrapper(2)
 
-	authToken, clientTLS, err := loadIPCCredentials(
-		configstreambootstrap.AuthTokenFilepath(),
+	clientTLS, err := loadIPCCert(
 		configstreambootstrap.IPCCertFilepath(),
 		ipcTimeout, ipcPollInterval, logger,
 	)
@@ -208,7 +201,6 @@ func NewComponent(reqs Requires) (Provides, error) {
 		params:    reqs.Params,
 		addr:      net.JoinHostPort(bs.CmdHost, strconv.Itoa(bs.CmdPort)),
 		vsockAddr: bs.VSockAddr,
-		authToken: authToken,
 		clientTLS: clientTLS,
 		readyCh:   make(chan struct{}),
 
@@ -336,7 +328,7 @@ func newRegistrationBackoff() *backoff.ExponentialBackOff {
 
 // registerOnce mints a new session over a short-lived connection.
 func (c *consumer) registerOnce() error {
-	client, conn, err := helper.NewAgentSecureClient(c.addr, c.authToken, c.clientTLS, c.vsockAddr, c.log)
+	client, conn, err := helper.NewAgentSecureClient(c.addr, c.clientTLS, c.vsockAddr, c.log)
 	if err != nil {
 		return err
 	}
@@ -429,7 +421,7 @@ func (c *consumer) sessionLoop() {
 
 		if client == nil {
 			var err error
-			if client, conn, err = helper.NewAgentSecureClient(c.addr, c.authToken, c.clientTLS, c.vsockAddr, c.log); err != nil {
+			if client, conn, err = helper.NewAgentSecureClient(c.addr, c.clientTLS, c.vsockAddr, c.log); err != nil {
 				client, conn = nil, nil
 				next := bo.NextBackOff()
 				c.log.Warnf("configstreamconsumer[%s]: failed to connect for session refresh (%v); retrying in %s", c.params.ClientName, err, next)
@@ -527,7 +519,7 @@ func (c *consumer) streamLoop() {
 }
 
 func (c *consumer) connectAndStream() error {
-	client, conn, err := helper.NewAgentSecureClient(c.addr, c.authToken, c.clientTLS, c.vsockAddr, c.log)
+	client, conn, err := helper.NewAgentSecureClient(c.addr, c.clientTLS, c.vsockAddr, c.log)
 	if err != nil {
 		return fmt.Errorf("failed to connect to core agent: %w", err)
 	}
