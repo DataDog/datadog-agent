@@ -1069,6 +1069,7 @@ func bpfDebugValues() map[string]bool {
 }
 
 func setupUSMTLSMonitor(t *testing.T, cfg *config.Config, reinit bool) *Monitor {
+	SetGoTLSPeriodicTerminatedProcessesScanInterval(t, time.Second) // before WaitForProgramsToBeTraced attaches manually
 	usmMonitor, err := NewMonitor(cfg, nil, nil)
 	require.NoError(t, err)
 	require.NoError(t, usmMonitor.Start())
