@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -41,10 +42,10 @@ func stub(t *testing.T, distribution string, ec2Name string, ec2Err error, confi
 	t.Helper()
 	cache.Cache.Delete(cache.BuildAgentKey("eks", "cluster-name"))
 	cache.Cache.Delete(distributionFailureKey)
-	origDistribution, origEC2, origConfigured, origResolve, origCA := detectDistribution, ec2ClusterName, configuredCluster, resolveIdentityByKey, readClusterCA
+	origDistribution, origEC2, origConfigured, origResolve, origCA := detectDistribution, ec2ClusterNames, configuredCluster, resolveIdentityByKey, readClusterCA
 	origUptime := clusterAgentUptime
 	t.Cleanup(func() {
-		detectDistribution, ec2ClusterName, configuredCluster, resolveIdentityByKey, readClusterCA = origDistribution, origEC2, origConfigured, origResolve, origCA
+		detectDistribution, ec2ClusterNames, configuredCluster, resolveIdentityByKey, readClusterCA = origDistribution, origEC2, origConfigured, origResolve, origCA
 		clusterAgentUptime = origUptime
 		cache.Cache.Delete(cache.BuildAgentKey("eks", "cluster-name"))
 		cache.Cache.Delete(distributionFailureKey)
@@ -53,7 +54,13 @@ func stub(t *testing.T, distribution string, ec2Name string, ec2Err error, confi
 
 	state := &stubState{}
 	detectDistribution = func(context.Context) (string, error) { return distribution, nil }
-	ec2ClusterName = func(context.Context) (string, error) { state.ec2Lookups++; return ec2Name, ec2Err }
+	ec2ClusterNames = func(context.Context) ([]string, error) {
+		state.ec2Lookups++
+		if ec2Name == "" {
+			return nil, ec2Err
+		}
+		return []string{ec2Name}, ec2Err
+	}
 	configuredCluster = func(context.Context, string) string { return configured }
 	readClusterCA = func() ([]byte, error) { return testClusterCA, nil }
 	resolveIdentityByKey = func(_ context.Context, name string, clusterCA []byte) (*eks.ClusterIdentity, error) {
@@ -132,7 +139,7 @@ func TestResolveRetriesEC2TagAfterConfiguredFallback(t *testing.T) {
 		assert.Equal(t, "orders-display-name", state.requested, "configured name is the fallback")
 
 		// Once the EC2 tag becomes available, the fallback must not pin the display name.
-		ec2ClusterName = func(context.Context) (string, error) { state.ec2Lookups++; return "OrdersProd", nil }
+		ec2ClusterNames = func(context.Context) ([]string, error) { state.ec2Lookups++; return []string{"OrdersProd"}, nil }
 		_, err = Resolve(t.Context())
 		require.NoError(t, err)
 		assert.Equal(t, "orders-display-name", state.requested, "fallback is served from cache until the retry TTL")
@@ -156,10 +163,10 @@ func TestResolveDoesNotPinFallbackWhenCallerCancels(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		state := stub(t, "eks", "", nil, "orders-display-name")
 		// The EC2 tag lookup only answers when its ctx is done, like a slow IMDS call.
-		ec2ClusterName = func(ctx context.Context) (string, error) {
+		ec2ClusterNames = func(ctx context.Context) ([]string, error) {
 			state.ec2Lookups++
 			<-ctx.Done()
-			return "", ctx.Err()
+			return nil, ctx.Err()
 		}
 
 		// The node that triggered discovery disconnects right away. The shared resolve goes on
@@ -174,7 +181,7 @@ func TestResolveDoesNotPinFallbackWhenCallerCancels(t *testing.T) {
 
 		// EC2 tags are now reachable. A cancelled or timed out lookup must not have cached the
 		// configured name for clusterNameRetryTTL, only for the short timeout TTL.
-		ec2ClusterName = func(context.Context) (string, error) { state.ec2Lookups++; return "OrdersProd", nil }
+		ec2ClusterNames = func(context.Context) ([]string, error) { state.ec2Lookups++; return []string{"OrdersProd"}, nil }
 		time.Sleep(clusterNameTimeoutTTL + time.Second)
 		_, err = Resolve(t.Context())
 		require.NoError(t, err)
@@ -185,9 +192,9 @@ func TestResolveDoesNotPinFallbackWhenCallerCancels(t *testing.T) {
 func TestResolveBoundsEC2TagDiscovery(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		stub(t, "eks", "", nil, "orders")
-		ec2ClusterName = func(ctx context.Context) (string, error) {
+		ec2ClusterNames = func(ctx context.Context) ([]string, error) {
 			<-ctx.Done()
-			return "", ctx.Err()
+			return nil, ctx.Err()
 		}
 		start := time.Now()
 		_, err := Resolve(t.Context())
@@ -241,10 +248,10 @@ func TestResolveUsesEC2NameWithoutClusterCA(t *testing.T) {
 func TestResolveTimedOutLookupWithoutCAIsNotDeterminedYet(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		state := stub(t, "eks", "", nil, "orders")
-		ec2ClusterName = func(ctx context.Context) (string, error) {
+		ec2ClusterNames = func(ctx context.Context) ([]string, error) {
 			state.ec2Lookups++
 			<-ctx.Done()
-			return "", ctx.Err()
+			return nil, ctx.Err()
 		}
 		readClusterCA = func() ([]byte, error) { return nil, os.ErrNotExist }
 
@@ -263,10 +270,10 @@ func TestResolveCoalescesColdRequests(t *testing.T) {
 		state := stub(t, "eks", "", nil, "orders")
 		release := make(chan struct{})
 		var lookups atomic.Int32
-		ec2ClusterName = func(context.Context) (string, error) {
+		ec2ClusterNames = func(context.Context) ([]string, error) {
 			lookups.Add(1)
 			<-release
-			return "Orders_Prod", nil
+			return []string{"Orders_Prod"}, nil
 		}
 
 		var wg sync.WaitGroup
@@ -288,10 +295,10 @@ func TestResolveCachesTimedOutLookupBriefly(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		stub(t, "eks", "", nil, "orders")
 		var lookups atomic.Int32
-		ec2ClusterName = func(ctx context.Context) (string, error) {
+		ec2ClusterNames = func(ctx context.Context) ([]string, error) {
 			lookups.Add(1)
 			<-ctx.Done()
-			return "", ctx.Err()
+			return nil, ctx.Err()
 		}
 
 		_, _ = Resolve(t.Context())
@@ -322,9 +329,9 @@ func TestResolveStaysWithinNodeRequestTimeout(t *testing.T) {
 		synctest.Wait()
 
 		stub(t, "eks", "", nil, "orders")
-		ec2ClusterName = func(ctx context.Context) (string, error) {
+		ec2ClusterNames = func(ctx context.Context) ([]string, error) {
 			<-ctx.Done()
-			return "", ctx.Err()
+			return nil, ctx.Err()
 		}
 		resolveIdentityByKey = func(ctx context.Context, _ string, _ []byte) (*eks.ClusterIdentity, error) {
 			<-ctx.Done()
@@ -400,31 +407,172 @@ func TestResolveTreatsCertificateLessCAAsUnreadable(t *testing.T) {
 	}
 }
 
-func TestClusterNameFromEC2TagsPicksTheSameNameEveryTime(t *testing.T) {
+func TestClusterNamesFromEC2TagsAreInTheSameOrderEveryTime(t *testing.T) {
 	orig := ec2Tags
 	t.Cleanup(func() { ec2Tags = orig })
 	for _, tags := range [][]string{
 		{"kubernetes.io/cluster/zeta:shared", "Name:node", "kubernetes.io/cluster/alpha:owned"},
-		{"kubernetes.io/cluster/alpha:owned", "kubernetes.io/cluster/zeta:shared"},
+		{"kubernetes.io/cluster/alpha:owned", "kubernetes.io/cluster/zeta:shared", "kubernetes.io/cluster/zeta:owned"},
 	} {
 		ec2Tags = func(context.Context) ([]string, error) { return tags, nil }
-		name, err := clusterNameFromEC2Tags(t.Context())
+		names, err := clusterNamesFromEC2Tags(t.Context())
 		require.NoError(t, err)
-		assert.Equal(t, "alpha", name)
+		assert.Equal(t, []string{"alpha", "zeta"}, names)
 	}
 
 	ec2Tags = func(context.Context) ([]string, error) { return []string{"Name:node"}, nil }
-	_, err := clusterNameFromEC2Tags(t.Context())
+	_, err := clusterNamesFromEC2Tags(t.Context())
 	assert.Error(t, err)
+}
+
+// stubClusters makes resolveIdentityByKey answer only for current: a name in stale is another
+// cluster (its CA does not match), any other name is no cluster at all.
+func stubClusters(state *stubState, current string, stale ...string) *[]string {
+	var asked []string
+	resolveIdentityByKey = func(_ context.Context, name string, clusterCA []byte) (*eks.ClusterIdentity, error) {
+		asked = append(asked, name)
+		state.requested, state.requestedCA = name, clusterCA
+		state.resolveCall++
+		switch {
+		case name == current:
+			return &eks.ClusterIdentity{ClusterName: name, ClusterARN: "arn:aws:eks:us-west-2:123456789012:cluster/" + name, AccountID: "123456789012", Region: "us-west-2"}, nil
+		case slices.Contains(stale, name):
+			return nil, fmt.Errorf("verify %s: %w", name, eks.ErrClusterMismatch)
+		default:
+			return nil, fmt.Errorf("describe EKS cluster %q: %w", name, notFoundError{})
+		}
+	}
+	return &asked
+}
+
+type notFoundError struct{}
+
+func (notFoundError) Error() string     { return "ResourceNotFoundException: No cluster found" }
+func (notFoundError) ErrorCode() string { return "ResourceNotFoundException" }
+
+func TestResolveTriesTheOtherEC2TagAfterAStaleTagSortsFirst(t *testing.T) {
+	// The node carries the tag of an older cluster, which sorts before the current one.
+	state := stub(t, "eks", "", nil, "")
+	ec2ClusterNames = func(context.Context) ([]string, error) {
+		state.ec2Lookups++
+		return []string{"orders-blue", "orders-green"}, nil
+	}
+	asked := stubClusters(state, "orders-green", "orders-blue")
+
+	identity, err := Resolve(t.Context())
+	require.NoError(t, err)
+	assert.Equal(t, "arn:aws:eks:us-west-2:123456789012:cluster/orders-green", identity.ClusterARN)
+	assert.Equal(t, []string{"orders-blue", "orders-green"}, *asked)
+	assert.Equal(t, testClusterCA, state.requestedCA, "the other tag is used only when it passes the CA check")
+
+	// The name that passed is remembered, so later resolves go straight to it.
+	*asked = nil
+	identity, err = Resolve(t.Context())
+	require.NoError(t, err)
+	assert.Equal(t, "orders-green", identity.ClusterName)
+	assert.Equal(t, []string{"orders-green"}, *asked)
+	assert.Equal(t, 1, state.ec2Lookups)
+}
+
+func TestResolveTriesTheConfiguredNameAfterAStaleEC2Tag(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		// Two cluster tags, the stale one first, and neither is this cluster's current name
+		// as EKS knows it; the configured name is.
+		state := stub(t, "eks", "", nil, "orders-green")
+		ec2ClusterNames = func(context.Context) ([]string, error) {
+			state.ec2Lookups++
+			return []string{"orders-blue", "orders-old"}, nil
+		}
+		asked := stubClusters(state, "orders-green", "orders-blue")
+
+		identity, err := Resolve(t.Context())
+		require.NoError(t, err)
+		assert.Equal(t, "orders-green", identity.ClusterName)
+		assert.Equal(t, []string{"orders-blue", "orders-old", "orders-green"}, *asked)
+		assert.Equal(t, testClusterCA, state.requestedCA, "the configured name must pass the CA check")
+
+		// The configured name is kept for clusterNameRetryTTL only, as when it is the only name.
+		*asked = nil
+		_, err = Resolve(t.Context())
+		require.NoError(t, err)
+		assert.Equal(t, []string{"orders-green"}, *asked)
+		time.Sleep(clusterNameRetryTTL + time.Second)
+		_, err = Resolve(t.Context())
+		require.NoError(t, err)
+		assert.Equal(t, 2, state.ec2Lookups, "the EC2 tags are looked up again")
+	})
+}
+
+func TestResolveDoesNotUseAConfiguredNameThatFailsTheCACheck(t *testing.T) {
+	state := stub(t, "eks", "orders-blue", nil, "orders-other")
+	asked := stubClusters(state, "orders-green", "orders-blue", "orders-other")
+
+	_, err := Resolve(t.Context())
+	require.ErrorIs(t, err, eks.ErrClusterMismatch, "the discovered name's failure is returned")
+	assert.Contains(t, err.Error(), "orders-blue")
+	assert.Equal(t, []string{"orders-blue", "orders-other"}, *asked)
+}
+
+func TestResolveDoesNotTryOtherNamesWithoutTheClusterCA(t *testing.T) {
+	state := stub(t, "eks", "", nil, "orders-green")
+	ec2ClusterNames = func(context.Context) ([]string, error) { return []string{"orders-blue", "orders-green"}, nil }
+	readClusterCA = func() ([]byte, error) { return nil, os.ErrNotExist }
+	asked := stubClusters(state, "orders-green")
+
+	// Without the CA the first EC2 tag name is used as is; there is no check to pick another.
+	_, err := Resolve(t.Context())
+	require.Error(t, err)
+	assert.Equal(t, []string{"orders-blue"}, *asked)
+	assert.Nil(t, state.requestedCA)
+}
+
+func TestResolveDoesNotTryOtherNamesAfterFailuresAnyNameWouldHit(t *testing.T) {
+	stub(t, "eks", "", nil, "orders-green")
+	ec2ClusterNames = func(context.Context) ([]string, error) { return []string{"orders-blue", "orders-green"}, nil }
+	var asked []string
+	resolveIdentityByKey = func(_ context.Context, name string, _ []byte) (*eks.ClusterIdentity, error) {
+		asked = append(asked, name)
+		return nil, errors.New("AccessDeniedException: not authorized to perform eks:DescribeCluster")
+	}
+	_, err := Resolve(t.Context())
+	require.Error(t, err)
+	assert.Equal(t, []string{"orders-blue"}, asked)
+}
+
+func TestResolveFallbackStaysWithinTheResolveBudget(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		stub(t, "eks", "", nil, "orders-green")
+		ec2ClusterNames = func(context.Context) ([]string, error) { return []string{"orders-blue", "orders-green"}, nil }
+		var mu sync.Mutex
+		var asked []string
+		resolveIdentityByKey = func(ctx context.Context, name string, _ []byte) (*eks.ClusterIdentity, error) {
+			mu.Lock()
+			asked = append(asked, name)
+			mu.Unlock()
+			if name == "orders-blue" {
+				return nil, eks.ErrClusterMismatch
+			}
+			<-ctx.Done()
+			return nil, ctx.Err()
+		}
+		start := time.Now()
+		_, err := Resolve(t.Context())
+		assert.ErrorIs(t, err, ErrNotDetermined, "running out of time on a fallback is not final")
+		assert.LessOrEqual(t, time.Since(start), resolveBudget)
+		synctest.Wait()
+		mu.Lock()
+		defer mu.Unlock()
+		assert.Equal(t, []string{"orders-blue", "orders-green"}, asked)
+	})
 }
 
 func TestResolveLeavesDescribeClusterItsShare(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		// A slow IMDS must not starve DescribeCluster of the resolve budget.
 		stub(t, "eks", "", nil, "orders")
-		ec2ClusterName = func(ctx context.Context) (string, error) {
+		ec2ClusterNames = func(ctx context.Context) ([]string, error) {
 			<-ctx.Done()
-			return "", ctx.Err()
+			return nil, ctx.Err()
 		}
 		var left time.Duration
 		resolveIdentityByKey = func(ctx context.Context, name string, _ []byte) (*eks.ClusterIdentity, error) {
@@ -544,10 +692,10 @@ func TestResolveTimedOutLookupWithoutAnyNameIsNotDeterminedYet(t *testing.T) {
 		// The EC2 tags may hold the name and no cluster_name is configured: a timed out lookup
 		// is not the final "no cluster name" answer.
 		state := stub(t, "eks", "", nil, "")
-		ec2ClusterName = func(ctx context.Context) (string, error) {
+		ec2ClusterNames = func(ctx context.Context) ([]string, error) {
 			state.ec2Lookups++
 			<-ctx.Done()
-			return "", ctx.Err()
+			return nil, ctx.Err()
 		}
 		_, err := Resolve(t.Context())
 		assert.ErrorIs(t, err, ErrNotDetermined)

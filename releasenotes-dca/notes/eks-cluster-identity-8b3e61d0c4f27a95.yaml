@@ -20,8 +20,10 @@ features:
     from the ``kubernetes.io/cluster/<name>`` EC2 tag of the Cluster Agent's node, or from
     ``cluster_name`` when that tag is not available. When the cluster CA mounted in the Cluster
     Agent pod can be read, the answer is used only if its certificate authority matches, so a
-    stale or reused cluster name does not tag data with another cluster's ARN. When the CA
-    cannot be read, only the EC2 tag name is used, without that check.
+    stale or reused cluster name does not tag data with another cluster's ARN. If that name
+    names another cluster or no cluster, the node's other ``kubernetes.io/cluster/<name>`` tags
+    are tried, then ``cluster_name``, each with the same check. When the CA cannot be read, only
+    the first EC2 tag name in sorted order is used, without that check.
 
     The EC2 tag and the Region fallback are read through the instance metadata service, which a
     pod cannot reach on nodes with an IMDS hop limit of 1, such as Amazon Linux 2023 managed
