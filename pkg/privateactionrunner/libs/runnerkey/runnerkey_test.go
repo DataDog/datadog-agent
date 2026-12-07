@@ -117,6 +117,28 @@ func TestKeyringLookup(t *testing.T) {
 		assert.Equal(t, 2, calls)
 	})
 
+	t.Run("a slow reload does not block lookups of the held key", func(t *testing.T) {
+		reloading := make(chan struct{})
+		release := make(chan struct{})
+		keyring := NewKeyring(held, func(context.Context) (*Key, error) {
+			close(reloading)
+			<-release
+			return nil, nil
+		})
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			_, _ = keyring.Lookup(context.Background(), other.ID())
+		}()
+		<-reloading
+
+		got, err := keyring.Lookup(context.Background(), held.ID())
+		require.NoError(t, err)
+		assert.Same(t, held, got)
+		close(release)
+		<-done
+	})
+
 	t.Run("reload error", func(t *testing.T) {
 		keyring := NewKeyring(nil, func(context.Context) (*Key, error) {
 			return nil, errors.New("boom")

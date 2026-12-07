@@ -155,9 +155,15 @@ func TestFileIdentityStorage_EncryptionKey(t *testing.T) {
 		storage, result := newIdentity(t)
 		require.NoError(t, storage.Persist(ctx, result))
 		filePath := GetIdentityFilePath(storage.cfg)
+		identity, err := storage.Load(ctx)
+		require.NoError(t, err)
+		identity.EncryptionPrivateKey = ""
+		require.NoError(t, writeIdentityFile(filePath, identity))
 		before, err := os.ReadFile(filePath)
 		require.NoError(t, err)
 
+		// The lock file exists already, so the failure is the identity write.
+		require.NoError(t, os.WriteFile(filePath+".lock", nil, 0o600))
 		dir := filepath.Dir(filePath)
 		require.NoError(t, os.Chmod(dir, 0o500))
 		t.Cleanup(func() { os.Chmod(dir, 0o700) })
@@ -184,6 +190,52 @@ func TestFileIdentityStorage_EncryptionKey(t *testing.T) {
 			require.NoError(t, err)
 			assert.Equal(t, os.FileMode(0o600), info.Mode().Perm())
 		}
+	})
+
+	t.Run("backfill keeps a key another process added", func(t *testing.T) {
+		storage, result := newIdentity(t)
+		require.NoError(t, storage.Persist(ctx, result))
+		key, err := runnerkey.Generate()
+		require.NoError(t, err)
+		written, err := storage.PersistEncryptionKey(ctx, result.URN, key)
+		require.NoError(t, err)
+		assert.False(t, written)
+
+		loaded, err := storage.LoadEncryptionKey(ctx, result.URN)
+		require.NoError(t, err)
+		assert.Equal(t, result.EncryptionKey.ID(), loaded.ID())
+	})
+
+	t.Run("backfill writes through a symlinked identity file", func(t *testing.T) {
+		if runtime.GOOS == "windows" {
+			t.Skip("symlinks need extra privileges on Windows")
+		}
+		_, result := newIdentity(t)
+		target := filepath.Join(t.TempDir(), "identity.json")
+		link := filepath.Join(t.TempDir(), "identity-link.json")
+		require.NoError(t, os.Symlink(target, link))
+		cfg := coreconfig.NewMockWithOverrides(t, map[string]interface{}{
+			"private_action_runner.identity_file_path": link,
+		})
+		storage := &fileIdentityStorage{cfg: cfg}
+		require.NoError(t, storage.Persist(ctx, result))
+		identity, err := storage.Load(ctx)
+		require.NoError(t, err)
+		identity.EncryptionPrivateKey = ""
+		require.NoError(t, writeIdentityFile(link, identity))
+
+		key, err := runnerkey.Generate()
+		require.NoError(t, err)
+		written, err := storage.PersistEncryptionKey(ctx, result.URN, key)
+		require.NoError(t, err)
+		assert.True(t, written)
+
+		info, err := os.Lstat(link)
+		require.NoError(t, err)
+		assert.NotZero(t, info.Mode()&os.ModeSymlink, "the link is kept")
+		loaded, err := storage.LoadEncryptionKey(ctx, result.URN)
+		require.NoError(t, err)
+		assert.Equal(t, key.ID(), loaded.ID())
 	})
 
 	t.Run("backfill refuses another identity", func(t *testing.T) {
