@@ -110,10 +110,12 @@ bazel_dep(name = "rules_python", version = "2.5.2")
 bazel_dep(name = "rules_rs", version = "0.1.3")
 bazel_dep(name = "rules_shell", version = "0.10.0")
 bazel_dep(name = "rules_wine", version = "0.1.3")
+bazel_dep(name = "tar.bzl", version = "0.10.4")
 bazel_dep(name = "toml.bzl", version = "0.6.1")
 bazel_dep(name = "toolchains_msvc", version = "0.1.0")
 bazel_dep(name = "with_cfg.bzl", version = "1.1.0")
 
+bazel_dep(name = "pigz", version = "2.8.bcr.3", dev_dependency = True)
 bazel_dep(name = "rules_testing", version = "0.9.0", dev_dependency = True)
 
 single_version_override(
@@ -196,6 +198,17 @@ single_version_override(
         "//bazel/patches:rules_rs-windows-gnu.patch",
     ],
     version = "0.1.3",
+)
+
+# BCR zlib omits HAVE_UNISTD_H=1 on Unix, relying on -Wno-implicit-function-declaration
+# which .bazelrc overrides with -Werror=implicit-function-declaration for external C files.
+single_version_override(
+    module_name = "zlib",
+    patch_strip = 1,
+    patches = [
+        "//bazel/patches:zlib-have-unistd-h.patch",
+    ],
+    version = "1.3.1.bcr.8",
 )
 
 ##########################################
@@ -662,6 +675,9 @@ include("//deps/lua:lua.MODULE.bazel")
 
 # buildifier: leave-alone
 include("//deps/maven:maven.MODULE.bazel")
+
+# buildifier: leave-alone
+include("//deps/musl_i686:musl_i686.MODULE.bazel")
 
 # buildifier: leave-alone
 include("//deps/nfsiostat:nfsiostat.MODULE.bazel")
