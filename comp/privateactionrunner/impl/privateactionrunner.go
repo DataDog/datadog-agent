@@ -13,6 +13,9 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"os"
+	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -42,6 +45,7 @@ import (
 	"github.com/DataDog/datadog-agent/pkg/fleet/installer/telemetry"
 	par "github.com/DataDog/datadog-agent/pkg/privateactionrunner"
 	parconfig "github.com/DataDog/datadog-agent/pkg/privateactionrunner/adapters/config"
+	parconstants "github.com/DataDog/datadog-agent/pkg/privateactionrunner/adapters/constants"
 	"github.com/DataDog/datadog-agent/pkg/privateactionrunner/adapters/parversion"
 	pkgrcclient "github.com/DataDog/datadog-agent/pkg/privateactionrunner/adapters/rcclient"
 	"github.com/DataDog/datadog-agent/pkg/privateactionrunner/autoconnections"
@@ -347,10 +351,7 @@ func (p *PrivateActionRunner) startExecutor(ctx context.Context) error {
 	p.logger.Info("Private action runner executor listening on " + socketPath)
 
 	p.executorDone = make(chan struct{})
-	drainTimeout := 60 * time.Second
-	if cfg != nil && cfg.TaskTimeoutSeconds != nil {
-		drainTimeout = time.Duration(*cfg.TaskTimeoutSeconds) * time.Second
-	}
+	drainTimeout := executorDrainTimeout(os.Getenv(parconstants.InternalDrainTimeoutSecondsEnvVar))
 	idleTimeout := executorIdleTimeout(p.coreConfig.GetInt(par.IdleTimeoutSeconds))
 	if cfg == nil {
 		idleTimeout = time.Minute
@@ -433,6 +434,26 @@ func (p *PrivateActionRunner) getKeysManager() taskverifier.KeysManager {
 		p.keysManager = taskverifier.NewKeyManager(p.rcClient)
 	}
 	return p.keysManager
+}
+
+// parControlDrainTimeout matches par-control's drain timeout.
+const parControlDrainTimeout = 60 * time.Second
+
+// executorDrainMargin keeps the executor up after par-control's drain, so that par-control
+// reports the remaining actions as interrupted before the executor cancels them.
+const executorDrainMargin = 5 * time.Second
+
+// executorDrainTimeout returns par-control's drain timeout plus executorDrainMargin.
+// overrideSeconds lowers par-control's drain timeout, parsed like par-control does.
+func executorDrainTimeout(overrideSeconds string) time.Duration {
+	drain := parControlDrainTimeout
+	if overrideSeconds != "" {
+		secs, err := strconv.ParseUint(strings.TrimSpace(overrideSeconds), 10, 64)
+		if err == nil && secs > 0 && secs <= uint64(parControlDrainTimeout/time.Second) {
+			drain = time.Duration(secs) * time.Second
+		}
+	}
+	return drain + executorDrainMargin
 }
 
 func executorIdleTimeout(idleSeconds int) time.Duration {

@@ -53,6 +53,7 @@
 /.agents/skills/review-pr-comments/             @DataDog/agent-devx
 /.agents/skills/run-e2e/                        @DataDog/agent-devx
 /.agents/skills/run-jira/                       @DataDog/agent-devx
+/.agents/skills/run-macos-e2e/                  @DataDog/windows-products
 /.agents/skills/run-windows-e2e/                @DataDog/windows-products
 /.agents/skills/update-3rd-party-libs           @DataDog/agent-build
 /.agents/skills/update-otel-deps/               @DataDog/opentelemetry-agent
@@ -93,6 +94,7 @@
 /Cargo.lock                                     @DataDog/agent-build @DataDog/agent-devx
 /datadog-agent.map                              @DataDog/agent-log-pipelines
 /flakes.yaml                                    @DataDog/agent-devx
+/test-groups.yaml                               @DataDog/agent-devx
 /k8s_versions.json                              @DataDog/container-integrations
 /modules.yml                                    @DataDog/agent-runtimes
 # if go.work changes then either .go-version or modules.yml changed too, so ASC might as well own it
@@ -169,7 +171,6 @@
 /.gitlab/test/integration_test/otel.yml                                   @DataDog/agent-devx @DataDog/opentelemetry-agent
 /.gitlab/deploy/internal_image_deploy/internal_image_deploy.yml           @DataDog/agent-delivery
 /.gitlab/deploy/internal_kubernetes_deploy/internal_kubernetes_deploy.yml @DataDog/agent-delivery
-/.gitlab/build/package_deps_build/package_deps_build.yml                  @DataDog/agent-devx @DataDog/ebpf-platform
 /.gitlab/build/source_test/golang_deps_diff.yml                           @DataDog/agent-runtimes
 /.gitlab/build/source_test/*                                              @DataDog/agent-devx
 /.gitlab/build/source_test/linux.yml                                      @DataDog/agent-devx @Datadog/agent-build
@@ -1022,6 +1023,7 @@
 /comp/core/workloadmeta/collectors/internal/process                   @DataDog/container-experiences
 /comp/core/workloadmeta/collectors/internal/remote/sbomcollector      @DataDog/agent-security
 /comp/core/workloadmeta/collectors/sbomutil                           @DataDog/agent-security
+/comp/core/workloadmeta/collectors/util/kube_object_entity*.go        @DataDog/container-platform @DataDog/container-integrations
 /comp/core/tagger/collectors                                          @DataDog/container-platform @DataDog/container-integrations
 /comp/core/tagger/types/entity_id.go                                  @DataDog/container-platform @DataDog/agent-data-plane
 /pkg/sbom/                                                            @DataDog/agent-security @DataDog/container-integrations
@@ -1043,6 +1045,7 @@
 /tasks/macos.py                                                 @DataDog/windows-products
 /tasks/msi.py                                                   @DataDog/windows-products
 /tasks/agent.py                                                 @DataDog/agent-runtimes
+/tasks/core_checks.py                                           @DataDog/agent-runtimes
 /tasks/bazel.py                                                 @DataDog/agent-build
 /tasks/bazel_parity.py                                          @DataDog/agent-build
 /tasks/libs/package/metadata.py                                 @DataDog/agent-build
@@ -1297,6 +1300,7 @@
 # Temporary during Bazel migration
 # This needs to go after all other rules that may include BUILD.bazel files, it otherwise gets overridden
 /**/*.bzl       @DataDog/agent-build
+/cmd/agent/dist/core_checks.bzl  @DataDog/agent-runtimes
 /tasks/agent_payload_version.bzl # do not notify anyone
 /bazel/go_tags/closure_tags.bzl  # do not notify anyone
 

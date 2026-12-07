@@ -1,0 +1,125 @@
+load("@@//bazel/rules/dd_packaging:dd_cc_packaged.bzl", "dd_cc_packaged")
+load("@@//compliance/rules:purl.bzl", "purl_for_generic")
+load("@@//compliance/rules:ship_source_offer.bzl", "ship_source_offer")
+load("@libsepol_constants//:constants.bzl", "URL", "VERSION")
+load("@package_metadata//rules:package_metadata.bzl", "package_metadata")
+load("@rules_cc//cc:defs.bzl", "cc_library", "cc_shared_library")
+load("@rules_flex//flex:flex.bzl", "flex")
+load("@rules_license//rules:license.bzl", "license")
+load("@rules_pkg//pkg:mappings.bzl", "pkg_filegroup", "pkg_files")
+
+package(default_package_metadata = [
+    ":package_metadata",
+    ":ship_source_offer",
+])
+
+package_metadata(
+    name = "package_metadata",
+    attributes = [
+        ":license",
+        ":ship_source_offer",
+    ],
+    purl = purl_for_generic(
+        download_url = URL,
+        package = "libsepol",
+        version = VERSION,
+    ),
+)
+
+license(
+    name = "license",
+    license_kinds = ["@rules_license//licenses/spdx:LGPL-2.1"],
+    license_text = "LICENSE",
+    visibility = ["//visibility:public"],
+)
+
+ship_source_offer(name = "ship_source_offer")
+
+flex(
+    name = "cil_scan",
+    src = "cil/src/cil_lexer.l",
+)
+
+cc_library(
+    name = "libsepol",
+    srcs = glob([
+        "src/*.c",
+        "src/*.h",
+        "cil/src/*.c",
+        "cil/src/*.h",
+    ]) + [":cil_scan"],
+    hdrs = glob([
+        "include/sepol/**/*.h",
+        "cil/include/cil/*.h",
+    ]),
+    copts = [
+        "-O2",
+        "-fPIC",
+        "-fno-semantic-interposition",
+    ],
+    includes = [
+        "cil/include",
+        "cil/src",
+        "include/",
+        "include/sepol/",
+    ],
+    local_defines = [
+        "_GNU_SOURCE",
+        # If we drop support for glibcs older than 2.28 we can provide this:
+        # "-DHAVE_REALLOCARRAY",
+    ],
+    visibility = ["//visibility:public"],
+)
+
+cc_shared_library(
+    name = "sepol",
+    additional_linker_inputs = [
+        "src/libsepol.map.in",
+    ],
+    user_link_flags = [
+        "-Wl,-soname=libsepol.so",
+        "-Wl,--version-script=$(execpath src/libsepol.map.in)",
+    ],
+    visibility = ["//visibility:public"],
+    deps = [
+        ":libsepol",
+    ],
+)
+
+pkg_files(
+    name = "hdr_files",
+    srcs = glob([
+        "include/sepol/*.h",
+        "cil/include/cil/*.h",
+    ]),
+    prefix = "embedded/include/sepol",
+)
+
+pkg_files(
+    name = "policy_hdr_files",
+    srcs = glob(["include/sepol/policydb/*.h"]),
+    prefix = "embedded/include/sepol/policydb",
+)
+
+dd_cc_packaged(
+    name = "sepol_pkg",
+    data = [
+        ":hdr_files",
+        ":policy_hdr_files",
+    ],
+    dest_dir = "embedded/lib",
+    input = ":sepol",
+    visibility = ["//visibility:public"],
+)
+
+pkg_filegroup(
+    name = "all_files",
+    srcs = [
+        ":hdr_files",
+        ":policy_hdr_files",
+    ],
+    visibility = [
+        "@@//deps/openscap:__pkg__",
+        "@@//packages:__subpackages__",
+    ],
+)

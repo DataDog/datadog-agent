@@ -147,7 +147,7 @@ func (d *DatadogInstaller) runCommand(command, packageName string, opts ...insta
 
 	err := optional.ApplyOptions(&packageConfig, opts)
 	if err != nil {
-		return "", nil
+		return "", err
 	}
 
 	registryTag := packageName
