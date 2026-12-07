@@ -136,6 +136,8 @@ single_version_override(
         "//bazel/patches:llvm/0002-fpu-vfpv3-d16.patch",  # hermeticbuild/hermetic-llvm#1003, drop on the next release
         # Avoid DT_NEEDED libunwind.so.1 on Linux dynamic links; drop once hermetic-llvm#758 (llvm-libgcc) lands
         "//bazel/patches:llvm/0003-use-static-libunwind-in-dynamic-runtime-lib.patch",
+        # Avoid unused DT_NEEDED entries (e.g. libstdc++.so.6 on pure C binaries) on Linux dynamic links
+        "//bazel/patches:llvm/0004-link-linux-as-needed.patch",
     ],
     version = "0.8.27",
 )
