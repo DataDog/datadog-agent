@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/DataDog/datadog-agent/pkg/util/log"
@@ -38,16 +39,27 @@ func (client *Client) do(req *http.Request, timeout time.Duration) ([]byte, int,
 		withTimeout.Timeout = timeout
 		httpClient = &withTimeout
 	}
+	diag := isAnalyticsDataPath(req.URL.Path)
+	start := time.Now()
 	resp, err := httpClient.Do(req)
 	if err != nil {
+		if diag {
+			log.Warnf("[versa-diag] analytics request failed after %s: %s: %v", time.Since(start), req.URL.Path, err)
+		}
 		return nil, 0, err
 	}
 	log.Tracef("Executed Versa api request %d %s %s", resp.StatusCode, req.Method, req.URL.Path)
+	if diag {
+		log.Infof("[versa-diag] analytics response status=%d content-type=%q elapsed=%s path=%s", resp.StatusCode, resp.Header.Get("Content-Type"), time.Since(start), req.URL.Path)
+	}
 
 	defer resp.Body.Close()
 
 	// TODO: should we bring this back with OAuth?
 	if !isAuthenticated(resp.Header) {
+		if diag {
+			log.Warnf("[versa-diag] analytics response treated as unauthenticated (status=%d content-type=%q), returning 401", resp.StatusCode, resp.Header.Get("Content-Type"))
+		}
 		log.Tracef("Versa api request responded with invalid auth %s %s", req.Method, req.URL.Path)
 		// clear auth to trigger re-authentication
 		client.clearAuth()
@@ -121,6 +133,9 @@ func (client *Client) get(endpoint string, params map[string]string, useSessionA
 			// Got a valid response, stop retrying
 			return bytes, nil
 		}
+		if useSessionAuth {
+			log.Warnf("[versa-diag] analytics attempt %d/%d failed: status=%d err=%v body=%s", attempts+1, client.maxAttempts, statusCode, err, truncate(bytes, diagBodyMaxBytes))
+		}
 		lastErr = err
 	}
 
@@ -153,6 +168,25 @@ func isValidStatusCode(code int) bool {
 	return code >= 200 && code < 400
 }
 
+// [versa-diag] limits for response bodies written to the log
+const (
+	diagBodyPreviewBytes = 4 * 1024
+	diagBodyMaxBytes     = 64 * 1024
+)
+
+// isAnalyticsDataPath reports whether path is an Analytics data query
+func isAnalyticsDataPath(path string) bool {
+	return strings.Contains(path, "/versa/analytics/v1.0.0/data/")
+}
+
+// truncate returns b as a string, cut to at most n bytes
+func truncate(b []byte, n int) string {
+	if len(b) <= n {
+		return string(b)
+	}
+	return fmt.Sprintf("%s...(truncated, %d bytes total)", b[:n], len(b))
+}
+
 // getPaginatedAnalytics handles the common pagination pattern for all analytics endpoints
 // TODO: perhaps this can be a struct? that way there's no passing around of arguments through
 // layers of stuff
@@ -175,10 +209,26 @@ func getPaginatedAnalytics[T any](
 		fromCount := page * cfg.MaxCount
 		analyticsURL := buildAnalyticsPath(tenant, feature, lookback, query, "tableData", filterQuery, joinQuery, metrics, cfg.MaxCount, fromCount)
 
-		resp, err := get[AnalyticsMetricsResponse](client, analyticsURL, nil, true, cfg.Timeout)
+		start := time.Now()
+		body, err := client.get(analyticsURL, nil, true, cfg.Timeout)
 		if err != nil {
+			log.Warnf("[versa-diag] analytics page %d failed after %s: %s: %v", page+1, time.Since(start), analyticsURL, err)
 			return nil, fmt.Errorf("failed to get analytics metrics page %d: %v", page+1, err)
 		}
+
+		var resp AnalyticsMetricsResponse
+		if err = json.Unmarshal(body, &resp); err != nil {
+			log.Warnf("[versa-diag] analytics page %d unmarshal failed: %v, %d bytes, body=%s", page+1, err, len(body), truncate(body, diagBodyMaxBytes))
+			return nil, fmt.Errorf("failed to get analytics metrics page %d: %v", page+1, err)
+		}
+
+		// log the full body when no rows came back, otherwise only a preview
+		preview := diagBodyPreviewBytes
+		if len(resp.AaData) == 0 {
+			preview = diagBodyMaxBytes
+		}
+		log.Infof("[versa-diag] analytics page %d took %s: %d bytes, qTime=%d iTotalRecords=%d iTotalDisplayRecords=%d rows=%d url=%s body=%s",
+			page+1, time.Since(start), len(body), resp.QTime, resp.ITotalRecords, resp.ITotalDisplayRecords, len(resp.AaData), analyticsURL, truncate(body, preview))
 
 		metrics, err := parser(resp.AaData)
 		if err != nil {
