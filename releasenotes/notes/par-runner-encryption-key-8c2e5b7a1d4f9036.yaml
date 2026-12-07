@@ -1,0 +1,8 @@
+---
+features:
+  - |
+    Each self-enrolled Private Action Runner now has its own encryption key,
+    separate from its identity key. The runner stores it with its identity (in the
+    identity file, or in the identity Secret on the Cluster Agent) and registers the
+    public key with Datadog. Runners enrolled before this change add a key on their
+    next start.
