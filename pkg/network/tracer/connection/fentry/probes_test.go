@@ -87,7 +87,7 @@ func TestEnabledProgramsTCPRecvMsgExit(t *testing.T) {
 	expected, err := selectTCPRecvMsgReturn(n)
 	require.NoError(t, err)
 
-	enabled, err := enabledPrograms(cfg, false, false)
+	enabled, err := enabledPrograms(cfg, false, false, false)
 	require.NoError(t, err)
 
 	found := filterEnabled(enabled, tcpRecvMsgReturn, tcpRecvMsgNoAddrLenReturn, tcpRecvMsgPre5190Return)
@@ -146,7 +146,7 @@ func TestEnabledProgramsSkipsRejectedTPBTF(t *testing.T) {
 	cfg.CollectUDPv6Conns = false
 	for _, rejected := range []bool{false, true} {
 		util.NetDevQueueTPBTFRejected.Store(rejected)
-		enabled, err := enabledPrograms(cfg, true, false)
+		enabled, err := enabledPrograms(cfg, true, false, false)
 		require.NoError(t, err)
 		_, tpBTF := enabled[netDevQueueTPBTF]
 		_, rawTP := enabled[netDevQueueRawTracepoint]
@@ -154,7 +154,7 @@ func TestEnabledProgramsSkipsRejectedTPBTF(t *testing.T) {
 		assert.Equal(t, rejected, rawTP, "rejected=%v", rejected)
 
 		// with the conntracker's map, neither net_dev_queue program is enabled
-		enabled, err = enabledPrograms(cfg, true, true)
+		enabled, err = enabledPrograms(cfg, true, true, false)
 		require.NoError(t, err)
 		_, tpBTF = enabled[netDevQueueTPBTF]
 		_, rawTP = enabled[netDevQueueRawTracepoint]

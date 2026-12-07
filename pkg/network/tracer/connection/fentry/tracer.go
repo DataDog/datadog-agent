@@ -27,6 +27,7 @@ import (
 	"github.com/DataDog/datadog-agent/pkg/network/filter"
 	ssluprobes "github.com/DataDog/datadog-agent/pkg/network/tracer/connection/ssl-uprobes"
 	"github.com/DataDog/datadog-agent/pkg/network/tracer/connection/util"
+	"github.com/DataDog/datadog-agent/pkg/util/log"
 )
 
 const probeUID = "net"
@@ -136,9 +137,31 @@ func initFentryTracer(ar bytecode.AssetReader, o manager.Options, config *config
 	isClassificationSupported := ClassificationSupported(config)
 
 	// Use the config to determine what kernel probes should be enabled
-	enabledProbes, err := enabledPrograms(config, isClassificationSupported, o.MapEditors[probes.ConntrackMap] != nil)
+	socketCounters := useSocketCounters(config)
+	enabledProbes, err := enabledPrograms(config, isClassificationSupported, o.MapEditors[probes.ConntrackMap] != nil, socketCounters)
 	if err != nil {
 		return nil, fmt.Errorf("error selecting fentry programs: %w", err)
+	}
+	util.AddBoolConst(&o, "tcp_socket_counters_enabled", socketCounters)
+	if socketCounters {
+		sentMode, recvMode, err := socketCountersModes(config)
+		if err != nil {
+			return nil, err
+		}
+		pidMode, err := socketCountersPidMode(config)
+		if err != nil {
+			return nil, err
+		}
+		o.ConstantEditors = append(o.ConstantEditors,
+			manager.ConstantEditor{Name: "tcp_socket_counters_sent_mode", Value: sentMode},
+			manager.ConstantEditor{Name: "tcp_socket_counters_recv_mode", Value: recvMode},
+			manager.ConstantEditor{Name: "tcp_socket_counters_pid_mode", Value: pidMode})
+		log.Infof("fentry tracer: TCP stats from socket counters (sent_bytes=%s, recv_bytes=%s, pid=%s)", config.TCPSocketCountersSentBytes, config.TCPSocketCountersRecvBytes, config.TCPSocketCountersPid)
+		if config.EnableCertCollection {
+			// SSL_report_cert joins a handshake to its connection through the task doing the TCP send or
+			// receive, and nothing runs in that task with socket counters
+			log.Warn("TLS certificate collection doesn't attach certificates to TCP connections with network_config.tcp_stats_source: socket_counters")
+		}
 	}
 
 	initManager(m)
@@ -222,6 +245,10 @@ func initFentryTracer(ar bytecode.AssetReader, o manager.Options, config *config
 		}
 		if _, ok := tailCallsIdentifiersSet[pid]; ok {
 			// tail calls should be enabled (a.k.a. not excluded) but not activated.
+			continue
+		}
+		if funcName == SocketCountersSyncIter {
+			// a map iterator: the manager can't attach it, since attaching needs the map
 			continue
 		}
 		o.ActivatedProbes = append(
