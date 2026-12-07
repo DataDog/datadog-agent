@@ -102,8 +102,8 @@ require (
 	github.com/acobaugh/osrelease v0.1.0 // indirect
 	github.com/andybalholm/brotli v1.2.8 // indirect
 	github.com/apache/thrift v0.25.0 // indirect
-	github.com/aws/aws-sdk-go-v2 v1.48.1 // indirect
-	github.com/aws/smithy-go v1.28.10 // indirect
+	github.com/aws/aws-sdk-go-v2 v1.48.2 // indirect
+	github.com/aws/smithy-go v1.28.11 // indirect
 	github.com/benbjohnson/clock v1.3.5 // indirect
 	github.com/beorn7/perks v1.0.1 // indirect
 	github.com/cenkalti/backoff/v7 v7.0.3 // indirect
@@ -262,7 +262,6 @@ replace (
 	github.com/DataDog/datadog-agent/comp/trace/compression/impl-zstd => ../../../comp/trace/compression/impl-zstd
 	github.com/DataDog/datadog-agent/internal/anomalydetection/scorer => ../../../internal/anomalydetection/scorer
 	github.com/DataDog/datadog-agent/internal/tools => ../../../internal/tools
-	github.com/DataDog/datadog-agent/internal/tools/gotest-custom => ../../../internal/tools/gotest-custom
 	github.com/DataDog/datadog-agent/internal/tools/independent-lint => ../../../internal/tools/independent-lint
 	github.com/DataDog/datadog-agent/internal/tools/modformatter => ../../../internal/tools/modformatter
 	github.com/DataDog/datadog-agent/internal/tools/modparser => ../../../internal/tools/modparser
