@@ -689,13 +689,13 @@ func TestTimeout(t *testing.T) {
 		{
 			name:    "host",
 			options: sbom.ScanOptionsFromConfigForHosts,
-			want:    10 * time.Minute,
+			want:    12 * time.Minute,
 		},
 		{
-			name:    "host with languages",
-			yaml:    "sbom: {host: {analyzers: [os, languages]}}",
+			name:    "host with os",
+			yaml:    "sbom: {host: {analyzers: [os]}}",
 			options: sbom.ScanOptionsFromConfigForHosts,
-			want:    12 * time.Minute,
+			want:    10 * time.Minute,
 		},
 		{
 			name:    "host with languages and a zero timeout",
@@ -712,19 +712,19 @@ func TestTimeout(t *testing.T) {
 		{
 			name:    "container image",
 			options: sbom.ScanOptionsFromConfigForContainers,
-			want:    10 * time.Minute,
+			want:    12 * time.Minute,
 		},
 		{
-			name:    "container image with languages",
-			yaml:    "sbom: {container_image: {analyzers: [os, languages]}}",
+			name:    "container image with os",
+			yaml:    "sbom: {container_image: {analyzers: [os]}}",
 			options: sbom.ScanOptionsFromConfigForContainers,
-			want:    12 * time.Minute,
+			want:    10 * time.Minute,
 		},
 		{
 			name:    "container image with a negative timeout",
 			yaml:    "sbom: {container_image: {scan_timeout: -1}}",
 			options: sbom.ScanOptionsFromConfigForContainers,
-			want:    defaultScanTimeout,
+			want:    defaultScanTimeout + sbom.OSFallbackTimeout,
 		},
 		{
 			name:    "zero options",
