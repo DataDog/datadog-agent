@@ -1,7 +1,7 @@
 ---
 .system-probe_build_common:
   extends: .bazel:defs:cache:progressive
-  # cold BTF minimization takes ~6-10m (x64/arm64); allows ~1.5x headroom for a full-cold build
+  # cold BTF minimization takes ~5-10m; 35m leaves ~18m margin above the slowest observed job (~17m)
   timeout: 35m
   rules:
     - when: on_success
