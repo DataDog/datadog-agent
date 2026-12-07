@@ -88,6 +88,8 @@ func delegatedAuthProvisioner(agentConfig string) provisioners.TypedProvisioner[
 func (s *delegatedAuthDualShippingSuite) TearDownSuite() {
 	defer s.BaseSuite.TearDownSuite()
 
+	s.CollectCoverage()
+
 	_, stopErr := s.Env().RemoteHost.Execute("sudo service datadog-agent stop")
 	s.Env().RemoteHost.Execute("test ! -f /tmp/dela-auth-server.pid || sudo kill $(cat /tmp/dela-auth-server.pid)")
 	if assert.NoError(s.T(), stopErr, "stop the Agent before removing the delegated auth hostname pin") {

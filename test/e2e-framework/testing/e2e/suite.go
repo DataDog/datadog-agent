@@ -207,8 +207,9 @@ type BaseSuite[Env any] struct {
 	initOnly      bool
 	teardownOnly  bool
 
-	coverage       bool
-	coverageOutDir string
+	coverage          bool
+	coverageOutDir    string
+	coverageCollected bool
 
 	outputDir string
 
@@ -726,14 +727,7 @@ func (bs *BaseSuite[Env]) TearDownSuite() {
 		return
 	}
 
-	if bs.coverage && !bs.params.disableCoverage {
-		err := bs.SaveCoverage(bs.coverageOutDir)
-		if err != nil {
-			utils.Errorf(bs.T(), "fatal errors were encounterned while computing coverage: %v", err)
-		}
-
-		bs.attachMetadataToCoverage(bs.coverageOutDir)
-	}
+	bs.CollectCoverage()
 
 	if bs.firstFailTest != "" && bs.params.skipDeleteOnFailure {
 		bs.Require().FailNow(fmt.Sprintf("%v failed. As SkipDeleteOnFailure feature is enabled the tests after %v were skipped. "+
@@ -874,6 +868,21 @@ func (bs *BaseSuite[Env]) releasePoolInstanceForEnv(env *Env) {
 			utils.Logf(bs.T(), "reverted and released macOS pool instance %s successfully", remoteHost.PoolInstanceID)
 		}
 	}
+}
+
+// CollectCoverage collects coverage and attaches metadata if coverage is enabled
+// and has not already been collected. Call this in a suite's TearDownSuite before
+// stopping the Agent so BaseSuite.TearDownSuite does not try to reach a stopped Agent.
+func (bs *BaseSuite[Env]) CollectCoverage() {
+	if !bs.coverage || bs.params.disableCoverage || bs.coverageCollected {
+		return
+	}
+	bs.coverageCollected = true
+	if err := bs.SaveCoverage(bs.coverageOutDir); err != nil {
+		utils.Errorf(bs.T(), "fatal errors were encounterned while computing coverage: %v", err)
+	}
+
+	bs.attachMetadataToCoverage(bs.coverageOutDir)
 }
 
 // SaveCoverage saves the coverage of the environment to the given directory.
