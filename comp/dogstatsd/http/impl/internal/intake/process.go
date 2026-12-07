@@ -26,6 +26,6 @@ func Process(r *http.Request, reader *stream.Reader, originTags OriginTags) erro
 	if err != nil {
 		return err
 	}
-	p.rankTags(reader, originTags)
+	p.buildTagsets(reader, originTags)
 	return nil
 }

@@ -18,6 +18,7 @@ import (
 type entryHeader struct {
 	nameRef      uint32
 	resourcesRef uint32
+	tagset       uint32 // combined tagset, index in payload.tagsets.combined
 	value        uint32 // index in payload.values
 }
 
@@ -51,6 +52,7 @@ type payload struct {
 	values   []entryValue
 	sketches []sketchValue
 	tags     rankedTags
+	tagsets  tagsetDict
 }
 
 func (p *payload) decode(r *stream.Reader, duration uint64) error {
@@ -112,6 +114,8 @@ func malformed(format string, args ...any) error {
 	return fmt.Errorf("%w: %s", stream.ErrMalformed, fmt.Sprintf(format, args...))
 }
 
-func (p *payload) rankTags(r *stream.Reader, originTags OriginTags) {
-	p.tags, _ = rankTags(r.DictTags(), originTags)
+func (p *payload) buildTagsets(r *stream.Reader, originTags OriginTags) {
+	var remap tagRemap
+	p.tags, remap = rankTags(r.DictTags(), originTags)
+	p.tagsets = buildTagsetDict(r.DictTagsets(), &remap, p.headers, p.values)
 }
