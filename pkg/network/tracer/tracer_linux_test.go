@@ -5470,20 +5470,29 @@ func findClosedConnection(t *testing.T, tr *Tracer, local, remote net.Addr) *net
 	return closed
 }
 
-// requireTCPStatsFallbackDrained requires that tcp_stats_fallback_len returns to 0 once the test's connections closed.
-func requireTCPStatsFallbackDrained(t *testing.T, fallback, fallbackLen *ebpf.Map) {
-	require.Eventually(t, func() bool {
-		return tcpStatsFallbackLen(t, fallbackLen) == 0
-	}, 5*time.Second, 100*time.Millisecond, func() string {
+// requireTCPStatsFallbackDrained requires that tcp_stats_fallback holds no entry for the connections between the
+// given addresses, in either direction, and that tcp_stats_fallback_len matches the entries it holds. It doesn't
+// require the map to be empty: other connections on the host can be in it while conn_stats is full.
+func requireTCPStatsFallbackDrained(t *testing.T, fallback, fallbackLen *ebpf.Map, a, b net.Addr) {
+	aPort, bPort := uint16(a.(*net.TCPAddr).Port), uint16(b.(*net.TCPAddr).Port)
+	require.EventuallyWithT(t, func(ct *assert.CollectT) {
 		var key netebpf.ConnTuple
 		var val netebpf.TCPStatsFallback
-		var left []string
+		var entries int64
+		var ours []string
 		iter := fallback.Iterate()
 		for iter.Next(&key, &val) {
-			left = append(left, fmt.Sprintf("%d->%d pid %d", key.Sport, key.Dport, key.Pid))
+			entries++
+			if (key.Sport == aPort && key.Dport == bPort) || (key.Sport == bPort && key.Dport == aPort) {
+				ours = append(ours, fmt.Sprintf("%d->%d pid %d", key.Sport, key.Dport, key.Pid))
+			}
 		}
-		return fmt.Sprintf("tcp_stats_fallback_len is %d, entries left: %v", tcpStatsFallbackLen(t, fallbackLen), left)
-	}())
+		if !assert.NoError(ct, iter.Err()) {
+			return
+		}
+		assert.Empty(ct, ours, "tcp_stats_fallback still has entries for the test's connection")
+		assert.Equal(ct, entries, tcpStatsFallbackLen(ct, fallbackLen), "tcp_stats_fallback_len doesn't match the map's entries")
+	}, 5*time.Second, 100*time.Millisecond)
 }
 
 // TestTCPCloseReportedWhenConnStatsFull checks that a TCP connection that gets no conn_stats entry, because
@@ -5510,9 +5519,9 @@ func (s *TracerSuite) TestTCPCloseReportedWhenConnStatsFull() {
 
 	var fb netebpf.TCPStatsFallback
 	require.ErrorIs(t, fallback.Lookup(&key, &fb), ebpf.ErrKeyNotExist, "tcp_stats_fallback entry still present after close")
-	// Both ends have closed (the server closes on EOF), so the count must drop back and the eBPF paths stop
-	// checking tcp_stats_fallback.
-	requireTCPStatsFallbackDrained(t, fallback, fallbackLen)
+	// Both ends have closed (the server closes on EOF): neither may keep a fallback entry, and the count must
+	// match what's left.
+	requireTCPStatsFallbackDrained(t, fallback, fallbackLen, localAddr, remoteAddr)
 }
 
 // TestTCPStatsFallbackAdoption checks that a connection that started in tcp_stats_fallback, because conn_stats was
@@ -5561,7 +5570,7 @@ func (s *TracerSuite) TestTCPStatsFallbackAdoption() {
 	require.NoError(t, c.Close())
 	closedConn := findClosedConnection(t, tr, localAddr, remoteAddr)
 	assert.Equal(t, uint16(1), closedConn.Monotonic.TCPEstablished, "closed connection lost its established state transition")
-	requireTCPStatsFallbackDrained(t, fallback, fallbackLen)
+	requireTCPStatsFallbackDrained(t, fallback, fallbackLen, localAddr, remoteAddr)
 }
 
 // TestTCPFailedConnectWhenConnStatsFull checks that a failed connect is reported, with its failure, when conn_stats
@@ -5600,7 +5609,7 @@ func (s *TracerSuite) TestTCPFailedConnectWhenConnStatsFull() {
 	}, 5*time.Second, 100*time.Millisecond)
 	assert.Equal(t, uint32(1), conn.TCPFailures[uint16(unix.ECONNREFUSED)], "failed connection lost its failure")
 	assert.Equal(t, uint16(1), conn.Monotonic.TCPClosed)
-	requireTCPStatsFallbackDrained(t, fallback, fallbackLen)
+	requireTCPStatsFallbackDrained(t, fallback, fallbackLen, localAddr, remoteAddr)
 }
 
 // TestConnStatsTCPOnlyEntry covers a conn_stats entry that holds TCP stats but no
