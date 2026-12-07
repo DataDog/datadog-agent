@@ -61,6 +61,14 @@ dependency 'installer'
 # Generic package information
 # ------------------------------------
 
+package :deb do
+  skip_packager true
+end
+
+package :rpm do
+  skip_packager true
+end
+
 package :msi do
   skip_packager true
 end
