@@ -17,6 +17,9 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/DataDog/datadog-agent/pkg/network"
+	"github.com/DataDog/datadog-agent/pkg/process/util"
 )
 
 // blockingDump returns a dump that blocks until its context is done, like a
@@ -129,4 +132,40 @@ func TestConntrackBackfillAbortAfterDeadline(t *testing.T) {
 		assert.Equal(t, backfillIncomplete, status.State)
 		assert.Equal(t, "timed out after 1m0s", status.Reason)
 	})
+}
+
+func TestBackfillDeletesRecordsUntilStopped(t *testing.T) {
+	d := newBackfillDeletes(2)
+	c1 := network.ConnectionTuple{Source: util.AddressFromString("10.0.0.1"), Dest: util.AddressFromString("10.0.0.2"), SPort: 1, DPort: 80, Type: network.TCP, Family: network.AFINET, NetNS: 1, Pid: 42, Direction: network.OUTGOING}
+	c2 := c1
+	c2.SPort = 2
+	c3 := c1
+	c3.SPort = 3
+
+	d.record(&c1)
+	// the same conntrack entry seen from another pid or direction is recorded once
+	same := c1
+	same.Pid = 7
+	same.Direction = network.INCOMING
+	d.record(&same)
+	d.record(&c2)
+	// over the limit
+	d.record(&c3)
+
+	keys, dropped := d.stop()
+	assert.Equal(t, 1, dropped)
+	want1, want2 := c1, c2
+	want1.Pid, want1.Direction = 0, 0
+	want2.Pid, want2.Direction = 0, 0
+	assert.ElementsMatch(t, []network.ConnectionTuple{want1, want2}, keys)
+
+	// nothing is recorded once stopped
+	d.record(&c3)
+	keys, dropped = d.stop()
+	assert.Empty(t, keys)
+	assert.Zero(t, dropped)
+
+	// a conntracker without a background dump has no recorder
+	var none *backfillDeletes
+	none.record(&c1)
 }

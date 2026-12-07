@@ -85,6 +85,10 @@ type Tracer struct {
 	config      *config.Config
 	state       network.State
 	conntracker netlink.Conntracker
+	// backfillCtk is the eBPF conntracker whose initial conntrack dump runs
+	// in the background, told about connections that close without a
+	// translation while it runs; nil otherwise
+	backfillCtk *ebpfConntracker
 	reverseDNS  dns.ReverseDNS
 	usmMonitor  *usm.Monitor
 	ebpfTracer  connection.Tracer
@@ -179,6 +183,9 @@ func newTracer(cfg *config.Config, telemetryComponent telemetryComponent.Compone
 		return nil, err
 	}
 	telemetryComponent.RegisterCollector(tr.conntracker)
+	if ebpfCtk := ebpfConntrackerOf(tr.conntracker); ebpfCtk != nil && ebpfCtk.backfillDeletes != nil {
+		tr.backfillCtk = ebpfCtk
+	}
 
 	var tracerOpts []connection.Option
 	natMap := sharedConntrackNATMap(cfg, tr.conntracker, kprobe.ClassificationSupported(cfg), hostBPFNATDataplane)
@@ -447,6 +454,9 @@ func (t *Tracer) storeClosedConnection(cs *network.ConnectionStats) {
 	t.connVia(cs)
 	if cs.IPTranslation != nil && !t.closedNATTranslations.add(cs.ConnectionTuple) {
 		t.conntracker.DeleteTranslation(&cs.ConnectionTuple)
+	}
+	if cs.IPTranslation == nil && t.backfillCtk != nil {
+		t.backfillCtk.closedWithoutTranslation(&cs.ConnectionTuple)
 	}
 
 	t.addProcessInfo(cs)
@@ -922,16 +932,24 @@ func conntrackerStatus(c netlink.Conntracker) map[string]any {
 		return map[string]any{"type": ""}
 	}
 	status := map[string]any{"type": c.GetType()}
+	if ebpfCtk := ebpfConntrackerOf(c); ebpfCtk != nil {
+		status["initial_dump"] = ebpfCtk.initialDumpStatus()
+	}
+	return status
+}
+
+// ebpfConntrackerOf returns the eBPF conntracker c is or chains, or nil.
+func ebpfConntrackerOf(c netlink.Conntracker) *ebpfConntracker {
 	ctks := []netlink.Conntracker{c}
 	if chain, ok := c.(*chainConntracker); ok {
 		ctks = chain.ctks
 	}
 	for _, ctk := range ctks {
 		if ebpfCtk, ok := ctk.(*ebpfConntracker); ok {
-			status["initial_dump"] = ebpfCtk.initialDumpStatus()
+			return ebpfCtk
 		}
 	}
-	return status
+	return nil
 }
 
 // DebugNetworkState returns a map with the current tracer's internal state, for debugging

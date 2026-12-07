@@ -91,6 +91,9 @@ type ebpfConntracker struct {
 	// backfill runs the initial conntrack dump in the background; nil when
 	// startup waited for the dump (network_config.conntrack_init_async off)
 	backfill *conntrackBackfill
+	// backfillDeletes records the deletes made while the background dump
+	// runs, to replay them once it ends; nil without a background dump
+	backfillDeletes *backfillDeletes
 
 	stop chan struct{}
 
@@ -192,9 +195,10 @@ func NewEBPFConntracker(cfg *config.Config, telemetrycomp telemetryComp.Componen
 		// connection created from now on: the dump only backfills the ones
 		// that existed before, and startup doesn't wait for it. Both writers
 		// update the map with BPF_ANY, so an entry seen by both is harmless.
+		e.backfillDeletes = newBackfillDeletes(maxBackfillDeletes)
 		e.backfill = startConntrackBackfill(cfg.ConntrackInitAsyncTimeout, func(ctx context.Context) error {
 			return ebpfConntrackerInitialDump(e, ctx, cfg, telemetrycomp)
-		}, e.detachFillInfo)
+		}, e.endBackfill)
 		log.Infof("initialized ebpf conntracker, its initial conntrack dump runs in the background")
 		return e, nil
 	}
@@ -217,9 +221,31 @@ func NewEBPFConntracker(cfg *config.Config, telemetrycomp telemetryComp.Componen
 	return e, nil
 }
 
+// endBackfill runs once the background initial dump has returned, whatever
+// its outcome: it detaches ctnetlink_fill_info, then replays the deletes made
+// while the dump ran, so no entry the dump wrote back for a connection that
+// had already closed stays in the map.
+func (e *ebpfConntracker) endBackfill() {
+	e.detachFillInfo()
+
+	keys, dropped := e.backfillDeletes.stop()
+	for i := range keys {
+		e.deleteTranslation(&keys[i])
+	}
+	conntrackBackfillTelemetry.deletes.Add(float64(len(keys)), "replayed")
+	if dropped > 0 {
+		conntrackBackfillTelemetry.deletes.Add(float64(dropped), "dropped")
+		log.Warnf("ebpf conntracker: %d connections closed while the initial conntrack dump ran were not recorded (limit %d), so the dump may have left their entries in the conntrack map", dropped, maxBackfillDeletes)
+	}
+	log.Debugf("ebpf conntracker: replayed %d conntrack deletes made during the initial conntrack dump", len(keys))
+}
+
 // detachFillInfo detaches the ctnetlink_fill_info kprobe, which only serves
-// the initial dump: once the dump is over, any other ctnetlink dump on the
-// host (conntrack -L, for instance) must not keep writing to the map.
+// the initial dump. The kprobe only fires for ctnetlink dumps that
+// system-probe itself requests (it checks the caller against
+// systemprobe_pid()), so once the initial dump is over, system-probe's later
+// conntrack dumps, such as the netlink conntracker's or the debug endpoint's,
+// must not keep writing to the map.
 func (e *ebpfConntracker) detachFillInfo() {
 	if err := e.m.DetachHook(manager.ProbeIdentificationPair{EBPFFuncName: probes.ConntrackFillInfo, UID: "conntracker"}); err != nil {
 		log.Debugf("detachHook %s : %s", probes.ConntrackFillInfo, err)
@@ -428,7 +454,23 @@ func (e *ebpfConntracker) deleteTranslationNs(key *netebpf.ConntrackTuple, ns ui
 	return dst
 }
 
+// DeleteTranslation deletes the conntrack entries of a connection. While the
+// background initial dump runs, the connection is also recorded so the delete
+// is replayed once the dump ends, in case the dump writes the entries back.
 func (e *ebpfConntracker) DeleteTranslation(stats *network.ConnectionTuple) {
+	e.backfillDeletes.record(stats)
+	e.deleteTranslation(stats)
+}
+
+// closedWithoutTranslation records a connection that closed while it had no
+// translation, if the background initial dump is still running: the dump may
+// not have reached the connection's conntrack entry yet, and would write it
+// with nothing left to delete it.
+func (e *ebpfConntracker) closedWithoutTranslation(stats *network.ConnectionTuple) {
+	e.backfillDeletes.record(stats)
+}
+
+func (e *ebpfConntracker) deleteTranslation(stats *network.ConnectionTuple) {
 	key := tuplePool.Get()
 	defer tuplePool.Put(key)
 

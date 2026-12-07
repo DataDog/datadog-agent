@@ -11,10 +11,12 @@ import (
 	"context"
 	"errors"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	telemetryComp "github.com/DataDog/datadog-agent/comp/core/telemetry/def"
 	telemetryimpl "github.com/DataDog/datadog-agent/comp/core/telemetry/impl"
+	"github.com/DataDog/datadog-agent/pkg/network"
 	"github.com/DataDog/datadog-agent/pkg/util/log"
 )
 
@@ -25,7 +27,10 @@ const ebpfConntrackerModuleName = "network_tracer__ebpf_conntracker"
 const (
 	// backfillRunning is used while the dump runs in the background
 	backfillRunning = "running"
-	// backfillComplete is used once the dump walked every conntrack table
+	// backfillComplete is used once the dump walked every conntrack table. A
+	// namespace whose dump failed with an ordinary error (it disappeared, for
+	// instance) is logged and skipped, so a complete dump can still have
+	// skipped namespaces
 	backfillComplete = "complete"
 	// backfillIncomplete is used when the dump stopped before walking every
 	// conntrack table: it timed out, or the conntracker was closed first
@@ -34,12 +39,91 @@ const (
 	backfillFailed = "failed"
 )
 
+// Results of the background initial dump, used as the result tag of its
+// init_backfill_total counter. An incomplete dump is split by its cause.
+const (
+	backfillResultComplete  = backfillComplete
+	backfillResultTimeout   = "timeout"
+	backfillResultCancelled = "cancelled"
+	backfillResultFailed    = backfillFailed
+)
+
+// maxBackfillDeletes bounds the number of conntrack deletes recorded while the
+// background initial dump runs, to be replayed once it ends.
+const maxBackfillDeletes = 1 << 16
+
 var conntrackBackfillTelemetry = struct {
 	total   telemetryComp.Counter
 	running telemetryComp.Gauge
+	deletes telemetryComp.Counter
 }{
-	telemetryimpl.GetCompatComponent().NewCounter(ebpfConntrackerModuleName, "init_backfill_total", []string{"result"}, "Counter measuring the result of the eBPF conntracker's background initial conntrack dump, tagged by result: complete (every conntrack table was dumped), incomplete (the dump timed out or the conntracker was closed before it finished) or failed (the dump returned an error)"),
+	telemetryimpl.GetCompatComponent().NewCounter(ebpfConntrackerModuleName, "init_backfill_total", []string{"result"}, "Counter measuring the result of the eBPF conntracker's background initial conntrack dump, tagged by result: complete (every conntrack table was dumped), timeout (the dump hit its deadline before it finished), cancelled (the conntracker was closed before the dump finished) or failed (the dump returned an error)"),
 	telemetryimpl.GetCompatComponent().NewGauge(ebpfConntrackerModuleName, "init_backfill_running", []string{}, "Gauge set to 1 while the eBPF conntracker's background initial conntrack dump runs, 0 otherwise"),
+	telemetryimpl.GetCompatComponent().NewCounter(ebpfConntrackerModuleName, "init_backfill_deletes", []string{"result"}, "Counter measuring the conntrack deletes of closed connections recorded while the eBPF conntracker's background initial conntrack dump ran, tagged by result: replayed (deleted again once the dump ended, so the dump cannot leave their entries behind) or dropped (not recorded because too many were, so their entries may stay in the map)"),
+}
+
+// backfillDeletes records the connections whose conntrack entries are deleted,
+// or would be, while the initial dump runs. The dump writes the entries it
+// reads into the map, and the map has no eviction: an entry the dump reaches
+// after its connection closed and was deleted (a NAT'd connection lingering
+// in TIME_WAIT, or a connection that existed before the probes attached and
+// closed before the dump reached it) would never leave. Once the dump has
+// ended, its recorded deletes are replayed.
+type backfillDeletes struct {
+	recording atomic.Bool
+
+	mu      sync.Mutex
+	keys    map[network.ConnectionTuple]struct{}
+	limit   int
+	dropped int
+}
+
+func newBackfillDeletes(limit int) *backfillDeletes {
+	d := &backfillDeletes{keys: make(map[network.ConnectionTuple]struct{}), limit: limit}
+	d.recording.Store(true)
+	return d
+}
+
+// record adds c to the deletes to replay, if the dump is still running.
+func (d *backfillDeletes) record(c *network.ConnectionTuple) {
+	if d == nil || !d.recording.Load() {
+		return
+	}
+	// the conntrack entry depends on neither the pid nor the direction
+	key := *c
+	key.Pid = 0
+	key.Direction = 0
+
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.keys == nil {
+		// stopped since the check above
+		return
+	}
+	if _, ok := d.keys[key]; ok {
+		return
+	}
+	if len(d.keys) >= d.limit {
+		d.dropped++
+		return
+	}
+	d.keys[key] = struct{}{}
+}
+
+// stop ends the recording and returns the recorded deletes, and how many were
+// dropped because the limit was reached.
+func (d *backfillDeletes) stop() (keys []network.ConnectionTuple, dropped int) {
+	d.recording.Store(false)
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	keys = make([]network.ConnectionTuple, 0, len(d.keys))
+	for k := range d.keys {
+		keys = append(keys, k)
+	}
+	dropped = d.dropped
+	d.keys = nil
+	d.dropped = 0
+	return keys, dropped
 }
 
 // conntrackBackfillStatus is a snapshot of the initial dump's state, reported
@@ -113,29 +197,33 @@ func (b *conntrackBackfill) finish(ctx context.Context, err error) {
 	b.mu.Lock()
 	b.end = time.Now()
 	elapsed := b.end.Sub(b.start)
+	var result string
 	switch {
 	case err == nil:
 		b.state = backfillComplete
+		result = backfillResultComplete
 		log.Infof("ebpf conntracker initial conntrack dump completed in %s", elapsed)
 	case errors.Is(err, context.DeadlineExceeded) || errors.Is(ctx.Err(), context.DeadlineExceeded):
 		b.state = backfillIncomplete
 		b.reason = "timed out after " + b.timeout.String()
+		result = backfillResultTimeout
 		log.Warnf("ebpf conntracker initial conntrack dump timed out after %s: connections that existed before system-probe started and were not dumped yet have no NAT translation. Raise network_config.conntrack_init_async_timeout to give the dump more time", b.timeout)
 	case errors.Is(err, context.Canceled) || errors.Is(ctx.Err(), context.Canceled):
 		// the conntracker was closed: system-probe is stopping, not a failure
 		b.state = backfillIncomplete
 		b.reason = "stopped before completion"
+		result = backfillResultCancelled
 		log.Infof("ebpf conntracker initial conntrack dump stopped after %s, before it completed", elapsed)
 	default:
 		b.state = backfillFailed
 		b.reason = err.Error()
+		result = backfillResultFailed
 		log.Warnf("ebpf conntracker initial conntrack dump failed after %s: %s. Connections that existed before system-probe started may have no NAT translation", elapsed, err)
 	}
-	state := b.state
 	b.mu.Unlock()
 
 	conntrackBackfillTelemetry.running.Set(0)
-	conntrackBackfillTelemetry.total.Inc(state)
+	conntrackBackfillTelemetry.total.Inc(result)
 }
 
 // Stop cancels the dump if it is still running and waits for its goroutine,
