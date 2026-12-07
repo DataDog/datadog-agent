@@ -167,12 +167,14 @@ pkg_files(
 pkg_filegroup(
     name = "all_files",
     srcs = [
-        ":installed_by_pkg",
         ":integration_configuration_files",
         ":integrations_bin_files",
         ":integrations_runtime_files",
         ":requirements_agent_release_file",
-    ],
+    ] + select({
+        "@platforms//os:linux": [":installed_by_pkg"],
+        "//conditions:default": [],
+    }),
     tags = ["manual"],
     visibility = ["//packages:__subpackages__"],
 )
