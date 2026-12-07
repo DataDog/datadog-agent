@@ -224,9 +224,20 @@ func TestApproverReport(t *testing.T) {
 		assert.Equal(t, PolicyModeAccept, open.Mode)
 		assert.Equal(t, ModeReasonRulesWithoutApprovers, open.ModeReason)
 		assert.Equal(t, []AcceptModeRule{{RuleID: "mode"}, {RuleID: "retval"}}, open.AcceptModeRules)
-		assert.Equal(t, stats.AcceptModeRules["open"].ID, open.AcceptModeRules[0].RuleID)
+		assert.Equal(t, stats.AcceptModeRules["open"].Def.ID, open.AcceptModeRules[0].RuleID)
 		assert.Contains(t, report.RuleApprovers, "passwd")
 		assert.NotContains(t, report.RuleApprovers, "mode")
+	})
+
+	t.Run("accept-mode-fim-rule", func(t *testing.T) {
+		// a fim rule is expanded into a rule per event type, two of them for rename
+		rs := newReportRuleSet(t, "fim_uid:fim.write.file.uid == 0")
+		report, err := ComputeFilters(reportConfig, rs)
+		require.NoError(t, err)
+
+		for _, eventType := range []eval.EventType{"chmod", "chown", "link", "rename", "unlink", "utimes"} {
+			assert.Equal(t, []AcceptModeRule{{RuleID: "fim_uid"}}, report.ApproverReports[eventType].AcceptModeRules, eventType)
+		}
 	})
 
 	t.Run("no-test", func(t *testing.T) {
