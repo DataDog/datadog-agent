@@ -11,6 +11,7 @@ go_library(
     visibility = ["//visibility:public"],
     deps = [
         "//pkg/proto/pbgo/core",
+        "@com_github_datadog_agent_payload_v5//healthplatform",
         "@org_uber_go_fx//:fx",
     ],
 )

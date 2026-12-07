@@ -23,9 +23,13 @@ Path B — external reporters (direct)                                          
                                                                                    agenthealth-intake.<site>
 ```
 
-> **Store mutations are asynchronous.** `store.ReportIssue`, `ResolveIssue` and `ResolveAllIssues` validate, queue and return without waiting; a single worker applies them in call order, and drops (and counts) them when its queue is full. `ReportIssue` and `ResolveIssue` then return `ErrQueueFull`. Nothing retries a dropped change, and in-process callers of `ResolveIssue` ignore the error: the store already logs the drop and counts it. A query right after a call may not reflect it yet, so tests against the real store must wait for the change: `require.Eventually` in general, `flush` inside `store/impl`, or, for tests of the whole bundle in this package, a `testing/synctest` bubble with the in-memory fakeintake and `waitForReports` (see `store_integration_test.go`).
+> **Store mutations are asynchronous.** `store.ReportIssue`, `ResolveIssue` and `ResolveAllIssues` validate, queue and return without waiting; a single worker applies them in call order, and drops (and counts) them when its queue is full. `ReportIssue` and `ResolveIssue` then return `ErrQueueFull`. The store does not retry a dropped change; remote snapshot reconciliation retries on later successful pulls, while other in-process callers of `ResolveIssue` generally ignore the error. A query right after a call may not reflect it yet, so tests against the real store must wait for the change: `require.Eventually` in general, `flush` inside `store/impl`, or, for tests of the whole bundle in this package, a `testing/synctest` bubble with the in-memory fakeintake and `waitForReports` (see `store_integration_test.go`).
 
 Use **Path A** when you want to delegate detection logic and evaluation scheduling to the health platform component. Use **Path B** when an existing component (the collector, autodiscovery) already detects the condition and should call `store.ReportIssue` directly with a fully-built proto `Issue`, or when reporting from another process (system-probe).
+
+Remote Agent Registry health pulls also enter the store through Path B. A successful `HealthPlatformProvider` response is a complete snapshot; errors retain the previous state. Ownership comes from the registered flavor, and `issues.RemoteHealthIssueID` supplies the stable ID. `GetActiveIssueIDsByPrefix` includes persisted lifecycle-only records so reconciliation can clear owned issues after Core restarts. Use `GetHealthStatuses` for cached pull status; do not fetch health snapshots from status rendering. See the remote snapshot section in `README.md` and `remoteagent_integration_test.go` for restart and failure behavior.
+
+`GetActiveIssueIDsByIssueName` is for local reconciliation: it excludes every ID in the reserved `remote-health:` namespace, even malformed IDs or future versions, so local checks cannot resolve remote issues sharing their name. Use `GetActiveIssueIDsByPrefix("")` for active lifecycle IDs across all owners, or `issues.RemoteHealthOwnerPrefix(component)` for one remote owner. Keep namespace ownership checks in `issues.IsRemoteHealthIssueID` and version parsing in `issues.ParseRemoteHealthIssueID`.
 
 Sub-package roles:
 
@@ -308,13 +312,13 @@ Required test cases:
 
 ### Integration tests with fakeintake — when the issue is self-contained
 
-Use a fakeintake-backed integration test when the issue can be triggered and verified entirely in-process — no provisioned VM or real agent binary needed. These live in **`comp/healthplatform/bundle_test.go`** alongside the existing bundle tests.
+Use a fakeintake-backed integration test when the issue can be triggered and verified entirely in-process — no provisioned VM or real agent binary needed. These live in `bundle_test.go` and the `*_integration_test.go` files in this package.
 
 The pattern (see `TestIssueStateLifecycleForwarded`):
 1. Start an in-process fakeintake server: `fi := fakeintakeserver.NewServer(...); fi.Start()`
 2. Boot the full bundle with `fxutil.Test`, pointing `health_platform.forwarder.dd_url` at `fi.URL()`
 3. Trigger the condition by calling `store.ReportIssue(...)` or `scheduler.Schedule(...)`
-4. Poll `fiClient.GetAgentHealth()` and assert on issue state (`ISSUE_STATE_NEW`, `ISSUE_STATE_RESOLVED`)
+4. Poll `fiClient.GetAgentHealth()` and assert on issue state (`ISSUE_STATE_ACTIVE`, `ISSUE_STATE_RESOLVED`)
 
 Use this when the issue is triggered by agent-internal logic (a startup check, a config validation) and does not require a specific OS environment.
 

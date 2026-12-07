@@ -46,6 +46,10 @@ func (r *stubRegistry) GetRegisteredAgents() []remoteagentregistry.RegisteredAge
 
 func (r *stubRegistry) GetRegisteredAgentStatuses() []remoteagentregistry.StatusData { return nil }
 
+func (r *stubRegistry) GetRegisteredAgentHealth() []remoteagentregistry.HealthData { return nil }
+
+func (r *stubRegistry) GetHealthStatuses() []remoteagentregistry.HealthStatus { return nil }
+
 func (r *stubRegistry) ListCommands(_ context.Context) []*pb.CommandProvider {
 	return nil
 }

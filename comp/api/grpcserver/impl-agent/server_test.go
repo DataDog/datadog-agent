@@ -66,6 +66,12 @@ func (f *fakeRemoteAgentRegistry) GetRegisteredAgents() []remoteagentregistry.Re
 func (f *fakeRemoteAgentRegistry) GetRegisteredAgentStatuses() []remoteagentregistry.StatusData {
 	return nil
 }
+func (f *fakeRemoteAgentRegistry) GetRegisteredAgentHealth() []remoteagentregistry.HealthData {
+	return nil
+}
+func (f *fakeRemoteAgentRegistry) GetHealthStatuses() []remoteagentregistry.HealthStatus {
+	return nil
+}
 func (f *fakeRemoteAgentRegistry) ListCommands(_ context.Context) []*pb.CommandProvider {
 	return nil
 }

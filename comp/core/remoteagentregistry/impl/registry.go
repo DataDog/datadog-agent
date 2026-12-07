@@ -24,6 +24,7 @@ import (
 
 	"github.com/DataDog/datadog-agent/comp/core/config"
 	flaretypes "github.com/DataDog/datadog-agent/comp/core/flare/types"
+	hostnameinterface "github.com/DataDog/datadog-agent/comp/core/hostname/hostnameinterface/def"
 	ipc "github.com/DataDog/datadog-agent/comp/core/ipc/def"
 	remoteagentregistry "github.com/DataDog/datadog-agent/comp/core/remoteagentregistry/def"
 	"github.com/DataDog/datadog-agent/comp/core/remoteagentregistry/expvarcompat"
@@ -32,6 +33,7 @@ import (
 	"github.com/DataDog/datadog-agent/comp/core/status"
 	telemetry "github.com/DataDog/datadog-agent/comp/core/telemetry/def"
 	compdef "github.com/DataDog/datadog-agent/comp/def"
+	healthstore "github.com/DataDog/datadog-agent/comp/healthplatform/store/def"
 	pb "github.com/DataDog/datadog-agent/pkg/proto/pbgo/core"
 	"github.com/DataDog/datadog-agent/pkg/util/log"
 )
@@ -43,6 +45,8 @@ type Requires struct {
 	Lifecycle        compdef.Lifecycle
 	Telemetry        telemetry.Component
 	Secrets          secrets.Component
+	HealthStore      healthstore.Component                  `optional:"true"`
+	Hostname         hostnameinterface.Component            `optional:"true"`
 	EventSubscribers []*remoteagentregistry.EventSubscriber `group:"remoteAgentEventSubscriber"`
 }
 
@@ -87,18 +91,29 @@ func newRegistry(reqs Requires) *remoteAgentRegistry {
 		telemetryAccumulator: newRemoteTelemetryAccumulator(),
 		ctx:                  ctx,
 		cancel:               cancel,
+		healthStore:          reqs.HealthStore,
+		hostname:             reqs.Hostname,
+		healthOwners:         make(map[string]*remoteHealthOwner),
+		healthPollInterval:   reqs.Config.GetDuration("remote_agent.registry.health_poll_interval"),
 
 		telemetryBaselineDelay: telemetryBaselineInitialDelay,
+	}
+	if registry.healthPollInterval <= 0 {
+		registry.healthPollInterval = defaultHealthPollInterval
 	}
 
 	reqs.Lifecycle.Append(compdef.Hook{
 		OnStart: func(context.Context) error {
+			registry.seedHealthOwners()
 			registry.start()
 			return nil
 		},
 		OnStop: func(context.Context) error {
 			cancel()
 			shutdownChan <- struct{}{}
+			// Wait for the canceled health poll before its dependencies stop.
+			registry.healthPollMu.Lock()
+			defer registry.healthPollMu.Unlock()
 			return nil
 		},
 	})
@@ -225,6 +240,13 @@ type remoteAgentRegistry struct {
 	// eventSubscribers receive Remote Agent events reported via ReportRemoteAgentEvent. The slice is
 	// set once at construction and is immutable afterwards, so it needs no lock.
 	eventSubscribers []*remoteagentregistry.EventSubscriber
+
+	healthStore        healthstore.Component
+	hostname           hostnameinterface.Component
+	healthPollInterval time.Duration
+	healthPollMu       sync.Mutex
+	lastHealthPoll     time.Time
+	healthOwners       map[string]*remoteHealthOwner // Guarded by agentMapMu, including each owner's state.
 }
 
 // RegisterRemoteAgent registers a remote agent with the registry.
@@ -249,6 +271,7 @@ func (ra *remoteAgentRegistry) RegisterRemoteAgent(registration *remoteagentregi
 	log.Infof("Remote agent '%s' (flavor: %s, session_id: %s) registered. (exposed services: %v)", remoteAgentClient.RegisteredAgent.DisplayName, remoteAgentClient.RegisteredAgent.Flavor, remoteAgentClient.RegisteredAgent.SessionID, remoteAgentClient.services)
 	// indexing remoteAgent client by its sessionID
 	ra.agentMap[remoteAgentClient.RegisteredAgent.SessionID] = remoteAgentClient
+	ra.registerHealthOwner(remoteAgentClient)
 	ra.telemetryStore.remoteAgentRegistered.Inc(remoteAgentClient.RegisteredAgent.SanitizedDisplayName)
 
 	// Record what the remote agent has counted so far as its baseline, before this Core Agent reports any of it.
@@ -356,10 +379,12 @@ func (ra *remoteAgentRegistry) start() {
 						ra.telemetryStore.remoteAgentRegistered.Dec(details.RegisteredAgent.SanitizedDisplayName)
 						_ = details.close()
 						delete(ra.agentMap, sessionID)
+						ra.markHealthOwnerUnavailable(details)
 					}
 				}
 
 				ra.agentMapMu.Unlock()
+				ra.pollHealthIfDue(time.Now())
 			}
 		}
 	}()

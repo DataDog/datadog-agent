@@ -9,12 +9,15 @@
 package mock
 
 import (
+	"sort"
+	"strings"
 	"sync"
 	"testing"
 
 	healthplatformpayload "github.com/DataDog/agent-payload/v5/healthplatform"
 	"google.golang.org/protobuf/proto"
 
+	"github.com/DataDog/datadog-agent/comp/healthplatform/issues"
 	healthplatform "github.com/DataDog/datadog-agent/comp/healthplatform/store/def"
 )
 
@@ -200,10 +203,23 @@ func (m *Mock) GetActiveIssueIDsByIssueName(issueName string) []string {
 	defer m.mu.Unlock()
 	var ids []string
 	for id, issue := range m.issues {
-		if issue != nil && issue.IssueName == issueName {
+		if issue != nil && issue.IssueName == issueName && !issues.IsRemoteHealthIssueID(id) {
 			ids = append(ids, id)
 		}
 	}
+	return ids
+}
+
+func (m *Mock) GetActiveIssueIDsByPrefix(prefix string) []string {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	var ids []string
+	for id, issue := range m.issues {
+		if issue != nil && issue.IssueName != "" && issue.GetPersistedIssue().GetState() != healthplatformpayload.IssueState_ISSUE_STATE_RESOLVED && strings.HasPrefix(id, prefix) {
+			ids = append(ids, id)
+		}
+	}
+	sort.Strings(ids)
 	return ids
 }
 

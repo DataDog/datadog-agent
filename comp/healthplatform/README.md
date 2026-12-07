@@ -59,10 +59,11 @@ path (Autodiscovery reports while holding its config lock). They validate their 
 change and return; a single worker applies queued changes in call order, so a query made right after
 a call may not reflect it yet. When the queue (1000 changes) is full, the change is dropped and
 counted in the `health_platform.operations_dropped` telemetry counter, the store logs a warning,
-and `ReportIssue` and `ResolveIssue` return `ErrQueueFull`. Nothing retries a dropped change:
-in-process callers of `ResolveIssue` ignore the error, remote reporters get `RESOURCE_EXHAUSTED`
+and `ReportIssue` and `ResolveIssue` return `ErrQueueFull`. The store does not retry a dropped change:
+in-process callers of `ResolveIssue` generally ignore the error, push reporters get `RESOURCE_EXHAUSTED`
 from the `ReportHealthIssue` and `ResolveHealthIssue` RPCs, and the Python `report_issue` and
-`resolve_issue` bindings return normally. Lifecycle state is saved at
+`resolve_issue` bindings return normally. Remote snapshot reconciliation retries on later successful
+pulls, as described below. Lifecycle state is saved at
 most every 10 seconds, only when it changed, and once more on shutdown.
 
 On-disk state uses human-readable strings (`"active"`, `"resolved"`). The store accepts `"new"` and `"ongoing"` as legacy aliases for `"active"` when reading persistence files written by older agent versions (schema v2).
@@ -73,6 +74,22 @@ Persistence depends on the process and environment:
 - With `health_platform.persist_remotely_on_kubernetes: true`, Kubernetes node Agents and Cluster Agents restore active issues from `https://api.<site>` using `api_key`. Requests use the DaemonSet UID (`agent_type=node`) or cluster UUID (`agent_type=cluster`); returned issue IDs match Agent issue IDs directly. Standard proxy settings apply; `dd_url` does not. Existing Health Platform egress continues to send updates.
 - Remote restoration takes precedence over local persistence. It is disabled for Cluster Check Runners, one-shot commands, missing API keys, the local FIPS proxy, and disabled TLS certificate verification.
 - Kubernetes persistence is disabled by default.
+
+## Remote Agent health snapshots
+
+When both `health_platform.enabled` and `remote_agent.registry.enabled` are set, the Remote Agent
+Registry polls registrations advertising `datadog.remoteagent.health.v1.HealthPlatformProvider`
+(interval `remote_agent.registry.health_poll_interval`, default 30s, on the existing heartbeat).
+`GetHealthIssues` returns a complete snapshot: present issues are reported, previously owned issues
+absent from the snapshot are resolved, and a successful empty snapshot clears the owner. Failures,
+timeouts, invalid snapshots, and expired registrations hold the last known issues rather than
+resolving them. Status reads (`GetHealthStatuses`) use a cache and never trigger an RPC.
+
+The owner is the registration `AgentFlavor` (newest health-capable registration wins). IDs come
+from `issues.RemoteHealthIssueID(issueName, component, discriminator)`, so they survive producer and
+Core restarts (including hostname/cluster-identity changes). They live in a reserved `remote-health:`
+namespace that `GetActiveIssueIDsByIssueName` excludes, so local name-based resolvers can't clear
+them. See `remoteagent_integration_test.go` for the end-to-end coverage.
 
 ## Cluster-wide issue collapse (`deployment_id`)
 
