@@ -81,7 +81,7 @@ func TestStandaloneExtensionUnixSocketFallsBackToHTTP(t *testing.T) {
 	require.NoError(t, err)
 
 	require.NoError(t, ext.Start(t.Context(), componenttest.NewNopHost()))
-	t.Cleanup(func() { assert.NoError(t, ext.Shutdown(context.Background())) })
+	t.Cleanup(func() { assert.NoError(t, ext.Shutdown(context.Background())) }) //nolint:usetesting
 
 	select {
 	case <-got:

@@ -135,7 +135,7 @@ func TestPrCtlDiscarder(t *testing.T) {
 		t.Helper()
 		// 1. send first event not matching the rule to create a discarder.
 		// it's expected that we receive the event
-		err = test.GetProbeEvent(func() error {
+		err = test.GetProbeEvent(t.Context(), func() error {
 			err = runSyscallTesterFunc(t.Context(), t, syscallTester, "prctl-setname", prName)
 			if err != nil {
 				t.Fatal("error calling prctl: %w", err)
@@ -165,7 +165,7 @@ func TestPrCtlDiscarder(t *testing.T) {
 		}, "test_rule_prctl")
 
 		// 3. trigger prctl again with the event that shall be discarded and check that we don't receive anything
-		err = test.GetProbeEvent(func() error {
+		err = test.GetProbeEvent(t.Context(), func() error {
 			err = runSyscallTesterFunc(t.Context(), t, syscallTester, "prctl-setname", prName)
 			if err != nil {
 				t.Fatal("error calling prctl: %w", err)
@@ -236,7 +236,7 @@ func TestPrCtlDiscarderReload(t *testing.T) {
 		t.Helper()
 		// 1. send first event not matching the rule to create a discarder.
 		// it's expected that we receive the event
-		err = test.GetProbeEvent(func() error {
+		err = test.GetProbeEvent(t.Context(), func() error {
 			err = runSyscallTesterFunc(t.Context(), t, syscallTester, "prctl-setname", prName)
 			if err != nil {
 				t.Fatal("error calling prctl: %w", err)
@@ -269,7 +269,7 @@ func TestPrCtlDiscarderReload(t *testing.T) {
 		assert.NoError(t, p.FlushDiscarders())
 
 		// 4. trigger prctl again with the name that had previously been added to the discarders. we should receive it now
-		err = test.GetProbeEvent(func() error {
+		err = test.GetProbeEvent(t.Context(), func() error {
 			err = runSyscallTesterFunc(t.Context(), t, syscallTester, "prctl-setname", prName)
 			if err != nil {
 				t.Fatal("error calling prctl: %w", err)

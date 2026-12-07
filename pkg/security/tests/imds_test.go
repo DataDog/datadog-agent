@@ -828,7 +828,7 @@ func TestIMDSCredentialAttribution(t *testing.T) {
 	for i, key := range keys {
 		marker, _, err := test.Path(fmt.Sprintf("credential-client-%d", i))
 		require.NoError(t, err)
-		ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+		ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
 		t.Cleanup(cancel)
 		cmd := exec.CommandContext(ctx, syscallTester,
 			"-credentials-url", fmt.Sprintf("http://%s%s?client=%d", listener.Addr(), testutils.EKSPodIdentityCredentialsURL, i),

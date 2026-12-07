@@ -62,7 +62,7 @@ func TestPivotRoot(t *testing.T) {
 	t.Run("pivot-root-generates-pivot-root-events", func(t *testing.T) {
 		var eventCount atomic.Int32
 
-		err = test.GetProbeEvent(func() error {
+		err = test.GetProbeEvent(t.Context(), func() error {
 			done := make(chan error, 1)
 			go func() {
 				runtime.LockOSThread()
