@@ -148,6 +148,37 @@ func TestClassifyDarwinTLSClientAndServerHello(t *testing.T) {
 	require.Equal(t, uint16(tls.TLS_AES_128_GCM_SHA256), serverTags.CipherSuite)
 }
 
+func TestClassifyDarwinTLSClientHelloOfferedVersions(t *testing.T) {
+	for _, tt := range []struct {
+		name     string
+		versions []uint16
+		offered  uint8
+	}{
+		// The TLS 1.2 legacy version is not an offer when supported_versions is present.
+		{"TLS13-Only", []uint16{tls.VersionTLS13}, tlstags.OfferedTLSVersion13},
+		{"TLS12-Only", []uint16{tls.VersionTLS12}, tlstags.OfferedTLSVersion12},
+		{"Empty", nil, 0},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			stack, tags := classifyDarwinPrefix(testDarwinClientHelloOffering(tt.versions...))
+			require.Equal(t, protocols.TLS, stack.Encryption)
+			require.Equal(t, tt.offered, tags.OfferedVersions)
+		})
+	}
+
+	// Without supported_versions, the legacy version is the offer.
+	body := make([]byte, 0, 40)
+	body = binary.BigEndian.AppendUint16(body, tls.VersionTLS12)
+	body = append(body, make([]byte, 32)...)
+	body = append(body, 0) // session ID
+	body = binary.BigEndian.AppendUint16(body, 2)
+	body = binary.BigEndian.AppendUint16(body, tls.TLS_AES_128_GCM_SHA256)
+	body = append(body, 1, 0) // one null compression method
+	stack, tags := classifyDarwinPrefix(testDarwinTLSRecord(tlsClientHello, body))
+	require.Equal(t, protocols.TLS, stack.Encryption)
+	require.Equal(t, tlstags.OfferedTLSVersion12, tags.OfferedVersions)
+}
+
 func TestClassifyDarwinTLSRejectsTruncation(t *testing.T) {
 	hello := testDarwinClientHello()
 	for length := 0; length < len(hello); length++ {
@@ -169,6 +200,12 @@ func TestClassifyDarwinTLSRejectsTruncation(t *testing.T) {
 }
 
 func testDarwinClientHello() []byte {
+	return testDarwinClientHelloOffering(tls.VersionTLS13, tls.VersionTLS12)
+}
+
+// testDarwinClientHelloOffering builds a ClientHello with a TLS 1.2 legacy version and a supported_versions extension
+// listing versions.
+func testDarwinClientHelloOffering(versions ...uint16) []byte {
 	body := make([]byte, 0, 64)
 	body = binary.BigEndian.AppendUint16(body, tls.VersionTLS12)
 	body = append(body, make([]byte, 32)...)
@@ -176,12 +213,13 @@ func testDarwinClientHello() []byte {
 	body = binary.BigEndian.AppendUint16(body, 2)
 	body = binary.BigEndian.AppendUint16(body, tls.TLS_AES_128_GCM_SHA256)
 	body = append(body, 1, 0) // one null compression method
-	extensions := make([]byte, 0, 9)
+	extensions := make([]byte, 0, 5+2*len(versions))
 	extensions = binary.BigEndian.AppendUint16(extensions, tlsSupportedVersion)
-	extensions = binary.BigEndian.AppendUint16(extensions, 5)
-	extensions = append(extensions, 4)
-	extensions = binary.BigEndian.AppendUint16(extensions, tls.VersionTLS13)
-	extensions = binary.BigEndian.AppendUint16(extensions, tls.VersionTLS12)
+	extensions = binary.BigEndian.AppendUint16(extensions, uint16(1+2*len(versions)))
+	extensions = append(extensions, byte(2*len(versions)))
+	for _, version := range versions {
+		extensions = binary.BigEndian.AppendUint16(extensions, version)
+	}
 	body = binary.BigEndian.AppendUint16(body, uint16(len(extensions)))
 	body = append(body, extensions...)
 	return testDarwinTLSRecord(tlsClientHello, body)
