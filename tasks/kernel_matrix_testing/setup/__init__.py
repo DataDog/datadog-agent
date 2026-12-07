@@ -104,11 +104,12 @@ def check_requirements(
         ctx.config["run"]["hide"] = True
 
     if not is_root():
+        if echo:
+            print(
+                "Some checks require root privileges, authenticating 'sudo' now to avoid prompts later. It might ask for your password.",
+                flush=True,
+            )
         ensure_sudo_privileges(ctx, "KMT setup requirements checks")
-        print(
-            "Some checks require root privileges, authenticating 'sudo' now to avoid prompts later. It might ask for your password."
-        )
-        authenticate_sudo()
 
     requirement_succeded: dict[type[Requirement], bool] = {}
 
@@ -127,10 +128,9 @@ def check_requirements(
                 missing_requirements.append(dep.__name__)
 
         if len(missing_requirements) == 0:
-            if not is_root():
-                # Earlier requirements (downloads, Homebrew installs...) can outlast sudo's
-                # credential timeout: refresh it through the terminal before each check.
-                authenticate_sudo()
+            # Earlier requirements (downloads, Homebrew installs...) can outlast sudo's
+            # credential timeout: refresh it through the terminal before each check.
+            authenticate_sudo()
             try:
                 result = requirement.check(ctx, fix)
             except Exception as e:
