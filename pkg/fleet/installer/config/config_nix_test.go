@@ -18,6 +18,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	installerErrors "github.com/DataDog/datadog-agent/pkg/fleet/installer/errors"
 )
 
 func TestDirectories_GetState(t *testing.T) {
@@ -454,4 +456,51 @@ func TestPromoteExperimentRefusesAnIncompleteExperiment(t *testing.T) {
 	info, err := os.Lstat(dirs.ExperimentPath)
 	require.NoError(t, err)
 	assert.True(t, info.IsDir())
+}
+
+// TestWriteExperimentRefusesAMountPoint pins that a start leaves the host as it was when the stable
+// directory is a mount point, which the promote could not rename.
+func TestWriteExperimentRefusesAMountPoint(t *testing.T) {
+	dirs := setupPromote(t)
+	require.NoError(t, dirs.RemoveExperiment(context.Background()))
+	original := isMountPoint
+	isMountPoint = func(path string) (bool, error) { return path == dirs.StablePath, nil }
+	t.Cleanup(func() { isMountPoint = original })
+
+	err := dirs.WriteExperiment(context.Background(), Operations{DeploymentID: "experiment-2"})
+
+	require.Error(t, err)
+	assert.Equal(t, installerErrors.ErrFilesystemIssue, installerErrors.GetCode(err))
+	assertDeploymentID(t, dirs, "stable-1", "")
+	target, err := os.Readlink(dirs.ExperimentPath)
+	require.NoError(t, err)
+	assert.Equal(t, dirs.StablePath, target)
+}
+
+// TestWriteExperimentIgnoresMountPointDetectionErrors pins that a start goes on when the mount point
+// check cannot tell.
+func TestWriteExperimentIgnoresMountPointDetectionErrors(t *testing.T) {
+	dirs := setupPromote(t)
+	require.NoError(t, dirs.RemoveExperiment(context.Background()))
+	original := isMountPoint
+	isMountPoint = func(string) (bool, error) { return true, syscall.EACCES }
+	t.Cleanup(func() { isMountPoint = original })
+
+	require.NoError(t, dirs.WriteExperiment(context.Background(), Operations{DeploymentID: "experiment-2"}))
+
+	assertDeploymentID(t, dirs, "stable-1", "experiment-2")
+}
+
+func TestIsMountPoint(t *testing.T) {
+	mounted, err := isMountPoint(t.TempDir())
+	require.NoError(t, err)
+	assert.False(t, mounted)
+
+	mountPoint := "/proc"
+	if runtime.GOOS == "darwin" {
+		mountPoint = "/dev"
+	}
+	mounted, err = isMountPoint(mountPoint)
+	require.NoError(t, err)
+	assert.True(t, mounted)
 }

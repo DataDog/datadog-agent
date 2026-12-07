@@ -14,3 +14,7 @@ import "errors"
 func exchangeDirectoriesImpl(string, string) error {
 	return errors.ErrUnsupported
 }
+
+func isMountPointImpl(path string) (bool, error) {
+	return isOnOtherDevice(path)
+}

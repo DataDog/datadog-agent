@@ -22,3 +22,7 @@ func exchangeDirectoriesImpl(a, b string) error {
 	}
 	return err
 }
+
+func isMountPointImpl(path string) (bool, error) {
+	return isOnOtherDevice(path)
+}
