@@ -21,6 +21,8 @@ const (
 	MaxNumWorkers = 25
 	// DefaultProcessCmdPort is the default port used by process-agent to run a runtime settings server
 	DefaultProcessCmdPort = 6162
+	// DefaultDataObservabilityBatchMaxContentSize is the default Data Observability forwarder content limit in bytes.
+	DefaultDataObservabilityBatchMaxContentSize = 20_000_000
 )
 
 // ConfigurationProviders helps unmarshalling `config_providers` config param

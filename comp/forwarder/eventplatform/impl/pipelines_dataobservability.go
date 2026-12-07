@@ -22,7 +22,7 @@ func getDataObservabilityPipelines() []passthroughPipelineDesc {
 			hostnameEndpointPrefix:        "data-obs-intake.",
 			intakeTrackType:               "query-actions",
 			defaultBatchMaxConcurrentSend: 10,
-			defaultBatchMaxContentSize:    20e6,
+			defaultBatchMaxContentSize:    constants.DefaultDataObservabilityBatchMaxContentSize,
 			defaultBatchMaxSize:           constants.DefaultBatchMaxSize,
 			defaultInputChanSize:          500,
 		},

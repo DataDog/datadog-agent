@@ -23,18 +23,19 @@ import (
 )
 
 type dataObservabilityWorkerState struct {
-	dataObservabilityWorkerMu      sync.Mutex
-	dataObservabilityWorkerRunning bool
-	dataObservabilityWorkerStopped bool
-	dataObservabilityWorkerDone    chan struct{}
-	dataObservabilityWorkerCancel  context.CancelFunc
-	dataObservabilityLastCheckRun  time.Time
-	dataObservabilityLastEvent     time.Time
-	dataObservabilityQueries       []*dataObservabilityScheduledQuery
-	dataObservabilityDB            *sqlx.DB
-	dataObservabilityConn          *sqlx.Conn
-	dataObservabilityContainer     string
-	dataObservabilityEmitter       func(dataObservabilityDueQuery, dataObservabilityQueryResult)
+	dataObservabilityWorkerMu         sync.Mutex
+	dataObservabilityWorkerRunning    bool
+	dataObservabilityWorkerStopped    bool
+	dataObservabilityWorkerDone       chan struct{}
+	dataObservabilityWorkerCancel     context.CancelFunc
+	dataObservabilityLastCheckRun     time.Time
+	dataObservabilityLastEvent        time.Time
+	dataObservabilityQueries          []*dataObservabilityScheduledQuery
+	dataObservabilityDB               *sqlx.DB
+	dataObservabilityConn             *sqlx.Conn
+	dataObservabilityInitialContainer string
+	dataObservabilityActiveContainer  string
+	dataObservabilityEmitter          func(dataObservabilityDueQuery, dataObservabilityQueryResult)
 }
 
 func (c *Check) runDataObservabilityJob(run func(context.Context) error) error {

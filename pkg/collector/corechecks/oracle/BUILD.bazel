@@ -53,6 +53,7 @@ go_library(
         "//pkg/collector/corechecks/oracle/common",
         "//pkg/collector/corechecks/oracle/config",
         "//pkg/config/setup",
+        "//pkg/config/setup/constants",
         "//pkg/config/structure",
         "//pkg/metrics/servicecheck",
         "//pkg/obfuscate",

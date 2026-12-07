@@ -242,6 +242,14 @@ func TestNormalizeDataObservabilityValues(t *testing.T) {
 	}
 }
 
+func TestDataObservabilityJSONStringSize(t *testing.T) {
+	for _, value := range []string{"", "text", "\"\\\b\f\n\r\t\x00\x1f<>&", "café 日本語 \u2028\u2029\ufffd", "\xff\xf0\x9f"} {
+		encoded, err := json.Marshal(value)
+		require.NoError(t, err)
+		assert.Equal(t, len(encoded), dataObservabilityJSONStringSize(value), "%q", value)
+	}
+}
+
 type borrowedTestLob struct {
 	io.Reader
 	size    int64
@@ -278,12 +286,29 @@ func TestDataObservabilityLobFetching(t *testing.T) {
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			reader := &borrowedTestLob{Reader: tt.reader, size: tt.size, sizeErr: tt.sizeErr}
-			got, err := readDataObservabilityLob(context.Background(), &godror.Lob{Reader: reader, IsClob: tt.isClob})
+			got, err := readDataObservabilityLob(context.Background(), &godror.Lob{Reader: reader, IsClob: tt.isClob}, 10)
 			require.ErrorIs(t, err, tt.wantErr)
 			assert.Equal(t, tt.want, got)
 			assert.False(t, reader.closed)
 		})
 	}
+}
+
+func TestDataObservabilityLobSizeLimit(t *testing.T) {
+	reader := strings.NewReader("日本語 remainder")
+	lob := &godror.Lob{
+		Reader: &borrowedTestLob{Reader: reader, size: 13, sizeErr: godror.ErrCLOB},
+		IsClob: true,
+	}
+	_, err := readDataObservabilityLob(context.Background(), lob, 13)
+	require.ErrorIs(t, err, errDataObservabilityResultTooLarge)
+	assert.Equal(t, reader.Size()-14, int64(reader.Len()))
+
+	reader = strings.NewReader("oversized")
+	lob = &godror.Lob{Reader: &borrowedTestLob{Reader: reader, size: reader.Size()}}
+	_, err = readDataObservabilityLob(context.Background(), lob, 2)
+	require.ErrorIs(t, err, errDataObservabilityResultTooLarge)
+	assert.EqualValues(t, reader.Size(), reader.Len())
 }
 
 func TestDataObservabilityLobCancellation(t *testing.T) {
@@ -299,7 +324,7 @@ func TestDataObservabilityLobCancellation(t *testing.T) {
 				return writer.CloseWithError(ctx.Err())
 			})
 			lob := &godror.Lob{Reader: &borrowedTestLob{Reader: reader, size: 1}}
-			_, err := readDataObservabilityLob(ctx, lob)
+			_, err := readDataObservabilityLob(ctx, lob, 10)
 			stop()
 			done <- err
 		}()
@@ -331,7 +356,8 @@ func TestDataObservabilityEmissionFailureCompletesAndContinues(t *testing.T) {
 		emit(due, result)
 	}
 	expectDataObservabilityConnection(dbMock, "SALES")
-	dbMock.ExpectQuery(queries[0].Query).WillReturnRows(sqlmock.NewRows([]string{"BAD_BYTES"}).AddRow([]byte{0xff}))
+	dbMock.ExpectQuery(queries[0].Query).WillReturnRows(sqlmock.NewRows([]string{"BAD_BYTES"}).AddRow([]byte{0xff}).AddRow(nil).
+		RowError(1, errors.New("fetched after an encoding failure"))).RowsWillBeClosed()
 	dbMock.ExpectQuery(queries[1].Query).WillReturnRows(sqlmock.NewRows([]string{"N"}).AddRow(1))
 	require.NoError(t, c.collectDataObservability(context.Background()))
 	require.NoError(t, c.collectDataObservability(context.Background()))
@@ -405,7 +431,6 @@ func expectDataObservabilityConnection(mock sqlmock.Sqlmock, container string) {
 }
 
 func expectDataObservabilityContainers(mock sqlmock.Sqlmock, containers ...string) {
-	mock.ExpectExec(regexp.QuoteMeta(`ALTER SESSION SET CONTAINER = "CDB$ROOT"`)).WillReturnResult(sqlmock.NewResult(0, 0))
 	rows := sqlmock.NewRows([]string{"NAME"})
 	for _, container := range containers {
 		rows.AddRow(container)
@@ -417,26 +442,59 @@ func TestDataObservabilityRoutesCatalogIdentities(t *testing.T) {
 	queries := []config.DataObservabilityQuery{
 		dataObservabilityTestQuery(`orcl.SALES.West"1`, `SELECT COUNT(*) FROM "APP"."ORDERS"`),
 		dataObservabilityTestQuery("orcl.CDB$ROOT", "SELECT 1 FROM dual"),
+		dataObservabilityTestQuery(`orcl.SALES.West"1`, "SELECT 2 FROM dual"),
 	}
 	c, mock := newDataObservabilityExecutionCheck(t, queries...)
 	expectDataObservabilityConnection(mock, "CDB$ROOT")
 	expectDataObservabilityContainers(mock, "CDB$ROOT", `SALES.West"1`)
-	mock.ExpectExec(regexp.QuoteMeta(`ALTER SESSION SET CONTAINER = "CDB$ROOT"`)).WillReturnResult(sqlmock.NewResult(0, 0))
 	mock.ExpectQuery(regexp.QuoteMeta(queries[1].Query)).WillReturnRows(sqlmock.NewRows([]string{"N"}).AddRow(1)).RowsWillBeClosed()
 	mock.ExpectExec(regexp.QuoteMeta(`ALTER SESSION SET CONTAINER = "SALES.West""1"`)).WillReturnResult(sqlmock.NewResult(0, 0))
 	mock.ExpectQuery(regexp.QuoteMeta(queries[0].Query)).WillReturnRows(sqlmock.NewRows([]string{"COUNT(*)"}).AddRow(42)).RowsWillBeClosed()
+	mock.ExpectQuery(regexp.QuoteMeta(queries[2].Query)).WillReturnRows(sqlmock.NewRows([]string{"N"}).AddRow(2)).RowsWillBeClosed()
 	var results []dataObservabilityQueryResult
 	c.dataObservabilityEmitter = func(due dataObservabilityDueQuery, result dataObservabilityQueryResult) {
 		assert.False(t, due.scheduledQuery.lastExecution.IsZero())
 		results = append(results, result)
 	}
 	require.NoError(t, c.collectDataObservability(context.Background()))
-	require.Len(t, results, 2)
+	require.Len(t, results, 3)
 	assert.Equal(t, [][]any{{int64(42)}}, results[1].Rows)
 	assert.Equal(t, "success", results[1].Status)
 	assert.Equal(t, 1, results[1].RowCount)
 	assert.Nil(t, results[1].Error)
+	assert.Equal(t, [][]any{{int64(2)}}, results[2].Rows)
 	require.NoError(t, c.collectDataObservability(context.Background()), "no due queries must not touch the connection")
+
+	c.clock.(*dataObservabilityWorkerTestClock).Add(time.Minute)
+	mock.ExpectExec(regexp.QuoteMeta(`ALTER SESSION SET CONTAINER = "CDB$ROOT"`)).WillReturnResult(sqlmock.NewResult(0, 0))
+	expectDataObservabilityContainers(mock, "CDB$ROOT")
+	mock.ExpectQuery(regexp.QuoteMeta(queries[1].Query)).WillReturnRows(sqlmock.NewRows([]string{"N"}).AddRow(1)).RowsWillBeClosed()
+	require.NoError(t, c.collectDataObservability(context.Background()))
+	require.Len(t, results, 6)
+	assert.Equal(t, "success", results[3].Status)
+	for _, result := range results[4:] {
+		require.NotNil(t, result.Error)
+		assert.Contains(t, *result.Error, "not reachable")
+	}
+}
+
+func TestDataObservabilityFailedContainerSwitchInvalidatesActiveContainer(t *testing.T) {
+	sales := dataObservabilityTestQuery("orcl.SALES", "SELECT 1 FROM dual")
+	root := dataObservabilityTestQuery("orcl.CDB$ROOT", "SELECT 2 FROM dual")
+	c, mock := newDataObservabilityExecutionCheck(t, sales, root)
+	expectDataObservabilityConnection(mock, "CDB$ROOT")
+	require.NoError(t, c.connectDataObservability(context.Background()))
+
+	failure := dataObservabilityTestOracleError(1031)
+	mock.ExpectExec(regexp.QuoteMeta(`ALTER SESSION SET CONTAINER = "SALES"`)).WillReturnError(failure)
+	_, err := c.executeDataObservabilityQuery(context.Background(), sales, "SALES")
+	require.ErrorIs(t, err, failure)
+
+	mock.ExpectExec(regexp.QuoteMeta(`ALTER SESSION SET CONTAINER = "CDB$ROOT"`)).WillReturnResult(sqlmock.NewResult(0, 0))
+	mock.ExpectQuery(regexp.QuoteMeta(root.Query)).WillReturnRows(sqlmock.NewRows([]string{"N"}).AddRow(2)).RowsWillBeClosed()
+	result, err := c.executeDataObservabilityQuery(context.Background(), root, "CDB$ROOT")
+	require.NoError(t, err)
+	assert.Equal(t, "success", result.Status)
 }
 
 func TestDataObservabilityDirectPDBRejectsOtherTargets(t *testing.T) {
@@ -521,6 +579,9 @@ func TestDataObservabilityQueryResults(t *testing.T) {
 		{"empty cursor column", sqlmock.NewRowsWithColumnDefinition(
 			sqlmock.NewColumn("C").OfType("SYS_REFCURSOR", nil),
 		), nil, `unsupported Oracle result column "C" of type SYS_REFCURSOR`, 0},
+		{"go-ora cursor column", sqlmock.NewRowsWithColumnDefinition(
+			sqlmock.NewColumn("C").OfType("REFCURSOR", nil),
+		).AddRow(nil).RowError(0, errors.New("unexpected fetch")), nil, `unsupported Oracle result column "C" of type REFCURSOR`, 0},
 		{"query error", nil, errors.New("ORA-00942: table or view does not exist"), "ORA-00942", 0},
 		{"partial fetch error", sqlmock.NewRows([]string{"N"}).AddRow(1).AddRow(2).RowError(1, errors.New("fetch failed")), nil, "fetch failed", 0},
 	} {
@@ -576,6 +637,75 @@ func TestDataObservabilityResultRowLimit(t *testing.T) {
 	assert.Len(t, result.Rows, dataObservabilityMaxResultRows)
 }
 
+func TestDataObservabilityResultSizeLimit(t *testing.T) {
+	const limit = 20_000_000
+	for _, tt := range []struct {
+		name   string
+		status string
+		rows   func(int) *sqlmock.Rows
+	}{
+		{"exact event limit", "success", func(overhead int) *sqlmock.Rows {
+			return sqlmock.NewRows([]string{"VALUE"}).AddRow(strings.Repeat("a", limit-overhead-len(`[""]`)))
+		}},
+		{"metadata exceeds event budget", "error", func(overhead int) *sqlmock.Rows {
+			return sqlmock.NewRows([]string{"VALUE"}).AddRow(strings.Repeat("a", limit-overhead-len(`[""]`)+1))
+		}},
+		{"stop fetching when escaped rows exceed budget", "error", func(int) *sqlmock.Rows {
+			value := strings.Repeat("<", 1_700_000)
+			return sqlmock.NewRows([]string{"VALUE"}).AddRow(value).AddRow(value).AddRow("unused").RowError(2, errors.New("fetched beyond the byte limit"))
+		}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			query := dataObservabilityTestQuery("orcl.SALES", "SELECT VALUE FROM T")
+			query.MonitorID, query.QueryTimeout = 1, 10_000
+			next := dataObservabilityTestQuery("orcl.SALES", "SELECT 1 FROM dual")
+			next.MonitorID, next.QueryTimeout = 2, query.QueryTimeout
+			c, mock := newDataObservabilityExecutionCheck(t, query, next)
+			c.connectedToPdb = true
+			sender := newDataObservabilityTestSender(t, c)
+			var err error
+			c.dataObservabilityEmitter, err = c.newDataObservabilityEmitter()
+			require.NoError(t, err)
+			envelope, err := json.Marshal(dataObservabilityEvent{
+				Timestamp: c.clock.Now().UnixMilli(), ConfigID: c.config.DataObservability.ConfigID,
+				DBType: "oracle", DBHost: c.dbHostname, DBPort: c.config.Port,
+				DBName: query.DBName, MonitorID: query.MonitorID, Query: query.Query, Entity: query.Entity,
+				dataObservabilityQueryResult: dataObservabilityQueryResult{
+					Status: "success", Columns: []string{"VALUE"}, Rows: [][]any{}, RowCount: 1,
+				},
+			})
+			require.NoError(t, err)
+			expectDataObservabilityConnection(mock, "SALES")
+			mock.ExpectQuery(query.Query).WillReturnRows(tt.rows(len(envelope))).RowsWillBeClosed()
+			mock.ExpectQuery(next.Query).WillReturnRows(sqlmock.NewRows([]string{"N"}).AddRow(1))
+			require.NoError(t, c.collectDataObservability(context.Background()))
+			sender.AssertNumberOfCalls(t, "EventPlatformEvent", 2)
+			for _, call := range sender.Calls {
+				if call.Method != "EventPlatformEvent" {
+					continue
+				}
+				payload := call.Arguments.Get(0).([]byte)
+				if tt.status == "success" {
+					require.Len(t, payload, limit)
+				} else {
+					var event dataObservabilityEvent
+					require.NoError(t, json.Unmarshal(payload, &event))
+					assert.Equal(t, query.MonitorID, event.MonitorID)
+					assert.Equal(t, "error", event.Status)
+					require.NotNil(t, event.Error)
+					assert.Equal(t, errDataObservabilityResultTooLarge.Error(), *event.Error)
+					assert.Empty(t, event.Columns)
+					assert.Empty(t, event.Rows)
+					assert.Zero(t, event.RowCount)
+				}
+				break
+			}
+			sender.AssertMetric(t, "Count", "dd.oracle.data_observability.query_executions", 1, "", []string{"monitor_id:1", "status:" + tt.status})
+			sender.AssertMetric(t, "Count", "dd.oracle.data_observability.query_executions", 1, "", []string{"monitor_id:2", "status:success"})
+		})
+	}
+}
+
 func TestDataObservabilityQueryErrorCompletesAndContinues(t *testing.T) {
 	for _, tt := range []struct {
 		name    string
@@ -615,13 +745,16 @@ func TestDataObservabilityOracleQueryFailureReplacesSessionAndContinues(t *testi
 					dataObservabilityTestQuery("orcl.SALES", "SELECT 2 FROM dual"),
 				}
 				c, mock := newDataObservabilityExecutionCheck(t, queries...)
-				c.connectedToPdb = true
-				expectDataObservabilityConnection(mock, "SALES")
+				expectDataObservabilityConnection(mock, "CDB$ROOT")
+				expectDataObservabilityContainers(mock, "CDB$ROOT", "SALES")
+				mock.ExpectExec(regexp.QuoteMeta(`ALTER SESSION SET CONTAINER = "SALES"`)).WillReturnResult(sqlmock.NewResult(0, 0))
 				mock.ExpectQuery(regexp.QuoteMeta(queries[0].Query)).WillReturnError(failure)
 				mock.ExpectClose()
 				replacement, second, err := sqlmock.New(sqlmock.MonitorPingsOption(true))
 				require.NoError(t, err)
-				expectDataObservabilityConnection(second, "SALES")
+				expectDataObservabilityConnection(second, "CDB$ROOT")
+				expectDataObservabilityContainers(second, "CDB$ROOT", "SALES")
+				second.ExpectExec(regexp.QuoteMeta(`ALTER SESSION SET CONTAINER = "SALES"`)).WillReturnResult(sqlmock.NewResult(0, 0))
 				second.ExpectQuery(regexp.QuoteMeta(queries[1].Query)).WillReturnRows(sqlmock.NewRows([]string{"N"}).AddRow(2))
 				var statuses []string
 				c.dataObservabilityEmitter = func(due dataObservabilityDueQuery, result dataObservabilityQueryResult) {
@@ -629,6 +762,7 @@ func TestDataObservabilityOracleQueryFailureReplacesSessionAndContinues(t *testi
 					if due.scheduledQuery.query.Query == queries[0].Query {
 						require.Nil(t, c.dataObservabilityConn)
 						require.Nil(t, c.dataObservabilityDB)
+						require.Empty(t, c.dataObservabilityActiveContainer)
 						require.NoError(t, mock.ExpectationsWereMet())
 						c.dataObservabilityDB = sqlx.NewDb(replacement, "sqlmock")
 					}
@@ -668,13 +802,17 @@ func TestDataObservabilityConnectionFailureRetriesUnfinishedQueries(t *testing.T
 				for i := range queries {
 					queries[i].Schedule = schedule
 				}
+				if tt.stage == "container" {
+					queries[1].DBName = "orcl.WAREHOUSE"
+					queries[2].DBName = "orcl.WAREHOUSE"
+				}
 				c, mock := newDataObservabilityExecutionCheck(t, queries...)
 				c.connectedToPdb = tt.stage != "container"
 				if c.connectedToPdb {
 					expectDataObservabilityConnection(mock, "SALES")
 				} else {
 					expectDataObservabilityConnection(mock, "CDB$ROOT")
-					expectDataObservabilityContainers(mock, "CDB$ROOT", "SALES")
+					expectDataObservabilityContainers(mock, "CDB$ROOT", "SALES", "WAREHOUSE")
 					mock.ExpectExec(regexp.QuoteMeta(`ALTER SESSION SET CONTAINER = "SALES"`)).WillReturnResult(sqlmock.NewResult(0, 0))
 				}
 				mock.ExpectQuery(regexp.QuoteMeta(queries[0].Query)).WillReturnRows(sqlmock.NewRows([]string{"N"}).AddRow(1))
@@ -685,7 +823,7 @@ func TestDataObservabilityConnectionFailureRetriesUnfinishedQueries(t *testing.T
 					mock.ExpectQuery(regexp.QuoteMeta(queries[1].Query)).WillReturnRows(
 						sqlmock.NewRows([]string{"N"}).AddRow(1).AddRow(2).RowError(1, tt.failure)).RowsWillBeClosed()
 				case "container":
-					mock.ExpectExec(regexp.QuoteMeta(`ALTER SESSION SET CONTAINER = "SALES"`)).WillReturnError(tt.failure)
+					mock.ExpectExec(regexp.QuoteMeta(`ALTER SESSION SET CONTAINER = "WAREHOUSE"`)).WillReturnError(tt.failure)
 				}
 				mock.ExpectClose()
 				var results []dataObservabilityQueryResult

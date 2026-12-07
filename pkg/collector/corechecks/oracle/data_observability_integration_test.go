@@ -30,7 +30,7 @@ func TestDataObservabilityAgainstDatabase(t *testing.T) {
 	require.NoError(t, c.init())
 	require.NoError(t, c.connectDataObservability(context.Background()))
 	t.Cleanup(c.closeDataObservabilityConnection)
-	initialContainer := c.dataObservabilityContainer
+	initialContainer := c.dataObservabilityInitialContainer
 	containers, err := c.dataObservabilityContainers(context.Background())
 	require.NoError(t, err)
 	var pdb string

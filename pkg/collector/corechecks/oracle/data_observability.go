@@ -31,12 +31,15 @@ import (
 
 	"github.com/DataDog/datadog-agent/pkg/collector/corechecks/oracle/common"
 	"github.com/DataDog/datadog-agent/pkg/collector/corechecks/oracle/config"
+	"github.com/DataDog/datadog-agent/pkg/config/setup/constants"
 	"github.com/DataDog/datadog-agent/pkg/util/log"
 )
 
 const dataObservabilityCronStartupLookback = 300 * time.Second
 
 const dataObservabilityMaxResultRows = 10_000
+
+var errDataObservabilityResultTooLarge = fmt.Errorf("encoded monitor result exceeds %d bytes", constants.DefaultDataObservabilityBatchMaxContentSize)
 
 var dataObservabilitySQLWord = regexp.MustCompile(`^\pL[\pL\pN_$#]*`)
 
@@ -55,6 +58,19 @@ type dataObservabilityQueryResult struct {
 
 	startedAt   time.Time
 	columnTypes []*sql.ColumnType
+	rowsSize    int
+	encodingErr error
+}
+
+func (r *dataObservabilityQueryResult) setError(err error) {
+	r.Status = "error"
+	r.Columns = []string{}
+	r.Rows = [][]any{}
+	r.RowCount = 0
+	r.rowsSize = 0
+	r.encodingErr = nil
+	message := err.Error()
+	r.Error = &message
 }
 
 type dataObservabilityEvent struct {
@@ -248,10 +264,11 @@ func (c *Check) connectDataObservability(ctx context.Context) error {
 		c.closeDataObservabilityConnection()
 		return fmt.Errorf("ping data observability connection: %w", err)
 	}
-	if err := conn.GetContext(acquireCtx, &c.dataObservabilityContainer, dataObservabilityCurrentContainerQuery); err != nil {
+	if err := conn.GetContext(acquireCtx, &c.dataObservabilityInitialContainer, dataObservabilityCurrentContainerQuery); err != nil {
 		c.closeDataObservabilityConnection()
 		return fmt.Errorf("identify data observability container: %w", err)
 	}
+	c.dataObservabilityActiveContainer = c.dataObservabilityInitialContainer
 	return nil
 }
 
@@ -264,18 +281,32 @@ func (c *Check) closeDataObservabilityConnection() {
 	}
 	closeDatabase(c, c.dataObservabilityDB)
 	c.dataObservabilityDB = nil
-	c.dataObservabilityContainer = ""
+	c.dataObservabilityInitialContainer = ""
+	c.dataObservabilityActiveContainer = ""
+}
+
+func (c *Check) switchDataObservabilityContainer(ctx context.Context, container string) error {
+	if container == c.dataObservabilityActiveContainer {
+		return nil
+	}
+	if _, err := c.dataObservabilityConn.ExecContext(ctx, schemaSwitchContainerSQL(container)); err != nil {
+		c.dataObservabilityActiveContainer = ""
+		return err
+	}
+	c.dataObservabilityActiveContainer = container
+	return nil
 }
 
 func (c *Check) dataObservabilityContainers(ctx context.Context) (map[string]string, error) {
 	containers := make(map[string]string)
+	initialContainer := c.dataObservabilityInitialContainer
 	if !c.multitenant || c.connectedToPdb {
-		containers[c.getFullPDBName(c.dataObservabilityContainer)] = c.dataObservabilityContainer
+		containers[c.getFullPDBName(initialContainer)] = initialContainer
 		return containers, nil
 	}
 	queryCtx, cancel := context.WithTimeout(ctx, c.config.QueryTimeoutDuration())
 	defer cancel()
-	if _, err := c.dataObservabilityConn.ExecContext(queryCtx, schemaSwitchContainerSQL(c.dataObservabilityContainer)); err != nil {
+	if err := c.switchDataObservabilityContainer(queryCtx, initialContainer); err != nil {
 		return nil, fmt.Errorf("restore data observability container: %w", err)
 	}
 	rows, err := c.dataObservabilityConn.QueryxContext(queryCtx, dataObservabilityContainersQuery)
@@ -337,11 +368,7 @@ func (c *Check) executeDataObservabilityQuery(ctx context.Context, query config.
 		err = errors.Join(err, queryCtx.Err())
 		result.Duration = c.clock.Since(start).Seconds()
 		if err != nil {
-			result.Status = "error"
-			result.Columns = []string{}
-			result.Rows = [][]any{}
-			message := err.Error()
-			result.Error = &message
+			result.setError(err)
 		} else {
 			result.Status = "success"
 			result.RowCount = len(result.Rows)
@@ -357,7 +384,7 @@ func (c *Check) executeDataObservabilityQuery(ctx context.Context, query config.
 		return result, errors.New("only SELECT statements are supported")
 	}
 	if c.multitenant && !c.connectedToPdb {
-		if _, err := c.dataObservabilityConn.ExecContext(queryCtx, schemaSwitchContainerSQL(container)); err != nil {
+		if err := c.switchDataObservabilityContainer(queryCtx, container); err != nil {
 			return result, fmt.Errorf("select container %q: %w", container, err)
 		}
 	}
@@ -387,12 +414,19 @@ func (c *Check) executeDataObservabilityQuery(ctx context.Context, query config.
 	if err != nil {
 		return result, err
 	}
-	// godror creates owned handles for these columns in Next, even if a later column fails.
+	// The drivers can create cursor or object handles for these columns while fetching rows.
 	for _, column := range result.columnTypes {
 		switch typ := column.DatabaseTypeName(); typ {
-		case "OBJECT", "SYS_REFCURSOR":
+		case "OBJECT", "SYS_REFCURSOR", "REFCURSOR":
 			return result, fmt.Errorf("unsupported Oracle result column %q of type %s", column.Name(), typ)
 		}
+	}
+	remaining := constants.DefaultDataObservabilityBatchMaxContentSize - (4 + len(result.Columns) - 1) // Rows and columns array brackets and column separators.
+	for _, column := range result.Columns {
+		remaining -= dataObservabilityJSONStringSize(column)
+	}
+	if remaining < 0 {
+		return result, errDataObservabilityResultTooLarge
 	}
 	if driverConn != nil {
 		// godror stops watching for cancellation after the statement executes.
@@ -407,21 +441,41 @@ func (c *Check) executeDataObservabilityQuery(ctx context.Context, query config.
 		if err != nil {
 			return result, err
 		}
+		rowSize := 2 + len(values) - 1 // Row brackets and column separators.
+		if len(result.Rows) > 0 {
+			rowSize++
+		}
 		for i, value := range values {
+			if rowSize > remaining {
+				return result, errDataObservabilityResultTooLarge
+			}
 			if lob, ok := value.(*godror.Lob); ok {
 				// Hold the driver connection so cancellation cannot close the rows
 				// and free their LOB locator while OCI is reading it.
 				var readErr error
 				err = godror.Raw(queryCtx, c.dataObservabilityConn, func(godror.Conn) error {
-					values[i], readErr = readDataObservabilityLob(queryCtx, lob)
+					value, readErr = readDataObservabilityLob(queryCtx, lob, remaining-rowSize)
 					return nil
 				})
 				err = errors.Join(err, readErr)
 				if err != nil {
 					return result, err
 				}
+				values[i] = value
 			}
+			valueSize, err := dataObservabilityJSONValueSize(value, result.columnTypes[i].DatabaseTypeName())
+			if err != nil {
+				result.encodingErr = err
+				result.Rows = [][]any{}
+				return result, rows.Err()
+			}
+			rowSize += valueSize
 		}
+		if rowSize > remaining {
+			return result, errDataObservabilityResultTooLarge
+		}
+		remaining -= rowSize
+		result.rowsSize += rowSize
 		result.Rows = append(result.Rows, values)
 	}
 	return result, rows.Err()
@@ -452,7 +506,7 @@ func watchDataObservabilityFetch(ctx context.Context, interrupt func() error) fu
 	}
 }
 
-func readDataObservabilityLob(ctx context.Context, lob *godror.Lob) (any, error) {
+func readDataObservabilityLob(ctx context.Context, lob *godror.Lob, maxBytes int) (any, error) {
 	if lob == nil || lob.Reader == nil {
 		return nil, nil
 	}
@@ -471,10 +525,16 @@ func readDataObservabilityLob(ctx context.Context, lob *godror.Lob) (any, error)
 		}
 		return []byte{}, nil
 	}
+	if size > int64(maxBytes) {
+		return nil, errDataObservabilityResultTooLarge
+	}
 	// godror borrows the locator from the row, which releases it on close.
-	data, err := io.ReadAll(dataObservabilityLobReader{ctx: ctx, Reader: lob})
+	data, err := io.ReadAll(io.LimitReader(dataObservabilityLobReader{ctx: ctx, Reader: lob}, int64(maxBytes)+1))
 	if err != nil {
 		return nil, err
+	}
+	if len(data) > maxBytes {
+		return nil, errDataObservabilityResultTooLarge
 	}
 	if lob.IsClob {
 		return string(data), nil
@@ -501,16 +561,6 @@ func (c *Check) newDataObservabilityEmitter() (func(dataObservabilityDueQuery, d
 	hostname, port, runClock := c.dbHostname, c.config.Port, c.clock
 	return func(due dataObservabilityDueQuery, result dataObservabilityQueryResult) {
 		query := due.scheduledQuery.query
-		tags := append(slices.Clone(baseTags), fmt.Sprintf("monitor_id:%d", query.MonitorID))
-		sender.Gauge("dd.oracle.data_observability.query_execution_time", result.Duration, hostname, slices.Clone(tags))
-		sender.Count("dd.oracle.data_observability.query_executions", 1, hostname, append(slices.Clone(tags), "status:"+result.Status))
-		mode := "interval"
-		if due.scheduledQuery.schedule != nil {
-			mode = "cron"
-		}
-		lateness := max(0, result.startedAt.Sub(due.scheduledTime).Seconds())
-		sender.Gauge("dd.oracle.data_observability.query_fire_lateness_seconds", lateness, hostname, append(slices.Clone(tags), "mode:"+mode))
-
 		var entity any = map[string]any{}
 		if query.Entity != nil {
 			entity = query.Entity
@@ -523,6 +573,23 @@ func (c *Check) newDataObservabilityEmitter() (func(dataObservabilityDueQuery, d
 			dataObservabilityQueryResult: result,
 		}
 		payload, err := event.marshal()
+		if errors.Is(err, errDataObservabilityResultTooLarge) && result.Status != "error" {
+			log.Warnf("Query failed for monitor_id=%d (%.3fs): %v | SQL: %s", query.MonitorID, result.Duration, err, query.Query)
+			result.setError(err)
+			event.dataObservabilityQueryResult = result
+			payload, err = event.marshal()
+		}
+
+		tags := append(slices.Clone(baseTags), fmt.Sprintf("monitor_id:%d", query.MonitorID))
+		sender.Gauge("dd.oracle.data_observability.query_execution_time", result.Duration, hostname, slices.Clone(tags))
+		sender.Count("dd.oracle.data_observability.query_executions", 1, hostname, append(slices.Clone(tags), "status:"+result.Status))
+		mode := "interval"
+		if due.scheduledQuery.schedule != nil {
+			mode = "cron"
+		}
+		lateness := max(0, result.startedAt.Sub(due.scheduledTime).Seconds())
+		sender.Gauge("dd.oracle.data_observability.query_fire_lateness_seconds", lateness, hostname, append(slices.Clone(tags), "mode:"+mode))
+
 		if err != nil {
 			log.Warnf("Failed to emit metrics/event for monitor_id=%d: %v", query.MonitorID, err)
 			excClass := reflect.TypeOf(err)
@@ -538,6 +605,27 @@ func (c *Check) newDataObservabilityEmitter() (func(dataObservabilityDueQuery, d
 }
 
 func (e dataObservabilityEvent) marshal() ([]byte, error) {
+	if e.encodingErr != nil {
+		return nil, e.encodingErr
+	}
+	if len(e.Query)+len(e.ConfigID)+len(e.DBHost)+len(e.DBName) > constants.DefaultDataObservabilityBatchMaxContentSize-e.rowsSize {
+		return nil, errDataObservabilityResultTooLarge
+	}
+	envelope := e
+	if len(e.Rows) > 0 {
+		envelope.Rows = [][]any{}
+	}
+	payload, err := json.Marshal(envelope)
+	if err != nil {
+		return nil, err
+	}
+	if e.rowsSize > constants.DefaultDataObservabilityBatchMaxContentSize-len(payload) {
+		return nil, errDataObservabilityResultTooLarge
+	}
+	if len(e.Rows) == 0 {
+		return payload, nil
+	}
+
 	rows := make([][]any, len(e.Rows))
 	for i, row := range e.Rows {
 		rows[i] = make([]any, len(row))
@@ -554,7 +642,57 @@ func (e dataObservabilityEvent) marshal() ([]byte, error) {
 		}
 	}
 	e.Rows = rows
-	return json.Marshal(e)
+	payload, err = json.Marshal(e)
+	if len(payload) > constants.DefaultDataObservabilityBatchMaxContentSize {
+		return nil, errDataObservabilityResultTooLarge
+	}
+	return payload, err
+}
+
+func dataObservabilityJSONValueSize(value any, databaseType string) (int, error) {
+	if v, ok := value.([]byte); ok && len(v) > constants.DefaultDataObservabilityBatchMaxContentSize {
+		return len(v), nil
+	}
+	normalized, err := normalizeDataObservabilityValue(value, databaseType)
+	if err != nil {
+		return 0, err
+	}
+	if v, ok := normalized.(string); ok {
+		return dataObservabilityJSONStringSize(v), nil
+	}
+	encoded, err := json.Marshal(normalized)
+	return len(encoded), err
+}
+
+func dataObservabilityJSONStringSize(value string) int {
+	size := len(value) + 2
+	if size > constants.DefaultDataObservabilityBatchMaxContentSize {
+		return size
+	}
+	for i := 0; i < len(value); {
+		b := value[i]
+		if b < utf8.RuneSelf {
+			switch b {
+			case '\\', '"', '\b', '\f', '\n', '\r', '\t':
+				size++
+			default:
+				if b < ' ' || b == '<' || b == '>' || b == '&' {
+					size += 5
+				}
+			}
+			i++
+			continue
+		}
+		char, width := utf8.DecodeRuneInString(value[i:])
+		switch {
+		case width == 1:
+			size += 5
+		case char == '\u2028' || char == '\u2029':
+			size += 3
+		}
+		i += width
+	}
+	return size
 }
 
 func normalizeDataObservabilityValue(value any, databaseType string) (any, error) {
