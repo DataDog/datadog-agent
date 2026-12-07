@@ -17,7 +17,7 @@ condition_config_none:
   - path: /etc/datadog-agent/datadog.yaml
     keys:
       - fips.enabled
-# Must fit systemd's 90s stop timeout with procmgr's 10s force-kill wait.
+# par-control drains for 60s, then gets 5s to publish interrupted results.
 stop_timeout: 70
 restart: on-failure
 restart_sec: 2

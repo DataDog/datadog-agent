@@ -8,6 +8,7 @@ package privateactionrunnerimpl
 import (
 	"context"
 	"errors"
+	"strconv"
 	"testing"
 	"time"
 
@@ -33,25 +34,22 @@ func TestExecutorIdleTimeout(t *testing.T) {
 }
 
 func TestExecutorDrainTimeout(t *testing.T) {
-	seconds := func(v int32) *int32 { return &v }
 	for _, tt := range []struct {
-		name               string
-		taskTimeoutSeconds *int32
-		override           string
-		want               time.Duration
+		override string
+		want     time.Duration
 	}{
-		{name: "unset uses the cap", want: 65 * time.Second},
-		{name: "zero uses the cap", taskTimeoutSeconds: seconds(0), want: 65 * time.Second},
-		{name: "negative uses the cap", taskTimeoutSeconds: seconds(-1), want: 65 * time.Second},
-		{name: "shorter task timeout is kept", taskTimeoutSeconds: seconds(30), want: 30 * time.Second},
-		{name: "longer task timeout is capped", taskTimeoutSeconds: seconds(300), want: 65 * time.Second},
-		{name: "override lowers the cap", taskTimeoutSeconds: seconds(300), override: "10", want: 15 * time.Second},
-		{name: "override cannot raise the cap", taskTimeoutSeconds: seconds(300), override: "600", want: 65 * time.Second},
-		{name: "invalid override is ignored", taskTimeoutSeconds: seconds(300), override: "abc", want: 65 * time.Second},
-		{name: "non-positive override is ignored", override: "0", want: 65 * time.Second},
+		{override: "", want: 65 * time.Second},
+		{override: "10", want: 15 * time.Second},
+		{override: " 10 ", want: 15 * time.Second},
+		{override: "60", want: 65 * time.Second},
+		{override: "61", want: 65 * time.Second},
+		{override: "9223372037", want: 65 * time.Second},
+		{override: "0", want: 65 * time.Second},
+		{override: "-1", want: 65 * time.Second},
+		{override: "abc", want: 65 * time.Second},
 	} {
-		t.Run(tt.name, func(t *testing.T) {
-			assert.Equal(t, tt.want, executorDrainTimeout(tt.taskTimeoutSeconds, tt.override))
+		t.Run(strconv.Quote(tt.override), func(t *testing.T) {
+			assert.Equal(t, tt.want, executorDrainTimeout(tt.override))
 		})
 	}
 }

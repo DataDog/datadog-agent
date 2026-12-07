@@ -15,6 +15,7 @@ import (
 	"net/url"
 	"os"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -350,11 +351,7 @@ func (p *PrivateActionRunner) startExecutor(ctx context.Context) error {
 	p.logger.Info("Private action runner executor listening on " + socketPath)
 
 	p.executorDone = make(chan struct{})
-	var taskTimeoutSeconds *int32
-	if cfg != nil {
-		taskTimeoutSeconds = cfg.MaxTaskTimeoutSeconds
-	}
-	drainTimeout := executorDrainTimeout(taskTimeoutSeconds, os.Getenv(parconstants.InternalDrainTimeoutSecondsEnvVar))
+	drainTimeout := executorDrainTimeout(os.Getenv(parconstants.InternalDrainTimeoutSecondsEnvVar))
 	idleTimeout := executorIdleTimeout(p.coreConfig.GetInt(par.IdleTimeoutSeconds))
 	if cfg == nil {
 		idleTimeout = time.Minute
@@ -446,18 +443,17 @@ const parControlDrainTimeout = 60 * time.Second
 // reports the remaining actions as interrupted before the executor cancels them.
 const executorDrainMargin = 5 * time.Second
 
-// executorDrainTimeout returns the task timeout capped at par-control's drain timeout plus
-// executorDrainMargin. A positive overrideSeconds lowers par-control's drain timeout.
-func executorDrainTimeout(taskTimeoutSeconds *int32, overrideSeconds string) time.Duration {
-	limit := parControlDrainTimeout
-	if secs, err := strconv.Atoi(overrideSeconds); err == nil && secs > 0 {
-		limit = min(time.Duration(secs)*time.Second, limit)
+// executorDrainTimeout returns par-control's drain timeout plus executorDrainMargin.
+// overrideSeconds lowers par-control's drain timeout, parsed like par-control does.
+func executorDrainTimeout(overrideSeconds string) time.Duration {
+	drain := parControlDrainTimeout
+	if overrideSeconds != "" {
+		secs, err := strconv.ParseUint(strings.TrimSpace(overrideSeconds), 10, 64)
+		if err == nil && secs > 0 && secs <= uint64(parControlDrainTimeout/time.Second) {
+			drain = time.Duration(secs) * time.Second
+		}
 	}
-	limit += executorDrainMargin
-	if taskTimeoutSeconds == nil || *taskTimeoutSeconds <= 0 {
-		return limit
-	}
-	return min(time.Duration(*taskTimeoutSeconds)*time.Second, limit)
+	return drain + executorDrainMargin
 }
 
 func executorIdleTimeout(idleSeconds int) time.Duration {
