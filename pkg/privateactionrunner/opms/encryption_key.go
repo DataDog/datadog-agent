@@ -29,14 +29,14 @@ type RegisterEncryptionKeyRequest struct {
 	Data RegisterEncryptionKeyData `json:"data"`
 }
 
-// RegisterEncryptionKeyData identifies the key by its ID, the JWK thumbprint.
+// RegisterEncryptionKeyData identifies the key by its ID, the SHA-256 digest of the public key.
 type RegisterEncryptionKeyData struct {
 	Type       string                          `json:"type"`
 	ID         string                          `json:"id"`
 	Attributes RegisterEncryptionKeyAttributes `json:"attributes"`
 }
 
-// RegisterEncryptionKeyAttributes carries the public key as a JWK string.
+// RegisterEncryptionKeyAttributes carries the public key, encoded by runnerkey.
 type RegisterEncryptionKeyAttributes struct {
 	KeyType   string `json:"key_type"`
 	PublicKey string `json:"public_key"`
@@ -50,16 +50,12 @@ func RegisterEncryptionKey(ctx context.Context, coreCfg model.Reader, cfg *confi
 }
 
 func (c *client) registerEncryptionKey(ctx context.Context, key *runnerkey.Key) error {
-	publicJWK, err := json.Marshal(key.PublicJWK())
-	if err != nil {
-		return fmt.Errorf("failed to marshal encryption public key: %w", err)
-	}
 	body, err := json.Marshal(RegisterEncryptionKeyRequest{Data: RegisterEncryptionKeyData{
 		Type: "encryption_key",
 		ID:   key.ID(),
 		Attributes: RegisterEncryptionKeyAttributes{
 			KeyType:   runnerkey.KeyType,
-			PublicKey: string(publicJWK),
+			PublicKey: key.EncodedPublicKey(),
 		},
 	}})
 	if err != nil {
