@@ -12,6 +12,7 @@ go_library(
         "discovery_linux.go",
         "dynamic_instrumentation.go",
         "dynamic_instrumentation_client.go",
+        "dynamic_instrumentation_metrics.go",
         "ebpf.go",
         "eventmonitor.go",
         "eventmonitor_linux.go",
@@ -49,17 +50,18 @@ go_library(
     tags = ["manual"],
     visibility = ["//visibility:public"],
     deps = [
+        "//comp/core/config",
         "//comp/core/ipc/def",
+        "//pkg/config/utils",
         "//pkg/proto/pbgo/core",
         "//pkg/system-probe/api/module",
         "//pkg/system-probe/config/types",
         "//pkg/util/grpc",
+        "@com_github_datadog_datadog_go_v5//statsd",
         "@org_golang_google_grpc//:grpc",
     ] + select({
         "@rules_go//go/platform:android": [
-            "//comp/core/config",
             "//comp/core/telemetry/impl",
-            "//comp/dogstatsd/statsd/impl",
             "//comp/networkpath/traceroute/def",
             "//pkg/collector/corechecks/ebpf/probe/ebpfcheck",
             "//pkg/collector/corechecks/ebpf/probe/noisyneighbor",
@@ -72,7 +74,6 @@ go_library(
             "//pkg/config/env",
             "//pkg/config/helper",
             "//pkg/config/setup",
-            "//pkg/config/utils",
             "//pkg/discovery/module",
             "//pkg/dyninst/module",
             "//pkg/ebpf",
@@ -121,7 +122,6 @@ go_library(
             "//pkg/util/kernel/netns",
             "//pkg/util/log",
             "//pkg/util/startstop",
-            "@com_github_datadog_datadog_go_v5//statsd",
             "@com_github_datadog_datadog_traceroute//traceroute",
             "@com_github_nvidia_go_nvml//pkg/nvml",
             "@org_golang_google_protobuf//proto",
@@ -159,9 +159,7 @@ go_library(
             "@com_github_datadog_datadog_traceroute//traceroute",
         ],
         "@rules_go//go/platform:linux": [
-            "//comp/core/config",
             "//comp/core/telemetry/impl",
-            "//comp/dogstatsd/statsd/impl",
             "//comp/networkpath/traceroute/def",
             "//pkg/collector/corechecks/ebpf/probe/ebpfcheck",
             "//pkg/collector/corechecks/ebpf/probe/noisyneighbor",
@@ -174,7 +172,6 @@ go_library(
             "//pkg/config/env",
             "//pkg/config/helper",
             "//pkg/config/setup",
-            "//pkg/config/utils",
             "//pkg/discovery/module",
             "//pkg/dyninst/module",
             "//pkg/ebpf",
@@ -223,7 +220,6 @@ go_library(
             "//pkg/util/kernel/netns",
             "//pkg/util/log",
             "//pkg/util/startstop",
-            "@com_github_datadog_datadog_go_v5//statsd",
             "@com_github_datadog_datadog_traceroute//traceroute",
             "@com_github_nvidia_go_nvml//pkg/nvml",
             "@org_golang_google_protobuf//proto",
@@ -272,6 +268,7 @@ dd_agent_go_test(
     srcs = [
         "compliance_test.go",
         "dynamic_instrumentation_client_test.go",
+        "dynamic_instrumentation_metrics_test.go",
         "dynamic_instrumentation_test.go",
         "gpu_test.go",
         "language_detection_test.go",
@@ -292,6 +289,7 @@ dd_agent_go_test(
         ["pcap"],
     ],
     deps = [
+        "//comp/core/config",
         "//comp/core/ipc/def",
         "//comp/core/ipc/mock",
         "//pkg/proto/pbgo/core",
@@ -305,7 +303,6 @@ dd_agent_go_test(
         "@org_golang_google_grpc//status",
     ] + select({
         "@rules_go//go/platform:android": [
-            "//comp/core/config",
             "//comp/core/ipc/impl-none",
             "//comp/core/sysprobeconfig/mock",
             "//pkg/compliance/dbconfig",
@@ -350,7 +347,6 @@ dd_agent_go_test(
             "@com_github_stretchr_testify//assert",
         ],
         "@rules_go//go/platform:linux": [
-            "//comp/core/config",
             "//comp/core/ipc/impl-none",
             "//comp/core/sysprobeconfig/mock",
             "//pkg/compliance/dbconfig",

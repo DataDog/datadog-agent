@@ -14,16 +14,12 @@ import (
 
 	ddgostatsd "github.com/DataDog/datadog-go/v5/statsd"
 
-	coreconfig "github.com/DataDog/datadog-agent/comp/core/config"
-	statsdimpl "github.com/DataDog/datadog-agent/comp/dogstatsd/statsd/impl"
 	pkgconfighelper "github.com/DataDog/datadog-agent/pkg/config/helper"
 	pkgconfigsetup "github.com/DataDog/datadog-agent/pkg/config/setup"
-	configutils "github.com/DataDog/datadog-agent/pkg/config/utils"
 	dimod "github.com/DataDog/datadog-agent/pkg/dyninst/module"
 	"github.com/DataDog/datadog-agent/pkg/ebpf"
 	"github.com/DataDog/datadog-agent/pkg/system-probe/api/module"
 	sysconfigtypes "github.com/DataDog/datadog-agent/pkg/system-probe/config/types"
-	"github.com/DataDog/datadog-agent/pkg/util/log"
 )
 
 func init() { registerModule(DynamicInstrumentation) }
@@ -67,17 +63,11 @@ var DynamicInstrumentation = &module.Factory{
 			dimod.WithStatsd(deps.Statsd),
 			dimod.WithWorkloadMeta(deps.WMeta),
 		}
-		metricProbeStatsd, err := newMetricProbeStatsdClient(deps.CoreConfig)
-		if err != nil {
-			log.Warnf("metric probes will not report metrics: failed to create statsd client: %v", err)
-		} else {
-			opts = append(opts, dimod.WithMetricProbeStatsd(metricProbeStatsd))
-		}
+		opts = append(opts, dimod.WithMetricProbeStatsdFactory(func() (ddgostatsd.ClientInterface, error) {
+			return newMetricProbeStatsdClient(deps.CoreConfig)
+		}))
 		m, err := dimod.NewModule(config, client, opts...)
 		if err != nil {
-			if metricProbeStatsd != nil {
-				_ = metricProbeStatsd.Close()
-			}
 			if errors.Is(err, ebpf.ErrNotImplemented) {
 				return nil, module.ErrNotEnabled
 			}
@@ -110,20 +100,4 @@ type dynamicInstrumentationModule struct {
 func (m *dynamicInstrumentationModule) Close() {
 	m.Module.Close()
 	_ = m.closeClient()
-}
-
-// newMetricProbeStatsdClient reports metrics about other processes without
-// inheriting system-probe's container, pod, or service identity.
-func newMetricProbeStatsdClient(cfg coreconfig.Component) (ddgostatsd.ClientInterface, error) {
-	provides, err := statsdimpl.NewComponent()
-	if err != nil {
-		return nil, err
-	}
-	return provides.Comp.CreateForHostPort(
-		configutils.GetBindHost(cfg),
-		cfg.GetInt("dogstatsd_port"),
-		ddgostatsd.WithoutOriginDetection(),
-		ddgostatsd.WithoutEntityID(),
-		ddgostatsd.WithoutEnvTags(),
-	)
 }

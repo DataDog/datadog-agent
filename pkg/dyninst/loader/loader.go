@@ -9,8 +9,10 @@
 package loader
 
 import (
+	"debug/elf"
 	"errors"
 	"fmt"
+	"os"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -78,6 +80,39 @@ func WithAdditionalSerializer(serializer compiler.CodeSerializer) Option {
 // pre-6.10 multi-uprobe PID-filter bug — see canUseMultiAttach for details.
 func WithForceMultiAttach() Option {
 	return forceMultiAttachOption{}
+}
+
+// Preflight checks basic loader prerequisites without retaining BPF resources
+// or parsing the collection spec. A small ring buffer exercises map creation and
+// reader mmap permissions, and opening the ELF checks asset permissions and its
+// headers. Full-sized allocation and collection validation remain fallible at
+// the first probe load; this is not a guarantee that a program can be loaded.
+func Preflight(opts ...Option) error {
+	var l Loader
+	l.configure(opts...)
+	m, err := ebpf.NewMap(&ebpf.MapSpec{
+		Name:       ringbufMapName,
+		Type:       ebpf.RingBuf,
+		MaxEntries: uint32(os.Getpagesize()),
+	})
+	if err != nil {
+		return fmt.Errorf("failed to create preflight ringbuffer map: %w", err)
+	}
+	defer m.Close()
+	r, err := ringbuf.NewReader(m)
+	if err != nil {
+		return fmt.Errorf("failed to create preflight ringbuffer reader: %w", err)
+	}
+	defer r.Close()
+	obj, err := getBpfObject(&l.config)
+	if err != nil {
+		return fmt.Errorf("failed to get eBPF object: %w", err)
+	}
+	defer obj.Close()
+	if _, err := elf.NewFile(obj); err != nil {
+		return fmt.Errorf("failed to read eBPF object headers: %w", err)
+	}
+	return nil
 }
 
 // NewLoader creates a new Loader.
@@ -491,7 +526,7 @@ func (forceMultiAttachOption) apply(c *config) {
 	c.forceMultiAttach = true
 }
 
-func (l *Loader) init(opts ...Option) error {
+func (l *Loader) configure(opts ...Option) {
 	l.config.ringBufSize = defaultRingbufSize
 	for _, opt := range opts {
 		opt.apply(&l.config)
@@ -499,6 +534,10 @@ func (l *Loader) init(opts ...Option) error {
 	if l.config.ebpfConfig == nil {
 		l.config.ebpfConfig = ddebpf.NewConfig()
 	}
+}
+
+func (l *Loader) init(opts ...Option) error {
+	l.configure(opts...)
 	var err error
 	l.ringbufMap, err = ebpf.NewMap(&ebpf.MapSpec{
 		Name:       ringbufMapName,

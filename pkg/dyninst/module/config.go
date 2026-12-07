@@ -57,6 +57,7 @@ type Config struct {
 
 	TestingKnobs struct {
 		NewLoader                 func(...loader.Option) (*loader.Loader, error)
+		LoaderPreflight           func(...loader.Option) error
 		LoaderOptions             []loader.Option
 		IRGeneratorOverride       func(IRGenerator) IRGenerator
 		ProcessSubscriberOverride func(ProcessSubscriber) ProcessSubscriber
@@ -72,7 +73,7 @@ type Config struct {
 			buffer *eventbuf.Buffer,
 			budget *eventbuf.Budget,
 		) dispatcher.Sink
-		// OnLoaderReady, if set, is invoked once during module construction
+		// OnLoaderReady, if set, is invoked on the first probe load
 		// after the loader has been created (and before the dispatcher takes
 		// ownership of its readers). Tests use this to observe
 		// OutputReader().AvailableBytes().

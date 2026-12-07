@@ -119,9 +119,9 @@ func TestStorageFailurePrecedesBPFForBothEnablementModes(t *testing.T) {
 			require.NoError(t, err)
 			cfg.ProbeTombstoneFilePath = "relative/tombstone"
 			loaderCalled := false
-			cfg.TestingKnobs.NewLoader = func(...loader.Option) (*loader.Loader, error) {
+			cfg.TestingKnobs.LoaderPreflight = func(...loader.Option) error {
 				loaderCalled = true
-				return nil, syscall.EPERM
+				return syscall.EPERM
 			}
 			m, err := NewModule(cfg, nil)
 			require.ErrorContains(t, err, "secure writable storage")
@@ -149,11 +149,15 @@ func TestDIInitializationFailureCleanup(t *testing.T) {
 			file := filepath.Join(t.TempDir(), "not-a-directory")
 			require.NoError(t, os.WriteFile(file, nil, 0o600))
 			cfg.DiskCacheConfig.DirPath = filepath.Join(file, "cache")
-			cfg.TestingKnobs.NewLoader = func(...loader.Option) (*loader.Loader, error) {
+			cfg.TestingKnobs.LoaderPreflight = func(...loader.Option) error {
 				if tc.mapFailure {
-					return nil, syscall.EPERM
+					return syscall.EPERM
 				}
-				return &loader.Loader{}, nil
+				return nil
+			}
+			cfg.TestingKnobs.NewLoader = func(...loader.Option) (*loader.Loader, error) {
+				t.Fatal("full loader must not be constructed before a probe load")
+				return nil, nil
 			}
 			_, err := makeRealDependencies(cfg, nil, nil)
 			require.Error(t, err)

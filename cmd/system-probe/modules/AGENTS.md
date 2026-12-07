@@ -207,6 +207,7 @@ Test module startup directly with fake dependencies where possible:
 - Keep connection/authentication tests independent of BPF construction so they can run natively. Exercise the production client against local TLS with valid and invalid credentials; checking that credentials exist does not prove they are sent.
 - Test failed endpoint registration through the loader, not just the router helper: endpoints must be removed, the failed module closed, and other modules allowed to start.
 - DI storage-security checks apply equally to automatic and explicit enablement. Keep root-owned state outside the `dd-agent`-owned installation/run tree; only failure reporting depends on enablement mode.
+- For lazily initialized modules, distinguish startup preflight from successful probe loading: a small capability check cannot guarantee full-sized allocations or verifier acceptance. Keep shutdown safe before first use and after failed initialization; test that idle startup never calls expensive factories.
 - Probe tests verify eBPF functionality on supported Linux/KMT targets
 - Integration tests verify end-to-end agent check communication
 - Module registration is tested via system-probe startup tests

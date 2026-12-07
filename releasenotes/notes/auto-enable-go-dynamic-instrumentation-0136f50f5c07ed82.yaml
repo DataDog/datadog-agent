@@ -7,6 +7,10 @@ enhancements:
     system-probe-lite deployments are unchanged. Set
     ``dynamic_instrumentation.enabled: false`` or
     ``DD_DYNAMIC_INSTRUMENTATION_ENABLED=false`` to opt out.
+    Idle instances defer full BPF loader and dispatcher initialization until a
+    probe is requested, and create a lightweight metric-probe DogStatsD client
+    only when metric probes first report. Startup performs basic BPF and object
+    preflight checks; full probe-loading failures remain isolated to DI.
 fixes:
   - |
     Go Dynamic Instrumentation no longer accumulates process-tracking requests

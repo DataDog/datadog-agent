@@ -128,15 +128,15 @@ Include:
 
 | Scenario | Expected result |
 | --- | --- |
-| Supported kernel, normal privileges, no definitions | Original modules run; no application uprobes |
-| Unsupported kernel or BPF feature | No automatic DI, or isolated DI initialization failure |
+| Supported kernel, normal privileges, no definitions | Original modules run; no application uprobes, retained BPF ring buffers, parsed collection spec, or metric-probe client |
+| Unsupported kernel or BPF feature | Failed preflight skips DI; unsupported program/attachment features produce isolated diagnostics on the first probe |
 | Non-BPF module, shared eBPF setup denied | Non-BPF module starts; DI constructor is skipped |
 | Originally requested BPF module, shared setup denied | Existing startup failure remains visible |
 | Reduced BPF/perf or cross-process permissions | No unrelated-module outage; targeted DI diagnostics |
 | Read-only or unsafe state/cache path | Automatic DI warns and skips; explicit DI reports an initialization error; neither allocates BPF resources |
 | IPC disabled, missing credentials, Agent absent, RC disabled | No unrelated startup blockage or repeated warning flood |
 | Process churn and permission-denied processes | Discovery remains bounded; other modules continue working |
-| Symbol-upload-only workload | Symbol uploads do not install application uprobes |
+| Symbol-upload-only workload | Symbol uploads do not initialize the probe loader or install application uprobes |
 | Valid active probes, then removal and shutdown | Targeted probes work and resources are released |
 
 The deterministic shared-setup regression test is
@@ -152,6 +152,23 @@ userspace RSS, **kernel BPF memory**, FDs, and process-scan duration/cadence; th
 repeat for process churn, symbol-upload-only, and active-probe workloads. Include
 application overhead for active probes. The current ring-buffer capacities
 (1 MiB plus 16 KiB) are source-derived capacities, **not measured total overhead**.
-Agree on an idle budget and evaluate lazy BPF initialization against measurements
-before broad rollout. Runtime measurements and an agreed budget remain release
-validation gates, not claims established by unit tests.
+DI defers the full BPF loader (the shared ring buffers, readers, parsed ELF
+collection spec, and dispatcher goroutines) until the first probe load. Startup
+still creates and closes a one-page ring buffer and reader, and securely opens
+and checks the selected object's ELF headers. These preflight checks catch basic
+permission, capability, and missing-object failures; they do **not** guarantee
+that full-sized allocation, collection validation, or program loading will
+succeed. Those failures are reported through the normal probe-error diagnostics
+when a probe is requested. A loaded module in inventory means startup preflight
+succeeded, not that a probe has successfully loaded.
+
+The metric-probe reporter starts its ticker only when metric probes are
+registered. Its dedicated DogStatsD client is created on their first report,
+with a small packet pool and one worker, without client-side aggregation or
+telemetry. Failed construction is retried without consuming accumulated probe
+state. `STATSD_URL` continues to override the configured DogStatsD destination,
+and system-probe's origin and environment identity are not inherited. Once
+initialized, these resources remain available until module shutdown.
+
+Agree on an idle budget before broad rollout. Runtime measurements and an agreed
+budget remain release validation gates, not claims established by unit tests.
