@@ -361,9 +361,10 @@ func TestResolveRechecksEC2NameAfterClusterMismatch(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		// An EC2 tag name that verifies against another cluster's CA must not stay cached
 		// forever, nor be looked up again on every resolve.
-		state := stub(t, "eks", "Orders_Old", nil, "orders")
+		state := stub(t, "eks", "Orders_Old", nil, "")
 		resolveIdentityByKey = func(_ context.Context, name string, _ []byte) (*eks.ClusterIdentity, error) {
 			state.requested = name
+			state.resolveCall++
 			return nil, fmt.Errorf("verify %s: %w", name, eks.ErrClusterMismatch)
 		}
 		for range 3 {
@@ -371,6 +372,7 @@ func TestResolveRechecksEC2NameAfterClusterMismatch(t *testing.T) {
 			require.ErrorIs(t, err, eks.ErrClusterMismatch)
 		}
 		assert.Equal(t, 1, state.ec2Lookups, "the name is kept for a while")
+		assert.Equal(t, 3, state.resolveCall, "with no other name, nothing else is asked")
 
 		// Resolves in between do not push the lookup back.
 		time.Sleep(clusterNameRetryTTL / 2)
@@ -439,16 +441,19 @@ func stubClusters(state *stubState, current string, stale ...string) *[]string {
 		case slices.Contains(stale, name):
 			return nil, fmt.Errorf("verify %s: %w", name, eks.ErrClusterMismatch)
 		default:
-			return nil, fmt.Errorf("describe EKS cluster %q: %w", name, notFoundError{})
+			return nil, fmt.Errorf("describe EKS cluster %q: %w", name, notFoundError)
 		}
 	}
 	return &asked
 }
 
-type notFoundError struct{}
+// codedError is an EKS API error as pkg/util/eks returns it.
+type codedError string
 
-func (notFoundError) Error() string     { return "ResourceNotFoundException: No cluster found" }
-func (notFoundError) ErrorCode() string { return "ResourceNotFoundException" }
+func (e codedError) Error() string     { return string(e) + ": from EKS" }
+func (e codedError) ErrorCode() string { return string(e) }
+
+var notFoundError = codedError("ResourceNotFoundException")
 
 func TestResolveTriesTheOtherEC2TagAfterAStaleTagSortsFirst(t *testing.T) {
 	// The node carries the tag of an older cluster, which sorts before the current one.
@@ -491,15 +496,14 @@ func TestResolveTriesTheConfiguredNameAfterAStaleEC2Tag(t *testing.T) {
 		assert.Equal(t, []string{"orders-blue", "orders-old", "orders-green"}, *asked)
 		assert.Equal(t, testClusterCA, state.requestedCA, "the configured name must pass the CA check")
 
-		// The configured name is kept for clusterNameRetryTTL only, as when it is the only name.
+		// It passed the CA check, so it is kept for good and the stale names are not asked
+		// again, also after clusterNameRetryTTL.
+		time.Sleep(clusterNameRetryTTL + time.Second)
 		*asked = nil
 		_, err = Resolve(t.Context())
 		require.NoError(t, err)
 		assert.Equal(t, []string{"orders-green"}, *asked)
-		time.Sleep(clusterNameRetryTTL + time.Second)
-		_, err = Resolve(t.Context())
-		require.NoError(t, err)
-		assert.Equal(t, 2, state.ec2Lookups, "the EC2 tags are looked up again")
+		assert.Equal(t, 1, state.ec2Lookups, "the EC2 tags are not looked up again")
 	})
 }
 
@@ -527,16 +531,98 @@ func TestResolveDoesNotTryOtherNamesWithoutTheClusterCA(t *testing.T) {
 }
 
 func TestResolveDoesNotTryOtherNamesAfterFailuresAnyNameWouldHit(t *testing.T) {
-	stub(t, "eks", "", nil, "orders-green")
-	ec2ClusterNames = func(context.Context) ([]string, error) { return []string{"orders-blue", "orders-green"}, nil }
-	var asked []string
-	resolveIdentityByKey = func(_ context.Context, name string, _ []byte) (*eks.ClusterIdentity, error) {
-		asked = append(asked, name)
-		return nil, errors.New("AccessDeniedException: not authorized to perform eks:DescribeCluster")
+	for _, failure := range []error{
+		codedError("ThrottlingException"),
+		fmt.Errorf("%w: DescribeCluster returned no ARN", eks.ErrInvalidClusterIdentity),
+		errors.New("dial tcp: connection refused"),
+	} {
+		stub(t, "eks", "", nil, "orders-green")
+		ec2ClusterNames = func(context.Context) ([]string, error) { return []string{"orders-blue", "orders-green"}, nil }
+		var asked []string
+		resolveIdentityByKey = func(_ context.Context, name string, _ []byte) (*eks.ClusterIdentity, error) {
+			asked = append(asked, name)
+			return nil, fmt.Errorf("describe EKS cluster %q: %w", name, failure)
+		}
+		_, err := Resolve(t.Context())
+		require.ErrorIs(t, err, failure)
+		assert.Equal(t, []string{"orders-blue"}, asked, "%v says nothing about the name", failure)
 	}
-	_, err := Resolve(t.Context())
-	require.Error(t, err)
-	assert.Equal(t, []string{"orders-blue"}, asked)
+}
+
+func TestResolveTriesTheOtherEC2TagAfterAccessDenied(t *testing.T) {
+	// eks:DescribeCluster scoped to this cluster denies the stale cluster's name.
+	state := stub(t, "eks", "", nil, "")
+	ec2ClusterNames = func(context.Context) ([]string, error) { return []string{"orders-blue", "orders-green"}, nil }
+	asked := stubClusters(state, "orders-green")
+	stale := resolveIdentityByKey
+	resolveIdentityByKey = func(ctx context.Context, name string, clusterCA []byte) (*eks.ClusterIdentity, error) {
+		if name == "orders-blue" {
+			*asked = append(*asked, name)
+			return nil, fmt.Errorf("describe EKS cluster %q: %w", name, codedError("AccessDeniedException"))
+		}
+		return stale(ctx, name, clusterCA)
+	}
+	identity, err := Resolve(t.Context())
+	require.NoError(t, err)
+	assert.Equal(t, "orders-green", identity.ClusterName)
+	assert.Equal(t, []string{"orders-blue", "orders-green"}, *asked)
+	assert.Equal(t, testClusterCA, state.requestedCA)
+}
+
+func TestResolveRechecksEC2NameThatNamesNoCluster(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		// A deleted cluster's tag, and nothing else passes: the name is looked up again later,
+		// so a fixed tag is picked up.
+		state := stub(t, "eks", "orders-deleted", nil, "")
+		stubClusters(state, "orders-green")
+		_, err := Resolve(t.Context())
+		require.ErrorIs(t, err, notFoundError)
+		time.Sleep(clusterNameRetryTTL + time.Second)
+		ec2ClusterNames = func(context.Context) ([]string, error) {
+			state.ec2Lookups++
+			return []string{"orders-green"}, nil
+		}
+		identity, err := Resolve(t.Context())
+		require.NoError(t, err)
+		assert.Equal(t, "orders-green", identity.ClusterName)
+		assert.Equal(t, 2, state.ec2Lookups)
+	})
+}
+
+func TestResolveAsksAConfiguredNameThatIsAlsoAnEC2TagOnce(t *testing.T) {
+	for name, configured := range map[string]string{"another tag": "orders-green", "the first tag": "orders-blue"} {
+		t.Run(name, func(t *testing.T) {
+			state := stub(t, "eks", "", nil, configured)
+			ec2ClusterNames = func(context.Context) ([]string, error) { return []string{"orders-blue", "orders-green"}, nil }
+			asked := stubClusters(state, "orders-green", "orders-blue")
+			_, err := Resolve(t.Context())
+			require.NoError(t, err)
+			assert.Equal(t, []string{"orders-blue", "orders-green"}, *asked)
+		})
+	}
+}
+
+func TestResolveStopsTryingNamesWhenTheBudgetEnds(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		// resolve is called directly, so the result is resolve's own and not Resolve's timer.
+		stub(t, "eks", "", nil, "orders-green")
+		ec2ClusterNames = func(context.Context) ([]string, error) { return []string{"a", "b", "c"}, nil }
+		var asked []string
+		resolveIdentityByKey = func(ctx context.Context, name string, _ []byte) (*eks.ClusterIdentity, error) {
+			asked = append(asked, name)
+			if name == "a" {
+				return nil, eks.ErrClusterMismatch
+			}
+			<-ctx.Done()
+			return nil, ctx.Err()
+		}
+		ctx, cancel := context.WithTimeout(t.Context(), resolveBudget)
+		defer cancel()
+		_, err := resolve(ctx)
+		require.ErrorIs(t, err, ErrNotDetermined)
+		assert.NotErrorIs(t, err, eks.ErrClusterMismatch)
+		assert.Equal(t, []string{"a", "b"}, asked, "no name is tried after the budget ends")
+	})
 }
 
 func TestResolveFallbackStaysWithinTheResolveBudget(t *testing.T) {

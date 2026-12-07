@@ -249,7 +249,7 @@ func resolve(ctx context.Context) (*eks.ClusterIdentity, error) {
 		clusterCA = nil
 	}
 	id, err := resolveIdentityByKey(ctx, discovered.name, clusterCA)
-	if clusterCA != nil && isOtherCluster(err) {
+	if clusterCA != nil && mayBeStaleName(err) {
 		// The name may be stale: a node can carry the tag of an older cluster, and that name
 		// can sort first. Try the node's other cluster tags, then the configured name. Each is
 		// used only when it passes the CA check, which proves it is this cluster.
@@ -264,7 +264,7 @@ func resolve(ctx context.Context) (*eks.ClusterIdentity, error) {
 		// seconds only, so a node may ask again within its startup budget.
 		return nil, fmt.Errorf("%w: %w", ErrNotDetermined, err)
 	}
-	if errors.Is(err, eks.ErrClusterMismatch) && discovered.fromEC2 && !discovered.recheck {
+	if mayBeStaleName(err) && discovered.fromEC2 && !discovered.recheck {
 		// The EC2 tag name is otherwise cached for good. Keep it for clusterNameRetryTTL only,
 		// and look it up again then, in case the node's tags change. Set once, so that the
 		// resolves in between do not push the lookup back.
@@ -274,22 +274,30 @@ func resolve(ctx context.Context) (*eks.ClusterIdentity, error) {
 	return id, err
 }
 
-// isOtherCluster reports whether DescribeCluster showed the name is not this cluster: it names
-// a cluster with another CA, or no cluster at all. Other failures (AccessDenied, throttling, a
-// timeout) would fail the same way for any name, so they are not a reason to try another.
-func isOtherCluster(err error) bool {
+// mayBeStaleName reports whether DescribeCluster's answer can mean the name is not this
+// cluster's: it names a cluster with another CA, no cluster at all, or a cluster the Cluster
+// Agent may not describe (eks:DescribeCluster scoped to this cluster denies any other). Other
+// failures (throttling, a timeout, an invalid answer) say nothing about the name.
+func mayBeStaleName(err error) bool {
 	if errors.Is(err, eks.ErrClusterMismatch) {
 		return true
 	}
 	var coded interface{ ErrorCode() string }
-	return errors.As(err, &coded) && coded.ErrorCode() == "ResourceNotFoundException"
+	if !errors.As(err, &coded) {
+		return false
+	}
+	switch coded.ErrorCode() {
+	case "ResourceNotFoundException", "AccessDeniedException":
+		return true
+	}
+	return false
 }
 
 // resolveOtherNames tries, after the discovered name failed, the node's other EC2 cluster tag
-// names and then the configured cluster name. clusterCA must be set: a name is used only when
-// DescribeCluster returns this cluster's CA for it. The first name that passes is cached as the
-// discovered name: for good when it is an EC2 tag name, for clusterNameRetryTTL when it is the
-// configured name, as when it is the only name.
+// names and then the configured cluster name, in that order and within ctx. clusterCA must be
+// set: a name is used only when DescribeCluster returns this cluster's CA for it. That proves
+// the name is this cluster's, so the first name that passes is cached for good, whichever source
+// it came from, and the stale name is not asked again.
 func resolveOtherNames(ctx context.Context, discovered discoveredName, clusterCA []byte) (*eks.ClusterIdentity, bool) {
 	candidates := slices.Clone(discovered.others)
 	if discovered.fromEC2 {
@@ -307,12 +315,8 @@ func resolveOtherNames(ctx context.Context, discovered discoveredName, clusterCA
 			continue
 		}
 		fromEC2 := slices.Contains(discovered.others, name)
-		ttl := cache.NoExpiration
-		if !fromEC2 {
-			ttl = clusterNameRetryTTL
-		}
-		log.Infof("EKS cluster name %q did not match this cluster, using %q, which does", discovered.name, name)
-		cache.Cache.Set(cache.BuildAgentKey("eks", "cluster-name"), discoveredName{name: name, fromEC2: fromEC2}, ttl)
+		log.Infof("EKS cluster name %q is not this cluster's, using %q, which matches the cluster CA", discovered.name, name)
+		cache.Cache.Set(cache.BuildAgentKey("eks", "cluster-name"), discoveredName{name: name, fromEC2: fromEC2}, cache.NoExpiration)
 		return id, true
 	}
 	return nil, false
