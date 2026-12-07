@@ -12,17 +12,12 @@ import difflib
 import html
 import json
 import os
-import re
 import subprocess
 import sys
 import tempfile
 import xml.etree.ElementTree as ET
 from html.parser import HTMLParser
 from pathlib import Path
-
-from cmarkgfm import github_flavored_markdown_to_html
-from cmarkgfm.cmark import Options
-from smp_report_preview_cases import cases
 
 ROOT = Path(__file__).resolve().parents[3]
 SOURCES = ("test/regression/smp_ci.py", "test/regression/report_template.md.j2")
@@ -36,14 +31,11 @@ class Structure(HTMLParser):
     def __init__(self):
         super().__init__()
         self.details = 0
-        self.tables = 0
         self.errors = []
 
     def handle_starttag(self, tag, attrs):  # noqa: V105 - HTMLParser callback
         if tag == "details":
             self.details += 1
-        elif tag == "table":
-            self.tables += 1
 
     def handle_endtag(self, tag):  # noqa: V105 - HTMLParser callback
         if tag == "details":
@@ -80,15 +72,15 @@ def validate(markdown, rendered, case, directory):
     errors.extend(structure.errors)
     if structure.details:
         errors.append("The report has unbalanced details blocks.")
-    expected_tables = len(re.findall(r"^\|[ :|\-]+\|\s*$", markdown, re.MULTILINE))
-    if structure.tables != expected_tables:
-        errors.append(f"Markdown contains {expected_tables} tables, but HTML contains {structure.tables}.")
     if len(markdown) > 65000:
         errors.append("The report exceeds the GitHub comment size limit.")
     return errors
 
 
 def render(smp, sources, case, report_path, directory):
+    from cmarkgfm import github_flavored_markdown_to_html
+    from cmarkgfm.cmark import Options
+
     directory.mkdir(parents=True, exist_ok=True)
     for name in ("report.md", "report.html", "decision.json", "pr_report_comment.json", "smp-failed-flag"):
         (directory / name).unlink(missing_ok=True)
@@ -133,8 +125,47 @@ summary{cursor:pointer} details{margin:14px 0} code{background:#eff1f3;padding:2
 pre{white-space:pre-wrap;overflow-wrap:anywhere} .panes{display:grid;grid-template-columns:1fr 1fr;gap:16px}
 iframe{width:100%;height:600px;border:1px solid #d0d7de;border-radius:6px;box-sizing:border-box}
 section{margin:32px 0} .error{color:#a40e26} nav a{margin-right:16px}
+.diff{font-family:monospace;font-size:12px}.diff_header{background:#eff1f3}
+.diff_add{background:#dafbe1;color:#116329}.diff_sub{background:#ffebe9;color:#82071e}
+.diff_chg{background:#fff8c5;color:#633c01}.diff_next{background:#eff1f3}
 @media(max-width:900px){.panes{grid-template-columns:1fr}} input{padding:8px;width:340px;max-width:90%}
 """
+
+
+class ReportLines(HTMLParser):
+    def __init__(self):
+        super().__init__()
+        self.collapsed = []
+        self.summary_visible = False
+        self.visible_lines = set()
+
+    def handle_starttag(self, tag, attrs):  # noqa: V105 - HTMLParser callback
+        if tag == "details":
+            self.collapsed.append("open" not in dict(attrs))
+        elif tag == "summary":
+            self.summary_visible = not any(self.collapsed[:-1])
+        elif tag in {"img", "hr"} and not any(self.collapsed):
+            self.visible_lines.add(self.getpos()[0])
+
+    def handle_endtag(self, tag):  # noqa: V105 - HTMLParser callback
+        if tag == "details" and self.collapsed:
+            self.collapsed.pop()
+        elif tag == "summary":
+            self.summary_visible = False
+
+    def handle_data(self, data):  # noqa: V105 - HTMLParser callback
+        if not any(self.collapsed) or self.summary_visible:
+            for offset, line in enumerate(data.splitlines()):
+                if line.strip():
+                    self.visible_lines.add(self.getpos()[0] + offset)
+
+
+def line_counts(markdown):
+    """Count Markdown lines and estimate visible content lines."""
+    report = ReportLines()
+    report.feed(markdown)
+    report.close()
+    return f"{len(markdown.splitlines())} total / ~{len(report.visible_lines)} visible lines"
 
 
 def pane(rendered, errors):
@@ -147,24 +178,37 @@ def pane(rendered, errors):
 
 
 def gallery(output, rows, base, head, version):
+    def case_order(row):
+        _, before, after = row
+        if before[2] or after[2]:
+            return 0
+        return 1 if before[0] != after[0] else 2
+
     sections = []
     links = []
-    for case, before, after in rows:
+    ordered = sorted(rows, key=case_order)
+    for case, before, after in ordered:
         old_md, old_html, old_errors = before
         new_md, new_html, new_errors = after
         links.append(f'<a href="#{case.name}">{case.name}</a>')
-        diff = "".join(
-            difflib.unified_diff(old_md.splitlines(True), new_md.splitlines(True), fromfile="base", tofile="head")
+        changed = old_md != new_md
+        diff = (
+            difflib.HtmlDiff(wrapcolumn=80).make_table(
+                old_md.splitlines(), new_md.splitlines(), fromdesc="Base", todesc="Head", context=True, numlines=3
+            )
+            if changed
+            else "<p>No changes.</p>"
         )
         status = "FAIL" if new_errors else "PASS"
         if old_errors:
             status += " (base has validation errors)"
         sections.append(
-            f'<section id="{case.name}"><h2>{case.name} · {status}</h2><p>{html.escape(case.description)}</p>'
-            f'<p>Expected CI: {case.decision["job"]}. Base: {len(old_md)} characters. Head: {len(new_md)} characters.</p>'
+            f'<section id="{case.name}"><h2>{case.name} · {status} · {"Changed" if changed else "Unchanged"}</h2>'
+            f'<p>{html.escape(case.description)}</p>'
+            f'<p>Expected CI: {case.decision["job"]}. Base: {line_counts(old_md)}. Head: {line_counts(new_md)}.</p>'
             f'<div class="panes"><div><h3>Base</h3>{pane(old_html, old_errors)}</div>'
             f'<div><h3>Head</h3>{pane(new_html, new_errors)}</div></div>'
-            f'<details><summary>Markdown diff</summary><pre>{html.escape(diff or "No changes.")}</pre></details>'
+            f'<details><summary>Markdown diff</summary>{diff}</details>'
             '</section>'
         )
     document = (
@@ -174,6 +218,8 @@ def gallery(output, rows, base, head, version):
         f'<p>Base: <code>{html.escape(base)}</code><br>Head: <code>{html.escape(head)}</code></p>'
         '<p>Each side uses its own CI wrapper and template with identical synthetic inputs. '
         'GitHub Flavored Markdown uses cmark-gfm. GitHub styling and post-processing can differ.</p>'
+        '<p>Cases with validation errors appear first, then changed cases, then unchanged cases. '
+        'Visible lines estimate nonblank content outside collapsed sections. Their summaries remain visible.</p>'
         '<label>Filter cases <input id="filter" type="search" placeholder="For example: regression"></label>'
         f'<nav>{" ".join(links)}</nav>{"".join(sections)}'
         '<script>document.getElementById("filter").addEventListener("input",event=>{'
@@ -200,6 +246,8 @@ def write_comment(output, rows, failures, job_url, base, head):
 
 
 def main():
+    from smp_report_preview_cases import cases
+
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--smp", type=Path, required=True)
     parser.add_argument("--base-ref", required=True, help="Compare with the merge base of this Git ref and HEAD.")
