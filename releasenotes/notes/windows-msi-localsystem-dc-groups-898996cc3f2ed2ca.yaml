@@ -1,0 +1,8 @@
+---
+fixes:
+  - |
+    On Windows, installing or upgrading the Agent on a domain controller with the
+    Agent services running as ``LocalSystem`` no longer fails with
+    ``Could not add user to group Performance Monitor Users: 8203``. The installer
+    no longer adds ``LocalSystem`` to the Performance Monitor Users, Performance
+    Log Users, and Event Log Readers groups, because it already has those rights.
