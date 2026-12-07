@@ -2566,3 +2566,37 @@ func TestSettleWindowResendsRecentlyClosedBuckets(t *testing.T) {
 	s.SendLinkUsageMetrics("tenant-1", []client.LinkUsageMetrics{bucket("site-001", 3*time.Minute, 5)}, nil)
 	require.False(t, s.ShouldSendEntry(key, float64(newer.Timestamp)/1000), "watermark kept")
 }
+
+// The re-send is bounded on both sides: now-10m <= ClosedAt <= now. A close in the future,
+// from clock skew, or an unknown close (zero) is sent once only.
+func TestSettleWindowBounds(t *testing.T) {
+	now := time.Date(2024, 1, 1, 12, 0, 0, 0, time.UTC)
+	setTimeNow(t, func() time.Time { return now })
+	pinDedupeClock(t, now)
+	for name, tc := range map[string]struct {
+		closedAt int64
+		resent   bool
+	}{
+		"closed exactly at the window start": {now.Add(-settleWindow).UnixMilli(), true},
+		"closed just before the window":      {now.Add(-settleWindow).UnixMilli() - 1, false},
+		"closed exactly now":                 {now.UnixMilli(), true},
+		"close in the future":                {now.Add(time.Minute).UnixMilli(), false},
+		"close unknown":                      {0, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			mockSender := mocksender.NewMockSender(t, "testID")
+			mockSender.On("GaugeWithTimestamp", mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything).Return(nil)
+			mockSender.On("Commit").Return()
+			s := NewSender(mockSender, "default")
+			row := []client.LinkUsageMetrics{{DrillKey: "site-001", Site: "site-001", Timestamp: now.Add(-15 * time.Minute).UnixMilli(), ClosedAt: tc.closedAt}}
+			s.SendLinkUsageMetrics("tenant-1", row, nil)
+			s.Commit()
+			s.SendLinkUsageMetrics("tenant-1", row, nil)
+			want := 4
+			if tc.resent {
+				want = 8
+			}
+			mockSender.AssertNumberOfCalls(t, "GaugeWithTimestamp", want)
+		})
+	}
+}

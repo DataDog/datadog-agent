@@ -589,25 +589,14 @@ func TestLabReplaySettleWindow(t *testing.T) {
 			now := time.UnixMilli(newest).Add(3 * time.Minute)
 			pinDedupeClock(t, now)
 			buckets, total := expectedBuckets(t, raw)
-			// A bucket closes when the next bucket in the response starts.
-			var resp client.AnalyticsTimeseriesResponse
-			require.NoError(t, json.Unmarshal(raw, &resp))
-			startSet := map[int64]bool{}
-			for _, s := range resp.Data {
-				for _, p := range s.Data {
-					startSet[int64(p[0].(float64))] = true
-				}
-			}
-			var starts []int64
-			for ts := range startSet {
-				starts = append(starts, ts)
-			}
-			sort.Slice(starts, func(i, j int) bool { return starts[i] < starts[j] })
+			// The lab's known bucket size per endpoint, independent of the client's rule.
+			cadence := map[string]time.Duration{"sla": 15 * time.Minute, "cos": 15 * time.Minute, "dia": 15 * time.Minute, "intfutil": 5 * time.Minute, "linkusage": 5 * time.Minute}[ep.name]
+			require.NotZero(t, cadence)
 			settling := 0
 			for _, list := range buckets {
 				for _, ms := range list {
-					next := starts[sort.Search(len(starts), func(i int) bool { return starts[i] > ms })]
-					if next >= now.Add(-settleWindow).UnixMilli() {
+					closed := time.UnixMilli(ms).Add(cadence)
+					if !closed.Before(now.Add(-settleWindow)) && !closed.After(now) {
 						settling++
 					}
 				}

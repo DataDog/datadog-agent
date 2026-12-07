@@ -223,8 +223,8 @@ func olderThanDedupeHorizon(seconds float64, now time.Time) bool {
 // interval.
 //
 // A bucket that closed within the settle window is sent again even when the watermark
-// covers it. closedAtMillis is zero when the close is unknown; the bucket timestamp is
-// used instead.
+// covers it. closedAtMillis is zero when the close is unknown, and such a bucket is sent
+// once and never re-sent. A close in the future, from clock skew, is not re-sent either.
 func (s *Sender) bucketTimestamp(metric string, tenant string, drillKey string, timestampMillis int64, closedAtMillis int64, newTimestamps map[string]float64) (float64, bool) {
 	if timestampMillis == 0 {
 		return 0, true
@@ -250,10 +250,7 @@ func (s *Sender) bucketTimestamp(metric string, tenant string, drillKey string, 
 		ndmsender.SetNewSentTimestamp(newTimestamps, key, seconds)
 		return seconds, true
 	}
-	if closedAtMillis == 0 {
-		closedAtMillis = timestampMillis
-	}
-	if closedAtMillis >= now.Add(-settleWindow).UnixMilli() {
+	if closedAtMillis != 0 && closedAtMillis >= now.Add(-settleWindow).UnixMilli() && closedAtMillis <= now.UnixMilli() {
 		// Re-sent without touching newTimestamps: UpdateTimestamps overwrites, so recording
 		// this older bucket would move the watermark back.
 		return seconds, true

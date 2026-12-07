@@ -24,8 +24,10 @@ features:
     most recent six hours of DIA's one-day window are. The newest bucket in the response
     is held back until a newer bucket appears in a later response, which is normally the
     next collection, because Versa's buckets are wall-clock aligned and the current one
-    is still accumulating. Recently closed buckets are re-sent for 10 minutes after they
-    close, so late Analytics data corrects the earlier value. Set ``lookback_time_window_minutes`` to 45 or more on a
+    is still accumulating. As an exception to the deduplication, during a 10-minute
+    settling window after a bucket closes, the Agent re-submits its gauges at the original
+    bucket timestamp on every collection, so late Analytics data overwrites the earlier
+    value; outside that window, overlapping polls are deduplicated. Set ``lookback_time_window_minutes`` to 45 or more on a
     tenant with 15 minute buckets;
     the check logs a warning below 45, including the default of 30, when an enabled query
     uses timeseries. SLA, circuit QoS, interface, SDWAN link usage and DIA are validated

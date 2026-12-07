@@ -14,7 +14,8 @@ import (
 // that the positional parser for the endpoint can consume it unchanged.
 type timeseriesRow struct {
 	timestamp int64
-	// closedAt is when the bucket closed: the start of the next bucket in the response.
+	// closedAt is when the bucket closed, its start plus the series' cadence, or zero
+	// when the cadence is unknown.
 	closedAt int64
 	row      []interface{}
 }
@@ -148,15 +149,15 @@ func flattenTimeseries(series []AnalyticsTimeseries, metrics []string, groupBy i
 	type bucket struct {
 		values []interface{}
 		filled int
+		// closedAt is the latest close among the bucket's series, zero when none has a
+		// known cadence.
+		closedAt int64
 	}
 	buckets := make(map[string]map[int64]*bucket)
 	// newest is the bucket Versa is still filling. Every entity reports into the same
 	// wall clock aligned buckets, so any older bucket is closed, whichever entity it
 	// belongs to. Null points count: a still filling bucket can come back as all nulls.
 	var newest int64
-	// starts holds every bucket start in the response, null points included, so a
-	// bucket's close time is the next start after its own.
-	starts := make(map[int64]struct{})
 
 	for _, s := range series {
 		index, ok := metricIndex[s.Metric]
@@ -170,6 +171,7 @@ func flattenTimeseries(series []AnalyticsTimeseries, metrics []string, groupBy i
 			byTime = make(map[int64]*bucket)
 			buckets[s.Name] = byTime
 		}
+		cadence := seriesCadence(s.Data)
 		for _, point := range s.Data {
 			if len(point) != 2 {
 				continue
@@ -178,7 +180,6 @@ func flattenTimeseries(series []AnalyticsTimeseries, metrics []string, groupBy i
 			if !ok {
 				continue
 			}
-			starts[int64(millis)] = struct{}{}
 			if int64(millis) > newest {
 				newest = int64(millis)
 			}
@@ -196,6 +197,11 @@ func flattenTimeseries(series []AnalyticsTimeseries, metrics []string, groupBy i
 			if b.values[index] == nil {
 				b.filled++
 			}
+			// Several series make one row; the latest close wins, since missing a
+			// correction is worse than an extra identical re-send.
+			if cadence > 0 {
+				b.closedAt = max(b.closedAt, timestamp+cadence)
+			}
 			b.values[index] = value
 		}
 	}
@@ -205,16 +211,6 @@ func flattenTimeseries(series []AnalyticsTimeseries, metrics []string, groupBy i
 		names = append(names, name)
 	}
 	sort.Strings(names)
-
-	sortedStarts := make([]int64, 0, len(starts))
-	for start := range starts {
-		sortedStarts = append(sortedStarts, start)
-	}
-	sort.Slice(sortedStarts, func(i, j int) bool { return sortedStarts[i] < sortedStarts[j] })
-	closedAt := func(timestamp int64) int64 {
-		i := sort.Search(len(sortedStarts), func(i int) bool { return sortedStarts[i] > timestamp })
-		return sortedStarts[i] // a row is never the newest, so a later start exists
-	}
 
 	var rows []timeseriesRow
 	var counts flattenCounts
@@ -255,9 +251,33 @@ func flattenTimeseries(series []AnalyticsTimeseries, metrics []string, groupBy i
 				row = append(row, field)
 			}
 			row = append(row, b.values...)
-			rows = append(rows, timeseriesRow{timestamp: timestamp, closedAt: closedAt(timestamp), row: row})
+			rows = append(rows, timeseriesRow{timestamp: timestamp, closedAt: b.closedAt, row: row})
 		}
 	}
 
 	return rows, counts
+}
+
+// seriesCadence returns a series' bucket size in milliseconds: the smallest positive gap
+// between its point timestamps, null points included. A gap in the series only widens a
+// delta, so it cannot make a bucket look like it closed later. Zero means the cadence is
+// unknown, for a series with fewer than two points.
+func seriesCadence(points [][]interface{}) int64 {
+	var times []int64
+	for _, point := range points {
+		if len(point) != 2 {
+			continue
+		}
+		if millis, ok := point[0].(float64); ok {
+			times = append(times, int64(millis))
+		}
+	}
+	sort.Slice(times, func(i, j int) bool { return times[i] < times[j] })
+	var cadence int64
+	for i := 1; i < len(times); i++ {
+		if d := times[i] - times[i-1]; d > 0 && (cadence == 0 || d < cadence) {
+			cadence = d
+		}
+	}
+	return cadence
 }

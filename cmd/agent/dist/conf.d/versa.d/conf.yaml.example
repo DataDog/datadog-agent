@@ -164,8 +164,10 @@ instances:
     ## reporting is not held back with it: its last complete bucket is published if it is
     ## within the last six hours. Expect these metrics to lag real time by one bucket, and
     ## set lookback_time_window_minutes to at least two buckets, or the held-back bucket is
-    ## the only one there is and nothing is published. Recently closed buckets are re-sent
-    ## for 10 minutes after they close, so late Analytics data corrects the earlier value.
+    ## the only one there is and nothing is published. As an exception to the deduplication,
+    ## for 10 minutes after a bucket closes its gauges are re-submitted at the original
+    ## bucket timestamp on every collection, so late Analytics data overwrites the earlier
+    ## value; outside that window, overlapping polls are deduplicated.
     ##
     ## timeseries sends one request per endpoint rather than paging, so max_count must
     ## exceed the number of sites, paths or circuits in the tenant. A warning is logged if
@@ -238,7 +240,9 @@ instances:
     #   - <DEVICE_NAME_2>
 
     ## @param collect_hardware_metrics - boolean - optional - default: true
-    ## Enable collection of hardware metrics (CPU, memory, disk, uptime).
+    ## Enable collection of hardware metrics (CPU, memory, disk, uptime). An appliance's
+    ## CPU, memory and disk metrics are skipped when the Director's last update for it is
+    ## more than 6 hours old; an unparseable last update time falls back to collection time.
     #
     # collect_hardware_metrics: true
 

@@ -236,3 +236,61 @@ func TestFlattenTimeseriesNullOnlyNewestBucketIsHeldBack(t *testing.T) {
 	assert.Equal(t, int64(1700000000000), rows[0].timestamp)
 	assert.Zero(t, counts.total())
 }
+
+// closedAt comes from each series' own cadence: the smallest gap between its points, null
+// points included, added to the bucket start. A series with one point has no known cadence
+// and its bucket gets no close time.
+func TestFlattenTimeseriesClosedAt(t *testing.T) {
+	const m = int64(60000)
+	const t0 = int64(1704067200000)
+	pt := func(ts int64, v any) []interface{} { return []interface{}{float64(ts), v} }
+	closes := func(series ...AnalyticsTimeseries) map[string]map[int64]int64 {
+		rows, _ := flattenTimeseries(series, []string{"m"}, 1)
+		out := map[string]map[int64]int64{}
+		for _, r := range rows {
+			name := r.row[0].(string)
+			if out[name] == nil {
+				out[name] = map[int64]int64{}
+			}
+			out[name][r.timestamp] = r.closedAt
+		}
+		return out
+	}
+	s := func(name string, points ...[]interface{}) AnalyticsTimeseries {
+		return AnalyticsTimeseries{Name: name, Metric: "m", Data: points}
+	}
+
+	t.Run("dense consecutive", func(t *testing.T) {
+		got := closes(s("a", pt(t0, 1.0), pt(t0+15*m, 2.0), pt(t0+30*m, 3.0)))
+		assert.Equal(t, map[int64]int64{t0: t0 + 15*m, t0 + 15*m: t0 + 30*m}, got["a"])
+	})
+	t.Run("null boundary", func(t *testing.T) {
+		got := closes(s("a", pt(t0, 1.0), pt(t0+15*m, nil), pt(t0+30*m, 3.0), pt(t0+45*m, 4.0)))
+		assert.Equal(t, map[int64]int64{t0: t0 + 15*m, t0 + 30*m: t0 + 45*m}, got["a"])
+	})
+	t.Run("omitted point", func(t *testing.T) {
+		// 12:15 is missing; the 12:00 bucket still closes at 12:15, not 12:30.
+		got := closes(s("a", pt(t0, 1.0), pt(t0+30*m, 2.0), pt(t0+45*m, 3.0), pt(t0+60*m, 4.0)))
+		assert.Equal(t, t0+15*m, got["a"][t0])
+	})
+	t.Run("mixed cadences", func(t *testing.T) {
+		got := closes(
+			s("fast", pt(t0, 1.0), pt(t0+5*m, 2.0), pt(t0+10*m, 3.0), pt(t0+15*m, 4.0), pt(t0+20*m, 5.0)),
+			s("slow", pt(t0, 1.0), pt(t0+15*m, 2.0), pt(t0+30*m, 3.0)))
+		assert.Equal(t, t0+5*m, got["fast"][t0])
+		assert.Equal(t, t0+15*m, got["slow"][t0], "a 5 minute boundary does not close a 15 minute bucket")
+		assert.Equal(t, t0+30*m, got["slow"][t0+15*m])
+	})
+	t.Run("single point", func(t *testing.T) {
+		got := closes(s("one", pt(t0, 1.0)), s("other", pt(t0, 1.0), pt(t0+15*m, 2.0)))
+		assert.Equal(t, map[int64]int64{t0: 0}, got["one"])
+	})
+	t.Run("latest close across a row's series", func(t *testing.T) {
+		rows, _ := flattenTimeseries([]AnalyticsTimeseries{
+			{Name: "a", Metric: "x", Data: [][]interface{}{pt(t0, 1.0), pt(t0+5*m, 2.0)}},
+			{Name: "a", Metric: "y", Data: [][]interface{}{pt(t0, 1.0), pt(t0+15*m, 2.0)}},
+		}, []string{"x", "y"}, 1)
+		require.Len(t, rows, 1)
+		assert.Equal(t, t0+15*m, rows[0].closedAt)
+	})
+}
