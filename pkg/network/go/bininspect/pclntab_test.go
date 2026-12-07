@@ -13,7 +13,6 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
-	"runtime"
 	"strconv"
 	"strings"
 	"testing"
@@ -33,6 +32,9 @@ const (
 	// Hence, we are interested in symbols with Info 18.
 	infoFunction = byte(safeelf.STB_GLOBAL)<<4 | byte(safeelf.STT_FUNC)
 )
+
+// Set via Bazel x_defs on //pkg/network/go/bininspect:bininspect_test; empty for go test builds.
+var bazelBuilt string
 
 func isBazelTest() bool {
 	return os.Getenv("TEST_SRCDIR") != "" || os.Getenv("RUNFILES_DIR") != "" || os.Getenv("RUNFILES_MANIFEST_FILE") != ""
@@ -64,7 +66,7 @@ func findStagedPCLNTABFixture(curDir string) string {
 	return found
 }
 
-func resolvePCLNTABFixture(curDir, exe, callerFile string) (string, bool, error) {
+func resolvePCLNTABFixture(curDir, exe string, isBazelBuild bool) (string, bool, error) {
 	if loc := os.Getenv("BININSPECT_PCLNTAB_FIXTURE"); loc != "" {
 		if fi, err := os.Stat(loc); err == nil && !fi.IsDir() {
 			return loc, true, nil
@@ -82,13 +84,12 @@ func resolvePCLNTABFixture(curDir, exe, callerFile string) (string, bool, error)
 	if staged := findStagedPCLNTABFixture(curDir); staged != "" {
 		return staged, true, nil
 	}
+	if isBazelBuild {
+		return "", false, fmt.Errorf("expected staged pclntab_fixture under %s for Bazel-built test binary", curDir)
+	}
 	if filepath.Base(exe) == "testsuite" {
-		// Bazel-built KMT testsuites (-trimpath -> non-absolute caller path) must
-		// stage pclntab_fixture; legacy go test -c KMT builds do not stage a
-		// separate fixture and rely on unstripped /proc/<pid>/exe symbols.
-		if !filepath.IsAbs(callerFile) {
-			return "", false, fmt.Errorf("expected staged pclntab_fixture under %s for KMT testsuite", curDir)
-		}
+		// Legacy go test -c KMT builds do not stage a separate fixture and rely on
+		// unstripped /proc/<pid>/exe symbols even when -trimpath is set.
 		return "/proc/" + strconv.Itoa(os.Getpid()) + "/exe", true, nil
 	}
 	return "/proc/" + strconv.Itoa(os.Getpid()) + "/exe", false, nil
@@ -96,11 +97,13 @@ func resolvePCLNTABFixture(curDir, exe, callerFile string) (string, bool, error)
 
 func TestResolvePCLNTABFixture(t *testing.T) {
 	const (
-		kmtExe       = "/opt/kmt-ramfs/system-probe-tests/pkg/network/go/bininspect/testsuite"
-		goTestExe    = "/tmp/go-build/bininspect.test"
-		bazelCaller  = "pclntab_test.go"
-		goTestCaller = "/repo/pkg/network/go/bininspect/pclntab_test.go"
+		kmtExe    = "/opt/kmt-ramfs/system-probe-tests/pkg/network/go/bininspect/testsuite"
+		goTestExe = "/tmp/go-build/bininspect.test"
 	)
+
+	if isBazelTest() {
+		assert.Equal(t, "true", bazelBuilt, "expected Bazel x_defs to set bazelBuilt=true")
+	}
 
 	clearEnv := func(t *testing.T) {
 		t.Helper()
@@ -117,7 +120,7 @@ func TestResolvePCLNTABFixture(t *testing.T) {
 		require.NoError(t, os.WriteFile(fixture, []byte("fixture"), 0o600))
 		t.Setenv("BININSPECT_PCLNTAB_FIXTURE", fixture)
 
-		got, requireSymbols, err := resolvePCLNTABFixture(t.TempDir(), goTestExe, goTestCaller)
+		got, requireSymbols, err := resolvePCLNTABFixture(t.TempDir(), goTestExe, false)
 		require.NoError(t, err)
 		assert.Equal(t, fixture, got)
 		assert.True(t, requireSymbols)
@@ -127,7 +130,7 @@ func TestResolvePCLNTABFixture(t *testing.T) {
 		clearEnv(t)
 		t.Setenv("TEST_SRCDIR", t.TempDir())
 
-		_, _, err := resolvePCLNTABFixture(t.TempDir(), "/bazel/bininspect_test", bazelCaller)
+		_, _, err := resolvePCLNTABFixture(t.TempDir(), "/bazel/bininspect_test", true)
 		require.Error(t, err)
 		assert.Contains(t, err.Error(), "BININSPECT_PCLNTAB_FIXTURE")
 	})
@@ -142,7 +145,7 @@ func TestResolvePCLNTABFixture(t *testing.T) {
 		require.NoError(t, os.MkdirAll(filepath.Dir(nestedPath), 0o755))
 		require.NoError(t, os.WriteFile(nestedPath, []byte("nested"), 0o600))
 
-		got, requireSymbols, err := resolvePCLNTABFixture(dir, kmtExe, bazelCaller)
+		got, requireSymbols, err := resolvePCLNTABFixture(dir, kmtExe, true)
 		require.NoError(t, err)
 		assert.Equal(t, testdataPath, got)
 		assert.True(t, requireSymbols)
@@ -155,7 +158,7 @@ func TestResolvePCLNTABFixture(t *testing.T) {
 		require.NoError(t, os.MkdirAll(filepath.Dir(nestedPath), 0o755))
 		require.NoError(t, os.WriteFile(nestedPath, []byte("nested"), 0o600))
 
-		got, requireSymbols, err := resolvePCLNTABFixture(dir, kmtExe, bazelCaller)
+		got, requireSymbols, err := resolvePCLNTABFixture(dir, kmtExe, true)
 		require.NoError(t, err)
 		assert.Equal(t, nestedPath, got)
 		assert.True(t, requireSymbols)
@@ -164,7 +167,7 @@ func TestResolvePCLNTABFixture(t *testing.T) {
 	t.Run("bazel kmt staged testsuite missing fixture fails", func(t *testing.T) {
 		clearEnv(t)
 
-		_, _, err := resolvePCLNTABFixture(t.TempDir(), kmtExe, bazelCaller)
+		_, _, err := resolvePCLNTABFixture(t.TempDir(), kmtExe, true)
 		require.Error(t, err)
 		assert.Contains(t, err.Error(), "pclntab_fixture")
 	})
@@ -172,7 +175,7 @@ func TestResolvePCLNTABFixture(t *testing.T) {
 	t.Run("legacy go test -c kmt testsuite requires symbols on proc exe", func(t *testing.T) {
 		clearEnv(t)
 
-		got, requireSymbols, err := resolvePCLNTABFixture(t.TempDir(), kmtExe, goTestCaller)
+		got, requireSymbols, err := resolvePCLNTABFixture(t.TempDir(), kmtExe, false)
 		require.NoError(t, err)
 		assert.Equal(t, "/proc/"+strconv.Itoa(os.Getpid())+"/exe", got)
 		assert.True(t, requireSymbols)
@@ -181,7 +184,7 @@ func TestResolvePCLNTABFixture(t *testing.T) {
 	t.Run("ordinary go test proc exe fallback", func(t *testing.T) {
 		clearEnv(t)
 
-		got, requireSymbols, err := resolvePCLNTABFixture(t.TempDir(), goTestExe, goTestCaller)
+		got, requireSymbols, err := resolvePCLNTABFixture(t.TempDir(), goTestExe, false)
 		require.NoError(t, err)
 		assert.Equal(t, "/proc/"+strconv.Itoa(os.Getpid())+"/exe", got)
 		assert.False(t, requireSymbols)
@@ -195,8 +198,7 @@ func TestGetPCLNTABSymbolParser(t *testing.T) {
 	require.NoError(t, err)
 
 	exePath, _ := os.Executable()
-	_, callerFile, _, _ := runtime.Caller(0)
-	exe, requireSymbols, err := resolvePCLNTABFixture(curDir, exePath, callerFile)
+	exe, requireSymbols, err := resolvePCLNTABFixture(curDir, exePath, bazelBuilt == "true")
 	require.NoError(t, err)
 
 	f, err := safeelf.Open(exe)
