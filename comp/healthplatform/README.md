@@ -77,50 +77,19 @@ Persistence depends on the process and environment:
 
 ## Remote Agent health snapshots
 
-The Core Agent's Remote Agent Registry polls registrations advertising
-`datadog.remoteagent.health.v1.HealthPlatformProvider`. Both `health_platform.enabled` and
-`remote_agent.registry.enabled` must be enabled. `remote_agent.registry.health_poll_interval`
-defaults to 30 seconds and must be positive; polling runs from the registry's existing one-second
-heartbeat. RPCs use the registry's TLS, authentication, session validation, and query timeout.
+When both `health_platform.enabled` and `remote_agent.registry.enabled` are set, the Remote Agent
+Registry polls registrations advertising `datadog.remoteagent.health.v1.HealthPlatformProvider`
+(interval `remote_agent.registry.health_poll_interval`, default 30s, on the existing heartbeat).
+`GetHealthIssues` returns a complete snapshot: present issues are reported, previously owned issues
+absent from the snapshot are resolved, and a successful empty snapshot clears the owner. Failures,
+timeouts, invalid snapshots, and expired registrations hold the last known issues rather than
+resolving them. Status reads (`GetHealthStatuses`) use a cache and never trigger an RPC.
 
-`GetHealthIssues` returns a complete snapshot of the producer's active issues. Each successful
-snapshot reports its issues to the store and resolves previously owned issues absent from that
-snapshot. A successful empty snapshot clears that owner's issues. RPC failures, timeouts, invalid
-snapshots, missing providers, and registration expiry retain the last known active issues without
-refreshing their `LastSeen`. Status consumers use `GetHealthStatuses` to read cached attempt,
-success, and failure information; status reads do not initiate health RPCs or change the store.
-
-The registration's `AgentFlavor` is the owner. The newest health-capable registration for that
-flavor is authoritative; changing PID, display name, process instance, session, or endpoint does
-not create another issue or let an older registration clear the newer producer's issues. Producers
-return one aggregate issue per `IssueName`. Core replaces producer-supplied `Id`, `Source`, and
-lifecycle state with its own values, while retaining descriptive fields such as `IssueType`, title,
-remediation, and context.
-
-`issues.RemoteHealthIssueID(issueName, component, discriminator)` creates a versioned identity
-from the issue name, registered flavor, and `store.IssueDiscriminator(hostname)`. Each field uses
-unambiguous encoding. The registry pins the discriminator for an owner; IDs restored from
-persistence supply the original discriminator after Core restarts. Producer and Core restarts
-therefore retain the same ID and `FirstSeen`, even if the hostname or resolved cluster identity
-changes. Reconciliation only resolves IDs in that owner's reserved remote-health namespace and
-does not resolve local reports or another owner's issues with the same name.
-
-`GetActiveIssueIDsByIssueName` serves local reconciliation and excludes the reserved
-`remote-health:` namespace, including malformed IDs and future versions. This prevents local
-startup checks and other name-based resolvers from clearing remote issues with the same name.
-Use `GetActiveIssueIDsByPrefix("")` to query active lifecycle IDs across all owners, or pass
-`issues.RemoteHealthOwnerPrefix(component)` to select one remote owner.
-
-The store still owns lifecycle transitions and sends canonical `ACTIVE` or `RESOLVED` states
-through normal egress. If its mutation queue is full, the registry retains ownership of the
-affected IDs and retries reconciliation on a later successful snapshot; it does not turn a failed
-pull into an empty snapshot. Shutdown cancels pulls without resolving issues.
-
-Persistence stores lifecycle metadata, not complete active issue payloads. After a Core restart,
-the registry can recover ownership, ID, and `FirstSeen`, and an empty snapshot can resolve those
-restored issues. An absent producer's active payload cannot be resent until the producer returns a
-successful snapshot. `remoteagent_integration_test.go` covers the registry, real store, egress,
-and fakeintake across failures, clears, producer restarts, and Core restarts.
+The owner is the registration `AgentFlavor` (newest health-capable registration wins). IDs come
+from `issues.RemoteHealthIssueID(issueName, component, discriminator)`, so they survive producer and
+Core restarts (including hostname/cluster-identity changes). They live in a reserved `remote-health:`
+namespace that `GetActiveIssueIDsByIssueName` excludes, so local name-based resolvers can't clear
+them. See `remoteagent_integration_test.go` for the end-to-end coverage.
 
 ## Cluster-wide issue collapse (`deployment_id`)
 
