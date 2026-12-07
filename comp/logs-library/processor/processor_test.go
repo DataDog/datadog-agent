@@ -808,3 +808,26 @@ func TestRoutingSelectionOwnsItsOutcomeAndPrecedesEncoding(t *testing.T) {
 		})
 	}
 }
+
+func TestQuotaMatchesRemappedSource(t *testing.T) {
+	for _, c := range []struct {
+		scope string
+		want  int
+	}{{`"NOT source:pan"`, 1}, {`"source:pan"`, 0}} {
+		out := make(chan *message.Message, 10)
+		p := New(nil, make(chan *message.Message), out, nil, nil, PassthroughEncoder, &diagnostic.NoopMessageReceiver{},
+			nil, metrics.NewNoopPipelineMonitor("0"), "0")
+		e := quota.NewEnforcer()
+		p.SetQuotaEnforcer(e)
+		res := e.Update(map[string][]byte{"q": fmt.Appendf(nil, `{"quotas":[{"tags":[%s],"expires_at":%d}]}`, c.scope, time.Now().Add(time.Hour).Unix())})
+		require.NoError(t, res["q"])
+		src := sources.NewLogSource("", &config.LogsConfig{
+			Source: "syslog_fallback",
+			ProcessingRules: []*config.ProcessingRule{{Type: config.RemapSource, Name: "r",
+				Matching: []*config.SourceMatchEntry{{Attribute: "vendor", Value: "palo", NewSource: "pan"}}}},
+		})
+		sc := &message.BasicStructuredContent{Data: map[string]interface{}{"message": "x", "vendor": "palo"}}
+		p.processMessage(message.NewStructuredMessage(sc, message.NewOrigin(src), "", 0))
+		assert.Len(t, out, c.want, c.scope)
+	}
+}

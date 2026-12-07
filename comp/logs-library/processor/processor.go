@@ -254,11 +254,10 @@ func (p *Processor) processMessage(msg *message.Message) {
 	}
 
 	p.resolveTagFilter(msg)
-	if p.quotaEnforcer != nil && p.quotaEnforcer.Check(msg) {
-		return
-	}
 
-	if toSend := p.applyRedactingRules(msg); toSend {
+	// Quotas run after the processing rules, so they see the source remap_source sends and only count logs
+	// the rules would have sent.
+	if toSend := p.applyRedactingRules(msg); toSend && (p.quotaEnforcer == nil || !p.quotaEnforcer.Check(msg)) {
 		metrics.LogsProcessed.Add(1)
 		metrics.TlmLogsProcessed.Inc()
 
