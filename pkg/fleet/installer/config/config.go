@@ -25,6 +25,8 @@ import (
 	patch "github.com/evanphx/json-patch/v5"
 	"github.com/itchyny/gojq"
 	"go.yaml.in/yaml/v2" // not v3 due to lenient duplicate mapping-key handling
+
+	installerErrors "github.com/DataDog/datadog-agent/pkg/fleet/installer/errors"
 )
 
 // FileOperationType is the type of operation to perform on the config.
@@ -166,11 +168,30 @@ func (o *Operations) Apply(ctx context.Context, rootPath string) error {
 	}
 	for _, operation := range o.FileOperations {
 		err := operation.apply(ctx, root)
+		if err != nil && isSymlinkOutsideRoot(root, operation.FilePath) {
+			return installerErrors.Wrap(
+				installerErrors.ErrFilesystemIssue,
+				fmt.Errorf("%s is a symbolic link to a file outside the configuration directory, which configuration deployments do not support: %w", operation.FilePath, err),
+			)
+		}
 		if err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+// isSymlinkOutsideRoot reports whether file is a symlink that os.Root refuses to follow because
+// it leads outside root. Following it would let the experiment write the stable configuration,
+// or any file the link names.
+func isSymlinkOutsideRoot(root *os.Root, file string) bool {
+	path := strings.TrimPrefix(file, "/")
+	info, err := root.Lstat(path)
+	if err != nil || info.Mode()&os.ModeSymlink == 0 {
+		return false
+	}
+	_, err = root.Stat(path)
+	return err != nil && !os.IsNotExist(err)
 }
 
 // replaceRestores replaces RES[...] placeholders with values read from the config files

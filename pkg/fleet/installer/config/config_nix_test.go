@@ -16,6 +16,7 @@ import (
 	"syscall"
 	"testing"
 
+	installerErrors "github.com/DataDog/datadog-agent/pkg/fleet/installer/errors"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -454,4 +455,59 @@ func TestPromoteExperimentRefusesAnIncompleteExperiment(t *testing.T) {
 	info, err := os.Lstat(dirs.ExperimentPath)
 	require.NoError(t, err)
 	assert.True(t, info.IsDir())
+}
+
+// TestWriteExperimentWithSymlinkedDatadogYAML pins that an experiment never writes through a
+// datadog.yaml symlink that leaves the config directory, and patches one that stays inside it.
+func TestWriteExperimentWithSymlinkedDatadogYAML(t *testing.T) {
+	tests := []struct {
+		name          string
+		target        func(outside string) string
+		escapesConfig bool
+	}{
+		{name: "absolute symlink outside", target: func(outside string) string { return outside }, escapesConfig: true},
+		{name: "relative symlink outside", target: func(string) string { return "../outside/datadog.yaml" }, escapesConfig: true},
+		{name: "relative symlink inside", target: func(string) string { return "managed.yaml" }},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			tmpDir := t.TempDir()
+			dirs := &Directories{
+				StablePath:     filepath.Join(tmpDir, "stable"),
+				ExperimentPath: filepath.Join(tmpDir, "experiment"),
+			}
+			require.NoError(t, os.MkdirAll(dirs.StablePath, 0755))
+			require.NoError(t, os.MkdirAll(filepath.Join(tmpDir, "outside"), 0755))
+			outside := filepath.Join(tmpDir, "outside", "datadog.yaml")
+			require.NoError(t, os.WriteFile(outside, []byte("api_key: x\n"), 0640))
+			require.NoError(t, os.WriteFile(filepath.Join(dirs.StablePath, "managed.yaml"), []byte("api_key: x\n"), 0640))
+			require.NoError(t, os.Symlink(tt.target(outside), filepath.Join(dirs.StablePath, "datadog.yaml")))
+
+			err := dirs.WriteExperiment(context.Background(), Operations{
+				DeploymentID: "experiment-1",
+				FileOperations: []FileOperation{{
+					FileOperationType: FileOperationMergePatch,
+					FilePath:          "/datadog.yaml",
+					Patch:             []byte(`{"log_level": "debug"}`),
+				}},
+			})
+
+			outsideContent, readErr := os.ReadFile(outside)
+			require.NoError(t, readErr)
+			assert.Equal(t, "api_key: x\n", string(outsideContent))
+			if tt.escapesConfig {
+				require.Error(t, err)
+				assert.Equal(t, installerErrors.ErrFilesystemIssue, installerErrors.GetCode(err))
+				assert.ErrorContains(t, err, "/datadog.yaml is a symbolic link to a file outside the configuration directory")
+				return
+			}
+			require.NoError(t, err)
+			stableContent, readErr := os.ReadFile(filepath.Join(dirs.StablePath, "managed.yaml"))
+			require.NoError(t, readErr)
+			assert.Equal(t, "api_key: x\n", string(stableContent))
+			experimentContent, readErr := os.ReadFile(filepath.Join(dirs.ExperimentPath, "managed.yaml"))
+			require.NoError(t, readErr)
+			assert.Contains(t, string(experimentContent), "log_level: debug")
+		})
+	}
 }
