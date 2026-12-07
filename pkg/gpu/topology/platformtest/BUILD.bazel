@@ -10,6 +10,7 @@ go_library(
         "platform.go",
         "registry.go",
         "replay.go",
+        "replay_mock.go",
         "tree.go",
     ],
     importpath = "github.com/DataDog/datadog-agent/pkg/gpu/topology/platformtest",
