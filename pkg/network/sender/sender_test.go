@@ -31,6 +31,7 @@ import (
 	sysprobeconfigmock "github.com/DataDog/datadog-agent/comp/core/sysprobeconfig/mock"
 	taggerfxmock "github.com/DataDog/datadog-agent/comp/core/tagger/fx-mock"
 	taggernoop "github.com/DataDog/datadog-agent/comp/core/tagger/impl-noop"
+	"github.com/DataDog/datadog-agent/comp/core/tagger/tags"
 	taggertypes "github.com/DataDog/datadog-agent/comp/core/tagger/types"
 	workloadmeta "github.com/DataDog/datadog-agent/comp/core/workloadmeta/def"
 	workloadmetafxmock "github.com/DataDog/datadog-agent/comp/core/workloadmeta/fx-mock"
@@ -38,6 +39,7 @@ import (
 	connectionsforwardermock "github.com/DataDog/datadog-agent/comp/forwarder/connectionsforwarder/mock"
 	npcollectorimpl "github.com/DataDog/datadog-agent/comp/networkpath/npcollector/impl"
 	npmodel "github.com/DataDog/datadog-agent/comp/networkpath/npcollector/model"
+	"github.com/DataDog/datadog-agent/pkg/config/env"
 	"github.com/DataDog/datadog-agent/pkg/eventmonitor"
 	"github.com/DataDog/datadog-agent/pkg/network"
 	"github.com/DataDog/datadog-agent/pkg/network/dns"
@@ -46,6 +48,11 @@ import (
 	evmodel "github.com/DataDog/datadog-agent/pkg/security/secl/model"
 	"github.com/DataDog/datadog-agent/pkg/util/fxutil"
 	utilintern "github.com/DataDog/datadog-agent/pkg/util/intern"
+)
+
+const (
+	testTaskARN    = "arn:aws:ecs:us-east-1:123456789012:task/cluster/0123456789abcdef"
+	testTaskARNTag = tags.TaskARN + ":" + testTaskARN
 )
 
 func makeConnection(pid int32) network.ConnectionStats {
@@ -879,5 +886,75 @@ func TestNetworkPathAbsentWhenNotScheduled(t *testing.T) {
 		for _, conn := range c.Connections {
 			assert.Nil(t, conn.NetworkPath)
 		}
+	}
+}
+
+// sourceKeyedCollector keys every connection by the source it was scheduled with,
+// so a decoded key shows which identity encode derived the tests from.
+type sourceKeyedCollector struct{}
+
+func (sourceKeyedCollector) ScheduleNetflowPathTests(iter.Seq[npmodel.NetworkPathConnection]) {}
+
+func (sourceKeyedCollector) ScheduleNetworkPathTests(source string, _ int, conns iter.Seq[npmodel.NetworkPathConnection]) []model.NetworkPath {
+	var out []model.NetworkPath
+	for range conns {
+		out = append(out, model.NetworkPath{TestEligible: true, CorrelationKey: source})
+	}
+	return out
+}
+
+func TestEncodeKeysConnectionsByTheTaskARNOnECSFargate(t *testing.T) {
+	env.SetFeatures(t, env.ECSFargate)
+	tg := taggerfxmock.SetupFakeTagger(t)
+	tg.SetGlobalTags(nil, []string{testTaskARNTag}, nil, nil)
+
+	d := mockDirectSender(t, nil)
+	d.maxConnsPerMessage = 10
+	d.hostname = ""
+	d.tagger = tg
+	d.npCollector = sourceKeyedCollector{}
+
+	conns := &network.Connections{BufferedData: network.BufferedData{Conns: makeConnections(2)}}
+
+	seen := 0
+	for _, payload := range slices.Collect(d.encode(conns, 1)) {
+		m, err := model.DecodeMessage(payload)
+		require.NoError(t, err)
+		c, ok := m.Body.(*model.CollectorConnections)
+		require.True(t, ok)
+		for _, conn := range c.Connections {
+			require.NotNil(t, conn.NetworkPath)
+			assert.Equal(t, "fargate_task:"+testTaskARN, conn.NetworkPath.CorrelationKey)
+			seen++
+		}
+	}
+	assert.Equal(t, 2, seen)
+}
+
+func TestNetworkPathSource(t *testing.T) {
+	tests := []struct {
+		name     string
+		features []env.Feature
+		hostname string
+		taskTags []string
+		want     string
+	}{
+		{name: "hostname wins", hostname: "host-1", features: []env.Feature{env.ECSFargate}, taskTags: []string{testTaskARNTag}, want: "host-1"},
+		{name: "ECS Fargate uses the task ARN", features: []env.Feature{env.ECSFargate}, taskTags: []string{"cluster_name:c", testTaskARNTag}, want: "fargate_task:" + testTaskARN},
+		{name: "ECS Fargate without the task ARN yet", features: []env.Feature{env.ECSFargate}, taskTags: []string{"cluster_name:c"}, want: ""},
+		{name: "EKS Fargate is out of scope", features: []env.Feature{env.EKSFargate}, taskTags: []string{testTaskARNTag}, want: ""},
+		{name: "no orchestrator and no hostname", want: ""},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			env.SetFeatures(t, tc.features...)
+
+			tg := taggerfxmock.SetupFakeTagger(t)
+			tg.SetGlobalTags(nil, tc.taskTags, nil, nil)
+
+			d := &directSender{log: logmock.New(t), tagger: tg, hostname: tc.hostname}
+			assert.Equal(t, tc.want, d.networkPathSource())
+		})
 	}
 }

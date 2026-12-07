@@ -405,8 +405,21 @@ func (d *directSender) collect() {
 // networkPaths pairs with conns.Conns by index, so nothing may reorder conns in between.
 func (d *directSender) encode(conns *network.Connections, groupID int32) iter.Seq[[]byte] {
 	sortConnections(conns.Conns)
-	networkPaths := d.npCollector.ScheduleNetworkPathTests(d.hostname, len(conns.Conns), d.networkPathConnections(conns))
+	networkPaths := d.npCollector.ScheduleNetworkPathTests(d.networkPathSource(), len(conns.Conns), d.networkPathConnections(conns))
 	return d.batches(conns, groupID, networkPaths)
+}
+
+// networkPathSource returns the identity the correlation key is derived from: the hostname, or on
+// ECS Fargate, where there is none, the task ARN. It is empty until the tagger has the task.
+func (d *directSender) networkPathSource() string {
+	if d.hostname != "" {
+		return d.hostname
+	}
+	taskTags, _ := fargate.ECSTaskTags(d.tagger)
+	if arn := fargate.TaskARN(taskTags); arn != "" {
+		return fargate.ECSTaskHostnamePrefix + arn
+	}
+	return ""
 }
 
 // batches encodes conns, already sorted by the caller, into payloads. networkPaths, when non-nil,
