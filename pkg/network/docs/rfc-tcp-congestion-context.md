@@ -212,8 +212,15 @@ Deviations / not done:
 - **Runtime-compiled and prebuilt tracers report unknown**: `icsk_ca_state` is a
   bitfield and needs CO-RE relocation.
 - **`snd_wnd` omitted**: the payload (agent-payload PR 546) has no field for it.
-- **Tracepoint (`tcp_cong_state_set`, >= 5.19) not attached yet**: attribution is
-  sample-based only, so segments between two samples are charged to the later state.
+- **Tracepoint**: a `tp_btf/tcp_cong_state_set` program (kernel >= 5.19, CO-RE
+  kprobe and fentry tracers) charges the segments since the last attribution to
+  the state being left (the tracepoint fires before `icsk_ca_state` changes).
+  It is attached only when the option is on and a trial load passes; if the
+  verifier rejects the full program the tracer reloads without it. Older
+  kernels, runtime-compiled and prebuilt tracers: sample-based only, so segments
+  between two samples are charged to the later state. The counters and marks
+  live in the zero-PID `tcp_event_stats` map because the tracepoint has no
+  reliable PID (the pid-keyed `tcp_stats` entry cannot be found from it).
 - **Marshal (`format.go`) not done**: waits for the agent-payload release + go.mod bump.
 - Not loaded into a kernel (no root here): verifier acceptance and the per-event
   cost measurement are unverified. Counter marks are updated without atomics

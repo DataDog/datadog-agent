@@ -19,10 +19,12 @@ func TestFromTCPStatsCongestionContext(t *testing.T) {
 	var c ConnectionStats
 	c.Type = TCP
 	c.FromTCPStats(&netebpf.TCPStats{
-		Ca_flavor:         uint8(TCPCongestionControlBBR),
-		Mss:               1448,
-		Cwnd:              10,
-		Ssthresh:          2,
+		Ca_flavor: uint8(TCPCongestionControlBBR),
+		Mss:       1448,
+		Cwnd:      10,
+		Ssthresh:  2,
+	})
+	c.FromTCPEventStats(&netebpf.TCPEventStats{
 		Segs_out_by_state: [TCPCAStateCount]uint32{0, 90, 0, 0, 8, 2},
 		Retrans_by_state:  [TCPCAStateCount]uint32{0, 0, 0, 0, 6, 2},
 	})
@@ -31,11 +33,13 @@ func TestFromTCPStatsCongestionContext(t *testing.T) {
 	assert.EqualValues(t, 10, c.TCPCwnd)
 	assert.EqualValues(t, 2, c.TCPSsthresh)
 	assert.Equal(t, [TCPCAStateCount]uint32{0, 90, 0, 0, 8, 2}, c.Monotonic.TCPSegsOutByState)
+	assert.Equal(t, [TCPCAStateCount]uint32{0, 0, 0, 0, 6, 2}, c.Monotonic.TCPRetransByState)
 
 	// An agent with the option off sends zeros: everything stays unknown.
 	var off ConnectionStats
 	off.Type = TCP
 	off.FromTCPStats(&netebpf.TCPStats{})
+	off.FromTCPEventStats(&netebpf.TCPEventStats{})
 	assert.Equal(t, TCPCongestionControlUnknown, off.TCPCongestionControl)
 	assert.Zero(t, off.TCPMSS)
 	assert.True(t, off.Monotonic.IsZero())

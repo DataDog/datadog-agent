@@ -63,10 +63,12 @@ func LoadTracer(config *config.Config, mgrOpts manager.Options, connCloseEventHa
 		o.BypassEnabled = mgrOpts.BypassEnabled
 		// The tp_btf trial load can pass while the verifier rejects the full program.
 		return util.RetryWithoutTPBTF(netDevQueueTPBTF, func() error {
-			m = ddebpf.NewManagerWithDefault(&manager.Manager{}, "network", &ebpftelemetry.ErrorsTelemetryModifier{}, connCloseEventHandler)
-			var initErr error
-			closeFn, initErr = fentryTracerInit(ar, o, config, m)
-			return initErr
+			return util.RetryWithoutTCPCongStateSet(func() error {
+				m = ddebpf.NewManagerWithDefault(&manager.Manager{}, "network", &ebpftelemetry.ErrorsTelemetryModifier{}, connCloseEventHandler)
+				var initErr error
+				closeFn, initErr = fentryTracerInit(ar, o, config, m)
+				return initErr
+			})
 		})
 	})
 

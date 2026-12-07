@@ -263,9 +263,11 @@ func loadCORETracer(config *config.Config, mgrOpts manager.Options, connCloseEve
 		o.BypassEnabled = mgrOpts.BypassEnabled
 		// The tp_btf trial load can pass while the verifier rejects the full program.
 		return util.RetryWithoutTPBTF(probes.NetDevQueueTPBTF, func() error {
-			var err error
-			m, closeFn, err = tracerLoaderFromAsset(ar, false, true, config, o, connCloseEventHandler)
-			return err
+			return util.RetryWithoutTCPCongStateSet(func() error {
+				var err error
+				m, closeFn, err = tracerLoaderFromAsset(ar, false, true, config, o, connCloseEventHandler)
+				return err
+			})
 		})
 	})
 

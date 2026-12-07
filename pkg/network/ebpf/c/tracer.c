@@ -1223,6 +1223,19 @@ static __always_inline int handle_net_dev_queue(struct sk_buff* skb, const bool 
 }
 
 #ifdef COMPILE_CORE
+// Attributes segments to the congestion state being left (kernel 5.19+, only attached when
+// network_config.collect_tcp_congestion_context is on). The tracepoint fires before icsk_ca_state changes.
+SEC("tp_btf/tcp_cong_state_set")
+int BPF_BYPASSABLE_PROG(tp_btf__tcp_cong_state_set, struct sock *sk, u8 ca_state) {
+    if (!sk) {
+        return 0;
+    }
+    handle_tcp_cong_state_set(sk);
+    return 0;
+}
+#endif
+
+#ifdef COMPILE_CORE
 // Typed arguments let the verifier turn the skb and sock field reads into BPF_PROBE_MEM loads.
 SEC("tp_btf/net_dev_queue")
 int BPF_BYPASSABLE_PROG(tp_btf__net__net_dev_queue, struct sk_buff *skb) {

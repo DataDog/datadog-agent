@@ -80,6 +80,11 @@ typedef enum {
     CONN_ASSURED = 1 << 2 // "3-way handshake" complete, i.e. response to initial reply sent
 } conn_flags_t;
 
+// Index into the per-state counters: 0 is unknown, the kernel's icsk_ca_state
+// values TCP_CA_Open..TCP_CA_Loss (0..4) map to 1..5. Matches TcpCaStateCounts.
+#define TCP_CA_STATE_COUNT 6
+#define TCP_CA_STATE_UNKNOWN 0xff
+
 // Per-connection TCP event counters. Keyed by zero-PID conn_tuple_t (like tcp_retransmits)
 // because tcp_enter_loss, tcp_enter_recovery, and tcp_send_probe0 all fire from kernel
 // timer/softirq context without a reliable userspace PID.
@@ -89,6 +94,18 @@ typedef struct {
     __u32 rto_count;
     __u32 recovery_count;
     __u32 probe0_count;
+
+    // TCP congestion context attribution (network_config.collect_tcp_congestion_context).
+    // Lives here, not in tcp_stats_t, because the tcp_cong_state_set tracepoint fires from
+    // timer/softirq context without a reliable PID, like the counters above.
+    // Segments sent / retransmitted so far, and the tcp_sock counters at the last
+    // attribution, so the next one only charges the difference.
+    __u32 last_segs_out;
+    __u32 last_total_retrans;
+    // Cumulative segments sent / retransmitted while in each congestion state,
+    // indexed as described above (0 = unknown, 1 = Open ... 5 = Loss).
+    __u32 segs_out_by_state[TCP_CA_STATE_COUNT];
+    __u32 retrans_by_state[TCP_CA_STATE_COUNT];
 } tcp_event_stats_t;
 
 // Values match the TcpCongestionControl enum of agent-payload.
@@ -103,11 +120,6 @@ typedef enum {
     TCP_CA_FLAVOR_VEGAS = 7,
     TCP_CA_FLAVOR_WESTWOOD = 8,
 } tcp_ca_flavor_t;
-
-// Index into the per-state counters: 0 is unknown, the kernel's icsk_ca_state
-// values TCP_CA_Open..TCP_CA_Loss (0..4) map to 1..5. Matches TcpCaStateCounts.
-#define TCP_CA_STATE_COUNT 6
-#define TCP_CA_STATE_UNKNOWN 0xff
 
 typedef struct {
     __u32 rtt;
@@ -135,14 +147,9 @@ typedef struct {
     __u32 mss;          // tcp_sock mss_cache at the last sample
     __u32 cwnd;         // snd_cwnd (segments) at the last sample
     __u32 ssthresh;     // snd_ssthresh (segments) at the last sample
-    __u32 last_segs_out;       // tcp_sock segs_out at the last attribution
-    __u32 last_total_retrans;  // tcp_sock total_retrans at the last attribution
-    // Cumulative segments sent / retransmitted while in each congestion state,
-    // indexed by tcp_ca_state_idx_t (0 = unknown, 1 = Open ... 5 = Loss).
-    __u32 segs_out_by_state[TCP_CA_STATE_COUNT];
-    __u32 retrans_by_state[TCP_CA_STATE_COUNT];
+    // The per-state segment counters are in tcp_event_stats.
 
-    // Layout note: tcp_stats_t must stay a multiple of 8 bytes (112 total).
+    // Layout note: tcp_stats_t must stay a multiple of 8 bytes (112 total; the per-state counters live in tcp_event_stats).
     // Otherwise conn_stats_ts_t (which starts with uint64 sent_bytes) would not
     // be 8-byte aligned in conn_t, giving different layouts on x86_64 vs ARM64.
 } tcp_stats_t;

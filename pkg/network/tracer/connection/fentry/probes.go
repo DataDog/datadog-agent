@@ -235,6 +235,9 @@ func enabledPrograms(c *config.Config, isClassificationSupported, natFromConntra
 		enableProgram(enabled, tcpEnterLoss)
 		enableProgram(enabled, tcpEnterRecovery)
 		enableProgram(enabled, tcpSendProbe0)
+		if c.CollectTCPCongestionContext && util.TCPCongStateSetSupported() {
+			enabled[util.TCPCongStateSetProg] = struct{}{}
+		}
 		enableProgram(enabled, tcpDone)
 		enableProgram(enabled, tcpDisconnect)
 		enableProgram(enabled, tcpReadSockReturn)

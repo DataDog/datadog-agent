@@ -38,6 +38,8 @@ const (
 	// ProtocolClassifierGRPCSocketFilter runs a classification rules for gRPC protocols.
 	ProtocolClassifierGRPCSocketFilter ProbeFuncName = "socket__classifier_grpc"
 
+	// TCPCongStateSetTPBTF attributes segments to the TCP congestion state being left (tcp_cong_state_set, 5.19+), CO-RE only
+	TCPCongStateSetTPBTF ProbeFuncName = "tp_btf__tcp_cong_state_set"
 	// NetDevQueueTPBTF is the BTF-typed (tp_btf) version of the net_dev_queue probe, CO-RE only
 	NetDevQueueTPBTF ProbeFuncName = "tp_btf__net__net_dev_queue"
 	// NetDevQueueRawTracepoint runs a raw tracepoint that allows us to correlate __sk_buf (in a socket filter) with the `struct sock*`

@@ -361,13 +361,46 @@ static __always_inline __u8 classify_ca_name(const char *n) {
     return TCP_CA_FLAVOR_OTHER;
 }
 
-// handle_tcp_congestion_context records the congestion algorithm, MSS, cwnd and
-// ssthresh, and charges the segments sent and retransmitted since the previous
-// sample to the congestion state (icsk_ca_state) observed now. This is the
-// sample-based attribution: segments sent between two samples are all charged to
-// the later sample's state. Does nothing unless the option is enabled, so a
-// disabled agent performs no extra tcp_sock reads. tp may be a BTF or probe pointer.
-static __always_inline void handle_tcp_congestion_context(tcp_stats_t *val, struct tcp_sock *tp) {
+// charge_ca_segments charges the segments sent and retransmitted since the previous
+// attribution to the congestion state (icsk_ca_state) the socket is in now, and moves
+// the marks forward. Called at samples (so segments between two samples are charged to
+// the later sample's state), at close, and by the tcp_cong_state_set tracepoint, which
+// fires before icsk_ca_state changes: there "now" is the state being left.
+static __always_inline void charge_ca_segments(tcp_event_stats_t *tes, struct tcp_sock *tp) {
+    struct inet_connection_sock *icsk = (struct inet_connection_sock *)tp;
+    __u32 idx = 0; // unknown unless icsk_ca_state is readable and in range
+    if (bpf_core_field_exists(struct inet_connection_sock, icsk_ca_state)) {
+        __u64 state = BPF_CORE_READ_BITFIELD_PROBED(icsk, icsk_ca_state);
+        if (state <= TCP_CA_Loss) {
+            idx = state + 1;
+        }
+    }
+    __u32 segs_out = 0;
+    __u32 total_retrans = 0;
+    if (bpf_core_field_exists(struct tcp_sock, segs_out)) {
+        BPF_CORE_READ_INTO(&segs_out, tp, segs_out);
+    }
+    if (bpf_core_field_exists(struct tcp_sock, total_retrans)) {
+        BPF_CORE_READ_INTO(&total_retrans, tp, total_retrans);
+    }
+    if (idx >= TCP_CA_STATE_COUNT) {
+        idx = 0;
+    }
+    // Unsigned subtraction handles counter wrap.
+    __u32 d_segs = segs_out - tes->last_segs_out;
+    __u32 d_retrans = total_retrans - tes->last_total_retrans;
+    tes->last_segs_out = segs_out;
+    tes->last_total_retrans = total_retrans;
+    __sync_fetch_and_add(&tes->segs_out_by_state[idx], d_segs);
+    __sync_fetch_and_add(&tes->retrans_by_state[idx], d_retrans);
+}
+
+static __always_inline tcp_event_stats_t *get_or_create_tcp_event_stats(struct sock *sk);
+
+// read_tcp_congestion_context records the congestion algorithm, MSS, cwnd, ssthresh and
+// current state in tcp_stats. Does nothing unless the option is enabled, so a disabled
+// agent performs no extra tcp_sock reads. tp may be a BTF or probe pointer.
+static __always_inline void read_tcp_congestion_context(tcp_stats_t *val, struct tcp_sock *tp) {
     if (val == NULL || !is_tcp_congestion_context_enabled()) {
         return;
     }
@@ -393,7 +426,7 @@ static __always_inline void handle_tcp_congestion_context(tcp_stats_t *val, stru
         BPF_CORE_READ_INTO(&val->ssthresh, tp, snd_ssthresh);
     }
 
-    __u32 idx = 0; // unknown unless icsk_ca_state is readable and in range
+    __u32 idx = 0;
     if (bpf_core_field_exists(struct inet_connection_sock, icsk_ca_state)) {
         __u64 state = BPF_CORE_READ_BITFIELD_PROBED(icsk, icsk_ca_state);
         if (state <= TCP_CA_Loss) {
@@ -401,29 +434,38 @@ static __always_inline void handle_tcp_congestion_context(tcp_stats_t *val, stru
         }
     }
     val->last_ca_state = idx == 0 ? TCP_CA_STATE_UNKNOWN : idx - 1;
+}
 
-    __u32 segs_out = 0;
-    __u32 total_retrans = 0;
-    if (bpf_core_field_exists(struct tcp_sock, segs_out)) {
-        BPF_CORE_READ_INTO(&segs_out, tp, segs_out);
+// handle_tcp_congestion_context is the sample hook: it records the context and charges the
+// segments since the previous attribution (see charge_ca_segments) to the per-state counters
+// in the zero-PID tcp_event_stats map.
+static __always_inline void handle_tcp_congestion_context(tcp_stats_t *val, struct tcp_sock *tp) {
+    if (val == NULL || !is_tcp_congestion_context_enabled()) {
+        return;
     }
-    if (bpf_core_field_exists(struct tcp_sock, total_retrans)) {
-        BPF_CORE_READ_INTO(&total_retrans, tp, total_retrans);
+    read_tcp_congestion_context(val, tp);
+    tcp_event_stats_t *tes = get_or_create_tcp_event_stats((struct sock *)tp);
+    if (tes) {
+        charge_ca_segments(tes, tp);
     }
-    if (idx >= TCP_CA_STATE_COUNT) {
-        idx = 0;
+}
+
+// handle_tcp_cong_state_set is the tcp_cong_state_set tracepoint handler (kernel 5.19+,
+// CO-RE only). The tracepoint fires before icsk_ca_state is updated, so the segments sent
+// since the last attribution belong to the state being left. It never creates the entry:
+// connections the tracer does not follow are skipped.
+static __always_inline void handle_tcp_cong_state_set(struct sock *sk) {
+    if (!is_tcp_congestion_context_enabled()) {
+        return;
     }
-    // Unsigned subtraction handles counter wrap. Counters are only advanced when
-    // the sample moved forward.
-    __u32 d_segs = segs_out - val->last_segs_out;
-    __u32 d_retrans = total_retrans - val->last_total_retrans;
-    val->last_segs_out = segs_out;
-    val->last_total_retrans = total_retrans;
-    __sync_fetch_and_add(&val->segs_out_by_state[idx], d_segs);
-    __sync_fetch_and_add(&val->retrans_by_state[idx], d_retrans);
+    tcp_event_stats_t *tes = get_or_create_tcp_event_stats(sk);
+    if (tes) {
+        charge_ca_segments(tes, tcp_sk(sk));
+    }
 }
 #else
 static __always_inline void handle_tcp_congestion_context(tcp_stats_t *val, struct tcp_sock *tp) {}
+static __always_inline void read_tcp_congestion_context(tcp_stats_t *val, struct tcp_sock *tp) {}
 #endif
 
 // handle_congestion_stats reads TCP congestion fields from tcp_sock into the
@@ -490,7 +532,10 @@ static __always_inline void finalize_congestion_stats(struct sock *sk, tcp_stats
         BPF_CORE_READ_INTO(&ecn, tcp_sk(sk), ecn_flags);
         ts->ecn_negotiated = ecn & 1; // ecn_flags bit 0 (TCP_ECN_OK) indicates whether ECN was negotiated for this connection
     }
-    handle_tcp_congestion_context(ts, tcp_sk(sk)); // charge the final segments
+    read_tcp_congestion_context(ts, tcp_sk(sk)); // flavor, mss, cwnd, ssthresh
+    if (is_tcp_congestion_context_enabled()) {
+        charge_ca_segments(&ts->tcp_event_stats, tcp_sk(sk)); // the final segments
+    }
 #elif LINUX_VERSION_CODE >= KERNEL_VERSION(4, 19, 0)
     __u32 val = 0;
     __u8 ecn = 0;

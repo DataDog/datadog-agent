@@ -17,6 +17,7 @@ import (
 	"golang.org/x/sys/unix"
 
 	telemetryimpl "github.com/DataDog/datadog-agent/comp/core/telemetry/impl"
+	ddfeatures "github.com/DataDog/datadog-agent/pkg/ebpf/features"
 	"github.com/DataDog/datadog-agent/pkg/ebpf/ksyms"
 	"github.com/DataDog/datadog-agent/pkg/util/kernel"
 	"github.com/DataDog/datadog-agent/pkg/util/log"
@@ -58,6 +59,45 @@ func RetryWithoutTPBTF(progName string, load func() error) error {
 	tpBTFRejections.Inc(progName)
 	log.Warnf("verifier rejected %s, retrying with the raw tracepoint: %s", progName, ve)
 	log.Debugf("%s verifier log:\n%+v", progName, ve)
+	return load()
+}
+
+// TCPCongStateSetProg is the tp_btf program that attributes segments to the congestion state being left.
+const TCPCongStateSetProg = "tp_btf__tcp_cong_state_set"
+
+// TCPCongStateSetRejected is set once the verifier rejects the tcp_cong_state_set program. Later
+// tracer loads then leave it out: the per-state counters are still collected, by sampling only.
+var TCPCongStateSetRejected atomic.Bool
+
+// TCPCongStateSetSupported reports whether the tcp_cong_state_set tracepoint can be attached with a
+// tp_btf program: kernel 5.19+ (where the tracepoint appeared), not rejected earlier, and a trial
+// load succeeds. Callers must check network_config.collect_tcp_congestion_context first.
+var TCPCongStateSetSupported = func() bool {
+	if TCPCongStateSetRejected.Load() {
+		return false
+	}
+	kv, err := kernel.HostVersion()
+	if err != nil || kv < kernel.VersionCode(5, 19, 0) {
+		return false
+	}
+	if err := ddfeatures.SupportsTPBTFProbeMem("tcp_cong_state_set"); err != nil {
+		log.Debugf("tp_btf/tcp_cong_state_set not supported, using sampled attribution only: %s", err)
+		return false
+	}
+	return true
+}
+
+// RetryWithoutTCPCongStateSet calls load, and once more without the tp_btf tcp_cong_state_set program
+// if the verifier rejected it. Call it inside the LoadCOREAsset callback.
+func RetryWithoutTCPCongStateSet(load func() error) error {
+	err := load()
+	ve, ok := tpBTFRejection(err, TCPCongStateSetProg)
+	if !ok || !TCPCongStateSetRejected.CompareAndSwap(false, true) {
+		return err
+	}
+	tpBTFRejections.Inc(TCPCongStateSetProg)
+	log.Warnf("verifier rejected %s, retrying without it: %s", TCPCongStateSetProg, ve)
+	log.Debugf("%s verifier log:\n%+v", TCPCongStateSetProg, ve)
 	return load()
 }
 

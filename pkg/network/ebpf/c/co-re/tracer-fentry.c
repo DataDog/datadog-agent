@@ -757,6 +757,17 @@ static __always_inline int fentry_handle_net_dev_queue(struct sk_buff* skb, cons
     return 0;
 }
 
+// Attributes segments to the congestion state being left (kernel 5.19+, only attached when
+// network_config.collect_tcp_congestion_context is on). The tracepoint fires before icsk_ca_state changes.
+SEC("tp_btf/tcp_cong_state_set")
+int BPF_PROG(tp_btf__tcp_cong_state_set, struct sock *sk, u8 ca_state) {
+    if (!sk) {
+        return 0;
+    }
+    handle_tcp_cong_state_set(sk);
+    return 0;
+}
+
 // Preferred over the raw tracepoint when the kernel can load it.
 SEC("tp_btf/net_dev_queue")
 int BPF_PROG(tp_btf__net__net_dev_queue, struct sk_buff *skb) {
