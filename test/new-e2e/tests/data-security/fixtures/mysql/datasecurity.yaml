@@ -1,0 +1,11 @@
+# scan_data is filled from fixtures/mysql/scenarios/*.yaml. Kept out of
+# fixtures/scenarios/, which the Postgres suites load in full.
+init_config:
+
+instances:
+  - min_collection_interval: 0
+    task_id: e2e-datasec-mysql
+    scanning_rules:
+      - id: e2e-owner-pattern
+        pattern: 'owner_[0-9]+'
+    scan_data: []
