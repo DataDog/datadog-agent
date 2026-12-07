@@ -57,6 +57,13 @@ func NewComponent(reqs Requires) (Provides, error) {
 	// Add your gRPC services implementations here: e.g.
 	// pbcore.RegisterStatusProviderServer(remoteAgentServer.GetGRPCServer(), remoteagentImpl)
 
+	// Optional healthSnapshot callback: func(context.Context) ([]*healthplatform.Issue, error).
+	// if err := remoteAgentServer.RegisterHealthPlatformProvider(remoteagentImpl.healthSnapshot); err != nil {
+	// 	return Provides{}, err
+	// }
+
+	// Health callbacks must support concurrent calls and return immutable, complete snapshots of active issues.
+
 	// Call Start() after registering all gRPC services on the server.
 	remoteAgentServer.Start()
 

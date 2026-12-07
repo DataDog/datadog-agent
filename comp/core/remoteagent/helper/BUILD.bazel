@@ -4,6 +4,7 @@ load("//bazel/rules/go:dd_agent_go_test.bzl", "dd_agent_go_test")
 go_library(
     name = "helper",
     srcs = [
+        "health.go",
         "serverhelper.go",
         "telemetry.go",
     ],
@@ -20,6 +21,7 @@ go_library(
         "//pkg/util/grpc",
         "//pkg/util/system/socket",
         "@com_github_cenkalti_backoff_v7//:backoff",
+        "@com_github_datadog_agent_payload_v5//healthplatform",
         "@com_github_grpc_ecosystem_go_grpc_middleware_v2//interceptors/auth",
         "@com_github_mdlayher_vsock//:vsock",
         "@org_golang_google_grpc//:grpc",
@@ -31,6 +33,7 @@ go_library(
 dd_agent_go_test(
     name = "helper_test",
     srcs = [
+        "health_test.go",
         "serverhelper_test.go",
         "telemetry_test.go",
     ],
@@ -45,6 +48,7 @@ dd_agent_go_test(
         "//pkg/config/mock",
         "//pkg/proto/pbgo/core",
         "//pkg/util/grpc",
+        "@com_github_datadog_agent_payload_v5//healthplatform",
         "@com_github_stretchr_testify//assert",
         "@com_github_stretchr_testify//require",
         "@org_golang_google_grpc//:grpc",
@@ -54,5 +58,7 @@ dd_agent_go_test(
         "@org_golang_google_grpc//status",
         "@org_golang_google_grpc//test/bufconn",
         "@org_golang_google_grpc_examples//features/proto/echo",
+        "@org_golang_google_protobuf//proto",
+        "@org_golang_google_protobuf//types/known/structpb",
     ],
 )
