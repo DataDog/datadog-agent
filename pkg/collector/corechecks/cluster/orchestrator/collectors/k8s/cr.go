@@ -64,10 +64,18 @@ func NewCRCollector(name string, groupVersion string) (*CRCollector, error) {
 		gvr:       gv.WithResource(name),
 		processor: processors.NewProcessor(new(k8sProcessors.CRHandlers)),
 
-		// Allow users to set max number of custom resources to collect
-		// but do not allow that to exceeded our definied maximum
-		maximumCRDQuota: min(pkgconfigsetup.Datadog().GetInt("orchestrator_explorer.custom_resources.max_count"), defaultMaximumCRDQuota),
+		maximumCRDQuota: maximumCRDQuota(),
 	}, nil
+}
+
+// maximumCRDQuota returns the user-set max_count, capped at defaultMaximumCRDQuota
+// unless bypass_hard_limit is set.
+func maximumCRDQuota() int {
+	maxCount := pkgconfigsetup.Datadog().GetInt("orchestrator_explorer.custom_resources.max_count")
+	if pkgconfigsetup.Datadog().GetBool("orchestrator_explorer.custom_resources.bypass_hard_limit") {
+		return maxCount
+	}
+	return min(maxCount, defaultMaximumCRDQuota)
 }
 
 // Informer returns the shared informer.

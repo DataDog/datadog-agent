@@ -22,6 +22,7 @@ import (
 
 	model "github.com/DataDog/agent-payload/v5/process"
 	"github.com/DataDog/datadog-agent/pkg/collector/corechecks/cluster/orchestrator/collectors"
+	configmock "github.com/DataDog/datadog-agent/pkg/config/mock"
 	"github.com/DataDog/datadog-agent/pkg/orchestrator"
 	orchestratorconfig "github.com/DataDog/datadog-agent/pkg/orchestrator/config"
 	"github.com/DataDog/datadog-agent/pkg/util/kubernetes/apiserver"
@@ -109,6 +110,31 @@ func TestCRCollector(t *testing.T) {
 	assert.Len(t, result.Result.ManifestMessages, 1)
 	assert.IsType(t, &model.CollectorManifestCR{}, result.Result.ManifestMessages[0])
 
+}
+
+func TestCRCollectorMaximumQuota(t *testing.T) {
+	tests := []struct {
+		name            string
+		maxCount        int
+		bypassHardLimit bool
+		want            int
+	}{
+		{name: "default", maxCount: 5000, want: 5000},
+		{name: "max count above hard limit", maxCount: 20000, want: defaultMaximumCRDQuota},
+		{name: "hard limit bypassed", maxCount: 20000, bypassHardLimit: true, want: 20000},
+		{name: "hard limit bypassed below limit", maxCount: 5000, bypassHardLimit: true, want: 5000},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			cfg := configmock.New(t)
+			cfg.SetInTest("orchestrator_explorer.custom_resources.max_count", tt.maxCount)
+			cfg.SetInTest("orchestrator_explorer.custom_resources.bypass_hard_limit", tt.bypassHardLimit)
+
+			collector, err := NewCRCollector("mycustomresources", "example.com/v1")
+			assert.NoError(t, err)
+			assert.Equal(t, tt.want, collector.maximumCRDQuota)
+		})
+	}
 }
 
 func TestGenericCollectorManifestKind(t *testing.T) {

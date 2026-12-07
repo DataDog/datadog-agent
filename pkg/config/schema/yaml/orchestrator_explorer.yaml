@@ -26,6 +26,12 @@ properties:
     node_type: section
     type: object
     properties:
+      bypass_hard_limit:
+        node_type: setting
+        type: boolean
+        default: false
+        comment: |-
+          When true, max_count is not capped at the 10,000 hard limit per custom resource type.
       max_count:
         node_type: setting
         type: integer
