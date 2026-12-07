@@ -124,6 +124,16 @@ while the connection was in loss recovery".
 - Cost: 5-10 x u32 + 2 marks per connection; hook only on state changes.
   Measure before merge. Min kernel for the hook to be verified before coding.
 
+## Interpretation
+
+`icsk_ca_state` belongs to the kernel TCP stack and is the same for every
+congestion-control algorithm, so segment attribution is uniform. What a state
+*means* is not: the backend should read the per-state shares together with the
+reported TCP flavor and adjust the interpretation accordingly (for example, loss
+states mean a cwnd cut for loss-based algorithms, but not necessarily for
+model-based ones). The first backend version may use one generic reading and
+refine it per flavor later.
+
 ## Unknown-name logging
 
 Kernel can only hand userspace a bounded fixed-size record. Option: on first
