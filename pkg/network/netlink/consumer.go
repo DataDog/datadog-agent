@@ -493,7 +493,7 @@ func (c *Consumer) DumpAndDiscardTable(ctx context.Context, family uint8) (<-cha
 			done <- completed
 		}()
 
-		completed = c.runDump(ctx, conn, family, nss, c.dumpAndDiscardTable)
+		completed = c.runDump(ctx, conn, family, nss, c.dumpAndDiscardTable, c.isPeerNS)
 	}()
 
 	// a cancelled context must also interrupt a receive blocked on the dump's
@@ -514,12 +514,16 @@ func (c *Consumer) DumpAndDiscardTable(ctx context.Context, family uint8) (<-cha
 
 // runDump dumps the root namespace and then every peer namespace, and reports
 // whether the whole table was dumped: false only when the dump was aborted by
-// cancelling ctx or by stopping the consumer. A namespace whose dump fails
-// with an ordinary error is skipped and the entries already read stay usable,
-// like on the streaming path, where a failed dump is logged and the consumer
-// keeps running. dumpNS dumps a single namespace and is injected so the
-// completion rules are unit-testable.
-func (c *Consumer) runDump(ctx context.Context, conn *netlink.Conn, family uint8, nss []netns.NsHandle, dumpNS func(context.Context, uint8, netns.NsHandle) error) (completed bool) {
+// cancelling ctx or by stopping the consumer. An abort can also land between
+// the loop's checks, for example while the peer lookup of the last namespace
+// waits for the kernel's reply and times out reporting the namespace as a
+// non-peer, so the outcome is checked once more after the loop. A namespace
+// whose dump fails with an ordinary error is skipped and the entries already
+// read stay usable, like on the streaming path, where a failed dump is logged
+// and the consumer keeps running. dumpNS dumps a single namespace and isPeerNS
+// reports whether a namespace is a peer of the root one; both are injected so
+// the completion rules are unit-testable.
+func (c *Consumer) runDump(ctx context.Context, conn *netlink.Conn, family uint8, nss []netns.NsHandle, dumpNS func(context.Context, uint8, netns.NsHandle) error, isPeerNS func(context.Context, *netlink.Conn, netns.NsHandle) bool) (completed bool) {
 	completed = true
 
 	aborted := func() bool {
@@ -551,7 +555,7 @@ func (c *Consumer) runDump(ctx context.Context, conn *netlink.Conn, family uint8
 			return false
 		}
 
-		if !c.isPeerNS(ctx, conn, ns) {
+		if !isPeerNS(ctx, conn, ns) {
 			log.Tracef("not dumping ns %s since it is not a peer of the root ns", ns)
 			continue
 		}
@@ -564,7 +568,7 @@ func (c *Consumer) runDump(ctx context.Context, conn *netlink.Conn, family uint8
 			}
 		}
 	}
-	return completed
+	return completed && !aborted()
 }
 
 func (c *Consumer) dumpAndDiscardTable(ctx context.Context, family uint8, ns netns.NsHandle) error {

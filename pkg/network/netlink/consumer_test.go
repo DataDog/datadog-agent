@@ -15,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/mdlayher/netlink"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"github.com/vishvananda/netns"
@@ -275,14 +276,14 @@ func TestConsumerRunDumpCompletion(t *testing.T) {
 	t.Run("root namespace error", func(t *testing.T) {
 		c := newConsumer(t)
 		t.Cleanup(c.Stop)
-		completed := c.runDump(context.Background(), nil, unix.AF_INET, nil, rootDump(errors.New("could not open netlink socket")))
+		completed := c.runDump(context.Background(), nil, unix.AF_INET, nil, rootDump(errors.New("could not open netlink socket")), nil)
 		assert.True(t, completed, "an ordinary namespace error must not mark the dump incomplete")
 	})
 
 	t.Run("aborted root dump", func(t *testing.T) {
 		c := newConsumer(t)
 		t.Cleanup(c.Stop)
-		completed := c.runDump(context.Background(), nil, unix.AF_INET, nil, rootDump(ErrDumpAborted))
+		completed := c.runDump(context.Background(), nil, unix.AF_INET, nil, rootDump(ErrDumpAborted), nil)
 		assert.False(t, completed, "an aborted dump must be reported incomplete")
 	})
 
@@ -291,7 +292,7 @@ func TestConsumerRunDumpCompletion(t *testing.T) {
 		t.Cleanup(c.Stop)
 		ctx, cancel := context.WithCancel(context.Background())
 		cancel()
-		completed := c.runDump(ctx, nil, unix.AF_INET, nil, rootDump(nil))
+		completed := c.runDump(ctx, nil, unix.AF_INET, nil, rootDump(nil), nil)
 		assert.False(t, completed, "a dump whose context is cancelled must be reported incomplete")
 	})
 
@@ -299,9 +300,53 @@ func TestConsumerRunDumpCompletion(t *testing.T) {
 		c := newConsumer(t)
 		t.Cleanup(c.Stop)
 		c.stopDump()
-		completed := c.runDump(context.Background(), nil, unix.AF_INET, nil, rootDump(nil))
+		completed := c.runDump(context.Background(), nil, unix.AF_INET, nil, rootDump(nil), nil)
 		assert.False(t, completed, "a dump on a stopped consumer must be reported incomplete")
 	})
+}
+
+// TestConsumerRunDumpAbortedDuringPeerLookup checks that a dump whose context
+// is cancelled while the peer lookup of its last namespace waits for the
+// kernel's reply still reports an incomplete outcome: the lookup fails its
+// deadline and reports the namespace as a non-peer, the namespace is skipped,
+// and the namespace loop ends without another abort check. The return value is
+// the outcome the dump delivers on its done channel.
+func TestConsumerRunDumpAbortedDuringPeerLookup(t *testing.T) {
+	// the test never touches the kernel: every function that would is
+	// injected, so the root netns is not needed either and the process's own
+	// namespace is used, keeping the test runnable without privileges
+	cfg := &config.Config{
+		Config: ebpf.Config{
+			ProcRoot: "/proc",
+		},
+		ConntrackRateLimit:           -1,
+		ConntrackRateLimitInterval:   3 * time.Second,
+		EnableRootNetNs:              false,
+		EnableConntrackAllNamespaces: false,
+	}
+	c, err := NewConsumer(cfg, nil)
+	require.NoError(t, err)
+	require.NotNil(t, c)
+	t.Cleanup(c.Stop)
+
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
+
+	// a namespace distinct from the root one, so the loop reaches the peer
+	// lookup of its last namespace; every function touching the namespace is
+	// injected, so the handle itself is never used
+	peer := netns.NsHandle(int(c.rootNetNs) + 1)
+
+	dumpNS := func(context.Context, uint8, netns.NsHandle) error { return nil }
+	isPeerNS := func(context.Context, *netlink.Conn, netns.NsHandle) bool {
+		// the deadline expires while the kernel's reply is awaited: the lookup
+		// fails and reports the namespace as a non-peer
+		cancel()
+		return false
+	}
+
+	completed := c.runDump(ctx, nil, unix.AF_INET, []netns.NsHandle{peer}, dumpNS, isPeerNS)
+	assert.False(t, completed, "a dump aborted during the peer lookup of its last namespace must not report success")
 }
 
 // lateCancelContext reads as a live context the first time Err is checked and
