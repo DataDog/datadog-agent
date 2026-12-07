@@ -9,9 +9,11 @@ package bininspect
 
 import (
 	"errors"
+	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"testing"
@@ -62,7 +64,7 @@ func findStagedPCLNTABFixture(curDir string) string {
 	return found
 }
 
-func resolvePCLNTABFixture(curDir string) (string, bool, error) {
+func resolvePCLNTABFixture(curDir, exe, callerFile string) (string, bool, error) {
 	if loc := os.Getenv("BININSPECT_PCLNTAB_FIXTURE"); loc != "" {
 		if fi, err := os.Stat(loc); err == nil && !fi.IsDir() {
 			return loc, true, nil
@@ -80,10 +82,26 @@ func resolvePCLNTABFixture(curDir string) (string, bool, error) {
 	if staged := findStagedPCLNTABFixture(curDir); staged != "" {
 		return staged, true, nil
 	}
+	if filepath.Base(exe) == "testsuite" {
+		// Bazel-built KMT testsuites (-trimpath -> non-absolute caller path) must
+		// stage pclntab_fixture; legacy go test -c KMT builds do not stage a
+		// separate fixture and rely on unstripped /proc/<pid>/exe symbols.
+		if !filepath.IsAbs(callerFile) {
+			return "", false, fmt.Errorf("expected staged pclntab_fixture under %s for KMT testsuite", curDir)
+		}
+		return "/proc/" + strconv.Itoa(os.Getpid()) + "/exe", true, nil
+	}
 	return "/proc/" + strconv.Itoa(os.Getpid()) + "/exe", false, nil
 }
 
 func TestResolvePCLNTABFixture(t *testing.T) {
+	const (
+		kmtExe       = "/opt/kmt-ramfs/system-probe-tests/pkg/network/go/bininspect/testsuite"
+		goTestExe    = "/tmp/go-build/bininspect.test"
+		bazelCaller  = "pclntab_test.go"
+		goTestCaller = "/repo/pkg/network/go/bininspect/pclntab_test.go"
+	)
+
 	clearEnv := func(t *testing.T) {
 		t.Helper()
 		t.Setenv("BININSPECT_PCLNTAB_FIXTURE", "")
@@ -99,7 +117,7 @@ func TestResolvePCLNTABFixture(t *testing.T) {
 		require.NoError(t, os.WriteFile(fixture, []byte("fixture"), 0o600))
 		t.Setenv("BININSPECT_PCLNTAB_FIXTURE", fixture)
 
-		got, requireSymbols, err := resolvePCLNTABFixture(t.TempDir())
+		got, requireSymbols, err := resolvePCLNTABFixture(t.TempDir(), goTestExe, goTestCaller)
 		require.NoError(t, err)
 		assert.Equal(t, fixture, got)
 		assert.True(t, requireSymbols)
@@ -109,7 +127,7 @@ func TestResolvePCLNTABFixture(t *testing.T) {
 		clearEnv(t)
 		t.Setenv("TEST_SRCDIR", t.TempDir())
 
-		_, _, err := resolvePCLNTABFixture(t.TempDir())
+		_, _, err := resolvePCLNTABFixture(t.TempDir(), "/bazel/bininspect_test", bazelCaller)
 		require.Error(t, err)
 		assert.Contains(t, err.Error(), "BININSPECT_PCLNTAB_FIXTURE")
 	})
@@ -124,7 +142,7 @@ func TestResolvePCLNTABFixture(t *testing.T) {
 		require.NoError(t, os.MkdirAll(filepath.Dir(nestedPath), 0o755))
 		require.NoError(t, os.WriteFile(nestedPath, []byte("nested"), 0o600))
 
-		got, requireSymbols, err := resolvePCLNTABFixture(dir)
+		got, requireSymbols, err := resolvePCLNTABFixture(dir, kmtExe, bazelCaller)
 		require.NoError(t, err)
 		assert.Equal(t, testdataPath, got)
 		assert.True(t, requireSymbols)
@@ -137,16 +155,33 @@ func TestResolvePCLNTABFixture(t *testing.T) {
 		require.NoError(t, os.MkdirAll(filepath.Dir(nestedPath), 0o755))
 		require.NoError(t, os.WriteFile(nestedPath, []byte("nested"), 0o600))
 
-		got, requireSymbols, err := resolvePCLNTABFixture(dir)
+		got, requireSymbols, err := resolvePCLNTABFixture(dir, kmtExe, bazelCaller)
 		require.NoError(t, err)
 		assert.Equal(t, nestedPath, got)
 		assert.True(t, requireSymbols)
 	})
 
-	t.Run("proc exe fallback", func(t *testing.T) {
+	t.Run("bazel kmt staged testsuite missing fixture fails", func(t *testing.T) {
 		clearEnv(t)
 
-		got, requireSymbols, err := resolvePCLNTABFixture(t.TempDir())
+		_, _, err := resolvePCLNTABFixture(t.TempDir(), kmtExe, bazelCaller)
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "pclntab_fixture")
+	})
+
+	t.Run("legacy go test -c kmt testsuite requires symbols on proc exe", func(t *testing.T) {
+		clearEnv(t)
+
+		got, requireSymbols, err := resolvePCLNTABFixture(t.TempDir(), kmtExe, goTestCaller)
+		require.NoError(t, err)
+		assert.Equal(t, "/proc/"+strconv.Itoa(os.Getpid())+"/exe", got)
+		assert.True(t, requireSymbols)
+	})
+
+	t.Run("ordinary go test proc exe fallback", func(t *testing.T) {
+		clearEnv(t)
+
+		got, requireSymbols, err := resolvePCLNTABFixture(t.TempDir(), goTestExe, goTestCaller)
 		require.NoError(t, err)
 		assert.Equal(t, "/proc/"+strconv.Itoa(os.Getpid())+"/exe", got)
 		assert.False(t, requireSymbols)
@@ -159,7 +194,9 @@ func TestGetPCLNTABSymbolParser(t *testing.T) {
 	curDir, err := testutil.CurDir()
 	require.NoError(t, err)
 
-	exe, requireSymbols, err := resolvePCLNTABFixture(curDir)
+	exePath, _ := os.Executable()
+	_, callerFile, _, _ := runtime.Caller(0)
+	exe, requireSymbols, err := resolvePCLNTABFixture(curDir, exePath, callerFile)
 	require.NoError(t, err)
 
 	f, err := safeelf.Open(exe)
