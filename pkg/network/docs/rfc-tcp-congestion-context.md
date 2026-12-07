@@ -96,33 +96,33 @@ if too costly, sample cwnd only every Nth update or only when retransmits > 0.
    logs the first occurrence per distinct name at debug/info with a rate limit
    (name seen from the kernel only in userspace-visible form via a bounded
    side channel: see "Unknown-name logging").
-3. No cwnd histogram/sketch: collect time per congestion state instead (see below).
+3. No cwnd histogram/sketch, no time-per-state: count segments per congestion state (see below).
 
-## Time spent per state (replaces the cwnd histogram; Augustin, 2026-12-02)
+## Segments per congestion state (replaces histogram and time; Augustin, 2026-12-02)
 
-We want durations, not cwnd samples. Two kernel sources, both cumulative per socket:
+Count segments, not time: it is load-weighted (an idle connection in Open does
+not dilute the signal) and maps directly to "what fraction of traffic was sent
+while the connection was in loss recovery".
 
-1. **Congestion state time** (`icsk_ca_state`: Open, Disorder, CWR, Recovery,
-   Loss): the kernel does not keep durations. We account on transitions: store
-   `last_ca_state` + `last_ts` in tcp_stats and, on each change, add elapsed
-   time to the previous state's counter (5 x u32 microseconds/ms; verify
-   overflow window). Transition hook: `tcp_set_ca_state` (kprobe/fentry) or the
-   `tcp:tcp_cong_state_set` tracepoint if present on target kernels (verify
-   minimum version). Transitions are rare, so this is cheaper than per-packet
-   sampling. Final open interval is accrued at each flush/close.
-   Fallback with no new hook: sample `icsk_ca_state` at the existing send/recv
-   reads and attribute the gap since last sample (coarser, activity-biased).
-2. **Limiting-factor time** (`tcp_sock.chrono_stat[]` / `chrono_type`, as in
-   `TCP_INFO` busy/rwnd-limited/sndbuf-limited times): the kernel already keeps
-   these (>= 4.10) for sender-side TCP. Read as three deltas per interval.
-   This answers "receiver-limited vs send-buffer-limited vs busy", so
-   `snd_wnd` becomes a nice-to-have, not the primary signal.
-
-Exported per interval as deltas: ms in Open/Disorder/CWR/Recovery/Loss and ms
-busy/rwnd-limited/sndbuf-limited. Zero total => unknown. Backend sums them;
-"fraction of time not in Open" is the throttling score. cwnd/ssthresh/MSS stay
-as last-value gauges (no min/histogram). Cost: 8 x u32 + 2 small fields per
-connection, plus one hook on rare transitions; measure before merge.
+- Per-socket counters in `tcp_stats_t`: `segs_out_by_state[5]` (Open, Disorder,
+  CWR, Recovery, Loss; u32 each) and optionally `retrans_by_state[5]`.
+- Source: `tcp_sock.segs_out` (>= 4.2) and `total_retrans`; state is
+  `icsk_ca_state`.
+- Attribution: store `last_ca_state`, `last_segs_out`. On every state change
+  (`tcp_set_ca_state` kprobe/fentry or `tcp:tcp_cong_state_set` tracepoint if
+  available; rare events) add `segs_out - last_segs_out` to the OLD state's
+  counter and update the marks. At each existing send/recv sample and at
+  flush/close, attribute the remaining delta to the current state. Without the
+  hook, attribution at samples only is coarser: segments sent between two samples
+  are all charged to the state seen at the later sample.
+- Receive-side segments (`segs_in`) are not state-attributed: `icsk_ca_state`
+  is a sender-side state.
+- Export per-interval deltas (5 x u32). Signal: share of segments sent outside
+  Open, and Recovery/Loss share. Backend sums and ranks. All zero = unknown.
+- Receiver/sndbuf-limited signal, if wanted, comes separately from
+  `chrono_stat` (>= 4.10); not in the first increment unless requested.
+- Cost: 5-10 x u32 + 2 marks per connection; hook only on state changes.
+  Measure before merge. Min kernel for the hook to be verified before coding.
 
 ## Unknown-name logging
 
