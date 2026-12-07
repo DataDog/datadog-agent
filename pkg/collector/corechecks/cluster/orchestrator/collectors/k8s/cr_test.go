@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 	"go.uber.org/atomic"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
@@ -131,8 +132,69 @@ func TestCRCollectorMaximumQuota(t *testing.T) {
 			cfg.SetInTest("orchestrator_explorer.custom_resources.bypass_hard_limit", tt.bypassHardLimit)
 
 			collector, err := NewCRCollector("mycustomresources", "example.com/v1")
-			assert.NoError(t, err)
+			require.NoError(t, err)
 			assert.Equal(t, tt.want, collector.maximumCRDQuota)
+		})
+	}
+}
+
+func TestCRCollectorRunMaxCount(t *testing.T) {
+	tests := []struct {
+		name            string
+		bypassHardLimit bool
+		wantErr         bool
+		wantListed      int
+	}{
+		{name: "above max count is skipped", wantErr: true},
+		{name: "bypass collects every resource", bypassHardLimit: true, wantListed: 3},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			cfg := configmock.New(t)
+			cfg.SetInTest("orchestrator_explorer.custom_resources.max_count", 2)
+			cfg.SetInTest("orchestrator_explorer.custom_resources.bypass_hard_limit", tt.bypassHardLimit)
+
+			var objects []runtime.Object
+			for _, name := range []string{"cr-1", "cr-2", "cr-3"} {
+				objects = append(objects, &unstructured.Unstructured{Object: map[string]interface{}{
+					"apiVersion": "example.com/v1",
+					"kind":       "MyCustomResource",
+					"metadata": map[string]interface{}{
+						"name":            name,
+						"namespace":       "default",
+						"uid":             "uid-" + name,
+						"resourceVersion": "1",
+					},
+				}})
+			}
+			dynamicClient := fake.NewSimpleDynamicClient(runtime.NewScheme(), objects...)
+			dynamicInformerFactory := dynamicinformer.NewDynamicSharedInformerFactory(dynamicClient, 300*time.Second)
+			runCfg := &collectors.CollectorRunConfig{
+				K8sCollectorRunConfig: collectors.K8sCollectorRunConfig{
+					APIClient:                   &apiserver.APIClient{DynamicCl: dynamicClient},
+					OrchestratorInformerFactory: &collectors.OrchestratorInformerFactory{DynamicInformerFactory: dynamicInformerFactory},
+				},
+				ClusterID:   "test-cluster",
+				Config:      orchestratorconfig.NewDefaultOrchestratorConfig(nil),
+				MsgGroupRef: atomic.NewInt32(0),
+			}
+
+			collector, err := NewCRCollector("mycustomresources", "example.com/v1")
+			require.NoError(t, err)
+			collector.Init(runCfg)
+			stopCh := make(chan struct{})
+			defer close(stopCh)
+			dynamicInformerFactory.Start(stopCh)
+			cache.WaitForCacheSync(stopCh, collector.Informer().HasSynced)
+
+			result, err := collector.Run(runCfg)
+			if tt.wantErr {
+				assert.Error(t, err)
+				return
+			}
+			require.NoError(t, err)
+			assert.Equal(t, tt.wantListed, result.ResourcesListed)
+			assert.Equal(t, tt.wantListed, result.ResourcesProcessed)
 		})
 	}
 }
