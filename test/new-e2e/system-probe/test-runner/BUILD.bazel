@@ -36,3 +36,17 @@ dd_agent_go_test(
     srcs = ["xml_test.go"],
     embed = [":test-runner_lib"],
 )
+
+filegroup(
+    name = "config_files",
+    srcs = [
+        "files/cws_docker.json",
+        "files/cws_el.json",
+        "files/cws_el_ns.json",
+        "files/cws_host.json",
+        "files/cws_wprofiles.json",
+        "files/no_usm.json",
+        "files/only_usm.json",
+    ],
+    visibility = ["//bazel/kmt:__subpackages__"],
+)
