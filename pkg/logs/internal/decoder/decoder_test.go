@@ -1700,8 +1700,28 @@ func TestBuildLineHandlerScopedSeverityIsolation(t *testing.T) {
 	checkoutHandler.process(NewInput([]byte("checkout request 3")))
 	billingHandler.process(NewInput([]byte("billing request 2")))
 	billingHandler.process(NewInput([]byte("billing request 3")))
-	assert.Len(t, checkoutOut, 3)
-	assert.Len(t, billingOut, 1)
+
+	countMessages := func(ch chan *message.Message) (content, checkpointOnly int) {
+		for {
+			select {
+			case msg := <-ch:
+				if msg.HasContent() {
+					content++
+				} else {
+					checkpointOnly++
+				}
+			default:
+				return content, checkpointOnly
+			}
+		}
+	}
+
+	checkoutContent, checkoutCheckpoints := countMessages(checkoutOut)
+	billingContent, billingCheckpoints := countMessages(billingOut)
+	assert.Equal(t, 3, checkoutContent)
+	assert.Equal(t, 0, checkoutCheckpoints)
+	assert.Equal(t, 1, billingContent)
+	assert.Equal(t, 2, billingCheckpoints)
 }
 
 func BenchmarkBuildSeverityProvider(b *testing.B) {
