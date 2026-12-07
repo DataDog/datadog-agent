@@ -13,7 +13,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"strings"
 	"sync"
 	"time"
 
@@ -35,6 +34,7 @@ import (
 	pkgconfigsetup "github.com/DataDog/datadog-agent/pkg/config/setup" //nolint:depguard
 	sbompb "github.com/DataDog/datadog-agent/pkg/proto/pbgo/sbom"
 	sbompkg "github.com/DataDog/datadog-agent/pkg/sbom"
+	"github.com/DataDog/datadog-agent/pkg/security/common"
 	"github.com/DataDog/datadog-agent/pkg/util/flavor"
 	grpcutil "github.com/DataDog/datadog-agent/pkg/util/grpc"
 	"github.com/DataDog/datadog-agent/pkg/util/log"
@@ -522,25 +522,15 @@ func (s *streamHandler) Port() int {
 
 func (s *streamHandler) Address() string {
 	// SBOM collector service is on the command socket, not the main runtime security socket
-	cmdSocket := s.systemProbeConfig.GetString("runtime_security_config.cmd_socket")
-	if cmdSocket != "" {
-		return cmdSocket
-	}
-
-	// If cmd_socket not explicitly set, derive it from main socket (adds "cmd-" prefix)
-	mainSocket := s.systemProbeConfig.GetString("runtime_security_config.socket")
-	if mainSocket == "" {
+	cmdSocket, err := common.GetCmdSocketPath(
+		s.systemProbeConfig.GetString("runtime_security_config.socket"),
+		s.systemProbeConfig.GetString("runtime_security_config.cmd_socket"),
+	)
+	if err != nil {
+		log.Debugf("unable to get the runtime security cmd socket: %v", err)
 		return ""
 	}
-
-	// Derive command socket path (same logic as server)
-	// For unix sockets: /path/to/runtime-security.sock -> /path/to/cmd-runtime-security.sock
-	if dir := mainSocket[:strings.LastIndex(mainSocket, "/")+1]; dir != "" {
-		filename := mainSocket[strings.LastIndex(mainSocket, "/")+1:]
-		return dir + "cmd-" + filename
-	}
-
-	return mainSocket
+	return cmdSocket
 }
 
 func (s *streamHandler) Credentials() credentials.TransportCredentials {
