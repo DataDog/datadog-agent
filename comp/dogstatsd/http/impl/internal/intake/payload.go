@@ -23,7 +23,7 @@ type entry struct {
 	sketch        uint32 // index in payload.sketches.
 	offset        uint16 // offset of a mergeable gauge
 	metricType    pb.MetricType
-	card          pb.TagCardinality
+	card          cardinality
 }
 
 // sketchValue is the value of a sketch entry. Its bins are encoded in the
@@ -62,7 +62,7 @@ func (p *payload) decode(r *stream.Reader, duration uint64) error {
 			resourcesRef:  r.ResourcesRef(),
 			originInfoRef: r.OriginInfoRef(),
 			metricType:    r.Type(),
-			card:          r.Cardinality(),
+			card:          cardFromPB(r.Cardinality()),
 		}
 		switch e.metricType {
 		case pb.MetricType_Count, pb.MetricType_MergeableGauge, pb.MetricType_Sketch:

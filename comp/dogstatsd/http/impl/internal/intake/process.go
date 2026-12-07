@@ -13,7 +13,7 @@ import (
 )
 
 // OriginTags returns the tagger tags of the origin of a request, for a tag
-// cardinality.
+// cardinality: none for None, and those of the default cardinality for Unset.
 type OriginTags func(card pb.TagCardinality) []string
 
 // Process handles the client payload.

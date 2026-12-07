@@ -37,9 +37,9 @@ func TestRankTags(t *testing.T) {
 
 	require.Equal(t, rankedTags{"", "a", "c", "d", "bb", "zz"}, ranked)
 	require.Equal(t, []rankedTagRef{0, 4, 1, 2, 1}, remap.client)
-	require.Equal(t, []rankedTagRef{1, 5}, remap.origin[pb.TagCardinality_Low])
-	require.Equal(t, []rankedTagRef{1, 3, 5}, remap.origin[pb.TagCardinality_Orch])
-	require.Equal(t, []rankedTagRef{1, 3, 5}, remap.origin[pb.TagCardinality_High])
+	require.Equal(t, []rankedTagRef{1, 5}, remap.origin[cardLow])
+	require.Equal(t, []rankedTagRef{1, 3, 5}, remap.origin[cardOrch])
+	require.Equal(t, []rankedTagRef{1, 3, 5}, remap.origin[cardHigh])
 }
 
 func TestRankTagsCardinalities(t *testing.T) {
@@ -50,8 +50,11 @@ func TestRankTagsCardinalities(t *testing.T) {
 		pb.TagCardinality_Orch:  {"o"},
 		pb.TagCardinality_High:  {"h"},
 	}
-	ranked, _ := rankTags(dict(), origin.get)
-	require.Equal(t, rankedTags{"", "h", "l", "o"}, ranked)
+	ranked, remap := rankTags(dict(), origin.get)
+	require.Equal(t, rankedTags{"", "h", "l", "n", "o", "u"}, ranked)
+	for card, tag := range map[cardinality]string{cardUnset: "u", cardNone: "n", cardLow: "l", cardOrch: "o", cardHigh: "h"} {
+		require.Equal(t, []string{tag}, tagsOf(ranked, remap.origin[card]), card)
+	}
 }
 
 func TestRankTagsRandom(t *testing.T) {
@@ -75,17 +78,17 @@ func TestRankTagsRandom(t *testing.T) {
 		client := dict(randTags(20)...)
 		origin := fakeOrigin{}
 		all := [][]string{client}
-		for _, card := range cardinalities {
-			origin[card] = randTags(10)
-			all = append(all, origin[card])
+		for card := range numCards {
+			origin[card.pb()] = randTags(10)
+			all = append(all, origin[card.pb()])
 		}
 		ranked, remap := rankTags(client, origin.get)
 
 		// ranks compare like their tags, and no tag comes from elsewhere
 		require.Equal(t, shortlexSet(all...), []string(ranked))
 		require.Equal(t, client, tagsOf(ranked, remap.client))
-		for _, card := range cardinalities {
-			require.Equal(t, shortlexSet(origin[card]), tagsOf(ranked, remap.origin[card]), card)
+		for card := range numCards {
+			require.Equal(t, shortlexSet(origin[card.pb()]), tagsOf(ranked, remap.origin[card]), card)
 		}
 	}
 }

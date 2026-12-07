@@ -4,6 +4,7 @@ load("//bazel/rules/go:dd_agent_go_test.bzl", "dd_agent_go_test")
 go_library(
     name = "intake",
     srcs = [
+        "card.go",
         "path.go",
         "payload.go",
         "process.go",
@@ -20,6 +21,7 @@ go_library(
 dd_agent_go_test(
     name = "intake_test",
     srcs = [
+        "card_test.go",
         "path_test.go",
         "payload_test.go",
         "rank_test.go",

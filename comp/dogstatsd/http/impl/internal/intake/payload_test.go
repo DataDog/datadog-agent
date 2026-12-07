@@ -79,10 +79,10 @@ func TestDecode(t *testing.T) {
 	require.NoError(t, p.decode(r, windowDuration))
 
 	require.Equal(t, []entry{
-		{metricType: pb.MetricType_Count, card: pb.TagCardinality_Low, nameRef: 1, tagsetRef: 1, resourcesRef: 1, originInfoRef: 1, value: 5},
-		{metricType: pb.MetricType_MergeableGauge, card: pb.TagCardinality_Low, nameRef: 2, tagsetRef: 1, originInfoRef: 1, value: 1.5, offset: 250},
-		{metricType: pb.MetricType_Count, card: pb.TagCardinality_High, nameRef: 1, tagsetRef: 1},
-		{metricType: pb.MetricType_Sketch, card: pb.TagCardinality_High, nameRef: 1, tagsetRef: 2},
+		{metricType: pb.MetricType_Count, card: cardLow, nameRef: 1, tagsetRef: 1, resourcesRef: 1, originInfoRef: 1, value: 5},
+		{metricType: pb.MetricType_MergeableGauge, card: cardLow, nameRef: 2, tagsetRef: 1, originInfoRef: 1, value: 1.5, offset: 250},
+		{metricType: pb.MetricType_Count, card: cardHigh, nameRef: 1, tagsetRef: 1},
+		{metricType: pb.MetricType_Sketch, card: cardHigh, nameRef: 1, tagsetRef: 2},
 	}, p.entries)
 	keys, cnts := sketchBins(t, clientPayload())
 	require.Equal(t, []sketchValue{{sum: 10, min: 1, max: 6, cnt: 3, numBins: 2, keys: keys, cnts: cnts}}, p.sketches)
