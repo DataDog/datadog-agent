@@ -8,6 +8,12 @@ go_shim(
     tool = "@com_github_golangci_golangci_lint_v2//cmd/golangci-lint",
 )
 
+alias(
+    name = "ast-grep",
+    actual = "@multitool//tools/ast-grep",
+    visibility = ["//visibility:public"],
+)
+
 go_shim(
     name = "gotestsum",
     tool = "@tools_gotest_gotestsum//:gotestsum",
@@ -31,6 +37,12 @@ go_shim(
 go_shim(
     name = "wwhrd",
     tool = "@com_github_frapposelli_wwhrd//:wwhrd",
+)
+
+alias(
+    name = "test2json",
+    actual = "//internal/tools/test2json",
+    visibility = ["//visibility:public"],
 )
 
 pkg_files(

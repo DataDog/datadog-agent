@@ -6,7 +6,6 @@ import glob
 import hashlib
 import sys
 from os import getenv, makedirs, path
-from pathlib import PurePosixPath
 
 from invoke import task
 
@@ -88,12 +87,6 @@ def build(
 
     if no_cgo:
         env["CGO_ENABLED"] = "0"
-        if fips_backend == FipsBackend.msgo and install_path:
-            rpath = [f"{install_path}/embedded/lib"]  # OpenSSL is dlopen'ed from there at runtime
-            package_path = PurePosixPath(install_path).parent
-            if package_path.parent.name == "datadog-packages":
-                rpath.append(f"{package_path}/stable/embedded/lib")  # OpenSSL is dlopen'ed from there at upgrade time
-            ldflags += f" -r {':'.join(rpath)}"
     else:
         env["CGO_ENABLED"] = "1"
 
@@ -113,6 +106,7 @@ def build(
         check_deadcode=getenv("DEPLOY_AGENT") == "true",
         env=env,
         fips_backend=fips_backend,
+        install_path=install_path,
     )
 
 

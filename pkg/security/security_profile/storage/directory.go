@@ -117,6 +117,9 @@ func profileNameFromFile(filename string) string {
 	return strings.TrimSuffix(filename, filepath.Ext(filename))
 }
 
+// ErrUnresolvedWorkloadSelector is returned when a profile has no container or cgroup ID, or lacks the matching image_name or service tag
+var ErrUnresolvedWorkloadSelector = errors.New("workload selector not resolved")
+
 type profileFile struct {
 	path  string
 	mTime time.Time
@@ -187,14 +190,19 @@ func NewDirectory(directoryPath string, maxProfiles int) (*Directory, error) {
 		pProto, err := profile.LoadProtoFromFile(file.path)
 		if err != nil {
 			seclog.Warnf("failed to load profile from file [%s]: %s", file.path, err)
+			if errors.Is(err, profile.ErrDecodeProtobufProfile) {
+				_ = os.Remove(file.path)
+			}
 			continue
 		}
 		if pProto.Metadata == nil {
 			seclog.Warnf("profile loaded from file [%s] has no metadata", file.path)
+			_ = os.Remove(file.path)
 			continue
 		}
 		if pProto.Selector == nil {
 			seclog.Warnf("profile loaded from file [%s] has no selector", file.path)
+			_ = os.Remove(file.path)
 			continue
 		}
 
@@ -217,6 +225,10 @@ func NewDirectory(directoryPath string, maxProfiles int) (*Directory, error) {
 func (d *Directory) Persist(request config.StorageRequest, p *profile.Profile, raw *bytes.Buffer) error {
 	if err := ValidateProfileName(p.Metadata.Name); err != nil {
 		return err
+	}
+	selector := p.GetWorkloadSelector()
+	if selector == nil {
+		return ErrUnresolvedWorkloadSelector
 	}
 
 	filename := fmt.Sprintf("%s.%s", p.Metadata.Name, request.Format.String())
@@ -272,7 +284,7 @@ func (d *Directory) Persist(request config.StorageRequest, p *profile.Profile, r
 		entry.filePaths = append(entry.filePaths, filePath)
 	} else if !ok {
 		d.profiles.Add(p.Metadata.Name, &profileEntry{
-			selector:   *p.GetWorkloadSelector(),
+			selector:   *selector,
 			shortImage: shortImage,
 			filePaths:  []string{filePath},
 		})

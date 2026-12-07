@@ -9,12 +9,25 @@ constraint_value(
     constraint_setting = ":crypto",
 )
 
+# Main-repo alias for @host_platform//:host. `bazel info` resolves --host_platform
+# without applying the Bzlmod main-repo mapping, so referencing @host_platform//:host
+# directly in .bazelrc fails with `Repository '@@host_platform' could not be resolved`.
+alias(
+    name = "host",
+    actual = "@host_platform//:host",
+)
+
 platform(
     name = "linux_x86_64",
     constraint_values = [
         "@platforms//os:linux",
         "@platforms//cpu:x86_64",
     ],
+    # Part of every action key, local or remote: Linux hosts and RBE must agree on them to share cache entries.
+    exec_properties = {
+        "ISA": "x86-64",
+        "OSFamily": "Linux",
+    },
 )
 
 platform(

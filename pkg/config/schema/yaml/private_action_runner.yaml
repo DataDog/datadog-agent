@@ -83,9 +83,19 @@ properties:
     node_type: setting
     type: integer
     default: 60
+    minimum: 1
     visibility: public
-    description: Maximum time in seconds an action is allowed to run before being
-      terminated. Must be > 1.
+    description: |-
+      Default execution timeout in seconds for actions without a custom timeout.
+      Applies only when max_task_timeout_seconds is positive and is capped by that limit.
+  max_task_timeout_seconds:
+    node_type: setting
+    type: integer
+    default: 600
+    visibility: public
+    description: |-
+      Maximum action execution timeout in seconds. Zero or negative values
+      disable the timeout.
   actions_allowlist:
     node_type: setting
     type: array
@@ -114,6 +124,15 @@ properties:
       When true, a set of default actions are automatically
       allowed without needing to be listed in actions_allowlist.
       Set to false to disable these default actions.
+  kubernetes_remediations_enabled:
+    node_type: setting
+    type: boolean
+    default: false
+    visibility: public
+    description: |-
+      Add a predefined set of Kubernetes remediation actions to the runner's
+      effective allowlist independently of default_actions_enabled.
+      Requires the corresponding Kubernetes RBAC permissions.
   credentials:
     node_type: section
     type: object
