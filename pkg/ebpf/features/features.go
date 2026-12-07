@@ -21,13 +21,14 @@ import (
 	"github.com/DataDog/datadog-agent/pkg/util/funcs"
 )
 
-type ebpfCloser interface {
+// Closer is the interface that wraps the basic Close method
+type Closer interface {
 	Close()
 }
 
 // FeatureCheck loads the provided program spec while reusing the kernel BTF cache.
 // TODO this can be changed to use ebpf.NewProgramWithOptions once it takes a *btf.Cache
-func FeatureCheck(spec *ebpf.ProgramSpec) (*ebpf.Program, ebpfCloser, error) {
+func FeatureCheck(spec *ebpf.ProgramSpec) (*ebpf.Program, Closer, error) {
 	progName := "feature_check"
 	coll, err := ebpf.NewCollectionWithOptions(&ebpf.CollectionSpec{
 		Programs: map[string]*ebpf.ProgramSpec{progName: spec},
