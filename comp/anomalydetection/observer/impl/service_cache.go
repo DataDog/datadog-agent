@@ -27,9 +27,10 @@ const (
 var serviceCacheEpoch = time.Now()
 
 type serviceDecisionTable struct {
-	allowlist *servicefilter.Allowlist
-	mask      uint64
-	slots     []atomic.Uint64
+	filter   *servicefilter.Filter
+	blockAll bool
+	mask     uint64
+	slots    []atomic.Uint64
 	// Pad to a separate 64-byte cache line to avoid false sharing with writable conflict fields.
 	_ [64]byte
 
@@ -46,11 +47,11 @@ type serviceDecisionCache struct {
 	nowUnix  func() int64
 }
 
-func newServiceDecisionTable(allowlist *servicefilter.Allowlist, size int, nowSec int64) *serviceDecisionTable {
+func newServiceDecisionTable(filter *servicefilter.Filter, size int, nowSec int64) *serviceDecisionTable {
 	table := &serviceDecisionTable{
-		allowlist: allowlist,
-		mask:      uint64(size - 1),
-		slots:     make([]atomic.Uint64, size),
+		filter: filter,
+		mask:   uint64(size - 1),
+		slots:  make([]atomic.Uint64, size),
 	}
 	table.windowStart.Store(nowSec)
 	return table
@@ -63,34 +64,41 @@ func (cache *serviceDecisionCache) currentNowUnix() int64 {
 	return int64(time.Since(serviceCacheEpoch).Seconds())
 }
 
-// setAllowlist atomically swaps the active allowlist and resets cached entries.
-func (cache *serviceDecisionCache) setAllowlist(allowlist *servicefilter.Allowlist) {
+// setFilter atomically swaps the active service filter and resets cached entries.
+func (cache *serviceDecisionCache) setFilter(filter *servicefilter.Filter) {
 	cache.resizeMu.Lock()
 	defer cache.resizeMu.Unlock()
-	if allowlist == nil {
+	if filter == nil || filter.AllowsAll() {
 		cache.table.Store(nil)
 		return
 	}
+	if filter.BlocksAll() {
+		cache.table.Store(&serviceDecisionTable{filter: filter, blockAll: true})
+		return
+	}
 	size := serviceCacheMinSize
-	if current := cache.table.Load(); current != nil {
+	if current := cache.table.Load(); current != nil && len(current.slots) > 0 {
 		size = len(current.slots)
 	}
-	cache.table.Store(newServiceDecisionTable(allowlist, size, cache.currentNowUnix()))
+	cache.table.Store(newServiceDecisionTable(filter, size, cache.currentNowUnix()))
 }
 
-// isAllowedView checks whether sample's tags match the active allowlist without calling GetTags on hits or when disabled.
+// isAllowedView checks whether sample's tags pass the active service filter without calling GetTags on hits or fast paths.
 func (cache *serviceDecisionCache) isAllowedView(sample observerdef.MetricView, contextKey uint64) bool {
 	table := cache.table.Load()
 	if table == nil {
 		return true
 	}
+	if table.blockAll {
+		return false
+	}
 	if contextKey == 0 {
-		return table.allowlist.AllowsCompositeTags(sample.GetTags())
+		return table.filter.AllowsCompositeTags(sample.GetTags())
 	}
 	if allowed, hit := lookupServiceDecision(table, contextKey); hit {
 		return allowed
 	}
-	allowed := table.allowlist.AllowsCompositeTags(sample.GetTags())
+	allowed := table.filter.AllowsCompositeTags(sample.GetTags())
 	cache.storeDecision(table, contextKey, allowed)
 	return allowed
 }
@@ -146,5 +154,5 @@ func (cache *serviceDecisionCache) maybeResize(table *serviceDecisionTable, thre
 		table.windowStart.Store(nowSec)
 		return
 	}
-	cache.table.Store(newServiceDecisionTable(table.allowlist, len(table.slots)*2, nowSec))
+	cache.table.Store(newServiceDecisionTable(table.filter, len(table.slots)*2, nowSec))
 }
