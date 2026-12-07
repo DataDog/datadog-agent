@@ -9,10 +9,7 @@ SCRIPT_DIR=$(cd "$(dirname "$0")" && pwd)
 STAGE_NAME="04b-jmxfetch"
 LOG="$BUILD_DIR/logs/$STAGE_NAME.log"
 
-# JMXFetch fat JAR. Pinned ahead of the shared repo pin (deps/maven/
-# maven.MODULE.bazel, 0.52.0): 0.52.1 is the first release with the jnr-ffi
-# 2.1.16 AIX fix (jmxfetch#615). Reconcile with the shared pin when it
-# reaches 0.52.1+.
+# JMXFetch fat JAR from Maven Central — GitHub releases carry no artifacts.
 JMXFETCH_VERSION="0.52.1"
 JMXFETCH_SHA256="6dafbc4951978182e1580aa0f04097868ab827357c0c49f71210d879870e75a2"
 JMXFETCH_JAR="jmxfetch-${JMXFETCH_VERSION}-jar-with-dependencies.jar"
@@ -22,13 +19,9 @@ JMXFETCH_URL="https://repo1.maven.org/maven2/com/datadoghq/jmxfetch/${JMXFETCH_V
 JMXFETCH_LICENSE_SHA256="760a910fd92b093c99fa4997649ea450eb36e9a531d7cd9f02872ced181923fc"
 JMXFETCH_LICENSE_URL="https://raw.githubusercontent.com/DataDog/jmxfetch/${JMXFETCH_VERSION}/LICENSE"
 
-# sha256sum is absent on stock AIX; openssl always ships with the OS.
+# sha256 via openssl — AIX has no sha256sum, and openssl ships with the OS.
 sha256() {
-    if command -v sha256sum >/dev/null 2>&1; then
-        sha256sum "$1" | awk '{print $1}'
-    else
-        openssl dgst -sha256 "$1" | awk '{print $NF}'
-    fi
+    openssl dgst -sha256 "$1" | awk '{print $NF}'
 }
 
 # fetch_cached URL DEST SHA256 — download once, verify, keep in $BUILD_DIR/sources.

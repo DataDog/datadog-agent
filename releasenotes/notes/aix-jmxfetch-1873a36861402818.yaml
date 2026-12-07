@@ -1,9 +1,7 @@
 ---
 features:
   - |
-    Add JMX integration support to the Datadog Agent on AIX. JMX-based
-    integrations (Java, Kafka, Tomcat, Cassandra, ...) are now available on
-    AIX. The Agent bundles JMXFetch and runs it with the IBM Java 8 runtime
-    shipped with AIX (``/usr/java8_64``) when it is installed; no extra Java
-    installation is needed. To use a different JVM, set ``java_bin_path``
-    in the integration's ``init_config``.
+    Ship JMXFetch in the Datadog Agent package on AIX. The Agent runs
+    JMXFetch with the IBM Java 8 runtime shipped with AIX (``/usr/java8_64``)
+    when it is installed; to use a different JVM, set ``java_bin_path`` in
+    the check's ``init_config``.
