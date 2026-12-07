@@ -1047,6 +1047,7 @@
 /tasks/macos.py                                                 @DataDog/windows-products
 /tasks/msi.py                                                   @DataDog/windows-products
 /tasks/agent.py                                                 @DataDog/agent-runtimes
+/tasks/core_checks.py                                           @DataDog/agent-runtimes
 /tasks/bazel.py                                                 @DataDog/agent-build
 /tasks/bazel_parity.py                                          @DataDog/agent-build
 /tasks/libs/package/metadata.py                                 @DataDog/agent-build
@@ -1301,6 +1302,7 @@
 # Temporary during Bazel migration
 # This needs to go after all other rules that may include BUILD.bazel files, it otherwise gets overridden
 /**/*.bzl       @DataDog/agent-build
+/cmd/agent/dist/core_checks.bzl  @DataDog/agent-runtimes
 /tasks/agent_payload_version.bzl # do not notify anyone
 /bazel/go_tags/closure_tags.bzl  # do not notify anyone
 
