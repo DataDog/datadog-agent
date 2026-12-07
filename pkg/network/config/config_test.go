@@ -780,3 +780,16 @@ func TestNetNSContainerAttributionPorts(t *testing.T) {
 		})
 	}
 }
+
+func TestCollectTCPCongestionContext(t *testing.T) {
+	t.Run("off by default", func(t *testing.T) {
+		mock.NewSystemProbe(t)
+		assert.False(t, New().CollectTCPCongestionContext)
+	})
+
+	t.Run("enabled via YAML", func(t *testing.T) {
+		mockSystemProbe := mock.NewSystemProbe(t)
+		mockSystemProbe.SetInTest("network_config.collect_tcp_congestion_context", true)
+		assert.True(t, New().CollectTCPCongestionContext)
+	})
+}
