@@ -124,7 +124,45 @@ func TestWindowingRejected(t *testing.T) {
 	require.ErrorAs(t, err, &window)
 	assert.Equal(t, 2, window.Senders)
 	assert.Equal(t, 8, window.PipelineDepth)
+	assert.Equal(t, maxOpenBuffers, window.OpenBuffers)
 	assert.Equal(t, 4, window.MaxInflight)
+}
+
+// TestWindowingCountsOpenBuffers checks that a bound holding every sender's
+// window but not the open buffers beside them is refused, since the library
+// counts each open buffer against max_inflight_payloads.
+func TestWindowingCountsOpenBuffers(t *testing.T) {
+	cfg := configmock.New(t)
+	cfg.SetInTest("logs_config.foldspace.max_inflight_payloads", 16)
+	cfg.SetInTest("logs_config.foldspace.pipeline_depth", 8)
+
+	main := config.NewMockEndpointWithOptions(map[string]interface{}{"host": "main.example", "port": 443})
+	extra := config.NewMockEndpointWithOptions(map[string]interface{}{"host": "extra.example", "port": 443})
+	endpoints := config.NewMockEndpoints([]config.Endpoint{main, extra})
+	endpoints.Main = main
+
+	_, err := BuildDestinationConfig(cfg, endpoints)
+	var window ErrWindowing
+	require.ErrorAs(t, err, &window)
+	assert.Equal(t, 16, window.MaxInflight)
+}
+
+// TestInflightSizedFromSenders checks that an unset max_inflight_payloads
+// becomes exactly every sender's window plus the open buffers, and that the
+// open-buffer pool reaches the core config.
+func TestInflightSizedFromSenders(t *testing.T) {
+	cfg := configmock.New(t)
+	cfg.SetInTest("logs_config.foldspace.pipeline_depth", 8)
+
+	main := config.NewMockEndpointWithOptions(map[string]interface{}{"host": "main.example", "port": 443})
+	extra := config.NewMockEndpointWithOptions(map[string]interface{}{"host": "extra.example", "port": 443})
+	endpoints := config.NewMockEndpoints([]config.Endpoint{main, extra})
+	endpoints.Main = main
+
+	dest, err := BuildDestinationConfig(cfg, endpoints)
+	require.NoError(t, err)
+	assert.Equal(t, 2*8+maxOpenBuffers, dest.Core.MaxInflightPayloads)
+	assert.Equal(t, maxOpenBuffers, dest.Core.MaxOpenBuffers)
 }
 
 func TestDDURLOverridesMainOnly(t *testing.T) {
