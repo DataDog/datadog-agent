@@ -56,6 +56,11 @@ func TestGetCmdSocketPath(t *testing.T) {
 			expectErr:     true,
 		},
 		{
+			name:       "tcp socket deriving a vsock address is refused",
+			socketPath: "[vsock]:5678",
+			expectErr:  true,
+		},
+		{
 			name:      "no socket",
 			expectErr: true,
 		},

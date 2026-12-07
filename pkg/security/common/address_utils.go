@@ -16,6 +16,7 @@ import (
 	"strings"
 
 	"github.com/DataDog/datadog-agent/pkg/util/defaultpaths"
+	"github.com/DataDog/datadog-agent/pkg/util/system/socket"
 )
 
 // vsockPrefix is the prefix of the vsock socket addresses, followed by the port
@@ -39,10 +40,21 @@ func GetFamilyAddress(path string) string {
 // is never served over vsock, where any micro VM guest could reach it. When the event socket is a vsock,
 // the cmd socket defaults to a local unix socket.
 func GetCmdSocketPath(socketPath string, cmdSocketPath string) (string, error) {
+	path, err := deriveCmdSocketPath(socketPath, cmdSocketPath)
+	if err != nil {
+		return "", err
+	}
+
+	// check the resolved address, as a TCP address such as "[vsock]:5678" is derived into "vsock:5679"
+	if family, _ := socket.GetSocketAddress(path); family == "vsock" {
+		return "", fmt.Errorf("the runtime security cmd socket can't be a vsock address: %s", path)
+	}
+
+	return path, nil
+}
+
+func deriveCmdSocketPath(socketPath string, cmdSocketPath string) (string, error) {
 	if cmdSocketPath != "" {
-		if strings.HasPrefix(cmdSocketPath, vsockPrefix) {
-			return "", fmt.Errorf("runtime_security_config.cmd_socket can't be a vsock address: %s", cmdSocketPath)
-		}
 		return cmdSocketPath, nil
 	}
 
