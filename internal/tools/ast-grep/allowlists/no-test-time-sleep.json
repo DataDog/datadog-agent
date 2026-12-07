@@ -200,7 +200,6 @@
   "test/new-e2e/tests/containers/benchmarkeks_test.go": 1,
   "test/new-e2e/tests/cws/windows_test.go": 2,
   "test/new-e2e/tests/discovery/linux_test.go": 2,
-  "test/new-e2e/tests/fleet/upgrade_test.go": 1,
   "test/new-e2e/tests/installer/script/all_scripts_test.go": 1,
   "test/new-e2e/tests/installer/unix/all_packages_test.go": 1,
   "test/new-e2e/tests/installer/unix/package_apm_inject_reboot_test.go": 1,
