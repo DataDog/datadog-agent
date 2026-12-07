@@ -397,9 +397,24 @@ func (s *TracerSuite) TestTLSKeyExchangeGroup() {
 			return portOf(t, addr)
 		}
 	}
-	// expectGroup checks that the connection is classified as TLS 1.3 with the key exchange group tag for group, or
-	// with no key exchange group tag if group is 0.
-	expectGroup := func(group tls.CurveID) func(t *testing.T, port uint16) {
+	// rawSplit sends payload in two TCP segments, the first one ending just before the extension extType.
+	rawSplit := func(payload []byte, extType uint16) func(t *testing.T) uint16 {
+		return func(t *testing.T) uint16 {
+			addr := startSinkServer(t)
+			conn, err := tracertestutil.DialTCP("tcp", addr)
+			require.NoError(t, err)
+			defer tracertestutil.GracefulCloseTCP(conn)
+			tracertestutil.SetTestDeadline(conn)
+			split := &splitFirstWriteConn{Conn: conn, splitAt: splitBeforeExtension(tlsHandshakeServerHello, extType)}
+			_, err = split.Write(payload)
+			require.NoError(t, err)
+			return portOf(t, addr)
+		}
+	}
+	// expectGroupAndVersion checks that the connection is classified as TLS with the key exchange group tag for group,
+	// or with no key exchange group tag if group is 0, and with the TLS 1.3 version tag if version is set, or with no
+	// version tag otherwise.
+	expectGroupAndVersion := func(group tls.CurveID, version bool) func(t *testing.T, port uint16) {
 		return func(t *testing.T, port uint16) {
 			found := false
 			tags := make(map[string]struct{})
@@ -409,7 +424,9 @@ func (s *TracerSuite) TestTLSKeyExchangeGroup() {
 					maps.Copy(tags, connTags)
 				}
 				require.True(ct, found, "couldn't find TLS connection matching: dst port %v", port)
-				require.Contains(ct, tags, ddtls.VersionTags[tls.VersionTLS13])
+				if version {
+					require.Contains(ct, tags, ddtls.VersionTags[tls.VersionTLS13])
+				}
 				if group != 0 {
 					require.Contains(ct, tags, fmt.Sprintf("%s0x%04X", ddtls.TagTLSKeyExchangeGroup, uint16(group)))
 				}
@@ -419,7 +436,17 @@ func (s *TracerSuite) TestTLSKeyExchangeGroup() {
 					require.False(t, strings.HasPrefix(tag, ddtls.TagTLSKeyExchangeGroup), "unexpected tag %s", tag)
 				}
 			}
+			if !version {
+				for tag := range tags {
+					require.False(t, strings.HasPrefix(tag, ddtls.TagTLSVersion), "unexpected tag %s", tag)
+				}
+			}
 		}
+	}
+
+	// expectGroup checks the group as expectGroupAndVersion does, and that the connection has the TLS 1.3 version tag.
+	expectGroup := func(group tls.CurveID) func(t *testing.T, port uint16) {
+		return expectGroupAndVersion(group, true)
 	}
 
 	supportedVersions := tlsExtension(tlsExtSupportedVersions, binary.BigEndian.AppendUint16(nil, tls.VersionTLS13))
@@ -479,6 +506,12 @@ func (s *TracerSuite) TestTLSKeyExchangeGroup() {
 			name:     "Key-Share-Shorter-Than-Group",
 			run:      raw(serverHelloWithExtensions(false, tlsExtension(tlsExtKeyShare, []byte{0x11}), supportedVersions)),
 			validate: expectGroup(0),
+		},
+		{
+			// Like the cipher suite, the group is reported even though supported_versions is in the next packet.
+			name:     "Split-After-Key-Share-Before-Supported-Versions",
+			run:      rawSplit(serverHelloWithExtensions(false, x25519Share, supportedVersions), tlsExtSupportedVersions),
+			validate: expectGroupAndVersion(tls.X25519, false),
 		},
 		{
 			// A PSK-only resumption has no key_share.
