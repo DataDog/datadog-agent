@@ -9,6 +9,7 @@ package bininspect
 
 import (
 	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -35,6 +36,32 @@ func isBazelTest() bool {
 	return os.Getenv("TEST_SRCDIR") != "" || os.Getenv("RUNFILES_DIR") != "" || os.Getenv("RUNFILES_MANIFEST_FILE") != ""
 }
 
+func findStagedPCLNTABFixture(curDir string) string {
+	testdataPath := filepath.Join(curDir, "testdata", "pclntab_fixture")
+	if fi, err := os.Stat(testdataPath); err == nil && !fi.IsDir() {
+		return testdataPath
+	}
+
+	// Fallback when :pclntab_fixture is staged directly; with_cfg wraps the
+	// binary in multiple nested pclntab_fixture_/ directories.
+	nestedRoot := filepath.Join(curDir, "pclntab_fixture_")
+	if fi, err := os.Stat(nestedRoot); err != nil || !fi.IsDir() {
+		return ""
+	}
+	var found string
+	_ = filepath.WalkDir(nestedRoot, func(path string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
+			return nil
+		}
+		if d.Name() == "pclntab_fixture" {
+			found = path
+			return filepath.SkipAll
+		}
+		return nil
+	})
+	return found
+}
+
 func resolvePCLNTABFixture(curDir string) (string, bool, error) {
 	if loc := os.Getenv("BININSPECT_PCLNTAB_FIXTURE"); loc != "" {
 		if fi, err := os.Stat(loc); err == nil && !fi.IsDir() {
@@ -50,14 +77,8 @@ func resolvePCLNTABFixture(curDir string) (string, bool, error) {
 		return "", false, errors.New("expected BININSPECT_PCLNTAB_FIXTURE to be set by the Bazel test rule")
 	}
 	// KMT stages Bazel-built fixtures beside the test binary without Bazel runfiles env vars.
-	for _, rel := range []string{
-		filepath.Join("pclntab_fixture_", "pclntab_fixture"),
-		filepath.Join("testdata", "pclntab_fixture"),
-	} {
-		candidate := filepath.Join(curDir, rel)
-		if fi, err := os.Stat(candidate); err == nil && !fi.IsDir() {
-			return candidate, true, nil
-		}
+	if staged := findStagedPCLNTABFixture(curDir); staged != "" {
+		return staged, true, nil
 	}
 	return "/proc/" + strconv.Itoa(os.Getpid()) + "/exe", false, nil
 }
@@ -93,32 +114,32 @@ func TestResolvePCLNTABFixture(t *testing.T) {
 		assert.Contains(t, err.Error(), "BININSPECT_PCLNTAB_FIXTURE")
 	})
 
-	t.Run("kmt staged fixture rules_go layout", func(t *testing.T) {
-		clearEnv(t)
-		dir := t.TempDir()
-		rulesGoPath := filepath.Join(dir, "pclntab_fixture_", "pclntab_fixture")
-		testdataPath := filepath.Join(dir, "testdata", "pclntab_fixture")
-		require.NoError(t, os.MkdirAll(filepath.Dir(rulesGoPath), 0o755))
-		require.NoError(t, os.WriteFile(rulesGoPath, []byte("rules_go"), 0o600))
-		require.NoError(t, os.MkdirAll(filepath.Dir(testdataPath), 0o755))
-		require.NoError(t, os.WriteFile(testdataPath, []byte("testdata"), 0o600))
-
-		got, requireSymbols, err := resolvePCLNTABFixture(dir)
-		require.NoError(t, err)
-		assert.Equal(t, rulesGoPath, got)
-		assert.True(t, requireSymbols)
-	})
-
 	t.Run("kmt staged fixture testdata layout", func(t *testing.T) {
 		clearEnv(t)
 		dir := t.TempDir()
 		testdataPath := filepath.Join(dir, "testdata", "pclntab_fixture")
+		nestedPath := filepath.Join(dir, "pclntab_fixture_", "pclntab_fixture_", "pclntab_fixture_", "pclntab_fixture")
 		require.NoError(t, os.MkdirAll(filepath.Dir(testdataPath), 0o755))
 		require.NoError(t, os.WriteFile(testdataPath, []byte("testdata"), 0o600))
+		require.NoError(t, os.MkdirAll(filepath.Dir(nestedPath), 0o755))
+		require.NoError(t, os.WriteFile(nestedPath, []byte("nested"), 0o600))
 
 		got, requireSymbols, err := resolvePCLNTABFixture(dir)
 		require.NoError(t, err)
 		assert.Equal(t, testdataPath, got)
+		assert.True(t, requireSymbols)
+	})
+
+	t.Run("kmt staged fixture nested rules_go layout", func(t *testing.T) {
+		clearEnv(t)
+		dir := t.TempDir()
+		nestedPath := filepath.Join(dir, "pclntab_fixture_", "pclntab_fixture_", "pclntab_fixture_", "pclntab_fixture")
+		require.NoError(t, os.MkdirAll(filepath.Dir(nestedPath), 0o755))
+		require.NoError(t, os.WriteFile(nestedPath, []byte("nested"), 0o600))
+
+		got, requireSymbols, err := resolvePCLNTABFixture(dir)
+		require.NoError(t, err)
+		assert.Equal(t, nestedPath, got)
 		assert.True(t, requireSymbols)
 	})
 
