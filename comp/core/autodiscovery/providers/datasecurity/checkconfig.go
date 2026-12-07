@@ -14,10 +14,10 @@ import (
 // checkInstance is the instance config handed to the datasecurity Rust check,
 // mirroring its `CheckConfig`. scanning_rules (dd-sds rules) are passed through verbatim.
 type checkInstance struct {
-	MinCollectionInterval int               `json:"min_collection_interval"`
-	TaskID                string            `json:"task_id"`
-	ScanningRules         []json.RawMessage `json:"scanning_rules"`
-	ScanData              []checkSubTask    `json:"scan_data"`
+	RunOnce       bool              `json:"run_once"`
+	TaskID        string            `json:"task_id"`
+	ScanningRules []json.RawMessage `json:"scanning_rules"`
+	ScanData      []checkSubTask    `json:"scan_data"`
 }
 
 // toYAML marshals through JSON since scanning rules are raw JSON, then round-trips to YAML

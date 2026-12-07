@@ -3,7 +3,7 @@
 init_config:
 
 instances:
-  - min_collection_interval: 0
+  - run_once: true
     task_id: e2e-datasec-postgres
     scanning_rules:
       - id: e2e-owner-pattern
