@@ -1,0 +1,16 @@
+# Each section from every release note are combined when the
+# CHANGELOG.rst is rendered. So the text needs to be worded so that
+# it does not depend on any information only available in another
+# section. This may mean repeating some details, but each section
+# must be readable independently of the other.
+#
+# Each section note must be formatted as reStructuredText.
+---
+fixes:
+  - |
+    Cloud Network Monitoring protocol classification, which provides the
+    protocol tags and the TLS version and cipher tags, is no longer disabled
+    on RHEL-family hosts with a 5.14 or later kernel. This includes Amazon
+    Linux 2023, Amazon Linux 2 with kernel 5.15, and RHEL 9 and its
+    derivatives such as Rocky Linux and AlmaLinux. It was validated on
+    Amazon Linux 2023 and Rocky Linux 9.4.
