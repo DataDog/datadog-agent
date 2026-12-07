@@ -1,0 +1,17 @@
+---
+fixes:
+  - |
+    In the Azure App Service extension for Windows, the resource ID in the
+    inventory metadata of DogStatsD now ends with ``/slots/<slot>`` in each
+    deployment slot other than the production slot. The Agent gets the slot
+    from ``WEBSITE_DEFAULT_HOSTNAME`` and ``WEBSITE_SITE_NAME``, because App
+    Service does not set ``WEBSITE_SLOT_NAME`` in a web app. When these values
+    do not identify a slot, the resource ID is the ID of the site, and the
+    Agent logs a warning with the values.
+issues:
+  - |
+    In the Azure App Service extension for Windows, Azure can cut the end of
+    a long slot name in the ``<site>-<slot>.azurewebsites.net`` host name.
+    The resource ID in the inventory metadata of DogStatsD then has the start
+    of the slot name, and does not match the slot resource ID in the Azure
+    integration. The Agent logs a warning for this host name.

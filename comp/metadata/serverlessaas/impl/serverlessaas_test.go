@@ -48,18 +48,71 @@ func TestConstructorDoesNotCollectHostname(t *testing.T) {
 	})
 }
 
-func TestBuildFieldsFunctionAppAndSlot(t *testing.T) {
+func TestBuildFieldsFunctionApp(t *testing.T) {
 	t.Setenv("FUNCTIONS_WORKER_RUNTIME", "dotnet")
-	t.Setenv("WEBSITE_SLOT_NAME", "Staging")
+	t.Setenv("WEBSITE_DEFAULT_HOSTNAME", "my-app.azurewebsites.net")
 	aasEnv(t)
 
-	fields := buildFields()
+	fields := buildFields(logmock.New(t))
 
 	require.NotNil(t, fields)
 	assert.Equal(t, "azure_function", fields["workload_type"])
+}
+
+func TestBuildFieldsResourceID(t *testing.T) {
+	const siteResourceID = "/subscriptions/sub-123/resourcegroups/my-rg/providers/microsoft.web/sites/my-app"
+
+	tests := []struct {
+		name            string
+		defaultHostname string
+		want            string
+	}{
+		{
+			name:            "production slot",
+			defaultHostname: "My-App.azurewebsites.net",
+			want:            siteResourceID,
+		},
+		{
+			name:            "staging slot with a classic host name",
+			defaultHostname: "My-App-Staging.azurewebsites.net",
+			want:            siteResourceID + "/slots/staging",
+		},
+		{
+			name:            "staging slot with a unique host name",
+			defaultHostname: "my-app-staging-0123456789abcdef.eastus-01.azurewebsites.net",
+			want:            siteResourceID + "/slots/staging",
+		},
+		{
+			name:            "host name that gives no slot",
+			defaultHostname: "my-app.example.com",
+			want:            siteResourceID,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			aasEnv(t)
+			t.Setenv("WEBSITE_DEFAULT_HOSTNAME", tt.defaultHostname)
+			t.Setenv("WEBSITE_SLOT_NAME", "Other")
+
+			fields := buildFields(logmock.New(t))
+
+			require.NotNil(t, fields)
+			assert.Equal(t, tt.want, fields["resource_id"])
+		})
+	}
+}
+
+func TestBuildFieldsResourceIDWithSlotNameThatMayBeShortened(t *testing.T) {
+	aasEnv(t)
+	t.Setenv("WEBSITE_SITE_NAME", "hc9888-c40-classic-abcdefgh-ijklmnopqrst")
+	t.Setenv("WEBSITE_DEFAULT_HOSTNAME", "hc9888-c40-classic-abcdefgh-ijklmnopqrst-stagingxlongxslotx.azurewebsites.net")
+
+	fields := buildFields(logmock.New(t))
+
+	require.NotNil(t, fields)
 	assert.Equal(
 		t,
-		"/subscriptions/sub-123/resourcegroups/my-rg/providers/microsoft.web/sites/my-app/slots/staging",
+		"/subscriptions/sub-123/resourcegroups/my-rg/providers/microsoft.web/sites/hc9888-c40-classic-abcdefgh-ijklmnopqrst/slots/stagingxlongxslotx",
 		fields["resource_id"],
 	)
 }
