@@ -22,6 +22,7 @@ import (
 	"github.com/DataDog/datadog-agent/test/e2e-framework/testing/environments"
 	"github.com/DataDog/datadog-agent/test/e2e-framework/testing/utils/e2e/client"
 	"github.com/DataDog/datadog-agent/test/e2e-framework/testing/utils/optional"
+	"github.com/DataDog/datadog-agent/test/new-e2e/tests/fleet/framework/daemon"
 	installer "github.com/DataDog/datadog-agent/test/new-e2e/tests/installer/unix"
 	windowsCommon "github.com/DataDog/datadog-agent/test/new-e2e/tests/windows/common"
 )
@@ -33,7 +34,7 @@ type DatadogInstallerRunner interface {
 
 	// subcommands
 	Version() (string, error)
-	SetCatalog(newCatalog Catalog) (string, error)
+	SetCatalog(newCatalog daemon.Catalog) (string, error)
 	StartExperiment(packageName string, packageVersion string) (string, error)
 	PromoteExperiment(packageName string) (string, error)
 	StopExperiment(packageName string) (string, error)
@@ -163,7 +164,7 @@ func (d *DatadogInstaller) runCommand(command, packageName string, opts ...insta
 }
 
 // SetCatalog configures the catalog for the Datadog Installer daemon.
-func (d *DatadogInstaller) SetCatalog(newCatalog Catalog) (string, error) {
+func (d *DatadogInstaller) SetCatalog(newCatalog daemon.Catalog) (string, error) {
 	serializedCatalog, err := json.Marshal(newCatalog)
 	if err != nil {
 		return "", err

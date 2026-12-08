@@ -9,6 +9,7 @@ go_library(
     deps = [
         "//test/e2e-framework/components/os",
         "//test/e2e-framework/testing/environments",
+        "//test/new-e2e/tests/fleet/framework/daemon",
         "@com_github_cenkalti_backoff_v7//:backoff",
         "@com_github_google_go_containerregistry//pkg/crane",
         "@com_github_google_go_containerregistry//pkg/v1:pkg",
@@ -24,5 +25,8 @@ dd_agent_go_test(
     srcs = ["backend_test.go"],
     embed = [":backend"],
     tags = ["go_link:enormous"],
-    deps = ["@com_github_stretchr_testify//require"],
+    deps = [
+        "//test/new-e2e/tests/fleet/framework/daemon",
+        "@com_github_stretchr_testify//require",
+    ],
 )

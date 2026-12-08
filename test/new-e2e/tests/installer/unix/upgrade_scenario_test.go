@@ -19,6 +19,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/DataDog/datadog-agent/test/new-e2e/tests/fleet/framework/daemon"
 	"github.com/DataDog/datadog-agent/test/new-e2e/tests/installer/host"
 )
 
@@ -37,46 +38,6 @@ type upgradeScenarioSuite struct {
 	*packageBaseSuite
 }
 
-type packageEntry struct {
-	Package string `json:"package"`
-	Version string `json:"version"`
-	URL     string `json:"url"`
-}
-
-type catalog struct {
-	Packages []packageEntry `json:"packages"`
-}
-
-type packageStatus struct {
-	States       map[string]stableExperimentStatus `json:"states"`
-	ConfigStates map[string]stableExperimentStatus `json:"config_states"`
-}
-
-type stableExperimentStatus struct {
-	Stable     string `json:"Stable"`
-	Experiment string `json:"Experiment"`
-}
-
-type installerStatus struct {
-	Version  string        `json:"version"`
-	Packages packageStatus `json:"packages"`
-}
-
-// For older installer versions
-type packageStatusLegacy struct {
-	Version stableExperimentStatus `json:"Version"`
-	Config  stableExperimentStatus `json:"Config"`
-
-	LegacyVersionStable     string `json:"Stable"`
-	LegacyVersionExperiment string `json:"Experiment"`
-}
-
-// For older installer versions
-type installerStatusLegacy struct {
-	Version  string                         `json:"version"`
-	Packages map[string]packageStatusLegacy `json:"packages"`
-}
-
 const (
 	unknownAgentImageVersion = "7.52.1-1"
 	installerUnitXP          = "datadog-agent-installer-exp.service"
@@ -89,9 +50,9 @@ func testUpgradeScenario(os e2eos.Descriptor, arch e2eos.Architecture, method In
 	}
 }
 
-func (s *upgradeScenarioSuite) testCatalog() catalog {
-	return catalog{
-		Packages: []packageEntry{
+func (s *upgradeScenarioSuite) testCatalog() daemon.Catalog {
+	return daemon.Catalog{
+		Packages: []daemon.PackageEntry{
 			{
 				Package: string(datadogAgent),
 				Version: s.pipelineAgentVersion,
@@ -202,7 +163,7 @@ func (s *upgradeScenarioSuite) TestFipsUpgradeFromDebRPM() {
 		output := s.Env().RemoteHost.MustExecuteOn(c,
 			"sudo setpriv --ruid 0 --euid dd-agent --rgid 0 --egid dd-agent --clear-groups "+
 				"/opt/datadog-packages/datadog-agent/stable/embedded/bin/installer get-states")
-		var states packageStatus
+		var states daemon.PackageStatus
 		require.NoError(c, json.Unmarshal([]byte(output), &states))
 		assert.Equal(c, s.pipelineAgentVersion, states.States["datadog-agent"].Stable)
 		assert.Empty(c, states.States["datadog-agent"].Experiment)
@@ -282,8 +243,8 @@ func (s *upgradeScenarioSuite) TestExperimentCurrentVersion() {
 	s.setCatalog(s.testCatalog())
 
 	currentVersion := s.getInstallerStatus().Packages.States["datadog-agent"].Stable
-	newCatalog := catalog{
-		Packages: []packageEntry{
+	newCatalog := daemon.Catalog{
+		Packages: []daemon.PackageEntry{
 			{
 				Package: "datadog-agent",
 				Version: currentVersion,
@@ -534,7 +495,7 @@ func (s *upgradeScenarioSuite) requireExperimentCommandSucceeded(err error, oper
 	require.NoError(s.T(), err, "Failed to %s experiment: %s", operation, commandLog)
 }
 
-func (s *upgradeScenarioSuite) setCatalog(newCatalog catalog) {
+func (s *upgradeScenarioSuite) setCatalog(newCatalog daemon.Catalog) {
 	serializedCatalog, err := json.Marshal(newCatalog)
 	s.Require().NoError(err)
 	s.T().Logf("Running: daemon set-catalog '%s'", string(serializedCatalog))
@@ -606,7 +567,7 @@ func (s *upgradeScenarioSuite) assertSuccessfulAgentStopExperiment(timestamp hos
 }
 
 // getInstallerStatusLegacy retrieves the status of older installers
-func (s *upgradeScenarioSuite) getInstallerStatusLegacy() installerStatus {
+func (s *upgradeScenarioSuite) getInstallerStatusLegacy() daemon.InstallerStatus {
 	socketPath := "/opt/datadog-packages/run/installer.sock"
 
 	var response string
@@ -624,7 +585,7 @@ func (s *upgradeScenarioSuite) getInstallerStatusLegacy() installerStatus {
 		s.Env().RemoteHost.MustExecute("sudo journalctl -xeu datadog-agent-installer-exp"),
 	)
 
-	var statusLegacy installerStatusLegacy
+	var statusLegacy daemon.InstallerStatusLegacy
 	err := json.Unmarshal([]byte(response), &statusLegacy)
 	s.Require().NoError(err)
 	// Legacy status handling
@@ -637,15 +598,15 @@ func (s *upgradeScenarioSuite) getInstallerStatusLegacy() installerStatus {
 	}
 
 	// Convert to the new format
-	status := installerStatus{
+	status := daemon.InstallerStatus{
 		Version: statusLegacy.Version,
-		Packages: packageStatus{
-			States: make(map[string]stableExperimentStatus),
+		Packages: daemon.PackageStatus{
+			States: make(map[string]daemon.StableExperimentStatus),
 		},
 	}
 
 	for k, pkg := range statusLegacy.Packages {
-		status.Packages.States[k] = stableExperimentStatus{
+		status.Packages.States[k] = daemon.StableExperimentStatus{
 			Stable:     pkg.Version.Stable,
 			Experiment: pkg.Version.Experiment,
 		}
@@ -655,7 +616,7 @@ func (s *upgradeScenarioSuite) getInstallerStatusLegacy() installerStatus {
 }
 
 // getInstallerStatus retrieves the status of the installer as a JSON string
-func (s *upgradeScenarioSuite) getInstallerStatus() (status installerStatus) {
+func (s *upgradeScenarioSuite) getInstallerStatus() (status daemon.InstallerStatus) {
 	var err error
 
 	defer func() {

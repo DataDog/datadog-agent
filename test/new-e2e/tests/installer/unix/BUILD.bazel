@@ -41,6 +41,7 @@ dd_agent_go_test(
         "//test/e2e-framework/testing/provisioners/aws/host",
         "//test/e2e-framework/testing/utils/e2e/client",
         "//test/fakeintake/client",
+        "//test/new-e2e/tests/fleet/framework/daemon",
         "//test/new-e2e/tests/fleet/framework/procmgr",
         "//test/new-e2e/tests/installer/host",
         "@com_github_stretchr_testify//assert",

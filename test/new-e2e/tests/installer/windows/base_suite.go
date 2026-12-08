@@ -20,6 +20,7 @@ import (
 	"github.com/DataDog/datadog-agent/test/e2e-framework/testing/e2e"
 	"github.com/DataDog/datadog-agent/test/e2e-framework/testing/environments"
 	"github.com/DataDog/datadog-agent/test/e2e-framework/testing/utils/common"
+	"github.com/DataDog/datadog-agent/test/new-e2e/tests/fleet/framework/daemon"
 	"github.com/DataDog/datadog-agent/test/new-e2e/tests/installer/windows/consts"
 	suiteasserts "github.com/DataDog/datadog-agent/test/new-e2e/tests/installer/windows/suite-assertions"
 	windowscommon "github.com/DataDog/datadog-agent/test/new-e2e/tests/windows/common"
@@ -449,8 +450,8 @@ func (s *BaseSuite) SetCatalogWithCustomPackage(opts ...PackageOption) (TestPack
 	s.Require().NoError(err)
 
 	// Set catalog so daemon can find the package
-	_, err = s.Installer().SetCatalog(Catalog{
-		Packages: []PackageEntry{
+	_, err = s.Installer().SetCatalog(daemon.Catalog{
+		Packages: []daemon.PackageEntry{
 			{
 				Package: packageConfig.Name,
 				Version: packageConfig.Version,

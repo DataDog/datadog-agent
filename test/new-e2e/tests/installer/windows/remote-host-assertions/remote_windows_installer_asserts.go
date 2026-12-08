@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"github.com/DataDog/datadog-agent/test/e2e-framework/testing/utils/e2e/client"
+	"github.com/DataDog/datadog-agent/test/new-e2e/tests/fleet/framework/daemon"
 )
 
 // RemoteWindowsInstallerAssertions provides assertions for the Datadog Installer on Windows.
@@ -44,7 +45,7 @@ func (d *RemoteWindowsInstallerAssertions) Status() *RemoteWindowsInstallerStatu
 // RemoteWindowsInstallerStatusAssertions provides assertions on the status output of the Datadog Installer.
 type RemoteWindowsInstallerStatusAssertions struct {
 	*RemoteWindowsInstallerAssertions
-	status installerStatus
+	status daemon.InstallerStatus
 }
 
 // HasPackage verifies that a package is present in the status output.
@@ -121,24 +122,9 @@ func (d *RemoteWindowsInstallerConfigStateAssertions) WithExperimentConfigEqual(
 	return d
 }
 
-type packageStatus struct {
-	States       map[string]stableExperimentStatus `json:"states"`
-	ConfigStates map[string]stableExperimentStatus `json:"config_states"`
-}
-
-type stableExperimentStatus struct {
-	Stable     string `json:"Stable"`
-	Experiment string `json:"Experiment"`
-}
-
-type installerStatus struct {
-	Version  string        `json:"version"`
-	Packages packageStatus `json:"packages"`
-}
-
 // parseStatusOutput parses the json status output of the Datadog Installer.
-func parseStatusOutput(output string) (installerStatus, error) {
-	var status installerStatus
+func parseStatusOutput(output string) (daemon.InstallerStatus, error) {
+	var status daemon.InstallerStatus
 
 	err := json.Unmarshal([]byte(output), &status)
 	if err != nil {

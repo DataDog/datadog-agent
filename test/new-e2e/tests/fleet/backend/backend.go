@@ -31,47 +31,7 @@ import (
 	"golang.org/x/mod/semver"
 
 	"github.com/DataDog/datadog-agent/test/e2e-framework/testing/environments"
-)
-
-// RemoteConfigState is the state of the remote config.
-type RemoteConfigState struct {
-	Packages      []RemoteConfigStatePackage `json:"remote_config_state"`
-	SecretsPubKey string                     `json:"secrets_pub_key,omitempty"`
-}
-
-// RemoteConfigStatePackage is the state of a package in the remote config.
-type RemoteConfigStatePackage struct {
-	Package                 string `json:"package"`
-	StableVersion           string `json:"stable_version"`
-	ExperimentVersion       string `json:"experiment_version"`
-	StableConfigVersion     string `json:"stable_config_version"`
-	ExperimentConfigVersion string `json:"experiment_config_version"`
-	// RunningConfigVersion is the config_id the installer daemon read when it started.
-	RunningConfigVersion string            `json:"running_config_version"`
-	ProcessStates        map[string]string `json:"process_states"`
-	// Task is the last remote task the daemon executed for the package.
-	Task *RemoteConfigStateTask `json:"task,omitempty"`
-}
-
-// RemoteConfigStateTask is the state of the last remote task the daemon executed for a package.
-type RemoteConfigStateTask struct {
-	ID string `json:"id"`
-	// State is the numeric value of pbgo.TaskState: the daemon encodes its protobuf state with
-	// encoding/json, which writes enums as numbers.
-	State int                         `json:"state"`
-	Error *RemoteConfigStateTaskError `json:"error,omitempty"`
-}
-
-// RemoteConfigStateTaskError is the error a failed remote task reported.
-type RemoteConfigStateTaskError struct {
-	Code    uint64 `json:"code"`
-	Message string `json:"message"`
-}
-
-// Task states, mirroring pbgo.TaskState.
-const (
-	TaskStateDone  = 2
-	TaskStateError = 4
+	"github.com/DataDog/datadog-agent/test/new-e2e/tests/fleet/framework/daemon"
 )
 
 // Backend is the fake fleet backend.
@@ -234,29 +194,29 @@ func (b *Backend) StopExperiment(pkg string) error {
 }
 
 // RemoteConfigStatusPackage returns the status of the remote config for a given package.
-func (b *Backend) RemoteConfigStatusPackage(packageName string) (RemoteConfigStatePackage, error) {
+func (b *Backend) RemoteConfigStatusPackage(packageName string) (daemon.RemoteConfigStatePackage, error) {
 	status, err := b.RemoteConfigStatus()
 	if err != nil {
-		return RemoteConfigStatePackage{}, err
+		return daemon.RemoteConfigStatePackage{}, err
 	}
 	for _, pkg := range status.Packages {
 		if pkg.Package == packageName {
 			return pkg, nil
 		}
 	}
-	return RemoteConfigStatePackage{}, fmt.Errorf("package %s not found", packageName)
+	return daemon.RemoteConfigStatePackage{}, fmt.Errorf("package %s not found", packageName)
 }
 
 // RemoteConfigStatus returns the status of the remote config.
-func (b *Backend) RemoteConfigStatus() (RemoteConfigState, error) {
+func (b *Backend) RemoteConfigStatus() (daemon.RemoteConfigState, error) {
 	status, err := b.runDaemonCommand("rc-status")
 	if err != nil {
-		return RemoteConfigState{}, err
+		return daemon.RemoteConfigState{}, err
 	}
-	var remoteConfigState RemoteConfigState
+	var remoteConfigState daemon.RemoteConfigState
 	err = json.Unmarshal([]byte(status), &remoteConfigState)
 	if err != nil {
-		return RemoteConfigState{}, err
+		return daemon.RemoteConfigState{}, err
 	}
 	return remoteConfigState, nil
 }
@@ -272,9 +232,7 @@ const (
 )
 
 type catalogEntry struct {
-	Package string `json:"package"`
-	Version string `json:"version"`
-	URL     string `json:"url"`
+	daemon.PackageEntry
 
 	branch Branch
 }
@@ -384,11 +342,11 @@ func (c *Catalog) PreviousMinorVersions(branch Branch, pkg, currentVersion strin
 func (b *Backend) setCatalog() error {
 	b.t().Logf("Setting catalog")
 	catalog := b.Catalog()
-	serializedCatalog, err := json.Marshal(struct {
-		Packages []catalogEntry `json:"packages"`
-	}{
-		Packages: catalog.packages,
-	})
+	var entries []daemon.PackageEntry
+	for _, entry := range catalog.packages {
+		entries = append(entries, entry.PackageEntry)
+	}
+	serializedCatalog, err := json.Marshal(daemon.Catalog{Packages: entries})
 	if err != nil {
 		return err
 	}
@@ -479,10 +437,12 @@ func (b *Backend) getCatalog(upgradeHistory bool) (*Catalog, error) {
 			return nil, fmt.Errorf("unsupported URL: %s", url)
 		}
 		catalog.packages = append(catalog.packages, catalogEntry{
-			Package: "datadog-agent",
-			Version: version,
-			URL:     "oci://" + url,
-			branch:  branch,
+			PackageEntry: daemon.PackageEntry{
+				Package: "datadog-agent",
+				Version: version,
+				URL:     "oci://" + url,
+			},
+			branch: branch,
 		})
 	}
 	sort.Slice(catalog.packages, func(i, j int) bool {
