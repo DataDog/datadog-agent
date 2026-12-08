@@ -21,6 +21,7 @@ import (
 
 	awshost "github.com/DataDog/datadog-agent/test/e2e-framework/testing/provisioners/aws/host"
 	"github.com/DataDog/datadog-agent/test/e2e-framework/testing/utils/e2e/client"
+	"github.com/DataDog/datadog-agent/test/new-e2e/tests/fleet/framework/procmgr"
 	"github.com/DataDog/datadog-agent/test/new-e2e/tests/installer/host"
 )
 
@@ -233,7 +234,7 @@ func (s *packageDDOTSuite) TestInstallDDOTSubcommand() {
 	state := s.host.State()
 	s.assertCoreUnits(state, true, true)
 	if s.host.ProcmgrEnabled() {
-		s.host.AssertProcmgrTelemetry(s.T(), "ddot", "datadog-agent-ddot")
+		procmgr.AssertTelemetry(s.T(), s.Env().RemoteHost, "ddot", "datadog-agent-ddot")
 	}
 	state.AssertFileExists("/etc/datadog-agent/datadog.yaml", 0640, "dd-agent", "dd-agent")
 	state.AssertFileExists("/etc/datadog-agent/otel-config.yaml", 0640, "dd-agent", "dd-agent")

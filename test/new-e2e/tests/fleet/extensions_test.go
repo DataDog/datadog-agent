@@ -20,6 +20,7 @@ import (
 	"github.com/DataDog/datadog-agent/test/e2e-framework/testing/environments"
 	"github.com/DataDog/datadog-agent/test/new-e2e/tests/fleet/agent"
 	"github.com/DataDog/datadog-agent/test/new-e2e/tests/fleet/backend"
+	"github.com/DataDog/datadog-agent/test/new-e2e/tests/fleet/framework/procmgr"
 	fleethost "github.com/DataDog/datadog-agent/test/new-e2e/tests/fleet/host"
 	"github.com/DataDog/datadog-agent/test/new-e2e/tests/fleet/suite"
 
@@ -212,7 +213,7 @@ func (s *extensionsSuite) assertDDOTManagedByProcmgrOnLinux(installDir string) {
 	}
 	s.Host.AssertSystemdUnitNotActive(s.T(), ddotSystemdUnit, ddotSystemdUnitExp)
 	s.Host.AssertProcessRunning(s.T(), ddotProcessName, installDir)
-	s.Host.AssertProcmgrTelemetry(s.T(), ddotServiceID, ddotProcessName)
+	procmgr.AssertTelemetry(s.T(), s.Env().RemoteHost, ddotServiceID, ddotProcessName)
 }
 
 // TestExtensionRestoredAfterExperimentRollback verifies that extensions are
