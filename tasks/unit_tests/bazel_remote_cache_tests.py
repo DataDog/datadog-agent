@@ -252,48 +252,35 @@ class TestRemoteCacheSelect(unittest.TestCase):
 
 
 class TestRemoteGrpcServiceConfig(unittest.TestCase):
-    """Verify remote_grpc_service_config.json schema and tools/bazel injection."""
+    """Verify remote_grpc_service_config.json schema and generated rc file in tools/bazel."""
 
-    def _run_wrapper(self, argv, *, cwd=REPO_ROOT, home_bazelrc=None, user_bazelrc=None):
-        with tempfile.TemporaryDirectory() as tmp:
-            tmp = Path(tmp).resolve()
-            fake_bazel = tmp / "fake-bazel"
-            fake_bazel.write_text('#!/bin/sh\nprintf "%s\\n" "$@"\n')
-            fake_bazel.chmod(0o755)
+    def _setup_workspace(self, root: Path):
+        (root / "tools").mkdir(parents=True)
+        wrapper = root / "tools" / "bazel"
+        wrapper.symlink_to(TOOLS_BAZEL)
+        fake_bazel = root / "fake-bazel"
+        fake_bazel.write_text('#!/bin/sh\nprintf "%s\\n" "$@"\n')
+        fake_bazel.chmod(0o755)
+        return wrapper, fake_bazel
 
-            wrapper = TOOLS_BAZEL
-            expected_cfg = GRPC_SERVICE_CONFIG.resolve()
-            if user_bazelrc is not None:
-                # Mirror repo layout in tmp so tools/bazel reads tmp/user.bazelrc
-                # without mutating the working tree.
-                (tmp / "tools").mkdir()
-                wrapper = tmp / "tools" / "bazel"
-                wrapper.symlink_to(TOOLS_BAZEL)
-                (tmp / "user.bazelrc").write_text(user_bazelrc)
-                expected_cfg = (tmp / "bazel" / "configs" / "remote_grpc_service_config.json").resolve()
-                if cwd == REPO_ROOT:
-                    cwd = tmp
-
-            if home_bazelrc is not None:
-                (tmp / ".bazelrc").write_text(home_bazelrc)
-
-            env = {
-                "PATH": os.environ.get("PATH", "/usr/bin:/bin"),
-                "HOME": str(tmp),
-                "BAZEL_REAL": str(fake_bazel),
-                "BAZELISK_SKIP_WRAPPER": "true",
-                "DD_BAZEL_REMOTE_CACHE": "off",
-            }
-            res = subprocess.run(
-                [str(wrapper), *argv],
-                cwd=str(cwd),
-                capture_output=True,
-                text=True,
-                env=env,
-                check=False,
-            )
-            self.assertEqual(res.returncode, 0, msg=res.stderr)
-            return res.stdout.splitlines(), expected_cfg
+    def _run_wrapper(self, wrapper: Path, fake_bazel: Path, argv, *, cwd: Path, home: Path):
+        env = {
+            "PATH": os.environ.get("PATH", "/usr/bin:/bin"),
+            "HOME": str(home),
+            "BAZEL_REAL": str(fake_bazel),
+            "BAZELISK_SKIP_WRAPPER": "true",
+            "DD_BAZEL_REMOTE_CACHE": "off",
+        }
+        res = subprocess.run(
+            [str(wrapper), *argv],
+            cwd=str(cwd),
+            capture_output=True,
+            text=True,
+            env=env,
+            check=False,
+        )
+        self.assertEqual(res.returncode, 0, msg=res.stderr)
+        return res.stdout.splitlines()
 
     def test_service_config_json_schema_and_deadlines(self):
         data = json.loads(GRPC_SERVICE_CONFIG.read_text())
@@ -322,79 +309,66 @@ class TestRemoteGrpcServiceConfig(unittest.TestCase):
         ):
             self.assertEqual(deadlines[(service, None)], "30s")
 
-    def test_wrapper_injects_absolute_path_from_root_and_subdir(self):
-        for cwd in (REPO_ROOT, REPO_ROOT / "pkg" / "util"):
-            args, expected_cfg = self._run_wrapper(["build", "--config=my_rbe", "//pkg/util:all"], cwd=cwd)
-            flag = f"--remote_grpc_service_config={expected_cfg}"
-            self.assertTrue(expected_cfg.is_absolute())
-            self.assertIn(flag, args)
-            # Injected before user args so configs/flags passed by the user win.
-            self.assertLess(args.index(flag), args.index("--config=my_rbe"))
+    def test_wrapper_materializes_rc_from_root_and_subdir_without_cli_pollution(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            ws = Path(tmp).resolve()
+            subdir = ws / "pkg" / "util"
+            subdir.mkdir(parents=True)
+            wrapper, fake_bazel = self._setup_workspace(ws)
+            expected_cfg = ws / "bazel" / "configs" / "remote_grpc_service_config.json"
+            expected_rc = ws / ".bazel-remote-grpc-service-config.rc"
+            expected_line = f'common --remote_grpc_service_config="{expected_cfg}"\n'
 
-    def test_wrapper_handles_split_form_startup_options(self):
-        for startup_args in (
-            ["--bazelrc", "/dev/null"],
-            ["--output_base", "/tmp/x"],
-            ["--output_base", "/tmp/x", "--max_idle_secs", "600"],
-        ):
-            args, expected_cfg = self._run_wrapper([*startup_args, "build", "//:t"])
-            flag = f"--remote_grpc_service_config={expected_cfg}"
-            self.assertEqual(args, [*startup_args, "build", flag, "//:t"], msg=startup_args)
+            for cwd, argv in (
+                (ws, ["build", "//:t"]),
+                (subdir, ["--bazelrc", "/dev/null", "build", "//pkg/util:all"]),
+            ):
+                args = self._run_wrapper(wrapper, fake_bazel, argv, cwd=cwd, home=ws)
+                # Wrapper must not inject --remote_grpc_service_config into CLI args.
+                self.assertEqual(args, argv)
+                self.assertEqual(expected_rc.read_text(), expected_line)
 
-    def test_wrapper_skips_when_cli_sets_rbe_or_service_config(self):
-        for argv in (
-            ["build", "--config=rbe", "//:all"],
-            ["build", "--config", "rbe", "//:all"],
-            ["build", "--remote_grpc_service_config=", "//:all"],
-            ["build", "--remote_grpc_service_config=/tmp/custom.json", "//:all"],
-            ["build", "--remote_grpc_service_config", "/tmp/custom.json", "//:all"],
-        ):
-            args, _ = self._run_wrapper(argv)
-            injected = [a for a in args if a == f"--remote_grpc_service_config={GRPC_SERVICE_CONFIG.resolve()}"]
-            self.assertEqual(injected, [], msg=argv)
+    def test_wrapper_rc_is_idempotent_and_rewrites_when_stale(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            ws = Path(tmp).resolve()
+            wrapper, fake_bazel = self._setup_workspace(ws)
+            rc = ws / ".bazel-remote-grpc-service-config.rc"
+            expected_cfg = ws / "bazel" / "configs" / "remote_grpc_service_config.json"
+            expected_line = f'common --remote_grpc_service_config="{expected_cfg}"\n'
 
-        # Flags after '--' belong to the target binary, not Bazel.
-        args, expected_cfg = self._run_wrapper(["run", "//:tool", "--", "--config=rbe"])
-        self.assertIn(f"--remote_grpc_service_config={expected_cfg}", args)
+            self._run_wrapper(wrapper, fake_bazel, ["build", "//:t"], cwd=ws, home=ws)
+            st1 = rc.stat()
 
-    def test_wrapper_respects_rc_rbe_and_service_config_overrides(self):
-        for rc_content in (
-            "build --config=rbe\n",
-            "common --config=rbe\n",
-            "build --config rbe\n",
-            "common --config rbe\n",
-            "common --remote_grpc_service_config=\n",
-            "build --remote_grpc_service_config=/tmp/custom.json\n",
-            "build --remote_grpc_service_config /tmp/custom.json\n",
-            "build:_my_rbe --config=rbe\nbuild --config=_my_rbe\n",
-            "build:a --config b\nbuild:b --config rbe\ncommon --config a\n",
-            "build:custom_grpc --remote_grpc_service_config /tmp/c.json\nbuild --config=custom_grpc\n",
-        ):
-            args, _ = self._run_wrapper(["build", "//:all"], user_bazelrc=rc_content)
-            self.assertFalse(any(a.startswith("--remote_grpc_service_config=") for a in args), msg=rc_content)
+            # Steady-state invocation performs no rewrite.
+            self._run_wrapper(wrapper, fake_bazel, ["build", "//:t"], cwd=ws, home=ws)
+            st2 = rc.stat()
+            self.assertEqual((st1.st_ino, st1.st_mtime_ns), (st2.st_ino, st2.st_mtime_ns))
 
-            args_home, _ = self._run_wrapper(["build", "//:all"], home_bazelrc=rc_content)
-            self.assertFalse(any(a.startswith("--remote_grpc_service_config=") for a in args_home), msg=rc_content)
+            # Stale path (e.g. after moving a worktree) is atomically replaced.
+            rc.write_text('common --remote_grpc_service_config="/old/path.json"\n')
+            self._run_wrapper(wrapper, fake_bazel, ["build", "//:t"], cwd=ws, home=ws)
+            self.assertEqual(rc.read_text(), expected_line)
+            self.assertEqual(list(ws.glob(".bazel-remote-grpc-service-config.rc.*")), [])
 
-        # Transitive alias split across ~/.bazelrc and user.bazelrc.
-        args_split, _ = self._run_wrapper(
-            ["build", "//:all"],
-            home_bazelrc="build:_my_rbe --config=rbe\n",
-            user_bazelrc="build --config=_my_rbe\n",
-        )
-        self.assertFalse(any(a.startswith("--remote_grpc_service_config=") for a in args_split))
+    def test_wrapper_handles_spaces_in_path_and_readonly_checkout(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            ws = Path(tmp).resolve() / "my agent checkout"
+            wrapper, fake_bazel = self._setup_workspace(ws)
+            rc = ws / ".bazel-remote-grpc-service-config.rc"
+            expected_cfg = ws / "bazel" / "configs" / "remote_grpc_service_config.json"
 
-    def test_wrapper_ignores_comments_inline_comments_and_unactivated_configs_in_rc(self):
-        for rc_content in (
-            "# build --config=rbe\n",
-            "build --foo # --config=rbe\n",
-            "common --verbose_failures # --remote_grpc_service_config=/tmp/x.json\n",
-            "build:myrbe --config=rbe\n",
-            "build --config=rbe_custom\n",
-            "build:a --config=b\nbuild:b --config=a\nbuild --config=a\n",
-        ):
-            args, expected_cfg = self._run_wrapper(["build", "//:all"], user_bazelrc=rc_content)
-            self.assertIn(f"--remote_grpc_service_config={expected_cfg}", args, msg=rc_content)
+            self._run_wrapper(wrapper, fake_bazel, ["build", "//:t"], cwd=ws, home=ws)
+            self.assertEqual(rc.read_text(), f'common --remote_grpc_service_config="{expected_cfg}"\n')
+
+            # Read-only workspace must not abort tools/bazel.
+            rc.unlink()
+            ws.chmod(0o555)
+            try:
+                args = self._run_wrapper(wrapper, fake_bazel, ["build", "//:t"], cwd=ws, home=ws)
+                self.assertEqual(args, ["build", "//:t"])
+                self.assertFalse(rc.exists())
+            finally:
+                ws.chmod(0o755)
 
 
 if __name__ == "__main__":
