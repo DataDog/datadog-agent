@@ -1,0 +1,7 @@
+---
+upgrade:
+  - |
+    The Agent now runs the Agent Data Plane (ADP) by default on AIX. ADP is a new
+    process running alongside the core Agent as its own service, and serves
+    DogStatsD traffic. If you run into any issues after upgrading, reach out to
+    `Datadog support <https://www.datadoghq.com/support/>`_.

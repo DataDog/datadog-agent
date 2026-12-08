@@ -29,10 +29,13 @@ import (
 func StartServerTCPNs(t testing.TB, ip net.IP, port int, ns string) io.Closer {
 	h, err := netns.GetFromName(ns)
 	require.NoError(t, err)
+	// not deferred: on a timeout, EventuallyWithT can return while a probe
+	// attempt is still using h
+	t.Cleanup(func() { _ = h.Close() })
 
 	var closer io.Closer
 	err = netnsutil.WithNS(h, func() error {
-		closer = StartServerTCP(t, ip, port)
+		closer = startServerTCP(t, ip, port, h)
 		return nil
 	})
 	require.NoError(t, err)
@@ -44,6 +47,12 @@ func StartServerTCPNs(t testing.TB, ip net.IP, port int, ns string) io.Closer {
 // It will respond to any connection with "hello" and then close the connection.
 // It returns an io.Closer that should be Close'd when you are finished with it.
 func StartServerTCP(t testing.TB, ip net.IP, port int) io.Closer {
+	return startServerTCP(t, ip, port, netns.None())
+}
+
+// startServerTCP starts the server, and probes it from probeNS, or from the
+// current namespace when probeNS is netns.None().
+func startServerTCP(t testing.TB, ip net.IP, port int, probeNS netns.NsHandle) io.Closer {
 	ch := make(chan struct{})
 	addr := fmt.Sprintf("%s:%d", ip, port)
 	network := "tcp"
@@ -81,14 +90,35 @@ func StartServerTCP(t testing.TB, ip net.IP, port int) io.Closer {
 	}()
 	<-ch
 
+	// EventuallyWithT runs each attempt in a new goroutine, which doesn't run
+	// in the namespace of the thread that created the listener, so the probe
+	// enters probeNS itself. From the root namespace it would dial from the
+	// address the test's clients use, and could share a 4-tuple with them.
 	require.EventuallyWithT(t, func(tb *assert.CollectT) {
-		conn := PingTCP(tb, ip, l.Addr().(*net.TCPAddr).Port)
-		if conn != nil {
-			conn.Close()
-		}
+		err := netnsutil.WithNS(probeNS, func() error {
+			conn := PingTCP(tb, ip, l.Addr().(*net.TCPAddr).Port)
+			if conn != nil {
+				abortTCP(conn)
+			}
+			return nil
+		})
+		assert.NoError(tb, err)
 	}, 3*time.Second, 100*time.Millisecond, "timed out waiting for TCP server to come up")
 
 	return l
+}
+
+// abortTCP closes conn with a RST instead of a FIN, so that neither end of the
+// connection stays in TIME_WAIT, where a later connection with the same
+// 4-tuple could be taken for an old duplicate. StartServerTCP closes its
+// readiness probe with it.
+//
+// PingTCP has read the server's reply by then, so the RST can't overtake it.
+func abortTCP(conn net.Conn) {
+	if tcpConn, ok := conn.(*net.TCPConn); ok {
+		_ = tcpConn.SetLinger(0)
+	}
+	_ = conn.Close()
 }
 
 // tcpTestServer is the net.Listener returned by StartServerTCP. Closing it

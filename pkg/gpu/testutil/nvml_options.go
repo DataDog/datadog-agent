@@ -173,6 +173,14 @@ func WithMinorNumber(minor int) NvmlDeviceOption {
 	})
 }
 
+// WithGPUCores sets the number of GPU cores returned by GetNumGpuCores and used
+// to derive MIG instance multiprocessor counts.
+func WithGPUCores(cores int) NvmlDeviceOption {
+	return deviceOption(func(o *deviceOptions) {
+		o.gpuCores = &cores
+	})
+}
+
 // WithGpmSupport configures GPM support for devices in this option's scope.
 func WithGpmSupport(supported bool) NvmlDeviceOption {
 	return deviceOption(func(o *deviceOptions) {

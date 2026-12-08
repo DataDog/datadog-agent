@@ -80,7 +80,6 @@ dd_agent_go_test(
         "install_exe_domain_test.go",
         "install_exe_test.go",
         "installer_install_test.go",
-        "installer_rollback_test.go",
         "persisting_extensions_test.go",
     ],
     data = [

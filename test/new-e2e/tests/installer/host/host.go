@@ -506,15 +506,13 @@ func (h *Host) AssertPackageVersion(pkg string, version string) {
 // AssertPackagePrefix checks if a package is installed with a version with the prefix
 func (h *Host) AssertPackagePrefix(pkg string, semver string) {
 	state := h.State()
-	packageDir := filepath.Join("/opt/datadog-packages/", pkg, "")
-	list := state.ListDirectory(packageDir)
-	for _, entry := range list {
-		version, _ := strings.CutPrefix(entry.Name, packageDir)
+	versions := state.packageVersions(pkg)
+	for _, version := range versions {
 		if strings.HasPrefix(version, semver) {
 			return
 		}
 	}
-	h.t().Errorf("Semver compatible version %v not found among list of installed package %v", semver, list)
+	h.t().Errorf("Semver compatible version %v not found among installed versions %v of package %v", semver, versions, pkg)
 }
 
 // AssertPackageInstalledByPackageManager checks if a package is installed by the package manager on the host.
@@ -994,6 +992,19 @@ func (s *State) ListDirectory(path string) []FileInfo {
 		}
 	}
 	return entryList
+}
+
+// packageVersions returns the names of the version directories directly under /opt/datadog-packages/<pkg>.
+func (s *State) packageVersions(pkg string) []string {
+	packageDir := evalSymlinkPath(filepath.Join("/opt/datadog-packages", pkg), s.FS)
+	var versions []string
+	for path, entry := range s.FS {
+		if entry.IsDir && filepath.Dir(path) == packageDir {
+			versions = append(versions, entry.Name)
+		}
+	}
+	sort.Strings(versions)
+	return versions
 }
 
 // AssertDirExists asserts that a directory exists on the host with the given perms, user, and group.

@@ -125,8 +125,8 @@ func (s *upgradeScenarioSuite) TestUpgradeSuccessful() {
 }
 
 func (s *upgradeScenarioSuite) TestUpgradeSuccessfulFromDebRPM() {
-	s.RunInstallScript()
 	defer s.Purge()
+	s.RunInstallScript()
 	s.host.AssertPackageInstalledByPackageManager("datadog-agent")
 	currentVersion := s.getInstallerStatus().Packages.States["datadog-agent"].Stable
 	// Assert stable symlink exists properly
@@ -148,7 +148,7 @@ func (s *upgradeScenarioSuite) TestUpgradeSuccessfulFromDebRPM() {
 	s.setCatalog(s.testCatalog())
 
 	timestamp := s.host.LastJournaldTimestamp()
-	s.startExperiment(datadogAgent, s.pipelineAgentVersion)
+	s.mustStartExperiment(datadogAgent, s.pipelineAgentVersion)
 	s.assertSuccessfulAgentStartExperiment(timestamp, s.pipelineAgentVersion)
 
 	// Assert stable symlink still exists properly
@@ -157,7 +157,7 @@ func (s *upgradeScenarioSuite) TestUpgradeSuccessfulFromDebRPM() {
 	state.AssertSymlinkExists("/opt/datadog-packages/run/datadog-agent/"+currentVersion, "/opt/datadog-agent", "root", "root")
 
 	timestamp = s.host.LastJournaldTimestamp()
-	s.promoteExperiment(datadogAgent)
+	s.mustPromoteExperiment(datadogAgent)
 	s.assertSuccessfulAgentPromoteExperiment(timestamp, s.pipelineAgentVersion)
 	state = s.host.State()
 	state.AssertPathDoesNotExist("/opt/datadog-agent")
@@ -220,8 +220,8 @@ func (s *upgradeScenarioSuite) TestFipsUpgradeFromDebRPM() {
 }
 
 func (s *upgradeScenarioSuite) TestBackendFailure() {
-	s.RunInstallScript("DD_REMOTE_UPDATES=true")
 	defer s.Purge()
+	s.RunInstallScript("DD_REMOTE_UPDATES=true")
 	s.host.AssertPackageInstalledByInstaller("datadog-agent")
 	s.host.WaitForUnitActive(s.T(),
 		"datadog-agent.service",
@@ -233,18 +233,18 @@ func (s *upgradeScenarioSuite) TestBackendFailure() {
 	s.setCatalog(s.testCatalog())
 
 	timestamp := s.host.LastJournaldTimestamp()
-	s.startExperiment(datadogAgent, s.pipelineAgentVersion)
+	s.mustStartExperiment(datadogAgent, s.pipelineAgentVersion)
 	s.assertSuccessfulAgentStartExperiment(timestamp, s.pipelineAgentVersion)
 
 	// Receive a failure from the backend, stops the experiment
 	timestamp = s.host.LastJournaldTimestamp()
-	s.stopExperiment(datadogAgent)
+	s.mustStopExperiment(datadogAgent)
 	s.assertSuccessfulAgentStopExperiment(timestamp)
 }
 
 func (s *upgradeScenarioSuite) TestExperimentFailure() {
-	s.RunInstallScript("DD_REMOTE_UPDATES=true")
 	defer s.Purge()
+	s.RunInstallScript("DD_REMOTE_UPDATES=true")
 	s.host.AssertPackageInstalledByInstaller("datadog-agent")
 	s.host.WaitForUnitActive(s.T(),
 		"datadog-agent.service",
@@ -261,7 +261,7 @@ func (s *upgradeScenarioSuite) TestExperimentFailure() {
 
 	// Receive a failure from the experiment, stops the experiment
 	beforeStatus := s.getInstallerStatus()
-	s.stopExperiment(datadogAgent)
+	s.mustStopExperiment(datadogAgent)
 	afterStatus := s.getInstallerStatus()
 
 	require.Equal(s.T(), beforeStatus.Packages.States["datadog-agent"], afterStatus.Packages.States["datadog-agent"])
@@ -298,8 +298,8 @@ func (s *upgradeScenarioSuite) TestExperimentCurrentVersion() {
 }
 
 func (s *upgradeScenarioSuite) TestStopWithoutExperiment() {
-	s.RunInstallScript("DD_REMOTE_UPDATES=true")
 	defer s.Purge()
+	s.RunInstallScript("DD_REMOTE_UPDATES=true")
 	s.host.AssertPackageInstalledByInstaller("datadog-agent")
 	s.host.WaitForUnitActive(s.T(),
 		"datadog-agent.service",
@@ -310,7 +310,7 @@ func (s *upgradeScenarioSuite) TestStopWithoutExperiment() {
 
 	s.setCatalog(s.testCatalog())
 	beforeStatus := s.getInstallerStatus()
-	s.stopExperiment(datadogAgent)
+	s.mustStopExperiment(datadogAgent)
 
 	afterStatus := s.getInstallerStatus()
 	require.Equal(s.T(), beforeStatus.Packages.States["datadog-agent"], afterStatus.Packages.States["datadog-agent"])
@@ -508,12 +508,38 @@ func (s *upgradeScenarioSuite) stopExperiment(pkg packageName) (string, error) {
 	return s.Env().RemoteHost.Execute(cmd)
 }
 
+func (s *upgradeScenarioSuite) mustStartExperiment(pkg packageName, version string) {
+	_, err := s.startExperiment(pkg, version)
+	s.requireExperimentCommandSucceeded(err, "start", "/tmp/start_experiment.log")
+}
+
+func (s *upgradeScenarioSuite) mustPromoteExperiment(pkg packageName) {
+	_, err := s.promoteExperiment(pkg)
+	s.requireExperimentCommandSucceeded(err, "promote", "/tmp/promote_experiment.log")
+}
+
+func (s *upgradeScenarioSuite) mustStopExperiment(pkg packageName) {
+	_, err := s.stopExperiment(pkg)
+	s.requireExperimentCommandSucceeded(err, "stop", "/tmp/stop_experiment.log")
+}
+
+func (s *upgradeScenarioSuite) requireExperimentCommandSucceeded(err error, operation string, logPath string) {
+	if err == nil {
+		return
+	}
+	commandLog, logErr := s.Env().RemoteHost.Execute("cat " + logPath)
+	if logErr != nil {
+		commandLog = fmt.Sprintf("could not read %s: %v", logPath, logErr)
+	}
+	require.NoError(s.T(), err, "Failed to %s experiment: %s", operation, commandLog)
+}
+
 func (s *upgradeScenarioSuite) setCatalog(newCatalog catalog) {
 	serializedCatalog, err := json.Marshal(newCatalog)
 	s.Require().NoError(err)
 	s.T().Logf("Running: daemon set-catalog '%s'", string(serializedCatalog))
 
-	assert.Eventually(s.T(), func() bool {
+	require.Eventually(s.T(), func() bool {
 		_, err := s.Env().RemoteHost.Execute(fmt.Sprintf(
 			"sudo datadog-installer daemon set-catalog '%s'", serializedCatalog),
 		)
@@ -655,11 +681,11 @@ func (s *upgradeScenarioSuite) getInstallerStatus() (status installerStatus) {
 
 func (s *upgradeScenarioSuite) executeAgentGoldenPath() {
 	timestamp := s.host.LastJournaldTimestamp()
-	s.startExperiment(datadogAgent, s.pipelineAgentVersion)
+	s.mustStartExperiment(datadogAgent, s.pipelineAgentVersion)
 	s.assertSuccessfulAgentStartExperiment(timestamp, s.pipelineAgentVersion)
 
 	timestamp = s.host.LastJournaldTimestamp()
-	s.promoteExperiment(datadogAgent)
+	s.mustPromoteExperiment(datadogAgent)
 	s.assertSuccessfulAgentPromoteExperiment(timestamp, s.pipelineAgentVersion)
 }
 

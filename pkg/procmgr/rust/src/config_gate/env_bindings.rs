@@ -172,8 +172,8 @@ fn agent_service_env_var(name: &str) -> Option<String> {
     crate::platform::agent_service_env_var(name)
 }
 
-/// Gate inputs that [`ENV_BINDINGS`] does not cover: generated names, the fleet policy
-/// directory, the ECS Fargate probe, and `DD_CONF_DIR`.
+/// Gate and procmgr-logging inputs that [`ENV_BINDINGS`] does not cover: generated names,
+/// the fleet policy directory, the ECS Fargate probe, `DD_CONF_DIR`, and the log settings.
 #[cfg(any(test, feature = "test-helpers"))]
 const UNBOUND_GATE_ENV_VARS: &[&str] = &[
     "DD_DISCOVERY_ENABLED",
@@ -188,11 +188,16 @@ const UNBOUND_GATE_ENV_VARS: &[&str] = &[
     "DD_SYSTEM_PROBE_CONFIG_ENABLE_OOM_KILL",
     "DD_FLEET_POLICIES_DIR",
     "DD_CONF_DIR",
+    // Read by `crate::logging`, not by a gate, but a test that resolves them must not
+    // inherit the runner's values.
+    "DD_LOG_LEVEL",
+    "DD_LOG_FILE_MAX_SIZE",
+    "DD_LOG_FILE_MAX_ROLLS",
     "ECS_FARGATE",
     "AWS_EXECUTION_ENV",
 ];
 
-/// Environment variables that influence gate resolution, for harnesses that
+/// Environment variables that influence gate or logging resolution, for harnesses that
 /// need a hermetic daemon.
 ///
 /// Derived from [`ENV_BINDINGS`] rather than hardcoded, so adding a binding covers it
@@ -279,6 +284,9 @@ mod tests {
             "DD_SYSTEM_PROBE_CONFIG_ENABLE_OOM_KILL",
             "DD_FLEET_POLICIES_DIR",
             "DD_CONF_DIR",
+            "DD_LOG_LEVEL",
+            "DD_LOG_FILE_MAX_SIZE",
+            "DD_LOG_FILE_MAX_ROLLS",
             "ECS_FARGATE",
             "AWS_EXECUTION_ENV",
         ] {
