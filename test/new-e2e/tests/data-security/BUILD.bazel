@@ -13,6 +13,7 @@ dd_agent_go_test(
     name = "data-security_test",
     srcs = [
         "mysql_provisioner.go",  # keep
+        "mysql_rc_test.go",
         "mysql_scan_test.go",
         "mysql_scenarios.go",  # keep
         "postgres_provisioner.go",  # keep

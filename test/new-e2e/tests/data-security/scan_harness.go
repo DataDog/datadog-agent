@@ -215,7 +215,7 @@ type rcSuite interface {
 type rcScenario struct {
 	Name       string            `yaml:"name"`
 	RC         map[string]any    `yaml:"rc"`
-	ApplyState string            `yaml:"apply_state"`
+	ApplyState string            `yaml:"apply_state"` // acknowledged, error or unsubscribed
 	ApplyError string            `yaml:"apply_error"` // regexp, only for apply_state: error
 	Flare      *flareExpectation `yaml:"flare"`
 	Expected   []map[string]any  `yaml:"expected"`
@@ -231,6 +231,14 @@ var rcApplyStates = map[string]state.ApplyState{
 	"error":        state.ApplyStateError,
 }
 
+// rcUnsubscribed is the apply_state of a scenario whose task the agent never receives, because
+// the provider does not subscribe to the product. A suite's scenarios are all unsubscribed or none.
+const rcUnsubscribed = "unsubscribed"
+
+// rcUnsubscribedPolls is how many agent polls must pass with the task stored in fakeintake
+// before an unsubscribed scenario checks the agent never received it.
+const rcUnsubscribedPolls = 3
+
 // clearRCConfigs drops RC configs left by a previous run (reused stack).
 func clearRCConfigs(t *testing.T, fakeintake *components.FakeIntake) {
 	fi := fakeintake.Client()
@@ -245,11 +253,18 @@ func clearRCConfigs(t *testing.T, fakeintake *components.FakeIntake) {
 func assertRCFixtures(t *testing.T, engine rcEngine) {
 	scenarios := loadRCScenarios(t, engine)
 	require.NotEmpty(t, scenarios)
+	unsubscribed := scenarios[0].ApplyState == rcUnsubscribed
 	for _, sc := range scenarios {
 		require.NotEmpty(t, sc.Name)
 		require.NotEmpty(t, sc.RC, sc.Name)
-		_, ok := rcApplyStates[sc.ApplyState]
-		require.True(t, ok, "%s: unknown apply_state %q", sc.Name, sc.ApplyState)
+		require.Equal(t, unsubscribed, sc.ApplyState == rcUnsubscribed, "%s: mixes unsubscribed and subscribed scenarios", sc.Name)
+		if unsubscribed {
+			require.Empty(t, sc.Expected, "%s: an unsubscribed task is never scanned", sc.Name)
+			require.Nil(t, sc.Flare, sc.Name)
+		} else {
+			_, ok := rcApplyStates[sc.ApplyState]
+			require.True(t, ok, "%s: unknown apply_state %q", sc.Name, sc.ApplyState)
+		}
 		if sc.ApplyError != "" {
 			require.Equal(t, "error", sc.ApplyState, "%s: apply_error needs apply_state: error", sc.Name)
 			_, err := regexp.Compile(sc.ApplyError)
@@ -276,29 +291,36 @@ func runRCScenarios(s rcSuite, engine rcEngine) {
 		assert.True(c, agent.Client.IsReady())
 	}, 2*time.Minute, 5*time.Second, "timed out waiting for the agent to be ready")
 
-	// The provider subscribes to the product only once a supported integration is configured.
-	require.EventuallyWithT(t, func(c *assert.CollectT) {
-		assert.Contains(c, agent.Client.RemoteConfig(), fmt.Sprintf("products:%q", state.ProductDataSecurityDBScanTasks))
-	}, 2*time.Minute, 5*time.Second, "timed out waiting for the agent to subscribe to the data security RC product")
+	scenarios := loadRCScenarios(t, engine)
+	require.NotEmpty(t, scenarios)
+	product := fmt.Sprintf("products:%q", state.ProductDataSecurityDBScanTasks)
+	unsubscribed := scenarios[0].ApplyState == rcUnsubscribed
+	if !unsubscribed {
+		// The provider subscribes to the product only once a supported integration is configured.
+		require.EventuallyWithT(t, func(c *assert.CollectT) {
+			assert.Contains(c, agent.Client.RemoteConfig(), product)
+		}, 2*time.Minute, 5*time.Second, "timed out waiting for the agent to subscribe to the data security RC product")
+	}
 
 	// Polls is cumulative on a reused stack: wait for it to grow instead of for it to be non-zero.
-	before, err := fi.RCStats()
-	require.NoError(t, err)
-	require.EventuallyWithT(t, func(c *assert.CollectT) {
-		stats, err := fi.RCStats()
-		require.NoError(c, err)
-		assert.Greater(c, stats.Polls, before.Polls, "agent did not poll fakeintake Remote Config")
-	}, 2*time.Minute, 5*time.Second, "timed out waiting for the agent to poll Remote Config")
+	waitRCPolls(t, fakeintake, 1)
 
-	for _, sc := range loadRCScenarios(t, engine) {
+	for _, sc := range scenarios {
 		s.Run(sc.Name, func() {
 			t := s.T()
 			payload, err := json.Marshal(sc.RC)
 			require.NoError(t, err)
+			id := fmt.Sprintf("e2e-datasec-%s-%s", sc.Name, uuid.NewString())
+			if unsubscribed {
+				require.NoError(t, fi.RCAddConfig("", state.ProductDataSecurityDBScanTasks, id, "scan-task", payload))
+				waitRCPolls(t, fakeintake, rcUnsubscribedPolls)
+				rcState := agent.Client.RemoteConfig()
+				assert.NotContains(t, rcState, product, "the agent subscribed to the data security RC product")
+				assert.NotContains(t, rcState, id, "the agent received the scan task")
+				return
+			}
 			applyState, ok := rcApplyStates[sc.ApplyState]
 			require.True(t, ok, "unknown apply_state %q", sc.ApplyState)
-
-			id := fmt.Sprintf("e2e-datasec-%s-%s", sc.Name, uuid.NewString())
 			require.NoError(t, fi.RCAddConfig("", state.ProductDataSecurityDBScanTasks, id, "scan-task", payload))
 
 			pattern := fmt.Sprintf(`config_states:\{id:%q[^}]*apply_state:%d`, id, applyState)
@@ -325,6 +347,18 @@ func runRCScenarios(s rcSuite, engine rcEngine) {
 			}
 		})
 	}
+}
+
+// waitRCPolls waits until the agent has polled fakeintake Remote Config n more times.
+func waitRCPolls(t *testing.T, fakeintake *components.FakeIntake, n uint64) {
+	fi := fakeintake.Client()
+	before, err := fi.RCStats()
+	require.NoError(t, err)
+	require.EventuallyWithT(t, func(c *assert.CollectT) {
+		stats, err := fi.RCStats()
+		require.NoError(c, err)
+		assert.GreaterOrEqual(c, stats.Polls, before.Polls+n, "agent did not poll fakeintake Remote Config")
+	}, 2*time.Minute, 5*time.Second, "timed out waiting for the agent to poll Remote Config")
 }
 
 func assertFlareScrubbed(t *testing.T, agent *components.RemoteHostAgent, fakeintake *components.FakeIntake, expected flareExpectation) {
