@@ -7,8 +7,10 @@ package byohost
 
 import (
 	"bufio"
+	"errors"
 	"fmt"
 	"io"
+	"log"
 	"net"
 	"net/url"
 	"os"
@@ -176,18 +178,28 @@ func bridgeListener(listener net.Listener, port uint32) {
 	for {
 		conn, err := listener.Accept()
 		if err != nil {
+			if !errors.Is(err, net.ErrClosed) {
+				log.Printf("byohost: accepting on the fakeintake forward: %v", err)
+			}
 			return
 		}
 		go func(conn net.Conn) {
 			defer conn.Close()
 			local, err := net.Dial("tcp", fmt.Sprintf("127.0.0.1:%d", port))
 			if err != nil {
+				log.Printf("byohost: dialing the fakeintake: %v", err)
 				return
 			}
 			defer local.Close()
 			done := make(chan struct{}, 2)
-			go func() { io.Copy(local, conn); done <- struct{}{} }()
-			go func() { io.Copy(conn, local); done <- struct{}{} }()
+			relay := func(from, to net.Conn) {
+				defer func() { done <- struct{}{} }()
+				if _, err := io.Copy(to, from); err != nil && !errors.Is(err, io.EOF) {
+					log.Printf("byohost: relaying %s -> %s: %v", from.RemoteAddr(), to.RemoteAddr(), err)
+				}
+			}
+			go relay(conn, local)
+			go relay(local, conn)
 			<-done
 			<-done
 		}(conn)
