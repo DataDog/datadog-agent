@@ -7,7 +7,6 @@ import itertools
 import json
 import os
 import re
-import shlex
 import shutil
 import sys
 import tarfile
@@ -63,7 +62,7 @@ from tasks.libs.ciproviders.gitlab_api import (
 )
 from tasks.libs.common.color import Color, color_message
 from tasks.libs.common.git import get_common_ancestor, get_current_branch
-from tasks.libs.common.utils import get_build_flags
+from tasks.libs.common.utils import get_build_flags, join_command
 from tasks.libs.pipeline.tools import GitlabJobStatus, loop_status
 from tasks.libs.releasing.json import load_release_json
 from tasks.libs.releasing.version import VERSION_RE, check_version
@@ -1384,19 +1383,29 @@ def test(
         remote_run_config = os.path.join(remote_tmp, os.path.basename(tmp.name))
 
         args = [
-            f"-packages-run-config {remote_run_config}",
-            f"-retry {retry}",
-            "-verbose" if test_logs else "",
-            f"-run-count {run_count}",
-            f"-test-root /opt/{component}-tests",
-            f"-extra-params {test_extra_arguments}" if test_extra_arguments is not None else "",
-            f"-extra-env {shlex.quote(extra_env)}" if extra_env else "",
-            "-test-tools /opt/testing-tools",
+            "/opt/micro-vm-init.sh",
+            "-packages-run-config",
+            remote_run_config,
+            "-retry",
+            str(retry),
+            "-run-count",
+            str(run_count),
+            "-test-root",
+            f"/opt/{component}-tests",
+            "-test-tools",
+            "/opt/testing-tools",
         ]
+        if test_logs:
+            args.append("-verbose")
+        if test_extra_arguments is not None:
+            args.extend(["-extra-params", test_extra_arguments])
+        if extra_env:
+            args.extend(["-extra-env", extra_env])
+        init_cmd = join_command(args)
         for d in domains:
             info(f"[+] Running tests on {d}")
             d.copy(ctx, f"{tmp.name}", remote_tmp)
-            d.run_cmd(ctx, f"/opt/micro-vm-init.sh {' '.join(args)}", verbose=verbose, allow_fail=True)
+            d.run_cmd(ctx, init_cmd, verbose=verbose, allow_fail=True)
 
             info(f"[+] Showing summary of results for {d}")
             d.run_cmd(ctx, "/opt/testing-tools/test-json-review", verbose=verbose, allow_fail=True)
