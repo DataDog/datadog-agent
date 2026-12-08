@@ -638,6 +638,14 @@ properties:
                 node_type: setting
                 type: number
                 default: 1
+          opt_in_only:
+            node_type: setting
+            type: boolean
+            default: false
+            description: >-
+              When true alongside smart_severity_profiles.enabled, only sources
+              with smart_severity_profiles.enabled: true use smart severity
+              profiles and only their services are scored by scopedAnomalyScorer.
       tag_pattern_hash:
         node_type: setting
         type: boolean
