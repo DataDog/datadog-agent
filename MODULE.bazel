@@ -176,6 +176,8 @@ single_version_override(
         "//bazel/patches:rules_go-msgo-fips-stdlib-tags.patch",
         # https://github.com/bazel-contrib/rules_go/issues/4838
         "//bazel/patches:rules_go-windows-pdb.patch",
+        # Standalone go_binary Go 1.20+ covdata builds: skip lcov bincov exit hook and C --coverage extldflag.
+        "//bazel/patches:rules_go-go-cover-binary.patch",
     ],
 )
 
