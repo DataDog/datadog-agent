@@ -864,6 +864,7 @@ func (o *observerImpl) run() {
 			}
 		case <-ticker.C:
 			o.engine.flushFilteredMetrics()
+			o.metricFilter.maybeShrinkServiceCache()
 			o.publishSeriesFreshness()
 			o.engine.publishMetricKindTelemetry(o.telemetry)
 			continue
