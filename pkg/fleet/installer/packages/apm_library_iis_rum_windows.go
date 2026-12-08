@@ -96,7 +96,7 @@ func preRemoveAPMLibraryIISRum(ctx HookContext) (err error) {
 	return runIISRumTools(ctx, installDir, "Uninstall-Datadog-RUMModule")
 }
 
-// asyncPreRemoveHookAPMLibraryIISRum keeps a version directory while IIS still loads its DLL.
+// asyncPreRemoveHookAPMLibraryIISRum keeps a version directory while applicationHost.config references its DLL.
 // The repository deletes old versions before the new postInstall points the module away from them.
 func asyncPreRemoveHookAPMLibraryIISRum(_ context.Context, pkgRepositoryPath string) (bool, error) {
 	systemDir, err := windows.GetSystemDirectory()

@@ -28,7 +28,7 @@ func TestIISConfigReferencesIISRumVersion(t *testing.T) {
 		config string
 		want   bool
 	}{
-		{"referenced", `<add name="DatadogRumModule" image="C:\ProgramData\Datadog\Installer\packages\datadog-apm-library-iis-rum\1.0.0\library\injector_IIS.dll" />`, true},
+		{"referenced", `<add name="DDRumModule" image="C:\ProgramData\Datadog\Installer\packages\datadog-apm-library-iis-rum\1.0.0\library\injector_IIS.dll" />`, true},
 		{"different case", `<add image="c:\programdata\datadog\installer\packages\DATADOG-APM-LIBRARY-IIS-RUM\1.0.0\Library\Injector_IIS.dll" />`, true},
 		{"other version", `<add image="C:\ProgramData\Datadog\Installer\packages\datadog-apm-library-iis-rum\1.1.0\library\injector_IIS.dll" />`, false},
 		{"no reference", `<globalModules><add name="UriCacheModule" image="%windir%\System32\inetsrv\cachuri.dll" /></globalModules>`, false},
