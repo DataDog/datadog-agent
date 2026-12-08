@@ -19,8 +19,8 @@
 // The file system is the only window state. A window is open while new/<ts> exists, and a commit
 // is a rename into that directory. A lock keeps commits from overlapping with CloseWindow, so a
 // commit lands in the window before CloseWindow moves the directory to cur, or fails with
-// ErrNotOpen. Every transition is a single rename, mkdir or rmdir, so a crash leaves each window
-// and each committed payload in exactly one place. New recovers from that state.
+// ErrNotOpen. Every transition is a single rename, mkdir or rmdir, so a process crash leaves each
+// window and each committed payload in exactly one place. New recovers from that state.
 //
 // All areas must be on one file system. The spool must be the only writer of its root, both while
 // a process uses it and between processes. The spool recovers from its own crashes, but it does
