@@ -379,6 +379,16 @@ func decodeGPU(calls map[string]DumpCall) (GPU, error) {
 		get(names[1], into(&link.RemoteType))
 		get(names[2], into(&link.RemotePCI))
 		get(names[3], into(&link.Version))
+		if call, ok := calls[remoteLinkIDKey(port)]; ok {
+			val, err := decodeFieldValue(call)
+			if err != nil {
+				errs = append(errs, fmt.Errorf("%s: %w", remoteLinkIDKey(port), err))
+			} else {
+				link.RemoteLinkID = Answer[uint32]{Value: uint32(val.Value), Ret: val.Ret}
+			}
+		} else {
+			link.RemoteLinkID = Fail[uint32](nvml.ERROR_NOT_SUPPORTED)
+		}
 	}
 	return gpu, errors.Join(errs...)
 }
@@ -500,6 +510,10 @@ func p2pKey(capability nvml.GpuP2PCapsIndex) string {
 	return "GetP2PStatus(" + strconv.Itoa(int(capability)) + ")"
 }
 
+func remoteLinkIDKey(port int) string {
+	return fmt.Sprintf("GetFieldValues(id=%d,scope=%d)", nvml.FI_DEV_NVLINK_REMOTE_NVLINK_ID, port)
+}
+
 // linkKeys are the dump keys of the per-port getters: state, remote type,
 // remote PCI info and version.
 func linkKeys(port int) [4]string {
@@ -540,10 +554,11 @@ func Export(p *Platform, dir string, manifest Manifest) error {
 		// Like dump, record one port past the last, so the end is explicit.
 		for port := 0; port <= len(gpu.Links); port++ {
 			link := Link{
-				State:      Fail[nvml.EnableState](nvml.ERROR_INVALID_ARGUMENT),
-				RemoteType: Fail[nvml.IntNvLinkDeviceType](nvml.ERROR_INVALID_ARGUMENT),
-				RemotePCI:  Fail[nvml.PciInfo](nvml.ERROR_INVALID_ARGUMENT),
-				Version:    Fail[uint32](nvml.ERROR_INVALID_ARGUMENT),
+				State:        Fail[nvml.EnableState](nvml.ERROR_INVALID_ARGUMENT),
+				RemoteType:   Fail[nvml.IntNvLinkDeviceType](nvml.ERROR_INVALID_ARGUMENT),
+				RemotePCI:    Fail[nvml.PciInfo](nvml.ERROR_INVALID_ARGUMENT),
+				RemoteLinkID: Fail[uint32](nvml.ERROR_INVALID_ARGUMENT),
+				Version:      Fail[uint32](nvml.ERROR_INVALID_ARGUMENT),
 			}
 			if port < len(gpu.Links) {
 				link = gpu.Links[port]
@@ -553,6 +568,11 @@ func Export(p *Platform, dir string, manifest Manifest) error {
 			calls[names[1]] = encode(link.RemoteType)
 			calls[names[2]] = encode(link.RemotePCI)
 			calls[names[3]] = encode(link.Version)
+			remoteLinkCall := DumpCall{Ret: ReturnName(link.RemoteLinkID.Ret)}
+			if link.RemoteLinkID.Ret == nvml.SUCCESS {
+				remoteLinkCall.Value = encodeFieldValue(uint64(link.RemoteLinkID.Value))
+			}
+			calls[remoteLinkIDKey(port)] = remoteLinkCall
 		}
 		dump.Devices = append(dump.Devices, DumpDevice{Index: i, Calls: calls})
 	}

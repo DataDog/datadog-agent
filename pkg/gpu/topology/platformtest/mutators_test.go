@@ -44,8 +44,8 @@ func TestMutators(t *testing.T) {
 			afterPeerings := resources.NewPeeringScanner(time.Hour).Scan(time.Now(), afterDevices)
 			uuid0 := strings.ToLower(p.GPUs[0].UUID.Value)
 			assert.Equal(t,
-				len(beforePeerings[uuid0].GPUPeers)+len(beforePeerings[uuid0].UnresolvedNVLinks),
-				len(afterPeerings[uuid0].GPUPeers)+len(afterPeerings[uuid0].UnresolvedNVLinks),
+				len(beforePeerings[uuid0].GPUPeers)+len(beforePeerings[uuid0].Links),
+				len(afterPeerings[uuid0].GPUPeers)+len(afterPeerings[uuid0].Links),
 			)
 		})
 
@@ -90,10 +90,13 @@ func TestDeviceRemovedLeavesDanglingLinks(t *testing.T) {
 	require.Len(t, devices, 2)
 
 	peerings := resources.NewPeeringScanner(time.Hour).Scan(time.Now(), devices)
-	for i, wantUnresolved := range []int{2, 1} {
+	for i, wantLinks := range []int{2, 1} {
 		uuid := strings.ToLower(devices[i].GetDeviceInfo().UUID)
 		assert.Empty(t, peerings[uuid].GPUPeers, "GPU %d", i)
-		assert.Len(t, peerings[uuid].UnresolvedNVLinks, wantUnresolved, "GPU %d", i)
+		assert.Len(t, peerings[uuid].Links, wantLinks, "GPU %d", i)
+		for _, link := range peerings[uuid].Links {
+			assert.Empty(t, link.RemoteGPUUUID, "GPU %d", i)
+		}
 	}
 }
 

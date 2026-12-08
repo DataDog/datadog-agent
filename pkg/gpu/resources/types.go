@@ -45,12 +45,13 @@ type Device struct {
 	Platform           *Platform `json:"platform,omitempty"`
 	HostLink           *HostLink `json:"host_link,omitempty"`
 
-	// GPUPeers lists the host-local GPUs that are directly attached over NVLink or that report
-	// at least one supported P2P capability, ordered by UUID.
+	// GPUPeers lists the host-local GPUs that report at least one supported P2P capability
+	// or are directly attached over NVLink, ordered by UUID.
 	GPUPeers []GPUPeer `json:"gpu_peers,omitempty"`
-	// UnresolvedNVLinks lists the NVLink ports whose remote end is not a host-local GPU,
-	// ordered by port. Switch ports stay here until switch identities are published.
-	UnresolvedNVLinks []UnresolvedNVLink `json:"unresolved_nvlinks,omitempty"`
+	// Links lists each present local GPU-to-GPU or GPU-to-switch interconnect port, ordered
+	// by port. Identifying the remote end fills in remote_gpu_uuid, remote_switch_id,
+	// remote_port, or remote_pci_bus_id without moving the entry between arrays.
+	Links []Link `json:"links,omitempty"`
 }
 
 // Platform is the GPU's hardware platform placement.
@@ -75,7 +76,6 @@ type HostLink struct {
 type GPUPeer struct {
 	UUID            string           `json:"gpu_uuid"`
 	P2PCapabilities *P2PCapabilities `json:"p2p_capabilities,omitempty"`
-	DirectNVLinks   []DirectNVLink   `json:"direct_nvlinks,omitempty"`
 }
 
 // P2PCapabilities holds the peer-to-peer capabilities of an ordered GPU pair: true is supported,
@@ -88,19 +88,37 @@ type P2PCapabilities struct {
 	PCI     *bool `json:"pci,omitempty"`
 }
 
-// DirectNVLink is one local NVLink port that terminates at a peer GPU.
-type DirectNVLink struct {
-	Port           int32  `json:"nvlink_port"`
-	RemotePCIBusID string `json:"remote_pci_bus_id,omitempty"`
+// Link is one local GPU-to-GPU or GPU-to-switch interconnect port on a physical GPU.
+type Link struct {
+	Protocol       string `json:"protocol"`
+	Port           int32  `json:"port"`
 	Version        string `json:"version,omitempty"`
+	RemoteType     string `json:"remote_type"`
+	RemoteGPUUUID  string `json:"remote_gpu_uuid,omitempty"`
+	RemoteSwitchID string `json:"remote_switch_id,omitempty"`
+	RemotePort     *int32 `json:"remote_port,omitempty"`
+	RemotePCIBusID string `json:"remote_pci_bus_id,omitempty"`
 }
 
-// UnresolvedNVLink is one local NVLink port without a resolved GPU or switch identity.
-type UnresolvedNVLink struct {
-	Port           int32  `json:"nvlink_port"`
-	RemoteType     string `json:"remote_type,omitempty"`
-	RemotePCIBusID string `json:"remote_pci_bus_id,omitempty"`
-	Version        string `json:"version,omitempty"`
+// NVSwitch contains a node-visible NVSwitch's static resource fields.
+type NVSwitch struct {
+	ID              string `json:"id"`
+	IdentityKind    string `json:"identity_kind"`
+	Hostname        string `json:"hostname,omitempty"`
+	FirmwareVersion string `json:"firmware_version,omitempty"`
+	PhysicalID      *int32 `json:"physical_id,omitempty"`
+	PCIBusID        string `json:"pci_bus_id,omitempty"`
+	PCIDeviceID     string `json:"pci_device_id,omitempty"`
+}
+
+// ResourceKey returns the normalized, globally unique key for an NVSwitch.
+func (s NVSwitch) ResourceKey() string { return strings.ToLower(s.ID) }
+
+// MarshalJSON normalizes id so it always matches ResourceKey.
+func (s NVSwitch) MarshalJSON() ([]byte, error) {
+	type nvswitchJSON NVSwitch
+	s.ID = strings.ToLower(s.ID)
+	return json.Marshal(nvswitchJSON(s))
 }
 
 // ResourceKey returns the normalized, globally unique key for a physical GPU.

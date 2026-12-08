@@ -175,45 +175,29 @@
                 "type": "boolean"
               }
             }
-          },
-          "direct_nvlinks": {
-            "type": "array",
-            "items": {
-              "type": "object",
-              "properties": {
-                "nvlink_port": {
-                  "type": "int32",
-                  "required": true
-                },
-                "remote_nvlink_port": {
-                  "type": "int32"
-                },
-                "remote_pci_bus_id": {
-                  "type": "string"
-                },
-                "version": {
-                  "type": "string"
-                }
-              }
-            }
           }
         }
       }
     },
-    "switch_connections": {
-      "type": "array"
-    },
-    "unresolved_nvlinks": {
+    "links": {
       "type": "array",
       "items": {
         "type": "object",
         "properties": {
-          "nvlink_port": {
+          "protocol": {
+            "type": "string",
+            "required": true
+          },
+          "port": {
             "type": "int32",
             "required": true
           },
+          "version": {
+            "type": "string"
+          },
           "remote_type": {
             "type": "string",
+            "required": true,
             "enum": [
               "gpu",
               "switch",
@@ -221,13 +205,16 @@
               "unknown"
             ]
           },
-          "remote_pci_bus_id": {
+          "remote_gpu_uuid": {
+            "type": "string"
+          },
+          "remote_switch_id": {
             "type": "string"
           },
           "remote_port": {
             "type": "int32"
           },
-          "version": {
+          "remote_pci_bus_id": {
             "type": "string"
           }
         }

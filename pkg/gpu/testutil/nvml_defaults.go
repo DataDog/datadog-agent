@@ -139,6 +139,7 @@ var DefaultFieldValues = map[uint32]MockFieldValue{
 	nvml.FI_DEV_NVLINK_COUNT_XMIT_BYTES:                      NewFieldValue(6000),
 	nvml.FI_DEV_NVLINK_GET_SPEED:                             NewFieldValue(25000),
 	nvml.FI_DEV_NVLINK_SPEED_MBPS_COMMON:                     NewFieldValue(24000),
+	nvml.FI_DEV_NVLINK_REMOTE_NVLINK_ID:                      FieldError(nvml.ERROR_NOT_SUPPORTED),
 	nvml.FI_DEV_NVSWITCH_CONNECTED_LINK_COUNT:                NewFieldValue(16),
 	nvml.FI_DEV_GET_GPU_RECOVERY_ACTION:                      NewFieldValue(uint64(nvml.GPU_RECOVERY_ACTION_NONE)),
 	nvml.FI_DEV_NVLINK_CRC_DATA_ERROR_COUNT_TOTAL:            NewFieldValue(1),

@@ -1,0 +1,54 @@
+{
+  "source": "dd-source PR #228202 (domains/redapl/shared/udm/specs/resources/generic/gpu_nvswitch.yaml)",
+  "resource_type": "gpu_nvswitch",
+  "host_relationship": {
+    "references": "host_v2",
+    "type": "contains",
+    "direction": "inbound",
+    "source": ".hostname"
+  },
+  "properties": {
+    "id": {
+      "type": "string",
+      "required": true
+    },
+    "identity_kind": {
+      "type": "string",
+      "required": true,
+      "enum": [
+        "nvswitch_uuid",
+        "node_guid"
+      ]
+    },
+    "hostname": {
+      "type": "string"
+    },
+    "pci_bus_id": {
+      "type": "string"
+    },
+    "pci_device_id": {
+      "type": "string"
+    },
+    "firmware_version": {
+      "type": "string"
+    },
+    "physical_id": {
+      "type": "int32"
+    },
+    "pci_subsystem_id": {
+      "type": "string"
+    },
+    "rack": {
+      "type": "string"
+    },
+    "chassis_serial": {
+      "type": "string"
+    },
+    "slot_number": {
+      "type": "int32"
+    },
+    "tray_index": {
+      "type": "int32"
+    }
+  }
+}

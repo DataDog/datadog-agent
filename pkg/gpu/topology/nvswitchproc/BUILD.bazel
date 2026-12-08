@@ -1,0 +1,20 @@
+load("@rules_go//go:def.bzl", "go_library")
+load("//bazel/rules/go:dd_agent_go_test.bzl", "dd_agent_go_test")
+
+go_library(
+    name = "nvswitchproc",
+    srcs = ["reader.go"],
+    importpath = "github.com/DataDog/datadog-agent/pkg/gpu/topology/nvswitchproc",
+    visibility = ["//visibility:public"],
+    deps = ["//pkg/util/kernel"],
+)
+
+dd_agent_go_test(
+    name = "nvswitchproc_test",
+    srcs = ["reader_test.go"],
+    embed = [":nvswitchproc"],
+    deps = [
+        "//pkg/util/kernel",
+        "@com_github_stretchr_testify//require",
+    ],
+)

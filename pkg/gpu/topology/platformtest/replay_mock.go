@@ -69,6 +69,7 @@ func deviceOptions(p *Platform, index int) []testutil.NvmlDeviceOption {
 	// bounds checks win over mock gates such as DeviceFeatureVGPU.
 	states := make([]nvml.EnableState, len(gpu.Links))
 	stateErrors := map[int]nvml.Return{}
+	remoteLinkIDs := map[uint32]testutil.MockFieldValue{}
 	generation := 0
 	for port, link := range gpu.Links {
 		states[port] = link.State.Value
@@ -77,6 +78,11 @@ func deviceOptions(p *Platform, index int) []testutil.NvmlDeviceOption {
 		}
 		if link.Version.Ret == nvml.SUCCESS {
 			generation = max(generation, int(link.Version.Value))
+		}
+		if link.RemoteLinkID.Ret == nvml.SUCCESS {
+			remoteLinkIDs[uint32(port)] = testutil.NewFieldValue(uint64(link.RemoteLinkID.Value))
+		} else if link.RemoteLinkID.Ret != 0 {
+			remoteLinkIDs[uint32(port)] = testutil.FieldError(link.RemoteLinkID.Ret)
 		}
 	}
 	if len(gpu.Links) > 0 {
@@ -95,6 +101,9 @@ func deviceOptions(p *Platform, index int) []testutil.NvmlDeviceOption {
 				ValueType: nvml.VALUE_TYPE_UNSIGNED_INT,
 				Return:    gpu.NVLinkCount.Ret,
 			},
+		}),
+		testutil.WithScopedFieldValues(map[uint32]map[uint32]testutil.MockFieldValue{
+			nvml.FI_DEV_NVLINK_REMOTE_NVLINK_ID: remoteLinkIDs,
 		}),
 	)
 

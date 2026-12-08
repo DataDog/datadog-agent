@@ -211,10 +211,11 @@ func (b *Builder) GPU(parent PCINode, busID string, opts ...GPUOption) int {
 	}
 	for port := range gpu.Links {
 		gpu.Links[port] = Link{
-			State:      OK(nvml.FEATURE_DISABLED),
-			RemoteType: Fail[nvml.IntNvLinkDeviceType](nvml.ERROR_NOT_SUPPORTED),
-			RemotePCI:  Fail[nvml.PciInfo](nvml.ERROR_NOT_SUPPORTED),
-			Version:    OK(cfg.nvlinkVersion),
+			State:        OK(nvml.FEATURE_DISABLED),
+			RemoteType:   Fail[nvml.IntNvLinkDeviceType](nvml.ERROR_NOT_SUPPORTED),
+			RemotePCI:    Fail[nvml.PciInfo](nvml.ERROR_NOT_SUPPORTED),
+			RemoteLinkID: Fail[uint32](nvml.ERROR_NOT_SUPPORTED),
+			Version:      OK(cfg.nvlinkVersion),
 		}
 	}
 	b.p.GPUs = append(b.p.GPUs, gpu)
@@ -231,10 +232,26 @@ func (b *Builder) NVLink(a, portA, c, portB int) {
 	b.linked[PairKey{c, a}] = true
 }
 
+// NVSwitch adds an NVSwitch below parent, registers its /proc/driver/nvidia-nvswitch
+// information file, and returns its PCI info for SwitchLink / SwitchLinkPort.
+func (b *Builder) NVSwitch(parent PCINode, busID, uuid, biosVersion, locationID string) nvml.PciInfo {
+	busID = strings.ToLower(busID)
+	b.Device(parent, busID, nvidiaVendor, 0x068000)
+	b.p.Proc.File(path.Join("driver/nvidia-nvswitch/devices", busID, "information"),
+		fmt.Sprintf("BIOS Version: %s\nUUID: %s\nPhysical location ID: %s\n", biosVersion, uuid, locationID))
+	return MustParseBusID(busID)
+}
+
 // SwitchLink attaches a port of a GPU to an NVSwitch, which NVML reports at
 // remote; pass PlaceholderPCI for NVLink 5 platforms.
 func (b *Builder) SwitchLink(gpu, port int, remote nvml.PciInfo) {
 	b.connect(gpu, port, nvml.NVLINK_DEVICE_TYPE_SWITCH, remote)
+}
+
+// SwitchLinkPort attaches a port of a GPU to a specific switch-side port on an NVSwitch.
+func (b *Builder) SwitchLinkPort(gpu, port int, remote nvml.PciInfo, remotePort uint32) {
+	b.connect(gpu, port, nvml.NVLINK_DEVICE_TYPE_SWITCH, remote)
+	b.p.GPUs[gpu].Links[port].RemoteLinkID = OK(remotePort)
 }
 
 // Linked marks two GPUs as reaching each other over NVLink through switches,

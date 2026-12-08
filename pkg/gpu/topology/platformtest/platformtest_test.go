@@ -8,6 +8,7 @@
 package platformtest
 
 import (
+	"encoding/json"
 	"fmt"
 	"os"
 	"path"
@@ -22,8 +23,11 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	configmock "github.com/DataDog/datadog-agent/pkg/config/mock"
 	"github.com/DataDog/datadog-agent/pkg/gpu/resources"
 	"github.com/DataDog/datadog-agent/pkg/gpu/safenvml"
+	"github.com/DataDog/datadog-agent/pkg/proto/pbgo/genresources"
+	"google.golang.org/protobuf/proto"
 )
 
 // replayedDevices replays p and returns the physical GPUs the agent sees, in
@@ -82,18 +86,75 @@ func TestHGXH100(t *testing.T) {
 		gpu := peering[strings.ToLower(info.UUID)]
 		require.Len(t, gpu.GPUPeers, 7, "GPU %d", i)
 		for _, peer := range gpu.GPUPeers {
-			assert.Empty(t, peer.DirectNVLinks, "GPU %d: links go through NVSwitches", i)
 			assert.Equal(t, &nvlinkP2P, peer.P2PCapabilities, "GPU %d to %s", i, peer.UUID)
 		}
-		require.Len(t, gpu.UnresolvedNVLinks, 18, "GPU %d", i)
+		require.Len(t, gpu.Links, 18, "GPU %d", i)
 		perSwitch := map[string]int{}
-		for _, link := range gpu.UnresolvedNVLinks {
+		for _, link := range gpu.Links {
+			assert.Equal(t, "nvlink", link.Protocol)
 			assert.Equal(t, "switch", link.RemoteType)
+			assert.NotEmpty(t, link.RemoteSwitchID)
+			assert.Equal(t, strings.ToLower(link.RemoteSwitchID), link.RemoteSwitchID)
+			assert.NotNil(t, link.RemotePort)
 			assert.Equal(t, "4.0", link.Version)
 			perSwitch[link.RemotePCIBusID]++
 		}
 		assert.Equal(t, map[string]int{"0000:c1:00.0": 5, "0000:c2:00.0": 4, "0000:c3:00.0": 4, "0000:c4:00.0": 5}, perSwitch, "GPU %d", i)
 	}
+}
+
+type platformEventRecorder struct {
+	payloads [][]byte
+}
+
+func (r *platformEventRecorder) EventPlatformEvent(payload []byte, _ string) {
+	r.payloads = append(r.payloads, payload)
+}
+
+func TestHGXH100PublishesNVSwitchesAndSwitchConnections(t *testing.T) {
+	Replay(t, HGXH100())
+	configmock.New(t).SetInTest("hostname", "hgx-h100-test-host")
+	cache := safenvml.NewDeviceCache()
+	require.NoError(t, cache.Refresh())
+
+	opts := resources.Options{TTL: 15 * time.Minute, MaxPerRun: 64}
+	pub, err := resources.NewPublisher(opts)
+	require.NoError(t, err)
+	dp, err := resources.NewDeviceProvider(cache, opts)
+	require.NoError(t, err)
+	sp, err := resources.NewNVSwitchProvider(opts)
+	require.NoError(t, err)
+	pub.RegisterProvider(resources.PriorityGPUDevice, dp)
+	pub.RegisterProvider(resources.PriorityNVSwitch, sp)
+
+	recorder := &platformEventRecorder{}
+	require.NoError(t, pub.Publish(time.Unix(1700000000, 0), recorder))
+	require.Len(t, recorder.payloads, 12, "8 GPUs + 4 NVSwitches")
+
+	switchKeys := map[string]bool{}
+	deviceCount := 0
+	for _, raw := range recorder.payloads {
+		var ev genresources.GenericResourceEvent
+		require.NoError(t, proto.Unmarshal(raw, &ev))
+		switch ev.Resource.Type {
+		case resources.TypeNVSwitch:
+			switchKeys[ev.Resource.Key] = true
+			require.True(t, strings.HasPrefix(ev.Resource.Key, "swx-"))
+		case resources.TypeGPUDevice:
+			deviceCount++
+			var dev resources.Device
+			require.NoError(t, json.Unmarshal(ev.Resource.FieldsJson, &dev))
+			require.Len(t, dev.Links, 18)
+			for _, link := range dev.Links {
+				require.Equal(t, "nvlink", link.Protocol)
+				require.Equal(t, "switch", link.RemoteType)
+				require.NotNil(t, link.RemotePort)
+				require.True(t, strings.HasPrefix(link.RemoteSwitchID, "swx-"))
+			}
+		}
+	}
+	require.Equal(t, 8, deviceCount)
+	require.Len(t, switchKeys, 4)
 }
 
 func TestRegistry(t *testing.T) {
