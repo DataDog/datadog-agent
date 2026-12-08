@@ -8,6 +8,7 @@ package agentimpl
 import (
 	"context"
 	"encoding/json"
+	"strings"
 	"sync"
 	"time"
 
@@ -78,6 +79,7 @@ func (m *quotaManager) sampleHostTags() ([]string, string) {
 	if env := m.cfg.GetString("env"); env != "" {
 		tags = append(tags, "env:"+env)
 	}
+	tags = splitTagValues(tags, m.cfg.GetStringMapString("tag_value_split_separator"))
 	ctx, cancel := context.WithTimeout(context.Background(), hostnameTimeout)
 	defer cancel()
 	if name, err := m.hostname.Get(ctx); err == nil {
@@ -86,6 +88,26 @@ func (m *quotaManager) sampleHostTags() ([]string, string) {
 		m.log.Debugf("Logs quota enforcement: hostname lookup failed, keeping %q: %v", m.lastHostname, err)
 	}
 	return tags, m.lastHostname
+}
+
+// splitTagValues splits tag values by tag_value_split_separator, as host metadata does.
+func splitTagValues(tags []string, splits map[string]string) []string {
+	if len(splits) == 0 {
+		return tags
+	}
+	out := make([]string, 0, len(tags))
+	for _, tag := range tags {
+		name, value, ok := strings.Cut(tag, ":")
+		sep, split := splits[name]
+		if !ok || !split {
+			out = append(out, tag)
+			continue
+		}
+		for elt := range strings.SplitSeq(value, sep) {
+			out = append(out, name+":"+elt)
+		}
+	}
+	return out
 }
 
 func (m *quotaManager) startPolling() {

@@ -215,6 +215,32 @@ func TestQuotaHostTagsIncludeEnv(t *testing.T) {
 	assert.Equal(t, []string{"env:prod", "team:0"}, tags)
 }
 
+func TestQuotaHostTagsRespectSplitSeparator(t *testing.T) {
+	for _, tc := range []struct {
+		scope string
+		drop  bool
+	}{
+		{`team:a`, true},
+		{`team:b`, true},
+		{`team:a,b`, false},
+		{`NOT team:a`, false},
+		{`env:qa`, true},
+	} {
+		t.Run(tc.scope, func(t *testing.T) {
+			m := newTestQuotaManager(t, state.ProductLogsQuota)
+			cfg := m.cfg.(model.Config)
+			cfg.SetInTest("tags", []string{"team:a,b", "plain"})
+			cfg.SetInTest("env", "prod|qa")
+			cfg.SetInTest("tag_value_split_separator", map[string]string{"team": ",", "env": "|"})
+			m.onRCUpdate(quotaConfig(tc.scope), noopApply)
+
+			_, tags := m.enforcer.HostTags()
+			assert.Equal(t, []string{"env:prod", "env:qa", "plain", "team:a", "team:b"}, tags)
+			assert.Equal(t, tc.drop, m.enforcer.Check(newLocalMsg()))
+		})
+	}
+}
+
 type fakeHostname struct {
 	hostname.Component
 	get func(ctx context.Context) (string, error)
