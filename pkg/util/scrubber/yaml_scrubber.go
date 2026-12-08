@@ -56,15 +56,24 @@ type keyRename struct {
 	val    interface{}
 }
 
-func uniqueScrubbedKey(base string, exists func(string) bool) string {
-	if !exists(base) {
-		return base
+// applyKeyRenames moves each renamed value to its scrubbed key in deterministic order, appending a numeric suffix on collisions.
+func applyKeyRenames[K comparable](data map[K]interface{}, renames []keyRename, toKey func(string) K) {
+	if len(renames) == 0 {
+		return
 	}
-	for i := 1; ; i++ {
-		candidate := base + "_" + strconv.Itoa(i)
-		if !exists(candidate) {
-			return candidate
+	slices.SortFunc(renames, func(a, b keyRename) int { return cmp.Compare(a.oldKey, b.oldKey) })
+	for _, r := range renames {
+		delete(data, toKey(r.oldKey))
+	}
+	for _, r := range renames {
+		key := r.newKey
+		for i := 1; ; i++ {
+			if _, taken := data[toKey(key)]; !taken {
+				break
+			}
+			key = r.newKey + "_" + strconv.Itoa(i)
 		}
+		data[toKey(key)] = r.val
 	}
 }
 
@@ -103,19 +112,7 @@ func (c *Scrubber) walkHash(data map[interface{}]interface{}, prefix string, cal
 			renames = append(renames, keyRename{oldKey: keyString, newKey: scrubbedKey, val: data[keyString]})
 		}
 	}
-	slices.SortFunc(renames, func(a, b keyRename) int {
-		return cmp.Compare(a.oldKey, b.oldKey)
-	})
-	for _, r := range renames {
-		delete(data, r.oldKey)
-	}
-	for _, r := range renames {
-		targetKey := uniqueScrubbedKey(r.newKey, func(k string) bool {
-			_, ok := data[k]
-			return ok
-		})
-		data[targetKey] = r.val
-	}
+	applyKeyRenames(data, renames, func(k string) interface{} { return k })
 }
 
 func (c *Scrubber) walkStringMap(data map[string]interface{}, prefix string, callback scrubCallback) {
@@ -142,19 +139,7 @@ func (c *Scrubber) walkStringMap(data map[string]interface{}, prefix string, cal
 			renames = append(renames, keyRename{oldKey: k, newKey: scrubbedKey, val: data[k]})
 		}
 	}
-	slices.SortFunc(renames, func(a, b keyRename) int {
-		return cmp.Compare(a.oldKey, b.oldKey)
-	})
-	for _, r := range renames {
-		delete(data, r.oldKey)
-	}
-	for _, r := range renames {
-		targetKey := uniqueScrubbedKey(r.newKey, func(k string) bool {
-			_, ok := data[k]
-			return ok
-		})
-		data[targetKey] = r.val
-	}
+	applyKeyRenames(data, renames, func(k string) string { return k })
 }
 
 // walk will go through loaded data and call callback on every strings allowing
