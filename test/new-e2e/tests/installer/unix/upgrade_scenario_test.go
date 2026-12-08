@@ -20,6 +20,7 @@ import (
 
 	"github.com/DataDog/datadog-agent/test/new-e2e/tests/fleet/framework/daemon"
 	"github.com/DataDog/datadog-agent/test/new-e2e/tests/fleet/framework/packages"
+	"github.com/DataDog/datadog-agent/test/new-e2e/tests/fleet/framework/procmgr"
 	"github.com/DataDog/datadog-agent/test/new-e2e/tests/installer/host"
 )
 
@@ -77,7 +78,7 @@ func (s *upgradeScenarioSuite) TestUpgradeSuccessful() {
 		"datadog-agent-installer.service",
 	)
 	s.assertInstallerUnitRecords(false, "true")
-	s.Require().True(s.host.ProcmgrEnabled(), "process manager should be enabled on a default install")
+	s.Require().True(procmgr.ProcmgrConfigured(s.T(), s.Env().RemoteHost), "process manager should be enabled on a default install")
 	s.host.WaitForUnitActive(s.T(), procmgrUnit)
 	s.host.WaitForFileExists(true, "/opt/datadog-packages/run/installer.sock")
 
@@ -152,8 +153,8 @@ func (s *upgradeScenarioSuite) TestFipsUpgradeFromDebRPM() {
 	state.AssertPathDoesNotExist("/opt/datadog-agent")
 
 	s.Env().RemoteHost.MustExecute("sudo -u dd-agent /opt/datadog-packages/datadog-agent/stable/ext/ddot/embedded/bin/otel-agent version")
-	if s.host.ProcmgrEnabled() {
-		s.host.WaitForProcessesRunning(s.T(), ddotProcess)
+	if procmgr.ProcmgrConfigured(s.T(), s.Env().RemoteHost) {
+		procmgr.AssertProcessRunning(s.T(), s.Env().RemoteHost, ddotProcess)
 	} else {
 		s.host.WaitForUnitActive(s.T(), ddotUnit)
 	}

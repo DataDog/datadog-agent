@@ -21,7 +21,6 @@ import (
 	"github.com/DataDog/datadog-agent/test/new-e2e/tests/fleet/backend"
 	"github.com/DataDog/datadog-agent/test/new-e2e/tests/fleet/framework/packages"
 	"github.com/DataDog/datadog-agent/test/new-e2e/tests/fleet/framework/procmgr"
-	fleethost "github.com/DataDog/datadog-agent/test/new-e2e/tests/fleet/host"
 	"github.com/DataDog/datadog-agent/test/new-e2e/tests/fleet/suite"
 
 	"github.com/DataDog/datadog-agent/pkg/fleet/installer/fixtures"
@@ -192,13 +191,13 @@ func (s *extensionsSuite) TestExtensionSurvivesExperiment() {
 	err := s.Backend.StartExperiment("datadog-agent", targetVersion)
 	s.Require().NoError(err)
 	verifyDDOTRunning(s.T(), s.Agent)
-	s.assertDDOTManagedByProcmgrOnLinux(fleethost.LinuxExperimentInstallDir)
+	s.assertDDOTManagedByProcmgrOnLinux(procmgr.LinuxExperimentInstallDir)
 	s.Require().NotEqual(initialDDOTVersion, s.getDDOTAgentVersion(), "DDOT should be running on experiment version after start experiment")
 
 	err = s.Backend.PromoteExperiment("datadog-agent")
 	s.Require().NoError(err)
 	verifyDDOTRunning(s.T(), s.Agent)
-	s.assertDDOTManagedByProcmgrOnLinux(fleethost.LinuxStableInstallDir)
+	s.assertDDOTManagedByProcmgrOnLinux(procmgr.LinuxStableInstallDir)
 	s.Require().NotEqual(initialDDOTVersion, s.getDDOTAgentVersion(), "DDOT should remain on promoted version after promote experiment")
 }
 
@@ -212,7 +211,7 @@ func (s *extensionsSuite) assertDDOTManagedByProcmgrOnLinux(installDir string) {
 		return
 	}
 	s.Host.AssertSystemdUnitNotActive(s.T(), ddotSystemdUnit, ddotSystemdUnitExp)
-	s.Host.AssertProcessRunning(s.T(), ddotProcessName, installDir)
+	procmgr.AssertProcessRunning(s.T(), s.Env().RemoteHost, ddotProcessName, procmgr.WithInstallDir(installDir))
 	procmgr.AssertTelemetry(s.T(), s.Env().RemoteHost, ddotServiceID, ddotProcessName)
 }
 
@@ -264,7 +263,7 @@ func (s *extensionsSuite) TestDDOTAutoInstalledWithEnvVar() {
 	default:
 		s.T().Skipf("DDOT procmgr post-install checks are not defined for OS family %v", s.Env().RemoteHost.OSFamily)
 	}
-	s.Host.AssertProcessRunning(s.T(), ddotProcessName, fleethost.LinuxStableInstallDir)
+	procmgr.AssertProcessRunning(s.T(), s.Env().RemoteHost, ddotProcessName)
 
 	verifyDDOTRunning(s.T(), s.Agent)
 }
@@ -410,5 +409,5 @@ func (s *extensionsSuite) verifyDDOTServiceRemoved() {
 			s.Require().FailNow("DDOT service should be removed")
 		}
 	}
-	s.Host.AssertProcessNotRunning(s.T(), ddotProcessName, fleethost.LinuxStableInstallDir)
+	procmgr.AssertProcessNotRunning(s.T(), s.Env().RemoteHost, ddotProcessName)
 }
