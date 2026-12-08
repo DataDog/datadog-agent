@@ -12,7 +12,7 @@ WITH events AS (
             '@smp.ci_job_id', '@smp.analysis_end', '@smp.job_id'
         ],
         event_type => 'test',
-        filter => '@test.service:datadog-agent-smp-experiment-health @smp.report_kind:experiment_health @smp.report_version:2 @smp.context:pr'
+        filter => '@test.service:datadog-agent-smp-experiment-health @smp.report_kind:experiment_health @smp.report_version:2 @smp.context:pr -@test.name:"analysis::statistical_stability"'
     ) AS (
         pr_number VARCHAR, experiment VARCHAR, check_kind VARCHAR,
         check_name VARCHAR, outcome VARCHAR, parent_pipeline VARCHAR,

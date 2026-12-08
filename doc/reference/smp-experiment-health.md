@@ -16,10 +16,10 @@ The upload uses the new service, environment `ci`. It has no automatic retries a
 | --- | --- | --- | --- |
 | Bounds | All comparison replicas pass, with positive total | At least one replica fails | Missing result, zero replicas, or invalid counts |
 | Optimization goal | No significant degradation | Significant change without improvement | Configured goal has no usable result |
-| Analysis | No synthetic pass row | No performance failure row | Analysis error or statistical instability |
+| Analysis | No synthetic pass row | No performance failure row | Analysis error |
 | Execution | No synthetic pass row | No performance failure row | Failed replica groups or absent selected experiment |
 
-An ignored regression remains a failure. `smp.ignores_regressions` records the experiment policy. `smp.statistically_erratic` records the analysis flag. Statistical instability also creates an analysis error row. Recovered replica failures remain visible with their original `is_dead` value.
+An ignored regression remains a failure. `smp.ignores_regressions` records the experiment policy. The optimization result retains the analysis flag as `smp.statistically_erratic` metadata. Dashboard queries exclude the historical `analysis::statistical_stability` testcase. Actual analysis errors remain visible. Recovered replica failures remain visible with their original `is_dead` value.
 
 The inventory comes from the same selection manifest and inputs as submission. The renderer reads expected checks from the selected experiment definitions. It emits errors for missing experiments and checks. Bounds-only experiments and experiments with `optimization_goal: none` have no synthetic optimization goal.
 
@@ -68,6 +68,14 @@ The [latest-check query](../../test/regression/reporting/latest-pr.sql) implemen
 Apply experiment, test name, and PR filters after whole-run selection in a structured analysis dataset. Use search filters such as `experiment:$experiment.value`. Verify single values, multiple values, wildcards, and empty selections with rendered snapshots.
 
 Latest means latest reported within the selected time window, per experiment. It does not mean current PR head, or that every check passed in a PR. Keep source commit and run links visible. Main can have no results for experiments outside the manifest's `always` group.
+
+## PR reporting coverage
+
+The [coverage query](../../test/regression/reporting/pr-coverage.sql) counts distinct PRs with a report for each experiment. The denominator counts distinct PRs with any container SMP health report in the selected time window. Reruns count once per PR. A report with an error still counts as a report.
+
+Coverage is `100 * PRs with the experiment / PRs with any report`. The query computes the denominator before the experiment filter selects rows. PR, test name, and unit filters do not apply to this section. Only experiments reported at least once in the time window appear.
+
+This measures reporting coverage among observed SMP PRs. It does not measure coverage of every repository PR or prove successful experiment completion. PRs whose health report never uploaded are outside the denominator.
 
 ## Impact review
 

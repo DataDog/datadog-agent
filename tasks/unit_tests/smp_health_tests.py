@@ -231,6 +231,20 @@ class TestHealthOutcomes(unittest.TestCase):
                 report['experiments'][0]['bounds_checks'][0].update(pass_count=passed, total_count=total)
                 self.assertEqual(self.payload(report)['evaluations'][0]['outcome'], outcome)
 
+    def test_statistical_instability_remains_goal_metadata(self):
+        for significant, expected_outcome in [(False, 'pass'), (True, 'fail')]:
+            with self.subTest(significant=significant):
+                report = report_fixture()
+                report['experiments'][0]['optimization_goal']['result'].update(
+                    is_erratic=True, is_significant_change=significant, is_improvement=False
+                )
+                payload = self.payload(report)
+                self.assertEqual([row['kind'] for row in payload['evaluations']], ['bounds', 'optimization_goal'])
+                goal = payload['evaluations'][1]
+                self.assertEqual(goal['outcome'], expected_outcome)
+                self.assertEqual(goal['tags']['smp.statistically_erratic'], 'true')
+                self.assertEqual(payload['errors'], 0)
+
     def test_missing_selected_experiment_and_check_are_errors(self):
         expected = {'missing': {'bounds': ['memory'], 'optimization_goal': 'cpu', 'erratic': False}}
         rows = [row for row in self.payload(expected=expected)['evaluations'] if row['experiment'] == 'missing']
@@ -281,11 +295,11 @@ class TestHealthOutcomes(unittest.TestCase):
             }
         ]
         payload = self.payload(report)
-        self.assertEqual(payload['errors'], 3)
+        self.assertEqual(payload['errors'], 2)
         self.assertEqual(payload['failures'], 2)
         diagnostic = next(row for row in payload['evaluations'] if row['kind'] == 'execution')
         self.assertIn('"is_dead": false', diagnostic['details'])
-        self.assertEqual(len({row['tags']['smp.evaluation_id'] for row in payload['evaluations']}), 5)
+        self.assertEqual(len({row['tags']['smp.evaluation_id'] for row in payload['evaluations']}), 4)
 
     def test_duplicates_and_unknown_schema_fail_closed(self):
         report = report_fixture()
@@ -327,6 +341,22 @@ class TestHealthContext(unittest.TestCase):
 
 
 class TestHealthViews(unittest.TestCase):
+    def test_coverage_counts_prs_once_and_keeps_the_full_denominator(self):
+        sql = Path('test/regression/reporting/pr-coverage.sql').read_text()
+        reduction = sql[sql.index('experiment_counts AS (') :]
+        db = sqlite3.connect(':memory:')
+        db.execute('CREATE TABLE events (pr_number TEXT, experiment TEXT)')
+        db.executemany(
+            'INSERT INTO events VALUES (?, ?)',
+            [('1', 'cpu'), ('1', 'cpu'), ('1', 'memory'), ('2', 'memory'), ('3', 'cpu'), ('4', 'logs')],
+        )
+        results = {row[0]: row[1:] for row in db.execute('WITH ' + reduction)}
+        self.assertEqual(results, {'cpu': (2, 4, 50.0), 'memory': (2, 4, 50.0), 'logs': (1, 4, 25.0)})
+        selected = db.execute('SELECT * FROM (WITH ' + reduction + ") WHERE experiment = 'memory'").fetchall()
+        self.assertEqual(selected, [('memory', 2, 4, 50.0)])
+        db.execute('DELETE FROM events')
+        self.assertEqual(db.execute('WITH ' + reduction).fetchall(), [])
+
     def test_reruns_affect_history_but_not_latest_and_duplicates_do_not_inflate(self):
         report = report_fixture()
         old = build_payload(report, context_fixture('9', '99'), {})

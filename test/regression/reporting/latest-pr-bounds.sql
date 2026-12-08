@@ -9,7 +9,7 @@ WITH events AS (
             '@smp.bounds.pass_count', '@smp.bounds.total_count'
         ],
         event_type => 'test',
-        filter => '@test.service:datadog-agent-smp-experiment-health @smp.report_kind:experiment_health @smp.report_version:2 @smp.context:pr'
+        filter => '@test.service:datadog-agent-smp-experiment-health @smp.report_kind:experiment_health @smp.report_version:2 @smp.context:pr -@test.name:"analysis::statistical_stability"'
     ) AS (
         pr_number VARCHAR, experiment VARCHAR, test_name VARCHAR, check_kind VARCHAR, outcome VARCHAR,
         parent_pipeline VARCHAR, ci_job VARCHAR, ended VARCHAR, smp_job_id VARCHAR,

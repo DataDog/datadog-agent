@@ -172,8 +172,6 @@ def build_payload(report, context, expected):
                 attributes['smp.max_trial_count'] = str(goal['max_trial_count'])
                 if goal.get('goal'):
                     attributes['smp.optimization_goal'] = goal['goal']
-                if result['is_erratic']:
-                    add(name, 'analysis', 'statistical_stability', 'error', 'Statistically erratic result', result)
             add(name, 'optimization_goal', 'optimization_goal', outcome, message, goal, attributes)
 
         if not exp:
