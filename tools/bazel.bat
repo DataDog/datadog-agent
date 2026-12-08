@@ -1,5 +1,5 @@
 @echo off
-setlocal
+setlocal DisableDelayedExpansion
 :: Resolve checkout path before EnableDelayedExpansion so literal '!' in paths is preserved.
 for %%i in ("%~dp0..\bazel\configs\remote_grpc_service_config.json") do set "_grpc_cfg=%%~fi"
 setlocal EnableDelayedExpansion
