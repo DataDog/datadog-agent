@@ -15,6 +15,9 @@ mod postgres;
 #[cfg(feature = "engine-mysql")]
 mod mysql;
 
+#[cfg(feature = "engine-sqlserver")]
+mod sqlserver;
+
 #[cfg(test)]
 pub(crate) mod mock;
 
@@ -52,6 +55,8 @@ fn engines() -> &'static [&'static dyn ScanEngine] {
         &postgres::ENGINE,
         #[cfg(feature = "engine-mysql")]
         &mysql::ENGINE,
+        #[cfg(feature = "engine-sqlserver")]
+        &sqlserver::ENGINE,
         #[cfg(test)]
         &mock::ENGINE,
     ]

@@ -9,6 +9,7 @@ _LINUX = ["@platforms//os:linux"]
 _FEATURES = [
     "engine-mysql",
     "engine-postgres",
+    "engine-sqlserver",
 ]
 
 # proto deps pull in C++; link libstdc++ explicitly.
@@ -50,6 +51,9 @@ dd_rust_check(
         "@crates//:postgres-protocol",
         "@crates//:prost",
         "@crates//:serde",
+        "@crates//:tiberius",
+        "@crates//:tokio",
+        "@crates//:tokio-util",
     ],
 )
 
