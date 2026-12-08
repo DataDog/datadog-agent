@@ -16,37 +16,53 @@ import (
 )
 
 const (
-	testApp     = "calendar-rest-go-testotelagentiausteks"
-	foreignApp  = "calendar-rest-go-testotelagentnativehistograms"
+	ownPod = "dee41ef0-e84b-41a7-be7d-6c3cb55ad523"
+	// otherPod is another run's calendar app: another suite's, or an earlier
+	// run of the same suite, whose app has the same name but another pod UID.
+	otherPod    = "d07a284f-f476-4dd0-964d-24bdc2282df1"
 	foreignHost = "ci-2335474416-14012-e2e-nativehistogram-control-plane"
 )
 
-func newTracePayload(host string, apps ...string) *aggregator.TracePayload {
+var ownPods = map[string]bool{ownPod: true}
+
+// newTracePayload returns a trace payload with one tracer payload per entry of
+// podUIDs, whose span reports that pod UID ("" for none).
+func newTracePayload(host string, podUIDs ...string) *aggregator.TracePayload {
 	ap := &trace.AgentPayload{HostName: host}
-	for _, app := range apps {
+	for _, podUID := range podUIDs {
+		meta := map[string]string{}
+		if podUID != "" {
+			meta[k8sPodUIDAttr] = podUID
+		}
 		ap.TracerPayloads = append(ap.TracerPayloads, &trace.TracerPayload{
-			Chunks: []*trace.TraceChunk{{Spans: []*trace.Span{{
-				Service: CalendarService,
-				Meta:    map[string]string{k8sContainerNameAttr: app},
-			}}}},
+			Chunks: []*trace.TraceChunk{{Spans: []*trace.Span{{Service: CalendarService, Meta: meta}}}},
 		})
 	}
 	return &aggregator.TracePayload{AgentPayload: ap}
 }
 
 func TestOwnTracerPayloads(t *testing.T) {
-	foreign := newTracePayload(foreignHost, foreignApp)
-	// The service is the same in every suite, so it must not be enough.
-	mixed := newTracePayload("own-node", foreignApp, testApp)
+	foreign := newTracePayload(foreignHost, otherPod, otherPod)
+	// A payload that lost its pod UID is kept, so that its assertions fail.
+	mixed := newTracePayload("own-node", otherPod, ownPod, "")
 
-	own, foreignHosts := ownTracerPayloads([]*aggregator.TracePayload{foreign, mixed}, testApp)
+	own, foreignHosts := ownTracerPayloads([]*aggregator.TracePayload{foreign, mixed, foreign}, ownPods)
 
-	assert.Equal(t, []*trace.TracerPayload{mixed.TracerPayloads[1]}, own)
+	assert.Equal(t, []*trace.TracerPayload{mixed.TracerPayloads[1], mixed.TracerPayloads[2]}, own)
 	assert.Equal(t, []string{foreignHost}, foreignHosts)
+}
 
-	own, foreignHosts = ownTracerPayloads([]*aggregator.TracePayload{foreign, foreign, {AgentPayload: &trace.AgentPayload{}}}, testApp)
-	assert.Empty(t, own)
-	assert.Equal(t, []string{foreignHost, ""}, foreignHosts)
+func TestOwnTracerPayloadsSpansFromSeveralPods(t *testing.T) {
+	tp := &trace.TracerPayload{Chunks: []*trace.TraceChunk{
+		{Spans: []*trace.Span{{Meta: map[string]string{k8sPodUIDAttr: otherPod}}}},
+		{Spans: []*trace.Span{{Meta: map[string]string{}}, {Meta: map[string]string{k8sPodUIDAttr: ownPod}}}},
+	}}
+	tr := &aggregator.TracePayload{AgentPayload: &trace.AgentPayload{TracerPayloads: []*trace.TracerPayload{tp}}}
+
+	own, foreignHosts := ownTracerPayloads([]*aggregator.TracePayload{tr}, ownPods)
+
+	assert.Equal(t, []*trace.TracerPayload{tp}, own)
+	assert.Empty(t, foreignHosts)
 }
 
 func newMetricSeries(host string, tags ...string) *aggregator.MetricSeries {
@@ -57,29 +73,30 @@ func newMetricSeries(host string, tags ...string) *aggregator.MetricSeries {
 }
 
 func TestOwnMetrics(t *testing.T) {
-	byResourceAttr := newMetricSeries("own-node", k8sContainerNameAttr+":"+testApp)
-	byInfraAttr := newMetricSeries("own-node", "kube_container_name:"+testApp)
-	foreign := newMetricSeries(foreignHost, k8sContainerNameAttr+":"+foreignApp, "kube_container_name:"+foreignApp)
-	// A container name only matches exactly, not by prefix.
-	prefix := newMetricSeries("other-node", "kube_container_name:"+testApp+"-other")
-	untagged := newMetricSeries("other-node")
+	own := newMetricSeries("own-node", k8sPodUIDAttr+":"+ownPod)
+	foreign := newMetricSeries(foreignHost, k8sPodUIDAttr+":"+otherPod)
+	// The tag key must match exactly, not as a prefix.
+	otherKey := newMetricSeries("own-node", k8sPodUIDAttr+"_other:"+otherPod)
+	// A series that lost its container tags is kept, so that its assertions fail.
+	untagged := newMetricSeries("own-node")
 
-	own, foreignHosts := ownMetrics([]*aggregator.MetricSeries{foreign, byResourceAttr, prefix, byInfraAttr, untagged, foreign}, testApp)
+	got, foreignHosts := ownMetrics([]*aggregator.MetricSeries{foreign, own, otherKey, untagged, foreign}, ownPods)
 
-	assert.Equal(t, []*aggregator.MetricSeries{byResourceAttr, byInfraAttr}, own)
-	assert.Equal(t, []string{foreignHost, "other-node"}, foreignHosts)
+	assert.Equal(t, []*aggregator.MetricSeries{own, otherKey, untagged}, got)
+	assert.Equal(t, []string{foreignHost}, foreignHosts)
 }
 
 func TestOwnLogs(t *testing.T) {
-	byAttr := &aggregator.Log{HostName: "own-node", Message: `{"k8s.container.name":"` + testApp + `","message":"random date"}`}
-	byTag := &aggregator.Log{HostName: "own-node", Message: "random date", Tags: []string{"kube_container_name:" + testApp}}
-	foreign := &aggregator.Log{HostName: foreignHost, Message: `{"k8s.container.name":"` + foreignApp + `"}`, Tags: []string{"kube_container_name:" + foreignApp}}
-	notJSON := &aggregator.Log{HostName: "other-node", Message: "random date"}
+	own := &aggregator.Log{HostName: "own-node", Message: `{"k8s.pod.uid":"` + ownPod + `","message":"random date"}`}
+	foreign := &aggregator.Log{HostName: foreignHost, Message: `{"k8s.pod.uid":"` + otherPod + `","message":"random date"}`}
+	// Logs without a pod UID, or that aren't JSON, are kept so that their assertions fail.
+	noPodUID := &aggregator.Log{HostName: "own-node", Message: `{"message":"random date"}`}
+	notJSON := &aggregator.Log{HostName: "own-node", Message: "random date"}
 
-	own, foreignHosts := ownLogs([]*aggregator.Log{foreign, byAttr, notJSON, byTag}, testApp)
+	got, foreignHosts := ownLogs([]*aggregator.Log{foreign, own, noPodUID, notJSON}, ownPods)
 
-	assert.Equal(t, []*aggregator.Log{byAttr, byTag}, own)
-	assert.Equal(t, []string{foreignHost, "other-node"}, foreignHosts)
+	assert.Equal(t, []*aggregator.Log{own, noPodUID, notJSON}, got)
+	assert.Equal(t, []string{foreignHost}, foreignHosts)
 }
 
 type fakeSuite struct {

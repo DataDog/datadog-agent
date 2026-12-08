@@ -11,20 +11,26 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/stretchr/testify/assert"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+
 	"github.com/DataDog/datadog-agent/pkg/proto/pbgo/trace"
 	"github.com/DataDog/datadog-agent/test/fakeintake/aggregator"
 )
 
 // The fakeintake keeps every payload it receives, and an agent left over from
-// another environment can keep posting to a recycled fakeintake IP. Every OTel
-// suite deploys the calendar app with the same service name, so the service
-// alone cannot tell a suite's payloads from another suite's. The helpers in
-// this file select payloads by the suite's calendar app name instead: it is
-// unique per suite, and the app reports it as the k8s.container.name resource
-// attribute (see getCalendarAppEnvVars).
+// another environment can keep posting to a recycled fakeintake IP. That
+// environment may run any OTel suite, including an earlier run of the current
+// one, and every suite deploys the calendar app with the same service name.
+//
+// The helpers in this file drop the payloads that the calendar app reports
+// (through the k8s.pod.uid resource attribute) as sent by another pod than
+// this run's. A pod UID is unique per run, and it is not one of the tags the
+// suites assert on. Payloads without a pod UID are kept, so that a payload
+// that lost its resource attributes still fails the assertions on them.
 
-// k8sContainerNameAttr is the resource attribute set to the calendar app name.
-const k8sContainerNameAttr = "k8s.container.name"
+// k8sPodUIDAttr is the resource attribute the calendar app sets to its pod UID.
+const k8sPodUIDAttr = "k8s.pod.uid"
 
 // calendarAppName returns the name createCalendarApp gives the calendar app of
 // service in the running suite. Suites start the app from SetupSuite, so the
@@ -35,40 +41,69 @@ func calendarAppName(s OTelTestSuite, service string) string {
 	return fmt.Sprintf("%v-%v", service, strings.ToLower(suiteName))
 }
 
-// ownTracerPayloads returns the tracer payloads that carry spans from app, and
-// the hostnames of the trace payloads that carried none.
-func ownTracerPayloads(traces []*aggregator.TracePayload, app string) (own []*trace.TracerPayload, foreignHosts []string) {
+// calendarAppPodUIDs returns the UIDs of the running suite's calendar app pods.
+func calendarAppPodUIDs(c assert.TestingT, s OTelTestSuite) map[string]bool {
+	pods, err := s.Env().KubernetesCluster.Client().CoreV1().Pods("datadog").List(s.T().Context(), metav1.ListOptions{
+		LabelSelector: "app.kubernetes.io/instance=" + calendarAppName(s, CalendarService),
+	})
+	if !assert.NoError(c, err) {
+		return nil
+	}
+	uids := make(map[string]bool, len(pods.Items))
+	for _, pod := range pods.Items {
+		uids[string(pod.UID)] = true
+	}
+	assert.NotEmpty(c, uids, "no calendar app pod found")
+	return uids
+}
+
+// fromOtherPod reports whether podUID, as reported by a payload, is set to
+// another pod than ownPods.
+func fromOtherPod(podUID string, ownPods map[string]bool) bool {
+	return podUID != "" && !ownPods[podUID]
+}
+
+// ownTracerPayloads drops the tracer payloads whose spans were all reported by
+// other pods, and returns the remaining ones with the hostnames of the trace
+// payloads that had none left.
+func ownTracerPayloads(traces []*aggregator.TracePayload, ownPods map[string]bool) (own []*trace.TracerPayload, foreignHosts []string) {
 	for _, tr := range traces {
-		found := false
+		kept := false
 		for _, tp := range tr.TracerPayloads {
-			if tracerPayloadFromApp(tp, app) {
+			if !tracerPayloadFromOtherPod(tp, ownPods) {
 				own = append(own, tp)
-				found = true
+				kept = true
 			}
 		}
-		if !found {
+		if !kept && len(tr.TracerPayloads) > 0 {
 			foreignHosts = appendUnique(foreignHosts, tr.HostName)
 		}
 	}
 	return own, foreignHosts
 }
 
-func tracerPayloadFromApp(tp *trace.TracerPayload, app string) bool {
+func tracerPayloadFromOtherPod(tp *trace.TracerPayload, ownPods map[string]bool) bool {
+	other := false
 	for _, chunk := range tp.Chunks {
 		for _, sp := range chunk.Spans {
-			if sp.Meta[k8sContainerNameAttr] == app {
-				return true
+			podUID := sp.Meta[k8sPodUIDAttr]
+			if podUID == "" {
+				continue
 			}
+			if ownPods[podUID] {
+				return false
+			}
+			other = true
 		}
 	}
-	return false
+	return other
 }
 
-// ownMetrics returns the series tagged with app as their container, and the
-// host resources of the series that were not.
-func ownMetrics(metrics []*aggregator.MetricSeries, app string) (own []*aggregator.MetricSeries, foreignHosts []string) {
+// ownMetrics drops the series tagged with another pod, and returns the
+// remaining ones with the host resources of the dropped ones.
+func ownMetrics(metrics []*aggregator.MetricSeries, ownPods map[string]bool) (own []*aggregator.MetricSeries, foreignHosts []string) {
 	for _, m := range metrics {
-		if slices.Contains(m.Tags, k8sContainerNameAttr+":"+app) || slices.Contains(m.Tags, "kube_container_name:"+app) {
+		if !fromOtherPod(tagValue(m.Tags, k8sPodUIDAttr), ownPods) {
 			own = append(own, m)
 			continue
 		}
@@ -81,10 +116,11 @@ func ownMetrics(metrics []*aggregator.MetricSeries, app string) (own []*aggregat
 	return own, foreignHosts
 }
 
-// ownLogs returns the logs from app, and the hostnames of the other logs.
-func ownLogs(logs []*aggregator.Log, app string) (own []*aggregator.Log, foreignHosts []string) {
+// ownLogs drops the logs from another pod, and returns the remaining ones with
+// the hostnames of the dropped ones.
+func ownLogs(logs []*aggregator.Log, ownPods map[string]bool) (own []*aggregator.Log, foreignHosts []string) {
 	for _, l := range logs {
-		if logFromApp(l, app) {
+		if !fromOtherPod(logPodUID(l), ownPods) {
 			own = append(own, l)
 			continue
 		}
@@ -93,16 +129,25 @@ func ownLogs(logs []*aggregator.Log, app string) (own []*aggregator.Log, foreign
 	return own, foreignHosts
 }
 
-func logFromApp(l *aggregator.Log, app string) bool {
-	if slices.Contains(l.Tags, "kube_container_name:"+app) {
-		return true
-	}
-	// OTLP log attributes, resource attributes included, are in the JSON message.
+// logPodUID returns the pod UID of an OTLP log, whose attributes (resource
+// attributes included) are in the JSON message.
+func logPodUID(l *aggregator.Log) string {
 	var attrs map[string]any
 	if err := json.Unmarshal([]byte(l.Message), &attrs); err != nil {
-		return false
+		return ""
 	}
-	return attrs[k8sContainerNameAttr] == app
+	podUID, _ := attrs[k8sPodUIDAttr].(string)
+	return podUID
+}
+
+// tagValue returns the value of the first key:value tag named key, or "".
+func tagValue(tags []string, key string) string {
+	for _, tag := range tags {
+		if v, ok := strings.CutPrefix(tag, key+":"); ok {
+			return v
+		}
+	}
+	return ""
 }
 
 func appendUnique(s []string, v string) []string {
@@ -112,11 +157,11 @@ func appendUnique(s []string, v string) []string {
 	return append(s, v)
 }
 
-// logForeignHosts reports payloads that were ignored because they did not come
-// from the suite's calendar app, so that a fakeintake receiving another
+// logForeignHosts reports payloads that were ignored because another pod than
+// the suite's calendar app sent them, so that a fakeintake receiving another
 // environment's data is visible in the test output.
-func logForeignHosts(s OTelTestSuite, signal string, app string, foreignHosts []string) {
+func logForeignHosts(s OTelTestSuite, signal string, foreignHosts []string) {
 	if len(foreignHosts) > 0 {
-		s.T().Logf("Ignored %s not sent by %s, from hosts %v", signal, app, foreignHosts)
+		s.T().Logf("Ignored %s sent by other pods than %s, from hosts %v", signal, calendarAppName(s, CalendarService), foreignHosts)
 	}
 }

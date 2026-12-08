@@ -89,7 +89,6 @@ func TestTraces(s OTelTestSuite, iaParams IAParams) {
 	err := s.Env().FakeIntake.Client().FlushServerAndResetAggregators()
 	require.NoError(s.T(), err)
 
-	app := calendarAppName(s, CalendarService)
 	var traces []*aggregator.TracePayload
 	var own []*trace.TracerPayload
 	var foreignHosts []string
@@ -99,8 +98,9 @@ func TestTraces(s OTelTestSuite, iaParams IAParams) {
 		if !assert.NoError(c, err) {
 			return
 		}
-		own, foreignHosts = ownTracerPayloads(traces, app)
-		if !assert.NotEmpty(c, own, "no traces from %s", app) {
+		ownPods := calendarAppPodUIDs(c, s)
+		own, foreignHosts = ownTracerPayloads(traces, ownPods)
+		if !assert.NotEmpty(c, own, "no traces besides other pods'") {
 			return
 		}
 		tp := own[0]
@@ -114,7 +114,7 @@ func TestTraces(s OTelTestSuite, iaParams IAParams) {
 			assert.NotNil(c, ctags["kube_ownerref_kind"])
 		}
 	}, 5*time.Minute, 10*time.Second)
-	logForeignHosts(s, "traces", app, foreignHosts)
+	logForeignHosts(s, "traces", foreignHosts)
 	s.T().Log("Got traces", s.T().Name(), traces)
 
 	// Verify tags on traces and spans
@@ -152,7 +152,6 @@ func TestTraces(s OTelTestSuite, iaParams IAParams) {
 // TestTracesWithSpanReceiverV2 tests that OTLP traces are received through OTel pipelines as expected with updated OTLP span receiver
 func TestTracesWithSpanReceiverV2(s OTelTestSuite) {
 	var err error
-	app := calendarAppName(s, CalendarService)
 	var traces []*aggregator.TracePayload
 	var own []*trace.TracerPayload
 	var foreignHosts []string
@@ -163,9 +162,10 @@ func TestTracesWithSpanReceiverV2(s OTelTestSuite) {
 			s.T().Log("Error getting traces", s.T().Name(), err)
 			return
 		}
-		own, foreignHosts = ownTracerPayloads(traces, app)
-		if !assert.NotEmpty(c, own, "no traces from %s", app) {
-			s.T().Log("No traces from", app, s.T().Name())
+		ownPods := calendarAppPodUIDs(c, s)
+		own, foreignHosts = ownTracerPayloads(traces, ownPods)
+		if !assert.NotEmpty(c, own, "no traces besides other pods'") {
+			s.T().Log("No traces besides other pods'", s.T().Name())
 			return
 		}
 		tp := own[0]
@@ -174,7 +174,7 @@ func TestTracesWithSpanReceiverV2(s OTelTestSuite) {
 		}
 		assert.Equal(c, CalendarService, tp.Chunks[0].Spans[0].Service)
 	}, 5*time.Minute, 10*time.Second)
-	logForeignHosts(s, "traces", app, foreignHosts)
+	logForeignHosts(s, "traces", foreignHosts)
 	s.T().Log("Got traces", s.T().Name(), traces)
 
 	// Verify tags on traces and spans
@@ -227,7 +227,6 @@ func TestTracesWithOperationAndResourceName(
 	serverResourceName string,
 ) {
 	var err error
-	app := calendarAppName(s, CalendarService)
 	var traces []*aggregator.TracePayload
 	var own []*trace.TracerPayload
 	var foreignHosts []string
@@ -238,9 +237,10 @@ func TestTracesWithOperationAndResourceName(
 			s.T().Log("Error getting traces", s.T().Name(), err)
 			return
 		}
-		own, foreignHosts = ownTracerPayloads(traces, app)
-		if !assert.NotEmpty(c, own, "no traces from %s", app) {
-			s.T().Log("No traces from", app, s.T().Name())
+		ownPods := calendarAppPodUIDs(c, s)
+		own, foreignHosts = ownTracerPayloads(traces, ownPods)
+		if !assert.NotEmpty(c, own, "no traces besides other pods'") {
+			s.T().Log("No traces besides other pods'", s.T().Name())
 			return
 		}
 		tp := own[0]
@@ -249,7 +249,7 @@ func TestTracesWithOperationAndResourceName(
 		}
 		assert.Equal(c, CalendarService, tp.Chunks[0].Spans[0].Service)
 	}, 5*time.Minute, 10*time.Second)
-	logForeignHosts(s, "traces", app, foreignHosts)
+	logForeignHosts(s, "traces", foreignHosts)
 	s.T().Log("Got traces", s.T().Name(), traces)
 
 	tp := own[0]
@@ -274,7 +274,6 @@ func TestMetrics(s OTelTestSuite, iaParams IAParams) {
 	err := s.Env().FakeIntake.Client().FlushServerAndResetAggregators()
 	require.NoError(s.T(), err)
 
-	app := calendarAppName(s, CalendarService)
 	var metrics []*aggregator.MetricSeries
 	var foreignHosts []string
 	s.T().Log("Waiting for metrics")
@@ -285,10 +284,11 @@ func TestMetrics(s OTelTestSuite, iaParams IAParams) {
 		}
 		metrics, err = s.Env().FakeIntake.Client().FilterMetrics("calendar-rest-go.api.counter", fakeintake.WithTags[*aggregator.MetricSeries](tags))
 		assert.NoError(c, err)
-		metrics, foreignHosts = ownMetrics(metrics, app)
-		assert.NotEmpty(c, metrics, "no metrics from %s", app)
+		ownPods := calendarAppPodUIDs(c, s)
+		metrics, foreignHosts = ownMetrics(metrics, ownPods)
+		assert.NotEmpty(c, metrics, "no metrics besides other pods'")
 	}, 5*time.Minute, 10*time.Second)
-	logForeignHosts(s, "metrics", app, foreignHosts)
+	logForeignHosts(s, "metrics", foreignHosts)
 	s.T().Log("Got metrics", s.T().Name(), metrics)
 
 	for _, metricSeries := range metrics {
@@ -361,7 +361,6 @@ func TestLogs(s OTelTestSuite, iaParams IAParams) {
 	err := s.Env().FakeIntake.Client().FlushServerAndResetAggregators()
 	require.NoError(s.T(), err)
 
-	app := calendarAppName(s, CalendarService)
 	var logs []*aggregator.Log
 	var foreignHosts []string
 	s.T().Log("Waiting for logs")
@@ -372,10 +371,11 @@ func TestLogs(s OTelTestSuite, iaParams IAParams) {
 			logs, err = s.Env().FakeIntake.Client().FilterLogs(CalendarService, fakeintake.WithMessageContaining(log2Body))
 		}
 		assert.NoError(c, err)
-		logs, foreignHosts = ownLogs(logs, app)
-		assert.NotEmpty(c, logs, "no logs from %s", app)
+		ownPods := calendarAppPodUIDs(c, s)
+		logs, foreignHosts = ownLogs(logs, ownPods)
+		assert.NotEmpty(c, logs, "no logs besides other pods'")
 	}, 5*time.Minute, 10*time.Second)
-	logForeignHosts(s, "logs", app, foreignHosts)
+	logForeignHosts(s, "logs", foreignHosts)
 	for _, l := range logs {
 		s.T().Log("Got log", l)
 	}
@@ -408,31 +408,31 @@ func TestHosts(s OTelTestSuite) {
 	err := s.Env().FakeIntake.Client().FlushServerAndResetAggregators()
 	require.NoError(s.T(), err)
 
-	app := calendarAppName(s, CalendarService)
 	var tracerPayloads []*trace.TracerPayload
 	var metrics []*aggregator.MetricSeries
 	var logs []*aggregator.Log
 	var foreignTraceHosts, foreignMetricHosts, foreignLogHosts []string
 	s.T().Log("Waiting for telemetry")
 	require.EventuallyWithT(s.T(), func(c *assert.CollectT) {
+		ownPods := calendarAppPodUIDs(c, s)
 		traces, err := s.Env().FakeIntake.Client().GetTraces()
 		assert.NoError(c, err)
-		tracerPayloads, foreignTraceHosts = ownTracerPayloads(traces, app)
-		assert.NotEmpty(c, tracerPayloads, "no traces from %s", app)
+		tracerPayloads, foreignTraceHosts = ownTracerPayloads(traces, ownPods)
+		assert.NotEmpty(c, tracerPayloads, "no traces besides other pods'")
 
 		metrics, err = s.Env().FakeIntake.Client().FilterMetrics("calendar-rest-go.api.counter", fakeintake.WithTags[*aggregator.MetricSeries]([]string{fmt.Sprintf("service:%v", CalendarService)}))
 		assert.NoError(c, err)
-		metrics, foreignMetricHosts = ownMetrics(metrics, app)
-		assert.NotEmpty(c, metrics, "no metrics from %s", app)
+		metrics, foreignMetricHosts = ownMetrics(metrics, ownPods)
+		assert.NotEmpty(c, metrics, "no metrics besides other pods'")
 
 		logs, err = s.Env().FakeIntake.Client().FilterLogs(CalendarService, fakeintake.WithMessageContaining(log2Body))
 		assert.NoError(c, err)
-		logs, foreignLogHosts = ownLogs(logs, app)
-		assert.NotEmpty(c, logs, "no logs from %s", app)
+		logs, foreignLogHosts = ownLogs(logs, ownPods)
+		assert.NotEmpty(c, logs, "no logs besides other pods'")
 	}, 2*time.Minute, 10*time.Second)
-	logForeignHosts(s, "traces", app, foreignTraceHosts)
-	logForeignHosts(s, "metrics", app, foreignMetricHosts)
-	logForeignHosts(s, "logs", app, foreignLogHosts)
+	logForeignHosts(s, "traces", foreignTraceHosts)
+	logForeignHosts(s, "metrics", foreignMetricHosts)
+	logForeignHosts(s, "logs", foreignLogHosts)
 	s.T().Log("Got telemetry")
 	traceHostname := tracerPayloads[0].Hostname
 
