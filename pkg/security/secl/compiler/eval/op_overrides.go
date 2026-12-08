@@ -56,23 +56,29 @@ func checkEqualsOnly(opOverrides []*OpOverrides, field Field) error {
 	return nil
 }
 
-// staticEquals compiles `a == b` with the StaticEquals of an override, one of
-// the operands being the field and the other its static value
-func staticEquals(opOverride *OpOverrides, a *StringEvaluator, b *StringEvaluator, state *State) (*BoolEvaluator, error) {
+// staticEquals compiles `a == b` with the StaticEquals of an override of field,
+// one of the operands being the field and the other its static value
+func staticEquals(opOverride *OpOverrides, field Field, a *StringEvaluator, b *StringEvaluator, state *State) (*BoolEvaluator, error) {
 	if a.IsStatic() {
 		return opOverride.StaticEquals(b.Field, a.Value, state)
 	} else if b.IsStatic() {
 		return opOverride.StaticEquals(a.Field, b.Value, state)
 	}
-	return nil, fmt.Errorf("field `%s` only supports matching a single static value", fieldOf(a.Field, b.Field))
+	return nil, fmt.Errorf("field `%s` only supports matching a single static value", field)
 }
 
-// fieldOf returns the field of a comparison: the left one, else the right one
-func fieldOf(a, b Field) Field {
-	if a != "" {
-		return a
+// staticEqualsOverride returns the override of either operand compiling its
+// comparison with a static value, and the field of that operand, an operand
+// comparing with it whatever the overrides of the other one
+func staticEqualsOverride(a, b *StringEvaluator) (*OpOverrides, Field) {
+	for _, operand := range []*StringEvaluator{a, b} {
+		for _, opOverride := range operand.OpOverrides {
+			if opOverride.StaticEquals != nil {
+				return opOverride, operand.Field
+			}
+		}
 	}
-	return b
+	return nil, ""
 }
 
 // fieldOpOverrides returns the overrides of a comparison: the ones of its left
@@ -210,15 +216,13 @@ func compareInputs(a *StringEvaluator, opOverrides []*OpOverrides, opts StringCm
 // StringEqualsWrapper compiles `a == b` with the operator overrides of a, else
 // of b
 func StringEqualsWrapper(a *StringEvaluator, b *StringEvaluator, state *State) (*BoolEvaluator, error) {
+	if opOverride, field := staticEqualsOverride(a, b); opOverride != nil {
+		return staticEquals(opOverride, field, a, b, state)
+	}
+
 	opOverrides := fieldOpOverrides(a.OpOverrides, b.OpOverrides)
 	if len(opOverrides) == 0 {
 		return StringEquals(a, b, state)
-	}
-
-	for _, opOverride := range opOverrides {
-		if opOverride.StaticEquals != nil {
-			return staticEquals(opOverride, a, b, state)
-		}
 	}
 
 	// the options apply to the field, the left one when both operands are fields
@@ -255,13 +259,18 @@ func StringEqualsWrapper(a *StringEvaluator, b *StringEvaluator, state *State) (
 // StringArrayContainsWrapper compiles `a in b`, b an array, with the operator
 // overrides of a, else of b
 func StringArrayContainsWrapper(a *StringEvaluator, b *StringArrayEvaluator, state *State) (*BoolEvaluator, error) {
+	// either operand restricted to `==` is an error, whatever the overrides of
+	// the other one
+	if err := checkEqualsOnly(a.OpOverrides, a.Field); err != nil {
+		return nil, err
+	}
+	if err := checkEqualsOnly(b.OpOverrides, b.Field); err != nil {
+		return nil, err
+	}
+
 	opOverrides := fieldOpOverrides(a.OpOverrides, b.OpOverrides)
 	if len(opOverrides) == 0 {
 		return StringArrayContains(a, b, state)
-	}
-
-	if err := checkEqualsOnly(opOverrides, fieldOf(a.Field, b.Field)); err != nil {
-		return nil, err
 	}
 
 	opts := overridesCmpOpts(opOverrides)

@@ -1450,6 +1450,7 @@ func TestOpOverrides(t *testing.T) {
 		`process.or_name in ["abc"]`,
 		`process.or_name in process.array.value`,
 		`process.or_name == process.name`,
+		`process.name == process.or_name`,
 	} {
 		if _, _, err := eval(NewContext(event), expr); err == nil {
 			t.Errorf("expected an error: %s", expr)
