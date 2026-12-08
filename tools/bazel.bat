@@ -145,8 +145,14 @@ if exist "%_rc%" (
   )
 )
 set "_tmp=%_rc%.%RANDOM%.%RANDOM%.tmp"
-2>nul >"%_tmp%" echo common --remote_grpc_service_config="%_cfg_fwd%"
-if exist "%_tmp%" move /y "%_tmp%" "%_rc%" >nul 2>&1 || del /f /q "%_tmp%" >nul 2>&1
+(>"%_tmp%" echo common --remote_grpc_service_config="%_cfg_fwd%") 2>nul && move /y "%_tmp%" "%_rc%" >nul 2>&1 && exit /b 0
+if exist "%_tmp%" del /f /q "%_tmp%" >nul 2>&1
+:: If a stale rc file exists on a read-only checkout, override it via CLI.
+if not exist "%_rc%" exit /b 0
+endlocal
+for %%i in ("%~dp0..\bazel\configs\remote_grpc_service_config.json") do set "_grpc_cfg=%%~fi"
+if defined extra_args (set extra_args=!extra_args! "--remote_grpc_service_config=!_grpc_cfg!") else set extra_args="--remote_grpc_service_config=!_grpc_cfg!"
+set "_grpc_cfg="
 exit /b 0
 
 :: Buildbarn remote cache auto-selection. Policy via DD_BAZEL_REMOTE_CACHE:

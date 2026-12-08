@@ -360,7 +360,7 @@ class TestRemoteGrpcServiceConfig(unittest.TestCase):
             self._run_wrapper(wrapper, fake_bazel, ["build", "//:t"], cwd=ws, home=ws)
             self.assertEqual(rc.read_text(), f'common --remote_grpc_service_config="{expected_cfg}"\n')
 
-            # Read-only workspace must not abort tools/bazel.
+            # Read-only workspace without rc file must not abort or pollute CLI args.
             rc.unlink()
             ws.chmod(0o555)
             try:
@@ -369,6 +369,18 @@ class TestRemoteGrpcServiceConfig(unittest.TestCase):
                 self.assertFalse(rc.exists())
             finally:
                 ws.chmod(0o755)
+
+            # Read-only workspace with a stale rc file falls back to CLI override so
+            # Bazel does not fail loading the stale path from try-import.
+            rc.write_text('common --remote_grpc_service_config="/host/old/path.json"\n')
+            rc.chmod(0o444)
+            ws.chmod(0o555)
+            try:
+                args = self._run_wrapper(wrapper, fake_bazel, ["build", "//:t"], cwd=ws, home=ws)
+                self.assertEqual(args, ["build", f"--remote_grpc_service_config={expected_cfg}", "//:t"])
+            finally:
+                ws.chmod(0o755)
+                rc.chmod(0o644)
 
 
 if __name__ == "__main__":

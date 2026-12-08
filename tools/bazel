@@ -65,11 +65,19 @@ _grpc_cfg_esc=${_grpc_cfg//\\/\\\\}
 _grpc_cfg_esc=${_grpc_cfg_esc//\"/\\\"}
 _grpc_rc_line="common --remote_grpc_service_config=\"$_grpc_cfg_esc\""
 if [ ! -f "$_grpc_rc" ] || [ ! -r "$_grpc_rc" ] || [ "$(<"$_grpc_rc")" != "$_grpc_rc_line" ]; then
-  _grpc_tmp="$_grpc_rc.$$"
-  if (printf '%s\n' "$_grpc_rc_line" >"$_grpc_tmp") 2>/dev/null; then
-    mv -f "$_grpc_tmp" "$_grpc_rc" 2>/dev/null || rm -f "$_grpc_tmp"
+  if _grpc_tmp=$(mktemp "$_grpc_rc.XXXXXX" 2>/dev/null) \
+    && (printf '%s\n' "$_grpc_rc_line" >"$_grpc_tmp") 2>/dev/null \
+    && mv -f "$_grpc_tmp" "$_grpc_rc" 2>/dev/null; then
+    :
   else
-    rm -f "$_grpc_tmp" 2>/dev/null || :
+    if [ -n "${_grpc_tmp-}" ]; then
+      rm -f "$_grpc_tmp" 2>/dev/null || :
+    fi
+    # A stale rc file on a read-only checkout (e.g. host tree mounted ro at a
+    # different path) would fail Bazel; override it via CLI only in that case.
+    if [ -e "$_grpc_rc" ]; then
+      extra_args+=(--remote_grpc_service_config="$_grpc_cfg")
+    fi
   fi
   unset _grpc_tmp
 fi
