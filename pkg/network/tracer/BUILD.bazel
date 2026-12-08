@@ -305,6 +305,7 @@ dd_agent_go_test(
             "@org_golang_x_sync//errgroup",
             "@org_golang_x_sys//unix",
             "@org_uber_go_fx//:fx",
+            "@org_uber_go_goleak//:goleak",
         ],
         "@rules_go//go/platform:darwin": [
             "//pkg/network",
@@ -409,6 +410,7 @@ dd_agent_go_test(
             "@org_golang_x_sync//errgroup",
             "@org_golang_x_sys//unix",
             "@org_uber_go_fx//:fx",
+            "@org_uber_go_goleak//:goleak",
         ],
         "@rules_go//go/platform:windows": [
             "//comp/core/telemetry/impl",
