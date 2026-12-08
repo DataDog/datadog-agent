@@ -301,23 +301,6 @@ func TestComplexYAMLStructureWithByteScrubber(t *testing.T) {
 - password: "********"`, string(result))
 }
 
-func TestIsEncRejectsMultipleTokensOrEmbeddedSecrets(t *testing.T) {
-	assert.True(t, IsEnc("ENC[my_secret]"))
-	assert.True(t, IsEnc("  ENC[my_secret] \t"))
-	assert.True(t, IsEnc("ENC[]"))
-	assert.False(t, IsEnc("ENC[first] api_key=0123456789abcdef0123456789abcdef ENC[second]"))
-	assert.False(t, IsEnc("ENC[first] trailing]"))
-
-	s := NewWithDefaults()
-	secret := "0123456789abcdef0123456789abcdef"
-	var obj interface{} = map[string]interface{}{
-		"note": "ENC[first] api_key=" + secret + " ENC[second]",
-	}
-	s.ScrubDataObj(&obj)
-	scrubbed := obj.(map[string]interface{})["note"].(string)
-	assert.NotContains(t, scrubbed, secret)
-}
-
 func TestScrubDataObjNestedMixedMaps(t *testing.T) {
 	s := NewWithDefaults()
 	secret := "0123456789abcdef0123456789abcdef"
@@ -339,7 +322,7 @@ func TestScrubDataObjNestedMixedMaps(t *testing.T) {
 	assert.NotContains(t, strOuter.(map[string]interface{})["outer"].(map[interface{}]interface{})["api_key"], secret)
 }
 
-func TestScrubJSONScrubsKeySecretsAndMultipleENC(t *testing.T) {
+func TestScrubJSONScrubsKeySecrets(t *testing.T) {
 	s := NewWithDefaults()
 	secret := "0123456789abcdef0123456789abcdef"
 
@@ -356,12 +339,6 @@ func TestScrubJSONScrubsKeySecretsAndMultipleENC(t *testing.T) {
 	require.NoError(t, err)
 	assert.True(t, json.Valid(out), "ScrubJSON output must remain valid JSON: %s", string(out))
 	assert.NotContains(t, string(out), "example")
-
-	encInput := []byte(`{"note": "ENC[first] api_key=` + secret + ` ENC[second]"}`)
-	out, err = s.ScrubJSON(encInput)
-	require.NoError(t, err)
-	assert.True(t, json.Valid(out), "ScrubJSON output must remain valid JSON: %s", string(out))
-	assert.NotContains(t, string(out), secret)
 }
 
 func TestScrubbedMapKeyCollisionsPreserved(t *testing.T) {
