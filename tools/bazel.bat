@@ -52,6 +52,9 @@ if defined XDG_CACHE_HOME (
   )
 )
 
+:: Per-method gRPC remote cache deadlines (Bazel does not expand %workspace% here).
+call :add_grpc_service_config
+
 :: Local developer remote cache selection (CI selects its own endpoint above).
 if not defined CI call :remote_cache_select
 
@@ -126,6 +129,22 @@ for /f "tokens=1* delims= " %%i in ("!next_args!") do (
 )
 if not defined cmd if defined next_args goto :parse_next_arg
 exit /b
+
+:: Inject absolute path to the gRPC service config unless a user rc file sets it
+:: or enables --config=rbe (CLI flags beat rc files).
+:add_grpc_service_config
+echo %* | findstr /C:"--config=rbe" /C:"--remote_grpc_service_config" >nul && goto :eof
+call :rc_overrides_grpc_config && goto :eof
+for %%i in ("%~dp0..\bazel\configs\remote_grpc_service_config.json") do set "_grpc_cfg=%%~fi"
+if defined extra_args (set extra_args=!extra_args! "--remote_grpc_service_config=!_grpc_cfg!") else set extra_args="--remote_grpc_service_config=!_grpc_cfg!"
+set "_grpc_cfg="
+goto :eof
+
+:rc_overrides_grpc_config
+for %%R in ("%~dp0..\user.bazelrc" "%USERPROFILE%\.bazelrc") do (
+  if exist "%%~R" findstr /R /C:"^[^#:]*--remote_grpc_service_config=" /C:"^[^#:]*--config=rbe$" /C:"^[^#:]*--config=rbe[ 	]" "%%~R" >nul 2>&1 && exit /b 0
+)
+exit /b 1
 
 :: Buildbarn remote cache auto-selection. Policy via DD_BAZEL_REMOTE_CACHE:
 :: auto (default) | on | off. Appends --config=cache to extra_args when enabled.

@@ -21,6 +21,7 @@ if [ ! -d "${XDG_CACHE_HOME-}" ]; then
 fi
 
 # Ensure `bazel` & managed toolchains honor `XDG_CACHE_HOME`
+repo_root=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)
 extra_args=()
 if [ -n "${XDG_CACHE_HOME-}" ]; then
   if [[ "$XDG_CACHE_HOME" != /* ]]; then
@@ -53,6 +54,32 @@ else
     unset gp
   fi
 fi
+
+# Bazel does not expand %workspace% in --remote_grpc_service_config and resolves
+# relative paths against CWD, so inject an absolute path unless CLI args or a
+# user rc file already set it or enable --config=rbe (CLI flags override rc files).
+_skip_grpc_config=false
+for _arg in "$@"; do
+  case "$_arg" in
+    --) break ;;
+    --config=rbe | --remote_grpc_service_config | --remote_grpc_service_config=*)
+      _skip_grpc_config=true
+      break
+      ;;
+  esac
+done
+if [ "$_skip_grpc_config" = false ]; then
+  for _rc in "$repo_root/user.bazelrc" "${HOME:+$HOME/.bazelrc}"; do
+    if [ -n "$_rc" ] && [ -f "$_rc" ] && grep -Eq '^[[:space:]]*(always|common|build|test|run|coverage)[[:space:]].*(--remote_grpc_service_config=|--config=rbe([[:space:]]|$))' "$_rc"; then
+      _skip_grpc_config=true
+      break
+    fi
+  done
+fi
+if [ "$_skip_grpc_config" = false ]; then
+  extra_args+=(--remote_grpc_service_config="$repo_root/bazel/configs/remote_grpc_service_config.json")
+fi
+unset _arg _rc _skip_grpc_config
 
 # Local developer remote cache selection (CI selects its own endpoint above).
 if [ -z "${CI-}" ]; then
