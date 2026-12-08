@@ -198,7 +198,6 @@ func ClassificationSupported(c *config.Config) bool {
 // connections' packet tuples, so the net_dev_queue raw tracepoint isn't needed.
 func enabledPrograms(c *config.Config, isClassificationSupported, natFromConntrack bool) (map[string]struct{}, error) {
 	enabled := make(map[string]struct{}, 0)
-	kv5190 := kernel.VersionCode(5, 19, 0)
 	kv, err := kernel.HostVersion()
 	if err != nil {
 		return nil, err
@@ -229,7 +228,15 @@ func enabledPrograms(c *config.Config, isClassificationSupported, natFromConntra
 		enableProgram(enabled, tcpCloseReturn)
 		enableProgram(enabled, tcpConnect)
 		enableProgram(enabled, tcpFinishConnect)
-		enableProgram(enabled, selectVersionBasedProbe(kv, inetCskAcceptReturn, inetCskAcceptReturnPre6100, kernel.VersionCode(6, 10, 0)))
+		n, err = ddbtf.GetKernelFuncArgCount(spec, "inet_csk_accept")
+		if err != nil {
+			return nil, fmt.Errorf("could not determine inet_csk_accept signature: %w", err)
+		}
+		inetCskAcceptProbe, err := selectInetCskAcceptReturn(n)
+		if err != nil {
+			return nil, err
+		}
+		enableProgram(enabled, inetCskAcceptProbe)
 		enableProgram(enabled, inetCskListenStop)
 		enableProgram(enabled, tcpRetransmitRet)
 		enableProgram(enabled, tcpEnterLoss)
@@ -268,8 +275,14 @@ func enabledPrograms(c *config.Config, isClassificationSupported, natFromConntra
 		enableProgram(enabled, udpDestroySock)
 		enableProgram(enabled, inetBind)
 		enableProgram(enabled, inetBindRet)
-		enableProgram(enabled, selectVersionBasedProbe(kv, udpRecvMsg, udpRecvMsgPre5190, kv5190))
-		enableProgram(enabled, selectVersionBasedProbe(kv, udpRecvMsgReturn, udpRecvMsgPre5190Return, kv5190))
+		entry, exit, err := selectUDPRecvMsg("udp_recvmsg", kv,
+			udpRecvMsgVariants{udpRecvMsg, udpRecvMsgReturn},
+			udpRecvMsgVariants{udpRecvMsgPre5190, udpRecvMsgPre5190Return})
+		if err != nil {
+			return nil, err
+		}
+		enableProgram(enabled, entry)
+		enableProgram(enabled, exit)
 		enableProgram(enabled, udpSendMsgReturn)
 		enableProgram(enabled, udpSendSkb)
 	}
@@ -278,8 +291,14 @@ func enabledPrograms(c *config.Config, isClassificationSupported, natFromConntra
 		enableProgram(enabled, udpv6DestroySock)
 		enableProgram(enabled, inet6Bind)
 		enableProgram(enabled, inet6BindRet)
-		enableProgram(enabled, selectVersionBasedProbe(kv, udpv6RecvMsg, udpv6RecvMsgPre5190, kv5190))
-		enableProgram(enabled, selectVersionBasedProbe(kv, udpv6RecvMsgReturn, udpv6RecvMsgPre5190Return, kv5190))
+		entry, exit, err := selectUDPRecvMsg("udpv6_recvmsg", kv,
+			udpRecvMsgVariants{udpv6RecvMsg, udpv6RecvMsgReturn},
+			udpRecvMsgVariants{udpv6RecvMsgPre5190, udpv6RecvMsgPre5190Return})
+		if err != nil {
+			return nil, err
+		}
+		enableProgram(enabled, entry)
+		enableProgram(enabled, exit)
 		enableProgram(enabled, udpv6SendMsgReturn)
 		enableProgram(enabled, udpv6SendSkb)
 	}
@@ -337,9 +356,53 @@ func selectTCPRecvMsgReturn(paramCount int) (string, error) {
 	}
 }
 
-func selectVersionBasedProbe(kv kernel.Version, dfault string, versioned string, reqVer kernel.Version) string {
-	if kv < reqVer {
-		return versioned
+// selectInetCskAcceptReturn picks the fexit/inet_csk_accept variant matching the kernel's inet_csk_accept signature,
+// given its parameter count from the kernel BTF. The 6.10 signature was backported to older kernels (RHEL 9.6 has it
+// on 5.14), so the kernel version can't decide.
+func selectInetCskAcceptReturn(paramCount int) (string, error) {
+	switch paramCount {
+	case 4: // inet_csk_accept(sk, flags, err, kern), pre-6.10
+		return inetCskAcceptReturnPre6100, nil
+	case 2: // inet_csk_accept(sk, arg)
+		return inetCskAcceptReturn, nil
+	default:
+		return "", fmt.Errorf("%w: no fexit variant for inet_csk_accept with %d parameters", ErrorUnsupported, paramCount)
 	}
-	return dfault
+}
+
+// udpRecvMsgVariants names the fentry and fexit programs for one udp_recvmsg or udpv6_recvmsg signature.
+type udpRecvMsgVariants struct {
+	entry, exit string
+}
+
+// selectUDPRecvMsg picks the udp_recvmsg or udpv6_recvmsg programs matching the kernel's signature, given the
+// function's parameter count from the kernel BTF: 5.19 dropped the noblock argument, and distributions backport such
+// changes. When the BTF has no entry for the function (udpv6_recvmsg is in a module when IPv6 isn't built in), the
+// kernel version decides, as it did before.
+func selectUDPRecvMsg(funcName string, kv kernel.Version, current, pre5190 udpRecvMsgVariants) (string, string, error) {
+	n, err := kernelFuncArgCount(funcName)
+	if err != nil {
+		log.Debugf("could not read %s from the kernel BTF, selecting its programs by kernel version: %s", funcName, err)
+		if kv < kernel.VersionCode(5, 19, 0) {
+			return pre5190.entry, pre5190.exit, nil
+		}
+		return current.entry, current.exit, nil
+	}
+	switch n {
+	case 6: // (sk, msg, len, noblock, flags, addr_len), pre-5.19
+		return pre5190.entry, pre5190.exit, nil
+	case 5: // (sk, msg, len, flags, addr_len)
+		return current.entry, current.exit, nil
+	default:
+		return "", "", fmt.Errorf("%w: no fexit variant for %s with %d parameters", ErrorUnsupported, funcName, n)
+	}
+}
+
+// kernelFuncArgCount returns the parameter count of funcName in the running kernel's BTF.
+var kernelFuncArgCount = func(funcName string) (int, error) {
+	spec, err := ddbtf.GetKernelSpec()
+	if err != nil {
+		return 0, err
+	}
+	return ddbtf.GetKernelFuncArgCount(spec, funcName)
 }

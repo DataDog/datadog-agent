@@ -8,6 +8,9 @@
 package sk
 
 import (
+	"fmt"
+
+	ddbtf "github.com/DataDog/datadog-agent/pkg/ebpf/btf"
 	"github.com/DataDog/datadog-agent/pkg/network/config"
 	"github.com/DataDog/datadog-agent/pkg/network/tracer/connection/util"
 	"github.com/DataDog/datadog-agent/pkg/util/kernel"
@@ -90,10 +93,22 @@ func enabledPrograms(c *config.Config) (map[string]struct{}, error) {
 		enableProgram(enabled, "tcp_send_probe0_entry")
 		enableProgram(enabled, "tcp_sockops")
 
-		if kv >= kernel.VersionCode(6, 10, 0) {
-			enableProgram(enabled, "inet_csk_accept_exit")
-		} else {
+		// The 6.10 inet_csk_accept signature was backported to older kernels, so the BTF decides, not the version.
+		spec, err := ddbtf.GetKernelSpec()
+		if err != nil {
+			return nil, fmt.Errorf("error loading kernel BTF: %w", err)
+		}
+		n, err := ddbtf.GetKernelFuncArgCount(spec, "inet_csk_accept")
+		if err != nil {
+			return nil, fmt.Errorf("could not determine inet_csk_accept signature: %w", err)
+		}
+		switch n {
+		case 4: // inet_csk_accept(sk, flags, err, kern), pre-6.10
 			enableProgram(enabled, "inet_csk_accept_exit_pre_6_10_0")
+		case 2: // inet_csk_accept(sk, arg)
+			enableProgram(enabled, "inet_csk_accept_exit")
+		default:
+			return nil, fmt.Errorf("no fexit variant for inet_csk_accept with %d parameters", n)
 		}
 	}
 
