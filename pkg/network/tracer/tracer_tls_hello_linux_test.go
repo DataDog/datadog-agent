@@ -437,6 +437,14 @@ func (s *TracerSuite) TestTLSKeyExchangeGroup() {
 			return portOf(t, addr)
 		}
 	}
+	// withMLKEM runs run with the ML-KEM hybrids enabled. The module's godebug settings turn them off for the
+	// Agent's own connections, but the other processes the Agent observes use them.
+	withMLKEM := func(run func(t *testing.T) uint16) func(t *testing.T) uint16 {
+		return func(t *testing.T) uint16 {
+			t.Setenv("GODEBUG", "tlsmlkem=1")
+			return run(t)
+		}
+	}
 	raw := func(payload []byte) func(t *testing.T) uint16 {
 		return func(t *testing.T) uint16 {
 			addr := startSinkServer(t)
@@ -508,7 +516,7 @@ func (s *TracerSuite) TestTLSKeyExchangeGroup() {
 	}{
 		{
 			name:     "X25519MLKEM768",
-			run:      handshake([]tls.CurveID{tls.X25519MLKEM768}, nil, tls.X25519MLKEM768, false),
+			run:      withMLKEM(handshake([]tls.CurveID{tls.X25519MLKEM768}, nil, tls.X25519MLKEM768, false)),
 			validate: expectGroup(tls.X25519MLKEM768),
 		},
 		{
