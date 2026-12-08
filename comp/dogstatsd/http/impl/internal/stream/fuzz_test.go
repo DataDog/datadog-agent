@@ -7,6 +7,7 @@ package stream
 
 import (
 	"fmt"
+	"math/rand/v2"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -58,4 +59,20 @@ func decodeAll(r *Reader, data []byte) ([]metric, string) {
 		return metrics, err.Error()
 	}
 	return metrics, ""
+}
+
+// FuzzWriter checks that random metrics written in chunks of a random size
+// read back unchanged.
+func FuzzWriter(f *testing.F) {
+	f.Add(uint64(1), uint8(10), uint16(256))
+	f.Add(uint64(2), uint8(200), uint16(64))
+	f.Add(uint64(3), uint8(50), uint16(0))
+
+	f.Fuzz(func(t *testing.T, seed uint64, n uint8, maxSize uint16) {
+		rng := rand.New(rand.NewPCG(seed, uint64(n)))
+		ms := randMetrics(rng, int(n))
+		size := int(maxSize) + 1
+		data, ok, tooLarge := writeAllCount(t, ms, size)
+		checkOutput(t, data, ok, size, tooLarge == 0)
+	})
 }

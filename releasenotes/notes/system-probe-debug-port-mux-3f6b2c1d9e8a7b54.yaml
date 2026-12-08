@@ -1,0 +1,6 @@
+---
+fixes:
+  - |
+    The system-probe ``debug_port`` listener now serves only ``/debug/vars``
+    and ``/telemetry``. Go profiling endpoints (``/debug/pprof/``) are no longer
+    served on that port; they remain available on the system-probe socket.
