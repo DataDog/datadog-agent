@@ -424,3 +424,44 @@ func TestWithInstallerBinary(t *testing.T) {
 		}
 	})
 }
+
+func TestWithEnv(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		env := WithEnv(map[string]string{"DD_SITE": "datadoghq.com", "DD_API_KEY": `it's a "key" with $HOME`})
+
+		c, host := newTestClient(t, e2eos.LinuxFamily, nil)
+		_, err := c.StopExperiment("datadog-agent", env)
+		require.NoError(t, err)
+		linuxStop := `sudo DD_API_KEY='it'\''s a "key" with $HOME' DD_SITE='datadoghq.com' datadog-installer daemon stop-experiment 'datadog-agent'`
+		require.Equal(t, 1, host.count(linuxStop))
+		require.Equal(t, []string{"sudo", `DD_API_KEY=it's a "key" with $HOME`, "DD_SITE=datadoghq.com", "datadog-installer", "daemon", "stop-experiment", "datadog-agent"}, posixDecode(linuxStop))
+		require.Equal(t, 1, host.count(linuxDaemon+" rc-status"), "the readiness probe runs without the call's environment")
+
+		c, host = newTestClient(t, e2eos.WindowsFamily, nil)
+		_, err = c.StopExperiment("datadog-agent", env)
+		require.NoError(t, err)
+		windowsStop := `$env:DD_API_KEY='it''s a "key" with $HOME'; $env:DD_SITE='datadoghq.com'; ` + windowsDaemon + ` stop-experiment '"datadog-agent"'`
+		require.Equal(t, 1, host.count(windowsStop))
+		require.Equal(t, `it's a "key" with $HOME`, powerShellSingleQuoteDecode(t, `'it''s a "key" with $HOME'`))
+		require.Equal(t, 1, host.count(windowsDaemon+" rc-status"))
+	})
+}
+
+func TestWithEnvLegacyBundledAgent(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		c, host := newTestClient(t, e2eos.LinuxFamily, map[string][]fakeResponse{
+			linuxDaemon + " --help": {fail(`Error: unknown command "daemon" for "datadog-installer"`)},
+		})
+		_, err := c.PromoteExperiment("datadog-agent", WithEnv(map[string]string{"DD_SITE": "datadoghq.com"}))
+		require.NoError(t, err)
+		require.Equal(t, 1, host.count("sudo DD_SITE='datadoghq.com' DD_BUNDLED_AGENT=installer datadog-agent daemon promote-experiment 'datadog-agent'"))
+	})
+}
+
+func TestWithEnvRejectsInvalidNames(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		c, _ := newTestClient(t, e2eos.LinuxFamily, nil)
+		_, err := c.PromoteExperiment("datadog-agent", WithEnv(map[string]string{"DD_SITE; rm -rf /": "x"}))
+		require.ErrorContains(t, err, "invalid environment variable name")
+	})
+}

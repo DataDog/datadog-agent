@@ -6,6 +6,7 @@ go_library(
     srcs = [
         "client.go",
         "config.go",
+        "env.go",
         "quoting.go",
         "restart.go",
         "status.go",

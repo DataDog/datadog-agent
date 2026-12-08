@@ -100,6 +100,7 @@ type Option func(*options)
 type options struct {
 	restartWait bool
 	ignoreEOF   bool
+	env         map[string]string
 }
 
 // WithRestartWait makes the call return only once the daemon has restarted after the command.
@@ -203,7 +204,11 @@ func (c *Client) run(command string, args []string, o options) (string, error) {
 	for _, arg := range args {
 		quotedArgs = append(quotedArgs, quote(arg))
 	}
-	output, err := c.host.Execute(fmt.Sprintf("%s %s %s", baseCommand, command, strings.Join(quotedArgs, " ")))
+	commandWithEnv, err := c.withEnv(baseCommand, o.env)
+	if err != nil {
+		return "", err
+	}
+	output, err := c.host.Execute(fmt.Sprintf("%s %s %s", commandWithEnv, command, strings.Join(quotedArgs, " ")))
 	if err != nil && o.ignoreEOF && strings.Contains(err.Error(), "EOF") {
 		c.t().Logf("Ignoring EOF from daemon %s: %v", command, err)
 		return output, nil

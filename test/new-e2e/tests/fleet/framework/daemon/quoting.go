@@ -25,7 +25,13 @@ func quotePOSIX(arg string) string {
 // interpolation (leaving jq's $variables intact) and passes the C-runtime-quoted content through
 // verbatim. An embedded single quote in a PowerShell literal is escaped by doubling it.
 func quotePowerShellNative(arg string) string {
-	return `'` + strings.ReplaceAll(windowsCRTEscape(arg), `'`, `''`) + `'`
+	return quotePowerShellLiteral(windowsCRTEscape(arg))
+}
+
+// quotePowerShellLiteral returns s as a PowerShell single-quoted string, which PowerShell never
+// interpolates. An embedded single quote is escaped by doubling it.
+func quotePowerShellLiteral(s string) string {
+	return `'` + strings.ReplaceAll(s, `'`, `''`) + `'`
 }
 
 // windowsCRTEscape escapes a string into a fully-quoted argument for the
