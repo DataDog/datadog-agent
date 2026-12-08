@@ -101,9 +101,6 @@ upload_minimized_btfs_sysprobe_x64:
   extends:
     - .bazel:runner:linux-amd64
     - .upload_minimized_btfs
-  needs:
-    - job: "rebuild_minimized_btfs_x64"
-      optional: true
   rules: !reference [.on_system_probe_or_e2e_changes_or_manual]
   variables:
     ARCHIVE_NAME: btfs-x86_64.tar.gz
@@ -115,9 +112,6 @@ upload_minimized_btfs_sysprobe_arm64:
   extends:
     - .bazel:runner:linux-arm64
     - .upload_minimized_btfs
-  needs:
-    - job: "rebuild_minimized_btfs_arm64"
-      optional: true
   rules: !reference [.on_system_probe_or_e2e_changes_or_manual]
   variables:
     ARCHIVE_NAME: btfs-arm64.tar.gz
