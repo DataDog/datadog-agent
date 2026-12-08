@@ -105,9 +105,10 @@ type ProtocolStack struct {
 	Flags       uint8
 }
 type ProtocolStackWrapper struct {
-	Updated   uint64
-	Stack     ProtocolStack
-	Pad_cgo_0 [4]byte
+	Updated        uint64
+	Stack          ProtocolStack
+	Upgrade_budget uint8
+	Pad_cgo_0      [3]byte
 }
 type TLSTags struct {
 	Chosen_version   uint16

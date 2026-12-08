@@ -1511,10 +1511,22 @@ func TestListECSTasks(t *testing.T) {
 }
 
 func TestResetProcesses(t *testing.T) {
+	process := func(id string, nsPid int32) *wmdef.Process {
+		return &wmdef.Process{
+			EntityID: wmdef.EntityID{
+				Kind: wmdef.KindProcess,
+				ID:   id,
+			},
+			NsPid: nsPid,
+		}
+	}
+
 	tests := []struct {
 		name         string
 		preEvents    []wmdef.CollectorEvent
 		newProcesses []*wmdef.Process
+		// events received by a subscriber after its initial snapshot
+		expectedEvents []wmdef.Event
 	}{
 		{
 			name:      "initially empty",
@@ -1526,6 +1538,9 @@ func TestResetProcesses(t *testing.T) {
 						ID:   "123",
 					},
 				},
+			},
+			expectedEvents: []wmdef.Event{
+				{Type: wmdef.EventTypeSet, Entity: process("123", 0), IsComplete: true},
 			},
 		},
 		{
@@ -1549,6 +1564,10 @@ func TestResetProcesses(t *testing.T) {
 						ID:   "345",
 					},
 				},
+			},
+			expectedEvents: []wmdef.Event{
+				{Type: wmdef.EventTypeUnset, Entity: process("123", 0), IsComplete: true},
+				{Type: wmdef.EventTypeSet, Entity: process("345", 0), IsComplete: true},
 			},
 		},
 		{
@@ -1580,6 +1599,24 @@ func TestResetProcesses(t *testing.T) {
 					},
 				},
 			},
+			expectedEvents: []wmdef.Event{
+				{Type: wmdef.EventTypeSet, Entity: process("123", 345), IsComplete: true},
+				{Type: wmdef.EventTypeSet, Entity: process("12", 0), IsComplete: true},
+			},
+		},
+		{
+			// A resync decodes new entities, so unchanged processes are equal
+			// but not the same pointers as the stored ones.
+			name: "old process unchanged",
+			preEvents: []wmdef.CollectorEvent{
+				{
+					Type:   wmdef.EventTypeSet,
+					Source: wmdef.SourceRemoteProcessCollector,
+					Entity: process("123", 345),
+				},
+			},
+			newProcesses:   []*wmdef.Process{process("123", 345)},
+			expectedEvents: nil,
 		},
 	}
 	for _, test := range tests {
@@ -1588,15 +1625,14 @@ func TestResetProcesses(t *testing.T) {
 			s.handleEvents(test.preEvents)
 
 			ch := s.Subscribe(dummySubscriber, wmdef.NormalPriority, nil)
+			(<-ch).Acknowledge() // Skip the initial snapshot
 			doneCh := make(chan struct{})
 
+			var actualEvents []wmdef.Event
 			go func() {
 				for bundle := range ch {
 					bundle.Acknowledge()
-
-					// nil the bundle's Ch so we can deep-equal just the events
-					// later
-					bundle.Ch = nil
+					actualEvents = append(actualEvents, bundle.Events...)
 				}
 
 				close(doneCh)
@@ -1616,6 +1652,7 @@ func TestResetProcesses(t *testing.T) {
 
 			<-doneCh
 
+			assert.Equal(t, test.expectedEvents, actualEvents)
 			processes := s.ListProcesses()
 			assert.ElementsMatch(t, processes, test.newProcesses)
 		})
