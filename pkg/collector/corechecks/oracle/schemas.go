@@ -341,13 +341,14 @@ type schemaRowDB struct {
 }
 
 type schemaColumn struct {
-	Name      string `json:"name"`
-	DataType  string `json:"data_type"`
-	Nullable  bool   `json:"nullable"`
-	Default   string `json:"default,omitempty"`
-	Comment   string `json:"comment,omitempty"`
-	Virtual   bool   `json:"virtual,omitempty"`
-	Invisible bool   `json:"invisible,omitempty"`
+	Name            string `json:"name"`
+	DataType        string `json:"data_type"`
+	Nullable        bool   `json:"nullable"`
+	OrdinalPosition string `json:"ordinal_position,omitempty"`
+	Default         string `json:"default,omitempty"`
+	Comment         string `json:"comment,omitempty"`
+	Virtual         bool   `json:"virtual,omitempty"`
+	Invisible       bool   `json:"invisible,omitempty"`
 }
 
 type temporaryDetail struct {
@@ -853,10 +854,14 @@ func (s *schemaCollector) addView(r schemaRowDB) {
 	if !columnPresent {
 		return
 	}
-	s.currentView.Columns = append(s.currentView.Columns, schemaColumn{
+	col := schemaColumn{
 		Name: r.ColumnName, DataType: dataType(r), Nullable: r.Nullable == "Y",
 		Virtual: r.VirtualColumn == "YES", Invisible: r.HiddenColumn == "YES",
-	})
+	}
+	if r.ColumnID.Valid && r.ColumnID.Int64 > 0 {
+		col.OrdinalPosition = strconv.FormatInt(r.ColumnID.Int64, 10)
+	}
+	s.currentView.Columns = append(s.currentView.Columns, col)
 }
 
 func (s *schemaCollector) add(r schemaRowDB) {
@@ -932,6 +937,9 @@ func (s *schemaCollector) add(r schemaRowDB) {
 			Nullable:  r.Nullable == "Y",
 			Virtual:   r.VirtualColumn == "YES",
 			Invisible: r.HiddenColumn == "YES",
+		}
+		if r.ColumnID.Valid && r.ColumnID.Int64 > 0 {
+			col.OrdinalPosition = strconv.FormatInt(r.ColumnID.Int64, 10)
 		}
 		if d := s.details[tableKey{conID: r.ConID, owner: r.Owner, table: r.TableName}]; d != nil {
 			col.Comment = d.ColumnComments[r.ColumnName]

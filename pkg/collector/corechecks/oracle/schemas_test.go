@@ -977,6 +977,60 @@ func TestSnapshotChunking(t *testing.T) {
 		"the terminating payload must declare how many payloads the snapshot has")
 }
 
+func TestSchemaColumnOrdinalPosition(t *testing.T) {
+	for _, kind := range []string{"oracle_databases", "oracle_views"} {
+		t.Run(kind, func(t *testing.T) {
+			c, _, _, closeDB := newSchemaCheck(t)
+			defer closeDB()
+
+			var payload []byte
+			coordinator := newSchemaSnapshotCoordinator(c.nextSnapshotID, func(b []byte) { payload = b })
+			collector := newSchemaEventCollector(&c, coordinator.add, nil, nil, nil)
+			add := collector.add
+			if kind == "oracle_views" {
+				collector = newViewEventCollector(&c, coordinator.add, nil, nil, nil)
+				add = collector.addView
+			}
+			for i, row := range []schemaRowDB{
+				{ColumnName: "SECOND", ColumnID: sql.NullInt64{Int64: 2, Valid: true}},
+				{ColumnName: "INVISIBLE", HiddenColumn: "YES"},
+				{ColumnName: "FIRST", ColumnID: sql.NullInt64{Int64: 1, Valid: true}},
+				{ColumnName: "ZERO", ColumnID: sql.NullInt64{Valid: true}},
+				{ColumnName: "NEGATIVE", ColumnID: sql.NullInt64{Int64: -1, Valid: true}},
+			} {
+				row.ConID, row.Owner, row.TableName = 3, "APP", "OBJECT"
+				row.InternalColumnID = sql.NullInt64{Int64: int64(i + 1), Valid: true}
+				add(row)
+			}
+			collector.finish()
+			require.NoError(t, coordinator.complete())
+
+			var event schemaEvent
+			require.NoError(t, json.Unmarshal(payload, &event))
+			require.Equal(t, kind, event.Kind)
+			require.Len(t, event.Metadata, 1)
+			require.Len(t, event.Metadata[0].Schemas, 1)
+			schema := event.Metadata[0].Schemas[0]
+			var columns []schemaColumn
+			if kind == "oracle_views" {
+				require.Len(t, schema.Views, 1)
+				columns = schema.Views[0].Columns
+			} else {
+				require.Len(t, schema.Tables, 1)
+				columns = schema.Tables[0].Columns
+			}
+			assert.Equal(t, []schemaColumn{
+				{Name: "SECOND", OrdinalPosition: "2"},
+				{Name: "INVISIBLE", Invisible: true},
+				{Name: "FIRST", OrdinalPosition: "1"},
+				{Name: "ZERO"},
+				{Name: "NEGATIVE"},
+			}, columns)
+			assert.Equal(t, 2, bytes.Count(payload, []byte(`"ordinal_position"`)))
+		})
+	}
+}
+
 func TestViewSnapshotChunkSize(t *testing.T) {
 	for _, tc := range []struct {
 		name     string
