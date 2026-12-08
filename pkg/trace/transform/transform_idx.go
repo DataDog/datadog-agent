@@ -6,6 +6,7 @@
 package transform
 
 import (
+	"math"
 	"strconv"
 	"strings"
 
@@ -18,24 +19,6 @@ import (
 	"github.com/DataDog/datadog-agent/pkg/trace/semantics"
 )
 
-// OtelSpanToIdxSpan converts an OTel span to a Datadog idx span whose strings are stored in strings.
-//
-// The result is equivalent to converting the output of OtelSpanToDDSpan with the trace API's
-// pb-to-idx conversion: env, version, component and span.kind are set as span fields instead of
-// attributes, the other string tags are string attributes and the numeric tags are double
-// attributes, and span events and links are native idx events and links. The trace ID is not part
-// of an idx span; the caller sets the full 128-bit trace ID of otelspan on the trace chunk.
-func OtelSpanToIdxSpan(
-	otelspan ptrace.Span,
-	otelres pcommon.Resource,
-	lib pcommon.InstrumentationScope,
-	conf *config.AgentConfig,
-	strings *idx.StringTable,
-) *idx.InternalSpan {
-	span, _ := OtelSpanToIdxSpanWithConvertedFields(otelspan, otelres, lib, conf, strings, nil, "")
-	return span
-}
-
 // IdxSpanSamplingTags holds the tags of a span converted by OtelSpanToIdxSpanWithConvertedFields
 // that the trace-agent OTLP receiver reads to make sampling decisions, with the values that
 // OtelSpanToDDSpan sets in the span Meta. The idx span may hold a different value for them: when
@@ -47,12 +30,20 @@ type IdxSpanSamplingTags struct {
 	Tracestate string
 }
 
-// OtelSpanToIdxSpanWithConvertedFields is OtelSpanToIdxSpan, and it also records in fields, when
-// not nil, the span values that are promoted to the trace chunk and tracer payload, the way the
-// trace API's pb-to-idx conversion does for each span of a chunk: the sampling priority of the span
-// replaces fields.SamplingPriority when the span has one, and the env, app version, hostname, git
-// commit SHA, sampling mechanism, APM mode and origin are only set if fields doesn't have them yet.
-// Intended for internal trace-agent use: when fields is non-nil, callers must initialize it with
+// OtelSpanToIdxSpanWithConvertedFields converts an OTel span to a Datadog idx span whose strings are
+// stored in strings. It is meant for the trace-agent OTLP receiver only, and isn't a stable API.
+//
+// The result is equivalent to converting the output of OtelSpanToDDSpan with the trace API's
+// pb-to-idx conversion: env, version, component and span.kind are set as span fields instead of
+// attributes, the other string tags are string attributes and the numeric tags are double
+// attributes, and span events and links are native idx events and links. The trace ID is not part
+// of an idx span; the caller sets the full 128-bit trace ID of otelspan on the trace chunk.
+//
+// It also records in fields, when not nil, the span values that are promoted to the trace chunk and
+// tracer payload, the way the trace API's pb-to-idx conversion does for each span of a chunk: the
+// sampling priority of the span replaces fields.SamplingPriority when the span has one, and the
+// env, app version, hostname, git commit SHA, sampling mechanism, APM mode and origin are only set
+// if fields doesn't have them yet. When fields is non-nil, callers must initialize it with
 // idx.NewSpanConvertedFields() (not a zero value, whose SamplingPriority 0 means PriorityAutoDrop)
 // and reconcile root sampling priority after each span via idx.RootSamplingMergeState. The trace ID
 // fields are also left to the caller. It also returns the sampling tags of the span. traceIDHex is
@@ -105,6 +96,12 @@ const (
 
 // promotedIndex returns the index of k in idxSpanSink's promoted tags, or -1 if k is not promoted.
 // The promoted tags are the ones the pb-to-idx conversion sets as idx span fields.
+// IsIdxPromotedKey reports whether k is one of the span tags that the conversions to idx spans
+// set as span fields (env, version, component and span.kind) instead of attributes.
+func IsIdxPromotedKey(k string) bool {
+	return promotedIndex(k) >= 0
+}
+
 func promotedIndex(k string) int {
 	switch k {
 	case "env":
@@ -333,14 +330,16 @@ func (s *idxSpanSink) setLinks(links ptrace.SpanLinkSlice) {
 // convertedFields records the promoted chunk and payload values of the span in fields, with the
 // same lookups as the pb-to-idx conversion over the pb span Meta and Metrics.
 func (s *idxSpanSink) convertedFields(fields *idx.SpanConvertedFields) {
-	if p, ok := s.metric(string(semantics.ConceptSamplingPriority)); ok {
+	reg := semantics.DefaultRegistry()
+	meta := metaAccessor{s}
+	if p, ok := semantics.LookupFloat64(reg, metricsAccessor{s}, semantics.ConceptSamplingPriority); ok {
 		fields.SamplingPriority = int32(p)
 	}
 	metaRef := func(k semantics.Concept, ref *uint32) {
 		if *ref != 0 {
 			return
 		}
-		if v, _ := s.meta(string(k)); v != "" {
+		if v := semantics.LookupString(reg, meta, k); v != "" {
 			*ref = s.strings.Add(v)
 		}
 	}
@@ -350,7 +349,7 @@ func (s *idxSpanSink) convertedFields(fields *idx.SpanConvertedFields) {
 	metaRef(semantics.ConceptDDGitCommitSHA, &fields.GitCommitShaRef)
 	// The first non-zero decision maker of the chunk wins. Mechanism 0 ("-0") is the tracer's
 	// startup fallback and is indistinguishable from unset, so a later real decision replaces it.
-	if dm, _ := s.meta(string(semantics.ConceptDDDecisionMaker)); dm != "" && fields.SamplingMechanism == 0 {
+	if dm := semantics.LookupString(reg, meta, semantics.ConceptDDDecisionMaker); dm != "" && fields.SamplingMechanism == 0 {
 		dm, _ = strings.CutPrefix(dm, "-")
 		if samplingMechanism, err := strconv.ParseUint(dm, 10, 32); err != nil {
 			log.Debugf("Found invalid sampling mechanism %s: %v, Decision maker will be ignored", dm, err)
@@ -362,6 +361,27 @@ func (s *idxSpanSink) convertedFields(fields *idx.SpanConvertedFields) {
 	metaRef(semantics.ConceptDDOrigin, &fields.OriginRef)
 }
 
+// metricsAccessor adapts the Metrics of a spanSink to a semantics.Accessor, with the same behavior
+// as semantics.MetricsMapAccessor over the pb span Metrics map.
+type metricsAccessor struct{ s spanSink }
+
+// GetString always returns "": Metrics holds only numbers, as in semantics.MetricsMapAccessor.
+func (a metricsAccessor) GetString(string) string { return "" }
+
+func (a metricsAccessor) GetFloat64(key string) (float64, bool) { return a.s.metric(key) }
+
+func (a metricsAccessor) GetInt64(key string) (int64, bool) {
+	v, ok := a.s.metric(key)
+	if !ok {
+		return 0, false
+	}
+	i := int64(v)
+	if float64(i) != v || math.IsInf(v, 0) || math.IsNaN(v) {
+		return 0, false
+	}
+	return i, true
+}
+
 // finish sets the remaining idx span fields and returns the idx span.
 func (s *idxSpanSink) finish() *idx.InternalSpan {
 	sp := s.span
@@ -370,10 +390,13 @@ func (s *idxSpanSink) finish() *idx.InternalSpan {
 	sp.ResourceRef = s.strings.Add(s.resourceVal)
 	sp.TypeRef = s.strings.Add(s.typeVal)
 	sp.Error = s.err > 0
-	sp.EnvRef = s.strings.Add(s.promoted[promotedEnv].value)
-	sp.VersionRef = s.strings.Add(s.promoted[promotedVersion].value)
-	sp.ComponentRef = s.strings.Add(s.promoted[promotedComponent].value)
-	sp.Kind = idxSpanKind(s.promoted[promotedSpanKind].value)
+	// The promoted fields are looked up like the pb-to-idx conversion does.
+	reg := semantics.DefaultRegistry()
+	meta := metaAccessor{s}
+	sp.EnvRef = s.strings.Add(semantics.LookupString(reg, meta, semantics.ConceptDDEnv))
+	sp.VersionRef = s.strings.Add(semantics.LookupString(reg, meta, semantics.ConceptDDVersion))
+	sp.ComponentRef = s.strings.Add(semantics.LookupString(reg, meta, semantics.ConceptComponent))
+	sp.Kind = IdxSpanKind(semantics.LookupString(reg, meta, semantics.ConceptSpanKind))
 	for k, v := range s.metaStruct {
 		if promotedIndex(k) >= 0 {
 			// Promoted tags are dropped from the attributes by the pb-to-idx conversion.
@@ -384,9 +407,9 @@ func (s *idxSpanSink) finish() *idx.InternalSpan {
 	return idx.NewInternalSpan(s.strings, sp)
 }
 
-// idxSpanKind returns the idx span kind of the Datadog span.kind tag value k. As in the pb-to-idx
-// conversion, a missing or unknown kind is internal.
-func idxSpanKind(k string) idx.SpanKind {
+// IdxSpanKind returns the idx span kind of the Datadog span.kind tag value k. A missing or unknown
+// kind is internal, as the OTel specification says. The pb-to-idx conversion uses it too.
+func IdxSpanKind(k string) idx.SpanKind {
 	switch k {
 	case "server":
 		return idx.SpanKind_SPAN_KIND_SERVER

@@ -22,7 +22,7 @@ import (
 // BenchmarkOTelSpanConversion compares, per span, the conversion of an OTel span
 // into an idx span through a pb span (transform.OtelSpanToDDSpan, then
 // ConvertToIdx of a one-span payload, as before the OTLP receiver emitted V1
-// payloads) and directly (transform.OtelSpanToIdxSpan), over several span
+// payloads) and directly (transform.OtelSpanToIdxSpanWithConvertedFields), over several span
 // shapes.
 func BenchmarkOTelSpanConversion(b *testing.B) {
 	conf := config.New()
@@ -48,7 +48,7 @@ func BenchmarkOTelSpanConversion(b *testing.B) {
 		b.Run(shape.name+"/native", func(b *testing.B) {
 			b.ReportAllocs()
 			for i := 0; i < b.N; i++ {
-				_ = transform.OtelSpanToIdxSpan(shape.span, res, lib, conf, idx.NewStringTable())
+				_, _ = transform.OtelSpanToIdxSpanWithConvertedFields(shape.span, res, lib, conf, idx.NewStringTable(), nil, "")
 			}
 		})
 	}

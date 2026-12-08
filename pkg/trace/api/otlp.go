@@ -612,7 +612,7 @@ func (o *OTLPReceiver) createChunksIdx(builders []*idxChunkBuilder, strs *idx.St
 			decided, decisionMaker = o.decideChunkSampling(b.fields.TraceIDLower, b.hasPriority, b.fields.SamplingPriority, b.tracerDecisionMaker)
 			// `_dd.p.dm` must not be set even if a drop decision is applied to the trace here.
 			// Traces with a drop decision by the OTLPReceiver's probabilistic sampler are re-evaluated by ErrorsSampler later.
-			if decided == int32(sampler.PriorityAutoKeep) || decided == int32(sampler.PriorityUserKeep) {
+			if isKeepPriority(decided) {
 				setIdxDecisionMaker(b.spans[0], decisionMaker)
 				// The first span of the chunk now has a decision maker, so it is the one promoted to
 				// the chunk sampling mechanism, unless it is the "-0" fallback (indistinguishable from unset).

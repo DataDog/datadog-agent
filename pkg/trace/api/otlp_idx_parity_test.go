@@ -150,7 +150,7 @@ var otlpIdxParityExceptions = []parityException{
 		reason: "receiveResourceSpansV2 decides _dd.p.dm from the last span's int8-truncated priority before " +
 			"ConvertToIdx reconciles root priority onto chunk.Priority, which can stamp _dd.p.dm on a dropped " +
 			"chunk or omit it on a kept chunk; native receiveResourceSpansV2Idx uses the reconciled chunk priority " +
-			"consistently for _dd.p.dm and chunk.SamplingMechanism",
+			"consistently for _dd.p.dm and chunk.SamplingMechanism, which nativeChunkSampling checks instead",
 		match: func(d parityDiff) bool {
 			if !d.chunkPriorityConflict {
 				return false
@@ -397,6 +397,9 @@ func resolvePayload(tp *idx.InternalTracerPayload) payloadView {
 
 type parityDiffer struct {
 	diffs []parityDiff
+	// decides is whether the receiver makes a sampling decision for the chunks, which it skips when
+	// ProbabilisticSamplerEnabled is set.
+	decides bool
 }
 
 func (d *parityDiffer) add(path, field string, oracle, native any, span ptrace.Span, hasSpan bool) {
@@ -511,10 +514,7 @@ func (d *parityDiffer) chunk(path string, o, n chunkView, inputs []ptrace.Span) 
 	if hasRootP {
 		effectiveP = rootP
 	}
-	isKeep := func(p int32) bool {
-		return p == int32(sampler.PriorityAutoKeep) || p == int32(sampler.PriorityUserKeep)
-	}
-	priorityConflict := hasLastP && (isKeep(effectiveP) != sampler.SamplingPriority(lastP).IsKeep())
+	priorityConflict := hasLastP && (isKeepPriority(effectiveP) != sampler.SamplingPriority(lastP).IsKeep())
 	startDiffs := len(d.diffs)
 	check(d, path+".sampling_mechanism", "chunk.sampling_mechanism", o.SamplingMechanism, n.SamplingMechanism, none, false)
 	check(d, path+".origin", "chunk.origin", o.Origin, n.Origin, none, false)
@@ -531,6 +531,28 @@ func (d *parityDiffer) chunk(path string, o, n chunkView, inputs []ptrace.Span) 
 	if priorityConflict {
 		for i := startDiffs; i < len(d.diffs); i++ {
 			d.diffs[i].chunkPriorityConflict = true
+		}
+		// The oracle can't be compared for the decision maker and the sampling mechanism of this
+		// chunk, so check that the native conversion follows its own rules for them instead.
+		d.nativeChunkSampling(path, n)
+	}
+}
+
+// nativeChunkSampling checks the decision maker and the sampling mechanism of a native chunk: when
+// the receiver makes a sampling decision, a chunk with a keep priority has a _dd.p.dm on its first
+// span, and a non-zero decision maker of the first span is the chunk sampling mechanism.
+func (d *parityDiffer) nativeChunkSampling(path string, n chunkView) {
+	if !d.decides || len(n.Spans) == 0 {
+		return
+	}
+	none := ptrace.NewSpan()
+	dm, hasDM := n.Spans[0].Attributes["_dd.p.dm"]
+	if isKeepPriority(n.Priority) && !hasDM {
+		d.add(path+".spans[0]", "chunk.native_decision_maker", "a _dd.p.dm on a kept chunk", "<missing>", none, false)
+	}
+	if hasDM && dm.Kind == "string" {
+		if mechanism, ok := decisionMakerMechanism(dm.Str); ok && mechanism != 0 && uint32(mechanism) != n.SamplingMechanism {
+			d.add(path+".sampling_mechanism", "chunk.native_sampling_mechanism", mechanism, n.SamplingMechanism, none, false)
 		}
 	}
 }
@@ -649,13 +671,6 @@ func requireOTelSpanIdxParity(t testing.TB, otelspan ptrace.Span, res pcommon.Re
 	var d parityDiffer
 	d.payload(resolvePayload(oracle), resolvePayload(native), inputs)
 
-	// OtelSpanToIdxSpan must build the same span as OtelSpanToIdxSpanWithConvertedFields.
-	plain := transform.OtelSpanToIdxSpan(otelspan, res, lib, conf, idx.NewStringTable())
-	var dPlain parityDiffer
-	dPlain.span("OtelSpanToIdxSpan", resolveSpan(span), resolveSpan(plain), otelspan, true)
-	// The span path tells these differences apart; the field is kept so the exceptions apply.
-	d.diffs = append(d.diffs, dPlain.diffs...)
-
 	if after := resourceSpansJSON(spanInput(otelspan, res, lib)); !bytes.Equal(before, after) {
 		t.Errorf("span conversion mutated its input:\nbefore: %s\nafter:  %s", before, after)
 	}
@@ -707,7 +722,7 @@ func requireReceiverIdxParity(t testing.TB, conf *config.AgentConfig, rspans ptr
 		}
 	}
 
-	var d parityDiffer
+	d := parityDiffer{decides: !conf.ProbabilisticSamplerEnabled}
 	none := ptrace.NewSpan()
 	check(&d, "source", "source", fmt.Sprintf("%+v", legacySrc), fmt.Sprintf("%+v", nativeSrc), none, false)
 	check(&d, "Source.Tags", "payload.source", fmt.Sprintf("%+v", legacy.Source.Tags), fmt.Sprintf("%+v", native.Source.Tags), none, false)
