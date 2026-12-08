@@ -23,36 +23,36 @@ type StorageConfig struct {
 	// MaxSeries caps live non-telemetry series. Before a new series is admitted at
 	// capacity, the oldest existing series are evicted until the incoming series
 	// can be added at MaxSeries*(1-EvictionFloorRatio). 0 disables the cap for replay.
-	MaxSeries int
+	MaxSeries int `json:"max_series"`
 
 	// EvictionFloorRatio controls how far below MaxSeries eviction drains.
 	// e.g. 0.1 → drain to 90% of cap, creating a 10% hysteresis band.
-	EvictionFloorRatio float64
+	EvictionFloorRatio float64 `json:"eviction_floor_ratio"`
 
 	// PointRetentionSecs is how long data points are kept per series.
 	// Points older than (latest timestamp - PointRetentionSecs) are trimmed
 	// on each Add. 0 disables trimming.
-	PointRetentionSecs int64
+	PointRetentionSecs int64 `json:"point_retention_secs"`
 
 	// MaxPointsPerSeries is the maximum number of processable points retained
 	// for a series. Storage keeps one additional pending scheduler bucket.
 	// Zero disables count-based trimming.
-	MaxPointsPerSeries int
+	MaxPointsPerSeries int `json:"max_points_per_series"`
 
 	// InactiveSeriesTTLSeconds is how long a non-telemetry series may remain
 	// inactive before an engine advance evicts it. 0 disables inactivity eviction.
-	InactiveSeriesTTLSeconds int64
+	InactiveSeriesTTLSeconds int64 `json:"inactive_series_ttl_seconds"`
 
 	// InactiveSeriesCheckIntervalSeconds is the minimum advance-time interval
 	// between inactivity scans. 0 disables inactivity eviction.
-	InactiveSeriesCheckIntervalSeconds int64
+	InactiveSeriesCheckIntervalSeconds int64 `json:"inactive_series_check_interval_seconds"`
 
 	// MaxCorrelations caps how many unique correlation patterns are retained in
 	// the engine's accumulated-correlations map. 0 uses the built-in default
 	// (500). -1 disables the cap entirely (suitable for testbench replay where
 	// all patterns must be visible regardless of scenario length).
 	// Only meaningful when TrackCorrelationHistory is true.
-	MaxCorrelations int
+	MaxCorrelations int `json:"-"`
 
 	// TrackCorrelationHistory enables the engine's accumulated-correlations map
 	// (accumulateCorrelations / AccumulatedCorrelations / CorrelationHistory).
@@ -60,24 +60,24 @@ type StorageConfig struct {
 	// write + eviction scan on every Advance is avoided. The testbench sets
 	// this to true alongside MaxCorrelations=-1 to retain the full history for
 	// replay analysis.
-	TrackCorrelationHistory bool
+	TrackCorrelationHistory bool `json:"-"`
 
 	// TrackAnomalyHistory enables full raw anomaly history for replay/debug
 	// introspection. Default false: live production keeps only a bounded dedup
 	// cache because reporters consume advance-local anomalies directly. The
 	// testbench enables this to display every anomaly from a finite replay.
-	TrackAnomalyHistory bool
+	TrackAnomalyHistory bool `json:"-"`
 
 	// TrackDetectorOutputHistory retains every anomaly returned by every
 	// detector invocation before baseline gating, muting, or deduplication.
 	// It is intended for finite replay comparisons and is disabled in live
 	// production because its size is unbounded.
-	TrackDetectorOutputHistory bool
+	TrackDetectorOutputHistory bool `json:"-"`
 
 	// TrackScorerHistory retains the scorer's full bucket history, emitted
 	// severity transitions, episode contributor snapshots, and input timing for
 	// the interactive testbench. It is disabled in live production.
-	TrackScorerHistory bool
+	TrackScorerHistory bool `json:"-"`
 }
 
 // DefaultStorageConfig returns the hard-coded production defaults.
