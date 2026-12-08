@@ -637,6 +637,9 @@ include("//deps/btfhub:btfhub.MODULE.bazel")
 include("//deps/bzip2:bzip2.MODULE.bazel")
 
 # buildifier: leave-alone
+include("//deps/checkpolicy:checkpolicy.MODULE.bazel")
+
+# buildifier: leave-alone
 include("//deps/cacerts:cacerts.MODULE.bazel")
 
 # buildifier: leave-alone
@@ -685,6 +688,9 @@ include("//deps/libselinux:libselinux.MODULE.bazel")
 include("//deps/libsepol:libsepol.MODULE.bazel")
 
 # buildifier: leave-alone
+include("//deps/libxslt:libxslt.MODULE.bazel")
+
+# buildifier: leave-alone
 include("//deps/lua:lua.MODULE.bazel")
 
 # buildifier: leave-alone
@@ -692,6 +698,9 @@ include("//deps/maven:maven.MODULE.bazel")
 
 # buildifier: leave-alone
 include("//deps/musl_i686:musl_i686.MODULE.bazel")
+
+# buildifier: leave-alone
+include("//deps/nghttp2:nghttp2.MODULE.bazel")
 
 # buildifier: leave-alone
 include("//deps/nfsiostat:nfsiostat.MODULE.bazel")
@@ -736,6 +745,9 @@ include("//deps/security_agent_policies:security_agent_policies.MODULE.bazel")
 include("//deps/setuptools:setuptools.MODULE.bazel")
 
 # buildifier: leave-alone
+include("//deps/semodule_utils:semodule_utils.MODULE.bazel")
+
+# buildifier: leave-alone
 include("//deps/snmp_traps:snmp_traps.MODULE.bazel")
 
 # buildifier: leave-alone
@@ -743,6 +755,9 @@ include("//deps/sqlite3:sqlite3.MODULE.bazel")
 
 # buildifier: leave-alone
 include("//deps/unixodbc:unixodbc.MODULE.bazel")
+
+# buildifier: leave-alone
+include("//deps/util-linux:util-linux.MODULE.bazel")
 
 # buildifier: leave-alone
 include("//deps/systemd:systemd.MODULE.bazel")
