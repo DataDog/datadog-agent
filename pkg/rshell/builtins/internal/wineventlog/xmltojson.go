@@ -179,8 +179,9 @@ func formatEventDataField(root map[string]any) {
 	}
 	entries, ok := raw.([]any)
 	if !ok {
-		// Single Data element; nothing to flatten.
-		return
+		// A single Data element is decoded as an object (or a plain string
+		// when unnamed); apply the same named-field normalization to it.
+		entries = []any{raw}
 	}
 	named := make(map[string]any, len(entries))
 	for _, e := range entries {

@@ -86,6 +86,31 @@ func TestEventTreeFormatEventData(t *testing.T) {
 	assert.Equal(t, "1", data["QueryType"])
 }
 
+func TestEventTreeFormatSingleNamedEventData(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		xml  string
+		want string
+	}{
+		{name: "with value", xml: `<Event><EventData><Data Name="IpAddress">203.0.113.7</Data></EventData></Event>`, want: "203.0.113.7"},
+		{name: "empty value", xml: `<Event><EventData><Data Name="IpAddress"/></EventData></Event>`, want: ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			tree, err := EventTree(tc.xml)
+			require.NoError(t, err)
+			eventData := tree["Event"].(map[string]any)["EventData"].(map[string]any)
+			assert.Equal(t, map[string]any{"IpAddress": tc.want}, eventData["Data"])
+		})
+	}
+}
+
+func TestEventTreeSingleUnnamedDataStaysScalar(t *testing.T) {
+	tree, err := EventTree(`<Event><EventData><Data>bare</Data></EventData></Event>`)
+	require.NoError(t, err)
+	eventData := tree["Event"].(map[string]any)["EventData"].(map[string]any)
+	assert.Equal(t, "bare", eventData["Data"])
+}
+
 // TestEventTreeEventDataPositional verifies that Data entries without
 // Name attributes stay as an array (the flatten transform bails out).
 func TestEventTreeEventDataPositional(t *testing.T) {
