@@ -14,6 +14,7 @@ import (
 
 	"github.com/DataDog/datadog-agent/test/e2e-framework/testing/e2e"
 	winawshost "github.com/DataDog/datadog-agent/test/e2e-framework/testing/provisioners/aws/host/windows"
+	"github.com/DataDog/datadog-agent/test/new-e2e/tests/fleet/framework/daemon"
 	"github.com/DataDog/datadog-agent/test/new-e2e/tests/installer/windows/consts"
 	windowscommon "github.com/DataDog/datadog-agent/test/new-e2e/tests/windows/common"
 	windowsagent "github.com/DataDog/datadog-agent/test/new-e2e/tests/windows/common/agent"
@@ -165,7 +166,7 @@ func (s *testAgentConfigSuite) TestApplicationMonitoringGlobalReadAfterRollback(
 	s.WaitForDaemonToStop(func() {
 		_, err := s.Installer().StopConfigExperiment(consts.AgentPackage)
 		s.Require().NoError(err, "daemon should respond to request")
-	}, backoff.WithBackOff(backoff.NewConstantBackOff(30*time.Second)), backoff.WithMaxTries(10))
+	}, daemon.WithRestartBudget(10, 30*time.Second))
 	s.AssertSuccessfulConfigStopExperiment()
 
 	// Assert
@@ -213,7 +214,7 @@ func (s *testAgentConfigSuite) TestConfigUpgradeFailure() {
 	s.WaitForDaemonToStop(func() {
 		_, err := s.Installer().StartConfigExperiment(consts.AgentPackage, config)
 		s.Require().NoError(err, "daemon should stop cleanly")
-	}, backoff.WithBackOff(backoff.NewConstantBackOff(30*time.Second)), backoff.WithMaxTries(10))
+	}, daemon.WithRestartBudget(10, 30*time.Second))
 
 	// Wait for watchdog to restart the services with the stable config
 	s.WaitForServicesWithBackoff("Running", []string{consts.ServiceName, "datadogagent"},
@@ -231,7 +232,7 @@ func (s *testAgentConfigSuite) TestConfigUpgradeFailure() {
 	s.WaitForDaemonToStop(func() {
 		_, err := s.Installer().StopConfigExperiment(consts.AgentPackage)
 		s.Require().NoError(err, "daemon should stop cleanly")
-	}, backoff.WithBackOff(backoff.NewConstantBackOff(30*time.Second)), backoff.WithMaxTries(10))
+	}, daemon.WithRestartBudget(10, 30*time.Second))
 	s.AssertSuccessfulConfigStopExperiment()
 
 	// assert that the config dir permissions have not changed
@@ -351,7 +352,7 @@ func (s *testAgentConfigSuite) TestRevertsConfigExperimentWhenServiceDies() {
 	s.WaitForDaemonToStop(func() {
 		_, err := s.Installer().StopConfigExperiment(consts.AgentPackage)
 		s.Require().NoError(err, "daemon should respond to request")
-	}, backoff.WithBackOff(backoff.NewConstantBackOff(30*time.Second)), backoff.WithMaxTries(10))
+	}, daemon.WithRestartBudget(10, 30*time.Second))
 	s.AssertSuccessfulConfigStopExperiment()
 }
 
@@ -383,7 +384,7 @@ func (s *testAgentConfigSuite) TestRevertsConfigExperimentWhenTimeout() {
 		WithValueEqual("log_to_console", false)
 
 	// wait for the timeout
-	s.WaitForDaemonToStop(func() {}, backoff.WithBackOff(backoff.NewConstantBackOff(30*time.Second)), backoff.WithMaxTries(10))
+	s.WaitForDaemonToStop(func() {}, daemon.WithRestartBudget(10, 30*time.Second))
 
 	// Assert
 	s.AssertSuccessfulConfigStopExperiment()
@@ -397,7 +398,7 @@ func (s *testAgentConfigSuite) TestRevertsConfigExperimentWhenTimeout() {
 	s.WaitForDaemonToStop(func() {
 		_, err := s.Installer().StopConfigExperiment(consts.AgentPackage)
 		s.Require().NoError(err, "daemon should respond to request")
-	}, backoff.WithBackOff(backoff.NewConstantBackOff(30*time.Second)), backoff.WithMaxTries(10))
+	}, daemon.WithRestartBudget(10, 30*time.Second))
 	s.AssertSuccessfulConfigStopExperiment()
 }
 
@@ -725,7 +726,7 @@ func (s *testAgentConfigSuite) mustStartConfigExperiment(config ConfigExperiment
 	s.WaitForDaemonToStop(func() {
 		_, err := s.Installer().StartConfigExperiment(consts.AgentPackage, config)
 		s.Require().NoError(err, "daemon should stop cleanly")
-	}, backoff.WithBackOff(backoff.NewConstantBackOff(30*time.Second)), backoff.WithMaxTries(10))
+	}, daemon.WithRestartBudget(10, 30*time.Second))
 
 	s.AssertSuccessfulConfigStartExperiment(config.ID)
 }
@@ -734,7 +735,7 @@ func (s *testAgentConfigSuite) mustPromoteConfigExperiment(config ConfigExperime
 	s.WaitForDaemonToStop(func() {
 		_, err := s.Installer().PromoteConfigExperiment(consts.AgentPackage)
 		s.Require().NoError(err, "daemon should stop cleanly")
-	}, backoff.WithBackOff(backoff.NewConstantBackOff(30*time.Second)), backoff.WithMaxTries(10))
+	}, daemon.WithRestartBudget(10, 30*time.Second))
 
 	s.AssertSuccessfulConfigPromoteExperiment(config.ID)
 }
@@ -743,7 +744,7 @@ func (s *testAgentConfigSuite) mustStopConfigExperiment() {
 	s.WaitForDaemonToStop(func() {
 		_, err := s.Installer().StopConfigExperiment(consts.AgentPackage)
 		s.Require().NoError(err, "daemon should respond to request")
-	}, backoff.WithBackOff(backoff.NewConstantBackOff(30*time.Second)), backoff.WithMaxTries(10))
+	}, daemon.WithRestartBudget(10, 30*time.Second))
 
 	s.AssertSuccessfulConfigStopExperiment()
 }

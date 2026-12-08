@@ -16,6 +16,7 @@ import (
 
 	"github.com/DataDog/datadog-agent/test/e2e-framework/testing/e2e"
 	winawshost "github.com/DataDog/datadog-agent/test/e2e-framework/testing/provisioners/aws/host/windows"
+	"github.com/DataDog/datadog-agent/test/new-e2e/tests/fleet/framework/daemon"
 	"github.com/DataDog/datadog-agent/test/new-e2e/tests/fleet/framework/packages"
 	"github.com/DataDog/datadog-agent/test/new-e2e/tests/installer/windows/consts"
 	windowscommon "github.com/DataDog/datadog-agent/test/new-e2e/tests/windows/common"
@@ -238,7 +239,7 @@ func (s *testExtensionsSuite) TestExtensionRestoredOnMSIRollback() {
 		// The stable MSI's postinst has no DD_INSTALLER_REGISTRY_URL, so it reads from datadog.yaml
 		// and uses BetaS3OCIRegistry to download agent-package:<stableVersion>.
 		s.setAgentConfig(consts.BetaS3OCIRegistry)
-	})
+	}, daemon.WithRestartBudget(60, 15*time.Second))
 
 	err := s.WaitForInstallerService("Running")
 	s.Require().NoError(err)

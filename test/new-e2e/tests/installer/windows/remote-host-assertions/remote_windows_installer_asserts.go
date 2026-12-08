@@ -5,37 +5,17 @@
 
 package assertions
 
-import (
-	"encoding/json"
-	"fmt"
-	"strings"
-
-	"github.com/DataDog/datadog-agent/test/e2e-framework/testing/utils/e2e/client"
-	"github.com/DataDog/datadog-agent/test/new-e2e/tests/fleet/framework/daemon"
-)
+import "github.com/DataDog/datadog-agent/test/new-e2e/tests/fleet/framework/daemon"
 
 // RemoteWindowsInstallerAssertions provides assertions for the Datadog Installer on Windows.
 type RemoteWindowsInstallerAssertions struct {
 	*RemoteWindowsBinaryAssertions
 }
 
-func (d *RemoteWindowsInstallerAssertions) execute(cmd string, options ...client.ExecuteOption) (string, error) {
-	output, err := d.remoteHost.Execute(fmt.Sprintf("& \"%s\" %s", d.binaryPath, cmd), options...)
-	if err != nil {
-		return output, err
-	}
-	return strings.TrimSpace(output), nil
-}
-
 // Status provides assertions on the status output of the Datadog Installer.
 func (d *RemoteWindowsInstallerAssertions) Status() *RemoteWindowsInstallerStatusAssertions {
-	output, err := d.execute("status --json")
+	status, err := daemon.NewClient(d.context.T, d.remoteHost, daemon.WithInstallerBinary(d.binaryPath)).Status()
 	d.require.NoError(err)
-	status, err := parseStatusOutput(output)
-	if err != nil {
-		d.context.T().Logf("Failed to parse status output: %s", output)
-		d.require.NoError(err)
-	}
 	return &RemoteWindowsInstallerStatusAssertions{
 		RemoteWindowsInstallerAssertions: d,
 		status:                           status,
@@ -113,15 +93,4 @@ func (d *RemoteWindowsInstallerConfigStateAssertions) WithExperimentConfigEqual(
 	d.context.T().Helper()
 	d.require.Equal(config, d.status.Packages.ConfigStates[d.name].Experiment, "expected matching experiment config for package %s", d.name)
 	return d
-}
-
-// parseStatusOutput parses the json status output of the Datadog Installer.
-func parseStatusOutput(output string) (daemon.InstallerStatus, error) {
-	var status daemon.InstallerStatus
-
-	err := json.Unmarshal([]byte(output), &status)
-	if err != nil {
-		return status, err
-	}
-	return status, nil
 }

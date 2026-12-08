@@ -270,7 +270,7 @@ func (s *BaseSuite) BeforeTest(suiteName, testName string) {
 	outputDir := filepath.Join(s.SessionOutputDir(), testPart)
 	s.Require().NoError(os.MkdirAll(outputDir, 0755))
 
-	s.installer = NewDatadogInstaller(s.Env(), s.CurrentAgentVersion().MSIPackage().URL, outputDir)
+	s.installer = NewDatadogInstaller(s.T, s.Env(), s.CurrentAgentVersion().MSIPackage().URL, outputDir)
 	s.installScriptImpl = NewDatadogInstallExe(s.Env().RemoteHost)
 
 	// clear the event logs before each test
@@ -490,7 +490,7 @@ func (s *BaseSuite) MustStartExperimentPreviousVersion() {
 	s.WaitForDaemonToStop(func() {
 		_, err := s.startExperimentPreviousVersion()
 		s.Require().NoError(err, "daemon should stop cleanly")
-	}, backoff.WithBackOff(backoff.NewConstantBackOff(30*time.Second)), backoff.WithMaxTries(10))
+	}, daemon.WithRestartBudget(10, 30*time.Second))
 
 	// Assert
 	// have to wait for experiment to finish installing
@@ -687,7 +687,7 @@ func (s *BaseSuite) mustStartExperimentCurrentVersion() {
 	s.WaitForDaemonToStop(func() {
 		_, err := s.StartExperimentCurrentVersion()
 		s.Require().NoError(err, "daemon should stop cleanly")
-	}, backoff.WithBackOff(backoff.NewConstantBackOff(30*time.Second)), backoff.WithMaxTries(10))
+	}, daemon.WithRestartBudget(10, 30*time.Second))
 
 	// Assert
 	// have to wait for experiment to finish installing
@@ -808,7 +808,7 @@ func (s *BaseSuite) AssertSuccessfulConfigStopExperiment() {
 }
 
 // WaitForDaemonToStop waits for the daemon service PID or start time to change after the function is called.
-func (s *BaseSuite) WaitForDaemonToStop(f func(), opts ...backoff.RetryOption) {
+func (s *BaseSuite) WaitForDaemonToStop(f func(), opts ...daemon.RestartOption) {
 	s.T().Helper()
 
 	// service must be running before we can get the PID
@@ -816,34 +816,10 @@ func (s *BaseSuite) WaitForDaemonToStop(f func(), opts ...backoff.RetryOption) {
 	// in others and it keeps causing flakes.
 	s.Require().NoError(s.WaitForInstallerService("Running"))
 
-	originalPID, err := windowscommon.GetServicePID(s.Env().RemoteHost, consts.ServiceName)
-	s.Require().NoError(err)
-	s.Require().Greater(originalPID, 0)
+	s.Require().NoError(s.DaemonClient().WaitForRestart(f, opts...))
+}
 
-	originalStartTime, err := windowscommon.GetProcessStartTimeAsFileTimeUtc(s.Env().RemoteHost, originalPID)
-	s.Require().NoError(err)
-
-	f()
-
-	_, err = backoff.Retry(context.Background(), func() (any, error) {
-		newPID, err := windowscommon.GetServicePID(s.Env().RemoteHost, consts.ServiceName)
-		if err != nil {
-			return nil, err
-		}
-		if newPID != originalPID {
-			// PID changed, the daemon has restarted
-			return nil, nil
-		}
-		// PID is the same, check if start time changed (in case of PID reuse)
-		newStartTime, err := windowscommon.GetProcessStartTimeAsFileTimeUtc(s.Env().RemoteHost, newPID)
-		if err != nil {
-			return nil, err
-		}
-		if newStartTime != originalStartTime {
-			// Start time changed, the daemon has restarted with the same PID
-			return nil, nil
-		}
-		return nil, fmt.Errorf("daemon PID %d with start time %d is still running", newPID, newStartTime)
-	}, opts...)
-	s.Require().NoError(err)
+// DaemonClient returns a client for the installer daemon of the suite's host.
+func (s *BaseSuite) DaemonClient() *daemon.Client {
+	return daemon.NewClient(s.T, s.Env().RemoteHost)
 }

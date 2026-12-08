@@ -17,6 +17,7 @@ import (
 
 	"github.com/DataDog/datadog-agent/test/e2e-framework/testing/e2e"
 	winawshost "github.com/DataDog/datadog-agent/test/e2e-framework/testing/provisioners/aws/host/windows"
+	"github.com/DataDog/datadog-agent/test/new-e2e/tests/fleet/framework/daemon"
 	"github.com/DataDog/datadog-agent/test/new-e2e/tests/fleet/framework/packages"
 	"github.com/DataDog/datadog-agent/test/new-e2e/tests/installer/windows/consts"
 	windowscommon "github.com/DataDog/datadog-agent/test/new-e2e/tests/windows/common"
@@ -212,7 +213,7 @@ func (s *testAgentUpgradeSuite) TestUpgradeAgentPackageAfterRollback() {
 	s.WaitForDaemonToStop(func() {
 		_, err := s.Installer().StopExperiment(consts.AgentPackage)
 		s.Require().NoError(err, "daemon should stop cleanly")
-	}, backoff.WithBackOff(backoff.NewConstantBackOff(30*time.Second)), backoff.WithMaxTries(10))
+	}, daemon.WithRestartBudget(10, 30*time.Second))
 	s.assertSuccessfulAgentStopExperiment(s.StableAgentVersion().PackageVersion())
 
 	// Try upgrade again
@@ -279,7 +280,7 @@ func (s *testAgentUpgradeSuite) TestStopExperiment() {
 	s.WaitForDaemonToStop(func() {
 		_, err := s.Installer().StopExperiment(consts.AgentPackage)
 		s.Require().NoError(err, "daemon should stop cleanly")
-	}, backoff.WithBackOff(backoff.NewConstantBackOff(30*time.Second)), backoff.WithMaxTries(10))
+	}, daemon.WithRestartBudget(10, 30*time.Second))
 	s.assertSuccessfulAgentStopExperiment(s.StableAgentVersion().PackageVersion())
 
 	// Assert
@@ -788,22 +789,7 @@ func (s *testAgentUpgradeSuite) assertDaemonStaysRunning(f func()) {
 	// in others and it keeps causing flakes.
 	s.Require().NoError(s.WaitForInstallerService("Running"))
 
-	originalPID, err := windowscommon.GetServicePID(s.Env().RemoteHost, consts.ServiceName)
-	s.Require().NoError(err)
-	s.Require().Greater(originalPID, 0)
-
-	originalStartTime, err := windowscommon.GetProcessStartTimeAsFileTimeUtc(s.Env().RemoteHost, originalPID)
-	s.Require().NoError(err)
-
-	f()
-
-	newPID, err := windowscommon.GetServicePID(s.Env().RemoteHost, consts.ServiceName)
-	s.Require().NoError(err)
-	s.Require().Equal(originalPID, newPID, "daemon should not have been restarted (PID changed)")
-
-	newStartTime, err := windowscommon.GetProcessStartTimeAsFileTimeUtc(s.Env().RemoteHost, newPID)
-	s.Require().NoError(err)
-	s.Require().Equal(originalStartTime, newStartTime, "daemon should not have been restarted (start time changed, PID reused)")
+	s.Require().NoError(s.DaemonClient().CheckNoRestart(f), "daemon should not have been restarted")
 }
 
 type testAgentUpgradeFromGASuite struct {
@@ -896,7 +882,7 @@ func (s *testAgentUpgradeSuite) waitForExperimentMSIRollback() {
 		// This returns while the upgrade is still running, so we need to wait for the service to stop
 		// We can't use WaitForInstallerService here because it can be racy with MSI rollback,
 		// the service could stop and then restart before we check the status again.
-	}, backoff.WithBackOff(backoff.NewConstantBackOff(5*time.Second)), backoff.WithMaxTries(100))
+	}, daemon.WithRestartBudget(100, 5*time.Second))
 
 	// wait for upgrade to restart the service
 	// this is racy, we'll either catch the new service running briefly before MSI rollback

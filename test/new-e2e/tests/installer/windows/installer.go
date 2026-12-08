@@ -13,6 +13,7 @@ import (
 	"path"
 	"path/filepath"
 	"strings"
+	"testing"
 
 	"github.com/DataDog/datadog-agent/test/e2e-framework/testing/components"
 	"github.com/DataDog/datadog-agent/test/new-e2e/tests/fleet/framework/packages"
@@ -57,6 +58,7 @@ type DatadogInstallerRunner interface {
 
 // DatadogInstaller represents an interface to the Datadog Installer on the remote host.
 type DatadogInstaller struct {
+	t                   func() *testing.T
 	binaryPath          string
 	env                 *environments.WindowsHost
 	defaultInstallerURL string
@@ -65,12 +67,13 @@ type DatadogInstaller struct {
 
 // NewDatadogInstaller instantiates a new instance of the Datadog Installer running
 // on a remote Windows host.
-func NewDatadogInstaller(env *environments.WindowsHost, msiURL, outputDir string) *DatadogInstaller {
+func NewDatadogInstaller(t func() *testing.T, env *environments.WindowsHost, msiURL, outputDir string) *DatadogInstaller {
 	if outputDir == "" {
 		outputDir = os.TempDir()
 	}
 
 	return &DatadogInstaller{
+		t:                   t,
 		binaryPath:          path.Join(consts.Path, consts.BinaryName),
 		env:                 env,
 		outputDir:           outputDir,
@@ -83,15 +86,16 @@ func (d *DatadogInstaller) SetBinaryPath(path string) {
 	d.binaryPath = path
 }
 
-func (d *DatadogInstaller) execute(cmd string, options ...client.ExecuteOption) (string, error) {
-	// Ensure the API key and site are set for telemetry
-	envVars := map[string]string{
+// telemetryEnv is the API key and site the installer CLI reports its telemetry with.
+func telemetryEnv() map[string]string {
+	return map[string]string{
 		"DD_API_KEY": packages.APIKey(),
 		"DD_SITE":    "datadoghq.com",
 	}
+}
 
-	// Append the environment variables to any existing options
-	options = append(options, client.WithEnvVariables(envVars))
+func (d *DatadogInstaller) execute(cmd string, options ...client.ExecuteOption) (string, error) {
+	options = append(options, client.WithEnvVariables(telemetryEnv()))
 
 	output, err := d.env.RemoteHost.Execute(fmt.Sprintf("& \"%s\" %s", d.binaryPath, cmd), options...)
 	if err != nil {
@@ -162,44 +166,48 @@ func (d *DatadogInstaller) runCommand(command, packageName string, opts ...insta
 	return d.execute(fmt.Sprintf("%s %s", command, packageURL), client.WithEnvVariables(envVars))
 }
 
-// SetCatalog configures the catalog for the Datadog Installer daemon.
-func (d *DatadogInstaller) SetCatalog(newCatalog daemon.Catalog) (string, error) {
-	serializedCatalog, err := json.Marshal(newCatalog)
-	if err != nil {
-		return "", err
-	}
-	// s.T().Logf("Running: daemon set-catalog '%s'", string(serializedCatalog))
-	// escaping the quotes really shouldn't be necessary because powershell will not parse them
-	// when inside the single quotes but it seems like Golang is doing something weird with the
-	// quotes, but only on Windows since this works fine on Linux without escaping.
-	catalog := strings.ReplaceAll(string(serializedCatalog), `"`, `\"`)
-	return d.execute(fmt.Sprintf("daemon set-catalog '%s'", catalog))
+// daemonClient reaches the daemon through the binary SetBinaryPath last selected.
+func (d *DatadogInstaller) daemonClient() *daemon.Client {
+	return daemon.NewClient(d.t, d.env.RemoteHost, daemon.WithInstallerBinary(d.binaryPath))
 }
 
-// ignoreEOF ignores EOF errors
-//
-// Prior to 7.68, the daemon kills the connection for daemon commands that restart the daemon.
-// Starting with 7.68, the daemon responds properly so the tests assert for it
-func ignoreEOF(err error) error {
-	if err != nil && strings.Contains(err.Error(), "EOF") {
-		return nil
+func daemonOptions(opts ...daemon.Option) []daemon.Option {
+	return append([]daemon.Option{daemon.WithEnv(telemetryEnv())}, opts...)
+}
+
+func trimOutput(output string, err error) (string, error) {
+	if err != nil {
+		return output, err
 	}
-	return err
+	return strings.TrimSpace(output), nil
+}
+
+// SetCatalog configures the catalog for the Datadog Installer daemon.
+func (d *DatadogInstaller) SetCatalog(newCatalog daemon.Catalog) (string, error) {
+	return trimOutput(d.daemonClient().SetCatalog(newCatalog, daemonOptions()...))
 }
 
 // StartExperiment will use the Datadog Installer service to start an experiment.
 func (d *DatadogInstaller) StartExperiment(packageName string, packageVersion string) (string, error) {
-	return d.execute(fmt.Sprintf("daemon start-experiment '%s' '%s'", packageName, packageVersion))
+	return d.startExperiment(packageName, packageVersion)
+}
+
+func (d *DatadogInstaller) startExperiment(packageName string, packageVersion string, opts ...daemon.Option) (string, error) {
+	return trimOutput(d.daemonClient().StartExperiment(packageName, packageVersion, daemonOptions(opts...)...))
 }
 
 // PromoteExperiment will use the Datadog Installer service to promote an experiment.
 func (d *DatadogInstaller) PromoteExperiment(packageName string) (string, error) {
-	return d.execute(fmt.Sprintf("daemon promote-experiment '%s'", packageName))
+	return trimOutput(d.daemonClient().PromoteExperiment(packageName, daemonOptions()...))
 }
 
 // StopExperiment will use the Datadog Installer service to stop an experiment.
 func (d *DatadogInstaller) StopExperiment(packageName string) (string, error) {
-	return d.execute(fmt.Sprintf("daemon stop-experiment '%s'", packageName))
+	return d.stopExperiment(packageName)
+}
+
+func (d *DatadogInstaller) stopExperiment(packageName string, opts ...daemon.Option) (string, error) {
+	return trimOutput(d.daemonClient().StopExperiment(packageName, daemonOptions(opts...)...))
 }
 
 // InstallPackage will attempt to use the Datadog Installer to install the package given in parameter.
@@ -583,24 +591,17 @@ func WithDevEnvOverrides(prefix string) PackageOption {
 
 // StartConfigExperiment starts a config experiment using the provided InstallerConfig through the daemon.
 func (d *DatadogInstaller) StartConfigExperiment(packageName string, config ConfigExperiment) (string, error) {
-	serializedOps, err := json.Marshal(configOperations(config))
-	if err != nil {
-		return "", err
-	}
-	// Escape quotes in the JSON string to handle PowerShell quoting properly
-	opsStr := strings.ReplaceAll(string(serializedOps), `"`, `\"`)
-
-	return d.execute(fmt.Sprintf("daemon start-config-experiment %s '%s'", packageName, opsStr))
+	return trimOutput(d.daemonClient().StartConfigExperiment(packageName, configOperations(config), nil, daemonOptions()...))
 }
 
 // PromoteConfigExperiment promotes a config experiment through the daemon.
 func (d *DatadogInstaller) PromoteConfigExperiment(packageName string) (string, error) {
-	return d.execute("daemon promote-config-experiment " + packageName)
+	return trimOutput(d.daemonClient().PromoteConfigExperiment(packageName, daemonOptions()...))
 }
 
 // StopConfigExperiment stops a config experiment through the daemon.
 func (d *DatadogInstaller) StopConfigExperiment(packageName string) (string, error) {
-	return d.execute("daemon stop-config-experiment " + packageName)
+	return trimOutput(d.daemonClient().StopConfigExperiment(packageName, daemonOptions()...))
 }
 
 // ConfigExperiment represents a configuration experiment for the Datadog Installer.
@@ -637,8 +638,7 @@ func (d *DatadogInstallerGA) StartExperiment(packageName string, packageVersion 
 		if strings.HasPrefix(ver, "7.65.") {
 			return d.StartInstallerExperiment(consts.AgentPackage, packageVersion)
 		}
-		out, err := d.DatadogInstaller.StartExperiment(packageName, packageVersion)
-		return out, ignoreEOF(err)
+		return d.startExperiment(packageName, packageVersion, daemon.WithIgnoreEOF())
 	}
 	return d.DatadogInstaller.StartExperiment(packageName, packageVersion)
 }
@@ -647,8 +647,7 @@ func (d *DatadogInstallerGA) StartExperiment(packageName string, packageVersion 
 //
 // Only needed for 7.65, future versions use the start-experiment subcommand instead.
 func (d *DatadogInstallerGA) StartInstallerExperiment(packageName string, packageVersion string) (string, error) {
-	out, err := d.execute(fmt.Sprintf("daemon start-installer-experiment '%s' '%s'", packageName, packageVersion))
-	return out, ignoreEOF(err)
+	return trimOutput(d.daemonClient().Run("start-installer-experiment", []string{packageName, packageVersion}, daemonOptions(daemon.WithIgnoreEOF())...))
 }
 
 // StopExperiment will use the Datadog Installer service to stop an experiment for the Agent package.
@@ -656,11 +655,10 @@ func (d *DatadogInstallerGA) StartInstallerExperiment(packageName string, packag
 // Workarounds:
 // - ignore EOF errors
 func (d *DatadogInstallerGA) StopExperiment(packageName string) (string, error) {
-	out, err := d.DatadogInstaller.StopExperiment(packageName)
 	if packageName == consts.AgentPackage {
-		return out, ignoreEOF(err)
+		return d.stopExperiment(packageName, daemon.WithIgnoreEOF())
 	}
-	return out, err
+	return d.stopExperiment(packageName)
 }
 
 // configOperations maps a config experiment onto the daemon's operations. A file without an
