@@ -35,7 +35,7 @@ replace (
 require (
 	cel.dev/cel-go v0.32.0
 	code.cloudfoundry.org/bbs v1.30.0
-	code.cloudfoundry.org/bbs/models v1.33.0
+	code.cloudfoundry.org/bbs/models v1.34.0
 	code.cloudfoundry.org/garden v0.13.0
 	code.cloudfoundry.org/lager/v3 v3.97.0
 	dario.cat/mergo v1.0.2
@@ -292,7 +292,7 @@ require (
 	github.com/godror/godror v0.54.0
 	github.com/gofrs/flock v0.13.2
 	github.com/gogo/protobuf v1.3.2
-	github.com/golang-jwt/jwt/v5 v5.3.1
+	github.com/golang-jwt/jwt/v5 v5.4.0
 	github.com/golang/groupcache v0.0.0-20241129210726-2c02b8208cf8
 	github.com/golang/mock v1.7.0-rc.1
 	github.com/google/btree v1.1.3
@@ -413,7 +413,7 @@ require (
 	github.com/xi2/xz v0.0.0-20171230120015-48954b6210f8
 	github.com/xor-gate/ar v0.0.0-20170530204233-5c72ae81e2b7
 	github.com/yusufpapurcu/wmi v1.2.4
-	gitlab.com/gitlab-org/api/client-go/v3 v3.58.0
+	gitlab.com/gitlab-org/api/client-go/v3 v3.59.0
 	go.etcd.io/bbolt v1.5.0
 	go.etcd.io/etcd/client/v2 v2.305.36
 	go.mongodb.org/mongo-driver/v2 v2.10.1
@@ -467,7 +467,7 @@ require (
 	go.opentelemetry.io/otel/trace v1.47.1-0.20261102082644-9c507082cd98
 	go.opentelemetry.io/proto/slim/otlp v1.11.1
 	go.opentelemetry.io/proto/slim/otlp/processcontext/v1development v0.4.1
-	go.temporal.io/api v1.64.3
+	go.temporal.io/api v1.64.4
 	go.temporal.io/sdk v1.52.0
 	go.uber.org/atomic v1.12.0
 	go.uber.org/automaxprocs v1.6.0
