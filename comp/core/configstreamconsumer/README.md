@@ -40,7 +40,7 @@ See `../configstream/README.md` for the producer side and the gRPC/protobuf cont
 
 ## Wiring guide
 
-Add the module unconditionally. It reads `DD_REMOTE_AGENT_CONFIGSTREAM_CONSUMER_ENABLED` or `remote_agent.configstream.consumer.enabled` from `datadog.yaml` itself, because it runs before the config component loads; when disabled, it provides a no-op whose `IsActive()` is false.
+Add the module unconditionally. It reads `DD_REMOTE_AGENT_CONFIGSTREAM_CONSUMER_ENABLED` or `remote_agent.configstream.consumer.enabled` from `datadog.yaml` itself, because it runs before the config component loads. When disabled, `IsActive()` is false and the local config loads as usual, but [shadow mode](#shadow-mode) still subscribes in the background; the module is a no-op only when shadow mode is disabled too.
 
 ```go
 fx.Supply(configstreamconsumer.NewParams("my-agent", cliParams.ConfPath)),
@@ -48,6 +48,10 @@ configstreamconsumerfx.Module(),
 ```
 
 When the consumer is active, `config.Component` skips loading `datadog.yaml` from disk and uses the streamed snapshot already in the global config. Don't gate on `GetBool("remote_agent.configstream.consumer.enabled")`: the module's own bootstrap read is authoritative.
+
+## Shadow mode
+
+When the consumer is disabled, `remote_agent.configstream.consumer.shadow.enabled` (default `true`, env `DD_REMOTE_AGENT_CONFIGSTREAM_CONSUMER_SHADOW_ENABLED`) still subscribes to the stream, but only compares it with the local config. It changes nothing: startup isn't blocked, `IsActive()` stays false, and nothing is written to the config. Once the local config is loaded, and on every update, it reports each setting this process sets to another value than the core Agent's, from any non-default local source except `agent-runtime`, which the process overrides anyway. It logs one warning naming each setting with its local source (never values), and sets `configstream_consumer.shadow_config_diffs`. It reuses the RAR session of the process's `remoteagent` component instead of registering its own, so the agent keeps a single RAR entry; without that component it does nothing. Connection errors are logged at debug level only.
 
 ## Requirements
 
@@ -66,7 +70,10 @@ When the consumer is active, `config.Component` skips loading `datadog.yaml` fro
 | `configstream_consumer.dropped_stale_updates` | Counter | Stale updates dropped |
 | `configstream_consumer.session_registrations` | Counter | RAR registrations, including re-registrations after a lost session |
 | `configstream_consumer.session_refresh_failures` | Counter | Failed RAR session refreshes |
+| `configstream_consumer.ignored_env_vars` | Gauge | Per `setting` and `install_method`: set by a `DD_*` env var on this process, which config streaming ignores |
+| `configstream_consumer.shadow_config_diffs` | Gauge | Per `setting`, `local_source` and `install_method`: a setting this process sets to another value than the core Agent's (shadow mode) |
 
+The last two are forwarded to the core Agent through the remote agent's telemetry provider and reported by agent telemetry (`configstream` profile). Agent telemetry adds the Agent version, and the registry the `emitter` process. No tag carries a setting's value.
 
 ## Testing
 
