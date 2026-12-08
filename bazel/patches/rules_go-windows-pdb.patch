@@ -162,22 +162,23 @@ index 45378a0..b1028ed 100644
  	linkerCleanup, err := absCCLinker(toolArgs)
  	if err != nil {
  		return err
-@@ -251,3 +260,73 @@ func onVersion(version int) (bool, error) {
+@@ -251,3 +260,74 @@ func onVersion(version int) (bool, error) {
  
  	return mv >= version, nil
  }
 +
 +func appendPDBLinkFlags(toolArgs []string, pdbPath string) ([]string, error) {
-+	pdbFlag := "-Wl,--pdb=" + pdbPath
-+	if strings.ContainsAny(pdbFlag, " \t") {
-+		if !strings.ContainsRune(pdbFlag, '\'') {
-+			pdbFlag = "'" + pdbFlag + "'"
-+		} else if !strings.ContainsRune(pdbFlag, '"') {
-+			pdbFlag = `"` + pdbFlag + `"`
++	pdbArg := "--pdb=" + pdbPath
++	if strings.ContainsAny(pdbArg, " \t'\"") {
++		if !strings.ContainsRune(pdbArg, '\'') {
++			pdbArg = "'" + pdbArg + "'"
++		} else if !strings.ContainsRune(pdbArg, '"') {
++			pdbArg = `"` + pdbArg + `"`
 +		} else {
 +			return nil, fmt.Errorf("cannot quote -pdb path %q for -extldflags", pdbPath)
 +		}
 +	}
++	pdbFlags := "-Xlinker " + pdbArg
 +
 +	linkmode := ""
 +	extldflagsIdx := -1
@@ -222,17 +223,17 @@ index 45378a0..b1028ed 100644
 +		if extldflagsEq {
 +			prefix, val, _ := strings.Cut(out[extldflagsIdx], "=")
 +			if val == "" {
-+				out[extldflagsIdx] = prefix + "=" + pdbFlag
++				out[extldflagsIdx] = prefix + "=" + pdbFlags
 +			} else {
-+				out[extldflagsIdx] = prefix + "=" + val + " " + pdbFlag
++				out[extldflagsIdx] = prefix + "=" + val + " " + pdbFlags
 +			}
 +		} else if out[extldflagsIdx] == "" {
-+			out[extldflagsIdx] = pdbFlag
++			out[extldflagsIdx] = pdbFlags
 +		} else {
-+			out[extldflagsIdx] = out[extldflagsIdx] + " " + pdbFlag
++			out[extldflagsIdx] = out[extldflagsIdx] + " " + pdbFlags
 +		}
 +	} else {
-+		out = append(out, "-extldflags", pdbFlag)
++		out = append(out, "-extldflags", pdbFlags)
 +	}
 +	return out, nil
 +}
