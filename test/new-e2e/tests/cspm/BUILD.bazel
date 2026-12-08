@@ -12,6 +12,7 @@ dd_agent_go_test(
         "host_benchmarks_probes_nix_test.go",
         "kubelet_config_dir_test.go",
         "node_config_test.go",
+        "openshift_test.go",
         "oval_probes_nix_test.go",
     ],
     data = [
@@ -53,6 +54,8 @@ dd_agent_go_test(
         "//test/e2e-framework/testing/provisioners/aws/host",
         "//test/e2e-framework/testing/provisioners/aws/kubernetes/kindvm",
         "//test/e2e-framework/testing/provisioners/azure/kubernetes",
+        "//test/e2e-framework/testing/provisioners/gcp/kubernetes/openshiftvm",
+        "//test/e2e-framework/testing/runner",
         "@com_github_pulumi_pulumi_sdk_v3//go/pulumi",
         "@com_github_stretchr_testify//assert",
         "@com_github_stretchr_testify//require",
