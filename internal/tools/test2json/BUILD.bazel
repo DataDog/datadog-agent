@@ -1,0 +1,73 @@
+# gazelle:ignore
+
+load("@bazel_skylib//rules:copy_file.bzl", "copy_file")
+load("@rules_go//go:def.bzl", "go_binary", "go_library", "go_test")
+
+# Strip the leading _ solely to prevent `go mod tidy` / `dda inv tidy` from
+# trying to resolve the @rules_go//go/tools/bzltestutil import in go.mod.
+copy_file(
+    name = "main_src",
+    src = "_main.go",
+    out = "main.go",
+    visibility = ["//visibility:private"],
+)
+
+copy_file(
+    name = "signal_unix_src",
+    src = "_signal_unix.go",
+    out = "signal_unix.go",
+    visibility = ["//visibility:private"],
+)
+
+copy_file(
+    name = "signal_notunix_src",
+    src = "_signal_notunix.go",
+    out = "signal_notunix.go",
+    visibility = ["//visibility:private"],
+)
+
+copy_file(
+    name = "main_test_src",
+    src = "_main_test.go",
+    out = "main_test.go",
+    visibility = ["//visibility:private"],
+)
+
+copy_file(
+    name = "signal_unix_test_src",
+    src = "_signal_unix_test.go",
+    out = "signal_unix_test.go",
+    visibility = ["//visibility:private"],
+)
+
+go_library(
+    name = "test2json_lib",
+    srcs = [
+        ":main_src",
+        ":signal_notunix_src",
+        ":signal_unix_src",
+    ],
+    importpath = "github.com/DataDog/datadog-agent/internal/tools/test2json",
+    visibility = ["//visibility:private"],
+    deps = ["@rules_go//go/tools/bzltestutil"],
+)
+
+go_binary(
+    name = "test2json",
+    embed = [":test2json_lib"],
+    gc_linkopts = [
+        "-s",
+        "-w",
+    ],
+    pure = "on",
+    visibility = ["//visibility:public"],
+)
+
+go_test(
+    name = "test2json_test",
+    srcs = [
+        ":main_test_src",
+        ":signal_unix_test_src",
+    ],
+    embed = [":test2json_lib"],
+)

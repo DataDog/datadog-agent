@@ -45,8 +45,6 @@ dd_agent_go_test(
         "//pkg/config/mock",
         "//pkg/proto/pbgo/core",
         "//pkg/util/fxutil",
-        "//pkg/util/grpc",
-        "@com_github_grpc_ecosystem_go_grpc_middleware_v2//interceptors/auth",
         "@com_github_spf13_cobra//:cobra",
         "@com_github_stretchr_testify//require",
         "@org_golang_google_grpc//:grpc",

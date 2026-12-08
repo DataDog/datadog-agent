@@ -71,7 +71,7 @@ func TestModelHandlersWiring(t *testing.T) {
 		{name: "namespaces", newHandlers: handlersOf(NewNamespaceHandlers), resource: createTestNamespace("name"), scope: clusterMetadata, hasYAML: true},
 		{name: "networkpolicies", newHandlers: handlersOf(NewNetworkPolicyHandlers), resource: createTestNetworkPolicy("name", "default"), hasYAML: true},
 		{name: "nodes", newHandlers: handlersOf(NewNodeHandlers), resource: createTestNode("name", ""), scope: nodeEntity, hasYAML: true},
-		{name: "persistentvolumes", newHandlers: handlersOf(NewPersistentVolumeHandlers), resource: createTestPersistentVolume(), scope: clusterMetadata, hasYAML: true},
+		{name: "persistentvolumes", newHandlers: handlersOf(NewPersistentVolumeHandlers), resource: withoutNamespace(createTestPersistentVolume()), scope: clusterMetadata, hasYAML: true},
 		{name: "persistentvolumeclaims", newHandlers: handlersOf(NewPersistentVolumeClaimHandlers), resource: createTestPersistentVolumeClaim(), hasYAML: true},
 		{name: "poddisruptionbudgets", newHandlers: handlersOf(NewPodDisruptionBudgetHandlers), resource: createTestPodDisruptionBudget()},
 		{name: "replicasets", newHandlers: handlersOf(NewReplicaSetHandlers), resource: createTestReplicaSet(), hasYAML: true,
@@ -89,9 +89,10 @@ func TestModelHandlersWiring(t *testing.T) {
 			cfg := config.NewDefaultOrchestratorConfig([]string{"extra:tag"})
 			cfg.KubeClusterName = "cluster"
 			cfg.IsScrubbingEnabled = true
+			group, kind := groupAndKindOf(tc.scope)
 			ctx := &processors.K8sProcessorContext{BaseProcessorContext: processors.BaseProcessorContext{
 				Cfg: cfg, ClusterID: "cluster-id", MsgGroupID: 3, CollectorTags: []string{"collector:tag"},
-				CollectorGroup: "group", CollectorName: tc.name,
+				CollectorGroup: group, CollectorName: tc.name, Kind: kind,
 			}}
 			if tc.podTemplate != nil {
 				tc.podTemplate(tc.resource).Spec.Containers = []corev1.Container{{Name: "app", Env: []corev1.EnvVar{{Name: "DB_PASSWORD", Value: "secret"}}}}
@@ -126,6 +127,25 @@ func TestModelHandlersWiring(t *testing.T) {
 
 func handlersOf[H processors.Handlers](newHandlers func(tagger.Component) H) func(tagger.Component) processors.Handlers {
 	return func(t tagger.Component) processors.Handlers { return newHandlers(t) }
+}
+
+// withoutNamespace clears the namespace of a cluster-scoped fixture, as the API server never sets one.
+func withoutNamespace[T metav1.Object](r T) T {
+	r.SetNamespace("")
+	return r
+}
+
+// groupAndKindOf returns the API group and kind of the resources that have their own tagger entity, and placeholders
+// for the others.
+func groupAndKindOf(scope entityScope) (group, kind string) {
+	switch scope {
+	case deploymentEntity:
+		return "apps", "Deployment"
+	case nodeEntity:
+		return "", "Node"
+	default:
+		return "group", "Kind"
+	}
 }
 
 func expectedEntity(scope entityScope, ctx processors.ProcessorContext, r metav1.Object) taggertypes.EntityID {
