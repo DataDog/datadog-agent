@@ -876,6 +876,38 @@ func TestCreateChunks(t *testing.T) {
 	}
 }
 
+// TestCreateChunksDecisionMakerOnlyOnKeep checks that createChunks sets the `_dd.p.dm` decision
+// maker only for the keep priorities (1 and 2): a user priority outside of them, such as 3, is kept
+// on the chunk as is, without a decision maker.
+func TestCreateChunksDecisionMakerOnlyOnKeep(t *testing.T) {
+	cfg := NewTestConfig(t)
+	o := NewOTLPReceiver(nil, cfg, &statsd.NoOpClient{}, &timing.NoopReporter{})
+	traces := map[uint64]pb.Trace{
+		1: {{TraceID: 1, SpanID: 1}},
+		2: {{TraceID: 2, SpanID: 1}},
+		3: {{TraceID: 3, SpanID: 1}},
+		4: {{TraceID: 4, SpanID: 1}},
+	}
+	priorities := map[uint64]sampler.SamplingPriority{
+		1: sampler.PriorityAutoKeep,
+		2: sampler.PriorityUserKeep,
+		3: sampler.SamplingPriority(3),
+		4: sampler.PriorityUserDrop,
+	}
+	chunks := o.createChunks(traces, priorities)
+	require.Len(t, chunks, len(traces))
+	for _, c := range chunks {
+		id := c.Spans[0].TraceID
+		require.Equal(t, int32(priorities[id]), c.Priority, "trace %d: priority", id)
+		dm, ok := c.Spans[0].Meta["_dd.p.dm"]
+		if id == 1 || id == 2 {
+			require.Equal(t, "-4", dm, "trace %d: a keep priority must set the decision maker", id)
+		} else {
+			require.False(t, ok, "trace %d: a priority that isn't a keep priority must not set the decision maker, got %q", id, dm)
+		}
+	}
+}
+
 func TestOTLPReceiveResourceSpans(t *testing.T) {
 	t.Run("ReceiveResourceSpansV1", func(t *testing.T) {
 		testOTLPReceiveResourceSpans(false, t)
