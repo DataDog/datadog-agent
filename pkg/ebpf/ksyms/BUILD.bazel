@@ -6,7 +6,6 @@ go_library(
     srcs = ["ksyms.go"],
     importpath = "github.com/DataDog/datadog-agent/pkg/ebpf/ksyms",
     visibility = ["//visibility:public"],
-    deps = ["//pkg/process/util"],
 )
 
 dd_agent_go_test(
