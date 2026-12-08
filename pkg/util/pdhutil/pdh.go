@@ -8,6 +8,7 @@
 package pdhutil
 
 import (
+	"errors"
 	"unsafe"
 
 	"golang.org/x/sys/windows"
@@ -191,6 +192,9 @@ type PDH_FMT_COUNTERVALUE_ITEM_DOUBLE struct {
 
 //revive:enable:var-naming (type)
 
+// ErrPdhNotAvailable is returned when pdh.dll or its procedures are missing, as on Windows Nano Server.
+var ErrPdhNotAvailable = errors.New("Windows PDH API is not available (pdh.dll or PdhOpenQuery missing; unsupported on Windows Nano Server)")
+
 // PdhOpenQuery Creates a new query that is used to manage the collection of performance data.
 /*
 Parameters
@@ -204,6 +208,10 @@ phQuery [out]
 Handle to the query. You use this handle in subsequent calls.
 */
 func PdhOpenQuery(szDataSource uintptr, dwUserData uintptr, phQuery *PDH_HQUERY) uint32 {
+	// Check before Call(): LazyProc.Call panics when pdh.dll or the export is missing.
+	if err := procPdhOpenQuery.Find(); err != nil {
+		return PDH_FUNCTION_NOT_FOUND
+	}
 	ret, _, _ := procPdhOpenQuery.Call(
 		szDataSource,
 		dwUserData,
