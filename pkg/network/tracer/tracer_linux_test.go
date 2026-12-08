@@ -6384,6 +6384,11 @@ func countingProgram(t *testing.T, counters *ebpf.Map, idx int32, tail *ebpf.Map
 	return prog
 }
 
+func init() {
+	beforeTCPClose = requireTCPSocketVisible
+	afterTCPClose = waitForTCPSocketTeardown
+}
+
 // requireTCPSocketVisible fails the test unless the TCP socket from laddr to raddr is listed in
 // /proc/net/tcp or /proc/net/tcp6. Call it before closing the socket, so that a lookup that can
 // never match (wrong address format, another network namespace) fails here instead of making

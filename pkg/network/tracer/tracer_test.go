@@ -210,6 +210,13 @@ func (s *TracerSuite) TestTCPSendAndReceive() {
 
 }
 
+// Linux-only checks around a TCP close, set by tracer_linux_test.go. They read
+// /proc/net/tcp{,6}, which Windows doesn't have, so they stay nil there.
+var (
+	beforeTCPClose func(t *testing.T, laddr, raddr net.Addr)
+	afterTCPClose  func(t *testing.T, laddr, raddr net.Addr)
+)
+
 func (s *TracerSuite) TestTCPShortLived() {
 	t := s.T()
 	// Enable BPF-based system probe
@@ -241,7 +248,9 @@ func (s *TracerSuite) TestTCPShortLived() {
 
 	// Check the socket is visible in /proc/net/tcp{,6} before closing it, so that the wait below
 	// can't pass because its lookup never matches.
-	requireTCPSocketVisible(t, c.LocalAddr(), c.RemoteAddr())
+	if beforeTCPClose != nil {
+		beforeTCPClose(t, c.LocalAddr(), c.RemoteAddr())
+	}
 
 	// Explicitly close this TCP connection
 	c.Close()
@@ -251,7 +260,9 @@ func (s *TracerSuite) TestTCPShortLived() {
 	// reported again after the connection was already seen as closed.
 	// TODO: Remove this wait once the SK tracer sends a single close event per connection, and
 	// test the case where its close events land in different checks.
-	waitForTCPSocketTeardown(t, c.LocalAddr(), c.RemoteAddr())
+	if afterTCPClose != nil {
+		afterTCPClose(t, c.LocalAddr(), c.RemoteAddr())
+	}
 
 	require.EventuallyWithT(t, func(collect *assert.CollectT) {
 		connections, cleanup := getConnections(collect, tr)
