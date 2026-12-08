@@ -185,7 +185,7 @@ def build(
     """
     Build the system-probe
     """
-    if not is_macos:
+    if not is_macos and not (is_windows and enable_bazel):
         build_object_files(ctx, fips_backend=fips_backend)
 
     build_sysprobe_binary(
@@ -244,14 +244,26 @@ def build_sysprobe_binary(
             raise NotImplementedError("--enable-bazel does not support --no-glibc.")
         if arch_obj.is_cross_compiling():
             raise NotImplementedError("--enable-bazel does not support cross-compilation.")
-        if is_windows:
-            raise NotImplementedError("--enable-bazel does not support Windows yet (no PDB output).")
 
         bazel_args = [f"--//:install_dir={install_path}"] if install_path else []
         # abspath so a bare filename (e.g. --binary=system-probe) has a directory to create.
-        build_binary_with_bazel(
-            BAZEL_TARGET, args=bazel_args, bin_path=os.path.abspath(binary), fips_backend=fips_backend
-        )
+        abs_binary = os.path.abspath(binary)
+        build_binary_with_bazel(BAZEL_TARGET, args=bazel_args, bin_path=abs_binary, fips_backend=fips_backend)
+        if is_windows:
+            pdb_args = [*bazel_args, "--output_groups=pdb"]
+            bazel("build", BAZEL_TARGET, *pdb_args, fips_backend=fips_backend)
+            pdb_out = bazel(
+                "cquery", "--output=files", BAZEL_TARGET, *pdb_args, capture_output=True, fips_backend=fips_backend
+            ).strip()
+            pdb_files = [line for line in pdb_out.splitlines() if line]
+            if len(pdb_files) != 1:
+                raise SystemExit(
+                    f"Expected exactly one PDB output file for Bazel target {BAZEL_TARGET!r}, got: {pdb_files!r}"
+                )
+            execroot = bazel("info", "execution_root", capture_output=True, fips_backend=fips_backend).strip()
+            pdb_dest = f"{abs_binary}.pdb"
+            shutil.copy2(os.path.join(execroot, pdb_files[0]), pdb_dest)
+            os.chmod(pdb_dest, 0o644)
         return
 
     ldflags, gcflags, env = get_build_flags(
