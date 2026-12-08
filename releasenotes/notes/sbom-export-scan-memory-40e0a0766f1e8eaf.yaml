@@ -1,0 +1,14 @@
+---
+fixes:
+  - |
+    An SBOM scan of a container image that the Agent exports now copies the
+    files of 1 MiB or more that it reads to the temporary directory that
+    holds the export, where it held files of up to 100 MB in memory. With
+    application analyzers such as ``languages``, the scan of the Agent's own
+    image used about 160 MiB more memory than a scan of its OS packages
+    alone, which could get the Agent killed under a container memory limit.
+  - |
+    SBOM scans with application analyzers skip more of the files that
+    Debian and Ubuntu packages install: those the packages list under
+    ``/bin``, ``/sbin`` or ``/lib``, which a merged ``/usr`` holds under
+    ``/usr``, and the configuration files of the packages.
