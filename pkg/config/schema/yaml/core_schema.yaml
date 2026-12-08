@@ -6869,7 +6869,9 @@ properties:
       enabled:
         node_type: setting
         type: boolean
-        default: false
+        platform_default:
+          aix: true
+          other: false
       experimental:
         node_type: section
         type: object
@@ -7511,6 +7513,15 @@ properties:
             node_type: setting
             type: string
             default: ''
+      oidc:
+        node_type: section
+        type: object
+        properties:
+          token_file:
+            node_type: setting
+            type: string
+            default: ''
+            comment: Absolute path to a Datadog-scoped workload JWT (audience datadog/<org_uuid>) used when provider is oidc. Re-read on every exchange.
       org_uuid:
         node_type: setting
         type: string
@@ -8882,6 +8893,22 @@ properties:
       Maximum number of logs_metadata entries reported per logs source name in the
       inventory checks payload; extra entries are dropped (sources in error first) and
       counted in logs_metadata_truncated. 0 or a negative value disables the cap.
+  temporary_disable_ipc_mtls_process_agent:
+    node_type: setting
+    type: boolean
+    default: false
+    description: |-
+      [INSECURE] Disables the client certificate requirement (mTLS) on the
+      process-agent API server, which then accepts requests authenticated with
+      the auth token only. Temporary rollback lever, to be removed.
+  temporary_disable_ipc_mtls_security_agent:
+    node_type: setting
+    type: boolean
+    default: false
+    description: |-
+      [INSECURE] Disables the client certificate requirement (mTLS) on the
+      security-agent API server, which then accepts requests authenticated with
+      the auth token only. Temporary rollback lever, to be removed.
   inventories_collect_cloud_provider_account_id:
     node_type: setting
     type: boolean

@@ -13,6 +13,7 @@ _LIB_SRCS = glob(
 )
 
 _LIB_DEPS = [
+    "//comp/core/log/rust:dd-agent-log",
     "//pkg/procmgr/rust/client:dd-procmgr-client",
     "@crates//:anyhow",
     "@crates//:base64",
@@ -35,7 +36,6 @@ _LIB_DEPS = [
         "@crates//:nix",
     ],
     "@platforms//os:windows": [
-        "//comp/core/log/rust:dd-agent-log",
         "@crates//:windows-registry",
         "@crates//:windows-sys",
     ],
@@ -86,7 +86,6 @@ rust_binary(
     visibility = ["//visibility:public"],
     deps = [
         ":dd-procmgrd-lib",
-        "//comp/core/log/rust:dd-agent-log",
         "@crates//:anyhow",
         "@crates//:log",
         "@crates//:tokio",
@@ -246,6 +245,25 @@ rust_test(
     deps = ["@crates//:tempfile"],
 )
 
+# Raises SIGTERM inside the test process, so it gets its own binary.
+rust_test(
+    name = "early_stop_test",
+    srcs = ["tests/early_stop.rs"],
+    edition = "2024",
+    target_compatible_with = select({
+        "@platforms//os:linux": [],
+        "@platforms//os:macos": [],
+        "//conditions:default": ["@platforms//:incompatible"],
+    }),
+    deps = [
+        ":dd-procmgrd-lib",
+        "@crates//:log",
+        "@crates//:nix",
+        "@crates//:tempfile",
+        "@crates//:tokio",
+    ],
+)
+
 rust_test(
     name = "e2e_test",
     srcs = glob([
@@ -279,6 +297,7 @@ rust_test(
         "@crates//:tempfile",
     ] + select({
         "@platforms//os:linux": [
+            "@crates//:libc",
             "@crates//:nix",
         ],
         "@platforms//os:windows": [

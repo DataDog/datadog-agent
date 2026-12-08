@@ -1,9 +1,7 @@
 .bazel:test:
   stage: source_test
   needs:
-    - job: bazel:run-go-mod-tidy
-      artifacts: false
-    - job: bazel:run-gazelle
+    - job: bazel:lint
       artifacts: false
   rules:
     - when: on_success

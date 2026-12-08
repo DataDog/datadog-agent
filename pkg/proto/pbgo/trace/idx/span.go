@@ -460,7 +460,7 @@ func UnmarshalStreamingString(bts []byte, strings *StringTable) (index uint32, o
 			err = msgp.WrapError(err, "Failed to read streaming string as a string")
 			return
 		}
-		index = strings.Add(s)
+		index, err = strings.addStreaming(s)
 	} else {
 		index, o, err = msgp.ReadUint32Bytes(bts)
 		if err != nil {
@@ -471,6 +471,7 @@ func UnmarshalStreamingString(bts []byte, strings *StringTable) (index uint32, o
 			err = fmt.Errorf("Streaming string referenced an unseen string index %d (string table length: %d)", index, strings.Len())
 			return
 		}
+		index = strings.resolveWire(index)
 	}
 	return
 }
@@ -508,7 +509,7 @@ func harvestUnknownFieldStringsDepth(bts []byte, strings *StringTable, depth int
 			err = msgp.WrapError(err, "Failed to read string in unknown field")
 			return
 		}
-		strings.Add(s)
+		_, err = strings.addStreaming(s)
 	case msgp.ArrayType:
 		var sz uint32
 		sz, o, err = limitedReadArrayHeaderBytes(bts)

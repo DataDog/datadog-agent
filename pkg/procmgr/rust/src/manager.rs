@@ -17,7 +17,9 @@ use crate::uuid_gen::UuidGenerator;
 use anyhow::Result;
 use log::{debug, info, warn};
 use std::collections::HashSet;
+use std::future::Future;
 use std::path::PathBuf;
+use std::pin::Pin;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use tokio::sync::{RwLock, mpsc, oneshot};
@@ -50,6 +52,8 @@ pub struct ProcessManager {
     /// Indices into the `processes` Vec in dependency-resolved startup order.
     /// Recomputed on config reload so that indices stay in sync with the Vec.
     startup_order: Arc<RwLock<Vec<usize>>>,
+    /// Per index, the indices that depend on it. Kept in sync with `startup_order`.
+    startup_dependents: Arc<RwLock<Vec<Vec<usize>>>>,
     config_loader: Arc<dyn ConfigLoader>,
     uuid_gen: Arc<dyn UuidGenerator>,
     shutting_down: Arc<AtomicBool>,
@@ -74,6 +78,7 @@ impl ProcessManager {
             processes: Arc::new(RwLock::new(processes)),
             invalid: Arc::new(RwLock::new(invalid)),
             startup_order: Arc::new(RwLock::new(startup_result.order)),
+            startup_dependents: Arc::new(RwLock::new(startup_result.dependents)),
             config_loader,
             uuid_gen,
             shutting_down: Arc::new(AtomicBool::new(false)),
@@ -81,11 +86,28 @@ impl ProcessManager {
         }
     }
 
+    #[cfg(test)]
     async fn start(&self, exit_tx: &mpsc::Sender<ExitEvent>) {
+        let mut never = std::pin::pin!(std::future::pending::<()>());
+        self.start_until(exit_tx, &mut never).await;
+    }
+
+    /// Starts auto-start processes. Returns true if a stop interrupted the pass.
+    async fn start_until<F: Future<Output = ()>>(
+        &self,
+        exit_tx: &mpsc::Sender<ExitEvent>,
+        shutdown: &mut Pin<&mut F>,
+    ) -> bool {
         let order = self.startup_order.read().await;
         let mut procs = self.processes.write().await;
-        let decided = self.run_start_pass(&mut procs, &order, exit_tx, |_| true);
+        let Some(decided) = self
+            .run_start_pass(&mut procs, &order, exit_tx, |_| true, shutdown, true)
+            .await
+        else {
+            return true;
+        };
         finalize_start_holds(&mut procs, &order, &decided);
+        false
     }
 
     fn spawn_process(
@@ -132,6 +154,23 @@ impl ProcessManager {
     }
 
     pub async fn run(&self) -> Result<i32> {
+        self.run_with_shutdown(platform::shutdown_signal()).await
+    }
+
+    /// Runs until `shutdown` resolves. Create `shutdown` before [`ProcessManager::new`] so a stop
+    /// during the catalog load is kept. On Windows, Ctrl+C is registered on the first poll, so an
+    /// earlier Ctrl+C is not caught. The stop flag is checked only during startup and is never
+    /// cleared, so a stop recorded by an earlier run also ends this one.
+    pub async fn run_with_shutdown(&self, shutdown: impl Future<Output = ()>) -> Result<i32> {
+        tokio::pin!(shutdown);
+
+        // Poll once: a stop during the catalog load returns before anything is bound or spawned.
+        if stop_requested(&mut shutdown, true).await {
+            info!("stop requested before startup, not starting processes");
+            info!("dd-procmgrd stopped (exit code 0)");
+            return Ok(0);
+        }
+
         let _reaper = platform::start_reaper();
         let (cmd_tx, mut cmd_rx) = mpsc::channel::<Command>(64);
         let (grpc_shutdown_tx, grpc_shutdown_rx) = oneshot::channel::<()>();
@@ -139,20 +178,14 @@ impl ProcessManager {
 
         let (exit_tx, mut exit_rx) = mpsc::channel::<ExitEvent>(256);
         let (restart_tx, mut restart_rx) = mpsc::channel::<String>(256);
-        self.start(&exit_tx).await;
-
-        let shutdown = platform::shutdown_signal();
-        tokio::pin!(shutdown);
-
-        let mut external_shutdown = false;
-        loop {
-            if self.supervisor_exit_code().is_some() {
-                break;
-            }
+        let stopped_in_startup = self.start_until(&exit_tx, &mut shutdown).await;
+        if stopped_in_startup {
+            info!("stop requested during startup, not starting the remaining processes");
+        }
+        while !stopped_in_startup && self.supervisor_exit_code().is_none() {
             tokio::select! {
                 biased;
                 _ = &mut shutdown => {
-                    external_shutdown = true;
                     self.shutting_down.store(true, Ordering::SeqCst);
                     break;
                 }
@@ -181,9 +214,7 @@ impl ProcessManager {
             }
         }
 
-        if !external_shutdown {
-            self.shutting_down.store(true, Ordering::SeqCst);
-        }
+        self.shutting_down.store(true, Ordering::SeqCst);
         info!("dd-procmgrd shutting down");
 
         // Unblock mutating RPCs awaiting oneshot replies before graceful gRPC stop.
@@ -206,11 +237,8 @@ impl ProcessManager {
         if let Some(cleanup) = socket_cleanup {
             cleanup.wait().await;
         }
-        let code = if external_shutdown {
-            0
-        } else {
-            self.supervisor_exit_code().unwrap_or(0)
-        };
+        // A stop during startup must keep a critical spawn failure recorded before it.
+        let code = self.supervisor_exit_code().unwrap_or(0);
         info!("dd-procmgrd stopped (exit code {code})");
         Ok(code)
     }
@@ -345,7 +373,9 @@ impl ProcessManager {
         {
             let order = self.startup_order.read().await;
             let mut procs = self.processes.write().await;
-            let decided = self.run_start_pass(&mut procs, &order, exit_tx, |p| p.name() == name);
+            let decided = self
+                .run_start_pass_uninterrupted(&mut procs, &order, exit_tx, |p| p.name() == name)
+                .await;
             finalize_start_holds(&mut procs, &order, &decided);
         }
         Ok(CreateResult { uuid, warnings })
@@ -733,9 +763,11 @@ impl ProcessManager {
                 pending_restart.iter().map(String::as_str).collect();
             let order = self.startup_order.read().await;
             let mut procs = self.processes.write().await;
-            let mut decided = self.run_start_pass(&mut procs, &order, exit_tx, |p| {
-                added_names.contains(p.name()) || recovered_names.contains(p.name())
-            });
+            let mut decided = self
+                .run_start_pass_uninterrupted(&mut procs, &order, exit_tx, |p| {
+                    added_names.contains(p.name()) || recovered_names.contains(p.name())
+                })
+                .await;
             for &idx in order.iter() {
                 let proc = &mut procs[idx];
                 if !pending_restart_names.contains(proc.name()) {
@@ -824,14 +856,16 @@ impl ProcessManager {
     async fn update_startup_order(&self) -> Vec<String> {
         let result = recompute_startup_order(&self.processes.read().await);
         *self.startup_order.write().await = result.order;
+        *self.startup_dependents.write().await = result.dependents;
         result.warnings
     }
 
     async fn shutdown(&self) {
         let n = self.processes.read().await.len();
         let ordered = self.startup_order.read().await.clone();
-        // Reverse dependency order for processes in the graph, then append
-        // cycle-excluded indices so a running omittee is still stopped.
+        let dependents = self.startup_dependents.read().await.clone();
+        // Reversed startup order, with cycle-excluded indices appended so a running
+        // omittee is still stopped.
         let mut order: Vec<usize> = ordered.iter().copied().rev().collect();
         let in_order: HashSet<usize> = ordered.into_iter().collect();
         for idx in 0..n {
@@ -840,33 +874,80 @@ impl ProcessManager {
             }
         }
         let mut procs = self.processes.write().await;
-        shutdown::shutdown_ordered(&mut procs, &order).await;
+        shutdown::shutdown_ordered(&mut procs, &order, &dependents).await;
     }
 
-    fn run_start_pass(
+    /// Spawns each selected process whose gate allows it. Returns `None` when a stop interrupts
+    /// before a process, after its gate read, or after its spawn.
+    async fn run_start_pass<F: Future<Output = ()>>(
         &self,
         procs: &mut [ManagedProcess],
         order: &[usize],
         exit_tx: &mpsc::Sender<ExitEvent>,
         selected: impl Fn(&ManagedProcess) -> bool,
-    ) -> HashSet<usize> {
+        shutdown: &mut Pin<&mut F>,
+        interruptible: bool,
+    ) -> Option<HashSet<usize>> {
         let mut decided = HashSet::new();
         for &idx in order {
+            if stop_requested(shutdown, interruptible).await {
+                return None;
+            }
             let proc = &mut procs[idx];
             if !selected(proc) {
                 continue;
             }
             let holds = proc.evaluate_start_pass();
+            // The gate read can block, so check again before acting on its result.
+            if stop_requested(shutdown, interruptible).await {
+                return None;
+            }
             if holds.is_empty() {
                 if let Err(e) = self.spawn_process(proc, exit_tx) {
                     warn!("{e:#}");
+                }
+                // A spawn can block on a stdio or env file, so check once more.
+                if stop_requested(shutdown, interruptible).await {
+                    return None;
                 }
             } else {
                 proc.record_start_hold(holds, &[]);
             }
             decided.insert(idx);
         }
-        decided
+        Some(decided)
+    }
+
+    /// Start pass for create and reload, which ignores stops.
+    async fn run_start_pass_uninterrupted(
+        &self,
+        procs: &mut [ManagedProcess],
+        order: &[usize],
+        exit_tx: &mpsc::Sender<ExitEvent>,
+        selected: impl Fn(&ManagedProcess) -> bool,
+    ) -> HashSet<usize> {
+        let mut never = std::pin::pin!(std::future::pending::<()>());
+        self.run_start_pass(procs, order, exit_tx, selected, &mut never, false)
+            .await
+            .expect("a pending future never requests a stop")
+    }
+}
+
+/// Polls `shutdown` once without waiting. With `honor_flag`, a recorded stop also counts.
+/// Create and reload pass `false`.
+async fn stop_requested<F: Future<Output = ()>>(
+    shutdown: &mut Pin<&mut F>,
+    honor_flag: bool,
+) -> bool {
+    if honor_flag && let Some(name) = crate::stop::recorded_stop() {
+        // The main thread may see the stop before the watcher logs it, so log it here too.
+        crate::stop::log_received(name);
+        return true;
+    }
+    tokio::select! {
+        biased;
+        _ = shutdown.as_mut() => true,
+        _ = std::future::ready(()) => false,
     }
 }
 
@@ -961,14 +1042,6 @@ fn resolve_index(
         .ok_or_else(|| Status::not_found(format!("process '{name_or_uuid}' not found")))
 }
 
-/// Build `ProcessDefinition`s from the live processes Vec and resolve their
-/// dependency order. Because the definitions are built in the same index order
-/// as the Vec, the returned indices can be used directly for indexing into it.
-struct StartupOrderResult {
-    order: Vec<usize>,
-    warnings: Vec<String>,
-}
-
 /// After a start pass, never-spawned rows that were declined (or excluded for
 /// a dependency cycle) rest in `Skipped` with every applying reason label.
 ///
@@ -1012,7 +1085,10 @@ fn finalize_start_holds(procs: &mut [ManagedProcess], order: &[usize], decided: 
     }
 }
 
-fn recompute_startup_order(procs: &[ManagedProcess]) -> StartupOrderResult {
+/// Build `ProcessDefinition`s from the live processes Vec and resolve their
+/// dependency order. Because the definitions are built in the same index order
+/// as the Vec, the returned indices can be used directly for indexing into it.
+fn recompute_startup_order(procs: &[ManagedProcess]) -> ordering::ResolvedOrder {
     let defs: Vec<ProcessDefinition> = procs
         .iter()
         .map(|p| ProcessDefinition {
@@ -1029,10 +1105,7 @@ fn recompute_startup_order(procs: &[ManagedProcess]) -> StartupOrderResult {
     }
     let names: Vec<&str> = result.order.iter().map(|&i| procs[i].name()).collect();
     debug!("startup order: {}", names.join(" -> "));
-    StartupOrderResult {
-        order: result.order,
-        warnings: result.warnings,
-    }
+    result
 }
 
 #[cfg(test)]
@@ -1209,6 +1282,39 @@ mod tests {
 
         stopping.abort();
         test_helpers::cleanup_process(pid);
+        Ok(())
+    }
+
+    /// Resolves on its `n`th poll, so a start pass stops at its `n`th stop check.
+    fn resolves_on_poll(n: usize) -> impl Future<Output = ()> {
+        let mut polls = 0;
+        std::future::poll_fn(move |_cx| {
+            polls += 1;
+            if polls >= n {
+                std::task::Poll::Ready(())
+            } else {
+                std::task::Poll::Pending
+            }
+        })
+    }
+
+    #[tokio::test]
+    async fn test_start_until_checks_stop_before_gate_and_after_spawn() -> anyhow::Result<()> {
+        // One process has three checks: before it, after its gate read, after its spawn.
+        for (poll, spawned) in [(1, false), (2, false), (3, true)] {
+            let mgr = ProcessManager::new(loader(vec![sleep_def("svc")]), uuid_gen());
+            let (exit_tx, _exit_rx) = mpsc::channel::<ExitEvent>(256);
+            let mut shutdown = std::pin::pin!(resolves_on_poll(poll));
+
+            let stopped = mgr.start_until(&exit_tx, &mut shutdown).await;
+            let procs = mgr.processes().await;
+            let running = procs[0].is_running();
+            if let Some(pid) = procs[0].pid() {
+                test_helpers::cleanup_process(pid);
+            }
+            assert!(stopped, "poll {poll}: start_until should report the stop");
+            assert_eq!(running, spawned, "poll {poll}: wrong spawn state");
+        }
         Ok(())
     }
 
@@ -2541,6 +2647,60 @@ mod tests {
             names,
             vec!["svc-b", "svc-api"],
             "startup order should be recomputed with dependency constraints"
+        );
+
+        let dependents = mgr.startup_dependents.read().await;
+        let idx = |name: &str| procs.iter().position(|p| p.name() == name).unwrap();
+        assert_eq!(
+            dependents[idx("svc-b")],
+            vec![idx("svc-api")],
+            "svc-api should be the dependent of svc-b after the reload"
+        );
+        assert!(dependents[idx("svc-api")].is_empty());
+        Ok(())
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn test_shutdown_stops_dependency_after_dependent() -> anyhow::Result<()> {
+        let dir = tempfile::tempdir()?;
+        let app_done = dir.path().join("app.done").display().to_string();
+        let db_ordered = dir.path().join("db.ordered");
+        let db_ready = dir.path().join("db.ready");
+        let app_ready = dir.path().join("app.ready");
+
+        let db_script = format!(
+            "trap 'if [ -e \"{app_done}\" ]; then touch \"{}\"; fi; exit 0' TERM; touch \"{}\"; while :; do sleep 0.05; done",
+            db_ordered.display(),
+            db_ready.display()
+        );
+        let app_script = format!(
+            "trap 'sleep 0.3; touch \"{app_done}\"; exit 0' TERM; touch \"{}\"; while :; do sleep 0.05; done",
+            app_ready.display()
+        );
+        let db = ProcessDefinition {
+            name: "svc-db".to_string(),
+            config: test_helpers::make_config("/bin/sh", vec!["-c".into(), db_script]),
+        };
+        let mut app_config = test_helpers::make_config("/bin/sh", vec!["-c".into(), app_script]);
+        app_config.after = vec!["svc-db".to_string()];
+        let app = ProcessDefinition {
+            name: "svc-app".to_string(),
+            config: app_config,
+        };
+
+        let mgr = ProcessManager::new(loader(vec![db, app]), uuid_gen());
+        let (exit_tx, _exit_rx) = mpsc::channel::<ExitEvent>(256);
+        mgr.start(&exit_tx).await;
+        let timeout = std::time::Duration::from_secs(10);
+        test_helpers::wait_for_file(&db_ready, timeout).await;
+        test_helpers::wait_for_file(&app_ready, timeout).await;
+
+        mgr.shutdown().await;
+
+        assert!(
+            db_ordered.exists(),
+            "svc-db was stopped before its dependent svc-app had finished stopping"
         );
         Ok(())
     }
