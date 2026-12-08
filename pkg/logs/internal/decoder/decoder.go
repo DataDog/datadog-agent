@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"math"
 	"regexp"
+	"slices"
 	"sync"
 	"time"
 
@@ -200,6 +201,8 @@ const disabledSourcesConfigKey = "logs_config.experimental_adaptive_sampling.dis
 
 const (
 	smartSeverityProfilesEnabledConfigKey           = "logs_config.experimental_adaptive_sampling.smart_severity_profiles.enabled"
+	smartSeverityProfilesEnabledServicesConfigKey   = "logs_config.experimental_adaptive_sampling.smart_severity_profiles.enabled_services"
+	smartSeverityProfilesDisabledServicesConfigKey  = "logs_config.experimental_adaptive_sampling.smart_severity_profiles.disabled_services"
 	smartSeverityProfilesMediumPassThroughConfigKey = "logs_config.experimental_adaptive_sampling.smart_severity_profiles.medium.pass_through"
 	smartSeverityProfilesMediumRateLimitConfigKey   = "logs_config.experimental_adaptive_sampling.smart_severity_profiles.medium.rate_limit"
 	smartSeverityProfilesMediumBurstSizeConfigKey   = "logs_config.experimental_adaptive_sampling.smart_severity_profiles.medium.burst_size"
@@ -519,6 +522,17 @@ func resolveSamplerMode(sourceAdaptiveSampling *config.SourceAdaptiveSamplingOpt
 }
 
 func resolveAdaptiveSamplerConfig(sourceAdaptiveSampling *config.SourceAdaptiveSamplingOptions, tok *preprocessor.Tokenizer, sourceDetails ...string) preprocessor.AdaptiveSamplerConfig {
+	return resolveAdaptiveSamplerConfigForService(sourceAdaptiveSampling, tok, "", sourceDetails...)
+}
+
+func isServiceInConfigList(key, service string) bool {
+	if service == "" {
+		return false
+	}
+	return slices.Contains(pkgconfigsetup.Datadog().GetStringSlice(key), service)
+}
+
+func resolveAdaptiveSamplerConfigForService(sourceAdaptiveSampling *config.SourceAdaptiveSamplingOptions, tok *preprocessor.Tokenizer, service string, sourceDetails ...string) preprocessor.AdaptiveSamplerConfig {
 	includeFilters, includeConfigured := resolveGlobalAdaptiveSamplerFilters("logs_config.experimental_adaptive_sampling.include", tok)
 	excludeFilters, _ := resolveGlobalAdaptiveSamplerFilters("logs_config.experimental_adaptive_sampling.exclude", tok)
 
@@ -585,14 +599,28 @@ func resolveAdaptiveSamplerConfig(sourceAdaptiveSampling *config.SourceAdaptiveS
 	}
 
 	if optInOnly {
-		if sourceOverrides == nil || sourceOverrides.Enabled == nil || !*sourceOverrides.Enabled {
+		var smartSeverityEnabled bool
+		if sourceOverrides != nil && sourceOverrides.Enabled != nil {
+			smartSeverityEnabled = *sourceOverrides.Enabled
+		} else {
+			smartSeverityEnabled = isServiceInConfigList(smartSeverityProfilesEnabledServicesConfigKey, service)
+		}
+		if !smartSeverityEnabled {
 			if sourceOverrides != nil && sourceOverrides.Enabled == nil && (sourceOverrides.Medium != nil || sourceOverrides.High != nil) {
 				log.Warnf("config adaptive sampler smart severity profiles for source-specific experimental_adaptive_sampling (%s): profile overrides ignored because smart_severity_profiles.enabled is not true while %s is true", details, anomalydetectionconfig.SmartSeverityProfilesOptInOnlyConfigKey)
 			}
 			return c
 		}
-	} else if sourceOverrides != nil && sourceOverrides.Enabled != nil && !*sourceOverrides.Enabled {
-		return c
+	} else {
+		var smartSeverityEnabled bool
+		if sourceOverrides != nil && sourceOverrides.Enabled != nil {
+			smartSeverityEnabled = *sourceOverrides.Enabled
+		} else {
+			smartSeverityEnabled = !isServiceInConfigList(smartSeverityProfilesDisabledServicesConfigKey, service)
+		}
+		if !smartSeverityEnabled {
+			return c
+		}
 	}
 
 	c.SmartSeverityProfilesEnabled = true
@@ -605,7 +633,11 @@ func resolveAdaptiveSamplerConfig(sourceAdaptiveSampling *config.SourceAdaptiveS
 }
 
 func resolveNoisyLogDetectionConfig(sourceAdaptiveSampling *config.SourceAdaptiveSamplingOptions, tok *preprocessor.Tokenizer) preprocessor.AdaptiveSamplerConfig {
-	c := resolveAdaptiveSamplerConfig(sourceAdaptiveSampling, tok)
+	return resolveNoisyLogDetectionConfigForService(sourceAdaptiveSampling, tok, "")
+}
+
+func resolveNoisyLogDetectionConfigForService(sourceAdaptiveSampling *config.SourceAdaptiveSamplingOptions, tok *preprocessor.Tokenizer, service string) preprocessor.AdaptiveSamplerConfig {
+	c := resolveAdaptiveSamplerConfigForService(sourceAdaptiveSampling, tok, service)
 	c.DetectionOnly = true
 	return c
 }
@@ -689,12 +721,12 @@ func buildLineHandler(source *sources.ReplaceableSource, multiLinePattern *regex
 	sourceConfig := source.Config()
 	switch resolveSamplerMode(sourceConfig.ExperimentalAdaptiveSampling, sourceConfig.ExperimentalNoisyLogDetection) {
 	case samplerAdaptiveSampling:
-		cfg := resolveAdaptiveSamplerConfig(sourceConfig.ExperimentalAdaptiveSampling, tok, adaptiveSamplingSourceDetails(source.UnderlyingSource()))
+		cfg := resolveAdaptiveSamplerConfigForService(sourceConfig.ExperimentalAdaptiveSampling, tok, sourceConfig.Service, adaptiveSamplingSourceDetails(source.UnderlyingSource()))
 		cfg.IsSourceDisabled = buildIsSourceDisabled(source)
 		releaseScope = configureAdaptiveSamplerSeverity(&cfg, source)
 		sampler = preprocessor.NewAdaptiveSampler(cfg, buildSourceTag(source), baseBytesEstimate)
 	case samplerNoisyLogDetection:
-		cfg := resolveNoisyLogDetectionConfig(sourceConfig.ExperimentalAdaptiveSampling, tok)
+		cfg := resolveNoisyLogDetectionConfigForService(sourceConfig.ExperimentalAdaptiveSampling, tok, sourceConfig.Service)
 		cfg.IsSourceDisabled = buildIsSourceDisabled(source)
 		releaseScope = configureAdaptiveSamplerSeverity(&cfg, source)
 		sampler = preprocessor.NewAdaptiveSampler(cfg, buildSourceTag(source), baseBytesEstimate)
