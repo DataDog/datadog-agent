@@ -10,7 +10,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"log"
 	"net"
 	"net/url"
 	"os"
@@ -18,6 +17,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -167,27 +167,33 @@ func startBridgedFakeIntake(t *testing.T, user, addr string, port int, remoteCon
 	require.NoError(t, err, "connecting to the LOCAL_VM host")
 	listener, err := client.Listen("tcp", fmt.Sprintf("127.0.0.1:%d", fiPort))
 	require.NoError(t, err, "requesting the fakeintake remote forward on the VM")
-	t.Cleanup(func() { _ = listener.Close(); _ = client.Close() })
+	bridges := &sync.WaitGroup{}
+	t.Cleanup(func() { _ = listener.Close(); _ = client.Close(); bridges.Wait() })
 
-	go bridgeListener(listener, fiPort)
+	bridges.Add(1)
+	go func() { defer bridges.Done(); bridgeListener(t, listener, fiPort, bridges) }()
 	return "127.0.0.1", fiPort
 }
 
 // bridgeListener bridges connections accepted on the remote forward to the fakeintake.
-func bridgeListener(listener net.Listener, port uint32) {
+// bridges tracks the bridge goroutines so the cleanup can wait for them: t.Log panics when
+// called after the test completed.
+func bridgeListener(t testing.TB, listener net.Listener, port uint32, bridges *sync.WaitGroup) {
 	for {
 		conn, err := listener.Accept()
 		if err != nil {
 			if !errors.Is(err, net.ErrClosed) {
-				log.Printf("byohost: accepting on the fakeintake forward: %v", err)
+				t.Logf("byohost: accepting on the fakeintake forward: %v", err)
 			}
 			return
 		}
+		bridges.Add(1)
 		go func(conn net.Conn) {
+			defer bridges.Done()
 			defer conn.Close()
 			local, err := net.Dial("tcp", fmt.Sprintf("127.0.0.1:%d", port))
 			if err != nil {
-				log.Printf("byohost: dialing the fakeintake: %v", err)
+				t.Logf("byohost: dialing the fakeintake: %v", err)
 				return
 			}
 			defer local.Close()
@@ -195,7 +201,7 @@ func bridgeListener(listener net.Listener, port uint32) {
 			relay := func(from, to net.Conn) {
 				defer func() { done <- struct{}{} }()
 				if _, err := io.Copy(to, from); err != nil && !errors.Is(err, io.EOF) {
-					log.Printf("byohost: relaying %s -> %s: %v", from.RemoteAddr(), to.RemoteAddr(), err)
+					t.Logf("byohost: relaying %s -> %s: %v", from.RemoteAddr(), to.RemoteAddr(), err)
 				}
 			}
 			go relay(conn, local)
