@@ -55,7 +55,7 @@ func WithVersion(version string) PackageOption {
 
 // PackagesConfig is the list of known packages configuration for testing
 //
-// TODO(F3): read packages.PipelineID() once this list stops being built at package init.
+// E2E_PIPELINE_ID is read directly: packages.PipelineID() loads the runner profile, which can panic during package init.
 var PackagesConfig = []TestPackageConfig{
 	{Name: "datadog-installer", Version: fmt.Sprintf("pipeline-%v", os.Getenv("E2E_PIPELINE_ID")), Registry: "installtesting.datad0g.com"},
 	{Name: "datadog-agent", Alias: "agent-package", Version: fmt.Sprintf("pipeline-%v", os.Getenv("E2E_PIPELINE_ID")), Registry: "installtesting.datad0g.com"},

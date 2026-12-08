@@ -81,7 +81,7 @@ type installParams struct {
 var defaultInstallParams = &installParams{
 	remoteUpdates:  false,
 	stablePackages: false,
-	// TODO(F3): read packages.PipelineID() once the install params stop being built at package init.
+	// E2E_PIPELINE_ID is read directly: packages.PipelineID() loads the runner profile, which can panic during package init.
 	pipelineID: os.Getenv("E2E_PIPELINE_ID"),
 }
 
