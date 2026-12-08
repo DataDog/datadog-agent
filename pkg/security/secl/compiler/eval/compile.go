@@ -622,7 +622,7 @@ func compileArrayCompare(node *ast.ArrayCompareExpr, opts *Opts, state *State) (
 				return nil, pos, err
 			}
 		case *StringValuesEvaluator:
-			boolEvaluator, err = stringValuesContainsWrapper(left, rightString, state)
+			boolEvaluator, err = stringValuesContainsWrapper(left, rightString, labelValues(node), state)
 			if err != nil {
 				return nil, pos, err
 			}
@@ -887,7 +887,7 @@ func compileScalarCompare(node *ast.ScalarCompareExpr, opts *Opts, state *State)
 
 		switch node.Op {
 		case ast.ScalarNotEqual:
-			boolEvaluator, err = StringEqualsWrapper(left, rightString, state)
+			boolEvaluator, err = stringEqualsWrapper(left, rightString, labelValues(node), state)
 			if err != nil {
 				return nil, node.Pos, err
 			}
@@ -897,7 +897,7 @@ func compileScalarCompare(node *ast.ScalarCompareExpr, opts *Opts, state *State)
 			// pattern of the others isn't static
 			return nil, node.Pos, &ErrNonStaticPattern{Field: rightString.Field}
 		case ast.ScalarEqual:
-			boolEvaluator, err = StringEqualsWrapper(left, rightString, state)
+			boolEvaluator, err = stringEqualsWrapper(left, rightString, labelValues(node), state)
 			if err != nil {
 				return nil, node.Pos, err
 			}

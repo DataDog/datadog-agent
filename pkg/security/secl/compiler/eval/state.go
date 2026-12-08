@@ -11,6 +11,9 @@ type State struct {
 	model       Model
 	fieldValues map[Field][]FieldValue
 	registers   []Register
+
+	// PROTOTYPE: label tries of the rule set, nil when disabled
+	labels *LabelStore
 }
 
 // UpdateFields updates the fields used in the rule

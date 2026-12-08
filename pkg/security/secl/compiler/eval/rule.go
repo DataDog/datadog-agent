@@ -216,6 +216,10 @@ func NewRuleEvaluator(rule *ast.Rule, model Model, opts *Opts) (*RuleEvaluator, 
 	}
 	rule = node.(*ast.Rule)
 	state := NewState(model)
+	if opts.LabelStore == nil && forceLabels {
+		opts.LabelStore = NewLabelStore()
+	}
+	state.labels = opts.LabelStore
 
 	eval, _, err := compileExpr(rule.Root, opts, state)
 	if err != nil {
@@ -320,6 +324,7 @@ func (r *Rule) genPartials(fields []Field, key string) error {
 	projected := node.(*ast.Rule)
 
 	state := NewState(r.Model)
+	state.labels = r.Opts.LabelStore
 	pEval, _, err := compileExpr(projected.Root, r.Opts, state)
 	if err != nil {
 		return fmt.Errorf("couldn't generate partial for fields %v and rule %s: %w", fields, r.ID, err)

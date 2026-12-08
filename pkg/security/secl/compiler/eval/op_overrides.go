@@ -6,7 +6,11 @@
 // Package eval holds eval related files
 package eval
 
-import "fmt"
+import (
+	"fmt"
+
+	"github.com/DataDog/datadog-agent/pkg/security/secl/compiler/ast"
+)
 
 // OpOverrides describes how the string operators of a field differ from the
 // default comparison of its value. The comparison of the field value itself is
@@ -216,13 +220,20 @@ func compareInputs(a *StringEvaluator, opOverrides []*OpOverrides, opts StringCm
 // StringEqualsWrapper compiles `a == b` with the operator overrides of a, else
 // of b
 func StringEqualsWrapper(a *StringEvaluator, b *StringEvaluator, state *State) (*BoolEvaluator, error) {
+	return stringEqualsWrapper(a, b, nil, state)
+}
+
+// stringEqualsWrapper compiles `a == b` as StringEqualsWrapper, the comparison
+// of the field and the ones of its extra inputs being labelled with values,
+// the literals they are compared with, when they can be
+func stringEqualsWrapper(a *StringEvaluator, b *StringEvaluator, values []ast.Value, state *State) (*BoolEvaluator, error) {
 	if opOverride, field := staticEqualsOverride(a, b); opOverride != nil {
 		return staticEquals(opOverride, field, a, b, state)
 	}
 
 	opOverrides := fieldOpOverrides(a.OpOverrides, b.OpOverrides)
 	if len(opOverrides) == 0 {
-		return StringEquals(a, b, state)
+		return labelEquals(a, b, values, state)
 	}
 
 	// the options apply to the field, the left one when both operands are fields
@@ -235,7 +246,7 @@ func StringEqualsWrapper(a *StringEvaluator, b *StringEvaluator, state *State) (
 
 	// each override adds the extra inputs of the left field, else the ones of
 	// the right field, an extra input being the left operand of its comparison
-	evaluator, err := StringEquals(a, b, state)
+	evaluator, err := labelEquals(a, b, values, state)
 	if err != nil {
 		return nil, err
 	}
@@ -246,7 +257,7 @@ func StringEqualsWrapper(a *StringEvaluator, b *StringEvaluator, state *State) (
 			inputs, other = fieldExtraInputs(opOverride, b.Field, opts), a
 		}
 		for _, input := range inputs {
-			evaluator, err := StringEquals(input, other, state)
+			evaluator, err := labelEquals(input, other, values, state)
 			if err != nil {
 				return nil, err
 			}
@@ -288,11 +299,17 @@ func StringArrayContainsWrapper(a *StringEvaluator, b *StringArrayEvaluator, sta
 }
 
 // stringValuesContainsWrapper compiles `a in b`, b literal values, with the
-// operator overrides of a
-func stringValuesContainsWrapper(a *StringEvaluator, b *StringValuesEvaluator, state *State) (*BoolEvaluator, error) {
+// operator overrides of a, the comparison of the field and the ones of its
+// extra inputs being labelled with values, the members of the array b is
+// compiled from, when they can be
+func stringValuesContainsWrapper(a *StringEvaluator, b *StringValuesEvaluator, values []ast.Value, state *State) (*BoolEvaluator, error) {
 	opOverrides := a.OpOverrides
 	if len(opOverrides) == 0 {
-		return StringValuesContains(a, b, state)
+		evaluator, err := StringValuesContains(a, b, state)
+		if err != nil {
+			return nil, err
+		}
+		return labelComparison(evaluator, a, values, b.Offset, state)
 	}
 
 	if err := checkEqualsOnly(opOverrides, a.Field); err != nil {
@@ -311,7 +328,10 @@ func stringValuesContainsWrapper(a *StringEvaluator, b *StringValuesEvaluator, s
 	cmp := func(input *StringEvaluator) (*BoolEvaluator, error) {
 		evaluator, err := stringValuesContains(input, b, state, compiled)
 		compiled = true
-		return evaluator, err
+		if err != nil {
+			return nil, err
+		}
+		return labelComparison(evaluator, input, values, b.Offset, state)
 	}
 	return compareInputs(a, opOverrides, opts, cmp, state)
 }

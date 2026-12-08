@@ -70,6 +70,9 @@ type Context struct {
 	now              time.Time
 	resolvedFields   []string
 	matchingSubExprs []MatchingSubExpr
+
+	// PROTOTYPE: walks of the label tries, indexed by field
+	labelWalks []labelWalks
 }
 
 // Now return and cache the `now` timestamp

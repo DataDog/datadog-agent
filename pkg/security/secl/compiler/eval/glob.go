@@ -177,6 +177,24 @@ func (g *Glob) Matches(filename string) bool {
 	return len(g.prefix) > 0 || len(g.suffix) > 0
 }
 
+// literalPrefix returns the leading path elements of the glob that hold no
+// wildcard, each followed by a `/` in any path the glob matches. It is empty
+// for a case-insensitive glob, whose elements don't match a path exactly.
+func (g *Glob) literalPrefix() []string {
+	if g.caseInsensitive {
+		return nil
+	}
+
+	var literals []string
+	for _, el := range g.prefix {
+		if strings.Contains(el.pattern, "*") {
+			return literals
+		}
+		literals = append(literals, el.pattern)
+	}
+	return literals
+}
+
 // NewGlob returns a new glob object from the given pattern
 func NewGlob(pattern string, caseInsensitive bool, normalizePaths bool) (*Glob, error) {
 	if normalizePaths {
