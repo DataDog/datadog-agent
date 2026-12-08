@@ -16,7 +16,8 @@ check configs. The check lives in `pkg/collector/sharedlibrary/rustchecks/checks
     resolves the connection from the local DBM integration config whose host matches the entity's
     `database_host_name` (`resolveConnection`). Sub tasks with an unsupported platform or no matching
     host fail. Each supported platform is an entry of `platforms`: its integration name and its
-    connection builder. Postgres is the only one today.
+    connection builder (`postgres`, `mysql`). MySQL translates the integration's `ssl` mapping to a
+    check ssl mode (`setMySQLSSL`).
   - With `enforceSSL` (`data_security.enforce_ssl`), the resolver requires an encrypted connection.
   - Apply state: `ApplyStateAcknowledged` when every sub task builds; otherwise `ApplyStateError`,
     and the error must name each failed sub task by its `sub_task_id` (`failedSubTasks.Error`).
