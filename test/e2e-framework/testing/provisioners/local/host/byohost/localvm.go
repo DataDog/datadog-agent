@@ -126,7 +126,7 @@ func LocalVMProvisioner(t *testing.T, opts ...LocalVMOption) (provisioners.Provi
 	if params.bridgedFakeintake {
 		fakeIntakeHost, fakeIntakePort = startBridgedFakeIntake(t, user, localVM, params.sshPort, params.remoteConfig)
 	} else {
-		fakeIntakePort = startLocalVMFakeIntake(t, user, localVM, params.remoteConfig)
+		fakeIntakePort = startLocalVMFakeIntake(t, user, localVM, params.sshPort, params.remoteConfig)
 		fakeIntakeHost = localVM
 	}
 
@@ -158,7 +158,6 @@ func startBridgedFakeIntake(t *testing.T, user, addr string, port int, remoteCon
 	fiStderr, err := fi.StderrPipe()
 	require.NoError(t, err)
 	require.NoError(t, fi.Start(), "starting fakeintake")
-	t.Cleanup(func() { _ = fi.Process.Kill() })
 
 	fiPort := urlPort(t, waitForLine(t, fiStderr, "Fake intake running at "))
 
@@ -168,10 +167,16 @@ func startBridgedFakeIntake(t *testing.T, user, addr string, port int, remoteCon
 	listener, err := client.Listen("tcp", fmt.Sprintf("127.0.0.1:%d", fiPort))
 	require.NoError(t, err, "requesting the fakeintake remote forward on the VM")
 	bridges := &sync.WaitGroup{}
-	t.Cleanup(func() { _ = listener.Close(); _ = client.Close(); bridges.Wait() })
+	// kill the fakeintake first: it unblocks the bridges still relaying its connections
+	t.Cleanup(func() {
+		_ = fi.Process.Kill()
+		_ = fi.Wait()
+		_ = listener.Close()
+		_ = client.Close()
+		bridges.Wait()
+	})
 
-	bridges.Add(1)
-	go func() { defer bridges.Done(); bridgeListener(t, listener, fiPort, bridges) }()
+	bridges.Go(func() { bridgeListener(t, listener, fiPort, bridges) })
 	return "127.0.0.1", fiPort
 }
 
@@ -187,9 +192,7 @@ func bridgeListener(t testing.TB, listener net.Listener, port uint32, bridges *s
 			}
 			return
 		}
-		bridges.Add(1)
-		go func(conn net.Conn) {
-			defer bridges.Done()
+		bridges.Go(func() {
 			defer conn.Close()
 			local, err := net.Dial("tcp", fmt.Sprintf("127.0.0.1:%d", port))
 			if err != nil {
@@ -208,7 +211,7 @@ func bridgeListener(t testing.TB, listener net.Listener, port uint32, bridges *s
 			go relay(local, conn)
 			<-done
 			<-done
-		}(conn)
+		})
 	}
 }
 
@@ -244,13 +247,15 @@ func findRepoRoot() (string, error) {
 	}
 }
 
-// waitForLine returns the part of the first log line carrying the given prefix.
+// waitForLine returns the part of the first log line carrying the given prefix, and keeps
+// draining r afterwards so the pipe does not fill up and block the writer.
 func waitForLine(t *testing.T, r io.Reader, prefix string) string {
 	t.Helper()
 
 	scanner := bufio.NewScanner(r)
 	found := make(chan string, 1)
 	go func() {
+		defer func() { _, _ = io.Copy(io.Discard, r) }()
 		for scanner.Scan() {
 			if _, after, ok := strings.Cut(scanner.Text(), prefix); ok {
 				found <- after
@@ -302,13 +307,13 @@ func localVMSSHArgs(t *testing.T) []string {
 
 // startLocalVMFakeIntake starts a fakeintake container on the LOCAL_VM host at addr over SSH and
 // returns the host port it published. It registers a t.Cleanup that removes the container.
-func startLocalVMFakeIntake(t *testing.T, user, addr string, remoteConfig bool) uint32 {
+func startLocalVMFakeIntake(t *testing.T, user, addr string, sshPort int, remoteConfig bool) uint32 {
 	t.Helper()
 
 	sshTarget := user + "@" + addr
 	sshArgs := localVMSSHArgs(t)
 	sshCommand := func(remoteCmd string) *exec.Cmd {
-		return exec.Command("ssh", append(append([]string{}, sshArgs...), sshTarget, brewEnv+remoteCmd)...)
+		return exec.Command("ssh", append(append([]string{}, sshArgs...), "-p", strconv.Itoa(sshPort), sshTarget, brewEnv+remoteCmd)...)
 	}
 
 	// Best-effort: a container from a previous, aborted run may still be around.
