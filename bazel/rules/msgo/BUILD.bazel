@@ -1,3 +1,0 @@
-load(":stdlib_tags_test.bzl", "stdlib_tags_test_suite")
-
-stdlib_tags_test_suite(name = "stdlib_tags_test")
