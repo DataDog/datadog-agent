@@ -10,10 +10,12 @@ package interp
 import (
 	"context"
 	"fmt"
+	"math"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"runtime/debug"
 	"strconv"
 	"testing"
 	"time"
@@ -95,6 +97,12 @@ func runRemoteNoIOHelper(mode string) {
 		fmt.Fprintln(os.Stderr, "runtime eventfd not found")
 		os.Exit(1)
 	}
+	// A garbage collection under the filters starts runtime threads, and the C allocator of a cgo build opens
+	// /sys/devices/system/cpu/online for a new thread's arena, which kills the helper. The helper is short-lived, so
+	// it runs without garbage collection rather than depend on how much the packages it links allocate at init. The
+	// memory limit goes too, as an inherited GOMEMLIMIT would still start a collection.
+	debug.SetGCPercent(-1)
+	debug.SetMemoryLimit(math.MaxInt64)
 	// Keep each argument-filtered syscall in its own filter: the assembler does
 	// not restore the syscall-number accumulator after inspecting arguments.
 	for _, name := range []string{"read", "write"} {
