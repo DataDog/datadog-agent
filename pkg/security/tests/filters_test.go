@@ -706,6 +706,10 @@ func TestFilterOpenAncestorOverlayApprover(t *testing.T) {
 func TestFilterOpenAncestorContainerApprover(t *testing.T) {
 	SkipIfNotAvailable(t)
 
+	if testEnvironment == DockerEnvironment {
+		t.Skip("Skip test spawning docker containers on docker")
+	}
+
 	rule := &rules.RuleDefinition{
 		ID:         "test_rule",
 		Expression: `open.file.path =~ "/test-oac/**"`,
@@ -717,9 +721,10 @@ func TestFilterOpenAncestorContainerApprover(t *testing.T) {
 	}
 	defer test.CloseTest()
 
+	// fails when the docker binary is missing or its daemon doesn't answer, as on suse_12.5
 	dockerWrapper, err := newDockerCmdWrapper(t, test.Root(), test.Root(), "ubuntu", "")
 	if err != nil {
-		t.Fatalf("failed to start docker wrapper: %v", err)
+		t.Skipf("Skip test where docker is unavailable: %v", err)
 	}
 
 	dockerWrapper.Run(t, "root-overlay", func(t *testing.T, _ wrapperType, cmdFunc func(cmd string, args []string, envs []string) *exec.Cmd) {
