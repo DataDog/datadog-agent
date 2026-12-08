@@ -134,7 +134,8 @@ func TestCIDRArrayScalarComparisonError(t *testing.T) {
 
 func TestIdentArrayError(t *testing.T) {
 	for expr, expected := range map[string]string{
-		`process.uid in [process.gid]`: "`process.gid` is not a constant",
+		`process.uid in [process.gid]`:  "the members of an array of identifiers are constants",
+		`open.flags in [O_CREAT, NOPE]`: "`NOPE` is not a constant",
 		// the family of an array is the one of its first member
 		`open.flags in [O_CREAT, true]`: "array of int expected",
 		`open.flags in [true, O_CREAT]`: "array of bool expected",
