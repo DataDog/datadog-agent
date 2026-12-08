@@ -650,6 +650,9 @@ include("//deps/curl:curl.MODULE.bazel")
 include("//deps/dbus:dbus.MODULE.bazel")
 
 # buildifier: leave-alone
+include("//deps/dyninst_go_sdks:dyninst_go_sdks.MODULE.bazel")
+
+# buildifier: leave-alone
 include("//deps/freetds:freetds.MODULE.bazel")
 
 # buildifier: leave-alone
