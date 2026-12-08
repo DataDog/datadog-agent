@@ -34,8 +34,8 @@ func run(ctx context.Context, callCtx *builtins.CallContext, opts options) built
 		return runListProvider(ctx, callCtx)
 	case opts.path != "":
 		return runQueryFile(ctx, callCtx, opts)
-	case opts.filterXml != "":
-		return runQueryXml(ctx, callCtx, opts)
+	case opts.filterXML != "":
+		return runQueryXML(ctx, callCtx, opts)
 	case opts.logName != "":
 		return runQueryChannel(ctx, callCtx, opts)
 	}
@@ -235,13 +235,13 @@ func sandboxFileID(ctx context.Context, callCtx *builtins.CallContext, absPath s
 	return id, nil
 }
 
-func runQueryXml(ctx context.Context, callCtx *builtins.CallContext, opts options) builtins.Result {
+func runQueryXML(ctx context.Context, callCtx *builtins.CallContext, opts options) builtins.Result {
 	// A Path starting with file:// names an .evtx file the Event Log service
 	// opens itself ([MS-EVEN6]); every other Path is a channel. The parser
 	// returns each file (a canonical absolute path, passed to the service
 	// unchanged), and each one gets the same AllowedPaths check and pin as
 	// --Path, held for the whole query.
-	files, err := wineventlog.FilterXmlFiles(opts.filterXml)
+	files, err := wineventlog.FilterXMLFiles(opts.filterXML)
 	if err != nil {
 		callCtx.Errf("get-winevent: --FilterXml: %s\n", err)
 		return builtins.Result{Code: 1}
@@ -263,7 +263,7 @@ func runQueryXml(ctx context.Context, callCtx *builtins.CallContext, opts option
 	}
 
 	q := wineventlog.Query{
-		Target:       opts.filterXml,
+		Target:       opts.filterXML,
 		IsStructured: true,
 		MaxEvents:    opts.maxEvents,
 		Oldest:       opts.oldest,

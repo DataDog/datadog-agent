@@ -5,8 +5,8 @@
 
 //go:build windows
 
-// This file uses a narrow unsafe exception: unsafe.Pointer is used solely to
-// pass buffer addresses and handle arrays to wevtapi.dll through LazyProc.Call.
+// Package wineventlog uses a narrow unsafe exception on Windows: unsafe.Pointer
+// passes buffer addresses and handle arrays to wevtapi.dll through LazyProc.Call.
 // No pointer arithmetic is performed after a call; all returned data is
 // interpreted via stdlib helpers (windows.UTF16ToString) or parsed as XML.
 //
@@ -55,7 +55,7 @@ const (
 
 // EVT_RENDER_FLAGS values.
 const (
-	evtRenderEventXml = 1
+	evtRenderEventXML = 1
 )
 
 // EVT_FORMAT_MESSAGE_FLAGS values. We only use the "full formatted event
@@ -136,7 +136,7 @@ func Run(ctx context.Context, q Query, onEvent OnEvent, onWarn OnWarn) error {
 	var flags uintptr
 	if q.IsStructured {
 		if q.XPath != "" {
-			return fmt.Errorf("wineventlog: XPath cannot be combined with a structured query")
+			return errors.New("wineventlog: XPath cannot be combined with a structured query")
 		}
 		pathPtr = nil
 		qp, err := utf16Ptr(q.Target)
@@ -481,7 +481,7 @@ func renderEventXML(hEvent uintptr, maxBytes int) (string, error) {
 	_, _, callErr := procEvtRender.Call(
 		0,
 		hEvent,
-		uintptr(evtRenderEventXml),
+		uintptr(evtRenderEventXML),
 		0,
 		0,
 		uintptr(unsafe.Pointer(&used)),
@@ -491,7 +491,7 @@ func renderEventXML(hEvent uintptr, maxBytes int) (string, error) {
 		return "", fmt.Errorf("EvtRender size probe: %w", callErr)
 	}
 	if used == 0 {
-		return "", fmt.Errorf("EvtRender reported zero-byte event")
+		return "", errors.New("EvtRender reported zero-byte event")
 	}
 	// wevtapi returns UTF-16, which is always even-byte-aligned. An odd
 	// count would cause make([]uint16, used/2) to allocate a buffer one
@@ -509,7 +509,7 @@ func renderEventXML(hEvent uintptr, maxBytes int) (string, error) {
 	r1, _, callErr := procEvtRender.Call(
 		0,
 		hEvent,
-		uintptr(evtRenderEventXml),
+		uintptr(evtRenderEventXML),
 		uintptr(used),
 		uintptr(unsafe.Pointer(&buf[0])),
 		uintptr(unsafe.Pointer(&used)),

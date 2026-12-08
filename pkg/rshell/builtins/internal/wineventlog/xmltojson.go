@@ -7,6 +7,7 @@ package wineventlog
 
 import (
 	"encoding/xml"
+	"errors"
 	"fmt"
 	"io"
 	"strings"
@@ -46,7 +47,7 @@ func EventTree(xmlStr string) (map[string]any, error) {
 	for {
 		tok, err := dec.Token()
 		if err == io.EOF {
-			return nil, fmt.Errorf("event xml: no root element")
+			return nil, errors.New("event xml: no root element")
 		}
 		if err != nil {
 			return nil, fmt.Errorf("event xml: %w", err)

@@ -123,7 +123,7 @@ func exportFixture(t *testing.T, dst string) {
 	}
 }
 
-func filterXmlFor(paths ...string) string {
+func filterXMLFor(paths ...string) string {
 	var b strings.Builder
 	b.WriteString("<QueryList>")
 	for i, p := range paths {
@@ -154,14 +154,14 @@ func TestGetWinEventFilterXmlFilePaths(t *testing.T) {
 		wantOK     bool
 		wantStderr string
 	}{
-		{"file inside AllowedPaths", filterXmlFor("file://" + inside), true, ""},
-		{"upper-case scheme inside AllowedPaths", filterXmlFor("FILE://" + inside), true, ""},
-		{"file outside AllowedPaths", filterXmlFor("file://" + outside), false, "--FilterXml: file://" + outside},
-		{"upper-case scheme outside AllowedPaths", filterXmlFor("FILE://" + outside), false, "--FilterXml: file://" + outside},
-		{"one inside, one outside", filterXmlFor("file://"+inside, "file://"+outside), false, "--FilterXml: file://" + outside},
-		{"bare path is a channel", filterXmlFor(outside), false, "channel path is invalid"},
-		{"non-canonical file path", filterXmlFor("file:///" + filepath.ToSlash(outside)), false, "canonical absolute path"},
-		{"trailing dot", filterXmlFor("file://" + inside + "."), false, "canonical absolute path"},
+		{"file inside AllowedPaths", filterXMLFor("file://" + inside), true, ""},
+		{"upper-case scheme inside AllowedPaths", filterXMLFor("FILE://" + inside), true, ""},
+		{"file outside AllowedPaths", filterXMLFor("file://" + outside), false, "--FilterXml: file://" + outside},
+		{"upper-case scheme outside AllowedPaths", filterXMLFor("FILE://" + outside), false, "--FilterXml: file://" + outside},
+		{"one inside, one outside", filterXMLFor("file://"+inside, "file://"+outside), false, "--FilterXml: file://" + outside},
+		{"bare path is a channel", filterXMLFor(outside), false, "channel path is invalid"},
+		{"non-canonical file path", filterXMLFor("file:///" + filepath.ToSlash(outside)), false, "canonical absolute path"},
+		{"trailing dot", filterXMLFor("file://" + inside + "."), false, "canonical absolute path"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -225,7 +225,7 @@ func TestGetWinEventPathRefusesInRootLinks(t *testing.T) {
 			linked := filepath.Join(allowed, tc.path)
 			for _, script := range []string{
 				"get-winevent --Path " + shellQuote(linked) + " --MaxEvents 1 --NoMessage",
-				"get-winevent --FilterXml " + shellQuote(filterXmlFor("file://"+linked)) + " --MaxEvents 1 --NoMessage",
+				"get-winevent --FilterXml " + shellQuote(filterXMLFor("file://"+linked)) + " --MaxEvents 1 --NoMessage",
 			} {
 				stdout, stderr, code := testutil.RunScript(t, script, allowed, interp.AllowedPaths([]string{allowed}))
 				if code == 0 || stdout != "" {
@@ -262,11 +262,11 @@ func TestGetWinEventLinkedRoot(t *testing.T) {
 	if stdout, stderr, code := run("get-winevent --Path " + shellQuote(viaLink)); code != 0 || stdout == "" {
 		t.Errorf("--Path through linked root: code %d, stdout %q, stderr %q; want events", code, stdout, stderr)
 	}
-	stdout, stderr, code := run("get-winevent --FilterXml " + shellQuote(filterXmlFor("file://"+viaLink)))
+	stdout, stderr, code := run("get-winevent --FilterXml " + shellQuote(filterXMLFor("file://"+viaLink)))
 	if code == 0 || stdout != "" || !strings.Contains(stderr, "goes through a link or alias") {
 		t.Errorf("--FilterXml link path: code %d, stdout %q, stderr %q; want alias refusal", code, stdout, stderr)
 	}
-	stdout, _, code = run("get-winevent --FilterXml " + shellQuote(filterXmlFor("file://"+filepath.Join(realDir, "x.evtx"))))
+	stdout, _, code = run("get-winevent --FilterXml " + shellQuote(filterXMLFor("file://"+filepath.Join(realDir, "x.evtx"))))
 	if code == 0 || stdout != "" {
 		t.Errorf("--FilterXml real path outside the AllowedPaths entry as written: code %d, stdout %q; want refusal", code, stdout)
 	}

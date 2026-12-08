@@ -7,13 +7,14 @@ package wineventlog
 
 import (
 	"encoding/xml"
+	"errors"
 	"fmt"
 	"io"
 	"path/filepath"
 	"strings"
 )
 
-// ValidateFilterXml checks that xmlStr parses as a <QueryList> structured
+// ValidateFilterXML checks that xmlStr parses as a <QueryList> structured
 // query conforming to the Windows Event Log schema, rejecting anything
 // that could reach EvtQuery with unexpected structure. Runs before the
 // string is handed to wevtapi so malformed or schema-violating input is
@@ -36,23 +37,23 @@ import (
 //
 // Path attributes: a value starting with "file://" (any case) names an .evtx
 // file and must be followed by a canonical absolute path (see
-// canonicalEvtxPath); FilterXmlFiles returns those files so the caller can
+// canonicalEvtxPath); FilterXMLFiles returns those files so the caller can
 // check them against AllowedPaths. Any other value is a channel name and is
 // left to the Event Log service.
 //
 // Returns a nil error on success; on failure returns an error whose
 // message is a short human-readable reason (no "--FilterXml:" prefix —
 // callers prepend their own context).
-func ValidateFilterXml(xmlStr string) error {
-	_, err := FilterXmlFiles(xmlStr)
+func ValidateFilterXML(xmlStr string) error {
+	_, err := FilterXMLFiles(xmlStr)
 	return err
 }
 
-// FilterXmlFiles validates xmlStr like ValidateFilterXml and returns the
+// FilterXMLFiles validates xmlStr like ValidateFilterXML and returns the
 // distinct log files its Path attributes name (the canonical paths after
 // "file://"), in first-seen order. Callers must check each one against the
 // sandbox before running the query; see filePathFromAttr.
-func FilterXmlFiles(xmlStr string) ([]string, error) {
+func FilterXMLFiles(xmlStr string) ([]string, error) {
 	var files []string
 	seen := map[string]bool{}
 	dec := xml.NewDecoder(strings.NewReader(xmlStr))
@@ -81,7 +82,7 @@ func FilterXmlFiles(xmlStr string) ([]string, error) {
 			switch len(stack) {
 			case 0:
 				if sawRoot {
-					return nil, fmt.Errorf("only one <QueryList> root is allowed")
+					return nil, errors.New("only one <QueryList> root is allowed")
 				}
 				if name != "QueryList" {
 					return nil, fmt.Errorf("expected <QueryList> root element, got <%s>", name)
@@ -104,8 +105,8 @@ func FilterXmlFiles(xmlStr string) ([]string, error) {
 					return nil, err
 				}
 				if isFile && !seen[p] {
-					if len(files) == MaxFilterXmlFiles {
-						return nil, fmt.Errorf("at most %d distinct file:// paths are allowed", MaxFilterXmlFiles)
+					if len(files) == MaxFilterXMLFiles {
+						return nil, fmt.Errorf("at most %d distinct file:// paths are allowed", MaxFilterXMLFiles)
 					}
 					seen[p] = true
 					files = append(files, p)
@@ -122,9 +123,9 @@ func FilterXmlFiles(xmlStr string) ([]string, error) {
 			top := stack[len(stack)-1]
 			if (top.name == "QueryList" || top.name == "Query") && !top.sawChild {
 				if top.name == "QueryList" {
-					return nil, fmt.Errorf("<QueryList> must contain at least one <Query>")
+					return nil, errors.New("<QueryList> must contain at least one <Query>")
 				}
-				return nil, fmt.Errorf("<Query> must contain at least one <Select> or <Suppress>")
+				return nil, errors.New("<Query> must contain at least one <Select> or <Suppress>")
 			}
 			stack = stack[:len(stack)-1]
 		case xml.CharData:
@@ -133,12 +134,12 @@ func FilterXmlFiles(xmlStr string) ([]string, error) {
 			// root, between siblings at the top level, or after the
 			// root closes — is not; reject anything but whitespace.
 			if len(stack) == 0 && strings.TrimSpace(string(t)) != "" {
-				return nil, fmt.Errorf("unexpected text outside root element")
+				return nil, errors.New("unexpected text outside root element")
 			}
 		}
 	}
 	if !sawRoot {
-		return nil, fmt.Errorf("missing <QueryList> root element")
+		return nil, errors.New("missing <QueryList> root element")
 	}
 	if len(stack) != 0 {
 		return nil, fmt.Errorf("unclosed element <%s>", stack[len(stack)-1].name)
@@ -146,9 +147,9 @@ func FilterXmlFiles(xmlStr string) ([]string, error) {
 	return files, nil
 }
 
-// MaxFilterXmlFiles caps the distinct file:// paths in one --FilterXml query;
+// MaxFilterXMLFiles caps the distinct file:// paths in one --FilterXml query;
 // each is held open (pinned) for the whole query.
-const MaxFilterXmlFiles = 16
+const MaxFilterXMLFiles = 16
 
 // filePathFromAttr classifies one attribute of a QueryList element.
 //

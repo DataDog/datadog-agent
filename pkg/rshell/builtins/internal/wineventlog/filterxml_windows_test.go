@@ -65,7 +65,7 @@ func countStructured(target string) (int, error) {
 // EvtQueryChannelPath set, so every such file must be reported to the caller
 // for the AllowedPaths check; any other value must stay a channel.
 //
-// Checked against a real .evtx: FilterXmlFiles reports the file:// forms and
+// Checked against a real .evtx: FilterXMLFiles reports the file:// forms and
 // returns them unchanged; a bare path is treated as a channel, and the service
 // then refuses it as an invalid channel; and the control shows the service
 // really does open file://, which is why the caller must check the files.
@@ -73,22 +73,22 @@ func TestFilterXmlFilePathIsNotOpened(t *testing.T) {
 	path := exportEventLogFixture(t)
 
 	for _, scheme := range []string{"file://", "FILE://"} {
-		files, err := FilterXmlFiles(structuredQuery(t, scheme+path))
+		files, err := FilterXMLFiles(structuredQuery(t, scheme+path))
 		if err != nil {
-			t.Fatalf("FilterXmlFiles(%s<fixture>): %v", scheme, err)
+			t.Fatalf("FilterXMLFiles(%s<fixture>): %v", scheme, err)
 		}
 		if len(files) != 1 || files[0] != path {
-			t.Errorf("FilterXmlFiles(%s<fixture>) = %q, want [%q]", scheme, files, path)
+			t.Errorf("FilterXMLFiles(%s<fixture>) = %q, want [%q]", scheme, files, path)
 		}
 	}
-	if _, err := FilterXmlFiles(structuredQuery(t, "file:///"+filepath.ToSlash(path))); err == nil {
-		t.Error("FilterXmlFiles accepted a non-canonical file:/// path")
+	if _, err := FilterXMLFiles(structuredQuery(t, "file:///"+filepath.ToSlash(path))); err == nil {
+		t.Error("FilterXMLFiles accepted a non-canonical file:/// path")
 	}
 
 	// A bare path is a channel name: nothing to sandbox-check, and the
 	// service must refuse it (EvtQueryChannelPath).
 	bare := structuredQuery(t, path)
-	if files, err := FilterXmlFiles(bare); err != nil || len(files) != 0 {
+	if files, err := FilterXMLFiles(bare); err != nil || len(files) != 0 {
 		t.Fatalf("bare path: files %q, err %v; want a channel with no files", files, err)
 	}
 	n, err := countStructured(bare)
@@ -109,17 +109,17 @@ func TestFilterXmlFilePathIsNotOpened(t *testing.T) {
 // on Windows even though the XML parser itself is shared across platforms.
 func TestFilterXmlFilesAcceptsCanonicalPaths(t *testing.T) {
 	cases := []struct{ xml, want string }{
-		{filterXmlWithPath(`file://C:\logs\app.evtx`), `C:\logs\app.evtx`},
-		{filterXmlWithPath(`FILE://c:\logs\app.evtx`), `c:\logs\app.evtx`},
-		{filterXmlWithPath(`File://C:\Program Files\x y\app.evtx`), `C:\Program Files\x y\app.evtx`},
-		{filterXmlWithPath(`file://C:\PROGRA~1\app.evtx`), `C:\PROGRA~1\app.evtx`},
-		{filterXmlWithPath(`file&#58;//C:\logs\app.evtx`), `C:\logs\app.evtx`},
+		{filterXMLWithPath(`file://C:\logs\app.evtx`), `C:\logs\app.evtx`},
+		{filterXMLWithPath(`FILE://c:\logs\app.evtx`), `c:\logs\app.evtx`},
+		{filterXMLWithPath(`File://C:\Program Files\x y\app.evtx`), `C:\Program Files\x y\app.evtx`},
+		{filterXMLWithPath(`file://C:\PROGRA~1\app.evtx`), `C:\PROGRA~1\app.evtx`},
+		{filterXMLWithPath(`file&#58;//C:\logs\app.evtx`), `C:\logs\app.evtx`},
 		{`<QueryList><Query Id="0" Path="file://C:\a.evtx"><Select Path="file://C:\a.evtx">*</Select><Suppress Path="file://C:\b.evtx">*</Suppress></Query></QueryList>`, `C:\a.evtx|C:\b.evtx`},
 		{`<QueryList><Query Id="0"><Select path="file://C:\lower.evtx">*</Select></Query></QueryList>`, `C:\lower.evtx`},
 		{`<QueryList xmlns:x="urn:x"><Query Id="0"><Select x:Path="file://C:\ns.evtx" Path="System">*</Select></Query></QueryList>`, `C:\ns.evtx`},
 	}
 	for _, tc := range cases {
-		files, err := FilterXmlFiles(tc.xml)
+		files, err := FilterXMLFiles(tc.xml)
 		require.NoError(t, err, tc.xml)
 		assert.Equal(t, tc.want, strings.Join(files, "|"), tc.xml)
 	}
@@ -137,7 +137,7 @@ func TestFilterXmlFilesRejectsNonCanonicalPaths(t *testing.T) {
 		`file://C:\a&#9;b.evtx`, `file://C:\a&#10;b.evtx`, `file://C:\*.evtx`, `file://C:\a?.evtx`, `file://C:\a&quot;b.evtx`,
 		`file://%SystemDrive%\x.evtx`,
 	} {
-		_, err := FilterXmlFiles(filterXmlWithPath(p))
+		_, err := FilterXMLFiles(filterXMLWithPath(p))
 		require.Error(t, err, "Path %q must be rejected", p)
 		assert.Contains(t, err.Error(), "canonical absolute path", "Path %q", p)
 	}

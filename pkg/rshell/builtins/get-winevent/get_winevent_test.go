@@ -111,14 +111,14 @@ func TestValidateOptionsPortableErrorPaths(t *testing.T) {
 		},
 		{
 			name:    "FilterXml conflicts with XPath",
-			opts:    options{filterXml: validQueryList, xpath: "*", output: "tsv", maxEvents: DefaultMaxEvents},
+			opts:    options{filterXML: validQueryList, xpath: "*", output: "tsv", maxEvents: DefaultMaxEvents},
 			columns: "TimeCreated",
 			changed: []string{"FilterXml", "FilterXPath"},
 			want:    "--FilterXPath cannot be combined with --FilterXml",
 		},
 		{
 			name:    "invalid FilterXml",
-			opts:    options{filterXml: `<Event/>`, output: "tsv", maxEvents: DefaultMaxEvents},
+			opts:    options{filterXML: `<Event/>`, output: "tsv", maxEvents: DefaultMaxEvents},
 			columns: "TimeCreated",
 			changed: []string{"FilterXml"},
 			want:    "--FilterXml: expected <QueryList> root element, got <Event>",

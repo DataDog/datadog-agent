@@ -43,7 +43,7 @@ func TestValidateFilterXmlAccepted(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			require.NoError(t, ValidateFilterXml(tc.xml))
+			require.NoError(t, ValidateFilterXML(tc.xml))
 		})
 	}
 }
@@ -78,7 +78,7 @@ func TestValidateFilterXmlRejected(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			err := ValidateFilterXml(tc.xml)
+			err := ValidateFilterXML(tc.xml)
 			require.Error(t, err, "expected rejection for %q", tc.xml)
 			assert.Contains(t, err.Error(), tc.reason,
 				"expected reason %q in %q", tc.reason, err.Error())
@@ -160,7 +160,7 @@ func TestValidateFilterXmlDeepNestingRejected(t *testing.T) {
 	const open = `<QueryList><Query Id="0"><Select Path="System">`
 	const close = `</Select></Query></QueryList>`
 	deep := open + strings.Repeat("<x>", 1000) + strings.Repeat("</x>", 1000) + close
-	err := ValidateFilterXml(deep)
+	err := ValidateFilterXML(deep)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "not allowed inside <Select>")
 }
@@ -176,10 +176,10 @@ func TestValidateFilterXmlLargeAllowedInput(t *testing.T) {
 		b.WriteString(`"><Select Path="System">*</Select></Query>`)
 	}
 	b.WriteString("</QueryList>")
-	require.NoError(t, ValidateFilterXml(b.String()))
+	require.NoError(t, ValidateFilterXML(b.String()))
 }
 
-func filterXmlWithPath(p string) string {
+func filterXMLWithPath(p string) string {
 	return `<QueryList><Query Id="0"><Select Path="` + p + `">*</Select></Query></QueryList>`
 }
 
@@ -187,14 +187,14 @@ func filterXmlWithPath(p string) string {
 // which rejects file-like names as invalid channels (see the Windows test).
 func TestFilterXmlNonFileValuesAreChannels(t *testing.T) {
 	for _, p := range []string{"System", "Microsoft-Windows-Sysmon/Operational", `C:\x.evtx`, `\\server\share\x.evtx`, "file:/C:\\x.evtx", "file:C:\\x.evtx", " file://C:\\x.evtx"} {
-		files, err := FilterXmlFiles(filterXmlWithPath(p))
+		files, err := FilterXMLFiles(filterXMLWithPath(p))
 		require.NoError(t, err, "Path %q", p)
 		assert.Empty(t, files, "Path %q must be treated as a channel", p)
 	}
 }
 
 func TestFilterXmlFilesDedupesAndCaps(t *testing.T) {
-	files, err := FilterXmlFiles(`<QueryList><Query Id="0" Path="file://C:\a.evtx"><Select Path="file://C:\a.evtx">*</Select></Query></QueryList>`)
+	files, err := FilterXMLFiles(`<QueryList><Query Id="0" Path="file://C:\a.evtx"><Select Path="file://C:\a.evtx">*</Select></Query></QueryList>`)
 	require.NoError(t, err)
 	assert.Equal(t, []string{`C:\a.evtx`}, files)
 
@@ -207,10 +207,10 @@ func TestFilterXmlFilesDedupesAndCaps(t *testing.T) {
 		b.WriteString("</QueryList>")
 		return b.String()
 	}
-	files, err = FilterXmlFiles(build(MaxFilterXmlFiles))
+	files, err = FilterXMLFiles(build(MaxFilterXMLFiles))
 	require.NoError(t, err)
-	assert.Len(t, files, MaxFilterXmlFiles)
-	_, err = FilterXmlFiles(build(MaxFilterXmlFiles + 1))
+	assert.Len(t, files, MaxFilterXMLFiles)
+	_, err = FilterXMLFiles(build(MaxFilterXMLFiles + 1))
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "at most")
 }

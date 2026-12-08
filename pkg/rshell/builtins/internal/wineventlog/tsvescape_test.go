@@ -26,7 +26,7 @@ func TestTSVEscape(t *testing.T) {
 		{"form feed", "x\x0cy", `x\x0cy`},
 		{"vertical tab", "x\x0by", `x\x0by`},
 		{"del", "x\x7fy", `x\x7fy`},
-		{"ltr mark escaped", "Foo‎Bar", "Foo\\u200eBar"},
+		{"ltr mark escaped", "Foo\u200eBar", "Foo\\u200eBar"},
 		{"all controls 0-1f", string([]byte{0, 1, 2, 3, 4, 5, 6, 7, 8, 11, 12, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31}),
 			`\x00\x01\x02\x03\x04\x05\x06\x07\x08\x0b\x0c\x0e\x0f\x10\x11\x12\x13\x14\x15\x16\x17\x18\x19\x1a\x1b\x1c\x1d\x1e\x1f`},
 	}

@@ -146,7 +146,7 @@ package get_winevent
 
 import (
 	"context"
-	"fmt"
+	"errors"
 	"strconv"
 	"strings"
 
@@ -171,11 +171,11 @@ const (
 	MaxMaxEvents int64 = 1_024
 	// MaxXPathLen is the ceiling on --FilterXPath string length.
 	MaxXPathLen = 4096
-	// MaxFilterXmlLen is the ceiling on --FilterXml string length. A
+	// MaxFilterXMLLen is the ceiling on --FilterXml string length. A
 	// full QueryList can legitimately be larger than a bare XPath since
 	// it may enumerate many channels and filters, but it is still a
 	// human-authored query; 64 KiB is comfortably above realistic use.
-	MaxFilterXmlLen = 64 * 1024
+	MaxFilterXMLLen = 64 * 1024
 	// MaxLogNameLen is the ceiling on --LogName / --Path string length.
 	MaxLogNameLen = 512
 	// EvtNextBatchSize is the number of event handles requested per EvtNext
@@ -190,7 +190,7 @@ type options struct {
 	logName      string
 	path         string
 	xpath        string
-	filterXml    string
+	filterXML    string
 	maxEvents    int64
 	oldest       bool
 	listLog      bool
@@ -215,7 +215,7 @@ func registerFlags(fs *builtins.FlagSet) builtins.HandlerFunc {
 	listLog := fs.Bool("ListLog", false, "list available event log channels and exit")
 	listProvider := fs.Bool("ListProvider", false, "list available event providers and exit")
 	xpath := fs.String("FilterXPath", "", "XPath 1.0 expression to filter events")
-	filterXml := fs.String("FilterXml", "", "Windows Event Log <QueryList> XML (full structured query)")
+	filterXML := fs.String("FilterXml", "", "Windows Event Log <QueryList> XML (full structured query)")
 	output := fs.String("output", "tsv", "event output format: tsv or jsonl")
 	cols := fs.String("Columns", strings.Join(wineventlog.DefaultColumns, ","), "comma-separated TSV columns to emit (see Columns below)")
 	noMessage := fs.Bool("NoMessage", false, "skip formatted-message lookup; Message falls back to EventData")
@@ -307,7 +307,7 @@ func registerFlags(fs *builtins.FlagSet) builtins.HandlerFunc {
 			logName:      *logName,
 			path:         *path,
 			xpath:        *xpath,
-			filterXml:    *filterXml,
+			filterXML:    *filterXML,
 			maxEvents:    parsedMaxEvents,
 			oldest:       *oldest,
 			listLog:      *listLog,
@@ -339,13 +339,11 @@ func parseMaxEvents(s string) (value int64, clamped bool, err error) {
 	if isUnsignedDecimal(s) {
 		return MaxMaxEvents, true, nil
 	}
-	return 0, false, fmt.Errorf("--MaxEvents must be a whole number")
+	return 0, false, errors.New("--MaxEvents must be a whole number")
 }
 
 func isUnsignedDecimal(s string) bool {
-	if strings.HasPrefix(s, "+") {
-		s = s[1:]
-	}
+	s = strings.TrimPrefix(s, "+")
 	if s == "" {
 		return false
 	}
@@ -397,7 +395,7 @@ func validateOptions(opts *options, colSpec string, isSet func(string) bool) str
 	if isSet("Path") && strings.TrimSpace(opts.path) == "" {
 		return "--Path must not be empty"
 	}
-	if isSet("FilterXml") && strings.TrimSpace(opts.filterXml) == "" {
+	if isSet("FilterXml") && strings.TrimSpace(opts.filterXML) == "" {
 		return "--FilterXml must not be empty"
 	}
 
@@ -411,7 +409,7 @@ func validateOptions(opts *options, colSpec string, isSet func(string) bool) str
 	if len(opts.xpath) > MaxXPathLen {
 		return "--FilterXPath too long"
 	}
-	if len(opts.filterXml) > MaxFilterXmlLen {
+	if len(opts.filterXML) > MaxFilterXMLLen {
 		return "--FilterXml too long"
 	}
 
@@ -426,7 +424,7 @@ func validateOptions(opts *options, colSpec string, isSet func(string) bool) str
 	// the user-visible flag and ensures malformed input never reaches the
 	// Win32 XML parser.
 	if isSet("FilterXml") {
-		if err := wineventlog.ValidateFilterXml(opts.filterXml); err != nil {
+		if err := wineventlog.ValidateFilterXML(opts.filterXML); err != nil {
 			return "--FilterXml: " + err.Error()
 		}
 	}

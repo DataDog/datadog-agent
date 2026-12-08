@@ -6,6 +6,7 @@
 package wineventlog
 
 import (
+	"errors"
 	"fmt"
 	"strconv"
 	"strings"
@@ -98,7 +99,7 @@ func ParseColumns(spec string) ([]Column, error) {
 	for _, p := range parts {
 		name := strings.TrimSpace(p)
 		if name == "" {
-			return nil, fmt.Errorf("empty column name")
+			return nil, errors.New("empty column name")
 		}
 		col, ok := columnIndex[strings.ToLower(name)]
 		if !ok {

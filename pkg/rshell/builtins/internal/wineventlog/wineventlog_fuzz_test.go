@@ -11,7 +11,7 @@ import (
 	"testing"
 )
 
-// maxFuzzXMLBytes matches get-winevent's MaxFilterXmlLen and MaxRenderBytes.
+// maxFuzzXMLBytes matches get-winevent's MaxFilterXMLLen and MaxRenderBytes.
 // The production command rejects larger user-controlled XML before it reaches
 // these helpers, so larger fuzz inputs would exercise an unrealistic surface.
 const maxFuzzXMLBytes = 64 * 1024
@@ -93,17 +93,17 @@ func FuzzValidateFilterXml(f *testing.F) {
 	} {
 		f.Add(seed)
 	}
-	f.Fuzz(func(t *testing.T, input string) {
+	f.Fuzz(func(_ *testing.T, input string) {
 		if len(input) > maxFuzzXMLBytes {
 			return
 		}
-		_ = ValidateFilterXml(input)
+		_ = ValidateFilterXML(input)
 	})
 }
 
 // FuzzTSVEscape verifies every escaped value remains a single TSV field.
 func FuzzTSVEscape(f *testing.F) {
-	for _, seed := range []string{"", "plain text", "a\tb\nc\rd", "\\", "\x00\x1f\x7f", "Foo‎Bar", "\xff"} {
+	for _, seed := range []string{"", "plain text", "a\tb\nc\rd", "\\", "\x00\x1f\x7f", "Foo\u200eBar", "\xff"} {
 		f.Add(seed)
 	}
 	f.Fuzz(func(t *testing.T, input string) {

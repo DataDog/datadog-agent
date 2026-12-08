@@ -203,14 +203,14 @@ func TestEventTreeMalformed(t *testing.T) {
 func TestEventTreeModerateDepthAccepted(t *testing.T) {
 	// 10 nested elements: Event > a0 > a1 > ... > a9.
 	const levels = 10
-	var open, close string
+	var open, close strings.Builder
 	for i := 0; i < levels; i++ {
-		open += "<a" + itoa(i) + ">"
+		open.WriteString("<a" + itoa(i) + ">")
 	}
 	for i := levels - 1; i >= 0; i-- {
-		close += "</a" + itoa(i) + ">"
+		close.WriteString("</a" + itoa(i) + ">")
 	}
-	in := "<Event>" + open + "leaf" + close + "</Event>"
+	in := "<Event>" + open.String() + "leaf" + close.String() + "</Event>"
 	_, err := EventTree(in)
 	require.NoError(t, err)
 }
