@@ -242,7 +242,8 @@ def deps_vendored(ctx, verbose=False):
 @task
 def lint_licenses(ctx):
     """
-    Checks that the LICENSE-3rdparty.csv file is up-to-date with contents of go.sum
+    Checks that the LICENSE-3rdparty.csv file and the compliance/LICENSE-3rdparty-names.txt
+    manifest are up-to-date with contents of go.sum
     """
     print("Verify licenses")
 
@@ -274,14 +275,40 @@ def lint_licenses(ctx):
             code=1,
         )
 
+    completed = bazel(
+        "test",
+        "//compliance:write_third_party_license_names_test",
+        ignore_errors=True,
+    )
+    # Exit code 3 is Bazel's "tests failed or timed out"
+    # (https://bazel.build/run/scripts#exit-codes). Any other nonzero code is
+    # a Bazel failure we should not mislabel as a stale manifest.
+    if completed.returncode == 3:
+        raise Exit(
+            message=textwrap.dedent(
+                """\
+                compliance/LICENSE-3rdparty-names.txt is not up-to-date.
+
+                Please run 'dda inv generate-licenses' to update it."""
+            ),
+            code=1,
+        )
+    if completed.returncode != 0:
+        raise SystemExit(completed.returncode)
+
     print("Licenses are ok.")
 
 
 @task
-def generate_licenses(ctx, filename='LICENSE-3rdparty.csv', verbose=False):
+def generate_licenses(ctx, filename=None, verbose=False):
     """
-    Generates the LICENSE-3rdparty.csv file. Run this if `dda inv lint-licenses` fails.
+    Generates the LICENSE-3rdparty.csv file and the compliance/LICENSE-3rdparty-names.txt
+    manifest. Run this if `dda inv lint-licenses` fails.
     """
+    default_filename = 'LICENSE-3rdparty.csv'
+    if filename is None:
+        filename = default_filename
+
     new_licenses = get_licenses_list(ctx, filename)
 
     with open(filename, 'w') as f:
@@ -290,6 +317,12 @@ def generate_licenses(ctx, filename='LICENSE-3rdparty.csv', verbose=False):
             if verbose:
                 print(license)
             f.write(f'{license}\n')
+
+    # The manifest must be regenerated from the CSV we just wrote,
+    # but only if we updated the canonical csv file.
+    if filename == default_filename:
+        bazel("run", "//compliance:write_third_party_license_names")
+
     print("licenses files generated")
 
 
@@ -496,15 +529,7 @@ def _bazel_tidy(ctx, verbose: bool, timings=None):
         timings,
         lambda: bazel("run", "//tasks:write_agent_payload_version"),
     )
-    # 7. regenerate test/new-e2e/tests/test_binaries.bzl
-    from tasks.new_e2e_tests import write_test_binaries_bzl
-
-    _timed_step(
-        "write test binaries",
-        timings,
-        lambda: write_test_binaries_bzl(ctx),
-    )
-    # 8. **/BUILD.bazel + **/*.go -> bazel/go_tags/closure_tags.bzl
+    # 7. **/BUILD.bazel + **/*.go -> bazel/go_tags/closure_tags.bzl
     _timed_step("write tag manifest", timings, lambda: write_tag_manifest(ctx))
 
 

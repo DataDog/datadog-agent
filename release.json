@@ -2,7 +2,7 @@
     "base_branch": "main",
     "current_milestone": "7.88.0",
     "dependencies": {
-        "INTEGRATIONS_CORE_VERSION": "473f6418d6edef06a22f568d90d7cff561eee7c5",
+        "INTEGRATIONS_CORE_VERSION": "873c681a5df21092b954272bd750b65771c94709",
         "INTEGRATIONS_WHEELS_STORAGE": "stable",
         "OMNIBUS_RUBY_VERSION": "18e9f69d8003f97cf792ab83a731e7ce78ddb735",
         "SECURITY_AGENT_POLICIES_SHA256": "3c3c092f77f251e2310ed170c1b641d35638ce6e61206b2ef31e86462de7a270",

@@ -294,6 +294,21 @@ pub(crate) fn gated_key_names() -> Vec<&'static str> {
     GATED_KEY_SPECS.iter().map(|spec| spec.key).collect()
 }
 
+/// Resolves plain string settings of the Agent's `datadog.yaml` at `config_path`, the way
+/// a gated key resolves: fleet policy, then environment, then the file. A key no source
+/// sets is `None`; the Agent's schema default is the caller's to apply.
+///
+/// The second value lists the files that could not be read or parsed. They are also logged,
+/// but a caller that runs before its logger is installed needs them in hand.
+pub(crate) fn resolve_agent_strings<const N: usize>(
+    config_path: &str,
+    keys: [&str; N],
+) -> ([Option<String>; N], Vec<String>) {
+    let mut yaml = YamlCache::default();
+    let values = keys.map(|key| yaml.resolve_string(config_path, key, AGENT_POLICY));
+    (values, yaml.problems)
+}
+
 /// Returns true when `conditions` is empty or any `(path, key)` pair is enabled.
 pub fn condition_config_any_met(conditions: &[ConditionConfigFile]) -> bool {
     evaluate(conditions, HostOs::CURRENT)
@@ -501,13 +516,21 @@ fn transform_time_bool(yaml: &mut YamlCache, base_path: &str, key: &str) -> Opti
 /// schema defaults when `ReadInConfig` fails
 /// (`pkg/config/nodetreemodel/read_config_file.go`).
 #[derive(Default)]
-pub(super) struct YamlCache(HashMap<String, Value>);
+pub(super) struct YamlCache {
+    files: HashMap<String, Value>,
+    /// What went wrong reading a file, for a caller that has no logger yet.
+    problems: Vec<String>,
+}
 
 impl YamlCache {
     fn root(&mut self, path: &str) -> &Value {
-        match self.0.entry(path.to_owned()) {
+        match self.files.entry(path.to_owned()) {
             Entry::Occupied(entry) => entry.into_mut(),
-            Entry::Vacant(entry) => entry.insert(read_config_file(path)),
+            Entry::Vacant(entry) => {
+                let (value, problem) = read_config_file(path);
+                self.problems.extend(problem);
+                entry.insert(value)
+            }
         }
     }
 
@@ -600,7 +623,8 @@ impl YamlCache {
 
     /// Whether `key` is explicitly set by fleet policy, env, or the gated file.
     ///
-    /// Mirrors Go `IsConfigured`, used for NPM back-compat in `adjust.go`.
+    /// Mirrors Go `IsConfigured`, used for NPM back-compat in `adjust.go` and the legacy OOM
+    /// key in `adjust_oom_kill.go`.
     pub(super) fn is_configured(
         &mut self,
         base_path: &str,
@@ -649,7 +673,7 @@ impl YamlCache {
 
     #[cfg(test)]
     fn loaded_file_count(&self) -> usize {
-        self.0.len()
+        self.files.len()
     }
 }
 
@@ -661,21 +685,22 @@ fn path_to_string(path: PathBuf) -> String {
     path.to_string_lossy().into_owned()
 }
 
-fn read_config_file(path: &str) -> Value {
-    match std::fs::read_to_string(path) {
-        Ok(contents) => agent_yaml::load(&contents).unwrap_or_else(|err| {
-            log::warn!("condition_config_any: parse {path}: {err:#}; using env and defaults");
-            Value::Null
-        }),
+/// Loads `path`, and returns a description when it exists but cannot be used. A missing
+/// file is normal and is not a problem.
+fn read_config_file(path: &str) -> (Value, Option<String>) {
+    let problem = match std::fs::read_to_string(path) {
+        Ok(contents) => match agent_yaml::load(&contents) {
+            Ok(value) => return (value, None),
+            Err(err) => format!("parse {path}: {err:#}"),
+        },
         Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
             log::debug!("condition_config_any: {path} not found; using env and defaults");
-            Value::Null
+            return (Value::Null, None);
         }
-        Err(err) => {
-            log::warn!("condition_config_any: read {path}: {err:#}; using env and defaults");
-            Value::Null
-        }
-    }
+        Err(err) => format!("read {path}: {err:#}"),
+    };
+    log::warn!("condition_config_any: {problem}; using env and defaults");
+    (Value::Null, Some(problem))
 }
 
 /// Serializes and sanitizes every test that evaluates a gate.
@@ -1648,6 +1673,8 @@ process_config:
             "privileged_logs:\n  enabled: true\n",
             "noisy_neighbor:\n  enabled: true\n",
             "windows_crash_detection:\n  enabled: true\n",
+            "packet_capture:\n  enabled: true\n",
+            "oom_kill:\n  enabled: true\n",
             "gpu_monitoring:\n  enabled: true\n",
             "dynamic_instrumentation:\n  enabled: true\n",
             "runtime_security_config:\n  enabled: true\n",
@@ -1661,6 +1688,93 @@ process_config:
                 fx.process_and_sysprobe_gate(&agent, &sysprobe),
                 "expected system-probe gate open for:\n{body}"
             );
+        }
+    }
+
+    /// `adjust_oom_kill.go`: `enable_oom_kill` wins over `oom_kill.enabled` once configured.
+    #[test]
+    fn legacy_oom_kill_key_decides_when_configured() {
+        const LEGACY_ENV: &str = "DD_SYSTEM_PROBE_CONFIG_ENABLE_OOM_KILL";
+        for (body, env, expected) in [
+            (
+                "oom_kill:\n  enabled: true\nsystem_probe_config:\n  enable_oom_kill: false\n",
+                None,
+                false,
+            ),
+            (
+                "oom_kill:\n  enabled: false\nsystem_probe_config:\n  enable_oom_kill: true\n",
+                None,
+                true,
+            ),
+            (
+                "oom_kill:\n  enabled: true\nsystem_probe_config:\n  enable_oom_kill:\n",
+                None,
+                true,
+            ),
+            (
+                "oom_kill:\n  enabled: true\n",
+                Some((LEGACY_ENV, "false")),
+                false,
+            ),
+            (
+                "system_probe_config:\n  enable_oom_kill: false\n",
+                Some(("DD_OOM_KILL_ENABLED", "true")),
+                false,
+            ),
+            (
+                "oom_kill:\n  enabled: false\n",
+                Some((LEGACY_ENV, "true")),
+                true,
+            ),
+            ("oom_kill:\n  enabled: true\n", Some((LEGACY_ENV, "")), true),
+        ] {
+            let fx = Gate::new();
+            let agent = fx.agent(ALL_PROCESS_GATES_OFF);
+            let sysprobe = fx.sysprobe(&format!("discovery:\n  enabled: false\n{body}"));
+            if let Some((name, value)) = env {
+                fx.env(name, value);
+            }
+            assert_eq!(
+                fx.process_and_sysprobe_gate(&agent, &sysprobe),
+                expected,
+                "legacy OOM key for:\n{body}\nenv: {env:?}"
+            );
+        }
+    }
+
+    /// A fleet `oom_kill.enabled` does not override a local legacy key.
+    #[test]
+    fn fleet_oom_kill_does_not_beat_local_legacy_key() {
+        let fx = Gate::new();
+        fx.fleet(SYSPROBE_POLICY, "oom_kill:\n  enabled: true\n");
+        let agent = fx.agent(ALL_PROCESS_GATES_OFF);
+        let sysprobe = fx.sysprobe(
+            "discovery:\n  enabled: false\nsystem_probe_config:\n  enable_oom_kill: false\n",
+        );
+        assert!(!fx.process_and_sysprobe_gate(&agent, &sysprobe));
+    }
+
+    /// A fleet legacy `enable_oom_kill: false` closes the gate over a local `oom_kill.enabled`.
+    #[test]
+    fn fleet_legacy_oom_kill_key_decides_over_local_module_key() {
+        let fx = Gate::new();
+        fx.fleet(
+            SYSPROBE_POLICY,
+            "system_probe_config:\n  enable_oom_kill: false\n",
+        );
+        let agent = fx.agent(ALL_PROCESS_GATES_OFF);
+        let sysprobe = fx.sysprobe("discovery:\n  enabled: false\noom_kill:\n  enabled: true\n");
+        assert!(!fx.process_and_sysprobe_gate(&agent, &sysprobe));
+    }
+
+    #[test]
+    fn env_module_setting_enables_system_probe_gate() {
+        for var in ["DD_OOM_KILL_ENABLED", "DD_PACKET_CAPTURE_ENABLED"] {
+            let fx = Gate::new();
+            let agent = fx.agent(ALL_PROCESS_GATES_OFF);
+            let sysprobe = fx.sysprobe("discovery:\n  enabled: false\n");
+            fx.env(var, "true");
+            assert!(fx.process_and_sysprobe_gate(&agent, &sysprobe), "{var}");
         }
     }
 

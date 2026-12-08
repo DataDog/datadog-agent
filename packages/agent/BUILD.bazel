@@ -11,6 +11,7 @@ string_flag(
     # These values match omnibus, minus fips.
     values = [
         "base",
+        "dogstatsd",
         "heroku",
         "iot",
         "recorder",
@@ -25,6 +26,11 @@ alias(
 config_setting(
     name = "base_flavor",
     flag_values = {"//packages/agent:flavor": "base"},
+)
+
+config_setting(
+    name = "dogstatsd_flavor",
+    flag_values = {"//packages/agent:flavor": "dogstatsd"},
 )
 
 config_setting(

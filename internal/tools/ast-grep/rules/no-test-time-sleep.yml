@@ -1,0 +1,44 @@
+# Matches direct `time.Sleep(...)` calls in Go test files outside `synctest.Test`
+# / `synctest.Run` bubbles (where `time.Sleep` advances virtual time). Syntax-only:
+# does not resolve aliased/dot imports or function values (`f := time.Sleep`).
+id: no-test-time-sleep
+language: go
+severity: error
+files:
+  - "*_test.go"
+  - "**/*_test.go"
+message: >-
+  Avoid real wall-clock `time.Sleep` calls in Go tests; they cause flakes and
+  slow CI. Use stdlib `testing/synctest` for virtual-time tests or
+  `github.com/benbjohnson/clock` (`clock.Mock`) when stepping time explicitly.
+  See `codereview_guideline.md`.
+rule:
+  kind: call_expression
+  has:
+    field: function
+    kind: selector_expression
+    all:
+      - has:
+          field: operand
+          kind: identifier
+          regex: "^time$"
+      - has:
+          field: field
+          kind: field_identifier
+          regex: "^Sleep$"
+  not:
+    inside:
+      stopBy: end
+      kind: call_expression
+      has:
+        field: function
+        kind: selector_expression
+        all:
+          - has:
+              field: operand
+              kind: identifier
+              regex: "^synctest$"
+          - has:
+              field: field
+              kind: field_identifier
+              regex: "^(Test|Run)$"
