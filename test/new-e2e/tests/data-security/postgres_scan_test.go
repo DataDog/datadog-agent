@@ -220,7 +220,7 @@ func assertScanTimes(t require.TestingT, p *sds.SdsResultPayload) {
 }
 
 // comparableSDSResult is the single place that strips fields we do not assert
-// (timestamp, scan timing, failure_reason) before proto.Equal.
+// (timestamp, scan timing) before proto.Equal.
 func comparableSDSResult(p *sds.SdsResultPayload) *sds.SdsResultPayload {
 	out := proto.Clone(p).(*sds.SdsResultPayload)
 	out.Timestamp = 0
@@ -229,7 +229,6 @@ func comparableSDSResult(p *sds.SdsResultPayload) *sds.SdsResultPayload {
 		if meta := result.GetScanMetadata().GetScanTaskMetadata(); meta != nil {
 			meta.StartedAt = nil
 			meta.EndedAt = nil
-			meta.FailureReason = nil
 		}
 	}
 	return out

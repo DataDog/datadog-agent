@@ -11,6 +11,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -557,6 +558,156 @@ func TestServerlessTraceAgentJobSpanAdoptsUserTraceIDV1(t *testing.T) {
 	assert.Equal(t, traceIDHigh, jobChunk.TraceIDHigh())
 	require.Len(t, jobChunk.Spans, 1)
 	assert.Equal(t, jobSpan.SpanID, jobChunk.Spans[0].SpanID())
+}
+
+// TestServerlessTraceAgentCloudRunJobsConcurrentProcessV1 reproduces
+// https://github.com/DataDog/datadog-agent/issues/62136: serverless-init
+// crashing with "concurrent map iteration and map write" in ProcessV1.
+//
+// It wires the trace agent and Cloud Run Jobs the way cmd/serverless-init/main.go
+// does: one trace tags map is passed to SetTags (it becomes the agent's
+// GlobalTags) and to TracingContext.SpanTags (it becomes the job span's Meta).
+// Several goroutines then call ProcessV1 concurrently, as the agent's workV1
+// workers do when several tracers flush at once. Each payload has a 128-bit
+// trace ID, so the job span modifier writes _dd.p.tid into the job span's Meta
+// while other workers iterate GlobalTags.
+//
+// Run it with -race: the race detector reports the race on every run, while the
+// runtime's own concurrent map check only catches it some of the time.
+func TestServerlessTraceAgentCloudRunJobsConcurrentProcessV1(t *testing.T) {
+	configmock.New(t)
+
+	const (
+		rounds  = 20
+		workers = 8
+	)
+	for range rounds {
+		sta, _ := newTestServerlessTraceAgent(t)
+		sta.ta.TraceWriterV1 = &mockTraceWriterV1{}
+
+		traceTags := map[string]string{
+			"service":    "my-job",
+			"env":        "prod",
+			"version":    "1.2.3",
+			"job_name":   "my-job",
+			"origin":     cloudservice.CloudRunJobsOrigin,
+			"_dd.origin": cloudservice.CloudRunJobsOrigin,
+		}
+		// Same order and arguments as main.go: setupTraceAgent calls SetTags,
+		// then Init receives the same map as SpanTags.
+		sta.SetTags(traceTags)
+		jobs := &cloudservice.CloudRunJobs{}
+		require.NoError(t, jobs.Init(&cloudservice.TracingContext{TraceAgent: sta, SpanTags: traceTags}))
+		require.IsType(t, &serverlessInitTrace.CloudRunJobsSpanModifier{}, sta.ta.SpanModifierV1,
+			"Cloud Run Jobs must install its span modifier, otherwise this test exercises nothing")
+
+		start := make(chan struct{})
+		var wg sync.WaitGroup
+		for i := range workers {
+			userSpan := &pb.Span{
+				Service:  "my-job",
+				Name:     "user.op",
+				Resource: "user.op",
+				TraceID:  uint64(i + 1),
+				SpanID:   uint64(100 + i),
+				Start:    time.Now().UnixNano(),
+				Duration: 1000,
+				Meta:     map[string]string{"_dd.p.tid": "6a1b2c3d00000000"},
+			}
+			payload := &api.PayloadV1{
+				Source: info.NewReceiverStats(true).GetTagStats(info.Tags{}),
+				TracerPayload: api.ConvertToIdx(testutil.TracerPayloadWithChunk(&pb.TraceChunk{
+					Priority: int32(sampler.PriorityUserKeep),
+					Spans:    []*pb.Span{userSpan},
+				}), ""),
+			}
+			wg.Go(func() {
+				<-start
+				sta.ta.ProcessV1(payload)
+			})
+		}
+		close(start)
+		wg.Wait()
+	}
+}
+
+// TestServerlessTraceAgentCloudRunJobsTagsDoNotLeak checks that what the Cloud
+// Run Jobs code writes to its job span stays on the job span. The job span's
+// meta starts from the trace tags, and the trace agent also installs those as
+// GlobalTags, which it copies onto every span it processes. When the two
+// shared one map, the _dd.p.tid adopted from the first user trace and the
+// error.msg and exit_code of a failed job became global tags and were copied
+// onto unrelated user spans.
+func TestServerlessTraceAgentCloudRunJobsTagsDoNotLeak(t *testing.T) {
+	configmock.New(t)
+
+	sta, cfg := newTestServerlessTraceAgent(t)
+	v1Writer := &mockTraceWriterV1{}
+	sta.ta.TraceWriterV1 = v1Writer
+
+	traceTags := map[string]string{
+		"service":    "my-job",
+		"env":        "prod",
+		"job_name":   "my-job",
+		"origin":     cloudservice.CloudRunJobsOrigin,
+		"_dd.origin": cloudservice.CloudRunJobsOrigin,
+	}
+	wantTags := maps.Clone(traceTags)
+	// Same wiring as cmd/serverless-init/main.go.
+	sta.SetTags(traceTags)
+	jobs := &cloudservice.CloudRunJobs{}
+	require.NoError(t, jobs.Init(&cloudservice.TracingContext{TraceAgent: sta, SpanTags: traceTags}))
+
+	process := func(traceID uint64, meta map[string]string) *idx.InternalSpan {
+		t.Helper()
+		sta.ta.ProcessV1(&api.PayloadV1{
+			Source: info.NewReceiverStats(true).GetTagStats(info.Tags{}),
+			TracerPayload: api.ConvertToIdx(testutil.TracerPayloadWithChunk(&pb.TraceChunk{
+				Priority: int32(sampler.PriorityUserKeep),
+				Spans: []*pb.Span{{
+					Service:  "my-job",
+					Name:     "user.op",
+					Resource: "user.op",
+					TraceID:  traceID,
+					SpanID:   traceID + 1000,
+					Start:    time.Now().UnixNano(),
+					Duration: 1000,
+					Meta:     meta,
+				}},
+			}), ""),
+		})
+		require.NotEmpty(t, v1Writer.payloads)
+		chunks := v1Writer.payloads[len(v1Writer.payloads)-1].TracerPayload.Chunks
+		require.Len(t, chunks, 1)
+		require.Len(t, chunks[0].Spans, 1)
+		return chunks[0].Spans[0]
+	}
+
+	// The first user trace has a 128-bit trace ID: the job span adopts it and
+	// writes _dd.p.tid into its own meta.
+	process(1, map[string]string{"_dd.p.tid": "6a1b2c3d00000000"})
+	assert.Equal(t, wantTags, cfg.GlobalTags, "the adopted _dd.p.tid must not become a global tag")
+
+	// A user span from another trace must not get the job's _dd.p.tid.
+	other := process(2, nil)
+	_, ok := other.GetAttributeAsString("_dd.p.tid")
+	assert.False(t, ok, "a span from another trace must not carry the job span's _dd.p.tid")
+
+	// A failed job writes error.msg and exit_code into the job span's meta at
+	// shutdown, while user traces may still be in flight.
+	jobs.Shutdown(nil, false, errors.New("task failed"))
+	assert.Equal(t, wantTags, cfg.GlobalTags, "the job's error tags must not become global tags")
+	late := process(3, nil)
+	for _, k := range []string{"error.msg", "exit_code"} {
+		_, ok := late.GetAttributeAsString(k)
+		assert.False(t, ok, "a user span must not carry the job span's %s", k)
+	}
+	assert.Equal(t, wantTags, traceTags, "the caller's tags map must not be modified")
+
+	// SetTags must also clone its input so later mutations by the caller cannot
+	// affect GlobalTags.
+	traceTags["mutated"] = "yes"
+	assert.NotContains(t, cfg.GlobalTags, "mutated")
 }
 
 // TestServerlessTraceAgentProcessDisableConvertTraces verifies that setting

@@ -6,9 +6,11 @@
 package installer
 
 import (
+	"encoding/json"
 	"fmt"
 	"path"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -240,6 +242,44 @@ func (s *packageAgentSuite) TestProcmgrStopsInDependencyOrder() {
 	s.Require().NoError(err, "expected the stop order log at %s", logPath)
 	assert.Equal(s.T(), []string{depName + "-term", depName + "-done", baseName + "-term"}, strings.Fields(output),
 		"the dependent must finish draining before its dependency receives SIGTERM")
+}
+
+// TestPARStopTimeout checks that procmgr loads the PAR process definitions with a 70s stop_timeout.
+func (s *packageAgentSuite) TestPARStopTimeout() {
+	s.RunInstallScript("DD_REMOTE_UPDATES=true")
+	defer s.Purge()
+	if !s.host.ProcmgrEnabled() {
+		s.T().Skip("procmgr is not the active service manager")
+	}
+	s.host.WaitForUnitActive(s.T(), procmgrUnit)
+
+	const (
+		installDir = "/opt/datadog-packages/datadog-agent/stable"
+		procmgrBin = installDir + "/embedded/bin/dd-procmgr"
+	)
+	remote := s.Env().RemoteHost
+	stopTimeoutRe := regexp.MustCompile(`(?m)^stop_timeout:\s*(\d+)\s*$`)
+
+	for _, name := range []string{"datadog-agent-par-control", "datadog-agent-action-executor"} {
+		var detail struct {
+			Name        string `json:"name"`
+			ConfigError string `json:"config_error"`
+		}
+		s.Require().EventuallyWithT(func(c *assert.CollectT) {
+			output, err := remote.Execute("sudo -u dd-agent " + procmgrBin + " describe --json " + name)
+			require.NoError(c, err, "dd-procmgrd does not know %s yet", name)
+			require.NoError(c, json.Unmarshal([]byte(output), &detail), output)
+		}, time.Minute, 2*time.Second)
+		assert.Equal(s.T(), name, detail.Name)
+		assert.Empty(s.T(), detail.ConfigError, "procmgr rejected the %s definition", name)
+
+		// stop_timeout is not exposed over RPC.
+		content, err := s.host.ReadFile(path.Join(installDir, "processes.d", name+".yaml"))
+		s.Require().NoError(err)
+		match := stopTimeoutRe.FindSubmatch(content)
+		s.Require().NotNil(match, "%s must set stop_timeout explicitly:\n%s", name, content)
+		assert.Equal(s.T(), "70", string(match[1]), "stop_timeout of %s", name)
+	}
 }
 
 func (s *packageAgentSuite) TestExperimentTimeout() {

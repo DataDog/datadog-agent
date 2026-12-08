@@ -10,6 +10,7 @@ import (
 	"errors"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/DataDog/agent-payload/v5/agentdiscovery"
@@ -457,99 +458,106 @@ func TestSchedulerRecollectsOnMatchingContainerProcess(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			sender := &recordingCollectedConfigSender{}
-			readerFactory := &recordingConfigReaderFactory{reader: fakeConfigReader{runtime: tt.runtime}}
-			collector := &recordingConfigCollector{
-				filesByRun: [][]ConfigFile{
-					nil,
-					{{Path: "/etc/redis/redis.conf", Content: []byte("port 6379\n")}},
-				},
-				canCollectFromProcess: func(commandline TargetCommandline) bool {
-					return len(commandline.Args) >= 2 && commandline.Args[0] == "redis-server" && commandline.Args[1] == "/etc/redis/redis.conf"
-				},
-			}
-			s := newTestADScheduler(
-				tt.resolver(t),
-				map[RuntimeType]configReaderFactory{tt.runtime: readerFactory.Build},
-				map[string]ConfigCollector{testRedisIntegrationName: collector},
-				sender,
-			)
-			defer s.Stop()
+			synctest.Test(t, func(t *testing.T) {
 
-			config := checkConfig(testRedisIntegrationName, tt.serviceID)
-			s.Schedule([]integration.Config{config})
-			collector.waitForRuns(t, 1)
-			waitForNextCollectionScheduled(t, s, config)
+				sender := &recordingCollectedConfigSender{}
+				readerFactory := &recordingConfigReaderFactory{reader: fakeConfigReader{runtime: tt.runtime}}
+				collector := &recordingConfigCollector{
+					filesByRun: [][]ConfigFile{
+						nil,
+						{{Path: "/etc/redis/redis.conf", Content: []byte("port 6379\n")}},
+					},
+					canCollectFromProcess: func(commandline TargetCommandline) bool {
+						return len(commandline.Args) >= 2 && commandline.Args[0] == "redis-server" && commandline.Args[1] == "/etc/redis/redis.conf"
+					},
+				}
+				s := newTestADScheduler(
+					tt.resolver(t),
+					map[RuntimeType]configReaderFactory{tt.runtime: readerFactory.Build},
+					map[string]ConfigCollector{testRedisIntegrationName: collector},
+					sender,
+				)
+				defer s.Stop()
 
-			s.handleProcessEventBundle(newProcessEventBundle(&workloadmeta.Process{
-				ContainerID: "other-container",
-				Cmdline:     []string{"redis-server", "/etc/redis/redis.conf"},
-			}))
-			s.handleProcessEventBundle(newProcessEventBundle(&workloadmeta.Process{
-				ContainerID: "abc123",
-				Cmdline:     []string{"nginx", "-c", "/etc/nginx/nginx.conf"},
-			}))
-			waitForNextCollectionScheduled(t, s, config)
-			require.Len(t, collector.recordedRuns(), 1)
+				config := checkConfig(testRedisIntegrationName, tt.serviceID)
+				s.Schedule([]integration.Config{config})
+				collector.waitForRuns(t, 1)
+				waitForNextCollectionScheduled(t, s, config)
 
-			bundle := newProcessEventBundle(&workloadmeta.Process{
-				ContainerID: "abc123",
-				Cmdline:     []string{"redis-server", "/etc/redis/redis.conf"},
+				s.handleProcessEventBundle(newProcessEventBundle(&workloadmeta.Process{
+					ContainerID: "other-container",
+					Cmdline:     []string{"redis-server", "/etc/redis/redis.conf"},
+				}))
+				s.handleProcessEventBundle(newProcessEventBundle(&workloadmeta.Process{
+					ContainerID: "abc123",
+					Cmdline:     []string{"nginx", "-c", "/etc/nginx/nginx.conf"},
+				}))
+				waitForNextCollectionScheduled(t, s, config)
+				require.Len(t, collector.recordedRuns(), 1)
+
+				bundle := newProcessEventBundle(&workloadmeta.Process{
+					ContainerID: "abc123",
+					Cmdline:     []string{"redis-server", "/etc/redis/redis.conf"},
+				})
+				s.handleProcessEventBundle(bundle)
+				select {
+				case <-bundle.Ch:
+				default:
+					t.Fatal("process event bundle was not acknowledged")
+				}
+
+				collector.waitForRuns(t, 2)
+				configs := sender.waitForCollectedConfigs(t, 1)
+				require.Len(t, configs, 1)
+				assert.Equal(t, tt.runtime, configs[0].Runtime)
+				assert.Equal(t, "abc123", configs[0].RuntimeID)
+				targets := readerFactory.recordedTargets()
+				require.Len(t, targets, 2)
+				assert.Equal(t, target{runtime: tt.runtime, entityID: "abc123"}, targets[1])
+
 			})
-			s.handleProcessEventBundle(bundle)
-			select {
-			case <-bundle.Ch:
-			default:
-				t.Fatal("process event bundle was not acknowledged")
-			}
-
-			collector.waitForRuns(t, 2)
-			configs := sender.waitForCollectedConfigs(t, 1)
-			require.Len(t, configs, 1)
-			assert.Equal(t, tt.runtime, configs[0].Runtime)
-			assert.Equal(t, "abc123", configs[0].RuntimeID)
-			targets := readerFactory.recordedTargets()
-			require.Len(t, targets, 2)
-			assert.Equal(t, target{runtime: tt.runtime, entityID: "abc123"}, targets[1])
-
 		})
 	}
 }
 
 func TestSchedulerUsesProcessFallbackAfterInitialCollectionError(t *testing.T) {
-	sender := &recordingCollectedConfigSender{}
-	collector := &recordingConfigCollector{
-		errorsByRun: []error{errors.New("initial collection failed"), nil},
-		filesByRun: [][]ConfigFile{
-			nil,
-			{{Path: "/etc/redis/redis.conf"}},
-		},
-		canCollectFromProcess: func(commandline TargetCommandline) bool {
-			return len(commandline.Args) >= 2 && commandline.Args[0] == "redis-server"
-		},
-	}
-	s := newTestADScheduler(
-		targetResolver{},
-		map[RuntimeType]configReaderFactory{RuntimeDocker: fakeConfigReaderFactory(fakeConfigReader{runtime: RuntimeDocker})},
-		map[string]ConfigCollector{testRedisIntegrationName: collector},
-		sender,
-	)
-	defer s.Stop()
-	config := checkConfig(testRedisIntegrationName, "docker://abc123")
+	synctest.Test(t, func(t *testing.T) {
 
-	s.Schedule([]integration.Config{config})
-	collector.waitForRuns(t, 1)
-	waitForNextCollectionScheduled(t, s, config)
+		sender := &recordingCollectedConfigSender{}
+		collector := &recordingConfigCollector{
+			errorsByRun: []error{errors.New("initial collection failed"), nil},
+			filesByRun: [][]ConfigFile{
+				nil,
+				{{Path: "/etc/redis/redis.conf"}},
+			},
+			canCollectFromProcess: func(commandline TargetCommandline) bool {
+				return len(commandline.Args) >= 2 && commandline.Args[0] == "redis-server"
+			},
+		}
+		s := newTestADScheduler(
+			targetResolver{},
+			map[RuntimeType]configReaderFactory{RuntimeDocker: fakeConfigReaderFactory(fakeConfigReader{runtime: RuntimeDocker})},
+			map[string]ConfigCollector{testRedisIntegrationName: collector},
+			sender,
+		)
+		defer s.Stop()
+		config := checkConfig(testRedisIntegrationName, "docker://abc123")
 
-	s.handleProcessEventBundle(newProcessEventBundle(&workloadmeta.Process{
-		ContainerID: "abc123",
-		Cmdline:     []string{"redis-server", "/etc/redis/redis.conf"},
-	}))
+		s.Schedule([]integration.Config{config})
+		collector.waitForRuns(t, 1)
+		waitForNextCollectionScheduled(t, s, config)
 
-	collector.waitForRuns(t, 2)
-	configs := sender.waitForCollectedConfigs(t, 1)
-	require.Len(t, configs, 1)
-	assert.Equal(t, []ConfigFile{{Path: "/etc/redis/redis.conf"}}, configs[0].ConfigFiles)
+		s.handleProcessEventBundle(newProcessEventBundle(&workloadmeta.Process{
+			ContainerID: "abc123",
+			Cmdline:     []string{"redis-server", "/etc/redis/redis.conf"},
+		}))
+
+		collector.waitForRuns(t, 2)
+		configs := sender.waitForCollectedConfigs(t, 1)
+		require.Len(t, configs, 1)
+		assert.Equal(t, []ConfigFile{{Path: "/etc/redis/redis.conf"}}, configs[0].ConfigFiles)
+
+	})
 }
 
 func TestSchedulerRecollectsWhenProcessArrivesDuringInitialCollection(t *testing.T) {
@@ -596,46 +604,50 @@ func TestSchedulerRecollectsWhenProcessArrivesDuringInitialCollection(t *testing
 }
 
 func TestSchedulerRecollectsWhenProcessArrivesDuringFailedInitialCollection(t *testing.T) {
-	started := make(chan struct{})
-	unblock := make(chan struct{})
-	sender := &recordingCollectedConfigSender{}
-	collector := &recordingConfigCollector{
-		started:     started,
-		unblock:     unblock,
-		errorsByRun: []error{errors.New("initial collection failed"), nil},
-		filesByRun: [][]ConfigFile{
-			nil,
-			{{Path: "/etc/redis/redis.conf"}},
-		},
-		canCollectFromProcess: func(commandline TargetCommandline) bool {
-			return len(commandline.Args) >= 2 && commandline.Args[0] == "redis-server"
-		},
-	}
-	s := newTestADScheduler(
-		targetResolver{},
-		map[RuntimeType]configReaderFactory{RuntimeDocker: fakeConfigReaderFactory(fakeConfigReader{runtime: RuntimeDocker})},
-		map[string]ConfigCollector{testRedisIntegrationName: collector},
-		sender,
-	)
-	defer s.Stop()
-	config := checkConfig(testRedisIntegrationName, "docker://abc123")
+	synctest.Test(t, func(t *testing.T) {
 
-	s.Schedule([]integration.Config{config})
-	select {
-	case <-started:
-	case <-time.After(time.Second):
-		t.Fatal("initial collection did not start")
-	}
-	s.handleProcessEventBundle(newProcessEventBundle(&workloadmeta.Process{
-		ContainerID: "abc123",
-		Cmdline:     []string{"redis-server", "/etc/redis/redis.conf"},
-	}))
-	close(unblock)
+		started := make(chan struct{})
+		unblock := make(chan struct{})
+		sender := &recordingCollectedConfigSender{}
+		collector := &recordingConfigCollector{
+			started:     started,
+			unblock:     unblock,
+			errorsByRun: []error{errors.New("initial collection failed"), nil},
+			filesByRun: [][]ConfigFile{
+				nil,
+				{{Path: "/etc/redis/redis.conf"}},
+			},
+			canCollectFromProcess: func(commandline TargetCommandline) bool {
+				return len(commandline.Args) >= 2 && commandline.Args[0] == "redis-server"
+			},
+		}
+		s := newTestADScheduler(
+			targetResolver{},
+			map[RuntimeType]configReaderFactory{RuntimeDocker: fakeConfigReaderFactory(fakeConfigReader{runtime: RuntimeDocker})},
+			map[string]ConfigCollector{testRedisIntegrationName: collector},
+			sender,
+		)
+		defer s.Stop()
+		config := checkConfig(testRedisIntegrationName, "docker://abc123")
 
-	collector.waitForRuns(t, 2)
-	configs := sender.waitForCollectedConfigs(t, 1)
-	require.Len(t, configs, 1)
-	assert.Equal(t, []ConfigFile{{Path: "/etc/redis/redis.conf"}}, configs[0].ConfigFiles)
+		s.Schedule([]integration.Config{config})
+		select {
+		case <-started:
+		case <-time.After(time.Second):
+			t.Fatal("initial collection did not start")
+		}
+		s.handleProcessEventBundle(newProcessEventBundle(&workloadmeta.Process{
+			ContainerID: "abc123",
+			Cmdline:     []string{"redis-server", "/etc/redis/redis.conf"},
+		}))
+		close(unblock)
+
+		collector.waitForRuns(t, 2)
+		configs := sender.waitForCollectedConfigs(t, 1)
+		require.Len(t, configs, 1)
+		assert.Equal(t, []ConfigFile{{Path: "/etc/redis/redis.conf"}}, configs[0].ConfigFiles)
+
+	})
 }
 
 func TestSchedulerDoesNotConsumeProcessFallbackDuringStartupJitter(t *testing.T) {
@@ -887,155 +899,171 @@ func TestSchedulerRemovesProcessFallbackWhenUnscheduled(t *testing.T) {
 }
 
 func TestSchedulerSendsCollectedConfig(t *testing.T) {
-	sender := &recordingCollectedConfigSender{}
-	collector := &recordingConfigCollector{
-		files: []ConfigFile{
-			{
-				Path:      "/etc/redis/redis.conf",
-				Content:   []byte("port 6379\n"),
-				Truncated: true,
-			},
-		},
-		envVars: []ConfigEnvVar{
-			{Name: "REDIS_PORT", Value: "6379"},
-		},
-	}
-	s := newTestADScheduler(
-		targetResolver{},
-		map[RuntimeType]configReaderFactory{RuntimeDocker: fakeConfigReaderFactory(fakeConfigReader{runtime: RuntimeDocker})},
-		map[string]ConfigCollector{"redisdb": collector},
-		sender,
-	)
-	defer s.Stop()
+	synctest.Test(t, func(t *testing.T) {
 
-	s.Schedule([]integration.Config{
-		checkConfig("redisdb", "docker://abc123"),
+		sender := &recordingCollectedConfigSender{}
+		collector := &recordingConfigCollector{
+			files: []ConfigFile{
+				{
+					Path:      "/etc/redis/redis.conf",
+					Content:   []byte("port 6379\n"),
+					Truncated: true,
+				},
+			},
+			envVars: []ConfigEnvVar{
+				{Name: "REDIS_PORT", Value: "6379"},
+			},
+		}
+		s := newTestADScheduler(
+			targetResolver{},
+			map[RuntimeType]configReaderFactory{RuntimeDocker: fakeConfigReaderFactory(fakeConfigReader{runtime: RuntimeDocker})},
+			map[string]ConfigCollector{"redisdb": collector},
+			sender,
+		)
+		defer s.Stop()
+
+		s.Schedule([]integration.Config{
+			checkConfig("redisdb", "docker://abc123"),
+		})
+
+		collectedConfigs := sender.waitForCollectedConfigs(t, 1)
+		assert.Equal(t, CollectedConfig{
+			Integration: "redisdb",
+			Runtime:     RuntimeDocker,
+			RuntimeID:   "abc123",
+			ConfigFiles: []ConfigFile{
+				{
+					Path:      "/etc/redis/redis.conf",
+					Content:   []byte("port 6379\n"),
+					Truncated: true,
+				},
+			},
+			EnvVars: []ConfigEnvVar{
+				{Name: "REDIS_PORT", Value: "6379"},
+			},
+		}, collectedConfigs[0])
+
 	})
-
-	collectedConfigs := sender.waitForCollectedConfigs(t, 1)
-	assert.Equal(t, CollectedConfig{
-		Integration: "redisdb",
-		Runtime:     RuntimeDocker,
-		RuntimeID:   "abc123",
-		ConfigFiles: []ConfigFile{
-			{
-				Path:      "/etc/redis/redis.conf",
-				Content:   []byte("port 6379\n"),
-				Truncated: true,
-			},
-		},
-		EnvVars: []ConfigEnvVar{
-			{Name: "REDIS_PORT", Value: "6379"},
-		},
-	}, collectedConfigs[0])
 }
 
 func TestSchedulerSendsEnvOnlyCollectedConfig(t *testing.T) {
-	sender := &recordingCollectedConfigSender{}
-	collector := &recordingConfigCollector{
-		envVars: []ConfigEnvVar{
-			{Name: "REDIS_PORT", Value: "6379"},
-			{Name: "REDIS_TLS_ENABLED", Value: "true"},
-		},
-	}
-	s := newTestADScheduler(
-		targetResolver{},
-		map[RuntimeType]configReaderFactory{RuntimeDocker: fakeConfigReaderFactory(fakeConfigReader{runtime: RuntimeDocker})},
-		map[string]ConfigCollector{"redisdb": collector},
-		sender,
-	)
-	defer s.Stop()
+	synctest.Test(t, func(t *testing.T) {
 
-	s.Schedule([]integration.Config{
-		checkConfig("redisdb", "docker://abc123"),
+		sender := &recordingCollectedConfigSender{}
+		collector := &recordingConfigCollector{
+			envVars: []ConfigEnvVar{
+				{Name: "REDIS_PORT", Value: "6379"},
+				{Name: "REDIS_TLS_ENABLED", Value: "true"},
+			},
+		}
+		s := newTestADScheduler(
+			targetResolver{},
+			map[RuntimeType]configReaderFactory{RuntimeDocker: fakeConfigReaderFactory(fakeConfigReader{runtime: RuntimeDocker})},
+			map[string]ConfigCollector{"redisdb": collector},
+			sender,
+		)
+		defer s.Stop()
+
+		s.Schedule([]integration.Config{
+			checkConfig("redisdb", "docker://abc123"),
+		})
+
+		collectedConfigs := sender.waitForCollectedConfigs(t, 1)
+		assert.Equal(t, CollectedConfig{
+			Integration: "redisdb",
+			Runtime:     RuntimeDocker,
+			RuntimeID:   "abc123",
+			EnvVars: []ConfigEnvVar{
+				{Name: "REDIS_PORT", Value: "6379"},
+				{Name: "REDIS_TLS_ENABLED", Value: "true"},
+			},
+		}, collectedConfigs[0])
+
 	})
-
-	collectedConfigs := sender.waitForCollectedConfigs(t, 1)
-	assert.Equal(t, CollectedConfig{
-		Integration: "redisdb",
-		Runtime:     RuntimeDocker,
-		RuntimeID:   "abc123",
-		EnvVars: []ConfigEnvVar{
-			{Name: "REDIS_PORT", Value: "6379"},
-			{Name: "REDIS_TLS_ENABLED", Value: "true"},
-		},
-	}, collectedConfigs[0])
 }
 
 func TestSchedulerRecollectsOnNewProcessInformationAfterEnvOnlySend(t *testing.T) {
-	sender := &recordingCollectedConfigSender{}
-	collector := &recordingConfigCollector{
-		filesByRun: [][]ConfigFile{
-			nil,
-			{{Path: "/etc/redis/redis.conf"}},
-		},
-		envVars:               []ConfigEnvVar{{Name: "REDIS_PORT", Value: "6379"}},
-		canCollectFromProcess: func(TargetCommandline) bool { return true },
-	}
-	s := newTestADScheduler(
-		targetResolver{},
-		map[RuntimeType]configReaderFactory{RuntimeDocker: fakeConfigReaderFactory(fakeConfigReader{runtime: RuntimeDocker})},
-		map[string]ConfigCollector{testRedisIntegrationName: collector},
-		sender,
-	)
-	defer s.Stop()
-	config := checkConfig(testRedisIntegrationName, "docker://abc123")
+	synctest.Test(t, func(t *testing.T) {
 
-	s.Schedule([]integration.Config{config})
-	first := sender.waitForCollectedConfigs(t, 1)
-	require.Len(t, first, 1)
-	assert.Empty(t, first[0].ConfigFiles)
-	assert.Equal(t, []ConfigEnvVar{{Name: "REDIS_PORT", Value: "6379"}}, first[0].EnvVars)
-	waitForConfigSent(t, s, config)
+		sender := &recordingCollectedConfigSender{}
+		collector := &recordingConfigCollector{
+			filesByRun: [][]ConfigFile{
+				nil,
+				{{Path: "/etc/redis/redis.conf"}},
+			},
+			envVars:               []ConfigEnvVar{{Name: "REDIS_PORT", Value: "6379"}},
+			canCollectFromProcess: func(TargetCommandline) bool { return true },
+		}
+		s := newTestADScheduler(
+			targetResolver{},
+			map[RuntimeType]configReaderFactory{RuntimeDocker: fakeConfigReaderFactory(fakeConfigReader{runtime: RuntimeDocker})},
+			map[string]ConfigCollector{testRedisIntegrationName: collector},
+			sender,
+		)
+		defer s.Stop()
+		config := checkConfig(testRedisIntegrationName, "docker://abc123")
 
-	process := &workloadmeta.Process{
-		ContainerID: "abc123",
-		Cmdline:     []string{"redis-server", "/etc/redis/redis.conf"},
-	}
-	s.handleProcessEventBundle(newProcessEventBundle(process))
+		s.Schedule([]integration.Config{config})
+		first := sender.waitForCollectedConfigs(t, 1)
+		require.Len(t, first, 1)
+		assert.Empty(t, first[0].ConfigFiles)
+		assert.Equal(t, []ConfigEnvVar{{Name: "REDIS_PORT", Value: "6379"}}, first[0].EnvVars)
+		waitForConfigSent(t, s, config)
 
-	configs := sender.waitForCollectedConfigs(t, 2)
-	assert.Equal(t, []ConfigFile{{Path: "/etc/redis/redis.conf"}}, configs[1].ConfigFiles)
-	assert.Equal(t, []ConfigEnvVar{{Name: "REDIS_PORT", Value: "6379"}}, configs[1].EnvVars)
-	waitForConfigSent(t, s, config)
+		process := &workloadmeta.Process{
+			ContainerID: "abc123",
+			Cmdline:     []string{"redis-server", "/etc/redis/redis.conf"},
+		}
+		s.handleProcessEventBundle(newProcessEventBundle(process))
 
-	s.handleProcessEventBundle(newProcessEventBundle(process))
-	waitForConfigSent(t, s, config)
-	require.Len(t, collector.recordedRuns(), 2)
+		configs := sender.waitForCollectedConfigs(t, 2)
+		assert.Equal(t, []ConfigFile{{Path: "/etc/redis/redis.conf"}}, configs[1].ConfigFiles)
+		assert.Equal(t, []ConfigEnvVar{{Name: "REDIS_PORT", Value: "6379"}}, configs[1].EnvVars)
+		waitForConfigSent(t, s, config)
+
+		s.handleProcessEventBundle(newProcessEventBundle(process))
+		waitForConfigSent(t, s, config)
+		require.Len(t, collector.recordedRuns(), 2)
+
+	})
 }
 
 func TestSchedulerSendsCollectedConfigBeforeProcessRecollection(t *testing.T) {
-	sender := &recordingCollectedConfigSender{}
-	collector := &recordingConfigCollector{
-		envVars:               []ConfigEnvVar{{Name: "REDIS_PORT", Value: "6379"}},
-		errorsByRun:           []error{nil, errors.New("process recollection failed")},
-		canCollectFromProcess: func(TargetCommandline) bool { return true },
-	}
-	s := newTestADScheduler(
-		targetResolver{},
-		map[RuntimeType]configReaderFactory{RuntimeDocker: fakeConfigReaderFactory(fakeConfigReader{runtime: RuntimeDocker})},
-		map[string]ConfigCollector{testRedisIntegrationName: collector},
-		sender,
-	)
-	defer s.Stop()
-	config := checkConfig(testRedisIntegrationName, "docker://abc123")
+	synctest.Test(t, func(t *testing.T) {
 
-	s.Schedule([]integration.Config{config})
-	collector.waitForRuns(t, 1)
-	waitForConfigState(t, s, config, configCollected)
+		sender := &recordingCollectedConfigSender{}
+		collector := &recordingConfigCollector{
+			envVars:               []ConfigEnvVar{{Name: "REDIS_PORT", Value: "6379"}},
+			errorsByRun:           []error{nil, errors.New("process recollection failed")},
+			canCollectFromProcess: func(TargetCommandline) bool { return true },
+		}
+		s := newTestADScheduler(
+			targetResolver{},
+			map[RuntimeType]configReaderFactory{RuntimeDocker: fakeConfigReaderFactory(fakeConfigReader{runtime: RuntimeDocker})},
+			map[string]ConfigCollector{testRedisIntegrationName: collector},
+			sender,
+		)
+		defer s.Stop()
+		config := checkConfig(testRedisIntegrationName, "docker://abc123")
 
-	s.handleProcessEventBundle(newProcessEventBundle(&workloadmeta.Process{
-		ContainerID: "abc123",
-		Cmdline:     []string{"redis-server", "/etc/redis/redis.conf"},
-	}))
+		s.Schedule([]integration.Config{config})
+		collector.waitForRuns(t, 1)
+		waitForConfigState(t, s, config, configCollected)
 
-	configs := sender.waitForCollectedConfigs(t, 1)
-	require.Len(t, configs, 1)
-	assert.Empty(t, configs[0].ConfigFiles)
-	assert.Equal(t, []ConfigEnvVar{{Name: "REDIS_PORT", Value: "6379"}}, configs[0].EnvVars)
-	collector.waitForRuns(t, 2)
-	waitForNextCollectionScheduled(t, s, config)
-	assert.Len(t, sender.recordedCollectedConfigs(), 1)
+		s.handleProcessEventBundle(newProcessEventBundle(&workloadmeta.Process{
+			ContainerID: "abc123",
+			Cmdline:     []string{"redis-server", "/etc/redis/redis.conf"},
+		}))
+
+		configs := sender.waitForCollectedConfigs(t, 1)
+		require.Len(t, configs, 1)
+		assert.Empty(t, configs[0].ConfigFiles)
+		assert.Equal(t, []ConfigEnvVar{{Name: "REDIS_PORT", Value: "6379"}}, configs[0].EnvVars)
+		collector.waitForRuns(t, 2)
+		waitForNextCollectionScheduled(t, s, config)
+		assert.Len(t, sender.recordedCollectedConfigs(), 1)
+
+	})
 }
 
 func TestSchedulerSkipsEmptyCollectedConfig(t *testing.T) {
@@ -1058,55 +1086,63 @@ func TestSchedulerSkipsEmptyCollectedConfig(t *testing.T) {
 }
 
 func TestSchedulerBatchesMultipleCompletedConfigCollections(t *testing.T) {
-	sender := &recordingCollectedConfigSender{}
-	collector := &recordingConfigCollector{
-		files: []ConfigFile{
-			{
-				Path:    "/etc/redis/redis.conf",
-				Content: []byte("port 6379\n"),
+	synctest.Test(t, func(t *testing.T) {
+
+		sender := &recordingCollectedConfigSender{}
+		collector := &recordingConfigCollector{
+			files: []ConfigFile{
+				{
+					Path:    "/etc/redis/redis.conf",
+					Content: []byte("port 6379\n"),
+				},
 			},
-		},
-	}
-	s := newTestADScheduler(
-		targetResolver{},
-		map[RuntimeType]configReaderFactory{RuntimeDocker: fakeConfigReaderFactory(fakeConfigReader{runtime: RuntimeDocker})},
-		map[string]ConfigCollector{testRedisIntegrationName: collector},
-		sender,
-	)
-	defer s.Stop()
+		}
+		s := newTestADScheduler(
+			targetResolver{},
+			map[RuntimeType]configReaderFactory{RuntimeDocker: fakeConfigReaderFactory(fakeConfigReader{runtime: RuntimeDocker})},
+			map[string]ConfigCollector{testRedisIntegrationName: collector},
+			sender,
+		)
+		defer s.Stop()
 
-	s.Schedule([]integration.Config{checkConfig(testRedisIntegrationName, "docker://abc123")})
-	s.Schedule([]integration.Config{checkConfig(testRedisIntegrationName, "docker://def456")})
+		s.Schedule([]integration.Config{checkConfig(testRedisIntegrationName, "docker://abc123")})
+		s.Schedule([]integration.Config{checkConfig(testRedisIntegrationName, "docker://def456")})
 
-	batches := sender.waitForBatches(t, 1)
-	require.Len(t, batches[0], 2)
-	assert.Equal(t, "abc123", batches[0][0].RuntimeID)
-	assert.Equal(t, "def456", batches[0][1].RuntimeID)
+		batches := sender.waitForBatches(t, 1)
+		require.Len(t, batches[0], 2)
+		assert.Equal(t, "abc123", batches[0][0].RuntimeID)
+		assert.Equal(t, "def456", batches[0][1].RuntimeID)
+
+	})
 }
 
 func TestSchedulerFlushesConfigCollectionBatchOnTimeout(t *testing.T) {
-	sender := &recordingCollectedConfigSender{}
-	collector := &recordingConfigCollector{
-		files: []ConfigFile{
-			{
-				Path:    "/etc/redis/redis.conf",
-				Content: []byte("port 6379\n"),
+	synctest.Test(t, func(t *testing.T) {
+
+		sender := &recordingCollectedConfigSender{}
+		collector := &recordingConfigCollector{
+			files: []ConfigFile{
+				{
+					Path:    "/etc/redis/redis.conf",
+					Content: []byte("port 6379\n"),
+				},
 			},
-		},
-	}
-	s := newTestADScheduler(
-		targetResolver{},
-		map[RuntimeType]configReaderFactory{RuntimeDocker: fakeConfigReaderFactory(fakeConfigReader{runtime: RuntimeDocker})},
-		map[string]ConfigCollector{testRedisIntegrationName: collector},
-		sender,
-	)
-	defer s.Stop()
+		}
+		s := newTestADScheduler(
+			targetResolver{},
+			map[RuntimeType]configReaderFactory{RuntimeDocker: fakeConfigReaderFactory(fakeConfigReader{runtime: RuntimeDocker})},
+			map[string]ConfigCollector{testRedisIntegrationName: collector},
+			sender,
+		)
+		defer s.Stop()
 
-	s.Schedule([]integration.Config{checkConfig(testRedisIntegrationName, "docker://abc123")})
+		s.Schedule([]integration.Config{checkConfig(testRedisIntegrationName, "docker://abc123")})
 
-	batches := sender.waitForBatches(t, 1)
-	require.Len(t, batches[0], 1)
-	assert.Equal(t, "abc123", batches[0][0].RuntimeID)
+		batches := sender.waitForBatches(t, 1)
+		require.Len(t, batches[0], 1)
+		assert.Equal(t, "abc123", batches[0][0].RuntimeID)
+
+	})
 }
 
 func TestConfigCollectionBatchFlushesOnMaxCollectedConfigs(t *testing.T) {
@@ -1276,339 +1312,367 @@ func TestSchedulerDoesNotStartStartupJitterForInvalidConfigs(t *testing.T) {
 }
 
 func TestSchedulerSchedulesBatchHeartbeatsTogether(t *testing.T) {
-	mockClock := clock.NewMock()
-	sender := &recordingCollectedConfigSender{}
-	collector := &recordingConfigCollector{
-		files: []ConfigFile{
-			{
-				Path:    "/etc/redis/redis.conf",
-				Content: []byte("port 6379\n"),
+	synctest.Test(t, func(t *testing.T) {
+
+		mockClock := clock.NewMock()
+		sender := &recordingCollectedConfigSender{}
+		collector := &recordingConfigCollector{
+			files: []ConfigFile{
+				{
+					Path:    "/etc/redis/redis.conf",
+					Content: []byte("port 6379\n"),
+				},
 			},
-		},
-	}
-	var jitterMu sync.Mutex
-	jitterCalls := 0
-	jitter := func(time.Duration) time.Duration {
+		}
+		var jitterMu sync.Mutex
+		jitterCalls := 0
+		jitter := func(time.Duration) time.Duration {
+			jitterMu.Lock()
+			defer jitterMu.Unlock()
+			jitterCalls++
+			return time.Duration(jitterCalls) * time.Minute
+		}
+		s := newADSchedulerWithConfig(
+			targetResolver{},
+			map[RuntimeType]configReaderFactory{RuntimeDocker: fakeConfigReaderFactory(fakeConfigReader{runtime: RuntimeDocker})},
+			map[string]ConfigCollector{testRedisIntegrationName: collector},
+			sender,
+			adSchedulerConfig{
+				heartbeatInterval:      time.Hour,
+				heartbeatJitter:        10 * time.Minute,
+				startupJitter:          0,
+				heartbeatRetryInterval: time.Minute,
+				heartbeatCheckInterval: time.Minute,
+				clock:                  mockClock,
+				jitter:                 jitter,
+			},
+		)
+		defer s.Stop()
+
+		firstConfig := checkConfig(testRedisIntegrationName, "docker://abc123")
+		secondConfig := checkConfig(testRedisIntegrationName, "docker://def456")
+		s.Schedule([]integration.Config{firstConfig, secondConfig})
+		sender.waitForCollectedConfigs(t, 2)
+		waitForNextCollectionScheduled(t, s, firstConfig)
+		waitForNextCollectionScheduled(t, s, secondConfig)
+
+		firstHeartbeat, _, _ := watchedConfigState(s, firstConfig)
+		secondHeartbeat, _, _ := watchedConfigState(s, secondConfig)
+		assert.Equal(t, firstHeartbeat, secondHeartbeat)
+		assert.Equal(t, mockClock.Now().Add(time.Hour+time.Minute), firstHeartbeat)
+
 		jitterMu.Lock()
-		defer jitterMu.Unlock()
-		jitterCalls++
-		return time.Duration(jitterCalls) * time.Minute
-	}
-	s := newADSchedulerWithConfig(
-		targetResolver{},
-		map[RuntimeType]configReaderFactory{RuntimeDocker: fakeConfigReaderFactory(fakeConfigReader{runtime: RuntimeDocker})},
-		map[string]ConfigCollector{testRedisIntegrationName: collector},
-		sender,
-		adSchedulerConfig{
-			heartbeatInterval:      time.Hour,
-			heartbeatJitter:        10 * time.Minute,
-			startupJitter:          0,
-			heartbeatRetryInterval: time.Minute,
-			heartbeatCheckInterval: time.Minute,
-			clock:                  mockClock,
-			jitter:                 jitter,
-		},
-	)
-	defer s.Stop()
+		assert.Equal(t, 1, jitterCalls)
+		jitterMu.Unlock()
 
-	firstConfig := checkConfig(testRedisIntegrationName, "docker://abc123")
-	secondConfig := checkConfig(testRedisIntegrationName, "docker://def456")
-	s.Schedule([]integration.Config{firstConfig, secondConfig})
-	sender.waitForCollectedConfigs(t, 2)
-	waitForNextCollectionScheduled(t, s, firstConfig)
-	waitForNextCollectionScheduled(t, s, secondConfig)
-
-	firstHeartbeat, _, _ := watchedConfigState(s, firstConfig)
-	secondHeartbeat, _, _ := watchedConfigState(s, secondConfig)
-	assert.Equal(t, firstHeartbeat, secondHeartbeat)
-	assert.Equal(t, mockClock.Now().Add(time.Hour+time.Minute), firstHeartbeat)
-
-	jitterMu.Lock()
-	assert.Equal(t, 1, jitterCalls)
-	jitterMu.Unlock()
+	})
 }
 
 func TestSchedulerHeartbeatsCollectedFilesWithJitter(t *testing.T) {
-	mockClock := clock.NewMock()
-	sender := &recordingCollectedConfigSender{}
-	collector := &recordingConfigCollector{
-		files: []ConfigFile{
-			{
-				Path:    "/etc/redis/redis.conf",
-				Content: []byte("port 6379\n"),
+	synctest.Test(t, func(t *testing.T) {
+
+		mockClock := clock.NewMock()
+		sender := &recordingCollectedConfigSender{}
+		collector := &recordingConfigCollector{
+			files: []ConfigFile{
+				{
+					Path:    "/etc/redis/redis.conf",
+					Content: []byte("port 6379\n"),
+				},
 			},
-		},
-	}
-	s := newADSchedulerWithConfig(
-		targetResolver{},
-		map[RuntimeType]configReaderFactory{RuntimeDocker: fakeConfigReaderFactory(fakeConfigReader{runtime: RuntimeDocker})},
-		map[string]ConfigCollector{testRedisIntegrationName: collector},
-		sender,
-		adSchedulerConfig{
-			heartbeatInterval:      time.Hour,
-			heartbeatJitter:        10 * time.Minute,
-			heartbeatRetryInterval: time.Minute,
-			heartbeatCheckInterval: time.Minute,
-			clock:                  mockClock,
-			jitter:                 fixedJitter(10 * time.Minute),
-		},
-	)
-	defer s.Stop()
+		}
+		s := newADSchedulerWithConfig(
+			targetResolver{},
+			map[RuntimeType]configReaderFactory{RuntimeDocker: fakeConfigReaderFactory(fakeConfigReader{runtime: RuntimeDocker})},
+			map[string]ConfigCollector{testRedisIntegrationName: collector},
+			sender,
+			adSchedulerConfig{
+				heartbeatInterval:      time.Hour,
+				heartbeatJitter:        10 * time.Minute,
+				heartbeatRetryInterval: time.Minute,
+				heartbeatCheckInterval: time.Minute,
+				clock:                  mockClock,
+				jitter:                 fixedJitter(10 * time.Minute),
+			},
+		)
+		defer s.Stop()
 
-	config := checkConfig(testRedisIntegrationName, "docker://abc123")
-	s.Schedule([]integration.Config{
-		config,
+		config := checkConfig(testRedisIntegrationName, "docker://abc123")
+		s.Schedule([]integration.Config{
+			config,
+		})
+
+		sender.waitForCollectedConfigs(t, 1)
+		waitForNextCollectionScheduled(t, s, config)
+
+		nextCollection, inFlight, ok := watchedConfigState(s, config)
+		require.True(t, ok)
+		assert.False(t, inFlight)
+		assert.Equal(t, mockClock.Now().Add(70*time.Minute), nextCollection)
+
+		mockClock.Add(70 * time.Minute)
+		collectedConfigs := sender.waitForCollectedConfigs(t, 2)
+		assert.Equal(t, collectedConfigs[0], collectedConfigs[1])
+
 	})
-
-	sender.waitForCollectedConfigs(t, 1)
-	waitForNextCollectionScheduled(t, s, config)
-
-	nextCollection, inFlight, ok := watchedConfigState(s, config)
-	require.True(t, ok)
-	assert.False(t, inFlight)
-	assert.Equal(t, mockClock.Now().Add(70*time.Minute), nextCollection)
-
-	mockClock.Add(70 * time.Minute)
-	collectedConfigs := sender.waitForCollectedConfigs(t, 2)
-	assert.Equal(t, collectedConfigs[0], collectedConfigs[1])
 }
 
 func TestSchedulerCollectsChangedFilesAtNextHeartbeat(t *testing.T) {
-	mockClock := clock.NewMock()
-	sender := &recordingCollectedConfigSender{}
-	collector := &recordingConfigCollector{
-		files: []ConfigFile{
+	synctest.Test(t, func(t *testing.T) {
+
+		mockClock := clock.NewMock()
+		sender := &recordingCollectedConfigSender{}
+		collector := &recordingConfigCollector{
+			files: []ConfigFile{
+				{
+					Path:    "/etc/redis/redis.conf",
+					Content: []byte("port 6379\n"),
+				},
+			},
+		}
+		s := newADSchedulerWithConfig(
+			targetResolver{},
+			map[RuntimeType]configReaderFactory{RuntimeDocker: fakeConfigReaderFactory(fakeConfigReader{runtime: RuntimeDocker})},
+			map[string]ConfigCollector{testRedisIntegrationName: collector},
+			sender,
+			adSchedulerConfig{
+				heartbeatInterval:      time.Hour,
+				heartbeatJitter:        0,
+				heartbeatRetryInterval: time.Minute,
+				heartbeatCheckInterval: time.Minute,
+				clock:                  mockClock,
+				jitter:                 fixedJitter(0),
+			},
+		)
+		defer s.Stop()
+
+		config := checkConfig(testRedisIntegrationName, "docker://abc123")
+		s.Schedule([]integration.Config{
+			config,
+		})
+		sender.waitForCollectedConfigs(t, 1)
+		waitForNextCollectionScheduled(t, s, config)
+
+		collector.setFiles([]ConfigFile{
 			{
 				Path:    "/etc/redis/redis.conf",
-				Content: []byte("port 6379\n"),
+				Content: []byte("port 6380\n"),
 			},
-		},
-	}
-	s := newADSchedulerWithConfig(
-		targetResolver{},
-		map[RuntimeType]configReaderFactory{RuntimeDocker: fakeConfigReaderFactory(fakeConfigReader{runtime: RuntimeDocker})},
-		map[string]ConfigCollector{testRedisIntegrationName: collector},
-		sender,
-		adSchedulerConfig{
-			heartbeatInterval:      time.Hour,
-			heartbeatJitter:        0,
-			heartbeatRetryInterval: time.Minute,
-			heartbeatCheckInterval: time.Minute,
-			clock:                  mockClock,
-			jitter:                 fixedJitter(0),
-		},
-	)
-	defer s.Stop()
+		})
+		s.Schedule([]integration.Config{
+			config,
+		})
 
-	config := checkConfig(testRedisIntegrationName, "docker://abc123")
-	s.Schedule([]integration.Config{
-		config,
+		nextCollection, inFlight, ok := watchedConfigState(s, config)
+		require.True(t, ok)
+		assert.False(t, inFlight)
+		assert.Equal(t, mockClock.Now().Add(time.Hour), nextCollection)
+		assert.Len(t, collector.recordedRuns(), 1)
+
+		mockClock.Add(time.Hour)
+		collectedConfigs := sender.waitForCollectedConfigs(t, 2)
+		assert.Equal(t, []byte("port 6380\n"), collectedConfigs[1].ConfigFiles[0].Content)
+
 	})
-	sender.waitForCollectedConfigs(t, 1)
-	waitForNextCollectionScheduled(t, s, config)
-
-	collector.setFiles([]ConfigFile{
-		{
-			Path:    "/etc/redis/redis.conf",
-			Content: []byte("port 6380\n"),
-		},
-	})
-	s.Schedule([]integration.Config{
-		config,
-	})
-
-	nextCollection, inFlight, ok := watchedConfigState(s, config)
-	require.True(t, ok)
-	assert.False(t, inFlight)
-	assert.Equal(t, mockClock.Now().Add(time.Hour), nextCollection)
-	assert.Len(t, collector.recordedRuns(), 1)
-
-	mockClock.Add(time.Hour)
-	collectedConfigs := sender.waitForCollectedConfigs(t, 2)
-	assert.Equal(t, []byte("port 6380\n"), collectedConfigs[1].ConfigFiles[0].Content)
 }
 
 func TestSchedulerIgnoresRescheduleReceivedInFlight(t *testing.T) {
-	sender := newBlockingCollectedConfigSender()
-	collector := &recordingConfigCollector{
-		files: []ConfigFile{
+	synctest.Test(t, func(t *testing.T) {
+
+		sender := newBlockingCollectedConfigSender()
+		collector := &recordingConfigCollector{
+			files: []ConfigFile{
+				{
+					Path:    "/etc/redis/redis.conf",
+					Content: []byte("port 6379\n"),
+				},
+			},
+		}
+		s := newTestADScheduler(
+			targetResolver{},
+			map[RuntimeType]configReaderFactory{RuntimeDocker: fakeConfigReaderFactory(fakeConfigReader{runtime: RuntimeDocker})},
+			map[string]ConfigCollector{testRedisIntegrationName: collector},
+			sender,
+		)
+		defer s.Stop()
+		defer sender.release()
+
+		config := checkConfig(testRedisIntegrationName, "docker://abc123")
+		s.Schedule([]integration.Config{config})
+		sender.waitUntilBlocked(t)
+
+		collector.setFiles([]ConfigFile{
 			{
 				Path:    "/etc/redis/redis.conf",
-				Content: []byte("port 6379\n"),
+				Content: []byte("port 6380\n"),
 			},
-		},
-	}
-	s := newTestADScheduler(
-		targetResolver{},
-		map[RuntimeType]configReaderFactory{RuntimeDocker: fakeConfigReaderFactory(fakeConfigReader{runtime: RuntimeDocker})},
-		map[string]ConfigCollector{testRedisIntegrationName: collector},
-		sender,
-	)
-	defer s.Stop()
-	defer sender.release()
+		})
+		s.Schedule([]integration.Config{config})
+		s.Schedule([]integration.Config{config})
 
-	config := checkConfig(testRedisIntegrationName, "docker://abc123")
-	s.Schedule([]integration.Config{config})
-	sender.waitUntilBlocked(t)
+		nextCollection, inFlight, ok := watchedConfigState(s, config)
+		require.True(t, ok)
+		assert.True(t, inFlight)
+		assert.True(t, nextCollection.IsZero())
 
-	collector.setFiles([]ConfigFile{
-		{
-			Path:    "/etc/redis/redis.conf",
-			Content: []byte("port 6380\n"),
-		},
+		sender.release()
+		collectedConfigs := sender.waitForCollectedConfigs(t, 1)
+		require.Len(t, collectedConfigs, 1)
+		assert.Equal(t, []byte("port 6379\n"), collectedConfigs[0].ConfigFiles[0].Content)
+		waitForNextCollectionScheduled(t, s, config)
+		assert.Len(t, collector.recordedRuns(), 1)
+
 	})
-	s.Schedule([]integration.Config{config})
-	s.Schedule([]integration.Config{config})
-
-	nextCollection, inFlight, ok := watchedConfigState(s, config)
-	require.True(t, ok)
-	assert.True(t, inFlight)
-	assert.True(t, nextCollection.IsZero())
-
-	sender.release()
-	collectedConfigs := sender.waitForCollectedConfigs(t, 1)
-	require.Len(t, collectedConfigs, 1)
-	assert.Equal(t, []byte("port 6379\n"), collectedConfigs[0].ConfigFiles[0].Content)
-	waitForNextCollectionScheduled(t, s, config)
-	assert.Len(t, collector.recordedRuns(), 1)
 }
 
 func TestSchedulerUnscheduleStopsHeartbeats(t *testing.T) {
-	mockClock := clock.NewMock()
-	sender := &recordingCollectedConfigSender{}
-	collector := &recordingConfigCollector{
-		files: []ConfigFile{
-			{
-				Path:    "/etc/redis/redis.conf",
-				Content: []byte("port 6379\n"),
+	synctest.Test(t, func(t *testing.T) {
+
+		mockClock := clock.NewMock()
+		sender := &recordingCollectedConfigSender{}
+		collector := &recordingConfigCollector{
+			files: []ConfigFile{
+				{
+					Path:    "/etc/redis/redis.conf",
+					Content: []byte("port 6379\n"),
+				},
 			},
-		},
-	}
-	s := newADSchedulerWithConfig(
-		targetResolver{},
-		map[RuntimeType]configReaderFactory{RuntimeDocker: fakeConfigReaderFactory(fakeConfigReader{runtime: RuntimeDocker})},
-		map[string]ConfigCollector{testRedisIntegrationName: collector},
-		sender,
-		adSchedulerConfig{
-			heartbeatInterval:      time.Hour,
-			heartbeatJitter:        10 * time.Minute,
-			heartbeatRetryInterval: time.Minute,
-			heartbeatCheckInterval: time.Minute,
-			clock:                  mockClock,
-			jitter:                 fixedJitter(0),
-		},
-	)
-	defer s.Stop()
+		}
+		s := newADSchedulerWithConfig(
+			targetResolver{},
+			map[RuntimeType]configReaderFactory{RuntimeDocker: fakeConfigReaderFactory(fakeConfigReader{runtime: RuntimeDocker})},
+			map[string]ConfigCollector{testRedisIntegrationName: collector},
+			sender,
+			adSchedulerConfig{
+				heartbeatInterval:      time.Hour,
+				heartbeatJitter:        10 * time.Minute,
+				heartbeatRetryInterval: time.Minute,
+				heartbeatCheckInterval: time.Minute,
+				clock:                  mockClock,
+				jitter:                 fixedJitter(0),
+			},
+		)
+		defer s.Stop()
 
-	config := checkConfig(testRedisIntegrationName, "docker://abc123")
-	s.Schedule([]integration.Config{config})
-	sender.waitForCollectedConfigs(t, 1)
-	waitForNextCollectionScheduled(t, s, config)
+		config := checkConfig(testRedisIntegrationName, "docker://abc123")
+		s.Schedule([]integration.Config{config})
+		sender.waitForCollectedConfigs(t, 1)
+		waitForNextCollectionScheduled(t, s, config)
 
-	s.Unschedule([]integration.Config{config})
-	_, _, ok := watchedConfigState(s, config)
-	assert.False(t, ok)
+		s.Unschedule([]integration.Config{config})
+		_, _, ok := watchedConfigState(s, config)
+		assert.False(t, ok)
 
-	mockClock.Add(2 * time.Hour)
-	s.enqueueDueCollections()
+		mockClock.Add(2 * time.Hour)
+		s.enqueueDueCollections()
 
-	assert.Len(t, sender.recordedCollectedConfigs(), 1)
+		assert.Len(t, sender.recordedCollectedConfigs(), 1)
+
+	})
 }
 
 func TestSchedulerContinuesHeartbeatingAfterEmptyCollection(t *testing.T) {
-	mockClock := clock.NewMock()
-	sender := &recordingCollectedConfigSender{}
-	collector := &recordingConfigCollector{
-		files: []ConfigFile{
+	synctest.Test(t, func(t *testing.T) {
+
+		mockClock := clock.NewMock()
+		sender := &recordingCollectedConfigSender{}
+		collector := &recordingConfigCollector{
+			files: []ConfigFile{
+				{
+					Path:    "/etc/redis/redis.conf",
+					Content: []byte("port 6379\n"),
+				},
+			},
+		}
+		s := newADSchedulerWithConfig(
+			targetResolver{},
+			map[RuntimeType]configReaderFactory{RuntimeDocker: fakeConfigReaderFactory(fakeConfigReader{runtime: RuntimeDocker})},
+			map[string]ConfigCollector{testRedisIntegrationName: collector},
+			sender,
+			adSchedulerConfig{
+				heartbeatInterval:      time.Hour,
+				heartbeatJitter:        0,
+				heartbeatRetryInterval: time.Minute,
+				heartbeatCheckInterval: time.Minute,
+				clock:                  mockClock,
+				jitter:                 fixedJitter(0),
+			},
+		)
+		defer s.Stop()
+
+		config := checkConfig(testRedisIntegrationName, "docker://abc123")
+		s.Schedule([]integration.Config{
+			config,
+		})
+
+		sender.waitForCollectedConfigs(t, 1)
+		waitForNextCollectionScheduled(t, s, config)
+		collector.setFiles(nil)
+
+		mockClock.Add(time.Hour)
+		collector.waitForRuns(t, 2)
+		assert.Len(t, sender.recordedCollectedConfigs(), 1)
+		waitForNextCollectionScheduled(t, s, config)
+
+		collector.setFiles([]ConfigFile{
 			{
 				Path:    "/etc/redis/redis.conf",
-				Content: []byte("port 6379\n"),
+				Content: []byte("port 6380\n"),
 			},
-		},
-	}
-	s := newADSchedulerWithConfig(
-		targetResolver{},
-		map[RuntimeType]configReaderFactory{RuntimeDocker: fakeConfigReaderFactory(fakeConfigReader{runtime: RuntimeDocker})},
-		map[string]ConfigCollector{testRedisIntegrationName: collector},
-		sender,
-		adSchedulerConfig{
-			heartbeatInterval:      time.Hour,
-			heartbeatJitter:        0,
-			heartbeatRetryInterval: time.Minute,
-			heartbeatCheckInterval: time.Minute,
-			clock:                  mockClock,
-			jitter:                 fixedJitter(0),
-		},
-	)
-	defer s.Stop()
+		})
 
-	config := checkConfig(testRedisIntegrationName, "docker://abc123")
-	s.Schedule([]integration.Config{
-		config,
+		mockClock.Add(time.Hour)
+		collectedConfigs := sender.waitForCollectedConfigs(t, 2)
+		assert.Equal(t, []byte("port 6380\n"), collectedConfigs[1].ConfigFiles[0].Content)
+
 	})
-
-	sender.waitForCollectedConfigs(t, 1)
-	waitForNextCollectionScheduled(t, s, config)
-	collector.setFiles(nil)
-
-	mockClock.Add(time.Hour)
-	collector.waitForRuns(t, 2)
-	assert.Len(t, sender.recordedCollectedConfigs(), 1)
-	waitForNextCollectionScheduled(t, s, config)
-
-	collector.setFiles([]ConfigFile{
-		{
-			Path:    "/etc/redis/redis.conf",
-			Content: []byte("port 6380\n"),
-		},
-	})
-
-	mockClock.Add(time.Hour)
-	collectedConfigs := sender.waitForCollectedConfigs(t, 2)
-	assert.Equal(t, []byte("port 6380\n"), collectedConfigs[1].ConfigFiles[0].Content)
 }
 
 func TestSchedulerRetriesAfterFailedSend(t *testing.T) {
-	mockClock := clock.NewMock()
-	sender := &recordingCollectedConfigSender{err: errors.New("send failed")}
-	collector := &recordingConfigCollector{
-		files: []ConfigFile{
-			{
-				Path:    "/etc/redis/redis.conf",
-				Content: []byte("port 6379\n"),
+	synctest.Test(t, func(t *testing.T) {
+
+		mockClock := clock.NewMock()
+		sender := &recordingCollectedConfigSender{err: errors.New("send failed")}
+		collector := &recordingConfigCollector{
+			files: []ConfigFile{
+				{
+					Path:    "/etc/redis/redis.conf",
+					Content: []byte("port 6379\n"),
+				},
 			},
-		},
-	}
-	s := newADSchedulerWithConfig(
-		targetResolver{},
-		map[RuntimeType]configReaderFactory{RuntimeDocker: fakeConfigReaderFactory(fakeConfigReader{runtime: RuntimeDocker})},
-		map[string]ConfigCollector{testRedisIntegrationName: collector},
-		sender,
-		adSchedulerConfig{
-			heartbeatInterval:      time.Hour,
-			heartbeatJitter:        0,
-			heartbeatRetryInterval: time.Minute,
-			heartbeatCheckInterval: time.Minute,
-			clock:                  mockClock,
-			jitter:                 fixedJitter(0),
-		},
-	)
-	defer s.Stop()
+		}
+		s := newADSchedulerWithConfig(
+			targetResolver{},
+			map[RuntimeType]configReaderFactory{RuntimeDocker: fakeConfigReaderFactory(fakeConfigReader{runtime: RuntimeDocker})},
+			map[string]ConfigCollector{testRedisIntegrationName: collector},
+			sender,
+			adSchedulerConfig{
+				heartbeatInterval:      time.Hour,
+				heartbeatJitter:        0,
+				heartbeatRetryInterval: time.Minute,
+				heartbeatCheckInterval: time.Minute,
+				clock:                  mockClock,
+				jitter:                 fixedJitter(0),
+			},
+		)
+		defer s.Stop()
 
-	config := checkConfig(testRedisIntegrationName, "docker://abc123")
-	s.Schedule([]integration.Config{config})
-	sender.waitForCollectedConfigs(t, 1)
-	require.Eventually(t, func() bool {
-		nextCollection, inFlight, ok := watchedConfigState(s, config)
-		return ok && !inFlight && nextCollection.Equal(mockClock.Now().Add(time.Minute))
-	}, time.Second, 10*time.Millisecond)
+		config := checkConfig(testRedisIntegrationName, "docker://abc123")
+		s.Schedule([]integration.Config{config})
+		sender.waitForCollectedConfigs(t, 1)
+		require.Eventually(t, func() bool {
+			nextCollection, inFlight, ok := watchedConfigState(s, config)
+			return ok && !inFlight && nextCollection.Equal(mockClock.Now().Add(time.Minute))
+		}, time.Second, 10*time.Millisecond)
 
-	sender.setErr(nil)
-	mockClock.Add(time.Minute)
+		sender.setErr(nil)
+		mockClock.Add(time.Minute)
 
-	collectedConfigs := sender.waitForCollectedConfigs(t, 2)
-	assert.Equal(t, collectedConfigs[0], collectedConfigs[1])
-	waitForNextCollectionScheduled(t, s, config)
+		collectedConfigs := sender.waitForCollectedConfigs(t, 2)
+		assert.Equal(t, collectedConfigs[0], collectedConfigs[1])
+		waitForNextCollectionScheduled(t, s, config)
+
+	})
 }
 
 func TestSchedulerRetriesFailedSendBeforeExistingHeartbeat(t *testing.T) {
