@@ -62,6 +62,8 @@ go_library(
         "//comp/metadata/inventorychecks/fx",
         "//comp/networkconfigmanagement/def",
         "//comp/networkconfigmanagement/fx",
+        "//comp/networkdevices/gnmistatus/def",
+        "//comp/networkdevices/gnmistatus/fx",
         "//comp/networkpath/traceroute/def",
         "//comp/networkpath/traceroute/fx-remote",
         "//comp/serializer/logscompression/fx",
