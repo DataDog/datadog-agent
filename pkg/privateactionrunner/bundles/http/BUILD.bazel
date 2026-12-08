@@ -31,7 +31,9 @@ dd_agent_go_test(
         "basic_runner_credential_smoke_test.go",
         "helper_test.go",
         "raw_request_test.go",
+        "redirect_test.go",
         "request_test.go",
+        "user_oauth2_token_test.go",
     ],
     embed = [":http"],
     deps = [
