@@ -123,10 +123,10 @@ func TestLifecycle(t *testing.T) {
 	require.Len(t, closed, 1)
 	assert.Equal(t, must(w.Payloads()), must(closed[0].Payloads()))
 
-	require.NoError(t, s.Finish(w))
+	require.NoError(t, w.Finish())
 	assert.Equal(t, uint64(0), s.Used())
 	assert.Empty(t, tree(t, s.root.Name()))
-	require.NoError(t, s.Finish(w))
+	require.NoError(t, w.Finish())
 	_, err = w.Payloads()
 	assert.ErrorIs(t, err, os.ErrClosed)
 	_, err = w.Open(Payload{client: "c1", seq: 1})
@@ -144,7 +144,7 @@ func TestWindowStates(t *testing.T) {
 	empty := must(s.CloseWindow(100))
 	assert.Empty(t, must(empty.Payloads()))
 	assert.Empty(t, tree(t, s.root.Name()))
-	require.NoError(t, s.Finish(empty))
+	require.NoError(t, empty.Finish())
 
 	require.NoError(t, s.OpenWindow(100))
 	require.NoError(t, commit(s, "c", 100, 1, "x"))
@@ -153,7 +153,7 @@ func TestWindowStates(t *testing.T) {
 	_, err = s.CloseWindow(100)
 	assert.ErrorIs(t, err, ErrNotOpen)
 	assert.ErrorIs(t, s.OpenWindow(100), ErrAggregating)
-	require.NoError(t, s.Finish(w))
+	require.NoError(t, w.Finish())
 	require.NoError(t, s.OpenWindow(100))
 	assert.Equal(t, uint64(0), s.Used())
 	assert.Empty(t, tree(t, abs(s, areaTmp)))
@@ -170,7 +170,7 @@ func TestCapacity(t *testing.T) {
 	assert.Equal(t, uint64(10), s.Used())
 	assert.Empty(t, tree(t, abs(s, areaTmp)))
 
-	require.NoError(t, s.Finish(must(s.CloseWindow(100))))
+	require.NoError(t, must(s.CloseWindow(100)).Finish())
 	require.NoError(t, s.OpenWindow(200))
 	require.NoError(t, commit(s, "c", 200, 3, "xxx"))
 }
@@ -242,10 +242,10 @@ func TestIOErrors(t *testing.T) {
 	w := must(s.CloseWindow(100))
 
 	restore = replaceWithFile(abs(s, areaOld))
-	assert.ErrorIs(t, s.Finish(w), ErrIO)
+	assert.ErrorIs(t, w.Finish(), ErrIO)
 	assert.Equal(t, uint64(2), s.Used())
 	restore()
-	require.NoError(t, s.Finish(w))
+	require.NoError(t, w.Finish())
 	assert.Equal(t, uint64(0), s.Used())
 
 	require.NoError(t, os.WriteFile(abs(s, s.newDir(200)), nil, filePerm))
@@ -356,7 +356,7 @@ func TestCommitRacesCloseWindow(t *testing.T) {
 			assert.Empty(t, tree(t, abs(s, areaTmp)), "round %d", round)
 			assert.Equal(t, bytes, s.Used(), "round %d", round)
 			assert.Equal(t, bytes, diskBytes(t, s), "round %d", round)
-			require.NoError(t, s.Finish(w))
+			require.NoError(t, w.Finish())
 			require.Equal(t, uint64(0), s.Used(), "round %d", round)
 			require.Empty(t, tree(t, s.root.Name()), "round %d", round)
 		}
@@ -394,7 +394,7 @@ func TestRestart(t *testing.T) {
 
 	require.NoError(t, commit(s, "a", 5, 2, "z"))
 	assert.Equal(t, uint64(6), s.Used())
-	require.NoError(t, s.Finish(closed[0]))
+	require.NoError(t, closed[0].Finish())
 	assert.Equal(t, uint64(3), s.Used())
 }
 
@@ -404,8 +404,8 @@ func TestRetry(t *testing.T) {
 	require.NoError(t, s.OpenWindow(6))
 	require.NoError(t, commit(s, "b", 6, 1, "yyy"))
 	w := must(s.CloseWindow(6))
-	require.NoError(t, s.Retry(w))
-	require.NoError(t, s.Retry(w))
+	require.NoError(t, w.Retry())
+	require.NoError(t, w.Retry())
 	assert.Equal(t, 2, w.Attempt())
 	assert.Equal(t, "yyy", readPayload(w, Payload{client: "b", seq: 1}))
 	assert.Equal(t, []string{"cur/6.2", "cur/6.2/b.1"}, tree(t, root))
@@ -415,8 +415,8 @@ func TestRetry(t *testing.T) {
 	require.Len(t, closed, 1)
 	assert.Equal(t, 2, closed[0].Attempt())
 	assert.Equal(t, uint64(3), s.Used())
-	require.NoError(t, s.Finish(closed[0]))
-	assert.ErrorIs(t, s.Retry(closed[0]), os.ErrClosed)
+	require.NoError(t, closed[0].Finish())
+	assert.ErrorIs(t, closed[0].Retry(), os.ErrClosed)
 	assert.Empty(t, tree(t, root))
 }
 

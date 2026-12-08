@@ -30,10 +30,10 @@
 //
 // # Concurrency
 //
-// OpenWindow, CloseWindow, Retry, Finish, Windows and the methods of a Window drive the windows
-// and must be called from one goroutine. Readers returned by Window.Open may be used anywhere.
-// Uploads (CreateTmp and the methods of a Tmp), Exists and Used may run concurrently with
-// everything but Close. A Tmp must not be used concurrently.
+// OpenWindow, CloseWindow, Windows and the methods of a Window drive the windows and must be
+// called from one goroutine. Readers returned by Window.Open may be used anywhere. Uploads
+// (CreateTmp and the methods of a Tmp), Exists and Used may run concurrently with everything but
+// Close. A Tmp must not be used concurrently.
 //
 // The spool does not detect duplicate payloads. Callers must check Exists before uploading a
 // payload, and must not upload the same (ts, client, seq) twice at the same time.
@@ -347,47 +347,6 @@ func (s *Spool) CloseWindow(ts Timestamp) (*Window, error) {
 	return w, nil
 }
 
-// Retry starts the next aggregation attempt of a closed window. The attempt is kept on disk, so it
-// survives restarts, except for a window without payloads. Readers opened from its payloads must
-// be closed first. After an ErrIO the window is unchanged. Retry returns os.ErrClosed after
-// Finish.
-func (s *Spool) Retry(w *Window) error {
-	if w.done {
-		return os.ErrClosed
-	}
-	if w.dir != "" {
-		next := s.curDir(w.ts, w.attempt+1)
-		if err := s.root.Rename(w.dir, next); err != nil {
-			return ioErr("retry window", err)
-		}
-		w.dir = next
-	}
-	w.attempt++
-	return nil
-}
-
-// Finish removes a closed window and frees its bytes. Readers opened from its payloads must be
-// closed first. After an ErrIO the window is unchanged, and Finish can be retried. Finishing a
-// finished window does nothing. Other handles to the window must not be used afterwards.
-func (s *Spool) Finish(w *Window) error {
-	if w.done || w.dir == "" {
-		w.done = true
-		return nil
-	}
-	_, bytes, err := s.listPayloads(w.dir, false)
-	if err == nil {
-		err = s.root.Rename(w.dir, filepath.Join(areaOld, formatTS(w.ts)+"."+rand.Text()))
-	}
-	if err != nil {
-		return ioErr("finish window", err)
-	}
-	w.done = true
-	s.used.Add(-bytes)
-	// Removal is best effort: whatever is left in old is removed by later calls, or by New.
-	_ = s.empty(areaOld)
-	return nil
-}
-
 // Windows returns the open windows and new handles to the windows being aggregated, both sorted
 // by timestamp. It is meant for resuming, at startup, the windows the previous process did not
 // finish: the handles are distinct from any returned earlier (see Window handles).
@@ -477,6 +436,47 @@ func (w *Window) Open(p Payload) (io.ReadCloser, error) {
 		return nil, ioErr("open payload", err)
 	}
 	return f, nil
+}
+
+// Retry starts the next aggregation attempt of a closed window. The attempt is kept on disk, so it
+// survives restarts, except for a window without payloads. Readers opened from its payloads must
+// be closed first. After an ErrIO the window is unchanged. Retry returns os.ErrClosed after
+// Finish.
+func (w *Window) Retry() error {
+	if w.done {
+		return os.ErrClosed
+	}
+	if w.dir != "" {
+		next := w.s.curDir(w.ts, w.attempt+1)
+		if err := w.s.root.Rename(w.dir, next); err != nil {
+			return ioErr("retry window", err)
+		}
+		w.dir = next
+	}
+	w.attempt++
+	return nil
+}
+
+// Finish removes a closed window and frees its bytes. Readers opened from its payloads must be
+// closed first. After an ErrIO the window is unchanged, and Finish can be retried. Finishing a
+// finished window does nothing. Other handles to the window must not be used afterwards.
+func (w *Window) Finish() error {
+	if w.done || w.dir == "" {
+		w.done = true
+		return nil
+	}
+	_, bytes, err := w.s.listPayloads(w.dir, false)
+	if err == nil {
+		err = w.s.root.Rename(w.dir, filepath.Join(areaOld, formatTS(w.ts)+"."+rand.Text()))
+	}
+	if err != nil {
+		return ioErr("finish window", err)
+	}
+	w.done = true
+	w.s.used.Add(-bytes)
+	// Removal is best effort: whatever is left in old is removed by later calls, or by New.
+	_ = w.s.empty(areaOld)
+	return nil
 }
 
 // listPayloads returns the payloads in dir and their total size. With prune, it also removes the
