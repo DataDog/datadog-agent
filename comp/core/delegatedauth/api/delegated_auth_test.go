@@ -427,53 +427,53 @@ func TestResolveTokenURL(t *testing.T) {
 	cfg := mock.NewFromYAML(t, `dd_url: "https://agent.datadoghq.com"`)
 
 	t.Run("empty targetSite falls back to the agent's primary site", func(t *testing.T) {
-		got, err := resolveTokenURL(cfg, "")
+		got, err := ResolveTokenURL(cfg, "")
 		require.NoError(t, err)
 		assert.Equal(t, "https://api.datadoghq.com/api/v2/intake-key", got)
 	})
 
 	t.Run("non-empty targetSite overrides the primary site", func(t *testing.T) {
-		got, err := resolveTokenURL(cfg, "https://agent.datad0g.com")
+		got, err := ResolveTokenURL(cfg, "https://agent.datad0g.com")
 		require.NoError(t, err)
 		assert.Equal(t, "https://api.datad0g.com/api/v2/intake-key", got)
 	})
 
 	t.Run("custom DNS target is preserved", func(t *testing.T) {
-		got, err := resolveTokenURL(cfg, "https://intake.example.com")
+		got, err := ResolveTokenURL(cfg, "https://intake.example.com")
 		require.NoError(t, err)
 		assert.Equal(t, "https://intake.example.com/api/v2/intake-key", got)
 	})
 
 	t.Run("bare custom DNS target defaults to HTTPS", func(t *testing.T) {
-		got, err := resolveTokenURL(cfg, "intake.example.internal:8443")
+		got, err := ResolveTokenURL(cfg, "intake.example.internal:8443")
 		require.NoError(t, err)
 		assert.Equal(t, "https://intake.example.internal:8443/api/v2/intake-key", got)
 	})
 
 	t.Run("protocol-relative Datadog target uses its API domain", func(t *testing.T) {
-		got, err := resolveTokenURL(cfg, "//orchestrator.second-org.us3.datadoghq.com")
+		got, err := ResolveTokenURL(cfg, "//orchestrator.second-org.us3.datadoghq.com")
 		require.NoError(t, err)
 		assert.Equal(t, "https://api.us3.datadoghq.com/api/v2/intake-key", got)
 	})
 
 	t.Run("protocol-relative custom target preserves port and path", func(t *testing.T) {
-		got, err := resolveTokenURL(cfg, "//intake.example.internal:8443/proxy")
+		got, err := ResolveTokenURL(cfg, "//intake.example.internal:8443/proxy")
 		require.NoError(t, err)
 		assert.Equal(t, "https://intake.example.internal:8443/proxy/api/v2/intake-key", got)
 	})
 
 	t.Run("relative target without a host is rejected", func(t *testing.T) {
-		_, err := resolveTokenURL(cfg, "///orchestrator.example.com")
+		_, err := ResolveTokenURL(cfg, "///orchestrator.example.com")
 		require.ErrorContains(t, err, "must use HTTPS")
 	})
 
 	t.Run("custom DNS target rejects plaintext HTTP", func(t *testing.T) {
-		_, err := resolveTokenURL(cfg, "http://intake.example.com")
+		_, err := ResolveTokenURL(cfg, "http://intake.example.com")
 		require.ErrorContains(t, err, "must use HTTPS")
 	})
 
 	t.Run("known Datadog HTTP target is upgraded to its HTTPS API domain", func(t *testing.T) {
-		got, err := resolveTokenURL(cfg, "http://agent.datadoghq.com")
+		got, err := ResolveTokenURL(cfg, "http://agent.datadoghq.com")
 		require.NoError(t, err)
 		assert.Equal(t, "https://api.datadoghq.com/api/v2/intake-key", got)
 	})
@@ -481,7 +481,7 @@ func TestResolveTokenURL(t *testing.T) {
 	// The primary dd_url may legitimately point at an HTTP proxy.
 	t.Run("empty targetSite falling back to an unrecognized primary site (e.g. a proxy) still resolves", func(t *testing.T) {
 		proxyCfg := mock.NewFromYAML(t, `dd_url: "https://my-proxy.internal"`)
-		got, err := resolveTokenURL(proxyCfg, "")
+		got, err := ResolveTokenURL(proxyCfg, "")
 		require.NoError(t, err)
 		assert.Equal(t, "https://my-proxy.internal/api/v2/intake-key", got)
 	})

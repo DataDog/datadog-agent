@@ -10,6 +10,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"sync"
 	"testing"
 	"time"
 
@@ -2506,4 +2507,443 @@ func TestAddInstanceEndpointRegistration(t *testing.T) {
 			})
 		}
 	}
+}
+
+// --- shared credential cache (WIF-201) ---
+
+const sharedTestSite = "https://agent.datadoghq.com"
+
+// newSharedCredentialComponent returns a component whose intake-key exchange is stubbed, along
+// with a pointer to the number of exchanges performed.
+func newSharedCredentialComponent(t *testing.T) (*delegatedAuthComponent, *clock.Mock, *int) {
+	t.Helper()
+	mockClock := clock.NewMock()
+	comp := &delegatedAuthComponent{
+		clock:       mockClock,
+		config:      mock.New(t),
+		credentials: make(map[credentialKey]*credentialCell),
+	}
+	var mu sync.Mutex
+	calls := 0
+	comp.exchangeAPIKey = func(context.Context, *authInstance) (*string, error) {
+		mu.Lock()
+		defer mu.Unlock()
+		calls++
+		key := fmt.Sprintf("key-%d", calls)
+		return &key, nil
+	}
+	return comp, mockClock, &calls
+}
+
+func sharedTestInstance(configKey string, providerConfig common.ProviderConfig, orgUUID, targetSite string) *authInstance {
+	name, region := providerStatus(providerConfig)
+	return &authInstance{
+		endpointRegistration:  endpointRegistration{orgUUID: orgUUID, targetSite: targetSite},
+		apiKeyConfigKey:       configKey,
+		providerName:          name,
+		providerRegion:        region,
+		credentialFingerprint: providerFingerprint(providerConfig),
+		refreshInterval:       time.Hour,
+		backoff:               newBackoff(time.Hour, maxBackoffInterval),
+		done:                  make(chan struct{}),
+	}
+}
+
+func awsTestConfig() *cloudauthconfig.AWSProviderConfig {
+	return &cloudauthconfig.AWSProviderConfig{Region: "us-east-1"}
+}
+
+func TestSharedCredentialCollapsesExchangesForSameOrgSiteAndProvider(t *testing.T) {
+	comp, mockClock, calls := newSharedCredentialComponent(t)
+	awsConfig := awsTestConfig()
+
+	logs := sharedTestInstance("logs_config.additional_endpoints[0][org-a]", awsConfig, "org-a", sharedTestSite)
+	sbom := sharedTestInstance("sbom.additional_endpoints[0][org-a]", awsConfig, "org-a", sharedTestSite)
+
+	logsKey, logsFetchedAt, err := comp.fetchSharedAPIKey(context.Background(), logs)
+	require.NoError(t, err)
+	assert.Equal(t, "key-1", logsKey)
+
+	mockClock.Add(10 * time.Minute)
+
+	sbomKey, sbomFetchedAt, err := comp.fetchSharedAPIKey(context.Background(), sbom)
+	require.NoError(t, err)
+	assert.Equal(t, 1, *calls, "the second instance should reuse the first instance's exchange")
+	assert.Equal(t, "key-1", sbomKey)
+	assert.Equal(t, logsFetchedAt, sbomFetchedAt, "a reused key reports when it was actually exchanged")
+}
+
+func TestSharedCredentialGroupsPipelineHostsThatResolveToOneExchangeURL(t *testing.T) {
+	// The configured target is a product-specific intake host, but the proof is exchanged against
+	// the normalized API domain. Grouping on the raw host would split the very instances this is
+	// meant to collapse, since a dual-shipping Agent names a different host per pipeline.
+	comp, _, calls := newSharedCredentialComponent(t)
+	awsConfig := awsTestConfig()
+
+	for _, host := range []string{
+		"https://agent.us3.datadoghq.com",
+		"https://agent-http-intake.logs.us3.datadoghq.com/v1/input",
+		"https://intake.profile.us3.datadoghq.com/api/v2/profile",
+	} {
+		key, _, err := comp.fetchSharedAPIKey(context.Background(), sharedTestInstance(host, awsConfig, "org-a", host))
+		require.NoError(t, err)
+		assert.Equal(t, "key-1", key, "every pipeline host for one site must get the same key")
+	}
+
+	assert.Equal(t, 1, *calls, "hosts resolving to the same intake-key URL must share one exchange")
+	assert.Len(t, comp.credentials, 1)
+}
+
+func TestSharedCredentialSeparatesDistinctExchanges(t *testing.T) {
+	awsEast := awsTestConfig()
+
+	for _, tc := range []struct {
+		name  string
+		other *authInstance
+	}{
+		{"different org", sharedTestInstance("b", awsEast, "org-b", sharedTestSite)},
+		{"different site", sharedTestInstance("b", awsEast, "org-a", "https://agent.datadoghq.eu")},
+		{"different region", sharedTestInstance("b", &cloudauthconfig.AWSProviderConfig{Region: "us-west-2"}, "org-a", sharedTestSite)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			comp, _, calls := newSharedCredentialComponent(t)
+			base := sharedTestInstance("a", awsEast, "org-a", sharedTestSite)
+
+			_, _, err := comp.fetchSharedAPIKey(context.Background(), base)
+			require.NoError(t, err)
+			_, _, err = comp.fetchSharedAPIKey(context.Background(), tc.other)
+			require.NoError(t, err)
+
+			assert.Equal(t, 2, *calls, "instances with different exchange identities must not share")
+		})
+	}
+}
+
+func TestSharedCredentialIsNotUsedForOIDC(t *testing.T) {
+	// OIDC re-reads its token file on every exchange so an out-of-band rotation is picked up at
+	// the next refresh. Sharing by age would hold a key minted from a superseded token.
+	oidcConfig := &cloudauthconfig.OIDCProviderConfig{TokenFile: "/var/run/secrets/token"}
+	require.Empty(t, providerFingerprint(oidcConfig), "OIDC must not be shareable")
+
+	comp, _, calls := newSharedCredentialComponent(t)
+	first := sharedTestInstance("a", oidcConfig, "org-a", sharedTestSite)
+	second := sharedTestInstance("b", oidcConfig, "org-a", sharedTestSite)
+
+	firstKey, _, err := comp.fetchSharedAPIKey(context.Background(), first)
+	require.NoError(t, err)
+	secondKey, _, err := comp.fetchSharedAPIKey(context.Background(), second)
+	require.NoError(t, err)
+
+	assert.Equal(t, 2, *calls)
+	assert.Equal(t, "key-1", firstKey)
+	assert.Equal(t, "key-2", secondKey)
+	assert.Empty(t, comp.credentials, "a non-shareable instance should not populate the cache")
+}
+
+func TestSharedCredentialNeverLetsAnInstanceReuseItsOwnKey(t *testing.T) {
+	// Regression: reuse used to be decided on age alone. The refresh timer carries +/-10% jitter,
+	// so an instance routinely wakes while its own key is younger than the refresh interval. If
+	// that counted as reusable, a lone instance would skip the exchange its timer came due for
+	// and rewrite the key it already had, firing every config OnUpdate callback for nothing.
+	mockConfig := mock.New(t)
+	comp, mockClock, calls := newSharedCredentialComponent(t)
+	comp.config = mockConfig
+	lone := sharedTestInstance("api_key", awsTestConfig(), "org-a", sharedTestSite)
+
+	_, _, err := comp.refreshAndWriteAPIKey(context.Background(), lone)
+	require.NoError(t, err)
+	require.Equal(t, 1, *calls)
+	require.Equal(t, "key-1", mockConfig.GetString("api_key"))
+
+	// The timer fires early, as jitter allows: the key is 54 minutes old against a 60 minute
+	// interval, but it is this instance's own key, so it must still be exchanged.
+	mockClock.Add(54 * time.Minute)
+	_, _, err = comp.refreshAndWriteAPIKey(context.Background(), lone)
+	require.NoError(t, err)
+
+	assert.Equal(t, 2, *calls, "an instance must refresh on its own cadence, not reuse its own key")
+	assert.Equal(t, "key-2", mockConfig.GetString("api_key"))
+}
+
+func TestSharedCredentialAdoptsOnlyASiblingsNewerExchange(t *testing.T) {
+	comp, mockClock, calls := newSharedCredentialComponent(t)
+	awsConfig := awsTestConfig()
+	first := sharedTestInstance("logs_config.api_key", awsConfig, "org-a", sharedTestSite)
+	second := sharedTestInstance("apm_config.api_key", awsConfig, "org-a", sharedTestSite)
+
+	// first exchanges; second adopts that exchange rather than making its own.
+	_, _, err := comp.refreshAndWriteAPIKey(context.Background(), first)
+	require.NoError(t, err)
+	mockClock.Add(5 * time.Minute)
+	_, age, err := comp.refreshAndWriteAPIKey(context.Background(), second)
+	require.NoError(t, err)
+	require.Equal(t, 1, *calls)
+	assert.Equal(t, 5*time.Minute, age, "the adopted key reports the age it was exchanged at")
+
+	// second comes due again with nothing newer in the cell, so it exchanges for the group.
+	mockClock.Add(56 * time.Minute)
+	_, age, err = comp.refreshAndWriteAPIKey(context.Background(), second)
+	require.NoError(t, err)
+	assert.Equal(t, 2, *calls)
+	assert.Zero(t, age, "an instance that exchanged for itself holds a zero-age key")
+
+	// first now adopts second's exchange instead of making a third.
+	_, _, err = comp.refreshAndWriteAPIKey(context.Background(), first)
+	require.NoError(t, err)
+	assert.Equal(t, 2, *calls, "the group converges on one exchange per interval")
+}
+
+func TestSharedCredentialDoesNotCacheFailures(t *testing.T) {
+	comp, _, calls := newSharedCredentialComponent(t)
+	exchange := comp.exchangeAPIKey
+	failing := true
+	comp.exchangeAPIKey = func(ctx context.Context, instance *authInstance) (*string, error) {
+		if failing {
+			failing = false
+			return nil, errors.New("intake-key unavailable")
+		}
+		return exchange(ctx, instance)
+	}
+
+	awsConfig := awsTestConfig()
+	first := sharedTestInstance("a", awsConfig, "org-a", sharedTestSite)
+	second := sharedTestInstance("b", awsConfig, "org-a", sharedTestSite)
+
+	_, _, err := comp.fetchSharedAPIKey(context.Background(), first)
+	require.Error(t, err)
+
+	for _, cell := range comp.credentials {
+		assert.Empty(t, cell.apiKey, "a failed exchange must leave the group's cell untouched")
+		assert.True(t, cell.fetchedAt.IsZero())
+	}
+
+	key, _, err := comp.fetchSharedAPIKey(context.Background(), second)
+	require.NoError(t, err, "a sibling's failure must not be cached against the group")
+	assert.Equal(t, "key-1", key)
+	assert.Equal(t, 1, *calls)
+}
+
+func TestSharedCredentialKeepsServingSiblingsAfterALaterFailure(t *testing.T) {
+	// A failure after a successful exchange must not evict the group's key: siblings that have
+	// not yet reached their own interval should keep adopting it.
+	comp, mockClock, _ := newSharedCredentialComponent(t)
+	awsConfig := awsTestConfig()
+	first := sharedTestInstance("a", awsConfig, "org-a", sharedTestSite)
+	second := sharedTestInstance("b", awsConfig, "org-a", sharedTestSite)
+
+	_, _, err := comp.fetchSharedAPIKey(context.Background(), first)
+	require.NoError(t, err)
+
+	comp.exchangeAPIKey = func(context.Context, *authInstance) (*string, error) {
+		return nil, errors.New("intake-key unavailable")
+	}
+	mockClock.Add(10 * time.Minute)
+
+	key, _, err := comp.fetchSharedAPIKey(context.Background(), second)
+	require.NoError(t, err)
+	assert.Equal(t, "key-1", key)
+}
+
+func TestSharedCredentialValidatesWritebackTargetBeforeReuse(t *testing.T) {
+	mockConfig := mock.New(t)
+	mockConfig.SetInTest("additional_endpoints", map[string][]string{})
+
+	comp, _, calls := newSharedCredentialComponent(t)
+	comp.config = mockConfig
+	awsConfig := awsTestConfig()
+
+	primed := sharedTestInstance("a", awsConfig, "org-a", sharedTestSite)
+	_, _, err := comp.fetchSharedAPIKey(context.Background(), primed)
+	require.NoError(t, err)
+	require.Equal(t, 1, *calls)
+
+	// Same exchange identity, but its endpoint was removed from config: reusing the group's key
+	// must still be refused, because a cache hit skips authenticate's own target check.
+	removed := sharedTestInstance("b", awsConfig, "org-a", sharedTestSite)
+	removed.additionalEndpointDomain = "https://removed.example.com"
+	removed.additionalEndpointsConfigKey = "additional_endpoints"
+	removed.originalDirective = "DELA[org-a, aws]"
+	removed.lastWrittenValue = "DELA[org-a, aws]"
+
+	_, _, err = comp.fetchSharedAPIKey(context.Background(), removed)
+	require.ErrorIs(t, err, errWritebackTargetChanged)
+	assert.Equal(t, 1, *calls)
+}
+
+func TestSharedCredentialStillWritesBackToEveryInstanceSlot(t *testing.T) {
+	// Sharing collapses the network exchange, not the per-instance writeback: every slot that
+	// held a directive must still receive the key.
+	mockConfig := mock.New(t)
+	comp, mockClock, calls := newSharedCredentialComponent(t)
+	comp.config = mockConfig
+	awsConfig := awsTestConfig()
+
+	logs := sharedTestInstance("logs_config.api_key", awsConfig, "org-a", sharedTestSite)
+	apm := sharedTestInstance("apm_config.api_key", awsConfig, "org-a", sharedTestSite)
+
+	wrote, _, err := comp.refreshAndWriteAPIKey(context.Background(), logs)
+	require.NoError(t, err)
+	require.True(t, wrote)
+
+	mockClock.Add(10 * time.Minute)
+
+	wrote, age, err := comp.refreshAndWriteAPIKey(context.Background(), apm)
+	require.NoError(t, err)
+	require.True(t, wrote, "an instance that adopted a sibling's key must still write it")
+
+	assert.Equal(t, 1, *calls)
+	assert.Equal(t, 10*time.Minute, age)
+	assert.Equal(t, "key-1", mockConfig.GetString("logs_config.api_key"))
+	assert.Equal(t, "key-1", mockConfig.GetString("apm_config.api_key"))
+}
+
+func TestSharedCredentialConcurrentSiblingsExchangeOnce(t *testing.T) {
+	comp, _, calls := newSharedCredentialComponent(t)
+	awsConfig := awsTestConfig()
+
+	release := make(chan struct{})
+	entered := make(chan struct{}, 1)
+	exchange := comp.exchangeAPIKey
+	comp.exchangeAPIKey = func(ctx context.Context, instance *authInstance) (*string, error) {
+		select {
+		case entered <- struct{}{}:
+			<-release // hold the gate until every sibling is queued behind it
+		default:
+		}
+		return exchange(ctx, instance)
+	}
+
+	const siblings = 8
+	keys := make([]string, siblings)
+	var wg sync.WaitGroup
+	for i := range siblings {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			instance := sharedTestInstance(fmt.Sprintf("slot-%d", i), awsConfig, "org-a", sharedTestSite)
+			key, _, err := comp.fetchSharedAPIKey(context.Background(), instance)
+			assert.NoError(t, err)
+			keys[i] = key
+		}()
+	}
+
+	<-entered
+	close(release)
+	wg.Wait()
+
+	assert.Equal(t, 1, *calls, "siblings racing on the cell must produce one request, not one each")
+	for i := range siblings {
+		assert.Equal(t, "key-1", keys[i])
+	}
+}
+
+func TestSharedCredentialWaitHonoursContextCancellation(t *testing.T) {
+	// The gate is held across the network exchange, so a sibling can wait on it for as long as
+	// that request takes. It must still observe its own context being cancelled, otherwise an
+	// instance being replaced would block on an unrelated instance's in-flight request.
+	comp, _, _ := newSharedCredentialComponent(t)
+	awsConfig := awsTestConfig()
+
+	holding := make(chan struct{})
+	release := make(chan struct{})
+	defer close(release)
+	comp.exchangeAPIKey = func(context.Context, *authInstance) (*string, error) {
+		close(holding)
+		<-release
+		key := "key-1"
+		return &key, nil
+	}
+
+	go func() {
+		_, _, _ = comp.fetchSharedAPIKey(context.Background(), sharedTestInstance("a", awsConfig, "org-a", sharedTestSite))
+	}()
+	<-holding
+
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	_, _, err := comp.fetchSharedAPIKey(ctx, sharedTestInstance("b", awsConfig, "org-a", sharedTestSite))
+	require.ErrorIs(t, err, context.Canceled)
+}
+
+func TestAnchoredInterval(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		interval time.Duration
+		age      time.Duration
+		want     time.Duration
+	}{
+		{"freshly exchanged key keeps the full interval", time.Hour, 0, time.Hour},
+		{"adopted key is shortened by its age", time.Hour, 10 * time.Minute, 50 * time.Minute},
+		{"key at the interval is overdue and floored", time.Hour, time.Hour, time.Minute},
+		{"key past the interval is overdue and floored", time.Hour, 2 * time.Hour, time.Minute},
+		{"nearly expired key is floored", time.Hour, 59*time.Minute + 30*time.Second, time.Minute},
+		{"floor never exceeds the interval", 30 * time.Second, 10 * time.Second, 30 * time.Second},
+		{"negative age is ignored", time.Hour, -time.Minute, time.Hour},
+		// Regression: the freshness bound is the instance's refresh interval, but the interval
+		// handed to anchoredInterval carries +/-10% jitter. A key adopted at 55 minutes against a
+		// jittered 54-minute interval must not be granted another full interval, which would
+		// defer the exchange until the key was 109 minutes old on a 60-minute cadence.
+		{"age beyond a jittered-down interval is floored", 54 * time.Minute, 55 * time.Minute, time.Minute},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			assert.Equal(t, tc.want, anchoredInterval(tc.interval, tc.age))
+		})
+	}
+}
+
+func TestCellSupersedes(t *testing.T) {
+	comp, mockClock, _ := newSharedCredentialComponent(t)
+	now := mockClock.Now()
+
+	for _, tc := range []struct {
+		name string
+		cell *credentialCell
+		held time.Time
+		want bool
+	}{
+		{"empty cell", &credentialCell{}, time.Time{}, false},
+		{"first key for a new instance", &credentialCell{apiKey: "k", fetchedAt: now}, time.Time{}, true},
+		{"the instance's own key", &credentialCell{apiKey: "k", fetchedAt: now}, now, false},
+		{"a key older than the one held", &credentialCell{apiKey: "k", fetchedAt: now.Add(-time.Minute)}, now, false},
+		{"a sibling's newer key", &credentialCell{apiKey: "k", fetchedAt: now}, now.Add(-time.Minute), true},
+		{"a key already past the interval", &credentialCell{apiKey: "k", fetchedAt: now.Add(-2 * time.Hour)}, now.Add(-3 * time.Hour), false},
+		{"a key stamped in the future", &credentialCell{apiKey: "k", fetchedAt: now.Add(time.Minute)}, time.Time{}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			assert.Equal(t, tc.want, comp.cellSupersedes(tc.cell, tc.held, time.Hour))
+		})
+	}
+
+	t.Run("no refresh interval", func(t *testing.T) {
+		assert.False(t, comp.cellSupersedes(&credentialCell{apiKey: "k", fetchedAt: now}, time.Time{}, 0))
+	})
+}
+
+func TestSharedCredentialDoesNotGroupUnresolvableTargets(t *testing.T) {
+	// A target that cannot be resolved to an exchange URL has no sound identity to group on.
+	// Such instances exchange alone and authenticate reports the real error.
+	comp, _, calls := newSharedCredentialComponent(t)
+	awsConfig := awsTestConfig()
+
+	first := sharedTestInstance("a", awsConfig, "org-a", "http://intake.example.com")
+	second := sharedTestInstance("b", awsConfig, "org-a", "http://intake.example.com")
+
+	_, _, err := comp.fetchSharedAPIKey(context.Background(), first)
+	require.NoError(t, err)
+	_, _, err = comp.fetchSharedAPIKey(context.Background(), second)
+	require.NoError(t, err)
+
+	assert.Equal(t, 2, *calls)
+	assert.Empty(t, comp.credentials, "an unresolvable target must not create a shared cell")
+}
+
+func TestSharedCredentialRejectsAnExchangeThatReturnsNoKey(t *testing.T) {
+	comp, _, _ := newSharedCredentialComponent(t)
+	comp.exchangeAPIKey = func(context.Context, *authInstance) (*string, error) {
+		return nil, nil
+	}
+
+	_, _, err := comp.fetchSharedAPIKey(context.Background(),
+		sharedTestInstance("a", awsTestConfig(), "org-a", sharedTestSite))
+	require.ErrorContains(t, err, "no API key")
 }
