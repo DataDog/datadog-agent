@@ -645,3 +645,92 @@ func TestNoLegacyFallbackForCustomInstallerBinary(t *testing.T) {
 		}
 	})
 }
+
+func TestWaitForStop(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		family    e2eos.Family
+		responses map[string][]fakeResponse
+		stopped   bool
+		polls     int
+	}{
+		{
+			name:      "linux stopped and never restarted",
+			family:    e2eos.LinuxFamily,
+			responses: map[string][]fakeResponse{linuxPID: {ok("100"), ok("0")}, linuxPIDExp: {ok("0")}},
+			stopped:   true,
+			polls:     1,
+		},
+		{
+			name:      "windows service gone",
+			family:    e2eos.WindowsFamily,
+			responses: map[string][]fakeResponse{windowsPID: {ok("100"), ok("")}, windowsStartTime: {ok("1")}},
+			stopped:   true,
+			polls:     1,
+		},
+		{
+			name:      "linux PID changed",
+			family:    e2eos.LinuxFamily,
+			responses: map[string][]fakeResponse{linuxPID: {ok("100"), ok("200")}, linuxPIDExp: {ok("0")}},
+			stopped:   true,
+			polls:     1,
+		},
+		{
+			name:      "windows start time changed with a reused PID",
+			family:    e2eos.WindowsFamily,
+			responses: map[string][]fakeResponse{windowsPID: {ok("100")}, windowsStartTime: {ok("1"), ok("2")}},
+			stopped:   true,
+			polls:     1,
+		},
+		{
+			name:      "same process keeps polling until it stops",
+			family:    e2eos.WindowsFamily,
+			responses: map[string][]fakeResponse{windowsPID: {ok("100"), ok("100"), ok("100"), ok("100"), ok("")}, windowsStartTime: {ok("1")}},
+			stopped:   true,
+			polls:     4,
+		},
+		{
+			name:      "no change until the budget runs out",
+			family:    e2eos.LinuxFamily,
+			responses: map[string][]fakeResponse{linuxPID: {ok("100")}, linuxPIDExp: {ok("0")}},
+			polls:     10,
+		},
+	} {
+		t.Run(tc.name, synctestRun(func(t *testing.T) {
+			c, host := newTestClient(t, tc.family, tc.responses)
+			pidCommand := linuxPID
+			if tc.family == e2eos.WindowsFamily {
+				pidCommand = windowsPID
+			}
+			ran := false
+			start := time.Now()
+			err := c.WaitForStop(func() { ran = true }, WithRestartBudget(10, 5*time.Second))
+			require.True(t, ran)
+			require.Equal(t, 1+tc.polls, host.count(pidCommand), "one snapshot read, then the polls")
+			require.Equal(t, time.Duration(tc.polls-1)*5*time.Second, time.Since(start))
+			if tc.stopped {
+				require.NoError(t, err)
+			} else {
+				require.ErrorContains(t, err, "error waiting for daemon to stop")
+			}
+		}))
+	}
+}
+
+func TestWaitForStopRejectsInvalidBudget(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		c, host := newTestClient(t, e2eos.LinuxFamily, nil)
+		require.ErrorContains(t, c.WaitForStop(nil, WithRestartBudget(0, time.Second)), "invalid restart budget")
+		require.Empty(t, host.calls)
+	})
+}
+
+func TestWaitForRestartDoesNotEndOnAStopAlone(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		c, _ := newTestClient(t, e2eos.LinuxFamily, map[string][]fakeResponse{
+			linuxPID:    {ok("100"), ok("0")},
+			linuxPIDExp: {ok("0")},
+		})
+		require.ErrorContains(t, c.WaitForRestart(nil, WithRestartBudget(10, 5*time.Second)), "error waiting for daemon to restart")
+	})
+}

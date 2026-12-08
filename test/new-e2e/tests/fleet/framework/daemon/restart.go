@@ -53,6 +53,16 @@ func WithRestartBudget(maxTries int, interval time.Duration) RestartOption {
 	}
 }
 
+func (b restartBudget) pollOptions() []backoff.RetryOption {
+	return []backoff.RetryOption{
+		backoff.WithMaxTries(uint(b.maxTries)),
+		backoff.WithBackOff(backoff.NewConstantBackOff(b.interval)),
+		// The budget is the number of polls alone: backoff's default 15 minute limit would cut
+		// longer budgets short.
+		backoff.WithMaxElapsedTime(0),
+	}
+}
+
 func buildRestartBudget(opts []RestartOption) (restartBudget, error) {
 	budget := restartBudget{maxTries: restartTries, interval: restartInterval}
 	for _, opt := range opts {
@@ -89,8 +99,9 @@ func (c *Client) DaemonProcess() (DaemonProcess, error) {
 	return process, err
 }
 
-// WaitForRestart runs action, which may be nil, then waits until the daemon restarted: its PID or
-// Windows start time changed, or it was seen stopped.
+// WaitForRestart runs action, which may be nil, then polls until a daemon is running again and it is
+// either another process than before the action (PID or Windows start time differ) or the
+// original was seen stopped in between. A daemon that stops and stays stopped never ends the wait.
 func (c *Client) WaitForRestart(action func(), opts ...RestartOption) error {
 	budget, err := buildRestartBudget(opts)
 	if err != nil {
@@ -102,6 +113,40 @@ func (c *Client) WaitForRestart(action func(), opts ...RestartOption) error {
 		}
 		return nil
 	}, budget)
+}
+
+// WaitForStop runs action, which may be nil, then polls until the daemon is seen stopped (no
+// service, or no main PID) or another process than before the action is running (PID or Windows
+// start time differ). It does not wait for the daemon to run again.
+func (c *Client) WaitForStop(action func(), opts ...RestartOption) error {
+	budget, err := buildRestartBudget(opts)
+	if err != nil {
+		return err
+	}
+	before, err := c.DaemonProcess()
+	if err != nil {
+		return err
+	}
+	if action != nil {
+		action()
+	}
+	err = c.retry(func() error {
+		current, err := c.daemonProcessComparedTo(before)
+		if errors.Is(err, errDaemonNotRunning) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		if before.Same(current) {
+			return fmt.Errorf("daemon PID %d is still running", current.PID)
+		}
+		return nil
+	}, budget.pollOptions()...)
+	if err != nil {
+		return fmt.Errorf("error waiting for daemon to stop: %w", err)
+	}
+	return nil
 }
 
 // CheckNoRestart runs action, then fails if the daemon is no longer the same run as before it.
@@ -156,13 +201,7 @@ func (c *Client) waitForRestart(before DaemonProcess, budget restartBudget) erro
 			return fmt.Errorf("daemon PID %d is still running and was never seen stopped", current.PID)
 		}
 		return nil
-	},
-		backoff.WithMaxTries(uint(budget.maxTries)),
-		backoff.WithBackOff(backoff.NewConstantBackOff(budget.interval)),
-		// The budget is the number of polls alone: backoff's default 15 minute limit would cut
-		// longer budgets short.
-		backoff.WithMaxElapsedTime(0),
-	)
+	}, budget.pollOptions()...)
 }
 
 func (c *Client) daemonProcess() (DaemonProcess, error) {
