@@ -659,9 +659,14 @@ func (s *TracerSuite) TestTLSHandshakeAlert() {
 		}
 	}
 	// records sends each record in its own TCP segment, as the socket filter reads only a segment's first record.
+	// It waits for the server to read a record before writing the next, so the two can't share a segment.
 	records := func(recs ...[]byte) func(t *testing.T) uint16 {
 		return func(t *testing.T) uint16 {
-			addr := startSinkServer(t)
+			lens := make([]int, len(recs))
+			for i, rec := range recs {
+				lens[i] = len(rec)
+			}
+			addr, read := startRecordServer(t, lens)
 			conn, err := tracertestutil.DialTCP("tcp", addr)
 			require.NoError(t, err)
 			defer tracertestutil.GracefulCloseTCP(conn)
@@ -669,7 +674,11 @@ func (s *TracerSuite) TestTLSHandshakeAlert() {
 			for _, rec := range recs {
 				_, err = conn.Write(rec)
 				require.NoError(t, err)
-				time.Sleep(10 * time.Millisecond)
+				select {
+				case <-read:
+				case <-time.After(5 * time.Second):
+					require.FailNow(t, "server didn't read the record")
+				}
 			}
 			return portOf(t, addr)
 		}
@@ -909,6 +918,30 @@ func startSinkServer(t *testing.T) string {
 		}
 	}()
 	return ln.Addr().String()
+}
+
+// startRecordServer accepts one connection, reads records of the given lengths, and signals read after each.
+func startRecordServer(t *testing.T, lens []int) (string, <-chan struct{}) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+	t.Cleanup(func() { ln.Close() })
+	read := make(chan struct{}, len(lens))
+	go func() {
+		conn, err := ln.Accept()
+		if err != nil {
+			return
+		}
+		tracertestutil.SetTestDeadline(conn)
+		defer tracertestutil.GracefulCloseTCP(conn)
+		for _, n := range lens {
+			if _, err := io.ReadFull(conn, make([]byte, n)); err != nil {
+				return
+			}
+			read <- struct{}{}
+		}
+		_, _ = io.Copy(io.Discard, conn)
+	}()
+	return ln.Addr().String(), read
 }
 
 // sendRaw sends payload in one write on a new connection to addr.
