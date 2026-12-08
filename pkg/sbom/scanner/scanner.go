@@ -316,7 +316,7 @@ func (s *Scanner) processScan(ctx context.Context, request sbom.ScanRequest, img
 		return
 	}
 	sendResult(ctx, request.ID(), result, collector)
-	s.handleScanResult(result, collector, request, errorType, osFallback)
+	s.handleScanResult(result, request, errorType, osFallback)
 }
 
 // keepPublishedSBOM reports whether the image SBOM workloadmeta holds lists
@@ -394,7 +394,7 @@ func (s *Scanner) PerformScan(ctx context.Context, request sbom.ScanRequest, col
 // application scan failed. A target whose application scan ran out of time
 // keeps its OS packages, since a retry would run out of time too: a host
 // until its periodic refresh, an image until it changes.
-func (s *Scanner) handleScanResult(scanResult *sbom.ScanResult, collector collectors.Collector, request sbom.ScanRequest, errorType string, osFallback bool) {
+func (s *Scanner) handleScanResult(scanResult *sbom.ScanResult, request sbom.ScanRequest, errorType string, osFallback bool) {
 	if scanResult == nil {
 		telemetry.SBOMFailures.Inc(request.Collector(), request.Type(), "nil_scan_result")
 		log.Errorf("nil scan result for '%s'", request.ID())
