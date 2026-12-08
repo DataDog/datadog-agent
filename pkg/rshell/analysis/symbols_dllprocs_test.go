@@ -14,6 +14,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strconv"
+	"strings"
 	"testing"
 )
 
@@ -30,10 +31,92 @@ func TestInternalDLLProcsArePinned(t *testing.T) {
 		t.Fatal(err)
 	}
 	targetDir := filepath.Join(filepath.Dir(wd), "builtins", "internal")
+	for _, v := range dllProcViolations(targetDir, firstPathSegment, internalPerPackageDLLProcs, "internalPerPackageDLLProcs") {
+		t.Error(v)
+	}
+}
 
-	files, err := collectGoFilesRecursive(targetDir, map[string]bool{}, nil)
+// TestAllowedPathsDLLProcsArePinned applies the same gate to the allowedpaths
+// sandbox package (and its subpackages), whose symbol allowlist admits
+// windows.NewLazySystemDLL package-wide; the gate narrows it to the reviewed
+// DLL and procedures in allowedpathsDLLProcs.
+func TestAllowedPathsDLLProcsArePinned(t *testing.T) {
+	wd, err := os.Getwd()
 	if err != nil {
 		t.Fatal(err)
+	}
+	targetDir := filepath.Join(filepath.Dir(wd), "allowedpaths")
+	for _, v := range dllProcViolations(targetDir, allowedpathsPackageOf, allowedpathsDLLProcs, "allowedpathsDLLProcs") {
+		t.Error(v)
+	}
+}
+
+// allowedpathsPackageOf keys files by their directory relative to allowedpaths,
+// so the top-level package is "allowedpaths" and subpackages keep their path.
+func allowedpathsPackageOf(rel string) string {
+	dir := filepath.ToSlash(filepath.Dir(rel))
+	if dir == "." {
+		return "allowedpaths"
+	}
+	return "allowedpaths/" + dir
+}
+
+// TestDLLProcGateRejectsUnreviewedProc is the negative control for the gate:
+// a planted extra procedure and an unpinned package must both be reported.
+func TestDLLProcGateRejectsUnreviewedProc(t *testing.T) {
+	dir := t.TempDir()
+	write := func(rel, src string) {
+		p := filepath.Join(dir, rel)
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte(src), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("a.go", `package allowedpaths
+var k = windows.NewLazySystemDLL("kernel32.dll")
+var p1 = k.NewProc("ReOpenFile")
+var p2 = k.NewProc("CreateProcessW")
+`)
+	write("sub/b.go", `package sub
+var d = windows.NewLazySystemDLL("advapi32.dll")
+`)
+	pinned := map[string]dllProcSet{"allowedpaths": {DLLs: []string{"kernel32.dll"}, Procs: []string{"ReOpenFile"}}}
+	got := dllProcViolations(dir, allowedpathsPackageOf, pinned, "allowedpathsDLLProcs")
+	joined := fmt.Sprint(got)
+	if len(got) != 2 || !strings.Contains(joined, "CreateProcessW") || !strings.Contains(joined, `"allowedpaths/sub"`) {
+		t.Fatalf("violations = %v, want the extra CreateProcessW proc and the unpinned allowedpaths/sub package", got)
+	}
+	// Positive control: the reviewed set alone passes.
+	write("a.go", `package allowedpaths
+var k = windows.NewLazySystemDLL("kernel32.dll")
+var p1 = k.NewProc("ReOpenFile")
+`)
+	if err := os.RemoveAll(filepath.Join(dir, "sub")); err != nil {
+		t.Fatal(err)
+	}
+	if got := dllProcViolations(dir, allowedpathsPackageOf, pinned, "allowedpathsDLLProcs"); len(got) != 0 {
+		t.Fatalf("reviewed set reported violations: %v", got)
+	}
+	// Fail closed on a missing directory.
+	if got := dllProcViolations(filepath.Join(dir, "missing"), allowedpathsPackageOf, pinned, "allowedpathsDLLProcs"); len(got) == 0 {
+		t.Fatal("missing target directory reported no violations")
+	}
+}
+
+// dllProcViolations scans every Go file under targetDir and reports DLL/proc
+// name literals that do not exactly match the pinned set for their package
+// (as computed by pkgOf), packages that load DLLs without an entry, indirect
+// or computed loader uses, and unreadable inputs.
+func dllProcViolations(targetDir string, pkgOf func(rel string) string, pinnedSets map[string]dllProcSet, setName string) []string {
+	var violations []string
+	files, err := collectGoFilesRecursive(targetDir, map[string]bool{}, nil)
+	if err != nil {
+		return []string{fmt.Sprintf("scan %s: %v", targetDir, err)}
+	}
+	if len(files) == 0 {
+		return []string{fmt.Sprintf("scan %s: no Go files found", targetDir)}
 	}
 
 	foundDLLs := map[string]map[string]bool{}
@@ -41,13 +124,14 @@ func TestInternalDLLProcsArePinned(t *testing.T) {
 	fset := token.NewFileSet()
 	for _, path := range files {
 		rel, _ := filepath.Rel(targetDir, path)
-		pkg := firstPathSegment(rel)
+		pkg := pkgOf(rel)
 		f, err := parser.ParseFile(fset, path, nil, 0)
 		if err != nil {
-			t.Fatalf("parse %s: %v", rel, err)
+			violations = append(violations, fmt.Sprintf("parse %s: %v", rel, err))
+			continue
 		}
 		for _, violation := range indirectDLLProcUses(fset, f) {
-			t.Errorf("%s: %s", rel, violation)
+			violations = append(violations, fmt.Sprintf("%s: %s", rel, violation))
 		}
 		ast.Inspect(f, func(n ast.Node) bool {
 			call, ok := n.(*ast.CallExpr)
@@ -81,16 +165,16 @@ func TestInternalDLLProcsArePinned(t *testing.T) {
 	for p := range foundProcs {
 		pkgs[p] = true
 	}
-	for p := range internalPerPackageDLLProcs {
+	for p := range pinnedSets {
 		pkgs[p] = true
 	}
-
-	for pkg := range pkgs {
-		want, pinned := internalPerPackageDLLProcs[pkg]
+	sortedPkgs := setToSortedSlice(pkgs)
+	for _, pkg := range sortedPkgs {
+		want, pinned := pinnedSets[pkg]
 		gotDLLs := setToSortedSlice(foundDLLs[pkg])
 		gotProcs := setToSortedSlice(foundProcs[pkg])
 		if !pinned {
-			t.Errorf("package %q dynamically loads DLLs/procs %v / %v but has no internalPerPackageDLLProcs entry — add one after review", pkg, gotDLLs, gotProcs)
+			violations = append(violations, fmt.Sprintf("package %q dynamically loads DLLs/procs %v / %v but has no %s entry — add one after review", pkg, gotDLLs, gotProcs, setName))
 			continue
 		}
 		wantDLLs := append([]string(nil), want.DLLs...)
@@ -98,12 +182,13 @@ func TestInternalDLLProcsArePinned(t *testing.T) {
 		sort.Strings(wantDLLs)
 		sort.Strings(wantProcs)
 		if !equalStringSlices(gotDLLs, wantDLLs) {
-			t.Errorf("package %q DLLs = %v, want %v (a new/changed DLL must be reviewed in internalPerPackageDLLProcs)", pkg, gotDLLs, wantDLLs)
+			violations = append(violations, fmt.Sprintf("package %q DLLs = %v, want %v (a new/changed DLL must be reviewed in %s)", pkg, gotDLLs, wantDLLs, setName))
 		}
 		if !equalStringSlices(gotProcs, wantProcs) {
-			t.Errorf("package %q procedures = %v, want %v (a new/changed proc must be reviewed in internalPerPackageDLLProcs)", pkg, gotProcs, wantProcs)
+			violations = append(violations, fmt.Sprintf("package %q procedures = %v, want %v (a new/changed proc must be reviewed in %s)", pkg, gotProcs, wantProcs, setName))
 		}
 	}
+	return violations
 }
 
 // indirectDLLProcUses rejects taking a DLL loader or NewProc method as a

@@ -411,6 +411,23 @@ var builtinPerCommandSymbols = map[string][]string{
 		"strconv.FormatUint",                 // 🟢 formats numeric user/group IDs and link counts; pure function, no I/O.
 		"strconv.FormatInt",                  // 🟢 formats file sizes; pure function, no I/O.
 	},
+	"get-winevent": {
+		"context.Context",       // 🟢 cancellation plumbing.
+		"encoding/json.Marshal", // 🟢 serializes an already bounded event record before stdout.
+		"errors.New",            // 🟢 constructs local identity-verification errors.
+		"fmt.Errorf",            // 🟢 wraps read-only query/serialization errors.
+		"path/filepath.IsAbs",   // 🟢 identifies relative user path.
+		"path/filepath.Join",    // 🟢 resolves it against the tracked work directory.
+		"strconv.FormatInt",     // 🟢 formats the bounded default --MaxEvents value.
+		"strconv.ParseInt",      // 🟢 parses the bounded --MaxEvents argument.
+		"strings.EqualFold",     // 🟢 compares a --FilterXml file:// path with the pin's real path, ignoring case as NTFS does.
+		"strings.HasPrefix",     // 🟢 recognizes an optional positive sign in --MaxEvents.
+		"strings.Join",          // 🟢 formats default column help.
+		"strings.ToLower",       // 🟢 normalizes bounded output format.
+		"strings.TrimPrefix",    // 🟢 drops the \\?\ prefix from a real path shown in an error.
+		"strings.TrimSpace",     // 🟢 validates non-empty selectors.
+		// wineventlog is reviewed separately as an internal package.
+	},
 	"ntfsdu": {
 		"context.Context",             // 🟢 deadline/cancellation plumbing; pure interface, no side effects.
 		"encoding/json.MarshalIndent", // 🟢 serialises the scan result to indented JSON; pure function, no I/O.
@@ -883,6 +900,7 @@ var callCtxAllFields = []string{
 	"LstatFile",
 	"OpenDir",
 	"OpenFile",
+	"OpenFilePinned",
 	"OpenRegularFile",
 	"PortableErr",
 	"ReadDir",
@@ -918,22 +936,23 @@ var builtinPerCommandCallContextFields = map[string][]string{
 		"PortableErr",
 		"WorkDir",
 	},
-	"break":    {},
-	"continue": {},
-	"df":       {},
-	"echo":     {},
-	"ntfsdu":   {"WorkDir"},
-	"exit":     {},
-	"false":    {},
-	"ping":     {},
-	"printf":   {},
-	"pmap":     {},
-	"ps":       {},
-	"ss":       {},
-	"true":     {},
-	"uname":    {},
-	"uptime":   {},
-	"vmstat":   {},
+	"break":        {},
+	"continue":     {},
+	"df":           {},
+	"echo":         {},
+	"get-winevent": {"FileIdentity", "OpenFilePinned", "PortableErr", "StatFile", "WorkDir"},
+	"ntfsdu":       {"WorkDir"},
+	"exit":         {},
+	"false":        {},
+	"ping":         {},
+	"printf":       {},
+	"pmap":         {},
+	"ps":           {},
+	"ss":           {},
+	"true":         {},
+	"uname":        {},
+	"uptime":       {},
+	"vmstat":       {},
 
 	"cat": {
 		"OpenFile",
@@ -1123,6 +1142,7 @@ var builtinAllowedSymbols = []string{
 	"encoding/hex.EncodeToString", // 🟢 encodes a bounded byte slice as lowercase hexadecimal; pure function, no I/O.
 	"encoding/json.Decoder",       // 🟢 streaming JSON decoder type; acts only through its caller-supplied reader.
 	"encoding/json.Delim",         // 🟢 JSON delimiter token type; pure data, no side effects.
+	"encoding/json.Marshal",       // 🟢 get-winevent: serializes a complete in-memory JSON Lines event before output.
 	"encoding/json.MarshalIndent", // 🟢 ntfsdu: serialises the scan result to indented JSON; pure function, no I/O.
 	"encoding/json.NewDecoder",    // 🟢 constructs a streaming decoder around an existing reader; no I/O capability of its own.
 	"encoding/json.Number",        // 🟢 preserves JSON number source text; pure string type.
@@ -1272,6 +1292,7 @@ var builtinAllowedSymbols = []string{
 	"strings.Count",                                                        // 🟢 counts non-overlapping substrings; pure function, no I/O.
 	"strings.Cut",                                                          // 🟢 splits a string around the first separator; pure function, no I/O.
 	"strings.Fields",                                                       // 🟢 splits a string on whitespace into a slice; pure function, no I/O.
+	"strings.EqualFold",                                                    // 🟢 case-insensitive string comparison; pure function, no I/O.
 	"strings.HasPrefix",                                                    // 🟢 pure function for prefix matching; no I/O.
 	"strings.HasSuffix",                                                    // 🟢 pure function for suffix matching; no I/O.
 	"strings.Index",                                                        // 🟢 substring search; pure function, no I/O.

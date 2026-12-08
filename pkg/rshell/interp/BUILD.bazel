@@ -89,6 +89,7 @@ go_library(
         "@cc_mvdan_sh_v3//syntax",
     ] + select({
         "@rules_go//go/platform:windows": [
+            "//pkg/rshell/builtins/get-winevent",
             "//pkg/rshell/builtins/ntfsdu",
         ],
         "//conditions:default": [],
@@ -140,6 +141,8 @@ dd_agent_go_test(
         "readonly_test.go",
         "readonly_vuln_hunt_test.go",
         "redir_subsystem_vuln_hunt_test.go",
+        "register_builtins_other_test.go",
+        "register_builtins_windows_test.go",
         "remediation_only_dispatch_test.go",
         "rm_run_budget_test.go",
         "runner_redir_fifo_unix_test.go",

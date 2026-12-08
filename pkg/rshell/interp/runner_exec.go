@@ -962,6 +962,9 @@ func (r *Runner) call(ctx context.Context, pos syntax.Pos, args []string, setup 
 					}
 					return allowedpaths.WithContextClose(ctx, f), nil
 				},
+				OpenFilePinned: func(_ context.Context, path string) (builtins.PinnedFile, error) {
+					return r.sandbox.OpenPinned(path, dir)
+				},
 				OpenRegularFile: func(ctx context.Context, path string) (io.ReadCloser, error) {
 					f, err := r.sandbox.OpenRegular(path, dir)
 					if err != nil {
@@ -1125,6 +1128,9 @@ func (r *Runner) call(ctx context.Context, pos syntax.Pos, args []string, setup 
 					return nil, err
 				}
 				return allowedpaths.WithContextClose(ctx, f), nil
+			},
+			OpenFilePinned: func(ctx context.Context, path string) (builtins.PinnedFile, error) {
+				return r.sandbox.OpenPinned(path, HandlerCtx(r.handlerCtx(ctx, todoPos)).Dir)
 			},
 			OpenRegularFile: func(ctx context.Context, path string) (io.ReadCloser, error) {
 				f, err := r.sandbox.OpenRegular(path, HandlerCtx(r.handlerCtx(ctx, todoPos)).Dir)
