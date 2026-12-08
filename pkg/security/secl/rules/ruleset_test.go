@@ -202,6 +202,24 @@ func TestRuleSetDiscardersWithName(t *testing.T) {
 	}
 }
 
+// A rule that is always false discards all the events of its type, but on the
+// fields of that type only.
+func TestRuleSetDiscardersOfEventTypeFields(t *testing.T) {
+	rs := newRuleSet()
+	AddTestRuleExpr(t, rs, `open.file.path == "/a" && false`)
+	prepareDiscarders(t, rs, nil)
+
+	var fields []eval.Field
+	for _, d := range rs.discarders["open"] {
+		fields = append(fields, d.field)
+	}
+	slices.Sort(fields)
+
+	if expected := []eval.Field{"open.file.path", "process.uid"}; !slices.Equal(fields, expected) {
+		t.Errorf("expected the discarders %v for open events, got %v", expected, fields)
+	}
+}
+
 // The approvers are computed with the name of the file unknown: the value of a
 // path approver is a pattern, not the path of a file.
 func TestRuleSetApproversWithName(t *testing.T) {

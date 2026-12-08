@@ -418,11 +418,26 @@ func (rs *RuleSet) AddRules(pRules []*PolicyRule) *multierror.Error {
 func (rs *RuleSet) PrepareDiscarders(excluded map[eval.RuleID]bool, excludedFields ...eval.Field) (*DiscardersReport, error) {
 	supported := slices.Sorted(maps.Keys(rs.opts.SupportedDiscarders))
 
+	// a discarder is about the events of a type, so only the fields of that
+	// type, or common to all of them, can have one
+	event := rs.eventCtor()
+	fieldEventTypes := make(map[eval.Field]eval.EventType, len(supported))
+	for _, field := range supported {
+		eventType, _, _, _, err := event.GetFieldMetadata(field)
+		if err != nil {
+			return nil, err
+		}
+		fieldEventTypes[field] = eventType
+	}
+
 	prepared := make(map[eval.EventType]map[eval.Field]*discarder, len(rs.eventRuleBuckets))
 	discarders := make(map[eval.EventType][]*discarder)
 	for eventType, bucket := range rs.eventRuleBuckets {
 		prepared[eventType] = make(map[eval.Field]*discarder, len(supported))
 		for _, field := range supported {
+			if fieldEventType := fieldEventTypes[field]; fieldEventType != "" && fieldEventType != eventType {
+				continue
+			}
 			d := rs.newDiscarder(bucket.rules, field, rs.opts.SupportedDiscarders[field], excluded, excludedFields)
 			prepared[eventType][field] = d
 			if d.isPossible() {
@@ -444,13 +459,8 @@ func (rs *RuleSet) PrepareDiscarders(excluded map[eval.RuleID]bool, excludedFiel
 	}
 
 	var report DiscardersReport
-	event := rs.NewFakeEvent()
 	for _, field := range supported {
-		eventType, _, _, _, err := event.GetFieldMetadata(field)
-		if err != nil {
-			return nil, err
-		}
-		d, exists := prepared[eventType][field]
+		d, exists := prepared[fieldEventTypes[field]][field]
 		if !exists {
 			continue
 		}
