@@ -457,37 +457,6 @@ func TestPromoteExperimentRefusesAnIncompleteExperiment(t *testing.T) {
 	assert.True(t, info.IsDir())
 }
 
-func TestApplyRefusesASymlinkOutsideTheRoot(t *testing.T) {
-	root := t.TempDir()
-	outside := filepath.Join(t.TempDir(), "datadog.yaml")
-	require.NoError(t, os.WriteFile(outside, []byte("api_key: x\n"), 0640))
-	require.NoError(t, os.Symlink(outside, filepath.Join(root, "datadog.yaml")))
-
-	err := (&Operations{FileOperations: []FileOperation{
-		{FileOperationType: FileOperationMergePatch, FilePath: "/datadog.yaml", Patch: []byte(`{"log_level": "debug"}`)},
-	}}).Apply(context.Background(), root)
-
-	assert.Equal(t, installerErrors.ErrFilesystemIssue, installerErrors.GetCode(err))
-	content, readErr := os.ReadFile(outside)
-	require.NoError(t, readErr)
-	assert.Equal(t, "api_key: x\n", string(content))
-}
-
-// TestApplyKeepsUnrelatedErrorsOfASymlinkOutsideTheRoot pins that a move, which acts on the link
-// itself, reports its own failure rather than the link.
-func TestApplyKeepsUnrelatedErrorsOfASymlinkOutsideTheRoot(t *testing.T) {
-	root := t.TempDir()
-	require.NoError(t, os.Symlink(filepath.Join(t.TempDir(), "datadog.yaml"), filepath.Join(root, "datadog.yaml")))
-	require.NoError(t, os.WriteFile(filepath.Join(root, "conf.d"), nil, 0640))
-
-	err := (&Operations{FileOperations: []FileOperation{
-		{FileOperationType: FileOperationMove, FilePath: "/datadog.yaml", DestinationPath: "/conf.d/x.d/conf.yaml"},
-	}}).Apply(context.Background(), root)
-
-	require.Error(t, err)
-	assert.NotEqual(t, installerErrors.ErrFilesystemIssue, installerErrors.GetCode(err))
-}
-
 func TestWriteExperimentRefusesAMountPoint(t *testing.T) {
 	mountPoint := "/proc"
 	if runtime.GOOS == "darwin" {

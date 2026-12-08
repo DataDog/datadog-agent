@@ -25,8 +25,6 @@ import (
 	patch "github.com/evanphx/json-patch/v5"
 	"github.com/itchyny/gojq"
 	"go.yaml.in/yaml/v2" // not v3 due to lenient duplicate mapping-key handling
-
-	installerErrors "github.com/DataDog/datadog-agent/pkg/fleet/installer/errors"
 )
 
 // FileOperationType is the type of operation to perform on the config.
@@ -320,7 +318,7 @@ func (a *FileOperation) apply(ctx context.Context, root *os.Root) error {
 		}
 		file, err := root.OpenFile(path, os.O_RDWR|os.O_CREATE, 0640)
 		if err != nil {
-			return wrapPathEscape(a.FilePath, err)
+			return err
 		}
 		defer file.Close()
 		previousYAMLBytes, err := io.ReadAll(file)
@@ -386,7 +384,7 @@ func (a *FileOperation) apply(ctx context.Context, root *os.Root) error {
 		}
 		file, err := root.OpenFile(path, os.O_RDWR|os.O_CREATE, 0640)
 		if err != nil {
-			return wrapPathEscape(a.FilePath, err)
+			return err
 		}
 		defer file.Close()
 		previousYAMLBytes, err := io.ReadAll(file)
@@ -482,7 +480,7 @@ func (a *FileOperation) apply(ctx context.Context, root *os.Root) error {
 
 		srcFile, err := root.Open(path)
 		if err != nil {
-			return wrapPathEscape(a.FilePath, err)
+			return err
 		}
 		defer srcFile.Close()
 
@@ -537,16 +535,6 @@ func (a *FileOperation) apply(ctx context.Context, root *os.Root) error {
 	default:
 		return fmt.Errorf("unknown operation type: %s", a.FileOperationType)
 	}
-}
-
-// wrapPathEscape categorizes the error os.Root returns for a path that leads outside the root,
-// such as a symlink to another directory. os.Root exposes no sentinel for it, only its message.
-func wrapPathEscape(file string, err error) error {
-	var pathErr *os.PathError
-	if errors.As(err, &pathErr) && pathErr.Err.Error() == "path escapes from parent" {
-		return installerErrors.Wrap(installerErrors.ErrFilesystemIssue, fmt.Errorf("%s links outside the configuration directory: %w", file, err))
-	}
-	return err
 }
 
 func ensureDir(root *os.Root, filePath string) error {
