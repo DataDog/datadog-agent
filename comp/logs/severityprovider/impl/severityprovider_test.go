@@ -104,6 +104,10 @@ func (f *fakeObserverComponent) SubscribeScopedSeverityEvents(cfg severityevents
 	}, nil
 }
 
+func (f *fakeObserverComponent) WatchScope(_ severityeventsdef.ScopeKey) {}
+
+func (f *fakeObserverComponent) UnwatchScope(_ severityeventsdef.ScopeKey) {}
+
 func (f *fakeObserverComponent) advance(sec int64, level severityeventsdef.SeverityLevel) {
 	f.dispatcher.Advance(sec, level)
 }
