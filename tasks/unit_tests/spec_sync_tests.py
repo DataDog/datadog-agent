@@ -67,17 +67,19 @@ class TestSpecSyncLogic(SpecSyncTestBase):
         result = sync_specs(self.assets, self.conf, render_func=_fake_render({"conf.yaml.default": contents}))
         self.assertEqual(result.failures, [])
 
-    def test_missing_default_config_is_never_created(self):
-        # A conf.yaml.default is loaded by the agent on every install, so creating
-        # one enables the check by default: --write must refuse to create it.
+    def test_missing_default_config_is_reported_and_created(self):
         self.target.unlink(missing_ok=True)
 
         render = _fake_render({"conf.yaml.default": "x: 1\n"})
-        result = sync_specs(self.assets, self.conf, write=True, render_func=render)
+        result = sync_specs(self.assets, self.conf, render_func=render)
         self.assertEqual(len(result.failures), 1)
-        self.assertIn("does not create one", result.failures[0])
-        self.assertFalse(self.target.exists())
-        self.assertEqual(result.actions, [])
+        self.assertIn("is missing", result.failures[0])
+
+        # --write creates the file, like for any rendered file.
+        result = sync_specs(self.assets, self.conf, write=True, render_func=render)
+        self.assertEqual(result.failures, [])
+        self.assertEqual(self.target.read_text(encoding="utf-8"), "x: 1\n")
+        self.assertTrue(any("Wrote" in action for action in result.actions))
 
     def test_missing_example_is_reported_and_created(self):
         self.target.unlink(missing_ok=True)
@@ -182,11 +184,7 @@ class TestSpecSyncWithDdev(unittest.TestCase):
         shutil.rmtree(self.tmp)
 
     def test_real_renderer_end_to_end(self):
-        # Shipping a conf.yaml.default is a deliberate act, so it is created by
-        # hand first; the task then keeps it in sync with the spec.
-        (self.conf / "fixture_check.d" / "conf.yaml.default").write_text("instances:\n  - {}\n", encoding="utf-8")
-
-        # Positive control: rewriting the file to the rendered content then syncing passes.
+        # Positive control: writing the rendered file then syncing passes.
         result = sync_specs(self.assets, self.conf, write=True, render_func=render_spec)
         self.assertEqual(result.failures, [])
         contents = (self.conf / "fixture_check.d" / "conf.yaml.default").read_text(encoding="utf-8")
