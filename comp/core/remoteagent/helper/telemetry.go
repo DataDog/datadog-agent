@@ -24,6 +24,7 @@ const APIServerRequestDurationMetric = "api_server__request_duration_seconds"
 // ConfigStreamConsumerMetrics are the configstreamconsumer gauges remote agents forward to the core Agent.
 var ConfigStreamConsumerMetrics = []string{
 	"configstream_consumer__ignored_env_vars",
+	"configstream_consumer__restart_required_settings",
 	"configstream_consumer__shadow_config_diffs",
 }
 

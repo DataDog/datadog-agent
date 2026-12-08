@@ -875,6 +875,11 @@ profiles:
         preserve_tags:
           - setting
           - install_method
+      # A setting changed on the core Agent after the remote Agent started, which needs a restart.
+      - name: configstream_consumer.restart_required_settings
+        preserve_tags:
+          - setting
+          - install_method
   schedule:
     start_after: 300
     iterations: 0

@@ -116,6 +116,13 @@ type consumer struct {
 	// Keys that applyOverrides has overridden. Only used by the stream goroutine.
 	appliedOverrides map[string]struct{}
 
+	// Settings changed after startup that need a restart. Only used by the stream goroutine.
+	restartPending map[string]struct{}
+	// The value each setting a post-startup change touched had at startup. Only used by the stream goroutine.
+	startupValues map[string]any
+	// started is set once every component has been constructed and has read its startup settings.
+	started atomic.Bool
+
 	// shadow compares the stream with the local config instead of applying it.
 	shadow bool
 	// sharedSession, when set, supplies the remoteagent component's RAR session, used instead of registering one.
@@ -142,6 +149,7 @@ type consumer struct {
 	sessionRegistrations  telemetry.Counter
 	sessionRefreshFailure telemetry.Counter
 	ignoredEnvVars        telemetry.Gauge
+	restartRequired       telemetry.Gauge
 	shadowDiffMetric      telemetry.Gauge
 }
 
@@ -260,7 +268,10 @@ func NewComponent(reqs Requires) (Provides, error) {
 		return Provides{}, err
 	}
 
-	reqs.Lifecycle.Append(compdef.Hook{OnStop: c.stop})
+	reqs.Lifecycle.Append(compdef.Hook{
+		OnStart: func(context.Context) error { c.started.Store(true); return nil },
+		OnStop:  c.stop,
+	})
 	return Provides{Comp: c}, nil
 }
 
@@ -680,6 +691,15 @@ func (c *consumer) handleConfigEvent(event *pb.ConfigEvent) error {
 	}
 	switch e := event.Event.(type) {
 	case *pb.ConfigEvent_Snapshot:
+		// Only a snapshot replacing a config the process already runs on can move a setting it read at startup.
+		var before map[string]any
+		if c.ready.Load() {
+			keys := make([]string, 0, len(e.Snapshot.Settings))
+			for _, setting := range e.Snapshot.Settings {
+				keys = append(keys, setting.Key)
+			}
+			before = captureValues(configstreambootstrap.Config(), c.keysTouchedBy(keys))
+		}
 		applied, err := c.applySnapshot(e.Snapshot)
 		if err != nil {
 			return err
@@ -693,12 +713,30 @@ func (c *consumer) handleConfigEvent(event *pb.ConfigEvent) error {
 			for _, key := range configstreambootstrap.ReportIgnoredEnvVars(c.params.ClientName) {
 				c.ignoredEnvVars.Set(1, key, unknownInstallMethod)
 			}
+			if before != nil {
+				c.trackRestartRequired(before)
+			}
 		}
 	case *pb.ConfigEvent_Update:
+		// Updates only follow the first snapshot, which components may already have read from.
+		var before map[string]any
+		if c.ready.Load() {
+			var keys []string
+			if setting := e.Update.GetSetting(); setting != nil {
+				keys = append(keys, setting.GetKey())
+			}
+			for _, o := range overridesByClient[c.params.ClientName] {
+				keys = append(keys, o.baseKey)
+			}
+			before = captureValues(configstreambootstrap.Config(), keys)
+		}
 		if err := c.applyUpdate(e.Update); err != nil {
 			return err
 		}
 		c.applyOverrides()
+		if before != nil {
+			c.trackRestartRequired(before)
+		}
 	default:
 		return fmt.Errorf("unknown event type: %T", event.Event)
 	}
@@ -919,6 +957,12 @@ func (c *consumer) initMetrics() {
 		"ignored_env_vars",
 		[]string{"setting", "install_method"},
 		"Settings set by a DD_* env var on this process, which config streaming ignores",
+	)
+	c.restartRequired = c.telemetry.NewGauge(
+		"configstream_consumer",
+		"restart_required_settings",
+		[]string{"setting", "install_method"},
+		"Settings changed on the core Agent after this process started, which only take effect on restart",
 	)
 	c.shadowDiffMetric = c.telemetry.NewGauge(
 		"configstream_consumer",
