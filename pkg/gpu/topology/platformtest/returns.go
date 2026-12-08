@@ -9,6 +9,8 @@ package platformtest
 
 import (
 	"fmt"
+	"strconv"
+	"strings"
 
 	"github.com/NVIDIA/go-nvml/pkg/nvml"
 )
@@ -65,7 +67,7 @@ func ReturnName(ret nvml.Return) string {
 	if name, ok := returnNames[ret]; ok {
 		return name
 	}
-	return fmt.Sprintf("RETURN_%d", int32(ret))
+	return fmt.Sprintf("ERROR_%d", int32(ret))
 }
 
 // ParseReturn parses a return-code name written by mokka-capture dump.
@@ -73,9 +75,10 @@ func ParseReturn(name string) (nvml.Return, error) {
 	if ret, ok := returnCodes[name]; ok {
 		return ret, nil
 	}
-	var code int32
-	if _, err := fmt.Sscanf(name, "RETURN_%d", &code); err == nil {
-		return nvml.Return(code), nil
+	if rest, ok := strings.CutPrefix(name, "ERROR_"); ok {
+		if code, err := strconv.ParseInt(rest, 10, 32); err == nil {
+			return nvml.Return(code), nil
+		}
 	}
 	return 0, fmt.Errorf("unknown NVML return code %q", name)
 }

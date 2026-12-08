@@ -17,6 +17,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"reflect"
 	"regexp"
 	"slices"
 	"strconv"
@@ -436,7 +437,10 @@ func decodeFieldValue(call DumpCall) (Answer[int], error) {
 		return answer, err
 	}
 	answer.Ret = ret
-	if ret != nvml.SUCCESS {
+	if len(call.Value) == 0 || string(call.Value) == "null" {
+		if ret == nvml.SUCCESS {
+			return answer, errors.New("SUCCESS without a value")
+		}
 		return answer, nil
 	}
 	var fv struct {
@@ -444,10 +448,16 @@ func decodeFieldValue(call DumpCall) (Answer[int], error) {
 		Value     string         `json:"value"`
 	}
 	if err := json.Unmarshal(call.Value, &fv); err != nil {
+		if ret != nvml.SUCCESS {
+			return answer, nil
+		}
 		return answer, err
 	}
 	raw, err := hex.DecodeString(fv.Value)
 	if err != nil || len(raw) != 8 {
+		if ret != nvml.SUCCESS {
+			return answer, nil
+		}
 		return answer, fmt.Errorf("field value %q is not 8 hex-encoded bytes", fv.Value)
 	}
 	var u uint64
@@ -462,6 +472,9 @@ func decodeFieldValue(call DumpCall) (Answer[int], error) {
 	case nvml.VALUE_TYPE_UNSIGNED_LONG, nvml.VALUE_TYPE_UNSIGNED_LONG_LONG, nvml.VALUE_TYPE_SIGNED_LONG_LONG:
 		answer.Value = int(u)
 	default:
+		if ret != nvml.SUCCESS {
+			return answer, nil
+		}
 		return answer, fmt.Errorf("field value type %d is not an integer", fv.ValueType)
 	}
 	return answer, nil
@@ -520,7 +533,7 @@ func Export(p *Platform, dir string, manifest Manifest) error {
 			"GetVirtualizationMode":    encode(gpu.VirtualizationMode),
 		}
 		count := DumpCall{Ret: ReturnName(gpu.NVLinkCount.Ret)}
-		if gpu.NVLinkCount.Ret == nvml.SUCCESS {
+		if gpu.NVLinkCount.Ret == nvml.SUCCESS || gpu.NVLinkCount.Value != 0 {
 			count.Value = encodeFieldValue(uint64(gpu.NVLinkCount.Value))
 		}
 		calls[fieldKey(nvml.FI_DEV_NVLINK_LINK_COUNT)] = count
@@ -571,7 +584,7 @@ func Export(p *Platform, dir string, manifest Manifest) error {
 
 func encode[T any](answer Answer[T]) DumpCall {
 	call := DumpCall{Ret: ReturnName(answer.Ret)}
-	if answer.Ret == nvml.SUCCESS {
+	if answer.Ret == nvml.SUCCESS || !reflect.ValueOf(answer.Value).IsZero() {
 		call.Value, _ = json.Marshal(answer.Value)
 	}
 	return call
@@ -628,6 +641,21 @@ func Import(src, capturesDir string) (string, error) {
 		return "", err
 	}
 	dst := filepath.Join(capturesDir, b.Manifest.Platform, b.Manifest.CapturedAt.UTC().Format("20060102T150405Z"))
+	resolvedSrc, err := resolvePath(src)
+	if err != nil {
+		return "", err
+	}
+	resolvedCaptures, err := resolvePath(capturesDir)
+	if err != nil {
+		return "", err
+	}
+	resolvedDstDir, err := resolvePath(filepath.Dir(dst))
+	if err != nil {
+		return "", err
+	}
+	if isSameOrSubpath(resolvedSrc, resolvedCaptures) || isSameOrSubpath(resolvedSrc, resolvedDstDir) {
+		return "", fmt.Errorf("captures directory %s cannot be inside source %s", capturesDir, src)
+	}
 	if _, err := os.Lstat(dst); err == nil {
 		return "", fmt.Errorf("%s already exists", dst)
 	}
@@ -648,6 +676,67 @@ func Import(src, capturesDir string) (string, error) {
 		return "", err
 	}
 	return dst, nil
+}
+
+// resolvePath returns the absolute path of p with symlinks resolved on its
+// longest existing prefix (including dangling symlink targets).
+func resolvePath(p string) (string, error) {
+	return resolvePathDepth(p, 0)
+}
+
+func resolvePathDepth(p string, depth int) (string, error) {
+	if depth > maxSymlinkDepth {
+		return "", fmt.Errorf("resolving %s: too many levels of symbolic links", p)
+	}
+	abs, err := filepath.Abs(p)
+	if err != nil {
+		return "", err
+	}
+	var tail []string
+	cur := abs
+	for {
+		resolved, err := filepath.EvalSymlinks(cur)
+		if err == nil {
+			for i := len(tail) - 1; i >= 0; i-- {
+				resolved = filepath.Join(resolved, tail[i])
+			}
+			return resolved, nil
+		}
+		if !errors.Is(err, os.ErrNotExist) {
+			return "", err
+		}
+		if info, lerr := os.Lstat(cur); lerr == nil && info.Mode()&os.ModeSymlink != 0 {
+			target, rerr := os.Readlink(cur)
+			if rerr != nil {
+				return "", rerr
+			}
+			if !filepath.IsAbs(target) {
+				target = filepath.Join(filepath.Dir(cur), target)
+			}
+			resolved, rerr := resolvePathDepth(target, depth+1)
+			if rerr != nil {
+				return "", rerr
+			}
+			for i := len(tail) - 1; i >= 0; i-- {
+				resolved = filepath.Join(resolved, tail[i])
+			}
+			return resolved, nil
+		}
+		parent := filepath.Dir(cur)
+		if parent == cur {
+			return abs, nil
+		}
+		tail = append(tail, filepath.Base(cur))
+		cur = parent
+	}
+}
+
+func isSameOrSubpath(base, target string) bool {
+	rel, err := filepath.Rel(base, target)
+	if err != nil {
+		return false
+	}
+	return rel == "." || (rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)))
 }
 
 func copyDir(src, dst string) error {

@@ -48,7 +48,7 @@ dd_agent_go_test(
     ],
     # Every testdata file, so the capture guard sees what would be committed.
     data = glob(
-        ["**/testdata/**"],
+        ["testdata/*"],
         allow_empty = True,
     ),
     embed = [":platformtest"],

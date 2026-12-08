@@ -120,6 +120,21 @@ func TestLoadRejects(t *testing.T) {
 		"link leaves the tree": {func(t *testing.T, dir string) {
 			require.NoError(t, os.Symlink("../../../../etc", filepath.Join(dir, filepath.FromSlash(SysDir), "escape")))
 		}, "escape"},
+		"chained link leaves the tree": {func(t *testing.T, dir string) {
+			sys := filepath.Join(dir, filepath.FromSlash(SysDir))
+			require.NoError(t, os.Symlink(".", filepath.Join(sys, "alias")))
+			require.NoError(t, os.Symlink("alias/../secret", filepath.Join(sys, "escape")))
+		}, "escape"},
+		"regular file at sys root": {func(t *testing.T, dir string) {
+			sys := filepath.Join(dir, filepath.FromSlash(SysDir))
+			require.NoError(t, os.RemoveAll(sys))
+			require.NoError(t, os.WriteFile(sys, []byte("not a dir"), 0o644))
+		}, "not a directory"},
+		"symlink at sys root": {func(t *testing.T, dir string) {
+			sys := filepath.Join(dir, filepath.FromSlash(SysDir))
+			require.NoError(t, os.RemoveAll(sys))
+			require.NoError(t, os.Symlink(t.TempDir(), sys))
+		}, "not a directory"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			dir := t.TempDir()
@@ -130,6 +145,139 @@ func TestLoadRejects(t *testing.T) {
 			assert.Contains(t, err.Error(), tc.want)
 		})
 	}
+}
+
+func TestTreeSymlinkValidation(t *testing.T) {
+	t.Run("ReadTree rejects chained symlink escape", func(t *testing.T) {
+		dir := t.TempDir()
+		require.NoError(t, os.Symlink(".", filepath.Join(dir, "alias")))
+		require.NoError(t, os.Symlink("alias/../secret", filepath.Join(dir, "escape")))
+
+		_, err := ReadTree(dir)
+		require.ErrorContains(t, err, "leaves the tree")
+	})
+
+	t.Run("WriteTo rejects chained symlink escape", func(t *testing.T) {
+		var tree Tree
+		tree.Symlink("alias", ".")
+		tree.Symlink("escape", "alias/../secret")
+
+		err := tree.WriteTo(t.TempDir())
+		require.ErrorContains(t, err, "leaves the tree")
+	})
+
+	t.Run("ReadTree rejects symlink cycle", func(t *testing.T) {
+		dir := t.TempDir()
+		require.NoError(t, os.Symlink("b", filepath.Join(dir, "a")))
+		require.NoError(t, os.Symlink("a", filepath.Join(dir, "b")))
+
+		_, err := ReadTree(dir)
+		require.ErrorContains(t, err, "maximum symlink depth")
+	})
+
+	t.Run("ReadTree allows valid chained symlink inside tree", func(t *testing.T) {
+		dir := t.TempDir()
+		require.NoError(t, os.Mkdir(filepath.Join(dir, "sub"), 0o755))
+		require.NoError(t, os.WriteFile(filepath.Join(dir, "sub", "attr"), []byte("1\n"), 0o644))
+		require.NoError(t, os.Symlink("sub", filepath.Join(dir, "alias")))
+		require.NoError(t, os.Symlink("alias/../sub/attr", filepath.Join(dir, "ok")))
+
+		tree, err := ReadTree(dir)
+		require.NoError(t, err)
+		e, ok := tree.Get("ok")
+		require.True(t, ok)
+		assert.Equal(t, "alias/../sub/attr", e.Link)
+	})
+}
+
+func TestReturnCodeFormatting(t *testing.T) {
+	assert.Equal(t, "SUCCESS", ReturnName(nvml.SUCCESS))
+	assert.Equal(t, "ERROR_GPU_IS_LOST", ReturnName(nvml.ERROR_GPU_IS_LOST))
+	assert.Equal(t, "ERROR_1234", ReturnName(nvml.Return(1234)))
+
+	ret, err := ParseReturn("ERROR_GPU_IS_LOST")
+	require.NoError(t, err)
+	assert.Equal(t, nvml.ERROR_GPU_IS_LOST, ret)
+
+	ret, err = ParseReturn("ERROR_1234")
+	require.NoError(t, err)
+	assert.Equal(t, nvml.Return(1234), ret)
+
+	for _, bad := range []string{"ERROR_MADE_UP", "ERROR_1234extra", "RETURN_1234"} {
+		_, err := ParseReturn(bad)
+		require.Error(t, err, bad)
+	}
+}
+
+func TestSnapshotRoundTripPreservesFailedAnswerValues(t *testing.T) {
+	b := NewBuilder("failed-values")
+	rc := b.RootComplex("0000:10", 0)
+	g0 := b.GPU(rc, "0000:11:00.0", WithUUID("GPU-0"), WithPorts(1))
+	g1 := b.GPU(rc, "0000:12:00.0", WithUUID("GPU-1"), WithPorts(1))
+	b.NVLink(g0, 0, g1, 0)
+	p := b.Build()
+
+	p.DriverVersion = Answer[string]{Value: "580.95.05", Ret: nvml.ERROR_NOT_READY}
+	p.GPUs[0].Links[0].State = Answer[nvml.EnableState]{Value: nvml.FEATURE_ENABLED, Ret: nvml.ERROR_GPU_IS_LOST}
+	p.GPUs[0].NVLinkCount = Answer[int]{Value: 1, Ret: nvml.ERROR_GPU_IS_LOST}
+	p.Pairs[PairKey{From: g0, To: g1}].P2P[nvml.P2P_CAPS_INDEX_NVLINK] = Answer[nvml.GpuP2PStatus]{
+		Value: nvml.P2P_STATUS_OK,
+		Ret:   nvml.ERROR_UNKNOWN,
+	}
+
+	dir := t.TempDir()
+	require.NoError(t, Export(p, dir, testManifest))
+	snap, err := Load(dir)
+	require.NoError(t, err)
+	got, err := snap.Platform()
+	require.NoError(t, err)
+	assert.Equal(t, p, got)
+
+	r := Replay(t, got)
+	dev0, ret := r.NVML.DeviceGetHandleByIndex(0)
+	require.Equal(t, nvml.SUCCESS, ret)
+	state, ret := dev0.GetNvLinkState(0)
+	assert.Equal(t, nvml.FEATURE_ENABLED, state)
+	assert.Equal(t, nvml.ERROR_GPU_IS_LOST, ret)
+}
+
+func TestImportRejectsDestinationInsideSource(t *testing.T) {
+	p, ok := Get("hgx-h100")
+	require.True(t, ok)
+
+	t.Run("same directory", func(t *testing.T) {
+		src := t.TempDir()
+		require.NoError(t, Export(p, src, testManifest))
+		_, err := Import(src, src)
+		require.ErrorContains(t, err, "cannot be inside source")
+	})
+
+	t.Run("subdirectory of source", func(t *testing.T) {
+		src := t.TempDir()
+		require.NoError(t, Export(p, src, testManifest))
+		out := filepath.Join(src, "out")
+		_, err := Import(src, out)
+		require.ErrorContains(t, err, "cannot be inside source")
+		_, statErr := os.Lstat(out)
+		assert.ErrorIs(t, statErr, os.ErrNotExist)
+	})
+
+	t.Run("symlink resolving inside source", func(t *testing.T) {
+		src := t.TempDir()
+		require.NoError(t, Export(p, src, testManifest))
+		link := filepath.Join(t.TempDir(), "captures-link")
+		require.NoError(t, os.Symlink(filepath.Join(src, "out"), link))
+		_, err := Import(src, link)
+		require.ErrorContains(t, err, "cannot be inside source")
+	})
+
+	t.Run("source named after platform inside capturesDir", func(t *testing.T) {
+		parent := t.TempDir()
+		src := filepath.Join(parent, p.Name)
+		require.NoError(t, Export(p, src, testManifest))
+		_, err := Import(src, parent)
+		require.ErrorContains(t, err, "cannot be inside source")
+	})
 }
 
 // TestDecodeDump checks the importer against answers as mokka-capture dump
@@ -182,12 +330,19 @@ func TestIsCaptureShaped(t *testing.T) {
 }
 
 // TestNoCapturesInTestdata fails if anything capture-shaped is committed under
-// a testdata directory of this package. Captures hold host identity, and the
-// repository is public: they stay local, gitignored, and are never scrubbed
+// a testdata directory of pkg/gpu/topology/. Captures hold host identity, and
+// the repository is public: they stay local, gitignored, and are never scrubbed
 // for committing. Under Bazel the test sees testdata through its data
-// attribute, which globs every testdata file of the package.
+// attribute, and in the source tree it scans .. when accessible so sibling
+// packages under pkg/gpu/topology/ are checked too.
 func TestNoCapturesInTestdata(t *testing.T) {
-	found, err := capturesInTestdata(".")
+	root := "."
+	if wd, err := os.Getwd(); err == nil && filepath.Base(filepath.Dir(wd)) == "topology" {
+		if _, err := os.ReadDir(".."); err == nil {
+			root = ".."
+		}
+	}
+	found, err := capturesInTestdata(root)
 	require.NoError(t, err)
 	for _, name := range found {
 		t.Errorf("%s looks like a capture; captures must never be committed (see %s)", name, CapturesEnv)
@@ -202,10 +357,19 @@ func TestCaptureGuardFindsPlantedCapture(t *testing.T) {
 	root := t.TempDir()
 	require.NoError(t, Export(p, filepath.Join(root, "testdata", "p5"), testManifest))
 	require.NoError(t, os.WriteFile(filepath.Join(root, "outside.json"), []byte(`{"devices":[{}]}`), 0o644))
+	require.NoError(t, os.WriteFile(filepath.Join(root, "outside-answers.json"), []byte(`{"devices":[{}]}`), 0o644))
+	require.NoError(t, os.Symlink(filepath.Join(root, "outside-answers.json"), filepath.Join(root, "testdata", "linked.json")))
+	require.NoError(t, os.Symlink(root, filepath.Join(root, "testdata", "dirlink")))
+	require.NoError(t, os.Symlink("nonexistent", filepath.Join(root, "testdata", "dangling")))
+	require.NoError(t, os.Symlink("nonexistent", filepath.Join(root, "testdata", "dangling-capture.txt")))
 
 	found, err := capturesInTestdata(root)
 	require.NoError(t, err)
 	assert.Contains(t, found, filepath.Join(root, "testdata", "p5", ManifestFile))
+	assert.Contains(t, found, filepath.Join(root, "testdata", "linked.json"))
+	assert.Contains(t, found, filepath.Join(root, "testdata", "dangling-capture.txt"))
+	assert.NotContains(t, found, filepath.Join(root, "testdata", "dirlink"))
+	assert.NotContains(t, found, filepath.Join(root, "testdata", "dangling"))
 	assert.NotContains(t, found, filepath.Join(root, "outside.json"), "only testdata/ is guarded")
 }
 
@@ -221,11 +385,19 @@ func capturesInTestdata(root string) ([]string, error) {
 			return nil
 		}
 		var data []byte
-		if d.Type().IsRegular() {
-			// A symbolic link is judged by its name only: a capture's sysfs
-			// links point at directories.
+		switch {
+		case d.Type().IsRegular():
 			if data, err = os.ReadFile(name); err != nil {
 				return err
+			}
+		case d.Type()&os.ModeSymlink != 0:
+			// Under Bazel, runfiles are symlinks to source files. Follow
+			// symlinks only to regular files; directories and dangling
+			// symlinks are judged by name without traversing.
+			if info, statErr := os.Stat(name); statErr == nil && info.Mode().IsRegular() {
+				if data, err = os.ReadFile(name); err != nil {
+					return err
+				}
 			}
 		}
 		if IsCaptureShaped(name, data) {
