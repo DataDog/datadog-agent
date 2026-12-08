@@ -158,16 +158,22 @@ func startBridgedFakeIntake(t *testing.T, user, addr string, port int, remoteCon
 	fiStderr, err := fi.StderrPipe()
 	require.NoError(t, err)
 	require.NoError(t, fi.Start(), "starting fakeintake")
+	// registered first so the process also dies when a later setup step fails
+	t.Cleanup(func() { _ = fi.Process.Kill(); _ = fi.Wait() })
 
 	fiPort := urlPort(t, waitForLine(t, fiStderr, "Fake intake running at "))
 
 	// same port on the VM: the reverse forward binds 127.0.0.1:fiPort there
 	client, err := sshutils.SshConnectToInstance(addr, strconv.Itoa(port), user)
 	require.NoError(t, err, "connecting to the LOCAL_VM host")
+	// closed here when the forward request fails, and again by the cleanup below at teardown
+	t.Cleanup(func() { _ = client.Close() })
+
 	listener, err := client.Listen("tcp", fmt.Sprintf("127.0.0.1:%d", fiPort))
 	require.NoError(t, err, "requesting the fakeintake remote forward on the VM")
 	bridges := &sync.WaitGroup{}
-	// kill the fakeintake first: it unblocks the bridges still relaying its connections
+	// kill the fakeintake first: it unblocks the bridges still relaying its connections.
+	// The kills and closes repeat the cleanups above: they are idempotent.
 	t.Cleanup(func() {
 		_ = fi.Process.Kill()
 		_ = fi.Wait()
@@ -203,7 +209,9 @@ func bridgeListener(t testing.TB, listener net.Listener, port uint32, bridges *s
 			done := make(chan struct{}, 2)
 			relay := func(from, to net.Conn) {
 				defer func() { done <- struct{}{} }()
-				if _, err := io.Copy(to, from); err != nil && !errors.Is(err, io.EOF) {
+				// io.Copy swallows the EOF ending a direction; ErrClosed is the teardown closing
+				// the connections under us, not a relay failure
+				if _, err := io.Copy(to, from); err != nil && !errors.Is(err, net.ErrClosed) {
 					t.Logf("byohost: relaying %s -> %s: %v", from.RemoteAddr(), to.RemoteAddr(), err)
 				}
 			}
