@@ -765,11 +765,33 @@ static u32 __attribute__((always_inline)) get_bind_tgid(struct syscall_cache_t *
     return pid_tgid >> 32;
 }
 
+static enum SYSCALL_STATE __attribute__((always_inline)) approve_bind_by_port(struct syscall_cache_t *syscall) {
+    if (syscall->bind.family != AF_INET && syscall->bind.family != AF_INET6) {
+        return DISCARDED;
+    }
+
+    u16 port = ntohs(syscall->bind.port);
+    if (port == 0) {
+        return DISCARDED;
+    }
+
+    u8 *approved = bpf_map_lookup_elem(&bind_port_approvers, &port);
+    if (approved && *approved) {
+        monitor_event_approved(syscall->type, FLAG_APPROVER_TYPE);
+        return APPROVED;
+    }
+
+    return DISCARDED;
+}
+
 static enum SYSCALL_STATE __attribute__((always_inline)) bind_approvers(struct syscall_cache_t *syscall) {
     u32 key = 0;
     struct u64_flags_filter_t *filter = bpf_map_lookup_elem(&bind_addr_family_approvers, &key);
     u64 family = syscall->bind.family;
     enum SYSCALL_STATE state = flag_approver(filter, syscall->type, family);
+    if (state == DISCARDED) {
+        state = approve_bind_by_port(syscall);
+    }
 
     // Only sample successful binds: profiles drop failed ones, so a failure would take the
     // bind_samples entry and suppress a later successful bind to the same endpoint.

@@ -745,7 +745,7 @@ func TestFilterSavedByWorkloadProfileSampler(t *testing.T) {
 		},
 		{
 			ID:         "test_rule_sampler_bind",
-			Expression: `bind.addr.family == AF_INET6`,
+			Expression: `bind.addr.port == 4241`,
 		},
 		{
 			ID:         "test_rule_sampler_connect",
@@ -2165,15 +2165,47 @@ func TestFilterBindAddrFamily(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	err = test.GetProbeEvent(func() error {
+	test.WaitSignalFromRule(t, func() error {
 		return runSyscallTesterFunc(
 			context.Background(),
 			t,
 			syscallTester,
 			"bind",
+			"AF_INET",
+			"any",
+			"tcp",
+			"4241",
+		)
+	}, func(event *model.Event, rule *rules.Rule) {
+		assertTriggeredRule(t, rule, "test_bind")
+		assert.False(t, event.IsSavedByActivityDumps(), "matching bind should be approved by port approver, not sampler")
+	}, "test_bind")
+
+	err = test.GetProbeEvent(func() error {
+		if err := runSyscallTesterFunc(
+			context.Background(),
+			t,
+			syscallTester,
+			"bind",
 			"AF_UNIX",
+		); err != nil {
+			return err
+		}
+		return runSyscallTesterFunc(
+			context.Background(),
+			t,
+			syscallTester,
+			"bind",
+			"AF_INET",
+			"any",
+			"tcp",
+			"4242",
 		)
 	}, func(event *model.Event) bool {
+		if event.IsSavedByActivityDumps() {
+			return false
+		}
+
 		addressFamilyIntf, err := event.GetFieldValue("bind.addr.family")
 		if !assert.NoError(t, err) {
 			return false
@@ -2183,6 +2215,16 @@ func TestFilterBindAddrFamily(t *testing.T) {
 			return false
 		}
 		assert.Containsf(t, []int{unix.AF_INET, unix.AF_INET6}, addressFamily, "should not get a bind event with address family other than AF_INET or AF_INET6")
+
+		portIntf, err := event.GetFieldValue("bind.addr.port")
+		if !assert.NoError(t, err) {
+			return false
+		}
+		port, ok := portIntf.(int)
+		if !assert.True(t, ok) {
+			return false
+		}
+		assert.Equalf(t, 4241, port, "should not get a bind event with port other than 4241")
 		return false
 	}, 2*time.Second, model.BindEventType)
 	if err != nil {
