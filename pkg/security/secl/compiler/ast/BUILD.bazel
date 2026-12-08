@@ -4,6 +4,7 @@ go_library(
     name = "ast",
     srcs = [
         "ast.go",
+        "compare.go",
         "constant.go",
         "expr.go",
         "literal.go",

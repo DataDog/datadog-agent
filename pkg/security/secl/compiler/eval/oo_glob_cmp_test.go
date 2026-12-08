@@ -36,7 +36,7 @@ func (c opOverridesCmp) StringEquals(a *StringEvaluator, b *StringEvaluator, sta
 
 func (c opOverridesCmp) StringValuesContains(a *StringEvaluator, b *StringValuesEvaluator, state *State) (*BoolEvaluator, error) {
 	a.OpOverrides = c.opOverrides
-	return stringValuesContainsWrapper(a, b, state)
+	return stringValuesContainsWrapper(a, b, nil, state)
 }
 
 func (c opOverridesCmp) StringArrayContains(a *StringEvaluator, b *StringArrayEvaluator, state *State) (*BoolEvaluator, error) {
@@ -104,7 +104,7 @@ func TestOpOverridesFieldComparedOnce(t *testing.T) {
 		var values StringValues
 		values.AppendFieldValue(FieldValue{Value: test.value, Type: GlobValueType})
 		fieldEvals, extraEvals = 0, 0
-		e, err = stringValuesContainsWrapper(newField(), &StringValuesEvaluator{Values: values}, NewState(&testModel{}))
+		e, err = stringValuesContainsWrapper(newField(), &StringValuesEvaluator{Values: values}, nil, NewState(&testModel{}))
 		assert.NoError(t, err)
 		assert.Equal(t, test.expected, e.Eval(NewContext(nil)), test.value)
 		assert.Equal(t, 1, fieldEvals, test.value)

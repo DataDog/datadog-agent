@@ -79,6 +79,9 @@ type Opts struct {
 	VariableStore *VariableStore
 	MacroStore    *MacroStore
 	Telemetry     *Telemetry
+
+	// PROTOTYPE: LabelStore enables the label tries when set
+	LabelStore *LabelStore
 }
 
 // WithConstants set constants
