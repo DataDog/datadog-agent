@@ -89,10 +89,14 @@ def rewrite_rpaths(ctx, inputs, rpath, relative = False):
         args.add(resolved_rpath)
         args.add(output.path)
         ctx.actions.run(
+            mnemonic = "DdRewriteRpathTree" if target.is_directory else "DdRewriteRpath",
             inputs = [target],
             outputs = [output],
             arguments = [args],
             executable = tool,
+            # Large patched binaries are cheap to rebuild locally and saturate
+            # remote cache uploads; local --disk_cache still caches them.
+            execution_requirements = {"no-remote-cache": ""},
             toolchain = _RPATH_REWRITER_TOOLCHAIN,
         )
         outputs.append(output)

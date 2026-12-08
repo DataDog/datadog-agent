@@ -8,20 +8,24 @@
 package systemprobeimpl
 
 import (
-	"os"
 	"path/filepath"
 
 	"github.com/DataDog/ebpf-manager/tracefs"
 
+	flarebuilder "github.com/DataDog/datadog-agent/comp/core/flare/builder"
 	log "github.com/DataDog/datadog-agent/comp/core/log/def"
 )
 
 // collectRuntimeSecurityKernelArtifacts gathers kernel and tracefs artifacts
 // used by CWS (runtime-security) to diagnose eBPF probe attachment. Previously
 // collected by the `security-agent flare` command.
-func collectRuntimeSecurityKernelArtifacts(logger log.Component, files map[string][]byte) {
-	addFile(logger, files, "kallsyms", "/proc/kallsyms")
-	addFile(logger, files, "pid1_mountinfo", "/proc/1/mountinfo")
+func collectRuntimeSecurityKernelArtifacts(logger log.Component, fb flarebuilder.FlareBuilder) {
+	if err := fb.CopyFileTo("/proc/kallsyms", "kallsyms"); err != nil {
+		logger.Debugf("failed to add kallsyms to flare: %v", err)
+	}
+	if err := fb.CopyFileTo("/proc/1/mountinfo", "pid1_mountinfo"); err != nil {
+		logger.Debugf("failed to add pid1_mountinfo to flare: %v", err)
+	}
 
 	traceFSPath, err := tracefs.Root()
 	if err != nil {
@@ -29,15 +33,8 @@ func collectRuntimeSecurityKernelArtifacts(logger log.Component, files map[strin
 		return
 	}
 	for _, name := range []string{"kprobe_events", "available_events", "available_filter_functions"} {
-		addFile(logger, files, name, filepath.Join(traceFSPath, name))
+		if err := fb.CopyFileTo(filepath.Join(traceFSPath, name), name); err != nil {
+			logger.Debugf("failed to add %q to flare: %v", name, err)
+		}
 	}
-}
-
-func addFile(logger log.Component, files map[string][]byte, key, path string) {
-	content, err := os.ReadFile(path)
-	if err != nil {
-		logger.Debugf("failed to read %q for flare: %v", path, err)
-		return
-	}
-	files[key] = content
 }

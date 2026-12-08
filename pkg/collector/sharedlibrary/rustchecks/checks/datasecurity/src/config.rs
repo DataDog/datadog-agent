@@ -87,8 +87,9 @@ where
 pub struct Connection {
     /// Hostname, or a directory path for a Unix socket (e.g. `/var/run/postgresql`).
     pub host: String,
-    #[serde(default = "default_port")]
-    pub port: u16,
+    /// `None` means the engine's default port.
+    #[serde(default)]
+    pub port: Option<u16>,
     pub dbname: String,
     #[serde(default)]
     pub username: String,
@@ -121,10 +122,6 @@ pub enum SslMode {
     #[default]
     #[serde(other)]
     Allow,
-}
-
-fn default_port() -> u16 {
-    5432
 }
 
 fn default_application_name() -> String {

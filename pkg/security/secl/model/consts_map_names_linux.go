@@ -22,6 +22,7 @@ var bpfMapNames = []string{
 	"bb_dns_stats",
 	"bb_event_sample",
 	"bind_addr_famil",
+	"bind_port_appro",
 	"bind_samples",
 	"bpf_cmd_approve",
 	"bpf_maps",

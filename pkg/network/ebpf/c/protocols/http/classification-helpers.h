@@ -36,4 +36,13 @@ static __always_inline bool is_http(const char *buf, __u32 size) {
     return http;
 }
 
+// Checks if the given buffer starts an HTTP CONNECT request, which asks a proxy to open a tunnel. It is kept out of
+// is_http, which USM's HTTP monitoring shares and whose parser doesn't handle CONNECT.
+__maybe_unused static __always_inline bool is_http_connect(const char *buf, __u32 size) {
+    CHECK_PRELIMINARY_BUFFER_CONDITIONS(buf, size, HTTP_MIN_SIZE);
+
+#define HTTP_CONNECT "CONNECT "
+    return !bpf_memcmp(buf, HTTP_CONNECT, sizeof(HTTP_CONNECT)-1);
+}
+
 #endif

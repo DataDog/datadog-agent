@@ -245,6 +245,18 @@ func (n *Interpolation) doChildren(do func(Node) bool) bool {
 	return slices.ContainsFunc(n.Parts, do)
 }
 
-func (n *IdentArray) copy() Node                      { c := *n; c.Names = slices.Clone(n.Names); return &c }
+// The members of an array of identifiers aren't its children: they are names
+// of constants, resolved together by ResolveIdents, never alone. The copy of
+// the array owns copies of its members.
+
+func (n *IdentArray) copy() Node {
+	c := *n
+	c.Members = make([]*Ident, len(n.Members))
+	for i, member := range n.Members {
+		m := *member
+		c.Members[i] = &m
+	}
+	return &c
+}
 func (n *IdentArray) editChildren(func(Node) Node)    {}
 func (n *IdentArray) doChildren(func(Node) bool) bool { return false }

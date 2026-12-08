@@ -25,7 +25,6 @@ func NewVerticalPodAutoscalerHandlers(tagger tagger.Component) *VerticalPodAutos
 		Extract: k8sTransformers.ExtractVerticalPodAutoscaler,
 		Tags:    func(m *model.VerticalPodAutoscaler) *[]string { return &m.Tags },
 		YAML:    func(m *model.VerticalPodAutoscaler) *[]byte { return &m.Yaml },
-		Entity:  common.MetadataEntity[*v1.VerticalPodAutoscaler],
 		Message: func(h common.MessageHeader, models []*model.VerticalPodAutoscaler) model.MessageBody {
 			return &model.CollectorVerticalPodAutoscaler{
 				ClusterName:            h.ClusterName,

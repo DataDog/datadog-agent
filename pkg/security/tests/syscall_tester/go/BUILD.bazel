@@ -19,6 +19,8 @@ go_binary(
         "osusergo",
         "syscalltesters",
     ],
+    # Isolate from parent go_test(race = "on") transitions, which conflict with static = "on".
+    race = "off",
     static = "on",
     target_compatible_with = ["@platforms//os:linux"],
     visibility = ["//visibility:public"],

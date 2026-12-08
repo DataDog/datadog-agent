@@ -141,9 +141,12 @@ func (ds *DataScrubber) ScrubSimpleCommand(cmd, args []string) ([]string, []stri
 		newCmdline = append(newCmdline[:cmIndex], newCmdline[cmIndex+1:]...)
 	}
 
-	// preprocess, without the preprocessing we would need to strip until whitespaces.
-	// the first index can be skipped because it should be the program name.
-	for index := 1; index < len(newCmdline); index++ {
+	// Skip the executable only when a command is supplied.
+	firstArgument := 0
+	if len(cmd) > 0 {
+		firstArgument = 1
+	}
+	for index := firstArgument; index < len(newCmdline); index++ {
 		cmd := newCmdline[index]
 		lowerCmd := strings.ToLower(cmd)
 		for _, pattern := range ds.LiteralSensitivePatterns {

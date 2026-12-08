@@ -115,40 +115,21 @@ func (a *LogMetricsExtractor) SetObserverTelemetry(t *observerTelemetry) {
 	}
 }
 
-func logMetricsGroup(rawTags []string, hostname, originService string) logsignature.Group {
-	var group logsignature.Group
-	for _, tag := range rawTags {
-		key, value, ok := strings.Cut(tag, ":")
-		if !ok {
-			continue
-		}
-		switch key {
-		case "source":
-			group.Source = value
-		case "service":
-			group.Service = value
-		case "env":
-			group.Env = value
-		case "host":
-			group.Host = value
-		}
-	}
-	if group.Host == "" {
-		group.Host = hostname
-	}
-	if originService != "" {
-		group.Service = originService
-	}
-	return group
-}
-
 func (a *LogMetricsExtractor) Name() string { return LogMetricsExtractorName }
 
 func (a *LogMetricsExtractor) ProcessLog(log observer.LogView) observer.LogMetricsExtractorOutput {
+	return a.processLogWithGroup(log, resolveLogGroup(log))
+}
+
+func (a *LogMetricsExtractor) processLogWithGroup(log observer.LogView, groupKey TagGroupByKey) observer.LogMetricsExtractorOutput {
 	content := log.GetContent()
-	rawTags := log.Tags()
-	group := logMetricsGroup(rawTags, log.GetHostname(), log.GetService())
-	tags := tagset.CompositeTagsFromSlice(rawTags)
+	group := logsignature.Group{
+		Source:  groupKey.Source,
+		Service: groupKey.Service,
+		Env:     groupKey.Env,
+		Host:    groupKey.Host,
+	}
+	tags := tagset.CompositeTagsFromSlice(log.Tags())
 
 	pattern, evicted := a.patterns.Match(group, content, log.GetTimestampUnixMilli()/1000)
 	if a.telemetry != nil {

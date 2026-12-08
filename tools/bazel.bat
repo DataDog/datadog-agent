@@ -1,4 +1,7 @@
 @echo off
+setlocal DisableDelayedExpansion
+:: Resolve checkout path before EnableDelayedExpansion so literal '!' in paths is preserved.
+for %%i in ("%~dp0..\bazel\configs\remote_grpc_service_config.json") do set "_grpc_cfg=%%~fi"
 setlocal EnableDelayedExpansion
 >nul chcp 65001
 
@@ -51,6 +54,11 @@ if defined XDG_CACHE_HOME (
     set "gp="
   )
 )
+
+:: Bazel 9.3.3 does not expand %workspace% on --remote_grpc_service_config and
+:: resolves relative paths against CWD, so inject an absolute path here.
+if defined extra_args (set extra_args=!extra_args! "--remote_grpc_service_config=!_grpc_cfg!") else set extra_args="--remote_grpc_service_config=!_grpc_cfg!"
+set "_grpc_cfg="
 
 :: Local developer remote cache selection (CI selects its own endpoint above).
 if not defined CI call :remote_cache_select
