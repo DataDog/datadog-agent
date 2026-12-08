@@ -36,7 +36,11 @@ type scenarioFile struct {
 	Expected []map[string]any `yaml:"expected"`
 }
 
-var postgresScanScenarios = loadScanScenarios(scenarioFS, "fixtures/scenarios")
+var postgresEngine = scanEngine{
+	name:      "postgres",
+	checkYAML: datasecurityYAML,
+	scenarios: loadScanScenarios(scenarioFS, "fixtures/scenarios"),
+}
 
 func datasecurityCheckYAML(checkYAML string, scenarios []scanScenario) string {
 	scanData := make([]map[string]any, 0)
