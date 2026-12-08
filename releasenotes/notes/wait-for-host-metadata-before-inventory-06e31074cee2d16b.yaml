@@ -1,6 +1,0 @@
----
-fixes:
-  - |
-    On startup, the Agent waits up to 15 seconds for its first host metadata
-    collection before sending inventory. This reduces temporary duplicate entries
-    in Fleet Automation for cloud hosts.
