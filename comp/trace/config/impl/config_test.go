@@ -229,6 +229,42 @@ func TestSplitTagRegex(t *testing.T) {
 	})
 }
 
+func TestTelemetryTrackForwardingConfig(t *testing.T) {
+	t.Run("default", func(t *testing.T) {
+		cfg := buildConfigComponent(t, true).Object()
+		require.NotNil(t, cfg)
+		assert.Empty(t, cfg.TelemetryConfig.TrackForwarding.RequestTypes)
+		assert.Empty(t, cfg.TelemetryConfig.TrackForwarding.URL)
+		assert.Empty(t, cfg.TelemetryConfig.TrackForwarding.ExtraFields)
+	})
+
+	t.Run("yaml", func(t *testing.T) {
+		overrides := map[string]interface{}{
+			"apm_config.telemetry.track_forwarding.request_types": map[string]string{"process-listener": "mytrack"},
+			"apm_config.telemetry.track_forwarding.url":           "https://intake.example.com/custom",
+			"apm_config.telemetry.track_forwarding.extra_fields":  map[string]string{"project": "p"},
+		}
+		cfg := buildConfigComponentFromOverrides(t, true, overrides).Object()
+		require.NotNil(t, cfg)
+		assert.Equal(t, map[string]string{"process-listener": "mytrack"}, cfg.TelemetryConfig.TrackForwarding.RequestTypes)
+		assert.Equal(t, "https://intake.example.com/custom", cfg.TelemetryConfig.TrackForwarding.URL)
+		assert.Equal(t, map[string]string{"project": "p"}, cfg.TelemetryConfig.TrackForwarding.ExtraFields)
+	})
+
+	t.Run("env", func(t *testing.T) {
+		t.Setenv("DD_APM_TELEMETRY_TRACK_FORWARDING_REQUEST_TYPES", `{"process-listener":"mytrack"}`)
+		t.Setenv("DD_APM_TELEMETRY_TRACK_FORWARDING_URL", "https://intake.example.com/custom")
+		t.Setenv("DD_APM_TELEMETRY_TRACK_FORWARDING_EXTRA_FIELDS", `{"project":"p","run":"r1"}`)
+		coreConfig := configcomp.NewMockFromYAMLFile(t, "./testdata/no_apm_config.yaml")
+		var logBuffer bytes.Buffer
+		cfg := buildComponentWithBufferLogger(t, true, coreConfig, &logBuffer).Object()
+		require.NotNil(t, cfg)
+		assert.Equal(t, map[string]string{"process-listener": "mytrack"}, cfg.TelemetryConfig.TrackForwarding.RequestTypes)
+		assert.Equal(t, "https://intake.example.com/custom", cfg.TelemetryConfig.TrackForwarding.URL)
+		assert.Equal(t, map[string]string{"project": "p", "run": "r1"}, cfg.TelemetryConfig.TrackForwarding.ExtraFields)
+	})
+}
+
 func TestTelemetryEndpointsConfig(t *testing.T) {
 	t.Run("default", func(t *testing.T) {
 		config := buildConfigComponent(t, true)

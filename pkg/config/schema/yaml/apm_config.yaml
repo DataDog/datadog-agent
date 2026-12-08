@@ -1436,6 +1436,44 @@ properties:
         default: true
         env_vars:
         - DD_APM_TELEMETRY_ENABLED
+      track_forwarding:
+        node_type: section
+        type: object
+        properties:
+          request_types:
+            node_type: setting
+            type: object
+            default: {}
+            env_vars:
+            - DD_APM_TELEMETRY_TRACK_FORWARDING_REQUEST_TYPES
+            additionalProperties:
+              type: string
+            env_parser: json
+            description: |-
+              Maps telemetry request types received by the telemetry proxy to Event Platform
+              track types. A matching request's payload is also sent, as a single event, to
+              https://<telemetry intake host>/api/v2/<track>. Unset by default.
+          url:
+            node_type: setting
+            type: string
+            default: ''
+            env_vars:
+            - DD_APM_TELEMETRY_TRACK_FORWARDING_URL
+            description: |-
+              Optional full URL that replaces https://<telemetry intake host>/api/v2/<track>
+              for all forwarded events.
+          extra_fields:
+            node_type: setting
+            type: object
+            default: {}
+            env_vars:
+            - DD_APM_TELEMETRY_TRACK_FORWARDING_EXTRA_FIELDS
+            additionalProperties:
+              type: string
+            env_parser: json
+            description: |-
+              Optional string fields added to each forwarded event. Fields already present in
+              the event are not overwritten.
   trace_writer:
     node_type: section
     type: object

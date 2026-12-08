@@ -562,6 +562,11 @@ func applyDatadogConfig(c *config.AgentConfig, core corecompcfg.Component) error
 			APIKey: c.Endpoints[0].APIKey,
 		}}
 		c.TelemetryConfig.Endpoints = appendEndpoints(c.TelemetryConfig.Endpoints, "apm_config.telemetry.additional_endpoints")
+		c.TelemetryConfig.TrackForwarding = config.TelemetryTrackForwarding{
+			RequestTypes: core.GetStringMapString("apm_config.telemetry.track_forwarding.request_types"),
+			URL:          core.GetString("apm_config.telemetry.track_forwarding.url"),
+			ExtraFields:  core.GetStringMapString("apm_config.telemetry.track_forwarding.extra_fields"),
+		}
 	}
 	c.Obfuscation = new(config.ObfuscationConfig)
 	c.Obfuscation.ES.Enabled = pkgconfigsetup.Datadog().GetBool("apm_config.obfuscation.elasticsearch.enabled")

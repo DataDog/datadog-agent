@@ -244,6 +244,20 @@ type Enablable struct {
 type TelemetryConfig struct {
 	Enabled   bool `mapstructure:"enabled"`
 	Endpoints []*Endpoint
+	// TrackForwarding additionally sends selected telemetry payloads to Event
+	// Platform tracks.
+	TrackForwarding TelemetryTrackForwarding
+}
+
+// TelemetryTrackForwarding configures forwarding of telemetry payloads to Event
+// Platform tracks, keyed by telemetry request type.
+type TelemetryTrackForwarding struct {
+	// RequestTypes maps a telemetry request_type to an Event Platform track type.
+	RequestTypes map[string]string
+	// URL, when set, replaces https://<endpoint host>/api/v2/<track>.
+	URL string
+	// ExtraFields are added to each forwarded event without overwriting.
+	ExtraFields map[string]string
 }
 
 // ReplaceRule specifies a replace rule.

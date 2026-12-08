@@ -169,6 +169,7 @@ type TelemetryForwarder struct {
 	conf      *config.AgentConfig
 
 	forwardedReqChan chan forwardedRequest
+	trackEventChan   chan trackEvent
 	inflightWaiter   sync.WaitGroup
 	inflightCount    atomic.Int64
 	maxInflightBytes int64
@@ -215,6 +216,7 @@ func NewTelemetryForwarder(conf *config.AgentConfig, containerIDProvider IDProvi
 		conf:      conf,
 
 		forwardedReqChan: make(chan forwardedRequest, maxInflightRequests-maxConcurrentRequests),
+		trackEventChan:   make(chan trackEvent, maxTrackForwardQueue),
 		inflightWaiter:   sync.WaitGroup{},
 		inflightCount:    atomic.Int64{},
 		maxInflightBytes: maxInflightBytes,
@@ -233,6 +235,8 @@ func NewTelemetryForwarder(conf *config.AgentConfig, containerIDProvider IDProvi
 }
 
 func (f *TelemetryForwarder) start() {
+	f.inflightWaiter.Add(1)
+	go f.runTrackForwarder()
 	for i := 0; i < maxConcurrentRequests; i++ {
 		f.inflightWaiter.Add(1)
 		go func() {
@@ -334,6 +338,7 @@ func (r *HTTPReceiver) telemetryForwarderHandler() http.Handler {
 		}
 
 		body = forwarder.stripCommandLineSecrets(r, body)
+		forwarder.enqueueTrackEvent(r, body)
 
 		newReq, err := http.NewRequestWithContext(forwarder.cancelCtx, r.Method, r.URL.String(), bytes.NewBuffer(body))
 		if err != nil {
