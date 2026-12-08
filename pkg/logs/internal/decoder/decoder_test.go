@@ -1332,7 +1332,11 @@ func TestSourceSmartSeverityProfileDiscrepancies(t *testing.T) {
 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			assert.Len(t, smartSeverityProfileDiscrepancies(tc.profiles), tc.wantLen)
+			discrepancies := sourceFullSmartSeverityProfileDiscrepancies(tc.profiles)
+			assert.Len(t, discrepancies, tc.wantLen)
+			for _, d := range discrepancies {
+				assert.NotContains(t, d, "logs_config.experimental_adaptive_sampling")
+			}
 		})
 	}
 }

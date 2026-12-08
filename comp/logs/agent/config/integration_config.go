@@ -226,9 +226,9 @@ type SourceAdaptiveSamplingOptions struct {
 	SmartSeverityProfiles *SourceSmartSeverityProfilesOptions `mapstructure:"smart_severity_profiles" json:"smart_severity_profiles" yaml:"smart_severity_profiles"`
 }
 
-// SourceSmartSeverityProfilesOptions defines per-source overrides for smart severity profiles.
+// SourceSmartSeverityProfilesOptions defines per-source overrides for smart severity profiles; requires logs_config.experimental_adaptive_sampling.smart_severity_profiles.enabled to be true globally.
 type SourceSmartSeverityProfilesOptions struct {
-	// Enabled overrides smart_severity_profiles.enabled for this source when set.
+	// Enabled opts out when false; setting true is ignored when logs_config.experimental_adaptive_sampling.smart_severity_profiles.enabled is false globally.
 	Enabled *bool `mapstructure:"enabled" json:"enabled" yaml:"enabled"`
 
 	// Medium overrides the Medium severity sampling profile for this source when set.

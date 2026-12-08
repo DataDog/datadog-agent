@@ -343,7 +343,7 @@ func warnSourceSmartSeverityProfileDiscrepancies(profiles [severityeventsdef.Num
 
 	var discrepancies []string
 	if hasProfileOverrides {
-		discrepancies = smartSeverityProfileDiscrepancies(profiles)
+		discrepancies = sourceFullSmartSeverityProfileDiscrepancies(profiles)
 	} else {
 		discrepancies = sourceSmartSeverityProfileDiscrepancies(profiles)
 	}
@@ -363,6 +363,24 @@ func adaptiveSamplingSourceDetails(source *sources.LogSource) string {
 }
 
 func smartSeverityProfileDiscrepancies(profiles [severityeventsdef.NumSeverityLevels]preprocessor.SamplerProfile) []string {
+	return profileDiscrepancies(
+		profiles,
+		"rate limits within logs_config.experimental_adaptive_sampling",
+		"burst sizes within logs_config.experimental_adaptive_sampling",
+		fmt.Sprintf("%s enabled but not %s", smartSeverityProfilesMediumPassThroughConfigKey, smartSeverityProfilesHighPassThroughConfigKey),
+	)
+}
+
+func sourceFullSmartSeverityProfileDiscrepancies(profiles [severityeventsdef.NumSeverityLevels]preprocessor.SamplerProfile) []string {
+	return profileDiscrepancies(
+		profiles,
+		"rate limits",
+		"burst sizes",
+		"smart_severity_profiles.medium.pass_through enabled without smart_severity_profiles.high.pass_through",
+	)
+}
+
+func profileDiscrepancies(profiles [severityeventsdef.NumSeverityLevels]preprocessor.SamplerProfile, rateLimitPrefix, burstSizePrefix, passThroughDiscrepancy string) []string {
 	low := profiles[severityeventsdef.SeverityLow]
 	medium := profiles[severityeventsdef.SeverityMedium]
 	high := profiles[severityeventsdef.SeverityHigh]
@@ -372,16 +390,16 @@ func smartSeverityProfileDiscrepancies(profiles [severityeventsdef.NumSeverityLe
 	mediumRateLimit := effectiveProfileLimit(medium.RateLimit, medium.PassThrough)
 	highRateLimit := effectiveProfileLimit(high.RateLimit, high.PassThrough)
 	if lowRateLimit > mediumRateLimit || mediumRateLimit > highRateLimit {
-		discrepancies = append(discrepancies, fmt.Sprintf("rate limits within logs_config.experimental_adaptive_sampling should be non-decreasing (low=%g, medium=%g, high=%g)", lowRateLimit, mediumRateLimit, highRateLimit))
+		discrepancies = append(discrepancies, fmt.Sprintf("%s should be non-decreasing (low=%g, medium=%g, high=%g)", rateLimitPrefix, lowRateLimit, mediumRateLimit, highRateLimit))
 	}
 	lowBurstSize := effectiveProfileLimit(low.BurstSize, low.PassThrough)
 	mediumBurstSize := effectiveProfileLimit(medium.BurstSize, medium.PassThrough)
 	highBurstSize := effectiveProfileLimit(high.BurstSize, high.PassThrough)
 	if lowBurstSize > mediumBurstSize || mediumBurstSize > highBurstSize {
-		discrepancies = append(discrepancies, fmt.Sprintf("burst sizes within logs_config.experimental_adaptive_sampling should be non-decreasing (low=%g, medium=%g, high=%g)", lowBurstSize, mediumBurstSize, highBurstSize))
+		discrepancies = append(discrepancies, fmt.Sprintf("%s should be non-decreasing (low=%g, medium=%g, high=%g)", burstSizePrefix, lowBurstSize, mediumBurstSize, highBurstSize))
 	}
 	if medium.PassThrough && !high.PassThrough {
-		discrepancies = append(discrepancies, fmt.Sprintf("%s enabled but not %s", smartSeverityProfilesMediumPassThroughConfigKey, smartSeverityProfilesHighPassThroughConfigKey))
+		discrepancies = append(discrepancies, passThroughDiscrepancy)
 	}
 	return discrepancies
 }
@@ -537,8 +555,9 @@ func resolveAdaptiveSamplerConfig(sourceAdaptiveSampling *config.SourceAdaptiveS
 	}
 
 	if !globalEnabled {
-		if sourceOverrides != nil && sourceOverrides.Enabled != nil && *sourceOverrides.Enabled {
-			log.Warnf("config adaptive sampler smart severity profiles for source-specific experimental_adaptive_sampling (%s): smart_severity_profiles.enabled=true ignored because %s is false", details, smartSeverityProfilesEnabledConfigKey)
+		if sourceOverrides != nil && (sourceOverrides.Enabled == nil || *sourceOverrides.Enabled) &&
+			((sourceOverrides.Enabled != nil && *sourceOverrides.Enabled) || sourceOverrides.Medium != nil || sourceOverrides.High != nil) {
+			log.Warnf("config adaptive sampler smart severity profiles for source-specific experimental_adaptive_sampling (%s): smart_severity_profiles overrides ignored because %s is false", details, smartSeverityProfilesEnabledConfigKey)
 		}
 		return c
 	}
