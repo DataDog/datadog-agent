@@ -1,6 +1,8 @@
 ---
 # trigger_release stage
-# Contains jobs which trigger release pipelines in the datadog/agent-release-management repository.
+# Contains jobs which request package promotions from agent-release-management.
+# dd-pkg sends each request through artifact-gateway, which checks the caller
+# and signs the request; agent-release-management verifies that signature.
 
 .agent_release_management_trigger:
   stage: trigger_release
@@ -13,39 +15,36 @@
   # We only want to allow automatically triggering agent-release-manangement
   # pipelines when everything goes well
   variables:
-    ACTION: promote
-    BUILD_PIPELINE_ID: $CI_PIPELINE_ID
     RELEASE_PRODUCT: datadog-agent
-    TARGET_REPO_BRANCH: $BUCKET_BRANCH
+    # dd-pkg 0.10.0 and later always promote through artifact-gateway.
+    DD_PKG_VERSION: "0.10.0"
+    DD_PKG_ARCH: x86_64
   script:
-    # agent-release-management creates pipeline for Agent 6
     - source /root/.bashrc
+    - !reference [.setup_dd_pkg]
     - export RELEASE_VERSION=$(inv agent.version --major-version 6 --url-safe --omnibus-format)-1
-    # Following the child pipeline needs a token for the project it runs in
-    - $CI_PROJECT_DIR/tools/ci/install_authanywhere.sh
-    - GITLAB_TOKEN=$(GITLAB_TOKEN_REPOSITORY=agent-release-management $CI_PROJECT_DIR/tools/ci/fetch_gitlab_token.sh) || exit $?; export GITLAB_TOKEN
-    - 'inv pipeline.trigger-child-pipeline --project-name "DataDog/agent-release-management" --git-ref "main"
-      --variable ACTION
-      --variable AUTO_RELEASE
-      --variable BUILD_PIPELINE_ID
-      --variable RELEASE_PRODUCT
-      --variable RELEASE_VERSION
-      --variable TARGET_REPO
-      --variable TARGET_REPO_BRANCH
-      $NO_FOLLOW'
+    - |-
+      dd-pkg promote \
+        --build-pipeline-id $CI_PIPELINE_ID \
+        --release-product $RELEASE_PRODUCT \
+        --key-id $PIPELINE_KEY_ALIAS \
+        --release-version $RELEASE_VERSION \
+        --target-repo $TARGET_REPO \
+        --target-channel $BUCKET_BRANCH \
+        $AUTO_RELEASE \
+        $FOLLOW
   dependencies: []
 
 trigger_auto_staging_release:
   extends: .agent_release_management_trigger
   variables:
-    AUTO_RELEASE: "true"
+    AUTO_RELEASE: "--auto-release"
+    FOLLOW: "--follow"
     TARGET_REPO: staging
-  # Only agent-delivery can create agent-release-management pipelines. The
-  # agent6 deploy pipelines are triggered through the API by the release
-  # automation, whose identity cannot create pipelines in
-  # DataDog/agent-release-management, so an automatic trigger always fails
-  # with "Insufficient permissions to create a new pipeline". Make the job
-  # manual so agent-delivery triggers the staging promote deliberately.
+  # artifact-gateway accepts a promotion only when a person in an authorized
+  # group runs the job. The agent6 deploy pipelines are triggered through the
+  # API by the release automation, so an automatic trigger would be rejected.
+  # Keep the job manual so agent-delivery triggers the staging promote.
   rules:
     - if: $CI_COMMIT_TAG =~ /^[0-9]+\.[0-9]+\.[0-9]+-v[0-9]+\.[0-9]+\.[0-9]+(-rc\.[0-9]+){0,1}$/
       when: never
@@ -57,10 +56,11 @@ trigger_auto_staging_release:
 trigger_auto_staging_release_on_failure:
   extends: .agent_release_management_trigger
   variables:
-    AUTO_RELEASE: "false"
+    AUTO_RELEASE: ""
+    FOLLOW: "--follow"
     TARGET_REPO: staging
-  # Only agent-delivery can create agent-release-management pipelines, so this
-  # job fails with "Insufficient permissions" when anyone else runs the pipeline.
+  # artifact-gateway rejects the promotion unless a person in an authorized
+  # group runs the pipeline.
   allow_failure: true
   rules:
     - if: $CI_COMMIT_TAG =~ /^[0-9]+\.[0-9]+\.[0-9]+-v[0-9]+\.[0-9]+\.[0-9]+(-rc\.[0-9]+){0,1}$/
@@ -70,11 +70,11 @@ trigger_auto_staging_release_on_failure:
 trigger_manual_prod_release:
   extends: .agent_release_management_trigger
   variables:
-    AUTO_RELEASE: "false"
+    AUTO_RELEASE: ""
     TARGET_REPO: prod
     # The jobs in the downstream pipeline will all be manual, so following
     # the created pipeline would likely cause this job to timeout
-    NO_FOLLOW: "--no-follow"
+    FOLLOW: ""
   rules: 
     - if: $CI_COMMIT_TAG =~ /^[0-9]+\.[0-9]+\.[0-9]+-v[0-9]+\.[0-9]+\.[0-9]+(-rc\.[0-9]+){0,1}$/
       when: never
@@ -83,11 +83,11 @@ trigger_manual_prod_release:
 trigger_manual_prod_release_on_failure:
   extends: .agent_release_management_trigger
   variables:
-    AUTO_RELEASE: "false"
+    AUTO_RELEASE: ""
     TARGET_REPO: prod
     # The jobs in the downstream pipeline will all be manual, so following
     # the created pipeline would likely cause this job to timeout
-    NO_FOLLOW: "--no-follow"
+    FOLLOW: ""
   rules:
     - if: $CI_COMMIT_TAG =~ /^[0-9]+\.[0-9]+\.[0-9]+-v[0-9]+\.[0-9]+\.[0-9]+(-rc\.[0-9]+){0,1}$/
       when: never
