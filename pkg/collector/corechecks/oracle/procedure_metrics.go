@@ -11,6 +11,7 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"strconv"
 	"strings"
 	"time"
 
@@ -177,7 +178,7 @@ func partitionProcedureMetrics(row OracleRow, key StatementMetricsKeyDB, deltas 
 		tagged.OracleRowMonotonicCount = delta.Counters
 		tagged.OracleRowGauge = OracleRowGauge{}
 		tagged.SQLProgramName, tagged.SQLProgramSignature = origin.Name, origin.Signature
-		tagged.SQLProgramID = fmt.Sprint(delta.Origin.ObjectID)
+		tagged.SQLProgramID = strconv.FormatUint(delta.Origin.ObjectID, 10)
 		result = append(result, tagged)
 		row.OracleRowMonotonicCount = remaining
 	}
