@@ -207,6 +207,7 @@ import %workspace%/bazel/configs/rust.bazelrc
 build:e2e-coverage --collect_code_coverage
 build:e2e-coverage --features=-coverage
 build:e2e-coverage --@rules_go//go/config:cover_format=go_cover
+build:e2e-coverage --@rules_go//go/config:standalone_cover_binary=True
 build:e2e-coverage --//bazel/rules/go:e2e_coverage=True
 build:e2e-coverage --instrumentation_filter=^//(cmd|comp|pkg)/,-/rust([/:]|$),-^//pkg/collector/sharedlibrary/rustchecks[/:],-^//pkg/privateactionrunner/par-control[/:],-^//cmd/ai_prompt_logger[/:],-^//pkg/proto/datadog/
 
