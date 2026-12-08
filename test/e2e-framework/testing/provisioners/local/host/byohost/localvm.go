@@ -193,7 +193,8 @@ func bridgeListener(t testing.TB, listener net.Listener, port uint32, bridges *s
 	for {
 		conn, err := listener.Accept()
 		if err != nil {
-			if !errors.Is(err, net.ErrClosed) {
+			// ErrClosed or EOF is the teardown closing the forward
+			if !errors.Is(err, net.ErrClosed) && !errors.Is(err, io.EOF) {
 				t.Logf("byohost: accepting on the fakeintake forward: %v", err)
 			}
 			return
