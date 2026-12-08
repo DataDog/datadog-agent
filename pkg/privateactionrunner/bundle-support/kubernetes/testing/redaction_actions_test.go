@@ -202,3 +202,63 @@ func TestCustomResourceActionsPreserveLargeIntegers(t *testing.T) {
 		})
 	}
 }
+
+func TestActionsRedactEquivalentPodContent(t *testing.T) {
+	for _, fixture := range []struct {
+		name            string
+		containerFields string
+	}{
+		{name: "token env", containerFields: `"env":[{"name":"TOKEN","value":"hunter2"}]`},
+		{name: "inline args only", containerFields: `"args":["--password=hunter2"]`},
+		{name: "separate args only", containerFields: `"args":["--password","hunter2"]`},
+		{name: "separate command", containerFields: `"command":["app","--password","hunter2"]`},
+		{name: "probe header", containerFields: `"livenessProbe":{"httpGet":{"path":"/","port":80,"httpHeaders":[{"name":"X-API_KEY","value":"hunter2"}]}}`},
+	} {
+		for _, adapter := range []struct {
+			name          string
+			action        types.Action
+			group, plural string
+			embedded      bool
+		}{
+			{name: "typed Pod", action: core.NewGetPodHandler(), plural: "pods"},
+			{
+				name:   "unstructured Pod",
+				action: customresources.NewKubernetesCustomResources([]string{"v1/pods"}).GetAction("getCustomObject"),
+				plural: "pods",
+			},
+			{
+				name:     "custom resource pod template",
+				action:   customresources.NewKubernetesCustomResources(nil).GetAction("getCustomObject"),
+				group:    "example.com",
+				plural:   "widgets",
+				embedded: true,
+			},
+		} {
+			t.Run(fixture.name+"/"+adapter.name, func(t *testing.T) {
+				// Use identical container content for typed Pods, dynamic Pods, and
+				// Pod templates embedded in otherwise unknown custom resource kinds.
+				spec := `{"containers":[{"name":"app","image":"example.com/app:latest",` + fixture.containerFields + `}]}`
+				response := `{"apiVersion":"v1","kind":"Pod","metadata":{"name":"app","namespace":"default"},"spec":` + spec + `}`
+				if adapter.embedded {
+					response = `{"apiVersion":"example.com/v1","kind":"Widget","metadata":{"name":"app","namespace":"default"},"spec":{"template":{"spec":` + spec + `}}}`
+				}
+				credentials := redactionTestCredentials(t, func(w http.ResponseWriter, _ *http.Request) {
+					w.Header().Set("Content-Type", "application/json")
+					_, _ = io.WriteString(w, response)
+				})
+				inputs := map[string]interface{}{
+					"namespace": "default", "name": "app",
+					"group": adapter.group, "version": "v1", "plural": adapter.plural,
+				}
+
+				output, err := adapter.action.Run(t.Context(), generatedActionTask(inputs), credentials)
+				require.NoError(t, err)
+				encoded, err := json.Marshal(output)
+				require.NoError(t, err)
+				require.NotContains(t, string(encoded), "hunter2", "action output must redact the credential")
+				require.Contains(t, string(encoded), "********")
+				require.Contains(t, string(encoded), `"image":"example.com/app:latest"`)
+			})
+		}
+	}
+}

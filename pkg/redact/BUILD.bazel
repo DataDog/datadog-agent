@@ -52,6 +52,12 @@ dd_agent_go_test(
         "pod_test.go",
     ],
     embed = [":redact"],
+    gotags_sets = [[
+        "cel",
+        "clusterchecks",
+        "kubeapiserver",
+        "kubelet",
+    ]],
     deps = [
         "//pkg/util/scrubber",
         "@com_github_stretchr_testify//assert",
