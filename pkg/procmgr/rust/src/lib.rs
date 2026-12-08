@@ -27,6 +27,7 @@ mod fleet_template_support;
 mod fleet_trace_template;
 pub mod grpc;
 mod handle;
+pub mod logging;
 pub mod manager;
 pub mod ordering;
 pub mod platform;

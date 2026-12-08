@@ -95,13 +95,19 @@ type Resolver struct {
 	numCPU                int
 	challenge             uint32
 
+	// resolveLock serializes access to the shared eRPC state (erpcRequest, erpcSegment, challenge)
+	// and scratch slices (filenameParts, keys, cacheNameEntries) across concurrent callers
+	// (e.g. event loop vs gRPC DumpDiscarders).
+	resolveLock sync.Mutex
+
 	// buffers
 	filenameParts    [][]byte
 	keys             []model.PathKey
 	cacheNameEntries [][]byte
 
-	hitsCounters map[counterEntry]*atomic.Int64
-	missCounters map[counterEntry]*atomic.Int64
+	hitsCounters   map[counterEntry]*atomic.Int64
+	missCounters   map[counterEntry]*atomic.Int64
+	mapKeyMismatch *atomic.Int64
 
 	erpcResolutionAvgTime   float64
 	erpcResolutionNumValues int64
@@ -139,6 +145,8 @@ func (ret eRPCRet) String() string {
 		return "tail_call_error"
 	case eRPCReadPageFault:
 		return "read_page_fault"
+	case eRPCKeyMismatch:
+		return "key_mismatch"
 	default:
 		return "unknown"
 	}
@@ -152,10 +160,11 @@ const (
 	eRPCTailCallError
 	eRPCReadPageFault
 	eRPCUnknownError
+	eRPCKeyMismatch
 )
 
 func allERPCRet() []eRPCRet {
-	return []eRPCRet{eRPCok, eRPCCacheMiss, eRPCBufferSize, eRPCWritePageFault, eRPCTailCallError, eRPCReadPageFault, eRPCUnknownError}
+	return []eRPCRet{eRPCok, eRPCCacheMiss, eRPCBufferSize, eRPCWritePageFault, eRPCTailCallError, eRPCReadPageFault, eRPCUnknownError, eRPCKeyMismatch}
 }
 
 // SendStats sends the dentry resolver metrics
@@ -172,6 +181,10 @@ func (dr *Resolver) SendStats() error {
 		if val > 0 {
 			_ = dr.statsdClient.Count(metrics.MetricDentryResolverMiss, val, counterEntry.Tags(), 1.0)
 		}
+	}
+
+	if val := dr.mapKeyMismatch.Swap(0); val > 0 {
+		_ = dr.statsdClient.Count(metrics.MetricDentryMapKeyMismatch, val, nil, 1.0)
 	}
 
 	_ = dr.statsdClient.Gauge(metrics.MetricDentryCacheSize, float64(dr.cache.Len()), []string{}, 1)
@@ -261,6 +274,10 @@ func (dr *Resolver) lookupInodeFromMap(pathKey model.PathKey) (model.PathLeaf, e
 	var pathLeaf model.PathLeaf
 	if err := dr.pathnames.Lookup(pathKey, &pathLeaf); err != nil {
 		return pathLeaf, fmt.Errorf("unable to get filename for mountID `%d` and inode `%d`: %w", pathKey.MountID, pathKey.Inode, err)
+	}
+	if !pathLeaf.MatchesKey(pathKey) {
+		dr.mapKeyMismatch.Inc()
+		return model.PathLeaf{}, fmt.Errorf("dentry map entry mismatch for mountID `%d` and inode `%d`: %w", pathKey.MountID, pathKey.Inode, ErrEntryNotFound)
 	}
 	return pathLeaf, nil
 }
@@ -386,6 +403,9 @@ const pathIDLowMask uint32 = 0xFFFF
 
 // ResolveFromMap resolves the path of the provided inode / mount id / path id
 func (dr *Resolver) ResolveFromMap(pathKey model.PathKey, cache bool, caller Caller) (string, error) {
+	dr.resolveLock.Lock()
+	defer dr.resolveLock.Unlock()
+
 	var resolutionErr error
 	leafKey := pathKey
 
@@ -405,13 +425,21 @@ func (dr *Resolver) ResolveFromMap(pathKey model.PathKey, cache bool, caller Cal
 		var pathLeaf model.PathLeaf
 		pathKey.Write(keyBuffer)
 		err := dr.pathnames.Lookup(keyBuffer, &pathLeaf)
+		if err == nil && !pathLeaf.MatchesKey(pathKey) {
+			dr.mapKeyMismatch.Inc()
+			err = ErrEntryNotFound
+		}
 		if err != nil && depth > 0 && pathKey.PathID != leafKey.PathID && (pathKey.PathID>>16) == (leafKey.PathID>>16) {
 			altKey := pathKey
 			altKey.PathID = leafKey.PathID
 			altKey.Write(keyBuffer)
 			if altErr := dr.pathnames.Lookup(keyBuffer, &pathLeaf); altErr == nil {
-				pathKey = altKey
-				err = nil
+				if pathLeaf.MatchesKey(altKey) {
+					pathKey = altKey
+					err = nil
+				} else {
+					dr.mapKeyMismatch.Inc()
+				}
 			}
 		}
 		if err != nil {
@@ -526,8 +554,16 @@ func (dr *Resolver) preventSegmentMajorPageFault() {
 }
 
 func (dr *Resolver) requestResolve(op uint8, pathKey model.PathKey) (uint32, error) {
+	// Keep challenge non-zero so zeroed erpcSegment bytes (or trailing NUL bytes from a prior
+	// segment copy) can never match a valid challenge when eRPC aborts before stamping it.
+	if dr.challenge == 0 {
+		dr.challenge = 1
+	}
 	challenge := dr.challenge
 	dr.challenge++
+	if dr.challenge == 0 {
+		dr.challenge = 1
+	}
 
 	// create eRPC request
 	dr.erpcRequest.OP = op
@@ -591,6 +627,9 @@ func (dr *Resolver) computeSegmentCount() int {
 
 // ResolveFromERPC resolves the path of the provided inode / mount id / path id
 func (dr *Resolver) ResolveFromERPC(pathKey model.PathKey, cache bool, caller Caller) (string, error) {
+	dr.resolveLock.Lock()
+	defer dr.resolveLock.Unlock()
+
 	var resolutionErr error
 	leafKey := pathKey
 	lastKey := pathKey
@@ -906,16 +945,22 @@ func NewResolver(config *config.Config, statsdClient statsd.ClientInterface, e *
 		requester = e
 	}
 
+	challenge := rand.Uint32()
+	if challenge == 0 {
+		challenge = 1
+	}
+
 	return &Resolver{
-		config:        config,
-		statsdClient:  statsdClient,
-		cache:         cache,
-		erpc:          requester,
-		erpcRequest:   erpc.NewERPCRequest(0),
-		erpcStatsZero: make([]eRPCStats, numCPU),
-		hitsCounters:  hitsCounters,
-		missCounters:  missCounters,
-		numCPU:        numCPU,
-		challenge:     rand.Uint32(),
+		config:         config,
+		statsdClient:   statsdClient,
+		cache:          cache,
+		erpc:           requester,
+		erpcRequest:    erpc.NewERPCRequest(0),
+		erpcStatsZero:  make([]eRPCStats, numCPU),
+		hitsCounters:   hitsCounters,
+		missCounters:   missCounters,
+		mapKeyMismatch: atomic.NewInt64(0),
+		numCPU:         numCPU,
+		challenge:      challenge,
 	}, nil
 }

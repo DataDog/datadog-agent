@@ -83,6 +83,15 @@ func TestPARInitialStartupIsCoreOwned(t *testing.T) {
 	assert.Contains(t, string(control), "\nrestart_max_delay_sec: 300\n")
 }
 
+func TestPARStopFitsSystemdBudget(t *testing.T) {
+	for _, name := range []string{"datadog-agent-par-control.yaml", "datadog-agent-action-executor.yaml"} {
+		process, err := fs.ReadFile(genFS, "gen/pm/processes.d/"+name)
+		assert.NoError(t, err)
+		assert.Contains(t, string(process), "\nstop_timeout: 70\n", name)
+		assert.NotContains(t, string(process), "\nafter:", name)
+	}
+}
+
 func TestParControlUsesActiveConfigDirForFleetPolicies(t *testing.T) {
 	process, err := fs.ReadFile(genFS, "gen/pm/processes.d/datadog-agent-par-control.yaml")
 	assert.NoError(t, err)

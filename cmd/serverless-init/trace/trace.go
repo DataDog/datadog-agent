@@ -7,6 +7,7 @@
 package trace
 
 import (
+	"maps"
 	"math/rand"
 
 	pb "github.com/DataDog/datadog-agent/pkg/proto/pbgo/trace"
@@ -16,10 +17,16 @@ import (
 	"github.com/DataDog/datadog-agent/pkg/util/log"
 )
 
-// InitSpan creates a new span with the provided metadata
+// InitSpan creates a new span with the provided metadata.
+// The span gets its own copy of tags: callers pass maps that are shared with
+// the trace agent (serverless-init's trace tags are also its GlobalTags), and
+// the span's meta is written later while other goroutines read those maps.
 func InitSpan(service, name, resource, spanType string, startTime int64, tags map[string]string) *pb.Span {
 	traceID := rand.Uint64()
 	spanID := rand.Uint64()
+
+	meta := make(map[string]string, len(tags))
+	maps.Copy(meta, tags)
 
 	span := &pb.Span{
 		Service:  service,
@@ -30,7 +37,7 @@ func InitSpan(service, name, resource, spanType string, startTime int64, tags ma
 		SpanID:   spanID,
 		ParentID: 0, // Top-level span
 		Start:    startTime,
-		Meta:     tags,
+		Meta:     meta,
 	}
 
 	return span

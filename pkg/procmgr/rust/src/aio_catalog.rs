@@ -230,7 +230,7 @@ fn aio_par_control_skips_when_the_binary_is_absent() {
         par_control.condition_path_exists.as_deref(),
         Some(PAR_CONTROL)
     );
-    assert_eq!(par_control.stop_timeout, Some(180));
+    assert_eq!(par_control.stop_timeout, Some(70));
     assert_eq!(
         par_control
             .condition_config_any

@@ -130,7 +130,6 @@ pkg_filegroup(
         ":dependencies",
         ":product",
         "//packages/install_dir:embedded",
-        "//packages/install_dir:etc",
     ],
 )
 

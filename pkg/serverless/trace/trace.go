@@ -7,6 +7,7 @@ package trace
 
 import (
 	"context"
+	"maps"
 	"net/http"
 	"os"
 	"strconv"
@@ -243,8 +244,11 @@ type taggable interface {
 	SetTags(tags map[string]string)
 }
 
-// SetTags sets the tags to the trace agent config and span processor
+// SetTags sets the tags to the trace agent config and span processor.
+// It copies tags so that the caller keeps no reference to the map the trace
+// agent reads, without synchronization, on every span it processes.
 func (t *serverlessTraceAgent) SetTags(tags map[string]string) {
+	tags = maps.Clone(tags)
 	t.ta.SetGlobalTagsUnsafe(tags)
 	if tagger, ok := t.ta.SpanModifier.(taggable); ok {
 		tagger.SetTags(tags)

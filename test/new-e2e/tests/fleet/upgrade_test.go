@@ -58,7 +58,8 @@ func (s *upgradeSuite) TestUpgrade() {
 func (s *upgradeSuite) TestUpgradeFailureTimeout() {
 	s.Agent.MustInstall(agent.WithRemoteUpdates(), agent.WithStablePackages())
 	defer s.Agent.MustUninstall()
-	s.Agent.MustSetExperimentTimeout(60 * time.Second)
+	experimentTimeout := 60 * time.Second
+	s.Agent.MustSetExperimentTimeout(experimentTimeout)
 	defer s.Agent.MustUnsetExperimentTimeout()
 
 	targetVersion := s.Backend.Catalog().Latest(backend.BranchTesting, "datadog-agent")
@@ -70,12 +71,12 @@ func (s *upgradeSuite) TestUpgradeFailureTimeout() {
 	s.Require().NoError(err)
 	s.Require().NotEqual(originalVersion, version)
 
-	time.Sleep(90 * time.Second)
+	revertBudget := 5 * time.Minute
 	require.EventuallyWithT(s.T(), func(c *assert.CollectT) {
 		version, err := s.Agent.Version()
 		require.NoError(c, err)
 		require.Equal(c, originalVersion, version)
-	}, 300*time.Second, 30*time.Second)
+	}, experimentTimeout+revertBudget, 15*time.Second)
 }
 
 func (s *upgradeSuite) TestUpgradeFailureHealth() {
