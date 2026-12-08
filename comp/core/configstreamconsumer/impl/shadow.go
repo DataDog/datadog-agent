@@ -64,18 +64,17 @@ func (c *consumer) compareShadow() {
 		}
 	}
 
-	installMethod := c.installMethod()
 	var newlyDiffering []string
 	for key, source := range diffs {
 		if reported, ok := c.reportedShadowDiffs[key]; ok && reported == source {
 			continue
 		}
-		c.shadowDiffMetric.Set(1, key, string(source), installMethod)
+		c.shadowDiffMetric.Set(1, key, string(source), unknownInstallMethod)
 		newlyDiffering = append(newlyDiffering, fmt.Sprintf("%s (%s)", key, source))
 	}
 	for key, reported := range c.reportedShadowDiffs {
 		if source, ok := diffs[key]; !ok || source != reported {
-			c.shadowDiffMetric.Delete(key, string(reported), installMethod)
+			c.shadowDiffMetric.Delete(key, string(reported), unknownInstallMethod)
 		}
 	}
 	c.reportedShadowDiffs = diffs

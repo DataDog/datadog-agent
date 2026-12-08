@@ -22,6 +22,7 @@ import (
 
 	remoteagentregistry "github.com/DataDog/datadog-agent/comp/core/remoteagentregistry/def"
 	pb "github.com/DataDog/datadog-agent/pkg/proto/pbgo/core"
+	"github.com/DataDog/datadog-agent/pkg/util/installinfo"
 	"github.com/DataDog/datadog-agent/pkg/util/log"
 )
 
@@ -335,8 +336,16 @@ type parsedTelemetry struct {
 	gauges []prometheus.Metric
 }
 
+// installMethod returns the tool that installed this Agent, or "" when unknown.
+func (ra *remoteAgentRegistry) installMethod() string {
+	if info, err := installinfo.Get(ra.conf); err == nil {
+		return info.Tool
+	}
+	return ""
+}
+
 // parsePromText parses the Prometheus text exposition a remote agent returned.
-func parsePromText(promText string, remoteAgentName string, canonicalMetricHelp func(string) (string, bool)) (parsedTelemetry, bool) {
+func parsePromText(promText string, remoteAgentName, installMethod string, canonicalMetricHelp func(string) (string, bool)) (parsedTelemetry, bool) {
 	var out parsedTelemetry
 
 	parser := expfmt.NewTextParser(model.LegacyValidation)
@@ -364,7 +373,7 @@ func parsePromText(promText string, remoteAgentName string, canonicalMetricHelp 
 				continue
 			}
 
-			labelNames, labelValues := canonicalMetricLabels(metric.Label, remoteAgentName)
+			labelNames, labelValues := canonicalMetricLabels(metric.Label, remoteAgentName, installMethod)
 
 			switch *mf.Type {
 			case dto.MetricType_COUNTER:
@@ -460,6 +469,7 @@ func (ra *remoteAgentRegistry) scrapeAndObserve(agentFilter func(remoteagentregi
 	client := func(ctx context.Context, remoteAgent *remoteAgentClient, opts ...grpc.CallOption) (*pb.GetTelemetryResponse, error) {
 		return remoteAgent.GetTelemetry(ctx, &pb.GetTelemetryRequest{}, opts...)
 	}
+	installMethod := ra.installMethod()
 	processor := func(details remoteagentregistry.RegisteredAgent, resp *pb.GetTelemetryResponse, err error) telemetryScrape {
 		if err != nil {
 			log.Warnf("Failed to collect telemetry metrics from remoteAgent %v: %v", details.SanitizedDisplayName, err)
@@ -470,7 +480,7 @@ func (ra *remoteAgentRegistry) scrapeAndObserve(agentFilter func(remoteagentregi
 			// Nothing to report, but the process answered.
 			return telemetryScrape{identity: remoteAgentIdentity(details), ok: true}
 		}
-		parsed, parsedOK := parsePromText(promText.PromText, details.SanitizedDisplayName, ra.telemetry.CanonicalMetricHelp)
+		parsed, parsedOK := parsePromText(promText.PromText, details.SanitizedDisplayName, installMethod, ra.telemetry.CanonicalMetricHelp)
 		if !parsedOK {
 			return telemetryScrape{}
 		}
@@ -592,7 +602,7 @@ func (ra *remoteAgentRegistry) primeTelemetryBaselineOnce(sessionID string) bool
 
 	var series []observedSeries
 	if promText, isPromText := resp.Payload.(*pb.GetTelemetryResponse_PromText); isPromText {
-		parsed, ok := parsePromText(promText.PromText, agent.SanitizedDisplayName, ra.telemetry.CanonicalMetricHelp)
+		parsed, ok := parsePromText(promText.PromText, agent.SanitizedDisplayName, ra.installMethod(), ra.telemetry.CanonicalMetricHelp)
 		if !ok {
 			return false
 		}

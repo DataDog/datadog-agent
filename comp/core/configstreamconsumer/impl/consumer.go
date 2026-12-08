@@ -41,7 +41,6 @@ import (
 	"github.com/DataDog/datadog-agent/pkg/configstreambootstrap"
 	pb "github.com/DataDog/datadog-agent/pkg/proto/pbgo/core"
 	"github.com/DataDog/datadog-agent/pkg/util/flavor"
-	"github.com/DataDog/datadog-agent/pkg/util/installinfo"
 	pkglog "github.com/DataDog/datadog-agent/pkg/util/log"
 )
 
@@ -64,6 +63,9 @@ const (
 	ipcTimeout      = 60 * time.Second
 	ipcPollInterval = 2 * time.Second
 )
+
+// unknownInstallMethod is the gauges' install_method, which the core Agent fills in when it forwards them.
+const unknownInstallMethod = "unknown"
 
 // shadowIPCTimeout bounds each round of the shadow consumer's IPC certificate wait, so it logs once a day.
 const shadowIPCTimeout = 24 * time.Hour
@@ -141,9 +143,6 @@ type consumer struct {
 	sessionRefreshFailure telemetry.Counter
 	ignoredEnvVars        telemetry.Gauge
 	shadowDiffMetric      telemetry.Gauge
-
-	installMethodOnce sync.Once
-	installMethodTag  string
 }
 
 func (c *consumer) IsActive() bool { return !c.shadow && c.ready.Load() }
@@ -692,7 +691,7 @@ func (c *consumer) handleConfigEvent(event *pb.ConfigEvent) error {
 			c.markReady()
 			// Warn once the first snapshot has landed, so the message follows the streaming logs.
 			for _, key := range configstreambootstrap.ReportIgnoredEnvVars(c.params.ClientName) {
-				c.ignoredEnvVars.Set(1, key, c.installMethod())
+				c.ignoredEnvVars.Set(1, key, unknownInstallMethod)
 			}
 		}
 	case *pb.ConfigEvent_Update:
@@ -927,15 +926,4 @@ func (c *consumer) initMetrics() {
 		[]string{"setting", "local_source", "install_method"},
 		"Settings set on this process to a different value than the core Agent's",
 	)
-}
-
-// installMethod returns the tool that installed the Agent, for the gauges, or "unknown".
-func (c *consumer) installMethod() string {
-	c.installMethodOnce.Do(func() {
-		c.installMethodTag = "unknown"
-		if info, err := installinfo.Get(configstreambootstrap.Config()); err == nil && info.Tool != "" {
-			c.installMethodTag = info.Tool
-		}
-	})
-	return c.installMethodTag
 }

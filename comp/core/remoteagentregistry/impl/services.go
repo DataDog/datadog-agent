@@ -27,6 +27,9 @@ const (
 	// emitterMetricTagName is the label added to all metrics forwarded from a remote agent
 	// to identify which agent produced them. Its value is the registered sanitized display name.
 	emitterMetricTagName = "emitter"
+	// installMethodMetricTagName is overwritten with the core Agent's install method, which a remote agent's
+	// container may not know (e.g. Helm mounts install_info into the agent container only).
+	installMethodMetricTagName = "install_method"
 )
 
 func (ra *remoteAgentRegistry) GetRegisteredAgentStatuses() []remoteagentregistry.StatusData {
@@ -138,7 +141,8 @@ func (c *registryCollector) GetRegisteredAgentsTelemetry(ch chan<- prometheus.Me
 	c.registry.collectTelemetry(c.registry.newestRegistrationFilter(), func(m prometheus.Metric) { ch <- m })
 }
 
-func canonicalMetricLabels(incoming []*dto.LabelPair, registeredEmitter string) ([]string, []string) {
+// canonicalMetricLabels sets emitter, and install_method when the metric has it and installMethod is known.
+func canonicalMetricLabels(incoming []*dto.LabelPair, registeredEmitter, installMethod string) ([]string, []string) {
 	labelNames := make([]string, 0, len(incoming)+1)
 	labelValues := make([]string, 0, len(incoming)+1)
 	labelNames = append(labelNames, emitterMetricTagName)
@@ -147,8 +151,12 @@ func canonicalMetricLabels(incoming []*dto.LabelPair, registeredEmitter string) 
 		if label.GetName() == emitterMetricTagName {
 			continue
 		}
+		value := label.GetValue()
+		if label.GetName() == installMethodMetricTagName && installMethod != "" {
+			value = installMethod
+		}
 		labelNames = append(labelNames, label.GetName())
-		labelValues = append(labelValues, label.GetValue())
+		labelValues = append(labelValues, value)
 	}
 	return labelNames, labelValues
 }
