@@ -749,3 +749,82 @@ anomaly_detection:
 		require.True(t, obs.engine.scopedScorer.cfg.Gauges.enabled())
 	})
 }
+
+func TestScopedAnomalyScorerFailureFloorPreventsPrematureIdleEviction(t *testing.T) {
+	scorerCfg := DefaultAnomalyScorerConfig()
+	scorerCfg.WindowSecs = 60
+	var evicted []string
+	router := newScopedAnomalyScorer(ScopedAnomalyScorerConfig{
+		Scorer:          scorerCfg,
+		IdleEvictionSec: 10,
+		OnScopeEvicted: func(reason string) {
+			evicted = append(evicted, reason)
+		},
+	})
+
+	listener := &collectingScopedListener{}
+	_, err := router.SubscribeScopedSeverityEvents(severityeventsdef.SeverityEventsConfiguration{}, listener)
+	require.NoError(t, err)
+
+	failure := makeServiceLogAnomaly("log_failure", 100, "checkout", "service:checkout")
+	failure.DetectorName = LogFailureDetectorName
+	failure.Evidence = observerdef.EvidenceFailure
+	failure.FailureWeight = 3
+	router.ProcessAnomaly(failure)
+
+	// Advance past the 10s idle TTL while the 60s failure floor is still active
+	// and EWMA ramps up to Medium (around tick 23 with default alpha=0.014).
+	for ts := int64(100); ts <= 130; ts++ {
+		router.Advance(ts)
+	}
+	require.Equal(t, 1, router.ActiveScopeCount(), "active failure floor must prevent idle eviction")
+	require.Empty(t, evicted)
+
+	events := listener.eventsForService("checkout")
+	require.NotEmpty(t, events)
+	assert.GreaterOrEqual(t, events[0].Event.ToLevel, severityeventsdef.SeverityMedium)
+
+	// Once the 60s failure floor expires, EWMA decays back to Low, and the idle
+	// TTL elapses, the scope should be evicted normally.
+	for ts := int64(131); ts <= 400; ts++ {
+		router.Advance(ts)
+	}
+	assert.Equal(t, 0, router.ActiveScopeCount())
+	assert.Equal(t, []string{scopedEvictionReasonIdle}, evicted)
+}
+
+func TestScopedAnomalyScorerIgnoresZeroWeightFailureEvidence(t *testing.T) {
+	cfg := fastScopedScorerConfig()
+	cfg.MaxScopes = 1
+	var evicted []string
+	cfg.OnScopeEvicted = func(reason string) {
+		evicted = append(evicted, reason)
+	}
+	router := newScopedAnomalyScorer(cfg)
+
+	listener := &collectingScopedListener{}
+	_, err := router.SubscribeScopedSeverityEvents(severityeventsdef.SeverityEventsConfiguration{}, listener)
+	require.NoError(t, err)
+
+	// Fill capacity with an active High scope for checkout.
+	router.ProcessAnomaly(makeServiceMetricAnomaly("s1", 100, "service:checkout"))
+	router.ProcessAnomaly(makeServiceMetricAnomaly("s2", 100, "service:checkout"))
+	router.Advance(100)
+	require.Equal(t, 1, router.ActiveScopeCount())
+	require.Len(t, listener.eventsForService("checkout"), 1)
+	require.Equal(t, severityeventsdef.SeverityHigh, listener.eventsForService("checkout")[0].Event.ToLevel)
+
+	// Zero-weight failure evidence from another service must not admit a scope,
+	// evict checkout, or emit a de-escalation event.
+	shadow := makeServiceLogAnomaly("log_failure", 101, "payments", "service:payments")
+	shadow.DetectorName = LogFailureDetectorName
+	shadow.Evidence = observerdef.EvidenceFailure
+	shadow.FailureWeight = 0
+	router.ProcessAnomaly(shadow)
+	router.Advance(101)
+
+	assert.Equal(t, 1, router.ActiveScopeCount())
+	assert.Empty(t, evicted)
+	assert.Len(t, listener.eventsForService("checkout"), 1)
+	assert.Empty(t, listener.eventsForService("payments"))
+}
