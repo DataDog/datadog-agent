@@ -318,7 +318,7 @@ func (o *OTLPReceiver) ReceiveResourceSpans(ctx context.Context, rspans ptrace.R
 // resource of the received spans.
 type otlpResourceV2 struct {
 	src           source.Source
-	otelres       pcommon.Resource // the resource, without the container tags it held unless disable_otlp_container_tags_v2 is set
+	otelres       pcommon.Resource // the resource, with its container attributes removed (in a copy if it is read-only), unless disable_otlp_container_tags_v2 is set
 	hostname      string
 	containerID   string
 	env           string
@@ -665,13 +665,19 @@ func (o *OTLPReceiver) createChunksInOrder(order []uint64, tracesByID map[uint64
 		})
 		// `_dd.p.dm` must not be set even if a drop decision is applied to the trace here.
 		// Traces with a drop decision by the OTLPReceiver's probabilistic sampler are re-evaluated by ErrorsSampler later.
-		if decided == int32(sampler.PriorityAutoKeep) || decided == int32(sampler.PriorityUserKeep) {
+		if isKeepPriority(decided) {
 			traceutil.SetMeta(spans[0], string(semantics.ConceptDDDecisionMaker), decisionMaker)
 		}
 		chunk.Priority = decided
 		traceChunks = append(traceChunks, chunk)
 	}
 	return traceChunks
+}
+
+// isKeepPriority reports whether the sampling priority p keeps the trace, like
+// sampler.SamplingPriority.IsKeep, without truncating a priority that doesn't fit in it.
+func isKeepPriority(p int32) bool {
+	return p >= math.MinInt8 && p <= math.MaxInt8 && sampler.SamplingPriority(p).IsKeep()
 }
 
 // decideChunkSampling determines the sampling priority and decision maker for an OTLP trace chunk
