@@ -472,6 +472,81 @@ func TestResolveCredentialsTokenAuthPlainText(t *testing.T) {
 	assert.Equal(t, "header-value", credentials.HttpDetails.Headers[0].Value)
 }
 
+func sealedToken(segments []string, sealed *privateactionspb.ConnectionTokenV2_Sealed) *privateactionspb.ConnectionTokenV2 {
+	return &privateactionspb.ConnectionTokenV2{NameSegments: segments, Source: &privateactionspb.ConnectionTokenV2_Sealed_{Sealed: sealed}}
+}
+
+func sealedToRunnerKey(t *testing.T, key *runnerkey.Key, plaintext string) *privateactionspb.ConnectionTokenV2_Sealed {
+	return &privateactionspb.ConnectionTokenV2_Sealed{
+		EncryptedValue: sealToRunnerKey(t, key, plaintext),
+		KeyId:          key.ID(),
+		KeyType:        privateactionspb.ConnectionTokenV2_Sealed_RUNNER_ENCRYPTION_KEY,
+	}
+}
+
+func TestResolveUserOAuth2TokenConnection(t *testing.T) {
+	key, err := runnerkey.Generate()
+	require.NoError(t, err)
+	otherKey, err := runnerkey.Generate()
+	require.NoError(t, err)
+	keyring := runnerkey.NewKeyring(key, nil)
+	baseURL := []*privateactionspb.ConnectionToken{privateconnection.NewPlainTextToken([]string{"base_url"}, "https://mcp.internal")}
+	authorization := []string{"headers", "Authorization"}
+	sealedAuthorization := []*privateactionspb.ConnectionTokenV2{sealedToken(authorization, sealedToRunnerKey(t, key, "Bearer user-token"))}
+
+	for _, test := range []struct {
+		name     string
+		tokens   []*privateactionspb.ConnectionToken
+		tokensV2 []*privateactionspb.ConnectionTokenV2
+		keyring  *runnerkey.Keyring
+		want     string
+	}{
+		{name: "opens the sealed Authorization header", tokens: baseURL, tokensV2: sealedAuthorization, keyring: keyring},
+		{name: "needs a base URL", tokensV2: sealedAuthorization, keyring: keyring, want: "requires a base URL"},
+		{name: "needs the sealed token", tokens: baseURL, keyring: keyring, want: "exactly one sealed headers/Authorization token"},
+		{
+			name:     "refuses a plain Authorization",
+			tokens:   baseURL,
+			tokensV2: []*privateactionspb.ConnectionTokenV2{{NameSegments: authorization, Source: &privateactionspb.ConnectionTokenV2_PlainText_{PlainText: &privateactionspb.ConnectionTokenV2_PlainText{Value: "Bearer plain"}}}},
+			keyring:  keyring,
+			want:     "exactly one sealed headers/Authorization token",
+		},
+		{
+			name:     "refuses a sealed token under another name",
+			tokens:   baseURL,
+			tokensV2: []*privateactionspb.ConnectionTokenV2{sealedToken([]string{"headers", "X-Token"}, sealedToRunnerKey(t, key, "Bearer user-token"))},
+			keyring:  keyring,
+			want:     "exactly one sealed headers/Authorization token",
+		},
+		{
+			name:     "refuses a token sealed to another runner key",
+			tokens:   baseURL,
+			tokensV2: []*privateactionspb.ConnectionTokenV2{sealedToken(authorization, sealedToRunnerKey(t, otherKey, "Bearer user-token"))},
+			keyring:  keyring,
+			want:     "failed to open the sealed Authorization header",
+		},
+		{name: "refuses without an encryption key", tokens: baseURL, tokensV2: sealedAuthorization, want: "this runner has no encryption key"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			resolver, err := NewPrivateCredentialResolver(nil, test.keyring)
+			require.NoError(t, err)
+			conn := &privateactionspb.ConnectionInfo{CredentialsType: privateactionspb.CredentialsType_OAUTH2_USER_TOKEN, Tokens: test.tokens, TokensV2: test.tokensV2}
+
+			credentials, err := resolver.ResolveCredentials(context.Background(), credentialTask(conn, types.Attributes{}))
+			if test.want != "" {
+				require.ErrorContains(t, err, test.want)
+				assert.Nil(t, credentials)
+				return
+			}
+			require.NoError(t, err)
+			assert.Equal(t, privateconnection.UserOAuth2TokenAuthType, credentials.Type)
+			assert.Equal(t, "Bearer user-token", credentials.Authorization)
+			assert.Empty(t, credentials.Tokens, "the token must not be readable by templates")
+			assert.Equal(t, "https://mcp.internal", credentials.HttpDetails.BaseURL)
+		})
+	}
+}
+
 func credentialTask(conn *privateactionspb.ConnectionInfo, attributes types.Attributes) *types.Task {
 	attributes.ConnectionInfo = conn
 	task := &types.Task{}

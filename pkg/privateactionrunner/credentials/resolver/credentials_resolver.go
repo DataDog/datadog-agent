@@ -177,8 +177,40 @@ func (p *privateCredentialResolver) ResolveCredentials(ctx context.Context, task
 			return nil, err
 		}
 		return &privateconnection.PrivateCredentials{Tokens: credentialTokens, Type: privateconnection.TokenAuthType, HttpDetails: details}, nil
+	case privateactionspb.CredentialsType_OAUTH2_USER_TOKEN:
+		// The connection's base URL scopes where the user's token may go.
+		if details.BaseURL == "" {
+			return nil, errors.New("a user OAuth2 connection requires a base URL")
+		}
+		authorization, err := p.openUserOAuth2Authorization(ctx, connInfo.GetTokensV2())
+		if err != nil {
+			return nil, err
+		}
+		return &privateconnection.PrivateCredentials{Type: privateconnection.UserOAuth2TokenAuthType, HttpDetails: details, Authorization: authorization}, nil
 	}
 	return nil, fmt.Errorf("unsupported credential type: %s", connInfo.CredentialsType)
+}
+
+// openUserOAuth2Authorization opens the task's Authorization header, sealed to
+// the runner encryption key. It is the connection's only token.
+func (p *privateCredentialResolver) openUserOAuth2Authorization(ctx context.Context, tokens []*privateactionspb.ConnectionTokenV2) (string, error) {
+	errMissing := errors.New("a user OAuth2 connection requires exactly one sealed headers/Authorization token")
+	if len(tokens) != 1 {
+		return "", errMissing
+	}
+	segments := tokens[0].GetNameSegments()
+	sealed := tokens[0].GetSealed()
+	if sealed == nil || len(segments) != 2 || segments[0] != "headers" || !strings.EqualFold(segments[1], "Authorization") {
+		return "", errMissing
+	}
+	authorization, err := p.openSealedToken(ctx, sealed)
+	if err != nil {
+		return "", fmt.Errorf("failed to open the sealed Authorization header: %w", err)
+	}
+	if authorization == "" {
+		return "", errors.New("the sealed Authorization header is empty")
+	}
+	return authorization, nil
 }
 
 func (p *privateCredentialResolver) resolveConnectionTokensV2(ctx context.Context, tokens []*privateactionspb.ConnectionTokenV2, task *types.Task) ([]*privateactionspb.ConnectionToken, error) {
