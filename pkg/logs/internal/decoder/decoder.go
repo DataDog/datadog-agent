@@ -12,6 +12,7 @@ import (
 	"sync"
 	"time"
 
+	anomalydetectionconfig "github.com/DataDog/datadog-agent/comp/anomalydetection/config"
 	severityeventsdef "github.com/DataDog/datadog-agent/comp/anomalydetection/severityevents/def"
 	"github.com/DataDog/datadog-agent/comp/logs/agent/config"
 	severityprovider "github.com/DataDog/datadog-agent/comp/logs/severityprovider/def"
@@ -71,6 +72,7 @@ type decoderImpl struct {
 	// pass a multiline pattern up from the line handler in order to surface it to the tailer.
 	// The tailer uses this to determine if a pattern should be reused when a file rotates.
 	detectedPattern *DetectedPattern
+	onStop          func()
 }
 
 func (d *decoderImpl) InputChan() chan *message.Message {
@@ -138,7 +140,7 @@ func NewDecoderWithFraming(source *sources.ReplaceableSource, parser parsers.Par
 	baseBytes := message.TagMetadataBytes(source.Config().Tags, sourceCategory)
 	tokenizerMaxInputBytes, labelerMaxBytes := resolveTokenizerAndLabelerMaxInputBytes(source.Config().AutoMultiLineOptions, source.Config().ExperimentalAdaptiveSampling, source.Config().ExperimentalNoisyLogDetection)
 	tok := preprocessor.NewTokenizer(tokenizerMaxInputBytes)
-	lineHandler := buildLineHandler(source, multiLinePattern, tailerInfo, outputChan, detectedPattern, tok, labelerMaxBytes, baseBytes)
+	lineHandler, releaseScope := buildLineHandler(source, multiLinePattern, tailerInfo, outputChan, detectedPattern, tok, labelerMaxBytes, baseBytes)
 
 	var lineParser LineParser
 	if parser.SupportsPartialLine() {
@@ -149,7 +151,9 @@ func NewDecoderWithFraming(source *sources.ReplaceableSource, parser parsers.Par
 
 	framer := framer.NewFramer(lineParser.process, framing, maxMessageSize)
 
-	return New(inputChan, outputChan, framer, lineParser, lineHandler, detectedPattern)
+	dec := New(inputChan, outputChan, framer, lineParser, lineHandler, detectedPattern).(*decoderImpl)
+	dec.onStop = releaseScope
+	return dec
 }
 
 // resolveTokenizerAndLabelerMaxInputBytes computes the tokenizer and labeler byte windows.
@@ -566,6 +570,7 @@ func resolveAdaptiveSamplerConfig(sourceAdaptiveSampling *config.SourceAdaptiveS
 	}
 
 	globalEnabled := pkgconfigsetup.Datadog().GetBool(smartSeverityProfilesEnabledConfigKey)
+	optInOnly := anomalydetectionconfig.SmartSeverityProfilesOptInOnly(pkgconfigsetup.Datadog())
 	var sourceOverrides *config.SourceSmartSeverityProfilesOptions
 	if sourceAdaptiveSampling != nil {
 		sourceOverrides = sourceAdaptiveSampling.SmartSeverityProfiles
@@ -579,13 +584,22 @@ func resolveAdaptiveSamplerConfig(sourceAdaptiveSampling *config.SourceAdaptiveS
 		return c
 	}
 
-	if sourceOverrides == nil || sourceOverrides.Enabled == nil || *sourceOverrides.Enabled {
-		c.SmartSeverityProfilesEnabled = true
-		WarnGlobalSmartSeverityProfileDiscrepancies()
-		c.Profiles = resolveSmartSeverityProfiles(preprocessor.SamplerProfile{RateLimit: c.RateLimit, BurstSize: c.BurstSize}, sourceOverrides)
-		warnSourceSmartSeverityProfileDiscrepancies(c.Profiles, sourceAdaptiveSampling, details)
-		c.SeverityProvider = severityprovider.Current
+	if optInOnly {
+		if sourceOverrides == nil || sourceOverrides.Enabled == nil || !*sourceOverrides.Enabled {
+			if sourceOverrides != nil && sourceOverrides.Enabled == nil && (sourceOverrides.Medium != nil || sourceOverrides.High != nil) {
+				log.Warnf("config adaptive sampler smart severity profiles for source-specific experimental_adaptive_sampling (%s): profile overrides ignored because smart_severity_profiles.enabled is not true while %s is true", details, anomalydetectionconfig.SmartSeverityProfilesOptInOnlyConfigKey)
+			}
+			return c
+		}
+	} else if sourceOverrides != nil && sourceOverrides.Enabled != nil && !*sourceOverrides.Enabled {
+		return c
 	}
+
+	c.SmartSeverityProfilesEnabled = true
+	WarnGlobalSmartSeverityProfileDiscrepancies()
+	c.Profiles = resolveSmartSeverityProfiles(preprocessor.SamplerProfile{RateLimit: c.RateLimit, BurstSize: c.BurstSize}, sourceOverrides)
+	warnSourceSmartSeverityProfileDiscrepancies(c.Profiles, sourceAdaptiveSampling, details)
+	c.SeverityProvider = severityprovider.Current
 
 	return c
 }
@@ -647,26 +661,42 @@ func resolveAdaptiveSamplerFilters(rules []*config.AdaptiveSamplingRule, tok *pr
 	return filters
 }
 
-func buildLineHandler(source *sources.ReplaceableSource, multiLinePattern *regexp.Regexp, tailerInfo *status.InfoRegistry, outputChan chan *message.Message, detectedPattern *DetectedPattern, tok *preprocessor.Tokenizer, labelerMaxBytes int, baseBytesEstimate int) LineHandler {
+func configureAdaptiveSamplerSeverity(cfg *preprocessor.AdaptiveSamplerConfig, source *sources.ReplaceableSource) func() {
+	if !cfg.SmartSeverityProfilesEnabled {
+		return nil
+	}
+	if anomalydetectionconfig.SmartSeverityProfilesOptInOnly(pkgconfigsetup.Datadog()) {
+		key := severityeventsdef.ScopeKeyForService(source.Config().Service)
+		if key == 0 {
+			cfg.SmartSeverityProfilesEnabled = false
+			cfg.SeverityProvider = nil
+			log.Warnf("config adaptive sampler smart severity profiles for source-specific experimental_adaptive_sampling (%s): skipped in opt_in_only mode because service is empty", adaptiveSamplingSourceDetails(source.UnderlyingSource()))
+			return nil
+		}
+		cfg.SeverityProvider = buildSeverityProvider(source)
+		return severityprovider.AcquireScope(key)
+	}
+	cfg.SeverityProvider = buildSeverityProvider(source)
+	return nil
+}
+
+func buildLineHandler(source *sources.ReplaceableSource, multiLinePattern *regexp.Regexp, tailerInfo *status.InfoRegistry, outputChan chan *message.Message, detectedPattern *DetectedPattern, tok *preprocessor.Tokenizer, labelerMaxBytes int, baseBytesEstimate int) (LineHandler, func()) {
 	maxContentSize := config.MaxMessageSizeBytes(pkgconfigsetup.Datadog())
 	flushTimeout := config.AggregationTimeout(pkgconfigsetup.Datadog())
 
 	var sampler preprocessor.Sampler
+	var releaseScope func()
 	sourceConfig := source.Config()
 	switch resolveSamplerMode(sourceConfig.ExperimentalAdaptiveSampling, sourceConfig.ExperimentalNoisyLogDetection) {
 	case samplerAdaptiveSampling:
 		cfg := resolveAdaptiveSamplerConfig(sourceConfig.ExperimentalAdaptiveSampling, tok, adaptiveSamplingSourceDetails(source.UnderlyingSource()))
 		cfg.IsSourceDisabled = buildIsSourceDisabled(source)
-		if cfg.SmartSeverityProfilesEnabled {
-			cfg.SeverityProvider = buildSeverityProvider(source)
-		}
+		releaseScope = configureAdaptiveSamplerSeverity(&cfg, source)
 		sampler = preprocessor.NewAdaptiveSampler(cfg, buildSourceTag(source), baseBytesEstimate)
 	case samplerNoisyLogDetection:
 		cfg := resolveNoisyLogDetectionConfig(sourceConfig.ExperimentalAdaptiveSampling, tok)
 		cfg.IsSourceDisabled = buildIsSourceDisabled(source)
-		if cfg.SmartSeverityProfilesEnabled {
-			cfg.SeverityProvider = buildSeverityProvider(source)
-		}
+		releaseScope = configureAdaptiveSamplerSeverity(&cfg, source)
 		sampler = preprocessor.NewAdaptiveSampler(cfg, buildSourceTag(source), baseBytesEstimate)
 	default:
 		sampler = preprocessor.NewNoopSampler()
@@ -687,7 +717,7 @@ func buildLineHandler(source *sources.ReplaceableSource, multiLinePattern *regex
 	}
 
 	if lineHandler != nil {
-		return lineHandler
+		return lineHandler, releaseScope
 	}
 
 	// Priority order when no user-configured regex rule was set:
@@ -695,7 +725,7 @@ func buildLineHandler(source *sources.ReplaceableSource, multiLinePattern *regex
 	// 2. Auto multiline with aggregation — combines detected groups into one message
 	// 3. Pass-through — tokenizes and samples every line individually
 	if source.Config().LegacyAutoMultiLineEnabled(pkgconfigsetup.Datadog()) {
-		return getLegacyAutoMultilineHandler(directOutputFn, multiLinePattern, maxContentSize, source, detectedPattern, tailerInfo)
+		return getLegacyAutoMultilineHandler(directOutputFn, multiLinePattern, maxContentSize, source, detectedPattern, tailerInfo), releaseScope
 	} else if source.Config().AutoMultiLineEnabled(pkgconfigsetup.Datadog()) {
 		labeler := buildAutoMultilineLabeler(source.Config().AutoMultiLineOptions, source.Config().AutoMultiLineSamples, tailerInfo)
 		combiningAggregator := preprocessor.NewCombiningAggregator(maxContentSize,
@@ -713,9 +743,9 @@ func buildLineHandler(source *sources.ReplaceableSource, multiLinePattern *regex
 		stackTraceParsers := resolveStackTraceParsers(source)
 		stackTraceAgg := preprocessor.NewStackTraceAggregatorFromNames(stackTraceParsers, maxContentSize,
 			pkgconfigsetup.Datadog().GetBool("logs_config.tag_multi_line_logs"))
-		return newPreprocessorHandler(combiningAggregator, tok, labeler, sampler, outputChan, jsonAgg, stackTraceAgg, flushTimeout, labelerMaxBytes)
+		return newPreprocessorHandler(combiningAggregator, tok, labeler, sampler, outputChan, jsonAgg, stackTraceAgg, flushTimeout, labelerMaxBytes), releaseScope
 	}
-	return newPreprocessorHandler(preprocessor.NewPassThroughAggregator(maxContentSize), tok, preprocessor.NewNoopLabeler(), sampler, outputChan, preprocessor.NewNoopJSONAggregator(), preprocessor.NewNoopStackTraceAggregator(), flushTimeout, 0)
+	return newPreprocessorHandler(preprocessor.NewPassThroughAggregator(maxContentSize), tok, preprocessor.NewNoopLabeler(), sampler, outputChan, preprocessor.NewNoopJSONAggregator(), preprocessor.NewNoopStackTraceAggregator(), flushTimeout, 0), releaseScope
 }
 
 // resolveStackTraceParsers returns the list of enabled stack trace parser
@@ -830,6 +860,9 @@ func (d *decoderImpl) run() {
 		d.framer.Flush()
 		d.lineParser.flush()
 		d.lineHandler.flush()
+		if d.onStop != nil {
+			d.onStop()
+		}
 		close(d.outputChan)
 	}()
 	for {

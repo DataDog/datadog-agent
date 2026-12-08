@@ -1807,11 +1807,11 @@ func TestBuildLineHandlerScopedSeverityIsolation(t *testing.T) {
 
 	checkoutOut := make(chan *message.Message, 20)
 	billingOut := make(chan *message.Message, 20)
-	checkoutHandler := buildLineHandler(
+	checkoutHandler, _ := buildLineHandler(
 		sources.NewReplaceableSource(sources.NewLogSource("checkout", &config.LogsConfig{Service: "checkout"})),
 		nil, status.NewInfoRegistry(), checkoutOut, &DetectedPattern{}, preprocessor.NewTokenizer(0), 0, 0,
 	)
-	billingHandler := buildLineHandler(
+	billingHandler, _ := buildLineHandler(
 		sources.NewReplaceableSource(sources.NewLogSource("billing", &config.LogsConfig{Service: "billing"})),
 		nil, status.NewInfoRegistry(), billingOut, &DetectedPattern{}, preprocessor.NewTokenizer(0), 0, 0,
 	)
@@ -1890,4 +1890,119 @@ func BenchmarkBuildSeverityProviderActive(b *testing.B) {
 	for b.Loop() {
 		_, _ = provider()
 	}
+}
+
+func TestOptInOnlySmartSeverityProfilesInDecoder(t *testing.T) {
+	setup := func(t *testing.T, optInOnly bool) (*[]severityeventsdef.ScopeKey, *[]severityeventsdef.ScopeKey) {
+		t.Helper()
+		mockConfig := configmock.New(t)
+		mockConfig.Set("logs_config.experimental_adaptive_sampling.enabled", true, pkgconfigmodel.SourceAgentRuntime)
+		mockConfig.Set("logs_config.experimental_adaptive_sampling.smart_severity_profiles.enabled", true, pkgconfigmodel.SourceAgentRuntime)
+		mockConfig.Set("logs_config.experimental_adaptive_sampling.smart_severity_profiles.opt_in_only", optInOnly, pkgconfigmodel.SourceAgentRuntime)
+		t.Cleanup(func() {
+			mockConfig.UnsetForSource("logs_config.experimental_adaptive_sampling.enabled", pkgconfigmodel.SourceAgentRuntime)
+			mockConfig.UnsetForSource("logs_config.experimental_adaptive_sampling.smart_severity_profiles.enabled", pkgconfigmodel.SourceAgentRuntime)
+			mockConfig.UnsetForSource("logs_config.experimental_adaptive_sampling.smart_severity_profiles.opt_in_only", pkgconfigmodel.SourceAgentRuntime)
+			severityprovider.SetScopeAcquirer(nil)
+		})
+
+		var acquired, released []severityeventsdef.ScopeKey
+		severityprovider.SetScopeAcquirer(func(key severityeventsdef.ScopeKey) func() {
+			acquired = append(acquired, key)
+			return func() {
+				released = append(released, key)
+			}
+		})
+		return &acquired, &released
+	}
+
+	t.Run("opt_in_only leaves unannotated source disabled", func(t *testing.T) {
+		acquired, released := setup(t, true)
+		got := resolveAdaptiveSamplerConfig(nil, preprocessor.NewTokenizer(0))
+		assert.False(t, got.SmartSeverityProfilesEnabled)
+		assert.Nil(t, got.SeverityProvider)
+
+		src := sources.NewReplaceableSource(sources.NewLogSource("app", &config.LogsConfig{Service: "checkout"}))
+		d := NewDecoderWithFraming(src, kubernetes.New(), framer.UTF8Newline, nil, status.NewInfoRegistry())
+		d.Start()
+		d.Stop()
+		for range d.OutputChan() {
+		}
+		assert.Empty(t, *acquired)
+		assert.Empty(t, *released)
+	})
+
+	t.Run("opt_in_only with enabled=true and service acquires and releases on Stop", func(t *testing.T) {
+		acquired, released := setup(t, true)
+		enabled := true
+		src := sources.NewReplaceableSource(sources.NewLogSource("app", &config.LogsConfig{
+			Service: "checkout",
+			ExperimentalAdaptiveSampling: &config.SourceAdaptiveSamplingOptions{
+				SmartSeverityProfiles: &config.SourceSmartSeverityProfilesOptions{Enabled: &enabled},
+			},
+		}))
+
+		d := NewDecoderWithFraming(src, kubernetes.New(), framer.UTF8Newline, nil, status.NewInfoRegistry())
+		wantKey := severityeventsdef.ScopeKeyForService("checkout")
+		assert.Equal(t, []severityeventsdef.ScopeKey{wantKey}, *acquired)
+		assert.Empty(t, *released)
+
+		d.Start()
+		d.Stop()
+		for range d.OutputChan() {
+		}
+		assert.Equal(t, []severityeventsdef.ScopeKey{wantKey}, *released)
+	})
+
+	t.Run("opt_in_only with enabled=true and empty service skips and does not acquire", func(t *testing.T) {
+		acquired, released := setup(t, true)
+		enabled := true
+		src := sources.NewReplaceableSource(sources.NewLogSource("app", &config.LogsConfig{
+			ExperimentalAdaptiveSampling: &config.SourceAdaptiveSamplingOptions{
+				SmartSeverityProfiles: &config.SourceSmartSeverityProfilesOptions{Enabled: &enabled},
+			},
+		}))
+
+		d := NewDecoderWithFraming(src, kubernetes.New(), framer.UTF8Newline, nil, status.NewInfoRegistry())
+		d.Start()
+		d.Stop()
+		for range d.OutputChan() {
+		}
+		assert.Empty(t, *acquired)
+		assert.Empty(t, *released)
+	})
+
+	t.Run("opt_in_only with medium/high overrides but no enabled=true stays disabled", func(t *testing.T) {
+		setup(t, true)
+		medRate := 10.0
+		got := resolveAdaptiveSamplerConfig(&config.SourceAdaptiveSamplingOptions{
+			SmartSeverityProfiles: &config.SourceSmartSeverityProfilesOptions{
+				Medium: &config.SourceSmartSeverityProfileOptions{RateLimit: &medRate},
+			},
+		}, preprocessor.NewTokenizer(0))
+		assert.False(t, got.SmartSeverityProfilesEnabled)
+		assert.Nil(t, got.SeverityProvider)
+	})
+
+	t.Run("opt_in_only=false keeps all-on and source opt-out without acquiring scope", func(t *testing.T) {
+		acquired, _ := setup(t, false)
+		gotDefault := resolveAdaptiveSamplerConfig(nil, preprocessor.NewTokenizer(0))
+		assert.True(t, gotDefault.SmartSeverityProfilesEnabled)
+		assert.NotNil(t, gotDefault.SeverityProvider)
+
+		disabled := false
+		gotOptOut := resolveAdaptiveSamplerConfig(&config.SourceAdaptiveSamplingOptions{
+			SmartSeverityProfiles: &config.SourceSmartSeverityProfilesOptions{Enabled: &disabled},
+		}, preprocessor.NewTokenizer(0))
+		assert.False(t, gotOptOut.SmartSeverityProfilesEnabled)
+		assert.Nil(t, gotOptOut.SeverityProvider)
+
+		src := sources.NewReplaceableSource(sources.NewLogSource("app", &config.LogsConfig{Service: "checkout"}))
+		d := NewDecoderWithFraming(src, kubernetes.New(), framer.UTF8Newline, nil, status.NewInfoRegistry())
+		d.Start()
+		d.Stop()
+		for range d.OutputChan() {
+		}
+		assert.Empty(t, *acquired)
+	})
 }
