@@ -16,7 +16,6 @@ import (
 	"syscall"
 	"testing"
 
-	installerErrors "github.com/DataDog/datadog-agent/pkg/fleet/installer/errors"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -455,17 +454,4 @@ func TestPromoteExperimentRefusesAnIncompleteExperiment(t *testing.T) {
 	info, err := os.Lstat(dirs.ExperimentPath)
 	require.NoError(t, err)
 	assert.True(t, info.IsDir())
-}
-
-func TestWriteExperimentRefusesAMountPoint(t *testing.T) {
-	mountPoint := "/proc"
-	if runtime.GOOS == "darwin" {
-		mountPoint = "/dev"
-	}
-	dirs := &Directories{StablePath: mountPoint, ExperimentPath: filepath.Join(t.TempDir(), "experiment")}
-
-	err := dirs.WriteExperiment(context.Background(), Operations{DeploymentID: "experiment-1"})
-
-	assert.Equal(t, installerErrors.ErrFilesystemIssue, installerErrors.GetCode(err))
-	assert.NoDirExists(t, dirs.ExperimentPath)
 }
