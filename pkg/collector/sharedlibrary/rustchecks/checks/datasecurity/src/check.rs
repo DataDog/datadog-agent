@@ -168,7 +168,7 @@ scan_data:
       host: mock
       dbname: app
     entity:
-      platform: mock
+      platform: postgres
       database_cluster_name: cluster
       database_instance_name: inst
       database: app

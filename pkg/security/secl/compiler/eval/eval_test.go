@@ -21,6 +21,7 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 
 	"github.com/DataDog/datadog-agent/pkg/security/secl/compiler/ast"
 	"github.com/DataDog/datadog-agent/pkg/security/secl/compiler/parser"
@@ -134,7 +135,8 @@ func TestCIDRArrayScalarComparisonError(t *testing.T) {
 
 func TestIdentArrayError(t *testing.T) {
 	for expr, expected := range map[string]string{
-		`process.uid in [process.gid]`: "`process.gid` is not a constant",
+		`process.uid in [process.gid]`:  "the members of an array of identifiers are constants",
+		`open.flags in [O_CREAT, NOPE]`: "`NOPE` is not a constant",
 		// the family of an array is the one of its first member
 		`open.flags in [O_CREAT, true]`: "array of int expected",
 		`open.flags in [true, O_CREAT]`: "array of bool expected",
@@ -2716,4 +2718,29 @@ func TestDictErrors(t *testing.T) {
 			assert.ErrorContains(t, err, test.Error)
 		})
 	}
+}
+
+func TestResolvedAstNormalized(t *testing.T) {
+	for _, test := range []struct {
+		expr     string
+		expected string
+	}{
+		{`!(process.name == "a" && process.uid == 0)`, `(|| (!= process.name "a") (!= process.uid 0))`},
+		{`!(process.name in ["a"] || process.uid < 1)`, `(&& (notin process.name ["a"]) (! (< process.uid 1)))`},
+		{`process.name == "a" || (true && process.uid == 0)`, `(|| (== process.name "a") (== process.uid 0))`},
+	} {
+		t.Run(test.expr, func(t *testing.T) {
+			rule, err := parseRule(test.expr, &testModel{}, newOptsWithParams(testConstants, nil))
+			require.NoError(t, err)
+			require.Equal(t, test.expected, ast.Sprint(rule.GetResolvedAst()))
+		})
+	}
+}
+
+func TestResolvedAstFoldedFields(t *testing.T) {
+	// the fields are the ones of the rule as written
+	rule, err := parseRule(`process.name == "a" || (process.uid == 0 || true)`, &testModel{}, newOptsWithParams(testConstants, nil))
+	require.NoError(t, err)
+	require.Equal(t, `true`, ast.Sprint(rule.GetResolvedAst()))
+	require.ElementsMatch(t, []Field{"process.name", "process.uid"}, rule.GetFields())
 }

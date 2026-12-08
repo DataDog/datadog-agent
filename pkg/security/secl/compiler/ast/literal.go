@@ -40,5 +40,5 @@ type Array struct {
 type IdentArray struct {
 	Meta
 
-	Names []string
+	Members []*Ident
 }
