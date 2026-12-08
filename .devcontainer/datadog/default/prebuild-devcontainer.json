@@ -3,10 +3,8 @@
   "name": "Datadog Agent Development Container",
   "image": "registry.ddbuild.io/ci/datadog-agent-buildimages/dev-env-workspace:v156968175-084287b0",
   "features": {
-    "registry.ddbuild.io/workspaces/features/claude-code:0.1.136903543": {},
+    "registry.ddbuild.io/workspaces/features/omnigent:0.1.155779754": {},
     "registry.ddbuild.io/workspaces/features/trajectory:0.2.142808538": {},
-    "registry.ddbuild.io/workspaces/features/codex:0.1.140632266": {},
-    "registry.ddbuild.io/workspaces/features/pi:0.1.144713203": {},
     "registry.ddbuild.io/workspaces/features/base:0.4.157457426": {
       "installDeveloperTools": "false"
     },
