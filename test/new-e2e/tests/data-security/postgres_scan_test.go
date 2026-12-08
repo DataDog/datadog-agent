@@ -49,7 +49,7 @@ type postgresScanSuite struct {
 }
 
 func TestPostgresScanFixtures(t *testing.T) {
-	require.NotEmpty(t, datasecurityCheckYAML())
+	require.NotEmpty(t, datasecurityCheckYAML(datasecurityYAML, postgresScanScenarios))
 	require.NotEmpty(t, postgresScanScenarios)
 	for _, sc := range postgresScanScenarios {
 		require.NotEmpty(t, sc.expected, sc.name)
@@ -62,7 +62,7 @@ func TestPostgresScanFixtures(t *testing.T) {
 func TestDataSecurityPostgresScan(t *testing.T) {
 	t.Parallel()
 	e2e.Run(t, &postgresScanSuite{}, e2e.WithPulumiProvisioner(
-		postgresScanProvisioner(agentparams.WithIntegration("datasecurity.d", datasecurityCheckYAML())), nil))
+		postgresScanProvisioner(agentparams.WithIntegration("datasecurity.d", datasecurityCheckYAML(datasecurityYAML, postgresScanScenarios))), nil))
 }
 
 func (s *postgresScanSuite) TestPackagedCheckLoadsAndEmitsSDSResult() {
