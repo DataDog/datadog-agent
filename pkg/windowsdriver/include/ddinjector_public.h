@@ -118,8 +118,7 @@ typedef struct _COUNTER_REQUEST {
 /**
  * @brief V4 counter fields - crashes during injection split by exit status.
  * All three are subsets of v2.CrashesDuringInjection, which still counts every
- * crash during injection. The rest of that total is "other". The split is for
- * telemetry only: every crash during injection feeds crash recovery.
+ * crash during injection. The rest of that total is "other".
  * CrashesDuringInjectionLoaderError counts STATUS_DLL_NOT_FOUND (0xC0000135),
  * STATUS_INVALID_IMAGE_FORMAT (0xC000007B), STATUS_ENTRYPOINT_NOT_FOUND
  * (0xC0000139), STATUS_ORDINAL_NOT_FOUND (0xC0000138) and
