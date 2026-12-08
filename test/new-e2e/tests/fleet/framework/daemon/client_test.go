@@ -87,16 +87,16 @@ func newTestClient(t *testing.T, family e2eos.Family, responses map[string][]fak
 }
 
 func TestRestartTracker(t *testing.T) {
-	before := daemonProcess{pid: 100, startTime: 1}
+	before := DaemonProcess{PID: 100, StartTime: 1}
 	for _, tc := range []struct {
 		name      string
 		stopped   bool
-		current   daemonProcess
+		current   DaemonProcess
 		restarted bool
 	}{
 		{name: "same process", current: before, restarted: false},
-		{name: "PID changed", current: daemonProcess{pid: 200}, restarted: true},
-		{name: "start time changed", current: daemonProcess{pid: 100, startTime: 2}, restarted: true},
+		{name: "PID changed", current: DaemonProcess{PID: 200}, restarted: true},
+		{name: "start time changed", current: DaemonProcess{PID: 100, StartTime: 2}, restarted: true},
 		{name: "seen stopped then same PID", stopped: true, current: before, restarted: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -464,4 +464,133 @@ func TestWithEnvRejectsInvalidNames(t *testing.T) {
 		_, err := c.PromoteExperiment("datadog-agent", WithEnv(map[string]string{"DD_SITE; rm -rf /": "x"}))
 		require.ErrorContains(t, err, "invalid environment variable name")
 	})
+}
+
+func TestDaemonProcessSameAndRestarted(t *testing.T) {
+	before := DaemonProcess{PID: 100, StartTime: 1}
+	require.True(t, before.Same(DaemonProcess{PID: 100, StartTime: 1}))
+	require.False(t, before.Restarted(DaemonProcess{PID: 100, StartTime: 1}))
+	require.True(t, before.Restarted(DaemonProcess{PID: 200}))
+	require.True(t, before.Restarted(DaemonProcess{PID: 100, StartTime: 2}))
+}
+
+func TestDaemonProcess(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		c, _ := newTestClient(t, e2eos.WindowsFamily, map[string][]fakeResponse{
+			windowsPID:       {ok(""), ok("100")},
+			windowsStartTime: {ok("7")},
+		})
+		process, err := c.DaemonProcess()
+		require.NoError(t, err)
+		require.Equal(t, DaemonProcess{PID: 100, StartTime: 7}, process)
+	})
+}
+
+func TestWaitForRestart(t *testing.T) {
+	t.Run("nil action waits for a watchdog restart", synctestRun(func(t *testing.T) {
+		c, _ := newTestClient(t, e2eos.WindowsFamily, map[string][]fakeResponse{
+			windowsPID:       {ok("100")},
+			windowsStartTime: {ok("1"), ok("1"), ok("2")},
+		})
+		require.NoError(t, c.WaitForRestart(nil))
+	}))
+	t.Run("action with several steps runs before the wait", synctestRun(func(t *testing.T) {
+		c, host := newTestClient(t, e2eos.LinuxFamily, map[string][]fakeResponse{
+			linuxPID:    {ok("100")},
+			linuxPIDExp: {ok("0")},
+		})
+		steps := 0
+		err := c.WaitForRestart(func() {
+			steps++
+			_, _ = c.PromoteExperiment("datadog-agent")
+			steps++
+			host.responses[linuxPID] = []fakeResponse{ok("200")}
+		})
+		require.NoError(t, err)
+		require.Equal(t, 2, steps)
+	}))
+	for _, tc := range []struct {
+		name    string
+		wait    func(c *Client) error
+		elapsed time.Duration
+	}{
+		{
+			name:    "default budget",
+			wait:    func(c *Client) error { return c.WaitForRestart(nil) },
+			elapsed: 29 * 15 * time.Second,
+		},
+		{
+			name:    "custom budget",
+			wait:    func(c *Client) error { return c.WaitForRestart(nil, WithRestartBudget(10, 30*time.Second)) },
+			elapsed: 9 * 30 * time.Second,
+		},
+		{
+			name: "custom budget on a command",
+			wait: func(c *Client) error {
+				_, err := c.StopExperiment("datadog-agent", WithRestartWait(WithRestartBudget(100, 5*time.Second)))
+				return err
+			},
+			elapsed: 99 * 5 * time.Second,
+		},
+	} {
+		t.Run(tc.name+" times out", synctestRun(func(t *testing.T) {
+			c, _ := newTestClient(t, e2eos.LinuxFamily, map[string][]fakeResponse{
+				linuxPID:    {ok("100")},
+				linuxPIDExp: {ok("0")},
+			})
+			start := time.Now()
+			require.ErrorContains(t, tc.wait(c), "error waiting for daemon to restart")
+			require.Equal(t, tc.elapsed, time.Since(start))
+		}))
+	}
+}
+
+func TestCheckNoRestart(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		family    e2eos.Family
+		responses map[string][]fakeResponse
+		restarted bool
+	}{
+		{
+			name:      "linux same process",
+			family:    e2eos.LinuxFamily,
+			responses: map[string][]fakeResponse{linuxPID: {ok("100")}, linuxPIDExp: {ok("0")}},
+		},
+		{
+			name:      "linux PID changed",
+			family:    e2eos.LinuxFamily,
+			responses: map[string][]fakeResponse{linuxPID: {ok("100"), ok("200")}, linuxPIDExp: {ok("0")}},
+			restarted: true,
+		},
+		{
+			name:      "linux stopped",
+			family:    e2eos.LinuxFamily,
+			responses: map[string][]fakeResponse{linuxPID: {ok("100"), ok("0")}, linuxPIDExp: {ok("0")}},
+			restarted: true,
+		},
+		{
+			name:      "windows same process",
+			family:    e2eos.WindowsFamily,
+			responses: map[string][]fakeResponse{windowsPID: {ok("100")}, windowsStartTime: {ok("1")}},
+		},
+		{
+			name:      "windows start time changed with a reused PID",
+			family:    e2eos.WindowsFamily,
+			responses: map[string][]fakeResponse{windowsPID: {ok("100")}, windowsStartTime: {ok("1"), ok("2")}},
+			restarted: true,
+		},
+	} {
+		t.Run(tc.name, synctestRun(func(t *testing.T) {
+			c, _ := newTestClient(t, tc.family, tc.responses)
+			ran := false
+			err := c.CheckNoRestart(func() { ran = true })
+			require.True(t, ran)
+			if tc.restarted {
+				require.ErrorContains(t, err, "daemon restarted")
+			} else {
+				require.NoError(t, err)
+			}
+		}))
+	}
 }

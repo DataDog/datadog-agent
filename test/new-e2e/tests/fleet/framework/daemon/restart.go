@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/cenkalti/backoff/v7"
 
@@ -18,16 +19,51 @@ import (
 
 var errDaemonNotRunning = errors.New("daemon is not running")
 
-// daemonProcess identifies one run of the daemon. Windows promptly reuses freed PIDs, so there the
+// DaemonProcess identifies one run of the daemon. Windows promptly reuses freed PIDs, so there the
 // process start time tells a restarted daemon from the original one; on Linux it stays zero.
-type daemonProcess struct {
-	pid       int
-	startTime int64
+type DaemonProcess struct {
+	PID       int
+	StartTime int64
+}
+
+// Same reports whether other is the same run of the daemon as p.
+func (p DaemonProcess) Same(other DaemonProcess) bool {
+	return p == other
+}
+
+// Restarted reports whether other is a later run of the daemon than p.
+func (p DaemonProcess) Restarted(other DaemonProcess) bool {
+	return !p.Same(other)
+}
+
+// RestartOption changes how long a restart wait polls the daemon.
+type RestartOption func(*restartBudget)
+
+type restartBudget struct {
+	maxTries uint
+	interval time.Duration
+}
+
+// WithRestartBudget polls the daemon up to maxTries times, interval apart, instead of 30 times
+// 15s apart.
+func WithRestartBudget(maxTries int, interval time.Duration) RestartOption {
+	return func(b *restartBudget) {
+		b.maxTries = uint(maxTries)
+		b.interval = interval
+	}
+}
+
+func buildRestartBudget(opts []RestartOption) restartBudget {
+	budget := restartBudget{maxTries: restartTries, interval: restartInterval}
+	for _, opt := range opts {
+		opt(&budget)
+	}
+	return budget
 }
 
 // restartTracker decides whether the daemon restarted since before, from successive observations.
 type restartTracker struct {
-	before      daemonProcess
+	before      DaemonProcess
 	seenStopped bool
 }
 
@@ -35,11 +71,71 @@ func (r *restartTracker) observeStopped() {
 	r.seenStopped = true
 }
 
-func (r *restartTracker) restarted(current daemonProcess) bool {
-	return r.seenStopped || current != r.before
+func (r *restartTracker) restarted(current DaemonProcess) bool {
+	return r.seenStopped || r.before.Restarted(current)
 }
 
-func (c *Client) waitForRestart(before daemonProcess) error {
+// DaemonProcess returns the running daemon, waiting up to 10s for it to run.
+func (c *Client) DaemonProcess() (DaemonProcess, error) {
+	var process DaemonProcess
+	err := c.retry(func() error {
+		var err error
+		process, err = c.daemonProcess()
+		return err
+	}, backoff.WithMaxTries(pidReadTries), backoff.WithBackOff(backoff.NewConstantBackOff(pidReadInterval)))
+	return process, err
+}
+
+// WaitForRestart runs action, which may be nil, then waits until the daemon restarted: its PID or
+// Windows start time changed, or it was seen stopped.
+func (c *Client) WaitForRestart(action func(), opts ...RestartOption) error {
+	return c.aroundRestart(func() error {
+		if action != nil {
+			action()
+		}
+		return nil
+	}, buildRestartBudget(opts))
+}
+
+// CheckNoRestart runs action, then fails if the daemon is no longer the same run as before it.
+func (c *Client) CheckNoRestart(action func()) error {
+	before, err := c.DaemonProcess()
+	if err != nil {
+		return err
+	}
+	if action != nil {
+		action()
+	}
+	tracker := restartTracker{before: before}
+	current, err := c.daemonProcessComparedTo(before)
+	if errors.Is(err, errDaemonNotRunning) {
+		tracker.observeStopped()
+	} else if err != nil {
+		return err
+	}
+	if tracker.restarted(current) {
+		return fmt.Errorf("daemon restarted: was PID %d started at %d, now PID %d started at %d (stopped: %t)",
+			before.PID, before.StartTime, current.PID, current.StartTime, tracker.seenStopped)
+	}
+	return nil
+}
+
+// aroundRestart runs action and waits for the daemon to restart, unless action fails.
+func (c *Client) aroundRestart(action func() error, budget restartBudget) error {
+	before, err := c.DaemonProcess()
+	if err != nil {
+		return err
+	}
+	if err := action(); err != nil {
+		return err
+	}
+	if err := c.waitForRestart(before, budget); err != nil {
+		return fmt.Errorf("error waiting for daemon to restart: %w", err)
+	}
+	return nil
+}
+
+func (c *Client) waitForRestart(before DaemonProcess, budget restartBudget) error {
 	tracker := restartTracker{before: before}
 	return c.retry(func() error {
 		current, err := c.daemonProcessComparedTo(before)
@@ -50,39 +146,39 @@ func (c *Client) waitForRestart(before daemonProcess) error {
 			return err
 		}
 		if !tracker.restarted(current) {
-			return fmt.Errorf("daemon PID %d is still running and was never seen stopped", current.pid)
+			return fmt.Errorf("daemon PID %d is still running and was never seen stopped", current.PID)
 		}
 		return nil
-	}, backoff.WithMaxTries(restartTries), backoff.WithBackOff(backoff.NewConstantBackOff(restartInterval)))
+	}, backoff.WithMaxTries(budget.maxTries), backoff.WithBackOff(backoff.NewConstantBackOff(budget.interval)))
 }
 
-func (c *Client) daemonProcess() (daemonProcess, error) {
+func (c *Client) daemonProcess() (DaemonProcess, error) {
 	pid, err := c.daemonPID()
 	if err != nil {
-		return daemonProcess{}, err
+		return DaemonProcess{}, err
 	}
 	startTime, err := c.processStartTime(pid)
 	if err != nil {
-		return daemonProcess{}, err
+		return DaemonProcess{}, err
 	}
-	return daemonProcess{pid: pid, startTime: startTime}, nil
+	return DaemonProcess{PID: pid, StartTime: startTime}, nil
 }
 
 // daemonProcessComparedTo reads the start time only when the PID did not change, so a process
 // that exits between the two reads cannot fail an already detected restart.
-func (c *Client) daemonProcessComparedTo(before daemonProcess) (daemonProcess, error) {
+func (c *Client) daemonProcessComparedTo(before DaemonProcess) (DaemonProcess, error) {
 	pid, err := c.daemonPID()
 	if err != nil {
-		return daemonProcess{}, err
+		return DaemonProcess{}, err
 	}
-	if pid != before.pid {
-		return daemonProcess{pid: pid}, nil
+	if pid != before.PID {
+		return DaemonProcess{PID: pid}, nil
 	}
 	startTime, err := c.processStartTime(pid)
 	if err != nil {
-		return daemonProcess{}, err
+		return DaemonProcess{}, err
 	}
-	return daemonProcess{pid: pid, startTime: startTime}, nil
+	return DaemonProcess{PID: pid, StartTime: startTime}, nil
 }
 
 func (c *Client) daemonPID() (int, error) {

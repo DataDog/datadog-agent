@@ -98,14 +98,18 @@ func (c *Client) installerCommand() (string, error) {
 type Option func(*options)
 
 type options struct {
-	restartWait bool
-	ignoreEOF   bool
-	env         map[string]string
+	restartWait   bool
+	restartBudget []RestartOption
+	ignoreEOF     bool
+	env           map[string]string
 }
 
 // WithRestartWait makes the call return only once the daemon has restarted after the command.
-func WithRestartWait() Option {
-	return func(o *options) { o.restartWait = true }
+func WithRestartWait(opts ...RestartOption) Option {
+	return func(o *options) {
+		o.restartWait = true
+		o.restartBudget = opts
+	}
 }
 
 // WithIgnoreEOF treats an EOF from the daemon as success. Installers before 7.68 close the
@@ -169,21 +173,14 @@ func (c *Client) Run(command string, args []string, opts ...Option) (string, err
 	if !o.restartWait {
 		return c.run(command, args, o)
 	}
-	var before daemonProcess
-	err := c.retry(func() error {
+	var output string
+	err := c.aroundRestart(func() error {
 		var err error
-		before, err = c.daemonProcess()
+		output, err = c.run(command, args, o)
 		return err
-	}, backoff.WithMaxTries(pidReadTries), backoff.WithBackOff(backoff.NewConstantBackOff(pidReadInterval)))
+	}, buildRestartBudget(o.restartBudget))
 	if err != nil {
 		return "", err
-	}
-	output, err := c.run(command, args, o)
-	if err != nil {
-		return "", err
-	}
-	if err := c.waitForRestart(before); err != nil {
-		return "", fmt.Errorf("error waiting for daemon to restart: %w", err)
 	}
 	return output, nil
 }
