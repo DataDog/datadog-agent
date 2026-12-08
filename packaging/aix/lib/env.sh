@@ -191,10 +191,6 @@ CARGO_HOME=$BUILD_DIR/cargo-home
 # (which can, for example, confuse cargo's workspace-root lookup during
 # wheel builds).
 TMPDIR=/opt/dd-build/buildtmp
-# Keep pip's cache on the build volume: jobs run as root (HOME=/) and pip
-# would default its cache to /.cache/pip on the small root filesystem.
-# setup-host.sh also exports this before its own pip bootstrap, which runs
-# before this file is sourced.
 PIP_CACHE_DIR=$BUILD_DIR/pip-cache
 mkdir -p "$GOCACHE" "$CARGO_HOME" "$TMPDIR" "$PIP_CACHE_DIR"
 

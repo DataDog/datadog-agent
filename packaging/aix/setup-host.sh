@@ -12,10 +12,6 @@ export PATH
 
 BUILD_DIR=/opt/dd-build
 DNF=/opt/freeware/bin/dnf-3
-# Keep pip's cache on the build volume: jobs run as root (HOME=/), so pip's
-# default cache location /.cache/pip sits on the small root filesystem and
-# filled it up. Set before any pip invocation in this script (env.sh sets it
-# too, but is only sourced at Step 4's end).
 PIP_CACHE_DIR=$BUILD_DIR/pip-cache
 export PIP_CACHE_DIR
 # Run this script from within the agent repo; AGENT_SRC is the nearest .git
