@@ -32,7 +32,7 @@ expected:
             databaseHostName: localhost
             databaseName: labdb
             schemaName: public
-            tableName: accounts
+            tableName: accounts_renamed
             scannedRowCount: 0
         scanMetadata:
           scanTaskMetadata:

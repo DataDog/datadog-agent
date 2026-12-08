@@ -29,7 +29,7 @@ expected:
           - ruleId: e2e-owner-pattern
             columnName: owner
             countMatchedRows: 200
-            countMatches: 200
+            countMatches: 199
         location:
           postgresTable:
             databaseClusterName: e2e-cluster

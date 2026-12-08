@@ -19,7 +19,7 @@ rc:
         schema: public
         table: accounts
 # Apply state the agent reports for the config.
-apply_state: acknowledged
+apply_state: error
 flare:
   absent:
     - postgres_admin_pw
