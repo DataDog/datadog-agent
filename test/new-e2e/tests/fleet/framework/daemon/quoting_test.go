@@ -6,10 +6,14 @@
 package daemon
 
 import (
+	"encoding/json"
 	"strings"
 	"testing"
+	"testing/synctest"
 
 	"github.com/stretchr/testify/require"
+
+	e2eos "github.com/DataDog/datadog-agent/test/e2e-framework/components/os"
 )
 
 var quotingCases = []string{
@@ -159,4 +163,78 @@ func TestQuotePowerShellNativeRoundTrip(t *testing.T) {
 		require.Equal(t, []string{arg}, crtDecode(nativeCommandLine),
 			"argument should round-trip through PowerShell + C runtime for %q", arg)
 	}
+}
+
+// windowsArgs decodes the arguments a daemon command line on Windows hands to installer.exe: each
+// one is a PowerShell single-quoted literal holding a C-runtime-quoted argument.
+func windowsArgs(t *testing.T, commandLine, command string) []string {
+	prefix := windowsDaemon + " " + command + " "
+	require.True(t, strings.HasPrefix(commandLine, prefix), "unexpected command line: %s", commandLine)
+	var args []string
+	rest := commandLine[len(prefix):]
+	for rest != "" {
+		end := 1
+		for end < len(rest) {
+			if rest[end] == '\'' {
+				if end+1 < len(rest) && rest[end+1] == '\'' {
+					end += 2
+					continue
+				}
+				break
+			}
+			end++
+		}
+		literal := rest[:end+1]
+		decoded := crtDecode(powerShellSingleQuoteDecode(t, literal))
+		require.Len(t, decoded, 1, "literal %s is not a single argument", literal)
+		args = append(args, decoded[0])
+		rest = strings.TrimPrefix(rest[end+1:], " ")
+	}
+	return args
+}
+
+func lastCommand(host *fakeHost, prefix string) string {
+	for i := len(host.calls) - 1; i >= 0; i-- {
+		if strings.HasPrefix(host.calls[i], prefix) {
+			return host.calls[i]
+		}
+	}
+	return ""
+}
+
+func TestWindowsConfigExperimentValueWithSpaceAndDollar(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		c, host := newTestClient(t, e2eos.WindowsFamily, nil)
+		operations := ConfigOperations{
+			DeploymentID: "space-dollar",
+			FileOperations: []FileOperation{{
+				FileOperationType: FileOperationMergePatch,
+				FilePath:          "/datadog.yaml",
+				Patch:             json.RawMessage(`{"tags":["team:fleet automation","cost:$5 per $HOST"]}`),
+			}},
+		}
+		_, err := c.StartConfigExperiment("datadog-agent", operations, nil)
+		require.NoError(t, err)
+
+		serialized, err := json.Marshal(operations)
+		require.NoError(t, err)
+		commandLine := lastCommand(host, windowsDaemon+" start-config-experiment ")
+		require.Equal(t, []string{"datadog-agent", string(serialized)}, windowsArgs(t, commandLine, "start-config-experiment"))
+		require.Contains(t, commandLine, `\"cost:$5 per $HOST\"`, "inner double quotes are escaped for the C runtime, and $ is left to the single-quoted literal")
+	})
+}
+
+func TestWindowsCatalogValueWithDoubleQuote(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		c, host := newTestClient(t, e2eos.WindowsFamily, nil)
+		catalog := Catalog{Packages: []PackageEntry{{Package: "datadog-agent", Version: `7.80.0-"rc"`, URL: `oci://example.com/agent-package:7.80 "quoted"`}}}
+		_, err := c.SetCatalog(catalog)
+		require.NoError(t, err)
+
+		serialized, err := json.Marshal(catalog)
+		require.NoError(t, err)
+		require.Contains(t, string(serialized), `\"rc\"`)
+		commandLine := lastCommand(host, windowsDaemon+" set-catalog ")
+		require.Equal(t, []string{string(serialized)}, windowsArgs(t, commandLine, "set-catalog"))
+	})
 }
