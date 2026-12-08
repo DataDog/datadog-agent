@@ -201,8 +201,8 @@ const disabledSourcesConfigKey = "logs_config.experimental_adaptive_sampling.dis
 
 const (
 	smartSeverityProfilesEnabledConfigKey           = "logs_config.experimental_adaptive_sampling.smart_severity_profiles.enabled"
-	smartSeverityProfilesEnabledServicesConfigKey   = "logs_config.experimental_adaptive_sampling.smart_severity_profiles.enabled_services"
-	smartSeverityProfilesDisabledServicesConfigKey  = "logs_config.experimental_adaptive_sampling.smart_severity_profiles.disabled_services"
+	smartSeverityProfilesAllowServicesConfigKey     = "logs_config.experimental_adaptive_sampling.smart_severity_profiles.allow_services"
+	smartSeverityProfilesBlockServicesConfigKey     = "logs_config.experimental_adaptive_sampling.smart_severity_profiles.block_services"
 	smartSeverityProfilesMediumPassThroughConfigKey = "logs_config.experimental_adaptive_sampling.smart_severity_profiles.medium.pass_through"
 	smartSeverityProfilesMediumRateLimitConfigKey   = "logs_config.experimental_adaptive_sampling.smart_severity_profiles.medium.rate_limit"
 	smartSeverityProfilesMediumBurstSizeConfigKey   = "logs_config.experimental_adaptive_sampling.smart_severity_profiles.medium.burst_size"
@@ -603,7 +603,7 @@ func resolveAdaptiveSamplerConfigForService(sourceAdaptiveSampling *config.Sourc
 		if sourceOverrides != nil && sourceOverrides.Enabled != nil {
 			smartSeverityEnabled = *sourceOverrides.Enabled
 		} else {
-			smartSeverityEnabled = isServiceInConfigList(smartSeverityProfilesEnabledServicesConfigKey, service)
+			smartSeverityEnabled = isServiceInConfigList(smartSeverityProfilesAllowServicesConfigKey, service)
 		}
 		if !smartSeverityEnabled {
 			if sourceOverrides != nil && sourceOverrides.Enabled == nil && (sourceOverrides.Medium != nil || sourceOverrides.High != nil) {
@@ -616,7 +616,7 @@ func resolveAdaptiveSamplerConfigForService(sourceAdaptiveSampling *config.Sourc
 		if sourceOverrides != nil && sourceOverrides.Enabled != nil {
 			smartSeverityEnabled = *sourceOverrides.Enabled
 		} else {
-			smartSeverityEnabled = !isServiceInConfigList(smartSeverityProfilesDisabledServicesConfigKey, service)
+			smartSeverityEnabled = !isServiceInConfigList(smartSeverityProfilesBlockServicesConfigKey, service)
 		}
 		if !smartSeverityEnabled {
 			return c

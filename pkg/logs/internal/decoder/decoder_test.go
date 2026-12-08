@@ -2008,20 +2008,20 @@ func TestOptInOnlySmartSeverityProfilesInDecoder(t *testing.T) {
 }
 
 func TestSmartSeverityProfilesServiceListsInDecoder(t *testing.T) {
-	setup := func(t *testing.T, enabled bool, optInOnly bool, enabledServices []string, disabledServices []string) (*[]severityeventsdef.ScopeKey, *[]severityeventsdef.ScopeKey) {
+	setup := func(t *testing.T, enabled bool, optInOnly bool, allowServices []string, blockServices []string) (*[]severityeventsdef.ScopeKey, *[]severityeventsdef.ScopeKey) {
 		t.Helper()
 		mockConfig := configmock.New(t)
 		mockConfig.Set("logs_config.experimental_adaptive_sampling.enabled", true, pkgconfigmodel.SourceAgentRuntime)
 		mockConfig.Set("logs_config.experimental_adaptive_sampling.smart_severity_profiles.enabled", enabled, pkgconfigmodel.SourceAgentRuntime)
 		mockConfig.Set("logs_config.experimental_adaptive_sampling.smart_severity_profiles.opt_in_only", optInOnly, pkgconfigmodel.SourceAgentRuntime)
-		mockConfig.Set("logs_config.experimental_adaptive_sampling.smart_severity_profiles.enabled_services", enabledServices, pkgconfigmodel.SourceAgentRuntime)
-		mockConfig.Set("logs_config.experimental_adaptive_sampling.smart_severity_profiles.disabled_services", disabledServices, pkgconfigmodel.SourceAgentRuntime)
+		mockConfig.Set("logs_config.experimental_adaptive_sampling.smart_severity_profiles.allow_services", allowServices, pkgconfigmodel.SourceAgentRuntime)
+		mockConfig.Set("logs_config.experimental_adaptive_sampling.smart_severity_profiles.block_services", blockServices, pkgconfigmodel.SourceAgentRuntime)
 		t.Cleanup(func() {
 			mockConfig.UnsetForSource("logs_config.experimental_adaptive_sampling.enabled", pkgconfigmodel.SourceAgentRuntime)
 			mockConfig.UnsetForSource("logs_config.experimental_adaptive_sampling.smart_severity_profiles.enabled", pkgconfigmodel.SourceAgentRuntime)
 			mockConfig.UnsetForSource("logs_config.experimental_adaptive_sampling.smart_severity_profiles.opt_in_only", pkgconfigmodel.SourceAgentRuntime)
-			mockConfig.UnsetForSource("logs_config.experimental_adaptive_sampling.smart_severity_profiles.enabled_services", pkgconfigmodel.SourceAgentRuntime)
-			mockConfig.UnsetForSource("logs_config.experimental_adaptive_sampling.smart_severity_profiles.disabled_services", pkgconfigmodel.SourceAgentRuntime)
+			mockConfig.UnsetForSource("logs_config.experimental_adaptive_sampling.smart_severity_profiles.allow_services", pkgconfigmodel.SourceAgentRuntime)
+			mockConfig.UnsetForSource("logs_config.experimental_adaptive_sampling.smart_severity_profiles.block_services", pkgconfigmodel.SourceAgentRuntime)
 			severityprovider.SetScopeAcquirer(nil)
 		})
 
@@ -2035,7 +2035,7 @@ func TestSmartSeverityProfilesServiceListsInDecoder(t *testing.T) {
 		return &acquired, &released
 	}
 
-	t.Run("global enabled=false ignores enabled_services and disabled_services", func(t *testing.T) {
+	t.Run("global enabled=false ignores allow_services and block_services", func(t *testing.T) {
 		acquired, released := setup(t, false, true, []string{"checkout"}, []string{"billing"})
 		got := resolveAdaptiveSamplerConfigForService(nil, preprocessor.NewTokenizer(0), "checkout")
 		assert.False(t, got.SmartSeverityProfilesEnabled)
@@ -2051,7 +2051,7 @@ func TestSmartSeverityProfilesServiceListsInDecoder(t *testing.T) {
 		assert.Empty(t, *released)
 	})
 
-	t.Run("opt_in_only=true with enabled_services", func(t *testing.T) {
+	t.Run("opt_in_only=true with allow_services", func(t *testing.T) {
 		acquired, released := setup(t, true, true, []string{"checkout"}, []string{"billing"})
 
 		gotCheckout := resolveAdaptiveSamplerConfigForService(nil, preprocessor.NewTokenizer(0), "checkout")
@@ -2109,7 +2109,7 @@ func TestSmartSeverityProfilesServiceListsInDecoder(t *testing.T) {
 		assert.Equal(t, 25.0, gotOverrides.Profiles[severityeventsdef.SeverityHigh].RateLimit)
 	})
 
-	t.Run("opt_in_only=false with disabled_services", func(t *testing.T) {
+	t.Run("opt_in_only=false with block_services", func(t *testing.T) {
 		setup(t, true, false, []string{"checkout"}, []string{"billing"})
 
 		gotBilling := resolveAdaptiveSamplerConfigForService(nil, preprocessor.NewTokenizer(0), "billing")
@@ -2128,7 +2128,7 @@ func TestSmartSeverityProfilesServiceListsInDecoder(t *testing.T) {
 		assert.NotNil(t, gotCheckout.SeverityProvider)
 	})
 
-	t.Run("empty service never matches enabled_services or disabled_services", func(t *testing.T) {
+	t.Run("empty service never matches allow_services or block_services", func(t *testing.T) {
 		setup(t, true, true, []string{""}, []string{""})
 		gotOptIn := resolveAdaptiveSamplerConfigForService(nil, preprocessor.NewTokenizer(0), "")
 		assert.False(t, gotOptIn.SmartSeverityProfilesEnabled)
