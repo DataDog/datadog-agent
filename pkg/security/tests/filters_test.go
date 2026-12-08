@@ -636,6 +636,116 @@ func TestFilterOpenAncestorBindMountApprover(t *testing.T) {
 	assert.NoError(t, err)
 }
 
+// TestFilterOpenAncestorOverlayApprover checks that an open of a file of an overlay mounted below
+// the root is approved: userspace also matches its path relative to the mount point of the
+// overlay, where its folders are at other depths than the ones of the walk.
+func TestFilterOpenAncestorOverlayApprover(t *testing.T) {
+	SkipIfNotAvailable(t)
+
+	rule := &rules.RuleDefinition{
+		ID:         "test_rule",
+		Expression: `open.file.path =~ "/test-oao/**"`,
+	}
+
+	test, err := newTestModule(t, nil, []*rules.RuleDefinition{rule}, withDynamicOpts(dynamicTestOpts{disableBundledRules: true}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer test.CloseTest()
+
+	root, _, err := test.Path("test-oao-overlay")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer os.RemoveAll(root)
+
+	dirs := map[string]string{}
+	for _, name := range []string{"lower", "upper", "work", "merged"} {
+		dirs[name] = filepath.Join(root, name)
+		if err := os.MkdirAll(dirs[name], 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.MkdirAll(filepath.Join(dirs["lower"], "test-oao"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	opts := fmt.Sprintf("lowerdir=%s,upperdir=%s,workdir=%s", dirs["lower"], dirs["upper"], dirs["work"])
+	if err := unix.Mount("overlay", dirs["merged"], "overlay", 0, opts); err != nil {
+		t.Skipf("overlayfs not available: %v", err)
+	}
+	defer unix.Unmount(dirs["merged"], unix.MNT_DETACH)
+
+	testFile := filepath.Join(dirs["merged"], "test-oao", "test-oao-1")
+	open := func() error {
+		fd, err := openTestFile(test, testFile, syscall.O_CREAT)
+		if err != nil {
+			return err
+		}
+		return syscall.Close(fd)
+	}
+
+	if err := waitForOpenProbeEvent(test, open, testFile); err != nil {
+		t.Fatal(err)
+	}
+
+	err = retry(t, func() error {
+		test.eventMonitor.SendStats()
+		defer test.statsdClient.Flush()
+		if count := test.statsdClient.Get(metrics.MetricEventApproved + ":approver_type:" + kfilters.AncestorFallbackApproverType); count == 0 {
+			return fmt.Errorf("expected metrics not found: %+v", test.statsdClient.GetByPrefix(metrics.MetricEventApproved))
+		}
+		return nil
+	}, backoff.WithBackOff(backoff.NewConstantBackOff(1*time.Second)), backoff.WithMaxTries(5))
+	assert.NoError(t, err)
+}
+
+// TestFilterOpenAncestorContainerApprover checks that an open in a container is approved on a
+// folder of its path from the root of the container: its root overlay is mounted on the root of
+// a hidden rootfs, its path isn't the one of an overlay mounted below the root.
+func TestFilterOpenAncestorContainerApprover(t *testing.T) {
+	SkipIfNotAvailable(t)
+
+	rule := &rules.RuleDefinition{
+		ID:         "test_rule",
+		Expression: `open.file.path =~ "/test-oac/**"`,
+	}
+
+	test, err := newTestModule(t, nil, []*rules.RuleDefinition{rule}, withDynamicOpts(dynamicTestOpts{disableBundledRules: true}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer test.CloseTest()
+
+	dockerWrapper, err := newDockerCmdWrapper(t, test.Root(), test.Root(), "ubuntu", "")
+	if err != nil {
+		t.Fatalf("failed to start docker wrapper: %v", err)
+	}
+
+	dockerWrapper.Run(t, "root-overlay", func(t *testing.T, _ wrapperType, cmdFunc func(cmd string, args []string, envs []string) *exec.Cmd) {
+		if out, err := cmdFunc("mkdir", []string{"-p", "/test-oac"}, nil).CombinedOutput(); err != nil {
+			t.Fatalf("%v: %s", err, out)
+		}
+
+		test.WaitSignalFromRule(t, func() error {
+			return cmdFunc("touch", []string{"/test-oac/test-oac-1"}, nil).Run()
+		}, func(event *model.Event, rule *rules.Rule) {
+			assertTriggeredRule(t, rule, "test_rule")
+			assertFieldEqual(t, event, "open.file.path", "/test-oac/test-oac-1")
+		}, "test_rule")
+
+		err = retry(t, func() error {
+			test.eventMonitor.SendStats()
+			defer test.statsdClient.Flush()
+			if count := test.statsdClient.Get(metrics.MetricEventApproved + ":approver_type:" + kfilters.AncestorApproverType); count == 0 {
+				return fmt.Errorf("expected metrics not found: %+v", test.statsdClient.GetByPrefix(metrics.MetricEventApproved))
+			}
+			return nil
+		}, backoff.WithBackOff(backoff.NewConstantBackOff(1*time.Second)), backoff.WithMaxTries(5))
+		assert.NoError(t, err)
+	})
+}
+
 // TestFilterLinkParentBasename checks that the links into the directory of a link rule are
 // reported, from either side of the link, when its glob has no usable basename.
 func TestFilterLinkParentBasename(t *testing.T) {

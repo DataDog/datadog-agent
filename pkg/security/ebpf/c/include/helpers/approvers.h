@@ -742,12 +742,17 @@ static __always_inline u32 ancestor_approves(struct basename_t *key, u32 open_fl
 // their values exactly and couldn't prune the states of the walks.
 
 // ancestor_depth returns the number of folders above the file of a path, from the root of its
-// mount namespace, or -1 if its ancestry can't be read up to the root
+// mount namespace, or -1 if its ancestry can't be read up to the root, or if the file is on an
+// overlay mounted below the root: userspace also matches its path relative to the mount point
+// of the overlay (OverlayFSPathname), where its folders are at other depths. The root overlay
+// of a container is mounted on the root of a hidden rootfs: no folder follows its mount point.
 static __always_inline int ancestor_depth(struct path *path) {
     struct ancestor_walk_t walk = {};
     if (path == NULL || ancestor_walk_init(&walk, path) < 0) {
         return -1;
     }
+    int overlay = is_overlayfs(walk.dentry);
+    int left_overlay = 0;
 
     int depth = 0;
 #ifndef USE_FENTRY
@@ -758,9 +763,10 @@ static __always_inline int ancestor_depth(struct path *path) {
         if (step == ANCESTOR_STEP_ROOT) {
             return depth;
         }
-        if (step == ANCESTOR_STEP_ERROR) {
+        if (step == ANCESTOR_STEP_ERROR || (step == ANCESTOR_STEP_FOLDER && left_overlay)) {
             return -1;
         }
+        left_overlay |= step == ANCESTOR_STEP_MOUNT && overlay;
         depth += step == ANCESTOR_STEP_FOLDER;
     }
     return -1;
