@@ -13,5 +13,8 @@ dd_agent_go_test(
     srcs = ["ksyms_test.go"],
     data = glob(["testdata/**"]),
     embed = [":ksyms"],
-    deps = ["@com_github_stretchr_testify//assert"],
+    deps = [
+        "@com_github_stretchr_testify//assert",
+        "@com_github_stretchr_testify//require",
+    ],
 )
