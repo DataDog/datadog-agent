@@ -33,5 +33,6 @@ codeowners:
     - openmetrics/**
 
 labels:
+  # This example PR exercises selection with the smp/logs/syslog label.
   smp/logs/syslog:
     - logs/syslog/**
