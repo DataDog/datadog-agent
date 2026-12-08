@@ -140,5 +140,19 @@ func getOpenTailCallRoutes() []manager.TailCallRoute {
 				EBPFFuncName: tailCallFnc("sys_open_ret_cb"),
 			},
 		},
+		{
+			ProgArrayName: "open_ancestor_progs",
+			Key:           uint32(0),
+			ProbeIdentificationPair: manager.ProbeIdentificationPair{
+				EBPFFuncName: tailCallFnc("open_ancestor_approver"),
+			},
+		},
+		{
+			ProgArrayName: "open_ancestor_progs",
+			Key:           uint32(1),
+			ProbeIdentificationPair: manager.ProbeIdentificationPair{
+				EBPFFuncName: tailCallFnc("open_ancestor_lookup"),
+			},
+		},
 	}
 }

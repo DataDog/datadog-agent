@@ -39,8 +39,9 @@ func init() {
 
 	models["open"] = rules.Any(
 		fileApprovers(model.FileOpenEventType, true, "file"),
+		rules.On(Ancestor, "open.file.path"),
 		auid,
-		rules.On(rules.Any(Bits("open_flags_approvers", 100, false), RdOnly), "open.flags"),
+		rules.On(rules.Any(Bits(openFlagsApproversTable, 100, false), RdOnly), "open.flags"),
 		rules.On(UpperLayer, "open.file.in_upper_layer"),
 	)
 	models["mmap"] = rules.Any(

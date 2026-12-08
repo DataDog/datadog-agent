@@ -2661,8 +2661,10 @@ func (p *EBPFProbe) setApprovers(eventType eval.EventType, approvers rules.Appro
 			return err
 		}
 
-		approverType := newKFilter.GetApproverType()
-		approverAddedMetricCounter[tag{eventType, approverType}]++
+		// a kfilter without an approver type configures the approvers of the event type
+		if approverType := newKFilter.GetApproverType(); approverType != "" {
+			approverAddedMetricCounter[tag{eventType, approverType}]++
+		}
 	}
 
 	if previousKFilters, exist := p.kfilters[eventType]; exist {
@@ -2674,6 +2676,9 @@ func (p *EBPFProbe) setApprovers(eventType eval.EventType, approvers rules.Appro
 			}
 
 			approverType := previousKFilter.GetApproverType()
+			if approverType == "" {
+				continue
+			}
 			approverAddedMetricCounter[tag{eventType, approverType}]--
 			if approverAddedMetricCounter[tag{eventType, approverType}] <= 0 {
 				delete(approverAddedMetricCounter, tag{eventType, approverType})

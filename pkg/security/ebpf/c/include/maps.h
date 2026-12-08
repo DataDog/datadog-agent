@@ -50,6 +50,7 @@ BPF_ARRAY_MAP(otel_span_attrs, struct otel_span_attrs_t, OTEL_SPAN_ATTRS_MAX_ENT
 BPF_ARRAY_MAP(global_rate_limiters, struct rate_limiter_ctx, 5)
 BPF_ARRAY_MAP(filtered_dns_rcodes, u16, 1)
 BPF_ARRAY_MAP(in_upper_layer_approvers, struct event_mask_filter_t, 1)
+BPF_ARRAY_MAP(ancestor_approvers_max_depth, u32, 1) // deepest folder of the ancestor approvers of the opens, 0 without any
 BPF_ARRAY_MAP(syscall_usage_ticker_sent, u64, 1)
 
 BPF_HASH_MAP(activity_dump_config_defaults, u32, struct activity_dump_config, 1)
@@ -63,7 +64,7 @@ BPF_HASH_MAP(secprofs_syscalls, u64, struct security_profile_syscalls_t, 1) // m
 BPF_LRU_MAP(excluded_cgroups, u64, u8, 1) // host/systemd cgroup inodes the v2 syscall sampler skips; populated by userspace; max entries overridden at runtime
 BPF_HASH_MAP(auid_approvers, u32, struct event_mask_filter_t, 128)
 BPF_HASH_MAP(auid_range_approvers, u32, struct u32_range_filter_t, EVENT_MAX)
-BPF_HASH_MAP(basename_approvers, struct basename_t, struct event_mask_filter_t, 1) // max entries updated at runtime; preallocated (written only from userspace)
+BPF_HASH_MAP(basename_approvers, struct basename_t, struct basename_filter_t, 1) // max entries updated at runtime; preallocated (written only from userspace)
 BPF_HASH_MAP(active_flows_spin_locks, u32, struct active_flows_spin_lock_t, 1) // max entry will be overridden at runtime
 BPF_HASH_MAP(credential_endpoints, struct credential_endpoint_t, u32, 8) // populated from the configuration at startup
 BPF_HASH_MAP(inode_file, u64, struct file_t, 32)
@@ -172,6 +173,7 @@ BPF_PROG_ARRAY(raw_packet_classifier_router_0, 32)
 BPF_PROG_ARRAY(raw_packet_classifier_router_1, 32)
 BPF_PROG_ARRAY(flush_network_stats_progs, 2)
 BPF_PROG_ARRAY(open_ret_progs, 1)
+BPF_PROG_ARRAY(open_ancestor_progs, 2)
 BPF_PROG_ARRAY(cache_syscall_progs, 1)
 // Targets for the deferred span-context fill + send.
 BPF_PROG_ARRAY(span_fill_progs, 3)

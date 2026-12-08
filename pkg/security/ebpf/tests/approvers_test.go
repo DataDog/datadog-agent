@@ -21,3 +21,11 @@ func TestFlagApprover(t *testing.T) {
 		t.Errorf("unexpected error: %v, %d", err, code)
 	}
 }
+
+func TestBasenameFilterApprover(t *testing.T) {
+	var ctx baloum.StdContext
+	code, err := newVM(t).RunProgram(&ctx, "test/basename_filter_approver")
+	if err != nil || code != 1 {
+		t.Errorf("unexpected error: %v, %d", err, code)
+	}
+}
