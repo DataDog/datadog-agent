@@ -45,6 +45,10 @@ func run(goBin, outPath, progsDir, prog, goarch, modcacheTar string) error {
 	if err != nil {
 		return err
 	}
+	// Dereference sandbox symlinks so stdlib //go:embed sees regular files under GOROOT.
+	if realGoBin, err := filepath.EvalSymlinks(absGoBin); err == nil {
+		absGoBin = realGoBin
+	}
 	absOut, err := filepath.Abs(outPath)
 	if err != nil {
 		return err
