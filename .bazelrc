@@ -190,6 +190,15 @@ common:ci --remote_download_regex=.*/test\.outputs/test2json\.json$ # force-down
 import %workspace%/bazel/configs/go_tests.bazelrc
 import %workspace%/bazel/configs/rust.bazelrc
 
+# E2E coverage config --------------------------------------------------------------------------------------------------
+# Build Go agent binaries with Go 1.20+ covdata instrumentation (GOCOVERDIR / runtime/coverage) and the e2ecoverage
+# build tag. Restrict instrumentation to first-party Go packages (disabling C/C++ gcov and excluding Rust targets).
+build:e2e-coverage --collect_code_coverage
+build:e2e-coverage --features=-coverage
+build:e2e-coverage --@rules_go//go/config:cover_format=go_cover
+build:e2e-coverage --//bazel/rules/go:e2e_coverage=True
+build:e2e-coverage --instrumentation_filter=^//(cmd|comp|pkg)/,-/rust([/:]|$),-^//pkg/collector/sharedlibrary/rustchecks[/:],-^//pkg/privateactionrunner/par-control[/:],-^//cmd/ai_prompt_logger[/:],-^//pkg/proto/datadog/
+
 # Release config -------------------------------------------------------------------------------------------------------
 # Opt in with --config=release for builds meant to be released as a product. Optimizations do not depend on it (see
 # "Common options"), so CI and local builds are optimized either way.
