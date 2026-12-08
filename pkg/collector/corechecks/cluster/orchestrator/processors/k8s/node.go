@@ -10,7 +10,6 @@ package k8s
 import (
 	model "github.com/DataDog/agent-payload/v5/process"
 	tagger "github.com/DataDog/datadog-agent/comp/core/tagger/def"
-	taggertypes "github.com/DataDog/datadog-agent/comp/core/tagger/types"
 	"github.com/DataDog/datadog-agent/pkg/collector/corechecks/cluster/orchestrator/processors"
 	"github.com/DataDog/datadog-agent/pkg/collector/corechecks/cluster/orchestrator/processors/common"
 	k8sTransformers "github.com/DataDog/datadog-agent/pkg/collector/corechecks/cluster/orchestrator/transformers/k8s"
@@ -30,9 +29,6 @@ func NewNodeHandlers(tagger tagger.Component) *NodeHandlers {
 		Extract: k8sTransformers.ExtractNode,
 		Tags:    func(m *model.Node) *[]string { return &m.Tags },
 		YAML:    func(m *model.Node) *[]byte { return &m.Yaml },
-		Entity: func(_ processors.ProcessorContext, r *corev1.Node) taggertypes.EntityID {
-			return taggertypes.NewEntityID(taggertypes.KubernetesNode, r.Name)
-		},
 		Message: func(h common.MessageHeader, models []*model.Node) model.MessageBody {
 			return &model.CollectorNode{
 				ClusterName:  h.ClusterName,

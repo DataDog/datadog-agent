@@ -6,6 +6,7 @@
 pub mod agent_yaml;
 #[cfg(test)]
 mod aio_catalog;
+mod clock;
 pub mod command;
 pub mod config;
 pub mod config_gate;
@@ -26,6 +27,7 @@ mod fleet_template_support;
 mod fleet_trace_template;
 pub mod grpc;
 mod handle;
+pub mod logging;
 pub mod manager;
 pub mod ordering;
 pub mod platform;
