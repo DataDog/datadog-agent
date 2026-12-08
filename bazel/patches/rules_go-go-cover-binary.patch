@@ -1,0 +1,24 @@
+diff --git a/go/private/actions/link.bzl b/go/private/actions/link.bzl
+--- a/go/private/actions/link.bzl
++++ b/go/private/actions/link.bzl
+@@ -81,7 +81,7 @@ def emit_link(
+     # in archives via CGO_LDFLAGS if it's needed.
+     extldflags = [f for f in extldflags_from_cc_toolchain(go) if f not in ("-lstdc++", "-lc++", "-static")]
+ 
+-    if go.coverage_enabled:
++    if go.coverage_enabled and go.mode.cover_format != "go_cover":
+         extldflags.append("--coverage")
+     gc_linkopts = gc_linkopts + go.mode.gc_linkopts
+     gc_linkopts, extldflags = _extract_extldflags(gc_linkopts, extldflags)
+diff --git a/go/private/rules/binary.bzl b/go/private/rules/binary.bzl
+--- a/go/private/rules/binary.bzl
++++ b/go/private/rules/binary.bzl
+@@ -142,7 +142,7 @@ def _go_binary_impl(ctx):
+     generated_srcs = []
+     deps = ctx.attr.deps
+ 
+-    if go.coverage_enabled:
++    if go.coverage_enabled and go.mode.cover_format != "go_cover":
+         coverage_shim = ctx.actions.declare_file(ctx.attr.name + "_coverage_shim.go")
+         ctx.actions.symlink(
+             output = coverage_shim,

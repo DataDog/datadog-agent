@@ -170,6 +170,8 @@ single_version_override(
         "//bazel/patches:rules_go-test2json-output.patch",
         # Local only: loads //bazel/go_tags:transition.bzl from the main repository.
         "//bazel/patches:rules_go-project-library-tags.patch",
+        # Standalone go_binary Go 1.20+ covdata builds: skip lcov bincov exit hook and C --coverage extldflag.
+        "//bazel/patches:rules_go-go-cover-binary.patch",
     ],
 )
 
