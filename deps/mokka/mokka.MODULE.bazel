@@ -19,7 +19,7 @@ go_repository(
     urls = ["https://github.com/NVIDIA/go-nvml/archive/refs/tags/v{}.tar.gz".format(GO_NVML_VERSION)],
 )
 
-MOKKA_COMMIT = "98cefcd7cb9dae05203d626efa94230b620326d8"
+MOKKA_COMMIT = "45405d0a8083376ac7ad006892c2affe31422c79"
 
 go_repository(
     name = "mokka",
@@ -41,7 +41,7 @@ go_repository(
     patch_cmds = RULES_GO_NAME + [
         "sed -i 's|//visibility:private|@@//deps/mokka:__pkg__|' pkg/gpu/mocknvml/bridge/BUILD.bazel",
     ],
-    sha256 = "a113c2ed05af3bb9eacc82d5c9e223841dd0e294c9341598e565f2a4f08a37fe",
+    sha256 = "d6ba1d39c74a8cab6d6cf6b945a7bbf91065915592552233e73e9ff5aed09674",
     strip_prefix = "k8s-test-infra-{}".format(MOKKA_COMMIT),
     urls = ["https://github.com/NVIDIA/k8s-test-infra/archive/{}.tar.gz".format(MOKKA_COMMIT)],
 )

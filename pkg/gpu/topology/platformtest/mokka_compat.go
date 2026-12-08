@@ -10,16 +10,16 @@ package platformtest
 // Temporary Mokka compatibility layer (to be retired as AXT-202 lands):
 //
 // MokkaAnswers downgrades a Platform to match what Mokka currently answers so
-// TestMokka can compare Mokka against SetupMockNVML. Each difference below is
-// temporary and has a defined retirement step:
-//   1. Switch RemotePCI -> PlaceholderPCI: delete once NVIDIA/k8s-test-infra#1473
-//      merges, MOKKA_COMMIT is bumped, and MokkaProfile emits switch device_id.
-//   2. SUCCESS on inactive/unconnected ports, active-only NVLinkCount, and
-//      all-or-nothing P2P: delete this entire file once Mokka returns
-//      ERROR_NOT_SUPPORTED on inactive links and per-pair P2P, then compare
-//      TestMokka directly against modelShape(t, p).
+// TestMokka can compare Mokka against SetupMockNVML. This file is temporary
+// until Mokka returns ERROR_NOT_SUPPORTED on inactive/unconnected ports
+// (AXT-203) and supports per-pair P2P, at which point this file can be
+// deleted and TestMokka can compare directly against modelShape(t, p).
 
-import "github.com/NVIDIA/go-nvml/pkg/nvml"
+import (
+	"path"
+
+	"github.com/NVIDIA/go-nvml/pkg/nvml"
+)
 
 // MokkaAnswers returns the platform Mokka answers for the profile of p, so
 // that Mokka can be checked against SetupMockNVML replaying the same answers.
@@ -67,8 +67,11 @@ func MokkaAnswers(p *Platform) *Platform {
 					nvCount[i][peer]++
 				}
 			case nvml.NVLINK_DEVICE_TYPE_SWITCH:
-				// Temporary until NVIDIA/k8s-test-infra#1473 + MOKKA_COMMIT bump.
-				link.RemotePCI = OK(PlaceholderPCI)
+				if _, onPCI := p.Sys.Get(path.Join("bus/pci/devices", BusID(remote))); onPCI {
+					link.RemotePCI = OK(remote)
+				} else {
+					link.RemotePCI = OK(PlaceholderPCI)
+				}
 				if enabled {
 					switchLinks[i]++
 				}
