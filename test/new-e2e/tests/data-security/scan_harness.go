@@ -6,15 +6,22 @@
 package datasecurity
 
 import (
+	"embed"
+	"encoding/json"
+	"fmt"
+	"regexp"
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.yaml.in/yaml/v3"
 	"google.golang.org/protobuf/encoding/protojson"
 	"google.golang.org/protobuf/proto"
 
 	"github.com/DataDog/datadog-agent/pkg/proto/pbgo/sds"
+	"github.com/DataDog/datadog-agent/pkg/remoteconfig/state"
 	"github.com/DataDog/datadog-agent/test/e2e-framework/testing/components"
 	"github.com/DataDog/datadog-agent/test/e2e-framework/testing/testcommon/check"
 	"github.com/DataDog/datadog-agent/test/e2e-framework/testing/utils/e2e/client/agentclient"
@@ -181,4 +188,198 @@ func comparableSDSResult(p *sds.SdsResultPayload) *sds.SdsResultPayload {
 		}
 	}
 	return out
+}
+
+//go:embed fixtures/rc
+var rcScenarioFS embed.FS
+
+var rcIDPlaceholder = regexp.MustCompile(`\$\{(?:TASK|SUB_TASK)_ID(?:_[A-Z0-9_]+)?\}`)
+
+// rcEngine is what one engine's Remote Config suite brings to the shared
+// harness: the scan task scenarios pushed to the provider. Provisioning, with
+// the integration the provider resolves connections from, stays in each suite.
+type rcEngine struct {
+	name string
+	// scenarioDir holds the engine's scenarios, under fixtures/rc.
+	scenarioDir string
+}
+
+// rcSuite is a provisioned Remote Config suite.
+type rcSuite interface {
+	scanSuite
+	Run(name string, subtest func()) bool
+}
+
+// rcScenario is self-contained: the RC payload, the apply state the agent must report, and the
+// SDS results that must follow.
+type rcScenario struct {
+	Name       string            `yaml:"name"`
+	RC         map[string]any    `yaml:"rc"`
+	ApplyState string            `yaml:"apply_state"`
+	ApplyError string            `yaml:"apply_error"` // regexp, only for apply_state: error
+	Flare      *flareExpectation `yaml:"flare"`
+	Expected   []map[string]any  `yaml:"expected"`
+}
+
+type flareExpectation struct {
+	Absent  []string `yaml:"absent"`
+	Present []string `yaml:"present"`
+}
+
+var rcApplyStates = map[string]state.ApplyState{
+	"acknowledged": state.ApplyStateAcknowledged,
+	"error":        state.ApplyStateError,
+}
+
+// clearRCConfigs drops RC configs left by a previous run (reused stack).
+func clearRCConfigs(t *testing.T, fakeintake *components.FakeIntake) {
+	fi := fakeintake.Client()
+	configs, err := fi.RCListConfigs()
+	require.NoError(t, err)
+	for _, c := range configs {
+		require.NoError(t, fi.RCDeleteConfig(fmt.Sprintf("%s/%s/%s/%s", c.OrgID, c.Product, c.ConfigID, c.ConfigName)))
+	}
+}
+
+// assertRCFixtures checks the engine's RC scenarios parse and are consistent.
+func assertRCFixtures(t *testing.T, engine rcEngine) {
+	scenarios := loadRCScenarios(t, engine)
+	require.NotEmpty(t, scenarios)
+	for _, sc := range scenarios {
+		require.NotEmpty(t, sc.Name)
+		require.NotEmpty(t, sc.RC, sc.Name)
+		_, ok := rcApplyStates[sc.ApplyState]
+		require.True(t, ok, "%s: unknown apply_state %q", sc.Name, sc.ApplyState)
+		if sc.ApplyError != "" {
+			require.Equal(t, "error", sc.ApplyState, "%s: apply_error needs apply_state: error", sc.Name)
+			_, err := regexp.Compile(sc.ApplyError)
+			require.NoError(t, err, sc.Name)
+		}
+		for _, want := range sc.expectedResults(t) {
+			require.NotEmpty(t, sdsSubTaskID(want), sc.Name)
+		}
+	}
+}
+
+// runRCScenarios pushes each scenario through Remote Config and checks the apply state the
+// agent reports and the SDS results that reach fakeintake.
+func runRCScenarios(s rcSuite, engine rcEngine) {
+	t := s.T()
+	agent, fakeintake := s.scanTargets()
+	fi := fakeintake.Client()
+
+	require.EventuallyWithT(t, func(c *assert.CollectT) {
+		assert.NoError(c, fi.GetServerHealth())
+	}, 5*time.Minute, 20*time.Second, "timed out waiting for fakeintake to be healthy")
+
+	require.EventuallyWithT(t, func(c *assert.CollectT) {
+		assert.True(c, agent.Client.IsReady())
+	}, 2*time.Minute, 5*time.Second, "timed out waiting for the agent to be ready")
+
+	// The provider subscribes to the product only once a supported integration is configured.
+	require.EventuallyWithT(t, func(c *assert.CollectT) {
+		assert.Contains(c, agent.Client.RemoteConfig(), fmt.Sprintf("products:%q", state.ProductDataSecurityDBScanTasks))
+	}, 2*time.Minute, 5*time.Second, "timed out waiting for the agent to subscribe to the data security RC product")
+
+	// Polls is cumulative on a reused stack: wait for it to grow instead of for it to be non-zero.
+	before, err := fi.RCStats()
+	require.NoError(t, err)
+	require.EventuallyWithT(t, func(c *assert.CollectT) {
+		stats, err := fi.RCStats()
+		require.NoError(c, err)
+		assert.Greater(c, stats.Polls, before.Polls, "agent did not poll fakeintake Remote Config")
+	}, 2*time.Minute, 5*time.Second, "timed out waiting for the agent to poll Remote Config")
+
+	for _, sc := range loadRCScenarios(t, engine) {
+		s.Run(sc.Name, func() {
+			t := s.T()
+			payload, err := json.Marshal(sc.RC)
+			require.NoError(t, err)
+			applyState, ok := rcApplyStates[sc.ApplyState]
+			require.True(t, ok, "unknown apply_state %q", sc.ApplyState)
+
+			id := fmt.Sprintf("e2e-datasec-%s-%s", sc.Name, uuid.NewString())
+			require.NoError(t, fi.RCAddConfig("", state.ProductDataSecurityDBScanTasks, id, "scan-task", payload))
+
+			pattern := fmt.Sprintf(`config_states:\{id:%q[^}]*apply_state:%d`, id, applyState)
+			if sc.ApplyError != "" {
+				pattern += `[^}]*apply_error:".*` + sc.ApplyError
+			}
+			assert.EventuallyWithT(t, func(c *assert.CollectT) {
+				assert.Regexp(c, pattern, agent.Client.RemoteConfig())
+			}, 3*time.Minute, 5*time.Second)
+
+			if len(sc.Expected) == 0 {
+				return // rejected task: nothing is scanned
+			}
+			assert.EventuallyWithT(t, func(c *assert.CollectT) {
+				payloads, err := fi.GetSDSResults()
+				require.NoError(c, err)
+				got := sdsResultsBySubTask(aggregatorSDSResults(payloads))
+				for subTaskID, want := range sdsResultsBySubTask(sc.expectedResults(t)) {
+					assertSDSResultsEqual(c, sc.Name, subTaskID, want, got[subTaskID])
+				}
+			}, 3*time.Minute, 10*time.Second)
+			if sc.Flare != nil {
+				assertFlareScrubbed(t, agent, fakeintake, *sc.Flare)
+			}
+		})
+	}
+}
+
+func assertFlareScrubbed(t *testing.T, agent *components.RemoteHostAgent, fakeintake *components.FakeIntake, expected flareExpectation) {
+	_, err := agent.Client.FlareWithError(
+		agentclient.WithArgs([]string{"--email", "e2e@test.com", "--send"}),
+	)
+	require.NoError(t, err)
+
+	flare, err := fakeintake.Client().GetLatestFlare()
+	require.NoError(t, err)
+	configCheck, err := flare.GetFileContent("config-check.log")
+	require.NoError(t, err)
+	for _, value := range expected.Absent {
+		assert.NotContains(t, configCheck, value)
+	}
+	for _, value := range expected.Present {
+		assert.Contains(t, configCheck, value)
+	}
+}
+
+func (sc rcScenario) expectedResults(t *testing.T) []*sds.SdsResultPayload {
+	t.Helper()
+	out := make([]*sds.SdsResultPayload, 0, len(sc.Expected))
+	for _, raw := range sc.Expected {
+		out = append(out, mustSDSResult(sc.Name, raw))
+	}
+	return out
+}
+
+// loadRCScenarios reads the engine's scenarios, giving each ID placeholder a fresh UUID so a
+// reused stack never sees the same task twice.
+func loadRCScenarios(t *testing.T, engine rcEngine) []rcScenario {
+	t.Helper()
+	dir := "fixtures/rc/" + engine.scenarioDir
+	entries, err := rcScenarioFS.ReadDir(dir)
+	require.NoError(t, err)
+	scenarios := make([]rcScenario, 0, len(entries))
+	for _, entry := range entries {
+		if entry.IsDir() {
+			continue
+		}
+		raw, err := rcScenarioFS.ReadFile(dir + "/" + entry.Name())
+		require.NoError(t, err)
+		ids := make(map[string]string)
+		raw = rcIDPlaceholder.ReplaceAllFunc(raw, func(placeholder []byte) []byte {
+			key := string(placeholder)
+			if _, found := ids[key]; !found {
+				ids[key] = uuid.NewString()
+			}
+			return []byte(ids[key])
+		})
+		require.NotContains(t, string(raw), "${", "%s: unresolved ID placeholder", entry.Name())
+		var sc rcScenario
+		require.NoError(t, yaml.Unmarshal(raw, &sc), entry.Name())
+		scenarios = append(scenarios, sc)
+	}
+	return scenarios
 }
