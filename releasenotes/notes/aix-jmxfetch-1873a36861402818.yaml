@@ -1,0 +1,8 @@
+---
+features:
+  - |
+    Ship JMXFetch in the Datadog Agent package on AIX. The Agent runs
+    JMXFetch with whatever ``java`` it finds on its ``PATH``, which includes
+    in particular the IBM Java 8 runtime shipped with AIX
+    (``/usr/java8_64``). To use a different JVM, set ``java_bin_path`` in
+    the check's ``init_config``.

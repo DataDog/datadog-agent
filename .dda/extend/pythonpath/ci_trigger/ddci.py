@@ -48,6 +48,13 @@ class ManualJob:
 
 
 @dataclass(frozen=True)
+class ExecutedTask:
+    name: str
+    status: str
+    allow_failure: bool = False
+
+
+@dataclass(frozen=True)
 class DdciRequest:
     id: str
     commit: str
@@ -171,6 +178,19 @@ class DdciClient:
             sleep(interval)
             manual = self.get_manual_jobs(request_id)
         return manual
+
+    def get_executed_tasks(self, request_id: str) -> dict[str, ExecutedTask]:
+        """Jobs of the request that have started or finished, by pipeline job name. Created/manual jobs are absent."""
+        data = self._call("GET", f"/requests/{urllib.parse.quote(request_id)}/stages/execution")
+        tasks = data.get("tasks") or {}
+        values = tasks.values() if isinstance(tasks, dict) else tasks
+        return {
+            t["name"]: ExecutedTask(
+                name=t["name"], status=t.get("status", ""), allow_failure=bool(t.get("allow_failure"))
+            )
+            for t in values
+            if t.get("name")
+        }
 
     def play(self, request_id: str, job: ManualJob) -> None:
         """Play one manual job through ddci-api. Never retried: a lost response must not start it twice.

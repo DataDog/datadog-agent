@@ -51,7 +51,7 @@ go_library(
         "@io_k8s_client_go//kubernetes",
         "@io_k8s_client_go//kubernetes/scheme",
         "@io_k8s_client_go//rest",
-        "@io_k8s_client_go//tools/remotecommand",
+        "@io_k8s_kubectl//pkg/cmd/exec",
         "@org_golang_x_crypto//ssh",
         "@org_golang_x_crypto//ssh/agent",
     ],

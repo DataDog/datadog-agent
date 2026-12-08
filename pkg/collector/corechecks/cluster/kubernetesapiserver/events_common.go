@@ -19,6 +19,7 @@ import (
 
 	"github.com/patrickmn/go-cache"
 
+	taggercommon "github.com/DataDog/datadog-agent/comp/core/tagger/common"
 	tagger "github.com/DataDog/datadog-agent/comp/core/tagger/def"
 	"github.com/DataDog/datadog-agent/comp/core/tagger/kubetags"
 	"github.com/DataDog/datadog-agent/comp/core/tagger/tags"
@@ -264,30 +265,26 @@ func getInvolvedObjectTags(involvedObject v1.ObjectReference, taggerInstance tag
 			"namespace:"+involvedObject.Namespace,
 		)
 
-		namespaceEntityID := types.NewEntityID(types.KubernetesMetadata, string(util.GenerateKubeMetadataEntityID("", "namespaces", "", involvedObject.Namespace)))
+		namespaceEntityID := taggercommon.BuildTaggerEntityID(
+			util.KubernetesObjectEntityID("", kubernetes.NamespaceKind, "namespaces", "", involvedObject.Namespace, ""))
 		namespaceEntity, err := taggerInstance.GetEntity(namespaceEntityID)
 		if err == nil {
 			tagList = append(tagList, namespaceEntity.GetTags(types.HighCardinality)...)
 		}
 	}
 
-	var entityID types.EntityID
-
-	switch involvedObject.Kind {
-	case podKind:
-		entityID = types.NewEntityID(types.KubernetesPodUID, string(involvedObject.UID))
-	case deploymentKind:
-		entityID = types.NewEntityID(types.KubernetesDeployment, involvedObject.Namespace+"/"+involvedObject.Name)
-	case nodeKind:
-		entityID = types.NewEntityID(types.KubernetesNode, involvedObject.Name)
-	default:
-		apiGroup := apiserver.GetAPIGroup(involvedObject.APIVersion)
-		resourceType, err := apiserver.GetResourceType(involvedObject.Kind, apiGroup)
+	apiGroup := apiserver.GetAPIGroup(involvedObject.APIVersion)
+	resourceType := ""
+	// A resource type cache miss refreshes API discovery, so only Kubernetes metadata entities resolve the resource.
+	if !util.HasDedicatedEntityKind(apiGroup, involvedObject.Kind) {
+		var err error
+		resourceType, err = apiserver.GetResourceType(involvedObject.Kind, apiGroup)
 		if err != nil {
 			log.Debugf("error getting resource type for kind '%s' and group '%s', tags may be missing: %v", involvedObject.Kind, apiGroup, err)
 		}
-		entityID = types.NewEntityID(types.KubernetesMetadata, string(util.GenerateKubeMetadataEntityID(apiGroup, resourceType, involvedObject.Namespace, involvedObject.Name)))
 	}
+	entityID := taggercommon.BuildTaggerEntityID(util.KubernetesObjectEntityID(apiGroup, involvedObject.Kind, resourceType,
+		involvedObject.Namespace, involvedObject.Name, string(involvedObject.UID)))
 
 	entity, err := taggerInstance.GetEntity(entityID)
 	if err == nil {
@@ -313,9 +310,8 @@ func getInvolvedObjectTags(involvedObject v1.ObjectReference, taggerInstance tag
 }
 
 const (
-	podKind        = "Pod"
-	nodeKind       = "Node"
-	deploymentKind = "Deployment"
+	podKind  = "Pod"
+	nodeKind = "Node"
 )
 
 func getEventHostInfo(clusterName string, ev *v1.Event) eventHostInfo {

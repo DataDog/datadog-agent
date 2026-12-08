@@ -10,6 +10,7 @@ command needs is resolved: job definitions (`needs`, `stage`, `rules`, `variable
 from __future__ import annotations
 
 import copy
+import itertools
 import re
 import subprocess
 from collections.abc import Callable
@@ -185,6 +186,23 @@ class GitlabConfig:
         if name not in self._resolved:
             self._resolved[name] = self._resolve_references(self._extended(name, ()), (name,))
         return self._resolved[name]
+
+    def instance_names(self, name: str) -> list[str]:
+        """The names of the pipeline jobs `name` creates: one per `parallel` index or `parallel:matrix` combination."""
+        parallel = self.job(name).get("parallel")
+        if parallel is None:
+            return [name]
+        if isinstance(parallel, int):
+            return [f"{name} {index}/{parallel}" for index in range(1, parallel + 1)]
+        if isinstance(parallel, dict) and "matrix" in parallel:
+            names = []
+            for entry in _flatten(parallel["matrix"]):
+                if not isinstance(entry, dict):
+                    raise GitlabConfigError(f"{name}: unexpected parallel:matrix entry {entry!r}")
+                values = [value if isinstance(value, list) else [value] for value in entry.values()]
+                names += [f"{name}: [{', '.join(str(v) for v in combo)}]" for combo in itertools.product(*values)]
+            return names
+        raise GitlabConfigError(f"{name}: unsupported `parallel: {parallel!r}`")
 
     def needs(self, name: str) -> list[Need] | None:
         """The jobs `name` needs, or None when it has no `needs:` (it waits on all earlier stages)."""
