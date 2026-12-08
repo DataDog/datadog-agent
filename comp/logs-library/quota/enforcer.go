@@ -313,11 +313,16 @@ func (e *Enforcer) advance(now time.Time) bool {
 
 // Check reports whether msg should be dropped.
 func (e *Enforcer) Check(msg *message.Message) bool {
+	return e.CheckAs(msg, msg.Hostname)
+}
+
+// CheckAs reports whether msg, sent with hostname, should be dropped.
+func (e *Enforcer) CheckAs(msg *message.Message, hostname string) bool {
 	rs := e.active.Load()
 	if rs == nil || len(rs.quotas) == 0 {
 		return false
 	}
-	q := rs.match(msg.Origin, msg.Hostname)
+	q := rs.match(msg.Origin, hostname)
 	if q == nil {
 		return false
 	}

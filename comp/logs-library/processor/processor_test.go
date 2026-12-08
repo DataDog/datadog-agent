@@ -771,6 +771,52 @@ func TestQuotaMatchesRemappedSource(t *testing.T) {
 	}
 }
 
+func TestQuotaUsesRawRFC5424Hostname(t *testing.T) {
+	forwarded := []byte("<14>1 2026-12-08T00:00:00Z origin-host app - - - hello")
+	for _, c := range []struct {
+		name    string
+		encoder Encoder
+		line    []byte
+		scope   string
+		dropped bool
+	}{
+		{"raw forwarded line has no relay host tags", NewRawEncoder(false), forwarded, "team:relay", false},
+		{"raw forwarded line matches its own host", NewRawEncoder(false), forwarded, "host:origin-host", true},
+		{"raw forwarded line kept by negated host", NewRawEncoder(false), forwarded, "NOT host:origin-host", false},
+		{"raw line without header is local", NewRawEncoder(false), []byte("hello"), "team:relay", true},
+		{"json forwarded line is local", NewJSONEncoder(false), forwarded, "team:relay", true},
+		{"json forwarded line does not match its header host", NewJSONEncoder(false), forwarded, "host:origin-host", false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			out := make(chan *message.Message, 10)
+			p := New(nil, make(chan *message.Message), out, nil, nil, c.encoder, &diagnostic.NoopMessageReceiver{},
+				nil, metrics.NewNoopPipelineMonitor("0"), "0")
+			e := quota.NewEnforcer()
+			p.SetQuotaEnforcer(e)
+			res := e.UpdateWithHostTags(map[string][]byte{"q": fmt.Appendf(nil, `{"quotas":[{"id":"q","tag_scope_query":%q,"expires_at":%d}]}`,
+				c.scope, time.Now().Add(time.Hour).Unix())}, []string{"team:relay"}, "relay-host")
+			require.NoError(t, res["q"])
+
+			p.processMessage(newMessage(c.line, sources.NewLogSource("", &config.LogsConfig{Source: "syslog"}), ""))
+			assert.Equal(t, c.dropped, len(out) == 0)
+		})
+	}
+}
+
+func TestRFC5424Hostname(t *testing.T) {
+	for line, want := range map[string]string{
+		"<14>1 2026-12-08T00:00:00Z origin-host app - - - hello": "origin-host",
+		"<14>1 2026-12-08T00:00:00Z origin-host":                 "origin-host",
+		"<14>1 2026-12-08T00:00:00Z - app - - - hello":           "",
+		"<14>1 2026-12-08T00:00:00Z":                             "",
+		"hello world, not syslog":                                "",
+	} {
+		h, ok := rfc5424Hostname([]byte(line))
+		assert.Equal(t, want, h, line)
+		assert.Equal(t, want != "", ok, line)
+	}
+}
+
 type routingTestEncoder struct {
 	calls int
 	err   error

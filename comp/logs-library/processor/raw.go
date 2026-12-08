@@ -6,6 +6,7 @@
 package processor
 
 import (
+	"bytes"
 	"fmt"
 	"regexp"
 
@@ -96,4 +97,17 @@ func isRFC5424Formatted(content []byte) bool {
 		return false
 	}
 	return rfc5424Pattern.Match(content[:8])
+}
+
+// rfc5424Hostname returns the HOSTNAME field of an RFC5424 line, if content is one and the field is not nil.
+func rfc5424Hostname(content []byte) (string, bool) {
+	if !isRFC5424Formatted(content) {
+		return "", false
+	}
+	// <PRI>VERSION TIMESTAMP HOSTNAME ...
+	fields := bytes.SplitN(content, []byte{' '}, 4)
+	if len(fields) < 3 || len(fields[2]) == 0 || string(fields[2]) == "-" {
+		return "", false
+	}
+	return string(fields[2]), true
 }

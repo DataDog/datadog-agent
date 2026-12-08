@@ -257,7 +257,7 @@ func (p *Processor) processMessage(msg *message.Message) {
 
 	// Quotas run after the processing rules, so they see the source remap_source sends and only count logs
 	// the rules would have sent.
-	if toSend := p.applyRedactingRules(msg); toSend && (p.quotaEnforcer == nil || !p.quotaEnforcer.Check(msg)) {
+	if toSend := p.applyRedactingRules(msg); toSend && !p.dropByQuota(msg) {
 		metrics.LogsProcessed.Add(1)
 		metrics.TlmLogsProcessed.Inc()
 
@@ -440,6 +440,22 @@ func applyProcessingRules(msg *message.Message, processingRules []*config.Proces
 
 	msg.SetContent(content)
 	return true // we want to send this message
+}
+
+func (p *Processor) dropByQuota(msg *message.Message) bool {
+	if p.quotaEnforcer == nil || !p.quotaEnforcer.Active() {
+		return false
+	}
+	hostname := msg.Hostname
+	if _, raw := p.encoder.(*rawEncoder); raw {
+		// The raw encoder sends an RFC5424 line with its own header, so intake reads the host from it.
+		if rendered, err := msg.Render(); err == nil {
+			if h, ok := rfc5424Hostname(rendered); ok {
+				hostname = h
+			}
+		}
+	}
+	return p.quotaEnforcer.CheckAs(msg, hostname)
 }
 
 // GetHostname returns the hostname to applied the given log message
