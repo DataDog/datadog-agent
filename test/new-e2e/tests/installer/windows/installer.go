@@ -582,22 +582,14 @@ func WithDevEnvOverrides(prefix string) PackageOption {
 }
 
 // StartConfigExperiment starts a config experiment using the provided InstallerConfig through the daemon.
-// It first sets the config catalog and then starts the experiment.
 func (d *DatadogInstaller) StartConfigExperiment(packageName string, config ConfigExperiment) (string, error) {
-	// Convert ConfigExperiment to installerConfig format
-	operations := map[string]interface{}{
-		"deployment_id":   config.ID,
-		"file_operations": convertFilesToOperations(config.Files),
-	}
-
-	serializedOps, err := json.Marshal(operations)
+	serializedOps, err := json.Marshal(configOperations(config))
 	if err != nil {
 		return "", err
 	}
 	// Escape quotes in the JSON string to handle PowerShell quoting properly
 	opsStr := strings.ReplaceAll(string(serializedOps), `"`, `\"`)
 
-	// Then start the config experiment
 	return d.execute(fmt.Sprintf("daemon start-config-experiment %s '%s'", packageName, opsStr))
 }
 
@@ -671,22 +663,23 @@ func (d *DatadogInstallerGA) StopExperiment(packageName string) (string, error) 
 	return out, err
 }
 
-// convertFilesToOperations converts ConfigExperimentFiles to file operations
-func convertFilesToOperations(files []ConfigExperimentFile) []map[string]interface{} {
-	operations := make([]map[string]interface{}, len(files))
-	for i, file := range files {
-		fileOp := file.FileOperation
+// configOperations maps a config experiment onto the daemon's operations. A file without an
+// explicit operation is merged into the existing config.
+func configOperations(config ConfigExperiment) daemon.ConfigOperations {
+	operations := daemon.ConfigOperations{
+		DeploymentID:   config.ID,
+		FileOperations: make([]daemon.FileOperation, 0, len(config.Files)),
+	}
+	for _, file := range config.Files {
+		fileOp := daemon.FileOperationType(file.FileOperation)
 		if fileOp == "" {
-			fileOp = "merge-patch"
+			fileOp = daemon.FileOperationMergePatch
 		}
-		operation := map[string]interface{}{
-			"file_op":   fileOp,
-			"file_path": file.Path,
-		}
-		if file.Contents != nil {
-			operation["patch"] = file.Contents
-		}
-		operations[i] = operation
+		operations.FileOperations = append(operations.FileOperations, daemon.FileOperation{
+			FileOperationType: fileOp,
+			FilePath:          file.Path,
+			Patch:             file.Contents,
+		})
 	}
 	return operations
 }

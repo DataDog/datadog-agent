@@ -6,6 +6,7 @@
 package installer
 
 import (
+	"encoding/json"
 	"testing"
 
 	"github.com/DataDog/datadog-agent/test/new-e2e/tests/installer/windows/consts"
@@ -245,4 +246,75 @@ func TestOCIWithDevEnvOverrides(t *testing.T) {
 		assert.Equal(t, consts.PipelineOCIRegistry, c.Registry, "original registry should be preserved in CI")
 		assert.Empty(t, c.urloverride, "env vars should not be applied in CI")
 	})
+}
+
+// --- configOperations ---
+
+func TestConfigOperationsKeepsDaemonPayload(t *testing.T) {
+	tests := []struct {
+		name   string
+		config ConfigExperiment
+		want   string
+	}{
+		{
+			name: "merge-patch is the default operation",
+			config: ConfigExperiment{
+				ID: "config-1",
+				Files: []ConfigExperimentFile{
+					{Path: "/datadog.yaml", Contents: json.RawMessage(`{"log_to_console": false}`)},
+				},
+			},
+			want: `{"deployment_id":"config-1","file_operations":[{"file_op":"merge-patch","file_path":"/datadog.yaml","patch":{"log_to_console":false}}]}`,
+		},
+		{
+			name: "delete has no patch",
+			config: ConfigExperiment{
+				ID: "delete-application-monitoring",
+				Files: []ConfigExperimentFile{
+					{Path: "/application_monitoring.yaml", FileOperation: "delete"},
+				},
+			},
+			want: `{"deployment_id":"delete-application-monitoring","file_operations":[{"file_op":"delete","file_path":"/application_monitoring.yaml"}]}`,
+		},
+		{
+			name: "several files keep their order",
+			config: ConfigExperiment{
+				ID: "config-1",
+				Files: []ConfigExperimentFile{
+					{Path: "/datadog.yaml", Contents: json.RawMessage(`{"process_config": {"process_collection": {"enabled": true}}}`)},
+					{Path: "/security-agent.yaml", Contents: json.RawMessage(`{"runtime_security_config": {"enabled": true}}`)},
+					{Path: "/system-probe.yaml", Contents: json.RawMessage(`{"runtime_security_config": {"enabled": true}, "network_config": {"enabled": true}}`)},
+				},
+			},
+			want: `{"deployment_id":"config-1","file_operations":[` +
+				`{"file_op":"merge-patch","file_path":"/datadog.yaml","patch":{"process_config":{"process_collection":{"enabled":true}}}},` +
+				`{"file_op":"merge-patch","file_path":"/security-agent.yaml","patch":{"runtime_security_config":{"enabled":true}}},` +
+				`{"file_op":"merge-patch","file_path":"/system-probe.yaml","patch":{"runtime_security_config":{"enabled":true},"network_config":{"enabled":true}}}]}`,
+		},
+		{
+			name: "explicit JSON patch",
+			config: ConfigExperiment{
+				ID: "failed-config",
+				Files: []ConfigExperimentFile{
+					{Path: "/datadog.yaml", Contents: json.RawMessage(`{"log_to_console": false}`)},
+					{Path: "/conf.d/e2e_failed.d/conf.yaml", FileOperation: "patch", Contents: json.RawMessage(`[{"op": "remove", "path": "/missing"}]`)},
+				},
+			},
+			want: `{"deployment_id":"failed-config","file_operations":[` +
+				`{"file_op":"merge-patch","file_path":"/datadog.yaml","patch":{"log_to_console":false}},` +
+				`{"file_op":"patch","file_path":"/conf.d/e2e_failed.d/conf.yaml","patch":[{"op":"remove","path":"/missing"}]}]}`,
+		},
+		{
+			name:   "no files is an empty list, not null",
+			config: ConfigExperiment{ID: "empty"},
+			want:   `{"deployment_id":"empty","file_operations":[]}`,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, err := json.Marshal(configOperations(tt.config))
+			require.NoError(t, err)
+			assert.Equal(t, tt.want, string(got))
+		})
+	}
 }
