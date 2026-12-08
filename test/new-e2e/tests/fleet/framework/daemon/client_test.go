@@ -630,3 +630,18 @@ func TestInvalidRestartBudget(t *testing.T) {
 		}))
 	}
 }
+
+func TestNoLegacyFallbackForCustomInstallerBinary(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		custom := "sudo /opt/custom/bin/datadog-installer daemon"
+		c, host := newTestClient(t, e2eos.LinuxFamily, map[string][]fakeResponse{
+			custom + " --help": {fail(`Error: unknown command "daemon" for "datadog-installer"`)},
+		})
+		WithInstallerBinary("/opt/custom/bin/datadog-installer")(c)
+		_, err := c.PromoteExperiment("datadog-agent")
+		require.ErrorContains(t, err, "installer binary /opt/custom/bin/datadog-installer has no daemon command")
+		for _, call := range host.calls {
+			require.NotContains(t, call, "DD_BUNDLED_AGENT", "a custom binary must not fall back to the bundled agent")
+		}
+	})
+}

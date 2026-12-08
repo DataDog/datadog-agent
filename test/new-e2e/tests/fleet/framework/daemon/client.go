@@ -233,6 +233,9 @@ func (c *Client) daemonCommand() (string, func(string) string, error) {
 		if !strings.Contains(err.Error(), "unknown command") {
 			return "", nil, err
 		}
+		if c.installerBinary != "" {
+			return "", nil, fmt.Errorf("installer binary %s has no daemon command: %w", c.installerBinary, err)
+		}
 		baseCommand = "sudo DD_BUNDLED_AGENT=installer datadog-agent daemon"
 	}
 	return baseCommand, quotePOSIX, nil
