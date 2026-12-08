@@ -12,6 +12,9 @@ use crate::config::SubTask;
 #[cfg(feature = "engine-postgres")]
 mod postgres;
 
+#[cfg(feature = "engine-mysql")]
+mod mysql;
+
 #[cfg(test)]
 pub(crate) mod mock;
 
@@ -47,6 +50,8 @@ fn engines() -> &'static [&'static dyn ScanEngine] {
     &[
         #[cfg(feature = "engine-postgres")]
         &postgres::ENGINE,
+        #[cfg(feature = "engine-mysql")]
+        &mysql::ENGINE,
         #[cfg(test)]
         &mock::ENGINE,
     ]

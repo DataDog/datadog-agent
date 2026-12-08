@@ -6,7 +6,10 @@ load("//pkg/collector/sharedlibrary/rustchecks:rust_check.bzl", "dd_rust_check")
 _LINUX = ["@platforms//os:linux"]
 
 # Backend engines to compile in.
-_FEATURES = ["engine-postgres"]
+_FEATURES = [
+    "engine-mysql",
+    "engine-postgres",
+]
 
 # proto deps pull in C++; link libstdc++ explicitly.
 cc_library(
@@ -40,6 +43,7 @@ dd_rust_check(
         "@crates//:anyhow",
         "@crates//:dd-sensitive-data-scanner",
         "@crates//:libc",
+        "@crates//:mysql",
         "@crates//:openssl",
         "@crates//:postgres",
         "@crates//:postgres-openssl",
