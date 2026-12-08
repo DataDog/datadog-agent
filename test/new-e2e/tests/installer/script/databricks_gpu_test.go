@@ -67,6 +67,18 @@ func (s *installScriptDatabricksGPUSuite) TestDatabricksGPUDriverInstallScript()
 	state.AssertPathDoesNotExist("/etc/datadog-agent/conf.d/spark.d/databricks.yaml")
 }
 
+func (s *installScriptDatabricksGPUSuite) TestDatabricksGPUDriverLogsInstallScript() {
+	defer s.Purge()
+	s.RunInstallScript(s.url, "DB_IS_DRIVER=TRUE", "DRIVER_LOGS_ENABLED=true")
+	state := s.host.State()
+
+	state.AssertFileExists("/etc/datadog-agent/conf.d/spark.d/databricks.yaml", 0644, "dd-agent", "dd-agent")
+	sparkConfig := s.Env().RemoteHost.MustExecute("sudo cat /etc/datadog-agent/conf.d/spark.d/databricks.yaml")
+	s.Contains(sparkConfig, "path: /var/log/databricks_privileged/stderr")
+	s.Contains(sparkConfig, "source: driver_stderr")
+	s.Contains(s.Env().RemoteHost.MustExecute("sudo cat /etc/datadog-agent/datadog.yaml"), "logs_enabled: true")
+}
+
 func (s *installScriptDatabricksGPUSuite) TestDatabricksGPUPinnedVersionsInstallScript() {
 	defer s.Purge()
 	s.RunInstallScript(s.url, "DD_AGENT_MINOR_VERSION="+pinnedAgentMinorVersion, "DD_C_TRACER_VERSION="+pinnedCTracerVersion)

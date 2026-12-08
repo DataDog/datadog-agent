@@ -80,6 +80,7 @@ func SetupDatabricksGPU(s *common.Setup) error {
 	setupDatabricksHostTags(s)
 	setupDatabricksEnv(s, paths.DatadogDataDir)
 	setupGPUCheck(s)
+	setupDatabricksLogs(s)
 	setupTracerConfig(s)
 	if err := setupTracerEnv(s, sparkEnvPath); err != nil {
 		return fmt.Errorf("failed to set up the C tracer environment: %w", err)
