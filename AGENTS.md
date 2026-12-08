@@ -87,10 +87,12 @@ Run these checks on the final tree before each push, and commit the files that t
 
 1. `bazel run //:gazelle -- <dir>` for each package with changed `.go` files or imports.
 2. `dda inv tidy` after any new import, test files included. A package in its own Go module (see
-   `modules.yml`) can need a new `require` in its `go.mod`. The `bazel:run-go-mod-tidy` CI job fails
+   `modules.yml`) can need a new `require` in its `go.mod`. The `bazel:lint` CI job fails
    when tidy changes a file.
 3. `bazel run //bazel/buildifier:test` when the change touches Bazel files (see [Linting](#linting)).
 4. `dda inv test --targets=<package>` and `dda inv linter.go` for each changed package or module.
+5. When the change alters behavior an existing E2E suite covers, propose running that suite locally
+   before the push (see [When to run an E2E test locally](#when-to-run-an-e2e-test-locally)).
 
 ## Key Components
 
@@ -139,7 +141,7 @@ test goes. To choose the level and write the test, use the `/write-test` skill.
 ### Unit Tests
 Go tests run via `dda inv test --targets=<package>` (see the `dda inv` table above) or `bazel test //pkg/... //comp/...`; Python checks use pytest.
 Both go through Bazel, so a new package has no test target until `bazel run //:gazelle -- <dir>` generates its `BUILD.bazel`.
-Run the same command after adding, removing, or renaming a `.go` file (tests included) or changing imports in an existing package, and commit the `BUILD.bazel` diff with it; otherwise the `bazel:run-gazelle` CI job fails.
+Run the same command after adding, removing, or renaming a `.go` file (tests included) or changing imports in an existing package, and commit the `BUILD.bazel` diff with it; otherwise the `bazel:lint` CI job fails.
 After adding a package or changing imports or build constraints, also run `dda inv go.write-tag-manifest` and commit the generated `bazel/go_tags/closure_tags.bzl` diff. A stale manifest can drop required build tags and cause duplicate-package linker errors; see `bazel/AGENTS.md` for details.
 
 ### System-probe and eBPF Tests
@@ -154,6 +156,33 @@ Kernel code needs a Linux kernel to test, and results hold only for the build mo
 - Use `/write-e2e` skill or read those docs directly to write new E2E tests
 - Run locally: `dda inv new-e2e-tests.run --targets=./tests/<area>/...`, or use the `/run-e2e`
   skill, which runs the test in a `dda env dev` sandbox and triages setup failures
+
+#### When to run an E2E test locally
+
+In CI, an E2E job only runs after the branch is pushed and packaged, and on a PR only when its
+`rules: changes` paths match (otherwise it is manual), so a local run is the way to get E2E
+feedback before pushing. Propose one when the change alters behavior a suite asserts on a
+deployed Agent: packaging and install contents, service or process lifecycle,
+CLI output, merged configuration, cross-process communication, or payloads reaching fakeintake.
+Skip it for changes a unit or integration test fully covers (the criteria are in
+`doc/guidelines/testing/test-categories.md`; the `e2e-audit` skill applies them to a suite). To find the suite, look in `.gitlab/test/e2e/*.yml` for the job whose `rules: changes`
+paths match the change, and use its `TARGETS` and `EXTRA_PARAMS`.
+
+- A run costs cloud resources and time, and may need the user to complete an AWS SSO login, so
+  get their yes first. The `run-e2e` skill covers the confirmation, the run and the report.
+- By default the run installs a pipeline's packages for your commit, or else the latest
+  nightly, not your working tree. To test unpushed Agent code, build it with Bazel
+  (`bazel build //packages/agent/linux:debian`) and pass `--local-package`, even though releases
+  still ship from omnibus. A suite that sets no OS gets a host of the package's architecture; an
+  arm64 package also needs `-c ddinfra:osDescriptor=debian:12`, since the default OS has no arm64 AMI.
+  `doc/how-to/test/e2e/running.md` has the steps, the suites that can't use a local package
+  (install-script, installer, fleet, container suites), and how to follow a run.
+- A local pass doesn't replace the suite's CI job. CI installs the Agent the PR's pipeline
+  builds, which can behave differently from a nightly or a release, so wait for that job to
+  succeed before calling a change validated.
+- On a Datadog workspace, if `$WORKSPACE_NAME` is empty, load `/etc/environment` first, or
+  resources are named after the shared `bits` user. It also sets a minimal `PATH`, so keep yours:
+  `P=$PATH; set -a; . /etc/environment; set +a; PATH=$P`.
 
 **One-time E2E setup — AI agents must run it non-interactively.** Never launch the
 interactive setup (it blocks on prompts an agent cannot answer). Instead:
@@ -312,7 +341,7 @@ Ships on Linux (amd64, arm64), Windows (amd64), and macOS (amd64, arm64), plus c
 
 ## Review guidelines
 
-See `codereview_guideline.md` in this directory for the full project-specific review checklist (test requirements, CI blind spots, multi-platform divergence, concurrency, graceful degradation, stale docs, Go-specific rules). Load it when reviewing any PR against this repo, and self-check your own diff against it before pushing.
+See `codereview_guideline.md` in this directory for the full project-specific review checklist (test coverage, CI blind spots, multi-platform divergence, concurrency, graceful degradation, stale docs, Go-specific rules). Load it when reviewing any PR against this repo, and self-check your own diff against it before pushing.
 
 ## Keeping AI context accurate
 

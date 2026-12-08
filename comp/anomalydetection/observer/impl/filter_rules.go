@@ -195,6 +195,14 @@ func (f *metricsFilterRules) activeServiceFilter() *servicefilter.Filter {
 	return table.filter
 }
 
+// maybeShrinkServiceCache periodically shrinks the service decision cache when usage stays low.
+func (f *metricsFilterRules) maybeShrinkServiceCache() {
+	if f == nil {
+		return
+	}
+	f.serviceCache.maybeShrink()
+}
+
 // isServiceAllowed returns true when the metric's service is permitted or bypasses service filtering.
 func (f *metricsFilterRules) isServiceAllowed(source string, sample observerdef.MetricView, contextKey uint64) bool {
 	if f == nil || source == LogMetricsExtractorName {

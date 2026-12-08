@@ -172,7 +172,7 @@ func TestServiceDecisionCacheColdFillAndDuplicateMissDoNotCountConflicts(t *test
 	keyTag := raceKey &^ table.mask
 	matches := 0
 	for way := range bucket.slots {
-		if bucket.slots[way].Load() == keyTag|serviceCacheRejected {
+		if bucket.slots[way].Load()&^serviceCacheUsed == keyTag|serviceCacheRejected {
 			matches++
 		}
 	}
@@ -207,6 +207,160 @@ func TestServiceDecisionCacheRapidConflictsDoubleSizeAndWindowResets(t *testing.
 	assert.Equal(t, sizeBefore, cache.table.Load().totalSlots())
 	assert.Equal(t, uint64(0), tableBefore.conflicts.Load())
 	assert.Equal(t, fakeNow.Load(), tableBefore.windowStart.Load())
+}
+
+func TestServiceDecisionCacheGrowthRehashesWithoutInvalidation(t *testing.T) {
+	var fakeNow atomic.Int64
+	fakeNow.Store(1000)
+
+	cache := serviceDecisionCache{nowUnix: fakeNow.Load}
+	cache.setFilter(servicefilter.NewFilter(servicefilter.PolicyBlock, servicefilter.UntaggedInherit, []string{"api"}))
+	require.Equal(t, serviceCacheMinSize, cache.table.Load().totalSlots())
+
+	allowedSample := &countingTagsMetricView{tags: tagset.CompositeTagsFromSlice([]string{"service:api"})}
+	rejectedSample := &countingTagsMetricView{tags: tagset.CompositeTagsFromSlice([]string{"service:other"})}
+
+	// Seed keys before growth, then trigger doubling via rapid conflicts.
+	const allowedKey uint64 = 0x123456789ABCDEF0
+	const rejectedKey uint64 = 0x0FEDCBA987654321
+	assert.True(t, cache.isAllowedView(allowedSample, allowedKey))
+	assert.False(t, cache.isAllowedView(rejectedSample, rejectedKey))
+
+	// Drive conflicts on bucket 0 so allowedKey and rejectedKey are not evicted before growth.
+	for idx := uint64(1); idx <= 300; idx++ {
+		_ = cache.isAllowedView(rejectedSample, idx<<8)
+	}
+	require.Equal(t, serviceCacheMinSize*2, cache.table.Load().totalSlots())
+
+	// Keys cached before growth must still hit without reading tags.
+	allowedNoRead := &countingTagsMetricView{panicTags: true}
+	rejectedNoRead := &countingTagsMetricView{panicTags: true}
+	assert.True(t, cache.isAllowedView(allowedNoRead, allowedKey))
+	assert.False(t, cache.isAllowedView(rejectedNoRead, rejectedKey))
+}
+
+func TestServiceDecisionCacheShrinkPreconditions(t *testing.T) {
+	var fakeNow atomic.Int64
+	fakeNow.Store(1000)
+
+	cache := serviceDecisionCache{nowUnix: fakeNow.Load}
+
+	// Nil and blockAll tables must be no-ops.
+	cache.maybeShrink()
+	assert.Nil(t, cache.table.Load())
+
+	cache.setFilter(servicefilter.NewFilter(servicefilter.PolicyBlock, servicefilter.UntaggedInherit, nil))
+	blockTable := cache.table.Load()
+	fakeNow.Add(serviceCacheShrinkWindowSec * 3)
+	cache.maybeShrink()
+	assert.Equal(t, blockTable, cache.table.Load())
+
+	// Tables smaller than serviceCacheMinShrinkSize must not shrink.
+	allowAPI := servicefilter.NewFilter(servicefilter.PolicyBlock, servicefilter.UntaggedInherit, []string{"api"})
+	cache.table.Store(newServiceDecisionTable(allowAPI, serviceCacheMinShrinkSize/2, fakeNow.Load()))
+	smallTable := cache.table.Load()
+	fakeNow.Add(serviceCacheShrinkWindowSec * 3)
+	cache.maybeShrink()
+	assert.Equal(t, smallTable, cache.table.Load())
+
+	// Tables >= serviceCacheMinShrinkSize must not shrink before serviceCacheShrinkWindowSec elapses.
+	cache.table.Store(newServiceDecisionTable(allowAPI, serviceCacheMinShrinkSize, fakeNow.Load()))
+	largeTable := cache.table.Load()
+	fakeNow.Add(serviceCacheShrinkWindowSec - 1)
+	cache.maybeShrink()
+	assert.Equal(t, largeTable, cache.table.Load())
+	assert.Equal(t, uint32(0), largeTable.lowUsageWindows.Load())
+}
+
+func TestServiceDecisionCacheSweepDoesNotInvalidateAndMarksUsedOnHit(t *testing.T) {
+	var fakeNow atomic.Int64
+	fakeNow.Store(1000)
+
+	cache := serviceDecisionCache{nowUnix: fakeNow.Load}
+	allowAPI := servicefilter.NewFilter(servicefilter.PolicyBlock, servicefilter.UntaggedInherit, []string{"api"})
+	cache.table.Store(newServiceDecisionTable(allowAPI, serviceCacheMinShrinkSize, fakeNow.Load()))
+
+	allowedSample := &countingTagsMetricView{tags: tagset.CompositeTagsFromSlice([]string{"service:api"})}
+	const key uint64 = 0x1122334455667788
+	assert.True(t, cache.isAllowedView(allowedSample, key))
+
+	// First sweep clears serviceCacheUsed without invalidating the entry.
+	fakeNow.Add(serviceCacheShrinkWindowSec)
+	cache.maybeShrink()
+	table := cache.table.Load()
+	require.Equal(t, serviceCacheMinShrinkSize, table.totalSlots())
+	assert.Equal(t, uint32(1), table.lowUsageWindows.Load())
+
+	// Subsequent hit must succeed without GetTags and set serviceCacheUsed back to 1.
+	noReadSample := &countingTagsMetricView{panicTags: true}
+	assert.True(t, cache.isAllowedView(noReadSample, key))
+
+	bucket := &table.buckets[key&table.mask]
+	keyTag := key &^ table.mask
+	foundUsed := false
+	for way := range bucket.slots {
+		if bucket.slots[way].Load() == keyTag|serviceCacheAllowed|serviceCacheUsed {
+			foundUsed = true
+			break
+		}
+	}
+	assert.True(t, foundUsed)
+}
+
+func TestServiceDecisionCacheShrinkHysteresisAndRehash(t *testing.T) {
+	var fakeNow atomic.Int64
+	fakeNow.Store(1000)
+
+	cache := serviceDecisionCache{nowUnix: fakeNow.Load}
+	allowAPI := servicefilter.NewFilter(servicefilter.PolicyBlock, servicefilter.UntaggedInherit, []string{"api"})
+	cache.table.Store(newServiceDecisionTable(allowAPI, serviceCacheMinShrinkSize, fakeNow.Load()))
+
+	allowedSample := &countingTagsMetricView{tags: tagset.CompositeTagsFromSlice([]string{"service:api"})}
+	rejectedSample := &countingTagsMetricView{tags: tagset.CompositeTagsFromSlice([]string{"service:other"})}
+
+	// Populate 1,100 keys (> 6.25% of 16,384 = 1,024) so window 1 resets if active, or test recovery on window 2.
+	const activeKey uint64 = 100001
+	const staleKey uint64 = 100002
+	assert.True(t, cache.isAllowedView(allowedSample, activeKey))
+	assert.False(t, cache.isAllowedView(rejectedSample, staleKey))
+
+	// Window 1: only 2 keys used (< 6.25%) -> increments lowUsageWindows to 1, no shrink.
+	fakeNow.Add(serviceCacheShrinkWindowSec)
+	cache.maybeShrink()
+	require.Equal(t, serviceCacheMinShrinkSize, cache.table.Load().totalSlots())
+	assert.Equal(t, uint32(1), cache.table.Load().lowUsageWindows.Load())
+
+	// Window 2 recovery: populate >= 1,024 keys -> resets lowUsageWindows to 0 without shrinking.
+	for idx := uint64(1); idx <= 1100; idx++ {
+		_ = cache.isAllowedView(rejectedSample, 200000+idx)
+	}
+	fakeNow.Add(serviceCacheShrinkWindowSec)
+	cache.maybeShrink()
+	require.Equal(t, serviceCacheMinShrinkSize, cache.table.Load().totalSlots())
+	assert.Equal(t, uint32(0), cache.table.Load().lowUsageWindows.Load())
+
+	// Window 3: 0 keys used (< 6.25%) -> lowUsageWindows = 1.
+	fakeNow.Add(serviceCacheShrinkWindowSec)
+	cache.maybeShrink()
+	require.Equal(t, serviceCacheMinShrinkSize, cache.table.Load().totalSlots())
+	assert.Equal(t, uint32(1), cache.table.Load().lowUsageWindows.Load())
+
+	// Touch only activeKey in window 4; staleKey remains unused.
+	noReadSample := &countingTagsMetricView{panicTags: true}
+	assert.True(t, cache.isAllowedView(noReadSample, activeKey))
+
+	// Window 4: 1 key used (< 6.25%) -> shrinks by / 4 and rehashes only activeKey.
+	fakeNow.Add(serviceCacheShrinkWindowSec)
+	cache.maybeShrink()
+	shrunkTable := cache.table.Load()
+	require.Equal(t, serviceCacheMinShrinkSize/serviceCacheShrinkDivisor, shrunkTable.totalSlots())
+	assert.Equal(t, uint32(0), shrunkTable.lowUsageWindows.Load())
+
+	// activeKey stays cached without GetTags; staleKey was dropped and must miss.
+	assert.True(t, cache.isAllowedView(noReadSample, activeKey))
+	staleRead := &countingTagsMetricView{tags: tagset.CompositeTagsFromSlice([]string{"service:other"})}
+	assert.False(t, cache.isAllowedView(staleRead, staleKey))
+	assert.Equal(t, 1, staleRead.tagReads)
 }
 
 func TestServiceDecisionCacheHardCapAndReset(t *testing.T) {

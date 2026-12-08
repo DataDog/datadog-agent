@@ -519,6 +519,7 @@ func BenchmarkServiceAllowlist_ObserveMetric(b *testing.B) {
 		}
 
 		var counter atomic.Uint64
+		h.dropCount.Store(0)
 		b.ReportAllocs()
 		b.ResetTimer()
 		b.RunParallel(func(pb *testing.PB) {
@@ -535,6 +536,7 @@ func BenchmarkServiceAllowlist_ObserveMetric(b *testing.B) {
 			}
 		})
 		b.StopTimer()
+		b.ReportMetric(float64(h.dropCount.Load())/float64(b.N), "drops/op")
 		close(metricsCh)
 		<-done
 	})
@@ -564,6 +566,7 @@ func BenchmarkServiceAllowlist_ObserveMetric(b *testing.B) {
 			h.ObserveMetric(rejectedMetric, uint64((i%10000)+1)*2654435761)
 		}
 		b.StopTimer()
+		b.ReportMetric(float64(h.dropCount.Load())/float64(b.N), "drops/op")
 		close(metricsCh)
 		<-done
 	})
@@ -605,6 +608,7 @@ func BenchmarkServiceAllowlist_ObserveMetric(b *testing.B) {
 			}
 		})
 		b.StopTimer()
+		b.ReportMetric(float64(h.dropCount.Load())/float64(b.N), "drops/op")
 		close(metricsCh)
 		<-done
 	})

@@ -15,14 +15,22 @@ import (
 )
 
 const (
-	serviceCacheMinSize    = 1 << 10
-	serviceCacheMaxSize    = 1 << 20
-	serviceCacheWindowSec  = int64(60)
-	serviceCacheBucketWays = 4
+	serviceCacheMinSize                  = 1 << 10
+	serviceCacheMaxSize                  = 1 << 20
+	serviceCacheWindowSec                = int64(60)
+	serviceCacheBucketWays               = 4
+	serviceCacheMinShrinkSize            = 1 << 14
+	serviceCacheShrinkWindowSec          = int64(300)
+	serviceCacheShrinkDivisor            = 4
+	serviceCacheShrinkUsageDivisor       = 16
+	serviceCacheShrinkConsecutiveWindows = 2
 
-	serviceCacheEmpty    = uint64(0)
-	serviceCacheRejected = uint64(1)
-	serviceCacheAllowed  = uint64(2)
+	serviceCacheEmpty     = uint64(0)
+	serviceCacheRejected  = uint64(1)
+	serviceCacheAllowed   = uint64(2)
+	serviceCacheStateMask = uint64(3)
+	// Bit 2 is free because numBuckets >= 256 keeps table.mask >= 0xFF.
+	serviceCacheUsed = uint64(4)
 )
 
 var serviceCacheEpoch = time.Now()
@@ -39,8 +47,10 @@ type serviceDecisionTable struct {
 	// Pad to a separate 64-byte cache line to avoid false sharing with writable conflict fields.
 	_ [64]byte
 
-	conflicts   atomic.Uint64
-	windowStart atomic.Int64
+	conflicts       atomic.Uint64
+	windowStart     atomic.Int64
+	lastSweepSec    atomic.Int64
+	lowUsageWindows atomic.Uint32
 }
 
 func (table *serviceDecisionTable) totalSlots() int {
@@ -67,6 +77,7 @@ func newServiceDecisionTable(filter *servicefilter.Filter, totalSlots int, nowSe
 		buckets: make([]serviceDecisionBucket, numBuckets),
 	}
 	table.windowStart.Store(nowSec)
+	table.lastSweepSec.Store(nowSec)
 	return table
 }
 
@@ -121,14 +132,15 @@ func lookupServiceDecision(table *serviceDecisionTable, contextKey uint64) (bool
 	keyTag := contextKey &^ table.mask
 	for way := range bucket.slots {
 		entry := bucket.slots[way].Load()
-		if entry == keyTag|serviceCacheRejected {
-			return false, true
-		}
-		if entry == keyTag|serviceCacheAllowed {
-			return true, true
-		}
 		if entry == serviceCacheEmpty {
 			return false, false
+		}
+		base := entry &^ serviceCacheUsed
+		if base == keyTag|serviceCacheRejected || base == keyTag|serviceCacheAllowed {
+			if entry&serviceCacheUsed == 0 {
+				bucket.slots[way].CompareAndSwap(entry, entry|serviceCacheUsed)
+			}
+			return base == keyTag|serviceCacheAllowed, true
 		}
 	}
 	return false, false
@@ -141,18 +153,23 @@ func (cache *serviceDecisionCache) storeDecision(table *serviceDecisionTable, co
 	if allowed {
 		state = serviceCacheAllowed
 	}
-	newEntry := keyTag | state
+	baseEntry := keyTag | state
+	newEntry := baseEntry | serviceCacheUsed
 
 	for way := range bucket.slots {
 		entry := bucket.slots[way].Load()
 		if entry == newEntry {
 			return
 		}
+		if entry&^serviceCacheUsed == baseEntry {
+			bucket.slots[way].CompareAndSwap(entry, newEntry)
+			return
+		}
 		if entry == serviceCacheEmpty {
 			if bucket.slots[way].CompareAndSwap(serviceCacheEmpty, newEntry) {
 				return
 			}
-			if bucket.slots[way].Load() == newEntry {
+			if bucket.slots[way].Load()&^serviceCacheUsed == baseEntry {
 				return
 			}
 		}
@@ -165,7 +182,7 @@ func (cache *serviceDecisionCache) storeDecision(table *serviceDecisionTable, co
 	}
 
 	prev := bucket.slots[victimWay].Swap(newEntry)
-	if prev != serviceCacheEmpty && prev != newEntry {
+	if prev != serviceCacheEmpty && prev&^serviceCacheUsed != baseEntry {
 		threshold := uint64(table.totalSlots() / 4)
 		if table.conflicts.Add(1) >= threshold {
 			cache.maybeResize(table, threshold)
@@ -188,5 +205,122 @@ func (cache *serviceDecisionCache) maybeResize(table *serviceDecisionTable, thre
 		table.windowStart.Store(nowSec)
 		return
 	}
-	cache.table.Store(newServiceDecisionTable(table.filter, table.totalSlots()*2, nowSec))
+	cache.table.Store(rehashServiceDecisionTable(table, table.totalSlots()*2, nowSec, false))
+}
+
+func (cache *serviceDecisionCache) maybeShrink() {
+	table := cache.table.Load()
+	if table == nil || table.blockAll || table.totalSlots() < serviceCacheMinShrinkSize {
+		return
+	}
+	nowSec := cache.currentNowUnix()
+	if nowSec-table.lastSweepSec.Load() < serviceCacheShrinkWindowSec {
+		return
+	}
+	if !cache.resizeMu.TryLock() {
+		return
+	}
+	defer cache.resizeMu.Unlock()
+
+	table = cache.table.Load()
+	if table == nil || table.blockAll || table.totalSlots() < serviceCacheMinShrinkSize {
+		return
+	}
+	nowSec = cache.currentNowUnix()
+	if nowSec-table.lastSweepSec.Load() < serviceCacheShrinkWindowSec {
+		return
+	}
+
+	totalSlots := table.totalSlots()
+	if table.lowUsageWindows.Load()+1 >= serviceCacheShrinkConsecutiveWindows {
+		usedSlots := countUsedServiceSlots(table)
+		if usedSlots*serviceCacheShrinkUsageDivisor < totalSlots {
+			nextSize := max(totalSlots/serviceCacheShrinkDivisor, serviceCacheMinSize)
+			cache.table.Store(rehashServiceDecisionTable(table, nextSize, nowSec, true))
+			return
+		}
+		clearUsedServiceSlots(table)
+		table.lowUsageWindows.Store(0)
+		table.lastSweepSec.Store(nowSec)
+		return
+	}
+
+	usedSlots := sweepAndClearUsedServiceSlots(table)
+	table.lastSweepSec.Store(nowSec)
+	if usedSlots*serviceCacheShrinkUsageDivisor < totalSlots {
+		table.lowUsageWindows.Add(1)
+	} else {
+		table.lowUsageWindows.Store(0)
+	}
+}
+
+func countUsedServiceSlots(table *serviceDecisionTable) int {
+	usedSlots := 0
+	for bucketIdx := range table.buckets {
+		bucket := &table.buckets[bucketIdx]
+		for way := range bucket.slots {
+			if bucket.slots[way].Load()&serviceCacheUsed != 0 {
+				usedSlots++
+			}
+		}
+	}
+	return usedSlots
+}
+
+func clearUsedServiceSlots(table *serviceDecisionTable) {
+	for bucketIdx := range table.buckets {
+		bucket := &table.buckets[bucketIdx]
+		for way := range bucket.slots {
+			entry := bucket.slots[way].Load()
+			if entry&serviceCacheUsed != 0 {
+				bucket.slots[way].CompareAndSwap(entry, entry&^serviceCacheUsed)
+			}
+		}
+	}
+}
+
+func sweepAndClearUsedServiceSlots(table *serviceDecisionTable) int {
+	usedSlots := 0
+	for bucketIdx := range table.buckets {
+		bucket := &table.buckets[bucketIdx]
+		for way := range bucket.slots {
+			entry := bucket.slots[way].Load()
+			if entry&serviceCacheUsed != 0 {
+				usedSlots++
+				bucket.slots[way].CompareAndSwap(entry, entry&^serviceCacheUsed)
+			}
+		}
+	}
+	return usedSlots
+}
+
+func rehashServiceDecisionTable(oldTable *serviceDecisionTable, newTotalSlots int, nowSec int64, onlyUsed bool) *serviceDecisionTable {
+	newTable := newServiceDecisionTable(oldTable.filter, newTotalSlots, nowSec)
+	for oldBucketIdx := range oldTable.buckets {
+		oldBucket := &oldTable.buckets[oldBucketIdx]
+		for way := range oldBucket.slots {
+			entry := oldBucket.slots[way].Load()
+			state := entry & serviceCacheStateMask
+			if state == serviceCacheEmpty {
+				continue
+			}
+			if onlyUsed && entry&serviceCacheUsed == 0 {
+				continue
+			}
+			contextKey := (entry &^ oldTable.mask) | uint64(oldBucketIdx)
+			newBucket := &newTable.buckets[contextKey&newTable.mask]
+			newEntry := (contextKey &^ newTable.mask) | state
+			for newWay := range newBucket.slots {
+				existing := newBucket.slots[newWay].Load()
+				if existing == newEntry {
+					break
+				}
+				if existing == serviceCacheEmpty {
+					newBucket.slots[newWay].Store(newEntry)
+					break
+				}
+			}
+		}
+	}
+	return newTable
 }
