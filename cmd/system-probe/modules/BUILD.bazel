@@ -274,6 +274,7 @@ dd_agent_go_test(
     srcs = [
         "compliance_test.go",
         "gpu_test.go",
+        "injector_windows_test.go",
         "language_detection_test.go",
         "network_tracer_test.go",
         "notable_events_darwin_test.go",
@@ -369,6 +370,8 @@ dd_agent_go_test(
             "@org_golang_google_protobuf//proto",
         ],
         "@rules_go//go/platform:windows": [
+            "//comp/core/telemetry/def",
+            "//comp/core/telemetry/mock",
             "//pkg/network",
             "//pkg/network/encoding/marshal",
             "//pkg/networkpath/traceroute/config",

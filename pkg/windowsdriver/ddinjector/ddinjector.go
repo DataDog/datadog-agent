@@ -32,7 +32,7 @@ const (
 // maxKnownVersion is the highest counter contract version this agent knows how
 // to decode. Bump this (and add the corresponding gauges) when teaching the
 // agent about a new counter version.
-const maxKnownVersion = CountersVersion3
+const maxKnownVersion = CountersVersion4
 
 // capabilitiesErrorLogLimit throttles the capabilities-query fallback log so an
 // older driver without the capabilities IOCTL does not spam the log on every
@@ -83,6 +83,14 @@ type InjectorCounters struct {
 	ProcessesSkippedSignaturePolicy       telemetry.SimpleGauge
 	ProcessesSignaturePolicyUnknown       telemetry.SimpleGauge
 	ProcessesSkippedShortName             telemetry.SimpleGauge
+
+	// v4 fields (crashes during injection by exit class, summing to
+	// CrashesDuringInjection). Populated only when the driver negotiates counter
+	// version >= 4; otherwise they are reset to 0.
+	CrashesDuringInjectionLoaderError  telemetry.SimpleGauge
+	CrashesDuringInjectionAccessDenied telemetry.SimpleGauge
+	CrashesDuringInjectionTerminated   telemetry.SimpleGauge
+	CrashesDuringInjectionOther        telemetry.SimpleGauge
 }
 
 // Injector represents an opened instance to the ddinjector driver.
@@ -142,6 +150,7 @@ func (inj *Injector) GetCounters(counters *InjectorCounters) error {
 		clearV1Gauges(counters)
 		clearV2Gauges(counters)
 		clearV3Gauges(counters)
+		clearV4Gauges(counters)
 		return nil
 	}
 
@@ -149,13 +158,15 @@ func (inj *Injector) GetCounters(counters *InjectorCounters) error {
 	// read into the widest known struct and tell the driver only how much we
 	// expect for the negotiated version. This keeps a single read/validate path
 	// regardless of version.
-	raw := DDInjectorCountersV3{}
+	raw := DDInjectorCountersV4{}
 	expectedSize := uint32(DDInjectorCountersV1Size)
 	switch negotiated {
 	case CountersVersion2:
 		expectedSize = uint32(DDInjectorCountersV2Size)
 	case CountersVersion3:
 		expectedSize = uint32(DDInjectorCountersV3Size)
+	case CountersVersion4:
+		expectedSize = uint32(DDInjectorCountersV4Size)
 	}
 
 	request := NewCounterRequest(negotiated)
@@ -170,8 +181,8 @@ func (inj *Injector) GetCounters(counters *InjectorCounters) error {
 		return fmt.Errorf("ddinjector returned %d bytes, expected at least %d", bytesReturned, expectedSize)
 	}
 
-	// The V1 and V2 counters occupy the head of the buffer, so reinterpret it to
-	// populate their gauges without depending on cgo nested-field naming.
+	// The V1, V2 and V3 counters occupy the head of the buffer, so reinterpret it
+	// to populate their gauges without depending on cgo nested-field naming.
 	populateV1Gauges(counters, (*DDInjectorCountersV1)(unsafe.Pointer(&raw)))
 	if negotiated >= CountersVersion2 {
 		populateV2Gauges(counters, (*DDInjectorCountersV2)(unsafe.Pointer(&raw)))
@@ -179,9 +190,14 @@ func (inj *Injector) GetCounters(counters *InjectorCounters) error {
 		clearV2Gauges(counters)
 	}
 	if negotiated >= CountersVersion3 {
-		populateV3Gauges(counters, &raw)
+		populateV3Gauges(counters, (*DDInjectorCountersV3)(unsafe.Pointer(&raw)))
 	} else {
 		clearV3Gauges(counters)
+	}
+	if negotiated >= CountersVersion4 {
+		populateV4Gauges(counters, &raw)
+	} else {
+		clearV4Gauges(counters)
 	}
 	return nil
 }
@@ -227,6 +243,20 @@ func populateV3Gauges(counters *InjectorCounters, raw *DDInjectorCountersV3) {
 	counters.ProcessesSkippedShortName.Set(float64(raw.v3.ProcessesSkippedShortName))
 }
 
+// populateV4Gauges sets the crashes during injection exit class gauges from a
+// raw V4 counter struct.
+func populateV4Gauges(counters *InjectorCounters, raw *DDInjectorCountersV4) {
+	loaderError := raw.v4.CrashesDuringInjectionLoaderError
+	accessDenied := raw.v4.CrashesDuringInjectionAccessDenied
+	terminated := raw.v4.CrashesDuringInjectionTerminated
+	// The driver counters are not read atomically, so the classes can exceed the total.
+	other := max(raw.v2.CrashesDuringInjection-loaderError-accessDenied-terminated, 0)
+	counters.CrashesDuringInjectionLoaderError.Set(float64(loaderError))
+	counters.CrashesDuringInjectionAccessDenied.Set(float64(accessDenied))
+	counters.CrashesDuringInjectionTerminated.Set(float64(terminated))
+	counters.CrashesDuringInjectionOther.Set(float64(other))
+}
+
 // clearV1Gauges resets V1 gauges when the driver supports no counter version
 // the agent can decode.
 func clearV1Gauges(counters *InjectorCounters) {
@@ -267,6 +297,14 @@ func clearV3Gauges(counters *InjectorCounters) {
 	counters.ProcessesSkippedSignaturePolicy.Set(0)
 	counters.ProcessesSignaturePolicyUnknown.Set(0)
 	counters.ProcessesSkippedShortName.Set(0)
+}
+
+// clearV4Gauges resets V4 gauges when the current driver contract is older than V4.
+func clearV4Gauges(counters *InjectorCounters) {
+	counters.CrashesDuringInjectionLoaderError.Set(0)
+	counters.CrashesDuringInjectionAccessDenied.Set(0)
+	counters.CrashesDuringInjectionTerminated.Set(0)
+	counters.CrashesDuringInjectionOther.Set(0)
 }
 
 // DriverVersion returns the file version of the installed ddinjector driver binary.
