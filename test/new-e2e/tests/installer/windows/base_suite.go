@@ -807,7 +807,9 @@ func (s *BaseSuite) AssertSuccessfulConfigStopExperiment() {
 	}, 15*time.Minute, 30*time.Second, "config experiment should be rolled back and services running")
 }
 
-// WaitForDaemonToStop waits for the daemon service PID or start time to change after the function is called.
+// WaitForDaemonToStop runs f, then waits until the daemon service is seen stopped or a different
+// process (PID or start time) runs it. It does not wait for the service to run again: callers
+// that need it running wait for that separately, since an MSI install or rollback can take longer.
 func (s *BaseSuite) WaitForDaemonToStop(f func(), opts ...daemon.RestartOption) {
 	s.T().Helper()
 
@@ -816,7 +818,7 @@ func (s *BaseSuite) WaitForDaemonToStop(f func(), opts ...daemon.RestartOption) 
 	// in others and it keeps causing flakes.
 	s.Require().NoError(s.WaitForInstallerService("Running"))
 
-	s.Require().NoError(s.DaemonClient().WaitForRestart(f, opts...))
+	s.Require().NoError(s.DaemonClient().WaitForStop(f, opts...))
 }
 
 // DaemonClient returns a client for the installer daemon of the suite's host.
