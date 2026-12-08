@@ -1057,7 +1057,21 @@ func TestDataPlaneOTLPRelocationGate(t *testing.T) {
 					before := cfg.Get("otlp_config.receiver")
 					want := configcheck.ReadConfigSection(cfg, "otlp_config.receiver").ToStringMap()
 
+					// The gate follows `data_plane.enabled`, which resolves to its
+					// platform default when unset (true on AIX), so derive the expected
+					// outcome from the loaded config instead of assuming the gate is off.
+					gateActive := cfg.GetBool("data_plane.enabled") && cfg.GetBool("data_plane.otlp.enabled")
+
 					got, err := FromAgentConfig(cfg)
+					if gateActive {
+						require.Error(t, err)
+						if strings.Contains(path, "advanced") {
+							assert.ErrorContains(t, err, "conflicts with another listener")
+						} else {
+							assert.ErrorContains(t, err, "OTLP receiver TLS is not supported")
+						}
+						return
+					}
 					require.NoError(t, err)
 					assert.Equal(t, want, got.OTLPReceiverConfig)
 					assert.Equal(t, before, cfg.Get("otlp_config.receiver"))

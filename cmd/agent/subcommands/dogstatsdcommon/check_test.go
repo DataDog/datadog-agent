@@ -17,12 +17,15 @@ import (
 )
 
 func TestCheckDataPlaneOwnsDogstatsd(t *testing.T) {
-	tests := []struct {
-		name      string
-		setupCfg  func(cfg cconfig.Component)
-		setEnv    string // if non-empty, sets DD_ADP_ENABLED to this value
-		wantOwned bool
-	}{
+	type testCase struct {
+		name              string
+		setupCfg          func(cfg cconfig.Component)
+		setEnv            string // if non-empty, sets DD_ADP_ENABLED to this value
+		wantOwned         bool
+		wantOwnedBySchema bool // wantOwned follows the schema defaults instead of a fixed value
+	}
+
+	tests := []testCase{
 		{
 			name: "data plane enabled for dogstatsd",
 			setupCfg: func(cfg cconfig.Component) {
@@ -55,9 +58,9 @@ func TestCheckDataPlaneOwnsDogstatsd(t *testing.T) {
 			wantOwned: true,
 		},
 		{
-			name:      "defaults (no data plane, no env var)",
-			setupCfg:  func(_ cconfig.Component) {},
-			wantOwned: false,
+			name:              "defaults (no data plane, no env var)",
+			setupCfg:          func(_ cconfig.Component) {},
+			wantOwnedBySchema: true,
 		},
 	}
 
@@ -72,8 +75,15 @@ func TestCheckDataPlaneOwnsDogstatsd(t *testing.T) {
 			cfg := configmock.New(t)
 			tc.setupCfg(cfg)
 
+			wantOwned := tc.wantOwned
+			if tc.wantOwnedBySchema {
+				// With nothing set, ownership follows the schema defaults: the
+				// data plane owns DogStatsD only where enabled by default (AIX).
+				wantOwned = cfg.GetBool("data_plane.enabled") && cfg.GetBool("data_plane.dogstatsd.enabled")
+			}
+
 			err := CheckDataPlaneOwnsDogstatsd(cfg)
-			if tc.wantOwned {
+			if wantOwned {
 				assert.ErrorIs(t, err, ErrDataPlaneOwnsDogstatsd)
 			} else {
 				assert.NoError(t, err)

@@ -79,9 +79,10 @@ otlp_config:
 		grpcPort int
 	}{
 		{
+			// data_plane.enabled is on by default on AIX, so pin it off explicitly.
 			name:     "data plane disabled",
 			yaml:     withTLS,
-			env:      map[string]string{dataPlaneOTLP: "true", proxyTraces: "true"},
+			env:      map[string]string{dataPlaneEnabled: "false", dataPlaneOTLP: "true", proxyTraces: "true"},
 			grpcPort: 50053,
 		},
 		{

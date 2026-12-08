@@ -33,8 +33,13 @@ func TestStatusDisabledWhenADPEnabled(t *testing.T) {
 }
 
 func TestStatusOutputPresent(t *testing.T) {
+	config := configmock.New(t)
+	// The status provider only exists when the internal DogStatsD server runs;
+	// keep the data plane off regardless of the platform default.
+	config.SetInTest("data_plane.enabled", false)
+
 	deps := Requires{
-		Config: configmock.New(t),
+		Config: config,
 	}
 	provides := NewComponent(deps)
 
