@@ -178,7 +178,8 @@ __maybe_unused static __always_inline void protocol_classifier_entrypoint(struct
         // tags. Let those records through and skip everything else. Letting them through also lets a new connection
         // that reuses a leaked connection_protocol entry's tuple get its handshake parsed, as long as the stale entry
         // has no application layer set; otherwise the TLS block below is skipped and the stale tags remain.
-        if (!is_tls_record || tls_hdr.content_type != TLS_HANDSHAKE) {
+        // Alerts are let through too, to record a server rejecting the ClientHello.
+        if (!is_tls_record || (tls_hdr.content_type != TLS_HANDSHAKE && tls_hdr.content_type != TLS_ALERT)) {
             return;
         }
     }
@@ -206,6 +207,13 @@ __maybe_unused static __always_inline void protocol_classifier_entrypoint(struct
         }
         // TLS classification
         update_protocol_information(classification_ctx, protocol_stack, PROTOCOL_TLS);
+        if (tls_hdr.content_type == TLS_ALERT) {
+            tls_info_t *alert_tags = __get_tls_enhanced_tags(&normalized_tup);
+            if (alert_tags) {
+                parse_tls_alert(skb, classification_ctx->skb_info.data_off + sizeof(tls_record_header_t), classification_ctx->skb_info.data_end, &tls_hdr, alert_tags);
+            }
+            return;
+        }
         if (tls_hdr.content_type != TLS_HANDSHAKE) {
             // If the TLS record is not a handshake, we can stop here as we've already marked the protocol as TLS
             // and there is no need to look for additional handshake tags

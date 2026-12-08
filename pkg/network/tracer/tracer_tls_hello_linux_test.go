@@ -40,6 +40,11 @@ const (
 	tlsHandshakeHeaderLen       = 4
 	tlsContentHandshake         = 0x16
 	tlsContentApplicationData   = 0x17
+	tlsContentAlert             = 0x15
+	tlsAlertLevelWarning        = 1
+	tlsAlertLevelFatal          = 2
+	tlsAlertHandshakeFailure    = 40
+	tlsAlertProtocolVersion     = 70
 	tlsHandshakeClientHello     = 1
 	tlsHandshakeServerHello     = 2
 	tlsHandshakeServerHelloDone = 14
@@ -69,6 +74,7 @@ var (
 	helloTruncatedCounter     = tlsTelemetryCounter{"tls_hello_truncated", func(tm netebpf.Telemetry) uint64 { return tm.Tls_hello_truncated }}
 	helloExtLimitCounter      = tlsTelemetryCounter{"tls_hello_extension_limit", func(tm netebpf.Telemetry) uint64 { return tm.Tls_hello_extension_limit }}
 	helloMalformedCounter     = tlsTelemetryCounter{"tls_hello_malformed", func(tm netebpf.Telemetry) uint64 { return tm.Tls_hello_malformed }}
+	alertCounter              = tlsTelemetryCounter{"tls_alert_before_server_hello", func(tm netebpf.Telemetry) uint64 { return tm.Tls_alert_before_server_hello }}
 
 	// helloOutcomeCounters are the counters of which exactly one grows for each hello parsed.
 	helloOutcomeCounters = []tlsTelemetryCounter{helloParsedCounter, helloTruncatedCounter, helloExtLimitCounter, helloMalformedCounter}
@@ -611,6 +617,178 @@ func (s *TracerSuite) TestTLSKeyExchangeGroup() {
 			tt.validate(t, port)
 		})
 	}
+}
+
+// TestTLSHandshakeAlert checks that the socket filter tags a handshake the server rejected with a fatal alert before
+// any ServerHello, and ignores alerts that aren't such a rejection.
+func (s *TracerSuite) TestTLSHandshakeAlert() {
+	t := s.T()
+	cfg := testConfig()
+
+	if !kprobe.ClassificationSupported(cfg) {
+		t.Skip("protocol classification not supported")
+	}
+
+	tr := setupTracer(t, cfg)
+
+	// rejected runs a handshake that the server must refuse and returns the port the client connected to.
+	rejected := func(serverCfg, clientCfg *tls.Config) func(t *testing.T) uint16 {
+		return func(t *testing.T) uint16 {
+			crtPath, keyPath, err := usmtestutil.GetCertsPaths()
+			require.NoError(t, err)
+			cert, err := tls.LoadX509KeyPair(crtPath, keyPath)
+			require.NoError(t, err)
+			serverCfg.Certificates = []tls.Certificate{cert}
+			addr := serveTLS(t, serverCfg, nil)
+
+			conn, err := tracertestutil.DialTCP("tcp", addr)
+			require.NoError(t, err)
+			defer conn.Close()
+			tracertestutil.SetTestDeadline(conn)
+			clientCfg.InsecureSkipVerify = true
+			require.Error(t, tls.Client(conn, clientCfg).Handshake(), "handshake should be rejected")
+			return portOf(t, addr)
+		}
+	}
+	// records sends each record in its own TCP segment, as the socket filter reads only a segment's first record.
+	records := func(recs ...[]byte) func(t *testing.T) uint16 {
+		return func(t *testing.T) uint16 {
+			addr := startSinkServer(t)
+			conn, err := tracertestutil.DialTCP("tcp", addr)
+			require.NoError(t, err)
+			defer tracertestutil.GracefulCloseTCP(conn)
+			tracertestutil.SetTestDeadline(conn)
+			for _, rec := range recs {
+				_, err = conn.Write(rec)
+				require.NoError(t, err)
+				time.Sleep(10 * time.Millisecond)
+			}
+			return portOf(t, addr)
+		}
+	}
+	alertRecord := func(level, description byte) []byte {
+		return []byte{tlsContentAlert, 0x03, 0x03, 0x00, 0x02, level, description}
+	}
+	// An alert encrypted after ChangeCipherSpec in TLS 1.2 is longer than two bytes.
+	encryptedAlert := append([]byte{tlsContentAlert, 0x03, 0x03, 0x00, 0x1a}, make([]byte, 0x1a)...)
+	tls12Hello := clientHelloWithExtensions(0, []uint16{tls.VersionTLS12})
+	alertTag := func(description byte) string { return fmt.Sprintf("%s0x%02X", ddtls.TagTLSAlert, description) }
+
+	// expectAlert checks that the connection is classified as TLS with the alert tag for description, or with no
+	// alert tag if description is 0.
+	expectAlert := func(description byte) func(t *testing.T, port uint16) {
+		return func(t *testing.T, port uint16) {
+			found := false
+			tags := make(map[string]struct{})
+			require.EventuallyWithT(t, func(ct *assert.CollectT) {
+				if connTags, ok := tlsConnectionTags(ct, tr, port); ok {
+					found = true
+					maps.Copy(tags, connTags)
+				}
+				require.True(ct, found, "couldn't find TLS connection matching: dst port %v", port)
+				if description != 0 {
+					require.Contains(ct, tags, alertTag(description))
+				}
+			}, 3*time.Second, 100*time.Millisecond)
+			if description == 0 {
+				for tag := range tags {
+					require.False(t, strings.HasPrefix(tag, ddtls.TagTLSAlert), "unexpected tag %s", tag)
+				}
+			}
+		}
+	}
+
+	tests := []struct {
+		name     string
+		run      func(t *testing.T) uint16
+		validate func(t *testing.T, port uint16)
+		// alerted is set when the alert counter must grow, and clear when it must not
+		alerted bool
+	}{
+		{
+			name: "Protocol-Version",
+			run: rejected(
+				&tls.Config{MinVersion: tls.VersionTLS13, MaxVersion: tls.VersionTLS13},
+				&tls.Config{MinVersion: tls.VersionTLS12, MaxVersion: tls.VersionTLS12},
+			),
+			validate: expectAlert(tlsAlertProtocolVersion),
+			alerted:  true,
+		},
+		{
+			name: "Handshake-Failure-No-Shared-Cipher",
+			run: rejected(
+				&tls.Config{MinVersion: tls.VersionTLS12, MaxVersion: tls.VersionTLS12, CipherSuites: []uint16{tls.TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256}},
+				&tls.Config{MinVersion: tls.VersionTLS12, MaxVersion: tls.VersionTLS12, CipherSuites: []uint16{tls.TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384}},
+			),
+			validate: expectAlert(tlsAlertHandshakeFailure),
+			alerted:  true,
+		},
+		{
+			name:     "Fatal-Alert-After-ClientHello",
+			run:      records(tls12Hello, alertRecord(tlsAlertLevelFatal, tlsAlertHandshakeFailure)),
+			validate: expectAlert(tlsAlertHandshakeFailure),
+			alerted:  true,
+		},
+		{
+			name:     "Warning-Alert",
+			run:      records(tls12Hello, alertRecord(tlsAlertLevelWarning, tlsAlertHandshakeFailure)),
+			validate: expectAlert(0),
+		},
+		{
+			name:     "Close-Notify",
+			run:      records(tls12Hello, alertRecord(tlsAlertLevelFatal, 0)),
+			validate: expectAlert(0),
+		},
+		{
+			name:     "Encrypted-Alert",
+			run:      records(tls12Hello, encryptedAlert),
+			validate: expectAlert(0),
+		},
+		{
+			name:     "Alert-After-ServerHello",
+			run:      records(tls12Hello, serverHelloRecord(false), alertRecord(tlsAlertLevelFatal, tlsAlertHandshakeFailure)),
+			validate: expectAlert(0),
+		},
+		{
+			name:     "Completed-Handshake",
+			run:      handshakeTLS13,
+			validate: expectAlert(0),
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Cleanup(func() {
+				tr.RemoveClient(clientID)
+				_ = tr.Pause()
+			})
+			tr.RemoveClient(clientID)
+			require.NoError(t, tr.RegisterClient(clientID))
+			require.NoError(t, tr.Resume(), "enable probes - before traffic")
+			before := readTracerTelemetry(t, tr)
+			port := tt.run(t)
+			after := readTracerTelemetry(t, tr)
+			require.NoError(t, tr.Pause(), "disable probes - after traffic")
+			if tt.alerted {
+				assert.Greater(t, alertCounter.get(after), alertCounter.get(before), "telemetry counter %s did not grow", alertCounter.name)
+			} else {
+				assert.Equal(t, alertCounter.get(before), alertCounter.get(after), "telemetry counter %s grew", alertCounter.name)
+			}
+			tt.validate(t, port)
+		})
+	}
+}
+
+// handshakeTLS13 completes a TLS 1.3 handshake and returns the port the client connected to.
+func handshakeTLS13(t *testing.T) uint16 {
+	addr := startTLSServer(t, tls.VersionTLS13, nil)
+	conn, err := tracertestutil.DialTCP("tcp", addr)
+	require.NoError(t, err)
+	defer conn.Close()
+	tracertestutil.SetTestDeadline(conn)
+	tlsConn := tls.Client(conn, &tls.Config{MinVersion: tls.VersionTLS13, InsecureSkipVerify: true})
+	require.NoError(t, tlsConn.Handshake())
+	return portOf(t, addr)
 }
 
 func readTracerTelemetry(t *testing.T, tr *Tracer) netebpf.Telemetry {

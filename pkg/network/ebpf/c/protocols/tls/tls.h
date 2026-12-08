@@ -18,6 +18,10 @@
 #define TLS_CHANGE_CIPHER_SPEC 0x14
 #define TLS_ALERT              0x15
 
+// An alert record holds level(1) and description(1). Encrypted alerts are longer.
+#define TLS_ALERT_LENGTH      2
+#define TLS_ALERT_LEVEL_FATAL 2
+
 // TLS Handshake Types
 #define TLS_HANDSHAKE_CLIENT_HELLO 0x01
 #define TLS_HANDSHAKE_SERVER_HELLO 0x02
@@ -231,6 +235,30 @@ static __always_inline bool is_tls(struct __sk_buff *skb, __u32 header_offset, _
     default:
         return false;
     }
+}
+
+// parse_tls_alert records the description of a fatal alert sent before any ServerHello, which is how a server rejects
+// a ClientHello (for example handshake_failure, protocol_version, or insufficient_security).
+// Reference: RFC 8446 Section 6, https://tools.ietf.org/html/rfc8446#section-6
+// Only plaintext alerts are read: TLS 1.2 encrypts alerts after ChangeCipherSpec, making them longer than 2 bytes,
+// and TLS 1.3 sends them as application data. offset points at the alert, after the record header.
+static __always_inline void parse_tls_alert(struct __sk_buff *skb, __u32 offset, __u32 data_end, tls_record_header_t *tls_hdr, tls_info_t *tags) {
+    if (tls_hdr->length != TLS_ALERT_LENGTH || offset + TLS_ALERT_LENGTH > data_end) {
+        return;
+    }
+    if (tags->chosen_version != 0 || tags->cipher_suite != 0 || tags->alert_description != 0) {
+        return;
+    }
+    __u8 alert[TLS_ALERT_LENGTH];
+    if (bpf_skb_load_bytes(skb, offset, alert, TLS_ALERT_LENGTH) < 0) {
+        return;
+    }
+    // close_notify (0) isn't a rejection, and 0 means "no alert" in tls_info_t
+    if (alert[0] != TLS_ALERT_LEVEL_FATAL || alert[1] == 0) {
+        return;
+    }
+    tags->alert_description = alert[1];
+    increment_telemetry_count(tls_alert_before_server_hello);
 }
 
 // Outcome of parsing a Client or Server Hello

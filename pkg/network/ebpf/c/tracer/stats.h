@@ -81,6 +81,11 @@ static __always_inline void merge_tls_info(tls_info_t *this, tls_info_t *that) {
         this->key_exchange_group = that->key_exchange_group;
     }
 
+    // Merge alert_description if not already set
+    if (this->alert_description == 0 && that->alert_description != 0) {
+        this->alert_description = that->alert_description;
+    }
+
     // Merge offered_versions bitmask
     this->offered_versions |= that->offered_versions;
 }
